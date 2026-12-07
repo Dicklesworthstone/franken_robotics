@@ -5,17 +5,51 @@
  * (`physics_audit.rs`, `KA-266`), covering all 18 landing-page archetypes.
  */
 
+import * as THREE from 'three';
 import type { Archetype } from '../figures/archetypes';
-import { archetypes } from '../figures/archetypes';
-import { makers } from '../figures/bodies';
-import { envelope } from '../figures/envelope';
+import * as figArchetypes from '../figures/archetypes';
+import { makers, type Body } from '../figures/bodies';
+import { envelope, frames, ownPlace, placed } from '../figures/envelope';
+import { optimusCard } from '../figures/optimus';
+import { solid } from '../figures/three-kit';
 
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
-export const DRY_FLOOR_MU = 0.72;
-export const WET_FLOOR_MU = 0.16;
+export const DRY_FLOOR_MU = 0.78;
+export const WET_FLOOR_MU = 0.14;
 const FLOOR_COULOMB_V_REG_MPS = 0.015;
 const BUMPER_STIFFNESS_N_M = 2800.0;
 const BUMPER_DAMPING_NS_M = 180.0;
+
+function aabbSignedDist2D(x: number, y: number, minX: number, minY: number, maxX: number, maxY: number): number {
+  const dx = Math.max(0, minX - x, x - maxX);
+  const dy = Math.max(0, minY - y, y - maxY);
+  if (dx > 0 || dy > 0) return Math.hypot(dx, dy);
+  return -Math.min(x - minX, maxX - x, y - minY, maxY - y);
+}
+
+/** Match `apps/kitchen_wasm/src/vehicle_dyn.rs` surface_friction_at(x, y, wet_floor). */
+export function surfaceFrictionAt(x: number, y: number, wetFloor: boolean): number {
+  let mu = DRY_FLOOR_MU;
+  const dFrost = aabbSignedDist2D(x, y, 4.1, 5.2, 4.75, 8.2);
+  if (dFrost < 0.3) {
+    const t = clamp((0.3 - dFrost) / 0.45, 0, 1);
+    mu = Math.min(mu, DRY_FLOOR_MU + (0.32 - DRY_FLOOR_MU) * t);
+  }
+  if (wetFloor) {
+    const dDish = aabbSignedDist2D(x, y, 8.6, 15.2, 11.2, 18.4);
+    if (dDish < 0.35) {
+      const t = clamp((0.35 - dDish) / 0.55, 0, 1);
+      mu = Math.min(mu, DRY_FLOOR_MU + (0.24 - DRY_FLOOR_MU) * t);
+    }
+    const dGrease = aabbSignedDist2D(x, y, 6.55, 7.2, 8.15, 10.2);
+    if (dGrease < 0.45) {
+      const t = clamp((0.45 - dGrease) / 0.7, 0, 1);
+      const s = t * t * (3 - 2 * t);
+      mu = Math.min(mu, DRY_FLOOR_MU + (WET_FLOOR_MU - DRY_FLOOR_MU) * s);
+    }
+  }
+  return mu;
+}
 
 export type MotionClass =
   | 'ackermann'
@@ -45,6 +79,9 @@ export interface ArchetypePhysicsSpec {
   wheelbase_m: number;
   track_width_m: number;
   wheel_radius_m: number;
+  height_m: number;
+  hull_half_len_m: number;
+  hull_half_wid_m: number;
   nominal_speed_mps: number;
   max_speed_mps: number;
   max_omega_rps: number;
@@ -79,6 +116,15 @@ export interface ContactTelemetry {
   slip_ratio: number;
   bumper_force_n: number;
   friction_heat_w: number;
+  fl_load_n?: number;
+  fr_load_n?: number;
+  rl_load_n?: number;
+  rr_load_n?: number;
+  fl_mu?: number;
+  fr_mu?: number;
+  rl_mu?: number;
+  rr_mu?: number;
+  split_mu_yaw_nm?: number;
 }
 
 export interface MechanicsStepInput {
@@ -182,6 +228,8 @@ function actuatorNamesFor(id: string, motionClass: MotionClass): string[] {
       return ['Tetrapod A Drive', 'Tetrapod B Drive', 'Femur Lift', 'Hub Stabilizer'];
     case 'biped-point':
       return ['Left Hip Pitch', 'Left Knee', 'Right Hip Pitch', 'Right Knee'];
+    case 'optimus':
+      return ['Waist Yaw/Pitch', 'Hip Pitch/Roll', 'Knee Roller-Screw', 'Ankle Planetary'];
     case 'humanoid':
       return ['Waist Yaw/Roll', 'Hip Pitch/Roll', 'Knee Motors', 'Ankle Torque'];
     case 'mobile-manipulator':
@@ -200,10 +248,75 @@ function actuatorNamesFor(id: string, motionClass: MotionClass): string[] {
   }
 }
 
-function buildSpec(a: Archetype): ArchetypePhysicsSpec {
-  const body = makers[a.id]!(false);
+const solidBBoxCache = new Map<string, THREE.Box3>();
+
+function solidLocalBox(part: { s: string; d: number[] }): THREE.Box3 {
+  const key = `${part.s}:${part.d.join(',')}`;
+  let b = solidBBoxCache.get(key);
+  if (!b) {
+    const geo = solid(part.s as any, part.d as any);
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    b = (geo.boundingBox ?? new THREE.Box3()).clone();
+    solidBBoxCache.set(key, b);
+  }
+  return b;
+}
+
+/** Sweep all articulated links across one motion cycle using actual Solid bounding boxes to extract true OBB extents. */
+function measureSweptCadHull(body: Body, motionClass: MotionClass): { height: number; halfLen: number; halfWid: number } {
+  const { pose } = frames(body);
+  const root = new THREE.Matrix4();
+  const partMat = new THREE.Matrix4();
+  const worldMat = new THREE.Matrix4();
+  const vec = new THREE.Vector3();
+  const partsByLink = body.links.map((l) =>
+    l.parts
+      .filter((p) => !p.coarse)
+      .map((p) => ({ part: p, local: ownPlace(p), bbox: solidLocalBox(p) })),
+  );
+  const span = Math.max(2, body.cycle ?? 2);
+  let maxAbsX = 0;
+  let maxAbsZ = 0;
+  let maxY = body.height;
+  for (let s = 0; s < 12; s++) {
+    const t = (s / 12) * span;
+    const linkMats = pose(t, root);
+    for (let li = 0; li < partsByLink.length; li++) {
+      const lm = linkMats[li]!;
+      for (const { part, local, bbox } of partsByLink[li]!) {
+        const len = placed(part, local, t, partMat);
+        worldMat.multiplyMatrices(lm, partMat);
+        if (part.span && part.d[1]) {
+          worldMat.scale(vec.set(1, len / part.d[1], 1));
+        }
+        const xs = [bbox.min.x, bbox.max.x];
+        const ys = [bbox.min.y, bbox.max.y];
+        const zs = [bbox.min.z, bbox.max.z];
+        for (const x of xs) {
+          for (const y of ys) {
+            for (const z of zs) {
+              vec.set(x, y, z).applyMatrix4(worldMat);
+              maxAbsX = Math.max(maxAbsX, Math.abs(vec.x));
+              maxAbsZ = Math.max(maxAbsZ, Math.abs(vec.z));
+              if (vec.y > maxY) maxY = vec.y;
+            }
+          }
+        }
+      }
+    }
+  }
+  const pad = motionClass === 'snake' ? 0.005 : 0.025;
+  const halfLen = maxAbsX > 0.05 ? Math.max(0.22, maxAbsX + pad) : 0.35;
+  const halfWid = maxAbsZ > 0.05 ? Math.max(0.18, maxAbsZ + pad) : 0.25;
+  return { height: Math.max(0.18, maxY), halfLen, halfWid };
+}
+
+function buildSpec(a: Archetype & { of?: string }): ArchetypePhysicsSpec {
+  const archClass = a.of ?? a.id;
+  const body = (makers[a.id] ?? makers[archClass] ?? makers.ackermann)!(false);
   const env = envelope(body);
-  const motionClass = inferMotionClass(a.id);
+  const motionClass = inferMotionClass(archClass);
+  const cadHull = measureSweptCadHull(body, motionClass);
 
   // Extract optical eye/lens mount directly from the landing-page Body definition.
   let eyeLinkName = body.links[0]?.name ?? 'base';
@@ -218,12 +331,13 @@ function buildSpec(a: Archetype): ArchetypePhysicsSpec {
       const paired = sorted.find(
         (p) => Math.abs(p.p[0] - primary.p[0]) < 0.015 && Math.abs(p.p[1] - primary.p[1]) < 0.015 && Math.abs(p.p[2] + primary.p[2]) < 0.015 && Math.abs(p.p[2]) > 0.005,
       );
-      const yVal = paired ? primary.p[1] : primary.p[1];
+      const yVal = primary.p[1];
       const zVal = paired ? 0 : primary.p[2];
-      const clearanceX = a.id === 'hexapod-radial' || a.id === 'octopod' || a.id === 'omni-3' ? 0.14 : 0.045;
+      // Bilateral visor lens pairs (like Optimus) already clear geometry at 0 extra forward offset; keep offset only for single mast cameras.
+      const clearanceX = paired ? 0.0 : archClass === 'hexapod-radial' || archClass === 'octopod' || archClass === 'omni-3' ? 0.14 : 0.045;
       eyeLinkName = link.name;
-      eyeLocal = [primary.p[0] + clearanceX, yVal + (a.id === 'snake-crawler' ? 0.035 : 0.015), zVal];
-      pitchRad = a.id === 'humanoid' ? -0.32 : a.id === 'biped-point' ? -0.24 : a.id === 'snake-crawler' ? -0.04 : -0.1;
+      eyeLocal = [primary.p[0] + clearanceX, yVal + (paired ? 0.0 : archClass === 'snake-crawler' ? 0.035 : 0.015), zVal];
+      pitchRad = archClass === 'humanoid' ? -0.32 : archClass === 'biped-point' ? -0.24 : archClass === 'snake-crawler' ? -0.04 : -0.1;
       break;
     }
   }
@@ -233,10 +347,10 @@ function buildSpec(a: Archetype): ArchetypePhysicsSpec {
     pitchRad = -0.09;
   }
 
-  const sizeRadius = clamp(env.circle * 0.42, 0.25, 0.56);
   const trackW = clamp(env.width * 0.78, 0.28, 0.75);
   const wheelB = clamp(env.circle * 0.62, 0.35, 0.86);
   const massMap: Record<string, number> = {
+    optimus: 63.0,
     humanoid: 42.0,
     'mobile-manipulator': 54.0,
     'tracked-flipper': 48.0,
@@ -256,19 +370,21 @@ function buildSpec(a: Archetype): ArchetypePhysicsSpec {
     'diff-drive': 16.0,
     'snake-crawler': 12.5,
   };
-  const mass = massMap[a.id] ?? 22.0;
-  const izz = Math.max(0.45, 0.24 * mass * (wheelB * wheelB + trackW * trackW));
-  const nominal = body.speed > 0.05 ? body.speed : 0.65;
+  const mass = a.id === 'optimus' ? optimusCard.massKg : (massMap[a.id] ?? massMap[archClass] ?? 22.0);
+  const izz = a.id === 'optimus' ? optimusCard.inertiaYaw : Math.max(0.45, 0.24 * mass * (wheelB * wheelB + trackW * trackW));
+  const nominal = a.id === 'optimus' ? optimusCard.nominalSpeed : body.speed > 0.05 ? body.speed : 0.65;
   const maxSpeed =
-    motionClass === 'ackermann'
-      ? 1.15
-      : motionClass === 'holonomic'
-        ? 1.05
-        : a.id === 'humanoid' || a.id === 'quad-mammal' || a.id === 'wheel-leg'
+    a.id === 'optimus'
+      ? optimusCard.maxSpeed
+      : motionClass === 'ackermann'
+        ? 1.15
+        : motionClass === 'holonomic'
           ? 1.05
-          : a.id === 'snake-crawler'
-            ? 0.72
-            : 0.92;
+          : archClass === 'humanoid' || archClass === 'quad-mammal' || archClass === 'wheel-leg'
+            ? 1.05
+            : archClass === 'snake-crawler'
+              ? 0.72
+              : 0.92;
   const maxOmega =
     motionClass === 'ackermann'
       ? 1.45
@@ -285,8 +401,8 @@ function buildSpec(a: Archetype): ArchetypePhysicsSpec {
         : motionClass === 'tracked'
           ? 0.075
           : 0.095;
-  const stallTorque = clamp(mass * 0.72, 10, 42);
-  const comHeight = clamp(env.height * 0.46, 0.08, 0.78);
+  const stallTorque = a.id === 'optimus' ? optimusCard.actuators['rotary-110']!.rated : clamp(mass * 0.72, 10, 42);
+  const comHeight = a.id === 'optimus' ? optimusCard.centreOfMassM[1] : clamp(env.height * 0.46, 0.08, 0.78);
 
   return {
     id: a.id,
@@ -297,26 +413,32 @@ function buildSpec(a: Archetype): ArchetypePhysicsSpec {
     mass_kg: mass,
     inertia_zz_kgm2: izz,
     com_height_m: comHeight,
-    wheelbase_m: wheelB,
-    track_width_m: trackW,
+    wheelbase_m: a.id === 'optimus' ? 0.34 : wheelB,
+    track_width_m: a.id === 'optimus' ? 0.32 : trackW,
     wheel_radius_m: wheelR,
+    height_m: a.id === 'optimus' ? optimusCard.heightM : cadHull.height,
+    hull_half_len_m: cadHull.halfLen,
+    hull_half_wid_m: cadHull.halfWid,
     nominal_speed_mps: nominal,
     max_speed_mps: maxSpeed,
     max_omega_rps: maxOmega,
-    collision_radius_m: a.id === 'mobile-manipulator' || a.id === 'snake-crawler' ? 0.3 : clamp(sizeRadius, 0.24, 0.36),
+    collision_radius_m: a.id === 'optimus' ? 0.28 : Math.max(0.24, Math.min(cadHull.halfWid + 0.04, 0.42)),
     stall_torque_nm: stallTorque,
     no_load_rad_s: (maxSpeed * 1.45) / wheelR,
     gear_ratio: motionClass === 'legged' ? 12.0 : 8.5,
-    actuator_names: actuatorNamesFor(a.id, motionClass),
+    actuator_names: actuatorNamesFor(a.id === 'optimus' ? 'optimus' : archClass, motionClass),
     eyeMount: { linkName: eyeLinkName, localPos: eyeLocal, pitchRad },
   };
 }
 
+const ALL_ARCHETYPES: Array<Archetype & { of?: string }> =
+  (figArchetypes as unknown as { roster?: Array<Archetype & { of?: string }> }).roster ?? figArchetypes.archetypes;
+
 export const ARCHETYPE_CATALOG: Record<string, ArchetypePhysicsSpec> = Object.fromEntries(
-  archetypes.map((a) => [a.id, buildSpec(a)]),
+  ALL_ARCHETYPES.map((a) => [a.id, buildSpec(a)]),
 );
 
-export const ARCHETYPE_LIST: ArchetypePhysicsSpec[] = archetypes.map((a) => ARCHETYPE_CATALOG[a.id]!);
+export const ARCHETYPE_LIST: ArchetypePhysicsSpec[] = ALL_ARCHETYPES.map((a) => ARCHETYPE_CATALOG[a.id]!);
 
 /**
  * Resolve unilateral obstacle/wall/peer contact force acting on a circular chassis footprint.
@@ -552,10 +674,10 @@ export function stepRobotMechanics(inp: MechanicsStepInput): MechanicsStepOutput
   const rightDelta = ((vRightWheel * dt_s) / rW) * slipFactor;
   const centerWheelDelta = 0.5 * (leftDelta + rightDelta);
 
-  // Advance `bodies.ts` phase clock so grounded feet & belts track true ground speed + turning rate
+  // Advance `bodies.ts` phase clock so grounded feet & belts match true ground stride speed (1.0x for legged)
   const turningEquiv = Math.abs(nextW) * Math.max(0.24, halfTrack);
   const effGroundRate = Math.max(nextSpeed, turningEquiv * 0.78);
-  const gaitScale = spec.motionClass === 'legged' ? 1.45 : spec.motionClass === 'snake' ? 1.35 : 1.05;
+  const gaitScale = spec.motionClass === 'legged' ? 1.0 : spec.motionClass === 'snake' ? 1.15 : 1.0;
   const mechClockDelta = effGroundRate > 0.015 ? (effGroundRate * gaitScale * dt_s) / Math.max(0.15, spec.nominal_speed_mps) : 0;
 
   // Per-actuator telemetry breakdown matching morphology
@@ -623,6 +745,15 @@ export function stepRobotMechanics(inp: MechanicsStepInput): MechanicsStepOutput
       slip_ratio: slipRatio,
       bumper_force_n: bumperForceMag,
       friction_heat_w: frictionHeatW,
+      fl_load_n: clamp(0.25 * fNormalTotal - 0.5 * dFzLong - 0.5 * dFzLat, 0.025 * fNormalTotal, 0.9 * fNormalTotal),
+      fr_load_n: clamp(0.25 * fNormalTotal - 0.5 * dFzLong + 0.5 * dFzLat, 0.025 * fNormalTotal, 0.9 * fNormalTotal),
+      rl_load_n: clamp(0.25 * fNormalTotal + 0.5 * dFzLong - 0.5 * dFzLat, 0.025 * fNormalTotal, 0.9 * fNormalTotal),
+      rr_load_n: clamp(0.25 * fNormalTotal + 0.5 * dFzLong + 0.5 * dFzLat, 0.025 * fNormalTotal, 0.9 * fNormalTotal),
+      fl_mu: mu,
+      fr_mu: mu,
+      rl_mu: mu,
+      rr_mu: mu,
+      split_mu_yaw_nm: 0,
     },
   };
 }
@@ -640,9 +771,10 @@ export interface PlanarRigidBody {
   omegaZ: number;
   mass: number;
   inertiaZ: number;
-  /** Hull half-length (fore/aft capsule offset along local +X) and circle radius [m]. */
+  /** Hull half-length (fore/aft half-extent along local +X), half-width / circle radius [m], and standing height [m]. */
   halfLen: number;
   radius: number;
+  heightM?: number;
 }
 
 interface ContactManifold {
@@ -665,17 +797,21 @@ interface ContactManifold {
   lambdaT: number;
 }
 
-/** Represent each robot cleanly as fore & aft bounding circles matching its wheelbase/track. */
+/** Sample overlapping bounding circles across the full longitudinal span [-halfLen, +halfLen] at full lateral radius. */
 function hullCircles(b: PlanarRigidBody): Array<[number, number, number]> {
   const c = Math.cos(b.yaw);
   const s = Math.sin(b.yaw);
-  const off = Math.max(0, b.halfLen - b.radius * 0.55);
-  if (off < 0.03) return [[b.x, b.y, b.radius]];
-  const r = Math.max(0.18, b.radius * 0.86);
-  return [
-    [b.x + c * off, b.y + s * off, r],
-    [b.x - c * off, b.y - s * off, r],
-  ];
+  const r = Math.max(0.16, b.radius);
+  const span = Math.max(0, b.halfLen - r);
+  if (span < 0.03) return [[b.x, b.y, r]];
+  const stepMax = Math.max(0.12, r * 0.75);
+  const nSeg = Math.max(1, Math.ceil((2 * span) / stepMax));
+  const out: Array<[number, number, number]> = [];
+  for (let i = 0; i <= nSeg; i++) {
+    const off = -span + (2 * span * i) / nSeg;
+    out.push([b.x + c * off, b.y + s * off, r]);
+  }
+  return out;
 }
 
 /** MuJoCo `solimp` smooth impedance sigmoid d(delta) in [0.85, 0.99]. */
@@ -789,6 +925,7 @@ export function solveFleetMulticontactPgs(
 
   // 2. Dynamic robot <-> static fixtures, dynamic doors, speed rack & walls
   for (let i = 0; i < bodies.length; i++) {
+    const bodyHeight = bodies[i]!.heightM ?? 1.85;
     for (const [ax, ay, ar] of hulls[i]!) {
       if (ax - ar < 0.05) pushContact(i, -1, 0.05, ay, 1, 0, ar + 0.05 - ax, 0.34);
       if (ax + ar > roomW - 0.05) pushContact(i, -1, roomW - 0.05, ay, -1, 0, ax + ar - (roomW - 0.05), 0.34);
@@ -796,6 +933,7 @@ export function solveFleetMulticontactPgs(
       if (ay + ar > roomD - 0.05) pushContact(i, -1, ax, roomD - 0.05, 0, -1, ay + ar - (roomD - 0.05), 0.34);
 
       for (const obs of obstacles) {
+        if (obs.min_m[2] > bodyHeight + 0.04) continue;
         const cx = clamp(ax, obs.min_m[0], obs.max_m[0]);
         const cy = clamp(ay, obs.min_m[1], obs.max_m[1]);
         const dx = ax - cx;
@@ -908,12 +1046,14 @@ export function solveFleetMulticontactPgs(
           }
         }
       }
+      const bodyHeight = bodies[i]!.heightM ?? 1.85;
       for (const [ax, ay, ar] of hullCircles(bodies[i]!)) {
         if (ax - ar < 0.05) bodies[i]!.x += ar + 0.05 - ax;
         if (ax + ar > roomW - 0.05) bodies[i]!.x -= ax + ar - (roomW - 0.05);
         if (ay - ar < 0.05) bodies[i]!.y += ar + 0.05 - ay;
         if (ay + ar > roomD - 0.05) bodies[i]!.y -= ay + ar - (roomD - 0.05);
         for (const obs of obstacles) {
+          if (obs.min_m[2] > bodyHeight + 0.04) continue;
           const cx = clamp(ax, obs.min_m[0], obs.max_m[0]);
           const cy = clamp(ay, obs.min_m[1], obs.max_m[1]);
           const dx = ax - cx;

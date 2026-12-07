@@ -466,29 +466,37 @@ function drawLieDiagram(robot: RobotPacket | undefined) {
   const w = lieDiagramCanvas.width;
   const h = lieDiagramCanvas.height;
   lieDiagramCtx.clearRect(0, 0, w, h);
-  const cx = w / 2;
+  const cx = w * 0.5;
   const cy = h * 0.72;
 
-  // Background grid rings
-  lieDiagramCtx.strokeStyle = '#1d2d34';
-  lieDiagramCtx.lineWidth = 1;
-  for (const r of [24, 48, 72]) {
+  // Background range rings
+  lieDiagramCtx.strokeStyle = '#1b2c34';
+  lieDiagramCtx.lineWidth = 1.25;
+  for (const r of [36, 74, 114]) {
     lieDiagramCtx.beginPath();
     lieDiagramCtx.arc(cx, cy, r, Math.PI, Math.PI * 2);
     lieDiagramCtx.stroke();
   }
+  lieDiagramCtx.strokeStyle = '#1e3038';
+  lieDiagramCtx.beginPath();
+  lieDiagramCtx.moveTo(14, cy);
+  lieDiagramCtx.lineTo(w - 14, cy);
+  lieDiagramCtx.moveTo(cx, 16);
+  lieDiagramCtx.lineTo(cx, h - 12);
+  lieDiagramCtx.stroke();
 
   if (!robot) return;
 
-  // Body pose triad at g = (0, 0, 0) pointing straight up (-Y canvas = body +X)
-  lieDiagramCtx.strokeStyle = '#6b858e';
+  // Body pose triad at g = (0, 0, 0) pointing straight up (-Y canvas = body +X forward)
+  lieDiagramCtx.strokeStyle = '#7b97a0';
+  lieDiagramCtx.lineWidth = 2;
   lieDiagramCtx.beginPath();
   lieDiagramCtx.moveTo(cx, cy);
-  lieDiagramCtx.lineTo(cx, cy - 32);
+  lieDiagramCtx.lineTo(cx, cy - 48);
   lieDiagramCtx.stroke();
-  lieDiagramCtx.fillStyle = '#eef1e9';
+  lieDiagramCtx.fillStyle = '#f0f4ee';
   lieDiagramCtx.beginPath();
-  lieDiagramCtx.arc(cx, cy, 4, 0, Math.PI * 2);
+  lieDiagramCtx.arc(cx, cy, 5, 0, Math.PI * 2);
   lieDiagramCtx.fill();
 
   // Compute local displacement to raw waypoint g_des & BADAS-warped g_ref in body frame
@@ -497,71 +505,91 @@ function drawLieDiagram(robot: RobotPacket | undefined) {
   const des = robot.desired_pose_blender_m ?? robot.goal_pose_blender_m;
   const cos = Math.cos(-p.yaw);
   const sin = Math.sin(-p.yaw);
+  const scale = Math.min(w, h) * 0.22;
   const toBodyCanvas = (wx: number, wy: number): [number, number] => {
     const dxW = wx - p.x;
     const dyW = wy - p.y;
     const bx = cos * dxW - sin * dyW;
     const by = sin * dxW + cos * dyW;
-    const scale = 24;
     return [
-      Math.max(10, Math.min(w - 10, cx - by * scale)),
-      Math.max(10, Math.min(h - 10, cy - bx * scale)),
+      Math.max(18, Math.min(w - 18, cx - by * scale)),
+      Math.max(30, Math.min(h - 22, cy - bx * scale)),
     ];
   };
   const [rx, ry] = toBodyCanvas(rawDes.x, rawDes.y);
   const [tx, ty] = toBodyCanvas(des.x, des.y);
 
-  // Raw waypoint g_des (dashed slate-amber)
-  lieDiagramCtx.strokeStyle = '#9aa69d';
-  lieDiagramCtx.lineWidth = 1.2;
-  lieDiagramCtx.setLineDash([2, 3]);
+  // Raw waypoint g_wp (dashed slate)
+  lieDiagramCtx.strokeStyle = '#9aaeb4';
+  lieDiagramCtx.lineWidth = 1.6;
+  lieDiagramCtx.setLineDash([4, 4]);
   lieDiagramCtx.beginPath();
   lieDiagramCtx.moveTo(cx, cy);
   lieDiagramCtx.lineTo(rx, ry);
   lieDiagramCtx.stroke();
   lieDiagramCtx.setLineDash([]);
-  lieDiagramCtx.fillStyle = '#9aa69d';
+  lieDiagramCtx.fillStyle = '#9aaeb4';
   lieDiagramCtx.beginPath();
-  lieDiagramCtx.arc(rx, ry, 2.8, 0, Math.PI * 2);
+  lieDiagramCtx.arc(rx, ry, 4, 0, Math.PI * 2);
   lieDiagramCtx.fill();
 
   // BADAS-warped SE(3) target frame g_ref + geodesic pull curve
   lieDiagramCtx.strokeStyle = '#f2c37f';
-  lieDiagramCtx.lineWidth = 1.7;
+  lieDiagramCtx.lineWidth = 2.4;
   lieDiagramCtx.beginPath();
   lieDiagramCtx.moveTo(cx, cy);
-  lieDiagramCtx.quadraticCurveTo(cx, (cy + ty) * 0.5, tx, ty);
+  lieDiagramCtx.quadraticCurveTo(cx, (cy + ty) * 0.52, tx, ty);
   lieDiagramCtx.stroke();
 
   lieDiagramCtx.fillStyle = '#f2c37f';
   lieDiagramCtx.beginPath();
-  lieDiagramCtx.arc(tx, ty, 3.8, 0, Math.PI * 2);
+  lieDiagramCtx.arc(tx, ty, 5.2, 0, Math.PI * 2);
   lieDiagramCtx.fill();
 
   // Body twist command vector (vx, vy) after WM fusion + Cayley step
   const vx = robot.velocity.linear_mps[0];
   const vy = robot.velocity.linear_mps[1];
-  const wx = cx - vy * 44;
-  const wy = cy - vx * 44;
+  const wz = robot.velocity.angular_rps[2];
+  const wx = cx - vy * 86;
+  const wy = cy - vx * 86;
   lieDiagramCtx.strokeStyle = '#5df2be';
-  lieDiagramCtx.lineWidth = 2.4;
+  lieDiagramCtx.lineWidth = 3.2;
   lieDiagramCtx.beginPath();
   lieDiagramCtx.moveTo(cx, cy);
   lieDiagramCtx.lineTo(wx, wy);
   lieDiagramCtx.stroke();
   lieDiagramCtx.fillStyle = '#5df2be';
   lieDiagramCtx.beginPath();
-  lieDiagramCtx.arc(wx, wy, 3, 0, Math.PI * 2);
+  lieDiagramCtx.arc(wx, wy, 4.5, 0, Math.PI * 2);
   lieDiagramCtx.fill();
 
-  // Labels
-  lieDiagramCtx.fillStyle = '#8fa4ab';
-  lieDiagramCtx.font = '8.5px monospace';
-  lieDiagramCtx.fillText('g', cx + 5, cy + 4);
+  // Yaw twist indicator arc at top
+  if (Math.abs(wz) > 0.03) {
+    lieDiagramCtx.strokeStyle = '#60c8ff';
+    lieDiagramCtx.lineWidth = 2.2;
+    const sweep = Math.max(-1.3, Math.min(1.3, -wz * 0.8));
+    lieDiagramCtx.beginPath();
+    lieDiagramCtx.arc(cx, cy, 42, -Math.PI / 2, -Math.PI / 2 + sweep, sweep < 0);
+    lieDiagramCtx.stroke();
+  }
+
+  // Labels (non-overlapping top banner + smart g_wp/g_ref separation)
+  lieDiagramCtx.font = '600 11px monospace';
+  lieDiagramCtx.fillStyle = '#a3b8bf';
+  lieDiagramCtx.fillText('g(0)', cx + 8, cy + 5);
+  const wpCloseToRef = Math.hypot(rx - tx, ry - ty) < 28;
+  lieDiagramCtx.fillStyle = '#9aaeb4';
+  lieDiagramCtx.fillText(
+    'g_wp',
+    Math.max(8, Math.min(w - 38, rx - (wpCloseToRef ? 34 : 14))),
+    Math.max(32, ry + (wpCloseToRef ? 13 : -7)),
+  );
   lieDiagramCtx.fillStyle = '#f2c37f';
-  lieDiagramCtx.fillText('g_ref', Math.min(w - 30, tx + 4), Math.max(11, ty - 4));
+  lieDiagramCtx.fillText('g_ref', Math.max(8, Math.min(w - 42, tx + 7)), Math.max(32, ty - 6));
   lieDiagramCtx.fillStyle = '#5df2be';
-  lieDiagramCtx.fillText('ξ', 5, 13);
+  lieDiagramCtx.fillText(`ξ ||log||=${robot.lie_control.log_error_norm.toFixed(2)}`, 10, 16);
+  lieDiagramCtx.fillStyle = '#60c8ff';
+  lieDiagramCtx.fillText(`ωz ${wz >= 0 ? '+' : ''}${wz.toFixed(2)}`, 10, h - 10);
 }
 
 function drawFrictionCone(robot: RobotPacket | undefined) {
@@ -569,31 +597,39 @@ function drawFrictionCone(robot: RobotPacket | undefined) {
   const h = frictionConeCanvas.height;
   frictionConeCtx.clearRect(0, 0, w, h);
   const cx = w / 2;
-  const cy = h * 0.52;
-  const maxR = Math.min(w, h) * 0.4;
+  const cy = h * 0.48;
+  const maxR = Math.min(w, h) * 0.37;
 
-  // Reference dry (µ=0.72) outer envelope ring
-  frictionConeCtx.strokeStyle = '#1f3138';
-  frictionConeCtx.lineWidth = 1;
+  // Crosshair & reference dry (µ=0.78) outer envelope ring
+  frictionConeCtx.strokeStyle = '#1d2f37';
+  frictionConeCtx.lineWidth = 1.25;
   frictionConeCtx.beginPath();
   frictionConeCtx.arc(cx, cy, maxR, 0, Math.PI * 2);
+  frictionConeCtx.moveTo(cx - maxR - 10, cy);
+  frictionConeCtx.lineTo(cx + maxR + 10, cy);
+  frictionConeCtx.moveTo(cx, cy - maxR - 10);
+  frictionConeCtx.lineTo(cx, cy + maxR + 10);
   frictionConeCtx.stroke();
+
+  frictionConeCtx.font = '10px monospace';
+  frictionConeCtx.fillStyle = '#68828c';
+  frictionConeCtx.fillText('Dry µ=0.78', 8, 16);
 
   if (!robot) return;
 
   const mu = robot.mechanics.contact.mu_floor;
-  const coneR = Math.max(7, maxR * (mu / 0.72));
+  const coneR = Math.max(12, maxR * (mu / 0.78));
   const slip = robot.mechanics.contact.slip_ratio;
   const util = robot.mechanics.contact.friction_utilization;
   const bumperN = robot.mechanics.contact.bumper_force_n;
 
   // Active Coulomb boundary circle scaled by active floor µ
-  frictionConeCtx.fillStyle = slip > 0.02 ? 'rgba(255, 105, 93, 0.14)' : 'rgba(93, 242, 190, 0.08)';
+  frictionConeCtx.fillStyle = slip > 0.02 ? 'rgba(255, 105, 93, 0.16)' : 'rgba(93, 242, 190, 0.09)';
   frictionConeCtx.beginPath();
   frictionConeCtx.arc(cx, cy, coneR, 0, Math.PI * 2);
   frictionConeCtx.fill();
   frictionConeCtx.strokeStyle = slip > 0.02 ? '#ff695d' : util > 0.78 ? '#f2c37f' : '#5df2be';
-  frictionConeCtx.lineWidth = 1.6;
+  frictionConeCtx.lineWidth = 2.2;
   frictionConeCtx.beginPath();
   frictionConeCtx.arc(cx, cy, coneR, 0, Math.PI * 2);
   frictionConeCtx.stroke();
@@ -608,7 +644,7 @@ function drawFrictionCone(robot: RobotPacket | undefined) {
   const py = cy - fxN * clampScale * coneR;
 
   frictionConeCtx.strokeStyle = slip > 0.02 ? '#ff695d' : '#f2c37f';
-  frictionConeCtx.lineWidth = 2;
+  frictionConeCtx.lineWidth = 3;
   frictionConeCtx.beginPath();
   frictionConeCtx.moveTo(cx, cy);
   frictionConeCtx.lineTo(px, py);
@@ -616,16 +652,20 @@ function drawFrictionCone(robot: RobotPacket | undefined) {
 
   frictionConeCtx.fillStyle = slip > 0.02 ? '#ff695d' : '#eef1e9';
   frictionConeCtx.beginPath();
-  frictionConeCtx.arc(px, py, 3.2, 0, Math.PI * 2);
+  frictionConeCtx.arc(px, py, 4.6, 0, Math.PI * 2);
   frictionConeCtx.fill();
 
-  frictionConeCtx.font = '8.5px monospace';
-  frictionConeCtx.fillStyle = bumperN > 6 ? '#ff695d' : slip > 0.02 ? '#f2c37f' : '#9eb1b8';
+  frictionConeCtx.font = '600 11px monospace';
+  frictionConeCtx.fillStyle = bumperN > 6 ? '#ff695d' : slip > 0.02 ? '#f2c37f' : '#b6c6cb';
   frictionConeCtx.textAlign = 'center';
   frictionConeCtx.fillText(
-    bumperN > 6 ? `HIT ${bumperN.toFixed(0)}N` : slip > 0.02 ? `SLIP ${(slip * 100).toFixed(0)}%` : `µ=${mu.toFixed(2)}`,
+    bumperN > 6
+      ? `CONTACT ${bumperN.toFixed(0)} N`
+      : slip > 0.02
+        ? `SLIP ${(slip * 100).toFixed(0)}% (µ=${mu.toFixed(2)})`
+        : `µ=${mu.toFixed(2)} · Util ${(util * 100).toFixed(0)}%`,
     cx,
-    h - 6,
+    h - 10,
   );
   frictionConeCtx.textAlign = 'left';
 }
@@ -693,30 +733,51 @@ function drawWmVisualizers(pred: WmPrediction | null) {
   wmTrajCtx.fill();
 
   const arcs = pred?.candidate_trajectories ?? [];
-  let scaleM = (th - 20) / 2.35;
+  let scaleM = (th - 34) / 2.35;
   if (pred && pred === opticalStream.latest) {
     // BADAS trajectories cover 6.4 s of road travel. Fit the real meter coordinates to the panel.
     for (const arc of arcs) for (const [forward, left] of arc.points) {
-      if (forward > 0) scaleM = Math.min(scaleM, (th - 12) / forward);
-      if (forward < 0) scaleM = Math.min(scaleM, 8 / -forward);
-      if (left !== 0) scaleM = Math.min(scaleM, (tw / 2 - 3) / Math.abs(left));
+      if (forward > 0) scaleM = Math.min(scaleM, (th - 22) / forward);
+      if (forward < 0) scaleM = Math.min(scaleM, 14 / -forward);
+      if (left !== 0) scaleM = Math.min(scaleM, (tw / 2 - 6) / Math.abs(left));
     }
   }
   // Draw the chosen mode last so overlapping lower-probability paths do not obscure it.
   for (const arc of [...arcs].sort((a, b) => Number(a.chosen) - Number(b.chosen))) {
     wmTrajCtx.beginPath();
-    wmTrajCtx.moveTo(tw / 2, th - 10);
+    wmTrajCtx.moveTo(tw / 2, th - 14);
     for (const [fx, ly] of arc.points) {
-      wmTrajCtx.lineTo(tw / 2 - ly * scaleM, th - 10 - fx * scaleM);
+      wmTrajCtx.lineTo(tw / 2 - ly * scaleM, th - 14 - fx * scaleM);
     }
-    wmTrajCtx.strokeStyle = arc.chosen ? '#5df2be' : arc.risk > 0.48 ? '#ff5e52' : '#f2c37f';
-    wmTrajCtx.lineWidth = arc.chosen ? 2.6 : 1.25;
+    const lawful = (arc as { ka266_lawful?: boolean }).ka266_lawful !== false;
+    wmTrajCtx.strokeStyle = arc.chosen ? '#5df2be' : !lawful ? '#993d35' : arc.risk > 0.48 ? '#ff5e52' : '#f2c37f';
+    wmTrajCtx.lineWidth = arc.chosen ? 3.2 : 1.6;
     wmTrajCtx.stroke();
   }
-  if (pred && pred === opticalStream.latest && arcs.length) {
-    wmTrajCtx.fillStyle = '#b1c0c4';
-    wmTrajCtx.font = '10px monospace';
-    wmTrajCtx.fillText(`${((th - 12) / scaleM).toFixed(0)} m`, 4, 12);
+  if (arcs.length) {
+    wmTrajCtx.fillStyle = '#b6c6cb';
+    wmTrajCtx.font = '11px monospace';
+    wmTrajCtx.fillText(`${((th - 22) / scaleM).toFixed(1)} m horizon`, 6, 15);
+  }
+
+  const modeBarsEl = document.getElementById('wm-mode-bars');
+  if (modeBarsEl) {
+    if (!arcs.length) {
+      modeBarsEl.innerHTML = '';
+    } else {
+      const probs = pred && pred === opticalStream.latest && opticalStream.latest.mode_probabilities?.length === arcs.length
+        ? opticalStream.latest.mode_probabilities
+        : null;
+      modeBarsEl.innerHTML = arcs
+        .map((arc, idx) => {
+          const p = probs ? probs[idx]! : arc.prob;
+          const pctStr = typeof p === 'number' ? `${(p * 100).toFixed(0)}%` : `r${(arc.risk * 100).toFixed(0)}%`;
+          const steerDeg = ((arc.steer_rad * 180) / Math.PI).toFixed(0);
+          const lawful = (arc as { ka266_lawful?: boolean }).ka266_lawful !== false;
+          return `<div class="wm-mode-pill" data-chosen="${String(arc.chosen)}" data-lawful="${String(lawful)}"><span>M${idx + 1} (${Number(steerDeg) >= 0 ? '+' : ''}${steerDeg}°)</span><span>${pctStr}</span></div>`;
+        })
+        .join('');
+    }
   }
 
   const sw = wmSparkCanvas.width;
@@ -766,10 +827,21 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string) 
     }
     fpvTransport = workerMode === 'nexar-hf' ? 'BADAS checkpoint' : 'Synthetic worker';
   } else if (!externalWsUrl) {
-    wm = edgeModel.infer(rgb, FPV_SIZE, FPV_SIZE, fpvFrames);
+    const activeSpec = robot ? ARCHETYPE_CATALOG[robot.archetype_id] : undefined;
+    wm = edgeModel.infer(
+      rgb,
+      FPV_SIZE,
+      FPV_SIZE,
+      fpvFrames,
+      3,
+      robot?.velocity?.speed_mps ?? 0.85,
+      robot?.mechanics?.contact?.mu_floor ?? 0.78,
+      activeSpec?.wheelbase_m ?? 0.65,
+      0.52,
+    );
     predictionReceivedTick = controller?.tick ?? 0;
     fpvInferences++;
-    fpvTransport = 'Browser preview';
+    fpvTransport = wm.model_source === 'badas-rust-wasm-hyper-kernel' ? 'Rust WASM BADAS' : 'Browser preview';
   } else {
     fpvTransport = 'Camera only';
   }
@@ -869,15 +941,47 @@ function updateHud(now: number) {
   if (choice !== undefined && model) {
     text('wm-mode-detail', `Mode ${mode + 1} · ${(choice * 100).toFixed(1)}% · predicted speed ${model.speed_mps.toFixed(1)} m/s`);
   }
-  ($('fpv-heatmap-toggle') as HTMLButtonElement).disabled = Boolean(externalWsUrl);
+  const heatmapBtn = $('fpv-heatmap-toggle') as HTMLButtonElement;
+  heatmapBtn.disabled = Boolean(externalWsUrl);
+  heatmapBtn.hidden = Boolean(externalWsUrl);
   text('wm-risk-pct', wm ? `${(wm.collision_risk * 100).toFixed(0)}%` : '—');
   text('wm-steer-bias', wm ? `${wm.steering_rad >= 0 ? '+' : ''}${(wm.steering_rad * 180 / Math.PI).toFixed(2)}°` : '—');
   text('wm-latent-norm', wm ? `${wm.latent_norm.toFixed(2)} / ${wm.latent_delta.toFixed(2)}` : '—');
   const fusion = robot?.wm_fusion;
   const targetShift = fusion?.used_wm ? fusion.evasion_offset_m * 1000 : null;
-  text('pipe-steer-tag', targetShift === null ? 'Δy · v*' : `${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm`);
+  text('pipe-steer-tag', targetShift === null ? 'Δy · v* → SE(3)' : `${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm · ×${fusion!.speed_scale.toFixed(2)}`);
   text('target-shift', targetShift === null || !fusion ? 'Baseline' :
     `Δy ${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm · v ×${fusion.speed_scale.toFixed(2)}`);
+
+  // Update Vision spec box + Dedicated Causal Transform Bridge Card + 4-Corner Split-Mu loads
+  text('vision-window-tag', externalWsUrl
+    ? `Clip ${opticalStream.windowFill}/${CLIP_FRAMES}`
+    : `Ring ${wm?.window_fill ?? 0} / ${wm?.window_capacity ?? CLIP_FRAMES}`);
+  text('vision-fps-tag', wm ? `${wm.latency_ms.toFixed(1)} ms · #${wm.frame_seq}` : '—');
+  text('bridge-source-badge', fusion?.used_wm ? (wm?.model_source ?? 'World Model') : 'Nominal SE(3)');
+  text('bridge-wm-val', wm ? `δ=${wm.steering_rad >= 0 ? '+' : ''}${(wm.steering_rad * 180 / Math.PI).toFixed(1)}° · v=${wm.speed_mps.toFixed(2)}` : 'No WM input');
+  text('bridge-shift-val', targetShift === null || !fusion ? 'Δy +0.0 mm' : `Δy ${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm · ×${fusion.speed_scale.toFixed(2)}`);
+  text('bridge-xi-val', robot ? `||log||=${robot.lie_control.log_error_norm.toFixed(2)} · P=${robot.lie_control.power_w.toFixed(0)}W` : '—');
+  const bridgeShiftEl = document.getElementById('bridge-step-warp');
+  if (bridgeShiftEl) bridgeShiftEl.dataset.active = String(Boolean(fusion?.used_wm && Math.abs(targetShift ?? 0) > 1));
+
+  if (robot) {
+    const c = robot.mechanics.contact;
+    const flLoad = c.fl_load_n ?? c.front_load_n * 0.5;
+    const frLoad = c.fr_load_n ?? c.front_load_n * 0.5;
+    const rlLoad = c.rl_load_n ?? c.rear_load_n * 0.5;
+    const rrLoad = c.rr_load_n ?? c.rear_load_n * 0.5;
+    const setCorner = (id: string, muVal: number | undefined, loadVal: number) => {
+      const m = muVal ?? c.mu_floor;
+      text(id, `µ${m.toFixed(2)} · ${loadVal.toFixed(0)}N`);
+      const cell = document.getElementById(id)?.parentElement;
+      if (cell) cell.style.borderColor = m < 0.3 ? '#aa4f44' : '#22333b';
+    };
+    setCorner('corner-fl', c.fl_mu, flLoad);
+    setCorner('corner-fr', c.fr_mu, frLoad);
+    setCorner('corner-rl', c.rl_mu, rlLoad);
+    setCorner('corner-rr', c.rr_mu, rrLoad);
+  }
 
   drawLieDiagram(robot);
   drawFrictionCone(robot);
@@ -908,7 +1012,12 @@ function updateHud(now: number) {
     const wz = robot.velocity.angular_rps[2];
     text('lie-twist-readout', `vx=${lin[0].toFixed(2)} vy=${lin[1].toFixed(2)} ωz=${wz.toFixed(2)}`);
 
-    const acts = robot.mechanics.actuators;
+    const acts = robot.mechanics.actuators as Array<
+      | { name: string; force_n: number; max_force_n: number; velocity_mps: number; power_w: number }
+      | { name: string; torque_nm: number; max_torque_nm: number; omega_rps: number; power_w: number }
+    >;
+    const hasNativeForces = acts.some((a) => 'force_n' in a);
+    text('actuator-heading', hasNativeForces ? 'Body drive wrench' : 'Modeled actuator torques');
     const actuatorKey = `${robot.id}:${acts.map((a) => a.name).join(',')}`;
     const host = $('actuator-bars');
     if (actuatorKey !== renderedActuators) {
@@ -923,9 +1032,13 @@ function updateHud(now: number) {
     acts.forEach((a, idx) => {
       const valEl = document.getElementById(`act-val-${idx}`);
       const fillEl = document.getElementById(`act-fill-${idx}`);
-      if (valEl) valEl.textContent = `${a.torque_nm >= 0 ? '+' : ''}${a.torque_nm.toFixed(1)} N·m`;
+      const isForce = 'force_n' in a;
+      const eff = isForce ? a.force_n : a.torque_nm;
+      const cap = isForce ? a.max_force_n : a.max_torque_nm;
+      const unit = isForce ? ' N' : ' N·m';
+      if (valEl) valEl.textContent = `${eff >= 0 ? '+' : ''}${eff.toFixed(1)}${unit}`;
       if (fillEl) {
-        const frac = Math.max(-1, Math.min(1, a.torque_nm / Math.max(1, a.max_torque_nm * 0.4)));
+        const frac = Math.max(-1, Math.min(1, eff / Math.max(1, cap * 0.45)));
         const pct = Math.abs(frac) * 50;
         fillEl.style.left = frac >= 0 ? '50%' : `${50 - pct}%`;
         fillEl.style.width = `${Math.max(2, pct)}%`;
@@ -1033,7 +1146,10 @@ function findClearCameraAroundRobot(r: RobotPacket, targetH: number, dist: numbe
 function inspectionDockOverlap() {
   if (hideHud || viewMode !== 'inspect') return 0;
   const stage = $('viewport').getBoundingClientRect();
-  return Math.max(0, Math.min(stage.height * 0.55, stage.bottom - $('pipeline-dock').getBoundingClientRect().top));
+  const dock = $('pipeline-dock').getBoundingClientRect();
+  // On desktop the Causal Workbench sits in the right column cleanly beside #viewport (zero overlap)
+  if (dock.left >= stage.right - 4 || dock.top >= stage.bottom - 2 || dock.width === 0) return 0;
+  return Math.max(0, Math.min(stage.height * 0.55, stage.bottom - dock.top));
 }
 
 function followDistance(height: number) {
@@ -1467,11 +1583,22 @@ $('guides').addEventListener('click', () => {
 $('hide-hud').addEventListener('click', () => {
   hideHud = !hideHud;
   press($('hide-hud'), hideHud);
-  text('hide-hud', hideHud ? 'Show HUD' : 'Hide HUD');
+  text('hide-hud', hideHud ? 'Show Panel' : 'Hide Panel');
+  ($('workspace') as HTMLElement).dataset.hudHidden = String(hideHud);
   $('pipeline-dock').hidden = hideHud;
   needsResize = true;
   $('route-key').hidden = !showGuides || hideHud;
 });
+
+const mobileTabButtons = [...document.querySelectorAll<HTMLButtonElement>('#mobile-tabs button[data-tab]')];
+for (const btn of mobileTabButtons) {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab ?? 'vision';
+    ($('workspace') as HTMLElement).dataset.mobileTab = tab;
+    for (const b of mobileTabButtons) b.setAttribute('aria-selected', String(b === btn));
+    needsResize = true;
+  });
+}
 
 function stop() {
   shuttingDown = true;

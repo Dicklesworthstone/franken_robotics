@@ -367,6 +367,209 @@ function finishGlazing(model) {
   });
 }
 
+function makeSafetyLaneTexture(chevron = false) {
+  const w = 128;
+  const h = 32;
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      let yellow = true;
+      if (chevron) {
+        yellow = ((x + y) % 32) < 16;
+      } else {
+        yellow = (x % 32) < 22;
+      }
+      data[idx] = yellow ? 245 : 30;
+      data[idx + 1] = yellow ? 182 : 36;
+      data[idx + 2] = yellow ? 36 : 42;
+      data[idx + 3] = chevron ? 210 : yellow ? 195 : 0;
+    }
+  }
+  const tex = new THREE.DataTexture(data, w, h);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function addRichKitchenProps(scene, width, depth, ceiling) {
+  const props = new THREE.Group();
+  props.name = 'commissary_rich_props';
+
+  const stainless = new THREE.MeshStandardMaterial({
+    color: 0xd0dae2,
+    metalness: 0.84,
+    roughness: 0.24,
+  });
+  const ductSteel = new THREE.MeshStandardMaterial({
+    color: 0x9aa8b4,
+    metalness: 0.72,
+    roughness: 0.36,
+  });
+  const hangerIron = new THREE.MeshStandardMaterial({color: 0x3b454e, metalness: 0.55, roughness: 0.45});
+  const chrome = new THREE.MeshStandardMaterial({color: 0xf1f5f9, metalness: 0.94, roughness: 0.12});
+  const cuttingWhite = new THREE.MeshStandardMaterial({color: 0xf4f6f8, roughness: 0.55, metalness: 0.02});
+  const cuttingGreen = new THREE.MeshStandardMaterial({color: 0x22c55e, roughness: 0.48, metalness: 0.04});
+  const cambroBlue = new THREE.MeshStandardMaterial({color: 0x1d4ed8, roughness: 0.36, metalness: 0.08});
+  const cambroSlate = new THREE.MeshStandardMaterial({color: 0x334155, roughness: 0.42, metalness: 0.12});
+  const copperRim = new THREE.MeshStandardMaterial({color: 0xd97706, metalness: 0.82, roughness: 0.28});
+
+  const ledCold = new THREE.MeshStandardMaterial({
+    color: 0x102833,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+  });
+  const ledHot = new THREE.MeshStandardMaterial({
+    color: 0x2b1212,
+    emissive: 0xf97316,
+    emissiveIntensity: 1.65,
+    roughness: 0.2,
+  });
+  const hoodStrip = new THREE.MeshStandardMaterial({
+    color: 0xfff7ed,
+    emissive: 0xffedd5,
+    emissiveIntensity: 1.35,
+    roughness: 0.2,
+  });
+
+  // 1. Floor central AGV safety highway striping & receiving-dock caution chevron apron (y = 0.011, non-coplanar)
+  const laneTex = makeSafetyLaneTexture(false);
+  laneTex.repeat.set(9, 1);
+  const laneMat = new THREE.MeshStandardMaterial({
+    map: laneTex,
+    roughness: 0.52,
+    metalness: 0.04,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
+  });
+  const laneGeo = new THREE.PlaneGeometry(16.6, 0.09);
+  for (const xPos of [6.32, 8.40]) {
+    const line = new THREE.Mesh(laneGeo, laneMat);
+    line.rotation.x = -Math.PI / 2;
+    line.rotation.z = Math.PI / 2;
+    line.position.set(xPos, 0.011, -9.8);
+    props.add(line);
+  }
+  const chevTex = makeSafetyLaneTexture(true);
+  chevTex.repeat.set(4, 1);
+  const chevMat = new THREE.MeshStandardMaterial({
+    map: chevTex,
+    roughness: 0.55,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
+  });
+  const dockApron = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.42), chevMat);
+  dockApron.rotation.x = -Math.PI / 2;
+  dockApron.position.set(7.36, 0.012, -0.58);
+  props.add(dockApron);
+
+  // 2. Overhead Type-I Exhaust Hoods & Brushed Spiral Ductwork (INTERIOR_LAYER so overview stays unobstructed)
+  const overhead = new THREE.Group();
+  const pipeGeo = new THREE.CylinderGeometry(0.22, 0.22, 1, 14);
+  const hotDuct = new THREE.Mesh(pipeGeo, ductSteel);
+  hotDuct.rotation.x = Math.PI / 2;
+  hotDuct.scale.set(1, 7.6, 1);
+  hotDuct.position.set(14.1, ceiling - 0.62, -13.4);
+  overhead.add(hotDuct);
+
+  const prepDuct = new THREE.Mesh(pipeGeo, ductSteel);
+  prepDuct.rotation.x = Math.PI / 2;
+  prepDuct.scale.set(0.82, 6.2, 0.82);
+  prepDuct.position.set(3.9, ceiling - 0.56, -14.1);
+  overhead.add(prepDuct);
+
+  // Threaded hanger drops
+  for (const [hx, hz] of [[14.1, -10.5], [14.1, -15.8], [3.9, -11.6], [3.9, -16.4]]) {
+    const rod = box(overhead, hangerIron, [0.03, 0.42, 0.03], [hx, ceiling - 0.22, hz]);
+    rod.castShadow = false;
+  }
+
+  // Stainless Type-I grease canopy above combi-rollin & steam-kettle bays
+  const canopyA = box(overhead, stainless, [1.52, 0.48, 2.95], [14.32, 2.52, -11.15]);
+  canopyA.castShadow = true;
+  box(overhead, hoodStrip, [0.10, 0.025, 2.55], [13.78, 2.275, -11.15]);
+  const canopyB = box(overhead, stainless, [1.56, 0.48, 3.25], [14.12, 2.48, -15.55]);
+  canopyB.castShadow = true;
+  box(overhead, hoodStrip, [0.10, 0.025, 2.85], [13.56, 2.235, -15.55]);
+  overhead.traverse(obj => obj.layers.set(INTERIOR_LAYER));
+  props.add(overhead);
+
+  // 3. Illuminated Digital Thermostats & Chrome Latch Hardware on Coolers / Freezers / Combis / Holding Cabs
+  const panels = [
+    {x: 4.888, y: 1.56, z: -1.65, mat: ledCold, latchZ: -2.02},
+    {x: 4.278, y: 1.56, z: -5.85, mat: ledCold, latchZ: -6.22},
+    {x: 14.118, y: 1.42, z: -10.85, mat: ledHot, latchZ: -10.52},
+    {x: 14.118, y: 1.42, z: -12.20, mat: ledHot, latchZ: -11.88},
+    {x: 12.456, y: 1.48, z: -10.27, mat: ledHot, latchZ: -10.12},
+    {x: 12.456, y: 1.48, z: -11.17, mat: ledHot, latchZ: -11.02},
+  ];
+  for (const p of panels) {
+    box(props, hangerIron, [0.018, 0.14, 0.22], [p.x, p.y, p.z]);
+    box(props, p.mat, [0.008, 0.055, 0.14], [p.x + (p.x < 7 ? 0.008 : -0.008), p.y + 0.015, p.z]);
+    box(props, chrome, [0.028, 0.26, 0.032], [p.x + (p.x < 7 ? 0.012 : -0.012), p.y - 0.34, p.latchZ]);
+  }
+
+  // 4. Commercial Prep-Table Culinary Props positioned on open tabletops without overlapping GLB slicers/boards
+  const panGeo = new THREE.BoxGeometry(0.42, 0.09, 0.28);
+  const stockGeo = new THREE.CylinderGeometry(0.135, 0.125, 0.22, 16);
+  const lidGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.015, 16);
+  const boardGeo = new THREE.BoxGeometry(0.40, 0.020, 0.28);
+  const toteGeo = new THREE.BoxGeometry(0.48, 0.30, 0.38);
+
+  const prepSpots = [
+    {x: 3.24, z: -11.98, pot: true},
+    {x: 6.20, z: -11.98, pot: false},
+    {x: 3.24, z: -14.11, pot: false},
+    {x: 6.20, z: -14.11, pot: true},
+  ];
+  for (const t of prepSpots) {
+    const board = new THREE.Mesh(boardGeo, t.pot ? cuttingGreen : cuttingWhite);
+    board.position.set(t.x - 0.14, 0.925, t.z + 0.12);
+    board.castShadow = true;
+    const pan = new THREE.Mesh(panGeo, stainless);
+    pan.position.set(t.x + 0.06, 0.960, t.z - 0.12);
+    pan.castShadow = true;
+    props.add(board, pan);
+    if (t.pot) {
+      const pot = new THREE.Mesh(stockGeo, stainless);
+      pot.position.set(t.x - 0.12, 1.026, t.z - 0.12);
+      pot.castShadow = true;
+      const lid = new THREE.Mesh(lidGeo, chrome);
+      lid.position.set(t.x - 0.12, 1.142, t.z - 0.12);
+      const knob = box(props, copperRim, [0.055, 0.024, 0.022], [t.x - 0.12, 1.162, t.z - 0.12]);
+      props.add(pot, lid, knob);
+    }
+  }
+
+  // Insulated Catering Cambro Carrier Totes resting directly on verified GLB tabletops
+  // (`dish-soiled-table` [9.35..10.569, 18.745..19.507, 0.914] & `dish-clean-table` [11.85..13.069, 18.745..19.507, 0.914])
+  for (const [tx, tz, mat] of [
+    [9.72, -19.12, cambroBlue],
+    [10.26, -19.12, stainless],
+    [12.18, -19.12, cambroSlate],
+    [12.74, -19.12, cambroBlue],
+  ]) {
+    const tote = new THREE.Mesh(toteGeo, mat);
+    tote.position.set(tx, 0.914 + 0.15, tz);
+    tote.castShadow = true;
+    props.add(tote);
+  }
+
+  scene.add(props);
+  return props;
+}
+
 function makeWayfinding(stateMetadata) {
   const group = new THREE.Group();
   const waypoints = stateMetadata.speed_rack_corridor_proof.waypoints_m;
@@ -452,6 +655,7 @@ export async function loadKitchen() {
   box(scene, matte(0x2e3942), [width + 0.72, 0.28, depth + 0.72], [width / 2, -0.27, -depth / 2]).receiveShadow = true;
   box(scene, matte(0x1b252d), [140, 0.1, 140], [width / 2, -0.46, -depth / 2]).receiveShadow = true;
   addLighting(scene, width, depth, ceiling);
+  addRichKitchenProps(scene, width, depth, ceiling);
   const wayfinding = makeWayfinding(metadata);
   scene.add(wayfinding.group);
 
@@ -527,8 +731,15 @@ export async function loadKitchen() {
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   let deployment = 0;
+  let wetTime = 0;
   function updateHazards(state, dt) {
     wetSpill.visible = Boolean(state?.hazards?.wet_floor);
+    if (wetSpill.visible) {
+      wetTime += Math.max(0, dt || 0.016);
+      wetMesh.material.emissive.setHex(0x164e63);
+      wetMesh.material.emissiveIntensity = 0.22 + 0.14 * Math.sin(wetTime * 3.1);
+      wetMesh.material.roughness = 0.04 + 0.03 * Math.cos(wetTime * 2.3);
+    }
     for (const hinge of doors) {
       const {hazard, door, rest, joint, axis} = hinge;
       const goal = state?.hazards?.[hazard] ? joint.angle_max_rad : joint.angle_min_rad;

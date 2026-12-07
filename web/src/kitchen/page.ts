@@ -4,14 +4,14 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
   const path = "/kitchen/";
   const full = "Commissary Kitchen · FrankenRobotics";
   const description =
-    "Select a robot in a FrankenThreeD commissary kitchen, look through its eye camera, and inspect contact forces and SE(3) control. The local demo connects the camera to the BADAS 3.0 checkpoint.";
+    "Select any FrankenRobotics robot inside the FrankenThreeD commissary kitchen, inspect live onboard BADAS predictions, and observe bounded SE(3) Lie control and FrankenSim contact forces.";
 
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#11191f">
+  <meta name="theme-color" content="#0c1318">
   <title>${escape(full)}</title>
   <meta name="description" content="${escape(description)}">
   <link rel="canonical" href="${origin + path}">
@@ -31,6 +31,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
   <meta name="twitter:image" content="${host + o.share.src}">
   <meta name="twitter:image:alt" content="${escape(o.share.alt)}">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <script type="module" src="${escape(o.appScript)}"></script>
   <script type="importmap">
     {
       "imports": {
@@ -45,238 +46,730 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
   <style>
     :root {
       color-scheme: dark;
-      --ink: #eef1e9;
-      --muted: #a4b3b8;
-      --dim: #7b8c92;
-      --surface: #131d23;
-      --panel: #0e171de8;
-      --line: #2c3d44;
+      --bg: #0c1318;
+      --surface: #111b22;
+      --surface-2: #16232c;
+      --panel: rgba(13, 21, 27, 0.94);
+      --line: #253842;
+      --line-hi: #3a5664;
+      --ink: #f0f4ee;
+      --muted: #b6c6cb;
+      --dim: #8ba2aa;
       --warm: #f2c37f;
       --mint: #5df2be;
+      --sky: #60c8ff;
       --risk-hi: #ff695d;
-      --mono: ui-monospace, "SF Mono", Consolas, monospace;
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono Variable", Consolas, monospace;
       font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #11191f;
+      background: var(--bg);
       color: var(--ink);
     }
     * { box-sizing: border-box; }
-    body { margin: 0; min-width: 300px; }
+    html, body { margin: 0; padding: 0; min-width: 300px; background: var(--bg); }
     button, select { font: inherit; }
     button, select {
-      border: 1px solid var(--line); background: #1a272e; color: var(--ink);
-      border-radius: 6px; min-height: 33px;
+      border: 1px solid var(--line);
+      background: #17242c;
+      color: var(--ink);
+      border-radius: 7px;
+      min-height: 34px;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
     }
     button { cursor: pointer; }
-    button:hover:not(:disabled), select:hover:not(:disabled) { background: #273841; border-color: #52717a; }
-    button:disabled, select:disabled { opacity: .53; cursor: default; }
+    button:hover:not(:disabled), select:hover:not(:disabled) {
+      background: #22343f;
+      border-color: var(--line-hi);
+    }
+    button:disabled, select:disabled { opacity: .48; cursor: default; }
     :focus-visible { outline: 2px solid var(--warm); outline-offset: 2px; }
     .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
     .muted { color: var(--muted); }
-    .eyebrow { margin: 0; color: var(--dim); font: 600 9px/1.2 var(--mono); text-transform: uppercase; letter-spacing: .11em; }
+    .eyebrow {
+      margin: 0;
+      color: var(--dim);
+      font: 600 10px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: .1em;
+    }
+
+    /* Top Header */
     .top {
-      position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between;
-      min-height: 64px; gap: 12px; padding: 8px 18px; border-bottom: 1px solid var(--line);
-      background: #11191f;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 58px;
+      gap: 12px;
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--line);
+      background: #0d151be8;
+      backdrop-filter: blur(10px);
     }
-    .identity { display: flex; gap: 12px; align-items: center; }
+    .identity { display: flex; gap: 12px; align-items: center; min-width: 0; }
     .mark {
-      flex: none; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid #685437;
-      border-radius: 9px; background: #2b261f; color: var(--warm); font: 700 13px var(--mono); text-decoration: none;
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      border: 1px solid #755b39;
+      border-radius: 9px;
+      background: linear-gradient(155deg, #2d261d, #1c1813);
+      color: var(--warm);
+      font: 700 13px var(--mono);
+      text-decoration: none;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
     }
-    h1 { font-size: clamp(16px, 1.9vw, 21px); font-weight: 660; letter-spacing: -.03em; margin: 2px 0 0; }
-    .site-links { display: flex; gap: 10px; align-items: center; font-size: 11px; }
+    h1 { font-size: clamp(16px, 1.5vw, 20px); font-weight: 680; letter-spacing: -.025em; margin: 1px 0 0; }
+    .site-links { display: flex; gap: 11px; align-items: center; font-size: 11px; flex-wrap: wrap; }
     .site-links a { color: var(--muted); text-decoration: none; }
     .site-links a:hover { color: var(--warm); text-decoration: underline; }
     .status-track { display: flex; flex-wrap: wrap; justify-content: end; gap: 7px; }
     .pill {
-      display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 4px 9px;
-      min-height: 26px; border: 1px solid var(--line); border-radius: 5px; background: #182329;
-      color: var(--muted); font: 500 10px var(--mono);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      padding: 5px 10px;
+      min-height: 28px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: #142027;
+      color: var(--muted);
+      font: 500 10.5px var(--mono);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
     }
-    .lamp { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #d5a85f; }
-    [data-live="true"] .lamp { background: #8aeaac; box-shadow: 0 0 9px #8aeaac80; }
-    .workspace { display: grid; grid-template-columns: 262px minmax(0, 1fr); height: calc(100dvh - 64px); min-height: 600px; }
-    .rail { padding: 12px; background: var(--surface); border-right: 1px solid var(--line); overflow: auto; }
+    .lamp { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #d5a85f; }
+    [data-live="true"] .lamp { background: var(--mint); box-shadow: 0 0 10px #5df2be99; }
+
+    /* Desktop 3-Zone Command Workstation */
+    .workspace {
+      display: grid;
+      grid-template-columns: 262px minmax(0, 1fr) 480px;
+      height: calc(100dvh - 58px);
+      min-height: 620px;
+    }
+    .workspace[data-hud-hidden="true"] {
+      grid-template-columns: 262px minmax(0, 1fr) 0px;
+    }
+    @media (max-width: 1239px) and (min-width: 861px) {
+      .workspace { grid-template-columns: 232px minmax(0, 1fr) 392px; }
+      .workspace[data-hud-hidden="true"] { grid-template-columns: 232px minmax(0, 1fr) 0px; }
+    }
+
+    /* Left Rail */
+    .rail {
+      padding: 12px 13px;
+      background: var(--surface);
+      border-right: 1px solid var(--line);
+      overflow-y: auto;
+      scrollbar-width: thin;
+    }
     .rail section + section { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--line); }
-    h2 { margin: 0 0 7px; font-size: 11.5px; font-weight: 660; }
-    .section-title { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
+    h2 { margin: 0 0 7px; font-size: 12px; font-weight: 660; letter-spacing: -.01em; }
+    .section-title { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 7px; }
     .section-title h2 { margin: 0; }
-    .fleet { display: grid; gap: 5px; }
+    .fleet { display: grid; gap: 6px; }
     .robot-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: stretch; }
     .robot {
-      display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 7px;
-      width: 100%; text-align: left; padding: 6px 8px; background: #172229; min-height: 42px;
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      text-align: left;
+      padding: 7px 9px;
+      background: #152128;
+      min-height: 44px;
+      border-left: 3px solid transparent;
     }
-    .robot[aria-pressed="true"] { border-color: var(--robot); background: #233138; }
-    .robot-remove { min-height: 42px; padding: 0 8px; font: 600 11px var(--mono); color: var(--muted); }
+    .robot[aria-pressed="true"] {
+      border-color: var(--robot);
+      border-left-width: 3px;
+      background: #1d2d35;
+      box-shadow: 0 4px 14px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.06);
+    }
+    .robot-remove { min-height: 44px; padding: 0 10px; font: 600 13px var(--mono); color: var(--muted); }
     .robot-icon {
-      display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--robot);
-      color: var(--robot); border-radius: 5px; font: 700 8.5px var(--mono);
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      border: 1px solid var(--robot);
+      color: var(--robot);
+      border-radius: 6px;
+      font: 700 9.5px var(--mono);
+      background: #0d161b;
     }
-    .robot-name { display: block; font-size: 11px; font-weight: 680; line-height: 1.2; }
-    .robot-drive { display: block; color: var(--muted); font-size: 9px; margin-top: 1px; }
-    .robot-speed { font: 10px var(--mono); color: var(--muted); }
+    .robot-name { display: block; font-size: 11.5px; font-weight: 670; line-height: 1.2; }
+    .robot-drive { display: block; color: var(--muted); font-size: 9.5px; margin-top: 2px; }
+    .robot-speed { font: 600 10.5px var(--mono); color: var(--muted); }
     .catalog { display: grid; gap: 6px; }
-    .catalog select { width: 100%; padding: 0 7px; font-size: 11px; }
+    .catalog select { width: 100%; padding: 0 8px; font-size: 11.5px; min-height: 36px; }
     .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .btn-row button { font-size: 10.5px; padding: 0 6px; font-weight: 620; }
-    .btn-accent { background: #1d3531; border-color: #3f8472; color: #b5f8e2; }
+    .btn-row button { font-size: 11px; padding: 0 8px; font-weight: 620; min-height: 36px; }
+    .btn-accent { background: #18342f; border-color: #3d8774; color: #bbf9e4; }
     .goals { display: grid; gap: 6px; }
-    .goals select, .goals button { width: 100%; padding: 0 8px; font-size: 11px; }
-    .goals button { background: #3c3023; border-color: #7e6341; color: #ffdbab; font-weight: 660; }
-    .scenario-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
-    .scenario-grid button { min-height: 29px; padding: 0 6px; font: 600 9.5px var(--mono); background: #19262e; }
-    .scenario-grid button[aria-pressed="true"] { border-color: var(--mint); background: #163029; color: var(--mint); }
-    .hazards { display: grid; gap: 5px; }
+    .goals select, .goals button { width: 100%; padding: 0 9px; font-size: 11.5px; min-height: 36px; }
+    .goals button { background: #3b2f21; border-color: #826643; color: #ffdeae; font-weight: 660; }
+    .scenario-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .scenario-grid button { min-height: 34px; padding: 0 6px; font: 600 10px var(--mono); background: #16232b; }
+    .scenario-grid button[aria-pressed="true"] { border-color: var(--mint); background: #15332b; color: var(--mint); }
+    .hazards { display: grid; gap: 6px; }
     .hazards button {
-      display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 5px;
-      padding: 0 8px; font-size: 10.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      gap: 6px;
+      padding: 6px 9px;
+      font-size: 11px;
+      min-height: 36px;
     }
-    .hazards button[aria-pressed="true"] { background: #432a24; border-color: #a8634a; color: #ffd4bc; }
-    .switch { width: 20px; height: 10px; border-radius: 20px; background: #46555b; padding: 2px; flex: none; }
-    .switch::before { content: ""; display: block; width: 6px; height: 6px; border-radius: 50%; background: #c9d3d4; }
-    [aria-pressed="true"] .switch { background: #ac5137; }
-    [aria-pressed="true"] .switch::before { transform: translateX(10px); background: #ffe5d5; }
+    .hazards button[aria-pressed="true"] { background: #3f2722; border-color: #aa624a; color: #ffd7c0; }
+    .switch { width: 24px; height: 12px; border-radius: 20px; background: #435359; padding: 2px; flex: none; }
+    .switch::before { content: ""; display: block; width: 8px; height: 8px; border-radius: 50%; background: #ced8d9; transition: transform 120ms ease; }
+    [aria-pressed="true"] .switch { background: #b45339; }
+    [aria-pressed="true"] .switch::before { transform: translateX(12px); background: #ffe8db; }
 
-    .stage { position: relative; isolation: isolate; overflow: hidden; min-height: 0; background: #19242c; }
+    /* Center 3D Stage — Unobstructed on Desktop */
+    .stage { position: relative; isolation: isolate; overflow: hidden; min-height: 0; background: #141f27; }
     #viewport, #viewport canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
     #viewport canvas { touch-action: none; }
     .stage-bar {
-      position: absolute; top: 10px; left: 12px; right: 12px; display: flex; justify-content: space-between;
-      align-items: flex-start; gap: 8px; pointer-events: none; z-index: 2;
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      pointer-events: none;
+      z-index: 2;
     }
     .view-controls { display: flex; flex-wrap: wrap; justify-content: end; gap: 5px; }
     .view-controls button {
-      pointer-events: auto; padding: 0 9px; min-height: 29px; font: 500 10px var(--mono);
-      background: #111b22f2; border-color: #3c4e56;
+      pointer-events: auto;
+      padding: 0 10px;
+      min-height: 32px;
+      font: 500 10.5px var(--mono);
+      background: rgba(14, 23, 29, 0.9);
+      border-color: #364b54;
+      backdrop-filter: blur(8px);
     }
-    .view-controls button[aria-pressed="true"] { color: var(--warm); border-color: #8e734c; }
-    .view-info { background: #111b22e8; padding: 6px 9px; border-radius: 5px; border: 1px solid var(--line); }
-    .view-info strong { font-size: 11px; }
+    .view-controls button[aria-pressed="true"] { color: var(--warm); border-color: #93764d; background: #26221ae6; }
+    .view-info {
+      background: rgba(14, 23, 29, 0.88);
+      padding: 7px 11px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      backdrop-filter: blur(8px);
+    }
+    .view-info strong { font-size: 11.5px; }
     .view-info .eyebrow { margin-top: 2px; }
     .overlay[hidden] { display: none !important; }
-    #route-key { position: absolute; top: 62px; left: 12px; padding: 4px 8px; border-radius: 4px; background: #111b22d9; font: 9px var(--mono); color: #d8e6e4; pointer-events: none; }
-    #route-key i { font-style: normal; margin-left: 5px; }
+    #route-key {
+      position: absolute;
+      left: 12px;
+      bottom: 12px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: rgba(13, 21, 27, 0.86);
+      backdrop-filter: blur(8px);
+      font: 10px var(--mono);
+      color: var(--muted);
+      pointer-events: none;
+      z-index: 2;
+    }
+    #route-key i { font-style: normal; margin-left: 7px; font-weight: 700; }
     #fleet-pins { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
     .pin-chip {
-      position: absolute; pointer-events: auto; transform: translate(-50%, -100%);
-      background: #0f181ee8; border: 1px solid var(--pin, var(--line));
-      border-radius: 5px; padding: 2px 6px; min-height: 20px; font: 620 9.5px var(--mono);
-      color: var(--pin, var(--ink)); white-space: nowrap; box-shadow: 0 4px 12px #0007;
+      position: absolute;
+      pointer-events: auto;
+      transform: translate(-50%, -100%);
+      background: #0d161ce8;
+      border: 1px solid var(--pin, var(--line));
+      border-radius: 6px;
+      padding: 3px 7px;
+      min-height: 22px;
+      font: 620 10px var(--mono);
+      color: var(--pin, var(--ink));
+      white-space: nowrap;
+      box-shadow: 0 4px 14px #0008;
     }
-    .pin-chip[data-focal="true"] { background: #18272ff5; border-width: 1.5px; font-weight: 700; z-index: 2; }
-    .pin-chip:not([data-focal="true"]) { opacity: .82; }
-    .pin-chip::after { content: ""; position: absolute; top: 100%; left: 50%; height: 7px; width: 1px; background: var(--pin, var(--warm)); }
+    .pin-chip[data-focal="true"] { background: #182730f7; border-width: 1.5px; font-weight: 700; z-index: 2; }
+    .pin-chip:not([data-focal="true"]) { opacity: .84; }
+    .pin-chip::after { content: ""; position: absolute; top: 100%; left: 50%; height: 8px; width: 1px; background: var(--pin, var(--warm)); }
 
     @keyframes flowPulse {
-      0%, 100% { opacity: .55; transform: translateX(0); }
-      50% { opacity: 1; transform: translateX(3px); }
+      0%, 100% { opacity: .65; }
+      50% { opacity: 1; }
     }
 
-    /* Causal Closed-Loop Dock */
+    /* Right Closed-Loop Causal Workbench (Desktop High-Resolution Showcase) */
     .pipeline-dock {
-      position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 2;
-      display: grid; grid-template-columns: 188px 64px 242px 64px minmax(360px, 1fr); gap: 4px;
-      align-items: end; pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px 16px;
+      background: linear-gradient(180deg, #0f181f 0%, #0b1217 100%);
+      border-left: 1px solid var(--line);
+      overflow-y: auto;
+      overflow-x: hidden;
+      min-height: 0;
+      scrollbar-width: thin;
     }
+    .pipeline-dock[hidden] { display: none !important; }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 11px 12px;
+      min-width: 0;
+      box-shadow: 0 8px 24px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.05);
+    }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .card-head strong { font-size: 12.5px; font-weight: 680; letter-spacing: -.01em; color: var(--ink); }
+    .card-head button { min-height: 28px; padding: 0 9px; font: 600 10px var(--mono); }
+    .card-head button[aria-pressed="true"] { border-color: var(--mint); color: var(--mint); background: #153129; }
+    .flow-tag { color: var(--mint); font: 600 10px var(--mono); }
+
+    /* Causal Connectors */
     .pipe-link {
-      display: grid; place-items: center; align-self: center; gap: 2px;
-      color: var(--mint); font: 700 10px var(--mono); text-shadow: 0 0 8px #5df2be99;
-      animation: flowPulse 1.1s ease-in-out infinite;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      background: #102124;
+      border: 1px solid #264d47;
+      color: var(--mint);
+      font: 600 10px var(--mono);
+      animation: flowPulse 1.6s ease-in-out infinite;
     }
     .pipe-tag {
-      background: #102421e8; border: 1px solid #2b6859; color: #9cf8dc;
-      border-radius: 4px; padding: 1px 4px; font: 600 8px var(--mono); white-space: nowrap;
+      background: #16322d;
+      border: 1px solid #357d6c;
+      color: #a7fae0;
+      border-radius: 5px;
+      padding: 2px 7px;
+      font: 650 10px var(--mono);
+      white-space: nowrap;
     }
-    .card {
-      pointer-events: auto; background: var(--panel); border: 1px solid #3c545d;
-      border-radius: 8px; padding: 8px 9px; box-shadow: 0 10px 28px #0009;
-      backdrop-filter: blur(7px);
-    }
-    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 5px; }
-    .card-head strong { font-size: 10.5px; letter-spacing: -.01em; }
-    .card-head button { min-height: 22px; padding: 0 6px; font: 500 9px var(--mono); }
-    .card-head button[aria-pressed="true"] { border-color: var(--mint); color: var(--mint); background: #163029; }
-    .flow-tag { color: var(--mint); font: 600 9px var(--mono); }
+    .pipe-arrow { color: var(--warm); font-weight: 700; letter-spacing: .04em; }
 
+    /* 1. Large Eye Camera Module */
+    .vision-split {
+      display: grid;
+      grid-template-columns: minmax(156px, 212px) minmax(0, 1fr);
+      gap: 11px;
+      align-items: stretch;
+    }
     .screen {
-      position: relative; display: grid; aspect-ratio: 1; border: 1px solid #30424b; border-radius: 4px;
-      overflow: hidden; background: #0e171a;
+      position: relative;
+      display: grid;
+      align-self: start;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      aspect-ratio: 1;
+      border: 1px solid #344a55;
+      border-radius: 7px;
+      overflow: hidden;
+      background: #091015;
     }
-    #fpv-canvas, #fpv-overlay-canvas { grid-area: 1 / 1; width: 100%; height: 100%; display: block; }
+    #fpv-canvas, #fpv-overlay-canvas { grid-area: 1 / 1; width: 100%; height: 100%; min-width: 0; min-height: 0; display: block; }
     #fpv-overlay-canvas { pointer-events: none; opacity: 0.78; }
-    .screen-id { position: absolute; bottom: 5px; left: 5px; background: #10191fe6; padding: 2px 5px; font-size: 9px; border-radius: 3px; border: 1px solid #334952; }
-    .reticle { pointer-events: none; position: absolute; inset: 42% 42%; display: grid; place-items: center; }
+    .screen-id {
+      position: absolute;
+      bottom: 6px;
+      left: 6px;
+      background: #0d161ce8;
+      padding: 3px 6px;
+      font-size: 9.5px;
+      border-radius: 4px;
+      border: 1px solid #334952;
+    }
+    .reticle { pointer-events: none; position: absolute; inset: 40% 40%; display: grid; place-items: center; }
     .reticle::before, .reticle::after { content: ""; grid-area: 1 / 1; background: #fff9; box-shadow: 0 0 4px #111b; }
-    .reticle::before { width: 12px; height: 1px; }
-    .reticle::after { width: 1px; height: 12px; }
-    .monitor-footer { margin-top: 5px; display: flex; justify-content: space-between; gap: 4px; color: var(--muted); font: 500 9px var(--mono); }
-    #fpv-status { display: flex; align-items: center; gap: 4px; }
+    .reticle::before { width: 14px; height: 1.5px; }
+    .reticle::after { width: 1.5px; height: 14px; }
+    .vision-meta {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 7px;
+      background: #0c1419;
+      border: 1px solid #22333b;
+    }
+    .vision-desc { margin: 0; font-size: 11px; line-height: 1.4; color: var(--muted); }
+    .vision-kv { display: grid; gap: 5px; font: 10.5px var(--mono); }
+    .vision-kv div { display: flex; justify-content: space-between; gap: 6px; border-top: 1px solid #1d2c33; padding-top: 4px; }
+    .vision-kv span { color: var(--dim); }
+    .vision-kv b { color: var(--ink); font-weight: 600; }
+    .monitor-footer {
+      margin-top: 8px;
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      color: var(--muted);
+      font: 500 10.5px var(--mono);
+    }
+    #fpv-status { display: flex; align-items: center; gap: 5px; }
 
-    .wm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .wm-box { display: grid; gap: 3px; }
-    .wm-box canvas { width: 100%; aspect-ratio: 1; border: 1px solid #2b3c44; border-radius: 4px; background: #091115; display: block; }
-    #wm-spark-canvas { width: 100%; height: 26px; margin-top: 5px; border: 1px solid #24353d; border-radius: 4px; background: #091115; display: block; }
-    .wm-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 6px; margin-top: 5px; font: 9px/1.25 var(--mono); }
-    .wm-stats span { color: var(--dim); display: block; }
-    .wm-stats b { color: var(--ink); font-weight: 600; font-size: 10px; }
-    #wm-mode-detail { margin: 5px 0 0; color: var(--mint); font: 9px/1.4 var(--mono); }
+    /* 2. Large BADAS World Model Module */
+    .wm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .wm-box { display: grid; gap: 5px; }
+    .wm-box canvas {
+      width: 100%;
+      aspect-ratio: 1;
+      border: 1px solid #2b3f48;
+      border-radius: 7px;
+      background: #081014;
+      display: block;
+    }
+    #wm-spark-canvas {
+      width: 100%;
+      height: 40px;
+      margin-top: 8px;
+      border: 1px solid #243740;
+      border-radius: 6px;
+      background: #081014;
+      display: block;
+    }
+    .wm-modes-list {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 5px;
+      margin-top: 7px;
+    }
+    .wm-mode-pill {
+      padding: 4px 6px;
+      border-radius: 5px;
+      background: #0e181d;
+      border: 1px solid #24363e;
+      font: 9.5px/1.25 var(--mono);
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 4px;
+    }
+    .wm-mode-pill[data-chosen="true"] {
+      border-color: var(--mint);
+      background: #132d27;
+      color: var(--mint);
+      font-weight: 700;
+    }
+    .wm-mode-pill[data-lawful="false"] { border-color: #7e332d; color: #ff9c94; }
+    .wm-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+    .wm-stat-box {
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: #0c151a;
+      border: 1px solid #22333b;
+      font: 10px/1.3 var(--mono);
+    }
+    .wm-stat-box span { color: var(--dim); display: block; font-size: 9.5px; }
+    .wm-stat-box b { color: var(--ink); font-weight: 680; font-size: 13px; margin-top: 2px; display: block; }
+    #wm-mode-detail { margin: 7px 0 0; color: var(--mint); font: 10.5px/1.4 var(--mono); }
 
-    .telemetry-split { display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 10px; align-items: start; }
-    .dual-canvas-row { display: grid; grid-template-columns: 112px 86px; gap: 6px; }
-    .lie-diagram-wrap { display: grid; gap: 3px; }
-    #lie-diagram-canvas { width: 112px; height: 112px; border: 1px solid #2b3c44; border-radius: 4px; background: #091115; display: block; }
-    #friction-cone-canvas { width: 86px; height: 112px; border: 1px solid #2b3c44; border-radius: 4px; background: #091115; display: block; }
+    /* Dedicated Causal Bridge Card: World Model -> SE(3) Control Transform */
+    .bridge-card {
+      background: linear-gradient(135deg, #101e23 0%, #14222b 100%);
+      border-color: #2f5759;
+    }
+    .bridge-chain {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .bridge-step {
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: #0b1419;
+      border: 1px solid #253d46;
+      font: 10px/1.3 var(--mono);
+    }
+    .bridge-step span { display: block; color: var(--dim); font-size: 9px; text-transform: uppercase; letter-spacing: .06em; }
+    .bridge-step strong { display: block; color: var(--warm); font-size: 11.5px; margin-top: 2px; }
+    .bridge-step[data-active="true"] strong { color: var(--mint); }
+    .bridge-formula { margin: 7px 0 0; color: var(--muted); font: 10px/1.35 var(--mono); }
+
+    /* 3 & 4. Large SE(3) Lie Group Control + FrankenSim Contact Mechanics */
+    .dual-canvas-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .lie-diagram-wrap { display: grid; gap: 5px; }
+    #lie-diagram-canvas, #friction-cone-canvas {
+      width: 100%;
+      aspect-ratio: 1.18;
+      border: 1px solid #2b3f48;
+      border-radius: 7px;
+      background: #081014;
+      display: block;
+    }
     .telemetry-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-    .telemetry-head h2 { margin: 0; font-size: 11.5px; }
-    #mission { margin: 1px 0 5px; font-size: 9.5px; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 6px; margin: 0 0 5px; }
-    .kpi-grid dt { color: var(--muted); font: 8.5px var(--mono); }
-    .kpi-grid dd { margin: 1px 0 0; font: 650 12.5px var(--mono); }
-    .meters { display: grid; gap: 3px; padding: 5px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-    .meter-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 82px; align-items: center; gap: 6px; font: 9px var(--mono); }
+    .telemetry-head h2 { margin: 0; font-size: 13px; }
+    #mission { margin: 2px 0 9px; font-size: 11px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 9px; }
+    .kpi-card {
+      padding: 6px 7px;
+      border-radius: 6px;
+      background: #0c1419;
+      border: 1px solid #22333b;
+    }
+    .kpi-grid dt { color: var(--dim); font: 9.5px var(--mono); }
+    .kpi-grid dd { margin: 2px 0 0; font: 680 14px var(--mono); color: var(--ink); }
+    .meters { display: grid; gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .meter-row { display: grid; grid-template-columns: 106px minmax(0, 1fr) 108px; align-items: center; gap: 8px; font: 10px var(--mono); }
     .meter-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .meter-track { height: 6px; background: #19262d; border-radius: 3px; overflow: hidden; }
+    .meter-track { height: 7px; background: #19262d; border-radius: 4px; overflow: hidden; }
     .meter-fill { height: 100%; background: var(--mint); transition: width .08s linear; }
     .meter-val { text-align: right; color: var(--ink); white-space: nowrap; }
-    .actuators-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; margin-top: 5px; }
-    .act-item { display: grid; grid-template-columns: minmax(0, 1fr) 44px 52px; align-items: center; gap: 4px; font: 8.5px var(--mono); }
+    .corner-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 5px;
+      margin-top: 8px;
+    }
+    .corner-cell {
+      padding: 4px 6px;
+      border-radius: 5px;
+      background: #0b1419;
+      border: 1px solid #22333b;
+      font: 9.5px/1.25 var(--mono);
+      color: var(--muted);
+    }
+    .corner-cell b { display: block; color: var(--ink); font-size: 10.5px; }
+    .act-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 8px;
+      font: 9.5px var(--mono);
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .act-head #actuator-heading { color: var(--mint); text-transform: none; }
+    .actuators-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; margin-top: 4px; }
+    .act-item { display: grid; grid-template-columns: minmax(0, 1fr) 52px 58px; align-items: center; gap: 5px; font: 9.5px var(--mono); }
     .act-name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .act-bar { position: relative; height: 5px; background: #18252c; border-radius: 2px; overflow: hidden; }
+    .act-bar { position: relative; height: 6px; background: #18252c; border-radius: 3px; overflow: hidden; }
     .act-bar::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #465b63; }
     .act-fill { position: absolute; top: 0; bottom: 0; background: var(--warm); }
     .act-val { text-align: right; color: var(--warm); }
-    .telemetry-footer { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; color: var(--muted); font: 8.5px var(--mono); }
-    .telemetry-footer strong { color: var(--ink); font-weight: 500; }
+    .telemetry-footer {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      margin-top: 9px;
+      padding-top: 7px;
+      border-top: 1px solid #1e2d35;
+      color: var(--dim);
+      font: 10px var(--mono);
+    }
+    .telemetry-footer strong { color: var(--ink); font-weight: 600; }
 
     #stage-message {
-      position: absolute; top: 44%; left: 50%; transform: translate(-50%, -50%);
-      max-width: min(75%, 450px); margin: 0; padding: 12px 16px; background: #121d23f2;
-      border: 1px solid #526771; border-radius: 7px; color: var(--ink); font-size: 13px; text-align: center;
+      position: absolute;
+      top: 44%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      max-width: min(75%, 450px);
+      margin: 0;
+      padding: 12px 16px;
+      background: #121d23f2;
+      border: 1px solid #526771;
+      border-radius: 8px;
+      color: var(--ink);
+      font-size: 13px;
+      text-align: center;
       z-index: 3;
     }
-    #notice { margin: 8px 0 0; color: var(--warm); font-size: 10px; line-height: 1.35; overflow-wrap: anywhere; }
+    #notice { margin: 8px 0 0; color: var(--warm); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
 
-    @media (max-width: 1180px) {
-      .pipeline-dock { grid-template-columns: 158px 44px 206px 44px minmax(260px, 1fr); }
-      .telemetry-split { grid-template-columns: 1fr; }
-      .dual-canvas-row { display: none; }
-      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-      .actuators-grid { grid-template-columns: 1fr; }
+    /* Hi-Res Desktop Bento Workbench (>= 1360px): All 4 causal modules visible above the fold */
+    @media (min-width: 1360px) {
+      .workspace { grid-template-columns: 242px minmax(380px, 1fr) minmax(650px, 46vw); }
+      .workspace[data-hud-hidden="true"] { grid-template-columns: 242px minmax(0, 1fr) 0px; }
+      .pipeline-dock {
+        display: grid;
+        grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+        align-content: start;
+        gap: 8px;
+        padding: 9px 11px 11px;
+      }
+      .card { padding: 9px 10px; }
+      .card-head { margin-bottom: 6px; }
+      #pipe-vision-to-wm, #pipe-wm-to-lie { display: none; }
+      #monitor { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; justify-content: space-between; }
+      #causal-bridge-card { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; justify-content: space-between; }
+      #wm-panel { grid-column: 1 / -1; grid-row: 2; }
+      #telemetry { grid-column: 1 / -1; grid-row: 3; }
+      .vision-split { grid-template-columns: 144px minmax(0, 1fr); gap: 9px; }
+      .vision-desc { font-size: 10px; line-height: 1.3; }
+      .vision-meta { padding: 7px 8px; gap: 5px; }
+      .bridge-chain { grid-template-columns: 1fr; gap: 4px; margin-top: 2px; }
+      .bridge-step { padding: 5px 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+      .bridge-step strong { margin-top: 0; font-size: 11px; text-align: right; }
+      .bridge-formula { margin-top: 5px; font-size: 9.5px; }
+      .wm-bento-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 10px; align-items: start; }
+      .wm-bento-side { display: grid; gap: 6px; min-width: 0; }
+      .wm-modes-list { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 0; gap: 4px; }
+      #wm-spark-canvas { height: 34px; margin-top: 0; }
+      .wm-stats { margin-top: 0; gap: 6px; }
+      .wm-stat-box { padding: 5px 7px; }
+      .wm-stat-box b { font-size: 12px; }
+      .telem-bento-row { display: grid; grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr); gap: 10px; align-items: start; }
+      .dual-canvas-row { margin-bottom: 0; gap: 8px; }
+      .telem-stats-col { min-width: 0; }
+      #mission { margin: 1px 0 6px; font-size: 10.5px; }
+      .kpi-grid { gap: 5px; margin-bottom: 6px; }
+      .kpi-card { padding: 4px 6px; }
+      .kpi-grid dd { font-size: 12.5px; }
+      .meters { padding: 5px 0; gap: 4px; }
+      .meter-row { grid-template-columns: 92px minmax(0, 1fr) 92px; }
+      .corner-strip { margin-top: 6px; gap: 4px; }
+      .act-head { margin-top: 6px; }
+      .actuators-grid { gap: 4px 8px; }
+      .telemetry-footer { margin-top: 6px; padding-top: 5px; }
     }
-    @media (max-width: 820px) {
-      .top { align-items: flex-start; flex-direction: column; gap: 6px; }
-      .status-track { justify-content: start; }
-      .workspace { display: flex; flex-direction: column-reverse; height: auto; min-height: 0; }
-      .stage { min-height: 760px; height: auto; display: flex; flex-direction: column; justify-content: flex-end; }
-      #viewport { height: 460px; bottom: auto; }
-      .pipeline-dock { position: relative; left: 0; right: 0; bottom: 0; padding: 8px; grid-template-columns: 1fr; margin-top: 460px; }
-      .pipe-link { display: none; }
-      .rail { border-right: 0; border-top: 1px solid var(--line); }
-      .fleet { grid-template-columns: 1fr 1fr; }
+    @media (min-width: 1760px) {
+      .workspace { grid-template-columns: 274px minmax(480px, 1fr) clamp(760px, 44vw, 880px); }
+      .workspace[data-hud-hidden="true"] { grid-template-columns: 274px minmax(0, 1fr) 0px; }
+      .vision-split { grid-template-columns: 184px minmax(0, 1fr); gap: 11px; }
+    }
+
+    /* Mobile Segmented Tab Bar (hidden on Desktop > 860px) */
+    .mobile-tabs { display: none; }
+
+    /* Purpose-Built Mobile Layout (<= 860px): Live 3D Top + Segmented 44px Tabbed Bottom Deck */
+    @media (max-width: 860px) {
+      .top { min-height: 50px; padding: 6px 12px; gap: 8px; }
+      .mark { width: 32px; height: 32px; font-size: 12px; }
+      .site-links { display: none; }
+      h1 { font-size: 16px; }
+      .pill { padding: 4px 8px; min-height: 24px; font-size: 9.5px; }
+      #renderer-badge { display: none; }
+
+      .workspace {
+        display: grid;
+        grid-template-columns: 1fr;
+        grid-template-rows: clamp(275px, 44dvh, 390px) 48px auto;
+        height: auto;
+        min-height: calc(100dvh - 50px);
+      }
+      .workspace[data-hud-hidden="true"] {
+        grid-template-columns: 1fr;
+        grid-template-rows: 78dvh 48px auto;
+      }
+      .stage { grid-row: 1; grid-column: 1; min-height: 275px; }
+      .stage-bar { top: 8px; left: 8px; right: 8px; flex-direction: column; align-items: stretch; gap: 6px; }
+      .view-info { display: none; }
+      .view-controls {
+        flex-wrap: nowrap;
+        justify-content: flex-start;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding-bottom: 2px;
+        gap: 6px;
+      }
+      .view-controls button {
+        flex: none;
+        min-height: 38px;
+        padding: 0 12px;
+        font-size: 11px;
+        border-radius: 999px;
+      }
+      #route-key { display: none; }
+
+      .mobile-tabs {
+        grid-row: 2;
+        grid-column: 1;
+        position: sticky;
+        top: 50px;
+        z-index: 15;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 4px;
+        padding: 4px 8px;
+        background: #0e161c;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      }
+      .mobile-tabs button {
+        min-height: 40px;
+        border-radius: 7px;
+        padding: 0 4px;
+        font: 620 11px var(--mono);
+        color: var(--muted);
+        background: #142027;
+        white-space: nowrap;
+      }
+      .mobile-tabs button[aria-selected="true"] {
+        background: #1b3630;
+        border-color: var(--mint);
+        color: var(--mint);
+      }
+
+      .pipeline-dock, .rail {
+        grid-row: 3;
+        grid-column: 1;
+        border: 0;
+        overflow: visible;
+        padding: 10px 10px 24px;
+      }
+
+      /* Strictly show ONLY the selected mobile tab section */
+      .workspace[data-mobile-tab="vision"] .rail { display: none; }
+      .workspace[data-mobile-tab="vision"] #causal-bridge-card,
+      .workspace[data-mobile-tab="vision"] #pipe-wm-to-lie,
+      .workspace[data-mobile-tab="vision"] #telemetry { display: none; }
+
+      .workspace[data-mobile-tab="control"] .rail { display: none; }
+      .workspace[data-mobile-tab="control"] #monitor,
+      .workspace[data-mobile-tab="control"] #pipe-vision-to-wm,
+      .workspace[data-mobile-tab="control"] #wm-panel { display: none; }
+
+      .workspace[data-mobile-tab="fleet"] .pipeline-dock { display: none; }
+      .workspace[data-mobile-tab="fleet"] .rail-scenarios,
+      .workspace[data-mobile-tab="fleet"] .rail-hazards { display: none; }
+
+      .workspace[data-mobile-tab="scenarios"] .pipeline-dock { display: none; }
+      .workspace[data-mobile-tab="scenarios"] .rail-fleet,
+      .workspace[data-mobile-tab="scenarios"] .rail-catalog,
+      .workspace[data-mobile-tab="scenarios"] .rail-dispatch { display: none; }
+
+      .vision-split { grid-template-columns: 140px minmax(0, 1fr); gap: 9px; align-items: start; }
+      .vision-desc { font-size: 10px; line-height: 1.32; }
+      .vision-kv { font-size: 9.5px; }
+      .wm-modes-list { grid-template-columns: repeat(2, 1fr); }
+      .bridge-chain { grid-template-columns: 1fr; }
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .meter-row { grid-template-columns: 88px minmax(0, 1fr) 92px; }
+      .corner-strip { grid-template-columns: repeat(2, 1fr); }
+      .actuators-grid { grid-template-columns: 1fr; }
+      .fleet { grid-template-columns: 1fr; }
+      .robot, .robot-remove, .catalog select, .btn-row button, .goals select, .goals button, .hazards button, .scenario-grid button {
+        min-height: 44px;
+      }
     }
   </style>
-  <script type="module" src="${escape(o.appScript)}"></script>
 </head>
 <body>
   <header class="top">
@@ -298,14 +791,14 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       <span class="pill" id="renderer-badge">Initializing renderer</span>
     </div>
   </header>
-  <main class="workspace">
+  <main class="workspace" id="workspace" data-mobile-tab="vision" data-hud-hidden="false">
     <aside class="rail" aria-label="Fleet controls">
-      <section>
+      <section class="rail-fleet">
         <div class="section-title"><h2>Active fleet</h2><span class="eyebrow" id="fleet-count">0 / 8</span></div>
         <div class="fleet" id="fleet" aria-label="Select focal robot"></div>
-        <p class="eyebrow" style="margin-top:6px">Click any robot in 3D to inspect</p>
+        <p class="eyebrow" style="margin-top:7px">Click any robot in 3D to inspect</p>
       </section>
-      <section>
+      <section class="rail-catalog">
         <div class="section-title"><h2>Robot catalog</h2><span class="eyebrow">Swap / Spawn</span></div>
         <div class="catalog">
           <select id="archetype-select" aria-label="Choose robot archetype"></select>
@@ -315,14 +808,14 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           </div>
         </div>
       </section>
-      <section>
+      <section class="rail-dispatch">
         <h2>Dispatch to waypoint</h2>
         <form class="goals" id="goal-form">
           <select id="waypoint" aria-label="Destination waypoint" disabled></select>
           <button id="send-goal" type="submit" disabled>Dispatch robot</button>
         </form>
       </section>
-      <section>
+      <section class="rail-scenarios">
         <h2>Physics scenarios</h2>
         <div class="scenario-grid" id="scenarios">
           <button type="button" data-scenario="shift" aria-pressed="true">Shift Patrol</button>
@@ -331,17 +824,18 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <button type="button" data-scenario="blocked_aisle" aria-pressed="false">Blocked Aisle</button>
         </div>
       </section>
-      <section>
-        <h2>Hazards & friction</h2>
+      <section class="rail-hazards">
+        <h2>Hazards &amp; friction</h2>
         <div class="hazards">
           <button type="button" data-hazard="speedrack_aisle" aria-pressed="false" disabled>Speed rack in aisle <i class="switch" aria-hidden="true"></i></button>
           <button type="button" data-hazard="combi_door" aria-pressed="false" disabled>Combi oven door <i class="switch" aria-hidden="true"></i></button>
           <button type="button" data-hazard="walkin_door" aria-pressed="false" disabled>Walk-in cooler door <i class="switch" aria-hidden="true"></i></button>
-          <button type="button" data-hazard="wet_floor" aria-pressed="false" disabled>Wet floor spill (µ=0.16) <i class="switch" aria-hidden="true"></i></button>
+          <button type="button" data-hazard="wet_floor" aria-pressed="false" disabled>Wet floor spill (µ=0.14) <i class="switch" aria-hidden="true"></i></button>
         </div>
       </section>
       <p id="notice" role="status" hidden></p>
     </aside>
+
     <section class="stage" aria-label="Kitchen simulation">
       <div id="viewport"></div>
       <div class="stage-bar">
@@ -360,7 +854,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <button id="step-sim" type="button" title="Step Single Physics Frame (.)" hidden>+1 Tick</button>
           <button id="reset-sim" type="button" title="Reset Kitchen Simulation (R)">Reset</button>
           <button id="guides" type="button" aria-pressed="true" title="Toggle Overlays (G)">Guides</button>
-          <button id="hide-hud" type="button" aria-pressed="false" title="Toggle HUD (H)">Hide HUD</button>
+          <button id="hide-hud" type="button" aria-pressed="false" title="Toggle Workbench (H)">Hide Panel</button>
         </div>
       </div>
       <div class="overlay" id="route-key">
@@ -368,118 +862,161 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         <i style="color:#ff8f86">X</i><i style="color:#a6f3a8">Y</i><i style="color:#a9c9ff">Z</i>
       </div>
       <div class="overlay" id="fleet-pins"></div>
+      <p id="stage-message" role="status">Loading commissary assets…</p>
+    </section>
 
-      <div class="pipeline-dock overlay" id="pipeline-dock">
-        <section class="card monitor" id="monitor" aria-label="Selected robot’s onboard camera feed">
-          <div class="card-head">
-            <strong>1. Eye Camera</strong>
-            <button id="fpv-heatmap-toggle" type="button" aria-pressed="true">Risk grid</button>
-          </div>
+    <nav class="mobile-tabs" id="mobile-tabs" role="tablist" aria-label="Kitchen views">
+      <button type="button" role="tab" data-tab="vision" aria-selected="true">1. Vision</button>
+      <button type="button" role="tab" data-tab="control" aria-selected="false">2. SE(3)</button>
+      <button type="button" role="tab" data-tab="fleet" aria-selected="false">3. Fleet</button>
+      <button type="button" role="tab" data-tab="scenarios" aria-selected="false">4. Hazards</button>
+    </nav>
+
+    <aside class="pipeline-dock overlay" id="pipeline-dock" aria-label="Closed-loop Vision, BADAS, SE(3) Lie Control & FrankenSim Workbench">
+      <section class="card monitor" id="monitor" aria-label="Selected robot’s onboard camera feed">
+        <div class="card-head">
+          <strong>1. Onboard Robot Vision</strong>
+          <button id="fpv-heatmap-toggle" type="button" aria-pressed="true">Risk heatmap</button>
+        </div>
+        <div class="vision-split">
           <div class="screen">
             <canvas id="fpv-canvas" width="256" height="256" aria-label="First-person camera from the focal robot"></canvas>
             <canvas id="fpv-overlay-canvas" width="256" height="256" aria-hidden="true"></canvas>
             <span class="reticle" aria-hidden="true"></span>
             <span class="screen-id mono" id="fpv-robot">No camera</span>
           </div>
-          <div class="monitor-footer">
-            <span id="fpv-status" data-live="false"><i class="lamp" aria-hidden="true"></i><span id="fpv-status-text">Awaiting pose</span></span>
-            <span>256×256 RGB</span>
+          <div class="vision-meta">
+            <p class="vision-desc">Live headless eye render captured directly from the focal robot's binocular/mast lens frame and streamed into BADAS.</p>
+            <div class="vision-kv">
+              <div><span>Resolution</span><b>256 × 256 RGB</b></div>
+              <div><span>Optics FOV</span><b>76° pinhole</b></div>
+              <div><span>Window T</span><b id="vision-window-tag">Ring 0 / 16</b></div>
+              <div><span>Stream</span><b id="vision-fps-tag">—</b></div>
+            </div>
           </div>
-        </section>
-
-        <div class="pipe-link" aria-hidden="true" title="Camera input, 256 × 256 RGB">
-          <span class="pipe-tag">256² RGB</span>
-          <span>━━➔</span>
         </div>
-
-        <section class="card wm-panel" id="wm-panel" aria-labelledby="model-title">
-          <div class="card-head">
-            <strong id="model-title">2. Camera model</strong>
-            <span class="flow-tag" id="wm-ring-fill">Ring 0/16</span>
-          </div>
-          <div class="wm-grid">
-            <div class="wm-box">
-              <span class="eyebrow" id="wm-feature-label">Image features</span>
-              <canvas id="wm-patch-canvas" width="128" height="128" aria-labelledby="wm-feature-label"></canvas>
-            </div>
-            <div class="wm-box">
-              <span class="eyebrow" id="wm-trajectory-label">Predicted paths</span>
-              <canvas id="wm-traj-canvas" width="128" height="128" aria-labelledby="wm-trajectory-label"></canvas>
-            </div>
-          </div>
-          <p id="wm-mode-detail" hidden></p>
-          <canvas id="wm-spark-canvas" width="240" height="26" aria-label="Latent surprise Δz over time"></canvas>
-          <div class="wm-stats">
-            <div><span>Model risk</span><b id="wm-risk-pct">—</b></div>
-            <div><span>Path heading</span><b id="wm-steer-bias">—</b></div>
-            <div><span>Latent ||z||</span><b id="wm-latent-norm">—</b></div>
-          </div>
-        </section>
-
-        <div class="pipe-link" aria-hidden="true" title="World model steering & speed residual warps SE(3) target frame">
-          <span class="pipe-tag" id="pipe-steer-tag">Δδ · v*</span>
-          <span>━━➔</span>
+        <div class="monitor-footer">
+          <span id="fpv-status" data-live="false"><i class="lamp" aria-hidden="true"></i><span id="fpv-status-text">Awaiting pose</span></span>
+          <span>Live Focal Eye</span>
         </div>
+      </section>
 
-        <section class="card telemetry" id="telemetry" aria-label="SE(3) Lie control and frankensim actuators">
-          <div class="telemetry-head">
-            <h2 id="focal-name">Focal robot</h2>
-            <span class="flow-tag" id="focal-arch-meta">—</span>
-          </div>
-          <p id="mission" class="muted">Awaiting robot poses</p>
-          <div class="telemetry-split">
-            <div class="dual-canvas-row">
-              <div class="lie-diagram-wrap">
-                <span class="eyebrow">3. SE(3) gₑ / g_ref</span>
-                <canvas id="lie-diagram-canvas" width="112" height="112" aria-label="SE(3) Lie algebra twist and BADAS-warped target frame"></canvas>
-              </div>
-              <div class="lie-diagram-wrap">
-                <span class="eyebrow">Coulomb Cone</span>
-                <canvas id="friction-cone-canvas" width="86" height="112" aria-label="Coulomb traction cone limit versus active force"></canvas>
-              </div>
-            </div>
-            <div>
-              <dl class="kpi-grid">
-                <div><dt>Speed</dt><dd id="speed">—</dd></div>
-                <div><dt>Shield</dt><dd id="risk">—</dd></div>
-                <div><dt>Clearance</dt><dd id="clearance">—</dd></div>
-                <div><dt>||log(gₑ)||</dt><dd id="pose-error">—</dd></div>
-              </dl>
-              <div class="meters">
-                <div class="meter-row">
-                  <span class="meter-label" title="FROB-REF-212 bounded Cayley step">Cayley ||ωh||²</span>
-                  <div class="meter-track"><div class="meter-fill" id="cayley-bar-fill" style="width:0%"></div></div>
-                  <span class="meter-val" id="cayley-val">—</span>
-                </div>
-                <div class="meter-row">
-                  <span class="meter-label" title="fs-contact Coulomb friction cone utilization">4. Friction μFₙ</span>
-                  <div class="meter-track"><div class="meter-fill" id="friction-bar-fill" style="width:0%"></div></div>
-                  <span class="meter-val" id="friction-val">—</span>
-                </div>
-                <div class="meter-row">
-                  <span class="meter-label">Body twist ξ</span>
-                  <span class="mono" style="grid-column:2 / 4;text-align:right;color:var(--warm)" id="lie-twist-readout">—</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="actuators-grid" id="actuator-bars" role="group" aria-label="Simulated actuator-group torques" title="Simulated torque by actuator group"></div>
-          <div class="telemetry-footer">
-            <span>Solver <strong id="physics-engine">—</strong></span>
-            <span>WM <strong id="world-model">—</strong></span>
-            <span>Applied <strong id="applied-frame">Baseline</strong></span>
-            <span>Lie target <strong id="target-shift">Baseline</strong></span>
-            <span>Lat <strong id="latency">—</strong></span>
-            <span>Chart <strong id="lie-chart">—</strong></span>
-            <span>P <strong id="mech-power">—</strong></span>
-            <span>Tick <strong id="tick">—</strong></span>
-          </div>
-        </section>
+      <div class="pipe-link" id="pipe-vision-to-wm" aria-hidden="true" title="Camera tensor flows into 16-frame spatiotemporal token arena">
+        <span class="pipe-tag">256² RGB tensor → T=16 tubelets</span>
+        <span class="pipe-arrow">▼ INFER ▼</span>
       </div>
 
-      <p id="stage-message" role="status">Loading commissary assets…</p>
-    </section>
+      <section class="card wm-panel" id="wm-panel" aria-labelledby="model-title">
+        <div class="card-head">
+          <strong id="model-title">2. Camera model · BADAS 3.0</strong>
+          <span class="flow-tag" id="wm-ring-fill">Ring 0/16</span>
+        </div>
+        <div class="wm-bento-row">
+          <div class="wm-grid">
+            <div class="wm-box">
+              <span class="eyebrow" id="wm-feature-label">Image risk grid (16×16)</span>
+              <canvas id="wm-patch-canvas" width="240" height="240" aria-labelledby="wm-feature-label"></canvas>
+            </div>
+            <div class="wm-box">
+              <span class="eyebrow" id="wm-trajectory-label">6 Trajectory modes (a, κ)</span>
+              <canvas id="wm-traj-canvas" width="240" height="240" aria-labelledby="wm-trajectory-label"></canvas>
+            </div>
+          </div>
+          <div class="wm-bento-side">
+            <div class="wm-modes-list" id="wm-mode-bars" aria-label="Candidate rollout mode probabilities"></div>
+            <p id="wm-mode-detail" hidden></p>
+            <canvas id="wm-spark-canvas" width="480" height="48" aria-label="Latent surprise Δz over time"></canvas>
+            <div class="wm-stats">
+              <div class="wm-stat-box"><span>Collision Risk</span><b id="wm-risk-pct">—</b></div>
+              <div class="wm-stat-box"><span>Steer Heading</span><b id="wm-steer-bias">—</b></div>
+              <div class="wm-stat-box"><span>Latent ||z|| / Δz</span><b id="wm-latent-norm">—</b></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="pipe-link" id="pipe-wm-to-lie" aria-hidden="true" title="World model trajectory warps SE(3) reference frame">
+        <span class="pipe-tag" id="pipe-steer-tag">Δy · v* → SE(3)</span>
+        <span class="pipe-arrow">▼ CONTROL ▼</span>
+      </div>
+
+      <section class="card bridge-card" id="causal-bridge-card" aria-label="Causal World Model to SE(3) Lie Control Transform">
+        <div class="card-head">
+          <strong>3. Causal Transform: BADAS → SE(3)</strong>
+          <span class="flow-tag" id="bridge-source-badge">Baseline</span>
+        </div>
+        <div class="bridge-chain">
+          <div class="bridge-step" id="bridge-step-wm"><span>1. WM Proposal</span><strong id="bridge-wm-val">δ=0.0° · v*</strong></div>
+          <div class="bridge-step" id="bridge-step-warp"><span>2. Ref Frame Shift</span><strong id="bridge-shift-val">Δy +0.0 mm</strong></div>
+          <div class="bridge-step" id="bridge-step-lie"><span>3. Body Log Twist</span><strong id="bridge-xi-val">||log(gₑ)|| —</strong></div>
+        </div>
+        <p class="bridge-formula" id="bridge-formula">g_ref = g_wp · Exp(Δy_wm) → ξ_e = Log_SE(3)(g⁻¹ g_ref) → Ad_{g_e⁻¹} v_ff + K·ξ_e</p>
+      </section>
+
+      <section class="card telemetry" id="telemetry" aria-label="SE(3) Lie control and frankensim actuators">
+        <div class="telemetry-head">
+          <h2 id="focal-name">Focal robot</h2>
+          <span class="flow-tag" id="focal-arch-meta">—</span>
+        </div>
+        <p id="mission" class="muted">Awaiting robot poses</p>
+        <div class="telem-bento-row">
+          <div class="dual-canvas-row">
+            <div class="lie-diagram-wrap">
+              <span class="eyebrow">4. SE(3) gₑ / g_ref Manifold</span>
+              <canvas id="lie-diagram-canvas" width="260" height="220" aria-label="SE(3) Lie algebra twist and BADAS-warped target frame"></canvas>
+            </div>
+            <div class="lie-diagram-wrap">
+              <span class="eyebrow">Coulomb Cone &amp; Split-<span style="text-transform:none">µ</span></span>
+              <canvas id="friction-cone-canvas" width="260" height="220" aria-label="Coulomb traction cone limit versus active force"></canvas>
+            </div>
+          </div>
+          <div class="telem-stats-col">
+            <dl class="kpi-grid">
+              <div class="kpi-card"><dt>Speed</dt><dd id="speed">—</dd></div>
+              <div class="kpi-card"><dt>Shield / Slip</dt><dd id="risk">—</dd></div>
+              <div class="kpi-card"><dt>Clearance</dt><dd id="clearance">—</dd></div>
+              <div class="kpi-card"><dt>||log(gₑ)||</dt><dd id="pose-error">—</dd></div>
+            </dl>
+            <div class="meters">
+              <div class="meter-row">
+                <span class="meter-label" title="FROB-REF-212 bounded Cayley step">Cayley ‖ωh‖²</span>
+                <div class="meter-track"><div class="meter-fill" id="cayley-bar-fill" style="width:0%"></div></div>
+                <span class="meter-val" id="cayley-val">—</span>
+              </div>
+              <div class="meter-row">
+                <span class="meter-label" title="fs-contact Coulomb friction cone utilization">Friction μFₙ</span>
+                <div class="meter-track"><div class="meter-fill" id="friction-bar-fill" style="width:0%"></div></div>
+                <span class="meter-val" id="friction-val">—</span>
+              </div>
+              <div class="meter-row">
+                <span class="meter-label">Body twist ξ</span>
+                <span class="mono" style="grid-column:2 / 4;text-align:right;color:var(--warm)" id="lie-twist-readout">—</span>
+              </div>
+            </div>
+            <div class="corner-strip" id="corner-loads" aria-label="4-corner normal loads and Split-Mu floor friction">
+              <div class="corner-cell"><span>FL (µ / N)</span><b id="corner-fl">—</b></div>
+              <div class="corner-cell"><span>FR (µ / N)</span><b id="corner-fr">—</b></div>
+              <div class="corner-cell"><span>RL (µ / N)</span><b id="corner-rl">—</b></div>
+              <div class="corner-cell"><span>RR (µ / N)</span><b id="corner-rr">—</b></div>
+            </div>
+            <div class="act-head"><span>Drive effort</span><span id="actuator-heading">Body wrench</span></div>
+            <div class="actuators-grid" id="actuator-bars" role="group" aria-label="Solved drive effort and actuator torque channels" title="Native solver drive forces & yaw moment or modeled joint torques"></div>
+          </div>
+        </div>
+        <div class="telemetry-footer">
+          <span>Solver <strong id="physics-engine">—</strong></span>
+          <span>WM <strong id="world-model">—</strong></span>
+          <span>Applied <strong id="applied-frame">Baseline</strong></span>
+          <span>Lie target <strong id="target-shift">Baseline</strong></span>
+          <span>Lat <strong id="latency">—</strong></span>
+          <span>Chart <strong id="lie-chart">—</strong></span>
+          <span>P <strong id="mech-power">—</strong></span>
+          <span>Tick <strong id="tick">—</strong></span>
+        </div>
+      </section>
+    </aside>
   </main>
 </body>
-</html>`;
+</html>
+`;
 }

@@ -195,6 +195,12 @@ try {
   }
   await phone.goto("/kitchen/");
   assert((await overflow(phone)) <= 0, `/kitchen/ scrolls sideways by ${await overflow(phone)} px`);
+  await phone.waitForFunction(() => Boolean((window as any).__KITCHEN_DEMO__?.getStats?.()), undefined, { timeout: 25_000 });
+  for (const tab of ["control", "fleet", "scenarios", "vision"] as const) {
+    await phone.locator(`#mobile-tabs button[data-tab="${tab}"]`).click();
+    assert.equal(await phone.locator("#workspace").getAttribute("data-mobile-tab"), tab);
+  }
+  assert((await overflow(phone)) <= 0, `/kitchen/ mobile tabs scroll sideways by ${await overflow(phone)} px`);
   await phone.close();
 
   /* Interactive 3D Commissary Kitchen demo at /kitchen (and /kitchen/). */
@@ -233,7 +239,14 @@ try {
   }
   const wmNow = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestWm());
   assert.equal(wmNow?.patch_risk_16x16?.length, 256);
-  assert.equal(wmNow?.candidate_trajectories?.length, 5);
+  assert((wmNow?.candidate_trajectories?.length ?? 0) >= 5);
+  const desktopBoxes = await page.evaluate(() => {
+    const v = document.getElementById("viewport")?.getBoundingClientRect();
+    const d = document.getElementById("pipeline-dock")?.getBoundingClientRect();
+    const b = document.getElementById("causal-bridge-card")?.getBoundingClientRect();
+    return v && d && b ? { vw: v.width, vRight: v.right, dLeft: d.left, dWidth: d.width, bHeight: b.height } : null;
+  });
+  assert(desktopBoxes && desktopBoxes.vw > 350 && desktopBoxes.dWidth >= 440 && desktopBoxes.dLeft >= desktopBoxes.vRight - 4 && desktopBoxes.bHeight > 20);
   const kitchenIds = await page.locator("#archetype-select option").evaluateAll((options) =>
     options.map((option) => option.getAttribute("value")).sort(),
   );

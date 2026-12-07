@@ -8,7 +8,13 @@
 import * as THREE from 'three';
 import { makers, type Body, type Link, type Mat, type Part } from '../figures/bodies';
 import { ownPlace, placed, treads } from '../figures/envelope';
-import { materials, merged, solid } from '../figures/three-kit';
+import * as threeKit from '../figures/three-kit';
+const { materials, merged, solid } = threeKit;
+
+type ThreeKitMeshLoader = {
+  meshesReady?: (body: Body) => boolean;
+  meshesFor?: (body: Body) => Promise<void>;
+};
 import { indexCadGeometry } from './indexed_cad';
 import { instanceRobotMeshes } from './robot_batches';
 import { ARCHETYPE_CATALOG } from './frankensim_physics';
@@ -27,7 +33,7 @@ function blenderPosToThree(v: [number, number, number]): [number, number, number
   return [v[0], v[2], -v[1]];
 }
 
-const MAX_RIBBON_PTS = 64;
+const MAX_RIBBON_PTS = 72;
 
 /** Pre-allocate fixed-size ribbon buffers once so FrankenThreeD WebGPU never hits dynamic reallocation artifacts. */
 function initRibbonGeometry(geo: THREE.BufferGeometry, maxPts = MAX_RIBBON_PTS) {
@@ -191,6 +197,7 @@ interface BuiltRobotVisual {
   body: Body;
   posed: PosedLink[];
   disposables: THREE.BufferGeometry[];
+  meshReadySnapshot: boolean;
   mats: Record<Mat, THREE.MeshStandardMaterial>;
   eyeAnchor: THREE.Group;
   eyeCamera: THREE.Object3D;
@@ -204,6 +211,8 @@ interface BuiltRobotVisual {
   routeRibbon: THREE.Mesh;
   desiredTriad: THREE.AxesHelper;
   twistArrow: THREE.ArrowHelper;
+  lidarSweep: THREE.Mesh;
+  lidarMat: THREE.MeshBasicMaterial;
   rigidInstances: ReturnType<typeof instanceRobotMeshes>;
   wmArcRibbons: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>;
 }
@@ -241,6 +250,7 @@ export class KitchenCadFleet {
   private impactCursor = 0;
   private lastSkidPos = new Map<string, [number, number]>();
   private lastImpactAt = new Map<string, number>();
+  private mecWheelState = new Map<string, { clock: number; fl: number; fr: number; rl: number; rr: number }>();
 
   private readonly _shoe = new THREE.Matrix4();
   private readonly _cell = new THREE.Matrix4();
@@ -305,6 +315,11 @@ export class KitchenCadFleet {
 
   private buildVisual(id: string, archetypeId: string, accentHex: string): BuiltRobotVisual {
     const body = makers[archetypeId]?.(false) ?? makers.ackermann!(false);
+    const loader = threeKit as unknown as ThreeKitMeshLoader;
+    const meshReadySnapshot = typeof loader.meshesReady === 'function' ? loader.meshesReady(body) : true;
+    if (!meshReadySnapshot && typeof loader.meshesFor === 'function') {
+      void loader.meshesFor(body).catch(() => {});
+    }
     const mats = this.materialsForAccent(accentHex);
     const container = new THREE.Group();
     container.name = `robot_${id}`;
@@ -321,11 +336,13 @@ export class KitchenCadFleet {
       let belt: PosedLink['belt'];
       const moving: PosedLink['moving'] = [];
 
+      const matLookup = mats as unknown as Record<string, THREE.MeshStandardMaterial>;
+      const getMat = (name: string) => matLookup[name] ?? mats.dark;
       if (link.belt) {
         const tread = treads(link);
         belt = { tread, meshes: [], locals: [] };
         for (const part of link.parts) {
-          const mesh = new THREE.InstancedMesh(solid(part.s, part.d), mats[part.m], tread.count);
+          const mesh = new THREE.InstancedMesh(solid(part.s, part.d), getMat(part.m), tread.count);
           mesh.castShadow = mesh.receiveShadow = true;
           mesh.frustumCulled = false;
           const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(...(part.r ?? [0, 0, 0])));
@@ -338,7 +355,7 @@ export class KitchenCadFleet {
         for (const part of link.parts) {
           if (part.coarse) continue;
           if (part.spin || part.span) {
-            const mesh = new THREE.Mesh(solid(part.s, part.d), mats[part.m]);
+            const mesh = new THREE.Mesh(solid(part.s, part.d), getMat(part.m));
             mesh.matrixAutoUpdate = false;
             mesh.castShadow = !part.fine;
             mesh.receiveShadow = part.m !== 'glow';
@@ -356,7 +373,7 @@ export class KitchenCadFleet {
           for (const g of list) g.dispose();
           disposables.push(geo);
           const [m, fine] = key.split(' ') as [Mat, string?];
-          const mesh = new THREE.Mesh(geo, mats[m]);
+          const mesh = new THREE.Mesh(geo, getMat(m));
           mesh.castShadow = !fine;
           mesh.receiveShadow = m !== 'glow';
           node.add(mesh);
@@ -376,7 +393,7 @@ export class KitchenCadFleet {
     const eyeHost = posed.find((p) => p.link.name === spec.eyeMount.linkName)?.node ?? modelRoot;
     const eyeAnchor = new THREE.Group();
     eyeAnchor.name = 'eye_mount';
-    eyeAnchor.position.set(spec.eyeMount.localPos[0] + 0.035, spec.eyeMount.localPos[1], spec.eyeMount.localPos[2]);
+    eyeAnchor.position.set(spec.eyeMount.localPos[0], spec.eyeMount.localPos[1], spec.eyeMount.localPos[2]);
     eyeAnchor.rotation.z = spec.eyeMount.pitchRad;
     const eyeCamera = new THREE.Group();
     eyeCamera.name = 'eye_optical_frame';
@@ -461,9 +478,27 @@ export class KitchenCadFleet {
     routeRibbon.frustumCulled = false;
     this.group.add(goalBeacon, routeRibbon);
 
-    // 5 Volumetric floor ribbons for BADAS counterfactual rollout trajectories
+    const lidarMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const lidarGeo = new THREE.RingGeometry(0.24, 1.45, 28, 1, -0.58 * Math.PI, 1.16 * Math.PI);
+    disposables.push(lidarGeo);
+    const lidarSweep = new THREE.Mesh(lidarGeo, lidarMat);
+    lidarSweep.rotation.x = -Math.PI / 2;
+    lidarSweep.position.y = Math.max(0.18, body.height * 0.72);
+    lidarSweep.layers.set(GUIDE_LAYER);
+    container.add(lidarSweep);
+
+    // 6 Volumetric floor ribbons for all 6 BADAS (a, kappa) counterfactual rollout modes
     const wmArcRibbons: BuiltRobotVisual['wmArcRibbons'] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0x5df2be,
         transparent: true,
@@ -494,6 +529,7 @@ export class KitchenCadFleet {
       body,
       posed,
       disposables,
+      meshReadySnapshot,
       mats,
       eyeAnchor,
       eyeCamera,
@@ -507,6 +543,8 @@ export class KitchenCadFleet {
       routeRibbon,
       desiredTriad,
       twistArrow,
+      lidarSweep,
+      lidarMat,
       rigidInstances,
       wmArcRibbons,
     };
@@ -524,6 +562,7 @@ export class KitchenCadFleet {
     v.frustumMat.dispose();
     v.selectionMat.dispose();
     v.tractionMat.dispose();
+    v.lidarMat.dispose();
     for (const arc of v.wmArcRibbons) {
       arc.mesh.geometry.dispose();
       arc.mat.dispose();
@@ -542,7 +581,9 @@ export class KitchenCadFleet {
     for (const r of robots) {
       const arch = r.archetype_id ?? r.kind ?? 'ackermann';
       let vis = this.visuals.get(r.id);
-      if (!vis || vis.archetypeId !== arch) {
+      const loader = threeKit as unknown as ThreeKitMeshLoader;
+      const readyNow = vis ? (typeof loader.meshesReady === 'function' ? loader.meshesReady(vis.body) : true) : true;
+      if (!vis || vis.archetypeId !== arch || vis.meshReadySnapshot !== readyNow) {
         if (vis) this.disposeVisual(vis);
         vis = this.buildVisual(r.id, arch, r.color ?? '#47d4a8');
         this.visuals.set(r.id, vis);
@@ -555,10 +596,52 @@ export class KitchenCadFleet {
 
       const t = r.joints.mech_clock_s ?? 0;
       const baseOff = vis.body.base?.(t) ?? {};
+      const baseRest = vis.body.base?.(0) ?? {};
       const steer = r.joints.steer_rad ?? 0;
       const wheelRot = r.joints.wheel_spin_rad ?? 0;
       const leftRot = r.joints.left_wheel_rad ?? wheelRot;
       const rightRot = r.joints.right_wheel_rad ?? wheelRot;
+      const linVx = r.velocity.linear_mps[0] ?? 0;
+      const linVy = r.velocity.linear_mps[1] ?? 0;
+      const angWz = r.velocity.angular_rps[2] ?? 0;
+      const speedPlanar = Math.hypot(linVx, linVy);
+      const motionBlend = r.motion_class === 'legged' ? Math.min(1, speedPlanar / 0.14) : 1;
+      const gazeYaw = r.joints.mast_yaw_rad ?? 0;
+      const gazePitch = r.joints.mast_pitch_rad ?? 0;
+      const contactImpact = r.mechanics?.contact?.bumper_force_n ?? 0;
+      const impactBrace = Math.min(0.28, contactImpact / 650);
+      const hasNeckJoints = vis.posed.some((pl) => pl.link.name === 'neck.yaw' || pl.link.name === 'neck.pitch');
+
+      // Exact inner/outer Ackermann steering trapezoid when steering is active
+      const spec = ARCHETYPE_CATALOG[arch] ?? ARCHETYPE_CATALOG.ackermann!;
+      const ackWheelbase = Math.max(0.25, spec.wheelbase_m);
+      const ackTrack = Math.max(0.2, spec.track_width_m);
+      const tanD = Math.tan(steer);
+      const innerSteer = Math.abs(tanD) > 1e-4 ? Math.atan2(ackWheelbase * tanD, Math.max(0.18, ackWheelbase - 0.5 * ackTrack * Math.abs(tanD))) : steer;
+      const outerSteer = Math.abs(tanD) > 1e-4 ? Math.atan2(ackWheelbase * tanD, ackWheelbase + 0.5 * ackTrack * Math.abs(tanD)) : steer;
+      const leftSteer = steer >= 0 ? innerSteer : outerSteer;
+      const rightSteer = steer >= 0 ? outerSteer : innerSteer;
+
+      // Mecanum 4-wheel differential IK (FL: vx - vy - lw*wz, FR: vx + vy + lw*wz, RL: vx + vy - lw*wz, RR: vx - vy + lw*wz)
+      const lw = 0.5 * (ackWheelbase + ackTrack);
+      const wheelR = Math.max(0.06, spec.wheel_radius_m);
+      let mec = this.mecWheelState.get(r.id);
+      if (!mec) {
+        mec = { clock: t, fl: 0, fr: 0, rl: 0, rr: 0 };
+        this.mecWheelState.set(r.id, mec);
+      }
+      const dClock = Math.max(0, Math.min(0.15, t - mec.clock));
+      mec.clock = t;
+      if (arch === 'mecanum' && dClock > 0) {
+        mec.fl -= ((linVx - linVy - lw * angWz) / wheelR) * dClock;
+        mec.fr -= ((linVx + linVy + lw * angWz) / wheelR) * dClock;
+        mec.rl -= ((linVx + linVy - lw * angWz) / wheelR) * dClock;
+        mec.rr -= ((linVx - linVy + lw * angWz) / wheelR) * dClock;
+      }
+      const mecFL = mec.fl;
+      const mecFR = mec.fr;
+      const mecRL = mec.rl;
+      const mecRR = mec.rr;
 
       for (const linkPose of vis.posed) {
         const { link, node, set, belt, moving } = linkPose;
@@ -578,28 +661,43 @@ export class KitchenCadFleet {
         }
 
         if (link.parent < 0) {
-          node.position.set(baseOff.x ?? 0, vis.body.height + (baseOff.y ?? 0), baseOff.z ?? 0);
-          const roll = (baseOff.roll ?? 0) + p.roll;
-          const pitch = (arch === 'balancer-2w' ? 0 : (baseOff.pitch ?? 0)) + p.pitch;
-          node.rotation.set(roll, baseOff.yaw ?? 0, pitch);
+          const bx = THREE.MathUtils.lerp(baseRest.x ?? 0, baseOff.x ?? 0, motionBlend);
+          const by = THREE.MathUtils.lerp(baseRest.y ?? 0, baseOff.y ?? 0, motionBlend);
+          const bz = THREE.MathUtils.lerp(baseRest.z ?? 0, baseOff.z ?? 0, motionBlend);
+          const br = THREE.MathUtils.lerp(baseRest.roll ?? 0, baseOff.roll ?? 0, motionBlend);
+          const byaw = THREE.MathUtils.lerp(baseRest.yaw ?? 0, baseOff.yaw ?? 0, motionBlend);
+          const bpitch = THREE.MathUtils.lerp(baseRest.pitch ?? 0, baseOff.pitch ?? 0, motionBlend);
+          node.position.set(bx, vis.body.height + by, bz);
+          const roll = br + p.roll;
+          const pitch = (arch === 'balancer-2w' ? 0 : bpitch) + p.pitch + impactBrace * 0.22;
+          node.rotation.set(roll, byaw, pitch);
           continue;
         }
 
         node.position.set(...link.at);
         node.quaternion.copy(set);
 
-        let angle = link.turn ? link.turn(t) : 0;
+        let angle = link.turn ? THREE.MathUtils.lerp(link.turn(0), link.turn(t), motionBlend) : 0;
         if (arch === 'ackermann') {
-          if (link.name === 'front.left.knuckle' || link.name === 'front.right.knuckle' || link.name === 'tie.rod') {
-            angle = link.name === 'tie.rod' ? steer * 0.25 : steer;
+          if (link.name === 'front.left.knuckle') {
+            angle = leftSteer;
+          } else if (link.name === 'front.right.knuckle') {
+            angle = rightSteer;
+          } else if (link.name === 'tie.rod') {
+            angle = steer * 0.25;
           } else if (link.name.includes('wheel')) {
             angle = -wheelRot;
           }
+        } else if (arch === 'mecanum') {
+          if (link.name.includes('front.left') || link.name.startsWith('fl.')) angle = mecFL;
+          else if (link.name.includes('front.right') || link.name.startsWith('fr.')) angle = mecFR;
+          else if (link.name.includes('rear.left') || link.name.startsWith('rl.')) angle = mecRL;
+          else if (link.name.includes('rear.right') || link.name.startsWith('rr.')) angle = mecRR;
         } else if (arch === 'diff-drive' || arch === 'mobile-manipulator' || arch === 'balancer-2w') {
           if (link.name.includes('left.wheel')) angle = -leftRot - (arch === 'balancer-2w' ? p.pitch : 0);
           else if (link.name.includes('right.wheel')) angle = -rightRot - (arch === 'balancer-2w' ? p.pitch : 0);
         } else if (arch === 'swerve-4' && link.name.endsWith('.steer')) {
-          angle = Math.atan2(r.velocity.linear_mps[1], Math.max(0.15, Math.abs(r.velocity.linear_mps[0])));
+          angle = Math.atan2(linVy, Math.max(0.15, Math.abs(linVx)));
         } else if (arch === 'tracked-flipper' && (link.name === 'left.sprocket' || link.name === 'right.sprocket')) {
           angle = link.name.startsWith('left') ? -leftRot : -rightRot;
         }
@@ -609,9 +707,31 @@ export class KitchenCadFleet {
           node.quaternion.multiply(this._swing);
         }
 
-        // Dynamic gaze pan on head/mast joints and live arm joints on mobile manipulators
-        if (link.name === 'head' || link.name === 'neck' || link.name === 'mast') {
-          this._swing.setFromAxisAngle(AXIS.y, (r.joints.mast_yaw_rad ?? 0) * 0.45);
+        // Dynamic articulated gaze: models with explicit neck.{yaw,pitch} apply gaze strictly on neck axes while fixed head & eyeAnchor remain rigid.
+        if (hasNeckJoints) {
+          if (link.name === 'neck.yaw') {
+            this._swing.setFromAxisAngle(AXIS.y, gazeYaw * 0.65);
+            node.quaternion.multiply(this._swing);
+          } else if (link.name === 'neck.pitch') {
+            this._swing.setFromAxisAngle(AXIS.z, gazePitch * 0.65);
+            node.quaternion.multiply(this._swing);
+          } else if (link.name === 'waist.yaw') {
+            this._swing.setFromAxisAngle(AXIS.y, angWz * 0.08);
+            node.quaternion.multiply(this._swing);
+          } else if (link.name === 'waist.pitch') {
+            this._swing.setFromAxisAngle(AXIS.z, -p.pitch * 0.35 + impactBrace * 0.35);
+            node.quaternion.multiply(this._swing);
+          }
+        } else if (link.name === 'head' || link.name === 'neck' || link.name === 'mast') {
+          this._swing.setFromAxisAngle(AXIS.y, gazeYaw * 0.45);
+          node.quaternion.multiply(this._swing);
+        }
+        if ((arch === 'optimus' || arch === 'humanoid') && (link.name.endsWith('.shoulder.pitch') || link.name.endsWith('.elbow'))) {
+          // Subtle counter-swing + brace on contact impact
+          const sideSign = link.name.startsWith('left') ? 1 : -1;
+          const phase = r.joints.gait_phase ?? t * 3.5;
+          const swing = (link.name.endsWith('.elbow') ? -0.22 - 0.18 * motionBlend : 0.24 * sideSign * motionBlend * Math.sin(phase)) + impactBrace * 0.45;
+          this._swing.setFromAxisAngle(AXIS.z, swing);
           node.quaternion.multiply(this._swing);
         } else if (arch === 'mobile-manipulator' && r.joints.arm_joints_rad?.length >= 4) {
           if (link.name.includes('shoulder')) {
@@ -626,8 +746,16 @@ export class KitchenCadFleet {
 
       vis.rigidInstances.update();
 
-      // Smooth optical head/eye scan into turn & BADAS avoidance direction
-      vis.eyeAnchor.rotation.y = (r.joints.mast_yaw_rad ?? 0) * 0.42;
+      // Smooth optical head/eye scan only on mastless fixed heads without neck.yaw/neck.pitch links
+      vis.eyeAnchor.rotation.y = hasNeckJoints ? 0 : gazeYaw * 0.42;
+      const risk = r.wm_fusion?.collision_risk ?? 0;
+      const hasLidarSensor = r.motion_class !== 'legged' && arch !== 'optimus' && arch !== 'g1';
+      vis.lidarSweep.visible = showGuides && isFocal && hasLidarSensor;
+      if (vis.lidarSweep.visible) {
+        vis.lidarSweep.rotation.z = -(t * 4.2 + r.joints.wheel_spin_rad * 0.25);
+        vis.lidarMat.color.setHex(risk > 0.6 ? 0xff5a4f : risk > 0.3 ? 0xf2c37f : 0x38bdf8);
+        vis.lidarMat.opacity = 0.16 + 0.14 * Math.min(1, risk * 1.4);
+      }
 
       // Record tire/foot slip skid streaks & PGS collision impact sparks
       const slipRatio = r.mechanics?.contact?.slip_ratio ?? 0;
@@ -664,7 +792,6 @@ export class KitchenCadFleet {
       }
 
       // 3D Camera eye frustum beam color + selection ring + Coulomb traction pad
-      const risk = r.wm_fusion?.collision_risk ?? 0;
       const frustumColor = risk > 0.6 ? 0xff5a4f : risk > 0.3 ? 0xf2c37f : 0x5df2be;
       vis.frustumMat.color.setHex(frustumColor);
       vis.frustumMat.opacity = isFocal ? 0.56 : 0.14;
@@ -707,7 +834,7 @@ export class KitchenCadFleet {
         updateRibbonGeometry(vis.routeRibbon.geometry, routePts, 0.04, isFocal ? 0.032 : 0.018);
       }
 
-      // Volumetric 3D ribbons for the 5 BADAS counterfactual trajectories
+      // Volumetric 3D ribbons for all 6 BADAS (a, kappa) counterfactual trajectories
       const arcs = isFocal && showGuides ? wm?.candidate_trajectories ?? [] : [];
       for (let i = 0; i < vis.wmArcRibbons.length; i++) {
         const entry = vis.wmArcRibbons[i]!;
@@ -717,8 +844,11 @@ export class KitchenCadFleet {
           continue;
         }
         entry.mesh.visible = true;
-        entry.mat.color.setHex(arc.chosen ? 0x67f5c4 : arc.risk > 0.48 ? 0xff5a4f : 0xf2c37f);
-        entry.mat.opacity = arc.chosen ? 0.94 : 0.44;
+        const isLawful = (arc as { ka266_lawful?: boolean }).ka266_lawful !== false;
+        entry.mat.color.setHex(
+          arc.chosen ? 0x67f5c4 : !isLawful ? 0xef4444 : arc.risk > 0.48 ? 0xf97316 : 0xf2c37f,
+        );
+        entry.mat.opacity = arc.chosen ? 0.94 : isLawful ? 0.44 : 0.24;
         const arcPts: Array<[number, number]> = [[0, 0], ...arc.points.map(([fx, ly]) => [fx, -ly] as [number, number])];
         updateRibbonGeometry(entry.mesh.geometry, arcPts, arc.chosen ? 0.056 : 0.048, arc.chosen ? 0.026 : 0.012);
       }

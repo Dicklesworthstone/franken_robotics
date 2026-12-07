@@ -283,7 +283,9 @@ export class MealProps {
     }
     if(at==="soup"||at==="pasta"){
       // The two ranges face +kitchen X. Negative "along" is the positive-Y end of the stovetop.
-      const along=id==="beans"||id==="soup-pan"?-0.37:0.37;
+      // The dry carton goes on the outer end of the pasta range. Leave 7 mm between the
+      // entire 220-mm tray and the end of the 914-mm range, clear of the neighbouring bean delivery.
+      const along=id==="dry-pasta"?-0.34:id==="beans"||id==="soup-pan"?-0.37:0.37;
       this.place(node,this.stations[at],along,-0.055);
       return;
     }

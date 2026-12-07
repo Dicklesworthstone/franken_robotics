@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, Mesh, Quaternion, Vector3 } from "three";
+import { Box3, Mesh, Quaternion, Raycaster, Triangle, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController } from "./kitchen/lie_fleet";
@@ -213,4 +213,46 @@ test("the weighed produce and handling bar leave the brush and both knife suppor
       expect(separation, p.id + " beside the produce").toBeGreaterThan(0.06);
     }
   }
+});
+
+test("the dry-pasta tray is fully in bounds and balanced on the outer grate in a separate lane from the beans", async () => {
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone"), props = await newProps();
+  batch.lots["dry-pasta"].at = "pasta";
+  batch.lots.beans.at = "soup";
+  props.update(batch);
+  const dry = props.cargo.get("dry-pasta")!, beans = props.cargo.get("beans")!;
+  const stove = (await model("assets/commissary_catering_3200.glb")).getObjectByName("fx_range_6b_2")!;
+  stove.updateWorldMatrix(true, true);
+  const food = dry.getWorldPosition(new Vector3());
+  expect(beans.getWorldPosition(new Vector3()).z - food.z).toBeCloseTo(0.970, 5);
+  const bounds =
+    scene.fixtures.find((f: { fixture_id: string }) => f.fixture_id === stations.pasta.fixture).world_aabb_m;
+  const sample = new Vector3(), down = new Vector3(0, -1, 0);
+  for (const x of [-0.149, 0.149]) {
+    for (const z of [-0.109, 0.109]) {
+      dry.localToWorld(sample.set(x, 0.012, z));
+      expect(-sample.z).toBeGreaterThan(bounds.min_m[1]);
+      expect(-sample.z).toBeLessThan(bounds.max_m[1]);
+    }
+  }
+  // Sample three points on the open spider grate's rails under the tray and verify their
+  // support polygon contains the centred carton.
+  const points = [[-0.057, -0.048], [-0.057, 0.022], [0.119, 0.049]].map(([dx, dy]) => {
+    sample.set(food.x + dx!, food.y + 0.022, food.z - dy!);
+    const hit = new Raycaster(sample, down, 0, 0.045).intersectObject(stove, true)[0];
+    expect(hit?.point.y).toBeCloseTo(stations.pasta.work[2], 3);
+    return new Vector3(sample.x, 0, sample.z);
+  });
+  expect(new Triangle(points[0], points[1], points[2]).containsPoint(new Vector3(food.x, 0, food.z))).toBe(
+    true,
+  );
+  const pot = props.physical(batch).find((p) => p.id === "stockpot-pasta")!.mesh;
+  expect(
+    clearance(
+      visibleSolids(dry),
+      kitchenLocalPoseFromThreeMatrix(dry.matrixWorld),
+      visibleSolids(pot),
+      kitchenLocalPoseFromThreeMatrix(pot.matrixWorld),
+    ),
+  ).toBeGreaterThan(0.06);
 });

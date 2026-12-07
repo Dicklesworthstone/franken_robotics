@@ -9,6 +9,7 @@
  */
 import { g1 } from "./g1";
 import { optimus } from "./optimus";
+import type { OptimusShell } from "./optimus-shells";
 
 export type V3 = [number, number, number];
 export type Solid =
@@ -35,6 +36,7 @@ export type Solid =
   | "pillow"
   | "panel"
   | "hull"
+  | OptimusShell
   | MeshSolid;
 /**
  * A maker's own mesh, `mesh:<pack>/<name>`: drawn from the pack's baked triangles once they have loaded (three-kit's
@@ -42,6 +44,8 @@ export type Solid =
  */
 export type MeshSolid = `mesh:${string}/${string}`;
 export const isMesh = (s: Solid): s is MeshSolid => s.startsWith("mesh:");
+/** The named humanoid's moulded surfaces, all dimensioned by their full box in link coordinates. */
+export const isOptimusShell = (s: Solid): s is OptimusShell => s === "optimus-chest" || s === "optimus-shoe" || s === "optimus-toe";
 /**
  * Finishes. The first seven are the archetypes' own. A named robot keeps its maker's paint, which no fleet colour
  * tints: `pearl` is a white body panel, `gloss` piano-black lacquer, `satin` charcoal structure, `knit` black fabric,
@@ -192,8 +196,8 @@ export const HULL_TAPER = 0.8;
 /** How far a round solid reaches from its axis, and half its length along the axis. */
 export function girth(p: Part): [r: number, h: number] {
   const [a, b, c] = p.d;
-  // A mesh is held by its box.
-  if (isMesh(p.s)) return [Math.hypot(a, c) / 2, b / 2];
+  // Imported meshes and moulded body shells give their full box dimensions.
+  if (isMesh(p.s) || isOptimusShell(p.s)) return [Math.hypot(a, c) / 2, b / 2];
   switch (p.s) {
     case "ring":
     case "arc":

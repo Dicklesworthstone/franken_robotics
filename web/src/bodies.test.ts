@@ -169,6 +169,9 @@ test("every solid has finite geometry at every level of detail", () => {
     pillow: [0.06, 0.02, 0.09],
     panel: [0.22, 0.15, 0.29],
     hull: [0.228, 0.31, 0.33],
+    "optimus-chest": [0.228, 0.31, 0.324],
+    "optimus-shoe": [0.19, 0.105, 0.094],
+    "optimus-toe": [0.071, 0.052, 0.09],
   };
   for (const [s, d] of Object.entries(sizes))
     for (const q of [0, 1, 2] as const) {

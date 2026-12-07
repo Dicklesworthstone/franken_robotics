@@ -54,7 +54,6 @@ import {
 const ovoid = (r: V3, p: V3, m: Mat, turn?: V3): Part => ({ s: "ovoid", d: r, p, m, r: turn });
 const panel = (d: V3, p: V3, m: Mat, turn?: V3): Part => ({ s: "panel", d, p, m, r: turn });
 const pillow = (d: V3, p: V3, m: Mat, turn?: V3): Part => ({ s: "pillow", d, p, m, r: turn });
-const hull = (d: V3, p: V3, m: Mat, turn?: V3): Part => ({ s: "hull", d, p, m, r: turn });
 /** A limb shell from a, radius ra, to b, radius rb. */
 const pod = (a: V3, b: V3, ra: number, rb: number, m: Mat): Part => ({ s: "pod", d: [rb, Math.hypot(...gap(a, b)), ra], p: mid(a, b), r: aim(gap(a, b)), m });
 /**
@@ -162,7 +161,7 @@ export function optimus(idle: boolean): Body {
     parts: [
       // The chest shell, one moulding broad over the ribs and narrowing to the waist, and the black yoke over the
       // shoulders that the neck rises from.
-      hull([0.228, 0.31, 0.324], [0.006, 0.205, 0], "pearl"),
+      { s: "optimus-chest", d: [0.228, 0.31, 0.324], p: [0.006, 0.205, 0], m: "pearl" },
       ovoid([0.09, 0.042, 0.105], [-0.008, 0.358, 0], "knit"),
       // Each strap runs from the neck out over the shoulder and down onto the top corner of the chest, front and back.
       ...[-1, 1].map((s) => ovoid([0.119, 0.034, 0.072], [0.004, 0.348, s * 0.112], "gloss", [s * 0.36, 0, 0])),
@@ -472,11 +471,8 @@ export function optimus(idle: boolean): Body {
       joint: "x",
       turn: (t) => solve(t)[4]!,
       parts: [
-        // A black shoe: a moulded upper over a rubber sole, the heel rounded, the rams' clevises on its back.
-        pillow([0.19, 0.022, 0.094], [0.03, -ANKLE + 0.011, 0], "rubber"),
-        // The upper is a hull laid on its back, its top towards the heel, so it lowers and narrows to the toe.
-        hull([0.064, 0.17, 0.09], [0.028, -0.05, 0], "satin", [0, 0, Math.PI / 2]),
-        ovoid([0.036, 0.034, 0.044], [-0.04, -0.056, 0], "satin"),
+        // The heel cup rises around the ankle, then falls continuously towards the toe hinge.
+        { s: "optimus-shoe", d: [0.19, 0.105, 0.094], p: [0.03, -ANKLE + 0.105 / 2, 0], m: "rubber" },
         cyl(0.034, 0.03, [0, -0.012, 0], "gloss"),
         ...fine([...[-1, 1].map((e): Part => ({ s: "box", d: [0.016, 0.016, 0.012], p: [-0.052, 0.012, e * 0.021], m: "steel" }))]),
       ],
@@ -488,7 +484,7 @@ export function optimus(idle: boolean): Body {
       joint: "z",
       passive: true,
       turn: (t) => solve(t)[5]!,
-      parts: [pillow([0.064, 0.022, 0.09], [0.03, -0.011, 0], "rubber"), pillow([0.07, 0.032, 0.086], [0.02, 0.012, 0], "satin")],
+      parts: [{ s: "optimus-toe", d: [0.071, 0.052, 0.09], p: [0.026, 0.004, 0], m: "rubber" }],
     });
   }
 

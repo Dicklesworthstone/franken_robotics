@@ -1,5 +1,5 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
-import { girth, isMesh, SHEET, shoes, type Body, type Link, type Part } from "./bodies";
+import { girth, isMesh, isOptimusShell, SHEET, shoes, type Body, type Link, type Part } from "./bodies";
 
 const AXIS = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
 const ONE = new Vector3(1, 1, 1);
@@ -153,7 +153,7 @@ export function envelope(body: Body, close = false): Envelope {
             point(v.x, v.y, v.z);
           }
       }
-    } else if (p.s !== "box" && p.s !== "pillow" && p.s !== "panel" && p.s !== "hull" && !isMesh(p.s)) {
+    } else if (p.s !== "box" && p.s !== "pillow" && p.s !== "panel" && p.s !== "hull" && !isMesh(p.s) && !isOptimusShell(p.s)) {
       // Round solids: a cylinder reaches h·|a·u| + r·√(1 − (a·u)²) along any direction u.
       axis.setFromMatrixColumn(m, 1);
       centre.setFromMatrixPosition(m);

@@ -5,7 +5,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
-import { BUILTIN_COMMISSARY, CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy, type RobotPacket } from "./kitchen/lie_fleet";
+import { BUILTIN_COMMISSARY, CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy, type RobotPacket, type WmStepInput } from "./kitchen/lie_fleet";
 import { MealRinse } from "./kitchen/meal_rinse";
 import { mealStations } from "./kitchen/meal_service";
 
@@ -21,6 +21,43 @@ function soloFleet() {
   robot.yaw_rad = 0;
   return { fleet, id: robot.id };
 }
+
+test("simultaneous camera inputs actuate only the corresponding robots and report their own frame", async () => {
+  assert((await initKitchenWasm())?.WasmKitchenPhysics);
+  const left = { ...idle, source: "camera-left", frame_seq: 17, collision_risk: 0.91, steering_rad: 0.52, accel_mps2: -1.2 };
+  const right = { ...idle, source: "camera-right", frame_seq: 31, collision_risk: 0.28, steering_rad: -0.49 };
+  const run = (focal: number, focalDefault: WmStepInput, overrides?: Array<[number, WmStepInput]>) => {
+    const fleet = new CommissaryFleetController({ ...BUILTIN_COMMISSARY, room_depth_m: 40, static_aabbs: [] });
+    fleet.removeRobot(fleet.robots[3]!.id);
+    for (const [index, robot] of fleet.robots.entries()) {
+      const y = 4 + index * 13;
+      fleet.setRobotArchetype(robot.id, "mecanum");
+      robot.pose = { t: [5, y, 0], q: quatFromRpy(0, 0, 0) };
+      robot.yaw_rad = 0;
+      fleet.setTaskPath(robot.id, [[9, y, 0]], "Follow aisle");
+    }
+    fleet.selectFocal(fleet.robots[focal]!.id);
+    const streams = overrides && new Map(overrides.map(([index, input]) => [fleet.robots[index]!.id, input]));
+    let packet = fleet.snapshot();
+    for (let tick = 0; tick < 12; tick++) packet = fleet.step(dt, focalDefault, streams);
+    expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+    return packet.robots;
+  };
+  const together = run(0, idle, [[0, left], [1, right]]);
+  const focalFallback = run(0, left, [[1, right]]);
+  const singleLeft = run(0, left), singleRight = run(1, right), baseline = run(0, idle);
+  expect(together.map(r => [r.wm_fusion.source, r.wm_fusion.frame_seq, r.wm_fusion.used_wm]))
+    .toEqual([["camera-left", 17, true], ["camera-right", 31, true], ["baseline", 0, false]]);
+  expect(together).toEqual(focalFallback);
+  expect(together[0]).toEqual(singleLeft[0]);
+  expect(together[1]).toEqual(singleRight[1]);
+  expect(together[2]).toEqual(baseline[2]);
+  const withIdleOverride = run(0, left, [[0, idle], [1, right]]);
+  expect(withIdleOverride[0]).toEqual(baseline[0]);
+  expect(withIdleOverride[1]).toEqual(singleRight[1]);
+  expect(together[0]!.pose_blender_m.yaw).toBeGreaterThan(baseline[0]!.pose_blender_m.yaw + 0.02);
+  expect(together[1]!.pose_blender_m.yaw).toBeLessThan(baseline[1]!.pose_blender_m.yaw - 0.02);
+});
 
 test("the service preset resets its three stationary bodies and starts clear of the actual kitchen fixtures", async () => {
   const asset = "../static/kitchen/assets/commissary_catering_3200";

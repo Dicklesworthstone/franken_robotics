@@ -1145,7 +1145,8 @@ export class CommissaryFleetController {
     return out;
   }
 
-  step(dtS: number, wm: WmStepInput): FleetPacket {
+  /** A camera entry controls its named robot. Only the focal robot inherits the default when absent. */
+  step(dtS: number, focalDefault: WmStepInput, perRobot?: ReadonlyMap<string, WmStepInput>): FleetPacket {
     const dt = Math.max(1e-4, Math.min(0.1, Number.isFinite(dtS) ? dtS : 1 / 30));
     const obstacles = this.activeObstacles();
     const start = this.motionAcceptance ? this.snapshot(obstacles) : null;
@@ -1155,10 +1156,6 @@ export class CommissaryFleetController {
       return { id: r.id, x: r.pose.t[0], y: r.pose.t[1], pos: [...r.pose.t] as Vec3, r: spec.collision_radius_m };
     });
     const nextTime = this.sim_time_s + dt;
-    const wmRisk = Math.max(0, Math.min(1, wm.collision_risk || 0));
-    const wmSteer = Math.max(-0.6, Math.min(0.6, wm.steering_rad || 0));
-    const wmSpeed = Math.max(0, Math.min(2.5, wm.speed_mps || 0));
-
     for (const robot of this.robots) {
       const spec = loadedSpec(robot);
       const curPos = robot.pose.t;
@@ -1203,25 +1200,28 @@ export class CommissaryFleetController {
         peers,
       );
 
-      const isFocal = robot.id === this.focal_robot;
-      const focalWmActive = isFocal && wm.source !== "idle";
-      const effRisk = focalWmActive
+      const input = perRobot?.get(robot.id) ?? (robot.id === this.focal_robot ? focalDefault : undefined);
+      const wm = input?.source === "idle" ? undefined : input;
+      const wmRisk = Math.max(0, Math.min(1, wm?.collision_risk || 0));
+      const wmSteer = Math.max(-0.6, Math.min(0.6, wm?.steering_rad || 0));
+      const wmSpeed = Math.max(0, Math.min(2.5, wm?.speed_mps || 0));
+      const effRisk = wm
         ? Math.max(wmRisk, dynAhead ? 0.48 : 0)
         : dynAhead
           ? 0.45
           : 0;
       let speedScale = effRisk > 0.65 ? 0.28 : effRisk > 0.35 ? 1 - (effRisk - 0.35) * 1.45 : 1;
-      if (focalWmActive && wm.accel_mps2 < -0.5) speedScale *= 0.8;
+      if (wm && wm.accel_mps2 < -0.5) speedScale *= 0.8;
       speedScale = Math.max(0.22, Math.min(1.05, speedScale));
 
-      const evasionLat = focalWmActive ? Math.max(-0.38, Math.min(0.38, wmSteer * 0.55)) : 0;
+      const evasionLat = Math.max(-0.38, Math.min(0.38, wmSteer * 0.55));
       const nxLat = -Math.sin(robot.yaw_rad);
       const nyLat = Math.cos(robot.yaw_rad);
       // A route cleared for this task still has to make forward progress toward a nearby waypoint.
       const repulsionScale = robot.task ? Math.min(0.65, 0.45 * subDist / Math.max(1e-9, Math.hypot(rx, ry))) : 0.65;
       const shiftedX = precisionDock ? activeSub[0] : Math.max(0.45, Math.min(this.map.room_width_m - 0.45, activeSub[0] + nxLat * evasionLat + rx * repulsionScale));
       const shiftedY = precisionDock ? activeSub[1] : Math.max(0.45, Math.min(this.map.room_depth_m - 0.45, activeSub[1] + nyLat * evasionLat + ry * repulsionScale));
-      const desSteeredYaw = wrapAngle(desYaw + (focalWmActive && !robot.task?.holding && !precisionDock ? wmSteer * 0.42 : 0));
+      const desSteeredYaw = wrapAngle(desYaw + (!robot.task?.holding && !precisionDock ? wmSteer * 0.42 : 0));
       robot.raw_subgoal_blender_m = { x: activeSub[0], y: activeSub[1], z: 0, yaw: desYaw };
       robot.desired_pose_blender_m = { x: shiftedX, y: shiftedY, z: 0, yaw: desSteeredYaw };
       const gDes: Se3Pose = { q: quatFromRpy(0, 0, desSteeredYaw), t: [shiftedX, shiftedY, 0] };
@@ -1232,7 +1232,7 @@ export class CommissaryFleetController {
 
       const gEInv = se3Inverse(gE);
       const ffBase = spec.max_speed_mps * speedScale * Math.max(0.25, Math.min(1, subDist / 0.8));
-      const ffSpeed = Math.min(ffBase, focalWmActive && wmSpeed > 0.05 ? Math.max(0.45, wmSpeed * 1.15) : spec.max_speed_mps);
+      const ffSpeed = Math.min(ffBase, wmSpeed > 0.05 ? Math.max(0.45, wmSpeed * 1.15) : spec.max_speed_mps);
       const xiFf = adjointTwist(gEInv, { angular: [0, 0, 0], linear: [ffSpeed, 0, 0] });
 
       const linE = xiE.linear;
@@ -1305,17 +1305,20 @@ export class CommissaryFleetController {
       // Record per-robot Lie control commands; dynamics & MuJoCo PGS collisions execute in coupled substeps below
       (robot as any)._pendingCmd = {
         spec,
-        isFocal,
-        focalWmActive,
+        fusion: {
+          used_wm: wm !== undefined,
+          source: wm?.source ?? "baseline",
+          frame_seq: wm?.frame_seq ?? 0,
+          collision_risk: effRisk,
+          speed_scale: speedScale,
+          evasion_offset_m: evasionLat,
+          min_clearance_m: minClear,
+          shield_active: shieldActive,
+        } satisfies RobotPacket["wm_fusion"],
         cmdVx,
         cmdVy,
         cmdWz,
         desYaw,
-        effRisk,
-        speedScale,
-        evasionLat,
-        minClear,
-        shieldActive,
         logErrNorm,
         posErr,
         rotErr,
@@ -1484,7 +1487,7 @@ export class CommissaryFleetController {
         robot.linear_vel_mps = [vx, vy, 0];
         robot.angular_vel_rps = [0, 0, wz];
         robot.contact_point_world_m = hasCp && maxForceN > 1.0 ? [cpX, cpY] : null;
-        if (maxForceN > 1.0) ctx.shieldActive = true;
+        if (maxForceN > 1.0) ctx.fusion.shield_active = true;
 
         const speed = Math.hypot(vx, vy);
         const halfTrack = 0.5 * spec.track_width_m;
@@ -1513,7 +1516,7 @@ export class CommissaryFleetController {
         robot.joints.gait_phase += mechClockDelta * Math.PI * 2;
         const gazeYaw = Math.max(-1.4, Math.min(1.4, wrapAngle(ctx.desYaw - nyaw)));
         robot.joints.mast_yaw_rad += (gazeYaw - robot.joints.mast_yaw_rad) * Math.min(1, 8 * dt);
-        robot.joints.mast_pitch_rad = Math.max(-0.35, Math.min(0.35, -0.08 + 0.12 * ctx.effRisk));
+        robot.joints.mast_pitch_rad = Math.max(-0.35, Math.min(0.35, -0.08 + 0.12 * ctx.fusion.collision_risk));
 
         const totalFz = fzFl + fzFr + fzRl + fzRr;
         const driveOffset = i * 5;
@@ -1566,16 +1569,7 @@ export class CommissaryFleetController {
             bumper_force_n: maxForceN,
           },
         };
-        robot.wm_fusion = {
-          used_wm: ctx.focalWmActive,
-          source: ctx.focalWmActive ? wm.source : "baseline",
-          frame_seq: ctx.focalWmActive ? wm.frame_seq : 0,
-          collision_risk: ctx.effRisk,
-          speed_scale: ctx.speedScale,
-          evasion_offset_m: ctx.evasionLat,
-          min_clearance_m: ctx.minClear,
-          shield_active: ctx.shieldActive,
-        };
+        robot.wm_fusion = ctx.fusion;
       }
       return this.finishStep(start, obstacles, nextTime);
     }
@@ -1683,11 +1677,11 @@ export class CommissaryFleetController {
           const forceMag = pgs.maxContactForce[idx] ?? 0;
           mech.contact.bumper_force_n = forceMag;
           robot.contact_point_world_m = forceMag > 1.0 ? pgs.contactPoints[idx] ?? null : null;
-          if (forceMag > 1.0) ctx.shieldActive = true;
+          if (forceMag > 1.0) ctx.fusion.shield_active = true;
 
           const gazeYaw = Math.max(-1.4, Math.min(1.4, wrapAngle(ctx.desYaw - rb.yaw)));
           robot.joints.mast_yaw_rad += (gazeYaw - robot.joints.mast_yaw_rad) * Math.min(1, 8 * dt);
-          robot.joints.mast_pitch_rad = Math.max(-0.35, Math.min(0.35, -0.08 + 0.12 * ctx.effRisk));
+          robot.joints.mast_pitch_rad = Math.max(-0.35, Math.min(0.35, -0.08 + 0.12 * ctx.fusion.collision_risk));
           if (ctx.spec.id === "mobile-manipulator") {
             const phase = robot.joints.mech_clock_s * 1.4;
             const reach = 0.42 + 0.1 * Math.sin(phase);
@@ -1722,16 +1716,7 @@ export class CommissaryFleetController {
             actuators: mech.actuators,
             contact: mech.contact,
           };
-          robot.wm_fusion = {
-            used_wm: ctx.focalWmActive,
-            source: ctx.focalWmActive ? wm.source : "baseline",
-            frame_seq: ctx.focalWmActive ? wm.frame_seq : 0,
-            collision_risk: ctx.effRisk,
-            speed_scale: ctx.speedScale,
-            evasion_offset_m: ctx.evasionLat,
-            min_clearance_m: ctx.minClear,
-            shield_active: ctx.shieldActive,
-          };
+          robot.wm_fusion = ctx.fusion;
         }
       }
     }

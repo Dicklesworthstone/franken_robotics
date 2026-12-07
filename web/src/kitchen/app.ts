@@ -65,7 +65,7 @@ const query = new URLSearchParams(location.search);
 const rendererOption = query.get('renderer');
 const externalWsUrl = query.get('wm_ws');
 const rendererRequest =
-  rendererOption && ['webgpu', 'webgl', 'webgl2'].includes(rendererOption) ? rendererOption : externalWsUrl ? 'webgpu' : 'auto';
+  rendererOption && ['webgpu', 'webgl', 'webgl2'].includes(rendererOption) ? rendererOption : externalWsUrl ? 'webgl' : 'auto';
 
 const edgeModel = new FpvWorldModel();
 const selectedCamera = new WeightedCamera();
@@ -934,7 +934,7 @@ async function captureOnboard(robotId: string, stream?: CrewCamera) {
   const generation = (stream?.camera ?? opticalStream).generation;
   // Bind the pixels to the accepted pose before the asynchronous GPU copy or a roster change.
   const exposure = stream ? {tick: controller.tick, timeS: controller.sim_time_s} : undefined;
-  const {readback} = await activeView.renderFpv(onboard);
+  const {readback} = await activeView.renderFpv(onboard, exposure?.tick);
   const pending = (readback as Promise<Uint8Array>)
     .then((pixels) => {
       const current = stream

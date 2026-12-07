@@ -18,7 +18,7 @@ const { values } = parseArgs({
     "video-from": { type: "string" },
     pours: { type: "string", default: "0" },
     job: { type: "string" },
-    renderer: { type: "string", default: "webgl2" },
+    renderer: { type: "string" },
     mode: { type: "string", default: "hybrid" },
     opening: { type: "string", default: "storage" },
     complete: { type: "boolean", default: false },
@@ -35,7 +35,8 @@ assert(seconds > 0 && timeout > 0 && timeout < 3500);
 assert(values.opening === "storage" || values.opening === "pass");
 assert(values.mode === "hybrid" || values.mode === "human");
 assert(values.speed === "1" || values.speed === "2");
-assert(["webgpu", "webgl", "webgl2"].includes(values.renderer!));
+const routes = ["webgpu", "webgl", "webgl2"];
+assert(values.renderer === undefined || routes.includes(values.renderer));
 assert(Number.isInteger(pours) && pours >= 0 && pours <= 75);
 assert(!(values.follow && values.station), "Choose a robot or a station for the camera");
 if (values.reconnect) assert(values.url && values.mode === "hybrid", "Reconnect needs a live robot crew");
@@ -60,7 +61,11 @@ const staticSite = values.url ? null : Bun.serve({
   },
 });
 const url = new URL(values.url ?? new URL("/kitchen/", staticSite!.url).href);
-url.searchParams.set("renderer", values.renderer!);
+if (values.renderer) url.searchParams.set("renderer", values.renderer);
+const requested = url.searchParams.get("renderer");
+const expectedRenderer = requested && routes.includes(requested)
+  ? requested
+  : url.searchParams.get("wm_ws") ? "webgl" : "webgl2";
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
@@ -125,8 +130,10 @@ try {
   );
   const first = await stats();
   assert(!first.error, first.error);
-  const checkRenderer = (s: { rendererRoute: string; renderer: string; rendererFallbacks: string[] }) =>
-    assert.equal(s.rendererRoute, values.renderer, [s.renderer, ...s.rendererFallbacks].join("\n"));
+  const checkRenderer = (s: { rendererRoute: string; renderer: string; rendererFallbacks: string[] }) => {
+    assert.equal(s.rendererRoute, expectedRenderer, [s.renderer, ...s.rendererFallbacks].join("\n"));
+    assert.deepEqual(s.rendererFallbacks, []);
+  };
   checkRenderer(first);
   assert.deepEqual(first.robotArchetypes, ["optimus", "g1", "quad-arm"]);
   assert.equal(first.physicsBackend, "rust-wasm-delassus-frob-lie");

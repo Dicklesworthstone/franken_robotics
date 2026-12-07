@@ -177,19 +177,46 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         camera.updateProjectionMatrix();
       };
       if (route === 'webgpu') shadows = prepareKitchenShadows(gpuThree, renderer, scene);
-      const render = (view = camera) => shadows ? shadows.render(view) : renderer.isF3DRenderer
+      let previousEye;
+      const draw = view => shadows ? shadows.render(view) : renderer.isF3DRenderer
         ? renderer.renderAsync(scene, view)
         : renderer.render(scene, view);
+      const render = (view = camera) => {
+        previousEye = undefined;
+        return draw(view);
+      };
       resize();
       await render();
       target = route === 'webgpu'
         ? new gpuThree.RenderTarget(FPV_SIZE, FPV_SIZE, {colorSpace: THREE.SRGBColorSpace})
         : new THREE.WebGLRenderTarget(FPV_SIZE, FPV_SIZE, {colorSpace: THREE.SRGBColorSpace});
       const fpvBuffer = new Uint8Array(FPV_SIZE * FPV_SIZE * 4);
-      async function renderFpv(view) {
+      async function renderFpv(view, exposureTick) {
+        const map = renderer.shadowMap, mask = view.layers.mask;
+        const samePose = route === 'webgl' && Number.isSafeInteger(exposureTick) &&
+          exposureTick >= 0 && map.enabled && map.autoUpdate;
+        // captureCrew holds one accepted scene pose across its eyes. A directional
+        // map sees the light's frustum and the eye's layer mask, not its viewpoint.
+        const reuse = samePose && !map.needsUpdate && previousEye?.tick === exposureTick &&
+          previousEye.mask === mask && previousEye.type === map.type &&
+          previousEye.lights.every(light => !light.shadow.needsUpdate);
+        const previous = previousEye;
+        previousEye = undefined;
         renderer.setRenderTarget(target);
         try {
-          await render(view);
+          if (reuse) map.autoUpdate = false;
+          try { await draw(view); }
+          finally { if (reuse) map.autoUpdate = true; }
+          if (reuse) previousEye = previous;
+          else if (samePose) {
+            const lights = [];
+            let shareable = true;
+            scene.traverseVisible(object => {
+              if (object.isLOD || object.isLight && object.castShadow && !object.isDirectionalLight) shareable = false;
+              if (object.isDirectionalLight && object.castShadow) lights.push(object);
+            });
+            if (shareable && lights.length) previousEye = {tick: exposureTick, mask, type: map.type, lights};
+          }
           const readback = route === 'webgpu'
             ? renderer.readRenderTargetPixelsAsync(target, 0, 0, FPV_SIZE, FPV_SIZE)
             : renderer.readRenderTargetPixelsAsync(target, 0, 0, FPV_SIZE, FPV_SIZE, fpvBuffer);

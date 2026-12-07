@@ -65,14 +65,18 @@ try {
     const T = await import("three");
     const G = await import("three/webgpu");
     const { fixtureMaterialSetup } = await import("/materials.js");
-    const { createWebGPURendererClass } = await import(
-      "/kitchen/f3d/three_renderer.mjs"
-    );
+    const { createWebGLRendererClass, createWebGPURendererClass } =
+      await import(
+        "/kitchen/f3d/three_renderer.mjs"
+      );
     const { createKitchenRenderer, FPV_SIZE } = await import(
       "/kitchen/f3d_renderer.mjs"
     );
     const host = document.querySelector("#view");
-    async function capture(reference: boolean) {
+    async function capture(
+      reference: boolean,
+      route: "webgpu" | "webgl" = "webgpu",
+    ) {
       const scene = new T.Scene();
       const floor = new T.Mesh(
         new T.BoxGeometry(12, 0.1, 12),
@@ -124,10 +128,16 @@ try {
         1,
       );
       alphaMap.needsUpdate = true;
-      let view, direct, target;
+      let view, direct, target, reusedShadowMaps = 0;
       try {
         if (reference) {
-          const Vanilla = createWebGPURendererClass(G);
+          const Vanilla = route === "webgpu"
+            ? createWebGPURendererClass(G)
+            : createWebGLRendererClass({
+              ...T,
+              ...G,
+              PMREMGenerator: T.PMREMGenerator,
+            });
           direct = new Vanilla({ alpha: false, antialias: true });
           await direct.init();
           direct.shadowMap.enabled = true;
@@ -137,7 +147,10 @@ try {
           direct.toneMappingExposure = 0.82;
           direct.setSize(FPV_SIZE, FPV_SIZE, false);
           await direct.renderAsync(scene, camera);
-          target = new G.RenderTarget(FPV_SIZE, FPV_SIZE, {
+          const Target = route === "webgpu"
+            ? G.RenderTarget
+            : T.WebGLRenderTarget;
+          target = new Target(FPV_SIZE, FPV_SIZE, {
             colorSpace: T.SRGBColorSpace,
           });
         } else {
@@ -145,25 +158,37 @@ try {
             host,
             scene,
             camera,
-            "webgpu",
+            route,
             [],
             fixtureMaterialSetup([scene]),
           );
-          if (view.route !== "webgpu") {
+          if (view.route !== route) {
             throw new Error(view.attempts.join(" · "));
           }
           if (
+            route === "webgpu" &&
             swatches.some((m) =>
               !Object.hasOwn(m.material, "customProgramCacheKey")
             )
           ) throw new Error("Fixture program sharing was not exercised");
+          if (route === "webgl") {
+            const render = view.renderer.renderAsync.bind(view.renderer);
+            view.renderer.renderAsync = (...args: unknown[]) => {
+              if (!view.renderer.shadowMap.autoUpdate) reusedShadowMaps++;
+              return render(...args);
+            };
+          }
         }
-        const expose = async () => {
+        const expose = async (tick?: number) => {
           // ShadowNode updates once per camera per renderer animation frame. These are
           // successive physical exposures, each after the source clock has advanced.
           const renderer = direct ?? view.renderer,
             previous = renderer.info.frame;
-          for (let waits = 0; renderer.info.frame === previous; waits++) {
+          for (
+            let waits = 0;
+            route === "webgpu" && renderer.info.frame === previous;
+            waits++
+          ) {
             if (waits === 30) {
               throw new Error("The source renderer animation clock stalled");
             }
@@ -171,7 +196,7 @@ try {
           }
           if (!reference) {
             return new Uint8Array(
-              await (await view.renderFpv(camera)).readback,
+              await (await view.renderFpv(camera, tick)).readback,
             );
           }
           direct.setRenderTarget(target);
@@ -184,6 +209,9 @@ try {
                 0,
                 FPV_SIZE,
                 FPV_SIZE,
+                ...(route === "webgl"
+                  ? [new Uint8Array(FPV_SIZE * FPV_SIZE * 4)]
+                  : []),
               ),
             );
           } finally {
@@ -205,7 +233,30 @@ try {
           caster.material.alphaTest = threshold;
           eyes.push(await expose());
         }
-        return eyes;
+        if (route === "webgl") {
+          // Two onboard cameras see different color projections of the same light map.
+          eyes.push(await expose(80));
+          camera.position.set(-0.6, 5.6, 0.3);
+          camera.lookAt(0, 0, 0);
+          eyes.push(await expose(80));
+          camera.layers.disable(1);
+          eyes.push(await expose(80));
+          camera.layers.enable(1);
+          eyes.push(await expose(80));
+          // A focal render may have replaced the map even if the physics tick was held.
+          const overview = camera.clone();
+          overview.layers.disable(1);
+          if (reference) await direct.renderAsync(scene, overview);
+          else await view.render(overview);
+          eyes.push(await expose(80));
+          caster.position.z -= 1;
+          caster.rotation.y = 0.7;
+          eyes.push(await expose(81));
+          key.position.x -= 2.5;
+          key.shadow.needsUpdate = true;
+          eyes.push(await expose(81));
+        }
+        return { eyes, reusedShadowMaps };
       } finally {
         view?.dispose();
         target?.dispose();
@@ -223,7 +274,10 @@ try {
         key.dispose();
       }
     }
-    const expected = await capture(true), actual = await capture(false);
+    const { eyes: expected } = await capture(true),
+      { eyes: actual } = await capture(false);
+    const glReference = await capture(true, "webgl"),
+      gl = await capture(false, "webgl");
     let redPixels = 0, bluePixels = 0;
     for (let p = 0; p < actual[0].length; p += 4) {
       if (actual[0][p] > 2 * actual[0][p + 2]) redPixels++;
@@ -274,6 +328,15 @@ try {
       referenceDifferences: expected.map((eye, i) =>
         changedPixels(eye, actual[i])
       ),
+      glDifferences: glReference.eyes.map((eye, i) =>
+        changedPixels(eye, gl.eyes[i])
+      ),
+      glReused: gl.reusedShadowMaps,
+      changedView: changedPixels(gl.eyes[7], gl.eyes[8]),
+      changedLayer: changedPixels(gl.eyes[8], gl.eyes[9]),
+      restoredEyeAfterOverview: changedPixels(gl.eyes[10], gl.eyes[11]),
+      movedSolid: changedPixels(gl.eyes[11], gl.eyes[12]),
+      movedLight: changedPixels(gl.eyes[12], gl.eyes[13]),
       motionWithCaster: changedPixels(actual[1], actual[3]),
       motionWithoutCaster: changedPixels(actual[0], actual[2]),
       visibleShadow: changedPixels(actual[0], actual[1]),
@@ -287,6 +350,29 @@ try {
   });
   console.log(JSON.stringify(evidence));
   assert.deepEqual(errors, []);
+  assert.deepEqual(
+    evidence.glDifferences,
+    Array(14).fill(0),
+    "Every facade eye must match its source render",
+  );
+  assert.equal(
+    evidence.glReused,
+    1,
+    "Only the second same-tick, same-layer onboard eye may reuse the light map",
+  );
+  assert(
+    evidence.changedView > 150 && evidence.changedLayer > 150,
+    "Both camera projection and occlusion must remain visible",
+  );
+  assert.equal(
+    evidence.restoredEyeAfterOverview,
+    0,
+    "An overview layer must not leak into the next onboard frame",
+  );
+  assert(
+    evidence.movedSolid > 150 && evidence.movedLight > 150,
+    "A moving solid and an updated light must cast fresh shadows",
+  );
   assert(
     evidence.redPixels > 500 && evidence.bluePixels > 500,
     "Both fixture textures must retain their own color",

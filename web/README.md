@@ -59,7 +59,7 @@ With the launcher running, this check clicks through from the landing page in Ch
 
 ```sh
 node tools/kitchen_demo/verify_weighted_camera.mjs --from-catalog --robot optimus \
-  --renderer WebGPU --physics rust-wasm-delassus-frob-lie
+  --renderer WebGPU-backed --physics rust-wasm-delassus-frob-lie
 ```
 
 Add `--peer quad-arm --video kitchen-camera.webm` to record Optimus, switch to the arm-dog, and watch a fresh prediction arrive through the dog's eye view.
@@ -69,7 +69,7 @@ To follow the arm-dog delivering soup base from the pantry, use the port printed
 ```sh
 bun tools/kitchen_demo/verify_service_scene.ts \
   --url 'http://127.0.0.1:18795/kitchen/?wm_ws=/ws&robot=quad-arm' \
-  --renderer webgpu --checkpoint --job base --follow quad-arm-01 --timeout 550
+  --checkpoint --job base --follow quad-arm-01 --timeout 550
 ```
 
 The original patrol has a controlled physical replay. This command runs the same predictions through two initially identical patrol fleets on the same fixed clock, with the model disabled in one. It measures the first divergent tick and the largest physical position and heading differences. Supply the port printed by the launcher.
@@ -77,7 +77,7 @@ The original patrol has a controlled physical replay. This command runs the same
 ```sh
 node tools/kitchen_demo/verify_weighted_camera.mjs --robot optimus \
   --url 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=optimus&wm_ws=/ws' \
-  --renderer WebGPU --physics rust-wasm-delassus-frob-lie --compare-motion
+  --renderer WebGPU-backed --physics rust-wasm-delassus-frob-lie --compare-motion
 ```
 
 ## Layout

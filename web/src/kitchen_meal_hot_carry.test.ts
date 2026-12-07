@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Matrix4, Quaternion, Raycaster, Vector3 } from "three";
+import { Box3, Group, Matrix4, Mesh, Quaternion, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HotPanCarry } from "./kitchen/meal_hot_carry";
+import { GraspContacts } from "./kitchen/meal_grasp_contacts";
+import { visibleSolids } from "./kitchen/meal_contacts";
+import { kitchenLocalPoseFromThreeMatrix, solidGap, SpatialContactWorld, vesselAgentDef } from "./kitchen/spatial_contacts";
 import { ServingPan } from "./kitchen/serving_pan";
 
 const bytes = await Bun.file(new URL("../static/kitchen/meal/NSF-HOTEL-PAN-HALF-4IN.glb", import.meta.url))
@@ -81,5 +84,44 @@ test("both staggered serving grips lie on the rolled steel of the real half GN",
   for(const grip of [g.left,g.right]){
     const hit=new Raycaster(grip.clone().addScaledVector(vertical,0.04),vertical.clone().negate()).intersectObject(steel)[0];
     expect(hit).toBeDefined();expect(hit!.point.distanceTo(grip)).toBeLessThan(0.0041);
+  }
+});
+
+test("contact registration measures both real pairs of GN flanges and keeps the full base out of the grasp", () => {
+  const { pan, carry } = fixture(), world = new SpatialContactWorld(), grasp = new GraspContacts(world);
+  const solids = visibleSolids(pan), id = "soup-pan";
+  expect(solids).toHaveLength(9);
+  world.registerAgent(vesselAgentDef(id, [0, 0, 0], solids));
+  pan.updateWorldMatrix(true, true);
+  world.detachVessel(id, kitchenLocalPoseFromThreeMatrix(pan.matrixWorld));
+  const registered = grasp.measure(id, pan);
+  expect(registered.length).toBeGreaterThan(1);
+  const hardware = pan.getObjectByName("asset_nsf_hotel_pan_half_4in");
+  if (!(hardware instanceof Mesh)) throw new Error("Missing GN steel mesh");
+  const touchedSolids = (point: Vector3) =>
+    world.solidsNear(id, kitchen(pan.worldToLocal(point.clone())), 0).map((hit) => hit.shape);
+  // The contact world is measured at spawn, before service changes hands.
+  for (const grips of [carry.grips(), new HotPanCarry(pan, "serve").grips()]) {
+    for (const point of [grips.left, grips.right]) {
+      const touched = touchedSolids(point);
+      expect(touched.length).toBeGreaterThan(0);
+      expect(touched.every((i) => registered.includes(i))).toBe(true);
+    }
+  }
+  const floor = touchedSolids(hardware.localToWorld(new Vector3(0.1625, 0.0015, -0.1325)));
+  expect(floor.length).toBeGreaterThan(0);
+  expect(floor.some((i) => registered.includes(i))).toBe(false);
+  expect(touchedSolids(hardware.localToWorld(new Vector3(0.1625, 0.098, -0.1325)))).toHaveLength(0);
+  expect(hardware.children.filter((node) => node.name.startsWith("gn_"))).toHaveLength(4);
+  const position = hardware.geometry.getAttribute("position"), index = hardware.geometry.getIndex()!;
+  expect(index.count / 3).toBe(108);
+  for (let triangle = 0; triangle < index.count; triangle += 3) {
+    const centre = new Vector3();
+    for (let corner = 0; corner < 3; corner++) {
+      centre.add(new Vector3().fromBufferAttribute(position, index.getX(triangle + corner)));
+    }
+    const point = kitchen(pan.worldToLocal(hardware.localToWorld(centre.divideScalar(3))));
+    const distances = solids.map((steel) => solidGap(steel, null, { kind: "sphere", c: point, r: 0 }, null).gap);
+    expect(Math.min(...distances)).toBeLessThan(1e-7);
   }
 });

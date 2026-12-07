@@ -1,6 +1,7 @@
 import { Matrix4, type Object3D, Vector3 } from "three";
 import type { Link } from "../figures/bodies";
 import { QUAD_ARM } from "../figures/quad-arm";
+import { hotPanFlangeNames } from "./meal_hot_carry";
 import { handModel } from "./staff_hand_contacts";
 import {
   bodyLinkShapeIndices,
@@ -11,8 +12,8 @@ import {
   type SpatialContactWorld,
 } from "./spatial_contacts";
 
-/** Named anchors a handle is measured from: cargo handling bars and cook bails, and catalog utensil grip sockets. */
-export const GRIP_ANCHORS = ["meal_grip", "meal_grip_cook", "pinch_grip_R", "grip_R"] as const;
+/** The steel solids under cargo bails, utensil sockets and the cook's two hotel-pan flanges. */
+export const GRIP_ANCHORS = ["meal_grip", "meal_grip_cook", "pinch_grip_R", "grip_R", ...hotPanFlangeNames] as const;
 /** How far a soft hand surface (knit, rubber) may press into a handle, in metres. */
 export const PAD_GIVE_M = 0.002;
 /** The hand links a whole prop was exempted against before grasp contact: kept only where a grasp is not enforced. */

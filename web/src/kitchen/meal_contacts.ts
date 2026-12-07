@@ -3,6 +3,7 @@ import { KitchenCadFleet } from "./body_mesh";
 import type { FleetPacket } from "./lie_fleet";
 import type { StaffMotionProposal, StaffPreset } from "./kitchen_staff";
 import { handModel } from "./staff_hand_contacts";
+import { hotelPanSteelSolids } from "./meal_hot_carry";
 import type { FoodCutContact, PhysicalProp } from "./meal_props";
 import { ColdStockDoor } from "./cold_stock";
 import { fitBroccoliCombi } from "./meal_combi";
@@ -59,7 +60,7 @@ export function visibleSolids(root: Object3D) {
   root.traverseVisible((node) => {
     if (!(node instanceof Mesh) || node.userData.liquid) return;
     local.multiplyMatrices(inv, node.matrixWorld);
-    shapes.push(...meshSolids(node, local));
+    shapes.push(...(hotelPanSteelSolids(node, local) ?? meshSolids(node, local)));
   });
   return shapes;
 }

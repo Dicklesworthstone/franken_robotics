@@ -18,7 +18,7 @@ type ThreeKitMeshLoader = {
 };
 import { indexCadGeometry } from './indexed_cad';
 import { instanceRobotMeshes } from './robot_batches';
-import { buildWorkGrip, type WorkGripSnapshot } from './work_grip';
+import { buildWorkGrip, type WorkGripOptions, type WorkGripSnapshot } from './work_grip';
 import { ARCHETYPE_CATALOG } from './frankensim_physics';
 import type { WmPrediction } from './badas_edge';
 import type { RobotPacket } from './lie_fleet';
@@ -936,10 +936,11 @@ export class KitchenCadFleet {
   }
 
   /** Command a handle in world metres after sync. A true result measures at most 12 mm of position error. */
-  setWorkTarget(robotId: string, target: THREE.Vector3 | null, openingM = 0.024, dtSeconds = 1/60, waistPitch?: number): boolean {
+  setWorkTarget(robotId: string, target: THREE.Vector3 | null, openingM = 0.024, dtSeconds = 1/60,
+                waistPitch?: number, options?: WorkGripOptions): boolean {
     const vis = this.visuals.get(robotId);
     if (!vis?.workGrip || (!target && !vis.workGrip.active())) return false;
-    const reached = vis.workGrip.set(target, openingM, dtSeconds, waistPitch);
+    const reached = vis.workGrip.set(target, openingM, dtSeconds, waistPitch, options);
     vis.rigidInstances.update();
     return reached;
   }
@@ -949,8 +950,8 @@ export class KitchenCadFleet {
   }
 
   /** Post-contact measurement on the accepted pose; it never proposes another motor step. */
-  workContactReached(robotId: string, target: THREE.Vector3, openingM = 0.024): boolean {
-    return this.visuals.get(robotId)?.workGrip?.meets(target, openingM) ?? false;
+  workContactReached(robotId: string, target: THREE.Vector3, openingM = 0.024, attitude?: THREE.Quaternion): boolean {
+    return this.visuals.get(robotId)?.workGrip?.meets(target, openingM, attitude) ?? false;
   }
 
   saveWorkGrip(robotId: string) {

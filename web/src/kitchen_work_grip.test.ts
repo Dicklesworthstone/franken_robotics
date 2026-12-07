@@ -197,6 +197,38 @@ test("Optimus leans over the board on its waist motor with planted ankles and a 
   expect(cad.saveWorkGrip(id)!.waistPitch).toBeCloseTo(before.waistPitch!,9);
 });
 
+test("Optimus carries a rigid pinch at its accepted finger angles and can align its wrist to a cabinet", () => {
+  const { id, cad, shoulderTarget, position, rotation, sync } = fixture("optimus");
+  const bar = shoulderTarget("left", 0.33, -0.18);
+  for (let i = 0; i < 65; i++) {
+    sync();
+    cad.setWorkTarget(id, bar, 0.024, 0.04, undefined, { precision: "approach" });
+  }
+  expect(cad.workContactReached(id, bar, 0.024)).toBe(true);
+  const prior = cad.saveWorkGrip(id)!;
+  const fingerAngles = prior.angles[prior.hand]!.slice(7);
+  cad.readToolFrame(id, position, rotation);
+  const lifted = position.clone().add(new Vector3(0.012, 0.035, 0.008));
+  const attitude = rotation.clone().premultiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.11));
+  expect(cad.workContactReached(id, bar, 0.024, attitude)).toBe(false);
+  let reached = false;
+  for (let i = 0; i < 100 && !reached; i++) {
+    sync();
+    reached = cad.setWorkTarget(id, lifted, 0.024, 0.04, undefined, { precision: "carry", attitude });
+    expect(cad.saveWorkGrip(id)!.angles[prior.hand]!.slice(7)).toEqual(fingerAngles);
+  }
+  expect(reached).toBe(true);
+  expect(cad.workContactReached(id, lifted, 0.024, attitude)).toBe(true);
+  cad.readToolFrame(id, position, rotation);
+  expect(rotation.angleTo(attitude)).toBeLessThan(0.035);
+  const loaded = cad.saveWorkGrip(id)!;
+  expect(loaded.carryAttitude).toBeDefined();
+  expect(cad.restoreWorkGrip(id, prior, 0, loaded)).toBe(true);
+  expect(cad.saveWorkGrip(id)!.carryAttitude).toBeUndefined();
+  expect(cad.restoreWorkGrip(id, prior, 1, loaded)).toBe(true);
+  expect(cad.saveWorkGrip(id)!.carryAttitude).toEqual(loaded.carryAttitude);
+});
+
 test("swept work restores the original grasp, accepts only the admitted joint fraction and redraws without drift", () => {
   for (const kind of ["quad-arm", "optimus"]) {
     const { id, cad, vis, sync, position, rotation, shoulderTarget } = fixture(kind);

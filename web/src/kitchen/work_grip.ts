@@ -305,7 +305,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         apply(trunk, trunk.angle);
       }
       for (const [i,h] of hands.entries()) for (const [j,d] of h.all.entries()) {
-        d.angle = MathUtils.lerp(prior.angles[i]![j]!, proposed?.angles[i]![j] ?? d.angle, fraction);
+        d.angle = MathUtils.lerp(prior.angles[i]![j]!, proposed?.angles[i]?.[j] ?? d.angle, fraction);
         apply(d, d.angle);
       }
       return true;
@@ -363,7 +363,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
           centre.subVectors(letGo.centre, end).projectOnVector(letGo.across).add(end);
           const hold = dog
             ? quadArmReach(root.worldToLocal(aim.copy(centre)).toArray(), hand.contact.drives[0]!.angle * 2 / Math.PI)?.angles
-            : solveArm(hand.arm, hand.contact, centre, 0.0005);
+            : solveArm(hand.arm, hand.contact, centre, 0.0005, attitude);
           if (hold) driveArm(hold);
           else for (const d of hand.arm) apply(d, d.angle);
           return false;

@@ -227,6 +227,21 @@ test("Optimus carries a rigid pinch at its accepted finger angles and can align 
   expect(cad.saveWorkGrip(id)!.carryAttitude).toBeUndefined();
   expect(cad.restoreWorkGrip(id, prior, 1, loaded)).toBe(true);
   expect(cad.saveWorkGrip(id)!.carryAttitude).toEqual(loaded.carryAttitude);
+  // The vessel rests on the shelf. Keep the accepted wrist angle as the
+  // digits open on opposite sides of the steel, then retract the empty hand.
+  cad.readToolFrame(id, position, rotation);
+  const seatedAttitude = rotation.clone();
+  const away = position.clone().add(new Vector3(-0.045, 0.022, 0.015));
+  let open = false;
+  for (let i = 0; i < 100 && !open; i++) {
+    sync();
+    open = cad.setWorkTarget(id, away, 0.055, 1 / 30, undefined,
+      { precision: "approach", attitude: seatedAttitude });
+    cad.readToolFrame(id, position, rotation);
+    expect(rotation.angleTo(seatedAttitude)).toBeLessThan(0.035);
+  }
+  expect(open).toBe(true);
+  expect(cad.workContactReached(id, away, 0.055, seatedAttitude)).toBe(true);
 });
 
 test("swept work restores the original grasp, accepts only the admitted joint fraction and redraws without drift", () => {

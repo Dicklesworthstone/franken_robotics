@@ -174,6 +174,7 @@ export class MealWorkcell {
   private contacts: ServiceContacts;
   private panel?: ServicePanel;
   private at = new Vector3();
+  private readonly toolAttitude = new Quaternion();
   private blade = { belly: new Vector3(), heel: new Vector3(), tip: new Vector3() };
   private cuttingWorker?: string;
   private vegetableTransfer?: VegetableTransfer & { phase: string };
@@ -196,6 +197,7 @@ export class MealWorkcell {
       clearOfStation?: boolean;
       clearFinger?: Vector3;
       leftTarget?: Vector3;
+      wristAtRelease?: Quaternion;
       waistPitch?: number;
     }
   >();
@@ -344,7 +346,7 @@ export class MealWorkcell {
     const canAct = (id: string, a: MealAssignment) => {
       if (!this.ready.get(id)) return false;
       const cargo = this.batch?.cargo(a.id);
-      if (a.phase === "collect" && cargo === "produce" && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
+      if (a.phase === "collect" && (cargo === "produce" || cargo === "pasta-pan") && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
           !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet)) return false;
       return a.phase !== "collect" || !cargo ||
         this.contacts.canCollect(a.station, this.props.cargo.get(cargo));
@@ -1159,11 +1161,15 @@ export class MealWorkcell {
       const citrusBody = worker.archetype === "optimus" &&
         (assignment.id === "lemon-wash" || assignment.id === "lemon-dressing")
         ? ARCHETYPE_CATALOG.optimus : undefined;
+      const pastaPickup = worker.archetype === "optimus" && assignment.id === "pasta-pass" && assignment.phase === "collect";
       const shoulder = cook && assignment.id === "broccoli-hold" && loadMotion?.warmerApproach
         ? -seat.z - loadMotion.warmerApproach.standY
         : cook && assignment.id === "soup-pass" && assignment.phase === "deliver" ? -0.22 : rinse
         ? 0.20
-        : retrieve
+        // Centre the bar on the left shoulder's pitch and roll axes (165 and
+        // 215 mm from the centreline). A cross-body pinch brings the knuckle
+        // into the steel before both fingertips can contact its round surface.
+        : pastaPickup ? 0.19 : retrieve
         ? 0.14
         : delivery
         ? (hand === 1 ? 0.14 : -0.14)
@@ -1195,12 +1201,15 @@ export class MealWorkcell {
       // The dock admits 8 mm of translation and 0.035 rad of yaw. Keep the full CAD hull
       // clear throughout that window while the accepted hand, caddy and shoes move independently.
       const c = Math.cos(.035), s = Math.sin(.035);
-      if (citrusBody && (assignment.station === "sink" || assignment.station === "combi")) {
+      const dockingBody = citrusBody && (assignment.station === "sink" || assignment.station === "combi")
+        ? citrusBody : pastaPickup
+        ? ARCHETYPE_CATALOG.optimus : undefined;
+      if (dockingBody) {
         const fixture = ctrl.map.static_aabbs.find(box => box.id === dock.fixture);
         if (fixture) {
           const face = (n[0] >= 0 ? fixture.min_m[0] : fixture.max_m[0]) * n[0] +
             (n[1] >= 0 ? fixture.min_m[1] : fixture.max_m[1]) * n[1];
-          const forward = citrusBody.hull_half_len_m * c + citrusBody.hull_half_wid_m * s + .008;
+          const forward = dockingBody.hull_half_len_m * c + dockingBody.hull_half_wid_m * s + .008;
           distance = Math.max(distance, seat.x * n[0] - seat.z * n[1] - face + forward);
         }
       }
@@ -1446,7 +1455,7 @@ export class MealWorkcell {
         this.intermediate.set(worker.id, aim);
       } else if (!valve && stage.step < 2 && (!pour || pour.phase === "approach")) {
         const n = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-        const precisionPickup = assignment?.phase === "collect" && assignment.id === "produce" &&
+        const precisionPickup = assignment?.phase === "collect" && (assignment.id === "produce" || assignment.id === "pasta-pass") &&
           this.options.controller.robots.some(robot => robot.id === worker.id && robot.archetype_id === "optimus");
         const barAhead = precisionPickup || worker.role === "arm-dog" && assignment?.phase === "collect";
         const frontal = assignment?.id === "water" || barAhead;
@@ -1575,7 +1584,7 @@ export class MealWorkcell {
               yaw,
               faceDockOnApproach: faceOven,
               toleranceM: valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
-                  this.coldPickup(assignment) ||
+                  this.coldPickup(assignment) || (worker.archetype === "optimus" && assignment.id === "pasta-pass") ||
                   (worker.role === "humanoid" && assignment.phase === "deliver")
                 ? 0.008
                 : worker.role === "arm-dog"
@@ -1689,7 +1698,12 @@ export class MealWorkcell {
       const release = releasing?.retreatLocal && vis
         ? vis.container.localToWorld(releasing.retreatLocal.clone())
         : releasing?.target;
-      if (release && cad.readToolFrame(r.id, this.at, new Quaternion())) {
+      if (release && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+        if (releasing?.object === "pasta-pan" && r.archetype_id === "optimus") {
+          // Retain the wrist attitude that placed the vessel on the shelf while the
+          // fingers open and the arm withdraws over the rolled transport bar.
+          releasing.wristAtRelease ??= this.toolAttitude.clone();
+        }
         if (releasing && !releasing.exit && (releasing.job === "wash" || releasing.job === "lemon-wash")) {
           if (releasing.clearFinger && this.at.distanceTo(releasing.clearFinger) < 0.009) {
             releasing.clearFinger = undefined;
@@ -1720,7 +1734,8 @@ export class MealWorkcell {
         // Lift a knuckle touching the drainboard with the accepted grip before opening its fingers.
         const opening = releasing?.job === "lemon-wash" && releasing.clearFinger
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
-        cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch);
+        cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch,
+          releasing?.wristAtRelease ? { precision: "approach", attitude: releasing.wristAtRelease } : undefined);
         continue;
       }
       if (r.archetype_id === "g1" && a?.id === "soup-water") {
@@ -1779,7 +1794,7 @@ export class MealWorkcell {
           ? carriedGrip
           : null);
       const retrieve = this.sinkPickup(a) && r.archetype_id === "optimus";
-      const precisionTray = r.archetype_id === "optimus" && a && this.batch!.cargo(a.id) === "produce";
+      const precisionTray = r.archetype_id === "optimus" && a && (this.batch!.cargo(a.id) === "produce" || a.id === "pasta-pass");
       const alignPickup = (r.archetype_id === "quad-arm" || precisionTray) && a?.phase === "collect";
       const atShelf = r.archetype_id === "optimus" && this.coldPickup(a);
       if (
@@ -1872,8 +1887,7 @@ export class MealWorkcell {
       const dressSink = raisedCaddy && a?.id === "lemon-dressing" && (a.phase === "collect" || withdraw?.source === "sink" && !withdraw.cleared) &&
         this.options.controller.isTaskDocked(r.id);
       const pitch = lowBoard || lowCaddy || dressSink ? -.32 : lemonDock ? -.22 : undefined;
-      const carryingHotel = r.archetype_id === "optimus" && a?.id === "pasta-pass" && a.phase === "deliver";
-      const precision = carryingHotel ? "carry" : precisionTray ? (a.phase === "deliver" ? "carry" : "approach") : undefined;
+      const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach") : undefined;
       const liftAttitude = caddyEntry?.wrist ?? (withdraw && !withdraw.cleared ? withdraw.liftAttitude : undefined);
       cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch,
         liftAttitude ? { attitude: liftAttitude, precision } : precision && { precision });

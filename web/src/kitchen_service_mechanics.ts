@@ -128,6 +128,7 @@ const trips = (["pasta", "soup"] as const)
     pickupChassis: undefined as Vector3 | undefined,
     gripToPan: undefined as Quaternion | undefined,
     maxGripFrameErrorRad: 0,
+    opposedAtPickup: false,
     support: undefined as { node?: string; normalZ: number; gapM: number } | undefined,
   }));
 const deliveredAt = "fx_" + stations.pass.fixture.replaceAll("-", "_");
@@ -201,6 +202,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       trip.maxTiltRad = Math.max(trip.maxTiltRad, Math.acos(Math.min(1, Math.max(-1, vertical))));
       const robot = trip.pan === "pasta-pan" ? packet.robots.find(r => r.id === actor.id) : undefined;
       if (robot?.archetype_id === "optimus") {
+        if (trip.heldTicks === 1) trip.opposedAtPickup = contacts.grasp.opposedPinch(actor.id, trip.pan, cadFleet);
         const chassis = robot.pose_blender_m;
         trip.pickupChassis ??= new Vector3(chassis.x, chassis.y, 0);
         if (Math.hypot(chassis.x - trip.pickupChassis.x, chassis.y - trip.pickupChassis.y) < 0.015 &&
@@ -311,6 +313,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) && controls.every(c => c.released) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
       (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
+      (values.job !== "pasta-pass" || !witness.releases.some(release => release.object === "pasta-pan")) &&
       (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
     if (witnessed || witness.finished || witness.elapsedS >= limit) break;
   }
@@ -370,8 +373,12 @@ for (const c of controls) {
 for (const trip of trips) {
   assert(final.history.some(job => job.id === trip.food + "-pass" && job.worker === trip.carrier));
   assert(trip.heldTicks > 30 && trip.travelM > 8, trip.pan + " must cross the room in its carrier's grip");
-  if (values.mode === "hybrid" && values.job === "pasta-pass") {
-    assert.equal(packet.robots.find(r => r.id === trip.carrier)?.archetype_id, "optimus");
+  const carrier = packet.robots.find(r => r.id === trip.carrier);
+  if (values.mode === "hybrid" && values.job === "pasta-pass") assert.equal(carrier?.archetype_id, "optimus");
+  if (trip.food === "pasta" && carrier?.archetype_id === "optimus") {
+    const audit = final.graspContacts.find(a => a.worker === trip.carrier && a.prop === trip.pan);
+    assert(trip.opposedAtPickup && audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"],
+      "The pasta carrier must oppose both pads on the same bar and keep every rigid knuckle clear");
     assert(trip.riseAtRangeM > 0.04, "The robot must lift the pasta above the range before drawing it into the aisle");
     assert(trip.retreatBeforeStepM > 0.16, "The lifted hotel must clear the range before the chassis backs away");
     assert(trip.gripToPan && trip.maxGripFrameErrorRad < 0.035, "The full pan orientation must follow the accepted wrist");
@@ -382,6 +389,7 @@ for (const trip of trips) {
     assert(minSoupFreeboardKg !== undefined && minSoupFreeboardKg >= 0, "Stock overtopped the flanges during the hot carry");
   }
   if (trip.food === "soup") assert.equal(final.carriedSoupSpilledKg, 0, "Hot soup spilled on the route to service");
+  assert(!final.releases.some(release => release.object === trip.pan), trip.pan + " must be clear of the carrier on the serving shelf");
   assert(trip.support && trip.support.normalZ > 0.88 && Math.abs(trip.support.gapM) <= 0.002,
     trip.pan + " must be released onto the assigned steel worktop");
 }

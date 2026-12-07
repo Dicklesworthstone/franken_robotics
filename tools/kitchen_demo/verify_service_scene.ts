@@ -454,6 +454,27 @@ try {
     assert.equal(await page.locator("#workspace").getAttribute("data-hud-hidden"), "false");
     await page.locator("#eye-pov").click();
     assert.equal(await page.locator("#eye-pov").getAttribute("aria-pressed"), "true");
+    await page.locator("#corner-loads").waitFor({state: "visible"});
+    assert(await page.locator("#sole-contacts").isHidden());
+    assert((await page.locator("#corner-loads").innerText()).includes("Planar FL"));
+    // Freeze the accepted tick to compare the rounded UI values against the submitted CAD.
+    const pause = page.locator("#pause-sim");
+    if (await pause.getAttribute("aria-pressed") !== "true") await pause.click();
+    for (const id of ["optimus-01", "g1-01"]) {
+      await page.locator(`#fleet button[data-robot="${id}"]`).click();
+      await page.locator("#sole-contacts").waitFor({state: "visible"});
+      assert(await page.locator("#corner-loads").isHidden());
+      await page.waitForFunction((id: string) => {
+        const s = (window as any).__KITCHEN_DEMO__.getStats();
+        return s.focalRobot === id && s.focalSoles?.tick === s.tick && ["left", "right"].every(side => {
+          const foot = s.focalSoles[side];
+          const gap = document.getElementById("sole-" + side + "-gap")!.textContent!;
+          const travel = document.getElementById("sole-" + side + "-travel")!.textContent!;
+          return Number.isFinite(foot.floorGapM) && gap.endsWith((1000 * foot.floorGapM).toFixed(1) + " mm") &&
+            (foot.stanceTravelM === null ? travel === "—" : travel.endsWith((1000 * foot.stanceTravelM).toFixed(1) + " mm"));
+        });
+      }, id);
+    }
     assert.deepEqual(errors, []);
   }
 } finally {

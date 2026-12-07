@@ -18,6 +18,7 @@ type ThreeKitMeshLoader = {
 };
 import { indexCadGeometry } from './indexed_cad';
 import { instanceRobotMeshes } from './robot_batches';
+import { bindSoleContacts } from './sole_contact';
 import { buildWorkGrip, type WorkGripOptions, type WorkGripSnapshot } from './work_grip';
 import { ARCHETYPE_CATALOG } from './frankensim_physics';
 import type { WmPrediction } from './badas_edge';
@@ -216,6 +217,7 @@ interface BuiltRobotVisual {
   body: Body;
   posed: PosedLink[];
   workGrip: ReturnType<typeof buildWorkGrip>;
+  soles: ReturnType<typeof bindSoleContacts>;
   disposables: THREE.BufferGeometry[];
   meshReadySnapshot: boolean;
   mats: Record<Mat, THREE.MeshStandardMaterial>;
@@ -552,6 +554,7 @@ export class KitchenCadFleet {
       body,
       posed,
       workGrip: buildWorkGrip(archetypeId, body, posed, modelRoot),
+      soles: meshReadySnapshot ? bindSoleContacts(archetypeId, modelRoot, mats.rubber) : undefined,
       disposables,
       meshReadySnapshot,
       mats,
@@ -925,6 +928,11 @@ export class KitchenCadFleet {
     vis.eyeCamera.getWorldPosition(outPos);
     vis.eyeCamera.getWorldQuaternion(outQuat);
     return true;
+  }
+
+  /** Call after posing an accepted physics tick. Collision trials and repeated renders do not advance stance travel. */
+  sampleAcceptedSoles(tick: number) {
+    for (const rig of this.visuals.values()) rig.soles?.sample(tick);
   }
 
   /** Actual contact between pads, or on the fixed rubber palm. Local +x points along the working hand. */

@@ -116,6 +116,15 @@ test("the legs mirror each other half a cycle apart, and the hands swing clear o
 });
 
 test("Unitree's meshes decode to the boxes the model gives, and solid() draws them once their pack has loaded", async () => {
+  // Other consumers can load the real pack in this process first. Exercise the complete
+  // cold-to-warm transition in a fresh module registry in that case.
+  if (meshesReady(idle) && process.env.FROB_G1_COLD_TEST !== "1") {
+    const child = Bun.spawn([process.execPath, "test", "--test-name-pattern", "Unitree's meshes decode", import.meta.path], {
+      env: {...process.env, FROB_G1_COLD_TEST: "1"}, stdout: "inherit", stderr: "inherit",
+    });
+    expect(await child.exited).toBe(0);
+    return;
+  }
   const pelvis = G1_LINKS.pelvis!.meshes[0]!;
   const s = meshSolid("g1", "pelvis");
   // Before the pack loads, a mesh is drawn as its box.
@@ -144,7 +153,7 @@ test("Unitree's meshes decode to the boxes the model gives, and solid() draws th
     }
     for (let i = 0; i < normal.count; i++) expect(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1)).toBeLessThan(1e-4);
   }
-});
+}, 30_000);
 
 test("every mesh of the URDF is drawn once, and the depth camera is the head's only lens", () => {
   const parts = idle.links.flatMap((l) => l.parts);

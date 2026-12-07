@@ -22,6 +22,7 @@ import {batchStaticMeshes} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
 import {ServiceContacts} from './meal_contacts';
+import {hasCadSoles, SOLE_FLOOR_MARGIN_M} from './sole_contact';
 
 const $ = (id: string) => document.getElementById(id)!;
 function label(value: string, className = '') {
@@ -378,6 +379,7 @@ function getStats() {
     robotCount: state.robots.length,
     robotIds: state.robots.map((robot) => robot.id),
     robotArchetypes: state.robots.map((robot) => robot.archetype_id),
+    focalSoles: cadFleet?.visuals.get(focal)?.soles?.reading ?? null,
     archetypeCount: ARCHETYPE_LIST.length,
     focalRobot: focal,
     hazards: {...state.hazards},
@@ -1074,7 +1076,19 @@ function updateHud(now: number) {
   const bridgeShiftEl = document.getElementById('bridge-step-warp');
   if (bridgeShiftEl) bridgeShiftEl.dataset.active = String(Boolean(fusion?.used_wm && Math.abs(targetShift ?? 0) > 1));
 
-  if (robot) {
+  const showSoles = robot && hasCadSoles(robot.archetype_id);
+  $('corner-loads').hidden = !robot || Boolean(showSoles);
+  $('sole-contacts').hidden = !showSoles;
+  if (robot && showSoles) {
+    const soles = cadFleet?.visuals.get(robot.id)?.soles?.reading;
+    for (const side of ['left', 'right'] as const) {
+      const foot = soles?.[side];
+      const status = !foot ? '' : foot.floorGapM < -SOLE_FLOOR_MARGIN_M ? 'below' : foot.nearFloor ? 'floor' : 'air';
+      text('sole-' + side + '-gap', foot ? `${status} ${(1000 * foot.floorGapM).toFixed(1)} mm` : '—');
+      text('sole-' + side + '-travel', !foot || foot.stanceTravelM === null ? '—' :
+        `${foot.nearFloor ? '' : 'last '}${foot.partialStance ? '≥' : ''}${(1000 * foot.stanceTravelM).toFixed(1)} mm`);
+    }
+  } else if (robot) {
     const c = robot.mechanics.contact;
     const flLoad = c.fl_load_n ?? c.front_load_n * 0.5;
     const frLoad = c.fr_load_n ?? c.front_load_n * 0.5;
@@ -1605,6 +1619,11 @@ async function renderFrame(now: number) {
         if (meal) meal.beforeStep(simDt / substeps, state as FleetPacket);
         state = controller.step(simDt / substeps, input, crewInputs);
         meal?.afterStep(state);
+        if (cadFleet && n + 1 < substeps && state.robots.some(r => hasCadSoles(r.archetype_id))) {
+          // The workcell has already restored the accepted rig. Patrol normally poses just once per draw.
+          if (!meal?.running) cadFleet.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
+          cadFleet.sampleAcceptedSoles(state.tick);
+        }
         for (const [id, sample] of crewInputs) {
           const stream = crewCameras.streams.get(id)!;
           if (stream.applied?.frame_seq === sample.frame_seq) continue;
@@ -1624,6 +1643,7 @@ async function renderFrame(now: number) {
 
     cadFleet?.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
     meal?.syncVisuals();
+    if (state.tick !== undefined) cadFleet?.sampleAcceptedSoles(state.tick);
     if (!meal?.running) kitchen.updateHazards(state, simDt > 0 && reducedMotion.matches ? 1 : simDt);
     kitchen.equipment?.update(meal?.equipmentState() ?? null, simDt);
     updateActiveCamera(dt);

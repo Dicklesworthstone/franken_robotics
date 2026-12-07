@@ -84,6 +84,7 @@ export interface ArchetypePhysicsSpec {
   hull_half_len_m: number;
   hull_half_wid_m: number;
   nominal_speed_mps: number;
+  gait_period_s?: number;
   max_speed_mps: number;
   max_omega_rps: number;
   collision_radius_m: number;
@@ -422,6 +423,7 @@ function buildSpec(a: Archetype & { of?: string }): ArchetypePhysicsSpec {
     hull_half_len_m: cadHull.halfLen,
     hull_half_wid_m: cadHull.halfWid,
     nominal_speed_mps: nominal,
+    gait_period_s: body.cycle,
     max_speed_mps: maxSpeed,
     max_omega_rps: maxOmega,
     collision_radius_m: a.id === 'optimus' ? 0.28 : Math.max(0.24, Math.min(cadHull.halfWid + 0.04, 0.42)),

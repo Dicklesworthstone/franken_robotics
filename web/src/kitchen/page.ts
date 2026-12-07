@@ -563,6 +563,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       color: var(--muted);
     }
     .corner-cell b { display: block; color: var(--ink); font-size: 10.5px; }
+    .corner-strip[hidden] { display: none; }
     .act-head {
       display: flex;
       justify-content: space-between;
@@ -1011,7 +1012,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
                 <span class="meter-val" id="cayley-val">—</span>
               </div>
               <div class="meter-row">
-                <span class="meter-label" title="fs-contact Coulomb friction cone utilization">Friction μFₙ</span>
+                <span class="meter-label" title="Aggregate traction available to the planar body drive">Drive μFₙ</span>
                 <div class="meter-track"><div class="meter-fill" id="friction-bar-fill" style="width:0%"></div></div>
                 <span class="meter-val" id="friction-val">—</span>
               </div>
@@ -1020,11 +1021,17 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
                 <span class="mono" style="grid-column:2 / 4;text-align:right;color:var(--warm)" id="lie-twist-readout">—</span>
               </div>
             </div>
-            <div class="corner-strip" id="corner-loads" aria-label="4-corner normal loads and Split-Mu floor friction">
-              <div class="corner-cell"><span>FL (µ / N)</span><b id="corner-fl">—</b></div>
-              <div class="corner-cell"><span>FR (µ / N)</span><b id="corner-fr">—</b></div>
-              <div class="corner-cell"><span>RL (µ / N)</span><b id="corner-rl">—</b></div>
-              <div class="corner-cell"><span>RR (µ / N)</span><b id="corner-rr">—</b></div>
+            <div class="corner-strip" id="corner-loads" aria-label="Planar drive model corner loads and floor friction">
+              <div class="corner-cell"><span>Planar FL (µ / N)</span><b id="corner-fl">—</b></div>
+              <div class="corner-cell"><span>Planar FR (µ / N)</span><b id="corner-fr">—</b></div>
+              <div class="corner-cell"><span>Planar RL (µ / N)</span><b id="corner-rl">—</b></div>
+              <div class="corner-cell"><span>Planar RR (µ / N)</span><b id="corner-rr">—</b></div>
+            </div>
+            <div class="corner-strip" id="sole-contacts" hidden aria-label="Shoe geometry at the floor" title="Signed distance from the lowest shoe surface to the floor. Stance travel accumulates the tangential motion of the lowest supporting shoe material within 3 mm of the floor. A partial stance is marked ≥.">
+              <div class="corner-cell"><span>Left floor gap</span><b id="sole-left-gap">—</b></div>
+              <div class="corner-cell"><span>Right floor gap</span><b id="sole-right-gap">—</b></div>
+              <div class="corner-cell"><span>Left stance travel</span><b id="sole-left-travel">—</b></div>
+              <div class="corner-cell"><span>Right stance travel</span><b id="sole-right-travel">—</b></div>
             </div>
             <div class="act-head"><span>Drive effort</span><span id="actuator-heading">Body wrench</span></div>
             <div class="actuators-grid" id="actuator-bars" role="group" aria-label="Solved drive effort and actuator torque channels" title="Native solver drive forces & yaw moment or modeled joint torques"></div>

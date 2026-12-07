@@ -22,7 +22,7 @@ import {
 } from "./frankensim_physics";
 import { getKitchenWasmBindings, initKitchenWasm, type KitchenWasmBindings } from "./badas_edge";
 import { Euler, Vector3 } from "three";
-import { makers, TROT, type Body } from "../figures/bodies";
+import { makers, type Body } from "../figures/bodies";
 import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
 import { advanceContactStance, appendOptimusFootprint, type ContactPose } from "./contact_footprints";
 import { coldRoomWalls } from "./cold_room_walls";
@@ -1833,7 +1833,7 @@ export class CommissaryFleetController {
       if (robot.joints.gait_blend !== undefined && articulated?.get(i)?.gaitBlend === undefined) {
         // Rejoin free gait continuously after a scene contact releases, on either backend.
         const measured = contactPose(robot);
-        const next = advanceContactStance(measured, measured, nextTime - this.sim_time_s, robot.archetype_id === "quad-arm" ? TROT.period : undefined);
+        const next = advanceContactStance(measured, measured, nextTime - this.sim_time_s, ARCHETYPE_CATALOG[robot.archetype_id]?.gait_period_s);
         const atTarget = next.gaitBlend === Math.min(1, measured.speed / 0.14) && next.impactBrace === Math.min(0.28, measured.bumperForce / 650);
         robot.joints.gait_blend = atTarget ? undefined : next.gaitBlend;
         robot.joints.impact_brace = atTarget ? undefined : next.impactBrace;
@@ -1876,7 +1876,7 @@ export class CommissaryFleetController {
         "gait_phase", "mast_yaw_rad", "mast_pitch_rad", "gripper_open"] as const) {
         joints[key] = lerp(previous.joints[key], joints[key]);
       }
-      if (robot.archetype_id === "optimus" || robot.archetype_id === "quad-arm") {
+      if (robot.archetype_id === "optimus" || robot.archetype_id === "quad-arm" || robot.archetype_id === "g1") {
         // Keep the accepted limb configuration when a cook or fixture stops the
         // chassis. Recomputing gait from the outgoing zero twist moves planted feet and a loaded jaw after CCD.
         const proposedBlend = joints.gait_blend ?? Math.min(1, Math.hypot(...robot.linear_vel_mps) / 0.14);

@@ -1,6 +1,42 @@
 import type { KitchenAabb } from "./lie_fleet";
 import type { FloorPoint } from "./meal_service";
 
+/** Centre lines of the narrow aisles on both sides of the serving table.
+ * A tall cook can walk between the tables, but the remaining clearance is
+ * narrower than a cell of the general walking grid. */
+export function servingPassAisles(obstacles: readonly KitchenAabb[], passId: string, prepId: string) {
+  const pass = obstacles.find(box => box.id === passId), prep = obstacles.find(box => box.id === prepId);
+  if (!pass || !prep) return;
+  const row = obstacles.filter(box => box.id.startsWith("preptable-prep-") &&
+    box.min_m[0] < pass.max_m[0] && box.max_m[0] > pass.min_m[0]);
+  const north = row.filter(box => box.min_m[1] > pass.max_m[1]).sort((a, b) => a.min_m[1] - b.min_m[1])[0];
+  const south = row.filter(box => box.max_m[1] < pass.min_m[1]).sort((a, b) => b.max_m[1] - a.max_m[1])[0];
+  if (!north || !south) return;
+  const northY = (pass.max_m[1] + north.min_m[1]) / 2, southY = (pass.min_m[1] + south.max_m[1]) / 2;
+  const eastX = pass.max_m[0] + northY - pass.max_m[1];
+  const halfAisle = pass.min_m[1] - southY;
+  return {
+    /** Keep idle hands out of the serving cook's reach along the five bowls. */
+    waitingBay(parked: FloorPoint): FloorPoint | undefined {
+      if (parked[0] >= pass.min_m[0] - halfAisle && parked[0] <= pass.max_m[0] + halfAisle &&
+        Math.abs(parked[1] - southY) < halfAisle) return [(prep.min_m[0] + prep.max_m[0]) / 2, southY];
+    },
+    /** After leaving the hot GN on the north edge, round the free east end
+     * before approaching the flatware on the south. */
+    rackRoute(from: FloorPoint, goal: FloorPoint): FloorPoint[] | undefined {
+      const [x, y] = from;
+      if (goal[1] >= pass.min_m[1] || y >= north.min_m[1] || x < pass.min_m[0] - halfAisle) return;
+      const above = y > pass.max_m[1] + .04;
+      if (!above && (x <= pass.max_m[0] + .04 || y <= southY + .04)) return;
+      const points: FloorPoint[] = [];
+      if (above && x < eastX - .04) points.push([x, northY], [eastX, northY]);
+      else if (x < eastX - .04) points.push([eastX, y]);
+      points.push([eastX, southY], [goal[0], southY], goal);
+      return points;
+    },
+  };
+}
+
 interface Block {
   loX: number;
   hiX: number;

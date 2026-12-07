@@ -29,7 +29,7 @@ import {
   type MealWorker,
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
-import { KitchenWalkMap } from "./meal_navigation";
+import { KitchenWalkMap, servingPassAisles } from "./meal_navigation";
 import {
   convexHull,
   MealTraffic,
@@ -163,6 +163,7 @@ export class MealWorkcell {
   private contactTicks = 0;
   private lastPanel: MealWorker[] = [];
   private walkMap: KitchenWalkMap;
+  private passAisles?: ReturnType<typeof servingPassAisles>;
   private transitMaps = new Map<MealWorker["role"], KitchenWalkMap>();
   private tallCookAisles?: KitchenWalkMap;
   private traffic?: MealTraffic;
@@ -287,6 +288,7 @@ export class MealWorkcell {
     const map = this.options.controller.map;
     this.walkMap = new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, 0.30, 1.85);
     this.traffic = new MealTraffic(this.walkMap, map.room_width_m, map.room_depth_m);
+    this.passAisles = servingPassAisles(map.static_aabbs, this.stations.pass.fixture, this.stations.board.fixture);
     this.trafficSeconds = 0.16;
     this.transitMaps.clear();
     this.tallCookAisles = new KitchenWalkMap(
@@ -1001,6 +1003,14 @@ export class MealWorkcell {
     const b = this.batch!, ctrl = this.options.controller;
     if (this.releasingHandle(worker, assignment)) return;
     if (this.withdrawing(worker, assignment)) return;
+    const parked = !assignment && worker.role === "cook" && !this.yieldBays.has(worker.id)
+      ? this.waiting.get(worker.id) : undefined;
+    const prepBay = parked && this.passAisles?.waitingBay(parked);
+    if (prepBay && this.walkMap.clear(prepBay, prepBay) && [...b.assignments.values()].some(job =>
+      job.id === "serve" || job.id === "broccoli-serve" || job.id === "broccoli-pass" && job.phase === "deliver")) {
+      this.waiting.set(worker.id, prepBay);
+      this.routes.delete(worker.id);
+    }
     const priorDock = this.docks.get(worker.id);
     const near = assignment && priorDock &&
       Math.hypot(worker.position[0] - priorDock[0], worker.position[1] - priorDock[1]) < 0.10;
@@ -1231,10 +1241,11 @@ export class MealWorkcell {
     }
     let approachFacing: number | undefined = cook && assignment?.id === "broccoli-hold" &&
       loadMotion?.warmerApproach?.steps.length === 0 ? dockYaw : undefined;
+    const liftServiceLadle = tool?.key.startsWith("service-ladle/pickup/");
     if (
       cook && assignment && yaw !== undefined && (
         (assignment.station === "pantry" && assignment.phase === "collect") ||
-        rangeTool || ovenLift !== undefined ||
+        rangeTool || ovenLift !== undefined || liftServiceLadle ||
         (assignment.id === "broccoli-pass" && assignment.phase === "deliver") || (assignment.phase === "deliver" &&
           (assignment.station === "soup" || assignment.station === "pasta" || assignment.station === "board" ||
             assignment.id === "soup-pass"))
@@ -1242,9 +1253,14 @@ export class MealWorkcell {
     ) {
       // Turn on the free floor before the last step. A cook turning at the dock
       // would swing the contents across the neighbouring range or shelving.
-      // Turn with both arms under the load before approaching the pass. A planted
-      // heel would otherwise sweep back through the opposite prep table's lower rail.
-      const position: FloorPoint = assignment.id === "soup-pass" && assignment.phase === "deliver"
+      // Keep the open hand one forearm to the side of the rack while turning,
+      // then walk the last 39 cm facing its handle over the steel edge.
+      const forearm = this.crew.rig(cook.preset).profile.forearm;
+      const position: FloorPoint = liftServiceLadle
+        ? [point[0] + forearm * Math.sin(yaw) - .39 * Math.cos(yaw),
+          point[1] - forearm * Math.cos(yaw) - .39 * Math.sin(yaw)]
+        // Keep both arms under the soup and the planted heel clear of the opposite prep table's lower rail.
+        : assignment.id === "soup-pass" && assignment.phase === "deliver"
         ? [point[0] + 0.12 * Math.sin(yaw) - 0.31 * Math.cos(yaw), point[1] - 0.12 * Math.cos(yaw) - 0.31 * Math.sin(yaw)]
         : alignPan
         ? combiPanApron(point, yaw)
@@ -1374,6 +1390,7 @@ export class MealWorkcell {
     const trafficVia = decision?.toGoal ? decision.via : [];
     const aroundCrew = (from: FloorPoint, to: FloorPoint) =>
       this.routeAroundCrew({ ...worker, position: from }, this.path(from, to, worker));
+    const toLadle = cook && liftServiceLadle ? this.passAisles?.rackRoute(worker.position, point) : undefined;
     const hotPan = assignment?.id === "broccoli-hold" && b.lots["side-pan"].holder === worker.id;
     const fittedPan = hotPan && this.props.cargo.get("side-pan");
     let sweepRadius = 0;
@@ -1399,7 +1416,8 @@ export class MealWorkcell {
         faceOven,
       )
       : null;
-    if (alignPan && this.staffAprons.get(worker.id)?.aligned && yaw !== undefined) {
+    if (toLadle) route = this.routeAroundCrew(worker, toLadle);
+    else if (alignPan && this.staffAprons.get(worker.id)?.aligned && yaw !== undefined) {
       const entry = combiPanEntry(point, yaw);
       const dx = worker.position[0] - entry[0], dy = worker.position[1] - entry[1];
       // Square the full GN pan to the open rail before advancing past the control fascia.

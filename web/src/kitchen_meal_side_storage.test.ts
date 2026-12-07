@@ -11,10 +11,11 @@ import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
 import { combiBroadsideApron, combiCookExit, combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry, combiSeat, combiServiceExit, squareCaddyInsertionM } from "./kitchen/meal_combi";
-import { KitchenWalkMap } from "./kitchen/meal_navigation";
+import { KitchenWalkMap, servingPassAisles } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { lemonBroccoliRecipe } from "./kitchen/meal_side";
+import { broccoliPourPoint } from "./kitchen/meal_side_props";
 import { warmerPanSeat } from "./kitchen/meal_warmer";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
@@ -357,7 +358,29 @@ test(
   120_000,
 );
 
-test("from raw storage the arm-dog and Optimus supply the combi and the cook sets the same hot GN on the holding slides and serving pass", async () => {
+test("a cook rounds the fitted pass to the ladle and an idle cook clears the serving frontage", () => {
+  const layout = manifestFromKitchenFiles(metadata, manifest), walls = layout.static_aabbs;
+  const pass = walls.find(box => box.id === stations.pass.fixture)!, board = walls.find(box => box.id === stations.board.fixture)!;
+  const aisles = servingPassAisles(walls, pass.id, board.id)!;
+  const fullStride = new KitchenWalkMap(layout.room_width_m, layout.room_depth_m, walls, .66, 1.85);
+  const dock: [number, number] = [4.573, 13.041];
+  const route = aisles.rackRoute([6.08, pass.max_m[1] + .33], dock)!;
+  expect(route.at(-1)).toEqual(dock);
+  expect(route[0]![1] - pass.max_m[1]).toBeGreaterThan(.66);
+  expect(route[1]![0] - pass.max_m[0]).toBeGreaterThan(.66);
+  expect(pass.min_m[1] - route[2]![1]).toBeGreaterThan(.66);
+  expect(fullStride.clear(route[0]!, route[1]!)).toBe(true);
+  expect(fullStride.clear(route[1]!, route[2]!)).toBe(true);
+  expect(fullStride.clear(route[0]!, dock)).toBe(false);
+  expect(aisles.rackRoute(dock, dock)).toBeUndefined();
+  expect(aisles.rackRoute(route[0]!, route[0]!)).toBeUndefined();
+  const bay = aisles.waitingBay([3.88, 13.05])!;
+  expect(bay[0]).toBeCloseTo((board.min_m[0] + board.max_m[0]) / 2, 6);
+  expect(bay[1]).toBeCloseTo(route[2]![1], 6);
+  expect(aisles.waitingBay(bay)).toBeUndefined();
+});
+
+test("from raw storage the arm-dog and Optimus supply the combi and the cook serves the same hot GN into five family bowls", async () => {
   const { b, cell, controller, props, contacts, cadFleet } = await startColdStores("hybrid");
   const pan = props.cargo.get("broccoli-stock")!, caddy = props.cargo.get("side-lemons")!;
   const dressing = props.cargo.get("side-dressing")!, raised = dressing.getObjectByName("meal_grip_cook")!;
@@ -383,10 +406,13 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook set
   let dressingAtSealKg = 0, extracted = false, carryTemperatureC = 0, loadedKg = 0;
   let crossedRackSquare = false, supportedOnSlide = false, openToSlide = 0;
   let warmPlacementM = Infinity, holdingC = 0, passOnSteel = false, approachedFromNorth = false;
+  let seatedAtPass = false, atPassC = 0, plated = 0, minServingC = Infinity, ladenFlorets = 0;
+  let rackFeet: [number, number] | undefined, rackWalkM = 0;
+  const loadedPortions = new Set<number>();
   const passTable = controller.map.static_aabbs.find(w => w.id === stations.pass.fixture)!;
   // The heat step reads the last accepted door angle. Its first positive joules
   // arrive on the tick after the solver first accepts the fully sealed leaf.
-  for (let i = 0; i < 5200 * 30 && b.elapsedS < 5200 && !b.completed.has("broccoli-pass"); i++) {
+  for (let i = 0; i < 6800 * 30 && b.elapsedS < 6800 && !b.completed.has("broccoli-serve"); i++) {
     cell.beforeStep(1 / 30, packet);
     packet = controller.step(1 / 30, idle);
     cell.afterStep(packet);
@@ -436,6 +462,39 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook set
       if (sealedAfterDressing) dressingAtSealKg = Math.max(dressingAtSealKg, b.lots["side-dressing"].kg);
     }
     const cook = b.lots["side-pan"].holder;
+    if (b.lots["side-pan"].at === "pass" && !cook && b.completed.has("broccoli-pass")) {
+      seatedAtPass = true;
+      atPassC = Math.max(atPassC, b.side.temperatureC);
+    }
+    const fill = props.tools.portion(), served = b.portionsServed("broccoli");
+    if (served === lemonBroccoliRecipe.portions) {
+      const serve = [...b.assignments.values()].find(job => job.id === "broccoli-serve");
+      if (serve && !props.physical(b).find(prop => prop.id === "service-ladle")!.holder) {
+        const root = cell.snapshot()!.people.find(person => person.id === serve.worker)!.root;
+        rackFeet ??= [root.x, root.y];
+        rackWalkM = Math.max(rackWalkM, Math.hypot(root.x - rackFeet[0], root.y - rackFeet[1]));
+      }
+    }
+    if (fill?.component === "broccoli" && !loadedPortions.has(fill.ordinal)) {
+      const ladle = props.physical(b).find(p => p.id === "service-ladle")!;
+      const rim = ladle.mesh.getObjectByName("pour_target")!;
+      const spoonful = rim.children.find(c => c.name.startsWith("spoonful-broccoli-"));
+      const count = Math.round(105 * (25 - fill.ordinal) / 25) - Math.round(105 * (24 - fill.ordinal) / 25);
+      expect(spoonful?.visible).toBe(true);
+      expect(spoonful!.name).toBe("spoonful-broccoli-" + count);
+      expect(ladle.holder && contacts.last?.agents.get(ladle.holder)?.carried["service-ladle"]).toBeTruthy();
+      loadedPortions.add(fill.ordinal);
+      ladenFlorets += count;
+    }
+    if (served > plated) {
+      const objects = props.physical(b), ladle = objects.find(p => p.id === "service-ladle")!.mesh;
+      const bowl = objects.find(p => p.id === "broccoli-bowl-" + (1 + Math.floor(plated / 5)))!.mesh;
+      expect(served).toBe(plated + 1);
+      expect(loadedPortions.has(plated)).toBe(true);
+      expect(ladle.getObjectByName("pour_target")!.getWorldPosition(pos).distanceTo(broccoliPourPoint(bowl))).toBeLessThan(.035);
+      minServingC = Math.min(minServingC, b.side.temperatureC);
+      plated = served;
+    }
     if (b.lots["side-pan"].at === "warmer" && !cook) {
       warmPlacementM = Math.min(warmPlacementM, cooked.getWorldPosition(pos).distanceTo(holdingSeat.position));
       holdingC = b.side.temperatureC;
@@ -502,9 +561,18 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook set
   expect(holdingC, diag).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
   expect(passOnSteel, diag).toBe(true);
   expect(approachedFromNorth, diag).toBe(true);
-  expect(b.lots["side-pan"].at, diag).toBe("pass");
+  expect(seatedAtPass, diag).toBe(true);
+  expect(atPassC, diag).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
+  expect(b.lots["side-pan"].at, diag).toBe("served");
   expect(b.lots["side-pan"].holder, diag).toBeNull();
   expect(b.side.temperatureC, diag).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
   expect(state.broccoliFinish.rocks).toBe(4);
   expect(state.broccoliFinish.juiceSpilledKg + state.broccoliFinish.margarineSpilledKg).toBe(0);
+  expect(plated, diag).toBe(lemonBroccoliRecipe.portions);
+  expect(rackFeet, diag).toBeDefined();
+  expect(rackWalkM, diag).toBeLessThan(.055);
+  expect(ladenFlorets, diag).toBe(105);
+  expect(b.side.dishes.map(d => d.portions)).toEqual([5, 5, 5, 5, 5]);
+  expect(b.side.dishes.reduce((sum, dish) => sum + dish.kg, 0)).toBeCloseTo(loadedKg, 7);
+  expect(minServingC).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
 }, 870_000);

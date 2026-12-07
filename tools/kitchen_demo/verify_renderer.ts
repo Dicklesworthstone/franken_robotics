@@ -129,6 +129,8 @@ try {
       );
       alphaMap.needsUpdate = true;
       let view, direct, target, reusedShadowMaps = 0;
+      const overrideLifetime = { duringCapture: 0, onDispose: 0 };
+      let disposing = false;
       try {
         if (reference) {
           const Vanilla = route === "webgpu"
@@ -225,6 +227,12 @@ try {
             if (withCaster) camera.layers.enable(1);
             else camera.layers.disable(1);
             eyes.push(await expose());
+            if (!reference && route === "webgpu" && eyes.length === 1) {
+              key.shadow.shadowNode.getShadowMaterial().addEventListener("dispose", () => {
+                if (disposing) overrideLifetime.onDispose++;
+                else overrideLifetime.duringCapture++;
+              });
+            }
           }
         }
         caster.material.map = alphaMap;
@@ -256,8 +264,9 @@ try {
           key.shadow.needsUpdate = true;
           eyes.push(await expose(81));
         }
-        return { eyes, reusedShadowMaps };
+        return { eyes, reusedShadowMaps, overrideLifetime };
       } finally {
+        disposing = true;
         view?.dispose();
         target?.dispose();
         direct?.dispose();
@@ -275,7 +284,7 @@ try {
       }
     }
     const { eyes: expected } = await capture(true),
-      { eyes: actual } = await capture(false);
+      { eyes: actual, overrideLifetime } = await capture(false);
     const glReference = await capture(true, "webgl"),
       gl = await capture(false, "webgl");
     let redPixels = 0, bluePixels = 0;
@@ -332,6 +341,7 @@ try {
         changedPixels(eye, gl.eyes[i])
       ),
       glReused: gl.reusedShadowMaps,
+      overrideLifetime,
       changedView: changedPixels(gl.eyes[7], gl.eyes[8]),
       changedLayer: changedPixels(gl.eyes[8], gl.eyes[9]),
       restoredEyeAfterOverview: changedPixels(gl.eyes[10], gl.eyes[11]),
@@ -350,6 +360,8 @@ try {
   });
   console.log(JSON.stringify(evidence));
   assert.deepEqual(errors, []);
+  assert.deepEqual(evidence.overrideLifetime, { duringCapture: 0, onDispose: 1 },
+    "The native light must own its shadow override across captures and release it on teardown");
   assert.deepEqual(
     evidence.glDifferences,
     Array(14).fill(0),

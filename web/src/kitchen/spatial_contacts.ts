@@ -456,6 +456,9 @@ export interface GapResult {
   pb: Vec3;
 }
 
+/** Expansion steps of the penetration search: polytope cores settle in a few, curved ones are cut off here. */
+const EPA_MAX_ITERATIONS = 64;
+
 class Gjk {
   // Simplex: up to four vertices of A-B with their A and B support points.
   readonly w = new Float64Array(12);
@@ -646,6 +649,173 @@ class Gjk {
     }
     return this.finish(pa, pb, false);
   }
+  /**
+   * Penetration of two crossing cores, by EPA from the simplex `distance` left enclosing the origin. `u` receives the
+   * outward normal of A − B nearest the origin: moving A by −depth·u separates the cores. pa/pb receive the deepest
+   * points. The depth is the support of A − B along u, so it is exact along u even when the expansion stops at its
+   * bound; a flat or thinner A − B has depth 0 along its own normal.
+   */
+  penetration(A: Convex, PA: RigidPose | null, B: Convex, PB: RigidPose | null, hint: Vec3, u: number[], pa: number[], pb: number[]): number {
+    const vw: number[] = [], vsa: number[] = [], vsb: number[] = [];
+    const ta = this.tmpA, tb = this.tmpB;
+    const support = (x: number, y: number, z: number) => {
+      supportWorld(A, PA, x, y, z, ta, 0);
+      supportWorld(B, PB, -x, -y, -z, tb, 0);
+      vsa.push(ta[0]!, ta[1]!, ta[2]!);
+      vsb.push(tb[0]!, tb[1]!, tb[2]!);
+      vw.push(ta[0]! - tb[0]!, ta[1]! - tb[1]!, ta[2]! - tb[2]!);
+      return vw.length / 3 - 1;
+    };
+    const drop = () => { vw.length -= 3; vsa.length -= 3; vsb.length -= 3; };
+    const sub = (i: number, j: number): Vec3 => [vw[3 * i]! - vw[3 * j]!, vw[3 * i + 1]! - vw[3 * j + 1]!, vw[3 * i + 2]! - vw[3 * j + 2]!];
+    // The depth along a direction is the support of A − B there; its support points are the deepest points.
+    const along = (x: number, y: number, z: number) => {
+      const l = Math.hypot(x, y, z);
+      x /= l; y /= l; z /= l;
+      const i = support(x, y, z);
+      u[0] = x; u[1] = y; u[2] = z;
+      for (let c = 0; c < 3; c++) { pa[c] = vsa[3 * i + c]!; pb[c] = vsb[3 * i + c]!; }
+      return x * vw[3 * i]! + y * vw[3 * i + 1]! + z * vw[3 * i + 2]!;
+    };
+    // A − B without volume holds the origin in its plane, line or point: depth 0 along the normal nearest `hint`
+    // (−hint is the side A is on, seen from B), with GJK's own coincident witnesses.
+    const touchA = [pa[0]!, pa[1]!, pa[2]!], touchB = [pb[0]!, pb[1]!, pb[2]!];
+    const flat = (axes: Vec3[]) => {
+      let x = -hint[0], y = -hint[1], z = -hint[2];
+      for (const e of axes) {
+        const d = x * e[0] + y * e[1] + z * e[2];
+        x -= d * e[0]; y -= d * e[1]; z -= d * e[2];
+      }
+      if (Math.hypot(x, y, z) < 1e-9) {
+        if (axes.length === 2) [x, y, z] = cross3(axes[0]!, axes[1]!);
+        else if (axes.length === 1) {
+          const e = axes[0]!;
+          const ref: Vec3 = Math.abs(e[0]) < 0.6 ? [1, 0, 0] : Math.abs(e[1]) < 0.6 ? [0, 1, 0] : [0, 0, 1];
+          [x, y, z] = cross3(e, ref);
+        } else [x, y, z] = [0, 0, -1];
+      }
+      const depth = along(x, y, z);
+      for (let c = 0; c < 3; c++) { pa[c] = touchA[c]!; pb[c] = touchB[c]!; }
+      return depth;
+    };
+    const unit = (v: Vec3): Vec3 => { const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; };
+    // Start from the affinely independent part of the enclosing simplex, then raise it to a tetrahedron. Each test
+    // is a distance in metres (from the first point, its line, its plane), so a sliver within rounding counts as flat.
+    const EPS = 1e-10;
+    const offLine = (i: number) => {
+      const e = unit(sub(1, 0));
+      return Math.hypot(...cross3(sub(i, 0), e));
+    };
+    const offPlane = (i: number) => Math.abs(dot3(sub(i, 0), unit(cross3(sub(1, 0), sub(2, 0)))));
+    const independent = (i: number) => {
+      const k = vw.length / 3 - 1;
+      if (k === 0) return true;
+      if (k === 1) return Math.hypot(...sub(i, 0)) > EPS;
+      if (k === 2) return offLine(i) > EPS;
+      return offPlane(i) > EPS;
+    };
+    for (let s = 0; s < this.n && vw.length < 12; s++) {
+      vw.push(this.w[3 * s]!, this.w[3 * s + 1]!, this.w[3 * s + 2]!);
+      vsa.push(this.sa[3 * s]!, this.sa[3 * s + 1]!, this.sa[3 * s + 2]!);
+      vsb.push(this.sb[3 * s]!, this.sb[3 * s + 1]!, this.sb[3 * s + 2]!);
+      if (!independent(vw.length / 3 - 1)) drop();
+    }
+    if (vw.length === 0) support(1, 0, 0);
+    if (vw.length === 3) {
+      for (const d of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as Vec3[]) {
+        if (independent(support(...d))) break;
+        drop();
+      }
+      if (vw.length === 3) return flat([]);
+    }
+    if (vw.length === 6) {
+      const e = unit(sub(1, 0));
+      const k = Math.abs(e[0]) < 0.6 ? 0 : Math.abs(e[1]) < 0.6 ? 1 : 2;
+      const ref: Vec3 = [0, 0, 0];
+      ref[k] = 1;
+      const d1 = unit(cross3(e, ref)), d2 = cross3(e, d1);
+      for (let s = 0; s < 6; s++) {
+        const c = Math.cos((s * Math.PI) / 3), sn = Math.sin((s * Math.PI) / 3);
+        if (independent(support(c * d1[0] + sn * d2[0], c * d1[1] + sn * d2[1], c * d1[2] + sn * d2[2]))) break;
+        drop();
+      }
+      if (vw.length === 6) return flat([e]);
+    }
+    if (vw.length === 9) {
+      const e1 = unit(sub(1, 0)), nt = unit(cross3(e1, sub(2, 0)));
+      for (const s of [1, -1]) {
+        if (independent(support(s * nt[0], s * nt[1], s * nt[2]))) break;
+        drop();
+      }
+      if (vw.length === 9) return flat([e1, cross3(nt, e1)]);
+    }
+    // Expand. Faces are kept wound outward; the first tetrahedron's centroid stays inside throughout.
+    const cx = (vw[0]! + vw[3]! + vw[6]! + vw[9]!) / 4, cy = (vw[1]! + vw[4]! + vw[7]! + vw[10]!) / 4, cz = (vw[2]! + vw[5]! + vw[8]! + vw[11]!) / 4;
+    interface Face { i: number; j: number; k: number; n: Vec3; d: number }
+    const faces: Face[] = [];
+    const makeFace = (i: number, j: number, k: number): Face | null => {
+      const nrm = cross3(sub(j, i), sub(k, i));
+      const l = Math.hypot(...nrm);
+      if (!(l > 1e-18)) return null;
+      let n: Vec3 = [nrm[0] / l, nrm[1] / l, nrm[2] / l];
+      if (n[0] * (vw[3 * i]! - cx) + n[1] * (vw[3 * i + 1]! - cy) + n[2] * (vw[3 * i + 2]! - cz) < 0) {
+        [j, k] = [k, j];
+        n = [-n[0], -n[1], -n[2]];
+      }
+      return {i, j, k, n, d: n[0] * vw[3 * i]! + n[1] * vw[3 * i + 1]! + n[2] * vw[3 * i + 2]!};
+    };
+    for (const [i, j, k] of [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]] as const) {
+      const f = makeFace(i, j, k);
+      if (f) faces.push(f);
+    }
+    let best = faces[0]!;
+    for (let iter = 0; iter < EPA_MAX_ITERATIONS; iter++) {
+      best = faces.reduce((m, f) => (f.d < m.d ? f : m));
+      const w = support(...best.n);
+      const ext = dot3(best.n, [vw[3 * w]!, vw[3 * w + 1]!, vw[3 * w + 2]!]);
+      if (ext - best.d <= 1e-10) break;
+      // Remove every face the new point sees; the edges seen once form the horizon.
+      const edges: Array<[number, number]> = [];
+      const addEdge = (a: number, b: number) => {
+        const r = edges.findIndex(([x, y]) => x === b && y === a);
+        if (r >= 0) edges.splice(r, 1);
+        else edges.push([a, b]);
+      };
+      const wp: Vec3 = [vw[3 * w]!, vw[3 * w + 1]!, vw[3 * w + 2]!];
+      for (let f = faces.length - 1; f >= 0; f--) {
+        const F = faces[f]!;
+        if (dot3(F.n, wp) - F.d > 1e-12) {
+          addEdge(F.i, F.j); addEdge(F.j, F.k); addEdge(F.k, F.i);
+          faces.splice(f, 1);
+        }
+      }
+      let ok = true;
+      for (const [a, b] of edges) {
+        const f = makeFace(a, b, w);
+        if (!f) { ok = false; break; }
+        faces.push(f);
+      }
+      if (!ok || !faces.length) break;
+    }
+    const depth = along(...best.n);
+    // Witnesses inside the closest face where the origin projects into it: the middle of a face-to-face overlap
+    // rather than one corner of it.
+    const q: Vec3 = [best.n[0] * best.d, best.n[1] * best.d, best.n[2] * best.d];
+    const v0 = sub(best.j, best.i), v1 = sub(best.k, best.i);
+    const v2: Vec3 = [q[0] - vw[3 * best.i]!, q[1] - vw[3 * best.i + 1]!, q[2] - vw[3 * best.i + 2]!];
+    const d00 = dot3(v0, v0), d01 = dot3(v0, v1), d11 = dot3(v1, v1), d20 = dot3(v2, v0), d21 = dot3(v2, v1);
+    const den = d00 * d11 - d01 * d01;
+    if (den > 1e-24) {
+      const lj = (d11 * d20 - d01 * d21) / den, lk = (d00 * d21 - d01 * d20) / den, li = 1 - lj - lk;
+      if (li >= -1e-9 && lj >= -1e-9 && lk >= -1e-9) {
+        for (let c = 0; c < 3; c++) {
+          pa[c] = li * vsa[3 * best.i + c]! + lj * vsa[3 * best.j + c]! + lk * vsa[3 * best.k + c]!;
+          pb[c] = li * vsb[3 * best.i + c]! + lj * vsb[3 * best.j + c]! + lk * vsb[3 * best.k + c]!;
+        }
+      }
+    }
+    return depth;
+  }
   private finish(pa: number[], pb: number[], overlap: boolean): number {
     let ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
     for (let i = 0; i < this.n; i++) {
@@ -661,6 +831,13 @@ class Gjk {
 
 const sharedGjk = new Gjk();
 
+function dot3(a: Vec3, b: Vec3) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+function cross3(a: Vec3, b: Vec3): Vec3 {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
 function gapBetween(gjk: Gjk, A: Convex, PA: RigidPose | null, B: Convex, PB: RigidPose | null, out: GapResult) {
   const pa: number[] = [0, 0, 0], pb: number[] = [0, 0, 0];
   const d = gjk.distance(A, PA, B, PB, pa, pb);
@@ -673,18 +850,42 @@ function gapBetween(gjk: Gjk, A: Convex, PA: RigidPose | null, B: Convex, PB: Ri
     out.pb = [pb[0]! + nx * B.radius, pb[1]! + ny * B.radius, pb[2]! + nz * B.radius];
     return out;
   }
-  // The cores touch or cross: no depth, only a direction between the bounding centres.
+  // The cores touch or cross: the exact penetration, along the direction in which A leaves B soonest. Where A − B is
+  // flat the direction between the bounding centres picks the side.
   const ca = PA ? transformPoint(PA, A.bc) : A.bc, cb = PB ? transformPoint(PB, B.bc) : B.bc;
-  let nx = ca[0] - cb[0], ny = ca[1] - cb[1], nz = ca[2] - cb[2];
-  const nn = Math.hypot(nx, ny, nz);
-  if (nn > 1e-12) { nx /= nn; ny /= nn; nz /= nn; } else { nx = 0; ny = 0; nz = 1; }
-  out.gap = -(A.radius + B.radius) - Math.max(d, 0);
+  let hx = ca[0] - cb[0], hy = ca[1] - cb[1], hz = ca[2] - cb[2];
+  const hn = Math.hypot(hx, hy, hz);
+  if (hn > 1e-12) { hx /= hn; hy /= hn; hz /= hn; } else { hx = 0; hy = 0; hz = 1; }
+  const u = [0, 0, 0];
+  const depth = gjk.penetration(A, PA, B, PB, [hx, hy, hz], u, pa, pb);
+  const nx = -u[0]!, ny = -u[1]!, nz = -u[2]!;
+  out.gap = -depth - A.radius - B.radius;
   out.coresOverlap = true;
   out.n = [nx, ny, nz];
-  out.pa = [pa[0]!, pa[1]!, pa[2]!];
-  out.pb = [pb[0]!, pb[1]!, pb[2]!];
+  out.pa = [pa[0]! - nx * A.radius, pa[1]! - ny * A.radius, pa[2]! - nz * A.radius];
+  out.pb = [pb[0]! + nx * B.radius, pb[1]! + ny * B.radius, pb[2]! + nz * B.radius];
   return out;
 }
+
+/**
+ * The gap along a fixed direction n (from B toward A): how far A's lowest point along n sits above B's highest. It
+ * is never more than the true gap, and for crossing solids it is minus the depth of their overlap along n.
+ */
+function gapAlong(A: Convex, PA: RigidPose | null, B: Convex, PB: RigidPose | null, n: Vec3, out: GapResult) {
+  const sa = _bsA, sb = _bsB;
+  supportWorld(A, PA, -n[0], -n[1], -n[2], sa, 0);
+  supportWorld(B, PB, n[0], n[1], n[2], sb, 0);
+  const core = n[0] * (sa[0]! - sb[0]!) + n[1] * (sa[1]! - sb[1]!) + n[2] * (sa[2]! - sb[2]!);
+  out.gap = core - A.radius - B.radius;
+  out.coresOverlap = core < 0;
+  out.n[0] = n[0]; out.n[1] = n[1]; out.n[2] = n[2];
+  for (let c = 0; c < 3; c++) {
+    out.pa[c] = sa[c]! - n[c]! * A.radius;
+    out.pb[c] = sb[c]! + n[c]! * B.radius;
+  }
+  return out;
+}
+const _bsA: number[] = [0, 0, 0], _bsB: number[] = [0, 0, 0];
 
 /** Surface gap between two solids at two poses (null: the shape is already in the world frame). */
 export function solidGap(a: SolidShape, poseA: RigidPose | null, b: SolidShape, poseB: RigidPose | null): GapResult {
@@ -773,6 +974,13 @@ interface ShapePair {
   initialOverlap: boolean;
   /** The bounding spheres stay farther apart than the skin for the whole pass: the pair cannot touch. */
   apart?: boolean;
+  /**
+   * The cores already crossed at the start of the pass: their exit direction (from B toward A). Along it the pair
+   * may separate or slide but not get deeper than it started.
+   */
+  sep?: Vec3;
+  /** The contacts the pass reported for that starting overlap, which a later stop on the same pair updates. */
+  reported?: ContactPoint[];
 }
 interface Event {
   t: number;
@@ -1397,10 +1605,11 @@ export class SpatialContactWorld {
     const pairEvent = new Map<number, Event | null>();
     for (const [key, list] of dynamicPairs) pairEvent.set(key, this.earliest(list, bodies, groups, 0));
 
-    // Pairs whose cores already crossed when the pass began are reported; they cannot block (no depth to hold).
+    // Pairs whose cores already crossed when the pass began are reported, with their depth and exit direction. They
+    // block only a motion that would take them deeper.
     if (passIndex === 0) {
       const report = (pair: ShapePair) => {
-        if (!pair.initialOverlap || pair.tau !== -Infinity) return;
+        if (!pair.sep) return;
         const body = bodies[pair.bi]!;
         const g: GapResult = {gap: 0, coresOverlap: true, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
         const pa: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]}, pb: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
@@ -1410,7 +1619,12 @@ export class SpatialContactWorld {
         gapBetween(this.gjk, body.shapes[pair.si]!.cv, pa, other ? other.shapes[pair.sj]!.cv : pair.solid!.cv, other ? pb : null, g);
         const c = this.contactFor({t: 0, pair, gap: g}, bodies, passIndex);
         groups[body.group]!.contacts.push(c);
-        if (other) groups[other.group]!.contacts.push(flipContact(c));
+        pair.reported = [c];
+        if (other) {
+          const f = flipContact(c);
+          groups[other.group]!.contacts.push(f);
+          pair.reported.push(f);
+        }
         pass.found.push(c);
       };
       for (const list of staticPairs) list.forEach(report);
@@ -1444,27 +1658,34 @@ export class SpatialContactWorld {
       const A = bodies[ev.pair.bi]!;
       const ga = groups[A.group]!;
       const contactA = this.contactFor(ev, bodies, passIndex);
+      // A starting overlap that now stops its motion is already reported: the report takes the stop instead.
+      const known = ev.pair.reported;
+      const record = (g: Group, c: ContactPoint, k: number) => {
+        const r = known?.[k];
+        if (r) Object.assign(r, {toi: c.toi, point: c.point, normal: c.normal, gap_m: c.gap_m});
+        else g.contacts.push(c);
+      };
       if (bestKind === 'static') {
         staticEvent[bestKey] = null;
         if (ga.s > ev.t) {
           ga.s = ev.t;
           stopped.push(A.group);
         }
-        ga.contacts.push(contactA);
-        pass.found.push(contactA);
+        record(ga, contactA, 0);
+        if (!known) pass.found.push(contactA);
       } else {
         pairEvent.set(bestKey, null);
         const B = bodies[ev.pair.bj]!;
         const gb = groups[B.group]!;
         const contactB = flipContact(contactA);
-        for (const [g, gi, c] of [[ga, A.group, contactA], [gb, B.group, contactB]] as const) {
-          g.contacts.push(c);
+        for (const [g, gi, c, k] of [[ga, A.group, contactA, 0], [gb, B.group, contactB, 1]] as const) {
+          record(g, c, k);
           if (!g.kinematic && g.s > ev.t) {
             g.s = ev.t;
             stopped.push(gi);
           }
         }
-        pass.found.push(contactA);
+        if (!known) pass.found.push(contactA);
       }
       // Clipped groups no longer move after ev.t: their fixture events lapse and their pairs are re-timed.
       for (const gi of stopped) {
@@ -1558,7 +1779,9 @@ export class SpatialContactWorld {
       if (t0 === 0) startGap = g0;
       pair.initialOverlap = g0.coresOverlap || g0.gap < 0;
       if (g0.coresOverlap) {
-        pair.tau = -Infinity;
+        // Held along the exit direction at the depth it started with.
+        pair.sep = [g0.n[0], g0.n[1], g0.n[2]];
+        pair.tau = g0.gap - 1e-5;
       } else if (g0.gap >= this.skin + this.floor) {
         pair.tau = this.skin;
       } else if (g0.gap - this.floor >= this.floor) {
@@ -1567,15 +1790,22 @@ export class SpatialContactWorld {
         pair.tau = g0.gap - 1e-5;
       }
     }
-    // Cores already crossing: there is no depth to hold, so the pair is reported (see `penetrations`) and does not
-    // block.
-    if (pair.tau === -Infinity) return null;
+    // A pair whose cores crossed at the start is held by its gap along its fixed exit direction, which the closing
+    // bound covers for any direction.
+    const sep = pair.sep;
+    const look = sep
+      ? (t: number) => {
+        poseAt(A, ga, t, pa);
+        if (B) poseAt(B, gb!, t, pb);
+        return gapAlong(ca, pa, cb, B ? pb : null, sep, gap);
+      }
+      : at;
     const tol = 1e-4;
     let t = t0;
     for (let iter = 0; iter < MAX_CA_ITERATIONS; iter++) {
       // The first look at a fresh pair is the gap that set its contact level.
-      const g = iter === 0 && startGap ? startGap : at(t);
-      if (g.coresOverlap) return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
+      const g = iter === 0 && startGap ? startGap : look(t);
+      if (g.coresOverlap && !sep) return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
       // Along n the gap closes by at most a·s + b·s²/2 over the next s of step time.
       const [a, b] = this.closingBound(A, ga, ca, pa, reachA, B, gb, cb, pb, reachB, g.n, t);
       const room = Math.max(0, g.gap - pair.tau);
@@ -1594,7 +1824,7 @@ export class SpatialContactWorld {
       if (t >= tMax) return null;
     }
     // Out of iterations: stop here, which is before contact.
-    const g = at(t);
+    const g = look(t);
     return {t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}};
   }
 
@@ -1810,7 +2040,8 @@ function vesselFixtureId(id: string) {
  */
 function slideTranslation(remaining: Vec3, contacts: ContactPoint[], skin: number, planar: boolean): Vec3 {
   const r: Vec3 = [...remaining];
-  const normals = contacts.filter((c) => !c.penetrating).map((c) => {
+  // A starting overlap holds the slide off its exit direction too, but is not pushed out (that is the caller's).
+  const normals = contacts.map((c) => {
     const n: Vec3 = [...c.normal];
     if (planar) {
       n[2] = 0;
@@ -1818,8 +2049,8 @@ function slideTranslation(remaining: Vec3, contacts: ContactPoint[], skin: numbe
       if (l < 1e-9) return null;
       n[0] /= l; n[1] /= l;
     }
-    return {n, gap: c.gap_m};
-  }).filter((x): x is {n: Vec3; gap: number} => x !== null);
+    return {n, gap: c.gap_m, penetrating: c.penetrating === true};
+  }).filter((x): x is {n: Vec3; gap: number; penetrating: boolean} => x !== null);
   for (let sweep = 0; sweep < 3; sweep++) {
     for (const {n} of normals) {
       const d = r[0] * n[0] + r[1] * n[1] + r[2] * n[2];
@@ -1833,7 +2064,8 @@ function slideTranslation(remaining: Vec3, contacts: ContactPoint[], skin: numbe
     if (r[0] * n[0] + r[1] * n[1] + r[2] * n[2] < -1e-9) return [0, 0, 0];
   }
   let push: Vec3 = [0, 0, 0];
-  for (const {n, gap} of normals) {
+  for (const {n, gap, penetrating} of normals) {
+    if (penetrating) continue;
     const lack = skin - gap;
     if (lack > 0) push = [push[0] + n[0] * lack, push[1] + n[1] * lack, push[2] + n[2] * lack];
   }

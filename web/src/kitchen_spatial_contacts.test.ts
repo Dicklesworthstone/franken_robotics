@@ -528,6 +528,123 @@ test('a load resting on a shelf lets its carrier work, slide it and turn it, and
   }
 });
 
+test('overlapping solids report their exact penetration, and one that starts inside may leave but not go deeper', () => {
+  const rnd = mulberry32(7);
+  // Exact depth and direction against closed forms: a ball whose centre is inside a turned box (the shallowest face),
+  // and two overlapping axis-aligned boxes (the smallest overlap along an axis).
+  for (let i = 0; i < 200; i++) {
+    const q = randomQuaternion(rnd), half: Vec3 = [0.1 + 0.3 * rnd(), 0.1 + 0.3 * rnd(), 0.1 + 0.3 * rnd()];
+    const local: Vec3 = [(rnd() - 0.5) * 1.8 * half[0], (rnd() - 0.5) * 1.8 * half[1], (rnd() - 0.5) * 1.8 * half[2]];
+    const faces = [0, 1, 2].map((k) => half[k]! - Math.abs(local[k]!));
+    const k = faces.indexOf(Math.min(...faces));
+    if ([0, 1, 2].some((j) => j !== k && faces[j]! - faces[k]! < 1e-3)) continue;
+    const c = new Vector3(...local).applyQuaternion(q);
+    const r = 0.02 + 0.05 * rnd();
+    const g = solidGap({kind: 'sphere', c: [c.x, c.y, c.z], r}, null, {kind: 'box', c: [0, 0, 0], q: [q.x, q.y, q.z, q.w], half}, null);
+    expect(g.coresOverlap).toBe(true);
+    expect(g.gap).toBeCloseTo(-(faces[k]! + r), 7);
+    // The normal (from the box toward the ball) is the shallowest face's outward normal.
+    const axis = [0, 0, 0] as Vec3;
+    axis[k] = Math.sign(local[k]!);
+    const out = new Vector3(...axis).applyQuaternion(q);
+    expect(g.n[0] * out.x + g.n[1] * out.y + g.n[2] * out.z).toBeGreaterThan(1 - 1e-7);
+  }
+  for (let i = 0; i < 200; i++) {
+    const ha: Vec3 = [0.1 + 0.2 * rnd(), 0.1 + 0.2 * rnd(), 0.1 + 0.2 * rnd()], hb: Vec3 = [0.1 + 0.2 * rnd(), 0.1 + 0.2 * rnd(), 0.1 + 0.2 * rnd()];
+    const off: Vec3 = [0, 1, 2].map((j) => (rnd() - 0.5) * 1.6 * (ha[j]! + hb[j]!)) as Vec3;
+    const overlap = [0, 1, 2].map((j) => ha[j]! + hb[j]! - Math.abs(off[j]!));
+    const sorted = [...overlap].sort((x, y) => x - y);
+    if (sorted[1]! - sorted[0]! < 1e-3) continue;
+    const g = solidGap({kind: 'box', c: off, half: ha}, null, {kind: 'box', c: [0, 0, 0], half: hb}, null);
+    expect(g.gap).toBeCloseTo(-sorted[0]!, 7);
+  }
+
+  // A foot (the P50 foot capsule) whose core starts 5 cm inside a toe-kick box.
+  const world = new SpatialContactWorld();
+  const kick: SolidShape = {kind: 'box', c: [0.65, 0, 0.1], half: [0.35, 0.5, 0.1]};
+  world.addFixture('kick', [{shape: kick}]);
+  const foot: SolidShape = {kind: 'capsule', a: [-0.127, 0, 0], b: [0.127, 0, 0], r: 0.052};
+  world.registerAgent({id: 'chef', kind: 'human', planar: false, links: [{id: 'foot_R', shapes: [foot]}]});
+  const start: RigidPose = {p: [0.223, 0, 0.1], q: [0, 0, 0, 1]};
+  const move = (d: Vec3) => {
+    const to: RigidPose = {p: [start.p[0] + d[0], start.p[1] + d[1], start.p[2] + d[2]], q: [0, 0, 0, 1]};
+    world.setAgentPose('chef', start);
+    const r = world.resolve([{id: 'chef', root: {from: start, to}, links: {foot_R: {from: start, to}}}]).agents.get('chef')!;
+    let deepest = Infinity;
+    for (let k = 0; k <= 100; k++) deepest = Math.min(deepest, solidGap(foot, interpolatePose({from: start, to}, (k / 100) * r.fraction), kick, null).gap);
+    return {r, deepest};
+  };
+  const startGap = solidGap(foot, start, kick, null);
+  expect(startGap.coresOverlap).toBe(true);
+  expect(startGap.gap).toBeCloseTo(-(0.05 + 0.052), 9);
+  expect(startGap.n[0]).toBeCloseTo(-1, 9);
+  // Further in: refused at once, reported as a penetration along -x.
+  const deeper = move([0.1, 0, 0]);
+  expect(deeper.r.fraction).toBe(0);
+  const hit = deeper.r.contacts.find((c) => c.b.fixture === 'kick');
+  assert(hit, 'the foot must report the toe kick');
+  expect(hit.penetrating).toBe(true);
+  expect(hit.normal[0]).toBeCloseTo(-1, 9);
+  expect(deeper.deepest).toBeGreaterThan(startGap.gap - 1e-5 - 1e-9);
+  // Out, or along the face it entered by: free, never deeper than it started.
+  for (const d of [[-0.1, 0, 0], [0, 0.1, 0], [-0.05, 0.05, 0.02]] as Vec3[]) {
+    const free = move(d);
+    expect(free.r.fraction).toBe(1);
+    expect(free.deepest).toBeGreaterThan(startGap.gap - 1e-5 - 1e-9);
+  }
+  // Turning and moving at random from inside: whatever is accepted is never deeper than the start, by the exact
+  // depth at 200 points along it.
+  let freeCount = 0, heldCount = 0;
+  for (let i = 0; i < 150; i++) {
+    const axis = new Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize();
+    const turn = new Quaternion().setFromAxisAngle(axis, (rnd() - 0.5) * 1.2);
+    const to: RigidPose = {p: [start.p[0] + (rnd() - 0.6) * 0.16, start.p[1] + (rnd() - 0.5) * 0.16, start.p[2] + (rnd() - 0.5) * 0.06], q: [turn.x, turn.y, turn.z, turn.w]};
+    world.setAgentPose('chef', start);
+    const r = world.resolve([{id: 'chef', root: {from: start, to}, links: {foot_R: {from: start, to}}}]).agents.get('chef')!;
+    for (let k = 0; k <= 200; k++) {
+      const g = solidGap(foot, interpolatePose({from: start, to}, (k / 200) * r.fraction), kick, null);
+      expect(g.gap).toBeGreaterThan(startGap.gap - 1e-5 - 1e-9);
+    }
+    if (r.fraction === 1) freeCount++;
+    else heldCount++;
+  }
+  expect(freeCount).toBeGreaterThan(20);
+  expect(heldCount).toBeGreaterThan(20);
+
+  // Capsules whose axes cross: the cores meet in a point, so the overlap is the two radii, across both axes.
+  const cross = solidGap({kind: 'capsule', a: [-0.2, 0, 0.01], b: [0.2, 0, 0.01], r: 0.03}, null, {kind: 'capsule', a: [0, -0.2, 0.01], b: [0, 0.2, 0.01], r: 0.04}, null);
+  expect(cross.coresOverlap).toBe(true);
+  expect(cross.gap).toBeCloseTo(-0.07, 9);
+  expect(Math.abs(cross.n[2])).toBeCloseTo(1, 9);
+
+  // Two carried boxes already 2 cm into each other: pushing on is held and reported once to each side; drawing
+  // apart is free.
+  const pair = new SpatialContactWorld();
+  const crate: SolidShape = {kind: 'box', c: [0, 0, 0], half: [0.1, 0.1, 0.1]};
+  pair.registerAgent({id: 'left', kind: 'robot', planar: false, links: [{id: 'grip', shapes: [crate]}]});
+  pair.registerAgent({id: 'right', kind: 'robot', planar: false, links: [{id: 'grip', shapes: [crate]}]});
+  const lp: RigidPose = {p: [0, 0, 1], q: [0, 0, 0, 1]}, rp: RigidPose = {p: [0.18, 0, 1], q: [0, 0, 0, 1]};
+  const push = (dx: number) => {
+    pair.setAgentPose('left', lp);
+    pair.setAgentPose('right', rp);
+    const to: RigidPose = {p: [lp.p[0] + dx, 0, 1], q: [0, 0, 0, 1]};
+    return pair.resolve([
+      {id: 'left', root: {from: lp, to}, links: {grip: {from: lp, to}}},
+      {id: 'right', root: {from: rp, to: rp}, links: {grip: {from: rp, to: rp}}},
+    ]);
+  };
+  const shoved = push(0.05);
+  expect(shoved.agents.get('left')!.fraction).toBe(0);
+  for (const [id, other] of [['left', 'right'], ['right', 'left']] as const) {
+    const cs = shoved.agents.get(id)!.contacts.filter((c) => c.b.agent === other);
+    expect(cs.length).toBe(1);
+    expect(cs[0]!.penetrating).toBe(true);
+    expect(cs[0]!.gap_m).toBeCloseTo(-0.02, 9);
+    expect(cs[0]!.normal[0]).toBeCloseTo(id === 'left' ? -1 : 1, 9);
+  }
+  expect(push(-0.05).agents.get('left')!.fraction).toBe(1);
+});
+
 /* ---------- Single-solid exemptions and hinge mounts ---------- */
 
 test('shape selectors exempt one solid of a fixture or a link, and contacts report the indices', () => {

@@ -24,7 +24,7 @@ import { getKitchenWasmBindings, initKitchenWasm, type KitchenWasmBindings } fro
 import { Euler, Vector3 } from "three";
 import { makers, type Body } from "../figures/bodies";
 import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
-import { appendOptimusFootprint } from "./contact_footprints";
+import { advanceOptimusStance, appendOptimusFootprint, type ContactPose } from "./contact_footprints";
 import { coldRoomWalls } from "./cold_room_walls";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
@@ -155,6 +155,8 @@ export interface RobotPacket {
     right_wheel_rad: number;
     mech_clock_s: number;
     gait_phase: number;
+    gait_blend?: number;
+    impact_brace?: number;
     mast_yaw_rad: number;
     mast_pitch_rad: number;
     arm_joints_rad: number[];
@@ -639,6 +641,15 @@ interface InternalRobot {
 
 let armDogBody: Body | undefined;
 
+function contactPose(r: InternalRobot): ContactPose {
+  return {
+    time: r.joints.mech_clock_s, phase: r.joints.gait_phase,
+    speed: Math.hypot(r.linear_vel_mps[0], r.linear_vel_mps[1]), yawRate: r.angular_vel_rps[2],
+    roll: r.roll_rad, pitch: r.pitch_rad, gazeYaw: r.joints.mast_yaw_rad, gazePitch: r.joints.mast_pitch_rad,
+    bumperForce: r.mechanics.contact.bumper_force_n, gaitBlend: r.joints.gait_blend, impactBrace: r.joints.impact_brace,
+  };
+}
+
 function loadedSpec(robot: InternalRobot): ArchetypePhysicsSpec {
   const base = ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!;
   const load = robot.payload;
@@ -929,6 +940,8 @@ export class CommissaryFleetController {
     robot.drive = `${spec.dof} DoF · ${spec.motionClass}`;
     robot.short = shortCodeFor(spec.id);
     robot.mechanics = initialMechanics(spec.id, this.hazards.wet_floor ? WET_FLOOR_MU : DRY_FLOOR_MU);
+    robot.joints.gait_blend = undefined;
+    robot.joints.impact_brace = undefined;
     robot.joints.arm_joints_rad = spec.id === "mobile-manipulator" ? [0, -0.5, 0.9, -0.4, 0, 0] : [];
     robot.workArm = undefined;
     robot.payload = undefined;
@@ -1372,7 +1385,7 @@ export class CommissaryFleetController {
       const NUM_SUBSTEPS = 2;
       const subDt = dt / NUM_SUBSTEPS;
       const bodyIn = new Float64Array(this.robots.length * IN_STRIDE);
-      const outlines: number[] = [];
+      const articulatedBodies = new Map<number, ContactPose>();
       for (let i = 0; i < this.robots.length; i++) {
         const r = this.robots[i]!;
         const ctx = (r as any)._pendingCmd;
@@ -1411,18 +1424,46 @@ export class CommissaryFleetController {
             + Math.max(other.max_speed_mps, Math.hypot(...peer.linear_vel_mps)));
           return Math.hypot(r.pose.t[0] - peer.pose.t[0], r.pose.t[1] - peer.pose.t[1]) <= radius + travel + 0.04;
         })) {
-          appendOptimusFootprint(outlines, i + 1, {
-            time: r.joints.mech_clock_s, phase: r.joints.gait_phase,
-            speed: Math.hypot(r.linear_vel_mps[0], r.linear_vel_mps[1]), roll: r.roll_rad, pitch: r.pitch_rad,
-            yawRate: r.angular_vel_rps[2], gazeYaw: r.joints.mast_yaw_rad, gazePitch: r.joints.mast_pitch_rad,
-            bumperForce: r.mechanics.contact.bumper_force_n,
-          });
+          articulatedBodies.set(i, contactPose(r));
         }
       }
-      this.wasmPhysics.set_peer_footprints?.(Float64Array.from(outlines));
 
       let out!: Float64Array;
+      const peakContacts = this.robots.map(() => ({ force: 0, x: 0, y: 0 }));
       for (let sub = 0; sub < NUM_SUBSTEPS; sub++) {
+        const outlines: number[] = [];
+        for (const [i, previous] of articulatedBodies) {
+          const r = this.robots[i]!;
+          const spec = (r as any)._pendingCmd.spec;
+          const bi = i * IN_STRIDE, bo = i * OUT_STRIDE;
+          const speed = Math.hypot(bodyIn[bi + 4]!, bodyIn[bi + 5]!);
+          const yawRate = bodyIn[bi + 6]!;
+          const groundRate = Math.max(speed, Math.abs(yawRate) * Math.max(0.24, spec.track_width_m / 2) * 0.78);
+          const clockStep = groundRate > 0.015 ? subDt * groundRate / Math.max(0.15, spec.nominal_speed_mps) : 0;
+          // Read the actual preceding substep, including the change of stance after a body impulse.
+          const sensed = {
+            time: previous.time + clockStep, phase: previous.phase + 2 * Math.PI * clockStep,
+            speed, yawRate, roll: sub ? out[bo + 8]! : r.roll_rad, pitch: sub ? out[bo + 7]! : r.pitch_rad,
+            gazeYaw: r.joints.mast_yaw_rad, gazePitch: r.joints.mast_pitch_rad,
+            bumperForce: sub ? out[bo + 21]! : r.mechanics.contact.bumper_force_n,
+          };
+          let pose: ContactPose;
+          if (previous.gaitBlend === undefined) {
+            // In free gait the drive can brake over this half-step. Sweep the current
+            // stance and its corresponding stopped or slowed endpoint.
+            const current = { ...sensed, time: r.joints.mech_clock_s + sub * clockStep,
+              phase: r.joints.gait_phase + sub * 2 * Math.PI * clockStep };
+            const braking = Math.min(bodyIn[bi + 20]!, r.mechanics.contact.mu_floor * STANDARD_GRAVITY_MPS2);
+            pose = { ...current, time: current.time + clockStep, phase: current.phase + 2 * Math.PI * clockStep,
+              speed: Math.max(0, speed - braking * subDt) };
+            appendOptimusFootprint(outlines, i + 1, current, pose);
+          } else {
+            pose = advanceOptimusStance(previous, sensed, subDt);
+            appendOptimusFootprint(outlines, i + 1, previous, pose);
+          }
+          articulatedBodies.set(i, pose);
+        }
+        if (outlines.length || sub === 0) this.wasmPhysics.set_peer_footprints?.(Float64Array.from(outlines));
         out = this.wasmPhysics.step_fleet(
           this.map.room_width_m,
           this.map.room_depth_m,
@@ -1430,6 +1471,19 @@ export class CommissaryFleetController {
           this.hazards.wet_floor,
           bodyIn,
         );
+        for (let i = 0; i < this.robots.length; i++) {
+          const bo = i * OUT_STRIDE, force = out[bo + 21]!;
+          if (out[bo + 22]! > 0.5 && force > peakContacts[i]!.force) {
+            peakContacts[i] = { force, x: out[bo + 23]!, y: out[bo + 24]! };
+          }
+          const struck = articulatedBodies.get(i);
+          if (struck && struck.gaitBlend === undefined && force > 1) {
+            // An impact may stop the torso instantly. The legs and shoulders retain
+            // their actuated stance until the command for the following substep.
+            struck.gaitBlend = Math.min(1, struck.speed / 0.14);
+            struck.impactBrace = Math.min(0.28, struck.bumperForce / 650);
+          }
+        }
         if (sub + 1 < NUM_SUBSTEPS) {
           for (let i = 0; i < this.robots.length; i++) {
             const bi = i * IN_STRIDE;
@@ -1471,10 +1525,7 @@ export class CommissaryFleetController {
         const muRr = out[o + 18]!;
         const muEff = muFl === muFr && muFl === muRl && muFl === muRr ? muFl : out[o + 10]!;
         const splitMuYaw = out[o + 19]!;
-        const maxForceN = out[o + 21]!;
-        const hasCp = out[o + 22]! > 0.5;
-        const cpX = out[o + 23]!;
-        const cpY = out[o + 24]!;
+        const { force: maxForceN, x: cpX, y: cpY } = peakContacts[i]!;
         const logNormWasm = out[o + 26]!;
         const powerW = out[o + 27]!;
         const substepsWasm = Math.max(1, Math.round(out[o + 28]!));
@@ -1486,7 +1537,7 @@ export class CommissaryFleetController {
         robot.roll_rad = roll;
         robot.linear_vel_mps = [vx, vy, 0];
         robot.angular_vel_rps = [0, 0, wz];
-        robot.contact_point_world_m = hasCp && maxForceN > 1.0 ? [cpX, cpY] : null;
+        robot.contact_point_world_m = maxForceN > 1.0 ? [cpX, cpY] : null;
         if (maxForceN > 1.0) ctx.fusion.shield_active = true;
 
         const speed = Math.hypot(vx, vy);
@@ -1512,8 +1563,14 @@ export class CommissaryFleetController {
         robot.joints.wheel_spin_rad += 0.5 * (leftDelta + rightDelta);
         robot.joints.left_wheel_rad += leftDelta;
         robot.joints.right_wheel_rad += rightDelta;
-        robot.joints.mech_clock_s += mechClockDelta;
-        robot.joints.gait_phase += mechClockDelta * Math.PI * 2;
+        const posed = articulatedBodies.get(i);
+        const stance = posed?.gaitBlend === undefined ? undefined : posed;
+        robot.joints.mech_clock_s = stance?.time ?? robot.joints.mech_clock_s + mechClockDelta;
+        robot.joints.gait_phase = stance?.phase ?? robot.joints.gait_phase + mechClockDelta * Math.PI * 2;
+        if (stance) {
+          robot.joints.gait_blend = stance.gaitBlend;
+          robot.joints.impact_brace = stance.impactBrace;
+        }
         const gazeYaw = Math.max(-1.4, Math.min(1.4, wrapAngle(ctx.desYaw - nyaw)));
         robot.joints.mast_yaw_rad += (gazeYaw - robot.joints.mast_yaw_rad) * Math.min(1, 8 * dt);
         robot.joints.mast_pitch_rad = Math.max(-0.35, Math.min(0.35, -0.08 + 0.12 * ctx.fusion.collision_risk));
@@ -1571,7 +1628,7 @@ export class CommissaryFleetController {
         };
         robot.wm_fusion = ctx.fusion;
       }
-      return this.finishStep(start, obstacles, nextTime);
+      return this.finishStep(start, obstacles, nextTime, articulatedBodies);
     }
 
     this.activeBackend = "ts-delassus-se3-fallback";
@@ -1724,8 +1781,18 @@ export class CommissaryFleetController {
     return this.finishStep(start, obstacles, nextTime);
   }
 
-  private finishStep(start: FleetPacket | null, obstacles: KitchenAabb[], nextTime: number): FleetPacket {
-    for (const robot of this.robots) syncArmDog(robot);
+  private finishStep(start: FleetPacket | null, obstacles: KitchenAabb[], nextTime: number, articulated?: ReadonlyMap<number, ContactPose>): FleetPacket {
+    for (const [i, robot] of this.robots.entries()) {
+      if (robot.archetype_id === "optimus" && robot.joints.gait_blend !== undefined && articulated?.get(i)?.gaitBlend === undefined) {
+        // Rejoin free gait continuously after a scene contact releases, on either backend.
+        const measured = contactPose(robot);
+        const next = advanceOptimusStance(measured, measured, nextTime - this.sim_time_s);
+        const atTarget = next.gaitBlend === Math.min(1, measured.speed / 0.14) && next.impactBrace === Math.min(0.28, measured.bumperForce / 650);
+        robot.joints.gait_blend = atTarget ? undefined : next.gaitBlend;
+        robot.joints.impact_brace = atTarget ? undefined : next.impactBrace;
+      }
+      syncArmDog(robot);
+    }
     this.tick++;
     this.sim_time_s = nextTime;
     const proposed = this.snapshot(obstacles);
@@ -1761,6 +1828,14 @@ export class CommissaryFleetController {
       for (const key of ["steer_rad", "wheel_spin_rad", "left_wheel_rad", "right_wheel_rad", "mech_clock_s",
         "gait_phase", "mast_yaw_rad", "mast_pitch_rad", "gripper_open"] as const) {
         joints[key] = lerp(previous.joints[key], joints[key]);
+      }
+      if (robot.archetype_id === "optimus") {
+        // Keep the accepted limb configuration when a cook or fixture stops the
+        // chassis. Recomputing its gait from the outgoing zero twist would move a foot after CCD.
+        const proposedBlend = joints.gait_blend ?? Math.min(1, Math.hypot(...robot.linear_vel_mps) / 0.14);
+        joints.gait_blend = lerp(previous.joints.gait_blend ?? Math.min(1, previous.velocity.speed_mps / 0.14), proposedBlend);
+        joints.impact_brace = lerp(previous.joints.impact_brace ?? Math.min(0.28, previous.mechanics.contact.bumper_force_n / 650),
+          joints.impact_brace ?? Math.min(0.28, robot.mechanics.contact.bumper_force_n / 650));
       }
       joints.arm_joints_rad = joints.arm_joints_rad.map((v, i) => lerp(previous.joints.arm_joints_rad[i] ?? v, v));
       joints.ee_pos_blender_m = joints.ee_pos_blender_m.map((v, i) => lerp(previous.joints.ee_pos_blender_m[i]!, v)) as Vec3;

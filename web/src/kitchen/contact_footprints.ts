@@ -12,9 +12,28 @@ const skin = 0.003;
 const xAxis = new Vector3(1, 0, 0), yAxis = new Vector3(0, 1, 0), zAxis = new Vector3(0, 0, 1);
 const unit = new Vector3(1, 1, 1);
 
-interface ContactPose {
+export interface ContactPose {
   time: number; phase: number; speed: number; roll: number; pitch: number;
   yawRate: number; gazeYaw: number; gazePitch: number; bumperForce: number;
+  gaitBlend?: number; impactBrace?: number;
+}
+
+let optimusBody: Body | undefined;
+function articulatedBody(): Body { return optimusBody ??= makers.optimus!(false); }
+
+const gaitBlend = (pose: ContactPose) => pose.gaitBlend ?? Math.min(1, pose.speed / 0.14);
+const impactBrace = (pose: ContactPose) => pose.impactBrace ?? Math.min(0.28, pose.bumperForce / 650);
+
+/** Sample the joint command before rigid-body contact. A contact impulse changes the next servo sample. */
+export function advanceOptimusStance(previous: ContactPose, sampled: ContactPose, dt: number): ContactPose {
+  // A unit-range sinusoid of the authored gait period has maximum slope pi / period.
+  const maxChange = dt * Math.PI / articulatedBody().cycle!;
+  const move = (from: number, to: number, limit: number) => Math.abs(to - from) <= limit
+    ? to : from + Math.sign(to - from) * limit;
+  return { ...sampled,
+    gaitBlend: move(gaitBlend(previous), Math.min(1, sampled.speed / 0.14), maxChange),
+    impactBrace: move(impactBrace(previous), Math.min(0.28, sampled.bumperForce / 650), maxChange * 0.28),
+  };
 }
 
 function projectedRig(body: Body) {
@@ -41,8 +60,8 @@ function projectedRig(body: Body) {
   const local = new Matrix4(), partMatrix = new Matrix4(), matrix = new Matrix4();
   const turn = new Quaternion(), extra = new Quaternion(), lean = new Euler();
   return (pose: ContactPose) => {
-    const { time, phase, speed, roll, pitch, yawRate, gazeYaw, gazePitch, bumperForce } = pose;
-    const blend = Math.min(1, speed / 0.14), brace = Math.min(0.28, bumperForce / 650);
+    const { time, phase, roll, pitch, yawRate, gazeYaw, gazePitch } = pose;
+    const blend = gaitBlend(pose), brace = impactBrace(pose);
     const base = body.base?.(time) ?? {};
     const offset = (key: "x" | "y" | "z" | "roll" | "yaw" | "pitch") =>
       (baseRest[key] ?? 0) + ((base[key] ?? 0) - (baseRest[key] ?? 0)) * blend;
@@ -94,9 +113,13 @@ function projectedRig(body: Body) {
 let optimusRig: ReturnType<typeof projectedRig> | undefined;
 
 /** Append a convex outline for the current articulated pose as id, vertex count, then local x/y pairs. */
-export function appendOptimusFootprint(out: number[], id: number, pose: ContactPose): void {
-  const rig = optimusRig ??= projectedRig(makers.optimus!(false));
+export function appendOptimusFootprint(out: number[], id: number, pose: ContactPose, nextPose?: ContactPose): void {
+  const rig = optimusRig ??= projectedRig(articulatedBody());
   const support = rig(pose);
+  if (nextPose) {
+    const nextSupport = rig(nextPose);
+    for (let i = 0; i < support.length; i++) support[i] = Math.max(support[i]!, nextSupport[i]!);
+  }
   out.push(id, directions.length);
   for (const [i, [x, y]] of directions.entries()) {
     const j = (i + 1) % directions.length;

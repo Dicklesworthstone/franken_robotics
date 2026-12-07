@@ -609,11 +609,11 @@ export class KitchenCadFleet {
       const linVy = r.velocity.linear_mps[1] ?? 0;
       const angWz = r.velocity.angular_rps[2] ?? 0;
       const speedPlanar = Math.hypot(linVx, linVy);
-      const motionBlend = r.motion_class === 'legged' ? Math.min(1, speedPlanar / 0.14) : 1;
+      const motionBlend = r.motion_class === 'legged' ? (r.joints.gait_blend ?? Math.min(1, speedPlanar / 0.14)) : 1;
       const gazeYaw = r.joints.mast_yaw_rad ?? 0;
       const gazePitch = r.joints.mast_pitch_rad ?? 0;
       const contactImpact = r.mechanics?.contact?.bumper_force_n ?? 0;
-      const impactBrace = Math.min(0.28, contactImpact / 650);
+      const impactBrace = r.joints.impact_brace ?? Math.min(0.28, contactImpact / 650);
       const hasNeckJoints = vis.posed.some((pl) => pl.link.name === 'neck.yaw' || pl.link.name === 'neck.pitch');
 
       // Exact inner/outer Ackermann steering trapezoid when steering is active

@@ -1,4 +1,11 @@
 import { escape, host, origin, repo } from "../layout";
+import type { Station } from "./meal_service";
+
+const stationNames = {
+  cooler: "Walk-in cooler", freezer: "Freezer", pantry: "Pantry", sink: "Produce sink",
+  board: "Cutting board", soup: "Soup range", pasta: "Pasta range", combi: "Combi oven",
+  warmer: "Hot holding cabinet", pass: "Serving table",
+} satisfies Record<Station, string>;
 
 export function kitchenPage(o: { appScript: string; share: { src: string; wide?: string; alt: string } }) {
   const path = "/kitchen/";
@@ -811,7 +818,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         <label for="meal-opening">Starting inventory</label>
         <select id="meal-opening"><option value="storage">Raw ingredients in storage</option><option value="pass">Cooked pans at the pass</option></select>
         <label for="meal-station-view">Station camera</label>
-        <select id="meal-station-view" disabled><option value="">Choose a station</option><option value="cooler">Walk-in cooler</option><option value="freezer">Freezer</option><option value="pantry">Pantry</option><option value="sink">Produce sink</option><option value="board">Cutting board</option><option value="soup">Soup range</option><option value="pasta">Pasta range</option><option value="combi">Combi oven</option></select>
+        <select id="meal-station-view" disabled><option value="">Choose a station</option>${Object.entries(stationNames).map(([id, name]) => `<option value="${id}">${name}</option>`).join("")}</select>
         <div class="btn-row"><button id="meal-start" type="button" disabled>Start service</button>
           <button id="meal-heat" type="button" disabled>Advance cooking</button>
           <button id="meal-view" type="button" aria-pressed="false" disabled>View serving pass</button></div>

@@ -1,0 +1,1287 @@
+import {HEAVY_DUAL_HAND_THRESHOLD_KG, STAFF_FACING_WALK_MAX_M, type StaffFrame} from "./kitchen_staff";
+import type {KitchenWalkMap} from "./meal_navigation";
+import type {FloorPoint} from "./meal_service";
+import {transformPoint, type FrameResolution, type RigidPose, type SolidShape, type Vec3} from "./spatial_contacts";
+
+/**
+ * Reactive service traffic for people and robots on the kitchen floor.
+ *
+ * Each frame the workcell reports everyone's measured floor footprint (the convex hull of their posed solids and any
+ * carried load), what they are doing, and the contacts layer's blockers. Routes come from the same `KitchenWalkMap`
+ * the workcell already uses, on a finer grid, with the other people and robots as obstacles:
+ * - Working and withdrawing agents never move aside: their footprint, and the floor their hands, tool or load must
+ *   sweep, are kept out of everyone else's routes.
+ * - A goal where the footprint would not be clear of others (a busy station) is queued for at the nearest clear point
+ *   off any single-file stretch.
+ * - A moving agent sweeps its footprint along its route (through the whole of any single-file stretch ahead) and
+ *   reacts to whoever is in it or is reported stopping it: it routes around someone standing still, or asks them to
+ *   make way; against someone moving, the lower-ranked of the two (`outranks`: deterministic, and fair through a debt
+ *   of times given way) detours off the other's corridor or steps off it and waits until the other has passed.
+ * - An agent that makes no progress for `STALL_S` reacts to whoever stops it; if that is the one it gives way to (its
+ *   way out is shut) the two swap roles.
+ * Nothing here moves anyone or switches a collision off: plans are dispatched by the workcell (`trafficDispatch`) and
+ * every motion still goes through the contacts layer.
+ */
+
+export type TrafficActivity = "idle" | "crossing" | "working" | "withdrawing";
+export type TrafficState = "go" | "detour" | "yield" | "make-way" | "queue" | "hold" | "blocked";
+
+export interface TrafficAgent {
+  id: string;
+  kind: "person" | "robot";
+  /** Measured root on the floor (kitchen frame) and facing [rad]. */
+  position: FloorPoint;
+  yaw: number;
+  /** Floor footprint: the convex hull of the posed solids, carried load included (`staffFootprint`, `solidsFootprint`). */
+  footprint: FloorPoint[];
+  /** `working`/`withdrawing`: at a task, never asked to move. `idle`: parked, may be asked to make way. */
+  activity: TrafficActivity;
+  /** Mass carried [kg]; a two-handed load has the right of way over lighter traffic. */
+  carrying_kg?: number;
+  /** How near the end of a route it counts as arrived [m] (default 0.12 for people, 0.25 for robots: the fleet's task tolerance). */
+  stop_m?: number;
+  /** Floor points the hands, tool or load of a working or withdrawing agent must sweep (kept clear). */
+  reach?: FloorPoint[];
+}
+
+export interface TrafficBlocker {
+  /** Share of the proposed motion the contacts layer accepted. */
+  fraction: number;
+  /** Other agents whose solids stopped it. */
+  agents: string[];
+  /** Per other agent, the floor direction away from its contacts (unit). */
+  away?: Record<string, FloorPoint>;
+}
+
+export interface TrafficPlan {
+  id: string;
+  state: TrafficState;
+  /**
+   * Floor waypoints from the agent's position, ending where it should stand: the goal for `go` and `detour`; a point
+   * off another's corridor for `yield` and `make-way`; a clear point near the goal for `queue`; the current position
+   * for `hold` and `blocked`.
+   */
+  route: FloorPoint[];
+  /** The goal the agent was given. */
+  goal: FloorPoint;
+  /** Facing to take at the goal, when given. */
+  goalYaw?: number;
+  /** The agent it gives way to or waits on. */
+  waitFor: string | null;
+  /**
+   * Walk the route holding this facing (kitchen yaw [rad]) instead of turning to it: a person's short backstep out of
+   * contact, at most `STAFF_FACING_WALK_MAX_M` long (`StaffDispatch.walk_facing_rad`).
+   */
+  facing?: number;
+  reason: string;
+  /** Increases whenever the plan changes: put it in the dispatch key. */
+  revision: number;
+}
+
+export interface TrafficEvent {
+  t: number;
+  id: string;
+  state: TrafficState;
+  waitFor: string | null;
+  reason: string;
+  revision: number;
+  at: FloorPoint;
+}
+
+export const TRAFFIC_CELL_M = 0.1;
+/** Clearance kept between footprints [m]. */
+export const TRAFFIC_MARGIN_M = 0.05;
+/** Extra clearance around a working or withdrawing agent's reach [m]. */
+export const TRAFFIC_REACH_MARGIN_M = 0.1;
+/** Sweep ahead of a moving footprint [m]. */
+const LOOKAHEAD_M = 1.0;
+/** Single-file stretches starting this far ahead are swept to their end. */
+const NARROW_SCAN_M = 4.0;
+/** Centre-free width below which two people cannot pass [m]. */
+const NARROW_WIDTH_M = 0.55;
+export const TRAFFIC_STALL_S = 1.5;
+const STALL_PROGRESS_M = 0.05;
+/** A waiting agent replans regardless after this long [s]. */
+const MAX_WAIT_S = 20;
+const RECHECK_S = 0.25;
+const ARRIVE_M = 0.12;
+const ROBOT_ARRIVE_M = 0.25;
+/** A route may end this far from a goal its own grid cell does not clear, on a straight line to it [m]. */
+const GOAL_APRON_M = 0.3;
+/** A standing agent that could not make way is not asked again (nor routed through) for this long [s]. */
+const MAKE_WAY_RETRY_S = 5;
+const stopRadius = (a: TrafficAgent) => a.stop_m ?? (a.kind === "robot" ? ROBOT_ARRIVE_M : ARRIVE_M);
+const MIN_HALF_WIDTH_M = 0.2;
+/** Route cost multiplier inside another's corridor. */
+const CORRIDOR_COST = 20;
+/** Route cost multiplier through someone standing who can make way. */
+const MOVABLE_COST = 3;
+/** A route around someone who can make way is taken when at most this much longer than through them [m]. */
+const DETOUR_SLACK_M = 3;
+/** A detour off another's corridor is at most DETOUR_FACTOR times the straight distance plus DETOUR_EXTRA_M. */
+const DETOUR_FACTOR = 1.5;
+const DETOUR_EXTRA_M = 6;
+/** How far an escape or a queue point is searched for [m of walking]. */
+const ESCAPE_SEARCH_M = 9;
+/** A backstep out of contact walks at most this far [m]. */
+const BACKSTEP_M = STAFF_FACING_WALK_MAX_M - 0.1;
+/** A queue point is at most this far from the goal [m]. */
+const QUEUE_RADIUS_M = 2.5;
+const SQRT2 = Math.SQRT2;
+
+/* ---------- Footprints ---------- */
+
+const OCTAGON = Array.from({length: 8}, (_, i) => [Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)] as const);
+/** Circumscribes a circle of radius r with an octagon. */
+const OCT_SCALE = 1 / Math.cos(Math.PI / 8);
+
+function pushDisc(out: FloorPoint[], x: number, y: number, r: number) {
+  if (r <= 0) {
+    out.push([x, y]);
+    return;
+  }
+  for (const [c, s] of OCTAGON) out.push([x + c * r * OCT_SCALE, y + s * r * OCT_SCALE]);
+}
+
+/** Convex hull, counter-clockwise (Andrew's monotone chain). */
+export function convexHull(points: FloorPoint[]): FloorPoint[] {
+  const pts = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pts.length < 3) return pts;
+  const cross = (o: FloorPoint, a: FloorPoint, b: FloorPoint) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: FloorPoint[] = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: FloorPoint[] = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i]!;
+    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+/** Floor footprint of a posed person: the hull of the 15 capsules and the carried load. */
+export function staffFootprint(frame: StaffFrame): FloorPoint[] {
+  const pts: FloorPoint[] = [];
+  for (const v of frame.volumes) {
+    pushDisc(pts, v.p0[0], v.p0[1], v.radius_m);
+    pushDisc(pts, v.p1[0], v.p1[1], v.radius_m);
+  }
+  const load = frame.carried;
+  if (load) {
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const p = [0, 1, 2].map(k => load.center[k]! + sx * load.half_m[0] * load.axes[0][k]! + sy * load.half_m[1] * load.axes[1][k]! + sz * load.half_m[2] * load.axes[2][k]!);
+      pts.push([p[0]!, p[1]!]);
+    }
+  }
+  return convexHull(pts);
+}
+
+/** Floor footprint of posed solids (a robot's CAD links, a cart), each in its link frame at `pose`. */
+export function solidsFootprint(solids: Array<{shape: SolidShape; pose: RigidPose | null}>): FloorPoint[] {
+  const pts: FloorPoint[] = [];
+  const at = (pose: RigidPose | null, v: Vec3): Vec3 => (pose ? transformPoint(pose, v) : v);
+  const local = (q: [number, number, number, number] | undefined, c: Vec3, v: Vec3): Vec3 =>
+    q ? transformPoint({p: c, q}, v) : [c[0] + v[0], c[1] + v[1], c[2] + v[2]];
+  for (const {shape: s, pose} of solids) {
+    if (s.kind === "sphere") {
+      const c = at(pose, s.c);
+      pushDisc(pts, c[0], c[1], s.r);
+    } else if (s.kind === "capsule") {
+      for (const e of [s.a, s.b]) {
+        const c = at(pose, e);
+        pushDisc(pts, c[0], c[1], s.r);
+      }
+    } else if (s.kind === "box" || s.kind === "ellipsoid") {
+      const r = s.kind === "box" ? s.r ?? 0 : 0;
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+        const c = at(pose, local(s.q, s.c, [sx * s.half[0], sy * s.half[1], sz * s.half[2]]));
+        pushDisc(pts, c[0], c[1], r);
+      }
+    } else if (s.kind === "cylinder") {
+      for (let i = 0; i < 16; i++) {
+        const a = (i * Math.PI) / 8;
+        for (const [z, r] of [[s.halfHeight, s.rTop], [-s.halfHeight, s.rBottom]] as const) {
+          const c = at(pose, local(s.q, s.c, [r * OCT_SCALE * Math.cos(a), r * OCT_SCALE * Math.sin(a), z]));
+          pts.push([c[0], c[1]]);
+        }
+      }
+    } else {
+      for (const p of s.points) {
+        const c = at(pose, p);
+        pushDisc(pts, c[0], c[1], s.r ?? 0);
+      }
+    }
+  }
+  return convexHull(pts);
+}
+
+/** A person as traffic, from their accepted frame. */
+export function staffTrafficAgent(frame: StaffFrame, activity: TrafficActivity, reach?: FloorPoint[]): TrafficAgent {
+  return {
+    id: frame.staff_id, kind: "person", position: [frame.root.x, frame.root.y], yaw: frame.root.yaw,
+    footprint: staffFootprint(frame), activity, carrying_kg: frame.carried?.mass_kg ?? 0, reach,
+  };
+}
+
+/** The agent a contact side belongs to: a carried load (`<carrier>/load/<id>`) counts as its carrier. */
+function contactOwner(agent: string) {
+  const k = agent.indexOf("/load/");
+  return k < 0 ? agent : agent.slice(0, k);
+}
+
+/**
+ * Per agent, the accepted fraction, the other agents named in its contacts (loads count as their carriers) and the
+ * floor direction away from each.
+ */
+export function trafficBlockers(resolution: FrameResolution | null | undefined): Map<string, TrafficBlocker> {
+  const out = new Map<string, TrafficBlocker>();
+  if (!resolution) return out;
+  const sums = new Map<string, Map<string, FloorPoint>>();
+  for (const [id, r] of resolution.agents) {
+    const self = contactOwner(id);
+    const prior = out.get(self);
+    const agents = new Set(prior?.agents ?? []);
+    const sum = sums.get(self) ?? new Map<string, FloorPoint>();
+    sums.set(self, sum);
+    for (const c of r.contacts) {
+      const aSelf = c.a.agent !== undefined && contactOwner(c.a.agent) === self;
+      const other = aSelf ? c.b.agent : c.a.agent;
+      if (!other || contactOwner(other) === self) continue;
+      const owner = contactOwner(other);
+      agents.add(owner);
+      // The normal points the way `a` separates from `b`.
+      const s = aSelf ? 1 : -1;
+      const acc = sum.get(owner) ?? [0, 0];
+      sum.set(owner, [acc[0] + s * c.normal[0], acc[1] + s * c.normal[1]]);
+    }
+    out.set(self, {fraction: Math.min(prior?.fraction ?? 1, r.fraction), agents: [...agents].sort()});
+  }
+  for (const [self, b] of out) {
+    const away: Record<string, FloorPoint> = {};
+    for (const [owner, v] of sums.get(self) ?? []) {
+      const n = Math.hypot(v[0], v[1]);
+      if (n > 1e-9) away[owner] = [v[0] / n, v[1] / n];
+    }
+    b.away = away;
+  }
+  return out;
+}
+
+/** How the workcell walks a plan: via points and the stand point, and whether that is the goal itself. */
+export function trafficDispatch(plan: TrafficPlan, at: FloorPoint): {via: FloorPoint[]; stand: FloorPoint; yaw?: number; facing?: number; toGoal: boolean} {
+  const route = plan.route.length ? plan.route : [at];
+  const toGoal = plan.state === "go" || plan.state === "detour";
+  return {via: route.slice(0, -1), stand: route[route.length - 1]!, yaw: toGoal ? plan.goalYaw : undefined, facing: plan.facing, toGoal};
+}
+
+/* ---------- Geometry ---------- */
+
+function segDist(p: FloorPoint, a: FloorPoint, b: FloorPoint) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy;
+  const t = l2 > 1e-12 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
+/** Distance from a point to a convex CCW polygon (0 inside). */
+export function hullDistance(p: FloorPoint, hull: FloorPoint[]): number {
+  if (hull.length === 0) return Infinity;
+  if (hull.length === 1) return Math.hypot(p[0] - hull[0]![0], p[1] - hull[0]![1]);
+  let inside = hull.length >= 3;
+  let best = Infinity;
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i]!, b = hull[(i + 1) % hull.length]!;
+    if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) < 0) inside = false;
+    best = Math.min(best, segDist(p, a, b));
+  }
+  return inside ? 0 : best;
+}
+
+function pathDistance(p: FloorPoint, path: FloorPoint[]) {
+  if (path.length === 1) return Math.hypot(p[0] - path[0]![0], p[1] - path[0]![1]);
+  let best = Infinity;
+  for (let i = 0; i + 1 < path.length; i++) best = Math.min(best, segDist(p, path[i]!, path[i + 1]!));
+  return best;
+}
+
+function pathLength(path: FloorPoint[]) {
+  let s = 0;
+  for (let i = 0; i + 1 < path.length; i++) s += Math.hypot(path[i + 1]![0] - path[i]![0], path[i + 1]![1] - path[i]![1]);
+  return s;
+}
+
+/** The first `limit` metres of a polyline. */
+function truncate(path: FloorPoint[], limit: number): FloorPoint[] {
+  const out: FloorPoint[] = [path[0]!];
+  let s = 0;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const a = path[i]!, b = path[i + 1]!;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (s + len >= limit) {
+      const u = len > 1e-9 ? (limit - s) / len : 0;
+      out.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
+      return out;
+    }
+    out.push(b);
+    s += len;
+  }
+  return out;
+}
+
+interface Sample {
+  p: FloorPoint;
+  s: number;
+  dir: FloorPoint;
+}
+/** Points every `step` metres along a polyline (and its end), up to `limit`, with their distance along it. */
+function samples(path: FloorPoint[], step: number, limit: number): Sample[] {
+  const out: Sample[] = [];
+  let s = 0;
+  let dir: FloorPoint = [1, 0];
+  for (let i = 0; i + 1 < path.length && s <= limit; i++) {
+    const a = path[i]!, b = path[i + 1]!;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 1e-9) continue;
+    dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+    const first = out.length ? out[out.length - 1]!.s + step - s : 0;
+    for (let u = first; u <= len && s + u <= limit + 1e-9; u += step) out.push({p: [a[0] + dir[0] * u, a[1] + dir[1] * u], s: s + u, dir});
+    s += len;
+  }
+  const end = path[path.length - 1];
+  if (end && s <= limit && (!out.length || out[out.length - 1]!.s < s - 1e-9)) out.push({p: end, s, dir});
+  return out;
+}
+
+/**
+ * An obstacle zone: a hull or a path, grown by `inflate` (the clearance kept from it). As a soft zone, a route pays
+ * `cost` (default CORRIDOR_COST) times the length it runs inside.
+ */
+interface Zone {
+  owner: string;
+  hull?: FloorPoint[];
+  path?: FloorPoint[];
+  inflate: number;
+  box: [number, number, number, number];
+  cost?: number;
+}
+function zone(owner: string, inflate: number, hull?: FloorPoint[], path?: FloorPoint[]): Zone {
+  const pts = hull ?? path!;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) {
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  }
+  return {owner, hull, path, inflate, box: [x0 - inflate, y0 - inflate, x1 + inflate, y1 + inflate]};
+}
+/** Signed clearance of a point (grown by `extra`) from a zone: negative inside. */
+function clearance(p: FloorPoint, z: Zone, extra = 0) {
+  const pad = extra + 1;
+  if (p[0] < z.box[0] - pad || p[0] > z.box[2] + pad || p[1] < z.box[1] - pad || p[1] > z.box[3] + pad) return 1;
+  return (z.hull ? hullDistance(p, z.hull) : pathDistance(p, z.path!)) - z.inflate - extra;
+}
+function minClearance(p: FloorPoint, zones: Zone[], extra: number) {
+  let c = Infinity;
+  for (const z of zones) c = Math.min(c, clearance(p, z, extra));
+  return c;
+}
+/** Points on a footprint's boundary every 0.1 m. */
+function boundary(hull: FloorPoint[]): FloorPoint[] {
+  if (hull.length < 2) return hull;
+  const out: FloorPoint[] = [];
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i]!, b = hull[(i + 1) % hull.length]!;
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.1));
+    for (let k = 0; k < n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+  }
+  return out;
+}
+
+/* ---------- Agents ---------- */
+
+interface Track {
+  agent: TrafficAgent;
+  velocity: FloorPoint;
+  speed: number;
+  goal: FloorPoint | null;
+  goalYaw?: number;
+  plan: TrafficPlan | null;
+  revision: number;
+  /** Times it has given way: among equals, the one that gave way more often goes first. */
+  debt: number;
+  since: number;
+  checked: number;
+  progressAt: number;
+  progressLeft: number;
+  /** Failed to get clear when giving way: not asked to make way again before this time. */
+  fixedUntil: number;
+  /** Index of the next route waypoint not yet passed. */
+  cursor: number;
+}
+
+const isProtected = (a: TrafficAgent) => a.activity === "working" || a.activity === "withdrawing";
+const loadClass = (a: TrafficAgent) => ((a.carrying_kg ?? 0) >= HEAVY_DUAL_HAND_THRESHOLD_KG ? 2 : (a.carrying_kg ?? 0) > 0 ? 1 : 0);
+
+function halfWidth(a: TrafficAgent) {
+  const left: FloorPoint = [-Math.sin(a.yaw), Math.cos(a.yaw)];
+  let w = MIN_HALF_WIDTH_M;
+  for (const p of a.footprint) w = Math.max(w, Math.abs((p[0] - a.position[0]) * left[0] + (p[1] - a.position[1]) * left[1]));
+  return w;
+}
+function frontExtent(a: TrafficAgent) {
+  const fwd: FloorPoint = [Math.cos(a.yaw), Math.sin(a.yaw)];
+  let f = 0;
+  for (const p of a.footprint) f = Math.max(f, (p[0] - a.position[0]) * fwd[0] + (p[1] - a.position[1]) * fwd[1]);
+  return f;
+}
+/** Distance from the root to the farthest point of the footprint: the circle a turn in place sweeps. */
+function turnRadius(a: TrafficAgent) {
+  let r = MIN_HALF_WIDTH_M;
+  for (const p of a.footprint) r = Math.max(r, Math.hypot(p[0] - a.position[0], p[1] - a.position[1]));
+  return r;
+}
+
+/* ---------- Traffic ---------- */
+
+export interface MealTrafficOptions {
+  /** Grid cell [m] (default 0.1). */
+  cell_m?: number;
+}
+
+export class MealTraffic {
+  readonly cell: number;
+  readonly events: TrafficEvent[] = [];
+  private readonly cols: number;
+  private readonly rows: number;
+  private readonly open: Uint8Array;
+  private readonly narrow: Uint8Array;
+  private readonly tracks = new Map<string, Track>();
+  private time = 0;
+
+  constructor(private readonly walk: KitchenWalkMap, width_m: number, depth_m: number, options: MealTrafficOptions = {}) {
+    this.cell = options.cell_m ?? TRAFFIC_CELL_M;
+    this.cols = Math.ceil(width_m / this.cell);
+    this.rows = Math.ceil(depth_m / this.cell);
+    const n = this.cols * this.rows;
+    this.open = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = this.center(i);
+      this.open[i] = Number(walk.clear(p, p));
+    }
+    // Single file: the open run through a cell, across the room in x and in y, is narrower than two people abreast.
+    const runX = new Uint16Array(n), runY = new Uint16Array(n);
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols;) {
+        if (!this.open[r * this.cols + c]) { c++; continue; }
+        let e = c;
+        while (e < this.cols && this.open[r * this.cols + e]) e++;
+        for (let k = c; k < e; k++) runX[r * this.cols + k] = e - c;
+        c = e;
+      }
+    }
+    for (let c = 0; c < this.cols; c++) {
+      for (let r = 0; r < this.rows;) {
+        if (!this.open[r * this.cols + c]) { r++; continue; }
+        let e = r;
+        while (e < this.rows && this.open[e * this.cols + c]) e++;
+        for (let k = r; k < e; k++) runY[k * this.cols + c] = e - r;
+        r = e;
+      }
+    }
+    this.narrow = new Uint8Array(n);
+    const limit = NARROW_WIDTH_M / this.cell;
+    for (let i = 0; i < n; i++) this.narrow[i] = Number(this.open[i] === 1 && Math.min(runX[i]!, runY[i]!) < limit);
+  }
+
+  private center(i: number): FloorPoint {
+    return [((i % this.cols) + 0.5) * this.cell, (Math.floor(i / this.cols) + 0.5) * this.cell];
+  }
+  private index(p: FloorPoint) {
+    const c = Math.floor(p[0] / this.cell), r = Math.floor(p[1] / this.cell);
+    return c < 0 || r < 0 || c >= this.cols || r >= this.rows ? -1 : r * this.cols + c;
+  }
+  /** True where two people cannot pass abreast. */
+  isNarrow(p: FloorPoint) {
+    const i = this.index(p);
+    return i >= 0 && this.narrow[i] === 1;
+  }
+
+  /** The plan of `id` (undefined before its first `plan`). */
+  current(id: string): TrafficPlan | undefined {
+    return this.tracks.get(id)?.plan ?? undefined;
+  }
+  /** Changes whenever `id`'s plan changes. */
+  revision(id: string): number {
+    return this.tracks.get(id)?.revision ?? 0;
+  }
+  /** Stop tracking `id` (it left the floor). */
+  forget(id: string) {
+    this.tracks.delete(id);
+  }
+  get now() {
+    return this.time;
+  }
+
+  /**
+   * The plan taking `id` from `from` to `goal`. A new goal is planned at once (around everyone as last observed); the
+   * same goal returns the current plan, which `observe` revises.
+   */
+  plan(id: string, from: FloorPoint, goal: FloorPoint, goalYaw?: number): TrafficPlan {
+    let t = this.tracks.get(id);
+    if (!t) {
+      t = this.track({id, kind: "person", position: [from[0], from[1]], yaw: 0, footprint: [], activity: "crossing"});
+      this.tracks.set(id, t);
+    }
+    const same = t.plan && t.goal && Math.hypot(t.goal[0] - goal[0], t.goal[1] - goal[1]) < 0.02 && t.goalYaw === goalYaw;
+    if (same) return t.plan!;
+    t.goal = [goal[0], goal[1]];
+    t.goalYaw = goalYaw;
+    this.replan(t, "new goal");
+    return t.plan!;
+  }
+
+  private track(agent: TrafficAgent): Track {
+    return {agent, velocity: [0, 0], speed: 0, goal: null, plan: null, revision: 0, debt: 0, since: this.time, checked: -Infinity, progressAt: this.time, progressLeft: Infinity, fixedUntil: -Infinity, cursor: 0};
+  }
+
+  /**
+   * Measured state of everyone, once per frame after motion has been accepted, with the contacts layer's blockers
+   * (`trafficBlockers`). Revises plans; their revisions say which.
+   */
+  observe(dt: number, agents: TrafficAgent[], blockers: Map<string, TrafficBlocker> = new Map()) {
+    this.time += dt;
+    const seen = new Set<string>();
+    for (const a of [...agents].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))) {
+      seen.add(a.id);
+      let t = this.tracks.get(a.id);
+      if (!t) {
+        t = this.track(a);
+        this.tracks.set(a.id, t);
+      }
+      if (dt > 0 && t.agent.footprint.length) {
+        const v: FloorPoint = [(a.position[0] - t.agent.position[0]) / dt, (a.position[1] - t.agent.position[1]) / dt];
+        t.velocity = v;
+        t.speed = Math.hypot(v[0], v[1]);
+      }
+      t.agent = a;
+    }
+    for (const [id, t] of [...this.tracks]) if (!seen.has(id) && t.plan === null) this.tracks.delete(id);
+    const order = [...this.tracks.values()].filter(t => seen.has(t.agent.id)).sort((x, y) => (x.agent.id < y.agent.id ? -1 : 1));
+    const handled = new Set<string>();
+    for (const t of order) {
+      if (!t.plan || handled.has(t.agent.id)) continue;
+      this.progress(t);
+      if (isProtected(t.agent)) continue;
+      const state = t.plan.state;
+      const parked = state === "hold" || state === "blocked" || ((state === "yield" || state === "make-way" || state === "queue") && this.arrived(t));
+      // Parked agents, and anyone queueing, look again every RECHECK_S whether they may go.
+      if ((parked || state === "queue") && this.time - t.checked >= RECHECK_S) {
+        t.checked = this.time;
+        this.release(t);
+      }
+      if (parked || this.arrived(t) || !this.moving(t)) continue;
+      const blocked = blockers.get(t.agent.id);
+      if (this.time - t.progressAt > TRAFFIC_STALL_S) {
+        this.stalled(t, blocked, handled);
+        continue;
+      }
+      const other = this.conflict(t, blocked);
+      if (other) this.resolve(t, other, handled, blocked);
+    }
+  }
+
+  /** Per-agent state, for receipts. */
+  snapshot() {
+    return {
+      t: this.time,
+      agents: [...this.tracks.values()].map(t => ({
+        id: t.agent.id, state: t.plan?.state ?? null, waitFor: t.plan?.waitFor ?? null, reason: t.plan?.reason ?? null,
+        revision: t.revision, debt: t.debt, position: t.agent.position,
+      })),
+      events: this.events.length,
+    };
+  }
+
+  /* ---------- Decisions ---------- */
+
+  private arrived(t: Track) {
+    const r = t.plan!.route;
+    const g = r.length ? r[r.length - 1]! : t.agent.position;
+    return Math.hypot(g[0] - t.agent.position[0], g[1] - t.agent.position[1]) <= stopRadius(t.agent);
+  }
+  private moving(t: Track) {
+    if (!t.plan || isProtected(t.agent)) return false;
+    const s = t.plan.state;
+    return (s === "go" || s === "detour" || s === "yield" || s === "make-way" || s === "queue") && !this.arrived(t);
+  }
+  private givingWay(t: Track) {
+    const s = t.plan?.state;
+    return s === "yield" || s === "make-way" || (s === "detour" && t.plan!.waitFor !== null);
+  }
+  private givingWayTo(t: Track, o: Track) {
+    return this.givingWay(t) && t.plan!.waitFor === o.agent.id;
+  }
+  /** The path still ahead of an agent, from where it stands (waypoints it has passed dropped). */
+  private ahead(t: Track): FloorPoint[] {
+    return [t.agent.position, ...t.plan!.route.slice(t.cursor)];
+  }
+
+  private progress(t: Track) {
+    // A waypoint is passed once reached, or once the agent is past it toward the next.
+    const r = t.plan!.route;
+    const p = t.agent.position;
+    while (t.cursor < r.length - 1) {
+      const a = r[t.cursor]!, b = r[t.cursor + 1]!;
+      const reached = Math.hypot(p[0] - a[0], p[1] - a[1]) < 2 * ARRIVE_M;
+      const past = (p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1]) > 0;
+      if (!reached && !past) break;
+      t.cursor++;
+    }
+    const left = pathLength(this.ahead(t));
+    if (left < t.progressLeft - STALL_PROGRESS_M || !this.moving(t)) {
+      t.progressLeft = left;
+      t.progressAt = this.time;
+    }
+  }
+
+  /**
+   * Deterministic right of way: at a task; already in a single-file stretch; heavier load; a person before a robot;
+   * the one that has given way more often; then the smaller id.
+   */
+  private outranks(a: Track, b: Track) {
+    const key = (t: Track) => [
+      Number(isProtected(t.agent)),
+      Number(this.moving(t) && this.isNarrow(t.agent.position)),
+      loadClass(t.agent),
+      Number(t.agent.kind === "person"),
+      t.debt,
+    ];
+    const ka = key(a), kb = key(b);
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i]! > kb[i]!;
+    return a.agent.id < b.agent.id;
+  }
+
+  /** Someone else's footprint, or its reach when at a task, as a zone. */
+  private bodyZones(o: Track): Zone[] {
+    const out = [zone(o.agent.id, TRAFFIC_MARGIN_M, o.agent.footprint)];
+    if (isProtected(o.agent) && o.agent.reach?.length) {
+      out.push(zone(o.agent.id, TRAFFIC_MARGIN_M + TRAFFIC_REACH_MARGIN_M, convexHull([...o.agent.footprint, ...o.agent.reach])));
+    }
+    return out;
+  }
+
+  /** The nearest agent in this one's way: in its footprint's sweep ahead, or reported stopping it by the contacts layer. */
+  private conflict(t: Track, blocked: TrafficBlocker | undefined): Track | null {
+    const a = t.agent;
+    const path = this.ahead(t);
+    // Sweep LOOKAHEAD_M beyond the front, and through to the end of any single-file stretch starting within NARROW_SCAN_M.
+    let limit = LOOKAHEAD_M + frontExtent(a);
+    let inNarrow = false;
+    for (const {p, s} of samples(path, this.cell, NARROW_SCAN_M + LOOKAHEAD_M)) {
+      const n = this.isNarrow(p);
+      if (n && s <= NARROW_SCAN_M) inNarrow = true;
+      if (!inNarrow) continue;
+      limit = Math.max(limit, s + LOOKAHEAD_M);
+      if (!n) break;
+    }
+    const r = halfWidth(a);
+    let best: Track | null = null;
+    let bestS = Infinity;
+    const sweep = samples(path, this.cell, limit);
+    for (const o of this.tracks.values()) {
+      if (o === t || !o.agent.footprint.length) continue;
+      const zones = this.bodyZones(o);
+      for (const {p, s, dir} of sweep) {
+        if (s >= bestS) break;
+        if (minClearance(p, zones, r) >= 0) continue;
+        // Someone walking away along the same way is followed, not routed around.
+        const away = o.speed > 0.15 && o.velocity[0] * dir[0] + o.velocity[1] * dir[1] > 0.6 * o.speed;
+        if (!away) {
+          best = o;
+          bestS = s;
+        }
+        break;
+      }
+    }
+    if (!best && blocked && blocked.fraction < 0.98) {
+      for (const id of blocked.agents) {
+        const o = this.tracks.get(id);
+        if (o) return o;
+      }
+    }
+    return best;
+  }
+
+  private resolve(t: Track, other: Track, handled: Set<string>, blocked: TrafficBlocker | undefined) {
+    // Already decided for this frame: look again next frame.
+    if (handled.has(other.agent.id)) return;
+    handled.add(t.agent.id);
+    const pinned = Boolean(blocked && blocked.fraction < 0.98 && blocked.agents.includes(other.agent.id));
+    if (this.givingWayTo(t, other)) return;
+    if (this.givingWayTo(other, t)) {
+      // Wait while it steps aside. Parked short of our way: around it (it is firm now), else back out of contact.
+      if (this.moving(other)) {
+        this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} giving way`);
+        return;
+      }
+      if (!pinned && this.replan(t, `around ${other.agent.id}`, false)) return;
+      const back = pinned ? this.stepBack(t, other, blocked?.away?.[other.agent.id]) : null;
+      if (back) this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`, t.agent.kind === "person" ? t.agent.yaw : undefined);
+      else this.setPlan(t, "hold", [t.agent.position], other.agent.id, `waiting on ${other.agent.id}`);
+      return;
+    }
+    if (!this.moving(other)) {
+      if (this.givingWay(t)) {
+        // Its way out runs into someone standing: find another, else wait.
+        const w = this.tracks.get(t.plan!.waitFor!);
+        const makeWay = t.plan!.state === "make-way";
+        if (w && this.giveWay(t, w, makeWay ? "make-way" : "yield", makeWay ? `clear ${w.agent.id}'s way` : `oncoming ${w.agent.id}`)) return;
+        this.setPlan(t, "hold", [t.agent.position], other.agent.id, `waiting on ${other.agent.id}`);
+        return;
+      }
+      if (t.plan!.state === "queue") {
+        this.replan(t, `around ${other.agent.id}`);
+        return;
+      }
+      // Standing still: route around them, unless that is much longer and they can make way. Pinned against them,
+      // first step back until a turn in place clears them. Else they make way (unless at a task or giving way to
+      // someone else), clearing our route and the circle we turn in; else wait for them.
+      if (!pinned && t.goal) {
+        const {firm, movable} = this.routeZones(t);
+        const around = this.search(t, t.goal, firm.concat(movable), []);
+        if (around && (!this.movable(other) || around.length <= pathLength(this.ahead(t)) + DETOUR_SLACK_M)) {
+          this.setPlan(t, "go", around.route, null, `around ${other.agent.id}`);
+          return;
+        }
+      }
+      if (pinned) {
+        const back = this.stepBack(t, other, blocked?.away?.[other.agent.id]);
+        if (back) {
+          // A person steps back facing as they stand (turning would sweep a load into them).
+          this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`, t.agent.kind === "person" ? t.agent.yaw : undefined);
+          return;
+        }
+      }
+      if (this.movable(other)) {
+        const turn = zone(t.agent.id, turnRadius(t.agent) + TRAFFIC_MARGIN_M, undefined, [t.agent.position]);
+        if (this.giveWay(other, t, "make-way", `clear ${t.agent.id}'s way`, [turn])) {
+          handled.add(other.agent.id);
+          this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} making way`);
+          return;
+        }
+        // Nowhere for it to go: route around it as if it were at a task, for a while.
+        other.fixedUntil = this.time + MAKE_WAY_RETRY_S;
+        if (t.goal && this.replan(t, `around ${other.agent.id}`, false)) return;
+      }
+      this.setPlan(t, "hold", [t.agent.position], other.agent.id, `waiting on ${other.agent.id}`);
+      return;
+    }
+    // Both moving: the lower-ranked one gives way; if it cannot, the other does.
+    const [winner, loser] = this.outranks(t, other) ? [t, other] : [other, t];
+    handled.add(other.agent.id);
+    if (this.giveWay(loser, winner, "yield", `oncoming ${winner.agent.id}`)) return;
+    if (this.giveWay(winner, loser, "yield", `${loser.agent.id} has no way out`)) return;
+    this.setPlan(t, "blocked", [t.agent.position], other.agent.id, `no way past ${other.agent.id}`);
+    this.setPlan(other, "blocked", [other.agent.position], t.agent.id, `no way past ${t.agent.id}`);
+  }
+
+  private stalled(t: Track, blocked: TrafficBlocker | undefined, handled: Set<string>) {
+    t.progressAt = this.time;
+    t.progressLeft = pathLength(this.ahead(t));
+    const by = blocked?.agents.map(id => this.tracks.get(id)).find((o): o is Track => Boolean(o));
+    if (by) {
+      if (this.givingWayTo(by, t) && !this.moving(by) && !handled.has(by.agent.id)) {
+        // It parked in our way after all: it steps off our corridor as it now runs.
+        handled.add(t.agent.id);
+        handled.add(by.agent.id);
+        if (this.giveWay(by, t, by.plan!.state === "make-way" ? "make-way" : "yield", `still in ${t.agent.id}'s way`)) return;
+      }
+      if (this.givingWayTo(t, by) && this.moving(by) && !handled.has(by.agent.id)) {
+        // Its way out is shut by the one it gives way to: they swap.
+        handled.add(t.agent.id);
+        handled.add(by.agent.id);
+        if (this.giveWay(by, t, "yield", `${t.agent.id} cannot get clear`)) {
+          this.replan(t, `${by.agent.id} gives way`);
+          return;
+        }
+      }
+      this.resolve(t, by, handled, blocked);
+      return;
+    }
+    if (this.givingWay(t)) {
+      // Stuck stepping aside (a turn or a step the room does not allow): another way out, else it stays put and is
+      // not asked to make way again for a while.
+      const w = this.tracks.get(t.plan!.waitFor!);
+      const revision = t.revision;
+      const makeWay = t.plan!.state === "make-way";
+      if (w && this.giveWay(t, w, makeWay ? "make-way" : "yield", makeWay ? `clear ${w.agent.id}'s way` : `oncoming ${w.agent.id}`) && t.revision !== revision) return;
+      t.fixedUntil = this.time + MAX_WAIT_S;
+      this.setPlan(t, "hold", [t.agent.position], w?.agent.id ?? null, "cannot get clear");
+      return;
+    }
+    // Stopped by no one: plan afresh around everyone as now observed.
+    this.replan(t, "stalled", false);
+  }
+
+  private release(t: Track) {
+    const plan = t.plan!;
+    const w = plan.waitFor ? this.tracks.get(plan.waitFor) : undefined;
+    const expired = this.time - t.since > MAX_WAIT_S;
+    if (plan.state === "yield" || plan.state === "make-way") {
+      // Until the one given way to has passed or stopped (not merely paused to let this one clear).
+      const pausedForUs = w?.plan?.waitFor === t.agent.id && (w.plan.state === "hold" || w.plan.state === "queue");
+      if (!expired && w && (pausedForUs || (this.moving(w) && this.corridorCrosses(w, t)))) return;
+      this.replan(t, w ? `${w.agent.id} passed` : "clear");
+      return;
+    }
+    // Waiting on someone stepping aside: until they are clear.
+    if (plan.state === "hold" && !expired && w && this.givingWayTo(w, t) && this.moving(w)) return;
+    // Queueing: until the goal is clear to stand on.
+    if (plan.state === "queue" && !expired && t.goal && !this.standable(t, t.goal, this.routeZones(t).firm)) return;
+    this.replan(t, plan.state === "queue" ? "station free" : "way clear", true);
+  }
+
+  /**
+   * A short way out of contact with `other`, until a turn in place clears it: straight along the contacts' away
+   * direction when the floor allows (a sideways step slides along the contact, which the contacts layer refuses), else
+   * the nearest such point. At most BACKSTEP_M for a person, who walks it facing as they stand.
+   */
+  private stepBack(t: Track, other: Track, away: FloorPoint | undefined): FloorPoint[] | null {
+    const p = t.agent.position;
+    const need = turnRadius(t.agent) + TRAFFIC_MARGIN_M;
+    const limit = t.agent.kind === "person" ? BACKSTEP_M : ESCAPE_SEARCH_M;
+    const others = this.zonesFor(t, other.agent.id);
+    if (away) {
+      const now = hullDistance(p, other.agent.footprint);
+      const d = Math.min(limit, Math.max(1.5 * ARRIVE_M, need - now + this.cell));
+      const q: FloorPoint = [p[0] + away[0] * d, p[1] + away[1] * d];
+      if (this.walk.clear(p, q) && this.footprintClear(t, q, others)) return [q];
+    }
+    const turnClear = zone(other.agent.id, need, other.agent.footprint);
+    const back = this.escape(t, [], this.zonesFor(t), undefined, [turnClear]);
+    if (!back || pathLength([p, ...back]) <= 1.5 * ARRIVE_M) return null;
+    return truncate([p, ...back], limit).slice(1);
+  }
+
+  /** Does `w`'s remaining corridor cross the way `t` would walk to its goal? */
+  private corridorCrosses(w: Track, t: Track) {
+    if (!t.goal) return false;
+    const corridor = zone(w.agent.id, turnRadius(w.agent) + TRAFFIC_MARGIN_M, undefined, this.ahead(w));
+    const {firm, movable} = this.routeZones(t, w.agent.id);
+    const route = this.search(t, t.goal, firm, movable);
+    if (!route) return true;
+    const r = halfWidth(t.agent);
+    for (const {p} of samples([t.agent.position, ...route.route], this.cell, NARROW_SCAN_M + LOOKAHEAD_M)) {
+      if (clearance(p, corridor, r) < 0) return true;
+    }
+    return false;
+  }
+
+  /** The floor `w` will sweep: its remaining route (or where it stands) grown by its turn radius, the clearance it routes with. */
+  private corridorOf(w: Track): Zone {
+    return zone(w.agent.id, turnRadius(w.agent) + TRAFFIC_MARGIN_M, undefined, this.moving(w) ? this.ahead(w) : [w.agent.position]);
+  }
+
+  /** `t` gives way to `w`: detour to its goal off `w`'s corridor, or step off it (and any `extra` zone) and wait. */
+  private giveWay(t: Track, w: Track, state: "yield" | "make-way", reason: string, extra: Zone[] = []): boolean {
+    if (isProtected(t.agent)) return false;
+    const corridor = this.corridorOf(w);
+    // Already giving way to someone else: stay off their corridor too, and no detour home yet.
+    const first = this.givingWay(t) && t.plan!.waitFor !== w.agent.id ? this.tracks.get(t.plan!.waitFor!) : undefined;
+    if (first && this.moving(first)) extra = [...extra, this.corridorOf(first)];
+    const hard = this.zonesFor(t);
+    const escape = this.escape(t, [corridor, ...extra], hard);
+    let detour: {route: FloorPoint[]; length: number} | null = null;
+    if (state === "yield" && t.goal && !first) {
+      // A detour enters the corridor at most to leave it.
+      const {firm, movable} = this.routeZones(t, w.agent.id);
+      const d = this.search(t, t.goal, firm.concat(movable), [corridor]);
+      // ... and does not wander off: at most DETOUR_FACTOR times the straight distance plus DETOUR_EXTRA_M.
+      const cap = DETOUR_FACTOR * Math.hypot(t.goal[0] - t.agent.position[0], t.goal[1] - t.agent.position[1]) + DETOUR_EXTRA_M;
+      if (d && d.length <= cap && d.inCorridor <= 2 * this.cell + this.exitLength(t, corridor, hard)) detour = d;
+    }
+    if (!escape && !detour) return false;
+    const after = escape ? escape[escape.length - 1]! : t.agent.position;
+    const waitCost = escape
+      ? pathLength([t.agent.position, ...escape]) + Math.min(pathLength(this.ahead(w)), 6) + (t.goal ? Math.hypot(t.goal[0] - after[0], t.goal[1] - after[1]) : 0)
+      : Infinity;
+    if (!this.givingWayTo(t, w)) t.debt++;
+    if (detour && detour.length <= waitCost) {
+      this.setPlan(t, "detour", detour.route, w.agent.id, `${reason}: detour`);
+      return true;
+    }
+    // A person steps a short way aside without turning (a load swung round would sweep the others or the counters).
+    const sidestep = t.agent.kind === "person" && pathLength([t.agent.position, ...escape!]) <= BACKSTEP_M;
+    this.setPlan(t, state, escape!, w.agent.id, reason, sidestep ? t.agent.yaw : undefined);
+    return true;
+  }
+
+  /** Walking distance from `t` out of a corridor it stands in (0 outside). */
+  private exitLength(t: Track, corridor: Zone, hard: Zone[]) {
+    if (this.footprintClear(t, t.agent.position, [corridor])) return 0;
+    const out = this.escape(t, [corridor], hard);
+    return out ? pathLength([t.agent.position, ...out]) + this.cell : Infinity;
+  }
+
+  /**
+   * Replan `t` to its goal. A goal where `t`'s footprint would not clear someone at a task (or giving way) is queued
+   * for; anyone else standing there is asked to make way. The route leads around those standing, through someone who
+   * can make way only when going around costs more. Without `settle`, false (and no change) when the goal is busy or
+   * unreachable.
+   */
+  private replan(t: Track, reason: string, settle = true): boolean {
+    if (!t.goal) return false;
+    const {firm, movable} = this.routeZones(t);
+    if (!this.standable(t, t.goal, firm)) {
+      if (!settle) return false;
+      this.queue(t, this.occupant(t, t.goal, firm));
+      return true;
+    }
+    const onGoal = this.standable(t, t.goal, movable) ? undefined : this.tracks.get(this.occupant(t, t.goal, movable) ?? "");
+    const found = this.search(t, t.goal, firm, movable);
+    if (!found || (onGoal && !settle)) {
+      if (!settle) return false;
+      const keep = t.plan?.waitFor && this.tracks.has(t.plan.waitFor) ? t.plan.waitFor : null;
+      this.setPlan(t, "hold", [t.agent.position], keep, "no route");
+      return true;
+    }
+    this.setPlan(t, "go", found.route, null, reason);
+    if (onGoal) {
+      // Someone idle or waiting stands where `t` will: they make way, clear of `t`'s route and its stand.
+      const stand = zone(t.agent.id, TRAFFIC_MARGIN_M, convexHull(this.movedFootprint(t, t.goal)));
+      if (!this.givingWayTo(onGoal, t) && !this.giveWay(onGoal, t, "make-way", `clear ${t.agent.id}'s goal`, [stand])) {
+        onGoal.fixedUntil = this.time + MAKE_WAY_RETRY_S;
+        this.queue(t, onGoal.agent.id);
+      }
+    }
+    return true;
+  }
+
+  private queue(t: Track, occupant: string | null) {
+    const at = this.escape(t, [], this.zonesFor(t), t.goal!);
+    this.setPlan(t, "queue", at ?? [t.agent.position], occupant, occupant ? `${occupant} at the goal` : "goal occupied");
+  }
+
+  private setPlan(t: Track, state: TrafficState, route: FloorPoint[], waitFor: string | null, reason: string, facing?: number) {
+    const prev = t.plan;
+    // Standing in place is the same plan however the body sways.
+    const tolerance = state === "hold" || state === "blocked" ? 0.05 : 1e-9;
+    const same = prev && prev.state === state && prev.waitFor === waitFor && prev.facing === facing && prev.route.length === route.length &&
+      prev.route.every((p, i) => Math.hypot(p[0] - route[i]![0], p[1] - route[i]![1]) < tolerance);
+    if (same) return;
+    t.revision++;
+    t.since = this.time;
+    t.checked = this.time;
+    t.progressAt = this.time;
+    t.progressLeft = Infinity;
+    t.cursor = 0;
+    t.plan = {id: t.agent.id, state, route: route.map(p => [p[0], p[1]] as FloorPoint), goal: t.goal ?? t.agent.position,
+      goalYaw: t.goalYaw, waitFor, facing, reason, revision: t.revision};
+    this.events.push({t: this.time, id: t.agent.id, state, waitFor, reason, revision: t.revision, at: [t.agent.position[0], t.agent.position[1]]});
+  }
+
+  /** Everyone else as obstacles for `t`: their footprints, and around those at a task their reach. */
+  private zonesFor(t: Track, except?: string): Zone[] {
+    const out: Zone[] = [];
+    for (const o of this.tracks.values()) {
+      if (o === t || o.agent.id === except || !o.agent.footprint.length) continue;
+      out.push(...this.bodyZones(o));
+    }
+    return out;
+  }
+
+  /**
+   * Obstacles for a route to a goal. Moving traffic is left out (the sweep meets it and one gives way). Of those
+   * standing, agents at a task or giving way are `firm`; a route may lead through the rest (`movable`: idle, waiting,
+   * arrived) at MOVABLE_COST, and they are asked to make way when it does.
+   */
+  private routeZones(t: Track, except?: string): {firm: Zone[]; movable: Zone[]} {
+    const firm: Zone[] = [], movable: Zone[] = [];
+    for (const o of this.tracks.values()) {
+      if (o === t || o.agent.id === except || !o.agent.footprint.length || this.moving(o)) continue;
+      if (this.movable(o)) for (const z of this.bodyZones(o)) movable.push({...z, cost: MOVABLE_COST});
+      else firm.push(...this.bodyZones(o));
+    }
+    return {firm, movable};
+  }
+  private movable(o: Track) {
+    return !isProtected(o.agent) && !this.givingWay(o) && this.time >= o.fixedUntil;
+  }
+
+  /** `t`'s footprint moved to stand at `p` (same facing). */
+  private movedFootprint(t: Track, p: FloorPoint): FloorPoint[] {
+    if (!t.agent.footprint.length) return [p];
+    const dx = p[0] - t.agent.position[0], dy = p[1] - t.agent.position[1];
+    return boundary(t.agent.footprint.map(q => [q[0] + dx, q[1] + dy] as FloorPoint));
+  }
+  private footprintClear(t: Track, p: FloorPoint, zones: Zone[]) {
+    for (const q of this.movedFootprint(t, p)) if (minClearance(q, zones, 0) < 0) return false;
+    return true;
+  }
+  /** Can `t` stand at `p`: on open floor, its footprint clear of everyone else. */
+  private standable(t: Track, p: FloorPoint, hard: Zone[]) {
+    if (!this.walk.clear(p, p)) return false;
+    if (minClearance(p, hard, 0) < 0) return false;
+    if (!this.footprintClear(t, p, hard)) return false;
+    // A footprint can enclose a small zone without a boundary point inside it.
+    const moved = convexHull(this.movedFootprint(t, p));
+    for (const z of hard) if (z.hull && z.hull.some(q => hullDistance(q, moved) < z.inflate)) return false;
+    return true;
+  }
+  private occupant(t: Track, p: FloorPoint, hard: Zone[]) {
+    const moved = this.movedFootprint(t, p);
+    let best: string | null = null;
+    let worst = 0;
+    for (const z of hard) {
+      const c = Math.min(clearance(p, z), ...moved.map(q => clearance(q, z)));
+      if (c < worst) { worst = c; best = z.owner; }
+    }
+    return best;
+  }
+
+  /* ---------- Search ---------- */
+
+  /**
+   * A* on the grid from `t`'s position to `goal`, with `t`'s half-width clear of `hard` zones; cells inside `soft`
+   * zones cost CORRIDOR_COST times their length. The result is string-pulled with the walk map's clearance and never
+   * shortcuts into a soft zone. `t` may walk out of a zone it already stands in.
+   */
+  private search(t: Track, goal: FloorPoint, hard: Zone[], soft: Zone[]) {
+    const start = t.agent.position;
+    const ends = this.goalCells(goal);
+    if (!ends.size) return null;
+    const r = turnRadius(t.agent);
+    const result = this.dijkstra(start, hard, soft, r, i => ends.has(i), i => Math.hypot(this.center(i)[0] - goal[0], this.center(i)[1] - goal[1]), Infinity);
+    if (!result || result.found < 0) return null;
+    const raw: FloorPoint[] = [...result.pathTo(result.found).map(i => this.center(i)), goal];
+    const route = this.pull(start, raw, hard, soft, r);
+    if (!route) return null;
+    let inCorridor = 0;
+    if (soft.length) for (const {p} of samples([start, ...route], this.cell, Infinity)) if (minClearance(p, soft, r) < 0) inCorridor += this.cell;
+    return {route, length: pathLength([start, ...route]), inCorridor};
+  }
+
+  /**
+   * Cells a route to `goal` may end in. A stance at a counter is often only just clear of it (the workcell steps out
+   * until it is), so its own cell's centre can lie inside the counter's clearance: then the open cells nearby with a
+   * clear straight line to it, the last step of the route.
+   */
+  private goalCells(goal: FloorPoint): Set<number> {
+    const ends = new Set<number>();
+    const g = this.index(goal);
+    if (g < 0 || !this.walk.clear(goal, goal)) return ends;
+    if (this.open[g]) return ends.add(g);
+    const c0 = g % this.cols, r0 = Math.floor(g / this.cols), k = Math.ceil(GOAL_APRON_M / this.cell);
+    for (let dr = -k; dr <= k; dr++) for (let dc = -k; dc <= k; dc++) {
+      const c = c0 + dc, r = r0 + dr;
+      if (c < 0 || r < 0 || c >= this.cols || r >= this.rows) continue;
+      const i = r * this.cols + c;
+      const p = this.center(i);
+      if (this.open[i] && Math.hypot(p[0] - goal[0], p[1] - goal[1]) <= GOAL_APRON_M && this.walk.clear(p, goal)) ends.add(i);
+    }
+    return ends;
+  }
+
+  /**
+   * The shortest walk from `t` to where its footprint stands clear of `hard` and of every `avoid` zone, and its root
+   * clear of every `rootAvoid` zone; off any single-file stretch when stepping off a corridor or queueing. With `near`
+   * (queueing for a goal), the reachable such point nearest `near`.
+   */
+  private escape(t: Track, avoid: Zone[], hard: Zone[], near?: FloorPoint, rootAvoid: Zone[] = []): FloorPoint[] | null {
+    const r = turnRadius(t.agent);
+    // A robot stops up to its stop radius short of a path's end: the zones it steps off stay clear by that much more.
+    const short = t.agent.kind === "robot" ? stopRadius(t.agent) : 0;
+    if (short > 0) avoid = avoid.map(z => zone(z.owner, z.inflate + short, z.hull, z.path));
+    const offNarrow = avoid.length > 0 || near !== undefined;
+    const ok = (i: number) => {
+      if (offNarrow && this.narrow[i]) return false;
+      const p = this.center(i);
+      if (minClearance(p, avoid, 0) < 0 || minClearance(p, rootAvoid, 0) < 0) return false;
+      return this.standable(t, p, hard) && this.footprintClear(t, p, avoid);
+    };
+    if (near) {
+      const reach = this.dijkstra(t.agent.position, hard, [], r, () => false, () => 0, ESCAPE_SEARCH_M, true);
+      if (!reach) return null;
+      const candidates = reach.visited
+        .map(i => ({i, d: Math.hypot(this.center(i)[0] - near[0], this.center(i)[1] - near[1])}))
+        .filter(c => c.d <= QUEUE_RADIUS_M)
+        .sort((a, b) => a.d - b.d || a.i - b.i);
+      const best = candidates.find(c => ok(c.i));
+      if (!best) return null;
+      return this.pull(t.agent.position, reach.pathTo(best.i).map(i => this.center(i)), hard, [], r);
+    }
+    const here = this.index(t.agent.position);
+    if (here >= 0 && !(offNarrow && this.narrow[here]) && minClearance(t.agent.position, rootAvoid, 0) >= 0 &&
+      this.standable(t, t.agent.position, hard) && this.footprintClear(t, t.agent.position, avoid)) {
+      return [t.agent.position];
+    }
+    // Plain walking distance: the way out runs through the zones being left.
+    const found = this.dijkstra(t.agent.position, hard, [], r, ok, () => 0, ESCAPE_SEARCH_M);
+    if (!found || found.found < 0) return null;
+    return this.pull(t.agent.position, found.pathTo(found.found).map(i => this.center(i)), hard, [], r);
+  }
+
+  private dijkstra(start: FloorPoint, hard: Zone[], soft: Zone[], extra: number, done: (i: number) => boolean, h: (i: number) => number, maxCost: number, collect = false) {
+    const n = this.open.length;
+    const blockedAt = new Int8Array(n).fill(-1);
+    const softAt = new Float32Array(n).fill(-1);
+    const startClear = Math.min(0, minClearance(start, hard, extra));
+    const isBlocked = (i: number) => {
+      if (blockedAt[i]! < 0) {
+        const c = this.open[i] ? minClearance(this.center(i), hard, extra) : -Infinity;
+        // Inside a zone only where no deeper than the start: an agent may walk out of a zone it stands in.
+        blockedAt[i] = Number(!this.open[i] || (c < 0 && c < startClear - 0.02));
+      }
+      return blockedAt[i] === 1;
+    };
+    const softCost = (i: number) => {
+      if (softAt[i]! < 0) {
+        let c = 1;
+        const p = this.center(i);
+        for (const z of soft) if (clearance(p, z, extra) < 0) c = Math.max(c, z.cost ?? CORRIDOR_COST);
+        softAt[i] = c;
+      }
+      return softAt[i]!;
+    };
+    let s = this.index(start);
+    if (s < 0) return null;
+    if (isBlocked(s)) {
+      // Start from the nearest open cell in reach.
+      let best = -1, bestD = Infinity;
+      const c0 = s % this.cols, r0 = Math.floor(s / this.cols);
+      for (let dr = -4; dr <= 4; dr++) for (let dc = -4; dc <= 4; dc++) {
+        const c = c0 + dc, r = r0 + dr;
+        if (c < 0 || r < 0 || c >= this.cols || r >= this.rows) continue;
+        const i = r * this.cols + c;
+        const p = this.center(i);
+        const d = Math.hypot(p[0] - start[0], p[1] - start[1]);
+        if (d < bestD && !isBlocked(i) && this.walk.clear(start, p)) { best = i; bestD = d; }
+      }
+      if (best < 0) return null;
+      s = best;
+    }
+    const cost = new Float64Array(n).fill(Infinity);
+    const parent = new Int32Array(n).fill(-1);
+    const closed = new Uint8Array(n);
+    const heap = new MinHeap();
+    cost[s] = 0;
+    heap.push(s, h(s));
+    const visited: number[] = [];
+    const pathTo = (i: number) => {
+      const path: number[] = [];
+      for (let k = i; k !== s && k >= 0; k = parent[k]!) path.push(k);
+      path.push(s);
+      return path.reverse();
+    };
+    let found = -1;
+    while (heap.size) {
+      const i = heap.pop();
+      if (closed[i]) continue;
+      closed[i] = 1;
+      if (collect) visited.push(i);
+      if (done(i)) {
+        found = i;
+        break;
+      }
+      if (cost[i]! > maxCost) continue;
+      const c = i % this.cols, r = Math.floor(i / this.cols);
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+        if (!dr && !dc) continue;
+        const nc = c + dc, nr = r + dr;
+        if (nc < 0 || nr < 0 || nc >= this.cols || nr >= this.rows) continue;
+        const j = nr * this.cols + nc;
+        if (closed[j] || isBlocked(j)) continue;
+        // No corner cutting.
+        if (dr && dc && (isBlocked(r * this.cols + nc) || isBlocked(nr * this.cols + c))) continue;
+        const step = (dr && dc ? SQRT2 : 1) * this.cell * 0.5 * (softCost(i) + softCost(j));
+        const next = cost[i]! + step;
+        if (next < cost[j]!) {
+          cost[j] = next;
+          parent[j] = i;
+          heap.push(j, next + h(j));
+        }
+      }
+    }
+    if (found < 0 && !collect) return null;
+    return {found, visited, pathTo};
+  }
+
+  /** String-pull a grid path: straight legs the walk map clears, outside hard zones, no deeper into soft ones. */
+  private pull(start: FloorPoint, raw: FloorPoint[], hard: Zone[], soft: Zone[], extra: number): FloorPoint[] | null {
+    if (!raw.length) return [start];
+    const startClear = Math.min(0, minClearance(start, hard, extra));
+    const softOf = (p: FloorPoint) => soft.length > 0 && minClearance(p, soft, extra) < 0;
+    const rawSoft = raw.map(softOf);
+    const legClear = (a: FloorPoint, b: FloorPoint, from: number, to: number) => {
+      if (!this.walk.clear(a, b)) return false;
+      let allowSoft = softOf(a);
+      for (let k = from; k <= to; k++) allowSoft ||= rawSoft[k]!;
+      for (const {p} of samples([a, b], 0.05, Infinity)) {
+        const c = minClearance(p, hard, extra);
+        if (c < 0 && c < startClear - 0.02) return false;
+        if (!allowSoft && softOf(p)) return false;
+      }
+      return true;
+    };
+    const out: FloorPoint[] = [];
+    let origin = start;
+    let i = 0;
+    while (i < raw.length) {
+      let far = i;
+      while (far + 1 < raw.length && legClear(origin, raw[far + 1]!, i, far + 1)) far++;
+      // The first grid step (from the root to its cell's neighbourhood) is taken as the grid gives it.
+      if (far === i && i === 0 && !this.walk.clear(origin, raw[0]!)) return null;
+      origin = raw[far]!;
+      out.push(origin);
+      i = far + 1;
+    }
+    return out;
+  }
+}
+
+/** Binary min-heap of cell indices by key. */
+class MinHeap {
+  private keys: number[] = [];
+  private items: number[] = [];
+  get size() {
+    return this.items.length;
+  }
+  push(item: number, key: number) {
+    this.items.push(item);
+    this.keys.push(key);
+    let i = this.items.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.keys[p]! <= this.keys[i]!) break;
+      this.swap(i, p);
+      i = p;
+    }
+  }
+  pop(): number {
+    const top = this.items[0]!;
+    const lastItem = this.items.pop()!;
+    const lastKey = this.keys.pop()!;
+    if (this.items.length) {
+      this.items[0] = lastItem;
+      this.keys[0] = lastKey;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < this.items.length && this.keys[l]! < this.keys[m]!) m = l;
+        if (r < this.items.length && this.keys[r]! < this.keys[m]!) m = r;
+        if (m === i) break;
+        this.swap(i, m);
+        i = m;
+      }
+    }
+    return top;
+  }
+  private swap(a: number, b: number) {
+    [this.items[a], this.items[b]] = [this.items[b]!, this.items[a]!];
+    [this.keys[a], this.keys[b]] = [this.keys[b]!, this.keys[a]!];
+  }
+}

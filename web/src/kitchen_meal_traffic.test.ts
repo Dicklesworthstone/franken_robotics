@@ -1,0 +1,225 @@
+import {beforeAll, describe, expect, test} from 'bun:test';
+import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
+import {KitchenStaffCrew, parseStaffManifest, type StaffFrame, type StaffMotionProposal, type StaffPreset, type StaffRigManifest} from './kitchen/kitchen_staff';
+import {manifestFromKitchenFiles} from './kitchen/lie_fleet';
+import {KitchenWalkMap} from './kitchen/meal_navigation';
+import type {FloorPoint} from './kitchen/meal_service';
+import {
+  MealTraffic,
+  convexHull,
+  hullDistance,
+  solidsFootprint,
+  staffTrafficAgent,
+  trafficBlockers,
+  trafficDispatch,
+  type TrafficAgent,
+  type TrafficPlan,
+} from './kitchen/meal_traffic';
+import {SpatialContactWorld, planarPose, robotEnvelopeAgent, staffAgentDef, staffProposal, type FrameResolution} from './kitchen/spatial_contacts';
+
+// The real commissary: its fixtures as contact solids, its walk map, the staff rigs. People only (robots enter as
+// measured footprints in the decision-level cases).
+const asset = '../static/kitchen/assets/commissary_catering_3200';
+let room: ReturnType<typeof manifestFromKitchenFiles>;
+let rigs: StaffRigManifest;
+let glbScene: import('three').Group;
+
+beforeAll(async () => {
+  const scene = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
+  const metadata = await Bun.file(new URL(`${asset}.site_metadata.json`, import.meta.url)).json();
+  room = manifestFromKitchenFiles(metadata, scene);
+  rigs = parseStaffManifest(await Bun.file(new URL('../static/kitchen/staff/staff_rig_manifest.json', import.meta.url)).json());
+  glbScene = (await new GLTFLoader().parseAsync(await Bun.file(new URL(`${asset}.glb`, import.meta.url)).arrayBuffer(), '')).scene;
+});
+
+const walkMap = () => new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, 0.30, 1.85);
+
+interface Person {
+  id: string;
+  preset: StaffPreset;
+  at: {x: number; y: number; yaw: number};
+  load?: {id: string; mass_kg: number; size_m: [number, number, number]};
+}
+
+/** People walking the real kitchen with their solids in contact, each dispatched from its traffic plan (or, without traffic, straight down the walk map). */
+class Floor {
+  readonly dt = 1 / 30;
+  readonly world = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
+  readonly crew = new KitchenStaffCrew(rigs);
+  readonly walk = walkMap();
+  readonly traffic: MealTraffic | null;
+  readonly goals = new Map<string, {goal: FloorPoint; yaw?: number; revision: number; seq: number; arrivedAt: number | null; load?: Person['load']}>();
+  readonly registered = new Set<string>();
+  frames: StaffFrame[] = [];
+  last: FrameResolution | null = null;
+  time = 0;
+  agentContacts = 0;
+  penetrating = 0;
+
+  constructor(people: Person[], useTraffic: boolean) {
+    this.world.addFixturesFromGltf(glbScene);
+    this.traffic = useTraffic ? new MealTraffic(this.walk, room.room_width_m, room.room_depth_m) : null;
+    for (const p of people) {
+      this.crew.dispatch({staff_id: p.id, seq: 1, preset: p.preset, at: p.at, goal: p.at, activity: p.load ? 'carry' : 'walk', load: p.load});
+      this.goals.set(p.id, {goal: [p.at.x, p.at.y], revision: -1, seq: 1, arrivedAt: null, load: p.load});
+    }
+    this.frames = this.crew.frames();
+  }
+
+  send(id: string, goal: FloorPoint, yaw?: number) {
+    const g = this.goals.get(id)!;
+    Object.assign(g, {goal, yaw, revision: -1, arrivedAt: null});
+  }
+
+  step() {
+    const pending: StaffMotionProposal[] = this.crew.propose(this.dt);
+    for (const s of pending) {
+      if (this.registered.has(s.staff_id)) continue;
+      this.world.registerAgent(staffAgentDef(s.staff_id, s.volumes_from));
+      this.registered.add(s.staff_id);
+    }
+    const r = this.world.resolve(pending.map(staffProposal));
+    this.last = r;
+    for (const c of r.contacts) {
+      if (c.penetrating) this.penetrating++;
+      const owner = (x: string) => x.split('/load/')[0]!;
+      if (c.a.agent && c.b.agent && owner(c.a.agent) !== owner(c.b.agent)) this.agentContacts++;
+    }
+    for (const s of pending) this.crew.commitFraction(s.staff_id, r.agents.get(s.staff_id)?.fraction ?? 0);
+    this.frames = this.crew.frames();
+    this.time += this.dt;
+    const crossing = (f: StaffFrame) => this.goals.get(f.staff_id)!.arrivedAt === null;
+    this.traffic?.observe(this.dt, this.frames.map(f => staffTrafficAgent(f, crossing(f) ? 'crossing' : 'idle')), trafficBlockers(r));
+    for (const f of this.frames) this.direct(f);
+  }
+
+  private direct(f: StaffFrame) {
+    const g = this.goals.get(f.staff_id)!;
+    const at: FloorPoint = [f.root.x, f.root.y];
+    if (g.arrivedAt === null && Math.hypot(at[0] - g.goal[0], at[1] - g.goal[1]) < 0.08) g.arrivedAt = this.time;
+    let plan: TrafficPlan;
+    if (this.traffic) {
+      plan = this.traffic.plan(f.staff_id, at, g.goal, g.yaw);
+      if (plan.revision === g.revision) return;
+      g.revision = plan.revision;
+    } else {
+      if (g.revision === 0) return;
+      g.revision = 0;
+      plan = {id: f.staff_id, state: 'go', route: this.walk.route(at, g.goal), goal: g.goal, goalYaw: g.yaw, waitFor: null, reason: 'walk map', revision: 0};
+    }
+    const d = trafficDispatch(plan, at);
+    this.crew.dispatch({
+      staff_id: f.staff_id, seq: ++g.seq, goal: {x: d.stand[0], y: d.stand[1], yaw: d.yaw}, via: d.via.map(([x, y]) => ({x, y})),
+      activity: g.load ? 'carry' : 'walk', load: g.load, walk_facing_rad: d.facing,
+    });
+  }
+
+  run(seconds: number) {
+    for (let k = 0; k < seconds / this.dt; k++) {
+      this.step();
+      if ([...this.goals.values()].every(g => g.arrivedAt !== null)) break;
+    }
+    return Object.fromEntries([...this.goals].map(([id, g]) => [id, g.arrivedAt]));
+  }
+}
+
+// The blind aisle on the east side: chef-line (p95) brings a 12 kg stockpot south while chef-prep (p50) takes a sheet
+// pan north; neither sees the other until the corner. Outside: chef-prep starts below the aisle; inside: already in it.
+const LINE: Person = {id: 'chef-line', preset: 'p95', at: {x: 14.5, y: 13.6, yaw: -Math.PI / 2}, load: {id: 'stockpot', mass_kg: 12, size_m: [0.36, 0.36, 0.3]}};
+const prepAt = (variant: 'outside' | 'inside'): Person => ({
+  id: 'chef-prep', preset: 'p50', at: variant === 'inside' ? {x: 13.82, y: 10.6, yaw: Math.PI / 2} : {x: 12.95, y: 7.9, yaw: Math.PI / 2},
+  load: {id: 'sheet-pan', mass_kg: 2.5, size_m: [0.33, 0.46, 0.06]},
+});
+const blindAisle = (variant: 'outside' | 'inside', useTraffic: boolean) => {
+  const floor = new Floor([LINE, prepAt(variant)], useTraffic);
+  floor.send('chef-line', [13.85, 8.7]);
+  floor.send('chef-prep', [13.4, 14.0]);
+  return {floor, arrived: floor.run(45)};
+};
+
+describe('meal traffic on the real kitchen floor', () => {
+  for (const variant of ['outside', 'inside'] as const) {
+    test(`blind aisle (${variant}): opposing loaded cooks pass without touching; one gives way, as the rules rank them`, () => {
+      const {floor, arrived} = blindAisle(variant, true);
+      expect(arrived['chef-line']).not.toBeNull();
+      expect(arrived['chef-prep']).not.toBeNull();
+      expect(arrived['chef-line']!).toBeLessThan(20);
+      expect(arrived['chef-prep']!).toBeLessThan(25);
+      expect(floor.agentContacts).toBe(0);
+      expect(floor.penetrating).toBe(0);
+      // Outside, the lighter sheet pan waits off the aisle for the stockpot; inside, chef-prep already in the
+      // single-file stretch has the way and the stockpot waits at its head.
+      const waits = variant === 'outside' ? 'chef-prep' : 'chef-line';
+      const gaveWay = floor.traffic!.events.filter(e => ['yield', 'make-way', 'detour', 'hold', 'queue', 'blocked'].includes(e.state));
+      expect(gaveWay.map(e => `${e.id} ${e.state} ${e.waitFor}`)).toEqual([`${waits} yield ${waits === 'chef-prep' ? 'chef-line' : 'chef-prep'}`]);
+    });
+  }
+
+  test('blind aisle without traffic: the same walk-map routes lock the two cooks together', () => {
+    const {floor, arrived} = blindAisle('inside', false);
+    expect(arrived['chef-line'] === null || arrived['chef-prep'] === null).toBe(true);
+    expect(floor.agentContacts).toBeGreaterThan(500);
+  });
+
+  test('deterministic: the same floor gives the same decisions at the same times', () => {
+    const a = blindAisle('inside', true).floor.traffic!.events;
+    const b = blindAisle('inside', true).floor.traffic!.events;
+    expect(JSON.stringify(b)).toBe(JSON.stringify(a));
+  });
+
+  test('a stand on the clearance edge of a counter is reachable (svc-mech-44: "no route" to the prep board)', () => {
+    // chef-prep was held "no route" 5.58 m from the board: the stance cell's centre lies inside the counter
+    // clearance. The goal now ends on the open cells within GOAL_APRON_M that see it.
+    const floor = new Floor([{id: 'chef-prep', preset: 'p50', at: {x: 7.135, y: 13.631, yaw: 0.909}}], true);
+    floor.send('chef-prep', [1.5597, 13.4136], Math.PI / 2);
+    floor.step();
+    const plan = floor.traffic!.current('chef-prep')!;
+    expect(plan.state).toBe('go');
+    expect(plan.route.at(-1)).toEqual([1.5597, 13.4136]);
+    const arrived = floor.run(20);
+    expect(arrived['chef-prep']).not.toBeNull();
+    expect(arrived['chef-prep']!).toBeLessThan(10);
+    expect(floor.traffic!.events.some(e => e.reason === 'no route')).toBe(false);
+  });
+});
+
+describe('meal traffic decisions with a robot', () => {
+  const robotAgent = (id: string, archetype: string, x: number, y: number, yaw: number, activity: TrafficAgent['activity']): TrafficAgent => {
+    const def = robotEnvelopeAgent(id, ARCHETYPE_CATALOG[archetype]!);
+    const pose = planarPose(x, y, yaw);
+    return {id, kind: 'robot', position: [x, y], yaw, activity, footprint: solidsFootprint(def.links[0]!.shapes.map(shape => ({shape, pose})))};
+  };
+  const personAgent = (id: string, x: number, y: number, yaw: number, activity: TrafficAgent['activity']): TrafficAgent => {
+    const crew = new KitchenStaffCrew(rigs);
+    crew.dispatch({staff_id: id, seq: 1, preset: 'p50', at: {x, y, yaw}, goal: {x, y, yaw}, activity: 'walk'});
+    return staffTrafficAgent(crew.frames()[0]!, activity);
+  };
+
+  test('an idle robot parked at the board stand makes way off a footprint that really clears it (svc-mech-44)', () => {
+    const optimus = Object.keys(ARCHETYPE_CATALOG).find(k => k.includes('optimus'))!;
+    expect(optimus).toBeDefined();
+    const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    const goal: FloorPoint = [1.5597, 13.4136];
+    let robot = robotAgent('optimus-01', optimus, 1.65, 13.05, Math.PI / 2, 'idle');
+    const chef = personAgent('chef-prep', 4.2, 13.2, Math.PI, 'crossing');
+    traffic.observe(0, [chef, robot]);
+    const plan = traffic.plan('chef-prep', chef.position, goal, Math.PI / 2);
+    const asked = traffic.current('optimus-01');
+    expect(asked?.state).toBe('make-way');
+    expect(asked?.waitFor).toBe('chef-prep');
+    expect(['go', 'hold']).toContain(plan.state);
+    // Where it is sent, its hull clears the chef's stand (the chef's footprint moved onto the goal) by its stop radius.
+    const end = asked!.route.at(-1)!;
+    robot = robotAgent('optimus-01', optimus, end[0], end[1], Math.PI / 2, 'idle');
+    const dx = goal[0] - chef.position[0], dy = goal[1] - chef.position[1];
+    const stand = convexHull(chef.footprint.map(([x, y]) => [x + dx, y + dy] as FloorPoint));
+    const gap = Math.min(...stand.map(q => hullDistance(q, convexHull(robot.footprint))));
+    expect(gap).toBeGreaterThan(0.25);
+    // Deterministic: the same floor asks the same.
+    const again = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    again.observe(0, [chef, robotAgent('optimus-01', optimus, 1.65, 13.05, Math.PI / 2, 'idle')]);
+    again.plan('chef-prep', chef.position, goal, Math.PI / 2);
+    expect(again.current('optimus-01')).toEqual(asked);
+  });
+});

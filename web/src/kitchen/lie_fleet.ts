@@ -210,7 +210,6 @@ const DEFAULT_COMBI_DOOR_MAX: Vec3 = [14.463, 10.68, 1.772];
 const DEFAULT_WALKIN_DOOR_MIN: Vec3 = [4.802, 2.1, 0.102];
 const DEFAULT_WALKIN_DOOR_MAX: Vec3 = [5.944, 3.167, 2.083];
 
-const KA266_WHEELBASE_M = 0.65;
 const KA266_MAX_STEER_RAD = 0.52;
 
 const STATIC_AABBS_BUILTIN: KitchenAabb[] = [
@@ -298,7 +297,7 @@ export function manifestFromKitchenFiles(siteMetadata: any, scene3d: any): Commi
 
 function wrapAngle(a: number): number {
   const twoPi = 2 * Math.PI;
-  let x = (((a + Math.PI) % twoPi) + twoPi) % twoPi;
+  const x = (((a + Math.PI) % twoPi) + twoPi) % twoPi;
   return x - Math.PI;
 }
 
@@ -492,10 +491,6 @@ export function integrateCayleyBounded(
   return { next: cur, substeps, omegaH, admitted: true };
 }
 
-function twistWrenchPower(twist: Twist, wrench: Wrench): number {
-  return Math.abs(dot3(wrench.torque, twist.angular) + dot3(wrench.force, twist.linear));
-}
-
 function se3RowMajor(q: Quat, t: Vec3): number[] {
   const [x, y, z, w] = q;
   const xx = x * x, yy = y * y, zz = z * z;
@@ -533,13 +528,18 @@ function computeClearanceAndRepulsion(
   selfId: string,
   obstacles: KitchenAabb[],
   peers: Array<{ id: string; pos: Vec3; r: number }>,
+  room: CommissaryManifest,
 ): { minClear: number; rx: number; ry: number; dynAhead: boolean } {
-  let minClear = 10;
-  let rx = 0;
-  let ry = 0;
-  let dynAhead = false;
   const fx = Math.cos(yaw);
   const fy = Math.sin(yaw);
+  // The native solver contacts the inner face of each 40 mm perimeter wall.
+  const west = pos[0] - 0.04 - radius, east = room.room_width_m - 0.04 - pos[0] - radius;
+  const south = pos[1] - 0.04 - radius, north = room.room_depth_m - 0.04 - pos[1] - radius;
+  let minClear = Math.min(10, west, east, south, north);
+  const weight = (clear: number) => Math.max(0, 1 - clear / 0.75);
+  let plusX = weight(west), minusX = weight(east), plusY = weight(south), minusY = weight(north);
+  let dynAhead = fx < -1e-6 && west < 0.75 || fx > 1e-6 && east < 0.75 ||
+    fy < -1e-6 && south < 0.75 || fy > 1e-6 && north < 0.75;
 
   for (const obs of obstacles) {
     const cx = Math.max(obs.min_m[0], Math.min(obs.max_m[0], pos[0]));
@@ -550,14 +550,18 @@ function computeClearanceAndRepulsion(
     const clear = dist - radius;
     if (clear < minClear) minClear = clear;
     if (clear < 0.75 && dist > 1e-6) {
-      const weight = (0.75 - clear) / 0.75;
-      rx += (dx / dist) * weight;
-      ry += (dy / dist) * weight;
+      // A board bolted to a table does not make their shared side twice as imposing.
+      const scale = weight(clear) / dist;
+      plusX = Math.max(plusX, dx * scale);
+      minusX = Math.max(minusX, -dx * scale);
+      plusY = Math.max(plusY, dy * scale);
+      minusY = Math.max(minusY, -dy * scale);
       const ahead = (cx - pos[0]) * fx + (cy - pos[1]) * fy;
       if (ahead > 0 && dist < 1.8) dynAhead = true;
     }
   }
 
+  let rx = plusX - minusX, ry = plusY - minusY;
   for (const peer of peers) {
     if (peer.id === selfId) continue;
     const dx = pos[0] - peer.pos[0];
@@ -630,7 +634,7 @@ interface InternalRobot {
   route_cursor: number;
   active_path: Vec3[];
   active_path_idx: number;
-  task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean } | null;
+  task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean; reverseWaypoint?: number } | null;
   workArm: { angles: number[]; opening: number } | undefined;
   payload: { mass_kg: number; offset_body_m: Vec3 } | undefined;
   mission_leg: string;
@@ -1168,7 +1172,6 @@ export class CommissaryFleetController {
     const dt = Math.max(1e-4, Math.min(0.1, Number.isFinite(dtS) ? dtS : 1 / 30));
     const obstacles = this.activeObstacles();
     const start = this.motionAcceptance ? this.snapshot(obstacles) : null;
-    const muFloor = this.hazards.wet_floor ? WET_FLOOR_MU : DRY_FLOOR_MU;
     const peers = this.robots.map((r) => {
       const spec = ARCHETYPE_CATALOG[r.archetype_id] ?? ARCHETYPE_CATALOG["ackermann"]!;
       return { id: r.id, x: r.pose.t[0], y: r.pose.t[1], pos: [...r.pose.t] as Vec3, r: spec.collision_radius_m };
@@ -1205,18 +1208,33 @@ export class CommissaryFleetController {
       const precisionDock = robot.task?.precision && lastWaypoint && subDist <= 0.9;
       const canSidestep = spec.motionClass === "legged" || spec.motionClass === "holonomic";
       const directedDock = robot.task && (robot.task.holding || (precisionDock && canSidestep));
-      const desYaw = directedDock ? robot.task!.dockYaw : subDist > 0.05 ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
-      robot.goal_yaw_rad = desYaw;
-
       const bodyObstacles = obstacles.filter((o) => o.min_m[2] <= spec.height_m + 0.04);
+      const clearanceRadius = Math.max(spec.collision_radius_m, spec.hull_half_wid_m);
       const { minClear, rx, ry, dynAhead } = computeClearanceAndRepulsion(
         curPos,
         robot.yaw_rad,
-        Math.max(spec.collision_radius_m, spec.hull_half_wid_m),
+        clearanceRadius,
         robot.id,
         bodyObstacles,
         peers,
+        this.map,
       );
+      const bearing = subDist > 0.05 ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
+      const turnRadius = Math.hypot(Math.max(spec.hull_half_len_m, spec.wheelbase_m * 0.48),
+        Math.max(spec.hull_half_wid_m, spec.track_width_m * 0.52));
+      const roomToTurn = minClear + clearanceRadius >= turnRadius + 0.04;
+      if (robot.task && !directedDock && spec.motionClass === "legged" &&
+        Math.cos(bearing - robot.yaw_rad) < -0.25 && !roomToTurn) {
+        // A legged carrier can back out of an aisle too narrow for its corners to pivot.
+        robot.task.reverseWaypoint = robot.active_path_idx;
+      }
+      const reverse = !directedDock && robot.task?.reverseWaypoint === robot.active_path_idx;
+      // Slide past the fixture end before swinging toward the dock when a full pivot would jam.
+      const holdYaw = precisionDock && spec.motionClass === "legged" && !robot.task!.holding &&
+        !roomToTurn && Math.cos(robot.task!.dockYaw - robot.yaw_rad) < 0.9;
+      const desYaw = holdYaw ? robot.yaw_rad : directedDock ? robot.task!.dockYaw :
+        reverse ? wrapAngle(bearing + Math.PI) : bearing;
+      robot.goal_yaw_rad = desYaw;
 
       const input = perRobot?.get(robot.id) ?? (robot.id === this.focal_robot ? focalDefault : undefined);
       const wm = input?.source === "idle" ? undefined : input;
@@ -1251,7 +1269,7 @@ export class CommissaryFleetController {
       const gEInv = se3Inverse(gE);
       const ffBase = spec.max_speed_mps * speedScale * Math.max(0.25, Math.min(1, subDist / 0.8));
       const ffSpeed = Math.min(ffBase, wmSpeed > 0.05 ? Math.max(0.45, wmSpeed * 1.15) : spec.max_speed_mps);
-      const xiFf = adjointTwist(gEInv, { angular: [0, 0, 0], linear: [ffSpeed, 0, 0] });
+      const xiFf = adjointTwist(gEInv, { angular: [0, 0, 0], linear: [reverse ? -ffSpeed : ffSpeed, 0, 0] });
 
       const linE = xiE.linear;
       const angE = xiE.angular;
@@ -1310,7 +1328,7 @@ export class CommissaryFleetController {
         cmdVx = gE.t[0] * gain;
         const lateralLimit = spec.motionClass === "legged" ? 0.18 : maxSpeed;
         cmdVy = Math.max(-lateralLimit, Math.min(lateralLimit, gE.t[1] * gain));
-        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.4 * wrapAngle(robot.task!.dockYaw - robot.yaw_rad)));
+        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.4 * wrapAngle(desYaw - robot.yaw_rad)));
       }
       if (robot.task?.holding) {
         cmdVx = 0;
@@ -1643,7 +1661,7 @@ export class CommissaryFleetController {
     // Coupled 4-substep multi-body integration + MuJoCo PGS multi-contact & Coulomb friction solver
     const NUM_SUBSTEPS = 4;
     const subDt = dt / NUM_SUBSTEPS;
-    let lastMech: Array<ReturnType<typeof stepRobotMechanics>> = [];
+    const lastMech: Array<ReturnType<typeof stepRobotMechanics>> = [];
 
     for (let sub = 0; sub < NUM_SUBSTEPS; sub++) {
       const rigidBodies: PlanarRigidBody[] = [];

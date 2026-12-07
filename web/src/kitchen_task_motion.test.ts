@@ -163,6 +163,41 @@ test("nearby commissary fixtures cannot push a checked service subgoal behind th
   expect(robot.active_path_idx).toBe(1);
 });
 
+test("Optimus can turn back beside the west prep tables and recover from a wedged freezer run", async () => {
+  assert((await initKitchenWasm())?.WasmKitchenPhysics);
+  const asset = "../static/kitchen/assets/commissary_catering_3200";
+  const [meta, scene] = await Promise.all(["site_metadata.json", "scene3d.v1.json"].map(ext =>
+    Bun.file(new URL(`${asset}.${ext}`, import.meta.url)).json()));
+  const map = manifestFromKitchenFiles(meta, scene);
+  const apron: [number, number, number] = [0.9, 13.3, 0], clear: [number, number, number] = [1.93, 12.97, 0];
+  const cases: { start: number[]; path: [number, number, number][]; wedged?: boolean }[] = [
+    // Measured poses before the turn and after a previous controller jammed against prep table 3.
+    { start: [0.69726, 12.96275, 1.55091], path: [[0.9, 14.9, 0], apron, clear] },
+    { start: [0.6195832, 14.12743, 0.7052146], path: [apron, clear], wedged: true },
+    { start: [0.69726, 12.96275, 1.55091], path: [[0.65, 13.4, 0], [0.65, 14.9, 0]] },
+  ];
+  for (const { start, path, wedged } of cases) {
+    const fleet = new CommissaryFleetController(map, "service"), robot = fleet.robots[0]!;
+    for (const peer of fleet.robots.slice(1)) fleet.removeRobot(peer.id);
+    const [x, y, yaw] = start as [number, number, number];
+    robot.pose = { t: [x, y, 0], q: quatFromRpy(0, 0, yaw) };
+    robot.yaw_rad = yaw;
+    fleet.setTaskPath(robot.id, path, "Fetch frozen broccoli", { yaw: 0, toleranceM: 0.04 });
+    let lastContact = -1;
+    for (let i = 0; i < 900 && !fleet.isTaskDocked(robot.id); i++) {
+      const frame = fleet.step(dt, idle);
+      assert.equal(frame.engine_backend, "rust-wasm-delassus-frob-lie");
+      if (frame.robots[0]!.mechanics.contact.bumper_force_n > 1) lastContact = i;
+    }
+    assert(fleet.isTaskDocked(robot.id));
+    const end = path[path.length - 1]!;
+    expect(Math.hypot(robot.pose.t[0] - end[0], robot.pose.t[1] - end[1])).toBeLessThanOrEqual(0.04);
+    expect(Math.abs(robot.yaw_rad)).toBeLessThan(0.035);
+    if (wedged) { expect(lastContact).toBeGreaterThanOrEqual(0); expect(lastContact).toBeLessThan(30); }
+    else expect(lastContact).toBe(-1);
+  }
+});
+
 test("all three service robots reach and hold a 40 mm dock in the physical commissary", async () => {
   assert((await initKitchenWasm())?.WasmKitchenPhysics);
   const asset = "../static/kitchen/assets/commissary_catering_3200";

@@ -133,7 +133,7 @@ export class ServingPan {
   }
 }
 
-type FinishPhase = "grip" | "raise" | "over-bowl" | "pour" | "level" | "return" | "seat" | "clear" | "done";
+type FinishPhase = "grip" | "raise" | "over-bowl" | "pour" | "level" | "return" | "seat" | "clear" | "withdraw" | "done";
 type PanPose = { origin: Vector3; q: Quaternion };
 
 /** A cook staggers both hands on the folded rim. Both accepted hands
@@ -146,9 +146,9 @@ export class ServingPanAction {
   private readonly flow: ServingPan;
   private readonly localGripAxis: Vector3;
   private readonly solidCorners: Vector3[] = [];
+  private readonly baseCorners: Vector3[];
   private readonly railTop: number;
   private readonly obstructions: Box3[];
-  private readonly localNear: Vector3;
   private phase: FinishPhase = "grip";
   private waypoint?: PanPose;
   private revision = 0;
@@ -180,13 +180,14 @@ export class ServingPanAction {
         this.solidCorners.push(source.worldToLocal(n.localToWorld(new Vector3(x,y,z))));
       }
     });
+    const floor = Math.min(...this.solidCorners.map(p => p.y));
+    this.baseCorners = this.solidCorners.filter(p => p.y <= floor + 0.001);
     this.corner = mouth.lip.clone().add(new Vector3(Math.sign(local.x) * (mouth.hx + 0.018), 0, Math.sign(local.z) * (mouth.hz + 0.018)));
-    this.localNear = source.worldToLocal(g.left);
   }
   private pose(): PanPose {
     return { origin: this.source.getWorldPosition(new Vector3()), q: this.source.getWorldQuaternion(new Quaternion()) };
   }
-  get held() { return this.phase !== "grip" && this.phase !== "clear" && this.phase !== "done"; }
+  get held() { return this.phase !== "grip" && this.phase !== "clear" && this.phase !== "withdraw" && !this.done; }
   get done() { return this.phase === "done"; }
   private lifted(): PanPose {
     return { origin: this.original.origin.clone().addScaledVector(up, 0.17), q: this.original.q.clone() };
@@ -222,19 +223,24 @@ export class ServingPanAction {
     return { q, origin };
   }
   private meterAngle(stockKg: number, stillNeededKg: number) {
-    if (this.dish === this.bowls.length - 1 && stockKg < 0.025) return 1.72;
     const here = this.pose(), present = this.localGripAxis.clone().applyQuaternion(here.q);
+    const gripAtRest = this.localGripAxis.clone().applyQuaternion(this.original.q);
+    const predicted = (angle: number) => new Quaternion()
+      .setFromUnitVectors(present, gripAtRest.clone().applyAxisAngle(this.axis, angle)).multiply(here.q);
+    const emptying = this.dish === this.bowls.length - 1 && stockKg < 0.025;
     // Re-evaluate the *accepted* flange inclination. A two-hand carry does not
     // command twist about the line between the two actual grips. Aim for a
     // declining flow as the outstanding family weight (including flight) shrinks.
     const sample = 1 / 30, wanted = sample * Math.min(0.065, Math.max(0, stillNeededKg) / 1.4);
-    let lo = 0, hi = 1.72;
+    let lo = 0, hi = emptying ? 2.10 : 1.72;
     for (let i = 0; i < 26; i++) {
       const angle = (lo + hi) / 2;
-      const desired = this.localGripAxis.clone().applyQuaternion(this.original.q).applyAxisAngle(this.axis, angle);
-      const q = new Quaternion().setFromUnitVectors(present, desired).multiply(here.q);
-      const sent = this.flow.discharge(stockKg, sample, { origin: here.origin, q }).reduce((sum, jet) => sum + jet.kg, 0);
-      if (sent < wanted) lo = angle; else hi = angle;
+      const q = predicted(angle);
+      // To empty the last folded lip, turn the accepted pan past vertical.
+      // It can rotate about the grip line even when both wrists reach their sites.
+      const more = emptying ? up.clone().applyQuaternion(q).y > -0.11 || this.flow.retainedAt(q) > 1e-9
+        : this.flow.discharge(stockKg, sample, { origin: here.origin, q }).reduce((sum, jet) => sum + jet.kg, 0) < wanted;
+      if (more) lo = angle; else hi = angle;
     }
     return hi;
   }
@@ -246,7 +252,8 @@ export class ServingPanAction {
   }
   private switchTo(next: FinishPhase) { this.phase = next; this.waypoint = undefined; this.revision++; }
   private reached(a: PanPose, b: PanPose) {
-    return a.origin.distanceTo(b.origin) < 0.007 && a.q.angleTo(b.q) < 0.034;
+    const from = this.carry.gripsAt(a.origin, a.q), to = this.carry.gripsAt(b.origin, b.q);
+    return Math.max(from.left.distanceTo(to.left), from.right.distanceTo(to.right)) < 0.012;
   }
   private target() {
     if (this.waypoint) return this.waypoint;
@@ -256,11 +263,20 @@ export class ServingPanAction {
     const t = Math.min(1, 0.045 / Math.max(1e-8, distance), stepAngle / Math.max(1e-8, angle));
     return this.waypoint = { origin: here.origin.lerp(goal.origin, t), q: here.q.slerp(goal.q, t) };
   }
-  plan(ordinal: number) {
+  private handTargets() {
     const point = this.target(), g = this.carry.gripsAt(point.origin, point.q);
-    if (this.phase === "clear" || this.done) { g.right.y += 0.09; g.left.y += 0.09; }
+    if (this.phase === "clear" || this.phase === "withdraw" || this.done) {
+      const back = this.phase === "clear" ? 0 : -0.19;
+      const offset = new Vector3(back, 0.145, 0).applyQuaternion(this.original.q);
+      g.right.add(offset); g.left.add(offset);
+    }
+    return g;
+  }
+  plan(ordinal: number) {
+    const g = this.handTargets();
     const stancePoint = g.right.clone().lerp(g.left, 0.5);
-    if (this.phase === "grip" || this.phase === "raise") {
+    if (this.phase === "grip" || this.phase === "raise" || this.phase === "return" ||
+      this.phase === "seat" || this.phase === "clear" || this.phase === "withdraw") {
       // Approach the back flange around the vacant outside corner. Standing
       // square to the pan puts the rear forearm down through its sidewall.
       stancePoint.addScaledVector(new Vector3(0, 0, -1).applyQuaternion(this.original.q), 0.13);
@@ -268,15 +284,17 @@ export class ServingPanAction {
     return { key: ["soup-pan", this.phase, "soup", ordinal].join("/") + "@" + this.revision,
       toolId: "soup-pan" as const, target: g.right, leftTarget: g.left, held: this.held,
       stancePoint, gesture: "touch" as const,
-      preserveGripDuringWalk: this.held };
+      preserveGripDuringWalk: this.held || this.phase === "clear" || this.phase === "withdraw" };
   }
   update(f: StaffFrame, ordinal: number, airborne: number, stockKg: number, familyNeedKg: number) {
     if (this.done || f.staff_id !== this.worker || f.phase !== "working") return;
     this.stockKg = stockKg;
     const here = this.pose();
-    if (this.phase === "clear") {
-      const left = f.sockets.grip_L, target = this.localNear.clone().applyQuaternion(this.original.q).add(this.original.origin);
-      if (left[2] - target.y > 0.055) this.switchTo("done");
+    if (this.phase === "clear" || this.phase === "withdraw") {
+      const sites = this.handTargets(), right = f.sockets.pinch_grip_R, left = f.sockets.grip_L;
+      if (sites.right.distanceTo(new Vector3(right[0], right[2], -right[1])) < 0.021 &&
+        sites.left.distanceTo(new Vector3(left[0], left[2], -left[1])) < 0.021)
+        this.switchTo(this.phase === "clear" ? "withdraw" : "done");
       return;
     }
     if (!this.carry.atGrip(f)) return;
@@ -305,12 +323,17 @@ export class ServingPanAction {
       if (this.returning) this.switchTo("return");
       else { this.dish = Math.floor(ordinal / 5); this.switchTo("over-bowl"); }
     } else if (this.phase === "return") this.switchTo("seat");
-    else if (this.phase === "seat") this.switchTo("clear");
+    else if (this.phase === "seat" && here.origin.distanceTo(this.original.origin) < 0.007 &&
+      this.baseCorners.every(p => {
+        const actualY = p.clone().applyQuaternion(here.q).y + here.origin.y;
+        const seatedY = p.clone().applyQuaternion(this.original.q).y + this.original.origin.y;
+        return Math.abs(actualY - seatedY) < 0.002;
+      })) this.switchTo("clear");
   }
   physical(proposals: readonly StaffMotionProposal[]) {
     const actor = this.held && proposals.find(p => p.staff_id === this.worker);
     return { id: "soup-pan", mesh: this.source, holder: this.held ? this.worker : null,
-      motion: actor ? this.carry.motion(actor, true) : undefined };
+      motion: actor ? this.carry.motion(actor, this.phase !== "return" && this.phase !== "seat") : undefined };
   }
   accept(pose: RigidPose) {
     const at = new Vector3(pose.p[0], pose.p[2], -pose.p[1]);

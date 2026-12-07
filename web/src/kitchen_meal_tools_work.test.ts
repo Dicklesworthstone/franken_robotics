@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Box3, InstancedMesh, Quaternion, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
+import { HotPanCarry } from "./kitchen/meal_hot_carry";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations, type MealAssignment, type MealWorker } from "./kitchen/meal_service";
 import { ColdStockDoor } from "./kitchen/cold_stock";
@@ -35,7 +36,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
   const actor=new KitchenStaffCrew(rig),keys=new Set<string>();
   const dt=1/30,poses=new Map<string,Vector3>();
   let last="",receipt="",seq=0,anyContact=false,released=false,heldOnce=false,blockedChecked=false;
-  let peakW=0,minPourC=Infinity,frozenCutChecked=false;
+  let peakW=0,minPourC=Infinity,frozenCutChecked=false,flangesCleared=false;
   const parkedRotation=p.knife.mesh.getWorldQuaternion(new Quaternion());
   let liftingEdge:{rotation:Quaternion;bellyY:number}|undefined;
   const start=b.elapsedS,electricity=()=>b.soup.passHeatJ+b.pasta.passHeatJ+b.side.passHeatJ;
@@ -84,6 +85,18 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
     actor.commitFraction(a.worker,1);
     const f=actor.frames()[0]!,before=b.portionsServed("soup")+b.portionsServed("pasta")+b.portionsServed("broccoli");
     const ready=p.tools.observe(b,a,f,bladeTouch)===true;
+    if(plan.key.startsWith("soup-pan/withdraw/")&&!p.tools.pan){
+      // The cook can go back to the rack only once *both* actual hand sockets
+      // are above the rim and back on its aisle side.
+      const pan=p.cargo.get("soup-pan")!,grips=new HotPanCarry(pan,"serve").grips();
+      const towardAisle=new Vector3(-1,0,0).applyQuaternion(pan.getWorldQuaternion(new Quaternion()));
+      for(const [site, socket] of [[grips.left,f.sockets.grip_L],[grips.right,f.sockets.pinch_grip_R]] as const){
+        const moved=new Vector3(socket[0],socket[2],-socket[1]).sub(site);
+        expect(moved.y).toBeGreaterThan(0.12);
+        expect(moved.dot(towardAisle)).toBeGreaterThan(0.16);
+      }
+      flangesCleared=true;
+    }
     if(plan.key.includes("/scoop/")&&p.tools.plan(b,a)?.key.includes("/lift-scoop/")){
       const c=plan.key.split("/")[2];
       if(c==="soup"||c==="pasta"){
@@ -118,7 +131,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
       if(b.completed.has(a.id)&&released)break;
     }else if(ready&&released&&p.tools.plan(b,a)?.key.includes("/done/"))break;
   }
-  return {keys:[...keys],anyContact,released,heldOnce,blockedChecked,frozenCutChecked,poses,receipt,peakW,minPourC,elapsed:b.elapsedS-start};
+  return {keys:[...keys],anyContact,released,heldOnce,blockedChecked,frozenCutChecked,flangesCleared,poses,receipt,peakW,minPourC,elapsed:b.elapsedS-start};
 }
 
 test("real knife must be picked up from the board, meet the actual carrot and return to support before hand contact clears",async()=>{
@@ -156,6 +169,7 @@ test("one cook visibly portions all 25 guests from the actual soup and pasta pan
   const result=perform(b,a,p,26000,true);
   expect(result.poses.size,result.receipt).toBe(50);
   expect(result.released,result.receipt).toBe(true);expect(b.completed.has("serve"),result.receipt).toBe(true);
+  expect(result.flangesCleared,result.receipt).toBe(true);
   expect(b.portionsServed("soup")).toBe(25);expect(b.portionsServed("pasta")).toBe(25);
   expect(b.dishes).toHaveLength(5);
   expect(b.soup.contentsKg).toBeLessThan(1e-8);

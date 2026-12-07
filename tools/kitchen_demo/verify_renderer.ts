@@ -128,7 +128,7 @@ try {
         1,
       );
       alphaMap.needsUpdate = true;
-      let view, direct, target, reusedShadowMaps = 0;
+      let view, direct, target, reusedShadowMaps = 0, nativeShadowDraws = 0;
       const overrideLifetime = { duringCapture: 0, onDispose: 0 };
       let disposing = false;
       try {
@@ -179,6 +179,19 @@ try {
               if (!view.renderer.shadowMap.autoUpdate) reusedShadowMaps++;
               return render(...args);
             };
+          } else {
+            const selectTarget = view.renderer.setRenderTarget.bind(
+              view.renderer,
+            );
+            view.renderer.setRenderTarget = (
+              target: unknown,
+              ...args: unknown[]
+            ) => {
+              if (target === key.shadow.shadowNode.shadowMap) {
+                nativeShadowDraws++;
+              }
+              return selectTarget(target, ...args);
+            };
           }
         }
         const expose = async (tick?: number) => {
@@ -197,9 +210,15 @@ try {
             await new Promise(requestAnimationFrame);
           }
           if (!reference) {
-            return new Uint8Array(
+            const before = nativeShadowDraws;
+            const pixels = new Uint8Array(
               await (await view.renderFpv(camera, tick)).readback,
             );
+            if (
+              route === "webgpu" && tick !== undefined &&
+              nativeShadowDraws === before
+            ) reusedShadowMaps++;
+            return pixels;
           }
           direct.setRenderTarget(target);
           try {
@@ -228,10 +247,13 @@ try {
             else camera.layers.disable(1);
             eyes.push(await expose());
             if (!reference && route === "webgpu" && eyes.length === 1) {
-              key.shadow.shadowNode.getShadowMaterial().addEventListener("dispose", () => {
-                if (disposing) overrideLifetime.onDispose++;
-                else overrideLifetime.duringCapture++;
-              });
+              key.shadow.shadowNode.getShadowMaterial().addEventListener(
+                "dispose",
+                () => {
+                  if (disposing) overrideLifetime.onDispose++;
+                  else overrideLifetime.duringCapture++;
+                },
+              );
             }
           }
         }
@@ -241,29 +263,27 @@ try {
           caster.material.alphaTest = threshold;
           eyes.push(await expose());
         }
-        if (route === "webgl") {
-          // Two onboard cameras see different color projections of the same light map.
-          eyes.push(await expose(80));
-          camera.position.set(-0.6, 5.6, 0.3);
-          camera.lookAt(0, 0, 0);
-          eyes.push(await expose(80));
-          camera.layers.disable(1);
-          eyes.push(await expose(80));
-          camera.layers.enable(1);
-          eyes.push(await expose(80));
-          // A focal render may have replaced the map even if the physics tick was held.
-          const overview = camera.clone();
-          overview.layers.disable(1);
-          if (reference) await direct.renderAsync(scene, overview);
-          else await view.render(overview);
-          eyes.push(await expose(80));
-          caster.position.z -= 1;
-          caster.rotation.y = 0.7;
-          eyes.push(await expose(81));
-          key.position.x -= 2.5;
-          key.shadow.needsUpdate = true;
-          eyes.push(await expose(81));
-        }
+        // Two onboard cameras see different color projections of the same light map.
+        eyes.push(await expose(80));
+        camera.position.set(-0.6, 5.6, 0.3);
+        camera.lookAt(0, 0, 0);
+        eyes.push(await expose(80));
+        camera.layers.disable(1);
+        eyes.push(await expose(80));
+        camera.layers.enable(1);
+        eyes.push(await expose(80));
+        // A focal render may have replaced the map even if the physics tick was held.
+        const overview = camera.clone();
+        overview.layers.disable(1);
+        if (reference) await direct.renderAsync(scene, overview);
+        else await view.render(overview);
+        eyes.push(await expose(80));
+        caster.position.z -= 1;
+        caster.rotation.y = 0.7;
+        eyes.push(await expose(81));
+        key.position.x -= 2.5;
+        key.shadow.needsUpdate = true;
+        eyes.push(await expose(81));
         return { eyes, reusedShadowMaps, overrideLifetime };
       } finally {
         disposing = true;
@@ -284,7 +304,8 @@ try {
       }
     }
     const { eyes: expected } = await capture(true),
-      { eyes: actual, overrideLifetime } = await capture(false);
+      { eyes: actual, overrideLifetime, reusedShadowMaps: nativeReused } =
+        await capture(false);
     const glReference = await capture(true, "webgl"),
       gl = await capture(false, "webgl");
     let redPixels = 0, bluePixels = 0;
@@ -341,6 +362,7 @@ try {
         changedPixels(eye, gl.eyes[i])
       ),
       glReused: gl.reusedShadowMaps,
+      nativeReused,
       overrideLifetime,
       changedView: changedPixels(gl.eyes[7], gl.eyes[8]),
       changedLayer: changedPixels(gl.eyes[8], gl.eyes[9]),
@@ -360,8 +382,11 @@ try {
   });
   console.log(JSON.stringify(evidence));
   assert.deepEqual(errors, []);
-  assert.deepEqual(evidence.overrideLifetime, { duringCapture: 0, onDispose: 1 },
-    "The native light must own its shadow override across captures and release it on teardown");
+  assert.deepEqual(
+    evidence.overrideLifetime,
+    { duringCapture: 0, onDispose: 1 },
+    "The native light must own its shadow override across captures and release it on teardown",
+  );
   assert.deepEqual(
     evidence.glDifferences,
     Array(14).fill(0),
@@ -371,6 +396,11 @@ try {
     evidence.glReused,
     1,
     "Only the second same-tick, same-layer onboard eye may reuse the light map",
+  );
+  assert.equal(
+    evidence.nativeReused,
+    1,
+    "Only the second native eye may skip its directional shadow draw",
   );
   assert(
     evidence.changedView > 150 && evidence.changedLayer > 150,
@@ -396,7 +426,7 @@ try {
   );
   assert.deepEqual(
     evidence.referenceDifferences,
-    [0, 0, 0, 0, 0, 0, 0],
+    Array(14).fill(0),
     "Both layer masks and shadow poses must match every RGBA byte",
   );
   assert(

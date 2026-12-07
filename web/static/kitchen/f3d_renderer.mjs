@@ -9,13 +9,13 @@ const choices = {
   webgl2: {label: 'Three.js WebGLRenderer', backend: 'WebGL2'},
 };
 
-async function findAdapter() {
+async function findAdapter(waitMs) {
   let timeout;
   try {
     const request = globalThis.navigator?.gpu?.requestAdapter({powerPreference: 'high-performance'});
     return request ? await Promise.race([
       request,
-      new Promise(resolve => { timeout = setTimeout(() => resolve(null), 2000); }),
+      new Promise(resolve => { timeout = setTimeout(() => resolve(null), waitMs); }),
     ]) : null;
   } catch {
     return null;
@@ -37,7 +37,7 @@ function prepareKitchenShadows(three, renderer, scene) {
     }
   });
   return {
-    async render(camera) {
+    async render(camera, reuseShadow) {
       // The first source render constructs each selected light's map and shadow material.
       const active = owners.filter(({light, node}) => renderer.shadowMap.enabled && light.visible &&
         light.castShadow && light.layers.test(camera.layers) && (light.shadow.autoUpdate || light.shadow.needsUpdate) && node.shadowMap);
@@ -46,6 +46,11 @@ function prepareKitchenShadows(three, renderer, scene) {
       const updates = active.map(({light}) => ({auto: light.shadow.autoUpdate, needed: light.shadow.needsUpdate}));
       try {
         for (const [i, {light, node}] of active.entries()) {
+          if (reuseShadow) {
+            // Native ShadowNode reads the per-light flag again during the color draw.
+            light.shadow.autoUpdate = false;
+            continue;
+          }
           // r186 restores the public render state only when capturing the nested draw succeeds.
           const state = three.RendererUtils.saveRendererAndSceneState(renderer, scene);
           const layers = light.shadow.camera.layers.mask, name = scene.name;
@@ -100,10 +105,12 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
   let factories;
   let gpuThree;
   let f3dLoaded = false;
+  // A cold Metal adapter can take more than two seconds while the fitted room loads.
+  const adapterWaitMs = requested === 'webgpu' || requested === 'webgl' ? 10000 : 2000;
   async function loadFrankenThreeD() {
     if (f3dLoaded) return;
     f3dLoaded = true;
-    adapter = await findAdapter();
+    adapter = await findAdapter(adapterWaitMs);
     if (!adapter) {
       attempts.push('No WebGPU adapter for the FrankenThreeD renderers');
       return;
@@ -176,7 +183,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
       };
       if (route === 'webgpu') shadows = prepareKitchenShadows(gpuThree, renderer, scene);
       let previousEye;
-      const draw = view => shadows ? shadows.render(view) : renderer.isF3DRenderer
+      const draw = (view, reuseShadow = false) => shadows ? shadows.render(view, reuseShadow) : renderer.isF3DRenderer
         ? renderer.renderAsync(scene, view)
         : renderer.render(scene, view);
       const render = (view = camera) => {
@@ -191,8 +198,8 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
       const fpvBuffer = new Uint8Array(FPV_SIZE * FPV_SIZE * 4);
       async function renderFpv(view, exposureTick) {
         const map = renderer.shadowMap, mask = view.layers.mask;
-        const samePose = route === 'webgl' && Number.isSafeInteger(exposureTick) &&
-          exposureTick >= 0 && map.enabled && map.autoUpdate;
+        const samePose = Number.isSafeInteger(exposureTick) && exposureTick >= 0 && map.enabled &&
+          (route === 'webgpu' || route === 'webgl' && map.autoUpdate);
         // captureCrew holds one accepted scene pose across its eyes. A directional
         // map sees the light's frustum and the eye's layer mask, not its viewpoint.
         const reuse = samePose && !map.needsUpdate && previousEye?.tick === exposureTick &&
@@ -202,9 +209,10 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         previousEye = undefined;
         renderer.setRenderTarget(target);
         try {
-          if (reuse) map.autoUpdate = false;
-          try { await draw(view); }
-          finally { if (reuse) map.autoUpdate = true; }
+          const holdFacadeMap = reuse && route === 'webgl';
+          if (holdFacadeMap) map.autoUpdate = false;
+          try { await draw(view, reuse); }
+          finally { if (holdFacadeMap) map.autoUpdate = true; }
           if (reuse) previousEye = previous;
           else if (samePose) {
             const lights = [];
@@ -240,7 +248,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
       target?.dispose();
       renderer?.dispose();
       attempts.push(`${label}: ${error.message}`);
-      if (route === 'webgpu') adapter = await findAdapter();
+      if (route === 'webgpu') adapter = await findAdapter(adapterWaitMs);
     }
   }
   throw new Error(attempts.join(' · '));

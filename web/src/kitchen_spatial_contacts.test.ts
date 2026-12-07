@@ -1,6 +1,6 @@
 import {beforeAll, expect, test} from 'bun:test';
 import assert from 'node:assert/strict';
-import {BoxGeometry, CylinderGeometry, Euler, Group, Mesh, Quaternion, Vector3} from 'three';
+import {BoxGeometry, CylinderGeometry, Euler, Group, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {makers, type Body, type Link} from './figures/bodies';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
@@ -209,6 +209,95 @@ test('a fast solid stops at a thin wall that an end-pose check jumps over, then 
   expect(angled.root.p[0]).toBeLessThan(1 - 0.01 - 0.05);
   expect(angled.root.p[1]).toBeGreaterThan(1.99);
   expect(solidGap(ball, angled.links.base!, wall, null).gap).toBeGreaterThanOrEqual(world.floor - 1e-6);
+});
+
+test('the fixture broad phase includes the configured clearance on a purely translating link', () => {
+  const world = new SpatialContactWorld({skin_m: 0.08, floor_m: 0.04, slideIterations: 0});
+  const rail: SolidShape = {kind: 'box', c: [1, 0, 1.5], half: [0.01, 0.2, 0.02]};
+  const finger: SolidShape = {kind: 'sphere', c: [0, 0, 1.5], r: 0.02};
+  world.addFixture('shelf-rail', [{shape: rail}]);
+  world.registerAgent({id: 'arm', kind: 'robot', links: [{id: 'finger', shapes: [finger]}]});
+  const from = planarPose(0.4, 0, 0), to = planarPose(0.95, 0, 0);
+  expect(solidGap(finger, to, rail, null).gap).toBeCloseTo(0.02, 6);
+  world.setAgentPose('arm', from);
+  const accepted = world.resolve([{id: 'arm', root: {from, to}, links: {finger: {from, to}}}]).agents.get('arm')!;
+  expect(accepted.contacts[0]?.b.fixture).toBe('shelf-rail');
+  expect(solidGap(finger, accepted.links.finger!, rail, null).gap).toBeGreaterThanOrEqual(world.floor - 1e-7);
+});
+
+test('instanced shelf rails stop airborne objects and preserve the opening between the rails', () => {
+  const model = new Group(), rack = new Group();
+  rack.name = 'shelf';
+  rack.position.set(2, 0, -3);
+  model.add(rack);
+  const rails = new InstancedMesh(new BoxGeometry(0.08, 0.1, 0.05), undefined, 3);
+  for (const [i, x] of [-0.3, 0.3, 0].entries()) {
+    rails.setMatrixAt(i, new Matrix4().makeScale(1, 2, 1).setPosition(x, 1.55, 0));
+  }
+  rails.count = 2;
+  rack.add(rails);
+  const world = new SpatialContactWorld();
+  world.addFixturesFromGltf(model);
+  expect(world.fixtureSolids('shelf')).toHaveLength(2);
+  expect(shapesFromObject(rack, 'three')).toHaveLength(2);
+  const ball: SolidShape = {kind: 'sphere', c: [0, 0, 1.62], r: 0.01};
+  for (const [i, x] of [1.7, 2.3, 2].entries()) {
+    const id = 'ball-' + i, from = planarPose(x, 2.6, 0), to = planarPose(x, 3.4, 0);
+    world.registerAgent({id, kind: 'vessel', links: [{id: 'body', shapes: [ball]}]});
+    world.setAgentPose(id, from);
+    const result = world.resolve([{id, root: {from, to}, links: {body: {from, to}}}]).agents.get(id)!;
+    if (i < 2) expect(result.contacts[0]?.b.fixture).toBe('shelf');
+    else expect(result.fraction).toBe(1);
+    world.removeAgent(id);
+  }
+});
+
+test('setting a pan down repeatedly releases its old fixture cells and reports the live solids', () => {
+  const world = new SpatialContactWorld();
+  const rail: SolidShape = {kind: 'box', c: [0, 0, 1], half: [0.3, 0.05, 0.04]};
+  world.addFixture('fixed rail', [{shape: rail}]);
+  world.registerAgent(vesselAgentDef('pan', [0, 0, 0], [{kind: 'sphere', c: [0, 0, 0], r: 0.10}]));
+  world.registerAgent(vesselAgentDef('probe', [0, 0, 0], [{kind: 'sphere', c: [0, 0, 0], r: 0.02}]));
+  const cross = (x: number) => {
+    const motion = {from: planarPose(x, -0.3, 0, 1), to: planarPose(x, 0.3, 0, 1)};
+    world.setAgentPose('probe', motion.from);
+    return world.resolve([{id: 'probe', root: motion, links: {body: motion}}]);
+  };
+  for (let i = 0; i < 80; i++) {
+    const x = i % 2 === 0 ? 2 : 3;
+    world.detachVessel('pan', planarPose(x, 0, 0, 1));
+    const occupied = cross(x);
+    expect(occupied.contacts[0]?.b.fixture).toBe('vessel:pan');
+    expect(occupied.stats.staticSolids).toBe(2);
+    expect(cross(5 - x).contacts).toHaveLength(0);
+  }
+  world.removeAgent('pan');
+  expect(world.staticSolidCount).toBe(1);
+  expect(cross(0).contacts[0]?.b.fixture).toBe('fixed rail');
+});
+
+test('both quaternion signs stop a rotating tool tip at the same midair obstacle', () => {
+  const tip: SolidShape = {kind: 'sphere', c: [1, 0, 0], r: 0.005};
+  const obstacle: SolidShape = {kind: 'sphere', c: [Math.cos(0.10), Math.sin(0.10), 1.4], r: 0.005};
+  const turn = (sign: number, halfTurn = false) => {
+    const world = new SpatialContactWorld({slideIterations: 0});
+    world.addFixture('rack corner', [{shape: obstacle}]);
+    world.registerAgent(vesselAgentDef('tool', [0, 0, 0], [tip]));
+    const from = planarPose(0, 0, 0, 1.4), to = planarPose(0, 0, 0.25, 1.4);
+    to.q = halfTurn ? [0, 0, sign, 0] : [0, 0, sign * to.q[2], sign * to.q[3]];
+    world.setAgentPose('tool', from);
+    const motion = {from, to};
+    return world.resolve([{id: 'tool', root: motion, links: {body: motion}}]).agents.get('tool')!;
+  };
+  const positive = turn(1), negative = turn(-1);
+  expect(positive.contacts[0]?.b.fixture).toBe('rack corner');
+  expect(negative.fraction).toBeCloseTo(positive.fraction, 12);
+  expect(negative.contacts[0]?.b.fixture).toBe('rack corner');
+  const firstContact = (0.10 - 2 * Math.asin((0.010 + 0.003) / 2)) / 0.25;
+  expect(Math.abs(negative.fraction - firstContact)).toBeLessThan(0.001);
+  const half = turn(-1, true);
+  expect(half.contacts[0]?.b.fixture).toBe('rack corner');
+  expect(half.fraction).toBeCloseTo(turn(1, true).fraction, 12);
 });
 
 test('a swinging forearm is caught mid-arc by a moving carried tray that end-pose checks miss', () => {

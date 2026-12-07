@@ -11,7 +11,7 @@
  * Frame: the kitchen (Blender) world, x and y on the floor, z up, metres, the frame of `RobotPacket.pose_blender_m`
  * and of the fixture manifest. A three.js world point (x, y, z) is the kitchen point (x, -z, y).
  */
-import {Matrix4, Mesh, Object3D, Quaternion, Vector3, Euler} from 'three';
+import {type BufferGeometry, InstancedMesh, Matrix4, Mesh, Object3D, Quaternion, Vector3, Euler} from 'three';
 import type {Link, Part} from '../figures/bodies';
 import type {ArchetypePhysicsSpec} from './frankensim_physics';
 
@@ -212,18 +212,29 @@ function qRotInv(q: Quat, x: number, y: number, z: number, out: number[] | Float
 }
 /** Rotation angle from a to b along the shorter way, in [0, pi]. */
 export function quatAngle(a: Quat, b: Quat): number {
-  const d = Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]);
+  const d = Math.abs(quatDot(a, b));
   return 2 * Math.acos(Math.min(1, d));
 }
+function quatDot(a: Quat, b: Quat) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+}
+/** At exactly half a turn either path is shortest. Choose its axis consistently for q and −q. */
+function shortestTurnSign(a: Quat, b: Quat, dot: number) {
+  if (dot !== 0) return dot < 0 ? -1 : 1;
+  const relative = qMul(b, [-a[0], -a[1], -a[2], a[3]]);
+  return (relative[0] || relative[1] || relative[2]) < 0 ? -1 : 1;
+}
+const nlerpCosine = 0.9999995;
+const nlerpAngle = 2 * Math.acos(nlerpCosine);
 function qSlerp(a: Quat, b: Quat, t: number, out: Quat) {
   let bx = b[0], by = b[1], bz = b[2], bw = b[3];
-  let cos = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
-  if (cos < 0) {
+  let cos = quatDot(a, b);
+  if (shortestTurnSign(a, b, cos) < 0) {
     cos = -cos;
     bx = -bx; by = -by; bz = -bz; bw = -bw;
   }
   let k0: number, k1: number;
-  if (cos > 0.9999995) {
+  if (cos > nlerpCosine) {
     k0 = 1 - t;
     k1 = t;
   } else {
@@ -456,8 +467,18 @@ function supportWorld(cv: Convex, pose: RigidPose | null, dx: number, dy: number
 
 /** World AABB of the inflated solid at a pose: [minx, miny, minz, maxx, maxy, maxz]. */
 function solidAabb(cv: Convex, pose: RigidPose | null, out: Float64Array, inflate = 0) {
-  const s: number[] = [0, 0, 0];
   const r = cv.radius + inflate;
+  if (cv.kind === K_POINT || cv.kind === K_SEGMENT) {
+    const first = cv.kind === K_POINT ? cv.c : cv.a;
+    const a = pose ? transformPoint(pose, first) : first;
+    const b = cv.kind === K_POINT ? a : pose ? transformPoint(pose, cv.b) : cv.b;
+    for (let i = 0; i < 3; i++) {
+      out[i] = Math.min(a[i]!, b[i]!) - r;
+      out[i + 3] = Math.max(a[i]!, b[i]!) + r;
+    }
+    return;
+  }
+  const s: number[] = [0, 0, 0];
   for (let axis = 0; axis < 3; axis++) {
     const d0 = axis === 0 ? 1 : 0, d1 = axis === 1 ? 1 : 0, d2 = axis === 2 ? 1 : 0;
     supportWorld(cv, pose, d0, d1, d2, s, 0);
@@ -1017,6 +1038,8 @@ interface Event {
 }
 
 const MAX_CA_ITERATIONS = 64;
+/** Distance at which conservative advancement counts a closing pair as touching. */
+const CONTACT_TOLERANCE = 1e-4;
 /** Support queries: core distances under this fix no normal; the vessel is then raised by SUPPORT_LIFT to read one. */
 const SUPPORT_TOUCH = 1e-7;
 const SUPPORT_LIFT = 1e-5;
@@ -1037,7 +1060,8 @@ export class SpatialContactWorld {
   readonly carrierContact: boolean;
   /** Carriers whose loads are swept against them by `sweepCarried`, with how many callers asked. */
   private readonly sweptCarriers = new Map<string, number>();
-  private readonly statics: StaticSolid[] = [];
+  private readonly statics: Array<StaticSolid | undefined> = [];
+  private readonly freeStaticSlots: number[] = [];
   private readonly grid = new Map<number, number[]>();
   private readonly fixtures = new Map<string, number[]>();
   private readonly agents = new Map<string, AgentState>();
@@ -1058,9 +1082,7 @@ export class SpatialContactWorld {
   /* ----- fixtures ----- */
 
   get staticSolidCount() {
-    let n = 0;
-    for (const indices of this.fixtures.values()) n += indices.length;
-    return n;
+    return this.statics.length - this.freeStaticSlots.length;
   }
   fixtureIds(): string[] {
     return [...this.fixtures.keys()];
@@ -1081,8 +1103,8 @@ export class SpatialContactWorld {
       const rec: StaticSolid = {cv, src: e.shape, fixture: id, node: e.node, index: e.index, aabb};
       if (e.agent !== undefined) rec.agent = e.agent;
       if (e.mount !== undefined) rec.mount = e.mount;
-      const at = this.statics.length;
-      this.statics.push(rec);
+      const at = this.freeStaticSlots.pop() ?? this.statics.length;
+      this.statics[at] = rec;
       indices.push(at);
       for (const key of this.cellsOf(aabb)) {
         const list = this.grid.get(key);
@@ -1157,12 +1179,20 @@ export class SpatialContactWorld {
     const indices = this.fixtures.get(id);
     if (!indices) return;
     const gone = new Set(indices);
-    for (const [key, list] of this.grid) {
-      const kept = list.filter((i) => !gone.has(i));
+    const occupiedCells = new Set<number>();
+    for (const index of indices) {
+      for (const key of this.cellsOf(this.statics[index]!.aabb)) occupiedCells.add(key);
+    }
+    for (const key of occupiedCells) {
+      const kept = this.grid.get(key)!.filter((i) => !gone.has(i));
       if (kept.length) this.grid.set(key, kept);
       else this.grid.delete(key);
     }
-    // Keep indices stable: a removed solid stays as a tombstone that no cell references.
+    // No cell refers to these slots now. Other fixtures retain their indices when a pan moves.
+    for (const index of indices) {
+      this.statics[index] = undefined;
+      this.freeStaticSlots.push(index);
+    }
     this.fixtures.delete(id);
   }
 
@@ -1190,7 +1220,7 @@ export class SpatialContactWorld {
       const solids: Array<{shape: SolidShape; node?: string}> = [];
       const walk = (child: Object3D) => {
         if (skip(child)) return;
-        if (child instanceof Mesh && !('isInstancedMesh' in child) && !('isSkinnedMesh' in child)) {
+        if (child instanceof Mesh && !('isSkinnedMesh' in child)) {
           for (const shape of meshSolids(child)) solids.push({shape, node: child.name});
         }
         for (const c of child.children) walk(c);
@@ -1563,7 +1593,7 @@ export class SpatialContactWorld {
     const t0 = performance.now();
     const gjkCalls0 = this.gjk.calls;
     const stats: ContactStats = {
-      staticSolids: this.statics.length, bodies: 0, staticPairs: 0, dynamicPairs: 0, gjkCalls: 0, events: 0, passes: 0,
+      staticSolids: this.staticSolidCount, bodies: 0, staticPairs: 0, dynamicPairs: 0, gjkCalls: 0, events: 0, passes: 0,
       maxLinkRotation_rad: 0, ms: 0,
     };
     const byId = new Map<string, AgentProposal>();
@@ -1814,6 +1844,7 @@ export class SpatialContactWorld {
   ) {
     const bodies: Body[] = [];
     const groups: Group[] = [];
+    const endBounds = new Float64Array(6);
     for (const id of groupIds) {
       const a = this.agents.get(id)!;
       const m = motionOf(id);
@@ -1826,7 +1857,7 @@ export class SpatialContactWorld {
         stats.maxLinkRotation_rad = Math.max(stats.maxLinkRotation_rad, theta);
         const shapeAabbs = shapes.map((s) => {
           const box = new Float64Array(6);
-          sweptAabb([s], lm, theta, box);
+          sweptAabb(s, lm, theta, this.skin + CONTACT_TOLERANCE, box, endBounds);
           return box;
         });
         const aabb = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
@@ -1839,7 +1870,8 @@ export class SpatialContactWorld {
         // The slerp turns about one world axis: the vector part of to·from⁻¹.
         const turn = qMul(lm.to.q, [-lm.from.q[0], -lm.from.q[1], -lm.from.q[2], lm.from.q[3]]);
         const tl = Math.hypot(turn[0], turn[1], turn[2]);
-        const axis: Vec3 = theta > 0 && tl > 1e-15 ? [turn[0] / tl, turn[1] / tl, turn[2] / tl] : [0, 0, 0];
+        const sign = shortestTurnSign(lm.from.q, lm.to.q, quatDot(lm.from.q, lm.to.q));
+        const axis: Vec3 = theta > 0 && tl > 1e-15 ? [sign * turn[0] / tl, sign * turn[1] / tl, sign * turn[2] / tl] : [0, 0, 0];
         g.bodies.push(bodies.length);
         bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, theta, reach, aabb, shapeAabbs, axis, linkId, agentId});
       };
@@ -1860,14 +1892,16 @@ export class SpatialContactWorld {
     stats.passes++;
     const staticPairs: ShapePair[][] = groups.map(() => []);
     const dynamicPairs = new Map<number, ShapePair[]>();
+    const seen = new Set<number>();
+    const candidates: number[] = [];
 
     // Broad phase against the fixtures: moving yielding groups only (kinematic ones pass through fixtures).
     for (let bi = 0; bi < bodies.length; bi++) {
       const body = bodies[bi]!;
       const g = groups[body.group]!;
       if (!g.moving || g.kinematic) continue;
-      const seen = new Set<number>();
-      const candidates: number[] = [];
+      seen.clear();
+      candidates.length = 0;
       const box = body.aabb;
       for (const key of this.cellsOf(box)) {
         for (const si of this.grid.get(key) ?? []) {
@@ -2108,7 +2142,7 @@ export class SpatialContactWorld {
       // solid move at most the link's translation plus its rotation angle times the solid's reach.
       const sa = transformPoint(A.from, ca.bc), sb = B ? transformPoint(B.from, cb.bc) : cb.bc;
       const travel = Math.hypot(...A.dp) + A.theta * reachA + (B ? Math.hypot(...B.dp) + B.theta * reachB : 0);
-      if (Math.hypot(sa[0] - sb[0], sa[1] - sb[1], sa[2] - sb[2]) - ca.br - cb.br - travel > this.skin) {
+      if (Math.hypot(sa[0] - sb[0], sa[1] - sb[1], sa[2] - sb[2]) - ca.br - cb.br - travel > this.skin + CONTACT_TOLERANCE) {
         pair.apart = true;
         return null;
       }
@@ -2141,7 +2175,6 @@ export class SpatialContactWorld {
         return gapAlong(ca, pa, cb, B ? pb : null, sep, gap);
       }
       : at;
-    const tol = 1e-4;
     let t = t0;
     for (let iter = 0; iter < MAX_CA_ITERATIONS; iter++) {
       // The first look at a fresh pair is the gap that set its contact level.
@@ -2154,7 +2187,7 @@ export class SpatialContactWorld {
       const room = Math.max(0, g.gap - pair.tau);
       const contact = (): Event => ({t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}});
       // At the contact level, a pair closing at first order is a contact (stepping on would only crawl toward it).
-      if (room <= tol && a > CLOSING_RATE_FLOOR) return contact();
+      if (room <= CONTACT_TOLERANCE && a > CLOSING_RATE_FLOOR) return contact();
       // Otherwise step as far as the gap provably stays at or above the contact level: the root of
       // a·s + b·s²/2 = room. A pair at rest, sliding along its contact or turning about its normal (a <= 0, b = 0)
       // never closes.
@@ -2222,23 +2255,26 @@ function poseAt(body: Body, g: Group, t: number, out: RigidPose) {
 }
 
 /**
- * World AABB of shapes over a rigid motion: the boxes at both ends, grown by how far a rotating point can stray from
- * the straight line between its end positions (at most its distance from the link origin times the angle).
+ * Bound a rigid shape over the full step. Translation follows its chord exactly. Under slerp, a point at radius r
+ * has acceleration at most r·theta² on the unit time interval, so its deviation from the chord is at most r·theta²/8.
+ * For the small-angle normalized-lerp branch in qSlerp, retain the full angular displacement bound.
  */
-function sweptAabb(shapes: ShapeRec[], m: LinkMotion, theta: number, out: Float64Array) {
-  out[0] = out[1] = out[2] = Infinity;
-  out[3] = out[4] = out[5] = -Infinity;
-  const box = new Float64Array(6);
-  for (const s of shapes) {
-    // One centimetre covers the skin and the floor.
-    const pad = theta * (Math.hypot(...s.cv.bc) + s.cv.br) + 0.01;
-    for (const pose of [m.from, m.to]) {
-      solidAabb(s.cv, pose, box, pad);
-      for (let i = 0; i < 3; i++) {
-        out[i] = Math.min(out[i]!, box[i]!);
-        out[i + 3] = Math.max(out[i + 3]!, box[i + 3]!);
-      }
+function sweptAabb(shape: ShapeRec, m: LinkMotion, theta: number, margin: number, out: Float64Array, end: Float64Array) {
+  const reach = shape.reach ?? Math.hypot(...shape.cv.bc) + shape.cv.br;
+  const pad = margin + reach * (theta <= nlerpAngle ? theta : theta * theta / 8);
+  solidAabb(shape.cv, m.from, out, pad);
+  if (theta === 0) {
+    for (let i = 0; i < 3; i++) {
+      const delta = m.to.p[i]! - m.from.p[i]!;
+      out[i] = out[i]! + Math.min(0, delta);
+      out[i + 3] = out[i + 3]! + Math.max(0, delta);
     }
+    return;
+  }
+  solidAabb(shape.cv, m.to, end, pad);
+  for (let i = 0; i < 3; i++) {
+    out[i] = Math.min(out[i]!, end[i]!);
+    out[i + 3] = Math.max(out[i + 3]!, end[i + 3]!);
   }
 }
 
@@ -2477,7 +2513,7 @@ export function shapesFromObject(root: Object3D, axes: 'kitchen' | 'three' = 'ki
   const shapes: SolidShape[] = [];
   const m = new Matrix4();
   root.traverse((node) => {
-    if (!(node instanceof Mesh) || 'isInstancedMesh' in node || 'isSkinnedMesh' in node) return;
+    if (!(node instanceof Mesh) || 'isSkinnedMesh' in node) return;
     m.multiplyMatrices(toRoot, node.matrixWorld);
     shapes.push(...meshSolids(node, m, axes));
   });
@@ -2490,7 +2526,17 @@ export function shapesFromObject(root: Object3D, axes: 'kitchen' | 'three' = 'ki
  * the mesh into (three.js axes, converted to kitchen axes unless `axes` is 'three').
  */
 export function meshSolids(mesh: Mesh, transform: Matrix4 = mesh.matrixWorld, axes: 'kitchen' | 'three' = 'kitchen'): SolidShape[] {
-  const geometry = mesh.geometry;
+  if (!(mesh instanceof InstancedMesh)) return geometrySolids(mesh.geometry, transform, axes);
+  const instance = new Matrix4(), placed = new Matrix4(), solids: SolidShape[] = [];
+  for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, instance);
+    placed.multiplyMatrices(transform, instance);
+    solids.push(...geometrySolids(mesh.geometry, placed, axes));
+  }
+  return solids;
+}
+
+function geometrySolids(geometry: BufferGeometry, transform: Matrix4, axes: 'kitchen' | 'three'): SolidShape[] {
   const pos = geometry.getAttribute('position');
   if (!pos) return [];
   const index = geometry.getIndex();
@@ -2550,8 +2596,14 @@ export function meshSolids(mesh: Mesh, transform: Matrix4 = mesh.matrixWorld, ax
   for (const comp of components.values()) {
     const vids = [...new Set(comp.flat())];
     const verts = vids.map((i) => points[i]!);
-    let extent = 0;
-    for (const p of verts) for (const q of verts) extent = Math.max(extent, Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]), Math.abs(p[2] - q[2]));
+    const lo: Vec3 = [...verts[0]!], hi: Vec3 = [...lo];
+    for (const p of verts) {
+      for (let axis = 0; axis < 3; axis++) {
+        lo[axis] = Math.min(lo[axis]!, p[axis]!);
+        hi[axis] = Math.max(hi[axis]!, p[axis]!);
+      }
+    }
+    const extent = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
     const eps = Math.max(1e-5, extent * 1e-4);
     if (isConvex(comp, points, verts, eps)) solids.push({kind: 'hull', points: verts});
     else for (const [a, b, c] of comp) solids.push({kind: 'hull', points: [points[a]!, points[b]!, points[c]!]});

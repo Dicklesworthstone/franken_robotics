@@ -1,4 +1,4 @@
-import { InstancedMesh, Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "three";
+import { Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "three";
 import { KitchenCadFleet } from "./body_mesh";
 import type { FleetPacket } from "./lie_fleet";
 import type { StaffMotionProposal } from "./kitchen_staff";
@@ -53,21 +53,12 @@ type HeldMotion = (cargo: string, worker: string, grip: LinkMotion) => LinkMotio
 export function visibleSolids(root: Object3D) {
   if (Array.isArray(root.userData.contactShapes)) return root.userData.contactShapes as SolidShape[];
   root.updateWorldMatrix(true, true);
-  const inv = root.matrixWorld.clone().invert(),
-    local = new Matrix4(),
-    instance = new Matrix4(),
-    placed = new Matrix4();
+  const inv = root.matrixWorld.clone().invert(), local = new Matrix4();
   const shapes: SolidShape[] = [];
   root.traverseVisible((node) => {
     if (!(node instanceof Mesh) || node.userData.liquid) return;
     local.multiplyMatrices(inv, node.matrixWorld);
-    if (node instanceof InstancedMesh) {
-      for (let i = 0; i < node.count; i++) {
-        node.getMatrixAt(i, instance);
-        placed.multiplyMatrices(local, instance);
-        shapes.push(...meshSolids(node, placed));
-      }
-    } else shapes.push(...meshSolids(node, local));
+    shapes.push(...meshSolids(node, local));
   });
   return shapes;
 }
@@ -139,6 +130,15 @@ export class ServiceContacts {
   canCollect(station: string, mesh: Object3D | undefined) {
     const door = this.cold.get(station);
     return !door || Boolean(mesh && door.canWithdraw(mesh));
+  }
+  /** Angle from the physical seal after the last continuous collision step. */
+  applianceDoors() {
+    const travel = (hazard: string) => {
+      const h = this.moving?.doors.find((door) => door.hazard === hazard);
+      return h ? Math.abs(h.angle - h.joint.angle_min_rad) : null;
+    };
+    return { cooler: travel("walkin_door"), freezer: travel("freezer_door"),
+      combi: travel("combi_door"), holding: travel("warmer_door") };
   }
   applianceHeat() {
     // At 0.005 rad the free edge of the 0.8 m door is within 4 mm of the seal.
@@ -267,10 +267,17 @@ export class ServiceContacts {
       const links: Record<string, RigidPose> = {};
       for (const { link, node } of v.posed) links[link.name] = poseFromThreeMatrix(node.matrixWorld);
       const pos = new Vector3(), rot = new Quaternion();
+      let grip: RigidPose | undefined;
+      if (cad.readToolFrame(r.id, pos, rot)) {
+        // The dog's two pads clamp a rigid handle, including when the chassis pitches or rolls.
+        grip = r.archetype_id === "quad-arm"
+          ? { p: [pos.x, -pos.z, pos.y], q: [rot.x, -rot.z, rot.y, rot.w] }
+          : upright(pos, rot);
+      }
       result.set(r.id, {
         root: poseFromThreeMatrix(v.modelRoot.matrixWorld),
         links,
-        grip: cad.readToolFrame(r.id, pos, rot) ? upright(pos, rot) : undefined,
+        grip,
       });
     }
     return result;

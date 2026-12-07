@@ -91,6 +91,36 @@ test("pressure, power and exposure change when the batch can leave the steamer",
   expect(baseline.overcookSeconds).toBeGreaterThan(0);
 });
 
+test("opening the combi preserves cooked texture and gives credit only for time the core actually stays hot", () => {
+  const partial = load(), nearlyCooked = load();
+  for (let i = 0; i < 6000 && partial.tenderSeconds < 1; i++) partial.advance(.1);
+  expect(partial.tenderSeconds).toBeGreaterThanOrEqual(1);
+  const air = { steamOn: false, combiAirC: 22 };
+  const earlySteam = partial.steamSeconds;
+  for (let i = 0; i < 400 && partial.temperatureC >= 82; i++) partial.advance(.5, air);
+  expect(partial.temperatureC).toBeLessThan(82);
+  expect(partial.steamSeconds).toBe(earlySteam);
+  expect(partial.tenderSeconds).toBe(0);
+  expect(partial.ready("broccoli-finish")).toBe(false);
+
+  for (let i = 0; i < 6000 && nearlyCooked.tenderSeconds < 24.8; i++) nearlyCooked.advance(.1);
+  expect(nearlyCooked.tenderSeconds).toBeGreaterThanOrEqual(24.8);
+  expect(nearlyCooked.ready("broccoli-finish")).toBe(false);
+  const steamSeconds = nearlyCooked.steamSeconds, steamHeatJ = nearlyCooked.steamHeatJ;
+  nearlyCooked.advance(.5, air);
+  expect(nearlyCooked.temperatureC).toBeGreaterThan(82);
+  expect(nearlyCooked.ready("broccoli-finish")).toBe(true);
+  for (let i = 0; i < 100 && nearlyCooked.temperatureC >= recipe.hotHoldC; i++) nearlyCooked.advance(60, air);
+  expect(nearlyCooked.temperatureC).toBeLessThan(recipe.hotHoldC);
+  expect(nearlyCooked.tenderSeconds).toBe(25);
+  expect(nearlyCooked.steamSeconds).toBe(steamSeconds);
+  expect(nearlyCooked.steamHeatJ).toBe(steamHeatJ);
+  expect(nearlyCooked.complete("broccoli-finish")).toBe(true);
+  transfer(nearlyCooked, "broccoli-hold");
+  expect(nearlyCooked.ready("broccoli-pass")).toBe(false);
+  expect(nearlyCooked.servePortion(0)).toBe(false);
+});
+
 test("five family-style dishes retain every portion and close food, discard and condensing-steam mass", () => {
   const side = load();
   steam(side);

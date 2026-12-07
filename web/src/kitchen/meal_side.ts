@@ -89,6 +89,7 @@ export class LemonBroccoliSide {
   readonly dishes: BroccoliDish[] = [];
   private servedPortions = 0;
   steamSeconds = 0;
+  /** Continuous hot-core exposure before cooking, capped when the florets reach their target texture. */
   tenderSeconds = 0;
   hotHoldSeconds = 0;
   hotHoldBreached = false;
@@ -267,13 +268,16 @@ export class LemonBroccoliSide {
         if (steam) {
           this.steamSeconds += seconds;
           this.steamHeatJ += heatJ;
-          const after = this.temperatureC;
-          if (before >= textureC && after >= textureC) this.tenderSeconds += seconds;
-          else if (after > textureC && after > before) this.tenderSeconds += seconds*(after-textureC)/(after-before);
-          else this.tenderSeconds = 0;
         } else {
           this.ambientHeatJ += heatJ;
-          this.tenderSeconds = 0;
+        }
+        if (this.stage === "steaming" && this.tenderSeconds < textureDwellS) {
+          const after = this.temperatureC, low = Math.min(before, after), high = Math.max(before, after);
+          // Residual heat continues cooking after the door opens. Count only the fraction of a
+          // crossing step spent above the texture temperature; a completed exposure is irreversible.
+          const hotFraction = low >= textureC ? 1 : high <= textureC ? 0 : (high - textureC) / (high - low);
+          this.tenderSeconds = Math.min(textureDwellS, this.tenderSeconds + seconds * hotFraction);
+          if (after < textureC && this.tenderSeconds < textureDwellS) this.tenderSeconds = 0;
         }
       } else {
         const held = this.stage === "holding" && equipment.holdingOn !== false;

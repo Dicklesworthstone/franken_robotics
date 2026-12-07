@@ -331,7 +331,8 @@ test("both loaded range pans use the complete CAD footprint and the food plus pa
     unposed.updateMatrixWorld(true);
     const size = new Box3().setFromObject(unposed, true).getSize(new Vector3());
     expect(load?.size_m).toEqual([size.z, size.x, size.y]);
-    expect(size.x).toBeGreaterThan(0.325);
+    if (id === "soup-pan") expect(size.x).toBeCloseTo(0.325, 7);
+    else expect(size.x).toBeGreaterThan(0.325);
     expect(size.z).toBeGreaterThanOrEqual(0.2649);
     expect(load?.centre.distanceTo(hotel.localToWorld(new Vector3(0, 0.054, 0)))).toBeLessThan(1e-7);
     lot.holder = null;

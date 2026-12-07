@@ -393,6 +393,11 @@ test("the original griddle supports the entire soup hotel while both grocery tra
     }
   }
   const panShapes = visibleSolids(hotel), pose = kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld);
+  const filler = vessels.find(p => p.id === "soup-addition-water-valve")!.mesh;
+  expect(panShapes).toHaveLength(9);
+  expect(hotel.getObjectByName("meal_grip")).toBeUndefined();
+  expect(clearance(panShapes, pose, visibleSolids(filler), kitchenLocalPoseFromThreeMatrix(filler.matrixWorld)))
+    .toBeGreaterThan(0.020);
   const ladleStand = vessels.find((p) => p.id === "deep-stockpot-ladle-rest")!.mesh;
   const standOrigin = ladleStand.getWorldPosition(new Vector3());
   const standHit =

@@ -170,7 +170,11 @@ export class MealProps {
     this.hotelInterior={width:panSize.x-0.036,depth:panSize.z-0.036,height:panSize.y-0.007};
     const passPasta=pan.clone(true),passSoup=pan.clone(true);
     this.cargo.set("soup-pan",passSoup);this.cargo.set("pasta-pan",passPasta);
-    for(const [id,n] of this.cargo)handlingBar(n,id==="produce"?0.106:id==="base"||id==="beans"||id==="dry-pasta"?0.095:undefined);
+    for(const [id,n] of this.cargo) {
+      // The chef holds the soup hotel by its two rolled flanges. The other
+      // carriers use a welded bar for an opposed grip.
+      if(id!=="soup-pan")handlingBar(n,id==="produce"?0.106:id==="base"||id==="beans"||id==="dry-pasta"?0.095:undefined);
+    }
     const carrots=this.whole.children.filter((n):n is Mesh<CylinderGeometry>=>n instanceof Mesh&&n.userData.cutRow===true);
     this.cutPair={bladeShapes:shapesAt(knife.mesh,knife.socketWorld("blade_belly",new Vector3())),
       foodShapes:carrots.flatMap(c=>shapesAt(veg,c.getWorldPosition(new Vector3()))),

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {createEquipmentTwin} from './equipment.mjs';
 
 const ASSET = '/kitchen/assets/commissary_catering_3200';
 export const GUIDE_LAYER = 1;
@@ -781,6 +782,7 @@ export async function loadKitchen() {
 
   const movers = createKitchenMovers(model, manifest);
   scene.add(movers.rack);
+  const equipment = createEquipmentTwin(scene, model, manifest, movers.doors);
 
   // Shimmering glossy wet puddle + 3D yellow/black wet-floor warning cones
   const puddleSize = 128;
@@ -860,5 +862,5 @@ export async function loadKitchen() {
     }
   }
 
-  return {scene, model, manifest, metadata, ...wayfinding, ...movers, updateHazards, wetSpill};
+  return {scene, model, manifest, metadata, ...wayfinding, ...movers, updateHazards, wetSpill, equipment};
 }

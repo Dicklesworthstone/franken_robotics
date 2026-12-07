@@ -1,0 +1,242 @@
+// bun tools/kitchen_demo/verify_equipment.mjs [--renderer webgl2|webgpu] [--out directory]
+import assert from 'node:assert/strict';
+import {mkdir} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import {resolve, sep} from 'node:path';
+import {parseArgs} from 'node:util';
+
+const {values} = parseArgs({options: {renderer: {type: 'string', default: 'webgl2'}, out: {type: 'string'}}});
+assert(['webgl2', 'webgpu'].includes(values.renderer), 'Choose webgl2 or webgpu');
+const web = resolve(import.meta.dir, '../../web'), root = resolve(web, 'static');
+const {chromium} = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
+const bundle = await Bun.build({
+  entrypoints: ['meal_contacts', 'body_mesh', 'lie_fleet', 'meal_thermal', 'fixture_materials'].map(
+    name => resolve(web, 'src/kitchen', name + '.ts')),
+  target: 'browser', format: 'esm', external: ['three', 'three/*'],
+});
+if (!bundle.success) throw new AggregateError(bundle.logs, 'Equipment browser test build failed');
+const modules = new Map(bundle.outputs.map(output => [output.path.replace(/^\./, ''), output]));
+const imports = {
+  three: '/kitchen/vendor/three/build/three.module.js',
+  'three/addons/': '/kitchen/vendor/three/examples/jsm/',
+  'three/examples/jsm/': '/kitchen/vendor/three/examples/jsm/',
+  'three/webgpu': '/kitchen/vendor/three/build/three.webgpu.js',
+  'three/tsl': '/kitchen/vendor/three/build/three.tsl.js',
+};
+const html = `<link rel="icon" href="data:,"><style>*{margin:0}#view{width:100vw;height:100vh}</style><main id="view"></main><script type="importmap">${JSON.stringify({imports})}</script>`;
+const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(req) {
+  const p = new URL(req.url).pathname;
+  if (p === '/') return new Response(html, {headers: {'content-type': 'text/html'}});
+  if (modules.has(p)) return new Response(modules.get(p), {headers: {'content-type': 'text/javascript'}});
+  const path = resolve(root, '.' + p), file = Bun.file(path);
+  if (!path.startsWith(root + sep) || !await file.exists()) return new Response(null, {status: 404});
+  return new Response(file);
+}});
+
+let browser;
+try {
+  if (values.out) await mkdir(values.out, {recursive: true});
+  browser = await chromium.launch({
+    channel: 'chrome', headless: true,
+    args: ['--enable-gpu', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'],
+  });
+  const page = await browser.newPage({viewport: {width: 1000, height: 680}});
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto(server.url.href);
+  const result = await page.evaluate(async route => {
+    const T = await import('three');
+    const {loadKitchen} = await import('/kitchen/kitchen_scene.mjs');
+    const {createKitchenRenderer} = await import('/kitchen/f3d_renderer.mjs');
+    const {fixtureMaterialSetup} = await import('/fixture_materials.js');
+    const {ServiceContacts} = await import('/meal_contacts.js');
+    const {KitchenCadFleet} = await import('/body_mesh.js');
+    const {CommissaryFleetController, manifestFromKitchenFiles} = await import('/lie_fleet.js');
+    const {loadKitchenMeasurements, Stockpot} = await import('/meal_thermal.js');
+    const k = await loadKitchen();
+    const e = k.equipment, fixtures = [];
+    const check = (ok, message) => { if (!ok) throw new Error(message); };
+    const contacts = new ServiceContacts(k.model, k, k.scene.getObjectByName('commissary_rich_props'), k.manifest.fixtures);
+    e.prepareContacts();
+    for (const [id, item] of e.fixtures) {
+      const frameError = item.built.group.matrixWorld.elements.reduce((n, x, i) =>
+        Math.max(n, Math.abs(x - item.physical.matrixWorld.elements[i])), 0);
+      check(frameError < 1e-6 && item.moving.length === 1 && item.contactTriangles > 0, 'Incomplete fixture fit: ' + id);
+      // The accepted GLB leaf stays in contact queries but only the linked detailed surface is drawn.
+      const joint = item.moving[0];
+      let legacy = 0, drawing = 0;
+      joint.physical.traverseVisible(n => { if (n.isMesh && n.layers.isEnabled(0)) legacy++; });
+      joint.drawing.traverseVisible(n => { if (n.isMesh && n.layers.isEnabled(0)) drawing++; });
+      check(legacy === 0 && drawing > 0, 'Double or missing leaf at ' + id + ': ' + legacy + '/' + drawing);
+      fixtures.push({id, triangles: item.built.tris, hardwareFacets: item.contactTriangles, frameError});
+    }
+    // Trace the robot's dressing entry through the actual, locally adapted fascia. The neighbouring
+    // stock cabinet has no such receiving bay. Both retain their separate physical doors.
+    const working = e.fixtures.get('combi-rollin-1'), stock = e.fixtures.get('combi-rollin-2');
+    const opening = working.aperture;
+    const ray = new T.Raycaster(), direction = new T.Vector3();
+    function frontHits(item, x, y) {
+      ray.set(item.physical.localToWorld(new T.Vector3(x, y, 0.10)), direction.set(0, 0, -1).transformDirection(item.physical.matrixWorld));
+      ray.far = 0.45;
+      const solids = [];
+      item.built.group.traverseVisible(n => { if (n.isMesh && n.layers.isEnabled(0)) solids.push(n); });
+      return ray.intersectObjects(solids, false).length;
+    }
+    let clearPortalRays = 0, closedFasciaRays = 0;
+    for (const dx of [0.025, 0.055, 0.082]) for (const dy of [0.045, 0.115, 0.175]) {
+      const x = opening.max.x - dx, y = opening.min.y + dy;
+      if (frontHits(working, x, y) === 0) clearPortalRays++;
+      if (frontHits(stock, x, y) > 0) closedFasciaRays++;
+    }
+    check(clearPortalRays === 9 && closedFasciaRays === 9,
+      'Dressing receiver or stock fascia blocked wrong ray: ' + clearPortalRays + '/' + closedFasciaRays);
+    const dial = working.built.joints.get('dial'), originalDial = stock.built.joints.get('dial');
+    check(dial.position.y + 0.04 < opening.min.y && originalDial.position.y - dial.position.y > 0.25,
+      'Encoder or its ring cut by the receiving bay');
+    const shelf = working.physical.getObjectByName('combi dressing landing shelf');
+    ray.set(working.physical.localToWorld(new T.Vector3(opening.max.x - 0.07, opening.min.y + 0.065, -0.25)),
+      new T.Vector3(0, -1, 0));
+    ray.far = 0.070;
+    check(Math.abs(ray.intersectObject(shelf)[0]?.distance - 0.065) < 0.0001, 'Dressing shelf missing below opening');
+    // Explicit instrument stimulus tests only the screen binding; no additional oven is measured.
+    function screenOf(item) {
+      let screen;
+      item.built.group.traverse(n => { if (n.material?.name === 'combi-ui') screen = n; });
+      return screen;
+    }
+    const screen = screenOf(working), idle = screenOf(stock);
+    check(!screen.visible && !idle.visible, 'Dormant oven shows the showroom sample');
+    const stimulus = {fixture: 'combi-rollin-1', airC: 23, setpointC: 98, electricW: 0, capacityW: 22000};
+    e.update({combi: stimulus}, 0);
+    const standby = screen.material.map.image.toDataURL();
+    e.update({combi: {...stimulus, airC: 64, electricW: 21900}}, 0);
+    check(screen.visible && !idle.visible && screen.material.map.image.toDataURL() !== standby, 'Wrong live cavity display');
+    e.update(null, 0);
+    check(!screen.visible, 'Stale cavity reading after reset');
+    const ctrl = new CommissaryFleetController(manifestFromKitchenFiles(k.metadata, k.manifest), 'service');
+    ctrl.startServiceShift('human');
+    const frame = ctrl.snapshot(), cad = new KitchenCadFleet();
+    const gate = k.doors.find(h => h.hazard === 'walkin_door'), cooler = e.fixtures.get('walkin-cooler-14x16');
+    const pair = cooler.moving[0], rod = cooler.built.joints.get('closer_rod');
+    const clevis = new T.Vector3(-0.35, 0, 0), pin = pair.drawing.worldToLocal(rod.localToWorld(clevis.clone()));
+    const corner = new T.Vector3(0.71, 1.82, -0.03);
+    const restCorner = pair.physical.worldToLocal(pair.drawing.localToWorld(corner.clone()));
+    let leafError = 0, closerError = 0;
+    function step(open, props = []) {
+      contacts.resolve(cad, frame, frame, [], () => {}, props, new Map(), 1 / 30, open);
+      e.update(null, 1 / 30);
+      leafError = Math.max(leafError, pair.drawing.localToWorld(corner.clone())
+        .distanceTo(pair.physical.localToWorld(restCorner.clone())));
+      closerError = Math.max(closerError, pair.drawing.localToWorld(pin.clone()).distanceTo(rod.localToWorld(clevis.clone())));
+    }
+    let halfway;
+    const all = k.doors.map(h => h.hazard);
+    for (let i = 0; i < 60; i++) {
+      step(all);
+      if (!halfway && gate.angle > 0.85) halfway = new T.Box3().setFromObject(gate.door, true).getCenter(new T.Vector3());
+    }
+    const travel = Object.fromEntries(k.doors.map(h => [h.hazard, h.angle]));
+    for (const h of k.doors) {
+      const hits = contacts.last.agents.get(h.door.name).contacts;
+      if (h.hazard === 'warmer_door') {
+        // The adjacent cabinet's projecting pull arrests this 175-degree leaf before its stop.
+        check(h.angle > 2.75 && h.angle < 2.90 && hits.some(c => c.b.fixture === 'fx_holding_cab_2' &&
+          c.b.node === e.fixtures.get('holding-cab-2').moving[0].handle.name), 'Warmer missed the neighbouring pull: ' + JSON.stringify(hits));
+      } else {
+        check(h.angle >= h.joint.angle_max_rad * 0.99, h.hazard + ' jammed: ' + JSON.stringify(hits));
+      }
+    }
+    for (let i = 0; i < 70; i++) step([]);
+    check(gate.angle < 0.001 && halfway?.y > 0.5, 'Missing closed or partially-open physical reference');
+    const caseMesh = new T.Mesh(new T.BoxGeometry(0.14, 0.16, 0.12));
+    caseMesh.position.copy(halfway);
+    k.scene.add(caseMesh);
+    caseMesh.updateMatrixWorld();
+    const props = [{id: 'test-suspended-case', holder: null, mesh: caseMesh}];
+    for (let i = 0; i < 45; i++) step(['walkin_door'], props);
+    const blocked = gate.angle;
+    check(blocked > 0.1 && blocked < 1.4 && contacts.last.agents.get(gate.door.name).contacts.some(
+      c => c.b.fixture === 'vessel:test-suspended-case'), 'Missing elevated case impact: ' + blocked);
+    for (let i = 0; i < 25; i++) step(['walkin_door'], props);
+    check(Math.abs(gate.angle - blocked) < 1e-5, 'Leaf moved through the suspended case');
+    caseMesh.removeFromParent();
+    for (let i = 0; i < 60; i++) step(['walkin_door']);
+    check(gate.angle > 1.85 && leafError < 1e-6 && closerError < 1e-6,
+      'Released door failed to follow its physical pin: ' + JSON.stringify({released: gate.angle, leafError, closerError}));
+
+    const lab = await loadKitchenMeasurements(), soup = new Stockpot(lab, 3), pasta = new Stockpot(lab, 2);
+    soup.add(1, 4, 4);
+    const heat = () => e.update({range: {'range-6b-1': soup.burner(), 'range-6b-2': pasta.burner()}}, 0);
+    const jets = id => e.fixtures.get(id).built.group.getObjectByName('Gas jets at the burner ports');
+    heat();
+    check(jets('range-6b-1').count === 0 && jets('range-6b-2').count === 0, 'Uncommanded burner');
+    soup.advance(1, 'boil');
+    heat();
+    const ports = jets('range-6b-1'), measured = soup.burner();
+    check(measured.gasW > measured.panW && measured.panW > 0 && ports.count > 0 &&
+      jets('range-6b-2').count === 0, 'Gas allocation does not reach the selected head');
+    const portBounds = new T.Box3(), transform = new T.Matrix4(), centre = new T.Vector3();
+    for (let i = 0; i < ports.count; i++) {
+      ports.getMatrixAt(i, transform);
+      portBounds.expandByPoint(centre.setFromMatrixPosition(transform));
+    }
+    check(portBounds.getSize(new T.Vector3()).length() < 0.24, 'Uncommanded second gas ring lit');
+    soup.advance(1, 'off');
+    heat();
+    check(!ports.visible && ports.count === 0, 'Shut gas valve left a lit ring');
+    soup.advance(1, 'boil');
+    heat();
+    const camera = new T.PerspectiveCamera(58, 1, 0.025, 70);
+    camera.position.set(13.23, 1.5, -8.00);
+    camera.lookAt(14.50, 0.84, -8.36);
+    const view = await createKitchenRenderer(document.getElementById('view'), k.scene, camera, route, [], fixtureMaterialSetup([k.scene]));
+    check(view.route === route, 'Renderer route refused: ' + JSON.stringify(view.attempts));
+    if (view.route === 'webgl2') {
+      // This is the same room and exposure used by the normal browser player.
+      const {RoomEnvironment} = await import('three/addons/environments/RoomEnvironment.js');
+      const pmrem = new T.PMREMGenerator(view.renderer), room = new RoomEnvironment();
+      k.scene.environment = pmrem.fromScene(room, 0.04).texture;
+      k.scene.environmentIntensity = 0.55;
+      room.dispose();
+      pmrem.dispose();
+    }
+    // Two FPV readbacks from the same camera isolate pixels contributed by the dressed fixture.
+    async function pixels() { const {readback} = await view.renderFpv(camera); return new Uint8Array(await readback); }
+    const range = e.fixtures.get('range-6b-1').built.group;
+    const withRange = await pixels();
+    range.visible = false;
+    const withoutRange = await pixels();
+    range.visible = true;
+    let drawn = 0;
+    for (let i = 0; i < withRange.length; i += 4) {
+      if (Math.abs(withRange[i] - withoutRange[i]) + Math.abs(withRange[i + 1] - withoutRange[i + 1]) +
+          Math.abs(withRange[i + 2] - withoutRange[i + 2]) > 16) drawn++;
+    }
+    check(drawn > 1000 && withRange.length === 256 * 256 * 4, 'Equipment did not reach the eye camera: ' + drawn);
+    globalThis.aimEquipment = async (eye, target) => {
+      camera.position.fromArray(eye);
+      camera.lookAt(...target);
+      await view.render();
+    };
+    return {route: view.route, fixtures, clearPortalRays, closedFasciaRays, travel, blocked, released: gate.angle, leafError, closerError,
+      gasW: measured.gasW, panW: measured.panW, litPorts: ports.count, eyePixels: drawn};
+  }, values.renderer);
+  assert.equal(result.fixtures.length, 10);
+  if (values.out) {
+    const views = [
+      ['range', [13.23, 1.50, -8.00], [14.50, 0.84, -8.36]],
+      ['combi', [13.37, 1.44, -9.63], [14.54, 1.00, -10.43]],
+      ['walkin', [7.65, 1.72, -1.85], [4.85, 1.10, -2.71]],
+    ];
+    for (const [name, eye, target] of views) {
+      await page.evaluate(([eye, target]) => globalThis.aimEquipment(eye, target), [eye, target]);
+      await page.screenshot({path: resolve(values.out, name + '.png')});
+    }
+  }
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify(result));
+} finally {
+  await browser?.close();
+  server.stop(true);
+}

@@ -1,0 +1,421 @@
+import * as THREE from 'three';
+import {buildFixture} from './fixtures/kitchen_web_models.mjs';
+
+// This layer is never enabled on a rendering camera. The robotics model still queries its solids.
+const CONTACT_LAYER = 31;
+const families = new Map([
+  ['NSF-RANGE-GAS-6B', 'range'],
+  ['NSF-COMBI-20PAN-ROLLIN', 'combi'],
+  ['NSF-WALKIN-COOLER-14X16', 'cooler'],
+  ['NSF-WALKIN-FREEZER-10X14', 'freezer'],
+  ['NSF-HOLDING-CABINET', 'holding'],
+]);
+
+// The donor's gas ports are instanced custom GLSL. Use the same port bases, directions and jet
+// mesh with a standard vertex-colour material so the same flame is visible to both graphics APIs.
+function gasJets(fixture) {
+  const flames = fixture.hooks.flames;
+  const donor = flames.mesh;
+  const flow = donor.geometry.getAttribute('aFlow');
+  const geometry = donor.geometry.clone();
+  const layers = geometry.getAttribute('aLayer'), p = geometry.getAttribute('position');
+  const colors = new Float32Array(3 * p.count), color = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const outer = layers.getX(i) > 0;
+    color.setRGB(outer ? 0.10 : 0.22, outer ? 0.16 : 0.62, outer ? 0.72 : 1);
+    color.multiplyScalar(1 - 0.75 * THREE.MathUtils.clamp(p.getY(i), 0, 1)).toArray(colors, 3 * i);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const jets = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0.82, blending: THREE.AdditiveBlending,
+    depthWrite: false, toneMapped: false,
+  }), donor.count);
+  jets.name = 'Gas jets at the burner ports';
+  jets.frustumCulled = false;
+  jets.renderOrder = donor.renderOrder;
+  donor.parent.add(jets);
+  donor.removeFromParent();
+  const pose = new THREE.Matrix4(), size = new THREE.Matrix4();
+  let last;
+  flames.setAll(0);
+  function set(fraction) {
+    if (fraction === last) return;
+    last = fraction;
+    flames.setFlow(1, fraction); // front row, centre valve
+    let visible = 0;
+    for (let i = 0; i < flow.count; i++) {
+      const f = flow.getX(i);
+      if (f <= 0) continue;
+      const width = 0.024 * 0.32 * (0.75 + 0.25 * f), length = 0.024 * (0.35 + 0.65 * f);
+      donor.getMatrixAt(i, pose);
+      jets.setMatrixAt(visible++, pose.multiply(size.makeScale(width, length, width)));
+    }
+    jets.count = visible;
+    jets.visible = visible > 0;
+    jets.instanceMatrix.needsUpdate = true;
+  }
+  set(0);
+  return set;
+}
+
+// Select complete facets in the instrument's fitted contact region. The donor has moving closers,
+// seal lips and striker plates in permanent mating contact. These must not become fixed barriers
+// across the original tested hinge or substitute for the original cabinet walls and sliding rails.
+export function fitContactHardware(physical, drawings, region) {
+  const points = [], inverse = physical.matrixWorld.clone().invert(), transform = new THREE.Matrix4();
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  function visit(node) {
+    if (!node.visible) return;
+    if (node.isMesh && !node.isInstancedMesh && node.material.depthWrite !== false) {
+      transform.multiplyMatrices(inverse, node.matrixWorld);
+      const pos = node.geometry.getAttribute('position'), index = node.geometry.index;
+      const count = index?.count ?? pos.count;
+      const read = (target, i) => target.fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(transform);
+      for (let i = 0; i < count; i += 3) {
+        read(a, i); read(b, i + 1); read(c, i + 2);
+        if (region && !(region.containsPoint(a) && region.containsPoint(b) && region.containsPoint(c))) continue;
+        points.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+      }
+    }
+    for (const child of node.children) visit(child);
+  }
+  for (const drawing of drawings) visit(drawing);
+  if (points.length) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    // Preserve the named GLB solid, replacing its coarse rectangle with the source grip and
+    // its brackets. Keeping both would fill the clearance behind the new handle.
+    physical.geometry = geometry;
+    physical.layers.set(CONTACT_LAYER);
+  }
+  return points.length / 9;
+}
+
+function doorPull(joint, spec, family) {
+  const physical = joint.physical;
+  const socket = spec.sockets.find(s => s.socket_id === 'handle_pull');
+  if (!socket) throw new Error('Missing handle socket on ' + spec.fixture_id);
+  const [x, depth, height] = socket.local_pos_m;
+  const centre = new THREE.Vector3(x, height, -depth);
+  const half = family === 'range' ? new THREE.Vector3(0.36, 0.055, 0.044) :
+    new THREE.Vector3(0.12, family === 'combi' ? 0.38 : 0.19, 0.041);
+  // The handle is outside the door. Do not turn the virtual striker at its free edge, the
+  // compressible seal, or the bonded bezel inside the glass into an extra steel collision body.
+  const region = new THREE.Box3().setFromCenterAndSize(centre, half.multiplyScalar(2));
+  physical.parent.updateWorldMatrix(true, false);
+  physical.traverse(n => { if (n.isMesh && n.material?.name === 'polymer_handle_dark') joint.handle = n; });
+  if (!joint.handle) throw new Error('Missing GLB contact handle on ' + spec.fixture_id);
+  joint.handle.updateWorldMatrix(true, false);
+  region.applyMatrix4(joint.handle.matrixWorld.clone().invert().multiply(physical.parent.matrixWorld));
+  const facets = fitContactHardware(joint.handle, [joint.drawing], region);
+  if (!facets) throw new Error('No detailed grip at ' + spec.fixture_id);
+  return facets;
+}
+
+/** Make the detailed skin follow each accepted rigid pose, including a partial sweep stopped by contact.
+ * The two upstream representations describe different hinge origins. Transporting the closed
+ * reference matrix uses the same axis as the robot's contact model for every point on the leaf. */
+export function followPhysicalJoint(physical, drawing) {
+  const bind = physical.matrixWorld.clone().invert().multiply(drawing.matrixWorld);
+  const local = new THREE.Matrix4();
+  return () => {
+    physical.updateWorldMatrix(true, false);
+    drawing.parent.updateWorldMatrix(true, false);
+    local.copy(drawing.parent.matrixWorld).invert().multiply(physical.matrixWorld).multiply(bind);
+    local.decompose(drawing.position, drawing.quaternion, drawing.scale);
+    drawing.updateMatrix();
+  };
+}
+
+// The donor closer has a clevis 350 mm from its frame pin when shut (480 mm frame offset
+// less 130 mm leaf bracket offset). Keep the clevis on that same point of the lifting leaf.
+function bindDoorCloser(built) {
+  const leaf = built.joints.get('cam_lift_door');
+  if (!leaf) return;
+  const body = built.joints.get('closer_body'), rod = built.joints.get('closer_rod');
+  const reach = 0.35, axis = new THREE.Vector3(-1, 0, 0);
+  const bracket = leaf.worldToLocal(rod.localToWorld(axis.clone().multiplyScalar(reach)));
+  const direction = new THREE.Vector3();
+  return () => {
+    leaf.localToWorld(direction.copy(bracket));
+    body.parent.worldToLocal(direction).sub(body.position);
+    const length = direction.length();
+    if (length > 0) body.quaternion.setFromUnitVectors(axis, direction.multiplyScalar(1 / length));
+    rod.position.x = reach - length;
+  };
+}
+
+// Subtract a rectangular service opening from a fixed skin. A broad panel can cross the entire
+// aperture without a single vertex inside it; split its faces and interpolate their UVs and normals.
+function cutOpening(mesh, owner, aperture) {
+  const input = mesh.geometry, pos = input.getAttribute('position');
+  if (!pos) return;
+  const toCabinet = owner.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+  if (!input.boundingBox) input.computeBoundingBox();
+  if (!aperture.intersectsBox(input.boundingBox.clone().applyMatrix4(toCabinet))) return;
+  const planes = ['x', 'y', 'z'].flatMap(k => [
+    point => point[k] - aperture.min[k], point => aperture.max[k] - point[k],
+  ]);
+  const attributes = Object.entries(input.attributes);
+  const coords = Array.from({length: pos.count}, (_, i) => new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(toCabinet));
+  const extra = Object.fromEntries(attributes.map(([name]) => [name, []]));
+  const indices = [];
+  function component(name, attr, vertex, k) {
+    return vertex < pos.count ? attr.getComponent(vertex, k) : extra[name][(vertex - pos.count) * attr.itemSize + k];
+  }
+  function split(a, b, t) {
+    const index = coords.length;
+    coords.push(coords[a].clone().lerp(coords[b], t));
+    for (const [name, attr] of attributes) for (let k = 0; k < attr.itemSize; k++) {
+      extra[name].push(THREE.MathUtils.lerp(component(name, attr, a, k), component(name, attr, b, k), t));
+    }
+    return index;
+  }
+  const index = input.index, count = index?.count ?? pos.count;
+  let changed = false;
+  for (let i = 0; i < count; i += 3) {
+    let poly = [0, 1, 2].map(j => index ? index.getX(i + j) : i + j);
+    if (planes.some(distance => poly.every(j => distance(coords[j]) <= 0))) {
+      indices.push(...poly);
+      continue;
+    }
+    changed = true;
+    for (const distance of planes) {
+      if (!poly.length) break;
+      const inside = [], outside = [];
+      let previous = poly[poly.length - 1], a = distance(coords[previous]);
+      for (const curr of poly) {
+        const b = distance(coords[curr]);
+        if (a * b < 0) {
+          const edge = split(previous, curr, a / (a - b));
+          inside.push(edge);
+          outside.push(edge);
+        }
+        if (b >= 0) inside.push(curr);
+        if (b <= 0) outside.push(curr);
+        previous = curr;
+        a = b;
+      }
+      for (let j = 2; j < outside.length; j++) indices.push(outside[0], outside[j - 1], outside[j]);
+      poly = inside;
+    }
+  }
+  if (!changed) return;
+  const out = new THREE.BufferGeometry();
+  for (const [name, attr] of attributes) {
+    const data = new Float32Array(attr.count * attr.itemSize + extra[name].length);
+    for (let j = 0; j < attr.count; j++) for (let k = 0; k < attr.itemSize; k++) {
+      data[j * attr.itemSize + k] = attr.getComponent(j, k);
+    }
+    data.set(extra[name], attr.count * attr.itemSize);
+    out.setAttribute(name, new THREE.BufferAttribute(data, attr.itemSize));
+  }
+  out.setIndex(indices);
+  mesh.geometry = out;
+}
+
+function fitServiceOpening(item) {
+  const oven = item.physical, shelf = oven.getObjectByName('combi dressing landing shelf');
+  if (!shelf || item.aperture) return;
+  const ceiling = oven.getObjectByName('combi dressing bay ceiling');
+  oven.updateWorldMatrix(true, true);
+  function bounds(node) {
+    node.geometry.computeBoundingBox();
+    return node.geometry.boundingBox.clone().applyMatrix4(oven.matrixWorld.clone().invert().multiply(node.matrixWorld));
+  }
+  const opening = bounds(shelf);
+  opening.min.y = opening.max.y;
+  opening.max.y = bounds(ceiling).min.y;
+  opening.max.z = 0.16; // Includes the controller face and its projecting bezel in front of the jamb.
+  const leaf = item.built.joints.get('cavity_door'), trolley = item.built.joints.get('rack_trolley');
+  function cut(node) {
+    if (node === leaf || node === trolley) return;
+    if (node.isMesh) cutOpening(node, oven, opening);
+    for (const child of node.children) cut(child);
+  }
+  item.built.group.updateWorldMatrix(true, true);
+  cut(item.built.group);
+  item.aperture = opening;
+}
+
+const clamp = (v) => Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+const powerFraction = (power, capacity) => capacity > 0 ? clamp(power / capacity) : 0;
+
+// Start each appliance display dark. The upstream gallery contains a painted demonstration program
+// on the same panel; here only readings from this particular cavity may illuminate it.
+function instrumentScreen(built, family) {
+  const cold = family === 'freezer' || family === 'cooler';
+  let screen;
+  built.group.traverse(node => {
+    const m = node.material;
+    if (!m?.isMeshBasicMaterial || !m.map?.image) return;
+    const {width, height} = m.map.image;
+    if ((family === 'combi' && m.name === 'combi-ui') ||
+        (family === 'holding' && width === 320 && height === 96) ||
+        (cold && width === 256 && height === 96)) screen = node;
+  });
+  if (!screen) throw new Error('Missing upstream instrument screen on ' + built.id);
+  const m = screen.material.clone();
+  screen.material = m;
+  if (cold) {
+    return state => {
+      screen.visible = Number.isFinite(state?.airC);
+      if (screen.visible) built.hooks.set('temp', state.airC);
+    };
+  }
+  const original = m.map.image, canvas = document.createElement('canvas');
+  canvas.width = original.width;
+  canvas.height = original.height;
+  const x = canvas.getContext('2d'), texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  m.map = texture;
+  let last;
+  return state => {
+    const air = state && Number.isFinite(state.airC) ? Math.round(state.airC) : null;
+    const setpoint = state && Number.isFinite(state.setpointC) ? Math.round(state.setpointC) : null;
+    const firing = state?.electricW > 0;
+    const key = [air, setpoint, firing].join('/');
+    if (last === key) return;
+    last = key;
+    screen.visible = air !== null;
+    if (air === null) return;
+    const w = canvas.width, h = canvas.height;
+    x.fillStyle = '#091118';
+    x.fillRect(0, 0, w, h);
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    if (family === 'combi') {
+      // Retain the source appliance's steam/convection mode keys, independently of its temperatures.
+      x.drawImage(original, 0, 384, w, 176, 0, h * 0.67, w, h * 0.27);
+      x.fillStyle = '#bad0d9';
+      x.font = '32px sans-serif';
+      x.fillText('CAVITY', w / 2, h * 0.12);
+      x.fillStyle = '#ffb34d';
+      x.font = 'bold 82px sans-serif';
+      x.fillText(air + '°C', w / 2, h * 0.29);
+      x.fillStyle = '#b4e2f8';
+      x.font = '38px sans-serif';
+      if (setpoint !== null) x.fillText('SET ' + setpoint + '°C', w / 2, h * 0.46);
+      x.fillStyle = firing ? '#f3a152' : '#899ba5';
+      x.font = '26px sans-serif';
+      x.fillText(firing ? 'HEATING' : 'IDLE', w / 2, h * 0.58);
+    } else {
+      x.fillStyle = '#ff7947';
+      x.font = 'bold 58px monospace';
+      x.fillText(air + '°C', w / 2, h / 2);
+    }
+    texture.needsUpdate = true;
+  };
+}
+
+/** Install the same dimensioned workshop models and moving parts used by FrankenSim's cooking chapters. */
+export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
+  const layer = new THREE.Group(), fixtures = new Map(), originalMeshes = new Set();
+  layer.name = 'FrankenSim kitchen-web equipment';
+  scene.add(layer);
+  physicalModel.updateWorldMatrix(true, true);
+  for (const spec of manifest.fixtures) {
+    const family = families.get(spec.archetype_id);
+    if (!family) continue;
+    const physical = physicalModel.getObjectByName(spec.gltf_node);
+    if (!physical) throw new Error('Missing fixture for ' + spec.fixture_id);
+    const [w, d, h] = spec.local_extents_m;
+    const dimensions = {w, d, h};
+    if (spec.fixture_id === 'combi-rollin-1') {
+      const pan = spec.sockets.find(s => s.socket_id === 'pan_seat_mid_rail');
+      // The retrofit's encoder is 150 mm above the pan's seat and 88 mm below the dressing shelf.
+      dimensions.dialHeightM = pan.local_pos_m[2] + 0.15;
+    }
+    // This upstream variant leaves the working pan slides empty for the real broccoli load.
+    const archetype = family === 'holding' ? 'NSF-HOLDING-CABINET-EMPTY' : spec.archetype_id;
+    const built = buildFixture(archetype, dimensions, 2);
+    physical.traverse(node => { if (node.isMesh) originalMeshes.add(node); });
+    // The manifest glTF and the workshop express the same fixture frame (+Y up, +Z out).
+    layer.add(built.group);
+    layer.updateWorldMatrix(true, false);
+    new THREE.Matrix4().copy(layer.matrixWorld).invert().multiply(physical.matrixWorld)
+      .decompose(built.group.position, built.group.quaternion, built.group.scale);
+    const setJets = family === 'range' ? gasJets(built) : null;
+    const display = family === 'range' ? null : instrumentScreen(built, family);
+    const emitters = [];
+    const glowing = new Set(built.hooks.glows);
+    built.group.traverse(node => {
+      if (node.isMesh && glowing.has(node.material)) emitters.push({mesh: node, source: node.material});
+      if (node.isMesh && node.material.transparent) {
+        node.castShadow = false;
+        node.material.forceSinglePass = true;
+      }
+    });
+    built.group.updateWorldMatrix(true, true);
+    const moving = [], active = doors.find((h) => h.door.parent === physical || physical.getObjectById(h.door.id));
+    for (const joint of spec.joints) {
+      const drawing = built.joints.get(joint.joint_id);
+      const mechanical = physical.getObjectByName(joint.node_name);
+      if (!drawing || !mechanical || !joint.joint_id.includes('door')) continue;
+      moving.push({physical: mechanical, drawing, follow: followPhysicalJoint(mechanical, drawing)});
+    }
+    let contactTriangles = 0;
+    for (const joint of moving) contactTriangles += doorPull(joint, spec, family);
+    if (family === 'range') {
+      const knobs = [...built.joints].filter(([name]) => /^knob_\d+$/.test(name)).map(([, knob]) => knob);
+      const bank = physical.getObjectByName(spec.gltf_node + '_burner_knobs');
+      if (!bank?.isMesh || !knobs.length) throw new Error('Missing gas controls on ' + spec.fixture_id);
+      contactTriangles += fitContactHardware(bank, knobs, null);
+    }
+    const followCloser = bindDoorCloser(built);
+    fixtures.set(spec.fixture_id, {family, physical, built, moving, active, setJets, display, followCloser, emitters, contactTriangles});
+  }
+
+  function prepareContacts() {
+    // Keep the original topology available to hand IK, the cold-stock withdrawal query and the contact solver.
+    // New receiving shelves/rails installed by the meal workcell stay visible inside their appliances.
+    for (const node of originalMeshes) {
+      node.layers.set(CONTACT_LAYER);
+      node.castShadow = false;
+    }
+    for (const item of fixtures.values()) {
+      const {physical} = item;
+      physical.traverse(node => {
+        if (node.isMesh && /combi (?:insulated|outer bay|lower control|upper control|controller bezel)|holding cabinet (?:crown|left|right|insulated)/.test(node.name)) {
+          node.layers.set(CONTACT_LAYER);
+          node.castShadow = false;
+        }
+      });
+      if (item.family === 'combi') fitServiceOpening(item);
+    }
+  }
+
+  let time = 0;
+  function update(thermal, dt) {
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    time += step;
+    for (const [id, item] of fixtures) {
+      const {family, built, active} = item;
+      const reading = thermal?.[family];
+      const state = reading?.fixture === id ? reading : undefined;
+      item.display?.(state);
+      if (active) built.hooks.open?.(clamp(active.angle / active.joint.angle_max_rad));
+      let load = 0;
+      if (family === 'range') {
+        item.setJets(clamp(thermal?.range?.[id]?.firing));
+      } else if (family === 'cooler' || family === 'freezer') {
+        load = powerFraction(state?.coolingW, state?.capacityW);
+      } else {
+        load = powerFraction(state?.electricW, state?.capacityW);
+        built.hooks.set?.('heat', load);
+        built.hooks.set?.('fan', load);
+        // FrankenThreeD's node conversion shares Color/Texture objects but copies scalar intensities.
+        for (const {mesh, source} of item.emitters) if (mesh.material !== source) {
+          mesh.material.emissiveIntensity = source.emissiveIntensity;
+          mesh.material.envMapIntensity = source.envMapIntensity;
+        }
+      }
+      built.hooks.tick?.(time, step, load);
+      for (const joint of item.moving) joint.follow();
+      item.followCloser?.();
+    }
+  }
+  prepareContacts();
+  update(null, 0);
+  return {fixtures, prepareContacts, update};
+}

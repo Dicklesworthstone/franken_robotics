@@ -92,12 +92,13 @@ export function combiDeliveryRoute(
   ];
   const distance = Math.hypot(goal[0] - from[0], goal[1] - from[1]);
   const lateralDock = canSidestep && cargo === "broccoli-stock";
+  const carryDressing = canSidestep && cargo === "side-dressing";
   // Square the long chassis to the passage on open floor. Face south to keep the suspended
   // pan clear of the open leaf while reversing north beside the oven.
   const apron = combiBroadsideApron(obstacles, turnRadiusM)!;
-  if (lateralDock && Math.abs(from[0] - goal[0]) < .06 && from[1] >= apron[1] - .06 &&
+  if ((lateralDock || carryDressing) && Math.abs(from[0] - goal[0]) < .06 && from[1] >= apron[1] - .06 &&
     from[1] <= oven.max_m[1] + .06) return [goal];
-  if (!lateralDock && distance < .50 && from[1] <= goal[1] + .06) return null;
+  if (!lateralDock && !carryDressing && distance < .50 && from[1] <= goal[1] + .06) return null;
   const points: FloorPoint[] = [];
   const freezer = find("walkin-freezer-10x14") ?? find("walkin-freezer-10x14/roof");
   let start = from;
@@ -111,7 +112,17 @@ export function combiDeliveryRoute(
     }
   }
   const aligned = Math.abs(from[1] - aisleY) < .18;
-  if (from[0] < exitX + .04 && !(from[0] >= entryX - .07 && aligned)) {
+  const staging = find("preptable-staging-scale"), lastCart = find("carrier-sealed-3");
+  const outerX = (exitX + warmer.min_m[0]) / 2;
+  if (carryDressing && staging && lastCart && staging.min_m[1] - lastCart.max_m[1] < 2 * turnRadiusM &&
+    from[0] < outerX - .12 && from[1] > aisleY + .22) {
+    // The 0.89 m gap beside the scale table admits the body but cannot turn the loaded arm.
+    // Cross north of the steel before following the east side of the speed racks.
+    const top: FloorPoint = [outerX, Math.max(staging.max_m[1], north.max_m[1]) + turnRadiusM + .18];
+    const prefix = pathTo(start, top);
+    if (!prefix.length && Math.hypot(start[0] - top[0], start[1] - top[1]) > .10) return [];
+    points.push(...prefix, [outerX, aisleY]);
+  } else if (from[0] < exitX + .04 && !(from[0] >= entryX - .07 && aligned)) {
     const prefix = pathTo(start, gate);
     if (!prefix.length && Math.hypot(start[0] - gate[0], start[1] - gate[1]) > .10) return [];
     points.push(...prefix);
@@ -120,7 +131,7 @@ export function combiDeliveryRoute(
   if (!points.length && from[0] >= exitX + .04 && (besideRack || from[1] > goal[1] + .22)) {
     // Align the loaded chassis north of the rack before following its east edge. A diagonal
     // shortcut to the centre of the passage steers the suspended GN pan through the top corner.
-    const outer: FloorPoint = [(exitX + warmer.min_m[0]) / 2, aisleY];
+    const outer: FloorPoint = [outerX, aisleY];
     const approach: FloorPoint = [outer[0], north.max_m[1] + turnRadiusM + .24];
     const inPassage = Math.abs(from[0] - outer[0]) < .12 && from[1] < approach[1];
     if (!inPassage) {
@@ -133,8 +144,8 @@ export function combiDeliveryRoute(
   } else if (!lateralDock && (points.length || from[0] < turn[0] - .13)) {
     points.push(turn);
   }
-  if (lateralDock) {
-    return [...points, apron, goal];
+  if (lateralDock || carryDressing) {
+    return [...points, [goal[0], apron[1]], goal];
   }
   // Stop before the pasta cook's station when raising the compact carrier at its external apron.
   if (caddyLift) return [...points, goal];
@@ -155,12 +166,49 @@ export function combiBroadsideApron(obstacles: readonly KitchenAabb[], turnRadiu
   return [(warmer.max_m[0] + oven.min_m[0]) / 2, Math.min(oven.min_m[1], warmer.min_m[1]) - turnRadiusM - .10];
 }
 
+/** Clear the door and the adjacent warming cabinets before an unloaded carrier turns back to its station. */
+export function combiServiceExit(
+  obstacles: readonly KitchenAabb[],
+  stance: FloorPoint,
+  chassis: { halfX: number; halfY: number; broadside: boolean },
+  crew: readonly KitchenAabb[],
+): [FloorPoint, FloorPoint] | null {
+  const south = obstacles.find(w => w.id === "speedrack-7"), north = obstacles.find(w => w.id === "speedrack-8");
+  const warmer = obstacles.find(w => w.id === "holding-cab-1");
+  if (!south || !north || !warmer) return null;
+  const centre = (south.max_m[1] + north.min_m[1]) / 2;
+  // The dog crosses with its full length across the aisle. Clear the warmer and any
+  // stationary cook's projected feet before starting the lateral motion.
+  let aisle = Math.min(centre, warmer.min_m[1] - chassis.halfY - .12);
+  const end = chassis.broadside ? warmer.min_m[0] : (north.max_m[0] + warmer.min_m[0]) / 2;
+  for (const person of [...crew].sort((a, b) => b.min_m[1] - a.min_m[1])) {
+    if (person.min_m[0] > stance[0] + chassis.halfX + .08 || person.max_m[0] < end - chassis.halfX - .08 ||
+      person.max_m[1] < aisle - chassis.halfY - .08 || person.min_m[1] > aisle + chassis.halfY + .08) continue;
+    aisle = Math.min(aisle, person.min_m[1] - chassis.halfY - .08);
+  }
+  return [[stance[0], aisle], [end, aisle]];
+}
+
+/** An empty cook backs away from the occupied cooking line before turning toward the oven. */
+export function combiCookExit(
+  range: KitchenAabb, oven: KitchenAabb, from: FloorPoint, restFrontX: number,
+): { point: FloorPoint; backing: boolean } | null {
+  if (from[1] < range.min_m[1] - .50 || from[1] >= oven.min_m[1] - .55 || from[0] <= range.min_m[0] - 1.10) return null;
+  // A P95 cook's relaxed hand passes the tipping cradle and the protruding burner knobs here.
+  const lane = Math.min(range.min_m[0], restFrontX) - .40;
+  const backing = from[0] > lane + .035;
+  return { point: [lane, backing ? from[1] : oven.min_m[1] - .50], backing };
+}
+
 // Relative to FrankenSim's pan_seat_mid_rail. X points toward the oven back, Z toward the control bank.
 const troughSeat = { along: 0, across: -0.183, raise: 0.004 };
 // Slide the 305 mm pan 25 mm beyond the trough centre. Its fixed front handling bar
 // then clears the inner face of the original closed glass by more than 20 mm.
 export const steamPanSeat = { ...troughSeat, across: troughSeat.across + .025 };
 export const dressingSeat = { along: 0.366, across: -0.218, raise: 0.238 };
+// When the robot squares the caddy on the rack, the raised bail projects 164 mm
+// forward. The deeper insertion leaves the glass and pull free to pass it.
+export const squareCaddyInsertionM = .043;
 /** Heights of the accepted cook pinch while carrying the pan under the control bank or
  * the caddy above its landing shelf. Include the two rigid bail heights in both measurements. */
 export function combiTransitPinchM(cargo: "broccoli-stock" | "side-dressing", dock: MealDock): number {

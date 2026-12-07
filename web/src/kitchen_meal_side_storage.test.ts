@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Scene, Vector3 } from "three";
+import { Box3, Group, Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -8,9 +8,9 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
-import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
+import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
-import { combiBroadsideApron, combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry } from "./kitchen/meal_combi";
+import { combiBroadsideApron, combiCookExit, combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry, combiSeat, combiServiceExit, squareCaddyInsertionM } from "./kitchen/meal_combi";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
@@ -160,6 +160,30 @@ test("the loaded arm-dog turns broadside before backing through the measured com
   expect(fleet.isTaskDocked(dog.id)).toBe(true);
 });
 
+test("the loaded Optimus takes the north end of the scale before turning toward the caddy bay", () => {
+  const layout = manifestFromKitchenFiles(metadata, manifest), walls = layout.static_aabbs;
+  const box = (id: string) => walls.find(w => w.id === id)!;
+  const cart = box("carrier-sealed-3"), table = box("preptable-staging-scale"), rack = box("speedrack-8");
+  const radius = .67, goal: [number, number] = [13.90754, 9.7875];
+  expect(table.min_m[1] - cart.max_m[1]).toBeLessThan(2 * radius);
+  const walk = new KitchenWalkMap(layout.room_width_m, layout.room_depth_m, walls, .48, 1.85);
+  // The carrying route begins after the contact-accepted backstep from the drainboard.
+  const clearedSink: [number, number] = [2.294585, 17.687156];
+  expect(walk.clear(stations.sink.approach, stations.sink.approach)).toBe(false);
+  expect(walk.clear(clearedSink, clearedSink)).toBe(true);
+  const route = combiDeliveryRoute(walls, clearedSink, goal, radius,
+    (a, b) => walk.route(a, b), undefined, "side-dressing", true)!;
+  const passage = (rack.max_m[0] + box("holding-cab-1").min_m[0]) / 2;
+  const north = route.findIndex(p => Math.abs(p[0] - passage) < 1e-6 && p[1] > table.max_m[1] + radius);
+  expect(north).toBeGreaterThanOrEqual(0);
+  expect(route[north + 1]![0]).toBeCloseTo(passage, 8);
+  expect(route[north + 1]![1]).toBeLessThan(rack.min_m[1]);
+  expect(route.at(-2)![0]).toBeCloseTo(goal[0], 8);
+  expect(box("combi-rollin-1").min_m[1] - route.at(-2)![1]).toBeGreaterThan(radius);
+  expect(combiDeliveryRoute(walls, route.at(-2)!, goal, radius, (a, b) => walk.route(a, b),
+    undefined, "side-dressing", true)).toEqual([goal]);
+});
+
 async function startColdStores(mode: "human" | "hybrid") {
   expect(await initKitchenWasm()).toBeTruthy();
   const b = new KitchenMealService(stations, lab, mode, "soup-and-broccoli", "storage");
@@ -185,6 +209,59 @@ async function startColdStores(mode: "human" | "hybrid") {
   cell.start(mode, "soup-and-broccoli", b);
   return { b, cell, controller, props, contacts, cadFleet };
 }
+
+test("the fitted combi door catches a shallow caddy bail and seals around the fully inserted caddy", async () => {
+  const { controller, contacts, props, cadFleet } = await startColdStores("human");
+  const frame = controller.snapshot(), caddy = props.cargo.get("side-dressing")!;
+  const moveDoor = (open: boolean, loaded: boolean) => {
+    const cargo = loaded ? [{ id: "side-dressing", mesh: caddy, holder: null }] : [];
+    for (let tick = 0; tick < 120; tick++) {
+      contacts.resolve(cadFleet, frame, frame, [], () => {}, cargo, new Map(), 1 / 30, open ? ["combi_door"] : []);
+    }
+  };
+  moveDoor(true, false);
+  expect(contacts.applianceDoors().combi!).toBeGreaterThan(2.30);
+  // Accepted shallow deposit: the 18 mm bail stopped the real door 0.0074 rad short of its seal.
+  caddy.position.set(14.591235805, 1.164749999, -9.970506891);
+  caddy.rotation.y = .000040543;
+  caddy.updateWorldMatrix(true, true);
+  moveDoor(false, true);
+  expect(contacts.applianceHeat().steamOn).toBe(false);
+  const door = contacts.last!.agents.get("fx_combi_rollin_1_cavity_door")!;
+  expect(door.contacts.some(c => c.b.fixture === "vessel:side-dressing")).toBe(true);
+  combiSeat(caddy, stations.combi, true);
+  const yaw = stations.combi.yaw;
+  caddy.position.x += squareCaddyInsertionM * Math.cos(yaw);
+  caddy.position.z -= squareCaddyInsertionM * Math.sin(yaw);
+  caddy.updateWorldMatrix(true, true);
+  moveDoor(false, true);
+  expect(contacts.applianceDoors().combi!).toBeLessThan(.005);
+  expect(contacts.applianceHeat().steamOn).toBe(true);
+});
+
+test("the empty dog clears a cook's shoe before crossing the warmer, and the cook clears the real tipping rest before turning", async () => {
+  const { props, controller } = await startColdStores("human"), walls = controller.map.static_aabbs;
+  const dog = ARCHETYPE_CATALOG["quad-arm"]!, stance: [number, number] = [13.83834, 10.32370];
+  const chassis = { halfX: dog.hull_half_wid_m, halfY: dog.hull_half_len_m, broadside: true };
+  // The CCD witness on the accepted left foot during an otherwise empty westbound exit.
+  const shoe: KitchenAabb = { id: "chef-line/foot_L", min_m: [12.79754, 9.41531, .03664], max_m: [12.79754, 9.41531, .03664] };
+  const open = combiServiceExit(walls, stance, chassis, [])!, occupied = combiServiceExit(walls, stance, chassis, [shoe])!;
+  expect(open[1][0]).toBeLessThan(shoe.min_m[0]);
+  expect(open[1][1] + chassis.halfY).toBeGreaterThan(shoe.min_m[1]);
+  expect(occupied[0][0]).toBe(stance[0]);
+  expect(occupied[1][1] + chassis.halfY).toBeLessThan(shoe.min_m[1] - .07);
+  const range = walls.find(w => w.id === stations.soup.fixture)!, oven = walls.find(w => w.id === stations.combi.fixture)!;
+  const rim = new Box3().setFromObject(props.vegetablePour.rack).min.x;
+  const from: [number, number] = [13.97760, 7.82855];
+  const back = combiCookExit(range, oven, from, rim)!;
+  expect(back.backing).toBe(true);
+  expect(back.point[1]).toBe(from[1]);
+  expect(rim - back.point[0]).toBeGreaterThan(.39);
+  const aisle = combiCookExit(range, oven, back.point, rim)!;
+  expect(aisle.backing).toBe(false);
+  expect(aisle.point[0]).toBe(back.point[0]);
+  expect(combiCookExit(range, oven, aisle.point, rim)).toBeNull();
+});
 
 test(
   "the cooks take both cold loads, seat the broccoli behind the sealing oven door and wash the citrus",
@@ -278,18 +355,22 @@ test(
   120_000,
 );
 
-test("from raw storage the arm-dog loads the sealing combi and Optimus seats the citrus caddy on the sink drainboard", async () => {
+test("from raw storage the arm-dog loads the combi and Optimus carries the citrus from the cooler through washing to the oven shelf", async () => {
   const { b, cell, controller, props, contacts, cadFleet } = await startColdStores("hybrid");
   const pan = props.cargo.get("broccoli-stock")!, caddy = props.cargo.get("side-lemons")!;
   const dressing = props.cargo.get("side-dressing")!, raised = dressing.getObjectByName("meal_grip_cook")!;
+  const rawBail = caddy.getObjectByName("meal_grip_cook")!;
   const origin = pan.getWorldPosition(new Vector3()), citrusOrigin = caddy.getWorldPosition(new Vector3());
   const pos = new Vector3();
   const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
   let packet = controller.snapshot(), distance = 0, freezerOpen = false, broadside = false;
   let heat = 0, citrusTravelM = 0, coolerOpen = false, drainboardSupport = false, sinkRetreatM = 0;
-  let sinkRoot: [number, number] | undefined;
-  let dressingOrigin: Vector3 | undefined, dressingTravelM = 0, graspedRaisedBail = false;
-  for (let i = 0; i < 4300 * 30 && b.elapsedS < 4300 && !(heat > 0 && sinkRetreatM > .20 && dressingTravelM > 3); i++) {
+  let sinkRoot: [number, number] | undefined, heldRawBail = false;
+  let dressingOrigin: Vector3 | undefined, dressingTravelM = 0, graspedRaisedBail = false, supportedSquare = false;
+  let sealedAfterDressing = false;
+  // The heat step reads the last accepted door angle. Its first positive joules
+  // arrive on the tick after the solver first accepts the fully sealed leaf.
+  for (let i = 0; i < 4300 * 30 && b.elapsedS < 4300 && !(sealedAfterDressing && heat > 0); i++) {
     cell.beforeStep(1 / 30, packet);
     packet = controller.step(1 / 30, idle);
     cell.afterStep(packet);
@@ -302,6 +383,8 @@ test("from raw storage the arm-dog loads the sealing combi and Optimus seats the
     }
     if (b.lots["side-lemons"].holder === "optimus-01") {
       coolerOpen ||= contacts.canCollect("cooler", caddy);
+      heldRawBail ||= cadFleet.workContactReached("optimus-01", rawBail.getWorldPosition(pos), .018) &&
+        !cadFleet.workContactReached("optimus-01", pos, .024);
       citrusTravelM = Math.max(citrusTravelM, citrusOrigin.distanceTo(caddy.getWorldPosition(pos)));
       if (citrusTravelM > 14) drainboardSupport ||= contacts.supportsPlacement("side-lemons", "optimus-01", stations.sink.fixture);
       if (drainboardSupport && !sinkRoot) {
@@ -317,11 +400,20 @@ test("from raw storage the arm-dog loads the sealing combi and Optimus seats the
       dressingTravelM = Math.max(dressingTravelM, dressingOrigin.distanceTo(dressing.getWorldPosition(pos)));
       graspedRaisedBail ||= cadFleet.workContactReached("optimus-01", raised.getWorldPosition(pos), .018) &&
         !cadFleet.workContactReached("optimus-01", pos, .024);
+      if (!supportedSquare && dressingTravelM > 10 && contacts.supportsPlacement("side-dressing", "optimus-01", stations.combi.fixture)) {
+        const axis = new Vector3(1, 0, 0).applyQuaternion(dressing.getWorldQuaternion(new Quaternion()));
+        supportedSquare = Math.cos(Math.atan2(-axis.z, axis.x) - stations.combi.yaw) > Math.cos(.035);
+      }
     }
-    if (contacts.applianceHeat().steamOn) heat = Math.max(heat, b.side.steamHeatJ);
+    if (contacts.applianceHeat().steamOn) {
+      heat = Math.max(heat, b.side.steamHeatJ);
+      sealedAfterDressing ||= b.completed.has("lemon-dressing") && b.lots["side-dressing"].at === "combi" &&
+        !b.lots["side-dressing"].holder;
+    }
   }
   const state = cell.snapshot()!;
-  const diag = JSON.stringify({ assignments: state.assignments, releases: state.releases, contacts: state.contacts.slice(0, 2) });
+  const diag = JSON.stringify({ elapsedS: b.elapsedS, heat, sealedAfterDressing, assignments: state.assignments,
+    releases: state.releases, contacts: state.contacts.slice(0, 2) });
   expect(freezerOpen, diag).toBe(true);
   expect(distance, diag).toBeGreaterThan(8.5);
   expect(broadside, diag).toBe(true);
@@ -329,11 +421,15 @@ test("from raw storage the arm-dog loads the sealing combi and Optimus seats the
   expect(b.lots["broccoli-stock"].holder).toBeNull();
   expect(heat, diag).toBeGreaterThan(0);
   expect(coolerOpen, diag).toBe(true);
+  expect(heldRawBail, diag).toBe(true);
   expect(citrusTravelM, diag).toBeGreaterThan(14);
   expect(drainboardSupport, diag).toBe(true);
   expect(sinkRetreatM, diag).toBeGreaterThan(.20);
   expect(graspedRaisedBail, diag).toBe(true);
-  expect(dressingTravelM, diag).toBeGreaterThan(3);
+  expect(dressingTravelM, diag).toBeGreaterThan(10);
+  expect(supportedSquare, diag).toBe(true);
+  expect(sealedAfterDressing, diag).toBe(true);
+  expect(b.completed.has("lemon-dressing"), diag).toBe(true);
   expect(b.completed.has("lemon-wash"), diag).toBe(true);
   expect(b.lots["side-lemons"].holder).toBeNull();
   expect(b.side.rindKg).toBeGreaterThan(0);

@@ -397,6 +397,8 @@ export class MealWorkcell {
       const withdrawal = this.withdrawals.get(id);
       if (this.releasing.get(id)?.target || withdrawal && !withdrawal.cleared) return "withdrawing";
       if (!b.assignments.has(id)) return "idle";
+      // A queued cook can stand inside the assigned dock without working there.
+      if (this.givingWay.has(id)) return "crossing";
       const dock = this.docks.get(id);
       return dock && Math.hypot(point[0] - dock[0], point[1] - dock[1]) < 0.11 ? "working" : "crossing";
     };

@@ -1,0 +1,216 @@
+import { expect, test } from "bun:test";
+import { Box3, Mesh, Quaternion, Vector3 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { CommissaryFleetController } from "./kitchen/lie_fleet";
+import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
+import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
+import { MealProps } from "./kitchen/meal_props";
+import { KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
+import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { MealUtensil } from "./kitchen/meal_utensils";
+import {
+  kitchenLocalPoseFromThreeMatrix,
+  type RigidPose,
+  solidGap,
+  type SolidShape,
+  type Vec3,
+} from "./kitchen/spatial_contacts";
+import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
+
+const dir = new URL("../static/kitchen/", import.meta.url);
+const asset = (path: string) => Bun.file(new URL(path, dir));
+const loader = new GLTFLoader();
+const model = async (path: string) => (await loader.parseAsync(await asset(path).arrayBuffer(), "")).scene;
+const scene = await asset("assets/commissary_catering_3200.scene3d.v1.json").json();
+const stations = mealStations(scene.fixtures);
+const rig = parseStaffManifest(await asset("staff/staff_rig_manifest.json").json());
+engine.initSync({ module: await asset("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+const lab = measureKitchenLab(engine);
+const newProps = () => MealProps.load(stations, (id) => model("meal/" + id + ".glb"));
+const asThree = (p: Vec3) => new Vector3(p[0], p[2], -p[1]);
+
+function atJob(job: "knife" | "serve") {
+  const batch = new KitchenMealService(stations, lab, "human", "soup-and-broccoli");
+  const cook: MealWorker = {
+    id: "chef-prep",
+    role: "cook",
+    position: [0, 0],
+    atDock: () => true,
+    handReady: (a) => a.id !== job,
+  };
+  for (let s = 0; s < 12000; s++) {
+    batch.advance(1, [cook]);
+    const a = batch.assignments.get(cook.id);
+    if (a?.id === job) return { batch, a };
+  }
+  throw new Error("Meal dispatcher did not reach " + job);
+}
+
+function clearance(a: SolidShape[], poseA: RigidPose | null, b: SolidShape[], poseB: RigidPose | null) {
+  let gap = Infinity;
+  for (const x of a) for (const y of b) gap = Math.min(gap, solidGap(x, poseA, y, poseB).gap);
+  return gap;
+}
+
+for (const job of ["knife", "serve"] as const) {
+  test(
+    "a P50 grasps, lifts and lowers the catalog " + (job === "knife" ? "chef knife" : "ladle") +
+      " at its physical rack in the original commissary",
+    async () => {
+      const { batch, a } = atJob(job), props = await newProps();
+      props.update(batch);
+      const contacts = new ServiceContacts(await model("assets/commissary_catering_3200.glb"));
+      const cad = new KitchenCadFleet(), fleet = new CommissaryFleetController(undefined, "service");
+      fleet.startServiceShift("human");
+      const packet = fleet.snapshot(), crew = new KitchenStaffCrew(rig), dt = 1 / 30;
+      const plan = props.tools.plan(batch, a)!, id = plan.toolId, park = plan.target.clone();
+      const mesh = props.physical(batch).find((p) => p.id === id)!.mesh;
+      const rack = props.physical(batch).find((p) => p.id === id + "-rest")!.mesh;
+      const metal = visibleSolids(mesh),
+        rails = visibleSolids(rack),
+        rackPose = kitchenLocalPoseFromThreeMatrix(rack.matrixWorld);
+      const tableId = job === "knife" ? "preptable-prep-3" : stations.pass.fixture;
+      const fixture = scene.fixtures.find((f: { fixture_id: string }) =>
+        f.fixture_id === tableId
+      ).world_aabb_m;
+      const goal = { x: plan.stancePoint.x, y: fixture.min_m[1] - 0.315, yaw: stations[a.station].yaw };
+      let seq = 0, carriedFrames = 0;
+      function move(point: Vector3, arrived: (hand: Vector3) => boolean, observe = false) {
+        crew.dispatch({
+          staff_id: a.worker,
+          preset: "p50",
+          seq: ++seq,
+          ...(seq === 1 ? { at: goal } : {}),
+          goal,
+          activity: "prep",
+          gesture: "touch",
+          work_point: { x: point.x, y: -point.z, z: point.y },
+        });
+        for (let i = 0; i < 100; i++) {
+          const motions = crew.propose(dt), physical = props.physical(batch, motions);
+          contacts.resolve(
+            cad,
+            packet,
+            packet,
+            motions,
+            () => {},
+            physical,
+            new Map([[a.worker, id]]),
+            dt,
+            [],
+          );
+          const accepted = contacts.last!.agents.get(a.worker)!;
+          if (accepted.carried[id]) {
+            props.accept(id, accepted.carried[id]!);
+            carriedFrames++;
+          }
+          crew.commitFraction(a.worker, accepted.fraction);
+          const f = crew.frames()[0]!, hand = asThree(f.sockets.pinch_grip_R);
+          if (observe) props.tools.observe(batch, a, f);
+          if (arrived(hand)) return;
+        }
+        throw new Error(
+          id + " failed to reach " + point.toArray() + "; contacts " +
+            JSON.stringify(contacts.last?.contacts),
+        );
+      }
+      const initialGap = clearance(metal, kitchenLocalPoseFromThreeMatrix(mesh.matrixWorld), rails, rackPose);
+      expect(initialGap).toBeGreaterThan(-0.002);
+      expect(initialGap).toBeLessThan(0.0016);
+      const high = park.clone();
+      high.y += 0.14;
+      const near = (p: Vector3, r = 0.025) => (hand: Vector3) => hand.distanceTo(p) < r;
+      const approach = new Vector3(goal.x, high.y, -goal.y - 0.20);
+      move(approach, near(approach));
+      move(high, near(high));
+      move(park, () => Boolean(props.tools.plan(batch, a)?.held), true);
+      const grip = mesh.getWorldPosition(new Vector3()),
+        hand = asThree(crew.frames()[0]!.sockets.pinch_grip_R);
+      expect(hand.distanceTo(grip)).toBeLessThanOrEqual(0.018);
+      expect(props.physical(batch).find((p) => p.id === id)?.holder).toBe(a.worker);
+      // Command an independent vertical return while maintaining custody, as when placing a clean implement
+      // back without preparing a serving. Every intermediate metal pose must be returned by ServiceContacts.
+      move(high, near(high, 0.015));
+      expect(mesh.getWorldPosition(new Vector3()).y - park.y).toBeGreaterThan(0.12);
+      expect(clearance(metal, kitchenLocalPoseFromThreeMatrix(mesh.matrixWorld), rails, rackPose))
+        .toBeGreaterThan(0.09);
+      move(park, () => mesh.getWorldPosition(new Vector3()).distanceTo(park) < 0.004);
+      const seated = clearance(metal, kitchenLocalPoseFromThreeMatrix(mesh.matrixWorld), rails, rackPose);
+      expect(seated).toBeGreaterThan(-0.002);
+      expect(seated).toBeLessThan(0.002);
+      expect(carriedFrames).toBeGreaterThan(4);
+      expect(contacts.last!.stats.staticSolids).toBeGreaterThan(1000);
+    },
+  );
+}
+
+test("stockpots and the opened hotel pans admit a ladle through their original rims and retain a solid floor", async () => {
+  const { batch } = atJob("serve"), props = await newProps();
+  props.update(batch);
+  const spoon = await MealUtensil.load("ladle", (id) => model("meal/" + id + ".glb")),
+    metal = visibleSolids(spoon.mesh);
+  const turn = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 1.4);
+  const insertion: RigidPose = { p: [0, 0, 0], q: [turn.x, -turn.z, turn.y, turn.w] };
+  for (
+    const [id, depths] of [
+      ["stockpot-soup", [0.050, 0.105, 0.180, 0.230]],
+      ["stockpot-pasta", [0.050, 0.100, 0.135, 0.165]],
+      ["soup-pan", [0.026, 0.052, 0.085]],
+      ["pasta-pan", [0.026, 0.052, 0.085]],
+      ["side-pan", [0.026, 0.045]],
+    ] as const
+  ) {
+    const mesh = props.physical(batch).find((p) => p.id === id)!.mesh, solids = visibleSolids(mesh);
+    const gap = (center: Vec3, r: number) =>
+      clearance([{ kind: "sphere", c: center, r }], null, solids, null);
+    expect(gap([0, 0, 0.003], 0.007), id + " floor").toBeLessThan(-0.002);
+    for (const z of depths) expect(gap([0, 0, z], 0.007), id + " interior at " + z).toBeGreaterThan(0.012);
+    // Lower the entire original eight-ounce ladle at a steep angle into the open centre. The small probe
+    // above locates each steel wall independently; this pass exercises the bowl and the full handle together.
+    const insert = (height: number) => {
+      const p = spoon.pinchForWorkPoint(new Vector3(0, height, 0), insertion, new Vector3());
+      return clearance(metal, { p: [p.x, -p.z, p.y], q: insertion.q }, solids, null);
+    };
+    expect(insert(0.09), id + " admits metal bowl and handle").toBeGreaterThan(0.016);
+    expect(insert(0.04), id + " stops the same ladle on the floor").toBeLessThan(-0.005);
+    if (id.startsWith("stockpot")) {
+      const catalogDisks: Mesh[] = [];
+      mesh.traverse((n) => {
+        if (n instanceof Mesh && ["liquid_water_clear", "foam_bikerman_white"].includes(n.material.name)) {
+          catalogDisks.push(n);
+        }
+      });
+      expect(catalogDisks).toHaveLength(2);
+      expect(catalogDisks.every((d) => !d.visible && d.userData.liquid)).toBe(true);
+    }
+  }
+});
+
+test("the weighed produce and handling bar leave the brush and both knife supports clear on the board approach", async () => {
+  const { batch } = atJob("knife"), props = await newProps();
+  props.update(batch);
+  const produce = props.cargo.get("produce")!;
+  const parts = props.physical(batch).filter((p) =>
+    p.id === "prep-knife" || p.id === "prep-knife-rest" || p.id === "board-brush"
+  );
+  expect(parts).toHaveLength(3);
+  const table =
+    scene.fixtures.find((f: { fixture_id: string }) => f.fixture_id === "preptable-prep-3").world_aabb_m;
+  const steel = parts.find((p) => p.id === "board-brush")!.mesh.getObjectByName("brush drainer")!;
+  expect(new Box3().setFromObject(steel, true).min.y).toBeCloseTo(table.max_m[2], 5);
+  // Actual pre-setdown pose from the live hybrid transfer, including its accepted tray yaw.
+  const captured: RigidPose = { p: [1.687955, 13.930436, 1.029301], q: [0, 0, -0.794681, -0.607027] };
+  const seat = kitchenLocalPoseFromThreeMatrix(produce.matrixWorld), tray = visibleSolids(produce);
+  for (const p of parts) {
+    for (const pose of [captured, seat]) {
+      const separation = clearance(
+        tray,
+        pose,
+        visibleSolids(p.mesh),
+        kitchenLocalPoseFromThreeMatrix(p.mesh.matrixWorld),
+      );
+      expect(separation, p.id + " beside the produce").toBeGreaterThan(0.06);
+    }
+  }
+});

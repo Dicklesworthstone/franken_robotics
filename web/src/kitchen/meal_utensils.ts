@@ -1,11 +1,11 @@
-import { Box3, Group, Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "three";
+import { Box3, BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
 import { shapesFromObject, type LinkMotion, type RigidPose, type Vec3 } from "./spatial_contacts";
 
 export type MealUtensilKind="knife"|"ladle";
-export type UtensilUse="chop"|"stir"|"scoop"|"pour";
-type Socket="pinch_grip_R"|"grip_R"|"claw_zone_L"|"pour_target"|"blade_edge"|"blade_tip"|"blade_heel";
+export type UtensilUse="chop"|"stir"|"scoop"|"pour"|"carry";
+type Socket="pinch_grip_R"|"grip_R"|"claw_zone_L"|"pour_target"|"blade_edge"|"blade_belly"|"blade_tip"|"blade_heel";
 type HandFrame={root:Pick<StaffFrame["root"],"yaw">;sockets:Pick<StaffFrame["sockets"],"pinch_grip_R"|"grip_R">};
 const up=new Vector3(0,1,0), one=new Vector3(1,1,1);
 const clamp=(n:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,n));
@@ -18,7 +18,7 @@ const asThreeRotation=(p:RigidPose)=>new Quaternion(p.q[0],p.q[2],-p.q[1],p.q[3]
 const catalog:Record<MealUtensilKind,{id:string; grip:Socket; sockets:Partial<Record<Socket,Vec3>>}>={
   knife:{id:"NSF-CHEF-KNIFE-8IN",grip:"pinch_grip_R",sockets:{
     pinch_grip_R:[0.02496,0.22975,0.011],grip_R:[0.02496,0.29275,0.011],claw_zone_L:[0.024,0.0762125,0.011],
-    blade_tip:[0,0,0.011],blade_edge:[0,0.108875,0.011],blade_heel:[0,0.21775,0.011]}},
+    blade_tip:[0,0,0.011],blade_belly:[0,0.033,0.011],blade_edge:[0,0.108875,0.011],blade_heel:[0,0.21775,0.011]}},
   ladle:{id:"NSF-LADLE-8OZ",grip:"grip_R",sockets:{grip_R:[0.051,0.2769,0.062],pour_target:[0.051,0.051,0.048]}},
 };
 
@@ -70,7 +70,9 @@ export class MealUtensil {
     } else {
       const line=pinch.clone().sub(lower);
       const inclination=Math.atan2(line.y,Math.hypot(line.x,line.z));
-      dip=use==="stir"?1.08:use==="pour"?0.20:clamp(1.42-inclination,-0.08,0.90);
+      // When walking, keep the forward end slightly raised and unrolled. The half-filled ladle stays
+      // upright and follows the cook's facing as the arm clears the vessel's side and adjacent bowls.
+      dip=use==="carry"?-0.12:use==="stir"?1.08:use==="pour"?0.20:clamp(1.42-inclination,0.37,0.68);
       if(use==="pour")roll=clamp(0.82+0.40*inclination,0.75,1.32);
     }
     const forward=fwd.multiplyScalar(Math.cos(dip)).addScaledVector(up,-Math.sin(dip));
@@ -95,9 +97,38 @@ export class MealUtensil {
     return asKitchenPose(surface.clone().sub(support.applyQuaternion(q)),q);
   }
 
+  /** Support the blade on an encapsulated magnetic rail, or the bowl in a two-saddle ladle stand.
+   * In both cases the actual pinch hangs free of the stand, high enough for the cook's posed palm. */
+  rack(surface:Vector3,yaw:number){
+    const knife=this.kind==="knife",rack=new Group();
+    const pose=this.parkedPose(surface.clone().addScaledVector(up,knife?0.142:0.105),yaw);
+    const origin=inThree(pose.p),bottom=surface.y-origin.y;
+    const steel=new MeshStandardMaterial({color:0xa0b2b9,roughness:0.33,metalness:0.7});
+    const liner=new MeshStandardMaterial({color:knife?0x394543:0x49484b,roughness:0.67});
+    function box(w:number,h:number,d:number,x:number,y:number,z:number,mat:MeshStandardMaterial,name:string){
+      const m=new Mesh(new BoxGeometry(w,h,d),mat);m.name=name;m.position.set(x,y,z);rack.add(m);return m;
+    }
+    const supports=knife?[0.130,0.190]:[0.200,0.244],mid=(supports[0]!+supports[1]!)/2;
+    box(knife?0.073:0.096,0.005,knife?0.152:0.121,0,bottom+0.0025,mid,steel,"counter shoe");
+    this.mesh.updateWorldMatrix(true,true);
+    const inverse=this.mesh.matrixWorld.clone().invert(),worldUp=up.clone().transformDirection(this.mesh.matrixWorld);
+    for(const z of supports){
+      // Measure the underside of the published GLB at each support instead of assuming a blade gauge or bowl depth.
+      const rayStart=this.mesh.localToWorld(new Vector3(0,this.bounds.min.y-0.02,z));
+      const hit=new Raycaster(rayStart,worldUp).intersectObject(this.mesh,true)[0];
+      if(!hit)throw new Error("No catalog utensil over its support");
+      const underside=hit.point.applyMatrix4(inverse).y,postHeight=underside-bottom-0.014;
+      for(const x of [-0.017,0.017])box(0.007,postHeight,0.010,x,bottom+0.005+postHeight/2,z,steel,"rack support");
+      box(knife?0.050:0.045,0.006,0.016,0,underside-0.006,z,steel,"saddle backing");
+      box(knife?0.048:0.044,0.003,0.015,0,underside-0.0015,z,liner,knife?"magnetic blade rail":"bowl seat");
+    }
+    rack.position.copy(origin);rack.quaternion.copy(asThreeRotation(pose));
+    return {rack,pose};
+  }
+
   /** Hand target for an actual tool edge or bowl rim to reach a desired Three world point at this orientation. */
-  pinchForWorkPoint(target:Vector3,pose:RigidPose,out:Vector3) {
-    const local=this.socket(this.kind==="knife"?"blade_edge":"pour_target").position;
+  pinchForWorkPoint(target:Vector3,pose:RigidPose,out:Vector3,point:Socket=this.kind==="knife"?"blade_edge":"pour_target") {
+    const local=this.socket(point).position;
     return out.copy(local).applyQuaternion(asThreeRotation(pose)).negate().add(target);
   }
 

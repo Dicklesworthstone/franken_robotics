@@ -94,7 +94,7 @@ export class MealProps {
   private family=new Group();
   private bowls:{soup:Group;side:Group;liquid:Mesh;pasta:InstancedMesh;kg:number}[]=[];
   private panFood=new Map<"soup"|"pasta",Mesh>();
-  private soupSurface:Mesh; private pastaContents:Group;
+  private soupSurface:Mesh; private pastaWater:Mesh;private pastaContents:Group;
   private rinse=new MealRinse();
   private fillerValve:Object3D;private boardHandle:Object3D;private waterStream:Mesh;
   private fixed:PhysicalProp[]=[];
@@ -139,10 +139,20 @@ export class MealProps {
       this.place(pot,dock,0,0);this.root.add(pot);
       this.fixed.push({id:dock===stations.soup?"stockpot-soup":"stockpot-pasta",mesh:pot,holder:null});
       // Both published stockpots include a separate, removable lid.
-      pot.traverse(node=>{if(node.name.toLowerCase().includes("lid"))node.visible=false;});
+      pot.traverse(node=>{
+        if(node.name.toLowerCase().includes("lid"))node.visible=false;
+        // FrankenSim's static catalog preview freezes a water disk and a foam disk at 72/77% of pot height.
+        // Our measured batch provides those levels. Neither preview disk is steel an entering ladle can hit.
+        if(node instanceof Mesh && ["liquid_water_clear","foam_bikerman_white"].includes(node.material.name)){
+          node.visible=false;node.userData.liquid=true;
+        }
+      });
     }
-    this.soupSurface=part(soupPot,new CylinderGeometry(0.124,0.123,0.009,28),tomatoRed,0,0.055,0);
+    this.soupSurface=part(soupPot,new CylinderGeometry(0.147,0.146,0.003,28),tomatoRed,0,0.015,0);
     this.soupSurface.userData.liquid=true;
+    const water=new MeshStandardMaterial({color:0x82adb8,roughness:0.15,transparent:true,opacity:0.53,depthWrite:false});
+    this.pastaWater=part(pastaPot,new CylinderGeometry(0.113,0.112,0.003,28),water,0,0.015,0);
+    this.pastaWater.name="measured pasta water";this.pastaWater.userData.liquid=true;
     this.pastaContents=new Group();
     const elbows=new InstancedMesh(new TorusGeometry(0.009,0.0038,6,8,Math.PI*1.24),yellow,45),matrix=new Matrix4();
     for(let i=0;i<45;i++){
@@ -166,10 +176,16 @@ export class MealProps {
     }
     this.fixed.push({id:"rinse-sprayer",mesh:this.rinse.equipment,holder:null});
     const boardBrush=new Group(),bristles=material(0xe5d7be);
-    box(boardBrush,[0.092,0.024,0.060],bristles,0,0.012,0);
-    part(boardBrush,new CylinderGeometry(0.014,0.018,0.090,10),material(0x9ca584),0,0.063,0);
-    this.boardHandle=part(boardBrush,new SphereGeometry(0.025,12,10),material(0x8a9a86),0,0.115,0);
-    this.place(boardBrush,stations.board,-0.09,-0.09);this.root.add(boardBrush);this.fixed.push({id:"board-brush",mesh:boardBrush,holder:null});
+    // A removable drip saucer stands on the steel to the right of the HDPE board and the catalog knife.
+    // Two rails support the brush clear of the drippings and leave its knob exposed to the cook.
+    box(boardBrush,[0.108,0.004,0.083],bowlSteel,0,0.002,0).name="brush drainer";
+    for(const z of [-0.023,0.023])box(boardBrush,[0.098,0.008,0.005],bowlSteel,0,0.008,z);
+    box(boardBrush,[0.092,0.024,0.060],bristles,0,0.024,0);
+    part(boardBrush,new CylinderGeometry(0.014,0.018,0.090,10),material(0x9ca584),0,0.075,0);
+    this.boardHandle=part(boardBrush,new SphereGeometry(0.025,12,10),material(0x8a9a86),0,0.127,0);
+    this.place(boardBrush,stations.board,0.70,-0.18);
+    boardBrush.position.y=stations.board.work[2]-0.019; // The catalog board is 19 mm thick on this tabletop.
+    this.root.add(boardBrush);this.fixed.push({id:"board-brush",mesh:boardBrush,holder:null});
     // The OEM flush-mounted aluminum shelf replaces part of the source prep tabletop. Its top shares the
     // existing fixture's measured support plane. The thermostat and pilot light sit on the aisle-side apron.
     const heater=new Group(),height=servingShelf.heightM;
@@ -202,15 +218,33 @@ export class MealProps {
       this.bowls.push({soup:dish,side,liquid,pasta:servedPasta,kg:-1});
     }
     this.root.add(this.family);
-    const rest=new Group();
-    box(rest,[0.365,0.006,0.106],steel,0,-0.003,0);
-    this.place(rest,stations.pass,0.553,0.158);this.root.add(rest);
-    this.fixed.push({id:"service-ladle-rest",mesh:rest,holder:null});
-    const knifeSeat=new Group();this.place(knifeSeat,stations.board,-0.225,0.025);
+    const rackPoint=new Object3D();this.place(rackPoint,stations.pass,0.553,0.070);
+    rackPoint.position.y=stations.pass.work[2];const ladleSeat=ladle.rack(rackPoint.position,stations.pass.yaw);
+    // The transfer arm approaches the board from the aisle with a 0.30 m tray.
+    // Keep the knife on the exposed steel at the left end, outside that swept load.
+    this.place(rackPoint,stations.board,-0.433,-0.075);
+    rackPoint.position.y=boardBrush.position.y;const knifeSeat=knife.rack(rackPoint.position,stations.board.yaw);
+    this.root.add(knifeSeat.rack,ladleSeat.rack);
+    this.fixed.push({id:"prep-knife-rest",mesh:knifeSeat.rack,holder:null},{id:"service-ladle-rest",mesh:ladleSeat.rack,holder:null});
     this.root.add(knife.mesh,ladle.mesh);
-    this.tools=new MealToolsWork({"prep-knife":{tool:knife,park:knife.parkedPose(knifeSeat.position,stations.board.yaw)},
-      "service-ladle":{tool:ladle,park:ladle.parkedPose(rest.position,stations.pass.yaw)}},{
+    this.tools=new MealToolsWork({"prep-knife":{tool:knife,park:knifeSeat.pose},
+      "service-ladle":{tool:ladle,park:ladleSeat.pose}},{
       boardY:()=>this.whole.getObjectByName("prep-board-insert")!.localToWorld(new Vector3(0,0.0075,0)).y,
+      stancePoint:(job,c,ordinal,phase)=>{
+        if(job==="knife")return knifeSeat.rack.getWorldPosition(new Vector3()).lerp(
+          this.whole.getObjectByName("carrot-on-board")!.getWorldPosition(new Vector3()),0.55);
+        if(phase==="rack")return ladleSeat.rack.getWorldPosition(new Vector3());
+        const dish=this.bowls[Math.min(4,Math.floor(ordinal/5))]!;
+        const source=c==="broccoli"?this.cargo.get("side-pan")!.getWorldPosition(new Vector3()):
+          this.cargo.get("soup-pan")!.getWorldPosition(new Vector3()).lerp(this.cargo.get("pasta-pan")!.getWorldPosition(new Vector3()),0.5);
+        const dest=(c==="broccoli"?dish.side:dish.soup).getWorldPosition(new Vector3());
+        // A cook can reach adjacent pans and bowls from the same position. Only step down the counter
+        // when their lateral separation exceeds a comfortable two-sided arm sweep.
+        const tangent=new Vector3(Math.sin(stations.pass.yaw),0,Math.cos(stations.pass.yaw));
+        const distance=Math.abs(dest.clone().sub(source).dot(tangent));
+        if(distance<=0.50)return source.lerp(dest,0.5);
+        return phase==="scoop"?source:dest;
+      },
       foodPoint:(job,c,ordinal,receiving)=>{
         if(job==="knife")return this.whole.getObjectByName("carrot-on-board")!.getWorldPosition(new Vector3());
         if(receiving){
@@ -295,7 +329,10 @@ export class MealProps {
       food.position.y=0.006+Math.min(0.087,total/(1000*0.285*0.227));food.visible=total>0;
     }
     this.soupSurface.visible=batch.soup.contentsKg>0 && batch.lots["soup-pan"].kg===0;
-    this.soupSurface.position.y=0.029+Math.min(0.17,batch.soup.contentsKg*0.017);
+    // Catalog inside radius is 0.955 times the pot's nominal radius. Model the stirred food near 1 kg/L.
+    this.soupSurface.position.y=0.012+Math.min(0.236,(batch.soup.waterKg+batch.soup.foodKg)/(1000*Math.PI*0.148**2));
+    this.pastaWater.visible=batch.pasta.waterKg>0&&!batch.completed.has("drain");
+    this.pastaWater.position.y=0.012+Math.min(0.155,(batch.pasta.waterKg+batch.pasta.foodKg)/(1000*Math.PI*0.1146**2));
     this.pastaContents.visible=batch.completed.has("pasta-in")&&!batch.completed.has("drain");
     this.waterStream.visible=batch.fillingWater;
     for(const [id,node] of this.cargo) {

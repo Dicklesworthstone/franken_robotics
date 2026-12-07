@@ -35,7 +35,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
   const actor=new KitchenStaffCrew(rig),keys=new Set<string>();
   const dt=1/30,poses=new Map<string,Vector3>();
   let last="",receipt="",seq=0,anyContact=false,released=false,heldOnce=false,blockedChecked=false;
-  let peakW=0,minPourC=Infinity;
+  let peakW=0,minPourC=Infinity,frozenCutChecked=false;
   const start=b.elapsedS,electricity=()=>b.soup.passHeatJ+b.pasta.passHeatJ+b.side.passHeatJ;
   for(let i=0;i<limit;i++){
     p.update(b);
@@ -66,6 +66,10 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
     actor.commitFraction(a.worker,1);
     const f=actor.frames()[0]!,before=b.portionsServed("soup")+b.portionsServed("pasta")+b.portionsServed("broccoli");
     const ready=p.tools.observe(b,a,f)===true;
+    if(a.id==="knife"&&ready&&plan.key.includes("/work/")&&!frozenCutChecked){
+      // Redisplaying the same accepted frame after a completely clipped sweep cannot keep feeding the prep clock.
+      expect(p.tools.observe(b,a,f)).toBe(false);frozenCutChecked=true;
+    }
     if(i===limit-1)receipt=JSON.stringify({key:plan.key,phase:f.phase,hand:f.sockets.pinch_grip_R,target:plan.target.toArray(),
       rim:prop.mesh.getObjectByName("pour_target")?.getWorldPosition(new Vector3()).toArray(),temperatures:[b.soup.temperatureC,b.pasta.temperatureC,b.side.temperatureC],
       portions:[b.portionsServed("soup"),b.portionsServed("pasta"),b.portionsServed("broccoli")],recent:[...keys].slice(-5)});
@@ -84,7 +88,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
       if(b.completed.has(a.id)&&released)break;
     }else if(ready&&released)break;
   }
-  return {keys:[...keys],anyContact,released,heldOnce,blockedChecked,poses,receipt,peakW,minPourC,elapsed:b.elapsedS-start};
+  return {keys:[...keys],anyContact,released,heldOnce,blockedChecked,frozenCutChecked,poses,receipt,peakW,minPourC,elapsed:b.elapsedS-start};
 }
 
 test("real knife must be picked up from the board, meet the actual carrot and return to support before hand contact clears",async()=>{
@@ -92,11 +96,15 @@ test("real knife must be picked up from the board, meet the actual carrot and re
   const result=perform(b,a,p,11000);
   expect([...new Set(result.keys.map(k=>k.split("/")[1]))]).toEqual(["pickup","lift","work","return","reseat","clear","done"]);
   expect(result.anyContact).toBe(true);expect(result.heldOnce).toBe(true);expect(result.released).toBe(true);
-  expect(result.blockedChecked).toBe(true);
+  expect(result.blockedChecked).toBe(true);expect(result.frozenCutChecked).toBe(true);
   const parked=p.physical(b).find(v=>v.id==="prep-knife")!;
   expect(parked.holder).toBeNull();
   const bottom=new Box3().setFromObject(parked.mesh,true).min.y;
-  expect(Math.abs(bottom-stations.board.work[2])).toBeLessThan(0.011);
+  const table=raw.fixtures.find((f:{fixture_id:string})=>f.fixture_id==="preptable-prep-3").world_aabb_m;
+  expect(bottom-table.max_m[2]).toBeCloseTo(0.142,2);
+  const rail=p.physical(b).find(p=>p.id==="prep-knife-rest")!.mesh;
+  expect(rail.getObjectByName("magnetic blade rail")).toBeDefined();
+  expect(new Box3().setFromObject(rail,true).min.y).toBeCloseTo(table.max_m[2],5);
 });
 
 test("one cook visibly portions all 25 guests from the actual soup and pasta pans before releasing the serving utensil",async()=>{

@@ -44,6 +44,7 @@ export type Station =
   | "pass"
   | keyof typeof lemonBroccoliDocks;
 export type MealMenu = "minestrone" | "soup-and-broccoli";
+export type MealStart = "storage" | "pass";
 export type MealRole = "cook" | "humanoid" | "arm-dog";
 export type FloorPoint = [number, number];
 export interface MealWorker {
@@ -357,12 +358,13 @@ export class KitchenMealService {
     readonly lab: KitchenMeasurements,
     readonly mode: "hybrid" | "human",
     readonly menu: MealMenu = "minestrone",
+    readonly startAt: MealStart = "storage",
   ) {
     this.side = new LemonBroccoliSide(lab);
     this.jobs = menu === "soup-and-broccoli" ? [...soupJobs, ...lemonBroccoliJobs] : soupJobs;
     this.soup = new Stockpot(lab, 2.2);
     this.pasta = new Stockpot(lab, 1.2);
-    function lot(at: Station, kg: number): MealLot {
+    function lot(at: MealLot["at"], kg: number): MealLot {
       return { at, kg, holder: null };
     }
     this.lots = {
@@ -380,6 +382,44 @@ export class KitchenMealService {
       "side-dressing": lot("sink", 0),
       "side-pan": lot("combi", 0),
     };
+    if (startAt === "pass") {
+      // Opening stock for a serving shift. No preparation time, heat input or
+      // staffing is charged to this clock. The full shift starts with raw lots.
+      const temp = servingShelf.setpointC;
+      this.soup.temperatureC = temp;
+      this.pasta.temperatureC = temp;
+      this.soup.add(
+        produceKg + this.lots.base.kg + this.lots.beans.kg,
+        ingredients.firstWaterKg + ingredients.brothWaterKg,
+        temp,
+      );
+      this.pasta.add(ingredients.macaroniDryKg + ingredients.oilKg, ingredients.pastaWaterKg, temp);
+      this.pasta.drainPasta(ingredients.macaroniDryKg);
+      for (
+        const id of [
+          "produce",
+          "base",
+          "beans",
+          "dry-pasta",
+          "broccoli-stock",
+          "side-lemons",
+          "side-dressing",
+        ] as const
+      ) {
+        this.lots[id] = lot("in-pot", 0);
+      }
+      this.lots["soup-pan"] = lot("pass", this.soup.contentsKg);
+      this.lots["pasta-pan"] = lot("pass", this.pasta.contentsKg);
+      if (menu === "soup-and-broccoli") {
+        this.side.stockPreparedPan(temp);
+        this.lots["side-pan"] = lot("pass", this.side.panKg);
+      }
+      // Satisfy the dispatch prerequisites. History contains only observed work
+      // after opening, so a stocked pass cannot earn a full-shift comparison.
+      for (const job of this.jobs) {
+        if (job.id !== "serve" && job.id !== "broccoli-serve") this.completed.add(job.id as JobId);
+      }
+    }
   }
   private spec(id: JobId): JobSpec {
     return this.jobs.find((j) => j.id === id)!;
@@ -395,7 +435,7 @@ export class KitchenMealService {
     return Math.max(0, job.seconds / (job.from === job.to ? 1 : 2) - a.progress);
   }
   get jobCount() {
-    return this.jobs.length;
+    return this.startAt === "pass" ? (this.menu === "minestrone" ? 1 : 2) : this.jobs.length;
   }
   get finished() {
     return this.completed.has("serve") && (this.menu === "minestrone" || this.side.finished);
@@ -604,7 +644,7 @@ export class KitchenMealService {
     ) return "prep";
     return a.phase === "deliver" ? "carry" : "walk";
   }
-  advance(dt: number, crew: MealWorker[]) {
+  advance(dt: number, crew: MealWorker[], portions: "recipe" | "measured" = "recipe") {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 2.5) {
       throw new Error("Meal clock requires a finite step in (0, 2.5] s");
     }
@@ -645,6 +685,12 @@ export class KitchenMealService {
       if (a.id === "wash") this.washingProduce = true;
       a.progress += active;
       if (a.progress < job.seconds / (transfer ? 2 : 1)) continue;
+      if (portions === "measured") {
+        if (a.id === "serve" && (this.portionsServed("soup") !== 25 || this.portionsServed("pasta") !== 25)) {
+          continue;
+        }
+        if (a.id === "broccoli-serve" && this.portionsServed("broccoli") !== 25) continue;
+      }
       if (transfer && a.phase === "collect") {
         if (isBroccoliJob(a.id)) {
           if (!this.side.pickup(a.id)) continue;

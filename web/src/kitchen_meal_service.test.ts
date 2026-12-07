@@ -22,6 +22,34 @@ const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.me
 const room = manifestFromKitchenFiles(metadata, manifest), stations = mealStations(manifest.fixtures);
 const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, 0.3, 1.74);
 
+test("a serving shift opens with weighed hot pans and can count only food physically transferred", () => {
+  const batch = new KitchenMealService(stations, measured, "hybrid", "soup-and-broccoli", "pass");
+  expect(batch.jobCount).toBe(2);
+  expect(batch.history).toEqual([]);
+  expect(batch.elapsedS + batch.humanOnShiftS + batch.robotOnShiftS).toBe(0);
+  expect(batch.soup.suppliedJ + batch.pasta.suppliedJ + batch.side.passHeatJ).toBe(0);
+  expect(batch.lots["soup-pan"].kg).toBeCloseTo(batch.soup.contentsKg, 9);
+  expect(batch.lots["pasta-pan"].kg).toBeCloseTo(batch.pasta.contentsKg, 9);
+  expect(batch.lots["side-pan"].kg).toBeCloseTo(batch.side.panKg, 9);
+  const cook: MealWorker = { id: "cook", role: "cook", position: stations.pass.approach };
+  for (let i = 0; i < 120; i++) batch.advance(1, [cook], "measured");
+  expect(batch.history).toEqual([]);
+  expect(batch.dishes).toHaveLength(0);
+  for (const c of ["soup", "pasta", "broccoli"] as const) expect(batch.portionsServed(c)).toBe(0);
+  for (let i = 0; i < 25; i++) {
+    expect(batch.servePortion("soup", i)).toBe(true);
+    expect(batch.servePortion("pasta", i)).toBe(true);
+  }
+  batch.advance(1, [cook], "measured");
+  expect(batch.history.map((h) => h.id)).toEqual(["serve"]);
+  for (let i = 0; i < 45; i++) batch.advance(1, [cook], "measured");
+  expect(batch.finished).toBe(false);
+  for (let i = 0; i < 25; i++) expect(batch.servePortion("broccoli", i)).toBe(true);
+  batch.advance(1, [cook], "measured");
+  expect(batch.history.map((h) => h.id)).toEqual(["serve", "broccoli-serve"]);
+  expect(batch.finished).toBe(true);
+});
+
 test("FrankenSim supplies equipment physics, carrot fracture and pressure-dependent boiling", () => {
   const highAltitude = measureKitchenLab(lab, 83400);
   expect(highAltitude.boilingC).toBeLessThan(measured.boilingC - 3);

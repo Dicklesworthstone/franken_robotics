@@ -116,6 +116,8 @@ export class WeightedCamera {
     if (!finite(seq) || !Number.isSafeInteger(seq) || seq < CLIP_FRAMES || (!crew && seq % CLIP_FRAMES !== 0) ||
         seq <= (this.latest?.frame_seq ?? 0) || seq > this.sent) return null;
     const firstSeq = seq - CLIP_FRAMES + 1;
+    // A completed clip can arrive after the server reports a frozen exposure.
+    if (firstSeq <= this.lastInterrupted) return null;
     const first = this.exposures.get(firstSeq), last = this.exposures.get(seq);
     if (this.exposures.size && (!first || !last)) return null;
     if (crew && (p.window_first_seq !== firstSeq ||

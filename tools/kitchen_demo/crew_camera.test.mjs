@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { on, once } from 'node:events';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -218,6 +218,27 @@ test('with exposure ticks a still scene is observed; a replayed exposure is froz
     assert.equal(pipe.pushCrewFrame('g1-01', 2, 1, 0, wall).accepted, true);
     assert.equal(pipe.pushCrewFrame('g1-01', 2, 2, at(2), wall).reason, 'frozen');
   });
+
+test('a stalled clock cannot rewind the physical exposure used by the next crew clip', async (t) => {
+  const pipe = await BadasPipe.start('synthetic');
+  t.after(() => pipe.close());
+  pipe.trackCrew('g1-01', 1);
+  const rgb = frameOf(1, 0);
+  const sample = (seq, time, tick) => pipe.pushCrewFrame('g1-01', 1, seq, time, rgb, tick);
+  assert.equal(sample(1, 0, 100).accepted, true);
+  assert.equal(sample(2, 0, 120).reason, 'frozen');
+  assert.equal(sample(3, framePeriodS, 110).reason, 'late');
+  assert.equal(sample(3, framePeriodS, 120).reason, 'frozen');
+  for (let i = 0; i < windowSize; i++) {
+    assert.equal(sample(4 + i, (2 + i) * framePeriodS, 124 + 4 * i).accepted, true);
+  }
+  await until(pipe, () => pipe.inferenceCount === 1, 'the first entirely fresh crew clip');
+  const [{prediction}] = pipe.takeCrewPredictions();
+  assert.deepEqual([prediction.window_first_seq, prediction.window_first_exposure_tick, prediction.exposure_tick],
+    [4, 124, 124 + 4 * (windowSize - 1)]);
+  pipe.trackCrew('g1-01', 2);
+  assert.equal(pipe.pushCrewFrame('g1-01', 2, 1, -framePeriodS, rgb, 0).reason, 'invalid');
+});
 
 const serverPath = fileURLToPath(new URL('./server.mjs', import.meta.url));
 

@@ -248,7 +248,7 @@ class CameraHistory {
   restarts = 0;
   published = 0;
   closed = false;
-  // Crew cameras only: the last accepted frame, for order, cadence and frozen-frame checks.
+  // Crew sequence and clocks include a frozen observation; its RGB never enters the clip.
   lastSeq = 0;
   lastCapture = -Infinity;
   lastRgb;
@@ -441,7 +441,7 @@ export class BadasPipe {
     const h = this.#crew.get(robotId);
     if (!h) return { accepted: false, reason: 'untracked' };
     if (generation !== h.generation) return { accepted: false, reason: generation < h.generation ? 'late' : 'mixed' };
-    if (!Number.isSafeInteger(frameSeq) || frameSeq < 1 || !Number.isFinite(captureTimeS)
+    if (!Number.isSafeInteger(frameSeq) || frameSeq < 1 || !Number.isFinite(captureTimeS) || captureTimeS < 0
         || !(rgb instanceof Uint8Array) || rgb.length !== rgbBytes) {
       return { accepted: false, reason: 'invalid' };
     }
@@ -461,6 +461,7 @@ export class BadasPipe {
         h.restart();
         h.lastSeq = frameSeq;
         h.lastCapture = captureTimeS;
+        if (exposed) h.lastExposure = exposureTick;
         return { accepted: false, reason: 'frozen' };
       }
       const contiguous = frameSeq === h.lastSeq + 1 && Math.abs(captureTimeS - h.lastCapture - framePeriodS) <= captureToleranceS;

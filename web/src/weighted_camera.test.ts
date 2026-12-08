@@ -93,6 +93,24 @@ test('a camera that joins mid-shift checks both ends of the clip against the exp
   expect(crew.accept(result, 'nexar-hf', startTick + 99)).toBeNull();
 });
 
+test('the crew inspector only accepts a whole new clip after an interrupted exposure', () => {
+  const crew = new CrewCameras(), id = 'g1-01';
+  const [track] = crew.roster([id], 0)!;
+  const stream = crew.streams.get(id)!;
+  const head = clip(new WeightedCamera(), id).prediction;
+  const result = (seq: number) => ({type: 'crew_prediction', ...track, prediction: {...head,
+    frame_seq: seq, window_first_seq: seq - CLIP_FRAMES + 1, window_start_s: (seq - CLIP_FRAMES) * FRAME_PERIOD_S,
+    capture_time_s: (seq - 1) * FRAME_PERIOD_S, clip_blake3: 'a'.repeat(64)}});
+  for (let seq = 1; seq <= 33; seq++) stream.camera.frame('rgb');
+  stream.camera.lastInterrupted = 17;
+  expect(crew.accept(result(16), 'nexar-hf', 130)).toBeNull();
+  expect(crew.accept(result(32), 'nexar-hf', 131)).toBeNull();
+  expect(stream.inferences).toBe(0);
+  expect(stream.camera.latest).toBeNull();
+  expect(crew.accept(result(33), 'nexar-hf', 132)?.frame_seq).toBe(33);
+  expect(stream.inferences).toBe(1);
+});
+
 test('streaming continues during inference and older windows cannot replace current control', () => {
   const camera = new WeightedCamera();
   const previous = clip(camera, 'humanoid-01');

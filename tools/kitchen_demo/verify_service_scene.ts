@@ -18,6 +18,7 @@ const { values } = parseArgs({
     "video-from": { type: "string" },
     pours: { type: "string", default: "0" },
     job: { type: "string" },
+    "control-job": { type: "string" },
     renderer: { type: "string" },
     mode: { type: "string", default: "hybrid" },
     opening: { type: "string", default: "storage" },
@@ -31,6 +32,9 @@ const site = resolve(values.site ?? "web/out"),
   seconds = Number(values.seconds),
   timeout = Number(values.timeout),
   pours = Number(values.pours);
+// A docked operation can follow a camera-guided delivery. Verify both jobs when requested.
+const controlJob = values["control-job"] ?? values.job;
+assert(!values["control-job"] || values.checkpoint, "A control job requires the trained checkpoint");
 assert(seconds > 0 && timeout > 0 && timeout < 3500);
 assert(values.opening === "storage" || values.opening === "pass");
 assert(values.mode === "hybrid" || values.mode === "human");
@@ -259,6 +263,7 @@ try {
     peakMotorW: number;
     peakTargetYawChangeRad: number;
     yawFrame: number;
+    stationPoseSamples: number;
   }>();
   while (performance.now() - start < 1000 * timeout) {
     last = await stats();
@@ -280,13 +285,18 @@ try {
         if (job) {
           const key = [robot.id, job].join("/");
           const task = taskMotion.get(key) ??
-            { travelM: 0, peakMotorW: 0, peakTargetYawChangeRad: 0, yawFrame: 0 };
+            { travelM: 0, peakMotorW: 0, peakTargetYawChangeRad: 0, yawFrame: 0, stationPoseSamples: 0 };
           if (prev && prev.job === job) task.travelM += Math.hypot(robot.x - prev.x, robot.y - prev.y);
           task.peakMotorW = Math.max(task.peakMotorW, robot.motorPowerW);
           // Compare the two poses the Lie controller actually consumed. A precision dock keeps the
           // authored heading even if the camera requests steering, so it cannot earn this witness.
           const dyaw = robot.targetYaw - robot.nominalYaw;
           const turn = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+          if (robot.fusion.station_frame_held) {
+            assert(Math.abs(turn) < 1e-10 && robot.fusion.evasion_offset_m === 0,
+              "Station work must preserve the accepted work position and heading");
+            task.stationPoseSamples++;
+          }
           const requested = 0.42 * Math.max(-0.6, Math.min(0.6, camera.steeringRad));
           if (Math.abs(turn - requested) < 1e-8 && Math.abs(turn) > task.peakTargetYawChangeRad) {
             task.peakTargetYawChangeRad = Math.abs(turn);
@@ -312,6 +322,7 @@ try {
     }
     if (
       last.meal.elapsedS >= seconds && (!values.job || last.meal.completed.includes(values.job)) &&
+      (!values["control-job"] || last.meal.completed.includes(controlJob)) &&
       (!values.complete || last.meal.finished) && poured(last.meal) >= pours
     ) break;
     if (performance.now() - lastLog > 12000) {
@@ -366,6 +377,7 @@ try {
         ? {
           cameraControls: Object.fromEntries(traces),
           cameraDrivenJobs: Object.fromEntries(taskMotion),
+          navigationJob: controlJob,
           cameras: final.crewCameras,
         }
         : {}),
@@ -388,15 +400,21 @@ try {
       );
     }
     const handlers = final.meal.history.filter((step: { id: string }) =>
-      !values.job || values.job === step.id
+      !controlJob || controlJob === step.id
     );
     assert(
       handlers.some((step: { worker: string; id: string }) => {
         const task = taskMotion.get([step.worker, step.id].join("/"));
         return task && task.travelM > 0.25 && task.peakMotorW > 0 && task.peakTargetYawChangeRad > 1e-8;
       }),
-      "A robot must finish the requested job with measured travel, motor power and a camera-induced change in target heading",
+      "A robot must finish " + (controlJob ?? "a navigation job") +
+        " with measured travel, motor power and a camera-induced change in target heading",
     );
+    if (values.job === "wash" && values["control-job"]) {
+      const wash = final.meal.history.find((step: { id: string }) => step.id === "wash");
+      assert(wash && (taskMotion.get(wash.worker + "/wash")?.stationPoseSamples ?? 0) > 0,
+        "A robot must hold the physical sink pose while washing the delivered produce");
+    }
   }
   assert(final.meal.elapsedS >= seconds, "The service clock stalled");
   assert(

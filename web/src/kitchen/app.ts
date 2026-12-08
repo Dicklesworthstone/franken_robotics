@@ -406,7 +406,8 @@ function getStats() {
     fpvRobot,
     fpvTransport,
     fpvFrameShape: [FPV_SIZE, FPV_SIZE, 3],
-    cameraRender: rosterWorker && view?.route === 'webgpu' ? 'pipelined WebGPU' : 'individual',
+    cameraRender: rosterWorker && view?.route === 'webgpu' ? 'pipelined WebGPU' :
+      rosterWorker && view?.route === 'webgl2' ? 'pipelined WebGL2' : 'individual',
     fps: Number(fps.toFixed(1)),
     simSecondsPerWallSecond: Number(simRate.toFixed(2)),
     ...cadFleet?.routes(),
@@ -1060,9 +1061,15 @@ function updateHud(now: number) {
   text('wm-latent-norm', wm ? `${wm.latent_norm.toFixed(2)} / ${wm.latent_delta.toFixed(2)}` : '—');
   const fusion = robot?.wm_fusion;
   const targetShift = fusion?.used_wm ? fusion.evasion_offset_m * 1000 : null;
-  text('pipe-steer-tag', targetShift === null ? 'Δy · v* → SE(3)' : `${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm · ×${fusion!.speed_scale.toFixed(2)}`);
-  text('target-shift', targetShift === null || !fusion ? 'Baseline' :
-    `Δy ${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm · v ×${fusion.speed_scale.toFixed(2)}`);
+  const held = fusion?.station_frame_held === true;
+  const rawYaw = robot?.raw_subgoal_blender_m?.yaw, desiredYaw = robot?.desired_pose_blender_m.yaw;
+  const yawDelta = rawYaw === undefined || desiredYaw === undefined ? undefined :
+    Math.atan2(Math.sin(desiredYaw - rawYaw), Math.cos(desiredYaw - rawYaw)) * 180 / Math.PI;
+  const displacement = targetShift === null ? 'Baseline' :
+    `Δy ${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm`;
+  const reference = held ? 'Station pose held' : displacement;
+  text('pipe-steer-tag', targetShift === null ? 'Δy · v* → SE(3)' : reference);
+  text('target-shift', targetShift === null || !fusion ? reference : `${reference} · v ×${fusion.speed_scale.toFixed(2)}`);
 
   // Update Vision spec box + Dedicated Causal Transform Bridge Card + 4-Corner Split-Mu loads
   text('vision-window-tag', externalWsUrl
@@ -1071,10 +1078,12 @@ function updateHud(now: number) {
   text('vision-fps-tag', wm ? `${wm.latency_ms.toFixed(1)} ms · #${wm.frame_seq}` : '—');
   text('bridge-source-badge', fusion?.used_wm ? (weighted ? 'BADAS checkpoint' : externalWsUrl ? 'Synthetic worker' : 'Browser preview') : 'Nominal SE(3)');
   text('bridge-wm-val', wm ? `δ=${wm.steering_rad >= 0 ? '+' : ''}${(wm.steering_rad * 180 / Math.PI).toFixed(1)}° · v=${wm.speed_mps.toFixed(2)}` : 'No WM input');
-  text('bridge-shift-val', targetShift === null || !fusion ? 'Δy +0.0 mm' : `Δy ${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm · ×${fusion.speed_scale.toFixed(2)}`);
+  text('bridge-shift-val', targetShift === null || yawDelta === undefined ? reference :
+    `${reference} · Δψ ${yawDelta >= 0 ? '+' : ''}${yawDelta.toFixed(2)}°`);
   text('bridge-xi-val', robot ? `||log||=${robot.lie_control.log_error_norm.toFixed(2)} · P=${robot.lie_control.power_w.toFixed(0)}W` : '—');
   const bridgeShiftEl = document.getElementById('bridge-step-warp');
-  if (bridgeShiftEl) bridgeShiftEl.dataset.active = String(Boolean(fusion?.used_wm && Math.abs(targetShift ?? 0) > 1));
+  if (bridgeShiftEl) bridgeShiftEl.dataset.active = String(Boolean(fusion?.used_wm &&
+    (Math.abs(targetShift ?? 0) > 1 || Math.abs(yawDelta ?? 0) > 0.01)));
 
   const showSoles = robot && hasCadSoles(robot.archetype_id);
   $('corner-loads').hidden = !robot || Boolean(showSoles);

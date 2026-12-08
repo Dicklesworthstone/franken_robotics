@@ -187,6 +187,7 @@ export interface RobotPacket {
     collision_risk: number;
     speed_scale: number;
     evasion_offset_m: number;
+    station_frame_held?: boolean;
     min_clearance_m: number;
     shield_active: boolean;
   };
@@ -1311,9 +1312,16 @@ export class CommissaryFleetController {
       const nyLat = Math.cos(robot.yaw_rad);
       // A route cleared for this task still has to make forward progress toward a nearby waypoint.
       const repulsionScale = robot.task ? Math.min(0.65, 0.45 * subDist / Math.max(1e-9, Math.hypot(rx, ry))) : 0.65;
-      const shiftedX = precisionDock ? activeSub[0] : Math.max(0.45, Math.min(this.map.room_width_m - 0.45, activeSub[0] + nxLat * evasionLat + rx * repulsionScale));
-      const shiftedY = precisionDock ? activeSub[1] : Math.max(0.45, Math.min(this.map.room_depth_m - 0.45, activeSub[1] + nyLat * evasionLat + ry * repulsionScale));
-      const desSteeredYaw = wrapAngle(desYaw + (!robot.task?.holding && !precisionDock ? wmSteer * 0.42 : 0));
+      const holdStation = Boolean(precisionDock || robot.task?.holding);
+      const roomLimit = (v: number, extent: number) => Math.max(0.45, Math.min(extent - 0.45, v));
+      const width = this.map.room_width_m, depth = this.map.room_depth_m;
+      const safeX = activeSub[0] + rx * repulsionScale, safeY = activeSub[1] + ry * repulsionScale;
+      const shiftedX = holdStation ? activeSub[0] : roomLimit(safeX + nxLat * evasionLat, width);
+      const shiftedY = holdStation ? activeSub[1] : roomLimit(safeY + nyLat * evasionLat, depth);
+      // Compare against the same clearance correction and room limits with the camera neutral.
+      const appliedLateral = holdStation ? 0 :
+        (shiftedX - roomLimit(safeX, width)) * nxLat + (shiftedY - roomLimit(safeY, depth)) * nyLat;
+      const desSteeredYaw = wrapAngle(desYaw + (holdStation ? 0 : wmSteer * 0.42));
       robot.raw_subgoal_blender_m = { x: activeSub[0], y: activeSub[1], z: 0, yaw: desYaw };
       robot.desired_pose_blender_m = { x: shiftedX, y: shiftedY, z: 0, yaw: desSteeredYaw };
       const gDes: Se3Pose = { q: quatFromRpy(0, 0, desSteeredYaw), t: [shiftedX, shiftedY, 0] };
@@ -1403,7 +1411,8 @@ export class CommissaryFleetController {
           frame_seq: wm?.frame_seq ?? 0,
           collision_risk: effRisk,
           speed_scale: speedScale,
-          evasion_offset_m: evasionLat,
+          evasion_offset_m: appliedLateral,
+          station_frame_held: holdStation,
           min_clearance_m: minClear,
           shield_active: shieldActive,
         } satisfies RobotPacket["wm_fusion"],

@@ -59,6 +59,21 @@ test("simultaneous camera inputs actuate only the corresponding robots and repor
   expect(together[1]!.pose_blender_m.yaw).toBeLessThan(baseline[1]!.pose_blender_m.yaw - 0.02);
 });
 
+test("camera steering at the room edge reports the actual lateral change against a neutral camera", () => {
+  const step = (steering: number) => {
+    const { fleet, id } = soloFleet();
+    fleet.setTaskPath(id, [[10, 0.5, 0]], "Carry food along the wall");
+    return fleet.step(dt, { ...idle, source: "camera", steering_rad: steering }).robots[0]!;
+  };
+  const neutral = step(0), inward = step(0.6), outward = step(-0.6);
+  for (const driven of [inward, outward]) {
+    expect(driven.wm_fusion.station_frame_held).toBe(false);
+    expect(driven.wm_fusion.evasion_offset_m).toBeCloseTo(driven.desired_pose_blender_m.y - neutral.desired_pose_blender_m.y, 12);
+  }
+  expect(inward.wm_fusion.evasion_offset_m).toBeCloseTo(0.33, 12);
+  expect(outward.wm_fusion.evasion_offset_m).toBeCloseTo(-0.05, 12);
+});
+
 test("the service preset resets its three stationary bodies and starts clear of the actual kitchen fixtures", async () => {
   const asset = "../static/kitchen/assets/commissary_catering_3200";
   const [meta, scene] = await Promise.all(["site_metadata.json", "scene3d.v1.json"].map((ext) =>
@@ -131,6 +146,10 @@ test("a service route visits its stations and holds the final docking position a
   for (let i = 0; i < 120; i++) {
     const held = fleet.step(dt, { ...idle, source: "weighted", collision_risk: 0.9, steering_rad: -0.6 }).robots[0]!;
     expect(held.goal_waypoint).toBe("Carry covered pan to pass");
+    expect(held.wm_fusion.used_wm && held.wm_fusion.station_frame_held).toBe(true);
+    expect(held.wm_fusion.speed_scale).toBeLessThan(1);
+    expect(held.wm_fusion.evasion_offset_m).toBe(0);
+    expect(held.desired_pose_blender_m).toEqual(held.raw_subgoal_blender_m!);
     expect(Math.hypot(held.pose_blender_m.x - dock.pose_blender_m.x, held.pose_blender_m.y - dock.pose_blender_m.y)).toBeLessThan(0.01);
   }
   fleet.setGoalPosition(id, [5, 6, 0]);

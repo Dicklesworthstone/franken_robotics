@@ -967,7 +967,17 @@ export class MealWorkcell {
       this.options.cadFleet.workContactReached(worker.id, this.at, 0.055);
     // Withdraw both pads before the first step raises the chassis. At the sink
     // the wrist also needs to clear the rim and faucet before backing up.
-    if (!opened || release.clearFinger || this.at.distanceTo(release.target) > 0.03) return true;
+    if (!opened || release.clearFinger) return true;
+    if (this.at.distanceTo(release.target) > 0.03) {
+      const tray = worker.archetype === "optimus" && release.object === "produce" && release.station === "sink";
+      if (!tray) return true;
+      const handle = this.props.cargoGripWorld("produce", new Vector3(), worker.role);
+      const away = handle && release.target.clone().sub(handle).setY(0).normalize();
+      // Once the entire hand has withdrawn beyond the bar, clear the remaining
+      // distance with the chassis. Folding the wrist further can meet its own cuff.
+      if (!handle || !away || this.at.clone().sub(handle).dot(away) < 0.055 ||
+          this.contacts.world.gapsBetween({agent: worker.id}, {agent: "produce"}, this.contacts.world.skin).length) return true;
+    }
     if (release.leftTarget) {
       const [x, y, z] = this.people.find(p => p.staff_id === worker.id)!.sockets.grip_L;
       if (release.leftTarget.distanceTo(new Vector3(x, z, -y)) > 0.03) return true;
@@ -1796,7 +1806,7 @@ export class MealWorkcell {
       if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
           (a.id === "pasta-pass" && separation >= 1.20 ||
             a.id === "produce" && withdraw.source === "cooler" && !this.options.controller.isTaskDocked(r.id))) continue;
-      if (releasing?.exit && releasing.job === "wash") continue;
+      if (releasing?.exit && (releasing.job === "wash" || releasing.job === "produce" && releasing.station === "sink")) continue;
       const release = releasing?.retreatLocal && vis
         ? vis.container.localToWorld(releasing.retreatLocal.clone())
         : releasing?.target;
@@ -1837,7 +1847,8 @@ export class MealWorkcell {
         const opening = releasing?.job === "lemon-wash" && releasing.clearFinger
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
         cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch,
-          releasing?.wristAtRelease ? { precision: "approach", attitude: releasing.wristAtRelease } : undefined);
+          releasing?.wristAtRelease ? { precision: "approach", attitude: releasing.wristAtRelease } :
+            r.archetype_id === "optimus" && releasing?.object === "produce" ? { precision: "approach" } : undefined);
         continue;
       }
       if (r.archetype_id === "g1" && a?.id === "soup-water") {

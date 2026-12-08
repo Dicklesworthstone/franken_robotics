@@ -108,7 +108,9 @@ const panTrip = { carrier: "", collectedFromOpenFreezer: false, pickupTick: -1, 
 const checkProduce = values.mode === "hybrid" && values.opening === "storage" && (values.job === "produce" || values.complete);
 const produce = props.cargo.get("produce")!;
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
-const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0 };
+const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0,
+  clearRetreatM: 0, sinkSupport: undefined as {node?: string; normalZ: number; gapM: number} | undefined };
+let produceSetdown: {x: number; y: number} | undefined;
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
 const checkBeans = values.opening === "storage" && (values.job === "beans" || values.complete);
 const beanTray = props.cargo.get("beans")!, beanStart = beanTray.getWorldPosition(new Vector3());
@@ -288,9 +290,25 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       produceTrip.travelM = Math.max(produceTrip.travelM, produceOrigin.distanceTo(produce.getWorldPosition(trayPosition)));
     }
   }
+  if (checkProduce && !produceSetdown && produceTrip.carrier && batch.completed.has("produce") &&
+      !batch.lots.produce.holder && batch.lots.produce.at === "sink") {
+    const chassis = packet.robots.find(r => r.id === produceTrip.carrier)!.pose_blender_m;
+    produceSetdown = {x: chassis.x, y: chassis.y};
+  }
   if (tick % 30 === 0) {
     cell.advanceCooking();
     witness = cell.snapshot()!;
+    if (produceSetdown && !produceTrip.sinkSupport && !witness.lots.produce.holder && witness.lots.produce.at === "sink" &&
+        !witness.releases.some(r => r.id === produceTrip.carrier && r.object === "produce")) {
+      const worker = packet.robots.find(r => r.id === produceTrip.carrier)!;
+      const retreat = Math.hypot(worker.pose_blender_m.x - produceSetdown.x, worker.pose_blender_m.y - produceSetdown.y);
+      const sink = "fx_" + stations.sink.fixture.replaceAll("-", "_");
+      const support = contacts.world.restingSupport("produce", null, sink, 0.002, 0.88);
+      if (retreat > 0.20 && support && !contacts.world.gapsBetween({agent: worker.id}, {agent: "produce"}, 0.012).length) {
+        produceTrip.clearRetreatM = retreat;
+        produceTrip.sinkSupport = {node: support.b.node, normalZ: support.normal[2], gapM: support.gap_m};
+      }
+    }
     for (const c of controls) {
       if (c.released || !c.worker || !witness.completed.includes(c.job) || witness.releases.some(r => r.object === c.prop)) continue;
       c.released = contacts.world.gapsBetween({agent:c.worker}, {agent:c.prop}, .01).length === 0;
@@ -361,6 +379,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       reportedJobs = witness.history.length;
     }
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) && controls.every(c => c.released) &&
+      (values.job !== "produce" || !checkProduce || produceTrip.sinkSupport) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
       (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
       (values.job !== "pasta-pass" || !witness.releases.some(release => release.object === "pasta-pan")) &&
@@ -449,6 +468,8 @@ if (checkProduce) {
   assert(audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"], "The produce carrier crossed a rigid finger or exceeded pad give");
   assert(produceTrip.opposedAtPickup && produceTrip.heldTicks > 30 && produceTrip.travelM > 10, "Both pads must engage the bar before the tray crosses the kitchen");
   assert(produceTrip.maxTiltRad < Math.PI / 36, "Raw vegetables must travel within five degrees of level");
+  assert(produceTrip.clearRetreatM > 0.20 && produceTrip.sinkSupport,
+    "The opened hand and chassis must clear the tray while the actual sink steel supports it");
   assert(final.history.some(h => h.id === "produce" && h.worker === produceTrip.carrier), "The grasping robot must deliver the tray");
 }
 if (checkBeans) {

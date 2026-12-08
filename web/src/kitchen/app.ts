@@ -1048,7 +1048,10 @@ function updateHud(now: number) {
   const bumperN = robot?.mechanics?.contact?.bumper_force_n ?? 0;
   const slipNow = robot?.mechanics?.contact?.slip_ratio ?? 0;
   const shieldEl = $('risk');
-  if (bumperN > 6) {
+  if (!robot) {
+    shieldEl.textContent = '—';
+    shieldEl.style.color = '';
+  } else if (bumperN > 6) {
     shieldEl.textContent = `HIT ${bumperN.toFixed(0)}N`;
     shieldEl.style.color = '#ff695d';
   } else if (slipNow > 0.03) {
@@ -1065,7 +1068,8 @@ function updateHud(now: number) {
   text('pose-error', fmt(robot?.lie_control?.log_error_norm, 2));
 
   const weighted = workerMode === 'nexar-hf';
-  text('vision-feed-description', weighted && rosterWorker ? `BADAS reads ${crewCameras.streams.size} independent robot cameras. This view shows the selected robot’s 16-frame clip.`
+  text('vision-feed-description', !robot ? 'Awaiting a robot camera.'
+    : weighted && rosterWorker ? `BADAS reads ${crewCameras.streams.size} independent robot cameras. This view shows the selected robot’s 16-frame clip.`
     : weighted ? 'This robot’s camera supplies the 16-frame RGB clip for the BADAS checkpoint.'
     : externalWsUrl ? (workerMode ? 'This robot’s camera supplies the synthetic worker.' : 'Waiting for the camera worker to connect.')
     : 'This robot’s camera supplies the browser vision preview.');
@@ -1098,7 +1102,7 @@ function updateHud(now: number) {
     Math.atan2(Math.sin(desiredYaw - rawYaw), Math.cos(desiredYaw - rawYaw)) * 180 / Math.PI;
   const displacement = targetShift === null ? 'Baseline' :
     `Δy ${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm`;
-  const reference = held ? 'Station pose held' : displacement;
+  const reference = !robot ? '—' : held ? 'Station pose held' : displacement;
   text('pipe-steer-tag', targetShift === null ? 'Δy · v* → SE(3)' : reference);
   text('target-shift', targetShift === null || !fusion ? reference : `${reference} · v ×${fusion.speed_scale.toFixed(2)}`);
 
@@ -1107,7 +1111,7 @@ function updateHud(now: number) {
     ? `Clip ${opticalStream.windowFill}/${CLIP_FRAMES}`
     : `Ring ${wm?.window_fill ?? 0} / ${wm?.window_capacity ?? CLIP_FRAMES}`);
   text('vision-fps-tag', wm ? `${wm.latency_ms.toFixed(1)} ms · #${wm.frame_seq}` : '—');
-  text('bridge-source-badge', fusion?.used_wm ? (weighted ? 'BADAS checkpoint' : externalWsUrl ? 'Synthetic worker' : 'Browser preview') : 'Nominal SE(3)');
+  text('bridge-source-badge', !robot ? '—' : fusion?.used_wm ? (weighted ? 'BADAS checkpoint' : externalWsUrl ? 'Synthetic worker' : 'Browser preview') : 'Nominal SE(3)');
   const proposal = fusion?.proposal;
   text('bridge-wm-val', fusion && proposal ? `#${fusion.frame_seq} · δ=${proposal.steering_rad >= 0 ? '+' : ''}${(proposal.steering_rad * 180 / Math.PI).toFixed(1)}° · v=${proposal.speed_mps.toFixed(2)} m/s` : 'No WM input');
   text('bridge-shift-val', targetShift === null || yawDelta === undefined ? reference :
@@ -1227,6 +1231,14 @@ function updateHud(now: number) {
 
     text('mech-power', fmt(robot.lie_control.power_w, 1, ' W'));
     text('lie-chart', robot.lie_control.chart);
+  } else {
+    for (const id of ['cayley-val', 'friction-val', 'lie-twist-readout', 'mech-power', 'lie-chart', 'actuator-heading']) text(id, '—');
+    $('cayley-bar-fill').style.width = '0%';
+    $('friction-bar-fill').style.width = '0%';
+    if (renderedActuators) {
+      $('actuator-bars').replaceChildren();
+      renderedActuators = '';
+    }
   }
 
   text('world-model', externalWsUrl ? wm?.model_source ?? (workerMode ? 'Collecting frames' : workerStatus) : 'Browser preview');
@@ -1235,7 +1247,7 @@ function updateHud(now: number) {
     engine === 'ts-delassus-se3-fallback' ? 'TypeScript' : 'Browser');
   text('applied-frame', applied?.exposure_tick !== undefined
     ? `RGB tick ${applied.exposure_tick} → control ${applied.tick}`
-    : applied ? `#${applied.frame_seq} → tick ${applied.tick}` : 'Baseline');
+    : applied ? `#${applied.frame_seq} → tick ${applied.tick}` : robot ? 'Baseline' : '—');
   $('applied-frame').title = applied ? [
     `Frame #${applied.frame_seq}`,
     ...(applied.capture_time_s !== undefined ? [`exposed at ${applied.capture_time_s.toFixed(3)} s`] : []),

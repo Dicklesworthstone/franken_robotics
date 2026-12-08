@@ -276,6 +276,9 @@ try {
       }),
     );
   }
+  if (values.mode === "human") {
+    await page.locator("#actuator-bars .act-val").first().waitFor();
+  }
   if (values.mode !== "hybrid" || values.opening !== "storage") {
     await page.locator("#meal-crew").selectOption(values.mode);
     await page.locator("#meal-opening").selectOption(values.opening);
@@ -495,6 +498,16 @@ try {
   assert.equal(final.meal.mode, values.mode);
   assert.equal(final.meal.startAt, values.opening);
   assert.equal(final.robotCount, values.mode === "human" ? 0 : 3);
+  if (values.mode === "human") {
+    for (const id of ["speed", "risk", "clearance", "pose-error", "cayley-val", "friction-val",
+      "lie-twist-readout", "mech-power", "lie-chart", "actuator-heading", "applied-frame", "target-shift"]) {
+      assert.equal(await page.locator("#" + id).textContent(), "—", id + " still reports a removed robot");
+    }
+    assert.equal(await page.locator("#actuator-bars .act-item").count(), 0);
+    for (const id of ["cayley-bar-fill", "friction-bar-fill"]) {
+      assert.equal(await page.locator("#" + id).evaluate((e: HTMLElement) => e.style.width), "0%");
+    }
+  }
   if (values.checkpoint) {
     assert.equal(final.wmMode, "nexar-hf");
     for (const robot of final.robotIds) {
@@ -600,6 +613,20 @@ try {
     assert.deepEqual(final.meal.portions, { soup: 25, pasta: 25, broccoli: 25 });
     assert.equal(final.meal.dishes.length, 5);
     assert.equal(final.meal.side.served.length, 5);
+  }
+  if (values.mode === "human") {
+    await page.locator("#meal-crew").selectOption("hybrid");
+    await page.locator("#meal-start").click();
+    await page.waitForFunction(() => {
+      const api = (window as any).__KITCHEN_DEMO__, s = api.getStats();
+      const r = api.getLatestState().robots.find((body: {id: string}) => body.id === s.focalRobot);
+      return s.meal?.mode === "hybrid" && s.robotCount === 3 && s.meal.elapsedS > 0 && r &&
+        r.mechanics.actuators.length > 0 &&
+        document.querySelectorAll("#actuator-bars .act-item").length === r.mechanics.actuators.length &&
+        document.getElementById("lie-chart")?.textContent === r.lie_control.chart &&
+        document.getElementById("mech-power")?.textContent?.endsWith(" W");
+    }, null, {timeout: 30000});
+    assert.deepEqual(errors, []);
   }
   if (values.opening === "pass" && final.robotCount > 0) {
     const dog = page.locator("#fleet button.robot").filter({ hasText: "Robot dog with arm" });

@@ -205,6 +205,37 @@ test("the prep sink retains its pitched receiving steel, open bowl, physical dra
   expect(hits(.335, .448, 1.055)[0]).toBeCloseTo(1.052, 3);
 });
 
+test("the four griddle zones share the fitted pan seat and the drawer pull stays on its own slide", async () => {
+  const model = room.clone(true), assets = new URL("../static/kitchen/", import.meta.url);
+  const manifest = await Bun.file(new URL("assets/commissary_catering_3200.scene3d.v1.json", assets)).json();
+  const pack = await new GLTFLoader().parseAsync(await Bun.file(new URL("fixtures/equipment_contacts.glb", assets)).arrayBuffer(), "");
+  const targets = installEquipmentContacts(model, manifest, pack.scene) as Map<string, Mesh>;
+  const fixture = model.getObjectByName("fx_griddle_48_1")!;
+  const plate = targets.get("griddle-48-1__chassis")!, drawer = targets.get("griddle-48-1__drawer")!;
+  const spec = manifest.fixtures.find((f: {fixture_id: string}) => f.fixture_id === "griddle-48-1");
+  const seat = spec.sockets.find((s: {socket_id: string}) => s.socket_id === "pan_seat_platen").local_pos_m;
+  const ray = new Raycaster();
+  ray.layers.set(31);
+  model.updateMatrixWorld(true);
+  for (let zone = 0; zone < 4; zone++) {
+    const x = (zone + .5) * spec.local_extents_m[0] / 4;
+    ray.set(fixture.localToWorld(new Vector3(x, seat[2] + .08, -seat[1])), new Vector3(0, -1, 0));
+    const steel = ray.intersectObject(plate, false)[0]!;
+    expect(fixture.worldToLocal(steel.point).y).toBeCloseTo(seat[2], 5);
+  }
+  const forward = new Vector3(0, 0, -1).transformDirection(fixture.matrixWorld);
+  const pullDepth = (fromZ: number) => {
+    ray.set(fixture.localToWorld(new Vector3(.178, .139, fromZ)), forward);
+    return fixture.worldToLocal(ray.intersectObject(drawer, false)[0]!.point).z;
+  };
+  const shut = pullDepth(.06);
+  expect(shut).toBeGreaterThan(-.022);
+  expect(shut).toBeLessThan(-.004);
+  drawer.position.z += .16;
+  drawer.updateMatrixWorld(true);
+  expect(pullDepth(.22) - shut).toBeCloseTo(.16, 6);
+});
+
 test("contact facets are fitted in the mechanical part's frame and invisible to the rendering camera", () => {
   const knob = room.getObjectByName("fx_range_6b_1_burner_knobs") as Mesh;
   expect(knob.isMesh).toBe(true);

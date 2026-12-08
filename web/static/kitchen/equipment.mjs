@@ -5,6 +5,7 @@ import {buildFixture} from './fixtures/kitchen_web_models.mjs';
 const CONTACT_LAYER = 31;
 const families = new Map([
   ['NSF-RANGE-GAS-6B', 'range'],
+  ['NSF-GRIDDLE-48', 'griddle'],
   ['NSF-COMBI-20PAN-ROLLIN', 'combi'],
   ['NSF-WALKIN-COOLER-14X16', 'cooler'],
   ['NSF-WALKIN-FREEZER-10X14', 'freezer'],
@@ -20,7 +21,7 @@ const families = new Map([
 
 // The donor's gas ports are instanced custom GLSL. Use the same port bases, directions and jet
 // mesh with a standard vertex-colour material so the same flame is visible to both graphics APIs.
-function gasJets(fixture) {
+function gasJets(fixture, jetSize = .024) {
   const flames = fixture.hooks.flames;
   const donor = flames.mesh;
   const flow = donor.geometry.getAttribute('aFlow');
@@ -53,7 +54,7 @@ function gasJets(fixture) {
     for (let i = 0; i < flow.count; i++) {
       const f = flow.getX(i);
       if (f <= 0) continue;
-      const width = 0.024 * 0.32 * (0.75 + 0.25 * f), length = 0.024 * (0.35 + 0.65 * f);
+      const width = jetSize * 0.32 * (0.75 + 0.25 * f), length = jetSize * (0.35 + 0.65 * f);
       donor.getMatrixAt(i, pose);
       jets.setMatrixAt(visible++, pose.multiply(size.makeScale(width, length, width)));
     }
@@ -200,18 +201,19 @@ function fitSpeedRack(fixture, spec, dimensions, cache) {
     moving: [], contactTriangles: triangles};
 }
 
-function canopySteel(fixture) {
+function surveyedSteel(fixture) {
   const steel = fixture.isMesh ? fixture : fixture.children.find(n => n.material?.name === 'brushed_ss304');
-  if (!steel?.isMesh) throw new Error('Missing surveyed canopy shell on ' + fixture.name);
+  if (!steel?.isMesh) throw new Error('Missing surveyed steel shell on ' + fixture.name);
   return steel;
 }
 
 // A type I survey has separate primitives for its backsplash and pilot light. Their fitted sheet,
 // vapour-proof glass and lamp are now part of the same rigid steel assembly as the filter bank.
-function retireCanopyProxies(fixture) {
-  const steel = canopySteel(fixture);
+function retireHousingProxies(fixture, family) {
+  const steel = surveyedSteel(fixture);
+  const replaced = family === 'griddle' ? ['carbon_steel_dark', 'polymer_handle_dark'] : ['stainless_backsplash', 'digital_led_green'];
   for (const node of fixture.children) {
-    if (node.isMesh && node !== steel && ['stainless_backsplash', 'digital_led_green'].includes(node.material?.name)) {
+    if (node.isMesh && node !== steel && replaced.includes(node.material?.name)) {
       node.geometry = new THREE.BufferGeometry();
     }
   }
@@ -235,7 +237,11 @@ export function equipmentHardware(model, manifest) {
     }
     if (family === 'worktable') add(spec.fixture_id + '__table', fixture);
     if (family === 'prep-sink') add(spec.fixture_id + '__sink', fixture);
-    if (family === 'canopy') add(spec.fixture_id + '__canopy', canopySteel(fixture));
+    if (family === 'canopy') add(spec.fixture_id + '__canopy', surveyedSteel(fixture));
+    if (family === 'griddle') {
+      add(spec.fixture_id + '__chassis', surveyedSteel(fixture));
+      add(spec.fixture_id + '__drawer', fixture.getObjectByName(spec.gltf_node + '_grease_drawer'));
+    }
     for (const joint of spec.joints.filter(j => j.joint_id.includes('door'))) {
       const leaf = fixture.getObjectByName(joint.node_name);
       const handles = [];
@@ -265,7 +271,8 @@ export function installEquipmentContacts(model, manifest, pack) {
     target.layers.set(CONTACT_LAYER);
   }
   for (const spec of manifest.fixtures) {
-    if (families.get(spec.archetype_id) === 'canopy') retireCanopyProxies(model.getObjectByName(spec.gltf_node));
+    const family = families.get(spec.archetype_id);
+    if (family === 'canopy' || family === 'griddle') retireHousingProxies(model.getObjectByName(spec.gltf_node), family);
   }
   return targets;
 }
@@ -493,6 +500,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     if (!physical) throw new Error('Missing fixture for ' + spec.fixture_id);
     const [w, d, h] = spec.local_extents_m;
     const dimensions = {w, d, h};
+    if (family === 'griddle') dimensions.platenHeightM = spec.sockets.find(s => s.socket_id === 'pan_seat_platen').local_pos_m[2];
     if (family === 'speed-rack') {
       fixtures.set(spec.fixture_id, fitSpeedRack(physical, spec, dimensions, speedRacks));
       continue;
@@ -515,7 +523,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     layer.updateWorldMatrix(true, false);
     new THREE.Matrix4().copy(layer.matrixWorld).invert().multiply(physical.matrixWorld)
       .decompose(built.group.position, built.group.quaternion, built.group.scale);
-    const setJets = family === 'range' ? gasJets(built) : null;
+    const setJets = family === 'range' || family === 'griddle' ? gasJets(built, family === 'griddle' ? .020 : .024) : null;
     const display = ['combi', 'holding', 'freezer', 'cooler'].includes(family) ? instrumentScreen(built, family) : null;
     const emitters = [];
     const glowing = new Set(built.hooks.glows);
@@ -531,16 +539,26 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     for (const joint of spec.joints) {
       const drawing = built.joints.get(joint.joint_id);
       const mechanical = physical.getObjectByName(joint.node_name);
-      if (!drawing || !mechanical || !joint.joint_id.includes('door')) continue;
+      if (!drawing || !mechanical || !(joint.joint_id.includes('door') || joint.joint_id === 'grease_drawer')) continue;
       moving.push({physical: mechanical, drawing, follow: followPhysicalJoint(mechanical, drawing)});
     }
     let contactTriangles = 0;
     if (family === 'canopy') {
       // All structural parts share the surveyed overhead frame. The donor's light pools
       // have depthWrite disabled; the bulbs, glass globes and their cages are solid.
-      contactTriangles = fitContactHardware(canopySteel(physical), [built.group], null);
+      contactTriangles = fitContactHardware(surveyedSteel(physical), [built.group], null);
       if (!contactTriangles) throw new Error('Missing canopy steel on ' + spec.fixture_id);
-      retireCanopyProxies(physical);
+      retireHousingProxies(physical, family);
+    }
+    if (family === 'griddle') {
+      const [drawer] = moving;
+      if (!drawer || moving.length !== 1) throw new Error('Missing grease drawer on ' + spec.fixture_id);
+      const chassis = built.group.children.filter(part => part !== drawer.drawing);
+      const bodyFacets = fitContactHardware(surveyedSteel(physical), chassis, null);
+      const drawerFacets = fitContactHardware(drawer.physical, [drawer.drawing], null);
+      if (!bodyFacets || !drawerFacets) throw new Error('Incomplete griddle on ' + spec.fixture_id);
+      contactTriangles = bodyFacets + drawerFacets;
+      retireHousingProxies(physical, family);
     }
     if (family === 'prep-sink') {
       // The service branch tees into the fixed mixer. The swing spout and lever waste
@@ -560,7 +578,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
         worktables.set(tableKey, {built, geometry: physical.geometry, contactTriangles});
       }
     }
-    for (const joint of moving) contactTriangles += doorPull(joint, spec, family);
+    if (family !== 'griddle') for (const joint of moving) contactTriangles += doorPull(joint, spec, family);
     if (family === 'range') {
       const knobs = [...built.joints].filter(([name]) => /^knob_\d+$/.test(name)).map(([, knob]) => knob);
       const bank = physical.getObjectByName(spec.gltf_node + '_burner_knobs');

@@ -15,6 +15,12 @@ const require = createRequire(new URL('../../web/package.json', import.meta.url)
 const esbuild = require('esbuild');
 function source(path) {
   const input = execFileSync('git', ['-C', donor, 'show', `${tree}:${path}.ts`], {encoding: 'utf8'});
+  if (path === 'cooking') {
+    // Keep the one-inch griddle plate and its supports at this installation's measured cooking height.
+    const original = "const top = 0.305; // the cooking surface";
+    if (input.split(original).length !== 2) throw new Error('Unexpected donor griddle height');
+    return input.replace(original, "const top = e.platenHeightM ?? 0.305; // the cooking surface");
+  }
   if (path === 'ovens') {
     // The working combi's dressing bay occupies the original encoder position. Mount the donor's
     // intact dial, backing glass, USB cover and indicator on the steel below that opening.
@@ -33,7 +39,7 @@ function source(path) {
 }
 const result = await esbuild.build({
   stdin: {
-    contents: "import './hotline'; import './ovens'; import './cold'; import './support'; export {buildFixture} from './index';",
+    contents: "import './hotline'; import './cooking'; import './ovens'; import './cold'; import './support'; export {buildFixture} from './index';",
     sourcefile: 'commissary-equipment.ts',
   },
   banner: {js: `// Generated from FrankenSim kitchen-web models tree ${tree} by tools/kitchen_demo/build_equipment.mjs\n/*\n${license.trim()}\n*/`},

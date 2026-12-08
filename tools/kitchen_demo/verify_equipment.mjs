@@ -70,8 +70,9 @@ try {
     const tableParts = [...source.keys()].filter(key => key.endsWith('__table'));
     const rackParts = [...source.keys()].filter(key => key.startsWith('speedrack-'));
     const canopyParts = [...source.keys()].filter(key => key.endsWith('__canopy'));
-    check(tableParts.length === 9 && rackParts.length === 8 * 9 && canopyParts.length === 3 && source.has('veg-sink-prep-1__sink') &&
-      source.size - tableParts.length - rackParts.length - canopyParts.length - 1 === 12 &&
+    const griddleParts = ['griddle-48-1__chassis', 'griddle-48-1__drawer'];
+    check(tableParts.length === 9 && rackParts.length === 8 * 9 && canopyParts.length === 3 && griddleParts.every(key => source.has(key)) &&
+      source.has('veg-sink-prep-1__sink') && source.size - tableParts.length - rackParts.length - canopyParts.length - griddleParts.length - 1 === 12 &&
       facets === [...e.fixtures.values()].reduce((n, f) => n + f.contactTriangles, 0),
       'The replay must receive the overhead canopies, sink, worktables, door pulls and burner controls');
     if (bake) {
@@ -153,6 +154,18 @@ try {
       return result;
     }
     const rackSweep = (from, to, radius) => fixtureSweep(rack, from, to, radius);
+    const griddle = e.fixtures.get('griddle-48-1').physical;
+    const griddleSpec = k.manifest.fixtures.find(f => f.fixture_id === 'griddle-48-1');
+    const [gx, gz, platenHeight] = griddleSpec.sockets.find(s => s.socket_id === 'pan_seat_platen').local_pos_m;
+    const radius = .008, above = platenHeight + .09, below = platenHeight - .04;
+    const platen = fixtureSweep(griddle, [gx, above, -gz], [gx, below, -gz], radius);
+    const space = fixtureSweep(griddle, [gx, .045, .055], [gx, .045, -.31], radius);
+    const pull = fixtureSweep(griddle, [.178, .139, .055], [.178, .139, -.075], .004);
+    check(platen.contacts.some(c => c.b.fixture === griddle.name && c.normal[2] > .99) &&
+      Math.abs(above + (below - above) * platen.fraction - radius - platenHeight) < .003 &&
+      space.fraction === 1 && pull.contacts.some(c => c.b.node === griddle.name + '_grease_drawer'),
+      'The seated plate, open leg space and grease drawer must match their surveyed solids: ' +
+      JSON.stringify([platen.fraction, space.fraction, pull.contacts]));
     for (const spec of k.manifest.fixtures.filter(f => canopyParts.includes(f.fixture_id + '__canopy'))) {
       const item = e.fixtures.get(spec.fixture_id), z = -spec.local_extents_m[1] * .46;
       const skirt = fixtureSweep(item.physical, [-.08, .16, z], [.09, .16, z], .008);
@@ -547,10 +560,11 @@ try {
     await writeFile(resolve(root, '.' + contactPack), Buffer.from(result.data, 'base64'));
     console.log(JSON.stringify({parts: result.parts, facets: result.facets, file: contactPack}));
   } else {
-    assert.equal(result.fixtures.length, 31);
+    assert.equal(result.fixtures.length, 32);
     if (values.out) {
       const views = [
         ['range', [13.23, 1.50, -8.00], [14.50, 0.84, -8.36]],
+        ['four-zone-griddle', [13.38, 1.40, -6.63], [14.74, .82, -7.10]],
         ['combi', [13.37, 1.44, -9.63], [14.54, 1.00, -10.43]],
         ['walkin', [7.65, 1.72, -1.85], [4.85, 1.10, -2.71]],
         ['speed-rack', [11.74, 1.59, -11.82], [10.76, .96, -10.34]],

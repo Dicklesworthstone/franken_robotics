@@ -489,6 +489,10 @@ function parseArgs(argv) {
       case '--bridge-bin': options.bridgeBin = resolve(value); break;
       case '--check-bridge-bin': options.checkBridgeBin = resolve(value); break;
       case '--site-root': options.siteRoot = resolve(value); break;
+      case '--menu':
+        if (!['minestrone', 'soup-and-broccoli'].includes(value)) throw new Error('--menu must be minestrone or soup-and-broccoli');
+        options.menu = value;
+        break;
       case '--robot':
         if (!/^[a-z][a-z0-9-]*$/.test(value)) throw new Error('invalid robot id');
         options.robot = value;
@@ -497,8 +501,8 @@ function parseArgs(argv) {
     }
   }
   const bridge = Boolean(options.nativeBridge || options.bridgeBin);
-  if (bridge && (options.webKitchen || options.siteRoot || options.robot)) {
-    throw new Error('Choose either the native bridge or the web kitchen options (--web-kitchen, --robot, --site-root).');
+  if (bridge && (options.webKitchen || options.siteRoot || options.robot || options.menu)) {
+    throw new Error('Choose either the native bridge or the web kitchen options (--web-kitchen, --robot, --menu, --site-root).');
   }
   options.webKitchen = !bridge;
   options.mode ??= bridge ? 'auto' : 'nexar-hf';
@@ -592,7 +596,8 @@ async function findBridge(explicitPath) {
   throw new Error(`${errors.join('\n')}. Build it with run_demo.sh --native-bridge or pass --bridge-bin.`);
 }
 
-async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, siteRoot = resolve(repo, 'web/out') }) {
+async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu, siteRoot = resolve(repo, 'web/out') }) {
+  const kitchenPath = weightedKitchenPath + (menu ? `&menu=${encodeURIComponent(menu)}` : '');
   if (webKitchen) {
     const entry = join(siteRoot, 'kitchen/index.html');
     if (!(await stat(entry).catch(() => null))?.isFile()) {
@@ -718,10 +723,11 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, site
       }
       if (path === '/kitchen' || path === '/kitchen/') {
         const url = new URL(request.url, 'http://localhost');
-        if (path !== '/kitchen/' || !url.searchParams.has('wm_ws')) {
-          let location = weightedKitchenPath;
+        if (path !== '/kitchen/' || !url.searchParams.has('wm_ws') || (menu && !url.searchParams.has('menu'))) {
+          let location = kitchenPath;
           if (url.searchParams.size) {
             if (!url.searchParams.has('wm_ws')) url.searchParams.set('wm_ws', '/ws');
+            if (menu && !url.searchParams.has('menu')) url.searchParams.set('menu', menu);
             location = `/kitchen/?${url.searchParams}`;
           }
           return response.writeHead(302, { Location: location, 'Cache-Control': 'no-store' }).end();
@@ -838,7 +844,7 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, site
       server.listen(port, '127.0.0.1', onListen);
     });
     if (server.listening) {
-      const entry = webKitchen ? weightedKitchenPath + (robot ? `&robot=${encodeURIComponent(robot)}` : '') : '/';
+      const entry = webKitchen ? kitchenPath + (robot ? `&robot=${encodeURIComponent(robot)}` : '') : '/';
       const url = `http://127.0.0.1:${server.address().port}${entry}`;
       console.log(`Kitchen demo listening at ${url} (${wm.mode})`);
       if (openBrowser) {
@@ -862,7 +868,7 @@ try {
   const options = parseArgs(process.argv.slice(2));
   if (options?.checkBridgeBin) await checkBridgeBinary(options.checkBridgeBin);
   else if (options) await run(options);
-  else console.log('Usage: node server.mjs [--port N] [--wm-mode nexar-hf|synthetic|auto] [--site-root PATH] [--robot ID] [--open]\nThe catalog kitchen uses the trained checkpoint by default. Use --native-bridge or --bridge-bin PATH for the Rust bridge.');
+  else console.log('Usage: node server.mjs [--port N] [--wm-mode nexar-hf|synthetic|auto] [--site-root PATH] [--robot ID] [--menu minestrone|soup-and-broccoli] [--open]\nThe catalog kitchen uses the trained checkpoint by default. Use --native-bridge or --bridge-bin PATH for the Rust bridge.');
 } catch (error) {
   reportError(error);
 }

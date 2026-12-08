@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: run_demo.sh [--port N] [--wm-mode nexar-hf|synthetic|auto] [--robot ID] [--site-root PATH] [--no-open]' \
+  printf '%s\n' 'Usage: run_demo.sh [--port N] [--wm-mode nexar-hf|synthetic|auto] [--robot ID] [--menu minestrone|soup-and-broccoli] [--site-root PATH] [--no-open]' \
     'The default is the catalog kitchen with trained BADAS cameras. Use --native-bridge or --bridge-bin PATH for the original Rust demo.'
 }
 
@@ -16,11 +16,12 @@ web_kitchen=false
 native_bridge=false
 site_root=''
 robot=''
+menu=''
 open_browser=true
 
 while (( $# > 0 )); do
   case "$1" in
-    --port|--wm-mode|--bridge-bin|--site-root|--robot)
+    --port|--wm-mode|--bridge-bin|--site-root|--robot|--menu)
       if (( $# < 2 )) || [[ -z $2 || $2 == --* ]]; then
         printf '%s needs a value\n' "$1" >&2
         exit 2
@@ -31,6 +32,7 @@ while (( $# > 0 )); do
         --bridge-bin) bridge_bin=$2; native_bridge=true ;;
         --site-root) site_root=$2 ;;
         --robot) robot=$2 ;;
+        --menu) menu=$2 ;;
       esac
       shift 2
       ;;
@@ -42,10 +44,14 @@ while (( $# > 0 )); do
   esac
 done
 
-if [[ $native_bridge == true && ( $web_kitchen == true || -n $site_root || -n $robot ) ]]; then
-  printf '%s\n' 'Choose either the native bridge or the web kitchen options (--web-kitchen, --robot, --site-root).' >&2
+if [[ $native_bridge == true && ( $web_kitchen == true || -n $site_root || -n $robot || -n $menu ) ]]; then
+  printf '%s\n' 'Choose either the native bridge or the web kitchen options (--web-kitchen, --robot, --menu, --site-root).' >&2
   exit 2
 fi
+case "$menu" in
+  ''|minestrone|soup-and-broccoli) ;;
+  *) printf '%s\n' '--menu must be minestrone or soup-and-broccoli' >&2; exit 2 ;;
+esac
 if [[ -z $wm_mode ]]; then
   if [[ $native_bridge == true ]]; then wm_mode=auto; else wm_mode=nexar-hf; fi
 fi
@@ -70,6 +76,7 @@ fi
 if [[ $native_bridge == false ]]; then
   args+=(--web-kitchen)
   if [[ -n $robot ]]; then args+=(--robot "$robot"); fi
+  if [[ -n $menu ]]; then args+=(--menu "$menu"); fi
   "$envelope" disk-preflight "${BIG_SCRATCH:-${TMPDIR:-/tmp}}" 0.1
   if [[ -z $site_root ]]; then
     web_dir="$repo_root/web"

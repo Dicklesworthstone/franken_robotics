@@ -57,12 +57,14 @@ test('selected-camera windows stay isolated through reselects, late frames and t
         };
         assert.match(run(['--site-root', site, '--port', '0']), /nexar-hf requires/);
         assert.match(run(['--native-bridge', '--site-root', site]), /either the native bridge or the web kitchen/);
+        assert.match(run(['--native-bridge', '--menu', 'minestrone']), /either the native bridge or the web kitchen/);
+        assert.match(run(['--menu', 'unknown-recipe']), /--menu must be minestrone or soup-and-broccoli/);
         assert.match(run(['--web-kitchen', '--bridge-bin', site]), /either the native bridge or the web kitchen/);
         assert.match(run(['--bridge-bin', join(site, 'absent-bridge')]), /kitchen_bridge is unavailable/);
       }
     });
     const proc = spawn(process.execPath, [serverPath, '--site-root', site,
-      '--port', '0', '--wm-mode', 'synthetic', '--robot', 'optimus'], { stdio: ['ignore', 'pipe', 'inherit'] });
+      '--port', '0', '--wm-mode', 'synthetic', '--robot', 'optimus', '--menu', 'minestrone'], { stdio: ['ignore', 'pipe', 'inherit'] });
     const exited = once(proc, 'exit');
     t.after(async () => { proc.kill('SIGTERM'); await exited; });
     const lines = createInterface({ input: proc.stdout });
@@ -75,14 +77,17 @@ test('selected-camera windows stay isolated through reselects, late frames and t
     assert.equal(url.pathname, '/kitchen/');
     assert.equal(url.searchParams.get('wm_ws'), '/ws');
     assert.equal(url.searchParams.get('robot'), 'optimus');
+    assert.equal(url.searchParams.get('menu'), 'minestrone');
     assert.equal(await (await fetch(origin + '/', { signal: t.signal })).text(), 'robot landing page');
     for (const path of ['/kitchen', '/kitchen/']) {
       const redirect = await fetch(origin + path, { redirect: 'manual', signal: t.signal });
       assert.equal(redirect.status, 302);
-      assert.equal(redirect.headers.get('Location'), '/kitchen/?wm_ws=/ws');
+      assert.equal(redirect.headers.get('Location'), '/kitchen/?wm_ws=/ws&menu=minestrone');
     }
     const selected = await fetch(origin + '/kitchen/?robot=optimus', { redirect: 'manual', signal: t.signal });
-    assert.equal(selected.headers.get('Location'), '/kitchen/?robot=optimus&wm_ws=%2Fws');
+    assert.equal(selected.headers.get('Location'), '/kitchen/?robot=optimus&wm_ws=%2Fws&menu=minestrone');
+    const otherMeal = await fetch(origin + '/kitchen/?menu=soup-and-broccoli', { redirect: 'manual', signal: t.signal });
+    assert.equal(otherMeal.headers.get('Location'), '/kitchen/?menu=soup-and-broccoli&wm_ws=%2Fws');
     assert.equal(await (await fetch(url, { signal: t.signal })).text(), 'test kitchen entry');
     const foreign = await fetch(url, { headers: { Origin: 'http://example.invalid' }, signal: t.signal });
     assert.equal(foreign.status, 403);

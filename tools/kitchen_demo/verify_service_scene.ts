@@ -21,6 +21,7 @@ const { values } = parseArgs({
     "control-job": { type: "string" },
     renderer: { type: "string" },
     mode: { type: "string", default: "hybrid" },
+    menu: { type: "string" },
     opening: { type: "string", default: "storage" },
     complete: { type: "boolean", default: false },
     "advance-cooking": { type: "boolean", default: false },
@@ -45,7 +46,6 @@ assert(values.mode === "hybrid" || values.mode === "human");
 assert(values.speed === "1" || values.speed === "2");
 const routes = ["webgpu", "webgl", "webgl2"];
 assert(values.renderer === undefined || routes.includes(values.renderer));
-assert(Number.isInteger(pours) && pours >= 0 && pours <= 75);
 assert(!(values.follow && values.station), "Choose a robot or a station for the camera");
 if (values.reconnect) assert(values.url && values.mode === "hybrid", "Reconnect needs a live robot crew");
 if (values["cold-cad"]) assert(values.url && values.mode === "hybrid", "Cold CAD needs a served robot crew");
@@ -70,11 +70,12 @@ const staticSite = values.url ? null : Bun.serve({
   },
 });
 const url = new URL(values.url ?? new URL("/kitchen/", staticSite!.url).href);
+if (values.menu !== undefined) url.searchParams.set("menu", values.menu);
+const requestedMenu = url.searchParams.get("menu");
+assert(requestedMenu === null || requestedMenu === "minestrone" || requestedMenu === "soup-and-broccoli",
+  "Choose minestrone or soup-and-broccoli");
+assert(Number.isInteger(pours) && pours >= 0 && pours <= 75);
 if (values.renderer) url.searchParams.set("renderer", values.renderer);
-const requested = url.searchParams.get("renderer");
-const expectedRenderer = requested && routes.includes(requested)
-  ? requested
-  : url.searchParams.get("wm_ws") ? "webgl" : "webgl2";
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
@@ -151,6 +152,16 @@ try {
     }));
   }
   await page.goto(url.href, {waitUntil: heldPack ? "domcontentloaded" : "load"});
+  const params = new URL(page.url()).searchParams;
+  const servedMenu = params.get("menu");
+  const menu = servedMenu ?? "soup-and-broccoli";
+  if (requestedMenu !== null) assert.equal(menu, requestedMenu);
+  assert(menu === "minestrone" || menu === "soup-and-broccoli");
+  const withBroccoli = menu === "soup-and-broccoli";
+  assert(withBroccoli || pours <= 50, "The two-dish menu has 50 portions");
+  const requestedRenderer = params.get("renderer");
+  const expectedRenderer = requestedRenderer && routes.includes(requestedRenderer)
+    ? requestedRenderer : params.get("wm_ws") ? "webgl" : "webgl2";
   if (heldPack) {
     await heldPack;
     await page.waitForFunction(() => {
@@ -177,6 +188,8 @@ try {
   );
   const first = await stats();
   assert(!first.error, first.error);
+  assert.equal(first.meal.menu, menu);
+  assert.equal(await page.locator("#meal-menu").inputValue(), menu);
   const checkRenderer = (s: { rendererRoute: string; renderer: string; rendererFallbacks: string[] }) => {
     assert.equal(s.rendererRoute, expectedRenderer, [s.renderer, ...s.rendererFallbacks].join("\n"));
     assert.deepEqual(s.rendererFallbacks, []);
@@ -503,6 +516,7 @@ try {
   assert.deepEqual(errors, []);
   checkRenderer(final);
   assert.equal(final.meal.mode, values.mode);
+  assert.equal(final.meal.menu, menu);
   assert.equal(final.meal.startAt, values.opening);
   assert.equal(final.robotCount, values.mode === "human" ? 0 : 3);
   if (values.mode === "human") {
@@ -618,7 +632,7 @@ try {
         : r.received.beansKg > 0,
     );
   }
-  if (values.job === "broccoli-finish" || values.complete && values.opening === "storage") {
+  if (values.job === "broccoli-finish" || values.complete && values.opening === "storage" && withBroccoli) {
     const d = final.meal.broccoliFinish;
     assert(
       d.complete && d.drainedKg > 0 && d.juiceIntoPanKg > 0 && d.margarineIntoPanKg > 0 &&
@@ -633,9 +647,13 @@ try {
       assert(heatAdvances > 0 && Math.abs(advancedSeconds - final.meal.heatOnlyS) < 1e-6,
         "Each unattended cooking interval must appear in the service clock");
     }
-    assert.deepEqual(final.meal.portions, { soup: 25, pasta: 25, broccoli: 25 });
+    assert.deepEqual(final.meal.portions, { soup: 25, pasta: 25, broccoli: withBroccoli ? 25 : 0 });
     assert.equal(final.meal.dishes.length, 5);
-    assert.equal(final.meal.side.served.length, 5);
+    assert(final.meal.dishes.every((dish: { soupKg: number; pastaKg: number }) => dish.soupKg > 0 && dish.pastaKg > 0));
+    if (withBroccoli) {
+      assert.equal(final.meal.side.served.length, 5);
+      assert(final.meal.side.served.every((dish: { kg: number; portions: number }) => dish.kg > 0 && dish.portions === 5));
+    } else assert.equal(final.meal.side, null);
   }
   if (values.mode === "human") {
     await page.locator("#meal-crew").selectOption("hybrid");
@@ -681,6 +699,15 @@ try {
       }, id);
     }
     assert.deepEqual(errors, []);
+  }
+  if (servedMenu !== null) {
+    const reset = await page.locator("#reset-sim").evaluate((button: HTMLButtonElement) => {
+      button.click();
+      const meal = (window as any).__KITCHEN_DEMO__.getStats().meal;
+      return {menu: meal.menu, seconds: meal.elapsedS, opening: meal.startAt,
+        selected: document.querySelector<HTMLSelectElement>("#meal-menu")!.value};
+    });
+    assert.deepEqual(reset, {menu, seconds: 0, opening: "storage", selected: menu});
   }
 } finally {
   await browser.close();

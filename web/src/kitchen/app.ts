@@ -73,6 +73,10 @@ const frictionConeCtx = frictionConeCanvas.getContext('2d')!;
 const rgb = new Uint8Array(FPV_SIZE * FPV_SIZE * 3);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const query = new URLSearchParams(location.search);
+const menuSelect = $('meal-menu') as HTMLSelectElement;
+function selectedMealMenu() {
+  return menuSelect.value === 'minestrone' ? 'minestrone' : 'soup-and-broccoli';
+}
 const rendererOption = query.get('renderer');
 const externalWsUrl = query.get('wm_ws');
 const rendererRequest =
@@ -303,7 +307,7 @@ async function sendCommand(payload: Record<string, unknown>) {
   } else if (payload.cmd === 'reset') {
     controller.reset();
     focal = controller.focal_robot;
-    if (controller.preset === 'service') meal?.start('hybrid');
+    if (controller.preset === 'service') meal?.start('hybrid', selectedMealMenu());
     clearFpv(true);
   }
   state = controller.snapshot();
@@ -1936,7 +1940,8 @@ async function start() {
         clearFpv(true);syncFleetRoster();if(!focal && view)showOverview();
       }});
     if (shuttingDown) { meal.dispose(); return; }
-    meal.start('hybrid');
+    menuSelect.value = query.get('menu') === 'minestrone' ? 'minestrone' : 'soup-and-broccoli';
+    meal.start('hybrid', selectedMealMenu());
     for (const button of scenarioButtons) press(button, false);
   } else {
     controller.setMotionAcceptance((a, b) => serviceContacts.patrol(cadFleet!, a, b));

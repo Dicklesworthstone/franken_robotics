@@ -82,12 +82,14 @@ test('selected-camera windows stay isolated through reselects, late frames and t
     for (const path of ['/kitchen', '/kitchen/']) {
       const redirect = await fetch(origin + path, { redirect: 'manual', signal: t.signal });
       assert.equal(redirect.status, 302);
-      assert.equal(redirect.headers.get('Location'), '/kitchen/?wm_ws=/ws&menu=minestrone');
+      assert.equal(redirect.headers.get('Location'), '/kitchen/?wm_ws=/ws&menu=minestrone&robot=optimus');
     }
     const selected = await fetch(origin + '/kitchen/?robot=optimus', { redirect: 'manual', signal: t.signal });
     assert.equal(selected.headers.get('Location'), '/kitchen/?robot=optimus&wm_ws=%2Fws&menu=minestrone');
     const otherMeal = await fetch(origin + '/kitchen/?menu=soup-and-broccoli', { redirect: 'manual', signal: t.signal });
-    assert.equal(otherMeal.headers.get('Location'), '/kitchen/?menu=soup-and-broccoli&wm_ws=%2Fws');
+    assert.equal(otherMeal.headers.get('Location'), '/kitchen/?menu=soup-and-broccoli&wm_ws=%2Fws&robot=optimus');
+    const otherRobot = await fetch(origin + '/kitchen/?robot=g1&wm_ws=/ws', { redirect: 'manual', signal: t.signal });
+    assert.equal(otherRobot.headers.get('Location'), '/kitchen/?robot=g1&wm_ws=%2Fws&menu=minestrone');
     assert.equal(await (await fetch(url, { signal: t.signal })).text(), 'test kitchen entry');
     const foreign = await fetch(url, { headers: { Origin: 'http://example.invalid' }, signal: t.signal });
     assert.equal(foreign.status, 403);

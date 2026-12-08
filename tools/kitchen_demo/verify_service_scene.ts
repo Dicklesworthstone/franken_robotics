@@ -190,6 +190,10 @@ try {
   assert(!first.error, first.error);
   assert.equal(first.meal.menu, menu);
   assert.equal(await page.locator("#meal-menu").inputValue(), menu);
+  const requestedRobot = params.get("robot");
+  if (requestedRobot) {
+    assert.equal(first.robotArchetypes[first.robotIds.indexOf(first.focalRobot)], requestedRobot);
+  }
   const checkRenderer = (s: { rendererRoute: string; renderer: string; rendererFallbacks: string[] }) => {
     assert.equal(s.rendererRoute, expectedRenderer, [s.renderer, ...s.rendererFallbacks].join("\n"));
     assert.deepEqual(s.rendererFallbacks, []);

@@ -597,7 +597,8 @@ async function findBridge(explicitPath) {
 }
 
 async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu, siteRoot = resolve(repo, 'web/out') }) {
-  const kitchenPath = weightedKitchenPath + (menu ? `&menu=${encodeURIComponent(menu)}` : '');
+  const kitchenPath = weightedKitchenPath + (menu ? `&menu=${encodeURIComponent(menu)}` : '')
+    + (robot ? `&robot=${encodeURIComponent(robot)}` : '');
   if (webKitchen) {
     const entry = join(siteRoot, 'kitchen/index.html');
     if (!(await stat(entry).catch(() => null))?.isFile()) {
@@ -723,11 +724,13 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
       }
       if (path === '/kitchen' || path === '/kitchen/') {
         const url = new URL(request.url, 'http://localhost');
-        if (path !== '/kitchen/' || !url.searchParams.has('wm_ws') || (menu && !url.searchParams.has('menu'))) {
+        if (path !== '/kitchen/' || !url.searchParams.has('wm_ws') ||
+            (menu && !url.searchParams.has('menu')) || (robot && !url.searchParams.has('robot'))) {
           let location = kitchenPath;
           if (url.searchParams.size) {
             if (!url.searchParams.has('wm_ws')) url.searchParams.set('wm_ws', '/ws');
             if (menu && !url.searchParams.has('menu')) url.searchParams.set('menu', menu);
+            if (robot && !url.searchParams.has('robot')) url.searchParams.set('robot', robot);
             location = `/kitchen/?${url.searchParams}`;
           }
           return response.writeHead(302, { Location: location, 'Cache-Control': 'no-store' }).end();
@@ -844,7 +847,7 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
       server.listen(port, '127.0.0.1', onListen);
     });
     if (server.listening) {
-      const entry = webKitchen ? kitchenPath + (robot ? `&robot=${encodeURIComponent(robot)}` : '') : '/';
+      const entry = webKitchen ? kitchenPath : '/';
       const url = `http://127.0.0.1:${server.address().port}${entry}`;
       console.log(`Kitchen demo listening at ${url} (${wm.mode})`);
       if (openBrowser) {

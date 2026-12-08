@@ -42,6 +42,84 @@ pub struct ContactKey {
     pub a_id: u32,
     pub b_kind_id: u64,
     pub slot: u8,
+    feature: Option<[u32; 2]>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PeerPoint {
+    features: [u32; 2],
+    xy: [f64; 2],
+    normal_xy: [f64; 2],
+    fraction: f64,
+    penetration: f64,
+    normal_speed: f64,
+    tangent_speed: f64,
+}
+
+/// One substep's checked pairs. An entry with no points certifies that the
+/// entire relative articulated sweep was clear.
+#[derive(Default)]
+pub struct PeerManifolds(BTreeMap<(u32, u32), Vec<PeerPoint>>);
+
+impl PeerManifolds {
+    /// Rows are [a,b,count], followed by [shape_a,shape_b,x,y,nx,ny,nz,
+    /// fraction,initial_depth,relative_normal_speed,relative_horizontal_tangent_speed].
+    pub fn parse(mut data: &[f64], bodies: &[ObbBody]) -> Result<Self, String> {
+        fn id(x: f64) -> Result<u32, String> {
+            if x >= 0.0 && x <= f64::from(u32::MAX) && x == x.trunc() {
+                Ok(x as u32)
+            } else {
+                Err("Invalid peer or CAD shape id".into())
+            }
+        }
+        let mut pairs = BTreeMap::new();
+        while !data.is_empty() {
+            let [a, b, n, rest @ ..] = data else {
+                return Err("Truncated peer header".into());
+            };
+            let (a, b, n) = (id(*a)?, id(*b)?, id(*n)? as usize);
+            if a >= b
+                || !bodies.iter().any(|x| x.id == a)
+                || !bodies.iter().any(|x| x.id == b)
+                || pairs.contains_key(&(a, b))
+                || n > 256
+                || rest.len() < 11 * n
+            {
+                return Err("Invalid or duplicate peer manifold".into());
+            }
+            let (points, tail) = rest.split_at(11 * n);
+            let mut contacts = Vec::with_capacity(n);
+            for p in points.chunks_exact(11) {
+                let length = p[4].hypot(p[5]).hypot(p[6]);
+                if !p.iter().all(|x| x.is_finite())
+                    || (length - 1.0).abs() > 1e-5
+                    || !(0.0..=1.0).contains(&p[7])
+                    || p[8] < 0.0
+                {
+                    return Err("Invalid CAD contact point, normal, time or depth".into());
+                }
+                let features = [id(p[0])?, id(p[1])?];
+                let horizontal = p[4].hypot(p[5]);
+                // Pure vertical reactions belong to the 3-D contact solver. They
+                // have no translational or yaw Jacobian on this planar chassis.
+                if horizontal <= 1e-9 {
+                    continue;
+                }
+                contacts.push(PeerPoint {
+                    features,
+                    xy: [p[2], p[3]],
+                    normal_xy: [p[4] / horizontal, p[5] / horizontal],
+                    fraction: p[7],
+                    penetration: p[8] / horizontal,
+                    normal_speed: p[9] / horizontal,
+                    tangent_speed: p[10],
+                });
+            }
+            pairs.insert((a, b), contacts);
+            data = tail;
+        }
+        Ok(Self(pairs))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -67,9 +145,19 @@ struct ContactPoint {
     bias_vn: f64,
     lambda_n: f64,
     lambda_t: f64,
+    /// Articulation velocity in addition to free root motion at this witness.
+    surface_velocity: [f64; 2],
+    impact_fraction: f64,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
+pub struct TimedImpulse {
+    pub fraction: f64,
+    pub dv: [f64; 2],
+    pub dw: f64,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct BodyContactReport {
     pub contact_count: u32,
     pub max_force_n: f64,
@@ -77,8 +165,10 @@ pub struct BodyContactReport {
     pub contact_x_m: f64,
     pub contact_y_m: f64,
     pub slip_impulse_ns: f64,
+    pub timed_impulses: Vec<TimedImpulse>,
 }
 
+#[derive(Clone)]
 pub struct DelassusContactSolver {
     warmstart: BTreeMap<ContactKey, (f64, f64)>,
     contacts: Vec<ContactPoint>,
@@ -149,6 +239,18 @@ impl DelassusContactSolver {
         room_d: f64,
         dt_s: f64,
     ) -> Vec<BodyContactReport> {
+        self.solve_with_peers(bodies, obstacles, room_w, room_d, dt_s, None)
+    }
+
+    pub fn solve_with_peers(
+        &mut self,
+        bodies: &mut [ObbBody],
+        obstacles: &[StaticAabb],
+        room_w: f64,
+        room_d: f64,
+        dt_s: f64,
+        peers: Option<&PeerManifolds>,
+    ) -> Vec<BodyContactReport> {
         let dt = dt_s.max(1e-4);
         self.contacts.clear();
 
@@ -156,7 +258,15 @@ impl DelassusContactSolver {
         let n_b = bodies.len();
         for i in 0..n_b {
             for j in (i + 1)..n_b {
-                self.collide_obb_obb(bodies, i, j, 0.42);
+                let a = bodies[i].id;
+                let b = bodies[j].id;
+                if let Some(points) = peers.and_then(|m| m.0.get(&(a.min(b), a.max(b)))) {
+                    for (slot, &point) in points.iter().enumerate() {
+                        self.push_peer_point(bodies, i, j, slot as u8, point, dt);
+                    }
+                } else {
+                    self.collide_obb_obb(bodies, i, j, 0.42);
+                }
             }
         }
 
@@ -193,10 +303,12 @@ impl DelassusContactSolver {
             } else {
                 None
             };
-            c.arm_ax = c.cx - a.x;
-            c.arm_ay = c.cy - a.y;
-            c.arm_bx = b.map_or(0.0, |bb| c.cx - bb.x);
-            c.arm_by = b.map_or(0.0, |bb| c.cy - bb.y);
+            if c.key.feature.is_none() {
+                c.arm_ax = c.cx - a.x;
+                c.arm_ay = c.cy - a.y;
+                c.arm_bx = b.map_or(0.0, |bb| c.cx - bb.x);
+                c.arm_by = b.map_or(0.0, |bb| c.cy - bb.y);
+            }
 
             let tx = -c.ny;
             let ty = c.nx;
@@ -242,7 +354,7 @@ impl DelassusContactSolver {
             let (vbx0, vby0) = b.map_or((0.0, 0.0), |bb| {
                 (bb.vx - bb.omega * c.arm_by, bb.vy + bb.omega * c.arm_bx)
             });
-            let vn0 = (vax0 - vbx0) * c.nx + (vay0 - vby0) * c.ny;
+            let vn0 = (vax0 - vbx0) * c.nx + (vay0 - vby0) * c.ny + c.surface_velocity[0];
 
             // MuJoCo solref spring-damper reference bias + slight crisp impact restitution for vn0 < -0.22 m/s
             let k_ref = 1.0 / (d_max * d_max * tc * tc * dr * dr);
@@ -357,6 +469,22 @@ impl DelassusContactSolver {
         for c in &self.contacts {
             let f_n = c.lambda_n / dt;
             let slip = c.lambda_t.abs();
+            if c.impact_fraction > 0.0 && c.lambda_n > 0.0 {
+                let jx = c.nx * c.lambda_n - c.ny * c.lambda_t;
+                let jy = c.ny * c.lambda_n + c.nx * c.lambda_t;
+                for (i, sign, ax, ay) in [
+                    (c.idx_a, 1.0, c.arm_ax, c.arm_ay),
+                    (c.idx_b, -1.0, c.arm_bx, c.arm_by),
+                ] {
+                    if let Some(body) = bodies.get(i) {
+                        reports[i].timed_impulses.push(TimedImpulse {
+                            fraction: c.impact_fraction,
+                            dv: [sign * jx * body.inv_mass, sign * jy * body.inv_mass],
+                            dw: sign * (ax * jy - ay * jx) * body.inv_inertia,
+                        });
+                    }
+                }
+            }
             let ra = &mut reports[c.idx_a];
             ra.contact_count += 1;
             ra.slip_impulse_ns += slip;
@@ -379,6 +507,75 @@ impl DelassusContactSolver {
             }
         }
         reports
+    }
+
+    fn push_peer_point(
+        &mut self,
+        bodies: &[ObbBody],
+        ia: usize,
+        ib: usize,
+        slot: u8,
+        p: PeerPoint,
+        dt: f64,
+    ) {
+        let a = &bodies[ia];
+        let b = &bodies[ib];
+        let sign = if a.id < b.id { 1.0 } else { -1.0 };
+        let nx = sign * p.normal_xy[0];
+        let ny = sign * p.normal_xy[1];
+        let [cx, cy] = p.xy;
+        // The external link sweep locates the witness between the two free root
+        // poses. Use that same centre at impact for the moment and the Jacobian.
+        let arm = |body: &ObbBody| {
+            if p.fraction == 0.0 {
+                return (cx - body.x, cy - body.y);
+            }
+            let pose =
+                crate::vehicle_dyn::se3_from_xyz_rpy(body.x, body.y, 0.0, 0.0, 0.0, body.yaw);
+            let (free, _) = crate::advance_world_twist(pose, [body.vx, body.vy, body.omega], dt);
+            let end = free.translation();
+            (
+                cx - body.x - p.fraction * (end.x - body.x),
+                cy - body.y - p.fraction * (end.y - body.y),
+            )
+        };
+        let (arm_ax, arm_ay) = arm(a);
+        let (arm_bx, arm_by) = arm(b);
+        let vx = a.vx - a.omega * arm_ay - b.vx + b.omega * arm_by;
+        let vy = a.vy + a.omega * arm_ax - b.vy - b.omega * arm_bx;
+        self.contacts.push(ContactPoint {
+            key: ContactKey {
+                a_id: a.id,
+                b_kind_id: u64::from(b.id),
+                slot,
+                feature: Some(p.features),
+            },
+            idx_a: ia,
+            idx_b: ib,
+            cx,
+            cy,
+            nx,
+            ny,
+            penetration: p.penetration,
+            mu: 0.42,
+            arm_ax,
+            arm_ay,
+            arm_bx,
+            arm_by,
+            w_nn: 1.0,
+            w_tt: 1.0,
+            w_nt: 0.0,
+            reg_n: 0.0,
+            reg_t: 0.0,
+            bias_vn: 0.0,
+            lambda_n: 0.0,
+            lambda_t: 0.0,
+            impact_fraction: p.fraction,
+            surface_velocity: [
+                p.normal_speed - (vx * nx + vy * ny),
+                p.tangent_speed - (-vx * ny + vy * nx),
+            ],
+        });
     }
 
     fn push_contact(&mut self, c: ContactPoint) {
@@ -409,6 +606,7 @@ impl DelassusContactSolver {
                         a_id: b.id,
                         b_kind_id: 1_000_001,
                         slot: slot_x0,
+                        feature: None,
                     },
                     idx_a: idx,
                     idx_b: usize::MAX,
@@ -430,6 +628,8 @@ impl DelassusContactSolver {
                     bias_vn: 0.0,
                     lambda_n: 0.0,
                     lambda_t: 0.0,
+                    surface_velocity: [0.0; 2],
+                    impact_fraction: 0.0,
                 });
                 slot_x0 += 1;
             }
@@ -439,6 +639,7 @@ impl DelassusContactSolver {
                         a_id: b.id,
                         b_kind_id: 1_000_002,
                         slot: slot_x1,
+                        feature: None,
                     },
                     idx_a: idx,
                     idx_b: usize::MAX,
@@ -460,6 +661,8 @@ impl DelassusContactSolver {
                     bias_vn: 0.0,
                     lambda_n: 0.0,
                     lambda_t: 0.0,
+                    surface_velocity: [0.0; 2],
+                    impact_fraction: 0.0,
                 });
                 slot_x1 += 1;
             }
@@ -469,6 +672,7 @@ impl DelassusContactSolver {
                         a_id: b.id,
                         b_kind_id: 1_000_003,
                         slot: slot_y0,
+                        feature: None,
                     },
                     idx_a: idx,
                     idx_b: usize::MAX,
@@ -490,6 +694,8 @@ impl DelassusContactSolver {
                     bias_vn: 0.0,
                     lambda_n: 0.0,
                     lambda_t: 0.0,
+                    surface_velocity: [0.0; 2],
+                    impact_fraction: 0.0,
                 });
                 slot_y0 += 1;
             }
@@ -499,6 +705,7 @@ impl DelassusContactSolver {
                         a_id: b.id,
                         b_kind_id: 1_000_004,
                         slot: slot_y1,
+                        feature: None,
                     },
                     idx_a: idx,
                     idx_b: usize::MAX,
@@ -520,6 +727,8 @@ impl DelassusContactSolver {
                     bias_vn: 0.0,
                     lambda_n: 0.0,
                     lambda_t: 0.0,
+                    surface_velocity: [0.0; 2],
+                    impact_fraction: 0.0,
                 });
                 slot_y1 += 1;
             }
@@ -561,6 +770,7 @@ impl DelassusContactSolver {
                         a_id: a.id,
                         b_kind_id: 2_000_000 + u64::from(obs.id),
                         slot: slot as u8,
+                        feature: None,
                     },
                     idx_a: idx,
                     idx_b: usize::MAX,
@@ -582,6 +792,8 @@ impl DelassusContactSolver {
                     bias_vn: 0.0,
                     lambda_n: 0.0,
                     lambda_t: 0.0,
+                    surface_velocity: [0.0; 2],
+                    impact_fraction: 0.0,
                 });
             }
         }
@@ -616,6 +828,7 @@ impl DelassusContactSolver {
                         a_id: a.id,
                         b_kind_id: u64::from(b.id),
                         slot: slot as u8,
+                        feature: None,
                     },
                     idx_a,
                     idx_b,
@@ -637,6 +850,8 @@ impl DelassusContactSolver {
                     bias_vn: 0.0,
                     lambda_n: 0.0,
                     lambda_t: 0.0,
+                    surface_velocity: [0.0; 2],
+                    impact_fraction: 0.0,
                 });
             }
         }
@@ -657,7 +872,10 @@ fn rel_vel(bodies: &[ObbBody], c: &ContactPoint) -> (f64, f64) {
     let rvy = vay - vby;
     let tx = -c.ny;
     let ty = c.nx;
-    (rvx * c.nx + rvy * c.ny, rvx * tx + rvy * ty)
+    (
+        rvx * c.nx + rvy * c.ny + c.surface_velocity[0],
+        rvx * tx + rvy * ty + c.surface_velocity[1],
+    )
 }
 
 fn apply_impulse(bodies: &mut [ObbBody], c: &ContactPoint, d_ln: f64, d_lt: f64) {

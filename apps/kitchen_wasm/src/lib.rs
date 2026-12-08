@@ -10,14 +10,14 @@ use std::collections::BTreeMap;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
-use frob_lie::Vec3;
 use frob_lie::twist;
+use frob_lie::{Se3, Vec3};
 
 use badas_kernel::{BadasEdgeHyperKernel, CameraFrame, GRID_CELLS, HORIZON_STEPS, K_MODES};
-use mujoco_contact::{DelassusContactSolver, ObbBody, StaticAabb};
+use mujoco_contact::{DelassusContactSolver, ObbBody, PeerManifolds, StaticAabb};
 use vehicle_dyn::{
-    DRY_QUARRY_MU, SuspensionState, compute_lie_power_w, integrate_cayley_bounded, quat_to_rpy,
-    se3_error_and_log, se3_from_xyz_rpy, step_4corner_split_mu, step_suspension,
+    CornerLoadState, DRY_QUARRY_MU, SuspensionState, compute_lie_power_w, integrate_cayley_bounded,
+    quat_to_rpy, se3_error_and_log, se3_from_xyz_rpy, step_4corner_split_mu, step_suspension,
 };
 
 pub const BODY_INPUT_STRIDE: usize = 21;
@@ -25,15 +25,26 @@ pub const BODY_OUTPUT_STRIDE: usize = 30;
 pub const OBSTACLE_STRIDE: usize = 6;
 pub const DRIVE_OUTPUT_STRIDE: usize = 5;
 
+fn advance_world_twist(pose: Se3, v: [f64; 3], dt: f64) -> (Se3, u32) {
+    let (_, _, yaw) = quat_to_rpy(*pose.rotation().as_quat());
+    let (s, c) = yaw.sin_cos();
+    let body = Vec3::new(c * v[0] + s * v[1], -s * v[0] + c * v[1], 0.0);
+    let (end, n, _, _) = integrate_cayley_bounded(pose, twist(Vec3::new(0.0, 0.0, v[2]), body), dt);
+    (end, n)
+}
+
 /// Persistent physics engine combining MuJoCo coupled Delassus multi-contact PGS,
 /// `frob-lie` 4-chart Log + bounded Cayley SE(3) integration, and 4-corner Split-Mu
 /// mechanics + Kelvin-Voigt suspension ODE.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+#[derive(Clone)]
 pub struct WasmKitchenPhysics {
     solver: DelassusContactSolver,
     obstacles: Vec<StaticAabb>,
     suspensions: BTreeMap<u32, SuspensionState>,
     bodies_scratch: Vec<ObbBody>,
+    corners: Vec<(CornerLoadState, f64, f64, f64, f64, f64)>,
+    prepared_dt: Option<f64>,
     out_scratch: Vec<f64>,
     drive_scratch: Vec<f64>,
 }
@@ -54,6 +65,8 @@ impl WasmKitchenPhysics {
             obstacles: Vec::with_capacity(48),
             suspensions: BTreeMap::new(),
             bodies_scratch: Vec::with_capacity(16),
+            corners: Vec::with_capacity(16),
+            prepared_dt: None,
             out_scratch: Vec::with_capacity(16 * BODY_OUTPUT_STRIDE),
             drive_scratch: Vec::with_capacity(16 * DRIVE_OUTPUT_STRIDE),
         }
@@ -93,6 +106,7 @@ impl WasmKitchenPhysics {
 
     pub fn clear_state(&mut self) {
         self.solver.clear_warmstart();
+        self.prepared_dt = None;
         self.suspensions.clear();
         self.drive_scratch.clear();
     }
@@ -125,18 +139,136 @@ impl WasmKitchenPhysics {
         wet_floor: bool,
         body_inputs: &[f64],
     ) -> Vec<f64> {
+        self.prepare(dt_s, wet_floor, body_inputs);
+        self.advance(room_w, room_d, None)
+    }
+
+    /// Prepare traction once. Rows are body id, free end x/y/yaw, body vx/vy,
+    /// yaw rate, free end heave/pitch/roll and measured tire/sole friction slip.
+    pub fn prepare_peer_step(
+        &mut self,
+        dt_s: f64,
+        wet_floor: bool,
+        body_inputs: &[f64],
+    ) -> Vec<f64> {
+        self.prepare(dt_s, wet_floor, body_inputs);
+        let dt = self.prepared_dt.unwrap_or_default();
+        let mut out = Vec::with_capacity(11 * self.bodies_scratch.len());
+        for (i, body) in self.bodies_scratch.iter().enumerate() {
+            let (sy, cy) = body.yaw.sin_cos();
+            let vx = cy * body.vx + sy * body.vy;
+            let vy = -sy * body.vx + cy * body.vy;
+            let (pose, _, _, _) = integrate_cayley_bounded(
+                se3_from_xyz_rpy(body.x, body.y, 0.0, 0.0, 0.0, body.yaw),
+                twist(Vec3::new(0.0, 0.0, body.omega), Vec3::new(vx, vy, 0.0)),
+                dt,
+            );
+            let p = pose.translation();
+            let (_, _, yaw) = quat_to_rpy(*pose.rotation().as_quat());
+            let (corners, old_vx, old_vy, _, _, _) = self.corners[i];
+            let mut susp = self.suspensions.get(&body.id).copied().unwrap_or_default();
+            step_suspension(
+                &mut susp,
+                (vx - old_vx) / dt,
+                (vy - old_vy) / dt + vx * body.omega,
+                0.0,
+                vx.hypot(vy),
+                corners.slip_ratio,
+                dt,
+            );
+            out.extend_from_slice(&[
+                f64::from(body.id),
+                p.x,
+                p.y,
+                yaw,
+                vx,
+                vy,
+                body.omega,
+                susp.heave_m,
+                susp.pitch_rad,
+                susp.roll_rad,
+                corners.slip_ratio,
+            ]);
+        }
+        out
+    }
+
+    /// Predict the paths left by room, fixture and unchecked peer contacts before
+    /// sweeping the fitted pairs. The real substep still owns all warm starts,
+    /// traction and suspension. An empty result means the free paths stand.
+    pub fn preview_unchecked_step(
+        &self,
+        room_w: f64,
+        room_d: f64,
+        checked_zero_headers: &[f64],
+    ) -> Result<Vec<f64>, String> {
+        let dt = self.prepared_dt.ok_or("No prepared kitchen peer step")?;
+        let (headers, tail) = checked_zero_headers.as_chunks::<3>();
+        if !tail.is_empty() || headers.iter().any(|h| h[2] != 0.0) {
+            return Err("Expected zero-count fitted peer headers".into());
+        }
+        let checked = PeerManifolds::parse(checked_zero_headers, &self.bodies_scratch)?;
+        let mut trial = self.clone();
+        let output = trial.advance(room_w, room_d, Some(&checked));
+        for ((free, constrained), row) in self
+            .bodies_scratch
+            .iter()
+            .zip(&trial.bodies_scratch)
+            .zip(output.as_chunks::<BODY_OUTPUT_STRIDE>().0)
+        {
+            if row[21] > 0.0
+                || row[25] > 0.0
+                || free.x != constrained.x
+                || free.y != constrained.y
+                || free.vx != constrained.vx
+                || free.vy != constrained.vy
+                || free.omega != constrained.omega
+            {
+                return Ok(output);
+            }
+            // The final room guard can also trim free travel at the far end of a step.
+            let margin = free.half_wid + 0.08;
+            if row[0] == margin
+                || row[0] == room_w - margin
+                || row[1] == margin
+                || row[1] == room_d - margin
+            {
+                let start = se3_from_xyz_rpy(free.x, free.y, 0.0, 0.0, 0.0, free.yaw);
+                let (end, _) = advance_world_twist(start, [free.vx, free.vy, free.omega], dt);
+                let t = end.translation();
+                if t.x != row[0] || t.y != row[1] {
+                    return Ok(output);
+                }
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    /// Supply the verified cross-body sweeps for this prepared substep. Omitted
+    /// pairs use their normal fitted planar manifold. A zero-count row is clear.
+    pub fn finish_peer_step(
+        &mut self,
+        room_w: f64,
+        room_d: f64,
+        packed: &[f64],
+    ) -> Result<Vec<f64>, String> {
+        if self.prepared_dt.is_none() {
+            return Err("No prepared kitchen peer step".into());
+        }
+        let peers = PeerManifolds::parse(packed, &self.bodies_scratch)?;
+        Ok(self.advance(room_w, room_d, Some(&peers)))
+    }
+}
+
+impl WasmKitchenPhysics {
+    fn prepare(&mut self, dt_s: f64, wet_floor: bool, body_inputs: &[f64]) {
         let dt = dt_s.clamp(1e-4, 0.05);
         let n = body_inputs.len() / BODY_INPUT_STRIDE;
+        self.prepared_dt = Some(dt);
+        self.corners.clear();
         self.bodies_scratch.clear();
         self.out_scratch.clear();
         self.drive_scratch.clear();
-        if n == 0 {
-            return Vec::new();
-        }
-
-        // Per-body transient caches kept stack-light via small vectors
-        let mut corners = Vec::with_capacity(n);
-
         // Phase 1: 4-corner Split-Mu traction & load transfer -> free world velocities
         for i in 0..n {
             let b = &body_inputs[i * BODY_INPUT_STRIDE..(i + 1) * BODY_INPUT_STRIDE];
@@ -184,23 +316,31 @@ impl WasmKitchenPhysics {
                 half_len,
                 half_wid,
             });
-            corners.push((c_state, vx_prev, vy_prev, gx, gy, gyaw));
+            self.corners.push((c_state, vx_prev, vy_prev, gx, gy, gyaw));
         }
+    }
 
+    fn advance(&mut self, room_w: f64, room_d: f64, peers: Option<&PeerManifolds>) -> Vec<f64> {
+        let dt = self.prepared_dt.take().expect("prepared fleet step");
+        let n = self.bodies_scratch.len();
+        if n == 0 {
+            return Vec::new();
+        }
         // Phase 2: MuJoCo-grade coupled Delassus OBB-OBB / OBB-AABB / OBB-Wall PGS solve
-        let reports = self.solver.solve(
+        let mut reports = self.solver.solve_with_peers(
             &mut self.bodies_scratch,
             &self.obstacles,
             room_w,
             room_d,
             dt,
+            peers,
         );
 
         // Phase 3: Advance each robot with genuine frob-lie SE(3) Cayley integration & suspension
         for i in 0..n {
             let obb = &self.bodies_scratch[i];
-            let rep = &reports[i];
-            let (c_state, vx_prev, vy_prev, gx, gy, gyaw) = corners[i];
+            let rep = &mut reports[i];
+            let (c_state, vx_prev, vy_prev, gx, gy, gyaw) = self.corners[i];
 
             let (sy, cy) = obb.yaw.sin_cos();
             let vx_post = cy * obb.vx + sy * obb.vy;
@@ -224,8 +364,42 @@ impl WasmKitchenPhysics {
                 Vec3::new(0.0, 0.0, omega_post),
                 Vec3::new(vx_post, vy_post, 0.0),
             );
-            let (next_pose, substeps, _omega_h, _admitted) =
-                integrate_cayley_bounded(pose, twist_cmd, dt);
+            let (next_pose, substeps) = if rep.timed_impulses.is_empty() {
+                let (end, n, _, _) = integrate_cayley_bounded(pose, twist_cmd, dt);
+                (end, n)
+            } else {
+                // Keep the free travel before each actual time of impact. The
+                // output velocity below is the fully resolved end velocity.
+                rep.timed_impulses
+                    .sort_by(|a, b| a.fraction.total_cmp(&b.fraction));
+                let mut velocity = [obb.vx, obb.vy, obb.omega];
+                for impulse in &rep.timed_impulses {
+                    velocity[0] -= impulse.dv[0];
+                    velocity[1] -= impulse.dv[1];
+                    velocity[2] -= impulse.dw;
+                }
+                let mut at = pose;
+                let mut time = 0.0;
+                let mut steps = 0;
+                for impulse in &rep.timed_impulses {
+                    if impulse.fraction > time {
+                        let (end, n) =
+                            advance_world_twist(at, velocity, (impulse.fraction - time) * dt);
+                        at = end;
+                        steps += n;
+                        time = impulse.fraction;
+                    }
+                    velocity[0] += impulse.dv[0];
+                    velocity[1] += impulse.dv[1];
+                    velocity[2] += impulse.dw;
+                }
+                if time < 1.0 {
+                    let (end, n) = advance_world_twist(at, velocity, (1.0 - time) * dt);
+                    at = end;
+                    steps += n;
+                }
+                (at, steps)
+            };
             let t_out = next_pose.translation();
             let (_r, _p, next_yaw) = quat_to_rpy(*next_pose.rotation().as_quat());
 
@@ -492,6 +666,139 @@ mod tests {
         assert_eq!(impact[21], impact[BODY_OUTPUT_STRIDE + 21]);
         assert!((impact[3] + impact[BODY_OUTPUT_STRIDE + 3]).abs() < 1e-10);
         assert!((impact[4] + impact[BODY_OUTPUT_STRIDE + 4]).abs() < 1e-10);
+    }
+
+    #[test]
+    fn checked_clear_peer_is_local_to_its_pair_and_substep() {
+        let mut physics = WasmKitchenPhysics::new();
+        let mut bodies = Vec::new();
+        for (id, x) in [(1.0, 5.0), (2.0, 5.73), (3.0, 6.46)] {
+            bodies.extend_from_slice(&[
+                id, x, 5.0, 0.0, 0.0, 0.0, 0.0, 0.4, 0.3, 36.0, 6.0, 0.5, 0.4, 0.2, x, 5.0, 0.0,
+                0.0, 0.0, 0.0, 1.4,
+            ]);
+        }
+        let dt = 1.0 / 60.0;
+        let ordinary = physics.step_fleet(20.0, 20.0, dt, false, &bodies);
+        assert!(ordinary[21] > 0.0);
+        physics.prepare_peer_step(dt, false, &bodies);
+        let filtered = physics
+            .finish_peer_step(20.0, 20.0, &[1.0, 2.0, 0.0])
+            .unwrap();
+        assert_eq!(filtered[21], 0.0);
+        assert!(filtered[BODY_OUTPUT_STRIDE + 21] > 0.0);
+        assert_eq!(
+            filtered[BODY_OUTPUT_STRIDE + 21],
+            filtered[2 * BODY_OUTPUT_STRIDE + 21]
+        );
+        assert!(physics.finish_peer_step(20.0, 20.0, &[]).is_err());
+        assert!(physics.step_fleet(20.0, 20.0, dt, false, &bodies)[21] > 0.0);
+    }
+
+    #[test]
+    fn preview_retains_wall_fixture_and_unchecked_peer_without_spending_the_step() {
+        let mut physics = WasmKitchenPhysics::new();
+        let dt = 1.0 / 60.0;
+        let mut input = Vec::new();
+        for (id, x, y, vx) in [
+            (1., 0.36, 2., -0.7),
+            (2., 1.12, 2., 0.),
+            (3., 1.87, 2., 0.),
+            (4., 4.68, 6., 0.6),
+        ] {
+            input.extend_from_slice(&[
+                id, x, y, 0., vx, 0., 0., 0.4, 0.25, 50., 8., 0.5, 0.4, 0.3, x, y, 0., vx, 0., 0.,
+                1.4,
+            ]);
+        }
+        let skip = [1., 2., 0.];
+        physics.set_obstacles(&[7., 5., 5., 6., 7., 0.78]);
+        assert!(physics.preview_unchecked_step(12., 12., &skip).is_err());
+        // Carry a real prior manifold and its warm impulses into the preview.
+        physics.step_fleet(12., 12., dt, false, &input);
+        let mut control = physics.clone();
+        let free = physics.prepare_peer_step(dt, false, &input);
+        assert_eq!(free, control.prepare_peer_step(dt, false, &input));
+        assert!(
+            physics
+                .preview_unchecked_step(12., 12., &[1., 2., 1.])
+                .is_err()
+        );
+        let preview = physics.preview_unchecked_step(12., 12., &skip).unwrap();
+        assert_eq!(
+            preview,
+            physics.preview_unchecked_step(12., 12., &skip).unwrap()
+        );
+        assert_eq!(preview.len(), 4 * BODY_OUTPUT_STRIDE);
+        for row in preview.as_chunks::<BODY_OUTPUT_STRIDE>().0 {
+            assert!(row[21] > 0.0);
+        }
+        assert!(preview[0] > free[1]);
+        assert!(preview[3 * BODY_OUTPUT_STRIDE] < free[3 * 11 + 1]);
+        assert_eq!(preview, control.finish_peer_step(12., 12., &skip).unwrap());
+        assert_eq!(preview, physics.finish_peer_step(12., 12., &skip).unwrap());
+        assert_eq!(
+            physics.step_fleet(12., 12., dt, true, &input),
+            control.step_fleet(12., 12., dt, true, &input)
+        );
+        // Only the explicitly checked pair is close in this clear room.
+        let mut empty_room = WasmKitchenPhysics::new();
+        let pair = &input[BODY_INPUT_STRIDE..3 * BODY_INPUT_STRIDE];
+        empty_room.prepare_peer_step(dt, false, pair);
+        assert!(
+            empty_room
+                .preview_unchecked_step(12., 12., &[2., 3., 0.])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            !empty_room
+                .preview_unchecked_step(12., 12., &[])
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn cad_impulse_uses_witness_speed_and_preserves_travel_to_impact() {
+        let mut bodies = Vec::new();
+        for (id, x, v) in [(1.0, 5.0, 0.5), (2.0, 5.9, -0.5)] {
+            bodies.extend_from_slice(&[
+                id, x, 5.0, 0.0, v, 0.0, 0.0, 0.35, 0.2, 40.0, 6.0, 0.5, 0.4, 0.2, x, 5.0, 0.0, v,
+                0.0, 0.0, 2.0,
+            ]);
+        }
+        let dt = 1.0 / 60.0;
+        let solve = |fraction: f64, normal_speed: f64| {
+            let mut physics = WasmKitchenPhysics::new();
+            let free = physics.prepare_peer_step(dt, false, &bodies);
+            let packed = [
+                1.0,
+                2.0,
+                1.0,
+                7.0,
+                11.0,
+                5.45,
+                5.0,
+                -1.0,
+                0.0,
+                0.0,
+                fraction,
+                0.0,
+                normal_speed,
+                0.0,
+            ];
+            (free, physics.finish_peer_step(20.0, 20.0, &packed).unwrap())
+        };
+        let (free, early) = solve(0.0, -1.0);
+        let (_, late) = solve(0.75, -1.0);
+        assert!(early[21] > 0.0);
+        assert_eq!(late[21], early[21]);
+        assert_eq!(late[21], late[BODY_OUTPUT_STRIDE + 21]);
+        assert!((late[3] + late[BODY_OUTPUT_STRIDE + 3]).abs() < 1e-10);
+        assert!((late[0] - early[0] - (free[4] - late[3]) * dt * 0.75).abs() < 1e-9);
+        assert_eq!(late[23], 5.45);
+        assert_eq!(solve(0.0, 0.7).1[21], 0.0);
     }
 
     #[test]

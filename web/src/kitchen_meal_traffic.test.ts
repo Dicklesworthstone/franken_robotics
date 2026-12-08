@@ -145,6 +145,104 @@ const blindAisle = (variant: 'outside' | 'inside', useTraffic: boolean) => {
 };
 
 describe('meal traffic on the real kitchen floor', () => {
+  for (const hz of [30, 32]) {
+    test(`a queued cook clears the drain worker's reaching arm at ${hz} Hz`, () => {
+      const crew = new KitchenStaffCrew(rigs);
+      const world = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
+      world.addFixturesFromGltf(glbScene);
+      const prep = 'chef-prep', line = 'chef-line', dt = 1 / hz;
+      const at = {x: 13.76809372068, y: 8.89440727652, yaw: 0};
+      const dock = {x: 13.74228, y: 8.8944, yaw: 0};
+      const raised = {x: 13.94228, y: 8.8944, z: 1.478};
+      // The observed P50 grip and drain stand. Replay the walking P95 to
+      // within 5 mm of its stopped root, retaining its articulated gait pose.
+      crew.dispatch({staff_id: prep, seq: 1, preset: 'p50', at, goal: at, activity: 'prep', gesture: 'touch',
+        work_point: {x: 13.738155293274907, y: 8.716310880981704, z: 0.8533542240858142}});
+      for (let i = 0; i < 48; i++) crew.step(1 / 30);
+      const entry = {x: 13.90492414438642, y: 5.876213992272275, yaw: 1.81166542053};
+      crew.dispatch({staff_id: line, seq: 1, preset: 'p95', at: entry, activity: 'walk',
+        goal: {x: entry.x + 5 * Math.cos(entry.yaw), y: entry.y + 5 * Math.sin(entry.yaw), yaw: entry.yaw}});
+      for (let i = 0; i < 93; i++) crew.step(1 / 30);
+      const register = (scene: SpatialContactWorld, p: StaffMotionProposal, kind: 'human' | 'robot') => {
+        scene.registerAgent({...staffAgentDef(p.staff_id, p.volumes_from), kind});
+        const pose = staffProposal(p);
+        scene.setAgentPose(p.staff_id, pose.root.from, Object.fromEntries(Object.entries(pose.links).map(([id, link]) => [id, link.from])));
+      };
+      for (const p of crew.propose(1 / 30)) {
+        register(world, p, 'human');
+        crew.commitFraction(p.staff_id, 0);
+      }
+      const frame = (id: string) => crew.frames().find(f => f.staff_id === id)!;
+      const positions = () => [staffTrafficAgent(frame(prep), 'working'), staffTrafficAgent(frame(line), 'idle')];
+      const [worker, waiter] = positions() as [TrafficAgent, TrafficAgent];
+      expect(Math.hypot(waiter.position[0] - 13.211946, waiter.position[1] - 8.693222)).toBeLessThan(0.005);
+      const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+      traffic.observe(0, [worker, waiter]);
+      const workingPlan = traffic.plan(prep, worker.position, [dock.x, dock.y], dock.yaw);
+      const queued = traffic.plan(line, waiter.position, worker.position);
+      expect(queued.state).toBe('queue');
+      expect(queued.waitFor).toBe(prep);
+
+      crew.dispatch({staff_id: prep, seq: 2, goal: dock, activity: 'prep', gesture: 'touch', work_point: raised});
+      const initial = crew.propose(dt);
+      const blocked = world.resolve(initial.map(staffProposal));
+      for (const p of initial) crew.commitFraction(p.staff_id, blocked.agents.get(p.staff_id)!.fraction);
+      const hit = blocked.contacts.find(c => c.a.agent === prep && c.b.agent === line)!;
+      expect([hit.a.link, hit.b.link, hit.toi]).toEqual(['upper_arm_R', 'forearm_R', 0]);
+      expect(hit.gap_m).toBeCloseTo(0.0005855, 5);
+      expect(Math.hypot(hit.point[0] - 13.504292, hit.point[1] - 8.657555, hit.point[2] - 1.151154)).toBeLessThan(0.005);
+      const blockers = trafficBlockers(blocked);
+      expect(blockers.get(prep)?.fraction).toBe(0);
+      traffic.observe(dt, [worker, waiter]);
+      expect(traffic.current(line)).toBe(queued);
+      traffic.observe(dt, [worker, {...waiter, activity: 'working'}], blockers);
+      expect(traffic.current(line)).toBe(queued);
+      expect(traffic.waitingForSeparation(prep)).toBe(false);
+
+      traffic.observe(dt, [worker, waiter], blockers);
+      const retreat = traffic.current(line)!;
+      expect(retreat.state).toBe('make-way');
+      expect(retreat.facing).toBe(waiter.yaw);
+      expect(traffic.current(prep)).toBe(workingPlan);
+      expect(traffic.waitingForSeparation(prep)).toBe(true);
+      const step = trafficDispatch(retreat, waiter.position);
+      const away = blockers.get(prep)!.away![line]!;
+      expect((waiter.position[0] - step.stand[0]) * away[0] + (waiter.position[1] - step.stand[1]) * away[1]).toBeGreaterThan(0.2);
+      crew.dispatch({staff_id: line, seq: 2, activity: 'walk', walk_facing_rad: step.facing,
+        goal: {x: step.stand[0], y: step.stand[1], yaw: step.facing}, via: step.via.map(([x, y]) => ({x, y}))});
+      let minimumGap = Infinity, minimumAdmission = 1, waitFrames = 0, elapsed = 0;
+      for (let i = 0; i < 2.75 * hz; i++) {
+        const hold = traffic.waitingForSeparation(prep);
+        if (hold) waitFrames++;
+        const proposals = crew.propose(dt).map(p => hold && p.staff_id === prep ? crew.previewFraction(prep, 0) : p);
+        if (i === 0) {
+          // The same fitted capsules on a different kind of body must admit the same opening step.
+          const other = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
+          for (const p of proposals) register(other, p, 'robot');
+          expect(other.resolve(proposals.map(staffProposal)).agents.get(line)!.fraction).toBe(1);
+        }
+        const accepted = world.resolve(proposals.map(staffProposal));
+        for (const p of proposals) {
+          const share = accepted.agents.get(p.staff_id)!.fraction;
+          minimumAdmission = Math.min(minimumAdmission, share);
+          crew.commitFraction(p.staff_id, p.dt_s === 0 ? 0 : share);
+        }
+        const close = world.gapsBetween({agent: prep}, {agent: line}, 0.01);
+        for (const c of close) minimumGap = Math.min(minimumGap, c.gap_m);
+        elapsed += dt;
+        if (elapsed >= 0.16) { traffic.observe(elapsed, positions(), trafficBlockers(accepted)); elapsed = 0; }
+      }
+      expect(minimumAdmission).toBe(1);
+      expect(minimumGap).toBeGreaterThan(0);
+      expect(minimumGap).toBeLessThan(0.01);
+      expect(waitFrames).toBeGreaterThan(0);
+      expect(traffic.waitingForSeparation(prep)).toBe(false);
+      const end = frame(line).root, hand = frame(prep).sockets.pinch_grip_R;
+      expect(Math.hypot(end.x - waiter.position[0], end.y - waiter.position[1])).toBeGreaterThan(0.25);
+      expect(end.yaw).toBeCloseTo(waiter.yaw, 8);
+      expect(Math.hypot(hand[0] - raised.x, hand[1] - raised.y, hand[2] - raised.z)).toBeLessThan(0.012);
+    });
+  }
   test('the idle line cook clears a loaded withdrawal stopped by its forearm at the pasta range', () => {
     // Original P50 torso–P95 forearm contact while backing the full hotel
     // away from the range. Neither planner had an outstanding walking goal.

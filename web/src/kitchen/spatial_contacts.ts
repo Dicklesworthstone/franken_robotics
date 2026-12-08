@@ -2551,9 +2551,10 @@ export class SpatialContactWorld {
       const contact = (): Event => ({t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}});
       // At the contact level, a pair closing at first order is a contact (stepping on would only crawl toward it).
       if (room <= CONTACT_TOLERANCE && a > CLOSING_RATE_FLOOR) {
-        if (B && gb && ga.moving && gb.moving && (A.theta > 0 || B.theta > 0)) {
-          // The furthest rotating corner can approach the plane while the two
-          // facing surfaces move apart. Certify the full arc before releasing them.
+        if (B && gb && (A.theta > 0 || B.theta > 0) && (ga.moving && gb.moving ||
+            ca.kind === K_SEGMENT && cb.kind === K_SEGMENT && A.agentId === ga.id && B.agentId === gb.id)) {
+          // For two capsule links the nearest ends can open while one limb
+          // holds still. Certify their full arc just as for two moving groups.
           const advance = separatingLinkTurns(A, ga, ca, pa, reachA, B, gb, cb, pb, reachB, g.n, pair.tau, t, tMax);
           if (advance > 0) {
             t += advance;

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Quaternion, Vector3 } from "three";
+import { Box3, Group, Mesh, Quaternion, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
-import { CommissaryFleetController } from "./kitchen/lie_fleet";
+import { CommissaryFleetController, projectFleetMotion } from "./kitchen/lie_fleet";
 import { SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { GraspContacts, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
@@ -19,10 +19,14 @@ import {
   bodyLinkShapeIndices,
   bodyLinkShapes,
   composePose,
+  interpolatePose,
   invertPose,
   kitchenLocalPoseFromThreeMatrix,
+  planarPose,
   poseFromThreeMatrix,
   type RigidPose,
+  type SolidShape,
+  solidGap,
   SpatialContactWorld,
   type Vec3,
   vesselAgentDef,
@@ -328,6 +332,55 @@ test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the f
   expect(hotel.position.y - seated.p[2]).toBeGreaterThan(.05);
   expect(contacts.grasp.opposedPinch(id, original.id, cad)).toBe(true);
   expect(contacts.grasp.faults()).toHaveLength(0);
+  const turned = structuredClone(packet), angle = .24;
+  turned.robots[0]!.pose_blender_m.yaw += angle;
+  const turn = (from: typeof packet, to: typeof packet) => {
+    contacts.resolve(cad, from, to, [], p => cad.sync(p.robots, id, null, false), [original], intent, .15, []);
+    const a = contacts.last!.agents.get(id)!, steelPose = a.carried[original.id]!;
+    hotel.position.set(steelPose.p[0], steelPose.p[2], -steelPose.p[1]);
+    hotel.quaternion.set(steelPose.q[0], steelPose.q[2], -steelPose.q[1], steelPose.q[3]);
+    hotel.updateMatrixWorld(true);
+    return a;
+  };
+  // The production producer must move the held hotel around the chassis with its wrist.
+  const startSteel = kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld), freeTurn = turn(packet, turned);
+  expect(freeTurn.fraction).toBe(1);
+  expect(contacts.grasp.opposedPinch(id, original.id, cad)).toBe(true);
+  expect(turn(turned, packet).fraction).toBe(1);
+  // Place a vertical rack wire just inside the path of the farthest original flange vertex.
+  // The straight chord between the two world poses misses it, while the physical midpoint cuts the wire.
+  const chassis = packet.robots[0]!.pose_blender_m, pivot = planarPose(chassis.x, chassis.y, 0);
+  const panInChassis = composePose(invertPose(pivot), startSteel);
+  const fittedSteel = (t: number) => composePose(planarPose(chassis.x, chassis.y, t * angle), panInChassis);
+  const catalog = hotel.getObjectByName('asset_nsf_hotel_pan_half_4in');
+  if (!(catalog instanceof Mesh)) throw Error('missing original hotel-pan mesh');
+  const vertices = catalog.geometry.getAttribute('position'), v = new Vector3(), corner = new Vector3();
+  let radius = 0;
+  for (let i = 0; i < vertices.count; i++) {
+    v.fromBufferAttribute(vertices, i).applyMatrix4(catalog.matrixWorld);
+    const r = Math.hypot(v.x - chassis.x, -v.z - chassis.y);
+    if (r > radius) { radius = r; corner.set(v.x - chassis.x, -v.z - chassis.y, v.y); }
+  }
+  corner.applyAxisAngle(new Vector3(0, 0, 1), angle / 2);
+  const rWire = .003, intrusion = .001;
+  const wire: SolidShape = {kind: 'cylinder', c: [chassis.x + corner.x * (1 + (rWire - intrusion) / radius),
+    chassis.y + corner.y * (1 + (rWire - intrusion) / radius), corner.z], rTop: rWire, rBottom: rWire, halfHeight: .012};
+  const steel = visibleSolids(hotel);
+  const wireGap = (p: RigidPose) => Math.min(...steel.map(s => solidGap(s, p, wire, null).gap));
+  expect(wireGap(fittedSteel(0))).toBeGreaterThan(contacts.world.skin);
+  expect(wireGap(fittedSteel(1))).toBeGreaterThan(contacts.world.skin);
+  expect(wireGap(interpolatePose({from: startSteel, to: freeTurn.carried[original.id]!}, .5))).toBeGreaterThan(contacts.world.skin);
+  expect(wireGap(fittedSteel(.5))).toBeLessThan(0);
+  contacts.world.addFixture("overhead-rack-wire", [{shape: wire}]);
+  const arrested = turn(packet, turned);
+  expect(arrested.contacts.some(c => c.a.agent === original.id && c.b.fixture === "overhead-rack-wire")).toBe(true);
+  expect(arrested.fraction).toBeGreaterThan(0);
+  expect(arrested.fraction).toBeLessThan(.5);
+  expect(wireGap(arrested.carried[original.id]!)).toBeGreaterThan(0);
+  expect(distance(arrested.carried[original.id]!, fittedSteel(arrested.fraction))).toBeLessThan(1e-8);
+  expect(contacts.grasp.opposedPinch(id, original.id, cad)).toBe(true);
+  const atWire = projectFleetMotion(packet, turned, new Map([[id, arrested.fraction]]));
+  expect(turn(atWire, packet).fraction).toBe(1);
   // A differential movement of the steel still collides with its own carrier's hard phalanx.
   const near = shellContact();
   const from = kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld);

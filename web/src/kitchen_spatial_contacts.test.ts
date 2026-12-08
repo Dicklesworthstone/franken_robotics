@@ -9,6 +9,7 @@ import {quadArmCommand, quadArmLinkAngle, quadArmReach} from './figures/quad-arm
 import {addPack, meshesReady, solid} from './figures/three-kit';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {KitchenStaffCrew, parseStaffManifest} from './kitchen/kitchen_staff';
+import {visibleSolids} from './kitchen/meal_contacts';
 import {
   SpatialContactWorld, articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, composePose, interpolatePose, planarPose, poseFromThreeMatrix,
   quatAngle, quatFromYaw, robotEnvelopeAgent, shapesFromObject, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef,
@@ -16,6 +17,23 @@ import {
 } from './kitchen/spatial_contacts';
 
 /* ---------- Independent references ---------- */
+
+function drawnEdgesCross(moving: Mesh, surface: Mesh) {
+  const pos = moving.geometry.getAttribute('position'), ix = moving.geometry.index;
+  const ray = new Raycaster(), point = new Vector3(), edge = new Vector3();
+  for (let i = 0; i < (ix?.count ?? pos.count); i++) {
+    const j = i - i % 3 + (i % 3 + 1) % 3;
+    point.fromBufferAttribute(pos, ix?.getX(i) ?? i).applyMatrix4(moving.matrixWorld);
+    edge.fromBufferAttribute(pos, ix?.getX(j) ?? j).applyMatrix4(moving.matrixWorld).sub(point);
+    const length = edge.length();
+    if (length <= 2e-8) continue;
+    ray.set(point, edge.divideScalar(length));
+    ray.near = 1e-8;
+    ray.far = length - 1e-8;
+    if (ray.intersectObject(surface, false).length) return true;
+  }
+  return false;
+}
 
 test('self-contact telemetry measures the final refit while retaining the rejected trial and a genuine overlap', () => {
   const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
@@ -152,21 +170,7 @@ test('a 150 ms Optimus reach catches the forearm crossing its own chest between 
     mesh.updateMatrixWorld(true);
     return mesh;
   };
-  const arm = drawn(forearm), trunk = drawn(chest), pos = arm.geometry.getAttribute('position'), ix = arm.geometry.index;
-  const ray = new Raycaster(), point = new Vector3(), edge = new Vector3();
-  let crossing = false;
-  for (let i = 0; !crossing && i < (ix?.count ?? pos.count); i++) {
-    const j = i - i % 3 + (i % 3 + 1) % 3;
-    point.fromBufferAttribute(pos, ix?.getX(i) ?? i).applyMatrix4(arm.matrixWorld);
-    edge.fromBufferAttribute(pos, ix?.getX(j) ?? j).applyMatrix4(arm.matrixWorld).sub(point);
-    const length = edge.length();
-    if (length <= 2e-8) continue;
-    ray.set(point, edge.divideScalar(length));
-    ray.near = 1e-8;
-    ray.far = length - 1e-8;
-    crossing = ray.intersectObject(trunk, false).length > 0;
-  }
-  expect(crossing).toBe(true);
+  expect(drawnEdgesCross(drawn(forearm), drawn(chest))).toBe(true);
   function trial(curved: boolean) {
     const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
     world.registerAgent({...def, frames: curved ? def.frames : undefined});
@@ -220,6 +224,139 @@ test('a wrist swinging above the sink stops at the vertical faucet even when its
   expect(actualGap).toBeGreaterThan(0);
   expect(contact!.gap_m).toBeCloseTo(actualGap, 6);
   expect(swing(reach + .06, true).fraction).toBe(1);
+});
+
+test('an articulated Optimus reach stops at the same original GN pan on a fixture or in a moving cook’s hands', async () => {
+  const id = 'optimus', chef = 'chef-line', vessel = 'hotel-pan', finger = 'left.hand.middle.pip';
+  const body = makers.optimus!(false), definition = articulatedRobotDef(id, body.links), root = planarPose(0, 0, 0);
+  let pitch = 0;
+  const angles: Record<string, number> = {'left.shoulder.roll': .18, 'left.shoulder.yaw': 0, 'left.elbow': .15,
+    'left.wrist.pitch': 0, 'left.forearm.roll': 0, 'waist.pitch': 0, 'waist.yaw': 0};
+  const rig = frames({...body, links: body.links.map(l => l.name === 'left.shoulder.pitch' ? {...l, turn: () => pitch}
+    : l.name in angles ? {...l, turn: () => angles[l.name]!} : l)});
+  const travel = .326;
+  expect(travel / .15).toBeLessThan(2.2); // registered shoulder pitch rate (rad/s)
+  const at = (t: number) => {
+    pitch = 1.47 + (t - .5) * travel;
+    const mats = rig.pose(0, new Matrix4());
+    return Object.fromEntries(body.links.map((l, i) => [l.name, poseFromThreeMatrix(mats[i]!)]));
+  };
+  const reach = (start: number, end: number): AgentProposal => {
+    const a = at(start), b = at(end);
+    return {id, root: {from: root, to: root}, links: Object.fromEntries(
+      Object.keys(a).map(k => [k, {from: a[k]!, to: b[k]!}]))};
+  };
+  const pan = (await new GLTFLoader().parseAsync(await Bun.file(
+    new URL('../static/kitchen/meal/NSF-HOTEL-PAN-HALF-4IN.glb', import.meta.url)).arrayBuffer(), '')).scene;
+  const steel = visibleSolids(pan), fingerSolids = definition.links.find(l => l.id === finger)!.shapes;
+  expect(steel).toHaveLength(9);
+  const panAt = (dx: number): RigidPose => ({
+    p: [.7189630525 + dx, .1631668783, 1.556695235], q: [0, Math.SQRT1_2, 0, Math.SQRT1_2],
+  });
+  const clearance = (phase: number, position: number) => {
+    const hand = at(phase)[finger]!, plate = panAt(position);
+    return Math.min(...fingerSolids.flatMap(a => steel.map(b => solidGap(a, hand, b, plate).gap)));
+  };
+  expect(clearance(0, 0)).toBeGreaterThan(.006);
+  expect(clearance(1, -.002)).toBeGreaterThan(.005);
+  expect(clearance(.5, 0)).toBeLessThan(-.003);
+  // Intersect the drawn finger against the actual GLB triangles independently of its nine collision slabs.
+  const original = pan.getObjectByName('asset_nsf_hotel_pan_half_4in');
+  assert(original instanceof Mesh);
+  const material = new MeshBasicMaterial({side: DoubleSide}), surface = new Mesh(original.geometry, material);
+  const matrix = (p: RigidPose) => new Matrix4().compose(new Vector3(...p.p), new Quaternion(...p.q), new Vector3(1, 1, 1));
+  surface.matrixAutoUpdate = false;
+  surface.matrix.copy(matrix(panAt(0))).multiply(new Matrix4().makeRotationX(Math.PI / 2)).multiply(original.matrixWorld);
+  surface.updateMatrixWorld(true);
+  const drawnFinger = body.links.find(l => l.name === finger)!.parts.filter(p => !p.coarse && !p.fine && !p.span);
+  const crosses = (t: number) => {
+    const hand = matrix(at(t)[finger]!);
+    return drawnFinger.some(p => {
+      const piece = new Mesh(solid(p.s, p.d), material);
+      piece.matrixAutoUpdate = false;
+      piece.matrix.multiplyMatrices(hand, ownPlace(p));
+      piece.updateMatrixWorld(true);
+      return drawnEdgesCross(piece, surface);
+    });
+  };
+  expect([0, .5, 1].map(crosses)).toEqual([false, true, false]);
+  // Both the moving cook and the arm use their original complete collider registrations.
+  const attempt = (mounted: boolean, dx: number, shift = 0, from = 0, to = 1) => {
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.registerAgent(definition);
+    world.setAgentPose(id, root, at(from));
+    world.registerAgent(vesselAgentDef(vessel, [0, 0, 0], steel));
+    const motion = {from: panAt(shift + from * dx), to: panAt(shift + to * dx)};
+    world.setAgentPose(vessel, motion.from);
+    const proposals = [reach(from, to)];
+    if (mounted) world.detachVessel(vessel, motion.from);
+    else {
+      const base: [number, number, number, number] = [1.11 + from * dx, .30, Math.PI, 0];
+      const next: typeof base = [1.11 + to * dx, .30, Math.PI, 0];
+      world.registerAgent(staffAgentDef(chef, chefVolumes(chef, ...base)));
+      const staff = staffStep(chef, base, next);
+      staff.carried = {[vessel]: motion};
+      proposals.push(staff);
+    }
+    const result = world.resolve(proposals);
+    return {arm: result.agents.get(id)!, cook: result.agents.get(chef),
+      final: world.gapsBetween({agent: id, link: finger}, {agent: vessel}, .02)};
+  };
+  const fixed = attempt(true, 0), held = attempt(false, 0), moving = attempt(false, -.002);
+  expect(fixed.arm.fraction).toBeGreaterThan(.05);
+  expect(fixed.arm.fraction).toBeLessThan(.10);
+  expect(held.arm.fraction).toBeCloseTo(fixed.arm.fraction, 9);
+  expect(moving.arm.fraction).toBeGreaterThan(0);
+  expect(moving.arm.fraction).toBeLessThan(held.arm.fraction);
+  expect(moving.cook!.fraction).toBe(moving.arm.fraction);
+  const hit = moving.arm.contacts.find(c => c.a.link === finger && c.b.agent === vessel);
+  assert(hit);
+  const finalGap = Math.min(...moving.final.map(c => c.gap_m));
+  expect(finalGap).toBeGreaterThan(0);
+  expect(finalGap).toBeCloseTo(hit.gap_m, 8);
+  const admittedFinger = at(moving.arm.fraction)[finger]!;
+  expect(Math.hypot(...moving.arm.links[finger]!.p.map((x, i) => x - admittedFinger.p[i]!))).toBeLessThan(1e-9);
+  const withdrawal = attempt(false, 0, -.002 * moving.arm.fraction, moving.arm.fraction, 0);
+  expect(withdrawal.arm.fraction).toBe(1);
+  expect(attempt(false, 0, .006).arm.fraction).toBe(1);
+});
+
+test('a wrist-mounted load follows a chassis turn and catches a falling object after its carrier has stopped', () => {
+  const arm = 'carrier', load = 'load', falling = 'falling', reach = .60, skin = .0015;
+  const from = planarPose(0, 0, -Math.PI / 4, 1), to = planarPose(0, 0, Math.PI / 4, 1);
+  const flange = planarPose(.40, 0, 0), offset = planarPose(.20, 0, 0);
+  const ball = (r: number): SolidShape => ({kind: 'sphere', c: [0, 0, 0], r});
+  const stopAngle = -2 * Math.asin((.020 + .015 + skin) / (2 * reach));
+  const dropAt = (z: number) => planarPose(reach * Math.cos(stopAngle), reach * Math.sin(stopAngle), 0, z);
+  const drop = {from: dropAt(1.30), to: dropAt(.98)};
+  const trial = (obstacleX: number, obstacleY = 0) => {
+    const world = new SpatialContactWorld({skin_m: skin, slideIterations: 0});
+    world.registerAgent({id: arm, kind: 'robot', frames: [{id: 'base', parent: -1}, {id: 'flange', parent: 0}],
+      links: [{id: 'base', shapes: [ball(.01)]}, {id: 'flange', shapes: [ball(.01)]}]});
+    world.registerAgent(vesselAgentDef(load, [0, 0, 0], [ball(.020)]));
+    world.registerAgent(vesselAgentDef(falling, [0, 0, 0], [ball(.010)]));
+    world.attachVessel(load, arm, 'flange', offset);
+    world.addFixture('stop', [{shape: {kind: 'sphere', c: [obstacleX, obstacleY, 1], r: .015}}]);
+    return world.resolve([
+      {id: arm, root: {from, to}, links: {base: {from, to}, flange: {from: composePose(from, flange), to: composePose(to, flange)}}},
+      {id: falling, root: drop, links: {body: drop}},
+    ]).agents;
+  };
+  const blocked = trial(reach), carrier = blocked.get(arm)!, caught = blocked.get(falling)!;
+  expect(carrier.fraction).toBeCloseTo(.5 + stopAngle / (Math.PI / 2), 2);
+  expect(carrier.contacts.some(c => c.a.agent === load && c.b.fixture === 'stop')).toBe(true);
+  const held = carrier.carried[load]!, hand = composePose(carrier.links.flange!, offset);
+  expect(Math.hypot(...held.p.map((x, i) => x - hand.p[i]!))).toBeLessThan(1e-12);
+  expect(caught.fraction).toBeGreaterThan(.8);
+  expect(caught.fraction).toBeLessThan(.9);
+  expect(caught.contacts.some(c => c.a.agent === falling && c.b.agent === load)).toBe(true);
+  expect(solidGap(ball(.010), caught.root, ball(.020), held).gap).toBeGreaterThan(0);
+  // Place the obstacle on the chord instead. The true arc and the subsequent drop both clear it.
+  const chordX = reach * Math.cos(Math.PI / 4), chordY = .12;
+  expect(Math.hypot(chordX, chordY) - flange.p[0]).toBeGreaterThan(.010 + .015 + skin);
+  const free = trial(chordX, chordY);
+  expect(free.get(arm)!.fraction).toBe(1);
+  expect(free.get(falling)!.fraction).toBe(1);
 });
 
 test('the drawn neighbours of every Optimus proximal finger have clearance throughout independent flexion', () => {

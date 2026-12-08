@@ -240,7 +240,8 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       const limits: [number, number, number] = dog ? [-Math.PI, Math.PI, 2.6] : armLimits(kind, name, side);
       return driving(nodes.get(name)!, ...limits);
     });
-    return { arm, contact, all: [...arm, ...contact.drives] };
+    const pinchDrives = kind === "optimus" ? contact.drives.filter(d => /\.hand\.(index|thumb)\./.test(d.posed.link.name)) : contact.drives;
+    return { arm, contact, pinchDrives, all: [...arm, ...contact.drives] };
   });
   const rig = Symbol();
   let hand = hands[0]!, activeMask = 0;
@@ -322,6 +323,10 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       return dog ? { angles: hand.arm.map(d => d.angle), opening: hand.contact.drives[0]!.angle * 2 / Math.PI } : undefined;
     },
     frame(out: Vector3, quat: Quaternion) { hand.contact.frame(out, quat); },
+    /** These joint coordinates determine the pad geometry relative to the working wrist. */
+    pinchConfiguration() {
+      return {link: hand.arm.at(-1)!.posed.link.name, angles: hand.pinchDrives.map(motorAngle)};
+    },
     levelLoad(upInWrist: Vector3, dt: number) {
       if (!trunk || !activeMask || !(Math.abs(upInWrist.lengthSq() - 1) < 1e-6) || !Number.isFinite(dt) || dt <= 0) return;
       hand.contact.frame(end, toolOrientation);

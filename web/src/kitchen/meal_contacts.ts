@@ -22,6 +22,7 @@ import {
   meshSolids,
   planarPose,
   poseFromThreeMatrix,
+  quatAngle,
   type RigidPose,
   type SolidShape,
   SpatialContactWorld,
@@ -34,6 +35,7 @@ interface PosedBody {
   root: RigidPose;
   links: Record<string, RigidPose>;
   grip?: RigidPose;
+  pinch?: {link: string; angles: readonly number[]};
 }
 interface Door {
   hazard: string;
@@ -86,7 +88,7 @@ export class ServiceContacts {
   private bodyIdentity = new Map<string, Object3D>();
   private staffPresets = new Map<string, StaffPreset | undefined>();
   private placed = new Map<string, PlacedProp>();
-  private nextGrips = new Map<string, LinkMotion>();
+  private nextGrips = new Map<string, LinkMotion & {rigidLink?: string}>();
   /** Which hand solids may hold which handle solids, and how deep; an audit of every hand-prop overlap. */
   readonly grasp: GraspContacts;
   private foodPair: FoodCutContact | null = null;
@@ -273,17 +275,19 @@ export class ServiceContacts {
       for (const { link, node } of v.posed) links[link.name] = poseFromThreeMatrix(node.matrixWorld);
       const pos = new Vector3(), rot = new Quaternion();
       let grip: RigidPose | undefined;
+      let pinch: PosedBody["pinch"];
       if (cad.readToolFrame(r.id, pos, rot)) {
         // Preserve all three wrist rotations at a rigid pinch so the vessel follows its two contact surfaces.
         const cargo = intent.get(r.id);
-        grip = r.archetype_id === "quad-arm" || r.archetype_id === "optimus" && (cargo === "produce" || cargo === "pasta-pan")
-          ? { p: [pos.x, -pos.z, pos.y], q: [rot.x, -rot.z, rot.y, rot.w] }
-          : upright(pos, rot);
+        if (r.archetype_id === "quad-arm" || r.archetype_id === "optimus" && (cargo === "produce" || cargo === "pasta-pan")) {
+          grip = { p: [pos.x, -pos.z, pos.y], q: [rot.x, -rot.z, rot.y, rot.w] };
+          pinch = v.workGrip?.pinchConfiguration();
+        } else grip = upright(pos, rot);
       }
       result.set(r.id, {
         root: poseFromThreeMatrix(v.modelRoot.matrixWorld),
         links,
-        grip,
+        grip, pinch,
       });
     }
     return result;
@@ -342,7 +346,6 @@ export class ServiceContacts {
       if (!proposal || !grip) continue;
       if (placed.holder !== p.holder || !placed.offset) {
         placed.offset = composePose(invertPose(grip.from), placed.pose);
-        this.world.attachVessel(p.id, p.holder);
         placed.holder = p.holder;
       }
       const fraction = scale?.get(p.holder) ?? 1;
@@ -351,10 +354,23 @@ export class ServiceContacts {
       const driven = p.motion && fraction < 1 && cad.visuals.has(p.holder)
         ? interpolatePose({from: placed.pose, to: p.motion.to}, fraction)
         : p.motion?.to;
-      const motion = { from: placed.pose, to: driven ??
-        supportedMotion?.(p.id, p.holder, grip, fraction)?.to ?? composePose(grip.to, placed.offset) };
+      const commanded = driven ?? supportedMotion?.(p.id, p.holder, grip, fraction)?.to;
+      const motion = { from: placed.pose, to: commanded ?? composePose(grip.to, placed.offset) };
       placed.motion = motion;
-      (proposal.carried ??= {})[p.id] = motion;
+      const carried = proposal.carried ??= {};
+      const wrist = grip.rigidLink && proposal.links[grip.rigidLink];
+      if (!commanded && grip.rigidLink && wrist) {
+        const offset = composePose(invertPose(wrist.from), motion.from), end = composePose(wrist.to, offset);
+        // Only use a fixed attachment if it also reproduces the actual target steel.
+        // A supported pour or changing grip keeps its independently driven trajectory.
+        if (Math.hypot(...end.p.map((x, i) => x - motion.to.p[i]!)) < 1e-8 && quatAngle(end.q, motion.to.q) < 1e-8) {
+          this.world.attachVessel(p.id, p.holder, grip.rigidLink, offset);
+          delete carried[p.id];
+          continue;
+        }
+      }
+      this.world.attachVessel(p.id, p.holder);
+      carried[p.id] = motion;
     }
     this.grasp.update(intent, new Map(physical.map((p) => [p.id, p.holder])), cad);
   }
@@ -393,7 +409,12 @@ export class ServiceContacts {
       for (const [link, end] of Object.entries(b.links)) {
         links[link] = { from: a.links[link] ?? end, to: end };
       }
-      if (a.grip && b.grip) this.nextGrips.set(id, { from: a.grip, to: b.grip });
+      if (a.grip && b.grip) {
+        const first = a.pinch, last = b.pinch;
+        const rigid = first && last && first.link === last.link && first.angles.length === last.angles.length &&
+          first.angles.every((angle, i) => Math.abs(angle - last.angles[i]!) < 1e-9);
+        this.nextGrips.set(id, { from: a.grip, to: b.grip, rigidLink: rigid ? first.link : undefined });
+      }
       return { id, root: { from: a.root, to: b.root }, links };
     };
     const robotIds = [...next.keys()].filter(id => previous.has(id));

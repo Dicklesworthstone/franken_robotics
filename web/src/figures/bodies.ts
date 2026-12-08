@@ -722,7 +722,8 @@ function leg(mk: Maker, o: Leg) {
       cyl(0.05 * k, 0.1 * k, [0, 0, 0], "dark", "x"),
       cyl(0.04 * k, 0.014, [end * 0.054 * k, 0, 0], "steel", "x"),
       ring(0.05 * k, 0.0045 * k, [end * 0.03 * k, 0, 0], "glow", "x"),
-      box([0.066 * k, 0.058 * k, 0.05 * k], [0, -0.004, o.side * 0.044 * k], "dark"),
+      // The output bracket spans the roll and pitch housings without its inner corner sweeping into the body on a turn.
+      box([0.066 * k, 0.042 * k, 0.032 * k], [0, 0, o.side * 0.053 * k], "dark"),
       // The roll motor's output flange and its back cover, each held by a circle of screws.
       bolts(0.03 * k, 0.0026 * k, 8, [end * (0.054 * k + 0.007 + 0.0015 * k), 0, 0], end > 0 ? "x" : "-x"),
       bolts(0.038 * k, 0.0026 * k, 6, [-end * (0.05 * k + 0.0015 * k), 0, 0], end > 0 ? "-x" : "x"),
@@ -736,6 +737,8 @@ function leg(mk: Maker, o: Leg) {
   for (let i = 0; i <= 480; i++) [lo, hi] = [Math.min(lo, knee(i * 0.025)), Math.max(hi, knee(i * 0.025))];
   const e = lo + hi < 0 ? 1 : -1;
   const arm = rot([0, 0, -(lo + hi) / 2], [e * 0.054 * k, 0, 0]);
+  // The cover seats 5 mm into the rim of each motor, clear of the turning joints.
+  const coverTop = (0.060 - 0.005) * k, coverBottom = o.l1 - (0.038 - 0.005) * k;
   const thigh = mk.add({
     name: `${o.name}.thigh`,
     parent: hip,
@@ -746,11 +749,11 @@ function leg(mk: Maker, o: Leg) {
       cyl(0.06 * k, 0.066 * k, [0, 0, 0], "dark", "z"),
       cyl(0.046 * k, 0.012, [0, 0, o.side * 0.036 * k], "steel", "z"),
       ring(0.052 * k, 0.0045 * k, [0, 0, o.side * 0.037 * k], "glow", "z"),
-      slab([0, -0.02 * k, 0], [0, -o.l1 * 0.9, 0], 0.07 * k, 0.052 * k, "shell"),
+      slab([0, -coverTop, 0], [0, -coverBottom, 0], 0.07 * k, 0.052 * k, "shell"),
       // The thigh's cover is held by a screw in each corner of its outer face below the hip's drum.
-      ...screws([0.07 * k, o.l1 * 0.9 - 0.07 * k, 0.052 * k], [0, -(0.07 * k + o.l1 * 0.9) / 2, 0], o.side > 0 ? "z" : "-z", 0.009 * k, 0.002 * k),
-      // A cable conduit down the inside of the thigh to the knee.
-      strut([0.014 * k, -0.04 * k, -o.side * 0.03 * k], [0.01 * k, -o.l1 * 0.93, -o.side * 0.03 * k], 0.008 * k, "dark"),
+      ...screws([0.07 * k, coverBottom - 0.07 * k, 0.052 * k], [0, -(0.07 * k + coverBottom) / 2, 0], o.side > 0 ? "z" : "-z", 0.009 * k, 0.002 * k),
+      // Route the knee cable along the outboard cover, clear of the hip-roll motor and its actuating bracket.
+      strut([0.014 * k, -0.04 * k, o.side * 0.03 * k], [0.01 * k, -o.l1 * 0.93, o.side * 0.03 * k], 0.008 * k, "dark"),
       ...ram([e * 0.058 * k, -0.092 * k, 0], [0, -o.l1, 0], arm, knee, 0.011 * k, 12),
       ...fine([box([0.026 * k, 0.02 * k, 0.04 * k], [e * 0.046 * k, -0.092 * k, 0], "dark")]),
     ],

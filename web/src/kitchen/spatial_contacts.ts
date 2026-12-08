@@ -2542,6 +2542,7 @@ function separatingLinkTurns(
   }
   const endA: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
   const endB: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
+  let prefix = 0;
   for (let h = end - start, i = 0; i < 8 && h > 1e-9; i++, h *= .5) {
     poseAt(a, ga, start + h, endA);
     poseAt(b, gb, start + h, endB);
@@ -2552,8 +2553,16 @@ function separatingLinkTurns(
     if (Math.min(initial, last) - curvature * h * h / 8 > level + 1e-10) return h;
     // A chord rising this much guarantees the initial clearance for every s in [0,h].
     if (last - initial >= .5 * curvature * h * h + 1e-10) return h;
+    if (a.agentId === b.agentId && initial > level + 1e-10) {
+      // Two links can separate while the closest normal turns away from this plane.
+      // Every point-pair stays above initial - rate*s for s in [0,h], by the
+      // same chord bound. Advance only that clear prefix, then find the new normal.
+      const rate = (initial - last) / h + .5 * curvature * h;
+      const safe = rate > 0 ? Math.min(h, (initial - level - 1e-10) / rate) : h;
+      prefix = Math.max(prefix, safe);
+    }
   }
-  return 0;
+  return prefix > 1e-9 ? prefix : 0;
 }
 
 /** Prove that the entire interval stays above the starting gap using a plane fixed

@@ -1,18 +1,70 @@
 import {beforeAll, expect, test} from "bun:test";
-import {Quaternion, Vector3} from "three";
-import {TROT} from "./figures/bodies";
+import {Matrix4, Quaternion, Vector3} from "three";
+import {makers, TROT, type Link, type Part} from "./figures/bodies";
+import {frames} from "./figures/envelope";
 import {QUAD_ARM} from "./figures/quad-arm";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
 import {ARCHETYPE_CATALOG, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
 import {BUILTIN_COMMISSARY, CommissaryFleetController} from "./kitchen/lie_fleet";
 import {SOLE_FLOOR_MARGIN_M} from "./kitchen/sole_contact";
+import {bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap} from "./kitchen/spatial_contacts";
 
 beforeAll(async () => { expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined(); });
 const idle = {source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0};
 type Maneuver = "forward" | "reverse" | "turn" | "pivot" | "still" | "wet";
 type Reading = {center: Vector3; rotation: Quaternion; gap: number};
 const down = new Vector3(0, -1, 0);
+
+test("all four knee conduits and thigh covers clear the moving metal through the CAD trot and the pantry turn", () => {
+  const body = makers["quad-arm"]!(false), rig = frames(body), root = new Matrix4();
+  const base = body.links[0]!, basePose = poseFromThreeMatrix(root);
+  const part = (link: Link, select: (p: Part) => boolean) => {
+    const indices = bodyLinkShapeIndices(link, select);
+    expect(indices).toHaveLength(1);
+    return bodyLinkShapes(link)[indices[0]!]!;
+  };
+  const flank = part(base, p => p.s === "box" && p.m === "shell" && p.p[0] === 0);
+  const hips = body.links.filter(l => l.name.endsWith(".hip"));
+  expect(hips).toHaveLength(4);
+  for (const hip of hips) {
+    const thigh = body.links.find(l => l.parent === body.links.indexOf(hip))!;
+    const shank = body.links.find(l => l.parent === body.links.indexOf(thigh))!;
+    const bracket = part(hip, p => p.s === "box"), hipMetal = bodyLinkShapes(hip);
+    const cover = part(thigh, p => p.s === "box" && p.m === "shell");
+    const cable = part(thigh, p => p.s === "cap"), calf = part(shank, p => p.s === "cyl" && p.d[0] !== p.d[2]);
+    const pitchDrum = part(thigh, p => p.s === "cyl" && p.m === "dark");
+    const kneeDrum = part(shank, p => p.s === "cyl" && p.m === "steel");
+    if (cable.kind !== "capsule") throw Error("expected the drawn round knee conduit");
+    expect(cable.r).toBeCloseTo(0.008, 8);
+    expect(new Vector3(...cable.a).distanceTo(new Vector3(...cable.b))).toBeGreaterThan(0.19);
+    // Both ends of the cover still meet the drums, and the swing bracket still spans both drives.
+    const h0 = basePose, t0 = poseFromThreeMatrix(new Matrix4().makeTranslation(...thigh.at));
+    const s0 = poseFromThreeMatrix(new Matrix4().makeTranslation(...thigh.at).multiply(new Matrix4().makeTranslation(...shank.at)));
+    expect(solidGap(cover, t0, pitchDrum, t0).gap).toBeCloseTo(-0.005, 5);
+    expect(solidGap(cover, t0, kneeDrum, s0).gap).toBeCloseTo(-0.005, 5);
+    expect(solidGap(bracket, h0, hipMetal[0]!, h0).gap).toBeLessThan(-0.01);
+    expect(solidGap(bracket, h0, pitchDrum, t0).gap).toBeLessThan(-0.01);
+    let cableGap = Infinity, coverHipGap = Infinity, coverCalfGap = Infinity, flankGap = Infinity;
+    for (let step = 0; step <= 96; ++step) {
+      const poses = rig.pose(TROT.period * step / 96, root);
+      const [h, t, s] = [hip, thigh, shank].map(l => poseFromThreeMatrix(poses[body.links.indexOf(l)]!));
+      for (const metal of hipMetal) {
+        cableGap = Math.min(cableGap, solidGap(cable, t!, metal, h!).gap);
+        coverHipGap = Math.min(coverHipGap, solidGap(cover, t!, metal, h!).gap);
+      }
+      coverCalfGap = Math.min(coverCalfGap, solidGap(cover, t!, calf, s!).gap);
+      // Move the roll output about its real chassis mounting axis in both directions.
+      const roll = (step / 96 - 0.5) * 0.8;
+      const turned = poseFromThreeMatrix(new Matrix4().makeRotationX(roll).setPosition(...hip.at));
+      flankGap = Math.min(flankGap, solidGap(bracket, turned, flank, basePose).gap);
+    }
+    expect(cableGap).toBeGreaterThan(0.032);
+    expect(coverHipGap).toBeGreaterThan(0.007);
+    expect(coverCalfGap).toBeGreaterThan(0.005);
+    expect(flankGap).toBeGreaterThan(0.009);
+  }
+});
 
 // Compare the same rubber material at the two ends of the solver step. A
 // rotating spherical paw can translate horizontally while rolling without slip.

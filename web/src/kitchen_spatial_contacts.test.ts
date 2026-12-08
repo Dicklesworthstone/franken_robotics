@@ -17,6 +17,46 @@ import {
 
 /* ---------- Independent references ---------- */
 
+test('the empty Optimus wrist opens off its forearm collar on the first 32 Hz cooler pickup', () => {
+  const id = 'optimus', body = makers.optimus!(false);
+  const palm = 'left.wrist.yaw', cuff = 'left.forearm.roll', root = planarPose(0, 0, 0);
+  const panel = bodyLinkShapes(body.links.find(l => l.name === palm)!)[0]!;
+  const collar = bodyLinkShapes(body.links.find(l => l.name === cuff)!)[1]!;
+  // One opening command from the raw cooler reach, expressed in the initial forearm frame.
+  const wrist: LinkMotion = {
+    from: {p: [0, -.205, 0], q: [-.240105890418, -.113202862684, .411150805611, .872060369649]},
+    to: {p: [.003872810758, -.206503062572, .004246789838], q: [-.227798692110, -.095803000447, .384685099406, .889351963664]},
+  };
+  const forearm: LinkMotion = {
+    from: root, to: {p: [.000808155486, -.001542514927, .001642601421], q: [-.006328742030, -.003105085302, .007494816977, .999947065193]},
+  };
+  const gap = (t: number) => solidGap(panel, interpolatePose(wrist, t), collar, interpolatePose(forearm, t)).gap;
+  const sweep = (direction: number) => {
+    const world = new SpatialContactWorld();
+    world.registerAgent({id, kind: 'robot', links: [
+      {id: palm, shapes: [panel], joint: {body: palm, parent: 'left.wrist.pitch'}},
+      {id: cuff, shapes: [collar], joint: {body: cuff, parent: 'left.elbow'}},
+    ]});
+    world.setAgentPose(id, root, {[palm]: wrist.from, [cuff]: forearm.from});
+    return world.resolve([{id, root: {from: root, to: root}, links: {
+      [palm]: {from: wrist.from, to: interpolatePose(wrist, direction)},
+      [cuff]: {from: forearm.from, to: interpolatePose(forearm, direction)},
+    }}]).agents.get(id)!;
+  };
+  expect(gap(0)).toBeGreaterThan(0);
+  expect(gap(0)).toBeLessThan(1e-6);
+  for (let i = 1; i <= 32; i++) expect(gap(i/32)).toBeGreaterThan(gap((i-1)/32));
+  expect(gap(1)).toBeGreaterThan(.003);
+  expect(sweep(1).fraction).toBe(1);
+  // Drive both motors through the same configuration in the opposite direction.
+  // Their full proposed step cuts through the CAD. The admitted step stays clear.
+  expect(gap(-1)).toBeLessThan(-.002);
+  const stopped = sweep(-1);
+  expect(stopped.contacts).not.toHaveLength(0);
+  expect(stopped.fraction).toBeLessThan(.001);
+  expect(gap(-stopped.fraction)).toBeGreaterThanOrEqual(-1e-9);
+});
+
 test('a 150 ms Optimus reach catches the forearm crossing its own chest between two clear endpoints', () => {
   const body = makers.optimus!(false), id = 'optimus', root = planarPose(0, 0, 0);
   const forearm = 'left.forearm.roll', chest = 'waist.pitch';

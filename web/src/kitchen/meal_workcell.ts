@@ -1885,11 +1885,11 @@ export class MealWorkcell {
       // Hold the accepted joint configuration while backing away with the pan.
       // Resolving the same grip again can rotate the vessel into the faucet.
       if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) continue;
-      // Keep the settled pinch. The waist motor can level the tray while the chassis turns.
+      // Keep the settled pinch through the final chassis turn. Reaching for the pass
+      // while still sideways can fold the loaded shoulder into the waist housing.
       if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
-          (a.id === "pasta-pass" && separation >= 1.20 ||
-            ((a.id === "produce" && withdraw.source === "cooler") || (a.id === "board" && withdraw.source === "sink")) &&
-              !this.options.controller.isTaskDocked(r.id))) {
+          (a.id === "pasta-pass" || a.id === "produce" && withdraw.source === "cooler" ||
+            a.id === "board" && withdraw.source === "sink") && !this.options.controller.isTaskDocked(r.id)) {
         if (withdraw.loadUpInWrist) cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds);
         continue;
       }

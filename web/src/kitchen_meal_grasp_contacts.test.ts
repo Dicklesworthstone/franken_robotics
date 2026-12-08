@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Box3, Group, Mesh, Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { makers } from "./figures/bodies";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -19,6 +20,7 @@ import { handModel } from "./kitchen/staff_hand_contacts";
 import {
   type AgentProposal,
   type AgentResolution,
+  articulatedRobotDef,
   bodyLinkShapeIndices,
   bodyLinkShapes,
   composePose,
@@ -349,6 +351,108 @@ test("the docked Optimus seizes the drained pasta hotel with opposing fingertips
   expect(gripError!).toBeLessThan(.002);
   expect(packet.robots[0]!.payload?.mass_kg).toBeCloseTo(lot.kg + .82, 7);
   expect(pan.getWorldPosition(at).y).toBeGreaterThan(seatedHeight + .003);
+  cell.dispose();
+}, 65_000);
+
+test("the old loaded reach would push the fitted left shoulder into the waist housing", () => {
+  const id = "optimus-01", waist = "waist.pitch", shoulder = "left.shoulder.roll";
+  const body = articulatedRobotDef(id, makers.optimus!().links);
+  const waistLink = body.links.find(l => l.id === waist)!, shoulderLink = body.links.find(l => l.id === shoulder)!;
+  const housing = waistLink.shapes[0]!, cover = shoulderLink.shapes[1]!;
+  // Both transforms are the old motor proposal from the loaded route replay.
+  const trunk = {
+    from: {p: [6.899237729, 13.106845499, 1.079749147], q: [-.024955917, .703213631, .708859047, .048853286]},
+    to: {p: [6.892979468, 13.107113802, 1.081097956], q: [-.024688878, .703201460, .708862031, .049120128]},
+  } satisfies AgentProposal["root"];
+  const arm = {
+    from: {p: [6.858155547, 12.889957569, 1.400875105], q: [-.152084956, .762545269, .586706896, .226207642]},
+    to: {p: [6.851734702, 12.890237324, 1.402210806], q: [-.152366166, .765453786, .581372403, .229937345]},
+  } satisfies AgentProposal["root"];
+  const gap = (t: number) => solidGap(housing, interpolatePose(trunk, t), cover, interpolatePose(arm, t)).gap;
+  expect(gap(0)).toBeCloseTo(.000121249, 7);
+  expect(gap(.5)).toBeLessThan(-.00007);
+  expect(gap(1)).toBeLessThan(-.00026);
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent({id, kind: "robot", links: [
+    {...waistLink, shapes: [housing]}, {...shoulderLink, shapes: [cover]},
+  ]});
+  const result = world.resolve([{id, root: trunk, links: {[waist]: trunk, [shoulder]: arm}}]).agents.get(id)!;
+  expect(result.fraction).toBeGreaterThan(0);
+  expect(result.fraction).toBeLessThan(.32);
+  expect(gap(result.fraction)).toBeGreaterThanOrEqual(-1e-7);
+  expect(result.contacts.some(c => c.a.link === waist && c.b.link === shoulder)).toBe(true);
+});
+
+test("the loaded Optimus retains its opposed grasp through the turn onto the pasta pass", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
+  cell.start("hybrid", "minestrone", batch);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  controller.robots = [robot];
+  // Last two waypoints of the operating shift's loaded route. Replay its 30 Hz encoders
+  // at 1.49 m from the pass, before the base turns from west to the north-facing shelf.
+  robot.pose = {t: [7.376292393, 13.118666958, -.000689140], q: [.002784821, .000775571, -.999917466, .012518190]};
+  robot.roll_rad = -.001481316; robot.pitch_rad = .005588630; robot.yaw_rad = -3.116559655;
+  robot.linear_vel_mps = [.769497311, .023504449, 0]; robot.angular_vel_rps = [0, 0, .007401705];
+  robot.joints.mech_clock_s = 137.416169036; robot.joints.gait_phase = 863.411254255;
+  robot.joints.waist_yaw_rad = .000592136;
+  robot.joints.leg_angles_rad = {
+    "left.hip.yaw": .003072697, "left.hip.roll": .025660013, "left.hip.pitch": .585531496,
+    "left.knee": -.580383825, "left.ankle.pitch": .108429112, "left.ankle.roll": -.025701055,
+    "right.hip.yaw": -.004003331, "right.hip.roll": .011391887, "right.hip.pitch": .207470444,
+    "right.knee": -.577575488, "right.ankle.pitch": .370099322, "right.ankle.roll": -.011414336,
+  };
+  const dock: [number, number] = [5.891, 13.221500006];
+  controller.setTaskPath(robot.id, [[5.631192379, 13.071500006, 0], [...dock, 0]], "Carry covered pasta pan to service",
+    {yaw: Math.PI / 2, toleranceM: .008});
+  batch.pastaHotel.add(.762738078, 1.027670213, 74);
+  const lot = batch.lots["pasta-pan"];
+  Object.assign(lot, {at: "pasta", kg: batch.pastaHotel.contentsKg, holder: robot.id});
+  controller.setPayload(robot.id, lot.kg + .82, [.490018157, .221405178, 1.028584506]);
+  let packet = controller.snapshot();
+  cadFleet.sync(packet.robots, robot.id, null, false);
+  const gait = cadFleet.saveWorkGrip(robot.id)!;
+  const left = [-.249567025, -.015653236, -.049852090, 1.879832295, .453093631, -.833903263, .643398510,
+    -.748410908, -.860672544, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.613227539, -.542718506, -.651262207];
+  expect(cadFleet.restoreWorkGrip(robot.id, {...gait, hand: 1, activeMask: 2, angles: [gait.angles[0]!, left],
+    waistPitch: -.035, carryAttitude: [-.075392866, .169195860, -.435024216, .881159809]})).toBe(true);
+  const pan = localProps.cargo.get("pasta-pan")!;
+  pan.position.set(6.878546854, .981194836, -12.937095387);
+  pan.quaternion.set(.005476757, .999984741, .000665498, -.000281365);
+  pan.updateWorldMatrix(true, true);
+  localProps.accept("pasta-pan", kitchenLocalPoseFromThreeMatrix(pan.matrixWorld));
+  batch.assignments.set(robot.id, {id: "pasta-pass", worker: robot.id, phase: "deliver", station: "pass", progress: 0});
+  cell["withdrawals"].set(robot.id, {job: "pasta-pass", source: "pasta", stance: [13.877845583, 8.632750862],
+    yaw: 0, steps: [], index: 0, cleared: true});
+  cell["carryLocal"].set(robot.id, new Vector3(.269577271, 1.063962542, -.262198770));
+  cell["docks"].set(robot.id, dock);
+  cell["claimedTarget"].set(robot.id, new Vector3(5.751, 1, -13.721500006));
+  cell["intermediate"].set(robot.id, new Vector3(5.891, 1.14, -13.421500006));
+  cell["handStages"].set(robot.id, {key: "pasta-pass/deliver", step: 2});
+  const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+  const initialPan = pan.getWorldPosition(new Vector3());
+  let waistHits = 0, lostGrips = 0, ticks = 0, maxEffort = 0;
+  while (ticks++ < 420 && !controller.isTaskDocked(robot.id)) {
+    packet = controller.step(STEP_S, idle);
+    cell.afterStep(packet);
+    const step = contacts.last!.agents.get(robot.id)!;
+    if (step.fraction < 1 && step.contacts.some(c => c.a.link === "waist.pitch" && c.b.link === "left.shoulder.roll")) waistHits++;
+    if (!contacts.grasp.opposedPinch(robot.id, "pasta-pan", cadFleet)) lostGrips++;
+    for (const a of packet.robots[0]!.mechanics.actuators) {
+      const ratio = "force_n" in a ? a.force_n / a.max_force_n : a.torque_nm / a.max_torque_nm;
+      maxEffort = Math.max(maxEffort, Math.abs(ratio));
+    }
+  }
+  expect(waistHits).toBe(0);
+  expect(controller.isTaskDocked(robot.id)).toBe(true);
+  expect(Math.hypot(robot.pose.t[0] - dock[0], robot.pose.t[1] - dock[1])).toBeLessThanOrEqual(.008);
+  expect(pan.getWorldPosition(new Vector3()).distanceTo(initialPan)).toBeGreaterThan(1);
+  expect(lostGrips).toBe(0);
+  expect(lot.holder).toBe(robot.id);
+  expect(packet.robots[0]!.payload?.mass_kg).toBeCloseTo(2.610408291, 7);
+  expect(maxEffort).toBeGreaterThan(0);
+  expect(maxEffort).toBeLessThanOrEqual(1 + 1e-9);
   cell.dispose();
 }, 65_000);
 

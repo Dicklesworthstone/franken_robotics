@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use fs_contact::multiccd::ColliderShape;
 use wasm_bindgen::prelude::*;
 
-use crate::world::{Shape, World, WorldError};
+use crate::control::{Controller, HandTarget, step_controlled};
+use crate::world::{Shape, World, WorldError, pose};
 use crate::{box_inertia, cylinder_inertia};
 
 fn js(e: WorldError) -> JsError {
@@ -27,10 +28,23 @@ fn install_panic_message() {
 /// Values per contact in [`KitchenWorld::contacts`].
 pub const CONTACT_FIELDS: usize = 18;
 
+/// Values in [`KitchenWorld::controller_state`] before the per-foot block.
+pub const CONTROLLER_FIELDS: usize = 16;
+
 /// The kitchen's FrankenSim world.
 #[wasm_bindgen]
 pub struct KitchenWorld {
     world: World,
+    controllers: Vec<Controller>,
+}
+
+impl KitchenWorld {
+    fn controller(&mut self, robot: &str) -> Result<&mut Controller, JsError> {
+        self.controllers
+            .iter_mut()
+            .find(|c| c.id == robot)
+            .ok_or_else(|| JsError::new(&format!("{robot} has no controller")))
+    }
 }
 
 #[wasm_bindgen]
@@ -40,7 +54,87 @@ impl KitchenWorld {
     #[must_use]
     pub fn new(substep: f64, gx: f64, gy: f64, gz: f64) -> Self {
         install_panic_message();
-        Self { world: World::new(substep, [gx, gy, gz]) }
+        Self { world: World::new(substep, [gx, gy, gz]), controllers: Vec::new() }
+    }
+
+    /// Give a robot (already added and resting on its feet) a whole-body controller: from now on its base moves
+    /// only by what its feet push. Humanoids walk (DCM), quadrupeds trot.
+    pub fn add_controller(&mut self, robot: &str) -> Result<(), JsError> {
+        self.controllers.retain(|c| c.id != robot);
+        let c = Controller::new(&mut self.world, robot).map_err(js)?;
+        self.controllers.push(c);
+        Ok(())
+    }
+
+    /// Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
+    pub fn set_base_command(&mut self, robot: &str, vx: f64, vy: f64, wz: f64) -> Result<(), JsError> {
+        self.controller(robot)?.set_base_command(vx, vy, wz);
+        Ok(())
+    }
+
+    /// A hand target (side 0 = left or the only arm): position and quaternion `[w, x, y, z]`, in the world or (when
+    /// `base_frame`) in the robot's heading frame at floor level.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_hand_target(&mut self, robot: &str, side: usize, px: f64, py: f64, pz: f64, qw: f64, qx: f64, qy: f64,
+        qz: f64, base_frame: bool) -> Result<(), JsError> {
+        let p = pose([px, py, pz], [qw, qx, qy, qz]).map_err(js)?;
+        let r = p.rotation().matrix().m;
+        self.controller(robot)?.set_hand_target(side, Some(HandTarget { p: [px, py, pz], r, base_frame })).map_err(js)
+    }
+
+    pub fn clear_hand_target(&mut self, robot: &str, side: usize) -> Result<(), JsError> {
+        self.controller(robot)?.set_hand_target(side, None).map_err(js)
+    }
+
+    /// Close or open a hand's fingers (or the jaw).
+    pub fn set_gripper(&mut self, robot: &str, side: usize, closed: bool) -> Result<(), JsError> {
+        self.controller(robot)?.set_gripper(side, closed);
+        Ok(())
+    }
+
+    /// A load held in a hand [kg], for the controller's dynamics (pair it with [`Self::grasp`]).
+    pub fn set_payload(&mut self, robot: &str, side: usize, mass: f64) -> Result<(), JsError> {
+        self.controller(robot)?.set_payload(side, mass);
+        Ok(())
+    }
+
+    /// Name of a robot's hand link (side 0 = left or the only arm), for [`Self::grasp`].
+    pub fn hand_link(&mut self, robot: &str, side: usize) -> Result<String, JsError> {
+        self.controller(robot)?.hand_link_name(side).ok_or_else(|| JsError::new("no such hand"))
+    }
+
+    /// Advance `dt` seconds with every controller acting each control period (4 ms).
+    pub fn step_controlled(&mut self, dt: f64) -> Result<(), JsError> {
+        step_controlled(&mut self.world, &mut self.controllers, dt).map_err(js)
+    }
+
+    /// The controller's last period: `[com x, y, z, com vx, vy, vz, dcm x, y, dcm ref x, y, vrp x, y, standing (1/0),
+    /// steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw]`
+    /// (`NaN` when that foot has no planned foothold).
+    pub fn controller_state(&mut self, robot: &str) -> Result<Vec<f64>, JsError> {
+        let c = self.controller(robot)?;
+        let t = &c.telemetry;
+        let mut out = Vec::with_capacity(CONTROLLER_FIELDS + 5 * c.feet.len());
+        out.extend_from_slice(&t.com);
+        out.extend_from_slice(&t.com_vel);
+        out.extend_from_slice(&t.dcm);
+        out.extend_from_slice(&t.dcm_ref);
+        out.extend_from_slice(&t.vrp);
+        out.push(if c.is_standing() { 1.0 } else { 0.0 });
+        out.push(t.steps_taken as f64);
+        out.push(t.qp_failures as f64);
+        out.push(c.feet.len() as f64);
+        let mut plans = t.plan.iter();
+        for i in 0..c.feet.len() {
+            let stance = t.stance.get(i).copied().unwrap_or(true);
+            out.push(if stance { 1.0 } else { 0.0 });
+            out.push(t.foot_fz.get(i).copied().unwrap_or(0.0));
+            match (stance, plans.next()) {
+                (false, Some(p)) => out.extend_from_slice(p),
+                _ => out.extend_from_slice(&[f64::NAN; 3]),
+            }
+        }
+        Ok(out)
     }
 
     pub fn add_floor(&mut self, height: f64, mu: f64) {

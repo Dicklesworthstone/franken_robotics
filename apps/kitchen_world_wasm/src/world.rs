@@ -1,7 +1,7 @@
 //! The kitchen's physical world on FrankenSim.
 //!
 //! Everything that moves (robots, props, door leaves) lives in one `fs_mbd` articulated forest and is advanced by
-//! `step_integrator_into` with [`ArticulatedIntegrator::DiscreteMetric`]: RNEA bias, CRBA, the implicit
+//! `step_discrete_metric_into` with [`ArticulatedIntegrator::DiscreteMetric`]: RNEA bias, CRBA, the implicit
 //! `M + hD + h²K` metric with the robots' PD servos inside it, and compliant constraint rows solved in that metric.
 //! Contacts come from `fs_contact::multiccd::collide_convex` (GJK/EPA with up to four-point face patches, analytic
 //! kernels where they exist) between posed colliders. This module adds what FrankenSim leaves to its caller: the
@@ -28,11 +28,13 @@ use fs_ga::{Mat3, Quat, Vec3};
 use fs_ga::lie::{Se3, So3};
 use fs_io::urdf::UrdfParseOptions;
 use fs_mbd::articulated::discrete_metric::{
-    ArticulatedIntegrator, CompliantConstraintRow, DiscreteMetricWorkspace, UnifiedStepParams, step_integrator_into,
+    ArticulatedIntegrator, CompliantConstraintRow, DiscreteMetricInputs, DiscreteMetricWorkspace,
+    step_discrete_metric_into,
 };
 use fs_mbd::articulated::{
-    ArticulatedModel, ArticulatedWorkspace, BaseState, JointKind, JointLimits, JointModel, Link, SpatialInertia,
-    forward_kinematics_into,
+    ArticulatedModel, ArticulatedWorkspace, BaseState, JointKind, JointLimitPolicy, JointLimits, JointModel, Link,
+    SpatialInertia,
+    differentiate_pos_into, forward_kinematics_into, inverse_dynamics_into,
 };
 use fs_mbd_material::robot_import::{LoweredShape, RobotImportOptions, import_urdf_str};
 
@@ -220,6 +222,7 @@ pub struct World {
     /// friction bounded by the previous substep's normal force at the nearest contact of the same pair.
     pub same_step_friction: bool,
     prev_normals: Vec<(i64, i64, [f64; 3], f64)>,
+    split_substeps: usize,
 }
 
 /// Servo targets and feedforward for one owner, in its local coordinates.
@@ -306,6 +309,41 @@ fn shape_radius(shape: ColliderShape) -> f64 {
     }
 }
 
+/// A joint whose limits are stops: the world's own limit rows hold it, and a compliant stop overshot by a fraction of a
+/// degree under load is a state, not an error (FrankenSim's default policy refuses such a configuration outright).
+fn stops_not_refusals(j: JointModel) -> R<JointModel> {
+    if j.limits().is_none() {
+        return Ok(j);
+    }
+    let policy = JointLimitPolicy::unilateral(0.0, 0.0, 0.0).map_err(err("limit policy"))?;
+    j.with_limit_policy(policy).map_err(err("limit policy"))
+}
+
+/// Relative KKT force residual the contact solve must reach. FrankenSim's unified step entry fixes it at 1e-12, which
+/// roundoff alone exceeds on a 40-dof robot with a dozen foot contacts (seen at 1.1–17× that bound with the active set
+/// converged); 1e-9 is MuJoCo's feasibility tolerance and a nano-newton on a robot's weight.
+const CONSTRAINT_TOL: f64 = 1e-9;
+
+/// Reflected rotor inertia [kg·m²] of a joint of rated torque `effort` [N·m]. A Unitree G1 joint (its link names)
+/// gets the value of its motor in Unitree's G1 MuJoCo model: 7520-22 (hip roll, knee; 139 N·m) 0.025101925; 7520-14
+/// (hip pitch and yaw, waist yaw; 88 N·m) 0.01017752; two 5020s (ankle, waist roll, and the waist pitch whose child is
+/// `torso_link`; 35 N·m) 0.00721945; 5020 (shoulder, elbow, wrist roll; 25 N·m) 0.003609725; 4010 (wrist pitch and
+/// yaw; 5 N·m) 0.00425. Any other joint is estimated at 1.5e-4 kg·m² per N·m, the middle of that table's 1.2–1.8e-4
+/// range for its leg and arm motors.
+#[must_use]
+pub fn armature(link: &str, effort: f64) -> f64 {
+    let unitree = link == "torso_link"
+        || (["_hip_", "_knee_", "_ankle_", "_shoulder_", "_elbow_", "_wrist_", "waist_"].iter().any(|k| link.contains(k))
+            && link.ends_with("_link"));
+    if unitree {
+        let table = [(139.0, 0.025_101_925), (88.0, 0.010_177_52), (35.0, 0.007_219_45), (25.0, 0.003_609_725), (5.0, 0.004_25)];
+        if let Some(&(_, a)) = table.iter().find(|(e, _)| (effort - e).abs() < 0.5) {
+            return a;
+        }
+    }
+    1.5e-4 * effort.max(0.0)
+}
+
 impl World {
     /// An empty world stepped in substeps of `substep` seconds under `gravity` (world frame, z up).
     #[must_use]
@@ -338,6 +376,7 @@ impl World {
             touched: Vec::new(),
             same_step_friction: true,
             prev_normals: Vec::new(),
+            split_substeps: 0,
         }
     }
 
@@ -484,7 +523,23 @@ impl World {
             let radius = self.radius(shape) + norm(v3(g.pose_in_link.translation()));
             geoms.push(GeomDef { link, local: g.pose_in_link, shape, radius, mu });
         }
-        let links: Vec<Link> = model.links().to_vec();
+        // Reflected rotor inertia (armature) of each actuated joint: the motor's rotor seen through its gearbox, which
+        // a URDF does not carry. Unitree's G1 model publishes it per motor; other robots get the G1 table's ratio to
+        // rated torque. Besides being real, it keeps light distal links (wrists, fingers) from leaving the contact
+        // solve ill-conditioned when joints are torque-driven with low servo gains.
+        let links: Vec<Link> = model
+            .links()
+            .iter()
+            .map(|l| {
+                let j = l.joint();
+                let effort = j.limits().map(|lim| lim.effort());
+                let joint = match (j.is_scalar(), effort) {
+                    (true, Some(e)) => stops_not_refusals(j.with_armature(armature(l.name(), e)).map_err(err("armature"))?)?,
+                    _ => j,
+                };
+                Ok(Link::new(l.name(), l.parent(), l.parent_from_child_zero(), joint, l.inertia()))
+            })
+            .collect::<R<_>>()?;
         let mut q0 = model.neutral_qpos();
         q0[..3].copy_from_slice(&p);
         q0[3..7].copy_from_slice(&q);
@@ -640,6 +695,7 @@ impl World {
             Some(JointLimits::new(limits[0], limits[1], 20.0, 1.0e4).map_err(err("door limits"))?),
         )
         .map_err(err("door joint"))?;
+        let joint = stops_not_refusals(joint)?;
         let frame = Link::new(format!("{id}.frame"), None, hinge, JointModel::FIXED, tiny);
         let leaf = Link::new(format!("{id}.leaf"), Some(0), Se3::identity(), joint, leaf_i);
         let local = Se3::from_parts(So3::identity(), Vec3::new(leaf_offset[0], leaf_offset[1], leaf_offset[2]))
@@ -840,8 +896,88 @@ impl World {
         Ok(())
     }
 
+    /// Gravity (world frame) [m/s²].
+    #[must_use]
+    pub fn gravity(&self) -> [f64; 3] {
+        self.gravity
+    }
+
+    /// An owner's links as imported (its own numbering, root first), for a controller's own copy of its dynamics.
+    pub fn owner_link_defs(&self, id: &str) -> R<Vec<Link>> {
+        Ok(self.owners[self.owner_index(id)?].links.clone())
+    }
+
+    /// Points on the surface of each of an owner's colliders, in its link's frame: `(local link, point)`. Box corners,
+    /// rings on cylinder ends, poles of spheres, ellipsoids and capsules, and hull vertices.
+    pub fn owner_geom_samples(&self, id: &str) -> R<Vec<(usize, [f64; 3])>> {
+        let owner = &self.owners[self.owner_index(id)?];
+        let mut out = Vec::new();
+        for g in &owner.geoms {
+            let mut local: Vec<[f64; 3]> = Vec::new();
+            match g.shape {
+                Shape::Prim(ColliderShape::Box { half_extents: h }) => {
+                    for sx in [-1.0, 1.0] {
+                        for sy in [-1.0, 1.0] {
+                            for sz in [-1.0, 1.0] {
+                                local.push([sx * h[0], sy * h[1], sz * h[2]]);
+                            }
+                        }
+                    }
+                }
+                Shape::Prim(ColliderShape::Cylinder { radius, half_length }) => {
+                    for k in 0..12 {
+                        let a = std::f64::consts::TAU * f64::from(k) / 12.0;
+                        for z in [-half_length, half_length] {
+                            local.push([radius * a.cos(), radius * a.sin(), z]);
+                        }
+                    }
+                }
+                Shape::Prim(ColliderShape::Capsule { radius, half_length }) => {
+                    local.push([0.0, 0.0, half_length + radius]);
+                    local.push([0.0, 0.0, -half_length - radius]);
+                    for k in 0..8 {
+                        let a = std::f64::consts::TAU * f64::from(k) / 8.0;
+                        for z in [-half_length, half_length] {
+                            local.push([radius * a.cos(), radius * a.sin(), z]);
+                        }
+                    }
+                }
+                Shape::Prim(ColliderShape::Sphere { radius }) => {
+                    for k in 0..3 {
+                        for s in [-1.0, 1.0] {
+                            let mut p = [0.0; 3];
+                            p[k] = s * radius;
+                            local.push(p);
+                        }
+                    }
+                }
+                Shape::Prim(ColliderShape::Ellipsoid { radii }) => {
+                    for k in 0..3 {
+                        for s in [-1.0, 1.0] {
+                            let mut p = [0.0; 3];
+                            p[k] = s * radii[k];
+                            local.push(p);
+                        }
+                    }
+                }
+                Shape::Prim(ColliderShape::Plane) => {}
+                Shape::Hull(i) => local.extend_from_slice(self.hulls[i].vertices()),
+            }
+            let m = g.local.rotation().matrix().m;
+            let t = v3(g.local.translation());
+            for p in local {
+                out.push((g.link, [
+                    t[0] + m[0] * p[0] + m[1] * p[1] + m[2] * p[2],
+                    t[1] + m[3] * p[0] + m[4] * p[1] + m[5] * p[2],
+                    t[2] + m[6] * p[0] + m[7] * p[1] + m[8] * p[2],
+                ]));
+            }
+        }
+        Ok(out)
+    }
+
     /// Accumulate `scale · u · J(link, p)` (the velocity of material point `p` of `link` along `u`) into `acc`.
-    fn point_jacobian(model: &ArticulatedModel, poses: &[Se3], link: usize, p: [f64; 3], u: [f64; 3], scale: f64,
+    pub(crate) fn point_jacobian(model: &ArticulatedModel, poses: &[Se3], link: usize, p: [f64; 3], u: [f64; 3], scale: f64,
         acc: &mut [f64], touched: &mut Vec<usize>) {
         let mut cursor = Some(link);
         while let Some(a) = cursor {
@@ -896,7 +1032,7 @@ impl World {
     }
 
     /// Accumulate `scale · u · Jω(link)` (the link's angular velocity along `u`).
-    fn angular_jacobian(model: &ArticulatedModel, poses: &[Se3], link: usize, u: [f64; 3], scale: f64,
+    pub(crate) fn angular_jacobian(model: &ArticulatedModel, poses: &[Se3], link: usize, u: [f64; 3], scale: f64,
         acc: &mut [f64], touched: &mut Vec<usize>) {
         let mut cursor = Some(link);
         while let Some(a) = cursor {
@@ -959,9 +1095,27 @@ impl World {
         let n = (dt / self.substep).ceil().max(1.0) as usize;
         let h = dt / n as f64;
         for _ in 0..n {
-            self.substep_once(h)?;
+            self.substep_split(h, 0)?;
         }
         Ok(())
+    }
+
+    /// Substeps that FrankenSim's contact solve refused at its fixed relative KKT tolerance (1e-12), each redone as
+    /// two half-length substeps: the solve's active set converges, and only roundoff in the final residual check
+    /// misses (by about 8 % in the cases seen), which a shorter substep's better-conditioned system clears.
+    pub fn split_substeps(&self) -> usize {
+        self.split_substeps
+    }
+
+    fn substep_split(&mut self, h: f64, depth: u32) -> R<()> {
+        match self.substep_once(h) {
+            Err(e) if depth < 3 && e.0.contains("ConstraintSolverDidNotConverge") => {
+                self.split_substeps += 1;
+                self.substep_split(0.5 * h, depth + 1)?;
+                self.substep_split(0.5 * h, depth + 1)
+            }
+            r => r,
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1231,6 +1385,20 @@ impl World {
             }
             1
         };
+        // Bias forces and servo/spring displacements at this configuration (the same in both passes).
+        let nv = c.model.dof_count();
+        let zeros = vec![0.0; nv];
+        let bias = {
+            let no_wrench = vec![fs_ga::Wrench::default(); c.model.link_count()];
+            inverse_dynamics_into(&c.model, base, &c.q, &c.v, &zeros, gravity, &no_wrench, &mut c.art)
+                .map_err(err("bias"))?
+                .generalized_force
+                .to_vec()
+        };
+        let mut disp_passive = vec![0.0; nv];
+        let mut disp_act = vec![0.0; nv];
+        differentiate_pos_into(&c.model, &c.q_ref, &c.q, 1.0, &mut disp_passive).map_err(err("spring displacement"))?;
+        differentiate_pos_into(&c.model, &c.q_des, &c.q, 1.0, &mut disp_act).map_err(err("servo displacement"))?;
         for pass in first_pass..2 {
             let mut constraint_rows: Vec<CompliantConstraintRow<'_>> = Vec::with_capacity(self.rows.len());
             let mut index_of_row: Vec<usize> = Vec::with_capacity(self.rows.len());
@@ -1284,21 +1452,24 @@ impl World {
                 constraint_rows.push(row);
                 index_of_row.push(ri);
             }
-            let params = UnifiedStepParams {
-                integrator: ArticulatedIntegrator::DiscreteMetric,
-                time: self.time,
+            let inputs = DiscreteMetricInputs {
                 timestep: h,
-                base,
-                gravity_world: gravity,
-                qpos_ref: &c.q_ref,
-                qpos_des: &c.q_des,
+                integrator: ArticulatedIntegrator::DiscreteMetric,
                 qfrc_applied: &c.tau,
+                qfrc_bias: &bias,
+                qfrc_passive_other: &zeros,
+                qfrc_act_other: &zeros,
                 passive_stiffness: &c.pk,
+                passive_displacement: &disp_passive,
                 passive_damping: &c.pd,
                 act_stiffness: &c.kp,
+                act_displacement: &disp_act,
                 act_damping: &c.kd,
+                cross_couplings: &[],
                 constraints: &constraint_rows,
+                tree_awake: None,
                 refsafe_enabled: true,
+                constraint_tolerance: CONSTRAINT_TOL,
             };
             if constraint_rows.len() > c.dm.max_constraints() {
                 let rows = constraint_rows.len();
@@ -1308,7 +1479,7 @@ impl World {
                 c.dm = DiscreteMetricWorkspace::new(&c.model, rows.next_power_of_two().clamp(ROW_START, ROW_CAP))
                     .map_err(err("workspace"))?;
             }
-            step_integrator_into(&c.model, &c.q, &c.v, &params, &mut c.art, &mut c.dm, &mut c.qn, &mut c.vn)
+            step_discrete_metric_into(&c.model, &c.q, &c.v, &inputs, &mut c.art, &mut c.dm, &mut c.qn, &mut c.vn)
                 .map_err(err("step"))?;
             let forces = c.dm.constraint_forces(constraint_rows.len());
             for (k, &ri) in index_of_row.iter().enumerate() {

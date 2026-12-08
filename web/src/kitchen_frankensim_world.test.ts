@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { addRobot, readContacts, type KitchenWorldHandle } from "./kitchen/frankensim_world";
+import { addRobot, readContacts, readControllerState, type KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { robotUrdfs } from "./kitchen/robot_urdf";
 
 // The Rust world's tests import these same URDFs, so the two sides check one description of each robot.
@@ -71,3 +71,36 @@ test("the shipped world package stands the robots and rests props on a counter",
   expect(w.narrowphase_error_count()).toBe(0);
   w.free();
 }, 60_000);
+
+// Whole-body control in the shipped package: each robot gets a controller (FrankenSim mass matrix, bias forces and
+// dual active-set QP every 4 ms) and stands on its own feet, its base held only by what the floor pushes back.
+test("the shipped world package balances the three robots under whole-body control", async () => {
+  const pkg = new URL("../static/kitchen/world/", import.meta.url);
+  const b = await import(new URL("frob_kitchen_world.js", pkg).href);
+  b.initSync({ module: new WebAssembly.Module(readFileSync(new URL("frob_kitchen_world_bg.wasm", pkg))) });
+  const w: KitchenWorldHandle = new b.KitchenWorld(0.002, 0, 0, -9.80665);
+  w.add_floor(0, 0.8);
+  const ids = Object.values(robotUrdfs()).map((r, i) => {
+    addRobot(w, r.id, r, i * 1.5, 0, 0);
+    w.add_controller(r.id);
+    return r.id;
+  });
+  w.step_controlled(0.5);
+  const start = ids.map((id) => Array.from(w.body_q(id).subarray(0, 3)));
+  const t0 = performance.now();
+  w.step_controlled(2.0);
+  const wallPerSimSecond = (performance.now() - t0) / 2000;
+  ids.forEach((id, i) => {
+    const q = w.body_q(id), s = readControllerState(w, id);
+    // Balance on the centre of mass: settled over the support, the DCM on its reference. The base may move a few
+    // centimetres as a humanoid bends its knees.
+    expect(Math.hypot(s.dcm[0] - s.dcmRef[0], s.dcm[1] - s.dcmRef[1])).toBeLessThan(0.03);
+    expect(Math.hypot(s.comVel[0], s.comVel[1])).toBeLessThan(0.01);
+    expect(Math.hypot(q[0]! - start[i]![0]!, q[1]! - start[i]![1]!)).toBeLessThan(0.06);
+    expect(Math.abs(q[2]! - start[i]![2]!)).toBeLessThan(0.04);
+    expect(s.qpFailures).toBe(0);
+    expect(s.feet.every((f) => f.stance)).toBe(true);
+  });
+  console.log(`three controlled robots standing: ${wallPerSimSecond.toFixed(2)} s wall per simulated s (wasm, Bun)`);
+  w.free();
+}, 120_000);

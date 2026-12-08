@@ -21,6 +21,10 @@ fs-io = { path = "../../../frankensim/crates/fs-io" }
 fs-mbd = { path = "../../../frankensim/crates/fs-mbd" }
 fs-mbd-material = { path = "../../../frankensim/crates/fs-mbd-material" }
 fs-query = { path = "../../../frankensim/crates/fs-query" }
+# Whole-body control: FrankenSim's dense dual active-set QP, and the execution context it runs in.
+fs-solver = { path = "../../../frankensim/crates/fs-solver", default-features = false }
+fs-exec = { path = "../../../frankensim/crates/fs-exec" }
+fs-alloc = { path = "../../../frankensim/crates/fs-alloc" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.128"

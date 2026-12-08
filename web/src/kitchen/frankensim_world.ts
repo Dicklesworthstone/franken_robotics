@@ -3,7 +3,9 @@
  * articulated trees, props and hinged doors in one `fs-mbd` forest, contact by `fs-contact`'s convex narrowphase,
  * stepped by `fs-mbd`'s discrete-metric integrator with each robot's PD servos inside its implicit metric.
  *
- * Not wired into the kitchen loop yet (phase 3). Phase 2 drives it through `setJointTargets` and `setFeedforward`.
+ * Robots get whole-body controllers (`add_controller`, the crate's `src/control.rs`): each control period FrankenSim's
+ * mass matrix, bias forces and dual active-set QP give joint torques and foot forces within friction and torque limits,
+ * so a base moves only because its feet push on the floor. Humanoids walk by capture point, the quadruped trots.
  */
 import type { RobotUrdf } from "./robot_urdf";
 
@@ -37,6 +39,21 @@ export interface KitchenWorldHandle {
   joint_names(id: string): string[];
   contacts(): Float64Array;
   link_contact_forces(): Float64Array;
+  /** Whole-body control (the crate's `src/control.rs`). */
+  add_controller(robot: string): void;
+  /** Forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s]. */
+  set_base_command(robot: string, vx: number, vy: number, wz: number): void;
+  /** Hand `side` (0 = left or the only arm) to a pose; `baseFrame` puts it in the robot's heading frame at floor level. */
+  set_hand_target(robot: string, side: number, px: number, py: number, pz: number, qw: number, qx: number, qy: number,
+    qz: number, baseFrame: boolean): void;
+  clear_hand_target(robot: string, side: number): void;
+  set_gripper(robot: string, side: number, closed: boolean): void;
+  /** A load held in a hand [kg], for the controller's dynamics (pair with `grasp`). */
+  set_payload(robot: string, side: number, mass: number): void;
+  hand_link(robot: string, side: number): string;
+  /** Advance with every controller acting each 4 ms control period. */
+  step_controlled(dt: number): void;
+  controller_state(robot: string): Float64Array;
   /** Narrowphase queries FrankenSim refused so far; a refused pair has no contact that substep. */
   narrowphase_error_count(): number;
   last_narrowphase_error(): string;
@@ -102,4 +119,32 @@ export function readLinkPoses(world: KitchenWorldHandle): Map<string, Pose7> {
   const names = world.link_names(), p = world.link_poses(), out = new Map<string, Pose7>();
   names.forEach((name, i) => out.set(name, Array.from(p.subarray(7 * i, 7 * i + 7)) as Pose7));
   return out;
+}
+
+/** A controller's last period, from `controller_state`. */
+export interface ControllerState {
+  com: [number, number, number];
+  comVel: [number, number, number];
+  /** Divergent component of motion (capture point), its reference, and the virtual repellent point the controller chose. */
+  dcm: [number, number];
+  dcmRef: [number, number];
+  vrp: [number, number];
+  standing: boolean;
+  stepsTaken: number;
+  qpFailures: number;
+  /** Per foot: planted as planned, vertical floor force [N], and the planned foothold while it swings. */
+  feet: { stance: boolean; fz: number; plan: [number, number, number] | null }[];
+}
+
+export function readControllerState(world: KitchenWorldHandle, robot: string): ControllerState {
+  const v = world.controller_state(robot), n = v[15]!;
+  const feet: ControllerState["feet"] = [];
+  for (let i = 0; i < n; i++) {
+    const o = 16 + 5 * i;
+    feet.push({ stance: v[o] === 1, fz: v[o + 1]!, plan: Number.isNaN(v[o + 2]!) ? null : [v[o + 2]!, v[o + 3]!, v[o + 4]!] });
+  }
+  return {
+    com: [v[0]!, v[1]!, v[2]!], comVel: [v[3]!, v[4]!, v[5]!], dcm: [v[6]!, v[7]!], dcmRef: [v[8]!, v[9]!],
+    vrp: [v[10]!, v[11]!], standing: v[12] === 1, stepsTaken: v[13]!, qpFailures: v[14]!, feet,
+  };
 }

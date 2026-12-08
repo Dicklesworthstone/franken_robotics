@@ -6,11 +6,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod control;
 pub mod world;
 
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+pub use control::{CONTROL_DT, Controller, HandTarget, Kind, Telemetry, step_controlled};
 pub use world::{ContactRecord, Shape, World, WorldError, pose, quat_of};
 
 /// Inertia `[ixx, ixy, ixz, iyy, iyz, izz]` of a solid box of mass `m` and half extents `h`, about its centre.

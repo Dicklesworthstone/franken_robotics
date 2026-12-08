@@ -1,0 +1,462 @@
+//! Whole-body control on the FrankenSim world: standing, a push, walking, trotting, carrying. The robots move because
+//! their feet push on the floor; nothing poses a base.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use fs_contact::multiccd::ColliderShape;
+use frob_kitchen_world::{Controller, HandTarget, Shape, World, box_inertia, step_controlled};
+
+const G: f64 = 9.80665;
+const H: f64 = 0.002;
+const UP: [f64; 4] = [1.0, 0.0, 0.0, 0.0];
+
+fn hulls(json: &str) -> BTreeMap<String, Vec<[f64; 3]>> {
+    let mut out = BTreeMap::new();
+    let mut rest = json.trim();
+    while let Some(start) = rest.find('"') {
+        let after = &rest[start + 1..];
+        let end = after.find('"').expect("name end");
+        let name = after[..end].to_owned();
+        let body = &after[end..];
+        let open = body.find("[[").expect("points");
+        let close = body.find("]]").expect("points end");
+        let pts = body[open + 2..close]
+            .split("],[")
+            .map(|t| {
+                let v: Vec<f64> = t.split(',').map(|x| x.trim().parse().expect("number")).collect();
+                [v[0], v[1], v[2]]
+            })
+            .collect();
+        out.insert(name, pts);
+        rest = &body[close + 2..];
+    }
+    out
+}
+
+fn add_robot(w: &mut World, id: &str, name: &str, x: f64, y: f64) {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let xml = std::fs::read_to_string(format!("{dir}/tests/fixtures/{name}.urdf")).expect("urdf");
+    let json = std::fs::read_to_string(format!("{dir}/tests/fixtures/{name}.hulls.json")).expect("hulls");
+    w.add_robot_urdf(id, &xml, &hulls(&json), [x, y, 1.5], UP, 0.9).expect("import");
+    w.place_on(id, 0.0, 0.001).expect("place");
+}
+
+fn world() -> World {
+    let mut w = World::new(H, [0.0, 0.0, -G]);
+    w.add_floor(0.0, 0.8);
+    w
+}
+
+/// Base position, yaw, and tilt (angle of the base's z axis from vertical) [rad].
+fn base(w: &mut World, id: &str) -> ([f64; 3], f64, f64) {
+    let (q, _) = w.owner_state(id).expect("state");
+    let (qw, qx, qy, qz) = (q[3], q[4], q[5], q[6]);
+    let yaw = (2.0 * (qw * qz + qx * qy)).atan2(1.0 - 2.0 * (qy * qy + qz * qz));
+    // z axis of the base in the world: third column of R.
+    let zz = 1.0 - 2.0 * (qx * qx + qy * qy);
+    ([q[0], q[1], q[2]], yaw, zz.clamp(-1.0, 1.0).acos())
+}
+
+fn settled(name: &str) -> (World, Controller) {
+    let mut w = world();
+    add_robot(&mut w, name, name, 0.0, 0.0);
+    let mut c = Controller::new(&mut w, name).expect("controller");
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 0.5).expect("settle");
+    (w, c)
+}
+
+fn trace(w: &mut World, c: &Controller, t: f64) {
+    let (p, yaw, tilt) = base(w, &c.id);
+    let tl = &c.telemetry;
+    println!(
+        "  t {t:5.2} base [{:7.3} {:7.3} {:6.3}] yaw {:6.1}° tilt {:5.1}° com v [{:6.3} {:6.3}] dcm-ref [{:6.3} {:6.3}] stance {:?} steps {} qp fail {}/{} iters {} slip {:.1} mm splits {}",
+        p[0], p[1], p[2], yaw.to_degrees(), tilt.to_degrees(), tl.com_vel[0], tl.com_vel[1],
+        tl.dcm[0] - tl.dcm_ref[0], tl.dcm[1] - tl.dcm_ref[1], tl.stance, tl.steps_taken, tl.qp_failures, tl.qp_solves,
+        tl.qp_iterations, tl.max_slip * 1e3, w.split_substeps()
+    );
+}
+
+fn upright(w: &mut World, id: &str, z0: f64) -> bool {
+    let (p, _, tilt) = base(w, id);
+    p[2] > 0.75 * z0 && tilt < 0.45
+}
+
+/// Two seconds of standing after the controller takes over: base drift, height change, tilt, QP failures.
+fn stand(name: &str) -> (World, Controller, f64) {
+    let (mut w, mut c) = settled(name);
+    let (p0, _, _) = base(&mut w, name);
+    for k in 0..4 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.5).unwrap();
+        trace(&mut w, &c, 0.5 * f64::from(k + 1));
+    }
+    let (p1, _, tilt1) = base(&mut w, name);
+    let drift = ((p1[0] - p0[0]).powi(2) + (p1[1] - p0[1]).powi(2)).sqrt();
+    // Balance is judged on the centre of mass, not the base: a humanoid bending its knees moves its pelvis a few
+    // centimetres over feet that stay put.
+    let t = &c.telemetry;
+    let dcm_err = ((t.dcm[0] - t.dcm_ref[0]).powi(2) + (t.dcm[1] - t.dcm_ref[1]).powi(2)).sqrt();
+    let speed = (t.com_vel[0].powi(2) + t.com_vel[1].powi(2)).sqrt();
+    println!(
+        "{name} standing 2 s: base drift {:.2} mm, height {:.4} -> {:.4} m, tilt {:.2}°, DCM {:.1} mm from the support centre, CoM speed {:.1} mm/s, max foot slip {:.1} mm, QP failures {}",
+        drift * 1e3, p0[2], p1[2], tilt1.to_degrees(), dcm_err * 1e3, speed * 1e3, t.max_slip * 1e3, t.qp_failures
+    );
+    assert!(upright(&mut w, name, p0[2]), "{name} fell standing");
+    assert!(dcm_err < 0.03 && speed < 0.01, "{name} not settled: DCM error {dcm_err} m, CoM speed {speed} m/s");
+    assert!(drift < 0.06, "{name} base drifted {drift} m standing");
+    assert!(t.max_slip < 0.005, "{name} feet slipped {} m", t.max_slip);
+    assert_eq!(t.qp_failures, 0, "{name}: QP failures standing");
+    (w, c, p0[2])
+}
+
+#[test]
+fn the_three_robots_stand_balanced_under_whole_body_control() {
+    for name in ["g1", "optimus", "quad-arm"] {
+        stand(name);
+    }
+}
+
+/// A sideways impulse on a standing G1 (every link gains the same velocity, the base's free joint carrying it), then
+/// three seconds to recover: upright at the end, and the steps it took.
+fn push_g1(impulse: f64) -> bool {
+    let (mut w, mut c, z0) = stand("g1");
+    let (p1, _, _) = base(&mut w, "g1");
+    let (_, mut v) = w.owner_state("g1").unwrap();
+    v[1] += impulse / c.mass;
+    w.set_owner_velocity("g1", &v).unwrap();
+    let start = c.telemetry.steps_taken;
+    let mut max_dev: f64 = 0.0;
+    for k in 0..12 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+        trace(&mut w, &c, 2.0 + 0.25 * f64::from(k + 1));
+        let (p, _, _) = base(&mut w, "g1");
+        max_dev = max_dev.max((p[1] - p1[1]).abs());
+    }
+    let ok = upright(&mut w, "g1", z0);
+    let (_, _, tilt2) = base(&mut w, "g1");
+    println!(
+        "g1 push {impulse} N·s (Δv {:.2} m/s): upright {ok}, steps {}, largest lateral excursion {:.3} m, final tilt {:.1}°, speed {:.3} m/s",
+        impulse / c.mass, c.telemetry.steps_taken - start, max_dev, tilt2.to_degrees(),
+        (c.telemetry.com_vel[0].powi(2) + c.telemetry.com_vel[1].powi(2)).sqrt()
+    );
+    ok
+}
+
+#[test]
+fn the_g1_rides_out_a_10_ns_lateral_push() {
+    assert!(push_g1(10.0), "g1 fell after a 10 N·s push");
+}
+
+#[test]
+fn the_g1_rides_out_a_20_ns_lateral_push() {
+    assert!(push_g1(20.0), "g1 fell after a 20 N·s push");
+}
+
+// Not yet: the catch step lands, but the second step cannot stop a 1.2 m/s sideways DCM (it falls about 0.5 s in).
+#[test]
+#[ignore = "phase 2 target not met: falls after a 40 N·s push"]
+fn the_g1_catches_a_40_ns_lateral_push() {
+    assert!(push_g1(40.0), "g1 fell after a 40 N·s push");
+}
+
+/// Walk forward at `vx` until 3 m are covered, turn 90° on the spot, stop.
+fn walk_course(name: &str, vx: f64, wz: f64, budget_s: f64) {
+    let (mut w, mut c) = settled(name);
+    let (p0, yaw0, _) = base(&mut w, name);
+    let mut t = 0.0_f64;
+    let wall = Instant::now();
+    c.set_base_command(vx, 0.0, 0.0);
+    let mut speeds = Vec::new();
+    while t < budget_s {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+        t += 0.25;
+        if (t * 4.0).round() as usize % 4 == 0 {
+            trace(&mut w, &c, t);
+        }
+        if !upright(&mut w, name, p0[2]) {
+            trace(&mut w, &c, t);
+            panic!("{name} fell while walking at t = {t:.2} s");
+        }
+        let (p, _, _) = base(&mut w, name);
+        if t > 2.0 {
+            speeds.push(c.telemetry.com_vel[0]);
+        }
+        if p[0] - p0[0] >= 3.0 {
+            break;
+        }
+    }
+    let (p1, _, _) = base(&mut w, name);
+    let t_walk = t;
+    let mean_v = speeds.iter().sum::<f64>() / speeds.len().max(1) as f64;
+    let rms = (speeds.iter().map(|s| (s - vx).powi(2)).sum::<f64>() / speeds.len().max(1) as f64).sqrt();
+    println!("{name} walked {:.3} m forward, {:.3} m sideways in {t_walk:.2} s: mean speed {mean_v:.3} m/s (command {vx}), rms speed error {rms:.3} m/s",
+        p1[0] - p0[0], p1[1] - p0[1]);
+    assert!(p1[0] - p0[0] >= 3.0, "{name} covered only {:.2} m", p1[0] - p0[0]);
+    c.set_base_command(0.0, 0.0, wz);
+    let mut turn_t = 0.0_f64;
+    loop {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+        turn_t += 0.25;
+        let (_, yaw, _) = base(&mut w, name);
+        if (turn_t * 4.0).round() as usize % 4 == 0 {
+            trace(&mut w, &c, t + turn_t);
+        }
+        assert!(upright(&mut w, name, p0[2]), "{name} fell while turning");
+        let turned = (yaw - yaw0).rem_euclid(std::f64::consts::TAU);
+        if turned >= std::f64::consts::FRAC_PI_2 - 0.02 || turn_t > 12.0 {
+            println!("{name} turned {:.1}° in {turn_t:.2} s", turned.to_degrees());
+            assert!(turned >= std::f64::consts::FRAC_PI_2 - 0.05, "{name} turned only {:.1}°", turned.to_degrees());
+            break;
+        }
+    }
+    c.set_base_command(0.0, 0.0, 0.0);
+    let mut stop_t = 0.0_f64;
+    while stop_t < 6.0 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+        stop_t += 0.25;
+        if c.is_standing() && stop_t > 1.0 {
+            break;
+        }
+    }
+    let (p2, yaw2, tilt2) = base(&mut w, name);
+    let sim = t + turn_t + stop_t + 0.5;
+    println!(
+        "{name} course: stopped {} after {stop_t:.2} s at [{:.3} {:.3}] heading {:.1}°, tilt {:.1}°, steps {}, max planted-foot slip {:.1} mm, QP failures {}/{}; {:.2} s wall per simulated s",
+        if c.is_standing() { "standing" } else { "still stepping" }, p2[0], p2[1], yaw2.to_degrees(), tilt2.to_degrees(),
+        c.telemetry.steps_taken, c.telemetry.max_slip * 1e3, c.telemetry.qp_failures, c.telemetry.qp_solves,
+        wall.elapsed().as_secs_f64() / sim
+    );
+    assert!(upright(&mut w, name, p0[2]), "{name} fell stopping");
+    assert!(c.is_standing(), "{name} did not stop");
+}
+
+// Not yet: the G1 walks (0.2–0.9 m at about 0.3 m/s, depending on the run) and then falls sideways: its lateral DCM
+// leaves the narrow sole's reach between steps. See `dbg_walk_trace`.
+#[test]
+#[ignore = "phase 2 target not met: the G1 falls sideways within about 2 s of walking"]
+fn the_g1_walks_three_metres_turns_ninety_degrees_and_stops() {
+    walk_course("g1", 0.3, 0.5, 30.0);
+}
+
+// Not yet: Optimus walks 1–2 m but over-speeds (the DCM runs ahead of its reference) and falls.
+#[test]
+#[ignore = "phase 2 target not met: Optimus over-speeds and falls within about 2.5 s"]
+fn optimus_walks_three_metres_turns_ninety_degrees_and_stops() {
+    walk_course("optimus", 0.3, 0.5, 30.0);
+}
+
+// Not yet: the trot sags (base 0.53 m to 0.23 m) and tips within 2 s; the two-foot stance phases are not supported.
+#[test]
+#[ignore = "phase 2 target not met: the trot collapses within about 2 s"]
+fn the_quad_arm_trots_three_metres_and_turns() {
+    walk_course("quad-arm", 0.3, 0.6, 30.0);
+}
+
+#[test]
+fn the_g1_reaches_for_a_pan_and_lifts_it_off_a_counter() {
+    pan_scene(false);
+}
+
+// Not yet: walking with the pan has the same lateral failure as walking without it.
+#[test]
+#[ignore = "phase 2 target not met: falls walking with the pan"]
+fn the_g1_carries_the_pan_a_metre() {
+    pan_scene(true);
+}
+
+/// A 2 kg pan on a counter at the G1's left: reach (wrist within 2 cm of the grip), weld, lift it clear; with
+/// `walk_with_it`, walk 1 m holding it and stop.
+fn pan_scene(walk_with_it: bool) {
+    let mut w = world();
+    add_robot(&mut w, "g1", "g1", 0.0, 0.0);
+    // A counter to the robot's left front (near edge 0.35 m to the side), its top 0.75 m up; a 2 kg pan on it.
+    w.add_static_box([0.30, 0.15, 0.375], [0.25, 0.50, 0.375], UP, 0.5).unwrap();
+    let hp = [0.12, 0.08, 0.02];
+    w.add_prop("pan", 2.0, [0.0; 3], box_inertia(2.0, hp), Shape::Prim(ColliderShape::Box { half_extents: hp }),
+        [0.25, 0.43, 0.75 + 0.021], UP, 0.4).unwrap();
+    let mut c = Controller::new(&mut w, "g1").unwrap();
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 0.5).unwrap();
+    let (p0, _, _) = base(&mut w, "g1");
+    // The G1's wrist frame is the pelvis frame at the zero pose, hand hanging down: keep that orientation.
+    let down = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    // Wrist over the pan's near half, the hand reaching down to it.
+    let grip = [0.25, 0.40, 0.89];
+    c.set_hand_target(0, Some(HandTarget { p: grip, r: down, base_frame: false })).unwrap();
+    let mut reached = f64::INFINITY;
+    for k in 0..12 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+        let hp = c.hand_position(&mut w, 0).unwrap();
+        reached = ((hp[0] - grip[0]).powi(2) + (hp[1] - grip[1]).powi(2) + (hp[2] - grip[2]).powi(2)).sqrt();
+        if k % 2 == 1 {
+            trace(&mut w, &c, 0.5 + 0.25 * f64::from(k + 1));
+            println!("    hand at [{:.3} {:.3} {:.3}], {:.1} mm from the grip", hp[0], hp[1], hp[2], reached * 1e3);
+        }
+        assert!(upright(&mut w, "g1", p0[2]), "g1 fell reaching");
+    }
+    assert!(reached < 0.02, "hand {reached} m from the grip");
+    let link = c.hand_link_name(0).unwrap();
+    w.grasp("g1", &link, "pan", true).unwrap();
+    c.set_payload(0, 2.0);
+    // Lift, then carry it in front of the chest while walking 1 m.
+    let carry = [0.30, 0.18, 0.95];
+    c.set_hand_target(0, Some(HandTarget { p: carry, r: down, base_frame: true })).unwrap();
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
+    let pan_lift = w.owner_state("pan").unwrap().0[2];
+    println!("pan lifted to {pan_lift:.3} m (it sat at 0.771 m)");
+    assert!(pan_lift > 0.80, "the pan was not lifted");
+    assert!(upright(&mut w, "g1", p0[2]), "g1 fell lifting the pan");
+    if !walk_with_it {
+        return;
+    }
+    c.set_base_command(0.25, 0.0, 0.0);
+    let (b0, _, _) = base(&mut w, "g1");
+    let mut t = 0.0_f64;
+    while t < 12.0 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+        t += 0.25;
+        assert!(upright(&mut w, "g1", p0[2]), "g1 fell carrying the pan at t {t}");
+        if (t * 4.0).round() as usize % 4 == 0 {
+            trace(&mut w, &c, t);
+        }
+        if base(&mut w, "g1").0[0] - b0[0] >= 1.0 {
+            break;
+        }
+    }
+    c.set_base_command(0.0, 0.0, 0.0);
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 2.0).unwrap();
+    let (b1, _, tilt) = base(&mut w, "g1");
+    let pan = w.owner_state("pan").unwrap().0;
+    println!("g1 carried the pan {:.3} m in {t:.2} s; pan now at [{:.3} {:.3} {:.3}] (held {:.3} m above the counter top), tilt {:.1}°, QP failures {}",
+        b1[0] - b0[0], pan[0], pan[1], pan[2], pan[2] - 0.75, tilt.to_degrees(), c.telemetry.qp_failures);
+    assert!(b1[0] - b0[0] >= 1.0, "carried only {:.2} m", b1[0] - b0[0]);
+    assert!(pan[2] > 0.8, "pan dropped to {}", pan[2]);
+}
+
+#[test]
+fn three_controlled_robots_cost() {
+    let mut w = world();
+    add_robot(&mut w, "g1", "g1", -1.5, 0.0);
+    add_robot(&mut w, "optimus", "optimus", 0.0, 0.0);
+    add_robot(&mut w, "quad-arm", "quad-arm", 1.5, 0.0);
+    let mut cs: Vec<Controller> = ["g1", "optimus", "quad-arm"].iter().map(|id| Controller::new(&mut w, id).unwrap()).collect();
+    step_controlled(&mut w, &mut cs, 0.5).unwrap();
+    let start = Instant::now();
+    step_controlled(&mut w, &mut cs, 1.0).unwrap();
+    let standing = start.elapsed().as_secs_f64();
+    for c in &mut cs {
+        c.set_base_command(0.25, 0.0, 0.0);
+    }
+    let start = Instant::now();
+    step_controlled(&mut w, &mut cs, 2.0).unwrap();
+    let walking = start.elapsed().as_secs_f64() / 2.0;
+    println!("three controlled robots: standing {standing:.2} s wall per simulated s, walking {walking:.2} s wall per simulated s");
+}
+
+/// Diagnostic: 1.2 s of standing, period by period (`cargo test --test control -- --ignored dbg_g1_trace`).
+#[test]
+#[ignore]
+fn dbg_g1_trace() {
+    let mut w = world();
+    add_robot(&mut w, "g1", "g1", 0.0, 0.0);
+    let mut c = Controller::new(&mut w, "g1").unwrap();
+    println!("feet {:?}", c.feet.iter().map(|f| (f.link, f.points.clone(), f.center)).collect::<Vec<_>>());
+    println!("mass {}", c.mass);
+    for k in 0..60 {
+        let r = step_controlled(&mut w, std::slice::from_mut(&mut c), 0.02);
+        let (q, v) = w.owner_state("g1").unwrap();
+        let vmax = v.iter().skip(6).fold(0.0f64, |a, b| a.max(b.abs()));
+        let n = w.contacts().len();
+        let fmax = w.contacts().iter().fold(0.0f64, |a, cc| a.max(cc.force[0].abs()));
+        let qd: f64 = q.iter().zip(c.q_nominal()).skip(7).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        trace(&mut w, &c, 0.02 * f64::from(k + 1));
+        println!("    fz {:?} contacts {n} fmax {fmax:.1} joint vmax {vmax:.3} max posture err {qd:.3} tau max {:.1}", c.telemetry.foot_fz, c.last_tau_max());
+        if let Err(e) = r {
+            println!("ERROR {e:?}");
+            for cc in w.contacts() {
+                println!("   contact a {} b {} p {:?} n {:?} d {:.4} f {:?}", cc.link_a, cc.link_b, cc.point, cc.normal, cc.distance, cc.force);
+            }
+            break;
+        }
+    }
+}
+
+/// Diagnostic: 3 s of walking at 0.3 m/s, every 20 ms: phase, CoM, DCM and its reference, VRP, footholds, the QP's
+/// planned and the world's measured contact force (`DBG_ROBOT=optimus cargo test --test control -- --ignored dbg_walk`).
+#[test]
+#[ignore]
+fn dbg_walk_trace() {
+    let name = std::env::var("DBG_ROBOT").unwrap_or_else(|_| "g1".into());
+    let (mut w, mut c) = settled(&name);
+    let vx: f64 = std::env::var("DBG_VX").ok().and_then(|s| s.parse().ok()).unwrap_or(0.3);
+    c.set_base_command(vx, 0.0, 0.0);
+    let mut prev_v = c.telemetry.com_vel;
+    for k in 0..150 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.02).unwrap();
+        let t = &c.telemetry;
+        let acc = [(t.com_vel[0] - prev_v[0]) / 0.02, (t.com_vel[1] - prev_v[1]) / 0.02];
+        prev_v = t.com_vel;
+        let (p, yaw, tilt) = base(&mut w, &name);
+        let range = w.owner_links(&name).unwrap();
+        let inside = |l: i64| l >= 0 && range.contains(&(l as usize));
+        let internal: Vec<String> = w
+            .contacts()
+            .iter()
+            .filter(|c| inside(c.link_a) && inside(c.link_b))
+            .map(|c| format!("{}-{}:{:.0}", c.link_a, c.link_b, c.force[0]))
+            .collect();
+        if !internal.is_empty() {
+            println!("      self-contacts {}", internal.join(" "));
+        }
+        if k % 8 == 0 {
+            let (q, _) = w.owner_state(&name).unwrap();
+            let names = w.joint_names(&name).unwrap();
+            // Scalar joints follow the 7 free-joint coordinates, one coordinate each, in link order.
+            let named: Vec<&String> = names.iter().flatten().skip(1).collect();
+            let show: Vec<String> = named
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| n.starts_with("left_") && (n.contains("pitch") || n.contains("knee")) && !n.contains("shoulder") && !n.contains("wrist"))
+                .map(|(i, n)| format!("{}={:.3} qdd {:.2}", n.trim_start_matches("left_").trim_end_matches("_joint"), q[7 + i], c.telemetry.qdd_plan[6 + i]))
+                .collect();
+            println!("      {}", show.join("  "));
+        }
+        println!(
+            "{:5.2} ph {:5.2} sw {:2} com [{:6.3} {:6.3} {:5.3}] v [{:6.3} {:6.3}] acc des [{:6.2} {:6.2}] got [{:6.2} {:6.2}] dcm [{:6.3} {:6.3}] ref [{:6.3} {:6.3}] vrp [{:6.3} {:6.3}] plan {:?} fz [{}] base z {:.3} yaw {:5.1} tilt {:4.1} qp acc [{:5.2} {:5.2}] F plan [{:5.0} {:5.0} {:5.0}] world [{:5.0} {:5.0} {:5.0}] {} fails {}",
+            0.02 * f64::from(k + 1), t.step_t, t.swing, t.com[0], t.com[1], t.com[2], t.com_vel[0], t.com_vel[1],
+            t.com_acc_des[0], t.com_acc_des[1], acc[0], acc[1], t.dcm[0], t.dcm[1], t.dcm_ref[0], t.dcm_ref[1],
+            t.vrp[0], t.vrp[1], t.plan.iter().map(|q| [(q[0] * 1e3).round() / 1e3, (q[1] * 1e3).round() / 1e3]).collect::<Vec<_>>(),
+            t.foot_fz.iter().map(|f| format!("{f:5.0}")).collect::<Vec<_>>().join(" "), p[2], yaw.to_degrees(), tilt.to_degrees(),
+            t.com_acc_qp[0], t.com_acc_qp[1], t.force_plan[0], t.force_plan[1], t.force_plan[2], t.force_world[0],
+            t.force_world[1], t.force_world[2], t.qp_status, t.qp_failures
+        );
+        if tilt > 0.6 {
+            break;
+        }
+    }
+}
+
+/// Diagnostic: the joints whose acceleration in the world departs most from the QP's plan, each control period.
+#[test]
+#[ignore]
+fn dbg_qdd_mismatch() {
+    let name = std::env::var("DBG_ROBOT").unwrap_or_else(|_| "g1".into());
+    let mut w = world();
+    add_robot(&mut w, &name, &name, 0.0, 0.0);
+    let mut c = Controller::new(&mut w, &name).unwrap();
+    let names = w.joint_names(&name).unwrap();
+    for k in 0..60 {
+        let (_, v0) = w.owner_state(&name).unwrap();
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.004).unwrap();
+        let (_, v1) = w.owner_state(&name).unwrap();
+        let plan = &c.telemetry.qdd_plan;
+        let mut d: Vec<(f64, usize)> = (0..v0.len()).map(|i| (((v1[i] - v0[i]) / 0.004 - plan[i]).abs(), i)).collect();
+        d.sort_by(|a, b| b.0.total_cmp(&a.0));
+        if k % 5 == 0 {
+            let joint = |i: usize| -> String {
+                if i < 6 { format!("base{i}") } else { names.iter().flatten().nth(i - 5).cloned().unwrap_or_default() }
+            };
+            println!("{:5.3} worst qdd error: {}", 0.004 * f64::from(k + 1),
+                d.iter().take(5).map(|(e, i)| format!("{}={:.2} (plan {:.2})", joint(*i), e, plan[*i])).collect::<Vec<_>>().join(", "));
+        }
+    }
+}

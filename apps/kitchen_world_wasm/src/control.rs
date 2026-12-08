@@ -1,0 +1,1578 @@
+//! Whole-body control of the kitchen's legged robots on the FrankenSim world: balance, walking, trotting, reaching.
+//!
+//! A robot's base moves only because its feet push on the floor. Every control period each [`Controller`] reads its
+//! robot's state from the [`World`], evaluates FrankenSim's rigid-body dynamics of that robot (composite-rigid-body
+//! mass matrix `crba_into` and Newton–Euler bias `inverse_dynamics_into`, both `fs-mbd`), and solves one quadratic
+//! program with FrankenSim's dense dual active-set solver (`fs_solver::qp::solve_qp`, a port of MuJoCo's `mju_QP`):
+//!
+//! - unknowns: joint accelerations `q̈` and one force per planned contact point;
+//! - equalities: the six floating-base rows of `M q̈ + h = Sᵀτ + Σ Jcᵀ f` (the base is unactuated);
+//! - inequalities: each actuated joint's torque `τ = M q̈ + h − Jcᵀ f` within its URDF effort, unilateral normal forces
+//!   and a four-sided friction pyramid at every contact point;
+//! - cost: weighted acceleration tasks (centre of mass, base orientation, stance contacts held still, swing feet on
+//!   their trajectories, hands on their targets, posture) plus a small regularisation.
+//!
+//! The solution's joint torques go to the world as feedforward generalised forces, with a low-gain PD servo toward
+//! the configuration that acceleration predicts one period ahead (inside the world's implicit integrator).
+//!
+//! Locomotion. Humanoids walk with a divergent-component-of-motion (DCM, capture point) controller: footsteps
+//! planned from the base twist command, a DCM reference from the backward recursion over the next steps
+//! (Englsberger et al.), a virtual repellent point from DCM feedback clamped to the support polygon, and the
+//! linear-inverted-pendulum CoM acceleration it implies. Footsteps are adjusted while the foot swings by the predicted
+//! end-of-step DCM error, which is also how a pushed robot catches itself. The quadruped trots (diagonal pairs) with
+//! Raibert foot placement and velocity tracking of its centre of mass.
+
+use std::sync::Arc;
+
+use fs_alloc::{ArenaConfig, ArenaPool};
+use fs_exec::{Budget, CancelGate, Cx, ExecMode, StreamKey};
+use fs_ga::lie::Se3;
+use fs_ga::{Vec3, Wrench};
+use fs_mbd::articulated::tree_sparse::{TreeBoundary, TreeSparseMatrix, TreeSparsityPattern, crba_into};
+use fs_mbd::articulated::{
+    ArticulatedModel, ArticulatedWorkspace, BaseState, PreparedLinkPointMotion, forward_kinematics,
+    forward_kinematics_into, inverse_dynamics, inverse_dynamics_into,
+};
+use fs_solver::qp::{QpProblem, QpStart, QpStatus, QpWorkspace, solve_qp};
+
+use crate::world::{World, WorldError};
+
+type R<T> = Result<T, WorldError>;
+fn err<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> WorldError + '_ {
+    move |e| WorldError(format!("{what}: {e:?}"))
+}
+
+/// Control period [s].
+pub const CONTROL_DT: f64 = 0.004;
+/// Friction coefficient the controller plans with (below the floor's, a margin against slip).
+const MU_PLAN: f64 = 0.6;
+/// Joints weaker than this [N·m] (fingers, toes) are held by their servos, outside the QP.
+const QP_MIN_EFFORT: f64 = 3.0;
+
+// ---- small 3-D helpers (row-major 3×3) ----
+type M3 = [f64; 9];
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn scale(a: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+fn mv(m: &M3, v: [f64; 3]) -> [f64; 3] {
+    [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]]
+}
+fn mm(a: &M3, b: &M3) -> M3 {
+    let mut o = [0.0; 9];
+    for r in 0..3 {
+        for c in 0..3 {
+            o[3 * r + c] = a[3 * r] * b[c] + a[3 * r + 1] * b[3 + c] + a[3 * r + 2] * b[6 + c];
+        }
+    }
+    o
+}
+fn tr(a: &M3) -> M3 {
+    [a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8]]
+}
+fn rz(yaw: f64) -> M3 {
+    let (s, c) = yaw.sin_cos();
+    [c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0]
+}
+fn yaw_of(m: &M3) -> f64 {
+    m[3].atan2(m[0])
+}
+/// Rotation vector of `m` (world axes when `m = R_des · Rᵀ`).
+fn rotvec(m: &M3) -> [f64; 3] {
+    let c = ((m[0] + m[4] + m[8] - 1.0) * 0.5).clamp(-1.0, 1.0);
+    let angle = c.acos();
+    let w = [m[7] - m[5], m[2] - m[6], m[3] - m[1]];
+    if angle < 1e-9 {
+        return scale(w, 0.5);
+    }
+    scale(w, angle / (2.0 * angle.sin()))
+}
+fn wrap(a: f64) -> f64 {
+    let mut a = a % std::f64::consts::TAU;
+    if a > std::f64::consts::PI {
+        a -= std::f64::consts::TAU;
+    } else if a < -std::f64::consts::PI {
+        a += std::f64::consts::TAU;
+    }
+    a
+}
+fn rot_of(p: &Se3) -> M3 {
+    p.rotation().matrix().m
+}
+fn pos_of(p: &Se3) -> [f64; 3] {
+    let t = p.translation();
+    [t.x, t.y, t.z]
+}
+/// Minimum-jerk blend 10s³ − 15s⁴ + 6s⁵ and its first two derivatives in s.
+fn minjerk(s: f64) -> (f64, f64, f64) {
+    let s = s.clamp(0.0, 1.0);
+    (s * s * s * (10.0 - 15.0 * s + 6.0 * s * s), 30.0 * s * s * (1.0 - s) * (1.0 - s), 60.0 * s * (1.0 - s) * (1.0 - 2.0 * s))
+}
+
+/// Swing-height bump `16 s²(1−s)²` (1 at mid-swing, zero height and velocity at lift-off and touchdown) and its first
+/// two derivatives in s.
+fn bump(s: f64) -> (f64, f64, f64) {
+    let s = s.clamp(0.0, 1.0);
+    let u = s * (1.0 - s);
+    (16.0 * u * u, 32.0 * u * (1.0 - 2.0 * s), 32.0 * ((1.0 - 2.0 * s) * (1.0 - 2.0 * s) - 2.0 * u))
+}
+
+/// The convex hull of points (xy), counter-clockwise (Andrew's monotone chain).
+fn hull2(mut pts: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    pts.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    pts.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9);
+    if pts.len() < 3 {
+        return pts;
+    }
+    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut lower: Vec<[f64; 2]> = Vec::new();
+    for &p in &pts {
+        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 0.0 {
+            lower.pop();
+        }
+        lower.push(p);
+    }
+    let mut upper: Vec<[f64; 2]> = Vec::new();
+    for &p in pts.iter().rev() {
+        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 0.0 {
+            upper.pop();
+        }
+        upper.push(p);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
+/// `p` clamped into the polygon shrunk by `margin` toward its centroid; and how far outside the unshrunk polygon it
+/// was (0 inside).
+fn clamp_to_polygon(p: [f64; 2], poly: &[[f64; 2]], margin: f64) -> ([f64; 2], f64) {
+    if poly.len() < 3 {
+        return (poly.first().copied().unwrap_or(p), 0.0);
+    }
+    let n = poly.len() as f64;
+    let c = [poly.iter().map(|q| q[0]).sum::<f64>() / n, poly.iter().map(|q| q[1]).sum::<f64>() / n];
+    let shrink: Vec<[f64; 2]> = poly
+        .iter()
+        .map(|q| {
+            let d = [q[0] - c[0], q[1] - c[1]];
+            let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-9);
+            let k = ((l - margin) / l).max(0.05);
+            [c[0] + d[0] * k, c[1] + d[1] * k]
+        })
+        .collect();
+    let outside = |poly: &[[f64; 2]], p: [f64; 2]| -> f64 {
+        let mut worst: f64 = f64::NEG_INFINITY;
+        for i in 0..poly.len() {
+            let a = poly[i];
+            let b = poly[(i + 1) % poly.len()];
+            let e = [b[0] - a[0], b[1] - a[1]];
+            let l = (e[0] * e[0] + e[1] * e[1]).sqrt().max(1e-12);
+            // Outward normal of a counter-clockwise edge.
+            let nrm = [e[1] / l, -e[0] / l];
+            worst = worst.max((p[0] - a[0]) * nrm[0] + (p[1] - a[1]) * nrm[1]);
+        }
+        worst
+    };
+    let out = outside(poly, p).max(0.0);
+    if outside(&shrink, p) <= 0.0 {
+        return (p, out);
+    }
+    // Nearest point on the shrunk boundary.
+    let mut best = (f64::INFINITY, p);
+    for i in 0..shrink.len() {
+        let a = shrink[i];
+        let b = shrink[(i + 1) % shrink.len()];
+        let e = [b[0] - a[0], b[1] - a[1]];
+        let ll = (e[0] * e[0] + e[1] * e[1]).max(1e-18);
+        let t = (((p[0] - a[0]) * e[0] + (p[1] - a[1]) * e[1]) / ll).clamp(0.0, 1.0);
+        let q = [a[0] + t * e[0], a[1] + t * e[1]];
+        let d = (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2);
+        if d < best.0 {
+            best = (d, q);
+        }
+    }
+    (best.1, out)
+}
+
+/// Which family of controller a robot gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Biped,
+    Quadruped,
+}
+
+/// One foot: its link and contact points (link frame), the sole centre, and its pose when the controller was made.
+#[derive(Clone, Debug)]
+pub struct Foot {
+    pub link: usize,
+    pub points: Vec<[f64; 3]>,
+    pub center: [f64; 3],
+    rot0: M3,
+    yaw0: f64,
+}
+
+/// A hand target: position and rotation, in the world or in the robot's heading frame (base position, base yaw).
+#[derive(Clone, Copy, Debug)]
+pub struct HandTarget {
+    pub p: [f64; 3],
+    pub r: M3,
+    pub base_frame: bool,
+}
+
+#[derive(Clone, Debug)]
+struct BStep {
+    swing: usize,
+    t: f64,
+    lift: [f64; 4],
+    nominal: [f64; 3],
+    target: [f64; 3],
+    touched: bool,
+    landed_at: f64,
+    /// Single-support duration of this step (a catch step after a push is quicker).
+    t_ss: f64,
+    /// Weight shift before lifting (from `t = -prep` to 0), starting from the DCM at `mid`.
+    prep: f64,
+    mid: [f64; 2],
+    /// Time spent holding the weight shift for the DCM to cross inside the stance foot.
+    hold: f64,
+}
+
+#[derive(Clone, Debug)]
+struct Biped {
+    stance: [bool; 2],
+    w0: f64,
+    t_ss: f64,
+    t_ds: f64,
+    swing_h: f64,
+    step_max: f64,
+    step: Option<BStep>,
+    landed: [[f64; 3]; 2],
+}
+
+#[derive(Clone, Debug)]
+struct QStep {
+    pair: usize,
+    t: f64,
+    lift: [[f64; 3]; 4],
+    target: [[f64; 2]; 4],
+}
+
+#[derive(Clone, Debug)]
+struct Quad {
+    stance: [bool; 4],
+    t_sw: f64,
+    swing_h: f64,
+    nominal: [[f64; 2]; 4],
+    step: Option<QStep>,
+    hold: [f64; 2],
+}
+
+#[derive(Clone, Debug)]
+enum Gait {
+    Biped(Biped),
+    Quad(Quad),
+}
+
+/// What the controller did last period, for the HUD and the tests.
+#[derive(Clone, Debug, Default)]
+pub struct Telemetry {
+    pub com: [f64; 3],
+    pub com_vel: [f64; 3],
+    pub dcm: [f64; 2],
+    pub dcm_ref: [f64; 2],
+    pub vrp: [f64; 2],
+    /// Feet in contact as planned, one flag per foot.
+    pub stance: Vec<bool>,
+    /// Planned footholds `[x, y, yaw]` of the swinging feet (empty while standing).
+    pub plan: Vec<[f64; 3]>,
+    /// Vertical contact force per foot [N] (from the world).
+    pub foot_fz: Vec<f64>,
+    pub qp_failures: usize,
+    pub qp_iterations: usize,
+    pub qp_solves: usize,
+    /// Largest horizontal slip of a planted foot since it landed [m], over all stances.
+    pub max_slip: f64,
+    pub steps_taken: usize,
+    /// Centre-of-mass acceleration the controller asked for last period.
+    pub com_acc_des: [f64; 3],
+    /// Phase time of the step in progress (negative during the weight shift), and the swinging foot (−1 none).
+    pub step_t: f64,
+    pub swing: i32,
+    /// The QP's own centre-of-mass acceleration (`J_com q̈`), its planned total contact force and the world's measured
+    /// total contact force on the robot [N], last period.
+    pub com_acc_qp: [f64; 3],
+    pub force_plan: [f64; 3],
+    pub force_world: [f64; 3],
+    /// The QP's status last period.
+    pub qp_status: String,
+    /// Joint accelerations the QP planned last period (all dofs; zero where it was not solved).
+    pub qdd_plan: Vec<f64>,
+}
+
+/// A whole-body controller for one robot of the world.
+pub struct Controller {
+    pub id: String,
+    pub kind: Kind,
+    model: ArticulatedModel,
+    ws: ArticulatedWorkspace,
+    pattern: Arc<TreeSparsityPattern>,
+    mass_sparse: TreeSparseMatrix,
+    nv: usize,
+    effort: Vec<f64>,
+    actuated: Vec<bool>,
+    sel: Vec<usize>,
+    col: Vec<Option<usize>>,
+    pub feet: Vec<Foot>,
+    /// Per dof: its qpos address and position limits, for actuated scalar joints that have them.
+    qlim: Vec<Option<(usize, f64, f64)>>,
+    hands: Vec<usize>,
+    grip_dofs: Vec<Vec<usize>>,
+    hips: Vec<usize>,
+    q_nom: Vec<f64>,
+    pub mass: f64,
+    ground: f64,
+    zc: f64,
+    omega: f64,
+    base_tilt0: M3,
+    yaw_ref: f64,
+    cmd: [f64; 3],
+    hand: Vec<Option<HandTarget>>,
+    payload: Vec<f64>,
+    gripper_closed: Vec<bool>,
+    gait: Gait,
+    qp: Vec<((usize, usize), QpWorkspace)>,
+    last_size: (usize, usize),
+    pool: ArenaPool,
+    gate: CancelGate,
+    pub telemetry: Telemetry,
+    slip_ref: Vec<Option<[f64; 2]>>,
+    last_tau_max: f64,
+}
+
+fn base_state() -> BaseState {
+    BaseState::stationary(Se3::identity())
+}
+
+/// Dense rows of a task: `a · q̈ = b`, weight `w` per row.
+#[derive(Default)]
+struct Tasks {
+    a: Vec<Vec<f64>>,
+    b: Vec<f64>,
+    w: Vec<f64>,
+}
+impl Tasks {
+    fn push(&mut self, a: Vec<f64>, b: f64, w: f64) {
+        self.a.push(a);
+        self.b.push(b);
+        self.w.push(w);
+    }
+}
+
+impl Controller {
+    /// A controller for robot `id`, made from its links in the world and its present (standing) state: the feet are
+    /// found by name (ankle roll links of a humanoid, shanks of a quadruped), their contact points are the lowest
+    /// points of their colliders now, and the present posture becomes the nominal one.
+    pub fn new(world: &mut World, id: &str) -> R<Self> {
+        let links = world.owner_link_defs(id)?;
+        let model = ArticulatedModel::new(links).map_err(err("controller model"))?;
+        let nv = model.dof_count();
+        let mut ws = ArticulatedWorkspace::new(&model);
+        let pattern = model.tree_sparsity(TreeBoundary::Prescribed, nv * (nv + 1)).map_err(err("mass pattern"))?;
+        let mass_sparse = TreeSparseMatrix::new(&pattern);
+        let names: Vec<String> = model.links().iter().map(|l| l.name().to_owned()).collect();
+        let mut effort = vec![0.0; nv];
+        let mut actuated = vec![false; nv];
+        let mut qlim = vec![None; nv];
+        for (li, l) in model.links().iter().enumerate() {
+            if let (Some(d), true) = (model.dof_adr(li), l.joint().is_scalar()) {
+                effort[d] = l.joint().limits().map_or(50.0, |lim| lim.effort());
+                actuated[d] = true;
+                if let (Some(lim), Some(qa)) = (l.joint().limits(), model.qpos_adr(li)) {
+                    qlim[d] = Some((qa, lim.lower(), lim.upper()));
+                }
+            }
+        }
+        let sel: Vec<usize> = (0..nv).filter(|&d| d < 6 || (actuated[d] && effort[d] >= QP_MIN_EFFORT)).collect();
+        let mut col = vec![None; nv];
+        for (c, &d) in sel.iter().enumerate() {
+            col[d] = Some(c);
+        }
+        let (q, v) = world.owner_state(id)?;
+        let kin = forward_kinematics_into(&model, base_state(), &q, &v, &mut ws).map_err(err("FK"))?;
+        let poses: Vec<Se3> = kin.world_from_link.to_vec();
+        let samples = world.owner_geom_samples(id)?;
+        let find = |pred: &dyn Fn(&str) -> bool| -> Vec<usize> { (0..names.len()).filter(|&i| pred(&names[i])).collect() };
+        let shanks = find(&|n: &str| n.contains("shank"));
+        let kind = if shanks.len() == 4 { Kind::Quadruped } else { Kind::Biped };
+        let world_point = |li: usize, p: [f64; 3]| add(pos_of(&poses[li]), mv(&rot_of(&poses[li]), p));
+        let base_rot = rot_of(&poses[0]);
+        let base_yaw = yaw_of(&base_rot);
+        let heading = rz(base_yaw);
+        let mut feet = Vec::new();
+        let foot_links: Vec<usize> = match kind {
+            Kind::Biped => {
+                let left = find(&|n: &str| n.contains("left") && n.contains("ankle") && n.contains("roll"));
+                let right = find(&|n: &str| n.contains("right") && n.contains("ankle") && n.contains("roll"));
+                match (left.first(), right.first()) {
+                    (Some(&l), Some(&r)) => vec![l, r],
+                    _ => return Err(WorldError(format!("{id}: no left and right ankle roll links"))),
+                }
+            }
+            Kind::Quadruped => {
+                let leg = |a: &str, b: &str| {
+                    shanks.iter().copied().find(|&i| names[i].contains(a) && names[i].contains(b))
+                        .ok_or_else(|| WorldError(format!("{id}: no {a} {b} shank")))
+                };
+                vec![leg("fore", "left")?, leg("fore", "right")?, leg("hind", "left")?, leg("hind", "right")?]
+            }
+        };
+        let mut ground = f64::INFINITY;
+        for &fl in &foot_links {
+            let pts: Vec<[f64; 3]> = samples.iter().filter(|(l, _)| *l == fl).map(|(_, p)| *p).collect();
+            if pts.is_empty() {
+                return Err(WorldError(format!("{id}: foot {} has no collider", names[fl])));
+            }
+            let wz: Vec<f64> = pts.iter().map(|p| world_point(fl, *p)[2]).collect();
+            let zmin = wz.iter().copied().fold(f64::INFINITY, f64::min);
+            ground = ground.min(zmin);
+            let low: Vec<[f64; 3]> = pts.iter().zip(&wz).filter(|(_, z)| **z < zmin + 0.004).map(|(p, _)| *p).collect();
+            let rot = rot_of(&poses[fl]);
+            let points = if kind == Kind::Quadruped {
+                vec![low[0]]
+            } else {
+                // The sole's rectangle along the robot's heading, at the lowest height, back in the link frame.
+                let hw: Vec<[f64; 3]> = low.iter().map(|p| mv(&tr(&heading), world_point(fl, *p))).collect();
+                let (x0, x1) = hw.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
+                let (y0, y1) = hw.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
+                let zh = mv(&tr(&heading), [0.0, 0.0, zmin])[2];
+                let corners = [[x0, y0, zh], [x1, y0, zh], [x1, y1, zh], [x0, y1, zh]];
+                corners.iter().map(|c| mv(&tr(&rot), sub(mv(&heading, *c), pos_of(&poses[fl])))).collect()
+            };
+            let n = points.len() as f64;
+            let center = [
+                points.iter().map(|p| p[0]).sum::<f64>() / n,
+                points.iter().map(|p| p[1]).sum::<f64>() / n,
+                points.iter().map(|p| p[2]).sum::<f64>() / n,
+            ];
+            let rot0 = rot_of(&poses[fl]);
+            feet.push(Foot { link: fl, points, center, rot0, yaw0: base_yaw });
+        }
+        let hands: Vec<usize> = match kind {
+            Kind::Biped => {
+                let left = find(&|n: &str| n.contains("left") && n.contains("wrist") && n.contains("yaw"));
+                let right = find(&|n: &str| n.contains("right") && n.contains("wrist") && n.contains("yaw"));
+                left.first().into_iter().chain(right.first()).copied().collect()
+            }
+            Kind::Quadruped => find(&|n: &str| n.contains("arm") && n.contains("wrist") && n.contains("roll")),
+        };
+        let grip_dofs: Vec<Vec<usize>> = match kind {
+            Kind::Biped => ["left", "right"]
+                .iter()
+                .map(|side| {
+                    (0..names.len())
+                        .filter(|&i| names[i].contains(side) && names[i].contains("hand"))
+                        .filter_map(|i| model.dof_adr(i))
+                        .collect()
+                })
+                .collect(),
+            Kind::Quadruped => vec![find(&|n: &str| n.contains("jaw")).into_iter().filter_map(|i| model.dof_adr(i)).collect()],
+        };
+        let hips: Vec<usize> = if kind == Kind::Quadruped {
+            let hip = |a: &str, b: &str| find(&|n: &str| n.contains(a) && n.contains(b) && n.contains("hip")).first().copied();
+            [("fore", "left"), ("fore", "right"), ("hind", "left"), ("hind", "right")].iter().filter_map(|(a, b)| hip(a, b)).collect()
+        } else {
+            Vec::new()
+        };
+        let mass: f64 = model.links().iter().map(|l| l.inertia().mass()).sum();
+        let mut com = [0.0; 3];
+        for (li, l) in model.links().iter().enumerate() {
+            let c = l.inertia().center_of_mass();
+            com = add(com, scale(world_point(li, [c.x, c.y, c.z]), l.inertia().mass() / mass));
+        }
+        // A humanoid stands and walks with its knees bent (its centre of mass 7 % lower than in the straight-legged pose
+        // it is imported in): a straight knee is a kinematic singularity, and the trailing leg of a step would reach it.
+        let crouch = if kind == Kind::Biped { 0.07 * (com[2] - ground) } else { 0.0 };
+        let zc = com[2] - ground - crouch;
+        let omega = (9.80665 / zc).sqrt();
+        let base_tilt0 = mm(&rz(-base_yaw), &base_rot);
+        let centers: Vec<[f64; 3]> = feet.iter().map(|f| world_point(f.link, f.center)).collect();
+        let gait = match kind {
+            Kind::Biped => {
+                let lateral = |c: [f64; 3]| mv(&tr(&heading), c)[1];
+                let w0 = (lateral(centers[0]) - lateral(centers[1])).abs();
+                let leg = (pos_of(&poses[0])[2] - ground).max(0.3);
+                let landed = [
+                    [centers[0][0], centers[0][1], base_yaw],
+                    [centers[1][0], centers[1][1], base_yaw],
+                ];
+                Gait::Biped(Biped {
+                    stance: [true, true],
+                    w0,
+                    t_ss: 0.20 + 0.20 * leg,
+                    t_ds: 0.12,
+                    swing_h: 0.04 + 0.04 * leg,
+                    step_max: 0.30 * leg + 0.05,
+                    step: None,
+                    landed,
+                })
+            }
+            Kind::Quadruped => {
+                let b = pos_of(&poses[0]);
+                let nominal = core::array::from_fn(|j| {
+                    let d = mv(&tr(&heading), sub(centers[j], b));
+                    [d[0], d[1]]
+                });
+                Gait::Quad(Quad { stance: [true; 4], t_sw: 0.24, swing_h: 0.07, nominal, step: None, hold: [com[0], com[1]] })
+            }
+        };
+        // A humanoid's posture keeps its knees bent (0.35 rad, toward the larger stop): the imported pose has them
+        // straight, a kinematic singularity where the QP cannot tell flexing from hyperextending.
+        // Flexion is the sign that carries the foot backward (along −x of the heading) when the knee turns.
+        let mut q_nom = q.clone();
+        if kind == Kind::Biped {
+            let back = |qq: &[f64], ws: &mut ArticulatedWorkspace, foot: usize, f: &Foot| -> R<f64> {
+                let k = forward_kinematics_into(&model, base_state(), qq, &v, ws).map_err(err("FK"))?;
+                let p = add(pos_of(&k.world_from_link[foot]), mv(&rot_of(&k.world_from_link[foot]), f.center));
+                Ok(mv(&tr(&heading), sub(p, pos_of(&k.world_from_link[0])))[0])
+            };
+            for (li, l) in model.links().iter().enumerate() {
+                if let (true, Some(lim), Some(qa)) = (names[li].contains("knee"), l.joint().limits(), model.qpos_adr(li)) {
+                    let Some(f) = feet.iter().find(|f| model.links()[f.link].name().contains(if names[li].contains("left") { "left" } else { "right" })) else { continue };
+                    let x0 = back(&q, &mut ws, f.link, f)?;
+                    let mut qp = q.clone();
+                    qp[qa] += 0.1;
+                    let x1 = back(&qp, &mut ws, f.link, f)?;
+                    let flex = if x1 < x0 { 0.35 } else { -0.35 };
+                    q_nom[qa] = f64::clamp(flex, lim.lower() + 0.05, lim.upper() - 0.05);
+                }
+            }
+        }
+        let nfeet = feet.len();
+        let nhands = hands.len();
+        Ok(Self {
+            id: id.to_owned(),
+            kind,
+            model,
+            ws,
+            pattern,
+            mass_sparse,
+            nv,
+            effort,
+            actuated,
+            sel,
+            col,
+            feet,
+            qlim,
+            hands,
+            grip_dofs,
+            hips,
+            q_nom,
+            mass,
+            ground,
+            zc,
+            omega,
+            base_tilt0,
+            yaw_ref: base_yaw,
+            cmd: [0.0; 3],
+            hand: vec![None; nhands.max(1)],
+            payload: vec![0.0; nhands.max(1)],
+            gripper_closed: vec![false; nhands.max(1)],
+            gait,
+            qp: Vec::new(),
+            last_size: (0, 0),
+            pool: ArenaPool::new(ArenaConfig::default()),
+            gate: CancelGate::new_clock_free(),
+            telemetry: Telemetry { stance: vec![true; nfeet], foot_fz: vec![0.0; nfeet], ..Telemetry::default() },
+            slip_ref: vec![None; nfeet],
+            last_tau_max: 0.0,
+        })
+    }
+
+    /// Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
+    pub fn set_base_command(&mut self, vx: f64, vy: f64, wz: f64) {
+        self.cmd = [vx, vy, wz];
+    }
+
+    /// A hand target (`side` 0 = left or the only arm), or none.
+    pub fn set_hand_target(&mut self, side: usize, target: Option<HandTarget>) -> R<()> {
+        let slot = self.hand.get_mut(side).ok_or_else(|| WorldError(format!("{} has no hand {side}", self.id)))?;
+        *slot = target;
+        Ok(())
+    }
+
+    /// Close (`true`) or open a hand's fingers or the jaw.
+    pub fn set_gripper(&mut self, side: usize, closed: bool) {
+        if let Some(g) = self.gripper_closed.get_mut(side) {
+            *g = closed;
+        }
+    }
+
+    /// A load held in a hand [kg]: its weight joins the dynamics the controller plans with.
+    pub fn set_payload(&mut self, side: usize, mass: f64) {
+        if let Some(p) = self.payload.get_mut(side) {
+            *p = mass.max(0.0);
+        }
+    }
+
+    /// Name of hand `side`'s link (for grasp welds).
+    #[must_use]
+    pub fn hand_link_name(&self, side: usize) -> Option<String> {
+        self.hands.get(side).map(|&l| self.model.links()[l].name().to_owned())
+    }
+
+    /// World position of hand `side`'s link origin now.
+    pub fn hand_position(&mut self, world: &mut World, side: usize) -> R<[f64; 3]> {
+        let (q, v) = world.owner_state(&self.id)?;
+        let kin = forward_kinematics_into(&self.model, base_state(), &q, &v, &mut self.ws).map_err(err("FK"))?;
+        let l = *self.hands.get(side).ok_or_else(|| WorldError("no such hand".into()))?;
+        Ok(pos_of(&kin.world_from_link[l]))
+    }
+
+    fn row_point(&self, poses: &[Se3], link: usize, p: [f64; 3], u: [f64; 3]) -> Vec<f64> {
+        let mut acc = vec![0.0; self.nv];
+        let mut touched = Vec::new();
+        World::point_jacobian(&self.model, poses, link, p, u, 1.0, &mut acc, &mut touched);
+        acc
+    }
+
+    fn row_angular(&self, poses: &[Se3], link: usize, u: [f64; 3]) -> Vec<f64> {
+        let mut acc = vec![0.0; self.nv];
+        let mut touched = Vec::new();
+        World::angular_jacobian(&self.model, poses, link, u, 1.0, &mut acc, &mut touched);
+        acc
+    }
+
+    /// One control period: read the robot, plan, solve the QP, and send torques and servo targets to the world.
+    #[allow(clippy::too_many_lines)]
+    pub fn update(&mut self, world: &mut World, dt: f64) -> R<()> {
+        let (q, v) = world.owner_state(&self.id)?;
+        let nv = self.nv;
+        let gravity = world.gravity();
+        let poses: Vec<Se3> = {
+            let kin = forward_kinematics_into(&self.model, base_state(), &q, &v, &mut self.ws).map_err(err("FK"))?;
+            kin.world_from_link.to_vec()
+        };
+        crba_into(&self.model, &q, &mut self.ws, &mut self.mass_sparse).map_err(err("CRBA"))?;
+        let mut m = vec![0.0; nv * nv];
+        {
+            let vals = self.mass_sparse.values();
+            for (i, (&start, &count)) in self.pattern.row_adr().iter().zip(self.pattern.row_nnz()).enumerate() {
+                for a in start..start + count {
+                    let j = self.pattern.col_ind()[a];
+                    m[i * nv + j] = vals[a];
+                    m[j * nv + i] = vals[a];
+                }
+            }
+        }
+        let mut h = {
+            let zeros = vec![0.0; nv];
+            let ext = vec![Wrench::default(); self.model.link_count()];
+            let id = inverse_dynamics_into(&self.model, base_state(), &q, &v, &zeros,
+                Vec3::new(gravity[0], gravity[1], gravity[2]), &ext, &mut self.ws)
+                .map_err(err("RNEA"))?;
+            id.generalized_force.to_vec()
+        };
+        let world_point = |li: usize, p: [f64; 3]| add(pos_of(&poses[li]), mv(&rot_of(&poses[li]), p));
+        // Payloads in hands: their weight acts at the hand.
+        for (side, &pm) in self.payload.iter().enumerate() {
+            if pm > 0.0 {
+                if let Some(&hl) = self.hands.get(side) {
+                    let p = pos_of(&poses[hl]);
+                    for k in 0..3 {
+                        let mut u = [0.0; 3];
+                        u[k] = 1.0;
+                        let row = self.row_point(&poses, hl, p, u);
+                        for d in 0..nv {
+                            h[d] -= row[d] * pm * gravity[k];
+                        }
+                    }
+                }
+            }
+        }
+        // Centre of mass, and its Jacobian from the mass matrix: the root's linear velocity coordinates are world
+        // translations, so its rows of `M v` are the robot's linear momentum and `J_com = M[0..3, :] / m`.
+        let mut com = [0.0; 3];
+        for (li, l) in self.model.links().iter().enumerate() {
+            let c = l.inertia().center_of_mass();
+            com = add(com, scale(world_point(li, [c.x, c.y, c.z]), l.inertia().mass() / self.mass));
+        }
+        let jcom: Vec<Vec<f64>> = (0..3).map(|k| m[k * nv..(k + 1) * nv].iter().map(|x| x / self.mass).collect()).collect();
+        let jv = |row: &[f64]| row.iter().zip(&v).map(|(a, b)| a * b).sum::<f64>();
+        let com_vel = [jv(&jcom[0]), jv(&jcom[1]), jv(&jcom[2])];
+        // Velocity-product accelerations (`J̇ v`): FrankenSim's RNEA at zero joint acceleration and zero gravity. Its
+        // root linear force is the rate of linear momentum, so `J̇_com v` is that over the mass; feet, hands and the
+        // base go through `fs-mbd`'s point-motion map. Task rows ask `J q̈ = a − J̇ v`.
+        let zero = Vec3::new(0.0, 0.0, 0.0);
+        let kin = forward_kinematics(&self.model, base_state(), &q, &v).map_err(err("FK"))?;
+        let ext = vec![Wrench::default(); self.model.link_count()];
+        let id0 = inverse_dynamics(&self.model, base_state(), &q, &v, &vec![0.0; nv], zero, &ext).map_err(err("RNEA"))?;
+        let jdot_com: [f64; 3] = core::array::from_fn(|k| id0.generalized_force[k] / self.mass);
+        let motion: Vec<Option<PreparedLinkPointMotion>> = {
+            let mut want = vec![false; self.model.link_count()];
+            want[0] = true;
+            for f in &self.feet {
+                want[f.link] = true;
+            }
+            for &h in &self.hands {
+                want[h] = true;
+            }
+            want.iter()
+                .enumerate()
+                .map(|(l, &w)| if w { id0.prepare_point_motion(&kin, l, zero).ok() } else { None })
+                .collect()
+        };
+        let vv = |a: Vec3| [a.x, a.y, a.z];
+        let bias_lin = |link: usize, p_world: [f64; 3]| -> [f64; 3] {
+            // The point in link coordinates.
+            let local = mv(&tr(&rot_of(&poses[link])), sub(p_world, pos_of(&poses[link])));
+            motion[link]
+                .and_then(|m| m.point_motion(Vec3::new(local[0], local[1], local[2])).ok())
+                .map_or([0.0; 3], |m| vv(m.point_acceleration_world))
+        };
+        let bias_ang = |link: usize| -> [f64; 3] {
+            motion[link]
+                .and_then(|m| m.point_motion(zero).ok())
+                .map_or([0.0; 3], |m| vv(m.angular_acceleration_world))
+        };
+        // Contact force on each foot from the world's last step.
+        let forces = world.link_contact_forces()?;
+        let range = world.owner_links(&self.id)?;
+        self.telemetry.force_world = forces[range.clone()].iter().fold([0.0; 3], |a, f| add(a, *f));
+        let foot_fz: Vec<f64> = self.feet.iter().map(|f| forces[range.start + f.link][2]).collect();
+        let base_rot = rot_of(&poses[0]);
+        let base_pos = pos_of(&poses[0]);
+        let base_yaw = yaw_of(&base_rot);
+        let heading = rz(base_yaw);
+        let moving = self.cmd.iter().any(|c| c.abs() > 1e-6);
+        let mg = self.mass * gravity[2].abs();
+
+        let mut tasks = Tasks::default();
+        let mut contact_links: Vec<(usize, [f64; 3])> = Vec::new();
+        let omega = self.omega;
+        let feet_centers: Vec<[f64; 3]> = self.feet.iter().map(|f| world_point(f.link, f.center)).collect();
+        let foot_yaw = |i: usize| -> f64 {
+            let f = &self.feet[i];
+            f.yaw0 + yaw_of(&mm(&rot_of(&poses[f.link]), &tr(&f.rot0)))
+        };
+        let mut swing_tasks: Vec<(usize, [f64; 3], [f64; 3], [f64; 3], f64, f64)> = Vec::new();
+        let com_acc: [f64; 3];
+        let mut plan_out: Vec<[f64; 3]> = Vec::new();
+        let stance_out: Vec<bool>;
+        let (dcm_out, dcm_ref_out, vrp_out): ([f64; 2], [f64; 2], [f64; 2]);
+        let mut steps_taken = 0usize;
+
+        match &mut self.gait {
+            Gait::Biped(g) => {
+                let t_step = g.t_ss + g.t_ds;
+                let xi = [com[0] + com_vel[0] / omega, com[1] + com_vel[1] / omega];
+                let measured = |i: usize| [feet_centers[i][0], feet_centers[i][1], foot_yaw(i)];
+                let cmd = self.cmd;
+                let w0 = g.w0;
+                let step_max = g.step_max;
+                let plan = |stance: [f64; 3], side: f64, moving: bool| -> [f64; 3] {
+                    if moving {
+                        let dyaw = (cmd[2] * t_step).clamp(-0.35, 0.35);
+                        let ym = stance[2] + 0.5 * dyaw;
+                        let fx = (cmd[0] * t_step).clamp(-0.5 * step_max, step_max);
+                        let fy = (cmd[1] * t_step).clamp(-0.5 * step_max, 0.5 * step_max);
+                        let mut lat = side * w0 + fy;
+                        if side * lat < 0.75 * w0 {
+                            lat = side * 0.75 * w0;
+                        }
+                        let d = mv(&rz(ym), [fx, lat, 0.0]);
+                        [stance[0] + d[0], stance[1] + d[1], stance[2] + dyaw]
+                    } else {
+                        let d = mv(&rz(stance[2]), [0.0, side * w0, 0.0]);
+                        [stance[0] + d[0], stance[1] + d[1], stance[2]]
+                    }
+                };
+                let side_of = |i: usize| if i == 0 { 1.0 } else { -1.0 };
+                // Support polygon of the planned stance points.
+                let support = |stance: [bool; 2]| -> Vec<[f64; 2]> {
+                    let mut pts = Vec::new();
+                    for i in 0..2 {
+                        if stance[i] {
+                            for p in &self.feet[i].points {
+                                let w = world_point(self.feet[i].link, *p);
+                                pts.push([w[0], w[1]]);
+                            }
+                        }
+                    }
+                    hull2(pts)
+                };
+                // Stand → step: a command, or a DCM outside the support (a push).
+                if g.step.is_none() {
+                    let poly = support([true, true]);
+                    let (_, out) = clamp_to_polygon(xi, &poly, 0.0);
+                    if moving || out > 0.01 {
+                        let mid = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
+                        let left_dir = mv(&heading, [0.0, 1.0, 0.0]);
+                        let lat = (xi[0] - mid[0]) * left_dir[0] + (xi[1] - mid[1]) * left_dir[1];
+                        let swing = if out > 0.01 {
+                            if lat > 0.0 { 0 } else { 1 }
+                        } else if cmd[1] > 0.05 || cmd[2] > 0.05 {
+                            0
+                        } else {
+                            1
+                        };
+                        let stance = measured(1 - swing);
+                        let nominal = plan(stance, side_of(swing), moving);
+                        let ms = measured(swing);
+                        let push = out > 0.01;
+                        let prep = if push { 0.0 } else { 0.3 };
+                        g.step = Some(BStep {
+                            swing,
+                            t: -prep,
+                            lift: [ms[0], ms[1], feet_centers[swing][2], ms[2]],
+                            nominal,
+                            target: nominal,
+                            touched: false,
+                            landed_at: 0.0,
+                            t_ss: if push { 0.8 * g.t_ss } else { g.t_ss },
+                            prep,
+                            mid: xi,
+                            hold: 0.0,
+                        });
+                    }
+                }
+                let (vrp_nom, xi_ref, stance_now, polygon_stance) = if let Some(st) = &mut g.step {
+                    st.t += dt;
+                    let s = 1 - st.swing;
+                    let stance_pose = measured(s);
+                    let r0 = [stance_pose[0], stance_pose[1]];
+                    // The foot lifts only once the DCM has crossed at least 1 cm inside the stance foot (toward the
+                    // swing side): from the outer side it would diverge outward, past what the sole's VRP can catch.
+                    // The weight shift holds up to 0.4 s longer for that. A catch step after a push never waits.
+                    if st.prep > 0.0 && st.t >= 0.0 && st.t < dt && st.hold < 0.4 {
+                        let lateral = mv(&rz(-stance_pose[2]), [xi[0] - r0[0], xi[1] - r0[1], 0.0])[1];
+                        if side_of(st.swing) * lateral < 0.01 {
+                            st.t = -dt * 0.5;
+                            st.hold += dt;
+                        }
+                    }
+                    let t_step = st.t_ss + g.t_ds;
+                    // End-of-step DCM for a given next foothold: backward recursion over it and two more planned steps.
+                    let eos_of = |r1: [f64; 3]| -> [f64; 2] {
+                        if !moving {
+                            return [(r0[0] + r1[0]) * 0.5, (r0[1] + r1[1]) * 0.5];
+                        }
+                        let mut r: Vec<[f64; 2]> = vec![r0, [r1[0], r1[1]]];
+                        let mut prev = r1;
+                        let mut side = side_of(s);
+                        for _ in 0..2 {
+                            let nxt = plan(prev, side, true);
+                            r.push([nxt[0], nxt[1]]);
+                            prev = nxt;
+                            side = -side;
+                        }
+                        let e = (-omega * t_step).exp();
+                        let mut eos = r[r.len() - 1];
+                        for i in (1..r.len() - 1).rev() {
+                            eos = [r[i][0] + e * (eos[0] - r[i][0]), r[i][1] + e * (eos[1] - r[i][1])];
+                        }
+                        eos
+                    };
+                    // Step adjustment: the predicted end-of-step DCM error against the nominal plan moves the foothold.
+                    if st.t >= 0.0 && st.t < 0.6 * st.t_ss && !st.touched {
+                        let eos_nom = eos_of(st.nominal);
+                        let kk = (omega * (t_step - st.t)).exp();
+                        let meas = [r0[0] + kk * (xi[0] - r0[0]), r0[1] + kk * (xi[1] - r0[1])];
+                        // Only the part of the predicted error the VRP cannot take back by moving within the sole for
+                        // the rest of the step moves the foothold: all of it along the step, beyond 1 cm across it (an
+                        // early lateral error, amplified by the step's remaining time, otherwise pulls the foot inward).
+                        let err_w = [meas[0] - eos_nom[0], meas[1] - eos_nom[1], 0.0];
+                        let err_l = mv(&rz(-stance_pose[2]), err_w);
+                        let reach = [0.0, 0.01 * (kk - 1.0)];
+                        let res: [f64; 2] =
+                            core::array::from_fn(|a| err_l[a].signum() * (err_l[a].abs() - reach[a]).max(0.0));
+                        let d_w = mv(&rz(stance_pose[2]), [res[0], res[1], 0.0]);
+                        let mut d = [d_w[0], d_w[1]];
+                        let dl = (d[0] * d[0] + d[1] * d[1]).sqrt();
+                        let lim = 1.2 * g.step_max;
+                        if dl > lim {
+                            d = [d[0] * lim / dl, d[1] * lim / dl];
+                        }
+                        let t = [st.nominal[0] + d[0], st.nominal[1] + d[1], st.nominal[2]];
+                        // Keep the foot on its own side of the stance foot, within reach.
+                        let local = mv(&rz(-stance_pose[2]), [t[0] - r0[0], t[1] - r0[1], 0.0]);
+                        let side = side_of(st.swing);
+                        let ly = if side * local[1] < 0.6 * w0 { side * 0.6 * w0 } else { local[1] };
+                        let ly = ly.clamp(-(w0 + 0.4), w0 + 0.4);
+                        let lx = local[0].clamp(-1.5 * g.step_max, 1.5 * g.step_max);
+                        let back = mv(&rz(stance_pose[2]), [lx, ly, 0.0]);
+                        // The foothold moves at most 1 m/s, so the swinging foot is never asked to jump.
+                        let want = [r0[0] + back[0], r0[1] + back[1]];
+                        let step = [want[0] - st.target[0], want[1] - st.target[1]];
+                        let len = (step[0] * step[0] + step[1] * step[1]).sqrt();
+                        let k = if len > 1.0 * dt { 1.0 * dt / len } else { 1.0 };
+                        st.target = [st.target[0] + k * step[0], st.target[1] + k * step[1], t[2]];
+                    }
+                    // The DCM reference for the foothold as adjusted, and the VRP that produces it. During the weight
+                    // shift the VRP is the constant point that carries the DCM from where it was (`mid`) to the start of
+                    // the step's reference in exactly `prep` seconds; in the step it is the stance foot.
+                    // VRP feedback tracks the nominal plan's reference, so it keeps regulating speed while the foothold
+                    // absorbs what it cannot.
+                    let xi_eos0 = eos_of(st.nominal);
+                    let (xi_ref, vrp_nom) = if st.t < 0.0 {
+                        let e = (-omega * t_step).exp();
+                        let ini = [r0[0] + e * (xi_eos0[0] - r0[0]), r0[1] + e * (xi_eos0[1] - r0[1])];
+                        let ep = (omega * st.prep).exp();
+                        let p = [(ep * st.mid[0] - ini[0]) / (ep - 1.0), (ep * st.mid[1] - ini[1]) / (ep - 1.0)];
+                        let k = (omega * (st.t + st.prep)).exp();
+                        ([p[0] + k * (st.mid[0] - p[0]), p[1] + k * (st.mid[1] - p[1])], p)
+                    } else {
+                        let k = (omega * (st.t - t_step)).exp();
+                        ([r0[0] + k * (xi_eos0[0] - r0[0]), r0[1] + k * (xi_eos0[1] - r0[1])], r0)
+                    };
+                    let mut stance = [true, true];
+                    if st.t >= 0.0 && !st.touched {
+                        stance[st.swing] = false;
+                        // Touchdown: early by force after 60 % of the swing, or at its end.
+                        if (st.t > 0.6 * st.t_ss && foot_fz[st.swing] > 0.15 * mg) || st.t >= st.t_ss + 0.06 {
+                            st.touched = true;
+                            st.landed_at = st.t;
+                            stance[st.swing] = true;
+                        } else {
+                            let s_ = (st.t / st.t_ss).min(1.0);
+                            let (b, bd, bdd) = minjerk(s_);
+                            let tss = st.t_ss;
+                            let ground = self.ground + self.feet[st.swing].center[2] - self.feet[st.swing].points[0][2];
+                            let dz = ground - st.lift[2];
+                            let hz = g.swing_h;
+                            let p = [
+                                st.lift[0] + (st.target[0] - st.lift[0]) * b,
+                                st.lift[1] + (st.target[1] - st.lift[1]) * b,
+                                st.lift[2] + dz * b + hz * bump(s_).0 - if st.t > tss { 0.01 } else { 0.0 },
+                            ];
+                            let pd = [
+                                (st.target[0] - st.lift[0]) * bd / tss,
+                                (st.target[1] - st.lift[1]) * bd / tss,
+                                dz * bd / tss + hz * bump(s_).1 / tss,
+                            ];
+                            let pdd = [
+                                (st.target[0] - st.lift[0]) * bdd / (tss * tss),
+                                (st.target[1] - st.lift[1]) * bdd / (tss * tss),
+                                dz * bdd / (tss * tss) + hz * bump(s_).2 / (tss * tss),
+                            ];
+                            let yaw = st.lift[3] + wrap(st.target[2] - st.lift[3]) * b;
+                            let yawd = wrap(st.target[2] - st.lift[3]) * bd / tss;
+                            swing_tasks.push((st.swing, p, pd, pdd, yaw, yawd));
+                        }
+                    }
+                    (vrp_nom, xi_ref, stance, stance)
+                } else {
+                    let mid = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
+                    (mid, mid, [true, true], [true, true])
+                };
+                // End of step: next step or stand.
+                let mut finished = false;
+                if let Some(st) = &g.step {
+                    if st.touched && st.t >= st.landed_at.max(st.t_ss) + g.t_ds {
+                        finished = true;
+                    }
+                }
+                if finished {
+                    let st = g.step.take().expect("step");
+                    steps_taken += 1;
+                    g.landed[st.swing] = measured(st.swing);
+                    let s = 1 - st.swing;
+                    let rel = mv(&rz(-foot_yaw(st.swing)), sub(feet_centers[s], feet_centers[st.swing]));
+                    let side_ok = (rel[1] - side_of(s) * w0).abs() < 0.03 && rel[0].abs() < 0.03;
+                    let poly = support([true, true]);
+                    let (_, out) = clamp_to_polygon(xi, &poly, 0.0);
+                    if moving || !side_ok || out > 0.0 {
+                        // The foot that was stance swings next.
+                        let stance_pose = measured(st.swing);
+                        let nominal = plan(stance_pose, side_of(s), moving);
+                        let ms = measured(s);
+                        g.step = Some(BStep {
+                            swing: s,
+                            t: -0.08,
+                            lift: [ms[0], ms[1], feet_centers[s][2], ms[2]],
+                            nominal,
+                            target: nominal,
+                            touched: false,
+                            landed_at: 0.0,
+                            t_ss: g.t_ss,
+                            prep: 0.08,
+                            mid: xi,
+                            hold: 0.0,
+                        });
+                    }
+                }
+                g.stance = stance_now;
+                // DCM feedback → VRP, clamped to the support of the feet planted now.
+                let poly = support(polygon_stance);
+                let kxi = 3.0;
+                let raw = [
+                    vrp_nom[0] + (1.0 + kxi / omega) * (xi[0] - xi_ref[0]),
+                    vrp_nom[1] + (1.0 + kxi / omega) * (xi[1] - xi_ref[1]),
+                ];
+                let (vrp, _) = clamp_to_polygon(raw, &poly, 0.01);
+                com_acc = [
+                    omega * omega * (com[0] - vrp[0]),
+                    omega * omega * (com[1] - vrp[1]),
+                    120.0 * (self.ground + self.zc - com[2]) - 22.0 * com_vel[2],
+                ];
+                dcm_out = xi;
+                dcm_ref_out = xi_ref;
+                vrp_out = vrp;
+                if let Some(st) = &g.step {
+                    self.telemetry.step_t = st.t;
+                    self.telemetry.swing = if st.touched || st.t < 0.0 { -1 } else { st.swing as i32 };
+                } else {
+                    self.telemetry.step_t = 0.0;
+                    self.telemetry.swing = -1;
+                }
+                for i in 0..2 {
+                    if stance_now[i] {
+                        // Forces only where the sole touches: corners within 8 mm of the floor (all four if none is,
+                        // so a foot about to land still counts).
+                        let f = &self.feet[i];
+                        let touching: Vec<[f64; 3]> =
+                            f.points.iter().copied().filter(|p| world_point(f.link, *p)[2] < self.ground + 0.008).collect();
+                        for p in if touching.is_empty() { f.points.clone() } else { touching } {
+                            contact_links.push((f.link, p));
+                        }
+                    }
+                }
+                stance_out = stance_now.to_vec();
+                if let Some(st) = &g.step {
+                    plan_out.push(st.target);
+                }
+            }
+            Gait::Quad(g) => {
+                let v_des = mv(&heading, [self.cmd[0], self.cmd[1], 0.0]);
+                if g.step.is_none() && moving {
+                    g.step = Some(QStep { pair: 0, t: 0.0, lift: [[0.0; 3]; 4], target: [[0.0; 2]; 4] });
+                    if let Some(st) = &mut g.step {
+                        for j in 0..4 {
+                            st.lift[j] = feet_centers[j];
+                        }
+                    }
+                }
+                let mut stance = [true; 4];
+                let mut finished = false;
+                let pausing = g.step.as_ref().is_some_and(|st| st.t < 0.0);
+                if pausing {
+                    if let Some(st) = &mut g.step {
+                        st.t += dt;
+                    }
+                } else if let Some(st) = &mut g.step {
+                    st.t += dt;
+                    let swing: [usize; 2] = if st.pair == 0 { [0, 3] } else { [1, 2] };
+                    let tsw = g.t_sw;
+                    for &j in &swing {
+                        stance[j] = false;
+                        if st.t < 0.7 * tsw || st.t <= dt * 1.5 {
+                            let rem = (tsw - st.t).max(0.0);
+                            let base_td = add(base_pos, scale([com_vel[0], com_vel[1], 0.0], rem));
+                            let yaw_td = base_yaw + self.cmd[2] * rem;
+                            let off = mv(&rz(yaw_td), [g.nominal[j][0], g.nominal[j][1], 0.0]);
+                            let kr = 0.5 * (self.zc / 9.80665).sqrt();
+                            let want = [
+                                base_td[0] + off[0] + 0.5 * tsw * v_des[0] + kr * (com_vel[0] - v_des[0]),
+                                base_td[1] + off[1] + 0.5 * tsw * v_des[1] + kr * (com_vel[1] - v_des[1]),
+                            ];
+                            // Set at lift-off, then moved at most 1.5 m/s so the swinging foot is never asked to jump.
+                            if st.t <= dt * 1.5 {
+                                st.target[j] = want;
+                            } else {
+                                let d = [want[0] - st.target[j][0], want[1] - st.target[j][1]];
+                                let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+                                let k = if len > 1.5 * dt { 1.5 * dt / len } else { 1.0 };
+                                st.target[j] = [st.target[j][0] + k * d[0], st.target[j][1] + k * d[1]];
+                            }
+                        }
+                        let s_ = (st.t / tsw).min(1.0);
+                        let (b, bd, bdd) = minjerk(s_);
+                        // The foot point is its sphere's lowest point: on the floor it sits at ground height.
+                        let lift = st.lift[j];
+                        let dz = self.ground - lift[2];
+                        let hz = g.swing_h;
+                        // Past the end of the swing without contact, keep reaching down for the floor.
+                        let late = ((st.t - tsw) / 0.05).clamp(0.0, 1.0);
+                        let p = [
+                            lift[0] + (st.target[j][0] - lift[0]) * b,
+                            lift[1] + (st.target[j][1] - lift[1]) * b,
+                            lift[2] + dz * b + hz * bump(s_).0 - 0.02 * late,
+                        ];
+                        let pd = [
+                            (st.target[j][0] - lift[0]) * bd / tsw,
+                            (st.target[j][1] - lift[1]) * bd / tsw,
+                            dz * bd / tsw + hz * bump(s_).1 / tsw - if late > 0.0 && late < 1.0 { 0.4 } else { 0.0 },
+                        ];
+                        let pdd = [
+                            (st.target[j][0] - lift[0]) * bdd / (tsw * tsw),
+                            (st.target[j][1] - lift[1]) * bdd / (tsw * tsw),
+                            dz * bdd / (tsw * tsw) + hz * bump(s_).2 / (tsw * tsw),
+                        ];
+                        swing_tasks.push((j, p, pd, pdd, f64::NAN, 0.0));
+                        plan_out.push([st.target[j][0], st.target[j][1], f64::NAN]);
+                    }
+                    let landed = st.t > 0.6 * tsw && swing.iter().all(|&j| foot_fz[j] > 0.08 * mg);
+                    if landed || st.t >= tsw + 0.1 {
+                        finished = true;
+                    }
+                }
+                if finished {
+                    let st = g.step.as_mut().expect("step");
+                    steps_taken += 2;
+                    let speed = (com_vel[0] * com_vel[0] + com_vel[1] * com_vel[1]).sqrt();
+                    if !moving && speed < 0.05 {
+                        g.step = None;
+                        g.hold = [com[0], com[1]];
+                        swing_tasks.clear();
+                        stance = [true; 4];
+                    } else {
+                        st.pair = 1 - st.pair;
+                        // A moment on all four feet before the other pair lifts.
+                        st.t = -0.03;
+                        for j in 0..4 {
+                            st.lift[j] = feet_centers[j];
+                        }
+                        swing_tasks.clear();
+                        stance = [true; 4];
+                    }
+                }
+                if g.step.is_none() && !moving {
+                    // Standing still: hold the latched position.
+                    let speed = (com_vel[0] * com_vel[0] + com_vel[1] * com_vel[1]).sqrt();
+                    if speed > 0.2 {
+                        g.hold = [com[0], com[1]];
+                    }
+                }
+                let hold_gain = if g.step.is_none() { 25.0 } else { 0.0 };
+                com_acc = [
+                    4.0 * (v_des[0] - com_vel[0]) + hold_gain * (g.hold[0] - com[0]),
+                    4.0 * (v_des[1] - com_vel[1]) + hold_gain * (g.hold[1] - com[1]),
+                    120.0 * (self.ground + self.zc - com[2]) - 22.0 * com_vel[2],
+                ];
+                if g.step.is_some() {
+                    g.hold = [com[0], com[1]];
+                }
+                g.stance = stance;
+                for j in 0..4 {
+                    if stance[j] {
+                        for p in &self.feet[j].points {
+                            contact_links.push((self.feet[j].link, *p));
+                        }
+                    }
+                }
+                stance_out = stance.to_vec();
+                dcm_out = [com[0] + com_vel[0] / omega, com[1] + com_vel[1] / omega];
+                dcm_ref_out = dcm_out;
+                vrp_out = [com[0], com[1]];
+            }
+        }
+
+        // ---- tasks ----
+        // Centre of mass.
+        for k in 0..3 {
+            tasks.push(jcom[k].clone(), com_acc[k] - jdot_com[k], 100.0);
+        }
+        // Base orientation: upright as when made, yaw following the command.
+        self.yaw_ref = wrap(self.yaw_ref + self.cmd[2] * dt);
+        if self.kind == Kind::Biped {
+            // Heading between the feet's.
+            let fy0 = yaw_of(&mm(&rot_of(&poses[self.feet[0].link]), &tr(&self.feet[0].rot0))) + self.feet[0].yaw0;
+            let fy1 = yaw_of(&mm(&rot_of(&poses[self.feet[1].link]), &tr(&self.feet[1].rot0))) + self.feet[1].yaw0;
+            let mid = fy0 + 0.5 * wrap(fy1 - fy0);
+            self.yaw_ref = mid + wrap(self.yaw_ref - mid).clamp(-0.25, 0.25);
+        }
+        let r_des = mm(&rz(self.yaw_ref), &self.base_tilt0);
+        let e_r = rotvec(&mm(&r_des, &tr(&base_rot)));
+        let w_base: [f64; 3] = core::array::from_fn(|k| {
+            let mut u = [0.0; 3];
+            u[k] = 1.0;
+            jv(&self.row_angular(&poses, 0, u))
+        });
+        for k in 0..3 {
+            let mut u = [0.0; 3];
+            u[k] = 1.0;
+            let wdes = if k == 2 { self.cmd[2] } else { 0.0 };
+            tasks.push(self.row_angular(&poses, 0, u), 120.0 * e_r[k] + 22.0 * (wdes - w_base[k]) - bias_ang(0)[k], 40.0);
+        }
+        // Stance feet held still: hard rows `J_foot q̈ = −k v_foot` (`J̇ v` neglected at walking speeds), one set per foot
+        // (sole centre and rotation for a humanoid, the point for a quadruped), so no row depends on another.
+        let mut eq_rows: Vec<(Vec<f64>, f64)> = Vec::new();
+        for (i, f) in self.feet.iter().enumerate() {
+            if !stance_out.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            // A planted foot the floor does not yet carry is pressed down rather than held where it hovers.
+            let unloaded = foot_fz.get(i).copied().unwrap_or(0.0) < 0.02 * mg;
+            let pw = world_point(f.link, f.center);
+            let bl = bias_lin(f.link, pw);
+            let ba = bias_ang(f.link);
+            for k in 0..3 {
+                let mut u = [0.0; 3];
+                u[k] = 1.0;
+                let row = self.row_point(&poses, f.link, pw, u);
+                let vel = jv(&row);
+                let press = if k == 2 && unloaded { -2.0 } else { 0.0 };
+                eq_rows.push((row, (-10.0 * vel).clamp(-5.0, 5.0) + press - bl[k]));
+            }
+            if self.kind == Kind::Biped {
+                // A planted sole is turned flat (its tilt from the pose it was made in, yaw kept), so it rests on all
+                // its corners rather than rolling on an edge.
+                let r = rot_of(&poses[f.link]);
+                let rel = mm(&r, &tr(&f.rot0));
+                let flat = mm(&rz(yaw_of(&rel)), &f.rot0);
+                let tilt = rotvec(&mm(&flat, &tr(&r)));
+                for k in 0..3 {
+                    let mut u = [0.0; 3];
+                    u[k] = 1.0;
+                    let row = self.row_angular(&poses, f.link, u);
+                    let w = jv(&row);
+                    let level = if k < 2 { (30.0 * tilt[k]).clamp(-10.0, 10.0) } else { 0.0 };
+                    eq_rows.push((row, (-10.0 * w).clamp(-20.0, 20.0) + level - ba[k]));
+                }
+            }
+        }
+        // Swing feet on their trajectories.
+        for &(fi, p, pd, pdd, yaw, yawd) in &swing_tasks {
+            let f = &self.feet[fi];
+            let pw = world_point(f.link, f.center);
+            let bl = bias_lin(f.link, pw);
+            for k in 0..3 {
+                let mut u = [0.0; 3];
+                u[k] = 1.0;
+                let row = self.row_point(&poses, f.link, pw, u);
+                let vel = jv(&row);
+                tasks.push(row, pdd[k] + 150.0 * (p[k] - pw[k]) + 25.0 * (pd[k] - vel) - bl[k], 100.0);
+            }
+            if yaw.is_finite() {
+                let rd = mm(&rz(yaw - f.yaw0), &f.rot0);
+                let e = rotvec(&mm(&rd, &tr(&rot_of(&poses[f.link]))));
+                for k in 0..3 {
+                    let mut u = [0.0; 3];
+                    u[k] = 1.0;
+                    let row = self.row_angular(&poses, f.link, u);
+                    let w = jv(&row);
+                    let wd = if k == 2 { yawd } else { 0.0 };
+                    tasks.push(row, 150.0 * e[k] + 25.0 * (wd - w) - bias_ang(f.link)[k], 40.0);
+                }
+            }
+        }
+        // Hands.
+        let mut hand_active = vec![false; self.hands.len()];
+        for (side, target) in self.hand.iter().enumerate() {
+            let (Some(t), Some(&hl)) = (target, self.hands.get(side)) else { continue };
+            hand_active[side] = true;
+            let (pt, rt) = if t.base_frame {
+                let hdg = rz(base_yaw);
+                (add([base_pos[0], base_pos[1], 0.0], mv(&hdg, t.p)), mm(&hdg, &t.r))
+            } else {
+                (t.p, t.r)
+            };
+            let pw = pos_of(&poses[hl]);
+            let bl = bias_lin(hl, pw);
+            for k in 0..3 {
+                let mut u = [0.0; 3];
+                u[k] = 1.0;
+                let row = self.row_point(&poses, hl, pw, u);
+                let vel = jv(&row);
+                tasks.push(row, 120.0 * (pt[k] - pw[k]) - 22.0 * vel - bl[k], 30.0);
+            }
+            let e = rotvec(&mm(&rt, &tr(&rot_of(&poses[hl]))));
+            for k in 0..3 {
+                let mut u = [0.0; 3];
+                u[k] = 1.0;
+                let row = self.row_angular(&poses, hl, u);
+                let w = jv(&row);
+                tasks.push(row, 60.0 * e[k] - 15.0 * w - bias_ang(hl)[k], 3.0);
+            }
+        }
+        // Posture: every joint toward its nominal angle (weaker on the legs, which the tasks above move).
+        for (li, l) in self.model.links().iter().enumerate() {
+            let (Some(d), Some(qa), true) = (self.model.dof_adr(li), self.model.qpos_adr(li), l.joint().is_scalar()) else { continue };
+            if self.col[d].is_none() {
+                continue;
+            }
+            let name = l.name();
+            let leg = ["hip", "knee", "ankle", "thigh", "shank"].iter().any(|s| name.contains(s));
+            let knee = self.kind == Kind::Biped && name.contains("knee");
+            let arm_driven = self.hands.iter().enumerate().any(|(side, _)| {
+                hand_active.get(side).copied().unwrap_or(false)
+                    && ["shoulder", "elbow", "wrist", "forearm"].iter().any(|s| name.contains(s))
+                    && (self.kind == Kind::Quadruped || name.contains(if side == 0 { "left" } else { "right" }))
+            });
+            let w = if arm_driven { 0.05 } else if knee { 0.5 } else if leg { 0.02 } else { 2.0 };
+            let mut row = vec![0.0; nv];
+            row[d] = 1.0;
+            tasks.push(row, 40.0 * (self.q_nom[qa] - q[qa]) - 12.0 * v[d], w);
+        }
+
+        // ---- QP ----
+        // Unknowns: q̈ of the selected dofs, then each contact point's force in units of the robot's weight (so both
+        // blocks are of order one).
+        let ns = self.sel.len();
+        let nc = contact_links.len();
+        let n = ns + 3 * nc;
+        let fs = mg;
+        let n_act = self.sel.iter().filter(|&&d| d >= 6).count();
+        let n_eq = eq_rows.len();
+        let rows_m = 6 + n_act + n_eq + 4 * nc;
+        let mut hess = vec![0.0; n * n];
+        let mut lin = vec![0.0; n];
+        for ((a, &b), &w) in tasks.a.iter().zip(&tasks.b).zip(&tasks.w) {
+            let nz: Vec<(usize, f64)> = self.sel.iter().enumerate().filter(|&(_, &d)| a[d] != 0.0).map(|(c, &d)| (c, a[d])).collect();
+            for &(ci, ai) in &nz {
+                lin[ci] -= w * ai * b;
+                for &(cj, aj) in &nz {
+                    hess[ci * n + cj] += w * ai * aj;
+                }
+            }
+        }
+        // Regularisation relative to the strongest task: FrankenSim's QP treats a Hessian whose smallest squared pivot
+        // is below 1e-6 of its largest as singular and falls back to slow proximal rounds.
+        let max_diag = (0..ns).map(|c| hess[c * n + c]).fold(1.0, f64::max);
+        let reg = (1e-4 * max_diag).max(1e-3);
+        for c in 0..ns {
+            hess[c * n + c] += reg;
+        }
+        for c in ns..n {
+            hess[c * n + c] += reg;
+        }
+        // Contact Jacobians (world axes), nv each.
+        let jc: Vec<[Vec<f64>; 3]> = contact_links
+            .iter()
+            .map(|&(link, p)| {
+                let pw = world_point(link, p);
+                core::array::from_fn(|k| {
+                    let mut u = [0.0; 3];
+                    u[k] = 1.0;
+                    self.row_point(&poses, link, pw, u)
+                })
+            })
+            .collect();
+        let mut a_rows = vec![0.0; rows_m * n];
+        let mut lo = vec![f64::NEG_INFINITY; rows_m];
+        let mut hi = vec![f64::INFINITY; rows_m];
+        let mut torque_rows: Vec<(usize, usize)> = Vec::with_capacity(n_act);
+        for &d in &self.sel {
+            if d >= 6 {
+                torque_rows.push((6 + torque_rows.len(), d));
+            }
+        }
+        // Base dynamics rows (equalities), then torque rows.
+        let fill_dyn = |row: usize, d: usize, a_rows: &mut [f64]| {
+            for (c, &dj) in self.sel.iter().enumerate() {
+                a_rows[row * n + c] = m[d * nv + dj];
+            }
+            for (k, jk) in jc.iter().enumerate() {
+                for axis in 0..3 {
+                    a_rows[row * n + ns + 3 * k + axis] = -jk[axis][d] * fs;
+                }
+            }
+        };
+        for d in 0..6 {
+            fill_dyn(d, d, &mut a_rows);
+            lo[d] = -h[d];
+            hi[d] = -h[d];
+        }
+        for &(row, d) in &torque_rows {
+            fill_dyn(row, d, &mut a_rows);
+            lo[row] = -self.effort[d] - h[d];
+            hi[row] = self.effort[d] - h[d];
+        }
+        let mut r = 6 + n_act;
+        for (row, b) in &eq_rows {
+            for (c, &d) in self.sel.iter().enumerate() {
+                a_rows[r * n + c] = row[d];
+            }
+            lo[r] = *b;
+            hi[r] = *b;
+            r += 1;
+        }
+        for k in 0..nc {
+            let (fx, fy, fz) = (ns + 3 * k, ns + 3 * k + 1, ns + 3 * k + 2);
+            for (cx, sgn) in [(fx, 1.0), (fx, -1.0), (fy, 1.0), (fy, -1.0)] {
+                a_rows[r * n + cx] = sgn;
+                a_rows[r * n + fz] = -MU_PLAN;
+                hi[r] = 0.0;
+                r += 1;
+            }
+        }
+        let mut lower = vec![f64::NEG_INFINITY; n];
+        let mut upper = vec![f64::INFINITY; n];
+        // Joint limits as acceleration bounds: no joint is planned past its stop (less a 0.02 rad margin) within the
+        // next 80 ms. The world holds the stops with constraint rows; a QP that ignored them would plan motion the
+        // stops then refuse (a straight knee, for one, pushed into hyperextension).
+        for (c, &d) in self.sel.iter().enumerate() {
+            let Some((qa, lo_q, hi_q)) = self.qlim[d] else { continue };
+            let horizon = 0.08;
+            let reach = |target: f64| 2.0 * (target - q[qa] - v[d] * horizon) / (horizon * horizon);
+            let lo = reach(lo_q + 0.02).clamp(-2000.0, 2000.0);
+            let hi = reach(hi_q - 0.02).clamp(-2000.0, 2000.0);
+            let (lo, hi) = if lo <= hi { (lo, hi) } else { (0.5 * (lo + hi), 0.5 * (lo + hi)) };
+            lower[c] = lo;
+            upper[c] = hi;
+        }
+        for k in 0..nc {
+            lower[ns + 3 * k + 2] = 0.0;
+            upper[ns + 3 * k + 2] = 4.0;
+        }
+        let size = (n, rows_m);
+        let warm = self.last_size == size;
+        if !self.qp.iter().any(|(s, _)| *s == size) {
+            if self.qp.len() >= 8 {
+                self.qp.remove(0);
+            }
+            self.qp.push((size, QpWorkspace::new(n, rows_m).map_err(err("QP workspace"))?));
+        }
+        let qpw = &mut self.qp.iter_mut().find(|(s, _)| *s == size).expect("qp").1;
+        let problem = QpProblem::new(&hess, &lin).bounds(Some(&lower), Some(&upper)).constraints(&a_rows, Some(&lo), Some(&hi));
+        let key = StreamKey { seed: 7, kernel_id: 0x6b77_6263, tile: 0, iteration: 0 };
+        let gate = &self.gate;
+        let (status, iterations, x) = self.pool.scope(|arena| {
+            let cx = Cx::new(gate, arena, key, Budget::INFINITE, ExecMode::Deterministic);
+            match solve_qp(&problem, qpw, if warm { QpStart::Warm } else { QpStart::Cold }, &cx) {
+                Ok(rep) => Ok((rep.status, rep.iterations, rep.solution.to_vec())),
+                Err(e) => Err(e),
+            }
+        }).map_err(err("QP"))?;
+        self.last_size = size;
+        self.telemetry.qp_solves += 1;
+        self.telemetry.qp_iterations = iterations;
+        self.telemetry.qp_status = format!("{status:?}");
+        let mut tau = vec![0.0; nv];
+        let mut qdd = vec![0.0; nv];
+        if status == QpStatus::Optimal {
+            for (c, &d) in self.sel.iter().enumerate() {
+                qdd[d] = x[c];
+            }
+            self.telemetry.com_acc_qp = core::array::from_fn(|k| jcom[k].iter().zip(&qdd).map(|(a, b)| a * b).sum());
+            self.telemetry.force_plan =
+                core::array::from_fn(|k| (0..nc).map(|i| x[ns + 3 * i + k]).sum::<f64>() * fs);
+            for &(_, d) in &torque_rows {
+                let mut t = h[d];
+                for (c, &dj) in self.sel.iter().enumerate() {
+                    t += m[d * nv + dj] * x[c];
+                }
+                for (k, jk) in jc.iter().enumerate() {
+                    for axis in 0..3 {
+                        t -= jk[axis][d] * x[ns + 3 * k + axis] * fs;
+                    }
+                }
+                tau[d] = t.clamp(-self.effort[d], self.effort[d]);
+            }
+        } else {
+            // No solution this period: gravity and Coriolis compensation, the servos holding the posture.
+            self.telemetry.qp_failures += 1;
+            for &(_, d) in &torque_rows {
+                tau[d] = h[d].clamp(-self.effort[d], self.effort[d]);
+            }
+        }
+        // Servo targets: where this acceleration takes each joint one period ahead (low gain); weak joints held at
+        // their posture or gripper angle (ordinary gain).
+        let mut q_des = q.clone();
+        let mut kp = vec![0.0; nv];
+        let mut kd = vec![0.0; nv];
+        for (li, l) in self.model.links().iter().enumerate() {
+            let (Some(d), Some(qa), true) = (self.model.dof_adr(li), self.model.qpos_adr(li), l.joint().is_scalar()) else { continue };
+            if self.col[d].is_some() {
+                q_des[qa] = q[qa] + v[d] * dt + 0.5 * qdd[d] * dt * dt;
+                kp[d] = 0.2 * self.effort[d];
+                kd[d] = 0.02 * self.effort[d];
+                // The world's servo damps toward zero velocity (implicitly, at the next velocity): feed its damping of the
+                // present velocity forward, so it only resists the change in velocity the QP did not plan.
+                tau[d] += kd[d] * v[d];
+            } else {
+                let mut target = self.q_nom[qa];
+                for (side, dofs) in self.grip_dofs.iter().enumerate() {
+                    if dofs.contains(&d) && self.gripper_closed.get(side).copied().unwrap_or(false) {
+                        target = 1.1;
+                    }
+                }
+                q_des[qa] = target;
+                kp[d] = 4.0 * self.effort[d];
+                kd[d] = 0.15 * self.effort[d];
+            }
+        }
+        // The quadruped's jaw is a QP joint: its gripper command moves its posture target instead.
+        if self.kind == Kind::Quadruped {
+            if let Some(dofs) = self.grip_dofs.first() {
+                for &d in dofs {
+                    if let Some(li) = (0..self.model.link_count()).find(|&li| self.model.dof_adr(li) == Some(d)) {
+                        if let Some(qa) = self.model.qpos_adr(li) {
+                            self.q_nom[qa] = if self.gripper_closed[0] { 0.0 } else { 0.6 };
+                        }
+                    }
+                }
+            }
+        }
+        self.last_tau_max = tau.iter().fold(0.0, |a: f64, t| a.max(t.abs()));
+        self.telemetry.qdd_plan = qdd.clone();
+        world.set_feedforward(&self.id, &tau)?;
+        world.set_joint_targets(&self.id, &q_des, &kp, &kd)?;
+
+        // Telemetry: slip of planted feet.
+        for (i, f) in self.feet.iter().enumerate() {
+            let planted = stance_out.get(i).copied().unwrap_or(false) && foot_fz[i] > 0.05 * mg;
+            let c = world_point(f.link, f.center);
+            match (planted, self.slip_ref[i]) {
+                (true, None) => self.slip_ref[i] = Some([c[0], c[1]]),
+                (true, Some(r0)) => {
+                    let s = ((c[0] - r0[0]).powi(2) + (c[1] - r0[1]).powi(2)).sqrt();
+                    self.telemetry.max_slip = self.telemetry.max_slip.max(s);
+                }
+                (false, _) => self.slip_ref[i] = None,
+            }
+        }
+        self.telemetry.com = com;
+        self.telemetry.com_vel = com_vel;
+        self.telemetry.com_acc_des = com_acc;
+        self.telemetry.dcm = dcm_out;
+        self.telemetry.dcm_ref = dcm_ref_out;
+        self.telemetry.vrp = vrp_out;
+        self.telemetry.stance = stance_out;
+        self.telemetry.plan = plan_out;
+        self.telemetry.foot_fz = foot_fz;
+        self.telemetry.steps_taken += steps_taken;
+        let _ = (&self.actuated, &self.hips);
+        Ok(())
+    }
+
+    /// The posture the controller returns to (the configuration it was made in).
+    #[must_use]
+    pub fn q_nominal(&self) -> &[f64] {
+        &self.q_nom
+    }
+
+    /// Largest joint torque magnitude sent last period [N·m].
+    #[must_use]
+    pub fn last_tau_max(&self) -> f64 {
+        self.last_tau_max
+    }
+
+    /// Whether the robot is standing still (no step in progress).
+    #[must_use]
+    pub fn is_standing(&self) -> bool {
+        match &self.gait {
+            Gait::Biped(g) => g.step.is_none(),
+            Gait::Quad(g) => g.step.is_none(),
+        }
+    }
+}
+
+/// Step the world `dt` seconds with every controller acting each control period.
+pub fn step_controlled(world: &mut World, controllers: &mut [Controller], dt: f64) -> R<()> {
+    let n = (dt / CONTROL_DT).round().max(1.0) as usize;
+    let h = dt / n as f64;
+    for _ in 0..n {
+        for c in controllers.iter_mut() {
+            c.update(world, h)?;
+        }
+        world.step(h)?;
+    }
+    Ok(())
+}

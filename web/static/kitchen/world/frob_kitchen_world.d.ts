@@ -8,6 +8,11 @@ export class KitchenWorld {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Give a robot (already added and resting on its feet) a whole-body controller: from now on its base moves
+     * only by what its feet push. Humanoids walk (DCM), quadrupeds trot.
+     */
+    add_controller(robot: string): void;
+    /**
      * A hinged door: hinge pose, leaf half extents and offset in the hinge frame, mass, limits [rad], closer
      * stiffness and damping, closed angle.
      */
@@ -44,12 +49,23 @@ export class KitchenWorld {
      */
     body_q(id: string): Float64Array;
     body_v(id: string): Float64Array;
+    clear_hand_target(robot: string, side: number): void;
     /**
      * Last step's contacts, [`CONTACT_FIELDS`] each: link a, link b (`-1` static), point, normal (a→b), distance,
      * normal and two friction forces, tangent 1, tangent 2.
      */
     contacts(): Float64Array;
+    /**
+     * The controller's last period: `[com x, y, z, com vx, vy, vz, dcm x, y, dcm ref x, y, vrp x, y, standing (1/0),
+     * steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw]`
+     * (`NaN` when that foot has no planned foothold).
+     */
+    controller_state(robot: string): Float64Array;
     grasp(robot: string, link: string, prop: string, on: boolean): void;
+    /**
+     * Name of a robot's hand link (side 0 = left or the only arm), for [`Self::grasp`].
+     */
+    hand_link(robot: string, side: number): string;
     /**
      * Joint name per link of a body (empty for its root and fixed links).
      */
@@ -84,14 +100,35 @@ export class KitchenWorld {
      */
     place_on(id: string, z: number, clearance: number): void;
     /**
+     * Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
+     */
+    set_base_command(robot: string, vx: number, vy: number, wz: number): void;
+    /**
      * Feedforward generalized forces, local dof order.
      */
     set_feedforward(id: string, tau: Float64Array): void;
     /**
+     * Close or open a hand's fingers (or the jaw).
+     */
+    set_gripper(robot: string, side: number, closed: boolean): void;
+    /**
+     * A hand target (side 0 = left or the only arm): position and quaternion `[w, x, y, z]`, in the world or (when
+     * `base_frame`) in the robot's heading frame at floor level.
+     */
+    set_hand_target(robot: string, side: number, px: number, py: number, pz: number, qw: number, qx: number, qy: number, qz: number, base_frame: boolean): void;
+    /**
      * Servo targets and gains, in the body's local qpos and dof order.
      */
     set_joint_targets(id: string, q_des: Float64Array, kp: Float64Array, kd: Float64Array): void;
+    /**
+     * A load held in a hand [kg], for the controller's dynamics (pair it with [`Self::grasp`]).
+     */
+    set_payload(robot: string, side: number, mass: number): void;
     step(dt: number): void;
+    /**
+     * Advance `dt` seconds with every controller acting each control period (4 ms).
+     */
+    step_controlled(dt: number): void;
     time(): number;
 }
 
@@ -100,6 +137,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_kitchenworld_free: (a: number, b: number) => void;
+    readonly kitchenworld_add_controller: (a: number, b: number, c: number) => [number, number];
     readonly kitchenworld_add_door: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
     readonly kitchenworld_add_floor: (a: number, b: number, c: number) => void;
     readonly kitchenworld_add_prop_box: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number];
@@ -110,8 +148,11 @@ export interface InitOutput {
     readonly kitchenworld_add_static_hull: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly kitchenworld_body_q: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_body_v: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly kitchenworld_clear_hand_target: (a: number, b: number, c: number, d: number) => [number, number];
     readonly kitchenworld_contacts: (a: number) => [number, number];
+    readonly kitchenworld_controller_state: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_grasp: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
+    readonly kitchenworld_hand_link: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly kitchenworld_joint_names: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_last_narrowphase_error: (a: number) => [number, number];
     readonly kitchenworld_link_contact_forces: (a: number) => [number, number, number, number];
@@ -121,9 +162,14 @@ export interface InitOutput {
     readonly kitchenworld_narrowphase_error_count: (a: number) => number;
     readonly kitchenworld_new: (a: number, b: number, c: number, d: number) => number;
     readonly kitchenworld_place_on: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly kitchenworld_set_base_command: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly kitchenworld_set_feedforward: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly kitchenworld_set_gripper: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly kitchenworld_set_hand_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly kitchenworld_set_joint_targets: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
+    readonly kitchenworld_set_payload: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_step: (a: number, b: number) => [number, number];
+    readonly kitchenworld_step_controlled: (a: number, b: number) => [number, number];
     readonly kitchenworld_time: (a: number) => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

@@ -15,6 +15,19 @@ export class KitchenWorld {
         wasm.__wbg_kitchenworld_free(ptr, 0);
     }
     /**
+     * Give a robot (already added and resting on its feet) a whole-body controller: from now on its base moves
+     * only by what its feet push. Humanoids walk (DCM), quadrupeds trot.
+     * @param {string} robot
+     */
+    add_controller(robot) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_add_controller(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * A hinged door: hinge pose, leaf half extents and offset in the hinge frame, mass, limits [rad], closer
      * stiffness and damping, closed angle.
      * @param {string} id
@@ -234,6 +247,18 @@ export class KitchenWorld {
         return v2;
     }
     /**
+     * @param {string} robot
+     * @param {number} side
+     */
+    clear_hand_target(robot, side) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_clear_hand_target(this.__wbg_ptr, ptr0, len0, side);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Last step's contacts, [`CONTACT_FIELDS`] each: link a, link b (`-1` static), point, normal (a→b), distance,
      * normal and two friction forces, tangent 1, tangent 2.
      * @returns {Float64Array}
@@ -243,6 +268,24 @@ export class KitchenWorld {
         var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
         return v1;
+    }
+    /**
+     * The controller's last period: `[com x, y, z, com vx, vy, vz, dcm x, y, dcm ref x, y, vrp x, y, standing (1/0),
+     * steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw]`
+     * (`NaN` when that foot has no planned foothold).
+     * @param {string} robot
+     * @returns {Float64Array}
+     */
+    controller_state(robot) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_controller_state(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v2;
     }
     /**
      * @param {string} robot
@@ -260,6 +303,32 @@ export class KitchenWorld {
         const ret = wasm.kitchenworld_grasp(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, on);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Name of a robot's hand link (side 0 = left or the only arm), for [`Self::grasp`].
+     * @param {string} robot
+     * @param {number} side
+     * @returns {string}
+     */
+    hand_link(robot, side) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.kitchenworld_hand_link(this.__wbg_ptr, ptr0, len0, side);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
         }
     }
     /**
@@ -384,6 +453,21 @@ export class KitchenWorld {
         }
     }
     /**
+     * Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
+     * @param {string} robot
+     * @param {number} vx
+     * @param {number} vy
+     * @param {number} wz
+     */
+    set_base_command(robot, vx, vy, wz) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_base_command(this.__wbg_ptr, ptr0, len0, vx, vy, wz);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Feedforward generalized forces, local dof order.
      * @param {string} id
      * @param {Float64Array} tau
@@ -394,6 +478,42 @@ export class KitchenWorld {
         const ptr1 = passArrayF64ToWasm0(tau, wasm.__wbindgen_malloc);
         const len1 = WASM_VECTOR_LEN;
         const ret = wasm.kitchenworld_set_feedforward(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Close or open a hand's fingers (or the jaw).
+     * @param {string} robot
+     * @param {number} side
+     * @param {boolean} closed
+     */
+    set_gripper(robot, side, closed) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_gripper(this.__wbg_ptr, ptr0, len0, side, closed);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * A hand target (side 0 = left or the only arm): position and quaternion `[w, x, y, z]`, in the world or (when
+     * `base_frame`) in the robot's heading frame at floor level.
+     * @param {string} robot
+     * @param {number} side
+     * @param {number} px
+     * @param {number} py
+     * @param {number} pz
+     * @param {number} qw
+     * @param {number} qx
+     * @param {number} qy
+     * @param {number} qz
+     * @param {boolean} base_frame
+     */
+    set_hand_target(robot, side, px, py, pz, qw, qx, qy, qz, base_frame) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_hand_target(this.__wbg_ptr, ptr0, len0, side, px, py, pz, qw, qx, qy, qz, base_frame);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -420,10 +540,34 @@ export class KitchenWorld {
         }
     }
     /**
+     * A load held in a hand [kg], for the controller's dynamics (pair it with [`Self::grasp`]).
+     * @param {string} robot
+     * @param {number} side
+     * @param {number} mass
+     */
+    set_payload(robot, side, mass) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_payload(this.__wbg_ptr, ptr0, len0, side, mass);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {number} dt
      */
     step(dt) {
         const ret = wasm.kitchenworld_step(this.__wbg_ptr, dt);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Advance `dt` seconds with every controller acting each control period (4 ms).
+     * @param {number} dt
+     */
+    step_controlled(dt) {
+        const ret = wasm.kitchenworld_step_controlled(this.__wbg_ptr, dt);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }

@@ -455,13 +455,16 @@ name = "frob-kitchen-world-wasm"
 version = "0.1.0"
 dependencies = [
  "asupersync",
+ "fs-alloc",
  "fs-contact",
  "fs-control",
+ "fs-exec",
  "fs-ga",
  "fs-io",
  "fs-mbd",
  "fs-mbd-material",
  "fs-query",
+ "fs-solver",
  "getrandom 0.4.4",
  "wasm-bindgen",
 ]

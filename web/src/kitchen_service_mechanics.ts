@@ -15,7 +15,7 @@ import { ServingPan } from "./kitchen/serving_pan";
 import { ServiceContacts } from "./kitchen/meal_contacts";
 import { FRAME_PERIOD_S } from "./kitchen/weighted_camera";
 import { fixedControlFor, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
-import type { ContactPoint } from "./kitchen/spatial_contacts";
+import type { ContactPoint, RestingSupport } from "./kitchen/spatial_contacts";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
 import type { MovingFixtures } from "./kitchen/meal_contacts";
@@ -113,7 +113,8 @@ const panTrip = { carrier: "", collectedFromOpenFreezer: false, pickupTick: -1, 
   heldTicks: 0, pickupGapM: undefined as number | undefined, travelM: 0, broadsideAtOven: false, sealedHeatJ: 0 };
 const checkProduce = values.mode === "hybrid" && values.opening === "storage" && (values.job === "produce" || values.complete);
 const produce = props.cargo.get("produce")!;
-const checkRinse = values.opening === "storage" && (values.job === "wash" || values.complete);
+const checkBoard = values.opening === "storage" && values.mode === "hybrid" && values.job === "board";
+const checkRinse = values.opening === "storage" && (values.job === "wash" || checkBoard || values.complete);
 const washed = {worker:"",idleTicks:0,wetTicks:0,exposureS:0,peakCompressionM:0,peakAngleRad:0,
   foodRays:0,boardRays:0,supported:false,returned:false};
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
@@ -121,6 +122,9 @@ const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTilt
   waitedBesideTray: false, departureGapM: 0,
   clearRetreatM: 0, sinkSupport: undefined as {node?: string; normalZ: number; gapM: number} | undefined };
 let produceSetdown: {x: number; y: number} | undefined;
+const boardTrip = {worker: "", opposedAtSink: false, carriedTicks: 0, travelM: 0, departureGapM: 0,
+  support: null as RestingSupport | null};
+let sinkSource: Vector3 | undefined;
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
 const checkBeans = values.opening === "storage" && (values.job === "beans" || values.complete);
 const beanTray = props.cargo.get("beans")!, beanStart = beanTray.getWorldPosition(new Vector3());
@@ -180,6 +184,15 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     ? controller.isTaskDocked(wash.worker) && packet.robots.some(r=>r.id===wash.worker && r.archetype_id==="optimus")
     : cell.snapshot()?.people.some(p=>p.id===wash.worker && p.phase==="working")));
   cell.beforeStep(dt, packet);
+  if (checkBoard && !sinkSource && batch.completed.has("wash") && batch.lots.produce.holder) {
+    const worker = batch.lots.produce.holder;
+    assert(packet.robots.some(r => r.id === worker && r.archetype_id === "optimus"));
+    assert(contacts.world.restingSupport("produce", null, "fx_" + stations.sink.fixture.replaceAll("-", "_"), .002, .88));
+    boardTrip.worker = worker;
+    boardTrip.opposedAtSink = contacts.grasp.opposedPinch(worker, "produce", cadFleet);
+    assert(boardTrip.opposedAtSink, "Both original fingers must take the washed tray before it leaves the sink");
+    sinkSource = produce.getWorldPosition(new Vector3());
+  }
   if (wash) {
     washed.worker=wash.worker;
     const work=wash.progress-priorWash;
@@ -254,6 +267,27 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  if (sinkSource && !boardTrip.support) {
+    const held = contacts.last?.agents.get(boardTrip.worker)?.carried.produce;
+    if (held) {
+      boardTrip.carriedTicks++;
+      const [x, y, z] = held.p;
+      boardTrip.travelM = Math.max(boardTrip.travelM, sinkSource.distanceTo(trayPosition.set(x, z, -y)));
+    } else if (batch.completed.has("board") && batch.lots.produce.at === "board" && !batch.lots.produce.holder) {
+      const support = contacts.world.restingSupport("produce", null, "fx_" + stations.board.fixture.replaceAll("-", "_"), .002, .88);
+      if (support) boardTrip.support = support;
+    }
+  }
+  if (boardTrip.support && !boardTrip.departureGapM) {
+    const id = boardTrip.worker, release = cell.snapshot()?.releases.find(r => r.id === id && r.object === "produce");
+    if (release?.exit) {
+      assert(cadFleet.readToolFrame(id, wristPosition, wristRotation) && cadFleet.workContactReached(id, wristPosition, .055));
+      const gaps = contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .4);
+      boardTrip.departureGapM = Math.min(...gaps.map(c => c.gap_m));
+      assert(Number.isFinite(boardTrip.departureGapM) && boardTrip.departureGapM >= .055 / 2,
+        "Every part of the open robot must clear the seated tray before the chassis leaves the board");
+    }
+  }
   if (checkSteamPan && frozen.holder) {
     const carried = contacts.last?.agents.get(frozen.holder)?.carried["broccoli-stock"];
     if (carried) {
@@ -454,6 +488,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) && controls.every(c => c.released) &&
       (values.job !== "produce" || !checkProduce || produceTrip.sinkSupport) &&
       (values.job !== "wash" || !checkRinse || washed.returned) &&
+      (!checkBoard || boardTrip.support && !witness.releases.some(r => r.id === boardTrip.worker && r.object === "produce")) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
       (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
       (values.job !== "pasta-pass" || !witness.releases.some(release => release.object === "pasta-pan")) &&
@@ -476,6 +511,7 @@ console.log(
     produceTrip: checkProduce ? { ...produceTrip, grasp: final.graspContacts.find(
       a => a.worker === produceTrip.carrier && a.prop === "produce") } : undefined,
     jobs: final.completed,
+    boardTrip: checkBoard ? boardTrip : undefined,
     assignments: final.assignments,
     history: final.history,
     pickupHandoffs: final.pickupHandoffs,
@@ -505,6 +541,12 @@ console.log(
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
 assert(final.contactStats && final.contactStats.staticSolids > 1000);
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
+if (checkBoard) {
+  assert(boardTrip.opposedAtSink && boardTrip.carriedTicks > 30 && boardTrip.travelM > 2 &&
+    boardTrip.support && boardTrip.departureGapM > 0);
+  const audit = final.graspContacts.find(a => a.worker === boardTrip.worker && a.prop === "produce");
+  assert(audit?.enforced && audit.overlapTicks.forbidden === 0 && audit.overlapTicks["past-give"] === 0);
+}
 if (checkRinse) {
   assert(washed.returned && washed.supported && washed.idleTicks>0 && washed.wetTicks>0);
   assert(washed.foodRays>0 && washed.foodRays+washed.boardRays===7);

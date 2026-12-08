@@ -177,6 +177,7 @@ export class MealWorkcell {
   private panel?: ServicePanel;
   private at = new Vector3();
   private readonly toolAttitude = new Quaternion();
+  private producePinch?: {worker: string; hand: number; inTray: Quaternion};
   private blade = { belly: new Vector3(), heel: new Vector3(), tip: new Vector3() };
   private cuttingWorker?: string;
   private vegetableTransfer?: VegetableTransfer & { phase: string };
@@ -248,6 +249,7 @@ export class MealWorkcell {
     }
     this.cuttingWorker = undefined;
     this.vegetableTransfer = undefined;
+    this.producePinch = undefined;
     this.options.onRosterChange?.();
     this.contacts.reset();
     this.props.reset();
@@ -653,11 +655,11 @@ export class MealWorkcell {
         source: lot.at,
         stance: [...worker.position],
         yaw,
-        // Lift the cold tray off its support, then back the whole chassis out.
-        // Drawing the loaded wrist toward the chest would fold it against its cuff.
-        steps: worker.archetype === "optimus" && cargo === "produce" && lot.at === "cooler" ? [lift] :
+        // Lift the original tray off the shelf or drainboard, then back the chassis out.
+        // Pulling the wrist inward folds the loaded elbow into the shoulder cover.
+        steps: worker.archetype === "optimus" && cargo === "produce" && (lot.at === "cooler" || lot.at === "sink") ? [lift] :
           this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
-            (cargo === "produce" && lot.at === "sink" || cargo === "pasta-pan" && lot.at === "pasta")
+            cargo === "pasta-pan" && lot.at === "pasta"
           ? [lift, clear] : [lift, clear, carry],
         index: 0,
         cleared: false,
@@ -676,7 +678,7 @@ export class MealWorkcell {
       if (motion.index === motion.steps.length) {
         const vis = this.options.cadFleet.visuals.get(id);
         if (vis) this.carryLocal.set(id, vis.container.worldToLocal(this.at.clone()));
-        if (vis && cargo === "produce" && lot.at === "cooler" && worker.archetype === "optimus") {
+        if (vis && cargo === "produce" && (lot.at === "cooler" || lot.at === "sink") && worker.archetype === "optimus") {
           const wrist = new Quaternion();
           const tray = this.props.cargo.get(cargo)!;
           if (this.options.cadFleet.readToolFrame(id, this.at, wrist)) {
@@ -994,7 +996,8 @@ export class MealWorkcell {
       if (this.props.rinse.flowFraction > 0 || ["rinse-sprayer", "rinse-supply"].some(agent =>
         this.contacts.world.gapsBetween(all, { agent }, openWidth).length)) return true;
     } else if (this.at.distanceTo(release.target) > 0.03) {
-      const tray = worker.archetype === "optimus" && release.object === "produce" && release.station === "sink";
+      const tray = worker.archetype === "optimus" && release.object === "produce" &&
+        (release.station === "sink" || release.station === "board");
       if (!tray) return true;
       const handle = this.props.cargoGripWorld("produce", new Vector3(), worker.role);
       const away = handle && release.target.clone().sub(handle).setY(0).normalize();
@@ -1326,7 +1329,7 @@ export class MealWorkcell {
       // clear throughout that window while the accepted hand, caddy and shoes move independently.
       const c = Math.cos(.035), s = Math.sin(.035);
       const dockingBody = citrusBody && (assignment.station === "sink" || assignment.station === "combi")
-        ? citrusBody : pastaPickup
+        ? citrusBody : pastaPickup || (retrieve && assignment.id === "board" && worker.archetype === "optimus")
         ? ARCHETYPE_CATALOG.optimus : undefined;
       if (dockingBody) {
         const fixture = ctrl.map.static_aabbs.find(box => box.id === dock.fixture);
@@ -1574,15 +1577,26 @@ export class MealWorkcell {
     let aim = target;
     if (target && yaw !== undefined) {
       this.claimedTarget.set(worker.id, target);
-      if (assignment && worker.role === "humanoid" && this.sinkPickup(assignment) && stage.step < 3) {
+      const washedTray = worker.archetype === "optimus" && assignment?.id === "board";
+      if (assignment && worker.role === "humanoid" && this.sinkPickup(assignment) &&
+          stage.step < (washedTray ? 4 : 3)) {
         const cargo = this.props.cargo.get(b.cargo(assignment.id)!)!;
         const inward = new Vector3(1, 0, 0).applyQuaternion(cargo.getWorldQuaternion(new Quaternion()));
         inward.y = 0;
         inward.normalize();
-        const [back, up] = [[0.31, 0.18], [0.20, 0.10], [0.075, 0.003]][stage.step]!;
+        // On the near drainboard the lower finger has a direct approach to the bar.
+        // Lifting the elbow high beside the hip first folds the wrist against its cuff.
+        const [back, up] = (washedTray
+          ? [[.38, -.14], [.23, .018], [.12, .006], [.075, .003]]
+          : [[.31, .18], [.20, .10], [.075, .003]])[stage.step]!;
         // Follow the seated tray's own handling bar after it has turned during transport.
         aim = target.clone().addScaledVector(inward, -back!);
         aim.y += up!;
+        if (washedTray && stage.step === 0) {
+          const side = new Vector3(-inward.z, 0, inward.x);
+          const offset = (target.x - point[0]) * side.x + (target.z + point[1]) * side.z;
+          aim.addScaledVector(side, .17 * Math.sign(offset));
+        }
         this.intermediate.set(worker.id, aim);
       } else if (assignment?.id === "wash" && worker.role === "cook" && stage.step < 2) {
         // Enter below the pivot. Arriving from the overhead tool hover exposes the
@@ -1850,11 +1864,13 @@ export class MealWorkcell {
       // Keep the settled pinch. The waist motor can level the tray while the chassis turns.
       if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
           (a.id === "pasta-pass" && separation >= 1.20 ||
-            a.id === "produce" && withdraw.source === "cooler" && !this.options.controller.isTaskDocked(r.id))) {
+            ((a.id === "produce" && withdraw.source === "cooler") || (a.id === "board" && withdraw.source === "sink")) &&
+              !this.options.controller.isTaskDocked(r.id))) {
         if (withdraw.loadUpInWrist) cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds);
         continue;
       }
-      if (releasing?.exit && (releasing.job === "wash" || releasing.job === "produce" && releasing.station === "sink")) continue;
+      if (releasing?.exit && (releasing.job === "wash" || releasing.job === "produce" && releasing.station === "sink" ||
+          r.archetype_id === "optimus" && releasing.job === "board" && releasing.station === "board")) continue;
       const release = releasing?.retreatLocal && vis
         ? vis.container.localToWorld(releasing.retreatLocal.clone())
         : releasing?.target;
@@ -2057,7 +2073,8 @@ export class MealWorkcell {
         // Insert the lower finger under the bar while the upper finger is open.
         // Sliding an already closed jaw against the cylinder catches its mounting steel.
         if (
-          stage.step >= 2 && cad.readToolFrame(r.id, this.at, new Quaternion()) &&
+          stage.step >= 2 && (a?.id !== "board" || !retrieve || !this.intermediate.has(r.id)) &&
+          cad.readToolFrame(r.id, this.at, new Quaternion()) &&
           this.at.distanceTo(target) < (precisionTray ? 0.002 : 0.010)
         ) stage.closing = true;
         if (!stage.closing) opening = precisionTray ? 0.048 : 0.065;
@@ -2071,8 +2088,13 @@ export class MealWorkcell {
       const pitch = lowBoard || lowCaddy || dressSink ? -.32 : lemonDock ? -.22 : undefined;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
-      const liftAttitude = caddyEntry?.wrist ?? (withdraw && !withdraw.cleared ? withdraw.liftAttitude : undefined);
-      if (a?.id === "produce" && a.phase === "collect" && atShelf && stage?.closing && requested) {
+      const savedPinch = this.producePinch;
+      const regrip = retrieve && a?.id === "board" && savedPinch?.worker === r.id &&
+        (stage?.step ?? 0) >= 3 && cad.saveWorkGrip(r.id)?.hand === savedPinch.hand
+        ? this.props.cargo.get("produce")?.getWorldQuaternion(new Quaternion()).multiply(savedPinch.inTray) : undefined;
+      const liftAttitude = caddyEntry?.wrist ?? (withdraw && !withdraw.cleared ? withdraw.liftAttitude : regrip);
+      if ((a?.id === "produce" && atShelf || a?.id === "board" && retrieve) &&
+          a.phase === "collect" && stage?.closing && requested) {
         // Center the opposing pads on the same bar as the finger motors close.
         const hand = this.contacts.grasp.hand(r.id, cad);
         const handle = { agent: "produce", shape: this.contacts.grasp.handleOf("produce") };
@@ -2224,6 +2246,16 @@ export class MealWorkcell {
     const cad = this.options.cadFleet;
     this.pose(packet, false);
     const carrier = this.batch.lots.produce.holder;
+    // Keep the proven opposition in the tray's frame, so turning the pan on the
+    // sink does not change how these same two fingers meet its round bar.
+    if (!this.producePinch && carrier && this.batch.lots.produce.at === "cooler" &&
+        cad.visuals.get(carrier)?.archetypeId === "optimus" && this.contacts.grasp.opposedPinch(carrier, "produce", cad)) {
+      const hand = cad.saveWorkGrip(carrier)?.hand, wrist = new Quaternion(), tray = this.props.cargo.get("produce");
+      if (hand !== undefined && tray && cad.readToolFrame(carrier, this.at, wrist)) {
+        const inTray = tray.getWorldQuaternion(new Quaternion()).invert().multiply(wrist);
+        this.producePinch = {worker: carrier, hand, inTray};
+      }
+    }
     if (carrier && atSoupPot(this.batch.assignments.get(carrier)) && this.palm(carrier, this.at)) {
       const worker = this.lastPanel.find((w) => w.id === carrier);
       if (worker) {

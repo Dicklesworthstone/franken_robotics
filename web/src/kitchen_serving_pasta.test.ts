@@ -8,6 +8,7 @@ import {parseStaffManifest} from "./kitchen/kitchen_staff";
 import {MealProps} from "./kitchen/meal_props";
 import {KitchenMealService, mealStations} from "./kitchen/meal_service";
 import {ServiceContacts, type MovingFixtures} from "./kitchen/meal_contacts";
+import type {RigidPose} from "./kitchen/spatial_contacts";
 import {measureKitchenLab} from "./kitchen/meal_thermal";
 import {MealWorkcell} from "./kitchen/meal_workcell";
 import * as heat from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -42,22 +43,29 @@ function flightClearance(mesh: InstancedMesh<TorusGeometry>) {
   return gap;
 }
 
+async function openServingPass() {
+  const batch = new KitchenMealService(station, lab, "human", "soup-and-broccoli", "pass");
+  const room = await load("assets/commissary_catering_3200.glb"), scene = new Scene();
+  const {installEquipmentContacts} = await import(new URL("equipment.mjs", dir).href);
+  installEquipmentContacts(room, manifest, await load("fixtures/equipment_contacts.glb"));
+  const movers: MovingFixtures = createKitchenMovers(room, manifest), cad = new KitchenCadFleet();
+  scene.add(room, movers.rack, cad.group);
+  const shell = manifest.room_shell;
+  const equipment = addRichKitchenProps(scene, shell.width_m, shell.depth_m, shell.ceiling_height_m);
+  const contacts = new ServiceContacts(room, movers, equipment, manifest.fixtures);
+  const fleet = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+  const props = await MealProps.load(station, id => load("meal/" + id + ".glb"));
+  const cell = new MealWorkcell({scene, controller: fleet, contacts, cadFleet: cad, manifest}, station, rigs, lab, props);
+  cell.start("human", "soup-and-broccoli", batch);
+  return {batch, fleet, props, cell, contacts};
+}
+
 // Both cases start at the public cooked-inventory opening. The P50 cook still has to walk,
 // grip the original steel, immerse it, clear the GN and roll it over the table.
 for (const moved of [false, true]) {
   test(moved ? "moving the real ceramic after release makes an unfunded macaroni share spill" :
     "the real cook delivers a funded macaroni share after visible gravitational flight and ceramic contact", async () => {
-    const batch = new KitchenMealService(station, lab, "human", "soup-and-broccoli", "pass");
-    const room = await load("assets/commissary_catering_3200.glb"), scene = new Scene();
-    const movers: MovingFixtures = createKitchenMovers(room, manifest), cad = new KitchenCadFleet();
-    scene.add(room, movers.rack, cad.group);
-    const shell = manifest.room_shell;
-    const equipment = addRichKitchenProps(scene, shell.width_m, shell.depth_m, shell.ceiling_height_m);
-    const contacts = new ServiceContacts(room, movers, equipment, manifest.fixtures);
-    const fleet = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
-    const props = await MealProps.load(station, id => load("meal/" + id + ".glb"));
-    const cell = new MealWorkcell({scene, controller: fleet, contacts, cadFleet: cad, manifest}, station, rigs, lab, props);
-    cell.start("human", "soup-and-broccoli", batch);
+    const {batch, fleet, props, cell, contacts} = await openServingPass();
     const bowl = props.physical(batch).find(p => p.id === "service-bowl-1")!.mesh;
     const oldFill = bowl.getObjectByName("pasta-in-bowl") as InstancedMesh;
     const steel = props.physical(batch).find(p => p.id === "service-ladle")!.mesh;
@@ -136,3 +144,30 @@ for (const moved of [false, true]) {
     }
   }, 90000);
 }
+
+test("a P50 rolls the actual drained macaroni into all five family bowls from a delivered hotel at 32 Hz", async () => {
+  const {batch, fleet, props, cell, contacts} = await openServingPass();
+  // The loaded pan's measured resting pose on prep-4 in the three-camera raw service.
+  const seat: RigidPose = {p:[5.74992339377742,13.903919800537793,.9147837919539832],
+    q:[-.0006758362819689767,.0004416393494515217,.7102925257989442,.7039061556728717]};
+  props.accept("pasta-pan", seat);
+  const stock = batch.pasta.contentsKg, source = props.pastaDrain.cookedElbows;
+  const originalCount = source.count, dt = 1/32;
+  let packet = fleet.snapshot(), supported = false;
+  for (let tick = 0; tick < 280/dt && batch.portionsServed("pasta") < 25; tick++) {
+    cell.beforeStep(dt, packet);
+    packet = fleet.step(dt, {source:"idle", frame_seq:0, latency_ms:0, collision_risk:0, steering_rad:0, accel_mps2:0, speed_mps:0});
+    cell.afterStep(packet);
+    cell.syncVisuals();
+    if (tick === 0) supported = contacts.world.restingSupport("pasta-pan", seat, "fx_preptable_prep_4", .002, .88) !== null;
+    if (batch.pastaAtPass?.spilledKg) break;
+  }
+  expect(supported).toBe(true);
+  expect(batch.pastaAtPass?.spilledKg).toBe(0);
+  expect(batch.portionsServed("pasta")).toBe(25);
+  expect(batch.pasta.contentsKg + batch.pastaInLadle.contentsKg + batch.pastaInFlight.contentsKg).toBeLessThan(1e-8);
+  for (const dish of batch.familyPasta) expect(dish.contentsKg).toBeCloseTo(stock/5, 8);
+  const served = props.tools.pasta.root.getObjectByName("cooked macaroni at the family bowls") as InstancedMesh;
+  expect(source.count).toBe(0);
+  expect(served.count).toBe(originalCount);
+}, 180000);

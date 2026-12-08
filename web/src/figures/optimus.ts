@@ -318,7 +318,9 @@ export function optimus(idle: boolean): Body {
         turn: flex,
         parts: [
           cyl(0.0085, 0.017, [0, 0, 0], "satin", "x"),
-          pod([0, -0.006, 0], [0, -l1 + 0.006, 0], 0.0088, 0.008, "pearl"),
+          // The closest knuckles are 17 mm apart. Leave running clearance at the
+          // widest part of the domed shell while the neighbouring finger flexes.
+          pod([0, -0.006, 0], [0, -l1 + 0.006, 0], 0.008, 0.0073, "pearl"),
         ],
       });
       mk.add({

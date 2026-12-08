@@ -1,17 +1,201 @@
 import {beforeAll, expect, test} from 'bun:test';
 import assert from 'node:assert/strict';
-import {BoxGeometry, CylinderGeometry, Euler, Group, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3} from 'three';
+import {BoxGeometry, CylinderGeometry, DoubleSide, Euler, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Raycaster, Vector3} from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {MeshoptDecoder} from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import {makers, type Body, type Link} from './figures/bodies';
+import {frames, ownPlace} from './figures/envelope';
+import {quadArmCommand, quadArmLinkAngle, quadArmReach} from './figures/quad-arm';
+import {addPack, meshesReady, solid} from './figures/three-kit';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {KitchenStaffCrew, parseStaffManifest} from './kitchen/kitchen_staff';
 import {
-  SpatialContactWorld, bodyLinkShapeIndices, bodyLinkShapes, composePose, interpolatePose, planarPose, poseFromThreeMatrix,
+  SpatialContactWorld, articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, composePose, interpolatePose, planarPose, poseFromThreeMatrix,
   quatAngle, quatFromYaw, robotEnvelopeAgent, shapesFromObject, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef,
   type AgentProposal, type CarriedLoad, type LinkMotion, type RigidPose, type SolidShape, type StaffVolume, type Vec3,
 } from './kitchen/spatial_contacts';
 
 /* ---------- Independent references ---------- */
+
+test('the drawn neighbours of every Optimus proximal finger have clearance throughout independent flexion', () => {
+  const body = makers.optimus!(false), point = new Vector3();
+  for (const side of ['left', 'right']) {
+    const intervals = ['index', 'middle', 'ring', 'little'].map(name => {
+      const link = body.links.find(l => l.name === side + '.hand.' + name + '.mcp')!;
+      expect(link.joint).toBe('x');
+      const part = link.parts[1]!, vertices = solid(part.s, part.d).getAttribute('position');
+      const local = ownPlace(part);
+      let low = Infinity, high = -Infinity;
+      // Rotation about this knuckle's x axis preserves every vertex's x coordinate.
+      for (let i = 0; i < vertices.count; i++) {
+        const x = link.at[0] + point.fromBufferAttribute(vertices, i).applyMatrix4(local).x;
+        low = Math.min(low, x); high = Math.max(high, x);
+      }
+      return {low, high};
+    });
+    for (let i = 1; i < intervals.length; ++i) expect(intervals[i - 1]!.low - intervals[i]!.high).toBeGreaterThan(.0003);
+  }
+});
+
+test('the workspace wrist and cuff keep their separating plane at the onset of the real tray lift', () => {
+  // This nearly coplanar pose fell into the penetration fallback despite more
+  // than four millimetres between the old square palm envelope and the cuff.
+  const palm: SolidShape = {kind:'box', c:[.002,-.062,0], half:[.041,.05,.015]};
+  const body = makers.optimus!(false), cuff = bodyLinkShapes(body.links.find(l => l.name === 'left.forearm.roll')!)[1]!;
+  const a: RigidPose = {p:[4.8314731873701415,2.7600453438500008,1.1941294552076434],
+    q:[.09168408449820252,.6453286381572552,.6567401360141325,-.37925897638944206]};
+  const b: RigidPose = {p:[5.035640951418134,2.743724188079182,1.2027401461176648],
+    q:[.3307962822711598,.3306816693947508,.6560346916418192,-.5923191171356055]};
+  const gap = solidGap(palm, a, cuff, b);
+  expect(gap.coresOverlap).toBe(false);
+  expect(gap.gap).toBeCloseTo(.004052809, 7);
+  const into = {...a, p: a.p.map((v, i) => v - .012 * gap.n[i]!) as Vec3};
+  expect(solidGap(palm, into, cuff, b).gap).toBeLessThan(0);
+});
+
+for (const kind of ['g1', 'optimus'] as const) test(`the ${kind} stops its real forearm outside its own chest and withdraws freely`, async () => {
+  const body = makers[kind]!(false), id = kind + '-self', chest = 'waist.pitch';
+  const forearm = kind === 'g1' ? 'left.elbow' : 'left.forearm.roll';
+  if (kind === 'g1') {
+    await MeshoptDecoder.ready;
+    addPack('g1', new Uint8Array(await Bun.file(new URL('../static/figures/g1.bin', import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  }
+  expect(meshesReady(body)).toBe(true);
+  const arm = ['left.shoulder.pitch', 'left.shoulder.roll', 'left.shoulder.yaw', 'left.elbow'];
+  // All four commands are within this rig's working motor limits.
+  const clear = kind === 'g1' ? [-.3, 1, -1, .5] : [1.35, .09, -1, 2];
+  const target = kind === 'g1' ? [-.3, -.6, -1, .5] : [0, .09, -1, 2];
+  function pose(reach: number): Record<string, RigidPose> {
+    const links = body.links.map(link => {
+      const i = arm.indexOf(link.name);
+      return i < 0 ? link : {...link, turn: () => (1 - reach) * clear[i]! + reach * target[i]!};
+    });
+    const world = frames({...body, links}).pose(0, new Matrix4());
+    return Object.fromEntries(links.map((l, i) => [l.name, poseFromThreeMatrix(world[i]!) ]));
+  }
+  const one = new Vector3(1, 1, 1);
+  const material = new MeshBasicMaterial({side: DoubleSide});
+  function drawing(link: string, p: RigidPose) {
+    const part = body.links.find(l => l.name === link)!.parts[0]!;
+    const mesh = new Mesh(solid(part.s, part.d), material);
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.compose(new Vector3(...p.p), new Quaternion(...p.q), one).multiply(ownPlace(part));
+    mesh.updateMatrixWorld(true);
+    return mesh;
+  }
+  const start = pose(0), goal = pose(1), root = planarPose(0, 0, 0);
+  const armGoal = drawing(forearm, goal[forearm]!), chestGoal = drawing(chest, goal[chest]!);
+  // Witness actual mesh containment at the request independently of the collision model. In a
+  // closed mesh, three nonparallel rays from an interior vertex each cross an odd number of faces.
+  const vertices = armGoal.geometry.getAttribute('position'), point = new Vector3(), ray = new Raycaster();
+  const directions = [[.37, .58, .77], [-.58, .67, -.46], [.47, -.58, .667]].map(v => new Vector3(...v).normalize());
+  let interior = false;
+  for (let i = 0; i < vertices.count && !interior; i += 3) {
+    point.fromBufferAttribute(vertices, i).applyMatrix4(armGoal.matrixWorld);
+    interior = directions.every(d => {
+      ray.set(point, d);
+      const distances = ray.intersectObject(chestGoal, false).map(h => h.distance);
+      return distances.filter((t, j) => t > 1e-7 && (!j || t - distances[j - 1]! > 1e-7)).length % 2 === 1;
+    });
+  }
+  expect(interior).toBe(true);
+  const world = new SpatialContactWorld(), definition = articulatedRobotDef(id, body.links);
+  world.registerAgent(definition);
+  world.setAgentPose(id, root, start);
+  function move(from: Record<string, RigidPose>, to: Record<string, RigidPose>) {
+    const links = Object.fromEntries(Object.entries(from).map(([k, p]) => [k, {from: p, to: to[k]!}]));
+    return world.resolve([{id, root: {from: root, to: root}, links}]).agents.get(id)!;
+  }
+  // Reach the goal in increments smaller than 0.024 rad, as at the kitchen's 32 Hz physics clock.
+  let last = start, blocked: ReturnType<typeof move> | undefined, admittedSteps = 0;
+  for (let i = 1; i <= 80; ++i) {
+    const next = pose(i / 80), resolved = move(last, next);
+    if (resolved.fraction < 1) { blocked = resolved; break; }
+    last = next;
+    ++admittedSteps;
+  }
+  assert(blocked);
+  expect(admittedSteps).toBeGreaterThan(0);
+  expect(blocked.fraction).toBeGreaterThan(0);
+  expect(blocked.fraction).toBeLessThan(1);
+  const stopLink = kind === 'g1' ? 'left.wrist.yaw' : forearm;
+  expect(blocked.contacts.some(c => c.a.agent === id && c.b.agent === id &&
+    ((c.a.link === chest && c.b.link === stopLink) || (c.a.link === stopLink && c.b.link === chest)))).toBe(true);
+  const collisionShape = (name: string) => definition.links.find(l => l.id === name)!.shapes[0]!;
+  let fraction = blocked.fraction, accepted = pose((admittedSteps + fraction) / 80);
+  if (kind === 'optimus') {
+    // Adjacent fixed-angle knuckles touch. Chords between their world-space origins shorten the spacing.
+    const ring = 'left.hand.ring.mcp', little = 'left.hand.little.mcp', next = pose((admittedSteps + 1) / 80);
+    const chord = (name: string) => interpolatePose({from: last[name]!, to: next[name]!}, fraction);
+    expect(solidGap(collisionShape(ring), chord(ring), collisionShape(little), chord(little)).gap).toBeLessThan(-1e-7);
+    expect(Math.abs(solidGap(collisionShape(ring), accepted[ring]!, collisionShape(little), accepted[little]!).gap)).toBeLessThan(1e-9);
+  }
+  // The accepted motor fraction moves each link along a joint arc. Re-sweep that endpoint to certify it.
+  let refit = move(last, accepted);
+  for (let i = 0; i < 8 && refit.fraction < 1; ++i) {
+    fraction *= refit.fraction;
+    accepted = pose((admittedSteps + fraction) / 80);
+    refit = move(last, accepted);
+  }
+  expect(fraction).toBeGreaterThan(0);
+  expect(refit.fraction).toBe(1);
+  function minimumProjection(mesh: Mesh, axis: Vector3) {
+    const vertices = mesh.geometry.getAttribute('position');
+    let minimum = Infinity;
+    for (let i = 0; i < vertices.count; ++i) {
+      minimum = Math.min(minimum, point.fromBufferAttribute(vertices, i).applyMatrix4(mesh.matrixWorld).dot(axis));
+    }
+    return minimum;
+  }
+  // A plane separating every drawn vertex separates the actual triangles on both sides of the contact.
+  for (const name of new Set([forearm, stopLink])) {
+    const pa = accepted[name]!, pb = accepted[chest]!;
+    const normal = new Vector3(...solidGap(collisionShape(name), pa, collisionShape(chest), pb).n);
+    const gap = minimumProjection(drawing(name, pa), normal) + minimumProjection(drawing(chest, pb), normal.negate());
+    expect(gap).toBeGreaterThan(0);
+  }
+  expect(move(accepted, last).fraction).toBe(1);
+  for (let i = admittedSteps; i > 0; --i) expect(move(pose(i / 80), pose((i - 1) / 80)).fraction).toBe(1);
+});
+
+test('a reachable arm-dog grasp stops on its own moving steel before the wrist can fold through the chassis', () => {
+  const body = makers['quad-arm']!(false), id = 'arm-dog';
+  const definition = articulatedRobotDef(id, body.links), start = quadArmCommand(0);
+  const goal = quadArmReach([.32, .12, 0], .1)!;
+  expect(goal).toBeDefined();
+  const pose = (t: number) => {
+    const angles = start.angles.map((a, i) => a + (goal.angles[i]! - a) * t);
+    const opening = start.opening + (goal.opening - start.opening) * t;
+    const links = body.links.map(l => {
+      const angle = quadArmLinkAngle(l.name, angles, opening);
+      return angle === undefined ? l : {...l, turn: () => angle};
+    });
+    const rendered = frames({...body, links}).pose(0, new Matrix4());
+    return Object.fromEntries(links.map((l, i) => [l.name, poseFromThreeMatrix(rendered[i]!) ]));
+  };
+  const wrist = definition.links.find(l => l.id === 'arm.wrist.pitch')!.shapes[0]!;
+  const deck = definition.links.find(l => l.id === 'base')!.shapes[2]!;
+  const gap = (poses: ReturnType<typeof pose>) => solidGap(wrist, poses['arm.wrist.pitch']!, deck, poses.base!).gap;
+  expect(gap(pose(1))).toBeLessThan(-.024);
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0}), root = planarPose(0,0,0);
+  world.registerAgent(definition);
+  let before = pose(0);
+  world.setAgentPose(id, root, before);
+  const sweep = (a: typeof before, b: typeof before) => world.resolve([{id, root: {from:root, to:root},
+    links: Object.fromEntries(Object.entries(a).map(([k, from]) => [k, {from, to:b[k]!}]))}]).agents.get(id)!;
+  let arrested = false;
+  for (let i = 1; i <= 64; i++) {
+    const after = pose(i / 64), result = sweep(before, after);
+    if (result.fraction === 1) { before = after; continue; }
+    expect(i).toBeGreaterThan(1);
+    expect(result.contacts.some(c => c.a.agent === id && c.b.agent === id && c.a.link !== c.b.link)).toBe(true);
+    expect(gap(before)).toBeGreaterThan(0);
+    expect(sweep(before, pose((i - 2) / 64)).fraction).toBe(1);
+    arrested = true;
+    break;
+  }
+  expect(arrested).toBe(true);
+});
 
 test('the actual withdrawing P50 boot and moving arm-dog shank clear each other through the entire camera and service steps', async () => {
   const link = makers['quad-arm']!(false).links.find(l => l.name === 'fore.left.shank')!;

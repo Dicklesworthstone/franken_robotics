@@ -12,7 +12,10 @@
  * and of the fixture manifest. A three.js world point (x, y, z) is the kitchen point (x, -z, y).
  */
 import {type BufferGeometry, InstancedMesh, Matrix4, Mesh, Object3D, Quaternion, Vector3, Euler} from 'three';
+import {ConvexHull} from 'three/addons/math/ConvexHull.js';
 import type {Link, Part} from '../figures/bodies';
+import {isMesh, isOptimusShell} from '../figures/bodies';
+import {solid} from '../figures/three-kit';
 import type {ArchetypePhysicsSpec} from './frankensim_physics';
 
 export type Vec3 = [number, number, number];
@@ -36,11 +39,15 @@ export type ContactAgentKind = 'human' | 'robot' | 'vessel' | 'kinematic';
 export interface ContactLinkDef {
   id: string;
   shapes: SolidShape[];
+  /** Rigid body and the body on the other side of its joint, for articulated self contact. */
+  joint?: { body: string; parent: string | null };
 }
 export interface ContactAgentDef {
   id: string;
   kind: ContactAgentKind;
   links: ContactLinkDef[];
+  /** Specific CAD solids interlocked at a compound joint in its assembled pose. */
+  bearings?: Array<[string, number, string, number]>;
   /** `kinematic` agents are never clipped: the others yield to them. Defaults to `kinematic` for that kind. */
   authority?: 'yield' | 'kinematic';
   /** Keep slides on the floor plane. Defaults to true for humans and robots. */
@@ -308,6 +315,9 @@ interface Convex {
   rTop: number;
   rBot: number;
   pts: Float64Array | null;
+  hullEdges?: number[][];
+  supportVertex?: number;
+  hullBounds?: {center: Vec3; half: Vec3};
   /** Inflation of the core. */
   radius: number;
   /** Bounding sphere of the inflated solid in the owner frame. */
@@ -380,6 +390,15 @@ function compileShape(s: SolidShape): Convex {
       });
       const n = s.points.length;
       base.pts = pts;
+      base.hullEdges = cadHullEdges.get(s);
+      if (base.hullEdges) {
+        const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
+        for (const p of s.points) for (let j = 0; j < 3; j++) {
+          min[j] = Math.min(min[j]!, p[j]!); max[j] = Math.max(max[j]!, p[j]!);
+        }
+        const center = min.map((v,j) => (v + max[j]!) / 2) as Vec3;
+        base.hullBounds = {center, half: max.map((v,j) => v - center[j]!) as Vec3};
+      }
       base.radius = s.r ?? 0;
       base.bc = [cx / n, cy / n, cz / n];
       let br = 0;
@@ -412,11 +431,27 @@ function supportCore(cv: Convex, dx: number, dy: number, dz: number, out: number
     case K_HULL: {
       const pts = cv.pts!;
       let best = -Infinity, bi = 0;
-      for (let i = 0; i < pts.length; i += 3) {
-        const v = pts[i]! * dx + pts[i + 1]! * dy + pts[i + 2]! * dz;
-        if (v > best) {
-          best = v;
-          bi = i;
+      if (cv.hullEdges) {
+        // For a convex polytope a linear support function attains a global
+        // maximum wherever no incident edge ascends. Consecutive contact
+        // directions commonly start on the same face of the factory mesh.
+        let vertex = cv.supportVertex ?? 0;
+        bi = 3 * vertex;
+        best = pts[bi]! * dx + pts[bi + 1]! * dy + pts[bi + 2]! * dz;
+        for (;;) {
+          const previous = vertex;
+          for (const adjacent of cv.hullEdges[previous]!) {
+            const i = 3 * adjacent, v = pts[i]! * dx + pts[i + 1]! * dy + pts[i + 2]! * dz;
+            if (v > best) { best = v; vertex = adjacent; }
+          }
+          if (previous === vertex) break;
+        }
+        cv.supportVertex = vertex;
+        bi = 3 * vertex;
+      } else {
+        for (let i = 0; i < pts.length; i += 3) {
+          const v = pts[i]! * dx + pts[i + 1]! * dy + pts[i + 2]! * dz;
+          if (v > best) { best = v; bi = i; }
         }
       }
       out[o] = pts[bi]!; out[o + 1] = pts[bi + 1]!; out[o + 2] = pts[bi + 2]!;
@@ -474,6 +509,20 @@ function supportWorld(cv: Convex, pose: RigidPose | null, dx: number, dy: number
 /** World AABB of the inflated solid at a pose: [minx, miny, minz, maxx, maxy, maxz]. */
 function solidAabb(cv: Convex, pose: RigidPose | null, out: Float64Array, inflate = 0) {
   const r = cv.radius + inflate;
+  if (cv.kind === K_BOX || cv.hullBounds) {
+    // One transformed local bounding box covers the full CAD shell. GJK still
+    // takes support on the original hull when the broad-phase boxes overlap.
+    const center = cv.hullBounds?.center ?? cv.c, half = cv.hullBounds?.half ?? cv.a;
+    const c = pose ? transformPoint(pose, center) : center;
+    const q = pose && cv.q ? qMul(pose.q, cv.q) : pose?.q ?? cv.q;
+    const x = q?.[0] ?? 0, y = q?.[1] ?? 0, z = q?.[2] ?? 0, w = q?.[3] ?? 1;
+    const dx = Math.abs(1-2*(y*y+z*z))*half[0] + 2*Math.abs(x*y-z*w)*half[1] + 2*Math.abs(x*z+y*w)*half[2] + r;
+    const dy = 2*Math.abs(x*y+z*w)*half[0] + Math.abs(1-2*(x*x+z*z))*half[1] + 2*Math.abs(y*z-x*w)*half[2] + r;
+    const dz = 2*Math.abs(x*z-y*w)*half[0] + 2*Math.abs(y*z+x*w)*half[1] + Math.abs(1-2*(x*x+y*y))*half[2] + r;
+    out[0] = c[0]-dx; out[1] = c[1]-dy; out[2] = c[2]-dz;
+    out[3] = c[0]+dx; out[4] = c[1]+dy; out[5] = c[2]+dz;
+    return;
+  }
   if (cv.kind === K_POINT || cv.kind === K_SEGMENT) {
     const first = cv.kind === K_POINT ? cv.c : cv.a;
     const a = pose ? transformPoint(pose, first) : first;
@@ -912,6 +961,10 @@ function gapBetween(gjk: Gjk, A: Convex, PA: RigidPose | null, B: Convex, PB: Ri
   const u = [0, 0, 0];
   const depth = gjk.penetration(A, PA, B, PB, [hx, hy, hz], u, pa, pb);
   const nx = -u[0]!, ny = -u[1]!, nz = -u[2]!;
+  // A nearly coplanar simplex can select the penetration path for disjoint
+  // solids. Negative support depth proves a separating plane. Use its actual
+  // support witnesses and keep any rounded skins in the surface-gap result.
+  if (depth < -1e-12) return gapAlong(A, PA, B, PB, [nx, ny, nz], out);
   out.gap = -depth - A.radius - B.radius;
   out.coresOverlap = true;
   out.n = [nx, ny, nz];
@@ -956,6 +1009,7 @@ interface ShapeRec {
   link?: string;
   node?: string;
   index: number;
+  bearings?: Set<ShapeRec>;
   /** Farthest point of the solid from its owner's origin (agent links; fixtures do not turn). */
   reach?: number;
   /** Hinge mount whose bearing region holds this fixture solid. */
@@ -978,6 +1032,7 @@ interface AgentState {
   kinematic: boolean;
   planar: boolean;
   links: Map<string, ShapeRec[]>;
+  joints: Map<string, NonNullable<ContactLinkDef['joint']>>;
   /** Largest distance of any of a link's solids from the link origin. */
   reach: Map<string, number>;
   committed: Map<string, RigidPose> | null;
@@ -1005,6 +1060,9 @@ interface Body {
   axis: Vec3;
   linkId: string;
   agentId: string;
+  joint?: ContactLinkDef['joint'];
+  /** Shared-frame displacement, calculated once for overlapping internal pairs. */
+  displacement?: RigidPose;
 }
 interface Group {
   id: string;
@@ -1280,8 +1338,10 @@ export class SpatialContactWorld {
 
   registerAgent(def: ContactAgentDef) {
     const links = new Map<string, ShapeRec[]>();
+    const joints = new Map<string, NonNullable<ContactLinkDef['joint']>>();
     const reach = new Map<string, number>();
     for (const link of def.links) {
+      if (link.joint) joints.set(link.id, link.joint);
       const recs = link.shapes.map((shape, index): ShapeRec => {
         const cv = compileShape(shape);
         return {cv, agent: def.id, link: link.id, index, reach: Math.hypot(...cv.bc) + cv.br};
@@ -1290,12 +1350,18 @@ export class SpatialContactWorld {
       reach.set(link.id, recs.reduce((m, r) => Math.max(m, r.reach!), 0));
     }
     const prior = this.agents.get(def.id);
+    for (const [a, i, b, j] of def.bearings ?? []) {
+      const one = links.get(a)![i]!, two = links.get(b)![j]!;
+      (one.bearings ??= new Set()).add(two);
+      (two.bearings ??= new Set()).add(one);
+    }
     const kinematic = (def.authority ?? (def.kind === 'kinematic' ? 'kinematic' : 'yield')) === 'kinematic';
     this.agents.set(def.id, {
       def,
       kinematic,
       planar: def.planar ?? (def.kind === 'human' || def.kind === 'robot'),
       links,
+      joints,
       reach,
       committed: prior?.committed ?? null,
       committedRoot: prior?.committedRoot ?? null,
@@ -1835,28 +1901,34 @@ export class SpatialContactWorld {
   }
 
   /**
-   * Pairs between a carried vessel and its own carrier's link, when its carrier is swept (`sweepsCarried`). They are
-   * swept within the group like fixture pairs: a contact stops the whole group. A link that holds the vessel still over
-   * the step (the same relative pose at both ends) cannot meet it anew and is left out.
+   * A joint can drive one link into another while the base stays still. Sweep distinct robot bodies and
+   * carried loads in the same group. The earliest impact limits their shared articulation fraction.
    */
-  private carrierPairs(bodies: Body[], groups: Group[], i: number, j: number, out: ShapePair[][]) {
+  private internalPairs(bodies: Body[], groups: Group[], i: number, j: number, out: ShapePair[][]) {
     const P = bodies[i]!, Q = bodies[j]!;
     const g = groups[P.group]!;
     if (!g.moving || g.kinematic) return;
     let vi: number, li: number;
-    if (this.agents.get(P.agentId)?.carrier === Q.agentId) [vi, li] = [i, j];
-    else if (this.agents.get(Q.agentId)?.carrier === P.agentId) [vi, li] = [j, i];
-    else return;
-    if (!this.sweepsCarried(bodies[li]!.agentId)) return;
+    if (P.agentId === Q.agentId) {
+      if (!P.joint || !Q.joint || P.joint.body === Q.joint.body) return;
+      [vi, li] = [i, j];
+    } else {
+      if (this.agents.get(P.agentId)?.carrier === Q.agentId) [vi, li] = [i, j];
+      else if (this.agents.get(Q.agentId)?.carrier === P.agentId) [vi, li] = [j, i];
+      else return;
+      if (!this.sweepsCarried(bodies[li]!.agentId)) return;
+    }
     const V = bodies[vi]!, L = bodies[li]!;
     if (!overlaps(V.aabb, L.aabb)) return;
-    const r0 = composePose(invertPose(V.from), L.from), r1 = composePose(invertPose(V.to), L.to);
+    const r0 = V.displacement ??= composePose(V.to, invertPose(V.from));
+    const r1 = L.displacement ??= composePose(L.to, invertPose(L.from));
     const still = Math.hypot(r1.p[0] - r0.p[0], r1.p[1] - r0.p[1], r1.p[2] - r0.p[2]) < 1e-9 && quatAngle(r0.q, r1.q) < 1e-9;
     if (still) return;
     V.shapes.forEach((sv, si) => {
       const boxV = V.shapeAabbs[si]!;
       if (!overlaps(boxV, L.aabb)) return;
       L.shapes.forEach((sl, sj) => {
+        if (sv.bearings?.has(sl)) return;
         if (!overlaps(boxV, L.shapeAabbs[sj]!)) return;
         if (this.ignored.length && this.exempt(sv, sl)) return;
         const pair: ShapePair = {bi: vi, si, bj: li, sj, solid: null, tau: NaN, initialOverlap: false};
@@ -1906,7 +1978,8 @@ export class SpatialContactWorld {
         const sign = shortestTurnSign(lm.from.q, lm.to.q, quatDot(lm.from.q, lm.to.q));
         const axis: Vec3 = theta > 0 && tl > 1e-15 ? [sign * turn[0] / tl, sign * turn[1] / tl, sign * turn[2] / tl] : [0, 0, 0];
         g.bodies.push(bodies.length);
-        bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, theta, reach, aabb, shapeAabbs, axis, linkId, agentId});
+        bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, theta, reach, aabb, shapeAabbs, axis,
+          linkId, agentId, joint: this.agents.get(agentId)!.joints.get(linkId)});
       };
       for (const [linkId, lm] of m.links) addBody(id, linkId, a.links.get(linkId)!, lm, a.reach.get(linkId)!);
       for (const [vid, lm] of m.carried) {
@@ -1973,7 +2046,9 @@ export class SpatialContactWorld {
         const B = bodies[bj]!;
         if (B.aabb[0]! > A.aabb[3]!) break;
         if (A.group === B.group) {
-          if (this.carrierContact || this.sweptCarriers.size) this.carrierPairs(bodies, groups, bi, bj, staticPairs);
+          if (A.agentId === B.agentId ? A.joint && B.joint : this.carrierContact || this.sweptCarriers.size) {
+            this.internalPairs(bodies, groups, bi, bj, staticPairs);
+          }
           continue;
         }
         const ga = groups[A.group]!, gb = groups[B.group]!;
@@ -2192,6 +2267,10 @@ export class SpatialContactWorld {
         // Held along the exit direction at the depth it started with.
         pair.sep = [g0.n[0], g0.n[1], g0.n[2]];
         pair.tau = g0.gap - 1e-5;
+      } else if (B && A.agentId === B.agentId && g0.gap >= 0) {
+        // Machined links and neighbouring fingers routinely have sub-millimetre working clearances.
+        // Sweep to their actual surfaces; the clearance kept from an aisle fixture would jam these parts.
+        pair.tau = 0;
       } else if (g0.gap >= this.skin + this.floor) {
         pair.tau = this.skin;
       } else if (g0.gap - this.floor >= this.floor) {
@@ -2327,6 +2406,10 @@ function separatingLinkTurns(
     poseAt(a, ga, start + h, endA);
     poseAt(b, gb, start + h, endB);
     const last = gapAlong(ca, endA, cb, endB, normal, support).gap;
+    // A nearly constant bearing clearance can be certified even when neither
+    // end is opening. Every point-pair lies above its endpoint chord minus
+    // K*h*h/8, so this also covers a closest vertex changing mid-swing.
+    if (Math.min(initial, last) - curvature * h * h / 8 > level + 1e-10) return h;
     // A chord rising this much guarantees the initial clearance for every s in [0,h].
     if (last - initial >= .5 * curvature * h * h + 1e-10) return h;
   }
@@ -2871,6 +2954,49 @@ export function bodyLinkShapes(link: Link): SolidShape[] {
   return shapes;
 }
 
+/** Register the same link solids the kitchen poses, with welded parts sharing their physical body. */
+export function articulatedRobotDef(id: string, links: readonly Link[]): ContactAgentDef {
+  const bodies: NonNullable<ContactLinkDef['joint']>[] = [];
+  const solids: ContactLinkDef[] = [];
+  const bind = new Map<string, RigidPose>(), named = new Map<string, NonNullable<ContactLinkDef['joint']>>();
+  const bearings: NonNullable<ContactAgentDef['bearings']> = [];
+  const axes = {x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1)};
+  for (const link of links) {
+    const parent = bodies[link.parent], shapes = bodyLinkShapes(link);
+    const joint = parent && link.joint === 'fixed' ? parent :
+      {body: link.name, parent: parent?.body ?? null};
+    bodies.push(joint);
+    named.set(joint.body, joint);
+    const rotation = new Quaternion().setFromEuler(new Euler(...(link.set ?? [0, 0, 0])));
+    if (link.joint === 'x' || link.joint === 'y' || link.joint === 'z') {
+      rotation.multiply(new Quaternion().setFromAxisAngle(axes[link.joint], link.turn?.(0) ?? 0));
+    }
+    const local: RigidPose = {p: [...link.at], q: [rotation.x, rotation.y, rotation.z, rotation.w]};
+    bind.set(link.name, parent ? composePose(bind.get(links[link.parent]!.name)!, local) : local);
+    if (shapes.length) solids.push({id: link.name, shapes, joint});
+  }
+  const seatOf = (joint: NonNullable<ContactLinkDef['joint']>) => {
+    const name = joint.body.replace(/\.(pitch|yaw|roll)$/, '');
+    let parent = joint.parent;
+    while (parent && parent.replace(/\.(pitch|yaw|roll)$/, '') === name) parent = named.get(parent)!.parent;
+    return parent;
+  };
+  for (const [i, a] of solids.entries()) for (const b of solids.slice(i + 1)) {
+    const ja = a.joint!, jb = b.joint!;
+    // Two serial axes can share one bearing block. Only the solids already engaged at that
+    // interface mate; a forearm, an opposite limb, and the rest of either housing still collide.
+    if (!(ja.parent === jb.body || jb.parent === ja.body || seatOf(ja) === jb.body || seatOf(jb) === ja.body ||
+          (ja.parent && named.get(ja.parent)?.parent === jb.body) ||
+          (jb.parent && named.get(jb.parent)?.parent === ja.body))) continue;
+    for (const [ai, sa] of a.shapes.entries()) for (const [bi, sb] of b.shapes.entries()) {
+      // An assembled journal can also have a very small running clearance. The arm-dog
+      // elbow race has a 7.6 µm gap to its cowl throughout the calibrated swing.
+      if (solidGap(sa, bind.get(a.id)!, sb, bind.get(b.id)!).gap <= 1e-5) bearings.push([a.id, ai, b.id, bi]);
+    }
+  }
+  return {id, kind: 'robot', links: solids, bearings};
+}
+
 /**
  * Indices, within `bodyLinkShapes(link)`, of the solids that come from the parts `pick` chooses: a measured pad such
  * as the knit fingertip of an Optimus digit (`p => p.m === 'knit'`) or the rubber palm of a G1 hand, for a selector's
@@ -2888,6 +3014,39 @@ export function bodyLinkShapeIndices(link: Link, pick: (part: Part, index: numbe
   return out;
 }
 
+const cadHullEdges = new WeakMap<SolidShape, number[][]>();
+const shellHulls = new WeakMap<BufferGeometry, {points: Vec3[]; edges: number[][]}>();
+const placedShells = new WeakMap<Part, {geometry: BufferGeometry; shape: SolidShape}>();
+function cadShellHull(part: Part, pose: RigidPose): SolidShape {
+  const geometry = solid(part.s, part.d);
+  const placed = placedShells.get(part);
+  if (placed?.geometry === geometry) return placed.shape;
+  let hull = shellHulls.get(geometry);
+  if (!hull) {
+    const positions = geometry.getAttribute('position');
+    const vertices = Array.from({length: positions.count}, (_, i) => new Vector3().fromBufferAttribute(positions, i));
+    const geometryHull = new ConvexHull().setFromPoints(vertices), indices = new Map<Vector3, number>();
+    const points: Vec3[] = [], neighbours: Set<number>[] = [];
+    const index = (p: Vector3) => {
+      const existing = indices.get(p);
+      if (existing !== undefined) return existing;
+      const i = points.length;
+      indices.set(p, i); points.push([p.x, p.y, p.z]); neighbours.push(new Set());
+      return i;
+    };
+    for (const {edge} of geometryHull.faces) {
+      const a = index(edge.vertex.point), b = index(edge.next.vertex.point), c = index(edge.prev.vertex.point);
+      neighbours[a]!.add(b).add(c); neighbours[b]!.add(a).add(c); neighbours[c]!.add(a).add(b);
+    }
+    hull = {points, edges: neighbours.map(e => [...e])};
+    shellHulls.set(geometry, hull);
+  }
+  const shape: SolidShape = {kind: 'hull', points: hull.points.map(p => transformPoint(pose, p))};
+  if (hull.points.length >= 48) cadHullEdges.set(shape, hull.edges);
+  placedShells.set(part, {geometry, shape});
+  return shape;
+}
+
 function partShapes(part: Part): SolidShape[] {
   const tq = new Quaternion().setFromEuler(new Euler(...(part.r ?? [0, 0, 0])));
   const q: Quat = [tq.x, tq.y, tq.z, tq.w];
@@ -2897,12 +3056,18 @@ function partShapes(part: Part): SolidShape[] {
     kind: 'cylinder', c, q: qNorm(qMul(q, Q_Z_TO_Y)), halfHeight: length / 2, rTop, rBottom,
   });
   const s = String(part.s);
+  if (isMesh(part.s) || isOptimusShell(part.s) || part.s === 'pod') return [cadShellHull(part, {p: c, q})];
   switch (s) {
     case 'box':
-    case 'pillow':
-    case 'panel':
     case 'hull':
       return [{kind: 'box', c, q, half: [d[0] / 2, d[1] / 2, d[2] / 2]}];
+    case 'pillow':
+    case 'panel': {
+      // RoundedBoxGeometry on the drawn palm leaves room for the knuckles to
+      // curl. A sharp box fills those rounded corners and arrests the wrist.
+      const r = Math.min(...d) * (s === 'pillow' ? 0.42 : 0.2);
+      return [{kind: 'box', c, q, half: [d[0] / 2 - r, d[1] / 2 - r, d[2] / 2 - r], r}];
+    }
     case 'ball':
       return [{kind: 'sphere', c, r: d[0]}];
     case 'ovoid':

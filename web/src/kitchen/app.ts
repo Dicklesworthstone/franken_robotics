@@ -936,7 +936,7 @@ async function captureOnboard(robotId: string, stream?: CrewCamera) {
   const generation = (stream?.camera ?? opticalStream).generation;
   // Bind the pixels to the accepted pose before the asynchronous GPU copy or a roster change.
   const exposure = stream ? {tick: controller.tick, timeS: controller.sim_time_s} : undefined;
-  const {readback} = await activeView.renderFpv(onboard, exposure?.tick);
+  const {readback} = await activeView.renderFpv(onboard, exposure?.tick, stream?.camera ?? opticalStream);
   const pending = (readback as Promise<Uint8Array>)
     .then((pixels) => {
       const current = stream
@@ -963,10 +963,10 @@ async function captureCrew(captureS: number) {
   for (const [id, stream] of due) {
     if (!socket || socket.bufferedAmount >= 525_000) break;
     await captureOnboard(id, stream);
-    // Each WebGPU copy has its own staging buffer. Submit the other eyes at this
-    // same physics tick while already issued copies are mapping back to the CPU.
-    if (view.route === 'webgpu' && fpvReadPending) reads.push(fpvReadPending);
-    else await fpvReadPending;
+    // Native GL fences and WebGPU copies can map while the next eye draws. The
+    // FrankenThreeD GL facade already orders the transfers on its device queue.
+    if (view.route === 'webgl') await fpvReadPending;
+    else if (fpvReadPending) reads.push(fpvReadPending);
   }
   await Promise.all(reads);
 }

@@ -224,8 +224,8 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
       target = route === 'webgpu'
         ? new gpuThree.RenderTarget(FPV_SIZE, FPV_SIZE, targetOptions)
         : new THREE.WebGLRenderTarget(FPV_SIZE, FPV_SIZE, targetOptions);
-      const fpvBuffer = new Uint8Array(FPV_SIZE * FPV_SIZE * 4);
-      async function renderFpv(view, exposureTick) {
+      const eyeBuffers = new WeakMap();
+      async function renderFpv(view, exposureTick, sensor = view) {
         const map = renderer.shadowMap, mask = view.layers.mask;
         const samePose = Number.isSafeInteger(exposureTick) && exposureTick >= 0 && map.enabled &&
           (route === 'webgpu' || route === 'webgl' && map.autoUpdate);
@@ -252,9 +252,19 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
             });
             if (shareable && lights.length) previousEye = {tick: exposureTick, mask, type: map.type, lights};
           }
-          const readback = route === 'webgpu'
-            ? renderer.readRenderTargetPixelsAsync(target, 0, 0, FPV_SIZE, FPV_SIZE)
-            : renderer.readRenderTargetPixelsAsync(target, 0, 0, FPV_SIZE, FPV_SIZE, fpvBuffer);
+          let buffer;
+          if (route !== 'webgpu') {
+            // A pending GL read writes into the supplied array. Give each sensor
+            // its own destination even when several exposures use the same camera object.
+            buffer = eyeBuffers.get(sensor);
+            if (!buffer) {
+              buffer = new Uint8Array(FPV_SIZE * FPV_SIZE * 4);
+              eyeBuffers.set(sensor, buffer);
+            }
+          }
+          const readback = buffer
+            ? renderer.readRenderTargetPixelsAsync(target, 0, 0, FPV_SIZE, FPV_SIZE, buffer)
+            : renderer.readRenderTargetPixelsAsync(target, 0, 0, FPV_SIZE, FPV_SIZE);
           return {readback};
         } finally {
           renderer.setRenderTarget(null);

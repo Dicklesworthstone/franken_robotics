@@ -1,4 +1,4 @@
-// bun tools/kitchen_demo/verify_equipment.mjs [--renderer webgl2|webgpu] [--out directory] [--bake-contacts]
+// bun tools/kitchen_demo/verify_equipment.mjs [--renderer webgl2|webgl|webgpu] [--out directory] [--bake-contacts]
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -7,7 +7,7 @@ import {parseArgs} from 'node:util';
 import {kitchenPage} from '../../web/src/kitchen/page.ts';
 
 const {values} = parseArgs({options: {renderer: {type: 'string', default: 'webgl2'}, out: {type: 'string'}, 'bake-contacts': {type: 'boolean'}}});
-assert(['webgl2', 'webgpu'].includes(values.renderer), 'Choose webgl2 or webgpu');
+assert(['webgl2', 'webgl', 'webgpu'].includes(values.renderer), 'Choose webgl2, webgl or webgpu');
 const web = resolve(import.meta.dir, '../../web'), root = resolve(web, 'static');
 const require = createRequire(new URL('../../web/package.json', import.meta.url));
 const {chromium} = require('playwright-core');
@@ -409,6 +409,36 @@ try {
     range.visible = false;
     const withoutRange = await pixels();
     range.visible = true;
+    // The crew reuses one posed camera. Queuing the next eye while an earlier
+    // copy maps must preserve three distinct images from the same physical tick.
+    const poses = [
+      [[13.23, 1.50, -8.00], [14.50, .84, -8.36]],
+      [[13.37, 1.44, -9.63], [14.54, 1.0, -10.43]],
+      [[7.65, 1.72, -1.85], [4.85, 1.10, -2.71]],
+    ];
+    const sensors = poses.map(() => ({}));
+    async function crewPixels(overlap, tick) {
+      const captured = [], started = performance.now();
+      for (const [i, [eye, aim]] of poses.entries()) {
+        camera.position.fromArray(eye);
+        camera.lookAt(...aim);
+        const {readback} = await view.renderFpv(camera, tick, sensors[i]);
+        captured.push(overlap ? readback : await readback);
+      }
+      const frames = await Promise.all(captured);
+      return {ms: performance.now() - started, frames};
+    }
+    const reference = (await crewPixels(false, 1)).frames.map(bytes => bytes.slice());
+    const same = (a, b) => a.length === b.length && a.every((v, i) => b[i] === v);
+    check(reference.every((bytes, i) => reference.slice(i + 1).every(other => !same(bytes, other))),
+      'The three camera poses must see different views');
+    const eyeCopiesMs = {sequential: [], overlapping: []};
+    for (const [i, overlap] of [true, false, false, true, true, false].entries()) {
+      const result = await crewPixels(overlap, i + 2);
+      check(new Set(result.frames.map(bytes => bytes.buffer)).size === sensors.length &&
+        result.frames.every((bytes, k) => same(bytes, reference[k])), 'A crew read changed pixels or shared its destination');
+      eyeCopiesMs[overlap ? 'overlapping' : 'sequential'].push(result.ms);
+    }
     let drawn = 0;
     for (let i = 0; i < withRange.length; i += 4) {
       if (Math.abs(withRange[i] - withoutRange[i]) + Math.abs(withRange[i + 1] - withoutRange[i + 1]) +
@@ -552,7 +582,7 @@ try {
     return {route: view.route, fixtures, clearPortalRays, closedFasciaRays, travel, blocked, released, leafError, closerError,
       rackSweeps: {post: striking.fraction, channel: clearing.fraction, runner: slide.fraction, between: betweenSlides.fraction},
       rollingRack: {start: rollingStart, arrested, end: rollingEnd, obstructionHeightM: overhead.position.y},
-      gasW: measured.gasW, panW: measured.panW, litPorts: ports.count, eyePixels: drawn,
+      gasW: measured.gasW, panW: measured.panW, litPorts: ports.count, eyePixels: drawn, eyeCopiesMs,
       steamCondensationW: closed.combi.steamCondensationW, steamPixels};
   }, {route: values.renderer, bake: values['bake-contacts'], packUrl: contactPack});
   assert.deepEqual(errors, []);

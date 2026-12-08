@@ -362,7 +362,7 @@ for (const side of ["right", "left"] as const) test("the loaded Optimus clears i
   expect(arrest).toBe(true);
 }, 30000);
 
-function maneuver(kind: "optimus" | "g1", wet: boolean) {
+function maneuver(kind: "optimus" | "g1", wet: boolean, hz: number) {
   const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");
   const id = kind + "-01";
   for (const other of [...fleet.robots]) if (other.id !== id) fleet.removeRobot(other.id);
@@ -384,8 +384,9 @@ function maneuver(kind: "optimus" | "g1", wet: boolean) {
   let old = start, dry = 0, nominal = 0, drySamples = 0, nominalSamples = 0;
   let saturated = 0, slipping = 0, swing = 0, maxLoss = 0, maxYawSpeed = 0, pinError = 0, limitError = 0, worstRate = 0;
   let openLoopChecks = 0, excessYaw = 0;
-  for (let i = 1; i <= 100; i++) {
-    const dt = 1 / 50, packet = fleet.step(dt, noPrediction), r = packet.robots[0]!;
+  const dt = 1 / hz;
+  for (let i = 1; i <= 2 * hz; i++) {
+    const packet = fleet.step(dt, noPrediction), r = packet.robots[0]!;
     expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
     const c = r.mechanics.contact, angles = r.joints.leg_angles_rad!;
     expect(Object.keys(angles).length).toBe(12);
@@ -457,8 +458,9 @@ for (const kind of ["g1", "optimus"] as const) {
     expect(reachedFullGait).toBe(true);
     expect(reverseM).toBeGreaterThan(0.4);
   });
-  test(kind + " steers its actual planted shoes through a native turn while lifting the swing foot", () => {
-    const r = maneuver(kind, false);
+  const cadences = kind === "g1" ? [50, 30, 32] : [50];
+  test.each(cadences)(kind + " steers its actual planted shoes through a native turn while lifting the swing foot at %i Hz", hz => {
+    const r = maneuver(kind, false, hz);
     expect(r.maxYawSpeed).toBeGreaterThan(1.3);
     expect(r.swing).toBeGreaterThan(0.035);
     expect(r.drySamples).toBeGreaterThan(20);
@@ -467,12 +469,14 @@ for (const kind of ["g1", "optimus"] as const) {
     expect(r.dry / r.drySamples).toBeLessThan(0.15 * r.nominal / r.nominalSamples);
     if (kind === "optimus") expect(r.pinError).toBeLessThan(2e-7);
     else {
+      // The initial acceleration still exceeds the G1's dry traction limit.
+      expect(r.maxLoss).toBeGreaterThan(0.2);
       expect(r.limitError).toBeLessThan(1e-8);
       expect(r.worstRate).toBeLessThanOrEqual(1.000001);
     }
   });
-  test(kind + " preserves native traction clipping and measurable CAD travel on a real spill", () => {
-    const r = maneuver(kind, true);
+  test.each(cadences)(kind + " preserves native traction clipping and measurable CAD travel on a real spill at %i Hz", hz => {
+    const r = maneuver(kind, true, hz);
     expect(r.maxLoss).toBeGreaterThan(0.2);
     expect(r.saturated).toBeGreaterThan(4);
     expect(r.slipping).toBeGreaterThan(0.015);

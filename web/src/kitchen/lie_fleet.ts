@@ -1640,6 +1640,18 @@ export class CommissaryFleetController {
       let out!: Float64Array;
       const peakContacts = this.robots.map(() => ({ force: 0, x: 0, y: 0 }));
       for (let sub = 0; sub < NUM_SUBSTEPS; sub++) {
+        // The G1's stance servo takes one velocity command per control frame.
+        // The native drive divides each requested velocity change by subDt to
+        // obtain its force. Give it only the change due in this substep so an
+        // attainable frame command cannot spuriously release the planted shoes.
+        const remaining = NUM_SUBSTEPS - sub;
+        for (const [i, robot] of this.robots.entries()) {
+          if (robot.archetype_id !== "g1") continue;
+          const bi = i * IN_STRIDE, cmd = (robot as any)._pendingCmd;
+          bodyIn[bi + 17] = bodyIn[bi + 4]! + (cmd.cmdVx - bodyIn[bi + 4]!) / remaining;
+          bodyIn[bi + 18] = bodyIn[bi + 5]! + (cmd.cmdVy - bodyIn[bi + 5]!) / remaining;
+          bodyIn[bi + 19] = bodyIn[bi + 6]! + (cmd.cmdWz - bodyIn[bi + 6]!) / remaining;
+        }
         const outlines: number[] = [];
         for (const [i, previous] of articulatedBodies) {
           const r = this.robots[i]!;

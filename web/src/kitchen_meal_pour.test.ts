@@ -1,7 +1,8 @@
 import {expect,test} from "bun:test";
-import {Quaternion,Vector3} from "three";
+import {InstancedMesh,Matrix4,Quaternion,Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {MealProps} from "./kitchen/meal_props";
+import {stockpotOpening} from "./kitchen/meal_pot_filler";
 import {KitchenMealService,mealStations,type MealRole} from "./kitchen/meal_service";
 import {measureKitchenLab} from "./kitchen/meal_thermal";
 import {ServiceContacts,visibleSolids} from "./kitchen/meal_contacts";
@@ -21,8 +22,14 @@ const lab=measureKitchenLab(wasm);
 const ready=()=>MealProps.load(stations,id=>read("meal/"+id+".glb"));
 const asPose=(p:Vector3)=>planarPose(p.x,-p.z,0,p.y);
 
-for(const {role,covered} of [{role:"cook",covered:false},{role:"humanoid",covered:false},{role:"cook",covered:true}] as const){
-  const name=covered?"an actual closed stockpot lid refuses every released parcel and preserves the full outside mass":
+for(const {role,setup} of [{role:"cook",setup:"open"},{role:"humanoid",setup:"open"},
+  {role:"cook",setup:"closed"},{role:"cook",setup:"partial"},{role:"cook",setup:"parked"},
+  {role:"cook",setup:"pot moved"}] as const){
+  const covered=setup==="closed"||setup==="pot moved";
+  const name=setup==="closed"?"an actual closed stockpot lid refuses every released parcel and preserves the full outside mass":
+    setup==="partial"?"a partly covered kettle catches only chopped pieces whose paths clear the lid":
+    setup==="parked"?"the visible lid parked beside the kettle leaves all four chopped vegetables a clear path":
+    setup==="pot moved"?"moving the open kettle away from the tipping rest prevents the chopped vegetables entering it":
     role+" tips the accepted carrier on its surveyed rest and returns it only after the airborne mass enters the open pot";
   test(name,async()=>{
     const props=await ready(),batch=new KitchenMealService(stations,lab,"hybrid");
@@ -30,8 +37,17 @@ for(const {role,covered} of [{role:"cook",covered:false},{role:"humanoid",covere
     batch.completed.add("knife");batch.lots.produce.holder=role;props.update(batch);
     const world=new SpatialContactWorld({skin_m:0.0015});
     world.addFixturesFromGltf(await read("assets/commissary_catering_3200.glb"));
+    let deckY=0,checkedLanding=false;
     for(const prop of props.physical(batch).filter(p=>p.id==="stockpot-soup"||p.id==="soup-tipping-rest")){
-      if(covered&&prop.id==="stockpot-soup")prop.mesh.getObjectByName("asset_nsf_stockpot_20qt_lid")!.traverse(node=>{node.visible=true;});
+      if(prop.id==="stockpot-soup"){
+        deckY=stockpotOpening(prop.mesh,"20qt").fixtureFloor;
+        const lid=prop.mesh.getObjectByName("asset_nsf_stockpot_20qt_lid")!;
+        if(setup==="closed"||setup==="partial"||setup==="parked")lid.traverse(node=>{node.visible=true;});
+        if(setup==="partial")lid.position.x+=0.16;
+        if(setup==="parked")lid.position.x+=0.45;
+        if(setup==="pot moved")prop.mesh.position.x+=0.60;
+        prop.mesh.updateWorldMatrix(true,true);
+      }
       world.registerAgent(vesselAgentDef(prop.id,[0,0,0],visibleSolids(prop.mesh)));
       world.detachVessel(prop.id,kitchenLocalPoseFromThreeMatrix(prop.mesh.matrixWorld));
     }
@@ -67,6 +83,20 @@ for(const {role,covered} of [{role:"cook",covered:false},{role:"humanoid",covere
       const accepted=props.cargoGripWorld("produce",new Vector3(),role)!;
       // This fixture supplies the accepted pinch exactly. The live workcell supplies accepted staff/motor FK.
       const report=pour.observe(dt,amount,role,accepted);
+      if(setup==="pot moved"&&!checkedLanding&&report.spilledKg>0){
+        const transform=new Matrix4();
+        let gap=Infinity;
+        for(const mesh of pour.piecesInWorld.children){
+          if(!(mesh instanceof InstancedMesh))continue;
+          for(let i=0;i<mesh.count;i++){
+            mesh.getMatrixAt(i,transform);transform.premultiply(mesh.matrixWorld);
+            const bottom=mesh.geometry.boundingBox!.clone().applyMatrix4(transform).min.y;
+            gap=Math.min(gap,Math.abs(bottom-deckY));
+          }
+        }
+        expect(gap).toBeLessThan(0.000005);
+        checkedLanding=true;
+      }
       if(report.airborneKg>1e-7&&!firstRelease){firstRelease=true;expect(report.receivedKg).toBe(0);}
       if(report.airborneKg>0)expect(report.onTrayKg).toBeLessThan(amount-1e-9);
       maxAir=Math.max(maxAir,report.airborneKg);delta+=report.enteredKg;
@@ -76,7 +106,13 @@ for(const {role,covered} of [{role:"cook",covered:false},{role:"humanoid",covere
       receipt=JSON.stringify({phase:plan.phase,report,lastContact,accepted:actual,role});
       if(report.complete){positioned=true;break;}
     }
+    if(setup==="partial"){
+      expect(positioned).toBe(false);expect(firstRelease).toBe(true);
+      expect(delta,receipt).toBeGreaterThan(0);expect(spilled,receipt).toBeGreaterThan(0);
+      expect(delta+spilled).toBeCloseTo(amount,10);expect(pour.onTray).toBe(0);return;
+    }
     if(covered){
+      if(setup==="pot moved")expect(checkedLanding).toBe(true);
       expect(positioned).toBe(false);expect(firstRelease).toBe(true);expect(delta).toBe(0);
       expect(spilled).toBeCloseTo(amount,10);expect(pour.onTray).toBe(0);
       expect(pour.plan(role).phase).toBe("drain");return;

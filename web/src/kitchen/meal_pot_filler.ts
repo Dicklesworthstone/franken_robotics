@@ -1,5 +1,4 @@
 import { Box3, Mesh, Object3D, Raycaster, Triangle, Vector3 } from "three";
-import { stockpotOpening } from "./meal_pour";
 import type { ContactPoint } from "./spatial_contacts";
 
 // Rated single-temperature outlet on the T&S B-0592-LF20. The kitchen uses the same
@@ -33,9 +32,39 @@ export interface PotFillReading {
   supplyC: number;
 }
 
+/** The FrankenSim catalog builds a 20-sided inner wall at 95.5% of the outer radius. */
+export function stockpotOpening(pot: Object3D, size: "8qt" | "20qt") {
+  let body: Mesh | undefined;
+  pot.traverse((node) => {
+    if (
+      !body && node instanceof Mesh && node.material.name === "brushed_ss304" &&
+      !node.name.toLowerCase().includes("lid")
+    ) body = node;
+  });
+  const lid = pot.getObjectByName("asset_nsf_stockpot_" + size + "_lid");
+  if (!body || !lid) throw new Error("Missing catalog stockpot body or lid: " + size);
+  body.geometry.computeBoundingBox();
+  body.updateWorldMatrix(true, false);
+  const bounds = body.geometry.boundingBox!, middle = bounds.getCenter(new Vector3());
+  const mouth = body.localToWorld(middle.clone().setY(bounds.max.y));
+  const floorWorld = body.localToWorld(middle.setY(bounds.min.y));
+  const fixtureFloor = floorWorld.y, bottomLocal = pot.worldToLocal(floorWorld);
+  const radius = (bounds.max.x - bounds.min.x) / 2;
+  return {
+    body,
+    mouth,
+    bottomLocal,
+    fixtureFloor,
+    radius,
+    lid,
+    apothem: radius * 0.955 * Math.cos(Math.PI / 20),
+  };
+}
+
 /** Follow a parcel to the inner wall of the actual catalog vessel, including a displaced lid. */
 export class StockpotInlet {
   private readonly mouthLocal: Vector3;
+  private readonly lipLocal: Vector3;
   private readonly local = new Vector3();
   private readonly previous = new Vector3();
   private readonly direction = new Vector3();
@@ -45,13 +74,15 @@ export class StockpotInlet {
   private readonly end = new Vector3();
   private readonly swept = new Box3();
   private readonly bounds = new Box3();
+  private readonly lidBounds = new Box3();
   private readonly triangle = new Triangle();
   private readonly normals: [number, number][] = [];
   constructor(
     private readonly pot: Object3D,
     private readonly opening: ReturnType<typeof stockpotOpening>,
   ) {
-    this.mouthLocal = pot.worldToLocal(this.opening.mouth.clone());
+    this.lipLocal = pot.worldToLocal(this.opening.mouth.clone());
+    this.mouthLocal = this.lipLocal.clone();
     // Measure the inner throat below the rolled lip, in the stockpot's own frame.
     const body = this.opening.body, position = body.geometry.getAttribute("position");
     const inner: Vector3[] = [];
@@ -78,7 +109,33 @@ export class StockpotInlet {
   }
   update() {
     this.pot.updateWorldMatrix(true, false);
-    if (this.opening.lid.visible) this.opening.lid.updateWorldMatrix(true, true);
+    this.pot.localToWorld(this.opening.mouth.copy(this.lipLocal));
+    this.opening.fixtureFloor = this.pot.localToWorld(this.probe.copy(this.opening.bottomLocal)).y;
+    if (this.opening.lid.visible) {
+      this.opening.lid.updateWorldMatrix(true, true);
+      this.lidBounds.setFromObject(this.opening.lid);
+    }
+  }
+  /** Available radius at this point projected into the catalog's twenty-sided throat. */
+  throatClearance(point: Vector3) {
+    this.pot.worldToLocal(this.local.copy(point)).sub(this.mouthLocal);
+    let nearest = Infinity;
+    for (const [nx, nz] of this.normals) {
+      nearest = Math.min(nearest, this.opening.apothem - nx * this.local.x - nz * this.local.z);
+    }
+    return nearest;
+  }
+  /** Surface below a falling piece, in the lid's actual world position. */
+  lidSupportHeight(x: number, z: number, maxY: number) {
+    if (!this.opening.lid.visible) return;
+    const { min, max } = this.lidBounds;
+    if (x < min.x || x > max.x || z < min.z || z > max.z || maxY < min.y) return;
+    this.ray.set(this.probe.set(x, maxY, z), worldDown);
+    this.ray.far = maxY - min.y + 1e-8;
+    return this.ray.intersectObject(this.opening.lid, true)[0]?.point.y;
+  }
+  traceFood(from: Vector3, to: Vector3, radius: number, dt: number) {
+    return this.trace({}, from, to, worldRight, worldForward, radius, false, dt);
   }
   /** Minimum distance from the finite segment to the original lid triangles.
    * Includes faces, ends and edges, so an indivisible bean can clip the rolled lip. */
@@ -191,9 +248,7 @@ export class StockpotInlet {
     let received = 0;
     if (entersPlane) {
       point(this.cross, end);
-      this.pot.worldToLocal(this.local.copy(this.cross)).sub(this.mouthLocal);
-      const clearance = this.opening.apothem -
-        Math.max(...this.normals.map(([x, z]) => x * this.local.x + z * this.local.z));
+      const clearance = this.throatClearance(this.cross);
       if (clearance >= radius) received = 1 - blocked / bore.length;
       else if (divisible && clearance > -radius) {
         let count = 0;
@@ -216,6 +271,9 @@ export class StockpotInlet {
   }
 }
 const worldUp = new Vector3(0, 1, 0);
+const worldDown = new Vector3(0, -1, 0),
+  worldRight = new Vector3(1, 0, 0),
+  worldForward = new Vector3(0, 0, 1);
 
 export class PastaPotFiller {
   private state: PotFillReading = this.empty();

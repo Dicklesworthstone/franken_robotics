@@ -1,10 +1,12 @@
 import { BoxGeometry, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, SphereGeometry, Vector3 } from "three";
 import { minestroneIngredients, type MealRole } from "./meal_service";
+import { StockpotInlet, stockpotOpening } from "./meal_pot_filler";
 import { kitchenLocalPoseFromThreeMatrix, type LinkMotion, type RigidPose } from "./spatial_contacts";
 
 type Phase = "approach" | "seat" | "tilt" | "drain" | "lower" | "parked";
 type Piece = {kind:number; matrix:Matrix4; flightMatrix:Matrix4;start:Vector3; position:Vector3; velocity:Vector3; speed:number;
-  state:"tray"|"air"|"pot"|"spill"; fraction:number};
+  radius:number; restHeight:number;
+  state:"tray"|"air"|"miss"|"pot"|"spill"; fraction:number};
 export interface VegetableTransfer {
   /** New crossings this tick and lifetime totals, in kg. Remaining counts everything still outside the pot. */
   enteredKg:number;spilledKg:number;receivedKg:number;spilledTotalKg:number;remainingKg:number;
@@ -19,19 +21,7 @@ const staticFriction=0.38,slidingFriction=0.27;
 const steel=new MeshStandardMaterial({color:0xaab9bf,metalness:0.76,roughness:0.35});
 const v=(p:RigidPose)=>new Vector3(p.p[0],p.p[2],-p.p[1]);
 const surface=(x:number)=>boardTop+Math.max(0,Math.min(1,(x-rampStart)/(rampEnd-rampStart)))*(rampTop-boardTop);
-/** The FrankenSim catalog builds a 20-sided inner wall at 95.5% of the outer radius. */
-export function stockpotOpening(pot:Object3D,size:"8qt"|"20qt"){
-  let body:Mesh|undefined;
-  pot.traverse(n=>{if(n instanceof Mesh&&n.material.name==="brushed_ss304"&&!n.name.toLowerCase().includes("lid")&&!body)body=n;});
-  const lid=pot.getObjectByName("asset_nsf_stockpot_"+size+"_lid");
-  if(!body||!lid)throw new Error("Missing catalog stockpot body or lid: "+size);
-  body.geometry.computeBoundingBox();body.updateWorldMatrix(true,false);
-  const bounds=body.geometry.boundingBox!,middle=bounds.getCenter(new Vector3());
-  const mouth=body.localToWorld(new Vector3(middle.x,bounds.max.y,middle.z));
-  const fixtureFloor=body.localToWorld(new Vector3(middle.x,bounds.min.y,middle.z)).y;
-  const radius=(bounds.max.x-bounds.min.x)/2;
-  return {body,mouth,fixtureFloor,radius,lid,apothem:radius*0.955*Math.cos(Math.PI/20)};
-}
+export { stockpotOpening } from "./meal_pot_filler";
 function rail(root:Object3D,a:Vector3,b:Vector3,d:number,name:string){
   const axis=b.clone().sub(a),m=new Mesh(new CylinderGeometry(d/2,d/2,axis.length(),12),steel);
   m.name=name;m.position.copy(a).lerp(b,0.5);m.quaternion.setFromUnitVectors(up,axis.normalize());root.add(m);
@@ -58,8 +48,8 @@ export class VegetablePour {
   private readonly falling:InstancedMesh[]=[];
   private readonly mouth:Vector3;
   private readonly aperture:number;
-  private readonly potBottom:number;
-  private readonly lid:Object3D;
+  private readonly inlet:StockpotInlet;
+  private readonly opening:ReturnType<typeof stockpotOpening>;
   private readonly fulcrum:Vector3;
   private readonly upright:Quaternion;
   private readonly fixtureFloor:number;
@@ -72,8 +62,8 @@ export class VegetablePour {
 
   constructor(private readonly tray:Object3D,diced:Group,pot:Object3D,yaw:number){
     const opening=stockpotOpening(pot,"20qt");
-    this.mouth=opening.mouth;this.lid=opening.lid;this.fixtureFloor=opening.fixtureFloor;
-    this.potBottom=this.fixtureFloor+0.012;this.aperture=opening.apothem;
+    this.opening=opening;this.inlet=new StockpotInlet(pot,opening);
+    this.mouth=opening.mouth;this.fixtureFloor=opening.fixtureFloor;this.aperture=opening.apothem;
     this.upright=new Quaternion().setFromAxisAngle(up,yaw);
     this.rack.name="stockpot vegetable tipping rest";this.rack.position.copy(this.mouth);this.rack.quaternion.copy(this.upright);
     const radius=opening.radius,front=-0.144,h=0.070;
@@ -102,6 +92,8 @@ export class VegetablePour {
     for(const node of diced.children){
       if(!(node instanceof InstancedMesh))continue;
       const kind=this.source.length;this.source.push(node);
+      node.geometry.computeBoundingSphere();
+      node.geometry.computeBoundingBox();
       const flying=new InstancedMesh(node.geometry,node.material,node.count);
       flying.name="falling diced vegetables";flying.count=0;flying.frustumCulled=false;
       this.falling.push(flying);this.piecesInWorld.add(flying);
@@ -109,6 +101,7 @@ export class VegetablePour {
         const m=new Matrix4();node.getMatrixAt(i,m);
         const p=new Vector3().setFromMatrixPosition(m);p.y=Math.max(p.y,surface(p.x)+0.009);
         this.pieces.push({kind,matrix:m,flightMatrix:new Matrix4(),start:p,position:p.clone(),velocity:new Vector3(),speed:0,state:"tray",
+          radius:node.geometry.boundingSphere!.radius,restHeight:0,
           fraction:weights[kind]!/total/node.count});
       }
     }
@@ -209,6 +202,7 @@ export class VegetablePour {
       }
     }
     if(this.supported&&dt>0&&this.phase!=="parked"){
+      this.inlet.update();
       const angle=this.currentAngle();
       const heldForDrain=this.phase==="drain";
       const steps=Math.ceil(dt*120);
@@ -248,25 +242,33 @@ export class VegetablePour {
         p.position.z=Math.max(-span,Math.min(span,p.position.z+0.5*g.z*dt*dt));
         if(p.position.x<rampEnd)continue;
         p.flightMatrix.multiplyMatrices(this.tray.matrixWorld,p.matrix);
+        // The emitted diced mesh is a centered box. Keep its actual downward extent after tipping.
+        const half=this.source[p.kind]!.geometry.boundingBox!.max, e=p.flightMatrix.elements;
+        p.restHeight=Math.abs(e[1])*half.x+Math.abs(e[5])*half.y+Math.abs(e[9])*half.z;
         this.tray.localToWorld(p.position);
         p.velocity.set(1,slope,0).normalize().applyQuaternion(rot).multiplyScalar(p.speed);
         p.state="air";
       }else{
         const old=p.position.clone(),dy=p.velocity.y*dt-0.5*gravity*dt*dt;
         p.position.addScaledVector(p.velocity,dt);p.position.y=old.y+dy;p.velocity.y-=gravity*dt;
-        if(p.state==="air"&&old.y>=this.mouth.y&&p.position.y<this.mouth.y){
-          const at=old.clone().lerp(p.position,(old.y-this.mouth.y)/(old.y-p.position.y));
-          const radius=Math.hypot(at.x-this.mouth.x,at.z-this.mouth.z);
-          if(!this.lid.visible&&radius+0.016<=this.aperture){p.state="pot";this.received+=p.fraction*this.initialKg;}
-          else {p.state="spill";this.spilled+=p.fraction*this.initialKg;}
+        if(p.state==="air"){
+          const crossing=this.inlet.traceFood(old,p.position,p.radius*p.flightMatrix.getMaxScaleOnAxis(),dt);
+          if(crossing.finished){
+            if(crossing.received){p.state="pot";this.received+=p.fraction*this.initialKg;}
+            else p.state="miss";
+          }
         }
-        const onLid=p.state==="spill"&&this.lid.visible&&Math.hypot(p.position.x-this.mouth.x,p.position.z-this.mouth.z)<this.aperture;
-        const bottom=p.state==="pot"?this.potBottom+0.009:onLid?this.mouth.y+0.025:this.fixtureFloor+0.009;
+        const lidHeight=p.state==="miss"||p.state==="spill"
+          ?this.inlet.lidSupportHeight(p.position.x,p.position.z,old.y+p.restHeight):undefined;
+        const bottom=(p.state==="pot"?this.opening.fixtureFloor+0.012:lidHeight??this.fixtureFloor)+p.restHeight;
         if(p.state==="pot"){
           const d=new Vector3(p.position.x-this.mouth.x,0,p.position.z-this.mouth.z),limit=this.aperture-0.017;
           if(d.lengthSq()>limit*limit){d.setLength(limit);p.position.x=this.mouth.x+d.x;p.position.z=this.mouth.z+d.z;p.velocity.x=p.velocity.z=0;}
         }
-        if(p.position.y<bottom){p.position.y=bottom;p.velocity.set(0,0,0);}
+        if(p.position.y<bottom){
+          if(p.state==="air"||p.state==="miss"){p.state="spill";this.spilled+=p.fraction*this.initialKg;}
+          p.position.y=bottom;p.velocity.set(0,0,0);
+        }
       }
     }
   }

@@ -13,7 +13,7 @@ import {
 } from "three";
 import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
 import { type KitchenMealService, type MealAssignment, minestroneIngredients } from "./meal_service";
-import { stockpotOpening } from "./meal_pour";
+import { StockpotInlet, stockpotOpening } from "./meal_pot_filler";
 import { kitchenLocalPoseFromThreeMatrix, type LinkMotion, type RigidPose } from "./spatial_contacts";
 
 const up = new Vector3(0, 1, 0), scale = new Vector3(1, 1, 1);
@@ -27,6 +27,8 @@ const steel = new MeshStandardMaterial({ color: 0xa9afb0, roughness: 0.39, metal
 const starch = new MeshStandardMaterial({ color: 0xc49650, roughness: 0.82 });
 const maxPitch = 1.12, elbows = 768, gravity = 9.80665, oneKg = minestroneIngredients.macaroniDryKg / elbows;
 const throatWidth = 0.042, throatHeight = 0.029, grainWidth = 0.008;
+const elbowBendRadius = 0.0052, elbowTubeRadius = 0.0021;
+const elbowRadius = elbowBendRadius + elbowTubeRadius;
 // The USDA gives both bulk volume (5 US cups) and mass for this batch. The empirical Beverloo
 // orifice law uses effective gravity along our sloped chute and hydraulic diameter for its slot.
 // C=0.58 and k=1.4 are nominal dry-grain parameters, uncalibrated for whole-grain elbow pasta.
@@ -73,9 +75,10 @@ type Grain = {
   v: Vector3;
   shake: Matrix4;
   spin: Matrix4;
-  state: "carton" | "air" | "pot" | "spill";
+  state: "carton" | "air" | "missed" | "pot" | "spill";
   speed: number;
   layer: number;
+  bottomOffset: number;
   insideInsert?: boolean;
 };
 type Phase =
@@ -123,6 +126,10 @@ export class PastaStockPour {
   readonly oilGrip = new Vector3(-0.052, 0.238, 0.050);
   readonly oilNozzle = new Vector3(0.014, 0.096, 0);
   private readonly pot: ReturnType<typeof stockpotOpening>;
+  private readonly inlet: StockpotInlet;
+  private readonly burnerY: number;
+  private readonly previous = new Vector3();
+  private readonly vertex = new Vector3();
   private readonly level: Quaternion;
   private readonly pivot: Vector3;
   private readonly bits: Grain[] = [];
@@ -141,6 +148,8 @@ export class PastaStockPour {
   private insert?: { rimY: number; innerRadius: number };
   constructor(private readonly tray: Object3D, pot: Object3D, yaw: number) {
     this.pot = stockpotOpening(pot, "8qt");
+    this.inlet = new StockpotInlet(pot, this.pot);
+    this.burnerY = this.pot.fixtureFloor;
     // The fixed pot filler crosses the opposite side of the opening. Approach the front outside quadrant.
     this.level = new Quaternion().setFromAxisAngle(up, yaw - 0.59);
     this.mesh.name = gripId;
@@ -297,7 +306,7 @@ export class PastaStockPour {
       rod(this.rest, "bearing bracket", new Vector3(rim, 0.039, z), new Vector3(x, h - 0.008, z), 0.0045);
       box(this.rest, "trunnion saddle", [0.019, 0.004, 0.008], new Vector3(x, h - 0.0065, z));
     }
-    const geometry = new TorusGeometry(0.0052, 0.0021, 6, 9, Math.PI * 1.17);
+    const geometry = new TorusGeometry(elbowBendRadius, elbowTubeRadius, 6, 9, Math.PI * 1.17);
     this.stored = new InstancedMesh(geometry, starch, elbows);
     this.outside = new InstancedMesh(geometry, starch, elbows);
     this.stored.name = "dry whole-grain elbows";
@@ -324,6 +333,7 @@ export class PastaStockPour {
         state: "carton",
         speed: 0,
         layer,
+        bottomOffset: 0,
       });
     }
     this.render();
@@ -612,6 +622,7 @@ export class PastaStockPour {
       w.phase = "done";
     }
     if ((w.hinge || this.inFlight) && dt > 0) {
+      this.inlet.update();
       const n = Math.ceil(dt * 120);
       for (let i = 0; i < n; i++) {
         this.advance(
@@ -630,7 +641,7 @@ export class PastaStockPour {
     const norm = Math.hypot(1, slope),
       normal = Math.max(0, (g.x * slope - g.y) / norm),
       pull = (g.x + g.y * slope) / norm;
-    const origin = this.pot.mouth, limit = this.pot.apothem - 0.008;
+    const origin = this.pot.mouth, limit = this.pot.apothem - elbowRadius;
     const outflow = taken ? discharge * Math.sqrt(Math.max(0, pull - 0.25 * normal)) : 0;
     this.dischargeCredit = Math.min(1 + outflow * dt / oneKg, this.dischargeCredit + outflow * dt / oneKg);
     this.laneFront.fill(end);
@@ -658,54 +669,78 @@ export class PastaStockPour {
         this.mesh.localToWorld(b.p);
         b.v.set(1, slope, 0).normalize().applyQuaternion(q).multiplyScalar(b.speed);
         b.spin.makeRotationFromQuaternion(q).multiply(b.shake);
+        // At rest on steel the lowest vertex in this elbow's release orientation bears its weight.
+        const vertices = this.outside.geometry.getAttribute("position");
+        b.bottomOffset = 0;
+        for (let v = 0; v < vertices.count; v++) {
+          this.vertex.fromBufferAttribute(vertices, v).applyMatrix4(b.spin);
+          b.bottomOffset = Math.max(b.bottomOffset, -this.vertex.y);
+        }
         b.state = "air";
         this.inFlight++;
         continue;
       }
-      if (b.state !== "air" && b.v.lengthSq() === 0) continue;
-      const ox = b.p.x, oy = b.p.y, oz = b.p.z;
+      if (b.state === "spill" || b.state === "pot" && b.v.lengthSq() === 0) continue;
+      const from = this.previous.copy(b.p), ox = from.x, oy = from.y, oz = from.z;
       b.p.addScaledVector(b.v, dt);
       b.p.y -= 0.5 * gravity * dt * dt;
       b.v.y -= gravity * dt;
-      if (b.state === "air" && oy >= origin.y && b.p.y < origin.y) {
-        const t = (oy - origin.y) / (oy - b.p.y), x = ox + t * (b.p.x - ox), z = oz + t * (b.p.z - oz);
-        this.inFlight--;
-        if (!this.pot.lid.visible && Math.hypot(x - origin.x, z - origin.z) <= limit) {
+      if (b.state === "air") {
+        const hit = this.inlet.traceFood(from, b.p, elbowRadius, dt);
+        if (!hit.finished) continue;
+        if (hit.received === 1) {
           b.state = "pot";
+          this.inFlight--;
           this.received++;
         } else {
-          b.state = "spill";
-          this.spilled++;
+          b.state = "missed";
         }
       }
-      const radius = Math.hypot(b.p.x - origin.x, b.p.z - origin.z),
-        covered = this.pot.lid.visible && radius <= limit;
-      const surface = b.state === "pot"
-        ? this.pot.fixtureFloor + 0.015 +
-          Math.min(
-            origin.y - this.pot.fixtureFloor - 0.031,
-            waterKg / (1000 * Math.PI * this.pot.apothem ** 2),
-          )
-        : covered
-        ? origin.y + 0.022
-        : this.pot.fixtureFloor + 0.006;
+      if (b.state === "missed") {
+        const support = this.spillHeight(b, oy);
+        if (b.p.y <= support) {
+          b.p.y = support;
+          b.v.set(0, 0, 0);
+          b.state = "spill";
+          this.inFlight--;
+          this.spilled++;
+        }
+        continue;
+      }
+      const radius = Math.hypot(b.p.x - origin.x, b.p.z - origin.z);
+      const surface = this.pot.fixtureFloor + 0.015 + Math.min(
+        origin.y - this.pot.fixtureFloor - 0.031,
+        waterKg / (1000 * Math.PI * this.pot.apothem ** 2),
+      );
       const insert = this.insert;
-      if (b.state === "pot" && insert && oy >= insert.rimY && b.p.y < insert.rimY) {
+      if (insert && oy >= insert.rimY && b.p.y < insert.rimY) {
         const t = (oy - insert.rimY) / (oy - b.p.y);
         b.insideInsert = Math.hypot(ox + t * (b.p.x - ox) - origin.x, oz + t * (b.p.z - oz) - origin.z) <=
           insert.innerRadius;
       }
       const wall = b.insideInsert ? insert!.innerRadius : limit;
-      if (b.state === "pot" && radius > wall) {
+      if (radius > wall) {
         b.p.x = origin.x + (b.p.x - origin.x) * wall / radius;
         b.p.z = origin.z + (b.p.z - origin.z) * wall / radius;
         b.v.x = b.v.z = 0;
       }
-      if (b.state !== "air" && b.p.y < surface) {
+      if (b.p.y < surface) {
         b.p.y = surface;
         b.v.set(0, 0, 0);
       }
     }
+  }
+  private spillHeight(b: Grain, fromY: number) {
+    let height = this.burnerY + b.bottomOffset;
+    if (!this.pot.lid.visible) return height;
+    // A tilted elbow can catch the rolled edge even when its center is outside the steel.
+    const vertices = this.outside.geometry.getAttribute("position");
+    for (let i = 0; i < vertices.count; i++) {
+      const v = this.vertex.fromBufferAttribute(vertices, i).applyMatrix4(b.spin);
+      const y = this.inlet.lidSupportHeight(b.p.x + v.x, b.p.z + v.z, fromY + elbowRadius);
+      if (y !== undefined) height = Math.max(height, y - v.y);
+    }
+    return height;
   }
   private render() {
     this.stored.count = this.outside.count = 0;

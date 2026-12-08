@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Group, InstancedMesh, Scene, Vector3 } from "three";
+import { Group, InstancedMesh, Matrix4, Object3D, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
@@ -7,6 +7,7 @@ import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/l
 import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
+import { stockpotOpening } from "./kitchen/meal_pot_filler";
 import {
   KitchenMealService,
   type MealAssignment,
@@ -40,11 +41,42 @@ const { createKitchenMovers, addRichKitchenProps }: {
   addRichKitchenProps: (scene: Scene, w: number, d: number, h: number) => Group;
 } = await import(new URL("kitchen_scene.mjs", dir).href);
 
-for (const covered of [false, true]) {
+/** Inspect the displayed elbow vertices against the published lid triangles or the surveyed range. */
+function worstRestGap(elbows: InstancedMesh, rangeY: number, lid?: Object3D) {
+  const vertices = elbows.geometry.getAttribute("position"), matrix = new Matrix4(), v = new Vector3();
+  const origin = new Vector3(), down = new Vector3(0, -1, 0), ray = new Raycaster();
+  elbows.updateWorldMatrix(true, false);
+  lid?.updateWorldMatrix(true, true);
+  let worst = 0;
+  for (let i = 0; i < elbows.count; i++) {
+    elbows.getMatrixAt(i, matrix);
+    matrix.premultiply(elbows.matrixWorld);
+    let gap = Infinity;
+    for (let j = 0; j < vertices.count; j++) {
+      v.fromBufferAttribute(vertices, j).applyMatrix4(matrix);
+      let support = rangeY;
+      if (lid) {
+        ray.set(origin.set(v.x, rangeY + 1, v.z), down);
+        const steel = ray.intersectObject(lid, true)[0];
+        if (steel) support = Math.max(support, steel.point.y);
+      }
+      gap = Math.min(gap, v.y - support);
+    }
+    worst = Math.max(worst, Math.abs(gap));
+  }
+  return worst;
+}
+
+const cases = {
+  open: "the real cook empties the grocery carton through the open 8-qt pot and reseats it on its original tray",
+  closed: "a closed catalog lid rejects the macaroni and keeps the cook at the pot",
+  parked: "the entire original carton enters the pasta stockpot with its visible lid parked on the range",
+  edge: "a half-radius slide of the visible lid admits only the elbows that clear its steel edge",
+  displaced: "moving the stockpot after the first elbow leaves the carton prevents receipt at the former burner",
+} as const;
+for (const setup of Object.keys(cases) as (keyof typeof cases)[]) for (const hz of [30, 32]) {
   test(
-    covered
-      ? "a closed catalog lid rejects the macaroni and keeps the cook at the pot"
-      : "the real cook empties the grocery carton through the open 8-qt pot and reseats it on its original tray",
+    hz === 30 ? cases[setup] : `${cases[setup]} at ${hz} Hz`,
     async () => {
       const worker = "chef-line",
         b = new KitchenMealService(stations, lab, "human"),
@@ -65,15 +97,20 @@ for (const covered of [false, true]) {
       // This station starts with the original ingredient tray already delivered from the pantry and the water at boil.
       b.lots["dry-pasta"].at = "pasta";
       b.pasta.add(0, minestroneIngredients.pastaWaterKg, 100);
+      b.assignments.set(worker, a);
       props.update(b);
       const stocked = visibleSolids(tray).length,
         initial = pour.mesh.getWorldPosition(new Vector3()),
         oilHome = bottle.getWorldPosition(new Vector3());
       const physical = props.physical(b), pot = physical.find((x) => x.id === "stockpot-pasta")!;
-      if (covered) {
-        pot.mesh.getObjectByName("asset_nsf_stockpot_8qt_lid")!.traverse((n) => {
+      const original = stockpotOpening(pot.mesh, "8qt");
+      if (setup === "closed" || setup === "parked" || setup === "edge") {
+        const lid = pot.mesh.getObjectByName("asset_nsf_stockpot_8qt_lid")!;
+        lid.traverse((n) => {
           n.visible = true;
         });
+        if (setup === "parked") lid.position.x += 0.35;
+        if (setup === "edge") lid.position.x += 0.06;
       }
       const pack = () => pour.mesh.getObjectByName("dry whole-grain elbows") as InstancedMesh;
       expect(pack().count).toBe(768);
@@ -93,7 +130,7 @@ for (const covered of [false, true]) {
         crew = new KitchenStaffCrew(rig);
       fleet.startServiceShift("human");
       const packet = fleet.snapshot(),
-        dt = 1 / 30,
+        dt = 1 / hz,
         yaw = stations.pasta.yaw,
         dx = Math.cos(yaw),
         dy = Math.sin(yaw);
@@ -107,7 +144,7 @@ for (const covered of [false, true]) {
         grasp = false,
         firstCrossing = -1,
         lastCrossing = -1,
-        outside = 0;
+        outside = 0, movedPot = false;
       const phases = new Set<string>();
       for (let i = 0; i < 2700 && !pour.complete; i++) {
         const command = pour.plan(b, a)!;
@@ -163,6 +200,13 @@ for (const covered of [false, true]) {
         const f = crew.frames()[0]!, p = f.sockets.pinch_grip_R, hand = new Vector3(p[0], p[2], -p[1]);
         if (stages < 2 && hand.distanceTo(target) < 0.065) stages++;
         const s = stages === 2 ? pour.observe(b, a, f, dt)! : pour.snapshot();
+        expect(b.receiveMacaroni(worker, s.receivedKg, s.spilledTotalKg)).toBe(true);
+        if (setup === "displaced" && !movedPot && s.airborneKg > 0) {
+          expect(s.receivedKg).toBe(0);
+          pot.mesh.position.x += 0.32;
+          pot.mesh.position.y += 0.11;
+          movedPot = true;
+        }
         seen += s.enteredKg;
         maxAir = Math.max(maxAir, s.airborneKg);
         expect(s.onCartonKg + s.airborneKg + s.receivedKg + s.spilledTotalKg).toBeCloseTo(whole, 9);
@@ -177,7 +221,7 @@ for (const covered of [false, true]) {
           expect(repeat.enteredKg).toBe(0);
           expect(repeat.receivedKg).toBe(s.receivedKg);
         }
-        if (covered && s.spilledTotalKg >= whole - 1e-9) break;
+        if (s.spilledTotalKg > 0 && outside >= whole - 1e-9 && f.time_s - lastCrossing > 0.45) break;
         summary = JSON.stringify({
           phase: pour.phase,
           key,
@@ -199,10 +243,26 @@ for (const covered of [false, true]) {
       expect(lastCrossing - firstCrossing, summary).toBeGreaterThan(4);
       expect(bottle.getWorldPosition(new Vector3()).distanceTo(oilHome)).toBeLessThan(1e-8);
       expect(contacts.last!.stats.staticSolids).toBeGreaterThan(1000);
-      if (covered) {
-        expect(seen).toBe(0);
+      expect(result.airborneKg).toBe(0);
+      expect(result.onCartonKg).toBe(0);
+      expect(b.macaroniInPotKg).toBeCloseTo(result.receivedKg, 9);
+      expect(b.spilledMacaroniKg).toBeCloseTo(result.spilledTotalKg, 9);
+      expect(b.pasta.foodKg).toBeCloseTo(result.receivedKg, 9);
+      if (setup === "edge") {
+        expect(result.receivedKg, summary).toBeGreaterThan(0);
+        expect(result.spilledTotalKg, summary).toBeGreaterThan(0);
+        expect(seen).toBeCloseTo(result.receivedKg, 9);
+        expect(result.receivedKg * 768 / whole).toBeCloseTo(Math.round(result.receivedKg * 768 / whole), 9);
+        expect(result.complete).toBe(false);
+      } else if (setup === "closed" || setup === "displaced") {
+        expect(movedPot).toBe(setup === "displaced");
+        expect(seen, summary).toBe(0);
         expect(result.spilledTotalKg, summary).toBeCloseTo(whole, 9);
         expect(result.complete).toBe(false);
+        const landed = pour.root.getObjectByName("released whole-grain elbows") as InstancedMesh;
+        expect(landed.count).toBe(768);
+        expect(worstRestGap(landed, original.fixtureFloor, setup === "closed" ? original.lid : undefined))
+          .toBeLessThan(0.000005);
       } else {
         expect(result.complete, summary).toBe(true);
         expect(seen).toBeCloseTo(whole, 9);
@@ -229,16 +289,18 @@ for (const covered of [false, true]) {
         props.update(b);
         expect(oil.visible).toBe(false);
         expect(bottle.visible).toBe(true);
-        console.info(
-          JSON.stringify({
-            macaroniKg: seen,
-            pieceCount: 768,
-            crossingSeconds: lastCrossing - firstCrossing,
-            peakAirborneKg: maxAir,
-            spilledKg: result.spilledTotalKg,
-          }),
-        );
       }
+      console.info(
+        JSON.stringify({
+          setup, hz,
+          elbowCountInPot: Math.round(result.receivedKg * 768 / whole),
+          macaroniKg: seen,
+          pieceCount: 768,
+          crossingSeconds: lastCrossing - firstCrossing,
+          peakAirborneKg: maxAir,
+          spilledKg: result.spilledTotalKg,
+        }),
+      );
     },
     25000,
   );

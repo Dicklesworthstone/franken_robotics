@@ -17,6 +17,7 @@ const axes = {x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0
 const up = axes.y;
 const bounded = MathUtils.clamp;
 const shoeRadius = 0.12;
+const floorSolveToleranceM = 1e-6;
 type Band = readonly [low: number, high: number, velocity: number];
 // Operating bounds for this Gen 2 reconstruction. Tesla has not published its joint ROM/rate table.
 const optimusBand: Record<string, Band> = {
@@ -138,11 +139,27 @@ function solePivot(surfaces: SoleSurface[], a: Frame, b: Frame, previous: LegSam
   return {ga, gb, before, after};
 }
 
+// The Unitree tread is rigidly attached to the ankle-roll frame.
+function rigidSoleGap(surfaces: SoleSurface[], ankle: Frame) {
+  const normal = scratch.copy(up).applyQuaternion(rotation.copy(ankle.q).invert());
+  let lowest = Infinity;
+  for (const {vertices} of surfaces) for (const vertex of vertices) lowest = Math.min(lowest, normal.dot(vertex));
+  return ankle.p.y + lowest;
+}
+
+function poseErrorSquared(tip: Frame, goal: Frame) {
+  const cos = tip.q.dot(goal.q);
+  return tip.p.distanceToSquared(goal.p) + (2 * shoeRadius) ** 2 * Math.max(0, 1 - cos * cos);
+}
+
 // A damped SE(3) leg servo. Both the endpoint and columns of its geometric Jacobian come from
 // the same six drawn rigid links. Limits bound the absolute motor position, including during swing.
-function reach(chain: Leg, pelvis: Frame, goal: Frame, old: number[], seed: number[], dt: number) {
-  const bounds = chain.map(({band: [lo, hi, speed]}, i) =>
-    [Math.max(lo, old[i]! - speed * dt), Math.min(hi, old[i]! + speed * dt)] as const);
+function reach(chain: Leg, pelvis: Frame, goal: Frame, old: number[], seed: number[], dt: number,
+  backtrack = false, holdHipYaw = false) {
+  const bounds = chain.map(({link, band: [lo, hi, speed]}, i) => {
+    if (holdHipYaw && link.name.endsWith(".hip.yaw")) return [seed[i]!, seed[i]!] as const;
+    return [Math.max(lo, old[i]! - speed * dt), Math.min(hi, old[i]! + speed * dt)] as const;
+  });
   const q = seed.map((v, i) => bounded(v, ...bounds[i]!));
   // Express orientation error as motion at the outside of the foot, in metres,
   // so that an inadmissible yaw cannot drag a whole stance foot through the floor.
@@ -169,12 +186,23 @@ function reach(chain: Leg, pelvis: Frame, goal: Frame, old: number[], seed: numb
       if (inward.length === free.length) break;
       free = inward;
     }
+    const before = backtrack ? q.slice() : undefined;
     let change = 0;
     for (const [k, i] of free.entries()) {
       const delta = step[k]!;
       const value = bounded(q[i]! + bounded(delta, -0.24, 0.24), ...bounds[i]!);
       change += Math.abs(value - q[i]!);
       q[i] = value;
+    }
+    if (before) {
+      // Near a straight knee the constrained Newton step can cross the singularity.
+      // Shorten that step until the actual endpoint is closer to the requested pose.
+      const previousError = e.reduce((sum, value) => sum + value * value, 0);
+      while (poseErrorSquared(forward(chain, pelvis, q, tip), goal) > previousError) {
+        if (change < 0.000001) return before;
+        for (let i = 0; i < q.length; i++) q[i] = (q[i]! + before[i]!) / 2;
+        change /= 2;
+      }
     }
     if (change < 0.000001) break;
   }
@@ -205,7 +233,7 @@ export function nominalLegAngles(kind: string, s: LegSample): LegAngles {
 
 /** A stance foot retains its horizontal position and heading through the measured chassis step.
  * Swing follows the authored height, pitch and toe action and lands along the measured turn.
- * A saturated planar drive or collision leaves the motors on their open-loop increments. */
+ * Saturated tangential motion follows the open-loop drive. The G1 still supports its soles vertically. */
 export function driveStance(kind: string, previous: LegSample, next: LegSample, dt: number, tractionLost: boolean): LegAngles {
   const body = kind === "quad-arm" ? quadStanceRig().body : rig(kind).body;
   const from = pelvis(body, previous), to = pelvis(body, next);
@@ -302,18 +330,33 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
         }
         goal.q.premultiply(rotation.setFromAxisAngle(up, turn));
       } else goal.q.copy(nominalQ);
-      motor = reach(chain, to, goal, old, nominal, dt);
-      if (kind === "g1" && pivot && pivot.ga <= SOLE_FLOOR_MARGIN_M) {
+      motor = reach(chain, to, goal, old, nominal, dt, kind === "g1");
+      if (kind === "g1" && pivot) {
         // A nearly extended knee has two local IK branches. Try continuity
         // from the accepted motors when the authored seed misses its target.
-        const error = (q: number[]) => {
-          const tip = forward(chain, to, q, frame()), cos = tip.q.dot(goal.q);
-          return tip.p.distanceToSquared(goal.p) + (2 * shoeRadius) ** 2 * Math.max(0, 1 - cos * cos);
-        };
+        const error = (q: number[]) => poseErrorSquared(forward(chain, to, q, frame()), goal);
         const miss = error(motor);
         if (miss > 1e-8) {
-          const continuation = reach(chain, to, goal, old, old, dt);
+          const continuation = reach(chain, to, goal, old, old, dt, true);
           if (error(continuation) < miss) motor = continuation;
+        }
+      }
+    }
+    if (kind === "g1" && surfaces) {
+      const sole = surfaces[side]!, tip = forward(chain, to, motor, frame());
+      let gap = rigidSoleGap(sole, tip);
+      if (gap < -floorSolveToleranceM) {
+        // A sliding shoe still carries normal load. Lift its lowest CAD point
+        // through the real joints, retaining its free tangential pose and,
+        // under lost traction, the hip yaw supplied by the open-loop drive.
+        const goal = {p: tip.p.clone(), q: tip.q.clone()};
+        for (let n = 0; n < 3 && gap < -floorSolveToleranceM; n++) {
+          goal.p.y -= gap;
+          const supported = reach(chain, to, goal, old, motor, dt, true, tractionLost);
+          const nextGap = rigidSoleGap(sole, forward(chain, to, supported, tip));
+          if (nextGap <= gap) break;
+          motor = supported;
+          gap = nextGap;
         }
       }
     }

@@ -54,6 +54,8 @@ const limits = G1_JOINTS.filter(j => j.limit && /_hip_|_knee_|_ankle_/.test(j.na
   sign: Math.sign(j.axis![0] || -j.axis![1] || j.axis![2]),
   ...j.limit!,
 }));
+// The bounded leg pose solve stops at 10 µm of endpoint error.
+const G1_FLOOR_TOLERANCE_M = 1e-5;
 
 function g1Rig() {
   const id = "g1-01", cad = new KitchenCadFleet();
@@ -89,6 +91,7 @@ test("G1 exchanges support before its loaded leg crosses the other leg during si
   for (const [forward, sideSpeed, turn] of [[0, .24, 0], [.10, .24, 1.5]] as const) for (const sign of [-1, 1]) {
     let sample: LegSample = {x:0,y:0,z:0,yaw:0,roll:0,pitch:0,time:0,blend:1,brace:0};
     let previous = rig.pose(sample, 0), closest = Infinity, largestTravel = 0, highestRate = 0, supportTicks = 0;
+    let lowestSole = Math.min(previous.soles.left.floorGapM, previous.soles.right.floorGapM);
     for (let i = 1; i < 80; i++) {
       const heading = sample.yaw + sign * turn * dt / 2, c = Math.cos(heading), s = Math.sin(heading);
       const next = {...sample, x:sample.x + dt*(forward*c-sign*sideSpeed*s), y:sample.y + dt*(forward*s+sign*sideSpeed*c),
@@ -100,6 +103,7 @@ test("G1 exchanges support before its loaded leg crosses the other leg during si
       }
       sample = {...next, angles:motors};
       const current = rig.pose(sample, i);
+      lowestSole = Math.min(lowestSole, current.soles.left.floorGapM, current.soles.right.floorGapM);
       expect(rig.sweep(previous, current).fraction).toBe(1);
       for (const side of ["left","right"] as const) {
         const other = side === "left" ? "right" : "left";
@@ -114,6 +118,7 @@ test("G1 exchanges support before its loaded leg crosses the other leg during si
       previous = current;
     }
     expect(closest).toBeGreaterThan(.03);
+    expect(lowestSole).toBeGreaterThanOrEqual(-G1_FLOOR_TOLERANCE_M);
     expect(supportTicks).toBeGreaterThan(50);
     expect(largestTravel).toBeLessThan(.002);
     expect(highestRate).toBeLessThanOrEqual(1.000001);
@@ -381,6 +386,7 @@ function maneuver(kind: "optimus" | "g1", wet: boolean, hz: number) {
   };
   const start = fleet.snapshot().robots[0]!;
   let previous = read(cad, start, 0), oldStraight = read(straight, start, 0);
+  let lowestSole = Math.min(previous.left.floorGapM, previous.right.floorGapM);
   let old = start, dry = 0, nominal = 0, drySamples = 0, nominalSamples = 0;
   let saturated = 0, slipping = 0, swing = 0, maxLoss = 0, maxYawSpeed = 0, pinError = 0, limitError = 0, worstRate = 0;
   let openLoopChecks = 0, excessYaw = 0;
@@ -391,6 +397,7 @@ function maneuver(kind: "optimus" | "g1", wet: boolean, hz: number) {
     const c = r.mechanics.contact, angles = r.joints.leg_angles_rad!;
     expect(Object.keys(angles).length).toBe(12);
     const soles = read(cad, r, i);
+    lowestSole = Math.min(lowestSole, soles.left.floorGapM, soles.right.floorGapM);
     // Same accepted chassis, phase, bend and bumper response. Remove only the
     // new commands to measure what the unsteered CAD gait would have done.
     const unsteered = read(straight, {...r, joints: {...r.joints, leg_angles_rad: undefined}}, i);
@@ -426,7 +433,7 @@ function maneuver(kind: "optimus" | "g1", wet: boolean, hz: number) {
   }
   cad.sync([], "", null, false);
   straight.sync([], "", null, false);
-  return {dry, nominal, drySamples, nominalSamples, saturated, slipping, swing, maxLoss, maxYawSpeed, pinError, limitError, worstRate, openLoopChecks, excessYaw};
+  return {dry, nominal, drySamples, nominalSamples, saturated, slipping, swing, lowestSole, maxLoss, maxYawSpeed, pinError, limitError, worstRate, openLoopChecks, excessYaw};
 }
 
 for (const kind of ["g1", "optimus"] as const) {
@@ -471,6 +478,7 @@ for (const kind of ["g1", "optimus"] as const) {
     else {
       // The initial acceleration still exceeds the G1's dry traction limit.
       expect(r.maxLoss).toBeGreaterThan(0.2);
+      expect(r.lowestSole).toBeGreaterThanOrEqual(-G1_FLOOR_TOLERANCE_M);
       expect(r.limitError).toBeLessThan(1e-8);
       expect(r.worstRate).toBeLessThanOrEqual(1.000001);
     }
@@ -482,5 +490,11 @@ for (const kind of ["g1", "optimus"] as const) {
     expect(r.slipping).toBeGreaterThan(0.015);
     expect(r.openLoopChecks).toBeGreaterThan(4);
     expect(r.excessYaw).toBeLessThan(1e-9);
+    if (kind === "g1") {
+      expect(r.lowestSole).toBeGreaterThanOrEqual(-G1_FLOOR_TOLERANCE_M);
+      expect(r.swing).toBeGreaterThan(0.035);
+      expect(r.limitError).toBeLessThan(1e-8);
+      expect(r.worstRate).toBeLessThanOrEqual(1.000001);
+    }
   });
 }

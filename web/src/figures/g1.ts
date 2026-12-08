@@ -149,12 +149,14 @@ function legIK(axles: Axle[], target: V3, seed: readonly number[]) {
  */
 const WALK = [-0.3, 0, 0, 0.6, -0.3, 0];
 const STAND = [-0.1, 0, 0, 0.3, -0.2, 0];
-/** From the ankle's roll frame down to the sole: where Unitree's own contact points on the sole are. */
-const SOLE = 0.035;
+/** Unitree's nominal sole contact points set the standing pelvis height. */
+const URDF_CONTACT_DEPTH = 0.035;
+/** The packed left and right treads reach 35.4045 and 35.4040 mm below the ankle-roll frame. */
+const SOLE = 0.0354045;
 /** The pelvis's height over the floor in a stance, and where each foot sits under it, forward and out. */
 function stance(q: readonly number[]) {
   const left = legFrames(legAxles(-1), q).p;
-  return { height: SOLE - left[1], x: left[0], out: -left[2] };
+  return { height: URDF_CONTACT_DEPTH - left[1], x: left[0], out: -left[2] };
 }
 
 /**

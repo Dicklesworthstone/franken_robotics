@@ -302,6 +302,8 @@ struct QStep {
     t: f64,
     lift: [[f64; 3]; 4],
     target: [[f64; 2]; 4],
+    /// Whether each foot's target has been set this swing (it is then only moved, rate-limited).
+    aimed: [bool; 4],
 }
 
 #[derive(Clone, Debug)]
@@ -312,6 +314,9 @@ struct Quad {
     nominal: [[f64; 2]; 4],
     step: Option<QStep>,
     hold: [f64; 2],
+    /// Forward speed filtered over 0.8 s and the integral of its excess over the command, as for the humanoids.
+    v_walk: f64,
+    v_over: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -583,7 +588,16 @@ impl Controller {
                     let d = mv(&tr(&heading), sub(centers[j], b));
                     [d[0], d[1]]
                 });
-                Gait::Quad(Quad { stance: [true; 4], t_sw: 0.24, swing_h: 0.07, nominal, step: None, hold: [com[0], com[1]] })
+                Gait::Quad(Quad {
+                    stance: [true; 4],
+                    t_sw: 0.24,
+                    swing_h: 0.07,
+                    nominal,
+                    step: None,
+                    hold: [com[0], com[1]],
+                    v_walk: 0.0,
+                    v_over: 0.0,
+                })
             }
         };
         // Knees are held bent (0.6 rad for a humanoid, 1.1 for the quadruped): the imported poses have them straight,
@@ -876,7 +890,10 @@ impl Controller {
                 let v_fwd = mv(&tr(&heading), com_vel)[0];
                 g.v_walk += (dt / 0.8).min(1.0) * (if moving { v_fwd } else { 0.0 } - g.v_walk);
                 // Integral of the overspeed (never of underspeed, so starting off winds nothing up).
-                g.v_over = if moving { (g.v_over + dt * (g.v_walk - cmd[0])).clamp(0.0, 0.3) } else { 0.0 };
+                // (Only while a forward speed is commanded: `signum` of 0 is 1, and turning on the spot then backed
+                // the robot away as if it were too fast.)
+                let forward = cmd[0].abs() > 1e-6;
+                g.v_over = if forward { (g.v_over + dt * (g.v_walk - cmd[0])).clamp(0.0, 0.3) } else { 0.0 };
                 let (v_walk, v_over) = (g.v_walk, g.v_over);
                 let plan = |stance: [f64; 3], side: f64, moving: bool| -> [f64; 3] {
                     if moving {
@@ -886,7 +903,8 @@ impl Controller {
                         // speed filtered over 0.8 s; never more than commanded, so starting off is not rushed):
                         // without that feedback the G1 walked 15 % fast, its DCM running a little ahead every step
                         // and each foothold lengthened to catch it; with the excess alone, still 7–8 % fast.
-                        let v_plan = cmd[0] - ((v_walk - cmd[0]).max(0.0) + v_over) * cmd[0].signum();
+                        let v_plan =
+                            if forward { cmd[0] - ((v_walk - cmd[0]).max(0.0) + v_over) * cmd[0].signum() } else { cmd[0] };
                         let fx = (v_plan * t_step).clamp(-0.5 * step_max, step_max);
                         let fy = (cmd[1] * t_step).clamp(-0.5 * step_max, 0.5 * step_max);
                         let mut lat = side * w0 + fy;
@@ -1178,9 +1196,20 @@ impl Controller {
                 }
             }
             Gait::Quad(g) => {
-                let v_des = mv(&heading, [self.cmd[0], self.cmd[1], 0.0]);
+                // Trotting speed regulated like the humanoids' step length: the forward command less any measured
+                // overspeed and its integral (without it the trot ran 21 % fast).
+                let v_fwd = mv(&tr(&heading), com_vel)[0];
+                g.v_walk += (dt / 0.8).min(1.0) * (if moving { v_fwd } else { 0.0 } - g.v_walk);
+                let forward = self.cmd[0].abs() > 1e-6;
+                g.v_over = if forward { (g.v_over + dt * (g.v_walk - self.cmd[0])).clamp(0.0, 0.3) } else { 0.0 };
+                let vx_eff = if forward {
+                    self.cmd[0] - ((g.v_walk - self.cmd[0]).max(0.0) + g.v_over) * self.cmd[0].signum()
+                } else {
+                    0.0
+                };
+                let v_des = mv(&heading, [vx_eff, self.cmd[1], 0.0]);
                 if g.step.is_none() && moving {
-                    g.step = Some(QStep { pair: 0, t: 0.0, lift: [[0.0; 3]; 4], target: [[0.0; 2]; 4] });
+                    g.step = Some(QStep { pair: 0, t: 0.0, lift: [[0.0; 3]; 4], target: [[0.0; 2]; 4], aimed: [false; 4] });
                     if let Some(st) = &mut g.step {
                         for j in 0..4 {
                             st.lift[j] = feet_centers[j];
@@ -1211,7 +1240,10 @@ impl Controller {
                                 base_td[1] + off[1] + 0.5 * tsw * v_des[1] + kr * (com_vel[1] - v_des[1]),
                             ];
                             // Set at lift-off, then moved at most 1.5 m/s so the swinging foot is never asked to jump.
-                            if st.t <= dt * 1.5 {
+                            // (Set outright the first time in each swing: deciding that by the swing's clock missed
+                            // the second pair, whose target was then dragged from the body centre at 1.5 m/s.)
+                            if !st.aimed[j] {
+                                st.aimed[j] = true;
                                 st.target[j] = want;
                             } else {
                                 let d = [want[0] - st.target[j][0], want[1] - st.target[j][1]];
@@ -1262,6 +1294,7 @@ impl Controller {
                         stance = [true; 4];
                     } else {
                         st.pair = 1 - st.pair;
+                        st.aimed = [false; 4];
                         // A moment on all four feet before the other pair lifts.
                         st.t = -0.03;
                         for j in 0..4 {

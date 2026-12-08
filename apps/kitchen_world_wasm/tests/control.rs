@@ -255,9 +255,7 @@ fn optimus_walks_three_metres_turns_ninety_degrees_and_stops() {
     walk_course("optimus", 0.3, 0.5, 30.0);
 }
 
-// Not yet: the trot sags (base 0.53 m to 0.23 m) and tips within 2 s; the two-foot stance phases are not supported.
 #[test]
-#[ignore = "phase 2 target not met: the trot collapses within about 2 s"]
 fn the_quad_arm_trots_three_metres_and_turns() {
     walk_course("quad-arm", 0.3, 0.6, 30.0);
 }
@@ -462,6 +460,12 @@ fn dbg_walk_trace() {
             t.com[0], t.com[1], t.com_vel[0], t.com_vel[1], t.dcm[0] - t.dcm_ref[0], t.dcm[1] - t.dcm_ref[1],
             t.vrp_raw[0], t.vrp_raw[1], t.vrp[0], t.vrp[1], feet.join(" "), t.qp_status, t.qp_failures
         );
+        if !t.plan.is_empty() {
+            println!(
+                "      aim {}",
+                t.plan.iter().map(|a| format!("[{:.3} {:.3}]", a[0], a[1])).collect::<Vec<_>>().join(" ")
+            );
+        }
         if roll.abs() > 0.6 || pitch.abs() > 0.6 {
             break;
         }

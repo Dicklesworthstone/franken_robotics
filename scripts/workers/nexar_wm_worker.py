@@ -15,15 +15,17 @@ Modes:
                      and saves `.npy` activation arrays to out_dir for Rust LatentCache ingestion.
 
 Without --serve the original one-request protocol remains supported. With --serve,
-the worker accepts describe/infer/shutdown jobs until shutdown or clean EOF. Jobs
+the worker accepts describe/infer/infer-edit/shutdown jobs until shutdown or clean EOF. Jobs
 use scratch-relative input names and BLAKE3 digests, never request-supplied host
 paths. Synthetic mode hashes with the checked-in, pure-stdlib BLAKE3 implementation.
 Live jobs can accelerate the same digest with the optional in-process blake3 package.
 """
 
 import argparse
+import ast
 from collections.abc import Mapping
 from contextlib import redirect_stdout
+from copy import copy
 import gc
 import hashlib
 import importlib.util
@@ -41,6 +43,10 @@ import sys
 MAX_IPC_FRAME_BYTES = 16 * 1024 * 1024
 MAX_JOB_FRAME_BYTES = 1024 * 1024
 MAX_ARRAY_BYTES = 256 * 1024 * 1024
+MAX_NPY_HEADER_BYTES = 64 * 1024
+MAX_DECLARED_HEADS = 256
+MAX_TAP_OUTPUT_DEPTH = 16
+HEAD_KINDS = frozenset(("speed", "ego-path", "collision-risk", "trajectories", "action", "other"))
 DEFAULT_OUTPUT_QUOTA_BYTES = 512 * 1024 * 1024
 MAX_OUTPUT_QUOTA_BYTES = 16 * 1024 * 1024 * 1024
 SCHEMA = "frob.wm.ipc/1"
@@ -486,7 +492,8 @@ def _extract_badas3_outputs(outputs) -> dict:
     }
 
 
-def _make_edit_hook(edit: dict, direction_vec):
+def _rank1_edit_fn(edit: dict, direction_vec):
+    """Validate a rank-1 direction edit and return the function that applies it to one tensor."""
     import torch
 
     mode = edit["mode"]
@@ -523,6 +530,12 @@ def _make_edit_hook(edit: dict, direction_vec):
         else:
             raise WorkerError("invalid-request", "unsupported edit mode")
         return out.to(dtype=orig_dtype)
+
+    return _apply
+
+
+def _make_edit_hook(edit: dict, direction_vec):
+    _apply = _rank1_edit_fn(edit, direction_vec)
 
     def _hook(_mod, _inp, out):
         if isinstance(out, tuple):
@@ -569,18 +582,410 @@ def _load_numeric_npy(path) -> "np.ndarray":
     return loaded
 
 
+def _read_npy_bytes(payload: bytes):
+    """Read only bounded numeric NPY v1/v2 bytes; never reopen an authenticated path."""
+    import numpy as np
+
+    if len(payload) > MAX_ARRAY_BYTES or len(payload) < 10 or payload[:6] != b"\x93NUMPY":
+        raise WorkerError("invalid-input", "array is not a bounded NPY file")
+    version = payload[6:8]
+    if version == b"\x01\x00":
+        prefix, header_size = 10, struct.unpack_from("<H", payload, 8)[0]
+    elif version == b"\x02\x00" and len(payload) >= 12:
+        prefix, header_size = 12, struct.unpack_from("<I", payload, 8)[0]
+    else:
+        raise WorkerError("invalid-input", "unsupported NPY version")
+    if not 0 < header_size <= MAX_NPY_HEADER_BYTES or prefix + header_size > len(payload):
+        raise WorkerError("invalid-input", "NPY header exceeds bounds")
+    raw_header = payload[prefix:prefix + header_size]
+    if not raw_header.endswith(b"\n"):
+        raise WorkerError("invalid-input", "invalid NPY header")
+    try:
+        syntax = ast.parse(raw_header.decode("latin1").strip(), mode="eval").body
+        if not isinstance(syntax, ast.Dict) or len(syntax.keys) != 3:
+            raise ValueError
+        keys = [ast.literal_eval(key) for key in syntax.keys]
+        if len(set(keys)) != 3 or set(keys) != {"descr", "fortran_order", "shape"}:
+            raise ValueError
+        header = ast.literal_eval(syntax)
+    except (ValueError, TypeError, SyntaxError, RecursionError):
+        raise WorkerError("invalid-input", "invalid NPY header") from None
+    dtype, shape = header["descr"], header["shape"]
+    if dtype not in ("<f4", "<f8") or type(header["fortran_order"]) is not bool:
+        raise WorkerError("invalid-input", "unsupported NPY dtype or layout")
+    if not isinstance(shape, tuple) or len(shape) > 6:
+        raise WorkerError("invalid-input", "NPY rank exceeds bounds")
+    elements = 1
+    itemsize = 4 if dtype == "<f4" else 8
+    for dimension in shape:
+        if type(dimension) is not int or not 0 <= dimension <= 2**31:
+            raise WorkerError("invalid-input", "NPY dimension exceeds bounds")
+        elements *= dimension
+        if elements > MAX_ARRAY_BYTES // itemsize:
+            raise WorkerError("invalid-input", "NPY shape exceeds byte limit")
+    offset = prefix + header_size
+    if offset + elements * itemsize != len(payload):
+        raise WorkerError("invalid-input", "NPY data length does not match its shape")
+    try:
+        array = np.frombuffer(payload, dtype=dtype, count=elements, offset=offset).reshape(
+            shape, order="F" if header["fortran_order"] else "C",
+        )
+    except (ValueError, OverflowError):
+        raise WorkerError("invalid-input", "NPY shape cannot be represented") from None
+    if not np.isfinite(array).all():
+        raise WorkerError("invalid-input", "array contains non-finite values")
+    return array
+
+
+def _declared_input(model):
+    """Validate the checkpoint's tensor boundary without inventing preprocessing."""
+    configuration = model.config.to_dict()
+    if not isinstance(configuration, dict):
+        raise WorkerError("invalid-configuration", "invalid model configuration")
+    if "input" not in configuration:
+        # Old checkpoints did not declare an input contract. Their caller's
+        # numeric dtype and shape remain unchanged; describe reports no facts.
+        return None
+    declared = configuration["input"]
+    if not isinstance(declared, dict) or not {"dtype", "rank"} <= set(declared):
+        raise WorkerError("invalid-configuration", "input declaration is incomplete")
+    dtype, rank = declared["dtype"], declared["rank"]
+    if dtype not in ("<f4", "<f8") or type(rank) is not int or not 0 <= rank <= 6:
+        raise WorkerError("invalid-configuration", "invalid declared input dtype or rank")
+    result = dict(declared)
+    if "shape" in declared:
+        shape = declared["shape"]
+        if not isinstance(shape, list) or len(shape) != rank:
+            raise WorkerError("invalid-configuration", "declared input shape does not match rank")
+        elements = 1
+        for dimension in shape:
+            if type(dimension) is not int or not 0 <= dimension <= 2**31:
+                raise WorkerError("invalid-configuration", "invalid declared input dimension")
+            elements *= dimension
+            if elements > MAX_ARRAY_BYTES // (4 if dtype == "<f4" else 8):
+                raise WorkerError("invalid-configuration", "declared input exceeds array bounds")
+        result["shape"] = list(shape)
+    return result
+
+
+def _prepare_model_input(frames, model):
+    """Keep tensor axes exact and perform only the checkpoint's declared dtype cast."""
+    import numpy as np
+
+    declared = _declared_input(model)
+    if (
+        not isinstance(frames, np.ndarray)
+        or frames.dtype not in (np.dtype("<f4"), np.dtype("<f8"))
+        or frames.ndim > 6
+        or any(dimension > 2**31 for dimension in frames.shape)
+    ):
+        raise WorkerError("invalid-input", "unsupported model input tensor")
+    dtype = frames.dtype
+    if declared is not None:
+        if frames.ndim != declared["rank"]:
+            raise WorkerError("invalid-input", "input rank does not match the model declaration")
+        if "shape" in declared and frames.shape != tuple(declared["shape"]):
+            raise WorkerError("invalid-input", "input shape does not match the model declaration")
+        dtype = np.dtype(declared["dtype"])
+    # Check both the incoming storage and the converted allocation. In
+    # particular, an admitted f32 buffer may double in size when promoted.
+    if frames.nbytes > MAX_ARRAY_BYTES or frames.size > MAX_ARRAY_BYTES // dtype.itemsize:
+        raise WorkerError("invalid-input", "model input exceeds array bounds")
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            # Own writable, contiguous bytes for Torch while preserving rank,
+            # including scalar arrays; never squeeze, reshape, resize or scale.
+            prepared = np.array(frames, dtype=dtype, order="C", copy=True)
+    except (FloatingPointError, OverflowError):
+        raise WorkerError("invalid-input", "input cannot be represented in the declared dtype") from None
+    if not np.isfinite(prepared).all():
+        raise WorkerError("invalid-input", "model input contains non-finite values")
+    return prepared
+
+
+def _declared_output_path(path, kind):
+    """Copy a bounded, literal path shared by tap and prediction selectors."""
+    if not isinstance(path, list) or len(path) > MAX_TAP_OUTPUT_DEPTH:
+        raise WorkerError("invalid-configuration", f"{kind} output path exceeds bounds or is not a list")
+    for component in path:
+        if not (
+            isinstance(component, str) and len(component) <= 128
+            or type(component) is int and 0 <= component <= 2**31
+        ):
+            raise WorkerError("invalid-configuration", f"invalid {kind} output path component")
+    return list(path)
+
+
+def _declared_heads(model):
+    """None preserves legacy scalars; an explicit empty list means no heads."""
+    configuration = model.config.to_dict()
+    if not isinstance(configuration, dict):
+        raise WorkerError("invalid-configuration", "invalid model configuration")
+    if "heads" not in configuration:
+        return None
+    heads = configuration["heads"]
+    if not isinstance(heads, list) or len(heads) > MAX_DECLARED_HEADS:
+        raise WorkerError("invalid-configuration", "invalid declared head list")
+    declared, names = [], set()
+    for head in heads:
+        if not isinstance(head, dict) or not {"name", "kind", "output_shape"} <= set(head):
+            raise WorkerError("invalid-configuration", "head declaration is incomplete")
+        try:
+            name = _name(head["name"])
+        except WorkerError:
+            raise WorkerError("invalid-configuration", "invalid declared head name") from None
+        if name in names:
+            raise WorkerError("invalid-configuration", "declared head names are not unique")
+        names.add(name)
+        kind, shape = head["kind"], head["output_shape"]
+        if not isinstance(kind, str) or kind not in HEAD_KINDS:
+            raise WorkerError("invalid-configuration", "invalid declared head kind")
+        if not isinstance(shape, list) or len(shape) > 6:
+            raise WorkerError("invalid-configuration", "invalid declared head shape")
+        elements = 1
+        for dimension in shape:
+            if type(dimension) is not int or not 0 <= dimension <= 2**31:
+                raise WorkerError("invalid-configuration", "invalid declared head dimension")
+            elements *= dimension
+            if elements > MAX_ARRAY_BYTES // 8:
+                raise WorkerError("invalid-configuration", "declared head exceeds array bounds")
+        for field in ("unit", "frame"):
+            if field in head and not isinstance(head[field], str):
+                raise WorkerError("invalid-configuration", "invalid declared head metadata")
+        description = {**head, "output_shape": list(shape)}
+        if "output_path" in head:
+            description["output_path"] = _declared_output_path(head["output_path"], "head")
+        declared.append(description)
+    return declared
+
+
+def _scalar_aliases(heads):
+    """Scalar fields the Rust launcher can consume, keyed by checkpoint output name."""
+    aliases = {}
+    for alias, kind, unit in (("speed_mps", "speed", "m/s"), ("collision_risk", "collision-risk", "1")):
+        eligible = [head for head in heads if head["kind"] == kind
+                    and head.get("unit") == unit and head["output_shape"] == []]
+        if len(eligible) == 1:
+            aliases[eligible[0]["name"]] = alias
+    return aliases
+
+
+def _head_array(outputs, head):
+    """Resolve a declared output name or path and preserve its rank exactly."""
+    import numpy as np
+    import torch
+
+    if "output_path" in head:
+        value, _ = _select_tap_output(outputs, head["output_path"], writable=False, kind="head")
+    else:
+        try:
+            value = outputs[head["name"]] if isinstance(outputs, Mapping) else getattr(outputs, head["name"])
+        except (KeyError, AttributeError):
+            raise WorkerError("worker-error", "model omitted a declared head") from None
+    if torch.is_tensor(value):
+        if not value.is_floating_point():
+            raise WorkerError("worker-error", "declared head must contain floating values")
+        shape, elements = tuple(value.shape), value.numel()
+    elif isinstance(value, (np.ndarray, np.floating, float)):
+        value = np.asarray(value)
+        if value.dtype.kind != "f":
+            raise WorkerError("worker-error", "declared head must contain floating values")
+        shape, elements = value.shape, value.size
+    else:
+        raise WorkerError("worker-error", "declared head must contain floating values")
+    if shape != tuple(head["output_shape"]):
+        raise WorkerError("worker-error", "head shape does not match its declaration")
+    if elements * 8 > MAX_ARRAY_BYTES:
+        raise WorkerError("output-quota-exceeded", "head array exceeds byte limit")
+    if torch.is_tensor(value):
+        value = value.detach().to("cpu", dtype=torch.float64).numpy()
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            # Unlike ascontiguousarray, array(copy=True) retains scalar shape ().
+            array = np.array(value, dtype=np.float64, order="C", copy=True)
+    except (FloatingPointError, OverflowError):
+        raise WorkerError("worker-error", "head cannot be represented as finite f64") from None
+    if not np.isfinite(array).all():
+        raise WorkerError("worker-error", "model produced a non-finite head")
+    return array
+
+
+def _tap_capabilities(configuration, named):
+    """Validate module names and optional literal paths into structured outputs."""
+    if "taps" not in configuration:
+        return {"read": [name for name in named if name], "write": []}
+    taps = configuration["taps"]
+    if not isinstance(taps, dict):
+        raise WorkerError("invalid-configuration", "invalid declared tap capabilities")
+    declared = {}
+    for kind in ("read", "write"):
+        names = taps.get(kind, [])
+        if not isinstance(names, list) or any(not isinstance(name, str) or not name for name in names):
+            raise WorkerError("invalid-configuration", "invalid declared tap capabilities")
+        if len(names) != len(set(names)) or any(name not in named for name in names):
+            raise WorkerError("invalid-configuration", "declared tap module is unavailable")
+        declared[kind] = names
+    readable = set(declared["read"])
+    result = {"read": declared["read"], "write": [name for name in declared["write"] if name in readable]}
+    if "outputs" in taps:
+        outputs = taps["outputs"]
+        if not isinstance(outputs, dict) or len(outputs) > 256:
+            raise WorkerError("invalid-configuration", "invalid declared tap output selectors")
+        selected = {}
+        for name, path in outputs.items():
+            if not isinstance(name, str) or name not in readable:
+                raise WorkerError("invalid-configuration", "output selector names an unavailable read tap")
+            selected[name] = _declared_output_path(path, "tap")
+        result["outputs"] = selected
+    if "invocations" in taps:
+        invocations = taps["invocations"]
+        if not isinstance(invocations, dict) or len(invocations) > 256:
+            raise WorkerError("invalid-configuration", "invalid declared tap invocation selectors")
+        for name, index in invocations.items():
+            if not isinstance(name, str) or name not in readable:
+                raise WorkerError("invalid-configuration", "invocation selector names an unavailable read tap")
+            if type(index) is not int or not 0 <= index <= 2**31:
+                raise WorkerError("invalid-configuration", "invalid tap invocation index")
+        result["invocations"] = dict(invocations)
+    return result
+
+
+def _is_model_output(value):
+    # Import lazily: synthetic mode has no Transformers dependency. ModelOutput
+    # has both mapping and attribute views that must remain synchronized.
+    try:
+        from transformers.utils import ModelOutput
+    except ImportError:
+        return False
+    return isinstance(value, ModelOutput)
+
+
+def _select_tap_output(output, path, *, writable, kind="tap"):
+    """Follow literal container keys/indices, returning a leaf and its ancestors."""
+    if path is None:
+        # Preserve the original adapter's tensor / first sequence item contract.
+        path = [0] if isinstance(output, (tuple, list)) else []
+    value = output
+    parents = []
+    for component in path:
+        if isinstance(component, str):
+            if not isinstance(value, Mapping):
+                raise WorkerError("worker-error", f"{kind} output key requires a mapping")
+            if writable and type(value) is not dict and not _is_model_output(value):
+                raise WorkerError("worker-error", "write tap returned an unsupported mapping type")
+            if component not in value:
+                raise WorkerError("worker-error", f"{kind} output key is unavailable")
+        else:
+            if not isinstance(value, (tuple, list)):
+                raise WorkerError("worker-error", f"{kind} output index requires a sequence")
+            if writable and type(value) not in (tuple, list):
+                raise WorkerError("worker-error", "write tap returned an unsupported sequence type")
+            if component >= len(value):
+                raise WorkerError("worker-error", f"{kind} output index is unavailable")
+        parents.append((value, component))
+        value = value[component]
+    return value, parents
+
+
+def _replace_tap_output(parents, replacement):
+    """Copy only selected ancestors, keeping all unselected values by identity."""
+    for container, component in reversed(parents):
+        if type(container) is tuple:
+            values = list(container)
+            values[component] = replacement
+            replacement = tuple(values)
+        else:
+            # Plain dict/list and ModelOutput are validated before editing.
+            # ModelOutput.__setitem__ updates its copied attribute view as well.
+            cloned = copy(container)
+            if cloned is container or type(cloned) is not type(container):
+                raise WorkerError("worker-error", "write tap output cannot be copied faithfully")
+            cloned[component] = replacement
+            replacement = cloned
+    return replacement
+
+
+def _bind_activation_edit(edit, capabilities):
+    """Bind an explicit tensor interpretation without changing legacy identities."""
+    outputs = capabilities.get("outputs", {})
+    invocations = capabilities.get("invocations", {})
+    selection = {}
+    if edit["tap"] in outputs:
+        selection["output_path"] = list(outputs[edit["tap"]])
+    if edit["tap"] in invocations:
+        selection["invocation"] = invocations[edit["tap"]]
+    if not selection:
+        return edit
+    binding = {
+        "schema": "frob.wm.edit-binding/1",
+        "base_edit_blake3": edit["blake3"],
+        **selection,
+    }
+    payload = json.dumps(binding, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {**edit, **selection, "blake3": _blake3_module().hash_hex(payload)}
+
+
+def _apply_activation_edit(tensor, edit):
+    """Evaluate h - alpha ((h-anchor) V) U^T in CPU f64 with bounded intermediates."""
+    import numpy as np
+    import torch
+
+    if not torch.is_tensor(tensor) or not tensor.is_floating_point() or not 1 <= tensor.ndim <= 6:
+        raise WorkerError("invalid-edit", "write tap must produce a floating activation")
+    u, v, anchor, alpha = edit["u"], edit["v"], edit["anchor"], edit["alpha"]
+    shape = tuple(tensor.shape)
+    d, k = u.shape
+    if shape[-1] != d or (anchor.shape != (d,) and anchor.shape != shape):
+        raise WorkerError("invalid-edit", "edit dimensions do not match the activation")
+    elements = tensor.numel()
+    if elements * 8 > MAX_ARRAY_BYTES or (elements // d) * k * 8 > MAX_ARRAY_BYTES:
+        raise WorkerError("invalid-edit", "edit intermediate exceeds byte limit")
+    if not torch.isfinite(tensor).all().item():
+        raise WorkerError("invalid-edit", "write tap contains non-finite values")
+    # A validated zero edit preserves the exact tensor, dtype, device and signed
+    # zeros. It also avoids 0 * overflow changing a mathematically zero update.
+    if alpha == 0 or not np.any(u) or not np.any(v):
+        return tensor
+    base = tensor.detach().to("cpu", dtype=torch.float64).numpy()
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            delta = (base - anchor) @ v
+            if not np.isfinite(delta).all():
+                raise FloatingPointError
+            updated = base - alpha * (delta @ u.T)
+            if not np.isfinite(updated).all():
+                raise FloatingPointError
+    except FloatingPointError:
+        raise WorkerError("invalid-edit", "edit produced non-finite values") from None
+    result = torch.from_numpy(np.ascontiguousarray(updated)).to(device=tensor.device, dtype=tensor.dtype)
+    if not torch.isfinite(result).all().item():
+        raise WorkerError("invalid-edit", "edit overflows the activation dtype")
+    return result
+
+
+def _model_tap_capabilities(model):
+    """Declared tap capabilities, with BADAS 3.0's encoder layers and pool writable by default."""
+    configuration = model.config.to_dict()
+    capabilities = _tap_capabilities(configuration, dict(model.named_modules()))
+    if _is_badas3_model(model) and "taps" not in configuration:
+        readable = set(capabilities["read"])
+        capabilities["write"] = [name for name in _badas3_tap_names(model) if name in readable]
+    return capabilities
+
+
 def run_nexar_hf(
-    req: dict,
-    model_dir: str,
-    device: str,
-    *,
-    model=None,
-    output_names=None,
-    output_quota=None,
-    pool_tokens: bool = False,
-    edit: dict | None = None,
-    edit_direction=None,
+    req: dict, model_dir: str, device: str, *,
+    model=None, output_names=None, output_quota=None, frames=None, edit=None,
+    heads=None, head_output_names=None, pool_tokens: bool = False, edit_direction=None,
 ) -> dict:
+    """Run one checkpoint forward pass, capturing read taps and applying at most one write-tap edit.
+
+    Two edit forms reach the same write-tap hook:
+    - the authenticated low-rank edit (`u`, `v`, `anchor`, `alpha`): h - alpha ((h - anchor) V) U^T;
+    - the rank-1 direction edit (`mode` add/erase/affine with `edit_direction`, `scale`, `bias`).
+    BADAS 3.0 checkpoints take RGB video windows through their own processor and return their
+    speed, risk, ego-path and trajectory heads inline; other checkpoints take their declared tensor.
+    """
     # Imported lazily so --mode synthetic needs zero external packages.
     import numpy as np
     import torch
@@ -589,7 +994,14 @@ def run_nexar_hf(
     _seed_nexar(seed)
     resolved_device = _resolve_device(device)
 
-    frames = _load_numeric_npy(req["frames_npy"])
+    badas3_input = _is_badas3_model(model) if model is not None else _is_badas3_dir(model_dir)
+    if frames is None:
+        if badas3_input:
+            # BADAS 3.0 accepts integer or float RGB pixels; its processor validates them.
+            frames = _load_numeric_npy(req["frames_npy"])
+        else:
+            with open(req["frames_npy"], "rb") as handle:
+                frames = _read_npy_bytes(handle.read(MAX_ARRAY_BYTES + 1))
     out_dir = req["out_dir"]
     tap_layers = req.get("tap_layers", [])
     os.makedirs(out_dir, exist_ok=True)
@@ -608,31 +1020,90 @@ def run_nexar_hf(
 
     is_badas3 = _is_badas3_model(model)
     model_device = str(next(model.parameters()).device) if any(True for _ in model.parameters()) else resolved_device
+    if not is_badas3:
+        frames = _prepare_model_input(frames, model)
+    # The one-shot Rust launcher needs exactly two scalars. Resolve their
+    # release names without writing the persistent protocol's head sidecars.
+    if is_badas3:
+        declarations = None
+    else:
+        declarations = _declared_heads(model) if heads is None and output_names is None else heads
+    aliases = _scalar_aliases(declarations or [])
+    if not is_badas3 and heads is None and declarations and len(aliases) != 2:
+        raise WorkerError("invalid-configuration", "one-shot inference requires unique scalar speed and risk heads")
 
+    head_bytes = sum(math.prod(head["output_shape"]) * 8 for head in heads) if heads is not None else 0
+    capture_limit = output_quota if output_quota is not None else DEFAULT_OUTPUT_QUOTA_BYTES
+    if head_bytes > capture_limit:
+        raise WorkerError("output-quota-exceeded", "declared heads exceed output quota")
+    capture_limit -= head_bytes
     captured = {}
     hooks = []
+    if len(tap_layers) != len(set(tap_layers)):
+        raise WorkerError("invalid-request", "duplicate requested tap layer")
     named = dict(model.named_modules())
-    try:
-        if edit is not None:
-            edit_tap = edit["tap"]
-            if edit_tap not in named:
+    capabilities = _model_tap_capabilities(model)
+    selected_invocations = capabilities.get("invocations", {})
+    invocation_counts = {}
+    edit_fired = False
+    captured_bytes = 0
+    hook_layers = list(tap_layers)
+    rank1 = edit is not None and "mode" in edit
+    rank1_apply = None
+    if edit is not None:
+        if rank1:
+            if edit["tap"] not in named:
                 raise WorkerError("worker-error", "requested write tap layer is unavailable")
-            if is_badas3 and edit_tap not in _badas3_tap_names(model):
+            if is_badas3 and edit["tap"] not in _badas3_tap_names(model):
                 raise WorkerError("invalid-request", "requested tap is not a declared BADAS3 write tap")
-            hooks.append(named[edit_tap].register_forward_hook(_make_edit_hook(edit, edit_direction)))
-
-        for layer in tap_layers:
-            if layer not in named:
-                raise WorkerError("worker-error", "requested tap layer is unavailable")
-
+            rank1_apply = _rank1_edit_fn(edit, edit_direction)
+        elif edit["tap"] not in capabilities["write"]:
+            raise WorkerError("unsupported-edit", "tap is not declared readable and writable")
+        if edit["tap"] not in hook_layers:
+            hook_layers.append(edit["tap"])
+    readable = set(capabilities["read"])
+    if any(layer not in readable for layer in tap_layers):
+        raise WorkerError("worker-error", "requested tap layer is unavailable")
+    try:
+        for layer in hook_layers:
             def _make_hook(lname: str):
                 def _hook(_mod, _inp, out):
-                    tensor = out[0] if isinstance(out, (tuple, list)) else out
-                    t_cpu = tensor.detach().to("cpu").to(dtype=torch.float64)
-                    if pool_tokens and t_cpu.ndim == 3:
-                        t_cpu = t_cpu.mean(dim=1)
-                    captured[lname] = t_cpu.numpy()
-
+                    nonlocal edit_fired, captured_bytes
+                    invocation = invocation_counts.get(lname, 0)
+                    invocation_counts[lname] = invocation + 1
+                    if lname in selected_invocations and invocation != selected_invocations[lname]:
+                        # A shared layer may return different shapes/containers
+                        # on its other calls. Only the selected call is a tap.
+                        return None
+                    writable = edit is not None and lname == edit["tap"]
+                    tensor, parents = _select_tap_output(
+                        out, capabilities.get("outputs", {}).get(lname), writable=writable,
+                    )
+                    if not torch.is_tensor(tensor):
+                        raise WorkerError("worker-error", "selected tap output is not a tensor")
+                    replacement = None
+                    if writable:
+                        original_tensor = tensor
+                        tensor = rank1_apply(tensor) if rank1 else _apply_activation_edit(tensor, edit)
+                        edit_fired = True
+                        if tensor is original_tensor:
+                            replacement = out
+                        else:
+                            replacement = _replace_tap_output(parents, tensor)
+                    if lname in tap_layers:
+                        stored = tensor.detach().to("cpu", dtype=torch.float64)
+                        if pool_tokens and stored.ndim == 3:
+                            # Token taps [B, N, D] pool to one vector per sample [B, D].
+                            stored = stored.mean(dim=1)
+                        if stored.numel() * 8 > MAX_ARRAY_BYTES:
+                            raise WorkerError("output-quota-exceeded", "tap array exceeds byte limit")
+                        previous_bytes = captured[lname].nbytes if lname in captured else 0
+                        next_bytes = captured_bytes - previous_bytes + stored.numel() * 8
+                        if next_bytes > capture_limit:
+                            raise WorkerError("output-quota-exceeded", "tap captures exceed quota")
+                        captured[lname] = stored.clone().numpy()
+                        captured_bytes = next_bytes
+                    return replacement
                 return _hook
 
             hooks.append(named[layer].register_forward_hook(_make_hook(layer)))
@@ -658,53 +1129,75 @@ def run_nexar_hf(
         for h in hooks:
             h.remove()
 
+    if edit is not None and not edit_fired:
+        if edit["tap"] in selected_invocations:
+            raise WorkerError("worker-error", "selected write tap invocation did not occur")
+        raise WorkerError("worker-error", "write tap produced no activation")
+    for layer in tap_layers:
+        if layer not in captured:
+            if layer in selected_invocations:
+                raise WorkerError("worker-error", "selected read tap invocation did not occur")
+            raise WorkerError("worker-error", "requested tap layer produced no activation")
+    result = {
+        "schema": SCHEMA, "model_mode": "badas3" if is_badas3 else "nexar-hf",
+        "authorization": authorization(),
+    }
     if is_badas3:
         extra = _extract_badas3_outputs(outputs)
         speed_mps, collision_risk = _validate_nexar_outputs(
             tap_layers, captured, extra["speed_mps"], extra["collision_risk"],
         )
-    else:
-        extra = {}
+        result.update(extra)
+        result.update(speed_mps=speed_mps, collision_risk=collision_risk)
+    elif heads is None:
+        if declarations:
+            scalars = {
+                aliases[head["name"]]: _head_array(outputs, head).item()
+                for head in declarations if head["name"] in aliases
+            }
+        else:
+            scalars = {name: _nexar_scalar(outputs, name) for name in ("speed_mps", "collision_risk")}
         speed_mps, collision_risk = _validate_nexar_outputs(
-            tap_layers,
-            captured,
-            _nexar_scalar(outputs, "speed_mps"),
-            _nexar_scalar(outputs, "collision_risk"),
+            tap_layers, captured, scalars["speed_mps"], scalars["collision_risk"],
         )
+        result.update(speed_mps=speed_mps, collision_risk=collision_risk)
+    else:
+        result["heads"] = {}
 
     pending = []
     total_bytes = 0
-    for layer in tap_layers:
-        arr = captured[layer]
-        safe_name = output_names[layer] if output_names is not None else _safe_layer_filename(layer)
+
+    def enqueue(safe_name, arr):
+        nonlocal total_bytes
         if arr.nbytes > MAX_ARRAY_BYTES:
-            raise WorkerError("output-quota-exceeded", "tap array exceeds byte limit")
+            raise WorkerError("output-quota-exceeded", "output array exceeds byte limit")
         if not np.isfinite(arr).all():
-            raise WorkerError("worker-error", "model produced a non-finite activation")
+            raise WorkerError("worker-error", "model produced non-finite output values")
         buffer = io.BytesIO()
-        np.save(buffer, np.ascontiguousarray(arr, dtype=np.float64), allow_pickle=False)
+        np.save(buffer, arr, allow_pickle=False)
         payload = buffer.getvalue()
+        if len(payload) > MAX_ARRAY_BYTES:
+            raise WorkerError("output-quota-exceeded", "serialized output exceeds byte limit")
         total_bytes += len(payload)
         if output_quota is not None and total_bytes > output_quota:
-            raise WorkerError("output-quota-exceeded", "tap outputs exceed quota")
+            raise WorkerError("output-quota-exceeded", "outputs exceed shared quota")
         pending.append((safe_name, payload))
+
+    for layer in tap_layers:
+        safe_name = output_names[layer] if output_names is not None else _safe_layer_filename(layer)
+        enqueue(safe_name, np.ascontiguousarray(captured[layer], dtype=np.float64))
+    if heads is not None:
+        for head in heads:
+            array = _head_array(outputs, head)
+            enqueue(head_output_names[head["name"]], array)
+            result["heads"][head["name"]] = {"kind": head["kind"], "shape": list(array.shape)}
+            if head["name"] in aliases:
+                result[aliases[head["name"]]] = float(array.item())
     for safe_name, payload in pending:
         with open(os.path.join(out_dir, safe_name), "xb" if output_names is not None else "wb") as handle:
             handle.write(payload)
 
-    resp = {
-        "schema": "frob.wm.ipc/1",
-        "model_mode": "badas3" if is_badas3 else "nexar-hf",
-        "speed_mps": speed_mps,
-        "collision_risk": collision_risk,
-        "authorization": {
-            "execution_authorized": False,
-            "hardware_safety_signoff": False,
-            "sim_to_real_certified": False,
-        },
-    }
-    resp.update(extra)
-    return resp
+    return result
 
 
 def _validate_nexar_outputs(tap_layers, captured: dict, speed_mps: float, collision_risk: float):
@@ -802,16 +1295,18 @@ class WorkerSession:
         from transformers import AutoModel
 
         configuration = model.config.to_dict()
+        input_spec = _declared_input(model)
+        heads = _declared_heads(model)
         # These are release facts only when the checkpoint supplies them. Empty
         # entries let the launcher reject an incomplete handshake, not guess it.
         return {
-            "input": configuration.get("input", {}),
-            "heads": configuration.get("heads", []),
-            "taps": {"read": [name for name, _ in model.named_modules() if name], "write": []},
+            "input": input_spec if input_spec is not None else {},
+            "heads": heads if heads is not None else [],
+            "taps": _tap_capabilities(configuration, dict(model.named_modules())),
             "supports_random_init": callable(getattr(AutoModel, "from_config", None)),
         }
 
-    def _file_digests(self, name: str):
+    def _scratch_file(self, name: str, *, capture: bool = False):
         path = self.scratch_dir / _name(name)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         try:
@@ -828,17 +1323,102 @@ class WorkerSession:
             update_blake3, finish_blake3 = _file_blake3(self.mode)
             synthetic = hashlib.blake2b(digest_size=32)
             count = 0
+            retained = bytearray() if capture else None
+            # Read the descriptor opened above, so replacing the path mid-read cannot
+            # change which bytes are hashed.
             while chunk := os.read(fd, 1024 * 1024):
                 count += len(chunk)
                 if count > MAX_ARRAY_BYTES:
                     raise WorkerError("invalid-input", "array exceeds file bounds")
                 update_blake3(chunk)
                 synthetic.update(chunk)
+                if retained is not None:
+                    retained.extend(chunk)
         except OSError:
             raise WorkerError("invalid-input", "array is unavailable in scratch") from None
         finally:
             os.close(fd)
-        return finish_blake3().hex(), synthetic.digest(), count
+        payload = bytes(retained) if retained is not None else None
+        return finish_blake3().hex(), synthetic.digest(), count, payload
+
+    def _file_digests(self, name: str):
+        return self._scratch_file(name)[:3]
+
+    def _verified_input(self, descriptor, *, capture: bool = True):
+        if not isinstance(descriptor, dict) or set(descriptor) != {"name", "blake3"}:
+            raise WorkerError("invalid-request", "input requires a name and BLAKE3 digest")
+        name, expected = _name(descriptor["name"]), descriptor["blake3"]
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise WorkerError("invalid-request", "invalid input digest")
+        actual, synthetic, _, payload = self._scratch_file(name, capture=capture)
+        if actual != expected:
+            raise WorkerError("input-digest-mismatch", "input digest does not match")
+        return payload, synthetic, actual
+
+    def _load_edit(self, params: dict) -> dict:
+        """The authenticated low-rank edit: top-level `tap` and `alpha`, `edit` naming u/v/anchor inputs."""
+        import numpy as np
+
+        tap, alpha, descriptors = params.get("tap"), params.get("alpha"), params.get("edit")
+        if not isinstance(tap, str) or not tap or len(tap) > 128:
+            raise WorkerError("invalid-request", "invalid write tap name")
+        try:
+            _name(_safe_layer_filename(tap))
+        except ValueError:
+            raise WorkerError("invalid-request", "invalid write tap name") from None
+        if type(alpha) not in (int, float) or not 0 <= alpha <= 1:
+            raise WorkerError("invalid-request", "edit alpha must be finite and within zero and one")
+        alpha = float(alpha)
+        if not isinstance(descriptors, dict) or set(descriptors) != {"u", "v", "anchor"}:
+            raise WorkerError("invalid-request", "edit requires u, v and anchor inputs")
+        result = {"tap": tap, "alpha": alpha}
+        identity = {
+            "schema": "frob.wm.edit/1", "tap": tap,
+            "alpha_f64_le": struct.pack("<d", alpha).hex(),
+        }
+        for role in ("u", "v", "anchor"):
+            payload, _, digest = self._verified_input(descriptors[role])
+            array = _read_npy_bytes(payload)
+            if array.size * 8 > MAX_ARRAY_BYTES:
+                raise WorkerError("invalid-edit", "edit array exceeds f64 byte limit")
+            result[role] = np.asarray(array, dtype=np.float64)
+            identity[role] = digest
+        u, v, anchor = result["u"], result["v"], result["anchor"]
+        if u.ndim != 2 or v.ndim != 2 or u.shape != v.shape or any(d == 0 for d in u.shape):
+            raise WorkerError("invalid-edit", "edit factors must have the same nonempty matrix shape")
+        if not 1 <= anchor.ndim <= 6 or anchor.shape[-1] != u.shape[0] or not anchor.size:
+            raise WorkerError("invalid-edit", "edit anchor has an incompatible shape")
+        encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        result["blake3"] = _blake3_module().hash_hex(encoded)
+        return result
+
+    @staticmethod
+    def _rank1_edit_spec(raw_edit) -> dict:
+        """The rank-1 direction edit: `edit` = {tap, mode, direction | direction_input, scale, bias}."""
+        if not isinstance(raw_edit, dict):
+            raise WorkerError("invalid-request", "infer-edit requires an edit parameter object")
+        if set(raw_edit) - {"tap", "mode", "direction", "direction_input", "scale", "bias"}:
+            raise WorkerError("invalid-request", "unknown edit field")
+        tap_name = raw_edit.get("tap")
+        edit_mode = raw_edit.get("mode")
+        if not isinstance(tap_name, str) or not tap_name or len(tap_name) > 128:
+            raise WorkerError("invalid-request", "invalid edit tap name")
+        if edit_mode not in ("add", "erase", "affine"):
+            raise WorkerError("invalid-request", "unsupported edit mode")
+        if ("direction" in raw_edit) == ("direction_input" in raw_edit):
+            raise WorkerError("invalid-request", "edit requires exactly one of direction or direction_input")
+        scale_val = raw_edit.get("scale", 1.0)
+        bias_val = raw_edit.get("bias", 0.0)
+        if (
+            isinstance(scale_val, bool)
+            or not isinstance(scale_val, (int, float))
+            or not math.isfinite(float(scale_val))
+            or isinstance(bias_val, bool)
+            or not isinstance(bias_val, (int, float))
+            or not math.isfinite(float(bias_val))
+        ):
+            raise WorkerError("invalid-request", "edit scale and bias must be finite numbers")
+        return {"tap": tap_name, "mode": edit_mode, "scale": float(scale_val), "bias": float(bias_val)}
 
     def handle(self, request: dict) -> dict:
         allowed = {"schema", "job", "job_id", "inputs", "params", "output_quota_bytes"}
@@ -859,7 +1439,7 @@ class WorkerSession:
             "schema": SCHEMA, "job": job, "job_id": job_id, "status": "ok",
             "model_mode": self.mode, "authorization": authorization(), "outputs": [],
         }
-        if job in ("describe", "shutdown"):
+        if job not in ("infer", "infer-edit"):
             if inputs or params:
                 raise WorkerError("invalid-request", "this job accepts no inputs or parameters")
             if job == "describe":
@@ -871,7 +1451,9 @@ class WorkerSession:
 
         allowed_params = {"seed", "tap_layers", "init", "init_seed", "pool_tokens"}
         if job == "infer-edit":
-            allowed_params.add("edit")
+            if self.mode == "synthetic":
+                raise WorkerError("unsupported-job", "synthetic backend has no writable taps")
+            allowed_params.update(("tap", "alpha", "edit"))
         if set(params) - allowed_params:
             raise WorkerError("invalid-request", "unknown inference parameter")
         seed = _u64(params.get("seed", 0))
@@ -881,8 +1463,6 @@ class WorkerSession:
             raise WorkerError("invalid-request", "invalid initialization mode")
         if init == "random" and self.mode == "synthetic":
             raise WorkerError("unsupported-init", "random initialization is unavailable for this backend")
-        if job == "infer-edit" and self.mode == "synthetic":
-            raise WorkerError("unsupported-job", "infer-edit is unavailable for the synthetic backend")
         pool_tokens = params.get("pool_tokens", False)
         if not isinstance(pool_tokens, bool):
             raise WorkerError("invalid-request", "pool_tokens must be a boolean")
@@ -890,7 +1470,6 @@ class WorkerSession:
         if not isinstance(layers, list) or len(layers) > 256:
             raise WorkerError("invalid-request", "invalid tap list")
         output_names = {}
-        folded_names = set()
         for layer in layers:
             if not isinstance(layer, str) or len(layer) > 128:
                 raise WorkerError("invalid-request", "invalid tap name")
@@ -899,99 +1478,89 @@ class WorkerSession:
             except ValueError:
                 raise WorkerError("invalid-request", "invalid tap name") from None
             name = _name(f"{job_id}.{leaf}")
-            if name.casefold() in folded_names:
-                raise WorkerError("invalid-request", "tap output names collide")
-            folded_names.add(name.casefold())
             output_names[layer] = name
-            if os.path.lexists(self.scratch_dir / name):
-                raise WorkerError("output-exists", "an output file already exists")
 
-        edit_spec = None
-        edit_direction = None
-        if job == "infer-edit":
-            if self.mode == "synthetic":
-                raise WorkerError("unsupported-job", "infer-edit is unavailable in synthetic mode")
-            raw_edit = params.get("edit")
-            if not isinstance(raw_edit, dict):
-                raise WorkerError("invalid-request", "infer-edit requires an edit parameter object")
-            if set(raw_edit) - {"tap", "mode", "direction", "direction_input", "scale", "bias"}:
-                raise WorkerError("invalid-request", "unknown edit field")
-            tap_name = raw_edit.get("tap")
-            edit_mode = raw_edit.get("mode")
-            if not isinstance(tap_name, str) or not tap_name or len(tap_name) > 128:
-                raise WorkerError("invalid-request", "invalid edit tap name")
-            if edit_mode not in ("add", "erase", "affine"):
-                raise WorkerError("invalid-request", "unsupported edit mode")
-            has_inline = "direction" in raw_edit
-            has_file = "direction_input" in raw_edit
-            if has_inline == has_file:
-                raise WorkerError("invalid-request", "edit requires exactly one of direction or direction_input")
-            scale_val = raw_edit.get("scale", 1.0)
-            bias_val = raw_edit.get("bias", 0.0)
-            if (
-                isinstance(scale_val, bool)
-                or not isinstance(scale_val, (int, float))
-                or not math.isfinite(float(scale_val))
-                or isinstance(bias_val, bool)
-                or not isinstance(bias_val, (int, float))
-                or not math.isfinite(float(bias_val))
-            ):
-                raise WorkerError("invalid-request", "edit scale and bias must be finite numbers")
-            edit_spec = {
-                "tap": tap_name,
-                "mode": edit_mode,
-                "scale": float(scale_val),
-                "bias": float(bias_val),
-            }
-
-        expected_inputs = 2 if (edit_spec is not None and "direction_input" in params["edit"]) else 1
-        if len(inputs) != expected_inputs:
-            raise WorkerError("invalid-request", "infer requires named inputs with their BLAKE3 digests")
-        verified_inputs = {}
-        input_order = []
-        input_digests = {}
-        for item in inputs:
-            if not isinstance(item, dict) or set(item) != {"name", "blake3"}:
+        # Two infer-edit forms share the job. The authenticated low-rank edit names its
+        # write tap and alpha at the top level; the rank-1 direction edit carries a mode.
+        rank1_spec = None
+        if job == "infer-edit" and "tap" not in params and "alpha" not in params:
+            rank1_spec = self._rank1_edit_spec(params.get("edit"))
+        direction_input = None
+        if rank1_spec is not None and "direction_input" in params["edit"]:
+            direction_input = _name(params["edit"]["direction_input"])
+        if direction_input is None:
+            if len(inputs) != 1:
+                raise WorkerError("invalid-request", "infer requires one named input with its BLAKE3 digest")
+            frames_descriptor = inputs[0]
+        else:
+            if len(inputs) != 2:
                 raise WorkerError("invalid-request", "infer requires named inputs with their BLAKE3 digests")
-            in_name = _name(item["name"])
-            if in_name in verified_inputs:
+            names = []
+            for item in inputs:
+                if not isinstance(item, dict) or set(item) != {"name", "blake3"}:
+                    raise WorkerError("invalid-request", "infer requires named inputs with their BLAKE3 digests")
+                names.append(_name(item["name"]))
+            if names[0] == names[1]:
                 raise WorkerError("invalid-request", "duplicate input name")
-            expected = item["blake3"]
-            if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
-                raise WorkerError("invalid-request", "invalid input digest")
-            actual, synth_d, _ = self._file_digests(in_name)
-            if actual != expected:
-                raise WorkerError("input-digest-mismatch", "input digest does not match")
-            verified_inputs[in_name] = self.scratch_dir / in_name
-            input_order.append(in_name)
-            input_digests[in_name] = synth_d
-
-        dir_input_name = None
-        if edit_spec is not None:
-            raw_edit = params["edit"]
-            if "direction_input" in raw_edit:
-                dir_input_name = _name(raw_edit["direction_input"])
-                if dir_input_name not in verified_inputs:
-                    raise WorkerError("invalid-request", "direction_input must be hash-verified in inputs")
-                edit_direction = _load_numeric_npy(verified_inputs[dir_input_name])
+            if direction_input not in names:
+                raise WorkerError("invalid-request", "direction_input must be hash-verified in inputs")
+            frames_descriptor = inputs[1 - names.index(direction_input)]
+        frames_bytes, synthetic_digest, _ = self._verified_input(
+            frames_descriptor, capture=self.mode != "synthetic",
+        )
+        input_name = _name(frames_descriptor["name"])
+        if frames_bytes is None:
+            frames = None
+        elif _is_badas3_dir(self.model_dir):
+            # BADAS 3.0 takes integer or float RGB windows; parse the verified bytes, never the path.
+            frames = _load_numeric_npy(io.BytesIO(frames_bytes))
+        else:
+            frames = _read_npy_bytes(frames_bytes)
+        edit, edit_direction = None, None
+        if job == "infer-edit":
+            if rank1_spec is None:
+                edit = self._load_edit(params)
             else:
-                direction_vals = raw_edit["direction"]
-                if not isinstance(direction_vals, list) or not direction_vals:
-                    raise WorkerError("invalid-request", "edit direction must be a non-empty list of numbers")
-                if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in direction_vals):
-                    raise WorkerError("invalid-request", "edit direction entries must be finite numbers")
-                edit_direction = [float(v) for v in direction_vals]
-
-        frames_candidates = [n for n in input_order if n != dir_input_name]
-        if len(frames_candidates) != 1:
-            raise WorkerError("invalid-request", "infer requires exactly one frames input")
-        first_input_name = frames_candidates[0]
-        synthetic_digest = input_digests[first_input_name]
-
+                edit = rank1_spec
+                if direction_input is not None:
+                    descriptor = inputs[[_name(item["name"]) for item in inputs].index(direction_input)]
+                    payload, _, _ = self._verified_input(descriptor)
+                    edit_direction = _read_npy_bytes(payload)
+                else:
+                    direction_vals = params["edit"]["direction"]
+                    if not isinstance(direction_vals, list) or not direction_vals:
+                        raise WorkerError("invalid-request", "edit direction must be a non-empty list of numbers")
+                    if any(
+                        isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v))
+                        for v in direction_vals
+                    ):
+                        raise WorkerError("invalid-request", "edit direction entries must be finite numbers")
+                    edit_direction = [float(v) for v in direction_vals]
         legacy_request = {
-            "frames_npy": str(self.scratch_dir / first_input_name),
+            "frames_npy": str(self.scratch_dir / input_name),
             "out_dir": str(self.scratch_dir), "seed": seed, "tap_layers": layers,
         }
+        model, heads, head_output_names = None, None, {}
+        if self.mode != "synthetic":
+            with redirect_stdout(sys.stderr):
+                model = self._load_model(init, init_seed)
+                # BADAS 3.0 returns its heads inline; declared head sidecars are for other checkpoints.
+                heads = None if _is_badas3_model(model) else _declared_heads(model)
+                if edit is not None and rank1_spec is None:
+                    edit = _bind_activation_edit(edit, _model_tap_capabilities(model))
+            if heads is not None:
+                for head in heads:
+                    head_output_names[head["name"]] = _name(f"{job_id}.head.{head['name']}.npy")
+        # A single namespace covers both old tap names and new head files.
+        # Case-folding also makes the request safe on case-insensitive scratch.
+        all_output_names = [output_names[layer] for layer in layers] + list(head_output_names.values())
+        folded_names = set()
+        for name in all_output_names:
+            if name.casefold() in folded_names:
+                raise WorkerError("invalid-request", "output names collide")
+            folded_names.add(name.casefold())
+            if os.path.lexists(self.scratch_dir / name):
+                raise WorkerError("output-exists", "an output file already exists")
         if self.mode == "synthetic":
             array_bytes = len(_npy_f64_header((1, self.latent_dim))) + 8 * self.latent_dim
             if array_bytes > MAX_ARRAY_BYTES or array_bytes * len(layers) > quota:
@@ -1004,27 +1573,32 @@ class WorkerSession:
             with redirect_stdout(sys.stderr):
                 result = run_nexar_hf(
                     legacy_request, self.model_dir, self.device,
-                    model=self._load_model(init, init_seed),
-                    output_names=output_names,
-                    output_quota=quota,
-                    pool_tokens=pool_tokens,
-                    edit=edit_spec,
-                    edit_direction=edit_direction,
+                    model=model, output_names=output_names, output_quota=quota,
+                    frames=frames, edit=edit, heads=heads, head_output_names=head_output_names,
+                    pool_tokens=pool_tokens, edit_direction=edit_direction,
                 )
         response.update(result)
+        if edit is not None and rank1_spec is None:
+            response["edit"] = {key: edit[key] for key in ("tap", "alpha", "blake3")}
+            for selector in ("output_path", "invocation"):
+                if selector in edit:
+                    response["edit"][selector] = edit[selector]
+        if rank1_spec is not None:
+            response["edit_applied"] = {"tap": rank1_spec["tap"], "mode": rank1_spec["mode"]}
         response["initialization"] = {"mode": init}
         if init == "random":
             response["initialization"]["seed"] = str(init_seed)
-        if edit_spec is not None:
-            response["edit_applied"] = {"tap": edit_spec["tap"], "mode": edit_spec["mode"]}
         total = 0
-        for layer in layers:
-            name = output_names[layer]
+        head_by_output = {filename: name for name, filename in head_output_names.items()}
+        for name in all_output_names:
             digest, _, size = self._file_digests(name)
             total += size
             if total > quota:
-                raise WorkerError("output-quota-exceeded", "tap outputs exceed quota")
-            response["outputs"].append({"name": name, "bytes": size, "blake3": digest})
+                raise WorkerError("output-quota-exceeded", "outputs exceed shared quota")
+            descriptor = {"name": name, "bytes": size, "blake3": digest}
+            response["outputs"].append(descriptor)
+            if name in head_by_output:
+                response["heads"][head_by_output[name]]["output"] = descriptor
         return response
 
 
@@ -1048,7 +1622,7 @@ def main() -> int:
     parser.add_argument("--model-dir", default="", help="Local checkpoint directory under BIG_SCRATCH")
     parser.add_argument("--device", default="cpu", help="Torch device for nexar-hf mode (cpu|mps|cuda)")
     parser.add_argument("--latent-dim", type=int, default=16)
-    parser.add_argument("--serve", action="store_true", help="Serve framed describe/infer/shutdown jobs until shutdown or EOF")
+    parser.add_argument("--serve", action="store_true", help="Serve framed describe/infer/infer-edit/shutdown jobs until shutdown or EOF")
     parser.add_argument("--scratch-dir", default=".", help="Launcher-selected scratch directory for --serve jobs")
     args = parser.parse_args()
     if not 0 < args.latent_dim <= MAX_ARRAY_BYTES // 8:

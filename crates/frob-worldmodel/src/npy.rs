@@ -7,17 +7,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_core::id::Blake3;
+use frob_core::json::{Limits, admit};
+use frob_weights::domain_hash;
 use frob_weights::stride::{ByteStrides, NegativeStridePolicy};
-use frob_weights::{domain_hash, domain_hash_hex};
 
 use crate::WorldModelError;
 use crate::license::WmMark;
 
+/// Unique suffixes for test scratch directories.
+#[cfg(test)]
 static CACHE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const NPY_MAGIC: &[u8; 6] = b"\x93NUMPY";
@@ -1138,11 +1142,22 @@ pub struct LatentTapBundle {
 
 /// Content-addressed on-disk `.npy` latent activation cache (`UWM-01`, `ADR-WM-03`, §5 mark sidecars).
 ///
-/// Keyed strictly by `BLAKE3("frob.wm.latent_cache/1" || model_weight_id || clip_digest || window_spec || tap_layers)`.
+/// Each entry publishes an immutable, digest-checked generation through one atomic index
+/// replacement. Readers therefore never combine the metadata and taps of concurrent writes.
 #[derive(Debug, Clone)]
 pub struct LatentCache {
     root: PathBuf,
 }
+
+const MAX_CACHE_METADATA_BYTES: usize = 1024 * 1024;
+const MAX_CACHE_ARRAY_BYTES: usize = 256 * 1024 * 1024;
+const MAX_CACHE_ENTRY_BYTES: usize = 512 * 1024 * 1024;
+const MAX_CACHE_LAYERS: usize = 256;
+const MAX_CACHE_INDEX_BYTES: usize = 256;
+const MAX_CACHE_MANIFEST_BYTES: usize = 64 * 1024;
+const CACHE_INDEX_SCHEMA: &str = "frob.wm.cache.current/2";
+const CACHE_MANIFEST_SCHEMA: &str = "frob.wm.cache.manifest/2";
+static NEXT_CACHE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 impl LatentCache {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, WorldModelError> {
@@ -1169,11 +1184,43 @@ impl LatentCache {
     ) -> Blake3 {
         let mut sorted: Vec<&str> = tap_layers.iter().map(String::as_str).collect();
         sorted.sort_unstable();
-        let preimage = format!(
-            "{model_weight_id}|{clip_digest_hex}|{window_desc}|{}",
-            sorted.join(",")
-        );
-        domain_hash("frob.wm.latent_cache/1", preimage.as_bytes())
+        let mut preimage = Vec::new();
+        append_cache_field(&mut preimage, model_weight_id.as_bytes());
+        append_cache_field(&mut preimage, clip_digest_hex.as_bytes());
+        append_cache_field(&mut preimage, window_desc.as_bytes());
+        preimage.extend_from_slice(&(sorted.len() as u64).to_le_bytes());
+        for layer in sorted {
+            append_cache_field(&mut preimage, layer.as_bytes());
+        }
+        domain_hash("frob.wm.latent_cache/2", &preimage)
+    }
+
+    /// Bind stochastic inference and worker provenance into the cache identity.
+    ///
+    /// Every variable-length field is length-prefixed, so delimiters in names cannot alias
+    /// other inputs. Tap order is retained because a backend may use it when constructing
+    /// its outputs. `worker_identity` must include the selected implementation/mode and
+    /// any other configuration that can affect the result or its verification.
+    #[must_use]
+    pub fn compute_inference_key(
+        model_weight_id: &str,
+        clip_digest_hex: &str,
+        window_desc: &str,
+        tap_layers: &[String],
+        seed: u64,
+        worker_identity: &str,
+    ) -> Blake3 {
+        let mut preimage = Vec::new();
+        append_cache_field(&mut preimage, model_weight_id.as_bytes());
+        append_cache_field(&mut preimage, clip_digest_hex.as_bytes());
+        append_cache_field(&mut preimage, window_desc.as_bytes());
+        preimage.extend_from_slice(&seed.to_le_bytes());
+        append_cache_field(&mut preimage, worker_identity.as_bytes());
+        preimage.extend_from_slice(&(tap_layers.len() as u64).to_le_bytes());
+        for layer in tap_layers {
+            append_cache_field(&mut preimage, layer.as_bytes());
+        }
+        domain_hash("frob.wm.inference_cache/2", &preimage)
     }
 
     fn entry_dir(&self, key_hex: &str) -> Result<PathBuf, WorldModelError> {
@@ -1189,44 +1236,43 @@ impl LatentCache {
         Ok(self.root.join(key_hex))
     }
 
-    fn sanitize_layer_filename(layer: &str) -> Result<String, WorldModelError> {
-        if layer.is_empty() || layer == "." || layer.contains("..") || layer.contains('\0') {
-            return Err(WorldModelError::ManifestCorrupt {
-                detail: format!("invalid latent cache layer name `{layer}`"),
-            });
-        }
-        let mut out = String::with_capacity(layer.len());
-        for ch in layer.chars() {
-            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.' {
-                out.push(ch);
-            } else {
-                out.push('_');
-            }
-        }
-        Ok(format!("{out}.npy"))
+    /// Hashed, so distinct tap names (`a/b`, `a_b`, `Block.0`, `block.0`) can never share a file,
+    /// even on a case-insensitive filesystem.
+    fn layer_filename(layer: &str) -> String {
+        format!(
+            "layer-{}.npy",
+            domain_hash("frob.wm.cache.layer/2", layer.as_bytes()).to_hex()
+        )
     }
 
-    /// Read the computed `<key>.mark.json` sidecar if present (`UWM-01` §5).
+    /// Read the entry's computed [`WmMark`] (`frob.wm.mark/1`) if it has one (`UWM-01` §5).
+    ///
+    /// The mark lives in the entry's current generation and is authenticated by its integrity
+    /// manifest; a missing entry or an unmarked entry is `Ok(None)`.
+    ///
+    /// # Errors
+    /// The mark fails its integrity digest or does not parse.
     pub fn read_mark(&self, key_hex: &str) -> Result<Option<WmMark>, WorldModelError> {
         let dir = self.entry_dir(key_hex)?;
-        let mark_path = dir.join(format!("{key_hex}.mark.json"));
-        let Ok(meta) = fs::symlink_metadata(&mark_path) else {
+        if fs::symlink_metadata(dir.join("current")).is_err() {
             return Ok(None);
-        };
-        if meta.file_type().is_symlink()
-            || !meta.file_type().is_file()
-            || meta.len() > crate::license::MAX_MANIFEST_BYTES as u64
-        {
-            return Err(WorldModelError::ManifestCorrupt {
-                detail: format!("invalid or oversized mark sidecar for {key_hex}"),
-            });
         }
-        let Some(bytes) =
-            read_bounded_regular_cache_file(&mark_path, crate::license::MAX_MANIFEST_BYTES)
-        else {
-            return Err(WorldModelError::ManifestCorrupt {
-                detail: format!("invalid or oversized mark sidecar for {key_hex}"),
-            });
+        let Some((generation_dir, manifest)) = self.current_generation(&dir, key_hex) else {
+            return Err(cache_invalid(&format!(
+                "corrupt cache generation for {key_hex}"
+            )));
+        };
+        if !manifest.files.contains_key(CACHE_MARK_FILE) {
+            return Ok(None);
+        }
+        let Some(bytes) = manifest.read(
+            &generation_dir,
+            CACHE_MARK_FILE,
+            crate::license::MAX_MANIFEST_BYTES,
+        ) else {
+            return Err(cache_invalid(&format!(
+                "invalid or tampered mark sidecar for {key_hex}"
+            )));
         };
         let (mark, _) = WmMark::from_sidecar_json(&bytes)?;
         Ok(Some(mark))
@@ -1234,8 +1280,8 @@ impl LatentCache {
 
     /// Look up cached `.npy` layer taps + response metadata JSON for `key_hex`.
     ///
-    /// Corrupted cache entries (failing digest check or `.npy` decoding) are treated as cache
-    /// misses (`Ok(None)`, `UWM-01` §4) so bad cache data is never returned.
+    /// Corrupt entries (integrity, `.npy` decoding or bounds) are cache misses (`Ok(None)`,
+    /// `UWM-01` §4), so bad cache data is never returned.
     pub fn get(
         &self,
         key_hex: &str,
@@ -1246,110 +1292,103 @@ impl LatentCache {
             .map(|(json, bundle, _)| (json, bundle)))
     }
 
-    /// Look up cached `.npy` layer taps, response JSON, and computed [`WmMark`] sidecar.
+    /// Look up cached `.npy` layer taps, response JSON, and the computed [`WmMark`] sidecar.
     pub fn get_with_mark(
         &self,
         key_hex: &str,
         tap_layers: &[String],
     ) -> Result<Option<(String, LatentTapBundle, Option<WmMark>)>, WorldModelError> {
         let dir = self.entry_dir(key_hex)?;
-        let mut seen_fnames: BTreeMap<String, String> = BTreeMap::new();
-        for layer in tap_layers {
-            let fname = Self::sanitize_layer_filename(layer)?;
-            let folded = fname.to_ascii_lowercase();
-            if let Some(prev) = seen_fnames.insert(folded, layer.clone())
-                && prev != *layer
-            {
-                return Err(WorldModelError::ManifestCorrupt {
-                    detail: format!(
-                        "tap layers `{prev}` and `{layer}` collide on cache file `{fname}`"
-                    ),
-                });
-            }
+        // Version-one entries had neither integrity records nor an atomic generation.
+        // Treat them as misses rather than trusting or trying to repair their contents.
+        if fs::symlink_metadata(dir.join("current")).is_err() {
+            return Ok(None);
         }
-        let meta_path = dir.join("output.json");
-        let Some(meta_bytes) =
-            read_bounded_regular_cache_file(&meta_path, crate::license::MAX_MANIFEST_BYTES)
-        else {
-            return Ok(None);
-        };
-        let Ok(meta_json) = String::from_utf8(meta_bytes) else {
-            return Ok(None);
-        };
-        let digests_path = dir.join("digests.tsv");
-        let expected_digests = if fs::symlink_metadata(&digests_path).is_ok() {
-            match read_optional_digests(&digests_path) {
-                Some(m) => Some(m),
-                None => return Ok(None),
-            }
+        let result = self.read_generation(&dir, key_hex, tap_layers);
+        if result.is_none() {
+            eprintln!("frob-worldmodel: cache-corrupt key={key_hex}");
+        }
+        Ok(result)
+    }
+
+    fn current_generation(&self, dir: &Path, key_hex: &str) -> Option<(PathBuf, CacheManifest)> {
+        if !is_cache_directory(dir) {
+            return None;
+        }
+        let index = read_cache_file(&dir.join("current"), MAX_CACHE_INDEX_BYTES)?;
+        let index = std::str::from_utf8(&index).ok()?;
+        let mut lines = index.lines();
+        if lines.next()? != CACHE_INDEX_SCHEMA {
+            return None;
+        }
+        let generation = lines.next()?;
+        let manifest_digest = lines.next()?;
+        if lines.next().is_some()
+            || !generation.starts_with("g-")
+            || generation.len() > 96
+            || !generation[2..]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'-')
+            || !is_cache_digest(manifest_digest)
+        {
+            return None;
+        }
+        let generation_dir = dir.join(generation);
+        if !is_cache_directory(&generation_dir) {
+            return None;
+        }
+        let manifest_bytes =
+            read_cache_file(&generation_dir.join("integrity"), MAX_CACHE_MANIFEST_BYTES)?;
+        if cache_file_digest(&manifest_bytes) != manifest_digest {
+            return None;
+        }
+        let manifest = CacheManifest::parse(&manifest_bytes, key_hex)?;
+        Some((generation_dir, manifest))
+    }
+
+    fn read_generation(
+        &self,
+        dir: &Path,
+        key_hex: &str,
+        tap_layers: &[String],
+    ) -> Option<(String, LatentTapBundle, Option<WmMark>)> {
+        if tap_layers.len() > MAX_CACHE_LAYERS {
+            return None;
+        }
+        let (generation_dir, manifest) = self.current_generation(dir, key_hex)?;
+        let meta_bytes = manifest.read(&generation_dir, "output.json", MAX_CACHE_METADATA_BYTES)?;
+        admit(&meta_bytes, &Limits::default()).ok()?;
+        let meta_json = String::from_utf8(meta_bytes).ok()?;
+        let mut layers = BTreeMap::new();
+        for layer in tap_layers {
+            let bytes = manifest.read(
+                &generation_dir,
+                &Self::layer_filename(layer),
+                MAX_CACHE_ARRAY_BYTES,
+            )?;
+            let array = NpyArray::decode_npy(&bytes).ok()?;
+            validate_cache_array(&array).ok()?;
+            layers.insert(layer.clone(), array);
+        }
+        let mark = if manifest.files.contains_key(CACHE_MARK_FILE) {
+            // A mark that fails its digest (for example a privacy downgrade) is a miss.
+            let bytes = manifest.read(
+                &generation_dir,
+                CACHE_MARK_FILE,
+                crate::license::MAX_MANIFEST_BYTES,
+            )?;
+            Some(WmMark::from_sidecar_json(&bytes).ok()?.0)
         } else {
             None
         };
-        if let Some(ref map) = expected_digests {
-            let Some(expected_meta_b3) = map.get("output.json") else {
-                return Ok(None);
-            };
-            let actual_meta_b3 = domain_hash_hex("frob.wm.cache_file/1", meta_json.as_bytes());
-            if actual_meta_b3 != *expected_meta_b3 {
-                return Ok(None);
-            }
-        }
-        let mut layers = BTreeMap::new();
-        for layer in tap_layers {
-            let fname = Self::sanitize_layer_filename(layer)?;
-            let p = dir.join(&fname);
-            let Some(bytes) = read_bounded_regular_cache_file(&p, MAX_ARRAY_BYTES) else {
-                return Ok(None);
-            };
-            if let Some(ref map) = expected_digests {
-                // When digests.tsv exists, every requested layer MUST have a matching digest
-                // (truncated or stripped digests.tsv is treated as a corrupt cache miss).
-                let Some(expected_b3) = map.get(&fname) else {
-                    return Ok(None);
-                };
-                let actual_b3 = domain_hash_hex("frob.wm.cache_file/1", &bytes);
-                if actual_b3 != *expected_b3 {
-                    return Ok(None);
-                }
-            }
-            let Ok(arr) = NpyArray::decode_npy(&bytes) else {
-                // Cache-corrupt `.npy`: treat as miss (UWM-01 §4).
-                return Ok(None);
-            };
-            layers.insert(layer.clone(), arr);
-        }
-        let mark_fname = format!("{key_hex}.mark.json");
-        let mark_path = dir.join(&mark_fname);
-        let mark = if let Some(ref map) = expected_digests
-            && let Some(expected_mark_b3) = map.get(&mark_fname)
-        {
-            let Some(mark_bytes) =
-                read_bounded_regular_cache_file(&mark_path, crate::license::MAX_MANIFEST_BYTES)
-            else {
-                return Ok(None);
-            };
-            let actual_mark_b3 = domain_hash_hex("frob.wm.cache_file/1", &mark_bytes);
-            if actual_mark_b3 != *expected_mark_b3 {
-                return Ok(None);
-            }
-            let Ok((m, _)) = WmMark::from_sidecar_json(&mark_bytes) else {
-                return Ok(None);
-            };
-            Some(m)
-        } else {
-            match self.read_mark(key_hex) {
-                Ok(m) => m,
-                Err(_) => return Ok(None),
-            }
-        };
-        Ok(Some((
+        Some((
             meta_json,
             LatentTapBundle {
                 cache_key_hex: key_hex.to_owned(),
                 layers,
             },
             mark,
-        )))
+        ))
     }
 
     /// Persist canonical output metadata JSON and `.npy` layer taps atomically under `key_hex`.
@@ -1362,8 +1401,9 @@ impl LatentCache {
         self.put_marked(key_hex, output_json, bundle, None, &[])
     }
 
-    /// Persist canonical output metadata JSON, `.npy` layer taps, per-file integrity digests,
-    /// and `<key>.mark.json` (`frob.wm.mark/1`) sidecar atomically under `key_hex` (`UWM-01` §5).
+    /// Persist canonical output metadata JSON, `.npy` layer taps and, when given, the computed
+    /// [`WmMark`] sidecar (`frob.wm.mark/1`, `UWM-01` §5) as one new immutable generation, every
+    /// file covered by the generation's integrity manifest, published by one atomic rename.
     pub fn put_marked(
         &self,
         key_hex: &str,
@@ -1373,126 +1413,252 @@ impl LatentCache {
         parent_digests: &[String],
     ) -> Result<(), WorldModelError> {
         let dir = self.entry_dir(key_hex)?;
-        let mut seen_fnames: BTreeMap<String, &str> = BTreeMap::new();
-        for layer in bundle.layers.keys() {
-            let fname = Self::sanitize_layer_filename(layer)?;
-            let folded = fname.to_ascii_lowercase();
-            if let Some(prev) = seen_fnames.insert(folded, layer.as_str())
-                && prev != layer.as_str()
-            {
-                return Err(WorldModelError::ManifestCorrupt {
-                    detail: format!(
-                        "tap layers `{prev}` and `{layer}` collide on cache file `{fname}`"
-                    ),
-                });
-            }
+        if bundle.cache_key_hex != key_hex
+            || bundle.layers.len() > MAX_CACHE_LAYERS
+            || output_json.len() > MAX_CACHE_METADATA_BYTES
+        {
+            return Err(cache_invalid(
+                "invalid cache key, layer count or metadata size",
+            ));
         }
-        fs::create_dir_all(&dir).map_err(|e| WorldModelError::Io {
-            context: format!("create cache entry dir {}", dir.display()),
-            detail: e.to_string(),
-        })?;
-        let pid = std::process::id();
-        let mut digests_buf = String::new();
+        admit(output_json.as_bytes(), &Limits::default())
+            .map_err(|_| cache_invalid("cache metadata is not admitted JSON"))?;
+        let sidecar_json = mark
+            .map(|m| m.to_sidecar_json(parent_digests))
+            .transpose()?;
+        if sidecar_json
+            .as_ref()
+            .is_some_and(|json| json.len() > crate::license::MAX_MANIFEST_BYTES)
+        {
+            return Err(cache_invalid("cache mark sidecar exceeds its byte limit"));
+        }
+        let mut bound = output_json.len();
+        for array in bundle.layers.values() {
+            bound = bound
+                .checked_add(validate_cache_array(array)?)
+                .ok_or_else(|| cache_invalid("cache entry size overflow"))?;
+        }
+        if bound > MAX_CACHE_ENTRY_BYTES {
+            return Err(cache_invalid("cache entry exceeds its byte quota"));
+        }
+        match fs::create_dir(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && is_cache_directory(&dir) => {
+            }
+            Err(e) => return Err(cache_io("create cache entry directory", e)),
+        }
+
+        // Each writer owns its generation and index temporary file. Existing generations
+        // remain immutable, including when an entry is repaired after a corruption miss.
+        let (generation, generation_dir) = create_cache_generation(&dir)?;
+        let mut manifest = CacheManifest::default();
+        write_cache_file(&generation_dir.join("output.json"), output_json.as_bytes())?;
+        manifest.add("output.json".to_owned(), output_json.as_bytes());
         for (layer, arr) in &bundle.layers {
             let bytes = arr.encode_npy()?;
-            let fname = Self::sanitize_layer_filename(layer)?;
-            let b3 = domain_hash_hex("frob.wm.cache_file/1", &bytes);
-            digests_buf.push_str(&fname);
-            digests_buf.push('\t');
-            digests_buf.push_str(&b3);
-            digests_buf.push('\n');
-            let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-            let tmp_path = dir.join(format!(".{fname}.{pid}.{seq}.tmp"));
-            let path = dir.join(&fname);
-            fs::write(&tmp_path, &bytes).map_err(|e| WorldModelError::Io {
-                context: format!("write temp cached npy layer `{layer}`"),
-                detail: e.to_string(),
-            })?;
-            fs::rename(&tmp_path, &path).map_err(|e| WorldModelError::Io {
-                context: format!("rename cached npy layer `{layer}`"),
-                detail: e.to_string(),
-            })?;
+            let fname = Self::layer_filename(layer);
+            write_cache_file(&generation_dir.join(&fname), &bytes)?;
+            manifest.add(fname, &bytes);
         }
-        if let Some(m) = mark {
-            let sidecar_json = m.to_sidecar_json(parent_digests)?;
-            let mark_fname = format!("{key_hex}.mark.json");
-            let mark_b3 = domain_hash_hex("frob.wm.cache_file/1", sidecar_json.as_bytes());
-            digests_buf.push_str(&mark_fname);
-            digests_buf.push('\t');
-            digests_buf.push_str(&mark_b3);
-            digests_buf.push('\n');
-            let seq_m = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-            let tmp_mark = dir.join(format!(".{mark_fname}.{pid}.{seq_m}.tmp"));
-            fs::write(&tmp_mark, sidecar_json.as_bytes()).map_err(|e| WorldModelError::Io {
-                context: format!("write mark sidecar for {key_hex}"),
-                detail: e.to_string(),
-            })?;
-            fs::rename(&tmp_mark, dir.join(&mark_fname)).map_err(|e| WorldModelError::Io {
-                context: format!("rename mark sidecar for {key_hex}"),
-                detail: e.to_string(),
-            })?;
+        if let Some(json) = &sidecar_json {
+            write_cache_file(&generation_dir.join(CACHE_MARK_FILE), json.as_bytes())?;
+            manifest.add(CACHE_MARK_FILE.to_owned(), json.as_bytes());
         }
-        let out_b3 = domain_hash_hex("frob.wm.cache_file/1", output_json.as_bytes());
-        digests_buf.push_str("output.json\t");
-        digests_buf.push_str(&out_b3);
-        digests_buf.push('\n');
-        let seq_d = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp_dig = dir.join(format!(".digests.tsv.{pid}.{seq_d}.tmp"));
-        fs::write(&tmp_dig, digests_buf.as_bytes()).map_err(|e| WorldModelError::Io {
-            context: format!("write cache digests.tsv for {key_hex}"),
-            detail: e.to_string(),
-        })?;
-        fs::rename(&tmp_dig, dir.join("digests.tsv")).map_err(|e| WorldModelError::Io {
-            context: format!("rename cache digests.tsv for {key_hex}"),
-            detail: e.to_string(),
-        })?;
-
-        let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp_meta = dir.join(format!(".output.json.{pid}.{seq}.tmp"));
-        fs::write(&tmp_meta, output_json.as_bytes()).map_err(|e| WorldModelError::Io {
-            context: format!("write temp cache output.json for {key_hex}"),
-            detail: e.to_string(),
-        })?;
-        fs::rename(&tmp_meta, dir.join("output.json")).map_err(|e| WorldModelError::Io {
-            context: format!("rename cache output.json for {key_hex}"),
-            detail: e.to_string(),
-        })?;
+        let manifest_bytes = manifest.encode(key_hex);
+        write_cache_file(&generation_dir.join("integrity"), manifest_bytes.as_bytes())?;
+        let index = format!(
+            "{CACHE_INDEX_SCHEMA}\n{generation}\n{}\n",
+            cache_file_digest(manifest_bytes.as_bytes())
+        );
+        let index_tmp = dir.join(format!(".{generation}.index"));
+        write_cache_file(&index_tmp, index.as_bytes())?;
+        fs::rename(&index_tmp, dir.join("current"))
+            .map_err(|e| cache_io("publish cache generation", e))?;
         Ok(())
     }
 }
 
-fn read_bounded_regular_cache_file(path: &Path, cap: usize) -> Option<Vec<u8>> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if meta.file_type().is_symlink() || !meta.file_type().is_file() || meta.len() > cap as u64 {
+/// The computed [`WmMark`] sidecar of a cache generation (`UWM-01` §5).
+const CACHE_MARK_FILE: &str = "mark.json";
+
+fn append_cache_field(out: &mut Vec<u8>, value: &[u8]) {
+    out.extend_from_slice(&(value.len() as u64).to_le_bytes());
+    out.extend_from_slice(value);
+}
+
+fn cache_invalid(detail: &str) -> WorldModelError {
+    WorldModelError::ManifestCorrupt {
+        detail: detail.to_owned(),
+    }
+}
+
+fn cache_io(context: &str, error: std::io::Error) -> WorldModelError {
+    WorldModelError::Io {
+        context: context.to_owned(),
+        detail: error.to_string(),
+    }
+}
+
+fn is_cache_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn cache_file_digest(bytes: &[u8]) -> String {
+    domain_hash("frob.wm.cache.file/2", bytes).to_hex()
+}
+
+fn is_cache_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_dir())
+}
+
+fn read_cache_file(path: &Path, cap: usize) -> Option<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.file_type().is_file() || metadata.len() > cap as u64 {
         return None;
     }
     let file = fs::File::open(path).ok()?;
-    let mut out = Vec::with_capacity(meta.len() as usize);
-    file.take(cap as u64 + 1).read_to_end(&mut out).ok()?;
-    if out.len() > cap {
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > cap as u64 {
         return None;
     }
-    Some(out)
+    let mut bytes = Vec::new();
+    file.take(cap as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= cap).then_some(bytes)
 }
 
-fn read_optional_digests(path: &Path) -> Option<BTreeMap<String, String>> {
-    let bytes = read_bounded_regular_cache_file(path, crate::license::MAX_MANIFEST_BYTES)?;
-    let text = String::from_utf8(bytes).ok()?;
-    let mut map = BTreeMap::new();
-    for line in text.lines() {
-        if line.is_empty() {
-            continue;
+fn write_cache_file(path: &Path, bytes: &[u8]) -> Result<(), WorldModelError> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| cache_io("create cache generation file", e))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| cache_io("write cache generation file", e))
+}
+
+fn create_cache_generation(dir: &Path) -> Result<(String, PathBuf), WorldModelError> {
+    for _ in 0..16 {
+        let seq = NEXT_CACHE_GENERATION.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let name = format!("g-{}-{nanos}-{seq}", std::process::id());
+        let path = dir.join(&name);
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok((name, path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(cache_io("create cache generation", e)),
         }
-        let (k, v) = line.split_once('\t')?;
-        if k.is_empty()
-            || v.len() != 64
-            || !v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        {
+    }
+    Err(cache_invalid("cannot allocate a unique cache generation"))
+}
+
+fn validate_cache_array(array: &NpyArray) -> Result<usize, WorldModelError> {
+    if array.shape.len() > 6 || array.shape.iter().any(|&d| d > (1usize << 31)) {
+        return Err(cache_invalid(
+            "cached array exceeds rank or dimension limits",
+        ));
+    }
+    let elements = array
+        .shape
+        .iter()
+        .try_fold(1usize, |n, &d| n.checked_mul(d))
+        .ok_or_else(|| cache_invalid("cached array shape overflows"))?;
+    if elements != array.data.len()
+        || array
+            .data
+            .iter()
+            .any(|&x| !x.is_finite() || (array.dtype == NpyDtype::F32 && !(x as f32).is_finite()))
+    {
+        return Err(cache_invalid(
+            "cached array has inconsistent shape or non-finite values",
+        ));
+    }
+    // Rank <= 6 and dimensions <= 2^31 bound the canonical v1 header below 256 bytes.
+    let bound = elements
+        .checked_mul(array.dtype.elem_bytes())
+        .and_then(|bytes| bytes.checked_add(256))
+        .ok_or_else(|| cache_invalid("cached array byte count overflows"))?;
+    if bound > MAX_CACHE_ARRAY_BYTES {
+        return Err(cache_invalid("cached array exceeds its byte quota"));
+    }
+    Ok(bound)
+}
+
+#[derive(Default)]
+struct CacheManifest {
+    files: BTreeMap<String, (usize, String)>,
+}
+
+impl CacheManifest {
+    fn add(&mut self, name: String, bytes: &[u8]) {
+        self.files
+            .insert(name, (bytes.len(), cache_file_digest(bytes)));
+    }
+
+    fn encode(&self, key_hex: &str) -> String {
+        let mut text = format!("{CACHE_MANIFEST_SCHEMA}\nkey {key_hex}\n");
+        for (name, (len, digest)) in &self.files {
+            text.push_str(&format!("{name} {len} {digest}\n"));
+        }
+        text
+    }
+
+    fn parse(bytes: &[u8], key_hex: &str) -> Option<Self> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut lines = text.lines();
+        if lines.next()? != CACHE_MANIFEST_SCHEMA || lines.next()? != format!("key {key_hex}") {
             return None;
         }
-        map.insert(k.to_owned(), v.to_owned());
+        let mut manifest = Self::default();
+        let mut total = 0usize;
+        for line in lines {
+            let mut fields = line.split(' ');
+            let name = fields.next()?;
+            let size = fields.next()?.parse::<usize>().ok()?;
+            let digest = fields.next()?;
+            if fields.next().is_some() || !is_cache_digest(digest) {
+                return None;
+            }
+            let cap = if name == "output.json" {
+                MAX_CACHE_METADATA_BYTES
+            } else if name == CACHE_MARK_FILE {
+                crate::license::MAX_MANIFEST_BYTES
+            } else {
+                let hash = name.strip_prefix("layer-")?.strip_suffix(".npy")?;
+                if !is_cache_digest(hash) {
+                    return None;
+                }
+                MAX_CACHE_ARRAY_BYTES
+            };
+            total = total.checked_add(size)?;
+            if size > cap
+                || total > MAX_CACHE_ENTRY_BYTES
+                || manifest
+                    .files
+                    .insert(name.to_owned(), (size, digest.to_owned()))
+                    .is_some()
+                || manifest.files.len() > MAX_CACHE_LAYERS + 2
+            {
+                return None;
+            }
+        }
+        manifest
+            .files
+            .contains_key("output.json")
+            .then_some(manifest)
     }
-    Some(map)
+
+    fn read(&self, dir: &Path, name: &str, cap: usize) -> Option<Vec<u8>> {
+        let (size, digest) = self.files.get(name)?;
+        let bytes = read_cache_file(&dir.join(name), cap.min(*size))?;
+        (bytes.len() == *size && cache_file_digest(&bytes) == *digest).then_some(bytes)
+    }
 }
 
 #[cfg(test)]
@@ -1841,7 +2007,9 @@ mod tests {
     }
 
     #[test]
-    fn latent_cache_rejects_colliding_sanitized_layer_names() {
+    fn latent_cache_keeps_layers_whose_sanitized_names_would_collide() {
+        // Cache files are named by a hash of the full tap name, so `a/b` and `a_b` (which a
+        // character-sanitizing scheme maps to one file) are stored and returned separately.
         let dir = std::env::temp_dir().join(format!(
             "frob-wm-cache-col-{}-{}",
             std::process::id(),
@@ -1862,12 +2030,13 @@ mod tests {
             cache_key_hex: key.clone(),
             layers,
         };
-        assert!(cache.put(&key, "{}", &bundle).is_err());
-        assert!(
-            cache
-                .get(&key, &["a/b".to_owned(), "a_b".to_owned()])
-                .is_err()
-        );
+        cache.put(&key, "{}", &bundle).unwrap();
+        let (_, got) = cache
+            .get(&key, &["a/b".to_owned(), "a_b".to_owned()])
+            .unwrap()
+            .expect("both layers cached");
+        assert_eq!(got.layers["a/b"].data, vec![1.0]);
+        assert_eq!(got.layers["a_b"].data, vec![2.0]);
     }
 
     #[test]
@@ -1902,16 +2071,36 @@ mod tests {
         cache.put(&key, r#"{"ok":true}"#, &bundle).unwrap();
         assert!(cache.get(&key, &["pool".to_owned()]).unwrap().is_some());
 
-        // Truncate digests.tsv so `pool.npy` digest is missing -> must miss cleanly!
-        fs::write(dir.join(&key).join("digests.tsv"), b"").unwrap();
+        // Truncate the generation's integrity manifest -> must miss cleanly!
+        let current = fs::read_to_string(dir.join(&key).join("current")).unwrap();
+        let generation = current.lines().nth(1).unwrap().to_owned();
+        fs::write(dir.join(&key).join(&generation).join("integrity"), b"").unwrap();
         assert!(cache.get(&key, &["pool".to_owned()]).unwrap().is_none());
 
-        // 3. Case-colliding tap layers (`Block.0`, `block.0`) MUST be refused on put & get.
-        assert!(
-            cache
-                .get(&key, &["Block.0".to_owned(), "block.0".to_owned()])
-                .is_err()
-        );
+        // 3. Case-variant tap layers (`Block.0`, `block.0`) are distinct layers, stored in
+        // distinct hashed files even on a case-insensitive filesystem.
+        let case_key =
+            LatentCache::compute_key("w:0", "case", "16@8", &["Block.0".to_owned()]).to_hex();
+        let case_bundle = LatentTapBundle {
+            cache_key_hex: case_key.clone(),
+            layers: BTreeMap::from([
+                (
+                    "Block.0".to_owned(),
+                    NpyArray::new(vec![1], NpyDtype::F32, vec![1.0]).unwrap(),
+                ),
+                (
+                    "block.0".to_owned(),
+                    NpyArray::new(vec![1], NpyDtype::F32, vec![2.0]).unwrap(),
+                ),
+            ]),
+        };
+        cache.put(&case_key, "{}", &case_bundle).unwrap();
+        let (_, case_got) = cache
+            .get(&case_key, &["Block.0".to_owned(), "block.0".to_owned()])
+            .unwrap()
+            .expect("case-variant layers cached");
+        assert_eq!(case_got.layers["Block.0"].data, vec![1.0]);
+        assert_eq!(case_got.layers["block.0"].data, vec![2.0]);
 
         // 4. Privacy-mark downgrade attack: rewriting `<key>.mark.json` to strip `private:acme`
         // MUST trigger a cache miss via digests.tsv!
@@ -1944,18 +2133,279 @@ mod tests {
             .expect("marked cache hit");
         assert!(hit.2.as_ref().unwrap().is_private());
 
-        // Overwrite mark sidecar with downgraded public mark -> MUST miss (Ok(None))!
+        // Overwrite the generation's mark with a downgraded public mark -> MUST miss (Ok(None)),
+        // because the integrity manifest no longer authenticates it; read_mark refuses it.
         let downgraded = pub_mark.to_sidecar_json(&[]).unwrap();
-        fs::write(
-            dir.join(&key_priv).join(format!("{key_priv}.mark.json")),
-            downgraded.as_bytes(),
-        )
-        .unwrap();
+        let current = fs::read_to_string(dir.join(&key_priv).join("current")).unwrap();
+        let generation = current.lines().nth(1).unwrap().to_owned();
+        let mark_path = dir.join(&key_priv).join(&generation).join(CACHE_MARK_FILE);
+        fs::remove_file(&mark_path).unwrap();
+        fs::write(&mark_path, downgraded.as_bytes()).unwrap();
         assert!(
             cache
                 .get_with_mark(&key_priv, &["pool".to_owned()])
                 .unwrap()
                 .is_none()
         );
+        assert!(cache.read_mark(&key_priv).is_err());
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    fn fixture(label: &str) -> (LatentCache, String) {
+        let seq = NEXT_CACHE_GENERATION.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "frob-cache-{label}-{}-{nanos}-{seq}",
+            std::process::id()
+        ));
+        (LatentCache::open(root).unwrap(), "a".repeat(64))
+    }
+
+    fn scalar_bundle(key: &str, value: f64) -> LatentTapBundle {
+        LatentTapBundle {
+            cache_key_hex: key.to_owned(),
+            layers: BTreeMap::from([(
+                "block/final".to_owned(),
+                NpyArray::new(vec![1], NpyDtype::F64, vec![value]).unwrap(),
+            )]),
+        }
+    }
+
+    fn generation_dir(cache: &LatentCache, key: &str) -> PathBuf {
+        let dir = cache.entry_dir(key).unwrap();
+        let index = fs::read_to_string(dir.join("current")).unwrap();
+        dir.join(index.lines().nth(1).unwrap())
+    }
+
+    #[test]
+    fn inference_cache_key_binds_seed_worker_and_unambiguous_taps() {
+        let taps = vec!["a".to_owned(), "b".to_owned()];
+        let key = |seed, worker, names: &[String]| {
+            LatentCache::compute_inference_key("model", "clip", "window", names, seed, worker)
+                .to_hex()
+        };
+        assert_ne!(key(1, "live", &taps), key(2, "live", &taps));
+        assert_ne!(key(1, "live", &taps), key(1, "synthetic", &taps));
+        assert_ne!(key(1, "live", &taps), key(1, "live", &["a,b".to_owned()]));
+        assert_ne!(
+            key(1, "live", &taps),
+            key(1, "live", &["b".to_owned(), "a".to_owned()])
+        );
+        assert_ne!(
+            LatentCache::compute_key("m|c", "d", "w", &taps),
+            LatentCache::compute_key("m", "c|d", "w", &taps),
+        );
+        assert_eq!(
+            LatentCache::compute_key("m", "c", "w", &taps),
+            LatentCache::compute_key("m", "c", "w", &["b".to_owned(), "a".to_owned()]),
+        );
+    }
+
+    #[test]
+    fn cache_roundtrip_preserves_colliding_layer_names_and_metadata_bytes() {
+        let (cache, key) = fixture("names");
+        let bundle = LatentTapBundle {
+            cache_key_hex: key.clone(),
+            layers: BTreeMap::from([
+                (
+                    "block/final".to_owned(),
+                    NpyArray::new(vec![], NpyDtype::F64, vec![1.25]).unwrap(),
+                ),
+                (
+                    "block_final".to_owned(),
+                    NpyArray::new(vec![2], NpyDtype::F32, vec![2.5, -3.0]).unwrap(),
+                ),
+            ]),
+        };
+        let metadata = r#"{"speed_mps":1.2345678901234567,"collision_risk":0.0000000000123,"model_mode":"synthetic"}"#;
+        cache.put(&key, metadata, &bundle).unwrap();
+        let taps = bundle.layers.keys().cloned().collect::<Vec<_>>();
+        let (roundtrip_metadata, roundtrip_bundle) = cache.get(&key, &taps).unwrap().unwrap();
+        assert_eq!(roundtrip_metadata, metadata);
+        assert_eq!(roundtrip_bundle, bundle);
+    }
+
+    #[test]
+    fn cache_corrupt_metadata_and_latents_are_misses_and_can_be_replaced() {
+        let (cache, key) = fixture("corrupt");
+        let bundle = scalar_bundle(&key, 1.0);
+        let taps = vec!["block/final".to_owned()];
+        cache.put(&key, r#"{"version":1}"#, &bundle).unwrap();
+        let old = generation_dir(&cache, &key);
+        fs::write(old.join("output.json"), br#"{"version":2}"#).unwrap();
+        assert!(cache.get(&key, &taps).unwrap().is_none());
+
+        cache.put(&key, r#"{"version":1}"#, &bundle).unwrap();
+        assert!(old.is_dir(), "repair preserves existing generations");
+        assert!(cache.get(&key, &taps).unwrap().is_some());
+        let file = generation_dir(&cache, &key).join(LatentCache::layer_filename(&taps[0]));
+        let mut bytes = fs::read(&file).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(file, bytes).unwrap();
+        assert!(cache.get(&key, &taps).unwrap().is_none());
+    }
+
+    #[test]
+    fn cache_rejects_invalid_arrays_and_authenticated_non_finite_payloads() {
+        let (cache, key) = fixture("finite");
+        for value in [f64::NAN, f64::INFINITY] {
+            assert!(cache.put(&key, "{}", &scalar_bundle(&key, value)).is_err());
+        }
+        let mut overflow = scalar_bundle(&key, f64::MAX);
+        overflow.layers.get_mut("block/final").unwrap().dtype = NpyDtype::F32;
+        assert!(cache.put(&key, "{}", &overflow).is_err());
+        let mut wrong_shape = scalar_bundle(&key, 1.0);
+        wrong_shape.layers.get_mut("block/final").unwrap().shape = vec![2];
+        assert!(cache.put(&key, "{}", &wrong_shape).is_err());
+
+        cache.put(&key, "{}", &scalar_bundle(&key, 1.0)).unwrap();
+        let dir = generation_dir(&cache, &key);
+        let name = LatentCache::layer_filename("block/final");
+        let bytes = NpyArray::new(vec![1], NpyDtype::F64, vec![f64::NAN])
+            .unwrap()
+            .encode_npy()
+            .unwrap();
+        fs::write(dir.join(&name), &bytes).unwrap();
+        let mut manifest =
+            CacheManifest::parse(&fs::read(dir.join("integrity")).unwrap(), &key).unwrap();
+        manifest.add(name, &bytes);
+        let manifest_bytes = manifest.encode(&key);
+        fs::write(dir.join("integrity"), manifest_bytes.as_bytes()).unwrap();
+        let generation = dir.file_name().unwrap().to_str().unwrap();
+        let index = format!(
+            "{CACHE_INDEX_SCHEMA}\n{generation}\n{}\n",
+            cache_file_digest(manifest_bytes.as_bytes())
+        );
+        fs::write(cache.entry_dir(&key).unwrap().join("current"), index).unwrap();
+        assert!(
+            cache
+                .get(&key, &["block/final".to_owned()])
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn cache_bounds_manifests_and_refuses_unverified_legacy_entries() {
+        let (cache, key) = fixture("bounds");
+        let dir = cache.entry_dir(&key).unwrap();
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("output.json"), b"{}").unwrap();
+        assert!(cache.get(&key, &[]).unwrap().is_none());
+
+        let digest = "0".repeat(64);
+        let oversized = format!(
+            "{CACHE_MANIFEST_SCHEMA}\nkey {key}\noutput.json {} {digest}\n",
+            MAX_CACHE_METADATA_BYTES + 1
+        );
+        assert!(CacheManifest::parse(oversized.as_bytes(), &key).is_none());
+        let duplicate = format!(
+            "{CACHE_MANIFEST_SCHEMA}\nkey {key}\noutput.json 2 {digest}\noutput.json 2 {digest}\n"
+        );
+        assert!(CacheManifest::parse(duplicate.as_bytes(), &key).is_none());
+        let wrong_key = format!(
+            "{CACHE_MANIFEST_SCHEMA}\nkey {}\noutput.json 2 {digest}\n",
+            "b".repeat(64)
+        );
+        assert!(CacheManifest::parse(wrong_key.as_bytes(), &key).is_none());
+
+        let huge = dir.join("oversized");
+        fs::File::create(&huge).unwrap().set_len(1024).unwrap();
+        assert!(read_cache_file(&huge, 16).is_none());
+        let traversal = format!("{CACHE_INDEX_SCHEMA}\n../outside\n{digest}\n");
+        fs::write(dir.join("current"), traversal).unwrap();
+        assert!(cache.get(&key, &[]).unwrap().is_none());
+    }
+
+    #[test]
+    fn cache_refuses_hash_valid_npy_headers_over_64_kib() {
+        let (cache, key) = fixture("header-cap");
+        cache.put(&key, "{}", &scalar_bundle(&key, 1.0)).unwrap();
+        let mut header = "{'descr': '<f8', 'fortran_order': False, 'shape': (1,), }".to_owned();
+        // A v2 header can represent this length; its valid shape and finite payload
+        // must not let it bypass the independent 64 KiB header budget.
+        header.extend(std::iter::repeat_n(' ', 65536 - header.len()));
+        header.push('\n');
+        let mut bytes = b"\x93NUMPY\x02\x00".to_vec();
+        bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(header.as_bytes());
+        bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+        assert!(NpyArray::decode_npy(&bytes).is_err());
+
+        let dir = generation_dir(&cache, &key);
+        let name = LatentCache::layer_filename("block/final");
+        fs::write(dir.join(&name), &bytes).unwrap();
+        let mut manifest =
+            CacheManifest::parse(&fs::read(dir.join("integrity")).unwrap(), &key).unwrap();
+        manifest.add(name, &bytes);
+        let manifest_bytes = manifest.encode(&key);
+        fs::write(dir.join("integrity"), manifest_bytes.as_bytes()).unwrap();
+        let generation = dir.file_name().unwrap().to_str().unwrap();
+        let index = format!(
+            "{CACHE_INDEX_SCHEMA}\n{generation}\n{}\n",
+            cache_file_digest(manifest_bytes.as_bytes())
+        );
+        fs::write(cache.entry_dir(&key).unwrap().join("current"), index).unwrap();
+        assert!(
+            cache
+                .get(&key, &["block/final".to_owned()])
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_reader_does_not_follow_symlinks() {
+        let (cache, _) = fixture("symlink");
+        let regular = cache.root().join("regular");
+        let link = cache.root().join("link");
+        fs::write(&regular, b"{}").unwrap();
+        std::os::unix::fs::symlink(&regular, &link).unwrap();
+        assert_eq!(read_cache_file(&regular, 16).unwrap(), b"{}");
+        assert!(read_cache_file(&link, 16).is_none());
+    }
+
+    #[test]
+    fn concurrent_cache_writers_publish_complete_snapshots() {
+        let (cache, key) = fixture("concurrent");
+        cache
+            .put(&key, r#"{"version":0}"#, &scalar_bundle(&key, 0.0))
+            .unwrap();
+        let mut writers = Vec::new();
+        for version in [1, 2] {
+            let writer = cache.clone();
+            let writer_key = key.clone();
+            writers.push(std::thread::spawn(move || {
+                for _ in 0..8 {
+                    writer
+                        .put(
+                            &writer_key,
+                            &format!(r#"{{"version":{version}}}"#),
+                            &scalar_bundle(&writer_key, f64::from(version)),
+                        )
+                        .unwrap();
+                }
+            }));
+        }
+        for _ in 0..100 {
+            let (metadata, bundle) = cache
+                .get(&key, &["block/final".to_owned()])
+                .unwrap()
+                .unwrap();
+            let version = bundle.layers["block/final"].data[0] as u32;
+            assert_eq!(metadata, format!(r#"{{"version":{version}}}"#));
+            std::thread::yield_now();
+        }
+        for writer in writers {
+            writer.join().unwrap();
+        }
     }
 }

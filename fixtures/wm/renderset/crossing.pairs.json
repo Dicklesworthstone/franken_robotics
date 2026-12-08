@@ -1,0 +1,7 @@
+{
+  "base": "crossing.preview.json",
+  "variants": [
+    {"id": "dense-fog", "factor": "fog_density", "value": 0.075},
+    {"id": "blue-car", "factor": "actor_skin", "value": "#3479a8"}
+  ]
+}

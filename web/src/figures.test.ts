@@ -8,7 +8,7 @@ import { pushes, ride, verdict as docks } from "./figures/docking";
 import { envelope, verdict as fits } from "./figures/envelope";
 import { generate, interiors } from "./figures/interiors";
 import { q, rng } from "./figures/lib";
-import { climb } from "./figures/lip";
+import { climb, wheelRange } from "./figures/lip";
 import { crowd, PLACES } from "./figures/lineup";
 import { outcome } from "./figures/outcomes";
 import { allocation } from "./figures/region";
@@ -79,6 +79,29 @@ test("the lip fixture: 36 mm and 0.9 N·m against a larger wheel that needs less
   expect(small.mu).toBeCloseTo(0.75, 12);
   expect(big.torque).toBeCloseTo(1.0173, 4);
   expect(big.mu).toBeCloseTo(0.6459, 4);
+});
+
+test("the inverse wheel design interval agrees with the forward lift-off test", () => {
+  for (const load of [10, 25, 40])
+    for (const grip of [0.5, 0.7, 1])
+      for (const torque of [0.8, 1.2, 1.3])
+        for (const height of [4, 12, 24]) {
+          const range = wheelRange(height, grip, torque, load);
+          for (let radius = height + 1; radius <= 200; radius++) {
+            const required = climb(radius, height, load);
+            const inside = range.feasible && radius >= range.minRadius - 1e-10 && radius <= range.maxRadius + 1e-10;
+            if (inside !== (required.mu <= grip + 1e-12 && required.torque <= torque + 1e-12))
+              throw Error(`Inconsistent radius ${radius} mm at ${height} mm, ${load} N, μ=${grip}, ${torque} N·m`);
+          }
+          const edge = wheelRange(range.maxHeight, grip, torque, load);
+          expect(edge.minRadius).toBeCloseTo(edge.maxRadius, 10);
+          const required = climb(edge.minRadius, range.maxHeight, load);
+          expect(required.mu).toBeCloseTo(grip, 12);
+          expect(required.torque).toBeCloseTo(torque, 12);
+          expect(wheelRange(range.maxHeight + 0.001, grip, torque, load).feasible).toBe(false);
+        }
+  // At the 60 mm wheel's simultaneous limits, the feasible interval is a single point.
+  expect(wheelRange(12, 0.75, 0.9, 25)).toEqual({ minRadius: 60, maxRadius: 60, maxHeight: 12, feasible: true });
 });
 
 test("clearance in the corridor matches a direct search over points", () => {

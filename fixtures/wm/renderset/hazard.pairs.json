@@ -1,0 +1,6 @@
+{
+  "base": "hazard-2s.preview.json",
+  "variants": [
+    {"id": "early-crossing", "factor": "ttc", "clip": "hazard-1s.preview.json"}
+  ]
+}

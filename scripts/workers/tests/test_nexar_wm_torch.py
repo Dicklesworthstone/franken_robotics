@@ -95,7 +95,10 @@ class TorchWorkerTests(unittest.TestCase):
         self.digest = self.worker._blake3_module().hash_hex(self.frames.read_bytes())
         self.config = SimpleNamespace(to_dict=lambda: {
             "input": {"dtype": "<f8", "rank": 2},
-            "heads": [{"name": "speed_mps"}, {"name": "collision_risk"}],
+            "heads": [
+                {"name": "speed_mps", "kind": "speed", "output_shape": [], "unit": "m/s"},
+                {"name": "collision_risk", "kind": "collision-risk", "output_shape": [], "unit": "1"},
+            ],
         })
         self.calls = []
         self.model_refs = []

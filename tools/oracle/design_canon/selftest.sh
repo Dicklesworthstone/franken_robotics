@@ -15,6 +15,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 python3 - "${SCRIPT_DIR}" <<'PY'
 from fractions import Fraction
+import json
 import sys
 
 sys.path.insert(0, sys.argv[1])
@@ -98,5 +99,145 @@ b2 = canon.serialize_canonical({"a": 2, "b": 1}, mode="ref")
 assert b1 == b2 == b'{"a":2,"b":1}'
 assert blake3_ref.design_id(b1) == blake3_ref.design_id(b2)
 
-print("design_canon selftest: PASS (blake3 vectors, shortest_decimal, turn_ratio, duplicate-key, escapes, code-point order)")
+# Wire types and dimensions from §14.4 must hold all the way to the DesignId.
+def design(**blocks):
+    document = {"schema": "frob.design/1", "name": "wire-types", **blocks}
+    return canon.canonicalize_bytes(json.dumps(document).encode())
+
+
+def refused(reason, **blocks):
+    try:
+        design(**blocks)
+    except canon.CanonRefusal as exc:
+        assert exc.reason == reason, (exc.reason, exc.detail)
+    else:
+        raise AssertionError(f"expected {reason} for {blocks}")
+
+
+def axis(x):
+    return {"chain": [{"joint": {"class": "R", "axis": [x, 0, 0], "limits": "unbounded"}}]}
+
+
+for equivalent in ["1", "+01.00", "2/2"]:
+    assert design(limbs=axis(equivalent)) == design(limbs=axis(1))
+assert design(limbs=axis("0.25")) == design(limbs=axis("1/4"))
+for key in ["serial", "radial"]:
+    attrs = {"of": {"chain": []}}
+    if key == "radial":
+        attrs["axis"] = "z"
+    def count(value):
+        return {key: value, **attrs}
+    assert design(limbs=count("7")) == design(limbs=count(7))
+    a = design(limbs=count("9007199254740992"))
+    b = design(limbs=count("9007199254740993"))
+    assert a[1] != b[1]
+    assert json.loads(b[0])["limbs"][key] == "9007199254740993"
+    assert canon.canonicalize_bytes(b[0]) == b
+    refused("wide-integer-as-number", limbs=count(9007199254740992))
+    refused("invalid-value", limbs=count("3/2"))
+
+def gearing(**settings):
+    return {"chain": [{"transmission": {"gear": settings}}]}
+
+
+assert design(limbs=gearing(ratio="0.5")) == design(limbs=gearing(ratio="1/2"))
+for settings in [
+    {"ratio": "2 m"},
+    {"ratio": {"value": "2", "uncertainty": "1 m"}},
+    {"efficiency": "1 W"},
+    {"efficiency": ["0.9", "0.8 N"]},
+]:
+    refused("unknown-unit", limbs=gearing(**settings))
+refused("unknown-unit", root={"fill": {"lattice": "1/2 m"}})
+refused("unknown-unit", limbs={"scale": "2 m", "of": {"chain": []}})
+# Lever bounds can still be lengths, and an annotated ratio can have scalar uncertainty.
+assert design(levers=[{"bounds": ["1 cm", "2 cm"]}]) == design(levers=[{"bounds": ["0.01 m", "0.02 m"]}])
+assert design(limbs=gearing(ratio={"value": "2", "uncertainty": "1/8"})) == design(
+    limbs=gearing(ratio={"value": "2", "uncertainty": "0.125"})
+)
+
+# Finite ranges follow the coordinate order of each joint class in N14a-04.
+def joint(jclass, **fields):
+    return {"chain": [{"joint": {"class": jclass, **fields}}]}
+
+
+distance = ["-2 mm", "5 cm"]
+angle = ["-90 deg", "45 deg"]
+metres = ["-0.002 m", "0.05 m"]
+turns = ["-1/4 turn", "1/8 turn"]
+for jclass, authored, expected in [
+    ("P", distance, metres),
+    ("H", angle, turns),
+    ("R", angle, turns),
+    ("C", [distance, angle], [metres, turns]),
+    ("E", [distance, distance, angle], [metres, metres, turns]),
+    ("S", {"swing": "45 deg", "twist": angle}, {"swing": "1/8 turn", "twist": turns}),
+]:
+    actual = design(limbs=joint(jclass, limits=authored))
+    assert json.loads(actual[0])["limbs"]["chain"][0]["joint"]["limits"] == expected
+    assert actual == design(limbs=joint(jclass, limits=expected))
+    assert actual == canon.canonicalize_bytes(actual[0])
+for jclass in ("R", "P", "H", "S", "free"):
+    assert design(limbs=joint(jclass, limits="unbounded"))
+    refused("missing-field", limbs=joint(jclass))
+assert design(limbs=joint("fixed"))
+refused("unknown-field", limbs=joint("fixed", limits="unbounded"))
+refused("invalid-value", limbs=joint("free", limits=[distance, angle]))
+refused("invalid-type", limbs=joint("C", limits=[distance]))
+refused("unknown-unit", limbs=joint("E", limits=[distance, angle, distance]))
+refused("invalid-type", limbs=joint("P", limits=["5 cm"]))
+refused("missing-field", limbs=joint("S", limits={"swing": "45 deg"}))
+refused("invalid-type", limbs=joint("S", limits={"swing": "45 deg", "twist": ["0 deg"]}))
+
+# N14a-03's named drop and lifted-angle initial conditions, through the CLI.
+import subprocess
+
+def run_init(conditions):
+    raw = json.dumps({"schema": "frob.design/1", "name": "init-oracle", "init": conditions})
+    p = subprocess.run([sys.executable, canon.__file__], input=raw, text=True, capture_output=True)
+    assert p.returncode in (0, 3), p.stderr
+    return p.returncode, json.loads(p.stdout)
+
+def init_pair(variant):
+    xyz = ["0 mm", "0.0 m", {"param": "30 cm"}] if variant else ["0 m", "0 m", {"param": "0.3 m"}]
+    rot = {"axis": [0, 0, "2/2" if variant else 1], "angle": "90 deg" if variant else "1/4 turn"}
+    return [
+        {"id": "drop", "param": {"dimension": "length", "domain": ["0 cm", "100 cm"] if variant else ["0 m", "1 m"],
+                                 "default": "5 mm" if variant else "0.005 m"},
+         "base": {"pose": {"xyz": xyz}, "twist": {"angular": ["0 rad/s"] * 3,
+                  "linear": ["1 mm/s" if variant else "0.001 m/s"] * 3}}},
+        {"id": "wound", "q": {"joint": ["360 deg" if variant else "1 turn"], "ball": rot,
+                             "floating": {"xyz": ["10 cm" if variant else "0.1 m"] * 3, "rot": rot}},
+         "qd": {"slide": ["500 mm/s" if variant else "0.5 m/s"]}},
+    ]
+
+rc, reply = run_init(init_pair(False))
+assert rc == 0, reply
+assert (rc, reply) == run_init(init_pair(True))
+states = json.loads(bytes.fromhex(reply["canon_hex"]))["init"]
+assert states[0]["base"]["pose"]["xyz"][2] == {"param": "0.3 m"}
+assert states[0]["base"]["pose"]["rot"] == {"angle": "0 turn", "axis": [0, 0, 1]}
+assert states[1]["q"]["joint"] == ["1 turn"]
+assert states[1]["q"]["ball"]["angle"] == "1/4 turn"
+assert (rc, reply) == run_init(states)
+states[1]["q"]["joint"] = ["0 turn"]
+assert run_init(states)[1]["design_id"] != reply["design_id"]
+param = {"dimension": "length", "domain": ["0 m", "1 m"]}
+for invalid in (
+    [{"id": "a", "q": {}}, {"id": "a", "qd": {}}],
+    [{"id": "a", "base": {"pose": {}}}],
+    [{"id": "a", "q": {"j": ["1 kg"]}}],
+    [{"id": "a", "qd": {"j": ["1 m"]}}],
+    [{"id": "a", "q": {"ball": {"axis": [1, 0, 0]}}}],
+    [{"id": "a", "q": {"j": [1]}}],
+    [{"id": "a", "q": {"j": [{"param": "0 m"}]}}],
+    [{"id": "a", "q": {}, "param": param}],
+    [{"id": "a", "q": {"j": [{"param": "0 m"}, {"param": "0 m"}]}, "param": param}],
+    [{"id": "a", "q": {"j": [{"param": "0 turn"}]}, "param": param}],
+    [{"id": "a", "qd": {"j": [{"param": "0 m"}]}, "param": param}],
+):
+    status, bad = run_init(invalid)
+    assert status == 3 and bad["status"] == "refused", (invalid, bad)
+
+print("design_canon selftest: PASS (hash vectors, exact quantities, wire integers, dimensions, joint limits, named initial states, JSON and key order)")
 PY

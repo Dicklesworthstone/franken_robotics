@@ -1,0 +1,455 @@
+"""Real client/subprocess exchange and independent protocol fault tests.
+
+The positive transport tests run the shipped synthetic worker. Deliberately
+faulty subprocesses exercise the client boundary; they are not model evidence.
+No Torch or released checkpoint is required by this module.
+"""
+
+import importlib.util
+import os
+from pathlib import Path
+import struct
+import tempfile
+import textwrap
+import time
+import unittest
+
+
+CLIENT_PATH = Path(__file__).resolve().parents[1] / "nexar_wm_client.py"
+SPEC = importlib.util.spec_from_file_location("nexar_client_test_subject", CLIENT_PATH)
+CLIENT = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(CLIENT)
+
+
+def npy_bytes(values, shape, *, dtype="<f8", fortran=False, version=1):
+    """Construct small NPY fixtures from its public format, without NumPy."""
+    header = repr({"descr": dtype, "fortran_order": fortran, "shape": shape})
+    prefix = 10 if version == 1 else 12
+    header += " " * ((64 - (prefix + len(header) + 1) % 64) % 64) + "\n"
+    raw = header.encode("latin1")
+    return (
+        b"\x93NUMPY" + bytes((version, 0))
+        + struct.pack("<H" if version == 1 else "<I", len(raw)) + raw
+        + struct.pack("<" + ("f" if dtype == "<f4" else "d") * len(values), *values)
+    )
+
+
+@unittest.skipUnless(os.name == "posix", "client process groups require POSIX")
+class ClientTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="frob-wm-client-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.scratch = self.root / "scratch"
+        self.scratch.mkdir()
+        self.source = self.root / "source.npy"
+        self.source.write_bytes(npy_bytes([1.0, 2.0, 3.0, 4.0], (2, 2)))
+        self.script_count = 0
+
+    def client(self, **kwargs):
+        client = CLIENT.WorkerClient(
+            model_dir="", scratch_dir=self.scratch, mode="synthetic",
+            **{"timeout_s": 15, **kwargs},
+        )
+        self.addCleanup(client.close)
+        return client
+
+    def fault_client(self, body, **kwargs):
+        self.script_count += 1
+        script = self.root / f"fault_{self.script_count}.py"
+        prelude = """
+            import json, os, pathlib, struct, subprocess, sys, time
+            scratch = pathlib.Path(sys.argv[sys.argv.index('--scratch-dir') + 1])
+            def receive():
+                prefix = sys.stdin.buffer.read(4)
+                if len(prefix) != 4:
+                    raise SystemExit(0)
+                size = struct.unpack('<I', prefix)[0]
+                chunks = bytearray()
+                while len(chunks) < size:
+                    part = sys.stdin.buffer.read(size - len(chunks))
+                    if not part:
+                        raise SystemExit(3)
+                    chunks.extend(part)
+                return json.loads(chunks)
+            def response(request):
+                return {
+                    'schema': 'frob.wm.ipc/1', 'job': request['job'],
+                    'job_id': request['job_id'], 'status': 'ok', 'model_mode': 'synthetic',
+                    'authorization': {'execution_authorized': False,
+                                      'hardware_safety_signoff': False,
+                                      'sim_to_real_certified': False}, 'outputs': [],
+                    'description': {'input': {}, 'heads': [], 'taps': {'read': [], 'write': []}},
+                }
+            def send(value):
+                raw = json.dumps(value, separators=(',', ':')).encode()
+                sys.stdout.buffer.write(struct.pack('<I', len(raw)) + raw)
+                sys.stdout.buffer.flush()
+        """
+        script.write_text(textwrap.dedent(prelude) + "\n" + textwrap.dedent(body), encoding="utf-8")
+        return self.client(worker_script=script, **kwargs)
+
+    def assert_stopped(self, client):
+        self.assertIsNotNone(client.pid)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(client.pid, 0)
+
+
+class WorkerClientTests(ClientTestCase):
+    def test_construction_is_lazy_and_staging_copies_authenticated_snapshot(self):
+        client = self.client()
+        self.assertIsNone(client.pid)
+        original = self.source.read_bytes()
+        descriptor = client.stage_file("frames.npy", self.source)
+        self.source.write_bytes(npy_bytes([9.0], (1,)))
+        self.assertEqual((self.scratch / "frames.npy").read_bytes(), original)
+        self.assertEqual(descriptor, {"name": "frames.npy", "blake3": CLIENT.hash_bytes(original)})
+        self.assertEqual(CLIENT.hash_file(self.scratch / "frames.npy"), descriptor["blake3"])
+        with self.assertRaises(CLIENT.ClientError):
+            client.stage_file("frames.npy", self.source)
+        with self.assertRaises(CLIENT.ClientError):
+            client.stage_file("Frames.npy", self.source)
+        self.assertEqual((self.scratch / "frames.npy").read_bytes(), original)
+
+    def test_shipped_worker_repeated_inference_and_clean_shutdown(self):
+        client = self.client()
+        frames = client.stage_file("frames.npy", self.source)
+        with client:
+            pid = client.pid
+            description = client.request("describe", "describe")
+            self.assertTrue(description["description"]["taps"]["arbitrary_read_names"])
+            results = []
+            for job_id in ("first", "second"):
+                result = client.request(
+                    "infer", job_id, inputs=[frames], params={"seed": 42, "tap_layers": ["block_mid"]},
+                )
+                self.assertEqual(client.pid, pid)
+                self.assertEqual(result["authorization"], CLIENT.AUTHORIZATION)
+                output = result["outputs"][0]
+                self.assertEqual(output["blake3"], CLIENT.hash_file(self.scratch / output["name"]))
+                self.assertEqual(output["bytes"], (self.scratch / output["name"]).stat().st_size)
+                results.append(result)
+            self.assertEqual(results[0]["outputs"][0]["blake3"], results[1]["outputs"][0]["blake3"])
+            self.assertEqual(results[0]["speed_mps"], results[1]["speed_mps"])
+            self.assertEqual(client.request("shutdown", "shutdown")["status"], "ok")
+            self.assertEqual(client._proc.returncode, 0)
+        self.assert_stopped(client)
+        client.close()
+
+    def test_normal_refusals_leave_the_same_worker_usable(self):
+        client = self.client()
+        frames = client.stage_file("frames.npy", self.source)
+        with client:
+            pid = client.pid
+            with self.assertRaises(CLIENT.WorkerRefusal) as caught:
+                client.request(
+                    "infer", "bad-digest", inputs=[{"name": frames["name"], "blake3": "0" * 64}],
+                )
+            self.assertEqual(caught.exception.status, "input-digest-mismatch")
+            self.assertEqual(caught.exception.job_id, "bad-digest")
+            self.assertEqual(caught.exception.response["outputs"], [])
+            with self.assertRaises(CLIENT.WorkerRefusal):
+                client.request(
+                    "infer", "quota", inputs=[frames], params={"tap_layers": ["tap"]}, output_quota_bytes=1,
+                )
+            result = client.request("infer", "recovered", inputs=[frames], params={"tap_layers": ["tap"]})
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(client.pid, pid)
+
+    def test_context_exception_closes_and_reaps_worker(self):
+        client = self.client()
+        with self.assertRaisesRegex(RuntimeError, "experiment failed"):
+            with client:
+                client.request("describe", "describe")
+                raise RuntimeError("experiment failed")
+        self.assert_stopped(client)
+
+    def test_local_request_bounds_do_not_poison_a_running_worker(self):
+        client = self.client()
+        with client:
+            invalid = [
+                {"job": "shell", "job_id": "x"},
+                {"job": "describe", "job_id": "../escape"},
+                {"job": "describe", "job_id": "x", "output_quota_bytes": True},
+                {"job": "describe", "job_id": "x", "output_quota_bytes": CLIENT.MAX_OUTPUT_QUOTA_BYTES + 1},
+                {"job": "describe", "job_id": "x", "params": {"number": float("nan")}},
+                {"job": "describe", "job_id": "x", "params": {"padding": "x" * CLIENT.MAX_FRAME_BYTES}},
+            ]
+            for request in invalid:
+                with self.subTest(request=list(request)), self.assertRaises(CLIENT.ClientError):
+                    client.request(**request)
+            self.assertEqual(client.request("describe", "good")["status"], "ok")
+
+    def test_file_staging_refuses_escape_symlink_nonfinite_and_bad_npy(self):
+        client = self.client()
+        for name in ("../x", "/absolute.npy", "a/b.npy", "a\\b.npy", "..", "."):
+            with self.subTest(name=name), self.assertRaises(CLIENT.ClientError):
+                client.stage_file(name, self.source)
+        link = self.root / "link.npy"
+        link.symlink_to(self.source)
+        with self.assertRaises(CLIENT.ClientError):
+            client.stage_file("link.npy", link)
+        samples = [
+            b"not a numpy file", npy_bytes([float("inf")], (1,)),
+            npy_bytes([float("nan")], (1,)), npy_bytes([1.0], (2**31,)),
+            npy_bytes([1.0], (True,)), npy_bytes([1.0], (1,) * 7),
+            npy_bytes([1.0], (1,)) + b"extra", npy_bytes([1.0], (1,))[:-1],
+        ]
+        for index, payload in enumerate(samples):
+            self.source.write_bytes(payload)
+            with self.subTest(index=index), self.assertRaises(CLIENT.ClientError):
+                client.stage_file(f"bad_{index}.npy", self.source)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_envelope_identity_authorization_and_json_faults_stop_process(self):
+        changes = [
+            "value['schema'] = 'other/1'", "value['job'] = 'infer'", "value['job_id'] = 'wrong'",
+            "value['status'] = False", "value['model_mode'] = 'nexar-hf'",
+            "value['authorization']['execution_authorized'] = True",
+            "value['authorization']['execution_authorized'] = 0",
+            "del value['authorization']['sim_to_real_certified']",
+            "value['outputs'] = {}", "value['description'] = []",
+        ]
+        for change in changes:
+            with self.subTest(change=change):
+                client = self.fault_client(f"request = receive()\nvalue = response(request)\n{change}\nsend(value)\ntime.sleep(20)\n")
+                with client, self.assertRaises(CLIENT.ClientError):
+                    client.request("describe", "describe")
+                self.assert_stopped(client)
+        for raw in (b'{"schema":"one","schema":"two"}', b'{"x":NaN}', b'{"x":1e999}', b'\xff'):
+            with self.subTest(raw=raw):
+                client = self.fault_client(f"receive()\nraw = {raw!r}\nsys.stdout.buffer.write(struct.pack('<I', len(raw)) + raw)\nsys.stdout.buffer.flush()\ntime.sleep(20)\n")
+                with client, self.assertRaises(CLIENT.ClientError):
+                    client.request("describe", "describe")
+                self.assert_stopped(client)
+
+    def test_invalid_frames_truncated_prefix_and_payload_stop_process(self):
+        frames = [
+            b"\x05", struct.pack("<I", 0), struct.pack("<I", CLIENT.MAX_FRAME_BYTES + 1),
+            struct.pack("<I", 100) + b"{}",
+        ]
+        for raw in frames:
+            with self.subTest(raw=raw):
+                client = self.fault_client(f"receive()\nsys.stdout.buffer.write({raw!r})\nsys.stdout.buffer.flush()\n")
+                with client, self.assertRaises(CLIENT.ClientError):
+                    client.request("describe", "describe")
+                self.assert_stopped(client)
+
+    def test_stderr_is_drained_and_bounded_during_protocol_work(self):
+        client = self.fault_client("""
+            while True:
+                request = receive()
+                sys.stderr.buffer.write(b'x' * (1024 * 1024))
+                sys.stderr.buffer.flush()
+                send(response(request))
+                if request['job'] == 'shutdown':
+                    break
+        """)
+        with client:
+            self.assertEqual(client.request("describe", "loud")["status"], "ok")
+            self.assertEqual(len(client._stderr), CLIENT.MAX_STDERR_BYTES)
+            client.request("shutdown", "stop")
+        self.assert_stopped(client)
+
+    def test_read_and_write_deadlines_stop_stalled_workers(self):
+        for read_request in (True, False):
+            with self.subTest(read_request=read_request):
+                client = self.fault_client(
+                    ("receive()\n" if read_request else "") + "time.sleep(20)\n", timeout_s=0.3,
+                )
+                with client:
+                    start = time.monotonic()
+                    with self.assertRaisesRegex(CLIENT.ClientError, "timed out"):
+                        client.request("describe", "timeout", params={"padding": "x" * 800000})
+                    self.assertLess(time.monotonic() - start, 4)
+                self.assert_stopped(client)
+
+    def test_timeout_stops_the_worker_process_group(self):
+        client = self.fault_client("""
+            receive()
+            child = subprocess.Popen([sys.executable, '-c',
+                'import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)'])
+            (scratch / 'descendant.pid').write_text(str(child.pid))
+            time.sleep(30)
+        """, timeout_s=1.0)
+        with client, self.assertRaisesRegex(CLIENT.ClientError, "timed out"):
+            client.request("describe", "timeout")
+        self.assert_stopped(client)
+        descendant = int((self.scratch / "descendant.pid").read_text())
+        proc_stat = Path(f"/proc/{descendant}/stat")
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                state = proc_stat.read_text().split(") ", 1)[1][0]
+            except FileNotFoundError:
+                try:
+                    os.kill(descendant, 0)
+                except ProcessLookupError:
+                    break
+            else:
+                # Signal delivery is asynchronous. A killed orphan may then
+                # await init reaping as a zombie, which cannot execute.
+                if state == "Z":
+                    break
+            if time.monotonic() >= deadline:
+                self.fail("worker descendant remained alive after process-group teardown")
+            time.sleep(0.01)
+
+    def test_inventory_preflight_rejects_unsafe_duplicate_and_excessive_outputs(self):
+        good = {"name": "out.npy", "bytes": 128, "blake3": "0" * 64}
+        cases = [
+            ([{**good, "name": "../escape.npy"}], 1024, "scratch-relative"),
+            ([good, {**good, "name": "OUT.npy"}], 1024, "collide"),
+            ([{**good, "bytes": True}], 1024, "byte length"),
+            ([{**good, "bytes": CLIENT.MAX_ARRAY_BYTES + 1}], CLIENT.MAX_OUTPUT_QUOTA_BYTES, "file bounds"),
+            ([good, {**good, "name": "other.npy"}], 200, "shared quota"),
+        ]
+        for inventory, quota, message in cases:
+            with self.subTest(message=message):
+                client = self.fault_client(f"request = receive()\nvalue = response(request)\nvalue['outputs'] = {inventory!r}\nsend(value)\ntime.sleep(20)\n")
+                with client, self.assertRaisesRegex(CLIENT.ClientError, message):
+                    client.request("infer", "infer", output_quota_bytes=quota)
+                self.assert_stopped(client)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_output_hash_size_npy_and_head_consistency_are_verified(self):
+        valid = npy_bytes([1.0, 2.0], (2,))
+        cases = [
+            (valid, "0" * 64, len(valid), None),
+            (valid, CLIENT.hash_bytes(valid), len(valid) + 1, None),
+            (b"not NPY", CLIENT.hash_bytes(b"not NPY"), 7, None),
+            (valid, CLIENT.hash_bytes(valid), len(valid), [1, 2]),
+        ]
+        for index, (payload, digest, size, shape) in enumerate(cases):
+            name = f"result_{index}.npy"
+            descriptor = {"name": name, "bytes": size, "blake3": digest}
+            body = f"""
+                request = receive()
+                (scratch / {name!r}).write_bytes({payload!r})
+                value = response(request)
+                value['outputs'] = [{descriptor!r}]
+            """
+            if shape is not None:
+                body = textwrap.dedent(body) + f"value['heads'] = {{'trajectory': {{'kind': 'trajectories', 'shape': {shape!r}, 'output': {descriptor!r}}}}}\n"
+            body = textwrap.dedent(body) + "send(value)\ntime.sleep(20)\n"
+            client = self.fault_client(body)
+            with self.subTest(index=index), client, self.assertRaises(CLIENT.ClientError):
+                client.request("infer", "infer")
+            self.assert_stopped(client)
+
+    def test_head_must_reference_one_identical_inventory_descriptor(self):
+        descriptor = {"name": "missing.npy", "bytes": 128, "blake3": "0" * 64}
+        client = self.fault_client(f"""
+            request = receive()
+            value = response(request)
+            value['heads'] = {{'speed': {{'kind': 'speed', 'shape': [], 'output': {descriptor!r}}}}}
+            send(value)
+            time.sleep(20)
+        """)
+        with client, self.assertRaisesRegex(CLIENT.ClientError, "unique inventory"):
+            client.request("infer", "infer")
+        self.assert_stopped(client)
+
+    def test_shutdown_response_followed_by_nonzero_exit_is_not_success(self):
+        client = self.fault_client("request = receive()\nsend(response(request))\nraise SystemExit(7)\n")
+        with client, self.assertRaisesRegex(CLIENT.ClientError, "unsuccessfully"):
+            client.request("shutdown", "stop")
+        self.assert_stopped(client)
+
+    def test_shutdown_ack_with_trailing_bytes_is_not_success(self):
+        client = self.fault_client("""
+            request = receive()
+            send(response(request))
+            sys.stdout.buffer.write(b'unframed junk')
+            sys.stdout.buffer.flush()
+        """)
+        with client, self.assertRaises(CLIENT.ClientError):
+            client.request("shutdown", "stop")
+        self.assert_stopped(client)
+
+    def test_shutdown_rejects_files_created_after_ack_before_exit(self):
+        client = self.fault_client("""
+            request = receive()
+            send(response(request))
+            while not (scratch.parent / 'shutdown-waiting').exists():
+                time.sleep(0.005)
+            (scratch / 'late.npy').write_bytes(b'unlisted output')
+        """)
+        await_exit = client._await_exit
+
+        def signal_then_wait(deadline):
+            # Synchronize the fault after response validation without relying
+            # on the relative scheduling speed of the two real processes.
+            (self.root / "shutdown-waiting").write_text("ready")
+            return await_exit(deadline)
+
+        client._await_exit = signal_then_wait
+        with client, self.assertRaisesRegex(CLIENT.ClientError, "output inventory"):
+            client.request("shutdown", "stop")
+        self.assert_stopped(client)
+
+    def test_unlisted_output_and_overwritten_input_stop_the_worker(self):
+        for modify_input in (False, True):
+            with self.subTest(modify_input=modify_input):
+                client = self.fault_client(f"""
+                    request = receive()
+                    (scratch / {'frames.npy' if modify_input else 'unlisted.npy'!r}).write_bytes(b'corrupt')
+                    send(response(request))
+                    time.sleep(20)
+                """)
+                if modify_input:
+                    client.stage_file("frames.npy", self.source)
+                with client, self.assertRaises(CLIENT.ClientError):
+                    client.request("infer", "infer")
+                self.assert_stopped(client)
+
+
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy is required for array API tests")
+class WorkerClientArrayTests(ClientTestCase):
+    def test_array_api_preserves_shape_dtype_layout_and_authenticated_snapshot(self):
+        import numpy as np
+
+        client = self.client()
+        for index, array in enumerate((
+            np.array(7.0, dtype=np.float64), np.array([[1, 2], [3, 4]], dtype=np.float32, order="F"),
+            np.empty((0, 2), dtype=np.float64),
+        )):
+            descriptor = client.stage_array(f"array_{index}.npy", array)
+            read = client.read_array(descriptor)
+            self.assertEqual(read.shape, array.shape)
+            self.assertEqual(read.dtype, array.dtype)
+            np.testing.assert_array_equal(read, array)
+            self.assertFalse(read.flags.writeable)
+        descriptor = client.stage_file("frames.npy", self.source)
+        snapshot = client.read_array(descriptor)
+        (self.scratch / "frames.npy").write_bytes(npy_bytes([9.0] * 4, (2, 2)))
+        np.testing.assert_array_equal(snapshot, [[1, 2], [3, 4]])
+        with self.assertRaises(CLIENT.ClientError):
+            client.read_array(descriptor)
+
+    def test_array_api_rejects_nonfinite_integer_object_and_excessive_rank(self):
+        import numpy as np
+
+        client = self.client()
+        arrays = (
+            np.array([float("inf")]), np.array([float("nan")]), np.array([1], dtype=np.int64),
+            np.array([object()], dtype=object), np.zeros((1,) * 7),
+        )
+        for index, array in enumerate(arrays):
+            with self.subTest(index=index), self.assertRaises(CLIENT.ClientError):
+                client.stage_array(f"bad_{index}.npy", array)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_npy_v2_fortran_values_are_read_from_verified_bytes(self):
+        import numpy as np
+
+        self.source.write_bytes(npy_bytes([1, 3, 2, 4], (2, 2), dtype="<f4", fortran=True, version=2))
+        client = self.client()
+        descriptor = client.stage_file("fortran.npy", self.source)
+        result = client.read_array(descriptor)
+        self.assertEqual(result.dtype, np.dtype("<f4"))
+        np.testing.assert_array_equal(result, [[1, 2], [3, 4]])
+
+
+if __name__ == "__main__":
+    unittest.main()

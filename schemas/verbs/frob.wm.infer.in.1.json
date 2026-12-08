@@ -5,12 +5,12 @@
   "x-frob-cli": {"positional": ["model"]},
   "required": ["model", "clip"],
   "properties": {
-    "model": {"type": "string", "minLength": 1, "description": "Model directory or admitted ModelWeightId."},
-    "clip": {"type": "string", "minLength": 1, "description": "JSON frame-window descriptor file."},
+    "model": {"type": "string", "minLength": 1, "description": "Admitted local checkpoint directory for track-a; synthetic:<name> selects its synthetic fixture. Symbolic aliases are supported by backend synthetic."},
+    "clip": {"type": "string", "minLength": 1, "description": "JSON frame-window descriptor: explicit 2-D frames or frames_npy plus an integer frame_axis for a prepared tensor. Relative NPY paths resolve beside the descriptor; prepared tensors preserve rank and dtype and require the exact model frame count and FPS."},
     "seed": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "x-frob-int-type": "u64str", "default": "0"},
     "backend": {"enum": ["track-a", "track-b", "synthetic"], "default": "synthetic"},
-    "tap_layers": {"type": "string", "minLength": 1, "description": "Comma-separated layer names to tap into latent cache."},
-    "pad_policy": {"enum": ["refuse-short", "repeat-first"], "default": "refuse-short"},
+    "tap_layers": {"type": "string", "minLength": 1, "description": "Comma-separated declared layer names; defaults to the admitted manifest's tap_layers for checkpoint inference."},
+    "pad_policy": {"enum": ["refuse-short", "repeat-first"], "default": "refuse-short", "description": "Applies to legacy 2-D frames. Prepared NPY tensors are never padded or truncated."},
     "cache_dir": {"type": "string", "minLength": 1, "description": "Optional directory to persist content-addressed .npy latent cache."}
   },
   "additionalProperties": false,

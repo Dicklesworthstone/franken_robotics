@@ -333,7 +333,7 @@ class WorkerProtocolTests(unittest.TestCase):
 
     def test_ipc_unknown_jobs_and_unavailable_random_initialization_are_explicit(self):
         proc = self.start_worker()
-        for kind in ("shell", "infer-edit", "download"):
+        for kind in ("shell", "download"):
             self.assert_refusal(self.request(proc, self.job(kind=kind)))
         # Even with a well-formed params.edit, synthetic mode declares zero write taps and MUST refuse
         # rather than returning a fake edit_applied confirmation.
@@ -347,6 +347,19 @@ class WorkerProtocolTests(unittest.TestCase):
         self.assert_refusal(self.request(proc, self.job(kind="infer-edit", job_id="edit-syn", params=edit_params)))
         params = {"seed": 42, "tap_layers": [], "init": "random", "init_seed": 0}
         self.assert_refusal(self.request(proc, self.job(params=params)))
+
+    def test_ipc_synthetic_worker_explicitly_has_no_causal_write_taps(self):
+        proc = self.start_worker()
+        description = self.request(proc, self.job("describe", "capabilities"))
+        self.assertEqual(description["description"]["taps"]["write"], [])
+        request = self.job(job_id="synthetic-edit")
+        request["job"] = "infer-edit"
+        response = self.request(proc, request)
+        self.assert_refusal(response)
+        self.assertEqual(response["job"], "infer-edit")
+        self.assertEqual(response["status"], "unsupported-job")
+        self.assertEqual(sorted(p.name for p in self.scratch.iterdir()), ["frames.npy"])
+        self.assertEqual(self.request(proc, self.job(job_id="after-edit-refusal"))["status"], "ok")
 
     def test_ipc_host_paths_are_not_accepted_by_persistent_protocol(self):
         proc = self.start_worker()

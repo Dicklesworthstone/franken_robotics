@@ -440,7 +440,7 @@ pub const REGISTRY: &[KindRow] = &[
         recomputes: "Outward-rounded enclosure of a constraint over a box (split set at most six parameters)",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.interval-box/1",
-        status: KindStatus::NotImplemented,
+        status: KindStatus::Enabled,
     },
     KindRow {
         name: "interval-root",
@@ -489,10 +489,10 @@ pub const REGISTRY: &[KindRow] = &[
         tier: Tier::Solid,
         checker_bead: "BD-132",
         scopes: SCOPE_MISSION,
-        recomputes: "M^T y in the dual cone and r^T y < 0 in exact rationals (box form: y^T w > sum_i max(0, (A^T y)_i) * c_i)",
+        recomputes: "Exact A^T y and box support using force floors and capacities; strict fixed-RHS separation or affine-RHS interval endpoint gaps with open/closed boundary checks",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.lp-farkas/1",
-        status: KindStatus::NotImplemented,
+        status: KindStatus::Enabled,
     },
     KindRow {
         name: "conic-farkas",
@@ -518,7 +518,7 @@ pub const REGISTRY: &[KindRow] = &[
         recomputes: "An explicit static witness against the primitive equations at every vertex, with the convexity or monotonicity argument named",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.lp-primal/1",
-        status: KindStatus::NotImplemented,
+        status: KindStatus::Enabled,
     },
     KindRow {
         name: "finite-game",
@@ -531,7 +531,7 @@ pub const REGISTRY: &[KindRow] = &[
         recomputes: "A policy table against every world and error vertex; equal histories receive equal commands",
         requires_side_conditions: &[],
         payload_schema: "frob.cert.payload.finite-game/1",
-        status: KindStatus::NotImplemented,
+        status: KindStatus::Enabled,
     },
     KindRow {
         name: "trace-witness",
@@ -936,6 +936,18 @@ fn dispatch_in_table(
         }
         KindStatus::Enabled if row.name == "rational-ldlt" && row.version == 1 => {
             Ok(&super::rational_ldlt::CHECKER)
+        }
+        KindStatus::Enabled if row.name == "interval-box" && row.version == 1 => {
+            Ok(&super::interval_box::CHECKER)
+        }
+        KindStatus::Enabled if row.name == "finite-game" && row.version == 1 => {
+            Ok(&super::finite_game::CHECKER)
+        }
+        KindStatus::Enabled if row.name == "lp-farkas" && row.version == 1 => {
+            Ok(&super::lp_farkas::CHECKER)
+        }
+        KindStatus::Enabled if row.name == "lp-primal" && row.version == 1 => {
+            Ok(&super::lp_primal::CHECKER)
         }
         KindStatus::Enabled if row.name == "weight-patch-audit" && row.version == 1 => {
             Ok(&super::weight_patch_audit::CHECKER)

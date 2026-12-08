@@ -1,0 +1,19 @@
+[package]
+name = "frob-lemma"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+description = "Independent producer-side certificate bundle writers for FrankenRobotics."
+
+[package.metadata.frob]
+layer = 6
+rank = 3
+
+[dependencies]
+frob-core = { path = "../frob-core" }
+
+[lints]
+workspace = true

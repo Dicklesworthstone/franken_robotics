@@ -366,8 +366,22 @@ fn rule_ids_closed() {
             | RuleId::TaylorBoxCheckFailed
             | RuleId::SosGramCheckFailed
             | RuleId::LpFarkasCheckFailed
+            | RuleId::LpFarkasBoundsQuery
+            | RuleId::LpFarkasSeparation
+            | RuleId::LpFarkasAuthority
             | RuleId::ConicFarkasCheckFailed
             | RuleId::LpPrimalCheckFailed
+            | RuleId::LpPrimalBoundsQuery
+            | RuleId::LpPrimalBalance
+            | RuleId::LpPrimalMomentX
+            | RuleId::LpPrimalMomentY
+            | RuleId::LpPrimalForceBounds
+            | RuleId::LpPrimalAuthority
+            | RuleId::LawClassKind
+            | RuleId::LawArgumentsArrive
+            | RuleId::LawConvexityNamed
+            | RuleId::LawMultilinear
+            | RuleId::LawPresent
             | RuleId::FiniteGameCheckFailed
             | RuleId::TraceWitnessCheckFailed
             | RuleId::PartitionCheckFailed

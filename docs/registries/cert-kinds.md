@@ -2,7 +2,7 @@
 
 - **Registry version:** `frob.cert.kinds/1`
 - **Registered proof kinds:** `28`
-- **Enabled checkers in this build:** `3`
+- **Enabled checkers in this build:** `7`
 - **Determinism class:** `D0`
 - **Authority:** Generated directly from `crates/frob-cert/src/kinds/registry.rs` (`cargo run -p frob-cert --example kind_registry -- --doc`). Do not edit by hand.
 
@@ -12,14 +12,14 @@
 |---|---:|---|---|---|---|---|---|---|
 | `poly-identity` | 1 | Certified | S | kernel, analysis | `enabled` | BD-027 | - | Normal-form equality of two polynomial expressions over Q |
 | `rational-ldlt` | 1 | Certified | S | kernel, analysis | `enabled` | BD-027 | - | Exact LDL^T with positive pivots |
-| `interval-box` | 1 | Certified | F | mission | `not-implemented` | BD-132 | - | Outward-rounded enclosure of a constraint over a box (split set at most six parameters) |
+| `interval-box` | 1 | Certified | F | mission | `enabled` | BD-132 | - | Outward-rounded enclosure of a constraint over a box (split set at most six parameters) |
 | `interval-root` | 1 | Certified | F | kernel, analysis | `not-implemented` | N12-16 | - | Existence and uniqueness of a root in a box |
 | `taylor-box` | 1 | Certified | F | mission | `not-implemented` | N12-16 | - | The enclosure of a constraint over a box by a Taylor model: remainder bound and range |
 | `sos-gram` | 1 | Certified | F | mission | `not-implemented` | N12-16 | - | Nonnegativity of a polynomial on a box: exact polynomial identity of a rational Gram matrix and multipliers, and PSD by LDL^T over Q |
-| `lp-farkas` | 1 | Certified | S | mission | `not-implemented` | BD-132 | - | M^T y in the dual cone and r^T y < 0 in exact rationals (box form: y^T w > sum_i max(0, (A^T y)_i) * c_i) |
+| `lp-farkas` | 1 | Certified | S | mission | `enabled` | BD-132 | - | Exact A^T y and box support using force floors and capacities; strict fixed-RHS separation or affine-RHS interval endpoint gaps with open/closed boundary checks |
 | `conic-farkas` | 1 | Certified | F | mission | `not-implemented` | N12-16 | - | M^T y in the dual second-order cone by exact squaring; strict separation |
-| `lp-primal` | 1 | Certified | S | mission | `not-implemented` | BD-132 | - | An explicit static witness against the primitive equations at every vertex, with the convexity or monotonicity argument named |
-| `finite-game` | 1 | Certified | S | mission | `not-implemented` | BD-132 | - | A policy table against every world and error vertex; equal histories receive equal commands |
+| `lp-primal` | 1 | Certified | S | mission | `enabled` | BD-132 | - | An explicit static witness against the primitive equations at every vertex, with the convexity or monotonicity argument named |
+| `finite-game` | 1 | Certified | S | mission | `enabled` | BD-132 | - | A policy table against every world and error vertex; equal histories receive equal commands |
 | `trace-witness` | 1 | Tested | S | mission | `not-implemented` | BD-132 | - | Format and digest of a replayed execution |
 | `partition` | 1 | Certified | S | mission | `not-implemented` | BD-132 | cell-certificates | That the listed cells cover the claimed region, interiors disjoint, and that each carries its own certificate |
 | `monotone-transport` | 1 | Certified | F | mission | `not-implemented` | N12-14 | source-certificate | A recorded monotonicity or polarity implication between two cells or two assumption sets |
@@ -111,14 +111,28 @@ Every rejection names a `RuleId` from this closed catalogue (`<area>.<rule>`).
 | `flags.true` | `flags` | FROB-REF-833 |
 | `poly-identity.check-failed` | `poly-identity` | - |
 | `rational-ldlt.check-failed` | `rational-ldlt` | - |
-| `interval-box.check-failed` | `interval-box` | - |
+| `interval-box.check-failed` | `interval-box` | FROB-REF-829 |
 | `interval-root.check-failed` | `interval-root` | - |
 | `taylor-box.check-failed` | `taylor-box` | - |
 | `sos-gram.check-failed` | `sos-gram` | - |
-| `lp-farkas.check-failed` | `lp-farkas` | - |
+| `lp-farkas.check-failed` | `lp-farkas` | FROB-REF-829 |
+| `lp-farkas.bounds-query` | `lp-farkas` | FROB-REF-829 |
+| `lp-farkas.separation` | `lp-farkas` | FROB-REF-829 |
+| `lp-farkas.authority` | `lp-farkas` | FROB-REF-829 |
 | `conic-farkas.check-failed` | `conic-farkas` | - |
-| `lp-primal.check-failed` | `lp-primal` | - |
-| `finite-game.check-failed` | `finite-game` | - |
+| `lp-primal.check-failed` | `lp-primal` | FROB-REF-829 |
+| `lp-primal.bounds-query` | `lp-primal` | FROB-REF-829 |
+| `lp-primal.balance` | `lp-primal` | FROB-REF-829 |
+| `lp-primal.moment-x` | `lp-primal` | FROB-REF-829 |
+| `lp-primal.moment-y` | `lp-primal` | FROB-REF-829 |
+| `lp-primal.force-bounds` | `lp-primal` | FROB-REF-829 |
+| `lp-primal.authority` | `lp-primal` | FROB-REF-829 |
+| `law.class-kind` | `law` | FROB-REF-829 |
+| `law.arguments-arrive` | `law` | FROB-REF-829 |
+| `law.convexity-named` | `law` | FROB-REF-829 |
+| `law.multilinear` | `law` | FROB-REF-829 |
+| `law.present` | `law` | FROB-REF-829 |
+| `finite-game.check-failed` | `finite-game` | FROB-REF-829 |
 | `trace-witness.check-failed` | `trace-witness` | - |
 | `partition.check-failed` | `partition` | - |
 | `monotone-transport.check-failed` | `monotone-transport` | - |

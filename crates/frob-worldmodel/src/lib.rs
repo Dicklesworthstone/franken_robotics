@@ -23,6 +23,7 @@ pub mod probe;
 pub mod refine;
 pub mod renderset;
 pub mod scenarios;
+pub mod tensor;
 
 use std::fmt;
 
@@ -94,6 +95,7 @@ pub use scenarios::{
     ScenarioAuditResult, StressScenario, evaluate_scenario, evaluate_suite, load_scenario_suite,
     parse_scenario_suite,
 };
+pub use tensor::{MAX_PREPARED_TENSOR_BYTES, PreparedTensorWindow};
 
 /// Structured domain errors mapping directly to registered `NWM-REF` codes (`FROB-REF-511..518`).
 #[derive(Debug, Clone, PartialEq)]

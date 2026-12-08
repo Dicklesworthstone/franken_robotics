@@ -4,8 +4,8 @@
 
 schema = "frob.design.golden-manifest/1"
 oracle = "tools/oracle/design_canon/canon.py"
-oracle_blake3 = "8ac8af298b38c39b384f4923d804156e81278d0ba0c6b085490cbb3c95a4580f"
-manifest_blake3 = "2550bb696da222ceae4d6be307b077089609e233d2c1743e992177c431b5a188"
+oracle_blake3 = "4194b817540998bae6315bf598fe0a46186f9dbfd02a05970bdccdcf2916f78e"
+manifest_blake3 = "111ed07fa2d2c335fe55c1c3117ec0aeff47a0beea87a051ccc1190a9c01384b"
 
 [[case]]
 id = "01_quad_a"

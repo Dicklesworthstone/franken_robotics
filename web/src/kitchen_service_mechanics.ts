@@ -122,7 +122,7 @@ const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTilt
   waitedBesideTray: false, departureGapM: 0,
   clearRetreatM: 0, sinkSupport: undefined as {node?: string; normalZ: number; gapM: number} | undefined };
 let produceSetdown: {x: number; y: number} | undefined;
-const boardTrip = {worker: "", opposedAtSink: false, carriedTicks: 0, travelM: 0, departureGapM: 0,
+const boardTrip = {worker: "", opposedAtSink: false, carriedTicks: 0, opposedTicks: 0, travelM: 0, departureGapM: 0,
   support: null as RestingSupport | null};
 let sinkSource: Vector3 | undefined;
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
@@ -271,6 +271,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     const held = contacts.last?.agents.get(boardTrip.worker)?.carried.produce;
     if (held) {
       boardTrip.carriedTicks++;
+      if (contacts.grasp.opposedPinch(boardTrip.worker, "produce", cadFleet)) boardTrip.opposedTicks++;
       const [x, y, z] = held.p;
       boardTrip.travelM = Math.max(boardTrip.travelM, sinkSource.distanceTo(trayPosition.set(x, z, -y)));
     } else if (batch.completed.has("board") && batch.lots.produce.at === "board" && !batch.lots.produce.holder) {
@@ -544,6 +545,7 @@ if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
 if (checkBoard) {
   assert(boardTrip.opposedAtSink && boardTrip.carriedTicks > 30 && boardTrip.travelM > 2 &&
     boardTrip.support && boardTrip.departureGapM > 0);
+  assert.equal(boardTrip.opposedTicks, boardTrip.carriedTicks, "Both pads must oppose the same original bar throughout the carry");
   const audit = final.graspContacts.find(a => a.worker === boardTrip.worker && a.prop === "produce");
   assert(audit?.enforced && audit.overlapTicks.forbidden === 0 && audit.overlapTicks["past-give"] === 0);
 }

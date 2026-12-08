@@ -90,6 +90,8 @@ export interface Part {
    * mesh:…: the full size of the mesh's box, which is centred on p.
    */
   d: V3;
+  /** Fit this box's contact solid to the same machined edge radius as its visible CAD. */
+  machinedContactEdges?: true;
   /** Only these links can mate with this part at an assembled bearing. Other links collide with its exterior. */
   bearingMates?: readonly string[];
   p: V3;

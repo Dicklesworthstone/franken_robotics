@@ -14,7 +14,7 @@
 import {type BufferGeometry, InstancedMesh, Matrix4, Mesh, Object3D, Quaternion, Vector3, Euler} from 'three';
 import {ConvexHull} from 'three/addons/math/ConvexHull.js';
 import type {Link, Part} from '../figures/bodies';
-import {isMesh, isOptimusShell} from '../figures/bodies';
+import {isMesh, isOptimusShell, rounding} from '../figures/bodies';
 import {solid} from '../figures/three-kit';
 import type {ArchetypePhysicsSpec} from './frankensim_physics';
 
@@ -3213,18 +3213,20 @@ function partShapes(part: Part): SolidShape[] {
   const alongY = (rTop: number, length: number, rBottom: number): SolidShape => ({
     kind: 'cylinder', c, q: qNorm(qMul(q, Q_Z_TO_Y)), halfHeight: length / 2, rTop, rBottom,
   });
+  const roundedBox = (r: number): SolidShape => ({
+    kind: 'box', c, q, half: [d[0] / 2 - r, d[1] / 2 - r, d[2] / 2 - r], r,
+  });
   const s = String(part.s);
   if (isMesh(part.s) || isOptimusShell(part.s) || part.s === 'pod') return [cadShellHull(part, {p: c, q})];
   switch (s) {
     case 'box':
     case 'hull':
+      if (s === 'box' && part.machinedContactEdges) return [roundedBox(rounding(d))];
       return [{kind: 'box', c, q, half: [d[0] / 2, d[1] / 2, d[2] / 2]}];
     case 'pillow':
     case 'panel': {
-      // RoundedBoxGeometry on the drawn palm leaves room for the knuckles to
-      // curl. A sharp box fills those rounded corners and arrests the wrist.
-      const r = Math.min(...d) * (s === 'pillow' ? 0.42 : 0.2);
-      return [{kind: 'box', c, q, half: [d[0] / 2 - r, d[1] / 2 - r, d[2] / 2 - r], r}];
+      // RoundedBoxGeometry on the drawn palm leaves room for the knuckles to curl.
+      return [roundedBox(Math.min(...d) * (s === 'pillow' ? 0.42 : 0.2))];
     }
     case 'ball':
       return [{kind: 'sphere', c, r: d[0]}];

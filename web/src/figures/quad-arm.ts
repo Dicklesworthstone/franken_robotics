@@ -160,7 +160,7 @@ export function quadArm(base: Body, idle = false): Body {
   }
   const jaw = mk.add({ name: jawLink, parent, at: jawPivot, joint: "z", turn: (t) => jawAngle(quadArmCommand(idle ? 0 : t).opening),
     parts: [
-      slab(origin, [0.050, 0.009, 0], 0.019, 0.038, "amber"),
+      { ...slab(origin, [0.050, 0.009, 0], 0.019, 0.038, "amber"), machinedContactEdges: true },
       slab([0.050, 0.009, 0], [QUAD_ARM.fingerM, -0.006, 0], 0.015, 0.035, "amber"),
     ],
   });

@@ -3,12 +3,76 @@ import { Matrix4, Mesh, Quaternion, Raycaster, Vector3 } from "three";
 import { archetypes, roster } from "./figures/archetypes";
 import { makers, type V3 } from "./figures/bodies";
 import { frames, ownPlace } from "./figures/envelope";
-import { QUAD_ARM, QUAD_ARM_JOINTS, quadArmCommand, quadArmGripLocal, quadArmOpeningForHandle, quadArmReach } from "./figures/quad-arm";
+import { QUAD_ARM, QUAD_ARM_JOINTS, quadArmCommand, quadArmGripLocal, quadArmLinkAngle, quadArmOpeningForHandle, quadArmReach } from "./figures/quad-arm";
 import { solid } from "./figures/three-kit";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG, ARCHETYPE_LIST } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController } from "./kitchen/lie_fleet";
 import { quadArmHull } from "./kitchen/quad_arm_hull";
+import { articulatedRobotDef, planarPose, poseFromThreeMatrix, solidGap, SpatialContactWorld, type SolidShape } from "./kitchen/spatial_contacts";
+import { kitchenRobotBody } from "./kitchen/contact_footprints";
+
+test("the machined jaw clears the wrist through its pantry opening and stops at the real cowl", () => {
+  const dog = kitchenRobotBody("quad-arm"), id = "quad-arm-01", jaw = "arm.jaw", wrist = "arm.wrist.pitch";
+  const jawIdx = dog.links.findIndex(l => l.name === jaw), wristIdx = dog.links.findIndex(l => l.name === wrist);
+  const cowl = dog.links[wristIdx]!.parts.find(p => p.s === "cap" && p.m === "amber")!;
+  // Each of these two original surfaces is convex, so its rendered vertices bound its exact triangle solid.
+  const drawn = (part: typeof cowl): SolidShape => {
+    const position = solid(part.s, part.d).getAttribute("position"), placement = ownPlace(part);
+    const points = Array.from({length: position.count}, (_, i) =>
+      new Vector3().fromBufferAttribute(position, i).applyMatrix4(placement).toArray() as V3);
+    return {kind: "hull", points};
+  };
+  const drawnJaw = drawn(dog.links[jawIdx]!.parts[0]!), drawnCowl = drawn(cowl);
+  const definition = articulatedRobotDef(id, dog.links), world = new SpatialContactWorld(), root = planarPose(0, 0, 0);
+  const jawBar = definition.links.find(l => l.id === jaw)!.shapes[0]!;
+  const wristCowl = definition.links.find(l => l.id === wrist)!.shapes.find(s => s.kind === "capsule")!;
+  world.registerAgent(definition);
+  const patrol = quadArmCommand(QUAD_ARM.cycle / 2);
+  let opening = quadArmOpeningForHandle(.030);
+  const rig = frames({...dog, links: dog.links.map(link => {
+    const turn = link.turn;
+    return turn ? {...link, turn: () => quadArmLinkAngle(link.name, patrol.angles, opening) ?? turn(0)} : link;
+  })});
+  function pose() {
+    const matrices = rig.pose(0, new Matrix4());
+    return Object.fromEntries(dog.links.map((link, i) => [link.name, poseFromThreeMatrix(matrices[i]!)]));
+  }
+  let held = pose();
+  world.setAgentPose(id, root, held);
+  function drive(target: number) {
+    // At 32 Hz this is at most 0.63 rad/s of actual jaw travel.
+    const start = opening, count = Math.ceil(Math.abs(target - start) * Math.PI / 2 / .0196);
+    for (let i = 1; i <= count; i++) {
+      const before = opening;
+      opening = start + (target - start) * i / count;
+      const next = pose(), links = Object.fromEntries(Object.entries(held).map(([name, from]) => [name, {from, to: next[name]!}]));
+      const accepted = world.resolve([{id, root: {from: root, to: root}, links}]).agents.get(id)!;
+      opening = before + (opening - before) * accepted.fraction;
+      held = pose();
+      if (accepted.fraction < 1) return accepted.contacts;
+    }
+    return [];
+  }
+  expect(drive(patrol.opening)).toEqual([]);
+  const actual = solidGap(drawnJaw, held[jaw]!, drawnCowl, held[wrist]!).gap;
+  const registered = solidGap(jawBar, held[jaw]!, wristCowl, held[wrist]!).gap;
+  expect(actual).toBeGreaterThan(.002);
+  expect(registered).toBeGreaterThan(.0019);
+  expect(registered).toBeLessThanOrEqual(actual);
+  const stops = drive(1);
+  expect(stops.some(hit => hit.a.link === jaw && hit.b.link === wrist || hit.a.link === wrist && hit.b.link === jaw)).toBe(true);
+  expect(opening).toBeGreaterThan(.94);
+  expect(opening).toBeLessThan(.97);
+  expect(solidGap(drawnJaw, held[jaw]!, drawnCowl, held[wrist]!).gap).toBeGreaterThan(0);
+  const stop = opening;
+  opening = 1;
+  const unguarded = pose();
+  expect(solidGap(drawnJaw, unguarded[jaw]!, drawnCowl, unguarded[wrist]!).gap).toBeLessThan(-.0004);
+  opening = stop;
+  expect(drive(patrol.opening)).toEqual([]);
+  expect(opening).toBeCloseTo(patrol.opening, 12);
+});
 
 const body = makers["quad-arm"]!();
 const plain = makers["quad-mammal"]!();

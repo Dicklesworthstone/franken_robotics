@@ -471,7 +471,14 @@ export class ServiceContacts {
     for (const a of this.last.agents.values()) {
       for (const [id, pose] of Object.entries(a.carried)) {
         const placed = this.placed.get(id);
-        if (placed) placed.pose = pose;
+        if (placed) {
+          placed.pose = pose;
+          // After truncation the wrist is reconstructed from its joint angles, while the
+          // pan stops on its swept chord. Resume the rigid hotel carry at the accepted
+          // hand-to-steel transform instead of pulling the handle toward the pickup fit.
+          if (id === "pasta-pan" && cad.visuals.get(a.id)?.archetypeId === "optimus" &&
+            a.fraction > 0 && a.fraction < 1) placed.offset = undefined;
+        }
       }
     }
     return new Map([...this.last.agents].map(([id, accepted]) => [id, accepted.fraction]));

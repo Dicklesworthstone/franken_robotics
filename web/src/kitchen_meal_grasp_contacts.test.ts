@@ -1,18 +1,19 @@
 import { expect, test } from "bun:test";
-import { Quaternion, Vector3 } from "three";
+import { Group, Quaternion, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController } from "./kitchen/lie_fleet";
-import { SERVICE_GRASP, visibleSolids } from "./kitchen/meal_contacts";
+import { SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { GraspContacts, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
-import { MealProps } from "./kitchen/meal_props";
+import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
 import { mealStations } from "./kitchen/meal_service";
 import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
 import { handModel } from "./kitchen/staff_hand_contacts";
 import {
   type AgentProposal,
   type AgentResolution,
+  bodyLinkShapeIndices,
   bodyLinkShapes,
   composePose,
   invertPose,
@@ -130,6 +131,106 @@ test("only the five tactile fingertips and palm lining can deform on the active 
       expect(selector.shape).toEqual(selector.link === side + ".wrist.yaw" ? [1] : [2]);
     }
   }
+});
+
+test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the formed pass without closing on the phalanx", async () => {
+  const room = await model("assets/commissary_catering_3200.glb");
+  const { installEquipmentContacts } = await import(new URL("../static/kitchen/equipment.mjs", import.meta.url).href);
+  installEquipmentContacts(room, scene, await model("fixtures/equipment_contacts.glb"));
+  room.updateMatrixWorld(true);
+  const pass = new Group();
+  pass.attach(room.getObjectByName("fx_preptable_prep_4")!);
+  const contacts = new ServiceContacts(pass), fleet = new CommissaryFleetController();
+  const id = fleet.robots[0]!.id, dt = 1 / 32;
+  fleet.setRobotArchetype(id, "optimus");
+  const packet = fleet.snapshot();
+  packet.robots = packet.robots.filter(r => r.id === id);
+  // Use the range pickup's 489 mm reach and 190 mm shoulder offset above the receiving table.
+  Object.assign(packet.robots[0]!.pose_blender_m, { x: 5.941, y: 13.2325, yaw: Math.PI / 2, roll: 0, pitch: 0 });
+  const cad = new KitchenCadFleet(), pinch = new Vector3(), rotation = new Quaternion();
+  const bar = new Vector3(5.751, 1, -13.7215);
+  const hotel = props.cargo.get("pasta-pan")!.clone(true);
+  hotel.rotation.set(0, Math.PI / 2, 0);
+  hotel.position.copy(bar).sub(hotel.getObjectByName("meal_grip")!.position.clone().applyQuaternion(hotel.quaternion));
+  hotel.visible = true;
+  hotel.updateMatrixWorld(true);
+  const original: PhysicalProp = { id: "pasta-pan", mesh: hotel, holder: null };
+  const intent = new Map([[id, original.id]]);
+  function tick(target?: Vector3, width = .024) {
+    let checkpoint = cad.saveWorkGrip(id);
+    contacts.resolve(cad, packet, packet, [], (_, advance) => {
+      cad.sync(packet.robots, id, null, false);
+      if (!advance) checkpoint = cad.saveWorkGrip(id);
+      else if (target) cad.setWorkTarget(id, target, width, dt, undefined, {
+        precision: original.holder ? "carry" : "approach",
+      });
+    }, [original], intent, dt, []);
+    const accepted = contacts.last!.agents.get(id)!;
+    cad.restoreWorkGrip(id, checkpoint, accepted.fraction);
+    const steel = accepted.carried[original.id];
+    if (steel) {
+      hotel.position.set(steel.p[0], steel.p[2], -steel.p[1]);
+      hotel.quaternion.set(steel.q[0], steel.q[2], -steel.q[1], steel.q[3]);
+      hotel.updateMatrixWorld(true);
+    }
+    return accepted;
+  }
+  // The normal horizontal approach puts the open fingers around the commissioned handling bar.
+  const approach = [
+    [new Vector3(5.941, 1, -13.4325), .048],
+    [new Vector3(bar.x, bar.y, bar.z + .10), .048],
+    [bar, .048], [bar, .024],
+  ] as const;
+  for (const [at, width] of approach) {
+    for (let i = 0; i < 130; i++) {
+      const result = tick(at, width);
+      cad.readToolFrame(id, pinch, rotation);
+      if (!result.fraction || pinch.distanceTo(at) < .002 && cad.workContactReached(id, at, width)) break;
+    }
+  }
+  expect(cad.saveWorkGrip(id)?.hand).toBe(1);
+  expect(contacts.grasp.opposedPinch(id, original.id, cad)).toBe(true);
+  expect(contacts.grasp.faults()).toHaveLength(0);
+  // The rigid phalanx sits inside the collision skin with a real, positive gap to the bar.
+  const index = cad.visuals.get(id)!.posed.find(({link}) => link.name === "left.hand.index.pip")!.link;
+  const shell = { agent: id, link: index.name, shape: bodyLinkShapeIndices(index, part => part.m === "pearl") };
+  const barSolid = { agent: original.id, shape: contacts.grasp.handleOf(original.id) };
+  const shellGap = () => contacts.world.gapsBetween(shell, barSolid, contacts.world.skin)[0]?.gap_m;
+  expect(shellGap()).toBeGreaterThan(0);
+  original.holder = id;
+  const lower = bar.clone().add(new Vector3(.017, -.14, -.025));
+  const clipped = tick(lower);
+  expect(clipped.fraction).toBeGreaterThan(0);
+  expect(clipped.fraction).toBeLessThan(1);
+  expect(clipped.contacts.some(c =>
+    c.a.agent === original.id && c.b.fixture === "fx_preptable_prep_4" && c.normal[2] > .99
+  )).toBe(true);
+  const seated = clipped.carried[original.id]!;
+  const distance = (a: RigidPose, b: RigidPose) => new Vector3(...a.p).distanceTo(new Vector3(...b.p));
+  const held = tick(), proposal = contacts.cargoMotion(original.id)!;
+  expect(distance(proposal.from, proposal.to)).toBeLessThan(1e-10);
+  expect(new Quaternion(...proposal.from.q).angleTo(new Quaternion(...proposal.to.q))).toBeLessThan(1e-7);
+  expect(distance(seated, held.carried[original.id]!)).toBeLessThan(1e-10);
+  expect(shellGap()).toBeGreaterThan(0);
+  // The contact remains hard if driven farther into the steel. The same two fingers lift away freely.
+  const deeper = tick(lower);
+  expect(deeper.fraction).toBeLessThan(1);
+  expect(deeper.contacts.some(c => c.b.fixture === "fx_preptable_prep_4")).toBe(true);
+  expect(contacts.world.restingOn(original.id, deeper.carried[original.id]!, "fx_preptable_prep_4")).toBe(true);
+  const lift = bar.clone().add(new Vector3(0, .065, 0));
+  for (let i = 0; i < 80; i++) tick(lift);
+  expect(hotel.position.y - seated.p[2]).toBeGreaterThan(.05);
+  expect(contacts.grasp.opposedPinch(id, original.id, cad)).toBe(true);
+  expect(contacts.grasp.faults()).toHaveLength(0);
+  // A differential movement of the steel still collides with its own carrier's hard phalanx.
+  const near = contacts.world.gapsBetween(shell, barSolid, contacts.world.skin)[0]!;
+  const from = kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld);
+  const intoFinger = new Vector3(...from.p).addScaledVector(new Vector3(...near.normal), .018);
+  original.motion = { from, to: {p: intoFinger.toArray(), q: from.q} };
+  const strike = tick();
+  expect(strike.fraction).toBeLessThan(1);
+  expect(strike.contacts.some(c => !c.compliant && c.a.agent === original.id &&
+    c.b.agent === id && c.b.link === shell.link && shell.shape.includes(c.b.shape!))).toBe(true);
 });
 
 /**

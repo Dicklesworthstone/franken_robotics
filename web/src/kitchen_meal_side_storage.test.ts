@@ -7,13 +7,13 @@ import { addPack } from "./figures/three-kit";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
-import { parseStaffManifest } from "./kitchen/kitchen_staff";
+import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
 import { combiBroadsideApron, combiCookExit, combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry, combiSeat, combiServiceExit, squareCaddyInsertionM } from "./kitchen/meal_combi";
 import { KitchenWalkMap, servingPassAisles } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
-import { KitchenMealService, mealStations } from "./kitchen/meal_service";
+import { type FloorPoint, KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { lemonBroccoliRecipe } from "./kitchen/meal_side";
 import { broccoliPourPoint } from "./kitchen/meal_side_props";
 import { warmerPanSeat } from "./kitchen/meal_warmer";
@@ -227,6 +227,53 @@ async function startColdStores(mode: "human" | "hybrid") {
   cell.start(mode, "soup-and-broccoli", b);
   return { b, cell, controller, props, contacts, cadFleet };
 }
+
+test("the tall cook takes the occupied board aisle around the fitted table without clipping the left hand", async () => {
+  const { cell, controller, contacts, cadFleet } = await startColdStores("hybrid");
+  const optimus = controller.robots.find(r => r.archetype_id === "optimus")!;
+  // Accepted location after leaving the washed produce at the board.
+  optimus.pose.t[0] = 3.201550;
+  optimus.pose.t[1] = 13.069927;
+  optimus.yaw_rad = .0042712;
+  const packet = controller.snapshot(), id = "chef-line", dt = 1 / 32;
+  const start: FloorPoint = [8.761, 12.939], end: FloorPoint = [1.714, 13.023];
+  const row = controller.map.static_aabbs.find(fx => fx.id === "preptable-prep-4")!;
+  const approach: FloorPoint = [6.7, 13.048];
+  const worker = cell["workers"](packet).find(w => w.id === id)!;
+  const route = cell["routeAroundCrew"]({ ...worker, position: start }, [approach, end]);
+  expect(route.at(-1)).toEqual(end);
+  function walk(path: FloorPoint[]) {
+    const crew = new KitchenStaffCrew(staff);
+    const via = path.slice(0, -1).map(([x, y]) => ({ x, y }));
+    crew.dispatch({ staff_id: id, preset: "p95", seq: 1, activity: "walk",
+      at: { x: start[0], y: start[1], yaw: 3.089 }, via, goal: { x: end[0], y: end[1] } });
+    let rounded = false, stopped: { link: string; triangle: number; gapM: number } | undefined;
+    for (let tick = 0; tick < 320 && !rounded && !stopped; tick++) {
+      const motion = crew.propose(dt);
+      contacts.resolve(cadFleet, packet, packet, motion, () => {}, [], new Map(), dt, [], undefined, {
+        pose: (workerId, f) => crew.previewFraction(workerId, f), physical: () => [],
+      });
+      const accepted = contacts.last!.agents.get(id)!;
+      crew.commitFraction(id, accepted.fraction);
+      const root = crew.frames()[0]!.root;
+      rounded = root.y > row.max_m[1] && root.x < row.max_m[0] - .20;
+      const contact = accepted.contacts.find(c => c.b.fixture === "fx_preptable_prep_4");
+      if (!accepted.fraction && contact) {
+        stopped = { link: contact.a.link!, triangle: contact.b.shape, gapM: contact.gap_m };
+      }
+    }
+    return { rounded, stopped };
+  }
+  // The old 30 cm root-only detour cleared that same corner on the walking grid.
+  const old: FloorPoint[] = [approach, [6.9, 13.3], [6.9, 14.9], [.7, 14.9], end];
+  const negative = walk(old);
+  expect(negative.rounded).toBe(false);
+  expect(negative.stopped).toMatchObject({ link: "hand_L", triangle: 1454 });
+  expect(negative.stopped!.gapM).toBeGreaterThanOrEqual(0);
+  expect(negative.stopped!.gapM).toBeLessThan(.0008);
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, [], new Map(), dt, []);
+  expect(walk(route)).toEqual({ rounded: true, stopped: undefined });
+}, 30_000);
 
 test("the fitted combi door catches a shallow caddy bail and seals around the fully inserted caddy", async () => {
   const { controller, contacts, props, cadFleet } = await startColdStores("human");

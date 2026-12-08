@@ -602,6 +602,12 @@ export class MealWorkcell {
       1.85,
       stride === .66,
     );
+    // An occupied aisle can force the tall cook around the end of a row.
+    // Try the regular cook's turning clearance before using the close
+    // docking apron for the whole detour. The donor fingertips extend
+    // beyond the 30 cm apron during an ordinary walking turn.
+    const tallWalker = stride === .66 && !this.loadedAisles.has(worker.id);
+    let cookDetour: KitchenWalkMap | undefined;
     start = worker.position;
     const result: FloorPoint[] = [];
     // A waypoint from the static map may lie inside a colleague's new footprint.
@@ -610,7 +616,11 @@ export class MealWorkcell {
     for (const next of stops) {
       if (wide.clear(start, next)) result.push(next);
       else {
-        const detour = this.aislePath(start, next, aisles, wide, true);
+        let detour = this.aislePath(start, next, aisles, wide, true, !tallWalker);
+        if (!detour.length && tallWalker) {
+          cookDetour ??= new KitchenWalkMap(width, depth, obstacles, .50, 1.85, true);
+          detour = this.aislePath(start, next, aisles, cookDetour, true);
+        }
         if (!detour.length) return route;
         result.push(...detour);
       }

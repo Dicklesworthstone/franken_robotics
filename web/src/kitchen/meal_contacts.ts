@@ -1,6 +1,6 @@
 import { Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "three";
 import { KitchenCadFleet } from "./body_mesh";
-import type { FleetPacket } from "./lie_fleet";
+import { projectFleetMotion, projectRobotMotion, type FleetPacket } from "./lie_fleet";
 import type { StaffMotionProposal, StaffPreset } from "./kitchen_staff";
 import { handModel } from "./staff_hand_contacts";
 import { hotelPanSteelSolids } from "./meal_hot_carry";
@@ -8,12 +8,14 @@ import type { FoodCutContact, PhysicalProp } from "./meal_props";
 import { ColdStockDoor } from "./cold_stock";
 import { fitBroccoliCombi } from "./meal_combi";
 import { GraspContacts, isFixedStaffControl, type GraspOptions } from "./meal_grasp_contacts";
+import type { WorkGripSnapshot } from "./work_grip";
 import {
   type AgentProposal,
   bodyLinkShapes,
   composePose,
   type ContactPoint,
   type FrameResolution,
+  interpolatePose,
   invertPose,
   kitchenLocalPoseFromThreeMatrix,
   type LinkMotion,
@@ -294,7 +296,7 @@ export class ServiceContacts {
     intent: Map<string, string>,
     cad: KitchenCadFleet,
     supportedMotion?: HeldMotion,
-    staffScale?: ReadonlyMap<string, number>,
+    scale?: ReadonlyMap<string, number>,
   ) {
     const visible = new Set(physical.map((p) => p.id));
     for (const id of this.placed.keys()) {
@@ -331,11 +333,14 @@ export class ServiceContacts {
         this.world.attachVessel(p.id, p.holder);
         placed.holder = p.holder;
       }
-      const motion = {
-        from: placed.pose,
-        to: p.motion?.to ?? supportedMotion?.(p.id, p.holder, grip, staffScale?.get(p.holder) ?? 1)?.to ??
-          composePose(grip.to, placed.offset),
-      };
+      const fraction = scale?.get(p.holder) ?? 1;
+      // Staff props are already regenerated from the shortened staff pose. A robot's explicitly
+      // driven prop still starts at the accepted steel and must shorten with its carrier.
+      const driven = p.motion && fraction < 1 && cad.visuals.has(p.holder)
+        ? interpolatePose({from: placed.pose, to: p.motion.to}, fraction)
+        : p.motion?.to;
+      const motion = { from: placed.pose, to: driven ??
+        supportedMotion?.(p.id, p.holder, grip, fraction)?.to ?? composePose(grip.to, placed.offset) };
       placed.motion = motion;
       (proposal.carried ??= {})[p.id] = motion;
     }
@@ -355,24 +360,27 @@ export class ServiceContacts {
     refit?: {
       pose: (id: string, fraction: number) => StaffMotionProposal;
       physical: (people: readonly StaffMotionProposal[]) => PhysicalProp[];
+      workArm?: (id: string) => boolean;
+      priorWork?: ReadonlyMap<string, WorkGripSnapshot | undefined>;
     },
   ) {
     pose(from, false);
     const previous = this.robots(cad, from, intent);
+    const beforeWork = refit?.priorWork ?? new Map(from.robots.map(r => [r.id, cad.saveWorkGrip(r.id)]));
     pose(to, true);
     const next = this.robots(cad, to, intent);
-    const proposals: AgentProposal[] = [];
     this.nextGrips.clear();
-    for (const [id, b] of next) {
-      const a = previous.get(id);
-      if (!a) continue;
+    const proposeRobot = (id: string, b: PosedBody): AgentProposal => {
+      const a = previous.get(id)!;
       const links: AgentProposal["links"] = {};
       for (const [link, end] of Object.entries(b.links)) {
         links[link] = { from: a.links[link] ?? end, to: end };
       }
-      proposals.push({ id, root: { from: a.root, to: b.root }, links });
       if (a.grip && b.grip) this.nextGrips.set(id, { from: a.grip, to: b.grip });
-    }
+      return { id, root: { from: a.root, to: b.root }, links };
+    };
+    const robotIds = [...next.keys()].filter(id => previous.has(id));
+    const proposals = robotIds.map(id => proposeRobot(id, next.get(id)!));
     for (const id of this.bodyIdentity.keys()) {
       if (!next.has(id)) {
         this.world.removeAgent(id);
@@ -416,43 +424,76 @@ export class ServiceContacts {
     this.props(physical, proposals, intent, cad, supportedMotion);
     const acceptFixtures = this.fixtures(to, dt, openDoors, proposals);
     this.last = this.world.resolve(proposals);
-    if (refit) {
+    if (refit || robotIds.length) {
       const scale = new Map<string, number>();
       const blockers = new Map<string, ContactPoint[]>();
       const people = [...staff];
+      const actors = robotIds.concat(refit ? people.map(p => p.staff_id) : []);
+      let fullWork: typeof beforeWork | undefined;
       const started = performance.now();
       const firstMs = this.last.stats.ms;
       for (let attempt = 0;; attempt++) {
-        const partial = people.filter(p => {
-          const f = this.last!.agents.get(p.staff_id)?.fraction ?? 0;
-          return scale.get(p.staff_id) !== 0 && f > 0 && f < 1;
+        const partial = actors.filter(id => {
+          const f = this.last!.agents.get(id)?.fraction ?? 0;
+          return scale.get(id) !== 0 && f > 0 && f < 1;
         });
         if (!partial.length) break;
-        // The real short-time IK can lift or plant a foot differently from a
-        // rigid interpolation between full-tick endpoints. Sweep that actual
-        // posture and everything it carries again before it becomes visible.
+        // Joint motion and staff IK follow curves through the world, while each CCD
+        // trial interpolates rigid links. Rebuild the actual shortened endpoints and
+        // sweep all of their carried solids against the original fixture/peer motions.
         // At the retry bound, hold the original stance and recheck the fleet.
         const freeze = attempt >= 3;
-        for (const p of partial) {
-          const id = p.staff_id, i = people.indexOf(p);
+        for (const id of partial) {
           const clipped = this.last.agents.get(id)!;
           if (clipped.contacts.length) blockers.set(id, clipped.contacts);
-          // The interpolated time of impact can be almost the end of the
-          // trial even when re-solving that wrist lands on the support again.
-          // Bisect a rejected refit toward the accepted starting posture.
+          // A wrist can hit at the very end of the shortened trial. Keep the first
+          // correction close to the measured steel, then bisect if FK still touches.
           const priorScale = scale.get(id);
           const f = freeze ? 0 : priorScale === undefined ? clipped.fraction
-            : priorScale * Math.min(0.5, clipped.fraction);
+            : priorScale * (previous.has(id) && attempt === 1
+              ? 0.999 * clipped.fraction : Math.min(0.5, clipped.fraction));
           scale.set(id, f);
-          people[i] = refit.pose(id, f);
-          proposals[staffStart + i] = proposePerson(people[i]!);
+          const i = people.findIndex(p => p.staff_id === id);
+          if (i >= 0 && refit) {
+            people[i] = refit.pose(id, f);
+            proposals[staffStart + i] = proposePerson(people[i]!);
+          }
         }
-        this.props(refit.physical(people), proposals, intent, cad, supportedMotion, scale);
+        if (partial.some(id => previous.has(id))) {
+          fullWork ??= new Map(to.robots.map(r => [r.id, cad.saveWorkGrip(r.id)]));
+          const projected = projectFleetMotion(from, to, scale);
+          for (const [i, robot] of projected.robots.entries()) {
+            const f = scale.get(robot.id) ?? 1, start = beforeWork.get(robot.id), end = fullWork.get(robot.id);
+            if (start && end) cad.restoreWorkGrip(robot.id, start, f, end);
+            // The service takes the restored six-axis dog command even during a
+            // loaded walk with idle IK. Patrol follows its unloaded phase instead.
+            if (robot.archetype_id === "quad-arm" && refit?.workArm) {
+              const before = from.robots.find(r => r.id === robot.id);
+              if (before) projected.robots[i] = projectRobotMotion(before, to.robots[i]!, f,
+                refit.workArm(robot.id) ? cad.readWorkArmCommand(robot.id) : null);
+            }
+          }
+          // captureGait reapplies only the working hand. Its inactive counterpart and
+          // every parked joint must use the same packet the browser will redraw.
+          cad.sync(projected.robots, projected.focal_robot, null, false);
+          const fitted = this.robots(cad, projected, intent);
+          for (const [i, id] of robotIds.entries()) proposals[i] = proposeRobot(id, fitted.get(id)!);
+        }
+        this.props(refit ? refit.physical(people) : physical, proposals, intent, cad, supportedMotion, scale);
         const prior = this.last.stats;
         this.last = this.world.resolve(proposals);
         const stats = this.last.stats;
         for (const k of ["staticPairs", "dynamicPairs", "gjkCalls", "events", "passes"] as const) stats[k] += prior[k];
         stats.maxLinkRotation_rad = Math.max(stats.maxLinkRotation_rad, prior.maxLinkRotation_rad);
+      }
+      if (fullWork) {
+        // Existing callers restore the work motors once from the original proposal.
+        // Leave those original endpoints in CAD, never an already shortened trial.
+        for (const [id, end] of fullWork) {
+          const start = beforeWork.get(id);
+          if (start && end) cad.restoreWorkGrip(id, start, 1, end);
+        }
+        cad.sync(to.robots, to.focal_robot, null, false);
       }
       if (scale.size) this.last.stats.ms = firstMs + performance.now() - started;
       for (const [id, f] of scale) {

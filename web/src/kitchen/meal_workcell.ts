@@ -2058,7 +2058,7 @@ export class MealWorkcell {
       this.pending,
       (p, advance) => {
         this.pose(p, advance);
-        if (!advance) { for (const r of a.robots) prior.set(r.id, cad.saveWorkGrip(r.id)); }
+        if (!advance && p === a) { for (const r of a.robots) prior.set(r.id, cad.saveWorkGrip(r.id)); }
       },
       this.props.physical(this.batch!, this.pending),
       intent,
@@ -2070,7 +2070,9 @@ export class MealWorkcell {
         return worker ? this.props.vegetablePour.motion(grip, worker.role, this.stepSeconds * timeScale) : null;
       },
       {pose: (id, f) => this.crew.previewFraction(id, this.pending.find(p => p.staff_id === id)?.dt_s === 0 ? 0 : f),
-       physical: people => this.props.physical(this.batch!, people)},
+       physical: people => this.props.physical(this.batch!, people),
+       priorWork: prior,
+       workArm: id => this.batch!.assignments.has(id) || this.releasing.has(id)},
     );
     for (const [id, checkpoint] of prior) cad.restoreWorkGrip(id, checkpoint, accepted.get(id) ?? 0);
     for (const r of b.robots) {

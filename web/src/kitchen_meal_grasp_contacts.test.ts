@@ -167,6 +167,17 @@ test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the f
     }, [original], intent, dt, []);
     const accepted = contacts.last!.agents.get(id)!;
     cad.restoreWorkGrip(id, checkpoint, accepted.fraction);
+    if (accepted.fraction < 1) {
+      cad.sync(packet.robots, id, null, false);
+      const rig = cad.visuals.get(id)!;
+      rig.container.updateWorldMatrix(true, true);
+      for (const name of ["left.wrist.yaw", "left.hand.index.pip", "left.hand.thumb.ip"]) {
+        const node = rig.posed.find(p => p.link.name === name)!.node;
+        const drawn = poseFromThreeMatrix(node.matrixWorld), swept = accepted.links[name]!;
+        expect(new Vector3(...drawn.p).distanceTo(new Vector3(...swept.p))).toBeLessThan(1e-9);
+        expect(new Quaternion(...drawn.q).angleTo(new Quaternion(...swept.q))).toBeLessThan(1e-7);
+      }
+    }
     const steel = accepted.carried[original.id];
     if (steel) {
       hotel.position.set(steel.p[0], steel.p[2], -steel.p[1]);
@@ -229,6 +240,8 @@ test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the f
   original.motion = { from, to: {p: intoFinger.toArray(), q: from.q} };
   const strike = tick();
   expect(strike.fraction).toBeLessThan(1);
+  expect(distance(from, strike.carried[original.id]!)).toBeCloseTo(.018 * strike.fraction, 9);
+  expect(shellGap()).toBeGreaterThan(0);
   expect(strike.contacts.some(c => !c.compliant && c.a.agent === original.id &&
     c.b.agent === id && c.b.link === shell.link && shell.shape.includes(c.b.shape!))).toBe(true);
 });

@@ -9,6 +9,7 @@ import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { BUILTIN_COMMISSARY, CommissaryFleetController, projectFleetMotion, projectRobotMotion, quatFromRpy,
   type FleetPacket, type RobotPacket } from "./kitchen/lie_fleet";
 import { ServiceContacts } from "./kitchen/meal_contacts";
+import { poseFromThreeMatrix, solidGap } from "./kitchen/spatial_contacts";
 
 test("Optimus peer contacts follow the projected articulated CAD through turns, gait and bracing", () => {
   const robot = new CommissaryFleetController(undefined, "service").snapshot().robots[0]!;
@@ -134,7 +135,7 @@ test("the steel prep table stops a turning Optimus without unwinding the waist u
       return 2 * Math.atan2(waist.node.quaternion.y, waist.node.quaternion.w) -
         (zero + (turn(r.joints.mech_clock_s) - zero) * blend);
     };
-    let before = 0, proposed = 0, partial = false, held = false;
+    let before = 0, proposed = 0, partial = false, held = false, closestWrist = Infinity;
     const oldEye = new Vector3(), oldAxes = new Quaternion(), oldWrist = new Vector3();
     let predicted: RobotPacket;
     fleet.setMotionAcceptance((a, b) => {
@@ -157,7 +158,23 @@ test("the steel prep table stops a turning Optimus without unwinding the waist u
       const result = contacts.last!.agents.get(id)!;
       if (result.fraction === 1) continue;
       expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
-      expect(result.contacts.some(c => c.a.link === "left.wrist.yaw" && c.b.fixture === "fx_preptable_prep_4" && c.gap_m > 0)).toBe(true);
+      const hit = result.contacts.find(c => c.a.link === "left.wrist.yaw" && c.b.fixture === "fx_preptable_prep_4");
+      assert(hit && hit.gap_m > 0);
+      rig.container.updateWorldMatrix(true, true);
+      const solids = contacts.world.agentSolids(id);
+      const steel = contacts.world.fixtureSolids("fx_preptable_prep_4").find(s => s.shape === hit.b.shape && s.node === hit.b.node)!;
+      const wristPart = solids.find(s => s.link === hit.a.link && s.shape === hit.a.shape)!;
+      const gap = solidGap(wristPart.solid, poseFromThreeMatrix(wrist.matrixWorld), steel.solid, null).gap;
+      expect(gap).toBeGreaterThan(0);
+      closestWrist = Math.min(closestWrist, gap);
+      const links = new Set(solids.map(s => s.link));
+      expect(links.size).toBeGreaterThan(50);
+      for (const {link, node} of rig.posed) {
+        if (!links.has(link.name)) continue;
+        const fitted = poseFromThreeMatrix(node.matrixWorld), admitted = result.links[link.name]!;
+        expect(new Vector3(...fitted.p).distanceTo(new Vector3(...admitted.p))).toBeLessThan(1e-9);
+        expect(new Quaternion(...fitted.q).angleTo(new Quaternion(...admitted.q))).toBeLessThan(1e-7);
+      }
       const stopped = packet.robots[0]!;
       expect(stopped.pose_blender_m).toEqual(predicted!.pose_blender_m);
       expect(stopped.joints).toEqual(predicted!.joints);
@@ -176,6 +193,7 @@ test("the steel prep table stops a turning Optimus without unwinding the waist u
       }
     }
     expect(partial && held).toBe(true);
+    expect(closestWrist).toBeLessThan(0.002);
     cad.sync([], "", null, false);
   }
 });

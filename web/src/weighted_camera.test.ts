@@ -49,6 +49,33 @@ test('camera wire encoding preserves each RGB byte and the bounds of its typed-a
   }
 });
 
+test('a stationary camera forecast removes feedforward while the native pose servo keeps tracking', async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  for (const id of ['optimus-01', 'quad-arm-01']) {
+    const advance = (speed: number | null) => {
+      const fleet = new CommissaryFleetController(undefined, 'service');
+      const robot = fleet.robots.find(r => r.id === id)!;
+      robot.pose.t = [7.8, 1.6, 0];
+      robot.pose.q = [0, 0, 0, 1];
+      robot.yaw_rad = 0;
+      fleet.setTaskPath(id, [[8.21, 1.6, 0]], 'Aisle approach');
+      const idle = {source: 'idle', frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+      const inputs = speed === null ? undefined : new Map([[id, {...idle, source: 'badas3-mps', frame_seq: 16, speed_mps: speed}]]);
+      let packet = fleet.snapshot();
+      for (let tick = 0; tick < 9; tick++) packet = fleet.step(OPTICAL_STEP_S, idle, inputs);
+      const actual = packet.robots.find(r => r.id === id)!;
+      expect(actual.wm_fusion.proposal).toEqual(speed === null ? undefined : {steering_rad: 0, speed_mps: speed});
+      return actual.pose_blender_m.x - 7.8;
+    };
+    const stopped = advance(0), below = advance(.049), above = advance(.051), nominal = advance(null);
+    expect(stopped).toBeGreaterThan(0);
+    expect(below).toBeGreaterThan(stopped);
+    expect(above).toBeGreaterThan(below);
+    expect(above - below).toBeLessThan(.001);
+    expect(nominal - stopped).toBeGreaterThan(.01);
+  }
+});
+
 function clip(camera: WeightedCamera, robot: string) {
   const focus = camera.focus(robot);
   for (let i = 1; i <= 16; i++) expect(camera.frame('rgb').frame_seq).toBe(i);
@@ -61,6 +88,24 @@ function clip(camera: WeightedCamera, robot: string) {
     trajectory_mode_probs: [0.1, 0.1, 0.1, 0.1, 0.1, 0.5],
   }};
 }
+
+test('a selected eye picked mid-shift binds the result to its physical exposure and retires stale control', () => {
+  const cam = new WeightedCamera(), id = 'g1-01', origin = 87.75, startTick = 2812;
+  const packet = clip(new WeightedCamera(), id);
+  cam.focus(id);
+  const frame = (i: number) => cam.frame('rgb', {tick: startTick + 4 * (i - 1), timeS: origin + (i - 1) * FRAME_PERIOD_S});
+  for (let i = 1; i <= CLIP_FRAMES; i++) frame(i);
+  expect(() => cam.accept(packet, 'nexar-hf')).toThrow();
+  const end = CLIP_FRAMES - 1;
+  const head = cam.accept({...packet, prediction: {...packet.prediction, capture_time_s: origin + end * FRAME_PERIOD_S}}, 'nexar-hf');
+  expect(head?.exposure_tick).toBe(startTick + 4 * end);
+  expect(cam.controlPrediction).toBe(head);
+  for (let i = 1; i <= MAX_CONTROL_LAG_FRAMES; i++) frame(CLIP_FRAMES + i);
+  expect(cam.controlPrediction).toBe(head);
+  frame(CLIP_FRAMES + MAX_CONTROL_LAG_FRAMES + 1);
+  expect(cam.controlPrediction).toBeNull();
+  expect(cam.latest).toBe(head);
+});
 
 test('a camera that joins mid-shift checks both ends of the clip against the exposed poses', () => {
   const id = 'optimus-01', crew = new CrewCameras(), origin = 87.75, startTick = 2633;
@@ -109,6 +154,9 @@ test('the crew inspector only accepts a whole new clip after an interrupted expo
   expect(stream.camera.latest).toBeNull();
   expect(crew.accept(result(33), 'nexar-hf', 132)?.frame_seq).toBe(33);
   expect(stream.inferences).toBe(1);
+  expect(stream.camera.controlPrediction?.frame_seq).toBe(33);
+  stream.camera.lastInterrupted = 33;
+  expect(stream.camera.controlPrediction).toBeNull();
 });
 
 test('streaming continues during inference and older windows cannot replace current control', () => {

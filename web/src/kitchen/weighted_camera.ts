@@ -85,6 +85,11 @@ export class WeightedCamera {
     return this.sent - since >= MAX_CONTROL_LAG_FRAMES;
   }
 
+  get controlPrediction() {
+    const p = this.latest;
+    return p && p.frame_seq > this.lastInterrupted && this.sent - p.frame_seq <= MAX_CONTROL_LAG_FRAMES ? p : null;
+  }
+
   get windowFill() {
     return (this.sent - this.lastInterrupted) % CLIP_FRAMES || (this.waiting ? CLIP_FRAMES : 0);
   }

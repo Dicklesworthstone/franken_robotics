@@ -29,12 +29,15 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   // Inspect the first clip on the wire, before its trained control can change
   // the trajectory. Each eye must supply its own complete RGB at the same tick.
-  const firstClips = new Map(), simultaneous = new Map();
+  const firstClips = new Map(), simultaneous = new Map(), exposures = new Map();
   page.on('websocket', ws => ws.on('framesent', ({payload}) => {
     if (typeof payload !== 'string') return;
     const frame = JSON.parse(payload);
-    if (frame.type !== 'crew_fpv') return;
+    if (frame.type !== 'crew_fpv' && frame.type !== 'fpv') return;
     const key = frame.robot_id + '/' + frame.generation;
+    exposures.set(key + '/' + frame.frame_seq, {timeS: frame.capture_time_s, tick: frame.exposure_tick});
+    exposures.delete(key + '/' + (frame.frame_seq - 96));
+    if (frame.type !== 'crew_fpv') return;
     const pixels = Buffer.from(frame.rgb_base64, 'base64');
     const sample = {bytes: pixels.length, digest: createHash('sha256').update(pixels).digest('hex')};
     if (frame.frame_seq <= 16) {
@@ -131,7 +134,13 @@ try {
   assert.equal(result.generation, initial.cameraGeneration);
   assert.equal(result.applied.generation, result.generation);
   assert(result.applied.frame_seq >= 16 && (crew || result.applied.frame_seq % 16 === 0));
-  assert.equal(result.captureTimeS, (result.applied.frame_seq - 1) / 8);
+  const measured = exposures.get(result.robot + '/' + result.generation + '/' + result.applied.frame_seq);
+  assert(Number.isSafeInteger(measured?.tick));
+  assert.equal(result.captureTimeS, measured.timeS);
+  assert.equal(result.applied.capture_time_s, measured.timeS);
+  assert.equal(result.applied.exposure_tick, measured.tick);
+  assert(measured.tick <= result.applied.received_tick);
+  assert.deepEqual(result.fusion.proposal, {steering_rad: result.steer, speed_mps: result.speed});
   assert.equal(result.applied.tick, result.applied.received_tick + 1, 'The first step after receipt must consume the result');
   assert(result.applied.tick > boundary.tick);
   assert.equal(result.latentChannels, 1408);
@@ -220,6 +229,10 @@ try {
   assert.equal(peer.generation, startPeer.cameraGeneration);
   assert(peer.applied.frame_seq >= 16 && (crew || peer.applied.frame_seq % 16 === 0));
   assert.equal(peer.applied.tick, peer.applied.received_tick + 1);
+  const peerExposure = exposures.get(peer.robot + '/' + peer.generation + '/' + peer.applied.frame_seq);
+  assert(Number.isSafeInteger(peerExposure?.tick));
+  assert.equal(peer.applied.exposure_tick, peerExposure.tick);
+  assert.equal(peer.applied.capture_time_s, peerExposure.timeS);
   assert.equal(peer.channels, 1408);
   assert(peer.latentNorm > 0 && Number.isFinite(peer.latentNorm));
   assert.equal(peer.previousUsedModel, crew);

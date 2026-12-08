@@ -190,6 +190,7 @@ export interface RobotPacket {
     used_wm: boolean;
     source: string;
     frame_seq: number;
+    proposal?: Pick<WmStepInput, "steering_rad" | "speed_mps">;
     collision_risk: number;
     speed_scale: number;
     evasion_offset_m: number;
@@ -1405,7 +1406,8 @@ export class CommissaryFleetController {
 
       const gEInv = se3Inverse(gE);
       const ffBase = spec.max_speed_mps * speedScale * Math.max(0.25, Math.min(1, subDist / 0.8));
-      const ffSpeed = Math.min(ffBase, wmSpeed > 0.05 ? Math.max(0.45, wmSpeed * 1.15) : spec.max_speed_mps);
+      // A stationary forecast removes forward feedforward. Position feedback still tracks the route.
+      const ffSpeed = wm ? Math.min(ffBase, wmSpeed * 1.15) : ffBase;
       const xiFf = adjointTwist(gEInv, { angular: [0, 0, 0], linear: [reverse ? -ffSpeed : ffSpeed, 0, 0] });
 
       const linE = xiE.linear;
@@ -1482,6 +1484,7 @@ export class CommissaryFleetController {
           used_wm: wm !== undefined,
           source: wm?.source ?? "baseline",
           frame_seq: wm?.frame_seq ?? 0,
+          ...(wm && {proposal: {steering_rad: wm.steering_rad, speed_mps: wm.speed_mps}}),
           collision_risk: effRisk,
           speed_scale: speedScale,
           evasion_offset_m: appliedLateral,

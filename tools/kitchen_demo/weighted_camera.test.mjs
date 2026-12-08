@@ -29,8 +29,8 @@ function camera(t, url) {
       return JSON.parse(value[0].data);
     },
     focus(id, generation) { send({ type: 'focus', robot_id: id, generation }); },
-    frame(id, generation, frame_seq, rgb_base64) {
-      send({ type: 'fpv', robot_id: id, generation, frame_seq, rgb_base64, height: 256, width: 256 });
+    frame(id, generation, frame_seq, rgb_base64, exposure) {
+      send({ type: 'fpv', robot_id: id, generation, frame_seq, rgb_base64, height: 256, width: 256, ...exposure });
     },
     close() { ws.close(); return closed; },
   };
@@ -72,7 +72,7 @@ test('selected-camera windows stay isolated through reselects, late frames and t
     const health = async () => (await fetch(origin + '/api/health', { signal: t.signal })).json();
     const wsUrl = origin.replace('http:', 'ws:') + '/ws';
     const ready = {
-      type: 'ready', mode: 'synthetic',
+      type: 'ready', mode: 'synthetic', selected_exposure_clock: true,
       crew: { protocol: 'frob.kitchen.crew/1', window_frames: 16, fps: 8, width: 256, height: 256, max_robots: 8 },
     };
     const active = camera(t, wsUrl);
@@ -95,6 +95,7 @@ test('selected-camera windows stay isolated through reselects, late frames and t
     assert.equal(first.generation, 1);
     assert.equal(first.prediction.frame_seq, 16);
     assert.equal(first.prediction.model_source, 'synthetic');
+    assert.equal(first.prediction.capture_time_s, 15 / 8);
 
     for (let i = 18; i <= 32; i++) active.frame(robot, 1, i, dark);
     active.focus(robot, 2);
@@ -102,8 +103,17 @@ test('selected-camera windows stay isolated through reselects, late frames and t
     assert.match((await active.next()).error, /generation/);
     active.focus(robot, 2);
     assert.match((await active.next()).error, /newer/);
-    for (let i = 1; i <= 16; i++) active.frame(robot, 2, i, light);
+    const focusTimeS = 87.75, startTick = 2812;
+    const exposure = i => ({capture_time_s: focusTimeS + (i - 1) / 8, exposure_tick: startTick + 4 * (i - 1)});
+    active.frame(robot, 2, 1, light, exposure(1));
+    for (const invalid of [undefined, {capture_time_s: focusTimeS + 1 / 8}, exposure(1),
+      {...exposure(2), exposure_tick: startTick - 1}, {...exposure(2), capture_time_s: focusTimeS + .25}]) {
+      active.frame(robot, 2, 2, light, invalid);
+      assert.match((await active.next()).error, /physical camera exposures/);
+    }
+    for (let i = 2; i <= 16; i++) active.frame(robot, 2, i, light, exposure(i));
     const refocused = await active.next();
+    assert.equal(refocused.prediction.capture_time_s, focusTimeS + 15 / 8);
     assert.equal(refocused.type, 'prediction');
     assert.equal(refocused.robot_id, robot);
     assert.equal(refocused.generation, 2);

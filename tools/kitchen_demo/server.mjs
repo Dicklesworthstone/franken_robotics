@@ -7,7 +7,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { BadasPipe, crewLimit, frameSize, windowSize } from './badas_pipe.mjs';
+import { BadasPipe, crewLimit, framePeriodS, frameSize, windowSize } from './badas_pipe.mjs';
 
 const demoDir = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(demoDir, '../..');
@@ -316,6 +316,7 @@ function openCameraStream(socket, wm) {
   let robotId;
   let generation = 0;
   let acceptedSeq = 0;
+  let lastExposure;
   let publishedSeq = 0;
   let reportedError = false;
 
@@ -360,6 +361,7 @@ function openCameraStream(socket, wm) {
       robotId = packet.robot_id;
       generation = packet.generation;
       acceptedSeq = publishedSeq = 0;
+      lastExposure = undefined;
       return;
     }
     if (packet.type !== 'fpv') throw new RequestError(400, 'expected a focus or fpv message');
@@ -370,7 +372,15 @@ function openCameraStream(socket, wm) {
       throw new RequestError(409, 'expected the next consecutive camera frame');
     }
     if (typeof packet.rgb_base64 !== 'string') throw new RequestError(400, 'camera frames must be RGB');
-    wm.pushRgbFrame(decodeFrame(packet), (packet.frame_seq - 1) / 8);
+    const {capture_time_s: timeS, exposure_tick: tick} = packet;
+    const clocked = timeS !== undefined || tick !== undefined;
+    if ((clocked && (!Number.isFinite(timeS) || timeS < 0 || !Number.isSafeInteger(tick) || tick < 0)) ||
+        (acceptedSeq > 0 && clocked !== Boolean(lastExposure)) ||
+        (lastExposure && (tick <= lastExposure.tick || Math.abs(timeS - lastExposure.timeS - framePeriodS) > 1e-6))) {
+      throw new RequestError(409, 'expected consecutive physical camera exposures');
+    }
+    wm.pushRgbFrame(decodeFrame(packet), clocked ? timeS : (packet.frame_seq - 1) * framePeriodS);
+    if (clocked) lastExposure = {tick, timeS};
     acceptedSeq++;
   }
 
@@ -560,10 +570,14 @@ async function findBridge(explicitPath) {
               process.env.KITCHEN_BRIDGE_ELF ??= elfCand;
               return remoteWrapper;
             }
-          } catch {}
+          } catch (error) {
+            if (error.code !== 'ENOENT') errors.push(error.message);
+          }
         }
       }
-    } catch {}
+    } catch (error) {
+      if (error.code !== 'ENOENT') errors.push(error.message);
+    }
   }
   throw new Error(`${errors.join('\n')}. Build it with run_demo.sh or pass --bridge-bin.`);
 }
@@ -764,7 +778,7 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, site
     if (stream) {
       cameraStream = stream;
       sendPacket(socket, {
-        type: 'ready', mode: wm.mode,
+        type: 'ready', mode: wm.mode, selected_exposure_clock: true,
         crew: { protocol: 'frob.kitchen.crew/1', window_frames: windowSize, fps: 8, width: frameSize, height: frameSize, max_robots: crewLimit },
       });
     }

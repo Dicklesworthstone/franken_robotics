@@ -10,6 +10,8 @@ import {addPack, meshesReady, solid} from './figures/three-kit';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {KitchenStaffCrew, parseStaffManifest} from './kitchen/kitchen_staff';
 import {visibleSolids} from './kitchen/meal_contacts';
+import {MealProps} from './kitchen/meal_props';
+import {mealStations, type FixtureRow} from './kitchen/meal_service';
 import {
   SpatialContactWorld, articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, composePose, interpolatePose, planarPose, poseFromThreeMatrix,
   quatAngle, quatFromYaw, robotEnvelopeAgent, shapesFromObject, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef,
@@ -93,6 +95,42 @@ test('self-contact telemetry measures the final refit while retaining the reject
   // Published readings from the preceding frame survive the new commit.
   expect(blocker.committed_gap_m).toBeCloseTo(gap, 8);
   expect(overlap.committed_gap_m).toBeCloseTo(-.008, 8);
+});
+
+test('repeated closing commands cannot ratchet the loaded Optimus elbow into its shoulder housing', () => {
+  const world = new SpatialContactWorld({slideIterations: 0});
+  const body = makers.optimus!(false), shoulder = 'left.shoulder.roll', elbow = 'left.elbow';
+  const housing = bodyLinkShapes(body.links.find(l => l.name === shoulder)!)[0]!;
+  const flexor = bodyLinkShapes(body.links.find(l => l.name === elbow)!)[2]!;
+  // Opposing motor targets on the occupied hot-pan pull, recorded at the first 57 μm of penetration.
+  const cover: LinkMotion = {
+    from: {p: [13.889330996548, 8.842025215850, 1.390901770882], q: [.701747828430, -.090808576677, .090970583379, .700734001355]},
+    to: {p: [13.889330996548, 8.842025215850, 1.390901770882], q: [.703122090820, -.082961972588, .083209036733, .701293727843]},
+  };
+  const pod: LinkMotion = {
+    from: {p: [13.960714701883, 8.842431586428, 1.120154284327], q: [.515618183778, -.493773419917, .448949807898, .537373025309]},
+    to: {p: [13.954675364412, 8.842755690149, 1.118634292112], q: [.513209931766, -.496097630313, .451391206425, .535489202410]},
+  };
+  const root = planarPose(13.878, 8.633, 0);
+  world.registerAgent({id: 'optimus', kind: 'robot', links: [
+    {id: shoulder, shapes: [housing], joint: {body: shoulder, parent: 'left.shoulder.pitch'}},
+    {id: elbow, shapes: [flexor], joint: {body: elbow, parent: 'left.shoulder.yaw'}},
+  ]});
+  let coverPose = cover.from, podPose = pod.from;
+  const initial = solidGap(housing, coverPose, flexor, podPose).gap;
+  expect(initial).toBeCloseTo(-.000057434, 8);
+  expect(solidGap(housing, cover.to, flexor, pod.to).gap).toBeLessThan(-.0012);
+  const step = (a: RigidPose, b: RigidPose) => world.resolve([{id: 'optimus',
+    root: {from: root, to: root}, links: {[shoulder]: {from: coverPose, to: a}, [elbow]: {from: podPose, to: b}}}]).agents.get('optimus')!;
+  for (let tick = 0; tick < 120; tick++) {
+    const accepted = step(cover.to, pod.to);
+    coverPose = accepted.links[shoulder]!;
+    podPose = accepted.links[elbow]!;
+  }
+  expect(solidGap(housing, coverPose, flexor, podPose).gap).toBeGreaterThanOrEqual(initial - 1e-8);
+  const released = step(interpolatePose(cover, -1), interpolatePose(pod, -1));
+  expect(released.fraction).toBe(1);
+  expect(solidGap(housing, released.links[shoulder]!, flexor, released.links[elbow]!).gap).toBeGreaterThan(.001);
 });
 
 test('the empty Optimus wrist opens off its forearm collar on the first 32 Hz cooler pickup', () => {
@@ -1945,7 +1983,7 @@ test('a hinge mount splits the parent exactly and frees the leaf only at its bea
 
 const asset = '../static/kitchen/assets/commissary_catering_3200';
 let kitchen: SpatialContactWorld;
-let manifest: {fixtures: Array<{gltf_node: string; world_aabb_m: {min_m: Vec3; max_m: Vec3}}>};
+let manifest: {fixtures: Array<FixtureRow & {gltf_node: string; world_aabb_m: {min_m: Vec3; max_m: Vec3}}>};
 const aabbOf = (node: string) => {
   const f = manifest.fixtures.find((x) => x.gltf_node === node);
   assert(f, `missing fixture ${node}`);
@@ -1971,6 +2009,30 @@ async function surveyedFacet(fixture: string, shape: number) {
   assert(steel.kind === 'hull' && steel.points.length === 3);
   return steel;
 }
+
+test('the loaded pasta hotel clears the surveyed range grate on the first step, and lowering it hits the grate', async () => {
+  const grate = await surveyedFacet('fx_range_6b_2', 240);
+  const loader = new GLTFLoader();
+  const props = await MealProps.load(mealStations(manifest.fixtures), async id =>
+    (await loader.parseAsync(await Bun.file(new URL('../static/kitchen/meal/' + id + '.glb', import.meta.url)).arrayBuffer(), '')).scene);
+  const steel = visibleSolids(props.cargo.get('pasta-pan')!);
+  // Accepted wrist-mounted pan from the first chassis step of the raw-storage Optimus pickup.
+  const lifted: RigidPose = {p: [14.543901756966, 8.827335130577, .974561313336],
+    q: [-.000284354240, -.006713611871, .000395048860, .999977344991]};
+  const lowered: RigidPose = {p: [lifted.p[0], lifted.p[1], lifted.p[2] - .075], q: lifted.q};
+  const gap = (pose: RigidPose) => solidGap(steel[6]!, pose, grate, null).gap;
+  expect(gap(lifted)).toBeCloseTo(.062819104, 6);
+  expect(gap(lowered)).toBeCloseTo(-.012174135, 6);
+  const world = new SpatialContactWorld({slideIterations: 0});
+  world.addFixture('grate', [{shape: grate}]);
+  world.registerAgent(vesselAgentDef('hotel', [0, 0, 0], steel));
+  const lower = {from: lifted, to: lowered};
+  const trial = world.resolve([{id: 'hotel', root: lower, links: {body: lower}}]).agents.get('hotel')!;
+  expect(trial.fraction).toBeGreaterThan(0);
+  expect(trial.fraction).toBeLessThan(1);
+  expect(trial.contacts.some(c => c.b.fixture === 'grate')).toBe(true);
+  expect(gap(trial.root)).toBeGreaterThanOrEqual(0);
+}, 45000);
 
 test('the released Optimus ring clears the surveyed sink facet and detects an actual cut from either side', async () => {
   const link = makers.optimus!(false).links.find(l => l.name === 'left.hand.ring.pip')!;

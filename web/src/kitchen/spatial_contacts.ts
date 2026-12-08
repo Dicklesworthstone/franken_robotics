@@ -2512,9 +2512,9 @@ export class SpatialContactWorld {
         // A compliant pair may press in to its give; already there or deeper, no further than it starts.
         pair.tau = g0.gap + pair.give >= this.floor ? -pair.give : g0.gap - 1e-5;
       } else if (g0.coresOverlap) {
-        // Held along the exit direction at the depth it started with.
+        // Recover along the exit normal without spending fresh penetration on every motor tick.
         pair.sep = [g0.n[0], g0.n[1], g0.n[2]];
-        pair.tau = g0.gap - 1e-5;
+        pair.tau = g0.gap;
       } else if (B && A.agentId === B.agentId && g0.gap >= 0) {
         // Machined links and neighbouring fingers routinely have sub-millimetre working clearances.
         // Sweep to their actual surfaces; the clearance kept from an aisle fixture would jam these parts.

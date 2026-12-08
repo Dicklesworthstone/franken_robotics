@@ -668,12 +668,11 @@ export class MealWorkcell {
         source: lot.at,
         stance: [...worker.position],
         yaw,
-        // Lift the original tray off the shelf or drainboard, then back the chassis out.
-        // Pulling the wrist inward folds the loaded elbow into the shoulder cover.
-        steps: worker.archetype === "optimus" && cargo === "produce" && (lot.at === "cooler" || lot.at === "sink") ? [lift] :
-          this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
-            cargo === "pasta-pan" && lot.at === "pasta"
-          ? [lift, clear] : [lift, clear, carry],
+        // Lift off the shelf, drainboard or grate first, then back out with the
+        // opposed grip. Pulling the loaded wrist in folds the elbow into the shoulder cover.
+        steps: worker.archetype === "optimus" &&
+          ((cargo === "produce" && (lot.at === "cooler" || lot.at === "sink")) ||
+           (cargo === "pasta-pan" && lot.at === "pasta")) ? [lift] : [lift, clear, carry],
         index: 0,
         cleared: false,
       };

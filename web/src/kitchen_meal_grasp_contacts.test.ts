@@ -394,18 +394,18 @@ async function driveLoadedPastaToPass() {
   cell.start("hybrid", "minestrone", batch);
   const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
   controller.robots = [robot];
-  // Last two waypoints of the operating shift's loaded route. Replay its 30 Hz encoders
-  // at 1.49 m from the pass, before the base turns from west to the north-facing shelf.
-  robot.pose = {t: [7.376292393, 13.118666958, -.000689140], q: [.002784821, .000775571, -.999917466, .012518190]};
-  robot.roll_rad = -.001481316; robot.pitch_rad = .005588630; robot.yaw_rad = -3.116559655;
-  robot.linear_vel_mps = [.769497311, .023504449, 0]; robot.angular_vel_rps = [0, 0, .007401705];
-  robot.joints.mech_clock_s = 137.416169036; robot.joints.gait_phase = 863.411254255;
-  robot.joints.waist_yaw_rad = .000592136;
+  // Replay the last two measured waypoints. These encoders come from a 30 Hz
+  // pickup and chassis withdrawal with the loaded elbow clear of the shoulder.
+  robot.pose = {t: [7.360925154, 13.106373461, -.000674201], q: [.002790607, .000813312, -.999955453, .008980128]};
+  robot.roll_rad = -.001576458; robot.pitch_rad = .005595602; robot.yaw_rad = -3.123636492;
+  robot.linear_vel_mps = [.769496860, .022457412, 0]; robot.angular_vel_rps = [0, 0, .007999029];
+  robot.joints.mech_clock_s = 131.133019551; robot.joints.gait_phase = 823.933061730;
+  robot.joints.waist_yaw_rad = .000639922;
   robot.joints.leg_angles_rad = {
-    "left.hip.yaw": .003072697, "left.hip.roll": .025660013, "left.hip.pitch": .585531496,
-    "left.knee": -.580383825, "left.ankle.pitch": .108429112, "left.ankle.roll": -.025701055,
-    "right.hip.yaw": -.004003331, "right.hip.roll": .011391887, "right.hip.pitch": .207470444,
-    "right.knee": -.577575488, "right.ankle.pitch": .370099322, "right.ankle.roll": -.011414336,
+    "left.hip.yaw": .001915264, "left.hip.roll": -.022102832, "left.hip.pitch": .354528701,
+    "left.knee": -.525831879, "left.ankle.pitch": .171306261, "left.ankle.roll": .022113551,
+    "right.hip.yaw": -.001168799, "right.hip.roll": -.028952327, "right.hip.pitch": .089059719,
+    "right.knee": -.677955177, "right.ankle.pitch": .462119471, "right.ankle.roll": .029004736,
   };
   const dock: [number, number] = [5.891, 13.221500006];
   controller.setTaskPath(robot.id, [[5.631192379, 13.071500006, 0], [...dock, 0]], "Carry covered pasta pan to service",
@@ -413,27 +413,33 @@ async function driveLoadedPastaToPass() {
   finishRecordedDrain(batch);
   const lot = batch.lots["pasta-pan"];
   Object.assign(lot, {at: "pasta", holder: robot.id});
-  controller.setPayload(robot.id, lot.kg + .82, [.490018157, .221405178, 1.028584506]);
+  controller.setPayload(robot.id, lot.kg + .82, [.678732987, .233370235, 1.027680228]);
   let packet = controller.snapshot();
   cadFleet.sync(packet.robots, robot.id, null, false);
   const gait = cadFleet.saveWorkGrip(robot.id)!;
-  const left = [-.249567025, -.015653236, -.049852090, 1.879832295, .453093631, -.833903263, .643398510,
-    -.748410908, -.860672544, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.613227539, -.542718506, -.651262207];
+  const left = [.444661596, .006709708, -.070233365, 1.131124141, .505540686, -.778173560, .627962267,
+    -.748477064, -.860748623, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.613227539, -.542718506, -.651262207];
   expect(cadFleet.restoreWorkGrip(robot.id, {...gait, hand: 1, activeMask: 2, angles: [gait.angles[0]!, left],
-    waistPitch: -.035, carryAttitude: [-.075392866, .169195860, -.435024216, .881159809]})).toBe(true);
+    waistPitch: -.035, carryAttitude: [-.075163637, .169061936, -.435076763, .881179153]})).toBe(true);
+  const vis = cadFleet.visuals.get(robot.id)!;
+  vis.container.updateWorldMatrix(true, true);
+  const shoulder = vis.posed.find(p => p.link.name === "left.shoulder.roll")!;
+  const elbow = vis.posed.find(p => p.link.name === "left.elbow")!;
+  expect(solidGap(bodyLinkShapes(shoulder.link)[0]!, poseFromThreeMatrix(shoulder.node.matrixWorld),
+    bodyLinkShapes(elbow.link)[2]!, poseFromThreeMatrix(elbow.node.matrixWorld)).gap).toBeGreaterThan(0);
   const pan = localProps.cargo.get("pasta-pan")!;
-  pan.position.set(6.878546854, .981194836, -12.937095387);
-  pan.quaternion.set(.005476757, .999984741, .000665498, -.000281365);
+  pan.position.set(6.690165941, .983536960, -12.845221032);
+  pan.quaternion.set(.004336517, .999362706, .001064985, -.035415278);
   pan.updateWorldMatrix(true, true);
   localProps.accept("pasta-pan", kitchenLocalPoseFromThreeMatrix(pan.matrixWorld));
   batch.assignments.set(robot.id, {id: "pasta-pass", worker: robot.id, phase: "deliver", station: "pass", progress: 0});
   cell["withdrawals"].set(robot.id, {job: "pasta-pass", source: "pasta", stance: [13.877845583, 8.632750862],
     yaw: 0, steps: [], index: 0, cleared: true});
-  cell["carryLocal"].set(robot.id, new Vector3(.269577271, 1.063962542, -.262198770));
+  cell["carryLocal"].set(robot.id, new Vector3(.499057956, 1.048869530, -.190997481));
   cell["docks"].set(robot.id, dock);
   cell["claimedTarget"].set(robot.id, new Vector3(5.751, 1, -13.721500006));
   cell["intermediate"].set(robot.id, new Vector3(5.891, 1.14, -13.421500006));
-  cell["handStages"].set(robot.id, {key: "pasta-pass/deliver", step: 2});
+  cell["handStages"].set(robot.id, {key: "pasta-pass/deliver/pass/", step: 0});
   const initialPan = pan.getWorldPosition(new Vector3());
   let waistHits = 0, lostGrips = 0, ticks = 0, maxEffort = 0;
   while (ticks++ < 420 && !controller.isTaskDocked(robot.id)) {

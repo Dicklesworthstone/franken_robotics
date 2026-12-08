@@ -1,7 +1,7 @@
 /** Run a fixed-clock catering shift with the production fleet, staff rigs, cookware and contact solver. */
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
-import { Mesh, Quaternion, Raycaster, Scene, Vector3 } from "three";
+import { Box3, Mesh, Quaternion, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { initKitchenWasm } from "./kitchen/badas_edge";
@@ -138,6 +138,9 @@ const controls = (["board-setup", "water", "wash"] as const)
   .filter(job => job !== "wash" || values.mode === "human")
   .filter(job => values.opening === "storage" && (values.job === job || values.complete))
   .map(job => ({job, prop:fixedControlFor(job)!, worker:"", workTicks:0, clearTicks:0, workS:0, deepestM:0, waterKg:0, released:false}));
+const pastaRange = controller.map.static_aabbs.find(b => b.id === stations.pasta.fixture)!;
+const pastaRangeId = "fx_" + stations.pasta.fixture.replaceAll("-", "_");
+const panBounds = new Box3(), rangeSearchM = .12;
 const trips = (["pasta", "soup"] as const)
   .filter((food) => values.opening === "storage" && (values.job === food + "-pass" || values.complete))
   .map((food) => ({
@@ -150,7 +153,8 @@ const trips = (["pasta", "soup"] as const)
     maxTiltRad: 0,
     loadedKg: 0,
     riseAtRangeM: 0,
-    retreatBeforeStepM: 0,
+    range: food === "pasta" ? {overlapFrames: 0, steelFrames: 0, movingFrames: 0, cleared: false,
+      minGapM: rangeSearchM, minMovingGapM: rangeSearchM, firstStepGapM: undefined as number | undefined} : undefined,
     pickupChassis: undefined as Vector3 | undefined,
     gripToPan: undefined as Quaternion | undefined,
     maxGripFrameErrorRad: 0,
@@ -378,11 +382,31 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         if (trip.heldTicks === 1) trip.opposedAtPickup = contacts.grasp.opposedPinch(actor.id, trip.pan, cadFleet);
         const chassis = robot.pose_blender_m;
         trip.pickupChassis ??= new Vector3(chassis.x, chassis.y, 0);
-        if (Math.hypot(chassis.x - trip.pickupChassis.x, chassis.y - trip.pickupChassis.y) < 0.015 &&
-          z - trip.first.z > 0.035) {
-          const yaw = stations.pasta.yaw;
-          const retreat = (trip.first.x - x) * Math.cos(yaw) + (trip.first.y - y) * Math.sin(yaw);
-          trip.retreatBeforeStepM = Math.max(trip.retreatBeforeStepM, retreat);
+        const range = trip.range!;
+        if (!range.cleared || range.firstStepGapM === undefined) {
+          const footTravel = Math.hypot(chassis.x - trip.pickupChassis.x, chassis.y - trip.pickupChassis.y);
+          const panTravel = Math.hypot(x - trip.first.x, y - trip.first.y);
+          panBounds.setFromObject(props.cargo.get(trip.pan)!, true);
+          const {min_m: lo, max_m: hi} = pastaRange;
+          const overlaps = panBounds.max.x >= lo[0] && panBounds.min.x <= hi[0] &&
+            -panBounds.min.z >= lo[1] && -panBounds.max.z <= hi[1];
+          const firstStep = range.firstStepGapM === undefined && footTravel >= .015;
+          if (overlaps || firstStep) {
+            // No pair within the query radius gives a conservative lower bound on clearance.
+            const pairs = contacts.world.gapsBetween({agent: trip.pan}, {fixture: pastaRangeId}, rangeSearchM);
+            const gap = pairs.reduce((nearest, p) => Math.min(nearest, p.gap_m), rangeSearchM);
+            if (firstStep) range.firstStepGapM = gap;
+            if (overlaps) {
+              range.overlapFrames++;
+              if (pairs.some(p => p.normal[2] > .88)) range.steelFrames++;
+              range.minGapM = Math.min(range.minGapM, gap);
+              if (Math.max(footTravel, panTravel) >= .015) {
+                range.movingFrames++;
+                range.minMovingGapM = Math.min(range.minMovingGapM, gap);
+              }
+            }
+          }
+          if (!overlaps && range.overlapFrames) range.cleared = true;
         }
         assert(cadFleet.readToolFrame(actor.id, wristPosition, wristRotation));
         const [qx, qy, qz, qw] = pose.q;
@@ -610,7 +634,11 @@ for (const trip of trips) {
     assert(trip.opposedAtPickup && audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"],
       "The pasta carrier must oppose both pads on the same bar and keep every rigid knuckle clear");
     assert(trip.riseAtRangeM > 0.04, "The robot must lift the pasta above the range before drawing it into the aisle");
-    assert(trip.retreatBeforeStepM > 0.16, "The lifted hotel must clear the range before the chassis backs away");
+    const range = trip.range!;
+    assert(range.cleared && range.steelFrames > 0 && range.minGapM >= -1e-7,
+      "The occupied pan must leave the surveyed range without intersecting its steel");
+    assert(range.movingFrames > 0 && range.minMovingGapM > .04 && range.firstStepGapM !== undefined && range.firstStepGapM > .04,
+      "The pan must clear the grate by 40 mm before the first step and during lateral withdrawal over the range");
     assert(trip.gripToPan && trip.maxGripFrameErrorRad < 0.035, "The full pan orientation must follow the accepted wrist");
   }
   assert(trip.loadedKg > 0 && trip.maxTiltRad < 8 * Math.PI / 180, trip.pan + " must travel loaded and upright");

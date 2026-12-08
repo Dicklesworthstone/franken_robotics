@@ -45,6 +45,30 @@ def npy_bytes(values, shape):
     )
 
 
+@unittest.skipUnless(importlib.util.find_spec("torch"), "requires PyTorch")
+class WorkerTensorTransferTests(unittest.TestCase):
+    def test_heads_and_edited_activations_round_trip_at_model_precision(self):
+        import numpy as np
+        import torch
+
+        spec = importlib.util.spec_from_file_location("frob_tensor_transfer_test", WORKER)
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        for device in ["cpu"] + (["mps"] if torch.backends.mps.is_available() else []):
+            with self.subTest(device=device):
+                activation = torch.tensor([[1.5, -2.0]], dtype=torch.float32, device=device)
+                head = worker._head_array({"pose": activation}, {"name": "pose", "output_shape": [1, 2]})
+                self.assertEqual(head.dtype, np.float64)
+                np.testing.assert_array_equal(head, [[1.5, -2.0]])
+                axis = np.array([[1.0], [0.0]])
+                edited = worker._apply_activation_edit(activation, {
+                    "u": axis, "v": axis, "anchor": np.zeros(2), "alpha": 0.5,
+                })
+                self.assertEqual((edited.dtype, edited.device), (activation.dtype, activation.device))
+                np.testing.assert_array_equal(worker._tensor_to_finite_list(edited), [[0.75, -2.0]])
+                np.testing.assert_array_equal(worker._tensor_to_finite_list(activation), [[1.5, -2.0]])
+
+
 class WorkerFileDigestTests(unittest.TestCase):
     def setUp(self):
         spec = importlib.util.spec_from_file_location("frob_file_digest_test", WORKER)

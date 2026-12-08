@@ -441,11 +441,15 @@ def _prepare_badas3_tensor(frames, cfg, device: str):
     return tensor.to(device=device, dtype=torch.float32)
 
 
+def _cpu_f64(tensor):
+    # MPS cannot allocate doubles, including during a combined device/dtype copy.
+    return tensor.detach().cpu().double()
+
+
 def _tensor_to_finite_list(tensor, expected_min_dims: int = 0):
     import numpy as np
-    import torch
 
-    arr = tensor.detach().to("cpu").to(dtype=torch.float64).numpy()
+    arr = _cpu_f64(tensor).numpy()
     if arr.ndim < expected_min_dims or not np.isfinite(arr).all():
         raise WorkerError("worker-error", "model produced non-finite head tensor")
     return arr
@@ -798,7 +802,7 @@ def _head_array(outputs, head):
     if elements * 8 > MAX_ARRAY_BYTES:
         raise WorkerError("output-quota-exceeded", "head array exceeds byte limit")
     if torch.is_tensor(value):
-        value = value.detach().to("cpu", dtype=torch.float64).numpy()
+        value = _cpu_f64(value).numpy()
     try:
         with np.errstate(over="raise", invalid="raise"):
             # Unlike ascontiguousarray, array(copy=True) retains scalar shape ().
@@ -946,7 +950,7 @@ def _apply_activation_edit(tensor, edit):
     # zeros. It also avoids 0 * overflow changing a mathematically zero update.
     if alpha == 0 or not np.any(u) or not np.any(v):
         return tensor
-    base = tensor.detach().to("cpu", dtype=torch.float64).numpy()
+    base = _cpu_f64(tensor).numpy()
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
             delta = (base - anchor) @ v
@@ -957,7 +961,7 @@ def _apply_activation_edit(tensor, edit):
                 raise FloatingPointError
     except FloatingPointError:
         raise WorkerError("invalid-edit", "edit produced non-finite values") from None
-    result = torch.from_numpy(np.ascontiguousarray(updated)).to(device=tensor.device, dtype=tensor.dtype)
+    result = torch.from_numpy(np.ascontiguousarray(updated)).to(dtype=tensor.dtype).to(device=tensor.device)
     if not torch.isfinite(result).all().item():
         raise WorkerError("invalid-edit", "edit overflows the activation dtype")
     return result
@@ -1091,7 +1095,7 @@ def run_nexar_hf(
                         else:
                             replacement = _replace_tap_output(parents, tensor)
                     if lname in tap_layers:
-                        stored = tensor.detach().to("cpu", dtype=torch.float64)
+                        stored = _cpu_f64(tensor)
                         if pool_tokens and stored.ndim == 3:
                             # Token taps [B, N, D] pool to one vector per sample [B, D].
                             stored = stored.mean(dim=1)

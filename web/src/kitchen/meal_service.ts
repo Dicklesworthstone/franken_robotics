@@ -45,6 +45,8 @@ export interface SoupIngredientMass {
   beansKg: number;
 }
 export interface SoupLadleMass {
+  /** Occupancy from the collision-accepted kettle pose during the two-handle pour. */
+  kettleOnRing?: boolean;
   scoopedKg: number;
   returnedKg: number;
   depositedKg: number;
@@ -974,7 +976,7 @@ export class KitchenMealService {
     this.spilledSoupHeatJ += this.soupInFlight.transferMixedKg(null, spilled) +
       this.soupLadle.transferMixedKg(null, Math.max(0, lost - spilled));
     this.lots["soup-pan"].kg = this.soupHotel.contentsKg;
-    this.ladled = { ...r };
+    this.ladled = { ...r, kettleOnRing: r.kettleOnRing ?? prev?.kettleOnRing };
     return true;
   }
   private processReady(id: JobId) {
@@ -1041,9 +1043,10 @@ export class KitchenMealService {
       this.pastaBasket.advance(dt, "off");
       (this.completed.has("drain") ? this.pastaKettle : this.pastaHotel).advance(dt, "off");
     }
-    const soupOnRing = this.completed.has("load-veg") && !this.completed.has("probe") &&
+    const simmer = this.completed.has("load-veg") && !this.completed.has("probe") &&
       soupPan.at === "soup" && !soupPan.holder;
-    this.soup.advance(dt, seated(soupPan) ? "pass" : soupOnRing ? "simmer" : "off", shelf);
+    const ringSetting = this.ladled?.kettleOnRing === false ? "carried" : "simmer";
+    this.soup.advance(dt, seated(soupPan) ? "pass" : simmer ? ringSetting : "off", shelf);
     if (this.ladled) {
       this.soupLadle.advance(dt, "off");
       (this.completed.has("probe") ? this.soupKettle : this.soupHotel).advance(dt, "off");

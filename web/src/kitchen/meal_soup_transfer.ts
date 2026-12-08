@@ -96,6 +96,7 @@ const steel = new MeshStandardMaterial({ color: 0xb3b5ae, metalness: 0.70, rough
 const soupMat = new MeshStandardMaterial({ color: 0x994624, roughness: 0.27 });
 
 export interface SoupTransferReading {
+  kettleOnRing: boolean;
   kettleGripSamples: number;
   peakKettleGripErrorM: number;
   peakKettleTiltRad: number;
@@ -979,6 +980,7 @@ export class SoupPanTransfer {
   snapshot(): SoupTransferReading {
     return {
       ...this.finish.motion,
+      kettleOnRing: this.finish.kettle.onRing,
       tippedKg: this.tipped,
       tippedDepositedKg: this.tippedReceived,
       tippedSpilledKg: this.tippedLost,

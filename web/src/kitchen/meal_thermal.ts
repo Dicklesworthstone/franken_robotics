@@ -4,10 +4,10 @@ import { CarrotCutting } from "./meal_fracture";
 import { loadKitchenTwin, rangeBurnerInputW, stepPot, type KitchenTwinBindings, type KitchenTwinHandle, type PotContents, type PotStep } from "./appliance_twin";
 
 type KettleSize = "20qt" | "8qt";
-type Setting = "off" | "boil" | "simmer" | "hold" | "pass";
+type Setting = "off" | "boil" | "simmer" | "hold" | "pass" | "carried";
 interface RangeHead {
   fullInputW: number;
-  step(contents: PotContents, knob: number, seconds: number): PotStep;
+  step(contents: PotContents, knob: number | undefined, seconds: number): PotStep;
 }
 
 export interface KitchenMeasurements {
@@ -137,7 +137,8 @@ export function withRangeBurners(measured: KitchenMeasurements, bindings: Kitche
     // The assembly names no standing pilot input. Stainless emissivity is the source grade's 0.3.
     const index = twin.add_burner(fullInputW, 0, diameterM, roomK, pressurePa);
     const shape = { diameterM, heightM, emissivity: 0.3 };
-    return { fullInputW, step: (pot, knob, dt) => stepPot(twin, index, knob, dt, pot, shape, roomK - 273.15, pressurePa) };
+    return { fullInputW, step: (pot, knob, dt) =>
+      stepPot(twin, knob === undefined ? undefined : index, knob ?? 0, dt, pot, shape, roomK - 273.15, pressurePa) };
   }
   try {
     return { ...measured, createApplianceTwin: () => new bindings.KitchenTwin(),
@@ -186,17 +187,19 @@ export class Stockpot {
     if (!this.head || this.pendingS === 0) return;
     const targetC = this.setting === "boil" ? this.lab.boilingC + 1 : this.setting === "simmer" ? this.lab.boilingC - 4 : 66;
     const demandW = Math.max(0, this.lastLossW + 230 * (targetC - this.temperatureC));
-    const knob = this.setting === "off" || !this.contentsKg ? 0 : this.lab.gasInputFor(demandW) / this.lab.gasRingW;
+    const knob = this.setting === "carried" ? undefined
+      : this.setting === "off" || !this.contentsKg ? 0 : this.lab.gasInputFor(demandW) / this.lab.gasRingW;
     const q = this.head.step({ temperatureC: this.temperatureC, waterKg: this.waterKg,
       solidsJK: this.steelKg * 500 + this.foodKg * 3600 }, knob, this.pendingS);
     this.temperatureC = q.temperatureC;
     this.waterKg = q.waterKg;
     this.evaporatedKg += q.boiledKg;
-    this.gasW = q.gasW;
+    // Removing the pot leaves a manual gas valve where the cook last set it.
+    if (this.setting !== "carried") this.gasW = q.gasW;
     this.panW = q.potW;
     this.lastLossW = q.lossW;
     this.suppliedJ += q.potW * this.pendingS;
-    this.gasJ += q.gasW * this.pendingS;
+    this.gasJ += this.gasW * this.pendingS;
     this.pendingS = 0;
   }
 
@@ -226,6 +229,7 @@ export class Stockpot {
         this.flushRange();
         this.setting = setting;
         if (setting === "off") this.gasW = this.panW = 0;
+        if (setting === "carried") this.panW = 0;
       }
       if (setting !== "pass") {
         // Match FrankenSim's one-second grade clock. A knob or inventory change closes its fraction first.
@@ -238,9 +242,11 @@ export class Stockpot {
         return;
       }
     }
-    this.gasW = this.panW = 0;
+    this.panW = 0;
+    if (setting === "carried") this.gasJ += this.gasW * dt;
+    else this.gasW = 0;
     if (this.contentsKg === 0) {
-      // The burner is off when the kettle is empty. Its steel still exchanges heat with the room.
+      // An empty kettle's steel still exchanges heat with the room.
       if (this.steelKg > 0) {
         this.temperatureC += (ambientC - this.temperatureC) * -Math.expm1(-5.5 * dt / this.capacity);
       }
@@ -263,7 +269,7 @@ export class Stockpot {
     // Commercial gas ring rated 10 kW as in the source stove. A cook turns it down at the target.
     const full = setting === "pass" ? shelf!.limitW : this.lab.gasRingW * this.lab.gasEfficiency;
     const lossW = 5.5 * (this.temperatureC - ambientC);
-    const powerW = setting === "off"
+    const powerW = setting === "off" || setting === "carried"
       ? 0
       : Math.min(full, Math.max(0, lossW + (target - this.temperatureC) * (setting === "pass" ? 18 : 230)));
     this.suppliedJ += powerW * dt;

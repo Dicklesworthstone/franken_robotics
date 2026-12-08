@@ -9,9 +9,9 @@ import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { stockpotOpening } from "./kitchen/meal_pour";
 import { MealProps } from "./kitchen/meal_props";
-import { KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
-import { measureKitchenLab } from "./kitchen/meal_thermal";
-import { kitchenLocalPoseFromThreeMatrix, planarPose } from "./kitchen/spatial_contacts";
+import { KitchenMealService, mealStations, type MealAssignment, type MealWorker } from "./kitchen/meal_service";
+import { measureKitchenLab, withRangeBurners } from "./kitchen/meal_thermal";
+import { kitchenLocalPoseFromThreeMatrix, meshSolids, planarPose, SpatialContactWorld, type RigidPose } from "./kitchen/spatial_contacts";
 import { StockpotFinish } from "./kitchen/stockpot_finish";
 
 const dir = new URL("../static/kitchen/", import.meta.url);
@@ -63,6 +63,73 @@ test("the rolled kettle lip bounds the real heel as the two loop handles rotate"
   expect(heights.at(-1)!).toBeGreaterThan(.35);
   expect(capacity).toBeGreaterThan(0);
   expect(capacity).toBeLessThan(.060);
+});
+
+test.each(["native burner", "calibrated burner"])("the lit soup ring follows the stockpot through a blocked lift, carry and return (%s)", async (burner) => {
+  let measured = lab;
+  if (burner === "native burner") {
+    const twin = await import(new URL("twin/frob_kitchen_twin.js", dir).href);
+    twin.initSync({ module: await data("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
+    measured = withRangeBurners(lab, twin);
+  }
+  const batch = new KitchenMealService(st, measured, "human");
+  batch.completed.add("load-veg");
+  batch.completed.add("beans-in");
+  batch.soupKettle.add(1, 3, 84);
+  const a: MealAssignment = { id: "probe", worker: "cook", phase: "collect", station: "soup", progress: 0 };
+  batch.assignments.set(a.worker, a);
+  const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+  const transfer = props.soupTransfer, kettle = transfer["finish"].kettle;
+  transfer.plan(batch, a, "p50");
+  const world = new SpatialContactWorld({ skin_m: .0015, slideIterations: 0 });
+  const body = kettle.opening.body, local = kettle.pot.matrixWorld.clone().invert().multiply(body.matrixWorld);
+  world.registerAgent({ id: kettle.id, kind: "vessel", links: [{ id: "shell", shapes: meshSolids(body, local) }] });
+  world.setAgentPose(kettle.id, kettle.initial);
+  function move(to: RigidPose) {
+    const frame = world.resolve([{ id: kettle.id, root: { from: kettle.pose(), to }, links: {} }]).agents.get(kettle.id);
+    if (!frame) throw new Error("Missing stockpot contact result");
+    kettle.accept(frame.root);
+    return frame;
+  }
+  function run() {
+    expect(batch.receiveSoupLadle(a.worker, transfer.snapshot())).toBe(true);
+    const pot = batch.soupKettle, startHeat = pot.suppliedJ, startGas = pot.burner().gasJ, startC = pot.temperatureC;
+    batch.advance(2, [], "measured");
+    return { panJ: pot.suppliedJ - startHeat, gasJ: pot.burner().gasJ - startGas, riseC: pot.temperatureC - startC };
+  }
+  const seated = run();
+  expect(seated.panJ).toBeGreaterThan(0);
+  expect(seated.gasJ).toBeGreaterThan(seated.panJ);
+  const raised = kettle.translated(new Vector3(0, .085, 0));
+  const [x, y] = kettle.initial.p, top = new Box3().setFromObject(body, true).max.y;
+  world.addFixture("overhead bracket", [{ shape: { kind: "box", c: [x, y, top + .0065], half: [.25, .25, .005] } }]);
+  const blocked = move(raised);
+  expect(blocked.contacts.some(c => c.b.fixture === "overhead bracket")).toBe(true);
+  expect(blocked.root.p[2] - kettle.initial.p[2]).toBeLessThan(world.skin);
+  expect(run().panJ).toBeGreaterThan(0);
+  world.removeFixture("overhead bracket");
+  expect(move(raised).fraction).toBe(1);
+  const lifted = run();
+  expect(lifted.panJ).toBe(0);
+  expect(lifted.gasJ).toBeCloseTo(seated.gasJ, 6);
+  expect(lifted.riseC).toBeLessThan(0);
+  const { kettleOnRing, ...massOnly } = transfer.snapshot();
+  expect(kettleOnRing).toBe(false);
+  expect(batch.receiveSoupLadle(a.worker, massOnly)).toBe(true);
+  const lastHeat = batch.soupKettle.suppliedJ;
+  batch.advance(1, [], "measured");
+  expect(batch.soupKettle.suppliedJ).toBe(lastHeat);
+  // It can also rest at grate height entirely beside the burner.
+  expect(move(kettle.translated(new Vector3(.42, 0, 0))).fraction).toBe(1);
+  expect(run().panJ).toBe(0);
+  // Slightly off-centre, the returned base still covers the whole burner.
+  expect(move(kettle.translated(new Vector3(.025, 0, 0))).fraction).toBe(1);
+  const returned = run();
+  expect(returned.panJ).toBeGreaterThan(0);
+  expect(returned.riseC).toBeGreaterThan(0);
+  batch.completed.add("probe");
+  expect(run().gasJ).toBe(0);
+  expect(batch.soupKettle.burner().panW).toBe(0);
 });
 
 test("a returning ladle parcel meets the actual raised lid and crosses an unobstructed throat", async () => {
@@ -323,6 +390,7 @@ for (
         shelfUp && kettleBlocked < 5 && result.fraction < .001 &&
         result.contacts.some((c) => c.a.agent === "stockpot-soup" && c.b.fixture === "soup-test-overhang")
       ) {
+        expect(r.kettleOnRing).toBe(false);
         expect(r.tippedKg).toBe(0);
         expect(r.complete).toBe(false);
         if (++kettleBlocked === 5) contacts.world.removeFixture("soup-test-overhang");
@@ -426,6 +494,7 @@ for (
       expect(maxCarriedKg).toBeGreaterThan(6.85);
       expect(kettleBlocked).toBe(5);
       expect(transfer.controlsKettle).toBe(false);
+      expect(r.kettleOnRing).toBe(true);
       const returned = kitchenLocalPoseFromThreeMatrix(kettle.matrixWorld);
       expect(Math.hypot(...returned.p.map((v, i) => v - originalKettle.p[i]!))).toBeLessThan(.006);
       expect(Math.abs(returned.q.reduce((s, v, i) => s + v * originalKettle.q[i]!, 0))).toBeGreaterThan(

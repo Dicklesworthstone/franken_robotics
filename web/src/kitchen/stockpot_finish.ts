@@ -136,6 +136,7 @@ export class StockpotFinish {
   readonly radius: number;
   readonly left: Vector3;
   readonly right: Vector3;
+  private readonly grateCentre: Vector3;
   private readonly footprint: Vector3[] = [];
   private readonly steelCentre: Vector3;
   private hardware?: RimHardware;
@@ -149,6 +150,7 @@ export class StockpotFinish {
   constructor(readonly pot: Object3D) {
     this.initial = current(pot);
     this.opening = stockpotOpening(pot, "20qt");
+    this.grateCentre = transform(this.opening.bottomLocal, this.initial);
     const mouth = this.opening.mouth.clone(), p = mouth.clone();
     p.y = this.opening.fixtureFloor + .012;
     this.floor = pot.worldToLocal(p);
@@ -264,6 +266,16 @@ export class StockpotFinish {
   }
   pose() {
     return current(this.pot);
+  }
+  /** The F1521 pot-on-burner grade applies when the flat base covers the head at grate height. */
+  get onRing() {
+    const seat = this.pot.worldToLocal(this.grateCentre.clone()).sub(this.opening.bottomLocal);
+    const normal = up.clone().applyQuaternion(this.pot.getWorldQuaternion(new Quaternion()));
+    // The range's star head has a 52 mm radius. The donor's twenty-sided flat base ends at 94% of rim radius.
+    const headRadius = .052, baseApothem = this.opening.radius * .94 * Math.cos(Math.PI / 20);
+    // The entire burner face must lie within the workcell contact skin of the base plane.
+    const maxGap = Math.abs(seat.y) + headRadius * Math.hypot(normal.x, normal.z);
+    return normal.y > 0 && maxGap <= .0015 && Math.hypot(seat.x, seat.z) + headRadius <= baseApothem;
   }
   hands(p: RigidPose) {
     return { leftTarget: transform(this.left, p), target: transform(this.right, p) };
@@ -741,7 +753,7 @@ export class KettleFinishAction {
         }
         break;
       case "reseat-kettle":
-        if (vector(this.kettle.pose().p).distanceTo(vector(this.kettle.initial.p)) >= .006) return result;
+        if (!this.kettle.onRing || vector(this.kettle.pose().p).distanceTo(vector(this.kettle.initial.p)) >= .006) return result;
         break;
       case "release-kettle":
         this.kettle.release();

@@ -266,6 +266,8 @@ struct Biped {
     step_max: f64,
     step: Option<BStep>,
     landed: [[f64; 3]; 2],
+    /// Forward walking speed, low-pass filtered over 0.8 s, for step-length feedback.
+    v_walk: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -545,6 +547,7 @@ impl Controller {
                     step_max: 0.30 * leg + 0.05,
                     step: None,
                     landed,
+                    v_walk: 0.0,
                 })
             }
             Kind::Quadruped => {
@@ -787,7 +790,38 @@ impl Controller {
         let base_yaw = yaw_of(&base_rot);
         let heading = rz(base_yaw);
         let moving = self.cmd.iter().any(|c| c.abs() > 1e-6);
-        let mg = self.mass * gravity[2].abs();
+        // A load held in a hand is part of the body the feet balance: its mass (a point at the hand) joins the centre of
+        // mass, its Jacobian and `J̇ v`, and the weight the feet carry.
+        let m_load: f64 = self.payload.iter().sum();
+        let m_total = self.mass + m_load;
+        let (com, jcom, com_vel, jdot_com) = if m_load > 0.0 {
+            let mut c = scale(com, self.mass);
+            let mut j: Vec<Vec<f64>> = jcom.iter().map(|r| r.iter().map(|x| x * self.mass).collect()).collect();
+            let mut jd = scale(jdot_com, self.mass);
+            for (side, &pm) in self.payload.iter().enumerate() {
+                let Some(&hl) = self.hands.get(side) else { continue };
+                if pm <= 0.0 {
+                    continue;
+                }
+                let ph = pos_of(&poses[hl]);
+                c = add(c, scale(ph, pm));
+                for (k, jk) in j.iter_mut().enumerate() {
+                    let mut u = [0.0; 3];
+                    u[k] = 1.0;
+                    let row = self.row_point(&poses, hl, ph, u);
+                    for d in 0..nv {
+                        jk[d] += pm * row[d];
+                    }
+                }
+                jd = add(jd, scale(bias_lin(hl, ph), pm));
+            }
+            let j: Vec<Vec<f64>> = j.iter().map(|r| r.iter().map(|x| x / m_total).collect()).collect();
+            let cv = [jv(&j[0]), jv(&j[1]), jv(&j[2])];
+            (scale(c, 1.0 / m_total), j, cv, scale(jd, 1.0 / m_total))
+        } else {
+            (com, jcom, com_vel, jdot_com)
+        };
+        let mg = m_total * gravity[2].abs();
 
         let mut tasks = Tasks::default();
         let mut contact_links: Vec<(usize, [f64; 3])> = Vec::new();
@@ -812,11 +846,18 @@ impl Controller {
                 let cmd = self.cmd;
                 let w0 = g.w0;
                 let step_max = g.step_max;
+                let v_fwd = mv(&tr(&heading), com_vel)[0];
+                g.v_walk += (dt / 0.8).min(1.0) * (if moving { v_fwd } else { 0.0 } - g.v_walk);
+                let v_walk = g.v_walk;
                 let plan = |stance: [f64; 3], side: f64, moving: bool| -> [f64; 3] {
                     if moving {
                         let dyaw = (cmd[2] * t_step).clamp(-0.35, 0.35);
                         let ym = stance[2] + 0.5 * dyaw;
-                        let fx = (cmd[0] * t_step).clamp(-0.5 * step_max, step_max);
+                        // Step length for the commanded speed less any measured overspeed (walking speed filtered
+                        // over 0.8 s; never more than commanded, so starting off is not rushed): without that feedback the G1 walked 15 % fast, its DCM running a little ahead
+                        // every step and each foothold lengthened to catch it.
+                        let v_plan = cmd[0] - (v_walk - cmd[0]).max(0.0) * cmd[0].signum();
+                        let fx = (v_plan * t_step).clamp(-0.5 * step_max, step_max);
                         let fy = (cmd[1] * t_step).clamp(-0.5 * step_max, 0.5 * step_max);
                         let mut lat = side * w0 + fy;
                         if side * lat < 0.75 * w0 {
@@ -1041,18 +1082,19 @@ impl Controller {
                         let stance_pose = measured(st.swing);
                         let nominal = plan(stance_pose, side_of(s), moving);
                         let ms = measured(s);
-                        // The next step follows at once: its double support was the end of this one, and the DCM
-                        // recursion counts on footholds `t_ss + t_ds` apart.
+                        // The next step starts with a short weight shift (80 ms of double support with a constant
+                        // VRP) that lands the DCM on the start of its reference: without it the turn-in-place steps,
+                        // each starting from a slightly different DCM, drifted until one fell (traced at 6.4 s).
                         g.step = Some(BStep {
                             swing: s,
-                            t: 0.0,
+                            t: -0.08,
                             lift: [ms[0], ms[1], feet_centers[s][2], ms[2]],
                             nominal,
                             target: nominal,
                             touched: false,
                             landed_at: 0.0,
                             t_ss: g.t_ss,
-                            prep: 0.0,
+                            prep: 0.08,
                             mid: xi,
                             hold: 0.0,
                         });

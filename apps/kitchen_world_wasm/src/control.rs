@@ -153,7 +153,17 @@ fn hull2(mut pts: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
 /// `p` clamped into the polygon shrunk by `margin` toward its centroid; and how far outside the unshrunk polygon it
 /// was (0 inside).
 fn clamp_to_polygon(p: [f64; 2], poly: &[[f64; 2]], margin: f64) -> ([f64; 2], f64) {
-    if poly.len() < 3 {
+    // A support with no area (a sole touching along a line, or at a point): the nearest point of that segment, shrunk
+    // by the margin at both ends. (Pinning it to the segment's first vertex held a line-footed robot's VRP at its heel.)
+    if poly.len() == 2 {
+        let (a, b) = (poly[0], poly[1]);
+        let e = [b[0] - a[0], b[1] - a[1]];
+        let len = (e[0] * e[0] + e[1] * e[1]).sqrt().max(1e-12);
+        let s = (((p[0] - a[0]) * e[0] + (p[1] - a[1]) * e[1]) / len).clamp(margin.min(0.5 * len), (len - margin).max(0.5 * len));
+        let q = [a[0] + e[0] * s / len, a[1] + e[1] * s / len];
+        return (q, ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt());
+    }
+    if poly.len() < 2 {
         return (poly.first().copied().unwrap_or(p), 0.0);
     }
     let n = poly.len() as f64;
@@ -214,6 +224,8 @@ pub struct Foot {
     pub link: usize,
     pub points: Vec<[f64; 3]>,
     pub center: [f64; 3],
+    /// Half the sole's width across the heading [m] (0 for a point or line foot).
+    pub half_width: f64,
     rot0: M3,
     yaw0: f64,
 }
@@ -452,6 +464,7 @@ impl Controller {
             ground = ground.min(zmin);
             let low: Vec<[f64; 3]> = pts.iter().zip(&wz).filter(|(_, z)| **z < zmin + 0.004).map(|(p, _)| *p).collect();
             let rot = rot_of(&poses[fl]);
+            let mut half_width = 0.0;
             let points = if kind == Kind::Quadruped {
                 vec![low[0]]
             } else {
@@ -460,6 +473,7 @@ impl Controller {
                 let (x0, x1) = hw.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
                 let (y0, y1) = hw.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
                 let zh = mv(&tr(&heading), [0.0, 0.0, zmin])[2];
+                half_width = 0.5 * (y1 - y0);
                 let corners = [[x0, y0, zh], [x1, y0, zh], [x1, y1, zh], [x0, y1, zh]];
                 corners.iter().map(|c| mv(&tr(&rot), sub(mv(&heading, *c), pos_of(&poses[fl])))).collect()
             };
@@ -470,7 +484,7 @@ impl Controller {
                 points.iter().map(|p| p[2]).sum::<f64>() / n,
             ];
             let rot0 = rot_of(&poses[fl]);
-            feet.push(Foot { link: fl, points, center, rot0, yaw0: base_yaw });
+            feet.push(Foot { link: fl, points, center, half_width, rot0, yaw0: base_yaw });
         }
         let hands: Vec<usize> = match kind {
             Kind::Biped => {
@@ -504,10 +518,11 @@ impl Controller {
             let c = l.inertia().center_of_mass();
             com = add(com, scale(world_point(li, [c.x, c.y, c.z]), l.inertia().mass() / mass));
         }
-        // A humanoid stands and walks with its knees bent (its centre of mass 7 % lower than in the straight-legged pose
-        // it is imported in): a straight knee is a kinematic singularity, and the trailing leg of a step would reach it.
+        // A humanoid stands and walks with its knees bent (its centre of mass 12 % lower than in the straight-legged pose
+        // it is imported in): a straight knee is a kinematic singularity, and at 7 % the G1's swing leg ran out of reach
+        // before its foot met the floor (it hovered 1–3 cm up, 0.18 m ahead, knee straight).
         // The quadruped's imported pose has straight legs too; it stands 15 % lower, knees well bent.
-        let crouch = if kind == Kind::Biped { 0.07 * (com[2] - ground) } else { 0.15 * (com[2] - ground) };
+        let crouch = if kind == Kind::Biped { 0.12 * (com[2] - ground) } else { 0.15 * (com[2] - ground) };
         let zc = com[2] - ground - crouch;
         let omega = (9.80665 / zc).sqrt();
         let base_tilt0 = mm(&rz(-base_yaw), &base_rot);
@@ -541,12 +556,12 @@ impl Controller {
                 Gait::Quad(Quad { stance: [true; 4], t_sw: 0.24, swing_h: 0.07, nominal, step: None, hold: [com[0], com[1]] })
             }
         };
-        // A humanoid's posture keeps its knees bent (0.35 rad, toward the larger stop): the imported pose has them
-        // straight, a kinematic singularity where the QP cannot tell flexing from hyperextending.
+        // Knees are held bent (0.6 rad for a humanoid, 1.1 for the quadruped): the imported poses have them straight,
+        // a kinematic singularity where the QP cannot tell flexing from hyperextending.
         // Flexion is the sign that carries the foot backward (along −x of the heading) when the knee turns.
         let mut q_nom = q.clone();
         {
-            let bend = if kind == Kind::Biped { 0.35 } else { 1.1 };
+            let bend = if kind == Kind::Biped { 0.6 } else { 1.1 };
             let back = |qq: &[f64], ws: &mut ArticulatedWorkspace, foot: usize, f: &Foot| -> R<f64> {
                 let k = forward_kinematics_into(&model, base_state(), qq, &v, ws).map_err(err("FK"))?;
                 let p = add(pos_of(&k.world_from_link[foot]), mv(&rot_of(&k.world_from_link[foot]), f.center));
@@ -910,7 +925,8 @@ impl Controller {
                         // early lateral error, amplified by the step's remaining time, otherwise pulls the foot inward).
                         let err_w = [meas[0] - eos_nom[0], meas[1] - eos_nom[1], 0.0];
                         let err_l = mv(&rz(-stance_pose[2]), err_w);
-                        let reach = [0.0, 0.01 * (kk - 1.0)];
+                        let across = if self.feet[s].half_width > 0.02 { 0.01 } else { 0.0 };
+                        let reach = [0.0, across * (kk - 1.0)];
                         let res: [f64; 2] =
                             core::array::from_fn(|a| err_l[a].signum() * (err_l[a].abs() - reach[a]).max(0.0));
                         let d_w = mv(&rz(stance_pose[2]), [res[0], res[1], 0.0]);
@@ -926,7 +942,7 @@ impl Controller {
                         let side = side_of(st.swing);
                         let ly = if side * local[1] < 0.6 * w0 { side * 0.6 * w0 } else { local[1] };
                         let ly = ly.clamp(-(w0 + 0.4), w0 + 0.4);
-                        let lx = local[0].clamp(-1.5 * g.step_max, 1.5 * g.step_max);
+                        let lx = local[0].clamp(-g.step_max, g.step_max);
                         let back = mv(&rz(stance_pose[2]), [lx, ly, 0.0]);
                         // The foothold moves at most 1 m/s, so the swinging foot is never asked to jump.
                         let want = [r0[0] + back[0], r0[1] + back[1]];
@@ -959,7 +975,12 @@ impl Controller {
                         // Touchdown only when the floor carries the foot. A swing that runs out of time keeps reaching
                         // down (0.3 m/s, to 3 cm below the floor) rather than declaring a support it does not have; it
                         // gives up only 0.3 s late.
-                        let by_force = st.t > 0.5 * st.t_ss && foot_fz[st.swing] > 0.1 * mg;
+                        // Contact is the floor taking 3 % of the weight on the foot, or a sole corner within 3 mm of it
+                        // (a corner that lands first carries little until the rest of the sole comes down).
+                        let sw = &self.feet[st.swing];
+                        let lowest = sw.points.iter().map(|p| world_point(sw.link, *p)[2]).fold(f64::INFINITY, f64::min);
+                        let by_force =
+                            st.t > 0.5 * st.t_ss && (foot_fz[st.swing] > 0.03 * mg || lowest < self.ground + 0.003);
                         if by_force || st.t >= st.t_ss + 0.3 {
                             st.touched = true;
                             st.landed_at = st.t;
@@ -1020,16 +1041,18 @@ impl Controller {
                         let stance_pose = measured(st.swing);
                         let nominal = plan(stance_pose, side_of(s), moving);
                         let ms = measured(s);
+                        // The next step follows at once: its double support was the end of this one, and the DCM
+                        // recursion counts on footholds `t_ss + t_ds` apart.
                         g.step = Some(BStep {
                             swing: s,
-                            t: -0.08,
+                            t: 0.0,
                             lift: [ms[0], ms[1], feet_centers[s][2], ms[2]],
                             nominal,
                             target: nominal,
                             touched: false,
                             landed_at: 0.0,
                             t_ss: g.t_ss,
-                            prep: 0.08,
+                            prep: 0.0,
                             mid: xi,
                             hold: 0.0,
                         });

@@ -75,6 +75,14 @@ fn trace(w: &mut World, c: &Controller, t: f64) {
         tl.dcm[0] - tl.dcm_ref[0], tl.dcm[1] - tl.dcm_ref[1], tl.stance, tl.steps_taken, tl.qp_failures, tl.qp_solves,
         tl.qp_iterations, tl.max_slip * 1e3, w.split_substeps()
     );
+    if let Some((ph, foot, at, aim, by_contact)) = tl.touchdown {
+        println!(
+            "      last touchdown: foot {foot} at phase {ph:.3} s ({}), landed [{:.3} {:.3} {:.3}], aimed [{:.3} {:.3}]; feet {:?}, swing {} phase {:.2}",
+            if by_contact { "contact" } else { "timed out" }, at[0], at[1], at[2], aim[0], aim[1],
+            tl.feet_pos.iter().map(|p| [(p[0] * 1e3).round() / 1e3, (p[1] * 1e3).round() / 1e3, (p[2] * 1e3).round() / 1e3]).collect::<Vec<_>>(),
+            tl.swing, tl.step_t
+        );
+    }
 }
 
 fn upright(w: &mut World, id: &str, z0: f64) -> bool {
@@ -167,6 +175,7 @@ fn walk_course(name: &str, vx: f64, wz: f64, budget_s: f64) {
     let wall = Instant::now();
     c.set_base_command(vx, 0.0, 0.0);
     let mut speeds = Vec::new();
+    let mut x2 = p0[0];
     while t < budget_s {
         step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
         t += 0.25;
@@ -181,6 +190,9 @@ fn walk_course(name: &str, vx: f64, wz: f64, budget_s: f64) {
         if t > 2.0 {
             speeds.push(c.telemetry.com_vel[0]);
         }
+        if (t - 2.0).abs() < 1e-9 {
+            x2 = p[0];
+        }
         if p[0] - p0[0] >= 3.0 {
             break;
         }
@@ -189,9 +201,12 @@ fn walk_course(name: &str, vx: f64, wz: f64, budget_s: f64) {
     let t_walk = t;
     let mean_v = speeds.iter().sum::<f64>() / speeds.len().max(1) as f64;
     let rms = (speeds.iter().map(|s| (s - vx).powi(2)).sum::<f64>() / speeds.len().max(1) as f64).sqrt();
-    println!("{name} walked {:.3} m forward, {:.3} m sideways in {t_walk:.2} s: mean speed {mean_v:.3} m/s (command {vx}), rms speed error {rms:.3} m/s",
+    // Walking speed once under way: distance after the first 2 s over the time it took.
+    let speed = (p1[0] - x2) / (t_walk - 2.0);
+    println!("{name} walked {:.3} m forward, {:.3} m sideways in {t_walk:.2} s: speed after 2 s {speed:.3} m/s (command {vx}), mean CoM speed sample {mean_v:.3} m/s, rms speed error {rms:.3} m/s",
         p1[0] - p0[0], p1[1] - p0[1]);
     assert!(p1[0] - p0[0] >= 3.0, "{name} covered only {:.2} m", p1[0] - p0[0]);
+    assert!((speed - vx).abs() <= 0.15 * vx, "{name} walked at {speed:.3} m/s for a {vx} m/s command");
     c.set_base_command(0.0, 0.0, wz);
     let mut turn_t = 0.0_f64;
     loop {
@@ -230,10 +245,7 @@ fn walk_course(name: &str, vx: f64, wz: f64, budget_s: f64) {
     assert!(c.is_standing(), "{name} did not stop");
 }
 
-// Not yet: the G1 walks (0.2–0.9 m at about 0.3 m/s, depending on the run) and then falls sideways: its lateral DCM
-// leaves the narrow sole's reach between steps. See `dbg_walk_trace`.
 #[test]
-#[ignore = "phase 2 target not met: the G1 falls sideways within about 2 s of walking"]
 fn the_g1_walks_three_metres_turns_ninety_degrees_and_stops() {
     walk_course("g1", 0.3, 0.5, 30.0);
 }
@@ -324,7 +336,10 @@ fn pan_scene(walk_with_it: bool) {
         }
     }
     c.set_base_command(0.0, 0.0, 0.0);
-    step_controlled(&mut w, std::slice::from_mut(&mut c), 2.0).unwrap();
+    for k in 0..8 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+        trace(&mut w, &c, t + 0.25 * f64::from(k + 1));
+    }
     let (b1, _, tilt) = base(&mut w, "g1");
     let pan = w.owner_state("pan").unwrap().0;
     println!("g1 carried the pan {:.3} m in {t:.2} s; pan now at [{:.3} {:.3} {:.3}] (held {:.3} m above the counter top), tilt {:.1}°, QP failures {}",
@@ -391,11 +406,23 @@ fn dbg_walk_trace() {
     let name = std::env::var("DBG_ROBOT").unwrap_or_else(|_| "g1".into());
     let vx: f64 = std::env::var("DBG_VX").ok().and_then(|s| s.parse().ok()).unwrap_or(0.3);
     let secs: f64 = std::env::var("DBG_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(4.0);
+    // Then turn on the spot at `DBG_WZ` for `DBG_TURN_SECS`, then stand for `DBG_STOP_SECS`.
+    let env = |k: &str| -> f64 { std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(0.0) };
+    let (wz, turn_secs, stop_secs) = (env("DBG_WZ"), env("DBG_TURN_SECS"), env("DBG_STOP_SECS"));
     let (mut w, mut c) = settled(&name);
     c.set_base_command(vx, 0.0, 0.0);
     let mut last_td = None;
-    let n = (secs / 0.02).round() as usize;
+    let n = ((secs + turn_secs + stop_secs) / 0.02).round() as usize;
     for k in 0..n {
+        let now = 0.02 * k as f64;
+        if turn_secs > 0.0 && (now - secs).abs() < 0.01 {
+            println!("      --- command: turn {wz} rad/s");
+            c.set_base_command(0.0, 0.0, wz);
+        }
+        if stop_secs > 0.0 && (now - secs - turn_secs).abs() < 0.01 {
+            println!("      --- command: stop");
+            c.set_base_command(0.0, 0.0, 0.0);
+        }
         step_controlled(&mut w, std::slice::from_mut(&mut c), 0.02).unwrap();
         let t = &c.telemetry;
         let (q, _) = w.owner_state(&name).unwrap();

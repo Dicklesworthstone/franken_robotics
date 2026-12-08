@@ -237,7 +237,8 @@ test("the tall cook takes the occupied board aisle around the fitted table witho
   optimus.yaw_rad = .0042712;
   const packet = controller.snapshot(), id = "chef-line", dt = 1 / 32;
   const start: FloorPoint = [8.761, 12.939], end: FloorPoint = [1.714, 13.023];
-  const row = controller.map.static_aabbs.find(fx => fx.id === "preptable-prep-4")!;
+  const { static_aabbs } = controller.map;
+  const row = static_aabbs.find(fx => fx.id === "preptable-prep-4")!;
   const approach: FloorPoint = [6.7, 13.048];
   const worker = cell["workers"](packet).find(w => w.id === id)!;
   const route = cell["routeAroundCrew"]({ ...worker, position: start }, [approach, end]);
@@ -247,19 +248,22 @@ test("the tall cook takes the occupied board aisle around the fitted table witho
     const via = path.slice(0, -1).map(([x, y]) => ({ x, y }));
     crew.dispatch({ staff_id: id, preset: "p95", seq: 1, activity: "walk",
       at: { x: start[0], y: start[1], yaw: 3.089 }, via, goal: { x: end[0], y: end[1] } });
-    let rounded = false, stopped: { link: string; triangle: number; gapM: number } | undefined;
+    let rounded = false, stopped: { link?: string; triangle: number; gapM: number } | undefined;
     for (let tick = 0; tick < 320 && !rounded && !stopped; tick++) {
       const motion = crew.propose(dt);
       contacts.resolve(cadFleet, packet, packet, motion, () => {}, [], new Map(), dt, [], undefined, {
         pose: (workerId, f) => crew.previewFraction(workerId, f), physical: () => [],
       });
-      const accepted = contacts.last!.agents.get(id)!;
+      const accepted = contacts.last?.agents.get(id);
+      if (!accepted) throw new Error("The fitted cook has no accepted contact frame");
       crew.commitFraction(id, accepted.fraction);
-      const root = crew.frames()[0]!.root;
+      const [frame] = crew.frames();
+      if (!frame) throw new Error("The fitted cook has no posed frame");
+      const { root } = frame;
       rounded = root.y > row.max_m[1] && root.x < row.max_m[0] - .20;
       const contact = accepted.contacts.find(c => c.b.fixture === "fx_preptable_prep_4");
       if (!accepted.fraction && contact) {
-        stopped = { link: contact.a.link!, triangle: contact.b.shape, gapM: contact.gap_m };
+        stopped = { link: contact.a.link, triangle: contact.b.shape, gapM: contact.gap_m };
       }
     }
     return { rounded, stopped };
@@ -269,8 +273,8 @@ test("the tall cook takes the occupied board aisle around the fitted table witho
   const negative = walk(old);
   expect(negative.rounded).toBe(false);
   expect(negative.stopped).toMatchObject({ link: "hand_L", triangle: 1454 });
-  expect(negative.stopped!.gapM).toBeGreaterThanOrEqual(0);
-  expect(negative.stopped!.gapM).toBeLessThan(.0008);
+  expect(negative.stopped?.gapM).toBeGreaterThanOrEqual(0);
+  expect(negative.stopped?.gapM).toBeLessThan(.0008);
   contacts.resolve(cadFleet, packet, packet, [], () => {}, [], new Map(), dt, []);
   expect(walk(route)).toEqual({ rounded: true, stopped: undefined });
 }, 30_000);

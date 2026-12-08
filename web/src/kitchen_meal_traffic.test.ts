@@ -1,7 +1,11 @@
 import {beforeAll, describe, expect, test} from 'bun:test';
+import {Box3, Mesh, Vector3} from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {MeshoptDecoder} from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import {addPack, meshesReady} from './figures/three-kit';
 import * as thermal from '../static/kitchen/thermal/fs_kitchen_engine.js';
 import {KitchenCadFleet} from './kitchen/body_mesh';
+import {kitchenRobotBody} from './kitchen/contact_footprints';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {KitchenStaffCrew, parseStaffManifest, type StaffFrame, type StaffMotionProposal, type StaffPreset, type StaffRigManifest} from './kitchen/kitchen_staff';
 import {CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy} from './kitchen/lie_fleet';
@@ -22,7 +26,7 @@ import {
   type TrafficAgent,
   type TrafficPlan,
 } from './kitchen/meal_traffic';
-import {SpatialContactWorld, bodyLinkShapes, planarPose, poseFromThreeMatrix, robotEnvelopeAgent, staffAgentDef, staffProposal, vesselAgentDef, type FrameResolution, type RigidPose} from './kitchen/spatial_contacts';
+import {SpatialContactWorld, bodyLinkShapes, invertPose, planarPose, poseFromThreeMatrix, robotEnvelopeAgent, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef, type FrameResolution, type RigidPose} from './kitchen/spatial_contacts';
 
 // The real commissary: its fixtures as contact solids, its walk map, the staff rigs. People only (robots enter as
 // measured footprints in the decision-level cases).
@@ -325,7 +329,24 @@ describe('meal traffic on the real kitchen floor', () => {
 });
 
 describe('meal traffic decisions with a robot', () => {
-  test('a carried produce tray meeting the G1 shoulder gives both owners opposite measured separation directions', async () => {
+  const shoulderCase = 'a carried produce tray meeting the G1 shoulder gives both owners opposite measured separation directions';
+  test.each(['startup', 'loaded'] as const)(shoulderCase + ' with %s geometry', async geometry => {
+    const body = kitchenRobotBody('g1'), loaded = geometry === 'loaded';
+    // The figure mesh registry is process-wide. Preserve the caller's actual cache in either suite order.
+    if (meshesReady(body) !== loaded && process.env.FROB_G1_TRAY_TEST !== geometry) {
+      const child = Bun.spawn([process.execPath, 'test', import.meta.path, '-t', shoulderCase + ' with ' + geometry + ' geometry'], {
+        env: {...process.env, FROB_G1_TRAY_TEST: geometry},
+        stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
+      });
+      const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+      if (code !== 0) throw new Error(out + err);
+      return;
+    }
+    if (loaded && !meshesReady(body)) {
+      await MeshoptDecoder.ready;
+      addPack('g1', new Uint8Array(await Bun.file(new URL('../static/figures/g1.bin', import.meta.url)).arrayBuffer()), MeshoptDecoder);
+    }
+    expect(meshesReady(body)).toBe(loaded);
     const fleet = new CommissaryFleetController(room, 'service');
     const robot = fleet.robots.find(r => r.id === 'g1-01')!;
     const robotId = robot.id, cookId = 'chef-prep', yaw = 2.8214140009239728;
@@ -342,27 +363,70 @@ describe('meal traffic decisions with a robot', () => {
       const asset = Bun.file(new URL(`../static/kitchen/meal/${id}.glb`, import.meta.url));
       return (await loader.parseAsync(await asset.arrayBuffer(), '')).scene;
     });
-    const tray = visibleSolids(props.cargo.get('produce')!);
-    const world = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
-    world.registerAgent({id: robotId, kind: 'robot', links: [{id: joint.link.name, shapes: bodyLinkShapes(joint.link)}]});
-    world.setAgentPose(robotId, shoulder);
+    const produce = props.cargo.get('produce')!, tray = visibleSolids(produce), shoulderShapes = bodyLinkShapes(joint.link);
     const at = {x: 12.2545901322, y: 9.1340590587, yaw: -1.9931995446};
     const crew = new KitchenStaffCrew(rigs);
     crew.dispatch({staff_id: cookId, seq: 1, preset: 'p50', at, goal: at, activity: 'walk'});
     const cook = crew.frames()[0]!, root = planarPose(at.x, at.y, at.yaw);
-    world.registerAgent(staffAgentDef(cookId, cook.volumes));
-    world.registerAgent(vesselAgentDef('produce', [0, 0, 0], tray));
+    const newWorld = () => {
+      const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+      world.registerAgent({id: robotId, kind: 'robot', links: [{id: joint.link.name, shapes: shoulderShapes}]});
+      world.setAgentPose(robotId, shoulder);
+      world.registerAgent(staffAgentDef(cookId, cook.volumes));
+      world.registerAgent(vesselAgentDef('produce', [0, 0, 0], tray));
+      return world;
+    };
     const proposal = staffProposal(crew.propose(1 / 30)[0]!);
-    // Move the actual tray onto the same shoulder, starting just outside the observed contact.
+    // Replay the level tray trajectory recorded against the startup shoulder.
     const from: RigidPose = {p: [12.105, 8.846, 1.09264], q: [0, 0, -.8142710057601152, .5804849086569007]};
     const to: RigidPose = {p: [11.985, 8.493, 1.09264], q: from.q};
-    proposal.carried = {produce: {from, to}};
     const holdShoulder = {from: shoulder, to: shoulder};
     const parked = {id: robotId, root: holdShoulder, links: {[joint.link.name]: holdShoulder}};
+    if (loaded) {
+      const clear = newWorld().resolve([parked, {...proposal, carried: {produce: {from, to}}}]);
+      expect(clear.agents.get(cookId)!.fraction).toBe(1);
+      expect(clear.contacts).toHaveLength(0);
+      expect(trafficBlockers(clear).get(cookId)?.agents ?? []).toHaveLength(0);
+
+      // In the render geometry the level tray stays above the OEM shoulder for the whole segment.
+      const upright = produce.clone();
+      upright.position.set(0, 0, 0);
+      upright.quaternion.identity();
+      upright.scale.set(1, 1, 1);
+      upright.updateMatrixWorld(true);
+      const base = new Box3();
+      upright.traverseVisible(node => {
+        if (!(node instanceof Mesh) || node.geometry.type !== 'BoxGeometry') return;
+        const bounds = new Box3().setFromObject(node, true);
+        if (bounds.min.y < base.min.y) base.copy(bounds);
+      });
+      expect(base.isEmpty()).toBe(false);
+      const vertices: Vector3[] = [];
+      for (const mesh of joint.node.children) if (mesh instanceof Mesh) {
+        const positions = mesh.geometry.getAttribute('position');
+        for (let i = 0; i < positions.count; i++) vertices.push(new Vector3().fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld));
+      }
+      expect(vertices.length).toBeGreaterThan(0);
+      const verticalGap = from.p[2] + new Box3().setFromObject(upright, true).min.y - new Box3().setFromPoints(vertices).max.y;
+      expect(verticalGap).toBeGreaterThan(.004);
+      expect(verticalGap).toBeLessThan(.005);
+
+      // Lower only the endpoint by 15 mm. A drawn shoulder vertex must enter the rectangular steel bottom.
+      to.p[2] -= .015;
+      const local = invertPose(to), interior = base.expandByScalar(-.00001);
+      expect(vertices.some(p => {
+        const [x, y, z] = transformPoint(local, [p.x, -p.z, p.y]);
+        return interior.containsPoint(new Vector3(x, z, -y));
+      })).toBe(true);
+    }
+    expect(solidGap(tray[0]!, to, shoulderShapes[0]!, shoulder).gap).toBeLessThan(-.001);
+    proposal.carried = {produce: {from, to}};
+    const world = newWorld();
     const hit = world.resolve([parked, proposal]), accepted = hit.agents.get(cookId)!;
     const touch = accepted.contacts.find(c => c.a.agent === 'produce' && c.b.link === joint.link.name)!;
     expect(touch).toBeDefined();
     expect(touch.a.shape).toBe(0);
+    expect(accepted.fraction).toBeGreaterThan(0);
     expect(accepted.fraction).toBeLessThan(1);
     const blockers = trafficBlockers(hit);
     expect(blockers.get(cookId)!.agents).toEqual([robotId]);
@@ -401,10 +465,13 @@ describe('meal traffic decisions with a robot', () => {
     const reverse = world.resolve([parked, {
       id: cookId, root: {from: root, to: back}, links: {}, carried: {produce: {from: pos, to: shifted}},
     }]);
-    expect(reverse.agents.get(cookId)!.fraction).toBe(1);
-    const finalRotation = reverse.agents.get(cookId)!.carried.produce!.q;
+    const retreat = reverse.agents.get(cookId)!;
+    expect(retreat.fraction).toBe(1);
+    expect(retreat.root.p[0]).toBeCloseTo(waypoint[0], 10);
+    expect(retreat.root.p[1]).toBeCloseTo(waypoint[1], 10);
+    const finalRotation = retreat.carried.produce!.q;
     expect(Math.abs(finalRotation.reduce((dot, value, i) => dot + value * pos.q[i]!, 0))).toBeCloseTo(1, 12);
-  });
+  }, 60_000);
   const robotAgent = (id: string, archetype: string, x: number, y: number, yaw: number, activity: TrafficAgent['activity']): TrafficAgent => {
     const def = robotEnvelopeAgent(id, ARCHETYPE_CATALOG[archetype]!);
     const pose = planarPose(x, y, yaw);

@@ -17,7 +17,7 @@ import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { lemonBroccoliRecipe } from "./kitchen/meal_side";
 import { broccoliPourPoint } from "./kitchen/meal_side_props";
 import { warmerPanSeat } from "./kitchen/meal_warmer";
-import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { measureKitchenLab, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 
 const assets = new URL("../static/kitchen/", import.meta.url);
@@ -33,7 +33,9 @@ const { createKitchenMovers, addRichKitchenProps }: {
   addRichKitchenProps: (s: Scene, w: number, d: number, h: number) => Group;
 } = await import(new URL("kitchen_scene.mjs", assets).href);
 thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
-const lab = measureKitchenLab(thermal);
+const twin = await import(new URL("twin/frob_kitchen_twin.js", assets).href);
+twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
+const lab = withRangeBurners(measureKitchenLab(thermal), twin);
 
 test("the loaded turn fits outside the speed racks and the straight section approaches the open oven from the south", async () => {
   const layout = manifestFromKitchenFiles(metadata, manifest),
@@ -498,6 +500,8 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook ser
       }
     }
     if (fill?.component === "broccoli" && !loadedPortions.has(fill.ordinal)) {
+      // The browser renders the accepted mechanics before inspecting the food on the ladle.
+      cell.syncVisuals();
       const ladle = props.physical(b).find(p => p.id === "service-ladle")!;
       const rim = ladle.mesh.getObjectByName("pour_target")!;
       const spoonful = rim.children.find(c => c.name.startsWith("spoonful-broccoli-"));

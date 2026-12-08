@@ -1490,7 +1490,12 @@ export class MealWorkcell {
             : undefined),
         });
       } else {
-        const heading = decision.facing ?? ctrl.robots.find((r) => r.id === worker.id)!.yaw_rad;
+        const robot = ctrl.robots.find((r) => r.id === worker.id)!;
+        const yielding = traffic!.state === "yield" || traffic!.state === "make-way";
+        // An empty legged robot can park facing the way it walked. Holding its old
+        // heading through the last metre of a sideways yield can cross its ankles.
+        const followRoute = yielding && !loaded && ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "legged";
+        const heading = decision.facing ?? (followRoute ? undefined : robot.yaw_rad);
         ctrl.setTaskPath(
           worker.id,
           [...decision.via, decision.stand].map(([x, y]): Vec3 => [x, y, 0]),

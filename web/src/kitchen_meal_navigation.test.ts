@@ -2,10 +2,13 @@ import { expect, test } from "bun:test";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { makers } from "./figures/bodies";
 import { initKitchenWasm } from "./kitchen/badas_edge";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
+import { ServiceContacts } from "./kitchen/meal_contacts";
 import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { type FloorPoint, mealStations } from "./kitchen/meal_service";
+import { SEPARATION_DOCK_M } from "./kitchen/meal_traffic";
 import { SpatialContactWorld, bodyLinkShapes, interpolatePose, solidGap, type RigidPose } from "./kitchen/spatial_contacts";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
@@ -14,7 +17,7 @@ const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.me
 const room = manifestFromKitchenFiles(metadata, model);
 const docks = Object.entries(mealStations(model.fixtures));
 
-test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear with a different motor step", async () => {
+async function fittedKitchen() {
   const loader = new GLTFLoader(), directory = new URL("../static/kitchen/", import.meta.url);
   const load = async (name: string) => (await loader.parseAsync(await Bun.file(new URL(name, directory)).arrayBuffer(), "")).scene;
   const [scene, hardware] = await Promise.all([
@@ -22,6 +25,11 @@ test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear
   ]);
   const {installEquipmentContacts} = await import(new URL("equipment.mjs", directory).href);
   installEquipmentContacts(scene, model, hardware);
+  return scene;
+}
+
+test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear with a different motor step", async () => {
+  const scene = await fittedKitchen();
   const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
   const rack = "fx_speedrack_3", toe = "left.toe";
   world.addFixturesFromGltf(scene, {skip: node => node.parent === scene && node.name !== rack});
@@ -47,6 +55,59 @@ test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear
   expect(sweep(opening).fraction).toBe(1);
   expect(gap(opening)).toBeGreaterThan(.0012);
 });
+
+test("the empty Optimus reaches its yielding bay from the raw encoders without crossing its ankles", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const contacts = new ServiceContacts(await fittedKitchen()), cad = new KitchenCadFleet();
+  const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+  const yaw = -2.973178505;
+  const drive = (dockYaw?: number) => {
+    contacts.reset();
+    const fleet = new CommissaryFleetController(room, "service");
+    fleet.startServiceShift("hybrid");
+    const r = fleet.robots.find(robot => robot.archetype_id === "optimus")!;
+    fleet.robots = [r];
+    // Settled encoders after the storage-start board transfer, before giving way to the prep cook.
+    r.pose = {t: [9.075173481, 5.886431975, 0], q: quatFromRpy(0, 0, yaw)};
+    r.yaw_rad = yaw;
+    r.joints.mech_clock_s = 87.65549989035;
+    r.joints.gait_phase = 550.755749004529;
+    r.joints.leg_angles_rad = {
+      "left.hip.yaw": .456284079, "left.hip.roll": -.013174550, "left.hip.pitch": .471313763,
+      "left.knee": -.457881841, "left.ankle.pitch": -.013431824, "left.ankle.roll": .013174555,
+      "right.hip.yaw": -.119143427, "right.hip.roll": -.054736361, "right.hip.pitch": .092579794,
+      "right.knee": -.545772539, "right.ankle.pitch": .453193143, "right.ankle.roll": .054736374,
+    };
+    fleet.setTaskPath(r.id, [[9.35, 4.65, 0]], "Give way to chef-prep", {yaw: dockYaw, toleranceM: SEPARATION_DOCK_M});
+    let ankleHits = 0, peakEffort = 0, ticks = 0;
+    fleet.setMotionAcceptance((from, to) => {
+      const admitted = contacts.patrol(cad, from, to), step = contacts.last!.agents.get(r.id)!;
+      if (step.fraction < 1 && step.contacts.some(c => c.a.agent === r.id && c.b.agent === r.id &&
+        c.a.link?.includes("ankle") && c.b.link?.includes("ankle"))) ankleHits++;
+      return admitted;
+    }, {coldRoomDoors: true});
+    while (ticks < 210 && !fleet.isTaskDocked(r.id)) {
+      const packet = fleet.step(1 / 30, idle);
+      for (const a of packet.robots[0]!.mechanics.actuators) {
+        const ratio = "force_n" in a ? a.force_n / a.max_force_n : a.torque_nm / a.max_torque_nm;
+        peakEffort = Math.max(peakEffort, Math.abs(ratio));
+      }
+      ticks++;
+    }
+    expect(fleet.snapshot().engine_backend).toBe("rust-wasm-delassus-frob-lie");
+    expect(peakEffort).toBeGreaterThan(0);
+    expect(peakEffort).toBeLessThanOrEqual(1 + 1e-9);
+    return {docked: fleet.isTaskDocked(r.id), ankleHits, ticks, miss: Math.hypot(r.pose.t[0] - 9.35, r.pose.t[1] - 4.65)};
+  };
+  const old = drive(yaw), alongRoute = drive();
+  expect(old.docked).toBe(false);
+  expect(old.ankleHits).toBeGreaterThan(60);
+  expect(old.miss).toBeCloseTo(.34483, 3);
+  expect(alongRoute.docked).toBe(true);
+  expect(alongRoute.ankleHits).toBe(0);
+  expect(alongRoute.ticks).toBeLessThan(120);
+  expect(alongRoute.miss).toBeLessThan(SEPARATION_DOCK_M);
+}, 30_000);
 
 test("Optimus parks its whole chassis outside the serving cook's turn to the ladle rack", () => {
   const stations = mealStations(model.fixtures);

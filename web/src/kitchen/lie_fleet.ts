@@ -1253,11 +1253,12 @@ export class CommissaryFleetController {
     robot.mission_leg = `custom (${clamped[0].toFixed(2)}, ${clamped[1].toFixed(2)})`;
   }
 
-  /** Follow the supplied floor route in order and stay at its last waypoint until reassigned. */
-  setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: { yaw: number; toleranceM: number; faceDockOnApproach?: boolean }): void {
+  /** Follow the floor route and hold its final segment's heading unless docking specifies one. */
+  setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: { yaw?: number; toleranceM: number; faceDockOnApproach?: boolean }): void {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
-    if (docking && (!Number.isFinite(docking.yaw) || !Number.isFinite(docking.toleranceM) || docking.toleranceM <= 0)) {
+    if (docking && ((docking.yaw !== undefined && !Number.isFinite(docking.yaw)) ||
+      !Number.isFinite(docking.toleranceM) || docking.toleranceM <= 0)) {
       throw new Error("station docking requires a finite yaw and positive distance tolerance");
     }
     const path = waypoints.map(([x, y]): Vec3 => {

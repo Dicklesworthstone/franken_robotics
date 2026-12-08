@@ -76,16 +76,17 @@ export async function verifyCrewShadows(k) {
       context.drawImage(canvas, 0, 0);
       main = context.getImageData(0, 0, copy.width, copy.height).data;
     }
-    const frames = [];
+    const frames = [], eyeDraws = [];
     for (const id of ids) {
       check(cad.readEyeCamera(id, eye.position, eye.quaternion), 'Missing registered eye ' + id);
       const {readback} = await view.renderFpv(eye, state.tick, cad.visuals.get(id).eyeCamera);
       frames.push(await readback);
+      eyeDraws.push(view.renderer.info.f3d.nativeDrawCalls);
     }
     const ms = performance.now() - started;
     const passes = shadowPasses - previous;
     check(passes === (shared ? 1 : 2), 'Unexpected directional GPU depth clears ' + JSON.stringify({shared, passes}));
-    return {main, frames, ms, passes};
+    return {main, frames, ms, passes, eyeDraws};
   }
   try {
     const reference = await group(false, true);
@@ -96,6 +97,19 @@ export async function verifyCrewShadows(k) {
     const candidate = await group(true, true);
     check(same(reference.main, candidate.main), 'The overview pixels changed');
     check(candidate.frames.every((pixels, i) => same(pixels, eyes[i])), 'A mounted eye changed pixels');
+    const cooks = k.scene.getObjectByName('kitchen-staff').children;
+    const bounds = cooks.map(cook => cook.userData.posedStaffSphere);
+    check(bounds.length === 2 && bounds.every(s => s?.isSphere), 'Both fitted cooks need current bounds');
+    let unculled;
+    try {
+      for (const cook of cooks) delete cook.userData.posedStaffSphere;
+      unculled = await group(true);
+    } finally {
+      cooks.forEach((cook, i) => { cook.userData.posedStaffSphere = bounds[i]; });
+    }
+    check(unculled.frames.every((pixels, i) => same(pixels, eyes[i])), 'Skipping an off-camera cook changed its eye image');
+    check(unculled.eyeDraws.every((count, i) => count >= candidate.eyeDraws[i]) &&
+      unculled.eyeDraws.some((count, i) => count > candidate.eyeDraws[i]), 'The three cameras must actually skip off-camera skin draws');
     const baselineMs = [], sharedMs = [];
     for (const shared of [false, true, true, false, true, false, false, true, false, true, true, false]) {
       const result = await group(shared);
@@ -105,6 +119,7 @@ export async function verifyCrewShadows(k) {
     const median = values => { const sorted = [...values].sort((a, b) => a - b); return (sorted[2] + sorted[3]) / 2; };
     return {route: view.route, tick: state.tick, fixtures: k.equipment.fixtures.size, ids, overviewBytes: reference.main.length,
       rgbaBytesPerEye: eyes.map(p => p.length), baselineShadowPasses: reference.passes, sharedShadowPasses: candidate.passes,
+      unculledEyeDraws: unculled.eyeDraws, fittedEyeDraws: candidate.eyeDraws,
       baselineMs, sharedMs, baselineMedianMs: median(baselineMs), sharedMedianMs: median(sharedMs)};
   } finally {
     encoder.beginRenderPass = begin;

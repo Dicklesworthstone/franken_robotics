@@ -13,7 +13,7 @@
  * C M_b C^-1 W_b, where W_b is the bind frame fitted to the cohort. Vertices blend the transforms of
  * their influencing bones. The detailed fingers and apron tails inherit the accepted wrist and thigh motion.
  */
-import {Bone, Group, Matrix4, Quaternion, SkinnedMesh, Vector3, type Object3D} from 'three';
+import {AttachedBindMode, Bone, Box3, Group, Matrix4, Quaternion, SkinnedMesh, Sphere, Vector3, type Object3D} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
 import {verifyStaffGlb, type StaffFrame, type StaffPreset, type StaffRigManifest, type Vec3} from './kitchen_staff';
@@ -45,6 +45,7 @@ interface Person {
   bones: Map<string, BoundBone>;
   restHead: Map<string, Vec3>;
   fingers: Bone[];
+  bounds?: {joint: Bone; box: Box3}[];
   lastTime?: number;
 }
 
@@ -53,6 +54,33 @@ const tmpQ = new Quaternion();
 const tmpV = new Vector3();
 const tmpS = new Vector3();
 const identity = new Matrix4();
+const boneBox = new Box3(), posedBox = new Box3();
+
+/** Bind-space boxes for each joint's positive-weight influences. A skinned
+ * vertex stays in the convex hull of these boxes after its joints move. */
+function skinBounds(meshes: SkinnedMesh[]) {
+  const {bones, boneInverses} = meshes[0]!.skeleton;
+  const boxes = bones.map(() => new Box3());
+  for (const mesh of meshes) {
+    if (mesh.bindMode !== AttachedBindMode || mesh.geometry.morphAttributes.position?.length) return;
+    const positions = mesh.geometry.getAttribute('position');
+    const joints = mesh.geometry.getAttribute('skinIndex'), weights = mesh.geometry.getAttribute('skinWeight');
+    for (let i = 0; i < positions.count; i++) {
+      const bind = tmpV.fromBufferAttribute(positions, i).applyMatrix4(mesh.bindMatrix);
+      let total = 0;
+      for (let k = 0; k < 4; k++) {
+        const weight = weights.getComponent(i, k);
+        if (weight === 0) continue;
+        if (weight < 0) return;
+        total += weight;
+        const index = joints.getComponent(i, k);
+        boxes[index]!.expandByPoint(tmpS.copy(bind).applyMatrix4(boneInverses[index]!));
+      }
+      if (!Number.isFinite(total) || Math.abs(total - 1) > 1e-6) return;
+    }
+  }
+  return boxes.flatMap((box, i) => box.isEmpty() ? [] : [{joint: bones[i]!, box}]);
+}
 
 /** Kitchen point to three.js point. */
 const toThree = (v: Vec3, out = new Vector3()) => out.set(v[0], v[2], -v[1]);
@@ -175,7 +203,7 @@ export class KitchenStaffView {
       });
     }
     const restHead = new Map(this.manifest.rigs[preset].bones.map(b => [b.name, b.head_blender_m]));
-    const person: Person = {staffId, preset, root, meshes, bones, restHead, fingers};
+    const person: Person = {staffId, preset, root, meshes, bones, restHead, fingers, bounds: skinBounds(meshes)};
     this.people.set(staffId, person);
     this.group.add(root);
     return person;
@@ -217,6 +245,13 @@ export class KitchenStaffView {
       person.lastTime = f.time_s;
     }
     person.root.updateMatrixWorld(true);
+    if (person.bounds) {
+      posedBox.makeEmpty();
+      for (const {joint, box} of person.bounds) posedBox.union(boneBox.copy(box).applyMatrix4(joint.matrixWorld));
+      const sphere = person.root.userData.posedStaffSphere ??= new Sphere();
+      posedBox.getBoundingSphere(sphere);
+      sphere.radius += 0.0001; // Allow for float skinning in the kitchen's metre coordinates.
+    }
   }
 
   private remove(staffId: string) {

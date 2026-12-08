@@ -187,6 +187,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         ? renderer.renderAsync(scene, view)
         : renderer.render(scene, view);
       const reversed = renderer.reversedDepthBuffer === true || renderer.capabilities?.reversedDepthBuffer === true;
+      const eyeFrustum = new THREE.Frustum(), eyeMatrix = new THREE.Matrix4();
       const draw = async (view, reuseShadow = false) => {
         // The same onboard camera survives a renderer change. Stock GL only sets its reversed flag when enabling it.
         if (route === 'webgl2' && (view.coordinateSystem !== THREE.WebGLCoordinateSystem || view.reversedDepth !== reversed)) {
@@ -194,14 +195,26 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
           view._reversedDepth = reversed;
           view.updateProjectionMatrix();
         }
-        if (!reversed) return renderScene(view, reuseShadow);
+        const eyesOnly = route === 'webgl' && reuseShadow;
+        if (!reversed && !eyesOnly) return renderScene(view, reuseShadow);
+        const offscreen = [];
+        if (eyesOnly) {
+          view.updateWorldMatrix(true, false);
+          eyeFrustum.setFromProjectionMatrix(eyeMatrix.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse),
+            view.coordinateSystem, view.reversedDepth);
+        }
         // The pinned GL renderers reverse slope bias themselves. Native WebGPU takes both biases verbatim.
         // Read the current materials: new staff, swapped cabinet readouts and meal props can arrive mid-shift.
         const biased = new Set();
         const collect = material => { if (material?.polygonOffset) biased.add(material); };
         scene.traverseVisible(node => {
-          if (Array.isArray(node.material)) node.material.forEach(collect);
-          else collect(node.material);
+          if (eyesOnly && node.userData.posedStaffSphere && !eyeFrustum.intersectsSphere(node.userData.posedStaffSphere)) {
+            offscreen.push(node);
+          }
+          if (reversed) {
+            if (Array.isArray(node.material)) node.material.forEach(collect);
+            else collect(node.material);
+          }
         });
         function changeDepthDirection() {
           for (const material of biased) {
@@ -210,8 +223,14 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
           }
         }
         changeDepthDirection();
+        // The checked map contains both cooks' shadows. Keep off-camera skin out
+        // of this color pass without disturbing the ordering of visible alpha surfaces.
+        for (const node of offscreen) node.visible = false;
         try { return await renderScene(view, reuseShadow); }
-        finally { changeDepthDirection(); }
+        finally {
+          for (const node of offscreen) node.visible = true;
+          changeDepthDirection();
+        }
       };
       const materialRenderHook = material => material && material.onBeforeRender !== THREE.Material.prototype.onBeforeRender;
       function shadowExposure(tick, mask, overviewMask) {

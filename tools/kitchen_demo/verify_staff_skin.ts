@@ -103,6 +103,22 @@ try {
     const shiftedCrew = placeCrew(offset.x, -offset.z).crew;
     let frames = initial;
     view.sync(frames);
+    const vertex = new T.Vector3();
+    let boundSamples = 0, maxOutsideM = -Infinity;
+    function checkPosedBounds(currentFrames: typeof frames) {
+      for (const f of currentFrames) {
+        const sphere = view.object(f.staff_id).userData.posedStaffSphere;
+        if (!sphere?.isSphere) throw new Error(`No fitted bounds for ${f.staff_id}`);
+        for (const mesh of view.meshes(f.staff_id)) {
+          for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+            mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld);
+            maxOutsideM = Math.max(maxOutsideM, sphere.distanceToPoint(vertex));
+            boundSamples++;
+          }
+        }
+      }
+    }
+    checkPosedBounds(frames);
     const before = new Map(
       frames.map(
         (f) => [f.staff_id, view.object(f.staff_id).getObjectByName("index_02_R").quaternion.clone()],
@@ -112,6 +128,7 @@ try {
       frames = crew.step(1 / 30);
       shiftedCrew.step(1 / 30);
       view.sync(frames);
+      if (t % 22 === 0) checkPosedBounds(frames);
     }
     const scene = new T.Scene();
     scene.background = new T.Color(0xb9bdc1);
@@ -195,7 +212,9 @@ try {
         (_, i) => mesh.getVertexPosition(i, new T.Vector3()).applyMatrix4(mesh.matrixWorld),
       ),
     }));
-    view.sync(shiftedCrew.frames());
+    const shifted = shiftedCrew.frames();
+    view.sync(shifted);
+    checkPosedBounds(shifted);
     let skinTranslationErrorM = 0;
     const posed = new T.Vector3();
     for (const { mesh, before } of surfaces) {
@@ -219,13 +238,16 @@ try {
       fixtureMaterialSetup([scene]),
     );
     await rendered.render();
-    return { route: rendered.route, attempts: rendered.attempts, loadMs, readings, skinTranslationErrorM };
+    return { route: rendered.route, attempts: rendered.attempts, loadMs, readings, skinTranslationErrorM,
+      boundSamples, maxOutsideM };
   }, values.renderer);
   console.log(JSON.stringify(evidence));
   if (positionals[0]) await page.screenshot({ path: positionals[0] });
   assert.deepEqual(errors, []);
   assert.equal(evidence.route, values.renderer, JSON.stringify(evidence.attempts));
   assert(evidence.skinTranslationErrorM < 1e-5, "Translating the cook must preserve every body part");
+  assert(evidence.boundSamples > 400000 && evidence.maxOutsideM <= 0,
+    "The current bounds must enclose every posed vertex of both detailed cooks, including after a room-scale move");
   const readings = evidence.readings;
   assert.deepEqual(readings.map((r) => r.phase).sort(), ["walking", "working"]);
   for (const r of readings) {

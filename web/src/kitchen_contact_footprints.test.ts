@@ -106,9 +106,13 @@ test("a rejected chassis advance keeps the accepted Optimus toe pose after the o
   cad.sync([], "", null, false);
 });
 
-for (const reaching of [false, true]) test(reaching
-  ? "the steel prep table arrests the working Optimus hand before its legs at both service rates"
-  : "the steel prep table arrests a turning Optimus leg without unwinding its hands and camera", async () => {
+for (const approach of [
+  {name: "a turning Optimus wrist and then its thigh", x: 5.45, links: ["left.wrist.yaw", "left.hip.pitch"],
+    links30: ["left.wrist.yaw", "left.hip.roll", "left.hip.pitch"]},
+  {name: "the outer knee on the aisle-side turn", x: 5.10, links: ["left.knee"]},
+  {name: "the working thumb reaching for the surveyed socket", x: null, links: ["left.hand.thumb.mcp"]},
+]) test("the steel prep table stops " + approach.name + " at both service rates", async () => {
+  const reaching = approach.x === null;
   await initKitchenWasm();
   const assets = new URL("../static/kitchen/", import.meta.url);
   const load = async (name: string) =>
@@ -129,7 +133,7 @@ for (const reaching of [false, true]) test(reaching
     const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");
     const robot = fleet.robots[0]!, id = robot.id;
     for (const peer of fleet.robots.slice(1)) fleet.removeRobot(peer.id);
-    const aisleX = reaching ? grip.x : 5.45;
+    const aisleX = approach.x ?? grip.x;
     robot.pose = {t: [aisleX, 13.22, 0], q: quatFromRpy(0, 0, 0)};
     robot.yaw_rad = 0;
     fleet.setTaskPath(id, [[aisleX, 15.55, 0]], "Turn at prep table four");
@@ -145,6 +149,7 @@ for (const reaching of [false, true]) test(reaching
         (zero + (turn(r.joints.mech_clock_s) - zero) * blend);
     };
     let before = 0, proposed = 0, partial = false, held = false, closestSteel = Infinity;
+    const strikingLinks: string[] = [];
     const oldEye = new Vector3(), oldAxes = new Quaternion(), oldWrist = new Vector3();
     let predicted: RobotPacket;
     fleet.setMotionAcceptance((a, b) => {
@@ -174,10 +179,7 @@ for (const reaching of [false, true]) test(reaching
       expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
       const hit = result.contacts.find(c => c.b.fixture === "fx_preptable_prep_4");
       if (!hit) continue;
-      // The free turning step brings the left thigh housing (30 Hz) or shin
-      // (32 Hz) to the steel first. Reaching for the surveyed socket brings
-      // the actively driven left thumb there before either leg.
-      expect(hit.a.link).toBe(reaching ? "left.hand.thumb.mcp" : hz === 30 ? "left.hip.pitch" : "left.knee");
+      if (hit.a.link !== strikingLinks.at(-1)) strikingLinks.push(hit.a.link!);
       if (reaching) expect(cad.saveWorkGrip(id)?.activeMask).toBe(2);
       assert(hit.gap_m > 0);
       rig.container.updateWorldMatrix(true, true);
@@ -214,6 +216,7 @@ for (const reaching of [false, true]) test(reaching
       }
     }
     expect(partial && held).toBe(true);
+    expect(strikingLinks).toEqual(hz === 30 && approach.links30 ? approach.links30 : approach.links);
     expect(closestSteel).toBeLessThan(0.002);
     cad.sync([], "", null, false);
   }

@@ -83,7 +83,10 @@ function podSeam(a: V3, b: V3, ra: number, rb: number, out: V3, f0: number, f1: 
 /** The upper arm's shell, in the frame of the shoulder's roll: from the top of the shoulder to just above the elbow. */
 const ARM_TOP: V3 = [0, 0.05, 0];
 const ARM_END: V3 = [0, -0.275, 0];
-const armRadius = (y: number) => podRadius(0.055, 0.043, ARM_TOP[1] - ARM_END[1], ARM_TOP[1] - y);
+// Seat the cover 3 mm farther along the same journal and remove those 3 mm
+// from its radius. The outside shoulder span and the pitch pivot stay in place.
+const ARM_CAP_RADIUS = 0.052;
+const armRadius = (y: number) => podRadius(ARM_CAP_RADIUS, 0.043, ARM_TOP[1] - ARM_END[1], ARM_TOP[1] - y);
 
 /** Hip centre above the floor while walking, and standing. */
 const HIP = 0.9;
@@ -165,9 +168,9 @@ export function optimus(idle: boolean): Body {
       { s: "optimus-chest", d: [0.228, 0.31, 0.324], p: [0.006, 0.205, 0], m: "pearl" },
       ovoid([0.09, 0.042, 0.105], [-0.008, 0.358, 0], "knit"),
       // Each strap runs from the neck out over the shoulder and down onto the top corner of the chest, front and back.
-      ...[-1, 1].map((s) => ovoid([0.119, 0.034, 0.072], [0.004, 0.348, s * 0.112], "gloss", [s * 0.36, 0, 0])),
+      ...[-1, 1].map((s) => ovoid([0.119, 0.034, 0.060], [0.004, 0.348, s * 0.100], "gloss", [s * 0.36, 0, 0])),
       // Under each arm, the black side frame the shoulder drive is set into.
-      ...[-1, 1].map((s) => pillow([0.12, 0.2, 0.03], [-0.01, 0.235, s * 0.152], "gloss")),
+      ...[-1, 1].map((s) => pillow([0.12, 0.2, 0.03], [-0.01, 0.235, s * 0.143], "gloss")),
     ],
   });
 
@@ -212,6 +215,8 @@ export function optimus(idle: boolean): Body {
   for (const side of [-1, 1] as const) {
     const n = side < 0 ? "left" : "right";
     const s = side;
+    const shellOffset: V3 = [0, 0, s * 0.003];
+    const shellTop = add(ARM_TOP, shellOffset), shellEnd = add(ARM_END, shellOffset);
     // Arms swing against the legs, the elbow and the hand following a little behind the shoulder.
     const swing = (t: number) => -(idle ? 0.05 : 0.24) * Math.cos(TAU * (phase(t, side) - 0.04));
     const lag = (t: number) => -(idle ? 0.05 : 0.24) * Math.cos(TAU * (phase(t, side) - 0.12));
@@ -237,9 +242,9 @@ export function optimus(idle: boolean): Body {
       // the arm's own axis, so it can ride here: the yaw below turns inside it without showing, except at the groove
       // where the two halves of the shell meet.
       parts: [
-        pod(ARM_TOP, ARM_END, 0.055, 0.043, "pearl"),
+        { ...pod(shellTop, shellEnd, ARM_CAP_RADIUS, 0.043, "pearl"), bearingMates: [`${n}.shoulder.pitch`, `${n}.elbow`] },
         cyl(0.04, 0.03, [0, 0, -s * 0.034], "satin", "z"),
-        { s: "ring", d: [armRadius(-0.07) - 0.0004, 0.0011, armRadius(-0.07) - 0.0004], p: [0, -0.07, 0], m: "satin", fine: true },
+        { s: "ring", d: [armRadius(-0.07) - 0.0004, 0.0011, armRadius(-0.07) - 0.0004], p: [0, -0.07, shellOffset[2]], m: "satin", fine: true },
       ],
     });
     p = mk.add({
@@ -248,7 +253,7 @@ export function optimus(idle: boolean): Body {
       at: [0, -0.07, 0],
       joint: "y",
       turn: () => s * 0.04,
-      parts: podSeam(add(ARM_TOP, [0, 0.07, 0]), add(ARM_END, [0, 0.07, 0]), 0.055, 0.043, [1, 0, 0], 0.4, 0.8),
+      parts: podSeam(add(shellTop, [0, 0.07, 0]), add(shellEnd, [0, 0.07, 0]), ARM_CAP_RADIUS, 0.043, [1, 0, 0], 0.4, 0.8),
     });
     p = mk.add({
       name: `${n}.elbow`,

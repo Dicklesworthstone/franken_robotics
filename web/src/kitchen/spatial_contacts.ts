@@ -3099,11 +3099,13 @@ const Q_Z_TO_Y: Quat = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2];
  * inside the rest of the body; coarse parts stand in for fine ones; parts that stretch between moving points are left
  * out. Hollow parts (arcs, fenders) become a chain of segments that leaves their opening empty.
  */
-export function bodyLinkShapes(link: Link): SolidShape[] {
+export function bodyLinkShapes(link: Link, mates?: Map<SolidShape, readonly string[]>): SolidShape[] {
   const shapes: SolidShape[] = [];
   for (const part of link.parts) {
     if (part.fine || part.coarse || part.span) continue;
-    shapes.push(...partShapes(part));
+    const solids = partShapes(part);
+    if (mates && part.bearingMates) for (const solid of solids) mates.set(solid, part.bearingMates);
+    shapes.push(...solids);
   }
   return shapes;
 }
@@ -3114,9 +3116,10 @@ export function articulatedRobotDef(id: string, links: readonly Link[]): Contact
   const solids: ContactLinkDef[] = [];
   const bind = new Map<string, RigidPose>(), named = new Map<string, NonNullable<ContactLinkDef['joint']>>();
   const bearings: NonNullable<ContactAgentDef['bearings']> = [];
+  const mates = new Map<SolidShape, readonly string[]>();
   const axes = {x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1)};
   for (const link of links) {
-    const parent = bodies[link.parent], shapes = bodyLinkShapes(link);
+    const parent = bodies[link.parent], shapes = bodyLinkShapes(link, mates);
     const joint = parent && link.joint === 'fixed' ? parent :
       {body: link.name, parent: parent?.body ?? null};
     bodies.push(joint);
@@ -3143,6 +3146,7 @@ export function articulatedRobotDef(id: string, links: readonly Link[]): Contact
           (ja.parent && named.get(ja.parent)?.parent === jb.body) ||
           (jb.parent && named.get(jb.parent)?.parent === ja.body))) continue;
     for (const [ai, sa] of a.shapes.entries()) for (const [bi, sb] of b.shapes.entries()) {
+      if (mates.get(sa)?.includes(b.id) === false || mates.get(sb)?.includes(a.id) === false) continue;
       // An assembled journal can also have a very small running clearance. The arm-dog
       // elbow race has a 7.6 µm gap to its cowl throughout the calibrated swing.
       if (solidGap(sa, bind.get(a.id)!, sb, bind.get(b.id)!).gap <= 1e-5) bearings.push([a.id, ai, b.id, bi]);

@@ -5,7 +5,7 @@ import { makers, type Body, type V3 } from "./figures/bodies";
 import { envelope, frames, ownPlace } from "./figures/envelope";
 import { optimus, optimusCard } from "./figures/optimus";
 import { solid } from "./figures/three-kit";
-import { bodyLinkShapes, poseFromThreeMatrix, solidGap } from "./kitchen/spatial_contacts";
+import { articulatedRobotDef, bodyLinkShapes, poseFromThreeMatrix, solidGap } from "./kitchen/spatial_contacts";
 
 const body = optimus(false);
 const idle = optimus(true);
@@ -96,6 +96,27 @@ test("the left side mirrors the right", () => {
     // Adding 0 makes −0 and 0 the same number.
     expect({ name: l.name, joint: r.joint, at: [r.at[0], r.at[1], 0 - r.at[2]] }).toEqual({ name: l.name, joint: l.joint, at: l.at.map((v) => v + 0) });
     expect(r.parts.length).toBe(l.parts.length);
+  }
+});
+
+test("an upper-arm cover registered against the chest still collides outside its own bearings", () => {
+  for (const side of ["left", "right"]) {
+    const roll = side + ".shoulder.roll", pitch = side + ".shoulder.pitch";
+    // Register a configuration with the arm already driven into the ribs. Loading
+    // this pose must not turn the white chest into a permanent bearing mate.
+    const links = body.links.map(link => link.name === roll
+      ? { ...link, turn: () => side === "left" ? -0.5 : 0.5 } : link);
+    const snapshot = { ...body, links }, world = frames(snapshot).pose(0, new Matrix4());
+    const cover = bodyLinkShapes(links[index(body, roll)]!)[0]!;
+    const chest = bodyLinkShapes(links[index(body, "waist.pitch")]!)[0]!;
+    const gap = solidGap(cover, poseFromThreeMatrix(world[index(body, roll)]!),
+      chest, poseFromThreeMatrix(world[index(body, "waist.pitch")]!));
+    expect(gap.gap).toBeLessThan(-0.03);
+    const mates = articulatedRobotDef("optimus", links).bearings!.flatMap(([a, i, b, j]) =>
+      a === roll && i === 0 ? [b] : b === roll && j === 0 ? [a] : []);
+    expect(mates).toContain(pitch);
+    expect(mates).toContain(side + ".elbow");
+    expect(mates).not.toContain("waist.pitch");
   }
 });
 

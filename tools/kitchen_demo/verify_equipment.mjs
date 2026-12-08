@@ -1,4 +1,4 @@
-// bun tools/kitchen_demo/verify_equipment.mjs [--renderer webgl2|webgl|webgpu] [--out directory] [--bake-contacts]
+// bun tools/kitchen_demo/verify_equipment.mjs [--renderer webgl2|webgl|webgpu] [--out directory] [--bake-contacts] [--crew-shadows]
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -6,8 +6,10 @@ import {resolve, sep} from 'node:path';
 import {parseArgs} from 'node:util';
 import {kitchenPage} from '../../web/src/kitchen/page.ts';
 
-const {values} = parseArgs({options: {renderer: {type: 'string', default: 'webgl2'}, out: {type: 'string'}, 'bake-contacts': {type: 'boolean'}}});
+const {values} = parseArgs({options: {renderer: {type: 'string', default: 'webgl2'}, out: {type: 'string'},
+  'bake-contacts': {type: 'boolean'}, 'crew-shadows': {type: 'boolean'}}});
 assert(['webgl2', 'webgl', 'webgpu'].includes(values.renderer), 'Choose webgl2, webgl or webgpu');
+if (values['crew-shadows']) assert(values.renderer === 'webgl' && !values['bake-contacts'], 'The four-camera comparison uses FrankenThreeD webgl');
 const web = resolve(import.meta.dir, '../../web'), root = resolve(web, 'static');
 const require = createRequire(new URL('../../web/package.json', import.meta.url));
 const {chromium} = require('playwright-core');
@@ -16,7 +18,8 @@ const bundle = await Bun.build({
   entrypoints: ['meal_contacts', 'body_mesh', 'lie_fleet', 'meal_thermal', 'fixture_materials',
     'badas_edge', 'appliances', 'meal_side', 'meal_side_props', 'meal_combi', 'meal_service',
     'kitchen_staff', 'staff_rig', 'meal_props', 'meal_workcell', 'spatial_contacts'].map(
-    name => resolve(web, 'src/kitchen', name + '.ts')),
+    name => resolve(web, 'src/kitchen', name + '.ts')).concat(values['crew-shadows']
+      ? [resolve(web, 'src/kitchen/static_meshes.ts'), resolve(web, 'src/figures/three-kit.ts')] : []),
   target: 'browser', format: 'esm', splitting: true, naming: {entry: '[name].[ext]'}, external: ['three', 'three/*'],
 });
 if (!bundle.success) throw new AggregateError(bundle.logs, 'Equipment browser test build failed');
@@ -33,6 +36,7 @@ const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(req) {
   const p = new URL(req.url).pathname;
   if (p === '/') return new Response(html, {headers: {'content-type': 'text/html'}});
   if (p === '/service-page') return new Response(kitchenPage({appScript: '', share: {src: '', alt: ''}}), {headers: {'content-type': 'text/html'}});
+  if (p === '/verify_crew_shadows.mjs') return new Response(Bun.file(resolve(import.meta.dir, 'verify_crew_shadows.mjs')), {headers: {'content-type': 'text/javascript'}});
   if (p === '/GLTFExporter.js') return new Response(Bun.file(require.resolve('three/examples/jsm/exporters/GLTFExporter.js')), {headers: {'content-type': 'text/javascript'}});
   if (modules.has(p)) return new Response(modules.get(p), {headers: {'content-type': 'text/javascript'}});
   const path = resolve(root, '.' + p), file = Bun.file(path);
@@ -52,7 +56,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(server.url.href);
-  const result = await page.evaluate(async ({route, bake, packUrl}) => {
+  const result = await page.evaluate(async ({route, bake, packUrl, crewShadows}) => {
     const T = await import('three');
     const {loadKitchen, finishPbrMaterials} = await import('/kitchen/kitchen_scene.mjs');
     const {createKitchenRenderer} = await import('/kitchen/f3d_renderer.mjs');
@@ -62,6 +66,7 @@ try {
     const {CommissaryFleetController, manifestFromKitchenFiles} = await import('/lie_fleet.js');
     const {loadKitchenMeasurements, Stockpot} = await import('/meal_thermal.js');
     const k = await loadKitchen();
+    if (crewShadows) return (await import('/verify_crew_shadows.mjs')).verifyCrewShadows(k);
     const e = k.equipment, fixtures = [];
     const check = (ok, message) => { if (!ok) throw new Error(message); };
     const {equipmentHardware, installEquipmentContacts} = await import('/kitchen/equipment.mjs');
@@ -585,9 +590,12 @@ try {
       rollingRack: {start: rollingStart, arrested, end: rollingEnd, obstructionHeightM: overhead.position.y},
       gasW: measured.gasW, panW: measured.panW, litPorts: ports.count, eyePixels: drawn, eyeCopiesMs,
       steamCondensationW: closed.combi.steamCondensationW, steamPixels};
-  }, {route: values.renderer, bake: values['bake-contacts'], packUrl: contactPack});
+  }, {route: values.renderer, bake: values['bake-contacts'], packUrl: contactPack, crewShadows: values['crew-shadows']});
   assert.deepEqual(errors, []);
-  if (values['bake-contacts']) {
+  if (values['crew-shadows']) {
+    console.log(JSON.stringify(result));
+    assert(result.sharedMedianMs < result.baselineMedianMs, 'Sharing the overview shadow did not improve median four-camera time');
+  } else if (values['bake-contacts']) {
     await writeFile(resolve(root, '.' + contactPack), Buffer.from(result.data, 'base64'));
     console.log(JSON.stringify({parts: result.parts, facets: result.facets, file: contactPack}));
   } else {

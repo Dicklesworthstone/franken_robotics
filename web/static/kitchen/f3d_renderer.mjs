@@ -213,9 +213,44 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         try { return await renderScene(view, reuseShadow); }
         finally { changeDepthDirection(); }
       };
-      const render = (view = camera) => {
+      const materialRenderHook = material => material && material.onBeforeRender !== THREE.Material.prototype.onBeforeRender;
+      function shadowExposure(tick, mask, overviewMask) {
+        const lights = [];
+        let shareable = true;
+        scene.traverseVisible(object => {
+          if (!shareable) return;
+          // A scene, drawable or material callback can move a light or caster for
+          // this view. Even a receiver's color callback can change the next shadow.
+          if (object.isLOD || object.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
+              object.onAfterRender !== THREE.Object3D.prototype.onAfterRender ||
+              (Array.isArray(object.material) ? object.material.some(materialRenderHook) : materialRenderHook(object.material))) {
+            shareable = false;
+            return;
+          }
+          if (!object.castShadow) return;
+          if (object.isLight && !object.isDirectionalLight) shareable = false;
+          if (object.onBeforeShadow !== THREE.Object3D.prototype.onBeforeShadow ||
+              object.onAfterShadow !== THREE.Object3D.prototype.onAfterShadow) shareable = false;
+          if (overviewMask !== undefined) {
+            // A PCF directional map uses the light's frustum. Only layer
+            // selection of a caster or a shadow light can distinguish these views.
+            const selected = (object.layers.mask & mask) !== 0;
+            if (selected !== ((object.layers.mask & overviewMask) !== 0)) shareable = false;
+            if (!selected) return;
+            if (object.isDirectionalLight && (!object.shadow.autoUpdate || !object.shadow.map)) shareable = false;
+          }
+          if (object.isDirectionalLight) lights.push(object);
+        });
+        return shareable && lights.length ? {tick, mask, type: renderer.shadowMap.type, lights} : undefined;
+      }
+      const render = async (view = camera, nextExposure) => {
         previousEye = undefined;
-        return draw(view);
+        await draw(view);
+        const map = renderer.shadowMap;
+        if (route === 'webgl' && nextExposure && Number.isSafeInteger(nextExposure.tick) && nextExposure.tick >= 0 &&
+            map.enabled && map.autoUpdate && !map.needsUpdate && map.type === THREE.PCFShadowMap) {
+          previousEye = shadowExposure(nextExposure.tick, nextExposure.camera.layers.mask, view.layers.mask);
+        }
       };
       resize();
       await render();
@@ -243,15 +278,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
           try { await draw(view, reuse); }
           finally { if (holdFacadeMap) map.autoUpdate = true; }
           if (reuse) previousEye = previous;
-          else if (samePose) {
-            const lights = [];
-            let shareable = true;
-            scene.traverseVisible(object => {
-              if (object.isLOD || object.isLight && object.castShadow && !object.isDirectionalLight) shareable = false;
-              if (object.isDirectionalLight && object.castShadow) lights.push(object);
-            });
-            if (shareable && lights.length) previousEye = {tick: exposureTick, mask, type: map.type, lights};
-          }
+          else if (samePose) previousEye = shadowExposure(exposureTick, mask);
           let buffer;
           if (route !== 'webgpu') {
             // A pending GL read writes into the supplied array. Give each sensor

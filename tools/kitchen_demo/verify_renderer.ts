@@ -285,7 +285,81 @@ try {
         key.position.x -= 2.5;
         key.shadow.needsUpdate = true;
         eyes.push(await expose(81));
-        return { eyes, reusedShadowMaps, overrideLifetime };
+        const originalReuses = reusedShadowMaps;
+        const overviewEyes: Uint8Array[] = [], overviewReuses: number[] = [];
+        const callbackGroups: {frames: Uint8Array[]; reuses: number; before: number; after: number; color: number}[] = [];
+        let unhookedEye;
+        if (route === "webgl") {
+          // The overview shows the guide layer. The eye shows the interior layer.
+          overview.layers.set(0);
+          overview.layers.enable(1);
+          camera.layers.set(0);
+          camera.layers.enable(2);
+          swatches[0].layers.set(1);
+          async function afterOverview(layer: number, casts: boolean, update?: "map" | "light" | "next-tick") {
+            const tick = 100 + overviewEyes.length;
+            caster.layers.set(layer);
+            caster.castShadow = casts;
+            if (reference) await direct.renderAsync(scene, overview);
+            else await view.render(overview, { tick, camera });
+            if (update === "map") (direct ?? view.renderer).shadowMap.needsUpdate = true;
+            if (update === "light") key.shadow.needsUpdate = true;
+            const before = reusedShadowMaps;
+            overviewEyes.push(await expose(update === "next-tick" ? tick + 1 : tick));
+            overviewReuses.push(reusedShadowMaps - before);
+          }
+          await afterOverview(0, true);
+          await afterOverview(2, true);
+          await afterOverview(2, false);
+          await afterOverview(0, true, "map");
+          await afterOverview(0, true, "light");
+          await afterOverview(0, true, "next-tick");
+          const keyX = key.position.x;
+          const copy = document.createElement("canvas");
+          copy.width = copy.height = FPV_SIZE;
+          const pixels = copy.getContext("2d", {willReadFrequently: true})!;
+          for (const kind of ["eye-shadow", "object", "material"]) {
+            caster.layers.set(kind === "eye-shadow" ? 2 : 0);
+            caster.material.alphaTest = 0.125;
+            key.position.x = keyX;
+            let before = 0, after = 0, color = 0;
+            if (kind === "eye-shadow") {
+              // The second and third exposures still need their own shadow callbacks.
+              caster.onBeforeShadow = (_r, _o, eye, _s, _g, depth) => {
+                before++;
+                depth.alphaTest = eye.position.x > 0 ? 0.75 : 0.125;
+              };
+              caster.onAfterShadow = () => { after++; };
+            } else {
+              // A receiver's object or material callback can move the lamp
+              // after this pass and affect the next shadow.
+              const moveLight = (_r: unknown, _s: unknown, eye: {position: {x: number}}) => {
+                color++;
+                key.position.x = keyX + 2 * eye.position.x;
+                key.updateMatrixWorld(true);
+              };
+              if (kind === "object") floor.onBeforeRender = moveLight;
+              else floor.material.onBeforeRender = moveLight;
+            }
+            const tick = 200 + callbackGroups.length, initial = reusedShadowMaps;
+            if (reference) await direct.renderAsync(scene, overview);
+            else await view.render(overview, {tick, camera});
+            pixels.drawImage((direct ?? view.renderer).domElement, 0, 0, FPV_SIZE, FPV_SIZE);
+            const frames = [new Uint8Array(pixels.getImageData(0, 0, FPV_SIZE, FPV_SIZE).data)];
+            for (const x of [-0.7, 0.15, 0.7]) {
+              camera.position.set(x, 5.6, 0.3);
+              camera.lookAt(0, 0, 0);
+              frames.push(await expose(tick));
+            }
+            callbackGroups.push({frames, reuses: reusedShadowMaps - initial, before, after, color});
+            caster.onBeforeShadow = T.Object3D.prototype.onBeforeShadow;
+            caster.onAfterShadow = T.Object3D.prototype.onAfterShadow;
+            floor.onBeforeRender = T.Object3D.prototype.onBeforeRender;
+            floor.material.onBeforeRender = T.Material.prototype.onBeforeRender;
+            if (kind === "eye-shadow") unhookedEye = await expose();
+          }
+        }
+        return { eyes, reusedShadowMaps: originalReuses, overrideLifetime, overviewEyes, overviewReuses, callbackGroups, unhookedEye };
       } finally {
         disposing = true;
         view?.dispose();
@@ -419,6 +493,12 @@ try {
         changedPixels(eye, gl.eyes[i])
       ),
       glReused: gl.reusedShadowMaps,
+      overviewReuses: gl.overviewReuses,
+      overviewDifferences: glReference.overviewEyes.map((frame, i) => changedPixels(frame, gl.overviewEyes[i])),
+      interiorShadowPixels: changedPixels(gl.overviewEyes[1], gl.overviewEyes[2]),
+      callbackGroups: gl.callbackGroups.map(({frames, ...counts}, i) => ({...counts,
+        differences: frames.map((frame, j) => changedPixels(frame, glReference.callbackGroups[i].frames[j]))})),
+      callbackShadowPixels: changedPixels(gl.callbackGroups[0].frames[3], gl.unhookedEye),
       nativeReused,
       overrideLifetime,
       changedView: changedPixels(gl.eyes[7], gl.eyes[8]),
@@ -462,6 +542,17 @@ try {
     1,
     "Only the second same-tick, same-layer onboard eye may reuse the light map",
   );
+  assert.deepEqual(evidence.overviewReuses, [1, 0, 1, 0, 0, 0],
+    "Only matching caster layers and an unchanged, accepted exposure may reuse the overview map");
+  assert.deepEqual(evidence.overviewDifferences, Array(6).fill(0),
+    "Every overview-to-eye exposure must match the unmodified facade");
+  assert(evidence.interiorShadowPixels > 100, "The eye-only caster must change light on its receiver");
+  assert.deepEqual(evidence.callbackGroups, [
+    {reuses: 0, before: 3, after: 3, color: 0, differences: [0, 0, 0, 0]},
+    {reuses: 0, before: 0, after: 0, color: 4, differences: [0, 0, 0, 0]},
+    {reuses: 0, before: 0, after: 0, color: 4, differences: [0, 0, 0, 0]},
+  ], "All four views must keep their source pixels and invoke every selected callback");
+  assert(evidence.callbackShadowPixels > 100, "A camera-dependent depth callback must change the final eye's real shadow");
   assert.equal(
     evidence.nativeReused,
     1,

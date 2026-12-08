@@ -1670,7 +1670,12 @@ async function renderFrame(now: number) {
     kitchen.equipment?.update(meal?.equipmentState() ?? null, simDt);
     updateActiveCamera(dt);
     if (controls?.enabled) controls.update();
-    await view.render();
+    const sampleDue = workerMode && controller
+      ? controller.sim_time_s + 1e-7 >= sampleAt
+      : now >= nextFpv;
+    const crewExposure = rosterWorker && workerMode && controller && !fpvReadPending && sampleDue
+      ? {tick: controller.tick, camera: onboard} : undefined;
+    await view.render(camera, crewExposure);
     sampleRenders++;
     sampleWallMs += elapsed;
     sampleSimS += simDt;
@@ -1683,9 +1688,6 @@ async function renderFrame(now: number) {
     }
     finishPixelRequests();
     placePins();
-    const sampleDue = workerMode && controller
-      ? controller.sim_time_s + 1e-7 >= sampleAt
-      : now >= nextFpv;
     if (rosterWorker && workerMode && controller && !fpvReadPending && sampleDue) {
       await captureCrew(controller.sim_time_s);
     } else if (!cameraHold && !rosterWorker && !fpvReadPending && sampleDue && cadFleet?.visuals.has(focal)) {

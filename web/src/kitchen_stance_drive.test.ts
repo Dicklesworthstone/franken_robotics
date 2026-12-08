@@ -54,8 +54,8 @@ const limits = G1_JOINTS.filter(j => j.limit && /_hip_|_knee_|_ankle_/.test(j.na
   ...j.limit!,
 }));
 
-test("the Optimus knee bearings clear each other through left and right aisle turns", () => {
-  const body = optimus(false), spec = ARCHETYPE_CATALOG.optimus!, root = new Matrix4();
+function optimusKneeGap() {
+  const body = optimus(false), root = new Matrix4();
   let motors: NonNullable<LegSample["angles"]> = {};
   const rig = frames({...body, links: body.links.map(link => ({...link,
     turn: link.turn && ((t: number) => motors[link.name] ?? link.turn!(t)),
@@ -64,26 +64,65 @@ test("the Optimus knee bearings clear each other through left and right aisle tu
     const link = body.links.findIndex(l => l.name === side + ".knee");
     return {link, shape: bodyLinkShapes(body.links[link]!)[0]!};
   });
-  for (const direction of [-1, 1]) {
+  return (sample: LegSample) => {
+    motors = sample.angles!;
+    const world = rig.pose(sample.time, root), [left, right] = bearings;
+    return solidGap(left!.shape, poseFromThreeMatrix(world[left!.link]!), right!.shape, poseFromThreeMatrix(world[right!.link]!)).gap;
+  };
+}
+
+test("the Optimus knee bearings clear each other through left and right aisle turns", () => {
+  const spec = ARCHETYPE_CATALOG.optimus!, gap = optimusKneeGap();
+  const approaches = [
+    {phase: 0.23, approach: 0.8, forward: 0.33, lateral: 0, lead: 14, ramp: 5},
+    {phase: 0, approach: 0.61, forward: 0.1, lateral: 0.16, lead: 15, ramp: 7},
+    {phase: 0.55, approach: 0.61, forward: 0.1, lateral: -0.16, lead: 15, ramp: 7},
+  ];
+  for (const path of approaches) for (const direction of [-1, 1]) {
     const dt = 1 / 30;
-    let previous: LegSample = {x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, time: 0.23, blend: 1, brace: 0};
+    let previous: LegSample = {x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, time: path.phase, blend: 1, brace: 0};
     let clearance = Infinity;
     for (let i = 0; i < 70; ++i) {
-      // Approach at 0.8 m/s, then turn through the aisle at 0.33 m/s.
-      // Increase the yaw rate over five actual motor samples.
-      const speed = i < 14 ? 0.8 : 0.33;
-      const yawRate = direction * 1.5 * Math.max(0, Math.min(1, (i - 14) / 5));
+      const engage = Math.max(0, Math.min(1, (i - path.lead) / path.ramp));
+      const speed = path.lateral ? path.approach + (path.forward - path.approach) * engage :
+        i < path.lead ? path.approach : path.forward;
+      const side = direction * path.lateral * engage, yawRate = direction * 1.5 * engage;
       const heading = previous.yaw + dt * yawRate / 2;
-      const next = {...previous, x: previous.x + dt * speed * Math.cos(heading),
-        y: previous.y + dt * speed * Math.sin(heading), yaw: previous.yaw + dt * yawRate,
-        time: previous.time + dt * gaitGroundRate(spec, speed, yawRate) / spec.nominal_speed_mps};
-      motors = driveStance("optimus", previous, next, dt, false);
-      previous = {...next, angles: motors};
-      const world = rig.pose(previous.time, root), [left, right] = bearings;
-      clearance = Math.min(clearance, solidGap(left!.shape, poseFromThreeMatrix(world[left!.link]!),
-        right!.shape, poseFromThreeMatrix(world[right!.link]!)).gap);
+      const next = {...previous, x: previous.x + dt * (speed * Math.cos(heading) - side * Math.sin(heading)),
+        y: previous.y + dt * (speed * Math.sin(heading) + side * Math.cos(heading)), yaw: previous.yaw + dt * yawRate,
+        time: previous.time + dt * gaitGroundRate(spec, Math.hypot(speed, side), yawRate) / spec.nominal_speed_mps};
+      previous = {...next, angles: driveStance("optimus", previous, next, dt, false)};
+      clearance = Math.min(clearance, gap(previous));
     }
     expect(clearance).toBeGreaterThan(0.001);
+  }
+});
+
+test("the loaded Optimus can step away from its real bilateral knee contact", () => {
+  // Browser tick 417, carrying produce out of the walk-in. The measured gap was 11.6793 micrometres.
+  const sample = {x: 5.76064497636, y: 2.93179977587, z: -0.00009158969, yaw: 2.49077525946,
+    roll: 0.00237360748, pitch: -0.02827650899, time: 4.32126907940, blend: 1, brace: 0,
+    angles: {
+      "left.hip.yaw": -0.21307542747, "left.hip.roll": 0.03502441325, "left.hip.pitch": 0.46231608784,
+      "left.knee": -0.76047846441, "left.ankle.pitch": 0.40271996440, "left.ankle.roll": -0.03926641352,
+      "right.hip.yaw": 0.29997696591, "right.hip.roll": 0.00392559378, "right.hip.pitch": 0.45168277568,
+      "right.knee": -0.56783618332, "right.ankle.pitch": 0.11419055209, "right.ankle.roll": -0.01212950559,
+    }};
+  const gap = optimusKneeGap(), initialGap = gap(sample), dt = 1 / 30, spec = ARCHETYPE_CATALOG.optimus!;
+  expect(initialGap).toBeCloseTo(0.0000116793, 9);
+  for (const yawRate of [-0.6, -1, -1.5]) for (const forward of [0, 0.1, 0.3]) {
+    const heading = sample.yaw + yawRate * dt / 2;
+    const next = {...sample, x: sample.x + dt * forward * Math.cos(heading), y: sample.y + dt * forward * Math.sin(heading),
+      yaw: sample.yaw + yawRate * dt, time: sample.time + dt * gaitGroundRate(spec, forward, yawRate) / spec.nominal_speed_mps};
+    const solved = driveStance("optimus", sample, next, dt, false);
+    let previousGap = initialGap;
+    for (const f of [0.25, 0.5, 0.75, 1]) {
+      const angles = Object.fromEntries(Object.entries(sample.angles).map(([name, old]) => [name, old + (solved[name]! - old) * f]));
+      const distance = gap({...sample, time: sample.time + (next.time - sample.time) * f, angles});
+      expect(distance).toBeGreaterThan(previousGap);
+      previousGap = distance;
+    }
+    expect(previousGap).toBeGreaterThan(0.02);
   }
 });
 

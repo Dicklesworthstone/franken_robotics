@@ -1676,10 +1676,7 @@ beforeAll(async () => {
   expect(ids.length).toBeGreaterThan(70);
 });
 
-test('the released Optimus ring clears the surveyed sink facet and detects an actual cut from either side', async () => {
-  const link = makers.optimus!(false).links.find(l => l.name === 'left.hand.ring.pip')!;
-  const pin = bodyLinkShapes(link)[0]!;
-  assert(pin.kind === 'cylinder');
+async function surveyedFacet(fixture: string, shape: number) {
   const loader = new GLTFLoader();
   const donor = await loader.parseAsync(await Bun.file(new URL(`${asset}.glb`, import.meta.url)).arrayBuffer(), '');
   const hardware = await loader.parseAsync(await Bun.file(new URL('../static/kitchen/fixtures/equipment_contacts.glb', import.meta.url)).arrayBuffer(), '');
@@ -1687,8 +1684,16 @@ test('the released Optimus ring clears the surveyed sink facet and detects an ac
   installEquipmentContacts(donor.scene, manifest, hardware.scene);
   const fitted = new SpatialContactWorld();
   fitted.addFixturesFromGltf(donor.scene);
-  const steel = fitted.fixtureSolids('fx_veg_sink_prep_1').find(s => s.shape === 1486)!.solid;
+  const steel = fitted.fixtureSolids(fixture).find(s => s.shape === shape)!.solid;
   assert(steel.kind === 'hull' && steel.points.length === 3);
+  return steel;
+}
+
+test('the released Optimus ring clears the surveyed sink facet and detects an actual cut from either side', async () => {
+  const link = makers.optimus!(false).links.find(l => l.name === 'left.hand.ring.pip')!;
+  const pin = bodyLinkShapes(link)[0]!;
+  assert(pin.kind === 'cylinder');
+  const steel = await surveyedFacet('fx_veg_sink_prep_1', 1486);
   const p: RigidPose = {p: [2.0964874882654794,18.758656003422093,.9568458474516004],
     q: [.2763812951734871,-.16810816216815974,.8056968324126508,.4961911322574096]};
   // Even the entire enclosing sphere sits above every vertex of this 1.14-m steel triangle.
@@ -1722,6 +1727,33 @@ test('the released Optimus ring clears the surveyed sink facet and detects an ac
   expect(accepted.fraction).toBeLessThan(1);
   expect(accepted.contacts[0]?.b.fixture).toBe('sink');
   expect(solidGap(pin, accepted.links[link.name]!, steel, null).gap).toBeGreaterThanOrEqual(0);
+});
+
+test('the Optimus thumb pin clears the long rolled prep-table edge, and collides when moved into the steel', async () => {
+  const link = makers.optimus!(false).links.find(l => l.name === 'left.hand.thumb.mcp')!;
+  const pin = bodyLinkShapes(link)[0]!;
+  assert(pin.kind === 'cylinder');
+  const steel = await surveyedFacet('fx_preptable_prep_4', 877);
+  const pose: RigidPose = {p: [5.001034509146399,13.732387990381087,.8614904579809551],
+    q: [.7901863082993147,.03225320843181194,.22027609773491097,.5710024251164213]};
+  // A plane above the entire pin's bounding sphere still lies below all steel vertices.
+  const radius = Math.hypot(pin.halfHeight, Math.max(pin.rTop, pin.rBottom));
+  const lower = Math.min(...steel.points.map(v => v[2])) - pose.p[2] - radius;
+  expect(lower).toBeGreaterThan(.0015);
+  const centroid = steel.points.reduce((sum, point) => sum.add(new Vector3(...point)), new Vector3()).divideScalar(3);
+  const cut: RigidPose = {p: centroid.toArray(), q: pose.q};
+  for (const points of [steel.points, [...steel.points].reverse()]) {
+    const facet = {...steel, points};
+    for (const gap of [solidGap(pin,pose,facet,null), solidGap(facet,null,pin,pose)]) {
+      expect(gap.coresOverlap).toBe(false);
+      expect(gap.gap).toBeGreaterThanOrEqual(lower);
+      expect(new Vector3(...gap.pa).distanceTo(new Vector3(...gap.pb))).toBeCloseTo(gap.gap, 8);
+    }
+    for (const gap of [solidGap(pin,cut,facet,null), solidGap(facet,null,pin,cut)]) {
+      expect(gap.coresOverlap).toBe(true);
+      expect(gap.gap).toBeLessThan(0);
+    }
+  }
 });
 
 function sweepVessel(world: SpatialContactWorld, id: string, shapes: SolidShape[], from: Vec3, to: Vec3) {

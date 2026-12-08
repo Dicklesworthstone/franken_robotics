@@ -625,24 +625,29 @@ class Gjk {
     if (d1 <= 0 && d2 <= 0) return pt(1, 0, 0);
     const d3 = -(abx * bx + aby * by + abz * bz), d4 = -(acx * bx + acy * by + acz * bz);
     if (d3 >= 0 && d4 <= d3) return pt(0, 1, 0);
-    const vc = d1 * d4 - d3 * d2;
+    // The scalar triple products are signed subtriangle areas. Subtracting
+    // products of the edge dots loses their sign and the face weights on the
+    // metre-long tapered facets of the rolled steel (millimetre-scale gaps).
+    const nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
+    const vc = nx * (ay * abz - az * aby) + ny * (az * abx - ax * abz) + nz * (ax * aby - ay * abx);
     if (vc <= 0 && d1 >= 0 && d3 <= 0) {
       const v = d1 / (d1 - d3);
       return pt(1 - v, v, 0);
     }
     const d5 = -(abx * cx + aby * cy + abz * cz), d6 = -(acx * cx + acy * cy + acz * cz);
     if (d6 >= 0 && d5 <= d6) return pt(0, 0, 1);
-    const vb = d5 * d2 - d1 * d6;
+    const vb = nx * (acy * az - acz * ay) + ny * (acz * ax - acx * az) + nz * (acx * ay - acy * ax);
     if (vb <= 0 && d2 >= 0 && d6 <= 0) {
       const v = d2 / (d2 - d6);
       return pt(1 - v, 0, v);
     }
-    const va = d3 * d6 - d5 * d4;
+    const bcx = cx - bx, bcy = cy - by, bcz = cz - bz;
+    const va = nx * (by * bcz - bz * bcy) + ny * (bz * bcx - bx * bcz) + nz * (bx * bcy - by * bcx);
     if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
       const v = (d4 - d3) / (d4 - d3 + (d5 - d6));
       return pt(0, 1 - v, v);
     }
-    const sum = va + vb + vc;
+    const sum = nx * nx + ny * ny + nz * nz;
     if (!(Math.abs(sum) > 1e-300)) {
       // Degenerate (collinear) triangle: the best of its edges.
       const e = [this.segment(i, j), this.segment(j, k), this.segment(i, k)];

@@ -33,7 +33,7 @@ function fixture(kind: string) {
     expect(cad.readToolFrame(id, position, rotation)).toBe(true);
     expect(position.distanceTo(target)).toBeLessThanOrEqual(HANDLE_TOLERANCE_M);
   };
-  return { id, cad, sync, vis, posed, position, rotation, shoulderTarget, reach };
+  return { id, robot, cad, sync, vis, posed, position, rotation, shoulderTarget, reach };
 }
 
 test("an Optimus precision pinch leaves the three resting proximal phalanges outside the palm on either hand", () => {
@@ -258,6 +258,43 @@ test("Optimus leans over the board on its waist motor with planted ankles and a 
   cad.setWorkTarget(id,null);
   sync();
   expect(cad.saveWorkGrip(id)!.waistPitch).toBeCloseTo(before.waistPitch!,9);
+});
+
+test("the loaded Optimus waist levels its captured grip through an aisle turn at its motor rate", () => {
+  const {id, robot, cad, sync, position, rotation, shoulderTarget, reach} = fixture("optimus");
+  const dt = 1/32, up = new Vector3(0, 1, 0);
+  robot.pose_blender_m.roll = 0;
+  robot.pose_blender_m.pitch = 0;
+  sync();
+  reach(shoulderTarget("left", .33, -.18), .024);
+  const before = cad.saveWorkGrip(id)!;
+  const inWrist = up.clone().applyQuaternion(rotation.clone().invert());
+  const tilt = () => {
+    cad.readToolFrame(id, position, rotation);
+    return up.angleTo(inWrist.clone().applyQuaternion(rotation));
+  };
+  // The native aisle turn peaked at 5.92 degrees of chassis pitch. A fixed
+  // arm tips its load through the same angle even after the commanded yaw.
+  robot.pose_blender_m.yaw += .62;
+  robot.pose_blender_m.pitch = -.104;
+  sync();
+  const uncorrected = tilt();
+  expect(uncorrected).toBeGreaterThan(5 * Math.PI / 180);
+  cad.levelWorkLoad(id, inWrist, dt);
+  const command = cad.saveWorkGrip(id)!;
+  expect(command.waistPitch! - before.waistPitch!).toBeCloseTo(.55 * dt, 9);
+  expect(tilt()).toBeLessThan(uncorrected);
+  cad.restoreWorkGrip(id, before, 0, command);
+  expect(tilt()).toBeCloseTo(uncorrected, 8);
+  for (const pitch of [-.104, .08, 0]) {
+    robot.pose_blender_m.pitch = pitch;
+    for (let tick = 0; tick < 18; tick++) {
+      sync();
+      cad.levelWorkLoad(id, inWrist, dt);
+      expect(cad.saveWorkGrip(id)!.angles).toEqual(before.angles);
+    }
+    expect(tilt()).toBeLessThan(.002);
+  }
 });
 
 test("Optimus carries a rigid pinch at its accepted finger angles and can align its wrist to a cabinet", () => {

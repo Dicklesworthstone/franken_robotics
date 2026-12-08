@@ -58,12 +58,7 @@ function pawFrame(leg: PawLeg, base: Frame, joints: number[]): Frame {
 }
 
 function solvePaw(leg: PawLeg, base: Frame, target: Vector3, old: number[], maxStep: number) {
-  const local = target.clone().sub(base.p).applyQuaternion(jointRotation.copy(base.q).invert());
-  // On a tight pivot an old world-space foothold can move under the opposite pair of legs.
-  // Keep the entire rubber paw on its own side of the chassis as the supporting hip turns.
-  const side = Math.sign(leg.hip.z);
-  local.z = side * Math.max(side * local.z, leg.radius);
-  local.sub(leg.hip);
+  const local = target.clone().sub(base.p).applyQuaternion(jointRotation.copy(base.q).invert()).sub(leg.hip);
   const arm = leg.thigh.z, depth = Math.sqrt(Math.max(0, local.y ** 2 + local.z ** 2 - arm ** 2));
   const roll = Math.atan2(local.z, local.y) - Math.atan2(arm, -depth);
   const l1 = -leg.shank.y, l2 = -leg.paw.y;
@@ -100,9 +95,13 @@ const cycloid = (s: number) => s - Math.sin(2 * Math.PI * s) / (2 * Math.PI);
  * same paw on the signed chassis arc. A traction-limited drive keeps slipping. */
 export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to: Frame, dt: number,
   lostTraction: boolean, steerSwing: (p: Vector3, stride: number, along?: number) => number): MotorAngles {
-  const result: Record<string, number> = {};
-  for (const leg of quadStanceRig().legs) {
-    const old = angles(leg, previous, false), nominal = angles(leg, next, true);
+  const result: Record<string, number> = {}, legs = quadStanceRig().legs;
+  const feet = legs.map(leg => {
+    const q = angles(leg, previous, false);
+    return {leg, q, paw: pawFrame(leg, from, q)};
+  });
+  for (const {leg, q: old, paw: oldPaw} of feet) {
+    const nominal = angles(leg, next, true);
     const maxStep = leg.rate * Math.max(dt, next.time - previous.time);
     let q: number[];
     if (lostTraction) {
@@ -110,7 +109,7 @@ export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to:
       q = old.map((a, i) => a + MathUtils.clamp(nominal[i]! - prior[i]!, -maxStep, maxStep));
       q[2] = MathUtils.clamp(q[2]!, leg.kneeMin, leg.kneeMax);
     } else {
-      const oldPaw = pawFrame(leg, from, old), proposed = pawFrame(leg, to, nominal);
+      const proposed = pawFrame(leg, to, nominal);
       const u = next.time / TROT.period + leg.phase;
       const [stride, lift] = foot(u, TROT);
       const phase = u - Math.floor(u), support = phase < TROT.duty;
@@ -142,8 +141,24 @@ export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to:
         const remaining = (1 - phase) * TROT.period;
         const touchdown = (TROT.stride * 0.5 + remaining * quadStanceRig().body.speed) * next.blend;
         steerSwing(target, stride * next.blend, touchdown);
+        // Place the swinging paw on its own side. Once the rubber lands the
+        // world-space contact stays planted while the chassis turns above it.
+        const side = Math.sign(leg.hip.z), lateral = new Vector3(Math.sin(next.yaw), 0, Math.cos(next.yaw));
+        const across = (target.x - next.x) * lateral.x + (target.z + next.y) * lateral.z;
+        target.addScaledVector(lateral, side * Math.max(0, leg.radius - side * across));
         target.x = MathUtils.lerp(oldPaw.p.x, target.x, gain);
         target.z = MathUtils.lerp(oldPaw.p.z, target.z, gain);
+        for (const other of feet) {
+          if (Math.sign(other.leg.hip.z) === side) continue;
+          const gap = leg.radius + other.leg.radius + SOLE_FLOOR_MARGIN_M;
+          if (Math.abs(target.y - other.paw.p.y) >= gap) continue;
+          const dx = target.x - other.paw.p.x, dz = target.z - other.paw.p.z;
+          const forward = dx * lateral.z - dz * lateral.x;
+          if (Math.abs(forward) >= gap) continue;
+          const width = Math.sqrt(gap * gap - forward * forward);
+          const outward = side * (dx * lateral.x + dz * lateral.z);
+          target.addScaledVector(lateral, side * Math.max(0, width - outward));
+        }
         q = solvePaw(leg, to, target, old, maxStep);
       }
     }

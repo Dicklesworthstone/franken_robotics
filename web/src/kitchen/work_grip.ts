@@ -322,6 +322,15 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       return dog ? { angles: hand.arm.map(d => d.angle), opening: hand.contact.drives[0]!.angle * 2 / Math.PI } : undefined;
     },
     frame(out: Vector3, quat: Quaternion) { hand.contact.frame(out, quat); },
+    levelLoad(upInWrist: Vector3, dt: number) {
+      if (!trunk || !activeMask || !(Math.abs(upInWrist.lengthSq() - 1) < 1e-6) || !Number.isFinite(dt) || dt <= 0) return;
+      hand.contact.frame(end, toolOrientation);
+      axis.copy(trunk.axis).applyQuaternion(trunk.posed.node.getWorldQuaternion(rotation));
+      toEnd.copy(upInWrist).applyQuaternion(toolOrientation).projectOnPlane(axis);
+      aim.copy(axes.y).projectOnPlane(axis);
+      const delta = Math.atan2(axis.dot(cross.crossVectors(toEnd, aim)), toEnd.dot(aim));
+      slew(trunk, MathUtils.clamp(trunk.angle + delta, trunk.low, trunk.high), Math.min(dt, .15));
+    },
     set(target: Vector3 | null, openingM: number, dt: number, waistPitch = neutralPitch, options?: WorkGripOptions) {
       if (!target) { reset(); return false; }
       if (![target.x, target.y, target.z, openingM, dt, waistPitch].every(Number.isFinite) || openingM < 0 || dt < 0) return false;

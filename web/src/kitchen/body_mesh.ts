@@ -936,6 +936,13 @@ export class KitchenCadFleet {
     return this.visuals.get(robotId)?.workGrip?.save();
   }
 
+  levelWorkLoad(robotId: string, upInWrist: THREE.Vector3, dt: number) {
+    const vis = this.visuals.get(robotId);
+    if (!vis?.workGrip) return;
+    vis.workGrip.levelLoad(upInWrist, dt);
+    vis.rigidInstances.update();
+  }
+
   /** Commit a swept fraction of a proposed joint motion. A checkpoint is valid only for its original robot. */
   restoreWorkGrip(robotId: string, prior: WorkGripSnapshot | undefined, acceptedFraction = 0, proposed?: WorkGripSnapshot): boolean {
     const vis = this.visuals.get(robotId);

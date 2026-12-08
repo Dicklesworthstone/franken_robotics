@@ -9,6 +9,7 @@ import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { BUILTIN_COMMISSARY, CommissaryFleetController, projectFleetMotion, projectRobotMotion, quatFromRpy,
   type FleetPacket, type RobotPacket } from "./kitchen/lie_fleet";
 import { ServiceContacts } from "./kitchen/meal_contacts";
+import type { FixtureRow } from "./kitchen/meal_service";
 import { poseFromThreeMatrix, solidGap } from "./kitchen/spatial_contacts";
 
 test("Optimus peer contacts follow the projected articulated CAD through turns, gait and bracing", () => {
@@ -105,7 +106,9 @@ test("a rejected chassis advance keeps the accepted Optimus toe pose after the o
   cad.sync([], "", null, false);
 });
 
-test("the steel prep table stops a turning Optimus without unwinding the waist under its hands and camera", async () => {
+for (const reaching of [false, true]) test(reaching
+  ? "the steel prep table arrests the working Optimus hand before its legs at both service rates"
+  : "the steel prep table arrests a turning Optimus leg without unwinding its hands and camera", async () => {
   await initKitchenWasm();
   const assets = new URL("../static/kitchen/", import.meta.url);
   const load = async (name: string) =>
@@ -116,14 +119,20 @@ test("the steel prep table stops a turning Optimus without unwinding the waist u
   installEquipmentContacts(room, manifest, await load("fixtures/equipment_contacts.glb"));
   const table = new Group();
   table.attach(room.getObjectByName("fx_preptable_prep_4")!);
+  const fixture = (manifest.fixtures as FixtureRow[]).find(f => f.fixture_id === "preptable-prep-4")!;
+  const socket = fixture.sockets.find(s => s.socket_id === "grip_L")!;
+  const [sx, sy, sz] = socket.local_pos_m as [number, number, number];
+  const grip = new Vector3(sx, sz, -sy).applyAxisAngle(new Vector3(0, 1, 0), fixture.pose.yaw_rad)
+    .add(new Vector3(fixture.pose.x_m, fixture.pose.z_m, -fixture.pose.y_m));
 
   for (const hz of [30, 32]) {
     const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");
     const robot = fleet.robots[0]!, id = robot.id;
     for (const peer of fleet.robots.slice(1)) fleet.removeRobot(peer.id);
-    robot.pose = {t: [5.45, 13.22, 0], q: quatFromRpy(0, 0, 0)};
+    const aisleX = reaching ? grip.x : 5.45;
+    robot.pose = {t: [aisleX, 13.22, 0], q: quatFromRpy(0, 0, 0)};
     robot.yaw_rad = 0;
-    fleet.setTaskPath(id, [[5.45, 15.55, 0]], "Turn at prep table four");
+    fleet.setTaskPath(id, [[aisleX, 15.55, 0]], "Turn at prep table four");
     const cad = new KitchenCadFleet(), contacts = new ServiceContacts(table);
     const pose = (frame: FleetPacket) => cad.sync(frame.robots, id, null, false);
     pose(fleet.snapshot());
@@ -135,19 +144,24 @@ test("the steel prep table stops a turning Optimus without unwinding the waist u
       return 2 * Math.atan2(waist.node.quaternion.y, waist.node.quaternion.w) -
         (zero + (turn(r.joints.mech_clock_s) - zero) * blend);
     };
-    let before = 0, proposed = 0, partial = false, held = false, closestHand = Infinity;
+    let before = 0, proposed = 0, partial = false, held = false, closestSteel = Infinity;
     const oldEye = new Vector3(), oldAxes = new Quaternion(), oldWrist = new Vector3();
     let predicted: RobotPacket;
     fleet.setMotionAcceptance((a, b) => {
+      let prior: ReturnType<KitchenCadFleet["saveWorkGrip"]>;
       const fractions = contacts.resolve(cad, a, b, [], (frame, advance) => {
         pose(frame);
-        if (advance) proposed = compensation(frame.robots[0]!);
-        else {
+        if (advance) {
+          if (reaching) cad.setWorkTarget(id, grip, 0.024, 1 / hz);
+          proposed = compensation(frame.robots[0]!);
+        } else {
+          if (reaching) prior = cad.saveWorkGrip(id);
           before = compensation(frame.robots[0]!);
           cad.readEyeCamera(id, oldEye, oldAxes);
           wrist.getWorldPosition(oldWrist);
         }
       }, [], new Map(), 1 / hz, []);
+      if (reaching) expect(cad.restoreWorkGrip(id, prior, fractions.get(id) ?? 0)).toBe(true);
       predicted = projectFleetMotion(a, b, fractions).robots[0]!;
       return fractions;
     });
@@ -158,20 +172,22 @@ test("the steel prep table stops a turning Optimus without unwinding the waist u
       const result = contacts.last!.agents.get(id)!;
       if (result.fraction === 1) continue;
       expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
-      const hit = result.contacts.find(c => c.b.fixture === "fx_preptable_prep_4" &&
-        (c.a.link === "left.wrist.yaw" || c.a.link?.startsWith("left.hand.")));
-      // An articulated bearing can limit an earlier turn. Require the actual
-      // working hand to hit the steel during this trial, at both step rates.
+      const hit = result.contacts.find(c => c.b.fixture === "fx_preptable_prep_4");
       if (!hit) continue;
+      // The free turning step brings the left thigh housing (30 Hz) or shin
+      // (32 Hz) to the steel first. Reaching for the surveyed socket brings
+      // the actively driven left thumb there before either leg.
+      expect(hit.a.link).toBe(reaching ? "left.hand.thumb.mcp" : hz === 30 ? "left.hip.pitch" : "left.knee");
+      if (reaching) expect(cad.saveWorkGrip(id)?.activeMask).toBe(2);
       assert(hit.gap_m > 0);
       rig.container.updateWorldMatrix(true, true);
       const solids = contacts.world.agentSolids(id);
       const steel = contacts.world.fixtureSolids("fx_preptable_prep_4").find(s => s.shape === hit.b.shape && s.node === hit.b.node)!;
-      const handPart = solids.find(s => s.link === hit.a.link && s.shape === hit.a.shape)!;
+      const hitPart = solids.find(s => s.link === hit.a.link && s.shape === hit.a.shape)!;
       const node = rig.posed.find(p => p.link.name === hit.a.link)!.node;
-      const gap = solidGap(handPart.solid, poseFromThreeMatrix(node.matrixWorld), steel.solid, null).gap;
+      const gap = solidGap(hitPart.solid, poseFromThreeMatrix(node.matrixWorld), steel.solid, null).gap;
       expect(gap).toBeGreaterThan(0);
-      closestHand = Math.min(closestHand, gap);
+      closestSteel = Math.min(closestSteel, gap);
       const links = new Set(solids.map(s => s.link));
       expect(links.size).toBeGreaterThan(50);
       for (const {link, node} of rig.posed) {
@@ -198,7 +214,7 @@ test("the steel prep table stops a turning Optimus without unwinding the waist u
       }
     }
     expect(partial && held).toBe(true);
-    expect(closestHand).toBeLessThan(0.002);
+    expect(closestSteel).toBeLessThan(0.002);
     cad.sync([], "", null, false);
   }
 });

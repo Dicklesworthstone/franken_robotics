@@ -22,11 +22,13 @@ const FLOOR_COULOMB_V_REG_MPS = 0.015;
 const BUMPER_STIFFNESS_N_M = 2800.0;
 const BUMPER_DAMPING_NS_M = 180.0;
 
-/** Clock speed for the authored gait. Take another step before a stance
- * asks it to twist more than a quarter of a right angle either side of midstance. */
+/** Advance the stepping clock when turning as well as translating. */
 export function gaitGroundRate(spec: ArchetypePhysicsSpec, speed: number, yawRate: number) {
   const gait = spec.id === 'g1' ? G1_GAIT : spec.id === 'optimus' ? OPTIMUS_GAIT : spec.id === 'quad-arm' ? TROT : undefined;
-  const turningArm = gait ? spec.nominal_speed_mps * gait.duty * gait.period / (Math.PI / 4)
+  // A 45-degree planted turn folds the Optimus knee bearings into each other.
+  // Exchange support within 30 degrees on this rig, including when turning nearly in place.
+  const stanceAngle = spec.id === 'optimus' ? Math.PI / 6 : Math.PI / 4;
+  const turningArm = gait ? spec.nominal_speed_mps * gait.duty * gait.period / stanceAngle
     : Math.max(0.24, spec.track_width_m / 2) * 0.78;
   return Math.max(speed, Math.abs(yawRate) * turningArm);
 }

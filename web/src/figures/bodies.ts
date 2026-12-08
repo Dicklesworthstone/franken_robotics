@@ -753,7 +753,7 @@ function leg(mk: Maker, o: Leg) {
       // The thigh's cover is held by a screw in each corner of its outer face below the hip's drum.
       ...screws([0.07 * k, coverBottom - 0.07 * k, 0.052 * k], [0, -(0.07 * k + coverBottom) / 2, 0], o.side > 0 ? "z" : "-z", 0.009 * k, 0.002 * k),
       // Route the knee cable along the outboard cover, clear of the hip-roll motor and its actuating bracket.
-      strut([0.014 * k, -0.04 * k, o.side * 0.03 * k], [0.01 * k, -o.l1 * 0.93, o.side * 0.03 * k], 0.008 * k, "dark"),
+      strut([0.014 * k, -0.04 * k, o.side * 0.03 * k], [0.01 * k, -o.l1 * 0.93, o.side * 0.035 * k], 0.008 * k, "dark"),
       ...ram([e * 0.058 * k, -0.092 * k, 0], [0, -o.l1, 0], arm, knee, 0.011 * k, 12),
       ...fine([box([0.026 * k, 0.02 * k, 0.04 * k], [e * 0.046 * k, -0.092 * k, 0], "dark")]),
     ],

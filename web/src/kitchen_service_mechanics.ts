@@ -109,6 +109,7 @@ const checkProduce = values.mode === "hybrid" && values.opening === "storage" &&
 const produce = props.cargo.get("produce")!;
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
 const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0,
+  waitedBesideTray: false, departureGapM: 0,
   clearRetreatM: 0, sinkSupport: undefined as {node?: string; normalZ: number; gapM: number} | undefined };
 let produceSetdown: {x: number; y: number} | undefined;
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
@@ -295,6 +296,17 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     const chassis = packet.robots.find(r => r.id === produceTrip.carrier)!.pose_blender_m;
     produceSetdown = {x: chassis.x, y: chassis.y};
   }
+  if (produceSetdown && !produceTrip.departureGapM) {
+    const id = produceTrip.carrier, release = cell.snapshot()!.releases.find(r => r.id === id && r.object === "produce");
+    if (release?.target && cadFleet.readToolFrame(id, wristPosition, wristRotation) && cadFleet.workContactReached(id, wristPosition, .055)) {
+      const nearby = contacts.world.gapsBetween({agent: id}, {agent: "produce"}, release.exit ? .25 : .025);
+      if (release.exit) {
+        const gap = Math.min(...nearby.map(c => c.gap_m));
+        assert(Number.isFinite(gap) && gap >= .055 / 2, "The opened hand must clear the tray before the chassis backs away");
+        produceTrip.departureGapM = gap;
+      } else if (nearby.length) produceTrip.waitedBesideTray = true;
+    }
+  }
   if (tick % 30 === 0) {
     cell.advanceCooking();
     witness = cell.snapshot()!;
@@ -470,6 +482,8 @@ if (checkProduce) {
   assert(produceTrip.maxTiltRad < Math.PI / 36, "Raw vegetables must travel within five degrees of level");
   assert(produceTrip.clearRetreatM > 0.20 && produceTrip.sinkSupport,
     "The opened hand and chassis must clear the tray while the actual sink steel supports it");
+  assert(produceTrip.waitedBesideTray && produceTrip.departureGapM > 0,
+    "The robot must open beside the seated tray and wait until the finger pads clear it");
   assert(final.history.some(h => h.id === "produce" && h.worker === produceTrip.carrier), "The grasping robot must deliver the tray");
 }
 if (checkBeans) {

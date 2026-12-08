@@ -85,6 +85,7 @@ interface Withdrawal {
   stance: FloorPoint;
   yaw: number;
   liftAttitude?: Quaternion;
+  loadUpInWrist?: Vector3;
   steps: Vector3[];
   index: number;
   exit?: FloorPoint;
@@ -675,6 +676,14 @@ export class MealWorkcell {
       if (motion.index === motion.steps.length) {
         const vis = this.options.cadFleet.visuals.get(id);
         if (vis) this.carryLocal.set(id, vis.container.worldToLocal(this.at.clone()));
+        if (vis && cargo === "produce" && lot.at === "cooler" && worker.archetype === "optimus") {
+          const wrist = new Quaternion();
+          const tray = this.props.cargo.get(cargo)!;
+          if (this.options.cadFleet.readToolFrame(id, this.at, wrist)) {
+            motion.loadUpInWrist = new Vector3(0, 1, 0).applyQuaternion(tray.getWorldQuaternion(new Quaternion()))
+              .applyQuaternion(wrist.invert());
+          }
+        }
         // Plan for the far corner of extended pans, trays and the quadruped arm through turns.
         const extended = worker.role === "arm-dog" || assignment.id === "load-veg" ||
           cargo === "broccoli-stock" || cargo === "side-dressing" || cargo === "side-pan" ||
@@ -963,8 +972,9 @@ export class MealWorkcell {
           toleranceM: 0.035,
         });}
     }
+    const openWidth = 0.055;
     const opened = worker.role === "cook" ||
-      this.options.cadFleet.workContactReached(worker.id, this.at, 0.055);
+      this.options.cadFleet.workContactReached(worker.id, this.at, openWidth);
     // Withdraw both pads before the first step raises the chassis. At the sink
     // the wrist also needs to clear the rim and faucet before backing up.
     if (!opened || release.clearFinger) return true;
@@ -973,10 +983,10 @@ export class MealWorkcell {
       if (!tray) return true;
       const handle = this.props.cargoGripWorld("produce", new Vector3(), worker.role);
       const away = handle && release.target.clone().sub(handle).setY(0).normalize();
-      // Once the entire hand has withdrawn beyond the bar, clear the remaining
-      // distance with the chassis. Folding the wrist further can meet its own cuff.
-      if (!handle || !away || this.at.clone().sub(handle).dot(away) < 0.055 ||
-          this.contacts.world.gapsBetween({agent: worker.id}, {agent: "produce"}, this.contacts.world.skin).length) return true;
+      // If every robot solid is over half the open jaw width from every part of the
+      // tray, the bar has cleared both pads. Back the chassis away with that open hand.
+      if (!handle || !away || this.at.clone().sub(handle).dot(away) <= this.contacts.world.skin ||
+          this.contacts.world.gapsBetween({agent: worker.id}, {agent: "produce"}, openWidth / 2).length) return true;
     }
     if (release.leftTarget) {
       const [x, y, z] = this.people.find(p => p.staff_id === worker.id)!.sockets.grip_L;
@@ -1802,10 +1812,13 @@ export class MealWorkcell {
       // Hold the accepted joint configuration while backing away with the pan.
       // Resolving the same grip again can rotate the vessel into the faucet.
       if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) continue;
-      // Hold the accepted loaded arm through the aisle. Resume reaching at the receiver.
+      // Keep the settled pinch. The waist motor can level the tray while the chassis turns.
       if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
           (a.id === "pasta-pass" && separation >= 1.20 ||
-            a.id === "produce" && withdraw.source === "cooler" && !this.options.controller.isTaskDocked(r.id))) continue;
+            a.id === "produce" && withdraw.source === "cooler" && !this.options.controller.isTaskDocked(r.id))) {
+        if (withdraw.loadUpInWrist) cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds);
+        continue;
+      }
       if (releasing?.exit && (releasing.job === "wash" || releasing.job === "produce" && releasing.station === "sink")) continue;
       const release = releasing?.retreatLocal && vis
         ? vis.container.localToWorld(releasing.retreatLocal.clone())

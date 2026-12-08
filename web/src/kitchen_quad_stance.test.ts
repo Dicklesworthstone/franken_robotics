@@ -1,5 +1,5 @@
 import {beforeAll, expect, test} from "bun:test";
-import {Matrix4, Quaternion, Vector3} from "three";
+import {Group, Matrix4, Quaternion, Vector3} from "three";
 import {makers, TROT, type Link, type Part} from "./figures/bodies";
 import {frames} from "./figures/envelope";
 import {QUAD_ARM} from "./figures/quad-arm";
@@ -7,8 +7,10 @@ import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
 import {ARCHETYPE_CATALOG, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
 import {BUILTIN_COMMISSARY, CommissaryFleetController} from "./kitchen/lie_fleet";
+import {ServiceContacts} from "./kitchen/meal_contacts";
 import {SOLE_FLOOR_MARGIN_M} from "./kitchen/sole_contact";
 import {bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap} from "./kitchen/spatial_contacts";
+import {driveStance, type LegSample} from "./kitchen/stance_drive";
 
 beforeAll(async () => { expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined(); });
 const idle = {source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0};
@@ -76,10 +78,12 @@ function tangentialTravel(a: Reading, b: Reading, radius: number) {
   return Math.hypot(after.x - before.x, after.z - before.z);
 }
 
-function maneuver(mode: Maneuver) {
+function maneuver(mode: Maneuver, turnSign = 1) {
   const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");
   const dog = fleet.robots.find(r => r.archetype_id === "quad-arm")!, id = dog.id;
   for (const peer of [...fleet.robots]) if (peer !== dog) fleet.removeRobot(peer.id);
+  // The opposite turn needs 2 m on the side facing the room's south wall.
+  if (turnSign < 0) dog.pose.t = [dog.pose.t[0], dog.pose.t[1] + 3, dog.pose.t[2]];
   if (mode === "wet") {
     // Centre all four native samples on the measured grease patch before the reverse.
     dog.pose.t = [7.35, 8.7, 0];
@@ -87,13 +91,15 @@ function maneuver(mode: Maneuver) {
   }
   const [x, y] = dog.pose.t, yaw = dog.yaw_rad;
   const reverse = mode === "reverse" || mode === "wet";
-  if (mode === "pivot") fleet.setTaskPath(id, [[x, y, 0]], "Turn at the shelf", {yaw: yaw + 1.35, toleranceM: 0.035, faceDockOnApproach: true});
+  if (mode === "pivot") fleet.setTaskPath(id, [[x, y, 0]], "Turn at the shelf", {yaw: yaw + turnSign * 1.35, toleranceM: 0.035, faceDockOnApproach: true});
   else if (mode !== "still") {
-    const direction = yaw + (reverse ? Math.PI : mode === "turn" ? 1.5 : 0);
+    const direction = yaw + (reverse ? Math.PI : mode === "turn" ? turnSign * 1.5 : 0);
     fleet.setTaskPath(id, [[x + 2 * Math.cos(direction), y + 2 * Math.sin(direction), 0]], "Cross the aisle",
       reverse ? {yaw, toleranceM: 0.035, faceDockOnApproach: true} : undefined);
   }
   const cad = new KitchenCadFleet();
+  const contacts = new ServiceContacts(new Group());
+  fleet.setMotionAcceptance((from, to) => contacts.patrol(cad, from, to));
   cad.sync(fleet.snapshot().robots, id, null, false);
   const rig = cad.visuals.get(id)!;
   const paws = rig.posed.filter(p => p.link.name.endsWith(".shank")).map(shank => {
@@ -105,17 +111,25 @@ function maneuver(mode: Maneuver) {
       const center = shank.node.localToWorld(new Vector3(...paw.p));
       return {center, rotation: shank.node.getWorldQuaternion(new Quaternion()), gap: center.y - paw.d[0]};
     };
-    return {shank, eye, pin, radius: paw.d[0], read, prior: read(), continuous: 0};
+    return {shank, eye, pin, shapes: bodyLinkShapes(shank.link), radius: paw.d[0], read, prior: read(), continuous: 0};
   });
   expect(paws).toHaveLength(4);
   let longStance = 0, plantedCount = 0, lifted = 0, minGap = Infinity, wetCount = 0, wetTravel = 0, peakSlip = 0, pinError = 0;
   let maxGroundStep = 0, peakYaw = 0, rootDistance = 0, finalYaw = yaw, signedDistance = 0, oldX = x, oldY = y;
+  let opposingShankGap = Infinity, clippedSteps = 0;
   for (let i = 1; i <= 94; i++) {
     const packet = fleet.step(1 / 32, idle), r = packet.robots[0]!;
     expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
     // The twelve driven leg axes belong to this same four-legged CAD body.
     expect(Object.keys(r.joints.leg_angles_rad ?? {}).length).toBe(12);
     cad.sync([r], id, null, false);
+    if (contacts.last!.agents.get(id)!.fraction < 1) clippedSteps++;
+    const shanks = paws.map(p => poseFromThreeMatrix(p.shank.node.matrixWorld));
+    for (const [i, a] of paws.entries()) for (const [j, b] of paws.entries()) {
+      if (!a.shank.link.name.includes(".left.") || !b.shank.link.name.includes(".right.")) continue;
+      for (const sa of a.shapes) for (const sb of b.shapes)
+        opposingShankGap = Math.min(opposingShankGap, solidGap(sa, shanks[i]!, sb, shanks[j]!).gap);
+    }
     const pos = r.pose_blender_m, contact = r.mechanics.contact;
     rootDistance += Math.hypot(pos.x - oldX, pos.y - oldY);
     signedDistance = (pos.x - x) * Math.cos(yaw) + (pos.y - y) * Math.sin(yaw);
@@ -143,7 +157,7 @@ function maneuver(mode: Maneuver) {
   }
   cad.sync([], "", null, false);
   return {longStance, plantedCount, lifted, minGap, wetCount, wetTravel, peakSlip, pinError, maxGroundStep,
-    peakYaw, rootDistance, signedDistance, finalYaw};
+    peakYaw, rootDistance, signedDistance, finalYaw, opposingShankGap, clippedSteps};
 }
 
 for (const mode of ["forward", "reverse", "turn", "pivot"] as const) {
@@ -152,6 +166,8 @@ for (const mode of ["forward", "reverse", "turn", "pivot"] as const) {
     expect(QUAD_ARM.cycle).toBeCloseTo(10 * TROT.period, 12);
     const r = maneuver(mode);
     expect(r.plantedCount).toBeGreaterThan(140);
+    expect(r.clippedSteps).toBe(0);
+    expect(r.opposingShankGap).toBeGreaterThan(0.005);
     // The moving turn briefly saturates the dry drive during acceleration.
     // Preserve that native result while checking only supported dry intervals above.
     if (mode === "turn") {
@@ -171,6 +187,68 @@ for (const mode of ["forward", "reverse", "turn", "pivot"] as const) {
     } else expect((mode === "reverse" ? -1 : 1) * r.signedDistance).toBeGreaterThan(1.4);
   });
 }
+
+test("the arm-dog turns and pivots to the right on planted paws without crossing the opposite shank", () => {
+  for (const mode of ["turn", "pivot"] as const) {
+    const r = maneuver(mode, -1);
+    expect(r.finalYaw).toBeLessThan(-1.2);
+    if (mode === "turn") expect(r.rootDistance).toBeGreaterThan(1.4);
+    else expect(r.rootDistance).toBeLessThan(0.00001);
+    expect(r.clippedSteps).toBe(0);
+    expect(r.opposingShankGap).toBeGreaterThan(0.005);
+    expect(r.plantedCount).toBeGreaterThan(140);
+    expect(r.longStance).toBeLessThan(0.008);
+    expect(r.maxGroundStep).toBeLessThan(0.002);
+  }
+});
+
+test("the flying front paw clears its planted partner through the original three 32 Hz pantry docking steps", () => {
+  // Chassis encoder readings and leg angles just before the two front paws met, 3.875 s from raw pantry dispatch.
+  const sample = (x: number, y: number, z: number, yaw: number, roll: number, pitch: number, time: number): LegSample =>
+    ({x, y, z, yaw, roll, pitch, time, blend: 1, brace: 0});
+  const start = sample(10.34889411, .98204909, -.00023636, .29477938, -.00614358, .00751913, 5.17666820);
+  let previous: LegSample & {angles: NonNullable<LegSample["angles"]>} = {...start, angles: {
+    "fore.left.hip": -.43532819, "fore.left.thigh": .79807675, "fore.left.shank": -1.13682595,
+    "fore.right.hip": .24359373, "fore.right.thigh": .94571607, "fore.right.shank": -1.64402834,
+    "hind.left.hip": -.17572385, "hind.left.thigh": -.84585753, "hind.left.shank": 1.66569568,
+    "hind.right.hip": .14258483, "hind.right.thigh": -.58758308, "hind.right.shank": 1.23855259,
+  }};
+  const nextPoses = [
+    sample(10.35631838, .98993117, -.00023372, .35571217, -.00633586, .00405947, 5.20360676),
+    sample(10.36392570, .99852591, -.00023542, .41664496, -.00656154, .00096443, 5.23054533),
+    sample(10.37162567, 1.00787010, -.00024068, .47757774, -.00682664, -.00172820, 5.25748389),
+  ];
+  const body = makers["quad-arm"]!(false), motors = {...previous.angles};
+  const links = body.links.map(l => l.name in motors ? {...l, turn: () => motors[l.name]!} : l);
+  const model = frames({...body, links}), root = new Matrix4();
+  const paw = (name: string) => {
+    const index = links.findIndex(l => l.name === name);
+    return {index, rubber: bodyLinkShapes(links[index]!).find(s => s.kind === "sphere")!};
+  };
+  const left = paw("fore.left.shank"), right = paw("fore.right.shank");
+  const relativeLift = () => {
+    const pose = model.pose(0, root);
+    return new Vector3(...right.rubber.c).applyMatrix4(pose[right.index]!).y -
+      new Vector3(...left.rubber.c).applyMatrix4(pose[left.index]!).y;
+  };
+  expect(relativeLift()).toBeGreaterThan(0.05);
+  let minimumGap = Infinity;
+  for (const next of nextPoses) {
+    const driven = driveStance("quad-arm", previous, next, 1 / 32, false);
+    for (let tick = 0; tick <= 16; tick++) {
+      for (const [name, angle] of Object.entries(driven)) {
+        const from = previous.angles[name]!;
+        motors[name] = from + (angle - from) * tick / 16;
+      }
+      const pose = model.pose(0, root);
+      minimumGap = Math.min(minimumGap, solidGap(left.rubber, poseFromThreeMatrix(pose[left.index]!),
+        right.rubber, poseFromThreeMatrix(pose[right.index]!)).gap);
+    }
+    previous = {...next, angles: driven};
+  }
+  expect(minimumGap).toBeGreaterThan(0.003);
+  expect(Math.abs(relativeLift())).toBeLessThan(0.005);
+});
 
 test("a settled parked arm-dog retains all four admitted material contacts", () => {
   const r = maneuver("still");

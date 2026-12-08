@@ -265,12 +265,19 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
         goal.q.copy(nominalQ);
         const stride = foot(u, gait)[0] * next.blend;
         const track = goal.p.dot(lateral);
-        const turn = steerSwing(goal.p, stride);
-        if (kind === "optimus" && turn) {
-          // A turning pelvis draws the swing ankle inward. Land at least as
-          // wide as its nominal track so the knee bearings can pass each other.
-          const correction = track - goal.p.dot(lateral);
-          if (side === 0 ? correction < 0 : correction > 0) goal.p.addScaledVector(lateral, correction);
+        let turn = steerSwing(goal.p, stride);
+        if (kind === "optimus" && da) {
+          // The standing leg turns across the body as the pelvis rotates over
+          // its planted shoe. Allow for the lateral sweep of half a stride
+          // from landing to midstance when choosing the other shoe's track.
+          const halfStanceTurn = Math.min(Math.PI / 2, Math.abs(da / clock) * gait.duty * gait.period / 2);
+          const outward = side === 0 ? -1 : 1;
+          const width = gait.stride / 2 * Math.sin(halfStanceTurn);
+          const missing = width - outward * (goal.p.dot(lateral) - track);
+          if (missing > 0) goal.p.addScaledVector(lateral, outward * missing);
+          // Toe-out remains possible. Pointing the arriving shoe across the
+          // other knee would put its flexed shin inside the supporting leg.
+          if (outward * turn > 0) turn = 0;
         }
         goal.q.premultiply(rotation.setFromAxisAngle(up, turn));
       } else goal.q.copy(nominalQ);

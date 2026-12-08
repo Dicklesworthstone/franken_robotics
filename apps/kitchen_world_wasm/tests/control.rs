@@ -238,9 +238,10 @@ fn the_g1_walks_three_metres_turns_ninety_degrees_and_stops() {
     walk_course("g1", 0.3, 0.5, 30.0);
 }
 
-// Not yet: Optimus walks 1–2 m but over-speeds (the DCM runs ahead of its reference) and falls.
+// Not yet: Optimus walks the 3 m (6.0 s, 0.53 m/s against 0.3 commanded, tilt under 0.5°, foot slip 3.9 mm) but falls
+// in the turn on the spot, about 26° in.
 #[test]
-#[ignore = "phase 2 target not met: Optimus over-speeds and falls within about 2.5 s"]
+#[ignore = "phase 2 target not met: Optimus walks 3 m too fast, then falls turning"]
 fn optimus_walks_three_metres_turns_ninety_degrees_and_stops() {
     walk_course("optimus", 0.3, 0.5, 30.0);
 }

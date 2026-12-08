@@ -359,6 +359,88 @@ test('a wrist-mounted load follows a chassis turn and catches a falling object a
   expect(free.get(falling)!.fraction).toBe(1);
 });
 
+test('the contacting Optimus axle ends can flex under a moving wrist and still stop on misalignment or another solid', () => {
+  const body = makers.optimus!(false), id = 'optimus-01';
+  for (const side of ['left', 'right']) {
+    const wrist = side + '.wrist.yaw', ring = side + '.hand.ring.mcp', little = side + '.hand.little.mcp';
+    const links = [ring, little].map(name => body.links.find(link => link.name === name)!);
+    const [a, b] = links.map(link => bodyLinkShapes(link)[0]!);
+    const axle = new Vector3(1, 0, 0), vertical = new Vector3(0, 0, 1);
+    const pose = (t: number, fault?: 'inward' | 'tilt') => {
+      const palm = planarPose(6.2, 13.05, .02 * t, 1.2 + .025 * t);
+      const result: Record<string, RigidPose> = {[wrist]: palm};
+      links.forEach((link, i) => {
+        const local = new Quaternion().setFromAxisAngle(axle, .28 + (i ? -.014 : .016) * t);
+        const xyz: [number, number, number] = [...link.at];
+        if (i && fault === 'tilt') local.premultiply(new Quaternion().setFromAxisAngle(vertical, .06 * t));
+        if (i && fault === 'inward') xyz[0] += .001 * t;
+        result[link.name] = composePose(palm, {p: xyz, q: [local.x, local.y, local.z, local.w]});
+      });
+      return result;
+    };
+    const move = (reverse = false, fault?: 'inward' | 'tilt', stop = false, remote?: 'first' | 'last' | 'contact') => {
+      const world = new SpatialContactWorld({slideIterations: 0});
+      const registerRemote = () => world.registerAgent({id: 'remote', kind: 'robot', frames: [{id: 'motor', parent: -1}],
+        links: [{id: 'motor', shapes: [{kind: 'sphere', c: [.2, 0, 0], r: .015}]}]});
+      if (remote === 'first') registerRemote();
+      const rig = {id, kind: 'robot' as const, frames: [{id: wrist, parent: -1}, {id: ring, parent: 0}, {id: little, parent: 0}],
+        links: [{id: wrist, shapes: []}, ...links.map(link =>
+          ({id: link.name, joint: {body: link.name, parent: wrist}, shapes: [bodyLinkShapes(link)[0]!]}))]};
+      world.registerAgent(rig);
+      if (stop) world.addFixture('steel', [{shape: {kind: 'box', c: [6.18, 12.94, 1.226], half: [.12, .12, .004]}}]);
+      const from = pose(reverse ? 1 : 0, fault), to = pose(reverse ? 0 : 1, fault);
+      world.setAgentPose(id, from[wrist]!, from);
+      const proposal = {id, root: {from: from[wrist]!, to: to[wrist]!},
+        links: Object.fromEntries(Object.keys(from).map(k => [k, {from: from[k]!, to: to[k]!}]))};
+      if (!remote) return world.resolve([proposal]).agents.get(id)!;
+      if (remote === 'contact') {
+        // A second slow wrist reaches a shelf before this free wrist finishes its step.
+        // Only the obstructed actor is clipped in the first pass.
+        const offset = planarPose(4, 0, 0);
+        const shift = (m: {from: RigidPose; to: RigidPose}) =>
+          ({from: composePose(offset, m.from), to: composePose(offset, m.to)});
+        world.registerAgent({...rig, id: 'neighbor'});
+        world.addFixture('neighbor shelf', [{shape: {kind: 'box', c: [10.18, 12.94, 1.226], half: [.12, .12, .004]}}]);
+        const other = {id: 'neighbor', root: shift(proposal.root),
+          links: Object.fromEntries(Object.entries(proposal.links).map(([name, value]) => [name, shift(value)]))};
+        const scene = world.resolve([proposal, other]);
+        expect(scene.agents.get('neighbor')!.contacts.some(c => c.b.fixture === 'neighbor shelf')).toBe(true);
+        return scene.agents.get(id)!;
+      }
+      // This independent rigid link sweeps 32 degrees on the far side of the room.
+      const spin = {from: planarPose(12, 5, 0, 1), to: planarPose(12, 5, .56, 1)};
+      if (remote === 'last') registerRemote();
+      const other = {id: 'remote', root: spin, links: {motor: spin}};
+      return world.resolve(remote === 'first' ? [other, proposal] : [proposal, other]).agents.get(id)!;
+    };
+    const from = pose(0), to = pose(1), mid = pose(.5);
+    const chord = (k: string) => interpolatePose({from: from[k]!, to: to[k]!}, .5);
+    expect(solidGap(a!, chord(ring), b!, chord(little)).gap).toBeLessThan(-.0000002);
+    expect(Math.abs(solidGap(a!, mid[ring]!, b!, mid[little]!).gap)).toBeLessThan(1e-10);
+    expect(move().fraction).toBe(1);
+    expect(move(true).fraction).toBe(1);
+    expect(move(false, undefined, false, 'contact').fraction).toBe(1);
+    for (const fault of ['inward', 'tilt'] as const) {
+      const jam = move(false, fault);
+      expect(jam.fraction).toBeLessThan(.05);
+      expect(jam.contacts.some(c => [c.a.link, c.b.link].includes(ring) && [c.a.link, c.b.link].includes(little))).toBe(true);
+    }
+    for (const remote of [undefined, 'first', 'last'] as const) {
+      expect(move(false, undefined, false, remote).fraction).toBe(1);
+      const wall = move(false, undefined, true, remote);
+      expect(wall.contacts.some(c => c.b.fixture === 'steel')).toBe(true);
+      expect(wall.fraction).toBeGreaterThan(.15);
+      expect(wall.fraction).toBeLessThan(.8);
+      expect(Math.abs(solidGap(a!, wall.links[ring]!, b!, wall.links[little]!).gap)).toBeLessThan(1e-10);
+      const actual = pose(wall.fraction);
+      for (const name of [ring, little]) {
+        const delta = wall.links[name]!.p.map((x, i) => x - actual[name]!.p[i]!);
+        expect(Math.hypot(...delta)).toBeLessThan(1e-11);
+      }
+    }
+  }
+});
+
 test('the drawn neighbours of every Optimus proximal finger have clearance throughout independent flexion', () => {
   const body = makers.optimus!(false), point = new Vector3();
   for (const side of ['left', 'right']) {

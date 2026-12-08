@@ -1091,6 +1091,7 @@ interface AgentState {
   planar: boolean;
   links: Map<string, ShapeRec[]>;
   joints: Map<string, NonNullable<ContactLinkDef['joint']>>;
+  frameParents: Map<string, string>;
   /** Largest distance of any of a link's solids from the link origin. */
   reach: Map<string, number>;
   committed: Map<string, RigidPose> | null;
@@ -1121,6 +1122,8 @@ interface Body {
   joint?: ContactLinkDef['joint'];
   /** Shared-frame displacement, calculated once for overlapping internal pairs. */
   displacement?: RigidPose;
+  parentMotion?: LinkMotion;
+  localMotion?: LinkMotion;
 }
 interface Group {
   id: string;
@@ -1128,6 +1131,7 @@ interface Group {
   moving: boolean;
   /** Fraction of this pass's motion executed. */
   s: number;
+  siblingPlane?: boolean;
   bodies: number[];
   contacts: ContactPoint[];
 }
@@ -1429,6 +1433,7 @@ export class SpatialContactWorld {
       planar: def.planar ?? (def.kind === 'human' || def.kind === 'robot'),
       links,
       joints,
+      frameParents: new Map(def.frames?.flatMap(f => f.parent < 0 ? [] : [[f.id, def.frames![f.parent]!.id] as const])),
       reach,
       committed: prior?.committed ?? null,
       committedRoot: prior?.committedRoot ?? null,
@@ -1870,8 +1875,25 @@ export class SpatialContactWorld {
     };
     const fraction = new Map<string, number>();
     const contacts = new Map<string, ContactPoint[]>();
-    const direct = pieces === 1 ? this.buildPass(groupIds, id => motions.get(id)!, byId, stats) : null;
-    if (direct) this.runPass(direct, 0, stats);
+    let direct = pieces === 1 ? this.buildPass(groupIds, id => motions.get(id)!, byId, stats) : null;
+    if (direct) {
+      this.runPass(direct, 0, stats);
+      // An external stop part way through a small step still needs the true mounted axle positions.
+      if (direct.groups.some(g => g.siblingPlane && g.s > 0 && g.s < 1)) direct = null;
+    }
+    if (!direct) {
+      // Another robot's faster motor or an earlier impact puts every participant on an
+      // intermediate clock. The world-space chord between two axle ends cuts through their caps.
+      for (const p of proposals) {
+        const frames = this.mustAgent(p.id).def.frames;
+        if (!frames || arcs.has(p.id)) continue;
+        const arc = jointArc(p, frames, true);
+        if (arc) {
+          arcs.set(p.id, arc);
+          pieces = Math.max(pieces, arc.pieces);
+        }
+      }
+    }
     const pass = direct ?? this.sweepJointArcs(groupIds, byId, configuration, pieces, stats);
     const all = pass.found;
     const accepted = new Map<string, GroupPose>();
@@ -2024,6 +2046,11 @@ export class SpatialContactWorld {
       L.shapes.forEach((sl, sj) => {
         if (sv.bearings?.has(sl)) return;
         if (!overlaps(boxV, L.shapeAabbs[sj]!)) return;
+        if (V.agentId === L.agentId && V.parentMotion && V.parentMotion === L.parentMotion &&
+          sv.cv.kind === K_CYL && sl.cv.kind === K_CYL && keepAxialPlane(V, sv, L, sl)) {
+          g.siblingPlane = true;
+          return;
+        }
         if (this.ignored.length && this.exempt(sv, sl)) return;
         const pair: ShapePair = {bi: vi, si, bj: li, sj, solid: null, tau: NaN, initialOverlap: false};
         if (this.compliance.length) {
@@ -2047,6 +2074,8 @@ export class SpatialContactWorld {
     for (const id of groupIds) {
       const a = this.agents.get(id)!;
       const m = motionOf(id, groups.length);
+      const supplied = (movers.get(id) as AgentProposal | undefined)?.links;
+      const fullHierarchy = supplied && a.def.frames?.every(frame => supplied[frame.id]);
       const g: Group = {id, kinematic: a.kinematic, moving: false, s: 1, bodies: [], contacts: []};
       const addBody = (agentId: string, linkId: string, shapes: ShapeRec[], lm: LinkMotion, reach: number) => {
         const dp: Vec3 = [lm.to.p[0] - lm.from.p[0], lm.to.p[1] - lm.from.p[1], lm.to.p[2] - lm.from.p[2]];
@@ -2072,8 +2101,10 @@ export class SpatialContactWorld {
         const sign = shortestTurnSign(lm.from.q, lm.to.q, quatDot(lm.from.q, lm.to.q));
         const axis: Vec3 = theta > 0 && tl > 1e-15 ? [sign * turn[0] / tl, sign * turn[1] / tl, sign * turn[2] / tl] : [0, 0, 0];
         g.bodies.push(bodies.length);
+        const agent = this.agents.get(agentId)!, parent = agent.frameParents.get(linkId);
         bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, theta, reach, aabb, shapeAabbs, axis,
-          linkId, agentId, joint: this.agents.get(agentId)!.joints.get(linkId)});
+          linkId, agentId, joint: agent.joints.get(linkId),
+          parentMotion: fullHierarchy && parent && agentId === id ? m.links.get(parent) : undefined});
       };
       for (const [linkId, lm] of m.links) addBody(id, linkId, a.links.get(linkId)!, lm, a.reach.get(linkId)!);
       for (const [vid, lm] of m.carried) {
@@ -2559,6 +2590,39 @@ export class SpatialContactWorld {
 
 /* ---------- Pass helpers ---------- */
 
+/** In their moving common parent, the interpolated joint origins move linearly. A
+ * separating plane through two sleeve ends remains separating under any spin about
+ * its normal. Independently tilting either sleeve reduces the bound below. */
+function keepAxialPlane(A: Body, a: ShapeRec, B: Body, b: ShapeRec): boolean {
+  const local = (body: Body) => body.localMotion ??= {
+    from: composePose(invertPose(body.parentMotion!.from), body.from),
+    to: composePose(invertPose(body.parentMotion!.to), body.to),
+  };
+  const first = local(A), second = local(B);
+  const n: Vec3 = [second.from.p[0] - first.from.p[0], second.from.p[1] - first.from.p[1],
+    second.from.p[2] - first.from.p[2]];
+  const distance = Math.hypot(...n);
+  if (distance < 1e-9) return false;
+  for (let i = 0; i < 3; ++i) n[i]! /= distance;
+  const projection = (v: number[]) => n[0] * v[0]! + n[1] * v[1]! + n[2] * v[2]!;
+  const extent = (motion: LinkMotion, shape: ShapeRec, sign: number) => {
+    const p: number[] = [], from: number[] = [], to: number[] = [];
+    qRotInv(motion.from.q, ...n, from);
+    qRotInv(motion.to.q, ...n, to);
+    // For a shortest slerp the chord swept by a unit direction grows monotonically
+    // through the step. Support in any intervening direction moves at most R times
+    // the full chord, including the centre offset and all material of the sleeve.
+    const chord = Math.hypot(to[0]! - from[0]!, to[1]! - from[1]!, to[2]! - from[2]!);
+    supportCore(shape.cv, sign * from[0]!, sign * from[1]!, sign * from[2]!, p, 0);
+    return sign * (from[0]! * p[0]! + from[1]! * p[1]! + from[2]! * p[2]!) +
+      shape.cv.radius + shape.reach! * chord;
+  };
+  const separation = Math.min(distance, projection(second.to.p) - projection(first.to.p));
+  const error = 16 * Number.EPSILON * Math.max(1, ...A.from.p.map(Math.abs), ...B.from.p.map(Math.abs),
+    ...A.to.p.map(Math.abs), ...B.to.p.map(Math.abs));
+  return separation - extent(first, a, 1) - extent(second, b, -1) >= -error;
+}
+
 /** On a fixed separating plane, translating link origins have zero acceleration.
  * Every pair of material points has projected acceleration bounded by the sum K
  * of the two centripetal bounds. Its arc therefore stays above its chord minus
@@ -2806,9 +2870,9 @@ function clonePose(p: RigidPose): RigidPose {
 
 /** Interpolate motor rotations in their parent frames, including a changing
  * chassis orientation. Intermediate axes without geometry still move their descendants. */
-function jointArc(proposal: AgentProposal, frames: NonNullable<ContactAgentDef['frames']>) {
+function jointArc(proposal: AgentProposal, frames: NonNullable<ContactAgentDef['frames']>, retainSmall = false) {
   // A joint's rotation is bounded by the sum of its child's and parent's world turns.
-  if (!frames.some(({id}) => {
+  if (!retainSmall && !frames.some(({id}) => {
     const m = proposal.links[id];
     return m && Math.abs(quatDot(m.from.q, m.to.q)) < JOINT_ARC_WORLD_COS;
   })) return;
@@ -2822,8 +2886,8 @@ function jointArc(proposal: AgentProposal, frames: NonNullable<ContactAgentDef['
     local.push(joint);
     largest = Math.max(largest, quatAngle(joint.from.q, joint.to.q));
   }
-  const pieces = Math.ceil(largest / JOINT_ARC_INTERVAL);
-  if (pieces < 2) return;
+  const pieces = Math.max(1, Math.ceil(largest / JOINT_ARC_INTERVAL));
+  if (pieces < 2 && !retainSmall) return;
   const at = (t: number) => {
     const world: RigidPose[] = [];
     return new Map(frames.map((f, i) => {

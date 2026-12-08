@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Group, Scene, Vector3 } from "three";
+import { Box3, Group, Mesh, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -8,6 +8,8 @@ import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/l
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
+import { StockpotInlet } from "./kitchen/meal_pot_filler";
+import { stockpotOpening } from "./kitchen/meal_pour";
 import {
   KitchenMealService,
   mealStations,
@@ -39,7 +41,7 @@ const { createKitchenMovers, addRichKitchenProps }: {
 async function transfer(
   job: "soup-water" | "broth" | "beans-in",
   preset: "p50" | "p95",
-  fault?: "lid" | "no-rest" | "lost-rest",
+  fault?: "lid" | "parked-lid" | "no-rest" | "lost-rest",
   sameRoom?: { props?: MealProps; batch?: KitchenMealService },
 ) {
   const covered = fault === "lid", first = job === "soup-water";
@@ -173,10 +175,11 @@ async function transfer(
       hand = f.sockets.pinch_grip_R,
       palm = new Vector3(hand[0], hand[2], -hand[1]);
     if (approach < 2 && aim.distanceTo(palm) < 0.065) approach++;
-    if (covered) {
+    if (covered || fault === "parked-lid") {
       const lid = props.root.getObjectByName("asset_nsf_stockpot_20qt_lid")!;
       expect(lid).toBeDefined();
       lid.visible = true;
+      if (fault === "parked-lid" && tick === 0) lid.position.x += 0.4;
     }
     const support = (tool: string, holder: string, fixture: string) =>
       contacts.supportsPlacement(tool, holder, fixture);
@@ -261,6 +264,10 @@ async function transfer(
     }
     const duplicate = adds.observe(b, a, f, dt, support)!;
     expect(duplicate).toEqual(receipt);
+    if (report.flowKgS > 0) {
+      // Staff poses can be resampled between kitchen ticks.
+      expect(adds.observe(b, a, { ...f, time_s: f.time_s + dt / 2 }, dt, support)).toEqual(receipt);
+    }
     // A cook holding an already tilted, supported tin can stop moving. The
     // independent kitchen clock still carries the falling food and stove heat.
     b.advance(dt, [worker], "measured");
@@ -432,3 +439,106 @@ test(
   () => transfer("soup-water", "p95", "lid"),
   120_000,
 );
+test(
+  "water and beans enter the 20 qt kettle while its solid lid is parked beside it",
+  async () => {
+    await transfer("soup-water", "p50", "parked-lid");
+    await transfer("beans-in", "p95", "parked-lid");
+  },
+  120_000,
+);
+
+test("a whole bean grazing the raised original lid stops before it reaches the inlet", async () => {
+  const batch = new KitchenMealService(st, lab, "human");
+  const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+  const pot = props.physical(batch).find((p) => p.id === "stockpot-soup")!.mesh;
+  const opening = stockpotOpening(pot, "20qt"), inlet = new StockpotInlet(pot, opening);
+  const lid = opening.lid;
+  lid.visible = true;
+  lid.position.y += .20;
+  inlet.update();
+  const box = new Box3().setFromObject(lid, true), edge = new Vector3(-Infinity, 0, 0), p = new Vector3();
+  lid.traverse((n) => {
+    if (!(n instanceof Mesh)) return;
+    const positions = n.geometry.getAttribute("position");
+    for (let i = 0; i < positions.count; i++) {
+      p.fromBufferAttribute(positions, i).applyMatrix4(n.matrixWorld);
+      if (p.x > edge.x) edge.copy(p);
+    }
+  });
+  const radius = .007;
+  for (const [gap, hits] of [[radius / 2, true], [radius * 1.5, false]] as const) {
+    const from = new Vector3(edge.x + gap, box.max.y + .02, edge.z), to = from.clone();
+    to.y = box.min.y - .025;
+    expect(to.y).toBeGreaterThan(opening.mouth.y);
+    const passage = inlet.trace(
+      {},
+      from,
+      to,
+      new Vector3(1, 0, 0),
+      new Vector3(0, 0, 1),
+      radius,
+      false,
+      1 / 30,
+    );
+    expect(passage).toEqual({ received: 0, lost: Number(hits), finished: hits });
+  }
+});
+
+test("a slanting jet crosses the same measured soup rim at coarse and optical step sizes", async () => {
+  const batch = new KitchenMealService(st, lab, "human");
+  const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+  const pot = props.physical(batch).find((p) => p.id === "stockpot-soup")!.mesh;
+  const opening = stockpotOpening(pot, "20qt"), inlet = new StockpotInlet(pot, opening);
+  opening.lid.visible = false;
+  inlet.update();
+  const vertices = opening.body.geometry.getAttribute("position"), inner: Vector3[] = [];
+  for (let i = 0; i < vertices.count; i++) {
+    const at = opening.body.localToWorld(new Vector3().fromBufferAttribute(vertices, i));
+    const radius = Math.hypot(at.x - opening.mouth.x, at.z - opening.mouth.z);
+    if (Math.abs(radius - .955 * opening.radius) < 1e-5) inner.push(at);
+  }
+  const throat = Math.max(...inner.map((p) => p.y));
+  const edge = inner.filter((p, i) =>
+    Math.abs(p.y - throat) < 1e-5 && !inner.slice(0, i).some((q) => q.distanceToSquared(p) < 1e-12)
+  )
+    .sort((p, q) =>
+      Math.atan2(p.z - opening.mouth.z, p.x - opening.mouth.x) -
+      Math.atan2(q.z - opening.mouth.z, q.x - opening.mouth.x)
+    );
+  expect(edge).toHaveLength(20);
+  const midpoint = edge[0]!.clone().lerp(edge[1]!, .5);
+  const normal = new Vector3(midpoint.x - opening.mouth.x, 0, midpoint.z - opening.mouth.z).normalize();
+  const g = 9.80665, h = .04, vy = -.16, vx = .5;
+  const crossingTime = (vy + Math.sqrt(vy * vy + 2 * g * h)) / g;
+  for (const [offset, expected] of [[-.008, 1], [0, .5], [.008, 0]] as const) {
+    const start = midpoint.clone().addScaledVector(normal, offset - vx * crossingTime);
+    start.y += h;
+    const at = (t: number) => {
+      const p = start.clone().addScaledVector(normal, vx * t);
+      p.y += vy * t - g * t * t / 2;
+      return p;
+    };
+    for (const dt of [1 / 8, 1 / 32, 1 / 240]) {
+      const passage = {};
+      let received = 0, lost = 0;
+      for (let t = 0; t < .14; t += dt) {
+        const part = inlet.trace(
+          passage,
+          at(t),
+          at(t + dt),
+          new Vector3(1, 0, 0),
+          new Vector3(0, 0, 1),
+          .0045,
+          true,
+          dt,
+        );
+        received += part.received;
+        lost += part.lost;
+        if (part.finished) break;
+      }
+      expect(received).toBe(expected);
+      expect(received + lost).toBe(1);
+    }
+  }
+});

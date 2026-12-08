@@ -1,4 +1,4 @@
-import { Mesh, Object3D, Raycaster, Vector3 } from "three";
+import { Box3, Mesh, Object3D, Raycaster, Triangle, Vector3 } from "three";
 import { stockpotOpening } from "./meal_pour";
 import type { ContactPoint } from "./spatial_contacts";
 
@@ -9,7 +9,8 @@ import type { ContactPoint } from "./spatial_contacts";
 const ratedKgS = 2.2 * 3.785411784 / 60, nozzleR = 0.0045, density = 1000;
 const maxStroke = 0.0006, seatDiameter = 0.016, supplyPa = 345000, discharge = 0.64;
 const skinSpring = 15000, returnSpring = 9000, supplyC = 18, gravity = 9.80665;
-type Parcel = { p: Vector3; v: Vector3; kg: number; blocked?: Uint8Array; blockedCount: number };
+export type InletPassage = { blocked?: Uint8Array; blockedCount?: number };
+type Parcel = InletPassage & { p: Vector3; v: Vector3; kg: number };
 // Equal-area samples across the bore resolve partial overlap with a facet or the lid.
 // Opposite pairs keep a jet exactly bisected by one straight edge half in and half out.
 const bore: [number, number][] = [];
@@ -32,41 +33,26 @@ export interface PotFillReading {
   supplyC: number;
 }
 
-export class PastaPotFiller {
-  private state: PotFillReading = this.empty();
-  private parcels: Parcel[] = [];
-  private chargeEndKg = 0;
-  private wasPressed = false;
-  private readonly opening;
+/** Follow a parcel to the inner wall of the actual catalog vessel, including a displaced lid. */
+export class StockpotInlet {
   private readonly mouthLocal: Vector3;
-  private readonly capX: number;
-  private readonly capRadius: number;
-  private readonly tubeEnd: Vector3;
-  private readonly fillAxis = new Vector3();
-  private readonly normal = new Vector3();
-  private readonly origin = new Vector3();
   private readonly local = new Vector3();
   private readonly previous = new Vector3();
   private readonly direction = new Vector3();
-  private readonly center = new Vector3();
-  private readonly before = new Vector3();
   private readonly ray = new Raycaster();
   private readonly probe = new Vector3();
   private readonly cross = new Vector3();
-  private readonly right = new Vector3();
-  private readonly across = new Vector3();
+  private readonly end = new Vector3();
+  private readonly swept = new Box3();
+  private readonly bounds = new Box3();
+  private readonly triangle = new Triangle();
   private readonly normals: [number, number][] = [];
-
   constructor(
     private readonly pot: Object3D,
-    private readonly outlet: Mesh,
-    private readonly knob: Mesh,
-    private readonly jet: Mesh,
+    private readonly opening: ReturnType<typeof stockpotOpening>,
   ) {
-    this.opening = stockpotOpening(pot, "8qt");
     this.mouthLocal = pot.worldToLocal(this.opening.mouth.clone());
-    // The two upper rings form the rolled lip. The actual inner wall of the 8 qt
-    // catalog mesh meets it 6 mm below its crown at 95.5% of the outer radius.
+    // Measure the inner throat below the rolled lip, in the stockpot's own frame.
     const body = this.opening.body, position = body.geometry.getAttribute("position");
     const inner: Vector3[] = [];
     for (let i = 0; i < position.count; i++) {
@@ -79,7 +65,7 @@ export class PastaPotFiller {
       Math.abs(p.y - throatY) < 1e-5 &&
       !inner.slice(0, i).some((q) => p.distanceToSquared(q) < 1e-12)
     ).sort((a, b) => Math.atan2(a.z, a.x) - Math.atan2(b.z, b.x));
-    if (rim.length !== 20) throw new Error("Missing the 20 facets of the original 8 qt inner rim");
+    if (rim.length !== 20) throw new Error("Missing the 20 facets of the stockpot inner rim");
     for (let i = 0; i < rim.length; i++) {
       const a = rim[i]!,
         b = rim[(i + 1) % rim.length]!,
@@ -89,6 +75,174 @@ export class PastaPotFiller {
       this.normals.push([dz / length, -dx / length]);
     }
     this.mouthLocal.y += throatY;
+  }
+  update() {
+    this.pot.updateWorldMatrix(true, false);
+    if (this.opening.lid.visible) this.opening.lid.updateWorldMatrix(true, true);
+  }
+  /** Minimum distance from the finite segment to the original lid triangles.
+   * Includes faces, ends and edges, so an indivisible bean can clip the rolled lip. */
+  private foodHitsLid(from: Vector3, radius: number) {
+    const ray = this.ray.ray,
+      to = ray.at(this.ray.far, this.end),
+      r2 = radius * radius,
+      length2 = this.ray.far ** 2;
+    this.swept.makeEmpty().expandByPoint(from).expandByPoint(to).expandByScalar(radius);
+    let hit = false;
+    this.opening.lid.traverse((node) => {
+      if (hit || !(node instanceof Mesh)) return;
+      const geometry = node.geometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      if (!this.bounds.copy(geometry.boundingBox!).applyMatrix4(node.matrixWorld).intersectsBox(this.swept)) {
+        return;
+      }
+      const position = geometry.getAttribute("position"),
+        indices = geometry.index,
+        count = indices?.count ?? position.count;
+      const tri = this.triangle, p = this.probe;
+      const edge = (a: Vector3, b: Vector3) =>
+        ray.distanceSqToSegment(a, b, p) <= r2 && p.distanceToSquared(from) <= length2;
+      for (let i = 0; i < count; i += 3) {
+        tri.setFromAttributeAndIndices(
+          position,
+          indices?.getX(i) ?? i,
+          indices?.getX(i + 1) ?? i + 1,
+          indices?.getX(i + 2) ?? i + 2,
+        );
+        tri.a.applyMatrix4(node.matrixWorld);
+        tri.b.applyMatrix4(node.matrixWorld);
+        tri.c.applyMatrix4(node.matrixWorld);
+        if (
+          ray.intersectTriangle(tri.a, tri.b, tri.c, false, p) && p.distanceToSquared(from) <= length2 ||
+          tri.closestPointToPoint(from, p).distanceToSquared(from) <= r2 ||
+          tri.closestPointToPoint(to, p).distanceToSquared(to) <= r2 ||
+          edge(tri.a, tri.b) || edge(tri.b, tri.c) || edge(tri.c, tri.a)
+        ) {
+          hit = true;
+          break;
+        }
+      }
+    });
+    return hit;
+  }
+  /** Water can divide around an edge. A piece of food enters or hits as a whole.
+   * Lost and received are new fractions of the parcel's original mass on this step. */
+  trace(
+    passage: InletPassage,
+    from: Vector3,
+    to: Vector3,
+    right: Vector3,
+    across: Vector3,
+    radius: number,
+    divisible: boolean,
+    dt: number,
+  ) {
+    this.pot.worldToLocal(this.previous.copy(from)).sub(this.mouthLocal);
+    this.pot.worldToLocal(this.local.copy(to)).sub(this.mouthLocal);
+    const crossed = this.local.y <= 0 || to.y <= 0;
+    const entersPlane = crossed && this.previous.y >= 0 && this.local.y <= 0;
+    let end = 1;
+    if (entersPlane) {
+      const h = this.previous.y, chord = this.local.y - h;
+      // Gravity bends the path above its chord. Project that acceleration onto the throat normal.
+      const rise =
+        this.pot.worldToLocal(this.probe.copy(from).addScaledVector(worldUp, gravity * dt * dt / 2))
+          .sub(this.mouthLocal).y - h;
+      const b = chord + rise;
+      const root = Math.sqrt(Math.max(0, b * b + 4 * rise * h));
+      end = Math.min(
+        1,
+        Math.max(0, h === 0 && b <= 0 ? 0 : b > 0 && rise > 0 ? (b + root) / (2 * rise) : 2 * h / (root - b)),
+      );
+    }
+    const before = passage.blockedCount ?? 0;
+    const point = (out: Vector3, u: number) =>
+      out.copy(from).lerp(to, u).addScaledVector(worldUp, gravity * dt * dt * u * (1 - u) / 2);
+    if (this.opening.lid.visible && end > 0) {
+      // Split the ballistic arc so its chord deviates by at most 0.13 mm.
+      const steps = Math.max(1, Math.ceil(dt * end / .01));
+      for (let step = 0; step < steps; step++) {
+        point(this.cross, end * step / steps);
+        point(this.direction, end * (step + 1) / steps).sub(this.cross);
+        this.ray.far = this.direction.length();
+        if (!this.ray.far) continue;
+        this.direction.normalize();
+        if (!divisible) {
+          this.ray.set(this.cross, this.direction);
+          if (this.foodHitsLid(this.cross, radius)) return { received: 0, lost: 1, finished: true };
+          continue;
+        }
+        for (let i = 0; i < bore.length; i++) {
+          if (passage.blocked?.[i]) continue;
+          const [x, z] = bore[i]!, scale = radius / nozzleR;
+          this.probe.copy(this.cross).addScaledVector(right, x * scale).addScaledVector(across, z * scale);
+          this.ray.set(this.probe, this.direction);
+          if (!this.ray.intersectObject(this.opening.lid, true).length) continue;
+          (passage.blocked ??= new Uint8Array(bore.length))[i] = 1;
+          passage.blockedCount = (passage.blockedCount ?? 0) + 1;
+        }
+        if (passage.blockedCount === bore.length) break;
+      }
+    }
+    const blocked = passage.blockedCount ?? 0;
+    if (!crossed) {
+      return { received: 0, lost: (blocked - before) / bore.length, finished: blocked === bore.length };
+    }
+    let received = 0;
+    if (entersPlane) {
+      point(this.cross, end);
+      this.pot.worldToLocal(this.local.copy(this.cross)).sub(this.mouthLocal);
+      const clearance = this.opening.apothem -
+        Math.max(...this.normals.map(([x, z]) => x * this.local.x + z * this.local.z));
+      if (clearance >= radius) received = 1 - blocked / bore.length;
+      else if (divisible && clearance > -radius) {
+        let count = 0;
+        for (let i = 0; i < bore.length; i++) {
+          if (passage.blocked?.[i]) continue;
+          const [x, z] = bore[i]!, scale = radius / nozzleR;
+          this.probe.copy(this.cross).addScaledVector(right, x * scale).addScaledVector(across, z * scale);
+          this.pot.worldToLocal(this.probe).sub(this.mouthLocal);
+          if (
+            this.normals.every(([nx, nz]) => nx * this.probe.x + nz * this.probe.z <= this.opening.apothem)
+          ) count++;
+        }
+        received = count / bore.length;
+      }
+    }
+    return { received, lost: 1 - before / bore.length - received, finished: true };
+  }
+  remaining(passage: InletPassage) {
+    return 1 - (passage.blockedCount ?? 0) / bore.length;
+  }
+}
+const worldUp = new Vector3(0, 1, 0);
+
+export class PastaPotFiller {
+  private state: PotFillReading = this.empty();
+  private parcels: Parcel[] = [];
+  private chargeEndKg = 0;
+  private wasPressed = false;
+  private readonly inlet: StockpotInlet;
+  private readonly capX: number;
+  private readonly capRadius: number;
+  private readonly tubeEnd: Vector3;
+  private readonly fillAxis = new Vector3();
+  private readonly normal = new Vector3();
+  private readonly origin = new Vector3();
+  private readonly local = new Vector3();
+  private readonly previous = new Vector3();
+  private readonly direction = new Vector3();
+  private readonly center = new Vector3();
+  private readonly before = new Vector3();
+  private readonly right = new Vector3();
+  private readonly across = new Vector3();
+  constructor(
+    pot: Object3D,
+    private readonly outlet: Mesh,
+    private readonly knob: Mesh,
+    private readonly jet: Mesh,
+  ) {
+    this.inlet = new StockpotInlet(pot, stockpotOpening(pot, "8qt"));
     this.knob.geometry.computeBoundingBox();
     this.capRadius = this.knob.geometry.boundingBox!.max.x;
     this.capX = this.knob.position.x;
@@ -125,30 +279,6 @@ export class PastaPotFiller {
   }
   get active() {
     return this.parcels.length > 0 || this.state.valveTravelM > 0;
-  }
-
-  /** The original lid is a solid wherever the cook puts it. A hit below the inlet
-   * happens after the water has entered the pot and cannot be charged to spill. */
-  private strikeLid(parcel: Parcel, beforeEntry: number) {
-    const direction = this.direction.subVectors(parcel.p, this.before);
-    this.ray.far = direction.length() * beforeEntry;
-    if (this.ray.far <= 0) return;
-    direction.normalize();
-    let hits = 0;
-    for (let i = 0; i < bore.length; i++) {
-      if (parcel.blocked?.[i]) continue;
-      const [x, z] = bore[i]!;
-      this.probe.copy(this.before).addScaledVector(this.right, x).addScaledVector(this.across, z);
-      this.ray.set(this.probe, direction);
-      if (this.ray.intersectObject(this.opening.lid, true).length) {
-        (parcel.blocked ??= new Uint8Array(bore.length))[i] = 1;
-        hits++;
-      }
-    }
-    parcel.blockedCount += hits;
-    const lost = parcel.kg * hits / bore.length;
-    this.state.airborneKg -= lost;
-    this.state.spilledKg += lost;
   }
 
   /** The swept world reports overlap against the undeformed rubber surface. Axial load
@@ -199,54 +329,27 @@ export class PastaPotFiller {
       s.drawnKg += kg;
       s.airborneKg += kg;
     }
-    this.pot.updateWorldMatrix(true, false);
-    if (this.opening.lid.visible) this.opening.lid.updateWorldMatrix(true, true);
+    this.inlet.update();
     let keep = 0;
     for (const parcel of this.parcels) {
       this.before.copy(parcel.p);
-      this.previous.copy(this.before);
-      this.pot.worldToLocal(this.previous).sub(this.mouthLocal);
       parcel.p.addScaledVector(parcel.v, dt);
       parcel.p.y -= gravity * dt * dt / 2;
       parcel.v.y -= gravity * dt;
-      this.local.copy(parcel.p);
-      this.pot.worldToLocal(this.local).sub(this.mouthLocal);
-      const t = this.previous.y / (this.previous.y - this.local.y);
-      if (this.opening.lid.visible) {
-        this.strikeLid(parcel, this.local.y > 0 ? 1 : Math.max(0, Math.min(1, t)));
-        if (parcel.blockedCount === bore.length) continue;
-      }
-      // A parcel already below the inlet (e.g. someone lifts the pot above the nozzle)
-      // can only miss. The actual 20-sided rim must enclose the whole 9 mm stream.
-      if (this.local.y > 0 && parcel.p.y > 0) {
-        this.parcels[keep++] = parcel;
-        continue;
-      }
-      let fraction = 0;
-      if (this.previous.y >= 0 && t >= 0 && t <= 1) {
-        const x = this.previous.x + t * (this.local.x - this.previous.x);
-        const z = this.previous.z + t * (this.local.z - this.previous.z);
-        const clearance = this.opening.apothem - Math.max(...this.normals.map(([nx, nz]) => nx * x + nz * z));
-        if (clearance >= nozzleR && !parcel.blocked) fraction = 1;
-        else if (clearance > -nozzleR) {
-          this.cross.copy(this.before).lerp(parcel.p, t);
-          let admitted = 0;
-          for (let i = 0; i < bore.length; i++) {
-            if (parcel.blocked?.[i]) continue;
-            const [dx, dz] = bore[i]!;
-            this.probe.copy(this.cross).addScaledVector(this.right, dx).addScaledVector(this.across, dz);
-            this.pot.worldToLocal(this.probe).sub(this.mouthLocal);
-            if (
-              this.normals.every(([nx, nz]) => nx * this.probe.x + nz * this.probe.z <= this.opening.apothem)
-            ) admitted++;
-          }
-          fraction = admitted / bore.length;
-        }
-      }
-      s.receivedKg += parcel.kg * fraction;
-      const remaining = 1 - parcel.blockedCount / bore.length;
-      s.spilledKg += parcel.kg * (remaining - fraction);
-      s.airborneKg -= parcel.kg * remaining;
+      const part = this.inlet.trace(
+        parcel,
+        this.before,
+        parcel.p,
+        this.right,
+        this.across,
+        nozzleR,
+        true,
+        dt,
+      );
+      s.receivedKg += parcel.kg * part.received;
+      s.spilledKg += parcel.kg * part.lost;
+      s.airborneKg -= parcel.kg * (part.received + part.lost);
+      if (!part.finished) this.parcels[keep++] = parcel;
     }
     this.parcels.length = keep;
     if (!keep) s.airborneKg = 0;

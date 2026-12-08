@@ -19,6 +19,7 @@ import type { KitchenCadFleet } from "./body_mesh";
 import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
 import { visibleSolids } from "./meal_contacts";
 import { stockpotOpening } from "./meal_pour";
+import { type InletPassage, StockpotInlet } from "./meal_pot_filler";
 import {
   type KitchenMealService,
   type MealAssignment,
@@ -62,6 +63,7 @@ export interface SoupAdditionReceipt {
 }
 const emptyMass = (): SoupIngredientMass => ({ waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 });
 const up = new Vector3(0, 1, 0), unit = new Vector3(1, 1, 1), g = 9.80665;
+const acrossX = new Vector3(1, 0, 0), acrossZ = new Vector3(0, 0, 1);
 const metal = new MeshStandardMaterial({ color: 0xbbc2bf, metalness: 0.72, roughness: 0.34 });
 const black = new MeshStandardMaterial({ color: 0x394348, roughness: 0.63 });
 const localPoint = (p: readonly number[]) => new Vector3(p[0], p[2], -p[1]!);
@@ -121,7 +123,7 @@ function retainedVolume(radius: number, height: number, angle: number) {
   }
   return volume;
 }
-type Parcel = { p: Vector3; v: Vector3; kg: number; crossedRim?: boolean };
+type Parcel = InletPassage & { p: Vector3; v: Vector3; kg: number; crossedRim?: boolean };
 type Cup = {
   id: Food;
   rho: number;
@@ -367,6 +369,7 @@ function rubberTravel(geometry: BufferGeometry, padToLever: Matrix4) {
 export class SoupStockAdditions {
   readonly root = new Group();
   private readonly pot: ReturnType<typeof stockpotOpening>;
+  private readonly inlet: StockpotInlet;
   private readonly tap = new Group();
   private readonly stands = new Group();
   private readonly outlet: Vector3;
@@ -397,6 +400,7 @@ export class SoupStockAdditions {
   private explicitEmpty = false;
   constructor(baseTray: Object3D, beanTray: Object3D, soupPot: Object3D, private readonly dock: MealDock) {
     this.pot = stockpotOpening(soupPot, "20qt");
+    this.inlet = new StockpotInlet(soupPot, this.pot);
     const fwd = new Vector3(Math.cos(dock.yaw), 0, -Math.sin(dock.yaw)),
       along = new Vector3(Math.sin(dock.yaw), 0, Math.cos(dock.yaw)),
       mouth = this.pot.mouth;
@@ -886,10 +890,6 @@ export class SoupStockAdditions {
     const tally = enters ? cargo.received : cargo.spilled;
     tally[id] += kg;
   }
-  private inside(p: Vector3, clearance: number) {
-    const m = this.pot.mouth;
-    return Math.hypot(p.x - m.x, p.z - m.z) <= this.pot.apothem - clearance;
-  }
   private flight(
     v: Inventory,
     id: Ingredient,
@@ -898,19 +898,21 @@ export class SoupStockAdditions {
     clearance: number,
     bulkSurfaceY: number,
   ) {
-    const mouth = this.pot.mouth;
+    if (parcels.length) this.inlet.update();
     let keep = 0;
     for (const a of parcels) {
       const from = a.p.clone();
       a.p.addScaledVector(a.v, dt);
       a.p.y -= 0.5 * g * dt * dt;
       a.v.y -= g * dt;
-      if (!a.crossedRim && a.p.y <= mouth.y && a.v.y < 0) {
-        const crossing = from.y > mouth.y ? from.lerp(a.p, (from.y - mouth.y) / (from.y - a.p.y)) : from;
-        const entered = !this.pot.lid.visible && this.inside(crossing, clearance);
-        this.record(v, id, a.kg, entered);
-        if (!entered) continue;
-        a.crossedRim = true;
+      if (!a.crossedRim) {
+        const part = this.inlet.trace(a, from, a.p, acrossX, acrossZ, clearance, id === "waterKg", dt);
+        if (part.lost) this.record(v, id, a.kg * part.lost, false);
+        if (part.finished) {
+          if (!part.received) continue;
+          this.record(v, id, a.kg * part.received, true);
+          a.crossedRim = true;
+        }
       }
       // Crossing the rim changes inventory. A parcel continues falling visibly
       // until it enters the opaque bulk food whose heat balance now owns it.
@@ -1156,8 +1158,7 @@ export class SoupStockAdditions {
     if (!active || a.worker !== active.worker || active.worker !== f.staff_id) return null;
     if (
       this.explicitEmpty || dt === 0 || !Number.isFinite(f.time_s) || f.time_s < active.last ||
-      b.elapsedS < active.worldTime ||
-      f.time_s === active.last && b.elapsedS === active.worldTime || active.phase === "done"
+      b.elapsedS <= active.worldTime || active.phase === "done"
     ) {
       return this.receipt(v);
     }
@@ -1319,7 +1320,10 @@ export class SoupStockAdditions {
     if (!this.explicitEmpty) {
       if (meter) {
         remainingDose.waterKg = Math.max(0, meter.limit - meter.drawn);
-        airborne.waterKg = meter.parcels.reduce((kg, p) => kg + (p.crossedRim ? 0 : p.kg), 0);
+        airborne.waterKg = meter.parcels.reduce(
+          (kg, p) => kg + (p.crossedRim ? 0 : p.kg * this.inlet.remaining(p)),
+          0,
+        );
       }
       for (const c of v?.cups ?? []) {
         remainingDose[c.id] = (c.count - c.released) * c.individualKg;

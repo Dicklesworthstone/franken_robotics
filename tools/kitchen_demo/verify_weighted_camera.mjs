@@ -134,7 +134,8 @@ try {
     const fleet = k.getLatestState().robots;
     const r = fleet.find(entry => entry.id === s.focalRobot);
     return {
-      robot: r.id, archetype: r.archetype_id, renderer: s.rendererBackend, rendererFallbacks: s.rendererFallbacks,
+      robot: r.id, archetype: r.archetype_id, renderer: s.rendererBackend, rendererRoute: s.rendererRoute,
+      rendererFallbacks: s.rendererFallbacks,
       physics: s.physicsBackend, displayFps: s.fps, simulationRate: s.simSecondsPerWallSecond,
       cameraRender: s.cameraRender, opticalFallback: s.opticalFallback,
       generation: prediction.generation, applied, inferenceCount: s.fpvInferences,
@@ -195,6 +196,8 @@ try {
   assert(Math.abs(second.acceleration - (second.speed - result.speed) / duration) < 1e-6);
   assert(second.latentDelta > 0, 'Moving eye-camera windows must exhibit a measured change in pooled features');
   // The selected worker may already be docked. Observe a real steering change on a travelling robot as well.
+  // Three native eye renders can advance the service clock at 0.05x while the crew collects stock.
+  const motionTimeoutMs = result.rendererRoute === 'webgpu' ? 650_000 : 150_000;
   const moving = await page.waitForFunction(() => {
     const k = window.__KITCHEN_DEMO__, stats = k.getStats();
     for (const r of k.getLatestState().robots) {
@@ -206,7 +209,7 @@ try {
       return {robot: r.id, applied, steer, fusion: r.wm_fusion, raw: r.raw_subgoal_blender_m, target: r.desired_pose_blender_m};
     }
     return false;
-  }, undefined, {timeout: 150000});
+  }, undefined, {timeout: motionTimeoutMs});
   const movingReference = await moving.jsonValue();
   checkLieReference(movingReference, room);
   if (values.screenshot) {

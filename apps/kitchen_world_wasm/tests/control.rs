@@ -206,7 +206,7 @@ fn walk_course(name: &str, vx: f64, wz: f64, budget_s: f64) {
     println!("{name} walked {:.3} m forward, {:.3} m sideways in {t_walk:.2} s: speed after 2 s {speed:.3} m/s (command {vx}), mean CoM speed sample {mean_v:.3} m/s, rms speed error {rms:.3} m/s",
         p1[0] - p0[0], p1[1] - p0[1]);
     assert!(p1[0] - p0[0] >= 3.0, "{name} covered only {:.2} m", p1[0] - p0[0]);
-    assert!((speed - vx).abs() <= 0.15 * vx, "{name} walked at {speed:.3} m/s for a {vx} m/s command");
+    assert!(speed <= 1.05 * vx && speed >= 0.85 * vx, "{name} walked at {speed:.3} m/s for a {vx} m/s command");
     c.set_base_command(0.0, 0.0, wz);
     let mut turn_t = 0.0_f64;
     loop {
@@ -250,10 +250,7 @@ fn the_g1_walks_three_metres_turns_ninety_degrees_and_stops() {
     walk_course("g1", 0.3, 0.5, 30.0);
 }
 
-// Not yet: Optimus walks the 3 m (6.0 s, 0.53 m/s against 0.3 commanded, tilt under 0.5°, foot slip 3.9 mm) but falls
-// in the turn on the spot, about 26° in.
 #[test]
-#[ignore = "phase 2 target not met: Optimus walks 3 m too fast, then falls turning"]
 fn optimus_walks_three_metres_turns_ninety_degrees_and_stops() {
     walk_course("optimus", 0.3, 0.5, 30.0);
 }

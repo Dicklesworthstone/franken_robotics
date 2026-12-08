@@ -290,8 +290,10 @@ struct Biped {
     step_max: f64,
     step: Option<BStep>,
     landed: [[f64; 3]; 2],
-    /// Forward walking speed, low-pass filtered over 0.8 s, for step-length feedback.
+    /// Forward walking speed, low-pass filtered over 0.8 s, and the integral of its excess over the command [m], for
+    /// step-length feedback.
     v_walk: f64,
+    v_over: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -572,6 +574,7 @@ impl Controller {
                     step: None,
                     landed,
                     v_walk: 0.0,
+                    v_over: 0.0,
                 })
             }
             Kind::Quadruped => {
@@ -872,15 +875,18 @@ impl Controller {
                 let step_max = g.step_max;
                 let v_fwd = mv(&tr(&heading), com_vel)[0];
                 g.v_walk += (dt / 0.8).min(1.0) * (if moving { v_fwd } else { 0.0 } - g.v_walk);
-                let v_walk = g.v_walk;
+                // Integral of the overspeed (never of underspeed, so starting off winds nothing up).
+                g.v_over = if moving { (g.v_over + dt * (g.v_walk - cmd[0])).clamp(0.0, 0.3) } else { 0.0 };
+                let (v_walk, v_over) = (g.v_walk, g.v_over);
                 let plan = |stance: [f64; 3], side: f64, moving: bool| -> [f64; 3] {
                     if moving {
                         let dyaw = (cmd[2] * t_step).clamp(-0.35, 0.35);
                         let ym = stance[2] + 0.5 * dyaw;
-                        // Step length for the commanded speed less any measured overspeed (walking speed filtered
-                        // over 0.8 s; never more than commanded, so starting off is not rushed): without that feedback the G1 walked 15 % fast, its DCM running a little ahead
-                        // every step and each foothold lengthened to catch it.
-                        let v_plan = cmd[0] - (v_walk - cmd[0]).max(0.0) * cmd[0].signum();
+                        // Step length for the commanded speed less any measured overspeed and its integral (walking
+                        // speed filtered over 0.8 s; never more than commanded, so starting off is not rushed):
+                        // without that feedback the G1 walked 15 % fast, its DCM running a little ahead every step
+                        // and each foothold lengthened to catch it; with the excess alone, still 7–8 % fast.
+                        let v_plan = cmd[0] - ((v_walk - cmd[0]).max(0.0) + v_over) * cmd[0].signum();
                         let fx = (v_plan * t_step).clamp(-0.5 * step_max, step_max);
                         let fy = (cmd[1] * t_step).clamp(-0.5 * step_max, 0.5 * step_max);
                         let mut lat = side * w0 + fy;
@@ -961,21 +967,21 @@ impl Controller {
                     let (t_ss, t_ds) = (st.t_ss, g.t_ds);
                     // The DCM plan through a given next foothold `r1` and two more planned steps: returns the DCM at
                     // the end of this step's single support and at the end of its double support (see `dcm_plan`).
-                    // Stopping, the plan ends at rest between the two feet.
+                    // Walking or stopping, the plan has the same shape (two more steps, the stopping ones placed
+                    // beside the last, then rest between the last two feet), so a new command moves footholds but
+                    // never makes the reference jump: a jump at the stop command was what tipped Optimus over.
                     let plan_dcm = |r1: [f64; 3]| -> ([f64; 2], [f64; 2]) {
                         let mut r: Vec<[f64; 2]> = vec![r0, [r1[0], r1[1]]];
-                        if moving {
-                            let mut prev = r1;
-                            let mut side = side_of(s);
-                            for _ in 0..2 {
-                                let nxt = plan(prev, side, true);
-                                r.push([nxt[0], nxt[1]]);
-                                prev = nxt;
-                                side = -side;
-                            }
-                        } else {
-                            r[1] = [(r0[0] + r1[0]) * 0.5, (r0[1] + r1[1]) * 0.5];
+                        let mut prev = r1;
+                        let mut side = side_of(s);
+                        for _ in 0..2 {
+                            let nxt = plan(prev, side, moving);
+                            r.push([nxt[0], nxt[1]]);
+                            prev = nxt;
+                            side = -side;
                         }
+                        let n = r.len();
+                        r.push([(r[n - 2][0] + r[n - 1][0]) * 0.5, (r[n - 2][1] + r[n - 1][1]) * 0.5]);
                         dcm_plan(&r, t_ss, t_ds, omega)
                     };
                     // Step adjustment: the predicted DCM at touchdown, against the nominal plan's, moves the foothold.

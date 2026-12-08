@@ -322,6 +322,8 @@ try {
     minGapM: number; closestCommitted: CommittedPair | null;
   }>();
   let last = await stats(), lastLog = -Infinity;
+  const checkBoard = values.job === "board" && values.mode === "hybrid" && values.opening === "storage";
+  let boardCarrier: string | undefined;
   const traces = new Map<
     string,
     { x: number; y: number; job?: string; tick: number; firstSeq: number; latestSeq: number }
@@ -353,6 +355,11 @@ try {
     last = await stats();
     assert(!last.error, last.error);
     checkRenderer(last);
+    if (checkBoard) {
+      const held = last.meal.lots.produce.holder;
+      if (held && last.meal.assignments.some((a: {id: string; phase: string; worker: string}) =>
+        a.id === "board" && a.phase === "deliver" && a.worker === held)) boardCarrier = held;
+    }
     for (const {robot, a, b, aShape, bShape, gapM, trialGapM, committedGapM} of last.selfContacts ?? []) {
       assert(last.robotIds.includes(robot) && a && b && a !== b && Number.isFinite(gapM));
       const links = [a, b].sort(), key = [robot, ...links].join("/");
@@ -540,6 +547,22 @@ try {
     "The real kitchen solids and crew must participate",
   );
   if (values.job) assert(final.meal.completed.includes(values.job), "Did not complete " + values.job);
+  if (checkBoard) {
+    const wash = final.meal.history.find((step: {id: string}) => step.id === "wash");
+    const board = final.meal.history.find((step: {id: string}) => step.id === "board");
+    assert(wash && board && wash.atS < board.atS && boardCarrier === board.worker,
+      "The washed tray must travel in its carrier's grip from the sink to the board");
+    assert.equal(final.meal.lots.produce.at, "board");
+    assert.equal(final.meal.lots.produce.holder, null);
+    assert(!final.meal.releases.some((r: {id: string; object: string}) =>
+      r.id === wash.worker && r.object === "rinse-sprayer"), "The washer must finish withdrawing from the sprayer");
+    for (const [worker, prop] of [[wash.worker, "rinse-sprayer"], [board.worker, "produce"]]) {
+      const audit = final.meal.graspContacts.find((g: {worker: string; prop: string}) => g.worker === worker && g.prop === prop);
+      assert(audit?.enforced && audit.overlapTicks["pad-on-handle"] > 0, "Missing measured grip on " + prop);
+      assert.equal(audit.overlapTicks["past-give"], 0);
+      assert.equal(audit.overlapTicks.forbidden, 0);
+    }
+  }
   if (values.job === "knife" || values.complete && values.opening === "storage") {
     assert(final.meal.carrotCuts.strokes > 0 && final.meal.carrotCuts.fractureWorkJ > 0);
   }

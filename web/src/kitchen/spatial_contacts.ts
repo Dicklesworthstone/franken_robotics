@@ -563,6 +563,7 @@ export interface GapResult {
 
 /** Expansion steps of the penetration search: polytope cores settle in a few, curved ones are cut off here. */
 const EPA_MAX_ITERATIONS = 64;
+const SIMPLEX_FACES = [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 3, 1], [1, 2, 3, 0]] as const;
 
 class Gjk {
   // Simplex: up to four vertices of A-B with their A and B support points.
@@ -583,44 +584,38 @@ class Gjk {
     this.w[i] = ax - bx; this.w[i + 1] = ay - by; this.w[i + 2] = az - bz;
     this.n++;
   }
-  private readonly keptW = new Float64Array(12);
-  private readonly keptSa = new Float64Array(12);
-  private readonly keptSb = new Float64Array(12);
-  private keep(indices: number[], weights: number[]) {
-    const w = this.keptW, sa = this.keptSa, sb = this.keptSb;
-    for (let i = 0; i < 3 * this.n; i++) {
-      w[i] = this.w[i]!;
-      sa[i] = this.sa[i]!;
-      sb[i] = this.sb[i]!;
-    }
-    this.n = 0;
-    for (let k = 0; k < indices.length; k++) {
-      const i = 3 * indices[k]!;
-      const j = 3 * this.n;
-      for (let c = 0; c < 3; c++) {
-        this.w[j + c] = w[i + c]!;
-        this.sa[j + c] = sa[i + c]!;
-        this.sb[j + c] = sb[i + c]!;
+  private readonly activeWeights = new Float64Array(4);
+  private readonly faceWeights = new Float64Array(4);
+  private readonly edgeWeights = new Float64Array(4);
+  private keep(weights: Float64Array) {
+    let kept = 0;
+    for (let src = 0; src < this.n; src++) {
+      if (!(weights[src]! > 0)) continue;
+      if (kept !== src) {
+        for (let c = 0; c < 3; c++) {
+          const from = 3 * src + c, to = 3 * kept + c;
+          this.w[to] = this.w[from]!;
+          this.sa[to] = this.sa[from]!;
+          this.sb[to] = this.sb[from]!;
+        }
       }
-      this.lambda[this.n] = weights[k]!;
-      this.n++;
+      this.lambda[kept++] = weights[src]!;
     }
+    this.n = kept;
   }
-  /** Closest point of the triangle (i, j, k) of the simplex to the origin: [indices, weights, distSq]. */
-  private triangle(i: number, j: number, k: number): [number[], number[], number] {
+  /** Squared distance from the origin to the triangle with barycentric weights indexed by simplex vertex. */
+  private triangle(i: number, j: number, k: number, weights: Float64Array): number {
     const w = this.w;
     const ax = w[3 * i]!, ay = w[3 * i + 1]!, az = w[3 * i + 2]!;
     const bx = w[3 * j]!, by = w[3 * j + 1]!, bz = w[3 * j + 2]!;
     const cx = w[3 * k]!, cy = w[3 * k + 1]!, cz = w[3 * k + 2]!;
     const abx = bx - ax, aby = by - ay, abz = bz - az;
     const acx = cx - ax, acy = cy - ay, acz = cz - az;
-    const pt = (u: number, v: number, x: number): [number[], number[], number] => {
+    const pt = (u: number, v: number, x: number): number => {
       const px = u * ax + v * bx + x * cx, py = u * ay + v * by + x * cy, pz = u * az + v * bz + x * cz;
-      const idx: number[] = [], wts: number[] = [];
-      if (u > 0) { idx.push(i); wts.push(u); }
-      if (v > 0) { idx.push(j); wts.push(v); }
-      if (x > 0) { idx.push(k); wts.push(x); }
-      return [idx, wts, px * px + py * py + pz * pz];
+      weights.fill(0);
+      weights[i] = u; weights[j] = v; weights[k] = x;
+      return px * px + py * py + pz * pz;
     };
     const d1 = -(abx * ax + aby * ay + abz * az), d2 = -(acx * ax + acy * ay + acz * az);
     if (d1 <= 0 && d2 <= 0) return pt(1, 0, 0);
@@ -651,13 +646,18 @@ class Gjk {
     const sum = nx * nx + ny * ny + nz * nz;
     if (!(Math.abs(sum) > 1e-300)) {
       // Degenerate (collinear) triangle: the best of its edges.
-      const e = [this.segment(i, j), this.segment(j, k), this.segment(i, k)];
-      return e.reduce((best, cur) => (cur[2] < best[2] ? cur : best));
+      let best = this.segment(i, j, weights);
+      const other = this.edgeWeights;
+      const jk = this.segment(j, k, other);
+      if (jk < best) { best = jk; weights.set(other); }
+      const ik = this.segment(i, k, other);
+      if (ik < best) { best = ik; weights.set(other); }
+      return best;
     }
     const v = vb / sum, x = vc / sum;
     return pt(1 - v - x, v, x);
   }
-  private segment(i: number, j: number): [number[], number[], number] {
+  private segment(i: number, j: number, weights: Float64Array): number {
     const w = this.w;
     const ax = w[3 * i]!, ay = w[3 * i + 1]!, az = w[3 * i + 2]!;
     const dx = w[3 * j]! - ax, dy = w[3 * j + 1]! - ay, dz = w[3 * j + 2]! - az;
@@ -666,9 +666,9 @@ class Gjk {
     t = Math.min(1, Math.max(0, t));
     const px = ax + t * dx, py = ay + t * dy, pz = az + t * dz;
     const d = px * px + py * py + pz * pz;
-    if (t <= 0) return [[i], [1], d];
-    if (t >= 1) return [[j], [1], d];
-    return [[i, j], [1 - t, t], d];
+    weights.fill(0);
+    weights[i] = 1 - t; weights[j] = t;
+    return d;
   }
   /** Reduce the simplex to the subset supporting its closest point; false when the origin is enclosed. */
   private solve(): boolean {
@@ -677,21 +677,20 @@ class Gjk {
       return true;
     }
     if (this.n === 2) {
-      const [idx, wts] = this.segment(0, 1);
-      this.keep(idx, wts);
+      this.segment(0, 1, this.activeWeights);
+      this.keep(this.activeWeights);
       return true;
     }
     if (this.n === 3) {
-      const [idx, wts] = this.triangle(0, 1, 2);
-      this.keep(idx, wts);
+      this.triangle(0, 1, 2, this.activeWeights);
+      this.keep(this.activeWeights);
       return true;
     }
     // Tetrahedron: the origin is inside unless it lies beyond some face.
     const w = this.w;
-    const faces: Array<[number, number, number, number]> = [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 3, 1], [1, 2, 3, 0]];
-    let best: [number[], number[], number] | null = null;
+    let best = Infinity;
     let outside = false;
-    for (const [i, j, k, l] of faces) {
+    for (const [i, j, k, l] of SIMPLEX_FACES) {
       const ax = w[3 * i]!, ay = w[3 * i + 1]!, az = w[3 * i + 2]!;
       const ux = w[3 * j]! - ax, uy = w[3 * j + 1]! - ay, uz = w[3 * j + 2]! - az;
       const vx = w[3 * k]! - ax, vy = w[3 * k + 1]! - ay, vz = w[3 * k + 2]! - az;
@@ -701,13 +700,16 @@ class Gjk {
       const nn = Math.hypot(nx, ny, nz);
       // A face whose plane separates the origin from the fourth vertex (or a flat tetrahedron) is a candidate.
       if (sOrigin * sOther < 0 || Math.abs(sOther) <= 1e-14 * Math.max(nn, 1e-300)) {
+        const candidate = this.triangle(i, j, k, this.faceWeights);
+        if (!outside || candidate < best) {
+          best = candidate;
+          this.activeWeights.set(this.faceWeights);
+        }
         outside = true;
-        const cand = this.triangle(i, j, k);
-        if (!best || cand[2] < best[2]) best = cand;
       }
     }
-    if (!outside || !best) return false;
-    this.keep(best[0], best[1]);
+    if (!outside) return false;
+    this.keep(this.activeWeights);
     return true;
   }
 

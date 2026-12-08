@@ -1,16 +1,21 @@
 import { expect, test } from "bun:test";
+import { Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { makers } from "./figures/bodies";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
+import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
-import { type FloorPoint, mealStations } from "./kitchen/meal_service";
+import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
+import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { MealWorkcell } from "./kitchen/meal_workcell";
 import { SEPARATION_DOCK_M } from "./kitchen/meal_traffic";
-import { SpatialContactWorld, bodyLinkShapes, interpolatePose, solidGap, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
+import { SpatialContactWorld, bodyLinkShapes, interpolatePose, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
+import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
 const model = await Bun.file(new URL(assets + "scene3d.v1.json", import.meta.url)).json();
@@ -89,6 +94,95 @@ test("the loaded hotel rim strikes the fitted cabinet door on the recorded aisle
   const open = move({p: [from.p[0] - .04, from.p[1], from.p[2]], q: from.q});
   expect(open.fraction).toBe(1);
   expect(gap(open.root)).toBeGreaterThan(.040);
+}, 45_000);
+
+test("a released traffic reservation resumes the loaded aisle and a cook still occupying it stops the hotel", async () => {
+  const assets = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", assets)).arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures);
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  const props = await MealProps.load(stations, async id =>
+    (await loader.parseAsync(await Bun.file(new URL("meal/" + id + ".glb", assets)).arrayBuffer(), "")).scene);
+  const kitchen = await fittedKitchen(), scene = new Scene(), cad = new KitchenCadFleet();
+  scene.add(kitchen, cad.group);
+  const rigs = parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json", assets)).json());
+  const fleet = new CommissaryFleetController(room, "service");
+  const cell = new MealWorkcell({scene, manifest: model, controller: fleet, cadFleet: cad,
+    contacts: new ServiceContacts(kitchen)}, stations, rigs, lab, props);
+  cell.start("hybrid", "minestrone", batch);
+  // Native storage-start positions when chef-line makes way at 1474.033 s.
+  const start: FloorPoint = [12.374884971, 9.183072487];
+  const id = "optimus-01", robot = fleet.robots.find(r => r.id === id)!;
+  for (const [actor, x, y, yaw, parkX, parkY] of [
+    [id, ...start, 2.977453563, ...start],
+    ["g1-01", 12.758724803, 8.026224650, 1.546, 12.763247210, 8.046619271],
+    ["quad-arm-01", 7.162759971, 1.528204513, -3.08733031, 6.95, 1.55],
+  ] as const) {
+    const member = fleet.robots.find(r => r.id === actor)!;
+    member.pose = {t: [x, y, 0], q: quatFromRpy(0, 0, yaw)};
+    member.yaw_rad = yaw;
+    cell["waiting"].set(actor, [parkX, parkY]);
+  }
+  const crew = cell["crew"];
+  for (const [staff, preset, x, y, yaw] of [
+    ["chef-prep", "p50", 9.879357796, 5.919278702, 1.868716594],
+    ["chef-line", "p95", 11.068513821, 9.301857730, -3.141116108],
+  ] as const) {
+    crew.release(staff);
+    const root = {x, y, yaw};
+    crew.dispatch({staff_id: staff, seq: 10, preset, at: root, goal: root, activity: "walk"});
+  }
+  cell["people"] = crew.frames();
+  const job = {id: "pasta-pass", phase: "deliver", worker: id, station: "pass", progress: 0} as const;
+  batch.assignments.set(id, job);
+  Object.assign(batch.lots["pasta-pan"], {at: "pasta", kg: 1.790408291, holder: id});
+  const pan = props.cargo.get("pasta-pan")!;
+  pan.position.set(11.655355650, .966107729, -9.187308931);
+  pan.quaternion.set(-.000312520, .990620846, .000408233, .136638484);
+  cell["carryLocal"].set(id, new Vector3(.499057275, 1.048878190, -.190998085));
+  cell["withdrawals"].set(id, {job: job.id, source: "pasta", stance: [13.877967170, 8.632929792],
+    yaw: 0, index: 0, steps: [], cleared: true});
+  const radius = .958910781, maps: KitchenWalkMap[] = [];
+  for (let r = radius; r > .52; r -= .06) {
+    maps.push(new KitchenWalkMap(room.room_width_m, room.room_depth_m, fleet.map.static_aabbs, r, 1.85));
+  }
+  cell["loadedAisles"].set(id, {radius, maps, cookware: []});
+  const packet = fleet.snapshot();
+  cad.sync(packet.robots, id, null, false);
+  cell["observeTraffic"](1 / 6, packet);
+  const worker: MealWorker = {id, position: start, role: "humanoid", archetype: "optimus"};
+  cell["direct"](worker, job);
+  expect(cell["traffic"]!.current(id)?.state).toBe("go");
+  const goal: FloorPoint = [robot.goal_pos_m[0], robot.goal_pos_m[1]];
+  const loaded = cell["path"](start, goal, worker);
+  const cut = cell["routeAroundCrew"](worker, loaded);
+  expect(loaded[0]![0]).toBeCloseTo(11.70, 5);
+  expect(cut[1]![0]).toBeCloseTo(12.10, 5);
+  expect(cut[1]![1]).toBeCloseTo(10.50, 5);
+  expect(robot.active_path.map(([x, y]) => [x, y])).toEqual(loaded);
+
+  // Hold the P95 at the accepted torso pose on the intercepted sidestep. The same motor command
+  // that traverses free floor then strikes the lower torso before the first turn.
+  crew.release("chef-line");
+  const still = {x: 11.058486495, y: 9.303816140, yaw: -3.141116108};
+  crew.dispatch({staff_id: "chef-line", seq: 11, preset: "p95", at: still, goal: still, activity: "walk"});
+  const person = crew.propose(1 / 30).find(f => f.staff_id === "chef-line")!;
+  const motion = {
+    from: {p: [11.412495904, 9.087424691, .976988646], q: [-.002231335, .000436847, .997170553, .075137991]},
+    to: {p: [11.406868489, 9.086850510, .947783355], q: [-.024472281, -.000020377, .996841685, .075549736]},
+  } satisfies {from: RigidPose; to: RigidPose};
+  const check = (occupied: boolean) => {
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.registerAgent(vesselAgentDef("pasta-pan", [0, 0, 0], visibleSolids(pan)));
+    if (occupied) world.registerAgent(staffAgentDef("chef-line", person.volumes_from));
+    return world.resolve([...(occupied ? [staffProposal(person)] : []),
+      {id: "pasta-pan", root: motion, links: {body: motion}}]).agents.get("pasta-pan")!;
+  };
+  expect(check(false).fraction).toBe(1);
+  const blocked = check(true);
+  expect(blocked.fraction).toBeLessThan(.1);
+  expect(blocked.contacts.some(c => c.b.agent === "chef-line" && c.b.link === "torso_lower" ||
+    c.a.agent === "chef-line" && c.a.link === "torso_lower")).toBe(true);
 }, 45_000);
 
 test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear with a different motor step", async () => {

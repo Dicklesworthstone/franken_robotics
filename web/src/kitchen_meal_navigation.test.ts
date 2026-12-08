@@ -62,6 +62,35 @@ async function fittedKitchen() {
   return scene;
 }
 
+test("the loaded hotel rim strikes the fitted cabinet door on the recorded aisle turn and can withdraw", async () => {
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  const kitchen = await fittedKitchen(), fixture = "fx_holding_cab_2";
+  world.addFixturesFromGltf(kitchen, {skip: n => n.parent === kitchen && n.name !== fixture});
+  const door = world.fixtureSolids(fixture).find(s => s.shape === 5 && s.node === "asset_nsf_holding_cabinet_door_mesh")!;
+  const loader = new GLTFLoader(), props = await MealProps.load(mealStations(model.fixtures), async id =>
+    (await loader.parseAsync(await Bun.file(new URL("../static/kitchen/meal/" + id + ".glb", import.meta.url)).arrayBuffer(), "")).scene);
+  const pan = visibleSolids(props.cargo.get("pasta-pan")!);
+  const from: RigidPose = {p: [12.286992793, 11.060920369, .988494673],
+    q: [.009276656, -.030280708, .339165356, .940193535]};
+  const to: RigidPose = {p: [12.288553845, 11.061208448, .981088997],
+    q: [.002910970, -.028070734, .338411179, .940575055]};
+  const gap = (pose: RigidPose) => solidGap(pan[0]!, pose, door.solid, null).gap;
+  expect(gap(from)).toBeCloseTo(.000475977, 7);
+  expect(gap(interpolatePose({from, to}, .5))).toBeCloseTo(-.000296014, 7);
+  expect(gap(to)).toBeCloseTo(-.001068517, 7);
+  world.registerAgent(vesselAgentDef("hotel", [0, 0, 0], pan));
+  const move = (goal: RigidPose) => {
+    const motion = {from, to: goal};
+    return world.resolve([{id: "hotel", root: motion, links: {body: motion}}]).agents.get("hotel")!;
+  };
+  const blocked = move(to);
+  expect(blocked.fraction).toBeLessThan(.1);
+  expect(blocked.contacts.some(c => c.b.fixture === fixture && c.b.shape === door.shape)).toBe(true);
+  const open = move({p: [from.p[0] - .04, from.p[1], from.p[2]], q: from.q});
+  expect(open.fraction).toBe(1);
+  expect(gap(open.root)).toBeGreaterThan(.040);
+}, 45_000);
+
 test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear with a different motor step", async () => {
   const scene = await fittedKitchen();
   const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});

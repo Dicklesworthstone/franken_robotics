@@ -51,6 +51,7 @@ tray.rotation.set(0, 0, 0);
 tray.updateMatrixWorld(true);
 const anchor = tray.getObjectByName("meal_grip")!.getWorldPosition(new Vector3());
 const STEP_S = 1 / 30;
+const idleCamera = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
 
 test("the working index presses the exposed knobs and both kitchen-lab hand sizes can operate the rinse paddle", () => {
   const worker = "cook", fleet = { visuals: new Map(), saveWorkGrip: () => undefined };
@@ -284,6 +285,18 @@ test("the wet Optimus hand releases the sink while a distant arm-dog takes a fas
   cell.dispose();
 });
 
+function finishRecordedDrain(batch: KitchenMealService) {
+  for (const job of ["base", "water", "produce", "beans", "dry", "board-setup", "wash", "board", "soup-water",
+    "knife", "load-veg", "pasta-in", "drain"] as const) batch.completed.add(job);
+  // The storage-start drain left this measured mass of pasta, retained water and oil in the hotel.
+  const drain = {sourceWaterKg: 5.620823252, retainedWaterKg: 1.027670213, freeWaterInBasketKg: 0,
+    drainedWaterKg: 4.593153039, runoffKg: 3.513761137, basketFoodKg: 0, pastaInPanKg: 1.736408291,
+    oilInPanKg: .054, pastaSpilledKg: 0, oilSpilledKg: 0, spilledKg: 0, complete: true};
+  batch["drained"] = drain;
+  batch.pastaHotel.add(drain.pastaInPanKg - drain.retainedWaterKg + drain.oilInPanKg, drain.retainedWaterKg, 87);
+  batch.lots["pasta-pan"].kg = batch.pastaHotel.contentsKg;
+}
+
 test("the docked Optimus seizes the drained pasta hotel with opposing fingertips and takes its weight", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
@@ -313,25 +326,16 @@ test("the docked Optimus seizes the drained pasta hotel with opposing fingertips
     -.397968351, -.462163086, -.317340088, -.380808105];
   expect(cadFleet.restoreWorkGrip(robot.id, {...gait, hand: 1, activeMask: 2, angles: [gait.angles[0]!, left],
     waistPitch: -.035274792})).toBe(true);
-  for (const job of ["base", "water", "produce", "beans", "dry", "board-setup", "wash", "board", "soup-water",
-    "knife", "load-veg", "pasta-in", "drain"] as const) batch.completed.add(job);
-  // The actual completed drain left the measured retained water and oil with the pasta in this hotel.
-  const drain = {sourceWaterKg: 5.620823252, retainedWaterKg: 1.027670213, freeWaterInBasketKg: 0,
-    drainedWaterKg: 4.593153039, runoffKg: 3.513761137, basketFoodKg: 0, pastaInPanKg: 1.736408291,
-    oilInPanKg: .054, pastaSpilledKg: 0, oilSpilledKg: 0, spilledKg: 0, complete: true};
-  batch["drained"] = drain;
-  batch.pastaHotel.add(drain.pastaInPanKg - drain.retainedWaterKg + drain.oilInPanKg, drain.retainedWaterKg, 87);
+  finishRecordedDrain(batch);
   const lot = batch.lots["pasta-pan"];
-  lot.kg = batch.pastaHotel.contentsKg;
   batch.assignments.set(robot.id, {id: "pasta-pass", worker: robot.id, station: "pasta", phase: "collect", progress: 0});
-  const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
   localProps.update(batch);
   const pan = localProps.cargo.get("pasta-pan")!, at = new Vector3();
   const seatedHeight = pan.getWorldPosition(at).y;
   let gripError: number | undefined, opposedFrames = 0, hipStops = 0;
   for (let i = 0; i < 310 && !packet.robots[0]!.payload; i++) {
     cell.beforeStep(STEP_S, packet);
-    packet = controller.step(STEP_S, idle);
+    packet = controller.step(STEP_S, idleCamera);
     cell.afterStep(packet);
     const step = contacts.last!.agents.get(robot.id)!;
     if (step.fraction < .1 && step.contacts.some(c => c.a.link === "left.hip.pitch" && c.b.link === "left.hand.middle.pip")) hipStops++;
@@ -383,7 +387,7 @@ test("the old loaded reach would push the fitted left shoulder into the waist ho
   expect(result.contacts.some(c => c.a.link === waist && c.b.link === shoulder)).toBe(true);
 });
 
-test("the loaded Optimus retains its opposed grasp through the turn onto the pasta pass", async () => {
+async function driveLoadedPastaToPass() {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
@@ -406,9 +410,9 @@ test("the loaded Optimus retains its opposed grasp through the turn onto the pas
   const dock: [number, number] = [5.891, 13.221500006];
   controller.setTaskPath(robot.id, [[5.631192379, 13.071500006, 0], [...dock, 0]], "Carry covered pasta pan to service",
     {yaw: Math.PI / 2, toleranceM: .008});
-  batch.pastaHotel.add(.762738078, 1.027670213, 74);
+  finishRecordedDrain(batch);
   const lot = batch.lots["pasta-pan"];
-  Object.assign(lot, {at: "pasta", kg: batch.pastaHotel.contentsKg, holder: robot.id});
+  Object.assign(lot, {at: "pasta", holder: robot.id});
   controller.setPayload(robot.id, lot.kg + .82, [.490018157, .221405178, 1.028584506]);
   let packet = controller.snapshot();
   cadFleet.sync(packet.robots, robot.id, null, false);
@@ -430,11 +434,10 @@ test("the loaded Optimus retains its opposed grasp through the turn onto the pas
   cell["claimedTarget"].set(robot.id, new Vector3(5.751, 1, -13.721500006));
   cell["intermediate"].set(robot.id, new Vector3(5.891, 1.14, -13.421500006));
   cell["handStages"].set(robot.id, {key: "pasta-pass/deliver", step: 2});
-  const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
   const initialPan = pan.getWorldPosition(new Vector3());
   let waistHits = 0, lostGrips = 0, ticks = 0, maxEffort = 0;
   while (ticks++ < 420 && !controller.isTaskDocked(robot.id)) {
-    packet = controller.step(STEP_S, idle);
+    packet = controller.step(STEP_S, idleCamera);
     cell.afterStep(packet);
     const step = contacts.last!.agents.get(robot.id)!;
     if (step.fraction < 1 && step.contacts.some(c => c.a.link === "waist.pitch" && c.b.link === "left.shoulder.roll")) waistHits++;
@@ -444,6 +447,11 @@ test("the loaded Optimus retains its opposed grasp through the turn onto the pas
       maxEffort = Math.max(maxEffort, Math.abs(ratio));
     }
   }
+  return {cell, batch, controller, cadFleet, contacts, robot, dock, pan, lot, packet, initialPan, waistHits, lostGrips, maxEffort};
+}
+
+test("the loaded Optimus retains its opposed grasp through the turn onto the pasta pass", async () => {
+  const {cell, controller, robot, dock, pan, lot, packet, initialPan, waistHits, lostGrips, maxEffort} = await driveLoadedPastaToPass();
   expect(waistHits).toBe(0);
   expect(controller.isTaskDocked(robot.id)).toBe(true);
   expect(Math.hypot(robot.pose.t[0] - dock[0], robot.pose.t[1] - dock[1])).toBeLessThanOrEqual(.008);
@@ -453,6 +461,45 @@ test("the loaded Optimus retains its opposed grasp through the turn onto the pas
   expect(packet.robots[0]!.payload?.mass_kg).toBeCloseTo(2.610408291, 7);
   expect(maxEffort).toBeGreaterThan(0);
   expect(maxEffort).toBeLessThanOrEqual(1 + 1e-9);
+  cell.dispose();
+}, 65_000);
+
+test("Optimus sets the full pasta hotel on the steel pass and backs its open hand clear", async () => {
+  const {cell, batch, controller, cadFleet, contacts, robot, pan, lot} = await driveLoadedPastaToPass();
+  const id = robot.id, table = "fx_preptable_prep_4", position = new Vector3();
+  let packet = controller.snapshot(), landing: Vector3 | undefined, releaseRoot: Vec3 | undefined;
+  let supportedWhileHeld = false, lostGrips = 0, drift = 0, retreat = 0;
+  expect(controller.isTaskDocked(id)).toBe(true);
+  for (let i = 0; i < 900; i++) {
+    cell.beforeStep(STEP_S, packet);
+    packet = controller.step(STEP_S, idleCamera);
+    cell.afterStep(packet);
+    if (lot.holder === id) {
+      supportedWhileHeld ||= contacts.supportsPlacement("pasta-pan", id, "preptable-prep-4");
+      if (!contacts.grasp.opposedPinch(id, "pasta-pan", cadFleet)) lostGrips++;
+      continue;
+    }
+    pan.getWorldPosition(position);
+    landing ??= position.clone();
+    releaseRoot ??= [...robot.pose.t];
+    drift = Math.max(drift, position.distanceTo(landing));
+    retreat = Math.hypot(robot.pose.t[0] - releaseRoot[0], robot.pose.t[1] - releaseRoot[1]);
+    if (!cell.snapshot()!.releases.some(r => r.id === id && r.object === "pasta-pan") && retreat > .20) break;
+  }
+  expect(lostGrips).toBe(0);
+  expect(supportedWhileHeld).toBe(true);
+  expect(lot.at).toBe("pass");
+  expect(lot.holder).toBeNull();
+  expect(batch.completed.has("pasta-pass")).toBe(true);
+  expect(packet.robots[0]!.payload).toBeUndefined();
+  const support = contacts.world.restingSupport("pasta-pan", null, table, .002, .88);
+  expect(support?.b.node).toBe(table);
+  expect(support!.normal[2]).toBeGreaterThan(.88);
+  expect(Math.abs(support!.gap_m)).toBeLessThanOrEqual(.002);
+  expect(drift).toBeLessThan(1e-5);
+  expect(retreat).toBeGreaterThan(.20);
+  expect(cell.snapshot()!.releases.some(r => r.id === id && r.object === "pasta-pan")).toBe(false);
+  expect(contacts.world.gapsBetween({agent: id}, {agent: "pasta-pan"}, .012)).toHaveLength(0);
   cell.dispose();
 }, 65_000);
 

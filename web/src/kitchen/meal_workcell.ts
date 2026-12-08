@@ -92,6 +92,7 @@ interface Withdrawal {
   exit?: FloorPoint;
   deliveryYaw?: number;
   warmerApproach?: WarmerApproach;
+  placingOnPass?: boolean;
   cleared: boolean;
 }
 const gestures: Record<string, StaffGesture> = {
@@ -1010,15 +1011,15 @@ export class MealWorkcell {
       if (this.props.rinse.flowFraction > 0 || ["rinse-sprayer", "rinse-supply"].some(agent =>
         this.contacts.world.gapsBetween(all, { agent }, openWidth).length)) return true;
     } else if (this.at.distanceTo(release.target) > 0.03) {
-      const tray = worker.archetype === "optimus" && release.object === "produce" &&
-        (release.station === "sink" || release.station === "board");
-      if (!tray) return true;
-      const handle = this.props.cargoGripWorld("produce", new Vector3(), worker.role);
+      const tray = release.object === "pasta-pan" && release.station === "pass" ? "pasta-pan" :
+        release.object === "produce" && (release.station === "sink" || release.station === "board") ? "produce" : undefined;
+      if (worker.archetype !== "optimus" || !tray) return true;
+      const handle = this.props.cargoGripWorld(tray, new Vector3(), worker.role);
       const away = handle && release.target.clone().sub(handle).setY(0).normalize();
       // If every robot solid is over half the open jaw width from every part of the
       // tray, the bar has cleared both pads. Back the chassis away with that open hand.
       if (!handle || !away || this.at.clone().sub(handle).dot(away) <= this.contacts.world.skin ||
-          this.contacts.world.gapsBetween({agent: worker.id}, {agent: "produce"}, openWidth / 2).length) return true;
+          this.contacts.world.gapsBetween({agent: worker.id}, {agent: tray}, openWidth / 2).length) return true;
     }
     if (release.leftTarget) {
       const [x, y, z] = this.people.find(p => p.staff_id === worker.id)!.sockets.grip_L;
@@ -1149,6 +1150,12 @@ export class MealWorkcell {
       Math.hypot(worker.position[0] - priorDock[0], worker.position[1] - priorDock[1]) < 0.10;
     const cook = worker.role === "cook" ? this.people.find((p) => p.staff_id === worker.id) : undefined;
     const loadMotion = this.withdrawals.get(worker.id);
+    const pastaHotel = worker.archetype === "optimus" && assignment?.id === "pasta-pass";
+    if (pastaHotel && assignment.phase === "deliver" && loadMotion?.cleared && !loadMotion.placingOnPass && near &&
+      ctrl.isTaskDocked(worker.id) && ctrl.robots.some(r => r.id === worker.id && r.goal_waypoint === b.label(assignment.id))) {
+      // Finish the aisle turn before taking the short, shelf-facing step that aligns the working shoulder.
+      loadMotion.placingOnPass = true;
+    }
     if (cook && assignment?.id === "broccoli-hold" && assignment.phase === "deliver" && loadMotion?.cleared &&
       this.approachHoldingRack(worker, cook, assignment, loadMotion)) return;
     if (cook && assignment?.id === "broccoli-finish" && this.props.broccoliFinish.phase === "pan-grip") {
@@ -1251,7 +1258,7 @@ export class MealWorkcell {
       stage = { key: taskKey, implement: tool?.toolId, step: continuingTool || pour && atSameVessel ? 2 : 0 };
       this.handStages.set(worker.id, stage);
     }
-    const routeKey = [taskKey, placing ? "place" : "route", stage.step].join("/") + (trafficApron ? "/apron" : "");
+    const routeKey = [taskKey, placing || loadMotion?.placingOnPass ? "place" : "route", stage.step].join("/") + (trafficApron ? "/apron" : "");
     const key = routeKey + "/" + (this.traffic?.revision(worker.id) ?? 0);
     if (this.routes.get(worker.id) === key) {
       const control = assignment && fixedControlFor(assignment.id);
@@ -1303,7 +1310,7 @@ export class MealWorkcell {
       const citrusBody = worker.archetype === "optimus" &&
         (assignment.id === "lemon-wash" || assignment.id === "lemon-dressing")
         ? ARCHETYPE_CATALOG.optimus : undefined;
-      const pastaPickup = worker.archetype === "optimus" && assignment.id === "pasta-pass" && assignment.phase === "collect";
+      const alignHotel = pastaHotel && (assignment.phase === "collect" || loadMotion?.placingOnPass);
       const shoulder = cook && assignment.id === "broccoli-hold" && loadMotion?.warmerApproach
         ? -seat.z - loadMotion.warmerApproach.standY
         : cook && assignment.id === "soup-pass" && assignment.phase === "deliver" ? -0.22 : rinse
@@ -1311,7 +1318,7 @@ export class MealWorkcell {
         // Centre the bar on the left shoulder's pitch and roll axes (165 and
         // 215 mm from the centreline). A cross-body pinch brings the knuckle
         // into the steel before both fingertips can contact its round surface.
-        : pastaPickup ? 0.19 : worker.archetype === "optimus" && assignment.id === "produce" && cold ? 0.14 : retrieve
+        : alignHotel ? (hand === 0 ? -0.19 : 0.19) : worker.archetype === "optimus" && assignment.id === "produce" && cold ? 0.14 : retrieve
         ? 0.14
         : delivery
         ? (hand === 1 ? 0.14 : -0.14)
@@ -1324,7 +1331,7 @@ export class MealWorkcell {
         ? 0.587
         : delivery && assignment.station === "board"
         ? 0.665
-        : retrieve || delivery
+        : retrieve || delivery && !alignHotel
         ? 0.50
         : worker.role === "arm-dog"
         ? (hotLine && assignment.phase === "deliver" ? 0.84 : hotLine ? 0.65 : 0.81)
@@ -1344,7 +1351,7 @@ export class MealWorkcell {
       // clear throughout that window while the accepted hand, caddy and shoes move independently.
       const c = Math.cos(.035), s = Math.sin(.035);
       const dockingBody = citrusBody && (assignment.station === "sink" || assignment.station === "combi")
-        ? citrusBody : pastaPickup || (retrieve && assignment.id === "board" && worker.archetype === "optimus")
+        ? citrusBody : alignHotel || (retrieve && assignment.id === "board" && worker.archetype === "optimus")
         ? ARCHETYPE_CATALOG.optimus : undefined;
       if (dockingBody) {
         const fixture = ctrl.map.static_aabbs.find(box => box.id === dock.fixture);
@@ -1894,6 +1901,7 @@ export class MealWorkcell {
         continue;
       }
       if (releasing?.exit && (releasing.job === "wash" || releasing.job === "produce" && releasing.station === "sink" ||
+          r.archetype_id === "optimus" && releasing.object === "pasta-pan" ||
           r.archetype_id === "optimus" && releasing.job === "board" && releasing.station === "board")) continue;
       const release = releasing?.retreatLocal && vis
         ? vis.container.localToWorld(releasing.retreatLocal.clone())

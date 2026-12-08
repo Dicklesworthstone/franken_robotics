@@ -16,6 +16,7 @@ export interface LegSample {
 const axes = {x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1)};
 const up = axes.y;
 const bounded = MathUtils.clamp;
+const shoeRadius = 0.12;
 type Band = readonly [low: number, high: number, velocity: number];
 // Operating bounds for this Gen 2 reconstruction. Tesla has not published its joint ROM/rate table.
 const optimusBand: Record<string, Band> = {
@@ -139,13 +140,12 @@ function solePivot(surfaces: SoleSurface[], a: Frame, b: Frame, previous: LegSam
 
 // A damped SE(3) leg servo. Both the endpoint and columns of its geometric Jacobian come from
 // the same six drawn rigid links. Limits bound the absolute motor position, including during swing.
-function reach(chain: Leg, pelvis: Frame, goal: Frame, old: number[], nominal: number[], dt: number) {
+function reach(chain: Leg, pelvis: Frame, goal: Frame, old: number[], seed: number[], dt: number) {
   const bounds = chain.map(({band: [lo, hi, speed]}, i) =>
     [Math.max(lo, old[i]! - speed * dt), Math.min(hi, old[i]! + speed * dt)] as const);
-  const q = nominal.map((v, i) => bounded(v, ...bounds[i]!));
+  const q = seed.map((v, i) => bounded(v, ...bounds[i]!));
   // Express orientation error as motion at the outside of the foot, in metres,
   // so that an inadmissible yaw cannot drag a whole stance foot through the floor.
-  const shoeRadius = 0.12;
   const tip = frame();
   for (let iter = 0; iter < 7; iter++) {
     forward(chain, pelvis, q, tip);
@@ -266,6 +266,27 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
         const stride = foot(u, gait)[0] * next.blend;
         const track = goal.p.dot(lateral);
         let turn = steerSwing(goal.p, stride);
+        if (kind === "g1") {
+          // The trailing foot in a sidestep must clear the leg that is carrying
+          // weight. Measure the OEM gait's track spacing at this phase against
+          // the accepted support ankle, even when it is off the nominal track.
+          const outward = side === 0 ? -1 : 1, other = chains[1 - side]!;
+          const support = forward(other, from, angles(other, previous), frame()).p.dot(lateral);
+          const nominalSupport = forward(other, to, angles(other, next, true), frame()).p.dot(lateral);
+          const width = outward * (track - nominalSupport);
+          const missing = Math.max(outward * track, outward * support + width) - outward * goal.p.dot(lateral);
+          if (missing > 0) goal.p.addScaledVector(lateral, outward * missing);
+          // Use the peak foot speed of this same gait as the limit on a lateral
+          // correction. A new turn can move the landing site in one controller
+          // tick, but the airborne ankle has to travel there over the swing.
+          const travel = (1 + 1 / gait.duty) * gait.stride * clock / ((1 - gait.duty) * gait.period);
+          const across = goal.p.dot(lateral) - planted.p.dot(lateral);
+          goal.p.addScaledVector(lateral, bounded(across, -travel, travel) - across);
+          if (outward * (planted.p.dot(lateral) - support) < width) {
+            // Extract the shoe sideways before rotating its toe past the supporting shin.
+            turn = heading(planted.q) - heading(goal.q);
+          } else if (outward * turn > 0) turn = 0;
+        }
         if (kind === "optimus" && da) {
           // The standing leg turns across the body as the pelvis rotates over
           // its planted shoe. Allow for the lateral sweep of half a stride
@@ -282,6 +303,19 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
         goal.q.premultiply(rotation.setFromAxisAngle(up, turn));
       } else goal.q.copy(nominalQ);
       motor = reach(chain, to, goal, old, nominal, dt);
+      if (kind === "g1" && pivot && pivot.ga <= SOLE_FLOOR_MARGIN_M) {
+        // A nearly extended knee has two local IK branches. Try continuity
+        // from the accepted motors when the authored seed misses its target.
+        const error = (q: number[]) => {
+          const tip = forward(chain, to, q, frame()), cos = tip.q.dot(goal.q);
+          return tip.p.distanceToSquared(goal.p) + (2 * shoeRadius) ** 2 * Math.max(0, 1 - cos * cos);
+        };
+        const miss = error(motor);
+        if (miss > 1e-8) {
+          const continuation = reach(chain, to, goal, old, old, dt);
+          if (error(continuation) < miss) motor = continuation;
+        }
+      }
     }
     chain.forEach((j, i) => { result[j.link.name] = motor[i]!; });
   }

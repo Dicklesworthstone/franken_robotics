@@ -680,6 +680,14 @@ export class KitchenCadFleet {
           const lateral = -Math.sin(yaw) * Math.sin(pitch) - Math.cos(yaw) * Math.sin(roll) * Math.cos(pitch);
           angle -= sign * Math.asin(.16 / .64 * Math.max(0, sign * lateral));
         }
+        if (arch === 'g1' && link.name.endsWith('.shoulder.roll') && r.joints.leg_angles_rad) {
+          // The Unitree palm reaches the thigh about 100 mm below its roll
+          // bearing, on a 510 mm shoulder lever. Clear an abducted thigh
+          // with the hanging arm before work IK takes control of the hand.
+          const left = link.name.startsWith('left.'), side = left ? -1 : 1;
+          const roll = r.joints.leg_angles_rad[(left ? 'left' : 'right') + '.hip.roll'] ?? 0;
+          angle -= side * Math.asin(.10 / .51 * Math.max(0, -side * Math.sin(roll)));
+        }
         if (arch === 'quad-arm' && r.joints.arm_joints_rad?.length === 6) {
           angle = quadArmLinkAngle(link.name, r.joints.arm_joints_rad, r.joints.gripper_open) ?? angle;
         } else if (arch === 'ackermann') {

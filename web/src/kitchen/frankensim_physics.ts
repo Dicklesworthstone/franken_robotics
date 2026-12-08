@@ -10,7 +10,8 @@ import type { Archetype } from '../figures/archetypes';
 import * as figArchetypes from '../figures/archetypes';
 import { makers, TROT, type Body } from '../figures/bodies';
 import { envelope, frames, ownPlace, placed } from '../figures/envelope';
-import { G1_GAIT } from '../figures/g1';
+import { G1_GAIT, g1Legs } from '../figures/g1';
+import { G1_LINKS } from '../figures/g1_model';
 import { OPTIMUS_GAIT, optimusCard } from '../figures/optimus';
 import { QUAD_ARM } from '../figures/quad-arm';
 import { solid } from '../figures/three-kit';
@@ -22,9 +23,20 @@ const FLOOR_COULOMB_V_REG_MPS = 0.015;
 const BUMPER_STIFFNESS_N_M = 2800.0;
 const BUMPER_DAMPING_NS_M = 180.0;
 
+const g1HalfTrack = g1Legs.stance(g1Legs.WALK).out;
+const g1Shoe = G1_LINKS.left_ankle_roll_link!.meshes[0]!;
+const g1ToeReach = G1_GAIT.stride / 2 + g1Shoe.centre[0] + g1Shoe.size[0] / 2;
+
 /** Advance the stepping clock when turning as well as translating. */
-export function gaitGroundRate(spec: ArchetypePhysicsSpec, speed: number, yawRate: number) {
-  const gait = spec.id === 'g1' ? G1_GAIT : spec.id === 'optimus' ? OPTIMUS_GAIT : spec.id === 'quad-arm' ? TROT : undefined;
+export function gaitGroundRate(spec: ArchetypePhysicsSpec, speed: number, yawRate: number, sideSpeed = 0) {
+  if (spec.id === 'g1') {
+    // The OEM stance is narrower than the forward stride. Exchange support
+    // before sideways pelvis travel and the planted toe's turning arc consume
+    // the distance from the neutral ankle track to the body's centreline.
+    const crossSpeed = Math.abs(sideSpeed) + g1ToeReach * Math.abs(yawRate);
+    return Math.max(speed, crossSpeed * G1_GAIT.stride / g1HalfTrack);
+  }
+  const gait = spec.id === 'optimus' ? OPTIMUS_GAIT : spec.id === 'quad-arm' ? TROT : undefined;
   // A 45-degree planted turn folds the Optimus knee bearings into each other.
   // Exchange support within 30 degrees on this rig, including when turning nearly in place.
   const stanceAngle = spec.id === 'optimus' ? Math.PI / 6 : Math.PI / 4;
@@ -690,7 +702,7 @@ export function stepRobotMechanics(inp: MechanicsStepInput): MechanicsStepOutput
   const centerWheelDelta = 0.5 * (leftDelta + rightDelta);
 
   // Advance `bodies.ts` phase clock so grounded feet & belts match true ground stride speed (1.0x for legged)
-  const effGroundRate = gaitGroundRate(spec, nextSpeed, nextW);
+  const effGroundRate = gaitGroundRate(spec, nextSpeed, nextW, nextVy);
   const gaitScale = spec.motionClass === 'legged' ? 1.0 : spec.motionClass === 'snake' ? 1.15 : 1.0;
   const mechClockDelta = effGroundRate > 0.015 ? (effGroundRate * gaitScale * dt_s) / Math.max(0.15, spec.nominal_speed_mps) : 0;
 

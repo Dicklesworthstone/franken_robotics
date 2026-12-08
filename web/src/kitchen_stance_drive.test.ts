@@ -55,6 +55,121 @@ const limits = G1_JOINTS.filter(j => j.limit && /_hip_|_knee_|_ankle_/.test(j.na
   ...j.limit!,
 }));
 
+function g1Rig() {
+  const id = "g1-01", cad = new KitchenCadFleet();
+  const robot = new CommissaryFleetController(BUILTIN_COMMISSARY, "service").snapshot().robots.find(r => r.id === id)!;
+  cad.sync([robot], id, null, false);
+  const rig = cad.visuals.get(id)!, def = articulatedRobotDef(id, rig.posed.map(p => p.link));
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent(def);
+  function pose(s: LegSample, tick: number) {
+    Object.assign(robot.pose_blender_m, {x:s.x, y:s.y, z:s.z, yaw:s.yaw, roll:s.roll, pitch:s.pitch});
+    Object.assign(robot.joints, {mech_clock_s:s.time, gait_phase:2*Math.PI*s.time, leg_angles_rad:s.angles,
+      gait_blend:s.blend, impact_brace:s.brace});
+    cad.sync([robot], id, null, false);
+    cad.sampleAcceptedSoles(tick);
+    rig.container.updateWorldMatrix(true, true);
+    const links = Object.fromEntries(rig.posed.map(p => [p.link.name, poseFromThreeMatrix(p.node.matrixWorld)]));
+    const gap = (a: string, ai: number, b: string, bi: number) => solidGap(
+      def.links.find(l => l.id === a)!.shapes[ai]!, links[a]!,
+      def.links.find(l => l.id === b)!.shapes[bi]!, links[b]!,
+    ).gap;
+    return {links, root:poseFromThreeMatrix(rig.modelRoot.matrixWorld), soles:rig.soles!.reading!, gap};
+  }
+  function sweep(a: ReturnType<typeof pose>, b: ReturnType<typeof pose>) {
+    world.setAgentPose(id, a.root, a.links);
+    const links = Object.fromEntries(Object.entries(a.links).map(([key, from]) => [key, {from, to:b.links[key]!}]));
+    return world.resolve([{id, root:{from:a.root, to:b.root}, links}]).agents.get(id)!;
+  }
+  return {pose, sweep, dispose: () => cad.sync([], "", null, false)};
+}
+
+test("G1 exchanges support before its loaded leg crosses the other leg during sideways steps and dock turns", () => {
+  const spec = ARCHETYPE_CATALOG.g1!, dt = 1 / 32, rig = g1Rig();
+  for (const [forward, sideSpeed, turn] of [[0, .24, 0], [.10, .24, 1.5]] as const) for (const sign of [-1, 1]) {
+    let sample: LegSample = {x:0,y:0,z:0,yaw:0,roll:0,pitch:0,time:0,blend:1,brace:0};
+    let previous = rig.pose(sample, 0), closest = Infinity, largestTravel = 0, highestRate = 0, supportTicks = 0;
+    for (let i = 1; i < 80; i++) {
+      const heading = sample.yaw + sign * turn * dt / 2, c = Math.cos(heading), s = Math.sin(heading);
+      const next = {...sample, x:sample.x + dt*(forward*c-sign*sideSpeed*s), y:sample.y + dt*(forward*s+sign*sideSpeed*c),
+        yaw:sample.yaw + dt*sign*turn,
+        time:sample.time + dt*gaitGroundRate(spec, Math.hypot(forward, sideSpeed), sign*turn, sign*sideSpeed)/spec.nominal_speed_mps};
+      const motors = driveStance("g1", sample, next, dt, false);
+      if (sample.angles) for (const {name,velocity} of limits) {
+        highestRate = Math.max(highestRate, Math.abs(motors[name]! - sample.angles[name]!) / (dt*velocity));
+      }
+      sample = {...next, angles:motors};
+      const current = rig.pose(sample, i);
+      expect(rig.sweep(previous, current).fraction).toBe(1);
+      for (const side of ["left","right"] as const) {
+        const other = side === "left" ? "right" : "left";
+        closest = Math.min(closest, current.gap(side+".knee", 0, other+".hip.yaw", 1),
+          current.gap(side+".ankle.roll", 0, other+".ankle.roll", 0));
+        const a = previous.soles[side], b = current.soles[side];
+        if (a.nearFloor && b.nearFloor && a.stanceTravelM !== null && b.stanceTravelM !== null) {
+          largestTravel = Math.max(largestTravel, b.stanceTravelM-a.stanceTravelM);
+          supportTicks++;
+        }
+      }
+      previous = current;
+    }
+    expect(closest).toBeGreaterThan(.03);
+    expect(supportTicks).toBeGreaterThan(50);
+    expect(largestTravel).toBeLessThan(.002);
+    expect(highestRate).toBeLessThanOrEqual(1.000001);
+  }
+  rig.dispose();
+}, 30000);
+
+test("G1 can step clear of the recorded knee-cap contact and still rejects a further inward motion", () => {
+  const rig = g1Rig();
+  const sample: LegSample = {x:13.57424801996014, y:7.089953813237413, z:-.00017085408812317864,
+    yaw:.08639212490264292, roll:-.01617160906426207, pitch:-.004339981767493839, time:6.7406612792056375,
+    blend:1, brace:0, angles:{
+      "left.hip.pitch":.28483595026123654, "left.hip.roll":-.35537776849655023, "left.hip.yaw":-.3971114600547467,
+      "left.knee":-.5389552697832243, "left.ankle.pitch":.1489078688281705, "left.ankle.roll":.11091173771916747,
+      "right.hip.pitch":.5174627115759788, "right.hip.roll":.3092370924371737, "right.hip.yaw":.3004152039129439,
+      "right.knee":-.8461928573325521, "right.ankle.pitch":.2779239463343817, "right.ankle.roll":-.029793249511704405,
+    }};
+  const start = rig.pose(sample, 6560);
+  expect(Math.abs(start.gap("left.knee", 0, "right.hip.yaw", 1))).toBeLessThan(1e-7);
+  expect(start.gap("left.knee", 0, "right.hip.yaw", 0)).toBeGreaterThan(.002);
+  expect(start.soles.left.nearFloor).toBe(true);
+  expect(start.soles.right.floorGapM).toBeGreaterThan(.03);
+  const dt = 1 / 32, forward = .2, left = .3, spec = ARCHETYPE_CATALOG.g1!;
+  const c = Math.cos(sample.yaw), s = Math.sin(sample.yaw);
+  const next = {...sample, x: sample.x + dt * (forward * c - left * s), y: sample.y + dt * (forward * s + left * c),
+    time: sample.time + dt * gaitGroundRate(spec, Math.hypot(forward, left), 0, left) / spec.nominal_speed_mps};
+  const stepping = rig.pose({...next, angles: driveStance("g1", sample, next, dt, false)}, 6561);
+  expect(rig.sweep(start, stepping).fraction).toBe(1);
+  expect(stepping.gap("left.knee", 0, "right.hip.yaw", 1)).toBeGreaterThan(.03);
+  expect(stepping.gap("left.ankle.roll", 0, "right.ankle.roll", 0)).toBeGreaterThan(.035);
+  expect(stepping.soles.left.nearFloor).toBe(true);
+  expect(stepping.soles.left.stanceTravelM!).toBeLessThan(.0001);
+  const inward = rig.pose({...sample, angles:{...sample.angles, "left.hip.roll":sample.angles!["left.hip.roll"]!-.00025}}, 6561);
+  expect(inward.gap("left.knee", 0, "right.hip.yaw", 1)).toBeLessThan(-.00005);
+  const stopped = rig.sweep(start, inward);
+  expect(stopped.fraction).toBeLessThan(.01);
+  expect(stopped.contacts.some(c => [c.a,c.b].some(s => "link" in s && s.link === "left.knee" && s.shape === 0)
+    && [c.a,c.b].some(s => "link" in s && s.link === "right.hip.yaw" && s.shape === 1))).toBe(true);
+  rig.dispose();
+});
+
+test("G1's free rubber hand clears the abducted thigh in the raw kettle approach", () => {
+  const rig = g1Rig();
+  // Accepted no-input shift, where the full hand and thigh had a 2.48 nm gap.
+  const pose = rig.pose({x: 12.003031699167856, y: 8.003720454000685, z: -.0007213459633592722,
+    yaw: -.7978283365080365, roll: -.019323830068968206, pitch: -.02071585588188185, time: 6.636265825953347,
+    blend: 1, brace: 0, angles: {
+      "left.hip.pitch": .2741555815177566, "left.hip.roll": -.11087749449377192, "left.hip.yaw": -.1023421700928408,
+      "left.knee": -.5620588424104239, "left.ankle.pitch": .27537773280807915, "left.ankle.roll": .057744728890266335,
+      "right.hip.pitch": .4968335513238386, "right.hip.roll": -.3194676967770323, "right.hip.yaw": -.26484075067095714,
+      "right.knee": -1.11296425188295, "right.ankle.pitch": .5488210630777515, "right.ankle.roll": .08082269470178227,
+    }}, 6560);
+  expect(pose.gap("right.hand", 0, "right.hip.yaw", 0)).toBeGreaterThan(.025);
+  rig.dispose();
+});
+
 function optimusKneeGap() {
   const body = optimus(false), root = new Matrix4();
   let motors: NonNullable<LegSample["angles"]> = {};

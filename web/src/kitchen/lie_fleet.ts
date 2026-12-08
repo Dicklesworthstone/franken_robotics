@@ -1728,7 +1728,7 @@ export class CommissaryFleetController {
         const rW = Math.max(0.05, spec.wheel_radius_m);
         const leftDelta = (((vx - halfTrack * wz) * dt) / rW) * slipFactor;
         const rightDelta = (((vx + halfTrack * wz) * dt) / rW) * slipFactor;
-        const effGroundRate = gaitGroundRate(spec, speed, wz);
+        const effGroundRate = gaitGroundRate(spec, speed, wz, vy);
         const gaitScale = spec.motionClass === "legged" ? 1.0 : spec.motionClass === "snake" ? 1.15 : 1.0;
         const mechClockDelta =
           effGroundRate > 0.015 ? (effGroundRate * gaitScale * dt) / Math.max(0.15, spec.nominal_speed_mps) : 0;
@@ -1997,7 +1997,7 @@ export class CommissaryFleetController {
         const speed = Math.hypot(...robot.linear_vel_mps);
         // A loaded start can saturate traction and reach walking speed in one tick.
         // Engage the gait from its accepted amplitude before applying any open-loop motor increment.
-        const blend = advanceGaitBlend(oldLeg.blend, gaitGroundRate(spec, speed, robot.angular_vel_rps[2]), dt, spec.gait_period_s!);
+        const blend = advanceGaitBlend(oldLeg.blend, gaitGroundRate(spec, speed, robot.angular_vel_rps[2], robot.linear_vel_mps[1]), dt, spec.gait_period_s!);
         robot.joints.gait_blend = blend === Math.min(1, speed / 0.14) && robot.joints.impact_brace === undefined ? undefined : blend;
         robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id));
       }

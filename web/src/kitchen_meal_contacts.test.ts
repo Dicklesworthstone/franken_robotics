@@ -1,10 +1,17 @@
 import { expect, test } from "bun:test";
-import { Box3, BoxGeometry, type Group, Mesh, Raycaster, Scene, Vector3 } from "three";
+import { Box3, BoxGeometry, Group, Mesh, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
-import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
-import type { PhysicalProp } from "./kitchen/meal_props";
+import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
+import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
+import { KitchenMealService, mealStations } from "./kitchen/meal_service";
+import { stockpotOpening } from "./kitchen/meal_pot_filler";
+import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { MealWorkcell } from "./kitchen/meal_workcell";
+import { parseStaffManifest } from "./kitchen/kitchen_staff";
+import { kitchenLocalPoseFromThreeMatrix, planarPose, solidGap, vesselAgentDef, type RigidPose } from "./kitchen/spatial_contacts";
+import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 test("the physical spare cookware rests on GLB shelves and leaves both worktops clear", async () => {
   const assets = new URL("../static/kitchen/assets/commissary_catering_3200.glb", import.meta.url);
@@ -127,3 +134,191 @@ test("the actual cam door rises, stops against a solid in mid-air and clears aft
   for (let i = 0; i < 60; i++) step(true);
   expect(gate.angle).toBeGreaterThan(1.85);
 }, 30000);
+
+for (const [menu, size, hz] of [["pasta","8qt",30],["soup","20qt",32]] as const) {
+  test(`the ${size} lid and original steel ladle stop each other's swept motion at ${hz} Hz`, async () => {
+    const dir = new URL("../static/kitchen/",import.meta.url), file = (s:string) => Bun.file(new URL(s,dir));
+    const glb = async (s:string) => (await new GLTFLoader().parseAsync(await file(s).arrayBuffer(),"")).scene;
+    const spec = await file("assets/commissary_catering_3200.scene3d.v1.json").json();
+    const stations = mealStations(spec.fixtures);
+    engine.initSync({module:await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+    const lab = measureKitchenLab(engine);
+    let batch = new KitchenMealService(stations,lab,"human");
+    const props = await MealProps.load(stations, id => glb("meal/"+id+".glb"));
+    props.update(batch);
+    const potId = "stockpot-"+menu, lidId = potId+"-lid", spoonId = "stove-ladle-soup";
+    const pot = props.physical(batch).find(p => p.id === potId)!.mesh;
+    const {mouth,lid} = stockpotOpening(pot,size);
+    const mount = lid.parent!, seatedPosition = lid.position.clone(), seatedRotation = lid.quaternion.clone();
+    const spoon = props.stirring.soupLadle().tool;
+    const contacts = new ServiceContacts(await glb("assets/commissary_catering_3200.glb"));
+    const {world} = contacts, fleet = new CommissaryFleetController(undefined,"service"), cad = new KitchenCadFleet();
+    fleet.startServiceShift("human");
+    let packet = fleet.snapshot();
+    const tick = () => {
+      props.root.updateMatrixWorld(true);
+      const physical = props.physical(batch).filter(p => p.id === potId || p.id === lidId);
+      contacts.resolve(cad,packet,packet,[],() => {},physical,new Map(),1/hz,[]);
+    };
+    tick(); // Record this uncovered pot before its lid is shown or moved.
+    const potShapes = world.agentSolids(potId).length;
+    world.registerAgent(vesselAgentDef(spoonId,[0,0,0],visibleSolids(spoon.mesh)));
+    spoon.applyPose(planarPose(0,0,0));
+    const lip = spoon.socketWorld("pour_target",new Vector3());
+    const at = (center:Vector3,height:number) =>
+      planarPose(center.x-lip.x,lip.z-center.z,0,center.y+height-lip.y);
+    const hold = (p:RigidPose) => { spoon.applyPose(p);world.setAgentPose(spoonId,p); };
+    const centre = () => new Box3().setFromObject(lid,true).getCenter(new Vector3());
+    const move = (to:Vector3) => {
+      const origin = lid.getWorldPosition(new Vector3()).add(to.clone().sub(centre()));
+      lid.position.copy(lid.parent!.worldToLocal(origin));
+      lid.updateWorldMatrix(false,true);
+    };
+    const stroke = (center:Vector3) => {
+      const root = {from:at(center,.16),to:at(center,-.09)};
+      hold(root.from);
+      const accepted = world.resolve([{id:spoonId,root,links:{body:root}}]).agents.get(spoonId)!;
+      spoon.applyPose(accepted.root);
+      return accepted;
+    };
+    const a = mouth.clone().add(new Vector3(-.55,.38,0)), b = a.clone().add(new Vector3(-.46,0,0));
+    hold(at(a,.35));
+    lid.visible=true;
+    move(a);
+    tick();
+    const covered = stroke(a);
+    expect(covered.fraction).toBeGreaterThan(0);
+    expect(covered.fraction).toBeLessThan(1);
+    expect(covered.contacts.some(c => c.b.agent === lidId || c.a.agent === lidId)).toBe(true);
+    expect(world.agentSolids(potId)).toHaveLength(potShapes);
+    expect(world.agentSolids(lidId)).toHaveLength(visibleSolids(lid).length);
+    hold(at(a,.35));
+    move(b);
+    tick();
+    expect(centre().distanceTo(b)).toBeLessThan(1e-8);
+    expect(stroke(a).fraction).toBe(1);
+    expect(stroke(b).fraction).toBeLessThan(1);
+
+    // Both endpoints are clear. Only sweeping the actual moving steel can find the ladle in between.
+    const far = b.clone().add(new Vector3(-.72,0,0)), middle = b.clone().lerp(far,.5);
+    const fixed = at(middle,.02);
+    hold(fixed);
+    const bowl = world.agentSolids(spoonId), steel = visibleSolids(lid);
+    const gap = (utensil=fixed) => {
+      const pose = kitchenLocalPoseFromThreeMatrix(lid.matrixWorld);
+      return Math.min(...steel.flatMap(s => bowl.map(k => solidGap(s,pose,k.solid,utensil).gap)));
+    };
+    expect(gap()).toBeGreaterThan(.04);
+    move(far);
+    expect(gap()).toBeGreaterThan(.04);
+    tick();
+    const caught = contacts.last!.agents.get(lidId)!;
+    expect(caught.fraction).toBeGreaterThan(0);
+    expect(caught.fraction).toBeLessThan(1);
+    expect(caught.contacts.some(c => c.b.agent===spoonId || c.a.agent===spoonId)).toBe(true);
+    expect(centre().distanceTo(far)).toBeGreaterThan(.04);
+    expect(gap()).toBeGreaterThan(-1e-6);
+    expect(gap()).toBeLessThan(.00151);
+    expect(world.committedPose(lidId)!.root.p).toEqual(kitchenLocalPoseFromThreeMatrix(lid.matrixWorld).p);
+    let lastMove=Infinity;
+    for(let frame=0;frame<hz;frame++){
+      const stopped=centre();
+      move(far);
+      tick();
+      lastMove=centre().distanceTo(stopped);
+      expect(contacts.last!.agents.get(lidId)!.fraction).toBeLessThan(1);
+      expect(gap()).toBeGreaterThan(-1e-6);
+    }
+    expect(lastMove).toBeLessThan(2e-6);
+    hold(at(middle,.32));
+    move(far);
+    tick();
+    expect(centre().distanceTo(far)).toBeLessThan(1e-8);
+    pot.position.y += .043;
+    pot.rotation.y += .09;
+    pot.updateWorldMatrix(true,true);
+    tick();
+    expect(centre().distanceTo(far)).toBeLessThan(1e-8);
+    expect(centre().y).toBeCloseTo(far.y,8);
+    lid.visible=false;
+    tick();
+    expect(world.hasAgent(lidId)).toBe(false);
+    expect(stroke(far).fraction).toBe(1);
+    // Restore the source mounting pose. When the kettle rotates, the covered
+    // lid and the real two loop handles must move together in the collision world.
+    lid.position.copy(seatedPosition);
+    lid.quaternion.copy(seatedRotation);
+    lid.visible=true;
+    tick();
+    const beforeRotation = centre();
+    pot.rotation.y+=.12;
+    pot.position.y+=.03;
+    pot.updateWorldMatrix(true,true);
+    const onRim = centre();
+    tick();
+    expect(onRim.distanceTo(beforeRotation)).toBeGreaterThan(.02);
+    expect(centre().distanceTo(onRim)).toBeLessThan(1e-8);
+    expect(world.committedPose(potId)!.root.p).toEqual(kitchenLocalPoseFromThreeMatrix(pot.matrixWorld).p);
+    expect(world.agentSolids(potId).length).toBe(potShapes+visibleSolids(lid).length);
+    expect(stroke(onRim).contacts.some(c=>c.b.fixture==="vessel:"+potId)).toBe(true);
+    // Release the previously fitted compound. The first moving frame must still
+    // sweep from its last seated steel, even though its new body ID is being created.
+    const overhead=at(onRim,.23),raised=onRim.clone().add(new Vector3(0,.53,0));
+    hold(overhead);
+    expect(gap(overhead)).toBeGreaterThan(.04);
+    move(raised);
+    expect(gap(overhead)).toBeGreaterThan(.04);
+    tick();
+    const lifted=contacts.last!.agents.get(lidId)!;
+    expect(lifted.fraction).toBeGreaterThan(0);
+    expect(lifted.fraction).toBeLessThan(1);
+    expect(lifted.contacts.some(c=>c.a.agent===spoonId||c.b.agent===spoonId)).toBe(true);
+    expect(gap(overhead)).toBeGreaterThan(-1e-6);
+    hold(at(far,.35));
+
+    const cell=new MealWorkcell({scene:new Scene(),controller:fleet,contacts,cadFleet:cad,manifest:spec},
+      stations,parseStaffManifest(await file("staff/staff_rig_manifest.json").json()),lab,props);
+    const restart=(mode:"human"|"hybrid")=>{
+      batch=new KitchenMealService(stations,lab,mode,mode==="human"?"minestrone":"soup-and-broccoli");
+      cell.start(mode,batch.menu,batch);
+      packet=fleet.snapshot();
+      tick();
+      expect(lid.parent).toBe(mount);
+      expect(lid.position.distanceTo(seatedPosition)).toBeLessThan(1e-9);
+      expect(lid.quaternion.angleTo(seatedRotation)).toBeLessThan(1e-8);
+      expect(lid.visible).toBe(false);
+      expect(world.hasAgent(lidId)).toBe(false);
+      expect(world.agentSolids(potId)).toHaveLength(potShapes);
+    };
+    restart("human");
+    lid.visible=true;
+    tick();
+    const originalLocal=lid.matrix.clone(),closed=centre();
+    // Reuse *exactly* the mounting-frame numbers under two successive, different world frames.
+    const relocated=new Group();
+    props.root.add(relocated);
+    const frameToRoot=props.root.matrixWorld.clone().invert().multiply(mount.matrixWorld);
+    frameToRoot.decompose(relocated.position,relocated.quaternion,relocated.scale);
+    relocated.position.y+=.43;
+    relocated.add(lid);
+    expect(lid.matrix.equals(originalLocal)).toBe(true);
+    tick();
+    expect(lid.matrix.equals(originalLocal)).toBe(true);
+    expect(centre().y-closed.y).toBeCloseTo(.43,8);
+    expect(world.hasAgent(lidId)).toBe(true);
+    expect(world.agentSolids(potId)).toHaveLength(potShapes);
+    const shifted=relocated.clone(false);
+    props.root.add(shifted);
+    shifted.position.x-=.23;
+    shifted.add(lid);
+    const previousWorld=world.committedPose(lidId)!.root.p;
+    tick();
+    expect(world.committedPose(lidId)!.root.p[0]-previousWorld[0]).toBeCloseTo(-.23,8);
+    props.root.attach(lid);
+    tick();
+    restart("hybrid");
+    lid.visible=true;
+    tick();
+    expect(world.agentSolids(potId).length).toBe(potShapes+visibleSolids(lid).length);
+  }, 18000);
+}

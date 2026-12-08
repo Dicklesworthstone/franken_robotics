@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Group, Mesh, Scene, Vector3 } from "three";
+import { Box3, Group, Mesh, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -122,11 +122,13 @@ test("soup divided by a rim reaches the lower parked lid in the same ballistic s
 
 for (
   const [preset, displaced] of [["p50", null], ["p95", null], ["p50", "ladle"], ["p50", "kettle"],
-    ["p50", "parked lid"]] as const
+    ["p50", "parked lid"], ["p50", "airborne lid"]] as const
 ) {
   const slidePan = displaced === "ladle" || displaced === "kettle";
   const title = displaced === "parked lid"
     ? "the cook probes and transfers the hot soup while the removable steel lid rests on a different counter"
+    : displaced === "airborne lid"
+    ? "the same stockpot lid suspended in the cook's approach stops the real upper torso before probing"
     : slidePan
     ? "moving the hotel after " + displaced + " release spills the airborne soup and its heat"
     : preset + " probes, ladles, tips and reseats the 25-serving kettle in the furnished kitchen";
@@ -158,15 +160,27 @@ for (
       expect(props.physical(b).some((p) => p.id === ingredient)).toBe(true);
     }
     const opening = stockpotOpening(props.physical(b).find((p) => p.id === "stockpot-soup")!.mesh, "20qt");
-    if (displaced === "parked lid") {
+    const kitchen = await model("assets/commissary_catering_3200.glb"), sh = manifest.room_shell;
+    const tableName = "fx_preptable_prep_6";
+    if (displaced === "parked lid" || displaced === "airborne lid") {
       props.root.attach(opening.lid);
-      opening.lid.position.x -= 0.65;
       opening.lid.traverse((node) => { node.visible = true; });
+      if (displaced === "airborne lid") {
+        opening.lid.position.x -= 0.65;
+      } else {
+        const table = kitchen.getObjectByName(tableName)!;
+        const top = new Box3().setFromObject(table, true), lid = new Box3().setFromObject(opening.lid, true);
+        const span = lid.getSize(new Vector3()), middle = lid.getCenter(new Vector3());
+        const x = top.max.x - span.x * .75, z = top.min.z + span.z * .75;
+        kitchen.updateWorldMatrix(true,true);
+        const down = new Raycaster(new Vector3(x,top.max.y+.25,z),new Vector3(0,-1,0),0,.5);
+        const hit = down.intersectObject(kitchen,true)[0]!;
+        expect(table.getObjectById(hit.object.id)).toBeDefined();
+        opening.lid.position.add(new Vector3(x-middle.x,hit.point.y-lid.min.y,z-middle.z));
+      }
       opening.lid.updateWorldMatrix(true, true);
     }
-    const transfer = props.soupTransfer,
-      kitchen = await model("assets/commissary_catering_3200.glb"),
-      sh = manifest.room_shell;
+    const transfer = props.soupTransfer;
     const hotel = props.physical(b).find((p) => p.id === "soup-pan")!.mesh;
     const originalHotel = kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld);
     const kettle = props.physical(b).find((p) => p.id === "stockpot-soup")!.mesh;
@@ -194,7 +208,7 @@ for (
       blocked = 0,
       obstacleUp = false;
     let slide = 0, moveReceiver = false, firstStrokeKg = 0, maxCarriedKg = 0;
-    let kettleBlocked = 0, shelfUp = false;
+    let kettleBlocked = 0, shelfUp = false, torsoStops = 0;
     let previous = transfer.snapshot();
     for (let tick = 0; tick < 26000; tick++) {
       if (moveReceiver) {
@@ -292,6 +306,19 @@ for (
       const realHand = new Vector3(hand[0], hand[2], -hand[1]);
       if (stage < 2 && realHand.distanceTo(aim) < 0.065) stage++;
       const r = transfer.observe(b, a, frame, dt)!;
+      if (displaced === "parked lid" && (tick === 0 || r.complete)) {
+        const support=contacts.world.restingSupport("stockpot-soup-lid",kitchenLocalPoseFromThreeMatrix(opening.lid.matrixWorld),tableName,.002,.95);
+        expect(support).not.toBeNull();
+        expect(Math.abs(support!.gap_m)).toBeLessThan(1e-5);
+      }
+      if (displaced === "airborne lid") {
+        const hit=result.contacts.find(c=>c.a.agent===worker.id&&c.a.link==="torso_upper"&&c.b.agent==="stockpot-soup-lid");
+        if (hit && result.fraction < .001) {
+          expect(hit.gap_m).toBeGreaterThan(-1e-6);
+          expect(hit.gap_m).toBeLessThan(.00151);
+          if (++torsoStops === 30) break;
+        } else torsoStops=0;
+      }
       if (
         shelfUp && kettleBlocked < 5 && result.fraction < .001 &&
         result.contacts.some((c) => c.a.agent === "stockpot-soup" && c.b.fixture === "soup-test-overhang")
@@ -364,6 +391,14 @@ for (
       ) break;
     }
     const r = transfer.snapshot();
+    if (displaced === "airborne lid") {
+      expect(torsoStops).toBe(30);
+      expect(r.probeC).toBeNull();
+      expect(r.scoopedKg).toBe(0);
+      expect(r.depositedKg).toBe(0);
+      expect(r.complete).toBe(false);
+      return;
+    }
     if (slidePan) {
       expect(slide).toBeGreaterThan(0.04);
       expect(r.spilledKg).toBeGreaterThan(0.001);

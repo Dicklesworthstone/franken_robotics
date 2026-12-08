@@ -58,13 +58,14 @@ interface PlacedProp {
   releaseBearing?: () => void;
 }
 type HeldMotion = (cargo: string, worker: string, grip: LinkMotion, timeScale: number) => LinkMotion | null;
-export function visibleSolids(root: Object3D) {
+export function visibleSolids(root: Object3D, separateLid?: Object3D) {
   if (Array.isArray(root.userData.contactShapes)) return root.userData.contactShapes as SolidShape[];
   root.updateWorldMatrix(true, true);
   const inv = root.matrixWorld.clone().invert(), local = new Matrix4();
   const shapes: SolidShape[] = [];
   root.traverseVisible((node) => {
     if (!(node instanceof Mesh) || node.userData.liquid) return;
+    if (separateLid?.getObjectById(node.id)) return;
     local.multiplyMatrices(inv, node.matrixWorld);
     shapes.push(...(hotelPanSteelSolids(node, local) ?? meshSolids(node, local)));
   });
@@ -310,10 +311,11 @@ export class ServiceContacts {
     }
     for (const p of physical) {
       let placed = this.placed.get(p.id);
+      if (p.movableLid || p.fittedLid || p.separateLid) p.mesh.updateWorldMatrix(true, false);
       const current = kitchenLocalPoseFromThreeMatrix(p.mesh.matrixWorld);
       if (!placed || placed.variant !== p.variant) {
         if (placed) { placed.releaseBearing?.(); this.world.removeAgent(p.id); }
-        this.world.registerAgent(vesselAgentDef(p.id, [0, 0, 0], visibleSolids(p.mesh)));
+        this.world.registerAgent(vesselAgentDef(p.id, [0, 0, 0], visibleSolids(p.mesh, p.separateLid)));
         this.grasp.measure(p.id, p.mesh);
         placed = { variant: p.variant, holder: null, pose: current };
         if (p.rinsePaddle) {
@@ -321,8 +323,17 @@ export class ServiceContacts {
           // Only the steel inside the spindle's 13 mm bearing is mated. The rest of
           // the pipe, every finger and every nearby vessel still sweeps against the paddle.
           placed.releaseBearing = this.world.allowHingeMount({agent:p.id}, "vessel:rinse-supply", p.rinsePaddle.bearing()).undo;
-        } else this.world.detachVessel(p.id, current);
+        } else if (p.movableLid) this.world.setAgentPose(p.id, current);
+        else this.world.detachVessel(p.id, current);
         this.placed.set(p.id, placed);
+      }
+      if (p.movableLid) {
+        // A retry must start at the last admitted pose, never at the proposed new location.
+        if (!proposals.some(proposal => proposal.id === p.id)) {
+          const root = p.movableLid.motion(current);
+          proposals.push({ id:p.id, root, links:{ body:root } });
+        }
+        continue;
       }
       if (p.rinsePaddle) {
         // Each shortened articulated trial reuses the same start and end of this hinge's step.
@@ -545,7 +556,25 @@ export class ServiceContacts {
         }
       }
     }
-    for (const p of physical) if (p.rinsePaddle) p.rinsePaddle.accept(this.last.agents.get(p.id)!.fraction);
+    for (const p of physical) {
+      if (p.rinsePaddle) p.rinsePaddle.accept(this.last.agents.get(p.id)!.fraction);
+      if (!p.movableLid) continue;
+      const result = this.last.agents.get(p.id)!;
+      const placed = this.placed.get(p.id)!;
+      placed.pose = result.root;
+      const current = kitchenLocalPoseFromThreeMatrix(p.mesh.matrixWorld);
+      if (current.p.some((v,i) => Math.abs(v-result.root.p[i]!)>1e-12) || quatAngle(current.q,result.root.q)>1e-7) {
+        const { p:position, q } = result.root, parent = p.mesh.parent;
+        p.mesh.position.set(position[0], position[2], -position[1]);
+        p.mesh.quaternion.set(q[0], q[2], -q[1], q[3]);
+        if (parent) {
+          parent.worldToLocal(p.mesh.position);
+          p.mesh.quaternion.premultiply(parent.getWorldQuaternion(new Quaternion()).invert());
+        }
+        p.mesh.updateWorldMatrix(false, true);
+      }
+      p.movableLid.accept(result.root);
+    }
     this.grasp.observe();
     acceptFixtures();
     for (const a of this.last.agents.values()) {
@@ -565,6 +594,7 @@ export class ServiceContacts {
         }
       }
     }
+    for (const p of physical) p.fittedLid?.acceptFitted(p.mesh, this.placed.get(p.id)!.pose);
     return new Map([...this.last.agents].map(([id, accepted]) => [id, accepted.fraction]));
   }
 }

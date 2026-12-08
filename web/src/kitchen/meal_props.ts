@@ -2,7 +2,7 @@ import {Box3, BoxGeometry, CapsuleGeometry, CylinderGeometry, Group, InstancedMe
   MeshStandardMaterial, Object3D, SphereGeometry, TorusGeometry, Vector2, Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import type {KitchenMealService, MealAssignment, MealDock, MealRole, MealStations, Station} from "./meal_service";
-import {kitchenLocalPoseFromThreeMatrix,solidGap,type LinkMotion,type RigidPose,type SolidShape} from "./spatial_contacts";
+import {composePose,invertPose,kitchenLocalPoseFromThreeMatrix,solidGap,type LinkMotion,type RigidPose,type SolidShape} from "./spatial_contacts";
 import {visibleSolids} from "./meal_contacts";
 import type {StaffMotionProposal} from "./kitchen_staff";
 import {bowlShellContacts,broccoliCargoMesh,broccoliPourPoint,broccoliServingBowl,broccoliScoopPoint,broccoliSpoonful,setBroccoliBowlPortions,setBroccoliIceFraction,setBroccoliPanPortions} from "./meal_side_props";
@@ -110,7 +110,54 @@ type CargoId=keyof KitchenMealService["lots"];
 function cargoHandle(obj:Object3D,role?:MealRole){
   return (role==="cook"?obj.getObjectByName("meal_grip_cook"):null)??obj.getObjectByName("meal_grip");
 }
-export interface PhysicalProp {id:string; mesh:Object3D; holder:string|null; variant?:string; motion?:LinkMotion; rinsePaddle?:MealRinse}
+export interface PhysicalProp {
+  id:string; mesh:Object3D; holder:string|null; variant?:string; motion?:LinkMotion; rinsePaddle?:MealRinse;
+  separateLid?:Object3D; movableLid?:StockpotLid; fittedLid?:StockpotLid;
+}
+/** One removable donor part. Keep its accepted world pose when it leaves the fitted pot. */
+export class StockpotLid {
+  private readonly originalParent:Object3D;
+  private readonly seat:Matrix4;
+  private readonly initialVisibility:boolean;
+  private local?:Matrix4;
+  private frame?:Object3D|null;
+  private world?:RigidPose;
+  constructor(readonly mesh:Object3D){
+    if(!mesh.parent)throw new Error("The catalog lid needs its original kettle mount");
+    this.originalParent=mesh.parent;
+    this.initialVisibility=mesh.visible;
+    mesh.updateMatrix();
+    this.seat=mesh.matrix.clone();
+  }
+  clearMotion(){this.local=undefined;this.frame=undefined;this.world=undefined;}
+  reset(){
+    if(this.mesh.parent!==this.originalParent)this.originalParent.add(this.mesh);
+    this.seat.decompose(this.mesh.position,this.mesh.quaternion,this.mesh.scale);
+    this.mesh.visible=this.initialVisibility;
+    this.mesh.updateWorldMatrix(true,true);
+    this.clearMotion();
+  }
+  fitted(){
+    this.mesh.updateMatrix();
+    return this.mesh.parent===this.originalParent&&this.mesh.matrix.elements.every((v,k)=>Math.abs(v-this.seat.elements[k]!)<1e-7)&&
+      (!this.local||this.frame===this.mesh.parent&&this.local.equals(this.mesh.matrix));
+  }
+  motion(current:RigidPose):LinkMotion{
+    // An unchanged local command on a parked lid cannot tow it along with its donor kettle.
+    const from=this.world??current,parked=this.frame===this.mesh.parent&&this.local?.equals(this.mesh.matrix);
+    return {from,to:parked?from:current};
+  }
+  accept(pose:RigidPose){
+    this.world=pose;
+    this.frame=this.mesh.parent;
+    (this.local??=new Matrix4()).copy(this.mesh.matrix);
+  }
+  acceptFitted(pot:Object3D,pose:RigidPose){
+    this.mesh.updateWorldMatrix(true,false);
+    const relative=composePose(invertPose(kitchenLocalPoseFromThreeMatrix(pot.matrixWorld)),kitchenLocalPoseFromThreeMatrix(this.mesh.matrixWorld));
+    this.accept(composePose(pose,relative));
+  }
+}
 export interface FoodCutContact {bladeShapes:number[];foodShapes:number[];depthM:number}
 function shapesAt(root:Object3D,point:Vector3){
   const p=root.worldToLocal(point.clone());
@@ -142,6 +189,7 @@ export class MealProps {
   readonly rinse=new MealRinse();
   private fillerValve:Mesh;private boardHandle:Object3D;
   private fixed:PhysicalProp[]=[];
+  private readonly kettleLids=new Map<string,StockpotLid>();
   private deposited=new Map<string,{at:Station;pose:RigidPose}>();
   private held=new Map<string,RigidPose>();
   private static async vessel(id:string,load:(id:string)=>Promise<Object3D>){
@@ -206,10 +254,14 @@ export class MealProps {
     for(const [id,group] of this.cargo){group.name="Meal cargo "+id;this.root.add(group);}
     for(const [pot,dock] of [[soupPot,stations.soup],[pastaPot,stations.pasta]] as const){
       this.place(pot,dock,0,0);this.root.add(pot);
-      this.fixed.push({id:dock===stations.soup?"stockpot-soup":"stockpot-pasta",mesh:pot,holder:null});
+      const soup=dock===stations.soup,id=soup?"stockpot-soup":"stockpot-pasta";
+      this.fixed.push({id,mesh:pot,holder:null});
       // Both published stockpots include a separate, removable lid.
+      const lid=pot.getObjectByName("asset_nsf_stockpot_"+(soup?"20qt":"8qt")+"_lid");
+      if(!lid)throw new Error("Missing removable lid on "+id);
+      lid.visible=false;
+      this.kettleLids.set(id,new StockpotLid(lid));
       pot.traverse(node=>{
-        if(node.name.toLowerCase().includes("lid"))node.visible=false;
         // FrankenSim's static catalog preview freezes a water disk and a foam disk at 72/77% of pot height.
         // Our measured batch provides those levels. Neither preview disk is steel an entering ladle can hit.
         if(node instanceof Mesh && ["liquid_water_clear","foam_bikerman_white"].includes(node.material.name)){
@@ -403,14 +455,30 @@ export class MealProps {
     node.position.set(x+along*s+across*c,z+0.004,-y+along*c-across*s);
     node.rotation.set(0,dock.yaw,0);
   }
-  reset(){this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.pastaPour.reset();this.pastaDrain.reset();this.pastaFiller.reset();this.rinse.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();}
+  reset(){
+    this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.pastaPour.reset();this.pastaDrain.reset();this.pastaFiller.reset();this.rinse.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();
+    for(const lid of this.kettleLids.values())lid.reset();
+  }
   /** Accepted pan transforms are also the transforms drawn in both the main view and the optical stream. */
   accept(id:string,pose:RigidPose) {
     if(this.tools.accept(id,pose)){
       if(id==="soup-pan")this.held.set(id,pose);
       return;
     }
-    if(this.soupTransfer.accept(id,pose)||this.stirring.accept(id,pose)||this.pastaPour.accept(id,pose)||this.pastaDrain.accept(id,pose)||this.soupAdditions.accept(id,pose)||this.broccoliFinish.accept(id,pose))return;
+    const part=this.kettleLids.get(id),free=part?.mesh.visible&&!part.fitted()?part.mesh:undefined;
+    // The donor parents the lid to the pot. A parked lid stays in the room when
+    // the cook applies the admitted pot pose later in this same tick.
+    if(free)free.updateWorldMatrix(true,false);
+    const parked=free?.matrixWorld.clone();
+    if(this.soupTransfer.accept(id,pose)){
+      if(free&&parked){
+        free.parent!.updateWorldMatrix(true,false);
+        parked.premultiply(free.parent!.matrixWorld.clone().invert()).decompose(free.position,free.quaternion,free.scale);
+        free.updateWorldMatrix(false,true);
+      }
+      return;
+    }
+    if(this.stirring.accept(id,pose)||this.pastaPour.accept(id,pose)||this.pastaDrain.accept(id,pose)||this.soupAdditions.accept(id,pose)||this.broccoliFinish.accept(id,pose))return;
     this.held.set(id,pose);
     const obj=this.cargo.get(id as CargoId);
     if(obj)this.applyPose(obj,pose);
@@ -630,13 +698,28 @@ export class MealProps {
   }
   physical(batch:KitchenMealService,proposals:readonly StaffMotionProposal[]=[]):PhysicalProp[] {
     const soupCarrier=proposals.find(p=>p.staff_id===batch.lots["soup-pan"].holder);
-    return [...this.fixed.filter(p=>p.mesh.visible&&!this.soupTransfer.ownsPhysical(p.id)&&(p.mesh.parent!==this.family||this.family.visible)),
+    const rows:PhysicalProp[]=[...this.fixed.filter(p=>p.mesh.visible&&!this.soupTransfer.ownsPhysical(p.id)&&(p.mesh.parent!==this.family||this.family.visible)),
       ...this.tools.physical(proposals),...this.stirring.physical(proposals).filter(p=>p.id!=="stove-ladle-soup"||!this.soupTransfer.controlsOriginal),...this.soupTransfer.physical(proposals),
       ...this.pastaPour.physical(proposals),...this.pastaDrain.physical(proposals),...this.soupAdditions.physical(proposals).filter(p=>!this.soupTransfer.ownsPhysical(p.id)),...this.broccoliFinish.physical(proposals),
       ...Array.from(this.cargo,([id,mesh])=>({id,mesh,holder:batch.lots[id].holder,
         motion:id==="soup-pan"&&soupCarrier?this.hotPan.motion(soupCarrier):undefined,
         variant:id==="side-pan"?String(mesh.userData.portions):(id==="base"||id==="beans")&&this.soupAdditions.detached(id)?"without can":id==="dry-pasta"&&this.pastaPour.oilDetached?"without oil or carton":id==="dry-pasta"&&this.pastaPour.detached?"without carton":
           id==="produce"&&this.diced.visible?"cut/"+this.vegetablePour.onTray:"raw"})).filter(p=>p.mesh.visible&&!(p.id==="soup-pan"&&this.tools.pan)&&!this.soupTransfer.ownsPhysical(p.id)&&!(this.broccoliFinish.ownsCargo&&(p.id==="broccoli-stock"||p.id==="side-dressing")))];
+    for(const [id,part] of this.kettleLids){
+      const lid=part.mesh;
+      if(!lid.visible){part.clearMotion();continue;}
+      const i=rows.findIndex(row=>row.id===id);
+      if(i<0)continue;
+      const pot=rows[i]!;
+      if(part.fitted()){
+        // A seated, stationary lid moves with the complete pot, including any mounted rests.
+        rows[i]={...pot,variant:(pot.variant??"")+" / fitted lid",fittedLid:part};
+      }else{
+        rows[i]={...pot,separateLid:lid};
+        rows.push({id:id+"-lid",mesh:lid,holder:null,movableLid:part});
+      }
+    }
+    return rows;
   }
   loadFor(batch:KitchenMealService,owner:string):{kg:number;centre:Vector3;size_m?:[number,number,number]}|null {
     const finishing=this.tools.pan;

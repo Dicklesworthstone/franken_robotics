@@ -571,6 +571,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     }
     .corner-cell b { display: block; color: var(--ink); font-size: 10.5px; }
     .corner-strip[hidden] { display: none; }
+    #self-contact > :first-child { grid-column: span 2; overflow-wrap: anywhere; }
     .act-head {
       display: flex;
       justify-content: space-between;
@@ -1040,10 +1041,12 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
               <div class="corner-cell"><span>Left stance travel</span><b id="sole-left-travel">—</b></div>
               <div class="corner-cell"><span>Right stance travel</span><b id="sole-right-travel">—</b></div>
             </div>
-            <div class="act-head"><span>Drive effort</span><span id="actuator-heading">Body wrench</span></div>
-            <div id="self-contact" hidden title="Signed surface gap when these two links on the selected robot met during the last physics step.">
-              <span>Body contact</span> <strong class="mono" id="self-contact-pair"></strong>
+            <div class="corner-strip" id="self-contact" hidden title="Of the robot's reported self-contact pairs, this pair has the smallest gap in the accepted pose. The trial gap was recorded during the last physics sweep. Negative values mean overlap.">
+              <div class="corner-cell"><span>Self-contact pair</span><b id="self-contact-pair"></b></div>
+              <div class="corner-cell"><span>Accepted gap</span><b id="self-contact-committed"></b></div>
+              <div class="corner-cell"><span>Trial gap</span><b id="self-contact-trial"></b></div>
             </div>
+            <div class="act-head"><span>Drive effort</span><span id="actuator-heading">Body wrench</span></div>
             <div class="actuators-grid" id="actuator-bars" role="group" aria-label="Solved drive effort and actuator torque channels" title="Native solver drive forces & yaw moment or modeled joint torques"></div>
           </div>
         </div>

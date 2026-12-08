@@ -265,7 +265,11 @@ try {
     meal.portions.soup + meal.portions.pasta + meal.portions.broccoli;
   const start = performance.now();
   let heatAdvances = 0, advancedSeconds = 0;
-  const stops = new Map<string, {robot: string; links: string[]; firstTick: number; lastTick: number; minGapM: number}>();
+  type CommittedPair = {tick: number; shapes: number[]; gapM: number; trialGapM: number};
+  const stops = new Map<string, {
+    robot: string; links: string[]; firstTick: number; lastTick: number;
+    minGapM: number; closestCommitted: CommittedPair | null;
+  }>();
   let last = await stats(), lastLog = -Infinity;
   const traces = new Map<
     string,
@@ -298,15 +302,25 @@ try {
     last = await stats();
     assert(!last.error, last.error);
     checkRenderer(last);
-    for (const {robot, a, b, gapM} of last.selfContacts ?? []) {
+    for (const {robot, a, b, aShape, bShape, gapM, trialGapM, committedGapM} of last.selfContacts ?? []) {
       assert(last.robotIds.includes(robot) && a && b && a !== b && Number.isFinite(gapM));
       const links = [a, b].sort(), key = [robot, ...links].join("/");
       if (!stops.has(key)) console.log(JSON.stringify({firstSelfContact: {
-        robot, links, tick: last.tick, gapM, pose: last.stoppedPoses?.[robot],
+        robot, links, tick: last.tick, gapM, committedGapM, pose: last.stoppedPoses?.[robot],
       }}));
-      const stop = stops.get(key) ?? {robot, links, firstTick: last.tick, lastTick: last.tick, minGapM: gapM};
+      const stop = stops.get(key) ?? {
+        robot, links, firstTick: last.tick, lastTick: last.tick, minGapM: gapM, closestCommitted: null,
+      };
       stop.lastTick = last.tick;
       stop.minGapM = Math.min(stop.minGapM, gapM);
+      if (committedGapM != null) {
+        assert(Number.isFinite(committedGapM) && trialGapM === gapM);
+        assert(Number.isSafeInteger(aShape) && aShape >= 0 && Number.isSafeInteger(bShape) && bShape >= 0);
+        if (!stop.closestCommitted || committedGapM < stop.closestCommitted.gapM) {
+          const shapes = links[0] === a ? [aShape, bShape] : [bShape, aShape];
+          stop.closestCommitted = {tick: last.tick, shapes, gapM: committedGapM, trialGapM};
+        }
+      }
       stops.set(key, stop);
     }
     if (values.checkpoint) {

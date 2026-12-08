@@ -118,7 +118,10 @@ export interface ContactPoint {
   point: Vec3;
   /** Unit normal from b toward a. */
   normal: Vec3;
+  /** Signed gap at the reported witness; a rejected sweep can precede the final pose. */
   gap_m: number;
+  /** Signed distance of this self-contact pair after the service commits its final fitted pose. */
+  committed_gap_m?: number;
   /** The pair already overlapped at the start of the step, deeper than the skin allows (or its give, if compliant). */
   penetrating?: boolean;
   /** A compliant pair (`allowCompliantContact`): a negative gap down to its give is the press, not a fault. */
@@ -1542,6 +1545,22 @@ export class SpatialContactWorld {
   agentSolids(id: string): Array<{link: string; shape: number; solid: SolidShape}> {
     const a = this.mustAgent(id);
     return a.def.links.flatMap((l) => l.shapes.map((solid, shape) => ({link: l.id, shape, solid})));
+  }
+
+  /** Record each reported self pair's gap at the last commit without changing its sweep witness. */
+  measureCommittedSelfGaps(contacts: readonly ContactPoint[]) {
+    for (const c of contacts) {
+      const {a, b} = c;
+      if (a.agent === undefined || a.agent !== b.agent || a.link === undefined || b.link === undefined) continue;
+      const actor = this.agents.get(a.agent);
+      const x = actor?.links.get(a.link)?.[a.shape], y = actor?.links.get(b.link)?.[b.shape];
+      const px = actor?.committed?.get(a.link), py = actor?.committed?.get(b.link);
+      if (!x || !y || !px || !py) continue;
+      const g: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+      // The hull search remembers its support vertex. Share the immutable geometry
+      // but keep both search seeds and the solver's GJK scratch out of the readback.
+      c.committed_gap_m = gapBetween(sharedGjk, {...x.cv, supportVertex: 0}, px, {...y.cv, supportVertex: 0}, py, g).gap;
+    }
   }
 
   /**

@@ -38,6 +38,13 @@ const text = (id: string, value: string | number) => {
 const pretty = (word?: string | null) => (word ?? '').replaceAll('_', ' ').replaceAll('rollin', 'roll-in');
 const fmt = (value: number | undefined, digits: number, unit = '') =>
   typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) + unit : '—';
+function formatContactGap(m: number | undefined) {
+  if (m === undefined) return '—';
+  const distance = Math.abs(m);
+  if (distance < 0.05e-6) return '≈0 µm';
+  const label = distance < 0.0001 ? `${(1e6 * distance).toFixed(1)} µm` : `${(1000 * distance).toFixed(2)} mm`;
+  return (m < 0 ? '−' : '+') + label;
+}
 const press = (button: HTMLElement, down: boolean) => button.setAttribute('aria-pressed', String(down));
 
 let prepareFixtureMaterials: ReturnType<typeof fixtureMaterialSetup> | undefined;
@@ -368,7 +375,10 @@ function getStats() {
     rendererBackend: view?.backend ?? null,
     physicsBackend: physicsBackend(),
     selfContacts: [...(cadFleet?.visuals ?? [])].flatMap(([robot, rig]) =>
-      (rig.selfContacts ?? []).map(c => ({robot, a: c.a.link, b: c.b.link, gapM: c.gap_m, toi: c.toi}))),
+      (rig.selfContacts ?? []).map(c => ({
+        robot, a: c.a.link, aShape: c.a.shape, b: c.b.link, bShape: c.b.shape,
+        gapM: c.gap_m, trialGapM: c.gap_m, committedGapM: c.committed_gap_m ?? null, toi: c.toi,
+      }))),
     fleetPreset: controller?.preset ?? null,
     equipmentFixtures: [...(kitchen?.equipment?.fixtures.keys() ?? [])],
     meal: meal?.snapshot() ?? null,
@@ -1090,10 +1100,15 @@ function updateHud(now: number) {
   const showSoles = robot && hasCadSoles(robot.archetype_id);
   $('corner-loads').hidden = !robot || Boolean(showSoles);
   $('sole-contacts').hidden = !showSoles;
-  const self = robot && cadFleet?.visuals.get(robot.id)?.selfContacts?.[0];
+  const reported = robot && cadFleet?.visuals.get(robot.id)?.selfContacts;
+  const self = reported?.length ? reported.reduce((nearest, c) =>
+    (c.committed_gap_m ?? Infinity) < (nearest.committed_gap_m ?? Infinity) ? c : nearest) : undefined;
   $('self-contact').hidden = !self;
-  if (self) text('self-contact-pair',
-    `${self.a.link} ↔ ${self.b.link} · ${(self.gap_m * 1000).toFixed(2)} mm`);
+  if (self) {
+    text('self-contact-pair', `${self.a.link} [${self.a.shape}] ↔ ${self.b.link} [${self.b.shape}]`);
+    text('self-contact-committed', formatContactGap(self.committed_gap_m));
+    text('self-contact-trial', formatContactGap(self.gap_m));
+  }
   if (robot && showSoles) {
     const soles = cadFleet?.visuals.get(robot.id)?.soles?.reading;
     for (const side of ['left', 'right'] as const) {

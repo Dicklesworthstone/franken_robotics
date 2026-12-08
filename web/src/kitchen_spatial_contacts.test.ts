@@ -17,6 +17,66 @@ import {
 
 /* ---------- Independent references ---------- */
 
+test('self-contact telemetry measures the final refit while retaining the rejected trial and a genuine overlap', () => {
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  const radius = .020, reach = .250, swing = Math.PI / 4;
+  for (const id of ['swing', 'jam']) {
+    const contact: SolidShape = id === 'swing' ? {kind: 'sphere', c: [0, 0, 0], r: radius} :
+      {kind: 'box', c: [0, 0, 0], half: [radius, radius, radius]};
+    const shapes: SolidShape[] = [{kind: 'sphere', c: [0, 0, .15], r: .005}, contact];
+    world.registerAgent({id, kind: 'robot', links:
+      ['jaw', 'wrist'].map(link => ({id: link, shapes, joint: {body: link, parent: null}}))});
+  }
+  const at = (fraction: number) => {
+    const angle = swing * (2 * fraction - 1);
+    return planarPose(reach * Math.cos(angle), reach * Math.sin(angle), 0);
+  };
+  const wrist = planarPose(reach * Math.cos(swing), 0, 0), jammedWrist = planarPose(1, 0, 0);
+  const jammedJaw = planarPose(1.032, 0, 0), shovedJaw = planarPose(1.025, 0, 0);
+  const stationary = (p: RigidPose) => ({from: p, to: p});
+  const proposal = (id: string, body: RigidPose, from: RigidPose, to: RigidPose) =>
+    ({id, root: stationary(body), links: {wrist: stationary(body), jaw: {from, to}}});
+  const shoved = proposal('jam', jammedWrist, jammedJaw, shovedJaw);
+  // Both ends of the swing clear the wrist. The first linear world-space trial
+  // crosses it; rebuilding the shortened endpoint from the hinge leaves clearance.
+  const rejected = world.resolve([proposal('swing', wrist, at(0), at(1)), shoved]);
+  const moving = rejected.agents.get('swing')!, wedged = rejected.agents.get('jam')!;
+  const blocker = moving.contacts[0]!, overlap = wedged.contacts[0]!;
+  expect(moving.fraction).toBeGreaterThan(0);
+  expect(moving.fraction).toBeLessThan(.5);
+  expect(blocker.a.shape).toBe(1);
+  expect(blocker.b.shape).toBe(1);
+  expect(blocker.gap_m).toBeCloseTo(0, 8);
+  expect(wedged.fraction).toBeLessThan(.002);
+  const compressed = wedged.links.jaw!.p[0] - jammedWrist.p[0] - 2 * radius;
+  expect(compressed).toBeLessThan(-.0079);
+  expect(overlap.gap_m).toBeCloseTo(compressed, 8);
+  const fitted = at(moving.fraction), refit = world.resolve([
+    proposal('swing', wrist, at(0), fitted), proposal('jam', jammedWrist, jammedJaw, jammedJaw),
+  ]);
+  expect(refit.agents.get('swing')!.fraction).toBe(1);
+  expect(refit.agents.get('swing')!.contacts).toHaveLength(0);
+  world.measureCommittedSelfGaps(rejected.contacts);
+  const gap = Math.hypot(fitted.p[0] - wrist.p[0], fitted.p[1] - wrist.p[1]) - 2 * radius;
+  expect(gap).toBeGreaterThan(.04);
+  expect(blocker.committed_gap_m).toBeCloseTo(gap, 8);
+  expect(blocker.gap_m).toBeCloseTo(0, 8);
+  expect(overlap.gap_m).toBeCloseTo(compressed, 8);
+  expect(overlap.committed_gap_m).toBeCloseTo(-.008, 8);
+  // Moving out of the jam reports the initial overlap even though the accepted jaw now clears the wrist.
+  const released = world.resolve([proposal('swing', wrist, fitted, at(0)),
+    proposal('jam', jammedWrist, jammedJaw, planarPose(1.060, 0, 0))]);
+  const opening = released.agents.get('jam')!, initial = opening.contacts[0]!;
+  expect(opening.fraction).toBe(1);
+  expect(initial.penetrating).toBe(true);
+  world.measureCommittedSelfGaps(opening.contacts);
+  expect(initial.gap_m).toBeCloseTo(-.008, 8);
+  expect(initial.committed_gap_m).toBeCloseTo(.020, 8);
+  // Published readings from the preceding frame survive the new commit.
+  expect(blocker.committed_gap_m).toBeCloseTo(gap, 8);
+  expect(overlap.committed_gap_m).toBeCloseTo(-.008, 8);
+});
+
 test('the empty Optimus wrist opens off its forearm collar on the first 32 Hz cooler pickup', () => {
   const id = 'optimus', body = makers.optimus!(false);
   const palm = 'left.wrist.yaw', cuff = 'left.forearm.roll', root = planarPose(0, 0, 0);
@@ -1546,6 +1606,8 @@ test('shape selectors exempt one solid of a fixture or a link, and contacts repo
   };
   const first = push();
   expect(first.contacts[0]?.b).toEqual({fixture: 'bay', node: 'post', shape: 0});
+  world.measureCommittedSelfGaps(first.contacts);
+  expect(first.contacts[0]!.committed_gap_m).toBeUndefined();
   expect(first.root.p[0]).toBeLessThan(1 - 0.02 - 0.1);
   const undo = world.allowContact({agent: 'cart', shape: 0}, {fixture: 'bay', shape: 0});
   const through = push();
@@ -1575,6 +1637,8 @@ test('shape selectors exempt one solid of a fixture or a link, and contacts repo
   const tipFirst = reach();
   expect(tipFirst.contacts[0]?.a.shape).toBe(1);
   expect(tipFirst.contacts[0]?.b).toEqual({agent: 'leaf', link: 'panel', shape: 0});
+  pair.measureCommittedSelfGaps(tipFirst.contacts);
+  expect(tipFirst.contacts[0]!.committed_gap_m).toBeUndefined();
   pair.allowContact({agent: 'arm', link: 'tool', shape: 1}, {agent: 'leaf'});
   const tipExempt = reach();
   // Now the near sphere meets the leaf, 0.3 m further on.

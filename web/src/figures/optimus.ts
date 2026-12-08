@@ -444,7 +444,8 @@ export function optimus(idle: boolean): Body {
       turn: (t) => solve(t)[2]!,
       parts: [
         cyl(0.04, 0.094, [0, 0, 0], "satin", "z"),
-        ovoid([0.022, 0.034, 0.032], [0.03, 0.006, 0], "gloss"),
+        // Seat the anterior cover ahead of the thigh cheeks when the knee straightens.
+        ovoid([0.022, 0.034, 0.032], [0.033, 0.006, 0], "gloss"),
         // The hinge turns with the shin. Its central web runs inside the calf fairing.
         pod([0, 0.008, 0], [0.008, -0.12, 0], 0.033, 0.027, "satin"),
         // The shin: a white shell down to just above the ankle.

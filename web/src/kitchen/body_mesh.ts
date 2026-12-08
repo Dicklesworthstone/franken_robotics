@@ -6,7 +6,8 @@
  */
 
 import * as THREE from 'three';
-import { makers, type Body, type Link, type Mat, type Part } from '../figures/bodies';
+import type { Body, Link, Mat, Part } from '../figures/bodies';
+import { kitchenRobotBody } from './contact_footprints';
 import { quadArmLinkAngle } from '../figures/quad-arm';
 import { ownPlace, placed, treads } from '../figures/envelope';
 import * as threeKit from '../figures/three-kit';
@@ -24,6 +25,7 @@ import { buildWorkGrip, type WorkGripOptions, type WorkGripSnapshot } from './wo
 import { ARCHETYPE_CATALOG } from './frankensim_physics';
 import type { WmPrediction } from './badas_edge';
 import type { RobotPacket } from './lie_fleet';
+import type { ContactPoint } from './spatial_contacts';
 
 const GUIDE_LAYER = 1;
 const AXIS = {
@@ -218,6 +220,7 @@ interface BuiltRobotVisual {
   body: Body;
   posed: PosedLink[];
   workGrip: ReturnType<typeof buildWorkGrip>;
+  selfContacts?: ContactPoint[];
   soles: ReturnType<typeof bindSoleContacts>;
   disposables: THREE.BufferGeometry[];
   meshReadySnapshot: boolean;
@@ -319,7 +322,7 @@ export class KitchenCadFleet {
   }
 
   private buildVisual(id: string, archetypeId: string, accentHex: string): BuiltRobotVisual {
-    const body = makers[archetypeId]?.(false) ?? makers.ackermann!(false);
+    const body = kitchenRobotBody(archetypeId);
     const loader = threeKit as unknown as ThreeKitMeshLoader;
     const meshReadySnapshot = typeof loader.meshesReady === 'function' ? loader.meshesReady(body) : true;
     if (!meshReadySnapshot && typeof loader.meshesFor === 'function') {
@@ -908,9 +911,16 @@ export class KitchenCadFleet {
                 waistPitch?: number, options?: WorkGripOptions): boolean {
     const vis = this.visuals.get(robotId);
     if (!vis?.workGrip || (!target && !vis.workGrip.active())) return false;
-    const reached = vis.workGrip.set(target, openingM, dtSeconds, waistPitch, options);
+    const reached = vis.workGrip.set(target, openingM, dtSeconds, waistPitch,
+      vis.selfContacts?.length ? {...options, selfContacts: vis.selfContacts} : options);
     vis.rigidInstances.update();
     return reached;
+  }
+
+  /** The next motor command can withdraw from the link contacts measured on this rig. */
+  observeWorkContacts(robotId: string, contacts: ContactPoint[]) {
+    const vis = this.visuals.get(robotId);
+    if (vis) vis.selfContacts = contacts.filter(c => c.a.agent === robotId && c.b.agent === robotId);
   }
 
   workToolKind(robotId: string) {
@@ -918,8 +928,8 @@ export class KitchenCadFleet {
   }
 
   /** Post-contact measurement on the accepted pose; it never proposes another motor step. */
-  workContactReached(robotId: string, target: THREE.Vector3, openingM = 0.024, attitude?: THREE.Quaternion): boolean {
-    return this.visuals.get(robotId)?.workGrip?.meets(target, openingM, attitude) ?? false;
+  workContactReached(robotId: string, target: THREE.Vector3, openingM = 0.024, attitude?: THREE.Quaternion, barAxis?: THREE.Vector3): boolean {
+    return this.visuals.get(robotId)?.workGrip?.meets(target, openingM, attitude, barAxis) ?? false;
   }
 
   saveWorkGrip(robotId: string) {

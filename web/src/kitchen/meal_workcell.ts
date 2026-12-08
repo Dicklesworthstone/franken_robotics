@@ -328,7 +328,7 @@ export class MealWorkcell {
     if (this.batch.startAt === "pass") this.options.onShowPass?.(this.stations.pass);
   }
   stop() {
-    this.options.controller.setMotionAcceptance(null);
+    this.options.controller.setMotionAcceptance((a, b) => this.contacts.patrol(this.options.cadFleet, a, b));
     this.batch?.cutting.dispose();
     this.batch?.appliances?.dispose();
     if (this.batch) this.batch.appliances = undefined;
@@ -652,9 +652,10 @@ export class MealWorkcell {
         source: lot.at,
         stance: [...worker.position],
         yaw,
-        // Once the Optimus wrist has lifted the supported pan and drawn it into
-        // the aisle, maintain that pinch height through the first backward step.
-        steps: this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
+        // Lift the cold tray off its support, then back the whole chassis out.
+        // Drawing the loaded wrist toward the chest would fold it against its cuff.
+        steps: worker.archetype === "optimus" && cargo === "produce" && lot.at === "cooler" ? [lift] :
+          this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
             (cargo === "produce" && lot.at === "sink" || cargo === "pasta-pan" && lot.at === "pasta")
           ? [lift, clear] : [lift, clear, carry],
         index: 0,
@@ -1257,7 +1258,7 @@ export class MealWorkcell {
         // Centre the bar on the left shoulder's pitch and roll axes (165 and
         // 215 mm from the centreline). A cross-body pinch brings the knuckle
         // into the steel before both fingertips can contact its round surface.
-        : pastaPickup ? 0.19 : retrieve
+        : pastaPickup ? 0.19 : worker.archetype === "optimus" && assignment.id === "produce" && cold ? 0.14 : retrieve
         ? 0.14
         : delivery
         ? (hand === 1 ? 0.14 : -0.14)
@@ -1284,7 +1285,7 @@ export class MealWorkcell {
           ? 0.50
           : 0.36)
         : cold
-        ? (citrusBody ? 0.60 : 0.52)
+        ? (citrusBody ? 0.60 : worker.archetype === "optimus" && assignment.id === "produce" ? 0.59 : 0.52)
         : 0.39;
       // The dock admits 8 mm of translation and 0.035 rad of yaw. Keep the full CAD hull
       // clear throughout that window while the accepted hand, caddy and shoes move independently.
@@ -1565,7 +1566,8 @@ export class MealWorkcell {
           const applianceDelivery = worker.role === "cook" && assignment?.phase === "deliver" &&
             (assignment.station === "soup" || assignment.station === "pasta" ||
               assignment.station === "combi" || assignment.station === "warmer" || assignment.id === "soup-pass");
-          if (carton || (assignment?.id === "wash" && worker.role === "humanoid") || applianceDelivery) {
+          if (carton || (assignment?.id === "wash" && worker.role === "humanoid") || applianceDelivery ||
+              (precisionPickup && assignment?.id === "produce" && this.coldPickup(assignment))) {
             // Align the load in front of the opening. A diagonal reach can sweep a full
             // pan into a neighboring stockpot or the wall of the combi's rail pocket.
             const sideways = target.clone().sub(pointWorld);
@@ -1790,9 +1792,9 @@ export class MealWorkcell {
       // Hold the accepted joint configuration while backing away with the pan.
       // Resolving the same grip again can rotate the vessel into the faucet.
       if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) continue;
-      // The pinched GN is already in its carrying pose. Hold the accepted
-      // motor angles through the aisle. Solve a new reach at the serving table.
-      if (r.archetype_id === "optimus" && a?.id === "pasta-pass" && a.phase === "deliver" &&
+      // Hold the accepted loaded arm through the aisle. Resume reaching at the receiver.
+      if (r.archetype_id === "optimus" && (a?.id === "pasta-pass" ||
+          (a?.id === "produce" && withdraw?.source === "cooler")) && a.phase === "deliver" &&
           withdraw?.cleared && carry && separation >= 1.20) continue;
       if (releasing?.exit && releasing.job === "wash") continue;
       const release = releasing?.retreatLocal && vis
@@ -1904,7 +1906,8 @@ export class MealWorkcell {
         requested = null;
       }
       if (
-        retrieve && requested && (this.handStages.get(r.id)?.step ?? 0) > 0 &&
+        (retrieve || (a?.id === "produce" && atShelf && a.phase === "collect")) && requested &&
+        (this.handStages.get(r.id)?.step ?? 0) > 0 &&
         cad.readToolFrame(r.id, this.at, new Quaternion())
       ) {
         const delta = requested.clone().sub(this.at).clampLength(0, 0.24 * this.stepSeconds);
@@ -1989,8 +1992,27 @@ export class MealWorkcell {
       const pitch = lowBoard || lowCaddy || dressSink ? -.32 : lemonDock ? -.22 : undefined;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach") : undefined;
       const liftAttitude = caddyEntry?.wrist ?? (withdraw && !withdraw.cleared ? withdraw.liftAttitude : undefined);
+      if (a?.id === "produce" && a.phase === "collect" && atShelf && stage?.closing && requested) {
+        // Center the opposing pads on the same bar as the finger motors close.
+        const hand = this.contacts.grasp.hand(r.id, cad);
+        const handle = { agent: "produce", shape: this.contacts.grasp.handleOf("produce") };
+        const closestPad = (name: string) => {
+          const pad = hand.selectors.find(p => p.link === hand.side + ".hand." + name);
+          return pad && this.contacts.world.gapsBetween(pad, handle, 0.015).sort((a, b) => a.gap_m - b.gap_m)[0];
+        };
+        const index = closestPad("index.pip"), thumb = closestPad("thumb.ip");
+        if (index && thumb && index.b.shape === thumb.b.shape) {
+          const normalDifference = new Vector3(
+            index.normal[0] - thumb.normal[0], index.normal[2] - thumb.normal[2], thumb.normal[1] - index.normal[1],
+          );
+          const squaredLength = normalDifference.lengthSq();
+          if (squaredLength > 2) {
+            requested = requested.clone().addScaledVector(normalDifference, (thumb.gap_m - index.gap_m) / squaredLength);
+          }
+        }
+      }
       cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch,
-        liftAttitude ? { attitude: liftAttitude, precision } : precision && { precision });
+        { attitude: liftAttitude, precision });
     }
   }
   private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {
@@ -2173,6 +2195,9 @@ export class MealWorkcell {
       const needsAlign = w.archetype_id === "quad-arm" && a?.phase === "collect" ||
         w.archetype_id === "optimus" && this.coldPickup(a);
       const atPickup = !needsAlign || this.options.controller.isTaskDocked(w.id);
+      const barAxis = w.archetype_id === "optimus" && a?.id === "produce" && this.coldPickup(a) &&
+        a.phase === "collect" && !via ? new Vector3(0, 0, 1).applyQuaternion(
+          this.props.cargo.get("produce")!.getWorldQuaternion(new Quaternion())) : undefined;
       if (via && stage && atPickup && cad.readToolFrame(w.id, this.at, new Quaternion())) {
         if (this.sinkPickup(a) && w.archetype_id === "optimus") {
           if (this.at.distanceTo(via) < 0.012) stage.step++;
@@ -2183,7 +2208,8 @@ export class MealWorkcell {
         w.id,
         a?.phase === "deliver" ? setDown(w.id) : Boolean(
           !via && target &&
-            cad.workContactReached(w.id, target, takesRaisedCaddyBail(w.archetype_id, a) ? raisedBailDiameterM : .024) &&
+            cad.workContactReached(w.id, target, takesRaisedCaddyBail(w.archetype_id, a) ? raisedBailDiameterM : .024,
+              undefined, barAxis) &&
             (a?.id !== "wash" || this.options.controller.isTaskDocked(w.id)),
         ),
       );
@@ -2495,6 +2521,7 @@ export class MealWorkcell {
   }
   dispose() {
     this.stop();
+    this.options.controller.setMotionAcceptance(null);
     this.props.soupAdditions.connectBearings(null);
     this.options.scene.remove(this.props.root);
     if (this.staff) this.options.scene.remove(this.staff.group);

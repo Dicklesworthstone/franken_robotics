@@ -5,6 +5,7 @@ import { makers, type Body, type V3 } from "./figures/bodies";
 import { envelope, frames, ownPlace } from "./figures/envelope";
 import { optimus, optimusCard } from "./figures/optimus";
 import { solid } from "./figures/three-kit";
+import { bodyLinkShapes, poseFromThreeMatrix, solidGap } from "./kitchen/spatial_contacts";
 
 const body = optimus(false);
 const idle = optimus(true);
@@ -48,6 +49,26 @@ test("Optimus stands 1.73 m tall, walking or still, and its landmarks are where 
   expect(Math.abs(across("shoulder.roll") + 2 * Math.max(cap.d[0], cap.d[2]) - 0.53)).toBeLessThan(0.02);
   const knee = body.links[index(body, "right.knee")]!.parts[0]!;
   expect(Math.abs(across("knee") + knee.d[1] - 0.29)).toBeLessThan(0.02);
+});
+
+test("both Optimus kneecaps clear the thigh fork through extension and still strike it in hyperextension", () => {
+  const root = new Matrix4();
+  for (const side of ["left", "right"]) {
+    const knee = index(body, side + ".knee"), thigh = index(body, side + ".hip.pitch");
+    const cap = bodyLinkShapes(body.links[knee]!)[1]!;
+    const cheeks = bodyLinkShapes(body.links[thigh]!).slice(2, 4);
+    expect(cheeks).toHaveLength(2);
+    let bend = 0;
+    const rig = frames({...body, links: body.links.map((link, i) => i === knee ? {...link, turn: () => bend} : link)});
+    const clearance = (angle: number) => {
+      bend = angle;
+      const joints = rig.pose(0, root);
+      const a = poseFromThreeMatrix(joints[knee]!), b = poseFromThreeMatrix(joints[thigh]!);
+      return Math.min(...cheeks.map(c => solidGap(cap, a, c, b).gap));
+    };
+    for (let i = 0; i <= 46; ++i) expect(clearance(-i * 0.05)).toBeGreaterThan(0.001);
+    expect(clearance(0.35)).toBeLessThan(-0.001);
+  }
 });
 
 test("Optimus actuates 42 coordinates: 28 in the body, two in the neck and six in each hand", () => {

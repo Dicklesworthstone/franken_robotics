@@ -367,6 +367,8 @@ function getStats() {
     rendererRoute: view?.route ?? null,
     rendererBackend: view?.backend ?? null,
     physicsBackend: physicsBackend(),
+    selfContacts: [...(cadFleet?.visuals ?? [])].flatMap(([robot, rig]) =>
+      (rig.selfContacts ?? []).map(c => ({robot, a: c.a.link, b: c.b.link, gapM: c.gap_m, toi: c.toi}))),
     fleetPreset: controller?.preset ?? null,
     equipmentFixtures: [...(kitchen?.equipment?.fixtures.keys() ?? [])],
     meal: meal?.snapshot() ?? null,
@@ -1088,6 +1090,10 @@ function updateHud(now: number) {
   const showSoles = robot && hasCadSoles(robot.archetype_id);
   $('corner-loads').hidden = !robot || Boolean(showSoles);
   $('sole-contacts').hidden = !showSoles;
+  const self = robot && cadFleet?.visuals.get(robot.id)?.selfContacts?.[0];
+  $('self-contact').hidden = !self;
+  if (self) text('self-contact-pair',
+    `${self.a.link} ↔ ${self.b.link} · ${(self.gap_m * 1000).toFixed(2)} mm`);
   if (robot && showSoles) {
     const soles = cadFleet?.visuals.get(robot.id)?.soles?.reading;
     for (const side of ['left', 'right'] as const) {
@@ -1661,7 +1667,6 @@ async function renderFrame(now: number) {
     cadFleet?.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
     meal?.syncVisuals();
     if (state.tick !== undefined) cadFleet?.sampleAcceptedSoles(state.tick);
-    if (!meal?.running) kitchen.updateHazards(state, simDt > 0 && reducedMotion.matches ? 1 : simDt);
     kitchen.equipment?.update(meal?.equipmentState() ?? null, simDt);
     updateActiveCamera(dt);
     if (controls?.enabled) controls.update();
@@ -1844,7 +1849,7 @@ async function start() {
   const practical = query.get('scenario') !== 'patrol';
   kitchen.updateHazards(null,0);
   const props = kitchen.scene.getObjectByName('commissary_rich_props');
-  const serviceContacts = practical ? new ServiceContacts(kitchen.model,kitchen,props,kitchen.manifest.fixtures) : null;
+  const serviceContacts = new ServiceContacts(kitchen.model,kitchen,props,kitchen.manifest.fixtures);
   kitchen.equipment?.prepareContacts();
   batchStaticMeshes(kitchen.model, kitchen.doors.map(({door}: {door: THREE.Object3D}) => door));
   if (props) batchStaticMeshes(props);
@@ -1864,7 +1869,7 @@ async function start() {
   for (const {node} of kitchen.waypoints) wpSelect.add(new Option(pretty(node), node));
   cadFleet = new KitchenCadFleet();
   kitchen.scene.add(cadFleet.group);
-  if (serviceContacts) {
+  if (practical) {
     meal = await createMealWorkcell({scene:kitchen.scene, manifest:kitchen.manifest, contacts:serviceContacts, controller, cadFleet,
       clockHeld:()=>serviceCameraHold() !== null,
       onShowPass:dock=>showStation(dock,true), onShowStation:showStation,
@@ -1877,6 +1882,7 @@ async function start() {
     meal.start('hybrid');
     for (const button of scenarioButtons) press(button, false);
   } else {
+    controller.setMotionAcceptance((a, b) => serviceContacts.patrol(cadFleet!, a, b));
     text('meal-status', 'Patrol scenario');
     const startService = $('meal-start') as HTMLButtonElement;
     startService.disabled = false;

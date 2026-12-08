@@ -11,7 +11,7 @@ import { GraspContacts, isFixedStaffControl, type GraspOptions } from "./meal_gr
 import type { WorkGripSnapshot } from "./work_grip";
 import {
   type AgentProposal,
-  bodyLinkShapes,
+  articulatedRobotDef,
   composePose,
   type ContactPoint,
   type FrameResolution,
@@ -265,10 +265,7 @@ export class ServiceContacts {
       const v = cad.visuals.get(r.id);
       if (!v) continue;
       if (this.bodyIdentity.get(r.id) !== v.modelRoot) {
-        const links = v.posed.map(({ link }) => ({ id: link.name, shapes: bodyLinkShapes(link) })).filter(
-          (l) => l.shapes.length,
-        );
-        this.world.registerAgent({ id: r.id, kind: "robot", links });
+        this.world.registerAgent(articulatedRobotDef(r.id, v.posed.map(p => p.link)));
         this.bodyIdentity.set(r.id, v.modelRoot);
       }
       const links: Record<string, RigidPose> = {};
@@ -345,6 +342,11 @@ export class ServiceContacts {
       (proposal.carried ??= {})[p.id] = motion;
     }
     this.grasp.update(intent, new Map(physical.map((p) => [p.id, p.holder])), cad);
+  }
+  /** Patrol and manual waypoints use the same posed links and moving fixture contacts as food service. */
+  patrol(cad: KitchenCadFleet, from: FleetPacket, to: FleetPacket) {
+    return this.resolve(cad, from, to, [], p => cad.sync(p.robots, p.focal_robot, null, false),
+      [], new Map(), to.sim_time_s - from.sim_time_s, []);
   }
   resolve(
     cad: KitchenCadFleet,
@@ -510,6 +512,7 @@ export class ServiceContacts {
     this.grasp.observe();
     acceptFixtures();
     for (const a of this.last.agents.values()) {
+      cad.observeWorkContacts(a.id, a.contacts);
       for (const [id, pose] of Object.entries(a.carried)) {
         const placed = this.placed.get(id);
         if (placed) {

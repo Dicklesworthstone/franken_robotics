@@ -188,26 +188,31 @@ test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the f
   }
   // The normal horizontal approach puts the open fingers around the commissioned handling bar.
   const approach = [
-    [new Vector3(5.941, 1, -13.4325), .048],
+    [new Vector3(bar.x, bar.y, -13.4325), .048],
     [new Vector3(bar.x, bar.y, bar.z + .10), .048],
     [bar, .048], [bar, .024],
   ] as const;
   for (const [at, width] of approach) {
     for (let i = 0; i < 130; i++) {
-      const result = tick(at, width);
+      tick(at, width);
       cad.readToolFrame(id, pinch, rotation);
-      if (!result.fraction || pinch.distanceTo(at) < .002 && cad.workContactReached(id, at, width)) break;
+      // A contact consumes this step. Give the next motor command its measured
+      // normal so it can route the open fingers around the hip on approach.
+      if (pinch.distanceTo(at) < .002 && cad.workContactReached(id, at, width) &&
+          (width > .024 || contacts.grasp.opposedPinch(id, original.id, cad))) break;
     }
   }
   expect(cad.saveWorkGrip(id)?.hand).toBe(1);
   expect(contacts.grasp.opposedPinch(id, original.id, cad)).toBe(true);
   expect(contacts.grasp.faults()).toHaveLength(0);
-  // The rigid phalanx sits inside the collision skin with a real, positive gap to the bar.
+  // The distal shell stays clear while the two opposed knit pads hold the handle.
   const index = cad.visuals.get(id)!.posed.find(({link}) => link.name === "left.hand.index.pip")!.link;
   const shell = { agent: id, link: index.name, shape: bodyLinkShapeIndices(index, part => part.m === "pearl") };
   const barSolid = { agent: original.id, shape: contacts.grasp.handleOf(original.id) };
-  const shellGap = () => contacts.world.gapsBetween(shell, barSolid, contacts.world.skin)[0]?.gap_m;
+  const shellContact = () => contacts.world.gapsBetween(shell, barSolid, .018)[0]!;
+  const shellGap = () => shellContact().gap_m;
   expect(shellGap()).toBeGreaterThan(0);
+  expect(shellGap()).toBeLessThan(.018);
   original.holder = id;
   const lower = bar.clone().add(new Vector3(.017, -.14, -.025));
   const clipped = tick(lower);
@@ -234,7 +239,7 @@ test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the f
   expect(contacts.grasp.opposedPinch(id, original.id, cad)).toBe(true);
   expect(contacts.grasp.faults()).toHaveLength(0);
   // A differential movement of the steel still collides with its own carrier's hard phalanx.
-  const near = contacts.world.gapsBetween(shell, barSolid, contacts.world.skin)[0]!;
+  const near = shellContact();
   const from = kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld);
   const intoFinger = new Vector3(...from.p).addScaledVector(new Vector3(...near.normal), .018);
   original.motion = { from, to: {p: intoFinger.toArray(), q: from.q} };
@@ -242,8 +247,12 @@ test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the f
   expect(strike.fraction).toBeLessThan(1);
   expect(distance(from, strike.carried[original.id]!)).toBeCloseTo(.018 * strike.fraction, 9);
   expect(shellGap()).toBeGreaterThan(0);
+  // The hinge pin sits beside the distal shell and may meet the bar first.
+  // Both are rigid; the knit pad on this same phalanx is the only compliant solid.
+  const metal = {...shell, shape: bodyLinkShapeIndices(index, p => p.m === "satin" || p.m === "pearl")};
+  expect(contacts.world.gapsBetween(metal, barSolid, .018).every(c => c.gap_m > 0)).toBe(true);
   expect(strike.contacts.some(c => !c.compliant && c.a.agent === original.id &&
-    c.b.agent === id && c.b.link === shell.link && shell.shape.includes(c.b.shape!))).toBe(true);
+    c.b.agent === id && c.b.link === index.name && metal.shape.includes(c.b.shape!))).toBe(true);
 });
 
 /**

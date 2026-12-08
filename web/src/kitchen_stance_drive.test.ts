@@ -1,13 +1,17 @@
 import {beforeAll, expect, test} from "bun:test";
-import {Vector3} from "three";
+import {Matrix4, Vector3} from "three";
 import {MeshoptDecoder} from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import {G1_JOINTS} from "./figures/g1_model";
+import {frames} from "./figures/envelope";
+import {optimus} from "./figures/optimus";
 import {addPack} from "./figures/three-kit";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
 import {BUILTIN_COMMISSARY, CommissaryFleetController, type RobotPacket} from "./kitchen/lie_fleet";
-import {ARCHETYPE_CATALOG, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
+import {ARCHETYPE_CATALOG, gaitGroundRate, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
 import type {FootContact} from "./kitchen/sole_contact";
+import {bodyLinkShapes, poseFromThreeMatrix, solidGap} from "./kitchen/spatial_contacts";
+import {driveStance, type LegSample} from "./kitchen/stance_drive";
 
 beforeAll(async () => {
   await MeshoptDecoder.ready;
@@ -49,6 +53,39 @@ const limits = G1_JOINTS.filter(j => j.limit && /_hip_|_knee_|_ankle_/.test(j.na
   sign: Math.sign(j.axis![0] || -j.axis![1] || j.axis![2]),
   ...j.limit!,
 }));
+
+test("the Optimus knee bearings clear each other through left and right aisle turns", () => {
+  const body = optimus(false), spec = ARCHETYPE_CATALOG.optimus!, root = new Matrix4();
+  let motors: NonNullable<LegSample["angles"]> = {};
+  const rig = frames({...body, links: body.links.map(link => ({...link,
+    turn: link.turn && ((t: number) => motors[link.name] ?? link.turn!(t)),
+  }))});
+  const bearings = ["left", "right"].map(side => {
+    const link = body.links.findIndex(l => l.name === side + ".knee");
+    return {link, shape: bodyLinkShapes(body.links[link]!)[0]!};
+  });
+  for (const direction of [-1, 1]) {
+    const dt = 1 / 30;
+    let previous: LegSample = {x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, time: 0.23, blend: 1, brace: 0};
+    let clearance = Infinity;
+    for (let i = 0; i < 70; ++i) {
+      // Approach at 0.8 m/s, then turn through the aisle at 0.33 m/s.
+      // Increase the yaw rate over five actual motor samples.
+      const speed = i < 14 ? 0.8 : 0.33;
+      const yawRate = direction * 1.5 * Math.max(0, Math.min(1, (i - 14) / 5));
+      const heading = previous.yaw + dt * yawRate / 2;
+      const next = {...previous, x: previous.x + dt * speed * Math.cos(heading),
+        y: previous.y + dt * speed * Math.sin(heading), yaw: previous.yaw + dt * yawRate,
+        time: previous.time + dt * gaitGroundRate(spec, speed, yawRate) / spec.nominal_speed_mps};
+      motors = driveStance("optimus", previous, next, dt, false);
+      previous = {...next, angles: motors};
+      const world = rig.pose(previous.time, root), [left, right] = bearings;
+      clearance = Math.min(clearance, solidGap(left!.shape, poseFromThreeMatrix(world[left!.link]!),
+        right!.shape, poseFromThreeMatrix(world[right!.link]!)).gap);
+    }
+    expect(clearance).toBeGreaterThan(0.001);
+  }
+});
 
 function maneuver(kind: "optimus" | "g1", wet: boolean) {
   const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");

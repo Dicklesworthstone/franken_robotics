@@ -571,6 +571,7 @@ class Gjk {
   readonly lambda = new Float64Array(4);
   n = 0;
   calls = 0;
+  needsPlaneCheck = false;
   private readonly tmpA: number[] = [0, 0, 0];
   private readonly tmpB: number[] = [0, 0, 0];
 
@@ -708,12 +709,14 @@ class Gjk {
    * Core distance between A at pose PA and B at pose PB. Writes the witness points of the cores to pa/pb.
    * Returns -1 when the cores intersect.
    */
-  distance(A: Convex, PA: RigidPose | null, B: Convex, PB: RigidPose | null, pa: number[], pb: number[]): number {
+  distance(A: Convex, PA: RigidPose | null, B: Convex, PB: RigidPose | null, pa: number[], pb: number[], initial?: Vec3): number {
     this.calls++;
+    this.needsPlaneCheck = true;
     const ta = this.tmpA, tb = this.tmpB;
     // First direction: between the bounding centres.
     const ca = PA ? transformPoint(PA, A.bc) : A.bc, cb = PB ? transformPoint(PB, B.bc) : B.bc;
     let dx = cb[0] - ca[0], dy = cb[1] - ca[1], dz = cb[2] - ca[2];
+    if (initial) [dx, dy, dz] = initial;
     if (dx * dx + dy * dy + dz * dz < 1e-24) { dx = 1; dy = 0; dz = 0; }
     this.n = 0;
     supportWorld(A, PA, -dx, -dy, -dz, ta, 0);
@@ -728,7 +731,10 @@ class Gjk {
       supportWorld(B, PB, vx, vy, vz, tb, 0);
       const wx = ta[0]! - tb[0]!, wy = ta[1]! - tb[1]!, wz = ta[2]! - tb[2]!;
       // Converged when the new support point cannot bring the simplex closer.
-      if (vv - (vx * wx + vy * wy + vz * wz) <= 1e-11 * vv + 1e-20) break;
+      if (vv - (vx * wx + vy * wy + vz * wz) <= 1e-11 * vv + 1e-20) {
+        this.needsPlaneCheck = false;
+        break;
+      }
       // A repeated vertex also means convergence.
       let repeated = false;
       for (let i = 0; i < this.n; i++) {
@@ -746,7 +752,8 @@ class Gjk {
       }
       const nvv = nx * nx + ny * ny + nz * nz;
       if (nvv >= vv) {
-        // No progress: keep the better of the two.
+        // A degenerate simplex can lose its normal here. The caller verifies
+        // the returned witness against the actual extremal support planes.
         if (nvv > vv * (1 + 1e-12)) break;
       }
       vx = nx; vy = ny; vz = nz; vv = nvv;
@@ -944,7 +951,21 @@ function cross3(a: Vec3, b: Vec3): Vec3 {
 
 function gapBetween(gjk: Gjk, A: Convex, PA: RigidPose | null, B: Convex, PB: RigidPose | null, out: GapResult) {
   const pa: number[] = [0, 0, 0], pb: number[] = [0, 0, 0];
-  const d = gjk.distance(A, PA, B, PB, pa, pb);
+  let d = gjk.distance(A, PA, B, PB, pa, pb);
+  if (d > 1e-12 && gjk.needsPlaneCheck) {
+    let best = -Infinity, bestNormal: Vec3 = [0,0,1];
+    for (let attempt = 0; attempt < 3; ++attempt) {
+      const n: Vec3 = [(pa[0]! - pb[0]!) / d, (pa[1]! - pb[1]!) / d, (pa[2]! - pb[2]!) / d];
+      const lower = gapAlong(A, PA, B, PB, n, out).gap;
+      if (lower + A.radius + B.radius >= d - 1e-8) break;
+      if (lower > best) { best = lower; bestNormal = n; }
+      // The simplex distance is an upper bound. Restart along the measured
+      // direction when its plane misses the closest faces (as on the wrist cuff).
+      if (attempt === 2) return gapAlong(A, PA, B, PB, bestNormal, out);
+      d = gjk.distance(A, PA, B, PB, pa, pb, attempt === 0 ? n : [n[1], -n[0], n[2]]);
+      if (d <= 1e-12 || !gjk.needsPlaneCheck) break;
+    }
+  }
   if (d > 1e-12) {
     const nx = (pa[0]! - pb[0]!) / d, ny = (pa[1]! - pb[1]!) / d, nz = (pa[2]! - pb[2]!) / d;
     out.gap = d - A.radius - B.radius;

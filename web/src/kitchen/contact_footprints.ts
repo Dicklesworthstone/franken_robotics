@@ -23,7 +23,19 @@ export interface ContactPose {
 export const waistTurn = (yawRate: number) => yawRate * 0.08;
 
 let optimusBody: Body | undefined;
-function articulatedBody(): Body { return optimusBody ??= makers.optimus!(false); }
+/** Free arms need clearance from the moving hip castings while a cook or a table constrains foot placement. */
+export function kitchenRobotBody(kind: string): Body {
+  const body = (makers[kind] ?? makers.ackermann!)(false);
+  if (kind === 'optimus' || kind === 'g1') {
+    const roll = kind === 'g1' ? .22 : .13;
+    for (const link of body.links) {
+      if (link.name === 'left.shoulder.roll') link.turn = () => roll;
+      if (link.name === 'right.shoulder.roll') link.turn = () => -roll;
+    }
+  }
+  return body;
+}
+function articulatedBody(): Body { return optimusBody ??= kitchenRobotBody('optimus'); }
 
 const gaitBlend = (pose: ContactPose) => pose.gaitBlend ?? Math.min(1, pose.speed / 0.14);
 const impactBrace = (pose: ContactPose) => pose.impactBrace ?? Math.min(0.28, pose.bumperForce / 650);

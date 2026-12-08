@@ -5,6 +5,7 @@ import { addPack, solid } from "./figures/three-kit";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController } from "./kitchen/lie_fleet";
 import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
+import { bodyLinkShapes, poseFromThreeMatrix, solidGap } from "./kitchen/spatial_contacts";
 
 function fixture(kind: string) {
   const fleet = new CommissaryFleetController(), id = fleet.robots[0]!.id;
@@ -34,6 +35,33 @@ function fixture(kind: string) {
   };
   return { id, cad, sync, vis, posed, position, rotation, shoulderTarget, reach };
 }
+
+test("an Optimus precision pinch leaves the three resting proximal phalanges outside the palm on either hand", () => {
+  const { id, cad, sync, posed, shoulderTarget } = fixture("optimus");
+  for (const side of ["right", "left"]) {
+    cad.setWorkTarget(id, null);
+    const target = shoulderTarget(side, 0.34, -0.16);
+    for (let i = 0; i < 50; ++i) {
+      sync();
+      cad.setWorkTarget(id, target, 0.024, 0.04, undefined, {precision: "approach"});
+    }
+    expect(cad.workContactReached(id, target, 0.024)).toBe(true);
+    const palm = posed(side + ".wrist.yaw"), palmShape = bodyLinkShapes(palm.link)[0]!;
+    const sign = side === "left" ? -1 : 1;
+    for (const name of ["middle", "ring", "little"]) {
+      const finger = posed(side + ".hand." + name + ".mcp"), shell = bodyLinkShapes(finger.link)[1]!;
+      const gap = () => {
+        finger.node.updateWorldMatrix(true, false);
+        return solidGap(shell, poseFromThreeMatrix(finger.node.matrixWorld), palmShape, poseFromThreeMatrix(palm.node.matrixWorld)).gap;
+      };
+      expect(gap()).toBeGreaterThan(0.001);
+      const saved = finger.node.quaternion.clone();
+      finger.node.quaternion.copy(finger.set).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), sign * 1.42));
+      expect(gap()).toBeLessThan(-0.003);
+      finger.node.quaternion.copy(saved);
+    }
+  }
+});
 
 test("Optimus reaches with either hand, maintains coupled fingers, and opposes real fingertips against the handle", () => {
   const { id,cad,vis,sync,posed,position,rotation,shoulderTarget,reach } = fixture("optimus");
@@ -78,6 +106,41 @@ test("Optimus reaches with either hand, maintains coupled fingers, and opposes r
     for (const [i,row] of vis.posed.entries()) expect(row.node.quaternion.angleTo(gait[i]!)).toBeLessThan(1e-7);
   }
   cad.sync([], id, null, false);
+});
+
+test("Optimus measures the diameter across an oblique handling bar at either pair of real fingertips", () => {
+  const { id, cad, posed, shoulderTarget, reach } = fixture("optimus");
+  for (const side of ["right", "left"]) {
+    cad.setWorkTarget(id, null);
+    reach(shoulderTarget(side, 0.34, -0.16), 0.036);
+    const digits = [posed(side + ".hand.index.pip"), posed(side + ".hand.thumb.ip")];
+    const pads = digits.map(d => d.link.parts.find(p => p.m === "knit")!);
+    const centres = digits.map((d, i) => d.node.localToWorld(new Vector3(...pads[i]!.p)));
+    const across = centres[1]!.clone().sub(centres[0]!).normalize();
+    const tangent = new Vector3(1, 0, 0).projectOnPlane(across).normalize();
+    const axis = tangent.clone().addScaledVector(across, 0.8).normalize();
+    const normal = across.clone().projectOnPlane(axis).normalize();
+    const faces = digits.map((digit, i) => {
+      const pad = pads[i]!, vertices = solid(pad.s, pad.d).getAttribute("position");
+      const point = new Vector3(), face = new Vector3(), offset = new Vector3(...pad.p);
+      let furthest = -Infinity;
+      for (let j = 0; j < vertices.count; ++j) {
+        point.fromBufferAttribute(vertices, j).add(offset);
+        digit.node.localToWorld(point);
+        const projection = point.dot(normal) * (i ? -1 : 1);
+        if (projection > furthest) { furthest = projection; face.copy(point); }
+      }
+      return face;
+    });
+    const diameter = faces[1]!.clone().sub(faces[0]!).dot(normal);
+    const centre = faces[0]!.clone().lerp(faces[1]!, 0.5);
+    expect(diameter).toBeGreaterThan(0.012);
+    expect(diameter).toBeLessThan(0.032);
+    expect(cad.workContactReached(id, centre, diameter, undefined, axis)).toBe(true);
+    expect(cad.workContactReached(id, centre, diameter)).toBe(false);
+    expect(cad.workContactReached(id, centre, diameter + 0.008, undefined, axis)).toBe(false);
+    expect(cad.workContactReached(id, centre.clone().addScaledVector(normal, 0.025), diameter, undefined, axis)).toBe(false);
+  }
 });
 
 test("Unitree's fixed rubber palm supports a target at a vertex of its decoded OEM hand", async () => {

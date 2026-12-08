@@ -231,6 +231,7 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
   };
   if (kind === "quad-arm") return drivePaws(previous, next, from, to, dt, tractionLost, steerSwing);
   const {gait, chains, surfaces} = rig(kind);
+  const lateral = new Vector3(Math.sin(next.yaw), 0, Math.cos(next.yaw));
   const result: Record<string, number> = {};
   for (const [side, chain] of chains.entries()) {
     const old = angles(chain, previous), nominal = angles(chain, next, true);
@@ -258,7 +259,14 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
       } else if (clock > 1e-8) {
         goal.q.copy(nominalQ);
         const stride = foot(u, gait)[0] * next.blend;
+        const track = goal.p.dot(lateral);
         const turn = steerSwing(goal.p, stride);
+        if (kind === "optimus" && turn) {
+          // A turning pelvis draws the swing ankle inward. Land at least as
+          // wide as its nominal track so the knee bearings can pass each other.
+          const correction = track - goal.p.dot(lateral);
+          if (side === 0 ? correction < 0 : correction > 0) goal.p.addScaledVector(lateral, correction);
+        }
         goal.q.premultiply(rotation.setFromAxisAngle(up, turn));
       } else goal.q.copy(nominalQ);
       motor = reach(chain, to, goal, old, nominal, dt);

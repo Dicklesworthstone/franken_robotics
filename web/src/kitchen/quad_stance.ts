@@ -58,7 +58,12 @@ function pawFrame(leg: PawLeg, base: Frame, joints: number[]): Frame {
 }
 
 function solvePaw(leg: PawLeg, base: Frame, target: Vector3, old: number[], maxStep: number) {
-  const local = target.clone().sub(base.p).applyQuaternion(jointRotation.copy(base.q).invert()).sub(leg.hip);
+  const local = target.clone().sub(base.p).applyQuaternion(jointRotation.copy(base.q).invert());
+  // On a tight pivot an old world-space foothold can move under the opposite pair of legs.
+  // Keep the entire rubber paw on its own side of the chassis as the supporting hip turns.
+  const side = Math.sign(leg.hip.z);
+  local.z = side * Math.max(side * local.z, leg.radius);
+  local.sub(leg.hip);
   const arm = leg.thigh.z, depth = Math.sqrt(Math.max(0, local.y ** 2 + local.z ** 2 - arm ** 2));
   const roll = Math.atan2(local.z, local.y) - Math.atan2(arm, -depth);
   const l1 = -leg.shank.y, l2 = -leg.paw.y;

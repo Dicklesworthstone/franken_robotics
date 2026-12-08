@@ -1041,6 +1041,9 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
               <div class="corner-cell"><span>Right stance travel</span><b id="sole-right-travel">—</b></div>
             </div>
             <div class="act-head"><span>Drive effort</span><span id="actuator-heading">Body wrench</span></div>
+            <div id="self-contact" hidden title="Signed surface gap when these two links on the selected robot met during the last physics step.">
+              <span>Body contact</span> <strong class="mono" id="self-contact-pair"></strong>
+            </div>
             <div class="actuators-grid" id="actuator-bars" role="group" aria-label="Solved drive effort and actuator torque channels" title="Native solver drive forces & yaw moment or modeled joint torques"></div>
           </div>
         </div>

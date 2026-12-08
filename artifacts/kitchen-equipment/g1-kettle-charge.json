@@ -1,0 +1,214 @@
+{
+  "sourceRevision": "93cdd434",
+  "kitchenBundleSha256": "7ef4cf3cf9737751b5b90c76aa67e7c799ba372cac60f49c904236297d8c437b",
+  "renderer": "FrankenThreeD WebGLRenderer",
+  "rendererRoute": "webgl",
+  "rendererFallbacks": [],
+  "physics": "rust-wasm-delassus-frob-lie",
+  "worldModel": "BADAS3 nexar-hf on MPS",
+  "mode": "hybrid",
+  "menu": "soup-and-broccoli",
+  "startingInventory": "storage",
+  "snapshotS": 210.5,
+  "finished": false,
+  "portions": {
+    "soup": 0,
+    "pasta": 0,
+    "broccoli": 0
+  },
+  "history": [
+    {
+      "id": "board-setup",
+      "worker": "chef-prep",
+      "atS": 25.40625
+    },
+    {
+      "id": "base",
+      "worker": "quad-arm-01",
+      "atS": 36.0625
+    },
+    {
+      "id": "water",
+      "worker": "chef-line",
+      "atS": 43.5625
+    },
+    {
+      "id": "produce",
+      "worker": "optimus-01",
+      "atS": 64.5625
+    },
+    {
+      "id": "beans",
+      "worker": "chef-prep",
+      "atS": 105.28125
+    },
+    {
+      "id": "dry",
+      "worker": "quad-arm-01",
+      "atS": 129.96875
+    },
+    {
+      "id": "wash",
+      "worker": "optimus-01",
+      "atS": 160.75
+    },
+    {
+      "id": "board",
+      "worker": "optimus-01",
+      "atS": 191.21875
+    },
+    {
+      "id": "soup-water",
+      "worker": "g1-01",
+      "atS": 210.46875
+    }
+  ],
+  "fpsAtSnapshot": 1.9,
+  "simSecondsPerWallSecondAtSnapshot": 0.24,
+  "cameras": [
+    {
+      "robot": "optimus-01",
+      "generation": 1,
+      "frames": 1685,
+      "inferences": 105,
+      "applied": {
+        "robot_id": "optimus-01",
+        "generation": 1,
+        "frame_seq": 1680,
+        "exposure_tick": 6716,
+        "capture_time_s": 209.875,
+        "received_tick": 6724,
+        "tick": 6725,
+        "source": "badas3-mps"
+      },
+      "latentNorm": 18.859066711017558,
+      "steeringRad": 0.012347663921441389
+    },
+    {
+      "robot": "g1-01",
+      "generation": 2,
+      "frames": 1684,
+      "inferences": 105,
+      "applied": {
+        "robot_id": "g1-01",
+        "generation": 2,
+        "frame_seq": 1680,
+        "exposure_tick": 6716,
+        "capture_time_s": 209.875,
+        "received_tick": 6724,
+        "tick": 6725,
+        "source": "badas3-mps"
+      },
+      "latentNorm": 19.59822059448862,
+      "steeringRad": 0.00015539500418510827
+    },
+    {
+      "robot": "quad-arm-01",
+      "generation": 3,
+      "frames": 1684,
+      "inferences": 105,
+      "applied": {
+        "robot_id": "quad-arm-01",
+        "generation": 3,
+        "frame_seq": 1680,
+        "exposure_tick": 6716,
+        "capture_time_s": 209.875,
+        "received_tick": 6728,
+        "tick": 6729,
+        "source": "badas3-mps"
+      },
+      "latentNorm": 19.26995652558744,
+      "steeringRad": 3.5274985814125964e-05
+    }
+  ],
+  "g1Navigation": {
+    "travelM": 3.225517841427934,
+    "peakMotorW": 67.12678728318271,
+    "peakTargetYawChangeRad": 0.004980255528730715,
+    "yawFrame": 1536,
+    "stationPoseSamples": 123
+  },
+  "firstWater": {
+    "received": {
+      "waterKg": 0.11829411825,
+      "pasteKg": 0,
+      "seasoningKg": 0,
+      "beansKg": 0
+    },
+    "spilled": {
+      "waterKg": 0,
+      "pasteKg": 0,
+      "seasoningKg": 0,
+      "beansKg": 0
+    },
+    "remainingDose": {
+      "waterKg": 0,
+      "pasteKg": 0,
+      "seasoningKg": 0,
+      "beansKg": 0
+    },
+    "airborne": {
+      "waterKg": 0,
+      "pasteKg": 0,
+      "seasoningKg": 0,
+      "beansKg": 0
+    },
+    "valveTravelM": 0,
+    "peakValveTravelM": 0.0020740140478398145,
+    "flowKgS": 0,
+    "peakFlowKgS": 0.01919132653013736,
+    "jetDynamicPressurePa": 0,
+    "peakJetDynamicPressurePa": 45.5019693350068,
+    "peakGrossWeightN": 0,
+    "peakGravityMomentNm": 0,
+    "bearingContacts": 0,
+    "peakLinerCompressionM": 0,
+    "peakStaticBearingVerticalN": 0,
+    "peakStaticGripTangentialN": 0,
+    "complete": true,
+    "phase": "done"
+  },
+  "contactStatsAtSnapshot": {
+    "staticSolids": 425645,
+    "bodies": 206,
+    "staticPairs": 1434,
+    "dynamicPairs": 0,
+    "gjkCalls": 1058,
+    "events": 2,
+    "passes": 16,
+    "maxLinkRotation_rad": 0.15968746845129828,
+    "ms": 83.5
+  },
+  "native32HzWithoutCamera": {
+    "completion": [
+      {
+        "id": "soup-water",
+        "worker": "g1-01",
+        "atS": 288.125
+      }
+    ],
+    "receivedWaterKg": 0.11829411825,
+    "spilledKg": 0,
+    "finalValveTravelM": 0
+  },
+  "screenshot": {
+    "file": "g1-kettle-charge.png",
+    "sha256": "ce6b3d3d1333f800a2f7b176ba769b240b15b99078ff047a8b09521e442cb15f"
+  },
+  "verifierArgs": [
+    "--checkpoint",
+    "--job",
+    "soup-water",
+    "--control-job",
+    "soup-water",
+    "--seconds",
+    "1",
+    "--timeout",
+    "1710",
+    "--speed",
+    "2",
+    "--station",
+    "soup"
+  ],
+  "errors": []
+}

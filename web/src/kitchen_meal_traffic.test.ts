@@ -312,6 +312,35 @@ describe('meal traffic decisions with a robot', () => {
     const pose = planarPose(x, y, yaw);
     return {id, kind: 'robot', position: [x, y], yaw, activity, footprint: solidsFootprint(def.links[0]!.shapes.map(shape => ({shape, pose})))};
   };
+  test('a yielding Optimus leaves room to turn clear of the fitted speed racks', () => {
+    // The roots before chef-prep crossed the parked robot after the raw vegetable transfer.
+    const robot = robotAgent('optimus-01', 'optimus', 9.075173481, 5.886431975, -2.973178505, 'idle');
+    const at = {x: 13.712366649, y: 8.206041475, yaw: Math.atan2(robot.position[1] - 8.206041475, robot.position[0] - 13.712366649)};
+    const crew = new KitchenStaffCrew(rigs);
+    crew.dispatch({staff_id: 'chef-prep', seq: 1, preset: 'p50', at, goal: at, activity: 'walk'});
+    const cook = staffTrafficAgent(crew.frames()[0]!, 'crossing');
+    const walk = walkMap(), body = ARCHETYPE_CATALOG.optimus!;
+    const radius = Math.hypot(body.hull_half_len_m, body.hull_half_wid_m);
+    const turn = {halfX: radius, halfY: radius};
+    // The old raw shift sent its chassis to this bay and stopped the left toe on caster_0.
+    const old: FloorPoint = [8.95, 4.85];
+    expect(walk.clear(old, old)).toBe(true);
+    expect(walk.clear(old, old, turn)).toBe(false);
+    const planBay = () => {
+      const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+      traffic.observe(0, [robot, cook]);
+      traffic.plan(robot.id, robot.position, robot.position);
+      traffic.plan(cook.id, cook.position, robot.position);
+      traffic.observe(.17, [robot, cook]);
+      const bay = traffic.current(robot.id)!;
+      expect(bay.state).toBe('make-way');
+      expect(bay.waitFor).toBe(cook.id);
+      const end = bay.route.at(-1)!;
+      expect(walk.clear(end, end, turn)).toBe(true);
+      return end;
+    };
+    expect(planBay()).toEqual(planBay());
+  });
   const personAgent = (id: string, x: number, y: number, yaw: number, activity: TrafficAgent['activity']): TrafficAgent => {
     const crew = new KitchenStaffCrew(rigs);
     crew.dispatch({staff_id: id, seq: 1, preset: 'p50', at: {x, y, yaw}, goal: {x, y, yaw}, activity: 'walk'});

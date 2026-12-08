@@ -1,15 +1,52 @@
 import { expect, test } from "bun:test";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { makers } from "./figures/bodies";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
 import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { type FloorPoint, mealStations } from "./kitchen/meal_service";
+import { SpatialContactWorld, bodyLinkShapes, interpolatePose, solidGap, type RigidPose } from "./kitchen/spatial_contacts";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
 const model = await Bun.file(new URL(assets + "scene3d.v1.json", import.meta.url)).json();
 const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.meta.url)).json();
 const room = manifestFromKitchenFiles(metadata, model);
 const docks = Object.entries(mealStations(model.fixtures));
+
+test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear with a different motor step", async () => {
+  const loader = new GLTFLoader(), directory = new URL("../static/kitchen/", import.meta.url);
+  const load = async (name: string) => (await loader.parseAsync(await Bun.file(new URL(name, directory)).arrayBuffer(), "")).scene;
+  const [scene, hardware] = await Promise.all([
+    load("assets/commissary_catering_3200.glb"), load("fixtures/equipment_contacts.glb"),
+  ]);
+  const {installEquipmentContacts} = await import(new URL("equipment.mjs", directory).href);
+  installEquipmentContacts(scene, model, hardware);
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  const rack = "fx_speedrack_3", toe = "left.toe";
+  world.addFixturesFromGltf(scene, {skip: node => node.parent === scene && node.name !== rack});
+  const wheel = world.fixtureSolids(rack).filter(s => s.node === "asset_nsf_speedrack_20pan_caster_0_mesh_1");
+  expect(wheel.length).toBeGreaterThan(0);
+  const parts = bodyLinkShapes(makers.optimus!().links.find(link => link.name === toe)!);
+  world.registerAgent({id: "optimus-01", kind: "robot", links: [{id: toe, shapes: parts}]});
+  // Accepted donor transform at 490.900 s of the mixed storage start. Both targets
+  // are joint-driven proposals measured from those same encoders with the native plant.
+  const from: RigidPose = {p: [8.603859549, 4.826256194, .083247491], q: [.060791212, .695013619, .715867962, .028170175]};
+  const closing: RigidPose = {p: [8.606898388, 4.795373042, .098508650], q: [.065223825, .707434748, .703312723, .025162356]};
+  const opening: RigidPose = {p: [8.602048768, 4.825253397, .095091689], q: [.063503687, .693210802, .717487924, .025241708]};
+  const gap = (pose: RigidPose) => Math.min(...wheel.map(s => solidGap(parts[0]!, pose, s.solid, null).gap));
+  const sweep = (to: RigidPose) => {
+    const motion = {from, to};
+    return world.resolve([{id: "optimus-01", root: motion, links: {[toe]: motion}}]).agents.get("optimus-01")!;
+  };
+  expect(gap(from)).toBeCloseTo(.000626915, 7);
+  expect(gap(interpolatePose({from, to: closing}, .1))).toBeLessThan(-.002);
+  const hit = sweep(closing);
+  expect(hit.fraction).toBe(0);
+  expect(hit.contacts.some(c => c.a.link === toe && c.b.fixture === rack && c.b.node === wheel[0]!.node)).toBe(true);
+  expect(sweep(opening).fraction).toBe(1);
+  expect(gap(opening)).toBeGreaterThan(.0012);
+});
 
 test("Optimus parks its whole chassis outside the serving cook's turn to the ladle rack", () => {
   const stations = mealStations(model.fixtures);

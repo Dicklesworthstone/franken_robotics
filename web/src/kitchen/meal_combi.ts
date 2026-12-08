@@ -63,7 +63,9 @@ export function combiDepartureRoute(
   const onward = pathTo(clear, goal);
   if (!onward.length) return [];
   const route: FloorPoint[] = [];
-  if (Math.abs(from[0] - lane) > .045) route.push([lane, from[1]]);
+  // A cook near the warmer first steps away from its face. From the oven side,
+  // walk diagonally toward the south exit so the leading foot clears the cabinet end.
+  if (from[0] < lane - .045) route.push([lane, from[1]]);
   return [...route, clear, ...onward];
 }
 

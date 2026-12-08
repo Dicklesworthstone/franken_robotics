@@ -6,7 +6,8 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
-import { parseStaffManifest } from "./kitchen/kitchen_staff";
+import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
+import { combiDepartureRoute } from "./kitchen/meal_combi";
 import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
@@ -212,6 +213,53 @@ test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear
   expect(sweep(opening).fraction).toBe(1);
   expect(gap(opening)).toBeGreaterThan(.0012);
 });
+
+test("the empty P95 cook clears the holding cabinet on the way to collect broth", async () => {
+  const rigs = parseStaffManifest(await Bun.file(new URL("../static/kitchen/staff/staff_rig_manifest.json", import.meta.url)).json());
+  const kitchen = await fittedKitchen(), id = "chef-line";
+  // The mixed storage shift has just put the pasta on the pass. The cook is standing
+  // between the warmers and the ovens when the broth job acquires him.
+  const from = {x: 13.896017478, y: 10.038757954, yaw: 1.733333333};
+  const goal: FloorPoint = [13.376, 7.803], boxes = room.service_static_aabbs!;
+  const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, boxes, .43, 1.85);
+  const route = combiDepartureRoute(boxes, [from.x, from.y], goal, (a, b) => walk.route(a, b))!;
+  const warmer = boxes.find(b => b.id === "holding-cab-1")!;
+  const clear = route.find(p => p[1] < warmer.min_m[1] - .40)!;
+  const follow = (path: FloorPoint[]) => {
+    const world = new ServiceContacts(kitchen).world, cook = new KitchenStaffCrew(rigs);
+    cook.dispatch({staff_id: id, seq: 1, preset: "p95", at: from, goal: from, activity: "walk"});
+    world.registerAgent(staffAgentDef(id, cook.frames()[0]!.volumes));
+    cook.dispatch({staff_id: id, seq: 2, goal: {x: goal[0], y: goal[1], yaw: 0},
+      via: path.slice(0, -1).map(([x, y]) => ({x, y})), activity: "walk"});
+    let first: typeof from | undefined, least = 1, bodyClearance = Infinity, footClearance = Infinity;
+    for (let i = 0; i < 180; i++) {
+      const proposal = cook.propose(1 / 30)[0]!;
+      const accepted = world.resolve([staffProposal(proposal)]).agents.get(id)!;
+      least = Math.min(least, accepted.fraction);
+      for (const hit of world.gapsBetween({agent: id}, {fixture: "fx_holding_cab_1"}, .60)) {
+        bodyClearance = Math.min(bodyClearance, hit.gap_m);
+        if (hit.a.link?.startsWith("foot")) footClearance = Math.min(footClearance, hit.gap_m);
+      }
+      if (!first && accepted.contacts.some(c => c.a.link === "foot_L" && c.b.fixture === "fx_holding_cab_1")) {
+        first = proposal.from;
+      }
+      cook.commitFraction(id, accepted.fraction);
+    }
+    const end = cook.frames()[0]!.root;
+    return {first, least, bodyClearance, footClearance, miss: Math.hypot(end.x - goal[0], end.y - goal[1])};
+  };
+  const faceCabinet = follow([[clear[0], from.y], ...route]);
+  expect(faceCabinet.first?.x).toBeCloseTo(13.82101748, 6);
+  expect(faceCabinet.first?.yaw).toBeCloseTo(2.93333333, 6);
+  expect(faceCabinet.least).toBe(0);
+  expect(faceCabinet.miss).toBeGreaterThan(2.2);
+  const depart = follow(route);
+  expect(depart.first).toBeUndefined();
+  expect(depart.least).toBe(1);
+  expect(depart.bodyClearance).toBeCloseTo(.1487, 3);
+  expect(depart.footClearance).toBeCloseTo(.2604, 3);
+  expect(depart.miss).toBeLessThan(.035);
+}, 30_000);
 
 const idleCamera = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
 

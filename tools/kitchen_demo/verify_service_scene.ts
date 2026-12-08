@@ -23,6 +23,7 @@ const { values } = parseArgs({
     mode: { type: "string", default: "hybrid" },
     opening: { type: "string", default: "storage" },
     complete: { type: "boolean", default: false },
+    "advance-cooking": { type: "boolean", default: false },
     checkpoint: { type: "boolean", default: false },
     reconnect: { type: "boolean", default: false },
     speed: { type: "string", default: "1" },
@@ -37,6 +38,8 @@ const controlJob = values["control-job"] ?? values.job;
 assert(!values["control-job"] || values.checkpoint, "A control job requires the trained checkpoint");
 assert(seconds > 0 && timeout > 0 && timeout < 3500);
 assert(values.opening === "storage" || values.opening === "pass");
+assert(!values["advance-cooking"] || values.complete && values.opening === "storage",
+  "Advancing unattended cooking requires a complete shift from storage");
 assert(values.mode === "hybrid" || values.mode === "human");
 assert(values.speed === "1" || values.speed === "2");
 const routes = ["webgpu", "webgl", "webgl2"];
@@ -108,8 +111,15 @@ try {
   const stats = () =>
     page.evaluate((checkpoint: boolean) => {
       const kitchen = (window as any).__KITCHEN_DEMO__, frame = kitchen?.getStats();
-      if (!frame || !checkpoint) return frame;
-      frame.controls = kitchen.getLatestState().robots.map((r: any) => ({
+      if (!frame) return frame;
+      const packet = kitchen.getLatestState();
+      if (frame.selfContacts?.length) {
+        const stopped = new Set(frame.selfContacts.map((c: any) => c.robot));
+        frame.stoppedPoses = Object.fromEntries(packet.robots.filter((r: any) => stopped.has(r.id)).map((r: any) =>
+          [r.id, {root: r.pose_blender_m, joints: r.joints}]));
+      }
+      if (!checkpoint) return frame;
+      frame.controls = packet.robots.map((r: any) => ({
         id: r.id,
         x: r.pose_blender_m.x,
         y: r.pose_blender_m.y,
@@ -254,6 +264,8 @@ try {
   const poured = (meal: { portions: { soup: number; pasta: number; broccoli: number } }) =>
     meal.portions.soup + meal.portions.pasta + meal.portions.broccoli;
   const start = performance.now();
+  let heatAdvances = 0, advancedSeconds = 0;
+  const stops = new Map<string, {robot: string; links: string[]; firstTick: number; lastTick: number; minGapM: number}>();
   let last = await stats(), lastLog = -Infinity;
   const traces = new Map<
     string,
@@ -267,9 +279,36 @@ try {
     stationPoseSamples: number;
   }>();
   while (performance.now() - start < 1000 * timeout) {
+    if (values["advance-cooking"]) {
+      const advanced = await page.evaluate(() => {
+        const button = document.querySelector<HTMLButtonElement>("#meal-heat");
+        if (!button || button.disabled) return 0;
+        const meal = () => (window as any).__KITCHEN_DEMO__.getStats().meal;
+        const before = meal();
+        button.click();
+        const after = meal(), seconds = after.heatOnlyS - before.heatOnlyS;
+        if (!Number.isFinite(seconds) || seconds < 0 || seconds > 0 &&
+            (before.assignments.length !== 0 || Math.abs(after.elapsedS - before.elapsedS - seconds) > 1e-6)) {
+          throw Error("Unattended cooking must advance only the heat clock while the crew is parked");
+        }
+        return seconds;
+      });
+      if (advanced > 0) { heatAdvances++; advancedSeconds += advanced; }
+    }
     last = await stats();
     assert(!last.error, last.error);
     checkRenderer(last);
+    for (const {robot, a, b, gapM} of last.selfContacts ?? []) {
+      assert(last.robotIds.includes(robot) && a && b && a !== b && Number.isFinite(gapM));
+      const links = [a, b].sort(), key = [robot, ...links].join("/");
+      if (!stops.has(key)) console.log(JSON.stringify({firstSelfContact: {
+        robot, links, tick: last.tick, gapM, pose: last.stoppedPoses?.[robot],
+      }}));
+      const stop = stops.get(key) ?? {robot, links, firstTick: last.tick, lastTick: last.tick, minGapM: gapM};
+      stop.lastTick = last.tick;
+      stop.minGapM = Math.min(stop.minGapM, gapM);
+      stops.set(key, stop);
+    }
     if (values.checkpoint) {
       for (const camera of last.crewCameras) {
         const robot = last.controls.find((r: { id: string }) => r.id === camera.robot), a = camera.applied;
@@ -374,6 +413,8 @@ try {
       speed: values.speed,
       simRate: final.simSecondsPerWallSecond,
       meal: final.meal,
+      sampledSelfContacts: [...stops.values()],
+      ...(values["advance-cooking"] ? { unattendedCooking: { advances: heatAdvances, seconds: advancedSeconds } } : {}),
       ...(values.checkpoint
         ? {
           cameraControls: Object.fromEntries(traces),
@@ -481,6 +522,10 @@ try {
   assert(poured(final.meal) >= pours, "The requested number of physical pours did not occur");
   if (values.complete) {
     assert(final.meal.finished, "Service did not finish");
+    if (values["advance-cooking"]) {
+      assert(heatAdvances > 0 && Math.abs(advancedSeconds - final.meal.heatOnlyS) < 1e-6,
+        "Each unattended cooking interval must appear in the service clock");
+    }
     assert.deepEqual(final.meal.portions, { soup: 25, pasta: 25, broccoli: 25 });
     assert.equal(final.meal.dishes.length, 5);
     assert.equal(final.meal.side.served.length, 5);

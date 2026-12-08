@@ -9,7 +9,7 @@ import {
   Vector3,
 } from "three";
 import type { StaffFrame, StaffMotionProposal } from "./kitchen_staff";
-import { stockpotOpening } from "./meal_pour";
+import { type InletPassage, StockpotInlet, stockpotOpening } from "./meal_pot_filler";
 import type { MealAssignment, MealDock } from "./meal_service";
 import type { PhysicalProp } from "./meal_props";
 import type { Stockpot } from "./meal_thermal";
@@ -205,7 +205,19 @@ export function receivingPan(pan: Object3D) {
   return { lip, hx, hz, capacityKg };
 }
 
-type Parcel = { at: Vector3; velocity: Vector3; kg: number; mesh: Mesh; tipped: boolean };
+type Parcel = {
+  at: Vector3;
+  velocity: Vector3;
+  kg: number;
+  releasedKg: number;
+  radius: number;
+  mesh: Mesh;
+  tipped: boolean;
+  passage: InletPassage;
+  pastKettle: boolean;
+};
+const probeRadius = 0.0012, overRimClearance = 0.057;
+const acrossX = new Vector3(1, 0, 0), acrossZ = new Vector3(0, 0, 1);
 
 /** One cook exchanges the burner stirring ladle for a deep, instrumented eight-ounce ladle.
  * Fluid crossings, probe readings and tool custody use the accepted solid poses. */
@@ -222,8 +234,10 @@ export class SoupPanTransfer {
   private readonly parkingPose: RigidPose;
   private stirrerPose: RigidPose;
   private readonly opening: ReturnType<typeof stockpotOpening>;
+  private readonly inlet: StockpotInlet;
+  private readonly rangeDeckY: number;
   private readonly aperture: ReturnType<typeof receivingPan>;
-  private readonly probe = new Mesh(new SphereGeometry(0.0012, 8, 6), steel);
+  private readonly probe = new Mesh(new SphereGeometry(probeRadius, 8, 6), steel);
   private readonly liquid = new Mesh(new CylinderGeometry(1, 1, 0.0015, 12), soupMat);
   private readonly stream = new SphereGeometry(1, 8, 6);
   private readonly forward: Vector3;
@@ -258,6 +272,8 @@ export class SoupPanTransfer {
     private readonly dock: MealDock,
   ) {
     this.opening = stockpotOpening(pot, "20qt");
+    this.inlet = new StockpotInlet(pot, this.opening);
+    this.rangeDeckY = this.opening.fixtureFloor;
     this.aperture = receivingPan(pan);
     this.forward = new Vector3(Math.cos(dock.yaw), 0, -Math.sin(dock.yaw));
     this.along = new Vector3(Math.sin(dock.yaw), 0, Math.cos(dock.yaw));
@@ -473,7 +489,7 @@ export class SoupPanTransfer {
       );
     } else if (["turn-out", "level", "unlevel"].includes(step)) bowl.y = mouth.y + 0.195 - low.y;
     else if (atPan(step)) bowl.y += 0.095 - low.y;
-    else bowl.y = mouth.y + 0.057 - low.y;
+    else bowl.y = mouth.y + overRimClearance - low.y;
     const hand = this.ladle.tool.pinchForWorkPoint(bowl, p, new Vector3()).add(
       gripLocal.clone().applyQuaternion(q),
     );
@@ -623,9 +639,10 @@ export class SoupPanTransfer {
     );
     return { kg: 0.18 + this.carried, centre };
   }
-  private overKettle(p: Vector3, margin = 0) {
-    return !this.opening.lid.visible && Math.hypot(p.x - this.opening.mouth.x, p.z - this.opening.mouth.z) <
-        this.opening.apothem - margin;
+  private overKettle(p: Vector3, radius: number) {
+    if (this.inlet.throatClearance(p) < radius) return false;
+    const entry = p.clone().setY(Math.max(p.y, this.opening.mouth.y + overRimClearance));
+    return !this.inlet.lidBlocksStroke(entry, p, radius);
   }
   private handClear(f: StaffFrame, surface: number) {
     const hand = f.volumes.find((s) => s.capsule_id === "hand_R");
@@ -650,29 +667,59 @@ export class SoupPanTransfer {
     mesh.position.copy(edge);
     const radius = Math.cbrt(3 * kg / (4 * Math.PI * density));
     mesh.scale.set(radius, radius, radius);
-    this.parcels.push({ at: edge.clone(), velocity, kg, mesh, tipped });
+    this.parcels.push({
+      at: edge.clone(), velocity, kg, releasedKg: kg, radius, mesh, tipped, passage: {}, pastKettle: tipped,
+    });
     if (!tipped) this.carried = Math.max(0, this.carried - kg);
   }
   private fall(dt: number) {
-    const panLip = this.pan.localToWorld(this.aperture.lip.clone()), opening = this.opening;
-    const supportY = Math.min(opening.fixtureFloor, this.pan.getWorldPosition(new Vector3()).y);
+    const panLip = this.pan.localToWorld(this.aperture.lip.clone());
+    const supportY = Math.min(this.rangeDeckY, this.pan.getWorldPosition(new Vector3()).y);
     for (let i = this.parcels.length - 1; i >= 0; i--) {
       const p = this.parcels[i]!, old = p.at.clone();
+      const vy = p.velocity.y;
       p.at.addScaledVector(p.velocity, dt);
       p.at.y -= gravity * dt * dt / 2;
       p.velocity.y -= gravity * dt;
       p.mesh.position.copy(p.at);
-      // Intersect each aperture on the downward segment, then test its actual moving frame.
-      const crossing = (y: number) =>
-        old.y >= y && p.at.y < y ? old.clone().lerp(p.at, (old.y - y) / (old.y - p.at.y)) : undefined;
-      const kettle = crossing(opening.mouth.y), pan = crossing(panLip.y);
-      const local = pan ? this.pan.worldToLocal(pan) : undefined, a = this.aperture;
-      if (!p.tipped && kettle && this.overKettle(kettle)) this.backKg += p.kg;
-      else if (
-        local && this.pan.visible &&
-        up.clone().applyQuaternion(this.pan.getWorldQuaternion(new Quaternion())).y > 0.98 &&
-        Math.abs(local.x - a.lip.x) < a.hx && Math.abs(local.z - a.lip.z) < a.hz
+      // Stop the sweep at an actual receiving pan so a lower lid cannot catch soup through its floor.
+      let end = p.at, elapsed = dt, overPan = false;
+      const height = old.y - panLip.y, a = this.aperture;
+      if (
+        height >= 0 && p.at.y <= panLip.y && this.pan.visible &&
+        up.clone().applyQuaternion(this.pan.getWorldQuaternion(new Quaternion())).y > 0.98
       ) {
+        const root = Math.sqrt(vy * vy + 2 * gravity * height);
+        const time = vy >= 0 ? (vy + root) / gravity : 2 * height / (root - vy);
+        const crossing = new Vector3(old.x + p.velocity.x * time, panLip.y, old.z + p.velocity.z * time);
+        const at = this.pan.worldToLocal(crossing.clone());
+        if (Math.abs(at.x - a.lip.x) < a.hx && Math.abs(at.z - a.lip.z) < a.hz) {
+          end = crossing;
+          elapsed = time;
+          overPan = true;
+        }
+      }
+      // A ladle can pour back through the kettle, hit a parked lid, or miss both
+      // and continue on to the hotel. Keep the unreceived fraction in flight.
+      if (!p.pastKettle || this.opening.lid.visible) {
+        const before = this.inlet.remaining(p.passage);
+        const event = this.inlet.trace(
+          p.passage, old, end, acrossX, acrossZ, p.radius, true, elapsed, p.pastKettle ? "lid-only" : "track-miss",
+        );
+        const remaining = this.inlet.remaining(p.passage);
+        const received = event.received > 0 && before === event.received
+          ? p.kg
+          : Math.min(p.kg, p.releasedKg * event.received);
+        const available = p.kg - received;
+        const onLid = remaining === 0 ? available : Math.min(available, p.releasedKg * event.lost);
+        this.backKg += received;
+        this.lostKg += onLid;
+        if (p.tipped) this.tippedLost += onLid;
+        p.kg = available - onLid;
+        p.pastKettle ||= event.finished;
+        if (received + onLid > 0) p.mesh.scale.setScalar(Math.cbrt(3 * p.kg / (4 * Math.PI * density)));
+      }
+      if (overPan) {
         const inside = Math.min(p.kg, Math.max(0, a.capacityKg - this.dischargedKg));
         this.dischargedKg += inside;
         this.lostKg += p.kg - inside;
@@ -683,7 +730,7 @@ export class SoupPanTransfer {
       } else if (p.at.y < supportY) {
         this.lostKg += p.kg;
         if (p.tipped) this.tippedLost += p.kg;
-      } else continue;
+      } else if (p.kg > 0) continue;
       p.mesh.visible = false;
       this.idleDrops.push(p.mesh);
       this.parcels.splice(i, 1);
@@ -705,6 +752,7 @@ export class SoupPanTransfer {
     }
     const stepS = Math.min(dt, f.time_s - h.last);
     h.last = f.time_s;
+    this.inlet.update();
     this.referenceKg = b.soupKettle.contentsKg + this.chargedKg - this.backKg;
     this.fall(stepS);
     if (h.step === "done") return this.snapshot();
@@ -757,7 +805,7 @@ export class SoupPanTransfer {
     this.lastCup = { rim: rim.clone(), orientation: cup.clone() };
     const source = b.soupKettle, level = this.surface(source.contentsKg);
     const tip = this.probe.getWorldPosition(new Vector3());
-    this.immersion = this.overKettle(tip) && tip.y > this.floor() ? Math.max(0, level - tip.y) : 0;
+    this.immersion = this.overKettle(tip, probeRadius) && tip.y > this.floor() ? Math.max(0, level - tip.y) : 0;
     const submerged = this.immersion >= 0.012 && source.contentsKg > 0;
     // First-order water/air response of a modeled sheathed food probe. Repeated frames use no elapsed time.
     this.sensorC += ((submerged ? source.temperatureC : 22) - this.sensorC) *

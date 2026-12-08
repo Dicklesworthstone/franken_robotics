@@ -137,6 +137,13 @@ export class StockpotInlet {
   traceFood(from: Vector3, to: Vector3, radius: number, dt: number) {
     return this.trace({}, from, to, worldRight, worldForward, radius, false, dt);
   }
+  lidBlocksStroke(from: Vector3, to: Vector3, radius: number) {
+    if (!this.opening.lid.visible) return false;
+    this.direction.subVectors(to, from);
+    this.ray.far = this.direction.length();
+    this.ray.set(from, this.ray.far ? this.direction.normalize() : worldDown);
+    return this.foodHitsLid(from, radius);
+  }
   /** Minimum distance from the finite segment to the original lid triangles.
    * Includes faces, ends and edges, so an indivisible bean can clip the rolled lip. */
   private foodHitsLid(from: Vector3, radius: number) {
@@ -183,7 +190,7 @@ export class StockpotInlet {
     return hit;
   }
   /** Water can divide around an edge. A piece of food enters or hits as a whole.
-   * Lost and received are new fractions of the parcel's original mass on this step. */
+   * A receiver can keep misses in flight and trace them beneath its rim. */
   trace(
     passage: InletPassage,
     from: Vector3,
@@ -193,10 +200,11 @@ export class StockpotInlet {
     radius: number,
     divisible: boolean,
     dt: number,
+    downstream?: "track-miss" | "lid-only",
   ) {
     this.pot.worldToLocal(this.previous.copy(from)).sub(this.mouthLocal);
     this.pot.worldToLocal(this.local.copy(to)).sub(this.mouthLocal);
-    const crossed = this.local.y <= 0 || to.y <= 0;
+    const crossed = downstream !== "lid-only" && (this.local.y <= 0 || to.y <= 0);
     const entersPlane = crossed && this.previous.y >= 0 && this.local.y <= 0;
     let end = 1;
     if (entersPlane) {
@@ -249,8 +257,10 @@ export class StockpotInlet {
     if (entersPlane) {
       point(this.cross, end);
       const clearance = this.throatClearance(this.cross);
-      if (clearance >= radius) received = 1 - blocked / bore.length;
-      else if (divisible && clearance > -radius) {
+      if (clearance >= radius) {
+        received = 1 - blocked / bore.length;
+        if (downstream === "track-miss") passage.blockedCount = bore.length;
+      } else if (divisible && clearance > -radius) {
         let count = 0;
         for (let i = 0; i < bore.length; i++) {
           if (passage.blocked?.[i]) continue;
@@ -259,10 +269,29 @@ export class StockpotInlet {
           this.pot.worldToLocal(this.probe).sub(this.mouthLocal);
           if (
             this.normals.every(([nx, nz]) => nx * this.probe.x + nz * this.probe.z <= this.opening.apothem)
-          ) count++;
+          ) {
+            count++;
+            if (downstream === "track-miss") {
+              (passage.blocked ??= new Uint8Array(bore.length))[i] = 1;
+              passage.blockedCount = (passage.blockedCount ?? 0) + 1;
+            }
+          }
         }
         received = count / bore.length;
       }
+    }
+    if (downstream === "track-miss") {
+      // The same coarse step can cross the throat and a lid parked below it.
+      // The mask already excludes every sample that went into the kettle.
+      if (entersPlane && end < 1 && this.opening.lid.visible && this.remaining(passage) > 0) {
+        this.trace(
+          passage, point(new Vector3(), end), to, right, across, radius, divisible, dt * (1 - end), "lid-only",
+        );
+      }
+      return {
+        received, lost: Math.max(0, ((passage.blockedCount ?? 0) - before) / bore.length - received),
+        finished: true,
+      };
     }
     return { received, lost: 1 - before / bore.length - received, finished: true };
   }

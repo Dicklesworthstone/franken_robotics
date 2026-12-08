@@ -65,11 +65,69 @@ test("the rolled kettle lip bounds the real heel as the two loop handles rotate"
   expect(capacity).toBeLessThan(.060);
 });
 
+test("a returning ladle parcel meets the actual raised lid and crosses an unobstructed throat", async () => {
+  for (const dx of [0, 0.45]) {
+    const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+    const batch = new KitchenMealService(st, lab, "human"), transfer = props.soupTransfer;
+    const kettle = props.physical(batch).find((p) => p.id === "stockpot-soup")!.mesh;
+    const { mouth, lid } = stockpotOpening(kettle, "20qt");
+    lid.position.x += dx;
+    lid.position.y += 0.095;
+    lid.traverse((node) => { node.visible = true; });
+    transfer["inlet"].update();
+    const kg = 0.003, edge = mouth.clone().add(new Vector3(0, 0.18, 0));
+    transfer["release"](kg, edge, new Vector3());
+    let age = 0;
+    while (transfer.snapshot().airborneKg > 0 && age < 1) {
+      age += 1 / 120;
+      transfer["fall"](1 / 120);
+      const r = transfer.snapshot();
+      expect(r.airborneKg + r.spilledKg + r.returnedKg + r.depositedKg).toBeCloseTo(kg, 12);
+    }
+    const result = transfer.snapshot();
+    expect(result.airborneKg).toBe(0);
+    expect(result.spilledKg).toBeCloseTo(dx ? 0 : kg, 12);
+    expect(result.returnedKg).toBeCloseTo(dx ? kg : 0, 12);
+    expect(result.depositedKg).toBe(0);
+    const centerY = edge.y - 9.80665 * age ** 2 / 2;
+    if (dx) expect(centerY).toBeLessThan(mouth.y);
+    else expect(centerY).toBeGreaterThan(mouth.y + 0.06);
+  }
+});
+
+test("soup divided by a rim reaches the lower parked lid in the same ballistic step", async () => {
+  for (const dt of [1 / 120, 0.24]) {
+    const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+    const batch = new KitchenMealService(st, lab, "human"), transfer = props.soupTransfer;
+    const kettle = props.physical(batch).find((p) => p.id === "stockpot-soup")!.mesh;
+    const { mouth, lid, apothem } = stockpotOpening(kettle, "20qt");
+    const normal = new Vector3(Math.cos(Math.PI / 20), 0, Math.sin(Math.PI / 20));
+    lid.position.addScaledVector(normal, apothem);
+    lid.position.y -= 0.09;
+    lid.traverse((node) => { node.visible = true; });
+    transfer["inlet"].update();
+    const worldNormal = kettle.localToWorld(normal).sub(kettle.getWorldPosition(new Vector3())).normalize();
+    const edge = mouth.clone().addScaledVector(worldNormal, apothem);
+    edge.y += 0.1;
+    const kg = 0.003;
+    transfer["release"](kg, edge, new Vector3());
+    for (let t = 0; t < 0.24 - 1e-9; t += dt) transfer["fall"](dt);
+    const sample = transfer.snapshot();
+    expect(sample.returnedKg).toBeCloseTo(kg / 2, 12);
+    expect(sample.spilledKg).toBeCloseTo(kg / 2, 12);
+    expect(sample.airborneKg).toBe(0);
+    expect(sample.depositedKg).toBe(0);
+  }
+});
+
 for (
-  const [preset, displaced] of [["p50", null], ["p95", null], ["p50", "ladle"], ["p50", "kettle"]] as const
+  const [preset, displaced] of [["p50", null], ["p95", null], ["p50", "ladle"], ["p50", "kettle"],
+    ["p50", "parked lid"]] as const
 ) {
-  const slidePan = displaced !== null;
-  const title = slidePan
+  const slidePan = displaced === "ladle" || displaced === "kettle";
+  const title = displaced === "parked lid"
+    ? "the cook probes and transfers the hot soup while the removable steel lid rests on a different counter"
+    : slidePan
     ? "moving the hotel after " + displaced + " release spills the airborne soup and its heat"
     : preset + " probes, ladles, tips and reseats the 25-serving kettle in the furnished kitchen";
   test(title, async () => {
@@ -100,6 +158,12 @@ for (
       expect(props.physical(b).some((p) => p.id === ingredient)).toBe(true);
     }
     const opening = stockpotOpening(props.physical(b).find((p) => p.id === "stockpot-soup")!.mesh, "20qt");
+    if (displaced === "parked lid") {
+      props.root.attach(opening.lid);
+      opening.lid.position.x -= 0.65;
+      opening.lid.traverse((node) => { node.visible = true; });
+      opening.lid.updateWorldMatrix(true, true);
+    }
     const transfer = props.soupTransfer,
       kitchen = await model("assets/commissary_catering_3200.glb"),
       sh = manifest.room_shell;

@@ -670,6 +670,16 @@ export class KitchenCadFleet {
 
         let angle = r.joints.leg_angles_rad?.[link.name] ??
           (link.turn ? THREE.MathUtils.lerp(link.turn(0), link.turn(t), motionBlend) : 0);
+        if (arch === 'optimus' && link.name.endsWith('.shoulder.roll') && r.joints.leg_angles_rad) {
+          // Follow a side step with the free arm. In the registered hip's yaw-roll-pitch chain
+          // the unit thigh vector below gives its lateral excursion, including turning steps.
+          // The hanging fingers can reach 160 mm below the hip on a 640 mm shoulder lever.
+          const side = link.name.startsWith('left.') ? 'left' : 'right', sign = side === 'left' ? -1 : 1;
+          const leg = r.joints.leg_angles_rad;
+          const yaw = leg[side + '.hip.yaw'] ?? 0, roll = leg[side + '.hip.roll'] ?? 0, pitch = leg[side + '.hip.pitch'] ?? 0;
+          const lateral = -Math.sin(yaw) * Math.sin(pitch) - Math.cos(yaw) * Math.sin(roll) * Math.cos(pitch);
+          angle -= sign * Math.asin(.16 / .64 * Math.max(0, sign * lateral));
+        }
         if (arch === 'quad-arm' && r.joints.arm_joints_rad?.length === 6) {
           angle = quadArmLinkAngle(link.name, r.joints.arm_joints_rad, r.joints.gripper_open) ?? angle;
         } else if (arch === 'ackermann') {

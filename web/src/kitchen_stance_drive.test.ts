@@ -1,16 +1,17 @@
 import {beforeAll, expect, test} from "bun:test";
-import {Matrix4, Vector3} from "three";
+import {Matrix4, Quaternion, Vector3} from "three";
 import {MeshoptDecoder} from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import {G1_JOINTS} from "./figures/g1_model";
-import {frames} from "./figures/envelope";
-import {optimus} from "./figures/optimus";
-import {addPack} from "./figures/three-kit";
+import {frames, ownPlace} from "./figures/envelope";
+import {optimus, OPTIMUS_GAIT} from "./figures/optimus";
+import {addPack, solid} from "./figures/three-kit";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
 import {BUILTIN_COMMISSARY, CommissaryFleetController, type RobotPacket} from "./kitchen/lie_fleet";
 import {ARCHETYPE_CATALOG, gaitGroundRate, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
 import type {FootContact} from "./kitchen/sole_contact";
-import {bodyLinkShapes, poseFromThreeMatrix, solidGap} from "./kitchen/spatial_contacts";
+import {articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap,
+  SpatialContactWorld} from "./kitchen/spatial_contacts";
 import {driveStance, type LegSample} from "./kitchen/stance_drive";
 
 beforeAll(async () => {
@@ -158,6 +159,93 @@ test("the Optimus hip-roll caps stay clear of the yaw motors during sideways ste
     }
   }
 });
+
+for (const side of ["right", "left"] as const) test("the loaded Optimus clears its " + side + " free hand during a turning step", () => {
+  // The trained board delivery at tick 5364 swung its right thigh into the little finger.
+  // Reflect the same leg motors and gait phase for a tray carried in the other hand.
+  const sign = side === "right" ? 1 : -1, other = side === "right" ? "left" : "right";
+  const fleet = new CommissaryFleetController(BUILTIN_COMMISSARY, "service");
+  const robot = fleet.snapshot().robots.find(r => r.archetype_id === "optimus")!, id = robot.id;
+  Object.assign(robot.joints, {mech_clock_s: 58.75160063265 + (sign < 0 ? OPTIMUS_GAIT.period / 2 : 0),
+    gait_phase: 369.14719386834 + (sign < 0 ? Math.PI : 0), gait_blend: 1, impact_brace: .28,
+    waist_yaw_rad: sign * .1223003873});
+  const cad = new KitchenCadFleet();
+  cad.sync([robot], id, null, false);
+  const rig = cad.visuals.get(id)!;
+  const link = (name: string) => rig.posed.find(p => p.link.name === name)!;
+  const thigh = link(side + ".hip.pitch"), finger = link(side + ".hand.little.pip");
+  const waist = link("waist.pitch"), shoulder = link(side + ".shoulder.roll");
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent(articulatedRobotDef(id, rig.posed.map(p => p.link)));
+  function surface(node: typeof thigh, index: number) {
+    const part = node.link.parts.find(part => bodyLinkShapeIndices(node.link, p => p === part).includes(index))!;
+    const vertices = solid(part.s, part.d).getAttribute("position"), local = ownPlace(part);
+    const shape = bodyLinkShapes(node.link)[index]!;
+    return {shape, minProjection(axis: Vector3) {
+      const position = new Vector3(), transform = new Matrix4().multiplyMatrices(node.node.matrixWorld, local);
+      let min = Infinity;
+      for (let i = 0; i < vertices.count; i++) min = Math.min(min, position.fromBufferAttribute(vertices, i).applyMatrix4(transform).dot(axis));
+      return min;
+    }};
+  }
+  const shell = surface(thigh, 1), pad = surface(finger, 2);
+  function pose(t: number, inward = 0) {
+    const legs: Record<string, number> = {};
+    for (const [name, yaw, roll, pitch, knee, anklePitch, ankleRoll] of [
+      [side, -.486088, -.113761, .766818, -.798921, .097579, .113648],
+      [other, .033862, .050153, .141185, -.631076, .489923, -.050152],
+    ] as const) {
+      legs[name + ".hip.yaw"] = sign * t * yaw;
+      legs[name + ".hip.roll"] = sign * t * roll;
+      legs[name + ".hip.pitch"] = pitch;
+      legs[name + ".knee"] = knee;
+      legs[name + ".ankle.pitch"] = anklePitch;
+      legs[name + ".ankle.roll"] = sign * t * ankleRoll;
+    }
+    robot.joints.leg_angles_rad = legs;
+    cad.sync([robot], id, null, false);
+    // Keep a working lean within the waist motor range. Only the negative control
+    // asks the free shoulder to roll back into the path of the advancing thigh.
+    waist.node.quaternion.copy(waist.set).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -.22));
+    shoulder.node.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), sign * inward));
+    rig.container.updateWorldMatrix(true, true);
+    const frames = Object.fromEntries(rig.posed.map(p => [p.link.name, poseFromThreeMatrix(p.node.matrixWorld)]));
+    const gap = solidGap(shell.shape, frames[thigh.link.name]!, pad.shape, frames[finger.link.name]!);
+    const normal = new Vector3(gap.n[0], gap.n[2], -gap.n[1]);
+    return {frames, root: poseFromThreeMatrix(rig.modelRoot.matrixWorld), gap: gap.gap,
+      triangleGap: shell.minProjection(normal) + pad.minProjection(normal.negate())};
+  }
+  function sweep(from: ReturnType<typeof pose>, to: ReturnType<typeof pose>) {
+    world.setAgentPose(id, from.root, from.frames);
+    const links = Object.fromEntries(Object.entries(from.frames).map(([name, p]) => [name, {from: p, to: to.frames[name]!}]));
+    return world.resolve([{id, root: {from: from.root, to: to.root}, links}]).agents.get(id)!;
+  }
+  let previous = pose(0), minimumGap = previous.gap, minimumTriangleGap = previous.triangleGap;
+  for (let i = 1; i <= 32; i++) {
+    const next = pose(i / 32);
+    expect(sweep(previous, next).fraction).toBe(1);
+    minimumGap = Math.min(minimumGap, next.gap);
+    minimumTriangleGap = Math.min(minimumTriangleGap, next.triangleGap);
+    previous = next;
+  }
+  expect(minimumGap).toBeGreaterThan(.025);
+  expect(minimumTriangleGap).toBeGreaterThan(.025);
+  expect(pose(1, .18).gap).toBeLessThan(-.015);
+  let arrest = false;
+  for (let i = 1; i <= 18; i++) {
+    const step = pose(1, i * .01), move = sweep(previous, step);
+    if (move.fraction < 1) {
+      expect(i).toBeGreaterThan(1);
+      expect(move.contacts.some(c => [c.a.link, c.b.link].includes(thigh.link.name) &&
+        [c.a.link, c.b.link].some(l => l?.startsWith(side + ".hand.")))).toBe(true);
+      expect(sweep(previous, pose(1, (i - 2) * .01)).fraction).toBe(1);
+      arrest = true;
+      break;
+    }
+    previous = step;
+  }
+  expect(arrest).toBe(true);
+}, 30000);
 
 function maneuver(kind: "optimus" | "g1", wet: boolean) {
   const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");

@@ -110,7 +110,7 @@ type CargoId=keyof KitchenMealService["lots"];
 function cargoHandle(obj:Object3D,role?:MealRole){
   return (role==="cook"?obj.getObjectByName("meal_grip_cook"):null)??obj.getObjectByName("meal_grip");
 }
-export interface PhysicalProp {id:string; mesh:Object3D; holder:string|null; variant?:string; motion?:LinkMotion}
+export interface PhysicalProp {id:string; mesh:Object3D; holder:string|null; variant?:string; motion?:LinkMotion; rinsePaddle?:MealRinse}
 export interface FoodCutContact {bladeShapes:number[];foodShapes:number[];depthM:number}
 function shapesAt(root:Object3D,point:Vector3){
   const p=root.worldToLocal(point.clone());
@@ -269,7 +269,8 @@ export class MealProps {
     for(const node of [this.rinse.equipment,this.rinse.channels,this.rinse.spray]){
       this.place(node,stations.sink,0,0);node.position.y=stations.sink.work[2];this.root.add(node);
     }
-    this.fixed.push({id:"rinse-sprayer",mesh:this.rinse.equipment,holder:null});
+    controlTouch(this.rinse.lever,0.019);
+    this.fixed.push({id:"rinse-supply",mesh:this.rinse.plumbing,holder:null},{id:"rinse-sprayer",mesh:this.rinse.trigger,holder:null,rinsePaddle:this.rinse});
     const boardBrush=new Group(),bristles=material(0xe5d7be);
     boardBrush.name="board-brush";
     // A removable drip saucer stands on the steel to the right of the HDPE board and the catalog knife.
@@ -402,7 +403,7 @@ export class MealProps {
     node.position.set(x+along*s+across*c,z+0.004,-y+along*c-across*s);
     node.rotation.set(0,dock.yaw,0);
   }
-  reset(){this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.pastaPour.reset();this.pastaDrain.reset();this.pastaFiller.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();}
+  reset(){this.deposited.clear();this.held.clear();this.tools.reset();this.vegetablePour.reset();this.pastaPour.reset();this.pastaDrain.reset();this.pastaFiller.reset();this.rinse.reset();this.soupAdditions.reset();this.stirring.reset();this.soupTransfer.reset();this.broccoliFinish.reset();}
   /** Accepted pan transforms are also the transforms drawn in both the main view and the optical stream. */
   accept(id:string,pose:RigidPose) {
     if(this.tools.accept(id,pose)){
@@ -563,7 +564,7 @@ export class MealProps {
       }
     }
     this.root.updateMatrixWorld(true);
-    this.rinse.update(batch.rinseValveOpen&&batch.lots.produce.at==="sink"&&!batch.lots.produce.holder,this.whole);
+    this.rinse.update(batch.rinseValveOpen,this.whole,batch.rinseFlowFraction);
   }
   rinseCoverage(){return this.rinse.exposure(this.whole);}
   private seatProbe=new Object3D();
@@ -611,7 +612,9 @@ export class MealProps {
     const tool=this.tools.plan(batch,a)??this.soupPassPlan(batch,a);if(tool)return out.copy(tool.target);
     // The pinch marker sits behind the skin of the bent index. Approach the exposed face with the marker on the aisle side.
     if(a.id==="water")return this.fillerValve.localToWorld(out.set(-0.059,-0.004,0));
-    if(a.id==="wash")return this.rinse.lever.getWorldPosition(out);
+    // The human pinch socket sits behind and above its working index. Present that
+    // fingertip to the underside, where its force can open this horizontal-axis paddle.
+    if(a.id==="wash")return role==="cook" ? this.rinse.lever.localToWorld(out.set(-.047,-.013,0)) : this.rinse.lever.getWorldPosition(out);
     if(a.id==="board-setup")return this.boardHandle.localToWorld(out.set(-0.053,0.016,0));
     const id=batch.cargo(a.id), obj=id && this.cargo.get(id);
     const dock=this.stations[a.station];

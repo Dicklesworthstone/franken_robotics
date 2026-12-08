@@ -2421,7 +2421,8 @@ export class SpatialContactWorld {
       } else if (g0.gap - this.floor >= this.floor) {
         pair.tau = Math.min(this.skin, g0.gap - this.floor);
       } else {
-        pair.tau = g0.gap - 1e-5;
+        // A hard pair closer than the floor may still slide or open. Never consume its actual surface.
+        pair.tau = Math.min(g0.gap, Math.max(0, g0.gap - 1e-5));
       }
     }
     // A pair whose cores crossed at the start is held by its gap along its fixed exit direction, which the closing

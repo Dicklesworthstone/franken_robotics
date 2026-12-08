@@ -1,4 +1,5 @@
-import {CylinderGeometry,Group,Mesh,MeshBasicMaterial,MeshStandardMaterial,Object3D,Raycaster,SphereGeometry,Vector3} from "three";
+import {CylinderGeometry,Group,Matrix4,Mesh,MeshBasicMaterial,MeshStandardMaterial,Object3D,Quaternion,Raycaster,SphereGeometry,Vector3} from "three";
+import {kitchenFromThree,kitchenLocalPoseFromThreeMatrix,type ContactPoint} from "./spatial_contacts";
 
 const steel=new MeshStandardMaterial({color:0xb9c8cd,metalness:0.78,roughness:0.30});
 const rubber=new MeshStandardMaterial({color:0x313638,roughness:0.68});
@@ -9,6 +10,10 @@ const v=(x:number,y:number,z:number)=>new Vector3(x,y,z);
 // NSF-VEG-PREP-SINK-48IN pitches its 579 mm right-hand drainboard 15 mm toward the bowl.
 // The service tray is centred at fixture x = .900 m, 260 mm outboard of the weld.
 const drainboardSlope=.015/(1.219-.640), trayDeckRise=.260*drainboardSlope;
+const hingeAxis=new Vector3(0,0,1), jetRadius=.0018, seatDiameter=.012;
+// The installed branch has a 0.15 rad mechanical stop. The modeled return spring
+// is one sixth as stiff at the knob as the contact pad; its free return takes 0.1 s.
+const fullAngle=.15, springRatio=1/6, maxAngularSpeed=1.5;
 
 function connect(m:Mesh,a:Vector3,b:Vector3){
   const d=b.clone().sub(a),length=d.length();
@@ -28,26 +33,29 @@ export function seatOnPrepDrainboard(node:Object3D) {
  * lever faces the aisle beside the tray. Local X points into the drainboard, local Z along its right edge. */
 export class MealRinse {
   readonly equipment=new Group();readonly channels=new Group();readonly spray=new Group();
+  readonly plumbing=new Group();readonly trigger=new Group();
   readonly lever:Mesh;readonly head:Mesh;readonly strainer=new Object3D();
-  private endpoint=new Vector3();private trigger=new Group();
+  private endpoint=new Vector3();
   private jets:{water:Mesh;offset:Vector3;stop?:Vector3}[]=[];
   private runoff:Mesh;private readonly ray=new Raycaster();private readonly from=new Vector3();private readonly toward=new Vector3();
+  private requestedAngle=0;
   constructor(){
     this.equipment.name="rinse-sprayer";this.channels.name="drainboard runnels";this.spray.name="rinse-water";
+    this.plumbing.name="rinse supply";this.trigger.name="rinse paddle";this.equipment.add(this.plumbing,this.trigger);
     // The donor mixer's fixed shank is at fixture [x=.335, depth=.698, h=1.060].
     const builtInTap=v(0.488,0.146,-0.565),tapStand=v(0.32,0.153,0.229),top=v(0.32,0.335,0.229);
-    pipe(this.equipment,builtInTap,tapStand,0.009);pipe(this.equipment,tapStand,top,0.013);
+    pipe(this.plumbing,builtInTap,tapStand,0.009);pipe(this.plumbing,tapStand,top,0.013);
     const flangeY=trayDeckRise+0.229*drainboardSlope;
-    pipe(this.equipment,v(0.32,flangeY,0.229),tapStand,0.014);
+    pipe(this.plumbing,v(0.32,flangeY,0.229),tapStand,0.014);
     const flange=new Mesh(new CylinderGeometry(0.032,0.037,0.012,18),steel);flange.position.set(0.32,flangeY+0.006,0.229);
-    flange.rotation.x=-Math.atan(drainboardSlope);this.equipment.add(flange);
-    pipe(this.equipment,top,v(0.082,0.335,0.229),0.012);
-    pipe(this.equipment,v(0.082,0.335,0.229),v(-0.005,0.335,0),0.012);
+    flange.rotation.x=-Math.atan(drainboardSlope);this.plumbing.add(flange);
+    pipe(this.plumbing,top,v(0.082,0.335,0.229),0.012);
+    pipe(this.plumbing,v(0.082,0.335,0.229),v(-0.005,0.335,0),0.012);
     this.head=new Mesh(new CylinderGeometry(0.015,0.029,0.034,20),rubber);
-    this.head.name="spray rose";this.head.position.set(-0.005,0.318,0);this.equipment.add(this.head);
+    this.head.name="spray rose";this.head.position.set(-0.005,0.318,0);this.plumbing.add(this.head);
     // A paddle lever opens this pressurized branch without moving the hand into the loaded dish.
     const valve=v(-0.048,0.145,0.229);
-    pipe(this.equipment,tapStand,valve,0.011);this.trigger.position.copy(valve);this.equipment.add(this.trigger);
+    pipe(this.plumbing,tapStand,valve,0.011);this.trigger.position.copy(valve);
     pipe(this.trigger,v(0,0,0),v(-0.040,-0.004,0),0.009);
     this.lever=new Mesh(new SphereGeometry(0.019,12,8),cold);this.lever.scale.set(0.86,0.86,1.18);
     this.lever.name="rinse-trigger";this.lever.position.set(-0.042,-0.004,0);this.trigger.add(this.lever);
@@ -56,13 +64,58 @@ export class MealRinse {
     const stream=(r:number)=>{const m=new Mesh(new CylinderGeometry(r,r,1,6),water);this.spray.add(m);return m;};
     for(let i=0;i<7;i++){
       const a=2*Math.PI*i/6;
-      this.jets.push({water:stream(0.0018),offset:i===6?v(0,0,0):v(0.048*Math.cos(a),0,0.063*Math.sin(a))});
+      this.jets.push({water:stream(jetRadius),offset:i===6?v(0,0,0):v(0.048*Math.cos(a),0,0.063*Math.sin(a))});
     }
     // The runoff first crosses the drainboard channel, then falls into the existing basin and drains.
     this.runoff=stream(0.0035);
     connect(stream(0.005),v(0,0.002,-0.285),v(0,-0.329,-0.322));
     connect(stream(0.0035),v(0,-0.329,-0.322),this.strainer.position);
     this.spray.visible=false;
+  }
+  get angle(){return -this.trigger.rotation.z;}
+  get flowFraction(){
+    const lift=this.lever.position.length()*Math.sin(this.angle);
+    // The annular valve opening feeds seven parallel jet bores; the smaller open area limits flow.
+    return Math.min(1,seatDiameter*lift/(this.jets.length*jetRadius**2));
+  }
+  reset(){
+    this.requestedAngle=0;this.trigger.rotation.z=0;this.trigger.updateWorldMatrix(true,true);
+  }
+  bearing(){
+    this.trigger.updateWorldMatrix(true,false);
+    const pivot=this.trigger.getWorldPosition(new Vector3()),axis=hingeAxis.clone().transformDirection(this.trigger.matrixWorld);
+    return {pivot:kitchenFromThree(pivot.x,pivot.y,pivot.z),axis:kitchenFromThree(axis.x,axis.y,axis.z),radius_m:.013};
+  }
+  /** Signed load on the actual lever arm. Positive compression pushes the paddle upwards.
+   * The contact normal points from the rubber knob towards the finger. */
+  request(dt:number,touch:ContactPoint|undefined){
+    if(!Number.isFinite(dt)||dt<=0)throw new RangeError("Invalid rinse paddle timestep");
+    const angle=this.angle,radius=this.lever.position.length();
+    let next=0;
+    if(touch && touch.gap_m<0){
+      const {pivot,axis}=this.bearing();
+      const lever=new Vector3(...touch.point).sub(new Vector3(...pivot));
+      const direction=lever.cross(new Vector3(...axis)).multiplyScalar(1/radius);
+      const projection=Math.max(0,-direction.dot(new Vector3(...touch.normal)));
+      // Solve two springs in series about the most recently accepted angle. Any pad travel
+      // the hinge could not execute stays in the measured overlap on the next step.
+      const compression=-touch.gap_m*projection;
+      next=Math.min(fullAngle,Math.max(0,(angle+compression/radius)/(1+springRatio)));
+    }
+    const limit=dt*maxAngularSpeed;
+    this.requestedAngle=angle+Math.max(-limit,Math.min(limit,next-angle));
+  }
+  /** This is a single-axis joint with its root at the bearing. CCD's rigid slerp
+   * is the exact hinge motion, including when a passing hand or another solid stops it. */
+  motion(){
+    this.trigger.updateWorldMatrix(true,false);
+    const to=new Matrix4().compose(this.trigger.position,new Quaternion().setFromAxisAngle(hingeAxis,-this.requestedAngle),this.trigger.scale);
+    to.premultiply(this.equipment.matrixWorld);
+    return {from:kitchenLocalPoseFromThreeMatrix(this.trigger.matrixWorld),to:kitchenLocalPoseFromThreeMatrix(to)};
+  }
+  accept(fraction:number){
+    this.trigger.rotation.z=-(this.angle+fraction*(this.requestedAngle-this.angle));
+    this.trigger.updateWorldMatrix(true,true);
   }
   private aim(offset:Vector3) {
     this.from.copy(offset).multiplyScalar(.26);this.from.y=-.017;
@@ -94,10 +147,11 @@ export class MealRinse {
     }
     return caught/this.jets.length;
   }
-  update(open:boolean,tray:Object3D){
-    this.trigger.rotation.z=open?-0.15:0;
+  update(open:boolean,tray:Object3D,flowFraction=1){
     this.spray.visible=open;if(!open)return;
     const fraction=this.exposure(tray);
+    const width=Math.sqrt(flowFraction);
+    for(const jet of this.jets)jet.water.scale.x=jet.water.scale.z=width;
     for(const part of this.spray.children.slice(this.jets.length))part.visible=fraction>0;
     const outlet=tray.getObjectByName("produce drain")!;
     const start=this.spray.worldToLocal(outlet.getWorldPosition(this.endpoint));

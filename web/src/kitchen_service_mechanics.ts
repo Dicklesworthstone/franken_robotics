@@ -1,7 +1,7 @@
 /** Run a fixed-clock catering shift with the production fleet, staff rigs, cookware and contact solver. */
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
-import { Quaternion, Scene, Vector3 } from "three";
+import { Mesh, Quaternion, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { initKitchenWasm } from "./kitchen/badas_edge";
@@ -13,7 +13,9 @@ import { measureKitchenLab, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { ServingPan } from "./kitchen/serving_pan";
 import { ServiceContacts } from "./kitchen/meal_contacts";
+import { FRAME_PERIOD_S } from "./kitchen/weighted_camera";
 import { fixedControlFor, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
+import type { ContactPoint } from "./kitchen/spatial_contacts";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
 import type { MovingFixtures } from "./kitchen/meal_contacts";
@@ -23,6 +25,7 @@ const { values } = parseArgs({
   options: {
     seconds: { type: "string" },
     mode: { type: "string", default: "hybrid" },
+    clock: { type: "string", default: "service" },
     opening: { type: "string", default: "storage" },
     menu: { type: "string", default: "soup-and-broccoli" },
     job: { type: "string" },
@@ -34,6 +37,7 @@ const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interva
 assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && interval > 0);
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
 assert(values.mode === "human" || values.mode === "hybrid");
+assert(values.clock === "service" || values.clock === "camera");
 assert(values.opening === "storage" || values.opening === "pass");
 assert(values.menu === "minestrone" || values.menu === "soup-and-broccoli");
 const read = (name: string) => Bun.file(new URL("../static/kitchen/" + name, import.meta.url));
@@ -84,7 +88,9 @@ const cell = new MealWorkcell(
 );
 const batch = new KitchenMealService(stations, lab, values.mode, values.menu, values.opening);
 cell.start(values.mode, values.menu, batch);
-const dt = 1 / 30,
+// A rendered camera interval is integrated in equal steps of at most 1/30 s.
+// Reproduce this clock without supplying an inferred steering command.
+const dt = values.clock === "camera" ? FRAME_PERIOD_S / Math.ceil(FRAME_PERIOD_S * 30) : 1 / 30,
   input = {
     source: "idle",
     frame_seq: 0,
@@ -107,6 +113,9 @@ const panTrip = { carrier: "", collectedFromOpenFreezer: false, pickupTick: -1, 
   heldTicks: 0, pickupGapM: undefined as number | undefined, travelM: 0, broadsideAtOven: false, sealedHeatJ: 0 };
 const checkProduce = values.mode === "hybrid" && values.opening === "storage" && (values.job === "produce" || values.complete);
 const produce = props.cargo.get("produce")!;
+const checkRinse = values.opening === "storage" && (values.job === "wash" || values.complete);
+const washed = {worker:"",idleTicks:0,wetTicks:0,exposureS:0,peakCompressionM:0,peakAngleRad:0,
+  foodRays:0,boardRays:0,supported:false,returned:false};
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
 const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0,
   waitedBesideTray: false, departureGapM: 0,
@@ -162,7 +171,53 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     [...batch.assignments.values()].some(a => a.id === "broccoli-stock" && a.phase === "collect");
   const opening = collectingFrozen ? contacts.applianceDoors().freezer : null;
   const clearsDoor = opening !== null && opening > 0 && contacts.canCollect("freezer", steamPan);
+  const wash = checkRinse && [...batch.assignments.values()].find(a=>a.id==="wash");
+  const priorWash = wash ? wash.progress : 0;
+  const applied: ContactPoint | undefined = wash ? values.mode==="hybrid" ? contacts.grasp.robotRinseContact(wash.worker) :
+    contacts.grasp.staffControlContact(wash.worker,"rinse-sprayer") : undefined;
+  const rinseFraction = wash ? props.rinse.flowFraction : 0;
+  const rinseDocked: boolean = Boolean(wash && (values.mode==="hybrid"
+    ? controller.isTaskDocked(wash.worker) && packet.robots.some(r=>r.id===wash.worker && r.archetype_id==="optimus")
+    : cell.snapshot()?.people.some(p=>p.id===wash.worker && p.phase==="working")));
   cell.beforeStep(dt, packet);
+  if (wash) {
+    washed.worker=wash.worker;
+    const work=wash.progress-priorWash;
+    if (!applied || rinseFraction===0) {
+      assert(Math.abs(work)<1e-9,"Rinsing advanced without an applied fingertip or an open valve");
+      washed.idleTicks++;
+    }
+    if (work>1e-9) {
+      assert(applied && rinseDocked);
+      assert(applied.gap_m<0 && applied.gap_m>=-PAD_GIVE_M-1e-6 && applied.normal[2]<0);
+      assert(contacts.grasp.handleOf("rinse-sprayer").includes(applied.b.shape));
+      assert(props.rinse.spray.visible && batch.rinseValveOpen && batch.washingProduce);
+      assert(Math.abs(work-Math.min(dt*props.rinseCoverage()*rinseFraction,90-priorWash))<1e-8);
+      washed.wetTicks++;washed.exposureS+=work;
+      washed.peakCompressionM=Math.max(washed.peakCompressionM,-applied.gap_m);
+      washed.peakAngleRad=Math.max(washed.peakAngleRad,props.rinse.angle);
+      if (!washed.supported) {
+        assert(!batch.lots.produce.holder && batch.lots.produce.at==="sink");
+        const sink="fx_"+stations.sink.fixture.replaceAll("-","_");
+        assert(contacts.world.restingSupport("produce",null,sink,.002,.88),"The steel drainboard must support the food being rinsed");
+        const raw=produce.getObjectByName("carrot-on-board")!.parent!,streams=props.rinse.spray.children.slice(0,7);
+        assert.equal(streams.length,7);
+        for (const jet of streams) {
+          const a=jet.localToWorld(new Vector3(0,-.5,0)),b=jet.localToWorld(new Vector3(0,.5,0));
+          const ray=new Raycaster(a,b.clone().sub(a).normalize(),0,a.distanceTo(b)+1e-6);ray.layers.enableAll();
+          const hit=ray.intersectObject(raw,true)[0];
+          assert(hit && b.distanceTo(hit.point)<1e-6,"A visible jet must stop at its first measured hit");
+          const face=hit.object;
+          if (face.name==="prep-board-insert") washed.boardRays++;
+          else {
+            assert(face instanceof Mesh && (face.userData.cutRow || ["SphereGeometry","CapsuleGeometry"].includes(face.geometry.type)));
+            washed.foodRays++;
+          }
+        }
+        washed.supported=true;
+      }
+    }
+  }
   if (checkSteamPan && frozen.holder && !panTrip.carrier) {
     // At the next whole-second report the pan may already be outside the jamb.
     // Check the accepted door and original shelf pose immediately before ownership changed.
@@ -307,9 +362,15 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       } else if (nearby.length) produceTrip.waitedBesideTray = true;
     }
   }
-  if (tick % 30 === 0) {
+  if (tick % Math.round(1 / dt) === 0) {
     cell.advanceCooking();
     witness = cell.snapshot()!;
+    if (checkRinse && !washed.returned && washed.wetTicks && witness.completed.includes("wash") &&
+      props.rinse.angle<1e-9 && !batch.rinseValveOpen && !props.rinse.spray.visible &&
+      !witness.releases.some(r=>r.object==="rinse-sprayer")) {
+      washed.returned=["rinse-sprayer","rinse-supply"].every(prop=>
+        contacts.world.gapsBetween({agent:washed.worker},{agent:prop},.01).length===0);
+    }
     if (produceSetdown && !produceTrip.sinkSupport && !witness.lots.produce.holder && witness.lots.produce.at === "sink" &&
         !witness.releases.some(r => r.id === produceTrip.carrier && r.object === "produce")) {
       const worker = packet.robots.find(r => r.id === produceTrip.carrier)!;
@@ -392,6 +453,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     }
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) && controls.every(c => c.released) &&
       (values.job !== "produce" || !checkProduce || produceTrip.sinkSupport) &&
+      (values.job !== "wash" || !checkRinse || washed.returned) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
       (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
       (values.job !== "pasta-pass" || !witness.releases.some(release => release.object === "pasta-pan")) &&
@@ -405,9 +467,11 @@ console.log(
     mode: final.mode,
     opening: final.startAt,
     menu: final.menu,
+    mechanicsStepS: dt,
     elapsed: final.elapsedS,
     heatOnly: final.heatOnlyS,
     steamPanTrip: checkSteamPan ? panTrip : undefined,
+    rinse: checkRinse ? washed : undefined,
     beanTrayTrip: checkBeans ? beanTrip : undefined,
     produceTrip: checkProduce ? { ...produceTrip, grasp: final.graspContacts.find(
       a => a.worker === produceTrip.carrier && a.prop === "produce") } : undefined,
@@ -441,6 +505,11 @@ console.log(
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
 assert(final.contactStats && final.contactStats.staticSolids > 1000);
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
+if (checkRinse) {
+  assert(washed.returned && washed.supported && washed.idleTicks>0 && washed.wetTicks>0);
+  assert(washed.foodRays>0 && washed.foodRays+washed.boardRays===7);
+  assert(Math.abs(washed.exposureS-90)<1e-7 && washed.peakAngleRad>0 && washed.peakAngleRad<=.15);
+}
 for (const c of controls) {
   const audit = final.graspContacts.find(a => a.worker === c.worker && a.prop === c.prop);
   assert(audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"]);

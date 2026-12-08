@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Group, Quaternion, Vector3 } from "three";
+import { Box3, Group, Quaternion, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -7,6 +7,9 @@ import { CommissaryFleetController } from "./kitchen/lie_fleet";
 import { SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { GraspContacts, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
+import { KitchenMealService } from "./kitchen/meal_service";
+import { measureKitchenLab } from "./kitchen/meal_thermal";
+import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { mealStations } from "./kitchen/meal_service";
 import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
 import { handModel } from "./kitchen/staff_hand_contacts";
@@ -40,11 +43,11 @@ tray.updateMatrixWorld(true);
 const anchor = tray.getObjectByName("meal_grip")!.getWorldPosition(new Vector3());
 const STEP_S = 1 / 30;
 
-test("only the working index can depress either exposed knob; shaft, brush stand, idle hand and a near miss cannot operate it", () => {
+test("the working index presses the exposed knobs and both kitchen-lab hand sizes can operate the rinse paddle", () => {
   const worker = "cook", fleet = { visuals: new Map(), saveWorkGrip: () => undefined };
   const rest: RigidPose = { p: [0, 0, 0], q: [0, 0, 0, 1] };
-  for (const prop of ["board-brush", "pasta-filler"]) {
-    const mesh = props.root.getObjectByName(prop)!.clone(true);
+  for (const [prop,preset] of [["board-brush","p50"],["pasta-filler","p50"],["rinse-sprayer","p50"],["rinse-sprayer","p95"]] as const) {
+    const mesh = (prop==="rinse-sprayer"?props.rinse.trigger:props.root.getObjectByName(prop)!).clone(true);
     mesh.position.set(0, 0, 0); mesh.quaternion.identity(); mesh.updateMatrixWorld(true);
     const knob = mesh.getObjectByName("control_touch")!.parent!;
     const toward = (link: string, which: "knob" | "steel", miss = false) => {
@@ -52,16 +55,20 @@ test("only the working index can depress either exposed knob; shaft, brush stand
       world.registerAgent(vesselAgentDef(prop, [0, 0, 0], visibleSolids(mesh)));
       world.detachVessel(prop, rest);
       const handles = grasp.measure(prop, mesh);
-      const finger = handModel("p50").bones.find(bone => bone.name === link)!;
+      const finger = handModel(preset).bones.find(bone => bone.name === link)!;
       world.registerAgent({id: worker, kind: "human", links: [{id: link, shapes: [{kind: "hull", points: finger.vertices}]}]});
       const centre = new Vector3();
       for (const v of finger.vertices) centre.add(new Vector3(...v));
       centre.divideScalar(finger.vertices.length);
       const part = which === "knob" ? knob : mesh.children[0]!;
-      const at = part.getWorldPosition(new Vector3());
+      const at = prop==="rinse-sprayer" && which==="steel"
+        ? part.localToWorld(new Vector3(0,-.35,0)) : part.getWorldPosition(new Vector3());
+      // Cross the steel pivot from its side, behind the knob exposed at the end of the paddle.
+      const axis = prop==="rinse-sprayer" && which==="steel" ? 1 : 0;
       const end: Vec3 = [at.x - centre.x, -at.z - centre.y, at.y - centre.z];
-      const start: RigidPose = {p: [end[0] - .16, end[1], end[2]], q: rest.q};
-      const to: RigidPose = {p: [end[0] - (miss ? .08 : 0), end[1], end[2]], q: rest.q};
+      const start: RigidPose = {p:[...end],q:rest.q}, to: RigidPose = {p:[...end],q:rest.q};
+      start.p[axis]-=.16;
+      if(miss)to.p[axis]-=.08;
       world.setAgentPose(worker, rest, {[link]: start});
       grasp.update(new Map([[worker,prop]]), new Map([[prop,null]]), fleet);
       grasp.observe();
@@ -69,11 +76,12 @@ test("only the working index can depress either exposed knob; shaft, brush stand
       let from = start, result: AgentResolution, travel: number;
       // Advance at fingertip speed. A large swept proposal can hit the knob while its accepted skin is still clear.
       do {
-        const next: RigidPose = {p:[Math.min(to.p[0],from.p[0]+.002),end[1],end[2]],q:rest.q};
+        const next: RigidPose = {p:[...end],q:rest.q};
+        next.p[axis]=Math.min(to.p[axis],from.p[axis]+.002);
         result = world.resolve([{id:worker,root:{from:rest,to:rest},links:{[link]:{from,to:next}}}]).agents.get(worker)!;
-        travel = result.links[link]!.p[0] - from.p[0];
+        travel = result.links[link]!.p[axis] - from.p[axis];
         from = result.links[link]!;
-      } while (travel > 1e-8 && from.p[0] < to.p[0] - 1e-9);
+      } while (travel > 1e-8 && from.p[axis] < to.p[axis] - 1e-9);
       grasp.observe();
       return {result, handles, touch:grasp.staffControlContact(worker, prop)};
     };
@@ -104,6 +112,88 @@ test("only the working index can depress either exposed knob; shaft, brush stand
     expect(missing.result.fraction).toBeLessThan(1);
     expect(missing.result.contacts.every(c => !c.compliant && c.gap_m >= 0)).toBe(true);
   }
+});
+
+test("the actual Optimus index lifts the registered rinse paddle against its spring; steel can block both strokes", async () => {
+  const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;
+  controller.setRobotArchetype(id, "optimus");
+  const cad = new KitchenCadFleet(), packet = controller.snapshot();
+  cad.sync(packet.robots, id, null, false);
+  const digit = cad.visuals.get(id)!.posed.find(p => p.link.name==="right.hand.index.pip")!.link;
+  const shapes = bodyLinkShapes(digit), pad = shapes[2]!;
+  if (pad.kind !== "ellipsoid") throw new Error("Missing Optimus knit fingertip");
+  const q = new Quaternion().setFromAxisAngle(new Vector3(0,0,1),Math.PI/2);
+  if(pad.c[2]<0)q.multiply(new Quaternion().setFromAxisAngle(new Vector3(1,0,0),Math.PI));
+  const padOffset = new Vector3(...pad.c).applyQuaternion(q);
+  const rinse = props.rinse;
+  thermal.initSync({module:await asset("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+  const b = new KitchenMealService(mealStations(scene.fixtures),measureKitchenLab(thermal),"hybrid");
+  const hardware=props.physical(b).filter(p=>p.id==="rinse-supply" || p.id==="rinse-sprayer");
+  const c = new ServiceContacts(new Group()), world=c.world;
+  // Register the original supply, actual separate hinged solid and measured grip through production.
+  const empty = {...packet,robots:[]};
+  rinse.reset();props.root.updateMatrixWorld(true);
+  c.resolve(cad,empty,empty,[],()=>{},hardware,new Map(),STEP_S,[]);
+  expect(c.grasp.handleOf("rinse-sprayer")).toEqual([1]);
+  expect(world.fixtureSolids("vessel:rinse-supply").some(s=>s.mount!==undefined)).toBe(true);
+  expect(world.fixtureSolids("vessel:rinse-sprayer")).toHaveLength(0);
+  world.registerAgent({id,kind:"robot",links:[{id:digit.name,shapes}]});
+  const centre=rinse.lever.getWorldPosition(new Vector3()), radius=new Box3().setFromObject(rinse.lever,true).max.y-centre.y;
+  const fingerPose=(height:number):RigidPose=>({p:[centre.x-padOffset.x,-centre.z-padOffset.y,height-padOffset.z],q:q.toArray()});
+  let from=fingerPose(centre.y-.038);
+  // Command the 6.3 mm physical stroke plus pad compression against the spring at its stop.
+  const pressedHeight=centre.y-radius-pad.half[2]+.0064+.0015;
+  let targetHeight=pressedHeight;
+  world.setAgentPose(id,from,{[digit.name]:from});
+  c.grasp.update(new Map([[id,"rinse-sprayer"]]),new Map([["rinse-sprayer",null]]),cad);
+  let peakCompression=0, deepestHardGap=0, touched=false;
+  function step() {
+    const touch=c.grasp.robotRinseContact(id);
+    if(touch){touched=true;peakCompression=Math.max(peakCompression,-touch.gap_m);}
+    rinse.request(STEP_S,touch);
+    const to=fingerPose(Math.min(targetHeight,from.p[2]+padOffset.z+.0004)),root=rinse.motion();
+    const result=world.resolve([{id,root:{from,to},links:{[digit.name]:{from,to}}},
+      {id:"rinse-sprayer",root,links:{body:root}}]);
+    const paddle=result.agents.get("rinse-sprayer")!;
+    rinse.accept(paddle.fraction);
+    from=result.agents.get(id)!.links[digit.name]!;
+    const drawn=kitchenLocalPoseFromThreeMatrix(rinse.trigger.matrixWorld);
+    expect(Math.abs(drawn.q.reduce((sum,x,i)=>sum+x*paddle.root.q[i]!,0))).toBeCloseTo(1,10);
+    const observed=c.grasp.observe();
+    for(const sample of observed) {
+      if(sample.kind!=="pad-on-handle")deepestHardGap=Math.min(deepestHardGap,sample.contact.gap_m);
+    }
+    return paddle;
+  }
+  for(let i=0;i<180;i++)step();
+  expect(touched).toBe(true);expect(peakCompression).toBeGreaterThan(.0001);
+  expect(peakCompression).toBeLessThanOrEqual(PAD_GIVE_M+1e-6);expect(deepestHardGap).toBe(0);
+  expect(rinse.angle).toBeCloseTo(.15,6);expect(rinse.flowFraction).toBe(1);
+  const lifted=rinse.lever.getWorldPosition(new Vector3());
+  expect(lifted.y-centre.y).toBeGreaterThan(.006);expect(lifted.y-centre.y).toBeLessThan(.0065);
+  // A piece of steel crossing the return stroke after the finger withdraws must hold the valve open.
+  targetHeight=centre.y-.045;
+  step();
+  const stopTop=lifted.y-radius-.002;
+  world.addFixture("steel below",[{shape:{kind:"box",c:[centre.x,-centre.z,stopTop-.001],half:[.025,.023,.001]}}]);
+  for(let i=0;i<20;i++)step();
+  expect(c.grasp.robotRinseContact(id)).toBeUndefined();
+  expect(rinse.angle).toBeGreaterThan(.03);expect(rinse.flowFraction).toBeGreaterThan(0);
+  const below=world.gapsBetween({agent:"rinse-sprayer"},{fixture:"steel below"},.002);
+  expect(below.length).toBeGreaterThan(0);expect(below.every(c=>c.gap_m>=-1e-7)).toBe(true);
+  world.removeFixture("steel below");
+  for(let i=0;i<20;i++)step();
+  expect(rinse.angle).toBeCloseTo(0,9);expect(rinse.flowFraction).toBe(0);
+  const stopBottom=centre.y+radius+.003;
+  world.addFixture("steel above",[{shape:{kind:"box",c:[centre.x,-centre.z,stopBottom+.001],half:[.025,.023,.001]}}]);
+  targetHeight=pressedHeight;
+  let blocked=false;
+  for(let i=0;i<160;i++)blocked=step().contacts.some(c=>c.b.fixture==="steel above")||blocked;
+  expect(blocked).toBe(true);expect(rinse.angle).toBeGreaterThan(.01);expect(rinse.angle).toBeLessThan(.13);
+  const above=world.gapsBetween({agent:"rinse-sprayer"},{fixture:"steel above"},.002);
+  expect(above.length).toBeGreaterThan(0);expect(above.every(c=>c.gap_m>=-1e-7)).toBe(true);
+  expect(deepestHardGap).toBe(0);
+  rinse.reset();
 });
 
 test("only the five tactile fingertips and palm lining can deform on the active Optimus hand", () => {

@@ -951,6 +951,14 @@ export class MealWorkcell {
       } else {
         release.target = this.at.clone().addScaledVector(out, retreat);
         release.target.y += lift;
+        if (worker.archetype === "optimus" && release.job === "wash") {
+          // Unload the underside before the return spring brings the lever down.
+          // Keep the open thumb beside the knob as the index leaves the steel.
+          const left = new Vector3(-Math.sin(release.yaw), 0, -Math.cos(release.yaw));
+          release.clearFinger = this.props.rinse.lever.getWorldPosition(new Vector3()).addScaledVector(left, 0.040);
+          release.clearFinger.y -= 0.035;
+          release.target = release.clearFinger.clone().addScaledVector(out, 0.13);
+        }
       }
       const aim = release.target, [x, y] = release.stance;
       const other = release.leftTarget;
@@ -972,13 +980,20 @@ export class MealWorkcell {
           toleranceM: 0.035,
         });}
     }
-    const openWidth = 0.055;
+    const paddle = worker.archetype === "optimus" && release.job === "wash";
+    const openWidth = paddle ? 0.048 : 0.055;
     const opened = worker.role === "cook" ||
       this.options.cadFleet.workContactReached(worker.id, this.at, openWidth);
     // Withdraw both pads before the first step raises the chassis. At the sink
     // the wrist also needs to clear the rim and faucet before backing up.
     if (!opened || release.clearFinger) return true;
-    if (this.at.distanceTo(release.target) > 0.03) {
+    if (paddle) {
+      // The fingers already have their open working aperture. Unload the spring,
+      // then back the chassis only after every solid clears both paddle and pipe.
+      const all = { agent: worker.id };
+      if (this.props.rinse.flowFraction > 0 || ["rinse-sprayer", "rinse-supply"].some(agent =>
+        this.contacts.world.gapsBetween(all, { agent }, openWidth).length)) return true;
+    } else if (this.at.distanceTo(release.target) > 0.03) {
       const tray = worker.archetype === "optimus" && release.object === "produce" && release.station === "sink";
       if (!tray) return true;
       const handle = this.props.cargoGripWorld("produce", new Vector3(), worker.role);
@@ -1225,7 +1240,7 @@ export class MealWorkcell {
       const stand = this.docks.get(worker.id);
       if (cook?.phase === "working" && control && stand && stage.step >= 2) {
         const touch = this.contacts.grasp.staffIndexGap(worker.id, control, .018);
-        if (touch) {
+        if (touch && (control !== "rinse-sprayer" || touch.normal[2] < -0.35)) {
           // Keep the root at its existing dock and regulate half a millimetre of index compression.
           const [x, y, z] = cook.sockets.pinch_grip_R;
           const [nx, ny, nz] = touch.normal;
@@ -1569,6 +1584,22 @@ export class MealWorkcell {
         aim = target.clone().addScaledVector(inward, -back!);
         aim.y += up!;
         this.intermediate.set(worker.id, aim);
+      } else if (assignment?.id === "wash" && worker.role === "cook" && stage.step < 2) {
+        // Enter below the pivot. Arriving from the overhead tool hover exposes the
+        // same index skin to the top of the knob, which cannot lift the lever.
+        const inward = new Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+        aim = target.clone().addScaledVector(inward,stage.step === 0 ? -.10 : -.012);
+        aim.y -= stage.step === 0 ? .002 : .010;
+        this.intermediate.set(worker.id, aim);
+      } else if (assignment?.id === "wash" && worker.archetype === "optimus" && stage.step < 2) {
+        const inward = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        const left = new Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+        // Lower the open hand on the aisle side, above the fitted drainboard.
+        // The raised thumb passes beside the knob as the lower index goes under it.
+        aim = target.clone().addScaledVector(left, 0.040);
+        if (stage.step === 0) aim.addScaledVector(inward, -0.13);
+        aim.y -= stage.step === 0 ? 0.040 : 0.035;
+        this.intermediate.set(worker.id, aim);
       } else if (!valve && stage.step < 2 && (!pour || pour.phase === "approach")) {
         const n = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
         const precisionPickup = assignment?.phase === "collect" && (assignment.id === "produce" || assignment.id === "pasta-pass") &&
@@ -1775,7 +1806,11 @@ export class MealWorkcell {
       filler.advance(dt, touch, minestroneIngredients.pastaWaterKg);
       b.receivePastaWater(filler.snapshot());
     }
-    b.advance(dt, members, "measured", clearing, this.contacts.applianceHeat(), () => this.props.rinseCoverage());
+    const wash = [...b.assignments.values()].find(a => a.id === "wash"), rinse = this.props.rinse;
+    const pressing = wash && (this.contacts.grasp.robotRinseContact(wash.worker) ??
+      this.contacts.grasp.staffControlContact(wash.worker, "rinse-sprayer"));
+    rinse.request(dt, pressing);
+    b.advance(dt, members, "measured", clearing, this.contacts.applianceHeat(), () => this.props.rinseCoverage(), rinse.flowFraction);
     this.props.update(b);
     for (const r of packet.robots) {
       const load = this.props.loadFor(b, r.id), vis = this.options.cadFleet.visuals.get(r.id);
@@ -1857,11 +1892,12 @@ export class MealWorkcell {
           0.28 * this.stepSeconds,
         );
         // Lift a knuckle touching the drainboard with the accepted grip before opening its fingers.
-        const opening = releasing?.job === "lemon-wash" && releasing.clearFinger
+        const leavingPaddle = r.archetype_id === "optimus" && releasing?.job === "wash";
+        const opening = leavingPaddle ? 0.048 : releasing?.job === "lemon-wash" && releasing.clearFinger
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
         cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch,
           releasing?.wristAtRelease ? { precision: "approach", attitude: releasing.wristAtRelease } :
-            r.archetype_id === "optimus" && releasing?.object === "produce" ? { precision: "approach" } : undefined);
+            leavingPaddle || r.archetype_id === "optimus" && releasing?.object === "produce" ? { precision: "approach" } : undefined);
         continue;
       }
       if (r.archetype_id === "g1" && a?.id === "soup-water") {
@@ -1997,7 +2033,26 @@ export class MealWorkcell {
         r.archetype_id === "optimus" && this.options.controller.isTaskDocked(r.id);
       const stage = this.handStages.get(r.id);
       const raisedCaddy = takesRaisedCaddyBail(r.archetype_id, a);
-      let opening = raisedCaddy ? raisedBailDiameterM : .024;
+      const wash = r.archetype_id === "optimus" && a?.id === "wash";
+      let opening = wash ? 0.048 : raisedCaddy ? raisedBailDiameterM : .024;
+      if (wash && requested && stage && stage.step >= 2) {
+        requested = null;
+        if (cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+          requested = this.at.clone();
+          const hand = this.contacts.grasp.hand(r.id, cad);
+          const pad = hand.selectors.find(s => s.link === hand.side + ".hand.index.pip");
+          const lever = { agent: "rinse-sprayer", shape: this.contacts.grasp.handleOf("rinse-sprayer") };
+          const touch = pad && this.contacts.world.gapsBetween(pad, lever, 0.16)[0];
+          if (touch && touch.normal[2] < -0.35) {
+            // Follow the lower face with 1.2 mm desired knit compression.
+            // The rigid knuckle and the independently fitted supply pipe stay solid.
+            const n = new Vector3(touch.normal[0], touch.normal[2], -touch.normal[1]);
+            const limit = 0.22 * this.stepSeconds;
+            const travel = Math.max(-limit, Math.min(limit, 2.5 * (touch.gap_m + 0.0012)));
+            requested.addScaledVector(n, -travel);
+          }
+        }
+      }
       if (alignPickup && target && stage) {
         // Insert the lower finger under the bar while the upper finger is open.
         // Sliding an already closed jaw against the cylinder catches its mounting steel.
@@ -2014,7 +2069,8 @@ export class MealWorkcell {
       const dressSink = raisedCaddy && a?.id === "lemon-dressing" && (a.phase === "collect" || withdraw?.source === "sink" && !withdraw.cleared) &&
         this.options.controller.isTaskDocked(r.id);
       const pitch = lowBoard || lowCaddy || dressSink ? -.32 : lemonDock ? -.22 : undefined;
-      const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach") : undefined;
+      const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
+        : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
       const liftAttitude = caddyEntry?.wrist ?? (withdraw && !withdraw.cleared ? withdraw.liftAttitude : undefined);
       if (a?.id === "produce" && a.phase === "collect" && atShelf && stage?.closing && requested) {
         // Center the opposing pads on the same bar as the finger motors close.
@@ -2063,7 +2119,6 @@ export class MealWorkcell {
       if (tool) intent.set(worker, tool.toolId);
       else if (cargo) intent.set(worker, cargo);
       else if (fixedControl) intent.set(worker, fixedControl);
-      else if (job.id === "wash") intent.set(worker, "rinse-sprayer");
     }
     for (const [id, release] of this.releasing) {
       if (release.target && !release.unheld) {
@@ -2223,7 +2278,7 @@ export class MealWorkcell {
         a.phase === "collect" && !via ? new Vector3(0, 0, 1).applyQuaternion(
           this.props.cargo.get("produce")!.getWorldQuaternion(new Quaternion())) : undefined;
       if (via && stage && atPickup && cad.readToolFrame(w.id, this.at, new Quaternion())) {
-        if (this.sinkPickup(a) && w.archetype_id === "optimus") {
+        if ((this.sinkPickup(a) || a?.id === "wash") && w.archetype_id === "optimus") {
           if (this.at.distanceTo(via) < 0.012) stage.step++;
         } else if (target && this.at.distanceTo(target) < 0.04) stage.step = 2;
         else if (this.at.distanceTo(via) < 0.055) stage.step++;
@@ -2231,10 +2286,10 @@ export class MealWorkcell {
       this.ready.set(
         w.id,
         a?.phase === "deliver" ? setDown(w.id) : Boolean(
-          !via && target &&
-            cad.workContactReached(w.id, target, takesRaisedCaddyBail(w.archetype_id, a) ? raisedBailDiameterM : .024,
-              undefined, barAxis) &&
-            (a?.id !== "wash" || this.options.controller.isTaskDocked(w.id)),
+          !via && target && (a?.id === "wash" && w.archetype_id === "optimus"
+            ? this.options.controller.isTaskDocked(w.id) && this.contacts.grasp.robotRinseContact(w.id)
+            : cad.workContactReached(w.id, target, takesRaisedCaddyBail(w.archetype_id, a) ? raisedBailDiameterM : .024,
+                undefined, barAxis) && (a?.id !== "wash" || this.options.controller.isTaskDocked(w.id))),
         ),
       );
       if (a && this.ready.get(w.id)) {
@@ -2276,7 +2331,7 @@ export class MealWorkcell {
       // The bean tray clears the neighboring hotel's rolled lip by 17.5 mm at its nominal seat.
       // The caddy has 16 mm of pocket clearance. Before lowering the full soup hotel,
       // both wrists must reach the hover together to keep stock below the low flange.
-      const tolerance = a.phase === "deliver" &&
+      const tolerance = a.id === "wash" ? .012 : a.phase === "deliver" &&
           (a.station === "combi" || a.station === "warmer" || a.id === "broccoli-pass" || a.id === "soup-pass" || a.id === "beans")
         ? 0.008 : 0.065;
       if (via && stage && this.at.distanceTo(via) < tolerance) {
@@ -2339,8 +2394,6 @@ export class MealWorkcell {
           ? "service-ladle"
           : a.id === "pasta-in" || a.id === "broth" || a.id === "beans-in"
           ? this.props.stirring.plan(this.batch, a)?.toolId
-          : a.id === "wash"
-          ? "rinse-sprayer"
           : null;
         if (item) {
           this.releasing.set(f.staff_id, {

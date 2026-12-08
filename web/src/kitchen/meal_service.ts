@@ -467,6 +467,7 @@ export class KitchenMealService {
   pastaFill?: PotFillReading;
   washingProduce = false;
   rinseValveOpen = false;
+  rinseFlowFraction = 0;
   pastaDwellS = 0;
   pastaHotSeconds = 0;
   drainedKg = 0;
@@ -1226,6 +1227,7 @@ export class KitchenMealService {
     clearing: readonly Station[] = [],
     cabinetHeat?: CabinetHeat,
     rinseCoverage?: () => number,
+    rinseFlow?: number,
   ) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 2.5) {
       throw new Error("Meal clock requires a finite step in (0, 2.5] s");
@@ -1237,7 +1239,11 @@ export class KitchenMealService {
     let sprayS = 0;
     this.fillingWater = portions === "measured" && (this.pastaFill?.flowKgS ?? 0) > 0;
     this.washingProduce = false;
-    this.rinseValveOpen = false;
+    if (rinseFlow !== undefined && (!Number.isFinite(rinseFlow) || rinseFlow < 0 || rinseFlow > 1)) {
+      throw new RangeError("Invalid applied rinse flow");
+    }
+    this.rinseFlowFraction = rinseFlow ?? 0;
+    this.rinseValveOpen = this.rinseFlowFraction > 0;
     this.updateHeat(dt, sinkKg !== undefined, cabinetHeat);
     this.dispatch(crew, clearing);
     for (const worker of crew) {
@@ -1274,10 +1280,11 @@ export class KitchenMealService {
         this.fillingWater = true;
       }
       if (a.id === "wash" && sinkKg !== undefined) {
-        this.rinseValveOpen = active > 0;
+        this.rinseFlowFraction = rinseFlow ?? (active > 0 ? 1 : 0);
+        this.rinseValveOpen = this.rinseFlowFraction > 0;
         const fraction = portions === "recipe" ? 1 : rinseCoverage?.() ?? 0;
         if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) throw new RangeError("Invalid rinse exposure");
-        active = Math.min(dt * fraction, this.remainingWorkS(a));
+        active = Math.min(dt * fraction * this.rinseFlowFraction, this.remainingWorkS(a));
         sprayS = active;
         this.washingProduce = active > 0;
       }

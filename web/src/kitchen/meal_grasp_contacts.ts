@@ -23,12 +23,17 @@ const OVERLAP_M = 1e-6;
 const staffHandLinks = handModel("p50").bones.map((b) => b.name);
 const workingIndex = ["index_02_R", "index_03_R"] as const;
 const controlIndex = ["index_01_R", ...workingIndex];
-const controls = { water: "pasta-filler", "board-setup": "board-brush" } as const;
+const controls = new Map([
+  ["water", "pasta-filler"],
+  ["board-setup", "board-brush"],
+  ["wash", "rinse-sprayer"],
+]);
+const controlProps = new Set(controls.values());
 export function fixedControlFor(job: string) {
-  return job === "water" || job === "board-setup" ? controls[job] : undefined;
+  return controls.get(job);
 }
 export function isFixedStaffControl(prop: string) {
-  return prop === controls.water || prop === controls["board-setup"];
+  return controlProps.has(prop);
 }
 
 /** The parts of the CAD fleet a grasp needs: each robot's archetype, posed links and active hand. */
@@ -267,6 +272,18 @@ export class GraspContacts {
       // The proximal skin can bear on the same knob. The working surface is the middle or distal phalanx.
       if (!workingIndex.some(link => link === sample.contact.a.link)) continue;
       if (!touch || sample.contact.gap_m < touch.gap_m) touch = sample.contact;
+    }
+    return touch;
+  }
+
+  /** Only actual compression of the working Optimus index lining can push the blue paddle from below. */
+  robotRinseContact(worker: string): ContactPoint | undefined {
+    let touch: ContactPoint | undefined;
+    for (const sample of this.last) {
+      if (sample.worker !== worker || sample.prop !== "rinse-sprayer" || !sample.enforced) continue;
+      if (sample.kind !== "pad-on-handle") return;
+      const c = sample.contact;
+      if (c.a.link?.endsWith(".hand.index.pip") && c.normal[2] < 0 && (!touch || c.gap_m < touch.gap_m)) touch = c;
     }
     return touch;
   }

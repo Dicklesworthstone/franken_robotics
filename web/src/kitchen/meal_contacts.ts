@@ -53,6 +53,7 @@ interface PlacedProp {
   offset?: RigidPose;
   pose: RigidPose;
   motion?: LinkMotion;
+  releaseBearing?: () => void;
 }
 type HeldMotion = (cargo: string, worker: string, grip: LinkMotion, timeScale: number) => LinkMotion | null;
 export function visibleSolids(root: Object3D) {
@@ -74,7 +75,7 @@ function upright(pos: Vector3, rotation: Quaternion) {
 
 /** Archetypes whose grasps are held by bounded pad-on-handle contact; the rest keep the audited exemption. */
 export const SERVICE_GRASP: GraspOptions = {
-  enforce: (kind, _worker, prop) => kind === "quad-arm" || kind === "optimus" && (prop === "produce" || prop === "pasta-pan") ||
+  enforce: (kind, _worker, prop) => kind === "quad-arm" || kind === "optimus" && (prop === "produce" || prop === "pasta-pan" || prop === "rinse-sprayer") ||
     kind === "staff" && isFixedStaffControl(prop),
 };
 
@@ -205,7 +206,7 @@ export class ServiceContacts {
   }
   reset() {
     this.setCuttingPair(null);
-    for (const id of this.placed.keys()) this.world.removeAgent(id);
+    for (const [id, p] of this.placed) { p.releaseBearing?.(); this.world.removeAgent(id); }
     for (const id of this.last?.agents.keys() ?? []) {
       if (!this.moving?.doors.some((h) => h.door.name === id)) this.world.removeAgent(id);
     }
@@ -298,6 +299,7 @@ export class ServiceContacts {
     const visible = new Set(physical.map((p) => p.id));
     for (const id of this.placed.keys()) {
       if (!visible.has(id)) {
+        this.placed.get(id)?.releaseBearing?.();
         this.world.removeAgent(id);
         this.placed.delete(id);
       }
@@ -306,12 +308,25 @@ export class ServiceContacts {
       let placed = this.placed.get(p.id);
       const current = kitchenLocalPoseFromThreeMatrix(p.mesh.matrixWorld);
       if (!placed || placed.variant !== p.variant) {
-        if (placed) this.world.removeAgent(p.id);
+        if (placed) { placed.releaseBearing?.(); this.world.removeAgent(p.id); }
         this.world.registerAgent(vesselAgentDef(p.id, [0, 0, 0], visibleSolids(p.mesh)));
         this.grasp.measure(p.id, p.mesh);
-        this.world.detachVessel(p.id, current);
         placed = { variant: p.variant, holder: null, pose: current };
+        if (p.rinsePaddle) {
+          this.world.setAgentPose(p.id, current);
+          // Only the steel inside the spindle's 13 mm bearing is mated. The rest of
+          // the pipe, every finger and every nearby vessel still sweeps against the paddle.
+          placed.releaseBearing = this.world.allowHingeMount({agent:p.id}, "vessel:rinse-supply", p.rinsePaddle.bearing()).undo;
+        } else this.world.detachVessel(p.id, current);
         this.placed.set(p.id, placed);
+      }
+      if (p.rinsePaddle) {
+        // Each shortened articulated trial reuses the same start and end of this hinge's step.
+        if (!proposals.some(proposal => proposal.id === p.id)) {
+          const root = p.rinsePaddle.motion();
+          proposals.push({id:p.id, root, links:{body:root}});
+        }
+        continue;
       }
       if (!p.holder) {
         const changed = current.p.some((v, i) => Math.abs(v - placed.pose.p[i]!) > 1e-7) ||
@@ -509,6 +524,7 @@ export class ServiceContacts {
         }
       }
     }
+    for (const p of physical) if (p.rinsePaddle) p.rinsePaddle.accept(this.last.agents.get(p.id)!.fraction);
     this.grasp.observe();
     acceptFixtures();
     for (const a of this.last.agents.values()) {

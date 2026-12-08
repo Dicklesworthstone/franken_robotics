@@ -427,7 +427,8 @@ test("a cook actuates the actual clear rinse lever; spray follows the loaded tra
   p.rinse.fitSink(targets.get("veg-sink-prep-1__sink"));
   const crew=new KitchenStaffCrew(rig),d=stations.sink,tray=p.cargo.get("produce")!,target=p.targetFor(b,a,new Vector3());
   const tool=p.physical(b).find(p=>p.id==="rinse-sprayer")!,spray=p.root.getObjectByName("rinse-water")!;
-  const lever=tool.mesh.getObjectByName("rinse-trigger")!,head=tool.mesh.getObjectByName("spray rose")!.getWorldPosition(new Vector3());
+  const lever=tool.mesh.getObjectByName("rinse-trigger")!,head=p.rinse.head.getWorldPosition(new Vector3());
+  expect(p.physical(b).find(p=>p.id==="rinse-supply")?.mesh.getObjectByName("spray rose")).toBe(p.rinse.head);
   expect(target.distanceTo(lever.getWorldPosition(new Vector3()))).toBeLessThan(1e-9);
   expect(new Box3().setFromObject(tray,true).distanceToPoint(target)).toBeGreaterThan(0.07);
   const veg=tray.getWorldPosition(new Vector3());expect(head.y-veg.y).toBeGreaterThan(0.25);

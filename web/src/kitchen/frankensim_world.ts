@@ -1,0 +1,99 @@
+/**
+ * The kitchen's physical world on FrankenSim (`apps/kitchen_world_wasm`): robots imported from URDF as floating
+ * articulated trees, props and hinged doors in one `fs-mbd` forest, contact by `fs-contact`'s convex narrowphase,
+ * stepped by `fs-mbd`'s discrete-metric integrator with each robot's PD servos inside its implicit metric.
+ *
+ * Not wired into the kitchen loop yet (phase 3). Phase 2 drives it through `setJointTargets` and `setFeedforward`.
+ */
+import type { RobotUrdf } from "./robot_urdf";
+
+/** The wasm-bindgen class `apps/kitchen_world_wasm` exports (its `src/web.rs`). */
+export interface KitchenWorldHandle {
+  add_floor(height: number, mu: number): void;
+  add_static_box(hx: number, hy: number, hz: number, px: number, py: number, pz: number, qw: number, qx: number, qy: number, qz: number, mu: number): number;
+  add_static_hull(points: Float64Array, mu: number): number;
+  add_robot_urdf(id: string, xml: string, hullNames: string, hullCounts: Uint32Array, hullPoints: Float64Array,
+    px: number, py: number, pz: number, qw: number, qx: number, qy: number, qz: number, mu: number): number;
+  add_prop_box(id: string, mass: number, hx: number, hy: number, hz: number, px: number, py: number, pz: number,
+    qw: number, qx: number, qy: number, qz: number, mu: number): number;
+  add_prop_cylinder(id: string, mass: number, radius: number, halfLength: number, px: number, py: number, pz: number,
+    qw: number, qx: number, qy: number, qz: number, mu: number): number;
+  add_door(id: string, hinge: Float64Array, half: Float64Array, offset: Float64Array, mass: number, lower: number,
+    upper: number, stiffness: number, damping: number, closed: number, mu: number): number;
+  set_joint_targets(id: string, qDes: Float64Array, kp: Float64Array, kd: Float64Array): void;
+  set_feedforward(id: string, tau: Float64Array): void;
+  grasp(robot: string, link: string, prop: string, on: boolean): void;
+  place_on(id: string, z: number, clearance: number): void;
+  step(dt: number): void;
+  time(): number;
+  link_poses(): Float64Array;
+  link_names(): string[];
+  link_range(id: string): Uint32Array;
+  body_q(id: string): Float64Array;
+  body_v(id: string): Float64Array;
+  joint_names(id: string): string[];
+  contacts(): Float64Array;
+  link_contact_forces(): Float64Array;
+  free(): void;
+}
+
+export interface KitchenWorldBindings {
+  KitchenWorld: new (substep: number, gx: number, gy: number, gz: number) => KitchenWorldHandle;
+}
+
+let loading: Promise<KitchenWorldBindings> | null = null;
+
+/** Load the world module the site serves at `/kitchen/world/`. */
+export function loadKitchenWorld(url = "/kitchen/world/frob_kitchen_world.js"): Promise<KitchenWorldBindings> {
+  loading ??= (async () => {
+    const bindings = await import(/* @vite-ignore */ url);
+    await bindings.default();
+    return bindings as KitchenWorldBindings;
+  })();
+  return loading;
+}
+
+export type Pose7 = [number, number, number, number, number, number, number];
+
+/** Add a robot from its generated URDF at a floor pose (heading `yaw` about z), resting on the floor. */
+export function addRobot(world: KitchenWorldHandle, id: string, robot: RobotUrdf, x: number, y: number, yaw: number, mu = 0.9) {
+  const names = Object.keys(robot.hulls);
+  const counts = Uint32Array.from(names.map((n) => robot.hulls[n]!.length));
+  const points = Float64Array.from(names.flatMap((n) => robot.hulls[n]!.flat()));
+  world.add_robot_urdf(id, robot.urdf, names.join("\n"), counts, points, x, y, 1.5, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2), mu);
+  world.place_on(id, 0, 0.001);
+}
+
+/** One contact of the last step. */
+export interface WorldContact {
+  /** World link index of each side, `-1` for the static world. */
+  linkA: number;
+  linkB: number;
+  point: [number, number, number];
+  /** From a toward b. */
+  normal: [number, number, number];
+  distance: number;
+  /** Normal force and the two friction forces on b [N]. */
+  force: [number, number, number];
+}
+
+export function readContacts(world: KitchenWorldHandle): WorldContact[] {
+  const v = world.contacts(), out: WorldContact[] = [];
+  for (let i = 0; i + 18 <= v.length; i += 18) {
+    out.push({
+      linkA: v[i]!, linkB: v[i + 1]!,
+      point: [v[i + 2]!, v[i + 3]!, v[i + 4]!],
+      normal: [v[i + 5]!, v[i + 6]!, v[i + 7]!],
+      distance: v[i + 8]!,
+      force: [v[i + 9]!, v[i + 10]!, v[i + 11]!],
+    });
+  }
+  return out;
+}
+
+/** World pose of every link, keyed by `<body>/<link>`. */
+export function readLinkPoses(world: KitchenWorldHandle): Map<string, Pose7> {
+  const names = world.link_names(), p = world.link_poses(), out = new Map<string, Pose7>();
+  names.forEach((name, i) => out.set(name, Array.from(p.subarray(7 * i, 7 * i + 7)) as Pose7));
+  return out;
+}

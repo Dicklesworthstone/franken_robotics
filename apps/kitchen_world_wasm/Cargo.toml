@@ -1,0 +1,38 @@
+[package]
+name = "frob-kitchen-world-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The /kitchen demo's physical world on FrankenSim: robots imported from URDF as floating articulated trees, dynamic props and hinged doors in one fs-mbd forest, contact by fs-contact's convex narrowphase, stepped by fs-mbd's discrete-metric integrator."
+
+# Its own workspace, like the other kitchen wasm crates: a browser build never depends on the state of unrelated
+# native crates.
+[workspace]
+
+[lib]
+name = "frob_kitchen_world"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fs-contact = { path = "../../../frankensim/crates/fs-contact" }
+fs-control = { path = "../../../frankensim/crates/fs-control" }
+fs-ga = { path = "../../../frankensim/crates/fs-ga" }
+fs-io = { path = "../../../frankensim/crates/fs-io" }
+fs-mbd = { path = "../../../frankensim/crates/fs-mbd" }
+fs-mbd-material = { path = "../../../frankensim/crates/fs-mbd-material" }
+fs-query = { path = "../../../frankensim/crates/fs-query" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.128"
+asupersync = { path = "../../../asupersync", default-features = false, features = ["wasm-browser-prod"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,1461 @@
+//! The kitchen's physical world on FrankenSim.
+//!
+//! Everything that moves (robots, props, door leaves) lives in one `fs_mbd` articulated forest and is advanced by
+//! `step_integrator_into` with [`ArticulatedIntegrator::DiscreteMetric`]: RNEA bias, CRBA, the implicit
+//! `M + hD + h²K` metric with the robots' PD servos inside it, and compliant constraint rows solved in that metric.
+//! Contacts come from `fs_contact::multiccd::collide_convex` (GJK/EPA with up to four-point face patches, analytic
+//! kernels where they exist) between posed colliders. This module adds what FrankenSim leaves to its caller: the
+//! world's bookkeeping, the broad phase, and turning contacts, joint limits and grasps into constraint rows.
+//!
+//! - Contact normal rows follow FrankenSim's robotics referee (workload H): impedance 0.9, time constant 20 ms,
+//!   `aref = -B·vn - K·d·dist`.
+//! - Friction: each substep is solved twice. The first solve has normal, limit and grasp rows; its normal forces
+//!   bound the two friction rows of the second, final solve at `μ·f_n` (a box approximation of the Coulomb cone,
+//!   with the normal force taken from the frictionless solve of the same step).
+//! - Speculative contacts (continuous collision): each pair is queried with a margin that grows with the pair's
+//!   closing speed over the substep. A separated contact gets a row that forbids closing faster than its gap allows
+//!   within the substep (`J·v_next ≥ -gap/h`), so thin plates and doors are not tunnelled through.
+//! - Joint limits: unilateral rows from 20 mrad inside each limit.
+//! - Grasps: a weld between a robot link and a prop: three point rows and three rotation rows, bilateral.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fs_contact::multiccd::{
+    ColliderPose, ColliderShape, ContactPoint, ContactQuery, ConvexHull, GeneralContactConfig, GjkEpaScratch,
+    PosedConvexCollider, collide_convex,
+};
+use fs_ga::{Mat3, Quat, Vec3};
+use fs_ga::lie::{Se3, So3};
+use fs_io::urdf::UrdfParseOptions;
+use fs_mbd::articulated::discrete_metric::{
+    ArticulatedIntegrator, CompliantConstraintRow, DiscreteMetricWorkspace, UnifiedStepParams, step_integrator_into,
+};
+use fs_mbd::articulated::{
+    ArticulatedModel, ArticulatedWorkspace, BaseState, JointKind, JointLimits, JointModel, Link, SpatialInertia,
+    forward_kinematics_into,
+};
+use fs_mbd_material::robot_import::{LoweredShape, RobotImportOptions, import_urdf_str};
+
+/// Contact normal impedance and time constant (FrankenSim robotics referee, workload H).
+const D_IMP: f64 = 0.90;
+const TIMECONST: f64 = 0.020;
+const K_C: f64 = 1.0 / (D_IMP * D_IMP * TIMECONST * TIMECONST);
+const B_C: f64 = 2.0 / (D_IMP * TIMECONST);
+const R_NORMAL: f64 = 0.012;
+const R_TANGENT: f64 = 0.018;
+/// Grasp welds and joint limits: stiffer than contact, the same impedance law.
+const R_WELD: f64 = 0.012;
+const R_LIMIT: f64 = 0.004;
+/// Smallest detection margin [m]; the speculative margin adds the pair's closing travel over the substep.
+const MARGIN_MIN: f64 = 0.002;
+const MARGIN_MAX: f64 = 0.25;
+/// A joint-limit row engages this far inside the limit [rad or m].
+const LIMIT_ENGAGE: f64 = 0.02;
+
+/// A world-frame result failed.
+#[derive(Debug)]
+pub struct WorldError(pub String);
+impl std::fmt::Display for WorldError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for WorldError {}
+type R<T> = Result<T, WorldError>;
+fn err<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> WorldError + '_ {
+    move |e| WorldError(format!("{what}: {e:?}"))
+}
+
+/// A collider shape: an analytic primitive or one of the world's hulls.
+#[derive(Clone, Copy, Debug)]
+pub enum Shape {
+    Prim(ColliderShape),
+    Hull(usize),
+}
+
+#[derive(Clone, Debug)]
+struct GeomDef {
+    /// Link index within its owner.
+    link: usize,
+    local: Se3,
+    shape: Shape,
+    /// Bounding radius about the geom's local origin [m].
+    radius: f64,
+    mu: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerKind {
+    Robot,
+    Prop,
+    Door,
+}
+
+#[derive(Clone, Debug)]
+struct Owner {
+    id: String,
+    kind: OwnerKind,
+    links: Vec<Link>,
+    joint_names: Vec<Option<String>>,
+    geoms: Vec<GeomDef>,
+    /// Current state in the owner's own (local) coordinates.
+    q: Vec<f64>,
+    v: Vec<f64>,
+    /// Local link pairs that never collide (adjacent links, and pairs already touching in the imported pose).
+    excludes: BTreeSet<(usize, usize)>,
+    /// Passive spring (door closers): local dof, stiffness [N·m/rad], reference [rad], damping [N·m·s/rad].
+    springs: Vec<(usize, f64, f64, f64)>,
+    /// Props only: consecutive still substeps, and whether it sleeps (held by an exact counter-gravity force, with
+    /// none of its contacts in the solve until something moving comes within reach).
+    still: usize,
+    asleep: bool,
+}
+
+#[derive(Clone, Debug)]
+struct StaticGeom {
+    pose: ColliderPose,
+    shape: Shape,
+    aabb: [f64; 6],
+    mu: f64,
+}
+
+/// One contact of the last step, for readback.
+#[derive(Clone, Copy, Debug)]
+pub struct ContactRecord {
+    /// Global link of each side, or `-1` for the static world.
+    pub link_a: i64,
+    pub link_b: i64,
+    pub point: [f64; 3],
+    /// From a toward b.
+    pub normal: [f64; 3],
+    pub distance: f64,
+    /// Normal and two friction forces [N] (on b; a takes the opposite).
+    pub force: [f64; 3],
+    pub tangent1: [f64; 3],
+    pub tangent2: [f64; 3],
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Grasp {
+    owner_link: usize,
+    prop_link: usize,
+    /// Prop pose in the holding link's frame at the moment of grasp.
+    link_from_prop: Se3,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum RowKind {
+    Normal { contact: usize, gap: f64 },
+    Friction { contact: usize, axis: usize },
+    Limit { dist: f64 },
+    /// A drive's speed limit: `J·v_next ≥ -vmax`.
+    Speed { vmax: f64 },
+    Weld { err: f64 },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RowMeta {
+    start: usize,
+    len: usize,
+    kind: RowKind,
+    vel: f64,
+}
+
+/// The compiled forest and its state.
+struct Compiled {
+    model: ArticulatedModel,
+    link_owner: Vec<usize>,
+    owner_link0: Vec<usize>,
+    geoms: Vec<(usize, GeomDef)>,
+    q: Vec<f64>,
+    v: Vec<f64>,
+    qn: Vec<f64>,
+    vn: Vec<f64>,
+    q_des: Vec<f64>,
+    q_ref: Vec<f64>,
+    kp: Vec<f64>,
+    kd: Vec<f64>,
+    tau: Vec<f64>,
+    pk: Vec<f64>,
+    pd: Vec<f64>,
+    art: ArticulatedWorkspace,
+    dm: DiscreteMetricWorkspace,
+    poses: Vec<Se3>,
+    speeds: Vec<f64>,
+    /// Commands are latched per owner and survive rebuilds.
+    servo: Vec<bool>,
+}
+
+/// The kitchen's FrankenSim world.
+pub struct World {
+    substep: f64,
+    gravity: [f64; 3],
+    time: f64,
+    floor: Option<(f64, f64)>,
+    owners: Vec<Owner>,
+    statics: Vec<StaticGeom>,
+    hulls: Vec<ConvexHull>,
+    hull_radius: Vec<f64>,
+    grasps: Vec<Grasp>,
+    commands: BTreeMap<usize, Command>,
+    compiled: Option<Compiled>,
+    scratch: GjkEpaScratch,
+    contact_buf: Vec<ContactPoint>,
+    contacts: Vec<ContactRecord>,
+    contact_mu: Vec<f64>,
+    contact_links: Vec<(Option<usize>, Option<usize>)>,
+    row_dofs: Vec<usize>,
+    row_vals: Vec<f64>,
+    rows: Vec<RowMeta>,
+    acc: Vec<f64>,
+    touched: Vec<usize>,
+    /// `true`: two solves per substep (friction bounded by the same substep's normal forces). `false`: one solve,
+    /// friction bounded by the previous substep's normal force at the nearest contact of the same pair.
+    pub same_step_friction: bool,
+    prev_normals: Vec<(i64, i64, [f64; 3], f64)>,
+}
+
+/// Servo targets and feedforward for one owner, in its local coordinates.
+#[derive(Clone, Debug, Default)]
+struct Command {
+    q_des: Vec<f64>,
+    kp: Vec<f64>,
+    kd: Vec<f64>,
+    tau: Vec<f64>,
+}
+
+fn v3(a: Vec3) -> [f64; 3] {
+    [a.x, a.y, a.z]
+}
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn norm(a: [f64; 3]) -> f64 {
+    dot(a, a).sqrt()
+}
+fn rot_rows(r: So3) -> [[f64; 3]; 3] {
+    let m = r.matrix().m;
+    [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]]
+}
+fn collider_pose(p: Se3) -> ColliderPose {
+    ColliderPose { position: v3(p.translation()), rotation: rot_rows(p.rotation()) }
+}
+/// Quaternion `[w, x, y, z]` of a rotation (Shepperd).
+pub fn quat_of(r: So3) -> [f64; 4] {
+    let m = r.matrix().m;
+    let (m00, m01, m02, m10, m11, m12, m20, m21, m22) = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+    let tr = m00 + m11 + m22;
+    let q = if tr > 0.0 {
+        let s = (tr + 1.0).sqrt() * 2.0;
+        [0.25 * s, (m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s]
+    } else if m00 > m11 && m00 > m22 {
+        let s = (1.0 + m00 - m11 - m22).sqrt() * 2.0;
+        [(m21 - m12) / s, 0.25 * s, (m01 + m10) / s, (m02 + m20) / s]
+    } else if m11 > m22 {
+        let s = (1.0 + m11 - m00 - m22).sqrt() * 2.0;
+        [(m02 - m20) / s, (m01 + m10) / s, 0.25 * s, (m12 + m21) / s]
+    } else {
+        let s = (1.0 + m22 - m00 - m11).sqrt() * 2.0;
+        [(m10 - m01) / s, (m02 + m20) / s, (m12 + m21) / s, 0.25 * s]
+    };
+    let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    [q[0] / n, q[1] / n, q[2] / n, q[3] / n]
+}
+/// A pose from a position and a quaternion `[w, x, y, z]`.
+pub fn pose(p: [f64; 3], q: [f64; 4]) -> R<Se3> {
+    let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if !(n.is_finite() && n > 0.0) {
+        return Err(WorldError(format!("quaternion {q:?} has no direction")));
+    }
+    let r = So3::try_from_quat(Quat { w: q[0] / n, x: q[1] / n, y: q[2] / n, z: q[3] / n }).map_err(err("quaternion"))?;
+    Se3::from_parts(r, Vec3::new(p[0], p[1], p[2])).map_err(err("pose"))
+}
+/// Rotation vector of a rotation matrix (row-major).
+fn rotvec(m: &[f64; 9]) -> [f64; 3] {
+    let c = ((m[0] + m[4] + m[8] - 1.0) * 0.5).clamp(-1.0, 1.0);
+    let angle = c.acos();
+    let w = [m[7] - m[5], m[2] - m[6], m[3] - m[1]];
+    if angle < 1e-9 {
+        return [0.5 * w[0], 0.5 * w[1], 0.5 * w[2]];
+    }
+    let s = angle / (2.0 * angle.sin());
+    [s * w[0], s * w[1], s * w[2]]
+}
+
+fn shape_radius(shape: ColliderShape) -> f64 {
+    match shape {
+        ColliderShape::Plane => f64::INFINITY,
+        ColliderShape::Sphere { radius } => radius,
+        ColliderShape::Capsule { radius, half_length } => radius + half_length,
+        ColliderShape::Ellipsoid { radii } => radii[0].max(radii[1]).max(radii[2]),
+        ColliderShape::Cylinder { radius, half_length } => (radius * radius + half_length * half_length).sqrt(),
+        ColliderShape::Box { half_extents: h } => norm(h),
+    }
+}
+
+impl World {
+    /// An empty world stepped in substeps of `substep` seconds under `gravity` (world frame, z up).
+    #[must_use]
+    pub fn new(substep: f64, gravity: [f64; 3]) -> Self {
+        Self {
+            substep,
+            gravity,
+            time: 0.0,
+            floor: None,
+            owners: Vec::new(),
+            statics: Vec::new(),
+            hulls: Vec::new(),
+            hull_radius: Vec::new(),
+            grasps: Vec::new(),
+            commands: BTreeMap::new(),
+            compiled: None,
+            scratch: GjkEpaScratch::new(64),
+            contact_buf: vec![ContactPoint::ZERO; 8],
+            contacts: Vec::new(),
+            contact_mu: Vec::new(),
+            contact_links: Vec::new(),
+            row_dofs: Vec::new(),
+            row_vals: Vec::new(),
+            rows: Vec::new(),
+            acc: Vec::new(),
+            touched: Vec::new(),
+            same_step_friction: true,
+            prev_normals: Vec::new(),
+        }
+    }
+
+    /// Simulated time [s].
+    #[must_use]
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    fn add_hull(&mut self, points: &[[f64; 3]]) -> R<usize> {
+        let hull = ConvexHull::from_points(points).map_err(err("hull"))?;
+        self.hull_radius.push(points.iter().map(|p| norm(*p)).fold(0.0, f64::max));
+        self.hulls.push(hull);
+        Ok(self.hulls.len() - 1)
+    }
+
+    fn radius(&self, shape: Shape) -> f64 {
+        match shape {
+            Shape::Prim(s) => shape_radius(s),
+            Shape::Hull(i) => self.hull_radius[i],
+        }
+    }
+
+    /// The floor: the plane `z = height`, friction coefficient `mu`.
+    pub fn add_floor(&mut self, height: f64, mu: f64) {
+        self.floor = Some((height, mu));
+    }
+
+    fn push_static(&mut self, pose: ColliderPose, shape: Shape, mu: f64) -> usize {
+        let r = self.radius(shape);
+        let p = pose.position;
+        let aabb = match shape {
+            Shape::Hull(i) => {
+                let mut b = [f64::INFINITY, f64::INFINITY, f64::INFINITY, -f64::INFINITY, -f64::INFINITY, -f64::INFINITY];
+                for v in self.hulls[i].vertices() {
+                    let w = [
+                        p[0] + dot(pose.rotation[0], *v),
+                        p[1] + dot(pose.rotation[1], *v),
+                        p[2] + dot(pose.rotation[2], *v),
+                    ];
+                    for k in 0..3 {
+                        b[k] = b[k].min(w[k]);
+                        b[k + 3] = b[k + 3].max(w[k]);
+                    }
+                }
+                b
+            }
+            Shape::Prim(_) => [p[0] - r, p[1] - r, p[2] - r, p[0] + r, p[1] + r, p[2] + r],
+        };
+        self.statics.push(StaticGeom { pose, shape, aabb, mu });
+        self.statics.len() - 1
+    }
+
+    /// A fixed convex hull of world points.
+    pub fn add_static_hull(&mut self, points: &[[f64; 3]], mu: f64) -> R<usize> {
+        let h = self.add_hull(points)?;
+        Ok(self.push_static(ColliderPose::IDENTITY, Shape::Hull(h), mu))
+    }
+
+    /// A fixed box of half extents `half` at a pose (position, quaternion `[w, x, y, z]`).
+    pub fn add_static_box(&mut self, half: [f64; 3], p: [f64; 3], q: [f64; 4], mu: f64) -> R<usize> {
+        let pose = collider_pose(pose(p, q)?);
+        Ok(self.push_static(pose, Shape::Prim(ColliderShape::Box { half_extents: half }), mu))
+    }
+
+    fn invalidate(&mut self) {
+        // A rebuild starts every prop awake: sleeping holds live in the compiled force arrays.
+        for owner in &mut self.owners {
+            owner.asleep = false;
+            owner.still = 0;
+        }
+        if let Some(c) = self.compiled.take() {
+            // Carry every owner's state across the rebuild.
+            for (oi, owner) in self.owners.iter_mut().enumerate() {
+                if oi >= c.owner_link0.len() {
+                    continue;
+                }
+                let base = c.owner_link0[oi];
+                let (mut qa, mut va) = (0, 0);
+                for (li, link) in owner.links.iter().enumerate() {
+                    let g = base + li;
+                    let (nq, nv) = (link.joint().qpos_count(), link.joint().dof_count());
+                    if let (Some(qg), Some(vg)) = (c.model.qpos_adr(g), c.model.dof_adr(g)) {
+                        owner.q[qa..qa + nq].copy_from_slice(&c.q[qg..qg + nq]);
+                        owner.v[va..va + nv].copy_from_slice(&c.v[vg..vg + nv]);
+                    }
+                    qa += nq;
+                    va += nv;
+                }
+            }
+        }
+    }
+
+    fn owner_index(&self, id: &str) -> R<usize> {
+        self.owners.iter().position(|o| o.id == id).ok_or_else(|| WorldError(format!("no body {id}")))
+    }
+
+    /// A robot from a URDF string, its root floating, posed at (position, quaternion `[w, x, y, z]`). `hulls` gives
+    /// the points of each `<mesh filename=…>` collision by filename, in its link's frame. `mu` is the friction of its
+    /// collision surfaces.
+    pub fn add_robot_urdf(
+        &mut self,
+        id: &str,
+        xml: &str,
+        hulls: &BTreeMap<String, Vec<[f64; 3]>>,
+        p: [f64; 3],
+        q: [f64; 4],
+        mu: f64,
+    ) -> R<usize> {
+        if self.owners.iter().any(|o| o.id == id) {
+            return Err(WorldError(format!("{id} already exists")));
+        }
+        let options = RobotImportOptions { floating_root: true, ..RobotImportOptions::default() };
+        let imported = import_urdf_str(xml, &UrdfParseOptions::default(), &options).map_err(err("URDF import"))?;
+        let model = imported.model;
+        let mut geoms = Vec::new();
+        for g in &imported.geoms {
+            let (Some(link), false) = (g.link_index, g.is_visual) else { continue };
+            let shape = match &g.shape {
+                LoweredShape::Box { half_extents_m } => Shape::Prim(ColliderShape::Box { half_extents: *half_extents_m }),
+                LoweredShape::Sphere { radius_m } => Shape::Prim(ColliderShape::Sphere { radius: *radius_m }),
+                LoweredShape::Cylinder { radius_m, half_length_m } => {
+                    Shape::Prim(ColliderShape::Cylinder { radius: *radius_m, half_length: *half_length_m })
+                }
+                LoweredShape::Capsule { radius_m, half_length_m } => {
+                    Shape::Prim(ColliderShape::Capsule { radius: *radius_m, half_length: *half_length_m })
+                }
+                LoweredShape::Ellipsoid { semiaxes_m } => Shape::Prim(ColliderShape::Ellipsoid { radii: *semiaxes_m }),
+                LoweredShape::Mesh { name, scale, .. } => {
+                    let Some(points) = hulls.get(name) else {
+                        return Err(WorldError(format!("{id}: no points for collision mesh {name}")));
+                    };
+                    let scaled: Vec<[f64; 3]> =
+                        points.iter().map(|p| [p[0] * scale[0], p[1] * scale[1], p[2] * scale[2]]).collect();
+                    Shape::Hull(self.add_hull(&scaled)?)
+                }
+                LoweredShape::Plane | LoweredShape::Hfield { .. } => continue,
+            };
+            let radius = self.radius(shape) + norm(v3(g.pose_in_link.translation()));
+            geoms.push(GeomDef { link, local: g.pose_in_link, shape, radius, mu });
+        }
+        let links: Vec<Link> = model.links().to_vec();
+        let mut q0 = model.neutral_qpos();
+        q0[..3].copy_from_slice(&p);
+        q0[3..7].copy_from_slice(&q);
+        let v0 = vec![0.0; model.dof_count()];
+        let mut owner = Owner {
+            id: id.to_owned(),
+            kind: OwnerKind::Robot,
+            joint_names: imported.joint_names_by_link.clone(),
+            links,
+            geoms,
+            q: q0,
+            v: v0,
+            excludes: BTreeSet::new(),
+            springs: Vec::new(),
+            still: 0,
+            asleep: false,
+        };
+        self.self_excludes(&mut owner, &model)?;
+        self.invalidate();
+        self.owners.push(owner);
+        Ok(self.owners.len() - 1)
+    }
+
+    /// Adjacent links, and links whose colliders already touch at the imported neutral pose, never collide.
+    fn self_excludes(&mut self, owner: &mut Owner, model: &ArticulatedModel) -> R<()> {
+        for (i, l) in owner.links.iter().enumerate() {
+            if let Some(p) = l.parent() {
+                owner.excludes.insert((p.min(i), p.max(i)));
+                // Grandparent too: a two-joint wrist or ankle puts a tiny link between two big ones.
+                if let Some(gp) = owner.links[p].parent() {
+                    owner.excludes.insert((gp.min(i), gp.max(i)));
+                }
+            }
+        }
+        let mut ws = ArticulatedWorkspace::new(model);
+        let q = model.neutral_qpos();
+        let v = vec![0.0; model.dof_count()];
+        let kin = forward_kinematics_into(model, BaseState::stationary(Se3::identity()), &q, &v, &mut ws)
+            .map_err(err("FK"))?;
+        let poses: Vec<Se3> = kin.world_from_link.to_vec();
+        let config = GeneralContactConfig::default();
+        for a in 0..owner.geoms.len() {
+            for b in a + 1..owner.geoms.len() {
+                let (ga, gb) = (&owner.geoms[a], &owner.geoms[b]);
+                let key = (ga.link.min(gb.link), ga.link.max(gb.link));
+                if ga.link == gb.link || owner.excludes.contains(&key) {
+                    continue;
+                }
+                let pa = collider_pose(poses[ga.link].compose(ga.local).map_err(err("pose"))?);
+                let pb = collider_pose(poses[gb.link].compose(gb.local).map_err(err("pose"))?);
+                let hulls = &self.hulls;
+                let posed = |shape: Shape, pose: ColliderPose| match shape {
+                    Shape::Prim(s) => PosedConvexCollider::from_shape(s, pose),
+                    Shape::Hull(i) => PosedConvexCollider::from_hull(&hulls[i], pose),
+                };
+                let ca = posed(ga.shape, pa);
+                let cb = posed(gb.shape, pb);
+                let n = collide_convex(&ca, &cb, &ContactQuery::new(0.004), &config, &mut self.scratch, None,
+                    &mut self.contact_buf)
+                    .map(|r| r.count)
+                    .unwrap_or(0);
+                if n > 0 {
+                    owner.excludes.insert(key);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A free rigid prop: mass, centre of mass and inertia about it (body frame, `[ixx, ixy, ixz, iyy, iyz, izz]`),
+    /// one collider at the body origin, a pose and a friction coefficient.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_prop(
+        &mut self,
+        id: &str,
+        mass: f64,
+        com: [f64; 3],
+        inertia: [f64; 6],
+        shape: Shape,
+        p: [f64; 3],
+        q: [f64; 4],
+        mu: f64,
+    ) -> R<usize> {
+        let i = inertia;
+        let si = SpatialInertia::new(
+            mass,
+            Vec3::new(com[0], com[1], com[2]),
+            Mat3 { m: [i[0], i[1], i[2], i[1], i[3], i[4], i[2], i[4], i[5]] },
+        )
+        .map_err(err("prop inertia"))?;
+        let link = Link::new(format!("{id}"), None, Se3::identity(), JointModel::free(), si);
+        let radius = self.radius(shape);
+        let mut q0 = vec![0.0; 7];
+        q0[..3].copy_from_slice(&p);
+        q0[3..7].copy_from_slice(&q);
+        self.invalidate();
+        self.owners.push(Owner {
+            id: id.to_owned(),
+            kind: OwnerKind::Prop,
+            links: vec![link],
+            joint_names: vec![None],
+            geoms: vec![GeomDef { link: 0, local: Se3::identity(), shape, radius, mu }],
+            q: q0,
+            v: vec![0.0; 6],
+            excludes: BTreeSet::new(),
+            springs: Vec::new(),
+            still: 0,
+            asleep: false,
+        });
+        Ok(self.owners.len() - 1)
+    }
+
+    /// A hinged door leaf: hinge at (position, quaternion) turning about the hinge frame's z, a leaf box of half
+    /// extents `half` centred at `leaf_offset` in the hinge frame, its mass, travel limits [rad] and a closer
+    /// (stiffness [N·m/rad] toward `closed` [rad], damping [N·m·s/rad]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_door(
+        &mut self,
+        id: &str,
+        hinge_p: [f64; 3],
+        hinge_q: [f64; 4],
+        half: [f64; 3],
+        leaf_offset: [f64; 3],
+        mass: f64,
+        limits: [f64; 2],
+        closer: [f64; 3],
+        mu: f64,
+    ) -> R<usize> {
+        let hinge = pose(hinge_p, hinge_q)?;
+        let tiny = SpatialInertia::new(1.0, Vec3::new(0.0, 0.0, 0.0), Mat3 { m: [0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01] })
+            .map_err(err("frame inertia"))?;
+        let s = [2.0 * half[0], 2.0 * half[1], 2.0 * half[2]];
+        let leaf_i = SpatialInertia::new(
+            mass,
+            Vec3::new(leaf_offset[0], leaf_offset[1], leaf_offset[2]),
+            Mat3 {
+                m: [
+                    mass / 12.0 * (s[1] * s[1] + s[2] * s[2]), 0.0, 0.0,
+                    0.0, mass / 12.0 * (s[0] * s[0] + s[2] * s[2]), 0.0,
+                    0.0, 0.0, mass / 12.0 * (s[0] * s[0] + s[1] * s[1]),
+                ],
+            },
+        )
+        .map_err(err("leaf inertia"))?;
+        let joint = JointModel::revolute(
+            Vec3::new(0.0, 0.0, 1.0),
+            Some(JointLimits::new(limits[0], limits[1], 20.0, 1.0e4).map_err(err("door limits"))?),
+        )
+        .map_err(err("door joint"))?;
+        let frame = Link::new(format!("{id}.frame"), None, hinge, JointModel::FIXED, tiny);
+        let leaf = Link::new(format!("{id}.leaf"), Some(0), Se3::identity(), joint, leaf_i);
+        let local = Se3::from_parts(So3::identity(), Vec3::new(leaf_offset[0], leaf_offset[1], leaf_offset[2]))
+            .map_err(err("leaf pose"))?;
+        let shape = Shape::Prim(ColliderShape::Box { half_extents: half });
+        let radius = shape_radius(ColliderShape::Box { half_extents: half }) + norm(leaf_offset);
+        self.invalidate();
+        let closed = closer[2].clamp(limits[0], limits[1]);
+        self.owners.push(Owner {
+            id: id.to_owned(),
+            kind: OwnerKind::Door,
+            links: vec![frame, leaf],
+            joint_names: vec![None, Some(format!("{id}.hinge"))],
+            geoms: vec![GeomDef { link: 1, local, shape, radius, mu }],
+            q: vec![closed],
+            v: vec![0.0],
+            excludes: BTreeSet::new(),
+            springs: vec![(0, closer[0], closed, closer[1])],
+            still: 0,
+            asleep: false,
+        });
+        Ok(self.owners.len() - 1)
+    }
+
+    fn compile(&mut self) -> R<()> {
+        if self.compiled.is_some() {
+            return Ok(());
+        }
+        let mut links = Vec::new();
+        let mut link_owner = Vec::new();
+        let mut owner_link0 = Vec::new();
+        let mut geoms = Vec::new();
+        for (oi, owner) in self.owners.iter().enumerate() {
+            let base = links.len();
+            owner_link0.push(base);
+            for l in &owner.links {
+                links.push(Link::new(
+                    format!("{}/{}", owner.id, l.name()),
+                    l.parent().map(|p| p + base),
+                    l.parent_from_child_zero(),
+                    l.joint(),
+                    l.inertia(),
+                ));
+                link_owner.push(oi);
+            }
+            for g in &owner.geoms {
+                geoms.push((oi, GeomDef { link: g.link + base, ..g.clone() }));
+            }
+        }
+        if links.is_empty() {
+            return Err(WorldError("the world has no bodies".into()));
+        }
+        let model = ArticulatedModel::new(links).map_err(err("model"))?;
+        let (nq, nv) = (model.qpos_count(), model.dof_count());
+        let mut q = model.neutral_qpos();
+        let mut v = vec![0.0; nv];
+        let mut pk = vec![0.0; nv];
+        let mut pd = vec![0.0; nv];
+        let mut q_ref = model.neutral_qpos();
+        for (oi, owner) in self.owners.iter().enumerate() {
+            let base = owner_link0[oi];
+            let (mut qa, mut va) = (0, 0);
+            for (li, link) in owner.links.iter().enumerate() {
+                let g = base + li;
+                let (lq, lv) = (link.joint().qpos_count(), link.joint().dof_count());
+                if let (Some(qg), Some(vg)) = (model.qpos_adr(g), model.dof_adr(g)) {
+                    q[qg..qg + lq].copy_from_slice(&owner.q[qa..qa + lq]);
+                    v[vg..vg + lv].copy_from_slice(&owner.v[va..va + lv]);
+                    for &(dof, k, reference, d) in &owner.springs {
+                        if dof >= va && dof < va + lv {
+                            pk[vg + dof - va] = k;
+                            pd[vg + dof - va] = d;
+                            q_ref[qg + dof - va] = reference;
+                        }
+                    }
+                }
+                qa += lq;
+                va += lv;
+            }
+        }
+        let max_rows = 6 * 4096;
+        let dm = DiscreteMetricWorkspace::new(&model, max_rows).map_err(err("workspace"))?;
+        let art = ArticulatedWorkspace::new(&model);
+        let nl = model.link_count();
+        self.acc = vec![0.0; nv];
+        self.compiled = Some(Compiled {
+            q_des: q.clone(),
+            qn: vec![0.0; nq],
+            vn: vec![0.0; nv],
+            kp: vec![0.0; nv],
+            kd: vec![0.0; nv],
+            tau: vec![0.0; nv],
+            q,
+            v,
+            q_ref,
+            pk,
+            pd,
+            art,
+            dm,
+            poses: vec![Se3::identity(); nl],
+            speeds: vec![0.0; nl],
+            servo: vec![false; self.owners.len()],
+            model,
+            link_owner,
+            owner_link0,
+            geoms,
+        });
+        // Re-apply latched commands in the new numbering.
+        let cmds: Vec<(usize, Command)> = self.commands.iter().map(|(k, v)| (*k, v.clone())).collect();
+        for (oi, cmd) in cmds {
+            self.apply_command(oi, &cmd)?;
+        }
+        Ok(())
+    }
+
+    fn apply_command(&mut self, oi: usize, cmd: &Command) -> R<()> {
+        let c = self.compiled.as_mut().ok_or_else(|| WorldError("not compiled".into()))?;
+        let owner = &self.owners[oi];
+        let base = c.owner_link0[oi];
+        let (mut qa, mut va) = (0, 0);
+        for (li, link) in owner.links.iter().enumerate() {
+            let g = base + li;
+            let (lq, lv) = (link.joint().qpos_count(), link.joint().dof_count());
+            if let (Some(qg), Some(vg)) = (c.model.qpos_adr(g), c.model.dof_adr(g)) {
+                if link.joint().is_scalar() {
+                    if let Some(&qd) = cmd.q_des.get(qa) {
+                        c.q_des[qg] = qd;
+                    }
+                    c.kp[vg] = cmd.kp.get(va).copied().unwrap_or(0.0);
+                    c.kd[vg] = cmd.kd.get(va).copied().unwrap_or(0.0);
+                }
+                for k in 0..lv {
+                    c.tau[vg + k] = cmd.tau.get(va + k).copied().unwrap_or(0.0);
+                }
+            }
+            qa += lq;
+            va += lv;
+        }
+        c.servo[oi] = true;
+        Ok(())
+    }
+
+    /// PD servo targets and gains for an owner's joints, in its local qpos and dof order (root free joint included;
+    /// its entries are ignored).
+    pub fn set_joint_targets(&mut self, id: &str, q_des: &[f64], kp: &[f64], kd: &[f64]) -> R<()> {
+        let oi = self.owner_index(id)?;
+        let cmd = self.commands.entry(oi).or_default();
+        cmd.q_des = q_des.to_vec();
+        cmd.kp = kp.to_vec();
+        cmd.kd = kd.to_vec();
+        let cmd = cmd.clone();
+        if self.compiled.is_some() {
+            self.apply_command(oi, &cmd)?;
+        }
+        Ok(())
+    }
+
+    /// Feedforward generalized forces for an owner, in its local dof order.
+    pub fn set_feedforward(&mut self, id: &str, tau: &[f64]) -> R<()> {
+        let oi = self.owner_index(id)?;
+        let cmd = self.commands.entry(oi).or_default();
+        cmd.tau = tau.to_vec();
+        let cmd = cmd.clone();
+        if self.compiled.is_some() {
+            self.apply_command(oi, &cmd)?;
+        }
+        Ok(())
+    }
+
+    /// Weld (`on`) or release a prop to a robot link, at their poses now.
+    pub fn grasp(&mut self, robot: &str, link_name: &str, prop: &str, on: bool) -> R<()> {
+        self.compile()?;
+        let (ro, po) = (self.owner_index(robot)?, self.owner_index(prop)?);
+        let c = self.compiled.as_mut().expect("compiled");
+        let li = self.owners[ro]
+            .links
+            .iter()
+            .position(|l| l.name() == link_name)
+            .ok_or_else(|| WorldError(format!("{robot} has no link {link_name}")))?;
+        let owner_link = c.owner_link0[ro] + li;
+        let prop_link = c.owner_link0[po];
+        self.grasps.retain(|g| g.prop_link != prop_link);
+        if self.owners[po].asleep {
+            self.owners[po].asleep = false;
+            self.owners[po].still = 0;
+            let vg = c.model.dof_adr(prop_link).expect("free root");
+            c.tau[vg..vg + 3].fill(0.0);
+        }
+        if on {
+            let kin = forward_kinematics_into(&c.model, BaseState::stationary(Se3::identity()), &c.q, &c.v, &mut c.art)
+                .map_err(err("FK"))?;
+            let link_from_prop = kin.world_from_link[owner_link]
+                .inverse()
+                .map_err(err("inverse"))?
+                .compose(kin.world_from_link[prop_link])
+                .map_err(err("compose"))?;
+            self.grasps.push(Grasp { owner_link, prop_link, link_from_prop });
+        }
+        Ok(())
+    }
+
+    /// Accumulate `scale · u · J(link, p)` (the velocity of material point `p` of `link` along `u`) into `acc`.
+    fn point_jacobian(model: &ArticulatedModel, poses: &[Se3], link: usize, p: [f64; 3], u: [f64; 3], scale: f64,
+        acc: &mut [f64], touched: &mut Vec<usize>) {
+        let mut cursor = Some(link);
+        while let Some(a) = cursor {
+            let l = &model.links()[a];
+            if let Some(d) = model.dof_adr(a) {
+                let o = v3(poses[a].translation());
+                let r = sub(p, o);
+                let m = poses[a].rotation().matrix().m;
+                let col = |c: usize| [m[c], m[3 + c], m[6 + c]];
+                match l.joint().kind() {
+                    JointKind::Free => {
+                        for c in 0..3 {
+                            let mut e = [0.0; 3];
+                            e[c] = 1.0;
+                            acc[d + c] += scale * dot(u, e);
+                            acc[d + 3 + c] += scale * dot(u, cross(col(c), r));
+                            touched.push(d + c);
+                            touched.push(d + 3 + c);
+                        }
+                    }
+                    JointKind::Ball => {
+                        for c in 0..3 {
+                            acc[d + c] += scale * dot(u, cross(col(c), r));
+                            touched.push(d + c);
+                        }
+                    }
+                    JointKind::Revolute => {
+                        let s = l.joint().motion_subspace().angular;
+                        let ax = [
+                            m[0] * s.x + m[1] * s.y + m[2] * s.z,
+                            m[3] * s.x + m[4] * s.y + m[5] * s.z,
+                            m[6] * s.x + m[7] * s.y + m[8] * s.z,
+                        ];
+                        acc[d] += scale * dot(u, cross(ax, r));
+                        touched.push(d);
+                    }
+                    JointKind::Prismatic => {
+                        let s = l.joint().motion_subspace().linear;
+                        let ax = [
+                            m[0] * s.x + m[1] * s.y + m[2] * s.z,
+                            m[3] * s.x + m[4] * s.y + m[5] * s.z,
+                            m[6] * s.x + m[7] * s.y + m[8] * s.z,
+                        ];
+                        acc[d] += scale * dot(u, ax);
+                        touched.push(d);
+                    }
+                    _ => {}
+                }
+            }
+            cursor = l.parent();
+        }
+    }
+
+    /// Accumulate `scale · u · Jω(link)` (the link's angular velocity along `u`).
+    fn angular_jacobian(model: &ArticulatedModel, poses: &[Se3], link: usize, u: [f64; 3], scale: f64,
+        acc: &mut [f64], touched: &mut Vec<usize>) {
+        let mut cursor = Some(link);
+        while let Some(a) = cursor {
+            let l = &model.links()[a];
+            if let Some(d) = model.dof_adr(a) {
+                let m = poses[a].rotation().matrix().m;
+                let col = |c: usize| [m[c], m[3 + c], m[6 + c]];
+                match l.joint().kind() {
+                    JointKind::Free => {
+                        for c in 0..3 {
+                            acc[d + 3 + c] += scale * dot(u, col(c));
+                            touched.push(d + 3 + c);
+                        }
+                    }
+                    JointKind::Ball => {
+                        for c in 0..3 {
+                            acc[d + c] += scale * dot(u, col(c));
+                            touched.push(d + c);
+                        }
+                    }
+                    JointKind::Revolute => {
+                        let s = l.joint().motion_subspace().angular;
+                        let ax = [
+                            m[0] * s.x + m[1] * s.y + m[2] * s.z,
+                            m[3] * s.x + m[4] * s.y + m[5] * s.z,
+                            m[6] * s.x + m[7] * s.y + m[8] * s.z,
+                        ];
+                        acc[d] += scale * dot(u, ax);
+                        touched.push(d);
+                    }
+                    _ => {}
+                }
+            }
+            cursor = l.parent();
+        }
+    }
+
+    /// Move the accumulated row into the row store; returns (start, len, J·v).
+    fn flush_row(acc: &mut [f64], touched: &mut Vec<usize>, dofs: &mut Vec<usize>, vals: &mut Vec<f64>, v: &[f64])
+        -> (usize, usize, f64) {
+        touched.sort_unstable();
+        touched.dedup();
+        let start = dofs.len();
+        let mut jv = 0.0;
+        for &d in touched.iter() {
+            if acc[d] != 0.0 {
+                dofs.push(d);
+                vals.push(acc[d]);
+                jv += acc[d] * v[d];
+            }
+            acc[d] = 0.0;
+        }
+        touched.clear();
+        (start, dofs.len() - start, jv)
+    }
+
+    /// Advance by `dt` seconds in whole substeps (the last one shortened to land on `dt`).
+    pub fn step(&mut self, dt: f64) -> R<()> {
+        self.compile()?;
+        let n = (dt / self.substep).ceil().max(1.0) as usize;
+        let h = dt / n as f64;
+        for _ in 0..n {
+            self.substep_once(h)?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn substep_once(&mut self, h: f64) -> R<()> {
+        let c = self.compiled.as_mut().expect("compiled");
+        let base = BaseState::stationary(Se3::identity());
+        {
+            let kin = forward_kinematics_into(&c.model, base, &c.q, &c.v, &mut c.art).map_err(err("FK"))?;
+            c.poses.copy_from_slice(kin.world_from_link);
+            for (i, t) in kin.body_twist.iter().enumerate() {
+                c.speeds[i] = norm(v3(t.linear)) + norm(v3(t.angular));
+            }
+        }
+        // Free-joint and passive dofs hold their current configuration as the servo target.
+        for (li, l) in c.model.links().iter().enumerate() {
+            if let (Some(qa), true) = (c.model.qpos_adr(li), !l.joint().is_scalar()) {
+                let nq = l.joint().qpos_count();
+                c.q_des[qa..qa + nq].copy_from_slice(&c.q[qa..qa + nq]);
+            }
+        }
+
+        // Posed colliders of every moving geom.
+        let geom_pose: Vec<(ColliderPose, [f64; 3], f64)> = c
+            .geoms
+            .iter()
+            .map(|(_, g)| {
+                let w = c.poses[g.link].compose(g.local).unwrap_or(c.poses[g.link]);
+                let cp = collider_pose(w);
+                (cp, cp.position, c.speeds[g.link] * (1.0 + g.radius))
+            })
+            .collect();
+
+        // Broad phase: moving geoms by their bounding spheres, swept along x; statics by their boxes.
+        self.contacts.clear();
+        self.contact_mu.clear();
+        self.contact_links.clear();
+        let config = GeneralContactConfig::default();
+        let mut order: Vec<usize> = (0..c.geoms.len()).collect();
+        let lo = |i: usize| geom_pose[i].1[0] - c.geoms[i].1.radius - MARGIN_MAX;
+        order.sort_by(|&a, &b| lo(a).total_cmp(&lo(b)));
+        let mut candidates: Vec<(usize, usize)> = Vec::new();
+        for (k, &a) in order.iter().enumerate() {
+            let (pa, ra) = (geom_pose[a].1, c.geoms[a].1.radius);
+            for &b in &order[k + 1..] {
+                if lo(b) > pa[0] + ra + MARGIN_MAX {
+                    break;
+                }
+                let (oa, ob) = (c.geoms[a].0, c.geoms[b].0);
+                if self.owners[oa].asleep && self.owners[ob].asleep {
+                    continue;
+                }
+                let (la, lb) = (c.geoms[a].1.link, c.geoms[b].1.link);
+                if la == lb {
+                    continue;
+                }
+                if oa == ob {
+                    let base = c.owner_link0[oa];
+                    let key = ((la - base).min(lb - base), (la - base).max(lb - base));
+                    if self.owners[oa].kind != OwnerKind::Robot || self.owners[oa].excludes.contains(&key) {
+                        continue;
+                    }
+                }
+                let margin = (MARGIN_MIN + 1.5 * h * (geom_pose[a].2 + geom_pose[b].2)).min(MARGIN_MAX);
+                if norm(sub(pa, geom_pose[b].1)) <= ra + c.geoms[b].1.radius + margin {
+                    candidates.push((a, b));
+                }
+            }
+        }
+        // A sleeping prop within reach of a moving body wakes (its rows join from this substep on).
+        for &(a, b) in &candidates {
+            let (oa, ob) = (c.geoms[a].0, c.geoms[b].0);
+            if self.owners[oa].asleep != self.owners[ob].asleep {
+                let sleeper = if self.owners[oa].asleep { oa } else { ob };
+                self.owners[sleeper].asleep = false;
+                self.owners[sleeper].still = 0;
+                let vg = c.model.dof_adr(c.owner_link0[sleeper]).expect("free root");
+                c.tau[vg..vg + 3].fill(0.0);
+            }
+        }
+        // Narrow phase: moving pairs.
+        let hulls = &self.hulls;
+        let posed = |shape: Shape, pose: ColliderPose| match shape {
+            Shape::Prim(s) => PosedConvexCollider::from_shape(s, pose),
+            Shape::Hull(i) => PosedConvexCollider::from_hull(&hulls[i], pose),
+        };
+        for &(a, b) in &candidates {
+            let margin = (MARGIN_MIN + 1.5 * h * (geom_pose[a].2 + geom_pose[b].2)).min(MARGIN_MAX);
+            let ca = posed(c.geoms[a].1.shape, geom_pose[a].0);
+            let cb = posed(c.geoms[b].1.shape, geom_pose[b].0);
+            let Ok(r) = collide_convex(&ca, &cb, &ContactQuery::new(margin), &config, &mut self.scratch, None,
+                &mut self.contact_buf) else { continue };
+            for cp in &self.contact_buf[..r.count] {
+                self.contacts.push(ContactRecord {
+                    link_a: c.geoms[a].1.link as i64,
+                    link_b: c.geoms[b].1.link as i64,
+                    point: cp.position,
+                    normal: cp.normal,
+                    distance: cp.distance,
+                    force: [0.0; 3],
+                    tangent1: cp.tangent1,
+                    tangent2: cp.tangent2,
+                });
+                self.contact_mu.push(c.geoms[a].1.mu.max(c.geoms[b].1.mu));
+                self.contact_links.push((Some(c.geoms[a].1.link), Some(c.geoms[b].1.link)));
+            }
+        }
+        // Narrow phase: moving against static (the static is side a, its normal points into the moving body).
+        for (gi, (go, g)) in c.geoms.iter().enumerate() {
+            if self.owners[*go].asleep {
+                continue;
+            }
+            let (gp, gc, speed) = geom_pose[gi];
+            let margin = (MARGIN_MIN + 1.5 * h * speed).min(MARGIN_MAX);
+            let cg = posed(g.shape, gp);
+            if let Some((height, mu)) = self.floor {
+                if gc[2] - g.radius <= height + margin {
+                    let floor = PosedConvexCollider::from_shape(ColliderShape::Plane, ColliderPose::from_translation([0.0, 0.0, height]));
+                    if let Ok(r) = collide_convex(&floor, &cg, &ContactQuery::new(margin), &config, &mut self.scratch, None,
+                        &mut self.contact_buf) {
+                        for cp in &self.contact_buf[..r.count] {
+                            self.contacts.push(ContactRecord {
+                                link_a: -1, link_b: g.link as i64, point: cp.position, normal: cp.normal,
+                                distance: cp.distance, force: [0.0; 3], tangent1: cp.tangent1, tangent2: cp.tangent2,
+                            });
+                            self.contact_mu.push(mu.max(g.mu));
+                            self.contact_links.push((None, Some(g.link)));
+                        }
+                    }
+                }
+            }
+            for s in &self.statics {
+                let b = s.aabb;
+                let r = g.radius + margin;
+                if gc[0] + r < b[0] || gc[0] - r > b[3] || gc[1] + r < b[1] || gc[1] - r > b[4] || gc[2] + r < b[2] || gc[2] - r > b[5] {
+                    continue;
+                }
+                let cs = posed(s.shape, s.pose);
+                let Ok(res) = collide_convex(&cs, &cg, &ContactQuery::new(margin), &config, &mut self.scratch, None,
+                    &mut self.contact_buf) else { continue };
+                for cp in &self.contact_buf[..res.count] {
+                    self.contacts.push(ContactRecord {
+                        link_a: -1, link_b: g.link as i64, point: cp.position, normal: cp.normal,
+                        distance: cp.distance, force: [0.0; 3], tangent1: cp.tangent1, tangent2: cp.tangent2,
+                    });
+                    self.contact_mu.push(s.mu.max(g.mu));
+                    self.contact_links.push((None, Some(g.link)));
+                }
+            }
+        }
+
+        // Rows.
+        self.rows.clear();
+        self.row_dofs.clear();
+        self.row_vals.clear();
+        let (acc, touched, dofs, vals) = (&mut self.acc, &mut self.touched, &mut self.row_dofs, &mut self.row_vals);
+        let mut add = |kind: RowKind, f: &mut dyn FnMut(&mut [f64], &mut Vec<usize>)| -> RowMeta {
+            f(acc, touched);
+            let (start, len, vel) = Self::flush_row(acc, touched, dofs, vals, &c.v);
+            RowMeta { start, len, kind, vel }
+        };
+        let mut metas = Vec::with_capacity(self.contacts.len() * 3 + 64);
+        for (ci, rec) in self.contacts.iter().enumerate() {
+            let (la, lb) = self.contact_links[ci];
+            for (axis, dir) in [rec.normal, rec.tangent1, rec.tangent2].into_iter().enumerate() {
+                let meta = add(
+                    if axis == 0 { RowKind::Normal { contact: ci, gap: rec.distance } } else { RowKind::Friction { contact: ci, axis } },
+                    &mut |acc, touched| {
+                        if let Some(lb) = lb {
+                            Self::point_jacobian(&c.model, &c.poses, lb, rec.point, dir, 1.0, acc, touched);
+                        }
+                        if let Some(la) = la {
+                            Self::point_jacobian(&c.model, &c.poses, la, rec.point, dir, -1.0, acc, touched);
+                        }
+                    },
+                );
+                if meta.len > 0 {
+                    metas.push(meta);
+                }
+            }
+        }
+        // Joint limits.
+        for (li, l) in c.model.links().iter().enumerate() {
+            let (Some(lim), Some(qa), Some(d), true) = (l.joint().limits(), c.model.qpos_adr(li), c.model.dof_adr(li), l.joint().is_scalar()) else { continue };
+            let q = c.q[qa];
+            for (dist, sign) in [(q - lim.lower(), 1.0), (lim.upper() - q, -1.0)] {
+                if dist < LIMIT_ENGAGE {
+                    let meta = add(RowKind::Limit { dist }, &mut |acc, touched| {
+                        acc[d] += sign;
+                        touched.push(d);
+                    });
+                    metas.push(meta);
+                }
+            }
+        }
+        // Drive speed limits, inside the solve so every body coupled to the joint sees them.
+        for (li, l) in c.model.links().iter().enumerate() {
+            let (Some(lim), Some(d), true) = (l.joint().limits(), c.model.dof_adr(li), l.joint().is_scalar()) else { continue };
+            let (vmax, v) = (lim.velocity(), c.v[d]);
+            if v.abs() > 0.5 * vmax {
+                let sign = if v > 0.0 { -1.0 } else { 1.0 };
+                metas.push(add(RowKind::Speed { vmax }, &mut |acc, touched| {
+                    acc[d] += sign;
+                    touched.push(d);
+                }));
+            }
+        }
+        // Grasp welds.
+        for g in &self.grasps {
+            let want = c.poses[g.owner_link].compose(g.link_from_prop).map_err(err("weld"))?;
+            let have = c.poses[g.prop_link];
+            let p = v3(have.translation());
+            let e = sub(p, v3(want.translation()));
+            let rel = have.rotation().compose(want.rotation().inverse()).map_err(err("weld rotation"))?.matrix().m;
+            let phi = rotvec(&rel);
+            for k in 0..3 {
+                let mut u = [0.0; 3];
+                u[k] = 1.0;
+                metas.push(add(RowKind::Weld { err: e[k] }, &mut |acc, touched| {
+                    Self::point_jacobian(&c.model, &c.poses, g.prop_link, p, u, 1.0, acc, touched);
+                    Self::point_jacobian(&c.model, &c.poses, g.owner_link, p, u, -1.0, acc, touched);
+                }));
+                metas.push(add(RowKind::Weld { err: phi[k] }, &mut |acc, touched| {
+                    Self::angular_jacobian(&c.model, &c.poses, g.prop_link, u, 1.0, acc, touched);
+                    Self::angular_jacobian(&c.model, &c.poses, g.owner_link, u, -1.0, acc, touched);
+                }));
+            }
+        }
+        self.rows = metas;
+
+        // Two solves: frictionless, then with friction bounded by the first solve's normal forces.
+        let gravity = Vec3::new(self.gravity[0], self.gravity[1], self.gravity[2]);
+        let mut normal_force = vec![0.0; self.contacts.len()];
+        let first_pass = if self.same_step_friction {
+            0
+        } else {
+            // Warm bounds: the previous substep's normal force at the nearest contact (within 1 cm) of the same pair.
+            for (ci, rec) in self.contacts.iter().enumerate() {
+                let mut best = (0.01f64, 0.0);
+                for &(a, b, p, f) in &self.prev_normals {
+                    if a == rec.link_a && b == rec.link_b {
+                        let d = norm(sub(p, rec.point));
+                        if d < best.0 {
+                            best = (d, f);
+                        }
+                    }
+                }
+                normal_force[ci] = best.1;
+            }
+            1
+        };
+        for pass in first_pass..2 {
+            let mut constraint_rows: Vec<CompliantConstraintRow<'_>> = Vec::with_capacity(self.rows.len());
+            let mut index_of_row: Vec<usize> = Vec::with_capacity(self.rows.len());
+            for (ri, m) in self.rows.iter().enumerate() {
+                let (d, j) = (&self.row_dofs[m.start..m.start + m.len], &self.row_vals[m.start..m.start + m.len]);
+                let row = match m.kind {
+                    // Speculative (separated), or closing fast: it may not close faster than its gap allows within the
+                    // substep, so an impact stops at the surface instead of sinking into a soft contact.
+                    RowKind::Normal { gap, .. } if gap > 0.0 || m.vel < -0.05 => CompliantConstraintRow {
+                        dof_indices: d, jacobian: j, reference_accel: (-gap.max(0.0) / h - m.vel) / h, resistance: R_NORMAL,
+                        // Damping only scales the row's regularizer (as on friction rows); the target is `aref`.
+                        stiffness: 0.0, damping: 1.0 / h, impedance: D_IMP, timeconst: 0.0, min_resistance: 1e-6,
+                        is_unilateral: true, force_lower: 0.0, force_upper: f64::INFINITY,
+                    },
+                    RowKind::Normal { gap, .. } => CompliantConstraintRow {
+                        dof_indices: d, jacobian: j, reference_accel: -B_C * m.vel - K_C * D_IMP * gap,
+                        resistance: R_NORMAL, stiffness: K_C, damping: B_C, impedance: D_IMP, timeconst: TIMECONST,
+                        min_resistance: 1e-6, is_unilateral: true, force_lower: 0.0, force_upper: f64::INFINITY,
+                    },
+                    RowKind::Friction { contact, .. } => {
+                        if pass == 0 {
+                            continue;
+                        }
+                        let bound = self.contact_mu[contact] * normal_force[contact];
+                        if bound <= 1e-9 {
+                            continue;
+                        }
+                        CompliantConstraintRow {
+                            dof_indices: d, jacobian: j, reference_accel: -(0.5 / h) * m.vel, resistance: R_TANGENT,
+                            stiffness: 0.0, damping: 0.5 / h, impedance: D_IMP, timeconst: 0.0, min_resistance: 1e-6,
+                            is_unilateral: false, force_lower: -bound, force_upper: bound,
+                        }
+                    }
+                    RowKind::Limit { dist } => CompliantConstraintRow {
+                        dof_indices: d, jacobian: j, reference_accel: -B_C * m.vel - K_C * D_IMP * dist.min(0.0),
+                        resistance: R_LIMIT, stiffness: K_C, damping: B_C, impedance: D_IMP, timeconst: TIMECONST,
+                        min_resistance: 1e-6, is_unilateral: true, force_lower: 0.0, force_upper: f64::INFINITY,
+                    },
+                    RowKind::Speed { vmax } => CompliantConstraintRow {
+                        dof_indices: d, jacobian: j, reference_accel: (-vmax - m.vel) / h, resistance: R_LIMIT,
+                        stiffness: 0.0, damping: 1.0 / h, impedance: D_IMP, timeconst: 0.0, min_resistance: 1e-6,
+                        is_unilateral: true, force_lower: 0.0, force_upper: f64::INFINITY,
+                    },
+                    RowKind::Weld { err } => CompliantConstraintRow {
+                        dof_indices: d, jacobian: j, reference_accel: -B_C * m.vel - K_C * D_IMP * err,
+                        resistance: R_WELD, stiffness: K_C, damping: B_C, impedance: D_IMP, timeconst: TIMECONST,
+                        min_resistance: 1e-6, is_unilateral: false, force_lower: f64::NEG_INFINITY,
+                        force_upper: f64::INFINITY,
+                    },
+                };
+                constraint_rows.push(row);
+                index_of_row.push(ri);
+            }
+            let params = UnifiedStepParams {
+                integrator: ArticulatedIntegrator::DiscreteMetric,
+                time: self.time,
+                timestep: h,
+                base,
+                gravity_world: gravity,
+                qpos_ref: &c.q_ref,
+                qpos_des: &c.q_des,
+                qfrc_applied: &c.tau,
+                passive_stiffness: &c.pk,
+                passive_damping: &c.pd,
+                act_stiffness: &c.kp,
+                act_damping: &c.kd,
+                constraints: &constraint_rows,
+                refsafe_enabled: true,
+            };
+            step_integrator_into(&c.model, &c.q, &c.v, &params, &mut c.art, &mut c.dm, &mut c.qn, &mut c.vn)
+                .map_err(err("step"))?;
+            let forces = c.dm.constraint_forces(constraint_rows.len());
+            for (k, &ri) in index_of_row.iter().enumerate() {
+                match self.rows[ri].kind {
+                    RowKind::Normal { contact, .. } => {
+                        normal_force[contact] = forces[k];
+                        self.contacts[contact].force[0] = forces[k];
+                    }
+                    RowKind::Friction { contact, axis } => self.contacts[contact].force[axis] = forces[k],
+                    _ => {}
+                }
+            }
+        }
+        for (oi, owner) in self.owners.iter_mut().enumerate() {
+            if owner.kind != OwnerKind::Prop || owner.asleep {
+                continue;
+            }
+            let vg = c.model.dof_adr(c.owner_link0[oi]).expect("free root");
+            let lin = norm([c.vn[vg], c.vn[vg + 1], c.vn[vg + 2]]);
+            let ang = norm([c.vn[vg + 3], c.vn[vg + 4], c.vn[vg + 5]]);
+            let held = self.grasps.iter().any(|g| g.prop_link == c.owner_link0[oi]);
+            owner.still = if lin < 2e-3 && ang < 2e-2 && !held { owner.still + 1 } else { 0 };
+            if owner.still >= 50 {
+                // Asleep: at rest, held in place by exactly its weight's opposite (free-joint linear dofs are world).
+                owner.asleep = true;
+                let m: f64 = owner.links.iter().map(|l| l.inertia().mass()).sum();
+                c.vn[vg..vg + 6].fill(0.0);
+                for k in 0..3 {
+                    c.tau[vg + k] = -m * self.gravity[k];
+                }
+            }
+        }
+        self.prev_normals.clear();
+        for rec in &self.contacts {
+            self.prev_normals.push((rec.link_a, rec.link_b, rec.point, rec.force[0]));
+        }
+        std::mem::swap(&mut c.q, &mut c.qn);
+        std::mem::swap(&mut c.v, &mut c.vn);
+        // Last-resort guard: FrankenSim's kinematics refuse a joint beyond its velocity limit; the speed rows above keep
+        // the solve inside it, so this only trims rounding.
+        for (li, l) in c.model.links().iter().enumerate() {
+            if let (Some(lim), Some(d), true) = (l.joint().limits(), c.model.dof_adr(li), l.joint().is_scalar()) {
+                c.v[d] = c.v[d].clamp(-lim.velocity(), lim.velocity());
+            }
+        }
+        self.time += h;
+        Ok(())
+    }
+
+    /// World pose `[x, y, z, qw, qx, qy, qz]` of every link, in the world's link order.
+    pub fn link_poses(&mut self) -> R<Vec<f64>> {
+        self.compile()?;
+        let c = self.compiled.as_mut().expect("compiled");
+        let kin = forward_kinematics_into(&c.model, BaseState::stationary(Se3::identity()), &c.q, &c.v, &mut c.art)
+            .map_err(err("FK"))?;
+        let mut out = Vec::with_capacity(kin.world_from_link.len() * 7);
+        for p in kin.world_from_link {
+            out.extend_from_slice(&v3(p.translation()));
+            out.extend_from_slice(&quat_of(p.rotation()));
+        }
+        Ok(out)
+    }
+
+    /// Names of the world's links, `<owner>/<link>`, in order.
+    pub fn link_names(&mut self) -> R<Vec<String>> {
+        self.compile()?;
+        Ok(self.compiled.as_ref().expect("compiled").model.links().iter().map(|l| l.name().to_owned()).collect())
+    }
+
+    /// An owner's local configuration and velocity (root free joint first).
+    pub fn owner_state(&mut self, id: &str) -> R<(Vec<f64>, Vec<f64>)> {
+        self.compile()?;
+        let oi = self.owner_index(id)?;
+        let c = self.compiled.as_ref().expect("compiled");
+        let (mut q, mut v) = (Vec::new(), Vec::new());
+        let base = c.owner_link0[oi];
+        for li in 0..self.owners[oi].links.len() {
+            let g = base + li;
+            let joint = c.model.links()[g].joint();
+            if let (Some(qa), Some(va)) = (c.model.qpos_adr(g), c.model.dof_adr(g)) {
+                q.extend_from_slice(&c.q[qa..qa + joint.qpos_count()]);
+                v.extend_from_slice(&c.v[va..va + joint.dof_count()]);
+            }
+        }
+        Ok((q, v))
+    }
+
+    /// Set an owner's local velocity (root free joint first: world linear, body angular).
+    pub fn set_owner_velocity(&mut self, id: &str, v: &[f64]) -> R<()> {
+        self.compile()?;
+        self.invalidate();
+        let oi = self.owner_index(id)?;
+        if v.len() != self.owners[oi].v.len() {
+            return Err(WorldError(format!("{id} has {} velocities, got {}", self.owners[oi].v.len(), v.len())));
+        }
+        self.owners[oi].v.copy_from_slice(v);
+        self.compile()
+    }
+
+    /// Set an owner's local configuration (root free joint first: position, quaternion `[w, x, y, z]`).
+    pub fn set_owner_configuration(&mut self, id: &str, q: &[f64]) -> R<()> {
+        self.compile()?;
+        self.invalidate();
+        let oi = self.owner_index(id)?;
+        if q.len() != self.owners[oi].q.len() {
+            return Err(WorldError(format!("{id} has {} coordinates, got {}", self.owners[oi].q.len(), q.len())));
+        }
+        self.owners[oi].q.copy_from_slice(q);
+        self.compile()
+    }
+
+    /// Joint names of an owner, one per link (`None` for its root and fixed links).
+    pub fn joint_names(&self, id: &str) -> R<Vec<Option<String>>> {
+        Ok(self.owners[self.owner_index(id)?].joint_names.clone())
+    }
+
+    /// The last step's contacts.
+    #[must_use]
+    pub fn contacts(&self) -> &[ContactRecord] {
+        &self.contacts
+    }
+
+    /// Total contact force [N] on each link from the last step (world frame), in the world's link order.
+    pub fn link_contact_forces(&mut self) -> R<Vec<[f64; 3]>> {
+        self.compile()?;
+        let n = self.compiled.as_ref().expect("compiled").model.link_count();
+        let mut out = vec![[0.0; 3]; n];
+        for c in &self.contacts {
+            let f: [f64; 3] = core::array::from_fn(|k| {
+                c.force[0] * c.normal[k] + c.force[1] * c.tangent1[k] + c.force[2] * c.tangent2[k]
+            });
+            if c.link_b >= 0 {
+                for k in 0..3 {
+                    out[c.link_b as usize][k] += f[k];
+                }
+            }
+            if c.link_a >= 0 {
+                for k in 0..3 {
+                    out[c.link_a as usize][k] -= f[k];
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Global link index range of an owner.
+    pub fn owner_links(&mut self, id: &str) -> R<std::ops::Range<usize>> {
+        self.compile()?;
+        let oi = self.owner_index(id)?;
+        let c = self.compiled.as_ref().expect("compiled");
+        let start = c.owner_link0[oi];
+        Ok(start..start + self.owners[oi].links.len())
+    }
+
+    /// Total mass of an owner [kg].
+    pub fn owner_mass(&self, id: &str) -> R<f64> {
+        Ok(self.owners[self.owner_index(id)?].links.iter().map(|l| l.inertia().mass()).sum())
+    }
+
+    /// Lowest point of an owner's colliders now, and the lowest bounding point (for placing on a floor).
+    pub fn owner_min_z(&mut self, id: &str) -> R<f64> {
+        self.compile()?;
+        let oi = self.owner_index(id)?;
+        let c = self.compiled.as_mut().expect("compiled");
+        let kin = forward_kinematics_into(&c.model, BaseState::stationary(Se3::identity()), &c.q, &c.v, &mut c.art)
+            .map_err(err("FK"))?;
+        let mut lowest = f64::INFINITY;
+        for (o, g) in &c.geoms {
+            if *o != oi {
+                continue;
+            }
+            let w = kin.world_from_link[g.link].compose(g.local).map_err(err("pose"))?;
+            let cp = collider_pose(w);
+            let geom = match g.shape {
+                Shape::Prim(s) => PosedConvexCollider::from_shape(s, cp),
+                Shape::Hull(i) => PosedConvexCollider::from_hull(&self.hulls[i], cp),
+            };
+            // The support point straight down, from the plane query against a far-below floor.
+            let floor = PosedConvexCollider::from_shape(ColliderShape::Plane, ColliderPose::from_translation([0.0, 0.0, -100.0]));
+            if let Ok(r) = collide_convex(&floor, &geom, &ContactQuery::new(1000.0), &GeneralContactConfig::default(),
+                &mut self.scratch, None, &mut self.contact_buf) {
+                for cp in &self.contact_buf[..r.count] {
+                    lowest = lowest.min(-100.0 + cp.distance);
+                }
+            }
+        }
+        Ok(lowest)
+    }
+
+    /// Shift an owner's root vertically so its lowest collider rests `clearance` above `z`.
+    pub fn place_on(&mut self, id: &str, z: f64, clearance: f64) -> R<()> {
+        let lowest = self.owner_min_z(id)?;
+        self.invalidate();
+        let oi = self.owner_index(id)?;
+        self.owners[oi].q[2] += z + clearance - lowest;
+        self.compile()
+    }
+}

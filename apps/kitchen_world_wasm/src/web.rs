@@ -1,0 +1,185 @@
+//! The browser's handle on the FrankenSim world.
+
+use std::collections::BTreeMap;
+
+use fs_contact::multiccd::ColliderShape;
+use wasm_bindgen::prelude::*;
+
+use crate::world::{Shape, World, WorldError};
+use crate::{box_inertia, cylinder_inertia};
+
+fn js(e: WorldError) -> JsError {
+    JsError::new(&e.0)
+}
+
+/// Values per contact in [`KitchenWorld::contacts`].
+pub const CONTACT_FIELDS: usize = 18;
+
+/// The kitchen's FrankenSim world.
+#[wasm_bindgen]
+pub struct KitchenWorld {
+    world: World,
+}
+
+#[wasm_bindgen]
+impl KitchenWorld {
+    /// An empty world: substep [s] and gravity (world frame, z up).
+    #[wasm_bindgen(constructor)]
+    #[must_use]
+    pub fn new(substep: f64, gx: f64, gy: f64, gz: f64) -> Self {
+        Self { world: World::new(substep, [gx, gy, gz]) }
+    }
+
+    pub fn add_floor(&mut self, height: f64, mu: f64) {
+        self.world.add_floor(height, mu);
+    }
+
+    /// A fixed box; pose as position and quaternion `[w, x, y, z]`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_static_box(&mut self, hx: f64, hy: f64, hz: f64, px: f64, py: f64, pz: f64, qw: f64, qx: f64, qy: f64,
+        qz: f64, mu: f64) -> Result<usize, JsError> {
+        self.world.add_static_box([hx, hy, hz], [px, py, pz], [qw, qx, qy, qz], mu).map_err(js)
+    }
+
+    /// A fixed convex hull of world points, flat `[x, y, z, …]`.
+    pub fn add_static_hull(&mut self, points: Vec<f64>, mu: f64) -> Result<usize, JsError> {
+        let pts: Vec<[f64; 3]> = points.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+        self.world.add_static_hull(&pts, mu).map_err(js)
+    }
+
+    /// A robot from URDF. Its `<mesh filename=…>` collisions are convex hulls: `hull_names` (newline-separated),
+    /// `hull_counts` points each, `hull_points` flat in their link frames.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_robot_urdf(&mut self, id: &str, xml: &str, hull_names: &str, hull_counts: Vec<u32>, hull_points: Vec<f64>,
+        px: f64, py: f64, pz: f64, qw: f64, qx: f64, qy: f64, qz: f64, mu: f64) -> Result<usize, JsError> {
+        let mut hulls = BTreeMap::new();
+        let mut at = 0usize;
+        for (name, &n) in hull_names.split('\n').filter(|s| !s.is_empty()).zip(&hull_counts) {
+            let n = n as usize;
+            let pts = hull_points
+                .get(3 * at..3 * (at + n))
+                .ok_or_else(|| JsError::new("hull points shorter than their counts"))?
+                .chunks_exact(3)
+                .map(|p| [p[0], p[1], p[2]])
+                .collect();
+            hulls.insert(name.to_owned(), pts);
+            at += n;
+        }
+        self.world.add_robot_urdf(id, xml, &hulls, [px, py, pz], [qw, qx, qy, qz], mu).map_err(js)
+    }
+
+    /// A free solid box prop of `mass` and half extents.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_prop_box(&mut self, id: &str, mass: f64, hx: f64, hy: f64, hz: f64, px: f64, py: f64, pz: f64, qw: f64,
+        qx: f64, qy: f64, qz: f64, mu: f64) -> Result<usize, JsError> {
+        let h = [hx, hy, hz];
+        self.world
+            .add_prop(id, mass, [0.0; 3], box_inertia(mass, h), Shape::Prim(ColliderShape::Box { half_extents: h }),
+                [px, py, pz], [qw, qx, qy, qz], mu)
+            .map_err(js)
+    }
+
+    /// A free solid cylinder prop (axis z) of `mass`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_prop_cylinder(&mut self, id: &str, mass: f64, radius: f64, half_length: f64, px: f64, py: f64, pz: f64,
+        qw: f64, qx: f64, qy: f64, qz: f64, mu: f64) -> Result<usize, JsError> {
+        self.world
+            .add_prop(id, mass, [0.0; 3], cylinder_inertia(mass, radius, half_length),
+                Shape::Prim(ColliderShape::Cylinder { radius, half_length }), [px, py, pz], [qw, qx, qy, qz], mu)
+            .map_err(js)
+    }
+
+    /// A hinged door: hinge pose, leaf half extents and offset in the hinge frame, mass, limits [rad], closer
+    /// stiffness and damping, closed angle.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_door(&mut self, id: &str, hinge: Vec<f64>, half: Vec<f64>, offset: Vec<f64>, mass: f64, lower: f64,
+        upper: f64, stiffness: f64, damping: f64, closed: f64, mu: f64) -> Result<usize, JsError> {
+        if hinge.len() != 7 || half.len() != 3 || offset.len() != 3 {
+            return Err(JsError::new("door hinge is 7 values, half and offset 3"));
+        }
+        self.world
+            .add_door(id, [hinge[0], hinge[1], hinge[2]], [hinge[3], hinge[4], hinge[5], hinge[6]],
+                [half[0], half[1], half[2]], [offset[0], offset[1], offset[2]], mass, [lower, upper],
+                [stiffness, damping, closed], mu)
+            .map_err(js)
+    }
+
+    /// Servo targets and gains, in the body's local qpos and dof order.
+    pub fn set_joint_targets(&mut self, id: &str, q_des: Vec<f64>, kp: Vec<f64>, kd: Vec<f64>) -> Result<(), JsError> {
+        self.world.set_joint_targets(id, &q_des, &kp, &kd).map_err(js)
+    }
+
+    /// Feedforward generalized forces, local dof order.
+    pub fn set_feedforward(&mut self, id: &str, tau: Vec<f64>) -> Result<(), JsError> {
+        self.world.set_feedforward(id, &tau).map_err(js)
+    }
+
+    pub fn grasp(&mut self, robot: &str, link: &str, prop: &str, on: bool) -> Result<(), JsError> {
+        self.world.grasp(robot, link, prop, on).map_err(js)
+    }
+
+    /// Lift or lower a body so its lowest collider rests `clearance` above `z`.
+    pub fn place_on(&mut self, id: &str, z: f64, clearance: f64) -> Result<(), JsError> {
+        self.world.place_on(id, z, clearance).map_err(js)
+    }
+
+    pub fn step(&mut self, dt: f64) -> Result<(), JsError> {
+        self.world.step(dt).map_err(js)
+    }
+
+    #[must_use]
+    pub fn time(&self) -> f64 {
+        self.world.time()
+    }
+
+    /// `[x, y, z, qw, qx, qy, qz]` per link, world order.
+    pub fn link_poses(&mut self) -> Result<Vec<f64>, JsError> {
+        self.world.link_poses().map_err(js)
+    }
+
+    pub fn link_names(&mut self) -> Result<Vec<String>, JsError> {
+        self.world.link_names().map_err(js)
+    }
+
+    /// `[start, end)` of a body's links in world order.
+    pub fn link_range(&mut self, id: &str) -> Result<Vec<u32>, JsError> {
+        let r = self.world.owner_links(id).map_err(js)?;
+        Ok(vec![r.start as u32, r.end as u32])
+    }
+
+    /// A body's local configuration (root free joint first: position, quaternion `[w, x, y, z]`).
+    pub fn body_q(&mut self, id: &str) -> Result<Vec<f64>, JsError> {
+        Ok(self.world.owner_state(id).map_err(js)?.0)
+    }
+
+    pub fn body_v(&mut self, id: &str) -> Result<Vec<f64>, JsError> {
+        Ok(self.world.owner_state(id).map_err(js)?.1)
+    }
+
+    /// Joint name per link of a body (empty for its root and fixed links).
+    pub fn joint_names(&self, id: &str) -> Result<Vec<String>, JsError> {
+        Ok(self.world.joint_names(id).map_err(js)?.into_iter().map(Option::unwrap_or_default).collect())
+    }
+
+    /// Last step's contacts, [`CONTACT_FIELDS`] each: link a, link b (`-1` static), point, normal (a→b), distance,
+    /// normal and two friction forces, tangent 1, tangent 2.
+    #[must_use]
+    pub fn contacts(&self) -> Vec<f64> {
+        let mut out = Vec::with_capacity(self.world.contacts().len() * CONTACT_FIELDS);
+        for c in self.world.contacts() {
+            out.extend_from_slice(&[c.link_a as f64, c.link_b as f64]);
+            out.extend_from_slice(&c.point);
+            out.extend_from_slice(&c.normal);
+            out.push(c.distance);
+            out.extend_from_slice(&c.force);
+            out.extend_from_slice(&c.tangent1);
+            out.extend_from_slice(&c.tangent2);
+        }
+        out
+    }
+
+    /// Total contact force [N] per link, flat `[fx, fy, fz, …]`.
+    pub fn link_contact_forces(&mut self) -> Result<Vec<f64>, JsError> {
+        Ok(self.world.link_contact_forces().map_err(js)?.into_iter().flatten().collect())
+    }
+}

@@ -2,6 +2,15 @@ import type { ArchetypePhysicsSpec } from "./frankensim_physics";
 import type { KitchenAabb } from "./lie_fleet";
 import type { FloorPoint } from "./meal_service";
 
+export const COOK_SWING_CLEARANCE_M = .34;
+
+/** Envelope the dispatcher reserves around a robot while a colleague walks by its extremities. */
+export function trafficChassisFootprint(yaw: number, body: ArchetypePhysicsSpec) {
+  const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+  const length = body.hull_half_len_m + .12, width = body.hull_half_wid_m + .10;
+  return {halfX: length * c + width * s, halfY: length * s + width * c, turnRadius: Math.hypot(length, width)};
+}
+
 /** Support of the floor solver's chassis over the accepted dock heading, including 8 mm of placement allowance. */
 export function dockedChassisFootprint(yaw: number, body: ArchetypePhysicsSpec) {
   const length = Math.max(body.hull_half_len_m, body.wheelbase_m * .48);
@@ -38,6 +47,15 @@ export function servingPassAisles(obstacles: readonly KitchenAabb[], passId: str
     waitingBay(parked: FloorPoint): FloorPoint | undefined {
       if (parked[0] >= pass.min_m[0] - halfAisle && parked[0] <= pass.max_m[0] + halfAisle &&
         Math.abs(parked[1] - southY) < halfAisle) return [(prep.min_m[0] + prep.max_m[0]) / 2, southY];
+    },
+    /** Leave the turn from the hot side to the ladles clear, even at the near edge of the robot's parking tolerance. */
+    robotWaitingBay(parked: FloorPoint, body: ArchetypePhysicsSpec, tolerance: number): FloorPoint | undefined {
+      const radius = trafficChassisFootprint(0, body).turnRadius;
+      const clearance = halfAisle + COOK_SWING_CLEARANCE_M + radius + tolerance;
+      if (parked[0] >= pass.max_m[0] && parked[0] < eastX + clearance &&
+        parked[1] >= southY - radius && parked[1] <= northY + radius) {
+        return [eastX + clearance, (pass.min_m[1] + pass.max_m[1]) / 2];
+      }
     },
     /** After leaving the hot GN on the north edge, round the free east end
      * before approaching the flatware on the south. */

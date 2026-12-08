@@ -845,7 +845,9 @@ export class MealTraffic {
       // If that colleague is holding for this very step, waiting longer cannot
       // separate their arms. Let the waiting body step off the measured contact.
       const away = blocked?.away?.[by.agent.id];
-      if (away && this.givingWayTo(t, by) && by.plan?.state === "hold" && by.plan.waitFor === t.agent.id &&
+      const holdingForUs = by.plan?.state === "hold" && by.plan.waitFor === t.agent.id;
+      const parkedRobot = t.agent.kind === "person" && by.agent.kind === "robot" && by.agent.activity === "idle";
+      if (away && this.givingWayTo(t, by) && (holdingForUs || parkedRobot) &&
           !isProtected(by.agent) && !handled.has(by.agent.id) && this.separateWaitingPeer(t, by, away)) {
         this.setPlan(t, "hold", [t.agent.position], by.agent.id, `${by.agent.id} stepping clear`);
         handled.add(t.agent.id);

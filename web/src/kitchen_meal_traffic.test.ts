@@ -315,6 +315,38 @@ describe('meal traffic decisions with a robot', () => {
     return staffTrafficAgent(crew.frames()[0]!, activity);
   };
 
+  test('a parked Optimus gives a cook room when the cook cannot disengage their touching fingers', () => {
+    const at = {x: 7.074813, y: 14.905614, yaw: -1.939985};
+    const crew = new KitchenStaffCrew(rigs);
+    crew.dispatch({staff_id:'chef-line',seq:1,preset:'p95',at,goal:at,activity:'walk'});
+    const cook = staffTrafficAgent(crew.frames()[0]!, 'crossing');
+    const robot = robotAgent('optimus-01','optimus',7.275702,14.436081,-1.619048,'idle');
+    const traffic = new MealTraffic(walkMap(),room.room_width_m,room.room_depth_m);
+    const workers = [cook,robot];
+    traffic.observe(0,workers);
+    traffic.plan(robot.id,robot.position,robot.position);
+    traffic.plan(cook.id,cook.position,[4.573,13.0406]);
+    // Fixed-clock pass approach: the cook's index finger met the humanoid's ring finger at 0.8014 m.
+    const normal: FloorPoint = [.167219,-.968889];
+    const blockers = new Map([
+      [cook.id,{fraction:0,agents:[robot.id],away:{[robot.id]:[-normal[0],-normal[1]] as FloorPoint}}],
+      [robot.id,{fraction:1,agents:[cook.id],away:{[cook.id]:normal}}],
+    ]);
+    let backed = false;
+    for (let frame=0; frame<70; frame++) {
+      traffic.observe(1/6,workers,blockers);
+      const plan=traffic.current(robot.id)!;
+      if (plan.state !== 'make-way' || plan.waitFor !== cook.id) continue;
+      const end=plan.route.at(-1)!;
+      expect((end[0]-robot.position[0])*normal[0]+(end[1]-robot.position[1])*normal[1]).toBeGreaterThan(.1);
+      expect(plan.facing).toBe(robot.yaw);
+      expect(traffic.current(cook.id)!.state).toBe('hold');
+      backed=true;
+      break;
+    }
+    expect(backed).toBe(true);
+  });
+
   test('a frozen hotel pan meeting a parked cook at chest height clears the route while the arm dog holds its load', async () => {
     const dog = robotAgent('quad-arm-01', 'quad-arm', 11.67891, 10.42980, -1.51109, 'crossing');
     const at = {x: 12.18061, y: 9.52696, yaw: 1.83658}, cook = 'chef-line', id = 'broccoli-stock';

@@ -30,7 +30,7 @@ import {
   type MealWorker,
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
-import { dockedChassisFootprint, KitchenWalkMap, servingPassAisles } from "./meal_navigation";
+import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
 import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
   convexHull,
@@ -549,11 +549,13 @@ export class MealWorkcell {
     for (const actor of this.options.controller.robots) {
       const spec = ARCHETYPE_CATALOG[actor.archetype_id];
       if (!spec || actor.id === worker.id) continue;
-      const c = Math.abs(Math.cos(actor.yaw_rad)), s = Math.abs(Math.sin(actor.yaw_rad));
-      const length = spec.hull_half_len_m + 0.12, width = spec.hull_half_wid_m + 0.10;
-      add(actor.id, actor.pose.t[0], actor.pose.t[1], length * c + width * s, length * s + width * c);
+      const {halfX, halfY} = trafficChassisFootprint(actor.yaw_rad, spec);
+      add(actor.id, actor.pose.t[0], actor.pose.t[1], halfX, halfY);
       const park = this.waiting.get(actor.id);
-      if (park && !this.batch?.assignments.has(actor.id)) add(actor.id, park[0], park[1], length, width);
+      if (park && !this.batch?.assignments.has(actor.id)) {
+        const resting = trafficChassisFootprint(0, spec);
+        add(actor.id, park[0], park[1], resting.halfX, resting.halfY);
+      }
     }
     for (const cook of this.people) {
       if (cook.staff_id === worker.id) continue;
@@ -563,7 +565,7 @@ export class MealWorkcell {
     if (!blocks.length || !route.length) return route;
     // The narrow fixture apron still uses the measured contact shapes. Reserve extra swing
     // space around peers so a boot or trailing shank clears before the bases pass.
-    const margin = worker.role === "arm-dog" ? 0.50 : 0.34;
+    const margin = worker.role === "arm-dog" ? 0.50 : COOK_SWING_CLEARANCE_M;
     for (const b of blocks) {
       for (const i of [0, 1] as const) {
         b.min_m[i] -= margin;
@@ -1054,13 +1056,18 @@ export class MealWorkcell {
     const b = this.batch!, ctrl = this.options.controller;
     if (this.releasingHandle(worker, assignment)) return;
     if (this.withdrawing(worker, assignment)) return;
-    const parked = !assignment && worker.role === "cook" && !this.yieldBays.has(worker.id)
+    const parked = !assignment && !this.yieldBays.has(worker.id)
       ? this.waiting.get(worker.id) : undefined;
-    const prepBay = parked && this.passAisles?.waitingBay(parked);
-    if (prepBay && this.walkMap.clear(prepBay, prepBay) && [...b.assignments.values()].some(job =>
+    if (parked && this.passAisles && [...b.assignments.values()].some(job =>
       job.id === "serve" || job.id === "broccoli-serve" || job.id === "broccoli-pass" && job.phase === "deliver")) {
-      this.waiting.set(worker.id, prepBay);
-      this.routes.delete(worker.id);
+      const body = worker.archetype && ARCHETYPE_CATALOG[worker.archetype];
+      const bay = body
+        ? this.passAisles.robotWaitingBay(parked, body, .24)
+        : this.passAisles.waitingBay(parked);
+      if (bay && this.walkMap.clear(bay, bay)) {
+        this.waiting.set(worker.id, bay);
+        this.routes.delete(worker.id);
+      }
     }
     const priorDock = this.docks.get(worker.id);
     const near = assignment && priorDock &&

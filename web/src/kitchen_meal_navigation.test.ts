@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
-import { dockedChassisFootprint, KitchenWalkMap } from "./kitchen/meal_navigation";
+import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { type FloorPoint, mealStations } from "./kitchen/meal_service";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
@@ -10,6 +10,25 @@ const model = await Bun.file(new URL(assets + "scene3d.v1.json", import.meta.url
 const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.meta.url)).json();
 const room = manifestFromKitchenFiles(metadata, model);
 const docks = Object.entries(mealStations(model.fixtures));
+
+test("Optimus parks its whole chassis outside the serving cook's turn to the ladle rack", () => {
+  const stations = mealStations(model.fixtures);
+  const aisles = servingPassAisles(room.static_aabbs, stations.pass.fixture, stations.board.fixture)!;
+  const robot = ARCHETYPE_CATALOG.optimus!;
+  const radius = robot.collision_radius_m, tolerance = .24;
+  const parked: FloorPoint = [7.181489275, 14.227684769];
+  const bay = aisles.robotWaitingBay(parked, robot, tolerance)!;
+  const route = aisles.rackRoute([5.4, 15.18], [4.573, 13.0406])!;
+  const turnX = Math.max(...route.map(([x]) => x));
+  expect(Math.abs(parked[0] - turnX)).toBeLessThan(radius);
+  expect(bay[0] - radius - tolerance - turnX).toBeGreaterThan(.66);
+  const reach = trafficChassisFootprint(0, robot).turnRadius + COOK_SWING_CLEARANCE_M;
+  expect(bay[0] - tolerance - reach - turnX).toBeGreaterThan(.66);
+  const map = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, radius, robot.height_m);
+  expect(map.clear(parked, bay)).toBe(true);
+  expect(aisles.robotWaitingBay(bay, robot, tolerance)).toBeUndefined();
+  expect(aisles.robotWaitingBay([6.95, 1.55], robot, tolerance)).toBeUndefined();
+});
 
 test("a P95 walk keeps its full turning radius through both surveyed prep-table aisles", () => {
   const radius = .66, map = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, radius, 1.85, true);

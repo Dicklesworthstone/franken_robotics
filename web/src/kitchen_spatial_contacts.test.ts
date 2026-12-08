@@ -17,6 +17,79 @@ import {
 
 /* ---------- Independent references ---------- */
 
+test('a 150 ms Optimus reach catches the forearm crossing its own chest between two clear endpoints', () => {
+  const body = makers.optimus!(false), id = 'optimus', root = planarPose(0, 0, 0);
+  const forearm = 'left.forearm.roll', chest = 'waist.pitch';
+  const motors = ['left.shoulder.pitch', 'left.shoulder.roll', 'left.shoulder.yaw', 'left.elbow'];
+  const a = [-.041860782, .218199164, -.914171930, 1.959606161];
+  const b = [.205263176, .191429650, -1.304171930, 1.598564957];
+  const rates = [2.2, 2.2, 2.6, 2.8];
+  for (const [i, q] of b.entries()) expect(Math.abs(q - a[i]!)).toBeLessThanOrEqual(.15 * rates[i]! + 1e-9);
+  let command = a;
+  const rig = frames({...body, links: body.links.map(l => {
+    const i = motors.indexOf(l.name);
+    return i < 0 ? l : {...l, turn: () => command[i]!};
+  })});
+  const origin = new Matrix4();
+  function pose(q: number[]): Record<string, RigidPose> {
+    command = q;
+    const world = rig.pose(0, origin);
+    return Object.fromEntries(body.links.map((l, i) => [l.name, poseFromThreeMatrix(world[i]!)]));
+  }
+  const at = (t: number) => pose(a.map((q, i) => q + t * (b[i]! - q)));
+  const def = articulatedRobotDef(id, body.links), start = at(0), end = at(1), middle = at(.5);
+  const shape = (name: string) => def.links.find(l => l.id === name)!.shapes[0]!;
+  const gap = (p: Record<string, RigidPose>) => solidGap(shape(forearm), p[forearm]!, shape(chest), p[chest]!).gap;
+  expect(gap(start)).toBeGreaterThan(.002);
+  expect(gap(end)).toBeGreaterThan(.007);
+  expect(gap(middle)).toBeLessThan(-.00059);
+  // Independently intersect a real forearm triangle edge with a real chest triangle at half travel.
+  const drawn = (name: string) => {
+    const part = body.links.find(l => l.name === name)!.parts[0]!, p = middle[name]!;
+    const mesh = new Mesh(solid(part.s, part.d), new MeshBasicMaterial({side: DoubleSide}));
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.compose(new Vector3(...p.p), new Quaternion(...p.q), new Vector3(1, 1, 1)).multiply(ownPlace(part));
+    mesh.updateMatrixWorld(true);
+    return mesh;
+  };
+  const arm = drawn(forearm), trunk = drawn(chest), pos = arm.geometry.getAttribute('position'), ix = arm.geometry.index;
+  const ray = new Raycaster(), point = new Vector3(), edge = new Vector3();
+  let crossing = false;
+  for (let i = 0; !crossing && i < (ix?.count ?? pos.count); i++) {
+    const j = i - i % 3 + (i % 3 + 1) % 3;
+    point.fromBufferAttribute(pos, ix?.getX(i) ?? i).applyMatrix4(arm.matrixWorld);
+    edge.fromBufferAttribute(pos, ix?.getX(j) ?? j).applyMatrix4(arm.matrixWorld).sub(point);
+    const length = edge.length();
+    if (length <= 2e-8) continue;
+    ray.set(point, edge.divideScalar(length));
+    ray.near = 1e-8;
+    ray.far = length - 1e-8;
+    crossing = ray.intersectObject(trunk, false).length > 0;
+  }
+  expect(crossing).toBe(true);
+  function trial(curved: boolean) {
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.registerAgent({...def, frames: curved ? def.frames : undefined});
+    const move = (from: typeof start, to: typeof start) => {
+      world.setAgentPose(id, root, from);
+      return world.resolve([{id, root: {from: root, to: root}, links: Object.fromEntries(
+        Object.keys(from).map(link => [link, {from: from[link]!, to: to[link]!}])
+      )}]).agents.get(id)!;
+    };
+    return move;
+  }
+  expect(trial(false)(start, end).fraction).toBe(1);
+  const move = trial(true), hit = move(start, end);
+  expect(hit.fraction).toBeGreaterThan(0);
+  expect(hit.fraction).toBeLessThan(.5);
+  expect(hit.contacts.some(c => c.toi === hit.fraction && c.gap_m > 0 &&
+    [c.a.link, c.b.link].sort().join('/') === [forearm, chest].sort().join('/'))).toBe(true);
+  expect(gap(at(hit.fraction))).toBeGreaterThan(0);
+  const outward = pose([1.35, .09, -1, 2]), clear = pose([1.09, .09, -1, 2]);
+  expect(move(outward, clear).fraction).toBe(1);
+  expect(move(clear, outward).fraction).toBe(1);
+});
+
 test('the drawn neighbours of every Optimus proximal finger have clearance throughout independent flexion', () => {
   const body = makers.optimus!(false), point = new Vector3();
   for (const side of ['left', 'right']) {

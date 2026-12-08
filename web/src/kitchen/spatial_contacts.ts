@@ -48,6 +48,8 @@ export interface ContactAgentDef {
   links: ContactLinkDef[];
   /** Specific CAD solids interlocked at a compound joint in its assembled pose. */
   bearings?: Array<[string, number, string, number]>;
+  /** CAD frame hierarchy, including intermediate axes without solids, in parent-before-child order. */
+  frames?: readonly {id: string; parent: number}[];
   /** `kinematic` agents are never clipped: the others yield to them. Defaults to `kinematic` for that kind. */
   authority?: 'yield' | 'kinematic';
   /** Keep slides on the floor plane. Defaults to true for humans and robots. */
@@ -1104,6 +1106,10 @@ interface Event {
 const MAX_CA_ITERATIONS = 64;
 /** Distance at which conservative advancement counts a closing pair as touching. */
 const CONTACT_TOLERANCE = 1e-4;
+// At most 32 segments for the shortest rotation of one hinge. Ordinary 32 Hz work-arm steps
+// stay below one interval. An unusually fast reach or a reset to gait can sweep a curved path.
+const JOINT_ARC_INTERVAL = Math.PI / 32;
+const JOINT_ARC_WORLD_COS = Math.cos(JOINT_ARC_INTERVAL / 4);
 /** Support queries: core distances under this fix no normal; the vessel is then raised by SUPPORT_LIFT to read one. */
 const SUPPORT_TOUCH = 1e-7;
 const SUPPORT_LIFT = 1e-5;
@@ -1768,8 +1774,24 @@ export class SpatialContactWorld {
     const all: ContactPoint[] = [];
     {
       const pass = this.buildPass(groupIds, (id) => motions.get(id)!, byId, stats);
+      const curves = new Map<string, ContactPoint>();
+      for (const g of pass.groups) {
+        const proposal = byId.get(g.id), frames = this.agents.get(g.id)!.def.frames;
+        if (!proposal || !frames || !g.moving || g.kinematic) continue;
+        const hit = this.jointArcContact(proposal, frames, stats);
+        if (hit) {
+          g.s = hit.toi;
+          curves.set(g.id, hit);
+        }
+      }
       this.runPass(pass, 0, stats);
       for (const g of pass.groups) {
+        const hit = curves.get(g.id);
+        // A fixture or another worker may stop this actor before its own arm reaches the chest.
+        if (hit && g.s === hit.toi) {
+          g.contacts.push(hit);
+          pass.found.push(hit);
+        }
         fraction.set(g.id, g.s);
         contacts.set(g.id, [...g.contacts]);
       }
@@ -1992,8 +2014,71 @@ export class SpatialContactWorld {
     return {bodies, groups, found: [] as ContactPoint[]};
   }
 
+  /** Check large joint turns against the same self-pairs as the main sweep. A distal link's
+   * centre follows its upstream hinges; interpolating its world endpoints cuts across that arc. */
+  private jointArcContact(proposal: AgentProposal, frames: NonNullable<ContactAgentDef['frames']>, stats: ContactStats) {
+    // The relative change of a joint cannot exceed the sum of its parent's and child's world turns.
+    if (!frames.some(f => {
+      const m = proposal.links[f.id];
+      return m && Math.abs(quatDot(m.from.q, m.to.q)) < JOINT_ARC_WORLD_COS;
+    })) return;
+    const local: LinkMotion[] = [];
+    let largest = 0;
+    for (const {id, parent} of frames) {
+      const m = proposal.links[id];
+      if (!m) return;
+      if (parent < 0) { local.push(m); continue; }
+      const p = proposal.links[frames[parent]!.id]!;
+      const joint = {from: composePose(invertPose(p.from), m.from), to: composePose(invertPose(p.to), m.to)};
+      largest = Math.max(largest, quatAngle(joint.from.q, joint.to.q));
+      local.push(joint);
+    }
+    const pieces = Math.ceil(largest / JOINT_ARC_INTERVAL);
+    if (pieces < 2) return;
+    const id = proposal.id, actor = this.agents.get(id)!;
+    const mover = new Map([[id, proposal]]);
+    const configuration = (t: number) => {
+      const after: RigidPose[] = [];
+      for (const [j, f] of frames.entries()) {
+        const joint = interpolatePose(local[j]!, t);
+        after.push(t === 1 ? proposal.links[f.id]!.to : f.parent < 0 ? joint : composePose(after[f.parent]!, joint));
+      }
+      return after;
+    };
+    const sweep = (before: RigidPose[], after: RigidPose[]) => {
+      const links = new Map<string, LinkMotion>();
+      for (const [j, f] of frames.entries()) if (actor.links.has(f.id)) links.set(f.id, {from: before[j]!, to: after[j]!});
+      const motion = {root: proposal.root, links, carried: new Map<string, LinkMotion>()};
+      const sub = this.buildPass([id], () => motion, mover, stats);
+      this.runPass(sub, 0, stats, true);
+      return sub.groups[0]!;
+    };
+    let before = frames.map(f => proposal.links[f.id]!.from);
+    for (let i = 1; i <= pieces; i++) {
+      const after = configuration(i / pieces), group = sweep(before, after);
+      if (group.s < 1) {
+        const hit = group.contacts.find(c => c.toi === group.s)!;
+        // The first impact was on a chord of this substep. Re-sweep the shortened FK
+        // configuration before accepting it. Keep the preceding clear sample if it does not converge.
+        let s = group.s, fitted = before;
+        for (let retry = 0; s > 0 && retry < 3; retry++) {
+          const trial = configuration((i - 1 + s) / pieces), accepted = sweep(before, trial);
+          if (accepted.s === 1) { fitted = trial; break; }
+          s *= accepted.s * (retry === 0 ? .999 : .5);
+        }
+        if (fitted === before) s = 0;
+        const a = actor.links.get(hit.a.link!)![hit.a.shape!]!, b = actor.links.get(hit.b.link!)![hit.b.shape!]!;
+        const pa = fitted[frames.findIndex(f => f.id === hit.a.link)]!, pb = fitted[frames.findIndex(f => f.id === hit.b.link)]!;
+        const g: GapResult = {gap: 0, coresOverlap: false, n: [0,0,1], pa: [0,0,0], pb: [0,0,0]};
+        gapBetween(this.gjk, a.cv, pa, b.cv, pb, g);
+        return {...hit, ...this.touchContact(a, b, g, Boolean(hit.compliant)), toi: (i - 1 + s) / pieces, pass: 0};
+      }
+      before = after;
+    }
+  }
+
   /** Time-ordered events for one pass; sets each group's executed fraction. */
-  private runPass(pass: {bodies: Body[]; groups: Group[]; found: ContactPoint[]}, passIndex: number, stats: ContactStats) {
+  private runPass(pass: {bodies: Body[]; groups: Group[]; found: ContactPoint[]}, passIndex: number, stats: ContactStats, selfOnly = false) {
     const {bodies, groups} = pass;
     stats.passes++;
     const staticPairs: ShapePair[][] = groups.map(() => []);
@@ -2002,7 +2087,7 @@ export class SpatialContactWorld {
     const candidates: number[] = [];
 
     // Broad phase against the fixtures: moving yielding groups only (kinematic ones pass through fixtures).
-    for (let bi = 0; bi < bodies.length; bi++) {
+    for (let bi = 0; !selfOnly && bi < bodies.length; bi++) {
       const body = bodies[bi]!;
       const g = groups[body.group]!;
       if (!g.moving || g.kinematic) continue;
@@ -2088,7 +2173,7 @@ export class SpatialContactWorld {
 
     // Pairs whose cores already crossed when the pass began are reported, with their depth and exit direction. They
     // block only a motion that would take them deeper.
-    if (passIndex === 0) {
+    if (passIndex === 0 && !selfOnly) {
       const report = (pair: ShapePair) => {
         if (!pair.sep) return;
         const body = bodies[pair.bi]!;
@@ -2994,7 +3079,7 @@ export function articulatedRobotDef(id: string, links: readonly Link[]): Contact
       if (solidGap(sa, bind.get(a.id)!, sb, bind.get(b.id)!).gap <= 1e-5) bearings.push([a.id, ai, b.id, bi]);
     }
   }
-  return {id, kind: 'robot', links: solids, bearings};
+  return {id, kind: 'robot', links: solids, bearings, frames: links.map(l => ({id: l.name, parent: l.parent}))};
 }
 
 /**

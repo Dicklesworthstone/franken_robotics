@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Mesh, Quaternion, Vector3 } from "three";
+import { Box3, Group, Mesh, Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
-import { CommissaryFleetController, projectFleetMotion } from "./kitchen/lie_fleet";
+import { CommissaryFleetController, manifestFromKitchenFiles, projectFleetMotion } from "./kitchen/lie_fleet";
+import { parseStaffManifest } from "./kitchen/kitchen_staff";
+import { MealWorkcell } from "./kitchen/meal_workcell";
 import { SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { GraspContacts, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
@@ -198,6 +200,80 @@ test("the actual Optimus index lifts the registered rinse paddle against its spr
   expect(above.length).toBeGreaterThan(0);expect(above.every(c=>c.gap_m>=-1e-7)).toBe(true);
   expect(deepestHardGap).toBe(0);
   rinse.reset();
+});
+
+test("the wet Optimus hand releases the sink while a distant arm-dog takes a fast stride", async () => {
+  thermal.initSync({module: await asset("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(scene.fixtures);
+  const room = new Scene(), fixtures = await model("assets/commissary_catering_3200.glb");
+  const {installEquipmentContacts} = await import(new URL("../static/kitchen/equipment.mjs", import.meta.url).href);
+  installEquipmentContacts(fixtures, scene, await model("fixtures/equipment_contacts.glb"));
+  room.add(fixtures);
+  const people = parseStaffManifest(await asset("staff/staff_rig_manifest.json").json());
+  const map = manifestFromKitchenFiles(await asset("assets/commissary_catering_3200.site_metadata.json").json(), scene);
+  const localProps = await MealProps.load(stations, id => model("meal/" + id + ".glb"));
+  const {rinse} = localProps;
+  const controller = new CommissaryFleetController(map, "service"), cadFleet = new KitchenCadFleet();
+  room.add(cadFleet.group);
+  const contacts = new ServiceContacts(fixtures);
+  const cell = new MealWorkcell({scene: room, manifest: scene, controller, cadFleet, contacts}, stations, people, lab, localProps);
+  for (const hz of [30, 32]) {
+    const dt = 1 / hz, batch = new KitchenMealService(stations, lab, "hybrid", "soup-and-broccoli");
+    cell.start("hybrid", "soup-and-broccoli", batch);
+    const packet = controller.snapshot(), robot = packet.robots.find(r => r.archetype_id === "optimus")!;
+    const dog = packet.robots.find(r => r.archetype_id === "quad-arm")!;
+    const dock = [2.529, 18.278] as const, x = 2.52226106, y = 18.27415577, yaw = 1.57071536;
+    Object.assign(robot.pose_blender_m, {x, y, yaw});
+    const internal = controller.robots.find(r => r.id === robot.id)!;
+    internal.pose.t = [x, y, 0]; internal.yaw_rad = yaw;
+    controller.setTaskPath(robot.id, [[...dock, 0]], "Rinse", {yaw, toleranceM: .035});
+    internal.task!.holding = true;
+    expect(controller.isTaskDocked(robot.id)).toBe(true);
+    packet.robots = [robot];
+    cadFleet.sync(packet.robots, robot.id, null, false);
+    // Accepted dock and left arm just before contact in the native 32 Hz kitchen.
+    const prior = cadFleet.saveWorkGrip(robot.id)!;
+    const left = [.85155962, .05323193, -.09039445, .39477089, .56549118, -.51250575, .37699989,
+      -.44422607, -.51085999, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.46216309, -.31734009, -.38080811];
+    cadFleet.restoreWorkGrip(robot.id, {...prior, hand: 1, activeMask: 2, angles: [prior.angles[0]!, left], waistPitch: -.035});
+    batch.assignments.set(robot.id, {id: "wash", worker: robot.id, station: "sink", phase: "collect", progress: 0});
+    cell["docks"].set(robot.id, [...dock]);
+    cell["handStages"].set(robot.id, {key: "wash", step: 2});
+    cell["claimedTarget"].set(robot.id, rinse.lever.getWorldPosition(new Vector3()));
+    cell["stepSeconds"] = dt;
+    for (let i = 0; i < 80; i++) {
+      rinse.request(dt, contacts.grasp.robotRinseContact(robot.id));
+      cell["accept"](packet, packet);
+    }
+    const wet = contacts.grasp.robotRinseContact(robot.id);
+    expect(wet?.a.link).toBe("left.hand.index.pip");
+    expect(wet!.gap_m).toBeLessThan(0);
+    expect(wet!.gap_m).toBeGreaterThanOrEqual(-PAD_GIVE_M);
+    expect(rinse.flowFraction).toBeGreaterThan(0);
+    cell.afterStep(packet);
+    expect(cell["releasing"].get(robot.id)?.object).toBe("rinse-sprayer");
+    batch.assignments.delete(robot.id);
+    const worker = cell["workers"](packet).find(w => w.id === robot.id)!;
+    // The measured hind-right thigh moved through 0.375 rad in one admitted stride.
+    Object.assign(dog.pose_blender_m, {x: 9.92129, y: 1.43128, yaw: 2.94714});
+    dog.joints.leg_angles_rad = {...dog.joints.leg_angles_rad, "hind.right.thigh": -.781282};
+    const stepped = structuredClone(dog);
+    stepped.joints.leg_angles_rad = {...dog.joints.leg_angles_rad, "hind.right.thigh": -.406454};
+    const a = {...packet, robots: [robot, dog]}, b = {...packet, robots: [robot, stepped]};
+    expect(Math.hypot(x-dog.pose_blender_m.x, y-dog.pose_blender_m.y)).toBeGreaterThan(17);
+    for (let i = 0; i < hz && !cell["releasing"].get(robot.id)?.exit; i++) {
+      rinse.request(dt, undefined);
+      cell["releasingHandle"](worker);
+      cell["accept"](i % 2 ? b : a, i % 2 ? a : b);
+    }
+    expect(rinse.angle).toBe(0);
+    expect(rinse.flowFraction).toBe(0);
+    expect(cell["releasing"].get(robot.id)?.exit).toBeDefined();
+    for (const agent of ["rinse-sprayer", "rinse-supply"]) {
+      expect(contacts.world.gapsBetween({agent: robot.id}, {agent}, .048)).toHaveLength(0);
+    }
+  }
+  cell.dispose();
 });
 
 test("only the five tactile fingertips and palm lining can deform on the active Optimus hand", () => {

@@ -381,56 +381,51 @@ fn dbg_g1_trace() {
     }
 }
 
-/// Diagnostic: 3 s of walking at 0.3 m/s, every 20 ms: phase, CoM, DCM and its reference, VRP, footholds, the QP's
-/// planned and the world's measured contact force (`DBG_ROBOT=optimus cargo test --test control -- --ignored dbg_walk`).
+/// Diagnostic: walking at `DBG_VX` (default 0.3 m/s) for `DBG_SECS` (default 4 s), every 20 ms: step phase, base
+/// height, roll, pitch, yaw, CoM, DCM error, the VRP asked for and the one clamped to the support, each foot's sole
+/// centre, floor force and planned contact points, the QP status, and every touchdown (when, where, aimed where, by
+/// force or by timeout). `DBG_ROBOT=optimus cargo test --test control -- --ignored dbg_walk_trace --nocapture`.
 #[test]
 #[ignore]
 fn dbg_walk_trace() {
     let name = std::env::var("DBG_ROBOT").unwrap_or_else(|_| "g1".into());
-    let (mut w, mut c) = settled(&name);
     let vx: f64 = std::env::var("DBG_VX").ok().and_then(|s| s.parse().ok()).unwrap_or(0.3);
+    let secs: f64 = std::env::var("DBG_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(4.0);
+    let (mut w, mut c) = settled(&name);
     c.set_base_command(vx, 0.0, 0.0);
-    let mut prev_v = c.telemetry.com_vel;
-    for k in 0..150 {
+    let mut last_td = None;
+    let n = (secs / 0.02).round() as usize;
+    for k in 0..n {
         step_controlled(&mut w, std::slice::from_mut(&mut c), 0.02).unwrap();
         let t = &c.telemetry;
-        let acc = [(t.com_vel[0] - prev_v[0]) / 0.02, (t.com_vel[1] - prev_v[1]) / 0.02];
-        prev_v = t.com_vel;
-        let (p, yaw, tilt) = base(&mut w, &name);
-        let range = w.owner_links(&name).unwrap();
-        let inside = |l: i64| l >= 0 && range.contains(&(l as usize));
-        let internal: Vec<String> = w
-            .contacts()
-            .iter()
-            .filter(|c| inside(c.link_a) && inside(c.link_b))
-            .map(|c| format!("{}-{}:{:.0}", c.link_a, c.link_b, c.force[0]))
+        let (q, _) = w.owner_state(&name).unwrap();
+        let (qw, qx, qy, qz) = (q[3], q[4], q[5], q[6]);
+        let roll = (2.0 * (qw * qx + qy * qz)).atan2(1.0 - 2.0 * (qx * qx + qy * qy));
+        let pitch = (2.0 * (qw * qy - qz * qx)).clamp(-1.0, 1.0).asin();
+        let yaw = (2.0 * (qw * qz + qx * qy)).atan2(1.0 - 2.0 * (qy * qy + qz * qz));
+        if t.touchdown.map(|d| (d.0, d.1)) != last_td {
+            if let Some((ph, foot, at, aim, by_force)) = t.touchdown {
+                println!(
+                    "      touchdown foot {foot} at phase {ph:.3} s ({}): landed [{:.3} {:.3} {:.3}], aimed [{:.3} {:.3}], miss {:.1} mm",
+                    if by_force { "floor carried it" } else { "swing timed out" }, at[0], at[1], at[2], aim[0], aim[1],
+                    ((at[0] - aim[0]).powi(2) + (at[1] - aim[1]).powi(2)).sqrt() * 1e3
+                );
+            }
+            last_td = t.touchdown.map(|d| (d.0, d.1));
+        }
+        let feet: Vec<String> = (0..t.feet_pos.len())
+            .map(|i| {
+                format!("[{:.3} {:.3} {:.3} {:4.0}N {}]", t.feet_pos[i][0], t.feet_pos[i][1], t.feet_pos[i][2],
+                    t.foot_fz.get(i).copied().unwrap_or(0.0), t.contact_points.get(i).copied().unwrap_or(0))
+            })
             .collect();
-        if !internal.is_empty() {
-            println!("      self-contacts {}", internal.join(" "));
-        }
-        if k % 8 == 0 {
-            let (q, _) = w.owner_state(&name).unwrap();
-            let names = w.joint_names(&name).unwrap();
-            // Scalar joints follow the 7 free-joint coordinates, one coordinate each, in link order.
-            let named: Vec<&String> = names.iter().flatten().skip(1).collect();
-            let show: Vec<String> = named
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| n.starts_with("left_") && (n.contains("pitch") || n.contains("knee")) && !n.contains("shoulder") && !n.contains("wrist"))
-                .map(|(i, n)| format!("{}={:.3} qdd {:.2}", n.trim_start_matches("left_").trim_end_matches("_joint"), q[7 + i], c.telemetry.qdd_plan[6 + i]))
-                .collect();
-            println!("      {}", show.join("  "));
-        }
         println!(
-            "{:5.2} ph {:5.2} sw {:2} com [{:6.3} {:6.3} {:5.3}] v [{:6.3} {:6.3}] acc des [{:6.2} {:6.2}] got [{:6.2} {:6.2}] dcm [{:6.3} {:6.3}] ref [{:6.3} {:6.3}] vrp [{:6.3} {:6.3}] plan {:?} fz [{}] base z {:.3} yaw {:5.1} tilt {:4.1} qp acc [{:5.2} {:5.2}] F plan [{:5.0} {:5.0} {:5.0}] world [{:5.0} {:5.0} {:5.0}] {} fails {}",
-            0.02 * f64::from(k + 1), t.step_t, t.swing, t.com[0], t.com[1], t.com[2], t.com_vel[0], t.com_vel[1],
-            t.com_acc_des[0], t.com_acc_des[1], acc[0], acc[1], t.dcm[0], t.dcm[1], t.dcm_ref[0], t.dcm_ref[1],
-            t.vrp[0], t.vrp[1], t.plan.iter().map(|q| [(q[0] * 1e3).round() / 1e3, (q[1] * 1e3).round() / 1e3]).collect::<Vec<_>>(),
-            t.foot_fz.iter().map(|f| format!("{f:5.0}")).collect::<Vec<_>>().join(" "), p[2], yaw.to_degrees(), tilt.to_degrees(),
-            t.com_acc_qp[0], t.com_acc_qp[1], t.force_plan[0], t.force_plan[1], t.force_plan[2], t.force_world[0],
-            t.force_world[1], t.force_world[2], t.qp_status, t.qp_failures
+            "{:5.2} ph {:5.2} sw {:2} z {:.3} r {:5.1} p {:5.1} y {:5.1} com [{:6.3} {:6.3}] v [{:6.3} {:6.3}] dcm err [{:6.3} {:6.3}] vrp [{:6.3} {:6.3}]->[{:6.3} {:6.3}] feet {} {} f{}",
+            0.02 * (k + 1) as f64, t.step_t, t.swing, q[2], roll.to_degrees(), pitch.to_degrees(), yaw.to_degrees(),
+            t.com[0], t.com[1], t.com_vel[0], t.com_vel[1], t.dcm[0] - t.dcm_ref[0], t.dcm[1] - t.dcm_ref[1],
+            t.vrp_raw[0], t.vrp_raw[1], t.vrp[0], t.vrp[1], feet.join(" "), t.qp_status, t.qp_failures
         );
-        if tilt > 0.6 {
+        if roll.abs() > 0.6 || pitch.abs() > 0.6 {
             break;
         }
     }

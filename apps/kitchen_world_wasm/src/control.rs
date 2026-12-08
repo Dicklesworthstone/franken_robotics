@@ -302,6 +302,14 @@ pub struct Telemetry {
     pub steps_taken: usize,
     /// Centre-of-mass acceleration the controller asked for last period.
     pub com_acc_des: [f64; 3],
+    /// The VRP the DCM feedback asked for before it was clamped to the support polygon.
+    pub vrp_raw: [f64; 2],
+    /// Sole centre of each foot (world) and how many of its contact points the QP used.
+    pub feet_pos: Vec<[f64; 3]>,
+    pub contact_points: Vec<usize>,
+    /// The last touchdown: phase time, foot, where it landed (sole centre) and where it was aimed `[x, y, yaw]`, and
+    /// whether the floor carried it (by force) or the swing ran out of time.
+    pub touchdown: Option<(f64, usize, [f64; 3], [f64; 3], bool)>,
     /// Phase time of the step in progress (negative during the weight shift), and the swinging foot (−1 none).
     pub step_t: f64,
     pub swing: i32,
@@ -498,7 +506,8 @@ impl Controller {
         }
         // A humanoid stands and walks with its knees bent (its centre of mass 7 % lower than in the straight-legged pose
         // it is imported in): a straight knee is a kinematic singularity, and the trailing leg of a step would reach it.
-        let crouch = if kind == Kind::Biped { 0.07 * (com[2] - ground) } else { 0.0 };
+        // The quadruped's imported pose has straight legs too; it stands 15 % lower, knees well bent.
+        let crouch = if kind == Kind::Biped { 0.07 * (com[2] - ground) } else { 0.15 * (com[2] - ground) };
         let zc = com[2] - ground - crouch;
         let omega = (9.80665 / zc).sqrt();
         let base_tilt0 = mm(&rz(-base_yaw), &base_rot);
@@ -536,20 +545,32 @@ impl Controller {
         // straight, a kinematic singularity where the QP cannot tell flexing from hyperextending.
         // Flexion is the sign that carries the foot backward (along −x of the heading) when the knee turns.
         let mut q_nom = q.clone();
-        if kind == Kind::Biped {
+        {
+            let bend = if kind == Kind::Biped { 0.35 } else { 1.1 };
             let back = |qq: &[f64], ws: &mut ArticulatedWorkspace, foot: usize, f: &Foot| -> R<f64> {
                 let k = forward_kinematics_into(&model, base_state(), qq, &v, ws).map_err(err("FK"))?;
                 let p = add(pos_of(&k.world_from_link[foot]), mv(&rot_of(&k.world_from_link[foot]), f.center));
                 Ok(mv(&tr(&heading), sub(p, pos_of(&k.world_from_link[0])))[0])
             };
             for (li, l) in model.links().iter().enumerate() {
-                if let (true, Some(lim), Some(qa)) = (names[li].contains("knee"), l.joint().limits(), model.qpos_adr(li)) {
-                    let Some(f) = feet.iter().find(|f| model.links()[f.link].name().contains(if names[li].contains("left") { "left" } else { "right" })) else { continue };
+                let is_knee = match kind {
+                    Kind::Biped => names[li].contains("knee"),
+                    Kind::Quadruped => names[li].contains("shank"),
+                };
+                if let (true, Some(lim), Some(qa)) = (is_knee, l.joint().limits(), model.qpos_adr(li)) {
+                    let f = match kind {
+                        Kind::Biped => {
+                            let side = if names[li].contains("left") { "left" } else { "right" };
+                            feet.iter().find(|f| model.links()[f.link].name().contains(side))
+                        }
+                        Kind::Quadruped => feet.iter().find(|f| f.link == li),
+                    };
+                    let Some(f) = f else { continue };
                     let x0 = back(&q, &mut ws, f.link, f)?;
                     let mut qp = q.clone();
                     qp[qa] += 0.1;
                     let x1 = back(&qp, &mut ws, f.link, f)?;
-                    let flex = if x1 < x0 { 0.35 } else { -0.35 };
+                    let flex = if x1 < x0 { bend } else { -bend };
                     q_nom[qa] = f64::clamp(flex, lim.lower() + 0.05, lim.upper() - 0.05);
                 }
             }
@@ -849,8 +870,8 @@ impl Controller {
                     let r0 = [stance_pose[0], stance_pose[1]];
                     // The foot lifts only once the DCM has crossed at least 1 cm inside the stance foot (toward the
                     // swing side): from the outer side it would diverge outward, past what the sole's VRP can catch.
-                    // The weight shift holds up to 0.4 s longer for that. A catch step after a push never waits.
-                    if st.prep > 0.0 && st.t >= 0.0 && st.t < dt && st.hold < 0.4 {
+                    // The weight shift holds up to 0.15 s longer for that. A catch step after a push never waits.
+                    if st.prep > 0.0 && st.t >= 0.0 && st.t < dt && st.hold < 0.15 {
                         let lateral = mv(&rz(-stance_pose[2]), [xi[0] - r0[0], xi[1] - r0[1], 0.0])[1];
                         if side_of(st.swing) * lateral < 0.01 {
                             st.t = -dt * 0.5;
@@ -935,10 +956,15 @@ impl Controller {
                     if st.t >= 0.0 && !st.touched {
                         stance[st.swing] = false;
                         // Touchdown: early by force after 60 % of the swing, or at its end.
-                        if (st.t > 0.6 * st.t_ss && foot_fz[st.swing] > 0.15 * mg) || st.t >= st.t_ss + 0.06 {
+                        // Touchdown only when the floor carries the foot. A swing that runs out of time keeps reaching
+                        // down (0.3 m/s, to 3 cm below the floor) rather than declaring a support it does not have; it
+                        // gives up only 0.3 s late.
+                        let by_force = st.t > 0.5 * st.t_ss && foot_fz[st.swing] > 0.1 * mg;
+                        if by_force || st.t >= st.t_ss + 0.3 {
                             st.touched = true;
                             st.landed_at = st.t;
                             stance[st.swing] = true;
+                            self.telemetry.touchdown = Some((st.t, st.swing, feet_centers[st.swing], st.target, by_force));
                         } else {
                             let s_ = (st.t / st.t_ss).min(1.0);
                             let (b, bd, bdd) = minjerk(s_);
@@ -946,15 +972,17 @@ impl Controller {
                             let ground = self.ground + self.feet[st.swing].center[2] - self.feet[st.swing].points[0][2];
                             let dz = ground - st.lift[2];
                             let hz = g.swing_h;
+                            let late = (st.t - tss).max(0.0);
+                            let reach = (0.3 * late).min(0.03);
                             let p = [
                                 st.lift[0] + (st.target[0] - st.lift[0]) * b,
                                 st.lift[1] + (st.target[1] - st.lift[1]) * b,
-                                st.lift[2] + dz * b + hz * bump(s_).0 - if st.t > tss { 0.01 } else { 0.0 },
+                                st.lift[2] + dz * b + hz * bump(s_).0 - reach,
                             ];
                             let pd = [
                                 (st.target[0] - st.lift[0]) * bd / tss,
                                 (st.target[1] - st.lift[1]) * bd / tss,
-                                dz * bd / tss + hz * bump(s_).1 / tss,
+                                dz * bd / tss + hz * bump(s_).1 / tss - if late > 0.0 && reach < 0.03 { 0.3 } else { 0.0 },
                             ];
                             let pdd = [
                                 (st.target[0] - st.lift[0]) * bdd / (tss * tss),
@@ -1016,6 +1044,7 @@ impl Controller {
                     vrp_nom[1] + (1.0 + kxi / omega) * (xi[1] - xi_ref[1]),
                 ];
                 let (vrp, _) = clamp_to_polygon(raw, &poly, 0.01);
+                self.telemetry.vrp_raw = raw;
                 com_acc = [
                     omega * omega * (com[0] - vrp[0]),
                     omega * omega * (com[1] - vrp[1]),
@@ -1033,12 +1062,10 @@ impl Controller {
                 }
                 for i in 0..2 {
                     if stance_now[i] {
-                        // Forces only where the sole touches: corners within 8 mm of the floor (all four if none is,
-                        // so a foot about to land still counts).
+                        // Forces only where the sole touches: corners within 8 mm of the floor. A planted foot with
+                        // none is hovering and supports nothing (it is pressed down below, not held still).
                         let f = &self.feet[i];
-                        let touching: Vec<[f64; 3]> =
-                            f.points.iter().copied().filter(|p| world_point(f.link, *p)[2] < self.ground + 0.008).collect();
-                        for p in if touching.is_empty() { f.points.clone() } else { touching } {
+                        for p in f.points.iter().copied().filter(|p| world_point(f.link, *p)[2] < self.ground + 0.008) {
                             contact_links.push((f.link, p));
                         }
                     }
@@ -1207,8 +1234,10 @@ impl Controller {
             if !stance_out.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            // A planted foot the floor does not yet carry is pressed down rather than held where it hovers.
+            // A planted foot the floor does not yet carry is pressed down rather than held where it hovers; one with no
+            // point on the floor at all is only asked (softly) to come down, flat, where it is.
             let unloaded = foot_fz.get(i).copied().unwrap_or(0.0) < 0.02 * mg;
+            let touching = contact_links.iter().any(|(l, _)| *l == f.link);
             let pw = world_point(f.link, f.center);
             let bl = bias_lin(f.link, pw);
             let ba = bias_ang(f.link);
@@ -1217,8 +1246,13 @@ impl Controller {
                 u[k] = 1.0;
                 let row = self.row_point(&poses, f.link, pw, u);
                 let vel = jv(&row);
-                let press = if k == 2 && unloaded { -2.0 } else { 0.0 };
-                eq_rows.push((row, (-10.0 * vel).clamp(-5.0, 5.0) + press - bl[k]));
+                let press = if k == 2 && unloaded { if touching { -2.0 } else { -3.0 } } else { 0.0 };
+                let b = (-10.0 * vel).clamp(-5.0, 5.0) + press - bl[k];
+                if touching {
+                    eq_rows.push((row, b));
+                } else {
+                    tasks.push(row, b, 200.0);
+                }
             }
             if self.kind == Kind::Biped {
                 // A planted sole is turned flat (its tilt from the pose it was made in, yaw kept), so it rests on all
@@ -1233,7 +1267,12 @@ impl Controller {
                     let row = self.row_angular(&poses, f.link, u);
                     let w = jv(&row);
                     let level = if k < 2 { (30.0 * tilt[k]).clamp(-10.0, 10.0) } else { 0.0 };
-                    eq_rows.push((row, (-10.0 * w).clamp(-20.0, 20.0) + level - ba[k]));
+                    let b = (-10.0 * w).clamp(-20.0, 20.0) + level - ba[k];
+                    if touching {
+                        eq_rows.push((row, b));
+                    } else {
+                        tasks.push(row, b, 40.0);
+                    }
                 }
             }
         }
@@ -1247,7 +1286,7 @@ impl Controller {
                 u[k] = 1.0;
                 let row = self.row_point(&poses, f.link, pw, u);
                 let vel = jv(&row);
-                tasks.push(row, pdd[k] + 150.0 * (p[k] - pw[k]) + 25.0 * (pd[k] - vel) - bl[k], 100.0);
+                tasks.push(row, pdd[k] + 250.0 * (p[k] - pw[k]) + 32.0 * (pd[k] - vel) - bl[k], 100.0);
             }
             if yaw.is_finite() {
                 let rd = mm(&rz(yaw - f.yaw0), &f.rot0);
@@ -1299,7 +1338,10 @@ impl Controller {
             }
             let name = l.name();
             let leg = ["hip", "knee", "ankle", "thigh", "shank"].iter().any(|s| name.contains(s));
-            let knee = self.kind == Kind::Biped && name.contains("knee");
+            let knee = match self.kind {
+                Kind::Biped => name.contains("knee"),
+                Kind::Quadruped => name.contains("shank"),
+            };
             let arm_driven = self.hands.iter().enumerate().any(|(side, _)| {
                 hand_active.get(side).copied().unwrap_or(false)
                     && ["shoulder", "elbow", "wrist", "forearm"].iter().any(|s| name.contains(s))
@@ -1537,6 +1579,9 @@ impl Controller {
         self.telemetry.stance = stance_out;
         self.telemetry.plan = plan_out;
         self.telemetry.foot_fz = foot_fz;
+        self.telemetry.feet_pos = feet_centers.clone();
+        self.telemetry.contact_points =
+            self.feet.iter().map(|f| contact_links.iter().filter(|(l, _)| *l == f.link).count()).collect();
         self.telemetry.steps_taken += steps_taken;
         let _ = (&self.actuated, &self.hips);
         Ok(())
@@ -1565,14 +1610,16 @@ impl Controller {
 }
 
 /// Step the world `dt` seconds with every controller acting each control period.
+///
+/// The control period is always exactly [`CONTROL_DT`] (two world substeps): the call runs whole periods until the
+/// world's clock is within half a period of `time + dt`, so how a caller slices time never changes the motion.
 pub fn step_controlled(world: &mut World, controllers: &mut [Controller], dt: f64) -> R<()> {
-    let n = (dt / CONTROL_DT).round().max(1.0) as usize;
-    let h = dt / n as f64;
-    for _ in 0..n {
+    let end = world.time() + dt;
+    while world.time() + 0.5 * CONTROL_DT < end {
         for c in controllers.iter_mut() {
-            c.update(world, h)?;
+            c.update(world, CONTROL_DT)?;
         }
-        world.step(h)?;
+        world.step(CONTROL_DT)?;
     }
     Ok(())
 }

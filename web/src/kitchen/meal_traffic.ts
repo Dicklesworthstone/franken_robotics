@@ -107,6 +107,8 @@ const MAX_WAIT_S = 20;
 const RECHECK_S = 0.25;
 const ARRIVE_M = 0.12;
 const ROBOT_ARRIVE_M = 0.25;
+/** The workcell's native dock tolerance for a facing-held step out of measured contact. */
+export const SEPARATION_DOCK_M = 0.045;
 /** A route may end this far from a goal its own grid cell does not clear, on a straight line to it [m]. */
 const GOAL_APRON_M = 0.3;
 /** A standing agent that could not make way is not asked again (nor routed through) for this long [s]. */
@@ -424,6 +426,8 @@ interface Track {
   checked: number;
   progressAt: number;
   progressLeft: number;
+  /** Where the robot actually stood when this cook first held for its measured separation. */
+  blockedYield?: { peer: string; at: FloorPoint; since: number };
   /** Failed to get clear when giving way: not asked to make way again before this time. */
   fixedUntil: number;
   /** Index of the next route waypoint not yet passed. */
@@ -581,9 +585,17 @@ export class MealTraffic {
     for (const [id, t] of [...this.tracks]) if (!seen.has(id) && t.plan === null) this.tracks.delete(id);
     const order = [...this.tracks.values()].filter(t => seen.has(t.agent.id)).sort((x, y) => (x.agent.id < y.agent.id ? -1 : 1));
     const handled = new Set<string>();
+    for (const cook of order) {
+      const peer = this.retreatFromStalledRobot(cook, blockers.get(cook.agent.id));
+      if (peer) {
+        handled.add(cook.agent.id);
+        handled.add(peer.agent.id);
+      }
+    }
     // A stationary colleague can arrest the carrier's next step even after the
     // pan has cleared its shelf. Give the measured contact priority over routes.
     for (const carrier of order) {
+      if (handled.has(carrier.agent.id)) continue;
       const crossing = carrier.agent.activity === "crossing" && (carrier.agent.carrying_kg ?? 0) > 0;
       if ((!crossing && carrier.agent.activity !== "withdrawing") || !carrier.plan) continue;
       const blocked = blockers.get(carrier.agent.id);
@@ -648,7 +660,9 @@ export class MealTraffic {
   private arrived(t: Track) {
     const r = t.plan!.route;
     const g = r.length ? r[r.length - 1]! : t.agent.position;
-    return Math.hypot(g[0] - t.agent.position[0], g[1] - t.agent.position[1]) <= stopRadius(t.agent);
+    const tolerance = t.agent.kind === "robot" && t.plan!.facing !== undefined && this.givingWay(t)
+      ? Math.min(SEPARATION_DOCK_M, stopRadius(t.agent)) : stopRadius(t.agent);
+    return Math.hypot(g[0] - t.agent.position[0], g[1] - t.agent.position[1]) <= tolerance;
   }
   private moving(t: Track) {
     if (!t.plan || isProtected(t.agent)) return false;
@@ -921,8 +935,14 @@ export class MealTraffic {
       // A robot counts as there within its stop radius: aim that much further, so it really covers the distance.
       const overshoot = t.agent.kind === "robot" ? stopRadius(t.agent) : 0;
       const d = Math.min(limit, Math.max(1.5 * ARRIVE_M, need - now + this.cell) + overshoot);
-      const q: FloorPoint = [p[0] + away[0] * d, p[1] + away[1] * d];
-      if (this.walk.clear(p, q) && this.footprintClear(t, q, others)) return [q];
+      // A nearby table can exclude the full retreat yet leave room to take the
+      // touching hand off the cook. Preserve the measured normal before trying
+      // a grid detour whose first segment may skim that same torso.
+      const minimum = short && t.agent.kind === "robot" ? 2 * SEPARATION_DOCK_M : d;
+      for (let distance = d; distance >= minimum; distance /= 2) {
+        const q: FloorPoint = [p[0] + away[0] * distance, p[1] + away[1] * distance];
+        if (this.walk.clear(p, q) && this.footprintClear(t, q, others)) return [q];
+      }
     }
     const turnClear = zone(other.agent.id, need, other.agent.footprint);
     const back = this.escape(t, [], this.zonesFor(t).concat(parked), undefined, [turnClear]);
@@ -936,6 +956,32 @@ export class MealTraffic {
     if (!back) return false;
     this.setPlan(peer, "make-way", back, t.agent.id, `separate from ${t.agent.id}`, peer.agent.yaw);
     return true;
+  }
+
+  /** A commanded robot retreat may be pinned at a table corner. If the actual
+   * contact persists without chassis progress, let the cook back off along
+   * their side of that normal, with the parked robot holding its pose. */
+  private retreatFromStalledRobot(cook: Track, blocked: TrafficBlocker | undefined) {
+    const peerId = cook.plan?.waitFor, robot = peerId ? this.tracks.get(peerId) : undefined;
+    const away = peerId && blocked?.away?.[peerId];
+    if (cook.agent.kind !== "person" || cook.agent.activity !== "crossing" || cook.plan?.state !== "hold" ||
+        !robot || robot.agent.kind !== "robot" || robot.agent.activity !== "idle" ||
+        !this.givingWayTo(robot, cook) || !blocked || blocked.fraction >= .98 || !away) {
+      cook.blockedYield = undefined;
+      return;
+    }
+    const [x,y] = robot.agent.position, last = cook.blockedYield;
+    if (!last || last.peer !== robot.agent.id || Math.hypot(x-last.at[0], y-last.at[1]) > STALL_PROGRESS_M) {
+      cook.blockedYield = {peer: robot.agent.id, at: [x,y], since: this.time};
+      return;
+    }
+    if (this.time - last.since < TRAFFIC_STALL_S) return;
+    const back = this.stepBack(cook, robot, away, true);
+    if (!back) return;
+    this.setPlan(cook, "yield", back, robot.agent.id, `back off stopped ${robot.agent.id}`, cook.agent.yaw);
+    this.setPlan(robot, "hold", [robot.agent.position], cook.agent.id, `wait for ${cook.agent.id} to separate`, robot.agent.yaw);
+    cook.blockedYield = undefined;
+    return robot;
   }
 
   /** Keep the carrier stationary until its neighbour has completed the short, facing-held step away. */

@@ -270,7 +270,10 @@ describe('meal traffic decisions with a robot', () => {
     expect(blockers.get(cookId)!.agents).toEqual([robotId]);
     expect(blockers.get(robotId)!.agents).toEqual([cookId]);
     const away = blockers.get(cookId)!.away![robotId]!, opposite = blockers.get(robotId)!.away![cookId]!;
-    expect(away[0] * touch.normal[0] + away[1] * touch.normal[1]).toBeGreaterThan(.9);
+    const floorLength = Math.hypot(touch.normal[0], touch.normal[1]);
+    expect(floorLength).toBeGreaterThan(0);
+    expect(away[0]).toBeCloseTo(touch.normal[0] / floorLength, 10);
+    expect(away[1]).toBeCloseTo(touch.normal[1] / floorLength, 10);
     expect(away[0] * opposite[0] + away[1] * opposite[1]).toBeCloseTo(-1, 8);
     const pos = accepted.carried.produce!;
     const person = staffTrafficAgent(cook, 'crossing');

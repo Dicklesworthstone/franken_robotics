@@ -35,6 +35,7 @@ import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
   convexHull,
   MealTraffic,
+  SEPARATION_DOCK_M,
   solidsFootprint,
   staffTrafficAgent,
   type TrafficActivity,
@@ -1489,7 +1490,7 @@ export class MealWorkcell {
           worker.id,
           [...decision.via, decision.stand].map(([x, y]): Vec3 => [x, y, 0]),
           "Give way to " + traffic!.waitFor,
-          { yaw: heading, toleranceM: 0.045, faceDockOnApproach: decision.facing !== undefined },
+          { yaw: heading, toleranceM: SEPARATION_DOCK_M, faceDockOnApproach: decision.facing !== undefined },
         );
       }
       return;

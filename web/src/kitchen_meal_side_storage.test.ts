@@ -279,6 +279,76 @@ test("the tall cook takes the occupied board aisle around the fitted table witho
   expect(walk(route)).toEqual({ rounded: true, stopped: undefined });
 }, 30_000);
 
+test("the empty tall cook traverses the end of the prep row occupied by Optimus before taking the knife", async () => {
+  const { b, cell, controller, contacts, props } = await startColdStores("hybrid");
+  const cookId = "chef-line", robotId = "optimus-01", dt = 1 / 32;
+  // The camera-clock shift held these two professionals at the southeast corner of prep table 4.
+  const cookStart = { x: 7.6887874744, y: 13.191746048, yaw: 3.0969045153 };
+  const robotStart = { x: 7.0953930977, y: 13.4986095845, yaw: .2207429128 };
+  for (const [id, x, y, yaw] of [
+    [robotId, robotStart.x, robotStart.y, robotStart.yaw],
+    ["g1-01", 13.5628814, 7.0257671, .2689782],
+    ["quad-arm-01", 13.1659223, 9.3950545, -.4119296],
+  ] as const) {
+    const robot = controller.robots.find(r => r.id === id)!;
+    robot.pose.t = [x,y,0];
+    robot.yaw_rad = yaw;
+    robot.pose.q = [0,0,Math.sin(yaw / 2),Math.cos(yaw / 2)];
+    cell["waiting"].set(id, [x,y]);
+  }
+  for (const job of ["board-setup", "base", "water", "produce", "beans", "dry", "wash", "board", "soup-water"] as const) {
+    b.completed.add(job);
+  }
+  b.lots.produce.at = "board";
+  b.lots.beans.at = b.lots.base.at = "soup";
+  b.lots["dry-pasta"].at = "pasta";
+  b.assignments.set(cookId, { id: "knife", station: "board", phase: "collect", progress: 0, worker: cookId });
+  props.update(b);
+  const crew = new KitchenStaffCrew(staff);
+  crew.dispatch({ staff_id: cookId, preset: "p95", seq: 1, at: cookStart, goal: cookStart, activity: "walk" });
+  const prep = { x: 13.5297375, y: 5.56188368, yaw: -1.5385450 };
+  crew.dispatch({ staff_id: "chef-prep", preset: "p50", seq: 1, at: prep, goal: prep, activity: "walk" });
+  cell["waiting"].set("chef-prep", [prep.x, prep.y]);
+  cell["crew"] = crew;
+  cell["people"] = crew.frames();
+  let packet = controller.snapshot();
+  cell.beforeStep(dt, packet);
+  const traffic = cell["traffic"]!, cookTrack = traffic["tracks"].get(cookId)!, robotTrack = traffic["tracks"].get(robotId)!;
+  const blockedRoute: FloorPoint = [7.05, 14.05];
+  traffic["setPlan"](cookTrack, "hold", [[cookStart.x, cookStart.y]], robotId, "optimus-01 stepping clear", cookStart.yaw);
+  traffic["setPlan"](robotTrack, "make-way", [blockedRoute], cookId, "separate from chef-line", robotStart.yaw);
+  cell["yieldBays"].set(robotId, blockedRoute);
+  const neutral = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
+  let passed = false, yieldedOnContact = false, separationM = 0;
+  for (let tick = 0; tick < 32 * 27 && !passed; tick++) {
+    cell.beforeStep(dt, packet);
+    packet = controller.step(dt, neutral);
+    cell.afterStep(packet);
+    const cook = crew.frames().find(person => person.staff_id === cookId)!;
+    if (tick === 0) {
+      const hit = contacts.last!.agents.get(robotId)!.contacts.find(c =>
+        c.a.link === "right.hand.thumb.ip" && c.b.agent === cookId && c.b.link === "torso_lower");
+      if (!hit) throw new Error("The registered right thumb did not meet the P95 torso");
+      const length = Math.hypot(hit.normal[0], hit.normal[1]);
+      const away: FloorPoint = [hit.normal[0] / length, hit.normal[1] / length];
+      expect(traffic["separateWaitingPeer"](cookTrack, robotTrack, [-away[0], -away[1]])).toBe(true);
+      const goal = traffic.current(robotId)!.route[0]!;
+      const dx = goal[0] - robotTrack.agent.position[0], dy = goal[1] - robotTrack.agent.position[1];
+      const distance = Math.hypot(dx, dy);
+      expect((dx * away[0] + dy * away[1]) / distance).toBeGreaterThan(.99999);
+      expect(distance).toBeGreaterThan(.09);
+      expect(distance).toBeLessThan(.25);
+      expect(traffic.waitingForSeparation(cookId)).toBe(true);
+    }
+    yieldedOnContact ||= traffic.current(cookId)?.reason === "back off stopped optimus-01";
+    if (yieldedOnContact) separationM = Math.max(separationM, cook.root.x - cookStart.x);
+    passed = cook.root.x < 5.8 && cook.root.y > 12.38;
+  }
+  expect(yieldedOnContact).toBe(true);
+  expect(separationM).toBeGreaterThan(.12);
+  expect(passed).toBe(true);
+}, 75_000);
+
 test("the fitted combi door catches a shallow caddy bail and seals around the fully inserted caddy", async () => {
   const { controller, contacts, props, cadFleet } = await startColdStores("human");
   const frame = controller.snapshot(), caddy = props.cargo.get("side-dressing")!;

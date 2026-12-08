@@ -90,6 +90,38 @@ test('a 150 ms Optimus reach catches the forearm crossing its own chest between 
   expect(move(clear, outward).fraction).toBe(1);
 });
 
+test('a wrist swinging above the sink stops at the vertical faucet even when its endpoint chord clears it', () => {
+  const reach = .55, handRadius = .020, spoutRadius = .015, skin = .0015;
+  const root = planarPose(0, 0, 0), hand: SolidShape = {kind: 'sphere', c: [0, 0, 0], r: handRadius};
+  const frames = [{id: 'base', parent: -1}, {id: 'shoulder', parent: 0}, {id: 'wrist', parent: 1}];
+  const at = (t: number) => {
+    const yaw = (t - .5) * Math.PI / 2;
+    const shoulder: RigidPose = {p: [0, 0, 1], q: quatFromYaw(yaw)};
+    return {base: root, shoulder, wrist: composePose(shoulder, planarPose(reach, 0, 0))};
+  };
+  const start = at(0), end = at(1);
+  const swing = (fixtureX: number, curved: boolean) => {
+    const spout: SolidShape = {kind: 'cylinder', c: [fixtureX, 0, 1], halfHeight: .1, rTop: spoutRadius, rBottom: spoutRadius};
+    const world = new SpatialContactWorld({skin_m: skin, slideIterations: 0});
+    world.addFixture('sink', [{node: 'faucet', shape: spout}]);
+    world.registerAgent({id: 'arm', kind: 'robot', frames: curved ? frames : undefined, links: [{id: 'wrist', shapes: [hand]}]});
+    world.setAgentPose('arm', root, start);
+    return world.resolve([{id: 'arm', root: {from: root, to: root}, links: {
+      base: {from: root, to: root}, shoulder: {from: start.shoulder, to: end.shoulder}, wrist: {from: start.wrist, to: end.wrist},
+    }}]).agents.get('arm')!;
+  };
+  expect(swing(reach, false).fraction).toBe(1);
+  const hit = swing(reach, true), contact = hit.contacts.find(c => c.b.node === 'faucet');
+  const firstTouch = .5 - 2 * Math.asin((handRadius + spoutRadius + skin) / (2 * reach)) / (Math.PI / 2);
+  expect(hit.fraction).toBeCloseTo(firstTouch, 2);
+  expect(contact?.b.fixture).toBe('sink');
+  const p = at(hit.fraction).wrist.p;
+  const actualGap = Math.hypot(p[0] - reach, p[1]) - handRadius - spoutRadius;
+  expect(actualGap).toBeGreaterThan(0);
+  expect(contact!.gap_m).toBeCloseTo(actualGap, 6);
+  expect(swing(reach + .06, true).fraction).toBe(1);
+});
+
 test('the drawn neighbours of every Optimus proximal finger have clearance throughout independent flexion', () => {
   const body = makers.optimus!(false), point = new Vector3();
   for (const side of ['left', 'right']) {
@@ -1602,6 +1634,54 @@ beforeAll(async () => {
   kitchen = new SpatialContactWorld();
   const ids = kitchen.addFixturesFromGltf(glb.scene);
   expect(ids.length).toBeGreaterThan(70);
+});
+
+test('the released Optimus ring clears the surveyed sink facet and detects an actual cut from either side', async () => {
+  const link = makers.optimus!(false).links.find(l => l.name === 'left.hand.ring.pip')!;
+  const pin = bodyLinkShapes(link)[0]!;
+  assert(pin.kind === 'cylinder');
+  const loader = new GLTFLoader();
+  const donor = await loader.parseAsync(await Bun.file(new URL(`${asset}.glb`, import.meta.url)).arrayBuffer(), '');
+  const hardware = await loader.parseAsync(await Bun.file(new URL('../static/kitchen/fixtures/equipment_contacts.glb', import.meta.url)).arrayBuffer(), '');
+  const {installEquipmentContacts} = await import(new URL('../static/kitchen/equipment.mjs', import.meta.url).href);
+  installEquipmentContacts(donor.scene, manifest, hardware.scene);
+  const fitted = new SpatialContactWorld();
+  fitted.addFixturesFromGltf(donor.scene);
+  const steel = fitted.fixtureSolids('fx_veg_sink_prep_1').find(s => s.shape === 1486)!.solid;
+  assert(steel.kind === 'hull' && steel.points.length === 3);
+  const p: RigidPose = {p: [2.0964874882654794,18.758656003422093,.9568458474516004],
+    q: [.2763812951734871,-.16810816216815974,.8056968324126508,.4961911322574096]};
+  // Even the entire enclosing sphere sits above every vertex of this 1.14-m steel triangle.
+  const radius = Math.hypot(pin.halfHeight, Math.max(pin.rTop, pin.rBottom));
+  expect(p.p[2] - radius - Math.max(...steel.points.map(v => v[2]))).toBeGreaterThan(.0044);
+  const centroid = steel.points.reduce((sum, v) => sum.add(new Vector3(...v)), new Vector3()).multiplyScalar(1/3);
+  const crossing: RigidPose = {p: centroid.toArray(), q: p.q};
+  for (const points of [steel.points, [...steel.points].reverse()]) {
+    const face: SolidShape = {...steel, points};
+    const query = (pose: RigidPose) => [solidGap(pin,pose,face,null), solidGap(face,null,pin,pose)];
+    for (const result of query(p)) {
+      expect(result.coresOverlap).toBe(false);
+      expect(result.gap).toBeGreaterThan(.00484);
+      expect(result.gap).toBeLessThan(.005);
+      expect(new Vector3(...result.pa).distanceTo(new Vector3(...result.pb))).toBeCloseTo(result.gap, 8);
+    }
+    // The triangle's own centroid is strictly inside the pin in this second pose.
+    // This common interior point is independent of the facet winding and of GJK.
+    for (const result of query(crossing)) {
+      expect(result.coresOverlap).toBe(true);
+      expect(result.gap).toBeLessThan(-.005);
+    }
+  }
+  const world = new SpatialContactWorld({skin_m: .0005, slideIterations: 0});
+  world.addFixture('sink', [{shape: steel}]);
+  world.registerAgent({id: 'hand', kind: 'robot', planar: false, links: [{id: link.name, shapes: [pin]}]});
+  world.setAgentPose('hand', p, {[link.name]: p});
+  const move = {from: p, to: crossing};
+  const accepted = world.resolve([{id: 'hand', root: move, links: {[link.name]: move}}]).agents.get('hand')!;
+  expect(accepted.fraction).toBeGreaterThan(0);
+  expect(accepted.fraction).toBeLessThan(1);
+  expect(accepted.contacts[0]?.b.fixture).toBe('sink');
+  expect(solidGap(pin, accepted.links[link.name]!, steel, null).gap).toBeGreaterThanOrEqual(0);
 });
 
 function sweepVessel(world: SpatialContactWorld, id: string, shapes: SolidShape[], from: Vec3, to: Vec3) {

@@ -949,6 +949,18 @@ function cross3(a: Vec3, b: Vec3): Vec3 {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
+function triangleNormal(shape: Convex, pose: RigidPose | null): Vec3 | undefined {
+  const p = shape.pts;
+  if (p?.length !== 9) return;
+  const e: Vec3 = [p[3]! - p[0]!, p[4]! - p[1]!, p[5]! - p[2]!];
+  const f: Vec3 = [p[6]! - p[0]!, p[7]! - p[1]!, p[8]! - p[2]!];
+  const n = cross3(e, f), length = Math.hypot(...n);
+  if (!length) return;
+  n[0] /= length; n[1] /= length; n[2] /= length;
+  if (pose) qRot(pose.q, n[0], n[1], n[2], n);
+  return n;
+}
+
 function gapBetween(gjk: Gjk, A: Convex, PA: RigidPose | null, B: Convex, PB: RigidPose | null, out: GapResult) {
   const pa: number[] = [0, 0, 0], pb: number[] = [0, 0, 0];
   let d = gjk.distance(A, PA, B, PB, pa, pb);
@@ -959,10 +971,27 @@ function gapBetween(gjk: Gjk, A: Convex, PA: RigidPose | null, B: Convex, PB: Ri
       const lower = gapAlong(A, PA, B, PB, n, out).gap;
       if (lower + A.radius + B.radius >= d - 1e-8) break;
       if (lower > best) { best = lower; bestNormal = n; }
+      let seed = n;
+      if (attempt === 0 && (A.pts?.length === 9 || B.pts?.length === 9)) {
+        // For a long, thin facet a nearly correct simplex point can give a
+        // very poor normal. Its own face can prove separation in either order.
+        const ca = PA ? transformPoint(PA, A.bc) : A.bc, cb = PB ? transformPoint(PB, B.bc) : B.bc;
+        const ab: Vec3 = [ca[0] - cb[0], ca[1] - cb[1], ca[2] - cb[2]];
+        for (const face of [triangleNormal(A, PA), triangleNormal(B, PB)]) {
+          if (!face) continue;
+          if (dot3(ab, face) < 0) { face[0] *= -1; face[1] *= -1; face[2] *= -1; }
+          const separation = gapAlong(A, PA, B, PB, face, out).gap;
+          if (separation > 0 && separation > best) {
+            best = separation;
+            bestNormal = seed = face;
+          }
+        }
+      }
       // The simplex distance is an upper bound. Restart along the measured
       // direction when its plane misses the closest faces (as on the wrist cuff).
       if (attempt === 2) return gapAlong(A, PA, B, PB, bestNormal, out);
-      d = gjk.distance(A, PA, B, PB, pa, pb, attempt === 0 ? n : [n[1], -n[0], n[2]]);
+      d = gjk.distance(A, PA, B, PB, pa, pb, attempt === 0 ? seed : [n[1], -n[0], n[2]]);
+      if (d <= 1e-12 && best > 0) return gapAlong(A, PA, B, PB, bestNormal, out);
       if (d <= 1e-12 || !gjk.needsPlaneCheck) break;
     }
   }
@@ -1808,7 +1837,7 @@ export class SpatialContactWorld {
       this.runPass(pass, 0, stats);
       for (const g of pass.groups) {
         const hit = curves.get(g.id);
-        // A fixture or another worker may stop this actor before its own arm reaches the chest.
+        // The simultaneous sweep may stop the robot before its articulated contact.
         if (hit && g.s === hit.toi) {
           g.contacts.push(hit);
           pass.found.push(hit);
@@ -2035,8 +2064,8 @@ export class SpatialContactWorld {
     return {bodies, groups, found: [] as ContactPoint[]};
   }
 
-  /** Check large joint turns against the same self-pairs as the main sweep. A distal link's
-   * centre follows its upstream hinges; interpolating its world endpoints cuts across that arc. */
+  /** A distal link follows its upstream hinges. Check that curve against the robot
+   * itself and the fixed kitchen geometry, including vessels resting on a fixture. */
   private jointArcContact(proposal: AgentProposal, frames: NonNullable<ContactAgentDef['frames']>, stats: ContactStats) {
     // The relative change of a joint cannot exceed the sum of its parent's and child's world turns.
     if (!frames.some(f => {
@@ -2071,25 +2100,27 @@ export class SpatialContactWorld {
       for (const [j, f] of frames.entries()) if (actor.links.has(f.id)) links.set(f.id, {from: before[j]!, to: after[j]!});
       const motion = {root: proposal.root, links, carried: new Map<string, LinkMotion>()};
       const sub = this.buildPass([id], () => motion, mover, stats);
-      this.runPass(sub, 0, stats, true);
-      return sub.groups[0]!;
+      const first = this.runPass(sub, 0, stats, false);
+      return {group: sub.groups[0]!, fixture: first?.pair.solid};
     };
     let before = frames.map(f => proposal.links[f.id]!.from);
     for (let i = 1; i <= pieces; i++) {
-      const after = configuration(i / pieces), group = sweep(before, after);
+      const after = configuration(i / pieces), {group, fixture} = sweep(before, after);
       if (group.s < 1) {
         const hit = group.contacts.find(c => c.toi === group.s)!;
         // The first impact was on a chord of this substep. Re-sweep the shortened FK
         // configuration before accepting it. Keep the preceding clear sample if it does not converge.
         let s = group.s, fitted = before;
         for (let retry = 0; s > 0 && retry < 3; retry++) {
-          const trial = configuration((i - 1 + s) / pieces), accepted = sweep(before, trial);
+          const trial = configuration((i - 1 + s) / pieces), accepted = sweep(before, trial).group;
           if (accepted.s === 1) { fitted = trial; break; }
           s *= accepted.s * (retry === 0 ? .999 : .5);
         }
         if (fitted === before) s = 0;
-        const a = actor.links.get(hit.a.link!)![hit.a.shape!]!, b = actor.links.get(hit.b.link!)![hit.b.shape!]!;
-        const pa = fitted[frames.findIndex(f => f.id === hit.a.link)]!, pb = fitted[frames.findIndex(f => f.id === hit.b.link)]!;
+        const a = actor.links.get(hit.a.link!)![hit.a.shape!]!;
+        const b = fixture ?? actor.links.get(hit.b.link!)![hit.b.shape!]!;
+        const pa = fitted[frames.findIndex(f => f.id === hit.a.link)]!;
+        const pb = fixture ? null : fitted[frames.findIndex(f => f.id === hit.b.link)]!;
         const g: GapResult = {gap: 0, coresOverlap: false, n: [0,0,1], pa: [0,0,0], pb: [0,0,0]};
         gapBetween(this.gjk, a.cv, pa, b.cv, pb, g);
         return {...hit, ...this.touchContact(a, b, g, Boolean(hit.compliant)), toi: (i - 1 + s) / pieces, pass: 0};
@@ -2099,7 +2130,7 @@ export class SpatialContactWorld {
   }
 
   /** Time-ordered events for one pass; sets each group's executed fraction. */
-  private runPass(pass: {bodies: Body[]; groups: Group[]; found: ContactPoint[]}, passIndex: number, stats: ContactStats, selfOnly = false) {
+  private runPass(pass: {bodies: Body[]; groups: Group[]; found: ContactPoint[]}, passIndex: number, stats: ContactStats, reportOverlaps = true) {
     const {bodies, groups} = pass;
     stats.passes++;
     const staticPairs: ShapePair[][] = groups.map(() => []);
@@ -2108,7 +2139,7 @@ export class SpatialContactWorld {
     const candidates: number[] = [];
 
     // Broad phase against the fixtures: moving yielding groups only (kinematic ones pass through fixtures).
-    for (let bi = 0; !selfOnly && bi < bodies.length; bi++) {
+    for (let bi = 0; bi < bodies.length; bi++) {
       const body = bodies[bi]!;
       const g = groups[body.group]!;
       if (!g.moving || g.kinematic) continue;
@@ -2194,7 +2225,7 @@ export class SpatialContactWorld {
 
     // Pairs whose cores already crossed when the pass began are reported, with their depth and exit direction. They
     // block only a motion that would take them deeper.
-    if (passIndex === 0 && !selfOnly) {
+    if (passIndex === 0 && reportOverlaps) {
       const report = (pair: ShapePair) => {
         if (!pair.sep) return;
         const body = bodies[pair.bi]!;
@@ -2218,6 +2249,7 @@ export class SpatialContactWorld {
       for (const list of dynamicPairs.values()) list.forEach(report);
     }
 
+    let first: Event | undefined;
     for (let guard = 0; guard < 4 * groups.length + 8; guard++) {
       let best: Event | null = null;
       let bestIsStatic = true;
@@ -2239,6 +2271,7 @@ export class SpatialContactWorld {
       }
       if (!best) break;
       const ev: Event = best;
+      first ??= ev;
       const bestKind = bestIsStatic ? 'static' : 'pair';
       stats.events++;
       const stopped: number[] = [];
@@ -2286,6 +2319,7 @@ export class SpatialContactWorld {
         }
       }
     }
+    return first;
   }
 
   private contactFor(ev: Event, bodies: Body[], passIndex: number): ContactPoint {

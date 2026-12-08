@@ -6,7 +6,7 @@ priority: 1
 milestone: "M2"
 labels: ["m2", "worldmodel", "frob-worldmodel", "nexar", "renderset", "franken_threed", "viewer", "frontier", "test"]
 parent: "WP-83"
-deps: ["UWM-01", "UWM-02", "UWM-08", "VERBS-wm", "NWM-REF", "N14-KA", "N32b-13", "N32b-44", "N33a-07", "N33c-09", "STD-E2E", "STD-TEST"]
+deps: ["UWM-01", "UWM-02", "UWM-08", "VERBS-wm", "NWM-REF", "N14-KA", "N32b-13", "N32b-44", "N33a-07", "N33b-01", "N33c-09", "STD-E2E", "STD-TEST"]
 needs: []
 related: ["UWM-04", "UWM-09", "UWM-10", "BET-WM-01", "N33c-24", "FD-F3D-01", "N32b-10", "N20a-28", "N19b-23", "N19b-24", "N19bp2-01", "BD-420", "BD-421", "N14b-03", "ZOO-ackermann", "N33a-02"]
 gates: []
@@ -28,7 +28,8 @@ The plan's own pixels come late. FACT (bead graph):
 
 FrankenThreeD (`FD-F3D` in `franken-stack.lock`, posture `pattern` and `subprocess`, `cargo = "never"`) exists now. It is already the planned optional renderer route of the replay page (`N32b-13`'s hook, pilot `N33c-24`, gate `INT-F3D-01`). FACT (its README and renderer docs at the pin):
 - It routes an ordinary Three.js r186 app's `WebGPURenderer` to its own WebGPU backend for an admitted feature subset, and fails explicitly on anything outside it.
-- The subset covers PBR materials, shadows, environment maps, fog, glTF loading with skinning, and tone mapping.
+- The subset covers PBR materials, shadows, environment maps, fog, skinned meshes and tone mapping.
+- On a host without a WebGPU adapter, a routed constructor builds the stock Three.js renderer instead ("exact-backend compatibility, not new-renderer execution"). So a frame from the route is not necessarily drawn by FrankenThreeD's backend, and the capture must check which backend drew it.
 - It runs only in a browser, and evidence so far comes from headless Chromium on a software rasterizer.
 - It has no native offscreen path; no lens, rolling-shutter, motion-blur or sensor-noise model; and no published frame rate.
 - It promises no bit-identical GPU results.
@@ -63,7 +64,7 @@ In:
     - `f3d`: FrankenThreeD's `node tools/ingest/cli.mjs <app.html> --build-app <out> --route-webgpu-renderer --pack-html <set.html>`, run as a subprocess in its own checkout at the lock's revision.
 - Frozen inputs in `fixtures/wm/renderset/`:
   - `families.toml`;
-  - `camera.toml`;
+  - `camera.toml`: mount pose, field of view, wheelbase L, and the target model's input facts `width`, `height`, `fps_num`, `fps_den`, `num_frames` and `frame_stride`, copied from that model's `wm.load` manifest (`UWM-01`'s `input.*`) and recorded in the set manifest, so a set is rendered for one model's window;
   - `degrade.toml`;
   - the procedural asset kit `kit/`, generated in code: a road plane with a lane-marking texture, box cars and capsule pedestrians;
   - `assets.toml`, one licence record per optional public asset.
@@ -82,14 +83,14 @@ Out:
 
 ## Technical approach
 
-1. **Plan: families and exact labels** (`frob wm render-set plan --families <file> --camera <file> --seed <u64> --out <dir>`).
+1. **Plan: families and exact labels** (`frob wm render-set --mode plan --families <file> --camera <file> --seed <u64> --out <dir> --key <k> --json`).
    - **Families:**
      - `cruise`: straight, v ∈ {2, 4, …, 40} m/s.
      - `turn`: v ∈ {5, 10, 15, 20} m/s with steer δ, radius R = L/tan δ (`KA-266`'s formula, wheelbase L from `camera.toml`).
      - `brake`: v₀ ∈ {10, 15, 20, 25} m/s, a_x ∈ {−2, −4, −6, −8} m/s², clamped at the stop.
-     - `hazard`: a cruise with one crossing actor (car or pedestrian) on a constant-velocity path whose time to collision (TTC) is one of {1, 2, 3, 4, 6} s.
+     - `hazard`: a cruise with one crossing actor (car or pedestrian) on a constant-velocity path whose time to collision (TTC) is one of {1, 2, 3, 4, 6} s. TTC is the first time the actor's footprint enters the ego's swept corridor (ego width plus a frozen margin) with both velocities held constant. For an actor crossing perpendicularly at speed u from lateral offset y₀ toward a corridor of half-width w, while the ego at speed v is a distance x₀ from the crossing line, the actor enters at t = (|y₀| − w − r_a)/u (r_a the actor's radius); the plan places it so that this time equals the ego's arrival x₀/v and the TTC value. The collinear case (an actor standing 30 m ahead of an ego at 15 m/s) gives x₀/v = 2 s.
      - `static`: a cruise with no actor and no time input, used by the identity checks.
-   - **Kinematics** are computed in `f64`, in one fixed operation order. Arc length is s_k = (v·k)/f with f the manifest frame rate; the pose is the closed-form arc of s_k at radius R (a line when δ = 0).
+   - **Kinematics** are computed in `f64`, in one fixed operation order. Arc length is s_k = (v·k)/f with f = `fps_num`/`fps_den` from `camera.toml`; the pose is the closed-form arc of s_k at radius R (a line when δ = 0).
    - **Labels** per frame: pose, v, yaw rate ψ̇ = v/R, curvature κ, a_x, a_y = v²κ, actor poses, TTC, family and factor values.
    - **Feasibility:** combinations with |a_y| > 0.9·g, where g = 9.80665 m/s² (UWM-01's constant), are not planned and are logged as `infeasible`.
    - The plan is deterministic: the same inputs and seed give the same bytes.
@@ -100,13 +101,15 @@ Out:
    - The pair table is part of the plan.
 3. **Scene app and routes.**
    - `scene.mjs` builds the scene from the plan and the kit with fixed render settings:
-     - canvas at the manifest resolution;
+     - canvas at `camera.toml`'s `width` × `height`;
      - device pixel ratio 1 and antialiasing off;
      - no random source;
      - no time input except the plan's scene time.
-   - The capture driver awaits `window.__frobRenderSet.render(k)`, which resolves once frame `k` is drawn, then reads the pixels back.
-   - Both routes draw the same scene app.
-   - On a feature outside FrankenThreeD's admitted subset, the `f3d` subprocess exits non-zero. The set records `route = "f3d"`, `f3d_refused = "<feature>"` and no frames. It never falls back silently.
+   - The plan is inlined into the page as a JSON script block before packing, with its digest recorded; nothing is fetched (`N32b-44`'s launcher loads `file://` pages with networking off).
+   - The capture driver awaits `window.__frobRenderSet.render(k)`, which resolves once frame `k` is drawn, then reads the pixels back and writes them as raw RGBA8 with a JSON header (`frob.wm.rawframe/1`: width, height, frame index, route, backend). No PNG is written, so the Rust side needs no image decoder: `import` reads the raw frames with a bounded reader (header ≤ 4 KiB, byte count = width × height × 4 exactly).
+   - Both routes build the same scene graph. `scene.mjs` builds it renderer-agnostically and a small per-route shim constructs the renderer: `WebGLRenderer` from the vendored r186 bundle for `plain`, `WebGPURenderer` from `three.webgpu.js` for `f3d`. The shim fixes tone mapping, output colour space and exposure to the same values on both routes. Each set records the scene-graph digest (the serialised graph after load, before the first draw), and the two routes' digests for one plan must be equal.
+   - On a feature outside FrankenThreeD's admitted subset, the `f3d` subprocess exits non-zero. The set records `route = "f3d"`, `f3d_refused = "<feature>"` and no frames.
+   - The capture driver reads back which backend drew each frame (`backend = "f3d-webgpu"` or `"source-fallback"`, from the route's own report). If any frame of an `f3d` set was drawn by the source renderer, for example because the software rasterizer offers no WebGPU adapter, the set records `f3d_unavailable = "<reason>"` and no frames. The route never falls back silently.
 4. **Capture.**
    - `N32b-44`'s launcher checks the binary hash, turns networking off, forces the software rasterizer and opens a fresh profile.
    - Each set records:
@@ -114,16 +117,16 @@ Out:
      - the platform;
      - the route and the FrankenThreeD revision;
      - the scene-app and kit digests.
-   - Motion blur: frame `k` is the average of `S` sub-frame captures at evenly spaced times inside the exposure. `S = 1` means no blur.
-5. **Import and degradation** (`frob wm render-set import --frames <dir> --plan <dir> --degrade <file> --out <dir>`; Rust).
+   - Motion blur: frame `k` is the average of `S` sub-frame captures at evenly spaced times inside the exposure. `S = 1` means no blur. Sub-frames are kept as captured; they are averaged on import.
+5. **Import and degradation** (`frob wm render-set --mode import --frames <dir> --plan <dir> --degrade <file> --out <dir> --key <k> --json`; Rust).
    - Each step is optional, and its parameters are recorded:
      - the sub-frame average;
-     - Brown–Conrady radial distortion r_d = r(1 + k₁r² + k₂r⁴), applied by inverse map with bilinear resampling;
+     - Brown–Conrady radial distortion r_d = r(1 + k₁r² + k₂r⁴). For each output pixel at distorted radius r_d, the undistorted radius r is found by safeguarded Newton iteration (Newton steps kept inside a bisection bracket, stop at |Δr| ≤ 1e-12), which converges because a (k₁, k₂) whose polynomial is not strictly increasing on the image's radius range is refused before any frame is read (`FROB-REF-802`, naming the field); the source is then sampled bilinearly;
      - keyed Poisson–Gaussian sensor noise, with key BLAKE3(set seed ‖ clip id ‖ k).
-   - Computation is in `f64`, then round-half-even to `u8`.
-   - Each clip is written as a `uint8` array of shape (T, H, W, 3) through `UWM-01`'s `.npy` codec.
+   - The steps run in `f64` in the order average, distortion, noise, with one final round-half-even to the integers 0..255.
+   - Each clip is written as an `<f4` array of shape (T, H, W, 3) holding those integers, through `UWM-01`'s `.npy` codec, whose dtype allowlist is `<f4` and `<f8`. The integers 0..255 are exact in `<f4`, so a cast back to `u8` is lossless.
    - The set's `DatasetScope` is `synthetic`. Its licence set is the union of the asset licences, so `UWM-01`'s `WmMark` joins them into everything derived.
-6. **Checks** (on import, and again by `frob wm render-set check <set>`). Each refuses with `FROB-REF-519` and the reason shown:
+6. **Checks** (on import, and again by `frob wm render-set --mode check <set> --key <k> --json`). Each refuses with `FROB-REF-519` and the reason shown:
    - frame count differs from the plan: `frame-count`;
    - a label row or timestamp is misaligned: `label-misaligned`;
    - a renderer identity field is missing: `missing-identity`;
@@ -135,7 +138,7 @@ Out:
 7. **Reproducibility record** (measured, never assumed; recorded as FACT on the set).
    - `bytes_reproducible_same_host`: a frozen sample of frames, re-rendered in a fresh session on the same platform.
    - `bytes_reproducible_cross_platform`: the same sample on the second platform of `tools/browsers.lock`, when that platform is available.
-   - `pose_identity_bytes`: in a `static` clip, frame k at speed 2v is byte-identical to frame 2k at speed v. The poses are equal in `f64` by construction, because (2v·k)/f = (v·2k)/f exactly.
+   - `pose_identity_bytes`: in a `static` clip with `S = 1`, the raw capture of frame k at speed 2v is byte-identical to the raw capture of frame 2k at speed v (before any degradation step, whose noise key depends on the clip and k). The poses are equal in `f64` by construction, because (2v·k)/f = (v·2k)/f exactly.
 
    A set whose same-host flag is false may still be read as a plain dataset, but its pairs are refused (`pair-noise-floor`). The identity of a set is its digest, whether or not it can be regenerated.
 8. **Consumers, run by the e2e script on a render set** (`source = "render:<set digest>"`; no claim about real clips, which is `UWM-09`'s job):
@@ -150,7 +153,7 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `wm.render-set plan` is deterministic and its labels match their closed forms:
+- [ ] `wm.render-set --mode plan` is deterministic and its labels match their closed forms:
       - turn radius L/tan δ to 1e-9 relative (`KA-266`; L = 2.70 m, δ = 5° gives R = 30.861141 m);
       - braking from 20 m/s at −5 m/s² stops in 40.000000 m and 4.000000 s;
       - an actor 30 m ahead of an ego at 15 m/s gives TTC = 2.000000 s;
@@ -162,7 +165,7 @@ Out:
       - averaging constant sub-frames {0, 4, 8, 12} gives 6;
       - noise is reproducible under one key and changes under another.
 - [ ] Every check in step 6 refuses its planted case with `FROB-REF-519` and the stated reason. A short clip is refused by `wm.infer` with 515.
-- [ ] Both routes render the CI set on the pinned browser, or the `f3d` route records `f3d_refused` without frames.
+- [ ] Both routes render the CI set on the pinned browser with equal scene-graph digests, or the `f3d` route records `f3d_refused` or `f3d_unavailable` without frames; an `f3d` set never holds a frame whose backend is `source-fallback`.
 - [ ] The reproducibility record carries the three measured flags with the browser, platform and route identities.
 - [ ] The manifest carries scope `synthetic` and the joined licence set.
 - [ ] `cargo xtask check-deps` (`N33c-09`) passes with no FrankenThreeD crate in any graph.
@@ -182,6 +185,10 @@ Unit tests in `crates/frob-worldmodel/tests/renderset.rs`, names fixed:
 - `renderset_stride_poses_equal_exactly`: f64 equality over 20,000 random (v, f, k).
 - `renderset_degrade_identity_chain_is_byte_identity`
 - `renderset_distortion_known_point`
+- `renderset_distortion_inverse_round_trip`: forward then Newton inverse returns r within 1e-9 over r ∈ [0, r_max] for the frozen k₁, k₂; a non-monotone (k₁, k₂) is refused.
+- `renderset_frames_are_exact_f4_integers`: an imported clip read back through `UWM-01`'s codec and cast to `u8` equals the rounded `f64` result byte for byte.
+- `renderset_rawframe_reader_bounds`: a header over 4 KiB, a byte count not equal to width × height × 4, and a frame index out of order are each refused.
+- `renderset_camera_copies_model_input_facts`: `camera.toml`'s window, rate, stride and size equal the target manifest's `input.*`, and a mismatch is refused by `UWM-09`'s check as that bead states.
 - `renderset_motion_blur_average_exact`
 - `renderset_noise_keyed_reproducible_and_key_sensitive`
 - `renderset_import_refuses_frame_count_519`
@@ -190,7 +197,7 @@ Unit tests in `crates/frob-worldmodel/tests/renderset.rs`, names fixed:
 - `renderset_asset_without_licence_519`
 - `renderset_pair_noise_floor_519`: negative control, a planted 1-LSB jitter in a re-rendered base.
 - `renderset_scope_synthetic_and_licences_join`
-- `renderset_has_no_sensor_or_policy_path`: `cargo metadata` shows that `frob-worldmodel` depends on no sensing, control or simulation crate, and no public function returns an observation type.
+- `renderset_has_no_sensor_or_policy_path`: `cargo metadata` shows that `frob-worldmodel` depends on no sensing, control or simulation crate and on no image-decoding crate, and no public function returns an observation type.
 - `renderset_dynamic_ego_labels_from_transcript`: switch-over test, from M3.
 
 Node tests: `tools/wm_render/tests/*.test.mjs`. The scene app draws the same pixels for the same plan in one session, and the capture driver refuses a binary whose hash differs from the lock.
@@ -201,7 +208,8 @@ E2E: `scripts/e2e/wm_render_set.sh`.
 - Steps, each one NDJSON line with the step name, input digests, command, exit code and outcome:
   - `plan`
   - `capture-plain`
-  - `capture-f3d` (or `f3d-refused`)
+  - `capture-f3d` (or `f3d-refused` or `f3d-unavailable`)
+  - `scene-graph-digests-equal`
   - `import`
   - `check`
   - `pose-identity`
@@ -221,7 +229,7 @@ E2E: `scripts/e2e/wm_render_set.sh`.
 - **Rules.**
   - The four "is not" rules of the Background bind everything this bead writes. A render set never feeds a simulation, and nothing here is described as photorealistic.
   - FrankenThreeD stays a subprocess in its own checkout, on its own lockfile. `cargo = "never"` holds.
-- **First use is M2, earlier than the lock row's `first_needed = "M3"`.** This use's admission record states its first use. The lock row follows `N33a-02`'s rule for a sibling's first use.
+- **First use is M2, earlier than the lock row's `first_needed = "M3"`** (FACT: `franken-stack.lock` and `N33a-02` say M3 for `FD-F3D`). This bead changes the lock row's `first_needed` to `"M2"` in the same commit as its admission record, and `N33b-01`'s consistency test of the lock against the admissions must pass.
 - **Gaps of the route are handled here or measured, not hidden.**
   - Lens distortion, motion blur and sensor noise come from step 5.
   - Rolling shutter and video compression are not modelled. HYPOTHESIS: dashcam compression is part of the gap. `UWM-09` measures the total gap, and an ablation over the degradation steps is cheap.

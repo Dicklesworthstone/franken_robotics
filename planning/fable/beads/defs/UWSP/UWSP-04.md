@@ -6,7 +6,7 @@ priority: 0
 milestone: "M1"
 labels: ["m1", "wsp", "frob-weights", "frob-cert", "frob-conformance", "frontier"]
 parent: "WP-82"
-deps: ["BD-025", "BD-026", "BD-124", "BD-136", "N12-02", "N33b-19", "N38b-04", "UWSP-03", "VERBS-weights", "STD-E2E", "UWM-11"]
+deps: ["BD-025", "BD-026", "BD-124", "BD-136", "N12-02", "N33b-19", "N38b-04", "UWSP-03", "VERBS-weights", "STD-E2E", "UWM-11", "N38a-07"]
 needs: []
 related: ["BD-027", "BD-214", "BD-241", "BD-259", "BD-263", "BD-267", "BET-WSP-01", "N12-34", "N12x-08", "N16b-05", "N16b-06", "N19c-14", "N23b-05", "N23b-06", "N23b-07", "N23b-10", "N24b-17", "N24c-05", "N38b-11", "N38bp1-02", "NWSP-REF", "UWM-03", "UWM-04"]
 gates: ["GATE-WSP-03", "GATE-GAUNT-01"]
@@ -33,7 +33,7 @@ In:
 - **Switch-over stages** of this bead's script, one per later owner (`switchover-detect` for `BD-267`, `switchover-shadow` for `BD-214`, `switchover-ladder` for `BD-263` with `N16b-05`, `switchover-qualify` for `BD-259` with `N24b-17`, `N19c-14`, `N24c-05`, `N23b-10`); each needs only this bead and that owner.
 - **Std-Only `frob-cert` Proof Checker (`weight-patch-audit`):** a new versioned row of `N12-02`'s closed registry `frob.cert.kinds/1`, implemented in `crates/frob-cert` using ONLY `std` + `frob-cert`'s existing exact `BigInt`/`Rational`/`Interval` + BLAKE3 + Merkle root. Verifies offline, with zero ML crates:
   - exact BLAKE3 `parent_weight_id`, `patched_weight_id`, `patch_id`, and Merkle-hashed receipt bindings;
-  - exact rational edit ratio `params_modified / params_total <= max_edit_ratio`;
+  - exact rational edit ratio `edit_dof / params_total <= max_edit_dof_ratio` (`params_modified` carried, not capped), and separately the appended count `params_appended <= max_params_appended` (`UWSP-01`'s manifest fields);
   - exact interval arithmetic upper bounds on `anchor_leakage <= eps_leak`, `symmetry_defect <= eps_sym` (over the elements of $\Gamma_{\text{obs}}$ only), and `ulp_fidelity_ratio >= 1/2`;
   - exact rational paired e-value `E_final >= 1 / alpha` (default `alpha = 1/20 -> E >= 20`) recomputed from the exported transcript, and blinded held-out regression `<= max_reg`;
   - the stage list, with an `interim` stage carried into the bundle's claim;
@@ -72,6 +72,8 @@ Out: running the full `BET-WSP-01` multi-failure-mode decision protocol (`BET-WS
 
 ## Acceptance criteria
 
+- [ ] Before its M1 part runs, this bead registers `GATE-WSP-03`'s method experiment in `crates/frob-conformance/registry/experiments.toml` (`N38a-07`, `frob.gauntlet.experiment/1`, `claim = "design-comparison"`, `study_type = "anytime-valid"`) with all six parts: the ceiling from a phase breakdown on the unpatched head; the competing arms (the patch protocol, `N23a-14`'s warm-start fine-tune at equal budget, the fallback `SafeResidualSlot` + `AnalyticalWeightCompile`, and `not-applicable: no incumbent hosts weight surgery`); the potency control (a planted repair of the declared size, and an A/A arm with `aa_threshold = "1.02"`); the paired lower bound by world address and seed; the pre-declared fallback with `KILL-WSP-BRICK`; and the reachability pre-analysis at the budget. `registered.ledger_seq` precedes the first run, and `BET-WSP-01` reuses the record for the M3 part.
+
 - [ ] `weights.eval` executes all 4 evaluation stages deterministically and refuses promotion whenever any stage or detector fails; Stage 1 is `BD-124`'s engine (the exported transcript equals the engine's own record of the study), and no other e-process implementation exists in `frob-weights`.
 - [ ] Stage 2 runs exactly the four weight-specific detectors of this bead; at M1 each of `BD-267`'s ten flags is reported as not evaluated, naming `eval.detect`, and none of the ten is implemented in `frob-weights`.
 - [ ] At M1 Stages 2–4 are labelled `interim` in the result, in the bundle and in its claim; `frob-verify` rejects a bundle whose stage list relabels an interim stage `owner`.
@@ -79,7 +81,7 @@ Out: running the full `BET-WSP-01` multi-failure-mode decision protocol (`BET-WS
 - [ ] `weight-patch-audit` is a row of `N12-02`'s registry at version 1, dispatched like every kind; an unknown version of it is rejected; `frob-cert` passes `cargo xtask check-deps` proving it remains strictly std-only.
 - [ ] The kind's operators are in `BD-136`'s table and its accept specimens are pinned; a generator run for this kind at `per_kind = 1000`, `min_per_class = 50` yields at least 1,000 confirmed-false mutants with zero accepted (measured and logged here; the gate part is recorded by `N38bp1-02`).
 - [ ] Each of the five controls is a record in `controls.toml` with its own `NC-` number, and each is caught: the two mutation controls in their own debug builds, the three planted inputs by their stated checks; the asymmetric-patch control is caught on the $C_2$ fixture and raises no finding on the chiral-input fixture.
-- [ ] `frob-verify` rejects any `.frobcert` bundle whose rational paired e-value `< 1/alpha`, whose edit ratio exceeds `max_edit_ratio`, whose Merkle digest is tampered, or whose authorization flags are not all `false`.
+- [ ] `frob-verify` rejects any `.frobcert` bundle whose rational paired e-value `< 1/alpha`, whose edit ratio `edit_dof / params_total` exceeds `max_edit_dof_ratio`, whose `params_appended` exceeds `max_params_appended`, whose Merkle digest is tampered, or whose authorization flags are not all `false`.
 - [ ] Each switch-over stage of the script exists and names its owner, and `scripts/e2e/wsp_gauntlet_and_cert.sh` passes end-to-end and leaves a tier-run receipt for `record_gate` (`GATE-WSP-03`'s M1 part, its row registered by `UWM-11`, and `GATE-GAUNT-01`).
 
 ## Test plan
@@ -94,6 +96,7 @@ Out: running the full `BET-WSP-01` multi-failure-mode decision protocol (`BET-WS
   - `weight_patch_audit_rejects_interim_stage_relabelled_owner`
   - `weight_patch_audit_unknown_version_rejected` (version 2 of the kind dispatches to `Reject`)
 - `cargo test -p frob-weights -- gauntlet`:
+  - `gate_wsp_03_experiment_registered_with_six_parts`: the record is admitted by `N38a-07`'s check; six planted copies, each missing one part, are `not-admitted` naming the part; a run entry dated before `registered.ledger_seq` voids the run
   - `paired_eprocess_stops_early_on_clear_improvement_and_rejects_null` (through `BD-124`'s engine)
   - `stage1_transcript_equals_engine_record`: the exported `(d_i, lambda_i)` list and $E_T$ equal the engine's study record byte for byte
   - `weight_detectors_catch_cosmetic_ulp_leakage_replay_drift`: each of the four detectors fires on its planted case and stays silent on the honest patch

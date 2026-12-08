@@ -40,7 +40,7 @@ In:
   `potency_controls`, `fallback`, `no_kill_consequence = ""` (both bets have a kill gate), `deciding_gates`,
   `kill_gates`, `milestones`, `hypotheses`, `status`, `decision_record`). Content is taken
   from the decision beads as they stand when this bead runs: `BET-WM-01` (`tier = "Frontier"`, `milestones = ["M6"]`,
-  `decision_record = "docs/adr/bet-wm-01-m6.md"`, arms A–D and the random-weight potency control, deciding gate
+  `decision_record = "docs/adr/bet-wm-01-m6.md"`, arms A–D, the baseline-alone reference and the random-weight potency control, deciding gate
   `GATE-WM-02`, kill gate `KILL-WM-NATIVE`) and `BET-WSP-01` (`tier = "Frontier"`, `milestones = ["M3"]`,
   `decision_record = "docs/adr/bet-wsp-01-m3.md"`, clauses A–D, deciding gates `GATE-WSP-01`..`03`, kill gate
   `KILL-WSP-BRICK`). Potency controls are named by their `NC-` numbers from the controls registry once those exist;
@@ -62,8 +62,8 @@ In:
     `UWM-01`, `UWM-02`, `VERBS-wm` and `NWM-REF`); M1, recorder `UWM-03` (its own rows); M2, recorder `UWM-04` (its
     own rows); each through `e2e_tier g1_known_answers GATE-WM-01 --mutations` in its own script.
   - `GATE-WM-02`: `design-comparison`; section `22.7`; threshold "`BET-WM-01`'s clauses A to D as registered, on the
-    arms' closed-loop rollouts"; tier `["G1:host"]`. One part: M6, recorder `UWM-10` (`e2e_tier g1_known_answers
-    GATE-WM-02 --mutations`), read by `BET-WM-01`.
+    arms' closed-loop rollouts"; tier `["G1:host"]`. One part: M6, recorder `UWM-10` (its `gate-wm-02` stage, `e2e_tier g1_known_answers
+    GATE-WM-02 --mutations`, run on the trained arms inside `BET-WM-01`'s script), read by `BET-WM-01`.
   - `GATE-WM-03`: `parity`; section `23.8`; threshold "every tapped layer and head of Track B within `UWM-05`'s
     tolerance of the Track A oracle, and Track B p95 latency per input window at most 2× Track A p95 on the same host
     and window"; tier `["G2:host"]`. One part: M2, recorder `UWM-05` (its parity-and-latency stage, `e2e_tier

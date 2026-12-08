@@ -1,106 +1,151 @@
 ## Background
 
-**The bet (`HYPOTHESIS`).** On visually rich embodied driving and indoor navigation tasks, fitting a lightweight head over the partner's frozen, driving-pretrained video backbone (`frob-worldmodel`, `WP-83`) reaches the target task success on blinded held-out scenes in **`<= 0.33×` the environment steps and `<= 0.33×` the FLOPs** (a `>= 3×` reduction) of a from-scratch visual encoder trained with augmentation under the same learning paradigm and the same data; the advantage is due to the driving pretraining, not to pretraining in general; and physical lawfulness and closed-loop stability are not sacrificed.
+The first commit of the implementation repository is not a scaffold of empty crates. DESIGN: it ships the
+documents, the registries and the stack facts from which every later statement about the project is generated,
+and it may contain no crate at all, because source that was never compiled does not land. Crates arrive with the
+first implementation session, each with its contract. A sibling product shipped its companions with its plan and
+recorded that as worth repeating (FACT); another found admission records for crates that were never in its
+build, which is why the first commit already carries a stack lock and a resolution receipt.
 
-**What the evidence supports today.** The partner reports under-50 ms edge inference and head generation in about 19 minutes on real driving tasks (HYPOTHESIS: reported by the partner, not verified by us), and V-JEPA-family pretrained visual features have shown strong sample efficiency in published work. Whether the released backbone gives a `>= 3×` step and FLOP reduction inside FrankenRobotics's closed loop on rendered frames, without a domain-gap penalty or hidden physics blindness, is untested (`HYPOTHESIS`). Tier: Frontier.
+What ships with the first commit:
 
-**Why the design has four arms and a potency control.** Against a from-scratch encoder alone, a pretrained backbone can win for reasons unrelated to the partner's model: the scratch arm may be a strawman (no augmentation), or any pretrained encoder may do as well. So the arms run under `BD-218`'s attainment rule with one learning paradigm and the same data:
-- **(A)** the partner's frozen backbone + head;
-- **(B)** a from-scratch convolutional encoder with random-shift augmentation (DrQ-v2 / RAD style); without augmentation Arm B is a strawman;
-- **(C)** a generic pretrained frozen encoder matched in architecture and size: if the `wm.load` manifest gives the backbone a V-JEPA2 lineage, the public V-JEPA2 of the same size, which differs only in pretraining data; this is the arm that isolates driving pretraining;
-- **(D)** a privileged-state ceiling: the same paradigm on referee state, as `BD-198` trains on state; it is not an upper bound where a task needs information outside the state (signage, lane paint), and the record says which tasks those are;
-- **potency control:** a frozen random-weight backbone of the same architecture (formerly called the "domain-gap sanity" arm). It is the control that shows the comparison can fail: if it matches Arm A, the pretrained weights added nothing.
+1. `AGENTS.md` (the working rules).
+2. `README.md` with an honest-status table generated from the gate registry.
+3. The plan document.
+4. `franken-stack.lock` (one row per foundation; the one toolchain T).
+5. The first resolution receipt under `receipts/` (what was actually resolved, hashed).
+6. `DEPENDENCY_ADMISSION.md` (the format, and no record yet).
+7. One `rust-toolchain.toml` for the whole build graph. It names the first candidate for T, the suite's common
+   nightly, until the toolchain admission gate records the choice.
+8. `.cargo/config.toml` with the build-identity setting that a sibling's linear-algebra crate requires when it
+   is consumed from outside its own tree.
+9. The registries (`verbs.toml`, `refusals.toml`, `kernels.toml`, `gates.toml`, `formats.toml`, `upstream.toml`,
+   `lifts.toml`, `capsules.toml`, `cards/`), schema-valid, and empty except `formats.toml`, which carries the
+   thirteen format rows with their owners.
+10. The schemas for `demo.yaml` and `contract.toml`.
+11. The initial beads, including the two upstream work items at priority P0: FD-FMCP-01 (bring the MCP library
+    onto T in its own repository) and FD-ASUP-01 (align the consumed siblings on one published version of the
+    async runtime).
 
-Beside `BET-WM-01`, this bead decides the companion kill gate **`KILL-WM-NATIVE`**: whether native `FrankenTorch` Metal/CUDA backbone inference (`UWM-05`) stays within `<= 2×` of the partner-reported edge latency (`<= 100 ms` p95 per input window).
-
-**Milestone (DESIGN): M6.** The bet needs rendered pixels and owners that do not exist earlier: the RGB policy camera `N20a-28` (M6, behind the owner's RGB decision `N19bp2-01`); the closed loop `UWM-10` (M6) and the latent domain-gap gate `UWM-09` (M6); the PPO trainer `BD-197` (M2) and `frob-learn`'s `NetworkSpec` `N23a-12` (M2); the blinded lane `eval.qualify` `BD-259` (M3). It moves earlier only if `N19bp2-01` records `fund` earlier.
+Those items are produced by other beads. This bead is the end-to-end check, from the outside, that the set is
+complete, consistent and honest on a clean checkout: the user-visible capability "clone the repository and see
+its true state". Tier: Solid. Rejected alternative: trusting each producing bead's own tests; the failure this
+catches is an item that exists but disagrees with another (a receipt that does not match the lock, a README
+table that was typed, a registry row with no owner).
 
 ## Scope
 
-In:
-- **Registration** of the `[[bet]]` row `BET-WM-01` in `crates/frob-conformance/registry/bets.toml`, the gate rows `GATE-WM-01`..`GATE-WM-03` in `registries/gates.toml` (`N40-01`'s record) and `KILL-WM-NATIVE` (an `introduce` amendment, `N40-03` step 4) is done at M0 by `UWM-11` (dep), so that M0–M2 carriers can record receipts and the amendment precedes every receipt it governs. No rows existed before `UWM-11`, and `N00-28`'s thirty-seven bets did not include this one. This bead reads those rows and checks they are present and unamended; any change it needs (for example the potency controls' `NC-` numbers, or the arms named below) is a new dated amendment made before its first arm runs.
-- **Pre-registration** in `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pilot/1`, `N38a-09`), frozen before the first arm runs: the tasks (the static scenarios of `wm-driving-12` and the indoor navigation tasks named there), the success threshold, the held-out blinded worlds, the arms and their network specs, the seeds (`>= 10` per arm), each arm's tuning budget, the declared comparison form (below), the `<= 0.33×` thresholds, the parity and potency margins, the required `UWM-09` gate receipt and the `KILL-WM-NATIVE` `100.0 ms` p95 ceiling.
-- **Paired execution** of Arms A–D and the potency control at matched hardware and observation namespaces (RGB policy-camera frames only for A, B, C and the control; referee state for D; no `truth` leakage into any visual arm), every visual arm's closed loop through `UWM-10`'s `wm.rollout`.
-- **Evaluation** via `N00-28`'s verdict function and the decision records `docs/adr/bet-wm-01-m6.md` (`docs/adr/bet-<n>-<milestone>.md`) and `docs/adr/ADR-KILL-WM-NATIVE-M6.md` (`docs/adr/ADR-<gate-name>-<milestone>.md`, with the fields `N40-03` lists).
-
-Out: building `frob-worldmodel` (`UWM-01`..`UWM-05`, `UWM-10`); the domain-gap gate (`UWM-09`); a convolutional or frozen-encoder network family (see Considerations); deciding Algebraic Weight-Space Programming (`BET-WSP-01`).
+In: `scripts/e2e/first_commit.sh` and its assertions; a re-run mode for later commits (the same inventory must
+stay true for the life of the repository). Out: producing any of the items (BD-001 for the workspace, toolchain
+file, lock and receipt; BD-002 for the companions, registries and schemas); the six checks (the script calls
+those that exist and skips, by name, those that do not yet).
 
 ## Technical approach
 
-1. **Accounting.**
-   - Environment steps and FLOPs are counted separately from wall time. Each arm's FLOPs include backbone or encoder forward passes on every step it consumes, head or encoder updates, and the `LatentCache` build; each arm's **tuning budget** (every configuration of its hyperparameter search, in steps and FLOPs) is billed to that arm. Pretraining compute of A and C is excluded as sunk, and the record says so.
-   - Wall time is reported with the full accounting the bet had from the start: Arm A's `T_wm` includes window rendering, the backbone forward pass (Track A or Track B) and `LatentCache` population, head fitting and `frob-shield` / `ActionFilter` overhead; Arm B's `T_scratch` includes identical rendering, encoder + policy updates and the identical `ActionFilter`. Wall time is logged and recorded, and is not a falsifier quantity, because it depends on hardware and cache state that steps and FLOPs do not.
-   - All arms are scored on the same **blinded held-out worlds** through `eval.qualify` (`BD-259`) with identical success criteria and identical physics-lawfulness checks (`wm.audit-physics`).
-   - **Declared comparison form.** `UWM-10` runs a world-model head only as a bounded residual on a baseline controller, so the pre-registration declares one of `residual-vs-ppo` (every arm's encoder + head is the residual $\Delta$ of `N22a-16`'s wrapper on the same baseline, so the arms differ only in their encoder) or `wm-alone-vs-ppo`; the default is `residual-vs-ppo` (DESIGN), and the record states which was measured.
+The script is plain shell, sources the shared helper of STD-E2E and the envelope guard, works on a fresh clone
+of the commit under test in a scratch directory (never on the working tree), and exits non-zero on any failed
+assertion. Steps and assertions:
 
-2. **Statistics (`BD-218`, `N38a-08`, `N23b-33`).**
-   - At least 10 seeds per arm; arms paired by world address and seed.
-   - Success: interquartile mean (IQM) over runs with stratified bootstrap confidence intervals.
-   - Steps-to-threshold: the first look at which the registered procedure rejects "at or below target" (attainment, not a crossing: `N23b-33`, error spent across looks as in `BD-218`). A run that does not attain within its budget is right-censored at the budget; the arms are compared by survival analysis (Kaplan–Meier curves and the restricted mean steps-to-attainment up to the budget), and ratios are admitted only as `N38a-08`'s one-sided 95% paired bound, never a ratio of means.
+1. **Clone and list.** `git clone --no-hardlinks <repo> <scratch>` at the commit under test; record the commit.
+2. **Presence.** Each of the files of items 1 to 10 exists at its path. `registries/` holds exactly the nine
+   entries listed; `schemas/` holds at least the two schemas. `AGENTS.md` holds the heading `## Working rules`
+   and under it a table with rows numbered 1 to 12 (the section N34p4-04 writes; that each row names an
+   enforcement point that exists is that bead's own text check, with its negative controls).
+3. **Registries.** Every registry file parses and validates against its schema; eight have zero rows;
+   `formats.toml` has exactly thirteen rows with thirteen distinct identifiers (`FMT-FBOT`, `FMT-FMODULE`,
+   `FMT-FCARD`, `FMT-FSCENE`, `FMT-FCLEAR`, `FMT-FTASK`, `FMT-FMISSION`, `FMT-FENERGY`, `FMT-FSKILL`,
+   `FMT-FMCW`, `FMT-FRUN`, `FMT-FBUILD`, `FMT-FROBCERT`), thirteen distinct extensions and thirteen distinct
+   schema names of the form `frob.<name>/1`, each with a non-empty owner crate.
+4. **Toolchain.** Exactly one `rust-toolchain.toml` governs the build graph (the certificate checker's own
+   stable toolchain file appears only once that crate exists); its channel equals the lock's `toolchain`.
+5. **Lock and receipt.** `franken-stack.lock` parses; every `receipt` hash it names exists under `receipts/`;
+   each receipt file's name equals the BLAKE3 hash of its bytes; the newest receipt's toolchain, sibling
+   revisions and lockfile hashes agree with the lock and the tree (through `cargo xtask check-stack` once that
+   check exists; before that, by the script's own comparison of the listed fields). The receipt contains no
+   machine path.
+6. **Build identity and patches.** `.cargo/config.toml` sets the build-identity variable; the root manifest
+   repeats the async-runtime patch entry and the storage engine's profile overrides that a path dependency does
+   not propagate.
+7. **Status table.** Regenerating the README status block from `registries/gates.toml` gives identical bytes;
+   with an empty registry the table has a header, no rows and a zero count. No gate prints as passed.
+8. **No uncompiled crate.** For every package of every workspace of the repository (the members that
+   `cargo metadata --no-deps --locked --offline` lists in each directory holding a `[workspace]` manifest),
+   `cargo check --locked -p <name>`, run in that workspace's directory, succeeds through the build-offload shim
+   under the default envelope. Manifests under a `fixtures/` directory are test inputs, some of them broken on
+   purpose and none a member of a workspace of the repository; they are listed in the log and not checked. A
+   commit with no crate passes this step trivially and the log says "0 crates".
+9. **Initial beads.** The bead store lists FD-FMCP-01 and FD-ASUP-01 at priority 0 with the label `upstream`;
+   each names its sibling repository, its interim posture and its switch-over rule.
+10. **Honesty scan.** No file in the commit claims a measured result: `DEPENDENCY_ADMISSION.md` has zero
+    records; `gates.toml` has zero rows with a measured value.
 
-3. **Falsifier clauses (any true clause falsifies `BET-WM-01`):**
-   - **Clause A (step and FLOP reduction):** the upper 95% paired bound of A's restricted-mean steps-to-attainment over B's exceeds `0.33`, or that of A's FLOPs over B's exceeds `0.33`.
-   - **Clause B (peak quality parity):** A's blinded held-out success IQM is more than `5 pp` below B's at the lower confidence bound, or A shows `> 2×` B's physics-lawfulness violation rate (`wm.audit-physics`).
-   - **Clause C (potency control):** the random-weight backbone comes within `5 pp` of A's blinded held-out success (the pretrained weights then added no visual semantics the task uses).
-   - **Clause D (driving pretraining):** the paired lower bound of C's steps-to-attainment over A's is at or below `1.0`: A's advantage over a generic pretrained encoder of the same size is not established. When no matched public checkpoint exists (the manifest's lineage fields say so), clause D cannot be measured and is read as true, the conservative reading.
+Later commits: `--mode standing` drops the "empty" assertions of steps 3, 7 and 10 (registries fill, gates are
+measured) and the "exactly nine" of step 2 (later beads add registry files, such as the compute envelope and
+the routes not taken), and keeps every consistency assertion: each registry file present, the nine and any
+added, has its schema under `schemas/registries/` and validates against it.
 
-4. **Reading conditions.**
-   - Every visual arm's rollouts must carry a passing `UWM-09` gate receipt for their model, layer, camera and scene family; otherwise the bet's verdict is `Untested` (reason `domain-gap gate`), with the receipt cited. Closed-loop states off any real clip are outside that gate, and `UWM-10`'s off-support share is reported per arm.
-   - `KILL-WM-NATIVE` reads a run of `UWM-05`'s latency and parity script made after the `introduce` amendment, so that the amendment precedes every receipt it governs (`N40-03`'s `amendment_precedes_measurement`).
-
-5. **Binding fallbacks:**
-   - **If clause A, B or C falsifies `BET-WM-01`:** record `Falsified` in `docs/adr/bet-wm-01-m6.md`; keep `Cortex` RL / `Reflex` baseline controllers primary for closed-loop control, and restrict the partner's backbone to offline perception and risk-feature extraction and to the `frob.nexar.audit/1` physics-lawfulness partner audit (`UWM-02`).
-   - **If only clause D is true:** record `Falsified` for the driving-pretraining statement; the wording that changes (through `N00-15`) is "a pretrained frozen video encoder", with no claim specific to the partner's pretraining, and the matched generic encoder is named as an equal alternative.
-   - **If `KILL-WM-NATIVE` fires:** keep the Track-A airlocked worker permanently for the backbone while keeping action heads, X-rays, SVD/null-space projectors and WSP native in `FrankenTorch` / `FrankenNumPy`. Until this decision, Track A is the backbone path of record and Track B is promoted only when `UWM-05`'s own parity and latency checks pass (ADR-WM-04), so deciding the kill gate at M6 leaves nothing in force that its fallback would change.
+Logging (STD-E2E format) to `target/e2e-logs/first_commit/<utc>.ndjson` with a transcript beside it: one `cmd`
+line per command with its exact command line, exit code and wall time; one `assert` line per numbered assertion
+with the observed and expected values and, on failure, the first offending path or row; digests of the lock, the
+newest receipt and the generated status block; a `summary` line with counts.
 
 ## Acceptance criteria
 
-- [ ] The dated amendment registers `BET-WM-01` in `crates/frob-conformance/registry/bets.toml`, `GATE-WM-01`..`GATE-WM-03` in `registries/gates.toml` and `KILL-WM-NATIVE` through an `introduce` amendment; `N00-28`'s `gates_and_kill_gates_exist` and `N40-03`'s `amendment_precedes_measurement` pass on them.
-- [ ] The pre-registration digest in `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pilot/1`) predates the first arm run and fixes tasks, arms, seeds, tuning budgets, the declared comparison form and every threshold.
-- [ ] Arms A, B, C, D and the random-weight potency control are evaluated on identical blinded held-out worlds through `eval.qualify` with at least 10 seeds each, steps and FLOPs counted separately from wall time, tuning budgets billed, and zero `truth` namespace leakage into a visual arm.
-- [ ] Success is reported as IQM with stratified bootstrap intervals and steps-to-attainment by survival analysis with censoring at the budget; every ratio is `N38a-08`'s paired bound.
-- [ ] `docs/adr/bet-wm-01-m6.md` is written by a session that did not implement the arms, with the verdict (`Held`, `Falsified`, `GateFailedShort` or `Untested` with its reason), each clause's measured value against its threshold, the arms' results, the potency control's result, the declared comparison form and the fallback in force; `docs/adr/ADR-KILL-WM-NATIVE-M6.md` records the kill gate's outcome.
-- [ ] `scripts/e2e/bet_wm_01_decide.sh` exits `0` once measurement and records are written (logging all falsifier values via `e2e_metric ... --observe` per convention 15).
+- [ ] On a tree holding the first commit's inventory (the miniature fixture of `scripts/e2e/tests/first_commit_selftest.sh`)
+      the script passes all ten steps and logs "0 crates" or the list of crates checked. The historical commit
+      `47e0ffa9` predates the inventory rules the script checks (no `refusals.toml`, `AGENTS.md` before the 12-row
+      table), so the lane `first_commit_real_47e0ffa9` is a record of those differences and not a gate (ruling
+      2026-11-30).
+- [ ] Each of these planted defects in a scratch clone makes exactly the named step fail: a missing
+      `DEPENDENCY_ADMISSION.md` (2); a fourteenth format row with a duplicate extension (3); a second toolchain
+      file under an annex directory (4); a receipt whose bytes were edited after naming (5); a hand-edited
+      status block (7); a workspace member whose source does not compile (8); a missing P0 upstream bead (9); a
+      gate row with a measured value in the first commit (10).
+- [ ] The script never writes outside its scratch directory and never touches a sibling checkout.
+- [ ] `--mode standing` passes on a later commit in which registries have rows and gates have measurements,
+      and in which a tenth registry file with its schema has been added; the same tenth file without a schema
+      fails step 3.
+- [ ] The whole run stays inside the default envelope and under ten minutes on a commit with no crate.
 
 ## Test plan
 
 ### Unit tests
-`cargo test -p frob-conformance bet_wm_01`:
-- `bet_wm_01_ratios_and_quality_met_returns_held`: step-ratio bound `0.24`, FLOP-ratio bound `0.28`, blinded success `+3 pp`, random-backbone control `-35 pp`, C-over-A step bound `1.8` → `Held`.
-- `bet_wm_01_ratio_0_45_falsifies_clause_a`: step-ratio bound `0.45 > 0.33` → `Falsified`.
-- `bet_wm_01_flop_ratio_0_40_falsifies_clause_a_with_steps_0_24`: steps pass, FLOPs `0.40` → `Falsified` (clause A).
-- `bet_wm_01_random_backbone_control_ties_falsifies_clause_c`: random-weight backbone within `3 pp` of A → `Falsified`.
-- `bet_wm_01_generic_pretrained_ties_falsifies_clause_d`: C-over-A step bound `0.97` → `Falsified` on clause D only, with the clause-D fallback selected.
-- `bet_wm_01_missing_matched_checkpoint_reads_clause_d_true`: no matched public checkpoint → clause D true, conservative wording.
-- `bet_wm_01_restricted_mean_with_censoring_known_answer`: four runs attaining at 100 and 200 steps and two censored at a budget of 400 give a Kaplan–Meier restricted mean of $100 \cdot 1 + 100 \cdot 0.75 + 200 \cdot 0.5 = 275$ steps.
-- `bet_wm_01_iqm_known_answer`: values `[1, 2, 3, 4, 5, 6, 7, 8]` give an IQM of `4.5` (the mean of `3, 4, 5, 6`).
-- `bet_wm_01_tuning_budget_billed`: five tuning configurations of `2e5` steps add `1e6` steps to the arm's count; a run record without its tuning budget is refused.
-- `bet_wm_01_no_passing_domain_gap_receipt_reads_untested`: a visual arm without a passing `UWM-09` receipt → `Untested` (reason `domain-gap gate`).
-- `bet_wm_01_kill_wm_native_triggers_above_100ms`: `p95 = 112 ms > 100 ms` → `KILL-WM-NATIVE = fired`.
-- `bet_wm_01_amendment_after_receipt_refused`: an `introduce` amendment dated after the latency receipt it governs is refused `amended-after-measurement`.
-- `bet_wm_01_post_hoc_threshold_edit_rejected`: pre-registration digest mismatch refused.
+
+`scripts/e2e/tests/first_commit_selftest.sh`: builds a `synthetic` miniature repository (the eleven items in
+minimal valid form) in a temporary directory, runs the script against it and expects a pass; then applies each
+of the eight planted defects in turn and expects the named step, and only that step, to fail. The registries and
+receipts of the miniature are produced by the real generators and the real hash, not written by hand.
 
 ### End-to-end script and logging
-`scripts/e2e/bet_wm_01_decide.sh` (header: `bead=BET-WM-01 milestone=M6 labels=worldmodel,bet,gate gates=GATE-WM-02,KILL-WM-NATIVE seed=1 needs=cpu`): steps `amendment` (checks the bet, gate and kill rows exist and that the amendment's date precedes every receipt it governs); `prereg` (reads the pre-registered pilot row and logs its digest); `gate` (reads the `UWM-09` receipt for each visual arm); `arms` (each arm trained by `BD-197`'s trainer through `frob train start` with the arm's spec, a distinct `--key` and its billed tuning budget, then evaluated through `eval.qualify` and run in closed loop through `UWM-10`'s `wm.rollout`; the receipts of A, B, C, D and the potency control are verified by digest); `native` (a fresh run of `UWM-05`'s `scripts/e2e/wm_native_parity.sh` as a stage, convention 11); `verdict` (`cargo run -p frob-conformance --example bets -- status --json`, checked against `docs/adr/bet-wm-01-m6.md` and `docs/adr/ADR-KILL-WM-NATIVE-M6.md`). `GATE-WM-02` is recorded from the tier-run receipt with `cargo run -p frob-conformance --example record_gate -- --gate GATE-WM-02 --receipt <hash>` (conventions 9 and 18), by a session that did not implement the arms. Every ratio, IQM, interval, censoring count, wall time and the `KILL-WM-NATIVE` p95 are logged via `e2e_metric ... --observe`, every input by digest; the script exits 0 once measurement and records are written. NDJSON per `STD-E2E` to `target/e2e-logs/bet_wm_01_decide/<utc>.ndjson`.
+
+This bead is the script, `scripts/e2e/first_commit.sh [--commit <rev>] [--mode first|standing]`, as specified.
+From the user's side it runs `git`, `cargo check`, and where they exist `cargo xtask check-stack`,
+`cargo xtask check-generated` and `frob doctor --json` (which lists the admitted foundations and the stack
+receipt once the binary exists).
 
 ### Known answers and negative controls
-Known answers: reduction thresholds `<= 0.33` on steps and FLOPs, quality parity margin `5 pp`, potency separation `> 5 pp`, clause-D bound `> 1.0`, restricted mean `275` steps, IQM `4.5`, `KILL-WM-NATIVE` latency ceiling `100.0 ms`. Negative controls: post-hoc threshold edit (rejected); amendment dated after its receipt (refused); random-weight backbone matching Arm A (clause C falsifies); a privileged `truth` observation read by a visual arm (refused by `N20a-03`'s frozen actor schema with `FROB-REF-442`, raised before any run). Determinism: D0 for the verdict calculation, D2 for rollouts.
+
+Known answers: thirteen format rows; eight empty registries; zero measured gates; one governing toolchain file.
+Negative controls: the eight planted defects. Live-dependency proof: changing one sibling revision in the lock
+of the miniature repository makes step 5 fail, so the comparison reads the lock. Determinism: two runs on one
+commit give identical assertion results and digests.
 
 ## Considerations
 
-- Arms A, B and C need a frozen-encoder and a convolutional-encoder network family. `N23a-12`'s `NetworkSpec` carries MLP and GRU policies and the asymmetric actor-critic only, and `N37-08`'s allowlist (OPEN-SAFE-1) admits only those families at M2. The family enters through `N37-08`'s admission and is built by a work package written after `N19bp2-01` records `fund` (that bead forbids work-package beads before then); this bead writes no encoder bead. If the family does not exist when this bead's dependencies are met, the bet is recorded `Untested` with the missing arm named, and `KILL-WM-NATIVE` is decided on its own reads.
-- If `N19bp2-01` records `drop`, `N20a-28` and `UWM-10` close `withdrawn` citing that ADR, and so does this bead (`N41-17`); the falsified-branch fallback (offline perception and the partner audit) is then the plan. On `defer`, this bead stays blocked.
-- `GATE-WM-01` and `GATE-WM-03` are carried by beads at M0–M2 (`VERBS-wm`, `NWM-REF`, `UWM-01`, `UWM-02`; `UWM-05`, `UWM-06`, `UWM-07`); this bet's verdict reads `GATE-WM-02` and `KILL-WM-NATIVE` only. A receipt is recorded against a gate row only once the row exists, and the rows' amendment date must precede every receipt they govern.
-- Because the bet tests visual sample efficiency, never compare a cached Arm A against an uncached Arm B unless the cache build is billed into Arm A's FLOPs and wall time.
-- Even if the bet fails on rendered frames, `UWM-02` (the audit of the model on real dashcam clips) and `UWM-06` (the arena twin) remain independently valuable.
+- The first commit names a provisional toolchain; the script checks agreement between the file and the lock, not
+  the particular channel, so the toolchain admission gate can change both in one commit.
+- If the upstream tracker of a sibling is unreachable, step 9 checks this repository's bead store only and logs
+  the mirror as unchecked; it does not fail the inventory for a sibling's availability.
+- Step 8 is the mechanical form of "source that was never compiled does not land". It is also the slowest step
+  once crates exist; in standing mode it checks only crates changed since the previous passing run.
+- Nothing here measures a gate; the script supports the M0 exit review, which reads its log.
 
 ## References
 
-`BET-17`, `BET-WSP-01`, `BD-197`, `BD-198`, `BD-218`, `BD-259`, `N00-15`, `N00-28`, `N20a-03`, `N20a-28`, `N22a-16`, `N23a-12`, `N23b-33`, `N37-08`, `N38a-08`, `N38a-09`, `N40-01`, `N40-03`, `N41-17`, `N19bp2-01`, `UWM-02`, `UWM-03`, `UWM-05`, `UWM-09`, `UWM-10`, `ADR-WM-04`, `STD-E2E`, `STD-TEST`.
+§34.8, §34.1, §34.7, §34.9, §33.5, §33.13, §46, §38.13; FD-FMCP-01, FD-ASUP-01.
 
 ---
 
-**Bead key:** `BET-WM-01`. Other beads refer to this one by that key; find any bead by its key with `br search "[<key>]"`.
-**Milestone:** M6. **Drafting unit:** UWM.
-**Gates measured or decided here:** GATE-WM-01, GATE-WM-02, GATE-WM-03, KILL-WM-NATIVE.
-**Plan sections this came from (provenance only):** §4, §0.8, §6.3, §38.2.
+**Bead key:** `N34-16`. Other beads refer to this one by that key; find any bead by its key with `br search "[<key>]"`.
+**Milestone:** M0. **Drafting unit:** U34.
+**Plan sections this came from (provenance only):** §34.8, §34.1, §34.7, §34.9, §33.5, §33.13, §46, §38.13.

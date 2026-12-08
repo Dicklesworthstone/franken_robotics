@@ -321,6 +321,7 @@ const jetSpeed = (kgPerSecond: number) => kgPerSecond / (waterDensity * nozzleAr
 // supply gauge pressure and the lever spring's force curve are independent.
 const jetPressure = (kgPerSecond: number) => 0.5 * waterDensity * jetSpeed(kgPerSecond) ** 2;
 const valveStrokeM = 0.015;
+const meteringTravelM = 0.0015, meteringPositionToleranceM = 0.0001;
 const tapId = "soup-addition-water-valve";
 const leverRadius = 0.014, leverLength = 0.040;
 const faces = Array.from({ length: 12 }, (_, i) => {
@@ -387,6 +388,7 @@ export class SoupStockAdditions {
   };
   private robotApproach = 0;
   private readonly robotOffset = new Vector3();
+  private readonly dryPalm = new Vector3();
   private dryContactS = 0;
   private alignmentTries = 0;
   private alignment?: { retreat: Vector3; shift: Vector3; correction: Vector3; clear: boolean };
@@ -681,15 +683,28 @@ export class SoupStockAdditions {
     }
     if (stage >= 3 && this.first.w?.phase !== "unpress") target.add(this.robotOffset);
     if (this.alignment) target.copy(this.alignment.clear ? this.alignment.shift : this.alignment.retreat);
-    const goal = target.clone(), palm = new Vector3();
-    if (stage >= 3 && cad.readToolFrame(a.worker, palm, new Quaternion())) {
+    const goal = target.clone(), palm = new Vector3(), wrist = new Quaternion();
+    const approachingFace = stage >= 3 && active.phase === "valve" && !!this.robotValve?.active && !this.alignment;
+    const unloading = active.phase === "unpress" && !!this.robotValve?.active;
+    if (stage >= 3 && cad.readToolFrame(a.worker, palm, wrist)) {
       // The service only needs a partial valve opening. Hold a measured
       // depression while metering, and approach the hard stop slowly enough
       // for joint-space interpolation to follow the accepted Cartesian sweep.
-      const holding = active.phase === "press" && this.firstCharge.travelM >= 0.0015;
-      if (holding) target.copy(palm);
+      const remaining = meteringTravelM - this.firstCharge.travelM;
+      if (unloading) {
+        // Leave the loaded face axially, retaining this accepted wrist pose
+        // until the palm is off the guide. Turning early can press another fingertip into it.
+        target.copy(palm).addScaledVector(this.forward, -0.0012);
+      } else if (active.phase === "press" && remaining < -2 * meteringPositionToleranceM) {
+        // An oblique first contact can open the guide too far. Unload along
+        // its own axis until the measured opening returns to the metering band.
+        target.copy(palm).addScaledVector(this.forward, -Math.min(0.0012, -remaining));
+      } else if (active.phase === "press" && remaining <= 0) target.copy(palm);
       else {
-        const step = active.phase === "press" ? 0.0012 : 0.003;
+        // The feedback is fingertip travel on the face, not distance to the wrist goal.
+        const step = active.phase === "press"
+          ? Math.min(0.0012, Math.max(2 * meteringPositionToleranceM, remaining))
+          : approachingFace ? 0.0006 : 0.003;
         target.sub(palm).clampLength(0, step).add(palm);
       }
     }
@@ -699,6 +714,8 @@ export class SoupStockAdditions {
       goal,
       stand: [stand.x, -stand.z] as [number, number],
       yaw: this.dock.yaw + Math.PI / 2,
+      contactMotion: (active.phase === "press" && stage >= 3) || approachingFace || unloading
+        ? {positionToleranceM: meteringPositionToleranceM, attitude: unloading ? wrist : undefined} : undefined,
       engageDistanceM: stage < 2 ? 0.05 : 0.36,
       toolId: tapId,
     };
@@ -1037,7 +1054,7 @@ export class SoupStockAdditions {
       const reached = palm.distanceTo(plan.goal) < (this.robotApproach === 0 ? 0.040 : 0.021);
       if (reached && atStand) this.robotApproach++;
     }
-    let depth = 0, onFace = false, envelopeM = 0;
+    let depth = 0, onFace = false, frontGap = Infinity, dryPad: ValvePad | undefined;
     const away = new Vector3();
     if (working) {
       const pad = contact.active;
@@ -1049,8 +1066,8 @@ export class SoupStockAdditions {
           // determines the axial displacement of the guided plunger.
           if (normal <= 0 || c.gap_m < -valveStrokeM - 0.0005) continue;
           onFace = true;
-          if (-c.gap_m > envelopeM) {
-            envelopeM = -c.gap_m;
+          if (c.gap_m < frontGap) {
+            frontGap = c.gap_m;
             away.set(c.normal[0], c.normal[2], -c.normal[1]);
           }
           depth = Math.max(depth, -c.gap_m / normal);
@@ -1060,15 +1077,24 @@ export class SoupStockAdditions {
           onFace = travel > 0;
           depth = travel <= valveStrokeM + 0.0005 ? Math.min(depth, travel) : 0;
         }
-        const dryStop = this.robotApproach >= 3 && !this.alignment && this.alignmentTries < 3 &&
-          this.firstCharge.drawn === 0 && envelopeM > 0.012 && depth === 0;
-        this.dryContactS = dryStop ? this.dryContactS + dt : 0;
-        if (this.dryContactS >= 0.30) {
-          this.alignRubber(pad, palm, away);
-          this.dryContactS = 0;
-        }
+        if (this.robotApproach >= 3 && !this.alignment && this.alignmentTries < 3 &&
+          this.firstCharge.drawn === 0 && frontGap <= world.skin && !onFace && depth === 0) dryPad = pad;
       }
     }
+    // A registered convex palm can graze the rim while its actual fingers miss
+    // the face. Wait for a stationary dry approach before backing off and
+    // centring the real rubber. Approaching and separated frames cannot accrue dwell.
+    if (dryPad && world) {
+      if (this.dryContactS === 0 || this.dryPalm.distanceToSquared(palm) > world.skin ** 2) {
+        this.dryPalm.copy(palm);
+        this.dryContactS = 0;
+      }
+      this.dryContactS += dt;
+      if (this.dryContactS >= 0.30) {
+        this.alignRubber(dryPad, palm, away);
+        this.dryContactS = 0;
+      }
+    } else this.dryContactS = 0;
     const arrived = working && (active.phase === "valve" && onFace ||
       this.valveTarget(active.phase).point.distanceTo(palm) < 0.020);
     return this.meterValve(

@@ -1935,6 +1935,8 @@ export class MealWorkcell {
           valve && atWork && aligned && separation < valve.engageDistanceM ? valve.target : null,
           0.024,
           this.stepSeconds,
+          undefined,
+          valve?.contactMotion,
         );
         continue;
       }

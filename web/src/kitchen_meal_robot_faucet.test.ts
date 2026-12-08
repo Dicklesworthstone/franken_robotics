@@ -73,7 +73,7 @@ test("G1 draws the first kettle charge during a native mixed shift from storage"
     .toBe(0);
 }, 270000);
 
-for (const condition of ["open", "guarded", "covered"] as const) {
+for (const condition of ["open", "guarded", "covered", "off-axis"] as const) {
   const name = "G1 meters the real soup valve with the kettle " + condition;
   test(name, async () => {
     // The same process also tests the product's response to an absent OEM CAD
@@ -159,10 +159,38 @@ for (const condition of ["open", "guarded", "covered"] as const) {
       if (!lid) throw new Error("Missing stockpot lid");
       lid.visible = true;
     }
-    let guardBlocks = 0, pressedFrames = 0, heldAfterDose = 0, firstBoundsTouch = false, aligned = false;
+    const open = condition === "open" || condition === "off-axis";
+    const across = new Vector3(Math.sin(stations.soup.yaw), 0, Math.cos(stations.soup.yaw));
+    let guardBlocks = 0, pressedFrames = 0, heldAfterDose = 0, firstBoundsTouch = false;
+    let dryTicks = 0, dryShapes: [number, number] | undefined, retreated = false, clearedAcross = false;
+    let meteringTicks = 0;
     for (let i = 0; i < 1800 && !report.complete; i++) {
       const next = adds.robotValvePlan(batch, assignment, cad)!;
-      aligned ||= next.key.endsWith("/align");
+      const target = next.target.clone();
+      if (condition === "off-axis") {
+        if (next.key.endsWith("/retract")) {
+          expect(dryTicks).toBeGreaterThanOrEqual(9);
+          retreated = true;
+        }
+        if (next.key.endsWith("/align") && !clearedAcross) {
+          expect(retreated).toBe(true);
+          if (!dryShapes) throw new Error("Missing the original dry palm and plunger pair");
+          const gaps = contacts.world.gapsBetween(
+            {agent: robot.id, link: "right.hand", shape: [dryShapes[0]]},
+            {fixture: "vessel:soup-addition-water-valve", shape: [dryShapes[1]]}, 0.12);
+          expect(gaps.length).toBe(1);
+          expect(gaps[0]!.gap_m).toBeGreaterThan(0.020);
+          expect(report.peakFlowKgS + report.airborne.waterKg + report.received.waterKg).toBe(0);
+          clearedAcross = true;
+        }
+        // Approach 26 mm across the real 28 mm button until the independent
+        // face sensor orders a retry. Preserve the production step length.
+        if (!retreated && report.phase === "valve" && next.key.endsWith("/g1/4")) {
+          expect(cad.readToolFrame(robot.id, palm, rotation)).toBe(true);
+          const lead = palm.distanceTo(target);
+          target.copy(next.goal).addScaledVector(across, -0.026).sub(palm).clampLength(0, lead).add(palm);
+        }
+      }
       const from = robot.pose_blender_m;
       expect(walk.clear([from.x, from.y], next.stand)).toBe(true);
       const toward = new Vector3(next.stand[0] - from.x, 0, next.stand[1] - from.y).clampLength(0, 0.12 * dt);
@@ -180,8 +208,8 @@ for (const condition of ["open", "guarded", "covered"] as const) {
             prior = cad.saveWorkGrip(robot.id);
             return;
           }
-          if (condition !== "open" || report.phase !== "unpress" || heldAfterDose >= 12) {
-            cad.setWorkTarget(robot.id, next.target, 0.024, dt);
+          if (!open || report.phase !== "unpress" || heldAfterDose >= 12) {
+            cad.setWorkTarget(robot.id, target, 0.024, dt, undefined, next.contactMotion);
           }
         },
         props.physical(batch),
@@ -217,17 +245,28 @@ for (const condition of ["open", "guarded", "covered"] as const) {
         c.a.agent === robot.id && c.a.link === "right.hand" &&
         c.b.fixture === "vessel:soup-addition-water-valve" && c.compliant
       );
+      if (!retreated && report.peakValveTravelM === 0) {
+        const rim = usable.find((c) => c.gap_m <= contacts.world.skin);
+        if (rim) {
+          dryTicks++;
+          dryShapes = [rim.a.shape, rim.b.shape];
+        } else dryTicks = 0;
+      }
       if (
         usable.some((c) => c.gap_m < 0) && report.peakValveTravelM === 0
       ) {
         firstBoundsTouch = true;
       }
       if (report.valveTravelM > 0) {
-        expect(usable.length).toBeGreaterThan(0);
+        expect(usable.some((c) => c.gap_m < 0)).toBe(true);
         expect(report.valveTravelM).toBeLessThanOrEqual(0.015);
+        if (condition === "off-axis") expect(clearedAcross).toBe(true);
+        if (report.flowKgS > 0 && report.valveTravelM >= 0.0015 && report.valveTravelM <= 0.0017) {
+          meteringTicks++;
+        }
         pressedFrames++;
       }
-      if (condition === "open" && previous.phase === "unpress" && heldAfterDose < 12) {
+      if (open && previous.phase === "unpress" && heldAfterDose < 12) {
         expect(report.complete).toBe(false);
         expect(report.flowKgS).toBe(0);
         expect(report.valveTravelM).toBeGreaterThan(0);
@@ -273,7 +312,8 @@ for (const condition of ["open", "guarded", "covered"] as const) {
     }
     expect(pressedFrames).toBeGreaterThan(12);
     expect(firstBoundsTouch).toBe(true);
-    expect(aligned).toBe(true);
+    expect(meteringTicks).toBeGreaterThan(30);
+    if (condition === "off-axis") expect(clearedAcross).toBe(true);
     expect(report.peakValveTravelM).toBeGreaterThan(0);
     expect(report.peakValveTravelM).toBeLessThanOrEqual(0.015);
     expect(report.peakFlowKgS).toBeCloseTo(2.2 * 3.785411784 / 60 * report.peakValveTravelM / 0.015, 5);

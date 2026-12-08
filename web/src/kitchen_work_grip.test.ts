@@ -188,6 +188,34 @@ test("the arm dog approaches the target at finite speed and clears a target or r
   cad.sync([], id, null, false);
 });
 
+test("a G1 metering command advances and withdraws the decoded palm through a 1.2 mm stroke", async () => {
+  if (process.env.FROB_G1_HAND_TEST !== "1") {
+    const child = Bun.spawnSync([process.execPath, "test", import.meta.path, "-t", "G1 metering command"], {
+      env: { ...process.env, FROB_G1_HAND_TEST: "1" },
+    });
+    if (child.exitCode !== 0) throw new Error(child.stdout.toString() + child.stderr.toString());
+    return;
+  }
+  await MeshoptDecoder.ready;
+  addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  const {id, cad, vis, position, rotation, shoulderTarget, reach, sync} = fixture("g1");
+  for (const side of ["right", "left"]) {
+    cad.setWorkTarget(id, null);
+    reach(shoulderTarget(side, 0.30, -0.16), 0.024);
+    const before = position.clone();
+    const pressed = before.clone().add(new Vector3(0.0012, 0, 0).applyQuaternion(vis.container.quaternion));
+    for (const target of [pressed, before]) {
+      for (let tick = 0; tick < 8; tick++) {
+        sync();
+        cad.setWorkTarget(id, target, 0.024, 1 / 32, undefined, {positionToleranceM: 0.0001});
+      }
+      expect(cad.readToolFrame(id, position, rotation)).toBe(true);
+      expect(position.distanceTo(target)).toBeLessThan(0.00012);
+    }
+  }
+  cad.sync([], id, null, false);
+});
+
 test("a grip asked to open wider first opens about what it holds, every pad leaving it, and only then moves away", () => {
   for (const kind of ["quad-arm", "optimus"]) {
     const { id, cad, vis, sync, posed, position, rotation, shoulderTarget, reach } = fixture(kind);

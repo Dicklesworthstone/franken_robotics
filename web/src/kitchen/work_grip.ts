@@ -11,6 +11,8 @@ const OPEN_FIRST_M = 0.001;
 export type WorkToolKind = "pinch" | "palm-support";
 export interface WorkGripOptions {
   precision?: "approach" | "carry";
+  /** Cartesian stopping tolerance for a tool with a short measured stroke. */
+  positionToleranceM?: number;
   /** Desired wrist tool orientation in the Three.js world frame. */
   attitude?: Quaternion;
   /** Measured contacts between two links of this robot at the last accepted step. */
@@ -340,6 +342,8 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       if (!target) { reset(); return false; }
       if (![target.x, target.y, target.z, openingM, dt, waistPitch].every(Number.isFinite) || openingM < 0 || dt < 0) return false;
       const precision = options?.precision, attitude = options?.attitude;
+      const positionToleranceM = options?.positionToleranceM ?? 0.002;
+      if (!Number.isFinite(positionToleranceM) || positionToleranceM <= 0) return false;
       if (attitude && (!Number.isFinite(attitude.lengthSq()) || Math.abs(attitude.lengthSq() - 1) > 1e-6)) return false;
       if (!activeMask && hands.length > 1) {
         hand = hands.reduce((a, b) => a.arm[0]!.posed.node.getWorldPosition(origin).distanceToSquared(target) <=
@@ -441,7 +445,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       let desired: number[] | undefined;
       if (dog) {
         desired = quadArmReach(root.worldToLocal(aim.copy(target)).toArray(), quadArmOpeningForHandle(openingM))?.angles;
-      } else desired = solveArm(hand.arm, hand.contact, target, 0.002, attitude ?? (carrying ? targetAttitude : undefined), held);
+      } else desired = solveArm(hand.arm, hand.contact, target, positionToleranceM, attitude ?? (carrying ? targetAttitude : undefined), held);
       if (!desired) {
         for (const d of hand.all) apply(d, d.angle);
         return false;

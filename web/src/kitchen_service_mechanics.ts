@@ -162,6 +162,9 @@ let maxSoupGripErrorM = 0;
 const wristPosition = new Vector3(), wristRotation = new Quaternion(), gripToPan = new Quaternion();
 let trayStance: { x: number; y: number } | undefined;
 let trayReleaseM: number | undefined;
+const g1Fill = values.mode === "hybrid" && values.job === "soup-water"
+  ? { firstWetS: Infinity, lastWetS: -Infinity, meteringBandS: 0 }
+  : undefined;
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   const working = controls.flatMap(control => {
     if (control.released) return [];
@@ -267,6 +270,14 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  if (g1Fill && batch.assignments.get("g1-01")?.id === "soup-water") {
+    const water = props.soupAdditions.snapshot().firstWater;
+    if (water.flowKgS > 0) {
+      g1Fill.firstWetS = Math.min(g1Fill.firstWetS, batch.elapsedS - dt);
+      g1Fill.lastWetS = batch.elapsedS;
+      if (Math.abs(water.valveTravelM - 0.0015) <= 0.0002) g1Fill.meteringBandS += dt;
+    }
+  }
   if (sinkSource && !boardTrip.support) {
     const held = contacts.last?.agents.get(boardTrip.worker)?.carried.produce;
     if (held) {
@@ -498,6 +509,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
 }
 const final = cell.snapshot()!;
+const g1ValveDrawS = g1Fill && Number.isFinite(g1Fill.lastWetS) ? g1Fill.lastWetS - g1Fill.firstWetS : undefined;
 console.log(
   JSON.stringify({
     mode: final.mode,
@@ -535,6 +547,8 @@ console.log(
     pastaDrain: final.pastaDrain,
     soupTransfer: final.soupTransfer,
     soupAdditions: final.soupAdditions,
+    g1ValveDrawS,
+    g1ValveInBandS: g1Fill?.meteringBandS,
     broccoliFinish: final.broccoliFinish,
     stoveTools: final.stoveTools,
   }),
@@ -637,6 +651,15 @@ if (values.job === "soup-water" || values.complete && values.opening === "storag
       Object.values(water.spilled).every((kg) => kg === 0),
     "Half a cup must reach the kettle before the vegetables",
   );
+  if (g1Fill) {
+    const meteredKgS = 2.2 * 3.785411784 / 60 * (0.0015 / 0.015);
+    assert(water.peakValveTravelM >= 0.0015 && water.peakValveTravelM < 0.003,
+      "The palm must reach the 1.5 mm metering stroke without doubling it");
+    assert(g1ValveDrawS && g1ValveDrawS > 0 && g1ValveDrawS < 1.25 * minestroneIngredients.firstWaterKg / meteredKgS,
+      "The accepted palm must sustain the metering stroke while the half cup is drawn");
+    assert(g1Fill.meteringBandS >= 0.85 * g1ValveDrawS,
+      "At least 85% of the draw must occur within 0.2 mm of the 1.5 mm metering setpoint");
+  }
 }
 if (values.job === "pasta-in" || values.complete && values.opening === "storage") {
   const macaroni = final.pastaTransfer;

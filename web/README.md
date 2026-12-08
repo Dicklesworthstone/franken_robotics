@@ -19,14 +19,13 @@ bun run dev
 
 ## Run the kitchen with BADAS
 
-From the repository root, build the site and launch the local camera worker on an Apple Silicon Mac.
+From the repository root on an Apple Silicon Mac with the site dependencies installed, launch the kitchen and its local camera worker.
 
 ```sh
-bun run --cwd web build
-tools/kitchen_demo/run_demo.sh --web-kitchen --wm-mode nexar-hf --robot optimus
+tools/kitchen_demo/run_demo.sh --robot optimus
 ```
 
-The launcher opens the kitchen in a browser. Choose a body in **Robot catalog**, click **Add to kitchen**, then use **Inspect** for a close view or **Eye POV** to ride its camera. Clicking another robot switches the eye monitor, model display and actuator telemetry to the selected body. A newly installed body starts a fresh camera history.
+The launcher opens the kitchen in a browser and builds a fresh preview when its sources are newer than the built site. It requires the trained BADAS checkpoint by default. Use `--wm-mode synthetic` for a labelled protocol preview, `--site-root PATH` for a specific build, or `--native-bridge` for the original Rust bridge demo. Choose a body in **Robot catalog**, click **Add to kitchen**, then use **Inspect** for a close view or **Eye POV** to ride its camera. Clicking another robot switches the eye monitor, model display and actuator telemetry to the selected body. A newly installed body starts a fresh camera history.
 
 The family-service shift opens with two FrankenSim cooks, Optimus Gen 2, a Unitree G1 and the arm-equipped quadruped. **Menu** selects minestrone alone or minestrone and lemon broccoli for 25 people. **Crew** starts a repeatable mixed or cooks-only shift. Expand **Stations, temperatures and labour** to see assignments, cooking temperatures and elapsed work. **Advance cooking** runs the food clock while the parked crew waits for an unattended process. It stops at the next actionable task.
 

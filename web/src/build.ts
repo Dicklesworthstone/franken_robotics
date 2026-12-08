@@ -1,6 +1,7 @@
 import { blurbs } from "./blurbs";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { home, homeNav } from "./home";
 import { kitchenPage } from "./kitchen/page";
 import { origin, shell, type Shell } from "./layout";
@@ -8,9 +9,15 @@ import { bytes, codeUnder, definitions, entries, ref, render, version, words } f
 import { library, missing, reader, readerDock, search } from "./reader";
 
 const root = resolve(import.meta.dir, "..");
-const out = join(root, "out");
+const { values } = parseArgs({ options: { "fresh-out": { type: "string" } } });
+const out = values["fresh-out"] ? resolve(values["fresh-out"]) : join(root, "out");
 // Pagefind leaves content-addressed shards from previous runs in its output directory.
-rmSync(out, { recursive: true, force: true });
+if (values["fresh-out"] !== undefined) {
+  if (!values["fresh-out"]) throw new Error("--fresh-out needs a new output directory");
+  mkdirSync(out); // An existing preview may still be serving another kitchen.
+} else {
+  rmSync(out, { recursive: true, force: true });
+}
 
 function emit(path: string, data: string | Uint8Array) {
   const dest = join(out, path);

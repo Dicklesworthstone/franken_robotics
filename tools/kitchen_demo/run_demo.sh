@@ -2,16 +2,18 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: run_demo.sh [--port N] [--wm-mode auto|nexar-hf|synthetic] [--bridge-bin PATH | --web-kitchen [--site-root PATH] [--robot ID]] [--no-open]'
+  printf '%s\n' 'Usage: run_demo.sh [--port N] [--wm-mode nexar-hf|synthetic|auto] [--robot ID] [--site-root PATH] [--no-open]' \
+    'The default is the catalog kitchen with trained BADAS cameras. Use --native-bridge or --bridge-bin PATH for the original Rust demo.'
 }
 
 demo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$demo_dir/../.." && pwd)
 envelope="$repo_root/scripts/lib/envelope.sh"
 port=18795
-wm_mode=auto
+wm_mode=''
 bridge_bin=''
 web_kitchen=false
+native_bridge=false
 site_root=''
 robot=''
 open_browser=true
@@ -26,18 +28,27 @@ while (( $# > 0 )); do
       case "$1" in
         --port) port=$2 ;;
         --wm-mode) wm_mode=$2 ;;
-        --bridge-bin) bridge_bin=$2 ;;
+        --bridge-bin) bridge_bin=$2; native_bridge=true ;;
         --site-root) site_root=$2 ;;
         --robot) robot=$2 ;;
       esac
       shift 2
       ;;
     --web-kitchen) web_kitchen=true; shift ;;
+    --native-bridge) native_bridge=true; shift ;;
     --no-open) open_browser=false; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'Unknown option %s\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+if [[ $native_bridge == true && ( $web_kitchen == true || -n $site_root || -n $robot ) ]]; then
+  printf '%s\n' 'Choose either the native bridge or the web kitchen options (--web-kitchen, --robot, --site-root).' >&2
+  exit 2
+fi
+if [[ -z $wm_mode ]]; then
+  if [[ $native_bridge == true ]]; then wm_mode=auto; else wm_mode=nexar-hf; fi
+fi
 
 if ! command -v node >/dev/null || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 20 ? 1 : 0)'; then
   printf '%s\n' 'Node.js 20 or newer is required.' >&2
@@ -56,20 +67,31 @@ args=(--port "$port" --wm-mode "$wm_mode")
 if [[ $open_browser == true ]]; then
   args+=(--open)
 fi
-if [[ $web_kitchen == true ]]; then
+if [[ $native_bridge == false ]]; then
   args+=(--web-kitchen)
-  if [[ -n $site_root ]]; then args+=(--site-root "$site_root"); fi
   if [[ -n $robot ]]; then args+=(--robot "$robot"); fi
   "$envelope" disk-preflight "${BIG_SCRATCH:-${TMPDIR:-/tmp}}" 0.1
+  if [[ -z $site_root ]]; then
+    web_dir="$repo_root/web"
+    site_root="$web_dir/out"
+    entry="$site_root/kitchen/index.html"
+    if [[ ! -f $entry || $repo_root/COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md -nt $entry ||
+          $web_dir/package.json -nt $entry || $web_dir/bun.lock -nt $entry ]] ||
+       [[ -n $(find "$web_dir/src" "$web_dir/static" "$web_dir/media" -type f -newer "$entry" -print -quit) ]]; then
+      if ! command -v bun >/dev/null || [[ ! -x $web_dir/node_modules/.bin/pagefind ]]; then
+        printf '%s\n' 'Install the site dependencies with bun install --frozen-lockfile in web/, or pass --site-root with a built site.' >&2
+        exit 1
+      fi
+      scratch=$("$envelope" scratch-dir frob-kitchen-site)
+      mkdir -p -- "$scratch"
+      preview=$(mktemp -d "$scratch/preview.XXXXXX")
+      site_root="$preview/out"
+      "$envelope" run --class E0 --cores 2 --wall-s 120 -- bun "$web_dir/src/build.ts" --fresh-out "$site_root"
+      "$envelope" run --class E0 --cores 2 --wall-s 120 -- "$web_dir/node_modules/.bin/pagefind" --site "$site_root" --quiet
+    fi
+  fi
+  args+=(--site-root "$site_root")
   exec "$envelope" run --class E0 --wall-s 3600 -- node "$demo_dir/server.mjs" "${args[@]}"
-fi
-if [[ -n $site_root ]]; then
-  printf '%s\n' '--site-root requires --web-kitchen' >&2
-  exit 2
-fi
-if [[ -n $robot ]]; then
-  printf '%s\n' '--robot requires --web-kitchen' >&2
-  exit 2
 fi
 
 if [[ -z $bridge_bin ]]; then

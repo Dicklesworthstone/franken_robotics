@@ -458,7 +458,6 @@ function sameOrigin(request) {
 function parseArgs(argv) {
   const options = {
     port: 18795,
-    mode: 'auto',
     openBrowser: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -470,6 +469,10 @@ function parseArgs(argv) {
     }
     if (key === '--web-kitchen') {
       options.webKitchen = true;
+      continue;
+    }
+    if (key === '--native-bridge') {
+      options.nativeBridge = true;
       continue;
     }
     const value = argv[++i];
@@ -493,8 +496,12 @@ function parseArgs(argv) {
       default: throw new Error(`unknown option ${key}`);
     }
   }
-  if (options.siteRoot && !options.webKitchen) throw new Error('--site-root requires --web-kitchen');
-  if (options.robot && !options.webKitchen) throw new Error('--robot requires --web-kitchen');
+  const bridge = Boolean(options.nativeBridge || options.bridgeBin);
+  if (bridge && (options.webKitchen || options.siteRoot || options.robot)) {
+    throw new Error('Choose either the native bridge or the web kitchen options (--web-kitchen, --robot, --site-root).');
+  }
+  options.webKitchen = !bridge;
+  options.mode ??= bridge ? 'auto' : 'nexar-hf';
   return options;
 }
 
@@ -582,7 +589,7 @@ async function findBridge(explicitPath) {
       if (error.code !== 'ENOENT') errors.push(error.message);
     }
   }
-  throw new Error(`${errors.join('\n')}. Build it with run_demo.sh or pass --bridge-bin.`);
+  throw new Error(`${errors.join('\n')}. Build it with run_demo.sh --native-bridge or pass --bridge-bin.`);
 }
 
 async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, siteRoot = resolve(repo, 'web/out') }) {
@@ -855,7 +862,7 @@ try {
   const options = parseArgs(process.argv.slice(2));
   if (options?.checkBridgeBin) await checkBridgeBinary(options.checkBridgeBin);
   else if (options) await run(options);
-  else console.log('Usage: node server.mjs [--port N] [--wm-mode auto|nexar-hf|synthetic] [--bridge-bin PATH | --web-kitchen [--site-root PATH] [--robot ID]] [--open]');
+  else console.log('Usage: node server.mjs [--port N] [--wm-mode nexar-hf|synthetic|auto] [--site-root PATH] [--robot ID] [--open]\nThe catalog kitchen uses the trained checkpoint by default. Use --native-bridge or --bridge-bin PATH for the Rust bridge.');
 } catch (error) {
   reportError(error);
 }

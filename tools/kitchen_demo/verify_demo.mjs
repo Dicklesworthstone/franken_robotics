@@ -156,7 +156,7 @@ function resolveBridgeBinary(explicitPath) {
   }
   throw new Error(
     `Compiled kitchen_bridge executable not found. Checked:\n  - ${candidates.slice(0, 8).join('\n  - ')} (and ${Math.max(0, candidates.length - 8)} more)\n` +
-      `Build with tools/kitchen_demo/run_demo.sh or pass --bridge-bin <path>.`,
+      `Build with tools/kitchen_demo/run_demo.sh --native-bridge or pass --bridge-bin <path>.`,
   );
 }
 

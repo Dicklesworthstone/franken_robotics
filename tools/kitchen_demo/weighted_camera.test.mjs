@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { on, once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -44,7 +44,24 @@ test('selected-camera windows stay isolated through reselects, late frames and t
     await mkdir(join(site, 'kitchen'));
     await writeFile(join(site, 'index.html'), 'robot landing page');
     await writeFile(join(site, 'kitchen/index.html'), 'test kitchen entry');
-    const proc = spawn(process.execPath, [serverPath, '--web-kitchen', '--site-root', site,
+    await t.test('the normal kitchen requires a checkpoint and explicit bridge options select the native path', () => {
+      const launcher = fileURLToPath(new URL('./run_demo.sh', import.meta.url));
+      for (const [command, prefix] of [[process.execPath, [serverPath]], [launcher, ['--no-open']]]) {
+        const run = args => {
+          const child = spawnSync(command, [...prefix, ...args], {
+            encoding: 'utf8', timeout: 15000, env: {...process.env, BADAS3_PYTHON: join(site, 'absent-python')},
+          });
+          assert.ifError(child.error);
+          assert.notEqual(child.status, 0);
+          return child.stderr;
+        };
+        assert.match(run(['--site-root', site, '--port', '0']), /nexar-hf requires/);
+        assert.match(run(['--native-bridge', '--site-root', site]), /either the native bridge or the web kitchen/);
+        assert.match(run(['--web-kitchen', '--bridge-bin', site]), /either the native bridge or the web kitchen/);
+        assert.match(run(['--bridge-bin', join(site, 'absent-bridge')]), /kitchen_bridge is unavailable/);
+      }
+    });
+    const proc = spawn(process.execPath, [serverPath, '--site-root', site,
       '--port', '0', '--wm-mode', 'synthetic', '--robot', 'optimus'], { stdio: ['ignore', 'pipe', 'inherit'] });
     const exited = once(proc, 'exit');
     t.after(async () => { proc.kill('SIGTERM'); await exited; });

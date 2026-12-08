@@ -863,6 +863,7 @@ export class MealWorkcell {
   private releasingHandle(worker: MealWorker, assignment?: MealAssignment) {
     const release = this.releasing.get(worker.id);
     if (!release || release.job === assignment?.id) return false;
+    const valvePalm = release.job === "soup-water" && worker.archetype === "g1";
     if (release.exit) {
       // Reach the aisle centre before the far hand can swing back toward the soup rim.
       const tolerance = release.job === "soup-pass" ? 0.03 : 0.065;
@@ -885,6 +886,7 @@ export class MealWorkcell {
       return false;
     }
     if (!this.palm(worker.id, this.at)) return true;
+    if (valvePalm) release.target ??= this.at.clone();
     if (release.job === "soup-pass" && release.leftTarget) {
       const result = this.contacts.last?.agents.get(worker.id);
       const exit = this.passAisles?.backFromRack(worker.position);
@@ -1056,10 +1058,11 @@ export class MealWorkcell {
       release.station === "combi" && (release.object === "side-dressing" || broadsidePan) &&
         this.walkMap.clear(worker.position, awayFromOvenHinge)
         ? awayFromOvenHinge
-        : this.retreatFromStation(worker, release.stance, release.yaw, passBody && dockedChassisFootprint(release.yaw, passBody))
+        : this.retreatFromStation(worker, release.stance, valvePalm ? this.stations.soup.yaw : release.yaw,
+          passBody && dockedChassisFootprint(release.yaw, passBody))
     );
     // Keep the released hand clear at the dock until there is room to move the whole chassis.
-    if (!exit && passBody) return true;
+    if (!exit && (passBody || valvePalm)) return true;
     if (exit) {
       release.exit = exit;
       if (worker.role === "cook") {
@@ -1084,7 +1087,7 @@ export class MealWorkcell {
         }
         this.options.controller.setTaskPath(worker.id, path.map(([x,y]): Vec3 => [x,y,0]), "Clear the work surface", {
           yaw: release.yaw,
-          faceDockOnApproach: Boolean(egress),
+          faceDockOnApproach: Boolean(egress) || valvePalm,
           toleranceM: 0.035,
         });
       }
@@ -1866,6 +1869,9 @@ export class MealWorkcell {
       const carry = this.carryLocal.get(r.id), vis = cad.visuals.get(r.id);
       const withdraw = this.withdrawals.get(r.id);
       const releasing = this.releasing.get(r.id);
+      // The range valve faces the G1's right side. Keep the released palm above
+      // the broth tote while sidestepping off the range before restoring the gait.
+      if (releasing?.job === "soup-water" && r.archetype_id === "g1") continue;
       // Keep the accepted load rigid relative to the chassis while backing out of a
       // pedestrian contact. Raising it toward the shelf here can pin the cook in place.
       if (!atWork && carry && withdraw?.cleared && a?.phase === "deliver") continue;
@@ -2314,6 +2320,13 @@ export class MealWorkcell {
         const accepted = dose &&
           this.batch.receiveSoupAddition(w.id, dose.received, dose.spilled, dose.complete);
         this.ready.set(w.id, Boolean(accepted && dose?.complete));
+        if (accepted && dose?.complete && !this.releasing.has(w.id)) {
+          const { x, y, yaw } = w.pose_blender_m;
+          this.releasing.set(w.id, {
+            job: a.id, station: a.station, object: "soup-addition-water-valve",
+            unheld: true, stance: [x, y], yaw,
+          });
+        }
         continue;
       }
       const needsAlign = w.archetype_id === "quad-arm" && a?.phase === "collect" ||

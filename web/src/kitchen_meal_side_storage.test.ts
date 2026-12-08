@@ -13,7 +13,7 @@ import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
 import { combiBroadsideApron, combiCookExit, combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry, combiSeat, combiServiceExit, squareCaddyInsertionM } from "./kitchen/meal_combi";
 import { KitchenWalkMap, servingPassAisles } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
-import { type FloorPoint, KitchenMealService, mealStations } from "./kitchen/meal_service";
+import { type FloorPoint, KitchenMealService, mealStations, minestroneIngredients } from "./kitchen/meal_service";
 import { lemonBroccoliRecipe } from "./kitchen/meal_side";
 import { broccoliPourPoint } from "./kitchen/meal_side_props";
 import { warmerPanSeat } from "./kitchen/meal_warmer";
@@ -226,6 +226,82 @@ async function startColdStores(mode: "human" | "hybrid") {
   const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest }, stations, staff, lab, props);
   cell.start(mode, "soup-and-broccoli", b);
   return { b, cell, controller, props, contacts, cadFleet };
+}
+
+for (const hz of [30, 32]) {
+  test("G1 clears the broth tote after the metered first charge at " + hz + " Hz", async () => {
+    const { b, cell, controller, contacts, props, cadFleet } = await startColdStores("hybrid");
+    const id = "g1-01", dt = 1 / hz, barrier = "range aisle trolley rail";
+    // The first-charge handoff with the original ingredient totes standing on the range.
+    for (const job of ["board-setup", "base", "water", "produce", "beans", "dry", "wash", "board"] as const) {
+      b.completed.add(job);
+    }
+    b.lots.base.at = b.lots.beans.at = "soup";
+    b.lots.produce.at = "board";
+    b.lots["dry-pasta"].at = "pasta";
+    props.update(b);
+    props.accept("base", {p: [14.557403, 7.825395, .914375], q: [0, 0, 0, 1]});
+    props.accept("beans", {p: [14.560291, 8.563998, .914375], q: [0, 0, 0, 1]});
+    const robot = controller.robots.find(r => r.id === id)!;
+    robot.pose.t = [13.66, 7.5832, 0];
+    robot.yaw_rad = stations.soup.yaw + Math.PI / 2;
+    robot.pose.q = [0, 0, Math.sin(robot.yaw_rad / 2), Math.cos(robot.yaw_rad / 2)];
+    cell["waiting"].set(id, [11.8, 8.4]);
+    const input = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+    const actor = {agent: id}, rail = {fixture: barrier};
+    const tote = props.cargo.get("base")!, initialTote = tote.position.clone();
+    let packet = controller.snapshot(), wet = 0, blocked = 0, removed = false, clear = false;
+    let fromX: number | undefined, firstStowM: number | undefined, minRailM = Infinity, handOnTote = false;
+    for (let tick = 0; tick < hz * 75 && !clear; tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, input);
+      cell.afterStep(packet);
+      const r = packet.robots.find(r => r.id === id)!.pose_blender_m, dose = props.soupAdditions.snapshot().firstWater;
+      const release = cell["releasing"].get(id), accepted = contacts.last!.agents.get(id)!;
+      const mask = cadFleet.saveWorkGrip(id)?.activeMask;
+      if (dose.flowKgS > 0) {
+        wet++;
+        expect(release).toBeUndefined();
+        expect(mask).toBe(1);
+      }
+      if (!dose.complete) continue;
+      expect(dose.valveTravelM + dose.flowKgS + dose.airborne.waterKg + dose.spilled.waterKg).toBe(0);
+      if (fromX === undefined) {
+        fromX = r.x;
+        contacts.world.addFixture(barrier, [{node: "rail", shape: {
+          kind: "box", c: [r.x - .37, r.y, .32], half: [.012, .35, .25],
+        }}]);
+        const initial = contacts.world.gapsBetween(actor, rail, .65);
+        expect(initial.length).toBeGreaterThan(0);
+        expect(Math.min(...initial.map(g => g.gap_m))).toBeGreaterThan(.025);
+      }
+      handOnTote ||= accepted.contacts.some(c => c.a.link === "right.hand" && c.b.fixture === "vessel:base");
+      if (!removed && accepted.contacts.some(c => c.b.fixture === barrier)) {
+        blocked++;
+        expect(accepted.fraction).toBeLessThan(1);
+        expect(mask).toBe(1);
+        expect(release?.exit).toBeDefined();
+        const gaps = contacts.world.gapsBetween(actor, rail, .003);
+        expect(gaps.length).toBeGreaterThan(0);
+        minRailM = Math.min(minRailM, ...gaps.map(c => c.gap_m));
+        if (blocked === 15) {
+          contacts.world.removeFixture(barrier);
+          removed = true;
+        }
+      }
+      if (mask === 0) firstStowM ??= fromX - r.x;
+      clear = !release && mask === 0 && fromX - r.x > .55;
+    }
+    expect(wet).toBeGreaterThan(5 * hz);
+    expect(b.completed.has("soup-water")).toBe(true);
+    expect(b.firstWater.receivedKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 10);
+    expect(blocked).toBe(15);
+    expect(minRailM).toBeGreaterThanOrEqual(-1e-7);
+    expect(handOnTote).toBe(false);
+    expect(tote.position.distanceTo(initialTote)).toBeLessThan(.001);
+    expect(firstStowM).toBeGreaterThan(.30);
+    expect(clear).toBe(true);
+  }, 90_000);
 }
 
 test("the tall cook takes the occupied board aisle around the fitted table without clipping the left hand", async () => {

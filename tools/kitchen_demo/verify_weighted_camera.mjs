@@ -357,7 +357,14 @@ try {
     const replay = fileURLToPath(new URL('./verify_control_response.ts', import.meta.url));
     controlReplay = JSON.parse(execFileSync('bun', [replay], { input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 }));
   }
-  console.log(JSON.stringify({ ...result, second, peer, allCameras, firstClipDigests, movingReference, replacement, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
+  const final = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
+  const finalRenderer = {backend: final.rendererBackend, fallbacks: final.rendererFallbacks};
+  console.log(JSON.stringify({ ...result, second, peer, allCameras, firstClipDigests, movingReference, replacement, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration, finalRenderer }));
+  if (values.renderer) {
+    assert.deepEqual(finalRenderer.fallbacks, result.rendererFallbacks,
+      'Renderer fell back after the first trained prediction: ' + finalRenderer.fallbacks.join('\n'));
+    assert.equal(finalRenderer.backend, values.renderer, finalRenderer.fallbacks.join('\n'));
+  }
 } finally {
   await browser.close();
 }

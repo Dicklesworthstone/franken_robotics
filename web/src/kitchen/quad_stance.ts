@@ -16,15 +16,19 @@ function makeRig() {
     const paw = shank.parts.find(p => p.s === "ball" && p.m === "rubber")!;
     const joints = [hip, thigh, shank];
     const dt = TROT.period / 256;
-    let kneeMin = Infinity, kneeMax = -Infinity, rate = 0;
+    let kneeMin = Infinity, kneeMax = -Infinity;
+    const jointRates = joints.map(() => 0);
     for (let i = 0; i < 256; ++i) {
       const time = i * dt, knee = shank.turn!(time);
       kneeMin = Math.min(kneeMin, knee);
       kneeMax = Math.max(kneeMax, knee);
-      for (const joint of joints) rate = Math.max(rate, Math.abs(joint.turn!(time + dt) - joint.turn!(time)) / dt);
+      joints.forEach((joint, j) => {
+        jointRates[j] = Math.max(jointRates[j]!, Math.abs(joint.turn!(time + dt) - joint.turn!(time)) / dt);
+      });
     }
     return {joints, hip: new Vector3(...hip.at), thigh: new Vector3(...thigh.at),
-      shank: new Vector3(...shank.at), paw: new Vector3(...paw.p), radius: paw.d[0], kneeMin, kneeMax, rate,
+      shank: new Vector3(...shank.at), paw: new Vector3(...paw.p), radius: paw.d[0], kneeMin, kneeMax,
+      rate: Math.max(...jointRates), jointRates,
       // The chassis builder places diagonally opposite legs in the same support phase.
       phase: (hip.at[0] < 0) !== (hip.at[2] > 0) ? 0.5 : 0};
   });
@@ -55,6 +59,22 @@ function pawFrame(leg: PawLeg, base: Frame, joints: number[]): Frame {
     p.add(lever.copy(segment).applyQuaternion(q));
   }
   return {p, q};
+}
+
+/** Initial paw displacement along a separating direction from the three
+ * proposed motor increments. Common chassis motion cancels between paws. */
+function pawMotionAlong(leg: PawLeg, base: Frame, old: number[], goal: MotorAngles, tip: Vector3, normal: Vector3) {
+  const pivot = leg.hip.clone().applyQuaternion(base.q).add(base.p), rotation = base.q.clone();
+  const axis = new Vector3(), radius = new Vector3();
+  let along = 0;
+  for (const [i, segment] of [leg.thigh, leg.shank, leg.paw].entries()) {
+    const jointAxis = i === 0 ? axisX : axisZ;
+    axis.copy(jointAxis).applyQuaternion(rotation);
+    along += (goal[leg.joints[i]!.name]! - old[i]!) * axis.cross(radius.subVectors(tip, pivot)).dot(normal);
+    rotation.multiply(jointRotation.setFromAxisAngle(jointAxis, old[i]!));
+    pivot.add(lever.copy(segment).applyQuaternion(rotation));
+  }
+  return along;
 }
 
 function solvePaw(leg: PawLeg, base: Frame, target: Vector3, old: number[], maxStep: number) {
@@ -105,8 +125,19 @@ export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to:
     const maxStep = leg.rate * Math.max(dt, next.time - previous.time);
     let q: number[];
     if (lostTraction) {
+      // Unload the old planted error over one swing. An airborne paw can
+      // return to the commanded gait more directly as its load clears.
+      // Without position feedback a braked turn drives the rear paw into
+      // the front ankle. Keep the correction within each motor's rate.
       const prior = angles(leg, previous, true);
-      q = old.map((a, i) => a + MathUtils.clamp(nominal[i]! - prior[i]!, -maxStep, maxStep));
+      const planted = -Math.expm1(-dt / (TROT.period * (1 - TROT.duty)));
+      const lift = MathUtils.clamp((oldPaw.p.y - leg.radius) / TROT.lift, 0, 1);
+      const settle = MathUtils.lerp(planted, 1, lift);
+      q = old.map((a, i) => {
+        const step = nominal[i]! - prior[i]! + settle * (prior[i]! - a);
+        const limit = leg.jointRates[i]! * dt;
+        return a + MathUtils.clamp(step, -limit, limit);
+      });
       q[2] = MathUtils.clamp(q[2]!, leg.kneeMin, leg.kneeMax);
     } else {
       const proposed = pawFrame(leg, to, nominal);
@@ -164,6 +195,24 @@ export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to:
     }
     obeyFloor(leg, to, q, old, maxStep);
     leg.joints.forEach((joint, i) => { result[joint.name] = q[i]!; });
+  }
+  if (lostTraction) {
+    const normal = new Vector3();
+    for (let i = 0; i < feet.length; i++) for (let j = i + 1; j < feet.length; j++) {
+      const a = feet[i]!, b = feet[j]!;
+      normal.subVectors(a.paw.p, b.paw.p);
+      if (normal.lengthSq() > (a.leg.radius + b.leg.radius + SOLE_FLOOR_MARGIN_M) ** 2) continue;
+      const aTravel = pawMotionAlong(a.leg, from, a.q, result, a.paw.p, normal);
+      const bTravel = -pawMotionAlong(b.leg, from, b.q, result, b.paw.p, normal);
+      if (aTravel + bTravel >= 0) continue;
+      // Near touching rubber, a safe end pose may still cross the neighbour
+      // at the beginning of the motor sweep. Let the leg moving apart lead.
+      for (const [foot, travel] of [[a, aTravel], [b, bTravel]] as const) {
+        const clearance = foot.leg.radius + SOLE_FLOOR_MARGIN_M;
+        if (travel >= 0 || foot.paw.p.y <= clearance || pawFrame(foot.leg, to, foot.q).p.y <= clearance) continue;
+        foot.leg.joints.forEach((joint, j) => { result[joint.name] = foot.q[j]!; });
+      }
+    }
   }
   return result;
 }

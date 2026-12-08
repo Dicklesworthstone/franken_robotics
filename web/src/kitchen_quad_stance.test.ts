@@ -2,14 +2,14 @@ import {beforeAll, expect, test} from "bun:test";
 import {Group, Matrix4, Quaternion, Vector3} from "three";
 import {makers, TROT, type Link, type Part} from "./figures/bodies";
 import {frames} from "./figures/envelope";
-import {QUAD_ARM} from "./figures/quad-arm";
+import {QUAD_ARM, quadArmLinkAngle} from "./figures/quad-arm";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
 import {ARCHETYPE_CATALOG, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
 import {BUILTIN_COMMISSARY, CommissaryFleetController} from "./kitchen/lie_fleet";
 import {ServiceContacts} from "./kitchen/meal_contacts";
 import {SOLE_FLOOR_MARGIN_M} from "./kitchen/sole_contact";
-import {bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap} from "./kitchen/spatial_contacts";
+import {articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, planarPose, poseFromThreeMatrix, solidGap, SpatialContactWorld} from "./kitchen/spatial_contacts";
 import {driveStance, type LegSample} from "./kitchen/stance_drive";
 
 beforeAll(async () => { expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined(); });
@@ -257,6 +257,96 @@ test("a settled parked arm-dog retains all four admitted material contacts", () 
   expect(r.maxGroundStep).toBeLessThan(1e-8);
   expect(r.rootDistance).toBeLessThan(1e-8);
   expect(r.pinError).toBeLessThan(2e-7);
+});
+
+// Accepted encoders and the corresponding rejected motor requests after unloading
+// dry pasta. The first contact was the steel collar at 132.40625 s. At 200.125 s
+// the two rubber spheres were touching and the body stayed there beyond 594 s.
+for (const sample of [{
+  surface: "front ankle collar", shape: 3, refusedDepthM: .008,
+  read: {x: 13.1658661876, y: 9.3958634001, z: -.0058584210, yaw: -.4120320738,
+    roll: -.0130556303, pitch: -.0133598193, time: 62.8706572811, brace: .2799707745, blend: 1},
+  next: {x: 13.1698607805, y: 9.3906358258, z: -.0081023586, yaw: -.4179332713,
+    roll: -.0134872607, pitch: -.0302756455, time: 62.8792412034, brace: .2356337814, blend: 1},
+  arm: [.16988914, 1.94320100, -2.34320100, .10038903, .4, .15444467], aperture: .22972427,
+  motors: [
+    ["fore.left", [.082841885459538, .041332708946435, -1.188958169649681], [.083727214301449, .030187034968061, -1.196306144322037]],
+    ["fore.right", [-.004639619728251, 1.257746911625692, -1.360246114451841], [-.003754290886340, 1.238774580871354, -1.316029161026508]],
+    ["hind.left", [-.003337004190570, .115001513609812, 1.291923277183092], [-.002451675348659, .139977652049621, 1.248575381563619]],
+    ["hind.right", [-.149603329713167, -.953809754381347, 1.198531135008111], [-.148718000871256, -.971637499219752, 1.204571920616212]],
+  ],
+}, {
+  surface: "front rubber paw", shape: 2, refusedDepthM: .00015,
+  read: {x: 13.1659222896, y: 9.3950544934, z: -.0066736429, yaw: -.4119295849,
+    roll: -.0095963635, pitch: -.0320358933, time: 62.8706572811, brace: .2682881163, blend: 1},
+  next: {x: 13.1696273564, y: 9.3903548181, z: -.0178490576, yaw: -.4159623441,
+    roll: .0156724824, pitch: -.0835942687, time: 62.8790963981, brace: .2239511232, blend: 1},
+  arm: [.16988994, 1.94319910, -2.34319910, .10038951, .4, .15444540], aperture: .22972562,
+  motors: [
+    ["fore.left", [.083125167464678, .058272218902638, -1.187784678955821], [.083711889787917, .030379238504041, -1.196189505488101]],
+    ["fore.right", [-.004356337723111, 1.230192305644844, -1.353927117576200], [-.003769615399872, 1.239131367626404, -1.316745707101525]],
+    ["hind.left", [-.003053722185430, .093646649929612, 1.285943347630400], [-.002466999862192, .139622668479742, 1.249276430598579]],
+    ["hind.right", [-.149320047708027, -.935479196252153, 1.196957822857044], [-.148733325384789, -.971340206369375, 1.204477700723909]],
+  ],
+}] as const) test("the arm-dog recovers its rear rubber paw from the " + sample.surface + " after braking at the range", () => {
+  const dt = 1 / 32, initial: Record<string, number> = {}, rejected: Record<string, number> = {};
+  for (const [leg, read, command] of sample.motors) {
+    for (const [axis, name] of ["hip", "thigh", "shank"].entries()) {
+      initial[leg + "." + name] = read[axis]!;
+      rejected[leg + "." + name] = command[axis]!;
+    }
+  }
+  const previous: LegSample = {...sample.read, angles: initial};
+  const body = makers["quad-arm"]!(false), motors = {...initial};
+  for (const link of body.links) {
+    const position = quadArmLinkAngle(link.name, sample.arm, sample.aperture);
+    if (position !== undefined) motors[link.name] = position;
+  }
+  const model = frames({...body, links: body.links.map(l => l.name in motors ? {...l, turn: () => motors[l.name]!} : l)});
+  const pose = (q: Record<string, number>) => {
+    Object.assign(motors, q);
+    const matrices = model.pose(0, new Matrix4());
+    return Object.fromEntries(body.links.map((l, i) => [l.name, poseFromThreeMatrix(matrices[i]!)]));
+  };
+  const id = "quad-arm-01", root = planarPose(0, 0, 0), from = pose(initial);
+  const world = new SpatialContactWorld();
+  world.registerAgent(articulatedRobotDef(id, body.links));
+  const sweep = (q: Record<string, number>) => {
+    world.setAgentPose(id, root, from);
+    const to = pose(q), links = Object.fromEntries(body.links.map(l => [l.name, {from: from[l.name]!, to: to[l.name]!}]));
+    return world.resolve([{id, root: {from: root, to: root}, links}]).agents.get(id)!;
+  };
+  const hind = "hind.left.shank", fore = "fore.left.shank";
+  const shapes = (name: string) => bodyLinkShapes(body.links.find(l => l.name === name)!);
+  const rearPaw = shapes(hind)[2]!, frontPaw = shapes(fore)[2]!, collar = shapes(fore)[3]!;
+  if (rearPaw.kind !== "sphere" || frontPaw.kind !== "sphere" || collar.kind !== "cylinder") throw Error("missing ankle solids");
+  const contacted = sample.shape === 3 ? collar : frontPaw;
+  const stopped = sweep(rejected);
+  expect(stopped.fraction).toBeLessThan(.001);
+  expect(stopped.contacts.some(c => c.a.link === hind && c.a.shape === 2 && c.b.link === fore && c.b.shape === sample.shape)).toBe(true);
+  expect(solidGap(rearPaw, from[hind]!, contacted, from[fore]!).gap).toBeCloseTo(0, 8);
+  const bad = pose(rejected);
+  expect(solidGap(rearPaw, bad[hind]!, contacted, bad[fore]!).gap).toBeLessThan(-sample.refusedDepthM);
+  const corrected = driveStance("quad-arm", previous, sample.next, dt, true);
+  expect(sweep(corrected).fraction).toBe(1);
+  const end = pose(corrected);
+  for (const other of [frontPaw, collar]) {
+    expect(solidGap(rearPaw, end[hind]!, other, end[fore]!).gap).toBeGreaterThan(rearPaw.r);
+  }
+  if (sample.shape === 2) {
+    // These simultaneous motor demands leave clear endpoints; the path first
+    // drives the paw centres together. The continuous sweep must refuse it.
+    const together = {...corrected, "hind.left.hip": -.0059194574, "hind.left.thigh": -.1569208832, "hind.left.shank": 1.3091725897};
+    const open = pose(together);
+    expect(solidGap(rearPaw, open[hind]!, frontPaw, open[fore]!).gap).toBeGreaterThan(2 * rearPaw.r);
+    expect(sweep(together).fraction).toBeLessThan(.001);
+  }
+  for (const l of body.links.filter(l => l.name in initial)) {
+    const sample = TROT.period / 256;
+    let topSpeed = 0;
+    for (let i = 0; i < 256; ++i) topSpeed = Math.max(topSpeed, Math.abs(l.turn!((i + 1) * sample) - l.turn!(i * sample)) / sample);
+    expect(Math.abs(corrected[l.name]! - initial[l.name]!)).toBeLessThanOrEqual(topSpeed * dt + 1e-8);
+  }
 });
 
 test("a traction-limited arm-dog driven backwards on the real spill slides tangentially but supports its paws", () => {

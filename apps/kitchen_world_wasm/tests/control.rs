@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use fs_contact::multiccd::ColliderShape;
-use frob_kitchen_world::{Controller, HandTarget, Shape, World, box_inertia, step_controlled};
+use frob_kitchen_world::{CONTROL_DT, Controller, HandTarget, Shape, World, box_inertia, step_controlled};
 
 const G: f64 = 9.80665;
 const H: f64 = 0.002;
@@ -270,9 +270,7 @@ fn the_g1_reaches_for_a_pan_and_lifts_it_off_a_counter() {
     pan_scene(false);
 }
 
-// Not yet: walking with the pan has the same lateral failure as walking without it.
 #[test]
-#[ignore = "phase 2 target not met: falls walking with the pan"]
 fn the_g1_carries_the_pan_a_metre() {
     pan_scene(true);
 }
@@ -327,10 +325,8 @@ fn pan_scene(walk_with_it: bool) {
     while t < 12.0 {
         step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
         t += 0.25;
+        trace(&mut w, &c, t);
         assert!(upright(&mut w, "g1", p0[2]), "g1 fell carrying the pan at t {t}");
-        if (t * 4.0).round() as usize % 4 == 0 {
-            trace(&mut w, &c, t);
-        }
         if base(&mut w, "g1").0[0] - b0[0] >= 1.0 {
             break;
         }
@@ -356,16 +352,33 @@ fn three_controlled_robots_cost() {
     add_robot(&mut w, "quad-arm", "quad-arm", 1.5, 0.0);
     let mut cs: Vec<Controller> = ["g1", "optimus", "quad-arm"].iter().map(|id| Controller::new(&mut w, id).unwrap()).collect();
     step_controlled(&mut w, &mut cs, 0.5).unwrap();
-    let start = Instant::now();
-    step_controlled(&mut w, &mut cs, 1.0).unwrap();
-    let standing = start.elapsed().as_secs_f64();
+    // The same loop as `step_controlled`, timed in its two parts: the three controllers, and the world's step.
+    let run = |w: &mut World, cs: &mut [Controller], secs: f64| -> (f64, f64) {
+        let (mut ctl, mut phys) = (0.0, 0.0);
+        let periods = (secs / CONTROL_DT).round() as usize;
+        for _ in 0..periods {
+            let t0 = Instant::now();
+            for c in cs.iter_mut() {
+                c.update(w, CONTROL_DT).unwrap();
+            }
+            let t1 = Instant::now();
+            w.step(CONTROL_DT).unwrap();
+            ctl += (t1 - t0).as_secs_f64();
+            phys += t1.elapsed().as_secs_f64();
+        }
+        (ctl / secs, phys / secs)
+    };
+    let (sc, sp) = run(&mut w, &mut cs, 1.0);
     for c in &mut cs {
         c.set_base_command(0.25, 0.0, 0.0);
     }
-    let start = Instant::now();
-    step_controlled(&mut w, &mut cs, 2.0).unwrap();
-    let walking = start.elapsed().as_secs_f64() / 2.0;
-    println!("three controlled robots: standing {standing:.2} s wall per simulated s, walking {walking:.2} s wall per simulated s");
+    let (wc, wp) = run(&mut w, &mut cs, 2.0);
+    println!(
+        "three controlled robots, wall time per simulated second: standing {:.3} s ({sc:.3} controllers, {sp:.3} world), walking {:.3} s ({wc:.3} controllers, {wp:.3} world)",
+        sc + sp, wc + wp
+    );
+    let per_period_us = 1e6 * wc * CONTROL_DT / cs.len() as f64;
+    println!("one controller period, walking: {per_period_us:.0} µs per robot");
 }
 
 /// Diagnostic: 1.2 s of standing, period by period (`cargo test --test control -- --ignored dbg_g1_trace`).

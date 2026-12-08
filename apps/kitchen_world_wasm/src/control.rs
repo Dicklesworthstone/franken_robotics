@@ -114,6 +114,30 @@ fn minjerk(s: f64) -> (f64, f64, f64) {
     (s * s * s * (10.0 - 15.0 * s + 6.0 * s * s), 30.0 * s * s * (1.0 - s) * (1.0 - s), 60.0 * s * (1.0 - s) * (1.0 - 2.0 * s))
 }
 
+/// The DCM reference of a footstep plan with continuous double support (Englsberger, Ott and Albu-Schäffer, 2015):
+/// the VRP stays on foothold `r[i]` through its single support (`t_ss`), then moves in a straight line to `r[i + 1]`
+/// through the double support that follows (`t_ds`), ending at rest on the last. Solved backward from that rest: for a
+/// VRP moving linearly from `a` to `b` over `T`, `ξ(0) = a + s + (ξ(T) − b − s)·e^{−ωT}` with `s = (b − a)/(ωT)`, and
+/// over single support on `a`, `ξ(0) = a + (ξ(t_ss) − a)·e^{−ω t_ss}`. Returns the DCM at the end of the first
+/// foothold's single support and at the end of its double support.
+fn dcm_plan(r: &[[f64; 2]], t_ss: f64, t_ds: f64, omega: f64) -> ([f64; 2], [f64; 2]) {
+    let n = r.len();
+    let (es, ed) = ((-omega * t_ss).exp(), (-omega * t_ds).exp());
+    let mut start_next = r[n - 1];
+    let (mut ss_end0, mut ds_end0) = (r[0], r[n - 1]);
+    for i in (0..n.saturating_sub(1)).rev() {
+        let (a, b) = (r[i], r[i + 1]);
+        let sl = [(b[0] - a[0]) / (omega * t_ds), (b[1] - a[1]) / (omega * t_ds)];
+        let ds_start: [f64; 2] = core::array::from_fn(|k| a[k] + sl[k] + (start_next[k] - b[k] - sl[k]) * ed);
+        if i == 0 {
+            ss_end0 = ds_start;
+            ds_end0 = start_next;
+        }
+        start_next = core::array::from_fn(|k| a[k] + es * (ds_start[k] - a[k]));
+    }
+    (ss_end0, ds_end0)
+}
+
 /// Swing-height bump `16 s²(1−s)²` (1 at mid-swing, zero height and velocity at lift-off and touchdown) and its first
 /// two derivatives in s.
 fn bump(s: f64) -> (f64, f64, f64) {
@@ -934,37 +958,35 @@ impl Controller {
                             st.hold += dt;
                         }
                     }
-                    let t_step = st.t_ss + g.t_ds;
-                    // End-of-step DCM for a given next foothold: backward recursion over it and two more planned steps.
-                    let eos_of = |r1: [f64; 3]| -> [f64; 2] {
-                        if !moving {
-                            return [(r0[0] + r1[0]) * 0.5, (r0[1] + r1[1]) * 0.5];
-                        }
+                    let (t_ss, t_ds) = (st.t_ss, g.t_ds);
+                    // The DCM plan through a given next foothold `r1` and two more planned steps: returns the DCM at
+                    // the end of this step's single support and at the end of its double support (see `dcm_plan`).
+                    // Stopping, the plan ends at rest between the two feet.
+                    let plan_dcm = |r1: [f64; 3]| -> ([f64; 2], [f64; 2]) {
                         let mut r: Vec<[f64; 2]> = vec![r0, [r1[0], r1[1]]];
-                        let mut prev = r1;
-                        let mut side = side_of(s);
-                        for _ in 0..2 {
-                            let nxt = plan(prev, side, true);
-                            r.push([nxt[0], nxt[1]]);
-                            prev = nxt;
-                            side = -side;
+                        if moving {
+                            let mut prev = r1;
+                            let mut side = side_of(s);
+                            for _ in 0..2 {
+                                let nxt = plan(prev, side, true);
+                                r.push([nxt[0], nxt[1]]);
+                                prev = nxt;
+                                side = -side;
+                            }
+                        } else {
+                            r[1] = [(r0[0] + r1[0]) * 0.5, (r0[1] + r1[1]) * 0.5];
                         }
-                        let e = (-omega * t_step).exp();
-                        let mut eos = r[r.len() - 1];
-                        for i in (1..r.len() - 1).rev() {
-                            eos = [r[i][0] + e * (eos[0] - r[i][0]), r[i][1] + e * (eos[1] - r[i][1])];
-                        }
-                        eos
+                        dcm_plan(&r, t_ss, t_ds, omega)
                     };
-                    // Step adjustment: the predicted end-of-step DCM error against the nominal plan moves the foothold.
-                    if st.t >= 0.0 && st.t < 0.6 * st.t_ss && !st.touched {
-                        let eos_nom = eos_of(st.nominal);
-                        let kk = (omega * (t_step - st.t)).exp();
+                    // Step adjustment: the predicted DCM at touchdown, against the nominal plan's, moves the foothold.
+                    if st.t >= 0.0 && st.t < 0.6 * t_ss && !st.touched {
+                        let (ss_end_nom, _) = plan_dcm(st.nominal);
+                        let kk = (omega * (t_ss - st.t)).exp();
                         let meas = [r0[0] + kk * (xi[0] - r0[0]), r0[1] + kk * (xi[1] - r0[1])];
                         // Only the part of the predicted error the VRP cannot take back by moving within the sole for
-                        // the rest of the step moves the foothold: all of it along the step, beyond 1 cm across it (an
-                        // early lateral error, amplified by the step's remaining time, otherwise pulls the foot inward).
-                        let err_w = [meas[0] - eos_nom[0], meas[1] - eos_nom[1], 0.0];
+                        // the rest of the swing moves the foothold: all of it along the step, beyond 1 cm across it
+                        // (an early lateral error, amplified by the remaining time, otherwise pulls the foot inward).
+                        let err_w = [meas[0] - ss_end_nom[0], meas[1] - ss_end_nom[1], 0.0];
                         let err_l = mv(&rz(-stance_pose[2]), err_w);
                         let across = if self.feet[s].half_width > 0.02 { 0.01 } else { 0.0 };
                         let reach = [0.0, across * (kk - 1.0)];
@@ -992,22 +1014,32 @@ impl Controller {
                         let k = if len > 1.0 * dt { 1.0 * dt / len } else { 1.0 };
                         st.target = [st.target[0] + k * step[0], st.target[1] + k * step[1], t[2]];
                     }
-                    // The DCM reference for the foothold as adjusted, and the VRP that produces it. During the weight
-                    // shift the VRP is the constant point that carries the DCM from where it was (`mid`) to the start of
-                    // the step's reference in exactly `prep` seconds; in the step it is the stance foot.
-                    // VRP feedback tracks the nominal plan's reference, so it keeps regulating speed while the foothold
-                    // absorbs what it cannot.
-                    let xi_eos0 = eos_of(st.nominal);
+                    // The DCM reference and the VRP that produces it. Weight shift (first step only): a constant VRP
+                    // carrying the DCM from where it was (`mid`) to the start of single support in exactly `prep`
+                    // seconds. Single support: the stance foot (the nominal plan's reference, so VRP feedback keeps
+                    // regulating speed while the foothold absorbs what it cannot). Double support, from touchdown:
+                    // a straight line from the stance foot to where the swing foot landed.
                     let (xi_ref, vrp_nom) = if st.t < 0.0 {
-                        let e = (-omega * t_step).exp();
-                        let ini = [r0[0] + e * (xi_eos0[0] - r0[0]), r0[1] + e * (xi_eos0[1] - r0[1])];
+                        let (ss_end, _) = plan_dcm(st.nominal);
+                        let e = (-omega * t_ss).exp();
+                        let ini = [r0[0] + e * (ss_end[0] - r0[0]), r0[1] + e * (ss_end[1] - r0[1])];
                         let ep = (omega * st.prep).exp();
                         let p = [(ep * st.mid[0] - ini[0]) / (ep - 1.0), (ep * st.mid[1] - ini[1]) / (ep - 1.0)];
                         let k = (omega * (st.t + st.prep)).exp();
                         ([p[0] + k * (st.mid[0] - p[0]), p[1] + k * (st.mid[1] - p[1])], p)
+                    } else if !st.touched {
+                        let (ss_end, _) = plan_dcm(st.nominal);
+                        let k = (omega * (st.t - t_ss)).exp();
+                        ([r0[0] + k * (ss_end[0] - r0[0]), r0[1] + k * (ss_end[1] - r0[1])], r0)
                     } else {
-                        let k = (omega * (st.t - t_step)).exp();
-                        ([r0[0] + k * (xi_eos0[0] - r0[0]), r0[1] + k * (xi_eos0[1] - r0[1])], r0)
+                        let landed = feet_centers[st.swing];
+                        let b = [landed[0], landed[1]];
+                        let (_, ds_end) = plan_dcm([b[0], b[1], st.target[2]]);
+                        let tau = (st.t - st.landed_at).clamp(0.0, t_ds);
+                        let sl = [(b[0] - r0[0]) / (omega * t_ds), (b[1] - r0[1]) / (omega * t_ds)];
+                        let e = (omega * (tau - t_ds)).exp();
+                        let vrp: [f64; 2] = core::array::from_fn(|a| r0[a] + (b[a] - r0[a]) * tau / t_ds);
+                        (core::array::from_fn(|a| vrp[a] + sl[a] + (ds_end[a] - b[a] - sl[a]) * e), vrp)
                     };
                     let mut stance = [true, true];
                     if st.t >= 0.0 && !st.touched {
@@ -1064,7 +1096,7 @@ impl Controller {
                 // End of step: next step or stand.
                 let mut finished = false;
                 if let Some(st) = &g.step {
-                    if st.touched && st.t >= st.landed_at.max(st.t_ss) + g.t_ds {
+                    if st.touched && st.t >= st.landed_at + g.t_ds {
                         finished = true;
                     }
                 }
@@ -1082,19 +1114,18 @@ impl Controller {
                         let stance_pose = measured(st.swing);
                         let nominal = plan(stance_pose, side_of(s), moving);
                         let ms = measured(s);
-                        // The next step starts with a short weight shift (80 ms of double support with a constant
-                        // VRP) that lands the DCM on the start of its reference: without it the turn-in-place steps,
-                        // each starting from a slightly different DCM, drifted until one fell (traced at 6.4 s).
+                        // The next step's single support follows at once: the double support that just ended already
+                        // carried the VRP onto its stance foot.
                         g.step = Some(BStep {
                             swing: s,
-                            t: -0.08,
+                            t: 0.0,
                             lift: [ms[0], ms[1], feet_centers[s][2], ms[2]],
                             nominal,
                             target: nominal,
                             touched: false,
                             landed_at: 0.0,
                             t_ss: g.t_ss,
-                            prep: 0.08,
+                            prep: 0.0,
                             mid: xi,
                             hold: 0.0,
                         });
@@ -1384,7 +1415,7 @@ impl Controller {
                 u[k] = 1.0;
                 let row = self.row_point(&poses, hl, pw, u);
                 let vel = jv(&row);
-                tasks.push(row, 120.0 * (pt[k] - pw[k]) - 22.0 * vel - bl[k], 30.0);
+                tasks.push(row, 250.0 * (pt[k] - pw[k]) - 32.0 * vel - bl[k], 30.0);
             }
             let e = rotvec(&mm(&rt, &tr(&rot_of(&poses[hl]))));
             for k in 0..3 {

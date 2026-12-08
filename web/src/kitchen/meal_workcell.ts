@@ -2133,7 +2133,7 @@ export class MealWorkcell {
         }
       }
       cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch,
-        { attitude: liftAttitude, precision });
+        { attitude: liftAttitude, precision, returnToGait: r.archetype_id === "g1" });
     }
   }
   private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {

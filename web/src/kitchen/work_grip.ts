@@ -11,6 +11,8 @@ const OPEN_FIRST_M = 0.001;
 export type WorkToolKind = "pinch" | "palm-support";
 export interface WorkGripOptions {
   precision?: "approach" | "carry";
+  /** On a released target, drive the working joints back to the current gait at their motor rates. */
+  returnToGait?: boolean;
   /** Cartesian stopping tolerance for a tool with a short measured stroke. */
   positionToleranceM?: number;
   /** Desired wrist tool orientation in the Three.js world frame. */
@@ -46,8 +48,8 @@ function apply(drive: Drive, angle: number) {
   drive.posed.node.quaternion.copy(drive.posed.set).multiply(rotation.setFromAxisAngle(drive.axis, angle));
 }
 
-function motorAngle(drive: Drive) {
-  rotation.copy(drive.posed.set).invert().multiply(drive.posed.node.quaternion);
+function motorAngle(drive: Drive, pose = drive.posed.node.quaternion) {
+  rotation.copy(drive.posed.set).invert().multiply(pose);
   return 2 * Math.atan2(rotation.x * drive.axis.x + rotation.y * drive.axis.y + rotation.z * drive.axis.z, rotation.w);
 }
 
@@ -259,18 +261,21 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     if (trunk && activeMask) apply(trunk, trunk.angle);
     hands.forEach((h, i) => { if (held(i)) for (const d of h.all) apply(d, d.angle); });
   };
-  const reset = () => {
-    if (trunk && activeMask) {
-      trunk.posed.node.quaternion.copy(trunk.gait);
-      trunk.angle = neutralPitch;
-    }
-    hands.forEach((h, i) => {
-      if (held(i)) for (const d of h.all) {
+  const reset = (seconds: number) => {
+    let moving = false;
+    const returnDrive = (d: Drive) => {
+      const target = motorAngle(d, d.gait);
+      if (Math.abs(d.angle - target) > d.speed * seconds) {
+        slew(d, target, seconds);
+        moving = true;
+      } else {
         d.posed.node.quaternion.copy(d.gait);
-        d.angle = motorAngle(d);
+        d.angle = target;
       }
-    });
-    activeMask = 0;
+    };
+    if (trunk && activeMask) returnDrive(trunk);
+    hands.forEach((h, i) => { if (held(i)) h.all.forEach(returnDrive); });
+    if (!moving) activeMask = 0;
     letGo = null;
     carryAttitude = undefined;
   };
@@ -327,7 +332,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     frame(out: Vector3, quat: Quaternion) { hand.contact.frame(out, quat); },
     /** These joint coordinates determine the pad geometry relative to the working wrist. */
     pinchConfiguration() {
-      return {link: hand.arm.at(-1)!.posed.link.name, angles: hand.pinchDrives.map(motorAngle)};
+      return {link: hand.arm.at(-1)!.posed.link.name, angles: hand.pinchDrives.map(d => motorAngle(d))};
     },
     levelLoad(upInWrist: Vector3, dt: number) {
       if (!trunk || !activeMask || !(Math.abs(upInWrist.lengthSq() - 1) < 1e-6) || !Number.isFinite(dt) || dt <= 0) return;
@@ -339,7 +344,11 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       slew(trunk, MathUtils.clamp(trunk.angle + delta, trunk.low, trunk.high), Math.min(dt, .15));
     },
     set(target: Vector3 | null, openingM: number, dt: number, waistPitch = neutralPitch, options?: WorkGripOptions) {
-      if (!target) { reset(); return false; }
+      if (!target) {
+        if (options?.returnToGait && !(Number.isFinite(dt) && dt >= 0)) return false;
+        reset(options?.returnToGait ? Math.min(dt, .15) : Infinity);
+        return false;
+      }
       if (![target.x, target.y, target.z, openingM, dt, waistPitch].every(Number.isFinite) || openingM < 0 || dt < 0) return false;
       const precision = options?.precision, attitude = options?.attitude;
       const positionToleranceM = options?.positionToleranceM ?? 0.002;

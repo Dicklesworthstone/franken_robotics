@@ -252,6 +252,8 @@ for (const hz of [30, 32]) {
     const tote = props.cargo.get("base")!, initialTote = tote.position.clone();
     let packet = controller.snapshot(), wet = 0, blocked = 0, removed = false, clear = false;
     let fromX: number | undefined, firstStowM: number | undefined, minRailM = Infinity, handOnTote = false;
+    const previous = new Map<string, Quaternion>();
+    let maxRate = 0, fastest = "", loweringTicks = 0, priorMask: number | undefined;
     for (let tick = 0; tick < hz * 75 && !clear; tick++) {
       cell.beforeStep(dt, packet);
       packet = controller.step(dt, input);
@@ -265,6 +267,21 @@ for (const hz of [30, 32]) {
         expect(mask).toBe(1);
       }
       if (!dose.complete) continue;
+      let activeTick = false;
+      for (const posed of cadFleet.visuals.get(id)!.posed) {
+        const joint = posed.link.name;
+        if (!/^right\.(shoulder\.(pitch|roll|yaw)|elbow|wrist\.(roll|pitch|yaw))$/.test(joint)) continue;
+        const now = posed.node.quaternion, before = previous.get(joint);
+        if (before && priorMask === 1) {
+          const speed = before.angleTo(now) / dt;
+          if (speed > maxRate) { maxRate = speed; fastest = joint; }
+          activeTick ||= speed > .02;
+        }
+        if (before) before.copy(now);
+        else previous.set(joint, now.clone());
+      }
+      if (activeTick) loweringTicks++;
+      priorMask = mask;
       expect(dose.valveTravelM + dose.flowKgS + dose.airborne.waterKg + dose.spilled.waterKg).toBe(0);
       if (fromX === undefined) {
         fromX = r.x;
@@ -301,6 +318,9 @@ for (const hz of [30, 32]) {
     expect(tote.position.distanceTo(initialTote)).toBeLessThan(.001);
     expect(firstStowM).toBeGreaterThan(.30);
     expect(clear).toBe(true);
+    expect(previous.size).toBe(7);
+    expect(loweringTicks).toBeGreaterThan(1);
+    expect(maxRate, fastest).toBeLessThanOrEqual(3.2 + 1e-6);
   }, 90_000);
 }
 

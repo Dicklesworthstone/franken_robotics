@@ -42,9 +42,11 @@ asupersync = { path = "../../../asupersync", default-features = false, features 
 getrandom = { version = "0.4", features = ["wasm_js"] }
 
 [profile.release]
+# Thin LTO and parallel codegen: with fat LTO and one codegen unit, the wasm32 release build of this
+# FrankenSim dependency set ran past rch's 55-minute job limit on two workers (2026-12-08).
 opt-level = 3
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 panic = "abort"
 debug = false
 

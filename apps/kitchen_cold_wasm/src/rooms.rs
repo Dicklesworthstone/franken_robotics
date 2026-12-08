@@ -30,9 +30,10 @@ const DAY_S: f64 = 86_400.0;
 /// Seed of the deterministic execution context the food bodies step in.
 const SEED: u64 = 9;
 
-/// The commissary assembly the kitchen draws (byte-identical to FrankenSim's exemplar).
-pub const ASSEMBLY: &str =
-    include_str!("../../../web/static/kitchen/assets/commissary_catering_3200.fsim.json");
+/// The commissary assembly the kitchen draws (byte-identical to FrankenSim's exemplar). The crate keeps its own
+/// copy because remote builds sync the crate and its dependency roots, not `web/static`; the cold-twin Bun test
+/// checks it stays byte-identical to `web/static/kitchen/assets/commissary_catering_3200.fsim.json`.
+pub const ASSEMBLY: &str = include_str!("../assets/commissary_catering_3200.fsim.json");
 
 /// The kitchen side of every room: the assembly's ambient and slab.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -26,6 +26,7 @@ const { values } = parseArgs({
     "advance-cooking": { type: "boolean", default: false },
     checkpoint: { type: "boolean", default: false },
     reconnect: { type: "boolean", default: false },
+    "cold-cad": { type: "boolean", default: false },
     speed: { type: "string", default: "1" },
   },
 });
@@ -47,6 +48,7 @@ assert(values.renderer === undefined || routes.includes(values.renderer));
 assert(Number.isInteger(pours) && pours >= 0 && pours <= 75);
 assert(!(values.follow && values.station), "Choose a robot or a station for the camera");
 if (values.reconnect) assert(values.url && values.mode === "hybrid", "Reconnect needs a live robot crew");
+if (values["cold-cad"]) assert(values.url && values.mode === "hybrid", "Cold CAD needs a served robot crew");
 if (values.checkpoint) {
   assert(
     values.url && values.mode === "hybrid",
@@ -133,7 +135,38 @@ try {
       }));
       return frame;
     }, Boolean(values.checkpoint));
-  await page.goto(url.href);
+  let heldPack: Promise<void> | undefined;
+  let releasePack: (() => void) | undefined;
+  let framesBeforePack = 0;
+  if (values["cold-cad"]) {
+    const gate = new Promise<void>(resolve => { releasePack = resolve; });
+    heldPack = page.waitForRequest(request => new URL(request.url()).pathname === "/figures/g1.bin",
+      {timeout: 45000}).then(() => {});
+    await page.route(request => request.pathname === "/figures/g1.bin", async route => {
+      await gate;
+      await route.continue();
+    });
+    page.on("websocket", socket => socket.on("framesent", ({payload}) => {
+      if (releasePack && typeof payload === "string" && JSON.parse(payload).type === "crew_fpv") framesBeforePack++;
+    }));
+  }
+  await page.goto(url.href, {waitUntil: heldPack ? "domcontentloaded" : "load"});
+  if (heldPack) {
+    await heldPack;
+    await page.waitForFunction(() => {
+      const error = (window as any).__KITCHEN_DEMO__?.getStats().error;
+      if (error) throw new Error(error);
+      return document.getElementById("stage-message")?.textContent?.includes("Preparing kitchen lighting and robot models");
+    }, null, {polling: 150, timeout: 60000});
+    const pending = await stats();
+    assert.equal(pending.tick, 0, "Cold geometry must hold mechanics");
+    assert.equal(pending.renderReady, false, "The overview must wait for the detailed fleet");
+    assert.equal(framesBeforePack, 0, "All robot eyes must wait for the entire fleet");
+    const health = await (await fetch(new URL("/api/health", url))).json();
+    assert.equal(health.ws_clients, 0, "A viewer waiting for its bodies must leave the camera worker available");
+    releasePack!();
+    releasePack = undefined;
+  }
   await page.waitForFunction(
     () => {
       const s = (window as any).__KITCHEN_DEMO__?.getStats();
@@ -149,6 +182,21 @@ try {
     assert.deepEqual(s.rendererFallbacks, []);
   };
   checkRenderer(first);
+  if (heldPack) {
+    await page.waitForFunction(() => {
+      const s = (window as any).__KITCHEN_DEMO__.getStats();
+      return s.error || s.crewCameras.length === 3 && s.crewCameras.every((c: any) =>
+        c.frames >= 16 && c.inferences > 0 && c.applied?.generation === c.generation &&
+        c.applied.robot_id === c.robot && c.applied.frame_seq >= 16 &&
+        Number.isSafeInteger(c.applied.exposure_tick) && c.applied.exposure_tick < c.applied.tick &&
+        c.applied.tick === c.applied.received_tick + 1 &&
+        c.applied.source === (s.wmMode === "nexar-hf" ? "badas3-mps" : "synthetic"));
+    }, null, {polling: 150, timeout: 90000});
+    const resumed = await stats();
+    assert(!resumed.error, resumed.error);
+    checkRenderer(resumed);
+    console.log(JSON.stringify({loadedCad: {framesBeforePack, resumedTick: resumed.tick, cameras: resumed.crewCameras}}));
+  }
   assert.deepEqual(first.robotArchetypes, ["optimus", "g1", "quad-arm"]);
   assert.equal(first.physicsBackend, "rust-wasm-delassus-frob-lie");
   assert.equal(first.meal.people.length, 2);

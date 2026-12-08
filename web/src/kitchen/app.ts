@@ -6,6 +6,8 @@ import {createKitchenRenderer, FPV_INTERVAL_MS, FPV_SIZE} from '/kitchen/f3d_ren
 // @ts-ignore resolved cleanly as static /kitchen ESM modules on the worker
 import {GUIDE_LAYER, INTERIOR_LAYER, loadKitchen} from '/kitchen/kitchen_scene.mjs';
 import {KitchenCadFleet} from './body_mesh';
+import {kitchenRobotBody} from './contact_footprints';
+import {meshesFor} from '../figures/three-kit';
 import {ARCHETYPE_CATALOG, ARCHETYPE_LIST} from './frankensim_physics';
 import {
   CAYLEY_BOUND_SQUARED,
@@ -81,6 +83,7 @@ const crewCameras = new CrewCameras();
 let opticalStream = selectedCamera;
 let rosterWorker = false;
 let controller: CommissaryFleetController | null = null;
+const bodyChoices = new WeakMap<object, symbol>();
 let meal: MealWorkcell | null = null;
 let state: FleetPacket | {robots: RobotPacket[]; hazards: Record<string, boolean>; tick?: number} = {
   robots: [],
@@ -266,12 +269,24 @@ async function sendCommand(payload: Record<string, unknown>) {
     clearFpv(true);
     for (const b of scenarioButtons) press(b, b.dataset.scenario === activeScenario);
   } else if (payload.cmd === 'set_archetype') {
-    meal?.assertRobotCanChange(String(payload.robot_id));
-    controller.setRobotArchetype(String(payload.robot_id), String(payload.archetype_id));
-    meal?.bodyChanged(String(payload.robot_id));
-    if (rosterWorker || payload.robot_id === focal) clearFpv(String(payload.robot_id));
+    const id = String(payload.robot_id), archetype = String(payload.archetype_id);
+    const robot = controller.robots.find(r => r.id === id);
+    if (!robot) throw new Error(`Unknown robot · ${id}`);
+    const choice = Symbol();
+    bodyChoices.set(robot, choice);
+    await meshesFor(kitchenRobotBody(archetype));
+    // A later choice, shift reset, or removal supersedes a slow pack fetch.
+    if (shuttingDown || !controller.robots.includes(robot) || bodyChoices.get(robot) !== choice) return state;
+    meal?.assertRobotCanChange(id);
+    controller.setRobotArchetype(id, archetype);
+    meal?.bodyChanged(id);
+    if (rosterWorker || id === focal) clearFpv(id);
   } else if (payload.cmd === 'add_robot') {
-    focal = controller.addRobot(String(payload.archetype_id));
+    const archetype = String(payload.archetype_id);
+    const roster = controller.robots;
+    await meshesFor(kitchenRobotBody(archetype));
+    if (shuttingDown || controller.robots !== roster) return state;
+    focal = controller.addRobot(archetype);
     clearFpv();
   } else if (payload.cmd === 'remove_robot') {
     meal?.assertRobotCanChange(String(payload.robot_id));
@@ -1877,7 +1892,6 @@ async function start() {
   state = controller.snapshot();
   stateTransport = 'Local SE(3) controller';
   clearFpv();
-  connectExternalWs();
   receivedAt = performance.now();
 
   const {width_m, depth_m} = kitchen.manifest.room_shell;
@@ -1918,6 +1932,11 @@ async function start() {
   syncFleetRoster();
   showOverview();
   text('stage-message', 'Preparing kitchen lighting and robot models…');
+  // Every eye can see another robot. Prepare every active body before the first
+  // submitted exposure or motion step can observe a catalog mesh's loading box.
+  await Promise.all(controller.robots.map(robot => meshesFor(kitchenRobotBody(robot.archetype_id))));
+  if (shuttingDown) return;
+  cadFleet.sync(state.robots, focal, wm, showGuides, false);
   view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, rendererRequest, [], prepareFixtureMaterials);
   if (shuttingDown) {
     view.dispose();
@@ -1934,6 +1953,7 @@ async function start() {
   resizeWatch.observe($('viewport'));
   resizeWatch.observe($('pipeline-dock'));
   $('stage-message').hidden = true;
+  connectExternalWs();
   animation = requestAnimationFrame(renderFrame);
 }
 

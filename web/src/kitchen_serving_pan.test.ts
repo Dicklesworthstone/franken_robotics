@@ -6,7 +6,7 @@ import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { flatHotelSeat, levelHotelAtCorner, ServingPan, ServingPanAction } from "./kitchen/serving_pan";
-import { servingOrientation } from "./kitchen/serving_ladle";
+import { bowlAperture, servingOrientation } from "./kitchen/serving_ladle";
 import type { RigidPose, SolidShape } from "./kitchen/spatial_contacts";
 import * as wasm from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
@@ -98,6 +98,61 @@ test("a low corner arrested after the last lowering command gives the cook a new
   expect(after.leftTarget.y).toBeGreaterThan(before.leftTarget.y + .001);
   expect(action.step).toBe("seat");
 });
+
+for (const hz of [30, 32]) {
+  test(`the two-handed hotel pours the shallow soup remaining at family four at ${hz} Hz`, async () => {
+    const props = await load();
+    props.update(new KitchenMealService(stations, lab, "human", "minestrone", "pass"));
+    const { source, bowls, obstructions } = props.tools["geometry"].soupServing(18);
+    // The raw shift had served 18 guests. Its hand-delivered hotel tilted up
+    // to 0.0527 rad in transit and the fourth receiver already contained pasta.
+    const stockKg = 1.4836070994, familyNeedKg = 0.4157696859;
+    const platedKg = [1.426, 1.426, 1.426, 1.0101493859, 0.3580816583];
+    source.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2 + 0.05)
+      .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -0.025));
+    const action = new ServingPanAction(source, bowls.map(bowlAperture), "line", stations.pass, undefined, obstructions);
+    Object.assign(action, {phase: "over-bowl", dish: 3, stockKg});
+    const start = action["atBowl"](0);
+    source.position.copy(start.origin);
+    source.quaternion.copy(start.q);
+    const rigs = parseStaffManifest(await file("staff/staff_rig_manifest.json").json());
+    const crew = new KitchenStaffCrew(rigs), dt = 1 / hz;
+    const stance = {x: 6.122782, y: 13.428833, yaw: Math.PI / 2};
+    const point = (v: Vector3) => ({x: v.x, y: -v.z, z: v.y});
+    let seq = 0;
+    const reach = (right: Vector3, left: Vector3) => crew.dispatch({
+      staff_id: "line", seq: ++seq, preset: "p95", at: stance, goal: stance, activity: "prep",
+      gesture: "touch", carry_hand: "both", work_point: point(right), left_work_point: point(left),
+    });
+    const sites = action["carry"].grips();
+    reach(sites.right, sites.left);
+    for (let i = 0; i < 2 * hz; i++) crew.step(dt);
+    expect(action["carry"].atGrip(crew.frames()[0]!)).toBe(true);
+    let reading = props.tools.soup.reading(18), key = "", peakRateKgS = 0;
+    for (let i = 0; i < 14 * hz; i++) {
+      const frame = crew.frames()[0]!, remaining = stockKg - reading.withdrawnKg;
+      action.update(frame, 18, reading.airborneKg, remaining, familyNeedKg - reading.settledKgByBowl[3]!);
+      const plan = action.plan(18);
+      // Keep both accepted hands fixed for the first second despite the pour command.
+      if (i >= hz && plan.key !== key) { reach(plan.target, plan.leftTarget); key = plan.key; }
+      const proposals = crew.propose(dt);
+      const motion = action.physical(proposals).motion!;
+      action.accept(motion.to);
+      crew.commit("line", proposals[0]!.to);
+      const next = props.tools.soup.observe(crew.frames()[0]!.time_s, 18, {
+        held: false, dip: false, withdraw: false, floor: 0, level: 0, stockKg: remaining,
+      }, platedKg);
+      peakRateKgS = Math.max(peakRateKgS, (next.withdrawnKg - reading.withdrawnKg) / dt);
+      reading = next;
+      if (i === hz - 1) expect(reading.tippedKg).toBe(0);
+    }
+    expect(peakRateKgS).toBeGreaterThan(0.045);
+    expect(reading.settledKgByBowl[3]!).toBeGreaterThan(0.3);
+    expect(reading.landedKg).toBe(reading.settledKgByBowl[3]!);
+    expect(reading.spilledKg).toBe(0);
+    expect(reading.withdrawnKg).toBeCloseTo(reading.landedKg + reading.airborneKg, 9);
+  });
+}
 
 test("the empty soup hotel's whole footprint lands on the flat steel at the aisle-side delivery tolerance", async () => {
   const props = await load();

@@ -320,9 +320,9 @@ export class ServingPanAction {
     return this.phase === "grip" ? this.original : this.seat;
   }
   private switchTo(next: FinishPhase) { this.phase = next; this.waypoint = undefined; this.revision++; }
-  private reached(a: PanPose, b: PanPose) {
+  private reached(a: PanPose, b: PanPose, toleranceM = 0.012) {
     const from = this.carry.gripsAt(a.origin, a.q), to = this.carry.gripsAt(b.origin, b.q);
-    return Math.max(from.left.distanceTo(to.left), from.right.distanceTo(to.right)) < 0.012;
+    return Math.max(from.left.distanceTo(to.left), from.right.distanceTo(to.right)) < toleranceM;
   }
   private target() {
     if (this.waypoint) return this.waypoint;
@@ -428,7 +428,14 @@ export class ServingPanAction {
       }
       return;
     }
-    if (!this.reached(here, this.goal())) { this.waypoint = undefined; this.revision++; return; }
+    const goal = this.goal();
+    // Both accepted hands have approached the current waypoint. During a pour,
+    // send the remaining bounded steps all the way to the metered flange sites:
+    // a 12 mm wrist error can leave the entire surface below the folded lip.
+    const atGoal = this.phase === "pour"
+      ? this.reached(this.waypoint, goal, 1e-6)
+      : this.reached(here, goal);
+    if (!atGoal) { this.waypoint = undefined; this.revision++; return; }
     if (this.phase === "raise") this.switchTo("over-bowl");
     else if (this.phase === "over-bowl") {
       this.pourAngle = this.meterAngle(stockKg, familyNeedKg - airborne);

@@ -19,6 +19,7 @@ type ThreeKitMeshLoader = {
 import { indexCadGeometry } from './indexed_cad';
 import { instanceRobotMeshes } from './robot_batches';
 import { bindSoleContacts } from './sole_contact';
+import { waistTurn } from './contact_footprints';
 import { buildWorkGrip, type WorkGripOptions, type WorkGripSnapshot } from './work_grip';
 import { ARCHETYPE_CATALOG } from './frankensim_physics';
 import type { WmPrediction } from './badas_edge';
@@ -272,7 +273,6 @@ export class KitchenCadFleet {
   private impactCursor = 0;
   private lastSkidPos = new Map<string, [number, number]>();
   private lastImpactAt = new Map<string, number>();
-  private mecWheelState = new Map<string, { clock: number; fl: number; fr: number; rl: number; rr: number }>();
 
   private readonly _shoe = new THREE.Matrix4();
   private readonly _cell = new THREE.Matrix4();
@@ -609,7 +609,6 @@ export class KitchenCadFleet {
       const rightRot = r.joints.right_wheel_rad ?? wheelRot;
       const linVx = r.velocity.linear_mps[0] ?? 0;
       const linVy = r.velocity.linear_mps[1] ?? 0;
-      const angWz = r.velocity.angular_rps[2] ?? 0;
       const speedPlanar = Math.hypot(linVx, linVy);
       const motionBlend = r.motion_class === 'legged' ? (r.joints.gait_blend ?? Math.min(1, speedPlanar / 0.14)) : 1;
       const gazeYaw = r.joints.mast_yaw_rad ?? 0;
@@ -628,26 +627,9 @@ export class KitchenCadFleet {
       const leftSteer = steer >= 0 ? innerSteer : outerSteer;
       const rightSteer = steer >= 0 ? outerSteer : innerSteer;
 
-      // Mecanum 4-wheel differential IK (FL: vx - vy - lw*wz, FR: vx + vy + lw*wz, RL: vx + vy - lw*wz, RR: vx - vy + lw*wz)
-      const lw = 0.5 * (ackWheelbase + ackTrack);
-      const wheelR = Math.max(0.06, spec.wheel_radius_m);
-      let mec = this.mecWheelState.get(r.id);
-      if (!mec) {
-        mec = { clock: t, fl: 0, fr: 0, rl: 0, rr: 0 };
-        this.mecWheelState.set(r.id, mec);
-      }
-      const dClock = Math.max(0, Math.min(0.15, t - mec.clock));
-      mec.clock = t;
-      if (arch === 'mecanum' && dClock > 0) {
-        mec.fl -= ((linVx - linVy - lw * angWz) / wheelR) * dClock;
-        mec.fr -= ((linVx + linVy + lw * angWz) / wheelR) * dClock;
-        mec.rl -= ((linVx + linVy - lw * angWz) / wheelR) * dClock;
-        mec.rr -= ((linVx - linVy + lw * angWz) / wheelR) * dClock;
-      }
-      const mecFL = mec.fl;
-      const mecFR = mec.fr;
-      const mecRL = mec.rl;
-      const mecRR = mec.rr;
+      // Mecanum wheel angles from the admitted longitudinal, lateral and yaw travel.
+      const sideways = r.joints.mecanum_side_rad ?? 0;
+      const mecanumTurn = (rightRot - leftRot) * (spec.track_width_m + spec.wheelbase_m) / (2 * spec.track_width_m);
 
       for (const linkPose of vis.posed) {
         const { link, node, set, belt, moving } = linkPose;
@@ -698,15 +680,15 @@ export class KitchenCadFleet {
             angle = -wheelRot;
           }
         } else if (arch === 'mecanum') {
-          if (link.name.includes('front.left') || link.name.startsWith('fl.')) angle = mecFL;
-          else if (link.name.includes('front.right') || link.name.startsWith('fr.')) angle = mecFR;
-          else if (link.name.includes('rear.left') || link.name.startsWith('rl.')) angle = mecRL;
-          else if (link.name.includes('rear.right') || link.name.startsWith('rr.')) angle = mecRR;
+          if (link.name === 'front.left.wheel') angle = -wheelRot + sideways + mecanumTurn;
+          else if (link.name === 'front.right.wheel') angle = -wheelRot - sideways - mecanumTurn;
+          else if (link.name === 'rear.left.wheel') angle = -wheelRot - sideways + mecanumTurn;
+          else if (link.name === 'rear.right.wheel') angle = -wheelRot + sideways - mecanumTurn;
         } else if (arch === 'diff-drive' || arch === 'mobile-manipulator' || arch === 'balancer-2w') {
           if (link.name.includes('left.wheel')) angle = -leftRot - (arch === 'balancer-2w' ? p.pitch : 0);
           else if (link.name.includes('right.wheel')) angle = -rightRot - (arch === 'balancer-2w' ? p.pitch : 0);
         } else if (arch === 'swerve-4' && link.name.endsWith('.steer')) {
-          angle = Math.atan2(linVy, Math.max(0.15, Math.abs(linVx)));
+          angle = steer;
         } else if (arch === 'tracked-flipper' && (link.name === 'left.sprocket' || link.name === 'right.sprocket')) {
           angle = link.name.startsWith('left') ? -leftRot : -rightRot;
         }
@@ -725,7 +707,7 @@ export class KitchenCadFleet {
             this._swing.setFromAxisAngle(AXIS.z, gazePitch * 0.65);
             node.quaternion.multiply(this._swing);
           } else if (link.name === 'waist.yaw') {
-            this._swing.setFromAxisAngle(AXIS.y, angWz * 0.08);
+            this._swing.setFromAxisAngle(AXIS.y, r.joints.waist_yaw_rad ?? waistTurn(r.velocity.angular_rps[2]));
             node.quaternion.multiply(this._swing);
           } else if (link.name === 'waist.pitch') {
             this._swing.setFromAxisAngle(AXIS.z, -p.pitch * 0.35 + impactBrace * 0.35);

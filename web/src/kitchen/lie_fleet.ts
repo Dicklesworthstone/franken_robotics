@@ -24,7 +24,7 @@ import { getKitchenWasmBindings, initKitchenWasm, type KitchenWasmBindings } fro
 import { Euler, Vector3 } from "three";
 import { makers, type Body } from "../figures/bodies";
 import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
-import { advanceContactStance, advanceGaitBlend, appendOptimusFootprint, type ContactPose } from "./contact_footprints";
+import { advanceContactStance, advanceGaitBlend, appendOptimusFootprint, waistTurn, type ContactPose } from "./contact_footprints";
 import { driveStance, nominalLegAngles, type LegAngles, type LegSample } from "./stance_drive";
 import { coldRoomWalls } from "./cold_room_walls";
 
@@ -154,6 +154,10 @@ export interface RobotPacket {
     wheel_spin_rad: number;
     left_wheel_rad: number;
     right_wheel_rad: number;
+    /** Lateral component of mecanum wheel travel, in wheel radians. */
+    mecanum_side_rad?: number;
+    /** Waist compensation already swept on the Optimus yaw axis. */
+    waist_yaw_rad?: number;
     mech_clock_s: number;
     gait_phase: number;
     gait_blend?: number;
@@ -161,6 +165,8 @@ export interface RobotPacket {
     leg_angles_rad?: LegAngles;
     mast_yaw_rad: number;
     mast_pitch_rad: number;
+    /** A hand task, rather than the unloaded gait, is driving the six dog arm motors. */
+    arm_control?: "work";
     arm_joints_rad: number[];
     gripper_open: number;
     ee_pos_blender_m: Vec3;
@@ -666,7 +672,7 @@ function contactPose(r: InternalRobot): ContactPose {
     speed: Math.hypot(r.linear_vel_mps[0], r.linear_vel_mps[1]), yawRate: r.angular_vel_rps[2],
     roll: r.roll_rad, pitch: r.pitch_rad, gazeYaw: r.joints.mast_yaw_rad, gazePitch: r.joints.mast_pitch_rad,
     bumperForce: r.mechanics.contact.bumper_force_n, gaitBlend: r.joints.gait_blend, impactBrace: r.joints.impact_brace,
-    legAngles: r.joints.leg_angles_rad,
+    legAngles: r.joints.leg_angles_rad, waistYaw: r.joints.waist_yaw_rad,
   };
 }
 
@@ -688,26 +694,90 @@ function loadedSpec(robot: InternalRobot): ArchetypePhysicsSpec {
     com_height_m: (base.mass_kg * base.com_height_m + load.mass_kg * z) / total };
 }
 
-function syncArmDog(robot: InternalRobot) {
-  if (robot.archetype_id !== "quad-arm") return;
+type WorkArm = NonNullable<InternalRobot["workArm"]>;
+
+function armDogJoints(joints: RobotPacket["joints"], stance: LegSample, work?: WorkArm): RobotPacket["joints"] {
   const body = armDogBody ??= makers["quad-arm"]!(false);
-  const t = robot.joints.mech_clock_s;
-  const command = robot.workArm ?? quadArmCommand(t);
-  robot.joints.arm_joints_rad = command.angles;
-  robot.joints.gripper_open = command.opening;
+  const command = work ?? quadArmCommand(stance.time);
   const rest = body.base?.(0) ?? {};
-  const gait = body.base?.(t) ?? {};
-  const blend = robot.joints.gait_blend ?? Math.min(1, Math.hypot(robot.linear_vel_mps[0], robot.linear_vel_mps[1]) / 0.14);
-  const offset = (key: "x" | "y" | "z" | "roll" | "yaw" | "pitch") => (rest[key] ?? 0) + ((gait[key] ?? 0) - (rest[key] ?? 0)) * blend;
-  const brace = (robot.joints.impact_brace ?? Math.min(0.28, robot.mechanics.contact.bumper_force_n / 650)) * 0.22;
+  const gait = body.base?.(stance.time) ?? {};
+  const offset = (key: "x" | "y" | "z" | "roll" | "yaw" | "pitch") => (rest[key] ?? 0) + ((gait[key] ?? 0) - (rest[key] ?? 0)) * stance.blend;
   const grip = new Vector3(...quadArmGripLocal(command.angles, command.opening))
-    .applyEuler(new Euler(offset("roll") + robot.roll_rad, offset("yaw"), offset("pitch") + robot.pitch_rad + brace));
+    .applyEuler(new Euler(offset("roll") + stance.roll, offset("yaw"), offset("pitch") + stance.pitch + stance.brace * 0.22));
   grip.x += offset("x");
   grip.y += body.height + offset("y");
   grip.z += offset("z");
-  const c = Math.cos(robot.yaw_rad), s = Math.sin(robot.yaw_rad);
-  robot.joints.ee_pos_blender_m = [robot.pose.t[0] + c * grip.x + s * grip.z,
-    robot.pose.t[1] + s * grip.x - c * grip.z, robot.pose.t[2] + grip.y];
+  const c = Math.cos(stance.yaw), s = Math.sin(stance.yaw);
+  return {...joints, arm_control: work ? "work" : undefined, arm_joints_rad: command.angles, gripper_open: command.opening,
+    ee_pos_blender_m: [stance.x + c * grip.x + s * grip.z, stance.y + s * grip.x - c * grip.z, stance.z + grip.y]};
+}
+
+function syncArmDog(robot: InternalRobot) {
+  if (robot.archetype_id === "quad-arm") robot.joints = armDogJoints(robot.joints, legSample(robot)!, robot.workArm);
+}
+
+function packetStance(r: RobotPacket): LegSample {
+  return {...r.pose_blender_m, time: r.joints.mech_clock_s, angles: r.joints.leg_angles_rad,
+    blend: r.joints.gait_blend ?? Math.min(1, r.velocity.speed_mps / 0.14),
+    brace: r.joints.impact_brace ?? Math.min(0.28, r.mechanics.contact.bumper_force_n / 650)};
+}
+
+/** Project the same clipped motor configuration the controller will publish. An optional arm command
+ * is the dog's already admitted six-axis work grip; null releases it to its phase-driven unloaded posture. */
+export function projectRobotMotion(from: RobotPacket, to: RobotPacket, fraction: number, workArm?: WorkArm | null): RobotPacket {
+  if (from.id !== to.id || from.archetype_id !== to.archetype_id) throw new Error("Motion projection requires the same robot and rig");
+  const t = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
+  let result = to;
+  if (t < 1) {
+    const a = from.pose_blender_m, b = to.pose_blender_m;
+    const lerp = (x: number, y: number) => x + (y - x) * t;
+    const angle = (x: number, y: number) => t === 0 ? x : wrapAngle(x + wrapAngle(y - x) * t);
+    const x = lerp(a.x, b.x), y = lerp(a.y, b.y), z = lerp(a.z, b.z);
+    const roll = angle(a.roll, b.roll), pitch = angle(a.pitch, b.pitch), yaw = angle(a.yaw, b.yaw);
+    const q = quatFromRpy(roll, pitch, yaw);
+    const previous = packetStance(from), next = packetStance(to);
+    const joints = {...to.joints};
+    for (const key of ["steer_rad", "wheel_spin_rad", "left_wheel_rad", "right_wheel_rad", "mech_clock_s",
+      "gait_phase", "mast_yaw_rad", "mast_pitch_rad", "gripper_open"] as const) {
+      joints[key] = lerp(from.joints[key], to.joints[key]);
+    }
+    if (joints.leg_angles_rad) {
+      let nominal: LegAngles | undefined;
+      joints.leg_angles_rad = Object.fromEntries(Object.entries(joints.leg_angles_rad).map(([key, value]) => {
+        const start = previous.angles?.[key] ?? (nominal ??= nominalLegAngles(from.archetype_id, previous))[key]!;
+        return [key, lerp(start, value)];
+      }));
+    }
+    if (joints.mecanum_side_rad !== undefined) joints.mecanum_side_rad = lerp(from.joints.mecanum_side_rad ?? 0, joints.mecanum_side_rad);
+    if (joints.waist_yaw_rad !== undefined) {
+      joints.waist_yaw_rad = lerp(from.joints.waist_yaw_rad ?? waistTurn(from.velocity.angular_rps[2]), joints.waist_yaw_rad);
+    }
+    if (to.motion_class === "legged") joints.gait_blend = lerp(previous.blend, next.blend);
+    joints.impact_brace = lerp(previous.brace, next.brace);
+    joints.arm_joints_rad = to.joints.arm_joints_rad.map((value, i) => lerp(from.joints.arm_joints_rad[i] ?? value, value));
+    joints.ee_pos_blender_m = to.joints.ee_pos_blender_m.map((value, i) => lerp(from.joints.ee_pos_blender_m[i]!, value)) as Vec3;
+    result = {...to, joints, pose_blender_m: {x, y, z, roll, pitch, yaw, quat_xyzw: q}, se3_matrix_row_major: se3RowMajor(q, [x, y, z]),
+      velocity: {linear_mps: [0, 0, 0], angular_rps: [0, 0, 0], speed_mps: 0}, lie_control: {...to.lie_control, power_w: 0},
+      mechanics: {...to.mechanics, actuators: to.mechanics.actuators.map(a => "omega_rps" in a
+        ? {...a, power_w: 0, omega_rps: 0} : {...a, power_w: 0, velocity_mps: 0})},
+      wm_fusion: {...to.wm_fusion, shield_active: true}};
+  }
+  if (result.archetype_id === "quad-arm" && (t < 1 || workArm !== undefined)) {
+    const j = result.joints;
+    const work = workArm === undefined && j.arm_control === "work" ? {angles: j.arm_joints_rad, opening: j.gripper_open} : workArm;
+    result = {...result, joints: armDogJoints(j, packetStance(result), work ?? undefined)};
+  }
+  return result;
+}
+
+/** A CCD trial changes only the robots with a specified fraction. Full-step peer endpoints remain in the sweep. */
+export function projectFleetMotion(from: FleetPacket, to: FleetPacket, fractions: ReadonlyMap<string, number>): FleetPacket {
+  return {...to, robots: to.robots.map(robot => {
+    const f = fractions.get(robot.id);
+    if (f === undefined) return robot;
+    const previous = from.robots.find(r => r.id === robot.id);
+    return previous ? projectRobotMotion(previous, robot, f) : robot;
+  })};
 }
 
 /** Seed the same four planar material samples as the Rust contact plant, oriented with the chassis. */
@@ -994,6 +1064,9 @@ export class CommissaryFleetController {
     robot.mechanics = initialMechanics(spec, robot.pose.t, robot.yaw_rad, this.hazards.wet_floor);
     robot.joints.gait_blend = undefined;
     robot.joints.impact_brace = undefined;
+    robot.joints.waist_yaw_rad = undefined;
+    robot.joints.mecanum_side_rad = undefined;
+    robot.joints.arm_control = undefined;
     robot.joints.leg_angles_rad = undefined;
     robot.joints.arm_joints_rad = spec.id === "mobile-manipulator" ? [0, -0.5, 0.9, -0.4, 0, 0] : [];
     robot.workArm = undefined;
@@ -1543,10 +1616,10 @@ export class CommissaryFleetController {
           if (previous.gaitBlend === undefined) {
             // In free gait the drive can brake over this half-step. Sweep the current
             // stance and its corresponding stopped or slowed endpoint.
-            current = { ...sensed, time: r.joints.mech_clock_s + sub * clockStep,
+            current = { ...sensed, waistYaw: previous.waistYaw, time: r.joints.mech_clock_s + sub * clockStep,
               phase: r.joints.gait_phase + sub * 2 * Math.PI * clockStep };
             const braking = Math.min(bodyIn[bi + 20]!, r.mechanics.contact.mu_floor * STANDARD_GRAVITY_MPS2);
-            pose = { ...current, time: current.time + clockStep, phase: current.phase + 2 * Math.PI * clockStep,
+            pose = { ...current, waistYaw: waistTurn(yawRate), time: current.time + clockStep, phase: current.phase + 2 * Math.PI * clockStep,
               speed: gaitGroundRate(spec, Math.max(0, speed - braking * subDt), yawRate) };
             // The free native substep can cross walking speed in a single solve.
             // Start its swept CAD at the accepted engagement, including when braking.
@@ -1672,6 +1745,9 @@ export class CommissaryFleetController {
         robot.joints.wheel_spin_rad += 0.5 * (leftDelta + rightDelta);
         robot.joints.left_wheel_rad += leftDelta;
         robot.joints.right_wheel_rad += rightDelta;
+        if (spec.id === "mecanum") {
+          robot.joints.mecanum_side_rad = (robot.joints.mecanum_side_rad ?? 0) + vy * dt * slipFactor / rW;
+        }
         const posed = articulatedBodies.get(i);
         const stance = posed?.gaitBlend === undefined ? undefined : posed;
         robot.joints.mech_clock_s = stance?.time ?? robot.joints.mech_clock_s + mechClockDelta;
@@ -1794,6 +1870,11 @@ export class CommissaryFleetController {
         robot.joints.wheel_spin_rad += mech.wheel_spin_delta_rad;
         robot.joints.left_wheel_rad += mech.left_wheel_delta_rad;
         robot.joints.right_wheel_rad += mech.right_wheel_delta_rad;
+        if (spec.id === "mecanum") {
+          const slip = 1 + 0.35 * mech.contact.slip_ratio;
+          robot.joints.mecanum_side_rad = (robot.joints.mecanum_side_rad ?? 0) +
+            mech.next_vy_body_mps * subDt * slip / Math.max(0.05, spec.wheel_radius_m);
+        }
         robot.joints.mech_clock_s += mech.mech_clock_delta_s;
         robot.joints.gait_phase += mech.mech_clock_delta_s * Math.PI * 2;
         ctx.omegaH = Math.max(ctx.omegaH, cay.omegaH);
@@ -1895,6 +1976,13 @@ export class CommissaryFleetController {
   private finishStep(start: FleetPacket | null, obstacles: KitchenAabb[], nextTime: number, oldLegs: (LegSample | undefined)[],
     lostTraction: ReadonlySet<string>, articulated?: ReadonlyMap<number, ContactPose>): FleetPacket {
     for (const [i, robot] of this.robots.entries()) {
+      const spec = ARCHETYPE_CATALOG[robot.archetype_id]!;
+      if (spec.id === "optimus") robot.joints.waist_yaw_rad = waistTurn(robot.angular_vel_rps[2]);
+      if (spec.id === "swerve-4") {
+        const [vx, vy] = robot.linear_vel_mps;
+        robot.joints.steer_rad = Math.atan2(vy, Math.max(0.15, Math.abs(vx)));
+      }
+      if (spec.motionClass !== "legged") robot.joints.impact_brace = undefined;
       if (robot.joints.gait_blend !== undefined && articulated?.get(i)?.gaitBlend === undefined) {
         // Rejoin free gait continuously after a scene contact releases, on either backend.
         const measured = contactPose(robot);
@@ -1906,7 +1994,6 @@ export class CommissaryFleetController {
       const oldLeg = oldLegs[i];
       if (oldLeg) {
         const dt = nextTime - this.sim_time_s;
-        const spec = ARCHETYPE_CATALOG[robot.archetype_id]!;
         const speed = Math.hypot(...robot.linear_vel_mps);
         // A loaded start can saturate traction and reach walking speed in one tick.
         // Engage the gait from its accepted amplitude before applying any open-loop motor increment.
@@ -1936,63 +2023,23 @@ export class CommissaryFleetController {
       if (fraction === undefined || (Number.isFinite(fraction) && fraction >= 1)) continue;
       const robot = this.robots.find((r) => r.id === previous.id);
       if (!robot) continue;
-      const t = Number.isFinite(fraction) ? Math.max(0, fraction) : 0;
-      const lerp = (a: number, b: number) => a + (b - a) * t;
-      const angle = (a: number, b: number) => t === 0 ? a : wrapAngle(a + wrapAngle(b - a) * t);
-      const p = previous.pose_blender_m;
-      robot.roll_rad = angle(p.roll, robot.roll_rad);
-      robot.pitch_rad = angle(p.pitch, robot.pitch_rad);
-      robot.yaw_rad = angle(p.yaw, robot.yaw_rad);
-      robot.pose = {
-        t: [lerp(p.x, robot.pose.t[0]), lerp(p.y, robot.pose.t[1]), lerp(p.z, robot.pose.t[2])],
-        q: quatFromRpy(robot.roll_rad, robot.pitch_rad, robot.yaw_rad),
-      };
-      const joints = robot.joints;
-      if (joints.leg_angles_rad) {
-        const oldLeg = oldLegs[this.robots.indexOf(robot)]!;
-        const previousAngles = oldLeg.angles ?? nominalLegAngles(robot.archetype_id, oldLeg);
-        joints.leg_angles_rad = Object.fromEntries(Object.entries(joints.leg_angles_rad)
-          .map(([key, value]) => [key, lerp(previousAngles[key]!, value)]));
-      }
-      for (const key of ["steer_rad", "wheel_spin_rad", "left_wheel_rad", "right_wheel_rad", "mech_clock_s",
-        "gait_phase", "mast_yaw_rad", "mast_pitch_rad", "gripper_open"] as const) {
-        joints[key] = lerp(previous.joints[key], joints[key]);
-      }
-      if (robot.archetype_id === "optimus" || robot.archetype_id === "quad-arm" || robot.archetype_id === "g1") {
-        // Keep the accepted limb configuration when a cook or fixture stops the
-        // chassis. Recomputing gait from the outgoing zero twist moves planted feet and a loaded jaw after CCD.
-        const proposedBlend = joints.gait_blend ?? Math.min(1, Math.hypot(...robot.linear_vel_mps) / 0.14);
-        joints.gait_blend = lerp(previous.joints.gait_blend ?? Math.min(1, previous.velocity.speed_mps / 0.14), proposedBlend);
-        joints.impact_brace = lerp(previous.joints.impact_brace ?? Math.min(0.28, previous.mechanics.contact.bumper_force_n / 650),
-          joints.impact_brace ?? Math.min(0.28, robot.mechanics.contact.bumper_force_n / 650));
-      }
-      joints.arm_joints_rad = joints.arm_joints_rad.map((v, i) => lerp(previous.joints.arm_joints_rad[i] ?? v, v));
-      joints.ee_pos_blender_m = joints.ee_pos_blender_m.map((v, i) => lerp(previous.joints.ee_pos_blender_m[i]!, v)) as Vec3;
+      const end = proposed.robots.find(r => r.id === previous.id)!;
+      const result = failed ? structuredClone(previous) : projectRobotMotion(previous, end, fraction, robot.workArm ?? null);
+      const p = result.pose_blender_m;
+      robot.pose = {t: [p.x, p.y, p.z], q: p.quat_xyzw};
+      robot.roll_rad = p.roll;
+      robot.pitch_rad = p.pitch;
+      robot.yaw_rad = p.yaw;
+      robot.joints = result.joints;
+      robot.linear_vel_mps = result.velocity.linear_mps;
+      robot.angular_vel_rps = result.velocity.angular_rps;
+      robot.roll_rate_rps = result.velocity.angular_rps[0];
+      robot.pitch_rate_rps = result.velocity.angular_rps[1];
+      robot.mechanics = result.mechanics;
+      robot.lie_control = result.lie_control;
+      robot.wm_fusion = result.wm_fusion;
+      robot.contact_point_world_m = result.contact_point_world_m ?? null;
       clipped = true;
-      if (failed) {
-        robot.linear_vel_mps = previous.velocity.linear_mps;
-        robot.angular_vel_rps = previous.velocity.angular_rps;
-        robot.roll_rate_rps = previous.velocity.angular_rps[0];
-        robot.pitch_rate_rps = previous.velocity.angular_rps[1];
-        robot.mechanics = previous.mechanics;
-        robot.lie_control = previous.lie_control;
-        robot.wm_fusion = previous.wm_fusion;
-        robot.contact_point_world_m = previous.contact_point_world_m ?? null;
-        continue;
-      }
-      // The body can travel to impact during this tick. Its outgoing twist is zero at the accepted endpoint.
-      robot.linear_vel_mps = [0, 0, 0];
-      robot.angular_vel_rps = [0, 0, 0];
-      robot.roll_rate_rps = 0;
-      robot.pitch_rate_rps = 0;
-      robot.lie_control.power_w = 0;
-      for (const actuator of robot.mechanics.actuators) {
-        actuator.power_w = 0;
-        if ("omega_rps" in actuator) actuator.omega_rps = 0;
-        if ("velocity_mps" in actuator) actuator.velocity_mps = 0;
-      }
-      robot.wm_fusion.shield_active = true;
-      syncArmDog(robot);
     }
     // The next native step rebuilds contact warmstarts against the accepted poses.
     if (clipped) this.lastObsKey = "";

@@ -16,8 +16,11 @@ const unit = new Vector3(1, 1, 1);
 export interface ContactPose {
   time: number; phase: number; speed: number; roll: number; pitch: number;
   yawRate: number; gazeYaw: number; gazePitch: number; bumperForce: number;
-  gaitBlend?: number; impactBrace?: number; legAngles?: LegAngles;
+  gaitBlend?: number; impactBrace?: number; legAngles?: LegAngles; waistYaw?: number;
 }
+
+/** Counterturn requested on the waist while the chassis is steering. */
+export const waistTurn = (yawRate: number) => yawRate * 0.08;
 
 let optimusBody: Body | undefined;
 function articulatedBody(): Body { return optimusBody ??= makers.optimus!(false); }
@@ -86,7 +89,7 @@ function projectedRig(body: Body) {
         // These are the kitchen rig's gaze, torso and arm commands applied after its gait rotation.
         if (link.name === "neck.yaw") turn.multiply(extra.setFromAxisAngle(yAxis, gazeYaw * 0.65));
         if (link.name === "neck.pitch") turn.multiply(extra.setFromAxisAngle(zAxis, gazePitch * 0.65));
-        if (link.name === "waist.yaw") turn.multiply(extra.setFromAxisAngle(yAxis, yawRate * 0.08));
+        if (link.name === "waist.yaw") turn.multiply(extra.setFromAxisAngle(yAxis, pose.waistYaw ?? waistTurn(yawRate)));
         if (link.name === "waist.pitch") turn.multiply(extra.setFromAxisAngle(zAxis, -pitch * 0.35 + brace * 0.35));
         if (link.name.endsWith(".shoulder.pitch") || link.name.endsWith(".elbow")) {
           const side = link.name.startsWith("left") ? 1 : -1;

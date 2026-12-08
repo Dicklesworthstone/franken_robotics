@@ -1652,8 +1652,8 @@ export class MealWorkcell {
           const applianceDelivery = worker.role === "cook" && assignment?.phase === "deliver" &&
             (assignment.station === "soup" || assignment.station === "pasta" ||
               assignment.station === "combi" || assignment.station === "warmer" || assignment.id === "soup-pass");
-          if (carton || (assignment?.id === "wash" && worker.role === "humanoid") || applianceDelivery ||
-              (precisionPickup && assignment?.id === "produce" && this.coldPickup(assignment))) {
+          if (carton || (assignment?.id === "wash" && worker.role === "humanoid") || applianceDelivery || precisionPickup) {
+            // Raise the pinching hand in the plane of its bar so the fingers clear the hip.
             // Align the load in front of the opening. A diagonal reach can sweep a full
             // pan into a neighboring stockpot or the wall of the combi's rail pocket.
             const sideways = target.clone().sub(pointWorld);

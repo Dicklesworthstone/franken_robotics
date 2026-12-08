@@ -2171,5 +2171,382 @@
         }
       }
     }
+  },
+  "frankenThreeDProduceDelivery": {
+    "renderer": "FrankenThreeD WebGLRenderer",
+    "rendererRoute": "webgl",
+    "rendererFallbacks": [],
+    "physics": "rust-wasm-delassus-frob-lie",
+    "fps": 2.3,
+    "simRate": 0.28,
+    "cameras": [
+      {
+        "robot": "optimus-01",
+        "generation": 4,
+        "frames": 364,
+        "inferences": 22,
+        "applied": {
+          "robot_id": "optimus-01",
+          "generation": 4,
+          "frame_seq": 352,
+          "exposure_tick": 1404,
+          "capture_time_s": 43.875,
+          "received_tick": 1412,
+          "tick": 1413,
+          "source": "badas3-mps"
+        },
+        "latentNorm": 19.84893188457093,
+        "steeringRad": 1.7402547544399073e-05
+      },
+      {
+        "robot": "g1-01",
+        "generation": 5,
+        "frames": 364,
+        "inferences": 22,
+        "applied": {
+          "robot_id": "g1-01",
+          "generation": 5,
+          "frame_seq": 352,
+          "exposure_tick": 1404,
+          "capture_time_s": 43.875,
+          "received_tick": 1416,
+          "tick": 1417,
+          "source": "badas3-mps"
+        },
+        "latentNorm": 20.46115965391405,
+        "steeringRad": 0.00012764699405637525
+      },
+      {
+        "robot": "quad-arm-01",
+        "generation": 6,
+        "frames": 363,
+        "inferences": 22,
+        "applied": {
+          "robot_id": "quad-arm-01",
+          "generation": 6,
+          "frame_seq": 352,
+          "exposure_tick": 1404,
+          "capture_time_s": 43.875,
+          "received_tick": 1416,
+          "tick": 1417,
+          "source": "badas3-mps"
+        },
+        "latentNorm": 17.94206401420868,
+        "steeringRad": -0.0001254461741479717
+      }
+    ],
+    "cameraControls": {
+      "optimus-01": {
+        "x": 2.2405523743743174,
+        "y": 18.27385900506938,
+        "tick": 1452,
+        "firstSeq": 16,
+        "latestSeq": 352
+      },
+      "g1-01": {
+        "x": 11.829305093789777,
+        "y": 8.493113789155995,
+        "tick": 1452,
+        "firstSeq": 16,
+        "latestSeq": 352
+      },
+      "quad-arm-01": {
+        "x": 9.441993327220876,
+        "y": 3.3238760549269144,
+        "tick": 1452,
+        "firstSeq": 16,
+        "latestSeq": 352
+      }
+    },
+    "sampledSelfContacts": [
+      {
+        "robot": "quad-arm-01",
+        "links": [
+          "base",
+          "fore.left.hip"
+        ],
+        "firstTick": 132,
+        "lastTick": 132,
+        "minGapM": 6.240844206044896e-05,
+        "closestCommitted": {
+          "tick": 132,
+          "shapes": [
+            0,
+            3
+          ],
+          "gapM": 9.504397334786602e-05,
+          "trialGapM": 6.240844206044896e-05
+        }
+      },
+      {
+        "robot": "optimus-01",
+        "links": [
+          "left.elbow",
+          "left.shoulder.roll"
+        ],
+        "firstTick": 172,
+        "lastTick": 172,
+        "minGapM": 1.3791827808126886e-09,
+        "closestCommitted": {
+          "tick": 172,
+          "shapes": [
+            2,
+            0
+          ],
+          "gapM": 1.1303385726226967e-07,
+          "trialGapM": 1.3791827808126886e-09
+        }
+      }
+    ],
+    "errors": [],
+    "elapsedS": 45.375,
+    "history": [
+      {
+        "id": "board-setup",
+        "worker": "chef-prep",
+        "atS": 25.40625
+      },
+      {
+        "id": "base",
+        "worker": "quad-arm-01",
+        "atS": 35.71875
+      },
+      {
+        "id": "water",
+        "worker": "chef-line",
+        "atS": 43.5625
+      },
+      {
+        "id": "produce",
+        "worker": "optimus-01",
+        "atS": 45.375
+      }
+    ],
+    "graspContacts": [
+      {
+        "worker": "chef-prep",
+        "prop": "board-brush",
+        "enforced": true,
+        "ticks": 856,
+        "overlapTicks": {
+          "pad-on-handle": 704,
+          "past-give": 0,
+          "forbidden": 0
+        },
+        "deepest": {
+          "pad-on-handle": -0.0005000000000052233,
+          "past-give": 0,
+          "forbidden": 0
+        },
+        "worst": {
+          "pad-on-handle": {
+            "worker": "chef-prep",
+            "prop": "board-brush",
+            "held": false,
+            "enforced": true,
+            "kind": "pad-on-handle",
+            "contact": {
+              "a": {
+                "agent": "chef-prep",
+                "link": "index_02_R",
+                "shape": 0
+              },
+              "b": {
+                "fixture": "vessel:board-brush",
+                "shape": 5,
+                "node": "body"
+              },
+              "toi": 1,
+              "pass": 0,
+              "point": [
+                2.464893057194023,
+                13.878025963757224,
+                1.0494379954321902
+              ],
+              "normal": [
+                0.23221803454486756,
+                -0.8666497568110413,
+                0.44158009856817765
+              ],
+              "gap_m": -0.0005000000000052233
+            }
+          }
+        }
+      },
+      {
+        "worker": "optimus-01",
+        "prop": "produce",
+        "enforced": true,
+        "ticks": 1452,
+        "overlapTicks": {
+          "pad-on-handle": 1244,
+          "past-give": 0,
+          "forbidden": 0
+        },
+        "deepest": {
+          "pad-on-handle": -0.0014881140902110674,
+          "past-give": 0,
+          "forbidden": 0
+        },
+        "worst": {
+          "pad-on-handle": {
+            "worker": "optimus-01",
+            "prop": "produce",
+            "held": true,
+            "enforced": true,
+            "kind": "pad-on-handle",
+            "contact": {
+              "a": {
+                "agent": "optimus-01",
+                "link": "left.hand.index.pip",
+                "shape": 2
+              },
+              "b": {
+                "agent": "produce",
+                "link": "body",
+                "shape": 19
+              },
+              "toi": 1,
+              "pass": 0,
+              "point": [
+                6.847383135812223,
+                17.474685482022778,
+                1.1560229578154257
+              ],
+              "normal": [
+                0.021269985377652376,
+                -0.005787982783212216,
+                -0.999757013967562
+              ],
+              "gap_m": -0.0014881140902110674
+            }
+          }
+        }
+      },
+      {
+        "worker": "quad-arm-01",
+        "prop": "base",
+        "enforced": true,
+        "ticks": 1204,
+        "overlapTicks": {
+          "pad-on-handle": 921,
+          "past-give": 0,
+          "forbidden": 0
+        },
+        "deepest": {
+          "pad-on-handle": -0.0002233891712527603,
+          "past-give": 0,
+          "forbidden": 0
+        },
+        "worst": {
+          "pad-on-handle": {
+            "worker": "quad-arm-01",
+            "prop": "base",
+            "held": false,
+            "enforced": true,
+            "kind": "pad-on-handle",
+            "contact": {
+              "a": {
+                "agent": "quad-arm-01",
+                "link": "arm.pad.moving",
+                "shape": 0
+              },
+              "b": {
+                "fixture": "vessel:base",
+                "shape": 5,
+                "node": "body"
+              },
+              "toi": 1,
+              "pass": 0,
+              "point": [
+                10.494481585027168,
+                2.3158183931917966,
+                0.824702766092207
+              ],
+              "normal": [
+                0,
+                -0.22386139825720514,
+                0.9746209901137616
+              ],
+              "gap_m": -0.0002233891712527603
+            }
+          }
+        }
+      },
+      {
+        "worker": "chef-line",
+        "prop": "pasta-filler",
+        "enforced": true,
+        "ticks": 1437,
+        "overlapTicks": {
+          "pad-on-handle": 1313,
+          "past-give": 0,
+          "forbidden": 0
+        },
+        "deepest": {
+          "pad-on-handle": -0.0005000000000026697,
+          "past-give": 0,
+          "forbidden": 0
+        },
+        "worst": {
+          "pad-on-handle": {
+            "worker": "chef-line",
+            "prop": "pasta-filler",
+            "held": false,
+            "enforced": true,
+            "kind": "pad-on-handle",
+            "contact": {
+              "a": {
+                "agent": "chef-line",
+                "link": "index_02_R",
+                "shape": 0
+              },
+              "b": {
+                "fixture": "vessel:pasta-filler",
+                "shape": 4,
+                "node": "body"
+              },
+              "toi": 1,
+              "pass": 0,
+              "point": [
+                14.33591253231826,
+                9.153005327150364,
+                1.4097213020378425
+              ],
+              "normal": [
+                -0.9344819262314288,
+                -0.3036316123908956,
+                -0.18587999758904555
+              ],
+              "gap_m": -0.0005000000000026697
+            }
+          }
+        }
+      },
+      {
+        "worker": "chef-prep",
+        "prop": "beans",
+        "enforced": false,
+        "ticks": 247,
+        "overlapTicks": {
+          "pad-on-handle": 0,
+          "past-give": 0,
+          "forbidden": 0
+        },
+        "deepest": {
+          "pad-on-handle": 0,
+          "past-give": 0,
+          "forbidden": 0
+        },
+        "worst": {}
+      }
+    ],
+    "control": {
+      "travelM": 20.718699173766826,
+      "peakMotorW": 257.81726512516656,
+      "peakTargetYawChangeRad": 0.002852648780113931,
+      "yawFrame": 192,
+      "stationPoseSamples": 127
+    }
   }
 }

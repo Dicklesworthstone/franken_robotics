@@ -2522,6 +2522,9 @@ export class MealWorkcell {
         exit: r.exit,
         target: r.target?.toArray(),
         hand: r.target && this.palm(id, this.at) ? this.at.toArray() : undefined,
+        fingerTarget: r.clearFinger?.toArray(),
+        accepted: this.contacts.last?.agents.get(id)?.fraction,
+        contacts: this.contacts.last?.agents.get(id)?.contacts.slice(0, 4),
       })),
       people: this.people.map((f) => ({
         id: f.staff_id,

@@ -8,6 +8,27 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const { chromium } = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
+
+function checkLieReference({ raw, target, fusion, steer }, room) {
+  const steering = Math.max(-0.6, Math.min(0.6, steer));
+  const requested = 0.55 * steering;
+  const dyaw = target.yaw - raw.yaw;
+  const turn = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+  if (fusion.station_frame_held) {
+    assert.deepEqual(target, raw, 'Camera steering must preserve the hand target at a precision station');
+    assert.equal(fusion.evasion_offset_m, 0);
+    return;
+  }
+  assert(Math.abs(turn - 0.42 * steering) < 1e-8, 'The steering proposal must rotate the actual Lie reference');
+  // A wall can absorb part of the requested translation. In the room interior the entire offset must arrive.
+  const offset = fusion.evasion_offset_m;
+  assert(Number.isFinite(offset) && offset >= Math.min(0, requested) - 1e-8 && offset <= Math.max(0, requested) + 1e-8);
+  const margin = 0.45 + Math.abs(requested);
+  if (target.x > margin && target.x < room.width_m - margin && target.y > margin && target.y < room.depth_m - margin) {
+    assert(Math.abs(offset - requested) < 1e-8, 'Interior steering must reach the lateral reference in full');
+  }
+}
+
 const { values } = parseArgs({ options: {
   url: { type: 'string', default: 'http://127.0.0.1:18795/kitchen/?wm_ws=/ws' },
   robot: { type: 'string', default: 'humanoid' },
@@ -16,6 +37,7 @@ const { values } = parseArgs({ options: {
   renderer: { type: 'string' },
   'from-catalog': { type: 'boolean', default: false },
   'compare-motion': { type: 'boolean', default: false },
+  'swap-peer-to': { type: 'string' },
   screenshot: { type: 'string' },
   video: { type: 'string' },
 } });
@@ -73,6 +95,10 @@ try {
     await page.locator('#add-robot').click();
   }
   const initial = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
+  const scene = await page.request.get(new URL('/kitchen/assets/commissary_catering_3200.scene3d.v1.json', url).href);
+  assert(scene.ok(), 'The served room geometry must be available');
+  const {room_shell: room} = await scene.json();
+  assert(room.width_m > 0 && room.depth_m > 0);
   const robot = initial.focalRobot;
   const crew = initial.crewCameras?.length > 0;
   if (crew) assert.deepEqual(initial.crewCameras.map(c => c.robot).sort(), [...initial.robotIds].sort());
@@ -118,6 +144,7 @@ try {
       risk: prediction.collision_risk, steer: prediction.steering_rad, speed: prediction.speed_mps, acceleration: prediction.accel_mps2,
       captureTimeS: prediction.capture_time_s,
       latencyMs: prediction.latency_ms, fusion: r.wm_fusion, admitted: r.lie_control.cayley_admitted,
+      raw: r.raw_subgoal_blender_m, target: r.desired_pose_blender_m,
       floorMu: r.mechanics.contact.mu_floor, motors: r.mechanics.actuators.length,
       baselinePeers: fleet.filter(entry => entry.id !== r.id && entry.wm_fusion.used_wm === false &&
         entry.wm_fusion.frame_seq === 0).length,
@@ -149,8 +176,8 @@ try {
   assert.deepEqual(result.modes, Array(6).fill(64));
   assert.equal(result.chosen, 1);
   assert(result.fusion.used_wm && result.admitted && result.motors > 0 && result.floorMu > 0);
-  assert(Math.abs(result.fusion.evasion_offset_m - result.steer * 0.55) < 1e-7,
-    'The selected trajectory heading must reach the Lie reference offset');
+  assert.equal(result.fusion.frame_seq, result.applied.frame_seq);
+  checkLieReference(result, room);
   const nextObservation = await page.waitForFunction(({ id, after }) => {
     const k = window.__KITCHEN_DEMO__, p = k.getLatestWm(), applied = k.getStats().lastAppliedPrediction;
     if (!p || applied?.robot_id !== id || p.frame_seq !== applied.frame_seq || p.frame_seq <= after) return false;
@@ -167,6 +194,21 @@ try {
   assert.equal(second.inferenceCount, result.inferenceCount + 1, 'Acceleration must compare consecutive model inferences');
   assert(Math.abs(second.acceleration - (second.speed - result.speed) / duration) < 1e-6);
   assert(second.latentDelta > 0, 'Moving eye-camera windows must exhibit a measured change in pooled features');
+  // The selected worker may already be docked. Observe a real steering change on a travelling robot as well.
+  const moving = await page.waitForFunction(() => {
+    const k = window.__KITCHEN_DEMO__, stats = k.getStats();
+    for (const r of k.getLatestState().robots) {
+      const eye = stats.crewCameras?.find(c => c.robot === r.id);
+      const applied = eye?.applied ?? (r.id === stats.focalRobot ? stats.lastAppliedPrediction : null);
+      const steer = eye?.steeringRad ?? (r.id === stats.focalRobot ? k.getLatestWm()?.steering_rad : null);
+      if (applied?.source !== 'badas3-mps' || !r.wm_fusion.used_wm || r.wm_fusion.station_frame_held ||
+          applied.frame_seq !== r.wm_fusion.frame_seq || !Number.isFinite(steer) || Math.abs(steer) < 1e-6) continue;
+      return {robot: r.id, applied, steer, fusion: r.wm_fusion, raw: r.raw_subgoal_blender_m, target: r.desired_pose_blender_m};
+    }
+    return false;
+  }, undefined, {timeout: 150000});
+  const movingReference = await moving.jsonValue();
+  checkLieReference(movingReference, room);
   if (values.screenshot) {
     const guides = page.locator('#guides');
     if (await guides.getAttribute('aria-pressed') === 'true') await guides.click();
@@ -256,6 +298,52 @@ try {
     assert.equal(reset.lastAppliedPrediction, null);
   }
   assert.deepEqual(errors, []);
+  let replacement;
+  if (values['swap-peer-to']) {
+    assert(crew && initial.fleetPreset === 'patrol', 'Use a patrol crew so the peer can change body without dropping food');
+    await page.waitForFunction(id => window.__KITCHEN_DEMO__.getStats().fpvRobot === id, robot);
+    await page.locator('#pause-sim').click();
+    assert.equal(await page.locator('#pause-sim').getAttribute('aria-pressed'), 'true');
+    const changed = await page.evaluate(async ({id, kind}) => {
+      const demo = window.__KITCHEN_DEMO__;
+      const sample = () => {
+        const s = demo.getStats(), r = demo.getLatestState().robots.find(body => body.id === id);
+        return {tick: s.tick, focused: s.fpvRobot, source: s.fpvTransport, kind: r.archetype_id,
+          camera: s.crewCameras.find(c => c.robot === id), fusion: r.wm_fusion,
+          other: s.crewCameras.filter(c => c.robot !== id).map(c => [c.robot, c.generation, c.applied])};
+      };
+      const before = sample();
+      await demo.setArchetype(id, before.kind);
+      const reselected = sample();
+      await demo.setArchetype(id, kind);
+      return {before, reselected, after: sample()};
+    }, {id: peerId, kind: values['swap-peer-to']});
+    const {before, reselected, after} = changed;
+    assert.notEqual(before.kind, values['swap-peer-to']);
+    assert.deepEqual(reselected, before, 'Reselecting an installed body must preserve its eye and controls');
+    assert(before.fusion.used_wm && before.camera.applied?.source === 'badas3-mps');
+    assert.equal(after.tick, before.tick);
+    assert.equal(after.kind, values['swap-peer-to']);
+    assert.equal(after.focused, robot);
+    assert.equal(after.source, before.source);
+    assert.deepEqual(after.other, before.other);
+    assert(after.camera.generation > before.camera.generation);
+    assert.equal(after.camera.applied, null);
+    assert.equal(after.fusion.used_wm, false);
+    assert.equal(after.fusion.frame_seq, 0);
+    await page.locator('#pause-sim').click();
+    const fresh = await page.waitForFunction(({id, generation}) => {
+      const k = window.__KITCHEN_DEMO__, s = k.getStats();
+      const c = s.crewCameras.find(eye => eye.robot === id);
+      const r = k.getLatestState().robots.find(body => body.id === id);
+      return c?.applied?.generation === generation && c.applied.source === 'badas3-mps' &&
+        c.applied.frame_seq >= 16 && c.applied.tick === c.applied.received_tick + 1 &&
+        r.wm_fusion.used_wm && r.wm_fusion.frame_seq === c.applied.frame_seq && c.applied;
+    }, {id: peerId, generation: after.camera.generation}, {timeout: 150000});
+    replacement = {robot: peerId, from: before.kind, to: after.kind, pausedTick: before.tick,
+      retired: before.camera.applied, resumed: await fresh.jsonValue()};
+  }
+  assert.deepEqual(errors, []);
   let controlReplay;
   if (values['compare-motion']) {
     const predictions = [
@@ -269,7 +357,7 @@ try {
     const replay = fileURLToPath(new URL('./verify_control_response.ts', import.meta.url));
     controlReplay = JSON.parse(execFileSync('bun', [replay], { input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 }));
   }
-  console.log(JSON.stringify({ ...result, second, peer, allCameras, firstClipDigests, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
+  console.log(JSON.stringify({ ...result, second, peer, allCameras, firstClipDigests, movingReference, replacement, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration }));
 } finally {
   await browser.close();
 }

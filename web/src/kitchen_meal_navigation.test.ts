@@ -4,17 +4,51 @@ import { makers } from "./figures/bodies";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
-import { CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
-import { ServiceContacts } from "./kitchen/meal_contacts";
-import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
+import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
+import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
+import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
+import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, mealStations } from "./kitchen/meal_service";
 import { SEPARATION_DOCK_M } from "./kitchen/meal_traffic";
-import { SpatialContactWorld, bodyLinkShapes, interpolatePose, solidGap, type RigidPose } from "./kitchen/spatial_contacts";
+import { SpatialContactWorld, bodyLinkShapes, interpolatePose, solidGap, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
 const model = await Bun.file(new URL(assets + "scene3d.v1.json", import.meta.url)).json();
 const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.meta.url)).json();
 const room = manifestFromKitchenFiles(metadata, model);
+
+test("the loaded hotel chooses the open side of a parked bean carrier and stays put when both sides are obstructed", async () => {
+  const loader = new GLTFLoader();
+  const props = await MealProps.load(mealStations(model.fixtures), async id => (await loader.parseAsync(
+    await Bun.file(new URL("../static/kitchen/meal/" + id + ".glb", import.meta.url)).arrayBuffer(), "")).scene);
+  const world = new SpatialContactWorld();
+  world.registerAgent(vesselAgentDef("beans", [0, 0, 0], visibleSolids(props.cargo.get("beans")!)));
+  const parked = (pose: RigidPose) => {
+    world.detachVessel("beans", pose);
+    return world.fixtureSolids("vessel:beans").map(({aabb}): KitchenAabb => ({id: "beans",
+      min_m: [aabb[0]!, aabb[1]!, aabb[2]!], max_m: [aabb[3]!, aabb[4]!, aabb[5]!]}));
+  };
+  // The cook seats this provision carrier on the range at t=102.033 s. These
+  // are the occupied hotel's bounds once the robot has lifted its settled wrist.
+  const loaded: KitchenAabb = {id: "pasta-pan", min_m: [14.359406215, 8.693444921, .968945820],
+    max_m: [14.720123562, 8.958634542, 1.071169603]};
+  const beans: RigidPose = {p: [14.560816212, 8.563001745, .914716185], q: [0, 0, 0, 1]};
+  const near = parked(beans);
+  expect(near).toHaveLength(44);
+  const far = parked({p: [loaded.min_m[0] + loaded.max_m[0] - beans.p[0],
+    loaded.min_m[1] + loaded.max_m[1] - beans.p[1], beans.p[2]], q: [0, 0, 1, 0]});
+  const floor = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, .30, 1.85);
+  const stance: FloorPoint = [13.877967170, 8.632929792];
+  const exit = (solids: KitchenAabb[]) => loadedRangeExit(stance, 0, [.56, .46, .36, .25], loaded, solids, .035, floor);
+  expect(exit([])).toEqual([stance[0] - .56, stance[1]]);
+  const open = exit(near)!, other = exit(far)!;
+  expect(open[0]).toBeLessThan(stance[0] - .20);
+  expect(open[1] - stance[1]).toBeCloseTo(loaded.max_m[1] - loaded.min_m[1], 7);
+  expect(other[1]).toBeLessThan(stance[1] - .20);
+  expect(exit([...near, ...far])).toBeUndefined();
+  const overhead = parked({p: [beans.p[0], beans.p[1], beans.p[2] + .40], q: beans.q});
+  expect(exit(overhead)).toEqual(exit([]));
+}, 45_000);
 const docks = Object.entries(mealStations(model.fixtures));
 
 async function fittedKitchen() {

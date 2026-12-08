@@ -30,7 +30,7 @@ import {
   type MealWorker,
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
-import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
+import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
 import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
   convexHull,
@@ -631,6 +631,19 @@ export class MealWorkcell {
     }
     return result;
   }
+  private parkedCookware(carried: string, bottom: number, top: number) {
+    const cookware: KitchenAabb[] = [];
+    for (const key of this.props.cargo.keys()) {
+      if (key === carried) continue;
+      const id = "vessel:" + key;
+      for (const {aabb} of this.contacts.world.fixtureSolids(id)) {
+        const [x0, y0, z0, x1, y1, z1] = aabb;
+        if (z1! < bottom || z0! > top) continue;
+        cookware.push({id, min_m: [x0!, y0!, z0!], max_m: [x1!, y1!, z1!]});
+      }
+    }
+    return cookware;
+  }
   private withdrawing(worker: MealWorker, assignment?: MealAssignment) {
     const cargo = assignment && this.batch!.cargo(assignment.id), lot = cargo && this.batch!.lots[cargo];
     const id = worker.id;
@@ -729,18 +742,8 @@ export class MealWorkcell {
           const map = this.options.controller.map;
           // A parked pan or provision bin can project past the surveyed range front.
           // Reserve the solids that intersect the moving pan's height through a turn.
-          const cookware: KitchenAabb[] = [];
-          if (worker.role === "cook" && (motion.source === "pasta" || motion.source === "soup")) {
-            for (const key of this.props.cargo.keys()) {
-              if (key === cargo) continue;
-              const id = "vessel:" + key;
-              for (const {aabb} of this.contacts.world.fixtureSolids(id)) {
-                const [x0,y0,z0,x1,y1,z1] = aabb;
-                if (z1! < b.min.y || z0! > b.max.y) continue;
-                cookware.push({id, min_m: [x0!,y0!,z0!], max_m: [x1!,y1!,z1!]});
-              }
-            }
-          }
+          const cookware = worker.role === "cook" && (motion.source === "pasta" || motion.source === "soup")
+            ? this.parkedCookware(cargo!, b.min.y, b.max.y) : [];
           const obstacles = [...map.static_aabbs, ...cookware];
           // Try the full turning circle first. In a narrow aisle reserve the largest
           // connected corridor, letting the swept articulated body check each turn.
@@ -771,6 +774,15 @@ export class MealWorkcell {
             const distance = loadedCabinetBackstep(motion.stance, motion.yaw, cabinet, sweep.radius);
             if (distance > backsteps[0]!) backsteps.unshift(Math.min(distance, STAFF_FACING_WALK_MAX_M - .02));
           }
+        }
+        const toleranceM = .035;
+        if (motion.liftAttitude && motion.source === "pasta" && cargo === "pasta-pan") {
+          const box = new Box3().setFromObject(this.props.cargo.get(cargo)!, true);
+          const load: KitchenAabb = {id: cargo, min_m: [box.min.x, -box.max.z, box.min.y],
+            max_m: [box.max.x, -box.min.z, box.max.y]};
+          const parked = this.parkedCookware(cargo, box.min.y - toleranceM, box.max.y + toleranceM);
+          motion.exit = loadedRangeExit(motion.stance, motion.yaw, backsteps, load, parked, toleranceM, this.walkMap);
+          if (!motion.exit) return true;
         }
         for (const distance of backsteps) {
           if (motion.exit) break;
@@ -811,7 +823,7 @@ export class MealWorkcell {
           });
         } else {this.options.controller.setTaskPath(id, [[x, y, 0]], "Clear the shelf", {
             yaw: motion.yaw,
-            toleranceM: 0.035,
+            toleranceM,
           });}
       }
       if (Math.hypot(worker.position[0] - motion.exit[0], worker.position[1] - motion.exit[1]) > 0.055) {

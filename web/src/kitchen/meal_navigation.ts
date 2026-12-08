@@ -4,6 +4,42 @@ import type { FloorPoint } from "./meal_service";
 
 export const COOK_SWING_CLEARANCE_M = .34;
 
+/** Sweep the lifted cargo bounds through a translation, optionally including the controller's tracking allowance. */
+function crossesCookware(load: KitchenAabb, box: KitchenAabb, dx: number, dy: number, start: number, pad: number) {
+  if (load.max_m[2] + pad < box.min_m[2] || load.min_m[2] - pad > box.max_m[2]) return false;
+  let enter = start, leave = 1;
+  for (const axis of [0, 1] as const) {
+    const lo = box.min_m[axis] - load.max_m[axis] - pad, hi = box.max_m[axis] - load.min_m[axis] + pad;
+    const d = axis === 0 ? dx : dy;
+    if (Math.abs(d) < 1e-10) {
+      if (lo > 0 || hi < 0) return false;
+    } else {
+      enter = Math.max(enter, Math.min(lo / d, hi / d));
+      leave = Math.min(leave, Math.max(lo / d, hi / d));
+    }
+  }
+  return enter <= leave;
+}
+
+/** Keep the loaded wrist facing the range while the feet back out or sidestep away from parked cookware. */
+export function loadedRangeExit(stance: FloorPoint, yaw: number, distances: readonly number[],
+  load: KitchenAabb, parked: readonly KitchenAabb[], tolerance: number, floor: KitchenWalkMap): FloorPoint | undefined {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const width = Math.abs(s) * (load.max_m[0] - load.min_m[0]) + Math.abs(c) * (load.max_m[1] - load.min_m[1]);
+  for (const back of distances) {
+    for (const side of [0, width, -width]) {
+      const dx = -back * c - side * s, dy = -back * s + side * c;
+      const exit: FloorPoint = [stance[0] + dx, stance[1] + dy];
+      if (!floor.clear(stance, exit)) continue;
+      // The load starts in its measured grip. Once it has moved one docking
+      // tolerance, allow that much position error on either side of the planned sweep.
+      const moving = Math.min(1, tolerance / Math.hypot(dx, dy));
+      if (parked.every(box => !crossesCookware(load, box, dx, dy, 0, 0) &&
+          !crossesCookware(load, box, dx, dy, moving, tolerance))) return exit;
+    }
+  }
+}
+
 /** Envelope the dispatcher reserves around a robot while a colleague walks by its extremities. */
 export function trafficChassisFootprint(yaw: number, body: ArchetypePhysicsSpec) {
   const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));

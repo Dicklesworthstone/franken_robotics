@@ -841,7 +841,9 @@ export class MealWorkcell {
     const release = this.releasing.get(worker.id);
     if (!release || release.job === assignment?.id) return false;
     if (release.exit) {
-      if (Math.hypot(worker.position[0] - release.exit[0], worker.position[1] - release.exit[1]) > 0.065) {
+      // Reach the aisle centre before the far hand can swing back toward the soup rim.
+      const tolerance = release.job === "soup-pass" ? 0.03 : 0.065;
+      if (Math.hypot(worker.position[0] - release.exit[0], worker.position[1] - release.exit[1]) > tolerance) {
         return true;
       }
       if (release.rackPassage) {
@@ -860,6 +862,25 @@ export class MealWorkcell {
       return false;
     }
     if (!this.palm(worker.id, this.at)) return true;
+    if (release.job === "soup-pass" && release.leftTarget) {
+      const result = this.contacts.last?.agents.get(worker.id);
+      const exit = this.passAisles?.backFromRack(worker.position);
+      if (result && result.fraction < .98 && exit && this.walkMap.clear(worker.position, exit)) {
+        const dx = exit[0] - worker.position[0], dy = exit[1] - worker.position[1];
+        const contact = result.contacts.find(c => c.a.agent === worker.id && c.b.fixture === "vessel:soup-pan" &&
+          /^forearm_[RL]$/.test(c.a.link ?? "") && c.normal[0] * dx + c.normal[1] * dy > this.contacts.world.skin);
+        if (contact) {
+          // The open hands are off the load. If lifting drives an elbow into the seated GN,
+          // keep both accepted wrists and step away along the clear side of that rim.
+          release.exit = exit;
+          this.crew.dispatch({
+            staff_id: worker.id, seq: ++this.commandSeq, goal: {x: exit[0], y: exit[1], yaw: release.yaw},
+            walk_facing_rad: release.yaw, activity: "carry", carry_hand: "both", keep_grip: true,
+          });
+          return true;
+        }
+      }
+    }
     if (!release.target) {
       const fromRack = release.object === "service-ladle" ? this.passAisles?.backFromRack(release.stance) : undefined;
       if (
@@ -1428,7 +1449,8 @@ export class MealWorkcell {
     // Sidestep along the counter from the ladle stand to the hotel pan. Turning
     // to walk sideways here sweeps the empty cook's fingers through the counter.
     const passStep = worker.role === "cook" && assignment?.station === "pass" &&
-      (tool?.held || tool?.toolId === "soup-pan") &&
+      (tool?.held || tool?.toolId === "soup-pan" ||
+        liftServiceLadle && cook && yaw !== undefined && Math.cos(cook.root.yaw - yaw) > Math.cos(.075)) &&
       Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) <
         STAFF_FACING_WALK_MAX_M - 0.02 &&
       this.walkMap.clear(worker.position, point);

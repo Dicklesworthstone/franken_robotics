@@ -3184,13 +3184,6 @@ function partShapes(part: Part): SolidShape[] {
       const a = transformPoint({p: c, q}, [0, -d[1] / 2, 0]), b = transformPoint({p: c, q}, [0, d[1] / 2, 0]);
       return [{kind: 'capsule', a, b, r}];
     }
-    case 'pod': {
-      // A limb shell with domed ends: the hull of the end spheres, kept convex as a capsule of the larger radius.
-      const r = Math.max(d[0], d[2]);
-      const half = Math.max(0, d[1] / 2 - r);
-      const a = transformPoint({p: c, q}, [0, -half, 0]), b = transformPoint({p: c, q}, [0, half, 0]);
-      return [{kind: 'capsule', a, b, r}];
-    }
     case 'cyl':
       return [alongY(d[0], d[1], d[2])];
     case 'barrel':

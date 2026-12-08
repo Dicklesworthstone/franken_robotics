@@ -25,6 +25,11 @@ const optimusBand: Record<string, Band> = {
 
 function leg(body: Body, kind: string, side: "left" | "right") {
   const names = new Map<string, Band>();
+  if (kind === "optimus") {
+    // As the knee swings outward the roll cap approaches the yaw housing.
+    // At 0.145 rad, their drawn surfaces still have 1.17 mm of running clearance.
+    names.set(side + ".hip.roll", side === "left" ? [-0.6, 0.145, 4.5] : [-0.145, 0.6, 4.5]);
+  }
   if (kind === "g1") for (const axle of g1Legs.legAxles(side === "left" ? -1 : 1)) {
     const {lower, upper, velocity} = axle.urdf.limit!;
     const a = axle.sign * lower, b = axle.sign * upper;

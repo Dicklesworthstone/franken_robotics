@@ -87,6 +87,39 @@ test("the Optimus knee bearings clear each other through left and right aisle tu
   }
 });
 
+test("the Optimus hip-roll caps stay clear of the yaw motors during sideways steps in either direction", () => {
+  const body = optimus(false), spec = ARCHETYPE_CATALOG.optimus!, root = new Matrix4();
+  let motors: NonNullable<LegSample["angles"]> = {};
+  const rig = frames({...body, links: body.links.map(link => ({...link,
+    turn: link.turn && ((t: number) => motors[link.name] ?? link.turn!(t)),
+  }))});
+  const hips = ["left", "right"].map(side => {
+    const roll = body.links.findIndex(l => l.name === side + ".hip.roll");
+    const yaw = body.links.findIndex(l => l.name === side + ".hip.yaw");
+    return {roll, yaw, cap: bodyLinkShapes(body.links[roll]!)[1]!, housing: bodyLinkShapes(body.links[yaw]!)[0]!};
+  });
+  const speed = 0.24, dt = 1/30;
+  for (const direction of [-1, 1]) {
+    let sample: LegSample = {x: 0, y: 0, z: 0, roll: 0, pitch: 0, yaw: 0, time: 0, blend: 1, brace: 0};
+    const smallest = [Infinity, Infinity];
+    for (let i = 0; i < 75; ++i) {
+      const next = {...sample, y: sample.y + direction * speed * dt,
+        time: sample.time + dt * speed / spec.nominal_speed_mps};
+      motors = driveStance("optimus", sample, next, dt, false);
+      sample = {...next, angles: motors};
+      const world = rig.pose(sample.time, root);
+      hips.forEach(({roll, yaw, cap, housing}, j) => {
+        const gap = solidGap(cap, poseFromThreeMatrix(world[roll]!), housing, poseFromThreeMatrix(world[yaw]!)).gap;
+        smallest[j] = Math.min(smallest[j]!, gap);
+      });
+    }
+    for (const gap of smallest) {
+      expect(gap).toBeGreaterThan(0.001);
+      expect(gap).toBeLessThan(0.002);
+    }
+  }
+});
+
 function maneuver(kind: "optimus" | "g1", wet: boolean) {
   const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");
   const id = kind + "-01";

@@ -1793,9 +1793,9 @@ export class MealWorkcell {
       // Resolving the same grip again can rotate the vessel into the faucet.
       if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) continue;
       // Hold the accepted loaded arm through the aisle. Resume reaching at the receiver.
-      if (r.archetype_id === "optimus" && (a?.id === "pasta-pass" ||
-          (a?.id === "produce" && withdraw?.source === "cooler")) && a.phase === "deliver" &&
-          withdraw?.cleared && carry && separation >= 1.20) continue;
+      if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
+          (a.id === "pasta-pass" && separation >= 1.20 ||
+            a.id === "produce" && withdraw.source === "cooler" && !this.options.controller.isTaskDocked(r.id))) continue;
       if (releasing?.exit && releasing.job === "wash") continue;
       const release = releasing?.retreatLocal && vis
         ? vis.container.localToWorld(releasing.retreatLocal.clone())

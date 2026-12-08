@@ -1098,8 +1098,13 @@ export class MealWorkcell {
             release.rackPassage = passage;
           }
         }
+        // With the hotel seated, back down the chosen aisle on the feet's fore-aft track.
+        // A diagonal sidestep facing the counter can carry the swing toe across the planted ankle.
+        const departingPasta = worker.archetype === "optimus" && release.job === "pasta-pass";
+        const yaw = departingPasta
+          ? Math.atan2(release.stance[1] - exit[1], release.stance[0] - exit[0]) : release.yaw;
         this.options.controller.setTaskPath(worker.id, path.map(([x,y]): Vec3 => [x,y,0]), "Clear the work surface", {
-          yaw: release.yaw,
+          yaw,
           faceDockOnApproach: Boolean(egress) || valvePalm,
           toleranceM: 0.035,
         });

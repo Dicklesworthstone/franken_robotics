@@ -571,6 +571,82 @@ test("Optimus sets the full pasta hotel on the steel pass and backs its open han
   cell.dispose();
 }, 65_000);
 
+test("the empty Optimus backs away from the seated pasta hotel without crossing its ankle and opposite toe", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
+  const batch = new KitchenMealService(stations, lab, "hybrid", "soup-and-broccoli");
+  cell.start("hybrid", batch.menu, batch);
+  finishRecordedDrain(batch);
+  batch.completed.add("pasta-pass");
+  const lot = batch.lots["pasta-pan"], hotel = localProps.cargo.get("pasta-pan")!;
+  lot.at = "pass";
+  const landing = new Vector3(5.750931842, .915233607, -13.910956099);
+  hotel.position.copy(landing);
+  hotel.quaternion.set(-.001077096, .707679707, -.001059281, .706531776).normalize();
+  hotel.updateWorldMatrix(true, true);
+  localProps["deposited"].set("pasta-pan", {at: "pass", pose: kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld)});
+  localProps.update(batch);
+
+  // Measured unloaded chassis, encoders and open-hand target at 1497.966667 s in the mixed raw shift.
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!, {id} = robot;
+  controller.robots = [robot];
+  const x = 5.933846827, y = 13.240360980, yaw = 1.571672930;
+  robot.pose = {t: [x, y, 0], q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+  robot.yaw_rad = yaw;
+  robot.joints.mech_clock_s = 115.267763736;
+  robot.joints.gait_phase = 724.248719497;
+  robot.joints.leg_angles_rad = {
+    "left.hip.yaw": .398368488, "left.hip.roll": .143426679, "left.hip.pitch": .190968815,
+    "left.knee": -.568814221, "left.ankle.pitch": .377850600, "left.ankle.roll": -.143426655,
+    "right.hip.yaw": -.068589028, "right.hip.roll": .012938095, "right.hip.pitch": .341293214,
+    "right.knee": -.661559416, "right.ankle.pitch": .320269766, "right.ankle.roll": -.012938309,
+  };
+  controller.setTaskPath(id, [[x, y, 0]], "Release and retract", {yaw, toleranceM: .035});
+  robot.task!.holding = true;
+  let packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  const previous = cadFleet.saveWorkGrip(id)!, waistPitch = -.035114242;
+  const left = [.410113004, -.000712080, -.105022786, .981519712, .467795468, -.607959535, .561525838,
+    -.621595092, -.714834356, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.489873001, -.419307144, -.503168572];
+  cadFleet.restoreWorkGrip(id, {...previous, hand: 1, activeMask: 2, angles: [previous.angles[0]!, left], waistPitch});
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map(), STEP_S, []);
+  cell["docks"].set(id, [x, y]);
+  cell["releasing"].set(id, {job: "pasta-pass", station: "pass", object: "pasta-pan", stance: [x, y], yaw, waistPitch,
+    target: new Vector3(5.750328765, 1.016134876, -13.533636313),
+    wristAtRelease: new Quaternion(-.360510086, .742437179, -.257131989, .502695388).normalize()});
+  const vis = cadFleet.visuals.get(id)!, ankle = vis.posed.find(p => p.link.name === "left.ankle.roll")!,
+    toe = vis.posed.find(p => p.link.name === "right.toe")!;
+  const housing = bodyLinkShapes(ankle.link)[0]!, shoe = bodyLinkShapes(toe.link)[0]!;
+  let exit: [number, number] | undefined, atRelease = Infinity, gap = Infinity, drift = 0, power = 0;
+  const position = new Vector3();
+  for (let i = 0; i < 180; i++) {
+    cell.beforeStep(STEP_S, packet);
+    const release = cell["releasing"].get(id);
+    if (!release && exit) {
+      atRelease = Math.hypot(robot.pose.t[0] - exit[0], robot.pose.t[1] - exit[1]);
+      break;
+    }
+    if (release?.exit) exit = release.exit;
+    packet = controller.step(STEP_S, idleCamera);
+    cell.afterStep(packet);
+    vis.container.updateWorldMatrix(true, true);
+    gap = Math.min(gap, solidGap(housing, poseFromThreeMatrix(ankle.node.matrixWorld), shoe, poseFromThreeMatrix(toe.node.matrixWorld)).gap);
+    drift = Math.max(drift, hotel.getWorldPosition(position).distanceTo(landing));
+    power = Math.max(power, packet.robots[0]!.lie_control.power_w);
+  }
+  expect(exit).toBeDefined();
+  expect(Math.hypot(exit![0] - 5.608862964, exit![1] - 12.914806854)).toBeLessThan(.0001);
+  expect(atRelease).toBeLessThanOrEqual(.065);
+  expect(Math.hypot(robot.pose.t[0] - x, robot.pose.t[1] - y)).toBeGreaterThan(.35);
+  expect(gap).toBeGreaterThan(contacts.world.skin);
+  expect(power).toBeGreaterThan(0);
+  expect(lot.holder).toBeNull();
+  expect(packet.robots[0]!.payload).toBeUndefined();
+  expect(drift).toBeLessThan(1e-5);
+  expect(contacts.world.restingSupport("pasta-pan", null, "fx_preptable_prep_4", .002, .88)?.b.node).toBe("fx_preptable_prep_4");
+  cell.dispose();
+});
+
 test("only the five tactile fingertips and palm lining can deform on the active Optimus hand", () => {
   const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;
   controller.setRobotArchetype(id, "optimus");

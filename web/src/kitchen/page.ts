@@ -825,6 +825,10 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <button id="meal-view" type="button" aria-pressed="false" disabled>View serving pass</button></div>
         <p id="meal-status" role="status">Preparing the kitchen</p>
         <progress id="meal-progress" value="0" max="17" aria-label="Completed recipe steps"></progress>
+        <dl id="meal-crew-comparison" aria-label="Simulated completion times from raw storage" hidden>
+          <dt>Latest step completed by both crews</dt>
+          <dd><strong id="meal-shared-step"></strong><br><span id="meal-crew-times"></span></dd>
+        </dl>
         <details><summary>Stations, temperatures and labour</summary>
           <dl id="meal-readings"></dl><a href="https://fns-prod.azureedge.us/sites/default/files/resource-files/Minestrone%20Soup%20As%20Vegetable%2025%20Servings.pdf" target="_blank" rel="noreferrer">USDA minestrone</a> · <a href="https://web.archive.org/web/20240629030310id_/https://education.ohio.gov/getattachment/Topics/Other-Resources/Food-and-Nutrition/Resources-and-Tools-for-Food-and-Nutrition/Menus-that-Move/ES_Spring_Recipes.pdf.aspx#page=25" target="_blank" rel="noreferrer">Ohio lemon broccoli</a>
         </details>

@@ -9,9 +9,39 @@ import type { GraspOverlap } from "./meal_grasp_contacts";
 import type { SoupAdditionReceipt } from "./meal_soup_additions";
 
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
+type RecipeRun = Pick<KitchenMealService, "menu" | "mode" | "startAt" | "history">;
+
+export class CrewJobComparison {
+  // Keep only the latest raw history for each menu and crew. History grows by one entry per recipe job.
+  private readonly runs = new Map<MealMenu, Partial<Record<RecipeRun["mode"], RecipeRun["history"]>>>();
+
+  observe(batch: RecipeRun) {
+    if (batch.startAt !== "storage") return;
+    const runs = this.runs.get(batch.menu) ?? {};
+    runs[batch.mode] = batch.history;
+    this.runs.set(batch.menu, runs);
+    const other = runs[batch.mode === "human" ? "hybrid" : "human"];
+    if (!other) return;
+    for (let i = batch.history.length - 1; i >= 0; i--) {
+      const step = batch.history[i]!;
+      const match = other.find(entry => entry.id === step.id);
+      if (match) {
+        return {
+          id: step.id,
+          humanS: batch.mode === "human" ? step.atS : match.atS,
+          hybridS: batch.mode === "hybrid" ? step.atS : match.atS,
+        };
+      }
+    }
+  }
+}
+
 export class ServicePanel {
   private status = document.querySelector<HTMLElement>("#meal-status")!;
   private progress = document.querySelector<HTMLProgressElement>("#meal-progress")!;
+  private comparison = document.querySelector<HTMLElement>("#meal-crew-comparison")!;
+  private sharedStep = document.querySelector<HTMLElement>("#meal-shared-step")!;
+  private crewTimes = document.querySelector<HTMLElement>("#meal-crew-times")!;
   private readings = document.querySelector<HTMLElement>("#meal-readings")!;
   private start = document.querySelector<HTMLButtonElement>("#meal-start")!;
   private heat = document.querySelector<HTMLButtonElement>("#meal-heat")!;
@@ -19,6 +49,8 @@ export class ServicePanel {
   private menu = document.querySelector<HTMLSelectElement>("#meal-menu")!;
   private opening = document.querySelector<HTMLSelectElement>("#meal-opening")!;
   private lastUpdate = -Infinity;
+  private lastHistory?: RecipeRun["history"];
+  private readonly rawSteps = new CrewJobComparison();
   private completed = new Map<string, { sec: number; humanSec: number; robotSec: number }>();
   constructor(
     start: (mode: "hybrid" | "human", menu: MealMenu, startAt: MealStart) => void,
@@ -57,13 +89,15 @@ export class ServicePanel {
     handContacts: readonly GraspOverlap[] = [],
   ) {
     const now = performance.now();
-    if (!force && now - this.lastUpdate < 500) return;
+    if (!force && batch?.history === this.lastHistory && now - this.lastUpdate < 500) return;
     this.lastUpdate = now;
+    this.lastHistory = batch?.history;
     this.heat.disabled = !heatAllowed;
     this.start.textContent = batch && !batch.finished ? "Restart service" : "Start service";
     if (!batch) {
       this.status.textContent = "Service ready";
       this.progress.value = 0;
+      this.comparison.hidden = true;
       this.readings.replaceChildren();
       return;
     }
@@ -82,6 +116,12 @@ export class ServicePanel {
     this.status.textContent = batch.finished
       ? `${startLabel} · Served 25 guests · ${elapsed(batch.elapsedS)}`
       : `${startLabel} · ${counts} · ${elapsed(batch.elapsedS)}`;
+    const shared = this.rawSteps.observe(batch);
+    this.comparison.hidden = !shared;
+    if (shared) {
+      this.sharedStep.textContent = batch.label(shared.id);
+      this.crewTimes.textContent = `Cooks only ${shared.humanS.toFixed(1)} s · Cooks and robots ${shared.hybridS.toFixed(1)} s`;
+    }
     const list = document.createDocumentFragment();
     const metric = (name: string, value: string) => {
       const term = document.createElement("dt"), detail = document.createElement("dd");

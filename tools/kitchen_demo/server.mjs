@@ -241,6 +241,11 @@ function acceptWebSocket(socket, head, onMessage) {
     if (closing) buffer = Buffer.alloc(0);
   }
 
+  // Upgraded HTTP sockets are half-open. A TCP FIN without a WebSocket Close
+  // leaves no camera peer to read from; release the socket and its stream owner.
+  socket.once('end', () => {
+    if (!closing) socket.destroy();
+  });
   socket.on('data', receive);
   if (head.length > 0) receive(head);
   return close;

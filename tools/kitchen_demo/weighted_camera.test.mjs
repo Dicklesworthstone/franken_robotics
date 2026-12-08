@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { on, once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -113,6 +115,21 @@ test('selected-camera windows stay isolated through reselects, late frames and t
     for (let i = 17; i < 32; i++) active.frame(robot, 2, i, dark);
     await active.close();
     while ((await health()).ws_clients > 0) await delay(10, undefined, { signal: t.signal });
+    // A tab can disappear with a TCP FIN and no WebSocket Close frame. An upgraded
+    // HTTP connection is half-open, so the server must also release its writing end.
+    const upgrade = get(origin + '/ws', { headers: {
+      Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13',
+      'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
+    }});
+    const [response, transport] = await once(upgrade, 'upgrade', { signal: t.signal });
+    t.after(() => transport.destroy());
+    assert.equal(response.statusCode, 101);
+    assert.equal((await health()).ws_clients, 1);
+    transport.resume();
+    transport.end();
+    const deadline = Date.now() + 3000;
+    while ((await health()).ws_clients && Date.now() < deadline) await delay(20, undefined, { signal: t.signal });
+    assert.equal((await health()).ws_clients, 0, 'the camera owner should leave on TCP EOF');
     const next = camera(t, wsUrl);
     assert.deepEqual(await next.next(), ready);
     const other = 'another-robot';

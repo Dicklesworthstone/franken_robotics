@@ -22,6 +22,7 @@ import {FpvWorldModel, type WmPrediction} from './badas_edge';
 import {CLIP_FRAMES, FRAME_PERIOD_S, OPTICAL_STEP_S, CrewCameras, WeightedCamera, encodeCameraRgb, fixedMechanicsSteps, type AppliedPrediction, type CameraExposure, type CrewCamera, type WorkerMode} from './weighted_camera';
 import {batchStaticMeshes, shareEquipmentChassisBuffers} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
+import {rendererBadge} from './renderer_badge';
 import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
 import {ServiceContacts} from './meal_contacts';
 import {hasCadSoles, SOLE_FLOOR_MARGIN_M} from './sole_contact';
@@ -1013,7 +1014,7 @@ function updateHud(now: number) {
     cameraHold === 'inference' ? 'Shift held · awaiting prediction' :
     simPaused ? 'Paused' : 'Live · SE(3)');
   if (view && fps > 0) {
-    text('renderer-badge', `${view.label} · ${fps.toFixed(0)} fps · ${simRate.toFixed(2)}× clock`);
+    text('renderer-badge', rendererBadge(view.label, fps, simRate));
   }
   $('fpv-status').dataset.live = String(wmFresh);
   text('fpv-status-text', awaitingModel ? `Streaming · frame ${opticalStream.sent} · inferring` :

@@ -1892,7 +1892,9 @@ async function start() {
   if (props) batchStaticMeshes(props);
   // The scene also contains the shared robot CAD, cooks and cookware by renderer initialization.
   prepareFixtureMaterials = fixtureMaterialSetup([kitchen.scene]);
-  controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest), practical ? 'service' : 'patrol');
+  controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest), practical ? 'service' : 'patrol',
+    ({min_m, max_m}, replacedId) => serviceContacts.world.placementClear(min_m, max_m,
+      new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id))));
   focal = controller.focal_robot;
   state = controller.snapshot();
   stateTransport = 'Local SE(3) controller';

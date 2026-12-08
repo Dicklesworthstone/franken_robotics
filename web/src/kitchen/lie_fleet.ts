@@ -27,6 +27,7 @@ import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
 import { advanceContactStance, advanceGaitBlend, appendOptimusFootprint, waistTurn, type ContactPose } from "./contact_footprints";
 import { driveStance, nominalLegAngles, type LegAngles, type LegSample } from "./stance_drive";
 import { coldRoomWalls } from "./cold_room_walls";
+import { dockedChassisFootprint } from "./meal_navigation";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
@@ -985,6 +986,20 @@ function buildFleet(wps: KitchenWaypoint[], preset: "patrol" | "service"): Inter
   ];
 }
 
+type RosterBounds = Pick<KitchenAabb, "min_m" | "max_m">;
+
+function rosterBounds(spec: ArchetypePhysicsSpec, position: Vec3, yaw: number, tilt = 0): RosterBounds {
+  const {halfX, halfY} = dockedChassisFootprint(yaw, spec);
+  // The root starts at the floor. A tilted tall chassis can reach beyond its level footprint.
+  const lean = Math.min(1, tilt);
+  const reach = spec.height_m * lean;
+  const [x, y, z] = position;
+  return {
+    min_m: [x - halfX - reach, y - halfY - reach, z],
+    max_m: [x + halfX + reach, y + halfY + reach, z + spec.height_m + Math.hypot(halfX, halfY) * lean + 0.04],
+  };
+}
+
 export class CommissaryFleetController {
   private readonly enclosedMap: CommissaryManifest;
   private readonly serviceMap: CommissaryManifest;
@@ -1003,7 +1018,11 @@ export class CommissaryFleetController {
   private motionAcceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null = null;
   private activeBackend: "rust-wasm-delassus-frob-lie" | "ts-delassus-se3-fallback" = "ts-delassus-se3-fallback";
 
-  constructor(map: CommissaryManifest = BUILTIN_COMMISSARY, readonly preset: "patrol" | "service" = "patrol") {
+  constructor(
+    map: CommissaryManifest = BUILTIN_COMMISSARY,
+    readonly preset: "patrol" | "service" = "patrol",
+    private readonly scenePlacementClear?: (bounds: RosterBounds, replacedId?: string) => boolean,
+  ) {
     this.enclosedMap = map;
     this.serviceMap = map.service_static_aabbs ? { ...map, static_aabbs: map.service_static_aabbs } : map;
     this.shiftMode = preset === "service" ? "hybrid" : null;
@@ -1045,6 +1064,21 @@ export class CommissaryFleetController {
     this.focal_robot = robotId;
   }
 
+  private placementClear(bounds: RosterBounds, replacedId?: string): boolean {
+    const lo = bounds.min_m, hi = bounds.max_m;
+    if (!(lo[0] >= 0 && lo[1] >= 0 && hi[0] <= this.map.room_width_m && hi[1] <= this.map.room_depth_m)) return false;
+    const intersects = (other: RosterBounds) =>
+      lo[0] <= other.max_m[0] && hi[0] >= other.min_m[0] && lo[1] <= other.max_m[1] && hi[1] >= other.min_m[1] &&
+      lo[2] < other.max_m[2] && hi[2] >= other.min_m[2];
+    if (this.activeObstacles().some(intersects)) return false;
+    for (const peer of this.robots) {
+      if (peer.id === replacedId) continue;
+      const spec = ARCHETYPE_CATALOG[peer.archetype_id]!;
+      if (intersects(rosterBounds(spec, peer.pose.t, peer.yaw_rad, Math.hypot(peer.roll_rad, peer.pitch_rad)))) return false;
+    }
+    return this.scenePlacementClear?.(bounds, replacedId) ?? true;
+  }
+
   /** Replace an active body with one of the landing-page models. */
   setRobotArchetype(robotId: string, archetypeId: string) {
     const spec = ARCHETYPE_CATALOG[archetypeId];
@@ -1056,6 +1090,8 @@ export class CommissaryFleetController {
       Object.assign(robot.mechanics.contact, floorContact(loadedSpec(robot), robot.pose.t, robot.yaw_rad, this.hazards.wet_floor, robot.mechanics.contact));
       return;
     }
+    const bounds = rosterBounds(spec, robot.pose.t, robot.yaw_rad, Math.hypot(robot.roll_rad, robot.pitch_rad));
+    if (!this.placementClear(bounds, robotId)) throw new Error(`No room for ${spec.name} at ${robotId}'s current pose`);
     robot.nativeBodyId = undefined;
     robot.archetype_id = spec.id;
     robot.kind = spec.id;
@@ -1086,7 +1122,6 @@ export class CommissaryFleetController {
       if (idOverride !== undefined) throw new Error(`duplicate robot ${id}`);
       id = `${archetypeId}-${String(++idx).padStart(2, "0")}`;
     }
-    this.nextSpawnSeq = idx + 1;
     const spawnSpots: Vec3[] = [
       [7.362, 4.2, 0],
       [9.6, 7.2, 0],
@@ -1094,18 +1129,11 @@ export class CommissaryFleetController {
       [3.9, 15.18, 0],
       [13.8, 12.6, 0],
       [9.6, 17.0, 0],
+      ...this.map.waypoints.map(wp => wp.pos_m),
     ];
-    let spot = spawnSpots[(idx - 1) % spawnSpots.length]!;
-    const obs = this.activeObstacles();
-    for (const candidate of spawnSpots) {
-      const busy = this.robots.some((r) => Math.hypot(r.pose.t[0] - candidate[0], r.pose.t[1] - candidate[1]) < 1.1);
-      if (!busy) {
-        spot = candidate;
-        break;
-      }
-    }
-    const cleanPos: Vec3 = [...spot];
-    pushOutOfAabbs(cleanPos, spec.collision_radius_m + 0.08, obs);
+    const yaw = Math.PI / 2;
+    const spot = spawnSpots.find(pos => this.placementClear(rosterBounds(spec, pos, yaw)));
+    if (!spot) throw new Error(`No clear corridor placement for ${spec.name}`);
     const routes = [
       ["blast_chiller_dock", "carrier_packout_apron", "walkin_cooler_apron", "spine_mid_junction"],
       ["spine_mid_junction", "combi_staging_north_entry", "dish_pit_return", "walkin_freezer_apron"],
@@ -1113,8 +1141,9 @@ export class CommissaryFleetController {
     ];
     const route = routes[idx % routes.length]!;
     const color = ROSTER_COLORS[this.robots.length % ROSTER_COLORS.length]!;
-    const robot = buildRobot(id, archetypeId, color, cleanPos, Math.PI / 2, route, this.map.waypoints, this.hazards.wet_floor);
+    const robot = buildRobot(id, archetypeId, color, spot, yaw, route, this.map.waypoints, this.hazards.wet_floor);
     this.robots.push(robot);
+    this.nextSpawnSeq = idx + 1;
     this.focal_robot = id;
     return id;
   }

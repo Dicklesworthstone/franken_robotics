@@ -1224,6 +1224,44 @@ export class SpatialContactWorld {
     return [...this.fixtures.keys()];
   }
 
+  /** Test an unoccupied roster volume against the fixture mesh and every committed actor link.
+   * The caller can name the retained robots so an old mesh from a removal or replacement within
+   * this frame cannot block the newly chosen body. Crew, carried items, and placed vessels still count. */
+  placementClear(min: Vec3, max: Vec3, retainedRobots?: ReadonlySet<string>): boolean {
+    const half: Vec3 = [(max[0] - min[0]) / 2, (max[1] - min[1]) / 2, (max[2] - min[2]) / 2];
+    const probe = compileShape({kind: 'box', c: [min[0] + half[0], min[1] + half[1], min[2] + half[2]], half});
+    const box = new Float64Array(6), linkBox = new Float64Array(6);
+    solidAabb(probe, null, box, this.skin);
+    const g: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+    // Query with a fresh support seed so testing a placement cannot alter the next solver step.
+    const blocked = (cv: Convex, pose: RigidPose | null) =>
+      gapBetween(sharedGjk, probe, null, {...cv, supportVertex: 0}, pose, g).gap <= this.skin;
+    const seen = new Set<number>();
+    for (const key of this.cellsOf(box)) {
+      const column = this.grid.get(key);
+      if (!column) continue;
+      for (const i of this.atHeight(column, box)) {
+        if (seen.has(i)) continue;
+        seen.add(i);
+        const solid = this.statics[i]!;
+        if (overlaps(box, solid.aabb) && blocked(solid.cv, null)) return false;
+      }
+    }
+    for (const [id, actor] of this.agents) {
+      if (actor.placed || !actor.committed ||
+          (actor.def.kind === 'robot' && retainedRobots && !retainedRobots.has(id))) continue;
+      for (const [link, shapes] of actor.links) {
+        const pose = actor.committed.get(link);
+        if (!pose) continue;
+        for (const {cv} of shapes) {
+          solidAabb(cv, pose, linkBox);
+          if (overlaps(box, linkBox) && blocked(cv, pose)) return false;
+        }
+      }
+    }
+    return true;
+  }
+
   /** Register static solids in the world frame. A solid's position in `solids` is its `shape` index. */
   addFixture(id: string, solids: Array<{shape: SolidShape; node?: string}>) {
     this.insertFixture(id, solids.map(({shape, node}, index) => ({shape, node, index})));

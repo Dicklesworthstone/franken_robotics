@@ -6,11 +6,124 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { BUILTIN_COMMISSARY, CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy, type RobotPacket, type WmStepInput } from "./kitchen/lie_fleet";
+import { ServiceContacts } from "./kitchen/meal_contacts";
 import { MealRinse } from "./kitchen/meal_rinse";
 import { mealStations } from "./kitchen/meal_service";
+import { planarPose, SpatialContactWorld, vesselAgentDef } from "./kitchen/spatial_contacts";
 
 const dt = 1 / 30;
 const idle = { collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0.7, source: "idle", frame_seq: 0, latency_ms: 0 };
+
+test("roster placement keeps all eight bodies apart through removal, reset and retry in the shipped commissary", async () => {
+  const asset = "../static/kitchen/assets/commissary_catering_3200";
+  const file = (ext: string) => Bun.file(new URL(`${asset}.${ext}`, import.meta.url));
+  const [meta, scene, glb] = await Promise.all([file("site_metadata.json").json(), file("scene3d.v1.json").json(),
+    file("glb").arrayBuffer().then(bytes => new GLTFLoader().parseAsync(bytes, ""))]);
+  const map = manifestFromKitchenFiles(meta, scene);
+  const contacts = new ServiceContacts(glb.scene), cad = new KitchenCadFleet();
+  const fleet: CommissaryFleetController = new CommissaryFleetController(map, "service",
+    ({min_m, max_m}, replacedId) => contacts.world.placementClear(min_m, max_m,
+      new Set(fleet.robots.filter(r => r.id !== replacedId).map(r => r.id))));
+  const fill = (kind: string) => {
+    for (const r of fleet.robots.slice(1)) fleet.removeRobot(r.id);
+    for (let i = 1; i < 8; i++) fleet.addRobot(kind);
+    const packet = fleet.snapshot();
+    expect(packet.robots).toHaveLength(8);
+    contacts.patrol(cad, packet, packet);
+    // Measure the posed CAD of each accepted body independently against its neighbors and fixtures.
+    for (const robot of packet.robots) {
+      expect(contacts.world.gapsBetween({agent: robot.id}, {}, contacts.world.skin)).toEqual([]);
+    }
+    return packet.robots.map(r => [r.id, r.pose_blender_m]);
+  };
+  try {
+    const first = fill("optimus");
+    const last = fleet.robots.at(-1)!;
+    fleet.removeRobot(last.id);
+    expect(fleet.addRobot("optimus")).toBe("optimus-09");
+    expect(fleet.robots.at(-1)!.pose.t).toEqual(last.pose.t);
+    // The old and new roster share IDs after reset. Refresh the committed CAD at the reset pose.
+    fleet.reset();
+    const reset = fleet.snapshot();
+    contacts.patrol(cad, reset, reset);
+    expect(fill("optimus")).toEqual(first);
+    fleet.reset();
+    contacts.patrol(cad, reset, reset);
+    fill("snake-crawler");
+  } finally {
+    cad.sync([], "", null, false);
+  }
+});
+
+test("roster placement refuses an Octopod whose tibia intersects the real holding cabinet", async () => {
+  const asset = "../static/kitchen/assets/commissary_catering_3200";
+  const file = (ext: string) => Bun.file(new URL(`${asset}.${ext}`, import.meta.url));
+  const [meta, scene, glb] = await Promise.all([file("site_metadata.json").json(), file("scene3d.v1.json").json(),
+    file("glb").arrayBuffer().then(bytes => new GLTFLoader().parseAsync(bytes, ""))]);
+  const map = manifestFromKitchenFiles(meta, scene);
+  const contacts = new ServiceContacts(glb.scene), cad = new KitchenCadFleet();
+  const fleet = new CommissaryFleetController(map, "service");
+  const r = fleet.robots[0]!, yaw = Math.PI / 2;
+  // This is the Optimus pose the old add command selected outside holding-cab-3.
+  r.pose = {t: [13.661, 12.6, 0], q: quatFromRpy(0, 0, yaw)};
+  r.yaw_rad = yaw;
+  const before = fleet.snapshot();
+  try {
+    contacts.patrol(cad, before, before);
+    const cabinet = {fixture: "fx_holding_cab_3"};
+    expect(contacts.world.gapsBetween({agent: r.id}, cabinet, contacts.world.skin)).toEqual([]);
+    expect(() => fleet.setRobotArchetype(r.id, "octopod")).toThrow("No room");
+    expect(fleet.snapshot()).toEqual(before);
+    // Pose the candidate independently to measure the rejected leg against the cabinet mesh.
+    const witness = new CommissaryFleetController(map, "service"), octopod = witness.robots[0]!;
+    witness.setRobotArchetype(octopod.id, "octopod");
+    octopod.pose = structuredClone(r.pose);
+    octopod.yaw_rad = yaw;
+    const trial = witness.snapshot();
+    contacts.patrol(cad, trial, trial);
+    const hits = contacts.world.gapsBetween({agent: octopod.id, link: "leg6.tibia"}, cabinet, contacts.world.skin);
+    expect(hits.some(hit => hit.b.node === "asset_nsf_holding_cabinet_mesh" && hit.gap_m < -0.03)).toBe(true);
+  } finally {
+    cad.sync([], "", null, false);
+  }
+});
+
+test("roster placement preserves IDs on refusal and clears posed crew, cookware, and long peers", () => {
+  const world = new SpatialContactWorld();
+  const fleet: CommissaryFleetController = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service",
+    ({min_m, max_m}, replacedId) => world.placementClear(min_m, max_m,
+      new Set(fleet.robots.filter(r => r.id !== replacedId).map(r => r.id))));
+  for (const r of fleet.robots.slice(1)) fleet.removeRobot(r.id);
+  const before = fleet.snapshot();
+  world.addFixture("blocking-steel", [{shape: {kind: "box", c: [8, 10, 1], half: [8, 10, 1]}}]);
+  expect(() => fleet.addRobot("optimus")).toThrow("No clear corridor placement");
+  expect(() => fleet.setRobotArchetype(fleet.focal_robot, "g1")).toThrow("No room");
+  expect(fleet.snapshot()).toEqual(before);
+  world.removeFixture("blocking-steel");
+  world.registerAgent({id: "cook", kind: "human", links: [{id: "forearm", shapes: [
+    {kind: "capsule", a: [-.15, 0, 0], b: [.15, 0, 0], r: .04},
+  ]}]});
+  world.setAgentPose("cook", planarPose(8, 4.2, 0), {forearm: planarPose(7.362, 4.2, 0, 1.1)});
+  world.registerAgent(vesselAgentDef("stockpot", [.2, .2, .14]));
+  world.detachVessel("stockpot", planarPose(9.6, 7.2, 0, .8));
+  expect(fleet.addRobot("optimus")).toBe("optimus-02");
+  expect(fleet.robots.at(-1)!.pose.t).toEqual([7.362, 13, 0]);
+  // Move the forearm above head height. The first pad becomes available.
+  world.setAgentPose("cook", planarPose(8, 4.2, 0), {forearm: planarPose(7.362, 4.2, 0, 2.25)});
+  fleet.addRobot("snake-crawler");
+  const snake = fleet.robots.at(-1)!;
+  expect(snake.pose.t).toEqual([7.362, 4.2, 0]);
+  snake.pose.t[1] += 1.3;
+  // The spine still occupies the first pad even though its root is beyond the old 1.1 m threshold.
+  fleet.addRobot("snake-crawler");
+  expect(fleet.robots.at(-1)!.pose.t).not.toEqual([7.362, 4.2, 0]);
+  const neighbor = fleet.robots[1]!;
+  neighbor.pose.t = [7.362, 7.1, 0];
+  // At a 1.6 m center distance the Optimus fits. Two opposed crawler ends would overlap.
+  const parked = fleet.snapshot();
+  expect(() => fleet.setRobotArchetype(neighbor.id, "snake-crawler")).toThrow("No room");
+  expect(fleet.snapshot()).toEqual(parked);
+});
 
 function soloFleet() {
   const fleet = new CommissaryFleetController({ ...BUILTIN_COMMISSARY, static_aabbs: [] });

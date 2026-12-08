@@ -285,6 +285,68 @@ test("the wet Optimus hand releases the sink while a distant arm-dog takes a fas
   cell.dispose();
 });
 
+test("the wet Optimus wrist withdraws past the deposited produce tray before backing off the sink", async () => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
+  const batch = new KitchenMealService(stations, lab, "hybrid", "soup-and-broccoli");
+  cell.start("hybrid", batch.menu, batch);
+  for (const job of ["board-setup", "base", "produce", "wash"] as const) batch.completed.add(job);
+  batch.lots.produce.at = "sink";
+
+  // The chassis, encoders, palm target and settled tray were measured immediately after a browser wash.
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, x = 2.523017706, y = 18.272796103, yaw = 1.570782035;
+  controller.robots = [robot];
+  robot.pose.t = [x, y, 0];
+  robot.yaw_rad = yaw;
+  controller.setTaskPath(id, [[x, y, 0]], "Release and retract", {yaw, toleranceM: .035});
+  robot.task!.holding = true;
+  const packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const left = [.69662982, .07142691, .09757207, .66901917, .54724267, -.80779814, .24420464,
+    -.44422607, -.51085999, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.46216309, -.31734009, -.38080811];
+  cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, angles: [prior.angles[0]!, left], waistPitch: -.035});
+  const hand = new Vector3();
+  expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+  expect(hand.distanceTo(new Vector3(2.28925587, 1.01890141, -18.82616751))).toBeLessThan(.002);
+
+  // Slide the tray 18 mm across and 10 mm along the drainboard, keeping its measured support height and tilt.
+  const tray = localProps.cargo.get("produce")!;
+  tray.position.set(2.098919936 + .018, .924165468, -18.968333621 + .010);
+  tray.quaternion.set(.000533920, .706864695, .000645578, .707348289).normalize();
+  tray.updateWorldMatrix(true, true);
+  localProps["deposited"].set("produce", {at: "sink", pose: kitchenLocalPoseFromThreeMatrix(tray.matrixWorld)});
+  localProps.update(batch);
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "rinse-sprayer"]]), STEP_S, []);
+  const wrist = {agent: id, link: "left.wrist.yaw", shape: 0}, rim = {fixture: "vessel:produce", shape: 24};
+  const initial = contacts.world.gapsBetween(wrist, rim, .005);
+  expect(initial).toHaveLength(1);
+  expect(initial[0]!.gap_m).toBeCloseTo(.003863, 4);
+  cell["stepSeconds"] = STEP_S;
+  cell["docks"].set(id, [x, y]);
+  cell["releasing"].set(id, {job: "wash", station: "sink", object: "rinse-sprayer", stance: [x, y], yaw,
+    waistPitch: -.035, target: new Vector3(2.28899814, 1.02237220, -18.73484194)});
+  const worker = cell["workers"](packet).find(w => w.id === id)!;
+  let blockedAtRim = false;
+  for (let tick = 0; tick < 180 && !cell["releasing"].get(id)?.exit; tick++) {
+    localProps.rinse.request(STEP_S, undefined);
+    cell["releasingHandle"](worker);
+    cell["accept"](packet, packet);
+    const motion = contacts.last!.agents.get(id)!;
+    if (motion.fraction < 1 && motion.contacts.some(c => c.a.link === wrist.link && c.a.shape === wrist.shape &&
+      c.b.fixture === rim.fixture && c.b.shape === rim.shape && !c.compliant)) blockedAtRim = true;
+    const touching = contacts.world.gapsBetween({agent: id, link: wrist.link}, {fixture: rim.fixture}, 0);
+    expect(touching.every(c => c.gap_m >= -1e-7)).toBe(true);
+  }
+  expect(blockedAtRim).toBe(true);
+  expect(cell["releasing"].get(id)?.exit).toBeDefined();
+  expect(localProps.rinse.flowFraction).toBe(0);
+  for (const agent of ["rinse-sprayer", "rinse-supply"]) {
+    expect(contacts.world.gapsBetween({agent: id}, {agent}, .048)).toHaveLength(0);
+  }
+  cell.dispose();
+});
+
 function finishRecordedDrain(batch: KitchenMealService) {
   for (const job of ["base", "water", "produce", "beans", "dry", "board-setup", "wash", "board", "soup-water",
     "knife", "load-veg", "pasta-in", "drain"] as const) batch.completed.add(job);

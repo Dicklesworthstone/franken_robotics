@@ -1920,17 +1920,20 @@ export class MealWorkcell {
           const caddy = releasing.job === "lemon-wash" ? "vessel:side-dressing" : "vessel:produce";
           const touch = move && move.fraction < 0.95 &&
             move.contacts.find((c) =>
-              c.a.agent === r.id && c.a.link?.includes(".hand.") &&
+              c.a.agent === r.id && (c.a.link?.includes(".hand.") ||
+                releasing.job === "wash" && r.archetype_id === "optimus" && c.a.link?.includes(".wrist.")) &&
               (c.b.fixture === caddy || (releasing.job === "lemon-wash" && c.b.fixture === sink))
             );
           if (!releasing.clearFinger && touch) {
-            // A tray can settle obliquely on the drainboard. Back the exposed
-            // fingers clear of its real rim before retracting the open wrist.
             const [nx, ny, nz] = touch.normal, normal = new Vector3(nx, nz, -ny);
             const toward = release.clone().sub(this.at).dot(normal);
-            if (toward < 0.035) {
+            const wrist = touch.a.link?.includes(".wrist.");
+            // Rotating toward the palm target can sweep the wrist housing into the rim.
+            // Keep its accepted attitude and translate off the measured tray surface first.
+            if (wrist) releasing.wristAtRelease ??= this.toolAttitude.clone();
+            if (wrist || toward < 0.035) {
               releasing.clearFinger = this.at.clone().addScaledVector(normal, 0.05);
-              release.addScaledVector(normal, 0.05 - toward);
+              if (toward < 0.035) release.addScaledVector(normal, 0.05 - toward);
             }
           }
         }

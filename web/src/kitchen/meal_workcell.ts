@@ -1765,7 +1765,7 @@ export class MealWorkcell {
           assignment && yaw !== undefined
             ? {
               yaw,
-              faceDockOnApproach: faceOven || panPickup,
+              faceDockOnApproach: panPickup ? "at-apron" : faceOven,
               toleranceM: valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
                   this.coldPickup(assignment) || (worker.archetype === "optimus" && assignment.id === "pasta-pass") ||
                   (worker.role === "humanoid" && assignment.phase === "deliver")

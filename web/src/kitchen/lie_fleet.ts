@@ -32,6 +32,10 @@ import { dockedChassisFootprint } from "./meal_navigation";
 export const CAYLEY_BOUND_SQUARED = 0.04;
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
 const LOG_CUT_MARGIN_RAD = 1e-4;
+const TASK_WAYPOINT_RADIUS_M = 0.24;
+
+/** A dock can require its heading along the approach or once inside the penultimate waypoint. */
+type DockFacing = boolean | "at-apron";
 
 export type Quat = [x: number, y: number, z: number, w: number];
 export type Vec3 = [number, number, number];
@@ -667,7 +671,7 @@ interface InternalRobot {
   route_cursor: number;
   active_path: Vec3[];
   active_path_idx: number;
-  task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean; faceDockOnApproach: boolean; reverseWaypoint?: number } | null;
+  task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean; faceDockOnApproach: DockFacing; reverseWaypoint?: number } | null;
   workArm: { angles: number[]; opening: number } | undefined;
   payload: { mass_kg: number; offset_body_m: Vec3 } | undefined;
   mission_leg: string;
@@ -1254,7 +1258,7 @@ export class CommissaryFleetController {
   }
 
   /** Follow the floor route and hold its final segment's heading unless docking specifies one. */
-  setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: { yaw?: number; toleranceM: number; faceDockOnApproach?: boolean }): void {
+  setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: { yaw?: number; toleranceM: number; faceDockOnApproach?: DockFacing }): void {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
     if (docking && ((docking.yaw !== undefined && !Number.isFinite(docking.yaw)) ||
@@ -1281,9 +1285,9 @@ export class CommissaryFleetController {
     robot.goal_waypoint = label;
     robot.mission_leg = label;
     const motion = ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass;
-    robot.task = { dockYaw: docking?.yaw ?? dockYaw, toleranceM: docking?.toleranceM ?? 0.24,
+    robot.task = { dockYaw: docking?.yaw ?? dockYaw, toleranceM: docking?.toleranceM ?? TASK_WAYPOINT_RADIUS_M,
       precision: !!docking, holding: false,
-      faceDockOnApproach: docking?.faceDockOnApproach === true && (motion === "legged" || motion === "holonomic") };
+      faceDockOnApproach: (motion === "legged" || motion === "holonomic") && (docking?.faceDockOnApproach ?? false) };
   }
 
   isTaskDocked(robotId: string): boolean {
@@ -1361,7 +1365,7 @@ export class CommissaryFleetController {
         robot.task.holding = distSub <= robot.task.toleranceM;
       } else if (!lastWaypoint && (approachApron
         ? distSub < 0.035 && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < 0.045
-        : distSub < (robot.task ? 0.24 : 0.42))) {
+        : distSub < (robot.task ? TASK_WAYPOINT_RADIUS_M : 0.42))) {
         robot.active_path_idx++;
       } else if (!robot.task) {
         const distGoal = Math.hypot(robot.goal_pos_m[0] - curPos[0], robot.goal_pos_m[1] - curPos[1]);
@@ -1382,10 +1386,11 @@ export class CommissaryFleetController {
       const dy = activeSub[1] - curPos[1];
       const subDist = Math.hypot(dx, dy);
       const canSidestep = spec.motionClass === "legged" || spec.motionClass === "holonomic";
-      // A load that cannot turn at the station takes the final heading on the approach apron.
-      // Command body-frame translation through the normal actuators and swept contact solver.
+      // Extended loads can need their final heading throughout the approach. An empty pickup
+      // can walk forward to the apron and pivot there before reaching toward a fixture.
       const remaining = robot.active_path.length - robot.active_path_idx;
-      const faceOnApproach = robot.task?.faceDockOnApproach && (remaining === 1 || remaining === 2 && subDist <= 1.5);
+      const faceFromM = robot.task?.faceDockOnApproach === "at-apron" ? TASK_WAYPOINT_RADIUS_M : 1.5;
+      const faceOnApproach = robot.task?.faceDockOnApproach && (remaining === 1 || remaining === 2 && subDist <= faceFromM);
       const precisionDock = robot.task?.precision && ((lastWaypoint && subDist <= 0.9) || faceOnApproach);
       const directedDock = robot.task && (robot.task.holding || (precisionDock && canSidestep));
       const { minClear, rx, ry, dynAhead, roomToTurn } = computeClearanceAndRepulsion(

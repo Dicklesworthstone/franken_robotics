@@ -56,29 +56,36 @@ test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear
   expect(gap(opening)).toBeGreaterThan(.0012);
 });
 
+const idleCamera = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+
+function afterBoardTransfer() {
+  const yaw = -2.973178505;
+  const fleet = new CommissaryFleetController(room, "service");
+  fleet.startServiceShift("hybrid");
+  const r = fleet.robots.find(robot => robot.archetype_id === "optimus")!;
+  fleet.robots = [r];
+  // Settled encoders after the storage-start board transfer, before giving way to the prep cook.
+  r.pose = {t: [9.075173481, 5.886431975, 0], q: quatFromRpy(0, 0, yaw)};
+  r.yaw_rad = yaw;
+  r.joints.mech_clock_s = 87.65549989035;
+  r.joints.gait_phase = 550.755749004529;
+  r.joints.leg_angles_rad = {
+    "left.hip.yaw": .456284079, "left.hip.roll": -.013174550, "left.hip.pitch": .471313763,
+    "left.knee": -.457881841, "left.ankle.pitch": -.013431824, "left.ankle.roll": .013174555,
+    "right.hip.yaw": -.119143427, "right.hip.roll": -.054736361, "right.hip.pitch": .092579794,
+    "right.knee": -.545772539, "right.ankle.pitch": .453193143, "right.ankle.roll": .054736374,
+  };
+  return {fleet, r};
+}
+
 test("the empty Optimus reaches its yielding bay from the raw encoders without crossing its ankles", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const contacts = new ServiceContacts(await fittedKitchen()), cad = new KitchenCadFleet();
-  const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
-  const yaw = -2.973178505;
-  const drive = (dockYaw?: number) => {
+  const drive = (keepHeading: boolean) => {
     contacts.reset();
-    const fleet = new CommissaryFleetController(room, "service");
-    fleet.startServiceShift("hybrid");
-    const r = fleet.robots.find(robot => robot.archetype_id === "optimus")!;
-    fleet.robots = [r];
-    // Settled encoders after the storage-start board transfer, before giving way to the prep cook.
-    r.pose = {t: [9.075173481, 5.886431975, 0], q: quatFromRpy(0, 0, yaw)};
-    r.yaw_rad = yaw;
-    r.joints.mech_clock_s = 87.65549989035;
-    r.joints.gait_phase = 550.755749004529;
-    r.joints.leg_angles_rad = {
-      "left.hip.yaw": .456284079, "left.hip.roll": -.013174550, "left.hip.pitch": .471313763,
-      "left.knee": -.457881841, "left.ankle.pitch": -.013431824, "left.ankle.roll": .013174555,
-      "right.hip.yaw": -.119143427, "right.hip.roll": -.054736361, "right.hip.pitch": .092579794,
-      "right.knee": -.545772539, "right.ankle.pitch": .453193143, "right.ankle.roll": .054736374,
-    };
-    fleet.setTaskPath(r.id, [[9.35, 4.65, 0]], "Give way to chef-prep", {yaw: dockYaw, toleranceM: SEPARATION_DOCK_M});
+    const {fleet, r} = afterBoardTransfer();
+    fleet.setTaskPath(r.id, [[9.35, 4.65, 0]], "Give way to chef-prep",
+      {yaw: keepHeading ? r.yaw_rad : undefined, toleranceM: SEPARATION_DOCK_M});
     let ankleHits = 0, peakEffort = 0, ticks = 0;
     fleet.setMotionAcceptance((from, to) => {
       const admitted = contacts.patrol(cad, from, to), step = contacts.last!.agents.get(r.id)!;
@@ -87,7 +94,7 @@ test("the empty Optimus reaches its yielding bay from the raw encoders without c
       return admitted;
     }, {coldRoomDoors: true});
     while (ticks < 210 && !fleet.isTaskDocked(r.id)) {
-      const packet = fleet.step(1 / 30, idle);
+      const packet = fleet.step(1 / 30, idleCamera);
       for (const a of packet.robots[0]!.mechanics.actuators) {
         const ratio = "force_n" in a ? a.force_n / a.max_force_n : a.torque_nm / a.max_torque_nm;
         peakEffort = Math.max(peakEffort, Math.abs(ratio));
@@ -99,7 +106,7 @@ test("the empty Optimus reaches its yielding bay from the raw encoders without c
     expect(peakEffort).toBeLessThanOrEqual(1 + 1e-9);
     return {docked: fleet.isTaskDocked(r.id), ankleHits, ticks, miss: Math.hypot(r.pose.t[0] - 9.35, r.pose.t[1] - 4.65)};
   };
-  const old = drive(yaw), alongRoute = drive();
+  const old = drive(true), alongRoute = drive(false);
   expect(old.docked).toBe(false);
   expect(old.ankleHits).toBeGreaterThan(60);
   expect(old.miss).toBeCloseTo(.34483, 3);
@@ -108,6 +115,55 @@ test("the empty Optimus reaches its yielding bay from the raw encoders without c
   expect(alongRoute.ticks).toBeLessThan(120);
   expect(alongRoute.miss).toBeLessThan(SEPARATION_DOCK_M);
 }, 30_000);
+
+test("the unloaded humanoid reaches the pasta pickup apron before facing the pan", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {fleet, r} = afterBoardTransfer();
+  const contacts = new ServiceContacts(await fittedKitchen()), cad = new KitchenCadFleet();
+  let selfContacts = 0;
+  fleet.setMotionAcceptance((from, to) => {
+    const admitted = contacts.patrol(cad, from, to), step = contacts.last!.agents.get(r.id)!;
+    if (step.fraction < 1 && step.contacts.some(c => c.a.agent === r.id && c.b.agent === r.id)) selfContacts++;
+    return admitted;
+  }, {coldRoomDoors: true});
+  fleet.setTaskPath(r.id, [[9.35, 4.65, 0]], "Give way to the prep cook", {toleranceM: SEPARATION_DOCK_M});
+  for (let i = 0; i < 160 && !fleet.isTaskDocked(r.id); i++) fleet.step(1 / 30, idleCamera);
+  expect(fleet.isTaskDocked(r.id)).toBe(true);
+  // Unobstructed south aisle from the real bay to the mixed shift's measured pan stance.
+  const goal: FloorPoint = [13.885539443, 8.633], apron: FloorPoint = [goal[0] - .65, goal[1]];
+  const map = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs!, .55, 1.85);
+  const via = map.route([r.pose.t[0], r.pose.t[1]], apron);
+  expect(via.at(-1)).toEqual(apron);
+  fleet.setTaskPath(r.id, [...via, goal].map(([x, y]) => [x, y, 0]), "Collect pasta pan",
+    {yaw: 0, toleranceM: .008, faceDockOnApproach: "at-apron"});
+  let entry: {distance: number; yaw: number} | undefined;
+  for (let i = 0; i < 700 && !fleet.isTaskDocked(r.id); i++) {
+    fleet.step(1 / 30, idleCamera);
+    if (!entry && r.active_path_idx === via.length) {
+      entry = {distance: Math.hypot(r.pose.t[0] - apron[0], r.pose.t[1] - apron[1]), yaw: r.yaw_rad};
+    }
+  }
+  expect(selfContacts).toBe(0);
+  expect(entry).toBeDefined();
+  expect(entry!.distance).toBeLessThan(.035);
+  expect(Math.abs(entry!.yaw)).toBeLessThan(.045);
+  expect(fleet.isTaskDocked(r.id)).toBe(true);
+  expect(Math.hypot(r.pose.t[0] - goal[0], r.pose.t[1] - goal[1])).toBeLessThan(.008);
+  expect(Math.abs(r.yaw_rad)).toBeLessThan(.035);
+}, 30_000);
+
+test("a loaded carrier with a required approach heading still faces its dock before the apron", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {fleet, r} = afterBoardTransfer();
+  const [x, y] = r.pose.t;
+  fleet.setPayload(r.id, 5, [.34, 0, .9]);
+  fleet.setTaskPath(r.id, [[x, y + .8, 0], [x + .65, y + .8, 0]], "Approach with tray",
+    {yaw: 0, toleranceM: .008, faceDockOnApproach: true});
+  const packet = fleet.step(1 / 30, idleCamera).robots[0]!;
+  expect(packet.raw_subgoal_blender_m!.yaw).toBe(0);
+  expect(packet.raw_subgoal_blender_m!.y).toBeCloseTo(y + .8, 8);
+  expect(packet.payload!.mass_kg).toBe(5);
+});
 
 test("Optimus parks its whole chassis outside the serving cook's turn to the ladle rack", () => {
   const stations = mealStations(model.fixtures);

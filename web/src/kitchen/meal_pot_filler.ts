@@ -1,4 +1,4 @@
-import { Box3, Mesh, Object3D, Raycaster, Triangle, Vector3 } from "three";
+import { Box3, Mesh, Object3D, Plane, Raycaster, Triangle, Vector3 } from "three";
 import type { ContactPoint } from "./spatial_contacts";
 
 // Rated single-temperature outlet on the T&S B-0592-LF20. The kitchen uses the same
@@ -75,6 +75,7 @@ export class StockpotInlet {
   private readonly swept = new Box3();
   private readonly bounds = new Box3();
   private readonly lidBounds = new Box3();
+  private readonly throatPlane = new Plane();
   private readonly triangle = new Triangle();
   private readonly normals: [number, number][] = [];
   constructor(
@@ -109,12 +110,18 @@ export class StockpotInlet {
   }
   update() {
     this.pot.updateWorldMatrix(true, false);
+    this.throatPlane.set(worldUp, -this.mouthLocal.y).applyMatrix4(this.pot.matrixWorld);
     this.pot.localToWorld(this.opening.mouth.copy(this.lipLocal));
     this.opening.fixtureFloor = this.pot.localToWorld(this.probe.copy(this.opening.bottomLocal)).y;
     if (this.opening.lid.visible) {
       this.opening.lid.updateWorldMatrix(true, true);
       this.lidBounds.setFromObject(this.opening.lid);
     }
+  }
+  /** Height at which a vertical stream meets the actual positioned inner rim. */
+  throatHeight(x: number, z: number) {
+    const { normal, constant } = this.throatPlane;
+    return normal.y > 1e-8 ? -(constant + normal.x * x + normal.z * z) / normal.y : -Infinity;
   }
   /** Available radius at this point projected into the catalog's twenty-sided throat. */
   throatClearance(point: Vector3) {

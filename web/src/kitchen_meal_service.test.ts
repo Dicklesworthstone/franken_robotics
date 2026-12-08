@@ -448,6 +448,15 @@ test("lifting the strainer conserves water and transfers only weighed macaroni a
   expect(batch.pastaKettle.foodKg).toBe(0);
   expect(batch.pastaKettle.waterKg).toBeCloseTo(lifted.drainedWaterKg, 9);
   expect(batch.pastaBasket.contentsKg).toBeCloseTo(wet + 0.2, 9);
+  const airborne = { ...lifted, freeWaterInBasketKg: 0.1, airborneWaterKg: 0.1 };
+  expect(batch.receivePastaDrain(cook.id, airborne)).toBe(true);
+  expect(batch.receivePastaDrain(cook.id, airborne)).toBe(true);
+  expect(batch.receivePastaDrain(cook.id, lifted)).toBe(false);
+  expect(batch.receivePastaDrain(cook.id, { ...airborne, waterSpilledKg: .1 })).toBe(false);
+  expect(batch.pastaBasket.contentsKg).toBeCloseTo(wet + .1, 9);
+  expect(batch.pastaDrainStream.waterKg).toBeCloseTo(.1, 9);
+  expect(batch.pastaKettle.waterKg).toBeCloseTo(lifted.drainedWaterKg, 9);
+  expect(batch.spilledDrainHeatJ).toBe(0);
   const poured: PastaDrainMass = {
     ...lifted,
     freeWaterInBasketKg: 0,
@@ -458,6 +467,7 @@ test("lifting the strainer conserves water and transfers only weighed macaroni a
   };
   expect(batch.receivePastaDrain(cook.id, poured)).toBe(true);
   expect(batch.receivePastaDrain(cook.id, poured)).toBe(true);
+  expect(batch.pastaDrainStream.waterKg).toBeCloseTo(0, 9);
   expect(batch.pastaBasket.contentsKg).toBeCloseTo(0, 9);
   expect(batch.pastaKettle.waterKg).toBeCloseTo(4 - retained, 9);
   expect(batch.pastaHotel.contentsKg).toBeCloseTo(wet, 9);

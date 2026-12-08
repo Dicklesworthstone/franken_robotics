@@ -49,8 +49,10 @@ for (const [preset, setup, hz] of [
   ["p95", "lid above lift stroke", 30],
   ["p95", "lid intercepts runoff", 30],
   ["p50", "parked lid", 32], ["p50", "lid over basket edge", 32], ["p95", "lid intercepts runoff", 32],
+  ["p95", "lid intercepts part of runoff", 30], ["p50", "lid intercepts part of runoff", 32],
 ] as const) {
   const obstruction = setup === "shelf", missingPan = setup === "missing pan";
+  const fullInterception = setup === "lid intercepts runoff", partialInterception = setup === "lid intercepts part of runoff";
   const movedPot = setup === "displaced kettle" || setup === "centerline alone fits kettle" || setup === "raised kettle";
   const blocked = setup === "closed lid" || setup === "lid over basket edge" || movedPot;
   test(
@@ -149,11 +151,12 @@ for (const [preset, setup, hz] of [
           if (!plan) break;
           const phase = op === "pasta-in" ? p.pastaPour.phase : p.pastaDrain.phase;
           if (op === "drain") phases.add(phase);
-          if (op === "drain" && setup === "lid intercepts runoff" && !intercepted &&
-            p.pastaDrain.basket.getWorldPosition(new Vector3()).y > opening.mouth.y + 0.040) {
+          if (op === "drain" && (fullInterception || partialInterception) && !intercepted &&
+            p.pastaDrain.basket.getWorldPosition(new Vector3()).y > opening.mouth.y + 0.065) {
             intercepted = p.pastaDrain.snapshot();
             expect(intercepted.runoffKg).toBeGreaterThan(0.02);
             expect(intercepted.freeWaterInBasketKg).toBeGreaterThan(0.02);
+            if (partialInterception) opening.lid.position.x += opening.apothem;
             opening.lid.traverse(node => { node.visible = true; });
           }
           if (missingPan && phase === "tip") p.cargo.get("pasta-pan")!.visible = false;
@@ -250,15 +253,26 @@ for (const [preset, setup, hz] of [
         if (op === "pasta-in") expect(p.pastaPour.complete, debug).toBe(true);
       }
       const result = p.pastaDrain.snapshot();
-      if (setup === "lid intercepts runoff") {
+      if (fullInterception || partialInterception) {
         expect(intercepted, debug).toBeDefined();
         expect(blockedWaterTicks).toBe(hz);
-        expect(result.runoffKg).toBe(intercepted!.runoffKg);
-        expect(result.drainedWaterKg).toBe(intercepted!.drainedWaterKg);
+        if (fullInterception) {
+          expect(result.runoffKg).toBeLessThanOrEqual(intercepted!.runoffKg + intercepted!.airborneWaterKg + 1e-8);
+        } else {
+          expect(result.runoffKg).toBeGreaterThan(intercepted!.runoffKg + intercepted!.airborneWaterKg + 0.01);
+        }
+        expect(result.waterSpilledKg).toBeGreaterThan(0.01);
+        expect(result.freeWaterInBasketKg).toBeLessThan(intercepted!.freeWaterInBasketKg - 0.01);
+        expect(result.sourceWaterKg).toBeCloseTo(result.retainedWaterKg + result.freeWaterInBasketKg +
+          result.drainedWaterKg + result.airborneWaterKg + result.waterSpilledKg, 8);
+        expect(b.pastaDrainStream.waterKg).toBeCloseTo(result.airborneWaterKg, 8);
+        expect(b.pastaKettle.waterKg).toBeCloseTo(result.drainedWaterKg, 8);
+        expect(b.spilledDrainHeatJ).toBeCloseTo(result.waterSpilledKg * 4184 * b.pastaBasket.temperatureC, 5);
         expect(result.pastaInPanKg).toBe(0);
         expect(result.oilInPanKg).toBe(0);
         console.info(JSON.stringify({setup, hz, blockedWaterTicks, returnedKg: result.runoffKg,
-          waterInBasketKg: result.freeWaterInBasketKg}));
+          waterInBasketKg: result.freeWaterInBasketKg, airborneKg: result.airborneWaterKg,
+          waterSpilledKg: result.waterSpilledKg, lostHeatJ: b.spilledDrainHeatJ}));
         return;
       }
       if (blocked) {

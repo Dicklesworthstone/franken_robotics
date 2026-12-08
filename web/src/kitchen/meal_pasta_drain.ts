@@ -34,6 +34,10 @@ import {
 } from "./spatial_contacts";
 
 const up = new Vector3(0, 1, 0), one = new Vector3(1, 1, 1), g = 9.80665;
+const drainOutlets = Array.from({ length: 7 }, (_, i) => {
+  const a = 2 * Math.PI * i / 7;
+  return new Vector3(0.069 * Math.cos(a), 0, 0.069 * Math.sin(a));
+});
 const radius = 0.099,
   height = 0.150,
   rimWire = 0.0022,
@@ -218,12 +222,14 @@ type Elbow = {
   state: "basket" | "air" | "pan" | "spill";
 };
 type Drop = { p: Vector3; v: Vector3; kg: number };
+type DrainDrop = { at: Vector3; speed: number; kg: number; inside: boolean; outlet: number };
 interface Transfer {
   dryKg: number;
   retainedKg: number;
   initialWater: number;
   free: number;
   runoff: number;
+  waterSpilled: number;
   initialOutside: number;
   separated: number;
   deposited: number;
@@ -240,6 +246,8 @@ interface Transfer {
 }
 export interface DrainReceipt extends PastaDrainMass {
   phase: Phase;
+  waterSpilledKg: number;
+  airborneWaterKg: number;
 }
 export class PastaDrain {
   readonly root = new Group();
@@ -248,6 +256,9 @@ export class PastaDrain {
   private readonly opening: ReturnType<typeof stockpotOpening>;
   private readonly inlet: StockpotInlet;
   private readonly lidBounds = new Box3();
+  private readonly deckY: number;
+  private readonly fallingWater: DrainDrop[] = [];
+  private readonly crossing = new Vector3();
   private lidSolids?: SolidShape[];
   private readonly vessel: ReturnType<typeof panInterior>;
   private readonly level: Quaternion;
@@ -270,6 +281,7 @@ export class PastaDrain {
   constructor(private pack: PastaStockPour, pot: Object3D, private pan: Object3D, yaw: number) {
     this.opening = stockpotOpening(pot, "8qt");
     this.inlet = new StockpotInlet(pot, this.opening);
+    this.deckY = this.opening.fixtureFloor;
     this.vessel = panInterior(pan);
     this.level = new Quaternion().setFromAxisAngle(up, yaw);
     const bottom = this.opening.mouth.clone();
@@ -316,16 +328,8 @@ export class PastaDrain {
       );
       rail(this.rest, "basket axle saddle", new Vector3(front, h - 0.0065, z), [0.018, 0.004, 0.009]);
     }
-    for (let i = 0; i < 7; i++) {
-      const a = i * Math.PI * 2 / 7;
-      rod(
-        this.runoff,
-        "water passing through mesh",
-        new Vector3(0.069 * Math.cos(a), 0, 0.069 * Math.sin(a)),
-        new Vector3(0.069 * Math.cos(a), 1, 0.069 * Math.sin(a)),
-        0.0022,
-        liquid,
-      );
+    for (const point of drainOutlets) {
+      rod(this.runoff, "water passing through mesh", point, point.clone().add(up), 0.0022, liquid);
     }
     this.runoff.visible = false;
   }
@@ -352,7 +356,9 @@ export class PastaDrain {
       runoffKg: w?.runoff ?? 0,
       pastaInPanKg: w?.deposited ?? 0,
       oilInPanKg: w?.oil ?? 0,
-      spilledKg: (w?.lost ?? 0) + (w?.oilLost ?? 0),
+      spilledKg: (w?.lost ?? 0) + (w?.oilLost ?? 0) + (w?.waterSpilled ?? 0),
+      waterSpilledKg: w?.waterSpilled ?? 0,
+      airborneWaterKg: this.fallingWater.reduce((sum, drop) => sum + drop.kg, 0),
       pastaSpilledKg: w?.lost ?? 0,
       oilSpilledKg: w?.oilLost ?? 0,
       sourceWaterKg: w?.initialWater ?? 0,
@@ -395,7 +401,7 @@ export class PastaDrain {
   reset() {
     this.live = undefined;
     this.openingStock = false;
-    this.bits.length = this.drops.length = 0;
+    this.bits.length = this.drops.length = this.fallingWater.length = 0;
     this.inBasket.count =
       this.outside.count =
       this.panElbows.count =
@@ -464,6 +470,26 @@ export class PastaDrain {
     const rim = this.basket.localToWorld(new Vector3(0, height, 0));
     return Math.min(this.inlet.throatClearance(bottom), this.inlet.throatClearance(rim)) >= radius + rimWire;
   }
+  /** Gravity carries the seven visible runoff streams to the first surface below each outlet. */
+  private fallWater(w: Transfer, dt: number, surface: number) {
+    for (let i = this.fallingWater.length - 1; i >= 0; i--) {
+      const drop = this.fallingWater[i]!, { x, y, z } = drop.at;
+      const rim = this.inlet.throatHeight(x, z);
+      const overPot = Number.isFinite(rim) && this.inlet.throatClearance(this.crossing.set(x, rim, z)) >= 0;
+      if (!overPot) drop.inside = false;
+      let receiver = -Infinity;
+      if (overPot && drop.inside) receiver = Math.min(rim, surface, y);
+      else if (overPot && rim <= y + 1e-9) receiver = rim;
+      const lid = this.inlet.lidSupportHeight(x, z, y + 1e-9) ?? -Infinity;
+      drop.at.y -= drop.speed * dt + 0.5 * g * dt * dt;
+      drop.speed += g * dt;
+      const landing = Math.max(lid, receiver, this.deckY);
+      if (drop.at.y > landing) continue;
+      if (receiver === landing && receiver > lid) w.runoff += drop.kg;
+      else w.waterSpilled += drop.kg;
+      this.fallingWater.splice(i, 1);
+    }
+  }
   /** Test the finite vertical passage against the same catalog solids the contact world registers. */
   private lidBlocksColumn(center: Vector3, lower: number, upper: number, r: number) {
     const lid = this.opening.lid;
@@ -505,6 +531,7 @@ export class PastaDrain {
       free: drainable * share,
       initialOutside: drainable * (1 - share),
       runoff: 0,
+      waterSpilled: 0,
       separated: 0,
       deposited: 0,
       lost: 0,
@@ -670,35 +697,55 @@ export class PastaDrain {
     const raised = overSource && p.y > this.opening.mouth.y + 0.022 && q.angleTo(this.level) < 0.035;
     const steps = Math.ceil(dt * 120);
     this.runoff.visible = false;
-    const levelY = this.opening.fixtureFloor + 0.012 +
-      (w.initialOutside + w.runoff) / (1000 * Math.PI * this.opening.apothem ** 2);
-    const clearRunoff = this.held() && !this.oilPhase() && controlled && overSource &&
-      !this.lidBlocksColumn(p, Math.min(levelY, p.y), Math.max(levelY, p.y), radius);
+    const waterArea = Math.PI * this.opening.apothem ** 2;
+    const outlets = w.free > 0 && this.held() && !this.oilPhase()
+      ? drainOutlets.map(point => this.basket.localToWorld(point.clone())) : [];
     for (let i = 0; i < steps; i++) {
       const d = dt / steps;
-      if (clearRunoff) {
+      const external = this.opening.fixtureFloor + 0.012 + (w.initialOutside + w.runoff) / (1000 * waterArea);
+      if (outlets.length && w.free > 0) {
         // Torricelli drainage through a submerged woven bottom. The mass of noodles
         // partially occludes the open mesh; 0.62 is the nominal discharge coefficient.
-        const area = Math.PI * radius ** 2, outsideWater = w.initialOutside + w.runoff;
-        const external = this.opening.fixtureFloor + 0.012 +
-          outsideWater / (1000 * Math.PI * this.opening.apothem ** 2);
-        const head = Math.max(0, p.y + w.free / (1000 * area) - Math.max(external, p.y));
-        const lost = Math.min(w.free, 0.62 * 0.19 * area * 1000 * Math.sqrt(2 * g * head) * d);
-        w.free -= lost;
-        w.runoff += lost;
-        if (raised) {
-          w.separated = w.initialOutside + w.runoff;
-          this.runoff.visible = lost > 1e-6;
+        const area = Math.PI * radius ** 2;
+        const head = Math.max(0, w.free / (1000 * area) - (overSource ? Math.max(0, external - p.y) : 0));
+        const speed = Math.sqrt(2 * g * head);
+        const discharged = Math.min(w.free, 0.62 * 0.19 * area * 1000 * speed * d);
+        w.free -= discharged;
+        if (discharged > 0) {
+          for (const [outlet, at] of outlets.entries()) {
+            const rim = this.inlet.throatHeight(at.x, at.z);
+            this.fallingWater.push({
+              at: at.clone(), kg: discharged / outlets.length, speed, outlet,
+              inside: at.y <= rim && this.inlet.throatClearance(this.crossing.set(at.x, rim, at.z)) >= 0,
+            });
+          }
         }
       }
+      this.fallWater(w, d, external);
+      if (raised || w.separated > 0) w.separated = w.initialOutside + w.runoff;
       this.advanceElbows(d, controlled);
       this.advanceOil(d, controlled);
     }
-    if (this.runoff.visible) {
-      const surface = this.opening.fixtureFloor + 0.012 +
-        (w.initialOutside + w.runoff) / (1000 * Math.PI * this.opening.apothem ** 2);
-      this.runoff.position.set(p.x, surface, p.z);
-      this.runoff.scale.y = Math.max(0.002, p.y - surface);
+    if (this.fallingWater.length) {
+      this.runoff.visible = true;
+      const first: Vector3[] = [], last: Vector3[] = [];
+      for (const drop of this.fallingWater) {
+        first[drop.outlet] ??= drop.at;
+        last[drop.outlet] = drop.at;
+      }
+      for (let i = 0; i < drainOutlets.length; i++) {
+        const stream = this.runoff.children[i]!;
+        const bottom = first[i], top = (w.free > 0 && outlets[i]) || last[i];
+        stream.visible = false;
+        if (!bottom || !top) continue;
+        const axis = this.crossing.subVectors(top, bottom);
+        const length = axis.length();
+        if (length <= 1e-8) continue;
+        stream.visible = true;
+        stream.position.copy(bottom).lerp(top, 0.5);
+        stream.scale.y = length;
+        stream.quaternion.setFromUnitVectors(up, axis.multiplyScalar(1 / length));
+      }
     }
     if (f.phase === "working" && controlled) {
       switch (w.phase) {
@@ -715,7 +762,9 @@ export class PastaDrain {
           if (raised && at) w.phase = "runoff";
           break;
         case "runoff":
-          if (raised && w.free < 1e-7 && w.separated > 0) w.phase = "over-pan";
+          if (raised && w.free < 1e-7 && w.separated > 0 && !this.fallingWater.length && w.waterSpilled === 0) {
+            w.phase = "over-pan";
+          }
           break;
         case "over-pan":
           if (at && Math.hypot(peg.x - this.pivot.x, peg.z - this.pivot.z) < 0.005) w.phase = "seat";

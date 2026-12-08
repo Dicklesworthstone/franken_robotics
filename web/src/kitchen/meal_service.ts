@@ -64,6 +64,8 @@ export interface PastaDrainMass {
   freeWaterInBasketKg: number;
   drainedWaterKg: number;
   runoffKg: number;
+  airborneWaterKg?: number;
+  waterSpilledKg?: number;
   basketFoodKg: number;
   pastaInPanKg: number;
   oilInPanKg: number;
@@ -433,6 +435,8 @@ export class KitchenMealService {
   }
   readonly pastaKettle: Stockpot;
   readonly pastaBasket: Stockpot;
+  readonly pastaDrainStream: Stockpot;
+  spilledDrainHeatJ = 0;
   readonly pastaHotel: Stockpot;
   private drained: PastaDrainMass | undefined;
   get pasta() {
@@ -503,6 +507,7 @@ export class KitchenMealService {
     this.familyPasta = Array.from({length: 5}, () => new Stockpot(lab, 0));
     this.pastaKettle = new Stockpot(lab, 1.2, "8qt");
     this.pastaBasket = new Stockpot(lab, 0.34);
+    this.pastaDrainStream = new Stockpot(lab, 0);
     this.pastaHotel = new Stockpot(lab, 0.65);
     function lot(at: MealLot["at"], kg: number): MealLot {
       return { at, kg, holder: null };
@@ -850,6 +855,8 @@ export class KitchenMealService {
     const lot = this.lots["dry-pasta"], prev = this.drained;
     if (this.assignments.get(worker)?.id !== "drain" || lot.at !== "pasta" || lot.holder) return false;
     const dry = this.macaroniInPotKg, wetKg = dry + r.retainedWaterKg;
+    const airborne = r.airborneWaterKg ?? 0, waterSpill = r.waterSpilledKg ?? 0;
+    const previousSpill = prev?.waterSpilledKg ?? 0;
     const monotonic = [
       "drainedWaterKg",
       "pastaInPanKg",
@@ -864,44 +871,57 @@ export class KitchenMealService {
         r.freeWaterInBasketKg,
         r.runoffKg,
         r.spilledKg,
+        r.basketFoodKg,
+        airborne,
+        waterSpill,
         ...monotonic.map((key) => r[key]),
       ].every((x) => Number.isFinite(x) && x >= 0) ||
       monotonic.some((key) => r[key] < (prev?.[key] ?? 0)) || !dry ||
       r.retainedWaterKg > r.sourceWaterKg || r.drainedWaterKg > r.sourceWaterKg - r.retainedWaterKg + 1e-8 ||
       r.pastaInPanKg + r.pastaSpilledKg > wetKg + 1e-8 ||
       r.oilInPanKg + r.oilSpilledKg > ingredients.oilKg + 1e-8 ||
-      Math.abs(r.spilledKg - r.pastaSpilledKg - r.oilSpilledKg) > 1e-9 ||
+      waterSpill < previousSpill || r.runoffKg < (prev?.runoffKg ?? 0) ||
+      Math.abs(r.spilledKg - r.pastaSpilledKg - r.oilSpilledKg - waterSpill) > 1e-9 ||
       prev && (prev.sourceWaterKg !== r.sourceWaterKg || prev.retainedWaterKg !== r.retainedWaterKg)
     ) return false;
-    if (!r.drainedWaterKg) return !r.complete && !r.pastaInPanKg && !r.oilInPanKg && !r.spilledKg;
+    if (!r.drainedWaterKg) {
+      return !r.complete && !r.pastaInPanKg && !r.oilInPanKg && !r.spilledKg &&
+        airborne + r.freeWaterInBasketKg + r.retainedWaterKg <= r.sourceWaterKg + 1e-8;
+    }
     if (
-      Math.abs(r.sourceWaterKg - r.drainedWaterKg - r.freeWaterInBasketKg - r.retainedWaterKg) > 1e-8 ||
+      Math.abs(r.sourceWaterKg - r.drainedWaterKg - r.freeWaterInBasketKg - r.retainedWaterKg - airborne - waterSpill) > 1e-8 ||
       r.runoffKg > r.drainedWaterKg + 1e-9
     ) return false;
     if (
-      r.complete && (r.spilledKg > 0 || r.freeWaterInBasketKg > 1e-7 ||
+      r.complete && (r.spilledKg > 0 || airborne > 1e-9 || r.freeWaterInBasketKg > 1e-7 ||
         r.pastaInPanKg < wetKg - 1e-8 || r.oilInPanKg < ingredients.oilKg - 1e-9)
     ) return false;
     if (!prev) {
       // The immersed basket starts at the water temperature. Water below the
       // lifted mesh stays in the original steel kettle throughout service.
       const kettle = this.pastaKettle;
-      if (kettle.foodKg + 1e-9 < dry || kettle.waterKg + 1e-8 < r.retainedWaterKg + r.freeWaterInBasketKg) {
+      const liftedWater = r.retainedWaterKg + r.freeWaterInBasketKg + airborne + waterSpill;
+      if (kettle.foodKg + 1e-9 < dry || kettle.waterKg + 1e-8 < liftedWater) {
         return false;
       }
       this.pastaBasket.temperatureC = kettle.temperatureC;
       kettle.transferMass(
         this.pastaBasket,
         dry,
-        Math.min(kettle.waterKg, r.retainedWaterKg + r.freeWaterInBasketKg),
+        Math.min(kettle.waterKg, liftedWater),
       );
+      this.pastaBasket.transferMass(this.pastaDrainStream, 0, airborne + waterSpill);
     } else {
-      this.pastaBasket.transferMass(
-        this.pastaKettle,
-        0,
-        Math.min(this.pastaBasket.waterKg, r.drainedWaterKg - prev.drainedWaterKg),
-      );
+      const released = prev.freeWaterInBasketKg - r.freeWaterInBasketKg;
+      const returned = r.drainedWaterKg - prev.drainedWaterKg;
+      if (released < 0 || released > this.pastaBasket.waterKg + 1e-8 ||
+          returned + waterSpill - previousSpill > this.pastaDrainStream.waterKg + released + 1e-8) return false;
+      this.pastaBasket.transferMass(this.pastaDrainStream, 0, Math.min(this.pastaBasket.waterKg, released));
+      this.pastaDrainStream.transferMass(this.pastaKettle, 0, Math.min(this.pastaDrainStream.waterKg, returned));
     }
+    this.spilledDrainHeatJ += this.pastaDrainStream.transferMass(
+      null, 0, Math.min(this.pastaDrainStream.waterKg, waterSpill - previousSpill),
+    );
     const dryFraction = dry / wetKg;
     const received = r.pastaInPanKg - (prev?.pastaInPanKg ?? 0);
     const lost = r.pastaSpilledKg - (prev?.pastaSpilledKg ?? 0);

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { addRobot, readContacts, type KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { robotUrdfs } from "./kitchen/robot_urdf";
 
 // The Rust world's tests import these same URDFs, so the two sides check one description of each robot.
@@ -34,3 +35,39 @@ test("robot masses: G1 from Unitree's URDF, Optimus from its segments, the quad-
     for (const pts of Object.values(robot.hulls)) expect(pts.length).toBeGreaterThanOrEqual(4);
   }
 });
+
+// The shipped wasm32 package (web/static/kitchen/world, built from apps/kitchen_world_wasm): the three robots stand
+// under a pose hold, and pans of every collider route (a box, a cylinder and a convex hull) rest on a counter.
+test("the shipped world package stands the robots and rests props on a counter", async () => {
+  const pkg = new URL("../static/kitchen/world/", import.meta.url);
+  const b = await import(new URL("frob_kitchen_world.js", pkg).href);
+  b.initSync({ module: new WebAssembly.Module(readFileSync(new URL("frob_kitchen_world_bg.wasm", pkg))) });
+  const w: KitchenWorldHandle = new b.KitchenWorld(0.002, 0, 0, -9.81);
+  w.add_floor(0, 0.9);
+  const ids = Object.values(robotUrdfs()).map((r, i) => {
+    addRobot(w, r.id, r, i * 1.5, 0, 0);
+    const q = w.body_q(r.id), n = w.body_v(r.id).length;
+    const kp = Float64Array.from({ length: n }, (_, k) => (k < 6 ? 0 : 800));
+    w.set_joint_targets(r.id, q, kp, kp.map((k) => 2 * Math.sqrt(k * 0.3)));
+    return r.id;
+  });
+  w.add_static_box(0.6, 0.3, 0.45, 0, 2, 0.45, 1, 0, 0, 0, 0.5);
+  w.add_prop_box("tray", 1.0, 0.12, 0.1, 0.02, -0.35, 2, 1.0, 1, 0, 0, 0, 0.3);
+  w.add_prop_cylinder("pan", 1.2, 0.13, 0.03, 0, 2, 1.0, 1, 0, 0, 0, 0.3);
+  const bowl: number[] = [];
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * 2 * Math.PI;
+    bowl.push(0.08 * Math.cos(a), 0.08 * Math.sin(a), -0.04, 0.12 * Math.cos(a), 0.12 * Math.sin(a), 0.04);
+  }
+  w.add_prop_hull("bowl", 0.6, Float64Array.from(bowl), 0.35, 2, 1.0, 1, 0, 0, 0, 0.4);
+  const z0 = ids.map((id) => w.body_q(id)[2]!);
+  w.step(0.2);
+  expect(readContacts(w).length).toBeGreaterThan(0);
+  w.step(1.3);
+  ids.forEach((id, i) => expect(Math.abs(w.body_q(id)[2]! - z0[i]!)).toBeLessThan(0.005));
+  expect(w.body_q("tray")[2]!).toBeCloseTo(0.92, 3);
+  expect(w.body_q("pan")[2]!).toBeCloseTo(0.93, 3);
+  expect(w.body_q("bowl")[2]!).toBeCloseTo(0.94, 3);
+  expect(w.narrowphase_error_count()).toBe(0);
+  w.free();
+}, 60_000);

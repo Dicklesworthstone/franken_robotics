@@ -113,6 +113,35 @@ fn a_pan_rests_on_a_counter_and_slides_to_a_coulomb_stop() {
     assert!((d - expect).abs() < 0.1 * expect, "slide {d} vs {expect}");
 }
 
+/// Pairs without a closed-form kernel go through FrankenSim's GJK/EPA + MultiCCD route: a cylinder pan and a
+/// convex-hull bowl on a box counter.
+#[test]
+fn a_cylinder_pan_and_a_hull_bowl_rest_on_a_counter() {
+    let mut w = world();
+    w.add_static_box([0.6, 0.4, 0.45], [0.0, 0.0, 0.45], UP, 0.5).expect("counter");
+    w.add_prop("pan", 1.2, [0.0; 3], cylinder_inertia(1.2, 0.13, 0.03),
+        Shape::Prim(ColliderShape::Cylinder { radius: 0.13, half_length: 0.03 }), [-0.25, 0.0, 0.9 + 0.08], UP, 0.3)
+        .expect("pan");
+    // An octagonal bowl: a 0.08 m ring at its foot (z -0.04), a 0.12 m ring at its rim (z +0.04).
+    let mut pts = Vec::new();
+    for k in 0..8 {
+        let a = std::f64::consts::TAU * f64::from(k) / 8.0;
+        pts.push([0.08 * a.cos(), 0.08 * a.sin(), -0.04]);
+        pts.push([0.12 * a.cos(), 0.12 * a.sin(), 0.04]);
+    }
+    let bowl = w.hull_shape(&pts).expect("hull");
+    w.add_prop("bowl", 0.6, [0.0; 3], box_inertia(0.6, [0.12, 0.12, 0.04]), bowl, [0.25, 0.0, 0.9 + 0.08], UP, 0.4)
+        .expect("bowl");
+    w.step(1.5).expect("settle");
+    let (pan, bowl) = (z_of(&mut w, "pan"), z_of(&mut w, "bowl"));
+    let (refused, last) = w.narrowphase_errors();
+    println!("general convex: cylinder pan at {pan:.5} m (rest 0.93), hull bowl at {bowl:.5} m (rest 0.94); \
+        {refused} refused queries {last:?}");
+    assert_eq!(refused, 0, "{last:?}");
+    assert!((pan - 0.93).abs() < 1e-3, "pan {pan}");
+    assert!((bowl - 0.94).abs() < 1e-3, "bowl {bowl}");
+}
+
 #[test]
 fn a_door_swings_shut_under_its_closer() {
     let mut w = world();
@@ -232,6 +261,7 @@ fn stands(name: &str, seconds: f64) {
     assert!((ratio - 1.0).abs() < 0.01, "{name} ground reaction {ratio}");
     assert!(drift < 0.01, "{name} drifted {drift}");
     assert!(sd < 1e-3, "{name} base height wobbles {sd}");
+    assert_eq!(w.narrowphase_errors().0, 0, "{name}: {:?}", w.narrowphase_errors().1);
 }
 
 #[test]
@@ -272,4 +302,5 @@ fn three_robots_and_ten_props_cost() {
     w.step(1.0).unwrap();
     let wall = start.elapsed().as_secs_f64();
     println!("3 robots + 10 pans, warm friction bounds (1 solve): {wall:.3} s wall per simulated second ({} contacts)", w.contacts().len());
+    assert_eq!(w.narrowphase_errors().0, 0, "{:?}", w.narrowphase_errors().1);
 }

@@ -1,0 +1,36 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const __wbg_kitchenworld_free: (a: number, b: number) => void;
+export const kitchenworld_add_door: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
+export const kitchenworld_add_floor: (a: number, b: number, c: number) => void;
+export const kitchenworld_add_prop_box: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number];
+export const kitchenworld_add_prop_cylinder: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
+export const kitchenworld_add_prop_hull: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
+export const kitchenworld_add_robot_urdf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => [number, number, number];
+export const kitchenworld_add_static_box: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
+export const kitchenworld_add_static_hull: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const kitchenworld_body_q: (a: number, b: number, c: number) => [number, number, number, number];
+export const kitchenworld_body_v: (a: number, b: number, c: number) => [number, number, number, number];
+export const kitchenworld_contacts: (a: number) => [number, number];
+export const kitchenworld_grasp: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
+export const kitchenworld_joint_names: (a: number, b: number, c: number) => [number, number, number, number];
+export const kitchenworld_last_narrowphase_error: (a: number) => [number, number];
+export const kitchenworld_link_contact_forces: (a: number) => [number, number, number, number];
+export const kitchenworld_link_names: (a: number) => [number, number, number, number];
+export const kitchenworld_link_poses: (a: number) => [number, number, number, number];
+export const kitchenworld_link_range: (a: number, b: number, c: number) => [number, number, number, number];
+export const kitchenworld_narrowphase_error_count: (a: number) => number;
+export const kitchenworld_new: (a: number, b: number, c: number, d: number) => number;
+export const kitchenworld_place_on: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+export const kitchenworld_set_feedforward: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+export const kitchenworld_set_joint_targets: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
+export const kitchenworld_step: (a: number, b: number) => [number, number];
+export const kitchenworld_time: (a: number) => number;
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __wbindgen_malloc: (a: number, b: number) => number;
+export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+export const __externref_table_dealloc: (a: number) => void;
+export const __wbindgen_free: (a: number, b: number, c: number) => void;
+export const __externref_drop_slice: (a: number, b: number) => void;
+export const __wbindgen_start: () => void;

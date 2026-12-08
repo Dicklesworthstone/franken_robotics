@@ -12,6 +12,18 @@ fn js(e: WorldError) -> JsError {
     JsError::new(&e.0)
 }
 
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = console, js_name = error)]
+    fn console_error(message: &str);
+}
+
+/// Release builds abort on panic, which reaches JS as a bare `unreachable` trap: print the panic first.
+fn install_panic_message() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| std::panic::set_hook(Box::new(|info| console_error(&format!("frob_kitchen_world panicked: {info}")))));
+}
+
 /// Values per contact in [`KitchenWorld::contacts`].
 pub const CONTACT_FIELDS: usize = 18;
 
@@ -27,6 +39,7 @@ impl KitchenWorld {
     #[wasm_bindgen(constructor)]
     #[must_use]
     pub fn new(substep: f64, gx: f64, gy: f64, gz: f64) -> Self {
+        install_panic_message();
         Self { world: World::new(substep, [gx, gy, gz]) }
     }
 
@@ -86,6 +99,24 @@ impl KitchenWorld {
         self.world
             .add_prop(id, mass, [0.0; 3], cylinder_inertia(mass, radius, half_length),
                 Shape::Prim(ColliderShape::Cylinder { radius, half_length }), [px, py, pz], [qw, qx, qy, qz], mu)
+            .map_err(js)
+    }
+
+    /// A free convex-hull prop of `mass`: `points` flat `[x, y, z, …]` in its body frame, centre of mass at the
+    /// frame origin, inertia that of its bounding box (an estimate).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_prop_hull(&mut self, id: &str, mass: f64, points: Vec<f64>, px: f64, py: f64, pz: f64, qw: f64, qx: f64,
+        qy: f64, qz: f64, mu: f64) -> Result<usize, JsError> {
+        let pts: Vec<[f64; 3]> = points.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+        let mut half = [0.0f64; 3];
+        for p in &pts {
+            for k in 0..3 {
+                half[k] = half[k].max(p[k].abs());
+            }
+        }
+        let shape = self.world.hull_shape(&pts).map_err(js)?;
+        self.world
+            .add_prop(id, mass, [0.0; 3], box_inertia(mass, half), shape, [px, py, pz], [qw, qx, qy, qz], mu)
             .map_err(js)
     }
 
@@ -176,6 +207,18 @@ impl KitchenWorld {
             out.extend_from_slice(&c.tangent2);
         }
         out
+    }
+
+    /// Narrowphase queries FrankenSim refused so far (those pairs had no contact that substep).
+    #[must_use]
+    pub fn narrowphase_error_count(&self) -> usize {
+        self.world.narrowphase_errors().0
+    }
+
+    /// The last refused narrowphase query, empty when none.
+    #[must_use]
+    pub fn last_narrowphase_error(&self) -> String {
+        self.world.narrowphase_errors().1.unwrap_or_default().to_owned()
     }
 
     /// Total contact force [N] per link, flat `[fx, fy, fz, …]`.

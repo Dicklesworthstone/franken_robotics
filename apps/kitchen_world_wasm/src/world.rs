@@ -49,6 +49,10 @@ const R_LIMIT: f64 = 0.004;
 /// Smallest detection margin [m]; the speculative margin adds the pair's closing travel over the substep.
 const MARGIN_MIN: f64 = 0.002;
 const MARGIN_MAX: f64 = 0.25;
+/// The solver workspace's starting row capacity; it doubles on demand up to `ROW_CAP`. FrankenSim's dual solve keeps
+/// two dense capacity² matrices, so capacity is memory: 2048 rows hold 64 MB (wasm has 4 GB in all).
+const ROW_START: usize = 256;
+const ROW_CAP: usize = 2048;
 /// A joint-limit row engages this far inside the limit [rad or m].
 const LIMIT_ENGAGE: f64 = 0.02;
 
@@ -201,6 +205,9 @@ pub struct World {
     compiled: Option<Compiled>,
     scratch: GjkEpaScratch,
     contact_buf: Vec<ContactPoint>,
+    /// Narrowphase queries FrankenSim refused, with the last refusal: a refused pair has no contact that substep.
+    narrowphase_errors: usize,
+    last_narrowphase_error: Option<String>,
     contacts: Vec<ContactRecord>,
     contact_mu: Vec<f64>,
     contact_links: Vec<(Option<usize>, Option<usize>)>,
@@ -315,8 +322,12 @@ impl World {
             grasps: Vec::new(),
             commands: BTreeMap::new(),
             compiled: None,
-            scratch: GjkEpaScratch::new(64),
+            // Sized for the narrowphase's iteration budget: a smaller scratch makes FrankenSim refuse every
+            // general-convex pair (cylinder or hull against a box or hull) with `ScratchTooSmall`.
+            scratch: GjkEpaScratch::new(GeneralContactConfig::default().max_iterations),
             contact_buf: vec![ContactPoint::ZERO; 8],
+            narrowphase_errors: 0,
+            last_narrowphase_error: None,
             contacts: Vec::new(),
             contact_mu: Vec::new(),
             contact_links: Vec::new(),
@@ -334,6 +345,11 @@ impl World {
     #[must_use]
     pub fn time(&self) -> f64 {
         self.time
+    }
+
+    /// A convex-hull collider shape of `points` (in the body frame), for [`World::add_prop`].
+    pub fn hull_shape(&mut self, points: &[[f64; 3]]) -> R<Shape> {
+        Ok(Shape::Hull(self.add_hull(points)?))
     }
 
     fn add_hull(&mut self, points: &[[f64; 3]]) -> R<usize> {
@@ -526,10 +542,16 @@ impl World {
                 };
                 let ca = posed(ga.shape, pa);
                 let cb = posed(gb.shape, pb);
-                let n = collide_convex(&ca, &cb, &ContactQuery::new(0.004), &config, &mut self.scratch, None,
-                    &mut self.contact_buf)
-                    .map(|r| r.count)
-                    .unwrap_or(0);
+                // A refused query cannot show the pair apart, so the pair is excluded (and the refusal counted).
+                let n = match collide_convex(&ca, &cb, &ContactQuery::new(0.004), &config, &mut self.scratch, None,
+                    &mut self.contact_buf) {
+                    Ok(r) => r.count,
+                    Err(e) => {
+                        self.narrowphase_errors += 1;
+                        self.last_narrowphase_error = Some(format!("self-exclusion {:?} vs {:?}: {e:?}", ga.shape, gb.shape));
+                        1
+                    }
+                };
                 if n > 0 {
                     owner.excludes.insert(key);
                 }
@@ -698,8 +720,7 @@ impl World {
                 va += lv;
             }
         }
-        let max_rows = 6 * 4096;
-        let dm = DiscreteMetricWorkspace::new(&model, max_rows).map_err(err("workspace"))?;
+        let dm = DiscreteMetricWorkspace::new(&model, ROW_START).map_err(err("workspace"))?;
         let art = ArticulatedWorkspace::new(&model);
         let nl = model.link_count();
         self.acc = vec![0.0; nv];
@@ -1030,8 +1051,15 @@ impl World {
             let margin = (MARGIN_MIN + 1.5 * h * (geom_pose[a].2 + geom_pose[b].2)).min(MARGIN_MAX);
             let ca = posed(c.geoms[a].1.shape, geom_pose[a].0);
             let cb = posed(c.geoms[b].1.shape, geom_pose[b].0);
-            let Ok(r) = collide_convex(&ca, &cb, &ContactQuery::new(margin), &config, &mut self.scratch, None,
-                &mut self.contact_buf) else { continue };
+            let r = match collide_convex(&ca, &cb, &ContactQuery::new(margin), &config, &mut self.scratch, None,
+                &mut self.contact_buf) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.narrowphase_errors += 1;
+                    self.last_narrowphase_error = Some(format!("{:?} vs {:?}: {e:?}", c.geoms[a].1.shape, c.geoms[b].1.shape));
+                    continue;
+                }
+            };
             for cp in &self.contact_buf[..r.count] {
                 self.contacts.push(ContactRecord {
                     link_a: c.geoms[a].1.link as i64,
@@ -1058,8 +1086,13 @@ impl World {
             if let Some((height, mu)) = self.floor {
                 if gc[2] - g.radius <= height + margin {
                     let floor = PosedConvexCollider::from_shape(ColliderShape::Plane, ColliderPose::from_translation([0.0, 0.0, height]));
-                    if let Ok(r) = collide_convex(&floor, &cg, &ContactQuery::new(margin), &config, &mut self.scratch, None,
-                        &mut self.contact_buf) {
+                    let res = collide_convex(&floor, &cg, &ContactQuery::new(margin), &config, &mut self.scratch, None,
+                        &mut self.contact_buf);
+                    if let Err(e) = &res {
+                        self.narrowphase_errors += 1;
+                        self.last_narrowphase_error = Some(format!("floor vs {:?}: {e:?}", g.shape));
+                    }
+                    if let Ok(r) = res {
                         for cp in &self.contact_buf[..r.count] {
                             self.contacts.push(ContactRecord {
                                 link_a: -1, link_b: g.link as i64, point: cp.position, normal: cp.normal,
@@ -1078,8 +1111,15 @@ impl World {
                     continue;
                 }
                 let cs = posed(s.shape, s.pose);
-                let Ok(res) = collide_convex(&cs, &cg, &ContactQuery::new(margin), &config, &mut self.scratch, None,
-                    &mut self.contact_buf) else { continue };
+                let res = match collide_convex(&cs, &cg, &ContactQuery::new(margin), &config, &mut self.scratch, None,
+                    &mut self.contact_buf) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        self.narrowphase_errors += 1;
+                        self.last_narrowphase_error = Some(format!("static {:?} vs {:?}: {e:?}", s.shape, g.shape));
+                        continue;
+                    }
+                };
                 for cp in &self.contact_buf[..res.count] {
                     self.contacts.push(ContactRecord {
                         link_a: -1, link_b: g.link as i64, point: cp.position, normal: cp.normal,
@@ -1260,6 +1300,14 @@ impl World {
                 constraints: &constraint_rows,
                 refsafe_enabled: true,
             };
+            if constraint_rows.len() > c.dm.max_constraints() {
+                let rows = constraint_rows.len();
+                if rows > ROW_CAP {
+                    return Err(WorldError(format!("{rows} constraint rows in one substep exceed the cap of {ROW_CAP}")));
+                }
+                c.dm = DiscreteMetricWorkspace::new(&c.model, rows.next_power_of_two().clamp(ROW_START, ROW_CAP))
+                    .map_err(err("workspace"))?;
+            }
             step_integrator_into(&c.model, &c.q, &c.v, &params, &mut c.art, &mut c.dm, &mut c.qn, &mut c.vn)
                 .map_err(err("step"))?;
             let forces = c.dm.constraint_forces(constraint_rows.len());
@@ -1381,6 +1429,12 @@ impl World {
     #[must_use]
     pub fn contacts(&self) -> &[ContactRecord] {
         &self.contacts
+    }
+
+    /// How many narrowphase queries FrankenSim has refused since the world was made, and the last refusal.
+    #[must_use]
+    pub fn narrowphase_errors(&self) -> (usize, Option<&str>) {
+        (self.narrowphase_errors, self.last_narrowphase_error.as_deref())
     }
 
     /// Total contact force [N] on each link from the last step (world frame), in the world's link order.

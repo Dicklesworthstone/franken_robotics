@@ -18,6 +18,9 @@ export interface KitchenWorldHandle {
     qw: number, qx: number, qy: number, qz: number, mu: number): number;
   add_prop_cylinder(id: string, mass: number, radius: number, halfLength: number, px: number, py: number, pz: number,
     qw: number, qx: number, qy: number, qz: number, mu: number): number;
+  /** A convex-hull prop: points flat in its body frame, centre of mass at the origin, bounding-box inertia. */
+  add_prop_hull(id: string, mass: number, points: Float64Array, px: number, py: number, pz: number,
+    qw: number, qx: number, qy: number, qz: number, mu: number): number;
   add_door(id: string, hinge: Float64Array, half: Float64Array, offset: Float64Array, mass: number, lower: number,
     upper: number, stiffness: number, damping: number, closed: number, mu: number): number;
   set_joint_targets(id: string, qDes: Float64Array, kp: Float64Array, kd: Float64Array): void;
@@ -34,6 +37,9 @@ export interface KitchenWorldHandle {
   joint_names(id: string): string[];
   contacts(): Float64Array;
   link_contact_forces(): Float64Array;
+  /** Narrowphase queries FrankenSim refused so far; a refused pair has no contact that substep. */
+  narrowphase_error_count(): number;
+  last_narrowphase_error(): string;
   free(): void;
 }
 

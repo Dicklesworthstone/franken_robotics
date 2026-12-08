@@ -106,7 +106,7 @@ function furthestBodyVertex(cad: KitchenCadFleet, id: string, direction: Vector3
   // uses a separate layer. The rigid sources hidden by GPU batching are picking aids.
   visual.modelRoot.traverseVisible(mesh => {
     if (!(mesh instanceof Mesh) || !mesh.layers.isEnabled(0)) return;
-    const {geometry, material} = mesh;
+    const {geometry, material}: Mesh = mesh;
     const index = geometry.index, count = index?.count ?? geometry.getAttribute("position").count;
     const range = geometry.drawRange;
     const groups = Array.isArray(material) ? geometry.groups.filter(g => material[g.materialIndex ?? 0]?.visible)

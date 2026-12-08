@@ -37,6 +37,28 @@ export class KitchenTwin {
         return ret[0] >>> 0;
     }
     /**
+     * An installed holding cabinet of exterior `w x d x h` [m] and element `rated_w`, cold.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} rated_w
+     * @param {number} w_m
+     * @param {number} d_m
+     * @param {number} h_m
+     * @param {number} setpoint_k
+     * @param {number} room_k
+     * @param {number} room_rh
+     * @param {number} p_pa
+     * @returns {number}
+     */
+    add_cabinet(rated_w, w_m, d_m, h_m, setpoint_k, room_k, room_rh, p_pa) {
+        const ret = wasm.kitchentwin_add_cabinet(this.__wbg_ptr, rated_w, w_m, d_m, h_m, setpoint_k, room_k, room_rh, p_pa);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
      * A combination oven, cold, at room temperature `room_k` and site pressure `p_pa`: FrankenSim's
      * oven model fitted to the measured ASTM F2861 22.4 kW twelve-pan combi, its steam generator fed
      * with supply water at `water_in_k`. Returns the oven's index.
@@ -50,6 +72,95 @@ export class KitchenTwin {
      */
     add_combi(water_in_k, room_k, p_pa) {
         const ret = wasm.kitchentwin_add_combi(this.__wbg_ptr, water_in_k, room_k, p_pa);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
+     * The installed conveyor dishwasher of `machine_w` with its `booster_w` rinse booster, filled from
+     * the hot-water supply.
+     * @param {number} machine_w
+     * @param {number} booster_w
+     * @param {number} p_pa
+     * @returns {number}
+     */
+    add_dishwasher(machine_w, booster_w, p_pa) {
+        const ret = wasm.kitchentwin_add_dishwasher(this.__wbg_ptr, machine_w, booster_w, p_pa);
+        return ret >>> 0;
+    }
+    /**
+     * The installed twin-vat gas fryer, both vats cold and on.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} rated_w
+     * @param {number} setpoint_k
+     * @param {number} room_k
+     * @param {number} p_pa
+     * @returns {number}
+     */
+    add_gas_fryer(rated_w, setpoint_k, room_k, p_pa) {
+        const ret = wasm.kitchentwin_add_gas_fryer(this.__wbg_ptr, rated_w, setpoint_k, room_k, p_pa);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
+     * The installed gas griddle, cold, its four burners solved at plate temperature `setpoint_k`.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} rated_w
+     * @param {number} setpoint_k
+     * @param {number} room_k
+     * @param {number} p_pa
+     * @returns {number}
+     */
+    add_gas_griddle(rated_w, setpoint_k, room_k, p_pa) {
+        const ret = wasm.kitchentwin_add_gas_griddle(this.__wbg_ptr, rated_w, setpoint_k, room_k, p_pa);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
+     * The installed steam-jacketed kettle of `element_w` and capacity `capacity_m3`, cold.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} element_w
+     * @param {number} capacity_m3
+     * @param {number} room_k
+     * @param {number} p_pa
+     * @returns {number}
+     */
+    add_kettle(element_w, capacity_m3, room_k, p_pa) {
+        const ret = wasm.kitchentwin_add_kettle(this.__wbg_ptr, element_w, capacity_m3, room_k, p_pa);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
+     * A microwave holding a dish of `mass_kg` of `food` (a FrankenSim food card id) at `t0_k` on a
+     * `dish_l_m x dish_w_m` dish.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {string} food
+     * @param {number} mass_kg
+     * @param {number} t0_k
+     * @param {number} dish_l_m
+     * @param {number} dish_w_m
+     * @param {number} p_pa
+     * @returns {number}
+     */
+    add_microwave(food, mass_kg, t0_k, dish_l_m, dish_w_m, p_pa) {
+        const ptr0 = passStringToWasm0(food, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchentwin_add_microwave(this.__wbg_ptr, ptr0, len0, mass_kg, t0_k, dish_l_m, dish_w_m, p_pa);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -74,6 +185,23 @@ export class KitchenTwin {
      */
     add_placed_combi(rated_w, cavity_w_m, cavity_d_m, cavity_h_m, water_in_k, room_k, p_pa) {
         const ret = wasm.kitchentwin_add_placed_combi(this.__wbg_ptr, rated_w, cavity_w_m, cavity_d_m, cavity_h_m, water_in_k, room_k, p_pa);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
+     * The installed tilt skillet, cold.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} rated_w
+     * @param {number} room_k
+     * @param {number} p_pa
+     * @returns {number}
+     */
+    add_tilt_skillet(rated_w, room_k, p_pa) {
+        const ret = wasm.kitchentwin_add_tilt_skillet(this.__wbg_ptr, rated_w, room_k, p_pa);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -121,6 +249,54 @@ export class KitchenTwin {
         wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
         return v1;
     }
+    /**
+     * Drop `mass_kg` of frozen fries into basket `basket` of vat `vat` of fryer `i`.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} i
+     * @param {number} vat
+     * @param {number} basket
+     * @param {number} mass_kg
+     */
+    fryer_drop_fries(i, vat, basket, mass_kg) {
+        const ret = wasm.kitchentwin_fryer_drop_fries(this.__wbg_ptr, i, vat, basket, mass_kg);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * `[flame_k, efficiency_hhv]` of fryer `i`'s burners.
+     *
+     * # Errors
+     * No such fryer.
+     * @param {number} i
+     * @returns {Float64Array}
+     */
+    fryer_gas_side(i) {
+        const ret = wasm.kitchentwin_fryer_gas_side(this.__wbg_ptr, i);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * Switch vat `vat` of fryer `i` on or off.
+     *
+     * # Errors
+     * No such fryer.
+     * @param {number} i
+     * @param {number} vat
+     * @param {boolean} on
+     */
+    fryer_switch(i, vat, on) {
+        const ret = wasm.kitchentwin_fryer_switch(this.__wbg_ptr, i, vat, on);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
     constructor() {
         const ret = wasm.kitchentwin_new();
         this.__wbg_ptr = ret;
@@ -135,6 +311,29 @@ export class KitchenTwin {
         const ret = wasm.kitchentwin_pot_fields();
         var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Step cabinet `i`, its door open by `door_open` (0..1). Returns `[inside_k, element_w,
+     * envelope_w, door_w, skin_k, rh]`.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} i
+     * @param {number} dt_s
+     * @param {number} setpoint_k
+     * @param {number} room_k
+     * @param {number} room_rh
+     * @param {number} door_open
+     * @returns {Float64Array}
+     */
+    step_cabinet(i, dt_s, setpoint_k, room_k, room_rh, door_open) {
+        const ret = wasm.kitchentwin_step_cabinet(this.__wbg_ptr, i, dt_s, setpoint_k, room_k, room_rh, door_open);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
         return v1;
     }
     /**
@@ -160,6 +359,128 @@ export class KitchenTwin {
      */
     step_combi(i, steam, dt_s, setpoint_k, room_k, food_heat_j, food_condensed_kg, pans_j, door_j, door_open) {
         const ret = wasm.kitchentwin_step_combi(this.__wbg_ptr, i, steam, dt_s, setpoint_k, room_k, food_heat_j, food_condensed_kg, pans_j, door_j, door_open);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * Step dishwasher `i` at `racks_per_hour` (0 idle). Returns `[tank_k, booster_k, tank_heater_w,
+     * booster_heater_w, motors_w, water_kg_s, vapour_kg_s, ware_w, room_w]`.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} i
+     * @param {number} dt_s
+     * @param {number} racks_per_hour
+     * @param {number} ware_in_k
+     * @param {number} room_k
+     * @param {number} room_rh
+     * @returns {Float64Array}
+     */
+    step_dishwasher(i, dt_s, racks_per_hour, ware_in_k, room_k, room_rh) {
+        const ret = wasm.kitchentwin_step_dishwasher(this.__wbg_ptr, i, dt_s, racks_per_hour, ware_in_k, room_k, room_rh);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * Step fryer `i`. Returns `[oil_k vat 0, oil_k vat 1, gas_w, oil_w, flue_w, tripped 0, tripped 1,
+     * lifted, lifted_core_k, lifted_water_loss]`.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} i
+     * @param {number} dt_s
+     * @param {number} setpoint_k
+     * @returns {Float64Array}
+     */
+    step_gas_fryer(i, dt_s, setpoint_k) {
+        const ret = wasm.kitchentwin_step_gas_fryer(this.__wbg_ptr, i, dt_s, setpoint_k);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * Step griddle `i` with `food_w` (heat into food) and `covered` (fraction food covers) for each of
+     * its four zones. Returns `[surface_k zone 0..3, zones_firing, gas_w, plate_w, flue_w, food_w,
+     * surface_loss_w]`.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} i
+     * @param {number} dt_s
+     * @param {number} setpoint_k
+     * @param {number} room_k
+     * @param {Float64Array} food_w
+     * @param {Float64Array} covered
+     * @returns {Float64Array}
+     */
+    step_gas_griddle(i, dt_s, setpoint_k, room_k, food_w, covered) {
+        const ptr0 = passArrayF64ToWasm0(food_w, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(covered, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchentwin_step_gas_griddle(this.__wbg_ptr, i, dt_s, setpoint_k, room_k, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v3 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v3;
+    }
+    /**
+     * Step kettle `i`, its dial holding the jacket at `jacket_set_k`, holding a product of `water_kg`
+     * and solids of `solids_j_k` at `temp_k`. Returns `[temp_k, water_kg, jacket_k, jacket_gauge_pa,
+     * element_w, product_w, jacket_loss_w, evaporated_kg, boiled_kg, cutoff (1/0)]`.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} i
+     * @param {number} dt_s
+     * @param {number} jacket_set_k
+     * @param {number} temp_k
+     * @param {number} water_kg
+     * @param {number} solids_j_k
+     * @param {boolean} lidded
+     * @param {number} room_k
+     * @param {number} room_rh
+     * @returns {Float64Array}
+     */
+    step_kettle(i, dt_s, jacket_set_k, temp_k, water_kg, solids_j_k, lidded, room_k, room_rh) {
+        const ret = wasm.kitchentwin_step_kettle(this.__wbg_ptr, i, dt_s, jacket_set_k, temp_k, water_kg, solids_j_k, lidded, room_k, room_rh);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * Step microwave `i` at power `level` (0..1), its door open or shut. Returns `[mean_k, coldest_k,
+     * hottest_k, surface_k, absorbed_w, electric_w, reflected, penetration_m, edge_refusal (1/0),
+     * water_kg]`.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} i
+     * @param {number} dt_s
+     * @param {number} level
+     * @param {boolean} door_open
+     * @param {number} room_k
+     * @param {number} room_rh
+     * @returns {Float64Array}
+     */
+    step_microwave(i, dt_s, level, door_open, room_k, room_rh) {
+        const ret = wasm.kitchentwin_step_microwave(this.__wbg_ptr, i, dt_s, level, door_open, room_k, room_rh);
         if (ret[3]) {
             throw takeFromExternrefTable0(ret[2]);
         }
@@ -198,11 +519,37 @@ export class KitchenTwin {
         wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
         return v1;
     }
+    /**
+     * Step skillet `i` holding contents of `water_kg` and solids of `solids_j_k` at `temp_k`.
+     * Returns `[temp_k, water_kg, contents_w, element_w, surface_k zone 0..2, evaporated_kg,
+     * boiled_kg, top_room_w]`.
+     *
+     * # Errors
+     * FrankenSim's refusal, as the message.
+     * @param {number} i
+     * @param {number} dt_s
+     * @param {number} setpoint_k
+     * @param {number} temp_k
+     * @param {number} water_kg
+     * @param {number} solids_j_k
+     * @param {boolean} lidded
+     * @param {number} room_k
+     * @param {number} room_rh
+     * @returns {Float64Array}
+     */
+    step_tilt_skillet(i, dt_s, setpoint_k, temp_k, water_kg, solids_j_k, lidded, room_k, room_rh) {
+        const ret = wasm.kitchentwin_step_tilt_skillet(this.__wbg_ptr, i, dt_s, setpoint_k, temp_k, water_kg, solids_j_k, lidded, room_k, room_rh);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
 }
 if (Symbol.dispose) KitchenTwin.prototype[Symbol.dispose] = KitchenTwin.prototype.free;
 function __wbg_get_imports() {
-    const import0 = {
-        __proto__: null,
+    const import0 = Object.assign(Object.create(null), {
         __wbg_Error_67e7344beaa85059: function(arg0, arg1) {
             const ret = Error(getStringFromWasm0(arg0, arg1));
             return ret;
@@ -224,11 +571,10 @@ function __wbg_get_imports() {
             table.set(offset + 2, true);
             table.set(offset + 3, false);
         },
-    };
-    return {
-        __proto__: null,
+    });
+    return Object.assign(Object.create(null), {
         "./frob_kitchen_twin_bg.js": import0,
-    };
+    });
 }
 
 const KitchenTwinFinalization = (typeof FinalizationRegistry === 'undefined')
@@ -283,6 +629,50 @@ function isLikeNone(x) {
     return x === undefined || x === null;
 }
 
+function passArrayF64ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 8, 8) >>> 0;
+    getFloat64ArrayMemory0().set(arg, ptr / 8);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passStringToWasm0(arg, malloc, realloc) {
+    if (realloc === undefined) {
+        const buf = cachedTextEncoder.encode(arg);
+        const ptr = malloc(buf.length, 1) >>> 0;
+        getUint8ArrayMemory0().subarray(ptr, ptr + buf.length).set(buf);
+        WASM_VECTOR_LEN = buf.length;
+        return ptr;
+    }
+
+    let len = arg.length;
+    let ptr = malloc(len, 1) >>> 0;
+
+    const mem = getUint8ArrayMemory0();
+
+    let offset = 0;
+
+    for (; offset < len; offset++) {
+        const code = arg.charCodeAt(offset);
+        if (code > 0x7F) break;
+        mem[ptr + offset] = code;
+    }
+    if (offset !== len) {
+        if (offset !== 0) {
+            arg = arg.slice(offset);
+        }
+        ptr = realloc(ptr, len, len = offset + arg.length * 3, 1) >>> 0;
+        const view = getUint8ArrayMemory0().subarray(ptr + offset, ptr + len);
+        const ret = cachedTextEncoder.encodeInto(arg, view);
+
+        offset += ret.written;
+        ptr = realloc(ptr, len, offset, 1) >>> 0;
+    }
+
+    WASM_VECTOR_LEN = offset;
+    return ptr;
+}
+
 function takeFromExternrefTable0(idx) {
     const value = wasm.__wbindgen_externrefs.get(idx);
     wasm.__externref_table_dealloc(idx);
@@ -302,6 +692,21 @@ function decodeText(ptr, len) {
     }
     return cachedTextDecoder.decode(getUint8ArrayMemory0().subarray(ptr, ptr + len));
 }
+
+const cachedTextEncoder = new TextEncoder();
+
+if (!('encodeInto' in cachedTextEncoder)) {
+    cachedTextEncoder.encodeInto = function (arg, view) {
+        const buf = cachedTextEncoder.encode(arg);
+        view.set(buf);
+        return {
+            read: arg.length,
+            written: buf.length
+        };
+    };
+}
+
+let WASM_VECTOR_LEN = 0;
 
 let wasmModule, wasmInstance, wasm;
 function __wbg_finalize_init(instance, module) {

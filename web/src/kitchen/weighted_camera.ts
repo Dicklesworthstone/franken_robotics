@@ -234,6 +234,24 @@ export class CrewCameras {
     return prediction;
   }
 
+  /** Re-arm this camera's backlog at the first exposure the worker will use after a gap or frozen frame. */
+  updateWindow(packet: unknown) {
+    if (!record(packet) || typeof packet.robot_id !== 'string') return;
+    const camera = this.streams.get(packet.robot_id)?.camera;
+    if (!camera || camera.generation !== packet.generation) return;
+    const accepted = packet.type === 'crew_restart';
+    if (!accepted) {
+      if (packet.type !== 'crew_reject' || packet.reason === 'late') return;
+      if (packet.reason !== 'frozen') throw new Error(`Camera ${camera.robot}: ${packet.reason}`);
+    }
+    const seq = packet.frame_seq;
+    if (!finite(seq) || !Number.isSafeInteger(seq) || seq < 1 || seq > camera.sent) {
+      throw new Error('Invalid crew camera window boundary');
+    }
+    // A forward jump includes this exposure. A frozen exposure was rejected.
+    camera.lastInterrupted = Math.max(camera.lastInterrupted, accepted ? seq - 1 : seq);
+  }
+
   get nextSampleS() {
     let next = Infinity;
     for (const stream of this.streams.values()) next = Math.min(next, stream.nextSampleS);

@@ -256,3 +256,76 @@ test('the slowest camera bounds the crew clock and can resume after a result, cl
   fleet.roster([ids[0]!], 12);
   expect(fleet.inferenceBacklogFull).toBe(false);
 });
+
+test('accepted camera gaps keep the service clock running until a complete fresh clip', () => {
+  const crew = new CrewCameras(), id = 'g1-01', peer = 'quad-arm-01';
+  const [track, peerTrack] = crew.roster([id, peer], 0)!;
+  const camera = crew.streams.get(id)!.camera, other = crew.streams.get(peer)!.camera;
+  const head = clip(new WeightedCamera(), id).prediction;
+  const exposure = (seq: number, skips: boolean) => {
+    const n = seq - 1 + Number(skips && seq >= 11) + Number(skips && seq >= 22);
+    return {tick: 4 * n, timeS: n * FRAME_PERIOD_S};
+  };
+  const result = (seq: number, key: typeof track, skips: boolean) => {
+    const first = seq - CLIP_FRAMES + 1, from = exposure(first, skips), to = exposure(seq, skips);
+    return {type: 'crew_prediction', ...key, prediction: {...head, frame_seq: seq, window_first_seq: first,
+      window_start_s: from.timeS, window_first_exposure_tick: from.tick, capture_time_s: to.timeS,
+      exposure_tick: to.tick, clip_blake3: 'b'.repeat(64)}};
+  };
+  for (let seq = 1; seq <= 37; seq++) {
+    expect(crew.inferenceBacklogFull).toBe(false);
+    camera.frame('rgb', exposure(seq, true));
+    if (seq <= 16) other.frame('rgb', exposure(seq, false));
+    if (seq === 16) expect(crew.accept(result(seq, peerTrack, false), 'nexar-hf', 64)?.frame_seq).toBe(16);
+    if (seq === 11 || seq === 22) crew.updateWindow({type: 'crew_restart', ...track, frame_seq: seq});
+    if (seq === 32) {
+      expect(camera.windowFill).toBe(11);
+      expect(camera.waiting).toBe(false);
+      expect(crew.accept(result(seq, track, true), 'nexar-hf', 132)).toBeNull();
+    }
+  }
+  expect(camera.waiting).toBe(true);
+  expect(crew.accept(result(37, track, true), 'nexar-hf', 160)?.frame_seq).toBe(37);
+  expect(other.controlPrediction?.frame_seq).toBe(16);
+  crew.updateWindow({type: 'crew_restart', ...track, frame_seq: 11});
+  crew.updateWindow({type: 'crew_reject', ...track, generation: 99, reason: 'frozen', frame_seq: 37});
+  expect(camera.controlPrediction?.frame_seq).toBe(37);
+  expect(() => crew.updateWindow({type: 'crew_restart', ...track, frame_seq: 38})).toThrow('window boundary');
+  crew.updateWindow({type: 'crew_reject', ...track, reason: 'frozen', frame_seq: 37});
+  expect(camera.controlPrediction).toBeNull();
+  expect(camera.windowFill).toBe(0);
+  expect(other.controlPrediction?.frame_seq).toBe(16);
+});
+
+test('a paused body replacement retires its last BADAS proposal and Lie command before the next step', async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const fleet = new CommissaryFleetController(undefined, 'service'), id = 'optimus-01', peer = 'quad-arm-01';
+  const start = fleet.snapshot().robots.find(r => r.id === id)!.pose_blender_m;
+  fleet.setTaskPath(id, [[start.x + .8, start.y, 0]], 'delivery to prep');
+  const idle = {source: 'idle', frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+  const optical = {...idle, source: 'badas3-mps', frame_seq: 16, speed_mps: 1, steering_rad: .3};
+  const previous = fleet.step(OPTICAL_STEP_S, idle, new Map([[id, optical], [peer, optical]]));
+  const robot = previous.robots.find(r => r.id === id)!, other = previous.robots.find(r => r.id === peer)!;
+  expect(robot.wm_fusion.proposal).toEqual({speed_mps: 1, steering_rad: .3});
+  expect(robot.lie_control.log_error_norm).toBeGreaterThan(0);
+  fleet.setRobotArchetype(id, 'optimus');
+  const same = fleet.snapshot().robots.find(r => r.id === id)!;
+  expect(same.wm_fusion).toEqual(robot.wm_fusion);
+  expect(same.lie_control).toEqual(robot.lie_control);
+  fleet.setRobotArchetype(id, 'g1');
+  const snapshot = fleet.snapshot(), changed = snapshot.robots.find(r => r.id === id)!;
+  expect(snapshot.tick).toBe(previous.tick);
+  expect(changed.archetype_id).toBe('g1');
+  expect(changed.pose_blender_m).toEqual(robot.pose_blender_m);
+  expect(changed.goal_pose_blender_m).toEqual(robot.goal_pose_blender_m);
+  expect(changed.wm_fusion).toMatchObject({used_wm: false, source: 'baseline', frame_seq: 0, evasion_offset_m: 0});
+  expect(changed.wm_fusion.proposal).toBeUndefined();
+  expect(changed.lie_control).toMatchObject({chart: 'Identity', log_error_norm: 0, power_w: 0, xi_error_6d: [0, 0, 0, 0, 0, 0]});
+  expect(changed.desired_pose_blender_m).toMatchObject({x: changed.pose_blender_m.x, y: changed.pose_blender_m.y, yaw: changed.pose_blender_m.yaw});
+  expect(changed.raw_subgoal_blender_m).toEqual(changed.desired_pose_blender_m);
+  expect(changed.contact_point_world_m).toBeNull();
+  expect(snapshot.robots.find(r => r.id === peer)).toEqual(other);
+  const next = fleet.step(OPTICAL_STEP_S, idle).robots.find(r => r.id === id)!;
+  expect(next.wm_fusion.used_wm).toBe(false);
+  expect(changed.wm_fusion.min_clearance_m).toBe(next.wm_fusion.min_clearance_m);
+});

@@ -434,7 +434,7 @@ export class BadasPipe {
    * frame, or, for a camera that sends no exposure ticks, the same bytes. With a strictly increasing exposure tick an
    * unchanged image is a fresh observation of a still scene. A generation either always sends `exposure_tick` (a
    * non-negative integer, the simulation tick the frame was rendered at) or never does.
-   * @returns {{accepted: boolean, reason?: string, restarted?: boolean, dropped?: {frame_seq: number}}}
+   * @returns {{accepted: boolean, reason?: string, restarted?: boolean, windowStartSeq?: number, dropped?: {frame_seq: number}}}
    */
   pushCrewFrame(robotId, generation, frameSeq, captureTimeS, rgb, exposureTick) {
     if (!validCamera(robotId, generation)) return { accepted: false, reason: 'invalid' };
@@ -449,7 +449,7 @@ export class BadasPipe {
     if ((exposed && (!Number.isSafeInteger(exposureTick) || exposureTick < 0)) || (h.lastSeq > 0 && exposed !== h.exposed)) {
       return { accepted: false, reason: 'invalid' };
     }
-    let restarted = false;
+    let restarted = false, windowStartSeq;
     if (h.lastSeq > 0) {
       if (frameSeq <= h.lastSeq || captureTimeS < h.lastCapture || (exposed && exposureTick < h.lastExposure)) {
         return { accepted: false, reason: 'late' };
@@ -465,7 +465,10 @@ export class BadasPipe {
         return { accepted: false, reason: 'frozen' };
       }
       const contiguous = frameSeq === h.lastSeq + 1 && Math.abs(captureTimeS - h.lastCapture - framePeriodS) <= captureToleranceS;
-      if (!contiguous) restarted = h.restart();
+      if (!contiguous) {
+        restarted = h.restart();
+        windowStartSeq = frameSeq;
+      }
     }
     const copy = Uint8Array.from(rgb);
     h.lastSeq = frameSeq;
@@ -475,7 +478,8 @@ export class BadasPipe {
     if (exposed) h.lastExposure = exposureTick;
     const { completed, replaced } = h.append(copy, frameSeq, captureTimeS, exposureTick);
     if (completed) this.#poke();
-    return { accepted: true, restarted, ...(replaced ? { dropped: { frame_seq: replaced.frameSeq } } : {}) };
+    return { accepted: true, restarted, ...(windowStartSeq && { windowStartSeq }),
+      ...(replaced ? { dropped: { frame_seq: replaced.frameSeq } } : {}) };
   }
 
   /** Crew predictions not yet taken, in robot track order. */

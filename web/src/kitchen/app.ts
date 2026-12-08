@@ -275,6 +275,8 @@ async function sendCommand(payload: Record<string, unknown>) {
     if (!robot) throw new Error(`Unknown robot · ${id}`);
     const choice = Symbol();
     bodyChoices.set(robot, choice);
+    // Reselecting the current body supersedes an older mesh request and keeps its load and camera.
+    if (robot.archetype_id === archetype) return state;
     await meshesFor(kitchenRobotBody(archetype));
     // A later choice, shift reset, or removal supersedes a slow pack fetch.
     if (shuttingDown || !controller.robots.includes(robot) || bodyChoices.get(robot) !== choice) return state;
@@ -496,14 +498,8 @@ function connectExternalWs() {
             fpvInferences++;
             drawWmVisualizers(result);
           }
-        } else if (packet.type === 'crew_reject' && rosterWorker) {
-          const stream = crewCameras.streams.get(packet.robot_id);
-          if (stream?.camera.generation === packet.generation && packet.reason === 'frozen' &&
-              Number.isSafeInteger(packet.frame_seq) && packet.frame_seq <= stream!.camera.sent) {
-            stream!.camera.lastInterrupted = Math.max(stream!.camera.lastInterrupted, packet.frame_seq);
-          } else if (stream && stream.camera.generation === packet.generation && packet.reason !== 'late') {
-            throw new Error(`Camera ${stream.camera.robot}: ${packet.reason}`);
-          }
+        } else if (rosterWorker && (packet.type === 'crew_restart' || packet.type === 'crew_reject')) {
+          crewCameras.updateWindow(packet);
         } else if (packet.type === 'error') {
           throw new Error(String(packet.error ?? 'Kitchen worker error'));
         } else if (packet.type === 'state') {
@@ -546,7 +542,10 @@ function clearFpv(renew: true | string | false = false) {
         if (old.get(row.robot_id)?.camera.generation !== row.generation) socket.send(JSON.stringify({type: 'crew_track', ...row}));
       }
     }
-    opticalStream = crewCameras.streams.get(focal)?.camera ?? selectedCamera;
+    const focused = crewCameras.streams.get(focal);
+    // A peer may have joined, changed body, or left while this eye is paused on a valid frame.
+    if (focused && focused.camera === opticalStream) return;
+    opticalStream = focused?.camera ?? selectedCamera;
   } else {
     opticalStream = selectedCamera;
     const focus = opticalStream.focus(focal);
@@ -987,12 +986,13 @@ async function captureOnboard(robotId: string, stream?: CrewCamera) {
 }
 
 async function captureCrew(captureS: number) {
+  const posed = state;
   const due = [...crewCameras.streams].filter(([id, stream]) =>
     stream.nextSampleS <= captureS + 1e-7 && cadFleet?.visuals.has(id));
   if (!due.length || !socket || socket.bufferedAmount >= 525_000) return;
   const reads: Promise<void>[] = [];
   for (const [id, stream] of due) {
-    if (!socket || socket.bufferedAmount >= 525_000) break;
+    if (state !== posed || !socket || socket.bufferedAmount >= 525_000) break;
     await captureOnboard(id, stream);
     // Native GL fences and WebGPU copies can map while the next eye draws. The
     // FrankenThreeD GL facade already orders the transfers on its device queue.
@@ -1699,7 +1699,8 @@ async function renderFrame(now: number) {
       receivedAt = now;
     }
 
-    cadFleet?.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
+    const posed = state;
+    cadFleet?.sync(posed.robots, focal, wm, showGuides, viewMode === 'eye');
     meal?.syncVisuals();
     if (state.tick !== undefined) cadFleet?.sampleAcceptedSoles(state.tick);
     kitchen.equipment?.update(meal?.equipmentState() ?? null, simDt);
@@ -1723,13 +1724,17 @@ async function renderFrame(now: number) {
     }
     finishPixelRequests();
     placePins();
-    if (rosterWorker && workerMode && controller && !fpvReadPending && sampleDue) {
-      await captureCrew(controller.sim_time_s);
-    } else if (!cameraHold && !rosterWorker && !fpvReadPending && sampleDue && cadFleet?.visuals.has(focal)) {
-      nextFpv = now + FPV_INTERVAL_MS;
-      await captureOnboard(focal);
-      // The weighted clock cannot advance until this exact sensor sample is published.
-      if (workerMode) await fpvReadPending;
+    // A catalog command or shift reset can land while the main draw is on the GPU.
+    // Expose only the snapshot whose CAD was actually posed for this draw.
+    if (posed === state && !fpvReadPending && sampleDue) {
+      if (rosterWorker && workerMode && controller) {
+        await captureCrew(controller.sim_time_s);
+      } else if (!cameraHold && !rosterWorker && cadFleet?.visuals.has(focal)) {
+        nextFpv = now + FPV_INTERVAL_MS;
+        await captureOnboard(focal);
+        // The weighted clock cannot advance until this exact sensor sample is published.
+        if (workerMode) await fpvReadPending;
+      }
     }
     if (now >= nextHud) {
       nextHud = now + 90;

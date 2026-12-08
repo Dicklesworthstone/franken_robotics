@@ -124,7 +124,7 @@ test('frozen, late, mixed and untracked frames are rejected and never buffered; 
     assert.equal(p.prediction.clip_blake3, await clipDigest(1, 23, dir));
     // A forward jump (frames 24..29 never sent) is accepted as the start of a new window.
     const jump = pipe.pushCrewFrame('g1-01', 1, 30, at(30), frameOf(1, 30));
-    assert.deepEqual(jump, { accepted: true, restarted: false });
+    assert.deepEqual(jump, { accepted: true, restarted: false, windowStartSeq: 30 });
     feed(pipe, 'g1-01', 1, 1, 31, 45);
     await until(pipe, () => pipe.inferenceCount === 2, 'the clip after the gap');
     [p] = pipe.takeCrewPredictions();
@@ -132,7 +132,8 @@ test('frozen, late, mixed and untracked frames are rejected and never buffered; 
     assert.equal(p.prediction.clip_blake3, await clipDigest(1, 45, dir));
     // A jump in the middle of a window discards the partial one.
     feed(pipe, 'g1-01', 1, 1, 46, 50);
-    assert.deepEqual(pipe.pushCrewFrame('g1-01', 1, 52, at(52), frameOf(1, 52)), { accepted: true, restarted: true });
+    assert.deepEqual(pipe.pushCrewFrame('g1-01', 1, 52, at(52), frameOf(1, 52)),
+      { accepted: true, restarted: true, windowStartSeq: 52 });
     assert.equal(pipe.crewStats()[0].restarts, 2); // the stall at 6 and the jump at 52 discarded partial windows
 
     // Track requests: generations only go up; at most crewLimit robots.
@@ -326,6 +327,18 @@ test('crew wire protocol on /ws next to the selected camera: predictions per rob
     assert.ok(!inbox.some((m) => m.type === 'error'), JSON.stringify(inbox.filter((m) => m.type === 'error')));
     assert.ok(!inbox.some((m) => m.type === 'prediction'));
     assert.equal(ws.readyState, WebSocket.OPEN);
+    // Two missed exposures can divide 32 submitted frames into three partial clips.
+    // The sender needs each accepted boundary to keep the service clock running through the fresh window.
+    send({ type: 'crew_track', robot_id: 'gap-camera', generation: 2 });
+    for (let seq = 1; seq <= 37; seq++) {
+      const skipped = Number(seq >= 11) + Number(seq >= 22);
+      crewFrame('gap-camera', 4, 2, seq, (seq - 1 + skipped) / 8);
+    }
+    const recovered = await wait(m => m.type === 'crew_prediction' && m.robot_id === 'gap-camera', 'fresh clip after two gaps');
+    const boundaries = inbox.filter(m => m.type === 'crew_restart');
+    assert.deepEqual(boundaries.map(m => [m.robot_id, m.generation, m.frame_seq]),
+      [['gap-camera', 2, 11], ['gap-camera', 2, 22]]);
+    assert.deepEqual([recovered.prediction.window_first_seq, recovered.prediction.frame_seq], [22, 37]);
     // Untracking stops a robot; its frames are then rejected.
     send({ type: 'crew_untrack', robot_id: 'g1-01', generation: 1 });
     crewFrame('g1-01', 1, 1, 17);

@@ -344,6 +344,9 @@ function openCameraStream(socket, wm) {
     }
     const result = wm.pushCrewFrame(packet.robot_id, packet.generation, packet.frame_seq, packet.capture_time_s, rgb, packet.exposure_tick);
     if (!result.accepted) return reject(packet, result.reason);
+    if (result.windowStartSeq !== undefined) {
+      sendPacket(socket, { type: 'crew_restart', robot_id: packet.robot_id, generation: packet.generation, frame_seq: result.windowStartSeq });
+    }
     if (result.dropped) {
       sendPacket(socket, { type: 'crew_drop', robot_id: packet.robot_id, generation: packet.generation, frame_seq: result.dropped.frame_seq, reason: 'stale' });
     }

@@ -532,16 +532,25 @@ function planCorridorRoute(start: Vec3, goal: Vec3): Vec3[] {
   return path;
 }
 
+function clearancePeers(robots: InternalRobot[]) {
+  return robots.map(robot => {
+    const spec = ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG["ackermann"]!;
+    return { id: robot.id, pos: [...robot.pose.t] as Vec3, r: spec.collision_radius_m };
+  });
+}
+
 function computeClearanceAndRepulsion(
   pos: Vec3,
   yaw: number,
-  radius: number,
+  spec: ArchetypePhysicsSpec,
   selfId: string,
   obstacles: KitchenAabb[],
   peers: Array<{ id: string; pos: Vec3; r: number }>,
   room: CommissaryManifest,
-  turnRadius: number,
-): { minClear: number; rx: number; ry: number; dynAhead: boolean; tightAisle: boolean } {
+) {
+  const radius = Math.max(spec.collision_radius_m, spec.hull_half_wid_m);
+  const turnRadius = Math.hypot(Math.max(spec.hull_half_len_m, spec.wheelbase_m * 0.48),
+    Math.max(spec.hull_half_wid_m, spec.track_width_m * 0.52));
   const fx = Math.cos(yaw);
   const fy = Math.sin(yaw);
   // The native solver contacts the inner face of each 40 mm perimeter wall.
@@ -555,6 +564,7 @@ function computeClearanceAndRepulsion(
     fy < -1e-6 && south < 0.75 || fy > 1e-6 && north < 0.75;
 
   for (const obs of obstacles) {
+    if (obs.min_m[2] > spec.height_m + 0.04) continue;
     const cx = Math.max(obs.min_m[0], Math.min(obs.max_m[0], pos[0]));
     const cy = Math.max(obs.min_m[1], Math.min(obs.max_m[1], pos[1]));
     const dx = pos[0] - cx;
@@ -599,7 +609,8 @@ function computeClearanceAndRepulsion(
       if (ahead > 0 && dist < 1.6) dynAhead = true;
     }
   }
-  return { minClear, rx, ry, dynAhead, tightAisle: Math.min(left + right, back + front) < 2 * turnRadius + 0.04 };
+  const tightAisle = Math.min(left + right, back + front) < 2 * turnRadius + 0.04;
+  return { minClear, rx, ry, dynAhead, roomToTurn: !tightAisle || minClear + radius >= turnRadius + 0.04 };
 }
 
 function pushOutOfAabbs(pos: Vec3, margin: number, obstacles: KitchenAabb[]) {
@@ -854,6 +865,37 @@ function shortCodeFor(archetypeId: string): string {
 
 const ROSTER_COLORS = ["#e89b3c", "#47d4a8", "#59a9f8", "#e86694", "#a78bfa", "#34d399", "#fbbf24", "#38bdf8"];
 
+function initialBodyControl(pos: Vec3, yaw: number): Pick<InternalRobot,
+  "desired_pose_blender_m" | "raw_subgoal_blender_m" | "contact_point_world_m" | "lie_control" | "wm_fusion"> {
+  const reference = { x: pos[0], y: pos[1], z: pos[2], yaw };
+  return {
+    desired_pose_blender_m: reference,
+    raw_subgoal_blender_m: { ...reference },
+    contact_point_world_m: null,
+    lie_control: {
+      log_error_norm: 0,
+      pos_error_m: 0,
+      rot_error_rad: 0,
+      xi_error_6d: [0, 0, 0, 0, 0, 0],
+      cayley_omega_h: 0,
+      cayley_substeps: 1,
+      cayley_admitted: true,
+      power_w: 0,
+      chart: "Identity",
+    },
+    wm_fusion: {
+      used_wm: false,
+      source: "baseline",
+      frame_seq: 0,
+      collision_risk: 0,
+      speed_scale: 1,
+      evasion_offset_m: 0,
+      min_clearance_m: 2,
+      shield_active: false,
+    },
+  };
+}
+
 function buildRobot(
   id: string,
   archetypeId: string,
@@ -884,9 +926,7 @@ function buildRobot(
     yaw_rad: startYaw,
     linear_vel_mps: [0, 0, 0],
     angular_vel_rps: [0, 0, 0],
-    desired_pose_blender_m: { x: startPos[0], y: startPos[1], z: startPos[2], yaw: startYaw },
-    raw_subgoal_blender_m: { x: startPos[0], y: startPos[1], z: startPos[2], yaw: startYaw },
-    contact_point_world_m: null,
+    ...initialBodyControl(startPos, startYaw),
     goal_waypoint,
     goal_pos_m: [...goal_pos_m],
     goal_yaw_rad,
@@ -911,28 +951,7 @@ function buildRobot(
       gripper_open: 0.5,
       ee_pos_blender_m: [startPos[0] + 0.45, startPos[1], 0.95],
     },
-    lie_control: {
-      log_error_norm: 0,
-      pos_error_m: 0,
-      rot_error_rad: 0,
-      xi_error_6d: [0, 0, 0, 0, 0, 0],
-      cayley_omega_h: 0,
-      cayley_substeps: 1,
-      cayley_admitted: true,
-      power_w: 0,
-      chart: "Identity",
-    },
     mechanics: initialMechanics(spec, startPos, startYaw, wetFloor),
-    wm_fusion: {
-      used_wm: false,
-      source: "baseline",
-      frame_seq: 0,
-      collision_risk: 0,
-      speed_scale: 1,
-      evasion_offset_m: 0,
-      min_clearance_m: 2,
-      shield_active: false,
-    },
   };
   syncArmDog(robot);
   return robot;
@@ -1098,6 +1117,10 @@ export class CommissaryFleetController {
     robot.label = spec.name;
     robot.drive = `${spec.dof} DoF · ${spec.motionClass}`;
     robot.short = shortCodeFor(spec.id);
+    Object.assign(robot, initialBodyControl(robot.pose.t, robot.yaw_rad));
+    robot.wm_fusion.min_clearance_m = computeClearanceAndRepulsion(
+      robot.pose.t, robot.yaw_rad, spec, robotId, this.activeObstacles(), clearancePeers(this.robots), this.map,
+    ).minClear;
     robot.mechanics = initialMechanics(spec, robot.pose.t, robot.yaw_rad, this.hazards.wet_floor);
     robot.joints.gait_blend = undefined;
     robot.joints.impact_brace = undefined;
@@ -1324,10 +1347,7 @@ export class CommissaryFleetController {
     const start = this.motionAcceptance ? this.snapshot(obstacles) : null;
     const oldLegs = this.robots.map(legSample);
     const lostTraction = new Set<string>();
-    const peers = this.robots.map((r) => {
-      const spec = ARCHETYPE_CATALOG[r.archetype_id] ?? ARCHETYPE_CATALOG["ackermann"]!;
-      return { id: r.id, x: r.pose.t[0], y: r.pose.t[1], pos: [...r.pose.t] as Vec3, r: spec.collision_radius_m };
-    });
+    const peers = clearancePeers(this.robots);
     const nextTime = this.sim_time_s + dt;
     for (const robot of this.robots) {
       const spec = loadedSpec(robot);
@@ -1367,22 +1387,10 @@ export class CommissaryFleetController {
       const faceOnApproach = robot.task?.faceDockOnApproach && (remaining === 1 || remaining === 2 && subDist <= 1.5);
       const precisionDock = robot.task?.precision && ((lastWaypoint && subDist <= 0.9) || faceOnApproach);
       const directedDock = robot.task && (robot.task.holding || (precisionDock && canSidestep));
-      const bodyObstacles = obstacles.filter((o) => o.min_m[2] <= spec.height_m + 0.04);
-      const clearanceRadius = Math.max(spec.collision_radius_m, spec.hull_half_wid_m);
-      const turnRadius = Math.hypot(Math.max(spec.hull_half_len_m, spec.wheelbase_m * 0.48),
-        Math.max(spec.hull_half_wid_m, spec.track_width_m * 0.52));
-      const { minClear, rx, ry, dynAhead, tightAisle } = computeClearanceAndRepulsion(
-        curPos,
-        robot.yaw_rad,
-        clearanceRadius,
-        robot.id,
-        bodyObstacles,
-        peers,
-        this.map,
-        turnRadius,
+      const { minClear, rx, ry, dynAhead, roomToTurn } = computeClearanceAndRepulsion(
+        curPos, robot.yaw_rad, spec, robot.id, obstacles, peers, this.map,
       );
       const bearing = subDist > 0.05 ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
-      const roomToTurn = !tightAisle || minClear + clearanceRadius >= turnRadius + 0.04;
       if (robot.task && !directedDock && spec.motionClass === "legged" &&
         Math.cos(bearing - robot.yaw_rad) < -0.25 && !roomToTurn) {
         // A legged carrier can back out of an aisle too narrow for its corners to pivot.

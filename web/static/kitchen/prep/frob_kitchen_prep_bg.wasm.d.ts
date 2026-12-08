@@ -1,0 +1,33 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const __wbg_preptwin_free: (a: number, b: number) => void;
+export const preptwin_add_mixer: (a: number, b: number) => [number, number, number];
+export const preptwin_add_processor: (a: number, b: number) => [number, number, number];
+export const preptwin_add_scale: (a: number) => number;
+export const preptwin_add_slicer: (a: number, b: number) => [number, number, number];
+export const preptwin_mixer_fields: () => [number, number];
+export const preptwin_mixer_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+export const preptwin_mixer_set: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+export const preptwin_mixer_unload: (a: number, b: number) => [number, number, number, number];
+export const preptwin_new: () => number;
+export const preptwin_processor_fields: () => [number, number];
+export const preptwin_processor_load: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+export const preptwin_processor_switch: (a: number, b: number, c: number) => [number, number];
+export const preptwin_processor_unload: (a: number, b: number) => [number, number, number, number];
+export const preptwin_scale_fields: () => [number, number];
+export const preptwin_scale_place: (a: number, b: number, c: number, d: number) => [number, number];
+export const preptwin_scale_remove: (a: number, b: number, c: number) => [number, number];
+export const preptwin_scale_tare: (a: number, b: number) => [number, number];
+export const preptwin_slicer_fields: () => [number, number];
+export const preptwin_slicer_pass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
+export const preptwin_slicer_switch: (a: number, b: number, c: number) => [number, number];
+export const preptwin_step_mixer: (a: number, b: number, c: number) => [number, number, number, number];
+export const preptwin_step_processor: (a: number, b: number, c: number) => [number, number, number, number];
+export const preptwin_step_scale: (a: number, b: number, c: number) => [number, number, number, number];
+export const preptwin_step_slicer: (a: number, b: number, c: number) => [number, number, number, number];
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __externref_table_dealloc: (a: number) => void;
+export const __externref_drop_slice: (a: number, b: number) => void;
+export const __wbindgen_free: (a: number, b: number, c: number) => void;
+export const __wbindgen_start: () => void;

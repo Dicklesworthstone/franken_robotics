@@ -14,6 +14,7 @@ const families = new Map([
   ['NSF-PREPTABLE-96', 'worktable'],
   ['NSF-VEG-PREP-SINK-48IN', 'prep-sink'],
   ['NSF-SPEEDRACK-20PAN', 'speed-rack'],
+  ['NSF-WIRE-SHELVING-48IN', 'wire-shelf'],
   ['NSF-HOOD-TYPE1-CANOPY-144IN', 'canopy'],
   ['NSF-HOOD-TYPE1-CANOPY-288IN', 'canopy'],
   ['NSF-HOOD-TYPE2-CONDENSATE', 'canopy'],
@@ -236,6 +237,7 @@ export function equipmentHardware(model, manifest) {
       continue;
     }
     if (family === 'worktable') add(spec.fixture_id + '__table', fixture);
+    if (family === 'wire-shelf') add(spec.fixture_id + '__shelves', fixture);
     if (family === 'prep-sink') add(spec.fixture_id + '__sink', fixture);
     if (family === 'canopy') add(spec.fixture_id + '__canopy', surveyedSteel(fixture));
     if (family === 'griddle') {
@@ -489,7 +491,7 @@ function instrumentScreen(built, family) {
 /** Install the same dimensioned workshop models and moving parts used by FrankenSim's cooking chapters. */
 export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
   const layer = new THREE.Group(), fixtures = new Map(), originalMeshes = new Set();
-  const worktables = new Map(), speedRacks = new Map();
+  const fixedSupports = new Map(), speedRacks = new Map();
   layer.name = 'FrankenSim kitchen-web equipment';
   scene.add(layer);
   physicalModel.updateWorldMatrix(true, true);
@@ -500,6 +502,11 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     if (!physical) throw new Error('Missing fixture for ' + spec.fixture_id);
     const [w, d, h] = spec.local_extents_m;
     const dimensions = {w, d, h};
+    if (family === 'wire-shelf') {
+      // Four wire mats at 500 mm centres; the storage socket is on the second tier.
+      const mid = spec.sockets.find(s => s.socket_id === 'pan_seat_mid').local_pos_m[2];
+      dimensions.shelfTiersM = [mid - .5, mid, mid + .5, mid + 1];
+    }
     if (family === 'griddle') dimensions.platenHeightM = spec.sockets.find(s => s.socket_id === 'pan_seat_platen').local_pos_m[2];
     if (family === 'speed-rack') {
       fixtures.set(spec.fixture_id, fitSpeedRack(physical, spec, dimensions, speedRacks));
@@ -512,11 +519,12 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     }
     // This upstream variant leaves the working pan slides empty for the real broccoli load.
     const archetype = family === 'holding' ? 'NSF-HOLDING-CABINET-EMPTY' : spec.archetype_id;
-    // The fixed tables repeat at surveyed positions. Share the donor's drawing and collision buffers.
-    const tableKey = family === 'worktable' ? [archetype, w, d, h].join('/') : null;
-    const table = tableKey && worktables.get(tableKey);
-    const built = table ? {...table.built, group: table.built.group.clone()} : buildFixture(archetype, dimensions, 2);
-    if (tableKey && !table) fitWorktable(built, w, d);
+    // Identical fixed furniture shares its drawing and collision geometry at each installed pose.
+    const supportKey = family === 'worktable' || family === 'wire-shelf'
+      ? [archetype, w, d, h, ...(dimensions.shelfTiersM ?? [])].join('/') : null;
+    const support = supportKey && fixedSupports.get(supportKey);
+    const built = support ? {...support.built, group: support.built.group.clone()} : buildFixture(archetype, dimensions, 2);
+    if (family === 'worktable' && !support) fitWorktable(built, w, d);
     physical.traverse(node => { if (node.isMesh) originalMeshes.add(node); });
     // The manifest glTF and the workshop express the same fixture frame (+Y up, +Z out).
     layer.add(built.group);
@@ -566,16 +574,16 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
       contactTriangles = fitContactHardware(physical, [built.group], null);
       if (!contactTriangles) throw new Error('Missing drainboard, basin or faucet on ' + spec.fixture_id);
     }
-    if (tableKey) {
-      if (table) {
-        physical.geometry = table.geometry;
-        contactTriangles = table.contactTriangles;
+    if (supportKey) {
+      if (support) {
+        physical.geometry = support.geometry;
+        contactTriangles = support.contactTriangles;
       } else {
-        // The GLB has one owner for the entire table. Use the actual rolled lip, top sheet,
-        // leg gussets, feet and undershelf. Empty space between them stays traversable.
+        // The GLB has one owner for the entire fixture. Wire spacing and the
+        // clearances under a shelf or tabletop remain the open space in the drawing.
         contactTriangles = fitContactHardware(physical, [built.group], null);
-        if (!contactTriangles) throw new Error('No worktable solids on ' + spec.fixture_id);
-        worktables.set(tableKey, {built, geometry: physical.geometry, contactTriangles});
+        if (!contactTriangles) throw new Error('No support surfaces on ' + spec.fixture_id);
+        fixedSupports.set(supportKey, {built, geometry: physical.geometry, contactTriangles});
       }
     }
     if (family !== 'griddle') for (const joint of moving) contactTriangles += doorPull(joint, spec, family);
@@ -614,7 +622,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     time += step;
     for (const [id, item] of fixtures) {
       const {family, built, active} = item;
-      if (family === 'worktable' || family === 'prep-sink' || family === 'speed-rack' || family === 'canopy') continue;
+      if (family === 'worktable' || family === 'wire-shelf' || family === 'prep-sink' || family === 'speed-rack' || family === 'canopy') continue;
       const reading = thermal?.[family];
       const state = reading?.fixture === id ? reading : undefined;
       item.display?.(state);

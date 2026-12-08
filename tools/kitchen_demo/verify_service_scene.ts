@@ -148,7 +148,8 @@ try {
     "griddle-48-1", "holding-cab-1", "holding-cab-2", "holding-cab-3", "hood-hotline-24ft", "hood-kettle-12ft", "hood-type2-dish",
     "preptable-prep-1", "preptable-prep-2",
     "preptable-prep-3", "preptable-prep-4", "preptable-prep-5", "preptable-prep-6", "preptable-staging-scale",
-    "range-6b-1", "range-6b-2", "speedrack-1", "speedrack-2", "speedrack-3", "speedrack-4",
+    "range-6b-1", "range-6b-2", "shelving-cold-1", "shelving-cold-2", "shelving-pack-1", "shelving-pack-2",
+    "speedrack-1", "speedrack-2", "speedrack-3", "speedrack-4",
     "speedrack-5", "speedrack-6", "speedrack-7", "speedrack-8", "veg-sink-prep-1",
     "walkin-cooler-14x16", "walkin-freezer-10x14",
   ]);

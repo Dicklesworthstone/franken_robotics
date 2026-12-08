@@ -35,7 +35,10 @@ function source(path) {
   for (const option of stock) {
     if (input.split(option).length !== 2) throw new Error('Unexpected donor cold-room stock option: ' + option);
   }
-  return input.replace(stock[0], 'stock: null, fill:').replace(stock[1], 'stock: null, fill:');
+  const pantry = 'wireShelving(s, e.w, e.d, e.h, { stock, fill: 0.8, seed: 11 });';
+  if (input.split(pantry).length !== 2) throw new Error('Unexpected donor pantry shelf installation');
+  return input.replace(stock[0], 'stock: null, fill:').replace(stock[1], 'stock: null, fill:')
+    .replace(pantry, 'wireShelving(s, e.w, e.d, e.h, { stock: e.shelfTiersM ? undefined : stock, tiers: e.shelfTiersM, fill: 0.8, seed: 11 });');
 }
 const result = await esbuild.build({
   stdin: {

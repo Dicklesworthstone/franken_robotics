@@ -9571,7 +9571,7 @@ function bakeLoad(s, kind, w, d, seed) {
 }
 var shelving = (s, e) => {
   const stock2 = [0, 1, 2].map((i) => s.joint(`stock_${i}`, [0, 0, 0]));
-  wireShelving(s, e.w, e.d, e.h, { stock: stock2, fill: 0.8, seed: 11 });
+  wireShelving(s, e.w, e.d, e.h, { stock: e.shelfTiersM ? void 0 : stock2, tiers: e.shelfTiersM, fill: 0.8, seed: 11 });
   return (b) => ({
     set: (name, v) => {
       if (name === "stock") for (let i = 0; i < 3; i++) {

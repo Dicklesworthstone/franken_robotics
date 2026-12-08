@@ -205,6 +205,49 @@ test("the prep sink retains its pitched receiving steel, open bowl, physical dra
   expect(hits(.335, .448, 1.055)[0]).toBeCloseTo(1.052, 3);
 });
 
+test("a falling 3 mm probe hits wire at the pantry pickup level and clears the space between wires", async () => {
+  const assets = new URL("../static/kitchen/", import.meta.url), model = room.clone(true);
+  const manifest = await Bun.file(new URL("assets/commissary_catering_3200.scene3d.v1.json", assets)).json();
+  const pack = await new GLTFLoader().parseAsync(await Bun.file(new URL("fixtures/equipment_contacts.glb", assets)).arrayBuffer(), "");
+  const targets = installEquipmentContacts(model, manifest, pack.scene) as Map<string, Mesh>;
+  const shelves = [...targets.keys()].filter(key => key.endsWith("__shelves"));
+  expect(shelves).toHaveLength(4);
+  const wireX = .022 + 17 * .0254, gapX = wireX + .0254 / 2;
+  const ray = new Raycaster();
+  ray.layers.set(31);
+  ray.far = .08;
+  model.updateMatrixWorld(true);
+  for (const name of shelves) {
+    const shelf = targets.get(name)!;
+    const spec = manifest.fixtures.find((f: {gltf_node: string}) => f.gltf_node === shelf.name);
+    const pickup = spec.sockets.find((s: {socket_id: string}) => s.socket_id === "pan_seat_mid").local_pos_m[2];
+    for (const offset of [-.5, 0, .5, 1]) {
+      const tier = pickup + offset;
+      const hits = (x: number) => {
+        ray.set(shelf.localToWorld(new Vector3(x, tier + .04, -.231)), new Vector3(0, -1, 0));
+        return ray.intersectObject(shelf, false);
+      };
+      const top = shelf.worldToLocal(hits(wireX)[0]!.point).y;
+      expect(Math.abs(top - tier)).toBeLessThan(.0006);
+      expect(hits(gapX)).toHaveLength(0);
+    }
+  }
+  const fixture = targets.get("shelving-pack-1__shelves")!.clone(), group = new Group();
+  group.add(fixture);
+  const world = new SpatialContactWorld();
+  world.addFixturesFromGltf(group);
+  world.registerAgent(vesselAgentDef("probe", [0, 0, 0], [{kind: "sphere", c: [0, 0, 0], r: .003}]));
+  function fall(x: number) {
+    const pose = (height: number) => {
+      const p = fixture.localToWorld(new Vector3(x, height, -.231));
+      return kitchenLocalPoseFromThreeMatrix(new Matrix4().makeTranslation(p.x, p.y, p.z));
+    };
+    return world.resolve([{id: "probe", root: {from: pose(.78), to: pose(.67)}, links: {}}]).agents.get("probe")!;
+  }
+  expect(fall(wireX).contacts.some(hit => hit.b.fixture === fixture.name)).toBe(true);
+  expect(fall(gapX).fraction).toBe(1);
+});
+
 test("the four griddle zones share the fitted pan seat and the drawer pull stays on its own slide", async () => {
   const model = room.clone(true), assets = new URL("../static/kitchen/", import.meta.url);
   const manifest = await Bun.file(new URL("assets/commissary_catering_3200.scene3d.v1.json", assets)).json();

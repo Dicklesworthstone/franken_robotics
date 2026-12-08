@@ -1,4 +1,4 @@
-import {Box3, BufferGeometry, Group, InstancedMesh, Matrix4, Mesh, Object3D, Quaternion, TorusGeometry, Triangle, Vector3} from "three";
+import {Box3, BufferGeometry, Group, InstancedMesh, Line3, Matrix4, Mesh, Object3D, Quaternion, TorusGeometry, Triangle, Vector3} from "three";
 import {cupProfile, type MealUtensil} from "./meal_utensils";
 import {bowlAperture, type ServingVessels} from "./serving_ladle";
 
@@ -17,6 +17,7 @@ const rimRadius = cupProfile[cupProfile.length - 1]![0], cupDepth = cupProfile[c
 // Nominal kinetic friction of oily cooked pasta on steel; the measured cup wall still holds an upright scoop.
 const steelFriction = 0.18;
 const foodFriction = 0.32;
+export const pastaPourRoll = 1.9;
 type Piece = {
   p: Vector3; v: Vector3; q: Quaternion; kg: number; layer: number;
   state: "held" | "air" | "dish" | "spill"; bowl: number;
@@ -171,6 +172,7 @@ export class ServingPasta {
   private taken = 0;
   private spilled = 0;
   private lastScoop = -Infinity;
+  private pourStroke?: Line3;
   lastLanding?: {bowl: number; world: Vector3};
 
   constructor(tool: MealUtensil, private readonly vessels: () => ServingVessels, private readonly cooked: InstancedMesh) {
@@ -197,10 +199,47 @@ export class ServingPasta {
     this.pieces.length = this.surfaces.length = this.bowls.length = 0;
     this.dishes.fill(0); this.taken = this.spilled = this.piecesPerKg = 0; this.prior = undefined; this.lastScoop = -Infinity;
     this.lastLanding = undefined;
+    this.pourStroke = undefined;
     this.held.count = this.airborne.count = this.outside.count = 0; this.held.removeFromParent();
   }
 
   get active() { return this.taken > 0; }
+
+  /** Choose a stroke over the lowest occupied part of the dish once per loaded ladle. */
+  servingOffset(ordinal: number, sweepRadius: number, released: number) {
+    if (!this.pourStroke) {
+      const bowl = Math.min(this.dishes.length - 1, Math.floor(ordinal / 5));
+      const deposited = this.pieces.filter(p => p.state === "dish" && p.bowl === bowl && p.rest)
+        .map(p => new Vector3().setFromMatrixPosition(p.rest!.local));
+      const sector = 2 * Math.PI / 5, facets = this.bowls[bowl]!.segments;
+      // The rolling cup passes a noodle over a strip as wide as the projected
+      // steel mouth in the roll plane, extended by the physical elbow radius.
+      const width = rimRadius * Math.abs(Math.cos(pastaPourRoll)) + this.radius;
+      const edge = (a: number) => new Vector3(sweepRadius * Math.cos(a), 0, sweepRadius * Math.sin(a));
+      let bestPeak = Infinity, bestFill = Infinity;
+      const under = new Vector3(), closest = new Vector3();
+      for (let i = 0; i < facets; i++) {
+        const angle = ordinal % 5 * sector + i * 2 * Math.PI / facets;
+        const path = new Line3(edge(angle), edge(angle + sector));
+        let peak = 0, fill = 0;
+        for (const food of deposited) {
+          under.set(food.x, 0, food.z);
+          path.closestPointToPoint(under, true, closest);
+          const overlap = Math.max(0, 1 - under.distanceToSquared(closest) / (width * width));
+          const height = overlap * (food.y + this.radius);
+          peak = Math.max(peak, height);
+          fill += height;
+        }
+        if (peak < bestPeak || peak === bestPeak && fill < bestFill) {
+          this.pourStroke = path;
+          bestPeak = peak;
+          bestFill = fill;
+        }
+      }
+    }
+    return this.pourStroke!.at(released, new Vector3());
+  }
+
   reading(ordinal: number): ServingPastaReading {
     let heldKg = 0, airborneKg = 0;
     for (const p of this.pieces) {
@@ -220,6 +259,7 @@ export class ServingPasta {
     const count = Math.max(1, Math.round((this.taken + kg) * this.piecesPerKg) - Math.round(this.taken * this.piecesPerKg));
     if (count > this.held.instanceMatrix.count || this.pieces.length + count > this.outside.instanceMatrix.count) return false;
     this.lastScoop = time;
+    this.pourStroke = undefined;
     if (!this.bowls.length) {
       const {bowls, obstructions} = this.vessels();
       this.bowls = bowls.map(bowlAperture);

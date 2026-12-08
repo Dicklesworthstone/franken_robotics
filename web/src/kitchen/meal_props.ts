@@ -376,9 +376,9 @@ export class MealProps {
     this.root.add(this.family);
     const familyRim=bowlAperture(this.bowls[0]!.soup);
     const elbow=this.pastaDrain.cookedElbows.geometry.parameters;
-    // Keep the full ladle mouth and a leading elbow inside the ceramic as the cook rolls the cup.
-    const pastaSpread=Math.max(0,familyRim.radius*Math.cos(Math.PI/familyRim.segments)
-      -cupProfile[cupProfile.length-1]![0]-2*(elbow.radius+elbow.tube));
+    // The faceted rim's inradius must contain the ladle mouth plus the outer radius of a noodle at its edge.
+    const bowlInradius=familyRim.radius*Math.cos(Math.PI/familyRim.segments);
+    const pastaSpread=Math.max(0,bowlInradius-cupProfile[cupProfile.length-1]![0]-(elbow.radius+elbow.tube));
     // The board occupies x 4.400–5.010 m. The remaining 238 mm of bare steel
     // on its left supports the whole stand and keeps the family receivers free.
     const rackPoint=new Object3D();this.place(rackPoint,stations.pass,-1.620,-0.025);
@@ -427,16 +427,13 @@ export class MealProps {
         // midpoint can push the outside of the palm through the other flange.
         return stance.addScaledVector(tangent,phase==="pour"?-0.12:-0.10);
       },
-      foodPoint:(job,c,ordinal,receiving)=>{
+      foodPoint:(job,c,ordinal,receiving,releasedFraction=0)=>{
         if(job==="knife")return this.whole.getObjectByName("carrot-on-board")!.localToWorld(new Vector3(0,-0.046,0));
         if(receiving){
           const bowl=this.bowls[Math.min(4,Math.floor(ordinal/5))]!;
           if(c==="broccoli")return broccoliPourPoint(bowl.side);
-          // Five spoonfuls share one family dish. Lay successive portions around
-          // its open center instead of building one narrow column under the spout.
-          const guest=ordinal%5, angle=(guest-1)*Math.PI/2;
-          const spread=c==="pasta"&&guest?pastaSpread:0;
-          const point=bowl.soup.localToWorld(new Vector3(spread*Math.cos(angle),0.148,spread*Math.sin(angle)));
+          const target=c==="pasta"?this.tools.pasta.servingOffset(ordinal,pastaSpread,releasedFraction):new Vector3();
+          const point=bowl.soup.localToWorld(target.setY(0.148));
           // The chef reaches across the pans to the rear row. Keep the rolled
           // handle and the underside of the P50 hand above their real flanges.
           const steel=this.cargo.get(c==="soup"?"soup-pan":"pasta-pan")!;

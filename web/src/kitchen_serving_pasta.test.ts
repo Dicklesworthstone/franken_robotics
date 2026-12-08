@@ -79,6 +79,7 @@ for (const moved of [false, true]) {
     let packet = fleet.snapshot(), peakHeld = 0, peakAir = 0, sawMovingSteel = false, shifted = false;
     const bowlFloorY = bowl.getWorldPosition(new Vector3()).y;
     let minY = Infinity, maxY = -Infinity, frames = 0, closestTubes = Infinity;
+    let firstDischargingRim: Vector3 | undefined, spreadM = 0;
     for (let tick = 0; tick < 30 / dt; tick++) {
       cell.beforeStep(dt, packet);
       packet = fleet.step(dt, {source:"idle",frame_seq:0,latency_ms:0,collision_risk:0,steering_rad:0,accel_mps2:0,speed_mps:0});
@@ -95,6 +96,11 @@ for (const moved of [false, true]) {
       expect(props.pastaDrain.cookedElbows.count + (held?.count ?? 0) + flight.count + cooked.count).toBe(sourceCount);
       if (flight.count > 1) closestTubes = Math.min(closestTubes,flightClearance(flight));
       peakHeld = Math.max(peakHeld, r.heldKg); peakAir = Math.max(peakAir, r.airborneKg);
+      if (bowls > 0 && r.heldKg > 0) {
+        const at = bowl.worldToLocal(rim.getWorldPosition(new Vector3()));
+        firstDischargingRim ??= at;
+        spreadM = Math.max(spreadM, Math.hypot(at.x - firstDischargingRim.x, at.z - firstDischargingRim.z));
+      }
       if (r.heldKg > 0) {
         expect(held?.geometry).toBe(cooked.geometry);
         expect(held!.count).toBeGreaterThan(0);
@@ -135,6 +141,10 @@ for (const moved of [false, true]) {
       expect(receipt.spilledKg).toBeCloseTo(stock / 25, 8);
       expect(batch.servingPastaSpilledHeatJ).toBeGreaterThan(0);
     } else {
+      // The gripped outlet moves by more than a whole macaroni diameter while
+      // some of this spoonful is in the dish and some is still in the steel.
+      const {radius, tube} = flight.geometry.parameters;
+      expect(spreadM).toBeGreaterThan(2 * (radius + tube));
       expect(batch.portionsServed("pasta")).toBe(1);
       expect(receipt.spilledKg).toBe(0);
       expect(batch.dishes[0]!.pastaKg).toBeCloseTo(stock / 25, 8);

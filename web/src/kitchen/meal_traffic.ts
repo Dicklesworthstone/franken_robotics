@@ -815,7 +815,8 @@ export class MealTraffic {
         const {firm, movable} = this.routeZones(t);
         const around = this.search(t, t.goal, firm.concat(movable), []);
         if (around && (!this.movable(other) || around.length <= pathLength(this.ahead(t)) + DETOUR_SLACK_M)) {
-          this.setPlan(t, "go", around.route, null, `around ${other.agent.id}`);
+          const detour = t.agent.kind === "robot" && other.agent.kind === "person" && other.agent.activity === "idle";
+          this.setPlan(t, detour ? "detour" : "go", around.route, null, `around ${other.agent.id}`);
           return;
         }
       }
@@ -1237,9 +1238,14 @@ export class MealTraffic {
     const short = t.agent.kind === "robot" ? stopRadius(t.agent) : 0;
     if (short > 0) avoid = avoid.map(z => zone(z.owner, z.inflate + short, z.hull, z.path));
     const offNarrow = avoid.length > 0 || near !== undefined;
+    // A robot can be sent on a new heading from a yielding bay. Its extremities
+    // must clear the fixtures throughout that turn, including the docking tolerance.
+    const turn = t.agent.kind === "robot" && avoid.length > 0 && !near
+      ? {halfX: r + SEPARATION_DOCK_M, halfY: r + SEPARATION_DOCK_M} : undefined;
     const ok = (i: number) => {
       if (offNarrow && this.narrow[i]) return false;
       const p = this.center(i);
+      if (turn && !this.walk.clear(p, p, turn)) return false;
       if (minClearance(p, avoid, 0) < 0 || minClearance(p, rootAvoid, 0) < 0) return false;
       return this.standable(t, p, hard) && this.footprintClear(t, p, avoid);
     };

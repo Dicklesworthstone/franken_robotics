@@ -1,5 +1,64 @@
-import {BufferGeometry, Matrix4, Mesh, Object3D, Vector3} from 'three';
+import {BufferAttribute, BufferGeometry, Matrix4, Mesh, Object3D, StaticDrawUsage, Vector3} from 'three';
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {geometryLayout, sameGeometry} from './robot_batches';
+
+function fixedAttribute(attribute: unknown): attribute is BufferAttribute {
+  if (!(attribute instanceof BufferAttribute) || attribute.usage !== StaticDrawUsage || attribute.version !== 0 ||
+      !Array.isArray(attribute.updateRanges) || attribute.updateRanges.length || attribute.onUploadCallback !== BufferAttribute.prototype.onUploadCallback ||
+      'isInstancedBufferAttribute' in attribute || 'isStorageBufferAttribute' in attribute ||
+      'isStorageInstancedBufferAttribute' in attribute) return false;
+  const array = attribute.array;
+  return ArrayBuffer.isView(array) && array.buffer instanceof ArrayBuffer && !array.buffer.resizable &&
+    Number.isSafeInteger(attribute.itemSize) && attribute.itemSize > 0 && attribute.itemSize <= 16 && Number.isSafeInteger(attribute.count) &&
+    attribute.count > 0 && array.length === attribute.count * attribute.itemSize;
+}
+
+function sameGeometryObject(a: BufferGeometry, b: BufferGeometry) {
+  return a.constructor === BufferGeometry && b.constructor === BufferGeometry && a.name === b.name &&
+    !Reflect.ownKeys(a.userData).length && !Reflect.ownKeys(b.userData).length &&
+    !('_listeners' in a || '_listeners' in b || 'boundsTree' in a || 'boundsTree' in b) &&
+    (a.boundingBox === b.boundingBox || (a.boundingBox && b.boundingBox && a.boundingBox.equals(b.boundingBox))) &&
+    (a.boundingSphere === b.boundingSphere || (a.boundingSphere && b.boundingSphere && a.boundingSphere.equals(b.boundingSphere)));
+}
+
+/** Pool the finished rigid material bins of the chassis and pivots published by FrankenSim's Shop.build. */
+export function shareEquipmentChassisBuffers(fixtures: Iterable<{family: string; built?: {group: Object3D; joints?: ReadonlyMap<string, Object3D>}}>) {
+  const candidates = new Map<string, BufferGeometry[]>();
+  for (const {family, built} of fixtures) {
+    if (!built || (family !== 'range' && family !== 'combi' && family !== 'holding')) continue;
+    // A registered hinge moves its whole drawing. Its solid vertices never animate; extras have their own nested groups.
+    const rigidParts = [built.group, ...(built.joints?.values() ?? [])];
+    for (const mesh of rigidParts.flatMap(part => part.children)) {
+      if (!(mesh instanceof Mesh) || mesh.constructor !== Mesh || mesh.children.length || mesh.name ||
+          Array.isArray(mesh.material) || mesh.material.transparent) continue;
+      const geometry: BufferGeometry = mesh.geometry;
+      const position = geometry.getAttribute('position');
+      if (!fixedAttribute(position) || position.itemSize !== 3 || 'isInstancedBufferGeometry' in geometry || geometry.indirect ||
+          geometry.morphTargetsRelative || !Object.values(geometry.attributes).every(a => fixedAttribute(a) && a.count === position.count)) continue;
+      const index = geometry.index;
+      if (index && (!fixedAttribute(index) || index.itemSize !== 1 || index.normalized ||
+          !(index.array instanceof Uint16Array || index.array instanceof Uint32Array) || index.array.some(i => i >= position.count))) continue;
+      const layout = geometryLayout(geometry);
+      if (!layout) continue;
+      const matches = candidates.get(layout);
+      if (!matches) {
+        candidates.set(layout, [geometry]);
+        continue;
+      }
+      const donor = matches.find(source => sameGeometry(source, geometry));
+      if (!donor) {
+        matches.push(geometry);
+      } else if (donor !== geometry && sameGeometryObject(donor, geometry)) {
+        // The native GPU caches its immutable draw allocations by geometry as well as by shader.
+        mesh.geometry = donor;
+      } else if (donor !== geometry) {
+        // Preserve distinct bounds, geometry metadata and callbacks while sharing only the upload histories.
+        for (const name of Object.keys(geometry.attributes)) geometry.setAttribute(name, donor.getAttribute(name));
+        geometry.setIndex(donor.index);
+      }
+    }
+  }
+}
 
 /** Bake stationary opaque kitchen primitives into material batches, keeping moving subtrees and sightline culling. */
 export function batchStaticMeshes(root: Object3D, movingRoots: Object3D[] = []) {

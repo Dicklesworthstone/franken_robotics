@@ -20,7 +20,7 @@ import {
 } from './lie_fleet';
 import {FpvWorldModel, type WmPrediction} from './badas_edge';
 import {CLIP_FRAMES, FRAME_PERIOD_S, OPTICAL_STEP_S, CrewCameras, WeightedCamera, encodeCameraRgb, fixedMechanicsSteps, type AppliedPrediction, type CameraExposure, type CrewCamera, type WorkerMode} from './weighted_camera';
-import {batchStaticMeshes} from './static_meshes';
+import {batchStaticMeshes, shareEquipmentChassisBuffers} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
 import {ServiceContacts} from './meal_contacts';
@@ -766,7 +766,7 @@ function drawFrictionCone(robot: RobotPacket | undefined) {
     bumperN > 6
       ? `CONTACT ${bumperN.toFixed(0)} N`
       : slip > 0.02
-        ? `SLIP ${(slip * 100).toFixed(0)}% (µ=${mu.toFixed(2)})`
+        ? `TRACTION LOSS ${(slip * 100).toFixed(0)}% (µ=${mu.toFixed(2)})`
         : `µ=${mu.toFixed(2)} · Util ${(util * 100).toFixed(0)}%`,
     cx,
     h - 10,
@@ -1051,7 +1051,7 @@ function updateHud(now: number) {
     shieldEl.textContent = `HIT ${bumperN.toFixed(0)}N`;
     shieldEl.style.color = '#ff695d';
   } else if (slipNow > 0.03) {
-    shieldEl.textContent = `SKID ${(slipNow * 100).toFixed(0)}%`;
+    shieldEl.textContent = `LOSS ${(slipNow * 100).toFixed(0)}%`;
     shieldEl.style.color = '#f2c37f';
   } else if (robot?.wm_fusion?.shield_active) {
     shieldEl.textContent = `GUARD ${(robot.wm_fusion.speed_scale * 100).toFixed(0)}%`;
@@ -1177,7 +1177,7 @@ function updateHud(now: number) {
       'friction-val',
       bumperN > 5
         ? `µ=${robot.mechanics.contact.mu_floor.toFixed(2)} · HIT ${bumperN.toFixed(0)}N`
-        : `µ=${robot.mechanics.contact.mu_floor.toFixed(2)} · ${(robot.mechanics.contact.slip_ratio * 100).toFixed(0)}% slip`,
+        : `µ=${robot.mechanics.contact.mu_floor.toFixed(2)} · ${(robot.mechanics.contact.slip_ratio * 100).toFixed(0)}% traction loss`,
     );
 
     const lin = robot.velocity.linear_mps;
@@ -1893,6 +1893,7 @@ async function start() {
   const props = kitchen.scene.getObjectByName('commissary_rich_props');
   const serviceContacts = new ServiceContacts(kitchen.model,kitchen,props,kitchen.manifest.fixtures);
   kitchen.equipment?.prepareContacts();
+  if (kitchen.equipment) shareEquipmentChassisBuffers(kitchen.equipment.fixtures.values());
   batchStaticMeshes(kitchen.model, kitchen.doors.map(({door}: {door: THREE.Object3D}) => door));
   if (props) batchStaticMeshes(props);
   // The scene also contains the shared robot CAD, cooks and cookware by renderer initialization.

@@ -227,6 +227,7 @@ export class MealWorkcell {
         () => this.options.onShowPass?.(this.stations.pass),
         (id) => this.options.onShowStation?.(this.stations[id]),
         () => this.props.soupAdditions.snapshot().firstWater,
+        () => this.contacts.applianceHeat(),
       );
     }
     options.scene.add(props.root);
@@ -1437,7 +1438,8 @@ export class MealWorkcell {
     const traffic = this.traffic?.plan(worker.id, worker.position, trafficApron ?? point, yaw);
     // A cleared reservation resumes the worker's own approach. In particular the
     // P95 cook and a loaded arm dog need wider static aisles than the bare traffic map.
-    const decision = traffic?.waitFor ? trafficDispatch(traffic, worker.position) : undefined;
+    const decision = traffic && (traffic.waitFor || traffic.state === "detour")
+      ? trafficDispatch(traffic, worker.position) : undefined;
     const dispatchKey = routeKey + "/" + (traffic?.revision ?? 0);
     const bay = this.yieldBays.get(worker.id);
     if (bay && (assignment || !traffic?.waitFor)) {
@@ -2599,6 +2601,7 @@ export class MealWorkcell {
       servingPasta: b.pastaAtPass,
       passHeatJ: b.soup.passHeatJ + b.pasta.passHeatJ + b.side.passHeatJ,
       temperaturesC: { soup: b.soup.temperatureC, pasta: b.pasta.temperatureC },
+      cabinets: this.contacts.applianceHeat(),
       appliances: this.equipmentState(),
       lab: this.lab,
       side: b.menu === "soup-and-broccoli"

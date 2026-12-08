@@ -10,7 +10,7 @@ import type { Archetype } from '../figures/archetypes';
 import * as figArchetypes from '../figures/archetypes';
 import { makers, TROT, type Body } from '../figures/bodies';
 import { envelope, frames, ownPlace, placed } from '../figures/envelope';
-import { G1_GAIT, g1Legs } from '../figures/g1';
+import { G1_GAIT, g1Card, g1Legs } from '../figures/g1';
 import { G1_LINKS } from '../figures/g1_model';
 import { OPTIMUS_GAIT, optimusCard } from '../figures/optimus';
 import { QUAD_ARM } from '../figures/quad-arm';
@@ -396,21 +396,35 @@ function buildSpec(a: Archetype & { of?: string }): ArchetypePhysicsSpec {
     'diff-drive': 16.0,
     'snake-crawler': 12.5,
   };
-  const mass = a.id === 'optimus' ? optimusCard.massKg : (massMap[a.id] ?? massMap[archClass] ?? 22.0);
-  const izz = a.id === 'optimus' ? optimusCard.inertiaYaw : Math.max(0.45, 0.24 * mass * (wheelB * wheelB + trackW * trackW));
-  const nominal = a.id === 'optimus' ? optimusCard.nominalSpeed : body.speed > 0.05 ? body.speed : 0.65;
+  const mass = a.id === 'optimus' ? optimusCard.massKg : a.id === 'g1' ? g1Card.massKg : (massMap[a.id] ?? massMap[archClass] ?? 22.0);
+  const izz =
+    a.id === 'optimus'
+      ? optimusCard.inertiaYaw
+      : a.id === 'g1'
+        ? g1Card.inertiaYaw
+        : Math.max(0.45, 0.24 * mass * (wheelB * wheelB + trackW * trackW));
+  const nominal =
+    a.id === 'optimus'
+      ? optimusCard.nominalSpeed
+      : a.id === 'g1'
+        ? g1Card.nominalSpeed
+        : body.speed > 0.05
+          ? body.speed
+          : 0.65;
   const maxSpeed =
     a.id === 'optimus'
       ? optimusCard.maxSpeed
-      : motionClass === 'ackermann'
-        ? 1.15
-        : motionClass === 'holonomic'
-          ? 1.05
-          : archClass === 'humanoid' || archClass === 'quad-mammal' || archClass === 'wheel-leg'
+      : a.id === 'g1'
+        ? g1Card.maxSpeed
+        : motionClass === 'ackermann'
+          ? 1.15
+          : motionClass === 'holonomic'
             ? 1.05
-            : archClass === 'snake-crawler'
-              ? 0.72
-              : 0.92;
+            : archClass === 'humanoid' || archClass === 'quad-mammal' || archClass === 'wheel-leg'
+              ? 1.05
+              : archClass === 'snake-crawler'
+                ? 0.72
+                : 0.92;
   const maxOmega =
     motionClass === 'ackermann'
       ? 1.45
@@ -427,8 +441,19 @@ function buildSpec(a: Archetype & { of?: string }): ArchetypePhysicsSpec {
         : motionClass === 'tracked'
           ? 0.075
           : 0.095;
-  const stallTorque = a.id === 'optimus' ? optimusCard.actuators['rotary-110']!.rated : clamp(mass * 0.72, 10, 42);
-  const comHeight = a.id === 'optimus' ? optimusCard.centreOfMassM[1] : clamp(env.height * 0.46, 0.08, 0.78);
+  const g1PeakTorque = Math.max(40, ...Object.values(g1Card.joints).map((j) => j.effort));
+  const stallTorque =
+    a.id === 'optimus'
+      ? optimusCard.actuators['rotary-110']!.rated
+      : a.id === 'g1'
+        ? g1PeakTorque
+        : clamp(mass * 0.72, 10, 42);
+  const comHeight =
+    a.id === 'optimus'
+      ? optimusCard.centreOfMassM[1]
+      : a.id === 'g1'
+        ? g1Card.centreOfMassM[1]
+        : clamp(env.height * 0.46, 0.08, 0.78);
 
   return {
     id: a.id,
@@ -439,17 +464,17 @@ function buildSpec(a: Archetype & { of?: string }): ArchetypePhysicsSpec {
     mass_kg: mass,
     inertia_zz_kgm2: izz,
     com_height_m: comHeight,
-    wheelbase_m: a.id === 'optimus' ? 0.34 : wheelB,
-    track_width_m: a.id === 'optimus' ? 0.32 : trackW,
+    wheelbase_m: a.id === 'optimus' ? 0.34 : a.id === 'g1' ? 0.28 : wheelB,
+    track_width_m: a.id === 'optimus' ? 0.32 : a.id === 'g1' ? 0.24 : trackW,
     wheel_radius_m: wheelR,
-    height_m: a.id === 'optimus' ? optimusCard.heightM : cadHull.height,
+    height_m: a.id === 'optimus' ? optimusCard.heightM : a.id === 'g1' ? g1Card.heightM : cadHull.height,
     hull_half_len_m: cadHull.halfLen,
     hull_half_wid_m: cadHull.halfWid,
     nominal_speed_mps: nominal,
     gait_period_s: a.id === 'quad-arm' ? TROT.period : body.cycle,
     max_speed_mps: maxSpeed,
     max_omega_rps: maxOmega,
-    collision_radius_m: a.id === 'optimus' ? 0.28 : Math.max(0.24, Math.min(cadHull.halfWid + 0.04, 0.42)),
+    collision_radius_m: a.id === 'optimus' ? 0.28 : a.id === 'g1' ? 0.24 : Math.max(0.24, Math.min(cadHull.halfWid + 0.04, 0.42)),
     stall_torque_nm: stallTorque,
     no_load_rad_s: (maxSpeed * 1.45) / wheelR,
     gear_ratio: motionClass === 'legged' ? 12.0 : 8.5,

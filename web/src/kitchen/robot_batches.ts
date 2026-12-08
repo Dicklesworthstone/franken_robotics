@@ -4,7 +4,7 @@ import {
 } from 'three';
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-function geometryLayout(geometry: BufferGeometry): string | undefined {
+export function geometryLayout(geometry: BufferGeometry): string | undefined {
   if (geometry.groups.length || Object.keys(geometry.morphAttributes).length ||
       geometry.drawRange.start !== 0 || geometry.drawRange.count !== Infinity) return;
   const attributes = Object.entries(geometry.attributes).sort(([a], [b]) => a.localeCompare(b));
@@ -26,12 +26,21 @@ function sameBytes(left: BufferAttribute, right: BufferAttribute): boolean {
   return true;
 }
 
-// Candidates already share the layout. Confirm every vertex and index bit before sharing geometry.
-function sameGeometry(a: BufferGeometry, b: BufferGeometry): boolean {
+function sameAttribute(left: BufferAttribute, right: BufferAttribute): boolean {
+  return left.constructor === right.constructor && left.array.constructor === right.array.constructor &&
+    left.name === right.name && left.itemSize === right.itemSize && left.count === right.count &&
+    left.normalized === right.normalized && left.gpuType === right.gpuType && sameBytes(left, right);
+}
+
+// A layout is only a bucket key. Confirm every vertex and index bit before sharing buffers.
+export function sameGeometry(a: BufferGeometry, b: BufferGeometry): boolean {
   if (a === b) return true;
-  if (a.index && b.index && !sameBytes(a.index, b.index)) return false;
-  return Object.keys(a.attributes).every(name => sameBytes(
-    a.getAttribute(name) as BufferAttribute, b.getAttribute(name) as BufferAttribute));
+  if (Boolean(a.index) !== Boolean(b.index) || (a.index && b.index && !sameAttribute(a.index, b.index))) return false;
+  const attributes = Object.entries(a.attributes);
+  return attributes.length === Object.keys(b.attributes).length && attributes.every(([name, left]) => {
+    const right = b.getAttribute(name);
+    return left instanceof BufferAttribute && right instanceof BufferAttribute && sameAttribute(left, right);
+  });
 }
 
 /** Each rigid part keeps one joint with weight one. The scene still owns the original CAD and collision shapes. */

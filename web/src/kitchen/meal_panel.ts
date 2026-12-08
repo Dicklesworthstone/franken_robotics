@@ -26,6 +26,7 @@ export class ServicePanel {
     showPass: () => void,
     showStation: (station: Station) => void,
     private readonly readFiller: () => SoupAdditionReceipt,
+    private readonly readCabinets: () => { steamOn: boolean; holdingOn: boolean },
   ) {
     this.start.disabled = false;
     this.start.onclick = () =>
@@ -196,6 +197,16 @@ export class ServicePanel {
     if (stock.beansKg > 0) metric("Beans added", `${stock.beansKg.toFixed(3)} kg`);
     if (batch.menu === "soup-and-broccoli") {
       metric("Lemon broccoli", `${batch.side.stage} · ${batch.side.temperatureC.toFixed(1)} °C`);
+      if (batch.side.stage === "steaming") {
+        metric(
+          "Combi steam",
+          this.readCabinets().steamOn
+            ? `${elapsed(batch.side.steamSeconds)} applied`
+            : "Waiting for door seal",
+        );
+      } else if (batch.side.stage === "holding") {
+        metric("Holding cabinet", this.readCabinets().holdingOn ? "Door sealed" : "Door open");
+      }
     }
     const cuts = batch.cutting.snapshot();
     if (cuts.last) {
@@ -209,11 +220,17 @@ export class ServicePanel {
     metric("Active labour", `${elapsed(batch.humanWorkS)} human · ${elapsed(batch.robotWorkS)} robot`);
     if (batch.startAt === "pass" || batch.lots["soup-pan"].at === "pass" || batch.finished) {
       metric("Portions served", components.map((c) => `${batch.portionsServed(c)}/25 ${c}`).join(" · "));
+      const soup = batch.soupAtPass;
       const pasta = batch.pastaAtPass;
       if (pasta) {
         const grams = (kg: number) => (1000 * kg).toFixed(1) + " g";
         const caught = pasta.settledKgByBowl.reduce((total, kg) => total + kg, 0);
         metric("Serving macaroni", `${grams(pasta.heldKg)} in ladle · ${grams(pasta.airborneKg)} in flight · ${grams(caught)} in bowls · ${grams(pasta.spilledKg)} spilled`);
+      }
+      if (soup.kgPerGuest > 0) {
+        metric("Family soup share", `${(soup.kgPerGuest * 1000).toFixed(1)} g per guest · 5 guests per bowl`);
+        metric("At 8½ oz by weight", `${soup.adultPortionsByWeight} adult portions from the finished batch`);
+        if (soup.landedKg || soup.spilledKg) metric("Ladled at the pass", `${soup.landedKg.toFixed(3)} kg in bowls · ${soup.spilledKg.toFixed(3)} kg spilled`);
       }
     }
     metric("Swept contacts this step", String(contactCount));

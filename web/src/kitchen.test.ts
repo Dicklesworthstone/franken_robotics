@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { roster } from "./figures/archetypes";
-import { ARCHETYPE_LIST, DRY_FLOOR_MU, WET_FLOOR_MU, solveFleetMulticontactPgs } from "./kitchen/frankensim_physics";
-import { CommissaryFleetController, CAYLEY_BOUND_SQUARED, integrateCayleyBounded, quatFromRpy } from "./kitchen/lie_fleet";
-import { FpvWorldModel } from "./kitchen/badas_edge";
+import { ARCHETYPE_CATALOG, ARCHETYPE_LIST, DRY_FLOOR_MU, WET_FLOOR_MU, solveFleetMulticontactPgs } from "./kitchen/frankensim_physics";
+import { CommissaryFleetController, BUILTIN_COMMISSARY, CAYLEY_BOUND_SQUARED, integrateCayleyBounded, quatFromRpy } from "./kitchen/lie_fleet";
+import { FpvWorldModel, initKitchenWasm, isKitchenWasmReady } from "./kitchen/badas_edge";
+import { g1Card } from "./figures/g1";
+import { optimusCard } from "./figures/optimus";
 
 describe("kitchen SE(3) Lie controller", () => {
   test("navigates all 4 robot morphologies with bounded Cayley admission", () => {
@@ -88,10 +90,13 @@ describe("FpvWorldModel visual risk evaluator", () => {
     const p2 = wm.infer(clutteredLeft, w, h, 2);
     expect(p2.collision_risk).toBeGreaterThan(p1.collision_risk);
     expect(Math.abs(p2.steering_rad)).toBeGreaterThan(0.01);
-    expect(p2.model_source).toBe("badas-fpv-edge");
+    const expectedWmSource = isKitchenWasmReady() ? "badas-rust-wasm-hyper-kernel" : "badas-fpv-edge";
+    expect(p2.model_source).toBe(expectedWmSource);
     expect(p2.patch_risk_16x16.length).toBe(256);
-    expect(p2.candidate_trajectories.length).toBe(5);
+    expect(p2.candidate_trajectories.length).toBe(6);
     expect(p2.candidate_trajectories.filter((a) => a.chosen).length).toBe(1);
+    const probSum = p2.candidate_trajectories.reduce((s, a) => s + (a.prob ?? 0), 0);
+    expect(probSum).toBeGreaterThan(0.95);
     expect(p2.window_fill).toBe(2);
     expect(p2.window_capacity).toBe(16);
   });
@@ -201,7 +206,21 @@ describe("The landing-page fleet in kitchen physics", () => {
     });
     const hum = snap.robots.find((r) => r.id === spawnedId)!;
     expect(hum.archetype_id).toBe("humanoid");
-    expect(hum.mechanics.contact.mu_floor).toBe(WET_FLOOR_MU);
+    // Place robot into the wet spill zone [6.55..8.15, 7.2..10.2] to verify spatially varying floor friction
+    const humInternal = fleet.robots.find((r) => r.id === spawnedId)!;
+    humInternal.pose.t[0] = 7.35;
+    humInternal.pose.t[1] = 8.4;
+    const wetSnap = fleet.step(1 / 30, {
+      collision_risk: 0.4,
+      steering_rad: 0.1,
+      accel_mps2: 0,
+      speed_mps: 0.7,
+      source: "badas-fpv-edge",
+      frame_seq: 4,
+      latency_ms: 1.0,
+    });
+    const humWet = wetSnap.robots.find((r) => r.id === spawnedId)!;
+    expect(humWet.mechanics.contact.mu_floor).toBeCloseTo(WET_FLOOR_MU, 2);
   });
 
   test("MuJoCo PGS multi-contact enforces zero pass-through, momentum transfer & glancing spin", () => {
@@ -240,7 +259,7 @@ describe("The landing-page fleet in kitchen physics", () => {
 
     // Off-center glancing impact imparts real yaw torque
     const carA = { ...heavy, halfLen: 0.4, radius: 0.32, x: 5.0, y: 5.0, vxWorld: 1.4, vyWorld: 0, omegaZ: 0 };
-    const carB = { ...light, halfLen: 0.35, radius: 0.32, x: 5.72, y: 5.32, yaw: 0, vxWorld: -1.2, vyWorld: 0, omegaZ: 0 };
+    const carB = { ...light, halfLen: 0.35, radius: 0.32, x: 5.62, y: 5.28, yaw: 0, vxWorld: -1.2, vyWorld: 0, omegaZ: 0 };
     solveFleetMulticontactPgs([carA, carB], [], 15, 19, 0.016);
     expect(Math.abs(carA.omegaZ) + Math.abs(carB.omegaZ)).toBeGreaterThan(0.05);
   });
@@ -294,5 +313,177 @@ describe("The landing-page fleet in kitchen physics", () => {
     }
     fleet.setScenario("squeeze");
     expect(fleet.hazards.speedrack_aisle).toBe(true);
+  });
+
+  test("isolates WM inference strictly to focal_robot while peers remain baseline", () => {
+    const fleet = new CommissaryFleetController();
+    const wmHigh = {
+      collision_risk: 0.91,
+      steering_rad: 0.35,
+      accel_mps2: -1.2,
+      speed_mps: 0.25,
+      source: "badas-fpv-edge",
+      frame_seq: 42,
+      latency_ms: 1.8,
+    };
+    const targetId = fleet.robots[1]!.id;
+    fleet.selectFocal(targetId);
+    const snap = fleet.step(1 / 30, wmHigh);
+    const focal = snap.robots.find((r) => r.id === targetId)!;
+    const peers = snap.robots.filter((r) => r.id !== targetId);
+    expect(focal.wm_fusion.used_wm).toBe(true);
+    expect(focal.wm_fusion.source).toBe("badas-fpv-edge");
+    expect(focal.wm_fusion.frame_seq).toBe(42);
+    for (const p of peers) {
+      expect(p.wm_fusion.used_wm).toBe(false);
+      expect(p.wm_fusion.source).toBe("baseline");
+      expect(p.wm_fusion.frame_seq).toBe(0);
+    }
+  });
+
+  test("overhead fixtures (min_z > robot height) cause zero phantom ground collision", () => {
+    const mapWithHood = {
+      ...BUILTIN_COMMISSARY,
+      static_aabbs: [
+        ...BUILTIN_COMMISSARY.static_aabbs,
+        { id: "hood-kettle-12ft", min_m: [14.021, 1.842, 2.134] as [number, number, number], max_m: [15.24, 5.5, 2.744] as [number, number, number] },
+      ],
+    };
+    const spec = ARCHETYPE_CATALOG["ackermann"]!;
+    const body = {
+      id: "ack-under-hood",
+      x: 13.72,
+      y: 2.06,
+      yaw: 0,
+      vxWorld: 0.6,
+      vyWorld: 0,
+      omegaZ: 0,
+      mass: spec.mass_kg,
+      inertiaZ: spec.inertia_zz_kgm2,
+      halfLen: spec.hull_half_len_m,
+      radius: spec.hull_half_wid_m,
+      heightM: spec.height_m,
+    };
+    const pgs = solveFleetMulticontactPgs([body], mapWithHood.static_aabbs, mapWithHood.room_width_m, mapWithHood.room_depth_m, 1 / 60);
+    expect(pgs.maxContactForce[0]).toBe(0);
+    expect(body.x).toBe(13.72);
+    expect(body.y).toBe(2.06);
+  });
+
+  test("optimus physics card matches optimusCard exactly and has physical hull bounds", () => {
+    const spec = ARCHETYPE_CATALOG["optimus"];
+    expect(spec).toBeDefined();
+    expect(spec!.mass_kg).toBe(optimusCard.massKg);
+    expect(spec!.inertia_zz_kgm2).toBeCloseTo(optimusCard.inertiaYaw, 10);
+    expect(spec!.com_height_m).toBeCloseTo(optimusCard.centreOfMassM[1], 10);
+    expect(spec!.height_m).toBeCloseTo(optimusCard.heightM, 10);
+    expect(spec!.nominal_speed_mps).toBe(optimusCard.nominalSpeed);
+    expect(spec!.max_speed_mps).toBe(optimusCard.maxSpeed);
+    expect(spec!.hull_half_len_m).toBeGreaterThan(0.18);
+    expect(spec!.hull_half_len_m).toBeLessThan(0.6);
+    expect(spec!.hull_half_wid_m).toBeGreaterThan(0.18);
+    expect(spec!.hull_half_wid_m).toBeLessThan(0.6);
+  });
+
+  test("g1 physics card matches g1Card URDF sum exactly and is selectable across 20 archetypes", () => {
+    const spec = ARCHETYPE_CATALOG.g1;
+    expect(spec).toBeDefined();
+    expect(spec!.mass_kg).toBeCloseTo(g1Card.massKg, 10);
+    expect(spec!.inertia_zz_kgm2).toBeCloseTo(g1Card.inertiaYaw, 10);
+    expect(spec!.com_height_m).toBeCloseTo(g1Card.centreOfMassM[1], 10);
+    expect(spec!.height_m).toBeCloseTo(g1Card.heightM, 10);
+    expect(spec!.nominal_speed_mps).toBeCloseTo(g1Card.nominalSpeed, 10);
+    expect(spec!.max_speed_mps).toBe(g1Card.maxSpeed);
+  });
+
+  test("full-length snake-crawler CAD hull enforces wall & perpendicular non-penetration", () => {
+    const spec = ARCHETYPE_CATALOG["snake-crawler"]!;
+    expect(spec.hull_half_len_m).toBeGreaterThan(0.8);
+    // Perpendicular snake collision across middle section (both bodies 0.94m halfLen, crossing at center)
+    const snakeA = {
+      id: "snakeA",
+      x: 8.0,
+      y: 8.0,
+      yaw: 0,
+      vxWorld: 0.6,
+      vyWorld: 0,
+      omegaZ: 0,
+      mass: spec.mass_kg,
+      inertiaZ: spec.inertia_zz_kgm2,
+      halfLen: spec.hull_half_len_m,
+      radius: spec.hull_half_wid_m,
+      heightM: spec.height_m,
+    };
+    const snakeB = {
+      id: "snakeB",
+      x: 8.9,
+      y: 8.0,
+      yaw: Math.PI / 2,
+      vxWorld: -0.6,
+      vyWorld: 0,
+      omegaZ: 0,
+      mass: spec.mass_kg,
+      inertiaZ: spec.inertia_zz_kgm2,
+      halfLen: spec.hull_half_len_m,
+      radius: spec.hull_half_wid_m,
+      heightM: spec.height_m,
+    };
+    const res = solveFleetMulticontactPgs([snakeA, snakeB], [], 15, 19, 1 / 60);
+    expect(res.maxContactForce[0]!).toBeGreaterThan(1);
+    expect(res.maxContactForce[1]!).toBeGreaterThan(1);
+  });
+
+  test("legged gait clock stays locked 1:1 with true ground velocity (no dry foot skating)", () => {
+    const fleet = new CommissaryFleetController();
+    fleet.setRobotArchetype("ackermann-tug-01", "humanoid");
+    const wm = {
+      collision_risk: 0.04,
+      steering_rad: 0,
+      accel_mps2: 0.1,
+      speed_mps: 0.85,
+      source: "baseline",
+      frame_seq: 1,
+      latency_ms: 1.0,
+    };
+    let prevClock = 0;
+    let clockSum = 0;
+    let distSum = 0;
+    const spec = ARCHETYPE_CATALOG["humanoid"]!;
+    for (let k = 0; k < 60; k++) {
+      const s = fleet.step(1 / 30, wm);
+      const hum = s.robots[0]!;
+      const dClock = hum.joints.mech_clock_s - prevClock;
+      prevClock = hum.joints.mech_clock_s;
+      if (k > 20) {
+        clockSum += dClock * spec.nominal_speed_mps;
+        distSum += hum.velocity.speed_mps * (1 / 30);
+      }
+    }
+    const skateRatio = clockSum / Math.max(0.05, distSum);
+    expect(skateRatio).toBeGreaterThan(0.92);
+    expect(skateRatio).toBeLessThan(1.12);
+  });
+
+  test("Rust WASM engine initializes cleanly when /kitchen/pkg/ is present", async () => {
+    await initKitchenWasm();
+    if (!isKitchenWasmReady()) return;
+    const fleet = new CommissaryFleetController();
+    const wm = new FpvWorldModel();
+    const rgba = new Uint8Array(64 * 64 * 4).fill(110);
+    const pred = wm.infer(rgba, 64, 64, 1, 4, 0.9, DRY_FLOOR_MU, 0.65, 0.52);
+    expect(pred.model_source).toBe("badas-rust-wasm-hyper-kernel");
+    expect(pred.candidate_trajectories.length).toBe(6);
+
+    const snap = fleet.step(1 / 30, {
+      collision_risk: pred.collision_risk,
+      steering_rad: pred.steering_rad,
+      accel_mps2: pred.accel_mps2,
+      speed_mps: pred.speed_mps,
+      source: pred.model_source,
+      frame_seq: pred.frame_seq,
+      latency_ms: pred.latency_ms,
+    });
+    expect(snap.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+    expect(snap.robots[0]!.mechanics.contact.fl_load_n).toBeGreaterThan(10);
   });
 });

@@ -11,7 +11,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
   const path = "/kitchen/";
   const full = "Commissary Kitchen · FrankenRobotics";
   const description =
-    "Select any FrankenRobotics robot inside the FrankenThreeD commissary kitchen, inspect live onboard BADAS predictions, and observe bounded SE(3) Lie control and FrankenSim contact forces.";
+    "Run a family-style meal service in the FrankenThreeD commissary kitchen. Follow the cooks and robots, inspect onboard BADAS predictions, and watch SE(3) control and physical contacts.";
 
   return `<!doctype html>
 <html lang="en">
@@ -1009,7 +1009,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <div class="telem-stats-col">
             <dl class="kpi-grid">
               <div class="kpi-card"><dt>Speed</dt><dd id="speed">—</dd></div>
-              <div class="kpi-card"><dt>Shield / Slip</dt><dd id="risk">—</dd></div>
+              <div class="kpi-card" title="Collision shield force or % requested traction clipped by Coulomb saturation"><dt>Shield / Traction</dt><dd id="risk">—</dd></div>
               <div class="kpi-card"><dt>Clearance</dt><dd id="clearance">—</dd></div>
               <div class="kpi-card"><dt>||log(gₑ)||</dt><dd id="pose-error">—</dd></div>
             </dl>

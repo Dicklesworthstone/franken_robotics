@@ -434,6 +434,7 @@ try {
           completed: last.meal.completed,
           portions: last.meal.portions,
           assignments: last.meal.assignments,
+          firstWater: values.job === "soup-water" ? last.meal.soupAdditions.firstWater : undefined,
           releases: last.meal.releases,
           traffic: last.meal.traffic?.agents.map((
             a: { id: string; state: string; waitFor?: string },
@@ -541,6 +542,14 @@ try {
         Object.values(first.spilled).every((kg) => kg === 0),
       "First half cup at the kettle",
     );
+    const operator = final.meal.history.find((step: { id: string }) => step.id === "soup-water")?.worker;
+    if (final.robotArchetypes[final.robotIds.indexOf(operator)] === "g1") {
+      assert(
+        first.peakValveTravelM > 0 && first.peakFlowKgS > 0 &&
+          first.valveTravelM === 0 && first.flowKgS === 0,
+        "G1 must depress and release the metered valve",
+      );
+    }
   }
   if (values.job === "pasta-in" || values.complete && values.opening === "storage") {
     const carton = final.meal.pastaTransfer;

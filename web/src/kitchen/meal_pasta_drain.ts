@@ -1,4 +1,5 @@
 import {
+  Box3,
   BoxGeometry,
   BufferGeometry,
   CylinderGeometry,
@@ -21,10 +22,11 @@ import {
   minestroneIngredients,
   type PastaDrainMass,
 } from "./meal_service";
-import { stockpotOpening } from "./meal_pour";
+import { StockpotInlet, stockpotOpening } from "./meal_pot_filler";
 import type { PastaStockPour } from "./meal_pasta_pour";
 import {
   kitchenLocalPoseFromThreeMatrix,
+  solidGap,
   type LinkMotion,
   type RigidPose,
   type SolidShape,
@@ -34,6 +36,8 @@ import {
 const up = new Vector3(0, 1, 0), one = new Vector3(1, 1, 1), g = 9.80665;
 const radius = 0.099,
   height = 0.150,
+  rimWire = 0.0022,
+  liftAbovePot = 0.110,
   pin = new Vector3(0.075, 0.177, 0),
   basketGrip = new Vector3(-0.175, 0.225, 0.173);
 const cleanSteel = new MeshStandardMaterial({ color: 0xb2bebc, roughness: 0.37, metalness: 0.81 });
@@ -92,7 +96,7 @@ function buildBasket() {
   const ring = (y: number, r: number) =>
     new TorusGeometry(radius, r, 5, 96).rotateX(Math.PI / 2).translate(0, y, 0);
   for (let y = 0.001; y < height; y += 0.0049) metal.push(ring(y, 0.00065));
-  metal.push(ring(height, 0.0022));
+  metal.push(ring(height, rimWire));
   for (let i = 0; i < 96; i++) {
     const a = i * Math.PI / 48, x = radius * Math.cos(a), z = radius * Math.sin(a);
     metal.push(stemGeom(new Vector3(x, 0, z), new Vector3(x, height, z), 0.0007, 5));
@@ -242,6 +246,9 @@ export class PastaDrain {
   readonly basket = buildBasket();
   readonly rest = new Group();
   private readonly opening: ReturnType<typeof stockpotOpening>;
+  private readonly inlet: StockpotInlet;
+  private readonly lidBounds = new Box3();
+  private lidSolids?: SolidShape[];
   private readonly vessel: ReturnType<typeof panInterior>;
   private readonly level: Quaternion;
   private readonly source: RigidPose;
@@ -262,6 +269,7 @@ export class PastaDrain {
   private openingStock = false;
   constructor(private pack: PastaStockPour, pot: Object3D, private pan: Object3D, yaw: number) {
     this.opening = stockpotOpening(pot, "8qt");
+    this.inlet = new StockpotInlet(pot, this.opening);
     this.vessel = panInterior(pan);
     this.level = new Quaternion().setFromAxisAngle(up, yaw);
     const bottom = this.opening.mouth.clone();
@@ -452,11 +460,37 @@ export class PastaDrain {
     return Math.abs(local.x - this.vessel.lip.x) < this.vessel.halfX - 0.010 &&
       Math.abs(local.z - this.vessel.lip.z) < this.vessel.halfZ - 0.010;
   }
+  private fitsKettle(bottom: Vector3) {
+    const rim = this.basket.localToWorld(new Vector3(0, height, 0));
+    return Math.min(this.inlet.throatClearance(bottom), this.inlet.throatClearance(rim)) >= radius + rimWire;
+  }
+  /** Test the finite vertical passage against the same catalog solids the contact world registers. */
+  private lidBlocksColumn(center: Vector3, lower: number, upper: number, r: number) {
+    const lid = this.opening.lid;
+    if (!lid.visible) return false;
+    const { min, max } = this.lidBounds.setFromObject(lid);
+    if (
+      max.y < lower || min.y > upper || center.x + r < min.x || center.x - r > max.x ||
+      center.z + r < min.z || center.z - r > max.z
+    ) return false;
+    const column: SolidShape = {
+      kind: "cylinder", c: [center.x, -center.z, (lower + upper) / 2],
+      halfHeight: (upper - lower) / 2, rTop: r, rBottom: r,
+    };
+    const placement = world(lid);
+    this.lidSolids ??= visibleSolids(lid);
+    return this.lidSolids.some(solid => solidGap(column, null, solid, placement).gap <= 1e-8);
+  }
   private start(b: KitchenMealService, a: MealAssignment) {
     if (
       this.live || this.openingStock || a.id !== "drain" || !b.completed.has("pasta-in") ||
       b.pastaDwellS < 480 || b.pastaHotSeconds < 15 || b.macaroniInPotKg <= 0
     ) return;
+    const bottom = this.basket.getWorldPosition(new Vector3());
+    this.inlet.update();
+    const waterTop = Math.min(this.opening.mouth.y, this.opening.fixtureFloor + 0.012 +
+      b.pasta.waterKg / (1000 * Math.PI * this.opening.apothem ** 2));
+    if (!this.fitsKettle(bottom) || bottom.y < this.opening.fixtureFloor || bottom.y >= waterTop) return;
     const stock = this.pack.takeCookedElbows();
     if (!stock || !stock.length) return;
     const dry = stock.reduce((k, x) => k + x.dryKg, 0),
@@ -502,7 +536,7 @@ export class PastaDrain {
       seat = basketGrip.clone().sub(pin).applyQuaternion(this.level).add(this.pivot);
     let target = this.sourceGrip.clone(), suffix = "";
     // Clear both the rim and the adjacent dry-carton bearings before moving laterally.
-    const lifted = this.opening.mouth.y + 0.110 + basketGrip.y;
+    const lifted = this.opening.mouth.y + liftAbovePot + basketGrip.y;
     const above = Math.max(lifted, seat.y + 0.078);
     if (step === "lift" || step === "runoff" || step === "above-pot") target.y = lifted;
     if (step === "over-pan" || step === "unseat") {
@@ -622,6 +656,7 @@ export class PastaDrain {
     const w = this.live;
     if (w.worker !== a.worker || f.time_s <= w.last || dt === 0 || this.complete) return this.snapshot();
     w.last = f.time_s;
+    this.inlet.update();
     const observed = w.phase,
       hand = vec(f.sockets.pinch_grip_R),
       grip = this.grip(),
@@ -631,14 +666,17 @@ export class PastaDrain {
     const p = this.basket.getWorldPosition(new Vector3()),
       peg = this.basket.localToWorld(pin.clone()),
       q = this.basket.getWorldQuaternion(new Quaternion());
-    const overSource = Math.hypot(p.x - this.opening.mouth.x, p.z - this.opening.mouth.z) <
-      this.opening.apothem - radius + 0.002;
+    const overSource = this.fitsKettle(p);
     const raised = overSource && p.y > this.opening.mouth.y + 0.022 && q.angleTo(this.level) < 0.035;
     const steps = Math.ceil(dt * 120);
     this.runoff.visible = false;
+    const levelY = this.opening.fixtureFloor + 0.012 +
+      (w.initialOutside + w.runoff) / (1000 * Math.PI * this.opening.apothem ** 2);
+    const clearRunoff = this.held() && !this.oilPhase() && controlled && overSource &&
+      !this.lidBlocksColumn(p, Math.min(levelY, p.y), Math.max(levelY, p.y), radius);
     for (let i = 0; i < steps; i++) {
       const d = dt / steps;
-      if (this.held() && !this.oilPhase() && controlled && overSource && !this.opening.lid.visible) {
+      if (clearRunoff) {
         // Torricelli drainage through a submerged woven bottom. The mass of noodles
         // partially occludes the open mesh; 0.62 is the nominal discharge coefficient.
         const area = Math.PI * radius ** 2, outsideWater = w.initialOutside + w.runoff;
@@ -665,7 +703,10 @@ export class PastaDrain {
     if (f.phase === "working" && controlled) {
       switch (w.phase) {
         case "grip":
-          if (at && hand.distanceTo(grip) < 0.017 && !this.opening.lid.visible) {
+          if (
+            at && hand.distanceTo(grip) < 0.017 && overSource &&
+            !this.lidBlocksColumn(p, p.y - 0.00075, this.opening.mouth.y + liftAbovePot + height + rimWire, radius + rimWire)
+          ) {
             w.offset.copy(hand).sub(grip);
             w.phase = "lift";
           }

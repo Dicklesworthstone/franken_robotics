@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Group, Scene, Vector3 } from "three";
+import { type Group, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
@@ -13,6 +13,7 @@ import {
   minestroneIngredients,
 } from "./kitchen/meal_service";
 import { MealProps } from "./kitchen/meal_props";
+import { stockpotOpening } from "./kitchen/meal_pot_filler";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
@@ -41,24 +42,30 @@ const { createKitchenMovers, addRichKitchenProps }: {
   addRichKitchenProps: (s: Scene, w: number, d: number, h: number) => Group;
 } = await import(new URL("kitchen_scene.mjs", dir).href);
 
-for (
-  const [preset, obstruction, missingPan] of [["p95", false, false], ["p50", false, false], [
-    "p95",
-    true,
-    false,
-  ], ["p95", false, true]] as const
-) {
+for (const [preset, setup, hz] of [
+  ["p95", "open", 30], ["p50", "open", 30], ["p95", "shelf", 30], ["p95", "missing pan", 30],
+  ["p95", "parked lid", 30], ["p95", "closed lid", 30], ["p95", "lid over basket edge", 30],
+  ["p95", "displaced kettle", 30], ["p95", "centerline alone fits kettle", 30], ["p95", "raised kettle", 30],
+  ["p95", "lid above lift stroke", 30],
+  ["p95", "lid intercepts runoff", 30],
+  ["p50", "parked lid", 32], ["p50", "lid over basket edge", 32], ["p95", "lid intercepts runoff", 32],
+] as const) {
+  const obstruction = setup === "shelf", missingPan = setup === "missing pan";
+  const movedPot = setup === "displaced kettle" || setup === "centerline alone fits kettle" || setup === "raised kettle";
+  const blocked = setup === "closed lid" || setup === "lid over basket edge" || movedPot;
   test(
     obstruction
       ? "a steel shelf blocks the lifted basket without draining or oiling the empty receiving pan"
       : missingPan
       ? "removing the receiving hotel spills the falling macaroni and leaves the reserved oil sealed"
+      : setup !== "open"
+      ? `the ${preset} loaded strainer uses the accepted kettle and basket clearances with ${setup} at ${hz} Hz`
       : `the ${preset} cook drains the hydrated pasta back into the source pot, empties the insert into the hotel and seasons from the reserved bottle`,
     async () => {
       const b = new KitchenMealService(stations, lab, "human"),
         p = await MealProps.load(stations, (id) => load("meal/" + id + ".glb"));
       const worker = "chef-line",
-        dt = 1 / 30,
+        dt = 1 / hz,
         yaw = stations.pasta.yaw,
         dx = Math.cos(yaw),
         dy = Math.sin(yaw);
@@ -80,7 +87,10 @@ for (
       const drain: MealAssignment = { station: "pasta", id: "drain", progress: 0, phase: "collect", worker };
       expect(p.pastaDrain.plan(b, drain)).toBeNull();
       let debug = "", blockCount = 0, drip = false;
+      let intercepted: ReturnType<typeof p.pastaDrain.snapshot> | undefined, blockedWaterTicks = 0;
       const phases = new Set<string>();
+      const pot = p.physical(b).find(prop => prop.id === "stockpot-pasta")!.mesh;
+      const opening = stockpotOpening(pot, "8qt");
       for (const op of ["pasta-in", "drain"] as const) {
         // The carton starts on its delivered tray. Its real transfer supplies all 768 positions to the basket.
         const a: MealAssignment = { ...drain, id: op };
@@ -92,6 +102,35 @@ for (
           expect(p.pastaDrain.plan(b, a)).toBeNull();
           // The complete cold shift separately exercises the 8-minute heating prerequisite and stirring.
           b.pastaDwellS = 480;
+          if (setup === "displaced kettle") pot.position.x += 0.32;
+          if (setup === "centerline alone fits kettle") {
+            pot.position.x += 0.025;
+            const live = stockpotOpening(pot, "8qt"), base = p.pastaDrain.basket.getWorldPosition(new Vector3());
+            const offset = Math.hypot(base.x - live.mouth.x, base.z - live.mouth.z);
+            expect(offset).toBeLessThan(live.apothem);
+            expect(offset + 0.099).toBeGreaterThan(live.radius);
+          }
+          if (setup === "raised kettle") pot.position.y += 0.20;
+          if (setup === "parked lid" || setup === "closed lid" || setup === "lid over basket edge") {
+            const lid = pot.getObjectByName("asset_nsf_stockpot_8qt_lid")!;
+            lid.traverse(node => { node.visible = true; });
+            if (setup === "parked lid") lid.position.x += 0.35;
+            if (setup === "lid over basket edge") lid.position.x += 0.18;
+            lid.updateWorldMatrix(true, true);
+            const center = p.pastaDrain.basket.getWorldPosition(new Vector3()), direction = new Vector3(1, 0, 0)
+              .transformDirection(pot.matrixWorld);
+            const ray = new Raycaster(), down = new Vector3(0, -1, 0);
+            const hitsLid = (offset: number) => {
+              ray.set(center.clone().addScaledVector(direction, offset).add(new Vector3(0, 1, 0)), down);
+              return ray.intersectObject(lid, true).length > 0;
+            };
+            expect(hitsLid(0)).toBe(setup === "closed lid");
+            expect(hitsLid(0.099)).toBe(setup !== "parked lid");
+          }
+          if (setup === "lid above lift stroke") {
+            opening.lid.traverse(node => { node.visible = true; });
+            opening.lid.position.y += 0.65;
+          }
           if (obstruction) {
             const bottom = p.pastaDrain.basket.getWorldPosition(new Vector3());
             contacts.world.addFixture("steel-strainer-obstruction", [{
@@ -110,6 +149,13 @@ for (
           if (!plan) break;
           const phase = op === "pasta-in" ? p.pastaPour.phase : p.pastaDrain.phase;
           if (op === "drain") phases.add(phase);
+          if (op === "drain" && setup === "lid intercepts runoff" && !intercepted &&
+            p.pastaDrain.basket.getWorldPosition(new Vector3()).y > opening.mouth.y + 0.040) {
+            intercepted = p.pastaDrain.snapshot();
+            expect(intercepted.runoffKg).toBeGreaterThan(0.02);
+            expect(intercepted.freeWaterInBasketKg).toBeGreaterThan(0.02);
+            opening.lid.traverse(node => { node.visible = true; });
+          }
           if (missingPan && phase === "tip") p.cargo.get("pasta-pan")!.visible = false;
           const goal = { x: 0, y: 0, yaw }, target = plan.target.clone();
           for (let reach = 0.36; reach < 1.05; reach += 0.025) {
@@ -173,6 +219,7 @@ for (
             } else {
               const s = p.pastaDrain.observe(b, a, f, dt)!;
               expect(b.receivePastaDrain(worker, s)).toBe(true);
+              if (intercepted && ++blockedWaterTicks >= hz) break;
               if (s.runoffKg > 0.02 && s.pastaInPanKg === 0) drip = true;
               expect(s.oilInPanKg <= 0 || s.pastaInPanKg >= stock.macaroniDryKg - 1e-9).toBe(true);
               if (s.complete) break;
@@ -203,6 +250,27 @@ for (
         if (op === "pasta-in") expect(p.pastaPour.complete, debug).toBe(true);
       }
       const result = p.pastaDrain.snapshot();
+      if (setup === "lid intercepts runoff") {
+        expect(intercepted, debug).toBeDefined();
+        expect(blockedWaterTicks).toBe(hz);
+        expect(result.runoffKg).toBe(intercepted!.runoffKg);
+        expect(result.drainedWaterKg).toBe(intercepted!.drainedWaterKg);
+        expect(result.pastaInPanKg).toBe(0);
+        expect(result.oilInPanKg).toBe(0);
+        console.info(JSON.stringify({setup, hz, blockedWaterTicks, returnedKg: result.runoffKg,
+          waterInBasketKg: result.freeWaterInBasketKg}));
+        return;
+      }
+      if (blocked) {
+        expect(result.complete, debug).toBe(false);
+        expect(result.runoffKg, debug).toBe(0);
+        expect(result.drainedWaterKg).toBe(0);
+        expect(result.pastaInPanKg).toBe(0);
+        expect(result.oilInPanKg).toBe(0);
+        expect(b.pastaKettle.waterKg).toBeCloseTo(initial, 9);
+        if (!movedPot) expect(phases.has("grip")).toBe(true);
+        return;
+      }
       if (obstruction) {
         expect(blockCount, debug).toBeGreaterThan(0);
         expect(result.complete).toBe(false);
@@ -235,6 +303,7 @@ for (
       expect(phases.has("oil-seat")).toBe(true);
       console.info(
         JSON.stringify({
+          setup, hz,
           drain: result,
           source: "physically poured whole-grain batch above a hot 8-qt stockpot",
         }),

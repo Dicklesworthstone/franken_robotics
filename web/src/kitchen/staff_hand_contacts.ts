@@ -31,9 +31,10 @@ export function handPoses(
   gesture: StaffFrame["gesture"],
   angles: StaffDigitAngles,
   dt: number,
+  openPinch = false,
 ): Record<string, RigidPose> {
   const model = handModel(preset), poses: Record<string, RigidPose> = {};
-  const left = handShape(sockets.left, gesture), right = handShape(sockets.right, gesture);
+  const left = handShape(sockets.left, gesture), right = openPinch ? "flat" : handShape(sockets.right, gesture);
   const from = new Quaternion(), to = new Quaternion();
   for (const b of model.bones) {
     const side = b.name.endsWith("_L") ? "L" : "R";

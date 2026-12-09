@@ -868,6 +868,8 @@ export interface StaffDispatch {
   /** For a loaded prep transfer, preserve the last accepted grip coordinates on the walk
    * and engage the new work point when the cook reaches the station. */
   preserve_work_grip?: boolean;
+  /** Uncurl the right glove while retracting after an accepted set-down. */
+  open_pinch?: boolean;
   max_walk_speed_m_s?: number;
   /**
    * Hold this facing (kitchen yaw [rad]) while walking the via points and goal, instead of turning to the direction
@@ -1938,7 +1940,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const handSockets = {left: t.left ? t.sockets.L : null, right: t.right ? t.sockets.R : null};
   return {
     bones: bonePoses,
-    handPoses: handPoses(rig.preset,bonePoses,handSockets,t.gesture,st.digits ??= {},dt),
+    handPoses: handPoses(rig.preset,bonePoses,handSockets,t.gesture,st.digits ??= {},dt,d.open_pinch),
     local,
     sockets,
     volumes,

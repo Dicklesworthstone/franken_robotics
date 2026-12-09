@@ -751,7 +751,9 @@ export class MealProps {
   targetFor(batch:KitchenMealService,a:MealAssignment,out:Vector3,role?:MealRole,raisedBail=false) {
     const tool=this.tools.plan(batch,a)??this.soupPassPlan(batch,a);if(tool)return out.copy(tool.target);
     // The pinch marker sits behind the skin of the bent index. Approach the exposed face with the marker on the aisle side.
-    if(a.id==="water")return this.fillerValve.localToWorld(out.set(-0.059,-0.004,0));
+    // Press the exposed lower flank of the ball. This keeps the neighbouring
+    // middle knuckle clear while the index takes the spring load.
+    if(a.id==="water")return this.fillerValve.localToWorld(out.set(-0.059,-0.012,-0.008));
     // The human pinch socket sits behind and above its working index. Present that
     // fingertip to the underside, where its force can open this horizontal-axis paddle.
     if(a.id==="wash")return role==="cook" ? this.rinse.lever.localToWorld(out.set(-.047,-.013,0)) : this.rinse.lever.getWorldPosition(out);

@@ -3,6 +3,7 @@ import { Box3, Group, Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
+import { optimus } from "./figures/optimus";
 import { addPack } from "./figures/three-kit";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -19,6 +20,7 @@ import { broccoliPourPoint } from "./kitchen/meal_side_props";
 import { warmerPanSeat } from "./kitchen/meal_warmer";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
+import { bodyLinkShapes, interpolatePose, type LinkMotion, planarPose, solidGap, SpatialContactWorld } from "./kitchen/spatial_contacts";
 
 const assets = new URL("../static/kitchen/", import.meta.url);
 const read = (name: string) => Bun.file(new URL(name, assets));
@@ -229,6 +231,36 @@ async function startColdStores(mode: "human" | "hybrid") {
   cell.start(mode, "soup-and-broccoli", b);
   return { b, cell, controller, props, contacts, cadFleet };
 }
+
+test("the original inward freezer reach stops before the middle finger enters the hip housing", () => {
+  // The first forbidden arm command in a storage-start mixed service, at 4049.133 s.
+  const hip: LinkMotion = {
+    from: { p: [4.623644388, 6.773054647, .891066548], q: [.136754267, .710553860, .670183514, -.165122804] },
+    to: { p: [4.623640791, 6.773055799, .891067135], q: [.136751624, .710555473, .670182697, -.165121368] },
+  };
+  const finger: LinkMotion = {
+    from: { p: [4.557585918, 6.650483976, .735289100], q: [.225019567, .220854901, .948896428, -.013596892] },
+    to: { p: [4.505030993, 6.690597374, .763582733], q: [.318797986, .039697262, .946977694, .005021860] },
+  };
+  const body = optimus(false), hipLink = "left.hip.pitch", fingerLink = "left.hand.middle.pip";
+  const housing = bodyLinkShapes(body.links.find(link => link.name === hipLink)!)[1]!;
+  const phalanx = bodyLinkShapes(body.links.find(link => link.name === fingerLink)!)[2]!;
+  const proposedGap = (t: number) => solidGap(housing, interpolatePose(hip, t), phalanx, interpolatePose(finger, t)).gap;
+  expect(proposedGap(0)).toBeGreaterThan(.005);
+  expect(proposedGap(.5)).toBeLessThan(-.015);
+  expect(proposedGap(1)).toBeLessThan(-.014);
+
+  const world = new SpatialContactWorld({ skin_m: .0015, slideIterations: 0 });
+  const id = "optimus-01", root = planarPose(4.6238, 6.8680, Math.PI, .9661);
+  world.registerAgent({ id, kind: "robot", links: [{ id: hipLink, shapes: [housing] }, { id: fingerLink, shapes: [phalanx] }] });
+  world.setAgentPose(id, root, { [hipLink]: hip.from, [fingerLink]: finger.from });
+  const accepted = world.resolve([{ id, root: { from: root, to: root }, links: { [hipLink]: hip, [fingerLink]: finger } }]).agents.get(id)!;
+  expect(accepted.fraction).toBeGreaterThan(.01);
+  expect(accepted.fraction).toBeLessThan(.15);
+  expect(accepted.contacts.some(c => (c.a.link === hipLink && c.b.link === fingerLink) ||
+    (c.a.link === fingerLink && c.b.link === hipLink))).toBe(true);
+  expect(solidGap(housing, accepted.links[hipLink]!, phalanx, accepted.links[fingerLink]!).gap).toBeGreaterThanOrEqual(-1e-6);
+});
 
 for (const hz of [30, 32]) {
   test("G1 clears the broth tote after the metered first charge at " + hz + " Hz", async () => {

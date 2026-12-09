@@ -718,7 +718,10 @@ export class MealTraffic {
     while (t.cursor < r.length - 1) {
       const a = r[t.cursor]!, b = r[t.cursor + 1]!;
       const reached = Math.hypot(p[0] - a[0], p[1] - a[1]) < 2 * ARRIVE_M;
-      const past = (p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1]) > 0;
+      // A U-shaped detour can put the next two corners ahead of the same
+      // perpendicular. Count a corner as passed only on its outgoing leg.
+      const past = (p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1]) > 0 &&
+        segDist(p, a, b) <= 2 * ARRIVE_M;
       if (!reached && !past) break;
       t.cursor++;
     }

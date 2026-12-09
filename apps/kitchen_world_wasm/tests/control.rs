@@ -160,9 +160,16 @@ fn the_g1_rides_out_a_20_ns_lateral_push() {
     assert!(push_g1(20.0), "g1 fell after a 20 N·s push");
 }
 
-// Not yet: the catch step lands, but the second step cannot stop a 1.2 m/s sideways DCM (it falls about 0.5 s in).
+// Not met, and by this analysis out of the G1's reach. 40 N·s on its 33.3 kg is Δv = 1.20 m/s sideways; with the knees
+// bent (ω = √(g/z) ≈ 3.95 rad/s) the capture point lands 0.30 m out, against the outer foot's edge at 0.157 m.
+// - Stepping out with the loaded outer foot means unloading it first, with the VRP on the other foot. By the end of a
+//   0.29 s swing the DCM is about 1.5 m out; the leg reaches about 0.7 m.
+// - Crossing over with the unloaded foot, VRP held at the outer edge, needs a landing 0.61 m out. Hip adduction stops at
+//   -0.52 rad, about +0.18 m.
+// - Swinging the torso cannot shift the CMP the missing 0.1 m: that needs about 32 N·m held for 0.3 s.
+// The 20 N·s push (capture offset 0.15 m) is ridden out without a step. 40 N·s suits a robot of 65–70 kg (Δv 0.6 m/s).
 #[test]
-#[ignore = "phase 2 target not met: falls after a 40 N·s push"]
+#[ignore = "beyond the G1's capture region: 1.2 m/s sideways puts the capture point 0.30 m out (see the analysis above)"]
 fn the_g1_catches_a_40_ns_lateral_push() {
     assert!(push_g1(40.0), "g1 fell after a 40 N·s push");
 }

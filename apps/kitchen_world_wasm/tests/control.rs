@@ -391,8 +391,15 @@ fn walk_curve(name: &str) {
 /// and steps its feet onto footholds about it.
 #[test]
 fn the_quad_arm_steps_onto_a_place_to_stand() {
-    for (dx, dy, dyaw) in [(0.05, 0.03, 0.1), (-0.12, 0.08, -0.25), (0.2, -0.1, 0.0)] {
+    // The last is the meal's clearing of a shelf: 27 cm straight back carrying the stock base (0.6 kg) in the folded arm.
+    for (dx, dy, dyaw) in [(0.05, 0.03, 0.1), (-0.12, 0.08, -0.25), (0.2, -0.1, 0.0), (-0.27, 0.0, 0.0)] {
         let (mut w, mut c) = settled("quad-arm");
+        if dx < -0.2 {
+            c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"],
+                &[-0.015, 2.09, -2.08, -0.004]).expect("posture");
+            c.set_payload(0, 0.6);
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
+        }
         let (p0, yaw0, z0) = base(&mut w, "quad-arm");
         // A place to stand is where the body rests over the feet (`station`), as a figure's root stands at its dock.
         let st0 = c.telemetry.station;
@@ -418,6 +425,11 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
         let st = c.telemetry.station;
         let (_, yaw, tilt) = base(&mut w, "quad-arm");
         let off = ((st[0] - target[0]).powi(2) + (st[1] - target[1]).powi(2)).sqrt();
+        // And it stands on its own stance, not stretched: nose to tail as when it began (48 cm).
+        let span = |p: &[[f64; 3]]| ((p[0][0] - p[2][0]).powi(2) + (p[0][1] - p[2][1]).powi(2)).sqrt();
+        let stretch = (span(&c.telemetry.feet_pos) - 0.482).abs();
+        println!("quad-arm to ({dx}, {dy}, {dyaw}): stance {:.1} mm off its own length", stretch * 1e3);
+        assert!(stretch < 0.03, "stance stretched {:.1} mm", stretch * 1e3);
         println!("quad-arm to ({dx}, {dy}, {dyaw}): standing {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
             off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, c.telemetry.qp_failures);
         let _ = z0;
@@ -993,6 +1005,74 @@ fn the_arm_dog_holds_its_body_still_while_its_arm_works() {
     assert!(d3(p_closed, p_stop) < 0.0015, "{name}: body moved {:.1} mm after the arm stopped", d3(p_closed, p_stop) * 1e3);
     assert!(max_off < 0.005, "{name}: body moved {:.1} mm while reaching", max_off * 1e3);
     assert_eq!(c.telemetry.qp_failures, 0);
+}
+
+/// The arm-dog carries the stock base (0.6 kg) out of the pantry with its arm held out and turns away at the fleet's
+/// full turning rate while creeping forward, as the meal shift has it do: it must stay on its feet.
+#[test]
+fn the_arm_dog_turns_away_carrying_the_stock_base() {
+    let name = "quad-arm";
+    let (mut w, mut c) = settled(name);
+    let (p0, _, _) = base(&mut w, name);
+    // The pot held in the folded arm over the body, as the meal carries it; backed out of the pantry, then turned away.
+    c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"], &[-0.015, 2.09, -2.08, -0.004])
+        .expect("posture");
+    c.set_payload(0, 0.6);
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
+    let mut worst_tilt = 0.0f64;
+    let mut t = 0.0;
+    while t < 8.0 {
+        if t < 2.0 { c.set_base_command(-0.13, 0.0, 0.0) } else { c.set_base_command(0.075, 0.0, -0.5) }
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.1).unwrap();
+        t += 0.1;
+        let (p, _, tilt) = base(&mut w, name);
+        worst_tilt = worst_tilt.max(tilt);
+        if std::env::var("TRACE_CARRY").is_ok() {
+            println!("  {t:.1} s base {:+.3} {:+.3} {:.3} tilt {:.1}°", p[0], p[1], p[2], tilt.to_degrees());
+        }
+        assert!(upright(&mut w, name, p0[2]), "{name} fell backing out and turning away with the load at {t:.1} s");
+    }
+    println!("{name} turning away with 0.6 kg held out: worst tilt {:.1}°, steps {}, QP failures {}", worst_tilt.to_degrees(),
+        c.telemetry.steps_taken, c.telemetry.qp_failures);
+    assert!(worst_tilt < 0.2, "{name} tilted {:.1}°", worst_tilt.to_degrees());
+}
+
+/// The meal takes the arm-dog's place to stand away and sets it trotting off whenever its next task comes, which may be
+/// in the middle of a crawl step, a foot in the air: carrying the stock base, it must stay on its feet whenever that is.
+#[test]
+fn the_arm_dog_trots_off_from_any_moment_of_a_crawl() {
+    let name = "quad-arm";
+    let mut worst = (0.0f64, 0.0f64);
+    for k in 0..24 {
+        let cut = 0.3 + 0.15 * f64::from(k);
+        let (mut w, mut c) = settled(name);
+        c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"], &[-0.015, 2.09, -2.08, -0.004])
+            .expect("posture");
+        c.set_payload(0, 0.6);
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
+        let (p0, yaw0, _) = base(&mut w, name);
+        let st0 = c.telemetry.station;
+        let back = [-yaw0.cos() * 0.3, -yaw0.sin() * 0.3];
+        c.set_stance_target(Some([st0[0] + back[0], st0[1] + back[1], yaw0]));
+        step_controlled(&mut w, std::slice::from_mut(&mut c), cut).unwrap();
+        c.set_stance_target(None);
+        let mut t = 0.0;
+        while t < 4.0 {
+            c.set_base_command(0.06, 0.0, -0.5);
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 0.05).unwrap();
+            t += 0.05;
+            let (_, _, tilt) = base(&mut w, name);
+            if tilt > worst.0 {
+                worst = (tilt, cut);
+            }
+            if std::env::var("TRACE_CUT").is_ok_and(|v| v.parse::<i32>().ok() == Some(k)) {
+                trace(&mut w, &c, t);
+            }
+            assert!(upright(&mut w, name, p0[2]), "{name} fell trotting off a crawl cut at {cut:.2} s, {t:.2} s later");
+        }
+    }
+    println!("{name} trotting off a crawl: worst tilt {:.1}° (cut at {:.2} s)", worst.0.to_degrees(), worst.1);
+    assert!(worst.0 < 0.25, "{name} tilted {:.1}°", worst.0.to_degrees());
 }
 
 /// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).

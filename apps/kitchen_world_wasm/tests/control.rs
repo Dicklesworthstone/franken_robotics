@@ -124,30 +124,75 @@ fn the_three_robots_stand_balanced_under_whole_body_control() {
     }
 }
 
-/// A sideways impulse on a standing G1 (every link gains the same velocity, the base's free joint carrying it), then
-/// three seconds to recover: upright at the end, and the steps it took.
-fn push_g1(impulse: f64) -> bool {
+/// What became of a pushed G1.
+struct PushOutcome {
+    upright: bool,
+    steps: usize,
+    /// When it was last seen stepping after the push, and whether it was standing still at the end [s].
+    settled_after: f64,
+    standing: bool,
+    tilt_deg: f64,
+    excursion: f64,
+}
+
+/// A sideways impulse on a G1 that has stood `2 s + extra` (every link gains the same velocity, the base's free joint
+/// carrying it), then four seconds to recover, watched every 20 ms.
+fn push_trial(impulse: f64, extra: f64) -> PushOutcome {
     let (mut w, mut c, z0) = stand("g1");
+    if extra > 0.0 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), extra).unwrap();
+    }
     let (p1, _, _) = base(&mut w, "g1");
     let (_, mut v) = w.owner_state("g1").unwrap();
     v[1] += impulse / c.mass;
     w.set_owner_velocity("g1", &v).unwrap();
     let start = c.telemetry.steps_taken;
     let mut max_dev: f64 = 0.0;
-    for k in 0..12 {
-        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
-        trace(&mut w, &c, 2.0 + 0.25 * f64::from(k + 1));
-        let (p, _, _) = base(&mut w, "g1");
+    let mut settled_after = 0.0;
+    let mut worst_tilt: f64 = 0.0;
+    for k in 0..200 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.02).unwrap();
+        let t = 0.02 * f64::from(k + 1);
+        if k % 25 == 24 {
+            trace(&mut w, &c, t);
+        }
+        let (p, _, tilt) = base(&mut w, "g1");
         max_dev = max_dev.max((p[1] - p1[1]).abs());
+        worst_tilt = worst_tilt.max(tilt);
+        if !c.is_standing() {
+            settled_after = t;
+        }
     }
-    let ok = upright(&mut w, "g1", z0);
-    let (_, _, tilt2) = base(&mut w, "g1");
+    let upright = upright(&mut w, "g1", z0);
+    let (_, _, tilt) = base(&mut w, "g1");
+    let out = PushOutcome {
+        upright,
+        steps: c.telemetry.steps_taken - start,
+        settled_after,
+        standing: c.is_standing(),
+        tilt_deg: tilt.to_degrees(),
+        excursion: max_dev,
+    };
     println!(
-        "g1 push {impulse} N·s (Δv {:.2} m/s): upright {ok}, steps {}, largest lateral excursion {:.3} m, final tilt {:.1}°, speed {:.3} m/s",
-        impulse / c.mass, c.telemetry.steps_taken - start, max_dev, tilt2.to_degrees(),
-        (c.telemetry.com_vel[0].powi(2) + c.telemetry.com_vel[1].powi(2)).sqrt()
+        "g1 push {impulse} N·s (Δv {:.2} m/s) after {:.2} s standing: upright {}, steps {}, standing again after {:.2} s ({}), largest lateral excursion {:.3} m, final tilt {:.1}° (worst {:.1}°)",
+        impulse / c.mass, 2.0 + extra, out.upright, out.steps, out.settled_after, if out.standing { "still" } else { "still stepping" },
+        out.excursion, out.tilt_deg, worst_tilt.to_degrees()
     );
-    ok
+    out
+}
+
+fn push_g1(impulse: f64) -> bool {
+    push_trial(impulse, 0.0).upright
+}
+
+/// Diagnostic: which sideways pushes the G1 survives, and with how many steps (`DBG_PUSHES="22 24 26"`).
+#[test]
+#[ignore]
+fn dbg_push_sweep() {
+    let list = std::env::var("DBG_PUSHES").unwrap_or_else(|_| "20 22 24 26 28 30".into());
+    for imp in list.split_whitespace().filter_map(|s| s.parse::<f64>().ok()) {
+        push_trial(imp, 0.0);
+    }
 }
 
 #[test]
@@ -355,8 +400,11 @@ fn three_controlled_robots_cost() {
     add_robot(&mut w, "quad-arm", "quad-arm", 1.5, 0.0);
     let mut cs: Vec<Controller> = ["g1", "optimus", "quad-arm"].iter().map(|id| Controller::new(&mut w, id).unwrap()).collect();
     step_controlled(&mut w, &mut cs, 0.5).unwrap();
-    // The same loop as `step_controlled`, timed in its two parts: the three controllers, and the world's step.
-    let run = |w: &mut World, cs: &mut [Controller], secs: f64| -> (f64, f64) {
+    // The same loop as `step_controlled`, timed in its two parts: the three controllers, and the world's step. Every
+    // period's link poses also go into a digest (FNV-1a over their bits): a world-step optimisation that claims to be
+    // exact must leave it unchanged.
+    let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut run = |w: &mut World, cs: &mut [Controller], secs: f64| -> (f64, f64) {
         let (mut ctl, mut phys) = (0.0, 0.0);
         let periods = (secs / CONTROL_DT).round() as usize;
         for _ in 0..periods {
@@ -368,6 +416,11 @@ fn three_controlled_robots_cost() {
             w.step(CONTROL_DT).unwrap();
             ctl += (t1 - t0).as_secs_f64();
             phys += t1.elapsed().as_secs_f64();
+            for x in w.link_poses().unwrap() {
+                for b in x.to_bits().to_le_bytes() {
+                    digest = (digest ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+                }
+            }
         }
         (ctl / secs, phys / secs)
     };
@@ -382,6 +435,12 @@ fn three_controlled_robots_cost() {
     );
     let per_period_us = 1e6 * wc * CONTROL_DT / cs.len() as f64;
     println!("one controller period, walking: {per_period_us:.0} µs per robot");
+    let (q, _) = w.owner_state("g1").unwrap();
+    println!("trajectory digest {digest:016x}, g1 base at [{:.9}, {:.9}, {:.9}]", q[0], q[1], q[2]);
+    let [run, proved, skipped, apart] = w.narrow_counts();
+    println!(
+        "moving-pair narrow phase: {run} contact queries, {proved} separations proven, {skipped} skipped on a proof, {apart} with shape spheres apart"
+    );
 }
 
 /// Diagnostic: 1.2 s of standing, period by period (`cargo test --test control -- --ignored dbg_g1_trace`).
@@ -427,6 +486,14 @@ fn dbg_walk_trace() {
     let (wz, turn_secs, stop_secs) = (env("DBG_WZ"), env("DBG_TURN_SECS"), env("DBG_STOP_SECS"));
     let (mut w, mut c) = settled(&name);
     c.set_base_command(vx, 0.0, 0.0);
+    // `DBG_PUSH` [N·s]: a sideways impulse at the start, as `push_trial` gives it (after 1.5 s more standing).
+    let push = env("DBG_PUSH");
+    if push != 0.0 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
+        let (_, mut v) = w.owner_state(&name).unwrap();
+        v[1] += push / c.mass;
+        w.set_owner_velocity(&name, &v).unwrap();
+    }
     let mut last_td = None;
     let n = ((secs + turn_secs + stop_secs) / 0.02).round() as usize;
     for k in 0..n {

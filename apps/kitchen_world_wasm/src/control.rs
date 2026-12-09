@@ -248,8 +248,9 @@ pub struct Foot {
     pub link: usize,
     pub points: Vec<[f64; 3]>,
     pub center: [f64; 3],
-    /// Half the sole's width across the heading [m] (0 for a point or line foot).
+    /// Half the sole's width across the heading and half its length along it [m] (0 for a point or line foot).
     pub half_width: f64,
+    pub half_length: f64,
     rot0: M3,
     yaw0: f64,
 }
@@ -278,6 +279,10 @@ struct BStep {
     mid: [f64; 2],
     /// Time spent holding the weight shift for the DCM to cross inside the stance foot.
     hold: f64,
+    /// A catch step after a push (foothold from the predicted DCM, VRP held at the stance sole's edge), and the step
+    /// after one, which uncrosses the feet; their swings move across and along the heading in turn, not together.
+    catch_step: bool,
+    uncross: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -294,6 +299,9 @@ struct Biped {
     /// step-length feedback.
     v_walk: f64,
     v_over: f64,
+    /// How far a foot can swing across towards the other side of the body, from where it stands [m]: the leg's
+    /// length times the sine of its hip-roll range in that direction (adduction; at most 0.6 rad), with 15 % kept back.
+    cross_reach: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -497,7 +505,7 @@ impl Controller {
             ground = ground.min(zmin);
             let low: Vec<[f64; 3]> = pts.iter().zip(&wz).filter(|(_, z)| **z < zmin + 0.004).map(|(p, _)| *p).collect();
             let rot = rot_of(&poses[fl]);
-            let mut half_width = 0.0;
+            let (mut half_width, mut half_length) = (0.0, 0.0);
             let points = if kind == Kind::Quadruped {
                 vec![low[0]]
             } else {
@@ -507,6 +515,7 @@ impl Controller {
                 let (y0, y1) = hw.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
                 let zh = mv(&tr(&heading), [0.0, 0.0, zmin])[2];
                 half_width = 0.5 * (y1 - y0);
+                half_length = 0.5 * (x1 - x0);
                 let corners = [[x0, y0, zh], [x1, y0, zh], [x1, y1, zh], [x0, y1, zh]];
                 corners.iter().map(|c| mv(&tr(&rot), sub(mv(&heading, *c), pos_of(&poses[fl])))).collect()
             };
@@ -517,7 +526,7 @@ impl Controller {
                 points.iter().map(|p| p[2]).sum::<f64>() / n,
             ];
             let rot0 = rot_of(&poses[fl]);
-            feet.push(Foot { link: fl, points, center, half_width, rot0, yaw0: base_yaw });
+            feet.push(Foot { link: fl, points, center, half_width, half_length, rot0, yaw0: base_yaw });
         }
         let hands: Vec<usize> = match kind {
             Kind::Biped => {
@@ -565,6 +574,16 @@ impl Controller {
                 let lateral = |c: [f64; 3]| mv(&tr(&heading), c)[1];
                 let w0 = (lateral(centers[0]) - lateral(centers[1])).abs();
                 let leg = (pos_of(&poses[0])[2] - ground).max(0.3);
+                // Hip-roll range towards the other side (the smaller of the two limits: abduction is the larger).
+                let adduction = model
+                    .links()
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| names[*i].contains("hip") && names[*i].contains("roll"))
+                    .filter_map(|(_, l)| l.joint().limits())
+                    .map(|lim| lim.lower().abs().min(lim.upper().abs()))
+                    .fold(0.6_f64, f64::min);
+                let cross_reach = 0.85 * (com[2] - ground) * adduction.sin();
                 let landed = [
                     [centers[0][0], centers[0][1], base_yaw],
                     [centers[1][0], centers[1][1], base_yaw],
@@ -580,6 +599,7 @@ impl Controller {
                     landed,
                     v_walk: 0.0,
                     v_over: 0.0,
+                    cross_reach,
                 })
             }
             Kind::Quadruped => {
@@ -935,6 +955,37 @@ impl Controller {
                     }
                     hull2(pts)
                 };
+                // The catch step's foothold, `t_left` seconds before touchdown: where the DCM will be by then, with the
+                // VRP held at the point of the stance sole nearest it, plus 2 cm so it lands inside the new sole; no
+                // further across than the swinging hip's adduction allows; and, when the swinging foot crosses the
+                // stance foot's line, ahead of the stance foot's toe by 4 cm so the feet do not meet.
+                let cross_reach = g.cross_reach;
+                let catch_target = |stance_i: usize, swing_i: usize, t_left: f64| -> [f64; 3] {
+                    let fs = &self.feet[stance_i];
+                    let pts: Vec<[f64; 2]> =
+                        fs.points.iter().map(|p| world_point(fs.link, *p)).map(|w| [w[0], w[1]]).collect();
+                    let (e, _) = clamp_to_polygon(xi, &hull2(pts), 0.01);
+                    let k = (omega * t_left.max(0.0)).exp();
+                    let xi_t = [e[0] + k * (xi[0] - e[0]), e[1] + k * (xi[1] - e[1])];
+                    let rs = feet_centers[stance_i];
+                    let d = mv(&tr(&heading), [xi_t[0] - rs[0], xi_t[1] - rs[1], 0.0]);
+                    let dir = if d[1] >= 0.0 { 1.0 } else { -1.0 };
+                    let sw = mv(&tr(&heading), sub(feet_centers[swing_i], rs));
+                    let limit = sw[1] + dir * cross_reach;
+                    let ly = if dir > 0.0 { (d[1] + 0.02).min(limit) } else { (d[1] - 0.02).max(limit) };
+                    let mut lx = d[0];
+                    let fw = &self.feet[swing_i];
+                    // Crossing the stance foot's line (or landing within a sole's width of it): pass it, and land, on
+                    // the side the swinging foot is already on (ahead or behind), its sole clear of the other by 4 cm.
+                    let crossing = ly * sw[1] < 0.0 || ly.abs() < fs.half_width + fw.half_width + 0.02;
+                    if crossing {
+                        let clear = fs.half_length + 0.01;
+                        lx = if sw[0] >= 0.0 { lx.max(clear) } else { lx.min(-clear) };
+                    }
+                    let lx = lx.clamp(-step_max, step_max);
+                    let w = mv(&heading, [lx, ly, 0.0]);
+                    [rs[0] + w[0], rs[1] + w[1], measured(swing_i)[2]]
+                };
                 // Stand → step: a command, or a DCM outside the support (a push).
                 if g.step.is_none() {
                     let poly = support([true, true]);
@@ -943,18 +994,22 @@ impl Controller {
                         let mid = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
                         let left_dir = mv(&heading, [0.0, 1.0, 0.0]);
                         let lat = (xi[0] - mid[0]) * left_dir[0] + (xi[1] - mid[1]) * left_dir[1];
-                        let swing = if out > 0.01 {
-                            if lat > 0.0 { 0 } else { 1 }
+                        let push = out > 0.01 && !moving;
+                        // A push swings the foot on the far side from it: the near foot carries the weight the push
+                        // threw onto it, and unloading it first would let the DCM run away twice as fast.
+                        let swing = if push {
+                            if lat > 0.0 { 1 } else { 0 }
                         } else if cmd[1] > 0.05 || cmd[2] > 0.05 {
                             0
                         } else {
                             1
                         };
                         let stance = measured(1 - swing);
-                        let nominal = plan(stance, side_of(swing), moving);
                         let ms = measured(swing);
-                        let push = out > 0.01;
                         let prep = if push { 0.0 } else { 0.3 };
+                        let t_catch = 0.7 * g.t_ss;
+                        let nominal =
+                            if push { catch_target(1 - swing, swing, t_catch + 0.03) } else { plan(stance, side_of(swing), moving) };
                         g.step = Some(BStep {
                             swing,
                             t: -prep,
@@ -963,10 +1018,12 @@ impl Controller {
                             target: nominal,
                             touched: false,
                             landed_at: 0.0,
-                            t_ss: if push { 0.8 * g.t_ss } else { g.t_ss },
+                            t_ss: if push { t_catch } else { g.t_ss },
                             prep,
                             mid: xi,
                             hold: 0.0,
+                            catch_step: push,
+                            uncross: false,
                         });
                     }
                 }
@@ -1005,8 +1062,16 @@ impl Controller {
                         r.push([(r[n - 2][0] + r[n - 1][0]) * 0.5, (r[n - 2][1] + r[n - 1][1]) * 0.5]);
                         dcm_plan(&r, t_ss, t_ds, omega)
                     };
+                    // A catch step re-aims its foothold from the DCM as it swings (moving it at most 1.5 m/s).
+                    if st.catch_step && st.t >= 0.0 && st.t < 0.7 * t_ss && !st.touched {
+                        let want = catch_target(s, st.swing, t_ss - st.t + 0.03);
+                        let step = [want[0] - st.target[0], want[1] - st.target[1]];
+                        let len = (step[0] * step[0] + step[1] * step[1]).sqrt();
+                        let k = if len > 1.5 * dt { 1.5 * dt / len } else { 1.0 };
+                        st.target = [st.target[0] + k * step[0], st.target[1] + k * step[1], want[2]];
+                    }
                     // Step adjustment: the predicted DCM at touchdown, against the nominal plan's, moves the foothold.
-                    if st.t >= 0.0 && st.t < 0.6 * t_ss && !st.touched {
+                    if !st.catch_step && st.t >= 0.0 && st.t < 0.6 * t_ss && !st.touched {
                         let (ss_end_nom, _) = plan_dcm(st.nominal);
                         let kk = (omega * (t_ss - st.t)).exp();
                         let meas = [r0[0] + kk * (xi[0] - r0[0]), r0[1] + kk * (xi[1] - r0[1])];
@@ -1054,6 +1119,13 @@ impl Controller {
                         let p = [(ep * st.mid[0] - ini[0]) / (ep - 1.0), (ep * st.mid[1] - ini[1]) / (ep - 1.0)];
                         let k = (omega * (st.t + st.prep)).exp();
                         ([p[0] + k * (st.mid[0] - p[0]), p[1] + k * (st.mid[1] - p[1])], p)
+                    } else if !st.touched && st.catch_step {
+                        // Catching: the stance sole pushes back as hard as it can, at its point nearest the DCM.
+                        let fs = &self.feet[s];
+                        let pts: Vec<[f64; 2]> =
+                            fs.points.iter().map(|p| world_point(fs.link, *p)).map(|w| [w[0], w[1]]).collect();
+                        let (e, _) = clamp_to_polygon(xi, &hull2(pts), 0.01);
+                        (xi, e)
                     } else if !st.touched {
                         let (ss_end, _) = plan_dcm(st.nominal);
                         let k = (omega * (st.t - t_ss)).exp();
@@ -1079,8 +1151,13 @@ impl Controller {
                         // (a corner that lands first carries little until the rest of the sole comes down).
                         let sw = &self.feet[st.swing];
                         let lowest = sw.points.iter().map(|p| world_point(sw.link, *p)[2]).fold(f64::INFINITY, f64::min);
-                        let by_force =
-                            st.t > 0.5 * st.t_ss && (foot_fz[st.swing] > 0.03 * mg || lowest < self.ground + 0.003);
+                        // Only late in the swing and near the foothold (a foot tipped at lift-off can graze the floor).
+                        let off = ((feet_centers[st.swing][0] - st.target[0]).powi(2)
+                            + (feet_centers[st.swing][1] - st.target[1]).powi(2))
+                        .sqrt();
+                        let by_force = st.t > 0.7 * st.t_ss
+                            && (off < 0.05 || st.t >= st.t_ss)
+                            && (foot_fz[st.swing] > 0.03 * mg || lowest < self.ground + 0.003);
                         if by_force || st.t >= st.t_ss + 0.3 {
                             st.touched = true;
                             st.landed_at = st.t;
@@ -1095,19 +1172,48 @@ impl Controller {
                             let hz = g.swing_h;
                             let late = (st.t - tss).max(0.0);
                             let reach = (0.3 * late).min(0.03);
+                            // Along and across the heading: together, or (crossing over, then uncrossing) one after
+                            // the other, so the swinging foot passes clear of the planted one.
+                            let staged = |a: f64| {
+                                let (u, du, ddu) = minjerk((s_ - a) / 0.65);
+                                (u, du / 0.65, ddu / (0.65 * 0.65))
+                            };
+                            let first = {
+                                let (u, du, ddu) = minjerk(s_ / 0.6);
+                                (u, du / 0.6, ddu / 0.36)
+                            };
+                            let (ba, bc) = if st.catch_step {
+                                (first, staged(0.35))
+                            } else if st.uncross {
+                                (staged(0.35), first)
+                            } else {
+                                ((b, bd, bdd), (b, bd, bdd))
+                            };
+                            let dw = [st.target[0] - st.lift[0], st.target[1] - st.lift[1], 0.0];
+                            let dh = mv(&tr(&heading), dw);
+                            let hx = mv(&heading, [1.0, 0.0, 0.0]);
+                            let hy = mv(&heading, [0.0, 1.0, 0.0]);
+                            let xy = |k: usize, i: usize| -> f64 {
+                                let (a, c) = match i {
+                                    0 => (ba.0, bc.0),
+                                    1 => (ba.1 / tss, bc.1 / tss),
+                                    _ => (ba.2 / (tss * tss), bc.2 / (tss * tss)),
+                                };
+                                hx[k] * dh[0] * a + hy[k] * dh[1] * c
+                            };
                             let p = [
-                                st.lift[0] + (st.target[0] - st.lift[0]) * b,
-                                st.lift[1] + (st.target[1] - st.lift[1]) * b,
+                                st.lift[0] + xy(0, 0),
+                                st.lift[1] + xy(1, 0),
                                 st.lift[2] + dz * b + hz * bump(s_).0 - reach,
                             ];
                             let pd = [
-                                (st.target[0] - st.lift[0]) * bd / tss,
-                                (st.target[1] - st.lift[1]) * bd / tss,
+                                xy(0, 1),
+                                xy(1, 1),
                                 dz * bd / tss + hz * bump(s_).1 / tss - if late > 0.0 && reach < 0.03 { 0.3 } else { 0.0 },
                             ];
                             let pdd = [
-                                (st.target[0] - st.lift[0]) * bdd / (tss * tss),
-                                (st.target[1] - st.lift[1]) * bdd / (tss * tss),
+                                xy(0, 2),
+                                xy(1, 2),
                                 dz * bdd / (tss * tss) + hz * bump(s_).2 / (tss * tss),
                             ];
                             let yaw = st.lift[3] + wrap(st.target[2] - st.lift[3]) * b;
@@ -1123,7 +1229,9 @@ impl Controller {
                 // End of step: next step or stand.
                 let mut finished = false;
                 if let Some(st) = &g.step {
-                    if st.touched && st.t >= st.landed_at + g.t_ds {
+                    // A catch step's double support is brief: the next catch, if one is needed, cannot wait.
+                    let t_ds = if st.catch_step { 0.03 } else { g.t_ds };
+                    if st.touched && st.t >= st.landed_at + t_ds {
                         finished = true;
                     }
                 }
@@ -1137,9 +1245,16 @@ impl Controller {
                     let poly = support([true, true]);
                     let (_, out) = clamp_to_polygon(xi, &poly, 0.0);
                     if moving || !side_ok || out > 0.0 {
-                        // The foot that was stance swings next.
+                        // The foot that was stance swings next. Standing, if the DCM is still outside both feet, that
+                        // next step is another catch (after a catch, its swing is staged across first, uncrossing).
+                        let catch_again = out > 0.0 && !moving;
                         let stance_pose = measured(st.swing);
-                        let nominal = plan(stance_pose, side_of(s), moving);
+                        let t_catch = 0.7 * g.t_ss;
+                        let nominal = if catch_again {
+                            catch_target(st.swing, s, t_catch + 0.03)
+                        } else {
+                            plan(stance_pose, side_of(s), moving)
+                        };
                         let ms = measured(s);
                         // The next step's single support follows at once: the double support that just ended already
                         // carried the VRP onto its stance foot.
@@ -1151,10 +1266,12 @@ impl Controller {
                             target: nominal,
                             touched: false,
                             landed_at: 0.0,
-                            t_ss: g.t_ss,
+                            t_ss: if catch_again { t_catch } else { g.t_ss },
                             prep: 0.0,
                             mid: xi,
                             hold: 0.0,
+                            catch_step: catch_again,
+                            uncross: st.catch_step,
                         });
                     }
                 }

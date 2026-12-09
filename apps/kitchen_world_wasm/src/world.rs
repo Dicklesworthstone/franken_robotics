@@ -29,14 +29,16 @@ use fs_ga::lie::{Se3, So3};
 use fs_io::urdf::UrdfParseOptions;
 use fs_mbd::articulated::discrete_metric::{
     ArticulatedIntegrator, CompliantConstraintRow, DiscreteMetricInputs, DiscreteMetricWorkspace,
-    step_discrete_metric_into,
+    step_discrete_metric_from_mass_into,
 };
+use fs_mbd::articulated::tree_sparse::crba_into;
 use fs_mbd::articulated::{
     ArticulatedModel, ArticulatedWorkspace, BaseState, JointKind, JointLimitPolicy, JointLimits, JointModel, Link,
     SpatialInertia,
     differentiate_pos_into, forward_kinematics_into, inverse_dynamics_into,
 };
 use fs_mbd_material::robot_import::{LoweredShape, RobotImportOptions, import_urdf_str};
+use fs_query::gjk_epa::{CcdConfig, ConvexGeom, PosedConvex, ccd_query};
 
 /// Contact normal impedance and time constant (FrankenSim robotics referee, workload H).
 const D_IMP: f64 = 0.90;
@@ -50,6 +52,11 @@ const R_WELD: f64 = 0.012;
 const R_LIMIT: f64 = 0.004;
 /// Smallest detection margin [m]; the speculative margin adds the pair's closing travel over the substep.
 const MARGIN_MIN: f64 = 0.002;
+/// How far past a moving pair's contact margin the narrow phase proves it separated [m]: the proof then stands until
+/// the two geoms have moved, between them, that far (see `SepProof`).
+const SEP_LOOKAHEAD: f64 = 0.03;
+/// Slack on a separation proof [m], far above the rounding in the GJK bound and the motion bound.
+const SEP_SLACK: f64 = 1e-6;
 const MARGIN_MAX: f64 = 0.25;
 /// The solver workspace's starting row capacity; it doubles on demand up to `ROW_CAP`. FrankenSim's dual solve keeps
 /// two dense capacity² matrices, so capacity is memory: 2048 rows hold 64 MB (wasm has 4 GB in all).
@@ -172,6 +179,22 @@ struct Compiled {
     model: ArticulatedModel,
     link_owner: Vec<usize>,
     owner_link0: Vec<usize>,
+    /// Per owner: for a robot, its link count `n` and an `n × n` table of the self pairs that may collide (true unless
+    /// adjacent, grandparent or touching at import, as `Owner::excludes` lists them); none for other owners, whose
+    /// links never collide with each other. Built once per compile: the broad phase used to look each pair up in the
+    /// `BTreeSet`, and that lookup was the largest single cost in the substep's own code.
+    self_pairs: Vec<Option<(usize, Vec<bool>)>>,
+    /// Separation proofs of moving pairs. Each geom's odometer `odo` sums, substep by substep, the most any of its
+    /// points moved (`|Δp| + r·2·sin(θ/2)`, r its shape's radius about its pose origin, θ the rotation between poses
+    /// `prev`). A pair proven apart by GJK's lower bound `lb` stores `budget = lb + odo[a] + odo[b]` (index `a·n + b`,
+    /// lower geom first; −∞ unproven): while `budget − odo[a] − odo[b]`, a lower bound on its distance now, stays above
+    /// the contact margin, the pair has no contacts and `collide_convex` (whose distance is an upper bound) would
+    /// return none, so skipping it changes nothing.
+    sep_budget: Vec<f64>,
+    odo: Vec<f64>,
+    prev: Vec<Option<ColliderPose>>,
+    /// Each geom's shape radius about its pose origin.
+    shape_rad: Vec<f64>,
     geoms: Vec<(usize, GeomDef)>,
     q: Vec<f64>,
     v: Vec<f64>,
@@ -209,6 +232,9 @@ pub struct World {
     contact_buf: Vec<ContactPoint>,
     /// Narrowphase queries FrankenSim refused, with the last refusal: a refused pair has no contact that substep.
     narrowphase_errors: usize,
+    /// Moving-pair narrow-phase tests: contact queries run, separations proven by GJK, pairs skipped on a standing
+    /// proof, and pairs whose shapes' own bounding spheres are apart.
+    narrow_counts: [usize; 4],
     last_narrowphase_error: Option<String>,
     contacts: Vec<ContactRecord>,
     contact_mu: Vec<f64>,
@@ -365,6 +391,7 @@ impl World {
             scratch: GjkEpaScratch::new(GeneralContactConfig::default().max_iterations),
             contact_buf: vec![ContactPoint::ZERO; 8],
             narrowphase_errors: 0,
+            narrow_counts: [0; 4],
             last_narrowphase_error: None,
             contacts: Vec::new(),
             contact_mu: Vec::new(),
@@ -780,6 +807,18 @@ impl World {
         let art = ArticulatedWorkspace::new(&model);
         let nl = model.link_count();
         self.acc = vec![0.0; nv];
+        let shape_rad: Vec<f64> = geoms.iter().map(|(_, g)| self.radius(g.shape)).collect();
+        let self_pairs = self
+            .owners
+            .iter()
+            .map(|o| {
+                (o.kind == OwnerKind::Robot).then(|| {
+                    let n = o.links.len();
+                    let ok = (0..n * n).map(|k| (k / n != k % n) && !o.excludes.contains(&((k / n).min(k % n), (k / n).max(k % n))));
+                    (n, ok.collect())
+                })
+            })
+            .collect();
         self.compiled = Some(Compiled {
             q_des: q.clone(),
             qn: vec![0.0; nq],
@@ -800,7 +839,12 @@ impl World {
             model,
             link_owner,
             owner_link0,
+            sep_budget: vec![f64::NEG_INFINITY; geoms.len() * geoms.len()],
+            odo: vec![0.0; geoms.len()],
+            prev: vec![None; geoms.len()],
+            shape_rad,
             geoms,
+            self_pairs,
         });
         // Re-apply latched commands in the new numbering.
         let cmds: Vec<(usize, Command)> = self.commands.iter().map(|(k, v)| (*k, v.clone())).collect();
@@ -1154,13 +1198,19 @@ impl World {
         self.contact_links.clear();
         let config = GeneralContactConfig::default();
         let mut order: Vec<usize> = (0..c.geoms.len()).collect();
-        let lo = |i: usize| geom_pose[i].1[0] - c.geoms[i].1.radius - MARGIN_MAX;
-        order.sort_by(|&a, &b| lo(a).total_cmp(&lo(b)));
+        let keys: Vec<f64> = (0..c.geoms.len()).map(|i| geom_pose[i].1[0] - c.geoms[i].1.radius - MARGIN_MAX).collect();
+        order.sort_by(|&a, &b| keys[a].total_cmp(&keys[b]));
+        // A pair's margin is at most `half_margin(a) + half_margin(b)`, so once `b`'s sweep key passes `a`'s reach plus
+        // the largest half margin, no later `b` can pass the sphere test: the sweep stops there instead of `MARGIN_MAX`
+        // further on, and visits the same candidates in the same order.
+        let half_margin = |i: usize| 0.5 * MARGIN_MIN + 1.5 * h * geom_pose[i].2;
+        let hm_max = (0..c.geoms.len()).map(half_margin).fold(0.0, f64::max);
         let mut candidates: Vec<(usize, usize)> = Vec::new();
         for (k, &a) in order.iter().enumerate() {
             let (pa, ra) = (geom_pose[a].1, c.geoms[a].1.radius);
+            let reach = pa[0] + ra + half_margin(a) + hm_max - MARGIN_MAX + 1e-9;
             for &b in &order[k + 1..] {
-                if lo(b) > pa[0] + ra + MARGIN_MAX {
+                if keys[b] > reach {
                     break;
                 }
                 let (oa, ob) = (c.geoms[a].0, c.geoms[b].0);
@@ -1173,9 +1223,9 @@ impl World {
                 }
                 if oa == ob {
                     let base = c.owner_link0[oa];
-                    let key = ((la - base).min(lb - base), (la - base).max(lb - base));
-                    if self.owners[oa].kind != OwnerKind::Robot || self.owners[oa].excludes.contains(&key) {
-                        continue;
+                    match &c.self_pairs[oa] {
+                        Some((n, ok)) if ok[(la - base) * n + (lb - base)] => {}
+                        _ => continue,
                     }
                 }
                 let margin = (MARGIN_MIN + 1.5 * h * (geom_pose[a].2 + geom_pose[b].2)).min(MARGIN_MAX);
@@ -1201,8 +1251,63 @@ impl World {
             Shape::Prim(s) => PosedConvexCollider::from_shape(s, pose),
             Shape::Hull(i) => PosedConvexCollider::from_hull(&hulls[i], pose),
         };
+        let geom_of = |s: Shape| match s {
+            Shape::Prim(p) => ConvexGeom::from_shape(p),
+            Shape::Hull(i) => ConvexGeom::Hull(&hulls[i]),
+        };
+        // Odometers: the most any point of each geom moved since the last substep.
+        for (i, (now, _, _)) in geom_pose.iter().enumerate() {
+            if let Some(then) = c.prev[i] {
+                let mut tr = 0.0;
+                for r in 0..3 {
+                    for k in 0..3 {
+                        tr += now.rotation[r][k] * then.rotation[r][k];
+                    }
+                }
+                c.odo[i] += norm(sub(now.position, then.position)) + c.shape_rad[i] * (3.0 - tr).max(0.0).sqrt();
+            }
+            c.prev[i] = Some(*now);
+        }
+        let ng = c.geoms.len();
         for &(a, b) in &candidates {
             let margin = (MARGIN_MIN + 1.5 * h * (geom_pose[a].2 + geom_pose[b].2)).min(MARGIN_MAX);
+            // The broad phase's spheres bound each geom about its link's origin (as the wake rule above needs); about
+            // the geom's own origin its shape's radius bounds it, and spheres that far apart have no contacts.
+            if norm(sub(geom_pose[a].1, geom_pose[b].1)) > c.shape_rad[a] + c.shape_rad[b] + margin + SEP_SLACK {
+                self.narrow_counts[3] += 1;
+                continue;
+            }
+            let (ka, kb) = (a.min(b), a.max(b));
+            let slot = ka * ng + kb;
+            if c.sep_budget[slot] - c.odo[ka] - c.odo[kb] > margin + SEP_SLACK {
+                self.narrow_counts[2] += 1;
+                continue;
+            }
+            let (sa, sb) = (c.geoms[ka].1.shape, c.geoms[kb].1.shape);
+            // Prove the pair apart (a lower bound past the margin), or else query its contacts.
+            let proof = ccd_query(
+                &PosedConvex { geom: geom_of(sa), pose: geom_pose[ka].0, margin: 0.0 },
+                &PosedConvex { geom: geom_of(sb), pose: geom_pose[kb].0, margin: 0.0 },
+                &CcdConfig {
+                    max_iterations: config.max_iterations,
+                    tolerance: config.tolerance,
+                    dist_cutoff: margin + SEP_LOOKAHEAD,
+                    run_epa: false,
+                },
+                &mut self.scratch,
+                None,
+            );
+            if let Ok(r) = proof
+                && r.separated
+                && r.lower_bound.is_finite()
+                && r.lower_bound > margin + SEP_SLACK
+            {
+                c.sep_budget[slot] = r.lower_bound + c.odo[ka] + c.odo[kb];
+                self.narrow_counts[1] += 1;
+                continue;
+            }
+            c.sep_budget[slot] = f64::NEG_INFINITY;
+            self.narrow_counts[0] += 1;
             let ca = posed(c.geoms[a].1.shape, geom_pose[a].0);
             let cb = posed(c.geoms[b].1.shape, geom_pose[b].0);
             let r = match collide_convex(&ca, &cb, &ContactQuery::new(margin), &config, &mut self.scratch, None,
@@ -1399,6 +1504,9 @@ impl World {
         let mut disp_act = vec![0.0; nv];
         differentiate_pos_into(&c.model, &c.q_ref, &c.q, 1.0, &mut disp_passive).map_err(err("spring displacement"))?;
         differentiate_pos_into(&c.model, &c.q_des, &c.q, 1.0, &mut disp_act).map_err(err("servo displacement"))?;
+        // The mass matrix depends on the configuration only: one CRBA serves both passes (again only if a pass has to
+        // grow the workspace, which starts empty).
+        let mut mass_ready = false;
         for pass in first_pass..2 {
             let mut constraint_rows: Vec<CompliantConstraintRow<'_>> = Vec::with_capacity(self.rows.len());
             let mut index_of_row: Vec<usize> = Vec::with_capacity(self.rows.len());
@@ -1478,8 +1586,13 @@ impl World {
                 }
                 c.dm = DiscreteMetricWorkspace::new(&c.model, rows.next_power_of_two().clamp(ROW_START, ROW_CAP))
                     .map_err(err("workspace"))?;
+                mass_ready = false;
             }
-            step_discrete_metric_into(&c.model, &c.q, &c.v, &inputs, &mut c.art, &mut c.dm, &mut c.qn, &mut c.vn)
+            if !mass_ready {
+                crba_into(&c.model, &c.q, &mut c.art, c.dm.raw_mass_mut()).map_err(err("CRBA"))?;
+                mass_ready = true;
+            }
+            step_discrete_metric_from_mass_into(&c.model, &c.q, &c.v, &inputs, &mut c.dm, &mut c.qn, &mut c.vn)
                 .map_err(err("step"))?;
             let forces = c.dm.constraint_forces(constraint_rows.len());
             for (k, &ri) in index_of_row.iter().enumerate() {
@@ -1600,6 +1713,13 @@ impl World {
     #[must_use]
     pub fn contacts(&self) -> &[ContactRecord] {
         &self.contacts
+    }
+
+    /// Moving-pair narrow-phase tests so far: contact queries run, separations proven, tests skipped on a proof, and
+    /// pairs whose shapes' bounding spheres are apart.
+    #[must_use]
+    pub fn narrow_counts(&self) -> [usize; 4] {
+        self.narrow_counts
     }
 
     /// How many narrowphase queries FrankenSim has refused since the world was made, and the last refusal.

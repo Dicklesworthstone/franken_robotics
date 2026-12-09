@@ -21,7 +21,6 @@ export const pastaPourRoll = 1.9;
 type Piece = {
   p: Vector3; v: Vector3; q: Quaternion; kg: number; layer: number;
   state: "held" | "air" | "dish" | "spill"; bowl: number;
-  quietS: number; quietOrigin: Vector3;
   probes: Probe[];
   rest?: Placement;
 };
@@ -137,17 +136,71 @@ function sweepTriangle(from: Vector3, travel: Vector3, radius: number, tri: Tria
 
 /** Can the measured contact normals and their Coulomb tangents resist gravity?
  * An elbow wedged between two others may be supported although neither face alone can hold it. */
-function supportsWeight(normals: Vector3[]) {
-  const residual = new Vector3(0, -1, 0);
-  for (let i = 0; i < 24; i++) {
-    for (const n of normals) {
-      const normalImpulse = Math.max(0, -residual.dot(n));
-      if (normalImpulse === 0) continue;
-      residual.addScaledVector(n, normalImpulse);
-      const tangent = residual.length();
-      if (tangent) residual.multiplyScalar(Math.max(0, 1 - foodFriction * normalImpulse / tangent));
+export function pastaContactsSupportWeight(normals: Vector3[]) {
+  if (normals.some(n => Math.hypot(n.x, n.z) <= foodFriction * n.y)) return true;
+  if (normals.length < 2) return false;
+  // A unit virtual displacement d separates gravity from every admissible reaction
+  // exactly when d.y < 0 and d·n >= sin(atan(mu)) for every contact normal n.
+  // Minimize d.y over those spherical caps: its minimum is at the south pole,
+  // at the lowest point of one boundary circle, or at a crossing of two circles.
+  const cos = 1 / Math.hypot(1, foodFriction), sin = foodFriction * cos;
+  const down = new Vector3(0, -1, 0);
+  const separates = (d: Vector3) => d.y < -1e-12 && normals.every(n => d.dot(n) >= sin - 1e-12);
+  if (separates(down)) return false;
+  for (let i = 0; i < normals.length; i++) {
+    const n = normals[i]!, horizontal = Math.hypot(n.x, n.z);
+    if (horizontal > 1e-12) {
+      const lowest = down.clone().addScaledVector(n, n.y).multiplyScalar(cos / horizontal).addScaledVector(n, sin);
+      if (separates(lowest)) return false;
     }
-    if (residual.lengthSq() < 1e-8) return true;
+    for (let j = 0; j < i; j++) {
+      const other = normals[j]!, denominator = 1 + n.dot(other);
+      if (denominator < 2 * sin * sin) continue;
+      const axis = n.clone().cross(other), length = axis.length();
+      if (length < 1e-12) continue;
+      const middle = n.clone().add(other).multiplyScalar(sin / denominator);
+      axis.multiplyScalar(Math.sqrt(Math.max(0, 1 - middle.lengthSq())) / length);
+      if (separates(middle.clone().add(axis)) || separates(middle.sub(axis))) return false;
+    }
+  }
+  return true;
+}
+
+/** A shared contact transmits the same force in opposite directions. Positive forces
+ * at actual interfaces must balance the two weights at once before either elbow rests. */
+export function pastaPairSupportsWeight(a: Vector3[], b: Vector3[], between: Vector3[], massA: number, massB: number) {
+  if (!a.length || !b.length || !between.length || !pastaContactsSupportWeight([...a, ...b])) return false;
+  const opposite = between.map(n => n.clone().negate());
+  if (!pastaContactsSupportWeight([...a, ...between]) || !pastaContactsSupportWeight([...b, ...opposite])) return false;
+  const rays: {a: Vector3; b: Vector3; inverseNorm: number; load: number}[] = [];
+  const zero = new Vector3();
+  const add = (normals: Vector3[], body: "a" | "b" | "both") => {
+    for (const n of normals) {
+      const reference = Math.abs(n.x) <= Math.abs(n.y) && Math.abs(n.x) <= Math.abs(n.z)
+        ? new Vector3(1,0,0) : Math.abs(n.y) <= Math.abs(n.z) ? up : new Vector3(0,0,1);
+      const u = n.clone().cross(reference).normalize(), v = n.clone().cross(u);
+      // Every generator is inside the measured Coulomb cone. An inscribed octagon
+      // can miss a marginal rest, but any positive combination is a realizable force.
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        const force = n.clone().addScaledVector(u, foodFriction * Math.cos(angle))
+          .addScaledVector(v, foodFriction * Math.sin(angle));
+        const first = body === "b" ? zero : force;
+        const second = body === "a" ? zero : body === "b" ? force : force.clone().negate();
+        rays.push({a:first, b:second, inverseNorm:1/(first.lengthSq()+second.lengthSq()), load:0});
+      }
+    }
+  };
+  add(a, "a"); add(b, "b"); add(between, "both");
+  const scale = Math.max(massA, massB);
+  const restA = up.clone().multiplyScalar(massA / scale), restB = up.clone().multiplyScalar(massB / scale);
+  for (let pass = 0; pass < 256; pass++) {
+    for (const ray of rays) {
+      const load = Math.max(-ray.load, (restA.dot(ray.a) + restB.dot(ray.b)) * ray.inverseNorm);
+      ray.load += load;
+      restA.addScaledVector(ray.a, -load); restB.addScaledVector(ray.b, -load);
+    }
+    if (restA.lengthSq() + restB.lengthSq() <= 1e-14) return true;
   }
   return false;
 }
@@ -276,7 +329,7 @@ export class ServingPasta {
       p.y = cupBed(p).y + this.radius + layer;
       this.pieces.push({p, v: new Vector3(), q: new Quaternion().setFromAxisAngle(up, a)
         .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2)),
-        kg: kg / count, state: "held", layer, bowl: -1, quietS: 0, quietOrigin: new Vector3(), probes: []});
+        kg: kg / count, state: "held", layer, bowl: -1, probes: []});
     }
     this.taken += kg;
     this.prior = {at: this.rim.getWorldPosition(new Vector3()), q: this.rim.getWorldQuaternion(new Quaternion()), time};
@@ -354,15 +407,59 @@ export class ServingPasta {
     updateSurface(support); this.surfaces.push(support);
   }
 
+  private settleBracedPairs(pairs: Map<Piece, Set<Piece>>, anchors: Map<Piece, Set<number>>) {
+    let settled = false;
+    for (const [a, touched] of pairs) {
+      if (a.state !== "air" || a.v.lengthSq() > .14 ** 2) continue;
+      for (const b of touched) {
+        if (b.state !== "air" || b.v.lengthSq() > .14 ** 2 ||
+            a.p.distanceToSquared(b.p) > (2 * this.probeReach) ** 2) continue;
+        const between: Vector3[] = [];
+        for (const pa of a.probes) for (const pb of b.probes) {
+          const normal = a.p.clone().add(pa.offset).sub(b.p).sub(pb.offset);
+          const length = normal.length();
+          if (length <= 1e-9 || length > pa.radius + pb.radius + .00002) continue;
+          normal.divideScalar(length);
+          if (!between.some(n => n.dot(normal) > .99999)) between.push(normal);
+        }
+        if (!between.length) continue;
+        for (const [id, dish] of this.bowls.entries()) {
+          if (!anchors.get(a)?.has(id) || !anchors.get(b)?.has(id)) continue;
+          const inside = (p: Piece) => {
+            const local = dish.shell.worldToLocal(p.p.clone());
+            return local.y >= -this.radius && Math.hypot(local.x, local.z) + this.radius <=
+              dish.radius * Math.cos(Math.PI / dish.segments);
+          };
+          if (!inside(a) || !inside(b)) continue;
+          const first = this.supportNormals(a, id), second = this.supportNormals(b, id);
+          if (!pastaPairSupportsWeight(first, second, between, a.kg, b.kg)) continue;
+          this.settle(a, {at:0, n:first[0]!, depth:0, bowl:id, interior:true, frame:dish.shell});
+          this.settle(b, {at:0, n:second[0]!, depth:0, bowl:id, interior:true, frame:dish.shell});
+          settled = true;
+          break;
+        }
+        if (a.state !== "air") break;
+      }
+    }
+    return settled;
+  }
+
   private advanceAir(flying: Piece[], dt: number) {
     if (!flying.length) return;
-    const accepted = new Map<Piece, Vector3>(), supported = new Set<Piece>();
+    const accepted = new Map<Piece, Vector3>();
+    const pairs = new Map<Piece, Set<Piece>>(), anchors = new Map<Piece, Set<number>>();
     for (const p of flying) {p.v.y -= gravity * dt / 2; accepted.set(p, new Vector3());}
     let remaining = dt;
     // Every mobile piece advances to the same first event. A leading piece can
     // strike ceramic in the middle of a fall, immediately changing the fate of
     // a following elbow even when their starting velocities were identical.
-    for (let count = 0; count < 8 * flying.length && remaining > 1e-8; count++) {
+    for (let count = 0; remaining > 1e-8; count++) {
+      if (count === 8 * flying.length) {
+        if (!this.settleBracedPairs(pairs, anchors)) break;
+        // A braced pair has become stationary. Continue the same substep so
+        // unrelated food in free flight keeps the whole gravity interval.
+        count = 0; pairs.clear(); anchors.clear();
+      }
       let first: {piece: Piece; hit: Hit; other?: Piece} | undefined;
       for (let i = 0; i < flying.length; i++) {
         const p = flying[i]!;
@@ -391,22 +488,25 @@ export class ServingPasta {
       p.v.addScaledVector(change, share);
       p.p.addScaledVector(hit.n, (hit.depth + 0.000002) * share);
       if (other) {
+        if (!pairs.has(p)) pairs.set(p, new Set());
+        pairs.get(p)!.add(other);
         other.v.addScaledVector(change, share - 1);
         other.p.addScaledVector(hit.n, (hit.depth + 0.000002) * (share - 1));
         continue;
       }
-      if (hit.n.y > 0.05) supported.add(p);
+      if (hit.interior) {
+        if (!anchors.has(p)) anchors.set(p, new Set());
+        anchors.get(p)!.add(hit.bowl);
+      }
       if (p.v.lengthSq() > 0.14 ** 2) continue;
-      if (supportsWeight([hit.n]) || supportsWeight(this.supportNormals(p,hit.bowl)) ||
-          supported.has(p) && p.quietS >= 0.20) this.settle(p,hit);
+      if (pastaContactsSupportWeight([hit.n]) || pastaContactsSupportWeight(this.supportNormals(p, hit.bowl))) {
+        this.settle(p, hit);
+      }
     }
     for (const p of flying) {
       if (p.state !== "air") continue;
       if (remaining > 1e-8) p.v.copy(accepted.get(p)!).divideScalar(dt);
       p.v.y -= gravity * dt / 2;
-      if (!supported.has(p) || p.p.distanceToSquared(p.quietOrigin) > 0.0001 ** 2) {
-        p.quietOrigin.copy(p.p); p.quietS = 0;
-      } else p.quietS += dt;
     }
   }
 

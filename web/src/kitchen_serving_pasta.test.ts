@@ -1,5 +1,5 @@
 import {beforeAll, expect, test} from "bun:test";
-import {InstancedMesh, Matrix4, Scene, TorusGeometry, Vector3} from "three";
+import {Box3, BoxGeometry, InstancedMesh, Matrix4, Mesh, Scene, TorusGeometry, Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
@@ -7,8 +7,9 @@ import {CommissaryFleetController, manifestFromKitchenFiles} from "./kitchen/lie
 import {parseStaffManifest} from "./kitchen/kitchen_staff";
 import {MealProps} from "./kitchen/meal_props";
 import {KitchenMealService, mealStations} from "./kitchen/meal_service";
+import {pastaContactsSupportWeight, pastaPairSupportsWeight} from "./kitchen/serving_pasta";
 import {ServiceContacts, type MovingFixtures} from "./kitchen/meal_contacts";
-import type {RigidPose} from "./kitchen/spatial_contacts";
+import {kitchenLocalPoseFromThreeMatrix, type RigidPose} from "./kitchen/spatial_contacts";
 import {measureKitchenLab, withColdChain} from "./kitchen/meal_thermal";
 import {MealWorkcell} from "./kitchen/meal_workcell";
 import * as heat from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -26,6 +27,43 @@ const cold = await import(new URL("twin/frob_kitchen_cold.js", dir).href);
 cold.initSync({module: await read("twin/frob_kitchen_cold_bg.wasm").arrayBuffer()});
 const lab = withColdChain(measureKitchenLab(heat), cold);
 beforeAll(async () => {expect(await initKitchenWasm()).toBeTruthy();});
+
+test("two measured elbow faces support the twentieth share while free air and a single downhill face do not", () => {
+  // Consecutive sphere/triangle contacts in the fourth family bowl at 5255.033333 s.
+  const first = new Vector3(-.200980699671,.931951223647,-.301784153168).normalize();
+  const opposite = new Vector3(.070866304991,.793169141169,.604864183362).normalize();
+  expect(pastaContactsSupportWeight([])).toBe(false);
+  expect(pastaContactsSupportWeight([new Vector3(0,-1,0)])).toBe(false);
+  expect(pastaContactsSupportWeight([first])).toBe(false);
+  expect(pastaContactsSupportWeight([opposite])).toBe(false);
+  expect(pastaContactsSupportWeight([first,first.clone()])).toBe(false);
+  expect(pastaContactsSupportWeight([first,opposite])).toBe(true);
+  expect(pastaContactsSupportWeight([opposite,first])).toBe(true);
+  // A measured P50 elbow is braced by an overhanging neighbor in bowl one.
+  const brace = [
+    new Vector3(-.55126613633,-.12591015216,-.82477407847).normalize(),
+    new Vector3(-.49338912868,.64536666267,.58315438643).normalize(),
+    new Vector3(.99187882954,.10867110631,-.06608311561).normalize(),
+  ];
+  expect(pastaContactsSupportWeight(brace)).toBe(true);
+  expect(pastaContactsSupportWeight(brace.slice(1))).toBe(false);
+  for (const [slope, supported] of [[.319,true],[.321,false]] as const) {
+    const n = new Vector3(slope,1,0).normalize();
+    expect(pastaContactsSupportWeight([n])).toBe(supported);
+  }
+});
+
+test("a shared pasta contact must transmit equal and opposite forces", () => {
+  const a = new Vector3(Math.sqrt(3)/2, .5, 0);
+  const b = new Vector3(-Math.sqrt(3)/2, .5, 0);
+  const joint = new Vector3(-.5, -Math.sqrt(3)/2, 0);
+  // The fixture forces can carry the combined weight and each piece can balance if its
+  // contact force is chosen independently. No single shared force balances both.
+  expect(pastaContactsSupportWeight([a,b])).toBe(true);
+  expect(pastaContactsSupportWeight([a,joint])).toBe(true);
+  expect(pastaContactsSupportWeight([b,joint.clone().negate()])).toBe(true);
+  expect(pastaPairSupportsWeight([a],[b],[joint],1,1)).toBe(false);
+});
 
 // Sample material lying strictly inside the rendered, faceted noodle. These
 // inscribed spheres are independent of the solver's enclosing band spheres.
@@ -62,6 +100,147 @@ async function openServingPass() {
   cell.start("human", "soup-and-broccoli", batch);
   return {batch, fleet, props, cell, contacts};
 }
+
+test("an unsupported elbow falls and a single surface above the friction angle cannot arrest it", async () => {
+  const {batch,props} = await openServingPass(), lane = props.tools.pasta;
+  expect(lane.scoop(0, batch.pasta.contentsKg/25, batch.pasta.contentsKg)).toBe(true);
+  const piece = lane["pieces"][0]!;
+  lane["pieces"].splice(1);
+  piece.state = "air";
+  piece.probes = lane["bands"].map(b => ({offset:b.offset.clone().applyQuaternion(piece.q),radius:b.radius}));
+  piece.p.set(30,2,30);
+  lane.observe(.02);
+  expect(piece.state).toBe("air");
+  expect(piece.p.y).toBeLessThan(2);
+  expect(lane.reading(0).spilledKg).toBe(0);
+
+  // A gentle but genuinely unsupported face. The displacement in 0.2 s is small enough
+  // to fool a positional quiet timer. The actual static-friction cone misses vertical.
+  const incline = new Mesh(new BoxGeometry(2,.015,1));
+  incline.position.set(30,1.2,30);incline.rotation.z=-Math.atan(.32005);incline.updateMatrixWorld();
+  lane["surfaces"].push({mesh:incline,bowl:-1,matrix:new Matrix4(),bounds:new Box3(),triangles:[]});
+  const normal = new Vector3(0,1,0).applyQuaternion(incline.quaternion);
+  const radius = Math.max(...piece.probes.map(b=>b.radius-b.offset.dot(normal)));
+  piece.p.copy(incline.localToWorld(new Vector3(0,.0075,0))).addScaledVector(normal,radius+1e-6);
+  piece.v.set(0,0,0);
+  for(let i=1;i<=72;i++)lane.observe(.02+i/120);
+  expect(piece.state).toBe("air");
+  expect(lane.reading(0).spilledKg).toBe(0);
+  expect(lane.reading(0).settledKgByBowl.reduce((a,b)=>a+b,0)).toBe(0);
+  // Removing the real support lets gravity carry the same elbow to the floor.
+  incline.position.x+=4;
+  for(let i=73;i<=255;i++)lane.observe(.02+i/120);
+  expect(lane["pieces"][0]?.state).toBe("spill");
+  expect(lane.reading(0).spilledKg).toBeCloseTo(piece.kg,10);
+}, 45_000);
+
+test("the final elbow of the twentieth portion settles in the measured fourth-bowl pile at 30 and 32 Hz", async () => {
+  const {batch,props}=await openServingPass(), lane=props.tools.pasta, kg=.0023872110552083455;
+  // The five neighbors whose swept bounds reach this elbow in the raw P95 shift.
+  // Rows are accepted kitchen-world position (Three axes) and orientation.
+  const neighbors=[
+    [6.050518087004801,.934413022219305,-14.278788899129705,-.33381037854321194,-.6233543383797353,.1143608364291403,.6977976777628507],
+    [6.043690195625742,.9353721160908999,-14.273644755552285,.6672111897786324,.23415641830661366,-.5556816803408897,-.4372846557261359],
+    [6.048226352281588,.9494731979748993,-14.258485958006684,-.6501511543535298,.27803502745656467,.7051239179741341,-.05291748577556081],
+    [6.037216509116083,.935750766371942,-14.272347099644909,-.3993392800655157,.5835478895487117,.5665497401993409,-.423109196165788],
+    [6.030051097492177,.9507884975527251,-14.267991037735591,-.6885960816257393,-.1607340547913797,.5996548894699274,.37471857911612677],
+  ];
+  const settle=lane["settle"].bind(lane);
+  for(const hz of [30,32]) {
+    lane.reset();
+    // Retain the working-clock magnitude: this selects the original substep sequence at 30 Hz.
+    let time=1166.0333333;
+    expect(lane.scoop(time,batch.pasta.contentsKg/25,batch.pasta.contentsKg)).toBe(true);
+    const pieces=lane["pieces"].splice(0), bowl=lane["bowls"][3]!.shell;
+    const at=bowl.getWorldPosition(new Vector3());
+    expect(at.distanceTo(new Vector3(6.085,.915,-14.231))).toBeLessThan(1e-9);
+    for(const [i,pose] of neighbors.entries()){
+      const p=pieces[i]!;
+      p.p.fromArray(pose);p.q.fromArray(pose,3);p.kg=kg;lane["pieces"].push(p);
+      settle(p,{at:0,n:new Vector3(0,1,0),depth:0,bowl:3,interior:true,frame:bowl});
+    }
+    const p=pieces[neighbors.length]!;
+    p.p.set(6.04636429943199,.952704727045172,-14.276851569299918);
+    p.q.set(-.7060775802677226,.03813726056336142,.6804906545703532,.19217822208151542);
+    p.v.set(.002073785478314487,-.038317031065390486,.006341069002506425);
+    p.state="air";p.kg=kg;
+    p.probes=lane["bands"].map(b=>({offset:b.offset.clone().applyQuaternion(p.q),radius:b.radius}));
+    lane["pieces"].push(p);
+    const start=p.p.clone(), before=lane.reading(19).settledKgByBowl[3]!;
+    let supporting:Vector3[]=[];
+    lane["settle"]=(piece,hit)=>{
+      if(piece===p) supporting=lane["supportNormals"](piece,hit.bowl);
+      settle(piece,hit);
+    };
+    for(let i=0;i<5;i++)lane.observe(time+=1/hz);
+    const read=lane.reading(19);
+    expect(lane["pieces"][neighbors.length]?.state).toBe("dish");
+    expect(p.p.distanceTo(start)).toBeLessThan(.0002);
+    expect(pastaContactsSupportWeight(supporting)).toBe(true);
+    expect(supporting.length).toBeGreaterThan(1);
+    expect(read.settledKgByBowl[3]!-before).toBeCloseTo(kg,12);
+    expect(read.airborneKg).toBe(0);expect(read.spilledKg).toBe(0);
+    lane["settle"]=settle;
+  }
+},45_000);
+
+test("a pair braced between two real elbows arrests while the neighbors above continue to fall", async () => {
+  const {batch, props} = await openServingPass();
+  const lane = props.tools.pasta, kg = .0023872110552083364;
+  // Two stationary tube meshes touch these incoming pieces in the 30 Hz P95 shift.
+  // Rows contain kitchen-world position and quaternion, followed by observed velocity for mobile pieces.
+  const ground = [
+    [6.01793591007605,.9519576394255284,-14.222426631247064,.5464009825585384,.448827323431923,-.3719581067188225,-.6013710725052785],
+    [6.04445688688997,.9691599341565004,-14.230294738966675,-.22031962213734022,.6719071841417232,.4257090602814768,-.5645987920588053],
+  ];
+  const flight = [
+    [6.028557384906618,.963912539684824,-14.218650534089905,-.33381037854321194,-.6233543383797353,.1143608364291403,.6977976777628507,-.00006040179325447343,-.04108582728726678,.0000008070308991499642],
+    [6.036331737289362,.9647249041260229,-14.23002186159674,.46002195566223575,-.5370100560591877,-.6089285654060299,.359452364344087,-.00007262784291060325,-.041073630445144345,-.0000007951957848315678],
+    [6.055052024127408,1.0189051728664884,-14.231495549911092,.6672111897786324,.23415641830661366,-.5556816803408897,-.4372846557261359,0,-.04112913909912723,0],
+    [6.0532102552579605,1.0718932393884384,-14.227242931466101,.023539207450761143,.7067148687501841,.20619838973949695,-.6763743224493657,0,-.04112913909912723,0],
+  ];
+  let time = 0;
+  for (let i = 0; i < 3450; i++) time += 1/30;
+  for (const anchored of [true, false]) {
+    lane.reset();
+    expect(lane.scoop(time, batch.pasta.contentsKg/25, batch.pasta.contentsKg)).toBe(true);
+    const pieces = lane["pieces"].splice(0);
+    if (anchored) for (const [i, pose] of ground.entries()) {
+      const p = pieces[i]!;
+      p.p.fromArray(pose); p.q.fromArray(pose, 3);
+      lane["pieces"].push(p);
+      lane["settle"](p, {at:0, n:new Vector3(0,1,0), depth:0, bowl:3, interior:true, frame:lane["bowls"][3]!.shell});
+    }
+    const air = flight.map((pose, i) => {
+      const p = pieces[i + ground.length]!;
+      p.p.fromArray(pose); p.q.fromArray(pose, 3); p.v.fromArray(pose, 7);
+      p.state = "air"; p.kg = kg;
+      p.probes = lane["bands"].map(b => ({offset:b.offset.clone().applyQuaternion(p.q), radius:b.radius}));
+      lane["pieces"].push(p);
+      return p;
+    });
+    const before = lane.reading(19).settledKgByBowl[3]!;
+    lane.observe(time + 1/30);
+    for (const [i, p] of air.entries()) {
+      if (anchored && i < 2) {
+        expect(p.state).toBe("dish");
+        expect(p.p.distanceTo(new Vector3().fromArray(flight[i]!))).toBeLessThan(.000002);
+      } else {
+        expect(p.state).toBe("air");
+        const drop = flight[i]![1]! - p.p.y;
+        expect(drop).toBeGreaterThan(.003);
+        if (i >= 2) {
+          const dt = 1/30;
+          expect(drop).toBeCloseTo(-flight[i]![8]! * dt + .5 * 9.80665 * dt * dt, 9);
+        }
+      }
+    }
+    const measured = lane.reading(19);
+    expect(measured.settledKgByBowl[3]! - before).toBeCloseTo(anchored ? 2*kg : 0, 12);
+    expect(measured.airborneKg).toBeCloseTo(anchored ? 2*kg : 4*kg, 12);
+    expect(measured.spilledKg).toBe(0);
+  }
+}, 45_000);
 
 // Both cases start at the public cooked-inventory opening. The P50 cook still has to walk,
 // grip the original steel, immerse it, clear the GN and roll it over the table.
@@ -158,16 +337,14 @@ for (const moved of [false, true]) {
   }, 90000);
 }
 
-test("a P50 rolls the actual drained macaroni into all five family bowls from a delivered hotel at 32 Hz", async () => {
+async function serveAllPasta(seat: RigidPose, hz: number, seconds: number, worker?: string) {
   const {batch, fleet, props, cell, contacts} = await openServingPass();
-  // The loaded pan's measured resting pose on prep-4 in the three-camera raw service.
-  const seat: RigidPose = {p:[5.74992339377742,13.903919800537793,.9147837919539832],
-    q:[-.0006758362819689767,.0004416393494515217,.7102925257989442,.7039061556728717]};
+  if (worker) batch.assignments.set(worker, {id:"serve", station:"pass", worker, progress:0, phase:"collect"});
   props.accept("pasta-pan", seat);
   const stock = batch.pasta.contentsKg, source = props.pastaDrain.cookedElbows;
-  const originalCount = source.count, dt = 1/32;
+  const originalCount = source.count, dt = 1/hz;
   let packet = fleet.snapshot(), supported = false;
-  for (let tick = 0; tick < 280/dt && batch.portionsServed("pasta") < 25; tick++) {
+  for (let tick = 0; tick < seconds/dt && batch.portionsServed("pasta") < 25; tick++) {
     cell.beforeStep(dt, packet);
     packet = fleet.step(dt, {source:"idle", frame_seq:0, latency_ms:0, collision_risk:0, steering_rad:0, accel_mps2:0, speed_mps:0});
     cell.afterStep(packet);
@@ -183,4 +360,21 @@ test("a P50 rolls the actual drained macaroni into all five family bowls from a 
   const served = props.tools.pasta.root.getObjectByName("cooked macaroni at the family bowls") as InstancedMesh;
   expect(source.count).toBe(0);
   expect(served.count).toBe(originalCount);
+}
+
+test("a P50 rolls the actual drained macaroni into all five family bowls from a delivered hotel at 32 Hz", async () => {
+  // The loaded pan's measured resting pose on prep-4 in the three-camera raw service.
+  await serveAllPasta({p:[5.74992339377742,13.903919800537793,.9147837919539832],
+    q:[-.0006758362819689767,.0004416393494515217,.7102925257989442,.7039061556728717]}, 32, 280);
+}, 180000);
+
+for (const hz of [30,32]) test(`P95 rolls all five family bowls at ${hz} Hz from a physically supported hotel`, async () => {
+  // Pose deposited by the loaded robot in the native raw P95 service shift.
+  const seat = kitchenLocalPoseFromThreeMatrix(new Matrix4().fromArray([
+    -.0017367870080597925,-.003041407598280024,-.9999938666865461,0,
+    .00008741706513696549,.9999953706126354,-.0030415639981145213,0,
+    .9999984879634295,-.00009269907781681084,-.0017365130968738374,0,
+    5.751182709329131,.9148821322942773,-13.91095736364482,1,
+  ]));
+  await serveAllPasta(seat, hz, 300, "chef-line");
 }, 180000);

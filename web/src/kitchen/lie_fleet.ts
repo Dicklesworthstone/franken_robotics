@@ -225,6 +225,8 @@ export interface RobotPacket {
     evasion_offset_m: number;
     station_frame_held?: boolean;
     min_clearance_m: number;
+    /** Parked or moving peer that supplies the nearest floor clearance while the shield opposes the current leg. */
+    shield_peer?: string;
     shield_active: boolean;
   };
 }
@@ -622,13 +624,17 @@ function computeClearanceAndRepulsion(
   }
 
   let rx = plusX - minusX, ry = plusY - minusY;
+  let nearestPeer: (typeof peers)[number] | undefined;
   for (const peer of peers) {
     if (peer.id === selfId) continue;
     const dx = pos[0] - peer.pos[0];
     const dy = pos[1] - peer.pos[1];
     const dist = Math.hypot(dx, dy);
     const clear = dist - (radius + peer.r);
-    if (clear < minClear) minClear = clear;
+    if (clear < minClear) {
+      minClear = clear;
+      nearestPeer = peer;
+    }
     if (clear < 0.65 && dist > 1e-6) {
       const weight = (0.65 - clear) / 0.65;
       rx += (dx / dist) * weight;
@@ -638,7 +644,7 @@ function computeClearanceAndRepulsion(
     }
   }
   const tightAisle = Math.min(left + right, back + front) < 2 * turnRadius + 0.04;
-  return { minClear, rx, ry, dynAhead, roomToTurn: !tightAisle || minClear + radius >= turnRadius + 0.04 };
+  return { minClear, rx, ry, dynAhead, nearestPeer, roomToTurn: !tightAisle || minClear + radius >= turnRadius + 0.04 };
 }
 
 function pushOutOfAabbs(pos: Vec3, margin: number, obstacles: KitchenAabb[]) {
@@ -1442,7 +1448,7 @@ export class CommissaryFleetController {
       const faceOnApproach = robot.task?.faceDockOnApproach && (remaining === 1 || remaining === 2 && subDist <= faceFromM);
       const precisionDock = robot.task?.precision && ((lastWaypoint && subDist <= 0.9) || faceOnApproach);
       const directedDock = robot.task && (robot.task.holding || (precisionDock && canSidestep));
-      const { minClear, rx, ry, dynAhead, roomToTurn } = computeClearanceAndRepulsion(
+      const { minClear, rx, ry, dynAhead, nearestPeer, roomToTurn } = computeClearanceAndRepulsion(
         curPos, robot.yaw_rad, spec, robot.id, obstacles, peers, this.map,
       );
       // A robot in FrankenSim's world stops within a few centimetres of a point, not on it: inside its station radius
@@ -1543,7 +1549,12 @@ export class CommissaryFleetController {
       }
 
       let shieldActive = minClear < 0.28 || (this.hazards.speedrack_aisle && dynAhead) || this.hazards.wet_floor;
+      let shieldPeer: string | undefined;
       if (minClear < 0.22) {
+        if (nearestPeer && !holdStation &&
+            dx * (nearestPeer.pos[0] - curPos[0]) + dy * (nearestPeer.pos[1] - curPos[1]) > 0) {
+          shieldPeer = nearestPeer.id;
+        }
         const damp = Math.max(0.25, Math.min(1, (minClear - 0.05) / 0.17));
         cmdVx *= damp;
         cmdVy *= damp;
@@ -1612,6 +1623,7 @@ export class CommissaryFleetController {
           evasion_offset_m: appliedLateral,
           station_frame_held: holdStation,
           min_clearance_m: minClear,
+          ...(shieldPeer && {shield_peer: shieldPeer}),
           shield_active: shieldActive,
         } satisfies RobotPacket["wm_fusion"],
         cmdVx,

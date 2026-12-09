@@ -4,7 +4,7 @@
  * last state the worker sent, one tick behind (as a robot's own sensors are). If the worker falls behind, pending
  * ticks are merged into one longer step, so world time keeps pace with the kitchen's clock.
  */
-import { WORLD_ARCHETYPES, type WorldBox, type WorldDiagnostics, type WorldPhysics, type WorldRobotModel, type WorldRobotReading, type WorldRobotSpawn } from "./world_fleet";
+import { WORLD_ARCHETYPES, type FixtureTwinAsset, type WorldBox, type WorldDiagnostics, type WorldPhysics, type WorldRobotModel, type WorldRobotReading, type WorldRobotSpawn } from "./world_fleet";
 import type { WorldWorkerReply, WorldWorkerRequest } from "./world_worker";
 
 /** Ticks the worker may have in hand before the page merges further ones into one step. */
@@ -39,7 +39,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   private readonly readings = new Map<string, WorldRobotReading>();
   private readonly joints = new Map<string, string[]>();
 
-  constructor(workerUrl: string, worldUrl: string, models: Record<string, WorldRobotModel>) {
+  constructor(workerUrl: string, worldUrl: string, models: Record<string, WorldRobotModel>, fixtures: FixtureTwinAsset | null = null) {
     this.worker = new Worker(workerUrl, { type: "module", name: "frankensim-world" });
     this.worker.onmessage = (e: MessageEvent<WorldWorkerReply>) => {
       const m = e.data;
@@ -55,7 +55,7 @@ export class WorldWorkerFleet implements WorldPhysics {
         for (const [id, j] of Object.entries(m.joints)) this.joints.set(id, j);
       }
     };
-    this.worker.postMessage({ type: "init", url: worldUrl, models } satisfies WorldWorkerRequest);
+    this.worker.postMessage({ type: "init", url: worldUrl, models, fixtures } satisfies WorldWorkerRequest);
   }
 
   has(id: string): boolean {

@@ -63,7 +63,7 @@ const SURFACE = 1, INSIDE = 2;
 
 /** Build each fixture's twin. Deterministic: the same solids give the same boxes in the same order. */
 export function buildFixtureTwins(fixtures: Map<string, V3[][]>, options: FixtureTwinOptions = {}): FixtureTwin[] {
-  const h = options.voxelM ?? 0.01, minT = options.minThicknessM ?? 0.006, maxZ = options.maxZ ?? 2.2;
+  const h = options.voxelM ?? 0.01, minT = options.minThicknessM ?? 0.002, maxZ = options.maxZ ?? 2.2;
   const twins: FixtureTwin[] = [];
   for (const id of [...fixtures.keys()].sort()) {
     const boxes = twinOf(fixtures.get(id)!, h, minT, maxZ);
@@ -214,8 +214,9 @@ function twinOf(solids: V3[][], h: number, minT: number, maxZ: number): number[]
         }
       }
       if (lo[2]! > maxZ) continue;
-      for (let d = 0; d < 3; d++) out.push(Math.round(lo[d]! * 1e4) / 1e4);
-      for (let d = 0; d < 3; d++) out.push(Math.round(hi[d]! * 1e4) / 1e4);
+      // (+ 0: no negative zeros, which JSON cannot keep.)
+      for (let d = 0; d < 3; d++) out.push(Math.round(lo[d]! * 1e4) / 1e4 + 0);
+      for (let d = 0; d < 3; d++) out.push(Math.round(hi[d]! * 1e4) / 1e4 + 0);
     }
   }
   return mergeSeams(out);

@@ -4,10 +4,10 @@
  * commands, the worker steps the world and posts the robots' state back. Built as its own bundle (`src/build.ts`).
  */
 import type { KitchenWorldBindings } from "./frankensim_world";
-import { WorldFleet, type WorldBox, type WorldDiagnostics, type WorldRobotModel, type WorldRobotReading, type WorldRobotSpawn } from "./world_fleet";
+import { WorldFleet, type FixtureTwinAsset, type WorldBox, type WorldDiagnostics, type WorldRobotModel, type WorldRobotReading, type WorldRobotSpawn } from "./world_fleet";
 
 export type WorldWorkerRequest =
-  | { type: "init"; url: string; models: Record<string, WorldRobotModel> }
+  | { type: "init"; url: string; models: Record<string, WorldRobotModel>; fixtures?: FixtureTwinAsset | null }
   | {
     type: "tick";
     seq: number;
@@ -50,7 +50,7 @@ scope.onmessage = async (e: MessageEvent<WorldWorkerRequest>) => {
     if (m.type === "init") {
       const b = await import(/* @vite-ignore */ m.url);
       await b.default();
-      fleet = new WorldFleet(b as KitchenWorldBindings, m.models);
+      fleet = new WorldFleet(b as KitchenWorldBindings, m.models, m.fixtures ?? null);
       scope.postMessage({ type: "ready" } satisfies WorldWorkerReply);
       return;
     }

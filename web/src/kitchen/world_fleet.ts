@@ -33,6 +33,21 @@ const FLOOR_MU = 0.78;
 /** Stainless and laminate fixtures against shoes, shells and grippers. */
 const FIXTURE_MU = 0.5;
 
+/** How the world's fixture twins are built from the scene's contact solids (`world_fixture_twins.ts`): 1 cm voxels,
+ * sheets at least 2 mm thick, nothing above 2.2 m (no robot reaches the hoods or the ceiling). A thin sheet is thickened
+ * about its middle, standing proud of the scene's own solid by half the difference: at 6 mm the pantry shelf's lip
+ * stood 2.5 mm proud, and the arm-dog's wrist, clear of it in the scene, pressed on it in the world. */
+export const FIXTURE_TWIN_OPTIONS = { voxelM: 0.01, minThicknessM: 0.002, maxZ: 2.2 } as const;
+
+/** The kitchen's fixtures as compact boxes (`static/kitchen/world/fixture_twins.json`). */
+export interface FixtureTwinAsset {
+  voxel_m: number;
+  min_thickness_m: number;
+  max_z_m: number;
+  /** Per fixture of the scene's contact layer, boxes as `[minX, minY, minZ, maxX, maxY, maxZ]` sextets (kitchen frame). */
+  fixtures: { id: string; boxes: number[] }[];
+}
+
 /** A robot's description for the world: its URDF with convex hulls, and its figure's standing root height. */
 export interface WorldRobotModel {
   urdf: string;
@@ -80,8 +95,9 @@ export interface WorldRobotReading {
   pitchRate: number;
   /** Every joint's angle, by the figure's link name. */
   angles: Record<string, number>;
-  /** Where the robot stands: the middle of its feet on the floor [m]. Its pelvis sways over them as it shifts its
-   * weight; this is the place a dock or a route measures. */
+  /** Where the robot stands on the floor [m]: where its body rests over its feet (the middle of its feet, moved by the
+   * body's rest offset). Its pelvis sways about it as it shifts its weight; this is the place a dock or a route
+   * measures, and where a figure's root stands. */
   station: [number, number];
   controller: ControllerState;
   /** Base below 60 % of its standing height, or tipped past 40 degrees. */
@@ -201,7 +217,36 @@ export class WorldFleet implements WorldPhysics {
   /** Rebuilds of the world (roster or fixture changes), including the first. */
   builds = 0;
 
-  constructor(private readonly bindings: KitchenWorldBindings, private readonly models: Readonly<Record<string, WorldRobotModel>>) {}
+  /** The fixture twins' boxes and fixture numbers, when the world is given them. */
+  private readonly twinBoxes: Float64Array | null;
+  private readonly twinGroups: Uint32Array | null;
+
+  /**
+   * `fixtures`: the kitchen's fixtures as the world holds them. Given, they stand in the world in place of the fixture
+   * bounding boxes `sync` is passed (only the room's walls and the floor-level hazard zones are kept from those).
+   */
+  constructor(private readonly bindings: KitchenWorldBindings, private readonly models: Readonly<Record<string, WorldRobotModel>>,
+    fixtures: FixtureTwinAsset | null = null) {
+    if (fixtures?.fixtures.length) {
+      const n = fixtures.fixtures.reduce((a, f) => a + f.boxes.length / 6, 0);
+      this.twinBoxes = new Float64Array(6 * n);
+      this.twinGroups = new Uint32Array(n);
+      let k = 0;
+      fixtures.fixtures.forEach((f, g) => {
+        this.twinBoxes!.set(f.boxes, 6 * k);
+        this.twinGroups!.fill(g, k, k + f.boxes.length / 6);
+        k += f.boxes.length / 6;
+      });
+    } else {
+      this.twinBoxes = null;
+      this.twinGroups = null;
+    }
+  }
+
+  /** Whether the world holds the kitchen's fixtures as their twins. */
+  get twinned(): boolean {
+    return this.twinBoxes !== null;
+  }
 
   has(id: string): boolean {
     return this.members.has(id);
@@ -216,7 +261,9 @@ export class WorldFleet implements WorldPhysics {
    * Make the world hold exactly these robots among these fixtures. A change of roster or fixtures rebuilds it: the
    * robots are placed at their present floor poses and settle onto their feet under control for `WORLD_SETTLE_S`.
    */
-  sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) {
+  sync(robots: readonly WorldRobotSpawn[], given: readonly WorldBox[]) {
+    // With the twins, a fixture's bounding box is not also a solid: only the room's walls and hazard zones stay.
+    const boxes = this.twinBoxes ? given.filter((b) => b.id.startsWith("wall-") || b.id.startsWith("hazard-")) : given;
     const legged = robots.filter((r) => WORLD_ARCHETYPES.has(r.archetype) && this.models[r.archetype]);
     const key = legged.map((r) => `${r.id}:${r.archetype}`).join("|") + "#" +
       boxes.map((b) => `${b.id}:${b.min_m.join(",")}:${b.max_m.join(",")}`).join("|");
@@ -231,6 +278,7 @@ export class WorldFleet implements WorldPhysics {
     }
     const w = new this.bindings.KitchenWorld(WORLD_SUBSTEP_S, 0, 0, -GRAVITY);
     w.add_floor(0, FLOOR_MU);
+    if (this.twinBoxes && this.twinGroups) w.add_static_boxes(this.twinBoxes, this.twinGroups, FIXTURE_MU);
     for (const b of boxes) {
       if (b.max_m[2] <= 0.002) continue;
       const half = [0, 1, 2].map((k) => Math.max(0.001, (b.max_m[k]! - b.min_m[k]!) / 2));
@@ -357,10 +405,10 @@ export class WorldFleet implements WorldPhysics {
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const tz = q[2]!;
     const controller = readControllerState(this.world, id);
-    const feet = controller.feet.filter((f) => Number.isFinite(f.at[0]) && Number.isFinite(f.at[1]));
-    const station: [number, number] = feet.length
-      ? [feet.reduce((a, f) => a + f.at[0], 0) / feet.length, feet.reduce((a, f) => a + f.at[1], 0) / feet.length]
-      : [q[0]!, q[1]!];
+    // Where the robot stands: where its body rests over its feet (a humanoid's pelvis rests some 3.5 cm behind the
+    // middle of its feet), as a figure's root stands at its dock; the controller places its feet so for a stance target.
+    const station: [number, number] = Number.isFinite(controller.station[0]) && Number.isFinite(controller.station[1])
+      ? [controller.station[0], controller.station[1]] : [q[0]!, q[1]!];
     // Walking, the body's travel is its centre of mass's (the pelvis sways over the feet by several cm/s as it
     // balances). Standing, every foot planted, the place it stands on (`station`) is still: the centre of mass moving
     // over the feet as an arm works, or as the body leans, is no travel.

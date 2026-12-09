@@ -26,7 +26,7 @@ import {rendererBadge} from './renderer_badge';
 import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
 import {ServiceContacts} from './meal_contacts';
 import {loadKitchenWorld} from './frankensim_world';
-import {WorldFleet} from './world_fleet';
+import {WorldFleet, type FixtureTwinAsset} from './world_fleet';
 import {worldRobotModels} from './world_models';
 import {WorldWorkerFleet} from './world_worker_fleet';
 /** The world worker's bundle path, defined by src/build.ts. */
@@ -2022,12 +2022,17 @@ async function start() {
   // The world runs on its own thread when the site ships its worker bundle (src/build.ts), else in the page.
   if (query.get('physics') === 'world') {
     const models = worldRobotModels();
+    // The kitchen's fixtures as the world holds them: boxes built from the scene's own contact solids (every counter,
+    // shelf and appliance body). `worldFixtures=boxes` keeps one bounding box per fixture instead.
+    const fixtures = query.get('worldFixtures') === 'boxes' ? null
+      : await fetch('/kitchen/world/fixture_twins.json').then(r => r.ok ? r.json() as Promise<FixtureTwinAsset> : null).catch(() => null);
+    if (shuttingDown) return;
     if (typeof __KITCHEN_WORLD_WORKER__ === 'string' && query.get('worldThread') !== 'page') {
-      controller.useWorldPhysics(new WorldWorkerFleet(__KITCHEN_WORLD_WORKER__, '/kitchen/world/frob_kitchen_world.js', models));
+      controller.useWorldPhysics(new WorldWorkerFleet(__KITCHEN_WORLD_WORKER__, '/kitchen/world/frob_kitchen_world.js', models, fixtures));
     } else {
       const bindings = await loadKitchenWorld();
       if (shuttingDown) return;
-      controller.useWorldPhysics(new WorldFleet(bindings, models));
+      controller.useWorldPhysics(new WorldFleet(bindings, models, fixtures));
     }
     controller.armPosture = id => cadFleet?.workArmAngles(id) ?? null;
   }

@@ -13,6 +13,8 @@ import type { RobotUrdf } from "./robot_urdf";
 export interface KitchenWorldHandle {
   add_floor(height: number, mu: number): void;
   add_static_box(hx: number, hy: number, hz: number, px: number, py: number, pz: number, qw: number, qx: number, qy: number, qz: number, mu: number): number;
+  /** Axis-aligned boxes, flat min/max sextets, each with its fixture's number. */
+  add_static_boxes(boxes: Float64Array, groups: Uint32Array, mu: number): number;
   add_static_hull(points: Float64Array, mu: number): number;
   add_robot_urdf(id: string, xml: string, hullNames: string, hullCounts: Uint32Array, hullPoints: Float64Array,
     px: number, py: number, pz: number, qw: number, qx: number, qy: number, qz: number, mu: number): number;
@@ -156,6 +158,8 @@ export interface ControllerState {
   qpFailures: number;
   /** Per foot: planted as planned, vertical floor force [N], the planned foothold while it swings, and where it is. */
   feet: { stance: boolean; fz: number; plan: [number, number, number] | null; at: [number, number] }[];
+  /** Where the robot stands: where its body rests over its feet (a place to stand is this point) [m]. */
+  station: [number, number];
 }
 
 export function readControllerState(world: KitchenWorldHandle, robot: string): ControllerState {
@@ -166,8 +170,11 @@ export function readControllerState(world: KitchenWorldHandle, robot: string): C
     feet.push({ stance: v[o] === 1, fz: v[o + 1]!, plan: Number.isNaN(v[o + 2]!) ? null : [v[o + 2]!, v[o + 3]!, v[o + 4]!],
       at: [v[o + 5]!, v[o + 6]!] });
   }
+  // After the feet: the docking telemetry (four values), then the station.
+  const s = 16 + 7 * n + 4;
   return {
     com: [v[0]!, v[1]!, v[2]!], comVel: [v[3]!, v[4]!, v[5]!], dcm: [v[6]!, v[7]!], dcmRef: [v[8]!, v[9]!],
     vrp: [v[10]!, v[11]!], standing: v[12] === 1, stepsTaken: v[13]!, qpFailures: v[14]!, feet,
+    station: [v[s]!, v[s + 1]!],
   };
 }

@@ -40,13 +40,17 @@ export function crossesCookware(load: KitchenAabb, box: KitchenAabb, dx: number,
 
 /** Keep the loaded wrist facing the range while the feet back out or sidestep away from parked cookware. */
 export function loadedRangeExit(stance: FloorPoint, yaw: number, distances: readonly number[],
-  load: KitchenAabb, parked: readonly KitchenAabb[], tolerance: number, floor: KitchenWalkMap): FloorPoint | undefined {
+  load: KitchenAabb, parked: readonly KitchenAabb[], tolerance: number, floor: KitchenWalkMap,
+  afterContactSkinM?: number): FloorPoint | undefined {
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const width = Math.abs(s) * (load.max_m[0] - load.min_m[0]) + Math.abs(c) * (load.max_m[1] - load.min_m[1]);
   const reach = Math.hypot(Math.max(0, ...distances), width) + tolerance;
   const nearby = parked.filter(box => box.max_m[2] >= load.min_m[2] - tolerance && box.min_m[2] <= load.max_m[2] + tolerance &&
     box.max_m[0] >= load.min_m[0] - reach && box.min_m[0] <= load.max_m[0] + reach &&
     box.max_m[1] >= load.min_m[1] - reach && box.min_m[1] <= load.max_m[1] + reach);
+  // After a stopped motor, stay with the fitted separation step until the accepted
+  // load has settled completely outside the contact skin of every parked fitting.
+  if (afterContactSkinM !== undefined && nearby.some(box => crossesCookware(load, box, 0, 0, 0, afterContactSkinM))) return;
   for (const back of distances) {
     for (const side of rangeExitOffsets(width)) {
       const dx = -back * c - side * s, dy = -back * s + side * c;

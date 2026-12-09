@@ -932,8 +932,11 @@ export class MealWorkcell {
           const parked = this.parkedCookware(cargo, box.min.y - toleranceM, box.max.y + toleranceM,
             this.contacts.world.fixtureIds());
           const stance = worker.position;
-          if (!motion.opening) motion.exit = loadedRangeExit(stance, motion.yaw, backsteps, load, parked, toleranceM, this.walkMap);
-          if (!motion.exit) {
+          motion.exit = loadedRangeExit(stance, motion.yaw, backsteps, load, parked, toleranceM, this.walkMap,
+            motion.opening ? this.contacts.world.skin : undefined);
+          if (motion.exit) {
+            motion.opening = false;
+          } else {
             motion.exit = fittedRangeDeparture({stance, yaw: motion.yaw, load, pose: kitchenLocalPoseFromThreeMatrix(pan.matrixWorld),
               parts: this.contacts.world.agentSolids(cargo).map(s => s.solid), parked, tolerance: toleranceM,
               floor: this.walkMap, skinM: this.contacts.world.skin});

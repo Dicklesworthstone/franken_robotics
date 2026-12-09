@@ -130,3 +130,33 @@ test("another parked object across the separating waypoint still closes the depa
   expect(fittedRangeDeparture({stance, yaw, load, pose, parts, parked, tolerance, floor})).toBeDefined();
   expect(fittedRangeDeparture({stance, yaw, load, pose, parts, parked: [...parked, blocker], tolerance, floor})).toBeUndefined();
 });
+
+test("a stopped loaded wrist can take a straight backstep after the settled hotel clears the cookware", () => {
+  // One cold 30 Hz shift, 2.133 s apart. The robot held its root while its wrist
+  // settled relative to both the stockpot and the seated drain basket.
+  const stance: FloorPoint = [13.748731734080204,8.672024687803315];
+  const heading = -.002275910227533373, distances = [.56,.46,.36,.25];
+  const stopped: RigidPose = {p:[14.42628053851662,8.916927673833383,.9897317905015459],
+    q:[-.002553964322884572,-.009207665740433444,.02265384812356894,.9996977039700773]};
+  const settled: RigidPose = {p:[14.436565700452366,8.860843073643899,.9625449612130496],
+    q:[-.00030222941949753496,-.0015195541456656239,-.001749950554693124,.999997268639086]};
+  const stockpot = world.fixtureSolids("vessel:stockpot-pasta").find(s => s.shape === 280)!.solid;
+  expect(solidGap(parts[6]!, stopped, stockpot, null).gap).toBeCloseTo(.000668392483, 8);
+  expect(loadedRangeExit(stance,heading,distances,loadBounds(stopped),parked,tolerance,floor,world.skin)).toBeUndefined();
+  const load = loadBounds(settled);
+  expect(fittedRangeDeparture({stance,yaw:heading,load,pose:settled,parts,parked,tolerance,floor})).toBeUndefined();
+  const goal = loadedRangeExit(stance,heading,distances,load,parked,tolerance,floor,world.skin);
+  expect(goal?.[0]).toBeCloseTo(13.188733184414668, 8);
+  expect(goal?.[1]).toBeCloseTo(8.673299196430456, 8);
+  if (!goal) throw Error("No straight exit after the wrist settled");
+  expect(sweep(settled,shift(settled,goal[0]-stance[0],goal[1]-stance[1])).fraction).toBe(1);
+
+  // The path leads away from this face, but a wrist that has just hit another
+  // fitting must still use a fitted separation while anything is in its skin.
+  const x = load.max_m[0]+world.skin/2;
+  const fitting: KitchenAabb = {id:"close-fitting", min_m:[x,load.min_m[1],load.min_m[2]],
+    max_m:[x+.003,load.max_m[1],load.max_m[2]]};
+  const near = [...parked,fitting];
+  expect(loadedRangeExit(stance,heading,distances,load,near,tolerance,floor)).toEqual(goal);
+  expect(loadedRangeExit(stance,heading,distances,load,near,tolerance,floor,world.skin)).toBeUndefined();
+});

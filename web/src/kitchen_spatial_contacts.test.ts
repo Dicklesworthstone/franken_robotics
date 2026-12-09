@@ -8,9 +8,11 @@ import {frames, ownPlace} from './figures/envelope';
 import {quadArmCommand, quadArmLinkAngle, quadArmReach} from './figures/quad-arm';
 import {addPack, meshesReady, solid} from './figures/three-kit';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
-import {KitchenStaffCrew, parseStaffManifest} from './kitchen/kitchen_staff';
+import {KitchenCadFleet} from './kitchen/body_mesh';
+import {KitchenStaffCrew, parseStaffManifest, type StaffDispatch, type StaffRoot} from './kitchen/kitchen_staff';
+import {CommissaryFleetController, type RobotPacket} from './kitchen/lie_fleet';
 import {handModel} from './kitchen/staff_hand_contacts';
-import {visibleSolids} from './kitchen/meal_contacts';
+import {ServiceContacts, visibleSolids} from './kitchen/meal_contacts';
 import {MealProps} from './kitchen/meal_props';
 import {mealStations, type FixtureRow} from './kitchen/meal_service';
 import {
@@ -2257,7 +2259,7 @@ beforeAll(async () => {
   expect(ids.length).toBeGreaterThan(70);
 });
 
-async function surveyedFacet(fixture: string, shape: number) {
+async function surveyedFixture(fixture: string) {
   const loader = new GLTFLoader();
   const donor = await loader.parseAsync(await Bun.file(new URL(`${asset}.glb`, import.meta.url)).arrayBuffer(), '');
   const hardware = await loader.parseAsync(await Bun.file(new URL('../static/kitchen/fixtures/equipment_contacts.glb', import.meta.url)).arrayBuffer(), '');
@@ -2265,10 +2267,155 @@ async function surveyedFacet(fixture: string, shape: number) {
   installEquipmentContacts(donor.scene, manifest, hardware.scene);
   const fitted = new SpatialContactWorld();
   fitted.addFixturesFromGltf(donor.scene);
-  const steel = fitted.fixtureSolids(fixture).find(s => s.shape === shape)!.solid;
+  return fitted.fixtureSolids(fixture);
+}
+
+async function surveyedFacet(fixture: string, shape: number) {
+  const steel = (await surveyedFixture(fixture)).find(s => s.shape === shape)!.solid;
   assert(steel.kind === 'hull' && steel.points.length === 3);
   return steel;
 }
+
+// Raw-storage Chrome, ticks 10026 and 10036. The archive contains the admitted
+// and proposed robot packets, the P95 gait state and the accepted finger poses.
+// Refit each solid from the production model before measuring its separation.
+type WorkerEgressCapture = {
+  wrist: {robot: LinkPackets; staff: {root: StaffRoot; volumes: StaffVolume[]; hands: Record<string, RigidPose>}};
+  toe: {robot: LinkPackets; cook: {state: {root: StaffRoot}; dispatch: StaffDispatch}; normal: Vec3};
+};
+type LinkPackets = {from: RobotPacket; to: RobotPacket};
+const workerCapture = Bun.file(new URL('./kitchen/testdata/recorded-worker-egress.json', import.meta.url));
+
+function capturedRobotStep(cad: KitchenCadFleet, packets: LinkPackets, wristPitch?: number) {
+  const id = packets.from.id;
+  cad.sync([packets.from], id, null, false);
+  const body = cad.visuals.get(id)!;
+  const definition = articulatedRobotDef(id, body.posed.map(joint => joint.link));
+  function frame() {
+    cad.group.updateMatrixWorld(true);
+    return {root: poseFromThreeMatrix(body.modelRoot.matrixWorld),
+      links: Object.fromEntries(body.posed.map(({link, node}) => [link.name, poseFromThreeMatrix(node.matrixWorld)]))};
+  }
+  const from = frame();
+  if (wristPitch === undefined) cad.sync([packets.to], id, null, false);
+  else {
+    const joint = body.posed.find(joint => joint.link.name === 'left.wrist.pitch')!;
+    const axis = joint.link.joint;
+    assert(axis === 'x' || axis === 'y' || axis === 'z');
+    const unit = new Vector3();
+    unit[axis] = 1;
+    joint.node.rotateOnAxis(unit, wristPitch);
+  }
+  const to = frame();
+  const motion: AgentProposal = {id, root: {from: from.root, to: to.root}, links: {}};
+  for (const [name, start] of Object.entries(from.links)) motion.links[name] = {from: start, to: to.links[name]!};
+  return {definition, from, to, motion};
+}
+
+test('the captured Optimus wrist can open past the P95 glove while inward and neighboring finger crossings still stop', async () => {
+  const {wrist} = await workerCapture.json() as WorkerEgressCapture;
+  const {root, volumes, hands} = wrist.staff, cookId = 'chef-line';
+  const cook = staffAgentDef(cookId, volumes);
+  cook.links = cook.links.filter(link => link.id !== 'hand_R' && link.id !== 'hand_L');
+  for (const bone of handModel('p95').bones) cook.links.push({id: bone.name, shapes: [{kind: 'hull', points: bone.vertices}]});
+  const still = staffProposal({staff_id: cookId, from: root, to: root, volumes_from: volumes, volumes_to: volumes});
+  for (const [name, pose] of Object.entries(hands)) still.links[name] = {from: pose, to: pose};
+
+  for (const command of ['outward', 'inward', 'recorded'] as const) {
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    const robot = capturedRobotStep(new KitchenCadFleet(), wrist.robot,
+      command === 'recorded' ? undefined : command === 'outward' ? .018 : -.018);
+    const robotId = robot.motion.id, casingLink = 'left.wrist.yaw';
+    world.registerAgent(robot.definition);
+    world.registerAgent(cook);
+    world.setAgentPose(robotId, robot.from.root, robot.from.links);
+    world.setAgentPose(cookId, still.root.from, Object.fromEntries(Object.entries(still.links).map(([name, p]) => [name, p.from])));
+    expect(world.agentSolids(robotId)).toHaveLength(161);
+    expect(world.agentSolids(cookId)).toHaveLength(45);
+    const casing = world.agentSolids(robotId).find(s => s.link === casingLink && s.shape === 0)!.solid;
+    const gap = (finger: string, wristPose: RigidPose) => {
+      const glove = world.agentSolids(cookId).find(s => s.link === finger)!.solid;
+      return solidGap(casing, wristPose, glove, hands[finger]!).gap;
+    };
+    expect(gap('index_02_R', robot.from.links[casingLink]!)).toBeCloseTo(.000747590, 8);
+    const moved = world.resolve([robot.motion, still]).agents.get(robotId)!;
+    const accepted = world.committedPose(robotId)!.links[casingLink]!;
+    if (command === 'outward') {
+      expect(moved.fraction).toBe(1);
+      expect(gap('index_02_R', accepted)).toBeGreaterThan(.001);
+    } else if (command === 'inward') {
+      expect(moved.fraction).toBeLessThan(.04);
+      expect(moved.contacts.some(c => c.b.link === 'index_02_R')).toBe(true);
+      expect(gap('index_02_R', accepted)).toBeGreaterThan(.00073);
+    } else {
+      // The original combined chassis/motor proposal escaped the middle phalanx
+      // but crossed the proximal phalanx of the same finger.
+      expect(gap('index_02_R', robot.to.links[casingLink]!)).toBeGreaterThan(.004);
+      expect(gap('index_01_R', robot.to.links[casingLink]!)).toBeLessThan(-.00085);
+      expect(moved.fraction).toBe(0);
+      expect(moved.contacts.some(c => c.b.link === 'index_01_R')).toBe(true);
+      expect(gap('index_01_R', accepted)).toBeGreaterThan(0);
+    }
+  }
+});
+
+test('the captured P95 cook takes a clear facing-held step past the Optimus toe at 30 and 32 Hz', async () => {
+  const {toe} = await workerCapture.json() as WorkerEgressCapture;
+  const rig = parseStaffManifest(await Bun.file(new URL('../static/kitchen/staff/staff_rig_manifest.json', import.meta.url)).json());
+  const tableId = 'fx_preptable_prep_4', table = await surveyedFixture(tableId);
+  const fleet = new CommissaryFleetController();
+  fleet.robots = [];
+  const stationaryFleet = fleet.snapshot(), cad = new KitchenCadFleet(), robot = capturedRobotStep(cad, toe.robot);
+  const shoe = 'foot_L', toeLink = 'left.toe', cook = 'chef-line';
+  const toeSolid = robot.definition.links.find(l => l.id === toeLink)!.shapes[0]!;
+  const root = toe.cook.state.root, away = Math.atan2(-toe.normal[1], -toe.normal[0]);
+
+  for (const hz of [30, 32]) for (const degrees of [-60, -30, 30]) {
+    const crew = new KitchenStaffCrew(rig);
+    crew.dispatch({...toe.cook.dispatch, preset: 'p95', at: root});
+    Object.assign(crew['members'].get(cook)!, structuredClone(toe.cook));
+    const angle = away + degrees * Math.PI / 180;
+    const goal = {x: root.x + .35 * Math.cos(angle), y: root.y + .35 * Math.sin(angle), yaw: root.yaw};
+    crew.dispatch({staff_id: cook, seq: toe.cook.dispatch.seq + 1, preset: 'p95', goal, activity: 'walk', walk_facing_rad: root.yaw});
+    const contacts = new ServiceContacts(new Group());
+    contacts.world.addFixture(tableId, table.map(s => ({shape: s.solid})));
+    contacts.world.registerAgent(robot.definition);
+    contacts.world.setAgentPose(robot.motion.id, robot.from.root, robot.from.links);
+    let miss = Infinity, clearance = 0, clipped = false;
+    for (let step = 0; step < 2 * hz && miss >= .045; step++) {
+      const people = crew.propose(1 / hz);
+      contacts.resolve(cad, stationaryFleet, stationaryFleet, people, () => {}, [], new Map(), 1 / hz, [], undefined,
+        {pose: (id, fraction) => crew.previewFraction(id, fraction), physical: () => []});
+      const admitted = contacts.last!.agents.get(cook)!;
+      crew.commitFraction(cook, admitted.fraction);
+      const sole = contacts.world.agentSolids(cook).find(s => s.link === shoe)!.solid;
+      const foot = contacts.world.committedPose(cook)!.links[shoe]!;
+      clearance = solidGap(sole, foot, toeSolid, robot.from.links[toeLink]!).gap;
+      expect(clearance).toBeGreaterThan(0);
+      if (step === 0) {
+        const start = staffProposal(people[0]!).links[shoe]!.from;
+        expect(solidGap(sole, start, toeSolid, robot.from.links[toeLink]!).gap).toBeCloseTo(.000413893, 8);
+        expect(solidGap(sole, start, toeSolid, robot.to.links[toeLink]!).gap).toBeLessThan(-.036);
+      }
+      const at = crew.frames()[0]!.root;
+      miss = Math.hypot(at.x - goal.x, at.y - goal.y);
+      if (admitted.fraction < 1) {
+        clipped = true;
+        if (degrees === 30) expect(admitted.contacts.some(c => c.a.link === shoe && c.b.link === toeLink)).toBe(true);
+        if (degrees === -30) expect(admitted.contacts.some(c => c.a.link === 'forearm_R' && c.b.fixture === tableId)).toBe(true);
+        break;
+      }
+    }
+    if (degrees === -60) {
+      expect(clipped).toBe(false);
+      expect(miss).toBeLessThan(.045);
+      expect(clearance).toBeGreaterThan(.18);
+    } else {
+      expect(clipped).toBe(true);
+      expect(miss).toBeGreaterThan(.24);
+    }
+  }
+}, 45000);
 
 test('the loaded pasta hotel clears the surveyed range grate on the first step, and lowering it hits the grate', async () => {
   const grate = await surveyedFacet('fx_range_6b_2', 240);

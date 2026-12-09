@@ -549,7 +549,7 @@ function finishRecordedDrain(batch: KitchenMealService) {
   batch.lots["pasta-pan"].kg = batch.pastaHotel.contentsKg;
 }
 
-async function pickUpSupportedPasta() {
+async function pickUpSupportedPasta(parkBeansAtRange = false) {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
@@ -579,6 +579,11 @@ async function pickUpSupportedPasta() {
   expect(cadFleet.restoreWorkGrip(robot.id, {...gait, hand: 1, activeMask: 2, angles: [gait.angles[0]!, left],
     waistPitch: -.035274792})).toBe(true);
   finishRecordedDrain(batch);
+  if (parkBeansAtRange) {
+    // The previous cook left this carrier on the burner at 102.033 s of the raw shift.
+    batch.lots.beans.at = "soup";
+    localProps.accept("beans", {p: [14.560816212, 8.563001745, .914716185], q: [0, 0, 0, 1]});
+  }
   const lot = batch.lots["pasta-pan"];
   batch.assignments.set(robot.id, {id: "pasta-pass", worker: robot.id, station: "pasta", phase: "collect", progress: 0});
   localProps.update(batch);
@@ -695,8 +700,11 @@ async function checkRecordedPastaGrip() {
 }
 
 async function driveLoadedPastaToPass() {
-  const picked = await pickUpSupportedPasta();
+  const picked = await pickUpSupportedPasta(true);
   const {cell, robot, pan, controller, contacts, cadFleet} = picked;
+  const beanSupport = contacts.world.restingSupport("beans", null, "fx_range_6b_1", .002, .95);
+  expect(beanSupport?.b.fixture).toBe("fx_range_6b_1");
+  expect(contacts.world.fixtureSolids("vessel:stockpot-pasta").length).toBeGreaterThan(287);
   const dock: [number, number] = [5.891, 13.221500006];
   let packet = picked.packet;
   const initialPan = pan.getWorldPosition(new Vector3());
@@ -769,6 +777,17 @@ test("Optimus sets the full pasta hotel on the steel pass and backs its open han
   expect(retreat).toBeGreaterThan(.20);
   expect(cell.snapshot()!.releases.some(r => r.id === id && r.object === "pasta-pan")).toBe(false);
   expect(contacts.world.gapsBetween({agent: id}, {agent: "pasta-pan"}, .012)).toHaveLength(0);
+  for (let tick = 0; tick < 60; tick++) {
+    cell.beforeStep(STEP_S, packet);
+    packet = controller.step(STEP_S, idleCamera);
+    cell.afterStep(packet);
+    const seated = contacts.world.restingSupport("pasta-pan", null, table, .002, .88);
+    expect(seated?.b.node).toBe(table);
+    expect(lot.holder).toBeNull();
+    expect(lot.kg).toBeCloseTo(1.790408291, 7);
+    drift = Math.max(drift, pan.getWorldPosition(position).distanceTo(landing!));
+  }
+  expect(drift).toBeLessThan(1e-5);
   cell.dispose();
 }, 65_000);
 

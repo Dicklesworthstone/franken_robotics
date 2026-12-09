@@ -639,11 +639,11 @@ export class MealWorkcell {
     }
     return result;
   }
-  private parkedCookware(carried: string, bottom: number, top: number) {
+  private parkedCookware(carried: string, bottom: number, top: number,
+    fixtures = Array.from(this.props.cargo.keys(), key => "vessel:" + key)) {
     const cookware: KitchenAabb[] = [];
-    for (const key of this.props.cargo.keys()) {
-      if (key === carried) continue;
-      const id = "vessel:" + key;
+    for (const id of fixtures) {
+      if (id === "vessel:" + carried || !id.startsWith("vessel:")) continue;
       for (const {aabb} of this.contacts.world.fixtureSolids(id)) {
         const [x0, y0, z0, x1, y1, z1] = aabb;
         if (z1! < bottom || z0! > top) continue;
@@ -768,6 +768,10 @@ export class MealWorkcell {
     }
     if (motion.index === motion.steps.length) {
       if (motion.cleared) return false;
+      const backingFromRange = !!motion.liftAttitude && motion.source === "pasta" && cargo === "pasta-pan";
+      // Keep the settled wrist facing the range until the feet have completed
+      // the narrow passage between the bean carrier and the stockpot.
+      const toleranceM = backingFromRange ? .025 : .035;
       if (!motion.exit) {
         if (worker.role === "cook" && motion.source === "board") {
           motion.exit = this.retreatFromStation(worker, motion.stance, motion.yaw);
@@ -783,12 +787,12 @@ export class MealWorkcell {
             if (distance > backsteps[0]!) backsteps.unshift(Math.min(distance, STAFF_FACING_WALK_MAX_M - .02));
           }
         }
-        const toleranceM = .035;
-        if (motion.liftAttitude && motion.source === "pasta" && cargo === "pasta-pan") {
+        if (backingFromRange) {
           const box = new Box3().setFromObject(this.props.cargo.get(cargo)!, true);
           const load: KitchenAabb = {id: cargo, min_m: [box.min.x, -box.max.z, box.min.y],
             max_m: [box.max.x, -box.min.z, box.max.y]};
-          const parked = this.parkedCookware(cargo, box.min.y - toleranceM, box.max.y + toleranceM);
+          const parked = this.parkedCookware(cargo, box.min.y - toleranceM, box.max.y + toleranceM,
+            this.contacts.world.fixtureIds());
           motion.exit = loadedRangeExit(motion.stance, motion.yaw, backsteps, load, parked, toleranceM, this.walkMap);
           if (!motion.exit) return true;
         }
@@ -832,9 +836,10 @@ export class MealWorkcell {
         } else {this.options.controller.setTaskPath(id, [[x, y, 0]], "Clear the shelf", {
             yaw: motion.yaw,
             toleranceM,
+            faceDockOnApproach: backingFromRange,
           });}
       }
-      if (Math.hypot(worker.position[0] - motion.exit[0], worker.position[1] - motion.exit[1]) > 0.055) {
+      if (Math.hypot(worker.position[0] - motion.exit[0], worker.position[1] - motion.exit[1]) > (backingFromRange ? toleranceM : .055)) {
         return true;
       }
       motion.cleared = true;

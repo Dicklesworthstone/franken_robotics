@@ -43,17 +43,37 @@ export function loadedRangeExit(stance: FloorPoint, yaw: number, distances: read
   load: KitchenAabb, parked: readonly KitchenAabb[], tolerance: number, floor: KitchenWalkMap): FloorPoint | undefined {
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const width = Math.abs(s) * (load.max_m[0] - load.min_m[0]) + Math.abs(c) * (load.max_m[1] - load.min_m[1]);
+  const reach = Math.hypot(Math.max(0, ...distances), width) + tolerance;
+  const nearby = parked.filter(box => box.max_m[2] >= load.min_m[2] - tolerance && box.min_m[2] <= load.max_m[2] + tolerance &&
+    box.max_m[0] >= load.min_m[0] - reach && box.min_m[0] <= load.max_m[0] + reach &&
+    box.max_m[1] >= load.min_m[1] - reach && box.min_m[1] <= load.max_m[1] + reach);
   for (const back of distances) {
-    for (const side of [0, width, -width]) {
+    for (const side of rangeExitOffsets(width)) {
       const dx = -back * c - side * s, dy = -back * s + side * c;
       const exit: FloorPoint = [stance[0] + dx, stance[1] + dy];
       if (!floor.clear(stance, exit)) continue;
       // The load starts in its measured grip. Once it has moved one docking
       // tolerance, allow that much position error on either side of the planned sweep.
       const moving = Math.min(1, tolerance / Math.hypot(dx, dy));
-      if (parked.every(box => !crossesCookware(load, box, dx, dy, 0, 0) &&
+      if (nearby.every(box => !crossesCookware(load, box, dx, dy, 0, 0) &&
           !crossesCookware(load, box, dx, dy, moving, tolerance))) return exit;
     }
+  }
+}
+
+/** Try a direct step first, then bisect the lateral interval. Two real pots
+ * can leave only a few millimetres of feasible end positions. Every proposal
+ * still undergoes the continuous sweep with its full tracking allowance. */
+function* rangeExitOffsets(width: number) {
+  yield 0;
+  if (!(width > 0 && Number.isFinite(width))) return;
+  for (let parts = 1; parts <= 1024; parts *= 2) {
+    for (let i = 1; i <= parts; i += 2) {
+      const offset = i * width / parts;
+      yield offset;
+      yield -offset;
+    }
+    if (width / parts <= .001) return;
   }
 }
 

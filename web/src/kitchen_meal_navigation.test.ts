@@ -6,10 +6,10 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
-import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
+import { KitchenStaffCrew, parseStaffManifest, STAFF_FACING_WALK_MAX_M } from "./kitchen/kitchen_staff";
 import { combiDepartureRoute } from "./kitchen/meal_combi";
 import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
-import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
+import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
@@ -336,6 +336,121 @@ test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear
   expect(hit.contacts.some(c => c.a.link === toe && c.b.fixture === rack && c.b.node === wheel[0]!.node)).toBe(true);
   expect(sweep(opening).fraction).toBe(1);
   expect(gap(opening)).toBeGreaterThan(.0012);
+});
+
+test("the P95 cook turns clear of cabinet 1 and walks facing the dry pasta tool", async () => {
+  const id = "chef-line", cabinet = "fx_holding_cab_1", yaw = 0;
+  const kitchen = await fittedKitchen();
+  const rigs = parseStaffManifest(await Bun.file(new URL("../static/kitchen/staff/staff_rig_manifest.json", import.meta.url)).json());
+  const fixtures = room.service_static_aabbs!;
+  const transit = new KitchenWalkMap(room.room_width_m, room.room_depth_m, fixtures, .66, 1.85, true);
+  const facing = new KitchenWalkMap(room.room_width_m, room.room_depth_m, fixtures, .30, 1.85);
+  // The mixed shift approaches this dry-pasta work stance from the west of cabinet 1.
+  const from = {x: 10.504688142, y: 9.085580155, yaw: -2.555306943};
+  const dock: FloorPoint = [14.063866153, 9.547618159], nominal: FloorPoint = [dock[0] - .65, dock[1]];
+  expect(transit.clear(nominal, nominal)).toBe(false);
+  const apron = rangeTurnApron(nominal, dock, yaw, transit, facing, STAFF_FACING_WALK_MAX_M - .02);
+  expect(transit.clear(apron, apron)).toBe(true);
+  expect(facing.clear(apron, dock)).toBe(true);
+  const route = MealWorkcell.prototype["aislePath"]([from.x, from.y], apron, facing, transit, true);
+  expect(route.at(-1)).toEqual(apron);
+  for (const hz of [30, 32]) {
+    const world = new ServiceContacts(kitchen).world, cook = new KitchenStaffCrew(rigs);
+    cook.dispatch({staff_id: id, seq: 1, preset: "p95", at: from, goal: {x: apron[0], y: apron[1], yaw},
+      via: route.slice(0, -1).map(([x, y]) => ({x, y})), activity: "walk"});
+    world.registerAgent(staffAgentDef(id, cook.frames()[0]!.volumes));
+    let facingSteps = 0, reached = false, closest = .6;
+    for (let i = 0; i < 18 * hz; i++) {
+      const next = cook.propose(1 / hz)[0]!;
+      const accepted = world.resolve([staffProposal(next)]).agents.get(id)!;
+      expect(accepted.fraction).toBe(1);
+      cook.commitFraction(id, accepted.fraction);
+      for (const foot of ["foot_L", "foot_R"]) {
+        for (const hit of world.gapsBetween({agent: id, link: foot}, {fixture: cabinet}, .6)) {
+          closest = Math.min(closest, hit.gap_m);
+        }
+      }
+      const root = cook.frames()[0]!.root;
+      if (facingSteps) {
+        facingSteps++;
+        expect(Math.cos(root.yaw - yaw)).toBeGreaterThan(Math.cos(.05));
+        if (Math.hypot(root.x - dock[0], root.y - dock[1]) < .05) { reached = true; break; }
+      } else if (Math.hypot(root.x - apron[0], root.y - apron[1]) < .05 && Math.cos(root.yaw - yaw) > Math.cos(.05)) {
+        cook.dispatch({staff_id: id, seq: 2, goal: {x: dock[0], y: dock[1], yaw}, walk_facing_rad: yaw, activity: "walk"});
+        facingSteps++;
+      }
+    }
+    expect(reached).toBe(true);
+    expect(facingSteps).toBeGreaterThan(hz);
+    expect(closest).toBeGreaterThan(.08);
+    expect(closest).toBeLessThan(.6);
+  }
+});
+
+test("the fitted cabinet stops a P95 shoe when the dry pasta approach is aimed through its front corner", async () => {
+  const id = "chef-line", cabinet = "fx_holding_cab_1";
+  const rigs = parseStaffManifest(await Bun.file(new URL("../static/kitchen/staff/staff_rig_manifest.json", import.meta.url)).json());
+  const kitchen = await fittedKitchen();
+  // Reuse the ordinary stalled root. The original right shoe was 0.626 mm
+  // from this steel face at [12.9942, 9.9399, 0.1447]. A fresh gait starts
+  // clear there, then puts the same working shoe into the blocked approach.
+  const from = {x: 12.751552447, y: 9.469507682, yaw: .966561950};
+  // Deliberately send the cook across that same steel face with the full
+  // walking rig and the workcell's fixed cabinet and hinged hardware.
+  const goal = {x: 12.994231608, y: 10.12, yaw: from.yaw};
+  const fleet = new CommissaryFleetController(room, "service"), cad = new KitchenCadFleet();
+  fleet.robots = [];
+  const packet = fleet.snapshot();
+  for (const hz of [30, 32]) for (const refit of [false, true]) {
+    const contacts = new ServiceContacts(kitchen), world = contacts.world, cook = new KitchenStaffCrew(rigs);
+    const steel = world.fixtureSolids(cabinet).find(s => s.shape === 0)!;
+    expect(steel.node).toBe("asset_nsf_holding_cabinet_mesh");
+    cook.dispatch({staff_id: id, seq: 1, preset: "p95", at: from, goal, activity: "walk"});
+    let stopped = 0, firstStrike = false, refusedTravel = 0;
+    for (let i = 0; i < 3 * hz; i++) {
+      const dt = 1 / hz, proposal = cook.propose(dt);
+      contacts.resolve(cad, packet, packet, proposal, () => {}, [], new Map(), dt, [], undefined,
+        refit ? {pose: (worker, f) => cook.previewFraction(worker, f), physical: () => []} : undefined);
+      const step = contacts.last!.agents.get(id)!;
+      cook.commitFraction(id, step.fraction);
+      if (i === 0) {
+        expect(step.fraction).toBe(1);
+        const initial = world.gapsBetween({agent: id, link: "foot_R"}, {fixture: cabinet}, .6);
+        expect(initial.length).toBeGreaterThan(0);
+        expect(Math.min(...initial.map(c => c.gap_m))).toBeGreaterThan(.01);
+      }
+      const blocked = step.contacts.find(c => c.a.link === "foot_R" && c.b.fixture === cabinet &&
+        c.b.node === "asset_nsf_holding_cabinet_mesh");
+      if (!blocked) continue;
+      if (!firstStrike) {
+        const foot = world.gapsBetween({agent: id, link: "foot_R"}, {fixture: cabinet, shape: blocked.b.shape}, .02);
+        expect(foot).toHaveLength(1);
+        expect(foot[0]!.gap_m).toBeGreaterThan(0);
+        expect(step.fraction).toBeGreaterThan(0);
+        expect(step.fraction).toBeLessThan(1);
+        firstStrike = true;
+      }
+      if (step.fraction === 0) {
+        const {from, to} = proposal[0]!, root = cook.frames()[0]!.root;
+        expect(root).toEqual(from);
+        refusedTravel += Math.hypot(to.x - from.x, to.y - from.y);
+        stopped++;
+      }
+    }
+    expect(firstStrike).toBe(true);
+    expect(stopped).toBeGreaterThan(hz);
+    expect(refusedTravel).toBeGreaterThan(.1);
+    expect(cook.frames()[0]!.root.y).toBeLessThan(goal.y - .2);
+    const shoe = cook.frames()[0]!.volumes.find(v => v.capsule_id === "foot_R")!;
+    const drawnGap = solidGap({kind: "capsule", a: shoe.p0, b: shoe.p1, r: shoe.radius_m}, null, steel.solid, null).gap;
+    const measured = world.gapsBetween({agent: id, link: "foot_R"}, {fixture: cabinet, shape: steel.shape}, .02);
+    expect(measured).toHaveLength(1);
+    expect(measured[0]!.gap_m).toBeCloseTo(drawnGap, 7);
+    // Removing the production re-fit admits the linear sweep's root fraction
+    // even when its nonlinear gait would put the right toe inside the cabinet.
+    if (refit) expect(drawnGap).toBeGreaterThan(.0015);
+    else expect(drawnGap).toBeLessThan(-.0005);
+  }
 });
 
 test("the empty P95 cook clears the holding cabinet on the way to collect broth", async () => {

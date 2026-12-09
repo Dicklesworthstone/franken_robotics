@@ -30,7 +30,7 @@ import {
   type MealWorker,
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
-import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
+import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
 import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
   convexHull,
@@ -1447,7 +1447,7 @@ export class MealWorkcell {
       // Keep the open hand one forearm to the side of the rack while turning,
       // then walk the last 39 cm facing its handle over the steel edge.
       const forearm = this.crew.rig(cook.preset).profile.forearm;
-      const position: FloorPoint = liftServiceLadle
+      const nominal: FloorPoint = liftServiceLadle
         ? [point[0] + forearm * Math.sin(yaw) - .39 * Math.cos(yaw),
           point[1] - forearm * Math.cos(yaw) - .39 * Math.sin(yaw)]
         // Keep both arms under the soup and the planted heel clear of the opposite prep table's lower rail.
@@ -1458,6 +1458,9 @@ export class MealWorkcell {
         : ovenCargo === "side-dressing"
         ? combiCaddyApron(point, yaw)
         : [point[0] - 0.65 * Math.cos(yaw), point[1] - 0.65 * Math.sin(yaw)];
+      const position = rangeTool && !tool?.held && cook.preset === "p95" && this.tallCookAisles
+        ? rangeTurnApron(nominal, point, yaw, this.tallCookAisles, this.walkMap, STAFF_FACING_WALK_MAX_M - .02)
+        : nominal;
       if (this.walkMap.clear(position, point)) {
         // The pasta carton and ladle share one stance. Reach for the new handle
         // from that stance without walking back through the carton to realign.

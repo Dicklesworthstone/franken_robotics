@@ -4,6 +4,23 @@ import type { FloorPoint } from "./meal_service";
 
 export const COOK_SWING_CLEARANCE_M = .34;
 
+/** A cook turns with a full stride and then walks facing the range to its tool.
+ * Along a bank of cabinets the open turning space can lie sideways from the
+ * nominal approach. Keep the actual tool stance and the supported facing-walk length. */
+export function rangeTurnApron(nominal: FloorPoint, stance: FloorPoint, yaw: number,
+  transit: KitchenWalkMap, approach: KitchenWalkMap, maxWalkM: number): FloorPoint {
+  if (transit.clear(nominal, nominal)) return nominal;
+  const tangent: FloorPoint = [-Math.sin(yaw), Math.cos(yaw)];
+  for (let d = .10; d < maxWalkM; d += .10) {
+    for (const sign of [-1, 1]) {
+      const p: FloorPoint = [nominal[0] + sign*d*tangent[0], nominal[1] + sign*d*tangent[1]];
+      if (Math.hypot(p[0]-stance[0], p[1]-stance[1]) <= maxWalkM &&
+          transit.clear(p, p) && approach.clear(p, stance)) return p;
+    }
+  }
+  return nominal;
+}
+
 /** Sweep the lifted cargo bounds through a translation, optionally including the controller's tracking allowance. */
 function crossesCookware(load: KitchenAabb, box: KitchenAabb, dx: number, dy: number, start: number, pad: number) {
   if (load.max_m[2] + pad < box.min_m[2] || load.min_m[2] - pad > box.max_m[2]) return false;

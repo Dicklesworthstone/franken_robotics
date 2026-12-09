@@ -231,7 +231,7 @@ export class MealUtensil {
     function box(w:number,h:number,d:number,x:number,y:number,z:number,mat:MeshStandardMaterial,name:string){
       const m=new Mesh(new BoxGeometry(w,h,d),mat);m.name=name;m.position.set(x,y,z);rack.add(m);return m;
     }
-    const supports=knife?[0.130,0.190]:[0.200,0.244],mid=(supports[0]!+supports[1]!)/2;
+    const supports=knife?[0.175,0.215]:[0.200,0.244],mid=(supports[0]!+supports[1]!)/2;
     box(knife?0.073:0.096,0.005,knife?0.152:0.121,0,bottom+0.0025,mid,steel,"counter shoe");
     this.mesh.updateWorldMatrix(true,true);
     const inverse=this.mesh.matrixWorld.clone().invert(),worldUp=up.clone().transformDirection(this.mesh.matrixWorld);

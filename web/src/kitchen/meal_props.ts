@@ -385,7 +385,7 @@ export class MealProps {
     rackPoint.position.y=stations.pass.work[2];const ladleSeat=ladle.rack(rackPoint.position,stations.pass.yaw);
     // The transfer arm approaches the board from the aisle with a 0.30 m tray.
     // Keep the knife on the exposed steel at the left end, outside that swept load.
-    this.place(rackPoint,stations.board,-0.353,-0.035);
+    this.place(rackPoint,stations.board,-0.433,-0.075);
     rackPoint.position.y=boardBrush.position.y;const knifeSeat=knife.rack(rackPoint.position,stations.board.yaw);
     this.root.add(knifeSeat.rack,ladleSeat.rack);
     this.fixed.push({id:"prep-knife-rest",mesh:knifeSeat.rack,holder:null},{id:"service-ladle-rest",mesh:ladleSeat.rack,holder:null});

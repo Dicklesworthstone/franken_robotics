@@ -388,6 +388,15 @@ test("the supported knife rack clears the recorded approaches of the washed prod
       to: {p: [1.311429217, 13.939829984, .994312173], q: [.022147708, .022947619, .719191500, .694079587]}, shape: 14, blade: 0, blockedBy: trial},
   ];
   const produce = visibleSolids(tray), blade = visibleSolids(knife), foot = visibleSolids(rack);
+  const saddles = rack.children.filter(part => part.name === "magnetic blade rail");
+  expect(saddles).toHaveLength(2);
+  for (const pad of saddles) {
+    const padPose = kitchenLocalPoseFromThreeMatrix(pad.matrixWorld);
+    const bearing = visibleSolids(pad).flatMap(s => blade.map(b => solidGap(b, parked, s, padPose)))
+      .sort((a, b) => a.gap - b.gap)[0]!;
+    expect(Math.abs(bearing.gap)).toBeLessThan(.0015);
+    expect(bearing.n[2]).toBeGreaterThan(.88);
+  }
   const envelope = new Box3().setFromObject(tray, true).expandByPoint(tray.getWorldPosition(new Vector3()));
   const diameter = envelope.getSize(new Vector3()).length();
   for (const move of moves) {

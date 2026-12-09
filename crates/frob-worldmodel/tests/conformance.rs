@@ -52,6 +52,28 @@ fn contract_md_has_all_ten_non_empty_sections() {
     assert!(oracles.contains("docs/testing/CONVENTIONS.md"));
 }
 
+fn extract_toml_section(src: &str, header: &str) -> String {
+    let mut out = String::new();
+    let mut in_section = false;
+    for line in src.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            if trimmed == header {
+                in_section = true;
+                continue;
+            }
+            if in_section {
+                break;
+            }
+        }
+        if in_section {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 #[test]
 fn contract_toml_validates_against_refusals_and_layer() {
     let reg = RefusalRegistry::load().expect("embedded refusals.toml loads");
@@ -78,8 +100,42 @@ fn contract_toml_validates_against_refusals_and_layer() {
 
     let _ = top.require_table("budgets").unwrap();
     let _ = top.require_table("safe_mode").unwrap();
+    let contract_features = top.require_table("features").unwrap();
     let _ = top.require_table("api").unwrap();
     top.finish().unwrap();
+
+    let cargo_features_src = extract_toml_section(CARGO_TOML, "[features]");
+    assert!(
+        !cargo_features_src.trim().is_empty(),
+        "Cargo.toml must declare [features]"
+    );
+    let cargo_features =
+        toml::parse(cargo_features_src.as_bytes()).expect("Cargo.toml [features] parses");
+    for (fname, _) in cargo_features.iter() {
+        if fname == "default" {
+            continue;
+        }
+        assert!(
+            contract_features.get(fname).is_some(),
+            "Cargo.toml feature `{fname}` missing from contract.toml `[features]`"
+        );
+    }
+    for (fname, entry) in contract_features.iter() {
+        assert!(
+            cargo_features.get(fname).is_some(),
+            "contract.toml feature `{fname}` missing from Cargo.toml `[features]`"
+        );
+        let tier = entry
+            .value
+            .as_table()
+            .and_then(|t| t.get("tier"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or_else(|| panic!("contract.toml feature `{fname}` missing string `tier`"));
+        assert!(
+            matches!(tier, "S" | "F" | "M"),
+            "contract.toml feature `{fname}` has unexpected tier `{tier}`"
+        );
+    }
 }
 
 #[test]

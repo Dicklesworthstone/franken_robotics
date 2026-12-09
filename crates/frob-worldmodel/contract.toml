@@ -27,6 +27,7 @@ on_budget = "reference-path"
 on_calibration = "reference-path"
 
 [features]
+kitchen-demo = { tier = "S" }
 nc-0430 = { tier = "S" }
 
 [api.float_ok]

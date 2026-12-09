@@ -15,7 +15,7 @@ import { ServingPan } from "./kitchen/serving_pan";
 import { ServiceContacts } from "./kitchen/meal_contacts";
 import { FRAME_PERIOD_S } from "./kitchen/weighted_camera";
 import { fixedControlFor, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
-import type { ContactPoint, RestingSupport } from "./kitchen/spatial_contacts";
+import { bodyLinkShapes, poseFromThreeMatrix, solidGap, type ContactPoint, type RestingSupport } from "./kitchen/spatial_contacts";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
 import type { MovingFixtures } from "./kitchen/meal_contacts";
@@ -119,9 +119,36 @@ const washed = {worker:"",idleTicks:0,wetTicks:0,exposureS:0,peakCompressionM:0,
   foodRays:0,boardRays:0,supported:false,returned:false};
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
 const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0,
+  armFrames: 0, minArmChestGapM: Infinity,
   waitedBesideTray: false, departureGapM: 0,
   clearRetreatM: 0, sinkSupport: undefined as {node?: string; normalZ: number; gapM: number} | undefined };
 let produceSetdown: {x: number; y: number} | undefined;
+// Read the CAD nodes after the service has committed FK. A dropped self-contact event must not
+// make an intersecting arm pass this check. The white chest and upper-arm casings are shape 0.
+function armChestClearance(id: string) {
+  const rig = cadFleet.visuals.get(id)!;
+  const chest = rig.posed.find(p => p.link.name === "waist.pitch")!;
+  const shell = bodyLinkShapes(chest.link)[0]!;
+  const arms = rig.posed.filter(p => /^(left|right)\.(shoulder\.roll|elbow|forearm\.roll|wrist\.|hand\.)/.test(p.link.name))
+    .map(({node, link}) => {
+      const shapes = bodyLinkShapes(link);
+      return {name: link.name, node, shapes: link.name.endsWith(".shoulder.roll") ? shapes.slice(0, 1) : shapes};
+    });
+  for (const side of ["left", "right"]) for (const part of ["shoulder.roll", "elbow", "forearm.roll", "wrist.yaw", "hand.index.mcp"]) {
+    assert(arms.some(a => a.name === side + "." + part && a.shapes.length), `Missing ${side} ${part} CAD`);
+  }
+  return () => {
+    rig.modelRoot.updateWorldMatrix(true, true);
+    const torso = poseFromThreeMatrix(chest.node.matrixWorld);
+    let min = Infinity;
+    for (const {node, shapes} of arms) {
+      const limb = poseFromThreeMatrix(node.matrixWorld);
+      for (const shape of shapes) min = Math.min(min, solidGap(shape, limb, shell, torso).gap);
+    }
+    return min;
+  };
+}
+let readArmClearance: ReturnType<typeof armChestClearance> | undefined;
 const boardTrip = {worker: "", opposedAtSink: false, carriedTicks: 0, opposedTicks: 0, travelM: 0, departureGapM: 0,
   minKnifeGapM: Infinity, minKnifeStandGapM: Infinity,
   support: null as RestingSupport | null};
@@ -284,6 +311,16 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  if (checkProduce && !produceTrip.departureGapM) {
+    const carrier = packet.robots.find(r => r.archetype_id === "optimus");
+    if (carrier) {
+      readArmClearance ??= armChestClearance(carrier.id);
+      const gapM = readArmClearance();
+      assert(gapM >= -1e-6, `Optimus arm entered its chest at tick ${packet.tick}, gap ${gapM} m`);
+      produceTrip.armFrames++;
+      produceTrip.minArmChestGapM = Math.min(produceTrip.minArmChestGapM, gapM);
+    }
+  }
   if (g1Fill && batch.assignments.get("g1-01")?.id === "soup-water") {
     const water = props.soupAdditions.snapshot().firstWater;
     if (water.flowKgS > 0) {
@@ -659,6 +696,8 @@ for (const trip of trips) {
     trip.pan + " must be released onto the assigned steel worktop");
 }
 if (checkProduce) {
+  assert(produceTrip.armFrames >= produceTrip.heldTicks && produceTrip.armFrames > 30 &&
+    Number.isFinite(produceTrip.minArmChestGapM), "Reach, loaded carry and release must pass the rendered arm clearance check");
   const audit = final.graspContacts.find(a => a.worker === produceTrip.carrier && a.prop === "produce");
   assert(audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"], "The produce carrier crossed a rigid finger or exceeded pad give");
   assert(produceTrip.opposedAtPickup && produceTrip.heldTicks > 30 && produceTrip.travelM > 10, "Both pads must engage the bar before the tray crosses the kitchen");

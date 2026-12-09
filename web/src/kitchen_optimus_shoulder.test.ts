@@ -1,10 +1,13 @@
 import {expect, test} from 'bun:test';
-import {Box3, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Triangle, Vector3} from 'three';
+import {Box3, DoubleSide, Group, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Triangle, Vector3} from 'three';
 import type {Body} from './figures/bodies';
 import {frames, ownPlace} from './figures/envelope';
 import {solid} from './figures/three-kit';
 import {kitchenRobotBody} from './kitchen/contact_footprints';
-import {articulatedRobotDef, planarPose, poseFromThreeMatrix, SpatialContactWorld, type RigidPose} from './kitchen/spatial_contacts';
+import {KitchenCadFleet} from './kitchen/body_mesh';
+import {CommissaryFleetController} from './kitchen/lie_fleet';
+import {ServiceContacts} from './kitchen/meal_contacts';
+import {articulatedRobotDef, bodyLinkShapes, planarPose, poseFromThreeMatrix, solidGap, SpatialContactWorld, type RigidPose} from './kitchen/spatial_contacts';
 
 // Test the drawn surfaces in the receiving mesh's own coordinates. Check both
 // directions: either triangle can supply the edge that crosses the other face.
@@ -140,4 +143,58 @@ for (const side of ['left', 'right'] as const) test(`the complete Optimus keeps 
   expect(drive(pitch, initialPitch)).toBe(true);
   expect(worst.depth).toBeLessThan(1e-6);
   expect(crossing).toBeNull();
+}, 30_000);
+
+test('the service contact solver rejects the live tray command that drove the left forearm through the chest', () => {
+  // Public app-02tkg03w, default raw soup and broccoli, Optimus tick 337 (11.2333 s).
+  const leftArm = [-.1522892152, -.6308476932, -.4337092993, 2.0418499191, -.0992562457, -1.15, .6473963853];
+  const fleet = new CommissaryFleetController(undefined, 'service'), packet = fleet.snapshot();
+  const robot = packet.robots.find(r => r.archetype_id === 'optimus')!, id = robot.id;
+  packet.robots = [robot];
+  const cad = new KitchenCadFleet(), contacts = new ServiceContacts(new Group());
+  const draw = () => cad.sync(packet.robots, id, null, false);
+  draw();
+  const rig = cad.visuals.get(id)!, initial = cad.saveWorkGrip(id)!;
+  const start = {...initial, hand: 1, activeMask: 2};
+  const goal = {...start, waistPitch: -.035, angles: [start.angles[0]!, [...leftArm, ...start.angles[1]!.slice(leftArm.length)]]};
+  const forearm = rig.posed.find(l => l.link.name === 'left.forearm.roll')!;
+  const chest = rig.posed.find(l => l.link.name === 'waist.pitch')!;
+  const forearmShell = bodyLinkShapes(forearm.link)[0]!, chestShell = bodyLinkShapes(chest.link)[0]!;
+  const drawn = shellWitness(rig.body, forearm.link.name, chest.link.name);
+  const matrices = () => {
+    rig.modelRoot.updateWorldMatrix(true, true);
+    return rig.posed.map(p => p.node.matrixWorld);
+  };
+  const gap = () => solidGap(forearmShell, poseFromThreeMatrix(forearm.node.matrixWorld),
+    chestShell, poseFromThreeMatrix(chest.node.matrixWorld)).gap;
+
+  // Prove this measured command would cross the independently triangulated white chest.
+  cad.restoreWorkGrip(id, start, 1, goal);
+  const unsafeShell = drawn(matrices());
+  expect(unsafeShell.crossing).not.toBeNull();
+  expect(unsafeShell.depth).toBeGreaterThan(.025);
+  expect(gap()).toBeLessThan(-.075);
+  cad.restoreWorkGrip(id, start);
+  let acceptedSteps = 0, clipped = false;
+  for (let step = 1; step <= 120; step++) {
+    const before = cad.saveWorkGrip(id)!;
+    const fraction = contacts.resolve(cad, packet, packet, [], (_p, advance) => {
+      draw();
+      if (advance) cad.restoreWorkGrip(id, start, step / 120, goal);
+    }, [], new Map(), 1 / 30, []).get(id)!;
+    const proposed = cad.saveWorkGrip(id)!;
+    cad.restoreWorkGrip(id, before, fraction, proposed);
+    draw();
+    matrices();
+    expect(gap()).toBeGreaterThanOrEqual(-1e-6);
+    if (fraction < 1) {
+      expect(contacts.last!.contacts.some(c => c.a.agent === id && c.b.agent === id)).toBe(true);
+      clipped = true;
+      break;
+    }
+    acceptedSteps++;
+  }
+  expect(acceptedSteps).toBeGreaterThan(0);
+  expect(clipped).toBe(true);
+  expect(drawn(matrices()).crossing).toBeNull();
 }, 30_000);

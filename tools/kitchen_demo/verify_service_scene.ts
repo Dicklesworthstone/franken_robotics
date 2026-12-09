@@ -29,6 +29,7 @@ const { values } = parseArgs({
     reconnect: { type: "boolean", default: false },
     "cold-cad": { type: "boolean", default: false },
     "tray-grip": { type: "boolean", default: false },
+    "preview-clock": { type: "boolean", default: false },
     speed: { type: "string", default: "1" },
   },
 });
@@ -79,6 +80,8 @@ assert(requestedMenu === null || requestedMenu === "minestrone" || requestedMenu
   "Choose minestrone or soup-and-broccoli");
 assert(Number.isInteger(pours) && pours >= 0 && pours <= 75);
 if (values.renderer) url.searchParams.set("renderer", values.renderer);
+if (values["preview-clock"]) assert(values.mode === "hybrid" && !url.searchParams.has("wm_ws"),
+  "The browser preview clock needs the hosted camera path");
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
@@ -773,6 +776,55 @@ try {
         });
       }, id);
     }
+    assert.deepEqual(errors, []);
+  }
+  if (values["preview-clock"]) {
+    const pause = page.locator("#pause-sim"), step = page.locator("#step-sim");
+    if (await pause.getAttribute("aria-pressed") !== "true") await pause.click();
+    const read = () => page.evaluate(() => {
+      const s = (window as any).__KITCHEN_DEMO__.getStats();
+      return {tick: s.tick, frames: s.fpvFrames, inferences: s.fpvInferences, exposure: s.fpvExposure,
+        applied: s.lastAppliedPrediction, status: document.getElementById("fpv-status-text")!.textContent};
+    });
+    // Let any already submitted GPU read settle, then hold across several normal 100 ms camera intervals.
+    await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__.getStats().fpvRobot !== null);
+    await page.waitForTimeout(700);
+    const held = await read();
+    await page.waitForTimeout(700);
+    assert.deepEqual(await read(), held, "Holding one physical pose changed the camera history");
+    assert.equal(held.exposure.exposure_tick, held.tick);
+    assert(held.status!.includes(`Paused · frame ${held.exposure.frame_seq} · tick ${held.tick}`));
+
+    const peer = final.robotIds.find((id: string) => id !== held.exposure.robot_id);
+    assert(peer, "The hybrid crew needs a second eye");
+    await page.locator(`#fleet button[data-robot="${peer}"]`).click();
+    await page.waitForFunction((id: string) => (window as any).__KITCHEN_DEMO__.getStats().fpvExposure?.robot_id === id, peer);
+    const changed = await read();
+    assert.equal(changed.tick, held.tick);
+    assert.equal(changed.exposure.exposure_tick, held.tick);
+    assert(changed.exposure.generation > held.exposure.generation);
+    assert.equal(changed.frames, held.frames + 1);
+    assert.equal(changed.inferences, held.inferences + 1);
+    assert.equal(changed.applied, null);
+
+    await step.click();
+    await page.waitForFunction((tick: number) => (window as any).__KITCHEN_DEMO__.getStats().fpvExposure?.exposure_tick === tick + 1, held.tick);
+    const advanced = await read();
+    assert.equal(advanced.frames, changed.frames + 1);
+    assert.equal(advanced.inferences, changed.inferences + 1);
+    assert.equal(advanced.exposure.generation, changed.exposure.generation);
+    assert(advanced.exposure.capture_time_s > changed.exposure.capture_time_s);
+    assert.equal(advanced.applied.robot_id, peer);
+    assert.equal(advanced.applied.generation, changed.exposure.generation);
+    assert.equal(advanced.applied.frame_seq, changed.exposure.frame_seq);
+    assert.equal(advanced.applied.exposure_tick, held.tick);
+    assert.equal(advanced.applied.capture_time_s, changed.exposure.capture_time_s);
+    assert.equal(advanced.applied.tick, held.tick + 1);
+    await page.waitForTimeout(700);
+    const settled = await read();
+    assert.equal(settled.frames, advanced.frames);
+    assert.deepEqual(settled.exposure, advanced.exposure);
+    console.log(JSON.stringify({previewClock: {held, changed, advanced}}));
     assert.deepEqual(errors, []);
   }
   if (servedMenu !== null || requestedRobot || values.mode === "human" || values.opening === "pass") {

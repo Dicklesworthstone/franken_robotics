@@ -150,6 +150,7 @@ let fpvFrames = 0;
 let fpvInferences = 0;
 let fpvSentAt = -Infinity;
 let fpvRobot: string | null = null;
+let previewExposure: CameraExposure | null = null;
 let fpvReadPending: Promise<void> | null = null;
 let fpvReadError: Error | null = null;
 let fpvTransport: string | null = null;
@@ -277,8 +278,10 @@ async function sendCommand(payload: Record<string, unknown>) {
   if (!controller) throw new Error('Kitchen simulation is still initializing');
   if (payload.cmd === 'select_focal') {
     controller.selectFocal(String(payload.robot_id));
-    focal = controller.focal_robot;
-    clearFpv();
+    if (focal !== controller.focal_robot || externalWsUrl) {
+      focal = controller.focal_robot;
+      clearFpv();
+    }
   } else if (payload.cmd === 'set_goal') {
     const id = String(payload.robot_id);
     const goal = typeof payload.waypoint === 'string' ? payload.waypoint : payload.pos_m as [number, number, number];
@@ -420,8 +423,15 @@ function serviceCameraHold() {
   return (rosterWorker ? crewCameras.inferenceBacklogFull : opticalStream.inferenceBacklogFull) ? 'inference' : null;
 }
 
+function displayedExposure() {
+  if (fpvRobot !== focal || fpvRobot !== opticalStream.robot) return undefined;
+  if (externalWsUrl) return opticalStream.lastSubmission?.frame;
+  if (previewExposure && wm) return {robot_id: focal, generation: opticalStream.generation, frame_seq: wm.frame_seq,
+    exposure_tick: previewExposure.tick, capture_time_s: previewExposure.timeS};
+}
+
 function getStats() {
-  const image = fpvRobot === opticalStream.robot ? opticalStream.lastSubmission?.frame : undefined;
+  const image = displayedExposure();
   return {
     sceneId: kitchen?.manifest?.scene_id ?? null,
     assetLoaded: Boolean(kitchen),
@@ -598,6 +608,7 @@ function clearFpv(renew: true | string | false = false) {
     if (focal && workerMode && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(focus));
   }
   edgeModel.reset();
+  previewExposure = null;
   const stream = crewCameras.streams.get(focal);
   wm = stream?.camera.latest ?? null;
   applied = stream?.applied ?? null;
@@ -967,7 +978,7 @@ function showOnboardImage(robotId: string, capturedAtMs: number) {
   text('fpv-robot', robot ? `${robot.label} (${robot.short}) Eye` : `${robotId} eye`);
 }
 
-function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, stream?: CrewCamera, exposure?: CameraExposure) {
+function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, exposure: CameraExposure, stream?: CrewCamera) {
   const visible = robotId === focal;
   const connection = workerMode && socket?.readyState === WebSocket.OPEN ? socket : null;
   // The next draw retries this same physical exposure after the socket drains.
@@ -987,7 +998,7 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
   }
   const optical = stream?.camera ?? opticalStream;
   if (connection) {
-    optical.frame(encodeCameraRgb(rgb), exposure, frame => {
+    optical.frame(encodeCameraRgb(rgb), stream || selectedExposureClock ? exposure : undefined, frame => {
       connection.send(JSON.stringify(stream ? {...frame, type: 'crew_fpv'} : frame));
     });
     if (stream) stream.nextSampleS += FRAME_PERIOD_S;
@@ -1014,6 +1025,7 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
       activeSpec?.wheelbase_m ?? 0.65,
       0.52,
     );
+    previewExposure = exposure;
     predictionReceivedTick = controller?.tick ?? 0;
     fpvInferences++;
     fpvTransport = wm.model_source === 'badas-rust-wasm-hyper-kernel' ? 'Rust vision preview' : 'Browser preview';
@@ -1028,15 +1040,15 @@ async function captureOnboard(robotId: string, stream?: CrewCamera) {
   const activeView = view;
   const generation = (stream?.camera ?? opticalStream).generation;
   // Bind the pixels to the accepted pose before the asynchronous GPU copy or a roster change.
-  const exposure = stream || selectedExposureClock ? {tick: controller.tick, timeS: controller.sim_time_s} : undefined;
-  const {readback} = await activeView.renderFpv(onboard, exposure?.tick, stream?.camera ?? opticalStream);
+  const exposure = {tick: controller.tick, timeS: controller.sim_time_s};
+  const {readback} = await activeView.renderFpv(onboard, exposure.tick, stream?.camera ?? opticalStream);
   const pending = (readback as Promise<Uint8Array>)
     .then((pixels) => {
       const current = stream
         ? crewCameras.streams.get(robotId) === stream
         : robotId === focal && opticalStream.generation === generation;
       if (!shuttingDown && view === activeView && current) {
-        publishOnboard(pixels, activeView.fpvBottomUp, robotId, stream, exposure);
+        publishOnboard(pixels, activeView.fpvBottomUp, robotId, exposure, stream);
       }
     })
     .catch((error: Error) => {
@@ -1078,7 +1090,7 @@ function updateHud(now: number) {
   if (view && fps > 0) {
     text('renderer-badge', rendererBadge(view.label, fps, simRate));
   }
-  const heldImage = simPaused && fpvRobot === focal ? opticalStream.lastSubmission?.frame : undefined;
+  const heldImage = simPaused ? displayedExposure() : undefined;
   $('fpv-status').dataset.live = String(wmFresh && !simPaused);
   text('fpv-status-text', heldImage ? `Paused · frame ${heldImage.frame_seq}` +
     (heldImage.exposure_tick === undefined ? '' : ` · tick ${heldImage.exposure_tick}`) :
@@ -1780,7 +1792,8 @@ async function renderFrame(now: number) {
         if (selectedSample && applied?.frame_seq !== selectedSample.frame_seq) {
           const optical = workerMode ? opticalStream.controlPrediction : null;
           applied = {robot_id: focal, generation: opticalStream.generation, frame_seq: selectedSample.frame_seq,
-            exposure_tick: optical?.exposure_tick, capture_time_s: optical?.capture_time_s,
+            exposure_tick: optical?.exposure_tick ?? previewExposure?.tick,
+            capture_time_s: optical?.capture_time_s ?? previewExposure?.timeS,
             received_tick: predictionReceivedTick, tick: controller.tick, source: selectedSample.model_source};
         }
       }
@@ -1818,7 +1831,8 @@ async function renderFrame(now: number) {
     if (posed === state && !fpvReadPending && sampleDue) {
       if (rosterWorker && workerMode && controller) {
         await captureCrew(controller.sim_time_s);
-      } else if (!cameraHold && !rosterWorker && cadFleet?.visuals.has(focal)) {
+      } else if (!cameraHold && !rosterWorker && cadFleet?.visuals.has(focal) &&
+          (externalWsUrl || previewExposure?.tick !== posed.tick)) {
         nextFpv = now + FPV_INTERVAL_MS;
         await captureOnboard(focal);
         // The weighted clock cannot advance until this exact sensor sample is published.

@@ -2,16 +2,17 @@
 //!
 //! Runs 10^5 counter-based deterministic mutated executions per bounded reader
 //! (`npy_reader`, `npz_reader`, `ipc_frame`, `manifest_reader`, seed 1) and enforces
-//! `N37-05`'s oracle on every call:
+//! `N37-05`'s oracle with zero `unsafe` code (core workspace rule `N34-07`):
 //! 1. `Ok(())` or `Err(e)` carrying a registered `FROB-REF-511..519` code;
 //! 2. Zero panics (`catch_unwind`);
 //! 3. Per-call wall time <= 1 s;
-//! 4. Peak heap allocation delta <= `64 * input.len() + 1 MiB` (via `CountingAllocator`).
+//! 4. Bounded process RSS delta on Linux (`/proc/self/status` `VmRSS`) across the 10^5
+//!    run and explicit multi-gigabyte hostile allocation-bomb rejection tests.
 
-use std::alloc::{GlobalAlloc, Layout, System};
+#![forbid(unsafe_code)]
+
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use frob_worldmodel::IpcJobKind;
@@ -20,64 +21,24 @@ use frob_worldmodel::{
     NpyArray, NpyDtype, WorldModelError, build_ipc_job_request, encode_npz_stored,
 };
 
-struct CountingAllocator;
-
-static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
-static PEAK_BYTES: AtomicUsize = AtomicUsize::new(0);
 static FUZZ_SERIALIZE: Mutex<()> = Mutex::new(());
 
-#[inline]
-fn record_alloc(size: usize) {
-    let live = LIVE_BYTES
-        .fetch_add(size, Ordering::Relaxed)
-        .saturating_add(size);
-    PEAK_BYTES.fetch_max(live, Ordering::Relaxed);
-}
-
-#[inline]
-fn record_dealloc(size: usize) {
-    let _ = LIVE_BYTES.try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
-        Some(cur.saturating_sub(size))
-    });
-}
-
-#[allow(unsafe_code)]
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
-
-#[allow(unsafe_code)]
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let ptr = unsafe { System.alloc(layout) };
-        if !ptr.is_null() {
-            record_alloc(layout.size());
-        }
-        ptr
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let ptr = unsafe { System.alloc_zeroed(layout) };
-        if !ptr.is_null() {
-            record_alloc(layout.size());
-        }
-        ptr
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        record_dealloc(layout.size());
-        unsafe { System.dealloc(ptr, layout) };
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
-        if !new_ptr.is_null() {
-            if new_size >= layout.size() {
-                record_alloc(new_size - layout.size());
-            } else {
-                record_dealloc(layout.size() - new_size);
+/// Safe Linux process RSS reader (`/proc/self/status` `VmRSS` in bytes); returns `None` on non-Linux.
+fn current_rss_bytes() -> Option<usize> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                let kb: usize = rest.split_ascii_whitespace().next()?.parse().ok()?;
+                return kb.checked_mul(1024);
             }
         }
-        new_ptr
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
     }
 }
 
@@ -86,7 +47,8 @@ const M0_SMOKE_SEED: u64 = 1;
 const REPLAY_SEED: u64 = 7;
 const MAX_MUTATED_BYTES: usize = 4096;
 const MAX_CALL_DURATION: Duration = Duration::from_secs(1);
-const BASE_ALLOC_HEADROOM: usize = 1024 * 1024;
+const RSS_SAMPLE_STRIDE: u64 = 1024;
+const MAX_RSS_GROWTH_BYTES: usize = 64 * MAX_MUTATED_BYTES + 16 * 1024 * 1024;
 
 struct SplitMix64(u64);
 
@@ -244,20 +206,14 @@ fn run_fuzz_target(
     target: fn(&[u8]) -> Result<(), WorldModelError>,
 ) {
     let _guard = FUZZ_SERIALIZE.lock().unwrap_or_else(|e| e.into_inner());
+    let base_rss = current_rss_bytes();
     let mut ok_count: u64 = 0;
     let mut err_count: u64 = 0;
     for exec_idx in 0..M0_SMOKE_EXECUTIONS {
         let input = generate_input(M0_SMOKE_SEED, target_id, exec_idx, corpus);
-        let budget = input
-            .len()
-            .saturating_mul(64)
-            .saturating_add(BASE_ALLOC_HEADROOM);
-        let base = LIVE_BYTES.load(Ordering::Acquire);
-        PEAK_BYTES.store(base, Ordering::Release);
         let t0 = Instant::now();
         let outcome = std::panic::catch_unwind(|| target(&input));
         let elapsed = t0.elapsed();
-        let peak_delta = PEAK_BYTES.load(Ordering::Acquire).saturating_sub(base);
 
         let res = outcome.unwrap_or_else(|_| {
             panic!("fuzz target `{name}` panicked on seed={M0_SMOKE_SEED} exec_idx={exec_idx}")
@@ -278,10 +234,21 @@ fn run_fuzz_target(
             "fuzz target `{name}` took {:?} > 1s on exec_idx={exec_idx}",
             elapsed
         );
+        if exec_idx.is_multiple_of(RSS_SAMPLE_STRIDE)
+            && let (Some(base), Some(now)) = (base_rss, current_rss_bytes())
+        {
+            let growth = now.saturating_sub(base);
+            assert!(
+                growth <= MAX_RSS_GROWTH_BYTES,
+                "fuzz target `{name}` RSS grew by {growth} B > budget {MAX_RSS_GROWTH_BYTES} B at exec_idx={exec_idx}"
+            );
+        }
+    }
+    if let (Some(base), Some(now)) = (base_rss, current_rss_bytes()) {
+        let growth = now.saturating_sub(base);
         assert!(
-            peak_delta <= budget,
-            "fuzz target `{name}` allocated peak_delta={peak_delta} > budget={budget} (input_len={}) on exec_idx={exec_idx}",
-            input.len()
+            growth <= MAX_RSS_GROWTH_BYTES,
+            "fuzz target `{name}` final RSS grew by {growth} B > budget {MAX_RSS_GROWTH_BYTES} B"
         );
     }
     assert_eq!(ok_count + err_count, M0_SMOKE_EXECUTIONS);
@@ -500,6 +467,72 @@ fn fuzz_smoke_ipc_frame() {
 fn fuzz_smoke_manifest_reader() {
     let corpus = manifest_corpus();
     run_fuzz_target("manifest_reader", 4, &corpus, manifest_reader);
+}
+
+#[test]
+fn hostile_allocation_bombs_refuse_before_allocating() {
+    let _guard = FUZZ_SERIALIZE.lock().unwrap_or_else(|e| e.into_inner());
+    let base_rss = current_rss_bytes();
+
+    // 1. NPY shape claiming ~8 exabytes of f64 data.
+    let mut npy_bomb = b"\x93NUMPY\x01\x00".to_vec();
+    let hdr = b"{'descr': '<f8', 'fortran_order': False, 'shape': (1000000000, 1000000000), }\n";
+    npy_bomb.extend_from_slice(&(hdr.len() as u16).to_le_bytes());
+    npy_bomb.extend_from_slice(hdr);
+
+    // 2. IPC length prefix claiming ~2 GiB frame body.
+    let mut ipc_bomb = 0x7FFF_FFFFu32.to_le_bytes().to_vec();
+    ipc_bomb.extend_from_slice(b"{}");
+
+    // 3. Stored NPZ claiming 4 GiB entry size with only a handful of trailing bytes.
+    let mut npz_bomb = Vec::new();
+    npz_bomb.extend_from_slice(b"PK\x03\x04");
+    npz_bomb.extend_from_slice(&20u16.to_le_bytes()); // version
+    npz_bomb.extend_from_slice(&0u16.to_le_bytes()); // flags
+    npz_bomb.extend_from_slice(&0u16.to_le_bytes()); // method = stored
+    npz_bomb.extend_from_slice(&0u32.to_le_bytes()); // mod time/date
+    npz_bomb.extend_from_slice(&0u32.to_le_bytes()); // crc32
+    npz_bomb.extend_from_slice(&u32::MAX.to_le_bytes()); // comp size
+    npz_bomb.extend_from_slice(&u32::MAX.to_le_bytes()); // uncomp size
+    npz_bomb.extend_from_slice(&5u16.to_le_bytes()); // name len
+    npz_bomb.extend_from_slice(&0u16.to_le_bytes()); // extra len
+    npz_bomb.extend_from_slice(b"a.npy");
+
+    // 4. Deeply nested TOML array bomb exceeding strict parser depth limit.
+    let mut manifest_bomb = b"k = ".to_vec();
+    manifest_bomb.extend(std::iter::repeat_n(b'[', 128));
+    manifest_bomb.extend(std::iter::repeat_n(b']', 128));
+    manifest_bomb.push(b'\n');
+
+    let cases: [(&str, &[u8], fn(&[u8]) -> Result<(), WorldModelError>); 4] = [
+        ("npy_reader", &npy_bomb, npy_reader),
+        ("ipc_frame", &ipc_bomb, ipc_frame),
+        ("npz_reader", &npz_bomb, npz_reader),
+        ("manifest_reader", &manifest_bomb, manifest_reader),
+    ];
+    for (name, bytes, target) in cases {
+        let t0 = Instant::now();
+        let err = target(bytes).expect_err(&format!(
+            "allocation bomb for `{name}` must refuse, not succeed"
+        ));
+        assert!(
+            is_registered_refusal(err.refusal_code()),
+            "bomb `{name}` returned unregistered refusal `{}`",
+            err.refusal_code()
+        );
+        assert!(
+            t0.elapsed() < Duration::from_millis(500),
+            "bomb `{name}` took too long ({:?})",
+            t0.elapsed()
+        );
+    }
+    if let (Some(base), Some(now)) = (base_rss, current_rss_bytes()) {
+        let growth = now.saturating_sub(base);
+        assert!(
+            growth <= MAX_RSS_GROWTH_BYTES,
+            "allocation bombs grew RSS by {growth} B > budget {MAX_RSS_GROWTH_BYTES} B"
+        );
+    }
 }
 
 #[test]

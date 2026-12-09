@@ -34,11 +34,10 @@ fn make_estimated_input(tag: &[u8], tier: TierMeet, det: DetClass) -> ClaimProdu
     )
 }
 
-#[allow(deprecated)]
-fn make_tested_input(tag: &[u8], tier: TierMeet, det: DetClass) -> ClaimProduct {
-    ClaimProduct::tested(
+fn make_calibrated_input(tag: &[u8], tier: TierMeet, det: DetClass) -> ClaimProduct {
+    ClaimProduct::estimated(
         ClaimKind::Fidelity,
-        InputRef::new(hash_blob(tag), "/tested"),
+        InputRef::new(hash_blob(tag), "/calibrated"),
         Scope::default(),
         tier,
         det,
@@ -60,32 +59,38 @@ fn outputs_are_estimated() {
     assert_eq!(*empty.tier(), TierMeet::Static);
     assert_eq!(empty.determinism(), DetClass::D0Exact);
 
-    // 2. Tested-only inputs -> still clamped unconditionally to Estimated (ADR-GROUND-08).
-    let tested = make_tested_input(b"tested-1", TierMeet::Referee, DetClass::D0Exact);
-    assert_eq!(tested.class(), EvidenceClass::Tested);
-    let from_tested = GroundResult::estimated("calibrated-card", std::slice::from_ref(&tested));
-    assert_eq!(from_tested.class(), EvidenceClass::Estimated);
-    assert_eq!(from_tested.claim().class(), EvidenceClass::Estimated);
-    assert_eq!(from_tested.claim().kind(), ClaimKind::Reality);
+    // 2. Calibrated input -> stays Estimated (ADR-GROUND-08) while preserving conditions & reality scope.
+    let calibrated = make_calibrated_input(b"calibrated-1", TierMeet::Referee, DetClass::D0Exact);
+    assert_eq!(calibrated.class(), EvidenceClass::Estimated);
+    let from_calibrated =
+        GroundResult::estimated("calibrated-card", std::slice::from_ref(&calibrated));
+    assert_eq!(from_calibrated.class(), EvidenceClass::Estimated);
+    assert_eq!(from_calibrated.claim().class(), EvidenceClass::Estimated);
+    assert_eq!(from_calibrated.claim().kind(), ClaimKind::Reality);
+    assert_eq!(
+        *from_calibrated.claim().reality(),
+        RealityScope::CalibratedFamily("cell-a".to_owned())
+    );
     assert!(
-        from_tested
+        from_calibrated
             .claim()
             .conditions()
             .contains(ConditionFlag::ModelConditional)
     );
 
-    // 3. Mixed Tested + Estimated inputs -> Estimated.
+    // 3. Mixed calibrated + uncalibrated inputs -> Estimated with RealityScope::NoClaim meet.
     let est = make_estimated_input(b"est-1", TierMeet::Static, DetClass::D1CrossBackend);
     assert_eq!(est.class(), EvidenceClass::Estimated);
-    let from_mixed = GroundResult::estimated(123i32, &[tested, est]);
+    let from_mixed = GroundResult::estimated(123i32, &[calibrated, est]);
     assert_eq!(from_mixed.class(), EvidenceClass::Estimated);
     assert_eq!(from_mixed.claim().class(), EvidenceClass::Estimated);
+    assert_eq!(*from_mixed.claim().reality(), RealityScope::NoClaim);
     assert_eq!(from_mixed.into_value(), 123i32);
 }
 
 #[test]
 fn class_is_weakest_input_tier_and_determinism() {
-    let d0_static = make_tested_input(b"d0-static", TierMeet::Static, DetClass::D0Exact);
+    let d0_static = make_calibrated_input(b"d0-static", TierMeet::Static, DetClass::D0Exact);
     let d2_referee = make_estimated_input(b"d2-referee", TierMeet::Referee, DetClass::D2PerBackend);
 
     // D0 + D2 -> D2; Static + Referee -> Referee; class stays Estimated.
@@ -106,7 +111,7 @@ fn class_is_weakest_input_tier_and_determinism() {
         TierMeet::fast(FastTier::BatchCpu),
         DetClass::D3Tolerance,
     );
-    let ref_d0 = make_tested_input(b"ref-d0", TierMeet::Referee, DetClass::D0Exact);
+    let ref_d0 = make_calibrated_input(b"ref-d0", TierMeet::Referee, DetClass::D0Exact);
     let combined = GroundResult::estimated("band", &[ref_d0, fast_d3]);
     assert_eq!(combined.class(), EvidenceClass::Estimated);
     assert_eq!(combined.determinism(), DetClass::D3Tolerance);

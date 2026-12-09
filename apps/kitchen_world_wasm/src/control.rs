@@ -449,9 +449,17 @@ pub struct Controller {
     /// in its heading frame (x, y) [m]: a humanoid standing holds its base there over its feet, wherever a commanded
     /// arm then puts its centre of mass.
     com_base0: [f64; 2],
+    /// Where a standing humanoid's pelvis rests, arms at rest: forward and left of the middle of its feet in its heading
+    /// frame [m]; learnt as `com_base0` is.
+    pelvis_rest: Option<[f64; 2]>,
+    /// The mass of the links a commanded joint carries, and their centre of mass's height above the base when they were
+    /// first held so: how far the held arm has since raised the centre of mass is not the body's height.
+    arm_rise0: Option<(f64, f64)>,
     /// Where the base stood (world x, y, z) when an arm began to work with the robot standing on all its feet; it is
     /// held there until the arm is released or a step is taken.
     arm_hold: Option<[f64; 3]>,
+    /// Time since the feet last moved (a step, or a commanded walk) [s].
+    planted_t: f64,
     omega: f64,
     base_tilt0: M3,
     yaw_ref: f64,
@@ -773,7 +781,10 @@ impl Controller {
             zc_stand,
             still_t: 0.0,
             com_base0,
+            pelvis_rest: None,
+            arm_rise0: None,
             arm_hold: None,
+            planted_t: 0.0,
             omega,
             base_tilt0,
             yaw_ref: base_yaw,
@@ -982,6 +993,35 @@ impl Controller {
             let c = l.inertia().center_of_mass();
             com = add(com, scale(world_point(li, [c.x, c.y, c.z]), l.inertia().mass() / self.mass));
         }
+        // How far an arm the task layer holds (the links its commanded joints carry) has raised the centre of mass since
+        // it was first held: a working humanoid stands its body, not its arm, at the height it is asked for.
+        let arm_lift = {
+            let links = self.model.links();
+            let mut carried = vec![false; links.len()];
+            let (mut ma, mut za) = (0.0, 0.0);
+            for (li, l) in links.iter().enumerate() {
+                let own = self.model.qpos_adr(li).is_some_and(|qa| self.posture_cmd.get(qa).is_some_and(Option::is_some));
+                carried[li] = own || l.parent().is_some_and(|pa| pa < li && carried[pa]);
+                if carried[li] {
+                    let c = l.inertia().center_of_mass();
+                    ma += l.inertia().mass();
+                    za += l.inertia().mass() * world_point(li, [c.x, c.y, c.z])[2];
+                }
+            }
+            if ma > 0.0 {
+                let above = za / ma - pos_of(&poses[0])[2];
+                let r0 = *self.arm_rise0.get_or_insert((ma, above));
+                if (r0.0 - ma).abs() > 1e-9 {
+                    self.arm_rise0 = Some((ma, above));
+                    0.0
+                } else {
+                    ma / self.mass * (above - r0.1)
+                }
+            } else {
+                self.arm_rise0 = None;
+                0.0
+            }
+        };
         let jcom: Vec<Vec<f64>> = (0..3).map(|k| m[k * nv..(k + 1) * nv].iter().map(|x| x / self.mass).collect()).collect();
         let jv = |row: &[f64]| row.iter().zip(&v).map(|(a, b)| a * b).sum::<f64>();
         let com_vel = [jv(&jcom[0]), jv(&jcom[1]), jv(&jcom[2])];
@@ -1074,6 +1114,7 @@ impl Controller {
             Gait::Quad(g) => g.step.is_some() || g.crawl.is_some(),
         };
         self.still_t = if moving || stepping || self.stance_target.is_none() { 0.0 } else { self.still_t + dt };
+        self.planted_t = if moving || stepping { 0.0 } else { self.planted_t + dt };
         if moving || stepping {
             // Feet that move take the pelvis's place with them.
             self.arm_hold = None;
@@ -1485,10 +1526,11 @@ impl Controller {
                     }
                     (vrp_nom, xi_ref, stance, stance)
                 } else {
-                    // Standing: the base held where it stands at rest over the middle of the feet, the centre of mass
-                    // wherever the arms then put it, so long as that stays 3 cm inside the feet. Centred on the feet
-                    // instead, a reaching robot slid its whole body back (39 mm with an arm raised), and Optimus's
-                    // straight arm stopped 16 mm short of a cold-shelf bar its figure, posed over its feet, reaches.
+                    // Standing: the pelvis aimed where it rests over the middle of the feet (where its centre of mass,
+                    // arms at rest, is over them), the centre of mass wherever the arms then put it, so long as that
+                    // stays 3 cm inside the feet. Centred on the feet instead, a reaching robot slid its whole body back
+                    // (39 mm with an arm raised), and Optimus's straight arm stopped 16 mm short of a cold-shelf bar its
+                    // figure, posed over its feet, reaches.
                     // An arm moving over a still pelvis moves the centre of mass too: that velocity (the centre of mass's
                     // relative to the pelvis) is the reach's, not an error to brake. Read as one, it pushed the pelvis
                     // back as the arm swung out and let it drift home over the next second, under a hand closing on a
@@ -1496,22 +1538,32 @@ impl Controller {
                     let mid = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
                     let rest = mv(&rz(base_yaw), [self.com_base0[0], self.com_base0[1], 0.0]);
                     let reach_v = [com_vel[0] - v[0], com_vel[1] - v[1]];
-                    // While an arm works, the pelvis stays where it stood when the arm began (below); otherwise where
-                    // it rests over the feet.
+                    // While an arm works the pelvis is held where it rests over these feet, arms at rest (learnt below,
+                    // where the robot actually stands: the DCM leaves it up to 7 mm off the place above, and the centre
+                    // of mass 12 mm above its height). Held where it happened to stand when the arm began, Optimus was
+                    // held 6 cm back after a docking step and its arm stopped 16 mm short.
                     let arm_working = !moving && self.posture_cmd.iter().any(Option::is_some);
-                    if !arm_working {
-                        self.arm_hold = None;
-                    } else if self.arm_hold.is_none() {
-                        self.arm_hold = Some(base_pos);
+                    let rel = mv(&tr(&rz(base_yaw)), [base_pos[0] - mid[0], base_pos[1] - mid[1], 0.0]);
+                    if !arm_working && self.planted_t > 0.0 {
+                        let k = (dt / 0.2).min(1.0);
+                        let r = self.pelvis_rest.get_or_insert([rel[0], rel[1]]);
+                        *r = [r[0] + k * (rel[0] - r[0]), r[1] + k * (rel[1] - r[1])];
                     }
-                    let pelvis_at = self.arm_hold.map_or([mid[0] - rest[0], mid[1] - rest[1]], |h| [h[0], h[1]]);
+                    let pelvis_at = match (arm_working, self.pelvis_rest) {
+                        (true, Some(r)) => {
+                            let pr = mv(&rz(base_yaw), [r[0], r[1], 0.0]);
+                            [mid[0] + pr[0], mid[1] + pr[1]]
+                        }
+                        _ => [mid[0] - rest[0], mid[1] - rest[1]],
+                    };
                     let want = [
                         pelvis_at[0] + com[0] - base_pos[0] + reach_v[0] / omega,
                         pelvis_at[1] + com[1] - base_pos[1] + reach_v[1] / omega,
                     ];
                     let (held, out) = clamp_to_polygon(want, &support([true, true]), 0.03);
-                    if out <= 0.0 && arm_working {
-                        // The height stays the centre of mass's (a humanoid rises to stand on its place meanwhile).
+                    if out <= 0.0 && arm_working && self.pelvis_rest.is_some() {
+                        // While an arm works (held always, the pelvis kept a docked G1 from rising its full 2 cm). Its
+                        // height is the body's own centre of mass's (below).
                         pelvis_hold = Some([pelvis_at[0], pelvis_at[1], f64::NAN]);
                     }
                     (held, held, [true, true], [true, true])
@@ -1584,7 +1636,14 @@ impl Controller {
                 com_acc = [
                     omega * omega * (com[0] - vrp[0]),
                     omega * omega * (com[1] - vrp[1]),
-                    120.0 * (self.ground + self.zc - com[2]) - 22.0 * com_vel[2],
+                    // An arm held by the task layer is left out of the height: kept on the whole centre of mass, the
+                    // body sank under a raised arm to take the arm's added height off it (17 mm for Optimus's reach
+                    // to the cold shelf, the hand short of the bar).
+                    if self.posture_cmd.iter().any(Option::is_some) && !moving {
+                        120.0 * (self.ground + self.zc - (com[2] - arm_lift)) - 22.0 * v[2]
+                    } else {
+                        120.0 * (self.ground + self.zc - com[2]) - 22.0 * com_vel[2]
+                    },
                 ];
                 dcm_out = xi;
                 dcm_ref_out = xi_ref;
@@ -1668,7 +1727,10 @@ impl Controller {
                 }
                 // Trot when told to, and also when standing still is not holding: a quadruped whose centre of mass
                 // is still moving (as it may be when a stop lands it on an awkward set of feet) steps to catch it.
-                let drifting = !crawling && (com_vel[0] * com_vel[0] + com_vel[1] * com_vel[1]).sqrt() > 0.15;
+                // With the arm working, the body's own velocity: the arm swinging moves the centre of mass over still
+                // feet (read as drift, a fast swing set the arm-dog trotting at its dock).
+                let drift_v = if self.posture_cmd.iter().any(Option::is_some) { [v[0], v[1]] } else { [com_vel[0], com_vel[1]] };
+                let drifting = !crawling && (drift_v[0] * drift_v[0] + drift_v[1] * drift_v[1]).sqrt() > 0.15;
                 if g.step.is_none() && (moving || drifting) {
                     g.step = Some(QStep { pair: 0, t: 0.0, lift: [[0.0; 3]; 4], target: [[0.0; 2]; 4], aimed: [false; 4] });
                     if let Some(st) = &mut g.step {
@@ -1781,10 +1843,10 @@ impl Controller {
                 if g.step.is_some() {
                     g.hold = [com[0], com[1]];
                 }
-                // Standing while the arm works, the body holds where it stood when the arm began, in height too, and the
-                // centre of mass goes wherever the arm puts it over the four feet. Holding the centre of mass instead
-                // moved the body against the arm: 4 cm up and down and 2 cm across as it reached for the stock base,
-                // its tool drifting off the pot it was aligning on.
+                // Standing while the arm works, the body holds where it stood when the arm began (once on its feet,
+                // not crawling), in height too, and the centre of mass goes wherever the arm puts it over the four feet.
+                // Holding the centre of mass instead moved the body against the arm: 4 cm up and down and 2 cm across
+                // as it reached for the stock base, its tool drifting off the pot.
                 let arm_working = !moving && !crawling && g.step.is_none() && self.posture_cmd.iter().any(Option::is_some);
                 if !arm_working {
                     self.arm_hold = None;
@@ -1911,18 +1973,20 @@ impl Controller {
             tasks.push(row, com_acc[k] - jdot_com[k], 100.0);
         }
         self.telemetry.com_jdot_v = jdot_com;
-        // A humanoid standing on both feet while an arm works holds its pelvis where it stood when the arm began. The
+        // A humanoid standing on both feet while an arm works holds its pelvis (where, above). The
         // centre of mass task alone leaves the arm's own acceleration to shove it (the arm's joints are kept out of that
         // task), and the legs, posture-weighted, realise only part of the correction: at the cold shelf Optimus's pelvis
         // was thrown 3 cm by the reach and crept 6.5 mm back while its hand closed on the tray's bar, a finger into the
         // tray. Held, it moves about a millimetre (`a_standing_humanoid_holds_its_pelvis_still_while_reaching`). The
         // DCM above aims for the same place, so the two agree at rest; balance stays the DCM's, and the hold lapses
-        // when the centre of mass nears the edge of the feet.
+        // when the centre of mass nears the edge of the feet. It outweighs an arm's own tracking: weighted below it, the
+        // QP dropped the arm-dog's body 1 cm while its shoulder was at its torque limit (a falling body eases the
+        // shoulder); held first, the arm lags instead.
         if let Some(hold) = pelvis_hold {
             for k in (0..3).filter(|&k| hold[k].is_finite()) {
                 let mut row = vec![0.0; nv];
                 row[k] = 1.0;
-                tasks.push(row, 400.0 * (hold[k] - base_pos[k]) - 40.0 * v[k], 60.0);
+                tasks.push(row, 400.0 * (hold[k] - base_pos[k]) - 40.0 * v[k], 1000.0);
             }
         }
         // Base orientation: upright as when made, yaw following the command.

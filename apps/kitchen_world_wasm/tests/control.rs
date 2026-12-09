@@ -883,7 +883,7 @@ fn a_standing_humanoid_holds_its_pelvis_still_while_reaching() {
         let rest = joint_angles(&mut w, name);
         let (p0, _, _) = base(&mut w, name);
         let from: Vec<f64> = joints.iter().map(|j| rest[*j]).collect();
-        let (mut max_off, mut t) = (0.0f64, 0.0f64);
+        let (mut max_off, mut max_dz, mut t) = (0.0f64, 0.0f64, 0.0f64);
         // A smooth one-second reach, as the meal's servo slews a work grip.
         while t < 1.0 - 1e-9 {
             t += 0.02;
@@ -894,6 +894,7 @@ fn a_standing_humanoid_holds_its_pelvis_still_while_reaching() {
             step_controlled(&mut w, std::slice::from_mut(&mut c), 0.02).unwrap();
             let (p, _, _) = base(&mut w, name);
             max_off = max_off.max(((p[0] - p0[0]).powi(2) + (p[1] - p0[1]).powi(2)).sqrt());
+            max_dz = max_dz.max((p[2] - p0[2]).abs());
         }
         // The arm is still from here: the 0.6 s a hand takes to close, then a second more.
         let (p_stop, _, _) = base(&mut w, name);
@@ -919,17 +920,76 @@ fn a_standing_humanoid_holds_its_pelvis_still_while_reaching() {
         let (p_end, _, tilt) = base(&mut w, name);
         let d = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
         let closing = d(p_closed, p_stop);
+        let sank = p0[2] - p_end[2];
+        println!("{name} reaching: pelvis height moved up to {:.1} mm, {:.1} mm lower at the end", max_dz * 1e3, sank * 1e3);
         println!("{name} reaching: pelvis moved up to {:.1} mm while the arm moved, {:.1} mm while the hand would close, \
             {:.1} mm from where it stood at the end; tilt {:.2}°, steps {}, QP failures {}",
             max_off * 1e3, closing * 1e3, d(p_end, p0) * 1e3, tilt.to_degrees(), c.telemetry.steps_taken, c.telemetry.qp_failures);
         assert!(upright(&mut w, name, p0[2]), "{name} fell reaching");
         assert_eq!(c.telemetry.steps_taken, 0, "{name} stepped to balance its reach");
         // Before the pelvis was held: 5.6 mm (G1) and 6.5 mm (Optimus) after the arm stopped, 7-10 mm while it moved.
-        assert!(closing < 0.001, "{name}: pelvis moved {:.1} mm after the arm stopped", closing * 1e3);
+        // It holds where it rests over its feet, which a standing robot sways about by a few millimetres.
+        assert!(closing < 0.0005, "{name}: pelvis moved {:.1} mm after the arm stopped", closing * 1e3);
         assert!(max_off < 0.004, "{name}: pelvis moved {:.1} mm while reaching", max_off * 1e3);
-        assert!(d(p_end, p0) < 0.002, "{name}: pelvis settled {:.1} mm from where it stood", d(p_end, p0) * 1e3);
+        assert!(d(p_end, p0) < 0.004, "{name}: pelvis settled {:.1} mm from where it stood", d(p_end, p0) * 1e3);
+        // Its height held too: left to the centre of mass, the body sank 16-17 mm under the raised arm.
+        assert!(max_dz < 0.003, "{name}: pelvis height moved {:.1} mm", max_dz * 1e3);
         assert_eq!(c.telemetry.qp_failures, 0);
     }
+}
+
+/// The arm-dog reaches for the stock base on a shelf as the meal's arm does (one smooth second to the meal's angles), then
+/// holds: its body must stay where it stands, in height too, and it must not step. Holding its centre of mass instead, it
+/// bobbed 4 cm and slid 2 cm against the arm, and a fast swing read as drift set it trotting at its dock.
+#[test]
+fn the_arm_dog_holds_its_body_still_while_its_arm_works() {
+    let name = "quad-arm";
+    let joints = ["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"];
+    let reach = [-0.10, 0.85, -1.19, 0.37];
+    let (mut w, mut c) = settled(name);
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
+    let rest = joint_angles(&mut w, name);
+    let (p0, _, _) = base(&mut w, name);
+    let from: Vec<f64> = joints.iter().map(|j| rest[*j]).collect();
+    let steps0 = c.telemetry.steps_taken;
+    let d3 = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    let (mut max_off, mut t) = (0.0f64, 0.0f64);
+    while t < 1.0 - 1e-9 {
+        t += 0.02;
+        let s: f64 = t.min(1.0);
+        let s = s * s * (3.0 - 2.0 * s);
+        let q: Vec<f64> = from.iter().zip(reach).map(|(a, b)| a + s * (b - a)).collect();
+        c.set_joint_posture(&joints, &q).expect("posture");
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.02).unwrap();
+        max_off = max_off.max(d3(base(&mut w, name).0, p0));
+        if std::env::var("TRACE_PELVIS").is_ok() && (t * 50.0).round() as i64 % 5 == 0 {
+            let p = base(&mut w, name).0;
+            let names = w.owner_q_names(name).unwrap();
+            let lim: Vec<String> = c.telemetry.tau_at_limit.iter().map(|&d| names.get(d.wrapping_sub(6)).cloned().unwrap_or(format!("dof {d}"))).collect();
+            println!("  {name} {t:.2} s body {:+.1} {:+.1} {:+.1} mm, com acc asked {:+.2} {:+.2} {:+.2} qp {:+.2} {:+.2} {:+.2}, limits {lim:?}",
+                (p[0] - p0[0]) * 1e3, (p[1] - p0[1]) * 1e3, (p[2] - p0[2]) * 1e3, c.telemetry.com_acc_des[0], c.telemetry.com_acc_des[1],
+                c.telemetry.com_acc_des[2], c.telemetry.com_acc_qp[0], c.telemetry.com_acc_qp[1], c.telemetry.com_acc_qp[2]);
+        }
+    }
+    let (p_stop, _, _) = base(&mut w, name);
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 0.6).unwrap();
+    let (p_closed, _, _) = base(&mut w, name);
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
+    let (p_end, _, tilt) = base(&mut w, name);
+    let held = joint_angles(&mut w, name);
+    println!("{name} reaching: body moved up to {:.1} mm while the arm moved, {:.1} mm while the jaw would close, {:.1} mm \
+        from where it stood at the end; tilt {:.2}°, steps {}, QP failures {}", max_off * 1e3, d3(p_closed, p_stop) * 1e3,
+        d3(p_end, p0) * 1e3, tilt.to_degrees(), c.telemetry.steps_taken - steps0, c.telemetry.qp_failures);
+    for (j, t) in joints.iter().zip(reach) {
+        assert!((held[*j] - t).abs() < 0.03, "{name} {j} reached {:.3} rad, target {t}", held[*j]);
+    }
+    assert!(upright(&mut w, name, p0[2]), "{name} fell reaching");
+    assert_eq!(c.telemetry.steps_taken, steps0, "{name} stepped while its arm worked");
+    // Held only as firmly as the arm's own tracking, its body sank 1 cm under the arm while the shoulder was at its torque
+    // limit (dropping the body eased the shoulder); held first, the arm lags instead, as a real one would.
+    assert!(d3(p_closed, p_stop) < 0.0015, "{name}: body moved {:.1} mm after the arm stopped", d3(p_closed, p_stop) * 1e3);
+    assert!(max_off < 0.005, "{name}: body moved {:.1} mm while reaching", max_off * 1e3);
+    assert_eq!(c.telemetry.qp_failures, 0);
 }
 
 /// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).

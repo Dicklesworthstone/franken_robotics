@@ -253,9 +253,9 @@ export class MealWorkcell {
     this.cuttingWorker = undefined;
     this.vegetableTransfer = undefined;
     this.producePinch = undefined;
-    this.options.onRosterChange?.();
     this.contacts.reset();
     this.props.reset();
+    this.options.onRosterChange?.();
     this.carryLocal.clear();
     this.loadedAisles.clear();
     this.givingWay.clear();
@@ -268,6 +268,7 @@ export class MealWorkcell {
       this.batch.appliances ??= new KitchenAppliances(this.lab, () => this.contacts.applianceDoors());
     }
     this.pending = [];
+    this.lastPanel = [];
     this.routes.clear();
     this.docks.clear();
     this.ready.clear();

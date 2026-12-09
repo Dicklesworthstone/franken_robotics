@@ -73,6 +73,8 @@ const frictionConeCtx = frictionConeCanvas.getContext('2d')!;
 const rgb = new Uint8Array(FPV_SIZE * FPV_SIZE * 3);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const query = new URLSearchParams(location.search);
+const requestedRobot = query.get('robot');
+const launchRobot = ARCHETYPE_LIST.find(spec => spec.id === requestedRobot);
 const menuSelect = $('meal-menu') as HTMLSelectElement;
 function selectedMealMenu() {
   return menuSelect.value === 'minestrone' ? 'minestrone' : 'soup-and-broccoli';
@@ -253,6 +255,18 @@ function syncFleetRoster() {
   if (focused?.archetype_id) archetypeSelect.value = focused.archetype_id;
 }
 
+function selectLaunchRobot() {
+  const fleet = controller;
+  if (!fleet || fleet.serviceMode === 'human') return;
+  if (launchRobot) {
+    const existing = fleet.robots.find(robot => robot.archetype_id === launchRobot.id);
+    if (existing) fleet.selectFocal(existing.id);
+    else fleet.addRobot(launchRobot.id);
+  }
+  const selected = fleet.robots.find(robot => robot.id === fleet.focal_robot);
+  if (selected) archetypeSelect.value = selected.archetype_id;
+}
+
 async function sendCommand(payload: Record<string, unknown>) {
   if (!controller) throw new Error('Kitchen simulation is still initializing');
   if (payload.cmd === 'select_focal') {
@@ -305,10 +319,14 @@ async function sendCommand(payload: Record<string, unknown>) {
       clearFpv();
     }
   } else if (payload.cmd === 'reset') {
-    controller.reset();
-    focal = controller.focal_robot;
-    if (controller.preset === 'service') meal?.start('hybrid', selectedMealMenu());
-    clearFpv(true);
+    if (controller.preset === 'service' && meal) {
+      meal.start('hybrid', selectedMealMenu());
+    } else {
+      controller.reset();
+      selectLaunchRobot();
+      focal = controller.focal_robot;
+      clearFpv(true);
+    }
   }
   state = controller.snapshot();
   receivedAt = performance.now();
@@ -1031,7 +1049,7 @@ function updateHud(now: number) {
   const dispatchBtn = $('send-goal') as HTMLButtonElement;
   wpSelect.disabled = dispatchBtn.disabled = !live || !robot || !wpSelect.options.length;
   ($('swap-archetype') as HTMLButtonElement).disabled = !live || !robot;
-  ($('add-robot') as HTMLButtonElement).disabled = !live || state.robots.length >= 8;
+  ($('add-robot') as HTMLButtonElement).disabled = !live || controller?.serviceMode === 'human' || state.robots.length >= 8;
   ($('track') as HTMLButtonElement).disabled = !robot;
   ($('inspect') as HTMLButtonElement).disabled = !robot;
   ($('eye-pov') as HTMLButtonElement).disabled = !robot;
@@ -1930,11 +1948,16 @@ async function start() {
   for (const {node} of kitchen.waypoints) wpSelect.add(new Option(pretty(node), node));
   cadFleet = new KitchenCadFleet();
   kitchen.scene.add(cadFleet.group);
+  if (launchRobot && !state.robots.some(robot => robot.archetype_id === launchRobot.id)) {
+    await meshesFor(kitchenRobotBody(launchRobot.id));
+    if (shuttingDown) return;
+  }
   if (practical) {
     meal = await createMealWorkcell({scene:kitchen.scene, manifest:kitchen.manifest, contacts:serviceContacts, controller, cadFleet,
       clockHeld:()=>serviceCameraHold() !== null,
       onShowPass:dock=>showStation(dock,true), onShowStation:showStation,
       onRosterChange:()=>{
+        selectLaunchRobot();
         serviceRemainderS=0;
         state=controller!.snapshot();focal=controller!.focal_robot;
         clearFpv(true);syncFleetRoster();if(!focal && view)showOverview();
@@ -1944,22 +1967,16 @@ async function start() {
     meal.start('hybrid', selectedMealMenu());
     for (const button of scenarioButtons) press(button, false);
   } else {
+    selectLaunchRobot();
+    state = controller.snapshot();
+    focal = controller.focal_robot;
     controller.setMotionAcceptance((a, b) => serviceContacts.patrol(cadFleet!, a, b));
     text('meal-status', 'Patrol scenario');
     const startService = $('meal-start') as HTMLButtonElement;
     startService.disabled = false;
     startService.onclick = () => { const u=new URL(location.href); u.searchParams.delete('scenario'); location.assign(u.href); };
   }
-  const requestedRobot = query.get('robot');
-  const requestedSpec = requestedRobot ? ARCHETYPE_LIST.find(spec => spec.id === requestedRobot) : undefined;
-  if (requestedSpec) {
-    const existing = state.robots.find(robot => robot.archetype_id === requestedSpec.id);
-    if (existing) await selectFocal(existing.id);
-    else await addRobot(requestedSpec.id);
-    archetypeSelect.value = requestedSpec.id;
-  } else if (requestedRobot) {
-    announce(`Unknown robot “${requestedRobot}”`);
-  }
+  if (requestedRobot && !launchRobot) announce(`Unknown robot “${requestedRobot}”`);
   syncFleetRoster();
   showOverview();
   text('stage-message', 'Preparing kitchen lighting and robot models…');
@@ -1974,7 +1991,7 @@ async function start() {
     return;
   }
   configureView();
-  if (requestedSpec) {
+  if (launchRobot) {
     cadFleet.sync(state.robots, focal, wm, showGuides, false);
     enterFollowPreset('inspect');
   }

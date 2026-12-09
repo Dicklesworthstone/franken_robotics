@@ -191,6 +191,9 @@ try {
   assert.equal(first.meal.menu, menu);
   assert.equal(await page.locator("#meal-menu").inputValue(), menu);
   const requestedRobot = params.get("robot");
+  const hybridArchetypes = ["optimus", "g1", "quad-arm"];
+  if (requestedRobot && !hybridArchetypes.includes(requestedRobot)) hybridArchetypes.push(requestedRobot);
+  assert.deepEqual(first.robotArchetypes, hybridArchetypes);
   if (requestedRobot) {
     assert.equal(first.robotArchetypes[first.robotIds.indexOf(first.focalRobot)], requestedRobot);
   }
@@ -200,21 +203,20 @@ try {
   };
   checkRenderer(first);
   if (heldPack) {
-    await page.waitForFunction(() => {
+    await page.waitForFunction((count: number) => {
       const s = (window as any).__KITCHEN_DEMO__.getStats();
-      return s.error || s.crewCameras.length === 3 && s.crewCameras.every((c: any) =>
+      return s.error || s.crewCameras.length === count && s.crewCameras.every((c: any) =>
         c.frames >= 16 && c.inferences > 0 && c.applied?.generation === c.generation &&
         c.applied.robot_id === c.robot && c.applied.frame_seq >= 16 &&
         Number.isSafeInteger(c.applied.exposure_tick) && c.applied.exposure_tick < c.applied.tick &&
         c.applied.tick === c.applied.received_tick + 1 &&
         c.applied.source === (s.wmMode === "nexar-hf" ? "badas3-mps" : "synthetic"));
-    }, null, {polling: 150, timeout: 90000});
+    }, hybridArchetypes.length, {polling: 150, timeout: 90000});
     const resumed = await stats();
     assert(!resumed.error, resumed.error);
     checkRenderer(resumed);
     console.log(JSON.stringify({loadedCad: {framesBeforePack, resumedTick: resumed.tick, cameras: resumed.crewCameras}}));
   }
-  assert.deepEqual(first.robotArchetypes, ["optimus", "g1", "quad-arm"]);
   assert.equal(first.physicsBackend, "rust-wasm-delassus-frob-lie");
   assert.equal(first.meal.people.length, 2);
   assert(first.meal.people.every((p: any) => p.volumes === 15));
@@ -238,16 +240,16 @@ try {
     assert(Math.abs(room.storedJ - (room.doorJ + room.shellJ - room.coolingJ - room.foodJ)) < 1e-5);
   }
   if (values.reconnect) {
-    const freshCrew = (generation: number) => {
+    const freshCrew = ({generation, count}: {generation: number; count: number}) => {
       const state = (window as any).__KITCHEN_DEMO__.getStats();
-      return state.crewCameras.length === 3 &&
+      return state.crewCameras.length === count &&
         state.crewCameras.every((c: any) =>
           c.generation > generation && c.applied?.tick === c.applied?.received_tick + 1
         );
     };
     const waitForCrew = async (generation: number) => {
       try {
-        await page.waitForFunction(freshCrew, generation, { timeout: 120_000 });
+        await page.waitForFunction(freshCrew, {generation, count: hybridArchetypes.length}, { timeout: 120_000 });
       } catch (error) {
         const s = await stats();
         console.error(
@@ -522,8 +524,13 @@ try {
   assert.equal(final.meal.mode, values.mode);
   assert.equal(final.meal.menu, menu);
   assert.equal(final.meal.startAt, values.opening);
-  assert.equal(final.robotCount, values.mode === "human" ? 0 : 3);
+  assert.deepEqual(final.robotArchetypes, values.mode === "human" ? [] : hybridArchetypes);
+  assert.equal(final.robotCount, final.robotArchetypes.length);
   if (values.mode === "human") {
+    assert.equal(final.crewCameras.length, 0);
+    assert(await page.locator("#add-robot").isDisabled());
+    await assert.rejects(page.evaluate(() => (window as any).__KITCHEN_DEMO__.addRobot("g1")), /Start a mixed crew/);
+    assert.equal((await stats()).robotCount, 0);
     for (const id of ["speed", "risk", "clearance", "pose-error", "cayley-val", "friction-val",
       "lie-twist-readout", "mech-power", "lie-chart", "actuator-heading", "applied-frame", "target-shift"]) {
       assert.equal(await page.locator("#" + id).textContent(), "—", id + " still reports a removed robot");
@@ -662,15 +669,19 @@ try {
   if (values.mode === "human") {
     await page.locator("#meal-crew").selectOption("hybrid");
     await page.locator("#meal-start").click();
-    await page.waitForFunction(() => {
+    await page.waitForFunction((count: number) => {
       const api = (window as any).__KITCHEN_DEMO__, s = api.getStats();
       const r = api.getLatestState().robots.find((body: {id: string}) => body.id === s.focalRobot);
-      return s.meal?.mode === "hybrid" && s.robotCount === 3 && s.meal.elapsedS > 0 && r &&
+      return s.meal?.mode === "hybrid" && s.robotCount === count && s.meal.elapsedS > 0 && r &&
         r.mechanics.actuators.length > 0 &&
         document.querySelectorAll("#actuator-bars .act-item").length === r.mechanics.actuators.length &&
         document.getElementById("lie-chart")?.textContent === r.lie_control.chart &&
         document.getElementById("mech-power")?.textContent?.endsWith(" W");
-    }, null, {timeout: 30000});
+    }, hybridArchetypes.length, {timeout: 30000});
+    const restarted = await stats();
+    assert.deepEqual(restarted.robotArchetypes, hybridArchetypes);
+    assert.equal(restarted.focalRobot, first.focalRobot);
+    assert(await page.locator("#add-robot").isEnabled());
     assert.deepEqual(errors, []);
   }
   if (values.opening === "pass" && final.robotCount > 0) {
@@ -704,14 +715,17 @@ try {
     }
     assert.deepEqual(errors, []);
   }
-  if (servedMenu !== null) {
+  if (servedMenu !== null || requestedRobot || values.mode === "human" || values.opening === "pass") {
     const reset = await page.locator("#reset-sim").evaluate((button: HTMLButtonElement) => {
       button.click();
-      const meal = (window as any).__KITCHEN_DEMO__.getStats().meal;
-      return {menu: meal.menu, seconds: meal.elapsedS, opening: meal.startAt,
-        selected: document.querySelector<HTMLSelectElement>("#meal-menu")!.value};
+      const s = (window as any).__KITCHEN_DEMO__.getStats();
+      const controls = ["meal-menu", "meal-crew", "meal-opening"].map(id =>
+        (document.getElementById(id) as HTMLSelectElement).value);
+      return {menu: s.meal.menu, seconds: s.meal.elapsedS, mode: s.meal.mode, opening: s.meal.startAt,
+        controls, roster: s.robotArchetypes, focal: s.focalRobot};
     });
-    assert.deepEqual(reset, {menu, seconds: 0, opening: "storage", selected: menu});
+    assert.deepEqual(reset, {menu, seconds: 0, mode: "hybrid", opening: "storage",
+      controls: [menu, "hybrid", "storage"], roster: hybridArchetypes, focal: first.focalRobot});
   }
 } finally {
   await browser.close();

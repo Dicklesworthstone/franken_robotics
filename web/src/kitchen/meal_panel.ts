@@ -90,6 +90,12 @@ export class ServicePanel {
   ) {
     const now = performance.now();
     if (!force && batch?.history === this.lastHistory && now - this.lastUpdate < 500) return;
+    // A new batch owns the controls. Between restarts the operator can edit the next shift.
+    if (batch && batch.history !== this.lastHistory) {
+      this.menu.value = batch.menu;
+      this.mode.value = batch.mode;
+      this.opening.value = batch.startAt;
+    }
     this.lastUpdate = now;
     this.lastHistory = batch?.history;
     this.heat.disabled = !heatAllowed;

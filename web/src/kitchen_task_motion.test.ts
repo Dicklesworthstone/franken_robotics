@@ -216,6 +216,8 @@ test("the service preset resets its three stationary bodies and starts clear of 
   fleet.startServiceShift("human");
   expect(fleet.serviceMode).toBe("human");
   expect(fleet.focal_robot).toBe("");
+  expect(() => fleet.addRobot("g1")).toThrow("Start a mixed crew");
+  expect(fleet.robots).toHaveLength(0);
   let staffClock = 0;
   fleet.setMotionAcceptance((from, to) => {
     expect(from.robots).toHaveLength(0);

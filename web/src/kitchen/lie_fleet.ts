@@ -1140,6 +1140,7 @@ export class CommissaryFleetController {
 
   /** Spawn an additional landing-page archetype into a clear corridor cell (up to 8 active). */
   addRobot(archetypeId: string, idOverride?: string): string {
+    if (this.shiftMode === "human") throw new Error("Start a mixed crew to add a robot");
     const spec = ARCHETYPE_CATALOG[archetypeId];
     if (!spec) throw new Error(`unknown archetype ${archetypeId}`);
     if (this.robots.length >= 8) throw new Error("Maximum 8 concurrent kitchen robots reached");

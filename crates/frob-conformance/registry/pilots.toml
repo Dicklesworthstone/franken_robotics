@@ -1210,3 +1210,20 @@ verdict = "falsifier-rejected"
 limits = ["Exact planar convex-polygon/AABB walls only (zero field discretization error epsilon_field and zero registration uncertainty u_reg).", "Standalone prototype under tools/pilots/clearance/ outside the core workspace (frob-scene C-33 mechanisms N19b-26..N19b-36 and BD-233 are gated downstream).", "Planar rigid rectangular/rod footprints only; articulated multi-body limbs and rigid-body contact dynamics are out of scope.", "Supersedes ledger_seq 0002 where 4 impassable cases hit the 400,000-expansion A* cap; all 4 are now resolved by independently verified exact 4x-grid exclusions (0 unknown oracles, 0 unverified cuts) while preserving budget_exhausted as unknown."]
 receipt = "blake3:48285d1e5aa0c1607b75dc8ac37e5a5e28143917b2a7a7196319f61dac217506"
 synthetic = true
+
+[[pilot]]
+id = "PILOT-FREEPERIOD-01"
+mechanism = "orbits with a free period"
+tier = "F"
+owner = "§22.23"
+bead = "N22c-35"
+work_package = "WP-64"
+milestone = "M3"
+gated_beads = ["N22c-36", "N22c-37", "N22c-39"]
+protocol = { path = "docs/pilots/free-period-orbits.md", blake3 = "blake3:91c0432bf0a278fb115ef949dfa2a8685c49dc008a6119b94694eb3f49a90dc4", frozen = "2026-12-09", ledger_seq = "0001" }
+falsifier = "max nontrivial Floquet multiplier disagreement between section form and bordered form > 1e-6 on any of the three systems (planar loop for mu in {0.1, 0.5, 1.0, 2.0}, 8-spoke rimless wheel, 3-deg compass gait) or deviation from closed-form (> 1e-9) / extended-precision (> 1e-6) reference"
+ceiling = { statement = "no speedup over clock-forced shooting; benefit is enabling periodic-orbit stability analysis on autonomous and event-driven loops without a singular I - M matrix and making stride period T* a differentiable metric", value = "none on speed", basis = "§22.23 and C-16: qualitative scope extension to free-period hybrid loops claims no throughput multiplier" }
+fallback = { ships = "autonomous loops are analysed on an event section only; loops with no repeatable transverse event are reported unsupported and routed to finite-disturbance recovery tests (class Tested)", tier = "S", kill_gate = "KILL-FREEPERIOD" }
+cost = { cpu_core_h = "8", gpu_h = "0", wall_h = "8", envelope = "E0" }
+tool = { name = "tools/pilots/free_period/free_period_pilot.py", pin = "N22c-35", site = "host" }
+status = "registered"

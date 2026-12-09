@@ -176,6 +176,25 @@ fn hull2(mut pts: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
 
 /// `p` clamped into the polygon shrunk by `margin` toward its centroid; and how far outside the unshrunk polygon it
 /// was (0 inside).
+/// The held body's place this period: from where it is held now toward `target` at 0.15 m/s (0.1 m/s in height; a NaN
+/// height is not held). Snapped there at once, a body 13 cm off its rest place after the arm-dog's last crawl step was
+/// pulled at some 48 m/s², and all four feet slid 5 cm.
+fn slew_hold(held: &mut Option<[f64; 3]>, target: [f64; 3], base: [f64; 3], dt: f64) -> [f64; 3] {
+    let p = held.get_or_insert([base[0], base[1], base[2]]);
+    let (dx, dy) = (target[0] - p[0], target[1] - p[1]);
+    let d = dx.hypot(dy);
+    let k = if d > 1e-12 { (0.15 * dt / d).min(1.0) } else { 1.0 };
+    p[0] += k * dx;
+    p[1] += k * dy;
+    p[2] = if target[2].is_finite() {
+        let z = if p[2].is_finite() { p[2] } else { base[2] };
+        z + (target[2] - z).clamp(-0.1 * dt, 0.1 * dt)
+    } else {
+        f64::NAN
+    };
+    *p
+}
+
 fn clamp_to_polygon(p: [f64; 2], poly: &[[f64; 2]], margin: f64) -> ([f64; 2], f64) {
     // A support with no area (a sole touching along a line, or at a point): the nearest point of that segment, shrunk
     // by the margin at both ends. (Pinning it to the segment's first vertex held a line-footed robot's VRP at its heel.)
@@ -346,6 +365,8 @@ struct Quad {
     nominal: [[f64; 2]; 4],
     step: Option<QStep>,
     crawl: Option<Crawl>,
+    /// How many times each foot has been stepped in this crawl onto a place.
+    crawl_tries: [u8; 4],
     hold: [f64; 2],
     /// Forward speed filtered over 0.8 s and the integral of its excess over the command, as for the humanoids
     /// (negative: a shortfall being made up).
@@ -461,6 +482,12 @@ pub struct Controller {
     /// The arm-dog's body at rest, arm at rest: forward and left of the middle of its feet in its heading frame, and
     /// its height above the floor [m].
     quad_rest: Option<[f64; 3]>,
+    /// The body's rest offset over its feet (`rest_offset`) as it was when the robot was given its place to stand: its
+    /// feet are placed by it, and where it stands is measured by it, until the place is cleared.
+    dock_rest: Option<[f64; 2]>,
+    /// Where the body is held now while an arm works: it starts where the body is and moves to its rest place at a
+    /// walking pace (`slew_hold`).
+    hold_pt: Option<[f64; 3]>,
     /// The mass of the links a commanded joint carries, and their centre of mass's height above the base when they were
     /// first held so: how far the held arm has since raised the centre of mass is not the body's height.
     arm_rise0: Option<(f64, f64)>,
@@ -706,6 +733,7 @@ impl Controller {
                     nominal,
                     step: None,
                     crawl: None,
+                    crawl_tries: [0; 4],
                     hold: [com[0], com[1]],
                     v_walk: 0.0,
                     v_over: 0.0,
@@ -792,6 +820,8 @@ impl Controller {
             com_base0,
             pelvis_rest: None,
             quad_rest: None,
+            dock_rest: None,
+            hold_pt: None,
             arm_rise0: None,
             arm_hold: None,
             planted_t: 0.0,
@@ -1143,7 +1173,16 @@ impl Controller {
             let f = &self.feet[i];
             f.yaw0 + yaw_of(&mm(&rot_of(&poses[f.link]), &tr(&f.rot0)))
         };
-        let rest_off = self.rest_offset();
+        // Fixed while the robot has a place to stand: taken as it changed (the fallback follows the centre of mass
+        // between crawls), it moved the arm-dog's footholds after each crawl, and it crawled at its dock for 30 s.
+        if self.stance_target.is_none() {
+            self.dock_rest = None;
+        }
+        let now_rest = self.rest_offset();
+        let rest_off = match self.stance_target {
+            Some(_) => *self.dock_rest.get_or_insert(now_rest),
+            None => now_rest,
+        };
         let mut swing_tasks: Vec<(usize, [f64; 3], [f64; 3], [f64; 3], f64, f64)> = Vec::new();
         let com_acc: [f64; 3];
         // Where a robot standing on all its feet holds its base while an arm works (below): x, y, and for the arm-dog z.
@@ -1578,9 +1617,13 @@ impl Controller {
                     let pelvis_at = match (arm_working, self.pelvis_rest) {
                         (true, Some(r)) => {
                             let pr = mv(&rz(base_yaw), [r[0], r[1], 0.0]);
-                            [mid[0] + pr[0], mid[1] + pr[1]]
+                            let h = slew_hold(&mut self.hold_pt, [mid[0] + pr[0], mid[1] + pr[1], f64::NAN], base_pos, dt);
+                            [h[0], h[1]]
                         }
-                        _ => [mid[0] - rest[0], mid[1] - rest[1]],
+                        _ => {
+                            self.hold_pt = None;
+                            [mid[0] - rest[0], mid[1] - rest[1]]
+                        }
                     };
                     let want = [
                         pelvis_at[0] + com[0] - base_pos[0] + reach_v[0] / omega,
@@ -1744,14 +1787,28 @@ impl Controller {
                         })
                     })
                 };
-                // While the arm works, crawling starts again only for a foot 25 mm off: each crawl step shifts the body
-                // over three feet, and an arm swinging out creeps a planted foot past 12 mm, so the arm-dog crawled at
-                // its dock eleven times in 17 s, its arm dragged about with its body.
-                let start_off = if self.posture_cmd.iter().any(Option::is_some) { 0.025 } else { 0.012 };
-                let resettle = g.crawl.is_none() && footholds.is_some_and(|f| (0..4).any(|j| {
-                    let (dx, dy) = (feet_centers[j][0] - f[j][0], feet_centers[j][1] - f[j][1]);
-                    dx * dx + dy * dy > start_off * start_off
-                }));
+                // While the arm works, crawling starts again only when where it stands is off its place (15 mm, or
+                // 0.05 rad of heading), not for any one foot: each crawl step shifts the body over three feet and
+                // pitches it, an arm swinging out creeps a planted foot past 12 mm, and re-seating feet at its dock the
+                // arm-dog crawled eleven times in 17 s, its arm dipped under the pantry shelf's lip by its body.
+                let arm_on = self.posture_cmd.iter().any(Option::is_some);
+                let station_off = |[x, y, yaw]: [f64; 3]| -> bool {
+                    let n = feet_centers.len().max(1) as f64;
+                    let o = mv(&rz(base_yaw), [rest_off[0], rest_off[1], 0.0]);
+                    let st = [feet_centers.iter().map(|p| p[0]).sum::<f64>() / n + o[0],
+                        feet_centers.iter().map(|p| p[1]).sum::<f64>() / n + o[1]];
+                    (st[0] - x).hypot(st[1] - y) > 0.015 || wrap(yaw - base_yaw).abs() > 0.05
+                };
+                self.telemetry.dock_why = [rest_off[0], rest_off[1], f64::from(u8::from(arm_on)),
+                    g.crawl.as_ref().map_or(-1.0, |c| c.leg as f64)];
+                let resettle = g.crawl.is_none() && footholds.is_some_and(|f| if arm_on {
+                    station_off(self.stance_target.expect("footholds come from a stance target"))
+                } else {
+                    (0..4).any(|j| {
+                        let (dx, dy) = (feet_centers[j][0] - f[j][0], feet_centers[j][1] - f[j][1]);
+                        dx * dx + dy * dy > 0.012 * 0.012
+                    })
+                });
                 // While it crawls onto a place to stand (below), the trot stands.
                 let crawling = footholds.is_some() && (resettle || g.crawl.is_some());
                 if crawling {
@@ -1762,7 +1819,11 @@ impl Controller {
                 // With the arm working, the body's own velocity: the arm swinging moves the centre of mass over still
                 // feet (read as drift, a fast swing set the arm-dog trotting at its dock).
                 let drift_v = if self.posture_cmd.iter().any(Option::is_some) { [v[0], v[1]] } else { [com_vel[0], com_vel[1]] };
-                let drifting = !crawling && (drift_v[0] * drift_v[0] + drift_v[1] * drift_v[1]).sqrt() > 0.15;
+                // On a place to stand, only a shove sets it trotting (0.4 m/s): ending a crawl it brings its body back
+                // over the middle of its feet at some 0.25 m/s, and taken for drift that trotted its feet off their
+                // footholds, to crawl back onto them, for 30 s at the stock base.
+                let drift_limit = if self.stance_target.is_some() { 0.4 } else { 0.15 };
+                let drifting = !crawling && (drift_v[0] * drift_v[0] + drift_v[1] * drift_v[1]).sqrt() > drift_limit;
                 if g.step.is_none() && (moving || drifting) {
                     g.step = Some(QStep { pair: 0, t: 0.0, lift: [[0.0; 3]; 4], target: [[0.0; 2]; 4], aimed: [false; 4] });
                     if let Some(st) = &mut g.step {
@@ -1891,14 +1952,20 @@ impl Controller {
                 }
                 if !arm_working {
                     self.arm_hold = None;
+                    self.hold_pt = None;
                 } else {
-                    let h = match self.quad_rest {
+                    // Its height is where it stood when the arm began (it begins standing, done stepping): held at a
+                    // height learnt standing, it stood 6 cm above its figure's and reached from there; left to the
+                    // centre of mass, it rode up and down 10 cm under the arm.
+                    let a = *self.arm_hold.get_or_insert(base_pos);
+                    let target = match self.quad_rest {
                         Some(r) => {
                             let o = mv(&rz(base_yaw), [r[0], r[1], 0.0]);
-                            [c4[0] + o[0], c4[1] + o[1], self.ground + r[2]]
+                            [c4[0] + o[0], c4[1] + o[1], a[2]]
                         }
-                        None => *self.arm_hold.get_or_insert(base_pos),
+                        None => a,
                     };
+                    let h = slew_hold(&mut self.hold_pt, target, base_pos, dt);
                     g.hold = [h[0] + com[0] - base_pos[0], h[1] + com[1] - base_pos[1]];
                     acc = [
                         25.0 * (h[0] - base_pos[0]) - 10.0 * v[0],
@@ -1909,17 +1976,38 @@ impl Controller {
                 }
                 // Crawling onto a place to stand: before each leg lifts, the centre of mass moves over the middle of
                 // the other three feet; then that foot swings straight onto its foothold. Legs already within 12 mm of
-                // theirs are passed over; when all are, it stands with the centre of mass where the stance has it.
+                // theirs are passed over, and each is stepped at most twice in a crawl (a foot that lands 13 mm off its
+                // foothold twice had the arm-dog re-stepping it at its dock for as long as it stood there); when all
+                // are, it stands with the centre of mass where the stance has it.
                 if let (true, Some(f), Some([_, _, yaw])) = (crawling, footholds, self.stance_target) {
                     let mean = [0, 1].map(|k| g.nominal.iter().map(|n| n[k]).sum::<f64>() / 4.0);
                     let m = mv(&rz(yaw), [mean[0], mean[1], 0.0]);
+                    if g.crawl.is_none() {
+                        g.crawl_tries = [0; 4];
+                    }
+                    let tries = g.crawl_tries;
+                    // Done once it stands on its place (8 mm, 0.03 rad) on reasonable feet (each within 25 mm of its
+                    // foothold): each swing lands some 15 mm short of its plan, and seating every foot to 12 mm took a
+                    // second pass round all four, the robot meanwhile standing 3.7 mm from its place.
+                    let placed = {
+                        let n = feet_centers.len().max(1) as f64;
+                        let o = mv(&rz(base_yaw), [rest_off[0], rest_off[1], 0.0]);
+                        let st = [feet_centers.iter().map(|p| p[0]).sum::<f64>() / n + o[0],
+                            feet_centers.iter().map(|p| p[1]).sum::<f64>() / n + o[1]];
+                        let [x, y, _] = self.stance_target.expect("footholds come from a stance target");
+                        (st[0] - x).hypot(st[1] - y) < 0.008 && wrap(yaw - base_yaw).abs() < 0.03
+                            && (0..4).all(|j| (feet_centers[j][0] - f[j][0]).hypot(feet_centers[j][1] - f[j][1]) < 0.025)
+                    };
                     let off = |j: usize| {
                         let (dx, dy) = (feet_centers[j][0] - f[j][0], feet_centers[j][1] - f[j][1]);
-                        dx * dx + dy * dy > 0.012 * 0.012
+                        !placed && tries[j] < 2 && dx * dx + dy * dy > 0.012 * 0.012
                     };
                     let next_from = |k0: usize| (0..4).map(|i| (k0 + i) % 4).find(|&k| off(CREEP[k]));
                     if g.crawl.is_none() {
                         g.crawl = next_from(0).map(|k| Crawl { leg: k, shifting: true, t: 0.0, lift: feet_centers[CREEP[k]] });
+                        if let Some(c) = &g.crawl {
+                            g.crawl_tries[CREEP[c.leg]] += 1;
+                        }
                     }
                     // The body turns to the place's heading as the feet do.
                     self.yaw_ref = wrap(self.yaw_ref + wrap(yaw - self.yaw_ref).clamp(-0.4 * dt, 0.4 * dt));
@@ -1971,7 +2059,10 @@ impl Controller {
                                 steps_taken += 1;
                                 stance[j] = true;
                                 match next_from((cr.leg + 1) % 4).filter(|&k| CREEP[k] != j || off(j)) {
-                                    Some(k) => *cr = Crawl { leg: k, shifting: true, t: 0.0, lift: feet_centers[CREEP[k]] },
+                                    Some(k) => {
+                                        *cr = Crawl { leg: k, shifting: true, t: 0.0, lift: feet_centers[CREEP[k]] };
+                                        g.crawl_tries[CREEP[k]] = g.crawl_tries[CREEP[k]].saturating_add(1);
+                                    }
                                     None => done = true,
                                 }
                             }
@@ -2466,9 +2557,12 @@ impl Controller {
     /// Whether the robot is standing still (no step in progress).
     #[must_use]
     pub fn is_standing(&self) -> bool {
+        // Not while it still means to step: a humanoid with a docking step pending, or the arm-dog crawling onto its
+        // place. Between two crawl steps all four feet are down, and taken for standing the arm-dog was given its
+        // pickup and reached out while it still had feet to seat, its arm dragged about by each crawl shift.
         match &self.gait {
-            Gait::Biped(g) => g.step.is_none(),
-            Gait::Quad(g) => g.step.is_none(),
+            Gait::Biped(g) => g.step.is_none() && !g.dock_wanted,
+            Gait::Quad(g) => g.step.is_none() && g.crawl.is_none(),
         }
     }
 }

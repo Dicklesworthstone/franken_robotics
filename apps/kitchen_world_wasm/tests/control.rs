@@ -398,8 +398,10 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
         let st0 = c.telemetry.station;
         let target = [st0[0] + dx, st0[1] + dy, yaw0 + dyaw];
         c.set_stance_target(Some(target));
+        // A crawl takes about 1.3 s a foot (its weight shift, then the swing): two passes round four feet for the
+        // farthest of these places.
         let mut t = 0.0;
-        while t < 6.0 {
+        while t < 10.0 {
             step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
             t += 0.25;
             if std::env::var("TRACE_STANCE").is_ok() {
@@ -419,7 +421,7 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
         println!("quad-arm to ({dx}, {dy}, {dyaw}): standing {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
             off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, c.telemetry.qp_failures);
         let _ = z0;
-        assert!(off < 0.02, "standing {:.1} mm from the place", off * 1e3);
+        assert!(off < 0.01, "standing {:.1} mm from the place", off * 1e3);
         assert!((yaw - target[2]).abs() < 0.05, "heading {:.3} rad off", yaw - target[2]);
         assert!(c.is_standing(), "still stepping");
         assert_eq!(c.telemetry.qp_failures, 0);

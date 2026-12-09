@@ -199,6 +199,9 @@ export interface RobotPacket {
     /** For a robot in the world: its base link's offset from its station (the middle of its feet), in the kitchen's
      * x and y, and the base link's height [m]. The packet's pose is the station; the drawn body hangs from this. */
     world_root?: [number, number, number];
+    /** For a robot in the world: standing on its feet with no step to take (none in progress, pending, or in a crawl
+     * onto its place). A dock is held only so: between two crawl steps every foot is down and the body still. */
+    world_settled?: boolean;
     arm_joints_rad: number[];
     gripper_open: number;
     ee_pos_blender_m: Vec3;
@@ -1090,7 +1093,10 @@ export class CommissaryFleetController {
   useWorldPhysics(fleet: WorldPhysics | null) {
     if (this.worldFleet && this.worldFleet !== fleet) this.worldFleet.dispose();
     this.worldFleet = fleet;
-    if (!fleet) for (const robot of this.robots) if (robot.joints.physics) robot.joints.physics = undefined;
+    if (!fleet) for (const robot of this.robots) {
+      if (robot.joints.physics) robot.joints.physics = undefined;
+      robot.joints.world_settled = undefined;
+    }
   }
 
   get worldPhysics(): WorldPhysics | null {
@@ -1351,7 +1357,7 @@ export class CommissaryFleetController {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
     const task = robot.task;
-    return !!task?.holding
+    return !!task?.holding && robot.joints.world_settled !== false
       && Math.hypot(robot.pose.t[0] - robot.goal_pos_m[0], robot.pose.t[1] - robot.goal_pos_m[1]) <= task.toleranceM
       && (ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "ackermann" || Math.abs(wrapAngle(task.dockYaw - robot.yaw_rad)) < 0.035)
       && Math.hypot(...robot.linear_vel_mps) < 0.025 && Math.abs(robot.angular_vel_rps[2]) < 0.055;
@@ -2291,6 +2297,7 @@ export class CommissaryFleetController {
       // swaying over the feet, is drawn from its offset.
       robot.pose = { q: quatFromRpy(r.roll, r.pitch, r.yaw), t: [r.station[0], r.station[1], 0] };
       robot.joints.world_root = [r.t[0] - r.station[0], r.t[1] - r.station[1], r.t[2]];
+      robot.joints.world_settled = r.controller.standing && r.controller.feet.every((f) => f.stance);
       robot.yaw_rad = r.yaw;
       robot.roll_rad = r.roll;
       robot.pitch_rad = r.pitch;

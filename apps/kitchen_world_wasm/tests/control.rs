@@ -1075,6 +1075,97 @@ fn the_arm_dog_trots_off_from_any_moment_of_a_crawl() {
     assert!(worst.0 < 0.25, "{name} tilted {:.1}°", worst.0.to_degrees());
 }
 
+/// Carrying the stock base in its folded arm, the arm-dog is driven anywhere in its envelope, all of it at once (the
+/// meal asked 0.4 m/s ahead, 0.25 aside and 0.93 rad/s together, saturated to the envelope's corner), and stopped and
+/// started again as the meal's contact gate refuses and accepts its steps: it must stay on its feet throughout.
+#[test]
+fn the_arm_dog_carries_the_stock_base_through_its_whole_envelope() {
+    let name = "quad-arm";
+    let mut worst = (0.0f64, [0.0; 3]);
+    for &(vx, vy, wz) in &[(0.4, 0.25, 0.93), (0.4, -0.25, -0.93), (0.4, 0.25, -0.93), (-0.2, 0.25, 0.93), (0.3, 0.1, 0.0), (0.0, 0.25, 0.93)] {
+        let (mut w, mut c) = settled(name);
+        c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"], &[-0.024, 1.988, -1.85, -0.138])
+            .expect("posture");
+        c.set_payload(0, 0.6);
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
+        let (p0, _, _) = base(&mut w, name);
+        let mut t = 0.0_f64;
+        while t < 6.0 {
+            // Refused for a third of a second in every second, as the gate does.
+            let go = (t % 1.0) < 0.67;
+            if go { c.set_base_command(vx, vy, wz) } else { c.set_base_command(0.0, 0.0, 0.0) }
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 0.05).unwrap();
+            t += 0.05;
+            let (_, _, tilt) = base(&mut w, name);
+            if tilt > worst.0 {
+                worst = (tilt, [vx, vy, wz]);
+            }
+            if std::env::var("TRACE_ENVELOPE").is_ok() && (t * 20.0).round() as i64 % 5 == 0 {
+                trace(&mut w, &c, t);
+            }
+            assert!(upright(&mut w, name, p0[2]), "{name} fell carrying the stock base at ({vx}, {vy}, {wz}), {t:.2} s in");
+        }
+    }
+    println!("{name} carrying the stock base through its envelope: worst tilt {:.1}° at {:?}", worst.0.to_degrees(), worst.1);
+    assert!(worst.0 < 0.2, "{name} tilted {:.1}°", worst.0.to_degrees());
+}
+
+/// As the meal drives it carrying the stock base: commands anywhere in the envelope changing every few tenths of a
+/// second, the gate refusing and accepting them as often, and the folded arm re-posed between the carry poses the meal
+/// uses as it goes (a fixed sequence, the same every run).
+#[test]
+fn the_arm_dog_carries_the_stock_base_as_the_meal_drives_it() {
+    let name = "quad-arm";
+    let poses = [[-0.024, 1.988, -1.85, -0.138], [0.041, 2.173, -2.033, -0.14], [0.008, 2.067, -1.889, -0.178], [-0.033, 2.023, -1.769, -0.254]];
+    let mut worst = (0.0f64, 0usize, 0.0f64);
+    let sequences: u64 = std::env::var("DRIVE_SEQUENCES").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    for seed in 0..sequences {
+        let (mut w, mut c) = settled(name);
+        let set_pose = |c: &mut Controller, k: usize| {
+            c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"], &poses[k % 4]).expect("posture");
+        };
+        set_pose(&mut c, 0);
+        c.set_payload(0, 0.6);
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
+        let (p0, _, _) = base(&mut w, name);
+        let mut rng = 0x9e37_79b9_7f4a_7c15_u64 ^ (seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut t = 0.0_f64;
+        let mut cmd = [0.0; 3];
+        let mut go = true;
+        while t < 10.0 {
+            let tick = (t / 0.05).round() as u64;
+            if tick % 6 == 0 {
+                cmd = [0.4 * next() - 0.1, 0.5 * next() - 0.25, 1.86 * next() - 0.93];
+            }
+            if tick % 4 == 0 {
+                go = next() < 0.6;
+            }
+            if tick % 14 == 0 {
+                set_pose(&mut c, (next() * 4.0) as usize);
+            }
+            if go { c.set_base_command(cmd[0], cmd[1], cmd[2]) } else { c.set_base_command(0.0, 0.0, 0.0) }
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 0.05).unwrap();
+            t += 0.05;
+            let (_, _, tilt) = base(&mut w, name);
+            if tilt > worst.0 {
+                worst = (tilt, seed as usize, t);
+            }
+            if std::env::var("TRACE_DRIVE").is_ok_and(|v| v.parse::<u64>().ok() == Some(seed)) && tick % 3 == 0 {
+                trace(&mut w, &c, t);
+            }
+            assert!(upright(&mut w, name, p0[2]), "{name} fell carrying the stock base as driven (sequence {seed}), {t:.2} s in");
+        }
+    }
+    println!("{name} carrying the stock base as the meal drives it: worst tilt {:.1}° (sequence {} at {:.2} s)", worst.0.to_degrees(), worst.1, worst.2);
+    assert!(worst.0 < 0.25, "{name} tilted {:.1}°", worst.0.to_degrees());
+}
+
 /// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).
 /// Given the place, each foot steps onto its own foothold beside it, and once there the robot rises from its walking
 /// crouch toward its figure's height (the meal's reaches are fitted at that height).

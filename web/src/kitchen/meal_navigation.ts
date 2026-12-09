@@ -84,14 +84,44 @@ export function trafficChassisFootprint(yaw: number, body: ArchetypePhysicsSpec)
   return {halfX: length * c + width * s, halfY: length * s + width * c, turnRadius: Math.hypot(length, width)};
 }
 
-/** Support of the floor solver's chassis over the accepted dock heading, including 8 mm of placement allowance. */
-export function dockedChassisFootprint(yaw: number, body: ArchetypePhysicsSpec) {
+/** Support of the floor solver's chassis over the accepted dock heading and placement allowance. */
+export function dockedChassisFootprint(yaw: number, body: ArchetypePhysicsSpec, placementM = .008) {
   const length = Math.max(body.hull_half_len_m, body.wheelbase_m * .48);
   const width = Math.max(body.hull_half_wid_m, body.track_width_m * .52);
   const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
   const x = length * c + width * s, y = length * s + width * c;
   const turn = Math.sin(.035);
-  return {halfX: x + y * turn + .008, halfY: y + x * turn + .008};
+  return {halfX: x + y * turn + placementM, halfY: y + x * turn + placementM};
+}
+
+/** Find room to rotate the chassis and then approach the handle at the requested heading. */
+export function robotDockApron(nominal: FloorPoint, dock: FloorPoint, yaw: number,
+  body: ArchetypePhysicsSpec, floor: KitchenWalkMap): FloorPoint | undefined {
+  const radius = Math.hypot(Math.max(body.hull_half_len_m, body.wheelbase_m * .48),
+    Math.max(body.hull_half_wid_m, body.track_width_m * .52)) + .035;
+  const pivot = {halfX: radius, halfY: radius};
+  // The final motor target is a point next to the fixture. Sweep the aligned
+  // body to that point. The floor solver owns the actual placement error.
+  const squared = dockedChassisFootprint(yaw, body, 0);
+  const fits = (p: FloorPoint) => floor.clear(p, p, pivot) && floor.clear(p, dock, squared);
+  if (fits(nominal)) return nominal;
+  // The opposite worktop can occupy the nominal turning point. Use the middle
+  // of the first free interval so position control has clearance on either side.
+  const dx = dock[0] - nominal[0], dy = dock[1] - nominal[1];
+  const steps = Math.ceil(Math.hypot(dx, dy) / .035);
+  let first: FloorPoint | undefined, last: FloorPoint | undefined;
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const p: FloorPoint = [nominal[0] + t * dx, nominal[1] + t * dy];
+    if (fits(p)) {
+      first ??= p;
+      last = p;
+    } else if (first) break;
+  }
+  if (first && last) {
+    const middle: FloorPoint = [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2];
+    return fits(middle) ? middle : first;
+  }
 }
 
 /** Centre lines of the narrow aisles on both sides of the serving table.

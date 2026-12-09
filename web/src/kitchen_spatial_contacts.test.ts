@@ -20,6 +20,35 @@ import {
 
 /* ---------- Independent references ---------- */
 
+test.each([0, .002])('a finger turning past stationary steel cannot spend more than its %f m of give', give => {
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  const tip: SolidShape = {kind: 'sphere', c: [.100, 0, 0], r: .010};
+  const bar: SolidShape = {kind: 'sphere', c: [.118, 0, 0], r: .0115};
+  world.registerAgent({id: 'finger', kind: 'robot', links: [{id: 'tip', shapes: [tip]}]});
+  world.addFixture('steel', [{shape: bar}]);
+  const finger = {agent: 'finger', link: 'tip', shape: 0}, steel = {fixture: 'steel', shape: 0};
+  if (give) world.allowCompliantContact(finger, steel, give);
+  else world.allowSurfaceContact(finger, steel);
+  const turn = (yaw: number) => planarPose(0, 0, yaw), start = turn(-.22), end = turn(.22);
+  const gap = (p: RigidPose) => solidGap(tip, p, bar, null).gap;
+  expect(gap(start)).toBeGreaterThan(.005);
+  expect(gap(end)).toBeGreaterThan(.005);
+  expect(gap(turn(0))).toBeLessThan(-give - .001);
+  const step = (from: RigidPose, to: RigidPose) => {
+    const motion = {from, to};
+    return world.resolve([{id: 'finger', root: motion, links: {tip: motion}}]).agents.get('finger')!;
+  };
+  let accepted = start;
+  for (let tick = 0; tick < 24; tick++) {
+    const hit = step(accepted, end);
+    expect(hit.contacts.some(c => c.a.link === 'tip' && c.b.fixture === 'steel')).toBe(true);
+    expect(hit.fraction).toBeLessThan(.5);
+    accepted = hit.root;
+    expect(gap(accepted)).toBeGreaterThanOrEqual(-give - 1e-9);
+  }
+  expect(step(accepted, start).fraction).toBe(1);
+});
+
 test('a previously separated tray still stops at first contact after translating or turning toward a rail', () => {
   const tray: SolidShape = {kind: 'box', c: [0, 0, 0], half: [.45, .018, .05]};
   const rail: SolidShape = {...tray, q: quatFromYaw(Math.PI / 4)};

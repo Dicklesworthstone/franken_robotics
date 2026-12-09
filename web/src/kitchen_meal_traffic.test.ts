@@ -838,10 +838,10 @@ describe('meal traffic decisions with a robot', () => {
     world.detachVessel('produce', props.vegetablePour.parkedPose());
     const id = 'vessel:produce', solids = world.fixtureSolids(id);
     const footprint = solidsFootprint(solids.map(s => ({shape: s.solid, pose: null})));
-    const at = {x: 13.87, y: 9.76, yaw: 1.06}, cook = 'chef-line';
+    const cook = 'chef-line';
     const dog = robotAgent('quad-arm-01', 'quad-arm', 11.935, 9.633, -1.06, 'crossing');
     const target: FloorPoint = [13.839, 8.804];
-    function makeWay(aware: boolean) {
+    function makeWay(at: {x: number; y: number; yaw: number}, aware: boolean) {
       const crew = new KitchenStaffCrew(rigs);
       crew.dispatch({staff_id: cook, preset: 'p95', seq: 1, at, goal: at, activity: 'walk'});
       const frame = crew.frames()[0]!, chef = staffTrafficAgent(frame, 'idle');
@@ -872,7 +872,13 @@ describe('meal traffic decisions with a robot', () => {
       const root = crew.frames()[0]!.root;
       return {hits, contactHeightM, distance: Math.hypot(root.x - d.stand[0], root.y - d.stand[1])};
     }
-    const direct = makeWay(false), around = makeWay(true);
+    // The centred GN clears the P95 at the earlier, wider carrier's obstruction.
+    const previous = makeWay({x: 13.87, y: 9.76, yaw: 1.06}, false);
+    expect(previous.hits.size).toBe(0);
+    expect(previous.distance).toBeLessThan(.03);
+    // A cook standing closer to the range still strikes the actual upper rim.
+    const near = {x: 13.95, y: 9.58, yaw: .85};
+    const direct = makeWay(near, false), around = makeWay(near, true);
     expect(direct.hits.has('upper_arm_L/' + id)).toBe(true);
     expect(direct.contactHeightM).toBeGreaterThan(1.3);
     expect(direct.distance).toBeGreaterThan(.5);

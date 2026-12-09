@@ -1,11 +1,11 @@
-import { BoxGeometry, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, SphereGeometry, Vector3 } from "three";
+import { BufferGeometry, CylinderGeometry, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, SphereGeometry, Vector3 } from "three";
 import { minestroneIngredients, type MealRole } from "./meal_service";
 import { StockpotInlet, stockpotOpening } from "./meal_pot_filler";
 import { kitchenLocalPoseFromThreeMatrix, type LinkMotion, type RigidPose } from "./spatial_contacts";
 
 type Phase = "approach" | "seat" | "tilt" | "drain" | "lower" | "parked";
 type Piece = {kind:number; matrix:Matrix4; flightMatrix:Matrix4;start:Vector3; position:Vector3; velocity:Vector3; speed:number;
-  radius:number; restHeight:number;
+  radius:number; flatHeight:number; slopeHeight:number; restHeight:number;
   state:"tray"|"air"|"miss"|"pot"|"spill"; fraction:number};
 export interface VegetableTransfer {
   /** New crossings this tick and lifetime totals, in kg. Remaining counts everything still outside the pot. */
@@ -13,14 +13,26 @@ export interface VegetableTransfer {
   onTrayKg:number;airborneKg:number;complete:boolean;
 }
 const up=new Vector3(0,1,0),unit=new Vector3(1,1,1);
-const pivotLocal=new Vector3(0.077,-0.009,0),backX=-0.097,backZ=0.076;
-const rampStart=0.072,rampEnd=0.156,boardTop=0.028,rampTop=0.062;
-const maxPitch=1.21, gravity=9.80665;
+const pivotLocal=new Vector3(0.077,-0.009,0),backX=-0.063,backZ=0.076;
+// The GN 1/3 side wall spans x=80–88 mm and reaches y=52 mm. The
+// removable chute clears that steel across its entire 3 mm sheet thickness.
+const rampStart=-0.025,rampEnd=0.114,boardTop=0.028,rampTop=0.068;
+const rampSlope=(rampTop-boardTop)/(rampEnd-rampStart);
+const guideStart=0.057,entryHalfWidth=0.150,lipHalfWidth=0.094,guideRadius=0.0045;
+// Keep both feet in the same reachable position while the seated load turns.
+// Stepping up to the rear pads brings the unused left hand down on the bracket.
+export const VEGETABLE_POUR_COOK_STANCE={reachM:0.60, shoulderM:-0.16} as const;
+const maxPitch=1.21, maxPitchRate=1.35, gravity=9.80665;
 // Assumptions for damp chopped vegetables sliding on the board and stainless lip.
 const staticFriction=0.38,slidingFriction=0.27;
 const steel=new MeshStandardMaterial({color:0xaab9bf,metalness:0.76,roughness:0.35});
 const v=(p:RigidPose)=>new Vector3(p.p[0],p.p[2],-p.p[1]);
 const surface=(x:number)=>boardTop+Math.max(0,Math.min(1,(x-rampStart)/(rampEnd-rampStart)))*(rampTop-boardTop);
+const chuteHalfWidth=(x:number)=>entryHalfWidth+(lipHalfWidth-entryHalfWidth)*
+  Math.max(0,Math.min(1,(x-guideStart)/(rampEnd-guideStart)));
+function restingHeight(x:number,flatHeight:number,slopeHeight:number){
+  return boardTop+Math.max(flatHeight,rampSlope*(x-rampStart)+slopeHeight);
+}
 export { stockpotOpening } from "./meal_pot_filler";
 function rail(root:Object3D,a:Vector3,b:Vector3,d:number,name:string){
   const axis=b.clone().sub(a),m=new Mesh(new CylinderGeometry(d/2,d/2,axis.length(),12),steel);
@@ -30,11 +42,25 @@ function rail(root:Object3D,a:Vector3,b:Vector3,d:number,name:string){
 /** The removable sloped chute bridges the existing retaining wall only on the diced carrier. */
 export function fitVegetableChute(diced:Group){
   const run=rampEnd-rampStart,rise=rampTop-boardTop;
-  const ramp=new Mesh(new BoxGeometry(Math.hypot(run,rise),0.003,0.195),steel);
-  ramp.name="diced vegetable pour chute";ramp.rotation.z=Math.atan2(rise,run);
-  ramp.position.set((rampStart+rampEnd)/2,(boardTop+rampTop)/2-0.0015,0);diced.add(ramp);
-  for(const side of [-1,1])rail(diced,new Vector3(rampStart,boardTop+0.008,side*0.095),
-    new Vector3(rampEnd,rampTop+0.008,side*0.067),0.009,"chute guide");
+  const depth=0.003*Math.hypot(run,rise)/run,vertices:number[]=[],triangles:number[]=[];
+  for(const x of [rampStart,guideStart,rampEnd]){
+    const w=chuteHalfWidth(x),y=surface(x);
+    vertices.push(x,y,-w,x,y,w,x,y-depth,-w,x,y-depth,w);
+  }
+  const quad=(a:number,b:number,c:number,d:number)=>triangles.push(a,b,c,a,c,d);
+  for(const i of [0,4]){
+    quad(i,i+1,i+5,i+4);quad(i+2,i+6,i+7,i+3);
+    quad(i,i+4,i+6,i+2);quad(i+1,i+3,i+7,i+5);
+  }
+  quad(0,2,3,1);quad(8,9,11,10);
+  const sheet=new BufferGeometry();
+  sheet.setAttribute("position",new Float32BufferAttribute(vertices,3));sheet.setIndex(triangles);sheet.computeVertexNormals();
+  const ramp=new Mesh(sheet,steel);ramp.name="diced vegetable pour chute";diced.add(ramp);
+  for(const side of [-1,1]){
+    const edge=(x:number)=>new Vector3(x,surface(x)+0.008,side*chuteHalfWidth(x));
+    rail(diced,edge(rampStart),edge(guideStart),2*guideRadius,"chute guide");
+    rail(diced,edge(guideStart),edge(rampEnd),2*guideRadius,"chute guide");
+  }
 }
 
 /** The rack receives the original carrier on a transverse front roller and two rear pads.
@@ -58,6 +84,7 @@ export class VegetablePour {
   private received=0;
   private spilled=0;
   private lastRole?:MealRole;
+  private observedStep=0;
   private startedEmpty=false;
 
   constructor(private readonly tray:Object3D,diced:Group,pot:Object3D,yaw:number){
@@ -66,7 +93,7 @@ export class VegetablePour {
     this.mouth=opening.mouth;this.fixtureFloor=opening.fixtureFloor;this.aperture=opening.apothem;
     this.upright=new Quaternion().setFromAxisAngle(up,yaw);
     this.rack.name="stockpot vegetable tipping rest";this.rack.position.copy(this.mouth);this.rack.quaternion.copy(this.upright);
-    const radius=opening.radius,front=-0.144,h=0.070;
+    const radius=opening.radius,front=-radius-0.009,h=0.070;
     const rollerCentre=new Vector3(front,h,0);
     this.fulcrum=rollerCentre.clone().applyQuaternion(this.upright).add(this.mouth);
     const roller=new Mesh(new CylinderGeometry(0.009,0.009,0.058,24),steel);
@@ -99,16 +126,23 @@ export class VegetablePour {
       this.falling.push(flying);this.piecesInWorld.add(flying);
       for(let i=0;i<node.count;i++){
         const m=new Matrix4();node.getMatrixAt(i,m);
-        const p=new Vector3().setFromMatrixPosition(m);p.y=Math.max(p.y,surface(p.x)+0.009);
+        const half=node.geometry.boundingBox!.max,e=m.elements;
+        const above=(s:number)=>Math.abs(s*e[0]-e[1])*half.x+Math.abs(s*e[4]-e[5])*half.y+
+          Math.abs(s*e[8]-e[9])*half.z;
+        const flatHeight=above(0),slopeHeight=above(rampSlope),p=new Vector3().setFromMatrixPosition(m);
+        p.y=Math.max(p.y,restingHeight(p.x,flatHeight,slopeHeight));
         this.pieces.push({kind,matrix:m,flightMatrix:new Matrix4(),start:p,position:p.clone(),velocity:new Vector3(),speed:0,state:"tray",
-          radius:node.geometry.boundingSphere!.radius,restHeight:0,
+          radius:node.geometry.boundingSphere!.radius,flatHeight,slopeHeight,restHeight:0,
           fraction:weights[kind]!/total/node.count});
       }
     }
     if(this.source.length!==weights.length||this.pieces.length!==96)throw new Error("Catalog carrier is missing a chopped vegetable group");
+    // Seat the first visible dice on the same board and sloped chute as the
+    // carried masses, including the frame before the first tilt.
+    this.render();
   }
   reset(){
-    this.phase="approach";this.supported=undefined;this.lastRole=undefined;
+    this.phase="approach";this.supported=undefined;this.lastRole=undefined;this.observedStep=0;
     this.received=this.spilled=this.initialKg=0;this.startedEmpty=false;
     for(const p of this.pieces){p.position.copy(p.start);p.velocity.set(0,0,0);p.state="tray";p.speed=0;}
     this.render();
@@ -116,9 +150,18 @@ export class VegetablePour {
   get complete(){return this.phase==="parked";}
   get stationed(){return this.complete||this.startedEmpty;}
   get onTray(){return this.startedEmpty?0:this.pieces.reduce((n,p)=>n+Number(p.state==="tray"),0);}
-  carriedKg(beforePour:number){
+  /** Only dice still resting on the tray contribute to its mass and local first moment [kg·m]. */
+  carriedKg(beforePour:number,firstMoment?:Vector3){
     if(this.startedEmpty)return 0;
-    return this.initialKg?this.initialKg*this.pieces.reduce((sum,p)=>sum+(p.state==="tray"?p.fraction:0),0):beforePour;
+    if(!this.initialKg&&!firstMoment)return beforePour;
+    const batchKg=this.initialKg||beforePour;
+    let retainedFraction=0,retainedCount=0;
+    for(const p of this.pieces)if(p.state==="tray"){
+      firstMoment?.addScaledVector(p.position,p.fraction*batchKg);
+      retainedFraction+=p.fraction;
+      retainedCount++;
+    }
+    return retainedCount===this.pieces.length?batchKg:batchKg*retainedFraction;
   }
   /** An explicit prepared opening starts with a clean upright carrier on its solid rack. */
   stockEmpty(){
@@ -153,12 +196,13 @@ export class VegetablePour {
       target.y+=this.phase==="approach"?0.075:-0.003;
     }else if(this.supported){
       const angle=this.currentAngle();
-      // A cook receives discrete FK targets. Advancing the key near each accepted waypoint avoids
-      // continuously restarting staff dispatch, or leaving a cook holding only the first few degrees.
-      const increment=0.105;
+      // Staff dispatch needs discrete FK targets. Keep each cook waypoint inside
+      // the bearing's per-step angular travel so the hand stays seated on the grip.
+      const increment=role==="cook"&&this.observedStep>0 ? Math.min(.105,.5*maxPitchRate*this.observedStep) : .105;
+      const advance=Math.min(.026,increment*.25);
       const next=this.phase==="drain"?angle:this.phase==="lower"||this.phase==="parked"
-        ?Math.max(0,Math.floor((angle-0.026)/increment)*increment)
-        :Math.min(maxPitch,Math.ceil((angle+0.026)/increment)*increment);
+        ?Math.max(0,Math.floor((angle-advance)/increment)*increment)
+        :Math.min(maxPitch,Math.ceil((angle+advance)/increment)*increment);
       target=this.raised(next);if(this.phase==="tilt"||this.phase==="lower")key+="/"+next.toFixed(3);
     }
     return {phase:this.phase,key,target,stancePoint};
@@ -173,7 +217,7 @@ export class VegetablePour {
     // continues to supply torque while the rate-limited, swept carrier catches up.
     const arm=v(grip.to).sub(s.pinchOffset).sub(s.pivot),a=this.currentAngle();
     const proposed=Math.atan2(arm.y,arm.dot(s.radial))-Math.atan2(s.arm.y,s.arm.dot(s.radial));
-    const next=Math.max(0,Math.min(maxPitch,Math.min(a+1.35*dt,Math.max(a-1.35*dt,proposed))));
+    const next=Math.max(0,Math.min(maxPitch,Math.min(a+maxPitchRate*dt,Math.max(a-maxPitchRate*dt,proposed))));
     const q=new Quaternion().setFromAxisAngle(s.axis,next).multiply(s.rotation);
     const p=s.localPivot.clone().applyQuaternion(q).negate().add(s.pivot);
     return {from:accepted,to:kitchenLocalPoseFromThreeMatrix(new Matrix4().compose(p,q,unit))};
@@ -183,6 +227,7 @@ export class VegetablePour {
     if(!Number.isFinite(dt)||dt<0||dt>0.25||!Number.isFinite(availableKg)||availableKg<0)
       throw new RangeError("Invalid vegetable pour step");
     if(this.initialKg&&Math.abs(this.initialKg-availableKg)>1e-8)throw new Error("The initial vegetable load changed during transfer");
+    if(dt>0)this.observedStep=dt;
     const before=this.received,loss=this.spilled;
     const grip=this.handle(role).getWorldPosition(new Vector3()),pivot=this.tray.localToWorld(pivotLocal.clone());
     const q=this.tray.getWorldQuaternion(new Quaternion()),held=grip.distanceTo(acceptedPinch)<0.032;
@@ -232,13 +277,13 @@ export class VegetablePour {
     for(const p of this.pieces){
       if(p.state==="tray"){
         if(!supported)continue;
-        const slope=p.position.x>=rampStart?(rampTop-boardTop)/(rampEnd-rampStart):0,length=Math.hypot(1,slope);
+        const slope=rampSlope*(p.position.x-rampStart)+p.slopeHeight>=p.flatHeight?rampSlope:0,length=Math.hypot(1,slope);
         const drive=(g.x+g.y*slope)/length,normal=Math.max(0,(g.x*slope-g.y)/length);
         if(p.speed<=0&&drive<=staticFriction*normal)continue;
         p.speed=Math.max(0,p.speed+(drive-slidingFriction*normal)*dt);
         p.position.x+=p.speed*dt/length;
-        p.position.y=surface(p.position.x)+0.009;
-        const span=0.090-0.030*Math.max(0,Math.min(1,(p.position.x-rampStart)/(rampEnd-rampStart)));
+        p.position.y=restingHeight(p.position.x,p.flatHeight,p.slopeHeight);
+        const span=chuteHalfWidth(p.position.x)-guideRadius-p.radius;
         p.position.z=Math.max(-span,Math.min(span,p.position.z+0.5*g.z*dt*dt));
         if(p.position.x<rampEnd)continue;
         p.flightMatrix.multiplyMatrices(this.tray.matrixWorld,p.matrix);

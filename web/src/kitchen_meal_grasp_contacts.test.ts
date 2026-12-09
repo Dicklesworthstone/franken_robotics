@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Mesh, Quaternion, Scene, Vector3 } from "three";
+import { Box3, Group, Mesh, ObjectLoader, Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { makers, type Link } from "./figures/bodies";
 import { QUAD_ARM } from "./figures/quad-arm";
@@ -8,11 +8,11 @@ import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController, manifestFromKitchenFiles, projectFleetMotion } from "./kitchen/lie_fleet";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { MealWorkcell } from "./kitchen/meal_workcell";
-import { SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
+import { type MovingFixtures, SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { GraspContacts, GRASP_SURFACE_TOLERANCE_M, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
 import { KitchenMealService } from "./kitchen/meal_service";
-import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { mealStations } from "./kitchen/meal_service";
 import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
@@ -43,6 +43,10 @@ const loader = new GLTFLoader();
 const model = async (path: string) => (await loader.parseAsync(await asset(path).arrayBuffer(), "")).scene;
 const scene = await asset("assets/commissary_catering_3200.scene3d.v1.json").json();
 const props = await MealProps.load(mealStations(scene.fixtures), (id) => model("meal/" + id + ".glb"));
+// The recorded wet wrist and blade strikes involved the original 300 × 220 mm carrier.
+// Preserve its unscaled drawn meshes and welded handles in their recorded link frames.
+const archivedRawTray = await Bun.file(new URL("./kitchen/testdata/recorded-wide-produce.json", import.meta.url)).json();
+const recordedWideProduce = () => new ObjectLoader().parse(archivedRawTray);
 // The service's base tray, with the handling bar, brackets and cook bail meal_props builds on it.
 const tray = props.cargo.get("base")!;
 tray.removeFromParent();
@@ -268,9 +272,10 @@ test("the actual Optimus index lifts the registered rinse paddle against its spr
   rinse.reset();
 });
 
-async function fittedWorkcell() {
+async function fittedWorkcell(openCooler = false) {
   thermal.initSync({module: await asset("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
-  const lab = measureKitchenLab(thermal), stations = mealStations(scene.fixtures);
+  let lab = measureKitchenLab(thermal);
+  const stations = mealStations(scene.fixtures);
   const room = new Scene(), fixtures = await model("assets/commissary_catering_3200.glb");
   const {installEquipmentContacts} = await import(new URL("../static/kitchen/equipment.mjs", import.meta.url).href);
   installEquipmentContacts(fixtures, scene, await model("fixtures/equipment_contacts.glb"));
@@ -280,7 +285,20 @@ async function fittedWorkcell() {
   const localProps = await MealProps.load(stations, id => model("meal/" + id + ".glb"));
   const controller = new CommissaryFleetController(map, "service"), cadFleet = new KitchenCadFleet();
   room.add(cadFleet.group);
-  const contacts = new ServiceContacts(fixtures);
+  let movers: MovingFixtures | undefined;
+  if (openCooler) {
+    const {createKitchenMovers} = await import(new URL("../static/kitchen/kitchen_scene.mjs", import.meta.url).href);
+    const cold = await import(new URL("../static/kitchen/twin/frob_kitchen_cold.js", import.meta.url).href);
+    const range = await import(new URL("../static/kitchen/twin/frob_kitchen_twin.js", import.meta.url).href);
+    cold.initSync({module: await asset("twin/frob_kitchen_cold_bg.wasm").arrayBuffer()});
+    range.initSync({module: await asset("twin/frob_kitchen_twin_bg.wasm").arrayBuffer()});
+    lab = withColdChain(withRangeBurners(lab, range), cold);
+    const doors: MovingFixtures = createKitchenMovers(fixtures, scene);
+    const empty = controller.snapshot();
+    for (let i = 0; i < 180; i++) doors.updateHazards(empty, 1 / 30, ["walkin_door"]);
+    movers = doors;
+  }
+  const contacts = new ServiceContacts(fixtures, movers, undefined, openCooler ? scene.fixtures : undefined);
   const cell = new MealWorkcell({scene: room, manifest: scene, controller, cadFleet, contacts}, stations, people, lab, localProps);
   return {lab, stations, controller, cadFleet, contacts, cell, localProps};
 }
@@ -349,6 +367,18 @@ test("the wet Optimus hand releases the sink while a distant arm-dog takes a fas
 
 test("the wet Optimus wrist withdraws past the deposited produce tray before backing off the sink", async () => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
+  const tray = recordedWideProduce();
+  // The recorded wet wrist and wide pan belong to the original 229 mm valve mount.
+  // Restore its connected tube as well as the moving lever at their measured positions.
+  const trigger = localProps.rinse.trigger, feed = localProps.rinse.plumbing.children.at(-1)!;
+  trigger.position.z = .229;
+  const stand = new Vector3(.32, .153, .229), span = trigger.position.clone().sub(stand);
+  feed.position.copy(stand).lerp(trigger.position, .5);
+  feed.scale.y = span.length();
+  feed.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), span.normalize());
+  localProps.cargo.get("produce")!.removeFromParent();
+  localProps.root.add(tray);
+  localProps.cargo.set("produce", tray);
   const batch = new KitchenMealService(stations, lab, "hybrid", "soup-and-broccoli");
   cell.start("hybrid", batch.menu, batch);
   for (const job of ["board-setup", "base", "produce", "wash"] as const) batch.completed.add(job);
@@ -373,7 +403,6 @@ test("the wet Optimus wrist withdraws past the deposited produce tray before bac
   expect(hand.distanceTo(new Vector3(2.28925587, 1.01890141, -18.82616751))).toBeLessThan(.002);
 
   // Slide the tray 18 mm across and 10 mm along the drainboard, keeping its measured support height and tilt.
-  const tray = localProps.cargo.get("produce")!;
   tray.position.set(2.098919936 + .018, .924165468, -18.968333621 + .010);
   tray.quaternion.set(.000533920, .706864695, .000645578, .707348289).normalize();
   tray.updateWorldMatrix(true, true);
@@ -450,6 +479,7 @@ test("the supported knife rack clears the recorded approaches of the washed prod
       to: {p: [1.311429217, 13.939829984, .994312173], q: [.022147708, .022947619, .719191500, .694079587]}, shape: 14, blade: 0, blockedBy: trial},
   ];
   const produce = visibleSolids(tray), blade = visibleSolids(knife), foot = visibleSolids(rack);
+  const originalProduce = visibleSolids(recordedWideProduce());
   const saddles = rack.children.filter(part => part.name === "magnetic blade rail");
   expect(saddles).toHaveLength(2);
   for (const pad of saddles) {
@@ -462,7 +492,7 @@ test("the supported knife rack clears the recorded approaches of the washed prod
   const envelope = new Box3().setFromObject(tray, true).expandByPoint(tray.getWorldPosition(new Vector3()));
   const diameter = envelope.getSize(new Vector3()).length();
   for (const move of moves) {
-    const initialGap = solidGap(produce[move.shape]!, move.from, blade[move.blade]!, move.blockedBy).gap;
+    const initialGap = solidGap(originalProduce[move.shape]!, move.from, blade[move.blade]!, move.blockedBy).gap;
     expect(initialGap).toBeGreaterThan(0);
     expect(initialGap).toBeLessThan(.0005);
     for (const at of [move.blockedBy, parked]) {
@@ -473,7 +503,7 @@ test("the supported knife rack clears the recorded approaches of the washed prod
         world.registerAgent(vesselAgentDef("prep-knife-rest", [0, 0, 0], foot));
         world.detachVessel("prep-knife-rest", stand);
       }
-      world.registerAgent(vesselAgentDef("produce", [0, 0, 0], produce));
+      world.registerAgent(vesselAgentDef("produce", [0, 0, 0], at === parked ? produce : originalProduce));
       world.setAgentPose("produce", move.from);
       const step = world.resolve([{id: "produce", root: move, links: {body: move}}]).agents.get("produce")!;
       if (at === move.blockedBy) {
@@ -518,7 +548,7 @@ test("the P50 fingertip cannot sweep through the seated tray's welded cook bail"
     q: [.522006535, .554975964, -.234107749, -.603907625]};
   const link = "middle_03_R", worker = "chef-prep";
   const finger: SolidShape = {kind: "hull", points: handModel("p50").bones.find(b => b.name === link)!.vertices};
-  const tray = visibleSolids(props.cargo.get("produce")!);
+  const tray = visibleSolids(recordedWideProduce());
   const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
   world.registerAgent({id: worker, kind: "human", links: [{id: link, shapes: [finger]}]});
   world.setAgentPose(worker, from, {[link]: from});
@@ -536,6 +566,82 @@ test("the P50 fingertip cannot sweep through the seated tray's welded cook bail"
   expect(step(clear).fraction).toBe(1);
   expect(solidGap(finger, clear, tray[bail.b.shape]!, cargo).gap).toBeGreaterThan(.025);
 });
+
+test("the cooler pickup rolls both linings onto the steel without driving the rigid thumb into the handle", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell(true);
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start("hybrid", "minestrone", batch);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!, id = robot.id;
+  controller.robots = [robot];
+  // The cooler was open at browser tick 335. The thumb's rigid shell was 7.79 µm
+  // above the bar, while its lining still had 38.41 µm of air underneath it.
+  robot.pose = {t: [5.303068378596, 2.916293497327, 0], q: [0, 0, -.999999796183, .000638462314]};
+  robot.yaw_rad = -3.140315728875;
+  robot.joints.mech_clock_s = 3.471408135;
+  robot.joints.gait_phase = 21.811500588;
+  robot.joints.leg_angles_rad = {
+    "left.hip.yaw": .048794346, "left.hip.roll": .012751155, "left.hip.pitch": .452502712,
+    "left.knee": -.582143796, "left.ankle.pitch": .129644971, "left.ankle.roll": -.012751196,
+    "right.hip.yaw": .109891564, "right.hip.roll": -.093251979, "right.hip.pitch": -.233547720,
+    "right.knee": -.150821996, "right.ankle.pitch": .384370052, "right.ankle.roll": .093251979,
+  };
+  controller.setTaskPath(id, [[5.296, 2.9135, 0]], "Collect produce", {yaw: -Math.PI, toleranceM: .008});
+  robot.task!.holding = true;
+  let packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  const grip = cadFleet.saveWorkGrip(id)!;
+  const left = [.872914329, -.107422567, -.011808937, .617465016, .517338552, -.634293248, .583449608,
+    -.738161496, -.848885720, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.613227539, -.542718506, -.651262207];
+  expect(cadFleet.restoreWorkGrip(id, {...grip, hand: 1, activeMask: 2, waistPitch: -.035,
+    angles: [grip.angles[0]!, left]})).toBe(true);
+  const a = {id: "produce", worker: id, phase: "collect", station: "cooler", progress: 0} as const;
+  batch.assignments.set(id, a);
+  cell["handStages"].set(id, {key: "produce/collect/cooler/", step: 4, closing: true});
+  localProps.update(batch);
+  const world = contacts.world, link = "left.hand.thumb.ip";
+  let heldSteps = 0, opposedSteps = 0;
+  for (let tick = 0; tick < 210 && heldSteps < 5; tick++) {
+    cell.beforeStep(1 / 30, packet);
+    packet = controller.step(1 / 30, idleCamera);
+    cell.afterStep(packet);
+    const handles = contacts.grasp.handleOf("produce");
+    const robotBar = 20;
+    expect(handles).toContain(robotBar);
+    const shell = world.gapsBetween({agent: id, link, shape: 1}, {agent: "produce", shape: robotBar}, .02)[0]!;
+    expect(shell.gap_m).toBeGreaterThanOrEqual(-1e-7);
+    if (tick === 0) {
+      expect(shell.gap_m).toBeCloseTo(.00000779, 6);
+      const pads = contacts.grasp.pinchWitnesses(id, "produce", cadFleet, .01)!;
+      expect(pads.thumb.gap_m).toBeCloseTo(.00003841, 6);
+      expect(pads.index.gap_m).toBeLessThan(-.0017);
+      expect(batch.lots.produce.holder).toBeNull();
+      const probe = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+      const hard = world.agentSolids(id).find(s => s.link === link && s.shape === 1)!.solid;
+      const bar = world.fixtureSolids("vessel:produce").find(s => s.shape === robotBar)!.solid;
+      probe.addFixture("bar", [{shape: bar}]);
+      probe.registerAgent({id, kind: "robot", links: [{id: link, shapes: [hard]}]});
+      const from = world.committedPose(id)!.links[link]!;
+      const to: RigidPose = {p: new Vector3(...from.p).addScaledVector(new Vector3(...shell.normal), -.003).toArray(), q: from.q};
+      expect(solidGap(hard, to, bar, null).gap).toBeLessThan(-.002);
+      const motion = {from, to}, blocked = probe.resolve([{id, root: motion, links: {[link]: motion}}]).agents.get(id)!;
+      expect(blocked.fraction).toBe(0);
+      expect(blocked.contacts[0]?.b.fixture).toBe("bar");
+    }
+    const pinched = contacts.grasp.opposedPinch(id, "produce", cadFleet);
+    if (pinched) opposedSteps++;
+    if (batch.lots.produce.holder === id) {
+      expect(pinched).toBe(true);
+      // The formed 46.7251 g grip replaces the former 141.4693 g welded frame.
+      expect(packet.robots[0]!.payload?.mass_kg ?? localProps.loadFor(batch, id)?.kg).toBeCloseTo(2.12986952, 6);
+      heldSteps++;
+    }
+  }
+  expect(heldSteps).toBe(5);
+  expect(opposedSteps).toBeGreaterThanOrEqual(120);
+  expect(batch.assignments.get(id)?.phase).toBe("deliver");
+  cell.dispose();
+}, 45_000);
 
 function finishRecordedDrain(batch: KitchenMealService) {
   for (const job of ["base", "water", "produce", "beans", "dry", "board-setup", "wash", "board", "soup-water",

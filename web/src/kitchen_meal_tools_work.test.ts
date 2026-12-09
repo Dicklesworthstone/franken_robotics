@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, InstancedMesh, Quaternion, Vector3 } from "three";
+import { Box3, InstancedMesh, Matrix4, Mesh, Quaternion, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { HotPanCarry } from "./kitchen/meal_hot_carry";
@@ -9,7 +9,7 @@ import { KitchenMealService, mealStations, type MealAssignment, type MealWorker 
 import { ColdStockDoor } from "./kitchen/cold_stock";
 import { servingShelf } from "./kitchen/meal_side";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
-import { interpolatePose, kitchenLocalPoseFromThreeMatrix, meshSolids, solidGap, SpatialContactWorld, type SolidShape, vesselAgentDef } from "./kitchen/spatial_contacts";
+import { interpolatePose, kitchenLocalPoseFromThreeMatrix, meshSolids, solidGap, SpatialContactWorld, type RigidPose, type SolidShape, vesselAgentDef } from "./kitchen/spatial_contacts";
 import * as wasm from "../static/kitchen/thermal/fs_kitchen_engine.js";
 const dir=new URL("../static/kitchen/",import.meta.url);
 const raw=await Bun.file(new URL("assets/commissary_catering_3200.scene3d.v1.json",dir)).json();
@@ -324,14 +324,31 @@ test("both cooler parcels clear the surveyed open portal and remain supported; t
   const cold=raw.fixtures.find((f:{fixture_id:string})=>f.fixture_id===stations.cooler.fixture);
   const leaf=model.getObjectByName(cold.joints[0].node_name)!,door=new ColdStockDoor(cold,leaf);
   const veg=p.cargo.get("produce")!,lemons=p.cargo.get("side-lemons")!,shelf=p.physical(b).find(x=>x.id==="cooler-shelf")!.mesh;
-  const position=veg.getWorldPosition(new Vector3());
-  expect(position.x).toBeCloseTo(stations.cooler.work[0],6);expect(-position.z).toBeCloseTo(stations.cooler.work[1],6);
-  expect(position.distanceTo(lemons.getWorldPosition(new Vector3()))).toBeCloseTo(0.34,6);
+  const position=veg.getWorldPosition(new Vector3()), citrus=lemons.getWorldPosition(new Vector3());
+  expect(-position.z).toBeCloseTo(stations.cooler.work[1],6);
+  expect(position.x-citrus.x).toBeCloseTo(.174,6);
+  expect(citrus.z-position.z).toBeCloseTo(.380,6);
   const vegBox=new Box3().setFromObject(veg,true),caddyBox=new Box3().setFromObject(lemons,true);
   expect(Math.max(vegBox.min.z-caddyBox.max.z,caddyBox.min.z-vegBox.max.z)).toBeGreaterThan(0.09);
+  const deck = new Box3().setFromObject(shelf.children[0]!, true);
+  const doorSolids = visibleSolids(leaf), doorPose = kitchenLocalPoseFromThreeMatrix(leaf.matrixWorld);
+  expect(doorSolids.length).toBeGreaterThan(0);
+  for (const [part, clearance] of [[veg, .007], [lemons, .100], [shelf, .019]] as const) {
+    const surfaces = visibleSolids(part), at = kitchenLocalPoseFromThreeMatrix(part.matrixWorld);
+    const gap = Math.min(...surfaces.flatMap(a => doorSolids.map(b => solidGap(a, at, b, doorPose).gap)));
+    expect(gap).toBeGreaterThan(clearance);
+  }
   for(const c of [veg,lemons]){
-    const loc=shelf.worldToLocal(c.getWorldPosition(new Vector3()));
-    expect(Math.abs(loc.x)).toBeLessThan(0.155);expect(Math.abs(loc.z)).toBeLessThan(0.425);
+    const box = new Box3().setFromObject(c, true);
+    expect(box.min.y).toBeCloseTo(deck.max.y, 7);
+    const centre = c.getWorldPosition(new Vector3());
+    if (c === veg) {
+      b.lots.produce.holder = "weighing";
+      centre.copy(p.loadFor(b, "weighing")!.centre);
+      b.lots.produce.holder = null;
+    }
+    const margin = Math.min(centre.x-deck.min.x, deck.max.x-centre.x, centre.z-deck.min.z, deck.max.z-centre.z);
+    expect(margin).toBeGreaterThan(.065);
     expect(door.canWithdraw(c)).toBe(false);
   }
   leaf.rotation.y=-1.91;leaf.position.y+=0.024*1.91/Math.PI;
@@ -405,7 +422,8 @@ test("both loaded range pans use the complete CAD footprint and the food plus pa
 test("a tray that rests on steel may settle in yaw; its actual height, tilt or an 81-mm sideways miss can still refuse deposition",async()=>{
   const {b,a}=atJob("produce"),p=await props();p.update(b);
   const assignment:MealAssignment={...a,phase:"deliver",station:"sink"};
-  const [x,y,weld]=stations.sink.work,z=weld+.00673575,q:[number,number,number,number]=[0,0,Math.sin(0.55),Math.cos(0.55)];
+  const [socketX,socketY,weld]=stations.sink.work,x=socketX-.012,y=socketY-.035;
+  const z=weld+.00673575,q:[number,number,number,number]=[0,0,Math.sin(0.55),Math.cos(0.55)];
   p.accept("produce",{p:[x-0.041,y-0.034,z+0.000375],q});
   expect(p.nearSeat(b,assignment)).toBe(true);
   expect(p.seatDelta(b,assignment,new Vector3())!.toArray()).toEqual([
@@ -424,7 +442,8 @@ test("a cook actuates the actual clear rinse lever; spray follows the loaded tra
   const model=await load("assets/commissary_catering_3200.glb");
   const {installEquipmentContacts}=await import(new URL("equipment.mjs",dir).href);
   const targets=installEquipmentContacts(model,raw,await load("fixtures/equipment_contacts.glb"));
-  p.rinse.fitSink(targets.get("veg-sink-prep-1__sink"));
+  const steelSink=targets.get("veg-sink-prep-1__sink");
+  p.rinse.fitSink(steelSink);
   const crew=new KitchenStaffCrew(rig),d=stations.sink,tray=p.cargo.get("produce")!,target=p.targetFor(b,a,new Vector3());
   const tool=p.physical(b).find(p=>p.id==="rinse-sprayer")!,spray=p.root.getObjectByName("rinse-water")!;
   const lever=tool.mesh.getObjectByName("rinse-trigger")!,head=p.rinse.head.getWorldPosition(new Vector3());
@@ -432,7 +451,11 @@ test("a cook actuates the actual clear rinse lever; spray follows the loaded tra
   expect(target.distanceTo(lever.getWorldPosition(new Vector3()))).toBeLessThan(1e-9);
   expect(new Box3().setFromObject(tray,true).distanceToPoint(target)).toBeGreaterThan(0.07);
   const veg=tray.getWorldPosition(new Vector3());expect(head.y-veg.y).toBeGreaterThan(0.25);
-  expect(Math.hypot(veg.x-head.x,veg.z-head.z)).toBeLessThan(0.01);
+  const insert=new Box3().setFromObject(tray.getObjectByName("prep-board-insert")!,true);
+  expect(head.x).toBeGreaterThan(insert.min.x);
+  expect(head.x).toBeLessThan(insert.max.x);
+  expect(head.z).toBeGreaterThan(insert.min.z);
+  expect(head.z).toBeLessThan(insert.max.z);
   const strainer=p.root.getObjectByName("basin strainer")!.getWorldPosition(new Vector3());
   const sink=raw.fixtures.find((f:{fixture_id:string})=>f.fixture_id===d.fixture).pose;
   expect(strainer.x-sink.x_m).toBeCloseTo(.335,5);
@@ -462,12 +485,100 @@ test("a cook actuates the actual clear rinse lever; spray follows the loaded tra
   p.accept("produce",{p:[seated.p[0]+.38,seated.p[1],seated.p[2]],q:seated.q});p.update(b);
   press();expect(b.rinseValveOpen).toBe(true);expect(b.washingProduce).toBe(false);
   expect(p.rinseCoverage()).toBe(0);expect(a.progress).toBe(progress);
-  // The centre stream now strikes the formed steel at the middle of the sloping drainboard.
+  // The centre stream ends on the first triangle of the formed steel below this rose.
   const endpoint=spray.children[6]!.localToWorld(new Vector3(0,.5,0));
-  expect(endpoint.x-sink.x_m).toBeCloseTo(.90,4);expect(endpoint.y).toBeCloseTo(.920736,5);
+  const ray=new Raycaster(head,new Vector3(0,-1,0),0,1);
+  ray.layers.enableAll();
+  const strike=ray.intersectObject(steelSink,true)[0]!;
+  expect(endpoint.distanceTo(strike.point)).toBeLessThan(1e-7);
+  expect(endpoint.x).toBeCloseTo(head.x,7);
+  expect(endpoint.z).toBeCloseTo(head.z,7);
   expect(spray.children[7]!.visible).toBe(false);
   p.accept("produce",seated);p.update(b);press();
   expect(b.washingProduce).toBe(true);expect(a.progress).toBeGreaterThan(progress);
   b.advance(1/30,[{id:a.worker,role:"cook",position:[0,0],atDock:()=>true,handReady:()=>false}]);p.update(b);
   expect(b.washingProduce).toBe(false);expect(spray.visible).toBe(false);
+});
+
+test("the outboard rinse paddle clears the cold tray sweep that used to hit its knob", async () => {
+  const p = await props(), tray = p.cargo.get("produce")!, trigger = p.rinse.trigger;
+  // Accepted and requested tray poses from the stopped 30 Hz loaded approach.
+  const from: RigidPose = {
+    p: [2.1561040482, 18.7662669139, 1.0289851214],
+    q: [-.0004045700, -.0003775833, .6966366439, .7174239194],
+  };
+  const to: RigidPose = {
+    p: [2.1536333344, 18.7748001762, .9911978028],
+    q: [-.0225046104, .0198053606, .6972796698, .7161720131],
+  };
+  const installed = trigger.position.z;
+  for (const along of [.229, installed]) {
+    trigger.position.z = along;
+    trigger.updateWorldMatrix(true, true);
+    const solids: {shape: SolidShape}[] = [];
+    trigger.traverse(child => {
+      if (child instanceof Mesh) for (const shape of meshSolids(child)) solids.push({shape});
+    });
+    const world = new SpatialContactWorld({skin_m: .0015});
+    world.addFixture("paddle", solids);
+    world.registerAgent(vesselAgentDef("produce", [0, 0, 0], visibleSolids(tray)));
+    world.setAgentPose("produce", from, {body: from});
+    const sweep = {from, to};
+    const result = world.resolve([{id: "produce", root: sweep, links: {body: sweep}}]).agents.get("produce")!;
+    if (along === installed) {
+      expect(result.fraction).toBe(1);
+      expect(result.contacts).toHaveLength(0);
+    } else {
+      expect(result.fraction).toBeLessThan(.01);
+      expect(result.contacts.some(hit => hit.a.shape === 5 && hit.b.shape === 1)).toBe(true);
+    }
+  }
+});
+
+test("each rinse stream stops at the first drawn solid when the yoke crosses the spray", async () => {
+  const p = await props(), tray = p.cargo.get("produce")!;
+  const rawTray = tray.getObjectByName("carrot-on-board")!.parent!;
+  const hardware = tray.children.filter((part): part is Mesh => part instanceof Mesh);
+  const full = await loadScene("assets/commissary_catering_3200.glb");
+  const sink = full.getObjectByName("fx_" + stations.sink.fixture.replaceAll("-", "_"))!;
+  // The unheld pan frame measured at the end of a storage-start robot delivery.
+  const seated = new Matrix4().fromArray([
+    .0001004938323, -.0011212906045, -.9999993663040, 0,
+    .0000467116110, .9999993702678, -.0011212859147, 0,
+    .9999999938595, -.0000465988990, .0001005461463, 0,
+    2.0984557130984, .9254084744079, -18.9064393065844, 1,
+  ]);
+  seated.decompose(tray.position, tray.quaternion, tray.scale);
+  tray.updateWorldMatrix(true, true);
+  const head = p.rinse.head, fitted = head.position.clone();
+  for (const rose of [new Vector3(-.005, .318, 0), fitted]) {
+    head.position.copy(rose);
+    head.updateWorldMatrix(true, false);
+    p.rinse.fitSink(sink);
+    p.rinse.update(true, rawTray, 1, hardware);
+    let caught = 0, obscured = 0, struckFood = 0;
+    for (const jet of p.rinse.spray.children.slice(0, 7)) {
+      const start = jet.localToWorld(new Vector3(0, -.5, 0));
+      const end = jet.localToWorld(new Vector3(0, .5, 0));
+      const ray = new Raycaster(start, end.clone().sub(start).normalize(), 0, 1);
+      ray.layers.enableAll();
+      const hits = ray.intersectObjects([rawTray, ...hardware, sink], true);
+      const first = hits[0]!;
+      expect(end.distanceTo(first.point)).toBeLessThan(1e-6);
+      if (rawTray.getObjectById(first.object.id)) {
+        caught++;
+        if (first.object.name !== "prep-board-insert") struckFood++;
+      } else if (hardware.includes(first.object as Mesh) && hits.some(hit => rawTray.getObjectById(hit.object.id))) {
+        obscured++;
+      }
+    }
+    expect(p.rinse.exposure(rawTray, hardware)).toBe(caught / 7);
+    if (rose === fitted) {
+      expect(caught).toBe(7);
+      expect(struckFood).toBeGreaterThan(2);
+    } else {
+      expect(obscured).toBeGreaterThan(0);
+      expect(caught).toBeLessThan(7);
+    }
+  }
 });

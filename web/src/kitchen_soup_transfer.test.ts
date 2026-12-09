@@ -42,6 +42,44 @@ function thermalJ(b: KitchenMealService) {
     );
 }
 
+test("a cook clears only a GN still on the kettle and feels the measured mass of its empty chute and carrier", async () => {
+  const props = await MealProps.load(st, id => model("meal/" + id + ".glb"));
+  const batch = new KitchenMealService(st, lab, "human");
+  const lot = batch.lots.produce, id = "clear-rim";
+  lot.kg = 0;
+  lot.at = "dish-return";
+  batch.completed.add("knife");
+  props.vegetablePour.stockEmpty();
+  props.update(batch);
+  const finish = props.soupTransfer["finish"];
+  expect(finish.plan("p50").key).toContain("/retreat-aisle/");
+  expect(finish.owns("produce")).toBe(false);
+  expect(finish.physical(id, []).some(p => p.id === "produce")).toBe(false);
+  finish.reset();
+
+  const source = props.vegetablePour.parkedPose();
+  props.accept("produce", source);
+  const plan = finish.plan("p50");
+  expect(plan.key).toContain("/take-tray/");
+  expect(finish.load(0)).toBeNull();
+  const crew = new KitchenStaffCrew(rig), dt = 1 / 30;
+  const at = {x:plan.stancePoint.x, y:-plan.stancePoint.z, yaw:st.soup.yaw};
+  crew.dispatch({staff_id:id, preset:"p50", seq:1, at, goal:at, activity:"prep", gesture:"touch",
+    carry_hand:"right", work_point:{x:plan.target.x, y:-plan.target.z, z:plan.target.y}});
+  for(let i=0; i<90 && !finish.plan().held; i++)finish.update(crew.step(dt)[0]!, 0, dt, 0);
+  expect(finish.plan().key).toContain("/lift-tray/");
+  const held = finish.load(0)!;
+  lot.holder = id;
+  const ordinary = props.loadFor(batch, id)!;
+  expect(held.kg).toBeGreaterThan(2);
+  expect(held.kg).toBeCloseTo(ordinary.kg, 9);
+  expect(held.centre.distanceTo(ordinary.centre)).toBeLessThan(1e-9);
+  expect(held.size_m).toEqual(ordinary.size_m!);
+  const shifted = {...source, p:[source.p[0]-.1, source.p[1], source.p[2]+.08] as [number,number,number]};
+  expect(finish.accept("produce", shifted)).toBe(true);
+  expect(finish.load(0)!.centre.distanceTo(held.centre.clone().add(new Vector3(-.1,.08,0)))).toBeLessThan(1e-9);
+});
+
 test("the rolled kettle lip bounds the real heel as the two loop handles rotate", async () => {
   const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
   const batch = new KitchenMealService(st, lab, "human");
@@ -217,7 +255,7 @@ for (
     props.accept("dry-pasta", planarPose(14.560326, 9.533988, 0, 0.914375));
     props.vegetablePour.stockEmpty();
     props.soupAdditions.stockEmpty();
-    props.accept("produce", props.vegetablePour.parkedPose());
+    expect(b.lots.produce).toMatchObject({at:"dish-return",kg:0,holder:null});
     props.update(b);
     // This isolated hot opening bypasses the earlier cook who physically
     // returned these cans to their carriers. Keep the loaded carrier solids at

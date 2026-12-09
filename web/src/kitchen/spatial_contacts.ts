@@ -2622,7 +2622,8 @@ export class SpatialContactWorld {
       pair.initialOverlap = pair.give ? g0.gap + pair.give < 0 : g0.coresOverlap || g0.gap < 0;
       if (pair.give) {
         // A compliant pair may press in to its give; already there or deeper, no further than it starts.
-        pair.tau = g0.gap + pair.give >= this.floor ? -pair.give : g0.gap - 1e-5;
+        pair.tau = g0.gap + pair.give >= this.floor ? -pair.give :
+          Math.max(Math.min(-pair.give, g0.gap), g0.gap - 1e-5);
       } else if (g0.coresOverlap) {
         // Recover along the exit normal without spending fresh penetration on every motor tick.
         pair.sep = [g0.n[0], g0.n[1], g0.n[2]];
@@ -2664,10 +2665,11 @@ export class SpatialContactWorld {
       // At the contact level, a pair closing at first order is a contact (stepping on would only crawl toward it).
       if (room <= CONTACT_TOLERANCE && a > CLOSING_RATE_FLOOR) {
         if (B && gb && (A.theta > 0 || B.theta > 0) && (ga.moving && gb.moving ||
-            ca.kind === K_SEGMENT && cb.kind === K_SEGMENT && A.agentId === ga.id && B.agentId === gb.id)) {
-          // For two capsule links the nearest ends can open while one limb
-          // holds still. Certify their full arc just as for two moving groups.
-          const advance = separatingLinkTurns(A, ga, ca, pa, reachA, B, gb, cb, pb, reachB, g.n, pair.tau, t, tMax);
+            ca.kind === K_SEGMENT && cb.kind === K_SEGMENT && A.agentId === ga.id && B.agentId === gb.id) ||
+            !B && A.theta > 0 && pair.give !== undefined) {
+          // The nearest material can open on a rotating link or on a finger rolling
+          // against a stationary handle. Certify the whole interval on the support plane.
+          const advance = separatingLinkTurns(A, ga, ca, pa, reachA, B, gb, cb, B ? pb : null, reachB, g.n, pair.tau, t, tMax);
           if (advance > 0) {
             t += advance;
             if (t >= tMax) return null;
@@ -2780,12 +2782,12 @@ function keepAxialPlane(A: Body, a: ShapeRec, B: Body, b: ShapeRec): boolean {
  * K*s*(h-s)/2, even when other vertices take over as the support points. */
 function separatingLinkTurns(
   a: Body, ga: Group, ca: Convex, pa: RigidPose, reachA: number,
-  b: Body, gb: Group, cb: Convex, pb: RigidPose, reachB: number,
+  b: Body | null, gb: Group | null, cb: Convex, pb: RigidPose | null, reachB: number,
   normal: Vec3, level: number, start: number, end: number,
 ): number {
   const support: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 0], pa: [0, 0, 0], pb: [0, 0, 0]};
   let initial = gapAlong(ca, pa, cb, pb, normal, support).gap;
-  const refineForWithdrawal = initial < level && level === 0 && a.agentId === b.agentId;
+  const refineForWithdrawal = initial < level && level === 0 && a.agentId === b?.agentId;
   if (refineForWithdrawal) {
     // At a nanometre-scale joint clearance, subtracting nearly identical GJK
     // witnesses can give a poor direction. Estimate it with the same features
@@ -2800,7 +2802,7 @@ function separatingLinkTurns(
   if (initial < level) return 0;
   let curvature = 0;
   for (const [body, group, reach] of [[a, ga, reachA], [b, gb, reachB]] as const) {
-    if (!group.kinematic && group.s <= start) continue;
+    if (!body || !group || !group.kinematic && group.s <= start) continue;
     // A contact may stop either group first. Start a new bound at that breakpoint.
     if (!group.kinematic) end = Math.min(end, group.s);
     // SLERP turns at constant speed. Below 0.002 rad the normalized-lerp
@@ -2812,8 +2814,8 @@ function separatingLinkTurns(
   let prefix = 0;
   for (let h = end - start, i = 0; i < 8 && h > 1e-9; i++, h *= .5) {
     poseAt(a, ga, start + h, endA);
-    poseAt(b, gb, start + h, endB);
-    const last = gapAlong(ca, endA, cb, endB, normal, support).gap;
+    if (b && gb) poseAt(b, gb, start + h, endB);
+    const last = gapAlong(ca, endA, cb, b ? endB : null, normal, support).gap;
     // A chord rising this much guarantees the initial clearance for every s in [0,h].
     if (last - initial >= .5 * curvature * h * h + 1e-10) return h;
     // A recovered normal may only release a joint that is actually withdrawing.
@@ -2822,7 +2824,7 @@ function separatingLinkTurns(
     // end is opening. Every point-pair lies above its endpoint chord minus
     // K*h*h/8, so this also covers a closest vertex changing mid-swing.
     if (Math.min(initial, last) - curvature * h * h / 8 > level + 1e-10) return h;
-    if (a.agentId === b.agentId && initial > level + 1e-10) {
+    if (a.agentId === b?.agentId && initial > level + 1e-10) {
       // Two links can separate while the closest normal turns away from this plane.
       // Every point-pair stays above initial - rate*s for s in [0,h], by the
       // same chord bound. Advance only that clear prefix, then find the new normal.

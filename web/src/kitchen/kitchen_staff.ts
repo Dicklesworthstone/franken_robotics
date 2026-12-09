@@ -118,6 +118,8 @@ export const STAFF_CHEST_CARRY_SHARE = 0.52;
 /** Of the one-handed hold: distance in front of the torso surface and right of the midline, at p50 size [m]. */
 const CHEST_CARRY_AHEAD_M = 0.12;
 export const CHEST_CARRY_RIGHT_M = 0.12;
+/** Working distance between the posed chest and the rear of a loaded vessel [m]. */
+export const CARRY_CHEST_CLEARANCE_M = 0.04;
 /**
  * The tucked free hand (`free_hand: 'tuck'`): its grip rests this far in front of the torso surface at p50 size [m],
  * this fraction of the torso radius left of the midline, and this share of the way from elbow to shoulder height.
@@ -820,7 +822,9 @@ export interface StaffDispatch {
    * carry: the vessel; size_m = [handle-to-handle width, depth, height]. Held at both handles, or with
    * `carry_hand: 'right'` by its near edge in the right pinch.
    */
-  load?: {id: string; mass_kg: number; size_m: Vec3; center_m?: Vec3};
+  load?: {id: string; mass_kg: number; size_m: Vec3; center_m?: Vec3;
+    /** A side handle can leave steel behind the pinch. Distances in the accepted cook's forward direction. */
+    side_grip?: {pinch_ahead_m: number; center_from_pinch_m: number}};
   /**
    * carry: `both` (default) holds `load` at both handles at elbow height. `right` carries one-handed: the right pinch
    * (`pinch_grip_R`) held still at chest height in front of the right chest (`STAFF_CHEST_CARRY_SHARE`; p50 1.247 m)
@@ -1091,14 +1095,14 @@ function carryHold(d: StaffDispatch, p: Profile) {
   const width = load ? load.size_m[0] : 0;
   const depth = load ? load.size_m[1] : 0;
   const halfSpan = load ? clamp(0.5 * width + 0.02, 0.1, 0.3) : 0.16 * p.scale;
-  const carryY = Math.max(0.5 * p.chest + 0.2, load ? p.torsoRadius + 0.5 * depth + 0.04 : 0);
+  const carryY = Math.max(0.5 * p.chest + 0.2, load ? p.torsoRadius + 0.5 * depth + CARRY_CHEST_CLEARANCE_M : 0);
   const carryZ = p.elbow - 0.04;
   return {halfSpan, carryY, carryZ};
 }
 
 /** The one-handed carry's right pinch, cook-local: chest height, in front of the right chest. */
-function chestCarryHold(p: Profile, height = p.elbow + STAFF_CHEST_CARRY_SHARE * (p.shoulder - p.elbow)): Vec3 {
-  return [CHEST_CARRY_RIGHT_M * p.scale, p.torsoRadius + CHEST_CARRY_AHEAD_M * p.scale, height];
+function chestCarryHold(p: Profile, height = p.elbow + STAFF_CHEST_CARRY_SHARE * (p.shoulder - p.elbow), ahead = 0): Vec3 {
+  return [CHEST_CARRY_RIGHT_M * p.scale, Math.max(p.torsoRadius + CHEST_CARRY_AHEAD_M * p.scale, ahead), height];
 }
 
 function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Plan, waypoint: {x: number; y: number}): Targets {
@@ -1128,12 +1132,13 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
       gaze: ahead,
       carry: {load: d.load ?? null, hand},
       carriedMass: d.load?.mass_kg ?? 0,
-      carryAhead: d.load?.center_m ? worldToCookLocal(root, d.load.center_m)[1] :
+      carryAhead: hand === 'right' && d.load?.side_grip ? k.R.at[1] + d.load.side_grip.center_from_pinch_m :
+        d.load?.center_m ? worldToCookLocal(root, d.load.center_m)[1] :
         hand === 'right' ? k.R.at[1] + 0.5 * depth : 0.5 * (k.L.at[1] + k.R.at[1]),
     };
   }
   if (d.activity === 'carry' && d.carry_hand === 'right') {
-    const hold = chestCarryHold(p, d.carry_pinch_height_m);
+    const hold = chestCarryHold(p, d.carry_pinch_height_m, d.load?.side_grip?.pinch_ahead_m);
     const right = cookLocalToWorld(root, hold);
     return {
       ...none,
@@ -1144,7 +1149,7 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
       gaze: ahead,
       carry: {load: d.load ?? null, hand: 'right'},
       carriedMass: d.load?.mass_kg ?? 0,
-      carryAhead: hold[1] + (d.load ? 0.5 * d.load.size_m[1] : 0),
+      carryAhead: hold[1] + (d.load?.side_grip?.center_from_pinch_m ?? (d.load ? 0.5 * d.load.size_m[1] : 0)),
     };
   }
   if (d.activity === 'carry') {
@@ -1246,6 +1251,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const p = rig.profile;
   const rom = rig.rom;
   st.time += Math.max(dt, 0);
+  const previousRoot = st.root;
   st.root = plan.to;
   const root = st.root;
   stepGait(st.gait, root, plan.speed, plan.moveDir, plan.remaining, p, dt);
@@ -1300,7 +1306,10 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const socketChanged = sm.handSocket[side] !== socket || (modeChanged && task !== null);
     let current = side === 'L' ? sm.handL : sm.handR;
     if (!snap && current && socketChanged && sm.prevSockets) {
-      current = worldToCookLocal(root, sm.prevSockets[socket]);
+      // A grasp that stays closed follows the moving cook when a traffic hold
+      // ends. Its last world position belongs to the previous body frame.
+      const heldSocket = d.load?.side_grip && side === 'R' && task && sm.handTask[side] && sm.handSocket[side] === socket;
+      current = worldToCookLocal(heldSocket ? previousRoot : root, sm.prevSockets[socket]);
       if (side === 'L') sm.handL = current;
       else sm.handR = current;
     }
@@ -2031,6 +2040,11 @@ export class KitchenStaffCrew {
       throw new Error('staff dispatch: a second handle needs a finite prep touch target');
     }
     if (cmd.load?.center_m && !cmd.load.center_m.every(Number.isFinite)) throw new Error('staff dispatch: invalid load center');
+    if (cmd.load?.side_grip) {
+      const {pinch_ahead_m, center_from_pinch_m} = cmd.load.side_grip;
+      checkFinite('load.side_grip', pinch_ahead_m, center_from_pinch_m);
+      if (pinch_ahead_m < 0) throw new Error('staff dispatch: the side-gripped vessel must clear the chest ahead');
+    }
     if (cmd.preserve_work_grip && (cmd.activity !== 'prep' || !existing || cmd.keep_grip)) {
       throw new Error('staff dispatch: preserving a working grip requires an existing prep transfer');
     }

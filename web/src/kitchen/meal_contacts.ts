@@ -79,7 +79,7 @@ function upright(pos: Vector3, rotation: Quaternion) {
 /** Archetypes whose grasps are held by bounded pad-on-handle contact; the rest keep the audited exemption. */
 export const SERVICE_GRASP: GraspOptions = {
   enforce: (kind, _worker, prop) => kind === "quad-arm" || kind === "optimus" && (prop === "produce" || prop === "pasta-pan" || prop === "rinse-sprayer") ||
-    kind === "staff" && isFixedStaffControl(prop),
+    kind === "staff" && (isFixedStaffControl(prop) || prop === "produce"),
 };
 
 /** Feed accepted crew and proposed vehicle motion into a single continuous 3D contact step. */
@@ -191,13 +191,13 @@ export class ServiceContacts {
       undefined,
     );
   }
-  supportsPlacement(cargo: string, worker: string, fixture: string) {
+  supportsPlacement(cargo: string, worker: string, fixture: string, toleranceM = .002) {
     const name = fixture.startsWith("vessel:") ? fixture : "fx_" + fixture.replaceAll("-", "_");
     const load = this.placed.get(cargo);
     if (!load || load.holder !== worker) return false;
     // Rejected sweeps can record a collision on the shelf while the accepted
     // hand is still above it. Only the carried object's final pose bears weight.
-    return this.world.restingSupport(cargo, load.pose, name, 0.002, 0.88) !== null;
+    return this.world.restingSupport(cargo, load.pose, name, toleranceM, 0.88) !== null;
   }
   private fixtureAgent(node: Object3D) {
     this.world.registerAgent({

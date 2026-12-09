@@ -80,6 +80,7 @@ export function positiveColumns(vertices: Column[], offset: number): Section {
 
 export interface RimHardware {
   produce: Object3D;
+  produceLoad(): { kg: number; centre: Vector3; size_m: [number, number, number] };
   vegetableRack: Object3D;
   ingredientRack: Object3D;
 }
@@ -459,13 +460,19 @@ export class KettleFinishAction {
     this.kettle.reset();
   }
   private prepare() {
-    if (this.trayInitial) return;
-    const tray = this.kettle.bindings?.produce, handle = tray?.getObjectByName("meal_grip_cook");
-    if (!tray || !handle) {
+    if (this.task !== "take-tray" || this.trayInitial) return;
+    const hardware = this.kettle.bindings, tray = hardware?.produce, handle = tray?.getObjectByName("meal_grip_cook");
+    if (!hardware || !tray || !handle) {
       throw new Error("Stockpot finish requires the actual empty produce carrier and its cook handle");
     }
+    const bb = solidBounds(tray), rack = solidBounds(hardware.vegetableRack);
+    if (bb.max.x < rack.min.x || bb.min.x > rack.max.x || bb.max.z < rack.min.z || bb.min.z > rack.max.z) {
+      // The cook already carried the GN off the kettle. Leave it on that surface
+      // and approach the pot from the aisle beside the ladle's return stand.
+      this.task = "retreat-aisle";
+      return;
+    }
     this.trayInitial = this.trayAccepted = current(tray);
-    const bb = new Box3().setFromObject(tray);
     this.trayOriginalGrip = tray.worldToLocal(handle.getWorldPosition(new Vector3()));
     const center = bb.getCenter(new Vector3());
     // The emptied tray travels to its own clear patch on the fitted griddle.
@@ -652,22 +659,18 @@ export class KettleFinishAction {
     };
   }
   physical(worker: string, proposals: readonly StaffMotionProposal[]): PhysicalProp[] {
-    if (!this.trayInitial) return [];
-    const rig = proposals.find((r) => r.staff_id === worker), cargo = this.kettle.bindings!.produce;
-    const holding = this.carriesTray(),
-      to = holding && rig
+    const rig = proposals.find((r) => r.staff_id === worker), rows: PhysicalProp[] = [];
+    if (this.trayInitial) {
+      const holding = this.carriesTray(), to = holding && rig
         ? pose(
           vector(rig.sockets_to.pinch_grip_R)
             .sub(this.trayOriginalGrip!.clone().applyQuaternion(rotation(this.trayInitial))),
           rotation(this.trayInitial),
         )
         : undefined;
-    const rows: PhysicalProp[] = [{
-      id: "produce",
-      mesh: cargo,
-      holder: holding ? worker : null,
-      motion: to ? { from: this.trayAccepted!, to } : undefined,
-    }];
+      rows.push({id: "produce", mesh: this.kettle.bindings!.produce, holder: holding ? worker : null,
+        motion: to ? {from:this.trayAccepted!, to} : undefined});
+    }
     if (this.kettle.assembly) {
       const potHeld = this.carriesPot();
       rows.push({
@@ -695,9 +698,7 @@ export class KettleFinishAction {
   load(kg: number) {
     if (this.carriesPot()) return this.kettle.load(kg);
     if (!this.carriesTray()) return null;
-    const bounds = solidBounds(this.kettle.bindings!.produce);
-    // Same small stainless carrier tare as its regular MealProps cargo.
-    return { kg: .28, centre: bounds.getCenter(new Vector3()), size_m: carrySize(bounds) };
+    return this.kettle.bindings!.produceLoad();
   }
   update(f: StaffFrame, kg: number, dt: number, airborne: number) {
     const plan = this.plan(), right = vector(f.sockets.pinch_grip_R), left = vector(f.sockets.grip_L);

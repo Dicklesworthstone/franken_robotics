@@ -628,13 +628,15 @@ export function addRichKitchenProps(scene, _width, _depth, ceiling) {
 
   // Insulated Catering Cambro Carrier Totes resting directly on verified GLB tabletops
   // (`dish-soiled-table` [9.35..10.569, 18.745..19.507, 0.914] & `dish-clean-table` [11.85..13.069, 18.745..19.507, 0.914])
-  for (const [tx, tz, mat] of [
-    [9.72, -19.12, cambroBlue],
-    [10.26, -19.12, stainless],
-    [12.18, -19.12, cambroSlate],
-    [12.74, -19.12, cambroBlue],
+  for (const [name, tx, tz, mat] of [
+    // Keep 335 mm of clear receiving steel in front of both soiled catering totes.
+    ['soiled-tote-blue', 9.72, -19.27, cambroBlue],
+    ['soiled-tote-steel', 10.26, -19.27, stainless],
+    ['clean-tote-slate', 12.18, -19.12, cambroSlate],
+    ['clean-tote-blue', 12.74, -19.12, cambroBlue],
   ]) {
     const tote = new THREE.Mesh(toteGeo, mat);
+    tote.name = name;
     tote.position.set(tx, 0.914 + 0.15, tz);
     tote.castShadow = true;
     props.add(tote);

@@ -9,7 +9,7 @@ import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, 
 import { KitchenStaffCrew, parseStaffManifest, STAFF_FACING_WALK_MAX_M } from "./kitchen/kitchen_staff";
 import { combiDepartureRoute } from "./kitchen/meal_combi";
 import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
-import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
+import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
@@ -235,7 +235,7 @@ test("the loaded cook resumes the clear aisle after the G1 gives way without tur
   const loader = new GLTFLoader(), stations = mealStations(model.fixtures);
   const props = await MealProps.load(stations, async id => (await loader.parseAsync(
     await Bun.file(new URL("meal/" + id + ".glb", assets)).arrayBuffer(), "")).scene);
-  // Real changed geometry after the cutting job. The raw tray has no shape 104.
+  // Use the assembled GN, chute and actual diced vegetables seen after cutting.
   thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", assets)).arrayBuffer()});
   const lab = measureKitchenLab(thermal), batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
   batch.completed.add("knife");
@@ -248,19 +248,38 @@ test("the loaded cook resumes the clear aisle after the G1 gives way without tur
     q: [.000316780, .001455348, .999990539, .004087012]};
   const to: RigidPose = {p: [11.167233109, 10.037543988, 1.093043981],
     q: [-.000219125, -.001473218, -.998041426, .062538732]};
-  const gap = (pose: RigidPose) => solidGap(tray[104]!, pose, upright.solid, null).gap;
-  expect(gap(from)).toBeCloseTo(.000531143, 6);
   world.registerAgent(vesselAgentDef("produce", [0, 0, 0], tray));
-  const step = (end: RigidPose) => {
-    const motion = {from, to: end};
+  const step = (start: RigidPose, end: RigidPose) => {
+    const motion = {from: start, to: end};
     return world.resolve([{id: "produce", root: motion, links: {body: motion}}]).agents.get("produce")!;
   };
-  const hit = step(to);
-  expect(hit.fraction).toBe(0);
-  expect(hit.contacts.some(c => c.a.shape === 104 && c.b.fixture === rack && c.b.shape === 207)).toBe(true);
-  const clear: RigidPose = {p: [from.p[0] + .03, from.p[1], from.p[2]], q: from.q};
-  expect(step(clear).fraction).toBe(1);
-  expect(gap(clear)).toBeGreaterThan(.025);
+  // The former wider carrier hit the rack on this recorded turn. The GN clears it,
+  // but pushing its nearest solid toward the same upright still has to stop.
+  expect(step(from, to).fraction).toBe(1);
+  const nearest = tray.map((shape, i) => ({i, ...solidGap(shape, from, upright.solid, null)}))
+    .sort((a, b) => a.gap - b.gap)[0]!;
+  expect(nearest.gap).toBeCloseTo(.0398922, 6);
+  const normal = new Vector3(...nearest.n);
+  const translated = (start: RigidPose, metres: number): RigidPose => ({
+    p: new Vector3(...start.p).addScaledVector(normal, metres).toArray(), q: start.q,
+  });
+  const through = translated(from, -.060), hit = step(from, through);
+  expect(hit.fraction).toBeGreaterThan(.60);
+  expect(hit.fraction).toBeLessThan(.68);
+  const strike = hit.contacts.find(c => c.a.shape === nearest.i && c.b.fixture === rack && c.b.shape === 207)!;
+  expect(strike.gap_m).toBeCloseTo(world.skin, 7);
+  expect(solidGap(tray[nearest.i]!, through, upright.solid, null).gap).toBeLessThan(0);
+  let seated = hit.root;
+  for (let tick = 0; tick < 12; tick++) {
+    const pressed = step(seated, through);
+    expect(pressed.contacts.some(c => c.a.shape === nearest.i && c.b.shape === 207)).toBe(true);
+    seated = pressed.root;
+    expect(solidGap(tray[nearest.i]!, seated, upright.solid, null).gap).toBeGreaterThan(0);
+  }
+  expect(step(seated, through).fraction).toBe(0);
+  const clear = translated(seated, .030);
+  expect(step(seated, clear).fraction).toBe(1);
+  expect(solidGap(tray[nearest.i]!, clear, upright.solid, null).gap).toBeGreaterThan(.030);
   // At 457.3667 s the actual G1 yields. The cook still faces down the aisle and holds the tray.
   const scene = new Scene(), cad = new KitchenCadFleet();
   const fleet = new CommissaryFleetController(room, "service"), contacts = new ServiceContacts(kitchen);
@@ -731,6 +750,46 @@ test("the loaded Optimus turns between the prep tables before docking at the pas
   expect(turned.arrived).toBe(true);
   expect(turned.robot.mechanics.contact.bumper_force_n).toBe(0);
   expect(Math.hypot(turned.robot.pose.t[0] - dock[0], turned.robot.pose.t[1] - dock[1])).toBeLessThan(.008);
+});
+
+test("the loaded Optimus recovers its turning room after yielding beside the prep board", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const body = ARCHETYPE_CATALOG.optimus!, dockYaw = Math.PI / 2;
+  const walls = room.service_static_aabbs!;
+  const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, walls, .30, 1.85);
+  const dock: FloorPoint = [1.895, 13.243539443], nominal: FloorPoint = [dock[0], dock[1] - .65];
+  const apron = robotDockApron(nominal, dock, dockYaw, body, walk)!;
+  const radius = Math.hypot(body.hull_half_len_m, body.hull_half_wid_m) + .035;
+  const pivot = {halfX: radius, halfY: radius};
+  expect(walk.clear(nominal, nominal, pivot)).toBe(false);
+  expect(walk.clear(dock, dock, pivot)).toBe(false);
+  expect(walk.clear(apron, apron, pivot)).toBe(true);
+  expect(walk.clear(apron, dock, dockedChassisFootprint(dockYaw, body, 0))).toBe(true);
+  const closed = new KitchenWalkMap(room.room_width_m, room.room_depth_m, [...walls, {
+    id: "parked-cart", min_m: [1.64, 12.99, 0], max_m: [2.15, 13.13, .85],
+  }], .30, 1.85);
+  expect(robotDockApron(nominal, dock, dockYaw, body, closed)).toBeUndefined();
+  function deliver(route: FloorPoint[]) {
+    const fleet = new CommissaryFleetController(room, "service");
+    const robot = fleet.robots.find(r => r.archetype_id === "optimus")!;
+    // Accepted 30 Hz handoff after the cook cleared the aisle at t193.5.
+    const yaw = 3.073068638;
+    robot.pose = {t: [1.992865711, 13.338749108, 0], q: quatFromRpy(0, 0, yaw)};
+    robot.yaw_rad = yaw;
+    fleet.setPayload(robot.id, 2.224613720, [.648656880, .122378985, 1.015779086]);
+    fleet.setTaskPath(robot.id, route.map(([x, y]) => [x, y, 0]), "Deliver washed vegetables",
+      {yaw: dockYaw, toleranceM: .008, faceDockOnApproach: "at-apron"});
+    for (let tick = 0; tick < 360 && !fleet.isTaskDocked(robot.id); tick++) fleet.step(1 / 30, idleCamera);
+    return {arrived: fleet.isTaskDocked(robot.id), bumper: robot.mechanics.contact.bumper_force_n,
+      error: Math.hypot(robot.pose.t[0] - dock[0], robot.pose.t[1] - dock[1])};
+  }
+  const jam = deliver([dock]), seated = deliver([apron, dock]);
+  expect(jam.arrived).toBe(false);
+  expect(jam.bumper).toBeGreaterThan(300);
+  expect(jam.error).toBeGreaterThan(.07);
+  expect(seated.arrived).toBe(true);
+  expect(seated.bumper).toBe(0);
+  expect(seated.error).toBeLessThan(.008);
 });
 
 test("the released Optimus steps away from the pass without driving its back into the opposite prep table", async () => {

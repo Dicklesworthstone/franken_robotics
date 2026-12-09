@@ -22,6 +22,7 @@ export const LEGACY_HAND = /finger|thumb|jaw|gripper|palm|hand|index|middle|ring
 export const GRASP_SURFACE_TOLERANCE_M = 1e-6;
 const staffHandLinks = handModel("p50").bones.map((b) => b.name);
 const workingIndex = ["index_02_R", "index_03_R"] as const;
+const workingThumb = ["thumb_02_R", "thumb_03_R"] as const;
 const controlIndex = ["index_01_R", ...workingIndex];
 const controls = new Map([
   ["water", "pasta-filler"],
@@ -108,6 +109,7 @@ interface Pair {
  */
 export class GraspContacts {
   private readonly handles = new Map<string, number[]>();
+  private readonly produceHandles = new Map<"staff" | "robot", number[]>();
   private readonly rules = new Map<string, Array<() => void>>();
   private readonly sweeps = new Map<string, () => void>();
   private pairs: Pair[] = [];
@@ -127,18 +129,24 @@ export class GraspContacts {
   measure(prop: string, mesh: Object3D): number[] {
     mesh.updateWorldMatrix(true, true);
     const inv = new Matrix4().copy(mesh.matrixWorld).invert(), at = new Vector3(), found = new Set<number>();
+    if (prop === "produce") this.produceHandles.clear();
     for (const name of GRIP_ANCHORS) {
       const anchor = mesh.getObjectByName(name);
       if (!anchor) continue;
       anchor.getWorldPosition(at).applyMatrix4(inv);
-      for (const s of this.world.solidsNear(prop, kitchenFromThree(at.x, at.y, at.z), 0)) found.add(s.shape);
+      const shapes = this.world.solidsNear(prop, kitchenFromThree(at.x, at.y, at.z), 0).map(s => s.shape);
+      for (const shape of shapes) found.add(shape);
+      if (prop === "produce" && (name === "meal_grip" || name === "meal_grip_cook")) {
+        this.produceHandles.set(name === "meal_grip_cook" ? "staff" : "robot", shapes);
+      }
     }
     const shapes = [...found].sort((a, b) => a - b);
     this.handles.set(prop, shapes);
     return shapes;
   }
 
-  handleOf(prop: string): readonly number[] {
+  handleOf(prop: string, kind?: string): readonly number[] {
+    if (prop === "produce" && kind) return this.produceHandles.get(kind === "staff" ? "staff" : "robot") ?? [];
     return this.handles.get(prop) ?? [];
   }
 
@@ -150,17 +158,16 @@ export class GraspContacts {
   /** Signed surface readings in the kitchen frame. A positive gap is still air between lining and steel. */
   pinchWitnesses(worker: string, prop: string, fleet: GraspFleet, withinM: number): {index: ContactPoint; thumb: ContactPoint} | null {
     if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return null;
-    const hand = this.hand(worker, fleet);
-    if (hand.kind !== "optimus") return null;
-    const handle = this.handleOf(prop);
+    const hand = this.hand(worker, fleet, prop);
+    if (hand.kind !== "optimus" && !(hand.kind === "staff" && prop === "produce")) return null;
+    const handle = this.handleOf(prop, hand.kind);
     if (!handle.length) return null;
-    const contacts = (joint: string) => {
-      const pad = hand.selectors.find(s => s.link === hand.side + joint);
-      return pad ? this.world.gapsBetween(pad, { agent: prop, shape: handle }, withinM)
-        .filter(c => c.gap_m >= -this.give - GRASP_SURFACE_TOLERANCE_M) : [];
-    };
-    const thumbs = contacts(".hand.thumb.ip");
-    for (const index of contacts(".hand.index.pip")) {
+    const contacts = (links: readonly string[]) => hand.selectors.filter(s => typeof s.link === "string" && links.includes(s.link))
+      .flatMap(pad => this.world.gapsBetween(pad, {agent:prop,shape:handle}, withinM))
+      .filter(c => c.gap_m >= -this.give-GRASP_SURFACE_TOLERANCE_M);
+    const staff=hand.kind==="staff";
+    const thumbs = contacts(staff ? workingThumb : [hand.side+".hand.thumb.ip"]);
+    for (const index of contacts(staff ? workingIndex : [hand.side+".hand.index.pip"])) {
       const thumb = thumbs.find(t => t.b.shape === index.b.shape &&
         t.normal[0] * index.normal[0] + t.normal[1] * index.normal[1] + t.normal[2] * index.normal[2] < -0.5);
       if (thumb) return {index, thumb};
@@ -175,8 +182,8 @@ export class GraspContacts {
       const fixed = prop && isFixedStaffControl(prop);
       return {
         kind: "staff",
-        side: fixed ? "right" : undefined,
-        selectors: (fixed ? controlIndex : staffHandLinks)
+        side: fixed || prop === "produce" ? "right" : undefined,
+        selectors: (fixed ? controlIndex : prop === "produce" ? [...workingThumb, ...workingIndex] : staffHandLinks)
           .map((link) => ({ agent: worker, link })),
         legacy: staffHandLinks,
       };
@@ -219,11 +226,12 @@ export class GraspContacts {
     this.pairs = [];
     for (const { worker, prop } of wanted.values()) {
       if (!this.world.hasAgent(prop)) continue;
-      const hand = this.hand(worker, fleet, prop), handles = this.handleOf(prop);
+      const hand = this.hand(worker, fleet, prop), handles = this.handleOf(prop, hand.kind);
       const requested = Boolean(this.options.enforce?.(hand.kind, worker, prop));
       const enforced = requested && handles.length > 0 && hand.selectors.length > 0;
       const held = holders.get(prop) === worker;
       this.pairs.push({ worker, prop, hand, handles, enforced, held });
+      if (held && hand.kind === "staff" && prop === "produce") sweep.add(worker);
       if (enforced) {
         const key = ["give", worker, prop, hand.side ?? "", handles.join(",")].join("|");
         keep.add(key);
@@ -238,7 +246,7 @@ export class GraspContacts {
           this.rules.set(key, rules);
         }
         if (held) sweep.add(worker);
-      } else if (!(requested && hand.kind === "staff" && isFixedStaffControl(prop))) {
+      } else if (!(requested && hand.kind === "staff" && (isFixedStaffControl(prop) || prop === "produce"))) {
         for (const link of hand.legacy) {
           const key = ["exempt", worker, prop, link].join("|");
           keep.add(key);

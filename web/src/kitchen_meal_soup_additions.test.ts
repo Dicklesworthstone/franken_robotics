@@ -5,7 +5,7 @@ import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
-import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
+import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { StockpotInlet } from "./kitchen/meal_pot_filler";
@@ -17,7 +17,7 @@ import {
   minestroneIngredients as recipe,
 } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
-import { planarPose } from "./kitchen/spatial_contacts";
+import { meshSolids, planarPose, solidGap, type RigidPose } from "./kitchen/spatial_contacts";
 
 const dir = new URL("../static/kitchen/", import.meta.url);
 const file = (p: string) => Bun.file(new URL(p, dir));
@@ -38,10 +38,42 @@ const { createKitchenMovers, addRichKitchenProps }: {
   addRichKitchenProps: (s: Scene, w: number, d: number, h: number) => Group;
 } = await import(new URL("kitchen_scene.mjs", dir).href);
 
+test("the soiled table supports both totes and leaves room for the returning vegetable pan", async () => {
+  const bounds = manifest.fixtures.find((f: { fixture_id: string }) => f.fixture_id === st["dish-return"].fixture).world_aabb_m;
+  const room = manifest.room_shell;
+  const equipment = addRichKitchenProps(new Scene(), room.width_m, room.depth_m, room.ceiling_height_m);
+  const totes = ["soiled-tote-blue", "soiled-tote-steel"].map(id => equipment.getObjectByName(id) as Mesh);
+  const props = await MealProps.load(st, id => model("meal/" + id + ".glb"));
+  const batch = new KitchenMealService(st, lab, "human", "minestrone", "pass");
+  props.update(batch);
+  const bin = props.cargo.get("produce")!, solids = visibleSolids(bin);
+  // First refused forward movement with the two totes at their old depth on this table.
+  const handApproach: RigidPose = {
+    p: [9.937801471885999, 18.828586762133263, 1.0772470956152989],
+    q: [-.005657114777585155, .0058345152870154845, .7070827097528021, .7070841513231599],
+  };
+  for (const tote of totes) {
+    expect(tote).toBeInstanceOf(Mesh);
+    const box = new Box3().setFromObject(tote, true);
+    expect(box.min.x).toBeGreaterThan(bounds.min_m[0]);
+    expect(box.max.x).toBeLessThan(bounds.max_m[0]);
+    expect(-box.min.z).toBeLessThan(bounds.max_m[1]);
+    expect(-box.max.z - bounds.min_m[1]).toBeGreaterThan(.33);
+    expect(box.min.y).toBeCloseTo(bounds.max_m[2], 6);
+    const gaps = () => Math.min(...meshSolids(tote).flatMap(b => solids.map(a => solidGap(a, handApproach, b, null).gap)));
+    expect(gaps()).toBeGreaterThan(.10);
+    if (tote === totes[0]) {
+      tote.position.z = -19.12;
+      tote.updateWorldMatrix(true, false);
+      expect(gaps()).toBeLessThan(-.001);
+    }
+  }
+});
+
 async function transfer(
   job: "soup-water" | "broth" | "beans-in",
   preset: "p50" | "p95",
-  fault?: "lid" | "parked-lid" | "no-rest" | "lost-rest",
+  fault?: "lid" | "parked-lid" | "no-rest" | "lost-rest" | "tray-on-rack",
   sameRoom?: { props?: MealProps; batch?: KitchenMealService },
 ) {
   const covered = fault === "lid", first = job === "soup-water";
@@ -62,16 +94,22 @@ async function transfer(
     sameRoom.props = props;
     sameRoom.batch = b;
   }
-  // These transforms are the two-cook cold-start deposits, including the 0.74° tilt of the returned produce tray.
+  // The two cooks deposit these pantry carriers on the ranges during a cold start.
   if (!first) {
     props.accept("base", planarPose(14.557403, 7.825395, 0, 0.914375));
     props.accept("beans", planarPose(14.560291, 8.563998, 0, 0.914375));
     props.accept("dry-pasta", planarPose(14.560326, 9.533988, 0, 0.914375));
     props.vegetablePour.stockEmpty();
-    props.accept("produce", {
-      p: [14.39514118382406, 8.192999999996072, 1.258487926709856],
-      q: [6.584732759051802e-13, 0.006420843260980757, -1.0254960032193836e-10, 0.9999793861734438],
-    });
+    if (fault === "tray-on-rack") {
+      // Actual transform immediately after the P50 released the upright GN onto its bearings.
+      b.lots.produce.at = "soup";
+      props.accept("produce", {
+        p: [14.374487011495024, 8.193030278772667, 1.2591524858122605],
+        q: [0.00012544110403744924, 0.00812580954555345, -0.0000010194467238320779, 0.999966977196107],
+      });
+    } else {
+      expect(b.lots.produce.at).toBe("dish-return");
+    }
   }
   props.update(b);
   const removeSaddle = () => {
@@ -101,6 +139,7 @@ async function transfer(
   let receipt = adds.snapshot()[keyForJob];
   let handAwayFrames = 0, remainingWithHandAway: number | null = null;
   let unsupportedFrames = 0;
+  let blockedTrayFrames = 0;
   let retainedAtLoss: number | null = null;
   let airborneAtLoss = 0, receivedAtLoss = 0;
   let bearingTouches = 0, maximumWeightN = 0, minimumGapM = Infinity, minimumNormalZ = 1;
@@ -158,6 +197,11 @@ async function transfer(
       [],
     );
     const r = contacts.last!.agents.get(worker.id)!;
+    if (fault === "tray-on-rack" && r.fraction === 0 && r.contacts.some(c =>
+      c.a.link === "ring_02_L" && c.b.fixture === "vessel:produce" && c.gap_m >= 0 && c.gap_m < .0015)) {
+      expect(contacts.world.restingSupport("produce", null, "vessel:soup-tipping-rest", .002, .88)).not.toBeNull();
+      if (++blockedTrayFrames === 24) break;
+    }
     for (const c of r.touches) {
       if (c.a.agent === plan.toolId && c.b.fixture === "vessel:soup-addition-tipping-rest" && c.compliant) {
         expect(c.gap_m).toBeGreaterThanOrEqual(-0.000451);
@@ -271,6 +315,15 @@ async function transfer(
     // A cook holding an already tilted, supported tin can stop moving. The
     // independent kitchen clock still carries the falling food and stove heat.
     b.advance(dt, [worker], "measured");
+  }
+  if (fault === "tray-on-rack") {
+    expect(blockedTrayFrames).toBe(24);
+    expect(receipt.phase).toBe("valve");
+    expect(receipt.remainingDose).toEqual(dose);
+    expect(receipt.received.waterKg).toBe(0);
+    expect(receipt.flowKgS).toBe(0);
+    expect(receipt.complete).toBe(false);
+    return;
   }
   if (fault === "no-rest") {
     expect(unsupportedFrames).toBe(24);
@@ -390,6 +443,8 @@ for (const job of ["broth", "beans-in"] as const) {
     );
   }
 }
+test("the P50 cannot open the broth tap with the empty GN still resting beside it", () =>
+  transfer("broth", "p50", "tray-on-rack"), 120_000);
 test(
   "the closed stockpot rejects metered water and keeps the broth step open",
   () => transfer("broth", "p50", "lid"),

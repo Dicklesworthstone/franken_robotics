@@ -50,11 +50,14 @@ export class MealRinse {
     const flange=new Mesh(new CylinderGeometry(0.032,0.037,0.012,18),steel);flange.position.set(0.32,flangeY+0.006,0.229);
     flange.rotation.x=-Math.atan(drainboardSlope);this.plumbing.add(flange);
     pipe(this.plumbing,top,v(0.082,0.335,0.229),0.012);
-    pipe(this.plumbing,v(0.082,0.335,0.229),v(-0.005,0.335,0),0.012);
+    const rose=v(-0.045,0.318,-0.102);
+    pipe(this.plumbing,v(0.082,0.335,0.229),rose.clone().add(v(0,0.017,0)),0.012);
     this.head=new Mesh(new CylinderGeometry(0.015,0.029,0.034,20),rubber);
-    this.head.name="spray rose";this.head.position.set(-0.005,0.318,0);this.plumbing.add(this.head);
+    this.head.name="spray rose";this.head.position.copy(rose);this.plumbing.add(this.head);
     // A paddle lever opens this pressurized branch without moving the hand into the loaded dish.
-    const valve=v(-0.048,0.145,0.229);
+    // The lever is mounted outboard of the 325 mm GN pan's long rim.
+    // Its feed connects back to the measured faucet stand on the drainboard.
+    const valve=v(-0.048,0.145,0.287);
     pipe(this.plumbing,tapStand,valve,0.011);this.trigger.position.copy(valve);
     pipe(this.trigger,v(0,0,0),v(-0.040,-0.004,0),0.009);
     this.lever=new Mesh(new SphereGeometry(0.019,12,8),cold);this.lever.scale.set(0.86,0.86,1.18);
@@ -64,7 +67,7 @@ export class MealRinse {
     const stream=(r:number)=>{const m=new Mesh(new CylinderGeometry(r,r,1,6),water);this.spray.add(m);return m;};
     for(let i=0;i<7;i++){
       const a=2*Math.PI*i/6;
-      this.jets.push({water:stream(jetRadius),offset:i===6?v(0,0,0):v(0.048*Math.cos(a),0,0.063*Math.sin(a))});
+      this.jets.push({water:stream(jetRadius),offset:i===6?v(0,0,0):v(0.0432*Math.cos(a),0,0.0567*Math.sin(a))});
     }
     // The runoff first crosses the drainboard channel, then falls into the existing basin and drains.
     this.runoff=stream(0.0035);
@@ -134,22 +137,24 @@ export class MealRinse {
     }
   }
   /** Fraction of the seven fixed shower streams intercepted by the actual food and tray. */
-  exposure(tray:Object3D) {
+  exposure(tray:Object3D,obstructions:Object3D[] = []) {
     let caught=0;
     for(const jet of this.jets) {
       if(!jet.stop){jet.water.visible=false;continue;}
       this.aim(jet.offset);
       this.ray.far=this.from.distanceTo(jet.stop);
-      const hit=tray.visible ? this.ray.intersectObject(tray,true)[0] : undefined;
-      if(hit)caught++;
+      const food=tray.visible ? this.ray.intersectObject(tray,true)[0] : undefined;
+      const steel=tray.visible ? this.ray.intersectObjects(obstructions,true)[0] : undefined;
+      const hit=steel&&(!food||steel.distance<=food.distance)?steel:food;
+      if(food&&hit===food)caught++;
       jet.water.visible=true;
       connect(jet.water,this.spray.worldToLocal(this.from),this.spray.worldToLocal(this.endpoint.copy(hit?.point??jet.stop)));
     }
     return caught/this.jets.length;
   }
-  update(open:boolean,tray:Object3D,flowFraction=1){
+  update(open:boolean,tray:Object3D,flowFraction=1,obstructions:Object3D[] = []){
     this.spray.visible=open;if(!open)return;
-    const fraction=this.exposure(tray);
+    const fraction=this.exposure(tray,obstructions);
     const width=Math.sqrt(flowFraction);
     for(const jet of this.jets)jet.water.scale.x=jet.water.scale.z=width;
     for(const part of this.spray.children.slice(this.jets.length))part.visible=fraction>0;

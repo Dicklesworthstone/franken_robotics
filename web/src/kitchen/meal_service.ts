@@ -88,6 +88,7 @@ export type Station =
   | "cooler"
   | "pantry"
   | "sink"
+  | "dish-return"
   | "board"
   | "soup"
   | "pasta"
@@ -116,6 +117,7 @@ export interface MealDock {
   work: [number, number, number];
   yaw: number;
   fixture: string;
+  supportingFixture?: string;
 }
 export type MealStations = Record<Station, MealDock>;
 export interface FixtureRow {
@@ -167,12 +169,13 @@ export function mealStations(fixtures: FixtureRow[]): MealStations {
     stance[0] += offset * lateral[0];
     stance[1] += offset * lateral[1];
     const approach: FloorPoint = [stance[0], stance[1]];
-    return { approach, work, fixture: id, yaw: Math.atan2(normal[1], normal[0]) };
+    return { approach, work, fixture: id, supportingFixture: supportingId, yaw: Math.atan2(normal[1], normal[0]) };
   }
   return {
     cooler: dock("walkin-cooler-14x16", "handle_pull"),
     pantry: dock("shelving-pack-1", "pan_seat_mid"),
     sink: dock("veg-sink-prep-1", "grip_R"),
+    "dish-return": dock("dish-soiled-table", "pan_seat_center"),
     board: dock("board-prep-1", "pan_seat_board", "preptable-prep-3"),
     soup: dock("range-6b-1", "pan_seat_front_center"),
     pasta: dock("range-6b-2", "pan_seat_front_center"),
@@ -293,6 +296,16 @@ const soupJobs = [
     after: ["knife", "soup-water"],
   },
   {
+    id: "return-veg-tray",
+    label: "Take the empty vegetable tray to the soiled-dish table",
+    from: "soup",
+    to: "dish-return",
+    role: "chef",
+    seconds: 8,
+    cargo: "produce",
+    after: ["load-veg"],
+  },
+  {
     id: "beans",
     label: "Drain and stage great northern beans",
     from: "pantry",
@@ -327,7 +340,7 @@ const soupJobs = [
     to: "soup",
     role: "chef",
     seconds: 28,
-    after: ["load-veg", "base"],
+    after: ["return-veg-tray", "base"],
   },
   {
     id: "beans-in",
@@ -558,6 +571,7 @@ export class KitchenMealService {
         this.lots[id] = lot("in-pot", 0);
       }
       this.lots["soup-pan"] = lot("pass", this.soup.contentsKg);
+      this.lots.produce = lot("dish-return", 0);
       this.lots["pasta-pan"] = lot("pass", this.pasta.contentsKg);
       if (menu === "soup-and-broccoli") {
         this.side.stockPreparedPan(temp);

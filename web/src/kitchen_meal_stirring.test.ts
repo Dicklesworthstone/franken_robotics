@@ -70,17 +70,7 @@ for (
         props.pastaPour.stockEmpty();
       } else {
         props.vegetablePour.stockEmpty();
-        // The cold-start human shift returned this tray after all 96 pieces
-        // crossed the rim. The accepted pose retains the 0.74 degree residual tilt.
-        props.accept(
-          "produce",
-          preset === "p50"
-            ? {
-              p: [14.39514118382406, 8.192999999996072, 1.258487926709856],
-              q: [6.584732759051802e-13, 0.006420843260980757, -1.0254960032193836e-10, 0.9999793861734438],
-            }
-            : props.vegetablePour.parkedPose(),
-        );
+        expect(b.lots.produce).toMatchObject({at:"dish-return",kg:0,holder:null});
         // The physical pour returns independent empty cans to the original trays.
         // Keep each shell and its raised handle at the accepted set-down pose.
         for (

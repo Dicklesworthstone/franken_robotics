@@ -158,6 +158,11 @@ const boardTrip = {worker: "", opposedAtSink: false, carriedTicks: 0, opposedTic
   support: null as RestingSupport | null};
 let sinkSource: Vector3 | undefined;
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
+const checkEmptyReturn = values.opening === "storage" && (values.job === "return-veg-tray" || values.complete);
+const emptyReturn = { worker: "", heldTicks: 0, travelM: 0, pathLengthM: 0, maxStepM: 0, kg: 0, minBodyGapM: .20,
+  origin: undefined as Vector3 | undefined, rack: null as RestingSupport | null,
+  drainboard: null as RestingSupport | null, handClear: false };
+let previousReturnPosition: Vector3 | undefined;
 const pantryTrips = ([
   { job: "beans", prop: "beans", station: "soup" },
   { job: "dry", prop: "dry-pasta", station: "pasta" },
@@ -315,6 +320,41 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  if (checkEmptyReturn && batch.completed.has("load-veg") && !emptyReturn.handClear) {
+    const lot = batch.lots.produce;
+    if (!lot.holder && lot.at === "soup" && !emptyReturn.rack) {
+      emptyReturn.rack = contacts.world.restingSupport("produce", null, "vessel:soup-tipping-rest", .002, .88);
+      if (emptyReturn.rack) emptyReturn.origin = produce.getWorldPosition(new Vector3());
+    }
+    if (lot.holder && batch.assignments.get(lot.holder)?.id === "return-veg-tray" &&
+        contacts.last?.agents.get(lot.holder)?.carried.produce) {
+      assert(emptyReturn.origin, "The dirty pan must first be supported by its range rack");
+      assert.equal(lot.kg, 0, "The return trip must leave all diced vegetables in the kettle");
+      const load = props.loadFor(batch, lot.holder);
+      assert(load && load.kg > 0, "The empty steel pan and cutting insert still weigh on the cook");
+      emptyReturn.worker = lot.holder;
+      emptyReturn.kg = load.kg;
+      produce.getWorldPosition(trayPosition);
+      const stepM = (previousReturnPosition ?? emptyReturn.origin).distanceTo(trayPosition);
+      emptyReturn.pathLengthM += stepM;
+      emptyReturn.maxStepM = Math.max(emptyReturn.maxStepM, stepM);
+      (previousReturnPosition ??= new Vector3()).copy(trayPosition);
+      emptyReturn.travelM = Math.max(emptyReturn.travelM, emptyReturn.origin.distanceTo(trayPosition));
+      for (const link of ["torso_upper", "torso_lower", "forearm_R", "forearm_L"]) {
+        for (const gap of contacts.world.gapsBetween({agent:lot.holder,link}, {agent:"produce"}, .20)) {
+          emptyReturn.minBodyGapM = Math.min(emptyReturn.minBodyGapM, gap.gap_m);
+        }
+      }
+      assert(emptyReturn.minBodyGapM >= -1e-6, "The upright GN entered the cook while it was being returned");
+      emptyReturn.heldTicks++;
+    }
+    if (emptyReturn.heldTicks && !lot.holder && lot.at === "dish-return") {
+      const sink = "fx_" + stations["dish-return"].fixture.replaceAll("-", "_");
+      emptyReturn.drainboard = contacts.world.restingSupport("produce", null, sink, .002, .88);
+      emptyReturn.handClear = Boolean(emptyReturn.drainboard &&
+        !contacts.world.gapsBetween({agent:emptyReturn.worker}, {agent:"produce"}, .012).length);
+    }
+  }
   if (checkProduce && !produceTrip.departureGapM) {
     const carrier = packet.robots.find(r => r.archetype_id === "optimus");
     if (carrier) {
@@ -606,6 +646,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       (values.job !== "wash" || !checkRinse || washed.returned) &&
       (!checkBoard || boardTrip.support && !witness.releases.some(r => r.id === boardTrip.worker && r.object === "produce")) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
+      (values.job !== "return-veg-tray" || emptyReturn.handClear) &&
       (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
       (values.job !== "pasta-pass" || !witness.releases.some(release => release.object === "pasta-pan")) &&
       (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
@@ -643,6 +684,7 @@ console.log(
     carrotCuts: final.carrotCuts,
     vegetableTransfer: final.vegetableTransfer,
     trayReleaseM,
+    emptyTrayReturn: checkEmptyReturn ? emptyReturn : undefined,
     minSoupFreeboardKg,
     maxSoupGripErrorM,
     hotPanTrips: trips.map(({ first: _first, gripToPan: _gripToPan, pickupChassis: _pickupChassis, ...trip }) => trip),
@@ -764,6 +806,12 @@ if (values.job === "load-veg" || values.complete && values.opening === "storage"
       poured.spilledTotalKg < 1e-9,
     "The accepted carrier did not empty into the soup pot and return to its rest",
   );
+}
+if (checkEmptyReturn) {
+  assert(emptyReturn.rack && emptyReturn.drainboard && emptyReturn.handClear &&
+    emptyReturn.heldTicks > 30 && emptyReturn.travelM > 10 && emptyReturn.kg > 0,
+    "The original empty GN must cross the kitchen in the cook's grip and rest on the soiled-dish table");
+  assert(final.history.some(h => h.id === "return-veg-tray" && h.worker === emptyReturn.worker));
 }
 if (values.job === "soup-water" || values.complete && values.opening === "storage") {
   const water = final.soupAdditions.firstWater;

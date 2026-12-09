@@ -34,8 +34,8 @@ const utensilOf=(job:MealAssignment["id"]):WorkToolId|null=>job==="knife"?"prep-
 const isHeld=(s:Step)=>s!=="pickup"&&s!=="clear"&&s!=="pan"&&s!=="done";
 const atDish=(s:Step)=>s==="over-bowl"||s==="pour"||s==="lift-pour";
 const useOf=(s:Slot):UtensilUse=>s.id==="prep-knife"?"chop":s.hold&&atDish(s.hold.step)?"pour":"scoop";
-// A diagonal right-handed draw brings the heel clear of the near transport bar.
-const cuttingYaw=-0.61;
+// Draw the blade diagonally across the exposed carrot, past the free end of the steel yoke.
+const cuttingYaw=-1.05;
 
 /** Custody advances only from the accepted cook and the accepted transform returned by the contact solver. */
 export class MealToolsWork {
@@ -101,12 +101,17 @@ export class MealToolsWork {
       target.copy(toThree(s.accepted));target.y=travelY;
     }
     if(h.step==="lift-cut"){
-      // Lift the accepted edge clear of the entire carrot row before turning it flat for the rack.
-      target.copy(toThree(s.accepted));target.y+=0.10;
+      // Withdraw the edge toward the open aisle as it rises. Straight up
+      // catches the underside of the steel yoke after a successful rock cut.
+      target.copy(toThree(s.accepted));target.y+=0.075;
+      target.addScaledVector(new Vector3(Math.cos(h.frame!.root.yaw),0,-Math.sin(h.frame!.root.yaw)),-0.12);
     }
     if(h.step==="over-board"){
       const above=this.geometry.foodPoint(a.id,h.component,h.ordinal,false);
-      above.y+=0.14;
+      // Lower the knife on the aisle side before tipping the edge into the row.
+      // Rolling over the centre of the bin sweeps the blade through its fixed handle.
+      above.y+=0.095;
+      above.addScaledVector(new Vector3(Math.cos(h.frame!.root.yaw),0,-Math.sin(h.frame!.root.yaw)),-0.090);
       s.tool.pinchForWorkPoint(above,s.tool.heldPose(h.frame!,"chop",undefined,undefined,cuttingYaw),target,"blade_belly");
     }
     if(h.step==="work"||h.step==="scoop"||h.step==="pour"||h.step==="over-pan"||h.step==="over-bowl"){

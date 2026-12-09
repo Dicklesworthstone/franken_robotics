@@ -9,6 +9,7 @@ export const HANDLE_TOLERANCE_M = 0.012;
 /** A grip asked to open by more than this first opens about what it holds, before it moves (see `set`). */
 const OPEN_FIRST_M = 0.001;
 export type WorkToolKind = "pinch" | "palm-support";
+type SurfaceStep = {contact: ContactPoint; travelM: number};
 export interface WorkGripOptions {
   precision?: "approach" | "carry";
   /** On a released target, drive the working joints back to the current gait at their motor rates. */
@@ -19,6 +20,8 @@ export interface WorkGripOptions {
   attitude?: Quaternion;
   /** Measured contacts between two links of this robot at the last accepted step. */
   selfContacts?: readonly ContactPoint[];
+  /** Surface-normal travel requested at the accepted shell and two linings of an unloaded pinch. */
+  seatContacts?: readonly [SurfaceStep, SurfaceStep, SurfaceStep];
 }
 export interface WorkGripSnapshot {
   readonly rig: symbol;
@@ -56,6 +59,50 @@ function motorAngle(drive: Drive, pose = drive.posed.node.quaternion) {
 function slew(drive: Drive, desired: number, dt: number) {
   drive.angle += MathUtils.clamp(desired - drive.angle, -drive.speed * dt, drive.speed * dt);
   apply(drive, drive.angle);
+}
+
+/** Differential wrist motion at measured material points. Orthogonalize each contact row
+ * against the preceding rows so seating one lining preserves the rigid clearance and the
+ * other lining's support. Scale the whole step to the first actual motor limit. */
+function seatFingertips(arm: Drive[], contacts: NonNullable<WorkGripOptions["seatContacts"]>, dt: number) {
+  const delta = arm.map(() => 0), basis: number[][] = [];
+  const dot = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * b[i]!, 0);
+  const rows = contacts.map(({contact, travelM}) => {
+    const [x, y, z] = contact.point, [nx, ny, nz] = contact.normal;
+    return {point: new Vector3(x, z, -y), normal: new Vector3(nx, nz, -ny), travelM};
+  });
+  // The two local surface normals on the bar also measure its axial direction.
+  // Keep the material grasp centre at its axial station while the wrist rolls.
+  const along = new Vector3().crossVectors(rows[0]!.normal, rows[2]!.normal);
+  if (along.lengthSq() > 1e-8) rows.push({
+    point: rows[1]!.point.clone().lerp(rows[2]!.point, .5), normal: along.normalize(), travelM: 0,
+  });
+  for (const {point, normal, travelM} of rows) {
+    const row = arm.map(drive => {
+      drive.posed.node.getWorldPosition(origin);
+      axis.copy(drive.axis).applyQuaternion(drive.posed.node.getWorldQuaternion(rotation));
+      return normal.dot(cross.crossVectors(axis, aim.subVectors(point, origin)));
+    });
+    const free = row.slice();
+    for (const q of basis) {
+      const coefficient = dot(free, q);
+      for (let i = 0; i < free.length; i++) free[i] = free[i]! - coefficient * q[i]!;
+    }
+    const norm = Math.sqrt(dot(free, free));
+    if (norm < 1e-7) return;
+    const q = free.map(x => x / norm), correction = (travelM - dot(row, delta)) / norm;
+    for (let i = 0; i < delta.length; i++) delta[i] = delta[i]! + correction * q[i]!;
+    basis.push(q);
+  }
+  let fraction = 1;
+  for (const [i, d] of arm.entries()) {
+    const angle = delta[i]!, room = angle > 0 ? d.high - d.angle : d.angle - d.low;
+    if (angle) fraction = Math.min(fraction, Math.max(0, room) / Math.abs(angle), dt * d.speed / Math.abs(angle));
+  }
+  for (const [i, d] of arm.entries()) {
+    d.angle += delta[i]! * fraction;
+    apply(d, d.angle);
+  }
 }
 
 const g1Limits = new Map(G1_JOINTS.filter(j => j.limit).map(j => {
@@ -369,6 +416,10 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         targetAttitude.multiplyQuaternions(rootAttitude, carryAttitude);
       } else carryAttitude = undefined;
       const step = Math.min(dt, 0.15);
+      if (options?.seatContacts?.length) {
+        seatFingertips(hand.arm, options.seatContacts, step);
+        return false;
+      }
       const below = (link: Object3D, joint: Object3D) => {
         for (let p: Object3D | null = link; p; p = p.parent) if (p === joint) return 1;
         return 0;

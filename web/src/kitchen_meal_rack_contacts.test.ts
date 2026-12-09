@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, Mesh, Object3D, Quaternion, Raycaster, Triangle, Vector3 } from "three";
+import { Box3, CylinderGeometry, Mesh, Quaternion, Raycaster, Triangle, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController } from "./kitchen/lie_fleet";
@@ -211,27 +211,41 @@ test("the 154 mm cook bail clears the original robot pickup and both grips follo
     const low = props.targetFor(batch, task, new Vector3(), "humanoid");
     expect(high.distanceTo(props.cargoGripWorld("produce", new Vector3(), "cook")!)).toBeLessThan(1e-9);
     expect(low.distanceTo(props.cargoGripWorld("produce", new Vector3())!)).toBeLessThan(1e-9);
-    // The sink pitches the entire tray toward its drain. The welded bars keep
-    // their 72 mm separation along the tray's own vertical at both stations.
+    // The pitched sink keeps the two bars at the same offsets in pan space.
     const cookBail = tray.worldToLocal(high.clone()), robotBar = tray.worldToLocal(low.clone());
-    expect(cookBail.y - robotBar.y).toBeCloseTo(0.072, 8);
+    expect(robotBar.distanceTo(new Vector3(0,.132,0))).toBeLessThan(1e-9);
+    const originalRimZ = .1585;
+    expect(cookBail.distanceTo(new Vector3(.027,.154,originalRimZ + .05))).toBeLessThan(1e-9);
+    const welds = tray.children.filter(n => n.name === "welded bail support");
+    expect(welds).toHaveLength(2);
+    const ends = welds.map(tube => {
+      if (!(tube instanceof Mesh && tube.geometry instanceof CylinderGeometry)) throw new Error("Missing cylindrical cook-bail weld");
+      return [-1, 1].map(sign => tray.worldToLocal(tube.localToWorld(new Vector3(0, sign * tube.geometry.parameters.height / 2, 0))));
+    });
+    const foot = ends[0]![0]!;
+    expect(foot.y).toBeCloseTo(.037, 8);
+    expect(foot.z).toBeCloseTo(originalRimZ, 8);
+    expect(ends[0]![1]!.distanceTo(ends[1]![0]!)).toBeLessThan(1e-8);
+    expect(ends[1]![1]!.distanceTo(cookBail)).toBeCloseTo(.006, 8);
+    expect(cookBail.distanceTo(robotBar)).toBeGreaterThan(.16);
     for (const v of [high, low]) {
       const witness: SolidShape = { kind: "sphere", c: [v.x, -v.z, v.y], r: 0.002 };
       expect(clearance([witness], null, metal, pose)).toBeLessThan(-0.001);
     }
-    const approach: SolidShape = { kind: "sphere", c: [low.x, -low.z, high.y], r: 0.023 };
+    // A vertical descent would strike the new permanent yoke. The actual
+    // hand approaches its free end along the axis of the round bar.
+    const blockedAbove = tray.localToWorld(robotBar.clone().add(new Vector3(0,.022,0)));
+    const blocked: SolidShape = {kind:"sphere",c:[blockedAbove.x,-blockedAbove.z,blockedAbove.y],r:.023};
+    expect(clearance([blocked],null,metal,pose)).toBeLessThan(0);
+    const open = tray.localToWorld(robotBar.clone().add(new Vector3(0,0,-.128)));
+    const approach: SolidShape = { kind: "sphere", c: [open.x,-open.z,open.y], r: 0.023 };
     expect(clearance([approach], null, metal, pose)).toBeGreaterThan(0.027);
-    const legs: Object3D[] = [];
-    tray.traverse((n) => {
-      if (n.name === "welded bail support") legs.push(n);
-    });
-    expect(legs).toHaveLength(2);
     const wall = tray.getObjectByName("prep-board-insert")!.parent!;
-    const foodTray = visibleSolids(wall), wallPose = kitchenLocalPoseFromThreeMatrix(wall.matrixWorld);
-    for (const leg of legs) {
-      expect(
-        clearance(visibleSolids(leg), kitchenLocalPoseFromThreeMatrix(leg.matrixWorld), foodTray, wallPose),
-      ).toBeLessThan(0.001);
+    const assembly = [wall, ...welds, tray.getObjectByName("cook bail")!];
+    for (let i = 1; i < assembly.length; i++) {
+      const a = assembly[i - 1]!, b = assembly[i]!;
+      expect(clearance(visibleSolids(a), kitchenLocalPoseFromThreeMatrix(a.matrixWorld),
+        visibleSolids(b), kitchenLocalPoseFromThreeMatrix(b.matrixWorld))).toBeLessThan(.001);
     }
   }
 });

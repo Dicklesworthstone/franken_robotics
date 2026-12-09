@@ -2,7 +2,7 @@ import { escape, host, origin, repo } from "../layout";
 import type { Station } from "./meal_service";
 
 const stationNames = {
-  cooler: "Walk-in cooler", freezer: "Freezer", pantry: "Pantry", sink: "Produce sink",
+  cooler: "Walk-in cooler", freezer: "Freezer", pantry: "Pantry", sink: "Produce sink", "dish-return": "Soiled-dish table",
   board: "Cutting board", soup: "Soup range", pasta: "Pasta range", combi: "Combi oven",
   warmer: "Hot holding cabinet", pass: "Serving table",
 } satisfies Record<Station, string>;

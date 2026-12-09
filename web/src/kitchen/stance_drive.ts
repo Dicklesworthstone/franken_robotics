@@ -5,7 +5,7 @@ import {G1_GAIT, g1Legs, solve6} from "../figures/g1";
 import {OPTIMUS_GAIT} from "../figures/optimus";
 import {meshesReady, solid} from "../figures/three-kit";
 import {SOLE_FLOOR_MARGIN_M} from "./sole_contact";
-import {solidGap, type RigidPose, type SolidShape} from "./spatial_contacts";
+import {bodyLinkShapes, rigidLinkClearance, solidGap, type RigidPose, type SolidShape} from "./spatial_contacts";
 import {drivePaws, nominalPawAngles, quadStanceRig} from "./quad_stance";
 
 export type LegAngles = MotorAngles;
@@ -290,7 +290,68 @@ function reach(chain: Leg, pelvis: Frame, goal: Frame, old: number[], seed: numb
   return q;
 }
 
-const rigs = new Map<string, {body: Body; gait: Step; chains: Leg[]; surfaces?: SoleSurface[][]}>();
+function kneeHousings(chains: Leg[]) {
+  const legs = chains.map(leg => {
+    const knee = leg.findIndex(j => j.link.name.endsWith(".knee"));
+    return {leg, chain: leg.slice(0, knee + 1), pitchIndex: leg.findIndex(j => j.link.name.endsWith(".hip.pitch")),
+      shapes: bodyLinkShapes(leg[knee]!.link)};
+  });
+  // Use the fitted kitchen's 1.5 mm running clearance on every solid of the hinge and shin.
+  return {legs, clear: rigidLinkClearance(legs[0]!.shapes, legs[1]!.shapes, .0015)};
+}
+type KneeHousings = ReturnType<typeof kneeHousings>;
+
+/** A swing knee can run into the supporting shin while the yawed pelvis passes over the stance foot.
+ * Trim the swing hip's pitch within its actual motor travel and leave the load-bearing leg commanded as before. */
+function clearSwingKnee(knees: KneeHousings, soles: SoleSurface[][], gait: Step, previous: LegSample, next: LegSample,
+  from: Frame, to: Frame, dt: number, motors: Record<string, number>) {
+  const u = next.time / gait.period, leftPhase = u - Math.floor(u), rightPhase = (u + .5) % 1;
+  const side = leftPhase >= gait.duty ? 0 : rightPhase >= gait.duty ? 1 : -1;
+  if (side < 0) return;
+  const swing = knees.legs[side]!, stance = knees.legs[1 - side]!;
+  const pose = (f: Frame): RigidPose => ({p: f.p.toArray(), q: f.q.toArray()});
+  // Relative housing clearance is independent of the translation and turn of their shared pelvis.
+  const pelvisFrame = frame();
+  const stancePose = pose(forward(stance.chain, pelvisFrame, stance.chain.map(j => motors[j.link.name]!), frame()));
+  const target = swing.chain.map(j => motors[j.link.name]!);
+  const index = swing.pitchIndex, pitch = swing.chain[index]!;
+  const kneeClear = (angle: number) => {
+    target[index] = angle;
+    const moving = pose(forward(swing.chain, pelvisFrame, target, frame()));
+    return side === 0 ? knees.clear(moving, stancePose) : knees.clear(stancePose, moving);
+  };
+  const desired = target[index]!;
+  if (kneeClear(desired)) return;
+  // A scheduled swing still belongs to the floor until its actual heel and toe have lifted.
+  const shoe = soles[side]!, ankle = frame();
+  const before = forward(swing.leg, from, angles(swing.leg, previous), ankle);
+  if (shoeSupport(shoe, before, previous, up, -1).y <= 0) return;
+  const legTarget = swing.leg.map(j => motors[j.link.name]!);
+  const safe = (angle: number) => {
+    if (!kneeClear(angle)) return false;
+    legTarget[index] = angle;
+    return shoeSupport(shoe, forward(swing.leg, to, legTarget, ankle), next, up, -1).y >= 0;
+  };
+  const old = angles(swing.chain, previous)[index]!, [lo, hi, rate] = pitch.band;
+  const alternatives = [Math.max(lo, old - rate * dt), Math.min(hi, old + rate * dt)];
+  let best = desired, distance = Infinity;
+  for (const limit of alternatives) {
+    if (!safe(limit)) continue;
+    let open = limit, closed = desired;
+    for (let i = 0; i < 9; i++) {
+      const mid = (open + closed) / 2;
+      if (safe(mid)) open = mid;
+      else closed = mid;
+    }
+    if (Math.abs(open - desired) < distance) {
+      best = open;
+      distance = Math.abs(open - desired);
+    }
+  }
+  motors[pitch.link.name] = best;
+}
+
+const rigs = new Map<string, {body: Body; gait: Step; chains: Leg[]; surfaces?: SoleSurface[][]; knees?: KneeHousings}>();
 function rig(kind: string) {
   let r = rigs.get(kind);
   if (!r) {
@@ -298,7 +359,10 @@ function rig(kind: string) {
     r = {body, gait: kind === "g1" ? G1_GAIT : OPTIMUS_GAIT, chains: [leg(body, kind, "left"), leg(body, kind, "right")]};
     rigs.set(kind, r);
   }
-  if (!r.surfaces && meshesReady(r.body)) r.surfaces = [soleSurfaces(r.body, "left"), soleSurfaces(r.body, "right")];
+  if (!r.surfaces && meshesReady(r.body)) {
+    r.surfaces = [soleSurfaces(r.body, "left"), soleSurfaces(r.body, "right")];
+    if (kind === "optimus") r.knees = kneeHousings(r.chains);
+  }
   return r;
 }
 
@@ -344,7 +408,7 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
     return turn;
   };
   if (kind === "quad-arm") return drivePaws(previous, next, from, to, dt, tractionLost, steerSwing);
-  const {gait, chains, surfaces} = rig(kind);
+  const {gait, chains, surfaces, knees} = rig(kind);
   const lateral = new Vector3(Math.sin(next.yaw), 0, Math.cos(next.yaw));
   const result: Record<string, number> = {};
   for (const [side, chain] of chains.entries()) {
@@ -443,5 +507,6 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
   }
   if (kind === "optimus" && surfaces && !tractionLost && clock > 1e-8)
     clearClosingShoes(chains, surfaces, gait, from, to, previous, next, dt, result);
+  if (knees && surfaces && clock > 1e-8) clearSwingKnee(knees, surfaces, gait, previous, next, from, to, dt, result);
   return result;
 }

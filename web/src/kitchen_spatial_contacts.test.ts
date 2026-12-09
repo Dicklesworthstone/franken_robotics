@@ -20,11 +20,35 @@ import {MealProps} from './kitchen/meal_props';
 import {mealStations, type FixtureRow} from './kitchen/meal_service';
 import {
   SpatialContactWorld, articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, composePose, interpolatePose, planarPose, poseFromThreeMatrix,
-  quatAngle, quatFromYaw, robotEnvelopeAgent, shapesFromObject, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef,
+  quatAngle, quatFromYaw, rigidLinkClearance, robotEnvelopeAgent, shapesFromObject, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef,
   type AgentProposal, type CarriedLoad, type LinkMotion, type RigidPose, type SolidShape, type StaffVolume, type Vec3,
 } from './kitchen/spatial_contacts';
 
 /* ---------- Independent references ---------- */
+
+test('reused link clearance follows both moving solids and retains the requested running gap', () => {
+  const barrel: SolidShape = {kind: 'capsule', a: [-.08, 0, 0], b: [.08, 0, 0], r: .015};
+  const end: SolidShape = {kind: 'sphere', c: [.18, 0, 0], r: .012};
+  const finger: SolidShape = {kind: 'sphere', c: [0, 0, 0], r: .010};
+  const casing: SolidShape = {kind: 'box', c: [0, .20, 0], half: [.02, .01, .03]};
+  const parts = [barrel, end], probes = [finger, casing], margin = .0015;
+  const clear = rigidLinkClearance(parts, probes, margin), reversed = rigidLinkClearance(probes, parts, margin);
+  const cases = [
+    {yaw: 0, x: .18, y: .02351, separated: true},
+    {yaw: 0, x: .18, y: .02349, separated: false},
+    {yaw: 0, x: .18, y: -.20, separated: false},
+    {yaw: Math.PI / 2, x: .02649, y: .05, separated: false},
+    {yaw: Math.PI / 2, x: .02651, y: .05, separated: true},
+  ];
+  for (const {yaw, x, y, separated} of cases) {
+    const first = planarPose(.83, -.41, yaw), second = planarPose(.83 + x, -.41 + y, 0);
+    const min = Math.min(...parts.flatMap(a => probes.map(b => solidGap(a, first, b, second).gap)));
+    expect(min >= margin).toBe(separated);
+    expect(clear(first, second)).toBe(separated);
+    expect(reversed(second, first)).toBe(separated);
+  }
+  for (const margin of [-.01, NaN, Infinity]) expect(() => rigidLinkClearance(parts, probes, margin)).toThrow(RangeError);
+});
 
 test.each([0, .002])('a finger turning past stationary steel cannot spend more than its %f m of give', give => {
   const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});

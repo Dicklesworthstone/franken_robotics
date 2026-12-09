@@ -1082,6 +1082,23 @@ export function solidGap(a: SolidShape, poseA: RigidPose | null, b: SolidShape, 
   return gapBetween(sharedGjk, compileShape(a), poseA, compileShape(b), poseB, out);
 }
 
+/** Test successive poses of two rigid links against the same minimum surface separation.
+ * The shapes belong to the links' local frames. Compile them once for the actuator search. */
+export function rigidLinkClearance(a: readonly SolidShape[], b: readonly SolidShape[], clearanceM: number) {
+  if (!Number.isFinite(clearanceM) || clearanceM < 0) throw new RangeError('Invalid link clearance');
+  const prepare = (shapes: readonly SolidShape[]) => shapes.map(s => ({cv: compileShape(s), box: new Float64Array(6)}));
+  const first = prepare(a), second = prepare(b);
+  const result: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+  return (poseA: RigidPose, poseB: RigidPose): boolean => {
+    for (const part of first) solidAabb(part.cv, poseA, part.box, clearanceM);
+    for (const part of second) solidAabb(part.cv, poseB, part.box);
+    for (const x of first) for (const y of second) {
+      if (overlaps(x.box, y.box) && gapBetween(sharedGjk, x.cv, poseA, y.cv, poseB, result).gap < clearanceM) return false;
+    }
+    return true;
+  };
+}
+
 /* ---------- Bodies in one pass ---------- */
 
 interface ShapeRec {

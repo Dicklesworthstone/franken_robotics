@@ -320,6 +320,65 @@ function optimusKneeGap() {
   };
 }
 
+// Recorded encoder states before pickup and while carrying the hotel. At the final empty
+// contact the requested end pose was clear, but the intervening turn crossed the other knee.
+for (const capture of [
+  {tick:44518, load:"empty", slip:false, inwardPitch:.4356242160319397, previous:{
+    x:9.96257329294324,y:9.1765597330479,z:-.000150924426818847,roll:-.00417668383524598,pitch:.00625923783928027,yaw:2.68454393573339,time:141.50671348703847,
+    angles:{"left.hip.yaw":-.8326430600155577,"left.hip.roll":.07967491225832127,"left.hip.pitch":.3351853927593486,
+      "left.knee":-.6472608462206514,"left.ankle.pitch":.2837253420048358,"left.ankle.roll":-.08568512047550851,
+      "right.hip.yaw":-.06496699388719526,"right.hip.roll":-.05406618672087173,"right.hip.pitch":.3520975907912822,
+      "right.knee":-.6080289594165763,"right.ankle.pitch":.2556755646828366,"right.ankle.roll":.05365102200472788}},
+    next:{x:9.95710739507173,y:9.17903055386017,z:-.000143483288018767,roll:-.0040913119437853,pitch:.00423172579789222,yaw:2.74953821528553,time:141.59137755056562}},
+  {tick:44523, load:"empty", slip:false, inwardPitch:.6309200253302705, previous:{
+    x:9.9573637296831,y:9.17891466230086,z:-.000143832802408439,roll:-.00409531767197535,pitch:.00432674319477755,yaw:2.74649006102587,time:141.58740763058344,
+    angles:{"left.hip.yaw":-.8968379542084703,"left.hip.roll":.08796999360704852,"left.hip.pitch":.4309200253304524,
+      "left.knee":-.8248122349702713,"left.ankle.pitch":.2674732841881503,"left.ankle.roll":-.09258000791070728,
+      "right.hip.yaw":-.1268921742683618,"right.hip.roll":-.04795282703682009,"right.hip.pitch":.2998442275592401,
+      "right.knee":-.5328031333819624,"right.ankle.pitch":.2324763409198219,"right.ankle.roll":.04737780728223136}},
+    next:{x:9.9525828693651,y:9.18075762067276,z:-.000147382899029138,roll:-.00405810820327016,pitch:.00132106676391722,yaw:2.80126363782229,time:141.6720716941106},
+    crossing:{"left.hip.yaw":-.8968379542084703,"left.hip.roll":.09197036296519437,"left.hip.pitch":.6309200253302705,
+      "left.knee":-1.08084349254714,"left.ankle.pitch":.2822870104130434,"left.ankle.roll":-.09658037726885313,
+      "right.hip.yaw":-.1268921742683618,"right.hip.roll":-.04494497854013195,"right.hip.pitch":.2251166887695429,
+      "right.knee":-.5085284176421236,"right.ankle.pitch":.2829291639696804,"right.ankle.roll":.04436995878554321}},
+  {tick:19216, slip:false, inwardPitch:.363346216198, previous:{
+    x:12.759405433965, y:9.07110182699, z:-.000734481213, yaw:2.842947986252, roll:-.011545876025, pitch:-.020098206138, time:135.010837146456,
+    angles:{"left.hip.yaw":-.89814000436082, "left.hip.roll":-.20052048728045, "left.hip.pitch":.1991365299895,
+      "left.knee":-.71613261715683, "left.ankle.pitch":.37936478678076, "left.ankle.roll":.19930551863055,
+      "right.hip.yaw":-.068032689739204, "right.hip.roll":-.053473948783961, "right.hip.pitch":.32051418645518,
+      "right.knee":-.48739282615583, "right.ankle.pitch":.16620627352163, "right.ankle.roll":.053601991314021}},
+    next:{x:12.733828305806, y:9.074821670342, z:-.000796405916, yaw:2.850971376062, roll:-.011682745323, pitch:-.027465424619, time:135.053914341213}},
+  {tick:19221, slip:true, inwardPitch:.411528565932, previous:{
+    x:12.734667081482, y:9.074699537449, z:-.000794354593, yaw:2.850712822747, roll:-.011678376106, pitch:-.027224329891, time:135.052503986926,
+    angles:{"left.hip.yaw":-.79498888458392, "left.hip.roll":-.055464018617854, "left.hip.pitch":.35797238565242,
+      "left.knee":-.9164430926011, "left.ankle.pitch":.52021306198043, "left.ankle.roll":.054249049967945,
+      "right.hip.yaw":-.075668444723072, "right.hip.roll":-.058193326715064, "right.hip.pitch":.31143654768307,
+      "right.knee":-.51385923201842, "right.ankle.pitch":.2014650984786, "right.ankle.roll":.060181730593793}},
+    next:{x:12.728781277411, y:9.075353187287, z:-.000779796342, yaw:2.858953910899, roll:-.011876932212, pitch:-.029627918806, time:135.065664105557}},
+]) test(`the ${capture.load ?? "loaded"} Optimus clears its supporting knee in the pasta aisle at encoder tick ${capture.tick}`, () => {
+  const rig = humanoidRig("optimus"), dt = 1 / 30;
+  const previous = {...capture.previous, blend:1, brace:0}, next = {...capture.next, blend:1, brace:0};
+  const before = rig.pose(previous, capture.tick - 1);
+  expect(before.soles.left.floorGapM).toBeGreaterThan(.002);
+  expect(before.soles.right.nearFloor).toBe(true);
+  const angles = driveStance("optimus", previous, next, dt, capture.slip);
+  // Restore the real inward hip command. The same two rigid bearings must still stop it.
+  const inward = rig.pose({...next,angles:capture.crossing ?? {...angles,"left.hip.pitch":capture.inwardPitch}}, capture.tick);
+  const refused = rig.sweep(before, inward);
+  const inwardGap = inward.gap("left.knee",0,"right.knee",0);
+  if (capture.crossing) expect(inwardGap).toBeGreaterThan(.010);
+  else expect(inwardGap).toBeLessThan(-.001);
+  expect(refused.fraction).toBeLessThan(.98);
+  expect(refused.contacts.some(c => [c.a, c.b].every(hit => hit.link?.endsWith(".knee") && hit.shape === 0))).toBe(true);
+  const cleared = rig.pose({...next,angles}, capture.tick+1);
+  expect(cleared.gap("left.knee",0,"right.knee",0)).toBeGreaterThanOrEqual(.00149);
+  expect(rig.sweep(before, cleared).fraction).toBe(1);
+  expect(cleared.soles.left.floorGapM).toBeGreaterThan(.02);
+  if (!capture.crossing) expect(cleared.links["right.ankle.roll"]).toEqual(inward.links["right.ankle.roll"]);
+  expect(Math.abs(angles["left.hip.pitch"]!-previous.angles["left.hip.pitch"])).toBeLessThanOrEqual(6*dt+1e-9);
+  rig.dispose();
+});
+
 test("the Optimus knee bearings clear each other through left and right aisle turns", () => {
   const spec = ARCHETYPE_CATALOG.optimus!, gap = optimusKneeGap();
   const approaches = [

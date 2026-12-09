@@ -198,11 +198,11 @@ const boxInertia = (m: number, s: V3): Inertial["inertia"] =>
  * A figure body as URDF. `massOf` gives each link's mass from its name and collision-box volume; a link's centre of
  * mass is its collision box's centre, and its inertia the solid box's (estimates).
  */
-function figureUrdf(id: string, body: Body, massOf: (link: Link, volumeM3: number, totalVolumeM3: number) => number, effortOf: (link: Link) => number): RobotUrdf {
+function figureUrdf(id: string, body: Body, massOf: (link: Link, volumeM3: number, totalVolumeM3: number) => number, effortOf: (link: Link) => number, extraCollisions?: (link: Link) => string[]): RobotUrdf {
   const hulls: Record<string, V3[]> = {};
   const boxes = body.links.map((link) => {
     const points: V3[] = [];
-    const xml = bodyLinkShapes(link).flatMap((s) => shapeXml(id, s, hulls, points));
+    const xml = [...bodyLinkShapes(link).flatMap((s) => shapeXml(id, s, hulls, points)), ...(extraCollisions?.(link) ?? [])];
     if (!points.length) return { xml, lo: [0, 0, 0] as V3, hi: [0, 0, 0] as V3, volume: 0 };
     const lo = [0, 1, 2].map((k) => Math.min(...points.map((p) => p[k]!))) as V3;
     const hi = [0, 1, 2].map((k) => Math.max(...points.map((p) => p[k]!))) as V3;
@@ -262,7 +262,18 @@ export function optimusUrdf(): RobotUrdf {
     const link = OPTIMUS_SEGMENT_LINK[part];
     if (link) assigned.set(side ? `${side}.${link}` : link, s.massKg);
   }
-  return figureUrdf("optimus", makers["optimus"]!(), (link) => assigned.get(link.name) ?? 0.05, optimusEffort);
+  return figureUrdf("optimus", makers["optimus"]!(), (link) => assigned.get(link.name) ?? 0.05, optimusEffort, optimusSole);
+}
+
+/**
+ * A flat sole under each Optimus foot, as the real robot's foot has: a 0.19 × 0.09 m box, 2 cm deep, its underside at
+ * the drawn foot's lowest point (z = -0.092 in the ankle-roll frame) and spanning the foot's length (x -0.065 to
+ * 0.125). The drawn foot is a convex hull of a curved sole that touches flat ground along one fore-aft line, which left
+ * the robot no sideways ankle control on one foot. Collision only: the foot's mass and inertia are unchanged.
+ */
+function optimusSole(link: Link): string[] {
+  if (!/(^|\.)ankle\.roll$/.test(link.name)) return [];
+  return [`<collision><origin xyz="0.03 0 -0.082" rpy="0 0 0"/><geometry><box size="0.19 0.09 0.02"/></geometry></collision>`];
 }
 
 /**

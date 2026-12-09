@@ -41,6 +41,11 @@ export class KitchenWorld {
      */
     add_static_box(hx: number, hy: number, hz: number, px: number, py: number, pz: number, qw: number, qx: number, qy: number, qz: number, mu: number): number;
     /**
+     * Fixed axis-aligned boxes, flat `[min x, y, z, max x, y, z, …]`, each with the number of the fixture it belongs to
+     * (a link's contacts with one fixture are culled together). Returns how many were added.
+     */
+    add_static_boxes(boxes: Float64Array, groups: Uint32Array, mu: number): number;
+    /**
      * A fixed convex hull of world points, flat `[x, y, z, …]`.
      */
     add_static_hull(points: Float64Array, mu: number): number;
@@ -196,6 +201,7 @@ export interface InitOutput {
     readonly kitchenworld_add_prop_hull: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly kitchenworld_add_robot_urdf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => [number, number, number];
     readonly kitchenworld_add_static_box: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
+    readonly kitchenworld_add_static_boxes: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly kitchenworld_add_static_hull: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly kitchenworld_body_q: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_body_q_names: (a: number, b: number, c: number) => [number, number, number, number];

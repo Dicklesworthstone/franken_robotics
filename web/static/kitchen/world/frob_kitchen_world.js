@@ -201,6 +201,25 @@ export class KitchenWorld {
         return ret[0] >>> 0;
     }
     /**
+     * Fixed axis-aligned boxes, flat `[min x, y, z, max x, y, z, …]`, each with the number of the fixture it belongs to
+     * (a link's contacts with one fixture are culled together). Returns how many were added.
+     * @param {Float64Array} boxes
+     * @param {Uint32Array} groups
+     * @param {number} mu
+     * @returns {number}
+     */
+    add_static_boxes(boxes, groups, mu) {
+        const ptr0 = passArrayF64ToWasm0(boxes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArray32ToWasm0(groups, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_add_static_boxes(this.__wbg_ptr, ptr0, len0, ptr1, len1, mu);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
      * A fixed convex hull of world points, flat `[x, y, z, …]`.
      * @param {Float64Array} points
      * @param {number} mu

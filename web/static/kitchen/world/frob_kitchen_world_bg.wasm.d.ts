@@ -10,6 +10,7 @@ export const kitchenworld_add_prop_cylinder: (a: number, b: number, c: number, d
 export const kitchenworld_add_prop_hull: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
 export const kitchenworld_add_robot_urdf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => [number, number, number];
 export const kitchenworld_add_static_box: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
+export const kitchenworld_add_static_boxes: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
 export const kitchenworld_add_static_hull: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const kitchenworld_body_q: (a: number, b: number, c: number) => [number, number, number, number];
 export const kitchenworld_body_q_names: (a: number, b: number, c: number) => [number, number, number, number];

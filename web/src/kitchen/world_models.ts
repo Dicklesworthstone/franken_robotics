@@ -22,16 +22,19 @@ function quadArmStowed(): Record<string, number> {
 }
 
 /**
- * A humanoid's arms and hands as its figure stands idle (`turn(0)`, and Optimus's elbows bent the further 0.22 rad the
- * renderer gives a standing figure). Zero angles hang the arms straight: the G1's elbows then rest on its torso and
- * Optimus's fingers on its hips, and the scene's contact check refused every arm motion that began there. The G1's
- * arms are held 0.08 rad further out: it stands in the world with its hips flexed over bent knees, where the drawn
- * idle arms leave its hands 2.5 mm from its hips (22 mm held out).
+ * A humanoid's upper body as its figure stands idle (`turn(0)`): its waist and neck, arms and hands, and Optimus's
+ * elbows bent the further 0.22 rad the renderer gives a standing figure. Zero angles hang the arms straight: the G1's
+ * elbows then rest on its torso and Optimus's fingers on its hips, and the scene's contact check refused every arm
+ * motion that began there. The G1's arms are held 0.08 rad further out: it stands in the world with its hips flexed
+ * over bent knees, where the drawn idle arms leave its hands 2.5 mm from its hips (22 mm held out). The waist matters to
+ * the meal: a work grip takes its neutral waist pitch from the figure, and Optimus's figure stands leaning 0.035 rad
+ * forward; upright in the world, its shoulder stood 11 mm further back from the cold shelf than every grasp there was
+ * fitted for, and its closing fingers met the produce tray.
  */
 function humanoidArmsAtRest(archetype: string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const link of makers[archetype]!(true).links) {
-    if (link.joint === "fixed" || !link.turn || !/(shoulder|elbow|forearm|wrist|hand)/.test(link.name)) continue;
+    if (link.joint === "fixed" || !link.turn || !/(waist|neck|head|shoulder|elbow|forearm|wrist|hand)/.test(link.name)) continue;
     let angle = link.turn(0);
     if (archetype === "optimus" && link.name.endsWith(".elbow")) angle -= 0.22;
     if (archetype === "g1" && link.name.endsWith(".shoulder.roll")) angle += link.name.startsWith("left.") ? 0.08 : -0.08;

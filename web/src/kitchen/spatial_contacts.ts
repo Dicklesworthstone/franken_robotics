@@ -183,7 +183,7 @@ export interface SpatialContactOptions {
   /**
    * Carried vessels also collide with their own carrier's solids, under the same exemptions and compliant pairs as
    * any other contact. A solid the carrier holds still relative to the vessel over the step is not swept against it.
-   * Default false: a carried vessel never touches its carrier.
+   * Defaults to false. Individual carriers can still opt in with `sweepCarried`.
    */
   carrierContact?: boolean;
 }
@@ -1545,8 +1545,9 @@ export class SpatialContactWorld {
   }
 
   /**
-   * Carry a vessel. With a link and an offset, the vessel follows that link of the carrier; without them, each
-   * proposal of the carrier must give the vessel's motion in `carried`. A carried vessel never touches its carrier.
+   * Attach a vessel to a carrier link at an offset, or supply its motion in each proposal's `carried` field.
+   * With `carrierContact` or `sweepCarried`, relative motion between the vessel and its carrier is swept
+   * against their actual solids. The grasp's pair-specific contact allowances still apply.
    */
   attachVessel(vesselId: string, carrierId: string, linkId?: string, offset?: RigidPose) {
     const v = this.mustAgent(vesselId);

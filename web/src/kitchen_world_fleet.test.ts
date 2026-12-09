@@ -85,8 +85,8 @@ test("an arm posture the task layer names (figure joints) is reached by the robo
   // Figure-frame angles, as the work grip poses them; the G1's shoulder pitch and roll turn the figure against their
   // URDF axes, so this also checks the sign each way.
   const cases: Record<string, Record<string, number>> = {
-    g1: { "left.shoulder.pitch": 0.9, "left.elbow": -1.1, "right.shoulder.roll": 0.4 },
-    optimus: { "left.shoulder.pitch": -0.9, "left.elbow": 1.1, "right.shoulder.roll": 0.45 },
+    g1: { "left.shoulder.pitch": 0.9, "left.elbow": -1.1, "right.shoulder.roll": -0.4 },
+    optimus: { "left.shoulder.pitch": -0.9, "left.elbow": 1.1, "right.shoulder.roll": -0.4 },
   };
   for (const [archetype, target] of Object.entries(cases)) {
     const fleet = new WorldFleet(b, worldRobotModels());
@@ -101,7 +101,10 @@ test("an arm posture the task layer names (figure joints) is reached by the robo
     }
     expect(held.fallen).toBe(false);
     expect(held.controller.qpFailures).toBe(0);
-    expect(Math.hypot(held.t[0] - before.t[0], held.t[1] - before.t[1])).toBeLessThan(0.03);
+    // It balances the raised arm with its feet where they were: no step. The pelvis shifts a few centimetres to put
+    // the centre of mass back over them.
+    expect(held.controller.stepsTaken).toBe(before.controller.stepsTaken);
+    expect(Math.hypot(held.t[0] - before.t[0], held.t[1] - before.t[1])).toBeLessThan(0.06);
     // Released, the arm returns to the controller's posture.
     fleet.posture(archetype, null);
     fleet.step(1.5);

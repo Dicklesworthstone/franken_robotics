@@ -137,12 +137,13 @@ fn joint_angles(w: &mut World, id: &str) -> BTreeMap<String, f64> {
 fn a_commanded_arm_posture_is_tracked_by_a_standing_robot() {
     for (name, joints, target) in [
         ("g1", ["left_shoulder_pitch_joint", "left_elbow_joint", "right_shoulder_roll_joint"], [-0.9, 1.1, -0.45]),
-        ("optimus", ["left.shoulder.pitch", "left.elbow", "right.shoulder.roll"], [-0.9, 1.1, 0.45]),
+        ("optimus", ["left.shoulder.pitch", "left.elbow", "right.shoulder.roll"], [-0.9, 1.1, -0.4]),
     ] {
         let (mut w, mut c) = settled(name);
         let (p0, _, _) = base(&mut w, name);
         let z0 = p0[2];
         let before = joint_angles(&mut w, name);
+        let steps0 = c.telemetry.steps_taken;
         let knee = if name == "g1" { "left_knee_joint" } else { "left.knee" };
         assert!(c.set_joint_posture(&[knee], &[0.3]).is_err(), "{name}: a leg joint must stay the gait's");
         assert!(c.set_joint_posture(&["no.such.joint"], &[0.3]).is_err(), "{name}: an unknown joint must be refused");
@@ -158,7 +159,11 @@ fn a_commanded_arm_posture_is_tracked_by_a_standing_robot() {
         }
         println!("{name} with the arm raised: base drift {:.1} mm, tilt {:.2}°, QP failures {}", drift * 1e3,
             tilt.to_degrees(), c.telemetry.qp_failures);
-        assert!(upright(&mut w, name, z0) && drift < 0.03, "{name} lost its balance moving the arm");
+        // Balanced on the feet where they were (no step, no slip); the pelvis shifts a few centimetres to keep the centre
+        // of mass over them.
+        assert!(upright(&mut w, name, z0) && drift < 0.06, "{name} lost its balance moving the arm");
+        assert_eq!(c.telemetry.steps_taken, steps0, "{name} stepped to balance the arm");
+        assert!(c.telemetry.max_slip < 0.005, "{name}: feet slipped {:.1} mm", c.telemetry.max_slip * 1e3);
         assert_eq!(c.telemetry.qp_failures, 0, "{name}: QP failed while tracking the arm");
         c.set_joint_posture(&joints, &[f64::NAN; 3]).expect("release");
         step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
@@ -342,6 +347,96 @@ fn walk_course(name: &str, vx: f64, wz: f64, budget_s: f64) {
     );
     assert!(upright(&mut w, name, p0[2]), "{name} fell stopping");
     assert!(c.is_standing(), "{name} did not stop");
+}
+
+/// The kitchen's fleet controller asks for forward speed and turning together, and more than a robot can do: the G1
+/// was sent (1.65 m/s, 0, -1.95 rad/s) on its way out of a corner. The controller holds the request to its envelope,
+/// and the robot walks the curve on its feet.
+fn walk_curve(name: &str) {
+    let (mut w, mut c) = settled(name);
+    let (p0, yaw0, _) = base(&mut w, name);
+    let ([fwd, _, _, yaw_max], _) = c.envelope();
+    // A request beyond every limit, turning right, then a sharp reversal of the turn.
+    c.set_base_command(1.65, 0.4, -1.95);
+    let mut t = 0.0_f64;
+    let mut last = p0;
+    let mut travelled = 0.0;
+    while t < 10.0 {
+        if (t - 5.0).abs() < 1e-9 {
+            c.set_base_command(1.2, 0.0, 1.95);
+        }
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+        t += 0.25;
+        let followed = c.base_command();
+        assert!(followed[0] <= fwd + 1e-9 && followed[2].abs() <= yaw_max + 1e-9, "{name} followed {followed:?}");
+        if !upright(&mut w, name, p0[2]) {
+            trace(&mut w, &c, t);
+            panic!("{name} fell walking the curve at t = {t:.2} s");
+        }
+        let (p, _, _) = base(&mut w, name);
+        travelled += ((p[0] - last[0]).powi(2) + (p[1] - last[1]).powi(2)).sqrt();
+        last = p;
+    }
+    let (_, yaw1, _) = base(&mut w, name);
+    println!("{name} walked a curve: {travelled:.2} m in 10 s, net turn {:.1}°, steps {}, QP failures {}/{}, slip {:.1} mm",
+        (yaw1 - yaw0).to_degrees(), c.telemetry.steps_taken, c.telemetry.qp_failures, c.telemetry.qp_solves, c.telemetry.max_slip * 1e3);
+    assert!(travelled > 1.0, "{name} walked only {travelled:.2} m");
+    assert_eq!(c.telemetry.qp_failures, 0, "{name}: QP failures on the curve");
+}
+
+/// Docking, the fleet backs a robot away while it turns. It must go backward: a robot drifting forward under a backward
+/// command once read as too slow, and the speed feedback drove it further forward until it fell.
+fn back_and_turn(name: &str) {
+    let (mut w, mut c) = settled(name);
+    let (p0, yaw0, _) = base(&mut w, name);
+    c.set_base_command(-0.2, 0.0, -1.95);
+    let mut t = 0.0_f64;
+    while t < 4.0 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+        t += 0.25;
+        if !upright(&mut w, name, p0[2]) {
+            trace(&mut w, &c, t);
+            panic!("{name} fell backing while turning at t = {t:.2} s");
+        }
+    }
+    let (p1, yaw1, _) = base(&mut w, name);
+    // Displacement along the starting heading: backing turns the heading, so compare with the mean heading.
+    let mid = yaw0 + 0.5 * (yaw1 - yaw0);
+    let along = (p1[0] - p0[0]) * mid.cos() + (p1[1] - p0[1]) * mid.sin();
+    println!("{name} backed {along:.3} m along its heading while turning {:.1}°, QP failures {}",
+        (yaw1 - yaw0).to_degrees(), c.telemetry.qp_failures);
+    assert!(along < -0.15, "{name} moved {along:.3} m along its heading under a backward command");
+    assert_eq!(c.telemetry.qp_failures, 0, "{name}: QP failures backing");
+}
+
+#[test]
+fn the_g1_backs_away_while_turning() {
+    back_and_turn("g1");
+}
+
+#[test]
+fn optimus_backs_away_while_turning() {
+    back_and_turn("optimus");
+}
+
+#[test]
+fn the_quad_arm_backs_away_while_turning() {
+    back_and_turn("quad-arm");
+}
+
+#[test]
+fn the_g1_walks_a_curve_it_was_asked_to_overdrive() {
+    walk_curve("g1");
+}
+
+#[test]
+fn optimus_walks_a_curve_it_was_asked_to_overdrive() {
+    walk_curve("optimus");
+}
+
+#[test]
+fn the_quad_arm_trots_a_curve_it_was_asked_to_overdrive() {
+    walk_curve("quad-arm");
 }
 
 #[test]

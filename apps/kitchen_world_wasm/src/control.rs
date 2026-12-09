@@ -400,15 +400,22 @@ pub struct Controller {
     /// Angles a caller commands for named joints (an arm worked by the kitchen's task layer), by qpos address. They
     /// replace the nominal posture for those joints and are tracked stiffly, through the robot's own dynamics.
     posture_cmd: Vec<Option<f64>>,
-    /// Joint name to (qpos address, dof address, lower, upper limit), for [`Self::set_joint_posture`].
-    joint_index: Vec<(String, usize, usize, f64, f64)>,
+    /// Where each commanded joint's reference has got to: it moves toward the command at the joint's posture rate,
+    /// so a far target is reached at a speed the motor can hold instead of saturating it and overshooting.
+    posture_ref: Vec<Option<f64>>,
+    /// Joint name to (qpos address, dof address, lower, upper limit, posture rate rad/s), for
+    /// [`Self::set_joint_posture`]. The rate is half the joint's speed limit, at most 2 rad/s.
+    joint_index: Vec<(String, usize, usize, f64, f64, f64)>,
     pub mass: f64,
     ground: f64,
     zc: f64,
     omega: f64,
     base_tilt0: M3,
     yaw_ref: f64,
+    /// The base twist the gait follows: the caller's request saturated to [`Self::envelope`] and slewed toward it.
     cmd: [f64; 3],
+    /// The caller's last base twist request.
+    cmd_request: [f64; 3],
     hand: Vec<Option<HandTarget>>,
     payload: Vec<f64>,
     gripper_closed: Vec<bool>,
@@ -672,10 +679,12 @@ impl Controller {
             else {
                 continue;
             };
-            let (lo, hi) = l.joint().limits().map_or((-f64::INFINITY, f64::INFINITY), |lim| (lim.lower(), lim.upper()));
-            joint_index.push((name.clone(), qa, d, lo, hi));
+            let (lo, hi, vmax) = l.joint().limits()
+                .map_or((-f64::INFINITY, f64::INFINITY, 4.0), |lim| (lim.lower(), lim.upper(), lim.velocity()));
+            joint_index.push((name.clone(), qa, d, lo, hi, (0.5 * vmax).min(2.0)));
         }
         let posture_cmd = vec![None; q.len()];
+        let posture_ref = vec![None; q.len()];
         Ok(Self {
             id: id.to_owned(),
             kind,
@@ -695,6 +704,7 @@ impl Controller {
             hips,
             q_nom,
             posture_cmd,
+            posture_ref,
             joint_index,
             mass,
             ground,
@@ -703,6 +713,7 @@ impl Controller {
             base_tilt0,
             yaw_ref: base_yaw,
             cmd: [0.0; 3],
+            cmd_request: [0.0; 3],
             hand: vec![None; nhands.max(1)],
             payload: vec![0.0; nhands.max(1)],
             gripper_closed: vec![false; nhands.max(1)],
@@ -719,7 +730,38 @@ impl Controller {
 
     /// Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
     pub fn set_base_command(&mut self, vx: f64, vy: f64, wz: f64) {
-        self.cmd = [vx, vy, wz];
+        self.cmd_request = [vx, vy, wz].map(|c| if c.is_finite() { c } else { 0.0 });
+    }
+
+    /// The base twist this controller is shown to follow (tests/control.rs walks 3 m at 0.3 m/s and turns 90° at
+    /// 0.5 rad/s, the quadruped at 0.6, and walks curves combining them): forward, backward and sideways speed [m/s],
+    /// yaw rate [rad/s], and how fast the followed command may change (m/s², rad/s²). A request outside it is
+    /// saturated, forward speed gives way to turning (half of it at the full yaw rate), and every change is slewed.
+    #[must_use]
+    pub fn envelope(&self) -> ([f64; 4], [f64; 2]) {
+        match self.kind {
+            Kind::Biped => ([0.3, 0.15, 0.1, 0.5], [0.4, 1.0]),
+            Kind::Quadruped => ([0.3, 0.15, 0.1, 0.6], [0.4, 1.2]),
+        }
+    }
+
+    /// The base twist the gait follows now (the request after the envelope and slew).
+    #[must_use]
+    pub fn base_command(&self) -> [f64; 3] {
+        self.cmd
+    }
+
+    /// Move the followed command one control period toward the saturated request.
+    fn follow_request(&mut self, dt: f64) {
+        let ([fwd, back, side, yaw], [acc, alpha]) = self.envelope();
+        let [rx, ry, rw] = self.cmd_request;
+        let w = rw.clamp(-yaw, yaw);
+        let fwd_turning = fwd * (1.0 - 0.5 * w.abs() / yaw);
+        let want = [rx.clamp(-back, fwd_turning), ry.clamp(-side, side), w];
+        for (k, limit) in [acc * dt, acc * dt, alpha * dt].into_iter().enumerate() {
+            let step = (want[k] - self.cmd[k]).clamp(-limit, limit);
+            self.cmd[k] = if (self.cmd[k] + step - want[k]).abs() < 1e-12 { want[k] } else { self.cmd[k] + step };
+        }
     }
 
     /// A hand target (`side` 0 = left or the only arm), or none.
@@ -737,7 +779,7 @@ impl Controller {
             return Err(WorldError(format!("{}: {} joint names for {} angles", self.id, names.len(), q.len())));
         }
         for (&name, &angle) in names.iter().zip(q) {
-            let &(_, qa, d, lo, hi) = self
+            let &(_, qa, d, lo, hi, _) = self
                 .joint_index
                 .iter()
                 .find(|j| j.0 == name)
@@ -812,6 +854,7 @@ impl Controller {
     /// One control period: read the robot, plan, solve the QP, and send torques and servo targets to the world.
     #[allow(clippy::too_many_lines)]
     pub fn update(&mut self, world: &mut World, dt: f64) -> R<()> {
+        self.follow_request(dt);
         let (q, v) = world.owner_state(&self.id)?;
         let nv = self.nv;
         let gravity = world.gravity();
@@ -972,8 +1015,11 @@ impl Controller {
                 // Integral of the overspeed (never of underspeed, so starting off winds nothing up).
                 // (Only while a forward speed is commanded: `signum` of 0 is 1, and turning on the spot then backed
                 // the robot away as if it were too fast.)
+                // Overspeed is measured along the commanded direction, so walking backward is regulated the same way
+                // (measured the plain way, a robot drifting forward under a backward command read as underspeed and
+                // its correction pushed it further forward).
                 let forward = cmd[0].abs() > 1e-6;
-                g.v_over = if forward { (g.v_over + dt * (g.v_walk - cmd[0])).clamp(0.0, 0.3) } else { 0.0 };
+                g.v_over = if forward { (g.v_over + dt * (g.v_walk - cmd[0]) * cmd[0].signum()).clamp(0.0, 0.3) } else { 0.0 };
                 let (v_walk, v_over) = (g.v_walk, g.v_over);
                 let plan = |stance: [f64; 3], side: f64, moving: bool| -> [f64; 3] {
                     if moving {
@@ -983,8 +1029,11 @@ impl Controller {
                         // speed filtered over 0.8 s; never more than commanded, so starting off is not rushed):
                         // without that feedback the G1 walked 15 % fast, its DCM running a little ahead every step
                         // and each foothold lengthened to catch it; with the excess alone, still 7–8 % fast.
-                        let v_plan =
-                            if forward { cmd[0] - ((v_walk - cmd[0]).max(0.0) + v_over) * cmd[0].signum() } else { cmd[0] };
+                        let v_plan = if forward {
+                            cmd[0] - (((v_walk - cmd[0]) * cmd[0].signum()).max(0.0) + v_over) * cmd[0].signum()
+                        } else {
+                            cmd[0]
+                        };
                         let fx = (v_plan * t_step).clamp(-0.5 * step_max, step_max);
                         let fy = (cmd[1] * t_step).clamp(-0.5 * step_max, 0.5 * step_max);
                         let mut lat = side * w0 + fy;
@@ -1377,10 +1426,12 @@ impl Controller {
                 // overspeed and its integral (without it the trot ran 21 % fast).
                 let v_fwd = mv(&tr(&heading), com_vel)[0];
                 g.v_walk += (dt / 0.8).min(1.0) * (if moving { v_fwd } else { 0.0 } - g.v_walk);
+                // Along the commanded direction, as for the humanoids.
                 let forward = self.cmd[0].abs() > 1e-6;
-                g.v_over = if forward { (g.v_over + dt * (g.v_walk - self.cmd[0])).clamp(0.0, 0.3) } else { 0.0 };
+                let sign = self.cmd[0].signum();
+                g.v_over = if forward { (g.v_over + dt * (g.v_walk - self.cmd[0]) * sign).clamp(0.0, 0.3) } else { 0.0 };
                 let vx_eff = if forward {
-                    self.cmd[0] - ((g.v_walk - self.cmd[0]).max(0.0) + g.v_over) * self.cmd[0].signum()
+                    self.cmd[0] - (((g.v_walk - self.cmd[0]) * sign).max(0.0) + g.v_over) * sign
                 } else {
                     0.0
                 };
@@ -1516,9 +1567,16 @@ impl Controller {
         }
 
         // ---- tasks ----
-        // Centre of mass.
+        // Centre of mass. An arm the caller commands is not used to correct it: its motion still moves the centre of
+        // mass (the physics is the world's), and the legs and torso balance that, instead of the light arm being
+        // pulled off its commanded angle.
+        let commanded: Vec<usize> = self.joint_index.iter().filter(|j| self.posture_cmd[j.1].is_some()).map(|j| j.2).collect();
         for k in 0..3 {
-            tasks.push(jcom[k].clone(), com_acc[k] - jdot_com[k], 100.0);
+            let mut row = jcom[k].clone();
+            for &d in &commanded {
+                row[d] = 0.0;
+            }
+            tasks.push(row, com_acc[k] - jdot_com[k], 100.0);
         }
         // Base orientation: upright as when made, yaw following the command.
         self.yaw_ref = wrap(self.yaw_ref + self.cmd[2] * dt);
@@ -1664,11 +1722,17 @@ impl Controller {
             });
             let mut row = vec![0.0; nv];
             row[d] = 1.0;
-            if let Some(target) = self.posture_cmd[qa] {
-                // A commanded arm joint: stiff tracking, about 7 Hz with near-critical damping.
-                tasks.push(row, 2000.0 * (target - q[qa]) - 80.0 * v[d], 20.0);
+            if let (Some(target), Some(&(.., rate))) = (self.posture_cmd[qa], self.joint_index.iter().find(|j| j.1 == qa)) {
+                // A commanded arm joint: its reference moves toward the command at the posture rate, and the joint
+                // tracks the reference stiffly (about 7 Hz, near-critically damped) with its rate fed forward.
+                let r = self.posture_ref[qa].get_or_insert(q[qa]);
+                let step = (target - *r).clamp(-rate * dt, rate * dt);
+                *r += step;
+                let r = *r;
+                tasks.push(row, 2000.0 * (r - q[qa]) + 80.0 * (step / dt - v[d]), 20.0);
                 continue;
             }
+            self.posture_ref[qa] = None;
             let w = if arm_driven { 0.05 } else if knee { 0.5 } else if leg { 0.02 } else { 2.0 };
             tasks.push(row, 40.0 * (self.q_nom[qa] - q[qa]) - 12.0 * v[d], w);
         }
@@ -1849,7 +1913,7 @@ impl Controller {
                 // present velocity forward, so it only resists the change in velocity the QP did not plan.
                 tau[d] += kd[d] * v[d];
             } else {
-                let mut target = self.posture_cmd[qa].unwrap_or(self.q_nom[qa]);
+                let mut target = self.posture_cmd[qa].map_or(self.q_nom[qa], |c| self.posture_ref[qa].unwrap_or(c));
                 for (side, dofs) in self.grip_dofs.iter().enumerate() {
                     if dofs.contains(&d) && self.gripper_closed.get(side).copied().unwrap_or(false) {
                         target = 1.1;

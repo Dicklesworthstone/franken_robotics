@@ -9,7 +9,7 @@ import {MealProps} from "./kitchen/meal_props";
 import {KitchenMealService, mealStations} from "./kitchen/meal_service";
 import {ServiceContacts, type MovingFixtures} from "./kitchen/meal_contacts";
 import type {RigidPose} from "./kitchen/spatial_contacts";
-import {measureKitchenLab} from "./kitchen/meal_thermal";
+import {measureKitchenLab, withColdChain} from "./kitchen/meal_thermal";
 import {MealWorkcell} from "./kitchen/meal_workcell";
 import * as heat from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
@@ -21,7 +21,10 @@ const metadata = await read("assets/commissary_catering_3200.site_metadata.json"
 const station = mealStations(manifest.fixtures), rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
 const {createKitchenMovers, addRichKitchenProps} = await import(new URL("kitchen_scene.mjs", dir).href);
 heat.initSync({module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
-const lab = measureKitchenLab(heat);
+// The walk-ins run on FrankenSim's cold-room twin.
+const cold = await import(new URL("twin/frob_kitchen_cold.js", dir).href);
+cold.initSync({module: await read("twin/frob_kitchen_cold_bg.wasm").arrayBuffer()});
+const lab = withColdChain(measureKitchenLab(heat), cold);
 beforeAll(async () => {expect(await initKitchenWasm()).toBeTruthy();});
 
 // Sample material lying strictly inside the rendered, faceted noodle. These

@@ -37,6 +37,10 @@ function aperture(angle: number) {
   return Math.sin(Math.min(angle, Math.PI / 2));
 }
 
+/** A cold room's air, door and stock change over seconds to hours; the twin is stepped at this cadence [s], the
+ * crew's door aperture averaged and the food's heat summed over each interval. */
+const COLD_ROOM_STEP_S = 0.25;
+
 /**
  * A walk-in on FrankenSim's cold-room twin (`apps/kitchen_cold_wasm`: fs-cli's `kitchen_cold` room step compiled
  * unchanged): the crew's door through `fs-airflow`'s Gosney–Olama doorway, its implicit evaporator on the
@@ -66,6 +70,10 @@ class WalkIn {
   foodJ = 0;
   /** The books as they stood when the shift's cold twin was released. */
   private finalBooks: ColdRoomBooks | null = null;
+  /** Time, aperture-seconds and food heat [J] gathered since the last twin step. */
+  private pendingS = 0;
+  private pendingApertureS = 0;
+  private pendingFoodJ = 0;
   constructor(readonly fixtureId: string, private twin: ColdTwinHandle, private index: number) {
     if (twin.room_fixtures()[index] !== fixtureId) throw new Error(`Cold twin room ${index} is not ${fixtureId}`);
     this.spec = coldRoomSpec(twin, index);
@@ -73,7 +81,15 @@ class WalkIn {
   }
   step(dt: number, angle: number, foodJ: number) {
     this.doorRad = angle;
-    const s = stepColdRoom(this.twin, this.index, dt, { doorFraction: aperture(angle), foodW: -foodJ / dt });
+    this.foodJ += foodJ;
+    this.pendingS += dt;
+    this.pendingApertureS += aperture(angle) * dt;
+    this.pendingFoodJ += foodJ;
+    if (this.pendingS < COLD_ROOM_STEP_S - 1e-9) return;
+    const h = this.pendingS;
+    const doorFraction = Math.min(1, this.pendingApertureS / h), foodW = -this.pendingFoodJ / h;
+    this.pendingS = this.pendingApertureS = this.pendingFoodJ = 0;
+    const s = stepColdRoom(this.twin, this.index, h, { doorFraction, foodW });
     this.airC = s.airC;
     this.infiltrationW = s.doorW;
     this.frostLoadW = s.doorFrostW;
@@ -86,9 +102,8 @@ class WalkIn {
     this.doorAlarm = s.doorAlarm;
     this.stockCoreMinC = s.stockCoreMinC;
     this.stockCoreMaxC = s.stockCoreMaxC;
-    this.doorJ += s.doorW * dt;
-    this.shellJ += s.envelopeW * dt;
-    this.foodJ += foodJ;
+    this.doorJ += s.doorW * h;
+    this.shellJ += s.envelopeW * h;
   }
   /** Keep the final books readable after the twin is released. */
   freeze() {
@@ -165,9 +180,10 @@ class ColdMachines {
   }
   snapshot() {
     return {
-      ice: { source: "FrankenSim kitchen_cold", ...this.ice, electricJ: this.iceElectricJ },
+      ice: { fixture: "icemachine-comm-1", source: "FrankenSim kitchen_cold", ...this.ice, electricJ: this.iceElectricJ },
       blastChiller: {
-        source: "FrankenSim kitchen_cooling", ...this.chiller, setpointC: CHILLER_HOLD_C, electricJ: this.chillerElectricJ,
+        fixture: "blast-chiller-15pan", source: "FrankenSim kitchen_cooling", ...this.chiller, setpointC: CHILLER_HOLD_C,
+        electricJ: this.chillerElectricJ,
       },
     };
   }

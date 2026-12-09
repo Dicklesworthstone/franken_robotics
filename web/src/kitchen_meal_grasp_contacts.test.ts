@@ -989,11 +989,7 @@ function rig(enforce: boolean) {
   const sync = () => cad.sync([robot], id, null, false);
   sync();
   const vis = cad.visuals.get(id)!;
-  world.registerAgent({
-    id,
-    kind: "robot",
-    links: vis.posed.map(({ link }) => ({ id: link.name, shapes: bodyLinkShapes(link) })).filter((l) => l.shapes.length),
-  });
+  world.registerAgent(articulatedRobotDef(id, vis.posed.map(({link}) => link)));
   const root = vis.modelRoot.getWorldPosition(new Vector3());
   const grip = root.clone().add(new Vector3(0.836, 0.566, 0));
   tray.position.copy(grip).sub(anchor);
@@ -1178,28 +1174,47 @@ test("pressed across the bar, a pad stops at its give; the legacy exemption lets
   expect(Math.min(a.deepest["past-give"], a.deepest.forbidden)).toBeLessThan(-0.005);
 });
 
-test("a carried tray is swept against its own carrier: drawn back, it stops at the robot's chassis", () => {
-  const carry = (enforce: boolean) => {
-    const r = rig(enforce);
-    closeOnBar(r);
-    const offset = r.hold();
-    const back = r.root.clone().add(new Vector3(0.33, 0.15, 0));
-    const steps: AgentResolution[] = [];
-    for (let i = 0; i < 120; i++) steps.push(r.step(back, 0.024, offset));
-    return { r, steps };
+test("the loaded quad-arm stops its elbow against its shoulder before the tray reaches the chassis", () => {
+  const r = rig(true);
+  closeOnBar(r);
+  const offset = r.hold(), back = r.root.clone().add(new Vector3(0.33, 0.15, 0));
+  const steps: AgentResolution[] = [];
+  for (let i = 0; i < 120; i++) steps.push(r.step(back, 0.024, offset));
+  const contact = steps.find(s => s.fraction < 1)?.contacts.find(c => !c.compliant);
+  expect(steps[0]!.fraction).toBe(1);
+  expect(contact?.a.agent).toBe(r.id);
+  expect(contact?.b.agent).toBe(r.id);
+  expect([contact?.a.link, contact?.b.link].sort()).toEqual(["arm.elbow.pitch", "arm.shoulder.pitch"]);
+  expect(contact!.gap_m).toBeGreaterThanOrEqual(-1e-8);
+  expect(r.audit().overlapTicks.forbidden).toBe(0);
+});
+
+test("the carried tray stops at the steel chassis when the load itself is first to collide", () => {
+  // Replay the measured bumper and tray motion from the original inward carry in isolation.
+  // In the complete assembly the elbow meets the shoulder four ticks before this motion.
+  const body = makers["quad-arm"]!(false), base = body.links.find(l => l.name === "base")!;
+  const bumper = bodyLinkShapes(base), trayShapes = visibleSolids(tray);
+  const chassis: RigidPose = {p: [2, 1, .4305162798], q: [Math.SQRT1_2, 0, 0, Math.SQRT1_2]};
+  const motion = {from: planarPose(2.563526938, 1, 0, .5116387925), to: planarPose(2.504000006, 1, 0, .4985162798)};
+  const replay = (sweep: boolean) => {
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.registerAgent({id: "quad", kind: "robot", links: [{id: base.name, shapes: bumper}]});
+    world.registerAgent(vesselAgentDef("tray", [0, 0, 0], trayShapes));
+    world.setAgentPose("quad", chassis);
+    world.setAgentPose("tray", motion.from);
+    world.attachVessel("tray", "quad");
+    if (sweep) world.sweepCarried("quad");
+    const stationary = {from: chassis, to: chassis};
+    return world.resolve([{id: "quad", root: stationary, links: {base: stationary}, carried: {tray: motion}}]).agents.get("quad")!;
   };
-  const held = carry(true), legacy = carry(false);
-  const stop = held.steps.find((s) => s.fraction < 1 && s.contacts.some((c) => !c.compliant));
-  expect(stop).toBeDefined();
-  const blocking = stop!.contacts.find((c) => !c.compliant)!;
-  const sides = [blocking.a, blocking.b];
-  // The tray against its carrier's own body, neither side a pad.
-  expect(sides.some((s) => s.agent === "base")).toBe(true);
-  expect(sides.some((s) => s.agent === held.r.id && s.link !== QUAD_ARM.fixedPad && s.link !== QUAD_ARM.movingPad))
-    .toBe(true);
-  expect(blocking.gap_m).toBeGreaterThan(0);
-  expect(held.r.audit().overlapTicks.forbidden).toBe(0);
-  // Unswept, the same motion carries the tray into the chassis, and the audit measures the crossing.
-  expect(legacy.steps.every((s) => s.fraction === 1)).toBe(true);
-  expect(legacy.r.audit().deepest.forbidden).toBeLessThan(-0.002);
+  const swept = replay(true), unswept = replay(false);
+  const hit = swept.contacts.find(c => c.a.agent === "tray" && c.b.agent === "quad");
+  expect(hit?.b.link).toBe(base.name);
+  expect(swept.fraction).toBeGreaterThan(0);
+  expect(swept.fraction).toBeLessThan(1);
+  const gap = (pose: RigidPose) => solidGap(trayShapes[hit!.a.shape]!, pose, bumper[hit!.b.shape]!, chassis).gap;
+  expect(gap(motion.from)).toBeGreaterThan(.0015);
+  expect(gap(swept.carried.tray!)).toBeCloseTo(.0015, 7);
+  expect(unswept.fraction).toBe(1);
+  expect(gap(unswept.carried.tray!)).toBeLessThan(-.002);
 });

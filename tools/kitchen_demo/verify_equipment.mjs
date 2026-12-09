@@ -69,7 +69,7 @@ try {
     if (crewShadows) return (await import('/verify_crew_shadows.mjs')).verifyCrewShadows(k);
     const e = k.equipment, fixtures = [];
     const check = (ok, message) => { if (!ok) throw new Error(message); };
-    const {equipmentHardware, installEquipmentContacts} = await import('/kitchen/equipment.mjs');
+    const {equipmentHardware, installEquipmentContacts, drawnOverSurvey} = await import('/kitchen/equipment.mjs');
     const source = equipmentHardware(k.model, k.manifest);
     const facets = [...source.values()].reduce((n, mesh) => n + mesh.geometry.getAttribute('position').count / 3, 0);
     const tableParts = [...source.keys()].filter(key => key.endsWith('__table'));
@@ -114,6 +114,16 @@ try {
     for (const [id, item] of e.fixtures) {
       const frameError = item.built.group.matrixWorld.elements.reduce((n, x, i) =>
         Math.max(n, Math.abs(x - item.physical.matrixWorld.elements[i])), 0);
+      if (drawnOverSurvey.has(item.family)) {
+        // The detailed drawing is the only visible surface; the surveyed solid stays the contact body unchanged.
+        let legacy = 0, drawn = 0;
+        item.physical.traverse(n => { if (n.isMesh && n.layers.isEnabled(0)) legacy++; });
+        item.built.group.traverse(n => { if (n.isMesh && n.layers.isEnabled(0)) drawn++; });
+        check(frameError < 1e-6 && legacy === 0 && drawn > 0 && item.contactTriangles === 0,
+          'Incomplete drawn-over fixture: ' + id);
+        fixtures.push({id, triangles: item.built.tris, hardwareFacets: 0, frameError});
+        continue;
+      }
       check(frameError < 1e-6 && item.contactTriangles > 0, 'Incomplete fixture fit: ' + id);
       if (item.family === 'canopy') {
         let legacy = 0;
@@ -599,7 +609,7 @@ try {
     await writeFile(resolve(root, '.' + contactPack), Buffer.from(result.data, 'base64'));
     console.log(JSON.stringify({parts: result.parts, facets: result.facets, file: contactPack}));
   } else {
-    assert.equal(result.fixtures.length, 36);
+    assert.equal(result.fixtures.length, 50);
     if (values.out) {
       const views = [
         ['range', [13.23, 1.50, -8.00], [14.50, 0.84, -8.36]],
@@ -609,6 +619,10 @@ try {
         ['walkin', [7.65, 1.72, -1.85], [4.85, 1.10, -2.71]],
         ['speed-rack', [11.74, 1.59, -11.82], [10.76, .96, -10.34]],
         ['extraction-canopy', [12.72, 1.69, -9.22], [14.58, 2.44, -7.95]],
+        ['blast-chiller-and-ice', [6.95, 1.55, -8.35], [5.05, 0.95, -9.55]],
+        ['kettle-and-tilt-skillet', [12.55, 1.62, -3.55], [14.65, 0.82, -4.75]],
+        ['prep-slicer-processor', [2.35, 1.5, -13.15], [1.75, 0.96, -11.95]],
+        ['dish-line', [11.05, 1.75, -16.4], [11.1, 1.0, -19.0]],
       ];
       for (const [name, eye, target] of views) {
         await page.evaluate(([eye, target]) => globalThis.aimEquipment(eye, target), [eye, target]);

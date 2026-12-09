@@ -10,7 +10,7 @@ import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { servingShelf } from "./kitchen/meal_side";
 import { broccoliPourPoint } from "./kitchen/meal_side_props";
-import { measureKitchenLab, withRangeBurners } from "./kitchen/meal_thermal";
+import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
@@ -25,7 +25,9 @@ const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json
 thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
 const twin = await import(new URL("twin/frob_kitchen_twin.js", dir).href);
 twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
-const lab = withRangeBurners(measureKitchenLab(thermal), twin);
+const cold = await import(new URL("twin/frob_kitchen_cold.js", dir).href);
+cold.initSync({ module: await read("twin/frob_kitchen_cold_bg.wasm").arrayBuffer() });
+const lab = withColdChain(withRangeBurners(measureKitchenLab(thermal), twin), cold);
 const { createKitchenMovers, addRichKitchenProps }: {
   createKitchenMovers: (model: import("three").Group, manifest: unknown) => MovingFixtures;
   addRichKitchenProps: (scene: Scene, width: number, depth: number, ceiling: number) => import("three").Group;

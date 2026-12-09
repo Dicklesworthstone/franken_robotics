@@ -37,7 +37,7 @@ export type ContactAgentKind = 'human' | 'robot' | 'vessel' | 'kinematic';
 export interface ContactLinkDef {
   id: string;
   shapes: SolidShape[];
-  /** Rigid body and the body on the other side of its joint, for articulated self contact. */
+  /** Rigid body and its parent. A robot link with no joint record is a separate collidable body. */
   joint?: { body: string; parent: string | null };
 }
 export interface ContactAgentDef {
@@ -534,6 +534,28 @@ function solidAabb(cv: Convex, pose: RigidPose | null, out: Float64Array, inflat
       out[i] = Math.min(a[i]!, b[i]!) - r;
       out[i + 3] = Math.max(a[i]!, b[i]!) + r;
     }
+    return;
+  }
+  if (cv.kind === K_CYL || cv.kind === K_ELLIPSOID) {
+    const center = pose ? transformPoint(pose, cv.c) : cv.c;
+    const [x, y, z, w] = pose && cv.q ? qMul(pose.q, cv.q) : pose?.q ?? cv.q ?? IDQ;
+    // Each world coordinate is one row of the rotation acting on the local solid.
+    const extent = (k: number, dx: number, dy: number, dz: number) => {
+      const c = center[k]!;
+      if (cv.kind === K_CYL) {
+        const radial = Math.hypot(dx, dy), axial = cv.hh * dz;
+        const top = cv.rTop * radial, bottom = cv.rBot * radial;
+        out[k] = c + Math.min(axial - top, -axial - bottom) - r;
+        out[k + 3] = c + Math.max(axial + top, -axial + bottom) + r;
+      } else {
+        const radius = Math.hypot(cv.a[0] * dx, cv.a[1] * dy, cv.a[2] * dz) + r;
+        out[k] = c - radius;
+        out[k + 3] = c + radius;
+      }
+    };
+    extent(0, 1 - 2 * (y*y + z*z), 2 * (x*y - z*w), 2 * (x*z + y*w));
+    extent(1, 2 * (x*y + z*w), 1 - 2 * (x*x + z*z), 2 * (y*z - x*w));
+    extent(2, 2 * (x*z - y*w), 2 * (y*z + x*w), 1 - 2 * (x*x + y*y));
     return;
   }
   const s: number[] = [0, 0, 0];
@@ -1087,12 +1109,14 @@ interface FixtureEntry {
   agent?: string;
   mount?: string;
 }
+/** A symbol identifies a single unannotated robot link without aliasing any named welded body. */
+type RigidBodyId = string | symbol;
 interface AgentState {
   def: ContactAgentDef;
   kinematic: boolean;
   planar: boolean;
   links: Map<string, ShapeRec[]>;
-  joints: Map<string, NonNullable<ContactLinkDef['joint']>>;
+  rigidBodies: Map<string, RigidBodyId>;
   frameParents: Map<string, string>;
   /** Largest distance of any of a link's solids from the link origin. */
   reach: Map<string, number>;
@@ -1121,7 +1145,7 @@ interface Body {
   axis: Vec3;
   linkId: string;
   agentId: string;
-  joint?: ContactLinkDef['joint'];
+  rigidBody?: RigidBodyId;
   /** Shared-frame displacement, calculated once for overlapping internal pairs. */
   displacement?: RigidPose;
   parentMotion?: LinkMotion;
@@ -1142,6 +1166,11 @@ interface GroupPose {
   links: Map<string, RigidPose>;
   carried: Map<string, RigidPose>;
 }
+interface GroupMotion {
+  root: LinkMotion;
+  links: Map<string, LinkMotion>;
+  carried: Map<string, LinkMotion>;
+}
 interface ShapePair {
   bi: number;
   si: number;
@@ -1152,7 +1181,7 @@ interface ShapePair {
   /** Gap below which the pair is in contact; set from the gap at the start of the pass. */
   tau: number;
   initialOverlap: boolean;
-  /** The bounding spheres stay farther apart than the skin for the whole pass: the pair cannot touch. */
+  /** A conservative bound proved separation for the whole pass, even if one group stops early. */
   apart?: boolean;
   /**
    * The cores already crossed at the start of the pass: their exit direction (from B toward A). Along it the pair
@@ -1204,6 +1233,9 @@ export class SpatialContactWorld {
   private readonly fixtures = new Map<string, number[]>();
   private readonly agents = new Map<string, AgentState>();
   private readonly gjk = new Gjk();
+  // Each surviving pair keeps only a direction. It must establish fresh support
+  // separation under the requested motion before it can reject this pass.
+  private readonly separated = new WeakMap<ShapeRec, WeakMap<ShapeRec, Vec3>>();
   private readonly ignored: Array<[PairSelector, PairSelector]> = [];
   private readonly compliance: Array<{a: PairSelector; b: PairSelector; depth: number}> = [];
   private mountCount = 0;
@@ -1449,10 +1481,11 @@ export class SpatialContactWorld {
 
   registerAgent(def: ContactAgentDef) {
     const links = new Map<string, ShapeRec[]>();
-    const joints = new Map<string, NonNullable<ContactLinkDef['joint']>>();
+    const rigidBodies = new Map<string, RigidBodyId>();
     const reach = new Map<string, number>();
     for (const link of def.links) {
-      if (link.joint) joints.set(link.id, link.joint);
+      if (link.joint) rigidBodies.set(link.id, link.joint.body);
+      else if (def.kind === 'robot') rigidBodies.set(link.id, Symbol(link.id));
       const recs = link.shapes.map((shape, index): ShapeRec => {
         const cv = compileShape(shape);
         return {cv, agent: def.id, link: link.id, index, reach: Math.hypot(...cv.bc) + cv.br};
@@ -1472,7 +1505,7 @@ export class SpatialContactWorld {
       kinematic,
       planar: def.planar ?? (def.kind === 'human' || def.kind === 'robot'),
       links,
-      joints,
+      rigidBodies,
       frameParents: new Map(def.frames?.flatMap(f => f.parent < 0 ? [] : [[f.id, def.frames![f.parent]!.id] as const])),
       reach,
       committed: prior?.committed ?? null,
@@ -1849,7 +1882,7 @@ export class SpatialContactWorld {
     }
 
     // Link motions for every agent that takes part: proposed, or stationary at its committed pose.
-    const motions = new Map<string, {root: LinkMotion; links: Map<string, LinkMotion>; carried: Map<string, LinkMotion>}>();
+    const motions = new Map<string, GroupMotion>();
     for (const [id, a] of this.agents) {
       if (a.carrier || a.placed) continue;
       const p = byId.get(id);
@@ -2066,7 +2099,7 @@ export class SpatialContactWorld {
     if (!g.moving || g.kinematic) return;
     let vi: number, li: number;
     if (P.agentId === Q.agentId) {
-      if (!P.joint || !Q.joint || P.joint.body === Q.joint.body) return;
+      if (P.rigidBody === Q.rigidBody) return;
       [vi, li] = [i, j];
     } else {
       if (this.agents.get(P.agentId)?.carrier === Q.agentId) [vi, li] = [i, j];
@@ -2104,9 +2137,10 @@ export class SpatialContactWorld {
 
   private buildPass(
     groupIds: string[],
-    motionOf: (id: string, index: number) => {root: LinkMotion; links: Map<string, LinkMotion>; carried: Map<string, LinkMotion>},
+    motionOf: (id: string, index: number) => GroupMotion,
     movers: Map<string, unknown>,
     stats: ContactStats,
+    stationaryBodies?: WeakMap<GroupMotion, Body[]>,
   ) {
     const bodies: Body[] = [];
     const groups: Group[] = [];
@@ -2114,9 +2148,18 @@ export class SpatialContactWorld {
     for (const id of groupIds) {
       const a = this.agents.get(id)!;
       const m = motionOf(id, groups.length);
+      const g: Group = {id, kinematic: a.kinematic, moving: false, s: 1, bodies: [], contacts: []};
+      const existing = stationaryBodies?.get(m);
+      if (existing) {
+        for (const body of existing) {
+          g.bodies.push(bodies.length);
+          bodies.push(body);
+        }
+        groups.push(g);
+        continue;
+      }
       const supplied = (movers.get(id) as AgentProposal | undefined)?.links;
       const fullHierarchy = supplied && a.def.frames?.every(frame => supplied[frame.id]);
-      const g: Group = {id, kinematic: a.kinematic, moving: false, s: 1, bodies: [], contacts: []};
       const addBody = (agentId: string, linkId: string, shapes: ShapeRec[], lm: LinkMotion, reach: number) => {
         const dp: Vec3 = [lm.to.p[0] - lm.from.p[0], lm.to.p[1] - lm.from.p[1], lm.to.p[2] - lm.from.p[2]];
         const theta = quatAngle(lm.from.q, lm.to.q);
@@ -2143,7 +2186,7 @@ export class SpatialContactWorld {
         g.bodies.push(bodies.length);
         const agent = this.agents.get(agentId)!, parent = agent.frameParents.get(linkId);
         bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, theta, reach, aabb, shapeAabbs, axis,
-          linkId, agentId, joint: agent.joints.get(linkId),
+          linkId, agentId, rigidBody: agent.rigidBodies.get(linkId),
           parentMotion: fullHierarchy && parent && agentId === id ? m.links.get(parent) : undefined});
       };
       for (const [linkId, lm] of m.links) addBody(id, linkId, a.links.get(linkId)!, lm, a.reach.get(linkId)!);
@@ -2151,6 +2194,7 @@ export class SpatialContactWorld {
         const v = this.agents.get(vid)!;
         for (const [linkId, shapes] of v.links) addBody(vid, linkId, shapes, lm, v.reach.get(linkId)!);
       }
+      if (stationaryBodies && !g.moving) stationaryBodies.set(m, g.bodies.map(i => bodies[i]!));
       groups.push(g);
     }
     stats.bodies = Math.max(stats.bodies, bodies.length);
@@ -2168,13 +2212,37 @@ export class SpatialContactWorld {
     const settledPairs = new Set<number>();
     const slice = (a: Map<string, RigidPose>, b: Map<string, RigidPose>) =>
       new Map([...a].map(([key, from]) => [key, {from, to: b.get(key)!}]));
-    function state(t: number) { return groups.map(g => configuration(g.id, Math.min(t, g.s))); }
+    // A clipped group stays at its first contact while other groups finish the tick.
+    // Keep its FK, per-solid indices and bounds across probes of this sweep only.
+    const poses = groups.map(() => new Map<number, GroupPose>());
+    const fixedMotions = new WeakMap<GroupPose, GroupMotion>();
+    const fixedBodies = new WeakMap<GroupMotion, Body[]>();
+    function interval(a: GroupPose, b: GroupPose) {
+      return {root: {from: a.root, to: b.root}, links: slice(a.links, b.links), carried: slice(a.carried, b.carried)};
+    }
+    function state(t: number) {
+      return groups.map((g, i) => {
+        const time = Math.min(t, g.s), cache = poses[i]!;
+        let pose = cache.get(time);
+        if (!pose) {
+          pose = configuration(g.id, time);
+          cache.set(time, pose);
+        }
+        return pose;
+      });
+    }
     const probe = (before: GroupPose[], end: number, initial = false) => {
       const after = state(end);
       const pass = this.buildPass(ids, (_, i) => {
         const a = before[i]!, b = after[i]!;
-        return {root: {from: a.root, to: b.root}, links: slice(a.links, b.links), carried: slice(a.carried, b.carried)};
-      }, movers, stats);
+        if (a !== b) return interval(a, b);
+        let motion = fixedMotions.get(a);
+        if (!motion) {
+          motion = interval(a, a);
+          fixedMotions.set(a, motion);
+        }
+        return motion;
+      }, movers, stats, fixedBodies);
       const event = this.runPass(pass, 0, stats, initial, settledPairs);
       if (initial) {
         found.push(...pass.found);
@@ -2291,7 +2359,7 @@ export class SpatialContactWorld {
         const B = bodies[bj]!;
         if (B.aabb[0]! > A.aabb[3]!) break;
         if (A.group === B.group) {
-          if (A.agentId === B.agentId ? A.joint && B.joint : this.carrierContact || this.sweptCarriers.size) {
+          if (A.agentId === B.agentId ? A.rigidBody !== undefined && B.rigidBody !== undefined : this.carrierContact || this.sweptCarriers.size) {
             this.internalPairs(bodies, groups, bi, bj, staticPairs);
           }
           continue;
@@ -2470,6 +2538,7 @@ export class SpatialContactWorld {
    * (gap - tau) / rate never steps past first contact.
    */
   private pairToi(pair: ShapePair, bodies: Body[], groups: Group[], t0: number, tMax: number): Event | null {
+    if (pair.apart) return null;
     const A = bodies[pair.bi]!;
     const ga = groups[A.group]!;
     const B = pair.bj >= 0 ? bodies[pair.bj]! : null;
@@ -2495,7 +2564,6 @@ export class SpatialContactWorld {
       if (B) poseAt(B, gb!, t, pb);
       return gapBetween(this.gjk, ca, pa, cb, B ? pb : null, gap);
     };
-    if (pair.apart) return null;
     let startGap: GapResult | null = null;
     if (Number.isNaN(pair.tau)) {
       // Before any GJK: bounding spheres that cannot close to the skin over the whole pass never touch. Points of a
@@ -2506,8 +2574,39 @@ export class SpatialContactWorld {
         pair.apart = true;
         return null;
       }
+      const other = recB ?? pair.solid!;
+      // Match the surface contact level used below for rigid links of the same agent.
+      const clearance = B && A.agentId === B.agentId && !pair.give ? 0 : this.skin;
+      let neighbors = this.separated.get(recA);
+      const plane = neighbors?.get(other);
+      if (plane) {
+        // Either group can stop during the sweep. Bound only translation toward
+        // this plane; a turn about the normal cannot close the projected gap.
+        const room = gapAlong(ca, A.from, cb, B ? B.from : null, plane, gap).gap - clearance - CONTACT_TOLERANCE;
+        if (room > 0) {
+          let closure = travelTowardPlane(A, reachA, plane, -1) + (B ? travelTowardPlane(B, reachB, plane, 1) : 0);
+          if (closure >= room && (A.theta > 0 || (B && B.theta > 0))) {
+            closure = arcTowardPlane(A, ca, reachA, plane, -1, gap.pa) +
+              (B ? arcTowardPlane(B, cb, reachB, plane, 1, gap.pb) : 0);
+          }
+          if (room > closure) {
+            pair.apart = true;
+            return null;
+          }
+        }
+      }
       // The contact level comes from the gap at the start of the pass.
       const g0 = at(0);
+      if (g0.gap > clearance + CONTACT_TOLERANCE) {
+        const n = g0.n, norm = Math.hypot(...n);
+        if (norm > 0) {
+          if (!neighbors) {
+            neighbors = new WeakMap();
+            this.separated.set(recA, neighbors);
+          }
+          neighbors.set(other, [n[0] / norm, n[1] / norm, n[2] / norm]);
+        }
+      }
       if (t0 === 0) startGap = g0;
       pair.initialOverlap = pair.give ? g0.gap + pair.give < 0 : g0.coresOverlap || g0.gap < 0;
       if (pair.give) {
@@ -2738,6 +2837,26 @@ function separatingFixtureTurn(
     if (gap - initial >= .5 * curvature * span * span + 1e-10) return span;
   }
   return 0;
+}
+
+/** Maximum projected closure of any point on one rigid body, for any fraction of this pass. */
+function travelTowardPlane(body: Body, reach: number, n: Vec3, sign: number): number {
+  const translation = Math.max(0, sign * dot3(body.dp, n));
+  if (body.theta === 0) return translation;
+  return translation + body.theta * reach * Math.hypot(...cross3(body.axis, n));
+}
+
+/** Bound translation and rotation separately. A point's circular arc departs from its chord
+ * by at most reach·theta²/8, regardless of the speed used to interpolate that arc. */
+function arcTowardPlane(body: Body, cv: Convex, reach: number, n: Vec3, sign: number, start: Vec3): number {
+  const translation = Math.max(0, sign * dot3(body.dp, n));
+  if (body.theta === 0) return translation;
+  supportWorld(cv, body.to, sign * n[0], sign * n[1], sign * n[2], _bs, 0);
+  // The starting witness includes the solid's surface radius. Compare supports after removing root translation.
+  let growth = cv.radius;
+  for (let i = 0; i < 3; i++) growth += sign * n[i]! * (_bs[i]! - start[i]! - body.dp[i]!);
+  const sagitta = body.theta * body.theta * reach * Math.hypot(...cross3(body.axis, n)) / 8;
+  return translation + Math.max(0, growth) + sagitta;
 }
 
 function poseAt(body: Body, g: Group, t: number, out: RigidPose) {

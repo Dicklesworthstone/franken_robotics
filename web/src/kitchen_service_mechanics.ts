@@ -9,7 +9,7 @@ import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/l
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations, minestroneIngredients } from "./kitchen/meal_service";
-import { measureKitchenLab, withRangeBurners } from "./kitchen/meal_thermal";
+import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { ServingPan } from "./kitchen/serving_pan";
 import { ServiceContacts } from "./kitchen/meal_contacts";
@@ -63,7 +63,9 @@ assert(await initKitchenWasm(), "The mechanics replay needs the production Rust 
 thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
 const twin = await import(new URL("../static/kitchen/twin/frob_kitchen_twin.js", import.meta.url).href);
 twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
-const lab = withRangeBurners(measureKitchenLab(thermal), twin), stations = mealStations(manifest.fixtures);
+const cold = await import(new URL("../static/kitchen/twin/frob_kitchen_cold.js", import.meta.url).href);
+cold.initSync({ module: await read("twin/frob_kitchen_cold_bg.wasm").arrayBuffer() });
+const lab = withColdChain(withRangeBurners(measureKitchenLab(thermal), twin), cold), stations = mealStations(manifest.fixtures);
 const scene = new Scene();
 scene.add(model);
 const movers = createKitchenMovers(model, manifest);
@@ -118,7 +120,8 @@ const checkRinse = values.opening === "storage" && (values.job === "wash" || che
 const washed = {worker:"",idleTicks:0,wetTicks:0,exposureS:0,peakCompressionM:0,peakAngleRad:0,
   foodRays:0,boardRays:0,supported:false,returned:false};
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
-const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTiltRad: 0, travelM: 0,
+const produceTrip = { carrier: "", opposedAtPickup: false, opposedTicks: 0, heldTicks: 0, maxTiltRad: 0, travelM: 0,
+  peakGravityMomentNm: 0, loadedKg: 0,
   armFrames: 0, minArmChestGapM: Infinity,
   waitedBesideTray: false, departureGapM: 0,
   clearRetreatM: 0, sinkSupport: undefined as {node?: string; normalZ: number; gapM: number} | undefined };
@@ -462,8 +465,16 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     const holder = packet.robots.find(r => r.archetype_id === "optimus" && contacts.last?.agents.get(r.id)?.carried.produce);
     if (holder) {
       produceTrip.carrier = holder.id;
-      if (!produceTrip.heldTicks) produceTrip.opposedAtPickup = contacts.grasp.opposedPinch(holder.id, "produce", cadFleet);
+      const opposed = contacts.grasp.opposedPinch(holder.id, "produce", cadFleet);
+      if (!produceTrip.heldTicks) produceTrip.opposedAtPickup = opposed;
+      if (opposed) produceTrip.opposedTicks++;
       produceTrip.heldTicks++;
+      const load = props.loadFor(batch, holder.id);
+      assert(load && load.kg > 0, "The held tray must contribute its weight to the carrier");
+      const bar = produce.getObjectByName("meal_grip")!.getWorldPosition(trayPosition);
+      const horizontalLeverM = Math.hypot(load.centre.x - bar.x, load.centre.z - bar.z);
+      produceTrip.loadedKg = load.kg;
+      produceTrip.peakGravityMomentNm = Math.max(produceTrip.peakGravityMomentNm, load.kg * 9.80665 * horizontalLeverM);
       produce.getWorldQuaternion(trayRotation);
       const up = Math.max(-1, Math.min(1, 1 - 2 * (trayRotation.x ** 2 + trayRotation.z ** 2)));
       produceTrip.maxTiltRad = Math.max(produceTrip.maxTiltRad, Math.acos(up));
@@ -701,6 +712,7 @@ if (checkProduce) {
   const audit = final.graspContacts.find(a => a.worker === produceTrip.carrier && a.prop === "produce");
   assert(audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"], "The produce carrier crossed a rigid finger or exceeded pad give");
   assert(produceTrip.opposedAtPickup && produceTrip.heldTicks > 30 && produceTrip.travelM > 10, "Both pads must engage the bar before the tray crosses the kitchen");
+  assert.equal(produceTrip.opposedTicks, produceTrip.heldTicks, "The index and thumb must oppose the same handle on every loaded step");
   assert(produceTrip.maxTiltRad < Math.PI / 36, "Raw vegetables must travel within five degrees of level");
   assert(produceTrip.clearRetreatM > 0.20 && produceTrip.sinkSupport,
     "The opened hand and chassis must clear the tray while the actual sink steel supports it");

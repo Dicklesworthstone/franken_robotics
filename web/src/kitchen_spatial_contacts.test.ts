@@ -20,6 +20,124 @@ import {
 
 /* ---------- Independent references ---------- */
 
+test('a previously separated tray still stops at first contact after translating or turning toward a rail', () => {
+  const tray: SolidShape = {kind: 'box', c: [0, 0, 0], half: [.45, .018, .05]};
+  const rail: SolidShape = {...tray, q: quatFromYaw(Math.PI / 4)};
+  const makeWorld = () => {
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.registerAgent({id: 'tray', kind: 'vessel', links: [{id: 'body', shapes: [tray]}]});
+    world.addFixture('rail', [{shape: rail}]);
+    return world;
+  };
+  // The diagonal boxes have overlapping world-aligned bounds. The true clearance is across their narrow faces.
+  const pose = (across: number, along: number, yaw = Math.PI / 4) =>
+    planarPose((along - across) * Math.SQRT1_2, (along + across) * Math.SQRT1_2, yaw);
+  const step = (world: SpatialContactWorld, from: RigidPose, to: RigidPose) =>
+    world.resolve([{id: 'tray', root: {from, to}, links: {body: {from, to}}}]);
+  const start = pose(.14, 0), parallel = pose(.14, .02), reversed = pose(.14, .02, Math.PI * 1.25);
+  expect(solidGap(tray, reversed, rail, null).gap).toBeGreaterThan(.1);
+  expect(solidGap(tray, pose(.14, .02, Math.PI * .75), rail, null).gap).toBeLessThan(0);
+  for (const [from, intoRail] of [
+    [parallel, pose(-.14, .02)],                    // Cross the entire rail in one tick.
+    [parallel, pose(.14, .02, -Math.PI / 4)],      // Swing one end into the rail.
+    [pose(.04, .02), pose(.02, .02)],              // A new start closer than the last measured gap.
+    [parallel, reversed],                          // Both endpoints clear; the middle of the turn cuts the rail.
+  ] as const) {
+    const warmed = makeWorld();
+    const seed = step(warmed, parallel, start);
+    const glide = step(warmed, start, parallel);
+    expect(seed.stats.staticPairs).toBeGreaterThan(0);
+    expect(glide.agents.get('tray')!.fraction).toBe(1);
+    expect(glide.stats.gjkCalls).toBeLessThan(seed.stats.gjkCalls);
+    const fresh = step(makeWorld(), from, intoRail), reused = step(warmed, from, intoRail);
+    expect(reused.agents).toEqual(fresh.agents);
+    expect(reused.contacts).toEqual(fresh.contacts);
+    const accepted = reused.agents.get('tray')!;
+    expect(accepted.fraction).toBeGreaterThan(0);
+    expect(accepted.fraction).toBeLessThan(1);
+    expect(accepted.contacts[0]!.b.fixture).toBe('rail');
+    if (intoRail === reversed) {
+      // At first touch the tray's half-length and half-width project .14-.018-.0015 metres across the rail.
+      const firstTouch = (Math.asin((.14 - .018 - .0015) / Math.hypot(.45, .018)) - Math.atan2(.018, .45)) / Math.PI;
+      expect(accepted.fraction).toBeLessThanOrEqual(firstTouch);
+      expect(firstTouch - accepted.fraction).toBeLessThan(.00001);
+    } else {
+      expect(solidGap(tray, accepted.root, rail, null).gap).toBeCloseTo(.0015, 5);
+    }
+  }
+});
+
+test('rotated cones, frustums and ellipsoids contain their sampled rims and poles in every broad-phase direction', () => {
+  const carrier = new Quaternion().setFromEuler(new Euler(.37, -.49, .83));
+  const local = new Quaternion().setFromEuler(new Euler(.63, .93, -.41));
+  const rotation = carrier.clone().multiply(local), origin = new Vector3(1.1, -.43, .7);
+  const c: Vec3 = [.19, -.24, .11], center = new Vector3(...c).applyQuaternion(carrier).add(origin);
+  const q = local.toArray(), half: Vec3 = [.29, .09, .18];
+  const shapes: Array<Extract<SolidShape, {kind: 'cylinder' | 'ellipsoid'}>> = [
+    {kind: 'cylinder', c, q, halfHeight: .16, rTop: 0, rBottom: .24},
+    {kind: 'cylinder', c, q, halfHeight: .11, rTop: .21, rBottom: .06},
+    {kind: 'ellipsoid', c, q, half},
+  ];
+  for (const shape of shapes) {
+    const world = new SpatialContactWorld();
+    world.addFixture('shell', [{shape: {...shape, c: center.toArray(), q: rotation.toArray()}}]);
+    world.registerAgent({id: 'moving-shell', kind: 'vessel', links: [{id: 'body', shapes: [shape]}]});
+    world.setAgentPose('moving-shell', {p: origin.toArray(), q: carrier.toArray()});
+    const extremes: Vector3[] = [];
+    const latitudes = shape.kind === 'ellipsoid' ? 64 : 1;
+    for (let j = 0; j <= latitudes; j++) {
+      const latitude = Math.PI * (j / latitudes - .5);
+      for (let i = 0; i < 256; i++) {
+        const angle = 2 * Math.PI * i / 256, x = Math.cos(angle), y = Math.sin(angle);
+        const p = shape.kind === 'ellipsoid'
+          ? new Vector3(half[0] * x * Math.cos(latitude), half[1] * y * Math.cos(latitude), half[2] * Math.sin(latitude))
+          : new Vector3(x * (j ? shape.rTop : shape.rBottom), y * (j ? shape.rTop : shape.rBottom), (2*j - 1) * shape.halfHeight);
+        p.applyQuaternion(rotation).add(center);
+        for (let d = 0; d < 6; d++) {
+          const axis = d % 3, v = p.getComponent(axis), old = extremes[d];
+          if (!old || (d < 3 ? v < old.getComponent(axis) : v > old.getComponent(axis))) extremes[d] = p;
+        }
+      }
+    }
+    const bounds = world.fixtureSolids('shell')[0]!.aabb;
+    for (const [i, p] of extremes.entries()) {
+      const spare = (bounds[i]! - p.getComponent(i % 3)) * (i < 3 ? -1 : 1);
+      expect(spare).toBeGreaterThanOrEqual(-1e-12);
+      expect(spare).toBeLessThan(.00012);
+    }
+    world.addFixture('probes', extremes.map(p => ({shape: {kind: 'sphere', c: p.toArray(), r: .0005}})));
+    const hits = world.gapsBetween({agent: 'moving-shell'}, {fixture: 'probes'}, .001);
+    expect(hits.map(c => c.b.shape).sort()).toEqual([0, 1, 2, 3, 4, 5]);
+  }
+});
+
+test('a trailing robot stops behind a robot clipped by a fixture during their common translation', () => {
+  const chassis: SolidShape = {kind: 'box', c: [0, 0, 0], half: [.04, .02, .03]};
+  const makeWorld = () => {
+    const world = new SpatialContactWorld({slideIterations: 0});
+    for (const id of ['rear', 'front']) world.registerAgent({id, kind: 'robot', links: [{id: 'base', shapes: [chassis]}]});
+    world.addFixture('stop', [{shape: {kind: 'box', c: [.37, 0, 0], half: [.025, .1, .1]}}]);
+    return world;
+  };
+  const advance = (world: SpatialContactWorld, x: number, dx: number) => world.resolve(
+    ['rear', 'front'].map((id, i) => {
+      const from = planarPose(x + i * .15, 0, 0), to = planarPose(from.p[0] + dx, 0, 0);
+      return {id, root: {from, to}, links: {base: {from, to}}};
+    }));
+  const warmed = makeWorld(), seed = advance(warmed, 0, .1);
+  expect(seed.stats.dynamicPairs).toBeGreaterThan(0);
+  expect(seed.contacts).toHaveLength(0);
+  const result = advance(warmed, .1, .35), fresh = advance(makeWorld(), .1, .35);
+  expect(result.agents).toEqual(fresh.agents);
+  expect(result.contacts).toEqual(fresh.contacts);
+  const front = result.agents.get('front')!, rear = result.agents.get('rear')!;
+  expect(front.fraction).toBeLessThan(rear.fraction);
+  expect(rear.fraction).toBeLessThan(1);
+  expect(front.contacts.some(c => c.b.fixture === 'stop')).toBe(true);
+  expect(rear.contacts.some(c => c.a.agent === 'front' || c.b.agent === 'front')).toBe(true);
+  expect(solidGap(chassis, rear.root, chassis, front.root).gap).toBeGreaterThan(0);
+});
+
 function drawnEdgesCross(moving: Mesh, surface: Mesh) {
   const pos = moving.geometry.getAttribute('position'), ix = moving.geometry.index;
   const ray = new Raycaster(), point = new Vector3(), edge = new Vector3();
@@ -95,6 +213,31 @@ test('self-contact telemetry measures the final refit while retaining the reject
   // Published readings from the preceding frame survive the new commit.
   expect(blocker.committed_gap_m).toBeCloseTo(gap, 8);
   expect(overlap.committed_gap_m).toBeCloseTo(-.008, 8);
+});
+
+test.each([undefined, 'chest', 'hand'])('a robot hand without joint metadata stops at the chest and can withdraw (chest body: %s)', chestBody => {
+  const world = new SpatialContactWorld({slideIterations: 0});
+  const id = 'tray-carrier', root = planarPose(0, 0, 0);
+  const chest: SolidShape = {kind: 'box', c: [0, 0, 0], half: [.16, .20, .24]};
+  const hand: SolidShape = {kind: 'sphere', c: [0, 0, 0], r: .05};
+  const start = planarPose(.4, 0, 0), farSide = planarPose(-.4, 0, 0);
+  world.registerAgent({id, kind: 'robot', links: [
+    // A rigid-body name is independent of the other link's name. Only two explicit records can weld them.
+    {id: 'chest', shapes: [chest], joint: chestBody ? {body: chestBody, parent: null} : undefined},
+    {id: 'hand', shapes: [hand]},
+  ]});
+  world.setAgentPose(id, root, {chest: root, hand: start});
+  const move = (from: RigidPose, to: RigidPose) => world.resolve([{id, root: {from: root, to: root},
+    links: {chest: {from: root, to: root}, hand: {from, to}}}]).agents.get(id)!;
+  // Both targets are clear. The direct path between them goes through the chest.
+  expect(solidGap(chest, root, hand, farSide).gap).toBeGreaterThan(.18);
+  const hit = move(start, farSide);
+  expect(hit.fraction).toBeGreaterThan(0);
+  expect(hit.fraction).toBeLessThan(.5);
+  const contact = hit.contacts.find(c => c.a.agent === id && c.b.agent === id);
+  expect([contact?.a.link, contact?.b.link].sort()).toEqual(['chest', 'hand']);
+  expect(solidGap(chest, root, hand, hit.links.hand!).gap).toBeGreaterThanOrEqual(-1e-7);
+  expect(move(hit.links.hand!, start).fraction).toBe(1);
 });
 
 test('repeated closing commands cannot ratchet the loaded Optimus elbow into its shoulder housing', () => {
@@ -1759,9 +1902,9 @@ test('a carried pan collides with its own carrier except where it is held, when 
       {kind: 'box', c: [0.2, 0, 0.05], half: [0.16, 0.12, 0.05]},
       {kind: 'capsule', a: [0, -0.046, 0.08], b: [0, 0.046, 0.08], r: 0.012},
     ];
-    // The hand holds the bar with its pad pressed 1 mm in; the pan hangs in front of the torso.
+    // Pinch the far side of the bar so that the handle, ahead of the pad, can strike the chest.
     const panAt = (x: number, yaw = 0): RigidPose => ({p: [x, 0, 1.0], q: quatFromYaw(yaw)});
-    const handOf = (pan: RigidPose): RigidPose => composePose(pan, {p: [-(0.012 + 0.004 - 0.001), 0, 0.08], q: [0, 0, 0, 1]});
+    const handOf = (pan: RigidPose): RigidPose => composePose(pan, {p: [0.012 + 0.004 - 0.001, 0, 0.08], q: [0, 0, 0, 1]});
     const base = planarPose(0, 0, 0);
     const carry = (from: RigidPose, to: RigidPose, rootTo = base) => {
       world.setAgentPose('carrier', base, {torso: base, hand: handOf(from)});
@@ -1773,7 +1916,7 @@ test('a carried pan collides with its own carrier except where it is held, when 
     // Held still, then carried out and back: the pad's press on the bar is reported every step.
     const out = carry(panAt(0.4), panAt(0.5));
     // Swung back toward the torso's front face (x = 0.15): the handle bar, which trails the pan, meets it first.
-    const into = carry(panAt(0.5), panAt(0));
+    const into = carry(panAt(0.5), panAt(0.15));
     // Carrier and load turning together about the torso, held rigidly: nothing between them closes.
     const turning = carry(panAt(0.5), {p: [0, 0.5, 1.0], q: quatFromYaw(Math.PI / 2)}, planarPose(0, 0, Math.PI / 2));
     return {out, into, turning};
@@ -2289,9 +2432,9 @@ function cadRobot(kind: string) {
   const body: Body = maker(false);
   const nodes: Array<{link: Link; node: Group; id: string}> = [];
   const container = new Group();
-  body.links.forEach((link, i) => {
+  body.links.forEach(link => {
     const node = new Group();
-    nodes.push({link, node, id: `${i}:${link.name}`});
+    nodes.push({link, node, id: link.name});
     if (link.parent < 0) container.add(node);
     else nodes[link.parent]!.node.add(node);
   });
@@ -2312,8 +2455,7 @@ function cadRobot(kind: string) {
     container.updateMatrixWorld(true);
     return Object.fromEntries(nodes.map(({node, id}) => [id, poseFromThreeMatrix(node.matrixWorld)]));
   };
-  const links = nodes.map(({link, id}) => ({id, shapes: bodyLinkShapes(link)}));
-  return {pose, links, kind};
+  return {pose, body, kind};
 }
 
 test('two chefs with trays and three full CAD robots resolve each step within budget among the fixtures', () => {
@@ -2324,14 +2466,12 @@ test('two chefs with trays and three full CAD robots resolve each step within bu
   const cads = robots.map(([kind, x, y, yaw], i) => {
     const cad = cadRobot(kind);
     const id = `robot-${i}`;
-    const solidLinks = cad.links.filter((l) => l.shapes.length);
-    world.registerAgent({id, kind: 'robot', links: solidLinks});
-    const ids = new Set(solidLinks.map((l) => l.id));
+    const definition = articulatedRobotDef(id, cad.body.links);
+    world.registerAgent(definition);
     const posed = cad.pose(x, y, yaw, 0);
-    const rootId = cad.links[0]!.id;
-    const pick = (all: Record<string, RigidPose>) => Object.fromEntries(Object.entries(all).filter(([k]) => ids.has(k)));
-    world.setAgentPose(id, posed[rootId]!, pick(posed));
-    return {id, cad, yaw, rootId, pick, root: posed[rootId]!, links: pick(posed), solids: solidLinks.reduce((n, l) => n + l.shapes.length, 0)};
+    const rootId = cad.body.links[0]!.name;
+    world.setAgentPose(id, posed[rootId]!, posed);
+    return {id, cad, yaw, rootId, phase: 0, root: posed[rootId]!, links: posed, solids: definition.links.reduce((n, l) => n + l.shapes.length, 0)};
   });
   const robotSolids = cads.map((c) => `${c.cad.kind} ${c.solids}`).join(', ');
   type ChefState = [number, number, number, number];
@@ -2348,9 +2488,9 @@ test('two chefs with trays and three full CAD robots resolve each step within bu
     const proposals: AgentProposal[] = [];
     for (const r of cads) {
       const v = 0.5, x = r.root.p[0] + v * dt * Math.cos(r.yaw), y = r.root.p[1] + v * dt * Math.sin(r.yaw);
-      const to = r.cad.pose(x, y, r.yaw, t + dt);
+      const to = r.cad.pose(x, y, r.yaw, r.phase + dt);
       const links: AgentProposal['links'] = {};
-      for (const [id, pose] of Object.entries(r.pick(to))) links[id] = {from: r.links[id]!, to: pose};
+      for (const id of Object.keys(r.links)) links[id] = {from: r.links[id]!, to: to[id]!};
       proposals.push({id: r.id, root: {from: r.root, to: to[r.rootId]!}, links});
     }
     for (const c of chefs) {
@@ -2360,7 +2500,7 @@ test('two chefs with trays and three full CAD robots resolve each step within bu
       proposals.push(staffStep(c.id, c.s, next, [load(c.s), load(next)]));
     }
     const r = world.resolve(proposals);
-    contacts += r.contacts.length;
+    contacts += r.contacts.filter(c => c.a.agent !== c.b.agent).length;
     gjk += r.stats.gjkCalls;
     times.push(r.stats.ms);
     // The next step starts from what was accepted.
@@ -2368,6 +2508,7 @@ test('two chefs with trays and three full CAD robots resolve each step within bu
       const a = r.agents.get(robot.id)!;
       robot.root = a.root;
       robot.links = a.links;
+      robot.phase += a.fraction * dt;
     }
     for (const c of chefs) {
       const a = r.agents.get(c.id)!;

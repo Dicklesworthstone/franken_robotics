@@ -17,7 +17,7 @@ import { type FloorPoint, KitchenMealService, mealStations, minestroneIngredient
 import { lemonBroccoliRecipe } from "./kitchen/meal_side";
 import { broccoliPourPoint } from "./kitchen/meal_side_props";
 import { warmerPanSeat } from "./kitchen/meal_warmer";
-import { measureKitchenLab, withRangeBurners } from "./kitchen/meal_thermal";
+import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 
 const assets = new URL("../static/kitchen/", import.meta.url);
@@ -35,7 +35,9 @@ const { createKitchenMovers, addRichKitchenProps }: {
 thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
 const twin = await import(new URL("twin/frob_kitchen_twin.js", assets).href);
 twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
-const lab = withRangeBurners(measureKitchenLab(thermal), twin);
+const cold = await import(new URL("twin/frob_kitchen_cold.js", assets).href);
+cold.initSync({ module: await read("twin/frob_kitchen_cold_bg.wasm").arrayBuffer() });
+const lab = withColdChain(withRangeBurners(measureKitchenLab(thermal), twin), cold);
 
 test("the loaded turn fits outside the speed racks and the straight section approaches the open oven from the south", async () => {
   const layout = manifestFromKitchenFiles(metadata, manifest),

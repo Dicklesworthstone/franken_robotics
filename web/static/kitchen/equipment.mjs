@@ -18,7 +18,72 @@ const families = new Map([
   ['NSF-HOOD-TYPE1-CANOPY-144IN', 'canopy'],
   ['NSF-HOOD-TYPE1-CANOPY-288IN', 'canopy'],
   ['NSF-HOOD-TYPE2-CONDENSATE', 'canopy'],
+  ['NSF-BLAST-CHILLER-15PAN', 'blastChiller'],
+  ['NSF-ICEMACHINE-AIRCOOLED', 'ice'],
+  ['NSF-KETTLE-40GAL', 'kettle'],
+  ['NSF-TILT-SKILLET-40GAL', 'tilt-skillet'],
+  ['NSF-SLICER-ROTARY', 'slicer'],
+  ['NSF-PROCESSOR-SBLADE', 'processor'],
+  ['NSF-GRATER-BOX', 'grater'],
+  ['NSF-PORTION-SCALE-DIGI', 'scale'],
+  ['NSF-DISHWASHER-CONVEYOR', 'dishwasher'],
+  ['NSF-BOOSTER-HEATER-36KW', 'booster'],
 ]);
+
+/**
+ * Families whose FrankenSim kitchen-web drawing replaces the assembly's surveyed GLB solid on screen while that
+ * solid, unchanged, stays the fixture's contact body (on CONTACT_LAYER, as every fitted fixture's original meshes
+ * are). Their drawings carry no fitted contact hardware, so the baked contact pack is unchanged. Doors still drive
+ * the drawing through the accepted GLB hinge. The fryer is not here: the donor builds a 2.65 m fryer bank, not the
+ * installed 0.39 m twin-vat unit. Nor are the sinks: the wall handwash sink's dark trim lies 0.25 mm proud of its steel
+ * on the front and 0.25 mm inside it on the basin wall, and the three-compartment sink's steel, drainboard and trim
+ * each lie just over another (a cycle), ties no per-part bias settles; they need a geometric fix in the donor.
+ */
+export const drawnOverSurvey = new Set(['blastChiller', 'ice', 'kettle', 'tilt-skillet', 'slicer', 'processor', 'grater',
+  'scale', 'dishwasher', 'booster']);
+
+/**
+ * Parts of the drawn-over donors that lie a fraction of a millimetre to two millimetres behind another face of the same
+ * drawing (a cabinet face under its label, a gauge needle under its bezel, a pan under its jacket, rubber feet a
+ * printed hair above the worktop seen from a robot's eye below it), closer than the cameras' depth precision at their
+ * distance. As the coplanar audit's tie-break plan does, an inner face is pushed back one step below the deepest face
+ * that must beat it. A part is its joint ('root' for the body), its colour, and where a joint has two parts of one
+ * colour, its triangle count.
+ */
+const drawnTieBreaks = new Map([
+  ['NSF-BLAST-CHILLER-15PAN', [{joint: 'root', color: '111213', step: 1}, {joint: 'root', color: '34363a', step: 2},
+    {joint: 'root', color: 'c8ccd0', step: 1}]],
+  ['NSF-ICEMACHINE-AIRCOOLED', [{joint: 'root', color: 'a9adb2', step: 1}, {joint: 'root', color: '111213', step: 1},
+    {joint: 'root', color: 'd2d5d9', step: 2}, {joint: 'root', color: 'c8ccd0', step: 3}]],
+  ['NSF-KETTLE-40GAL', [{joint: 'root', color: 'dfe2e6', step: 1}, {joint: 'root', color: 'd2d5d9', step: 1},
+    {joint: 'root', color: '141518', step: 1}, {joint: 'root', color: 'dfe8ee', step: 2},
+    {joint: 'knob_temp', color: '111213', step: 1}]],
+  ['NSF-TILT-SKILLET-40GAL', [{joint: 'tilt_pan', color: 'd2d5d9', tris: 2862, step: 1}]],
+  ['NSF-SLICER-ROTARY', [{joint: 'rotary_blade_spin', color: 'dfe2e6', step: 1}, {joint: 'root', color: '18191b', step: 1}]],
+  ['NSF-PROCESSOR-SBLADE', [{joint: 'root', color: '18191b', step: 1}]],
+  ['NSF-PORTION-SCALE-DIGI', [{joint: 'root', color: '18191b', step: 1}]],
+  ['NSF-BOOSTER-HEATER-36KW', [{joint: 'pressure_needle', color: '141518', step: 1}, {joint: 'temp_needle', color: '141518', step: 1}]],
+]);
+
+/** Bias the listed parts of a drawn-over donor (its own material copy, so other parts keep theirs). */
+function settleDrawnTies(built, archetype) {
+  const ties = drawnTieBreaks.get(archetype);
+  if (!ties) return;
+  built.group.traverse(node => {
+    if (!node.isMesh || Array.isArray(node.material)) return;
+    const joint = node.parent === built.group ? 'root' : node.parent.name;
+    const hex = node.material.color?.getHexString();
+    const geometry = node.geometry, tris = (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
+    const tie = ties.find(t => t.joint === joint && t.color === hex && (t.tris === undefined || t.tris === tris));
+    if (!tie) return;
+    const material = node.material.clone();
+    // The kitchen's tie-break step (kitchen_scene.mjs settleTies): four constant units and a twentieth of a pixel of slope.
+    material.polygonOffset = true;
+    material.polygonOffsetFactor = 0.05 * tie.step;
+    material.polygonOffsetUnits = 4 * tie.step;
+    node.material = material;
+  });
+}
 
 // The donor's gas ports are instanced custom GLSL. Use the same port bases, directions and jet
 // mesh with a standard vertex-colour material so the same flame is visible to both graphics APIs.
@@ -232,6 +297,7 @@ export function equipmentHardware(model, manifest) {
     if (!family) continue;
     const fixture = model.getObjectByName(spec.gltf_node);
     if (!fixture) throw new Error('Missing fixture for ' + spec.fixture_id);
+    if (drawnOverSurvey.has(family)) continue;
     if (family === 'speed-rack') {
       for (const [id, part] of rackParts(fixture, spec)) add(spec.fixture_id + '__' + id.replace('/', '__'), part);
       continue;
@@ -491,7 +557,7 @@ function instrumentScreen(built, family) {
 /** Install the same dimensioned workshop models and moving parts used by FrankenSim's cooking chapters. */
 export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
   const layer = new THREE.Group(), fixtures = new Map(), originalMeshes = new Set();
-  const fixedSupports = new Map(), speedRacks = new Map();
+  const fixedSupports = new Map(), speedRacks = new Map(), drawnTwins = new Map();
   layer.name = 'FrankenSim kitchen-web equipment';
   scene.add(layer);
   physicalModel.updateWorldMatrix(true, true);
@@ -523,7 +589,13 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
     const supportKey = family === 'worktable' || family === 'wire-shelf'
       ? [archetype, w, d, h, ...(dimensions.shelfTiersM ?? [])].join('/') : null;
     const support = supportKey && fixedSupports.get(supportKey);
-    const built = support ? {...support.built, group: support.built.group.clone()} : buildFixture(archetype, dimensions, 2);
+    // Identical drawn-over machines without moving parts share their drawing's geometry and materials.
+    const drawnKey = drawnOverSurvey.has(family) && !spec.joints.length ? [archetype, w, d, h].join('/') : null;
+    const drawn = drawnKey && drawnTwins.get(drawnKey);
+    const built = support ? {...support.built, group: support.built.group.clone()}
+      : drawn ? {...drawn, group: drawn.group.clone()} : buildFixture(archetype, dimensions, 2);
+    if (drawnKey && !drawn) drawnTwins.set(drawnKey, built);
+    if (drawnOverSurvey.has(family) && !drawn) settleDrawnTies(built, archetype);
     if (family === 'worktable' && !support) fitWorktable(built, w, d);
     physical.traverse(node => { if (node.isMesh) originalMeshes.add(node); });
     // The manifest glTF and the workshop express the same fixture frame (+Y up, +Z out).
@@ -586,7 +658,7 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
         fixedSupports.set(supportKey, {built, geometry: physical.geometry, contactTriangles});
       }
     }
-    if (family !== 'griddle') for (const joint of moving) contactTriangles += doorPull(joint, spec, family);
+    if (family !== 'griddle' && !drawnOverSurvey.has(family)) for (const joint of moving) contactTriangles += doorPull(joint, spec, family);
     if (family === 'range') {
       const knobs = [...built.joints].filter(([name]) => /^knob_\d+$/.test(name)).map(([, knob]) => knob);
       const bank = physical.getObjectByName(spec.gltf_node + '_burner_knobs');
@@ -632,6 +704,14 @@ export function createEquipmentTwin(scene, physicalModel, manifest, doors) {
         item.setJets(clamp(thermal?.range?.[id]?.firing));
       } else if (family === 'cooler' || family === 'freezer') {
         load = powerFraction(state?.coolingW, state?.capacityW);
+      } else if (family === 'blastChiller') {
+        // The evaporator fans run while the chiller is on, faster as the coil's share of its card rises; the panel
+        // shows the twin's cabinet air.
+        load = state ? Math.max(powerFraction(state.coilW, state.capacityW), 0.35) : 0;
+        if (state) built.hooks.set?.('temp', state.airC);
+      } else if (family === 'ice') {
+        // The condenser fan runs while the cuber makes ice.
+        load = state?.running ? 1 : 0;
       } else {
         load = powerFraction(state?.electricW, state?.capacityW);
         built.hooks.set?.('heat', load);

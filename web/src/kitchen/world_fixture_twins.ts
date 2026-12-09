@@ -115,8 +115,11 @@ function twinOf(solids: V3[][], h: number, minT: number, maxZ: number): number[]
     c.v[(lk * CHUNK + lj) * CHUNK + li]! |= bit;
   };
   const kTop = Math.floor(maxZ / h) + 1;
-  const range = (lo: V3, hi: V3) => [0, 1, 2].map((k) =>
-    [Math.floor(lo[k]! / h), k === 2 ? Math.min(kTop, Math.floor(hi[k]! / h)) : Math.floor(hi[k]! / h)]) as [number, number][];
+  const range = (lo: V3, hi: V3) => [
+    [Math.floor(lo[0] / h), Math.floor(hi[0] / h)],
+    [Math.floor(lo[1] / h), Math.floor(hi[1] / h)],
+    [Math.floor(lo[2] / h), Math.min(kTop, Math.floor(hi[2] / h))],
+  ] as const;
   const center = new Float64Array(3), half = [h / 2, h / 2, h / 2] as const;
   geoms.forEach((g, gi) => {
     if (g.lo[2]! > maxZ) return;
@@ -319,7 +322,8 @@ function triBoxOverlap(c: Float64Array, hb: readonly [number, number, number], t
   const v1 = [t[3]! - c[0]!, t[4]! - c[1]!, t[5]! - c[2]!];
   const v2 = [t[6]! - c[0]!, t[7]! - c[1]!, t[8]! - c[2]!];
   for (let d = 0; d < 3; d++) {
-    if (Math.min(v0[d]!, v1[d]!, v2[d]!) > hb[d] || Math.max(v0[d]!, v1[d]!, v2[d]!) < -hb[d]) return false;
+    const halfExtent = hb[d]!;
+    if (Math.min(v0[d]!, v1[d]!, v2[d]!) > halfExtent || Math.max(v0[d]!, v1[d]!, v2[d]!) < -halfExtent) return false;
   }
   const e = [
     [v1[0]! - v0[0]!, v1[1]! - v0[1]!, v1[2]! - v0[2]!],

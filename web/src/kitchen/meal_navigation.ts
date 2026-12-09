@@ -237,6 +237,24 @@ export class KitchenWalkMap {
   private point(i: number): FloorPoint {
     return [this.xs[i % this.cols]!, this.ys[Math.floor(i / this.cols)]!];
   }
+  /** Find the first fitted turning aisle on the final straight walk to a worktop. */
+  turnOnApproach(nominal: FloorPoint, stance: FloorPoint, approach: KitchenWalkMap): FloorPoint | undefined {
+    if (this.clear(nominal, nominal) && approach.clear(nominal, stance)) return nominal;
+    const dx = stance[0] - nominal[0], dy = stance[1] - nominal[1];
+    const axis = Math.abs(dx) >= Math.abs(dy) ? 0 : 1, span = axis === 0 ? dx : dy;
+    if (Math.abs(span) < 1e-9) return;
+    let best = 1, turn: FloorPoint | undefined;
+    for (const sample of axis === 0 ? this.xs : this.ys) {
+      const u = (sample - nominal[axis]) / span;
+      if (u <= 0 || u >= best) continue;
+      const point: FloorPoint = [nominal[0] + u * dx, nominal[1] + u * dy];
+      if (this.clear(point, point) && approach.clear(point, stance)) {
+        best = u;
+        turn = point;
+      }
+    }
+    return turn;
+  }
   clear(a: FloorPoint, b: FloorPoint, footprint?: {halfX: number; halfY: number}): boolean {
     const halfX = footprint?.halfX ?? this.radius, halfY = footprint?.halfY ?? this.radius;
     const wallX = Math.max(halfX, this.roomEdgeM), wallY = Math.max(halfY, this.roomEdgeM);

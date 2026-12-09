@@ -137,6 +137,15 @@ function atSoupPot(a: MealAssignment | undefined) {
   return a?.id === "load-veg" && a.phase === "deliver";
 }
 
+/** Distinguish a shoe caught by the side or underside of steel from a sole resting on its support. */
+export function shoeBlockedByFixture(step: Pick<AgentResolution, "id" | "fraction" | "contacts"> | undefined) {
+  return Boolean(step && step.fraction < .98 && step.contacts.some(contact => {
+    const shoe = contact.b.fixture ? contact.a : contact.a.fixture ? contact.b : undefined;
+    const up = contact.b.fixture ? contact.normal[2] : -contact.normal[2];
+    return !contact.compliant && shoe?.agent === step.id && (shoe.link === "foot_L" || shoe.link === "foot_R") && up < .7;
+  }));
+}
+
 function chestReach(root: StaffFrame["root"], volumes: StaffFrame["volumes"], grip: Vec3, footprint: FloorPoint[]) {
   const c = Math.cos(root.yaw), s = Math.sin(root.yaw);
   const forward = (x: number, y: number) => (x - root.x) * c + (y - root.y) * s;
@@ -1384,6 +1393,7 @@ export class MealWorkcell {
     const dockYaw = assignment &&
       (valve?.yaw ?? this.withdrawals.get(worker.id)?.deliveryYaw ?? this.stations[assignment.station].yaw);
     const tool = assignment && this.toolPlan(b, assignment, cook?.preset);
+    const boardKnife = assignment?.id === "knife" && assignment.station === "board";
     const rangeTool = Boolean(
       tool && (assignment?.station === "pasta" || assignment?.station === "soup" ||
         assignment?.id === "broccoli-finish"),
@@ -1397,6 +1407,24 @@ export class MealWorkcell {
     // change would turn the cook's hand into the oven door before that retreat.
     const approachKey = assignment &&
       [assignment.id, assignment.station, rangeTool && assignment.id !== "drain" ? tool?.toolId : ""].join("/");
+    if (boardKnife && cook && !cook.carried && !tool?.held && apron && apron.task === approachKey &&
+        !this.traffic?.current(worker.id)?.waitFor) {
+      const planting = approachKey + "/plant-feet";
+      if (this.routes.get(worker.id) === planting) {
+        if (cook.phase !== "standing") return;
+        this.routes.delete(worker.id);
+      } else if ((cook.phase === "walking" || cook.phase === "turning" || cook.phase === "settling") &&
+          shoeBlockedByFixture(this.contacts.last?.agents.get(worker.id))) {
+        // Finish the step in place before changing its direction. Turning toward the worktop now
+        // would lift the trailing shoe into the steel or abruptly redirect a foot close to touchdown.
+        apron.aligned = false;
+        this.ready.delete(worker.id);
+        this.routes.set(worker.id, planting);
+        this.crew.dispatch({staff_id: worker.id, seq: ++this.commandSeq, goal: cook.root,
+          activity: "walk", walk_facing_rad: cook.root.yaw});
+        return;
+      }
+    }
     if (cook && apron && apron.task === approachKey && !apron.aligned && !cook.carried &&
         tool && !tool.held && tool.key.startsWith("stove-ladle-") &&
         !this.claimedTarget.has(worker.id) && !this.traffic?.current(worker.id)?.waitFor) {
@@ -1619,7 +1647,7 @@ export class MealWorkcell {
     if (
       cook && assignment && yaw !== undefined && (
         (assignment.station === "pantry" && assignment.phase === "collect") ||
-        rangeTool || emptyTrayPickup || ovenLift !== undefined || liftServiceLadle ||
+        rangeTool || boardKnife || emptyTrayPickup || ovenLift !== undefined || liftServiceLadle ||
         (assignment.id === "broccoli-pass" && assignment.phase === "deliver") || (assignment.phase === "deliver" &&
           (assignment.station === "soup" || assignment.station === "pasta" || assignment.station === "board" ||
             assignment.id === "soup-pass" || assignment.station === "dish-return"))
@@ -1642,7 +1670,9 @@ export class MealWorkcell {
         ? combiCaddyApron(point, yaw)
         : [point[0] - 0.65 * Math.cos(yaw), point[1] - 0.65 * Math.sin(yaw)];
       const turnAisles = cook.preset === "p95" ? this.tallCookAisles : this.transitMaps.get("cook");
-      const position = rangeTool && !tool?.held && turnAisles
+      const position = boardKnife && turnAisles
+        ? turnAisles.turnOnApproach(nominal, point, this.walkMap) ?? nominal
+        : rangeTool && !tool?.held && turnAisles
         ? rangeTurnApron(nominal, point, yaw, turnAisles, this.walkMap, STAFF_FACING_WALK_MAX_M - .02)
         : nominal;
       if (this.walkMap.clear(position, point)) {
@@ -1759,7 +1789,7 @@ export class MealWorkcell {
     const passTurn = loadedPass ? this.passAisles?.backFromRack(point) : undefined;
     let turnPoint: FloorPoint | undefined;
     if (
-      !passStep && assignment && yaw !== undefined &&
+      !passStep && !(boardKnife && cook && this.staffAprons.has(worker.id)) && assignment && yaw !== undefined &&
       (turnAtApron || Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) > 0.90)
     ) {
       const cold = assignment.station === "cooler" || assignment.station === "freezer";

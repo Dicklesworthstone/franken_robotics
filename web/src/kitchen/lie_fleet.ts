@@ -41,8 +41,11 @@ const WORLD_YAW_GAIN = 1.2;
 const WORLD_YAW_DEADBAND_RAD = 0.03;
 /** How near a route's point a robot in the world counts as there [m]: its feet land within a few centimetres. */
 const WORLD_STATION_RADIUS_M = 0.12;
-/** How near a precise dock the arm-dog in the world stops trotting and steps its feet onto the dock instead [m]. */
+/** How near a precise dock, and how nearly facing it, the arm-dog in the world stops trotting and steps its feet onto
+ * the dock instead [m, rad]; once stepping, it keeps to the dock within that reach whatever its heading. Its crawl swings
+ * each foot straight to its own foothold, so a place handed to it 61° off its heading crossed its legs under the body. */
 const QUAD_STANCE_REACH_M = 0.3;
+const QUAD_STANCE_YAW_RAD = 0.35;
 /** How near a precise dock, and how nearly facing it, a humanoid in the world stops walking and steps each foot onto its
  * own foothold beside the dock instead [m, rad]; once stepping, it keeps to the dock within the larger reach. */
 const BIPED_STANCE_REACH_M = 0.15;
@@ -2267,7 +2270,8 @@ export class CommissaryFleetController {
       const humanoid = robot.archetype_id === "g1" || robot.archetype_id === "optimus";
       const wasDocking = this.worldDocking.has(robot.id);
       const dock = finalLeg && (robot.archetype_id === "quad-arm"
-        ? away < QUAD_STANCE_REACH_M
+        ? away < QUAD_STANCE_REACH_M &&
+          (wasDocking || Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < QUAD_STANCE_YAW_RAD)
         : humanoid && (wasDocking ? away < BIPED_STANCE_KEEP_M
           : away < BIPED_STANCE_REACH_M && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < BIPED_STANCE_YAW_RAD));
       if (dock) this.worldDocking.add(robot.id);

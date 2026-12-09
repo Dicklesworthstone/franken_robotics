@@ -2669,10 +2669,10 @@ export class SpatialContactWorld {
         const robotAndCook = kindA === 'robot' && kindB === 'human' || kindA === 'human' && kindB === 'robot';
         if (B && gb && (A.theta > 0 || B.theta > 0) && (ga.moving && gb.moving ||
             (robotAndCook || ca.kind === K_SEGMENT && cb.kind === K_SEGMENT) && A.agentId === ga.id && B.agentId === gb.id) ||
-            !B && A.theta > 0 && pair.give !== undefined) {
+            !B && A.theta > 0 && (pair.give !== undefined || ca.kind === K_SEGMENT)) {
           // A wrist or shoe can rotate away from the stationary cook even while a
           // remote corner approaches the contact plane. Certify the whole interval
-          // on the actual solids, including for a finger rolling on a fixed handle.
+          // on the actual solids, including a wrist on a fixed handle or a sole rolling clear of a table rail.
           const advance = separatingLinkTurns(A, ga, ca, pa, reachA, B, gb, cb, B ? pb : null, reachB, g.n, pair.tau, t, tMax);
           if (advance > 0) {
             t += advance;

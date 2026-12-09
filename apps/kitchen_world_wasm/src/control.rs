@@ -583,9 +583,12 @@ impl Controller {
                 })
             }
             Kind::Quadruped => {
-                let b = pos_of(&poses[0]);
+                // Foot offsets about the centre of mass, not the base origin: the arm puts the quad-arm's centre of mass
+                // 7.6 cm ahead of its base, and a foot pattern turned about the base swung the body round in an orbit
+                // (0.7 m/s by the end of a 90° turn on the spot).
+                let b = [com[0], com[1], 0.0];
                 let nominal = core::array::from_fn(|j| {
-                    let d = mv(&tr(&heading), sub(centers[j], b));
+                    let d = mv(&tr(&heading), sub([centers[j][0], centers[j][1], 0.0], b));
                     [d[0], d[1]]
                 });
                 Gait::Quad(Quad {
@@ -1208,7 +1211,10 @@ impl Controller {
                     0.0
                 };
                 let v_des = mv(&heading, [vx_eff, self.cmd[1], 0.0]);
-                if g.step.is_none() && moving {
+                // Trot when told to, and also when standing still is not holding: a quadruped whose centre of mass
+                // is still moving (as it may be when a stop lands it on an awkward set of feet) steps to catch it.
+                let drifting = (com_vel[0] * com_vel[0] + com_vel[1] * com_vel[1]).sqrt() > 0.15;
+                if g.step.is_none() && (moving || drifting) {
                     g.step = Some(QStep { pair: 0, t: 0.0, lift: [[0.0; 3]; 4], target: [[0.0; 2]; 4], aimed: [false; 4] });
                     if let Some(st) = &mut g.step {
                         for j in 0..4 {
@@ -1231,7 +1237,7 @@ impl Controller {
                         stance[j] = false;
                         if st.t < 0.7 * tsw || st.t <= dt * 1.5 {
                             let rem = (tsw - st.t).max(0.0);
-                            let base_td = add(base_pos, scale([com_vel[0], com_vel[1], 0.0], rem));
+                            let base_td = add([com[0], com[1], 0.0], scale([com_vel[0], com_vel[1], 0.0], rem));
                             let yaw_td = base_yaw + self.cmd[2] * rem;
                             let off = mv(&rz(yaw_td), [g.nominal[j][0], g.nominal[j][1], 0.0]);
                             let kr = 0.5 * (self.zc / 9.80665).sqrt();

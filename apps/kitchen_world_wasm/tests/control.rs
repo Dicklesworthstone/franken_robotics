@@ -229,6 +229,7 @@ fn walk_course(name: &str, vx: f64, wz: f64, budget_s: f64) {
     while stop_t < 6.0 {
         step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
         stop_t += 0.25;
+        trace(&mut w, &c, t + turn_t + stop_t);
         if c.is_standing() && stop_t > 1.0 {
             break;
         }

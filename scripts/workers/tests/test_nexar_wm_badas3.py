@@ -218,6 +218,80 @@ class Badas3WorkerTests(unittest.TestCase):
         np.testing.assert_allclose(raw_l1.mean(axis=1), tap_l1, rtol=1e-12, atol=1e-12)
         self._assert_no_hooks()
 
+    def test_negotiated_head_files_match_inline_inference_and_edited_predictions(self):
+        name, digest = self._save_input("frames.npy", np.zeros((1, 3, 4, 32, 32), dtype=np.float32))
+        inputs = [{"name": name, "blake3": digest}]
+        description = self.session.describe()
+        self.assertIs(description["head_sidecars"], True)
+        baseline = self.session.handle({
+            "schema": "frob.wm.ipc/1", "job": "infer", "job_id": "old", "inputs": inputs,
+            "params": {"tap_layers": ["pool"]},
+        })
+        self.assertEqual([item["name"] for item in baseline["outputs"]], ["old.pool.npy"])
+        self.assertTrue(all("output" not in head for head in baseline["heads"].values()))
+
+        for job in ("infer", "infer-edit"):
+            with self.subTest(job=job):
+                params = {"tap_layers": ["pool"], "head_sidecars": True}
+                if job == "infer-edit":
+                    direction = np.zeros(64)
+                    direction[0], direction[7] = 1.0, -0.5
+                    params["edit"] = {"tap": "encoder.layer.1", "mode": "add", "scale": 5, "direction": direction.tolist()}
+                response = self.session.handle({
+                    "schema": "frob.wm.ipc/1", "job": job, "job_id": job, "inputs": inputs,
+                    "params": params,
+                })
+                self.assertEqual(response["outputs"][0]["name"], f"{job}.pool.npy")
+                self.assertEqual(len(response["outputs"]), 1 + len(description["heads"]))
+                self.assertEqual(response["model_mode"], "badas3")
+                for declaration, descriptor in zip(description["heads"], response["outputs"][1:], strict=True):
+                    head = declaration["name"]
+                    record = response["heads"][head]
+                    self.assertEqual(descriptor, record["output"])
+                    self.assertEqual(descriptor["name"], f"{job}.head.{head}.npy")
+                    path = self.scratch / descriptor["name"]
+                    self.assertEqual(descriptor["bytes"], path.stat().st_size)
+                    self.assertEqual(descriptor["blake3"], self.worker._blake3_module().hash_hex(path.read_bytes()))
+                    observed = np.load(path, allow_pickle=False)
+                    self.assertEqual(observed.dtype, np.dtype("<f8"))
+                    self.assertEqual(list(observed.shape), declaration["output_shape"])
+                    self.assertEqual(record["shape"], declaration["output_shape"])
+                    self.assertEqual(record["kind"], declaration["kind"])
+                    np.testing.assert_array_equal(observed.ravel(), record["values"])
+                    inline = response["collision_risk" if head == "risk_prob" else head]
+                    np.testing.assert_array_equal(observed, np.asarray(inline).reshape(observed.shape))
+                    if job == "infer":
+                        self.assertEqual(record["values"], baseline["heads"][head]["values"])
+                if job == "infer-edit":
+                    self.assertNotEqual(response["speed_mps"], baseline["speed_mps"])
+
+    def test_head_sidecars_refuse_shape_drift_and_shared_quota_before_publication(self):
+        name, digest = self._save_input("frames.npy", np.zeros((1, 3, 4, 32, 32), dtype=np.float32))
+        request = {
+            "schema": "frob.wm.ipc/1", "job": "infer", "job_id": "measured",
+            "inputs": [{"name": name, "blake3": digest}],
+            "params": {"tap_layers": ["pool"], "head_sidecars": True},
+        }
+        normal = self.session.handle(request)
+        total = sum(item["bytes"] for item in normal["outputs"])
+        with self.assertRaises(self.worker.WorkerError) as quota:
+            self.session.handle({**request, "job_id": "limited", "output_quota_bytes": total - 1})
+        self.assertEqual(quota.exception.status, "output-quota-exceeded")
+        self.assertFalse(list(self.scratch.glob("limited.*")))
+
+        # A second batch row must never be silently dropped to force a per-window shape.
+        def duplicate_pose_batch(_module, _inputs, output):
+            return {**output, "pose_xy": output.pose_xy.repeat(2, 1, 1)}
+
+        handle = self.session._model.register_forward_hook(duplicate_pose_batch)
+        try:
+            with self.assertRaisesRegex(self.worker.WorkerError, "head shape"):
+                self.session.handle({**request, "job_id": "drift"})
+            self.assertFalse(list(self.scratch.glob("drift.*")))
+        finally:
+            handle.remove()
+        self._assert_no_hooks()
+
     def test_random_init_reproducible_and_distinct_from_pretrained(self):
         x = np.linspace(-1.0, 1.0, 1 * 3 * 4 * 32 * 32, dtype=np.float32).reshape(1, 3, 4, 32, 32)
         x_name, x_b3 = self._save_input("preproc.npy", x)

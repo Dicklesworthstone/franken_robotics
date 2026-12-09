@@ -158,6 +158,15 @@ with WorkerClient(model_dir="/path/to/admitted-checkpoint", scratch_dir=scratch)
     client.request("shutdown", "shutdown")
 ```
 
+For BADAS3, call `describe` before inference. The worker advertises
+`head_sidecars: true`, and the client requests a verified NPY file for each
+of the four declared heads on both `infer` and `infer-edit`. Speed and risk
+have shape `[1]`. Ego path and candidate trajectories use the sizes from the
+checkpoint configuration. Read them through `result["heads"][name]["output"]`
+as above. Raw IPC callers can request the same files with
+`params.head_sidecars: true`. Omitting that flag retains inline head values
+and tap-only files for existing callers.
+
 `stage_file` snapshots a float32 or float64 NPY file; `stage_array` accepts a
 NumPy array of either dtype. Neither overwrites existing files. `read_array`
 loads the exact immutable byte snapshot whose digest was verified, preserving

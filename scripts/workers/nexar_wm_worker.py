@@ -324,6 +324,7 @@ def _describe_badas3(model) -> dict:
     frame_conv = str(getattr(cfg, "frame", "forward_left"))
     return {
         "model_type": "badas3",
+        "head_sidecars": True,
         "input": {
             "num_frames": int(cfg.num_frames),
             "fps_num": fps_num,
@@ -446,33 +447,29 @@ def _cpu_f64(tensor):
     return tensor.detach().cpu().double()
 
 
-def _tensor_to_finite_list(tensor, expected_min_dims: int = 0):
+def _extract_badas3_outputs(outputs, heads):
+    """Use the same verified per-window predictions for inline JSON and optional NPY files."""
     import numpy as np
 
-    arr = _cpu_f64(tensor).numpy()
-    if arr.ndim < expected_min_dims or not np.isfinite(arr).all():
-        raise WorkerError("worker-error", "model produced non-finite head tensor")
-    return arr
-
-
-def _extract_badas3_outputs(outputs) -> dict:
-    import numpy as np
-
-    speed_arr = _tensor_to_finite_list(outputs.speed_mps).reshape(-1)
-    risk_arr = _tensor_to_finite_list(outputs.risk_prob).reshape(-1)
-    risk_logit_arr = _tensor_to_finite_list(outputs.risk_logit).reshape(-1)
-    pose_arr = _tensor_to_finite_list(outputs.pose_xy, 2)[0]
-    traj_arr = _tensor_to_finite_list(outputs.trajectory_xy, 3)[0]
-    logits_arr = _tensor_to_finite_list(outputs.trajectory_logits, 1)[0]
-    if speed_arr.size != 1 or risk_arr.size != 1 or risk_logit_arr.size != 1:
-        raise WorkerError("worker-error", "BADAS3 scalar head did not have batch size 1")
+    arrays = {}
+    for head in heads:
+        name = head["name"]
+        # Speed and risk are already (B,) = (1,). Paths and modes have a
+        # leading batch axis beyond their declared per-window shape.
+        if name in ("pose_xy", "trajectory_xy"):
+            batched = {**head, "output_shape": [1, *head["output_shape"]]}
+            arrays[name] = _head_array(outputs, batched)[0]
+        else:
+            arrays[name] = _head_array(outputs, head)
+    pose_arr, traj_arr = arrays["pose_xy"], arrays["trajectory_xy"]
+    speed_mps = float(arrays["speed_mps"].item())
+    risk_prob = float(arrays["risk_prob"].item())
+    risk_logit = float(_head_array(outputs, {"name": "risk_logit", "output_shape": [1]}).item())
+    logits_arr = _head_array(outputs, {"name": "trajectory_logits", "output_shape": [1, traj_arr.shape[0]]})[0]
     shifted = logits_arr - float(np.max(logits_arr))
     exp_l = np.exp(shifted)
     probs_arr = exp_l / float(np.sum(exp_l))
     best_idx = int(np.argmax(logits_arr))
-    speed_mps = float(speed_arr[0])
-    risk_prob = float(risk_arr[0])
-    risk_logit = float(risk_logit_arr[0])
     return {
         "speed_mps": speed_mps,
         "collision_risk": risk_prob,
@@ -484,16 +481,13 @@ def _extract_badas3_outputs(outputs) -> dict:
         "trajectory_best_mode": best_idx,
         "trajectory_best_xy": traj_arr[best_idx].tolist(),
         "heads": {
-            "speed_mps": {"kind": "speed", "shape": [1], "values": [speed_mps]},
-            "risk_prob": {"kind": "collision-risk", "shape": [1], "values": [risk_prob]},
-            "pose_xy": {"kind": "ego-path", "shape": list(pose_arr.shape), "values": pose_arr.reshape(-1).tolist()},
-            "trajectory_xy": {
-                "kind": "trajectories",
-                "shape": list(traj_arr.shape),
-                "values": traj_arr.reshape(-1).tolist(),
-            },
+            head["name"]: {
+                "kind": head["kind"], "shape": head["output_shape"],
+                "values": arrays[head["name"]].ravel().tolist(),
+            }
+            for head in heads
         },
-    }
+    }, arrays
 
 
 def _rank1_edit_fn(edit: dict, direction_vec):
@@ -1029,7 +1023,7 @@ def run_nexar_hf(
     # The one-shot Rust launcher needs exactly two scalars. Resolve their
     # release names without writing the persistent protocol's head sidecars.
     if is_badas3:
-        declarations = None
+        declarations = heads if heads is not None else _describe_badas3(model)["heads"]
     else:
         declarations = _declared_heads(model) if heads is None and output_names is None else heads
     aliases = _scalar_aliases(declarations or [])
@@ -1147,7 +1141,7 @@ def run_nexar_hf(
         "authorization": authorization(),
     }
     if is_badas3:
-        extra = _extract_badas3_outputs(outputs)
+        extra, badas3_arrays = _extract_badas3_outputs(outputs, declarations)
         speed_mps, collision_risk = _validate_nexar_outputs(
             tap_layers, captured, extra["speed_mps"], extra["collision_risk"],
         )
@@ -1192,11 +1186,15 @@ def run_nexar_hf(
         enqueue(safe_name, np.ascontiguousarray(captured[layer], dtype=np.float64))
     if heads is not None:
         for head in heads:
-            array = _head_array(outputs, head)
-            enqueue(head_output_names[head["name"]], array)
-            result["heads"][head["name"]] = {"kind": head["kind"], "shape": list(array.shape)}
-            if head["name"] in aliases:
-                result[aliases[head["name"]]] = float(array.item())
+            name = head["name"]
+            if is_badas3:
+                array = badas3_arrays[name]
+            else:
+                array = _head_array(outputs, head)
+                result["heads"][name] = {"kind": head["kind"], "shape": list(array.shape)}
+                if name in aliases:
+                    result[aliases[name]] = float(array.item())
+            enqueue(head_output_names[name], array)
     for safe_name, payload in pending:
         with open(os.path.join(out_dir, safe_name), "xb" if output_names is not None else "wb") as handle:
             handle.write(payload)
@@ -1454,6 +1452,8 @@ class WorkerSession:
             return response
 
         allowed_params = {"seed", "tap_layers", "init", "init_seed", "pool_tokens"}
+        if self.mode == "nexar-hf":
+            allowed_params.add("head_sidecars")
         if job == "infer-edit":
             if self.mode == "synthetic":
                 raise WorkerError("unsupported-job", "synthetic backend has no writable taps")
@@ -1470,6 +1470,9 @@ class WorkerSession:
         pool_tokens = params.get("pool_tokens", False)
         if not isinstance(pool_tokens, bool):
             raise WorkerError("invalid-request", "pool_tokens must be a boolean")
+        head_sidecars = params.get("head_sidecars", False)
+        if type(head_sidecars) is not bool:
+            raise WorkerError("invalid-request", "head_sidecars must be a boolean")
         layers = params.get("tap_layers", [])
         if not isinstance(layers, list) or len(layers) > 256:
             raise WorkerError("invalid-request", "invalid tap list")
@@ -1548,8 +1551,13 @@ class WorkerSession:
         if self.mode != "synthetic":
             with redirect_stdout(sys.stderr):
                 model = self._load_model(init, init_seed)
-                # BADAS 3.0 returns its heads inline; declared head sidecars are for other checkpoints.
-                heads = None if _is_badas3_model(model) else _declared_heads(model)
+                if _is_badas3_model(model):
+                    # Existing Rust callers request tap files and consume predictions inline.
+                    heads = _describe_badas3(model)["heads"] if head_sidecars else None
+                else:
+                    if "head_sidecars" in params:
+                        raise WorkerError("invalid-request", "head_sidecars is a BADAS3 transport option")
+                    heads = _declared_heads(model)
                 if edit is not None and rank1_spec is None:
                     edit = _bind_activation_edit(edit, _model_tap_capabilities(model))
             if heads is not None:

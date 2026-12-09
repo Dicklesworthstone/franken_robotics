@@ -54,6 +54,61 @@ test.each([0, .002])('a finger turning past stationary steel cannot spend more t
   expect(step(accepted, start).fraction).toBe(1);
 });
 
+test('both quad-arm pads can open off a supported round grip while a deeper press still stops', () => {
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  const knob: SolidShape = {kind: 'sphere', c: [0, 0, 0], r: .014};
+  const fixed = 'arm.pad.fixed', moving = 'arm.pad.moving';
+  const padLinks = makers['quad-arm']!(false).links.filter(link => link.name === fixed || link.name === moving);
+  const pads = padLinks.map(link => ({id: link.name, shapes: bodyLinkShapes(link)}));
+  expect(pads.map(pad => pad.id).sort()).toEqual([fixed, moving]);
+  world.registerAgent({id: 'dog', kind: 'robot', links: pads});
+  world.addFixture('rested-pan', [{shape: knob}]);
+  const liningGive = .002;
+  for (const pad of pads) {
+    expect(pad.shapes).toHaveLength(1);
+    world.allowCompliantContact({agent: 'dog', link: pad.id, shape: 0}, {fixture: 'rested-pan', shape: 0}, liningGive);
+  }
+  // First unloaded motor step after the frozen pan seated on the oven rails, relative to its knob.
+  const opening: Record<string, LinkMotion> = {
+    [fixed]: {
+      from: {p: [-.000585438512, .007699099558, -.012263272266], q: [.689837009389, .154517823197, .155327116013, .690016398227]},
+      to: {p: [-.000022595948, .007594679060, -.017348495486], q: [.689926822473, .154922495566, .154922495566, .689926822473]},
+    },
+    [moving]: {
+      from: {p: [.000722603096, .008332040215, .013696088537], q: [.703537509335, .069179694768, .238371347368, .665904079838]},
+      to: {p: [.000458859166, .007822381016, .017433302564], q: [.705963220477, .040198648406, .265488617325, .655374544876]},
+    },
+  };
+  const root = planarPose(0, 0, 0);
+  const step = (links: Record<string, LinkMotion>) => {
+    world.setAgentPose('dog', root, Object.fromEntries(Object.entries(links).map(([id, motion]) => [id, motion.from])));
+    return world.resolve([{id: 'dog', root: {from: root, to: root}, links}]).agents.get('dog')!;
+  };
+  const released = step(opening);
+  for (const pad of pads) {
+    const shape = pad.shapes[0]!, motion = opening[pad.id]!;
+    let gap = solidGap(shape, motion.from, knob, null).gap;
+    expect(gap).toBeCloseTo(-.001737398, 8);
+    for (let sample = 1; sample <= 64; sample++) {
+      const next = solidGap(shape, interpolatePose(motion, sample / 64), knob, null).gap;
+      expect(next).toBeGreaterThan(gap);
+      gap = next;
+    }
+    expect(gap).toBeCloseTo(pad.id === fixed ? .003348495 : .001292788, 8);
+    expect(solidGap(shape, released.links[pad.id]!, knob, null).gap).toBeCloseTo(gap, 8);
+  }
+  expect(released.fraction).toBe(1);
+
+  const lining = pads.find(pad => pad.id === moving)!.shapes[0]!;
+  const from = opening[moving]!.from, normal = solidGap(lining, from, knob, null).n;
+  const press: RigidPose = {p: new Vector3(...from.p).addScaledVector(new Vector3(...normal), -.008).toArray(), q: from.q};
+  expect(solidGap(lining, press, knob, null).gap).toBeLessThan(-liningGive);
+  const blocked = step({...opening, [moving]: {from, to: press}});
+  expect(blocked.fraction).toBe(0);
+  expect(blocked.contacts[0]).toMatchObject({a: {link: moving}, b: {fixture: 'rested-pan'}, compliant: true});
+  expect(solidGap(lining, blocked.links[moving]!, knob, null).gap).toBeGreaterThan(-liningGive);
+});
+
 test('a previously separated tray still stops at first contact after translating or turning toward a rail', () => {
   const tray: SolidShape = {kind: 'box', c: [0, 0, 0], half: [.45, .018, .05]};
   const rail: SolidShape = {...tray, q: quatFromYaw(Math.PI / 4)};

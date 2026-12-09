@@ -2680,11 +2680,11 @@ export class SpatialContactWorld {
             continue;
           }
         }
-        // A remote corner can move toward the current world plane while the touching
-        // part of a hinged fixture rotates away from its stop.
-        if (!B && A.theta > nlerpAngle && this.agents.get(A.agentId)?.def.kind === 'kinematic') {
+        // A hinged door or a compressed pad can rotate off its stationary contact
+        // while a distant corner moves toward the current world-space plane.
+        if (!B && A.theta > nlerpAngle && ((pair.give ?? 0) > 0 || this.agents.get(A.agentId)?.def.kind === 'kinematic')) {
           const end = Math.min(ga.s, tMax);
-          const advance = separatingFixtureTurn(A, ga, ca, cb, pa, g.n, pair.tau, t, end);
+          const advance = separatingTurnFromStatic(A, ga, ca, cb, pa, g.n, pair.tau, t, end);
           if (advance > 0) {
             t += advance;
             if (t >= end) return null;
@@ -2841,18 +2841,18 @@ function separatingLinkTurns(
 }
 
 /** Prove that the entire interval stays above the starting gap using a plane fixed
- * to the turning fixture. In its frame each static obstacle point rotates through
+ * to the turning solid. In its frame each static obstacle point rotates through
  * -theta while the origin translates. Its projected acceleration is bounded by
  * K = radius*theta² + 2*theta*|translation|. Thus along an interval of length h
  * its arc falls below its endpoint chord by at most K*s*(h-s)/2. If the endpoint
  * support gap rises by K*h²/2, even the lowest point stays above the start for
  * the whole interval. The bound includes all vertices and changes of support point. */
-function separatingFixtureTurn(
-  body: Body, group: Group, fixture: Convex, obstacle: Convex, from: RigidPose,
+function separatingTurnFromStatic(
+  body: Body, group: Group, moving: Convex, obstacle: Convex, from: RigidPose,
   normal: Vec3, level: number, start: number, end: number,
 ): number {
   const sample: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 0], pa: [0, 0, 0], pb: [0, 0, 0]};
-  const initial = gapAlong(fixture, from, obstacle, null, normal, sample).gap;
+  const initial = gapAlong(moving, from, obstacle, null, normal, sample).gap;
   if (initial < level) return 0;
   const local: Vec3 = [0, 0, 0], direction: Vec3 = [0, 0, 0];
   qRotInv(from.q, ...normal, local);
@@ -2864,7 +2864,7 @@ function separatingFixtureTurn(
   for (let i = 0; i < 8 && span > 1e-9; i++, span *= .5) {
     poseAt(body, group, start + span, pose);
     qRot(pose.q, ...local, direction);
-    const gap = gapAlong(fixture, pose, obstacle, null, direction, sample).gap;
+    const gap = gapAlong(moving, pose, obstacle, null, direction, sample).gap;
     if (gap - initial >= .5 * curvature * span * span + 1e-10) return span;
   }
   return 0;

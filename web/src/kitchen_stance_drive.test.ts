@@ -234,6 +234,75 @@ test("the loaded Optimus separates its real shoes during the lateral board appro
   rig.dispose();
 });
 
+test("Optimus unloads the late board sidestep without driving its grounded swing shoe through the other foot", () => {
+  // Second stop of the loaded alternate-rack approach, tick 9794. Left hip roll is at its cap.
+  const start: LegSample = {
+    x: 1.6159311549766981, y: 13.199398758296589, z: -.00008891798130607893, yaw: 1.570792422111392,
+    roll: .000008795227881108758, pitch: .00000890905529082886, time: 71.4771984535575, blend: .7938824241856557, brace: 0,
+    angles: {
+      "left.hip.yaw": .08308820533544861, "left.hip.roll": .14499777290933744, "left.hip.pitch": .3385033542480032,
+      "left.knee": -.42908727353687764, "left.ankle.pitch": .1193295023467132, "left.ankle.roll": -.1465107776097385,
+      "right.hip.yaw": -.14363425285610446, "right.hip.roll": .28245527318838765, "right.hip.pitch": .09311470751726782,
+      "right.knee": -.30576860392420213, "right.ankle.pitch": .21265595768935672, "right.ankle.roll": -.28245668597899004,
+    },
+  };
+  const rig = humanoidRig("optimus"), spec = ARCHETYPE_CATALOG.optimus!;
+  const from = rig.pose(start, 9794);
+  const ankles = (pose: typeof from) => pose.gap("left.ankle.roll", 0, "right.ankle.roll", 0);
+  expect(ankles(from)).toBeCloseTo(2.83515239648e-9, 12);
+  expect(from.soles.left.floorGapM).toBeCloseTo(-.010629315, 7);
+  expect(Math.abs(from.soles.right.floorGapM)).toBeLessThan(.00001);
+  // An admissible inward hip rotation must still stop on the actual pair, at the recorded contact point.
+  const inward = rig.pose({...start, angles:{...start.angles, "left.hip.roll": start.angles!["left.hip.roll"]! - .004}}, 9795);
+  expect(ankles(inward)).toBeLessThan(-.003);
+  const stopped = rig.sweep(from, inward);
+  expect(stopped.fraction).toBe(0);
+  const hit = stopped.contacts.find(c => [c.a, c.b].some(s => s.link === "left.ankle.roll" && s.shape === 0) &&
+    [c.a, c.b].some(s => s.link === "right.ankle.roll" && s.shape === 0))!;
+  expect(hit.toi).toBe(0);
+  [1.44503166794, 13.25794784801, .01566382266].forEach((v, i) => expect(hit.point[i]!).toBeCloseTo(v, 8));
+
+  const rates: Record<string, number> = {"hip.yaw":3.2, "hip.roll":4.5, "hip.pitch":6, knee:8, "ankle.pitch":6, "ankle.roll":4.5};
+  for (const hz of [30, 32]) {
+    const dt = 1 / hz, speed = .25;
+    let sample = start, previous = rig.pose(start, 9794), maxRate = 0;
+    for (let i = 0; i < 40; i++) {
+      const next = {...sample, x:sample.x + dt * speed * Math.sin(sample.yaw), y:sample.y - dt * speed * Math.cos(sample.yaw),
+        time:sample.time + dt * gaitGroundRate(spec, speed, 0, -speed) / spec.nominal_speed_mps};
+      const motors = driveStance("optimus", sample, next, dt, false);
+      for (const [name, angle] of Object.entries(motors)) {
+        const rate = rates[name.slice(name.indexOf(".") + 1)]!;
+        maxRate = Math.max(maxRate, Math.abs(angle - sample.angles![name]!) / (rate * dt));
+      }
+      if (i === 0) {
+        let last = previous;
+        for (let substep = 1; substep <= 8; substep++) {
+          const t = substep / 8;
+          const angles = Object.fromEntries(Object.entries(motors).map(([key, v]) =>
+            [key, sample.angles![key]! + t * (v - sample.angles![key]!) ]));
+          const part = rig.pose({...sample, angles, x:sample.x + t * (next.x - sample.x), y:sample.y + t * (next.y - sample.y),
+            time:sample.time + t * (next.time - sample.time)}, 9794 + substep);
+          expect(ankles(part)).toBeGreaterThan(ankles(last));
+          expect(rig.sweep(last, part).fraction).toBe(1);
+          last = part;
+        }
+        expect(last.soles.left.floorGapM).toBeGreaterThan(0);
+        expect(last.soles.right.nearFloor).toBe(true);
+      }
+      sample = {...next, angles:motors};
+      const pose = rig.pose(sample, 9803 + i);
+      expect(rig.sweep(previous, pose).fraction).toBe(1);
+      for (const left of ["ankle.roll", "toe"]) for (const right of ["ankle.roll", "toe"]) {
+        expect(pose.gap("left." + left, 0, "right." + right, 0)).toBeGreaterThan(0);
+      }
+      previous = pose;
+    }
+    expect(maxRate).toBeLessThanOrEqual(1.000000001);
+    expect(sample.x - start.x).toBeGreaterThan(.281935);
+  }
+  rig.dispose();
+});
+
 function optimusKneeGap() {
   const body = optimus(false), root = new Matrix4();
   let motors: NonNullable<LegSample["angles"]> = {};

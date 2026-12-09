@@ -5,6 +5,7 @@ import {G1_GAIT, g1Legs, solve6} from "../figures/g1";
 import {OPTIMUS_GAIT} from "../figures/optimus";
 import {meshesReady, solid} from "../figures/three-kit";
 import {SOLE_FLOOR_MARGIN_M} from "./sole_contact";
+import {solidGap, type RigidPose, type SolidShape} from "./spatial_contacts";
 import {drivePaws, nominalPawAngles, quadStanceRig} from "./quad_stance";
 
 export type LegAngles = MotorAngles;
@@ -89,7 +90,7 @@ function heading(orientation: Quaternion) {
   return Math.atan2(-forward.z, forward.x);
 }
 
-interface SoleSurface {vertices: Vector3[]; toe?: Link}
+interface SoleSurface {vertices: Vector3[]; toe?: Link; hull?: SolidShape}
 function soleSurfaces(body: Body, side: "left" | "right") {
   const surfaces: SoleSurface[] = [];
   for (const name of ["ankle.roll", "toe"]) {
@@ -145,6 +146,86 @@ function rigidSoleGap(surfaces: SoleSurface[], ankle: Frame) {
   let lowest = Infinity;
   for (const {vertices} of surfaces) for (const vertex of vertices) lowest = Math.min(lowest, normal.dot(vertex));
   return ankle.p.y + lowest;
+}
+
+/** Farthest material point across the heel and independently pitching toe along an axis. */
+function shoeSupport(surfaces: SoleSurface[], ankle: Frame, sample: LegSample, axis: Vector3, sign: number) {
+  const best = new Vector3(), local = new Vector3(), inverse = new Quaternion();
+  let extent = -Infinity;
+  for (const surface of surfaces) {
+    const pose = surfaceFrame(ankle, sample, surface.toe);
+    local.copy(axis).applyQuaternion(inverse.copy(pose.q).invert()).multiplyScalar(sign);
+    const offset = sign * axis.dot(pose.p);
+    let farthest: Vector3 | undefined;
+    for (const v of surface.vertices) {
+      const distance = offset + local.dot(v);
+      if (distance > extent) { extent = distance; farthest = v; }
+    }
+    if (farthest) best.copy(farthest).applyQuaternion(pose.q).add(pose.p);
+  }
+  return best;
+}
+
+/** A grounded swing foot can run into the other shoe when hip roll reaches its travel limit.
+ * Keep the established support still. Move the closing shoe's actual material off the contact
+ * plane and out of the slab with the same joint position and rate limits as the walking servo. */
+function clearClosingShoes(chains: Leg[], soles: SoleSurface[][], gait: Step, from: Frame, to: Frame,
+  previous: LegSample, next: LegSample, dt: number, motors: Record<string, number>) {
+  const u = next.time / gait.period, left = u - Math.floor(u), right = u + .5 - Math.floor(u + .5);
+  // In double stance the incoming foot can still adjust while the other one carries the body.
+  const side = left >= gait.duty ? 0 : right >= gait.duty ? 1 : left < right ? 0 : 1;
+  const swing = chains[side]!, support = chains[1 - side]!, moving = soles[side]!, standing = soles[1 - side]!;
+  if (!moving.length || !standing.length) return;
+  const old = angles(swing, previous), q = swing.map(j => motors[j.link.name]!);
+  const start = forward(swing, from, old, frame()), other = forward(support, from, angles(support, previous), frame());
+  const axis = start.p.clone().sub(other.p).normalize();
+  const clearance = (a: Frame, b: Frame, sample: LegSample, normal: Vector3) =>
+    shoeSupport(moving, a, sample, normal, -1).sub(shoeSupport(standing, b, sample, normal, 1)).dot(normal);
+  const otherNext = forward(support, to, support.map(j => motors[j.link.name]!), frame());
+  const end = forward(swing, to, q, frame());
+  if (clearance(start, other, previous, axis) > SOLE_FLOOR_MARGIN_M &&
+      clearance(end, otherNext, next, axis) > SOLE_FLOOR_MARGIN_M) return;
+
+  // Measure the closest pair from the same drawn vertices, with each toe at its actual angle.
+  const shape = (s: SoleSurface): SolidShape => s.hull ??= {kind: "hull", points: s.vertices.map(v => v.toArray())};
+  const pose = (f: Frame): RigidPose => ({p: f.p.toArray(), q: f.q.toArray()});
+  let gap = Infinity;
+  for (const a of moving) for (const b of standing) {
+    const hit = solidGap(shape(a), pose(surfaceFrame(start, previous, a.toe)),
+      shape(b), pose(surfaceFrame(other, previous, b.toe)));
+    if (hit.gap < gap) { gap = hit.gap; axis.fromArray(hit.n); }
+  }
+  const supportPlane = shoeSupport(standing, otherNext, next, axis, 1).dot(axis);
+  const requested = shoeSupport(moving, end, next, axis, -1).dot(axis) - supportPlane;
+  if (requested >= Math.min(gap, SOLE_FLOOR_MARGIN_M)) return;
+  const normalTravel = (next.x - previous.x) * axis.x - (next.y - previous.y) * axis.z;
+  const margin = Math.max(SOLE_FLOOR_MARGIN_M, Math.abs(normalTravel));
+  const bounds = swing.map(({band: [lo, hi, speed]}, i) =>
+    [Math.max(lo, old[i]! - speed * dt), Math.min(hi, old[i]! + speed * dt)] as const);
+  // Project the normal error through each revolute joint's point Jacobian. Saturated
+  // axes cannot contribute further in that direction; the other motors remain available.
+  const project = (point: Vector3, normal: Vector3, error: number) => {
+    if (error <= 0) return;
+    const row = swing.map(({origin, worldAxis}, i) => {
+      const derivative = normal.dot(new Vector3().crossVectors(worldAxis, point.clone().sub(origin)));
+      return (derivative < 0 && q[i]! <= bounds[i]![0]) || (derivative > 0 && q[i]! >= bounds[i]![1]) ? 0 : derivative;
+    });
+    const normSq = row.reduce((sum, v) => sum + v * v, 0);
+    if (normSq < 1e-12) return;
+    for (let i = 0; i < q.length; i++) q[i] = bounded(q[i]! + row[i]! * error / normSq, ...bounds[i]!);
+  };
+  for (let i = 0; i < 12; i++) {
+    const sole = shoeSupport(moving, forward(swing, to, q, frame()), next, axis, -1);
+    const error = margin - (sole.dot(axis) - supportPlane);
+    project(sole, axis, error);
+    const floor = shoeSupport(moving, forward(swing, to, q, frame()), next, up, -1);
+    if (error <= floorSolveToleranceM && floor.y >= -floorSolveToleranceM) break;
+    project(floor, up, -floor.y);
+  }
+  const corrected = forward(swing, to, q, frame());
+  if (shoeSupport(moving, corrected, next, axis, -1).dot(axis) - supportPlane < Math.min(gap, margin) ||
+      shoeSupport(moving, corrected, next, up, -1).y < Math.min(0, shoeSupport(moving, start, previous, up, -1).y) - floorSolveToleranceM) return;
+  swing.forEach((j, i) => { motors[j.link.name] = q[i]!; });
 }
 
 function poseErrorSquared(tip: Frame, goal: Frame) {
@@ -360,5 +441,7 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
     }
     chain.forEach((j, i) => { result[j.link.name] = motor[i]!; });
   }
+  if (kind === "optimus" && surfaces && !tractionLost && clock > 1e-8)
+    clearClosingShoes(chains, surfaces, gait, from, to, previous, next, dt, result);
   return result;
 }

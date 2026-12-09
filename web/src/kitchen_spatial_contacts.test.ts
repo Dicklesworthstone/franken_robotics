@@ -2046,6 +2046,90 @@ test('shape selectors exempt one solid of a fixture or a link, and contacts repo
   expect(tipExempt.root.p[0]).toBeGreaterThan(tipFirst.root.p[0] + 0.29);
 });
 
+/** Link poses of a figure with some joints set to given angles (the rest at their rest angle). */
+function figurePose(body: Body, angles: Record<string, number>): Record<string, RigidPose> {
+  const rig = frames({...body, links: body.links.map(l => l.name in angles ? {...l, turn: () => angles[l.name]!} : l)});
+  const world = rig.pose(0, new Matrix4());
+  return Object.fromEntries(body.links.map((l, i) => [l.name, poseFromThreeMatrix(world[i]!)]));
+}
+
+function sweepRobot(def: ReturnType<typeof articulatedRobotDef>, from: Record<string, RigidPose>, to: Record<string, RigidPose>) {
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0}), root = from.base!;
+  world.registerAgent(def);
+  world.setAgentPose(def.id, root, from);
+  return world.resolve([{id: def.id, root: {from: root, to: to.base!}, links: Object.fromEntries(
+    Object.keys(from).map(link => [link, {from: from[link]!, to: to[link]!}]))}]).agents.get(def.id)!;
+}
+
+test('the tug tie rod mates the far steering arm only at its seated ball joint, and hits what it is driven into', () => {
+  const body = makers.ackermann!(true), def = articulatedRobotDef('tug', body.links);
+  const mates = def.bearings!.filter(([a, , b]) => [a, b].includes('tie.rod') && [a, b].includes('front.right.knuckle'))
+    .map(([a, i, , j]) => a === 'tie.rod' ? `${i}-${j}` : `${j}-${i}`).sort();
+  // The rod's cylinder end and its far ball sit in the right arm (measured 7.7 and 12.0 mm deep); its near ball is
+  // the left arm's.
+  expect(mates).toEqual(['0-1', '2-1']);
+  expect(def.bearings!.some(([a, , b]) => [a, b].includes('tie.rod') && [a, b].some(n => n.includes('wheel') || n === 'base'))).toBe(false);
+  // Steering through the linkage's own range moves freely.
+  const rest = figurePose(body, {}), linkage = body.links.find(l => l.name === 'tie.rod')!;
+  const steered = figurePose(body, Object.fromEntries(body.links.filter(l => l.turn).map(l => [l.name, l.turn!(2.2)])));
+  expect(sweepRobot(def, rest, steered).fraction).toBe(1);
+  // Obstruction control: the rod slid on along its own axis past its seat (kitchen −y, toward the right wheel)
+  // crosses a solid that is not its pin, the right arm's kingpin housing or the wheel, and is stopped there.
+  expect(linkage.pins).toEqual(['front.right.knuckle']);
+  const mated = (a: string, i: number, b: string, j: number) =>
+    def.bearings!.some(([x, k, y, l]) => (x === a && k === i && y === b && l === j) || (x === b && k === j && y === a && l === i));
+  const rod = def.links.find(l => l.id === 'tie.rod')!;
+  let into: {slide: number; link: string} | undefined;
+  for (let k = 1; k <= 40 && !into; k++) {
+    const slide = k * .0025, pose = structuredClone(rest);
+    pose['tie.rod']!.p = [rest['tie.rod']!.p[0], rest['tie.rod']!.p[1] - slide, rest['tie.rod']!.p[2]];
+    for (const other of def.links) {
+      if (other.id === 'tie.rod' || other.id === 'front.left.knuckle') continue;
+      if (other.shapes.some((s, j) => rod.shapes.some((r, i) => !mated('tie.rod', i, other.id, j) &&
+        solidGap(r, pose['tie.rod']!, s, pose[other.id]!).gap < -.002))) {
+        into = {slide, link: other.id};
+        break;
+      }
+    }
+  }
+  expect(into).toBeDefined();
+  const slid = structuredClone(rest);
+  slid['tie.rod']!.p = [rest['tie.rod']!.p[0], rest['tie.rod']!.p[1] - into!.slide, rest['tie.rod']!.p[2]];
+  const hit = sweepRobot(def, rest, slid);
+  expect(hit.fraction).toBeLessThan(1);
+  expect(hit.contacts.some(c => [c.a.link, c.b.link].includes('tie.rod') && [c.a.link, c.b.link].includes(into!.link))).toBe(true);
+});
+
+test('the courier mecanum rollers run clear of the shell through a whole turn, and a wheel pushed into it is stopped', () => {
+  const body = makers.mecanum!(true), def = articulatedRobotDef('courier', body.links);
+  const base = def.links.find(l => l.id === 'base')!;
+  const mated = (a: string, i: number, b: string, j: number) =>
+    def.bearings!.some(([x, k, y, l]) => (x === a && k === i && y === b && l === j) || (x === b && k === j && y === a && l === i));
+  for (const wheel of ['front.left.wheel', 'front.right.wheel', 'rear.left.wheel', 'rear.right.wheel']) {
+    const solids = def.links.find(l => l.id === wheel)!.shapes;
+    let least = Infinity;
+    for (let k = 0; k < 72; k++) {
+      const pose = figurePose(body, {[wheel]: k / 72 * 2 * Math.PI});
+      for (const [i, s] of solids.entries()) for (const [j, b] of base.shapes.entries()) {
+        if (!mated(wheel, i, 'base', j)) least = Math.min(least, solidGap(s, pose[wheel]!, b, pose.base!).gap);
+      }
+    }
+    // Clear by more than the contact skin everywhere round the turn.
+    expect(least).toBeGreaterThan(.0015);
+    // A turn of the wheel is free.
+    expect(sweepRobot(def, figurePose(body, {}), figurePose(body, {[wheel]: 1.3})).fraction).toBe(1);
+  }
+  // Obstruction control: the front-left wheel pushed 8 mm in along its axle, past its 3.6 mm of running clearance,
+  // meets the shell.
+  // (Kitchen frame: the axles run along y, the left wheels at +y.)
+  const rest = figurePose(body, {}), pushed = structuredClone(rest), wheel = 'front.left.wheel';
+  expect(rest[wheel]!.p[1]).toBeGreaterThan(.15);
+  pushed[wheel]!.p = [rest[wheel]!.p[0], rest[wheel]!.p[1] - .008, rest[wheel]!.p[2]];
+  const hit = sweepRobot(def, rest, pushed);
+  expect(hit.fraction).toBeLessThan(1);
+  expect(hit.contacts.some(c => [c.a.link, c.b.link].includes(wheel) && [c.a.link, c.b.link].includes('base'))).toBe(true);
+});
+
 test('a hinge mount splits the parent exactly and frees the leaf only at its bearing', () => {
   const rnd = mulberry32(99);
   // The walk-in's hinge side: a jamb box and a casing triangle pair around the hinge axis at (0, 0), a header over

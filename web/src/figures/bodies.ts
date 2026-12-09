@@ -137,6 +137,12 @@ export interface Link {
   turn?: (t: number) => number;
   passive?: boolean;
   belt?: Belt;
+  /**
+   * Links this one is pinned to through a closed chain, besides its parent: a tie rod's far ball joint seats in the
+   * other steering arm. The contact layer treats the solids interlocked there in the assembled pose as bearings, as it
+   * does at a parent joint; everything else between the two links still collides.
+   */
+  pins?: readonly string[];
   parts: Part[];
 }
 /** A place on the floor: metres forward and to the right, and a heading that turns left when positive. */
@@ -1735,10 +1741,11 @@ function ackermann(idle: boolean): Body {
     });
   const kl = knuckle(-1, left, false);
   wheel(mk, "front.left.wheel", kl, [0, 0, -(wz - kz)], r, 0.07, (t) => spin(t, 2) - scrub(-1, left(t), left0), { passive: true });
-  // The tie rod hangs from the left arm and points at the right one.
+  // The tie rod hangs from the left arm and points at the right one, whose ball joint closes the linkage.
   mk.add({
     name: "tie.rod",
     parent: kl,
+    pins: ["front.right.knuckle"],
     at: [armAt(-1)[0], -0.02, armAt(-1)[1]],
     joint: "y",
     passive: true,
@@ -1781,8 +1788,10 @@ function mecanum(idle: boolean): Body {
   const spin = integral(P, (t) => wheels.map((w) => rollRate(pointVelocity(twist(t), w[0], w[1] * Z), [1, 0], lean(w), r)));
   mk.add(
     trunk([
-      box([0.62, 0.1, 0.3], [0, 0.085, 0], "shell"),
-      ...screws([0.62, 0.1, 0.3], [0, 0.085, 0], "x", 0.012),
+      // The shell stands 3.6 mm inside the rollers' inner ends as they come round (0.29 m across, between wheels
+      // 0.4 m apart on centre), so the wheels run free of it.
+      box([0.62, 0.1, 0.29], [0, 0.085, 0], "shell"),
+      ...screws([0.62, 0.1, 0.29], [0, 0.085, 0], "x", 0.012),
       box([0.56, 0.05, 0.28], [0, 0.015, 0], "dark"),
       box([0.48, 0.03, 0.24], [0, 0.148, 0], "dark"),
       box([0.36, 0.008, 0.16], [0, 0.167, 0], "steel"),

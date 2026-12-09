@@ -3428,13 +3428,16 @@ export function articulatedRobotDef(id: string, links: readonly Link[]): Contact
     while (parent && parent.replace(/\.(pitch|yaw|roll)$/, '') === name) parent = named.get(parent)!.parent;
     return parent;
   };
+  // A closed chain also joins links that are not parent and child: a tie rod's far ball joint in the other arm.
+  const pins = new Map(links.map(l => [l.name, l.pins ?? []] as const));
+  const pinned = (x: string, y: string) => pins.get(x)?.includes(y) || pins.get(y)?.includes(x);
   for (const [i, a] of solids.entries()) for (const b of solids.slice(i + 1)) {
     const ja = a.joint!, jb = b.joint!;
     // Two serial axes can share one bearing block. Only the solids already engaged at that
     // interface mate; a forearm, an opposite limb, and the rest of either housing still collide.
     if (!(ja.parent === jb.body || jb.parent === ja.body || seatOf(ja) === jb.body || seatOf(jb) === ja.body ||
           (ja.parent && named.get(ja.parent)?.parent === jb.body) ||
-          (jb.parent && named.get(jb.parent)?.parent === ja.body))) continue;
+          (jb.parent && named.get(jb.parent)?.parent === ja.body) || pinned(a.id, b.id))) continue;
     for (const [ai, sa] of a.shapes.entries()) for (const [bi, sb] of b.shapes.entries()) {
       if (mates.get(sa)?.includes(b.id) === false || mates.get(sb)?.includes(a.id) === false) continue;
       // An assembled journal can also have a very small running clearance. The arm-dog

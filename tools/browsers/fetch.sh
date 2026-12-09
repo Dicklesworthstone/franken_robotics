@@ -127,10 +127,17 @@ function parseBrowsersLock(text) {
 const lockText = fs.readFileSync(lockPath, 'utf8');
 const lock = parseBrowsersLock(lockText);
 
+const HEX64 = /^[0-9a-f]{64}$/;
+let unavailable = 0;
+
 const nodeExpected = lock.node?.sha256?.[platform];
 const nodePath = lock.node?.binary_path || process.execPath;
 if (!nodeExpected || nodeExpected === 'unavailable') {
   console.log(JSON.stringify({ tool: 'node', platform, status: 'unavailable' }));
+  unavailable += 1;
+} else if (!HEX64.test(nodeExpected)) {
+  console.error(`invalid sha256 digest for node (${platform}): ${nodeExpected}`);
+  process.exit(1);
 } else {
   const nodeActual = sha256File(nodePath);
   if (nodeActual !== nodeExpected) {
@@ -149,7 +156,16 @@ if (rows.length === 0) {
 for (const row of rows) {
   if (row.status === 'unavailable') {
     console.log(JSON.stringify({ browser: row.name, platform, status: 'unavailable', reason: row.unavailable_reason || '' }));
+    unavailable += 1;
     continue;
+  }
+  if (!row.binary_sha256 || !HEX64.test(row.binary_sha256)) {
+    console.error(`invalid binary_sha256 for ${row.name} (${platform}): ${row.binary_sha256 || '<missing>'}`);
+    process.exit(1);
+  }
+  if (!row.driver?.sha256 || !HEX64.test(row.driver.sha256)) {
+    console.error(`invalid driver.sha256 for ${row.name} (${platform}): ${row.driver?.sha256 || '<missing>'}`);
+    process.exit(1);
   }
   const cacheDir = path.join(repoRoot, 'target', 'browsers', row.cache_subdir || `${row.name}-${row.version}-${platform}`);
   const manifestPath = path.join(cacheDir, 'verified.json');
@@ -206,5 +222,10 @@ for (const row of rows) {
     binary_sha256: actualSha,
     cache_dir: cacheDir,
   }));
+}
+
+if (unavailable > 0) {
+  console.error(`fail-closed: ${unavailable} pinned tool/browser entry(s) unavailable for platform ${platform}`);
+  process.exit(1);
 }
 NODE

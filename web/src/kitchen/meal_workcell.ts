@@ -49,7 +49,7 @@ import {
 } from "./meal_traffic";
 import { ServiceContacts } from "./meal_contacts";
 import { handModel } from "./staff_hand_contacts";
-import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M } from "./meal_grasp_contacts";
+import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M, isCookPinchTray } from "./meal_grasp_contacts";
 import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix, type AgentResolution, type SpatialContactWorld } from "./spatial_contacts";
 import { coldPickupStance } from "./cold_room_walls";
 import { VEGETABLE_POUR_COOK_STANCE, type VegetableTransfer } from "./meal_pour";
@@ -444,7 +444,7 @@ export class MealWorkcell {
     const canAct = (id: string, a: MealAssignment) => {
       if (!this.ready.get(id)) return false;
       const cargo = this.batch?.cargo(a.id);
-      if (a.phase === "collect" && cargo === "produce" && this.people.some(p=>p.staff_id===id) &&
+      if (a.phase === "collect" && isCookPinchTray(cargo) && this.people.some(p=>p.staff_id===id) &&
           !this.contacts.grasp.opposedPinch(id,cargo,this.options.cadFleet)) return false;
       if (a.phase === "collect" && (cargo === "produce" || cargo === "pasta-pan") && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
           !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet)) return false;
@@ -634,7 +634,7 @@ export class MealWorkcell {
     const load = this.props.loadFor(this.batch!, worker);
     if (!load?.size_m) return undefined;
     const center: Vec3 = [load.centre.x, -load.centre.z, load.centre.y];
-    const person = object === "produce" && this.people.find(p => p.staff_id === worker);
+    const person = isCookPinchTray(object) && this.people.find(p => p.staff_id === worker);
     const pose = person && this.contacts.world.committedPose(object);
     let sideGrip;
     if (person && pose) {
@@ -964,6 +964,7 @@ export class MealWorkcell {
           const physical = this.props.loadFor(this.batch!, id);
           const mass = physical?.kg ?? lot.kg + 0.28;
           const keepPinch = (motion.source === "sink" || motion.source === "board" ||
+            (motion.source === "pantry" && cargo === "beans") ||
             (motion.source === "cooler" && cargo === "side-lemons") ||
             (motion.source === "soup" && cargo === "produce") ||
             (motion.source === "freezer" && cargo === "broccoli-stock") ||
@@ -2049,11 +2050,13 @@ export class MealWorkcell {
         aim = target.clone().addScaledVector(inward, -back);
         aim.y += [0, .018, .045, .025][stage.step]!;
         this.intermediate.set(worker.id, aim);
-      } else if (cook && assignment?.phase === "collect" && b.cargo(assignment.id) === "produce" && stage.step < 3) {
-        // Slide the open side of the finger pocket over the round end. A vertical
-        // descent first puts the middle finger against the steel.
-        const tray = this.props.cargo.get("produce")!;
-        const out = new Vector3(-.22,.28,.94).normalize().applyQuaternion(tray.getWorldQuaternion(new Quaternion()));
+      } else if (cook && assignment?.phase === "collect" && isCookPinchTray(b.cargo(assignment.id)) && stage.step < 3) {
+        // Enter the free side of the fitted knob past its weld. A vertical
+        // descent drives a finger into the steel before the thumb can seat.
+        const id = b.cargo(assignment.id)!;
+        const tray = this.props.cargo.get(id)!;
+        const out = id === "beans" ? new Vector3(.40,.21,.89) : new Vector3(-.22,.28,.94);
+        out.normalize().applyQuaternion(tray.getWorldQuaternion(new Quaternion()));
         if (stage.step === 0) {
           // Raise the empty hand in the aisle first, before reaching over the board or rack.
           aim = new Vector3(point[0]+.20*Math.cos(yaw),target.y+.14,-point[1]-.20*Math.sin(yaw));
@@ -2150,7 +2153,7 @@ export class MealWorkcell {
         }
         stage.leftApproach = left;
       }
-      const measuredLoad = produceCarry ?? (holding && (cargo === "soup-pan" || cargo === "pasta-pan")
+      const measuredLoad = produceCarry ?? (holding && (cargo === "soup-pan" || cargo === "pasta-pan" || cargo === "beans")
         ? this.measuredStaffLoad(worker.id, cargo)
         : left && tool?.held
         ? this.measuredStaffLoad(worker.id, tool.toolId)
@@ -2955,7 +2958,7 @@ export class MealWorkcell {
       // The bean tray clears the neighboring hotel's rolled lip by 17.5 mm at its nominal seat.
       // The caddy has 16 mm of pocket clearance. Before lowering the full soup hotel,
       // both wrists must reach the hover together to keep stock below the low flange.
-      const tolerance = a.phase === "collect" && this.batch.cargo(a.id) === "produce" ? .006 : a.id === "wash" ? .012 : a.phase === "deliver" &&
+      const tolerance = a.phase === "collect" && isCookPinchTray(this.batch.cargo(a.id)) ? .006 : a.id === "wash" ? .012 : a.phase === "deliver" &&
           (a.station === "combi" || a.station === "warmer" || a.id === "broccoli-pass" || a.id === "soup-pass" || a.id === "beans")
         ? 0.008 : 0.065;
       // Keep the caddy above the pitched steel until its base is over the seat.

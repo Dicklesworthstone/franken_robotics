@@ -168,7 +168,7 @@ const pantryTrips = ([
   { job: "dry", prop: "dry-pasta", station: "pasta" },
 ] as const).filter(p => values.opening === "storage" && (values.job === p.job || values.complete)).map(p => ({
   ...p, start: props.cargo.get(p.prop)!.getWorldPosition(new Vector3()),
-  worker: "", heldTicks: 0, pickupGapM: Infinity, travelM: 0, neighborContacts: 0,
+  worker: "", heldTicks: 0, opposedTicks: 0, pickupGapM: Infinity, travelM: 0, neighborContacts: 0,
   support: undefined as {node: string | undefined; normalZ: number; gapM: number} | undefined,
 }));
 const controls = (["board-setup", "water", "wash"] as const)
@@ -428,6 +428,8 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       const [x,y,z] = tray.p;
       const distance = trip.start.distanceTo(carriedPosition.set(x,z,-y));
       trip.heldTicks++;
+      if (trip.prop === "beans" && !cadFleet.visuals.has(actor.id) &&
+          contacts.grasp.opposedPinch(actor.id, trip.prop, cadFleet)) trip.opposedTicks++;
       trip.travelM = Math.max(trip.travelM, distance);
       trip.neighborContacts += actor.contacts.filter(c =>
         c.a.agent === trip.prop && c.b.fixture === "vessel:pasta-pan").length;
@@ -785,6 +787,13 @@ for (const trip of pantryTrips) {
     trip.prop + " must travel from the original pantry shelf in the carrier's accepted grasp");
   assert(final.history.some(h => h.id === trip.job && h.worker === trip.worker));
   assert.equal(trip.neighborContacts, 0, "Lowering the tray must clear the neighboring pasta hotel's rolled rim");
+  if (trip.prop === "beans" && !cadFleet.visuals.has(trip.worker)) {
+    const grasp = final.graspContacts.find(pair => pair.worker === trip.worker && pair.prop === trip.prop);
+    assert(grasp?.enforced, "The cook's hand and the bean carrier must both use fitted contact geometry");
+    assert.equal(trip.opposedTicks, trip.heldTicks, "The cook must retain the loaded bean bail on both pads");
+    assert.equal(grasp.overlapTicks.forbidden, 0, "Every rigid bean tray fitting must clear every cook link");
+    assert.equal(grasp.overlapTicks["past-give"], 0, "The bean bail must stay within the glove's measured give");
+  }
   assert(trip.support && trip.support.normalZ > .88 && Math.abs(trip.support.gapM) <= .002,
     trip.prop + " must rest on its assigned " + trip.station + " range");
 }

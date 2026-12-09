@@ -57,6 +57,49 @@ const anchor = tray.getObjectByName("meal_grip")!.getWorldPosition(new Vector3()
 const STEP_S = 1 / 30;
 const idleCamera = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
 
+test("the P50 carries the bean tray on its own knob with the working forearm outside the welded bracket", () => {
+  const cook = "chef-prep", id = "beans", fleet = new KitchenCadFleet();
+  const carrier = props.cargo.get(id)!, parts = visibleSolids(carrier), identity = planarPose(0,0,0);
+  const arm: SolidShape = {kind:"capsule", a:[0,0,-.132000064925], b:[0,0,.132000064925], r:.044};
+  // Accepted 30 Hz pantry carry, expressed in the steel vessel's frame.
+  const poses: Record<string,RigidPose> = {
+    forearm_R:{p:[-.418616626,-.190622448,.011795902],q:[-.440473658,.274219332,-.618706249,.589906172]},
+    hand_R:{p:[-.303964674,-.166815731,.072723624],q:[-.624492407,-.562177543,.397646121,.368569133]},
+  };
+  const bones = handModel("p50").bones.filter(bone => bone.name.endsWith("_R"));
+  for (const bone of bones) {
+    if (bone.name !== "hand_R") poses[bone.name] = composePose(poses[bone.parent]!, {p:bone.origin, q:bone.angles.tool!});
+  }
+  const contacts = new ServiceContacts(new Group()), world = contacts.world;
+  world.registerAgent({id:cook,kind:"human",links:[
+    {id:"forearm_R",shapes:[arm]},
+    ...bones.map(bone=>({id:bone.name, shapes:[{kind:"hull" as const,points:bone.vertices}]})),
+  ]});
+  world.registerAgent(vesselAgentDef(id,[0,0,0],parts));
+  world.setAgentPose(cook,identity,poses);
+  world.setAgentPose(id,identity);
+  contacts.grasp.measure(id,carrier);
+  contacts.grasp.update(new Map([[cook,id]]),new Map([[id,cook]]),fleet);
+  const pads = contacts.grasp.pinchWitnesses(cook,id,fleet,0);
+  expect(pads).not.toBeNull();
+  expect(contacts.grasp.handleOf(id,"staff")).toEqual([pads!.index.b.shape!]);
+  expect(pads!.thumb.b.shape).toBe(pads!.index.b.shape);
+  for (const pad of [pads!.thumb,pads!.index]) {
+    expect(pad.gap_m).toBeLessThan(-.0001);
+    expect(pad.gap_m).toBeGreaterThan(-contacts.grasp.give);
+  }
+  const measured = contacts.grasp.observe();
+  expect(measured.length).toBeGreaterThanOrEqual(2);
+  expect(measured.every(row=>row.enforced && row.kind==="pad-on-handle")).toBe(true);
+  expect(Math.min(...parts.map(s=>solidGap(arm,poses.forearm_R!,s,identity).gap))).toBeGreaterThan(.015);
+
+  // The base tray retains the original bean carrier's 24 mm bail and its two welded struts.
+  // From the old ordinary pantry turn the same P50 forearm crossed its near strut.
+  const oldArm: RigidPose = {p:[-.279923916,-.145171831,-.044693552],q:[-.317946963,.181804321,-.651714390,.664172622]};
+  const originalStrut = visibleSolids(tray)[11]!;
+  expect(solidGap(arm,oldArm,originalStrut,identity).gap).toBeCloseTo(-.00880464,7);
+});
+
 test("the handle takes load only when both opposed linings touch the steel", () => {
   const world = new SpatialContactWorld({skin_m: .0015});
   const grasp = new GraspContacts(world, SERVICE_GRASP);

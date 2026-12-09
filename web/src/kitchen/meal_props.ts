@@ -95,7 +95,8 @@ function produce(chopped:boolean) {
 }
 
 /** An opposed pinch closes on a physical 24 mm stainless handling bar. */
-function handlingBar(root:Object3D,cookBarZ?:number,overhead=false){
+function handlingBar(root:Object3D,cookBarZ?:number,fittedFor?:"produce"|"beans"){
+  const overhead=fittedFor==="produce";
   const bounds=new Box3().setFromObject(root),x=bounds.min.x-0.024,y=0.082;
   const gripX=overhead?0:x,gripY=overhead?0.132:y;
   const handle=part(root,new CylinderGeometry(0.012,0.012,0.092,14),bowlSteel,gripX,gripY,0);
@@ -118,17 +119,20 @@ function handlingBar(root:Object3D,cookBarZ?:number,overhead=false){
   if(!overhead)for(const z of [-0.041,0.041])box(root,[0.010,0.052,0.015],bowlSteel,lowWallX,0.060,z);
   // Mount the cook grip outside the GN rim, clear of the robot's axial approach.
   const highX=overhead?0.027:x+0.022,highY=0.154,sideZ=cookBarZ+(overhead?0.050:0);
-  if(overhead) {
+  if(fittedFor) {
     // The 17.5 mm knob seats against both working pads across the three donor
     // hand sizes. Its two tubular supports weld it to the original steel lip.
-    const grip=new Vector3(highX,highY,sideZ);
+    // The pantry tray's side bar already projects toward the approaching cook.
+    // Put the free knob beyond that bar and the two original welded brackets.
+    const pantry=fittedFor==="beans";
+    const grip=pantry?new Vector3(x-.056,highY,.140):new Vector3(highX,highY,sideZ);
     const button=part(root,new SphereGeometry(.00875,24,16),bowlSteel,grip.x,grip.y,grip.z);
     button.name="cook bail";
     // Bring the stem in from the rim through the opening between the fingers
     // at pickup and while the cook rotates the loaded tray on its rack.
-    const bend=new Vector3(grip.x+.022,grip.y+.0047,cookBarZ);
+    const bend=new Vector3(grip.x+.022,grip.y+.0047,pantry?grip.z-.050:cookBarZ);
     const weld=grip.clone().addScaledVector(bend.clone().sub(grip).normalize(),.006);
-    const foot=new Vector3(bend.x,.037,cookBarZ);
+    const foot=pantry?new Vector3(lowWallX,.037,.101):new Vector3(bend.x,.037,cookBarZ);
     for(const [a,b] of [[foot,bend],[bend,weld]] as const) {
       const axis=b.clone().sub(a), mid=a.clone().lerp(b,.5);
       const tube=part(root,new CylinderGeometry(.0038,.0038,axis.length(),16),bowlSteel,mid.x,mid.y,mid.z);
@@ -282,7 +286,8 @@ export class MealProps {
     for(const [id,n] of this.cargo) {
       // The chef holds the soup hotel by its two rolled flanges. The other
       // carriers use a welded bar for an opposed grip.
-      if(id!=="soup-pan")handlingBar(n,id==="produce"?0.1585:id==="base"||id==="beans"||id==="dry-pasta"?0.095:undefined,id==="produce");
+      if(id!=="soup-pan")handlingBar(n,id==="produce"?0.1585:id==="base"||id==="beans"||id==="dry-pasta"?0.095:undefined,
+        id==="beans"||id==="produce"?id:undefined);
     }
     this.rinseObstructions=veg.children.filter(part=>part instanceof Mesh);
     const bottom=shapesAt(veg,this.whole.getObjectByName("produce pan bottom")!.getWorldPosition(new Vector3()));

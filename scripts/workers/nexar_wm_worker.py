@@ -381,62 +381,65 @@ def _describe_badas3(model) -> dict:
     }
 
 
-def _prepare_badas3_tensor(frames, cfg, device: str):
+def _badas3_window(frames, num_frames, height, width):
+    """Validate one BADAS3 window and return (is_rgb, pixels_or_model_tensor)."""
     import numpy as np
-    import torch
 
-    if np.issubdtype(frames.dtype, np.floating) and not np.isfinite(frames).all():
+    if (
+        any(type(size) is not int or size <= 0 for size in (num_frames, height, width))
+        or 3 * num_frames * height * width > MAX_ARRAY_BYTES // 4
+    ):
+        raise WorkerError("invalid-configuration", "invalid BADAS3 input dimensions")
+    if frames.dtype.kind not in "iuf" or not frames.size or frames.nbytes > MAX_ARRAY_BYTES:
+        raise WorkerError("invalid-input", "BADAS3 requires a bounded numeric frame window")
+    if frames.dtype.kind == "f" and not np.isfinite(frames).all():
         raise WorkerError("invalid-input", "input frame array contains non-finite values")
-    num_frames = int(cfg.num_frames)
-    image_size = int(cfg.image_size)
     if frames.ndim == 4 and frames.shape[-1] == 3:
         if frames.shape[0] != num_frames:
             raise WorkerError("invalid-input", "frame window length does not match model config")
         if frames.shape[1] <= 0 or frames.shape[2] <= 0:
             raise WorkerError("invalid-input", "frame spatial dimensions must be positive")
-        if frames.dtype == np.uint8:
-            proc_frames = frames
-        elif np.issubdtype(frames.dtype, np.integer):
-            if int(frames.min()) < 0 or int(frames.max()) > 255:
-                raise WorkerError("invalid-input", "integer RGB frames must lie in [0, 255]")
-            proc_frames = np.ascontiguousarray(frames, dtype=np.uint8)
-        elif np.issubdtype(frames.dtype, np.floating):
-            fmin = float(frames.min())
-            fmax = float(frames.max())
-            if fmin < 0.0 or fmax > 255.0:
-                raise WorkerError(
-                    "invalid-input",
-                    "float RGB frame values must lie in [0, 1] or exact integer [0, 255]",
-                )
-            if fmax > 1.0:
-                # UWM-12 render-set clips encode RGB pixels as <f4 exact integers in 0..=255
-                # because UWM-01's .npy allowlist is <f4/<f8; convert losslessly to uint8 so
-                # BADAS3VideoProcessor does not reject float arrays > 1.0.
-                if not bool(np.all(frames == np.floor(frames))):
-                    raise WorkerError(
-                        "invalid-input",
-                        "float RGB frames above 1.0 must be exact integer 0..255 pixels",
-                    )
-                proc_frames = np.rint(frames).astype(np.uint8)
-            else:
-                proc_frames = frames
-        else:
-            raise WorkerError("invalid-input", "unsupported RGB frame dtype for BADAS3")
+        low, high = frames.min(), frames.max()
+        if low < 0 or high > 255:
+            raise WorkerError("invalid-input", "RGB frame values must be in [0, 255]")
+        if frames.dtype.kind == "f":
+            if high <= 1:
+                return True, frames
+            if not np.all(frames == np.floor(frames)):
+                raise WorkerError("invalid-input", "float RGB frames above 1.0 must be exact integer 0..255 pixels")
+        return True, np.ascontiguousarray(frames, dtype=np.uint8)
+
+    model_shape = (1, 3, num_frames, height, width)
+    if frames.shape == model_shape:
+        values = frames
+    elif frames.shape == model_shape[1:]:
+        values = frames[None, ...]
+    elif frames.shape == (1, num_frames, 3, height, width):
+        values = frames.transpose(0, 2, 1, 3, 4)
+    else:
+        raise WorkerError("invalid-input", "input array shape does not match BADAS3 input contract")
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            values = np.ascontiguousarray(values, dtype=np.float32)
+    except (FloatingPointError, OverflowError):
+        raise WorkerError("invalid-input", "preprocessed BADAS3 input exceeds float32 range") from None
+    return False, values
+
+
+def _prepare_badas3_tensor(frames, cfg, device: str):
+    import torch
+
+    is_rgb, values = _badas3_window(frames, int(cfg.num_frames), int(cfg.image_size), int(cfg.image_size))
+    if is_rgb:
         from badas3 import BADAS3VideoProcessor
 
         proc = BADAS3VideoProcessor(config=cfg)
         try:
-            tensor = proc(proc_frames, return_tensors="pt")["pixel_values_videos"]
+            tensor = proc(values, return_tensors="pt")["pixel_values_videos"]
         except ValueError as err:
             raise WorkerError("invalid-input", f"BADAS3 video preprocessing rejected frames: {err}") from None
-    elif frames.ndim == 5 and frames.shape == (1, 3, num_frames, image_size, image_size):
-        tensor = torch.from_numpy(np.ascontiguousarray(frames, dtype=np.float32))
-    elif frames.ndim == 4 and frames.shape == (3, num_frames, image_size, image_size):
-        tensor = torch.from_numpy(np.ascontiguousarray(frames, dtype=np.float32)).unsqueeze(0)
-    elif frames.ndim == 5 and frames.shape == (1, num_frames, 3, image_size, image_size):
-        tensor = torch.from_numpy(np.ascontiguousarray(frames, dtype=np.float32)).permute(0, 2, 1, 3, 4).contiguous()
     else:
-        raise WorkerError("invalid-input", "input array shape does not match BADAS3 input contract")
+        tensor = torch.from_numpy(values)
     if not torch.isfinite(tensor).all():
         raise WorkerError("invalid-input", "preprocessed BADAS3 input contains non-finite values")
     return tensor.to(device=device, dtype=torch.float32)

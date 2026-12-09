@@ -23,8 +23,10 @@ import tomllib
 
 try:
     from .nexar_wm_client import ClientError, WorkerClient, hash_bytes, hash_file
+    from .nexar_wm_worker import WorkerError, _badas3_window
 except ImportError:
     from nexar_wm_client import ClientError, WorkerClient, hash_bytes, hash_file
+    from nexar_wm_worker import WorkerError, _badas3_window
 
 
 SCHEMA = "frob.wm.intervention-observations/1"
@@ -436,6 +438,14 @@ def _validate_frames(array, description, np):
     contract = description.get("input", {})
     if not isinstance(contract, dict):
         raise ExperimentError("invalid declared input contract")
+    if description.get("model_type") == "badas3":
+        if contract.get("dtype") != "<f4" or type(contract.get("rank")) is not int or contract["rank"] != 5:
+            raise ExperimentError("invalid BADAS3 input contract")
+        try:
+            _badas3_window(array, contract.get("num_frames"), contract.get("height"), contract.get("width"))
+        except WorkerError as error:
+            raise ExperimentError(str(error)) from None
+        return
     if not contract:
         return
     dtype, rank = contract.get("dtype"), contract.get("rank")

@@ -530,8 +530,17 @@ Replace the digest placeholders using `nexar_wm_client.hash_file` on each exact
 NPY file. Paths resolve beside the manifest. Targets may be scalars or numeric
 vectors of the same width across all cases. Capture supports up to 256 windows
 and 64 targets, with target width no larger than the selected feature width.
-Input tensors retain their original shape, float32/float64 dtype and layout;
-the command does not resize, normalize or reinterpret video tensors.
+Staging preserves the original NPY bytes. For BADAS3, capture and intervention
+campaigns accept a raw `[time, height, width, 3]` RGB window. The time axis must
+match the checkpoint's frame count. Use floating pixels in `[0, 1]`, or exact
+integer-valued float pixels up to 255. A floating window whose maximum is at
+most 1 is interpreted as normalized RGB. The worker uses the checkpoint's
+video processor to resize and normalize raw RGB.
+
+You can also supply a prepared `[1, 3, time, height, width]`,
+`[3, time, height, width]`, or `[1, time, 3, height, width]` BADAS3 tensor with
+the configured spatial dimensions. These layouts bypass the video processor.
+For other checkpoints the declared input rank, dtype and optional shape apply.
 
 ```sh
 sh scripts/lib/envelope.sh disk-preflight /tmp 1 &&

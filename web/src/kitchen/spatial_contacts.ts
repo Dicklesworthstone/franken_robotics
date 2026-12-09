@@ -1605,6 +1605,15 @@ export class SpatialContactWorld {
    */
   allowCompliantContact(a: PairSelector, b: PairSelector, depth_m: number): () => void {
     if (!(Number.isFinite(depth_m) && depth_m > 0)) throw new Error('spatial_contacts: compliant depth must be a length > 0');
+    return this.registerContactDepth(a, b, depth_m);
+  }
+
+  /** The pair can reach its actual hard surfaces through the navigation skin, with zero permitted penetration. */
+  allowSurfaceContact(a: PairSelector, b: PairSelector): () => void {
+    return this.registerContactDepth(a, b, 0);
+  }
+
+  private registerContactDepth(a: PairSelector, b: PairSelector, depth_m: number): () => void {
     const entry = {a: {...a}, b: {...b}, depth: depth_m};
     this.compliance.push(entry);
     return () => {
@@ -1613,11 +1622,11 @@ export class SpatialContactWorld {
     };
   }
 
-  /** The give of the deepest compliant rule covering a pair, or 0. */
-  private giveOf(x: ShapeRec, y: ShapeRec): number {
-    let give = 0;
+  /** The deepest registered allowance, zero for hard surface contact, undefined for ordinary navigation clearance. */
+  private giveOf(x: ShapeRec, y: ShapeRec): number | undefined {
+    let give: number | undefined;
     for (const {a, b, depth} of this.compliance) {
-      if ((selects(a, x) && selects(b, y)) || (selects(a, y) && selects(b, x))) give = Math.max(give, depth);
+      if ((selects(a, x) && selects(b, y)) || (selects(a, y) && selects(b, x))) give = Math.max(give ?? 0, depth);
     }
     return give;
   }
@@ -1699,7 +1708,8 @@ export class SpatialContactWorld {
    */
   private compliantTouches(): Array<{x: ShapeRec; y: ShapeRec; yStatic: boolean; g: GapResult}> {
     if (!this.compliance.length) return [];
-    return this.pairsWithin(this.compliance.map(({a, b}) => [a, b] as const), this.skin, false);
+    const soft = this.compliance.filter(rule => rule.depth > 0);
+    return this.pairsWithin(soft.map(({a, b}) => [a, b] as const), this.skin, false);
   }
 
   /**
@@ -2128,7 +2138,7 @@ export class SpatialContactWorld {
         const pair: ShapePair = {bi: vi, si, bj: li, sj, solid: null, tau: NaN, initialOverlap: false};
         if (this.compliance.length) {
           const give = this.giveOf(sv, sl);
-          if (give > 0) pair.give = give;
+          if (give !== undefined) pair.give = give;
         }
         out[V.group]!.push(pair);
       });
@@ -2342,7 +2352,7 @@ export class SpatialContactWorld {
           const pair: ShapePair = {bi, si, bj: -1, sj: solid.index, solid, tau: NaN, initialOverlap: false};
           if (this.compliance.length) {
             const give = this.giveOf(shape, solid);
-            if (give > 0) pair.give = give;
+            if (give !== undefined) pair.give = give;
           }
           staticPairs[body.group]!.push(pair);
         }
@@ -2383,7 +2393,7 @@ export class SpatialContactWorld {
               : {bi: bj, si: sj, bj: bi, sj: si, solid: null, tau: NaN, initialOverlap: false};
             if (this.compliance.length) {
               const give = this.giveOf(sa, sb);
-              if (give > 0) pair.give = give;
+              if (give !== undefined) pair.give = give;
             }
             list.push(pair);
           });
@@ -2576,7 +2586,7 @@ export class SpatialContactWorld {
       }
       const other = recB ?? pair.solid!;
       // Match the surface contact level used below for rigid links of the same agent.
-      const clearance = B && A.agentId === B.agentId && !pair.give ? 0 : this.skin;
+      const clearance = pair.give === 0 || (B && A.agentId === B.agentId && !pair.give) ? 0 : this.skin;
       let neighbors = this.separated.get(recA);
       const plane = neighbors?.get(other);
       if (plane) {
@@ -2616,7 +2626,7 @@ export class SpatialContactWorld {
         // Recover along the exit normal without spending fresh penetration on every motor tick.
         pair.sep = [g0.n[0], g0.n[1], g0.n[2]];
         pair.tau = g0.gap;
-      } else if (B && A.agentId === B.agentId && g0.gap >= 0) {
+      } else if ((pair.give === 0 || (B && A.agentId === B.agentId)) && g0.gap >= 0) {
         // Machined links and neighbouring fingers routinely have sub-millimetre working clearances.
         // Sweep to their actual surfaces; the clearance kept from an aisle fixture would jam these parts.
         pair.tau = 0;

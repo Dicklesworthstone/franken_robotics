@@ -228,12 +228,14 @@ export class GraspContacts {
         const key = ["give", worker, prop, hand.side ?? "", handles.join(",")].join("|");
         keep.add(key);
         if (!this.rules.has(key)) {
-          this.rules.set(
-            key,
-            hand.selectors.map((s) =>
-              this.world.allowCompliantContact(s, { agent: prop, shape: handles }, this.give)
-            ),
-          );
+          const bar = { agent: prop, shape: handles };
+          const rules = hand.selectors.map(s => this.world.allowCompliantContact(s, bar, this.give));
+          if (hand.kind === "optimus" && (prop === "produce" || prop === "pasta-pan")) {
+            for (const finger of ["index.pip", "thumb.ip"]) {
+              rules.push(this.world.allowSurfaceContact({agent: worker, link: hand.side + ".hand." + finger}, bar));
+            }
+          }
+          this.rules.set(key, rules);
         }
         if (held) sweep.add(worker);
       } else if (!(requested && hand.kind === "staff" && isFixedStaffControl(prop))) {

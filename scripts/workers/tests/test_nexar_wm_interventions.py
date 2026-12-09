@@ -48,6 +48,9 @@ class LocalClient:
     selection = {"output_path": ["nested", 0], "invocation": 1}
     clock = None
     request_seconds = 0.0
+    inference_params = experiment.WorkerClient.inference_params
+    _inference_mode = "nexar-hf"
+    _head_sidecars = False
 
     def __init__(self, **kwargs):
         self.scratch = Path(kwargs["scratch_dir"])
@@ -90,6 +93,8 @@ class LocalClient:
 
     def request(self, job, job_id, *, inputs=None, params=None, output_quota_bytes=None):
         params = params or {}
+        if job in ("infer", "infer-edit"):
+            params = self.inference_params(params)
         self.calls.append({"job": job, "job_id": job_id, "params": copy.deepcopy(params),
                            "quota": output_quota_bytes, "timeout": self.timeout_s})
         if self.clock is not None:
@@ -384,6 +389,24 @@ class InterventionRunnerTests(unittest.TestCase):
         self.assertEqual(len(report["requests"]), len(client.calls))
         self.assertEqual(report["usage"]["retained_array_bytes"], sum(row["bytes"] for row in report["artifacts"]))
         self.assertEqual(json.loads((args["out_dir"] / "report.json").read_text()), report)
+
+    def test_campaign_records_negotiated_head_transport_for_raw_worker_replay(self):
+        # Exercise campaign recording after the BADAS3 capability handshake.
+        # The nonlinear fixture isolates transport from checkpoint numerics.
+        self.client._inference_mode = "badas3"
+        self.client._head_sidecars = True
+        args = self.campaign_kwargs(alphas=[1.0])
+        experiment.run_campaign(**args)
+        requests = json.loads((args["out_dir"] / "report.json").read_text())["requests"]
+        calls = self.client.instances[0].calls
+        self.assertEqual({call["job"] for call in calls}, {"describe", "infer", "infer-edit", "shutdown"})
+        for recorded, actual in zip(requests, calls, strict=True):
+            self.assertEqual(recorded["job_id"], actual["job_id"])
+            self.assertEqual(recorded["params"], actual["params"])
+            if recorded["job"] in ("infer", "infer-edit"):
+                self.assertIs(recorded["params"]["head_sidecars"], True)
+            else:
+                self.assertEqual(recorded["params"], {})
 
     def test_later_case_control_failure_keeps_partial_arrays_without_report(self):
         self.client.corrupt_job = "p01c00_zero"

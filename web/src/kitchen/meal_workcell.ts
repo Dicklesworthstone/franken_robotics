@@ -152,6 +152,7 @@ export class MealWorkcell {
   private people: StaffFrame[] = [];
   private pending: StaffMotionProposal[] = [];
   private routes = new Map<string, string>();
+  private manualDispatches = new Set<string>();
   private docks = new Map<string, FloorPoint>();
   private waiting = new Map<string, FloorPoint>();
   private yieldBays = new Map<string, FloorPoint>();
@@ -270,6 +271,7 @@ export class MealWorkcell {
     this.pending = [];
     this.lastPanel = [];
     this.routes.clear();
+    this.manualDispatches.clear();
     this.docks.clear();
     this.ready.clear();
     this.claimedTarget.clear();
@@ -346,6 +348,7 @@ export class MealWorkcell {
       this.options.cadFleet.setWorkTarget(r.id, null);
     }
     this.batch = null;
+    this.manualDispatches.clear();
     this.pending = [];
     this.ready.clear();
     this.claimedTarget.clear();
@@ -353,7 +356,7 @@ export class MealWorkcell {
     if (this.staff) this.staff.group.visible = false;
     this.panel?.update(null, [], false, 0, true);
   }
-  private workers(packet: FleetPacket): MealWorker[] {
+  private workers(packet: FleetPacket, includeDispatched = false): MealWorker[] {
     const reached = (id: string, p: FloorPoint) => {
       const dock = this.docks.get(id);
       if (!dock || this.givingWay.has(id)) return false;
@@ -377,6 +380,7 @@ export class MealWorkcell {
       handReady: (a) => canAct(f.staff_id, a),
     }));
     for (const robot of packet.robots) {
+      if (!includeDispatched && this.manualDispatches.has(robot.id)) continue;
       const role = robot.archetype_id === "quad-arm"
         ? "arm-dog"
         : ["optimus", "g1", "humanoid"].includes(robot.archetype_id)
@@ -408,6 +412,7 @@ export class MealWorkcell {
     this.trafficSeconds += dt;
     if (!this.traffic || this.trafficSeconds < 0.16) return;
     const activity = (id: string, point: FloorPoint): TrafficActivity => {
+      if (this.manualDispatches.has(id)) return "manual";
       const withdrawal = this.withdrawals.get(id);
       if (this.releasing.get(id)?.target || withdrawal && !withdrawal.cleared) return "withdrawing";
       if (!b.assignments.has(id)) return "idle";
@@ -2525,7 +2530,7 @@ export class MealWorkcell {
     return Boolean(
       this.batch && !this.options.clockHeld?.() && !this.batch.finished && !this.batch.assignments.size &&
         (this.batch.menu === "minestrone" || cabinets.steamOn && cabinets.holdingOn) &&
-        !this.releasing.size &&
+        !this.releasing.size && [...this.manualDispatches].every(id => this.options.controller.isTaskDocked(id)) &&
         this.people.every((f) => f.speed_m_s < 0.02) &&
         this.options.controller.robots.every((r) => Math.hypot(...r.linear_vel_mps) < 0.02),
     );
@@ -2564,6 +2569,7 @@ export class MealWorkcell {
     return {
       mode: b.mode,
       menu: b.menu,
+      manualDispatches: [...this.manualDispatches],
       startAt: b.startAt,
       elapsedS: b.elapsedS,
       heatOnlyS: this.heatOnlyS,
@@ -2678,14 +2684,58 @@ export class MealWorkcell {
   get running() {
     return this.batch !== null;
   }
+  isManuallyDispatched(id: string) {
+    return this.manualDispatches.has(id);
+  }
+  /** Take a service worker off the meal roster and hold it at the operator's destination. */
+  dispatchRobot(id: string, destination: string | Vec3): boolean {
+    if (!this.batch) return false;
+    const ctrl = this.options.controller;
+    const worker = this.workers(ctrl.snapshot(), true).find(w => w.id === id && w.role !== "cook");
+    this.assertRobotCanChange(id);
+    if (this.releasing.has(id)) throw new Error("Wait for the robot to clear its last handoff before dispatching it");
+    if (!worker) return false;
+    const point = typeof destination === "string"
+      ? ctrl.map.waypoints.find(w => w.node === destination)?.pos_m
+      : destination;
+    if (!point || point.length !== 3 || !point.every(Number.isFinite)) {
+      throw new Error("Select a valid destination for this robot");
+    }
+    const goal: FloorPoint = [point[0], point[1]];
+    if (goal[0] < 0.45 || goal[0] > ctrl.map.room_width_m - 0.45 ||
+        goal[1] < 0.45 || goal[1] > ctrl.map.room_depth_m - 0.45) {
+      throw new Error("Choose a destination inside the kitchen floor");
+    }
+    const route = this.path(worker.position, goal, worker);
+    if (!route.length) throw new Error("No service aisle reaches this destination");
+    const label = typeof destination === "string" ? destination : `(${goal.map(n => n.toFixed(2)).join(", ")})`;
+    ctrl.setTaskPath(id, route.map(([x, y]): Vec3 => [x, y, 0]), `Manual dispatch · ${label}`);
+    this.bodyChanged(id);
+    this.manualDispatches.add(id);
+    // The next observation keeps its physical footprint but drops its old station reservation.
+    this.traffic?.forget(id);
+    this.trafficSeconds = 0.16;
+    return true;
+  }
+  returnToService(id: string) {
+    if (!this.manualDispatches.has(id)) throw new Error("This robot has no manual dispatch to end");
+    const ctrl = this.options.controller;
+    const robot = ctrl.robots.find(r => r.id === id);
+    if (!robot) throw new Error(`Unknown robot · ${id}`);
+    ctrl.setTaskPath(id, [robot.pose.t], "Returning to meal service");
+    this.manualDispatches.delete(id);
+  }
   assertRobotCanChange(id: string) {
     const job = this.batch?.assignments.get(id);
-    if (job?.phase === "deliver" || (job && this.props.tools.plan(this.batch!, job)?.held)) {
+    if (job?.phase === "deliver" || (this.batch && this.props.loadFor(this.batch, id)) ||
+        (job && this.props.tools.plan(this.batch!, job)?.held)) {
       throw new Error("Place the carried load before changing this robot");
     }
   }
   bodyChanged(id: string) {
     this.batch?.releaseWorker(id);
+    this.manualDispatches.delete(id);
+    this.blockedPickups.delete(id);
     this.handStages.delete(id);
     this.routes.delete(id);
     this.ready.delete(id);

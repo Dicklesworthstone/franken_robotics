@@ -23,7 +23,7 @@ import {transformPoint, type FrameResolution, type RigidPose, type SolidShape, t
  * every motion still goes through the contacts layer.
  */
 
-export type TrafficActivity = "idle" | "crossing" | "working" | "withdrawing";
+export type TrafficActivity = "idle" | "crossing" | "working" | "withdrawing" | "manual";
 export type TrafficState = "go" | "detour" | "yield" | "make-way" | "queue" | "hold" | "blocked";
 
 export interface TrafficAgent {
@@ -434,7 +434,7 @@ interface Track {
   cursor: number;
 }
 
-const isProtected = (a: TrafficAgent) => a.activity === "working" || a.activity === "withdrawing";
+const isProtected = (a: TrafficAgent) => a.activity === "working" || a.activity === "withdrawing" || a.activity === "manual";
 const workingCook = (a: TrafficAgent) => a.kind === "person" && a.activity === "working";
 const loadClass = (a: TrafficAgent) => ((a.carrying_kg ?? 0) >= HEAVY_DUAL_HAND_THRESHOLD_KG ? 2 : (a.carrying_kg ?? 0) > 0 ? 1 : 0);
 

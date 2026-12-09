@@ -274,11 +274,15 @@ async function sendCommand(payload: Record<string, unknown>) {
     focal = controller.focal_robot;
     clearFpv();
   } else if (payload.cmd === 'set_goal') {
-    if (typeof payload.waypoint === 'string') {
-      controller.setGoalWaypoint(String(payload.robot_id), payload.waypoint);
-    } else if (Array.isArray(payload.pos_m)) {
-      controller.setGoalPosition(String(payload.robot_id), payload.pos_m as [number, number, number]);
+    const id = String(payload.robot_id);
+    const goal = typeof payload.waypoint === 'string' ? payload.waypoint : payload.pos_m as [number, number, number];
+    if (!meal?.dispatchRobot(id, goal)) {
+      if (typeof goal === 'string') controller.setGoalWaypoint(id, goal);
+      else controller.setGoalPosition(id, goal);
     }
+  } else if (payload.cmd === 'return_to_service') {
+    if (!meal?.running) throw new Error('Start a meal service before returning a robot to the crew');
+    meal.returnToService(String(payload.robot_id));
   } else if (payload.cmd === 'toggle_hazard') {
     controller.toggleHazard(payload.hazard as HazardKey, Boolean(payload.active));
     if (externalWsUrl) clearFpv(true);
@@ -378,6 +382,10 @@ function setGoal(robotId: string, destination?: string | number[]) {
     return Promise.reject(new Error('Select a robot and a valid destination'));
   }
   return sendCommand({cmd: 'set_goal', robot_id: robotId, ...target});
+}
+
+function returnToService(robotId = focal) {
+  return sendCommand({cmd: 'return_to_service', robot_id: robotId});
 }
 
 function toggleHazard(hazard: HazardKey, active = !state.hazards?.[hazard]) {
@@ -484,6 +492,7 @@ function getLatestWm() {
   getLatestState,
   getLatestWm,
   setGoal,
+  returnToService,
   toggleHazard,
   setScenario,
   selectFocal,
@@ -1071,6 +1080,7 @@ function updateHud(now: number) {
   const wpSelect = $('waypoint') as HTMLSelectElement;
   const dispatchBtn = $('send-goal') as HTMLButtonElement;
   wpSelect.disabled = dispatchBtn.disabled = !live || !robot || !wpSelect.options.length;
+  $('return-service').hidden = !live || !robot || !meal?.isManuallyDispatched(robot.id);
   ($('swap-archetype') as HTMLButtonElement).disabled = !live || !robot;
   ($('add-robot') as HTMLButtonElement).disabled = !live || controller?.serviceMode === 'human' || state.robots.length >= 8;
   ($('track') as HTMLButtonElement).disabled = !robot;
@@ -1824,6 +1834,7 @@ $('goal-form').addEventListener('submit', (event) => {
   event.preventDefault();
   report(setGoal(focal, ($('waypoint') as HTMLSelectElement).value));
 });
+$('return-service').addEventListener('click', () => report(returnToService()));
 $('swap-archetype').addEventListener('click', () => {
   report(setArchetype(focal, archetypeSelect.value));
 });

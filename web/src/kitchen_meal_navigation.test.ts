@@ -14,7 +14,7 @@ import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
-import { SEPARATION_DOCK_M } from "./kitchen/meal_traffic";
+import { hullDistance, SEPARATION_DOCK_M, solidsFootprint } from "./kitchen/meal_traffic";
 import { SpatialContactWorld, bodyLinkShapes, interpolatePose, kitchenLocalPoseFromThreeMatrix, poseFromThreeMatrix, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
@@ -113,6 +113,85 @@ async function fittedKitchen() {
   installEquipmentContacts(scene, model, hardware);
   return scene;
 }
+
+test("an empty board carrier has a checked turning aisle and leaves an occupied waiting bay to the cook", async () => {
+  const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  const file = (name: string) => Bun.file(new URL(name, directory));
+  thermal.initSync({module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures);
+  const rigs = parseStaffManifest(await file("staff/staff_rig_manifest.json").json());
+  const dock: FloorPoint = [1.8958669985, 13.2358487724], yaw = 1.5713629217;
+  const body = ARCHETYPE_CATALOG.optimus!;
+  const radius = Math.hypot(body.hull_half_len_m, body.hull_half_wid_m);
+  const aligned = dockedChassisFootprint(Math.PI/2, body);
+  const laneX = (radius + 1.2 - aligned.halfX)/2;
+  const centre: FloorPoint = [dock[0], 13.048], corner: FloorPoint = [laneX, centre[1]], bay: FloorPoint = [laneX, 15.182];
+  const floor = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs!, .30, 1.85);
+  expect(floor.clear(dock, centre, dockedChassisFootprint(yaw, body, 0))).toBe(true);
+  expect(floor.clear(centre, corner, {halfX:radius, halfY:radius})).toBe(true);
+  expect(floor.clear(corner, bay, {halfX:radius, halfY:radius})).toBe(false);
+  expect(floor.clear(corner, bay, aligned)).toBe(true);
+  // This is where the original generic retreat stopped. Turning this chassis here clips the opposing table.
+  expect(floor.clear([1.8960911267, 12.8402782545], corner, {halfX:radius, halfY:radius})).toBe(false);
+  for (const [position, at] of [
+    ["away", {x:13.5270286041, y:5.3558140952, yaw:-1.5538037873}],
+    ["at turn", {x:.8736720431, y:12.8515383253, yaw:-3.0766990032}],
+    ["across path", {x:1.705, y:12.69, yaw:-1.57}],
+    ["held load", {x:.65, y:11.92, yaw:Math.PI/2}],
+    ["manual robot", {x:13.5270286041, y:5.3558140952, yaw:-1.5538037873}],
+  ] as const) {
+    const kitchen = await fittedKitchen(), scene = new Scene(), cad = new KitchenCadFleet(), contacts = new ServiceContacts(kitchen);
+    const fleet = new CommissaryFleetController(room, "service"), batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+    const props = await MealProps.load(stations, async name => (await loader.parseAsync(await file("meal/" + name + ".glb").arrayBuffer(), "")).scene);
+    scene.add(kitchen, cad.group);
+    const cell = new MealWorkcell({scene, manifest:model, controller:fleet, cadFleet:cad, contacts}, stations, rigs, lab, props);
+    cell.start("hybrid", "minestrone", batch);
+    const id = "optimus-01", robot = fleet.robots.find(r => r.id === id)!;
+    robot.pose = {t:[...dock,0], q:quatFromRpy(0,0,yaw)};
+    robot.yaw_rad = yaw;
+    if (position === "manual robot") {
+      const other = fleet.robots.find(r => r.id === "g1-01")!;
+      other.pose = {t:[bay[0] + .07, bay[1], 0], q:quatFromRpy(0,0,0)};
+      other.yaw_rad = 0;
+      cell["manualDispatches"].add(other.id);
+    }
+    const crew = cell["crew"], cook = "chef-prep";
+    crew.release(cook);
+    crew.dispatch({staff_id:cook,seq:10,preset:"p50",at,goal:at,activity:"walk"});
+    cell["people"] = crew.frames();
+    const packet = fleet.snapshot();
+    cad.sync(packet.robots, id, null, false);
+    contacts.resolve(cad, packet, packet, crew.propose(1/30), () => {}, [], new Map(), 1/30, []);
+    const worker = cell["workers"](packet).find(peer => peer.id === id)!;
+    expect(contacts.world.agentSolids(cook).length).toBeGreaterThanOrEqual(15);
+    expect(contacts.world.agentSolids(id).length).toBeGreaterThan(100);
+    const blocker = position === "manual robot" ? "g1-01" : cook;
+    if (position === "manual robot") expect(cell["workers"](packet).some(peer => peer.id === blocker)).toBe(false);
+    const pose = contacts.world.committedPose(blocker)!;
+    const outline = solidsFootprint(contacts.world.agentSolids(blocker).map(s => ({shape:s.solid, pose:pose.links[s.link]!})));
+    const bayGap = hullDistance(bay, outline);
+    if (position === "manual robot") expect(bayGap).toBeLessThan(radius);
+    else expect(bayGap).toBeGreaterThan(radius);
+    if (position === "at turn") expect(hullDistance(corner, outline)).toBeLessThan(radius);
+    if (position === "held load") {
+      expect(cell["boardParking"](worker, yaw)).toBeDefined();
+      // Plant the real GN in front of this standing cook. His own swept footprint clears,
+      // but the steel projects into the turn. No recipe pickup is performed in this control.
+      const id = "produce", loaded: RigidPose = {p:[.65, 12.53, .96], q:[0,0,0,1]};
+      contacts.world.registerAgent(vesselAgentDef(id,[0,0,0],visibleSolids(props.cargo.get(id)!)));
+      contacts.last = contacts.world.resolve([...contacts.last!.agents.values()].map(actor => ({
+        id: actor.id, root:{from:actor.root, to:actor.root},
+        links:Object.fromEntries(Object.entries(actor.links).map(([link, p]) => [link,{from:p,to:p}])),
+        carried:actor.id === cook ? {[id]:{from:loaded,to:loaded}} : undefined,
+      })));
+      expect(contacts.last.agents.get(cook)!.carried[id]!.p).toEqual(loaded.p);
+    }
+    const plan = cell["boardParking"](worker, yaw);
+    if (position === "away") expect(plan).toEqual({centre, corner, bay, turnRadius: radius});
+    else expect(plan).toBeUndefined();
+    cell.dispose();
+  }
+}, 45000);
 
 for (const hz of [30, 32]) test(`the cook backs the empty hand clear of the fixed basket rest before turning to the soup ladle at ${hz} Hz`, async () => {
   const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();

@@ -37,6 +37,7 @@ import { fittedRangeDeparture, type FittedCookware } from "./range_withdrawal";
 import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
   convexHull,
+  hullDistance,
   MealTraffic,
   SEPARATION_DOCK_M,
   solidsFootprint,
@@ -217,6 +218,7 @@ export class MealWorkcell {
   private manualDispatches = new Set<string>();
   private docks = new Map<string, FloorPoint>();
   private waiting = new Map<string, FloorPoint>();
+  private boardParkingTurns = new Map<string, {corner: FloorPoint; bay: FloorPoint}>();
   private yieldBays = new Map<string, FloorPoint>();
   private ready = new Map<string, boolean>();
   private blockedPickups = new Map<string, { job: string; fixture: string; seconds: number }>();
@@ -265,6 +267,7 @@ export class MealWorkcell {
       target?: Vector3;
       exit?: FloorPoint;
       retreatLocal?: Vector3;
+      parking?: {corner: FloorPoint; bay: FloorPoint; turnRadius: number};
       rackPassage?: [FloorPoint, FloorPoint];
       clearOfStation?: boolean;
       clearFinger?: Vector3;
@@ -354,6 +357,7 @@ export class MealWorkcell {
     this.heatOnlyS = 0;
     this.contactTicks = 0;
     this.waiting.clear();
+    this.boardParkingTurns.clear();
     this.yieldBays.clear();
     for (const r of this.options.controller.robots) {
       // Park beside speed rack 7, clear of the tray carrier's turn onto the hot line.
@@ -1022,6 +1026,57 @@ export class MealWorkcell {
     }
     return this.walkMap.retreat(worker.position, stance, yaw, nearby, footprint);
   }
+  private parkingAisleClear(robot: string, from: FloorPoint, bay: FloorPoint, radius: number,
+    footprint = {halfX: radius, halfY: radius}) {
+    if (!this.walkMap.clear(from, bay, footprint)) return false;
+    const frame = this.contacts.last, world = this.contacts.world;
+    if (!frame) return false;
+    const peers = [...this.options.controller.robots.map(r => r.id), ...this.people.map(p => p.staff_id)];
+    const dx = bay[0] - from[0], dy = bay[1] - from[1];
+    for (const peer of peers) {
+      if (peer === robot) continue;
+      const accepted = frame.agents.get(peer);
+      if (!accepted) return false;
+      for (const id of [peer, ...Object.keys(accepted.carried)]) {
+        const pose = world.committedPose(id);
+        if (!pose) return false;
+        const solids = world.agentSolids(id);
+        if (!solids.length || solids.some(s => !pose.links[s.link])) return false;
+        const outline = solidsFootprint(solids.map(s => ({shape: s.solid, pose: pose.links[s.link]!})));
+        // Translating the peer's hull by the drive vector puts both endpoints in the
+        // destination frame. Their convex hull encloses every intermediate position.
+        const swept = convexHull([...outline, ...outline.map(([x, y]): FloorPoint => [x + dx, y + dy])]);
+        if (hullDistance(bay, swept) <= radius) return false;
+      }
+    }
+    return true;
+  }
+  private boardParking(worker: MealWorker, yaw: number) {
+    const fixtures = this.options.controller.map.static_aabbs;
+    const board = fixtures.find(f => f.id === this.stations.board.supportingFixture);
+    if (!board) return;
+    const opposite = fixtures.filter(f => f.id.startsWith("preptable-prep-") &&
+      f.max_m[1] < board.min_m[1] && f.min_m[0] < board.max_m[0] && f.max_m[0] > board.min_m[0])
+      .sort((a, b) => b.max_m[1] - a.max_m[1])[0];
+    const north = fixtures.filter(f => f.id.startsWith("preptable-prep-") &&
+      f.min_m[1] > board.max_m[1] && f.min_m[0] < board.max_m[0] && f.max_m[0] > board.min_m[0])
+      .sort((a, b) => a.min_m[1] - b.min_m[1])[0];
+    if (!opposite || !north) return;
+    // Once the open pads clear the tray, back between the worktops. Round their west
+    // end and wait on the far side so the cook has room to reach the board from the east.
+    const aisleY = (board.min_m[1] + opposite.max_m[1]) / 2;
+    const body = ARCHETYPE_CATALOG.optimus!;
+    const turnRadius = Math.hypot(body.hull_half_len_m, body.hull_half_wid_m);
+    const aligned = dockedChassisFootprint(Math.PI / 2, body);
+    // Leave a turning radius at the wall and a north-facing half-chassis at the table edge.
+    const laneX = (turnRadius + board.min_m[0] - aligned.halfX) / 2;
+    const centre: FloorPoint = [worker.position[0], aisleY], corner: FloorPoint = [laneX, aisleY];
+    const bay: FloorPoint = [laneX, (board.max_m[1] + north.min_m[1]) / 2];
+    if ((aisleY - worker.position[1]) * Math.sin(yaw) >= 0) return;
+    if (this.walkMap.clear(worker.position, centre, dockedChassisFootprint(yaw, body, 0)) &&
+      this.parkingAisleClear(worker.id, centre, corner, turnRadius) &&
+      this.parkingAisleClear(worker.id, corner, bay, turnRadius, aligned)) return {centre, corner, bay, turnRadius};
+  }
   private releasingHandle(worker: MealWorker, assignment?: MealAssignment) {
     const release = this.releasing.get(worker.id);
     if (!release || release.job === assignment?.id) return false;
@@ -1044,6 +1099,12 @@ export class MealWorkcell {
       }
       if (worker.role === "cook" && (release.station === "warmer" || release.station === "dish-return")) {
         this.waiting.set(worker.id, release.exit);
+      }
+      const parking = release.parking;
+      if (parking && !assignment && this.parkingAisleClear(worker.id, worker.position, parking.corner, parking.turnRadius) &&
+        this.parkingAisleClear(worker.id, parking.corner, parking.bay, parking.turnRadius, dockedChassisFootprint(Math.PI / 2, ARCHETYPE_CATALOG.optimus!))) {
+        this.waiting.set(worker.id, parking.bay);
+        this.boardParkingTurns.set(worker.id, parking);
       }
       this.releasing.delete(worker.id);
       this.routes.delete(worker.id);
@@ -1221,7 +1282,9 @@ export class MealWorkcell {
     const cabinetExit = beyondLeaf &&
       Math.hypot(beyondLeaf[0] - worker.position[0], beyondLeaf[1] - worker.position[1]) <= STAFF_FACING_WALK_MAX_M &&
       this.walkMap.clear(worker.position, beyondLeaf) ? beyondLeaf : undefined;
-    const exit = cabinetExit ?? egress?.[1] ?? (
+    const parking = !assignment && worker.archetype === "optimus" && release.job === "board" && release.station === "board"
+      ? this.boardParking(worker, release.yaw) : undefined;
+    const exit = parking?.centre ?? cabinetExit ?? egress?.[1] ?? (
       release.station === "combi" && (release.object === "side-dressing" || broadsidePan) &&
         this.walkMap.clear(worker.position, awayFromOvenHinge)
         ? awayFromOvenHinge
@@ -1232,6 +1295,7 @@ export class MealWorkcell {
     if (!exit && (passBody || valvePalm)) return true;
     if (exit) {
       release.exit = exit;
+      release.parking = parking;
       if (worker.role === "cook") {
         // Keep the open working hand above the dish table until the cook has
         // backed out. Starting the arm swing here lowers the ring finger into steel.
@@ -1265,7 +1329,7 @@ export class MealWorkcell {
           ? Math.atan2(release.stance[1] - exit[1], release.stance[0] - exit[0]) : release.yaw;
         this.options.controller.setTaskPath(worker.id, path.map(([x,y]): Vec3 => [x,y,0]), "Clear the work surface", {
           yaw,
-          faceDockOnApproach: Boolean(egress) || valvePalm,
+          faceDockOnApproach: Boolean(egress || parking) || valvePalm,
           toleranceM: 0.035,
         });
       }
@@ -1308,6 +1372,10 @@ export class MealWorkcell {
     const b = this.batch!, ctrl = this.options.controller;
     if (this.releasingHandle(worker, assignment)) return;
     if (this.withdrawing(worker, assignment)) return;
+    const localParking = this.boardParkingTurns.get(worker.id);
+    if (localParking && (assignment || localParking.bay !== this.waiting.get(worker.id))) {
+      this.boardParkingTurns.delete(worker.id);
+    }
     const parked = !assignment && !this.yieldBays.has(worker.id)
       ? this.waiting.get(worker.id) : undefined;
     // If a yielding cook is still touching the parked G1, walk it out of the hot-line approach.
@@ -1853,7 +1921,13 @@ export class MealWorkcell {
         faceOven,
       )
       : null;
-    if (toLadle) route = this.routeAroundCrew(worker, toLadle);
+    const parkRoute = !assignment && localParking?.bay === point && !trafficVia.length ? localParking : undefined;
+    if (parkRoute) {
+      // On a traffic replan halfway up the narrow wall aisle, keep walking north.
+      const [cx, cy] = parkRoute.corner;
+      const onNorthLane = Math.abs(worker.position[0] - cx) < .08 && worker.position[1] > cy + .08;
+      route = onNorthLane ? [point] : [parkRoute.corner, point];
+    } else if (toLadle) route = this.routeAroundCrew(worker, toLadle);
     else if (alignPan && this.staffAprons.get(worker.id)?.aligned && yaw !== undefined) {
       const entry = combiPanEntry(point, yaw);
       const dx = worker.position[0] - entry[0], dy = worker.position[1] - entry[1];
@@ -2115,7 +2189,7 @@ export class MealWorkcell {
                 ? 0.012
                 : 0.035,
             }
-            : undefined,
+            : parkRoute ? {yaw: Math.PI / 2, faceDockOnApproach: "at-apron", toleranceM: .035} : undefined,
         );
       }
     }

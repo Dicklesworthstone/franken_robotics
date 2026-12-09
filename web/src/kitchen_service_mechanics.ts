@@ -646,7 +646,8 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       (values.job !== "wash" || !checkRinse || washed.returned) &&
       (!checkBoard || boardTrip.support && !witness.releases.some(r => r.id === boardTrip.worker && r.object === "produce")) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
-      (values.job !== "return-veg-tray" || emptyReturn.handClear) &&
+      (values.job !== "return-veg-tray" || emptyReturn.handClear &&
+        !witness.releases.some(r => r.id === emptyReturn.worker && r.object === "produce")) &&
       (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
       (values.job !== "pasta-pass" || !witness.releases.some(release => release.object === "pasta-pan")) &&
       (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
@@ -812,6 +813,8 @@ if (checkEmptyReturn) {
     emptyReturn.heldTicks > 30 && emptyReturn.travelM > 10 && emptyReturn.kg > 0,
     "The original empty GN must cross the kitchen in the cook's grip and rest on the soiled-dish table");
   assert(final.history.some(h => h.id === "return-veg-tray" && h.worker === emptyReturn.worker));
+  assert(!final.releases.some(r => r.id === emptyReturn.worker && r.object === "produce"),
+    "The cook must back away from the supported dirty tray without striking the dish table");
 }
 if (values.job === "soup-water" || values.complete && values.opening === "storage") {
   const water = final.soupAdditions.firstWater;

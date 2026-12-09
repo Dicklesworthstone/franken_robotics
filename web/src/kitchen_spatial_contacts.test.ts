@@ -9,6 +9,7 @@ import {quadArmCommand, quadArmLinkAngle, quadArmReach} from './figures/quad-arm
 import {addPack, meshesReady, solid} from './figures/three-kit';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {KitchenStaffCrew, parseStaffManifest} from './kitchen/kitchen_staff';
+import {handModel} from './kitchen/staff_hand_contacts';
 import {visibleSolids} from './kitchen/meal_contacts';
 import {MealProps} from './kitchen/meal_props';
 import {mealStations, type FixtureRow} from './kitchen/meal_service';
@@ -2292,6 +2293,46 @@ test('the loaded pasta hotel clears the surveyed range grate on the first step, 
   expect(trial.contacts.some(c => c.b.fixture === 'grate')).toBe(true);
   expect(gap(trial.root)).toBeGreaterThanOrEqual(0);
 }, 45000);
+
+test('the open cook hand clears the dish table while backing away and the old arm swing hits it mid-step', async () => {
+  const link = 'ring_03_R', fixture = 'fx_dish_soiled_table';
+  const bone = handModel('p50').bones.find(b => b.name === link)!;
+  const glove: SolidShape = {kind: 'hull', points: bone.vertices};
+  const steel = await surveyedFacet(fixture, 669);
+  // First unloaded walk after the 30 Hz cold-service dish return, at t=895.8 s.
+  const from: RigidPose = {
+    p: [10.3294838895, 18.7648005853, .9395698451],
+    q: [.1123485983, -.4047396780, .8238050578, -.3806689010],
+  };
+  const swinging: RigidPose = {
+    p: [10.3236667763, 18.7003125152, .9012995734],
+    q: [.1444971405, -.3728312281, .8412704495, -.3638426618],
+  };
+  // The same 0.4 m/s backwards step, retaining the open hand relative to the torso.
+  const held: RigidPose = {p: [from.p[0], from.p[1] - .4 / 30, from.p[2]], q: from.q};
+  const gap = (pose: RigidPose) => solidGap(glove, pose, steel, null).gap;
+  expect(gap(from)).toBeGreaterThan(.011);
+  expect(gap(swinging)).toBeGreaterThan(.044);
+  expect(gap(interpolatePose({from, to: swinging}, 43 / 128))).toBeLessThan(-.0035);
+  for (let i = 0; i <= 32; i++) expect(gap(interpolatePose({from, to: held}, i / 32))).toBeGreaterThan(.0085);
+
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent({id: 'cook', kind: 'human', planar: false, links: [{id: link, shapes: [glove]}]});
+  world.addFixture(fixture, [{shape: steel}]);
+  const sweep = (to: RigidPose) => {
+    world.setAgentPose('cook', from, {[link]: from});
+    const motion = {from, to};
+    return world.resolve([{id: 'cook', root: motion, links: {[link]: motion}}]).agents.get('cook')!;
+  };
+  const blocked = sweep(swinging);
+  expect(blocked.fraction).toBeGreaterThan(0);
+  expect(blocked.fraction).toBeLessThan(43 / 128);
+  expect(blocked.contacts[0]?.b.fixture).toBe(fixture);
+  expect(gap(blocked.links[link]!)).toBeGreaterThanOrEqual(0);
+  const clear = sweep(held);
+  expect(clear.fraction).toBe(1);
+  expect(clear.contacts).toHaveLength(0);
+});
 
 test('the released Optimus ring clears the surveyed sink facet and detects an actual cut from either side', async () => {
   const link = makers.optimus!(false).links.find(l => l.name === 'left.hand.ring.pip')!;

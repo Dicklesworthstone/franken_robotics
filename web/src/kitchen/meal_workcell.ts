@@ -1205,14 +1205,17 @@ export class MealWorkcell {
     if (exit) {
       release.exit = exit;
       if (worker.role === "cook") {
+        // Keep the open working hand above the dish table until the cook has
+        // backed out. Starting the arm swing here lowers the ring finger into steel.
+        const hand = release.leftTarget ? "both" : release.station === "dish-return" ? "right" : undefined;
         this.crew.dispatch({
           staff_id: worker.id,
           seq: ++this.commandSeq,
           goal: { x: exit[0], y: exit[1], yaw: release.yaw },
           walk_facing_rad: release.yaw,
-          activity: release.leftTarget ? "carry" : "walk",
-          carry_hand: release.leftTarget ? "both" : undefined,
-          keep_grip: Boolean(release.leftTarget),
+          activity: hand ? "carry" : "walk",
+          carry_hand: hand,
+          keep_grip: Boolean(hand),
         });
       } else {
         const vis = this.options.cadFleet.visuals.get(worker.id);

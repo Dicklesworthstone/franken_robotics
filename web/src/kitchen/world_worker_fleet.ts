@@ -9,12 +9,16 @@ import type { WorldWorkerReply, WorldWorkerRequest } from "./world_worker";
 
 /** Ticks the worker may have in hand before the page merges further ones into one step. */
 const MAX_IN_FLIGHT = 3;
+/** The longest step the page merges for a worker that is behind [s]. */
+const MAX_MERGED_S = 0.1;
 
 export class WorldWorkerFleet implements WorldPhysics {
   builds = 0;
   lastStepMs = 0;
   /** Seconds of world time merged into later steps because the worker was behind. */
   mergedS = 0;
+  /** Seconds of kitchen time the world never stepped because the worker could not keep up. */
+  droppedS = 0;
   error: string | null = null;
   private readonly worker: Worker;
   private ready = false;
@@ -76,11 +80,16 @@ export class WorldWorkerFleet implements WorldPhysics {
   step(dt: number) {
     // Until the world is loaded the robots stay on the planar mechanics; its clock starts with the first tick sent.
     if (!(dt > 0) || !this.ready) return;
-    this.pendingDt += dt;
     if (this.seq - this.acked >= MAX_IN_FLIGHT) {
-      this.mergedS += dt;
+      // Merge into the next step, up to MAX_MERGED_S: a world slower than the kitchen's clock must not be handed ever
+      // longer steps. Beyond that, world time is given up and counted.
+      const room = Math.max(0, MAX_MERGED_S - this.pendingDt);
+      this.mergedS += Math.min(dt, room);
+      this.droppedS += Math.max(0, dt - room);
+      this.pendingDt += Math.min(dt, room);
       return;
     }
+    this.pendingDt += dt;
     const message: WorldWorkerRequest = {
       type: "tick", seq: ++this.seq, dt: this.pendingDt, roster: this.roster,
       commands: [...this.commands].map(([id, c]) => [id, ...c] as [string, number, number, number]),

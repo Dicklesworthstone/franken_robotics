@@ -181,7 +181,7 @@ try {
   await page.waitForFunction(
     () => {
       const s = (window as any).__KITCHEN_DEMO__?.getStats();
-      return (s?.renderReady && s.tick > 0) || s?.error;
+      return (s?.renderReady && s.tick > 0 && s.meal?.elapsedS >= 0.5) || s?.error;
     },
     null,
     { timeout: 60000 },
@@ -221,23 +221,43 @@ try {
   assert.equal(first.meal.people.length, 2);
   assert(first.meal.people.every((p: any) => p.volumes === 15));
   assert.deepEqual([...first.equipmentFixtures].sort(), [
+    "blast-chiller-15pan", "booster-36kw-comm",
     "combi-rollin-1", "combi-rollin-2", "combi-rollin-3", "dish-clean-table", "dish-soiled-table",
+    "dishwasher-conveyor-1", "grater-prep-1", "grater-prep-2",
     "griddle-48-1", "holding-cab-1", "holding-cab-2", "holding-cab-3", "hood-hotline-24ft", "hood-kettle-12ft", "hood-type2-dish",
+    "icemachine-comm-1", "kettle-40gal-1",
     "preptable-prep-1", "preptable-prep-2",
     "preptable-prep-3", "preptable-prep-4", "preptable-prep-5", "preptable-prep-6", "preptable-staging-scale",
-    "range-6b-1", "range-6b-2", "shelving-cold-1", "shelving-cold-2", "shelving-pack-1", "shelving-pack-2",
+    "processor-prep-1", "processor-prep-2", "range-6b-1", "range-6b-2", "scale-staging-1", "scale-staging-2",
+    "shelving-cold-1", "shelving-cold-2", "shelving-pack-1", "shelving-pack-2", "slicer-prep-1", "slicer-prep-2",
     "speedrack-1", "speedrack-2", "speedrack-3", "speedrack-4",
-    "speedrack-5", "speedrack-6", "speedrack-7", "speedrack-8", "veg-sink-prep-1",
+    "speedrack-5", "speedrack-6", "speedrack-7", "speedrack-8", "tilt-skillet-40gal-1", "veg-sink-prep-1",
     "walkin-cooler-14x16", "walkin-freezer-10x14",
-  ]);
-  const plant = first.meal.appliances;
-  assert(Math.abs(plant.cooler.setpointC - 3) < 1e-9);
-  assert.equal(plant.cooler.capacityW, 4200);
-  assert(Math.abs(plant.freezer.setpointC + 18) < 1e-9);
-  assert.equal(plant.freezer.capacityW, 3800);
-  for (const room of [plant.cooler, plant.freezer]) {
-    assert(Number.isFinite(room.airC));
-    assert(Math.abs(room.storedJ - (room.doorJ + room.shellJ - room.coolingJ - room.foodJ)) < 1e-5);
+  ], "The rendered kitchen must contain every fitted fixture");
+  const assembly = await page.request.get(new URL("assets/commissary_catering_3200.fsim.json", page.url()).href);
+  assert(assembly.ok(), "The served commissary assembly must be readable");
+  const { walk_ins } = await assembly.json() as {
+    walk_ins: { fixture_id: string; evaporator_capacity_w: number; setpoint_k: number }[];
+  };
+  for (const [key, fixture, ratedW, setpointC] of [
+    ["cooler", "walkin-cooler-14x16", 4200, 3],
+    ["freezer", "walkin-freezer-10x14", 3800, -18],
+  ] as const) {
+    const spec = walk_ins.find(row => row.fixture_id === fixture);
+    assert(spec, `Missing walk-in specification for ${fixture}`);
+    assert.equal(spec.evaporator_capacity_w, ratedW, `${fixture} nameplate`);
+    assert(Math.abs(spec.setpoint_k - 273.15 - setpointC) < 1e-9);
+    const room = first.meal.appliances[key];
+    assert.equal(room.fixture, fixture);
+    assert.equal(room.source, "FrankenSim kitchen_cold");
+    assert(Math.abs(room.setpointC - setpointC) < 1e-9);
+    assert(Number.isFinite(room.airC) && Number.isFinite(room.stockCoreMinC) && Number.isFinite(room.stockCoreMaxC));
+    assert(room.stockCoreMinC <= room.stockCoreMaxC);
+    assert(Number.isFinite(room.capacityW) && room.capacityW > 0);
+    assert(Number.isFinite(room.coolingW) && room.coolingW >= 0 && room.coolingW <= room.capacityW);
+    assert(Number.isFinite(room.electricJ) && room.electricJ > 0 && Number.isFinite(room.storedJ));
+    // The twin balances air, structure, stock and moisture against its metered heat gains and extraction.
+    assert(Number.isFinite(room.closure) && room.closure >= 0 && room.closure < 1e-9, `${fixture} first-law closure ${room.closure}`);
   }
   if (values.reconnect) {
     const freshCrew = ({generation, count}: {generation: number; count: number}) => {

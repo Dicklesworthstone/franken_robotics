@@ -26,7 +26,8 @@ import {
   type TrafficAgent,
   type TrafficPlan,
 } from './kitchen/meal_traffic';
-import {SpatialContactWorld, bodyLinkShapes, invertPose, planarPose, poseFromThreeMatrix, robotEnvelopeAgent, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef, type FrameResolution, type RigidPose, type Vec3} from './kitchen/spatial_contacts';
+import {SpatialContactWorld, bodyLinkShapes, composePose, invertPose, planarPose, poseFromThreeMatrix, robotEnvelopeAgent, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef, type FrameResolution, type RigidPose, type SolidShape, type Vec3} from './kitchen/spatial_contacts';
+import {handModel} from './kitchen/staff_hand_contacts';
 
 // The real commissary: its fixtures as contact solids, its walk map, the staff rigs. People only (robots enter as
 // measured footprints in the decision-level cases).
@@ -561,6 +562,60 @@ describe('meal traffic decisions with a robot', () => {
     const finalRotation = retreat.carried.produce!.q;
     expect(Math.abs(finalRotation.reduce((dot, value, i) => dot + value * pos.q[i]!, 0))).toBeCloseTo(1, 12);
   }, shoulderTimeoutMs);
+
+  const probeCollision = 'the parked G1 wrist stops the real soup-probe approach until the cook has room';
+  test(probeCollision, async () => {
+    const body = kitchenRobotBody('g1');
+    if (!meshesReady(body)) {
+      if (!process.env.FROB_G1_PROBE_MESH) {
+        const child = Bun.spawn([process.execPath, 'test', import.meta.path, '-t', probeCollision], {
+          env: {...process.env, FROB_G1_PROBE_MESH: '1'}, stdio: ['inherit', 'inherit', 'inherit'], timeout: shoulderTimeoutMs,
+        });
+        expect(await child.exited).toBe(0);
+        expect(meshesReady(body)).toBe(false);
+        return;
+      }
+      await MeshoptDecoder.ready;
+      addPack('g1', new Uint8Array(await Bun.file(new URL('../static/figures/g1.bin', import.meta.url)).arrayBuffer()), MeshoptDecoder);
+    }
+    const digit = 'index_03_R', wrist = 'right.wrist.roll';
+    const finger: SolidShape = {kind:'hull',points:handModel('p95').bones.find(b => b.name === digit)!.vertices};
+    const steel = bodyLinkShapes(body.links.find(l => l.name === wrist)!)[0]!;
+    expect(finger.points.length).toBeGreaterThan(100);
+    expect(steel.kind === 'hull' && steel.points.length > 40).toBe(true);
+    // Accepted service tick 22585. The walking chef tries to withdraw from the G1.
+    // Its distal phalanx swings into the wrist during that step even as the feet go back.
+    const original = planarPose(11.814463384824,8.516736644715,2.737485910653);
+    const metal: RigidPose = {p:[11.827186240230,8.744746109101,.779014979583],q:[-.235610212427,.578762777058,.554663790623,.549426569310]};
+    const from: RigidPose = {p:[11.787168993329,8.724659198195,.777304816044],q:[-.084425625237,-.161411407626,.545562505787,.818034365764]};
+    const to: RigidPose = {p:[11.792537433422,8.728991089819,.781458946955],q:[-.097445375498,-.160687634004,.547292836593,.815570005632]};
+    const cook = {from:planarPose(11.906526313201,9.083490884087,-.993497252076),
+      to:planarPose(11.906001327863,9.096813878051,-.993497252076)};
+    const step = (chassis: RigidPose) => {
+      const w = composePose(chassis,composePose(invertPose(original),metal));
+      const world = new SpatialContactWorld({skin_m:.0015, slideIterations:0});
+      world.registerAgent({id:'chef-line',kind:'human',links:[{id:digit,shapes:[finger]}]});
+      world.registerAgent({id:'g1-01',kind:'robot',links:[{id:wrist,shapes:[steel]}]});
+      world.setAgentPose('chef-line',cook.from,{[digit]:from});
+      world.setAgentPose('g1-01',chassis,{[wrist]:w});
+      const result=world.resolve([{id:'g1-01',root:{from:chassis,to:chassis},links:{[wrist]:{from:w,to:w}}},
+        {id:'chef-line',root:cook,links:{[digit]:{from,to}}}]);
+      return {before:solidGap(finger,from,steel,w).gap,after:solidGap(finger,to,steel,w).gap,
+        fraction:result.agents.get('chef-line')!.fraction,contacts:result.contacts};
+    };
+    const blocked = step(original);
+    expect(blocked.before).toBeGreaterThan(0);
+    expect(blocked.after).toBeLessThan(-.005);
+    expect(blocked.fraction).toBeLessThan(.01);
+    expect(blocked.contacts.some(c => [c.a.link,c.b.link].includes(wrist) && [c.a.link,c.b.link].includes(digit))).toBe(true);
+    // Isolate the change in floor placement with identical joint angles. The
+    // normal service reached this chassis pose under its own actuators after making way.
+    const open = step(planarPose(11.875821679761,6.733607972029,-1.524787019060));
+    expect(open.before).toBeGreaterThan(2);
+    expect(open.after).toBeGreaterThan(2);
+    expect(open.fraction).toBe(1);
+    expect(open.contacts).toHaveLength(0);
+  }, shoulderTimeoutMs + 5000);
   const robotAgent = (id: string, archetype: string, x: number, y: number, yaw: number, activity: TrafficAgent['activity']): TrafficAgent => {
     const def = robotEnvelopeAgent(id, ARCHETYPE_CATALOG[archetype]!);
     const pose = planarPose(x, y, yaw);

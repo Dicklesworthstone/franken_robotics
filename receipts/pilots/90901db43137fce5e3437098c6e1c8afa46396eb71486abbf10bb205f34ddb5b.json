@@ -1,0 +1,395 @@
+{
+  "bead": "N22c-35",
+  "compass_gait": {
+    "basin_seed_after_3_steps": [
+      0.22378872304532385,
+      -0.4550980160931506,
+      -1.1311570526153873
+    ],
+    "basin_seed_raw": [
+      0.2187,
+      -1.49,
+      -1.09
+    ],
+    "bordered_condition": 14.906819968470831,
+    "extended_precision_reference": {
+      "central_diff_step": "1E-12",
+      "event_bisection_tol_s": "1E-26",
+      "fixed_point_reduced_str": [
+        "0.21866880293899053500189600924579",
+        "-0.37737394890719410441206490552388",
+        "-1.09238358988360096215300495265967"
+      ],
+      "fixed_point_residual_str": "1.055e-26",
+      "jacobian_3x3_str": [
+        [
+          "-1.2748591539392344516737",
+          "0.0258552696147031262023",
+          "-0.5643639363559405405290"
+        ],
+        [
+          "-0.4608858905335255947266",
+          "0.0953913496351741065303",
+          "-1.3183174934072650117926"
+        ],
+        [
+          "2.7502300761822052284851",
+          "-0.0633078421361654931915",
+          "0.9115881747211761549852"
+        ]
+      ],
+      "period_str": "0.73434639115871944634511158087298",
+      "precision_digits": 48
+    },
+    "fixed_point_post_impact": [
+      -0.3233885580586502,
+      0.2186688029389904,
+      -0.3773739489071994,
+      -1.0923835898836027
+    ],
+    "form_disagreement": 9.163586412931415e-15,
+    "impact_energy_loss_J": -2.842170943040401e-14,
+    "impact_time_in_bordered_cycle": 0.3677968279727439,
+    "multiplier_bordered": [
+      {
+        "abs": 0.5799523324659683,
+        "im": 0.5444760620947431,
+        "re": -0.19972612683001328
+      },
+      {
+        "abs": 0.5799523324659683,
+        "im": -0.5444760620947431,
+        "re": -0.19972612683001328
+      },
+      {
+        "abs": 0.13157262407717743,
+        "im": 0.0,
+        "re": 0.13157262407717743
+      }
+    ],
+    "multiplier_extended_precision_ref": [
+      {
+        "abs": 0.5799523324659726,
+        "im": 0.5444760620947395,
+        "re": -0.19972612683003507
+      },
+      {
+        "abs": 0.5799523324659726,
+        "im": -0.5444760620947395,
+        "re": -0.19972612683003507
+      },
+      {
+        "abs": 0.1315726240771856,
+        "im": 0.0,
+        "re": 0.1315726240771856
+      }
+    ],
+    "multiplier_section": [
+      {
+        "abs": 0.5799523324659619,
+        "im": 0.5444760620947392,
+        "re": -0.19972612683000499
+      },
+      {
+        "abs": 0.5799523324659619,
+        "im": -0.5444760620947392,
+        "re": -0.19972612683000499
+      },
+      {
+        "abs": 0.131572624077181,
+        "im": 0.0,
+        "re": 0.131572624077181
+      }
+    ],
+    "multiplier_section_no_saltation": [
+      {
+        "abs": 3.2408537565142357,
+        "im": 1.8883115572950866,
+        "re": 2.6338968342929148
+      },
+      {
+        "abs": 3.2408537565142357,
+        "im": -1.8883115572950866,
+        "re": 2.6338968342929148
+      },
+      {
+        "abs": 0.1319737403264777,
+        "im": 0.0,
+        "re": 0.1319737403264777
+      }
+    ],
+    "name": "compass_gait_3deg",
+    "newton_iters_bordered": 5,
+    "newton_iters_section": 5,
+    "no_saltation_disagreement": 3.1361302466516636,
+    "params": {
+      "com_from_foot_a_m": 0.5,
+      "com_from_hip_b_m": 0.5,
+      "gravity_m_s2": 9.81,
+      "hip_mass_kg": 10.0,
+      "leg_length_m": 1.0,
+      "leg_mass_kg": 5.0,
+      "slope_deg": 3.0
+    },
+    "period_bordered": 0.7343463911587175,
+    "period_section": 0.7343463911587166,
+    "ref_disagreement_bordered": 2.2075874761276074e-14,
+    "ref_disagreement_section": 3.008888745463268e-14,
+    "swing_energy_drift_J": 2.842170943040401e-14,
+    "trivial_flow_alignment": 1.0000000000000002,
+    "trivial_multiplier_bordered": {
+      "im": 0.0,
+      "re": 0.9999999999999964
+    }
+  },
+  "controls": {
+    "clock_forced_singular_all_mu": true,
+    "no_saltation_compass_caught": true,
+    "no_saltation_compass_disagreement": 3.1361302466516636,
+    "no_saltation_rimless_caught": true,
+    "no_saltation_rimless_disagreement": 8.18301120901378
+  },
+  "environment": "Darwin-arm64; Python 3.15.0",
+  "pilot_id": "PILOT-FREEPERIOD-01",
+  "planar_loop": [
+    {
+      "bordered_condition": 4.6651357048280175,
+      "clock_forced_det_I_minus_M": -5.697254887856459e-15,
+      "clock_forced_sigma_min": 1.2212453270875526e-14,
+      "clock_forced_singular": true,
+      "closed_form_error": 2.2093438190040615e-14,
+      "closed_form_error_bordered": 2.2093438190040615e-14,
+      "closed_form_error_section": 1.3100631690576847e-14,
+      "dT_dmu": -1.227007248124157e-13,
+      "dT_dmu_error": 1.227007248124157e-13,
+      "dr_dmu": 0.9999999999999757,
+      "dr_dmu_error": 2.4313884239290928e-14,
+      "exact_multiplier": 0.5334880910911033,
+      "exact_period": 6.283185307179586,
+      "form_disagreement": 3.519406988061746e-14,
+      "mu": 0.1,
+      "multiplier_bordered": [
+        {
+          "abs": 0.5334880910910812,
+          "im": 0.0,
+          "re": 0.5334880910910812
+        }
+      ],
+      "multiplier_section": [
+        {
+          "abs": 0.5334880910911164,
+          "im": 0.0,
+          "re": 0.5334880910911164
+        }
+      ],
+      "name": "planar_loop_mu_0.1",
+      "newton_iters_bordered": 5,
+      "newton_iters_section": 6,
+      "period_bordered": 6.283185307179614,
+      "period_section": 6.28318530717962,
+      "r_bordered": 0.10000000000000724,
+      "r_section": 0.10000000000000288,
+      "trivial_flow_alignment": 1.0000000000000002,
+      "trivial_multiplier_bordered": {
+        "im": 0.0,
+        "re": 0.9999999999999729
+      }
+    },
+    {
+      "bordered_condition": 1.9149986075535346,
+      "clock_forced_det_I_minus_M": -1.2959400438530372e-14,
+      "clock_forced_sigma_min": 1.3544720900427014e-14,
+      "clock_forced_singular": true,
+      "closed_form_error": 3.3237301799715624e-15,
+      "closed_form_error_bordered": 2.8449465006019636e-15,
+      "closed_form_error_section": 3.3237301799715624e-15,
+      "dT_dmu": -3.257769954812252e-15,
+      "dT_dmu_error": 3.257769954812252e-15,
+      "dr_dmu": 1.0000000000000064,
+      "dr_dmu_error": 6.439293542825908e-15,
+      "exact_multiplier": 0.04321391826377226,
+      "exact_period": 6.283185307179586,
+      "form_disagreement": 4.787836793695988e-16,
+      "mu": 0.5,
+      "multiplier_bordered": [
+        {
+          "abs": 0.04321391826376941,
+          "im": 0.0,
+          "re": 0.04321391826376941
+        }
+      ],
+      "multiplier_section": [
+        {
+          "abs": 0.043213918263768934,
+          "im": 0.0,
+          "re": 0.043213918263768934
+        }
+      ],
+      "name": "planar_loop_mu_0.5",
+      "newton_iters_bordered": 5,
+      "newton_iters_section": 4,
+      "period_bordered": 6.283185307179603,
+      "period_section": 6.283185307179604,
+      "r_bordered": 0.5000000000000073,
+      "r_section": 0.5000000000000075,
+      "trivial_flow_alignment": 1.0000000000000002,
+      "trivial_multiplier_bordered": {
+        "im": 0.0,
+        "re": 0.9999999999999984
+      }
+    },
+    {
+      "bordered_condition": 1.1620442876316832,
+      "clock_forced_det_I_minus_M": -1.1081497467072735e-14,
+      "clock_forced_sigma_min": 1.110223024625185e-14,
+      "clock_forced_singular": true,
+      "closed_form_error": 1.46150452851046e-16,
+      "closed_form_error_bordered": 1.46150452851046e-16,
+      "closed_form_error_section": 1.0473392986209973e-16,
+      "dT_dmu": 3.886279952414728e-14,
+      "dT_dmu_error": 3.886279952414728e-14,
+      "dr_dmu": 1.000000000000003,
+      "dr_dmu_error": 3.1086244689504383e-15,
+      "exact_multiplier": 0.0018674427317079893,
+      "exact_period": 6.283185307179586,
+      "form_disagreement": 4.141652298894627e-17,
+      "mu": 1.0,
+      "multiplier_bordered": [
+        {
+          "abs": 0.0018674427317081355,
+          "im": 0.0,
+          "re": 0.0018674427317081355
+        }
+      ],
+      "multiplier_section": [
+        {
+          "abs": 0.001867442731708094,
+          "im": 0.0,
+          "re": 0.001867442731708094
+        }
+      ],
+      "name": "planar_loop_mu_1.0",
+      "newton_iters_bordered": 5,
+      "newton_iters_section": 4,
+      "period_bordered": 6.283185307179632,
+      "period_section": 6.283185307179626,
+      "r_bordered": 1.000000000000013,
+      "r_section": 1.000000000000011,
+      "trivial_flow_alignment": 1.0000000000000002,
+      "trivial_multiplier_bordered": {
+        "im": 0.0,
+        "re": 0.9999999999999909
+      }
+    },
+    {
+      "bordered_condition": 2.3238171981782894,
+      "clock_forced_det_I_minus_M": -1.5543068140562372e-15,
+      "clock_forced_sigma_min": 1.554312234475125e-15,
+      "clock_forced_singular": true,
+      "closed_form_error": 9.685313532084572e-17,
+      "closed_form_error_bordered": 9.685313532084572e-17,
+      "closed_form_error_section": 3.543138818364738e-18,
+      "dT_dmu": 1.8731251095152836e-16,
+      "dT_dmu_error": 1.8731251095152836e-16,
+      "dr_dmu": 0.9999999999999969,
+      "dr_dmu_error": 3.1086244689504383e-15,
+      "exact_multiplier": 3.4873423562089973e-06,
+      "exact_period": 6.283185307179586,
+      "form_disagreement": 9.330999650248098e-17,
+      "mu": 2.0,
+      "multiplier_bordered": [
+        {
+          "abs": 3.487342356112144e-06,
+          "im": 0.0,
+          "re": 3.487342356112144e-06
+        }
+      ],
+      "multiplier_section": [
+        {
+          "abs": 3.487342356205454e-06,
+          "im": 0.0,
+          "re": 3.487342356205454e-06
+        }
+      ],
+      "name": "planar_loop_mu_2.0",
+      "newton_iters_bordered": 5,
+      "newton_iters_section": 3,
+      "period_bordered": 6.2831853071796075,
+      "period_section": 6.283185307179613,
+      "r_bordered": 2.000000000000002,
+      "r_section": 2.000000000000002,
+      "trivial_flow_alignment": 1.0000000000000002,
+      "trivial_multiplier_bordered": {
+        "im": 0.0,
+        "re": 0.9999999999999984
+      }
+    }
+  ],
+  "protocol_blake3": "blake3:91c0432bf0a278fb115ef949dfa2a8685c49dc008a6119b94694eb3f49a90dc4",
+  "protocol_path": "docs/pilots/free-period-orbits.md",
+  "rimless_wheel": {
+    "alpha_rad": 0.39269908169872414,
+    "bordered_condition": 2.072855617833458,
+    "closed_form_error": 1.3655743202889425e-13,
+    "closed_form_error_bordered": 1.3655743202889425e-13,
+    "closed_form_error_section": 1.1735057370287905e-13,
+    "exact_multiplier": 0.5000000000000001,
+    "form_disagreement": 2.539080057317733e-13,
+    "gravity_m_s2": 9.81,
+    "impact_time_in_bordered_cycle": 0.48016880061080514,
+    "leg_length_m": 1.0,
+    "multiplier_bordered": [
+      {
+        "abs": 0.5000000000001367,
+        "im": 0.0,
+        "re": 0.5000000000001367
+      }
+    ],
+    "multiplier_section": [
+      {
+        "abs": 0.49999999999988276,
+        "im": 0.0,
+        "re": 0.49999999999988276
+      }
+    ],
+    "multiplier_section_no_saltation": [
+      {
+        "abs": 8.683011209013916,
+        "im": 0.0,
+        "re": 8.683011209013916
+      }
+    ],
+    "name": "rimless_wheel_8_spokes",
+    "newton_iters_bordered": 5,
+    "newton_iters_section": 5,
+    "no_saltation_disagreement": 8.18301120901378,
+    "omega_star_sq_exact": 1.2000388330489087,
+    "omega_star_sq_section": 1.2000388330488958,
+    "period_bordered": 1.0345498114232805,
+    "period_section": 1.034549811423288,
+    "slope_rad": 0.08,
+    "spokes": 8,
+    "trivial_flow_alignment": 1.0,
+    "trivial_multiplier_bordered": {
+      "im": 0.0,
+      "re": 0.9999999999997379
+    }
+  },
+  "schema": "frob.pilot.free-period/1",
+  "summary": {
+    "compass_max_ref_disagreement": 3.008888745463268e-14,
+    "controls_passed": true,
+    "max_form_disagreement": 2.539080057317733e-13,
+    "max_planar_clock_forced_det": 1.2959400438530372e-14,
+    "max_planar_closed_form_error": 2.2093438190040615e-14,
+    "max_planar_param_sens_error": 1.227007248124157e-13,
+    "rimless_closed_form_error": 1.3655743202889425e-13
+  },
+  "thresholds": {
+    "closed_form_error_max": 1e-09,
+    "form_disagreement_max": 1e-06,
+    "singular_det_max": 1e-12
+  },
+  "variant": "none",
+  "verdict": "falsifier-rejected"
+}

@@ -62,3 +62,24 @@ test("each raw menu keeps its own last pair and cooked-pass receipts never enter
   expect(timings.observe(run("human", [["serve", 5994.2]], "minestrone")))
     .toEqual({ id: "serve", humanS: 5994.2, hybridS: 5902.3 });
 });
+
+test("matched raw minestrone shifts save assigned time while using more staffed cook time", () => {
+  // 30 Hz complete service runs for 25 guests. Times are seconds, summed across workers for labour.
+  const mixed = { mode: "hybrid", menu: "minestrone", startAt: "storage", finished: true,
+    elapsedS: 5830.8667, humanWorkS: 1549.3667, humanOnShiftS: 11661.7333, robotOnShiftS: 17492.6 } as const;
+  const cooks = { ...mixed, mode: "human", elapsedS: 5822.1667, humanWorkS: 1825.4,
+    humanOnShiftS: 11644.3333, robotOnShiftS: 0 } as const;
+  const timings = new CrewJobComparison();
+  expect(timings.completedShifts(mixed)).toBeUndefined();
+  expect(timings.completedShifts({ ...cooks, startAt: "pass" })).toBeUndefined();
+  expect(timings.completedShifts({ ...cooks, menu: "soup-and-broccoli" })).toBeUndefined();
+  expect(timings.completedShifts({ ...cooks, finished: false })).toBeUndefined();
+  const pair = timings.completedShifts(cooks)!;
+  expect(pair.cooksOnly.humanWorkS - pair.mixed.humanWorkS).toBeCloseTo(276.0333, 3);
+  expect(pair.mixed.elapsedS - pair.cooksOnly.elapsedS).toBeCloseTo(8.7, 3);
+  expect(pair.mixed.humanOnShiftS - pair.cooksOnly.humanOnShiftS).toBeCloseTo(17.4, 3);
+  expect(pair.mixed.robotOnShiftS).toBeCloseTo(3 * pair.mixed.elapsedS, 3);
+  const restart = { ...mixed, elapsedS: 1, humanWorkS: 1, finished: false };
+  expect(timings.completedShifts(restart)).toEqual(pair);
+  expect(timings.completedShifts({ ...restart, startAt: "pass" })).toBeUndefined();
+});

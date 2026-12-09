@@ -10,10 +10,23 @@ import type { SoupAdditionReceipt } from "./meal_soup_additions";
 
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
 type RecipeRun = Pick<KitchenMealService, "menu" | "mode" | "startAt" | "history">;
+type ShiftTotals = Pick<KitchenMealService, "elapsedS" | "humanWorkS" | "humanOnShiftS" | "robotOnShiftS">;
 
 export class CrewJobComparison {
   // Keep only the latest raw history for each menu and crew. History grows by one entry per recipe job.
   private readonly runs = new Map<MealMenu, Partial<Record<RecipeRun["mode"], RecipeRun["history"]>>>();
+  private readonly completed = new Map<MealMenu, Partial<Record<RecipeRun["mode"], ShiftTotals>>>();
+
+  completedShifts(batch: Pick<RecipeRun, "menu" | "mode" | "startAt"> & ShiftTotals & { finished: boolean }) {
+    if (batch.startAt !== "storage") return;
+    const pair = this.completed.get(batch.menu) ?? {};
+    if (batch.finished) {
+      const { elapsedS, humanWorkS, humanOnShiftS, robotOnShiftS } = batch;
+      pair[batch.mode] = { elapsedS, humanWorkS, humanOnShiftS, robotOnShiftS };
+      this.completed.set(batch.menu, pair);
+    }
+    if (pair.hybrid && pair.human) return { mixed: pair.hybrid, cooksOnly: pair.human };
+  }
 
   observe(batch: RecipeRun) {
     if (batch.startAt !== "storage") return;
@@ -50,8 +63,7 @@ export class ServicePanel {
   private opening = document.querySelector<HTMLSelectElement>("#meal-opening")!;
   private lastUpdate = -Infinity;
   private lastHistory?: RecipeRun["history"];
-  private readonly rawSteps = new CrewJobComparison();
-  private completed = new Map<string, { sec: number; humanSec: number; robotSec: number }>();
+  private readonly rawCrew = new CrewJobComparison();
   constructor(
     start: (mode: "hybrid" | "human", menu: MealMenu, startAt: MealStart) => void,
     advanceHeat: () => void,
@@ -122,7 +134,7 @@ export class ServicePanel {
     this.status.textContent = batch.finished
       ? `${startLabel} · Served 25 guests · ${elapsed(batch.elapsedS)}`
       : `${startLabel} · ${counts} · ${elapsed(batch.elapsedS)}`;
-    const shared = this.rawSteps.observe(batch);
+    const shared = this.rawCrew.observe(batch);
     this.comparison.hidden = !shared;
     if (shared) {
       this.sharedStep.textContent = batch.label(shared.id);
@@ -263,7 +275,7 @@ export class ServicePanel {
         } J total model fracture work`,
       );
     }
-    metric("Active labour", `${elapsed(batch.humanWorkS)} human · ${elapsed(batch.robotWorkS)} robot`);
+    metric("Time on assigned jobs (includes waiting)", `${elapsed(batch.humanWorkS)} cooks · ${elapsed(batch.robotWorkS)} robots`);
     if (batch.startAt === "pass" || batch.lots["soup-pan"].at === "pass" || batch.finished) {
       metric("Portions served", components.map((c) => `${batch.portionsServed(c)}/25 ${c}`).join(" · "));
       const soup = batch.soupAtPass;
@@ -306,25 +318,23 @@ export class ServicePanel {
           `${batch.side.dishes[0]!.cups} cups · ${batch.side.dishes[0]!.kg.toFixed(2)} kg`,
         );
       }
-      if (batch.startAt === "storage") {
-        this.completed.set(batch.menu + "/" + batch.mode, {
-          sec: batch.elapsedS,
-          humanSec: batch.humanOnShiftS,
-          robotSec: batch.robotOnShiftS,
-        });
-      }
     }
-    const mixed = this.completed.get(batch.menu + "/hybrid"),
-      human = this.completed.get(batch.menu + "/human");
-    if (batch.startAt === "storage" && mixed && human) {
-      metric("Completed shifts", `Mixed ${elapsed(mixed.sec)} · cooks only ${elapsed(human.sec)}`);
-      const paidSaved = human.humanSec - mixed.humanSec;
-      if (paidSaved > 0 && mixed.robotSec > 0) {
+    const shifts = this.rawCrew.completedShifts(batch);
+    if (shifts) {
+      const { mixed, cooksOnly } = shifts;
+      const times = (mixedS: number, cooksOnlyS: number) => `Mixed ${elapsed(mixedS)} · cooks only ${elapsed(cooksOnlyS)}`;
+      metric("Completed shift duration", times(mixed.elapsedS, cooksOnly.elapsedS));
+      metric("Cook time on assigned jobs", times(mixed.humanWorkS, cooksOnly.humanWorkS));
+      metric("Staffed cook time", times(mixed.humanOnShiftS, cooksOnly.humanOnShiftS));
+      const paidSaved = cooksOnly.humanOnShiftS - mixed.humanOnShiftS;
+      if (paidSaved <= 0) {
+        metric("Labour cost", "The measured mixed shift saved no staffed cook time");
+      } else if (mixed.robotOnShiftS > 0) {
         metric(
           "Break-even hourly robot cost",
-          `${(100 * paidSaved / mixed.robotSec).toFixed(1)}% of the loaded hourly cost of one cook`,
+          `${(100 * paidSaved / mixed.robotOnShiftS).toFixed(1)}% of the loaded hourly cost of one cook`,
         );
-      } else metric("Labour cost", "The measured mixed shift saved no staffed cook time");
+      }
     }
     this.readings.replaceChildren(list);
   }

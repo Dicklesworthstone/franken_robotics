@@ -464,8 +464,10 @@ export class KitchenMealService {
   readonly cutting: ReturnType<KitchenMeasurements["createCarrotCutting"]>;
   private readonly jobs: readonly JobSpec[];
   elapsedS = 0;
+  // Worker-seconds on assigned jobs, including travel and blocked time.
   humanWorkS = 0;
   robotWorkS = 0;
+  // Worker-seconds staffed throughout the shift, including unassigned time.
   humanOnShiftS = 0;
   robotOnShiftS = 0;
   soupDwellS = 0;

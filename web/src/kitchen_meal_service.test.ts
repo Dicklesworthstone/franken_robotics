@@ -24,6 +24,20 @@ const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.me
 const room = manifestFromKitchenFiles(metadata, manifest), stations = mealStations(manifest.fixtures);
 const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, 0.3, 1.74);
 
+test("a cook blocked before docking accrues assigned time while an idle cook accrues only staffed time", () => {
+  const batch = new KitchenMealService(stations, measured, "human", "minestrone");
+  const blocked: MealWorker = { id: "prep", role: "cook", position: stations.board.approach, atDock: () => false };
+  const idle: MealWorker = { ...blocked, id: "line", available: false };
+  for (let i = 0; i < 4; i++) batch.advance(0.5, [blocked, idle], "measured");
+  expect(batch.assignments.get(blocked.id)?.progress).toBe(0);
+  expect(batch.assignments.has(idle.id)).toBe(false);
+  expect(batch.history).toHaveLength(0);
+  expect(batch.elapsedS).toBe(2);
+  expect(batch.humanWorkS).toBe(2);
+  expect(batch.humanOnShiftS).toBe(4);
+  expect(batch.robotWorkS + batch.robotOnShiftS).toBe(0);
+});
+
 test("the staffed meal clock supplies steam only while the combi door seals", () => {
   const batch = new KitchenMealService(stations, measured, "human", "soup-and-broccoli");
   expect(batch.side.pickup("broccoli-stock")).toBe(true);

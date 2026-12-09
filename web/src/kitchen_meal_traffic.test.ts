@@ -26,7 +26,7 @@ import {
   type TrafficAgent,
   type TrafficPlan,
 } from './kitchen/meal_traffic';
-import {SpatialContactWorld, bodyLinkShapes, invertPose, planarPose, poseFromThreeMatrix, robotEnvelopeAgent, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef, type FrameResolution, type RigidPose} from './kitchen/spatial_contacts';
+import {SpatialContactWorld, bodyLinkShapes, invertPose, planarPose, poseFromThreeMatrix, robotEnvelopeAgent, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef, type FrameResolution, type RigidPose, type Vec3} from './kitchen/spatial_contacts';
 
 // The real commissary: its fixtures as contact solids, its walk map, the staff rigs. People only (robots enter as
 // measured footprints in the decision-level cases).
@@ -292,6 +292,81 @@ describe('meal traffic on the real kitchen floor', () => {
     for (const control of [run('idle',1),run('working',0)]) {
       expect(control.plan).toEqual(control.prior);
       expect(control.traffic.waitingForSeparation(carrier.id)).toBe(false);
+    }
+  });
+  test('a laden carrier backs off a cook whose commanded sidestep is physically blocked', async () => {
+    const loader = new GLTFLoader(), manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
+    const props = await MealProps.load(mealStations(manifest.fixtures), async id =>
+      (await loader.parseAsync(await Bun.file(new URL(`../static/kitchen/meal/${id}.glb`, import.meta.url)).arrayBuffer(), '')).scene);
+    const solids = visibleSolids(props.cargo.get('pasta-pan')!);
+    // The trained shift stopped here on hotel solid 8. The largest ball tangent
+    // to this patch inside the fitted capsule reproduces its exact surface witness.
+    const midpoint: Vec3 = [11.19114074190402, 9.15501745210846, 1.0479700059161992];
+    const normal: Vec3 = [.9491060642922741, -.297724817232733, -.10275024052217738];
+    const gap = .0007012453709565047;
+    const radius = rigs.rigs.p95.collision_capsules.find(v => v.capsule_id === 'forearm_L')!.radius_m;
+    const center = midpoint.map((v, i) => v - normal[i]! * (gap / 2 + radius)) as Vec3;
+    const armPose: RigidPose = {p: center, q: [0, 0, 0, 1]};
+    const patch = {kind: 'sphere' as const, c: [0, 0, 0] as Vec3, r: radius};
+    const pan: RigidPose = {p: [11.36406838471884, 9.15014677814482, .953884074589521],
+      q: [-.018181632554231095, .0049647360736619905, .9883368917183395, .15111243529873036]};
+    const lift: RigidPose = {p: [11.364522540072752, 9.155814858331095, .9798275147957989],
+      q: [.0017583295071331158, -.0006073491222305243, .9881313392372223, .15360011660686185]};
+    const base = planarPose(12.072488331372325, 9.136852445239317, 0);
+    const baseXY: FloorPoint = [base.p[0], base.p[1]], cookXY: FloorPoint = [11.035776189929795, 9.423897224222731];
+    const cook: TrafficAgent = {id: 'chef-line', kind: 'person', activity: 'idle', position: cookXY, yaw: 3.141042167952957,
+      footprint: convexHull([cookXY, ...solidsFootprint([{shape: patch, pose: armPose}])])};
+    const robot: TrafficAgent = {id: 'optimus-01', kind: 'robot', activity: 'crossing', carrying_kg: 1.7904082914062602 + .25,
+      position: baseXY, yaw: 0, footprint: convexHull([baseXY, ...solidsFootprint(solids.map(shape => ({shape, pose: pan})))])};
+    for (const hz of [30, 32]) {
+      const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+      world.registerAgent({id: robot.id, kind: 'robot', links: []});
+      world.setAgentPose(robot.id, base);
+      world.registerAgent(vesselAgentDef('pasta-pan', [0, 0, 0], solids));
+      world.attachVessel('pasta-pan', robot.id);
+      world.registerAgent({id: cook.id, kind: 'human', links: [{id: 'forearm_L', shapes: [patch]}]});
+      world.setAgentPose(cook.id, armPose);
+      const sweep = (chassis: RigidPose, hotel: RigidPose) => world.resolve([
+        {id: robot.id, root: {from: base, to: chassis}, links: {}, carried: {'pasta-pan': {from: pan, to: hotel}}},
+        {id: cook.id, root: {from: armPose, to: armPose}, links: {forearm_L: {from: armPose, to: armPose}}},
+      ]);
+      const frozen = sweep(base, lift), hit = frozen.contacts[0]!;
+      expect(frozen.agents.get(robot.id)!.fraction).toBe(0);
+      expect([hit.a.agent, hit.a.shape, hit.b.link, hit.toi]).toEqual(['pasta-pan', 8, 'forearm_L', 0]);
+      expect(hit.gap_m).toBeCloseTo(gap, 10);
+      for (let i = 0; i < 3; i++) {
+        expect(hit.point[i]).toBeCloseTo(midpoint[i]!, 10);
+        expect(hit.normal[i]).toBeCloseTo(normal[i]!, 10);
+      }
+      const blockers = trafficBlockers(frozen);
+      const walk = walkMap(), traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+      traffic.observe(0, [cook, robot]);
+      traffic.plan(cook.id, cook.position, cook.position, cook.yaw);
+      traffic.plan(robot.id, robot.position, [5.891, 13.221500005960465]);
+      // The workcell observes after the first whole physics tick beyond 160 ms.
+      const sense = Math.ceil(.16 * hz) / hz;
+      for (let i = 0; i < Math.floor(1 / sense); i++) traffic.observe(sense, [cook, robot], blockers);
+      expect(traffic.current(robot.id)!.state).toBe('hold');
+      expect(traffic.current(cook.id)!.state).toBe('make-way');
+      for (let i = 0; i < Math.ceil(2 / sense) && traffic.current(robot.id)!.state !== 'make-way'; i++) {
+        traffic.observe(sense, [cook, robot], blockers);
+      }
+      const retreat = traffic.current(robot.id)!;
+      expect(retreat.state).toBe('make-way');
+      expect(retreat.waitFor).toBe(cook.id);
+      expect(retreat.facing).toBe(robot.yaw);
+      expect(traffic.current(cook.id)!.state).toBe('hold');
+      traffic.observe(sense, [cook, robot], blockers);
+      expect(traffic.current(robot.id)).toBe(retreat);
+      const target = retreat.route[0]!, dx = target[0] - base.p[0], dy = target[1] - base.p[1];
+      expect(walk.clear(baseXY, target)).toBe(true);
+      const scale = .012 / Math.hypot(dx, dy);
+      const step = (p: RigidPose): RigidPose => ({p: [p.p[0] + dx * scale, p.p[1] + dy * scale, p.p[2]], q: p.q});
+      const opening = sweep(step(base), step(pan));
+      expect(opening.contacts).toHaveLength(0);
+      expect(opening.agents.get(robot.id)!.fraction).toBe(1);
+      expect(opening.agents.get(robot.id)!.carried['pasta-pan']).toEqual(step(pan));
+      expect(solidGap(solids[8]!, step(pan), patch, armPose).gap).toBeGreaterThan(.01);
     }
   });
   for (const variant of ['outside', 'inside'] as const) {

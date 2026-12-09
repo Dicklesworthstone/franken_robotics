@@ -608,6 +608,10 @@ export class MealTraffic {
         // A parked cook can stop the pan at chest height while the robot's floor route
         // still reads clear. Have the cook step off that measured contact before re-routing.
         const parkedCook = carrier.agent.kind === "robot" && peer.agent.kind === "person" && peer.agent.activity === "idle";
+        // After an unsuccessful cook sidestep the carrier can be the one
+        // stepping clear. Keep that facing-held retreat until it reaches its bay.
+        if (crossing && parkedCook && this.givingWayTo(carrier, peer) && this.moving(carrier) &&
+            peer.plan?.state === "hold" && peer.plan.waitFor === carrier.agent.id) continue;
         if (crossing && !parkedCook && !(carrier.plan.state === "hold" ||
             this.givingWay(carrier) && this.time - carrier.since >= TRAFFIC_STALL_S)) continue;
         // A colleague can receive their next station job while still standing in the
@@ -619,6 +623,11 @@ export class MealTraffic {
         if (atStation && (!queuedHere || peer.agent.kind !== "person" || (peer.agent.carrying_kg ?? 0) > 0)) continue;
         if (peer.agent.activity !== "idle" && (isProtected(peer.agent) || !queuedHere)) continue;
         const leaving = this.givingWayTo(peer, carrier) && this.moving(peer);
+        // The cook may have a route but no accepted motion. Let stalled() swap
+        // their roles when both bodies still report the same blocking contact.
+        const peerBlock = blockers.get(id);
+        if (crossing && parkedCook && leaving && peerBlock && peerBlock.fraction < .98 &&
+            peerBlock.agents.includes(carrier.agent.id) && this.time - peer.progressAt > TRAFFIC_STALL_S) continue;
         if (!leaving && !this.separateWaitingPeer(carrier, peer, away)) continue;
         if (crossing) this.setPlan(carrier, "hold", [carrier.agent.position], id, `${id} stepping clear`, carrier.agent.yaw);
         handled.add(carrier.agent.id);

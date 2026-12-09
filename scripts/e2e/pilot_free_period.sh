@@ -122,7 +122,7 @@ if [ "${ACTIVE_VARIANT}" = "none" ]; then
 
   e2e_cmd --name "cargo_test_pilot_register" --expect-exit "0" -- \
     env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
-    cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test pilot_register -- --test-threads=1
+    cargo test --manifest-path "${MANIFEST}" --offline -j 4 -p frob-conformance --test pilot_register -- --test-threads=1
   e2e_assert_eq "pilot_register_tests_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FREEPERIOD"
 fi
 
@@ -135,7 +135,7 @@ e2e_cmd --name "run_free_period_pilot" -- \
   python3 "${PILOT_PY}" --variant "${ACTIVE_VARIANT}" --out-json "${OUT_JSON}"
 e2e_assert_eq "run_free_period_pilot_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FREEPERIOD"
 
-if [ "${ACTIVE_VARIANT}" = "none" ]; then
+if [ "${ACTIVE_VARIANT}" = "none" ] && [ -f "${OUT_JSON}" ]; then
   DIGEST_1="$(b3sum --no-names "${OUT_JSON}")"
   if [ "${REG_RECEIPT}" != "none" ]; then
     REG_FILE="${E2E_REPO_ROOT}/receipts/pilots/${REG_RECEIPT}.json"

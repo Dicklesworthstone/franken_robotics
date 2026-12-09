@@ -31,7 +31,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
-from scipy.integrate import solve_ivp
+try:
+    from scipy.integrate import solve_ivp as _scipy_solve_ivp
+except ImportError:
+    _scipy_solve_ivp = None
 
 PILOT_ID = "PILOT-FREEPERIOD-01"
 BEAD_ID = "N22c-35"
@@ -70,6 +73,253 @@ def compute_blake3_hex(path: Path) -> str:
     if len(out) != 64:
         raise RuntimeError(f"unexpected b3sum digest for {path}: {out!r}")
     return out
+
+
+class _IvpResult:
+    """Minimal scipy.integrate.OdeResult-compatible return container for pure-NumPy fallback."""
+
+    def __init__(
+        self,
+        *,
+        success: bool,
+        message: str,
+        t: np.ndarray,
+        y: np.ndarray,
+        t_events: list[np.ndarray],
+    ) -> None:
+        self.success = success
+        self.message = message
+        self.t = t
+        self.y = y
+        self.t_events = t_events
+
+
+def _dopri5_step(
+    fun: Callable[[float, np.ndarray], np.ndarray],
+    t: float,
+    y: np.ndarray,
+    h: float,
+    k1: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Single Hairer-Norsett-Wanner Dormand-Prince RK5(4) step with FSAL stage k7 and error vector."""
+    k2 = fun(t + h * (1.0 / 5.0), y + h * ((1.0 / 5.0) * k1))
+    k3 = fun(t + h * (3.0 / 10.0), y + h * ((3.0 / 40.0) * k1 + (9.0 / 40.0) * k2))
+    k4 = fun(
+        t + h * (4.0 / 5.0),
+        y + h * ((44.0 / 45.0) * k1 - (56.0 / 15.0) * k2 + (32.0 / 9.0) * k3),
+    )
+    k5 = fun(
+        t + h * (8.0 / 9.0),
+        y
+        + h
+        * (
+            (19372.0 / 6561.0) * k1
+            - (25360.0 / 2187.0) * k2
+            + (64448.0 / 6561.0) * k3
+            - (212.0 / 729.0) * k4
+        ),
+    )
+    k6 = fun(
+        t + h,
+        y
+        + h
+        * (
+            (9017.0 / 3168.0) * k1
+            - (355.0 / 33.0) * k2
+            + (46732.0 / 5247.0) * k3
+            + (49.0 / 176.0) * k4
+            - (5103.0 / 18656.0) * k5
+        ),
+    )
+    y_new = y + h * (
+        (35.0 / 384.0) * k1
+        + (500.0 / 1113.0) * k3
+        + (125.0 / 192.0) * k4
+        - (2187.0 / 6784.0) * k5
+        + (11.0 / 84.0) * k6
+    )
+    k7 = fun(t + h, y_new)
+    err = h * (
+        (71.0 / 57600.0) * k1
+        - (71.0 / 16695.0) * k3
+        + (71.0 / 1920.0) * k4
+        - (17253.0 / 339200.0) * k5
+        + (22.0 / 525.0) * k6
+        - (1.0 / 40.0) * k7
+    )
+    return y_new, k7, err
+
+
+def _dopri5_solve_ivp(
+    fun: Callable[[float, np.ndarray], np.ndarray],
+    t_span: tuple[float, float],
+    y0: np.ndarray,
+    *,
+    events: Any = None,
+    rtol: float = 1e-13,
+    atol: float = 1e-15,
+    max_steps: int = 200_000,
+) -> _IvpResult:
+    """Pure-NumPy adaptive DOPRI5 fallback used only when scipy.integrate is unavailable."""
+    t0 = float(t_span[0])
+    t_end = float(t_span[1])
+    y = np.asarray(y0, dtype=np.float64).copy()
+
+    if events is None:
+        event_list: list[Any] = []
+    elif callable(events):
+        event_list = [events]
+    else:
+        event_list = list(events)
+    t_events_lists: list[list[float]] = [[] for _ in event_list]
+
+    span = t_end - t0
+    if span == 0.0:
+        return _IvpResult(
+            success=True,
+            message="Zero-length integration span.",
+            t=np.array([t0], dtype=np.float64),
+            y=y[:, None],
+            t_events=[np.array([], dtype=np.float64) for _ in event_list],
+        )
+
+    direction = 1.0 if span > 0.0 else -1.0
+    h_max = min(0.05, abs(span)) if event_list else abs(span)
+    h = direction * min(h_max, 0.01, abs(span) * 0.1)
+
+    t = t0
+    k1 = np.asarray(fun(t, y), dtype=np.float64)
+    g_prev = [float(ev(t, y)) for ev in event_list]
+    t_hist = [t]
+    y_hist = [y.copy()]
+
+    for _ in range(max_steps):
+        if direction * (t_end - t) <= 0.0:
+            break
+        if direction * (t + h - t_end) > 0.0:
+            h = t_end - t
+        if abs(h) == 0.0:
+            break
+
+        y_new, k7, err = _dopri5_step(fun, t, y, h, k1)
+        scale = atol + rtol * np.maximum(np.abs(y), np.abs(y_new))
+        err_norm = float(np.sqrt(np.mean((err / scale) ** 2)))
+        if not math.isfinite(err_norm):
+            return _IvpResult(
+                success=False,
+                message="Non-finite error norm in pure-NumPy DOPRI5 fallback.",
+                t=np.array(t_hist, dtype=np.float64),
+                y=np.column_stack(y_hist),
+                t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
+            )
+
+        if err_norm <= 1.0:
+            t_next = t + h
+            if event_list:
+                g_next = [float(ev(t_next, y_new)) for ev in event_list]
+                hits: list[tuple[float, int, bool, np.ndarray]] = []
+                for idx, ev in enumerate(event_list):
+                    ev_dir = float(getattr(ev, "direction", 0.0))
+                    gp = g_prev[idx]
+                    gn = g_next[idx]
+                    crossed = False
+                    if ev_dir > 0.0:
+                        crossed = (gp < 0.0 and gn >= 0.0) or (t != t0 and gp == 0.0 and gn > 0.0)
+                    elif ev_dir < 0.0:
+                        crossed = (gp > 0.0 and gn <= 0.0) or (t != t0 and gp == 0.0 and gn < 0.0)
+                    else:
+                        crossed = (
+                            (gp < 0.0 <= gn)
+                            or (gp > 0.0 >= gn)
+                            or (t != t0 and gp == 0.0 and gn != 0.0)
+                        )
+                    if crossed:
+                        if gp == 0.0:
+                            t_hit = t
+                            y_hit = y.copy()
+                        else:
+                            t_lo, t_hi = t, t_next
+                            tol_t = 1e-15 * max(1.0, abs(t), abs(t_next))
+                            for _ in range(60):
+                                if abs(t_hi - t_lo) <= tol_t:
+                                    break
+                                t_mid = 0.5 * (t_lo + t_hi)
+                                y_mid, _, _ = _dopri5_step(fun, t, y, t_mid - t, k1)
+                                g_mid = float(ev(t_mid, y_mid))
+                                if (gp < 0.0 and g_mid < 0.0) or (gp > 0.0 and g_mid > 0.0):
+                                    t_lo = t_mid
+                                else:
+                                    t_hi = t_mid
+                            t_hit = 0.5 * (t_lo + t_hi)
+                            y_hit, _, _ = _dopri5_step(fun, t, y, t_hit - t, k1)
+                        hits.append((t_hit, idx, bool(getattr(ev, "terminal", False)), y_hit))
+
+                if hits:
+                    hits.sort(key=lambda item: direction * item[0])
+                    for t_hit, idx, is_term, y_hit in hits:
+                        t_events_lists[idx].append(t_hit)
+                        if is_term:
+                            t_hist.append(t_hit)
+                            y_hist.append(y_hit)
+                            return _IvpResult(
+                                success=True,
+                                message="A termination event occurred.",
+                                t=np.array(t_hist, dtype=np.float64),
+                                y=np.column_stack(y_hist),
+                                t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
+                            )
+                g_prev = g_next
+
+            t = t_next
+            y = y_new
+            k1 = k7
+            t_hist.append(t)
+            y_hist.append(y.copy())
+            factor = 10.0 if err_norm == 0.0 else min(10.0, max(0.2, 0.9 * (err_norm**-0.2)))
+            h = direction * min(h_max, abs(h) * factor)
+        else:
+            factor = max(0.2, min(0.9, 0.9 * (err_norm**-0.2)))
+            h *= factor
+            if abs(h) < 1e-15 * max(1.0, abs(t)):
+                return _IvpResult(
+                    success=False,
+                    message="Required step size is less than spacing between numbers.",
+                    t=np.array(t_hist, dtype=np.float64),
+                    y=np.column_stack(y_hist),
+                    t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
+                )
+    else:
+        return _IvpResult(
+            success=False,
+            message=f"Pure-NumPy DOPRI5 exceeded max_steps={max_steps}.",
+            t=np.array(t_hist, dtype=np.float64),
+            y=np.column_stack(y_hist),
+            t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
+        )
+
+    return _IvpResult(
+        success=True,
+        message="The solver successfully reached the end of the integration interval.",
+        t=np.array(t_hist, dtype=np.float64),
+        y=np.column_stack(y_hist),
+        t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
+    )
+
+
+def solve_ivp(
+    fun: Callable[[float, np.ndarray], np.ndarray],
+    t_span: tuple[float, float],
+    y0: np.ndarray,
+    *,
+    method: str = "DOP853",
+    events: Any = None,
+    rtol: float = 1e-13,
+    atol: float = 1e-15,
+) -> Any:
+    """Use scipy.integrate.solve_ivp when available; fall back to pure-NumPy DOPRI5 otherwise."""
+    if _scipy_solve_ivp is not None:
+        return _scipy_solve_ivp(fun, t_span, y0, method=method, events=events, rtol=rtol, atol=atol)
+    return _dopri5_solve_ivp(fun, t_span, y0, events=events, rtol=rtol, atol=atol)
 
 
 # ============================================================================
@@ -1323,6 +1573,7 @@ def run_pilot(variant: str = "none") -> dict[str, Any]:
     else:
         verdict = "falsifier-rejected"
 
+    env_suffix = "" if _scipy_solve_ivp is not None else " (numpy-dopri5)"
     return {
         "schema": "frob.pilot.free-period/1",
         "pilot_id": PILOT_ID,
@@ -1330,7 +1581,7 @@ def run_pilot(variant: str = "none") -> dict[str, Any]:
         "variant": variant,
         "protocol_path": PROTOCOL_REL,
         "protocol_blake3": proto_blake3,
-        "environment": f"{platform.system()}-{platform.machine()}; Python {platform.python_version()}",
+        "environment": f"{platform.system()}-{platform.machine()}; Python {platform.python_version()}{env_suffix}",
         "verdict": verdict,
         "thresholds": {
             "form_disagreement_max": FORM_DISAGREEMENT_MAX,

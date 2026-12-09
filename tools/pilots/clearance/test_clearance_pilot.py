@@ -315,6 +315,56 @@ class ClearancePilotTests(unittest.TestCase):
             )
         )
 
+    def test_numpy_connectivity_and_dilation_fallbacks(self) -> None:
+        from clearance_pilot import (
+            _binary_dilation_4,
+            _flood_fill_2d_4,
+            _periodic_6_connected_reachable_numpy,
+        )
+
+        # 3D periodic wrap seam (31 -> 0 -> 1) reachable iff seam cell 0 is active.
+        mask3 = np.zeros((3, 3, 32), dtype=bool)
+        mask3[0, 1, 31] = True
+        mask3[1, 1, 31] = True
+        mask3[1, 1, 0] = True
+        mask3[1, 1, 1] = True
+        mask3[2, 1, 1] = True
+        self.assertTrue(_periodic_6_connected_reachable_numpy(mask3, [(0, 1, 31)], [(2, 1, 1)]))
+        mask3[1, 1, 0] = False
+        self.assertFalse(_periodic_6_connected_reachable_numpy(mask3, [(0, 1, 31)], [(2, 1, 1)]))
+        # Out-of-bounds and inactive endpoints cleanly return False.
+        self.assertFalse(_periodic_6_connected_reachable_numpy(mask3, [(9, 9, 0)], [(2, 1, 1)]))
+
+        # 2D 4-connected flood fill and 4-neighbor dilation (no diagonal leaks).
+        ok2 = np.array(
+            [
+                [True, False, True],
+                [False, True, True],
+                [True, False, False],
+            ],
+            dtype=bool,
+        )
+        comp = _flood_fill_2d_4(ok2, [(0, 2)])
+        expected_comp = np.array(
+            [
+                [False, False, True],
+                [False, True, True],
+                [False, False, False],
+            ],
+            dtype=bool,
+        )
+        np.testing.assert_array_equal(comp, expected_comp)
+        dil = _binary_dilation_4(comp)
+        expected_dil = np.array(
+            [
+                [False, True, True],
+                [True, True, True],
+                [False, True, True],
+            ],
+            dtype=bool,
+        )
+        np.testing.assert_array_equal(dil, expected_dil)
+
 
 if __name__ == "__main__":
     unittest.main()

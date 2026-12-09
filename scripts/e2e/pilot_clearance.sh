@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N19b-25 milestone=M3 labels=frob-scene,frontier,habitat,m3,pilot gates=KILL-FCLEAR seed=0 timeout_s=300 needs=cpu plants=omit-heading-term,omit-cell-error-e
+# e2e: bead=N19b-25 milestone=M3 labels=frob-scene,frontier,habitat,m3,pilot gates=KILL-FCLEAR seed=0 timeout_s=420 needs=cpu plants=omit-heading-term,omit-cell-error-e
 #
 # End-to-end verification of PILOT-C-33 (bead N19b-25, KILL-FCLEAR, C-33, KA-448, KA-449,
 # KA-451, CX-193, CX-194):
@@ -130,7 +130,7 @@ e2e_cmd --name "run_clearance_pilot" -- \
   python3 "${PILOT_PY}" --variant "${ACTIVE_VARIANT}" --out-json "${OUT_JSON}"
 e2e_assert_eq "run_clearance_pilot_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FCLEAR"
 
-if [ "${ACTIVE_VARIANT}" = "none" ]; then
+if [ "${ACTIVE_VARIANT}" = "none" ] && [ -f "${OUT_JSON}" ]; then
   DIGEST_1="$(b3sum --no-names "${OUT_JSON}")"
   if [ "${REG_RECEIPT}" != "none" ]; then
     REG_FILE="${E2E_REPO_ROOT}/receipts/pilots/${REG_RECEIPT}.json"

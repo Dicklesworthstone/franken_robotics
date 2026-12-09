@@ -229,6 +229,43 @@ class FreePeriodPilotTests(unittest.TestCase):
             for a, b in zip(p_late, p_ok, strict=True):
                 self.assertLess(abs(a - b), Decimal("1e-24"))
 
+    def test_numpy_dopri5_fallback_accuracy_and_events(self) -> None:
+        from free_period_pilot import _dopri5_solve_ivp
+
+        # Harmonic oscillator y'' + y = 0: exact y(t) = [cos(t), -sin(t)].
+        def harmonic(_t: float, y: np.ndarray) -> np.ndarray:
+            return np.array([y[1], -y[0]], dtype=np.float64)
+
+        sol = _dopri5_solve_ivp(
+            harmonic,
+            (0.0, 2.0 * math.pi),
+            np.array([1.0, 0.0], dtype=np.float64),
+            rtol=1e-13,
+            atol=1e-15,
+        )
+        self.assertTrue(sol.success)
+        self.assertLess(abs(float(sol.y[0, -1]) - 1.0), 1e-12)
+        self.assertLess(abs(float(sol.y[1, -1])), 1e-12)
+
+        # Directional terminal event: sin(t) = -y[1] crosses 0 upward at t = 2*pi (ignores t=0 and t=pi).
+        def rise_guard(t: float, y: np.ndarray) -> float:
+            return 1.0 if t < 0.5 else float(-y[1])
+
+        rise_guard.terminal = True  # type: ignore[attr-defined]
+        rise_guard.direction = 1.0  # type: ignore[attr-defined]
+
+        sol_ev = _dopri5_solve_ivp(
+            harmonic,
+            (0.0, 8.0),
+            np.array([1.0, 0.0], dtype=np.float64),
+            events=rise_guard,
+            rtol=1e-13,
+            atol=1e-15,
+        )
+        self.assertTrue(sol_ev.success)
+        self.assertEqual(len(sol_ev.t_events[0]), 1)
+        self.assertLess(abs(float(sol_ev.t_events[0][0]) - 2.0 * math.pi), 1e-13)
+
 
 if __name__ == "__main__":
     unittest.main()

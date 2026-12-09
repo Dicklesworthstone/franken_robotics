@@ -29,7 +29,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy import ndimage
+try:
+    from scipy import ndimage as _scipy_ndimage
+except ImportError:
+    _scipy_ndimage = None
 
 PILOT_ID = "PILOT-C-33"
 BEAD_ID = "N19b-25"
@@ -42,7 +45,7 @@ DEFAULT_RESOLUTIONS: tuple[dict[str, Any], ...] = (
 
 
 def compute_blake3_hex(path: Path) -> str:
-    out = subprocess.check_output(["b3sum", "--no-names", str(path)], text=True).strip()
+    out = subprocess.check_output(["b3sum", "--no-names", str(path)], text=True, timeout=30).strip()
     if len(out) != 64:
         raise RuntimeError(f"unexpected b3sum digest for {path}: {out!r}")
     return out
@@ -54,6 +57,7 @@ def blake3_bytes_hex(payload: bytes) -> str:
         input=payload,
         capture_output=True,
         check=True,
+        timeout=30,
     )
     out = proc.stdout.decode("utf-8").strip()
     if len(out) != 64:
@@ -242,12 +246,166 @@ def grid_clearance_against_rects(
     return out
 
 
+def _periodic_6_connected_reachable_numpy(
+    mask_3d: np.ndarray,
+    starts: list[tuple[int, int, int]],
+    goals: list[tuple[int, int, int]],
+) -> bool:
+    """Pure-NumPy vectorized bidirectional 6-connected periodic-psi reachability fallback."""
+    nx, ny, nh = mask_3d.shape
+    stride_x = ny * nh
+    valid_starts = [
+        (ix * ny + iy) * nh + ik
+        for ix, iy, ik in starts
+        if 0 <= ix < nx and 0 <= iy < ny and 0 <= ik < nh and bool(mask_3d[ix, iy, ik])
+    ]
+    if not valid_starts:
+        return False
+    valid_goals = [
+        (ix * ny + iy) * nh + ik
+        for ix, iy, ik in goals
+        if 0 <= ix < nx and 0 <= iy < ny and 0 <= ik < nh and bool(mask_3d[ix, iy, ik])
+    ]
+    if not valid_goals:
+        return False
+    front_f = np.unique(np.array(valid_starts, dtype=np.int32))
+    front_b = np.unique(np.array(valid_goals, dtype=np.int32))
+    if np.intersect1d(front_f, front_b).size > 0:
+        return True
+
+    mask_flat = np.ascontiguousarray(mask_3d, dtype=bool).ravel()
+    visited = np.zeros(mask_flat.size, dtype=np.int8)
+    visited[front_f] = 1
+    visited[front_b] = 2
+
+    while front_f.size > 0 and front_b.size > 0:
+        if front_f.size <= front_b.size:
+            front = front_f
+            my_tag = 1
+            other_tag = 2
+            expand_forward = True
+        else:
+            front = front_b
+            my_tag = 2
+            other_tag = 1
+            expand_forward = False
+
+        ix = front // stride_x
+        rem = front - ix * stride_x
+        iy = rem // nh
+        ik = rem - iy * nh
+
+        parts: list[np.ndarray] = []
+        if nx > 1:
+            m = ix > 0
+            if np.any(m):
+                parts.append(front[m] - stride_x)
+            m = ix < (nx - 1)
+            if np.any(m):
+                parts.append(front[m] + stride_x)
+        if ny > 1:
+            m = iy > 0
+            if np.any(m):
+                parts.append(front[m] - nh)
+            m = iy < (ny - 1)
+            if np.any(m):
+                parts.append(front[m] + nh)
+        if nh > 1:
+            parts.append(front + np.where(ik < (nh - 1), 1, 1 - nh).astype(np.int32))
+            parts.append(front + np.where(ik > 0, -1, nh - 1).astype(np.int32))
+
+        if not parts:
+            nxt = np.empty(0, dtype=np.int32)
+        else:
+            nbrs = np.concatenate(parts)
+            nbrs = nbrs[mask_flat[nbrs]]
+            if nbrs.size == 0:
+                nxt = np.empty(0, dtype=np.int32)
+            else:
+                v_n = visited[nbrs]
+                if np.any(v_n == other_tag):
+                    return True
+                unvis = nbrs[v_n == 0]
+                if unvis.size == 0:
+                    nxt = np.empty(0, dtype=np.int32)
+                else:
+                    nxt = np.unique(unvis)
+                    visited[nxt] = my_tag
+
+        if expand_forward:
+            front_f = nxt
+        else:
+            front_b = nxt
+
+    return False
+
+
+def _flood_fill_2d_4(ok_mask: np.ndarray, seeds: list[tuple[int, int]]) -> np.ndarray:
+    """Pure-NumPy vectorized 2D 4-connected component flood fill from active seed coordinates."""
+    nx, ny = ok_mask.shape
+    comp = np.zeros((nx, ny), dtype=bool)
+    valid = [
+        ix * ny + iy
+        for ix, iy in seeds
+        if 0 <= ix < nx and 0 <= iy < ny and bool(ok_mask[ix, iy])
+    ]
+    if not valid:
+        return comp
+    mask_flat = np.ascontiguousarray(ok_mask, dtype=bool).ravel()
+    vis_flat = comp.ravel()
+    front = np.unique(np.array(valid, dtype=np.int32))
+    vis_flat[front] = True
+
+    while front.size > 0:
+        ix = front // ny
+        iy = front - ix * ny
+        parts: list[np.ndarray] = []
+        if nx > 1:
+            m = ix > 0
+            if np.any(m):
+                parts.append(front[m] - ny)
+            m = ix < (nx - 1)
+            if np.any(m):
+                parts.append(front[m] + ny)
+        if ny > 1:
+            m = iy > 0
+            if np.any(m):
+                parts.append(front[m] - 1)
+            m = iy < (ny - 1)
+            if np.any(m):
+                parts.append(front[m] + 1)
+        if not parts:
+            break
+        nbrs = np.concatenate(parts)
+        nbrs = nbrs[mask_flat[nbrs] & (~vis_flat[nbrs])]
+        if nbrs.size == 0:
+            break
+        front = np.unique(nbrs)
+        vis_flat[front] = True
+
+    return comp
+
+
+def _binary_dilation_4(mask: np.ndarray) -> np.ndarray:
+    """Exact pure-NumPy 2D 4-neighbor binary dilation."""
+    out = mask.copy()
+    if mask.shape[0] > 1:
+        out[1:, :] |= mask[:-1, :]
+        out[:-1, :] |= mask[1:, :]
+    if mask.shape[1] > 1:
+        out[:, 1:] |= mask[:, :-1]
+        out[:, :-1] |= mask[:, 1:]
+    return out
+
+
 def periodic_6_connected_reachable(
     mask_3d: np.ndarray,
     starts: list[tuple[int, int, int]],
     goals: list[tuple[int, int, int]],
 ) -> bool:
     """Periodic-psi 6-neighbour connectivity from any active start cell to any active goal cell."""
+    if _scipy_ndimage is None:
+        return _periodic_6_connected_reachable_numpy(mask_3d, starts, goals)
     nx, ny, nh = mask_3d.shape
     struct = np.zeros((3, 3, 3), dtype=bool)
     struct[1, 1, 1] = True
@@ -255,7 +413,7 @@ def periodic_6_connected_reachable(
     struct[1, 0, 1] = struct[1, 2, 1] = True
     struct[1, 1, 0] = struct[1, 1, 2] = True
 
-    labeled, num_feat = ndimage.label(mask_3d, structure=struct)
+    labeled, num_feat = _scipy_ndimage.label(mask_3d, structure=struct)
     if num_feat == 0:
         return False
 
@@ -425,12 +583,22 @@ def verify_2d_inscribed_disc_cut(
     if r_in <= margin_eps or not obstacles or not start_xy or not goal_xy:
         return None
     struct = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
-    labeled, _ = ndimage.label(ok_mask, structure=struct)
-
-    start_labels = {int(labeled[ix, iy]) for ix, iy in start_xy if labeled[ix, iy] > 0}
-    goal_labels = {int(labeled[ix, iy]) for ix, iy in goal_xy if labeled[ix, iy] > 0}
-    if start_labels & goal_labels:
-        return None
+    if _scipy_ndimage is not None:
+        labeled, _ = _scipy_ndimage.label(ok_mask, structure=struct)
+        start_labels = {int(labeled[ix, iy]) for ix, iy in start_xy if labeled[ix, iy] > 0}
+        goal_labels = {int(labeled[ix, iy]) for ix, iy in goal_xy if labeled[ix, iy] > 0}
+        if start_labels & goal_labels:
+            return None
+        start_comp: np.ndarray | None = None
+        goal_comp: np.ndarray | None = None
+    else:
+        labeled = None
+        start_labels = set()
+        goal_labels = set()
+        start_comp = _flood_fill_2d_4(ok_mask, start_xy)
+        if any(bool(start_comp[ix, iy]) for ix, iy in goal_xy):
+            return None
+        goal_comp = None
 
     # Independently verify blocked endpoints if any start/goal cell lies outside ok_mask.
     for group_name, pts in (("start", start_xy), ("goal", goal_xy)):
@@ -452,8 +620,12 @@ def verify_2d_inscribed_disc_cut(
             }
 
     # Pick the smaller isolated side so scalar barrier checking stays minimal and exhaustive.
-    start_comp = np.isin(labeled, list(start_labels))
-    goal_comp = np.isin(labeled, list(goal_labels))
+    if labeled is not None:
+        start_comp = np.isin(labeled, list(start_labels))
+        goal_comp = np.isin(labeled, list(goal_labels))
+    else:
+        assert start_comp is not None
+        goal_comp = _flood_fill_2d_4(ok_mask, goal_xy)
     start_count = int(np.count_nonzero(start_comp))
     goal_count = int(np.count_nonzero(goal_comp))
     if goal_count <= start_count:
@@ -472,7 +644,10 @@ def verify_2d_inscribed_disc_cut(
     if any(bool(comp_mask[ix, iy]) for ix, iy in other_pts):
         return None
 
-    dilated = ndimage.binary_dilation(comp_mask, structure=struct)
+    if _scipy_ndimage is not None:
+        dilated = _scipy_ndimage.binary_dilation(comp_mask, structure=struct)
+    else:
+        dilated = _binary_dilation_4(comp_mask)
     barrier_mask = dilated & (~comp_mask)
     for ix, iy in side_pts:
         if not ok_mask[ix, iy]:

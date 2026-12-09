@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Quaternion, Scene, Vector3 } from "three";
+import { Box3, Group, InstancedMesh, Matrix4, Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -20,7 +20,8 @@ import { broccoliPourPoint } from "./kitchen/meal_side_props";
 import { warmerPanSeat } from "./kitchen/meal_warmer";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
-import { bodyLinkShapes, interpolatePose, type LinkMotion, planarPose, solidGap, SpatialContactWorld } from "./kitchen/spatial_contacts";
+import { bodyLinkShapes, interpolatePose, type LinkMotion, planarPose, type RigidPose, solidGap, type SolidShape,
+  SpatialContactWorld, type Vec3, vesselAgentDef } from "./kitchen/spatial_contacts";
 
 const assets = new URL("../static/kitchen/", import.meta.url);
 const read = (name: string) => Bun.file(new URL(name, assets));
@@ -231,6 +232,55 @@ async function startColdStores(mode: "human" | "hybrid") {
   cell.start(mode, "soup-and-broccoli", b);
   return { b, cell, controller, props, contacts, cadFleet };
 }
+
+test("the frozen broccoli clears the surveyed rack edge and stops when a drawn crown crosses it", async () => {
+  const {contacts, props} = await startColdStores("hybrid");
+  const rack = contacts.world.fixtureSolids("fx_speedrack_1").find(s => s.shape === 3389)?.solid;
+  if (!rack) throw new Error("Missing fitted speed rack face 3389");
+  const pan = props.cargo.get("broccoli-stock")!, shapes = pan.userData.contactShapes as SolidShape[];
+  const probe: SolidShape = {kind: "sphere", c: [0,0,.066], r: 0};
+  const aboveRim = shapes.filter(shape => solidGap(shape, null, probe, null).gap <= 0);
+  expect(aboveRim).toHaveLength(1);
+  const food = aboveRim[0]!;
+  // Actual 30 Hz sprung-backstep proposal. The closest material on the rack side is lower crown 22.
+  const motion: LinkMotion = {
+    from:{p:[7.983050566,2.659338393,1.031383801],q:[-.001916290,-.030932077,-.058873226,.997784284]},
+    to:{p:[7.981826981,2.659717044,1.029600324],q:[-.002399976,-.027319134,-.058866998,.997889063]},
+  };
+  const crowns = pan.getObjectByName("lower-crowns") as InstancedMesh, placed = new Matrix4();
+  crowns.getMatrixAt(22, placed);
+  const positions = crowns.geometry.getAttribute("position"), points: Vec3[] = [];
+  for (let i = 0; i < positions.count; i++) {
+    const vertex = new Vector3().fromBufferAttribute(positions, i).applyMatrix4(placed);
+    points.push([vertex.x, -vertex.z, vertex.y]);
+  }
+  const crown: SolidShape = {kind: "hull", points};
+  for (let i = 0; i <= 16; i++) {
+    const pose = interpolatePose(motion, i / 16);
+    const material = solidGap(crown, pose, rack, null).gap, envelope = solidGap(food, pose, rack, null).gap;
+    expect(envelope).toBeGreaterThan(.023);
+    expect(envelope).toBeLessThanOrEqual(material + 1e-7);
+  }
+  const intoCrown: RigidPose = {p: [8.004683829, 2.659337797, 1.009014218], q: motion.from.q};
+  expect(solidGap(crown, intoCrown, rack, null).gap).toBeLessThan(-.0059);
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.addFixture("rack", [{shape: rack}]);
+  world.registerAgent({id: "dog", kind: "robot", links: []});
+  world.registerAgent(vesselAgentDef("food", [0,0,0], [food]));
+  const root = planarPose(7.31, 2.43, -.088);
+  world.setAgentPose("dog", root);
+  world.attachVessel("food", "dog");
+  const sweep = (to: RigidPose) => {
+    world.setAgentPose("food", motion.from);
+    return world.resolve([{id: "dog", root: {from: root, to: root}, links: {},
+      carried: {food: {from: motion.from, to}}}]).agents.get("dog")!;
+  };
+  expect(sweep(motion.to).fraction).toBe(1);
+  const stopped = sweep(intoCrown);
+  expect(stopped.fraction).toBeGreaterThan(0);
+  expect(stopped.fraction).toBeLessThan(1);
+  expect(stopped.contacts.some(c => c.a.agent === "food" && c.b.fixture === "rack")).toBe(true);
+});
 
 test("the original inward freezer reach stops before the middle finger enters the hip housing", () => {
   // The first forbidden arm command in a storage-start mixed service, at 4049.133 s.

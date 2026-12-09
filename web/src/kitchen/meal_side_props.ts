@@ -2,6 +2,7 @@ import {
   Box3, BufferGeometry, Color, CubicBezierCurve3, CurvePath, CylinderGeometry, Float32BufferAttribute, Group, IcosahedronGeometry, LineCurve3,
   InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, TubeGeometry, Vector2, Vector3,
 } from "three";
+import { ConvexHull } from "three/addons/math/ConvexHull.js";
 import { lemonBroccoliRecipe, type BroccoliCargo } from "./meal_side";
 import type { SolidShape, Vec3 } from "./spatial_contacts";
 
@@ -345,9 +346,43 @@ export function setBroccoliIceFraction(pan:Object3D,ice:number){
   }
 }
 
+let frozenBedHull: SolidShape | undefined;
+
+/** Hull of every rendered vertex in the fixed, frozen 105-floret load. */
+function packedFoodHull(food: Group): SolidShape {
+  const vertices: Vector3[] = [], instance = new Matrix4();
+  food.updateMatrix();
+  for (const batch of food.children) {
+    if (!(batch instanceof InstancedMesh)) continue;
+    batch.updateMatrix();
+    const batchToPan = new Matrix4().multiplyMatrices(food.matrix, batch.matrix);
+    const position = batch.geometry.getAttribute("position"), unique = new Map<string, Vector3>();
+    for (let i = 0; i < position.count; i++) {
+      const point = new Vector3().fromBufferAttribute(position, i);
+      unique.set(point.toArray().join("/"), point);
+    }
+    for (let i = 0; i < batch.count; i++) {
+      batch.getMatrixAt(i, instance);
+      instance.premultiply(batchToPan);
+      for (const point of unique.values()) vertices.push(point.clone().applyMatrix4(instance));
+    }
+  }
+  const surface = new Set<Vector3>();
+  for (const {edge} of new ConvexHull().setFromPoints(vertices).faces) {
+    surface.add(edge.vertex.point);
+    surface.add(edge.next.vertex.point);
+    surface.add(edge.prev.vertex.point);
+  }
+  return {kind: "hull", points: [...surface].map(toKitchen)};
+}
+
 function addFood(out:Group,bowl:boolean,frozen:boolean) {
   const food=floretBed(bowl,frozen);
   out.add(food);
+  if (frozen) {
+    out.userData.contactShapes.push(frozenBedHull ??= packedFoodHull(food));
+    return;
+  }
   // The packed, co-moving florets have a continuous bulk envelope. Individual crown buds are optical detail.
   const bounds=new Box3().setFromObject(food), centre=bounds.getCenter(new Vector3()), half=bounds.getSize(new Vector3()).multiplyScalar(0.5);
   const radius=0.009;

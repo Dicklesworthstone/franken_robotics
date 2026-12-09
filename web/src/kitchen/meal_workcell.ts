@@ -467,12 +467,15 @@ export class MealWorkcell {
         ? "humanoid"
         : null;
       if (role) {
+        const release = this.releasing.get(robot.id);
         workers.push({
           id: robot.id,
           role,
           archetype: robot.archetype_id,
           available: !this.releasing.has(robot.id),
           tool: workToolForArchetype(robot.archetype_id),
+          supportedDelivery: release && this.ready.get(robot.id) && release.object === this.batch?.cargo(release.job)
+            ? release.job : undefined,
           position: [robot.pose_blender_m.x, robot.pose_blender_m.y],
           atDock: () => reached(robot.id, [robot.pose_blender_m.x, robot.pose_blender_m.y]),
           handReady: (a) => canAct(robot.id, a),

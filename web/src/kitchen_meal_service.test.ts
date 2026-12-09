@@ -820,6 +820,31 @@ test("a nearby free carrier takes the drained hotel while the cook stays on the 
   }
 });
 
+test("only a ready carrier with its own measured support can leave the hot pasta on the pass", () => {
+  const batch = new KitchenMealService(stations, measured, "hybrid", "minestrone", "pass");
+  const pan = batch.lots["pasta-pan"];
+  const carrier: MealWorker = { id: "optimus-01", role: "humanoid", archetype: "optimus",
+    position: stations.pass.approach, atDock: () => true, handReady: () => true };
+  batch.completed.delete("pasta-pass");
+  batch.assignments.set(carrier.id, { id: "pasta-pass", worker: carrier.id, station: "pass", phase: "deliver", progress: 0 });
+  pan.at = "pasta";
+  pan.holder = carrier.id;
+  for (const worker of [carrier, { ...carrier, supportedDelivery: "soup-pass" as const },
+    { ...carrier, supportedDelivery: "pasta-pass" as const, handReady: () => false },
+    { ...carrier, supportedDelivery: "pasta-pass" as const, atDock: () => false }]) {
+    batch.advance(1 / 30, [worker], "measured");
+    expect(pan.holder).toBe(carrier.id);
+    expect(batch.completed.has("pasta-pass")).toBe(false);
+  }
+  carrier.supportedDelivery = "pasta-pass";
+  batch.advance(1 / 30, [carrier], "recipe");
+  expect(pan.holder).toBe(carrier.id);
+  batch.advance(1 / 30, [carrier], "measured");
+  expect(pan.holder).toBeNull();
+  expect(batch.lots["pasta-pan"].at).toBe("pass");
+  expect(batch.completed.has("pasta-pass")).toBe(true);
+});
+
 test("a lifted hotel receives no stove power on the pass and chilled steel cannot hold up work on hot pasta", () => {
   const b = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
   const worker: MealWorker = { id: "line", role: "cook", position: stations.pass.approach, atDock: () => true, handReady: () => true };

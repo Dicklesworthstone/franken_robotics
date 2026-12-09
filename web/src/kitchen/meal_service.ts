@@ -110,6 +110,8 @@ export interface MealWorker {
   position: FloorPoint;
   /** Live workcells require the accepted hand to reach the object or workstation. */
   handReady?: (assignment: MealAssignment) => boolean;
+  /** Delivery whose held vessel has measured upward support at its assigned seat. */
+  supportedDelivery?: JobId;
   atDock?: (assignment: MealAssignment) => boolean;
 }
 export interface MealDock {
@@ -1333,7 +1335,8 @@ export class KitchenMealService {
       const transferred = portions === "measured" &&
         (a.id === "soup-water" && this.firstWater.complete || a.id === "drain" && this.drained?.complete ||
           a.id === "probe" && this.ladled?.complete ||
-          a.id === "broccoli-finish" && this.side.finishComplete);
+          a.id === "broccoli-finish" && this.side.finishComplete ||
+          a.id === "pasta-pass" && a.phase === "deliver" && worker.supportedDelivery === a.id);
       if (a.progress < job.seconds / (transfer ? 2 : 1) && !transferred) continue;
       if (portions === "measured") {
         if (a.id === "water" && (this.pastaFill?.receivedKg ?? 0) < ingredients.pastaWaterKg - 1e-8) continue;

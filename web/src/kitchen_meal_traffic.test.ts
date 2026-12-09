@@ -21,6 +21,7 @@ import {
   solidsFootprint,
   staffFootprint,
   staffTrafficAgent,
+  TRAFFIC_STALL_S,
   trafficBlockers,
   trafficDispatch,
   type TrafficAgent,
@@ -745,6 +746,73 @@ describe('meal traffic decisions with a robot', () => {
     crew.dispatch({staff_id: id, seq: 1, preset: 'p50', at: {x, y, yaw}, goal: {x, y, yaw}, activity: 'walk'});
     return staffTrafficAgent(crew.frames()[0]!, activity);
   };
+
+  test('a cook progressing down the dispatched northern aisle keeps the knife route and still yields to an occupied leg', () => {
+    const id = 'chef-line';
+    const at = {x: 8.942319679480772, y: 14.475267032744263, yaw: 1.6053367935975744};
+    const goal: FloorPoint = [1.518364100183149, 13.048];
+    // Measured physical dispatch at 198.033 s. The narrow traffic route turns south.
+    const walk: FloorPoint[] = [[8.9, 15.7], [6.9, 17.3], [.5, 17.3], [.7, 13.1], goal];
+    const floor = new Floor([{id, at, preset: 'p95'}], false);
+    const crew = floor.crew;
+    const observations = () => [staffTrafficAgent(crew.frames()[0]!, 'crossing')];
+    const original = new MealTraffic(floor.walk, room.room_width_m, room.room_depth_m);
+    const dispatched = new MealTraffic(floor.walk, room.room_width_m, room.room_depth_m);
+    for (const traffic of [original, dispatched]) {
+      traffic.observe(0, observations());
+      const plan = traffic.plan(id, [at.x, at.y], goal);
+      expect(plan.route[0]![1]).toBeLessThan(at.y);
+    }
+    dispatched.dispatchedWalk(id, walk);
+    const rev = dispatched.revision(id);
+    const staffGoal = {x: goal[0], y: goal[1], yaw: Math.PI / 2};
+    crew.dispatch({staff_id: id, seq: 2, goal: staffGoal, activity: 'prep',
+      via: walk.slice(0,-1).map(([x, y]) => ({x, y}))});
+    // Keep Floor.step from replacing this observed command with its bare walk-map route.
+    Object.assign(floor.goals.get(id)!, {revision: 0, goal});
+    for (let tick = 0; tick < 150; tick++) {
+      floor.step();
+      expect(floor.last!.agents.get(id)!.fraction).toBe(1);
+      for (const traffic of [original, dispatched]) traffic.observe(floor.dt, observations());
+    }
+    const worker = observations()[0]!;
+    expect(worker.position[1]).toBeGreaterThan(17);
+    expect(original.events.some(e => e.id === id && e.reason === 'stalled')).toBe(true);
+    expect(dispatched.revision(id)).toBe(rev);
+    // Once the walk really stops, the same watchdog must replan.
+    for (let t = 0; t < 2 * TRAFFIC_STALL_S; t += floor.dt) dispatched.observe(floor.dt, [worker]);
+    expect(dispatched.events.some(e => e.id === id && e.reason === 'stalled')).toBe(true);
+
+    const occupied = new MealTraffic(floor.walk, room.room_width_m, room.room_depth_m);
+    const peerAt = {x: worker.position[0] - .80, y: 17.3, yaw: Math.PI / 2};
+    const peerId = 'chef-prep';
+    const workPoint = {x: peerAt.x, y: peerAt.y + .45, z: 1.1};
+    crew.dispatch({staff_id: peerId, seq: 1, preset: 'p50', at: peerAt, goal: peerAt, activity: 'prep', work_point: workPoint});
+    // Settle the protected cook's actual working arm while retaining the approaching cook's gait.
+    for (let tick = 0; tick < 48; tick++) {
+      for (const proposal of crew.propose(floor.dt)) crew.commitFraction(proposal.staff_id, proposal.staff_id === peerId ? 1 : 0);
+    }
+    const peer = staffTrafficAgent(crew.frames().find(f => f.staff_id === peerId)!, 'working', [[workPoint.x, workPoint.y]]);
+    occupied.observe(0, [worker, peer]);
+    const planned = occupied.plan(id, worker.position, goal);
+    occupied.dispatchedWalk(id, walk.slice(2));
+    occupied.observe(.17, [worker, peer]);
+    expect(occupied.revision(id)).toBeGreaterThan(planned.revision);
+    const alternate = occupied.current(id)!;
+    expect(alternate.reason).toContain(peer.id);
+    expect(alternate.state).toBe('detour');
+    const step = trafficDispatch(alternate, worker.position);
+    crew.dispatch({staff_id: id, seq: 3, activity: 'walk', goal: {x: step.stand[0], y: step.stand[1]},
+      via: step.via.map(([x, y]) => ({x, y}))});
+    floor.goals.set(peer.id, {goal: peer.position, revision: 0, seq: 1, arrivedAt: floor.time});
+    for (let tick = 0; tick < 60; tick++) {
+      floor.step();
+      expect(floor.last!.agents.get(id)!.fraction).toBe(1);
+    }
+    const after = floor.frames.find(f => f.staff_id === id)!.root;
+    expect(Math.hypot(after.x - worker.position[0], after.y - worker.position[1])).toBeGreaterThan(1);
+    expect(floor.agentContacts).toBe(0);
+  });
 
   test('a parked Optimus gives a cook room when the cook cannot disengage their touching fingers', () => {
     const at = {x: 7.074813, y: 14.905614, yaw: -1.939985};

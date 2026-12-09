@@ -437,6 +437,8 @@ interface Track {
   goal: FloorPoint | null;
   goalYaw?: number;
   plan: TrafficPlan | null;
+  /** The ordinary walk actually sent to a worker with different aisle clearance. */
+  dispatchedRoute?: FloorPoint[];
   revision: number;
   /** Times it has given way: among equals, the one that gave way more often goes first. */
   debt: number;
@@ -549,6 +551,20 @@ export class MealTraffic {
   /** Changes whenever `id`'s plan changes. */
   revision(id: string): number {
     return this.tracks.get(id)?.revision ?? 0;
+  }
+  /** Observe the cook on the surveyed route the workcell actually sent to the same goal. */
+  dispatchedWalk(id: string, route: readonly FloorPoint[]) {
+    const track = this.tracks.get(id);
+    const plan = track?.plan;
+    const end = route.at(-1);
+    if (!track || plan?.state !== "go" || plan.waitFor || !end ||
+        Math.hypot(end[0] - plan.goal[0], end[1] - plan.goal[1]) >= .02) return;
+    const prior = track.dispatchedRoute ?? plan.route;
+    if (prior.length === route.length && prior.every(([x, y], i) => x === route[i]![0] && y === route[i]![1])) return;
+    track.dispatchedRoute = route.map(([x, y]) => [x, y]);
+    track.cursor = 0;
+    track.progressAt = this.time;
+    track.progressLeft = Infinity;
   }
   /** Stop tracking `id` (it left the floor). */
   forget(id: string) {
@@ -717,12 +733,12 @@ export class MealTraffic {
   }
   /** The path still ahead of an agent, from where it stands (waypoints it has passed dropped). */
   private ahead(t: Track): FloorPoint[] {
-    return [t.agent.position, ...t.plan!.route.slice(t.cursor)];
+    return [t.agent.position, ...(t.dispatchedRoute ?? t.plan!.route).slice(t.cursor)];
   }
 
   private progress(t: Track) {
     // A waypoint is passed once reached, or once the agent is past it toward the next.
-    const r = t.plan!.route;
+    const r = t.dispatchedRoute ?? t.plan!.route;
     const p = t.agent.position;
     while (t.cursor < r.length - 1) {
       const a = r[t.cursor]!, b = r[t.cursor + 1]!;
@@ -857,7 +873,10 @@ export class MealTraffic {
         const {firm, movable} = this.routeZones(t);
         const around = this.search(t, t.goal, firm.concat(movable), []);
         if (around && (!this.movable(other) || around.length <= pathLength(this.ahead(t)) + DETOUR_SLACK_M)) {
-          const detour = t.agent.kind === "robot" && other.agent.kind === "person" && other.agent.activity === "idle";
+          // A peer can occupy the workcell's wide aisle while the original
+          // traffic search still has a clear shortcut. Dispatch the new detour.
+          const detour = Boolean(t.dispatchedRoute) ||
+            t.agent.kind === "robot" && other.agent.kind === "person" && other.agent.activity === "idle";
           this.setPlan(t, detour ? "detour" : "go", around.route, null, `around ${other.agent.id}`);
           return;
         }
@@ -1212,6 +1231,7 @@ export class MealTraffic {
     t.progressAt = this.time;
     t.progressLeft = Infinity;
     t.cursor = 0;
+    t.dispatchedRoute = undefined;
     t.plan = {id: t.agent.id, state, route: route.map(p => [p[0], p[1]] as FloorPoint), goal: t.goal ?? t.agent.position,
       goalYaw: t.goalYaw, waitFor, facing, reason, revision: t.revision};
     this.events.push({t: this.time, id: t.agent.id, state, waitFor, reason, revision: t.revision, at: [t.agent.position[0], t.agent.position[1]]});

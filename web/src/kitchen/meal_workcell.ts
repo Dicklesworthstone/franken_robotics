@@ -2131,7 +2131,7 @@ export class MealWorkcell {
       const heldKg = measuredLoad?.mass_kg ?? (holding ? this.carriedMass(worker.id, b.lots[cargo].kg) : 0);
       const needsBothHands = Boolean(left) || (holding && cargo === "soup-pan") ||
         heldKg >= HEAVY_DUAL_HAND_THRESHOLD_KG;
-      this.crew.dispatch({
+      const dispatched = this.crew.dispatch({
         staff_id: worker.id,
         seq: ++this.commandSeq,
         goal: { x: point[0], y: point[1], yaw },
@@ -2168,6 +2168,7 @@ export class MealWorkcell {
             ? { id: cargo, mass_kg: heldKg, size_m: [0.30, 0.22, 0.10] }
             : undefined),
       });
+      if (dispatched) this.traffic?.dispatchedWalk(worker.id, route);
     } else {
       const atSameDock = priorDock && priorDock[0] === point[0] && priorDock[1] === point[1] &&
         Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) < 0.045 &&

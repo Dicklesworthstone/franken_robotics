@@ -47,6 +47,7 @@ import {
   trafficDispatch,
 } from "./meal_traffic";
 import { ServiceContacts } from "./meal_contacts";
+import { handModel } from "./staff_hand_contacts";
 import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M } from "./meal_grasp_contacts";
 import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix, type AgentResolution, type SpatialContactWorld } from "./spatial_contacts";
 import { coldPickupStance } from "./cold_room_walls";
@@ -215,7 +216,9 @@ export class MealWorkcell {
     string,
     { key: string; step: number; implement?: string; closing?: boolean; leftApproach?: Vector3 }
   >();
-  private staffAprons = new Map<string, { task: string; at: FloorPoint; facing: number; aligned: boolean }>();
+  private staffAprons = new Map<string, {
+    task: string; at: FloorPoint; facing: number; aligned: boolean; emptyHandExit?: {x: number; y: number; yaw: number};
+  }>();
   private intermediate = new Map<string, Vector3>();
   private commandSeq = 0;
   private heatOnlyS = 0;
@@ -1389,6 +1392,40 @@ export class MealWorkcell {
     // change would turn the cook's hand into the oven door before that retreat.
     const approachKey = assignment &&
       [assignment.id, assignment.station, rangeTool && assignment.id !== "drain" ? tool?.toolId : ""].join("/");
+    if (cook && apron && apron.task === approachKey && !apron.aligned && !cook.carried &&
+        tool && !tool.held && tool.key.startsWith("stove-ladle-") &&
+        !this.claimedTarget.has(worker.id) && !this.traffic?.current(worker.id)?.waitFor) {
+      const prior = this.contacts.last?.agents.get(worker.id);
+      // While leaving a stove, turning an extended empty hand can catch its
+      // fingertips beneath a utensil rest. Back onto the aisle before turning.
+      if (!apron.emptyHandExit && prior?.fraction === 0 && !Object.keys(prior.carried).length && prior.contacts.some(c =>
+        c.a.agent === worker.id && c.b.fixture?.startsWith("vessel:") && c.b.fixture.endsWith("-rest") &&
+        handModel(cook.preset).bones.some(bone => bone.name === c.a.link))) {
+        const yaw = cook.root.yaw;
+        const distance = this.crew.rig(cook.preset).profile.hand + SEPARATION_DOCK_M;
+        const exit: FloorPoint = [cook.root.x - distance * Math.cos(yaw), cook.root.y - distance * Math.sin(yaw)];
+        if (this.walkMap.clear(worker.position, exit)) {
+          apron.emptyHandExit = {x: exit[0], y: exit[1], yaw};
+        }
+      }
+      const exit = apron.emptyHandExit;
+      if (exit) {
+        const key = approachKey + "/empty-hand-exit";
+        const remaining = Math.hypot(cook.root.x - exit.x, cook.root.y - exit.y);
+        if (remaining > SEPARATION_DOCK_M && remaining < STAFF_FACING_WALK_MAX_M - .02 &&
+            this.walkMap.clear(worker.position, [exit.x,exit.y])) {
+          if (this.routes.get(worker.id) !== key) {
+            this.routes.set(worker.id,key);
+            this.ready.delete(worker.id);
+            this.crew.dispatch({staff_id: worker.id, seq: ++this.commandSeq, activity: "walk",
+              goal: exit, walk_facing_rad: exit.yaw});
+          }
+          return;
+        }
+        delete apron.emptyHandExit;
+        this.routes.delete(worker.id);
+      }
+    }
     const atApron = cook && apron && !apron.aligned && apron.task === approachKey &&
       Math.hypot(cook.root.x - apron.at[0], cook.root.y - apron.at[1]) < 0.055 &&
       Math.cos(cook.root.yaw - apron.facing) > Math.cos(0.045);

@@ -114,6 +114,76 @@ async function fittedKitchen() {
   return scene;
 }
 
+for (const hz of [30, 32]) test(`the cook backs the empty hand clear of the fixed basket rest before turning to the soup ladle at ${hz} Hz`, async () => {
+  const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  const file = (name: string) => Bun.file(new URL(name, directory));
+  thermal.initSync({module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures);
+  const rigs = parseStaffManifest(await file("staff/staff_rig_manifest.json").json());
+  const props = await MealProps.load(stations, async name => (await loader.parseAsync(await file("meal/"+name+".glb").arrayBuffer(),"")).scene);
+  const kitchen = await fittedKitchen(), contacts = new ServiceContacts(kitchen), scene = new Scene(), cad = new KitchenCadFleet();
+  const fleet = new CommissaryFleetController(room, "service"), id = "chef-prep";
+  const batch = new KitchenMealService(stations, lab, "human", "minestrone");
+  const cell = new MealWorkcell({scene, controller:fleet, manifest:model, cadFleet:cad, contacts}, stations, rigs, lab, props);
+  cell.start("human","minestrone",batch);
+  fleet.robots = [];
+  props.soupAdditions.stockEmpty();
+  const job = {id:"beans-in",worker:id,phase:"collect",station:"soup",progress:0} as const;
+  batch.assignments.set(id,job);
+  const crew = cell["crew"], packet = fleet.snapshot(), dt = 1 / hz;
+  for (const staff of crew.ids()) crew.release(staff);
+  props.update(batch);
+  const fitted = props.physical(batch).filter(p => ["pasta-basket-rest","stockpot-soup","stockpot-pasta"].includes(p.id));
+  const step = () => {
+    const motion = crew.propose(dt);
+    contacts.resolve(cad,packet,packet,motion,()=>{},fitted,new Map(),dt,[],undefined,
+      {pose:(who,f)=>crew.previewFraction(who,f),physical:()=>fitted});
+    const result = contacts.last!.agents.get(id)!;
+    crew.commitFraction(id,result.fraction);
+    cell["people"] = crew.frames();
+    return result;
+  };
+  const direct = () => cell["direct"](cell["workers"](packet)[0]!,job);
+  // The two real empty-can positions immediately before the ladle assignment.
+  const stance = {x:13.9605240675,y:8.8799202729,yaw:0}, dock = {x:13.985,y:8.88,yaw:0};
+  const placing = {staff_id:id,preset:"p50",activity:"prep",goal:dock,walk_facing_rad:0,gesture:"touch",free_hand:"tuck"} as const;
+  crew.dispatch({...placing,at:stance,seq:++cell["commandSeq"],work_point:{x:14.4421153492,y:8.6066123378,z:1.1409586523}});
+  for(let i=0;i<Math.round(1.1 * hz);i++)step();
+  crew.dispatch({...placing,seq:++cell["commandSeq"],work_point:{x:14.4458162117,y:8.6030017453,z:1.2437161846}});
+  for(let i=0;i<Math.round(.1 * hz);i++)step();
+  direct();
+  const apron = cell["staffAprons"].get(id)!;
+  expect(apron.aligned).toBe(false);
+  // The obstructed route in the cold shift turned left while the right hand was still extended.
+  crew.dispatch({staff_id:id,seq:++cell["commandSeq"],activity:"prep",gesture:"touch",free_hand:"tuck",
+    goal:{x:apron.at[0],y:apron.at[1],yaw:apron.facing},via:[{x:13.8105240675,y:9.1397278941},{x:12.756,y:7.873}]});
+  let blocked = 0;
+  for(let i=0;i<90;i++){
+    const result = step();
+    if(result.fraction === 0 && result.contacts.some(c=>c.a.link==="middle_03_R" && c.b.fixture==="vessel:pasta-basket-rest" && c.b.shape===6))blocked++;
+  }
+  expect(blocked).toBeGreaterThan(60);
+  const hit = contacts.last!.agents.get(id)!.contacts[0]!;
+  expect(hit.gap_m).toBeGreaterThanOrEqual(0);
+  expect(hit.gap_m).toBeLessThan(contacts.world.skin);
+  const stuck = {...cell["people"][0]!.root};
+  let backing = 0, leftRest = false;
+  for(let i=0;i<220;i++){
+    direct();
+    step();
+    const frame = cell["people"][0]!;
+    const dx = frame.root.x-stuck.x, dy=frame.root.y-stuck.y;
+    if(!leftRest && Math.abs(stuck.yaw-frame.root.yaw)<.002){
+      backing=Math.max(backing,-dx*Math.cos(stuck.yaw)-dy*Math.sin(stuck.yaw));
+    }
+    if(backing>.12)leftRest=true;
+    if(Math.hypot(frame.root.x-apron.at[0],frame.root.y-apron.at[1])<.05)break;
+  }
+  const end = cell["people"][0]!.root;
+  expect(backing).toBeGreaterThan(.12);
+  expect(Math.hypot(end.x-apron.at[0],end.y-apron.at[1])).toBeLessThan(.05);
+}, 45_000);
+
 test("a loaded hotel can clear the range stockpot only after its rim opens the measured contact", async () => {
   const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
   thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", directory)).arrayBuffer()});

@@ -44,6 +44,16 @@ fn listed_scripts(listing: &str) -> usize {
     listing.lines().filter(|l| !l.trim().is_empty()).count()
 }
 
+/// Optional `--script <name>` filter from `FROB_E2E_SUITE_SCRIPT` so a single script can be
+/// verified against the Cargo-built `frob-e2e` binary on remote workers without running the full
+/// suite. When unset or empty, every script is selected (the default).
+fn script_filter_args(raw: Option<&str>) -> Vec<String> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => vec!["--script".to_owned(), name.to_owned()],
+        None => Vec::new(),
+    }
+}
+
 #[test]
 fn verdict_and_listing_counts() {
     let out = "PASS  envelope                         exit=0 lint=ok log=a\n\
@@ -54,6 +64,12 @@ fn verdict_and_listing_counts() {
     assert_eq!(verdict_counts("PASSED nothing\n FAIL indented\n"), (0, 0));
     assert_eq!(listed_scripts("a.sh\tN1\nb.sh\tN2\n\n"), 2);
     assert_eq!(listed_scripts(""), 0);
+    assert!(script_filter_args(None).is_empty());
+    assert!(script_filter_args(Some("  ")).is_empty());
+    assert_eq!(
+        script_filter_args(Some("pilot_clearance")),
+        vec!["--script", "pilot_clearance"]
+    );
 }
 
 /// Runs `run-all.sh` with `args` in a fresh work directory; returns the output and a context
@@ -96,7 +112,11 @@ fn run_all(label: &str, args: &[&str]) -> (Output, String) {
 #[test]
 #[ignore = "full e2e suite, many minutes; run with `-- --ignored`"]
 fn suite_passes_with_the_cargo_built_tool() {
-    let (listing, list_context) = run_all("list", &["--list"]);
+    let filter_env = std::env::var("FROB_E2E_SUITE_SCRIPT").ok();
+    let filter = script_filter_args(filter_env.as_deref());
+    let mut list_args: Vec<&str> = filter.iter().map(String::as_str).collect();
+    list_args.push("--list");
+    let (listing, list_context) = run_all("list", &list_args);
     assert!(
         listing.status.success(),
         "run-all.sh --list failed: {list_context}"
@@ -107,8 +127,11 @@ fn suite_passes_with_the_cargo_built_tool() {
         "run-all.sh --list selected no script: {list_context}"
     );
 
-    let (out, context) = run_all("run", &[]);
-    let (passed, failed) = verdict_counts(&String::from_utf8_lossy(&out.stdout));
+    let run_args: Vec<&str> = filter.iter().map(String::as_str).collect();
+    let (out, context) = run_all("run", &run_args);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    print!("{stdout}");
+    let (passed, failed) = verdict_counts(&stdout);
     assert_eq!(failed, 0, "{failed} e2e scripts failed: {context}");
     assert!(out.status.success(), "run-all.sh failed: {context}");
     assert_eq!(
@@ -120,8 +143,14 @@ fn suite_passes_with_the_cargo_built_tool() {
 #[test]
 #[ignore = "every declared plant of the e2e suite, many minutes; run with `-- --ignored`"]
 fn suite_catches_every_declared_plant() {
-    let (out, context) = run_all("plants", &["--verify-plants"]);
-    let (caught, missed) = verdict_counts(&String::from_utf8_lossy(&out.stdout));
+    let filter_env = std::env::var("FROB_E2E_SUITE_SCRIPT").ok();
+    let filter = script_filter_args(filter_env.as_deref());
+    let mut plant_args: Vec<&str> = filter.iter().map(String::as_str).collect();
+    plant_args.push("--verify-plants");
+    let (out, context) = run_all("plants", &plant_args);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    print!("{stdout}");
+    let (caught, missed) = verdict_counts(&stdout);
     assert_eq!(missed, 0, "{missed} plants were not caught: {context}");
     assert!(
         out.status.success(),

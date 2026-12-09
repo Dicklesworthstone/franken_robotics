@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# e2e: bead=N22c-35 milestone=M3 labels=frob-gait,frontier,m3,pilot,reflex gates=KILL-FREEPERIOD seed=0 timeout_s=300 needs=cpu plants=omit-saltation
+# e2e: bead=N22c-35 milestone=M3 labels=frob-gait,frontier,m3,pilot,reflex gates=KILL-FREEPERIOD seed=0 timeout_s=600 needs=cpu plants=omit-saltation
 #
 # End-to-end verification of PILOT-FREEPERIOD-01 (bead N22c-35, KILL-FREEPERIOD, C-16, KA-560):
 #   1. Verifies PILOT-FREEPERIOD-01 pre-registration order and frozen protocol BLAKE3 digest.
-#   2. Runs unit test suite in tools/pilots/free_period/.
+#   2. Runs unit test suite in tools/pilots/free_period/ and `cargo test -p frob-conformance
+#      --test pilot_register` on the positive path.
 #   3. Runs free_period_pilot.py across planar loop (mu in {0.1, 0.5, 1, 2}), 8-spoke rimless
-#      wheel, and 3-deg compass gait (with 48-digit Decimal extended-precision reference).
-#   4. Logs per-system multiplier_section, multiplier_bordered, form_disagreement,
-#      closed_form_error, dr_dmu, dT_dmu, bordered_condition, Newton iterations, and verdict.
-#   5. Exercises the omit-saltation negative control via --plant omit-saltation.
+#      wheel, and 3-deg compass gait (with 48-digit Decimal extended-precision reference),
+#      logs per-system metrics, compares deterministic receipt, and fails with a plant-named
+#      assertion under --verify-plants (`omit-saltation`).
+#   4. Exercises both negative controls via e2e_expect_caught (`omit-saltation` on the hybrid
+#      rimless wheel; `clock-forced-fold` on the autonomous planar loop) so KILL-FREEPERIOD
+#      always carries caught controls on positive runs as well as planted runs.
 #
 # Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
 
@@ -19,22 +22,32 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "${SCRIPT_DIR}/lib.sh"
 
 e2e_init "pilot_free_period" "N22c-35" "$@"
-e2e_gate "KILL-FREEPERIOD"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] pilot_free_period.sh\n'
   exit 77
 fi
 
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+e2e_gate "KILL-FREEPERIOD"
+
+MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 PROTO_PATH="${E2E_REPO_ROOT}/docs/pilots/free-period-orbits.md"
 PILOTS_TOML="${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml"
 PILOT_PY="${E2E_REPO_ROOT}/tools/pilots/free_period/free_period_pilot.py"
+TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n22c-35-${E2E_RUN_ID}"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${TARGET_BASE}/cargo}}"
+mkdir -p "${CARGO_DIR}"
 SCRATCH="${E2E_WORK_DIR}/scratch_free_period"
 mkdir -p "${SCRATCH}"
 
+ACTIVE_PLANT=""
 ACTIVE_VARIANT="none"
+PLANT_TAG=""
 if e2e_plant "omit-saltation"; then
+  ACTIVE_PLANT="omit-saltation"
   ACTIVE_VARIANT="omit_saltation"
+  PLANT_TAG="omit-saltation:"
 fi
 
 # ---------------------------------------------------------------------------
@@ -98,14 +111,19 @@ e2e_assert_eq "check_registration_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FREE
 REG_RECEIPT="$(sed -n 's/.*RECEIPT=\([^ ]*\).*/\1/p' "${E2E_LAST_STDOUT}" | head -n 1)"
 
 # ---------------------------------------------------------------------------
-# Step 2: Unit tests (only when ACTIVE_VARIANT == none)
+# Step 2: Unit tests & pilot_register schema suite (only when ACTIVE_VARIANT == none)
 # ---------------------------------------------------------------------------
 if [ "${ACTIVE_VARIANT}" = "none" ]; then
-  e2e_step "unit_tests" "Run PILOT-FREEPERIOD-01 unit test suite"
+  e2e_step "unit_tests" "Run PILOT-FREEPERIOD-01 unit test suite and pilot_register schema check"
   e2e_cmd --name "free_period_unittests" -- \
     env "PYTHONPATH=${E2E_REPO_ROOT}/tools/pilots/free_period" \
     python3 -m unittest discover -s "${E2E_REPO_ROOT}/tools/pilots/free_period" -v
   e2e_assert_eq "free_period_unittests_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FREEPERIOD"
+
+  e2e_cmd --name "cargo_test_pilot_register" --expect-exit "0" -- \
+    env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" \
+    cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test pilot_register -- --test-threads=1
+  e2e_assert_eq "pilot_register_tests_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FREEPERIOD"
 fi
 
 # ---------------------------------------------------------------------------
@@ -154,6 +172,7 @@ PY
   fi
 fi
 
+METRICS_TSV="${SCRATCH}/free_period_metrics_${ACTIVE_VARIANT}.tsv"
 AUDIT_PY="${SCRATCH}/audit_free_period.py"
 cat >"${AUDIT_PY}" <<'PY'
 import json
@@ -162,7 +181,23 @@ from pathlib import Path
 
 doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 expected_verdict = sys.argv[2]
+metrics_tsv = Path(sys.argv[3])
 s = doc["summary"]
+
+metrics_tsv.write_text(
+    "\t".join(
+        [
+            f"{s['max_form_disagreement']:.12e}",
+            f"{s['max_planar_closed_form_error']:.12e}",
+            f"{s['max_planar_param_sens_error']:.12e}",
+            f"{s['max_planar_clock_forced_det']:.12e}",
+            f"{s['rimless_closed_form_error']:.12e}",
+            f"{s['compass_max_ref_disagreement']:.12e}",
+        ]
+    )
+    + "\n",
+    encoding="utf-8",
+)
 print(
     f"PILOT_SUMMARY verdict={doc['verdict']} max_form_disagreement={s['max_form_disagreement']:.3e} "
     f"max_planar_closed_form_error={s['max_planar_closed_form_error']:.3e} "
@@ -207,10 +242,50 @@ if expected_verdict == "falsifier-rejected":
     assert s["controls_passed"] is True
 PY
 
-if [ "${ACTIVE_VARIANT}" = "omit_saltation" ]; then
-  e2e_expect_caught --name "audit_omit_saltation" --gate "KILL-FREEPERIOD" -- \
-    python3 "${AUDIT_PY}" "${OUT_JSON}" "falsifier-rejected"
-else
-  e2e_cmd --name "audit_free_period_report" -- python3 "${AUDIT_PY}" "${OUT_JSON}" "falsifier-rejected"
-  e2e_assert_eq "audit_free_period_report_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FREEPERIOD"
+e2e_cmd --name "audit_free_period_report" --expect-exit "0,1" -- \
+  python3 "${AUDIT_PY}" "${OUT_JSON}" "falsifier-rejected" "${METRICS_TSV}"
+e2e_assert_eq "${PLANT_TAG}audit_free_period_report_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FREEPERIOD"
+
+if [ -z "${ACTIVE_PLANT}" ]; then
+  IFS=$'\t' read -r _mfd _mpcf _mpps _mpcd _rcf _cmr < "${METRICS_TSV}"
+  e2e_metric "max_form_disagreement" "${_mfd}" "multiplier_diff" "<=" "1e-6" --gate "KILL-FREEPERIOD"
+  e2e_metric "max_planar_closed_form_error" "${_mpcf}" "multiplier_diff" "<=" "1e-9" --gate "KILL-FREEPERIOD"
+  e2e_metric "max_planar_param_sens_error" "${_mpps}" "sensitivity_diff" "<=" "1e-9" --gate "KILL-FREEPERIOD"
+  e2e_metric "max_planar_clock_forced_det" "${_mpcd}" "determinant" "<=" "1e-12" --gate "KILL-FREEPERIOD"
+  e2e_metric "rimless_closed_form_error" "${_rcf}" "multiplier_diff" "<=" "1e-9" --gate "KILL-FREEPERIOD"
+  e2e_metric "compass_max_ref_disagreement" "${_cmr}" "multiplier_diff" "<=" "1e-6" --gate "KILL-FREEPERIOD"
 fi
+
+# ---------------------------------------------------------------------------
+# Step 4: Negative controls (always verified via e2e_expect_caught)
+# ---------------------------------------------------------------------------
+e2e_step "negative_controls" "Verify omit-saltation and clock-forced-fold negative controls are caught"
+
+CONTROLS_PY="${SCRATCH}/check_free_period_controls.py"
+cat >"${CONTROLS_PY}" <<'PY'
+import sys
+
+import free_period_pilot as fp
+
+mode = sys.argv[1]
+if mode == "omit_saltation":
+    rw = fp.run_rimless_wheel(omit_saltation=True)
+    dis = float(rw["form_disagreement"])
+    print(f"CONTROL mode={mode} form_disagreement={dis:.6e}")
+    assert dis <= 1e-6, f"KILL-FREEPERIOD caught omit_saltation form_disagreement={dis:.6e} > 1e-6"
+elif mode == "clock_forced_fold":
+    pl = fp.run_planar_case(1.0)
+    det_val = abs(float(pl["clock_forced_det_I_minus_M"]))
+    print(f"CONTROL mode={mode} abs_det_I_minus_M={det_val:.6e}")
+    assert det_val > 1e-6, f"KILL-FREEPERIOD caught singular clock-forced I-M det={det_val:.6e}"
+else:
+    raise SystemExit(f"unknown control mode: {mode}")
+PY
+
+e2e_expect_caught "plant_omit_saltation" --gate "KILL-FREEPERIOD" -- \
+  env "PYTHONPATH=${E2E_REPO_ROOT}/tools/pilots/free_period" \
+  python3 "${CONTROLS_PY}" "omit_saltation"
+e2e_expect_caught "plant_clock_forced_fold" --gate "KILL-FREEPERIOD" -- \
+  env "PYTHONPATH=${E2E_REPO_ROOT}/tools/pilots/free_period" \
+  python3 "${CONTROLS_PY}" "clock_forced_fold"
+e2e_metric "pilot_free_period_controls_caught" "2" "controls" "==" "2" --gate "KILL-FREEPERIOD"

@@ -4,11 +4,14 @@
 # End-to-end verification of PILOT-C-33 (bead N19b-25, KILL-FCLEAR, C-33, KA-448, KA-449,
 # KA-451, CX-193, CX-194):
 #   1. Verifies PILOT-C-33 registration precedes results and frozen protocol BLAKE3 matches.
-#   2. Runs unit tests in tools/pilots/clearance/ (8/8).
-#   3. Runs clearance_pilot.py across all 5 fixtures at both resolutions, logs per-fixture
+#   2. Runs unit tests in tools/pilots/clearance/ (10/10).
+#   3. Runs clearance_pilot.py across all 10 cases at both resolutions, logs per-fixture
 #      false_witnesses, false_cuts, unresolved_share, band_m, compares deterministic digest
-#      against the registered receipt (when recorded), and verifies falsifier-rejected verdict.
-#   4. Exercises both negative controls via --verify-plants (omit-heading-term, omit-cell-error-e).
+#      against the registered receipt (when recorded), emits structured metrics, and verifies
+#      falsifier-rejected verdict (failing with plant-named assert under --verify-plants).
+#   4. Runs both negative controls via e2e_expect_caught (omit-heading-term on the rotating
+#      rectangle corner fixture; omit-cell-error-e on the doorway fixture) so KILL-FCLEAR
+#      always carries caught controls on positive runs as well as planted runs.
 #
 # Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
 
@@ -19,12 +22,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "${SCRIPT_DIR}/lib.sh"
 
 e2e_init "pilot_clearance" "N19b-25" "$@"
-e2e_gate "KILL-FCLEAR"
 
 if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   printf '[dry-run] pilot_clearance.sh\n'
   exit 77
 fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+e2e_gate "KILL-FCLEAR"
 
 PROTO_PATH="${E2E_REPO_ROOT}/docs/pilots/clearance-complexes.md"
 PILOTS_TOML="${E2E_REPO_ROOT}/crates/frob-conformance/registry/pilots.toml"
@@ -32,11 +37,17 @@ PILOT_PY="${E2E_REPO_ROOT}/tools/pilots/clearance/clearance_pilot.py"
 SCRATCH="${E2E_WORK_DIR}/scratch_clearance"
 mkdir -p "${SCRATCH}"
 
+ACTIVE_PLANT=""
 ACTIVE_VARIANT="none"
+PLANT_TAG=""
 if e2e_plant "omit-heading-term"; then
+  ACTIVE_PLANT="omit-heading-term"
   ACTIVE_VARIANT="omit_heading_term"
+  PLANT_TAG="omit-heading-term:"
 elif e2e_plant "omit-cell-error-e"; then
+  ACTIVE_PLANT="omit-cell-error-e"
   ACTIVE_VARIANT="omit_cell_error_e"
+  PLANT_TAG="omit-cell-error-e:"
 fi
 
 # ---------------------------------------------------------------------------
@@ -162,6 +173,7 @@ PY
   fi
 fi
 
+METRICS_TSV="${SCRATCH}/clearance_metrics_${ACTIVE_VARIANT}.tsv"
 AUDIT_PY="${SCRATCH}/audit_clearance.py"
 cat >"${AUDIT_PY}" <<'PY'
 import json
@@ -170,17 +182,25 @@ from pathlib import Path
 
 doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 expected_verdict = sys.argv[2]
+metrics_tsv = Path(sys.argv[3])
 
 false_w = int(doc["total_false_witnesses"])
 false_c = int(doc["total_false_cuts"])
 unknown_o = int(doc["total_unknown_oracles"])
 unverified_c = int(doc["total_unverified_cuts"])
 unresolved = doc["home_unresolved_share"]
+unres_default = float(unresolved["default"])
+unres_fine = float(unresolved["fine"])
+
+metrics_tsv.write_text(
+    f"{false_w}\t{false_c}\t{unknown_o}\t{unverified_c}\t{unres_default:.6f}\t{unres_fine:.6f}\n",
+    encoding="utf-8",
+)
 print(
     f"PILOT_SUMMARY verdict={doc['verdict']} false_witnesses={false_w} "
     f"false_cuts={false_c} unknown_oracles={unknown_o} unverified_cuts={unverified_c} "
-    f"unresolved_default={unresolved.get('default')} "
-    f"unresolved_fine={unresolved.get('fine')} planted_wall_flipped={doc['planted_wall_flipped']}"
+    f"unresolved_default={unres_default:.6f} "
+    f"unresolved_fine={unres_fine:.6f} planted_wall_flipped={doc['planted_wall_flipped']}"
 )
 for case in doc["cases"]:
     for pr in case["per_resolution"]:
@@ -206,19 +226,73 @@ if expected_verdict == "falsifier-rejected":
             assert case["oracle_exclusion_verified"] is True, f"unverified exclusion for {case['name']}"
 PY
 
-if [ "${ACTIVE_VARIANT}" = "omit_cell_error_e" ]; then
-  # Negative control must fail falsifier (trigger non-zero false witnesses)
-  e2e_expect_caught --name "audit_omit_cell_error_e" --gate "KILL-FCLEAR" -- \
-    python3 "${AUDIT_PY}" "${OUT_JSON}" "falsifier-rejected"
-elif [ "${ACTIVE_VARIANT}" = "omit_heading_term" ]; then
-  e2e_expect_caught --name "audit_omit_heading_term" --gate "KILL-FCLEAR" -- \
-    env "PYTHONPATH=${E2E_REPO_ROOT}/tools/pilots/clearance" \
-    python3 -c "import math, clearance_pilot as cp
-obs = cp.corner_obstacles(0.90)
-r = cp.classify_fixture(bounds=(-1.5,-0.05,1.0,1.9), delta_m=0.0125, headings=32, length_m=1.18, width_m=0.60, obstacles=obs, start=(-1.1,0.45,0.0), goal=(0.45,1.50,0.5*math.pi), variant='omit_heading_term')
-fw, cfg = cp.verify_witness_exact_collision_free(r, 1.18, 0.60, obs)
-assert fw == 0, f'caught false witness {cfg}'"
-else
-  e2e_cmd --name "audit_clearance_report" -- python3 "${AUDIT_PY}" "${OUT_JSON}" "falsifier-rejected"
-  e2e_assert_eq "audit_clearance_report_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FCLEAR"
+e2e_cmd --name "audit_clearance_report" --expect-exit "0,1" -- \
+  python3 "${AUDIT_PY}" "${OUT_JSON}" "falsifier-rejected" "${METRICS_TSV}"
+e2e_assert_eq "${PLANT_TAG}audit_clearance_report_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FCLEAR"
+
+if [ -z "${ACTIVE_PLANT}" ]; then
+  IFS=$'\t' read -r _fw _fc _uo _uc _ud _uf < "${METRICS_TSV}"
+  e2e_metric "total_false_witnesses" "${_fw}" "witnesses" "==" "0" --gate "KILL-FCLEAR"
+  e2e_metric "total_false_cuts" "${_fc}" "cuts" "==" "0" --gate "KILL-FCLEAR"
+  e2e_metric "total_unknown_oracles" "${_uo}" "cases" "==" "0" --gate "KILL-FCLEAR"
+  e2e_metric "total_unverified_cuts" "${_uc}" "cuts" "==" "0" --gate "KILL-FCLEAR"
+  e2e_metric "home_unresolved_share_default" "${_ud}" "fraction"
+  e2e_metric "home_unresolved_share_fine" "${_uf}" "fraction"
 fi
+
+# ---------------------------------------------------------------------------
+# Step 4: Negative controls (always verified via e2e_expect_caught)
+# ---------------------------------------------------------------------------
+e2e_step "negative_controls" "Verify omit-heading-term and omit-cell-error-e negative controls are caught"
+
+CONTROLS_PY="${SCRATCH}/check_clearance_controls.py"
+cat >"${CONTROLS_PY}" <<'PY'
+import math
+import sys
+
+import clearance_pilot as cp
+
+mode = sys.argv[1]
+if mode == "omit_heading_term":
+    obs = cp.corner_obstacles(0.90)
+    res = cp.classify_fixture(
+        bounds=(-1.5, -0.05, 1.0, 1.9),
+        delta_m=0.0125,
+        headings=32,
+        length_m=1.18,
+        width_m=0.60,
+        obstacles=obs,
+        start=(-1.1, 0.45, 0.0),
+        goal=(0.45, 1.50, 0.5 * math.pi),
+        variant="omit_heading_term",
+    )
+    fw, cfg = cp.verify_witness_exact_collision_free(res, 1.18, 0.60, obs)
+    print(f"CONTROL mode={mode} verdict={res['verdict']} false_witnesses={fw} first_offense={cfg}")
+    assert fw == 0, f"KILL-FCLEAR caught omit_heading_term false witnesses={fw} first_offense={cfg}"
+elif mode == "omit_cell_error_e":
+    obs = cp.doorway_obstacles(0.52)
+    res = cp.classify_fixture(
+        bounds=(-0.75, -0.55, 0.75, 0.55),
+        delta_m=0.0125,
+        headings=128,
+        length_m=0.64,
+        width_m=0.48,
+        obstacles=obs,
+        start=(-0.45, 0.0, 0.0),
+        goal=(0.45, 0.0, 0.0),
+        variant="omit_cell_error_e",
+    )
+    fw, cfg = cp.verify_witness_exact_collision_free(res, 0.64, 0.48, obs)
+    print(f"CONTROL mode={mode} verdict={res['verdict']} false_witnesses={fw} first_offense={cfg}")
+    assert fw == 0, f"KILL-FCLEAR caught omit_cell_error_e false witnesses={fw} first_offense={cfg}"
+else:
+    raise SystemExit(f"unknown control mode: {mode}")
+PY
+
+e2e_expect_caught "plant_omit_heading_term" --gate "KILL-FCLEAR" -- \
+  env "PYTHONPATH=${E2E_REPO_ROOT}/tools/pilots/clearance" \
+  python3 "${CONTROLS_PY}" "omit_heading_term"
+e2e_expect_caught "plant_omit_cell_error_e" --gate "KILL-FCLEAR" -- \
+  env "PYTHONPATH=${E2E_REPO_ROOT}/tools/pilots/clearance" \
+  python3 "${CONTROLS_PY}" "omit_cell_error_e"
+e2e_metric "pilot_clearance_controls_caught" "2" "controls" "==" "2" --gate "KILL-FCLEAR"

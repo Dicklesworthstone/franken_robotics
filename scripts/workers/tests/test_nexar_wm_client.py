@@ -407,10 +407,10 @@ class WorkerClientTests(ClientTestCase):
             pid_file = scratch / 'descendant.pid'
             tmp_file = scratch / 'descendant.pid.tmp'
             child_code = (
-                'import os, signal, sys, time; '
+                'import os, pathlib, signal, sys, time; '
                 'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
                 'tmp, dst = sys.argv[1], sys.argv[2]; '
-                'open(tmp, "w").write(str(os.getpid())); '
+                'pathlib.Path(tmp).write_text(str(os.getpid()), encoding="utf-8"); '
                 'os.replace(tmp, dst); '
                 'time.sleep(30)'
             )

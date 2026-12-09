@@ -341,7 +341,42 @@ fn audit_e2e_script(
                     }
                 }
             }
-            "e2e_expect_caught" | "e2e_expect_refusal" => {
+            "e2e_expect_caught" => {
+                let Some(sep) = args.iter().position(|t| t == "--") else {
+                    errors.push(format!(
+                        "{script_name}:{lineno}: e2e_expect_caught missing `--` separator before command"
+                    ));
+                    continue;
+                };
+                if sep == 0 || args[0].starts_with('-') {
+                    errors.push(format!(
+                        "{script_name}:{lineno}: e2e_expect_caught requires positional `<control>` before options (got `{}`)",
+                        args.first().map_or("<missing>", String::as_str)
+                    ));
+                    continue;
+                }
+                let opts = &args[1..sep];
+                let mut i = 0;
+                while i < opts.len() {
+                    if (matches!(
+                        opts[i].as_str(),
+                        "--gate" | "--nc" | "--cx" | "--ka" | "--mr"
+                    ) || opts[i].starts_with('$'))
+                        && i + 1 < opts.len()
+                    {
+                        i += 2;
+                    } else if opts[i].starts_with('$') {
+                        i += 1;
+                    } else {
+                        errors.push(format!(
+                            "{script_name}:{lineno}: e2e_expect_caught unexpected option `{}` before `--` (allowed: --gate/--nc/--cx/--ka/--mr <v>)",
+                            opts[i]
+                        ));
+                        break;
+                    }
+                }
+            }
+            "e2e_expect_refusal" => {
                 if !args.iter().any(|t| t == "--") {
                     errors.push(format!(
                         "{script_name}:{lineno}: {cmd} missing `--` separator before command"
@@ -382,6 +417,8 @@ e2e_assert_contains \"out\" \"needle\"
 e2e_cmd --name \"stdin_program\" -- python3 - <<'PY'
 print(1)
 PY
+e2e_expect_caught --name \"bad_flag\" --gate \"KILL-TEST\" -- false
+e2e_expect_caught \"ok_ctrl\" --unknown \"val\" -- false
 ";
     let planted_errs = audit_e2e_script("planted.sh", planted_bad, &defined);
     assert!(
@@ -413,6 +450,18 @@ PY
             .iter()
             .any(|e| e.contains("planted.sh:8:") && e.contains("here-document")),
         "must catch an e2e_cmd fed by a here-document: {planted_errs:?}"
+    );
+    assert!(
+        planted_errs
+            .iter()
+            .any(|e| e.contains("e2e_expect_caught requires positional `<control>`")),
+        "must catch e2e_expect_caught --name: {planted_errs:?}"
+    );
+    assert!(
+        planted_errs
+            .iter()
+            .any(|e| e.contains("e2e_expect_caught unexpected option `--unknown`")),
+        "must catch e2e_expect_caught invalid option: {planted_errs:?}"
     );
 
     // Every real script under scripts/e2e/*.sh must conform.

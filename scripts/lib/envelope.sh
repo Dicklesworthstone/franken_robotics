@@ -1083,6 +1083,7 @@ def pgrp_rss_and_alive(pgid, timeout_s=1.0):
 def kill_owned_pgrp(pgid, proc_ref=None, grace_s=0.35):
     if pgid <= 1 or pgid == my_pgid:
         return
+    pgrp_denied = False
     try:
         os.killpg(pgid, signal.SIGTERM)
     except ProcessLookupError:
@@ -1090,6 +1091,7 @@ def kill_owned_pgrp(pgid, proc_ref=None, grace_s=0.35):
             proc_ref.poll()
         return
     except PermissionError:
+        pgrp_denied = True
         if proc_ref is not None and proc_ref.poll() is None:
             try:
                 proc_ref.send_signal(signal.SIGTERM)
@@ -1099,17 +1101,32 @@ def kill_owned_pgrp(pgid, proc_ref=None, grace_s=0.35):
             return
     deadline = time.monotonic() + grace_s
     while time.monotonic() < deadline:
-        if proc_ref is not None:
-            proc_ref.poll()
-        try:
-            os.killpg(pgid, 0)
-        except (ProcessLookupError, PermissionError):
-            return
+        proc_exited = proc_ref is not None and proc_ref.poll() is not None
+        if pgrp_denied:
+            if proc_ref is None or proc_exited:
+                return
+        else:
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                return
+            except PermissionError:
+                pgrp_denied = True
+                if proc_ref is None or proc_exited:
+                    return
         time.sleep(0.02)
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
+    if not pgrp_denied:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            pgrp_denied = True
+    if pgrp_denied and proc_ref is not None and proc_ref.poll() is None:
+        try:
+            proc_ref.kill()
+        except OSError:
+            pass
     if proc_ref is not None:
         try:
             proc_ref.wait(timeout=0.2)

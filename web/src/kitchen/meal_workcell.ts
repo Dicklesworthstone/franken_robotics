@@ -2634,8 +2634,12 @@ export class MealWorkcell {
       {pose: (id, f) => this.crew.previewFraction(id, this.pending.find(p => p.staff_id === id)?.dt_s === 0 ? 0 : f),
        physical: people => this.props.physical(this.batch!, people),
        priorWork: prior,
-       waitingForPeer: id => this.traffic?.waitingForSeparation(id) && this.traffic.current(id)?.state === "hold"
-         ? this.traffic.current(id)?.waitFor ?? undefined : undefined,
+       waitingForPeer: id => {
+         const plan = this.traffic?.current(id);
+         if (plan?.state !== "hold" || !this.traffic?.waitingForSeparation(id)) return;
+         const robot = a.robots.find(r => r.id === id);
+         if (robot?.payload || !this.batch!.assignments.has(id) && !this.releasing.has(id)) return plan.waitFor ?? undefined;
+       },
        workArm: id => this.batch!.assignments.has(id) || this.releasing.has(id)},
     );
     for (const [id, checkpoint] of prior) cad.restoreWorkGrip(id, checkpoint, accepted.get(id) ?? 0);

@@ -605,7 +605,7 @@ export class MealTraffic {
     const order = [...this.tracks.values()].filter(t => seen.has(t.agent.id)).sort((x, y) => (x.agent.id < y.agent.id ? -1 : 1));
     const handled = new Set<string>();
     for (const cook of order) {
-      const peer = this.retreatFromStalledRobot(cook, blockers.get(cook.agent.id));
+      const peer = this.retreatFromStalledRobot(cook, blockers);
       if (peer) {
         handled.add(cook.agent.id);
         handled.add(peer.agent.id);
@@ -1050,24 +1050,32 @@ export class MealTraffic {
   /** A commanded robot retreat may be pinned at a table corner. If the actual
    * contact persists without chassis progress, let the cook back off along
    * their side of that normal, with the parked robot holding its pose. */
-  private retreatFromStalledRobot(cook: Track, blocked: TrafficBlocker | undefined) {
+  private retreatFromStalledRobot(cook: Track, blockers: ReadonlyMap<string, TrafficBlocker>) {
     const peerId = cook.plan?.waitFor, robot = peerId ? this.tracks.get(peerId) : undefined;
+    const blocked = blockers.get(cook.agent.id), robotBlock = peerId ? blockers.get(peerId) : undefined;
     const away = peerId && blocked?.away?.[peerId];
-    if (cook.agent.kind !== "person" || cook.agent.activity !== "crossing" || cook.plan?.state !== "hold" ||
+    // Two mutually yielding actors may both lose their entire step. Give the
+    // cook a single outward route only when the unladen robot is actually stopped.
+    const bothStopped = cook.plan?.state === "yield" && robot?.plan?.state === "yield" &&
+      robot.speed === 0 && !robot.agent.carrying_kg && blocked?.fraction === 0 &&
+      robotBlock?.fraction === 0 && robotBlock.agents.includes(cook.agent.id);
+    if (cook.agent.kind !== "person" || cook.agent.activity !== "crossing" || (cook.plan?.state !== "hold" && !bothStopped) ||
         !robot || robot.agent.kind !== "robot" || robot.agent.activity !== "idle" ||
         !this.givingWayTo(robot, cook) || !blocked || blocked.fraction >= .98 || !away) {
       cook.blockedYield = undefined;
       return;
     }
     const [x,y] = robot.agent.position, last = cook.blockedYield;
-    if (!last || last.peer !== robot.agent.id || Math.hypot(x-last.at[0], y-last.at[1]) > STALL_PROGRESS_M) {
-      cook.blockedYield = {peer: robot.agent.id, at: [x,y], since: this.time};
-      return;
+    if (!bothStopped) {
+      if (!last || last.peer !== robot.agent.id || Math.hypot(x-last.at[0], y-last.at[1]) > STALL_PROGRESS_M) {
+        cook.blockedYield = {peer: robot.agent.id, at: [x,y], since: this.time};
+        return;
+      }
+      if (this.time - last.since < TRAFFIC_STALL_S) return;
     }
-    if (this.time - last.since < TRAFFIC_STALL_S) return;
     const back = this.stepBack(cook, robot, away, true);
     if (!back) return;
-    this.setPlan(cook, "yield", back, robot.agent.id, `back off stopped ${robot.agent.id}`, cook.agent.yaw);
+    this.setPlan(cook, bothStopped ? "make-way" : "yield", back, robot.agent.id, `back off stopped ${robot.agent.id}`, cook.agent.yaw);
     this.setPlan(robot, "hold", [robot.agent.position], cook.agent.id, `wait for ${cook.agent.id} to separate`, robot.agent.yaw);
     cook.blockedYield = undefined;
     return robot;

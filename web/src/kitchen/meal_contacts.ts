@@ -487,10 +487,11 @@ export class ServiceContacts {
           const actor = this.last!.agents.get(id);
           if (!actor || scale.get(id) === 0 || actor.fraction >= 1) return false;
           if (actor.fraction > 0) return true;
-          // The loaded chassis is yielding. Keep the actual stopped motor configuration
-          // and sweep its colleague's step again against every stationary link and the pan.
+          // Keep the yielding chassis at its accepted motors and sweep its
+          // colleague's step again against every link and any carried vessel.
           const robot = from.robots.find(r => r.id === id);
-          const peer = robot?.payload && refit?.waitingForPeer?.(id);
+          const stopped = robot && robot.velocity.linear_mps.every(v => v === 0) && robot.velocity.angular_rps.every(v => v === 0);
+          const peer = (robot?.payload || stopped) && refit?.waitingForPeer?.(id);
           return Boolean(peer && actor.contacts.some(c => c.a.agent === peer || c.b.agent === peer));
         });
         if (!partial.length) break;

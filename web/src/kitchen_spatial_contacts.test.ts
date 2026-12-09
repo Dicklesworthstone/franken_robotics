@@ -10,9 +10,11 @@ import {addPack, meshesReady, solid} from './figures/three-kit';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {KitchenCadFleet} from './kitchen/body_mesh';
 import {KitchenStaffCrew, parseStaffManifest, type StaffDispatch, type StaffRoot} from './kitchen/kitchen_staff';
-import {CommissaryFleetController, type RobotPacket} from './kitchen/lie_fleet';
+import {CommissaryFleetController, manifestFromKitchenFiles, type RobotPacket} from './kitchen/lie_fleet';
 import {handModel} from './kitchen/staff_hand_contacts';
 import {ServiceContacts, visibleSolids} from './kitchen/meal_contacts';
+import {KitchenWalkMap} from './kitchen/meal_navigation';
+import {MealTraffic, staffTrafficAgent, trafficBlockers, trafficDispatch, type TrafficAgent, type TrafficPlan} from './kitchen/meal_traffic';
 import {MealProps} from './kitchen/meal_props';
 import {mealStations, type FixtureRow} from './kitchen/meal_service';
 import {
@@ -2280,6 +2282,7 @@ async function surveyedFacet(fixture: string, shape: number) {
 // and proposed robot packets, the P95 gait state and the accepted finger poses.
 // Refit each solid from the production model before measuring its separation.
 type WorkerEgressCapture = {
+  toeTraffic: [string, {agent: TrafficAgent; plan: TrafficPlan}][];
   wrist: {robot: LinkPackets; staff: {root: StaffRoot; volumes: StaffVolume[]; hands: Record<string, RigidPose>}};
   toe: {robot: LinkPackets; cook: {state: {root: StaffRoot}; dispatch: StaffDispatch}; normal: Vec3};
 };
@@ -2414,6 +2417,91 @@ test('the captured P95 cook takes a clear facing-held step past the Optimus toe 
       expect(clipped).toBe(true);
       expect(miss).toBeGreaterThan(.24);
     }
+  }
+}, 45000);
+
+test('mutually blocked cook and parked robot get one physically clear departure at both service clocks', async () => {
+  const {toe, toeTraffic} = await workerCapture.json() as WorkerEgressCapture;
+  const staff = parseStaffManifest(await Bun.file(new URL('../static/kitchen/staff/staff_rig_manifest.json', import.meta.url)).json());
+  const metadata = await Bun.file(new URL(`${asset}.site_metadata.json`, import.meta.url)).json();
+  const map = manifestFromKitchenFiles(metadata, manifest);
+  const walk = new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, .30, 1.85);
+  const actors = toeTraffic.map(([, record]) => record.agent);
+  function recordedTraffic() {
+    const traffic = new MealTraffic(walk, map.room_width_m, map.room_depth_m);
+    traffic.observe(0, actors);
+    for (const [id, {plan}] of toeTraffic) {
+      const track = traffic['tracks'].get(id)!;
+      Object.assign(track, {plan: structuredClone(plan), goal: plan.goal, goalYaw: plan.goalYaw, revision: plan.revision});
+    }
+    return traffic;
+  }
+  const fleet = new CommissaryFleetController(map, 'service').snapshot();
+  const robotId = toe.robot.from.id, cook = toe.cook.dispatch.staff_id, at = toe.cook.state.root;
+  const from = {...fleet, robots: [toe.robot.from], focal_robot: robotId};
+  const toward = {...from, robots: [toe.robot.to]};
+  const tableId = 'fx_preptable_prep_4', table = await surveyedFixture(tableId);
+  for (const hz of [30, 32]) {
+    const cad = new KitchenCadFleet(), crew = new KitchenStaffCrew(staff), contacts = new ServiceContacts(new Group());
+    contacts.world.addFixture(tableId, table.map(s => ({shape: s.solid})));
+    crew.dispatch({...toe.cook.dispatch, at, preset: 'p95'});
+    Object.assign(crew['members'].get(cook)!, structuredClone(toe.cook));
+    const pose = (packet: typeof from) => cad.sync(packet.robots, robotId, null, false);
+    const refit = {pose: (id: string, f: number) => crew.previewFraction(id, f), physical: () => []};
+    // Replay the original 30 Hz incoming motor/gait pair before asking for a new duty.
+    contacts.resolve(cad, from, toward, crew.propose(1 / 30), pose, [], new Map(), 1 / 30, [], undefined, refit);
+    const initial = trafficBlockers(contacts.last);
+    expect(initial.get(cook)).toMatchObject({fraction: 0, agents: [robotId]});
+    expect(initial.get(robotId)).toMatchObject({fraction: 0, agents: [cook]});
+    const stopped = contacts.last!.agents.get(robotId)!;
+    expect(stopped.contacts.some(c => c.a.link === 'left.toe' && c.b.link === 'foot_L' ||
+      c.b.link === 'left.toe' && c.a.link === 'foot_L')).toBe(true);
+
+    const oneSided = new Map(initial);
+    oneSided.set(robotId, {...initial.get(robotId)!, fraction: .2});
+    const moving = recordedTraffic();
+    moving.observe(1 / hz, actors, oneSided);
+    expect(moving.current(cook)?.state).not.toBe('make-way');
+    const traffic = recordedTraffic();
+    traffic.observe(1 / hz, actors, initial);
+    const plan = traffic.current(cook)!;
+    expect(plan).toMatchObject({state: 'make-way', waitFor: robotId, facing: at.yaw});
+    expect(traffic.current(robotId)).toMatchObject({state: 'hold', waitFor: cook});
+    const route = trafficDispatch(plan, [at.x, at.y]);
+    const [x, y] = route.stand;
+    crew.dispatch({staff_id: cook, seq: toe.cook.dispatch.seq + 1, preset: 'p95', activity: 'walk',
+      goal: {x, y, yaw: at.yaw}, via: route.via.map(([x, y]) => ({x, y})), walk_facing_rad: route.facing});
+    const shoe = contacts.world.agentSolids(cook).find(s => s.link === 'foot_L')!.solid;
+    const toeSolid = contacts.world.agentSolids(robotId).find(s => s.link === 'left.toe')!.solid;
+    const toePose = contacts.world.committedPose(robotId)!.links['left.toe']!;
+    let remaining = Infinity, gap = 0;
+    const waiting = {...refit, waitingForPeer: (id: string) => traffic.waitingForSeparation(id) ? traffic.current(id)?.waitFor ?? undefined : undefined};
+    for (let step = 0; step < 3 * hz && remaining >= .12; step++) {
+      expect(traffic.waitingForSeparation(robotId)).toBe(true);
+      const proposed = crew.propose(1 / hz), after = step === 0 ? toward : from;
+      if (step === 0) {
+        // Same solids and route, but use the recorded incoming velocity in the
+        // initial packet. A moving chassis cannot claim the stopped-robot yield.
+        const moving = {...from, robots: [{...toe.robot.from, velocity: toe.robot.to.velocity}]};
+        contacts.resolve(cad, moving, after, proposed, pose, [], new Map(), 1 / hz, [], undefined, waiting);
+        expect(contacts.last!.agents.get(cook)!.fraction).toBe(0);
+      }
+      contacts.resolve(cad, from, after, proposed, pose, [], new Map(), 1 / hz, [], undefined, waiting);
+      expect(contacts.last!.agents.get(cook)!.fraction).toBe(1);
+      if (step === 0) {
+        const parked = contacts.last!.agents.get(robotId)!;
+        expect(parked.fraction).toBe(0);
+        expect(parked.root).toEqual(stopped.root);
+      }
+      crew.commitFraction(cook, 1);
+      const frame = crew.frames()[0]!;
+      gap = solidGap(shoe, contacts.world.committedPose(cook)!.links.foot_L!, toeSolid, toePose).gap;
+      expect(gap).toBeGreaterThan(0);
+      remaining = Math.hypot(frame.root.x - x, frame.root.y - y);
+      traffic.observe(1 / hz, actors.map(a => a.id === cook ? staffTrafficAgent(frame, 'crossing') : a), trafficBlockers(contacts.last));
+    }
+    expect(remaining).toBeLessThan(.12);
+    expect(gap).toBeGreaterThan(.20);
   }
 }, 45000);
 

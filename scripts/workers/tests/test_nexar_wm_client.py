@@ -404,12 +404,25 @@ class WorkerClientTests(ClientTestCase):
     def test_exited_worker_with_sigterm_ignoring_descendant_is_reaped_cleanly(self):
         client = self.fault_client("""
             receive()
-            child = subprocess.Popen(
-                [sys.executable, '-c',
-                 'import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)'],
+            pid_file = scratch / 'descendant.pid'
+            tmp_file = scratch / 'descendant.pid.tmp'
+            child_code = (
+                'import os, signal, sys, time; '
+                'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                'tmp, dst = sys.argv[1], sys.argv[2]; '
+                'open(tmp, "w").write(str(os.getpid())); '
+                'os.replace(tmp, dst); '
+                'time.sleep(30)'
+            )
+            subprocess.Popen(
+                [sys.executable, '-c', child_code, str(tmp_file), str(pid_file)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-            (scratch / 'descendant.pid').write_text(str(child.pid))
+            deadline = time.monotonic() + 5.0
+            while not pid_file.exists():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('descendant did not arm SIG_IGN in time')
+                time.sleep(0.005)
             sys.stdout.buffer.write(b'\\x05')
             sys.stdout.buffer.flush()
         """)

@@ -17,11 +17,19 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --platform)
-      PLATFORM="${2:-}"
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+        printf 'tools/browsers/fetch.sh: --platform requires a value\n' >&2
+        exit 2
+      fi
+      PLATFORM="$2"
       shift 2
       ;;
     --lock)
-      LOCK_OVERRIDE="${2:-}"
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+        printf 'tools/browsers/fetch.sh: --lock requires a value\n' >&2
+        exit 2
+      fi
+      LOCK_OVERRIDE="$2"
       shift 2
       ;;
     -h|--help)
@@ -139,6 +147,10 @@ if (!nodeExpected || nodeExpected === 'unavailable') {
   console.error(`invalid sha256 digest for node (${platform}): ${nodeExpected}`);
   process.exit(1);
 } else {
+  if (!fs.existsSync(nodePath)) {
+    console.error(`node binary missing (${platform}): ${nodePath}`);
+    process.exit(1);
+  }
   const nodeActual = sha256File(nodePath);
   if (nodeActual !== nodeExpected) {
     console.error(`hash mismatch for node (${platform}): expected ${nodeExpected}, observed ${nodeActual}`);
@@ -159,6 +171,10 @@ for (const row of rows) {
     unavailable += 1;
     continue;
   }
+  if (row.status !== 'available') {
+    console.error(`invalid status for ${row.name} (${platform}): ${row.status || '<missing>'}`);
+    process.exit(1);
+  }
   if (!row.binary_sha256 || !HEX64.test(row.binary_sha256)) {
     console.error(`invalid binary_sha256 for ${row.name} (${platform}): ${row.binary_sha256 || '<missing>'}`);
     process.exit(1);
@@ -167,7 +183,17 @@ for (const row of rows) {
     console.error(`invalid driver.sha256 for ${row.name} (${platform}): ${row.driver?.sha256 || '<missing>'}`);
     process.exit(1);
   }
-  const cacheDir = path.join(repoRoot, 'target', 'browsers', row.cache_subdir || `${row.name}-${row.version}-${platform}`);
+  const rawSubdir = row.cache_subdir || `${row.name}-${row.version}-${platform}`;
+  if (!/^[A-Za-z0-9._-]+$/.test(rawSubdir) || rawSubdir === '.' || rawSubdir === '..') {
+    console.error(`unsafe cache_subdir for ${row.name} (${platform}): ${rawSubdir}`);
+    process.exit(1);
+  }
+  const browsersRoot = path.resolve(repoRoot, 'target', 'browsers');
+  const cacheDir = path.resolve(browsersRoot, rawSubdir);
+  if (!cacheDir.startsWith(browsersRoot + path.sep)) {
+    console.error(`cache_subdir escapes target/browsers for ${row.name} (${platform}): ${rawSubdir}`);
+    process.exit(1);
+  }
   const manifestPath = path.join(cacheDir, 'verified.json');
   const srcPath = row.binary_path;
 
@@ -184,13 +210,21 @@ for (const row of rows) {
     console.error(`hash mismatch for ${row.name} (${platform}): expected ${row.binary_sha256}, observed ${actualSha}`);
     process.exit(1);
   }
-  const driverPath = nodePath;
+  const driverPath = row.driver?.path || nodePath;
+  if (!fs.existsSync(driverPath)) {
+    console.error(`driver binary missing for ${row.name} (${platform}): ${driverPath}`);
+    process.exit(1);
+  }
   const driverSha = sha256File(driverPath);
-  if (row.driver?.sha256 && driverSha !== row.driver.sha256) {
+  if (driverSha !== row.driver.sha256) {
     console.error(`driver hash mismatch for ${row.name} (${platform}): expected ${row.driver.sha256}, observed ${driverSha}`);
     process.exit(1);
   }
   const verProc = spawnSync(srcPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
+  if (verProc.error || verProc.status !== 0) {
+    console.error(`failed executing ${srcPath} --version: ${verProc.error ? verProc.error.message : `exit ${verProc.status}`}`);
+    process.exit(1);
+  }
   const verOut = (verProc.stdout || '').trim();
   if (row.version && !verOut.includes(row.version)) {
     console.error(`version drift for ${row.name} (${platform}): expected substring ${row.version}, observed ${verOut}`);

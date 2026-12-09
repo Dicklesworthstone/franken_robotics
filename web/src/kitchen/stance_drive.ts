@@ -294,16 +294,15 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
         const stride = foot(u, gait)[0] * next.blend;
         const track = goal.p.dot(lateral);
         let turn = steerSwing(goal.p, stride);
+        // A sidestep can leave the planted ankle off its nominal track. Keep
+        // this phase's gait width between the swing target and that actual ankle.
+        const outward = side === 0 ? -1 : 1, other = chains[1 - side]!;
+        const support = forward(other, from, angles(other, previous), frame()).p.dot(lateral);
+        const nominalSupport = forward(other, to, angles(other, next, true), frame()).p.dot(lateral);
+        const width = outward * (track - nominalSupport);
+        const missing = Math.max(outward * track, outward * support + width) - outward * goal.p.dot(lateral);
+        if (missing > 0) goal.p.addScaledVector(lateral, outward * missing);
         if (kind === "g1") {
-          // The trailing foot in a sidestep must clear the leg that is carrying
-          // weight. Measure the OEM gait's track spacing at this phase against
-          // the accepted support ankle, even when it is off the nominal track.
-          const outward = side === 0 ? -1 : 1, other = chains[1 - side]!;
-          const support = forward(other, from, angles(other, previous), frame()).p.dot(lateral);
-          const nominalSupport = forward(other, to, angles(other, next, true), frame()).p.dot(lateral);
-          const width = outward * (track - nominalSupport);
-          const missing = Math.max(outward * track, outward * support + width) - outward * goal.p.dot(lateral);
-          if (missing > 0) goal.p.addScaledVector(lateral, outward * missing);
           // Use the peak foot speed of this same gait as the limit on a lateral
           // correction. A new turn can move the landing site in one controller
           // tick, but the airborne ankle has to travel there over the swing.
@@ -320,10 +319,9 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
           // its planted shoe. Allow for the lateral sweep of half a stride
           // from landing to midstance when choosing the other shoe's track.
           const halfStanceTurn = Math.min(Math.PI / 2, Math.abs(da / clock) * gait.duty * gait.period / 2);
-          const outward = side === 0 ? -1 : 1;
-          const width = gait.stride / 2 * Math.sin(halfStanceTurn);
-          const missing = width - outward * (goal.p.dot(lateral) - track);
-          if (missing > 0) goal.p.addScaledVector(lateral, outward * missing);
+          const turnWidth = gait.stride / 2 * Math.sin(halfStanceTurn);
+          const turnClearance = turnWidth - outward * (goal.p.dot(lateral) - track);
+          if (turnClearance > 0) goal.p.addScaledVector(lateral, outward * turnClearance);
           // Toe-out remains possible. Pointing the arriving shoe across the
           // other knee would put its flexed shin inside the supporting leg.
           if (outward * turn > 0) turn = 0;

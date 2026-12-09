@@ -57,8 +57,8 @@ const limits = G1_JOINTS.filter(j => j.limit && /_hip_|_knee_|_ankle_/.test(j.na
 // The bounded leg pose solve stops at 10 µm of endpoint error.
 const G1_FLOOR_TOLERANCE_M = 1e-5;
 
-function g1Rig() {
-  const id = "g1-01", cad = new KitchenCadFleet();
+function humanoidRig(kind: "g1" | "optimus") {
+  const id = kind + "-01", cad = new KitchenCadFleet();
   const robot = new CommissaryFleetController(BUILTIN_COMMISSARY, "service").snapshot().robots.find(r => r.id === id)!;
   cad.sync([robot], id, null, false);
   const rig = cad.visuals.get(id)!, def = articulatedRobotDef(id, rig.posed.map(p => p.link));
@@ -87,7 +87,7 @@ function g1Rig() {
 }
 
 test("G1 exchanges support before its loaded leg crosses the other leg during sideways steps and dock turns", () => {
-  const spec = ARCHETYPE_CATALOG.g1!, dt = 1 / 32, rig = g1Rig();
+  const spec = ARCHETYPE_CATALOG.g1!, dt = 1 / 32, rig = humanoidRig("g1");
   for (const [forward, sideSpeed, turn] of [[0, .24, 0], [.10, .24, 1.5]] as const) for (const sign of [-1, 1]) {
     let sample: LegSample = {x:0,y:0,z:0,yaw:0,roll:0,pitch:0,time:0,blend:1,brace:0};
     let previous = rig.pose(sample, 0), closest = Infinity, largestTravel = 0, highestRate = 0, supportTicks = 0;
@@ -127,7 +127,7 @@ test("G1 exchanges support before its loaded leg crosses the other leg during si
 }, 30000);
 
 test("G1 can step clear of the recorded knee-cap contact and still rejects a further inward motion", () => {
-  const rig = g1Rig();
+  const rig = humanoidRig("g1");
   const sample: LegSample = {x:13.57424801996014, y:7.089953813237413, z:-.00017085408812317864,
     yaw:.08639212490264292, roll:-.01617160906426207, pitch:-.004339981767493839, time:6.7406612792056375,
     blend:1, brace:0, angles:{
@@ -155,13 +155,30 @@ test("G1 can step clear of the recorded knee-cap contact and still rejects a fur
   expect(inward.gap("left.knee", 0, "right.hip.yaw", 1)).toBeLessThan(-.00005);
   const stopped = rig.sweep(start, inward);
   expect(stopped.fraction).toBeLessThan(.01);
-  expect(stopped.contacts.some(c => [c.a,c.b].some(s => "link" in s && s.link === "left.knee" && s.shape === 0)
+  // The captured pose already has both OEM shoes in contact. They stop the full rig first.
+  expect(start.gap("left.ankle.roll", 0, "right.ankle.roll", 0)).toBeLessThan(-.002);
+  expect(stopped.contacts.some(c => c.toi === 0 && [c.a,c.b].some(s => "link" in s && s.link === "left.ankle.roll" && s.shape === 0)
+    && [c.a,c.b].some(s => "link" in s && s.link === "right.ankle.roll" && s.shape === 0))).toBe(true);
+  // Level the planted sole and pitch the airborne ankle. Neither change moves the knee relative to the hip.
+  const clearShoes = {...sample, z:sample.z - start.soles.left.floorGapM,
+    angles:{...sample.angles, "right.ankle.pitch":sample.angles!["right.ankle.pitch"]! + .1}};
+  const beforeKnee = rig.pose(clearShoes, 6562);
+  const afterKnee = rig.pose({...clearShoes,
+    angles:{...clearShoes.angles, "left.hip.roll":sample.angles!["left.hip.roll"]! - .00025}}, 6563);
+  expect(beforeKnee.soles.left.floorGapM).toBeCloseTo(0, 7);
+  expect(beforeKnee.soles.right.floorGapM).toBeGreaterThan(.03);
+  expect(beforeKnee.gap("left.ankle.roll", 0, "right.ankle.roll", 0)).toBeGreaterThan(.0015);
+  expect(beforeKnee.gap("left.knee", 0, "right.hip.yaw", 1)).toBeCloseTo(start.gap("left.knee", 0, "right.hip.yaw", 1), 10);
+  expect(afterKnee.gap("left.knee", 0, "right.hip.yaw", 1)).toBeLessThan(-.00005);
+  const kneeStop = rig.sweep(beforeKnee, afterKnee);
+  expect(kneeStop.fraction).toBe(0);
+  expect(kneeStop.contacts.some(c => c.toi === 0 && [c.a,c.b].some(s => "link" in s && s.link === "left.knee" && s.shape === 0)
     && [c.a,c.b].some(s => "link" in s && s.link === "right.hip.yaw" && s.shape === 1))).toBe(true);
   rig.dispose();
 });
 
 test("G1's free rubber hand clears the abducted thigh in the raw kettle approach", () => {
-  const rig = g1Rig();
+  const rig = humanoidRig("g1");
   // Accepted no-input shift, where the full hand and thigh had a 2.48 nm gap.
   const pose = rig.pose({x: 12.003031699167856, y: 8.003720454000685, z: -.0007213459633592722,
     yaw: -.7978283365080365, roll: -.019323830068968206, pitch: -.02071585588188185, time: 6.636265825953347,
@@ -172,6 +189,48 @@ test("G1's free rubber hand clears the abducted thigh in the raw kettle approach
       "right.knee": -1.11296425188295, "right.ankle.pitch": .5488210630777515, "right.ankle.roll": .08082269470178227,
     }}, 6560);
   expect(pose.gap("right.hand", 0, "right.hip.yaw", 0)).toBeGreaterThan(.025);
+  rig.dispose();
+});
+
+test("the loaded Optimus separates its real shoes during the lateral board approach", () => {
+  // Mixed cold-storage run, tick 8304. The accepted pose reached the first contact between the two shoe soles.
+  const sample: LegSample = {
+    x: 1.4294524396083, y: 13.1676169929324, z: -.0000893426668622, yaw: 1.56794716974233,
+    roll: .02245097679275, pitch: -.00422818870058, time: 69.213494185117, blend: .79404780818467, brace: 0,
+    angles: {
+      "left.hip.yaw": .005573463843903, "left.hip.roll": .017061046501585, "left.hip.pitch": .487665664921634,
+      "left.knee": -.677125568522256, "left.ankle.pitch": .281237933175631, "left.ankle.roll": -.017086328411141,
+      "right.hip.yaw": -.095043092181316, "right.hip.roll": .158123132585711, "right.hip.pitch": .225198076072357,
+      "right.knee": -.499768892900704, "right.ankle.pitch": .276055294249374, "right.ankle.roll": -.157786224590677,
+    },
+  };
+  const rig = humanoidRig("optimus"), spec = ARCHETYPE_CATALOG.optimus!;
+  const from = rig.pose(sample, 8304);
+  const gapBefore = from.gap("left.ankle.roll", 0, "right.ankle.roll", 0);
+  expect(gapBefore).toBeCloseTo(2.10729e-9, 12);
+  for (const dt of [1 / 30, 1 / 32]) {
+    const speed = .25;
+    const next = {...sample,
+      x: sample.x + dt * speed * Math.sin(sample.yaw),
+      y: sample.y - dt * speed * Math.cos(sample.yaw),
+      time: sample.time + dt * gaitGroundRate(spec, speed, 0) / spec.nominal_speed_mps,
+    };
+    const motors = driveStance("optimus", sample, next, dt, false);
+    let previous = from, previousGap = gapBefore;
+    for (let step = 1; step <= 8; step++) {
+      const fraction = step / 8;
+      const angles = Object.fromEntries(Object.entries(sample.angles!).map(([name, old]) =>
+        [name, old + fraction * (motors[name]! - old)]));
+      const pose = rig.pose({...sample, angles, x: sample.x + fraction * (next.x - sample.x),
+        y: sample.y + fraction * (next.y - sample.y), time: sample.time + fraction * (next.time - sample.time)}, 8304 + step);
+      const gap = pose.gap("left.ankle.roll", 0, "right.ankle.roll", 0);
+      expect(gap).toBeGreaterThan(previousGap);
+      expect(rig.sweep(previous, pose).fraction).toBe(1);
+      previous = pose;
+      previousGap = gap;
+    }
+    expect(previousGap).toBeGreaterThan(.02);
+  }
   rig.dispose();
 });
 

@@ -411,6 +411,10 @@ fn crawl_swing(lift: [f64; 3], target: [f64; 2], t: f64, ground: f64, hz: f64) -
 
 const CRAWL_SWING_S: f64 = 0.4;
 
+/// How long the arm-dog's feet are still before its height is taken to hold under a working arm, and before it counts
+/// as settled [s]: its body dips under each crawl step and is still rising when the last one ends.
+const QUAD_HEIGHT_SETTLE_S: f64 = 0.5;
+
 /// Creep order: hind left, fore left, hind right, fore right (feet are fore left, fore right, hind left, hind right).
 const CREEP: [usize; 4] = [2, 0, 3, 1];
 
@@ -2061,10 +2065,16 @@ impl Controller {
                     self.arm_hold = None;
                     self.hold_pt = None;
                 } else {
-                    // Its height is where it stood when the arm began (it begins standing, done stepping): held at a
-                    // height learnt standing, it stood 6 cm above its figure's and reached from there; left to the
-                    // centre of mass, it rode up and down 10 cm under the arm.
-                    let a = *self.arm_hold.get_or_insert(base_pos);
+                    // Its height is where it stood once its feet had been still half a second (the arm begins standing,
+                    // done stepping): held at a height learnt standing, it stood 6 cm above its figure's and reached from
+                    // there; left to the centre of mass, it rode up and down 10 cm under the arm; taken the moment its
+                    // last crawl step ended, it was held 2.3 cm low, still rising, and its wrist met the stock base's rim.
+                    // Until then its height is the centre of mass's, as standing.
+                    let a = if self.planted_t >= QUAD_HEIGHT_SETTLE_S {
+                        *self.arm_hold.get_or_insert(base_pos)
+                    } else {
+                        [base_pos[0], base_pos[1], f64::NAN]
+                    };
                     let target = match self.quad_rest {
                         Some(r) => {
                             let o = mv(&rz(base_yaw), [r[0], r[1], 0.0]);
@@ -2077,7 +2087,7 @@ impl Controller {
                     acc = [
                         25.0 * (h[0] - base_pos[0]) - 10.0 * v[0],
                         25.0 * (h[1] - base_pos[1]) - 10.0 * v[1],
-                        120.0 * (h[2] - base_pos[2]) - 22.0 * v[2],
+                        if h[2].is_finite() { 120.0 * (h[2] - base_pos[2]) - 22.0 * v[2] } else { acc[2] },
                     ];
                     pelvis_hold = Some(h);
                 }
@@ -2259,9 +2269,10 @@ impl Controller {
             Gait::Biped(g) => g.step.is_none() && !g.dock_wanted,
             Gait::Quad(g) => g.step.is_none() && g.crawl.is_none(),
         };
+        let height_still = self.kind != Kind::Quadruped || self.planted_t >= QUAD_HEIGHT_SETTLE_S;
         if !gait_still {
             self.settled = false;
-        } else if self.yaw_left < 0.006 {
+        } else if self.yaw_left < 0.006 && height_still {
             self.settled = true;
         }
         let r_des = mm(&rz(self.yaw_ref), &self.base_tilt0);

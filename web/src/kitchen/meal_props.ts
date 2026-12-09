@@ -119,14 +119,15 @@ function handlingBar(root:Object3D,cookBarZ?:number,overhead=false){
   // Mount the cook grip outside the GN rim, clear of the robot's axial approach.
   const highX=overhead?0.027:x+0.022,highY=0.154,sideZ=cookBarZ+(overhead?0.050:0);
   if(overhead) {
-    // A 16 mm rounded end fits the donor finger pocket. The upper tube passes
-    // through its open side and the lower tube welds to the original steel lip.
+    // The 17.5 mm knob seats against both working pads across the three donor
+    // hand sizes. Its two tubular supports weld it to the original steel lip.
     const grip=new Vector3(highX,highY,sideZ);
-    const button=part(root,new SphereGeometry(.008,24,16),bowlSteel,grip.x,grip.y,grip.z);
+    const button=part(root,new SphereGeometry(.00875,24,16),bowlSteel,grip.x,grip.y,grip.z);
     button.name="cook bail";
-    const shoulder=new Vector3(.58,.30,-.76).normalize();
-    const weld=grip.clone().addScaledVector(shoulder,.006);
-    const bend=grip.clone().addScaledVector(shoulder,.056);
+    // Bring the stem up from the rim, below the thumb and index of each cook.
+    // An outward diagonal here crosses the taller cook's thumb as it closes.
+    const bend=new Vector3(grip.x,grip.y-.015,cookBarZ);
+    const weld=grip.clone().addScaledVector(bend.clone().sub(grip).normalize(),.006);
     const foot=new Vector3(bend.x,.037,cookBarZ);
     for(const [a,b] of [[foot,bend],[bend,weld]] as const) {
       const axis=b.clone().sub(a), mid=a.clone().lerp(b,.5);

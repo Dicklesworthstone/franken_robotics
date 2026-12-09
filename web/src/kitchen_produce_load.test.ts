@@ -5,7 +5,11 @@ import {produceMassProperties} from "./kitchen/produce_load";
 import {MealProps} from "./kitchen/meal_props";
 import {KitchenMealService, mealStations, minestroneIngredients} from "./kitchen/meal_service";
 import {measureKitchenLab} from "./kitchen/meal_thermal";
-import {meshSolids, solidGap} from "./kitchen/spatial_contacts";
+import {KitchenStaffCrew, parseStaffManifest} from "./kitchen/kitchen_staff";
+import {handModel, handPoses} from "./kitchen/staff_hand_contacts";
+import {visibleSolids} from "./kitchen/meal_contacts";
+import {GraspContacts} from "./kitchen/meal_grasp_contacts";
+import {composePose, invertPose, meshSolids, planarPose, solidGap, SpatialContactWorld, transformPoint, vesselAgentDef, type LinkMotion, type RigidPose, type SolidShape} from "./kitchen/spatial_contacts";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const dir = new URL("../static/kitchen/", import.meta.url);
@@ -15,6 +19,71 @@ thermal.initSync({module:await bytes("thermal/fs_kitchen_engine_bg.wasm")});
 const stations = mealStations(manifest.fixtures), loader = new GLTFLoader();
 const lab = measureKitchenLab(thermal);
 const ready = () => MealProps.load(stations, async id => (await loader.parseAsync(await bytes("meal/"+id+".glb"),"")).scene);
+
+test("all three cooks can close thumb and index on the board pan without contacting its welded stem", async () => {
+  const tray = (await ready()).cargo.get("produce")!;
+  const button = tray.getObjectByName("cook bail") as Mesh;
+  const tubes = tray.children.filter((n): n is Mesh => n instanceof Mesh && n.name === "welded bail support");
+  expect(tubes).toHaveLength(2);
+  tray.updateWorldMatrix(true, true);
+  const panInverse = tray.matrixWorld.clone().invert();
+  const inPan = (mesh: Mesh) => meshSolids(mesh, new Matrix4().multiplyMatrices(panInverse, mesh.matrixWorld));
+  const stems = tubes.flatMap(inPan);
+  expect(stems).toHaveLength(2);
+
+  // Stationary pan and cook at 571.1 s in the storage-start Chrome shift. The
+  // pan has a small measured roll and pitch where it settled on the board.
+  const pan: RigidPose = {p: [1.754319286, 13.951546419, .933177971],
+    q: [-.000259867, .000559791, .706935363, .707277889]};
+  const root = {x: 1.945667895, y: 13.401460715, yaw: Math.PI / 2};
+  const goal = transformPoint(pan, [button.position.x, -button.position.z, button.position.y]);
+  const manifest = parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json", dir)).json());
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent(vesselAgentDef("produce", [0, 0, 0], visibleSolids(tray)));
+  world.detachVessel("produce", pan);
+  const grasp = new GraspContacts(world);
+  grasp.measure("produce", tray);
+  for (const preset of ["p95", "p50", "p05"] as const) {
+    const crew = new KitchenStaffCrew(manifest);
+    crew.dispatch({staff_id: "cook", preset, seq: 1, activity: "prep", at: root, goal: root, gesture: "touch",
+      work_point: {x: goal[0], y: goal[1], z: goal[2]}});
+    let frame = crew.frames()[0]!;
+    for (let tick = 0; tick < 80; tick++) frame = crew.step(1 / 30)[0]!;
+    const hand = handPoses(preset, frame.bones, frame.hand_sockets, frame.gesture, {...frame.digit_angles}, 0);
+    const fingers = handModel(preset).bones.filter(b => b.name.endsWith("_R"));
+    world.registerAgent({id: preset, kind: "human", links: fingers.map(b => ({id: b.name, shapes: [{kind: "hull", points: b.vertices}]}))});
+    world.setAgentPose(preset, planarPose(root.x, root.y, root.yaw), hand);
+    for (const bone of fingers) {
+      const shape: SolidShape = {kind: "hull", points: bone.vertices};
+      for (const stem of stems) expect(solidGap(shape, hand[bone.name]!, stem, pan).gap, preset + " " + bone.name).toBeGreaterThan(.0015);
+    }
+    const pinch = grasp.pinchWitnesses(preset, "produce", {visuals: new Map(), saveWorkGrip: () => undefined}, 0);
+    expect(pinch, preset).not.toBeNull();
+  }
+
+  // Replay the rejected taller thumb motion through the same continuous
+  // collision solver as the live cook. Both rigid tubes participate.
+  const thumb = handModel("p95").bones.find(b => b.name === "thumb_03_R")!;
+  const inv = invertPose(pan);
+  const move: LinkMotion = {
+    from: composePose(inv, {p: [1.963292144, 13.977688424, 1.112098779], q: [-.068206820, -.493148678, .802676693, -.328424020]}),
+    to: composePose(inv, {p: [1.956778630, 13.978834053, 1.110159366], q: [-.058638662, -.506948409, .797289688, -.322325877]}),
+  };
+  const sweepWorld = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  const glove: SolidShape = {kind: "hull", points: thumb.vertices};
+  sweepWorld.addFixture("weld", stems.map(shape => ({shape})));
+  sweepWorld.registerAgent({id: "cook", kind: "human", links: [{id: thumb.name, shapes: [glove]}]});
+  const sweep = (motion: LinkMotion) => sweepWorld.resolve([{id: "cook", root: motion, links: {[thumb.name]: motion}}]).agents.get("cook")!;
+  const clear = sweep(move);
+  expect(clear.fraction).toBe(1);
+  expect(clear.contacts).toHaveLength(0);
+  const closest = stems.map(shape => ({shape, ...solidGap(glove, move.to, shape, null)})).sort((a, b) => a.gap - b.gap)[0]!;
+  const strike = {q: move.to.q, p: new Vector3(...move.to.p).addScaledVector(new Vector3(...closest.n), -closest.gap - .003).toArray()};
+  expect(solidGap(glove, strike, closest.shape, null).gap).toBeLessThan(0);
+  const blocked = sweep({from: move.to, to: strike});
+  expect(blocked.fraction).toBeLessThan(1);
+  expect(blocked.contacts[0]?.b.fixture).toBe("weld");
+});
 
 test("the twelve raw ingredients lie on the actual insert, clear of each other and both welded handles", async () => {
   const tray = (await ready()).cargo.get("produce")!;

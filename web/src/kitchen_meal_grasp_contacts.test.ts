@@ -632,8 +632,10 @@ test("the cooler pickup rolls both linings onto the steel without driving the ri
     if (pinched) opposedSteps++;
     if (batch.lots.produce.holder === id) {
       expect(pinched).toBe(true);
-      // The formed 46.7251 g grip replaces the former 141.4693 g welded frame.
-      expect(packet.robots[0]!.payload?.mass_kg ?? localProps.loadFor(batch, id)?.kg).toBeCloseTo(2.12986952, 6);
+      // The loaded tray and robot bar weigh 2.08314443 kg before the cook grip.
+      // Its 17.5 mm faceted knob weighs 21.70575 g. Two 7.6 mm OD, 1 mm wall tubes support it.
+      const supportKg = (.102 + Math.hypot(.050, .015) - .006) * Math.PI * (.0038 ** 2 - .0028 ** 2) * 7900;
+      expect(packet.robots[0]!.payload?.mass_kg ?? localProps.loadFor(batch, id)?.kg).toBeCloseTo(2.08314443 + .02170575 + supportKg, 6);
       heldSteps++;
     }
   }

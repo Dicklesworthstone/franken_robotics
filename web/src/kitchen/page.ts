@@ -1052,7 +1052,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
               <div class="corner-cell"><span>Trial gap</span><b id="self-contact-trial"></b></div>
             </div>
             <div class="corner-strip" id="tray-grip" hidden aria-label="Selected robot's produce tray">
-              <div class="corner-cell"><span>Tray grip</span><b id="tray-pads"></b></div>
+              <div class="corner-cell" title="Signed distance between each lining and the handle. Negative means compression, positive means an air gap."><span>Tray grip</span><b id="tray-pads"></b><span id="tray-pad-gaps"></span></div>
               <div class="corner-cell"><span>Loaded tray</span><b id="tray-weight"></b></div>
               <div class="corner-cell" title="Static gravity moment about the midpoint of the two fingertip contacts"><span>Gravity moment</span><b id="tray-moment"></b></div>
               <div class="corner-cell" title="Part of the gravity moment about the line joining the fingertips. The grip must resist this twist."><span>Twist about pinch</span><b id="tray-twist"></b></div>

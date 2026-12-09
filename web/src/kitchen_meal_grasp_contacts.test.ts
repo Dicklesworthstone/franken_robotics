@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Box3, Group, Mesh, Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { makers } from "./figures/bodies";
+import { makers, type Link } from "./figures/bodies";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -9,7 +9,7 @@ import { CommissaryFleetController, manifestFromKitchenFiles, projectFleetMotion
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
-import { GraspContacts, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
+import { GraspContacts, GRASP_SURFACE_TOLERANCE_M, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
 import { KitchenMealService } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
@@ -52,6 +52,68 @@ tray.updateMatrixWorld(true);
 const anchor = tray.getObjectByName("meal_grip")!.getWorldPosition(new Vector3());
 const STEP_S = 1 / 30;
 const idleCamera = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+
+test("the handle takes load only when both opposed linings touch the steel", () => {
+  const world = new SpatialContactWorld({skin_m: .0015});
+  const grasp = new GraspContacts(world, SERVICE_GRASP);
+  const index = "right.hand.index.pip", thumb = "right.hand.thumb.ip";
+  const fingers: Link[] = [index, thumb].map(name => ({
+    name, parent: -1, joint: "fixed", at: [0, 0, 0],
+    parts: [{s: "ball", d: [.010, .010, .010], p: [0, 0, 0], m: "knit"}],
+  }));
+  const fleet = {visuals: new Map([["robot", {archetypeId: "optimus", posed: fingers.map(link => ({link}))}]]),
+    saveWorkGrip: () => ({hand: 0, activeMask: 1})};
+  const at = (x: number): RigidPose => ({p: [x, 0, 0], q: [0, 0, 0, 1]});
+  world.registerAgent({id: "robot", kind: "robot", links: fingers.map(link => ({id: link.name, shapes: bodyLinkShapes(link)}))});
+  world.registerAgent(vesselAgentDef("produce", [0, 0, 0], [{kind: "sphere", c: [0, 0, 0], r: .012}]));
+  world.detachVessel("produce", at(0));
+  const bar = new Group(), grip = new Group();
+  grip.name = "meal_grip";
+  bar.add(grip);
+  expect(grasp.measure("produce", bar)).toEqual([0]);
+  const place = (indexX: number, thumbX: number) =>
+    world.setAgentPose("robot", at(0), {[index]: at(indexX), [thumb]: at(thumbX)});
+  place(-.021, .02230);
+  const near = grasp.pinchWitnesses("robot", "produce", fleet, world.skin)!;
+  expect(near.index.gap_m).toBeCloseTo(-.001, 7);
+  expect(near.thumb.gap_m).toBeCloseTo(.00030, 7);
+  expect(grasp.opposedPinch("robot", "produce", fleet)).toBe(false);
+  place(-.021, .0218);
+  expect(grasp.opposedPinch("robot", "produce", fleet)).toBe(true);
+  place(-.021, -.0218);
+  expect(grasp.opposedPinch("robot", "produce", fleet)).toBe(false);
+  place(-.019, .0218);
+  expect(grasp.opposedPinch("robot", "produce", fleet)).toBe(false);
+});
+
+test("the rigid fingertip can approach a handle inside the aisle margin but cannot cross it", () => {
+  const root: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
+  const at = (x: number): RigidPose => ({p: [x, 0, 0], q: root.q});
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  const fingertip = {agent: "robot", link: "distal-shell"}, bar = {agent: "produce", shape: [0]};
+  world.registerAgent({id: "robot", kind: "robot", links: [{id: fingertip.link, shapes: [{kind: "sphere", c: [0, 0, 0], r: .01}]}]});
+  world.registerAgent(vesselAgentDef("produce", [0, 0, 0], [{kind: "sphere", c: [0, 0, 0], r: .012}]));
+  world.detachVessel("produce", root);
+  const approach = (from: number, to: number) => {
+    world.setAgentPose("robot", root, {[fingertip.link]: at(from)});
+    return world.resolve([{id: "robot", root: {from: root, to: root},
+      links: {[fingertip.link]: {from: at(from), to: at(to)}}}]).agents.get("robot")!;
+  };
+  expect(approach(.028, .0226).fraction).toBeLessThan(1);
+  const finish = world.allowSurfaceContact(fingertip, bar);
+  expect(approach(.028, .0226).fraction).toBe(1);
+  const strike = approach(.0226, -.030);
+  expect(strike.fraction).toBeLessThan(1);
+  expect(strike.contacts.length).toBeGreaterThan(0);
+  expect(strike.touches).toHaveLength(0);
+  expect(strike.contacts.every(c => !c.compliant && c.gap_m >= -1e-6)).toBe(true);
+  const stopped = strike.links[fingertip.link]!.p[0];
+  expect(stopped).toBeGreaterThanOrEqual(.022 - 1e-6);
+  expect(stopped).toBeLessThan(.0226);
+  expect(approach(stopped, .04).fraction).toBe(1);
+  finish();
+  expect(approach(.028, .0226).fraction).toBeLessThan(1);
+});
 
 test("the working index presses the exposed knobs and both kitchen-lab hand sizes can operate the rinse paddle", () => {
   const worker = "cook", fleet = { visuals: new Map(), saveWorkGrip: () => undefined };
@@ -487,7 +549,7 @@ function finishRecordedDrain(batch: KitchenMealService) {
   batch.lots["pasta-pan"].kg = batch.pastaHotel.contentsKg;
 }
 
-test("the docked Optimus seizes the drained pasta hotel with opposing fingertips and takes its weight", async () => {
+async function pickUpSupportedPasta() {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
@@ -522,12 +584,14 @@ test("the docked Optimus seizes the drained pasta hotel with opposing fingertips
   localProps.update(batch);
   const pan = localProps.cargo.get("pasta-pan")!, at = new Vector3();
   const seatedHeight = pan.getWorldPosition(at).y;
-  let gripError: number | undefined, opposedFrames = 0, hipStops = 0;
+  let gripError: number | undefined, opposedFrames = 0, hipStops = 0, rangeSupported = false;
   for (let i = 0; i < 310 && !packet.robots[0]!.payload; i++) {
     cell.beforeStep(STEP_S, packet);
     packet = controller.step(STEP_S, idleCamera);
     cell.afterStep(packet);
     const step = contacts.last!.agents.get(robot.id)!;
+    if (!lot.holder) rangeSupported ||= !!contacts.world.restingSupport("pasta-pan", null,
+      "fx_" + stations.pasta.fixture.replaceAll("-", "_"), .00001, .99);
     if (step.fraction < .1 && step.contacts.some(c => c.a.link === "left.hip.pitch" && c.b.link === "left.hand.middle.pip")) hipStops++;
     if (contacts.grasp.opposedPinch(robot.id, "pasta-pan", cadFleet)) {
       opposedFrames++;
@@ -537,6 +601,7 @@ test("the docked Optimus seizes the drained pasta hotel with opposing fingertips
       }
     }
   }
+  expect(rangeSupported).toBe(true);
   expect(hipStops).toBe(0);
   expect(opposedFrames * STEP_S).toBeGreaterThanOrEqual(7);
   expect(lot.holder).toBe(robot.id);
@@ -545,6 +610,11 @@ test("the docked Optimus seizes the drained pasta hotel with opposing fingertips
   expect(gripError!).toBeLessThan(.002);
   expect(packet.robots[0]!.payload?.mass_kg).toBeCloseTo(lot.kg + .82, 7);
   expect(pan.getWorldPosition(at).y).toBeGreaterThan(seatedHeight + .003);
+  return {cell, batch, controller, cadFleet, contacts, robot, pan, lot, packet, localProps};
+}
+
+test("the docked Optimus seizes the drained pasta hotel with opposing fingertips and takes its weight", async () => {
+  const {cell} = await pickUpSupportedPasta();
   cell.dispose();
 }, 65_000);
 
@@ -577,15 +647,15 @@ test("the old loaded reach would push the fitted left shoulder into the waist ho
   expect(result.contacts.some(c => c.a.link === waist && c.b.link === shoulder)).toBe(true);
 });
 
-async function driveLoadedPastaToPass() {
+async function checkRecordedPastaGrip() {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
   cell.start("hybrid", "minestrone", batch);
   const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
   controller.robots = [robot];
-  // Replay the last two measured waypoints. These encoders come from a 30 Hz
-  // pickup and chassis withdrawal with the loaded elbow clear of the shoulder.
+  // The original airborne turn recorded these encoders with its hotel already
+  // assigned to the wrist. Measure those two surfaces before granting any load.
   robot.pose = {t: [7.360925154, 13.106373461, -.000674201], q: [.002790607, .000813312, -.999955453, .008980128]};
   robot.roll_rad = -.001576458; robot.pitch_rad = .005595602; robot.yaw_rad = -3.123636492;
   robot.linear_vel_mps = [.769496860, .022457412, 0]; robot.angular_vel_rps = [0, 0, .007999029];
@@ -597,14 +667,7 @@ async function driveLoadedPastaToPass() {
     "right.hip.yaw": -.001168799, "right.hip.roll": -.028952327, "right.hip.pitch": .089059719,
     "right.knee": -.677955177, "right.ankle.pitch": .462119471, "right.ankle.roll": .029004736,
   };
-  const dock: [number, number] = [5.891, 13.221500006];
-  controller.setTaskPath(robot.id, [[5.631192379, 13.071500006, 0], [...dock, 0]], "Carry covered pasta pan to service",
-    {yaw: Math.PI / 2, toleranceM: .008});
-  finishRecordedDrain(batch);
-  const lot = batch.lots["pasta-pan"];
-  Object.assign(lot, {at: "pasta", holder: robot.id});
-  controller.setPayload(robot.id, lot.kg + .82, [.678732987, .233370235, 1.027680228]);
-  let packet = controller.snapshot();
+  const packet = controller.snapshot();
   cadFleet.sync(packet.robots, robot.id, null, false);
   const gait = cadFleet.saveWorkGrip(robot.id)!;
   const left = [.444661596, .006709708, -.070233365, 1.131124141, .505540686, -.778173560, .627962267,
@@ -621,18 +684,26 @@ async function driveLoadedPastaToPass() {
   pan.position.set(6.690165941, .983536960, -12.845221032);
   pan.quaternion.set(.004336517, .999362706, .001064985, -.035415278);
   pan.updateWorldMatrix(true, true);
-  localProps.accept("pasta-pan", kitchenLocalPoseFromThreeMatrix(pan.matrixWorld));
-  batch.assignments.set(robot.id, {id: "pasta-pass", worker: robot.id, phase: "deliver", station: "pass", progress: 0});
-  cell["withdrawals"].set(robot.id, {job: "pasta-pass", source: "pasta", stance: [13.877845583, 8.632750862],
-    yaw: 0, steps: [], index: 0, cleared: true});
-  cell["carryLocal"].set(robot.id, new Vector3(.499057956, 1.048869530, -.190997481));
-  cell["docks"].set(robot.id, dock);
-  cell["claimedTarget"].set(robot.id, new Vector3(5.751, 1, -13.721500006));
-  cell["intermediate"].set(robot.id, new Vector3(5.891, 1.14, -13.421500006));
-  cell["handStages"].set(robot.id, {key: "pasta-pass/deliver/pass/", step: 0});
+  const prop = {id: "pasta-pan", mesh: pan, holder: null};
+  contacts.resolve(cadFleet, packet, packet, [], state => cadFleet.sync(state.robots, robot.id, null, false),
+    [prop], new Map([[robot.id, prop.id]]), STEP_S, []);
+  const pads = contacts.grasp.pinchWitnesses(robot.id, prop.id, cadFleet, contacts.world.skin);
+  expect(pads).not.toBeNull();
+  expect(Math.max(pads!.thumb.gap_m, pads!.index.gap_m)).toBeGreaterThan(0);
+  expect(contacts.grasp.opposedPinch(robot.id, prop.id, cadFleet)).toBe(false);
+  cell.dispose();
+}
+
+async function driveLoadedPastaToPass() {
+  const picked = await pickUpSupportedPasta();
+  const {cell, robot, pan, controller, contacts, cadFleet} = picked;
+  const dock: [number, number] = [5.891, 13.221500006];
+  let packet = picked.packet;
   const initialPan = pan.getWorldPosition(new Vector3());
   let waistHits = 0, lostGrips = 0, ticks = 0, maxEffort = 0;
-  while (ticks++ < 420 && !controller.isTaskDocked(robot.id)) {
+  const atPass = () => Math.hypot(robot.pose.t[0] - dock[0], robot.pose.t[1] - dock[1]) <= .008 && controller.isTaskDocked(robot.id);
+  while (ticks++ < 1800 && !atPass()) {
+    cell.beforeStep(STEP_S, packet);
     packet = controller.step(STEP_S, idleCamera);
     cell.afterStep(packet);
     const step = contacts.last!.agents.get(robot.id)!;
@@ -643,10 +714,12 @@ async function driveLoadedPastaToPass() {
       maxEffort = Math.max(maxEffort, Math.abs(ratio));
     }
   }
-  return {cell, batch, controller, cadFleet, contacts, robot, dock, pan, lot, packet, initialPan, waistHits, lostGrips, maxEffort};
+  expect(atPass()).toBe(true);
+  return {...picked, dock, packet, initialPan, waistHits, lostGrips, maxEffort};
 }
 
 test("the loaded Optimus retains its opposed grasp through the turn onto the pasta pass", async () => {
+  await checkRecordedPastaGrip();
   const {cell, controller, robot, dock, pan, lot, packet, initialPan, waistHits, lostGrips, maxEffort} = await driveLoadedPastaToPass();
   expect(waistHits).toBe(0);
   expect(controller.isTaskDocked(robot.id)).toBe(true);
@@ -803,27 +876,33 @@ test("only the five tactile fingertips and palm lining can deform on the active 
 });
 
 test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the formed pass without closing on the phalanx", async () => {
+  const delivery = await driveLoadedPastaToPass();
+  const {cell, controller, cadFleet:cad, robot, pan:hotel, localProps, batch} = delivery;
+  const id = robot.id, dt = STEP_S, table = "fx_preptable_prep_4";
+  let packet = delivery.packet;
+  // Keep the load in the fingers which actually took it off the range. Allow
+  // the service controller to align it over the table before exercising the
+  // single clipped motor command independently of its next set-down command.
+  let aboveTable = false;
+  for (let i = 0; i < 450 && batch.lots["pasta-pan"].holder === id; i++) {
+    const floor = delivery.contacts.world.restingSupport("pasta-pan", null, table, .012, .99);
+    if (floor && floor.gap_m > .0015) { aboveTable = true; break; }
+    cell.beforeStep(dt, packet);
+    packet = controller.step(dt, idleCamera);
+    cell.afterStep(packet);
+  }
+  expect(aboveTable).toBe(true);
+  expect(batch.lots["pasta-pan"].holder).toBe(id);
+  expect(delivery.contacts.grasp.opposedPinch(id, "pasta-pan", cad)).toBe(true);
   const room = await model("assets/commissary_catering_3200.glb");
   const { installEquipmentContacts } = await import(new URL("../static/kitchen/equipment.mjs", import.meta.url).href);
   installEquipmentContacts(room, scene, await model("fixtures/equipment_contacts.glb"));
   room.updateMatrixWorld(true);
   const pass = new Group();
   pass.attach(room.getObjectByName("fx_preptable_prep_4")!);
-  const contacts = new ServiceContacts(pass), fleet = new CommissaryFleetController();
-  const id = fleet.robots[0]!.id, dt = 1 / 32;
-  fleet.setRobotArchetype(id, "optimus");
-  const packet = fleet.snapshot();
-  packet.robots = packet.robots.filter(r => r.id === id);
-  // Use the range pickup's 489 mm reach and 190 mm shoulder offset above the receiving table.
-  Object.assign(packet.robots[0]!.pose_blender_m, { x: 5.941, y: 13.2325, yaw: Math.PI / 2, roll: 0, pitch: 0 });
-  const cad = new KitchenCadFleet(), pinch = new Vector3(), rotation = new Quaternion();
-  const bar = new Vector3(5.751, 1, -13.7215);
-  const hotel = props.cargo.get("pasta-pan")!.clone(true);
-  hotel.rotation.set(0, Math.PI / 2, 0);
-  hotel.position.copy(bar).sub(hotel.getObjectByName("meal_grip")!.position.clone().applyQuaternion(hotel.quaternion));
-  hotel.visible = true;
-  hotel.updateMatrixWorld(true);
-  const original: PhysicalProp = { id: "pasta-pan", mesh: hotel, holder: null };
+  const contacts = new ServiceContacts(pass);
+  const bar = hotel.getObjectByName("meal_grip")!.getWorldPosition(new Vector3());
+  const original: PhysicalProp = localProps.physical(batch).find(p=>p.id==="pasta-pan")!;
   const intent = new Map([[id, original.id]]);
   function tick(target?: Vector3, width = .024) {
     let checkpoint = cad.saveWorkGrip(id);
@@ -855,22 +934,7 @@ test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the f
     }
     return accepted;
   }
-  // The normal horizontal approach puts the open fingers around the commissioned handling bar.
-  const approach = [
-    [new Vector3(bar.x, bar.y, -13.4325), .048],
-    [new Vector3(bar.x, bar.y, bar.z + .10), .048],
-    [bar, .048], [bar, .024],
-  ] as const;
-  for (const [at, width] of approach) {
-    for (let i = 0; i < 130; i++) {
-      tick(at, width);
-      cad.readToolFrame(id, pinch, rotation);
-      // A contact consumes this step. Give the next motor command its measured
-      // normal so it can route the open fingers around the hip on approach.
-      if (pinch.distanceTo(at) < .002 && cad.workContactReached(id, at, width) &&
-          (width > .024 || contacts.grasp.opposedPinch(id, original.id, cad))) break;
-    }
-  }
+  tick();
   expect(cad.saveWorkGrip(id)?.hand).toBe(1);
   expect(contacts.grasp.opposedPinch(id, original.id, cad)).toBe(true);
   expect(contacts.grasp.faults()).toHaveLength(0);
@@ -882,7 +946,6 @@ test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the f
   const shellGap = () => shellContact().gap_m;
   expect(shellGap()).toBeGreaterThan(0);
   expect(shellGap()).toBeLessThan(.018);
-  original.holder = id;
   const lower = bar.clone().add(new Vector3(.017, -.14, -.025));
   const clipped = tick(lower);
   expect(clipped.fraction).toBeGreaterThan(0);
@@ -964,14 +1027,33 @@ test("a clipped Optimus wrist holds the pasta hotel still and lifts it off the f
   const strike = tick();
   expect(strike.fraction).toBeLessThan(1);
   expect(distance(from, strike.carried[original.id]!)).toBeCloseTo(.018 * strike.fraction, 9);
-  expect(shellGap()).toBeGreaterThan(0);
   // The hinge pin sits beside the distal shell and may meet the bar first.
   // Both are rigid; the knit pad on this same phalanx is the only compliant solid.
   const metal = {...shell, shape: bodyLinkShapeIndices(index, p => p.m === "satin" || p.m === "pearl")};
+  const impact = strike.contacts.find(c => !c.compliant && c.a.agent === original.id &&
+    c.b.agent === id && c.b.link === index.name && metal.shape.includes(c.b.shape!));
+  expect(impact).toBeDefined();
+  const barPiece = steel[impact!.a.shape!]!, metalPiece = bodyLinkShapes(index)[impact!.b.shape!]!;
+  const phalanx = strike.links[index.name]!;
+  const metalGap = (pose: RigidPose) => solidGap(barPiece, pose, metalPiece, phalanx).gap;
+  const roundoff = 8 * Number.EPSILON * Math.max(1, ...from.p.map(Math.abs));
+  expect(metalGap(from)).toBeGreaterThan(0);
+  // Conservative advancement can stop just outside the steel. Only arithmetic
+  // roundoff may lie inside it, even when the forward probe would cross metal.
+  const stoppedGap = metalGap(strike.carried[original.id]!);
+  expect(stoppedGap).toBeGreaterThanOrEqual(-roundoff);
+  expect(stoppedGap).toBeLessThanOrEqual(GRASP_SURFACE_TOLERANCE_M);
+  expect(contacts.world.gapsBetween(metal, barSolid, .018).every(c => c.gap_m >= -roundoff)).toBe(true);
+  expect(metalGap(interpolatePose(original.motion, Math.min(1, strike.fraction + .05)))).toBeLessThan(-.0001);
+  // The return proposal must retrace the stopped motion and open strictly positive clearance.
+  original.motion = {from: strike.carried[original.id]!, to: from};
+  const recovered = tick();
+  expect(recovered.fraction).toBe(1);
+  expect(distance(from, recovered.carried[original.id]!)).toBeLessThan(1e-10);
+  expect(shellGap()).toBeGreaterThan(0);
   expect(contacts.world.gapsBetween(metal, barSolid, .018).every(c => c.gap_m > 0)).toBe(true);
-  expect(strike.contacts.some(c => !c.compliant && c.a.agent === original.id &&
-    c.b.agent === id && c.b.link === index.name && metal.shape.includes(c.b.shape!))).toBe(true);
-});
+  cell.dispose();
+}, 65_000);
 
 /**
  * The real quad-arm (CAD links, work_grip jaw and analytic arm) beside the real base tray, its grip anchor placed at

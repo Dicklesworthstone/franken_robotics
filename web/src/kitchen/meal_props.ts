@@ -513,6 +513,8 @@ export class MealProps {
       // entire 220-mm tray and the end of the 914-mm range, clear of the neighbouring bean delivery.
       const along=id==="dry-pasta"?-0.34:id==="beans"?-0.37:0.37;
       this.place(node,this.stations[at],along,-0.055);
+      // The pasta hotel's base is at its origin. The range's pan_seat socket is on the actual steel.
+      if(at==="pasta"&&id==="pasta-pan")node.position.y=this.stations.pasta.work[2];
       return;
     }
     if(at==="pass"&&(id==="soup-pan"||id==="pasta-pan"||id==="side-pan")){

@@ -112,7 +112,9 @@ export class ServicePanel {
     const grip = trayCarrier ? this.readTrayGrip(trayCarrier) : null;
     this.trayGrip.hidden = !grip;
     if (grip) {
+      const gap = (m: number | null) => m === null ? "—" : `${(m * 1000).toFixed(2)} mm`;
       this.trayGrip.querySelector("#tray-pads")!.textContent = `${grip.side} · ${grip.gravityMomentNm === null ? "contact lost" : "both pads"}`;
+      this.trayGrip.querySelector("#tray-pad-gaps")!.textContent = `Index ${gap(grip.indexGapM)} · Thumb ${gap(grip.thumbGapM)}`;
       this.trayGrip.querySelector("#tray-weight")!.textContent = `${grip.massKg.toFixed(2)} kg · ${grip.weightN.toFixed(1)} N`;
       this.trayGrip.querySelector("#tray-moment")!.textContent = grip.gravityMomentNm === null ? "—" : `${grip.gravityMomentNm.toFixed(2)} N·m`;
       this.trayGrip.querySelector("#tray-twist")!.textContent = grip.twistNm === null ? "—" : `${grip.twistNm.toFixed(2)} N·m`;

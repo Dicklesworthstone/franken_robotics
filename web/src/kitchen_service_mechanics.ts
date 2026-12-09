@@ -14,7 +14,7 @@ import { MealWorkcell } from "./kitchen/meal_workcell";
 import { ServingPan } from "./kitchen/serving_pan";
 import { ServiceContacts } from "./kitchen/meal_contacts";
 import { FRAME_PERIOD_S } from "./kitchen/weighted_camera";
-import { fixedControlFor, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
+import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { bodyLinkShapes, poseFromThreeMatrix, solidGap, type ContactPoint, type RestingSupport } from "./kitchen/spatial_contacts";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
@@ -121,7 +121,8 @@ const washed = {worker:"",idleTicks:0,wetTicks:0,exposureS:0,peakCompressionM:0,
   foodRays:0,boardRays:0,supported:false,returned:false};
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
 const produceTrip = { carrier: "", opposedAtPickup: false, opposedTicks: 0, heldTicks: 0, maxTiltRad: 0, travelM: 0,
-  peakGravityMomentNm: 0, loadedKg: 0,
+  peakGravityMomentNm: 0, peakContactMomentNm: 0, peakPinchTwistNm: 0, loadedKg: 0,
+  maxIndexGapM: -Infinity, maxThumbGapM: -Infinity,
   armFrames: 0, minArmChestGapM: Infinity,
   waitedBesideTray: false, departureGapM: 0,
   clearRetreatM: 0, sinkSupport: undefined as {node?: string; normalZ: number; gapM: number} | undefined };
@@ -471,6 +472,17 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       produceTrip.heldTicks++;
       const load = props.loadFor(batch, holder.id);
       assert(load && load.kg > 0, "The held tray must contribute its weight to the carrier");
+      const grip = cell.trayGripFor(holder.id);
+      assert(grip && grip.indexGapM !== null && grip.thumbGapM !== null &&
+        grip.gravityMomentNm !== null && grip.twistNm !== null, "Each loaded step must have two measured steel contacts");
+      assert.equal(grip.massKg, load.kg, "The grip display must include the same food and tray mass as the carrier");
+      assert(Math.abs(grip.weightN - load.kg * 9.80665) < 1e-9, "The displayed force must equal the carried weight");
+      assert(Number.isFinite(grip.twistNm) && grip.twistNm >= 0 && grip.twistNm <= grip.gravityMomentNm + 1e-9,
+        "The twist required about the two witnesses must be a component of the gravity moment");
+      produceTrip.maxIndexGapM = Math.max(produceTrip.maxIndexGapM, grip.indexGapM);
+      produceTrip.maxThumbGapM = Math.max(produceTrip.maxThumbGapM, grip.thumbGapM);
+      produceTrip.peakContactMomentNm = Math.max(produceTrip.peakContactMomentNm, grip.gravityMomentNm);
+      produceTrip.peakPinchTwistNm = Math.max(produceTrip.peakPinchTwistNm, grip.twistNm);
       const bar = produce.getObjectByName("meal_grip")!.getWorldPosition(trayPosition);
       const horizontalLeverM = Math.hypot(load.centre.x - bar.x, load.centre.z - bar.z);
       produceTrip.loadedKg = load.kg;
@@ -713,6 +725,8 @@ if (checkProduce) {
   assert(audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"], "The produce carrier crossed a rigid finger or exceeded pad give");
   assert(produceTrip.opposedAtPickup && produceTrip.heldTicks > 30 && produceTrip.travelM > 10, "Both pads must engage the bar before the tray crosses the kitchen");
   assert.equal(produceTrip.opposedTicks, produceTrip.heldTicks, "The index and thumb must oppose the same handle on every loaded step");
+  assert(produceTrip.maxIndexGapM <= GRASP_SURFACE_TOLERANCE_M && produceTrip.maxThumbGapM <= GRASP_SURFACE_TOLERANCE_M,
+    "A finger suspended inside the navigation margin cannot support the tray");
   assert(produceTrip.maxTiltRad < Math.PI / 36, "Raw vegetables must travel within five degrees of level");
   assert(produceTrip.clearRetreatM > 0.20 && produceTrip.sinkSupport,
     "The opened hand and chassis must clear the tray while the actual sink steel supports it");

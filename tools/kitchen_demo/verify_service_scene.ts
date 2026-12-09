@@ -28,6 +28,7 @@ const { values } = parseArgs({
     checkpoint: { type: "boolean", default: false },
     reconnect: { type: "boolean", default: false },
     "cold-cad": { type: "boolean", default: false },
+    "tray-grip": { type: "boolean", default: false },
     speed: { type: "string", default: "1" },
   },
 });
@@ -49,6 +50,8 @@ assert(values.renderer === undefined || routes.includes(values.renderer));
 assert(!(values.follow && values.station), "Choose a robot or a station for the camera");
 if (values.reconnect) assert(values.url && values.mode === "hybrid", "Reconnect needs a live robot crew");
 if (values["cold-cad"]) assert(values.url && values.mode === "hybrid", "Cold CAD needs a served robot crew");
+if (values["tray-grip"]) assert(values.job === "produce" && values.mode === "hybrid" && values.opening === "storage",
+  "Checking the grip panel needs the hybrid raw produce delivery");
 if (values.checkpoint) {
   assert(
     values.url && values.mode === "hybrid",
@@ -361,6 +364,7 @@ try {
     minGapM: number; closestCommitted: CommittedPair | null;
   }>();
   let last = await stats(), lastLog = -Infinity;
+  let checkedTrayGrip = false;
   const checkBoard = values.job === "board" && values.mode === "hybrid" && values.opening === "storage";
   let boardCarrier: string | undefined;
   const traces = new Map<
@@ -394,6 +398,37 @@ try {
     last = await stats();
     assert(!last.error, last.error);
     checkRenderer(last);
+    const carrier = last.meal.lots.produce.holder;
+    if (values["tray-grip"] && carrier && !checkedTrayGrip) {
+      const other = last.robotIds.find((id: string) => id !== carrier);
+      assert(other, "The service needs a second robot to verify focal selection");
+      const pause = page.locator("#pause-sim"), panel = page.locator("#tray-grip");
+      await pause.click();
+      assert.equal(await pause.getAttribute("aria-pressed"), "true");
+      const tick = (await stats()).tick;
+      await page.locator(`#fleet button[data-robot="${other}"]`).click();
+      await panel.waitFor({state: "hidden"});
+      let selected = await stats();
+      assert.equal(selected.focalRobot, other);
+      assert.equal(selected.meal.trayGrip, null);
+      await page.locator(`#fleet button[data-robot="${carrier}"]`).click();
+      await panel.waitFor({state: "visible"});
+      selected = await stats();
+      const grip = selected.meal.trayGrip;
+      assert.equal(selected.tick, tick, "Changing the selected robot must work while physics is paused");
+      assert.equal(grip.worker, carrier);
+      assert(grip.massKg > 0 && grip.weightN > 0 && grip.indexGapM !== null && grip.thumbGapM !== null &&
+        Math.max(grip.indexGapM, grip.thumbGapM) <= 1e-6 && Number.isFinite(grip.gravityMomentNm) && Number.isFinite(grip.twistNm));
+      assert.equal(await panel.locator("#tray-pads").textContent(), `${grip.side} · both pads`);
+      assert.equal(await panel.locator("#tray-pad-gaps").textContent(),
+        `Index ${(1000 * grip.indexGapM).toFixed(2)} mm · Thumb ${(1000 * grip.thumbGapM).toFixed(2)} mm`);
+      assert.equal(await panel.locator("#tray-weight").textContent(), `${grip.massKg.toFixed(2)} kg · ${grip.weightN.toFixed(1)} N`);
+      assert.equal(await panel.locator("#tray-moment").textContent(), `${grip.gravityMomentNm.toFixed(2)} N·m`);
+      assert.equal(await panel.locator("#tray-twist").textContent(), `${grip.twistNm.toFixed(2)} N·m`);
+      console.log(JSON.stringify({trayGrip: grip, tick, selectedWhilePaused: [other, carrier]}));
+      checkedTrayGrip = true;
+      await pause.click();
+    }
     if (checkBoard) {
       const held = last.meal.lots.produce.holder;
       if (held && last.meal.assignments.some((a: {id: string; phase: string; worker: string}) =>
@@ -544,6 +579,11 @@ try {
   assert.equal(final.meal.mode, values.mode);
   assert.equal(final.meal.menu, menu);
   assert.equal(final.meal.startAt, values.opening);
+  if (values["tray-grip"]) {
+    assert(checkedTrayGrip, "The browser must show the two physical contacts while carrying");
+    assert.equal(final.meal.trayGrip, null);
+    await page.locator("#tray-grip").waitFor({state: "hidden"});
+  }
   assert.deepEqual(final.robotArchetypes, values.mode === "human" ? [] : hybridArchetypes);
   assert.equal(final.robotCount, final.robotArchetypes.length);
   if (values.mode === "human") {

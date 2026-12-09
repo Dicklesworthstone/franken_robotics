@@ -853,6 +853,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         <form class="goals" id="goal-form">
           <select id="waypoint" aria-label="Destination waypoint" disabled></select>
           <button id="send-goal" type="submit" disabled>Dispatch robot</button>
+          <button id="return-service" type="button" hidden>Return to meal service</button>
         </form>
       </section>
       <section class="rail-scenarios">

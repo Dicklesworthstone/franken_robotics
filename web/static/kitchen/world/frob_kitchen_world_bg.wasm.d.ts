@@ -19,6 +19,7 @@ export const kitchenworld_contact_count: (a: number) => number;
 export const kitchenworld_contacts: (a: number) => [number, number];
 export const kitchenworld_contacts_culled: (a: number) => number;
 export const kitchenworld_controller_state: (a: number, b: number, c: number) => [number, number, number, number];
+export const kitchenworld_exclude_self_contacts: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const kitchenworld_geom_samples: (a: number, b: number, c: number) => [number, number, number, number];
 export const kitchenworld_grasp: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
 export const kitchenworld_hand_link: (a: number, b: number, c: number, d: number) => [number, number, number, number];

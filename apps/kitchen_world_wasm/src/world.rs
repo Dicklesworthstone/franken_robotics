@@ -1853,6 +1853,27 @@ impl World {
         self.contacts_culled
     }
 
+    /// Links of one body that never collide with one another, by name, besides adjacent links and those touching
+    /// when imported: a hand's palm and fingers, whose convex hulls are coarser than the fingers and pressed into one
+    /// another as the fingers curled (eight contacts a pair, 900 culled in one substep, 0.3 s to solve on a phone).
+    /// Each named link still collides with everything else. Names the body does not have are skipped; returns the
+    /// pairs added.
+    pub fn exclude_self_contacts(&mut self, id: &str, names: &[&str]) -> R<usize> {
+        let oi = self.owner_index(id)?;
+        let idx: Vec<usize> =
+            self.owners[oi].links.iter().enumerate().filter(|(_, l)| names.contains(&l.name())).map(|(i, _)| i).collect();
+        let mut added = 0;
+        for (k, &a) in idx.iter().enumerate() {
+            for &b in &idx[k + 1..] {
+                if self.owners[oi].excludes.insert((a.min(b), a.max(b))) {
+                    added += 1;
+                }
+            }
+        }
+        self.invalidate();
+        Ok(added)
+    }
+
     /// Set an owner's local configuration (root free joint first: position, quaternion `[w, x, y, z]`).
     pub fn set_owner_configuration(&mut self, id: &str, q: &[f64]) -> R<()> {
         self.compile()?;

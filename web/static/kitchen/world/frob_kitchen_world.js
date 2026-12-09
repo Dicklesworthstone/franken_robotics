@@ -320,6 +320,24 @@ export class KitchenWorld {
         return v2;
     }
     /**
+     * Links of a body (newline-separated names) that never collide with one another, e.g. a hand's palm and fingers;
+     * each still collides with everything else. Returns the pairs added.
+     * @param {string} id
+     * @param {string} names
+     * @returns {number}
+     */
+    exclude_self_contacts(id, names) {
+        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(names, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_exclude_self_contacts(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
      * Sample points of a body's colliders (box corners, cylinder rims, hull vertices) in their links' frames, flat
      * `[link index within the body, x, y, z]`, for checking the colliders against the shapes they were made from.
      * @param {string} id

@@ -116,8 +116,17 @@ export interface WorldPhysics {
   /** A place to stand: the middle of the feet and a heading, for a quadruped's final dock; null clears it. */
   stance(id: string, target: readonly [number, number, number] | null): void;
   step(dt: number): void;
+  /** How many more kitchen ticks the world can take now without merging them or losing their time (unbounded for a
+   * world stepped in place). The page ticks no more than this, so a world slower than the clock slows the clock. */
+  room(): number;
   read(id: string): WorldRobotReading | null;
   dispose(): void;
+}
+
+/** A robot's palm (`<side>.wrist.yaw`) and finger links (`<side>.hand.*`) in its URDF, for one side. */
+function handLinks(urdf: string, side: string): string[] {
+  return [...urdf.matchAll(/<link name="([^"]+)"/g)].map((m) => m[1]!)
+    .filter((n) => n === `${side}.wrist.yaw` || n.startsWith(`${side}.hand.`));
 }
 
 /** The figure's name for a world joint: Unitree's `left_hip_pitch_joint` is the G1 figure's `left.hip.pitch`
@@ -233,6 +242,12 @@ export class WorldFleet implements WorldPhysics {
       const x = was?.t[0] ?? r.x, y = was?.t[1] ?? r.y, yaw = was?.yaw ?? r.yaw;
       w.add_robot_urdf(r.id, m.urdf, m.hullNames.join("\n"), Uint32Array.from(m.hullCounts), Float64Array.from(m.hullPoints),
         x, y, 1.5, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2), FLOOR_MU);
+      // A hand's palm and fingers do not collide with one another in the world: their hulls are coarser than the
+      // fingers (the scene's CAD check keeps the drawn fingers apart).
+      for (const side of ["left", "right"]) {
+        const hand = handLinks(m.urdf, side);
+        if (hand.length > 1) w.exclude_self_contacts(r.id, hand.join("\n"));
+      }
       if (m.restAngles) {
         const q = Float64Array.from(w.body_q(r.id)), joints = w.body_q_names(r.id);
         joints.forEach((j, k) => {
@@ -318,6 +333,10 @@ export class WorldFleet implements WorldPhysics {
     const start = performance.now();
     this.world.step_controlled(dt);
     this.lastStepMs = performance.now() - start;
+  }
+
+  room(): number {
+    return Infinity;
   }
 
   read(id: string): WorldRobotReading | null {

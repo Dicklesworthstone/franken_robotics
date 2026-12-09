@@ -313,3 +313,29 @@ test("a load put in a robot's hands weighs on its feet, and it stands holding it
     fleet.dispose();
   }
 }, 300_000);
+
+test("an Optimus hand closing in the world makes no contacts among its own fingers", async () => {
+  // A hand's palm and finger hulls are coarser than the fingers: curled, they pressed into one another (eight contacts
+  // a pair, 900 culled in one substep) until the world was told they do not collide with one another.
+  const fleet = new WorldFleet(await bindings(), worldRobotModels());
+  fleet.sync([{ id: "optimus", archetype: "optimus", x: 0, y: 0, yaw: 0 }], []);
+  const fist: Record<string, number> = {};
+  for (const name of fleet.figureJoints("optimus")) {
+    if (/^left\.hand\.(index|middle|ring|little)\./.test(name)) fist[name] = -1.2;
+    else if (/^left\.hand\.thumb\./.test(name)) fist[name] = -0.8;
+  }
+  expect(Object.keys(fist).length).toBeGreaterThan(8);
+  fleet.posture("optimus", fist);
+  let handPairs = 0;
+  for (let k = 0; k < 30; k++) {
+    fleet.step(1 / 30);
+    const pairs = fleet.diagnostics().pairs ?? [];
+    handPairs += pairs.filter(([p]) => p.split(" | ").every((l) => /left\.(hand\.|wrist\.yaw)/.test(l))).length;
+  }
+  const r = fleet.read("optimus")!;
+  console.log(`optimus fist: index pip ${r.angles["left.hand.index.pip"]!.toFixed(2)} rad, hand-internal contact pairs seen ${handPairs}, fallen ${r.fallen}`);
+  expect(r.angles["left.hand.index.pip"]!).toBeLessThan(-0.8);
+  expect(handPairs).toBe(0);
+  expect(r.fallen).toBe(false);
+  fleet.dispose();
+}, 120_000);

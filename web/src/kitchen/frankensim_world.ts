@@ -35,6 +35,8 @@ export interface KitchenWorldHandle {
   link_names(): string[];
   link_range(id: string): Uint32Array;
   body_q(id: string): Float64Array;
+  /** Links of a body (newline-separated) that never collide with one another, e.g. a hand's palm and fingers. */
+  exclude_self_contacts(id: string, names: string): number;
   /** Set a body's configuration (as `body_q` gives it); before `add_controller`, its posture becomes the nominal one. */
   set_body_q(id: string, q: Float64Array): void;
   body_v(id: string): Float64Array;

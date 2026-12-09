@@ -1749,10 +1749,20 @@ async function renderFrame(now: number) {
         const sample = camera.controlPrediction;
         if (sample) crewInputs.set(id, command(sample));
       }
-      const substeps = fixedSteps ?? Math.ceil(simDt / (1 / 30));
+      let substeps = fixedSteps ?? Math.ceil(simDt / (1 / 30));
+      const tickS = simDt / substeps;
+      // A FrankenSim world slower than the kitchen's clock holds the clock back rather than losing time: a slow frame
+      // ticks only as often as the world can step, so the robots, the staff and the meal stay in step (on a slow
+      // phone the kitchen runs below real time). Handed a frame's worth of ticks at once, the world's worker merged
+      // and then dropped them, and the fleet steered on readings ever further behind: Optimus wandered and fell.
+      const room = controller.worldPhysics?.room() ?? Infinity;
+      if (substeps > room) {
+        substeps = room;
+        simDt = substeps * tickS;
+      }
       for (let n = 0; n < substeps; n++) {
-        if (meal) meal.beforeStep(simDt / substeps, state as FleetPacket);
-        state = controller.step(simDt / substeps, input, crewInputs);
+        if (meal) meal.beforeStep(tickS, state as FleetPacket);
+        state = controller.step(tickS, input, crewInputs);
         meal?.afterStep(state);
         if (cadFleet && n + 1 < substeps && state.robots.some(r => hasCadSoles(r.archetype_id))) {
           // The workcell has already restored the accepted rig. Patrol normally poses just once per draw.

@@ -355,6 +355,13 @@ impl KitchenWorld {
         self.world.set_owner_configuration(id, &q).map_err(js)
     }
 
+    /// Links of a body (newline-separated names) that never collide with one another, e.g. a hand's palm and fingers;
+    /// each still collides with everything else. Returns the pairs added.
+    pub fn exclude_self_contacts(&mut self, id: &str, names: &str) -> Result<usize, JsError> {
+        let names: Vec<&str> = names.split('\n').filter(|s| !s.is_empty()).collect();
+        self.world.exclude_self_contacts(id, &names).map_err(js)
+    }
+
     /// Contacts dropped so far as more than eight between two things, or past the solver's row budget.
     #[must_use]
     pub fn contacts_culled(&self) -> usize {

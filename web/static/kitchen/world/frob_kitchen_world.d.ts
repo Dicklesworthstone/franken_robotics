@@ -74,6 +74,11 @@ export class KitchenWorld {
      */
     controller_state(robot: string): Float64Array;
     /**
+     * Links of a body (newline-separated names) that never collide with one another, e.g. a hand's palm and fingers;
+     * each still collides with everything else. Returns the pairs added.
+     */
+    exclude_self_contacts(id: string, names: string): number;
+    /**
      * Sample points of a body's colliders (box corners, cylinder rims, hull vertices) in their links' frames, flat
      * `[link index within the body, x, y, z]`, for checking the colliders against the shapes they were made from.
      */
@@ -200,6 +205,7 @@ export interface InitOutput {
     readonly kitchenworld_contacts: (a: number) => [number, number];
     readonly kitchenworld_contacts_culled: (a: number) => number;
     readonly kitchenworld_controller_state: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly kitchenworld_exclude_self_contacts: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly kitchenworld_geom_samples: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_grasp: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly kitchenworld_hand_link: (a: number, b: number, c: number, d: number) => [number, number, number, number];

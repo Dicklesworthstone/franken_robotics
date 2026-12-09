@@ -92,6 +92,11 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.stances.set(id, target ? [target[0], target[1], target[2]] : null);
   }
 
+  room(): number {
+    // Before the world is loaded the robots are on the planar mechanics, which keep any pace.
+    return this.ready ? Math.max(0, MAX_IN_FLIGHT - (this.seq - this.acked)) : Infinity;
+  }
+
   step(dt: number) {
     // Until the world is loaded the robots stay on the planar mechanics; its clock starts with the first tick sent.
     if (!(dt > 0) || !this.ready) return;

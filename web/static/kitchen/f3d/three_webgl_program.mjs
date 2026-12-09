@@ -146,12 +146,76 @@ function generateDefines(defines) {
 }
 const filterEmptyLine = s => s !== '';
 const includePattern = /^[ \t]*#include +<([\w\d./]+)>/gm;
-function resolveIncludes(T, string, toneMappingChunk) {
+const INCLUDE_CACHE_ENTRIES = 256, INCLUDE_CACHE_CHARS = 8 * 1024 * 1024;
+const includeCaches = new WeakMap();
+function ownStringChunk(table, key) {
+  const desc = Object.getOwnPropertyDescriptor(table, key);
+  return desc && Object.hasOwn(desc, 'value') && typeof desc.value === 'string' ? desc.value : undefined;
+}
+function resolveIncludesUncached(table, string, toneMappingChunk, state) {
   return string.replace(includePattern, (match, include) => {
-    const s = include === 'tonemapping_pars_fragment' && toneMappingChunk !== undefined ? toneMappingChunk : T.ShaderChunk[include];
+    const overridden = include === 'tonemapping_pars_fragment' && toneMappingChunk !== undefined;
+    let s;
+    if (overridden) {
+      s = toneMappingChunk;
+    } else if (state) {
+      const own = ownStringChunk(table, include);
+      if (own !== undefined) {
+        s = own;
+        state.deps.set(include, own);
+      } else {
+        state.cacheable = false;
+        s = table[include];
+      }
+    } else {
+      s = table[include];
+    }
     if (s === undefined) fail('SOURCE', `Can not resolve #include <${include}>`);
-    return resolveIncludes(T, s, toneMappingChunk);
+    return resolveIncludesUncached(table, s, toneMappingChunk, state);
   });
+}
+function resolveIncludes(T, string, toneMappingChunk) {
+  const table = T.ShaderChunk;
+  if (!table || typeof table !== 'object') {
+    return resolveIncludesUncached(table, string, toneMappingChunk, null);
+  }
+  let bucket = includeCaches.get(table);
+  if (!bucket) includeCaches.set(table, bucket = {map: new Map(), chars: 0});
+  const cache = bucket.map;
+  const key = toneMappingChunk === undefined
+    ? '0:' + string
+    : '1:' + String(toneMappingChunk.length) + ':' + toneMappingChunk + ':' + string;
+  const hit = cache.get(key);
+  if (hit !== undefined) {
+    let valid = true;
+    const deps = hit.deps;
+    for (let i = 0; i < deps.length; i += 2) {
+      if (ownStringChunk(table, deps[i]) !== deps[i + 1]) { valid = false; break; }
+    }
+    if (valid) {
+      cache.delete(key); cache.set(key, hit);
+      return hit.out;
+    }
+    cache.delete(key);
+    bucket.chars -= hit.cost;
+  }
+  const state = {deps: new Map(), cacheable: true};
+  const out = resolveIncludesUncached(table, string, toneMappingChunk, state);
+  if (state.cacheable) {
+    const deps = [];
+    for (const [k, v] of state.deps) deps.push(k, v);
+    const cost = key.length + out.length;
+    if (cost <= INCLUDE_CACHE_CHARS) {
+      cache.set(key, {deps, out, cost});
+      bucket.chars += cost;
+      while (cache.size > INCLUDE_CACHE_ENTRIES || bucket.chars > INCLUDE_CACHE_CHARS) {
+        const oldestKey = cache.keys().next().value;
+        bucket.chars -= cache.get(oldestKey).cost;
+        cache.delete(oldestKey);
+      }
+    }
+  }
+  return out;
 }
 const unrollLoopPattern = /#pragma unroll_loop_start\s+for\s*\(\s*int\s+i\s*=\s*(\d+)\s*;\s*i\s*<\s*(\d+)\s*;\s*i\s*\+\+\s*\)\s*{([\s\S]+?)}\s+#pragma unroll_loop_end/g;
 const unrollLoops = s => s.replace(unrollLoopPattern, (m, start, end, snippet) => {
@@ -171,10 +235,10 @@ function replaceLightNums(s, p) {
 const replaceClippingPlaneNums = (s, p) => s.replace(/NUM_CLIPPING_PLANES/g, p.numClippingPlanes).replace(/UNION_CLIPPING_PLANES/g, p.numClippingPlanes - p.numClipIntersection);
 // Light- and clipping-count substitution and loop unrolling are pure functions
 // of the include-expanded source and the counts, and dominate program-source
-// assembly in a scene of many materials sharing a few light setups. Includes
-// are still expanded on every call, because they read the live ShaderChunk
-// table; an equal expanded source with equal counts reuses the substituted
-// text. Bounded by entries and by retained characters, least recently used out.
+// assembly in a scene of many materials sharing a few light setups. Include
+// expansion validates own string data properties on the live ShaderChunk table
+// (skipping caching for getters/inherited entries); an equal expanded source
+// with equal counts reuses the substituted text. Bounded by entries and chars.
 const SUBSTITUTED_ENTRIES = 512, SUBSTITUTED_CHARS = 16 * 1024 * 1024;
 const substituted = new Map();
 let substitutedChars = 0;

@@ -178,9 +178,12 @@ export async function createGpuThreeScene(device,scene,{
   // Disabled packages do not import the optional native fog dependency graph.
   const fogApi=fogEnabled?await import('./three_fog.mjs'):null;
   if(shadow!==null&&(!shadow||typeof shadow!=='object'||Array.isArray(shadow)))fail('OPTIONS','Expected shadow options or null');
-  for(const key of Object.keys(shadow??{}))if(!['maxBytes','blend'].includes(key))fail('OPTIONS',`Unsupported source shadow option: ${key}`);
+  for(const key of Object.keys(shadow??{}))if(!['maxBytes','blend','filter','texelSnap'].includes(key))fail('OPTIONS',`Unsupported source shadow option: ${key}`);
   const shadowEnabled=shadow!==null,shadowBlend=shadow?.blend??'reject',maxShadowBytes=shadow?.maxBytes??64*1024*1024;
+  const shadowFilter=shadow?.filter??'vogel5',shadowTexelSnap=shadow?.texelSnap??false;
   if(!['reject','skip'].includes(shadowBlend))fail('OPTIONS','Shadow blend policy must be reject or skip');
+  if(!['pcf3x3','vogel5','pcss'].includes(shadowFilter))fail('OPTIONS',`Unsupported source shadow filter: ${shadowFilter}`);
+  if(typeof shadowTexelSnap!=='boolean')fail('OPTIONS','Shadow texelSnap must be boolean');
   integer(maxShadowBytes,1,Number.MAX_SAFE_INTEGER,'shadow budget');
   if(shadowEnabled&&renderOptions.shadows===false)fail('OPTIONS','Source shadows require receiver pipelines');
   // Keep ordinary source-scene packages independent of this optional module.
@@ -988,6 +991,29 @@ export async function createGpuThreeScene(device,scene,{
       // Program shadow maps are only read by programs: every receiver draws one.
       if(programLightMode&&programSupport.needsLights(m))return programDescription(m,topology,object);
       if(programEnvironmentOwned()&&(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial))return programDescription(m,topology,object);
+      // WebGL ShaderLib applies fog_fragment AFTER colorspace_fragment (blending in sRGB on
+      // sRGB canvas output), whereas the core path blends fog in linear working space.
+      if(sourceFog()!==null&&m.fog===true&&three.SRGBColorSpace!==undefined&&programSupport.state?.().outputColorSpace===three.SRGBColorSpace)return programDescription(m,topology,object);
+      // Avoid throwing & capturing ThreeSceneError stacks every frame for ordinary
+      // ShaderLib maps rejected by coreDescription, while still falling through to
+      // coreDescription whenever an accessor or custom material hook must fail.
+      {
+        const ms=materialState(m);
+        if(ms&&models.has(Object.getPrototypeOf(ms))&&
+          ['lightMap','bumpMap','displacementMap','envMap'].some(k=>{const d=Object.getOwnPropertyDescriptor(ms,k);return d&&Object.hasOwn(d,'value')&&Boolean(d.value);})){
+          const isPhys=Object.getOwnPropertyDescriptor(ms,'isMeshPhysicalMaterial')?.value===true;
+          let hasDisallowedAccessor=false;
+          for(const k of Object.getOwnPropertyNames(ms)){
+            const d=Object.getOwnPropertyDescriptor(ms,k);
+            if(d&&!Object.hasOwn(d,'value')&&!(k==='reflectivity'&&isPhys)){hasDisallowedAccessor=true;break;}
+          }
+          if(!hasDisallowedAccessor&&
+            ms.onBeforeRender===three.Material.prototype.onBeforeRender&&
+            ms.onBeforeCompile===three.Material.prototype.onBeforeCompile&&
+            ms.customProgramCacheKey===(ms.isNodeMaterial?three.NodeMaterial:three.Material).prototype.customProgramCacheKey)
+            return programDescription(m,topology,object);
+        }
+      }
       try{return coreDescription(m,clippingFrame,topology);}
       catch(error){
         if(error?.code!=='THREE_SCENE_MATERIAL'&&error?.code!=='THREE_SCENE_TEXTURE')throw error;
@@ -1492,6 +1518,7 @@ export async function createGpuThreeScene(device,scene,{
           const available=maxShadowBytes-(shadowOwner?.allocatedBytes??0);
           if(available<1)fail('LIMIT','Shadow replacement exceeds the old-plus-new GPU budget');
           nextShadow=await shadowApi.createGpuThreeShadow(device,selected,{three,maxBytes:available,clipping:clippingEnabled,maxClippingPlanes,textureTransforms,alphaMaps,alphaTextureComponent:programRoute()?'g':'r',
+            ...(shadowFilter!=='vogel5'?{filter:shadowFilter}:{}),...(shadowTexelSnap?{texelSnap:true}:{}),
             maxDraws:renderOptions.maxDraws??1024,maxMeshes:2*maxBindings,signal:deformationLifetime.signal});
           pendingShadow=nextShadow;live();
         }
@@ -1641,7 +1668,7 @@ export async function createGpuThreeScene(device,scene,{
       fail('CAMERA','Supply a perspective or orthographic source camera; reversed depth requires a complete native draw capture');
     if(![three.WebGLCoordinateSystem,three.WebGPUCoordinateSystem].includes(camera.coordinateSystem))fail('CAMERA','Unknown source clip convention');
   }
-  function cameraFrame(camera,matricesUpdated=false){
+  function cameraFrame(camera,matricesUpdated=false,taaJitter=null){
     checkCamera(camera);
     if(!matricesUpdated){
       if(root.matrixWorldAutoUpdate===true)root.updateMatrixWorld();
@@ -1651,6 +1678,10 @@ export async function createGpuThreeScene(device,scene,{
     frustum.setFromProjectionMatrix(vp,camera.coordinateSystem,camera.reversedDepth);clip.copy(vp);
     if(camera.coordinateSystem===three.WebGLCoordinateSystem&&!programReversedDepth())
       for(let c=0;c<4;c++)clip.elements[c*4+2]=0.5*(vp.elements[c*4+2]+vp.elements[c*4+3]);
+    if(taaJitter&&!camera.isArrayCamera){
+      const dx=(2*taaJitter[0])/taaJitter[2],dy=(-2*taaJitter[1])/taaJitter[3];
+      for(let c=0;c<4;c++){const w=clip.elements[c*4+3];clip.elements[c*4]+=dx*w;clip.elements[c*4+1]+=dy*w;}
+    }
     return camera.isOrthographicCamera?{viewDirection:[camera.matrixWorld.elements[8],camera.matrixWorld.elements[9],camera.matrixWorld.elements[10]]}:
       {cameraPosition:position(camera)};
   }
@@ -1708,8 +1739,9 @@ export async function createGpuThreeScene(device,scene,{
     const finishGeometrySubmission=instanceHistory?.beginPrivateSubmission?.();
     try{
       if(!frame||typeof frame!=='object')fail('FRAME','Supply borrowed render attachments');
-      if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['overrideMaterial','matricesUpdated','nodeFrame','backgroundState','materialFrame','sortState','framebuffer','depthbuffer','onDrawCallbacks'].includes(k))||
-          options.onDrawCallbacks!==undefined&&typeof options.onDrawCallbacks!=='function')
+      if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['overrideMaterial','matricesUpdated','nodeFrame','backgroundState','materialFrame','sortState','framebuffer','depthbuffer','onDrawCallbacks','taaJitter'].includes(k))||
+          options.onDrawCallbacks!==undefined&&typeof options.onDrawCallbacks!=='function'||
+          options.taaJitter!==undefined&&options.taaJitter!==null&&(!Array.isArray(options.taaJitter)||options.taaJitter.length!==4||options.taaJitter.some(n=>typeof n!=='number'||!Number.isFinite(n))||options.taaJitter[2]<=0||options.taaJitter[3]<=0))
         fail('OPTIONS','Expected draw options with optional overrideMaterial, native node frame, background state and matrix-update flag');
       passOverride=Object.hasOwn(options,'overrideMaterial')?options.overrideMaterial:scene.overrideMaterial;
       passNodeFrame=options.nodeFrame??null;
@@ -1757,7 +1789,7 @@ export async function createGpuThreeScene(device,scene,{
         if(sourceBackground()!==(backgroundOwner?.source??null))fail('PREPARE','Call prepare() after changing the source background');
         backgroundOwner?.check();
       }
-      const lighting=cameraFrame(camera,options.matricesUpdated===true);lighting.lights=[];
+      const lighting=cameraFrame(camera,options.matricesUpdated===true,options.taaJitter??null);lighting.lights=[];
       const arrayViews=arrayCameraViews(camera,arrayProfile,frame);
       const programArray=programRoute()&&arrayViews!==null;
       const batchHistory=programRoute()?{used:new Map(),latest:new Map(),updates:new Map(),objects:new Set()}:null;
@@ -2094,7 +2126,9 @@ export async function createGpuThreeScene(device,scene,{
           prepared.shadow=null;
           if(shadowFrame){
             if(!shadowSubmitted){shadowOwner.render(shadowFrame,shadowDraws);shadowSubmitted=true;live();}
-            prepared.shadow=shadowOwner.descriptor(shadowFrame,lightIndex);
+            const shadowDesc=shadowOwner.descriptor(shadowFrame,lightIndex);
+            const glShadowHeight=programRoute()?(programTargetSize?.[1]??programViewportSize?.[1]??0):0;
+            prepared.shadow=glShadowHeight>0?{...shadowDesc,glFragHeight:glShadowHeight}:shadowDesc;
           }
         }
         return prepared;

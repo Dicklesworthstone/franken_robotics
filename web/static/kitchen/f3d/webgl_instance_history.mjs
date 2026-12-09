@@ -1,3 +1,65 @@
+// Tiny 4x-unrolled Wasm simd128 zero-byte verifier over a reusable 256 KiB
+// L2-resident scratch window. Lazily compiled with safe fallback to JS int32
+// when WebAssembly SIMD is unavailable or disallowed.
+let simdZeroVerifier;
+function getSimdZeroVerifier() {
+  if (simdZeroVerifier !== undefined) return simdZeroVerifier;
+  simdZeroVerifier = null;
+  try {
+    const body = [
+      0x01, 0x01, 0x7b,
+      0x03, 0x40,
+      0x20, 0x00, 0x20, 0x01, 0x49,
+      0x04, 0x40,
+      0x20, 0x02,
+      0x20, 0x00, 0xfd, 0x00, 0x02, 0x00,
+      0x20, 0x00, 0xfd, 0x00, 0x02, 0x10,
+      0xfd, 0x50,
+      0x20, 0x00, 0xfd, 0x00, 0x02, 0x20,
+      0x20, 0x00, 0xfd, 0x00, 0x02, 0x30,
+      0xfd, 0x50, 0xfd, 0x50, 0xfd, 0x50,
+      0x21, 0x02,
+      0x20, 0x00, 0x41, 0xc0, 0x00, 0x6a, 0x21, 0x00,
+      0x0c, 0x01,
+      0x0b, 0x0b,
+      0x20, 0x02, 0xfd, 0x53,
+      0x0b,
+    ];
+    const codeSec = [0x01, body.length, ...body];
+    const bytes = new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+      0x02, 0x08, 0x01, 0x01, 0x65, 0x01, 0x6d, 0x02, 0x00, 0x04,
+      0x03, 0x02, 0x01, 0x00,
+      0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+      0x0a, codeSec.length, ...codeSec,
+    ]);
+    const memory = new WebAssembly.Memory({initial: 4});
+    const anyNonZero = new WebAssembly.Instance(new WebAssembly.Module(bytes), {e: {m: memory}}).exports.f;
+    const scratch = new Uint8Array(memory.buffer);
+    const CHUNK = scratch.byteLength;
+    simdZeroVerifier = (buffer, byteOffset, byteLength) => {
+      let off = byteOffset;
+      const limit = byteOffset + byteLength;
+      while (off < limit) {
+        const n = Math.min(CHUNK, limit - off);
+        const n64 = n & ~63;
+        if (n64 > 0) {
+          scratch.set(new Uint8Array(buffer, off, n64), 0);
+          if (anyNonZero(0, n64) !== 0) return false;
+          off += n64;
+        } else {
+          const tail = new Uint8Array(buffer, off, n);
+          for (let i = 0; i < n; i++) if (tail[i] !== 0) return false;
+          break;
+        }
+      }
+      return true;
+    };
+  } catch { simdZeroVerifier = null; }
+  return simdZeroVerifier;
+}
+
 /** One WebGL upload history per public renderer, shared by its scene
  * bridges and queued pass captures. A new destination must not turn an
  * unversioned CPU edit into an upload. Private pass streams never rejoin this
@@ -40,17 +102,43 @@ export function createWebGLInstanceHistory({maxBytes = 128 * 1024 * 1024, maxAtt
   // Only a scene-owned, raw Float32 destination supplies writeSpan. Its sinks
   // consume synchronously and its caller receives revision metadata. Once a
   // public upload or queued capture sees an image, keep that image immutable.
-  const retained = new WeakSet(), writing = new WeakSet();
+  const retained = new WeakSet(), writing = new WeakSet(), zeroTailFrom = new WeakMap();
+  function computeZeroTailFrom(words, limit = words.length) {
+    let e = limit;
+    while (e >= 8 && (words[e - 1] | words[e - 2] | words[e - 3] | words[e - 4] |
+      words[e - 5] | words[e - 6] | words[e - 7] | words[e - 8]) === 0) e -= 8;
+    while (e > 0 && words[e - 1] === 0) e--;
+    return e;
+  }
   function result(state, writeSpan) {
     if (writeSpan) return {version: state.version, revision: state.revision};
     retained.add(state.array);
     return state;
   }
   function updateFloat32(source, image, writeSpan) {
-    const next = new Uint32Array(source.buffer, source.byteOffset, source.length);
-    const prior = new Uint32Array(image.buffer, image.byteOffset, image.length);
+    const next = new Int32Array(source.buffer, source.byteOffset, source.length);
+    const prior = new Int32Array(image.buffer, image.byteOffset, image.length);
+    let priorZero = zeroTailFrom.get(image);
+    if (priorZero === undefined) {
+      priorZero = computeZeroTailFrom(prior);
+      zeroTailFrom.set(image, priorZero);
+    }
     let start = 0, end = next.length;
+    if (priorZero + 1024 <= end) {
+      const verifyZero = getSimdZeroVerifier();
+      if (verifyZero && verifyZero(source.buffer, source.byteOffset + priorZero * 4, (end - priorZero) * 4)) {
+        end = priorZero;
+      }
+    }
+    while (end >= start + 8 && ((next[end - 1] ^ prior[end - 1]) | (next[end - 2] ^ prior[end - 2]) |
+      (next[end - 3] ^ prior[end - 3]) | (next[end - 4] ^ prior[end - 4]) |
+      (next[end - 5] ^ prior[end - 5]) | (next[end - 6] ^ prior[end - 6]) |
+      (next[end - 7] ^ prior[end - 7]) | (next[end - 8] ^ prior[end - 8])) === 0) end -= 8;
     while (end > start && next[end - 1] === prior[end - 1]) end--;
+    while (start + 8 <= end && ((next[start] ^ prior[start]) | (next[start + 1] ^ prior[start + 1]) |
+      (next[start + 2] ^ prior[start + 2]) | (next[start + 3] ^ prior[start + 3]) |
+      (next[start + 4] ^ prior[start + 4]) | (next[start + 5] ^ prior[start + 5]) |
+      (next[start + 6] ^ prior[start + 6]) | (next[start + 7] ^ prior[start + 7])) === 0) start += 8;
     while (start < end && next[start] === prior[start]) start++;
     if (start === end) return image;
     if (end - start > next.length / 2) {
@@ -60,12 +148,14 @@ export function createWebGLInstanceHistory({maxBytes = 128 * 1024 * 1024, maxAtt
     }
     // Snapshot before a device call can reenter or edit the source. Keep the
     // preceding accepted image intact until the destination accepts the write.
-    const changed = next.slice(start, end);
+    const changed = new Uint32Array(source.buffer, source.byteOffset + start * 4, end - start).slice();
     writing.add(image);
     try { writeSpan(start, changed); }
     finally { writing.delete(image); }
     const accepted = retained.has(image) ? copy(image) : image;
     new Uint32Array(accepted.buffer, accepted.byteOffset, accepted.length).set(changed, start);
+    const acceptedWords = new Int32Array(accepted.buffer, accepted.byteOffset, accepted.length);
+    zeroTailFrom.set(accepted, computeZeroTailFrom(acceptedWords, end > priorZero ? end : priorZero));
     return accepted;
   }
   function upload(attribute, sink, callback, residentRevision = -1, writeSpan) {

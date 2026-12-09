@@ -61,6 +61,9 @@ import {createThreeOcclusionQueries} from './three_occlusion_queries.mjs';
 import {assertThreeNativeTargetWrite, captureThreeShadowMaterialState} from './three_node_shadows.mjs';
 import {createThreeNodeBackgrounds} from './three_node_background.mjs';
 import {createThreeSceneRaster} from './three_scene_raster.mjs';
+import {resolveVisualPreset, visualPresetProvenance} from './visual_preset.mjs';
+import {createGpuVisualQualityPipeline} from './gpu_visual_pipeline.mjs';
+import {formatF3dDiagnosticHud} from './gpu_geometry_opt.mjs';
 // r186 src/renderers/webgpu/utils/WebGPUConstants.js GPUFeatureName values.
 const R186_GPU_FEATURES = ['core-features-and-limits', 'depth-clip-control', 'depth32float-stencil8', 'texture-compression-bc',
   'texture-compression-bc-sliced-3d', 'texture-compression-etc2', 'texture-compression-astc', 'texture-compression-astc-sliced-3d',
@@ -167,7 +170,10 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
   if (!classOptions || typeof classOptions !== 'object' || Array.isArray(classOptions)) fail('OPTIONS', 'Expected class options');
   const {gpu: defaultGpu, maxDraws = 16384, maxBindings = 16384, scene: sceneLimits = {}, exactBackend = null,
     maxTransferBytes = 128 * 1024 * 1024, maxTransfers = 64, maxPendingRenders = MAX_PENDING, targetTextureFlipY = false,
-    nodePrograms = {}} = classOptions;
+    nodePrograms = {}, visualPreset = 'parity', skyBackdrop = false} = classOptions;
+  if (typeof skyBackdrop !== 'boolean') fail('OPTIONS', 'Expected boolean skyBackdrop');
+  const resolvedVisualPreset = resolveVisualPreset(visualPreset);
+  const visualPresetInfo = visualPresetProvenance(resolvedVisualPreset);
   // Budgets of the native node program owner (see createThreeNodePrograms).
   // Its program count follows maxBindings unless named here; an unnamed
   // budget keeps that owner's default. Unknown names are refused, not ignored.
@@ -260,10 +266,11 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
         },
         entry(scene) { return entries.get(scene) ?? null; },
         retire(scene) { const entry = entries.get(scene); if (entry) { entries.delete(scene); entry.bridge.dispose(); } },
-        render({scene, camera, overrideMaterial, matricesUpdated, nodeFrame, backgroundState, materialFrame, sortState, onDrawCallbacks}, frame, framebuffer, depthbuffer) {
+        render({scene, camera, overrideMaterial, matricesUpdated, nodeFrame, backgroundState, materialFrame, sortState, onDrawCallbacks}, frame, framebuffer, depthbuffer, taaJitter = null) {
           const entry = entries.get(scene);
           if (!entry) fail('PREPARE', 'Scene has not been prepared');
-          entry.bridge.render(camera, frame, {overrideMaterial, matricesUpdated, nodeFrame, backgroundState, materialFrame, sortState, framebuffer, depthbuffer, onDrawCallbacks});
+          entry.bridge.render(camera, frame, {overrideMaterial, matricesUpdated, nodeFrame, backgroundState, materialFrame, sortState, framebuffer, depthbuffer, onDrawCallbacks,
+            ...(taaJitter ? {taaJitter} : {})});
           entry.lastDiagnostics = entry.bridge.diagnostics;
           return entry;
         },
@@ -306,6 +313,7 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
                 owner._shaderEncodedOutput ? owner._framebufferBindings(sceneLimits.textures) : sceneLimits.textures,
                 owner._shaderEncodedOutput ? texture => owner._programFrame?.passTextureEntries?.get(texture) : null),
               renderer: {...attachments, instancing: true, renderBundles: true, maxDraws,
+                ...(resolvedVisualPreset.isParity ? {} : {visualQuality: resolvedVisualPreset.material}),
                 ...(destination !== owner || owner._hdr || !owner._shaderEncodedOutput ? {} : {outputTransfer: 'srgb'})},
               textureTransforms: true, alphaMaps: true,
               // ShaderMaterial programs (WebGLRenderer semantics) on the WebGL surface.
@@ -328,7 +336,9 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
               fog: passOptions?.backgroundState?.nativeSceneProfile ? null : sourceScene && scene.fog ? {} : null,
               environment: passOptions?.backgroundState?.nativeSceneProfile ? null : sourceScene && scene.environment ? {} : null,
               background: background ? {} : null,
-              shadow: (passOptions?.backgroundState?.nativeSceneProfile?.shadows ?? passOptions?.backgroundState?.shadowMapEnabled ?? owner.shadowMap.enabled) ? {} : null,
+              shadow: (passOptions?.backgroundState?.nativeSceneProfile?.shadows ?? passOptions?.backgroundState?.shadowMapEnabled ?? owner.shadowMap.enabled)
+                ? (resolvedVisualPreset.isParity ? {} : {filter: resolvedVisualPreset.shadows.filter, texelSnap: resolvedVisualPreset.shadows.texelSnap})
+                : null,
               clipping: clipping || previous?.clipping ? owner._clippingControls ?? clippingControls : null,
             }); } catch (error) {
               // The scene gained/lost fog, environment or background while the
@@ -431,7 +441,17 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
           'readbackBuffersSize', 'renderTargets', 'storageAttributes', 'storageAttributesSize', 'textures', 'texturesSize',
           'uniformBuffers', 'uniformBuffersSize', 'total'].map(key => [key, 0])),
         // F3D's own namespace: native submissions are not source draw counts.
-        f3d: {route: 'general-webgpu', deferredRenders: 0, presentedRenders: 0, offscreenRenders: 0, nativeDrawCalls: 0, preparations: 0},
+        f3d: {
+          route: 'general-webgpu',
+          deferredRenders: 0,
+          presentedRenders: 0,
+          offscreenRenders: 0,
+          nativeDrawCalls: 0,
+          preparations: 0,
+          visualPreset: visualPresetInfo,
+          visualPipeline: null,
+          hud: () => formatF3dDiagnosticHud(this.info),
+        },
         memoryMap: new WeakMap(),
         reset() {
           this.render.drawCalls = this.render.frameCalls = this.compute.frameCalls = 0;
@@ -670,6 +690,27 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
       const outputProfile = this._captureOutputProfile(this.outputColorSpace,
         !this._shaderEncodedOutput && this.needsFrameBufferTarget);
       const hdr = !outputProfile.sourceCanvasOutput && this._wantsHdr(this._toneMapping());
+      if (!resolvedVisualPreset.isParity && typeof this._device?.createComputePipelineAsync === 'function') {
+        const vpPromise = createGpuVisualQualityPipeline(this._device, {
+          visualPreset: resolvedVisualPreset.name,
+          outputFormat: 'rgba16float',
+        }).then(
+          vp => {
+            if (signal.aborted || this._disposed) {
+              vp.dispose();
+              return null;
+            }
+            return vp;
+          },
+          err => {
+            if (signal.aborted || this._disposed) return null;
+            throw err;
+          },
+        );
+        this._visualPipeline = await wait(vpPromise);
+        this.info.f3d.visualPipeline = this._visualPipeline;
+      }
+      live();
       await wait(this._createSession(hdr, this._canvasSrgbView(this.outputColorSpace, hdr, outputProfile),
         this.getCanvasTarget(), this._bufferSize(), this.domElement, outputProfile));
       live();
@@ -681,6 +722,8 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
       } catch (error) {
         // A failed session never transfers device ownership to a usable
         // renderer. Canvas children borrow that device and cannot retire it.
+        this._visualPipeline?.dispose?.(); this._visualPipeline = null;
+        this.info.f3d.visualPipeline = null;
         this._releaseDeviceEvents?.(); this._releaseDeviceEvents = null;
         try { this._canvases.dispose(); }
         finally { if (this._ownsDevice) { this._ownsDevice = false; this._device.destroy(); } }
@@ -721,6 +764,13 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
           renderTarget: {depthFormat, sampleCount, format: this._outputBufferFormat()},
           outputColorSpace: outputProfile?.transfer ?? (srgbView ? 'srgb' : 'linear'),
           ...(outputProfile?.matrix ? {outputColorMatrix: outputProfile.matrix} : {}),
+          ...(resolvedVisualPreset.isParity ? {} : {
+            visualPreset: resolvedVisualPreset.name,
+            ...(this._visualPipeline && !this._visualPipeline.disposed ? {visualPipeline: this._visualPipeline} : {}),
+            reversedDepthBuffer: this.reversedDepthBuffer === true,
+            skyBackdrop: skyBackdrop === true,
+            dither: resolvedVisualPreset.output.dither,
+          }),
           sourceOutput: extended || outputProfile?.sourceOutput === true,
           output: {toneMapping: this._toneMapping(this._programFrame?.toneMapping ?? this.toneMapping),
             exposure: this._programFrame?.toneMappingExposure ?? this.toneMappingExposure}})
@@ -766,7 +816,7 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
      * needed a draw the program route cannot take (sticky fallback). Custom
      * operators require their source program and cannot use that fallback. */
     _wantsHdr(tone, space = this.outputColorSpace) { return !this._shaderEncodedOutput && tone !== 'source' &&
-      (tone !== 'none' || space !== THREE.LinearSRGBColorSpace) ||
+      (!resolvedVisualPreset.isParity || tone !== 'none' || space !== THREE.LinearSRGBColorSpace) ||
       tone !== 'none' && tone !== 'custom' && this._hdrFallback === true; }
     _outputBufferFormat() {
       return this._outputBufferType === THREE.UnsignedByteType ? 'rgba8unorm' :
@@ -834,7 +884,12 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
         return 'custom';
       }
       const name = TONE_MAPPINGS.get(toneMapping);
-      if (name !== undefined) return name;
+      if (name !== undefined) {
+        if (!resolvedVisualPreset.isParity && name === 'none' && resolvedVisualPreset.output.toneMappingOverride) {
+          return resolvedVisualPreset.output.toneMappingOverride;
+        }
+        return name;
+      }
       // Keep registration/source graph construction in the retained library.
       // A registered operator may prepare before init() without asking the
       // fixed canvas shader to implement an unknown curve. Native output uses
@@ -955,6 +1010,9 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
       // Required snapshots separately refuse those histories.
       if (Object.getOwnPropertyDescriptor(texture, 'onUpdate')?.value !== null ||
           hasThreeWebGLTextureResidency(this._device, texture)) return texture;
+      // r186 InstancedMesh.setMorphAt creates a version-0 DataTexture without setting
+      // needsUpdate; WebGLTextures.setTexture2D leaves it unbound (zeros) until version > 0.
+      if (!PMREM_SOURCES.get(this)?.has(texture.source) && texture.isDataTexture === true && texture.version === 0) return texture;
       let sources = PMREM_SOURCES.get(this);
       if (!sources) PMREM_SOURCES.set(this, sources = new WeakSet());
       sources.add(texture.source);
@@ -1322,7 +1380,7 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
       // private floating-point framebuffer immediately preceding this pass.
       if (outputProfile?.sourceCanvasOutput && frame.loadOp === 'load') frame.clearColor = [0, 0, 0, 0];
       if (target && !this._shaderEncodedOutput) {
-        frame.clearAttachmentsBeforeScissor = true;
+        if (!clearOnly) frame.clearAttachmentsBeforeScissor = true;
         const context = inspectThreeMRT(THREE, this);
         // The source background overrides the ordinary primary clear before
         // MRT defaults are selected. Capture it now, before queued preparation
@@ -1468,8 +1526,9 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
         if (!Array.isArray(camera.cameras) || camera.cameras.length > 256 || camera.isMultiViewCamera)
           fail('UNSUPPORTED', 'Expected an ordinary ArrayCamera with at most 256 views');
         // WebGL child viewports already use physical bottom-left pixels. Native
-        // WebGPU canvas views instead use logical units and a top-left origin.
-        frame.arrayCamera = {pixelRatio: this._shaderEncodedOutput || target ? 1 : this._pixelRatio,
+        // WebGPU canvas views (and internal post-processing frameBufferTargets,
+        // matching WebGPUBackend.js:2261) use logical units scaled by pixelRatio.
+        frame.arrayCamera = {pixelRatio: this._shaderEncodedOutput || (target && target.isPostProcessingRenderTarget !== true) ? 1 : this._pixelRatio,
           clipSpace: this._shaderEncodedOutput ? 'webgl' : 'webgpu',
           targetSize: target ? [Math.max(1, Math.floor(target.width / 2 ** mipLevel)), Math.max(1, Math.floor(target.height / 2 ** mipLevel))] : this._bufferSize()};
       }
@@ -1535,15 +1594,36 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
         camera = camera.isArrayCamera ? captureThreeArrayCamera(THREE, camera) : captureThreeCamera(THREE, camera);
         matricesUpdated = true;
       }
+      const toneMappingMode = this._toneMapping();
+      const wantsHdrOutput = !sourceCanvasOutput && this._wantsHdr(toneMappingMode);
+      const requestHdr = !target && wantsHdrOutput;
+      const requestSrgbView = target ? false : this._canvasSrgbView(outputProfile?.space ?? this.outputColorSpace,
+        wantsHdrOutput, outputProfile);
+      let deferWebglCapture = false;
+      if (this._shaderEncodedOutput && !clearOnly && !snapshot && !pmremDraw && !pmremScene &&
+          !requiredMaterialFrame && !requiredShadows && !passCameraRequired && captureCameras &&
+          !this._drain && !this._preparing && !this._pending.length && !destination.shape?.webglCube &&
+          !(this.toneMapping === THREE.CustomToneMapping && !target) &&
+          !(this.sortObjects && (this._opaqueSort || this._transparentSort))) {
+        if (destination !== this || (
+            this._canvases.matches(canvasTarget, ...canvasSize, canvas) &&
+            requestHdr === this._hdr && (requestHdr || requestSrgbView === this._srgbView) &&
+            sourceCanvasOutput === this._sourceCanvasOutput &&
+            (outputProfile?.key ?? null) === this._outputProfileKey)) {
+          const readyImmediateEntry = destination._dispatcher?.entry(scene);
+          deferWebglCapture = Boolean(readyImmediateEntry && readyImmediateEntry.key === key &&
+            (readyImmediateEntry.clipping || !overrideMaterial?.clippingPlanes?.length));
+        }
+      }
       let materialFrame = null;
       if (native && !nodeCaptureDeferred) {
         try { materialFrame = this._captureMaterialFrame({scene, nodeFrame, overrideMaterial}); }
         catch (error) { this._releaseRequest({nodeFrame}); throw error; }
-      } else if (this._shaderEncodedOutput && !clearOnly && !snapshot && (!this.shadowMap.enabled || requiredMaterialFrame)) {
+      } else if (this._shaderEncodedOutput && !clearOnly && !snapshot && !deferWebglCapture && (!this.shadowMap.enabled || requiredMaterialFrame)) {
         // Keep accepted selectors before asynchronous preparation. Ordinary
         // shader data is captured separately below, preserving source program
         // identities and hooked projection/shadow work's observation boundaries.
-        materialFrame = requiredMaterialFrame ?? this._captureMaterialFrame({scene, camera, overrideMaterial, selectionOnly: true});
+        materialFrame = requiredMaterialFrame ?? this._captureMaterialFrame({scene, camera, overrideMaterial, selectionOnly: true, copyMaterialValues: true});
         if (requiredMaterialFrame) this._materialCaptureValues += materialFrame.values;
       }
       // Captures already own source resource leases. Publish each additional
@@ -1555,7 +1635,42 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
           if (!request.overrideSnapshot) fail('UNSUPPORTED', 'Pinned pass shader overrides require ordinary callback-free material values');
         }
         let webglSourceCamera = null;
-        if (this._shaderEncodedOutput && captureCameras && !snapshot && materialFrame?.cameraSafe?.() &&
+        if (deferWebglCapture) {
+          // Steady-state synchronous WebGL renders consume source matrices,
+          // cameras and upload histories immediately inside _submit() before
+          // render() returns. Defer deep object/geometry snapshotting unless
+          // this request actually has to queue behind async preparation.
+          const liveCamera = camera;
+          const liveSortObjects = this.sortObjects;
+          const liveShadowEnabled = this.shadowMap.enabled;
+          request._captureWebglForDefer = () => {
+            if (!liveShadowEnabled) {
+              request.materialFrame = this._captureMaterialFrame({scene, camera: liveCamera, overrideMaterial, selectionOnly: true, copyMaterialValues: true});
+            }
+            const mf = request.materialFrame;
+            if (mf?.cameraSafe?.()) {
+              if (scene.matrixWorldAutoUpdate === true) scene.updateMatrixWorld();
+              if (liveCamera.parent === null && liveCamera.matrixWorldAutoUpdate === true) liveCamera.updateMatrixWorld();
+              request.webglSourceCamera = liveCamera;
+              const camSnap = captureThreeCamera(THREE, liveCamera);
+              request.camera = camSnap;
+              request.programFrame.cameraSource ??= liveCamera;
+              request.programFrame.cameraSnapshot = camSnap;
+              mf.instanceFrame = this._passInstances.capture(scene, camSnap, mf, {
+                maxValues: Math.max(0, MAX_MATERIAL_CAPTURE_VALUES - this._materialCaptureValues), sortObjects: liveSortObjects, required: false,
+                captureTexture: texture => this._capturePMREMTexture(texture, null, 'Instance morph')});
+              if (mf.instanceFrame) {
+                mf.values += mf.instanceFrame.values;
+                this._materialCaptureValues += mf.instanceFrame.values;
+              }
+              if (!shadowOnly) {
+                request.uniformSnapshots = this._programUniformSnapshots.capture(mf.materials.keys(),
+                  material => destination._programSupport?.uniformsSourceFor(material));
+                request.programFrame.uniformSnapshots = request.uniformSnapshots;
+              }
+            }
+          };
+        } else if (this._shaderEncodedOutput && captureCameras && !snapshot && materialFrame?.cameraSafe?.() &&
             !(this.sortObjects && (this._opaqueSort || this._transparentSort))) {
           // Keep one camera value per accepted draw, including SSAA's distinct
           // projections. Callback-free rigid draws also retain their accepted
@@ -1586,7 +1701,7 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
             matricesUpdated = true;
           }
         }
-        if (!shadowOnly && webglSourceCamera && materialFrame?.cameraSafe()) {
+        if (!deferWebglCapture && !shadowOnly && webglSourceCamera && materialFrame?.cameraSafe()) {
           request.uniformSnapshots = this._programUniformSnapshots.capture(materialFrame.materials.keys(),
             material => destination._programSupport?.uniformsSourceFor(material));
         }
@@ -1603,9 +1718,8 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
             (destination.historyGroup || !destination.shape.cube && !destination.shape.array && !destination.shape.volume))
             ? target.textures.flatMap((texture, index) => texture.generateMipmaps ? [index] : []) : null,
           linearClearColor: this.alpha ? [c.r * a, c.g * a, c.b * a, a] : [c.r, c.g, c.b, 1],
-          hdr: !target && !sourceCanvasOutput && this._wantsHdr(this._toneMapping()),
-          srgbView: target ? false : this._canvasSrgbView(outputProfile?.space ?? this.outputColorSpace,
-            !sourceCanvasOutput && this._wantsHdr(this._toneMapping()), outputProfile), outputProfile, key,
+          hdr: requestHdr,
+          srgbView: requestSrgbView, outputProfile, key,
           programFrame: {toneMapping: this.toneMapping, toneMappingExposure: this.toneMappingExposure,
             uniformSnapshots: request.uniformSnapshots,
             passTextureEntries: snapshot?.targetEntries ?? request.overrideSnapshot?.targetEntries,
@@ -1999,14 +2113,15 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
       if (captured) this._nodeCaptureBytes += captured.bytes;
       return captured;
     }
-    _captureMaterialFrame({scene, camera, nodeFrame, overrideMaterial, selectionOnly = false}) {
-      const captured = captureThreeMaterialState(THREE, scene, {nodeFrame, overrideMaterial, camera, selectionOnly, allowInstances: selectionOnly,
+    _captureMaterialFrame({scene, camera, nodeFrame, overrideMaterial, selectionOnly = false, copyMaterialValues = false}) {
+      const captured = captureThreeMaterialState(THREE, scene, {nodeFrame, overrideMaterial, camera, selectionOnly, copyMaterialValues, allowInstances: selectionOnly,
         maxNodes: sceneLimits.maxNodes ?? 16384, maxMaterials: maxBindings,
         maxValues: MAX_MATERIAL_CAPTURE_VALUES - this._materialCaptureValues});
       if (captured) this._materialCaptureValues += captured.values;
       return captured;
     }
     _releaseRequest(request) {
+      request._captureWebglForDefer = null;
       finishThreePassState(request.programFrame?.passState, {render: false});
       request.releaseFramebuffer?.(); request.releaseFramebuffer = null;
       if (request.programTextures) {
@@ -2204,7 +2319,14 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
     }
     _defer(request) {
       request.deferred = true; this.info.f3d.deferredRenders++;
-      try { this._enqueue(request); } catch (error) { this._releaseRequest(request); throw error; }
+      try {
+        if (request._captureWebglForDefer) {
+          const capture = request._captureWebglForDefer;
+          request._captureWebglForDefer = null;
+          capture();
+        }
+        this._enqueue(request);
+      } catch (error) { this._releaseRequest(request); throw error; }
     }
     _enqueue(request) {
       // A later clear is NOT a license to discard an earlier target write,
@@ -2715,6 +2837,11 @@ export function createWebGPURendererClass(THREE, classOptions = {}) {
       // Admission has already stopped; abort the shared lifetime only after
       // independently owned transfers, compute work and timing reads stop.
       dispose(() => this._disposeResources?.(dispose));
+      dispose(() => {
+        this._visualPipeline?.dispose?.();
+        this._visualPipeline = null;
+        this.info.f3d.visualPipeline = null;
+      });
       dispose(() => this._occlusionQueries?.dispose());
       dispose(() => this._timestamps.dispose());
       dispose(() => this._targetLifetime.abort(stopped));

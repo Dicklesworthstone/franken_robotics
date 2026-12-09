@@ -1311,9 +1311,9 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
   }
   const wideLineCoverage = material => materialPrototype(material) === three.Line2NodeMaterial?.prototype &&
     material.alphaToCoverage && renderer.currentSamples > 0;
-  function transmissionSignature(material) {
+  function transmissionSignature(material, side = material.side) {
     if (!physicalPrototypes.includes(materialPrototype(material))) return null;
-    return JSON.stringify([material.useTransmission, material.useDispersion, material.useTransmission ? material.side : null,
+    return JSON.stringify([material.useTransmission, material.useDispersion, material.useTransmission ? side : null,
       ...['transmissionNode', 'thicknessNode', 'attenuationDistanceNode', 'attenuationColorNode', 'dispersionNode']
         .map(key => sourceId(material[key]))]);
   }
@@ -1763,8 +1763,8 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
         // morph owner; generated attributes must not replay its construction.
         // The instance UUID key keeps weights with their matrix/color owner.
         Object.keys(object.geometry.morphAttributes).length && (!materialProfile ||
-          !instanceExtension && object.count > 1 && object.morphTexture != null) || !extension && object.receiveShadow ||
-        !extension && prepared.transparent || prepared.wireframe && (!extension || namedGeometry) || !extension && prepared.useTransmission ||
+          !instanceExtension && object.count > 1 && object.morphTexture != null) || !materialProfile && object.receiveShadow ||
+        !materialProfile && prepared.transparent || prepared.wireframe && (!extension || namedGeometry) || !materialProfile && prepared.useTransmission ||
         !extension && !geometrySetup && prepared.lights !== true || prepared.isShadowPassMaterial === true ||
         (geometrySetup ? ['lightsNode', 'contextNode'] : extension ? ['geometryNode', 'lightsNode', 'contextNode']
           : [...GRAPH_SLOTS, 'contextNode']).some(name => prepared[name] != null) ||
@@ -1784,8 +1784,8 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
           attribute.isStorageBufferAttribute && !geometrySetup && !ordinaryGeometryExtension && !primitiveExtension) ||
         !materialProfile && (context.scene?.environment || context.scene?.environmentNode || context.scene?.fog || context.scene?.fogNode) ||
         !extension && context.camera?.isArrayCamera || context.lightsNode || !materialProfile && (context.lights?.length || lights.length ||
-          context.lightingEnabled === false || renderer.lighting?.enabled === false) || !extension && rendererContextSignature !== null ||
-        !extension && (context.clippingContext?.unionPlanes?.length || context.clippingContext?.intersectionPlanes?.length) ||
+          context.lightingEnabled === false || renderer.lighting?.enabled === false) || !materialProfile && rendererContextSignature !== null ||
+        !materialProfile && (context.clippingContext?.unionPlanes?.length || context.clippingContext?.intersectionPlanes?.length) ||
         !extension && ((context.colorAttachmentCount ?? 1) !== 1 || renderer.getMRT?.() != null) ||
         renderer.getOutputRenderTarget?.()?.multiview) return null;
     if (sharedVertexExtension) for (const attribute of Object.values(object.geometry.attributes)) {
@@ -1836,7 +1836,12 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       renderer.contextNode.id, renderer.contextNode.version);
     return {contextId, dynamic, chain, lightsNode, geometrySetup, namedGeometry, materialProfile, clippingKey};
   }
-  function keyOf(material, object, {camera, scene, colorAttachmentCount = renderer.getRenderTarget?.()?.textures.length ?? 1, lightsNode = null, lightingEnabled = renderer.lighting?.enabled !== false} = {}, lights = [], environment = null, instanceSignature = null, skinSignature = null, morphSignature = null, fogKey = null, clippingKey = '0/0', filtering = null, side = material.side, version = material.version, rendererContextSignature = inspectRendererContext()) {
+  const geometryAttributeLayout = geometry => Object.entries(geometry.attributes).map(([name, a]) => [name,
+    (a.isStorageBufferAttribute || a.isStorageInstancedBufferAttribute) && a.itemSize === 3 ? 4 : a.itemSize,
+    a.normalized, a.gpuType, a.array?.constructor.name,
+    a.isInterleavedBufferAttribute, a.data?.array?.constructor.name, a.data?.stride, a.offset,
+    a.isInstancedBufferAttribute === true, a.data?.isInstancedInterleavedBuffer === true]);
+  function keyOf(material, object, {camera, scene, colorAttachmentCount = renderer.getRenderTarget?.()?.textures.length ?? 1, lightsNode = null, lightingEnabled = renderer.lighting?.enabled !== false} = {}, lights = [], environment = null, instanceSignature = null, skinSignature = null, morphSignature = null, fogKey = null, clippingKey = '0/0', filtering = null, side = material.side, version = material.version, rendererContextSignature = inspectRendererContext(), attributeLayout = geometryAttributeLayout(object.geometry)) {
     // Match the source's graph cache key. Uniform values never participate.
     // Object/material references remain separate cache dimensions, preserving
     // builder nodes which close over a particular source object.
@@ -1859,11 +1864,7 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       basicEnvironmentSignature(material, environment),
       environment ? [environment.id, environment.mapping, environment.isRenderTargetTexture === true,
         environment.isPMREMTexture === true, materialEnvironment(material, environment)] : null,
-      Object.entries(object.geometry.attributes).map(([name, a]) => [name,
-        (a.isStorageBufferAttribute || a.isStorageInstancedBufferAttribute) && a.itemSize === 3 ? 4 : a.itemSize,
-        a.normalized, a.gpuType, a.array?.constructor.name,
-        a.isInterleavedBufferAttribute, a.data?.array?.constructor.name, a.data?.stride, a.offset,
-        a.isInstancedBufferAttribute === true, a.data?.isInstancedInterleavedBuffer === true]),
+      attributeLayout,
       renderer.logarithmicDepthBuffer, renderer.reversedDepthBuffer,
       lightingMaterial(material) && material.fragmentNode == null ? [lightingEnabled, lightsNode && sourceId(lightsNode), lightingSignature(material, lights)] : null,
       physicalPrototypes.includes(materialPrototype(material)) ?
@@ -1884,6 +1885,7 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
     releaseShaders(entry.shaders);
     if (entry.sharedBuilder && --entry.sharedBuilder.references === 0) sharedBuilders.delete(entry.sharedBuilder.key);
     entry.material.removeEventListener('dispose', entry.onDispose);
+    if (entry.sourceMaterial !== entry.material) entry.sourceMaterial?.removeEventListener('dispose', entry.onDispose);
     entry.geometry.removeEventListener('dispose', entry.onDispose);
     if (entry.onGeometryDispose) entry.sourceGeometry.removeEventListener('dispose', entry.onGeometryDispose);
     entry.object.removeEventListener('dispose', entry.onDispose);
@@ -2247,9 +2249,23 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
     const version = retainedPrecision || sourceKeyRetained ||
       morphSignature !== null && previousState && morphKey !== null && morphKey === previousState.morphConstructionKey
       ? previousState.materialVersion : preparedMaterial.version;
-    const reuseKey = previous && previous.key !== key && (filtering || side !== preparedMaterial.side || version !== preparedMaterial.version || retainedPrecision)
+    // A later geometry constructor can add an attribute after an earlier
+    // shadow override already built without it. RenderObjects keeps that
+    // override's shader until invalidation; its selected attribute IDs, not
+    // newly added unused names, own geometry reselection. Normalize only
+    // additions with every previous layout and selected owner unchanged.
+    // Other live material/context keys and binding checks still participate.
+    let retainedAttributeLayout;
+    if (overrideDraw && !previous?.sharedBuilder && previousState?.sourceGeometryLayout &&
+        previousState.materialVersion === preparedMaterial.version && previous.geometry === object.geometry &&
+        previousState.sourceNamedAttributes.every(([name, id]) => namedAttributeId(object.geometry.attributes[name]) === id)) {
+      const current = new Map(geometryAttributeLayout(object.geometry).map(layout => [layout[0], JSON.stringify(layout)]));
+      if (previousState.sourceGeometryLayout.every(layout => current.get(layout[0]) === JSON.stringify(layout)))
+        retainedAttributeLayout = previousState.sourceGeometryLayout;
+    }
+    const reuseKey = previous && previous.key !== key && (filtering || side !== preparedMaterial.side || version !== preparedMaterial.version || retainedPrecision || retainedAttributeLayout)
       ? keyOf(preparedMaterial, object, context, lights, environment,
-        instanceSignature, skinSignature, morphSignature, fogKey, clippingKey, filtering, side, version, contextKey) : key;
+        instanceSignature, skinSignature, morphSignature, fogKey, clippingKey, filtering, side, version, contextKey, retainedAttributeLayout) : key;
     if (!previous?.sharedBuilder && previous?.key === reuseKey && pmremSignature(previous.pmremNodes) === previous.pmremSignature &&
         textureSignature(previous.textureNodes, previous.textureReferences, filtering) === previous.textureSignature &&
         storageSignature(previous.storageNodes) === previous.storageSignature &&
@@ -2272,6 +2288,7 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
     const constructionMaterialKey = !construction && morphSignature === null &&
       (material.isShadowPassMaterial === true || context.scene?.overrideMaterial === material)
       ? sourceMaterialKey(preparedMaterial, object) : null;
+    const constructionGeometryLayout = !construction && overrideDraw ? geometryAttributeLayout(object.geometry) : null;
     // setup() itself may filter a PMREM source. An existing stale atlas must
     // reach the first draw's ordered preparation boundary through its cached
     // graph, rather than being rewritten while another graph is constructed.
@@ -2578,6 +2595,7 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       storageTextures: textureNodes.some(node => node.isStorageTextureNode),
       textureNodes, textureReferences, textureFiltering, textureMappings, materialVersion: material.version,
       sourceMaterialKey: constructionMaterialKey,
+      sourceGeometryLayout: constructionGeometryLayout, sourceNamedAttributes: constructionGeometryLayout === null ? null : named,
       materialSide: preparedMaterial.side, sidePass: context.sidePass === true,
       textureSignature: signature, materialMapSignature: materialMapSignature(material),
       storageNodes, storageSignature: storageKey, uniformNodes, skinUniforms, uniformSignature: uniformKey,
@@ -2591,7 +2609,8 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
     // instead of rebuilding that constructor and repeating onInit next frame.
     if (geometryKey !== null) key = keyOf(preparedMaterial, object, context, lights, environment,
       instanceSignature, skinSignature, morphSignature, fogKey, clippingKey);
-    const entry = {key, passId, descriptor, builder, sharedBuilder, material, object, geometry: object.geometry, shaders, pmremNodes, pmremSignature: pmremKey,
+    const entry = {key, passId, descriptor, builder, sharedBuilder, material, sourceMaterial: renderer._currentSourceMaterial ?? null,
+      object, geometry: object.geometry, shaders, pmremNodes, pmremSignature: pmremKey,
       textureNodes, textureReferences, textureSignature: signature,
       storageNodes, storageSignature: storageKey, uniformNodes, skinUniforms, uniformSignature: uniformKey,
       attributeNodes, attributeSignature: attributeKey};
@@ -2627,6 +2646,10 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       if (type !== undefined) extensionMaterialTypes.add(type);
     }
     material.addEventListener('dispose', entry.onDispose);
+    // RenderObject also belongs to the material replaced by an override.
+    // Releasing that source must release a shadow's selected generated inputs,
+    // even when the shared override's own version and shader layout did not move.
+    if (entry.sourceMaterial !== material) entry.sourceMaterial?.addEventListener('dispose', entry.onDispose);
     // Source geometry disposal clears attribute residency without retiring a
     // RenderObject's compiled morph graph or its captured target texture.
     // Attribute/wireframe owners retain their independent disposal listeners.
@@ -2956,7 +2979,13 @@ export function createThreeNodePrograms({three, renderer, maxPrograms = 4096, ma
       fail('CHANGED', 'Native material or scene environment changed; compile the graph again');
   }
   function checkTransmission(state) {
-    if (transmissionSignature(prepareMaterial(state.material, state.preparedPrototype)) !== state.transmissionSignature)
+    const material = prepareMaterial(state.material, state.preparedPrototype);
+    // Source side passes retain their construction graph after compileAsync
+    // restores DoubleSide. Temporary raster sides must not invalidate that
+    // graph; material versions, transmission flags and node identities still do.
+    const side = state.sidePass === true && state.materialVersion === material.version
+      ? state.materialSide : material.side;
+    if (transmissionSignature(material, side) !== state.transmissionSignature)
       fail('CHANGED', 'Native transmission or dispersion graph changed; compile the physical draw variant again');
   }
   function checkVolume(state) {

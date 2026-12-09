@@ -5,6 +5,20 @@
  */
 import {createGpuAnimationShadowMap} from './animation_shadow.mjs';
 
+// Snap orthographic directional/cascade light clip matrix origin to integer shadow-map texels
+// (kept dependency-free so three_shadows.mjs retains its minimal package closure).
+function snapOrthoShadowClip(elements, width, height) {
+  const out = Float64Array.from(elements);
+  const w = Math.abs(out[15]) > 1e-12 ? out[15] : 1.0;
+  const halfW = width * 0.5;
+  const halfH = height * 0.5;
+  const tx = (out[12] / w) * halfW;
+  const ty = (out[13] / w) * halfH;
+  out[12] += ((Math.round(tx) - tx) / halfW) * w;
+  out[13] += ((Math.round(ty) - ty) / halfH) * w;
+  return out;
+}
+
 export class ThreeShadowError extends Error {
   constructor(code, message) {
     super(`THREE_SHADOW_${code}: ${message}`);
@@ -95,11 +109,13 @@ function inspectSunShadow(light, three) {
  * autoUpdate:false deliberately retains the last published map until needsUpdate.
  */
 export async function createGpuThreeShadow(device, light, {three, maxBytes = 64 * 1024 * 1024,
-  maxDraws = 1024, maxMeshes = 1024, label = 'f3d-three-shadow', signal, clipping = false, maxClippingPlanes = 8, textureTransforms = false, alphaMaps = false, alphaTextureComponent = 'g'} = {}) {
+  maxDraws = 1024, maxMeshes = 1024, label = 'f3d-three-shadow', signal, clipping = false, maxClippingPlanes = 8, textureTransforms = false, alphaMaps = false, alphaTextureComponent = 'g', filter = 'vogel5', texelSnap = false} = {}) {
   if(typeof clipping!=='boolean'||!Number.isSafeInteger(maxClippingPlanes)||maxClippingPlanes<1||maxClippingPlanes>64)
     fail('OPTIONS','Invalid clipping profile');
   if(typeof textureTransforms!=='boolean') fail('OPTIONS','textureTransforms must be boolean');
   if(typeof alphaMaps!=='boolean') fail('OPTIONS','alphaMaps must be boolean');
+  if(!['pcf3x3','vogel5','pcss'].includes(filter)) fail('OPTIONS',`Unsupported shadow filter: ${filter}`);
+  if(typeof texelSnap!=='boolean') fail('OPTIONS','texelSnap must be boolean');
   const shape = inspectThreeShadow(light, three);
   positive(maxBytes, 'shadow budget'); positive(maxDraws, 'caster draw capacity'); positive(maxMeshes, 'caster binding capacity');
   if (typeof label !== 'string') fail('OPTIONS', 'Expected a shadow label');
@@ -161,10 +177,13 @@ export async function createGpuThreeShadow(device, light, {three, maxBytes = 64 
           clip.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
           if (c.coordinateSystem === three.WebGLCoordinateSystem)
             for (let k = 0; k < 4; k++) clip.elements[k * 4 + 2] = 0.5 * (clip.elements[k * 4 + 2] + clip.elements[k * 4 + 3]);
+          const cascadeElems = texelSnap && c.isOrthographicCamera
+            ? snapOrthoShadowClip(clip.elements, tileWidth, tileHeight)
+            : clip.elements;
           // Top-left pixel rect of the tile, exactly as SunShadowNode.renderShadow.
           const rect = [tileWidth * v.x, shape.height - tileHeight * (v.y + v.w), tileWidth * v.z, tileHeight * v.w];
           const d = shadow._cascadeData[i];
-          return Object.freeze({viewProjection: Object.freeze(Array.from(clip.elements, x => finite(x, 'cascade clip matrix'))),
+          return Object.freeze({viewProjection: Object.freeze(Array.from(cascadeElems, x => finite(x, 'cascade clip matrix'))),
             viewport: Object.freeze(rect),
             tile: Object.freeze([rect[0] / shape.width, rect[1] / shape.height, rect[2] / shape.width, rect[3] / shape.height]),
             cascade: Object.freeze([d.x, d.y, d.z, d.w])});
@@ -179,7 +198,10 @@ export async function createGpuThreeShadow(device, light, {three, maxBytes = 64 
         clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
         if (camera.coordinateSystem === three.WebGLCoordinateSystem)
           for (let c = 0; c < 4; c++) clip.elements[c * 4 + 2] = 0.5 * (clip.elements[c * 4 + 2] + clip.elements[c * 4 + 3]);
-        viewProjection = Object.freeze(Array.from(clip.elements, v => finite(v, 'light clip matrix')));
+        const shadowElems = texelSnap && camera.isOrthographicCamera
+          ? snapOrthoShadowClip(clip.elements, shape.width, shape.height)
+          : clip.elements;
+        viewProjection = Object.freeze(Array.from(shadowElems, v => finite(v, 'light clip matrix')));
         frustum = shadow.getFrustum();
         if (!(frustum instanceof three.Frustum)) fail('CAMERA', 'Expected the native light frustum');
       }
@@ -217,7 +239,7 @@ export async function createGpuThreeShadow(device, light, {three, maxBytes = 64 
       if (frame !== renderedFrame || !snapshot) fail('FRAME', 'Submit this captured frame before receiving its map');
       if (!Number.isInteger(lightIndex) || lightIndex < 0 || lightIndex > 7) fail('LIGHT', 'Invalid shadow light index');
       return {map: owner, lightIndex, bias: frame.bias, normalBias: frame.normalBias, strength: frame.strength,
-        filter: 'vogel5', radius: frame.radius,
+        filter, radius: frame.radius,
         ...(frame.cascades ? {cascades: frame.cascades.map(c => ({viewProjection: c.viewProjection, tile: c.tile, cascade: c.cascade}))} : {})};
     },
     async whenIdle() {

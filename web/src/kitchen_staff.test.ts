@@ -628,6 +628,40 @@ test('a stopped P50 can increase the tray clearance with feet planted through a 
 });
 
 describe('keep_grip: a loaded backstep holding the accepted pinch', () => {
+  test('a planted cook clears a side-held pan during the handover out of a held grip', () => {
+    for (const hz of [30, 32]) {
+      const dt = 1 / hz, crew = new KitchenStaffCrew(manifest);
+      const root = {x: 2, y: 2, yaw: 0};
+      const carry: StaffDispatch = {
+        staff_id: 'cook', seq: 1, preset: 'p50', at: root, goal: root, activity: 'carry', carry_hand: 'right',
+        load: {id: 'produce', mass_kg: 2.39, size_m: [.38, .205, .163],
+          side_grip: {pinch_ahead_m: .375, center_from_pinch_m: -.007}},
+      };
+      crew.dispatch(carry);
+      crew.step(dt);
+      crew.dispatch({...carry, seq: 2, walk_facing_rad: 0, keep_grip: true});
+      crew.step(dt);
+      crew.dispatch({...carry, seq: 3, goal: {...root, x: 2.5}});
+      for (let i = 0; i < 4; i++) crew.step(dt);
+
+      const walking = crew.propose(dt)[0]!;
+      const start = walking.sockets_from.pinch_grip_R;
+      const ahead = worldToCookLocal(walking.from, start)[1];
+      const planted = crew.extendFromStance('cook', ahead + .04);
+      expect(planted.to).toEqual(walking.from);
+      expect(worldToCookLocal(planted.to, planted.sockets_to.pinch_grip_R)[1] - ahead).toBeCloseTo(.04, 5);
+      expect(dist(start, planted.sockets_to.pinch_grip_R)).toBeLessThanOrEqual(2.5 * dt + 1e-7);
+
+      const part = crew.previewFraction('cook', .25);
+      const advance = worldToCookLocal(part.to, part.sockets_to.pinch_grip_R)[1] - ahead;
+      expect(advance).toBeGreaterThan(.01);
+      expect(advance).toBeLessThan(.04);
+      expect(dist(start, part.sockets_to.pinch_grip_R)).toBeLessThanOrEqual(2.5 * dt * .25 + 1e-7);
+      crew.commitFraction('cook', .25);
+      expect(crew.frames()[0]!.sockets.pinch_grip_R).toEqual(part.sockets_to.pinch_grip_R);
+    }
+  });
+
   const pan = {id: 'sink-pan', mass_kg: 1.8, size_m: [0.3, 0.22, 0.08] as [number, number, number]};
   // At a sink facing +x from (2, 2): grasp in the basin, lift, withdraw toward the body (touch, pinch_grip_R).
   const withdrawn = (preset: StaffPreset) => {

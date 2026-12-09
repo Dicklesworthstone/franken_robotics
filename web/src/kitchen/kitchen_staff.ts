@@ -1247,7 +1247,8 @@ interface Solved {
   ankles: {left: [Vec3, Vec3]; right: [Vec3, Vec3]};
 }
 
-function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimState, plan: Plan, dt: number, waypoint: {x: number; y: number}): Solved {
+function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimState, plan: Plan, dt: number,
+  waypoint: {x: number; y: number}, seatedRightPinch?: Vec3): Solved {
   const p = rig.profile;
   const rom = rig.rom;
   st.time += Math.max(dt, 0);
@@ -1322,6 +1323,13 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     sm.handTucked[side] = !task && tucked;
     sm.handSocket[side] = socket;
     sm.handTask[side] = task !== null;
+    if (side === 'R' && seatedRightPinch) {
+      // The hand already holds this vessel. Start its clearance stroke at the
+      // measured pinch instead of continuing a handover begun before contact.
+      sm.handR = worldToCookLocal(root, seatedRightPinch);
+      sm.handFrom.R = null;
+      sm.handT.R = HAND_TRANSITION_S;
+    }
     const from = sm.handFrom[side];
     if (snap || !from || sm.handT[side] >= HAND_TRANSITION_S) return want;
     sm.handT[side] = Math.min(sm.handT[side] + dt, HAND_TRANSITION_S);
@@ -1945,6 +1953,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
 
 interface StaffStep {
   dispatch?: StaffDispatch;
+  seatedRightPinch?: Vec3;
   state: SimState;
   solved: Solved;
   plan: Plan;
@@ -2214,8 +2223,9 @@ export class KitchenStaffCrew {
       carry_pinch_height_m: m.solved.sockets.pinch_grip_R[2],
       load: {...load, side_grip: {...load.side_grip, pinch_ahead_m: pinchAheadM}},
     };
-    const solved = solvePose(staffId, dispatch, m.rig, state, plan, m.pending.dt, m.waypoints[0] ?? dispatch.goal);
-    m.pending = {...m.pending, dispatch, plan, state, solved, waypoints: [...m.waypoints]};
+    const seatedRightPinch = m.solved.sockets.pinch_grip_R;
+    const solved = solvePose(staffId, dispatch, m.rig, state, plan, m.pending.dt, m.waypoints[0] ?? dispatch.goal, seatedRightPinch);
+    m.pending = {...m.pending, dispatch, plan, state, solved, seatedRightPinch, waypoints: [...m.waypoints]};
     m.clipped = undefined;
     return this.proposal(m, m.pending);
   }
@@ -2275,8 +2285,8 @@ export class KitchenStaffCrew {
     const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, dt > 0 ? moved / dt : 0, moveDir);
     const state = structuredClone(m.state);
     const dispatch = p.dispatch ?? m.dispatch;
-    const solved = solvePose(m.id, dispatch, m.rig, state, plan, dt, waypoints[0] ?? dispatch.goal);
-    return {state, solved, plan, dt, waypoints, dispatch: p.dispatch};
+    const solved = solvePose(m.id, dispatch, m.rig, state, plan, dt, waypoints[0] ?? dispatch.goal, p.seatedRightPinch);
+    return {state, solved, plan, dt, waypoints, dispatch: p.dispatch, seatedRightPinch: p.seatedRightPinch};
   }
 
   private fractionalStep(m: Member, p: StaffStep, f: number): StaffStep {

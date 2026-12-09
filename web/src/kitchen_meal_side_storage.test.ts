@@ -22,6 +22,7 @@ import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/me
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { bodyLinkShapes, interpolatePose, type LinkMotion, planarPose, type RigidPose, solidGap, type SolidShape,
   SpatialContactWorld, type Vec3, vesselAgentDef } from "./kitchen/spatial_contacts";
+import { handModel } from "./kitchen/staff_hand_contacts";
 
 const assets = new URL("../static/kitchen/", import.meta.url);
 const read = (name: string) => Bun.file(new URL(name, assets));
@@ -423,12 +424,25 @@ test("the tall cook takes the occupied board aisle around the fitted table witho
   const worker = cell["workers"](packet).find(w => w.id === id)!;
   const route = cell["routeAroundCrew"]({ ...worker, position: start }, [approach, end]);
   expect(route.at(-1)).toEqual(end);
+  const table = contacts.world.fixtureSolids("fx_preptable_prep_4"), glove = handModel("p95").bones;
+  function gloveGap(link: string, triangle: number, pose: RigidPose) {
+    const bone = glove.find(b => b.name === link), face = table.find(f => f.shape === triangle);
+    if (!bone || !face) throw new Error(`Missing fitted ${link} or table triangle ${triangle}`);
+    return solidGap({ kind: "hull", points: bone.vertices }, pose, face.solid, null).gap;
+  }
+  // The original P95 turn in 2f500e59 stopped the palm at this accepted pose on tick 102.
+  const oldPalm: LinkMotion = {
+    from: { p: [6.619100375, 13.709584299, .910737566], q: [.170744645, -.145319484, .948991698, .221682818] },
+    to: { p: [6.619798569, 13.746601709, .909320275], q: [.173238926, -.155812551, .947338058, .219684610] },
+  };
+  expect(gloveGap("hand_L", 1454, oldPalm.from)).toBeCloseTo(.000748016, 7);
+  expect(gloveGap("hand_L", 1454, oldPalm.to)).toBeLessThan(-.011);
   function walk(path: FloorPoint[]) {
     const crew = new KitchenStaffCrew(staff);
     const via = path.slice(0, -1).map(([x, y]) => ({ x, y }));
     crew.dispatch({ staff_id: id, preset: "p95", seq: 1, activity: "walk",
       at: { x: start[0], y: start[1], yaw: 3.089 }, via, goal: { x: end[0], y: end[1] } });
-    let rounded = false, stopped: { link?: string; triangle: number; gapM: number } | undefined;
+    let rounded = false, stopped: { link: string; triangle: number; gapM: number; quarterGapM: number; endGapM: number } | undefined;
     for (let tick = 0; tick < 320 && !rounded && !stopped; tick++) {
       const motion = crew.propose(dt);
       contacts.resolve(cadFleet, packet, packet, motion, () => {}, [], new Map(), dt, [], undefined, {
@@ -443,7 +457,11 @@ test("the tall cook takes the occupied board aisle around the fitted table witho
       rounded = root.y > row.max_m[1] && root.x < row.max_m[0] - .20;
       const contact = accepted.contacts.find(c => c.b.fixture === "fx_preptable_prep_4");
       if (!accepted.fraction && contact) {
-        stopped = { link: contact.a.link, triangle: contact.b.shape, gapM: contact.gap_m };
+        const link = contact.a.link!, triangle = contact.b.shape, hands = motion[0]!.hands!;
+        const arc = { from: hands.from[link]!, to: hands.to[link]! };
+        expect(gloveGap(link, triangle, arc.from)).toBeCloseTo(contact.gap_m, 8);
+        stopped = { link, triangle, gapM: contact.gap_m,
+          quarterGapM: gloveGap(link, triangle, interpolatePose(arc, .25)), endGapM: gloveGap(link, triangle, arc.to) };
       }
     }
     return { rounded, stopped };
@@ -452,9 +470,12 @@ test("the tall cook takes the occupied board aisle around the fitted table witho
   const old: FloorPoint[] = [approach, [6.9, 13.3], [6.9, 14.9], [.7, 14.9], end];
   const negative = walk(old);
   expect(negative.rounded).toBe(false);
-  expect(negative.stopped).toMatchObject({ link: "hand_L", triangle: 1454 });
+  // The current gait brings the ring finger across the steel between two clear endpoints.
+  expect(negative.stopped).toMatchObject({ link: "ring_02_L", triangle: 5028 });
   expect(negative.stopped?.gapM).toBeGreaterThanOrEqual(0);
   expect(negative.stopped?.gapM).toBeLessThan(.0008);
+  expect(negative.stopped?.quarterGapM).toBeLessThan(-.005);
+  expect(negative.stopped?.endGapM).toBeGreaterThan(.015);
   contacts.resolve(cadFleet, packet, packet, [], () => {}, [], new Map(), dt, []);
   expect(walk(route)).toEqual({ rounded: true, stopped: undefined });
 }, 30_000);

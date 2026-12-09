@@ -411,6 +411,9 @@ fn crawl_swing(lift: [f64; 3], target: [f64; 2], t: f64, ground: f64, hz: f64) -
 
 const CRAWL_SWING_S: f64 = 0.4;
 
+/// How fast the arm-dog's commanded arm joints may move while it walks [rad/s] (standing, the joint's own posture rate).
+const QUAD_WALKING_ARM_RATE: f64 = 0.5;
+
 /// How long the arm-dog's feet are still before its height is taken to hold under a working arm, and before it counts
 /// as settled [s]: its body dips under each crawl step and is still rising when the last one ends.
 const QUAD_HEIGHT_SETTLE_S: f64 = 0.5;
@@ -2395,6 +2398,7 @@ impl Controller {
             }
         }
         // Posture: every joint toward its nominal angle (weaker on the legs, which the tasks above move).
+        let arm_walking = self.kind == Kind::Quadruped && (moving || stepping);
         for (li, l) in self.model.links().iter().enumerate() {
             let (Some(d), Some(qa), true) = (self.model.dof_adr(li), self.model.qpos_adr(li), l.joint().is_scalar()) else { continue };
             if self.col[d].is_none() {
@@ -2415,7 +2419,10 @@ impl Controller {
             row[d] = 1.0;
             if let (Some(target), Some(&(.., rate))) = (self.posture_cmd[qa], self.joint_index.iter().find(|j| j.1 == qa)) {
                 // A commanded arm joint: its reference moves toward the command at the posture rate, and the joint
-                // tracks the reference stiffly (about 7 Hz, near-critically damped) with its rate fed forward.
+                // tracks the reference stiffly (about 7 Hz, near-critically damped) with its rate fed forward. The
+                // arm-dog walking moves its arm more gently: re-posed 0.2 rad at a time as it trotted with the stock
+                // base, the swinging pot set it running sideways, and it fell.
+                let rate = if arm_walking { rate.min(QUAD_WALKING_ARM_RATE) } else { rate };
                 let r = self.posture_ref[qa].get_or_insert(q[qa]);
                 let step = (target - *r).clamp(-rate * dt, rate * dt);
                 *r += step;

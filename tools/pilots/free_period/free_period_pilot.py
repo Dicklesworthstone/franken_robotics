@@ -9,8 +9,9 @@ phase-conditioned bordered form across three autonomous benchmark systems:
      gamma = 0.08 rad, g = 9.81 m/s^2; exact omega*^2 = 1.2000, multipliers 1 and cos^2(2*alpha) = 0.5).
   3. Compass gait (2-DOF hybrid passive dynamic walker, Goswami-Thuilot-Espiau benchmark;
      m_H = 10 kg, m = 5 kg at mid-leg a = b = 0.5 m, l = 1 m, slope gamma = 3 deg, g = 9.81 m/s^2),
-     cross-checked against an independent 45-digit extended-precision (decimal.Decimal) Gragg-Bulirsch-Stoer
-     integration with heel-strike event bisection to <= 1e-25 s and central-difference Jacobian.
+     cross-checked against an independent 48-digit (>= 45 required) extended-precision (decimal.Decimal)
+     Gragg-Bulirsch-Stoer integration with heel-strike event bisection to <= 1e-26 s (<= 1e-25 s required)
+     and central-difference Jacobian.
 
 Also exercises both mandatory negative controls:
   - Clock-forced stroboscopic map at fixed T = 2*pi on the planar loop (singular I - M).
@@ -113,26 +114,12 @@ def restrict_to_section(
 def orthonormal_tangent_basis(normal: np.ndarray) -> np.ndarray:
     """Deterministic orthonormal basis spanning {v : normal . v = 0} (shape n x (n-1))."""
     n = normal.shape[0]
-    u = normal / np.linalg.norm(normal)
-    # Build via Householder reflection taking e_0 (or least-aligned axis) to u.
-    pivot = int(np.argmin(np.abs(u)))
-    cols: list[np.ndarray] = []
-    for i in range(n):
-        if i == pivot:
-            continue
-        v = np.zeros(n, dtype=np.float64)
-        v[i] = 1.0
-        v = v - np.dot(v, u) * u
-        for q in cols:
-            v = v - np.dot(v, q) * q
-        norm = float(np.linalg.norm(v))
-        if norm > 1e-12:
-            cols.append(v / norm)
-    if len(cols) != n - 1:
-        # Fallback SVD if pivot choice degenerated
-        _, _, vt = np.linalg.svd(u.reshape(1, n), full_matrices=True)
-        return vt[1:, :].T
-    return np.column_stack(cols)
+    norm = float(np.linalg.norm(normal))
+    if norm == 0.0:
+        raise ValueError("tangent basis normal vector must be non-zero")
+    u = normal / norm
+    _, _, vt = np.linalg.svd(u.reshape(1, n), full_matrices=True)
+    return vt[1:, :].T
 
 
 def split_trivial_multiplier(
@@ -313,6 +300,8 @@ def run_planar_case(mu: float) -> dict[str, Any]:
         if abs(res) < 1e-13:
             break
         r_cur -= res / (float(dp[0, 0]) - 1.0)
+    else:
+        raise RuntimeError(f"planar section Newton did not converge for mu={mu}: res={res}")
     r_next, t_sec, m_sec = planar_return_map(r_cur, mu)
     f_sec = planar_rhs(np.array([r_cur, 0.0]), mu)
     dp_sec = restrict_to_section(m_sec, f_sec, dg, basis)
@@ -339,6 +328,8 @@ def run_planar_case(mu: float) -> dict[str, Any]:
         delta = np.linalg.solve(b_mat, -residual)
         x_cur = x_cur + delta[:2]
         t_cur = t_cur + float(delta[2])
+    else:
+        raise RuntimeError(f"planar bordered Newton did not converge for mu={mu}: res={np.linalg.norm(residual)}")
 
     xf, m_brd, dphi_dmu = planar_integrate_variational(x_cur, t_cur, mu, with_param_sens=True)
     assert dphi_dmu is not None
@@ -528,6 +519,8 @@ def run_rimless_wheel(*, omit_saltation: bool = False) -> dict[str, Any]:
         if abs(res) < 1e-13:
             break
         omega_cur -= res / (float(dp_exact[0, 0]) - 1.0)
+    else:
+        raise RuntimeError(f"rimless section Newton did not converge: res={res}")
 
     x0_star = np.array([theta_plus, omega_cur], dtype=np.float64)
     x_minus, t_sec, phi = rimless_hit_guard(x0_star, theta_minus)
@@ -565,6 +558,8 @@ def run_rimless_wheel(*, omit_saltation: bool = False) -> dict[str, Any]:
         delta = np.linalg.solve(b_mat, -residual)
         x_cur = x_cur + delta[:2]
         t_cur = t_cur + float(delta[2])
+    else:
+        raise RuntimeError(f"rimless bordered Newton did not converge: res={np.linalg.norm(residual)}")
 
     xf, m_brd, t_imp = rimless_hybrid_flow_var(x_cur, t_cur, use_saltation=True)
     f_end = rimless_rhs(xf)
@@ -655,12 +650,17 @@ def compass_gait_mass_cg(
     return m_mat, cor, grav
 
 
-def compass_gait_energy(x: np.ndarray) -> float:
+def compass_gait_kinetic_energy(x: np.ndarray) -> float:
     q = x[:2]
     qd = x[2:]
     m_mat, _, _ = compass_gait_mass_cg(q, qd)
-    tns, ts = float(q[0]), float(q[1])
-    ke = 0.5 * float(qd @ (m_mat @ qd))
+    return 0.5 * float(qd @ (m_mat @ qd))
+
+
+def compass_gait_energy(x: np.ndarray) -> float:
+    """Total mechanical energy relative to the current stance foot (y = 0 at stance foot)."""
+    tns, ts = float(x[0]), float(x[1])
+    ke = compass_gait_kinetic_energy(x)
     pe = GRAVITY * ((CG_MH * CG_L + CG_M * (CG_A + CG_L)) * math.cos(ts) - CG_M * CG_B * math.cos(tns))
     return ke + pe
 
@@ -992,20 +992,33 @@ def _cg_return_map_dec(
     # Step close to heel strike, then bracket strictly and bisect to <= 1e-26 s.
     dt_br = Decimal("1e-3")
     t_base = t_guess - dt_br
+    if t_base <= 0:
+        raise RuntimeError(f"invalid heel-strike guess t_guess={t_guess}")
     x_base = _cg_integrate_dec(x0, t_base, g_dec, n_macro=10)
     g_lo = x_base[0] + x_base[1] + two_g
     t_lo = Decimal(0)
     t_hi = Decimal(2) * dt_br
-    x_hi = _gbs_step_dec(x_base, t_hi, g_dec, Decimal("1e-36"))
-    g_hi = x_hi[0] + x_hi[1] + two_g
-    while g_lo <= 0:
+    for _ in range(100):
+        if g_lo > 0:
+            break
         t_base -= Decimal("5e-3")
+        if t_base <= 0:
+            raise RuntimeError("failed bracketing compass-gait guard below heel strike (t_base <= 0)")
         x_base = _cg_integrate_dec(x0, t_base, g_dec, n_macro=10)
         g_lo = x_base[0] + x_base[1] + two_g
-    while g_hi >= 0:
+    else:
+        raise RuntimeError("failed bracketing compass-gait guard below heel strike within 100 steps")
+
+    x_hi = _gbs_step_dec(x_base, t_hi, g_dec, Decimal("1e-36"))
+    g_hi = x_hi[0] + x_hi[1] + two_g
+    for _ in range(100):
+        if g_hi < 0:
+            break
         t_hi += Decimal("5e-3")
         x_hi = _gbs_step_dec(x_base, t_hi, g_dec, Decimal("1e-36"))
         g_hi = x_hi[0] + x_hi[1] + two_g
+    else:
+        raise RuntimeError("failed bracketing compass-gait guard above heel strike within 100 steps")
 
     # Strict bisection of event time to <= CG_EXT_BISECT_TOL (1e-26 s < 1e-25 s requirement).
     tol_int = Decimal("1e-36")
@@ -1113,9 +1126,7 @@ def compass_gait_extended_precision_reference(
 
 def run_compass_gait(*, omit_saltation: bool = False) -> dict[str, Any]:
     # Classic Goswami (1998) gamma=3 deg benchmark initial seed on post-impact surface
-    # theta_ns^+ = -theta_s^+ - 2*gamma. (Basin note recorded per N22c-35 Considerations.)
-    s_seed = np.array([0.2187, -1.092, -1.089], dtype=np.float64)
-    # Use a well-known Goswami 3-deg seed and run 2 passive steps first to settle inside the basin.
+    # theta_ns^+ = -theta_s^+ - 2*gamma. Run 3 passive steps first to settle inside the basin.
     raw_seed = np.array([0.2187, -1.490, -1.090], dtype=np.float64)
     s_cur = raw_seed.copy()
     for _ in range(3):
@@ -1161,6 +1172,8 @@ def run_compass_gait(*, omit_saltation: bool = False) -> dict[str, Any]:
         if float(np.linalg.norm(res)) < 1e-13:
             break
         s_cur = s_cur + np.linalg.solve(dp_red - np.eye(3), -res)
+    else:
+        raise RuntimeError(f"compass-gait section Newton did not converge: res={np.linalg.norm(res)}")
 
     x0_star = np.array([-s_cur[0] - 2.0 * CG_GAMMA, s_cur[0], s_cur[1], s_cur[2]], dtype=np.float64)
     x_minus, t_sec, phi = compass_gait_hit_guard(x0_star)
@@ -1169,6 +1182,8 @@ def run_compass_gait(*, omit_saltation: bool = False) -> dict[str, Any]:
     f_plus = compass_gait_rhs(x_plus)
     e_start = compass_gait_energy(x0_star)
     e_pre = compass_gait_energy(x_minus)
+    ke_pre = compass_gait_kinetic_energy(x_minus)
+    ke_post = compass_gait_kinetic_energy(x_plus)
     e_post = compass_gait_energy(x_plus)
 
     xi_used = dr if omit_saltation else saltation_matrix(dr, f_minus, f_plus, COMPASS_DG)
@@ -1201,6 +1216,8 @@ def run_compass_gait(*, omit_saltation: bool = False) -> dict[str, Any]:
         delta = np.linalg.solve(b_mat, -residual)
         x_cur = x_cur + delta[:4]
         t_cur = t_cur + float(delta[4])
+    else:
+        raise RuntimeError(f"compass-gait bordered Newton did not converge: res={np.linalg.norm(residual)}")
 
     xf, m_brd, t_imp = compass_gait_hybrid_flow_var(x_cur, t_cur, use_saltation=True)
     f_end = compass_gait_rhs(xf)
@@ -1237,7 +1254,8 @@ def run_compass_gait(*, omit_saltation: bool = False) -> dict[str, Any]:
         "period_bordered": t_cur,
         "impact_time_in_bordered_cycle": t_imp,
         "swing_energy_drift_J": abs(e_pre - e_start),
-        "impact_energy_loss_J": e_pre - e_post,
+        "stride_energy_closure_J": abs(e_post - e_start),
+        "impact_energy_loss_J": ke_pre - ke_post,
         "trivial_multiplier_bordered": {"re": triv.real, "im": 0.0 if abs(triv.imag) < 1e-13 else triv.imag},
         "trivial_flow_alignment": align,
         "multiplier_section": format_multipliers(mult_sec),

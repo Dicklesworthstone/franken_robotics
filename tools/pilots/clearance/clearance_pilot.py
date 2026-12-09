@@ -422,7 +422,7 @@ def verify_2d_inscribed_disc_cut(
     the 4x SE(2) grid.
     """
     r_in = 0.5 * min(length_m, width_m)
-    if r_in <= margin_eps or not obstacles:
+    if r_in <= margin_eps or not obstacles or not start_xy or not goal_xy:
         return None
     struct = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
     labeled, _ = ndimage.label(ok_mask, structure=struct)
@@ -460,11 +460,13 @@ def verify_2d_inscribed_disc_cut(
         side = "goal"
         comp_mask = goal_comp
         comp_count = goal_count
+        side_pts = goal_xy
         other_pts = start_xy
     else:
         side = "start"
         comp_mask = start_comp
         comp_count = start_count
+        side_pts = start_xy
         other_pts = goal_xy
 
     if any(bool(comp_mask[ix, iy]) for ix, iy in other_pts):
@@ -472,6 +474,9 @@ def verify_2d_inscribed_disc_cut(
 
     dilated = ndimage.binary_dilation(comp_mask, structure=struct)
     barrier_mask = dilated & (~comp_mask)
+    for ix, iy in side_pts:
+        if not ok_mask[ix, iy]:
+            barrier_mask[ix, iy] = True
     bx_idx, by_idx = np.nonzero(barrier_mask)
     if len(bx_idx) == 0:
         return None
@@ -555,6 +560,8 @@ def verify_4x_heading_slice_cut(
     hw = 0.5 * width_m
     obs_polys = [rect_box_vertices(*ob) for ob in obstacles]
     cx, cy = np.meshgrid(xs, ys, indexing="ij")
+    if cx.size == 0:
+        return None
     trans_4x = 0.5 * bf_delta_m * math.sqrt(2.0)
 
     slice_reports = []

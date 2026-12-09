@@ -52,45 +52,45 @@ cat >"${CHECK_REG_PY}" <<'PY'
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 repo = Path(sys.argv[1])
 proto = repo / "docs/pilots/clearance-complexes.md"
-pilots = (repo / "crates/frob-conformance/registry/pilots.toml").read_text(encoding="utf-8")
+with (repo / "crates/frob-conformance/registry/pilots.toml").open("rb") as fh:
+    reg = tomllib.load(fh)
 
 actual_b3 = "blake3:" + subprocess.check_output(["b3sum", "--no-names", str(proto)], text=True).strip()
-m = re.search(r'\[\[pilot\]\]\s*\nid\s*=\s*"PILOT-C-33"(.*?)(?=\n\[\[pilot\]\]\s*$|\Z)', pilots, re.S)
-assert m, "PILOT-C-33 entry missing from pilots.toml"
-block = m.group(1)
-proto_m = re.search(r'protocol\s*=\s*\{([^}]*)\}', block)
-assert proto_m, "protocol inline table missing in PILOT-C-33"
-ptxt = proto_m.group(1)
-b3_m = re.search(r'blake3\s*=\s*"([^"]+)"', ptxt)
-assert b3_m and b3_m.group(1) == actual_b3, f"protocol blake3 mismatch: {b3_m.group(1) if b3_m else None} vs {actual_b3}"
-frozen_m = re.search(r'frozen\s*=\s*"([^"]+)"', ptxt)
-seq_m = re.search(r'ledger_seq\s*=\s*"([^"]+)"', ptxt)
-assert frozen_m and seq_m and seq_m.group(1) == "0001", "registration ledger_seq must be 0001"
+matches = [p for p in reg.get("pilot", []) if p.get("id") == "PILOT-C-33"]
+assert len(matches) == 1, f"expected 1 PILOT-C-33 entry in pilots.toml, found {len(matches)}"
+entry = matches[0]
+ptbl = entry.get("protocol")
+assert isinstance(ptbl, dict), "protocol table missing in PILOT-C-33"
+assert ptbl.get("blake3") == actual_b3, f"protocol blake3 mismatch: {ptbl.get('blake3')} vs {actual_b3}"
+frozen = str(ptbl.get("frozen", ""))
+reg_seq = str(ptbl.get("ledger_seq", ""))
+assert frozen and reg_seq == "0001", f"registration frozen={frozen!r} ledger_seq={reg_seq!r} invalid"
 
-res_blocks = re.split(r'\n\[\[pilot\.result\]\]\s*\n', block)[1:]
-if res_blocks:
-    prev_seq = seq_m.group(1)
+results = entry.get("result", [])
+if results:
+    prev_seq = int(reg_seq)
     latest_rec = None
-    for idx, rtxt in enumerate(res_blocks):
-        r_b3 = re.search(r'protocol_blake3\s*=\s*"([^"]+)"', rtxt)
-        r_date = re.search(r'date\s*=\s*"([^"]+)"', rtxt)
-        r_seq = re.search(r'ledger_seq\s*=\s*"([^"]+)"', rtxt)
-        r_rec = re.search(r'receipt\s*=\s*"blake3:([0-9a-f]{64})"', rtxt)
-        assert r_b3 and r_b3.group(1) == actual_b3, f"result[{idx}] protocol_blake3 mismatch"
-        assert r_date and r_date.group(1) >= frozen_m.group(1), f"result[{idx}] predates registration frozen date"
-        assert r_seq and int(r_seq.group(1)) > int(prev_seq), f"result[{idx}] ledger_seq does not increase strictly"
-        assert r_rec, f"result[{idx}] committed receipt hash missing in pilot.result"
-        rec_file = repo / "receipts/pilots" / f"{r_rec.group(1)}.json"
+    for idx, res in enumerate(results):
+        assert res.get("protocol_blake3") == actual_b3, f"result[{idx}] protocol_blake3 mismatch"
+        r_date = str(res.get("date", ""))
+        assert r_date >= frozen, f"result[{idx}] predates registration frozen date"
+        r_seq = int(str(res.get("ledger_seq", "")))
+        assert r_seq > prev_seq, f"result[{idx}] ledger_seq does not increase strictly"
+        r_rec_m = re.fullmatch(r"blake3:([0-9a-f]{64})", str(res.get("receipt", "")))
+        assert r_rec_m, f"result[{idx}] committed receipt hash missing or malformed in pilot.result"
+        rec_hex = r_rec_m.group(1)
+        rec_file = repo / "receipts/pilots" / f"{rec_hex}.json"
         assert rec_file.is_file(), f"result[{idx}] missing receipt file {rec_file}"
         actual_rec = subprocess.check_output(["b3sum", "--no-names", str(rec_file)], text=True).strip()
-        assert actual_rec == r_rec.group(1), f"result[{idx}] receipt digest mismatch on disk"
-        prev_seq = r_seq.group(1)
-        latest_rec = r_rec.group(1)
-    print(f"STATUS=WITH_RESULT RESULTS={len(res_blocks)} RECEIPT={latest_rec} PROTO={actual_b3}")
+        assert actual_rec == rec_hex, f"result[{idx}] receipt digest mismatch on disk"
+        prev_seq = r_seq
+        latest_rec = rec_hex
+    print(f"STATUS=WITH_RESULT RESULTS={len(results)} RECEIPT={latest_rec} PROTO={actual_b3}")
 else:
     print(f"STATUS=REGISTERED_ONLY RECEIPT=none PROTO={actual_b3}")
 PY
@@ -122,7 +122,43 @@ e2e_assert_eq "run_clearance_pilot_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FCL
 if [ "${ACTIVE_VARIANT}" = "none" ]; then
   DIGEST_1="$(b3sum --no-names "${OUT_JSON}")"
   if [ "${REG_RECEIPT}" != "none" ]; then
-    e2e_assert_eq "receipt_digest_matches_register" "${DIGEST_1}" "${REG_RECEIPT}" --gate "KILL-FCLEAR"
+    REG_FILE="${E2E_REPO_ROOT}/receipts/pilots/${REG_RECEIPT}.json"
+    COMPARE_REC_PY="${SCRATCH}/compare_receipt.py"
+    cat >"${COMPARE_REC_PY}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+live = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+ref = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+if live.get("environment") == ref.get("environment"):
+    print("SAME_ENV")
+    sys.exit(0)
+for key in (
+    "schema",
+    "pilot_id",
+    "bead",
+    "variant",
+    "protocol_blake3",
+    "verdict",
+    "total_false_witnesses",
+    "total_false_cuts",
+    "total_unknown_oracles",
+    "total_unverified_cuts",
+    "planted_wall_flipped",
+    "home_unresolved_share",
+):
+    assert live.get(key) == ref.get(key), f"cross-platform mismatch on {key}: {live.get(key)!r} vs {ref.get(key)!r}"
+live_cases = [(c["name"], c["oracle_status"], c["oracle_exclusion_verified"], [(r["lattice"], r["verdict"]) for r in c["per_resolution"]]) for c in live["cases"]]
+ref_cases = [(c["name"], c["oracle_status"], c["oracle_exclusion_verified"], [(r["lattice"], r["verdict"]) for r in c["per_resolution"]]) for c in ref["cases"]]
+assert live_cases == ref_cases, f"cross-platform case mismatch: {live_cases} vs {ref_cases}"
+print(f"CROSS_ENV live={live.get('environment')!r} ref={ref.get('environment')!r}")
+PY
+    e2e_cmd --name "compare_clearance_receipt" -- python3 "${COMPARE_REC_PY}" "${OUT_JSON}" "${REG_FILE}"
+    e2e_assert_eq "compare_clearance_receipt_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FCLEAR"
+    if grep -q '^SAME_ENV$' "${E2E_LAST_STDOUT}"; then
+      e2e_assert_eq "receipt_digest_matches_register" "${DIGEST_1}" "${REG_RECEIPT}" --gate "KILL-FCLEAR"
+    fi
   fi
 fi
 

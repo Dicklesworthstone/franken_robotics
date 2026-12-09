@@ -262,6 +262,39 @@ class ClearancePilotTests(unittest.TestCase):
             )
         )
 
+        # Tampered partial-endpoint mask: goal has 2 cells so start (1 unmasked cell at x=-0.45)
+        # is picked as the smaller side; the second start cell at x=0.35 is genuinely free,
+        # non-adjacent to x=-0.45 (separated by blocked doorway x=0.0), and falsely marked False.
+        xs_p = np.array([-0.45, 0.0, 0.35, 0.45, 0.50], dtype=np.float64)
+        obs_cut = doorway_obstacles(0.44)
+        partial_ok = np.array([[True], [False], [False], [True], [True]], dtype=bool)
+        self.assertIsNone(
+            verify_2d_inscribed_disc_cut(
+                xs=xs_p,
+                ys=ys,
+                obstacles=obs_cut,
+                length_m=0.64,
+                width_m=0.48,
+                start_xy=[(0, 0), (2, 0)],
+                goal_xy=[(3, 0), (4, 0)],
+                ok_mask=partial_ok,
+            )
+        )
+
+        # Empty start/goal point sets must cleanly return None (never OverflowError on -inf).
+        self.assertIsNone(
+            verify_2d_inscribed_disc_cut(
+                xs=xs,
+                ys=ys,
+                obstacles=obs_cut,
+                length_m=0.64,
+                width_m=0.48,
+                start_xy=[],
+                goal_xy=[(2, 0)],
+                ok_mask=fake_ok,
+            )
+        )
+
         # Passable corner rectangle L=1.30 m cannot be separated by heading slices 64 and 320.
         c_obs = corner_obstacles(0.90)
         xs_c = -1.8 + (np.arange(224, dtype=np.float64) + 0.5) * 0.0125

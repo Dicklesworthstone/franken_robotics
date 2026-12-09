@@ -179,11 +179,55 @@ class FreePeriodPilotTests(unittest.TestCase):
         self.assertTrue(rep["controls"]["no_saltation_rimless_caught"])
         self.assertTrue(rep["controls"]["no_saltation_compass_caught"])
 
+        # Plastic heel strike must dissipate the exact downhill potential drop per stride.
+        cg = rep["compass_gait"]
+        x_post = cg["fixed_point_post_impact"]
+        half_interleg = 0.5 * abs(x_post[1] - x_post[0])
+        m_total = CG_MH + 2.0 * CG_M
+        drop_j = m_total * GRAVITY * (2.0 * CG_L * math.sin(half_interleg)) * math.sin(math.radians(3.0))
+        self.assertGreater(cg["impact_energy_loss_J"], 1.0)
+        self.assertAlmostEqual(cg["impact_energy_loss_J"], drop_j, places=11)
+        self.assertLess(cg["stride_energy_closure_J"], 1e-12)
+
         # Mutant control: omitting saltation matrix breaks agreement on hybrid systems.
         mut_rim = run_rimless_wheel(omit_saltation=True)
         self.assertGreater(mut_rim["form_disagreement"], 1e-6)
         mut_cg = run_compass_gait(omit_saltation=True)
         self.assertGreater(mut_cg["form_disagreement"], 1e-6)
+
+    def test_tangent_basis_and_late_guard_bracketing(self) -> None:
+        from decimal import Decimal, localcontext
+        from free_period_pilot import (
+            CG_EXT_DIGITS,
+            _cg_return_map_dec,
+            _dec_pi,
+            orthonormal_tangent_basis,
+        )
+
+        # Axis-aligned normal must produce an exact orthonormal n x (n-1) tangent basis.
+        for normal in (np.array([1.0, 0.0, 0.0, 0.0]), COMPASS_DG):
+            basis = orthonormal_tangent_basis(normal)
+            self.assertEqual(basis.shape, (4, 3))
+            np.testing.assert_allclose(basis.T @ basis, np.eye(3), atol=1e-14)
+            np.testing.assert_allclose(normal @ basis, np.zeros(3), atol=1e-14)
+
+        # Shifting t_guess slightly past heel strike exercises g_lo <= 0 re-bracketing
+        # without re-running the full 48-digit Newton reference inside this unit test.
+        with localcontext() as ctx:
+            ctx.prec = CG_EXT_DIGITS
+            gamma_dec = Decimal(3) * _dec_pi() / Decimal(180)
+            g_dec = Decimal("9.81")
+            s0 = [
+                Decimal("0.21873128000501417"),
+                Decimal("-0.3773739489071994"),
+                Decimal("-1.0923835898836027"),
+            ]
+            t_seed = Decimal("0.7355936559454878")
+            p_ok, t_ok = _cg_return_map_dec(s0, t_seed, gamma_dec, g_dec)
+            p_late, t_late = _cg_return_map_dec(s0, t_seed + Decimal("3e-3"), gamma_dec, g_dec)
+            self.assertLess(abs(t_late - t_ok), Decimal("1e-25"))
+            for a, b in zip(p_late, p_ok, strict=True):
+                self.assertLess(abs(a - b), Decimal("1e-24"))
 
 
 if __name__ == "__main__":

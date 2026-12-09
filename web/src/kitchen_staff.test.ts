@@ -603,6 +603,30 @@ describe('one-handed chest carry (carry_hand: right)', () => {
   });
 });
 
+test('a stopped P50 can increase the tray clearance with feet planted through a shortened contact step', () => {
+  const id = 'chef-prep', crew = new KitchenStaffCrew(manifest);
+  const root = {x: 12.795685677, y: 8.161800182, yaw: -.04638132};
+  const load = {id:'produce',mass_kg:2.26,size_m:[.176,.325,.16] as Vec3,center_m:[13.14,8.23,1.14] as Vec3,
+    side_grip:{pinch_ahead_m:.36,center_from_pinch_m:-.012}};
+  crew.dispatch({staff_id:id,seq:1,preset:'p50',at:root,goal:root,activity:'carry',carry_hand:'right',load});
+  for(let k=0;k<32;k++)crew.step(1/32);
+  crew.dispatch({staff_id:id,seq:2,goal:{x:root.x+1,y:root.y,yaw:root.yaw},activity:'carry',carry_hand:'right',load});
+  const normal=crew.propose(1/32)[0]!;
+  expect(Math.hypot(normal.to.x-root.x,normal.to.y-root.y)).toBeGreaterThan(0);
+  const before=worldToCookLocal(root,normal.sockets_from.pinch_grip_R)[1];
+  const still=crew.extendFromStance(id,before+.04);
+  expect(still.to).toEqual(root);
+  const forward=worldToCookLocal(root,still.sockets_to.pinch_grip_R)[1];
+  expect(forward).toBeGreaterThan(before);
+  const shortened=crew.previewFraction(id,.25);
+  const partial=worldToCookLocal(root,shortened.sockets_to.pinch_grip_R)[1];
+  expect(shortened.to).toEqual(root);
+  expect(partial).toBeGreaterThan(before);
+  expect(partial).toBeLessThanOrEqual(forward);
+  crew.commitFraction(id,.25);
+  expect(crew.frames()[0]!.sockets.pinch_grip_R).toEqual(shortened.sockets_to.pinch_grip_R);
+});
+
 describe('keep_grip: a loaded backstep holding the accepted pinch', () => {
   const pan = {id: 'sink-pan', mass_kg: 1.8, size_m: [0.3, 0.22, 0.08] as [number, number, number]};
   // At a sink facing +x from (2, 2): grasp in the basin, lift, withdraw toward the body (touch, pinch_grip_R).

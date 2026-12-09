@@ -1944,6 +1944,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
 // Crew
 
 interface StaffStep {
+  dispatch?: StaffDispatch;
   state: SimState;
   solved: Solved;
   plan: Plan;
@@ -2199,6 +2200,26 @@ export class KitchenStaffCrew {
     };
   }
 
+  /** Advance the side-held load with the feet planted at their last accepted stance. */
+  extendFromStance(staffId: string, pinchAheadM: number): StaffMotionProposal {
+    const m = this.members.get(staffId);
+    if (!m?.pending) throw new Error(`no pending staff motion for ${staffId}`);
+    checkFinite('pinch ahead', pinchAheadM);
+    const load = m.dispatch.load;
+    if (!load?.side_grip) return this.proposal(m, m.pending);
+    const plan = this.planAt(m, m.waypoints, {...m.state.root}, 0, [0, 0]);
+    const state = structuredClone(m.state);
+    const dispatch: StaffDispatch = {
+      ...m.dispatch, activity: 'carry', carry_hand: 'right', keep_grip: false, preserve_work_grip: false,
+      carry_pinch_height_m: m.solved.sockets.pinch_grip_R[2],
+      load: {...load, side_grip: {...load.side_grip, pinch_ahead_m: pinchAheadM}},
+    };
+    const solved = solvePose(staffId, dispatch, m.rig, state, plan, m.pending.dt, m.waypoints[0] ?? dispatch.goal);
+    m.pending = {...m.pending, dispatch, plan, state, solved, waypoints: [...m.waypoints]};
+    m.clipped = undefined;
+    return this.proposal(m, m.pending);
+  }
+
   /**
    * Propose every person's next step, posed at both ends. Nothing moves until `commit`: a proposal that is not
    * committed before the next `propose` or `dispatch` is dropped, and the person keeps the committed pose.
@@ -2253,8 +2274,9 @@ export class KitchenStaffCrew {
     while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - accepted.x, waypoints[0]!.y - accepted.y) <= ARRIVE_RADIUS_M) waypoints.shift();
     const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, dt > 0 ? moved / dt : 0, moveDir);
     const state = structuredClone(m.state);
-    const solved = solvePose(m.id, m.dispatch, m.rig, state, plan, dt, waypoints[0] ?? m.dispatch.goal);
-    return {state, solved, plan, dt, waypoints};
+    const dispatch = p.dispatch ?? m.dispatch;
+    const solved = solvePose(m.id, dispatch, m.rig, state, plan, dt, waypoints[0] ?? dispatch.goal);
+    return {state, solved, plan, dt, waypoints, dispatch: p.dispatch};
   }
 
   private fractionalStep(m: Member, p: StaffStep, f: number): StaffStep {

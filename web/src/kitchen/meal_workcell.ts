@@ -136,14 +136,19 @@ function atSoupPot(a: MealAssignment | undefined) {
   return a?.id === "load-veg" && a.phase === "deliver";
 }
 
+function chestReach(root: StaffFrame["root"], volumes: StaffFrame["volumes"], grip: Vec3, footprint: FloorPoint[]) {
+  const c = Math.cos(root.yaw), s = Math.sin(root.yaw);
+  const forward = (x: number, y: number) => (x - root.x) * c + (y - root.y) * s;
+  const pinch = forward(grip[0], grip[1]);
+  const rear = Math.min(...footprint.map(([x, y]) => forward(x, y)));
+  const front = Math.max(...volumes.filter(v => v.part === "torso").map(v =>
+    Math.max(forward(v.p0[0], v.p0[1]), forward(v.p1[0], v.p1[1])) + v.radius_m));
+  return {forward, pinch, rear, front};
+}
+
 /** Forward reach of a side-held vessel, using its accepted footprint and the posed torso capsules. */
 export function sideGripCarry(person: StaffFrame, footprint: FloorPoint[], center: Vec3) {
-  const c = Math.cos(person.root.yaw), s = Math.sin(person.root.yaw);
-  const forward = (x: number, y: number) => (x - person.root.x) * c + (y - person.root.y) * s;
-  const pinch = forward(person.sockets.pinch_grip_R[0], person.sockets.pinch_grip_R[1]);
-  const rear = Math.min(...footprint.map(([x, y]) => forward(x, y)));
-  const front = Math.max(...person.volumes.filter(v => v.part === "torso").map(v =>
-    Math.max(forward(v.p0[0], v.p0[1]), forward(v.p1[0], v.p1[1])) + v.radius_m));
+  const {forward, pinch, rear, front} = chestReach(person.root, person.volumes, person.sockets.pinch_grip_R, footprint);
   return {pinch_ahead_m: front + pinch - rear + CARRY_CHEST_CLEARANCE_M,
     center_from_pinch_m: forward(center[0], center[1]) - pinch};
 }
@@ -197,6 +202,7 @@ export class MealWorkcell {
   private crew: KitchenStaffCrew;
   private people: StaffFrame[] = [];
   private pending: StaffMotionProposal[] = [];
+  private clearingChest = new Set<string>();
   private routes = new Map<string, string>();
   private manualDispatches = new Set<string>();
   private docks = new Map<string, FloorPoint>();
@@ -310,6 +316,7 @@ export class MealWorkcell {
     this.produceExit = undefined;
     this.contacts.reset();
     this.props.reset();
+    this.clearingChest.clear();
     this.options.onRosterChange?.();
     this.carryLocal.clear();
     this.loadedAisles.clear();
@@ -402,6 +409,7 @@ export class MealWorkcell {
       this.options.cadFleet.setWorkTarget(r.id, null);
     }
     this.batch = null;
+    this.clearingChest.clear();
     this.manualDispatches.clear();
     this.pending = [];
     this.ready.clear();
@@ -2104,6 +2112,32 @@ export class MealWorkcell {
       this.blockedPickups.delete(id);
     }
   }
+  private prepareStaffStep(step: StaffMotionProposal, batch: KitchenMealService): StaffMotionProposal {
+    const id = step.staff_id;
+    if (this.traffic?.waitingForSeparation(id)) return this.crew.previewFraction(id, 0);
+    if (batch.lots.produce.holder !== id) {
+      this.clearingChest.delete(id);
+      return step;
+    }
+    const last = this.contacts.last?.agents.get(id);
+    if (last && last.fraction < 0.02 && last.contacts.some(c =>
+      c.a.agent === "produce" && c.b.agent === id && c.b.link?.startsWith("torso"))) this.clearingChest.add(id);
+    if (!this.clearingChest.has(id)) return step;
+
+    // Walking leans the spine toward the bin. Make space with the arms while
+    // the feet are planted, then resume the original delivery or return route.
+    const world = this.contacts.world, tray = world.committedPose("produce");
+    if (!tray) return step;
+    const footprint = solidsFootprint(world.agentSolids("produce").map(({solid}) => ({shape: solid, pose: tray.root})));
+    const {pinch, rear, front} = chestReach(step.from, step.volumes_from, step.sockets_from.pinch_grip_R, footprint);
+    const space = rear - front;
+    if (space >= CARRY_CHEST_CLEARANCE_M) {
+      this.clearingChest.delete(id);
+      return step;
+    }
+    return this.crew.extendFromStance(id, pinch + CARRY_CHEST_CLEARANCE_M - space);
+  }
+
   beforeStep(dt: number, packet: FleetPacket) {
     const b = this.batch;
     if (!b) return;
@@ -2136,8 +2170,7 @@ export class MealWorkcell {
     }
     for (const w of members) this.direct(w, b.assignments.get(w.id));
     this.lastPanel = members;
-    this.pending = this.crew.propose(dt).map(p => this.traffic?.waitingForSeparation(p.staff_id)
-      ? this.crew.previewFraction(p.staff_id, 0) : p);
+    this.pending = this.crew.propose(dt).map(step => this.prepareStaffStep(step, b));
   }
   private pose(packet: FleetPacket, advance: boolean) {
     const cad = this.options.cadFleet;

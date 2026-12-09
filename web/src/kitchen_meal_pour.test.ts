@@ -225,6 +225,44 @@ test("the held GN stops the recorded P50 forearm before it enters the steel rim"
   }
 });
 
+test("the GN base blocks the recorded 32 Hz step through the P50 upper chest", async () => {
+  const cook = "chef-prep", tray = "produce", link = "torso_upper";
+  const props = await ready(), batch = new KitchenMealService(stations, lab, "human");
+  batch.completed.add("knife");
+  props.update(batch);
+  const base = visibleSolids(props.cargo.get(tray)!)[0]!;
+  const manifest = parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json", directory)).json());
+  const crew = new KitchenStaffCrew(manifest), origin = {x: 0, y: 0, yaw: 0};
+  crew.dispatch({staff_id: cook, preset: "p50", at: origin, goal: origin, seq: 1, activity: "walk"});
+  crew.step(1 / 32);
+  const body = staffAgentDef(cook, crew.frames()[0]!.volumes.filter(v => v.capsule_id === link));
+  const capsule = body.links[0]!.shapes[0]!;
+  // Accepted and requested endpoints from the blocked board-to-kettle turn.
+  const q: RigidPose["q"] = [-.003251468230735,-.000421974935968,-.022604086235756,.999739118558909];
+  const from: RigidPose = {p: [13.140612058208124,8.23335047608693,1.091265030484504], q};
+  const to: RigidPose = {p: [13.166178284161822,8.232163829742426,1.091265030484504], q};
+  const root = planarPose(12.795685676920536,8.161800182356343,-.046381320);
+  const rootTo = planarPose(12.821251902874234,8.160613536011840,-.046381320);
+  const chest = planarPose(12.843440840902025,8.159583645161046,0,1.2258695644219233);
+  const chestTo = planarPose(12.879044969819812,8.157931093489712,0,1.2159217785739584);
+  const initial = solidGap(base, from, capsule, chest).gap;
+  expect(initial).toBeCloseTo(.000521383446, 7);
+  expect(solidGap(base, to, capsule, chestTo).gap).toBeCloseTo(-.009527319279, 7);
+
+  const contacts = new ServiceContacts(new Group()), world = contacts.world;
+  world.registerAgent(body);
+  world.registerAgent(vesselAgentDef(tray, [0,0,0], [base]));
+  world.setAgentPose(cook, root, {[link]: chest});
+  world.setAgentPose(tray, from);
+  world.attachVessel(tray, cook);
+  contacts.grasp.update(new Map([[cook, tray]]), new Map([[tray, cook]]), new KitchenCadFleet());
+  const result = world.resolve([{id: cook, root: {from: root, to: rootTo},
+    links: {[link]: {from: chest, to: chestTo}}, carried: {[tray]: {from, to}}}]).agents.get(cook)!;
+  expect(result.fraction).toBe(0);
+  expect(result.contacts.some(c => c.a.agent === tray && c.b.link === link)).toBe(true);
+  expect(solidGap(base, result.carried[tray]!, capsule, result.links[link]!).gap).toBeCloseTo(initial, 9);
+});
+
 test("the P50 pinches the formed cook grip with the first thumb joint clear of the weld during the dirty-table return", async () => {
   const props = await ready(), batch = new KitchenMealService(stations,lab,"human");
   batch.completed.add("knife");

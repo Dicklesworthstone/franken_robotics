@@ -250,6 +250,8 @@ class WorkerClient:
         self._proc = None
         self._closed = False
         self._shutdown = False
+        self._inference_mode = None
+        self._head_sidecars = False
         self._lock = threading.Lock()
         self._stderr = bytearray()
         self._published = set()
@@ -525,7 +527,11 @@ class WorkerClient:
             self._check_inventory(before, ())
             _deadline(deadline)
             raise WorkerRefusal(response)
-        if response.get("model_mode") != self.mode:
+        # Control jobs identify the launcher. A live BADAS3 model identifies its
+        # concrete backend on inference only, after a successful describe.
+        inference = job in ("infer", "infer-edit")
+        expected_mode = (self._inference_mode or self.mode) if inference else self.mode
+        if response.get("model_mode") != expected_mode:
             raise ClientError("response model mode does not match")
         if job in ("describe", "shutdown") and outputs:
             raise ClientError("non-inference response published arrays")
@@ -567,6 +573,19 @@ class WorkerClient:
                 for key, kind in (("input", dict), ("heads", list), ("taps", dict))
             ):
                 raise ClientError("invalid worker description")
+            inference_mode = self.mode
+            head_sidecars = False
+            if description.get("model_type") == "badas3":
+                if self.mode != "nexar-hf":
+                    raise ClientError("worker description does not match the launcher mode")
+                inference_mode = "badas3"
+                head_sidecars = description.get("head_sidecars", False)
+                if type(head_sidecars) is not bool:
+                    raise ClientError("invalid BADAS3 head sidecar capability")
+            if self._inference_mode is not None and (
+                self._inference_mode != inference_mode or self._head_sidecars != head_sidecars
+            ):
+                raise ClientError("worker changed its inference backend")
         self._check_inventory(before, inventory)
         for name, descriptor in inventory.items():
             _, metadata = self._verified(descriptor, deadline=deadline)
@@ -574,6 +593,11 @@ class WorkerClient:
                 raise ClientError("head shape does not match its array")
         self._check_inventory(before, inventory)
         self._published.update(folded)
+        if job == "describe":
+            self._inference_mode = inference_mode
+            self._head_sidecars = head_sidecars
+        elif inference:
+            self._inference_mode = expected_mode
         return response
 
     def request(self, job, job_id, *, inputs=None, params=None, output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES):
@@ -588,6 +612,12 @@ class WorkerClient:
         params = {} if params is None else params
         if not isinstance(inputs, list) or not isinstance(params, dict):
             raise ClientError("invalid job inputs or parameters")
+        if job in ("infer", "infer-edit") and self._inference_mode == "badas3":
+            if not self._head_sidecars:
+                raise ClientError("BADAS3 inference requires authenticated head sidecars")
+            if params.get("head_sidecars", True) is not True:
+                raise ClientError("authenticated BADAS3 head sidecars cannot be disabled")
+            params = {**params, "head_sidecars": True}
         for descriptor in inputs:
             _descriptor(descriptor, require_size=False)
         if type(output_quota_bytes) is not int or not 0 <= output_quota_bytes <= MAX_OUTPUT_QUOTA_BYTES:

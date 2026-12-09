@@ -48,8 +48,8 @@ class ClientTestCase(unittest.TestCase):
 
     def client(self, **kwargs):
         client = CLIENT.WorkerClient(
-            model_dir="", scratch_dir=self.scratch, mode="synthetic",
-            **{"timeout_s": 15, **kwargs},
+            scratch_dir=self.scratch,
+            **{"model_dir": "", "mode": "synthetic", "timeout_s": 15, **kwargs},
         )
         self.addCleanup(client.close)
         return client
@@ -135,6 +135,112 @@ class WorkerClientTests(ClientTestCase):
             self.assertEqual(client._proc.returncode, 0)
         self.assert_stopped(client)
         client.close()
+
+    def test_badas3_description_binds_only_inference_jobs_to_the_concrete_backend(self):
+        # Protocol fixture matching the shipped BADAS3 worker. This exercises
+        # supervision and identity binding without needing checkpoint weights.
+        client = self.fault_client("""
+            while True:
+                req = receive()
+                value = response(req)
+                value['model_mode'] = 'nexar-hf'
+                if req['job'] == 'describe':
+                    value['description'].update(model_type='badas3', head_sidecars=True)
+                elif req['job'] in ('infer', 'infer-edit'):
+                    assert req['params']['head_sidecars'] is True
+                    if req['params'].get('init') == 'invalid':
+                        del value['model_mode']
+                        value.update(status='invalid-request', error={
+                            'code': 'FROB-REF-513', 'message': 'invalid initialization mode'})
+                    else:
+                        value['model_mode'] = 'badas3'
+                send(value)
+                if req['job'] == 'shutdown':
+                    break
+        """, mode="nexar-hf")
+        with client:
+            for handshake in ("first", "repeat"):
+                result = client.request("describe", handshake)
+                self.assertEqual(result["model_mode"], "nexar-hf")
+                self.assertEqual(result["description"]["model_type"], "badas3")
+            with self.assertRaises(CLIENT.WorkerRefusal):
+                client.request("infer", "bad-init", params={"init": "invalid"})
+            for job in ("infer", "infer-edit"):
+                params = {"init": "pretrained"}
+                self.assertEqual(client.request(job, job, params=params)["model_mode"], "badas3")
+                self.assertEqual(params, {"init": "pretrained"})
+            with self.assertRaisesRegex(CLIENT.ClientError, "cannot be disabled"):
+                client.request("infer", "disabled", params={"head_sidecars": False})
+            self.assertEqual(client.request("shutdown", "stop")["model_mode"], "nexar-hf")
+        self.assert_stopped(client)
+
+    def test_inference_backend_cannot_be_unannounced_or_change_within_a_session(self):
+        cases = (
+            # launcher, first describe's model_type, next job, mode, model_type
+            ("nexar-hf", None, "infer", "badas3", None),
+            ("nexar-hf", "", "infer-edit", "badas3", None),
+            ("nexar-hf", "badas3", "infer", "nexar-hf", None),
+            ("nexar-hf", "badas3", "shutdown", "badas3", None),
+            ("nexar-hf", "badas3", "describe", "nexar-hf", ""),
+            ("nexar-hf", "", "describe", "nexar-hf", "badas3"),
+            ("synthetic", None, "describe", "synthetic", "badas3"),
+        )
+        for mode, announcement, job, reply_mode, new_announcement in cases:
+            with self.subTest(case=(mode, announcement, job, reply_mode, new_announcement)):
+                client = self.fault_client(f"""
+                    if {announcement is not None!r}:
+                        value = response(receive())
+                        value['model_mode'] = {mode!r}
+                        value['description'].update(model_type={announcement!r}, head_sidecars=True)
+                        send(value)
+                    value = response(receive())
+                    value['model_mode'] = {reply_mode!r}
+                    value['description'].update(model_type={new_announcement!r}, head_sidecars=True)
+                    send(value)
+                    time.sleep(20)
+                """, mode=mode)
+                with client:
+                    if announcement is not None:
+                        client.request("describe", "first")
+                    with self.assertRaises(CLIENT.ClientError):
+                        client.request(job, "wrong-backend")
+                self.assert_stopped(client)
+
+    def test_badas3_without_sidecars_can_be_described_and_shut_down(self):
+        client = self.fault_client("""
+            while True:
+                req = receive()
+                value = response(req)
+                value['model_mode'] = 'nexar-hf'
+                assert req['job'] in ('describe', 'shutdown')
+                value['description']['model_type'] = 'badas3'
+                send(value)
+                if req['job'] == 'shutdown':
+                    break
+        """, mode="nexar-hf")
+        with client:
+            client.request("describe", "legacy-worker")
+            with self.assertRaisesRegex(CLIENT.ClientError, "requires authenticated head sidecars"):
+                client.request("infer", "unsupported")
+            self.assertEqual(client.request("shutdown", "stop")["status"], "ok")
+
+    def test_badas3_session_refuses_an_inline_only_head_after_negotiating_sidecars(self):
+        client = self.fault_client("""
+            value = response(receive())
+            value['model_mode'] = 'nexar-hf'
+            value['description'].update(model_type='badas3', head_sidecars=True)
+            send(value)
+            value = response(receive())
+            value['model_mode'] = 'badas3'
+            value['heads'] = {'speed_mps': {'kind': 'speed', 'shape': [1], 'values': [2.0]}}
+            send(value)
+            time.sleep(20)
+        """, mode="nexar-hf")
+        with client:
+            client.request("describe", "handshake")
+            with self.assertRaises(CLIENT.ClientError):
+                client.request("infer", "unverified")
+        self.assert_stopped(client)
 
     def test_normal_refusals_leave_the_same_worker_usable(self):
         client = self.client()

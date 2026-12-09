@@ -365,6 +365,24 @@ class ClearancePilotTests(unittest.TestCase):
         )
         np.testing.assert_array_equal(dil, expected_dil)
 
+        # OOB or negative endpoint coordinates must cleanly return None (no negative-index wrap).
+        from clearance_pilot import verify_2d_inscribed_disc_cut
+
+        xs3 = np.array([-0.45, 0.0, 0.45], dtype=np.float64)
+        ys3 = np.array([-0.1, 0.0, 0.1], dtype=np.float64)
+        self.assertIsNone(
+            verify_2d_inscribed_disc_cut(
+                xs=xs3,
+                ys=ys3,
+                obstacles=doorway_obstacles(0.44),
+                length_m=0.64,
+                width_m=0.48,
+                start_xy=[(-1, 0)],
+                goal_xy=[(2, 0)],
+                ok_mask=ok2,
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

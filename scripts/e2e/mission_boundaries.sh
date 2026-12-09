@@ -261,26 +261,34 @@ import json
 import subprocess
 import sys
 
-xtask_bin, ws_root, expected_rule = sys.argv[1], sys.argv[2], sys.argv[3]
-proc = subprocess.run(
-    [xtask_bin, "check-deps", "--root", ws_root, "--json"],
-    capture_output=True,
-    text=True,
-)
-if proc.returncode != 2:
-    print(
-        f"UNCAUGHT expected exit=2 with rule={expected_rule}, got exit={proc.returncode} "
-        f"stderr={proc.stderr.strip()[:300]}"
+try:
+    xtask_bin, ws_root, expected_rule = sys.argv[1], sys.argv[2], sys.argv[3]
+    proc = subprocess.run(
+        [xtask_bin, "check-deps", "--root", ws_root, "--json"],
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
+    if proc.returncode != 2:
+        print(
+            f"UNCAUGHT expected exit=2 with rule={expected_rule}, got exit={proc.returncode} "
+            f"stderr={proc.stderr.strip()[:300]}"
+        )
+        raise SystemExit(0)
+
+    doc = json.loads(proc.stdout)
+    rules = sorted({f.get("rule", "") for f in doc.get("findings", [])})
+    if expected_rule not in rules:
+        print(f"UNCAUGHT exit=2 but missing expected rule={expected_rule}, got rules={rules}")
+        raise SystemExit(0)
+
+    print(f"CAUGHT rule={expected_rule} total_findings={len(doc.get('findings', []))} rules={rules}")
+except SystemExit:
+    raise
+except Exception as exc:
+    print(f"CONTROL_CRASH expected_rule={sys.argv[3] if len(sys.argv) > 3 else '?'}: {exc}", file=sys.stderr)
     raise SystemExit(0)
 
-doc = json.loads(proc.stdout)
-rules = sorted({f.get("rule", "") for f in doc.get("findings", [])})
-if expected_rule not in rules:
-    print(f"UNCAUGHT exit=2 but missing expected rule={expected_rule}, got rules={rules}")
-    raise SystemExit(0)
-
-print(f"CAUGHT rule={expected_rule} total_findings={len(doc.get('findings', []))} rules={rules}")
 raise SystemExit(2)
 PY
 

@@ -266,6 +266,28 @@ class FreePeriodPilotTests(unittest.TestCase):
         self.assertEqual(len(sol_ev.t_events[0]), 1)
         self.assertLess(abs(float(sol_ev.t_events[0][0]) - 2.0 * math.pi), 1e-13)
 
+        # Non-terminal event that lands directly on Step 1's grid zero (t = 0.01) must fire exactly once.
+        def linear_ode(_t: float, _y: np.ndarray) -> np.ndarray:
+            return np.array([1.0], dtype=np.float64)
+
+        def exact_zero_guard(_t: float, y: np.ndarray) -> float:
+            return float(y[0]) - 0.01
+
+        exact_zero_guard.terminal = False  # type: ignore[attr-defined]
+        exact_zero_guard.direction = 1.0  # type: ignore[attr-defined]
+
+        sol_lin = _dopri5_solve_ivp(
+            linear_ode,
+            (0.0, 0.2),
+            np.array([0.0], dtype=np.float64),
+            events=exact_zero_guard,
+            rtol=1e-13,
+            atol=1e-15,
+        )
+        self.assertTrue(sol_lin.success)
+        self.assertEqual(len(sol_lin.t_events[0]), 1)
+        self.assertAlmostEqual(float(sol_lin.t_events[0][0]), 0.01, places=14)
+
 
 if __name__ == "__main__":
     unittest.main()

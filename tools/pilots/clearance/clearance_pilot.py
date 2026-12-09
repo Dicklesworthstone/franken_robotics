@@ -268,8 +268,8 @@ def _periodic_6_connected_reachable_numpy(
     ]
     if not valid_goals:
         return False
-    front_f = np.unique(np.array(valid_starts, dtype=np.int32))
-    front_b = np.unique(np.array(valid_goals, dtype=np.int32))
+    front_f = np.unique(np.array(valid_starts, dtype=np.intp))
+    front_b = np.unique(np.array(valid_goals, dtype=np.intp))
     if np.intersect1d(front_f, front_b).size > 0:
         return True
 
@@ -311,23 +311,23 @@ def _periodic_6_connected_reachable_numpy(
             if np.any(m):
                 parts.append(front[m] + nh)
         if nh > 1:
-            parts.append(front + np.where(ik < (nh - 1), 1, 1 - nh).astype(np.int32))
-            parts.append(front + np.where(ik > 0, -1, nh - 1).astype(np.int32))
+            parts.append(front + np.where(ik < (nh - 1), 1, 1 - nh).astype(np.intp))
+            parts.append(front + np.where(ik > 0, -1, nh - 1).astype(np.intp))
 
         if not parts:
-            nxt = np.empty(0, dtype=np.int32)
+            nxt = np.empty(0, dtype=np.intp)
         else:
             nbrs = np.concatenate(parts)
             nbrs = nbrs[mask_flat[nbrs]]
             if nbrs.size == 0:
-                nxt = np.empty(0, dtype=np.int32)
+                nxt = np.empty(0, dtype=np.intp)
             else:
                 v_n = visited[nbrs]
                 if np.any(v_n == other_tag):
                     return True
                 unvis = nbrs[v_n == 0]
                 if unvis.size == 0:
-                    nxt = np.empty(0, dtype=np.int32)
+                    nxt = np.empty(0, dtype=np.intp)
                 else:
                     nxt = np.unique(unvis)
                     visited[nxt] = my_tag
@@ -353,7 +353,7 @@ def _flood_fill_2d_4(ok_mask: np.ndarray, seeds: list[tuple[int, int]]) -> np.nd
         return comp
     mask_flat = np.ascontiguousarray(ok_mask, dtype=bool).ravel()
     vis_flat = comp.ravel()
-    front = np.unique(np.array(valid, dtype=np.int32))
+    front = np.unique(np.array(valid, dtype=np.intp))
     vis_flat[front] = True
 
     while front.size > 0:
@@ -582,6 +582,11 @@ def verify_2d_inscribed_disc_cut(
     r_in = 0.5 * min(length_m, width_m)
     if r_in <= margin_eps or not obstacles or not start_xy or not goal_xy:
         return None
+    nx, ny = ok_mask.shape
+    if any(not (0 <= ix < nx and 0 <= iy < ny) for ix, iy in start_xy) or any(
+        not (0 <= ix < nx and 0 <= iy < ny) for ix, iy in goal_xy
+    ):
+        return None
     struct = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
     if _scipy_ndimage is not None:
         labeled, _ = _scipy_ndimage.label(ok_mask, structure=struct)
@@ -590,7 +595,6 @@ def verify_2d_inscribed_disc_cut(
         if start_labels & goal_labels:
             return None
         start_comp: np.ndarray | None = None
-        goal_comp: np.ndarray | None = None
     else:
         labeled = None
         start_labels = set()
@@ -598,7 +602,6 @@ def verify_2d_inscribed_disc_cut(
         start_comp = _flood_fill_2d_4(ok_mask, start_xy)
         if any(bool(start_comp[ix, iy]) for ix, iy in goal_xy):
             return None
-        goal_comp = None
 
     # Independently verify blocked endpoints if any start/goal cell lies outside ok_mask.
     for group_name, pts in (("start", start_xy), ("goal", goal_xy)):
@@ -624,7 +627,8 @@ def verify_2d_inscribed_disc_cut(
         start_comp = np.isin(labeled, list(start_labels))
         goal_comp = np.isin(labeled, list(goal_labels))
     else:
-        assert start_comp is not None
+        if start_comp is None:
+            return None
         goal_comp = _flood_fill_2d_4(ok_mask, goal_xy)
     start_count = int(np.count_nonzero(start_comp))
     goal_count = int(np.count_nonzero(goal_comp))

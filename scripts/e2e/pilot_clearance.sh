@@ -71,7 +71,7 @@ proto = repo / "docs/pilots/clearance-complexes.md"
 with (repo / "crates/frob-conformance/registry/pilots.toml").open("rb") as fh:
     reg = tomllib.load(fh)
 
-actual_b3 = "blake3:" + subprocess.check_output(["b3sum", "--no-names", str(proto)], text=True).strip()
+actual_b3 = "blake3:" + subprocess.check_output(["b3sum", "--no-names", str(proto)], text=True, timeout=30).strip()
 matches = [p for p in reg.get("pilot", []) if p.get("id") == "PILOT-C-33"]
 assert len(matches) == 1, f"expected 1 PILOT-C-33 entry in pilots.toml, found {len(matches)}"
 entry = matches[0]
@@ -97,7 +97,7 @@ if results:
         rec_hex = r_rec_m.group(1)
         rec_file = repo / "receipts/pilots" / f"{rec_hex}.json"
         assert rec_file.is_file(), f"result[{idx}] missing receipt file {rec_file}"
-        actual_rec = subprocess.check_output(["b3sum", "--no-names", str(rec_file)], text=True).strip()
+        actual_rec = subprocess.check_output(["b3sum", "--no-names", str(rec_file)], text=True, timeout=30).strip()
         assert actual_rec == rec_hex, f"result[{idx}] receipt digest mismatch on disk"
         prev_seq = r_seq
         latest_rec = rec_hex
@@ -230,7 +230,7 @@ e2e_cmd --name "audit_clearance_report" --expect-exit "0,1" -- \
   python3 "${AUDIT_PY}" "${OUT_JSON}" "falsifier-rejected" "${METRICS_TSV}"
 e2e_assert_eq "${PLANT_TAG}audit_clearance_report_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FCLEAR"
 
-if [ -z "${ACTIVE_PLANT}" ]; then
+if [ -z "${ACTIVE_PLANT}" ] && [ -f "${METRICS_TSV}" ]; then
   IFS=$'\t' read -r _fw _fc _uo _uc _ud _uf < "${METRICS_TSV}"
   e2e_metric "total_false_witnesses" "${_fw}" "witnesses" "==" "0" --gate "KILL-FCLEAR"
   e2e_metric "total_false_cuts" "${_fc}" "cuts" "==" "0" --gate "KILL-FCLEAR"
@@ -250,43 +250,55 @@ cat >"${CONTROLS_PY}" <<'PY'
 import math
 import sys
 
-import clearance_pilot as cp
+try:
+    import clearance_pilot as cp
 
-mode = sys.argv[1]
-if mode == "omit_heading_term":
-    obs = cp.corner_obstacles(0.90)
-    res = cp.classify_fixture(
-        bounds=(-1.5, -0.05, 1.0, 1.9),
-        delta_m=0.0125,
-        headings=32,
-        length_m=1.18,
-        width_m=0.60,
-        obstacles=obs,
-        start=(-1.1, 0.45, 0.0),
-        goal=(0.45, 1.50, 0.5 * math.pi),
-        variant="omit_heading_term",
-    )
-    fw, cfg = cp.verify_witness_exact_collision_free(res, 1.18, 0.60, obs)
-    print(f"CONTROL mode={mode} verdict={res['verdict']} false_witnesses={fw} first_offense={cfg}")
-    assert fw == 0, f"KILL-FCLEAR caught omit_heading_term false witnesses={fw} first_offense={cfg}"
-elif mode == "omit_cell_error_e":
-    obs = cp.doorway_obstacles(0.52)
-    res = cp.classify_fixture(
-        bounds=(-0.75, -0.55, 0.75, 0.55),
-        delta_m=0.0125,
-        headings=128,
-        length_m=0.64,
-        width_m=0.48,
-        obstacles=obs,
-        start=(-0.45, 0.0, 0.0),
-        goal=(0.45, 0.0, 0.0),
-        variant="omit_cell_error_e",
-    )
-    fw, cfg = cp.verify_witness_exact_collision_free(res, 0.64, 0.48, obs)
-    print(f"CONTROL mode={mode} verdict={res['verdict']} false_witnesses={fw} first_offense={cfg}")
-    assert fw == 0, f"KILL-FCLEAR caught omit_cell_error_e false witnesses={fw} first_offense={cfg}"
-else:
-    raise SystemExit(f"unknown control mode: {mode}")
+    mode = sys.argv[1]
+    if mode == "omit_heading_term":
+        obs = cp.corner_obstacles(0.90)
+        res = cp.classify_fixture(
+            bounds=(-1.5, -0.05, 1.0, 1.9),
+            delta_m=0.0125,
+            headings=32,
+            length_m=1.18,
+            width_m=0.60,
+            obstacles=obs,
+            start=(-1.1, 0.45, 0.0),
+            goal=(0.45, 1.50, 0.5 * math.pi),
+            variant="omit_heading_term",
+        )
+        fw, cfg = cp.verify_witness_exact_collision_free(res, 1.18, 0.60, obs)
+        print(f"CONTROL mode={mode} verdict={res['verdict']} false_witnesses={fw} first_offense={cfg}")
+        if fw > 0:
+            raise SystemExit(2)
+        print(f"UNCAUGHT mode={mode} false_witnesses={fw}", file=sys.stderr)
+        raise SystemExit(0)
+    if mode == "omit_cell_error_e":
+        obs = cp.doorway_obstacles(0.52)
+        res = cp.classify_fixture(
+            bounds=(-0.75, -0.55, 0.75, 0.55),
+            delta_m=0.0125,
+            headings=128,
+            length_m=0.64,
+            width_m=0.48,
+            obstacles=obs,
+            start=(-0.45, 0.0, 0.0),
+            goal=(0.45, 0.0, 0.0),
+            variant="omit_cell_error_e",
+        )
+        fw, cfg = cp.verify_witness_exact_collision_free(res, 0.64, 0.48, obs)
+        print(f"CONTROL mode={mode} verdict={res['verdict']} false_witnesses={fw} first_offense={cfg}")
+        if fw > 0:
+            raise SystemExit(2)
+        print(f"UNCAUGHT mode={mode} false_witnesses={fw}", file=sys.stderr)
+        raise SystemExit(0)
+    print(f"CONTROL_CRASH unknown mode={mode}", file=sys.stderr)
+    raise SystemExit(0)
+except SystemExit:
+    raise
+except Exception as exc:
+    print(f"CONTROL_CRASH: {exc}", file=sys.stderr)
+    raise SystemExit(0)
 PY
 
 e2e_expect_caught "plant_omit_heading_term" --gate "KILL-FCLEAR" -- \

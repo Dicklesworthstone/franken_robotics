@@ -71,7 +71,7 @@ proto = repo / "docs/pilots/free-period-orbits.md"
 with (repo / "crates/frob-conformance/registry/pilots.toml").open("rb") as fh:
     reg = tomllib.load(fh)
 
-actual_b3 = "blake3:" + subprocess.check_output(["b3sum", "--no-names", str(proto)], text=True).strip()
+actual_b3 = "blake3:" + subprocess.check_output(["b3sum", "--no-names", str(proto)], text=True, timeout=30).strip()
 matches = [p for p in reg.get("pilot", []) if p.get("id") == "PILOT-FREEPERIOD-01"]
 assert len(matches) == 1, f"expected 1 PILOT-FREEPERIOD-01 entry in pilots.toml, found {len(matches)}"
 entry = matches[0]
@@ -97,7 +97,7 @@ if results:
         rec_hex = r_rec_m.group(1)
         rec_file = repo / "receipts/pilots" / f"{rec_hex}.json"
         assert rec_file.is_file(), f"result[{idx}] missing receipt file {rec_file}"
-        actual_rec = subprocess.check_output(["b3sum", "--no-names", str(rec_file)], text=True).strip()
+        actual_rec = subprocess.check_output(["b3sum", "--no-names", str(rec_file)], text=True, timeout=30).strip()
         assert actual_rec == rec_hex, f"result[{idx}] receipt digest mismatch on disk"
         prev_seq = r_seq
         latest_rec = rec_hex
@@ -246,7 +246,7 @@ e2e_cmd --name "audit_free_period_report" --expect-exit "0,1" -- \
   python3 "${AUDIT_PY}" "${OUT_JSON}" "falsifier-rejected" "${METRICS_TSV}"
 e2e_assert_eq "${PLANT_TAG}audit_free_period_report_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FREEPERIOD"
 
-if [ -z "${ACTIVE_PLANT}" ]; then
+if [ -z "${ACTIVE_PLANT}" ] && [ -f "${METRICS_TSV}" ]; then
   IFS=$'\t' read -r _mfd _mpcf _mpps _mpcd _rcf _cmr < "${METRICS_TSV}"
   e2e_metric "max_form_disagreement" "${_mfd}" "multiplier_diff" "<=" "1e-6" --gate "KILL-FREEPERIOD"
   e2e_metric "max_planar_closed_form_error" "${_mpcf}" "multiplier_diff" "<=" "1e-9" --gate "KILL-FREEPERIOD"
@@ -265,21 +265,33 @@ CONTROLS_PY="${SCRATCH}/check_free_period_controls.py"
 cat >"${CONTROLS_PY}" <<'PY'
 import sys
 
-import free_period_pilot as fp
+try:
+    import free_period_pilot as fp
 
-mode = sys.argv[1]
-if mode == "omit_saltation":
-    rw = fp.run_rimless_wheel(omit_saltation=True)
-    dis = float(rw["form_disagreement"])
-    print(f"CONTROL mode={mode} form_disagreement={dis:.6e}")
-    assert dis <= 1e-6, f"KILL-FREEPERIOD caught omit_saltation form_disagreement={dis:.6e} > 1e-6"
-elif mode == "clock_forced_fold":
-    pl = fp.run_planar_case(1.0)
-    det_val = abs(float(pl["clock_forced_det_I_minus_M"]))
-    print(f"CONTROL mode={mode} abs_det_I_minus_M={det_val:.6e}")
-    assert det_val > 1e-6, f"KILL-FREEPERIOD caught singular clock-forced I-M det={det_val:.6e}"
-else:
-    raise SystemExit(f"unknown control mode: {mode}")
+    mode = sys.argv[1]
+    if mode == "omit_saltation":
+        rw = fp.run_rimless_wheel(omit_saltation=True)
+        dis = float(rw["form_disagreement"])
+        print(f"CONTROL mode={mode} form_disagreement={dis:.6e}")
+        if dis > 1e-6:
+            raise SystemExit(2)
+        print(f"UNCAUGHT mode={mode} form_disagreement={dis:.6e}", file=sys.stderr)
+        raise SystemExit(0)
+    if mode == "clock_forced_fold":
+        pl = fp.run_planar_case(1.0)
+        det_val = abs(float(pl["clock_forced_det_I_minus_M"]))
+        print(f"CONTROL mode={mode} abs_det_I_minus_M={det_val:.6e}")
+        if det_val <= 1e-6:
+            raise SystemExit(2)
+        print(f"UNCAUGHT mode={mode} abs_det_I_minus_M={det_val:.6e}", file=sys.stderr)
+        raise SystemExit(0)
+    print(f"CONTROL_CRASH unknown mode={mode}", file=sys.stderr)
+    raise SystemExit(0)
+except SystemExit:
+    raise
+except Exception as exc:
+    print(f"CONTROL_CRASH: {exc}", file=sys.stderr)
+    raise SystemExit(0)
 PY
 
 e2e_expect_caught "plant_omit_saltation" --gate "KILL-FREEPERIOD" -- \

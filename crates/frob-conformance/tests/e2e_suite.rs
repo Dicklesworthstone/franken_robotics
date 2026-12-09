@@ -94,12 +94,23 @@ fn verdict_and_listing_counts() {
     );
 }
 
+fn parse_u64_field(line: &str, key: &str) -> Option<u64> {
+    let start = line.find(key)? + key.len();
+    let digits: String = line[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
 fn failed_log_details(logs_dir: &Path) -> String {
     let mut details = Vec::new();
-    let Ok(entries) = fs::read_dir(logs_dir) else {
+    let Ok(read_dir) = fs::read_dir(logs_dir) else {
         return String::new();
     };
-    for entry in entries.flatten() {
+    let mut entries: Vec<_> = read_dir.flatten().collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
         let dir = entry.path();
         let latest = dir.join("LATEST");
         let Ok(stem) = fs::read_to_string(&latest) else {
@@ -109,25 +120,43 @@ fn failed_log_details(logs_dir: &Path) -> String {
         let Ok(text) = fs::read_to_string(&log_path) else {
             continue;
         };
-        for line in text.lines() {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut failed_cmd_seqs = std::collections::BTreeSet::new();
+        for &line in &lines {
             if line.contains("\"status\":\"fail\"") {
                 details.push(format!("  FAIL-ASSERT: {line}"));
-            } else if line.contains("\"event\":\"cmd\"") && !line.contains("\"exit\":0,") {
-                details.push(format!("  FAIL-CMD: {line}"));
-                for (field, label) in [
-                    ("\"stdout_path\":\"", "STDOUT"),
-                    ("\"stderr_path\":\"", "STDERR"),
-                ] {
-                    if let Some(start) = line.find(field) {
-                        let rest = &line[start + field.len()..];
-                        if let Some(end) = rest.find('"') {
-                            let path_str = &rest[..end];
-                            if !path_str.is_empty()
-                                && let Ok(txt) = fs::read_to_string(path_str)
-                                && !txt.trim().is_empty()
-                            {
-                                details.push(format!("  {label}({path_str}):\n{}", tail(&txt, 15)));
-                            }
+                if let Some(seq) = parse_u64_field(line, "\"cmd_seq\":") {
+                    failed_cmd_seqs.insert(seq);
+                }
+            }
+        }
+        let fallback_any_nonzero = failed_cmd_seqs.is_empty();
+        for &line in &lines {
+            if !line.contains("\"event\":\"cmd\"")
+                || line.contains("\"exit\":0,")
+                || line.contains("\"exit\":0}")
+            {
+                continue;
+            }
+            let seq_matches =
+                parse_u64_field(line, "\"seq\":").is_some_and(|seq| failed_cmd_seqs.contains(&seq));
+            if !fallback_any_nonzero && !seq_matches {
+                continue;
+            }
+            details.push(format!("  FAIL-CMD: {line}"));
+            for (field, label) in [
+                ("\"stdout_path\":\"", "STDOUT"),
+                ("\"stderr_path\":\"", "STDERR"),
+            ] {
+                if let Some(start) = line.find(field) {
+                    let rest = &line[start + field.len()..];
+                    if let Some(end) = rest.find('"') {
+                        let path_str = &rest[..end];
+                        if !path_str.is_empty()
+                            && let Ok(txt) = fs::read_to_string(path_str)
+                            && !txt.trim().is_empty()
+                        {
+                            details.push(format!("  {label}({path_str}):\n{}", tail(&txt, 15)));
                         }
                     }
                 }
@@ -139,6 +168,51 @@ fn failed_log_details(logs_dir: &Path) -> String {
     } else {
         format!("\n--- failed log entries\n{}", details.join("\n"))
     }
+}
+
+#[test]
+fn failed_log_details_skips_passing_nonzero_controls() {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock after 1970")
+        .as_nanos();
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("e2e_suite-diag-{}-{stamp}", std::process::id()));
+    let script_dir = root.join("demo_script");
+    fs::create_dir_all(&script_dir).expect("create diag dir");
+    let fail_stdout = root.join("fail.stdout");
+    let fail_stderr = root.join("fail.stderr");
+    let ctrl_stdout = root.join("ctrl.stdout");
+    fs::write(&fail_stdout, "real failure output\n").expect("write fail stdout");
+    fs::write(&fail_stderr, "real failure stderr\n").expect("write fail stderr");
+    fs::write(&ctrl_stdout, "expected caught control\n").expect("write ctrl stdout");
+
+    let ndjson = format!(
+        "{{\"seq\":10,\"event\":\"cmd\",\"exit\":2,\"stdout_path\":\"{}\",\"stderr_path\":\"{}\"}}\n\
+         {{\"seq\":11,\"event\":\"assert\",\"status\":\"fail\",\"name\":\"bad_exit\",\"repro\":{{\"cmd_seq\":10}}}}\n\
+         {{\"seq\":20,\"event\":\"cmd\",\"exit\":2,\"stdout_path\":\"{}\",\"stderr_path\":\"\"}}\n\
+         {{\"seq\":21,\"event\":\"assert\",\"status\":\"pass\",\"name\":\"caught_control\",\"repro\":{{\"cmd_seq\":20}}}}\n",
+        fail_stdout.display(),
+        fail_stderr.display(),
+        ctrl_stdout.display(),
+    );
+    fs::write(script_dir.join("LATEST"), "run1\n").expect("write LATEST");
+    fs::write(script_dir.join("run1.ndjson"), ndjson).expect("write ndjson");
+
+    let out = failed_log_details(&root);
+    assert!(out.contains("FAIL-ASSERT:"), "missing failed assert: {out}");
+    assert!(
+        out.contains("\"seq\":10"),
+        "missing failing cmd seq 10: {out}"
+    );
+    assert!(
+        out.contains("real failure output") && out.contains("real failure stderr"),
+        "missing stdout/stderr tail for failing cmd: {out}"
+    );
+    assert!(
+        !out.contains("\"seq\":20") && !out.contains("expected caught control"),
+        "passing non-zero control cmd should not appear as FAIL-CMD: {out}"
+    );
 }
 
 /// Runs `run-all.sh` with `args` in a fresh work directory; returns the output and a context

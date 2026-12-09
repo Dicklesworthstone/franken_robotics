@@ -161,6 +161,8 @@ def _dopri5_solve_ivp(
     max_steps: int = 200_000,
 ) -> _IvpResult:
     """Pure-NumPy adaptive DOPRI5 fallback used only when scipy.integrate is unavailable."""
+    if rtol <= 0.0 or atol < 0.0:
+        raise ValueError(f"invalid tolerances rtol={rtol}, atol={atol}")
     t0 = float(t_span[0])
     t_end = float(t_span[1])
     y = np.asarray(y0, dtype=np.float64).copy()
@@ -198,11 +200,19 @@ def _dopri5_solve_ivp(
             break
         if direction * (t + h - t_end) > 0.0:
             h = t_end - t
-        if abs(h) == 0.0:
+        if abs(h) == 0.0 or t + h == t:
             break
 
         y_new, k7, err = _dopri5_step(fun, t, y, h, k1)
-        scale = atol + rtol * np.maximum(np.abs(y), np.abs(y_new))
+        if not np.all(np.isfinite(y_new)):
+            return _IvpResult(
+                success=False,
+                message="Non-finite state encountered in pure-NumPy DOPRI5 fallback.",
+                t=np.array(t_hist, dtype=np.float64),
+                y=np.column_stack(y_hist),
+                t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
+            )
+        scale = np.maximum(atol + rtol * np.maximum(np.abs(y), np.abs(y_new)), 1e-300)
         err_norm = float(np.sqrt(np.mean((err / scale) ** 2)))
         if not math.isfinite(err_norm):
             return _IvpResult(
@@ -222,21 +232,16 @@ def _dopri5_solve_ivp(
                     ev_dir = float(getattr(ev, "direction", 0.0))
                     gp = g_prev[idx]
                     gn = g_next[idx]
-                    crossed = False
                     if ev_dir > 0.0:
-                        crossed = (gp < 0.0 and gn >= 0.0) or (t != t0 and gp == 0.0 and gn > 0.0)
+                        crossed = gp < 0.0 and gn >= 0.0
                     elif ev_dir < 0.0:
-                        crossed = (gp > 0.0 and gn <= 0.0) or (t != t0 and gp == 0.0 and gn < 0.0)
+                        crossed = gp > 0.0 and gn <= 0.0
                     else:
-                        crossed = (
-                            (gp < 0.0 <= gn)
-                            or (gp > 0.0 >= gn)
-                            or (t != t0 and gp == 0.0 and gn != 0.0)
-                        )
+                        crossed = (gp < 0.0 <= gn) or (gp > 0.0 >= gn)
                     if crossed:
-                        if gp == 0.0:
-                            t_hit = t
-                            y_hit = y.copy()
+                        if gn == 0.0:
+                            t_hit = t_next
+                            y_hit = y_new.copy()
                         else:
                             t_lo, t_hi = t, t_next
                             tol_t = 1e-15 * max(1.0, abs(t), abs(t_next))

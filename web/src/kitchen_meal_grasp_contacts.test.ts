@@ -567,6 +567,60 @@ test("the P50 fingertip cannot sweep through the seated tray's welded cook bail"
   expect(solidGap(finger, clear, tray[bail.b.shape]!, cargo).gap).toBeGreaterThan(.025);
 });
 
+test("the released board arm reaches its free gait within each motor's work speed", async () => {
+  const {lab, stations, controller, cadFleet, contacts, cell} = await fittedWorkcell();
+  for (const hz of [30, 32]) {
+    const dt = 1 / hz, batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+    cell.start("hybrid", "minestrone", batch);
+    const packet = controller.snapshot(), robot = packet.robots.find(r => r.archetype_id === "optimus")!;
+    const id = robot.id;
+    packet.robots = [robot];
+    // Hold the last accepted kitchen chassis frame still to isolate the work-to-gait transition.
+    Object.assign(robot.pose_blender_m, {x: 1.895871067, y: 13.111387477, z: -.000138803,
+      roll: .000001935, pitch: -.003824330, yaw: 1.571360932,
+      quat_xyzw: [.001353170, -.001351038, .707305079, .706905841]});
+    robot.joints.gait_phase = 479.292126072;
+    robot.joints.waist_yaw_rad = .000000415;
+    cadFleet.sync(packet.robots, id, null, false);
+    const rig = cadFleet.visuals.get(id)!, initial = cadFleet.saveWorkGrip(id)!;
+    // The admitted empty left arm immediately before the board-to-gait transition.
+    const left = [.955185957, .026312353, -.030055045, .985488330, .526919853, -.776944549, .547945642,
+      -.334802246, -.385022583, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.411909180, -.242364502, -.290837402];
+    const speeds = [2.2, 2.2, 2.6, 2.8, 2.6, 2.8, 2.8];
+    for (const {link} of rig.posed.filter(p => p.link.name.startsWith("left.hand."))) {
+      const coupling = link.name.endsWith(".pip") ? 1.15 : link.name.endsWith("thumb.ip") ? 1.2 : 1;
+      speeds.push(3.7 * coupling);
+    }
+    expect(speeds).toHaveLength(left.length);
+    cell["stepSeconds"] = dt;
+    cadFleet.restoreWorkGrip(id, {...initial, hand: 1, activeMask: 2, waistPitch: -.374115050, angles: [initial.angles[0]!, left]});
+    const minimumFrames = Math.ceil(Math.max(...left.map((angle, i) =>
+      Math.abs(angle - initial.angles[1]![i]!) / (speeds[i]! * dt))));
+    expect(minimumFrames).toBeGreaterThan(1);
+    const chest = rig.posed.find(p => p.link.name === "waist.pitch")!, casing = bodyLinkShapes(chest.link);
+    const forearm = rig.posed.find(p => p.link.name === "left.forearm.roll")!;
+    const forearmShell = bodyLinkShapes(forearm.link)[0]!;
+    let last = cadFleet.saveWorkGrip(id)!, frames = 0;
+    while (last.activeMask && frames < hz * 2) {
+      cell["accept"](packet, packet);
+      const current = cadFleet.saveWorkGrip(id)!;
+      expect(contacts.last!.agents.get(id)!.fraction).toBe(1);
+      for (const [i, speed] of speeds.entries()) {
+        expect(Math.abs(current.angles[1]![i]! - last.angles[1]![i]!)).toBeLessThanOrEqual(speed * dt + 1e-12);
+      }
+      expect(Math.abs(current.waistPitch! - last.waistPitch!)).toBeLessThanOrEqual(.55 * dt + 1e-12);
+      rig.modelRoot.updateWorldMatrix(true, true);
+      const chestPose = poseFromThreeMatrix(chest.node.matrixWorld), armPose = poseFromThreeMatrix(forearm.node.matrixWorld);
+      for (const piece of casing) expect(solidGap(forearmShell, armPose, piece, chestPose).gap).toBeGreaterThanOrEqual(0);
+      last = current;
+      frames++;
+    }
+    expect(last.activeMask).toBe(0);
+    expect(frames).toBeGreaterThanOrEqual(minimumFrames);
+  }
+  cell.dispose();
+});
+
 test("the cooler pickup rolls both linings onto the steel without driving the rigid thumb into the handle", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell(true);

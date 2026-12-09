@@ -2661,7 +2661,7 @@ export class MealWorkcell {
       cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch,
         { attitude: liftAttitude, precision: seatPinch ? "carry" : precision, seatContacts,
           positionToleranceM: seatPinch || lowBoard ? this.contacts.grasp.give / 64 : undefined,
-          returnToGait: r.archetype_id === "g1" });
+          returnToGait: r.archetype_id === "g1" || r.archetype_id === "optimus" });
     }
   }
   private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {

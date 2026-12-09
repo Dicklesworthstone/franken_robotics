@@ -600,6 +600,16 @@ class WorkerClient:
             self._inference_mode = expected_mode
         return response
 
+    def inference_params(self, params):
+        """Return the wire parameters for the session's negotiated inference backend."""
+        if self._inference_mode != "badas3":
+            return params
+        if not self._head_sidecars:
+            raise ClientError("BADAS3 inference requires authenticated head sidecars")
+        if params.get("head_sidecars", True) is not True:
+            raise ClientError("authenticated BADAS3 head sidecars cannot be disabled")
+        return {**params, "head_sidecars": True}
+
     def request(self, job, job_id, *, inputs=None, params=None, output_quota_bytes=DEFAULT_OUTPUT_QUOTA_BYTES):
         """Run one job; validate framing, inventory, digests and numeric arrays."""
         self._usable()
@@ -612,12 +622,8 @@ class WorkerClient:
         params = {} if params is None else params
         if not isinstance(inputs, list) or not isinstance(params, dict):
             raise ClientError("invalid job inputs or parameters")
-        if job in ("infer", "infer-edit") and self._inference_mode == "badas3":
-            if not self._head_sidecars:
-                raise ClientError("BADAS3 inference requires authenticated head sidecars")
-            if params.get("head_sidecars", True) is not True:
-                raise ClientError("authenticated BADAS3 head sidecars cannot be disabled")
-            params = {**params, "head_sidecars": True}
+        if job in ("infer", "infer-edit"):
+            params = self.inference_params(params)
         for descriptor in inputs:
             _descriptor(descriptor, require_size=False)
         if type(output_quota_bytes) is not int or not 0 <= output_quota_bytes <= MAX_OUTPUT_QUOTA_BYTES:

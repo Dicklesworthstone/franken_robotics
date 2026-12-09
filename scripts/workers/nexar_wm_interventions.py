@@ -870,7 +870,7 @@ def _run_session(
                 request_params.update(edit)
             response = request(
                 "infer-edit" if edit is not None else "infer", job_id,
-                inputs=[inputs[frame_role]], params=request_params,
+                inputs=[inputs[frame_role]], params=client.inference_params(request_params),
             )
             if response.get("initialization") != {"mode": "pretrained"}:
                 raise ExperimentError("inference initialization differs from the requested checkpoint mode")

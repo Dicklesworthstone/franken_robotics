@@ -7,6 +7,7 @@ import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
 import { BUILTIN_COMMISSARY, CommissaryFleetController } from "./kitchen/lie_fleet";
 import { figureJointName, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { worldRobotModels } from "./kitchen/world_models";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
 
 // The shipped wasm32 package (web/static/kitchen/world, built from apps/kitchen_world_wasm).
 async function bindings(): Promise<KitchenWorldBindings> {
@@ -114,33 +115,78 @@ test("an arm posture the task layer names (figure joints) is reached by the robo
   }
 }, 120_000);
 
-test("the fleet controller walks the service robots to their waypoints through FrankenSim's world", async () => {
-  const b = await bindings();
+const IDLE = { collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, source: "idle", frame_seq: 0, latency_ms: 0 };
+
+/** Send robots to waypoints on the service fleet, standing in FrankenSim's world, and step until each is there or
+ * `budgetS` runs out. Returns each robot's distance left, the time it took, and its last reading. */
+async function walkFleet(goals: Record<string, string>, budgetS: number) {
   const fleet = new CommissaryFleetController(undefined, "service");
-  fleet.useWorldPhysics(new WorldFleet(b, worldRobotModels()));
-  const goals: Record<string, string> = {
-    "optimus-01": "walkin_cooler_apron", "g1-01": "combi_staging_north_entry", "quad-arm-01": "carrier_packout_apron",
-  };
+  fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));
   for (const [id, wp] of Object.entries(goals)) fleet.setGoalWaypoint(id, wp);
-  const idle = { collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, source: "idle", frame_seq: 0, latency_ms: 0 };
   const goalOf = (id: string) => BUILTIN_COMMISSARY.waypoints.find((w) => w.node === goals[id])!.pos_m;
+  const arrived = new Map<string, number>();
   let packet = fleet.snapshot();
-  const start = new Map(packet.robots.map((r) => [r.id, Math.hypot(r.pose_blender_m.x - goalOf(r.id)[0], r.pose_blender_m.y - goalOf(r.id)[1])]));
-  for (let k = 0; k < 360; k++) packet = fleet.step(1 / 30, idle as never);
-  for (const r of packet.robots) {
-    const left = Math.hypot(r.pose_blender_m.x - goalOf(r.id)[0], r.pose_blender_m.y - goalOf(r.id)[1]);
-    const reading = fleet.worldPhysics!.read(r.id)!;
-    console.log(`${r.id}: ${start.get(r.id)!.toFixed(2)} m from ${goals[r.id]} -> ${left.toFixed(2)} m in 12 s; ` +
-      `${reading.controller.stepsTaken} steps, QP failures ${reading.controller.qpFailures}, fallen ${reading.fallen}`);
+  for (let k = 1; k <= budgetS * 30 && arrived.size < Object.keys(goals).length; k++) {
+    packet = fleet.step(1 / 30, IDLE as never);
+    for (const r of packet.robots) {
+      if (!(r.id in goals) || arrived.has(r.id)) continue;
+      if (Math.hypot(r.pose_blender_m.x - goalOf(r.id)[0], r.pose_blender_m.y - goalOf(r.id)[1]) < 0.15) arrived.set(r.id, k / 30);
+    }
+  }
+  return Object.keys(goals).map((id) => {
+    const r = packet.robots.find((x) => x.id === id)!, reading = fleet.worldPhysics!.read(id)!;
+    const left = Math.hypot(r.pose_blender_m.x - goalOf(id)[0], r.pose_blender_m.y - goalOf(id)[1]);
+    console.log(`${id} -> ${goals[id]}: ${arrived.has(id) ? `there in ${arrived.get(id)!.toFixed(1)} s` : "not there"}, ` +
+      `${left.toFixed(3)} m off; ${reading.controller.stepsTaken} steps, QP failures ${reading.controller.qpFailures}, ` +
+      `fallen ${reading.fallen}, bumper ${reading.bumper.forceN.toFixed(0)} N`);
+    // The packet is the world's: its pose and every joint, arms included.
     expect(r.joints.physics).toBe("frankensim-world");
+    expect(r.pose_blender_m.x).toBeCloseTo(reading.station[0], 9);
+    expect(Object.keys(r.joints.leg_angles_rad ?? {}).length).toBeGreaterThan(12);
+    return { id, left, arrivedS: arrived.get(id), reading };
+  });
+}
+
+test("each service robot docks at a station to the meal's 3.5 cm and holds it, walking in FrankenSim's world", async () => {
+  // Meal tasks dock within 3.5 cm and 0.035 rad of a heading, then stand still (`isTaskDocked`). Optimus walks 1.02 m
+  // and the G1 1.54 m, each turning to its dock heading; the quad-arm trots 1.0 m to the receiving dock.
+  const fleet = new CommissaryFleetController(undefined, "service");
+  fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));
+  const docks: Record<string, { path: [number, number, number][]; yaw: number }> = {
+    "optimus-01": { path: [[5.75, 2.633, 0]], yaw: Math.PI },
+    "g1-01": { path: [[13.839, 9.1, 0]], yaw: Math.PI / 2 },
+    "quad-arm-01": { path: [[7.362, 0.6, 0]], yaw: -Math.PI / 2 },
+  };
+  for (const [id, d] of Object.entries(docks)) fleet.setTaskPath(id, d.path, "dock test", { yaw: d.yaw, toleranceM: 0.035 });
+  const docked = new Map<string, number>();
+  for (let k = 1; k <= 25 * 30 && docked.size < 3; k++) {
+    fleet.step(1 / 30, IDLE as never);
+    for (const id of Object.keys(docks)) if (!docked.has(id) && fleet.isTaskDocked(id)) docked.set(id, k / 30);
+  }
+  // Then two more seconds: still docked, nobody stepping off.
+  for (let k = 0; k < 60; k++) fleet.step(1 / 30, IDLE as never);
+  const packet = fleet.snapshot();
+  for (const id of Object.keys(docks)) {
+    const r = packet.robots.find((x) => x.id === id)!, reading = fleet.worldPhysics!.read(id)!, goal = docks[id]!.path.at(-1)!;
+    const off = Math.hypot(r.pose_blender_m.x - goal[0], r.pose_blender_m.y - goal[1]);
+    console.log(`${id}: docked ${docked.has(id) ? `in ${docked.get(id)!.toFixed(1)} s` : "never"}; 2 s later ${(off * 1e3).toFixed(1)} mm ` +
+      `and ${(Math.abs(Math.atan2(Math.sin(r.pose_blender_m.yaw - docks[id]!.yaw), Math.cos(r.pose_blender_m.yaw - docks[id]!.yaw))) * 1e3).toFixed(1)} mrad off, ` +
+      `docked ${fleet.isTaskDocked(id)}; ${reading.controller.stepsTaken} steps, QP failures ${reading.controller.qpFailures}`);
+    expect(r.joints.physics).toBe("frankensim-world");
+    expect(r.pose_blender_m.x).toBeCloseTo(reading.station[0], 9);
     expect(reading.fallen).toBe(false);
     expect(reading.controller.qpFailures).toBe(0);
-    // The packet is the world's: its pose and every joint, arms included.
-    expect(r.pose_blender_m.x).toBeCloseTo(reading.t[0], 9);
-    expect(Object.keys(r.joints.leg_angles_rad ?? {}).length).toBeGreaterThan(12);
-    expect(left).toBeLessThan(Math.max(0.6, 0.5 * start.get(r.id)!));
+    expect(docked.has(id)).toBe(true);
+    expect(fleet.isTaskDocked(id)).toBe(true);
   }
 }, 300_000);
+
+test("the G1 walks its 15.7 m service route through two corners to the combi staging entry", async () => {
+  const [g1] = await walkFleet({ "g1-01": "combi_staging_north_entry" }, 75);
+  expect(g1!.reading.fallen).toBe(false);
+  expect(g1!.reading.controller.qpFailures).toBe(0);
+  expect(g1!.arrivedS).toBeDefined();
+}, 600_000);
 
 test("the service robots stand and walk among the kitchen's fixtures under their own control", async () => {
   const b = await bindings();
@@ -183,3 +229,63 @@ test("the service robots stand and walk among the kitchen's fixtures under their
     `(${(stepMs / steps * 30 / 1000).toFixed(2)} s per simulated second) for three robots`);
   fleet.dispose();
 }, 120_000);
+
+test("the kitchen draws each world robot's links exactly where the world has them, mid-stride", async () => {
+  const fleet = new CommissaryFleetController(undefined, "service");
+  const world = new WorldFleet(await bindings(), worldRobotModels());
+  fleet.useWorldPhysics(world);
+  for (const [id, wp] of Object.entries({ "optimus-01": "walkin_cooler_apron", "g1-01": "combi_staging_south_exit", "quad-arm-01": "receiving_dock_entry" })) {
+    fleet.setGoalWaypoint(id, wp);
+  }
+  let packet = fleet.snapshot();
+  for (let k = 0; k < 75; k++) packet = fleet.step(1 / 30, IDLE as never);
+  const cad = new KitchenCadFleet();
+  cad.sync(packet.robots, packet.focal_robot, null, false);
+  cad.group.updateMatrixWorld(true);
+  for (const r of packet.robots) {
+    const poses = world.linkPoses(r.id), vis = cad.visuals.get(r.id)!;
+    let compared = 0, worst = 0;
+    for (const { link, node } of vis.posed) {
+      const name = r.archetype_id !== "g1" ? link.name : link.name === "base" ? "pelvis"
+        : G1_JOINTS.find((j) => j.type === "revolute" && figureJointName("g1", j.name) === link.name)?.child;
+      const pose = name ? poses.get(name) : undefined;
+      if (!pose) continue;
+      const v = node.getWorldPosition(new Vector3());
+      worst = Math.max(worst, Math.hypot(v.x - pose[0]!, -v.z - pose[1]!, v.y - pose[2]!));
+      compared++;
+    }
+    console.log(`${r.id}: ${compared} drawn links against the world's, worst ${(worst * 1e3).toFixed(3)} mm`);
+    expect(compared).toBeGreaterThan(10);
+    expect(worst).toBeLessThan(0.001);
+  }
+}, 300_000);
+
+test("a load put in a robot's hands weighs on its feet, and it stands holding it", async () => {
+  const b = await bindings();
+  for (const archetype of ["g1", "optimus", "quad-arm"]) {
+    const fleet = new WorldFleet(b, worldRobotModels());
+    fleet.sync([{ id: archetype, archetype, x: 0, y: 0, yaw: 0 }], []);
+    fleet.step(0.5);
+    const feet = (r: WorldRobotReading) => r.controller.feet.reduce((a, f) => a + f.fz, 0);
+    const empty = feet(fleet.read(archetype)!);
+    // Two 3 kg stockpot handles for a humanoid; a 2 kg hotel pan in the arm-dog's jaw (its 30 N·m arm motors cannot
+    // hold 6 kg out at reach, as the arm of a real one of its size cannot).
+    const kg = archetype === "quad-arm" ? 2 : 6;
+    fleet.payload(archetype, kg);
+    fleet.step(2);
+    const loaded = fleet.read(archetype)!;
+    console.log(`${archetype}: feet carry ${empty.toFixed(1)} N empty, ${feet(loaded).toFixed(1)} N holding ${kg} kg ` +
+      `(+${(feet(loaded) - empty).toFixed(1)} N, ${kg} kg weighs ${(kg * 9.80665).toFixed(1)} N); fallen ${loaded.fallen}, ` +
+      `QP failures ${loaded.controller.qpFailures}`);
+    expect(loaded.fallen).toBe(false);
+    expect(loaded.controller.qpFailures).toBe(0);
+    expect(Math.abs(feet(loaded) - empty - kg * 9.80665)).toBeLessThan(0.05 * kg * 9.80665 + 0.02 * empty);
+    // Set down, it settles (the arm-dog's unloaded arm lifts and it shifts its feet) and stands on its own weight again.
+    fleet.payload(archetype, 0);
+    fleet.step(2);
+    const after = fleet.read(archetype)!;
+    expect(after.fallen).toBe(false);
+    expect(Math.abs(feet(after) - empty)).toBeLessThan(0.05 * empty);
+    fleet.dispose();
+  }
+}, 300_000);

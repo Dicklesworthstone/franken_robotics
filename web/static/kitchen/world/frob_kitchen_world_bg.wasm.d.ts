@@ -35,7 +35,9 @@ export const kitchenworld_set_gripper: (a: number, b: number, c: number, d: numb
 export const kitchenworld_set_hand_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const kitchenworld_set_joint_posture: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
 export const kitchenworld_set_joint_targets: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
+export const kitchenworld_set_link_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
 export const kitchenworld_set_payload: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+export const kitchenworld_set_stance_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
 export const kitchenworld_step: (a: number, b: number) => [number, number];
 export const kitchenworld_step_controlled: (a: number, b: number) => [number, number];
 export const kitchenworld_time: (a: number) => number;

@@ -53,6 +53,10 @@ export interface KitchenWorldHandle {
   /** Command named joints (newline-separated) to angles [rad], tracked by the robot's own torques; `NaN` releases one.
    * Leg joints and unknown names are refused. */
   set_joint_posture(robot: string, names: string, q: Float64Array): void;
+  /** A load [kg] carried at a point of a link that is not a body of the world; its weight acts there. 0 removes it. */
+  set_link_load(id: string, link: string, px: number, py: number, pz: number, mass: number): void;
+  /** A place for a quadruped to stand (the middle of its feet, heading); `on = false` clears it. */
+  set_stance_target(robot: string, x: number, y: number, yaw: number, on: boolean): void;
   remove_controller(robot: string): void;
   /** A load held in a hand [kg], for the controller's dynamics (pair with `grasp`). */
   set_payload(robot: string, side: number, mass: number): void;
@@ -138,16 +142,17 @@ export interface ControllerState {
   standing: boolean;
   stepsTaken: number;
   qpFailures: number;
-  /** Per foot: planted as planned, vertical floor force [N], and the planned foothold while it swings. */
-  feet: { stance: boolean; fz: number; plan: [number, number, number] | null }[];
+  /** Per foot: planted as planned, vertical floor force [N], the planned foothold while it swings, and where it is. */
+  feet: { stance: boolean; fz: number; plan: [number, number, number] | null; at: [number, number] }[];
 }
 
 export function readControllerState(world: KitchenWorldHandle, robot: string): ControllerState {
   const v = world.controller_state(robot), n = v[15]!;
   const feet: ControllerState["feet"] = [];
   for (let i = 0; i < n; i++) {
-    const o = 16 + 5 * i;
-    feet.push({ stance: v[o] === 1, fz: v[o + 1]!, plan: Number.isNaN(v[o + 2]!) ? null : [v[o + 2]!, v[o + 3]!, v[o + 4]!] });
+    const o = 16 + 7 * i;
+    feet.push({ stance: v[o] === 1, fz: v[o + 1]!, plan: Number.isNaN(v[o + 2]!) ? null : [v[o + 2]!, v[o + 3]!, v[o + 4]!],
+      at: [v[o + 5]!, v[o + 6]!] });
   }
   return {
     com: [v[0]!, v[1]!, v[2]!], comVel: [v[3]!, v[4]!, v[5]!], dcm: [v[6]!, v[7]!], dcmRef: [v[8]!, v[9]!],

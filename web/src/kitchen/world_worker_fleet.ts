@@ -31,6 +31,8 @@ export class WorldWorkerFleet implements WorldPhysics {
   private sentBoxesKey = "";
   private readonly commands = new Map<string, [number, number, number]>();
   private readonly postures = new Map<string, Record<string, number> | null>();
+  private readonly payloads = new Map<string, number>();
+  private readonly stances = new Map<string, [number, number, number] | null>();
   private readonly readings = new Map<string, WorldRobotReading>();
   private readonly joints = new Map<string, string[]>();
 
@@ -77,6 +79,14 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.postures.set(id, angles ? { ...angles } : null);
   }
 
+  payload(id: string, kg: number) {
+    this.payloads.set(id, kg);
+  }
+
+  stance(id: string, target: readonly [number, number, number] | null) {
+    this.stances.set(id, target ? [target[0], target[1], target[2]] : null);
+  }
+
   step(dt: number) {
     // Until the world is loaded the robots stay on the planar mechanics; its clock starts with the first tick sent.
     if (!(dt > 0) || !this.ready) return;
@@ -94,6 +104,8 @@ export class WorldWorkerFleet implements WorldPhysics {
       type: "tick", seq: ++this.seq, dt: this.pendingDt, roster: this.roster,
       commands: [...this.commands].map(([id, c]) => [id, ...c] as [string, number, number, number]),
       postures: [...this.postures],
+      payloads: [...this.payloads],
+      stances: [...this.stances],
     };
     if (this.boxesKey !== this.sentBoxesKey) {
       message.boxes = this.boxes as WorldBox[];

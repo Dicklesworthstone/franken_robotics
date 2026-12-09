@@ -32,6 +32,17 @@ import type { WorldPhysics } from "./world_fleet";
 import { dockedChassisFootprint } from "./meal_navigation";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
+/** The walking and turning a FrankenSim whole-body controller follows (`control.rs` `Controller::envelope`). */
+const WORLD_WALK_MAX_MPS = 0.3;
+const WORLD_TURN_MAX_RPS = 0.5;
+/** Heading gain for a robot in the world: about a 0.8 s time constant, inside its steps' turning lag. */
+const WORLD_YAW_GAIN = 1.2;
+/** A docked robot in the world holds its heading to within this, rather than stepping round for less. */
+const WORLD_YAW_DEADBAND_RAD = 0.03;
+/** How near a route's point a robot in the world counts as there [m]: its feet land within a few centimetres. */
+const WORLD_STATION_RADIUS_M = 0.12;
+/** How near a precise dock the arm-dog in the world stops trotting and steps its feet onto the dock instead [m]. */
+const QUAD_STANCE_REACH_M = 0.3;
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
 const LOG_CUT_MARGIN_RAD = 1e-4;
 const TASK_WAYPOINT_RADIUS_M = 0.24;
@@ -177,6 +188,9 @@ export interface RobotPacket {
     /** The robot stands in FrankenSim's world: its base pose and every angle in `leg_angles_rad` (legs, arms, head)
      * are the world's, from its whole-body controller; nothing is animated. */
     physics?: "frankensim-world";
+    /** For a robot in the world: its base link's offset from its station (the middle of its feet), in the kitchen's
+     * x and y, and the base link's height [m]. The packet's pose is the station; the drawn body hangs from this. */
+    world_root?: [number, number, number];
     arm_joints_rad: number[];
     gripper_open: number;
     ee_pos_blender_m: Vec3;
@@ -676,7 +690,9 @@ interface InternalRobot {
   route_cursor: number;
   active_path: Vec3[];
   active_path_idx: number;
-  task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean; faceDockOnApproach: DockFacing; reverseWaypoint?: number } | null;
+  task: { dockYaw: number; toleranceM: number; precision: boolean; holding: boolean; faceDockOnApproach: DockFacing; reverseWaypoint?: number;
+    /** A docked robot in FrankenSim's world is stepping back toward the centre of its station. */
+    recentring?: boolean } | null;
   workArm: { angles: number[]; opening: number } | undefined;
   payload: { mass_kg: number; offset_body_m: Vec3 } | undefined;
   mission_leg: string;
@@ -1421,7 +1437,10 @@ export class CommissaryFleetController {
       const { minClear, rx, ry, dynAhead, roomToTurn } = computeClearanceAndRepulsion(
         curPos, robot.yaw_rad, spec, robot.id, obstacles, peers, this.map,
       );
-      const bearing = subDist > 0.05 ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
+      // A robot in FrankenSim's world stops within a few centimetres of a point, not on it: inside its station radius
+      // it keeps the heading it had, rather than turning after the bearing to a point it is standing over.
+      const inWorld = this.worldFleet?.has(robot.id) ?? false;
+      const bearing = subDist > (inWorld ? WORLD_STATION_RADIUS_M : 0.05) ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
       if (robot.task && !directedDock && spec.motionClass === "legged" &&
         Math.cos(bearing - robot.yaw_rad) < -0.25 && !roomToTurn) {
         // A legged carrier can back out of an aisle too narrow for its corners to pivot.
@@ -1484,7 +1503,11 @@ export class CommissaryFleetController {
       const rotErr = Math.hypot(angE[0], angE[1], angE[2]);
       const logErrNorm = Math.hypot(posErr, rotErr);
 
-      // Desired body-frame twist from left-invariant SE(3) Lie control law
+      // Desired body-frame twist from left-invariant SE(3) Lie control law. A robot standing in FrankenSim's world is
+      // steered within what its whole-body controller follows (`control.rs` `Controller::envelope`), and its heading
+      // more gently, since its body turns over its steps rather than at once.
+      const walkMax = inWorld ? Math.min(spec.max_speed_mps, WORLD_WALK_MAX_MPS) : spec.max_speed_mps;
+      const turnMax = inWorld ? Math.min(spec.max_omega_rps, WORLD_TURN_MAX_RPS) : spec.max_omega_rps;
       let cmdVx = 0, cmdVy = 0, cmdWz = 0;
       if (spec.motionClass === "ackermann") {
         const bearingErr = wrapAngle(Math.atan2(linE[1], Math.max(0.15, linE[0])));
@@ -1501,9 +1524,9 @@ export class CommissaryFleetController {
       } else if (spec.motionClass === "legged" || spec.motionClass === "snake") {
         // Align heading toward target corridor vector before walking forward so humanoid/quadruped never crabwalks into doorways
         const headingFactor = Math.max(0.2, Math.cos(Math.min(Math.PI / 2, Math.abs(angE[2]))));
-        cmdVx = Math.max(-0.22 * spec.max_speed_mps, Math.min(spec.max_speed_mps * speedScale * headingFactor, xiFf.linear[0] * 0.4 + 1.65 * linE[0]));
+        cmdVx = Math.max(-0.22 * walkMax, Math.min(walkMax * speedScale * headingFactor, xiFf.linear[0] * 0.4 + 1.65 * linE[0]));
         cmdVy = spec.motionClass === "legged" && Math.abs(angE[2]) < 0.35 ? Math.max(-0.14, Math.min(0.14, 0.55 * linE[1])) : 0;
-        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.8 * angE[2]));
+        cmdWz = Math.max(-turnMax, Math.min(turnMax, (inWorld ? WORLD_YAW_GAIN : 2.8) * angE[2]));
       } else {
         // diff / tracked / balancer: turn cleanly toward desired direction, forward drive along aligned arc
         const headingAlign = Math.max(0.15, Math.cos(Math.min(Math.PI / 2, Math.abs(angE[2]))));
@@ -1530,19 +1553,42 @@ export class CommissaryFleetController {
       if (precisionDock && canSidestep && !robot.task!.holding) {
         // gE.t is the station displacement in the actual body frame. In the final
         // approach, the authored hand/fixture stance is the control target.
-        const maxSpeed = Math.min(0.55, spec.max_speed_mps) * speedScale;
-        const gain = Math.min(1.8, maxSpeed / Math.max(subDist, 1e-6));
+        const maxSpeed = Math.min(0.55, walkMax) * speedScale;
+        // A walking robot comes to rest a step after its command does: it closes on the dock at half the gain, so
+        // that last step lands it inside the tolerance.
+        const gain = Math.min(inWorld ? 0.9 : 1.8, maxSpeed / Math.max(subDist, 1e-6));
         cmdVx = gE.t[0] * gain;
-        const lateralLimit = spec.motionClass === "legged" ? 0.18 : maxSpeed;
+        const lateralLimit = spec.motionClass === "legged" ? (inWorld ? 0.1 : 0.18) : maxSpeed;
         cmdVy = Math.max(-lateralLimit, Math.min(lateralLimit, gE.t[1] * gain));
-        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.4 * wrapAngle(desYaw - robot.yaw_rad)));
+        cmdWz = Math.max(-turnMax, Math.min(turnMax, (inWorld ? WORLD_YAW_GAIN : 2.4) * wrapAngle(desYaw - robot.yaw_rad)));
       }
       if (robot.task?.holding) {
         cmdVx = 0;
         cmdVy = 0;
+        if (inWorld) {
+          // Station keeping on its feet: past 80 % of the tolerance it re-centres until it is within half of it, so it
+          // neither leaves the dock nor shuffles inside it. It steps back at 4 to 6 cm/s: slower, a walking robot
+          // marks time without getting anywhere.
+          const task = robot.task;
+          if (subDist > 0.8 * task.toleranceM) task.recentring = true;
+          else if (subDist < 0.5 * task.toleranceM) task.recentring = false;
+          const e = Math.hypot(gE.t[0], gE.t[1]);
+          if (task.recentring && e > 1e-6) {
+            const speed = Math.max(0.04, Math.min(0.06, e));
+            cmdVx = gE.t[0] / e * speed;
+            cmdVy = gE.t[1] / e * Math.min(speed, 0.05);
+          }
+        }
         const yawError = wrapAngle(robot.task.dockYaw - robot.yaw_rad);
-        cmdWz = spec.motionClass === "ackermann" || Math.abs(yawError) < 0.01
-          ? 0 : Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.4 * yawError));
+        cmdWz = spec.motionClass === "ackermann" || Math.abs(yawError) < (inWorld ? WORLD_YAW_DEADBAND_RAD : 0.01)
+          ? 0 : Math.max(-turnMax, Math.min(turnMax, (inWorld ? WORLD_YAW_GAIN : 2.4) * yawError));
+      }
+      if (inWorld) {
+        // A walking robot steps for any command at all: below these it stands where it is, as a real one holds a
+        // station within its own repeatability rather than shuffling on the spot.
+        if (Math.abs(cmdVx) < 0.02 && Math.abs(cmdVy) < 0.02 && Math.abs(cmdWz) < 0.04) cmdVx = cmdVy = cmdWz = 0;
+        // At the end of a plain route (no task's dock), inside the station radius it holds where it stands.
+        if (!robot.task && remaining <= 1 && subDist < WORLD_STATION_RADIUS_M) cmdVx = cmdVy = 0;
       }
 
       // Record per-robot Lie control commands; dynamics & MuJoCo PGS collisions execute in coupled substeps below
@@ -2162,15 +2208,26 @@ export class CommissaryFleetController {
       const cmd = (robot as any)._pendingCmd as { cmdVx: number; cmdVy: number; cmdWz: number } | undefined;
       const accepted = fractions?.get(robot.id) ?? 1;
       const f = Number.isFinite(accepted) ? Math.max(0, Math.min(1, accepted)) : 0;
-      fleet.command(robot.id, (cmd?.cmdVx ?? 0) * f, (cmd?.cmdVy ?? 0) * f, (cmd?.cmdWz ?? 0) * f);
+      // The arm-dog's trot cannot steer to a meal dock's few centimetres: within reach of a precise dock it is given
+      // the place to stand, and steps its feet onto it.
+      const dock = robot.archetype_id === "quad-arm" && robot.task?.precision &&
+        robot.active_path_idx >= robot.active_path.length - 1 &&
+        Math.hypot(robot.goal_pos_m[0] - robot.pose.t[0], robot.goal_pos_m[1] - robot.pose.t[1]) < QUAD_STANCE_REACH_M;
+      fleet.stance(robot.id, dock ? [robot.goal_pos_m[0], robot.goal_pos_m[1], robot.task!.dockYaw] : null);
+      if (dock) fleet.command(robot.id, 0, 0, 0);
+      else fleet.command(robot.id, (cmd?.cmdVx ?? 0) * f, (cmd?.cmdVy ?? 0) * f, (cmd?.cmdWz ?? 0) * f);
       fleet.posture(robot.id, this.worldArmPosture(robot, fleet));
+      fleet.payload(robot.id, robot.payload?.mass_kg ?? 0);
     }
     fleet.step(dt);
     const moved = new Set<string>();
     for (const robot of this.robots) {
       const r = fleet.read(robot.id);
       if (!r) continue;
-      robot.pose = { q: quatFromRpy(r.roll, r.pitch, r.yaw), t: [r.t[0], r.t[1], r.heave] };
+      // The robot is where it stands (the middle of its feet), heading where its pelvis faces; the pelvis itself,
+      // swaying over the feet, is drawn from its offset.
+      robot.pose = { q: quatFromRpy(r.roll, r.pitch, r.yaw), t: [r.station[0], r.station[1], 0] };
+      robot.joints.world_root = [r.t[0] - r.station[0], r.t[1] - r.station[1], r.t[2]];
       robot.yaw_rad = r.yaw;
       robot.roll_rad = r.roll;
       robot.pitch_rad = r.pitch;

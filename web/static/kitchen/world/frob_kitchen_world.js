@@ -287,8 +287,8 @@ export class KitchenWorld {
     }
     /**
      * The controller's last period: `[com x, y, z, com vx, vy, vz, dcm x, y, dcm ref x, y, vrp x, y, standing (1/0),
-     * steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw]`
-     * (`NaN` when that foot has no planned foothold).
+     * steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw, at x, y]`
+     * (planned `NaN` when that foot has no planned foothold; `at` is where the foot is now).
      * @param {string} robot
      * @returns {Float64Array}
      */
@@ -584,6 +584,27 @@ export class KitchenWorld {
         }
     }
     /**
+     * A load of `mass` [kg] carried at `(px, py, pz)` in a link's frame, which is not a body of the world (a pot the
+     * kitchen's task layer has in a robot's hands): its weight acts there. Zero removes it. Pair it with
+     * [`Self::set_payload`] so the robot's controller balances it.
+     * @param {string} id
+     * @param {string} link
+     * @param {number} px
+     * @param {number} py
+     * @param {number} pz
+     * @param {number} mass
+     */
+    set_link_load(id, link, px, py, pz, mass) {
+        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(link, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_link_load(this.__wbg_ptr, ptr0, len0, ptr1, len1, px, py, pz, mass);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * A load held in a hand [kg], for the controller's dynamics (pair it with [`Self::grasp`]).
      * @param {string} robot
      * @param {number} side
@@ -593,6 +614,23 @@ export class KitchenWorld {
         const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.kitchenworld_set_payload(this.__wbg_ptr, ptr0, len0, side, mass);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * A place to stand (`on`): the middle of the feet at (x, y), heading `yaw`. A quadruped steps its feet onto
+     * footholds about it and stands (see `Controller::set_stance_target`); `on = false` clears it.
+     * @param {string} robot
+     * @param {number} x
+     * @param {number} y
+     * @param {number} yaw
+     * @param {boolean} on
+     */
+    set_stance_target(robot, x, y, yaw, on) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_stance_target(this.__wbg_ptr, ptr0, len0, x, y, yaw, on);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }

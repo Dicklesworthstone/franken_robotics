@@ -314,6 +314,22 @@ struct QStep {
     aimed: [bool; 4],
 }
 
+/// A crawl onto a place to stand: one leg at a time, the centre of mass first shifted over the other three feet, so
+/// the body is statically balanced throughout (the trot, balanced only by where its next pair lands, cannot place
+/// feet to a few centimetres).
+#[derive(Clone, Debug)]
+struct Crawl {
+    /// Index into the creep order of the leg moving now.
+    leg: usize,
+    /// Shifting the centre of mass (true), then swinging the foot.
+    shifting: bool,
+    t: f64,
+    lift: [f64; 3],
+}
+
+/// Creep order: hind left, fore left, hind right, fore right (feet are fore left, fore right, hind left, hind right).
+const CREEP: [usize; 4] = [2, 0, 3, 1];
+
 #[derive(Clone, Debug)]
 struct Quad {
     stance: [bool; 4],
@@ -321,6 +337,7 @@ struct Quad {
     swing_h: f64,
     nominal: [[f64; 2]; 4],
     step: Option<QStep>,
+    crawl: Option<Crawl>,
     hold: [f64; 2],
     /// Forward speed filtered over 0.8 s and the integral of its excess over the command, as for the humanoids.
     v_walk: f64,
@@ -416,6 +433,9 @@ pub struct Controller {
     cmd: [f64; 3],
     /// The caller's last base twist request.
     cmd_request: [f64; 3],
+    /// A place to stand (x, y of the middle of the feet, and heading), for a quadruped docking more finely than its trot
+    /// can steer: it steps each diagonal pair to footholds about it, then stands.
+    stance_target: Option<[f64; 3]>,
     hand: Vec<Option<HandTarget>>,
     payload: Vec<f64>,
     gripper_closed: Vec<bool>,
@@ -629,6 +649,7 @@ impl Controller {
                     swing_h: 0.07,
                     nominal,
                     step: None,
+                    crawl: None,
                     hold: [com[0], com[1]],
                     v_walk: 0.0,
                     v_over: 0.0,
@@ -714,6 +735,7 @@ impl Controller {
             yaw_ref: base_yaw,
             cmd: [0.0; 3],
             cmd_request: [0.0; 3],
+            stance_target: None,
             hand: vec![None; nhands.max(1)],
             payload: vec![0.0; nhands.max(1)],
             gripper_closed: vec![false; nhands.max(1)],
@@ -734,15 +756,24 @@ impl Controller {
     }
 
     /// The base twist this controller is shown to follow (tests/control.rs walks 3 m at 0.3 m/s and turns 90° at
-    /// 0.5 rad/s, the quadruped at 0.6, and walks curves combining them): forward, backward and sideways speed [m/s],
+    /// 0.5 rad/s, the quadruped 0.6 on the spot, and walks curves combining them; the quadruped follows 0.5 rad/s and turns
+    /// more slowly, since a full-rate reversal on the trot slipped its feet 69 mm and dropped it): forward, backward and sideways speed [m/s],
     /// yaw rate [rad/s], and how fast the followed command may change (m/s², rad/s²). A request outside it is
     /// saturated, forward speed gives way to turning (half of it at the full yaw rate), and every change is slewed.
     #[must_use]
     pub fn envelope(&self) -> ([f64; 4], [f64; 2]) {
         match self.kind {
             Kind::Biped => ([0.3, 0.15, 0.1, 0.5], [0.4, 1.0]),
-            Kind::Quadruped => ([0.3, 0.15, 0.1, 0.6], [0.4, 1.2]),
+            Kind::Quadruped => ([0.3, 0.15, 0.1, 0.5], [0.4, 0.8]),
         }
+    }
+
+    /// Stand at a place: the middle of the feet at (x, y) [m], heading `yaw` [rad]; `None` returns to following the base
+    /// command. A quadruped steps each diagonal pair onto footholds laid out about it (its stance, centred there and
+    /// turned to the heading) until every foot is within 12 mm of its own, then stands; a velocity command still
+    /// takes precedence. A biped docks by its walking command and ignores this.
+    pub fn set_stance_target(&mut self, target: Option<[f64; 3]>) {
+        self.stance_target = target.filter(|t| t.iter().all(|x| x.is_finite()));
     }
 
     /// The base twist the gait follows now (the request after the envelope and slew).
@@ -1436,9 +1467,29 @@ impl Controller {
                     0.0
                 };
                 let v_des = mv(&heading, [vx_eff, self.cmd[1], 0.0]);
+                // A place to stand, when no velocity is commanded: the footholds about it, and whether any foot is not
+                // yet on its own (then it keeps stepping, pair by pair, onto them).
+                let footholds: Option<[[f64; 2]; 4]> = if moving { None } else {
+                    self.stance_target.map(|[x, y, yaw]| {
+                        let mean = [0, 1].map(|k| g.nominal.iter().map(|n| n[k]).sum::<f64>() / 4.0);
+                        core::array::from_fn(|j| {
+                            let o = mv(&rz(yaw), [g.nominal[j][0] - mean[0], g.nominal[j][1] - mean[1], 0.0]);
+                            [x + o[0], y + o[1]]
+                        })
+                    })
+                };
+                let resettle = footholds.is_some_and(|f| (0..4).any(|j| {
+                    let (dx, dy) = (feet_centers[j][0] - f[j][0], feet_centers[j][1] - f[j][1]);
+                    dx * dx + dy * dy > 0.012 * 0.012
+                }));
+                // While it crawls onto a place to stand (below), the trot stands.
+                let crawling = footholds.is_some() && (resettle || g.crawl.is_some());
+                if crawling {
+                    g.step = None;
+                }
                 // Trot when told to, and also when standing still is not holding: a quadruped whose centre of mass
                 // is still moving (as it may be when a stop lands it on an awkward set of feet) steps to catch it.
-                let drifting = (com_vel[0] * com_vel[0] + com_vel[1] * com_vel[1]).sqrt() > 0.15;
+                let drifting = !crawling && (com_vel[0] * com_vel[0] + com_vel[1] * com_vel[1]).sqrt() > 0.15;
                 if g.step.is_none() && (moving || drifting) {
                     g.step = Some(QStep { pair: 0, t: 0.0, lift: [[0.0; 3]; 4], target: [[0.0; 2]; 4], aimed: [false; 4] });
                     if let Some(st) = &mut g.step {
@@ -1543,7 +1594,7 @@ impl Controller {
                     }
                 }
                 let hold_gain = if g.step.is_none() { 25.0 } else { 0.0 };
-                com_acc = [
+                let mut acc = [
                     4.0 * (v_des[0] - com_vel[0]) + hold_gain * (g.hold[0] - com[0]),
                     4.0 * (v_des[1] - com_vel[1]) + hold_gain * (g.hold[1] - com[1]),
                     120.0 * (self.ground + self.zc - com[2]) - 22.0 * com_vel[2],
@@ -1551,6 +1602,91 @@ impl Controller {
                 if g.step.is_some() {
                     g.hold = [com[0], com[1]];
                 }
+                // Crawling onto a place to stand: before each leg lifts, the centre of mass moves over the middle of
+                // the other three feet; then that foot swings straight onto its foothold. Legs already within 12 mm of
+                // theirs are passed over; when all are, it stands with the centre of mass where the stance has it.
+                if let (true, Some(f), Some([_, _, yaw])) = (crawling, footholds, self.stance_target) {
+                    let mean = [0, 1].map(|k| g.nominal.iter().map(|n| n[k]).sum::<f64>() / 4.0);
+                    let m = mv(&rz(yaw), [mean[0], mean[1], 0.0]);
+                    let off = |j: usize| {
+                        let (dx, dy) = (feet_centers[j][0] - f[j][0], feet_centers[j][1] - f[j][1]);
+                        dx * dx + dy * dy > 0.012 * 0.012
+                    };
+                    let next_from = |k0: usize| (0..4).map(|i| (k0 + i) % 4).find(|&k| off(CREEP[k]));
+                    if g.crawl.is_none() {
+                        g.crawl = next_from(0).map(|k| Crawl { leg: k, shifting: true, t: 0.0, lift: feet_centers[CREEP[k]] });
+                    }
+                    // The body turns to the place's heading as the feet do.
+                    self.yaw_ref = wrap(self.yaw_ref + wrap(yaw - self.yaw_ref).clamp(-0.4 * dt, 0.4 * dt));
+                    let mut goal = {
+                        let c = [0, 1].map(|k| feet_centers.iter().map(|p| p[k]).sum::<f64>() / 4.0);
+                        [c[0] - m[0], c[1] - m[1]]
+                    };
+                    let mut done = false;
+                    if let Some(cr) = &mut g.crawl {
+                        let j = CREEP[cr.leg];
+                        let others = [0, 1].map(|k| (0..4).filter(|&i| i != j).map(|i| feet_centers[i][k]).sum::<f64>() / 3.0);
+                        goal = others;
+                        cr.t += dt;
+                        if cr.shifting {
+                            let e = ((com[0] - others[0]).powi(2) + (com[1] - others[1]).powi(2)).sqrt();
+                            let v = (com_vel[0] * com_vel[0] + com_vel[1] * com_vel[1]).sqrt();
+                            if (e < 0.02 && v < 0.05) || cr.t > 1.2 {
+                                cr.shifting = false;
+                                cr.t = 0.0;
+                                cr.lift = feet_centers[j];
+                            }
+                        } else {
+                            let tsw = 0.4;
+                            stance[j] = false;
+                            let s_ = (cr.t / tsw).min(1.0);
+                            let (b, bd, bdd) = minjerk(s_);
+                            let lift = cr.lift;
+                            let dz = self.ground - lift[2];
+                            let hz = g.swing_h;
+                            let late = ((cr.t - tsw) / 0.05).clamp(0.0, 1.0);
+                            let p = [
+                                lift[0] + (f[j][0] - lift[0]) * b,
+                                lift[1] + (f[j][1] - lift[1]) * b,
+                                lift[2] + dz * b + hz * bump(s_).0 - 0.02 * late,
+                            ];
+                            let pd = [
+                                (f[j][0] - lift[0]) * bd / tsw,
+                                (f[j][1] - lift[1]) * bd / tsw,
+                                dz * bd / tsw + hz * bump(s_).1 / tsw - if late > 0.0 && late < 1.0 { 0.4 } else { 0.0 },
+                            ];
+                            let pdd = [
+                                (f[j][0] - lift[0]) * bdd / (tsw * tsw),
+                                (f[j][1] - lift[1]) * bdd / (tsw * tsw),
+                                dz * bdd / (tsw * tsw) + hz * bump(s_).2 / (tsw * tsw),
+                            ];
+                            swing_tasks.push((j, p, pd, pdd, f64::NAN, 0.0));
+                            plan_out.push([f[j][0], f[j][1], f64::NAN]);
+                            if (cr.t > 0.6 * tsw && foot_fz[j] > 0.08 * mg) || cr.t >= tsw + 0.1 {
+                                steps_taken += 1;
+                                stance[j] = true;
+                                match next_from((cr.leg + 1) % 4).filter(|&k| CREEP[k] != j || off(j)) {
+                                    Some(k) => *cr = Crawl { leg: k, shifting: true, t: 0.0, lift: feet_centers[CREEP[k]] },
+                                    None => done = true,
+                                }
+                            }
+                        }
+                    }
+                    if done {
+                        g.crawl = None;
+                    }
+                    if g.crawl.is_none() {
+                        g.hold = goal;
+                    }
+                    acc = [
+                        25.0 * (goal[0] - com[0]) - 10.0 * com_vel[0],
+                        25.0 * (goal[1] - com[1]) - 10.0 * com_vel[1],
+                        acc[2],
+                    ];
+                } else if g.crawl.take().is_some() {
+                    g.hold = [com[0], com[1]];
+                }
+                com_acc = acc;
                 g.stance = stance;
                 for j in 0..4 {
                     if stance[j] {

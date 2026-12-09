@@ -43,7 +43,9 @@ fn add_robot(w: &mut World, id: &str, name: &str, x: f64, y: f64) {
 }
 
 fn world() -> World {
-    let mut w = World::new(H, [0.0, 0.0, -G]);
+    // `WORLD_H` overrides the substep, to try the suite at another (the browser's choice is measured against it).
+    let h: f64 = std::env::var("WORLD_H").ok().and_then(|s| s.parse().ok()).unwrap_or(H);
+    let mut w = World::new(h, [0.0, 0.0, -G]);
     w.add_floor(0.0, 0.8);
     w
 }
@@ -384,6 +386,44 @@ fn walk_curve(name: &str) {
     assert_eq!(c.telemetry.qp_failures, 0, "{name}: QP failures on the curve");
 }
 
+/// A meal dock is a few centimetres; the arm-dog's trot cannot steer that finely, so it is given the place to stand
+/// and steps its feet onto footholds about it.
+#[test]
+fn the_quad_arm_steps_onto_a_place_to_stand() {
+    for (dx, dy, dyaw) in [(0.05, 0.03, 0.1), (-0.12, 0.08, -0.25), (0.2, -0.1, 0.0)] {
+        let (mut w, mut c) = settled("quad-arm");
+        let (p0, yaw0, z0) = base(&mut w, "quad-arm");
+        let mid0 = c.telemetry.feet_pos.iter().fold([0.0; 2], |a, f| [a[0] + f[0] / 4.0, a[1] + f[1] / 4.0]);
+        let target = [mid0[0] + dx, mid0[1] + dy, yaw0 + dyaw];
+        c.set_stance_target(Some(target));
+        let mut t = 0.0;
+        while t < 6.0 {
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+            t += 0.25;
+            if std::env::var("TRACE_STANCE").is_ok() {
+                trace(&mut w, &c, t);
+                println!("      feet {:?} plan {:?} target {target:?}",
+                    c.telemetry.feet_pos.iter().map(|p| [(p[0] * 1e3).round() / 1e3, (p[1] * 1e3).round() / 1e3]).collect::<Vec<_>>(),
+                    c.telemetry.plan);
+            }
+            if !upright(&mut w, "quad-arm", p0[2]) {
+                trace(&mut w, &c, t);
+                panic!("quad-arm fell stepping to ({dx}, {dy}, {dyaw}) at t = {t:.2} s");
+            }
+        }
+        let mid = c.telemetry.feet_pos.iter().fold([0.0; 2], |a, f| [a[0] + f[0] / 4.0, a[1] + f[1] / 4.0]);
+        let (_, yaw, tilt) = base(&mut w, "quad-arm");
+        let off = ((mid[0] - target[0]).powi(2) + (mid[1] - target[1]).powi(2)).sqrt();
+        println!("quad-arm to ({dx}, {dy}, {dyaw}): feet centred {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
+            off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, c.telemetry.qp_failures);
+        let _ = z0;
+        assert!(off < 0.02, "feet centred {:.1} mm from the place", off * 1e3);
+        assert!((yaw - target[2]).abs() < 0.05, "heading {:.3} rad off", yaw - target[2]);
+        assert!(c.is_standing(), "still stepping");
+        assert_eq!(c.telemetry.qp_failures, 0);
+    }
+}
+
 /// Docking, the fleet backs a robot away while it turns. It must go backward: a robot drifting forward under a backward
 /// command once read as too slow, and the speed feedback drove it further forward until it fell.
 fn back_and_turn(name: &str) {
@@ -531,6 +571,40 @@ fn pan_scene(walk_with_it: bool) {
         b1[0] - b0[0], pan[0], pan[1], pan[2], pan[2] - 0.75, tilt.to_degrees(), c.telemetry.qp_failures);
     assert!(b1[0] - b0[0] >= 1.0, "carried only {:.2} m", b1[0] - b0[0]);
     assert!(pan[2] > 0.8, "pan dropped to {}", pan[2]);
+}
+
+#[test]
+/// Profiling only (`--ignored`): the three robots walking curves for `BENCH_S` seconds (default 20), timed in the
+/// controllers' and the world's parts, for a sampler to attribute.
+#[test]
+#[ignore]
+fn bench_three_robots_walking() {
+    let h: f64 = std::env::var("BENCH_H").ok().and_then(|s| s.parse().ok()).unwrap_or(H);
+    let mut w = World::new(h, [0.0, 0.0, -G]);
+    w.add_floor(0.0, 0.8);
+    add_robot(&mut w, "g1", "g1", -2.0, 0.0);
+    add_robot(&mut w, "optimus", "optimus", 0.0, 2.0);
+    add_robot(&mut w, "quad-arm", "quad-arm", 2.0, 0.0);
+    let mut cs: Vec<Controller> = ["g1", "optimus", "quad-arm"].iter().map(|id| Controller::new(&mut w, id).unwrap()).collect();
+    step_controlled(&mut w, &mut cs, 0.5).unwrap();
+    for c in cs.iter_mut() {
+        c.set_base_command(0.3, 0.0, 0.25);
+    }
+    let secs: f64 = std::env::var("BENCH_S").ok().and_then(|s| s.parse().ok()).unwrap_or(20.0);
+    let (mut ctl, mut phys) = (0.0, 0.0);
+    for _ in 0..(secs / CONTROL_DT).round() as usize {
+        let t0 = Instant::now();
+        for c in cs.iter_mut() {
+            c.update(&mut w, CONTROL_DT).unwrap();
+        }
+        let t1 = Instant::now();
+        w.step(CONTROL_DT).unwrap();
+        ctl += (t1 - t0).as_secs_f64();
+        phys += t1.elapsed().as_secs_f64();
+    }
+    let fallen: Vec<&str> = ["g1", "optimus", "quad-arm"].into_iter().filter(|id| base(&mut w, id).0[2] < 0.3).collect();
+    println!("bench: {secs} s (substep {h}) of three robots walking curves: controllers {:.3} s/s, world {:.3} s/s, contacts now {}, narrow {:?}, fallen {fallen:?}",
+        ctl / secs, phys / secs, w.contacts().len(), w.narrow_counts());
 }
 
 #[test]

@@ -148,6 +148,18 @@ pub struct ContactRecord {
     pub tangent2: [f64; 3],
 }
 
+/// A load an owner's link carries that is not a body of the world (a pot the kitchen's task layer has in a robot's
+/// hands): its weight acts at a point of the link, as generalized forces Jᵀ·m·g each substep.
+#[derive(Clone, Debug)]
+struct LinkLoad {
+    owner: usize,
+    /// The link's index within its owner.
+    link: usize,
+    /// Where the weight acts, in the link's frame [m].
+    point: [f64; 3],
+    mass: f64,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Grasp {
     owner_link: usize,
@@ -226,6 +238,7 @@ pub struct World {
     hulls: Vec<ConvexHull>,
     hull_radius: Vec<f64>,
     grasps: Vec<Grasp>,
+    loads: Vec<LinkLoad>,
     commands: BTreeMap<usize, Command>,
     compiled: Option<Compiled>,
     scratch: GjkEpaScratch,
@@ -384,6 +397,7 @@ impl World {
             hulls: Vec::new(),
             hull_radius: Vec::new(),
             grasps: Vec::new(),
+            loads: Vec::new(),
             commands: BTreeMap::new(),
             compiled: None,
             // Sized for the narrowphase's iteration budget: a smaller scratch makes FrankenSim refuse every
@@ -892,6 +906,19 @@ impl World {
         let cmd = cmd.clone();
         if self.compiled.is_some() {
             self.apply_command(oi, &cmd)?;
+        }
+        Ok(())
+    }
+
+    /// A load of `mass` [kg] carried at `point` (link frame) of an owner's link, which is not itself a body of the world:
+    /// its weight acts there from the next substep. A mass of zero removes it.
+    pub fn set_link_load(&mut self, id: &str, link_name: &str, point: [f64; 3], mass: f64) -> R<()> {
+        let oi = self.owner_index(id)?;
+        let link = self.owners[oi].links.iter().position(|l| l.name() == link_name)
+            .ok_or_else(|| WorldError(format!("{id} has no link {link_name}")))?;
+        self.loads.retain(|l| !(l.owner == oi && l.link == link));
+        if mass.is_finite() && mass > 0.0 && point.iter().all(|x| x.is_finite()) {
+            self.loads.push(LinkLoad { owner: oi, link, point, mass });
         }
         Ok(())
     }
@@ -1504,6 +1531,25 @@ impl World {
         let mut disp_act = vec![0.0; nv];
         differentiate_pos_into(&c.model, &c.q_ref, &c.q, 1.0, &mut disp_passive).map_err(err("spring displacement"))?;
         differentiate_pos_into(&c.model, &c.q_des, &c.q, 1.0, &mut disp_act).map_err(err("servo displacement"))?;
+        // Carried loads: each weight m·g at its point, as generalized forces Jᵀ·(m·g) added to the applied forces.
+        let mut applied = c.tau.clone();
+        if !self.loads.is_empty() {
+            let gn = norm(self.gravity);
+            let gu = if gn > 0.0 { self.gravity.map(|x| x / gn) } else { [0.0, 0.0, -1.0] };
+            let mut touched = Vec::new();
+            for load in &self.loads {
+                let g = c.owner_link0[load.owner] + load.link;
+                let m = c.poses[g].rotation().matrix().m;
+                let o = v3(c.poses[g].translation());
+                let pt = load.point;
+                let p = [
+                    o[0] + m[0] * pt[0] + m[1] * pt[1] + m[2] * pt[2],
+                    o[1] + m[3] * pt[0] + m[4] * pt[1] + m[5] * pt[2],
+                    o[2] + m[6] * pt[0] + m[7] * pt[1] + m[8] * pt[2],
+                ];
+                Self::point_jacobian(&c.model, &c.poses, g, p, gu, load.mass * gn, &mut applied, &mut touched);
+            }
+        }
         // The mass matrix depends on the configuration only: one CRBA serves both passes (again only if a pass has to
         // grow the workspace, which starts empty).
         let mut mass_ready = false;
@@ -1563,7 +1609,7 @@ impl World {
             let inputs = DiscreteMetricInputs {
                 timestep: h,
                 integrator: ArticulatedIntegrator::DiscreteMetric,
-                qfrc_applied: &c.tau,
+                qfrc_applied: &applied,
                 qfrc_bias: &bias,
                 qfrc_passive_other: &zeros,
                 qfrc_act_other: &zeros,

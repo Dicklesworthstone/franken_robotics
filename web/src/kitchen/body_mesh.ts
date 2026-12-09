@@ -654,6 +654,14 @@ export class KitchenCadFleet {
           for (const mesh of belt.meshes) mesh.instanceMatrix.needsUpdate = true;
         }
 
+        if (link.parent < 0 && inWorld && r.joints.world_root) {
+          // The world's base link, hung from the robot's station (the container) by its offset in the kitchen frame,
+          // turned into the container's heading; its roll and pitch as the world has them.
+          const [ox, oy, oz] = r.joints.world_root, c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+          node.position.set(c * ox + s * oy, oz - p.z, -(-s * ox + c * oy));
+          node.rotation.set(p.roll, 0, p.pitch);
+          continue;
+        }
         if (link.parent < 0) {
           const bx = THREE.MathUtils.lerp(baseRest.x ?? 0, baseOff.x ?? 0, motionBlend);
           const by = THREE.MathUtils.lerp(baseRest.y ?? 0, baseOff.y ?? 0, motionBlend);

@@ -61,8 +61,8 @@ export class KitchenWorld {
     contacts(): Float64Array;
     /**
      * The controller's last period: `[com x, y, z, com vx, vy, vz, dcm x, y, dcm ref x, y, vrp x, y, standing (1/0),
-     * steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw]`
-     * (`NaN` when that foot has no planned foothold).
+     * steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw, at x, y]`
+     * (planned `NaN` when that foot has no planned foothold; `at` is where the foot is now).
      */
     controller_state(robot: string): Float64Array;
     grasp(robot: string, link: string, prop: string, on: boolean): void;
@@ -134,9 +134,20 @@ export class KitchenWorld {
      */
     set_joint_targets(id: string, q_des: Float64Array, kp: Float64Array, kd: Float64Array): void;
     /**
+     * A load of `mass` [kg] carried at `(px, py, pz)` in a link's frame, which is not a body of the world (a pot the
+     * kitchen's task layer has in a robot's hands): its weight acts there. Zero removes it. Pair it with
+     * [`Self::set_payload`] so the robot's controller balances it.
+     */
+    set_link_load(id: string, link: string, px: number, py: number, pz: number, mass: number): void;
+    /**
      * A load held in a hand [kg], for the controller's dynamics (pair it with [`Self::grasp`]).
      */
     set_payload(robot: string, side: number, mass: number): void;
+    /**
+     * A place to stand (`on`): the middle of the feet at (x, y), heading `yaw`. A quadruped steps its feet onto
+     * footholds about it and stands (see `Controller::set_stance_target`); `on = false` clears it.
+     */
+    set_stance_target(robot: string, x: number, y: number, yaw: number, on: boolean): void;
     step(dt: number): void;
     /**
      * Advance `dt` seconds with every controller acting each control period (4 ms).
@@ -183,7 +194,9 @@ export interface InitOutput {
     readonly kitchenworld_set_hand_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly kitchenworld_set_joint_posture: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly kitchenworld_set_joint_targets: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
+    readonly kitchenworld_set_link_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly kitchenworld_set_payload: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly kitchenworld_set_stance_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly kitchenworld_step: (a: number, b: number) => [number, number];
     readonly kitchenworld_step_controlled: (a: number, b: number) => [number, number];
     readonly kitchenworld_time: (a: number) => number;

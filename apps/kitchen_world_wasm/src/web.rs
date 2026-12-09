@@ -99,6 +99,20 @@ impl KitchenWorld {
         self.controller(robot)?.set_joint_posture(&names, &q).map_err(js)
     }
 
+    /// A load of `mass` [kg] carried at `(px, py, pz)` in a link's frame, which is not a body of the world (a pot the
+    /// kitchen's task layer has in a robot's hands): its weight acts there. Zero removes it. Pair it with
+    /// [`Self::set_payload`] so the robot's controller balances it.
+    pub fn set_link_load(&mut self, id: &str, link: &str, px: f64, py: f64, pz: f64, mass: f64) -> Result<(), JsError> {
+        self.world.set_link_load(id, link, [px, py, pz], mass).map_err(js)
+    }
+
+    /// A place to stand (`on`): the middle of the feet at (x, y), heading `yaw`. A quadruped steps its feet onto
+    /// footholds about it and stands (see `Controller::set_stance_target`); `on = false` clears it.
+    pub fn set_stance_target(&mut self, robot: &str, x: f64, y: f64, yaw: f64, on: bool) -> Result<(), JsError> {
+        self.controller(robot)?.set_stance_target(on.then_some([x, y, yaw]));
+        Ok(())
+    }
+
     /// Remove a robot's controller (its servos keep their last targets).
     pub fn remove_controller(&mut self, robot: &str) {
         self.controllers.retain(|c| c.id != robot);
@@ -121,12 +135,12 @@ impl KitchenWorld {
     }
 
     /// The controller's last period: `[com x, y, z, com vx, vy, vz, dcm x, y, dcm ref x, y, vrp x, y, standing (1/0),
-    /// steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw]`
-    /// (`NaN` when that foot has no planned foothold).
+    /// steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw, at x, y]`
+    /// (planned `NaN` when that foot has no planned foothold; `at` is where the foot is now).
     pub fn controller_state(&mut self, robot: &str) -> Result<Vec<f64>, JsError> {
         let c = self.controller(robot)?;
         let t = &c.telemetry;
-        let mut out = Vec::with_capacity(CONTROLLER_FIELDS + 5 * c.feet.len());
+        let mut out = Vec::with_capacity(CONTROLLER_FIELDS + 7 * c.feet.len());
         out.extend_from_slice(&t.com);
         out.extend_from_slice(&t.com_vel);
         out.extend_from_slice(&t.dcm);
@@ -145,6 +159,8 @@ impl KitchenWorld {
                 (false, Some(p)) => out.extend_from_slice(p),
                 _ => out.extend_from_slice(&[f64::NAN; 3]),
             }
+            let at = t.feet_pos.get(i).copied().unwrap_or([f64::NAN; 3]);
+            out.extend_from_slice(&at[..2]);
         }
         Ok(out)
     }

@@ -74,6 +74,9 @@ export interface WorldRobotReading {
   pitchRate: number;
   /** Every joint's angle, by the figure's link name. */
   angles: Record<string, number>;
+  /** Where the robot stands: the middle of its feet on the floor [m]. Its pelvis sways over them as it shifts its
+   * weight; this is the place a dock or a route measures. */
+  station: [number, number];
   controller: ControllerState;
   /** Base below 60 % of its standing height, or tipped past 40 degrees. */
   fallen: boolean;
@@ -90,6 +93,10 @@ export interface WorldPhysics {
   sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]): void;
   command(id: string, vx: number, vy: number, wz: number): void;
   posture(id: string, angles: Readonly<Record<string, number>> | null): void;
+  /** A load the task layer has put in the robot's hands [kg] (0 when empty). */
+  payload(id: string, kg: number): void;
+  /** A place to stand: the middle of the feet and a heading, for a quadruped's final dock; null clears it. */
+  stance(id: string, target: readonly [number, number, number] | null): void;
   step(dt: number): void;
   read(id: string): WorldRobotReading | null;
   dispose(): void;
@@ -151,6 +158,8 @@ interface Member {
   byFigure: Map<string, string>;
   /** Figure link names whose posture the task layer holds now. */
   held: Set<string>;
+  /** The load in its hands now [kg]. */
+  payloadKg: number;
   standHeight: number;
   linkRange: [number, number];
   linkNames: string[];
@@ -215,7 +224,7 @@ export class WorldFleet implements WorldPhysics {
       const byFigure = new Map(joints.map((j) => [figureJointName(r.archetype, j), j]));
       const range = w.link_range(r.id);
       this.members.set(r.id, {
-        id: r.id, archetype: r.archetype, joints, byFigure, held: new Set(),
+        id: r.id, archetype: r.archetype, joints, byFigure, held: new Set(), payloadKg: 0,
         standHeight: this.models[r.archetype]!.standHeight, linkRange: [range[0]!, range[1]!],
         linkNames: names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1)),
       });
@@ -256,6 +265,27 @@ export class WorldFleet implements WorldPhysics {
     if (names.length) this.world!.set_joint_posture(id, names.join("\n"), Float64Array.from(q));
   }
 
+  /**
+   * A load in the robot's hands [kg]: its weight hangs from the hand links (shared between two hands, or the
+   * arm-dog's jaw), and the robot's controller balances it as part of its body.
+   */
+  payload(id: string, kg: number) {
+    const m = this.members.get(id);
+    const mass = Number.isFinite(kg) && kg > 0 ? kg : 0;
+    if (!m || Math.abs(m.payloadKg - mass) < 1e-9) return;
+    m.payloadKg = mass;
+    const sides = m.archetype === "quad-arm" ? [0] : [0, 1];
+    for (const side of sides) {
+      this.world!.set_link_load(id, this.world!.hand_link(id, side), 0, 0, 0, mass / sides.length);
+      this.world!.set_payload(id, side, mass / sides.length);
+    }
+  }
+
+  stance(id: string, target: readonly [number, number, number] | null) {
+    if (!this.members.has(id)) return;
+    this.world!.set_stance_target(id, target?.[0] ?? 0, target?.[1] ?? 0, target?.[2] ?? 0, target !== null);
+  }
+
   /** Advance every robot `dt` seconds under its controller. */
   step(dt: number) {
     if (!this.world || dt <= 0) return;
@@ -278,12 +308,17 @@ export class WorldFleet implements WorldPhysics {
     const wz = rot[6]! * v[3]! + rot[7]! * v[4]! + rot[8]! * v[5]!;
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const tz = q[2]!;
+    const controller = readControllerState(this.world, id);
+    const feet = controller.feet.filter((f) => Number.isFinite(f.at[0]) && Number.isFinite(f.at[1]));
+    const station: [number, number] = feet.length
+      ? [feet.reduce((a, f) => a + f.at[0], 0) / feet.length, feet.reduce((a, f) => a + f.at[1], 0) / feet.length]
+      : [q[0]!, q[1]!];
     return {
       t: [q[0]!, q[1]!, q[2]!], q: quat, yaw, roll, pitch, heave: tz - m.standHeight,
       vxBody: c * v[0]! + s * v[1]!, vyBody: -s * v[0]! + c * v[1]!, yawRate: wz,
       // Figure roll is about the forward axis (URDF x), figure pitch about its right axis (URDF −y).
       rollRate: v[3]!, pitchRate: -v[4]!,
-      angles, controller: readControllerState(this.world, id),
+      angles, station, controller,
       // Tilt: the angle of the base's up axis (URDF z) from vertical.
       fallen: tz < 0.6 * m.standHeight || Math.acos(Math.max(-1, Math.min(1, rot[8]!))) > 0.7,
       bumper: this.bumper(m),

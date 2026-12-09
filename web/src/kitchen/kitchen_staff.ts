@@ -837,7 +837,7 @@ export interface StaffDispatch {
   /**
    * carry: `both` (default) holds `load` at both handles at elbow height. `right` carries one-handed: the right pinch
    * (`pinch_grip_R`) held still at chest height in front of the right chest (`STAFF_CHEST_CARRY_SHARE`; p50 1.247 m)
-   * through walking, turning and standing, the left hand hanging still at the side (no arm swing). Without a `load`
+   * through walking, turning and standing. The free left hand hangs still by default or tucks on request. Without a `load`
    * this carries the utensil the workcell holds at `pinch_grip_R`, upright as for a pour; with one, the vessel (under
    * `HEAVY_DUAL_HAND_THRESHOLD_KG`, else refused) is held level by its near edge, extending ahead of the hand.
    */
@@ -851,7 +851,7 @@ export interface StaffDispatch {
    * drops the claw, e.g. taking a knife from a rack) its grip rests against the front of the lower chest, left of the
    * midline (p50: about 1.27 m high, 0.26 m ahead of the root, 0.11 m left), riding with the torso as it leans and
    * twists, so it cannot dangle under or reach over the edge of a counter. It sits above a counter in front, so a
-   * tall vessel there can be in its way. `wash` keeps both hands scrubbing either way.
+   * tall vessel there can be in its way. A right-handed carry can also request the tuck. `wash` uses both hands.
    */
   free_hand?: 'hang' | 'tuck';
   /**
@@ -1284,9 +1284,8 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const drop = Math.sqrt(Math.max(hang * hang - (0.05 * p.scale) ** 2 - y * y, 0));
     return [x, y, p.shoulder - drop];
   };
-  // `free_hand: 'tuck'` on a one-handed gesture holds the free left hand against the front of the chest, riding with
-  // the torso: it cannot dangle under a counter's edge as the torso leans over it.
-  const tuckL = d.free_hand === 'tuck' && Boolean(t.gesture && t.left === null) && sm.tuck !== null;
+  // The free hand follows the chest through a one-handed reach or carry, including turns beside cabinets.
+  const tuckL = d.free_hand === 'tuck' && t.left === null && Boolean(t.gesture || t.carry?.hand === 'right') && sm.tuck !== null;
   const freeL = tuckL ? sm.tuck! : freeHand(-1, (still ? 0 : 0.04 * p.scale) + swing);
   const freeR = freeHand(1, 0.04 * p.scale - swing);
   // Correction 9: the arm solve places the controlled socket. Its rest offset from the elbow joint (forearm head),

@@ -532,25 +532,52 @@ test("the empty dog clears a cook's shoe before crossing the warmer, and the coo
   expect(combiCookExit(range, oven, aisle.point, rim)).toBeNull();
 });
 
-test(
-  "the cooks take both cold loads, seat the broccoli behind the sealing oven door and wash the citrus",
-  async () => {
+const idleColdInput = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0,
+  steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
+
+test("the P50 cook withdraws the actual lemon caddy past his left fingertips and delivers it to the sink", async () => {
+  const { b, cell, controller, props, contacts } = await startColdStores("human");
+  // Replay the worker allocation observed in the raw mixed shift. The caddy starts on its shelf.
+  const cook = "chef-prep";
+  b.assignments.set(cook, { id: "lemon-wash", worker: cook, station: "cooler", phase: "collect", progress: 0 });
+  const caddy = props.cargo.get("side-lemons")!;
+  const source = caddy.getWorldPosition(new Vector3()), position = new Vector3();
+  let packet = controller.snapshot(), travel = 0, shelfGap = Infinity;
+  for (let tick = 0; tick < 120 * 30 && !b.completed.has("lemon-wash"); tick++) {
+    cell.beforeStep(1 / 30, packet);
+    packet = controller.step(1 / 30, idleColdInput);
+    cell.afterStep(packet);
+    if (b.lots["side-lemons"].holder !== cook) continue;
+    const distance = caddy.getWorldPosition(position).distanceTo(source);
+    travel = Math.max(travel, distance);
+    if (distance < .60) {
+      for (const link of ["pinky_03_L", "ring_03_L"]) {
+        const gaps = contacts.world.gapsBetween({agent: cook, link}, {fixture: "vessel:cooler-shelf"}, .55);
+        for (const contact of gaps) shelfGap = Math.min(shelfGap, contact.gap_m);
+      }
+    }
+  }
+  const state = cell.snapshot()!;
+  const diagnostic = JSON.stringify({ travel, shelfGap, history: state.history,
+    assignments: state.assignments, contact: state.contacts[0] });
+  expect(Number.isFinite(shelfGap), diagnostic).toBe(true);
+  expect(shelfGap, diagnostic).toBeGreaterThanOrEqual(-1e-6);
+  expect(travel, diagnostic).toBeGreaterThan(14);
+  expect(b.history.find(job => job.id === "lemon-wash")?.worker).toBe(cook);
+  expect(b.lots["side-lemons"].holder).toBeNull();
+  expect(b.side.rindKg).toBeGreaterThan(0);
+}, 120_000);
+
+test.each([30, 32])(
+  "the cooks take both cold loads, seat the broccoli behind the sealing oven door and wash the citrus at %i Hz",
+  async (hz) => {
     const { b, cell, controller, props, contacts } = await startColdStores("human");
     const caddy = props.cargo.get("side-lemons")!;
     const source = caddy.getWorldPosition(new Vector3()),
       g0 = props.cargoGripWorld("side-lemons", new Vector3(), "cook")!;
     const robotGrip = props.cargoGripWorld("side-lemons", new Vector3(), "humanoid")!;
     expect(g0.y - robotGrip.y).toBeCloseTo(.133, 6);
-    const idle = {
-      source: "idle",
-      frame_seq: 0,
-      latency_ms: 0,
-      collision_risk: 0,
-      steering_rad: 0,
-      accel_mps2: 0,
-      speed_mps: 0,
-    };
-    const dt = 1 / 30;
+    const dt = 1 / hz;
     let packet = controller.snapshot(), held = 0, furthest = 0, open = false, owner = "";
     let frozenHeld = 0, frozenOpen = false, ovenAisle = false, panCarryM = 0, sealedWithStock = false;
     let sealedAfterDressing = false;
@@ -558,9 +585,9 @@ test(
     const panSource = freezerPan.getWorldPosition(new Vector3()), panPosition = new Vector3();
     for (let t = 0; t < 180 / dt && !sealedAfterDressing; t++) {
       cell.beforeStep(dt, packet);
-      packet = controller.step(dt, idle);
+      packet = controller.step(dt, idleColdInput);
       cell.afterStep(packet);
-      if (t % 30 === 0) cell.advanceCooking();
+      if (t % hz === 0) cell.advanceCooking();
       sealedWithStock ||= b.completed.has("broccoli-stock") && contacts.applianceHeat().steamOn &&
         b.side.steamHeatJ > 0;
       sealedAfterDressing ||= sealedWithStock && b.completed.has("lemon-dressing") && contacts.applianceHeat().steamOn;

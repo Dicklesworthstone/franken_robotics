@@ -26,7 +26,7 @@ import {
   type TrafficAgent,
   type TrafficPlan,
 } from './kitchen/meal_traffic';
-import {SpatialContactWorld, bodyLinkShapes, composePose, invertPose, planarPose, poseFromThreeMatrix, robotEnvelopeAgent, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef, type FrameResolution, type RigidPose, type SolidShape, type Vec3} from './kitchen/spatial_contacts';
+import {SpatialContactWorld, bodyLinkShapes, composePose, interpolatePose, invertPose, planarPose, poseFromThreeMatrix, robotEnvelopeAgent, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef, type FrameResolution, type RigidPose, type SolidShape, type Vec3} from './kitchen/spatial_contacts';
 import {handModel} from './kitchen/staff_hand_contacts';
 
 // The real commissary: its fixtures as contact solids, its walk map, the staff rigs. People only (robots enter as
@@ -150,6 +150,87 @@ const blindAisle = (variant: 'outside' | 'inside', useTraffic: boolean) => {
 };
 
 describe('meal traffic on the real kitchen floor', () => {
+  test('a robot holding a hotel pan retreats from the fitted rack before turning down its aisle', async () => {
+    const dir = new URL('../static/kitchen/', import.meta.url), loader = new GLTFLoader();
+    const load = async (name: string) => (await loader.parseAsync(await Bun.file(new URL(name, dir)).arrayBuffer(), '')).scene;
+    const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
+    const {installEquipmentContacts} = await import(new URL('equipment.mjs', dir).href);
+    const fitted = glbScene.clone(true);
+    installEquipmentContacts(fitted, manifest, await load('fixtures/equipment_contacts.glb'));
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.addFixturesFromGltf(fitted);
+    const props = await MealProps.load(mealStations(manifest.fixtures), id => load('meal/' + id + '.glb'));
+    const hotel = visibleSolids(props.cargo.get('pasta-pan')!);
+    const robot = 'optimus-01', fixture = 'fx_speedrack_8', yaw = 2.2376564666437133;
+    const base = planarPose(11.731719857841675, 9.447635711742453, yaw);
+    const pan: RigidPose = {p: [11.184051141413725, 9.909729435149083, .959417710153604],
+      q: [-.005805345036306822, .007748046034075029, .879250457983482, .47626137559905113]};
+    const proposal: RigidPose = {p: [11.198416588983822, 9.928608996362811, .894548117392149],
+      q: [-.047962075555994785, .02209100430000988, .870591739582028, .4891642360280604]};
+    const grip = composePose(invertPose(base), pan);
+    world.registerAgent({id: robot, kind: 'robot', links: []});
+    world.setAgentPose(robot, base);
+    world.registerAgent(vesselAgentDef('pasta-pan', [0, 0, 0], hotel));
+    const g1 = planarPose(11.817148031483526, 8.518001727213731, 2.737975600682857);
+    const stay = {from: g1, to: g1};
+    world.registerAgent(robotEnvelopeAgent('g1-01', ARCHETYPE_CATALOG.g1!));
+    world.setAgentPose('g1-01', g1, {base: g1});
+    const sweep = (a: RigidPose, b: RigidPose, from: RigidPose, to: RigidPose) =>
+      world.resolve([{id: robot, root: {from: a, to: b}, links: {}, carried: {'pasta-pan': {from, to}}},
+        {id: 'g1-01', root: stay, links: {base: stay}}]);
+    const stopped = sweep(base, base, pan, proposal), contact = stopped.contacts[0]!;
+    expect(stopped.agents.get(robot)!.fraction).toBe(0);
+    expect([contact.a.agent, contact.a.shape, contact.b.fixture, contact.b.shape, contact.toi])
+      .toEqual(['pasta-pan', 8, fixture, 188, 0]);
+    expect(contact.gap_m).toBeCloseTo(.0004452938064502772, 10);
+    const blockers = trafficBlockers(stopped), blocker = blockers.get(robot)!;
+    expect(blocker.agents).toHaveLength(0);
+    expect(blocker.cargoFixture!.id).toBe(fixture);
+    for (const i of [0, 1]) expect(blocker.cargoFixture!.away[i]).toBeCloseTo(contact.normal[i]!, 10);
+    const position: FloorPoint = [base.p[0], base.p[1]];
+    const body = ARCHETYPE_CATALOG.optimus!, cs = Math.cos(yaw), sn = Math.sin(yaw);
+    const corners: FloorPoint[] = [];
+    for (const x of [-body.hull_half_len_m, body.hull_half_len_m])
+      for (const y of [-body.hull_half_wid_m, body.hull_half_wid_m])
+        corners.push([position[0] + cs * x - sn * y, position[1] + sn * x + cs * y]);
+    const mesh = props.cargo.get('pasta-pan')!.clone();
+    mesh.position.set(pan.p[0], pan.p[2], -pan.p[1]);
+    mesh.quaternion.set(pan.q[0], pan.q[2], -pan.q[1], pan.q[3]);
+    const box = new Box3().setFromObject(mesh);
+    for (const x of [box.min.x, box.max.x]) for (const z of [box.min.z, box.max.z]) corners.push([x, -z]);
+    const carrier: TrafficAgent = {id: robot, kind: 'robot', activity: 'crossing', yaw, position,
+      carrying_kg: 2.04040829140626, footprint: convexHull(corners)};
+    const parked: TrafficAgent = {id: 'g1-01', kind: 'robot', activity: 'idle', position: [g1.p[0], g1.p[1]],
+      yaw: 2.737975600682857, footprint: [[11.36532307184689, 8.390420552175243], [12.03742283387878, 8.10339135372486],
+        [12.268972991120163, 8.645582902252219], [11.596873229088272, 8.932612100702602]]};
+    for (const hz of [30, 32]) {
+      const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+      traffic.observe(0, [carrier, parked]);
+      traffic.plan(parked.id, parked.position, parked.position, parked.yaw);
+      traffic.plan(robot, position, [5.891, 13.221500005960465]);
+      const dt = Math.ceil(.16 * hz) / hz;
+      for (let t = 0; t < 3 && traffic.current(robot)!.state !== 'yield'; t += dt) traffic.observe(dt, [carrier, parked], blockers);
+      const retreat = traffic.current(robot)!;
+      expect(retreat.state).toBe('yield');
+      expect(retreat.waitFor).toBe(fixture);
+      expect(retreat.facing).toBe(yaw);
+      const q = retreat.route[0]!;
+      expect((q[0] - position[0]) * contact.normal[0] + (q[1] - position[1]) * contact.normal[1]).toBeGreaterThan(.09);
+      const subgoal: FloorPoint = [11.7, 11.3];
+      const heading = Math.atan2(subgoal[1] - q[1], subgoal[0] - q[0]);
+      const route = [planarPose(q[0], q[1], yaw), planarPose(q[0], q[1], heading), planarPose(...subgoal, heading)];
+      let from = base;
+      for (const to of route) {
+        for (let tick = 0; tick < hz; tick++) {
+          const a = interpolatePose({from, to}, tick / hz), b = interpolatePose({from, to}, (tick + 1) / hz);
+          const held = composePose(b, grip), r = sweep(a, b, composePose(a, grip), held).agents.get(robot)!;
+          expect(r.fraction).toBe(1);
+          expect(r.carried['pasta-pan']).toEqual(held);
+        }
+        from = to;
+      }
+    }
+  });
   for (const hz of [30, 32]) {
     test(`a queued cook clears the drain worker's reaching arm at ${hz} Hz`, () => {
       const crew = new KitchenStaffCrew(rigs);

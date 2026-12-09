@@ -51,6 +51,8 @@ export interface TrafficBlocker {
   agents: string[];
   /** Per other agent, the floor direction away from its contacts (unit). */
   away?: Record<string, FloorPoint>;
+  /** A fixed surface stopping the held vessel, and its outward floor normal. */
+  cargoFixture?: {id: string; away: FloorPoint};
 }
 
 export interface TrafficPlan {
@@ -255,10 +257,22 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
   for (const [id, r] of resolution.agents) {
     const self = contactOwner(id);
     const prior = out.get(self);
+    let cargoFixture = prior?.cargoFixture;
+    let firstFixtureToi = Infinity;
     const agents = new Set(prior?.agents ?? []);
     const sum = sums.get(self) ?? new Map<string, FloorPoint>();
     sums.set(self, sum);
     for (const c of r.contacts) {
+      const fixed = c.b.fixture ?? c.a.fixture;
+      const load = c.b.fixture ? c.a.agent : c.b.agent;
+      // Resting on a worktop does not call for a lateral retreat. Only use an
+      // rigid side contact on the vessel the actor actually holds.
+      if (fixed && load && carriers.get(load) === self && !c.compliant && r.fraction < .98 &&
+          Math.abs(c.normal[2]) < .7 && c.toi < firstFixtureToi) {
+        const sign = c.b.fixture ? 1 : -1, length = Math.hypot(c.normal[0], c.normal[1]);
+        cargoFixture = {id: fixed, away: [sign * c.normal[0] / length, sign * c.normal[1] / length]};
+        firstFixtureToi = c.toi;
+      }
       const a = ownerOf(c.a.agent), b = ownerOf(c.b.agent);
       const aSelf = a === self;
       const owner = aSelf ? b : b === self ? a : undefined;
@@ -269,7 +283,9 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
       const acc = sum.get(owner) ?? [0, 0];
       sum.set(owner, [acc[0] + s * c.normal[0], acc[1] + s * c.normal[1]]);
     }
-    out.set(self, {fraction: Math.min(prior?.fraction ?? 1, r.fraction), agents: [...agents].sort()});
+    const blocker: TrafficBlocker = {fraction: Math.min(prior?.fraction ?? 1, r.fraction), agents: [...agents].sort()};
+    if (cargoFixture) blocker.cargoFixture = cargoFixture;
+    out.set(self, blocker);
   }
   for (const [self, b] of out) {
     const away: Record<string, FloorPoint> = {};
@@ -869,6 +885,9 @@ export class MealTraffic {
     t.progressAt = this.time;
     t.progressLeft = pathLength(this.ahead(t));
     const by = blocked?.agents.map(id => this.tracks.get(id)).find((o): o is Track => Boolean(o));
+    const wall = blocked?.cargoFixture;
+    if (!by && wall && t.agent.kind === "robot" && t.agent.activity === "crossing" && (t.agent.carrying_kg ?? 0) > 0 &&
+        t.plan?.waitFor !== wall.id && this.backLoadOffFixture(t, wall)) return;
     if (by) {
       // A cook backing out can be pinned between a colleague and the range.
       // If that colleague is holding for this very step, waiting longer cannot
@@ -914,6 +933,25 @@ export class MealTraffic {
     }
     // Stopped by no one: plan afresh around everyone as now observed.
     this.replan(t, "stalled", false);
+  }
+
+  private backLoadOffFixture(t: Track, wall: NonNullable<TrafficBlocker["cargoFixture"]>) {
+    const from = t.agent.position, hard = this.zonesFor(t).concat(this.yieldZones());
+    const extent = Math.min(BACKSTEP_M, turnRadius(t.agent)), normal = Math.atan2(wall.away[1], wall.away[0]);
+    // The normal opens the gap fastest. If a neighbor occupies that floor,
+    // try oblique steps that still open the gap while the load holds its facing.
+    for (const angle of [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3, 5 * Math.PI / 12, -5 * Math.PI / 12]) {
+      const dx = Math.cos(normal + angle), dy = Math.sin(normal + angle);
+      for (const scale of [1, .75, .5, .35, .25]) {
+        const distance = extent * scale;
+        if (distance * Math.cos(angle) < 2 * SEPARATION_DOCK_M) break;
+        const q: FloorPoint = [from[0] + dx * distance, from[1] + dy * distance];
+        if (!this.walk.clear(from, q) || !this.footprintClear(t, q, hard)) continue;
+        this.setPlan(t, "yield", [q], wall.id, `back load off ${wall.id}`, t.agent.yaw);
+        return true;
+      }
+    }
+    return false;
   }
 
   private release(t: Track) {

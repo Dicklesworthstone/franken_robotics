@@ -48,6 +48,10 @@ export class KitchenWorld {
      * A body's local configuration (root free joint first: position, quaternion `[w, x, y, z]`).
      */
     body_q(id: string): Float64Array;
+    /**
+     * The joint behind each configuration coordinate after the root, in [`Self::body_q`] order.
+     */
+    body_q_names(id: string): string[];
     body_v(id: string): Float64Array;
     clear_hand_target(robot: string, side: number): void;
     /**
@@ -67,7 +71,7 @@ export class KitchenWorld {
      */
     hand_link(robot: string, side: number): string;
     /**
-     * Joint name per link of a body (empty for its root and fixed links).
+     * Joint name per link of a body (empty for its root; fixed joints keep their names).
      */
     joint_names(id: string): string[];
     /**
@@ -156,6 +160,7 @@ export interface InitOutput {
     readonly kitchenworld_add_static_box: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
     readonly kitchenworld_add_static_hull: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly kitchenworld_body_q: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly kitchenworld_body_q_names: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_body_v: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_clear_hand_target: (a: number, b: number, c: number, d: number) => [number, number];
     readonly kitchenworld_contacts: (a: number) => [number, number];

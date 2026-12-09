@@ -232,6 +232,22 @@ export class KitchenWorld {
         return v2;
     }
     /**
+     * The joint behind each configuration coordinate after the root, in [`Self::body_q`] order.
+     * @param {string} id
+     * @returns {string[]}
+     */
+    body_q_names(id) {
+        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_body_q_names(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
+    }
+    /**
      * @param {string} id
      * @returns {Float64Array}
      */
@@ -332,7 +348,7 @@ export class KitchenWorld {
         }
     }
     /**
-     * Joint name per link of a body (empty for its root and fixed links).
+     * Joint name per link of a body (empty for its root; fixed joints keep their names).
      * @param {string} id
      * @returns {string[]}
      */

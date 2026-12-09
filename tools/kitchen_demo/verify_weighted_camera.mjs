@@ -225,7 +225,7 @@ try {
   const peerId = initial.robotIds.find((id, index) =>
     id !== robot && (!values.peer || initial.robotArchetypes[index] === values.peer));
   assert(peerId, 'Camera handoff requires a second robot in the kitchen');
-  let allCameras, firstClipDigests;
+  let allCameras, firstClipDigests, pausedEyes;
   if (crew) {
     const each = await page.waitForFunction(() => {
       const demo = window.__KITCHEN_DEMO__, {crewCameras} = demo.getStats(), fleet = demo.getLatestState().robots;
@@ -247,6 +247,55 @@ try {
     firstClipDigests = Object.fromEntries(clips.map((clip, i) => [allCameras[i].robot,
       createHash('sha256').update(Array.from({length:16}, (_, n) => clip.get(n + 1).digest).join('')).digest('hex')]));
     assert(new Set(allCameras.map(c => c.latentNorm)).size > 1, 'Independent optical views must yield different encoder outputs');
+    await page.locator('#pause-sim').click();
+    assert.equal(await page.locator('#pause-sim').getAttribute('aria-pressed'), 'true');
+    // Inspect all eyes in a single browser task. No render, socket callback or physics tick can
+    // supply pixels between the clicks. Hash the captured DOM pixels after restoring the initial focus.
+    const inspection = await page.evaluate(async original => {
+      const demo = window.__KITCHEN_DEMO__, start = demo.getStats();
+      const counters = s => s.crewCameras.map(c => [c.robot, c.generation, c.frames, c.inferences, c.applied]);
+      const images = start.robotIds.filter(id => id !== original).concat(original).map(id => {
+        document.querySelector(`#fleet button.robot[data-robot="${id}"]`).click();
+        const s = demo.getStats(), p = demo.getLatestWm();
+        const pixels = document.querySelector('#fpv-canvas').getContext('2d').getImageData(0, 0, 256, 256).data;
+        const rgb = new Uint8Array(256 * 256 * 3);
+        for (let src = 0, dst = 0; dst < rgb.length; src += 4, dst += 3) {
+          rgb[dst] = pixels[src]; rgb[dst + 1] = pixels[src + 1]; rgb[dst + 2] = pixels[src + 2];
+        }
+        return {id, rgb, eye: s.fpvRobot, focused: s.focalRobot, exposure: s.fpvExposure, tick: s.tick,
+          counters: counters(s), displayedFrames: s.fpvFrames, status: document.querySelector('#fpv-status-text').textContent,
+          applied: s.lastAppliedPrediction, model: p?.robot_id, channels: p?.latent_channels};
+      });
+      const rows = await Promise.all(images.map(async ({rgb, ...record}) => ({
+        ...record, digest: Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', rgb)),
+          byte => byte.toString(16).padStart(2, '0')).join(''),
+      })));
+      return {tick: start.tick, displayedFrames: start.fpvFrames, counters: counters(start), rows};
+    }, robot);
+    pausedEyes = inspection.rows.map(({id, exposure, digest, ...row}) => {
+      assert.equal(row.focused, id);
+      assert.equal(row.eye, id);
+      assert.equal(row.model, id);
+      assert.equal(row.channels, 1408);
+      assert.equal(row.tick, inspection.tick);
+      assert.equal(row.displayedFrames, inspection.displayedFrames);
+      assert.deepEqual(row.counters, inspection.counters);
+      const [, generation, frames] = inspection.counters.find(([robotId]) => robotId === id);
+      assert.equal(exposure.robot_id, id);
+      assert.equal(exposure.generation, generation);
+      assert.equal(exposure.frame_seq, frames);
+      const key = id + '/' + generation, wire = exposures.get(key + '/' + frames);
+      assert.equal(exposure.exposure_tick, wire.tick);
+      assert.equal(exposure.capture_time_s, wire.timeS);
+      assert.equal(simultaneous.get(wire.tick)?.get(key), digest, 'Displayed RGB must equal the actual submitted frame');
+      assert.equal(row.status, `Paused · frame ${frames} · tick ${wire.tick}`);
+      assert.equal(row.applied.robot_id, id);
+      assert.equal(row.applied.generation, generation);
+      assert.equal(row.applied.tick, row.applied.received_tick + 1);
+      return {robot: id, generation, frame: frames, tick: wire.tick, digest};
+    });
+    assert.equal(new Set(pausedEyes.map(eye => eye.digest)).size, pausedEyes.length);
+    await page.locator('#pause-sim').click();
   }
   await page.locator(`#fleet button.robot[data-robot="${peerId}"]`).click();
   const startPeer = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
@@ -319,7 +368,12 @@ try {
       await demo.setArchetype(id, before.kind);
       const reselected = sample();
       await demo.setArchetype(id, kind);
-      return {before, reselected, after: sample()};
+      const after = sample();
+      await demo.selectFocal(id);
+      const empty = demo.getStats();
+      await demo.selectFocal(before.focused);
+      return {before, reselected, after, replacementEye: {robot: empty.focalRobot, image: empty.fpvRobot,
+        exposure: empty.fpvExposure, model: empty.wmSource}};
     }, {id: peerId, kind: values['swap-peer-to']});
     const {before, reselected, after} = changed;
     assert.notEqual(before.kind, values['swap-peer-to']);
@@ -334,6 +388,7 @@ try {
     assert.equal(after.camera.applied, null);
     assert.equal(after.fusion.used_wm, false);
     assert.equal(after.fusion.frame_seq, 0);
+    assert.deepEqual(changed.replacementEye, {robot: peerId, image: null, exposure: null, model: null});
     await page.locator('#pause-sim').click();
     const fresh = await page.waitForFunction(({id, generation}) => {
       const k = window.__KITCHEN_DEMO__, s = k.getStats();
@@ -362,7 +417,7 @@ try {
   }
   const final = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats());
   const finalRenderer = {backend: final.rendererBackend, fallbacks: final.rendererFallbacks};
-  console.log(JSON.stringify({ ...result, second, peer, allCameras, firstClipDigests, movingReference, replacement, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration, finalRenderer }));
+  console.log(JSON.stringify({ ...result, second, peer, allCameras, firstClipDigests, pausedEyes, movingReference, replacement, wallBetweenWindowsS, controlReplay, observedCameraLevels: boundary.levels, resetGeneration: reset.cameraGeneration, finalRenderer }));
   if (values.renderer) {
     assert.deepEqual(finalRenderer.fallbacks, result.rendererFallbacks,
       'Renderer fell back after the first trained prediction: ' + finalRenderer.fallbacks.join('\n'));

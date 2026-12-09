@@ -22,12 +22,36 @@ export interface CameraExposure {
   timeS: number;
 }
 
+interface CameraFrame {
+  type: 'fpv';
+  robot_id: string;
+  generation: number;
+  frame_seq: number;
+  exposure_tick?: number;
+  capture_time_s?: number;
+  width: number;
+  height: number;
+  rgb_base64: string;
+}
+
 /** Encode the captured RGB view for the camera socket, including on browsers predating toBase64(). */
 export function encodeCameraRgb(rgb: Uint8Array): string {
   if (typeof rgb.toBase64 === 'function') return rgb.toBase64();
   let bytes = '';
   for (let i = 0; i < rgb.length; i += 8192) bytes += String.fromCharCode(...rgb.subarray(i, i + 8192));
   return btoa(bytes);
+}
+
+/** Restore the exact top-down RGB sent on the wire into the inspector's opaque canvas. */
+export function restoreCameraImage(rgbBase64: string, rgba: Uint8ClampedArray) {
+  const bytes = atob(rgbBase64);
+  if (rgba.length % 4 !== 0 || bytes.length !== rgba.length / 4 * 3) throw new RangeError('Camera image size mismatch');
+  for (let src = 0, dest = 0; dest < rgba.length; src += 3, dest += 4) {
+    rgba[dest] = bytes.charCodeAt(src);
+    rgba[dest + 1] = bytes.charCodeAt(src + 1);
+    rgba[dest + 2] = bytes.charCodeAt(src + 2);
+    rgba[dest + 3] = 255;
+  }
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -62,6 +86,7 @@ export class WeightedCamera {
   sent = 0;
   lastInterrupted = 0;
   latest: CameraPrediction | null = null;
+  lastSubmission: {frame: CameraFrame; atMs: number} | null = null;
   private readonly exposures = new Map<number, CameraExposure>();
 
   focus(robot: string, generation = this.generation + 1) {
@@ -71,6 +96,7 @@ export class WeightedCamera {
     this.sent = 0;
     this.lastInterrupted = 0;
     this.latest = null;
+    this.lastSubmission = null;
     this.exposures.clear();
     return {type: 'focus', robot_id: robot, generation: this.generation};
   }
@@ -94,22 +120,29 @@ export class WeightedCamera {
     return (this.sent - this.lastInterrupted) % CLIP_FRAMES || (this.waiting ? CLIP_FRAMES : 0);
   }
 
-  frame(rgbBase64: string, exposure?: CameraExposure) {
+  frame(rgbBase64: string, exposure?: CameraExposure, send?: (frame: CameraFrame) => void): CameraFrame {
     if (!this.robot) throw new Error('Select a robot before submitting camera frames');
     if (exposure && (!Number.isSafeInteger(exposure.tick) || exposure.tick < 0 ||
         !Number.isFinite(exposure.timeS) || exposure.timeS < 0)) throw new RangeError('Invalid camera exposure');
     if (this.sent && Boolean(exposure) !== this.exposures.has(this.sent)) throw new Error('Camera exposure clock changed');
-    const seq = ++this.sent;
+    const seq = this.sent + 1;
+    const frame: CameraFrame = {
+      type: 'fpv', robot_id: this.robot, generation: this.generation, frame_seq: seq,
+      ...(exposure && {exposure_tick: exposure.tick, capture_time_s: exposure.timeS}),
+      width: 256, height: 256, rgb_base64: rgbBase64,
+    };
+    if (send) {
+      send(frame);
+      // The immutable wire string already exists. Keep only the last successful submission for this body.
+      this.lastSubmission = {frame, atMs: performance.now()};
+    }
+    this.sent = seq;
     if (exposure) {
       this.exposures.set(seq, {...exposure});
       // Keep both ends of every clip that can still drive the controller.
       this.exposures.delete(seq - MAX_CONTROL_LAG_FRAMES - CLIP_FRAMES);
     }
-    return {
-      type: 'fpv', robot_id: this.robot, generation: this.generation, frame_seq: seq,
-      ...(exposure && {exposure_tick: exposure.tick, capture_time_s: exposure.timeS}),
-      width: 256, height: 256, rgb_base64: rgbBase64,
-    };
+    return frame;
   }
 
   accept(packet: unknown, mode: WorkerMode, crew = false): CameraPrediction | null {

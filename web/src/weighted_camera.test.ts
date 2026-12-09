@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, OPTICAL_STEP_S, CrewCameras, WeightedCamera, encodeCameraRgb, fixedMechanicsSteps} from './kitchen/weighted_camera';
+import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, OPTICAL_STEP_S, CrewCameras, WeightedCamera, encodeCameraRgb, fixedMechanicsSteps, restoreCameraImage} from './kitchen/weighted_camera';
 import {initKitchenWasm} from './kitchen/badas_edge';
 import {CommissaryFleetController} from './kitchen/lie_fleet';
 
@@ -47,6 +47,39 @@ test('camera wire encoding preserves each RGB byte and the bounds of its typed-a
     Object.defineProperty(rgb, 'toBase64', {value: undefined});
     expect(encodeCameraRgb(rgb)).toBe(expected);
   }
+});
+
+test('inspection retains only the last submitted RGB of the current body across focus changes', () => {
+  const crew = new CrewCameras(), ids = ['optimus-01', 'g1-01'];
+  crew.roster(ids, 0);
+  const eye = crew.streams.get('optimus-01')!.camera, peer = crew.streams.get('g1-01')!.camera;
+  const wire: string[] = [];
+  const send = (frame: {rgb_base64: string}) => { wire.push(frame.rgb_base64); };
+  const dark = encodeCameraRgb(Uint8Array.of(0, 1, 2, 3, 4, 5));
+  const bright = encodeCameraRgb(Uint8Array.of(255, 128, 19, 47, 0, 7));
+  expect(eye.lastSubmission).toBeNull();
+  eye.frame(dark, {tick: 0, timeS: 0}, send);
+  peer.frame(dark, {tick: 0, timeS: 0}, send);
+  const frame = eye.frame(bright, {tick: 4, timeS: .125}, send);
+  const held = eye.lastSubmission!;
+  expect(held.frame).toBe(frame);
+  expect(wire).toEqual([dark, dark, held.frame.rgb_base64]);
+  expect([frame.robot_id, frame.generation, frame.frame_seq, frame.exposure_tick, frame.capture_time_s])
+    .toEqual(['optimus-01', eye.generation, 2, 4, .125]);
+  const rgba = new Uint8ClampedArray(8);
+  restoreCameraImage(held.frame.rgb_base64, rgba);
+  expect([...rgba]).toEqual([255, 128, 19, 255, 47, 0, 7, 255]);
+  expect(() => restoreCameraImage(dark, rgba.subarray(0, 4))).toThrow('size');
+  expect(() => eye.frame(dark, {tick: 8, timeS: .25}, () => { throw new Error('send failed'); })).toThrow('send failed');
+  expect(eye.lastSubmission).toBe(held);
+  expect(eye.sent).toBe(2);
+  expect(crew.roster(ids, .25)).toBeNull();
+  expect(crew.streams.get('optimus-01')!.camera.lastSubmission).toBe(held);
+  crew.roster(ids, .25, 'optimus-01');
+  expect(crew.streams.get('optimus-01')!.camera.lastSubmission).toBeNull();
+  expect(peer.lastSubmission?.frame.rgb_base64).toBe(dark);
+  peer.focus('g1-01');
+  expect(peer.lastSubmission).toBeNull();
 });
 
 test('a stationary camera forecast removes feedforward while the native pose servo keeps tracking', async () => {

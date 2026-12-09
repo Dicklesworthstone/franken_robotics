@@ -19,7 +19,7 @@ import {
   type WmStepInput,
 } from './lie_fleet';
 import {FpvWorldModel, type WmPrediction} from './badas_edge';
-import {CLIP_FRAMES, FRAME_PERIOD_S, OPTICAL_STEP_S, CrewCameras, WeightedCamera, encodeCameraRgb, fixedMechanicsSteps, type AppliedPrediction, type CameraExposure, type CrewCamera, type WorkerMode} from './weighted_camera';
+import {CLIP_FRAMES, FRAME_PERIOD_S, OPTICAL_STEP_S, CrewCameras, WeightedCamera, encodeCameraRgb, fixedMechanicsSteps, restoreCameraImage, type AppliedPrediction, type CameraExposure, type CrewCamera, type WorkerMode} from './weighted_camera';
 import {batchStaticMeshes, shareEquipmentChassisBuffers} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {rendererBadge} from './renderer_badge';
@@ -407,6 +407,7 @@ function serviceCameraHold() {
 }
 
 function getStats() {
+  const image = fpvRobot === opticalStream.robot ? opticalStream.lastSubmission?.frame : undefined;
   return {
     sceneId: kitchen?.manifest?.scene_id ?? null,
     assetLoaded: Boolean(kitchen),
@@ -457,6 +458,8 @@ function getStats() {
       latentNorm: camera.latest?.latent_norm, steeringRad: camera.latest?.steering_rad,
     })),
     fpvRobot,
+    fpvExposure: image ? {robot_id: image.robot_id, generation: image.generation, frame_seq: image.frame_seq,
+      exposure_tick: image.exposure_tick, capture_time_s: image.capture_time_s} : null,
     fpvTransport,
     fpvFrameShape: [FPV_SIZE, FPV_SIZE, 3],
     cameraRender: rosterWorker && view?.route === 'webgpu' ? 'pipelined WebGPU' :
@@ -581,12 +584,19 @@ function clearFpv(renew: true | string | false = false) {
   predictionReceivedTick = stream?.receivedTick ?? 0;
   nextSampleS = nowS;
   nextFpv = 0;
-  fpvContext.clearRect(0, 0, FPV_SIZE, FPV_SIZE);
   drawWmVisualizers(wm);
-  fpvRobot = null;
-  fpvTransport = null;
-  fpvSentAt = -Infinity;
-  text('fpv-robot', 'No camera');
+  const held = stream?.camera.lastSubmission;
+  if (held) {
+    restoreCameraImage(held.frame.rgb_base64, fpvImage.data);
+    showOnboardImage(focal, held.atMs);
+    fpvTransport = workerMode === 'nexar-hf' ? 'BADAS checkpoint' : 'Synthetic worker';
+  } else {
+    fpvContext.clearRect(0, 0, FPV_SIZE, FPV_SIZE);
+    fpvRobot = null;
+    fpvTransport = null;
+    fpvSentAt = -Infinity;
+    text('fpv-robot', 'No camera');
+  }
 }
 
 function drawLieDiagram(robot: RobotPacket | undefined) {
@@ -929,8 +939,19 @@ function drawWmVisualizers(pred: WmPrediction | null) {
   }
 }
 
+function showOnboardImage(robotId: string, capturedAtMs: number) {
+  const robot = state.robots.find(r => r.id === robotId);
+  fpvContext.putImageData(fpvImage, 0, 0);
+  fpvRobot = robotId;
+  fpvSentAt = capturedAtMs;
+  text('fpv-robot', robot ? `${robot.label} (${robot.short}) Eye` : `${robotId} eye`);
+}
+
 function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, stream?: CrewCamera, exposure?: CameraExposure) {
   const visible = robotId === focal;
+  const connection = workerMode && socket?.readyState === WebSocket.OPEN ? socket : null;
+  // The next draw retries this same physical exposure after the socket drains.
+  if (connection && connection.bufferedAmount >= 525_000) return;
   for (let y = 0; y < FPV_SIZE; y++) {
     const srcRow = bottomUp ? FPV_SIZE - 1 - y : y;
     for (let x = 0; x < FPV_SIZE; x++) {
@@ -944,24 +965,23 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
       if (visible) fpvImage.data[i + 3] = 255;
     }
   }
-  const robot = state.robots.find((r) => r.id === robotId);
-  if (visible) {
-    fpvContext.putImageData(fpvImage, 0, 0);
-    fpvFrames++;
-    fpvRobot = robotId;
-    text('fpv-robot', robot ? `${robot.label} (${robot.short}) Eye` : `${robotId} eye`);
-    fpvSentAt = performance.now();
+  const optical = stream?.camera ?? opticalStream;
+  if (connection) {
+    optical.frame(encodeCameraRgb(rgb), exposure, frame => {
+      connection.send(JSON.stringify(stream ? {...frame, type: 'crew_fpv'} : frame));
+    });
+    if (stream) stream.nextSampleS += FRAME_PERIOD_S;
+    else nextSampleS += FRAME_PERIOD_S;
   }
-  if (workerMode && socket?.readyState === WebSocket.OPEN) {
-    if (socket.bufferedAmount < 525_000) {
-      const frame = (stream?.camera ?? opticalStream).frame(encodeCameraRgb(rgb), exposure);
-      socket.send(JSON.stringify(stream ? {...frame, type: 'crew_fpv'} : frame));
-      if (stream) stream.nextSampleS += FRAME_PERIOD_S;
-      else nextSampleS += FRAME_PERIOD_S;
-    }
+  if (visible) {
+    fpvFrames++;
+    showOnboardImage(robotId, connection ? optical.lastSubmission!.atMs : performance.now());
+  }
+  if (connection) {
     if (!visible) return;
     fpvTransport = workerMode === 'nexar-hf' ? 'BADAS checkpoint' : 'Synthetic worker';
   } else if (!externalWsUrl) {
+    const robot = state.robots.find(r => r.id === robotId);
     const activeSpec = robot ? ARCHETYPE_CATALOG[robot.archetype_id] : undefined;
     wm = edgeModel.infer(
       rgb,
@@ -1038,8 +1058,11 @@ function updateHud(now: number) {
   if (view && fps > 0) {
     text('renderer-badge', rendererBadge(view.label, fps, simRate));
   }
-  $('fpv-status').dataset.live = String(wmFresh);
-  text('fpv-status-text', awaitingModel ? `Streaming · frame ${opticalStream.sent} · inferring` :
+  const heldImage = simPaused && fpvRobot === focal ? opticalStream.lastSubmission?.frame : undefined;
+  $('fpv-status').dataset.live = String(wmFresh && !simPaused);
+  text('fpv-status-text', heldImage ? `Paused · frame ${heldImage.frame_seq}` +
+    (heldImage.exposure_tick === undefined ? '' : ` · tick ${heldImage.exposure_tick}`) :
+    awaitingModel ? `Streaming · frame ${opticalStream.sent} · inferring` :
     wmFresh ? `RGB · ${fpvTransport}` : fpvRobot ? 'Stream paused' : 'Awaiting pose');
   text('fleet-count', `${state.robots.length} / 8`);
 

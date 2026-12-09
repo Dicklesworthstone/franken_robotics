@@ -1636,8 +1636,9 @@ export class MealWorkcell {
         : ovenCargo === "side-dressing"
         ? combiCaddyApron(point, yaw)
         : [point[0] - 0.65 * Math.cos(yaw), point[1] - 0.65 * Math.sin(yaw)];
-      const position = rangeTool && !tool?.held && cook.preset === "p95" && this.tallCookAisles
-        ? rangeTurnApron(nominal, point, yaw, this.tallCookAisles, this.walkMap, STAFF_FACING_WALK_MAX_M - .02)
+      const turnAisles = cook.preset === "p95" ? this.tallCookAisles : this.transitMaps.get("cook");
+      const position = rangeTool && !tool?.held && turnAisles
+        ? rangeTurnApron(nominal, point, yaw, turnAisles, this.walkMap, STAFF_FACING_WALK_MAX_M - .02)
         : nominal;
       if (this.walkMap.clear(position, point)) {
         // The pasta carton and ladle share one stance. Reach for the new handle

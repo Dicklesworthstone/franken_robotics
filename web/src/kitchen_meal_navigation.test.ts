@@ -479,6 +479,74 @@ test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear
   expect(gap(opening)).toBeGreaterThan(.0012);
 });
 
+for (const hz of [30, 32]) test(`the P50 cook clears the holding cabinet on the way to the dry pasta at ${hz} Hz`, async () => {
+  const id = "chef-prep", cabinet = "fx_holding_cab_1", dt = 1 / hz;
+  const dir = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  const read = (name: string) => Bun.file(new URL(name, dir));
+  const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
+  thermal.initSync({module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures);
+  const props = await MealProps.load(stations, async name =>
+    (await loader.parseAsync(await read("meal/" + name + ".glb").arrayBuffer(), "")).scene);
+  const kitchen = await fittedKitchen();
+  // The cook's last accepted stance and the two waypoints actually issued by the cold service.
+  const start = {x: 13.527028604, y: 5.355814095, yaw: -1.553803787};
+  const oldTurn = {x: 13.413811897, y: 9.547524640, yaw: 0};
+  const job = {id: "pasta-in", worker: id, phase: "collect", station: "pasta", progress: 0} as const;
+  for (const original of [true, false]) {
+    const contacts = new ServiceContacts(kitchen), cad = new KitchenCadFleet();
+    const fleet = new CommissaryFleetController(room, "service");
+    const batch = new KitchenMealService(stations, lab, "human", "minestrone");
+    const cell = new MealWorkcell({scene: new Scene(), controller: fleet, cadFleet: cad, contacts, manifest: model}, stations, rigs, lab, props);
+    cell.start("human", "minestrone", batch);
+    fleet.robots = [];
+    const packet = fleet.snapshot(), crew = cell["crew"];
+    for (const staff of crew.ids()) crew.release(staff);
+    batch.lots["dry-pasta"].at = "pasta";
+    batch.assignments.set(id, job);
+    props.update(batch);
+    props.accept("dry-pasta", {p: [14.560326, 9.533988, .914375], q: [0, 0, 0, 1]});
+    crew.dispatch({staff_id: id, seq: ++cell["commandSeq"], preset: "p50", at: start, goal: start, activity: "walk"});
+    cell["people"] = crew.frames();
+    if (original) crew.dispatch({staff_id: id, seq: ++cell["commandSeq"], goal: oldTurn,
+      via: [{x: 12.763811897, y: oldTurn.y}], activity: "prep", gesture: "touch", free_hand: "tuck"});
+    let refusals = 0, reached = false, closest = Infinity;
+    for (let tick = 0; tick < 16 * hz; tick++) {
+      if (!original) cell["direct"](cell["workers"](packet)[0]!, job);
+      const motion = crew.propose(dt);
+      contacts.resolve(cad, packet, packet, motion, () => {}, [], new Map(), dt, [], undefined,
+        {pose: (staff, fraction) => crew.previewFraction(staff, fraction), physical: () => []});
+      const accepted = contacts.last!.agents.get(id)!;
+      crew.commitFraction(id, accepted.fraction);
+      cell["people"] = crew.frames();
+      if (accepted.contacts.some(h => h.a.link === "foot_R" && h.b.fixture === cabinet)) refusals++;
+      for (const foot of ["foot_L", "foot_R"]) {
+        for (const hit of contacts.world.gapsBetween({agent: id, link: foot}, {fixture: cabinet}, .65)) {
+          closest = Math.min(closest, hit.gap_m);
+        }
+      }
+      const root = cell["people"][0]!.root, dock = cell["docks"].get(id);
+      if (dock && cell["staffAprons"].get(id)?.aligned && Math.hypot(root.x - dock[0], root.y - dock[1]) < .05) {
+        expect(dock[0]).toBeCloseTo(14.064, 2);
+        expect(dock[1]).toBeCloseTo(oldTurn.y, 2);
+        expect(Math.cos(root.yaw)).toBeGreaterThan(Math.cos(.05));
+        reached = true;
+        break;
+      }
+      if (refusals > 30) break;
+    }
+    if (original) {
+      expect(refusals).toBeGreaterThan(30);
+      expect(closest).toBeGreaterThan(0);
+      expect(closest).toBeLessThan(.002);
+    } else {
+      expect(refusals).toBe(0);
+      expect(reached).toBe(true);
+      expect(closest).toBeGreaterThan(.02);
+    }
+  }
+}, 45_000);
+
 test("the P95 cook turns clear of cabinet 1 and walks facing the dry pasta tool", async () => {
   const id = "chef-line", cabinet = "fx_holding_cab_1", yaw = 0;
   const kitchen = await fittedKitchen();

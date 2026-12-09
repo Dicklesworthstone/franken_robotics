@@ -112,20 +112,22 @@ fn failed_log_details(logs_dir: &Path) -> String {
         for line in text.lines() {
             if line.contains("\"status\":\"fail\"") {
                 details.push(format!("  FAIL-ASSERT: {line}"));
-            } else if line.contains("\"event\":\"cmd\"")
-                && !line.contains("\"exit\":0,")
-                && line.contains("\"stderr_path\":\"")
-            {
+            } else if line.contains("\"event\":\"cmd\"") && !line.contains("\"exit\":0,") {
                 details.push(format!("  FAIL-CMD: {line}"));
-                if let Some(start) = line.find("\"stderr_path\":\"") {
-                    let rest = &line[start + "\"stderr_path\":\"".len()..];
-                    if let Some(end) = rest.find('"') {
-                        let sp = &rest[..end];
-                        if !sp.is_empty()
-                            && let Ok(err_txt) = fs::read_to_string(sp)
-                            && !err_txt.trim().is_empty()
-                        {
-                            details.push(format!("  STDERR({sp}):\n{}", tail(&err_txt, 15)));
+                for (field, label) in [
+                    ("\"stdout_path\":\"", "STDOUT"),
+                    ("\"stderr_path\":\"", "STDERR"),
+                ] {
+                    if let Some(start) = line.find(field) {
+                        let rest = &line[start + field.len()..];
+                        if let Some(end) = rest.find('"') {
+                            let path_str = &rest[..end];
+                            if !path_str.is_empty()
+                                && let Ok(txt) = fs::read_to_string(path_str)
+                                && !txt.trim().is_empty()
+                            {
+                                details.push(format!("  {label}({path_str}):\n{}", tail(&txt, 15)));
+                            }
                         }
                     }
                 }

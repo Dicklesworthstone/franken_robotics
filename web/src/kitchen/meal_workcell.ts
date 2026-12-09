@@ -1617,11 +1617,11 @@ export class MealWorkcell {
       route = [...trafficVia, ...ovenRoute];
     } else {
       if (!route.length) return;
-      // Traffic already observes the robot's posed links and all four corners of its load.
+      // Traffic already observes the carrier's posed links and all four corners of its load.
       // After a peer gives way, resume the loaded aisle instead of cutting a chassis-width
       // corner around the peer's old position and swinging the rim into the next fixture.
       if (decision?.toGoal) route = [...trafficVia, point];
-      else if (traffic?.state !== "go" || !this.carryLocal.has(worker.id) || !this.loadedAisles.has(worker.id)) {
+      else if (traffic?.state !== "go" || !this.loadedAisles.has(worker.id)) {
         route = this.routeAroundCrew(worker, route);
       }
     }

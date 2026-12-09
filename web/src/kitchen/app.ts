@@ -25,6 +25,12 @@ import {fixtureMaterialSetup} from './fixture_materials';
 import {rendererBadge} from './renderer_badge';
 import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
 import {ServiceContacts} from './meal_contacts';
+import {loadKitchenWorld} from './frankensim_world';
+import {WorldFleet} from './world_fleet';
+import {worldRobotModels} from './world_models';
+import {WorldWorkerFleet} from './world_worker_fleet';
+/** The world worker's bundle path, defined by src/build.ts. */
+declare const __KITCHEN_WORLD_WORKER__: string | undefined;
 import {hasCadSoles, SOLE_FLOOR_MARGIN_M} from './sole_contact';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -424,6 +430,7 @@ function getStats() {
     rendererRoute: view?.route ?? null,
     rendererBackend: view?.backend ?? null,
     physicsBackend: physicsBackend(),
+    worldPhysics: controller?.worldPhysics ? {builds: controller.worldPhysics.builds, stepMs: controller.worldPhysics.lastStepMs} : null,
     selfContacts: [...(cadFleet?.visuals ?? [])].flatMap(([robot, rig]) =>
       (rig.selfContacts ?? []).map(c => ({
         robot, a: c.a.link, aShape: c.a.shape, b: c.b.link, bShape: c.b.shape,
@@ -1982,6 +1989,20 @@ async function start() {
   for (const {node} of kitchen.waypoints) wpSelect.add(new Option(pretty(node), node));
   cadFleet = new KitchenCadFleet();
   kitchen.scene.add(cadFleet.group);
+  // `?physics=world`: the G1, Optimus and quad-arm stand and walk in FrankenSim's world (world_fleet.ts), their bases
+  // moving only by what their feet push under whole-body control.
+  // The world runs on its own thread when the site ships its worker bundle (src/build.ts), else in the page.
+  if (query.get('physics') === 'world') {
+    const models = worldRobotModels();
+    if (typeof __KITCHEN_WORLD_WORKER__ === 'string') {
+      controller.useWorldPhysics(new WorldWorkerFleet(__KITCHEN_WORLD_WORKER__, '/kitchen/world/frob_kitchen_world.js', models));
+    } else {
+      const bindings = await loadKitchenWorld();
+      if (shuttingDown) return;
+      controller.useWorldPhysics(new WorldFleet(bindings, models));
+    }
+    controller.armPosture = id => cadFleet?.workArmAngles(id) ?? null;
+  }
   if (launchRobot && !state.robots.some(robot => robot.archetype_id === launchRobot.id)) {
     await meshesFor(kitchenRobotBody(launchRobot.id));
     if (shuttingDown) return;

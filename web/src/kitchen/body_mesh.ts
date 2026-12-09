@@ -604,8 +604,11 @@ export class KitchenCadFleet {
       vis.tractionRing.position.y = 0.026 - p.z;
 
       const t = r.joints.mech_clock_s ?? 0;
-      const baseOff = vis.body.base?.(t) ?? {};
-      const baseRest = vis.body.base?.(0) ?? {};
+      // A robot standing in FrankenSim's world is drawn exactly as the world has it: its base pose and every joint
+      // angle. Nothing (bob, brace, arm clearance) is animated on top.
+      const inWorld = r.joints.physics === 'frankensim-world';
+      const baseOff = inWorld ? {} : vis.body.base?.(t) ?? {};
+      const baseRest = inWorld ? {} : vis.body.base?.(0) ?? {};
       const steer = r.joints.steer_rad ?? 0;
       const wheelRot = r.joints.wheel_spin_rad ?? 0;
       const leftRot = r.joints.left_wheel_rad ?? wheelRot;
@@ -617,7 +620,7 @@ export class KitchenCadFleet {
       const gazeYaw = r.joints.mast_yaw_rad ?? 0;
       const gazePitch = r.joints.mast_pitch_rad ?? 0;
       const contactImpact = r.mechanics?.contact?.bumper_force_n ?? 0;
-      const impactBrace = r.joints.impact_brace ?? Math.min(0.28, contactImpact / 650);
+      const impactBrace = inWorld ? 0 : r.joints.impact_brace ?? Math.min(0.28, contactImpact / 650);
       const hasNeckJoints = vis.posed.some((pl) => pl.link.name === 'neck.yaw' || pl.link.name === 'neck.pitch');
 
       // Exact inner/outer Ackermann steering trapezoid when steering is active
@@ -669,8 +672,10 @@ export class KitchenCadFleet {
         node.quaternion.copy(set);
 
         let angle = r.joints.leg_angles_rad?.[link.name] ??
-          (link.turn ? THREE.MathUtils.lerp(link.turn(0), link.turn(t), motionBlend) : 0);
-        if (arch === 'optimus' && link.name.endsWith('.shoulder.roll') && r.joints.leg_angles_rad) {
+          (link.turn ? (inWorld ? link.turn(0) : THREE.MathUtils.lerp(link.turn(0), link.turn(t), motionBlend)) : 0);
+        if (inWorld) {
+          // The world's angle stands as it is.
+        } else if (arch === 'optimus' && link.name.endsWith('.shoulder.roll') && r.joints.leg_angles_rad) {
           // Follow a side step with the free arm. In the registered hip's yaw-roll-pitch chain
           // the unit thigh vector below gives its lateral excursion, including turning steps.
           // The hanging fingers can reach 160 mm below the hip on a 640 mm shoulder lever.
@@ -680,7 +685,7 @@ export class KitchenCadFleet {
           const lateral = -Math.sin(yaw) * Math.sin(pitch) - Math.cos(yaw) * Math.sin(roll) * Math.cos(pitch);
           angle -= sign * Math.asin(.16 / .64 * Math.max(0, sign * lateral));
         }
-        if (arch === 'g1' && link.name.endsWith('.shoulder.roll') && r.joints.leg_angles_rad) {
+        if (!inWorld && arch === 'g1' && link.name.endsWith('.shoulder.roll') && r.joints.leg_angles_rad) {
           // The Unitree palm reaches the thigh about 100 mm below its roll
           // bearing, on a 510 mm shoulder lever. Clear an abducted thigh
           // with the hanging arm before work IK takes control of the hand.
@@ -688,7 +693,9 @@ export class KitchenCadFleet {
           const roll = r.joints.leg_angles_rad[(left ? 'left' : 'right') + '.hip.roll'] ?? 0;
           angle -= side * Math.asin(.10 / .51 * Math.max(0, -side * Math.sin(roll)));
         }
-        if (arch === 'quad-arm' && r.joints.arm_joints_rad?.length === 6) {
+        if (inWorld) {
+          // The arm-dog's arm and jaw are the world's too.
+        } else if (arch === 'quad-arm' && r.joints.arm_joints_rad?.length === 6) {
           angle = quadArmLinkAngle(link.name, r.joints.arm_joints_rad, r.joints.gripper_open) ?? angle;
         } else if (arch === 'ackermann') {
           if (link.name === 'front.left.knuckle') {
@@ -720,7 +727,9 @@ export class KitchenCadFleet {
         }
 
         // Dynamic articulated gaze: models with explicit neck.{yaw,pitch} apply gaze strictly on neck axes while fixed head & eyeAnchor remain rigid.
-        if (hasNeckJoints) {
+        if (inWorld) {
+          // The world's neck, waist and arm angles already stand; no gaze or swing is laid over them.
+        } else if (hasNeckJoints) {
           if (link.name === 'neck.yaw') {
             this._swing.setFromAxisAngle(AXIS.y, gazeYaw * 0.65);
             node.quaternion.multiply(this._swing);
@@ -738,7 +747,9 @@ export class KitchenCadFleet {
           this._swing.setFromAxisAngle(AXIS.y, gazeYaw * 0.45);
           node.quaternion.multiply(this._swing);
         }
-        if ((arch === 'optimus' || arch === 'humanoid') && (link.name.endsWith('.shoulder.pitch') || link.name.endsWith('.elbow'))) {
+        if (inWorld) {
+          // As above.
+        } else if ((arch === 'optimus' || arch === 'humanoid') && (link.name.endsWith('.shoulder.pitch') || link.name.endsWith('.elbow'))) {
           // Subtle counter-swing + brace on contact impact
           const sideSign = link.name.startsWith('left') ? 1 : -1;
           const phase = r.joints.gait_phase ?? t * 3.5;
@@ -952,6 +963,32 @@ export class KitchenCadFleet {
 
   saveWorkGrip(robotId: string) {
     return this.visuals.get(robotId)?.workGrip?.save();
+  }
+
+  /**
+   * The angles a task's work grip holds on a robot's arms (shoulder to fingertips, and Optimus's waist pitch), read from
+   * the posed figure, by link name; null when no task holds an arm. A robot standing in FrankenSim's world takes these
+   * as its arm posture, which its own torques then track.
+   */
+  workArmAngles(robotId: string): Record<string, number> | null {
+    const vis = this.visuals.get(robotId);
+    const snap = vis?.workGrip?.save();
+    if (!vis || !snap?.activeMask) return null;
+    const sides = vis.archetypeId === 'quad-arm' ? ['right'] : ['right', 'left'];
+    const held = sides.filter((_, i) => (snap.activeMask & (1 << i)) !== 0);
+    const out: Record<string, number> = {};
+    const local = new THREE.Quaternion();
+    for (const { link, node, set } of vis.posed) {
+      if (link.joint !== 'x' && link.joint !== 'y' && link.joint !== 'z') continue;
+      const name = link.name;
+      const arm = held.some(s => name.startsWith(s + '.')) && /shoulder|elbow|forearm|wrist|hand/.test(name);
+      if (!arm && !(name === 'waist.pitch' && snap.waistPitch !== undefined)) continue;
+      // The turn about the joint axis that takes the link's set rotation to its posed one.
+      local.copy(set).invert().multiply(node.quaternion);
+      const axis = AXIS[link.joint];
+      out[name] = 2 * Math.atan2(local.x * axis.x + local.y * axis.y + local.z * axis.z, local.w);
+    }
+    return out;
   }
 
   levelWorkLoad(robotId: string, upInWrist: THREE.Vector3, dt: number) {

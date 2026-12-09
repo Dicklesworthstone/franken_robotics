@@ -124,6 +124,52 @@ fn the_three_robots_stand_balanced_under_whole_body_control() {
     }
 }
 
+/// A robot's joint angles by name, read from the world (root free joint first, then one angle per scalar joint).
+fn joint_angles(w: &mut World, id: &str) -> BTreeMap<String, f64> {
+    let names = w.owner_q_names(id).expect("names");
+    let (q, _) = w.owner_state(id).expect("state");
+    names.into_iter().enumerate().map(|(k, n)| (n, q[7 + k])).collect()
+}
+
+/// The kitchen's task layer moves an arm by naming joint angles; the robot's own torques must get it there while it
+/// keeps standing, and hand the joints back to its posture when released.
+#[test]
+fn a_commanded_arm_posture_is_tracked_by_a_standing_robot() {
+    for (name, joints, target) in [
+        ("g1", ["left_shoulder_pitch_joint", "left_elbow_joint", "right_shoulder_roll_joint"], [-0.9, 1.1, -0.45]),
+        ("optimus", ["left.shoulder.pitch", "left.elbow", "right.shoulder.roll"], [-0.9, 1.1, 0.45]),
+    ] {
+        let (mut w, mut c) = settled(name);
+        let (p0, _, _) = base(&mut w, name);
+        let z0 = p0[2];
+        let before = joint_angles(&mut w, name);
+        let knee = if name == "g1" { "left_knee_joint" } else { "left.knee" };
+        assert!(c.set_joint_posture(&[knee], &[0.3]).is_err(), "{name}: a leg joint must stay the gait's");
+        assert!(c.set_joint_posture(&["no.such.joint"], &[0.3]).is_err(), "{name}: an unknown joint must be refused");
+        c.set_joint_posture(&joints, &target).expect("posture");
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
+        let held = joint_angles(&mut w, name);
+        let (p1, _, tilt) = base(&mut w, name);
+        let drift = ((p1[0] - p0[0]).powi(2) + (p1[1] - p0[1]).powi(2)).sqrt();
+        for (j, t) in joints.iter().zip(target) {
+            let err = (held[*j] - t).abs();
+            println!("{name} {j}: {:.3} -> {:.3} rad (target {t:.3}, error {:.1} mrad)", before[*j], held[*j], err * 1e3);
+            assert!(err < 0.03, "{name} {j} reached {:.3} rad, target {t}", held[*j]);
+        }
+        println!("{name} with the arm raised: base drift {:.1} mm, tilt {:.2}°, QP failures {}", drift * 1e3,
+            tilt.to_degrees(), c.telemetry.qp_failures);
+        assert!(upright(&mut w, name, z0) && drift < 0.03, "{name} lost its balance moving the arm");
+        assert_eq!(c.telemetry.qp_failures, 0, "{name}: QP failed while tracking the arm");
+        c.set_joint_posture(&joints, &[f64::NAN; 3]).expect("release");
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
+        let back = joint_angles(&mut w, name);
+        for j in joints {
+            assert!((back[j] - before[j]).abs() < 0.1, "{name} {j} did not return: {:.3} vs {:.3}", back[j], before[j]);
+        }
+        assert!(upright(&mut w, name, z0), "{name} fell after the arm was released");
+    }
+}
+
 /// What became of a pushed G1.
 struct PushOutcome {
     upright: bool,

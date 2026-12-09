@@ -49,6 +49,21 @@ for (const file of bundle.outputs) {
   emit(path, new Uint8Array(await file.arrayBuffer()));
 }
 
+// FrankenSim's kitchen world steps on its own thread. A module worker has no import map, so this bundle carries
+// everything it imports (it uses no three.js).
+const worldWorker = await Bun.build({
+  entrypoints: [join(root, "src/kitchen/world_worker.ts")],
+  target: "browser",
+  format: "esm",
+  minify: true,
+  external: ["/kitchen/*"],
+  naming: { entry: "[name]-[hash].[ext]" },
+});
+if (!worldWorker.success) throw new AggregateError(worldWorker.logs, "The kitchen world worker did not bundle");
+const worldWorkerFile = worldWorker.outputs.find((f) => f.kind === "entry-point")!;
+const worldWorkerPath = `/kitchen/${worldWorkerFile.path.replace(/^\.?\//, "")}`;
+emit(worldWorkerPath, new Uint8Array(await worldWorkerFile.arrayBuffer()));
+
 const kitchenBundle = await Bun.build({
   entrypoints: [join(root, "src/kitchen/app.ts")],
   target: "browser",
@@ -56,6 +71,7 @@ const kitchenBundle = await Bun.build({
   minify: true,
   external: ["three", "three/*", "/kitchen/*"],
   naming: { entry: "[name]-[hash].[ext]", chunk: "[name]-[hash].[ext]" },
+  define: { __KITCHEN_WORLD_WORKER__: JSON.stringify(worldWorkerPath) },
 });
 if (!kitchenBundle.success) throw new AggregateError(kitchenBundle.logs, "The kitchen app did not bundle");
 let kitchenScript = "";

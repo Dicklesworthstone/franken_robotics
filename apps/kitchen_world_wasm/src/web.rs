@@ -92,6 +92,18 @@ impl KitchenWorld {
         Ok(())
     }
 
+    /// Command named joints (newline-separated names) to angles [rad]; `NaN` hands a joint back to the nominal posture.
+    /// The robot's own torques track them (see `Controller::set_joint_posture`); leg joints are refused.
+    pub fn set_joint_posture(&mut self, robot: &str, names: &str, q: Vec<f64>) -> Result<(), JsError> {
+        let names: Vec<&str> = names.split('\n').filter(|n| !n.is_empty()).collect();
+        self.controller(robot)?.set_joint_posture(&names, &q).map_err(js)
+    }
+
+    /// Remove a robot's controller (its servos keep their last targets).
+    pub fn remove_controller(&mut self, robot: &str) {
+        self.controllers.retain(|c| c.id != robot);
+    }
+
     /// A load held in a hand [kg], for the controller's dynamics (pair it with [`Self::grasp`]).
     pub fn set_payload(&mut self, robot: &str, side: usize, mass: f64) -> Result<(), JsError> {
         self.controller(robot)?.set_payload(side, mass);
@@ -281,7 +293,12 @@ impl KitchenWorld {
         Ok(self.world.owner_state(id).map_err(js)?.1)
     }
 
-    /// Joint name per link of a body (empty for its root and fixed links).
+    /// The joint behind each configuration coordinate after the root, in [`Self::body_q`] order.
+    pub fn body_q_names(&mut self, id: &str) -> Result<Vec<String>, JsError> {
+        self.world.owner_q_names(id).map_err(js)
+    }
+
+    /// Joint name per link of a body (empty for its root; fixed joints keep their names).
     pub fn joint_names(&self, id: &str) -> Result<Vec<String>, JsError> {
         Ok(self.world.joint_names(id).map_err(js)?.into_iter().map(Option::unwrap_or_default).collect())
     }

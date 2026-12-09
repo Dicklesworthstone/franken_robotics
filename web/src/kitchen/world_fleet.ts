@@ -1,0 +1,331 @@
+/**
+ * The live kitchen's legged robots on FrankenSim (`apps/kitchen_world_wasm`). Each G1, Optimus and quad-arm stands in
+ * one physical world with the kitchen's fixtures and the other robots, and moves only because its feet push on the
+ * floor under its whole-body controller (`src/control.rs`: CRBA mass matrix, Newton–Euler bias, a dual active-set QP
+ * with friction cones and torque limits; capture-point walking, a Raibert trot).
+ *
+ * The fleet controller (`lie_fleet.ts`) supplies each robot's commanded body twist, after the scene has accepted the
+ * motion it predicts, and the angles the task layer works an arm to; the world returns the base pose, every joint
+ * angle, foot loads and contacts, which become the robot's packet.
+ *
+ * This module is plain data and arithmetic over the wasm world, so it runs in the page or in a worker
+ * (`world_worker.ts`); the robots' descriptions come from `world_models.ts`, built on the page from the figures.
+ *
+ * Frames: the world is z-up with the kitchen's x and y (the fleet's `pose_blender_m`). A robot's base link is its
+ * figure's root link (`robot_urdf.ts` writes the URDF from the figure's link tree); a figure vector v is C·v in URDF
+ * axes, and three.js is Cᵀ of the kitchen, so a link's three.js orientation is Cᵀ·R·C.
+ */
+import { G1_JOINTS } from "../figures/g1_model";
+import { readControllerState, type ControllerState, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
+
+/** Archetypes with a URDF and a whole-body controller. */
+export const WORLD_ARCHETYPES: ReadonlySet<string> = new Set(["g1", "optimus", "quad-arm"]);
+
+/** Integrator substep [s] (the world's tests use the same). */
+export const WORLD_SUBSTEP_S = 0.002;
+/** Standing settle after a robot is placed and given its controller [s]. */
+export const WORLD_SETTLE_S = 0.5;
+const GRAVITY = 9.80665;
+/** Dry quarry tile against shoe rubber, as the planar mechanics use (`frankensim_physics.DRY_FLOOR_MU`). */
+const FLOOR_MU = 0.78;
+/** Stainless and laminate fixtures against shoes, shells and grippers. */
+const FIXTURE_MU = 0.5;
+
+/** A robot's description for the world: its URDF with convex hulls, and its figure's standing root height. */
+export interface WorldRobotModel {
+  urdf: string;
+  hullNames: string[];
+  hullCounts: number[];
+  /** Hull points, flat, in the order of `hullNames`. */
+  hullPoints: number[];
+  /** Height of the figure's root link above the floor when it stands (`Body.height`). */
+  standHeight: number;
+}
+
+export interface WorldBox {
+  id: string;
+  min_m: readonly [number, number, number];
+  max_m: readonly [number, number, number];
+}
+
+export interface WorldRobotSpawn {
+  id: string;
+  archetype: string;
+  x: number;
+  y: number;
+  yaw: number;
+}
+
+export interface WorldRobotReading {
+  /** Base link position and orientation `[x, y, z, w]` in the kitchen frame. */
+  t: [number, number, number];
+  q: [number, number, number, number];
+  /** The figure's base pose in the renderer's terms: container yaw, root roll and pitch, and the root's height
+   * above the figure's standing height. */
+  yaw: number;
+  roll: number;
+  pitch: number;
+  heave: number;
+  /** Planar velocity in the heading frame [m/s] and yaw rate [rad/s]; roll and pitch rates in the base frame. */
+  vxBody: number;
+  vyBody: number;
+  yawRate: number;
+  rollRate: number;
+  pitchRate: number;
+  /** Every joint's angle, by the figure's link name. */
+  angles: Record<string, number>;
+  controller: ControllerState;
+  /** Base below 60 % of its standing height, or tipped past 40 degrees. */
+  fallen: boolean;
+  /** The largest contact force on the robot from anything but the floor under its feet. */
+  bumper: { forceN: number; point: [number, number] | null; link: string | null };
+}
+
+/** What the fleet controller needs of the world, in the page or behind a worker (`world_worker.ts`). */
+export interface WorldPhysics {
+  readonly builds: number;
+  readonly lastStepMs: number;
+  has(id: string): boolean;
+  figureJoints(id: string): string[];
+  sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]): void;
+  command(id: string, vx: number, vy: number, wz: number): void;
+  posture(id: string, angles: Readonly<Record<string, number>> | null): void;
+  step(dt: number): void;
+  read(id: string): WorldRobotReading | null;
+  dispose(): void;
+}
+
+/** The figure's name for a world joint: Unitree's `left_hip_pitch_joint` is the G1 figure's `left.hip.pitch`
+ * (`figures/g1.ts`); Optimus and the quad-arm's URDFs are written with their figures' names. */
+export function figureJointName(archetype: string, joint: string): string {
+  if (archetype !== "g1") return joint;
+  const named: Record<string, string> = { head_joint: "head", left_hand_palm_joint: "left.hand", right_hand_palm_joint: "right.hand" };
+  return named[joint] ?? joint.replace(/_joint$/, "").replace(/_/g, ".");
+}
+
+/** The G1 figure turns each joint about the figure axis its URDF axis maps to (figure = URDF x, z, −y), so a joint
+ * whose URDF axis is +y turns the figure the other way: figure angle = sign × URDF angle (`figures/g1.ts` `axle`). */
+const g1Sign = new Map(G1_JOINTS.filter((j) => j.type === "revolute").map((j) => {
+  const a = j.axis ?? [1, 0, 0];
+  return [j.name, Math.sign(a[0] || a[2] || -a[1]) || 1] as const;
+}));
+/** Figure angle per URDF angle for a world joint. */
+export function figureJointSign(archetype: string, joint: string): number {
+  return archetype === "g1" ? g1Sign.get(joint) ?? 1 : 1;
+}
+
+type M3 = [number, number, number, number, number, number, number, number, number];
+/** Rotation matrix (row-major) of a quaternion `[x, y, z, w]`. */
+function quatMatrix(x: number, y: number, z: number, w: number): M3 {
+  return [
+    1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+    2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+    2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y),
+  ];
+}
+
+/** Container yaw, root roll and pitch of a base orientation (kitchen frame, `[x, y, z, w]`), as the renderer composes
+ * them: three.js Ry(yaw)·Rx(roll)·Rz(pitch) = Cᵀ·R·C, with C taking figure (x forward, y up, z right) to URDF. */
+export function figureEuler(q: readonly [number, number, number, number]) {
+  const r = quatMatrix(q[0], q[1], q[2], q[3]);
+  // C: urdf = C·fig, rows (1 0 0) (0 0 −1) (0 1 0). M = Cᵀ·R·C, entry (i, j) = Σ Cᵀ[i][k] R[k][l] C[l][j].
+  const C = [1, 0, 0, 0, 0, -1, 0, 1, 0];
+  const m = (i: number, j: number) => {
+    let s = 0;
+    for (let k = 0; k < 3; k++) for (let l = 0; l < 3; l++) s += C[3 * k + i]! * r[3 * k + l]! * C[3 * l + j]!;
+    return s;
+  };
+  // three.js Euler.setFromRotationMatrix, order YXZ.
+  const m23 = m(1, 2);
+  const roll = Math.asin(-Math.max(-1, Math.min(1, m23)));
+  if (Math.abs(m23) < 0.9999999) return { yaw: Math.atan2(m(0, 2), m(2, 2)), roll, pitch: Math.atan2(m(1, 0), m(1, 1)) };
+  return { yaw: Math.atan2(-m(2, 0), m(0, 0)), roll, pitch: 0 };
+}
+
+interface Member {
+  id: string;
+  archetype: string;
+  /** World joint names in body_q order (after the 7 root coordinates). */
+  joints: string[];
+  /** Figure name → world joint name. */
+  byFigure: Map<string, string>;
+  /** Figure link names whose posture the task layer holds now. */
+  held: Set<string>;
+  standHeight: number;
+  linkRange: [number, number];
+  linkNames: string[];
+}
+
+export class WorldFleet implements WorldPhysics {
+  private world: KitchenWorldHandle | null = null;
+  private members = new Map<string, Member>();
+  private key = "";
+  /** Wall-clock milliseconds spent in the last `step`. */
+  lastStepMs = 0;
+  /** Rebuilds of the world (roster or fixture changes), including the first. */
+  builds = 0;
+
+  constructor(private readonly bindings: KitchenWorldBindings, private readonly models: Readonly<Record<string, WorldRobotModel>>) {}
+
+  has(id: string): boolean {
+    return this.members.has(id);
+  }
+
+  /** A robot's joints, by figure link name. */
+  figureJoints(id: string): string[] {
+    return [...(this.members.get(id)?.byFigure.keys() ?? [])];
+  }
+
+  /**
+   * Make the world hold exactly these robots among these fixtures. A change of roster or fixtures rebuilds it: the
+   * robots are placed at their present floor poses and settle onto their feet under control for `WORLD_SETTLE_S`.
+   */
+  sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) {
+    const legged = robots.filter((r) => WORLD_ARCHETYPES.has(r.archetype) && this.models[r.archetype]);
+    const key = legged.map((r) => `${r.id}:${r.archetype}`).join("|") + "#" +
+      boxes.map((b) => `${b.id}:${b.min_m.join(",")}:${b.max_m.join(",")}`).join("|");
+    if (key === this.key) return;
+    const previous = new Map([...this.members.keys()].map((id) => [id, this.read(id)]));
+    this.world?.free();
+    this.members.clear();
+    this.key = key;
+    if (!legged.length) {
+      this.world = null;
+      return;
+    }
+    const w = new this.bindings.KitchenWorld(WORLD_SUBSTEP_S, 0, 0, -GRAVITY);
+    w.add_floor(0, FLOOR_MU);
+    for (const b of boxes) {
+      if (b.max_m[2] <= 0.002) continue;
+      const half = [0, 1, 2].map((k) => Math.max(0.001, (b.max_m[k]! - b.min_m[k]!) / 2));
+      const c = [0, 1, 2].map((k) => (b.max_m[k]! + b.min_m[k]!) / 2);
+      w.add_static_box(half[0]!, half[1]!, half[2]!, c[0]!, c[1]!, c[2]!, 1, 0, 0, 0, FIXTURE_MU);
+    }
+    for (const r of legged) {
+      const m = this.models[r.archetype]!, was = previous.get(r.id);
+      const x = was?.t[0] ?? r.x, y = was?.t[1] ?? r.y, yaw = was?.yaw ?? r.yaw;
+      w.add_robot_urdf(r.id, m.urdf, m.hullNames.join("\n"), Uint32Array.from(m.hullCounts), Float64Array.from(m.hullPoints),
+        x, y, 1.5, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2), FLOOR_MU);
+      w.place_on(r.id, 0, 0.001);
+    }
+    const names = w.link_names();
+    for (const r of legged) {
+      w.add_controller(r.id);
+      const joints = w.body_q_names(r.id);
+      const byFigure = new Map(joints.map((j) => [figureJointName(r.archetype, j), j]));
+      const range = w.link_range(r.id);
+      this.members.set(r.id, {
+        id: r.id, archetype: r.archetype, joints, byFigure, held: new Set(),
+        standHeight: this.models[r.archetype]!.standHeight, linkRange: [range[0]!, range[1]!],
+        linkNames: names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1)),
+      });
+    }
+    w.step_controlled(WORLD_SETTLE_S);
+    this.world = w;
+    this.builds++;
+  }
+
+  /** Base twist command in the robot's heading frame: forward and lateral [m/s], yaw rate [rad/s]. */
+  command(id: string, vx: number, vy: number, wz: number) {
+    if (!this.members.has(id)) return;
+    this.world!.set_base_command(id, vx, vy, wz);
+  }
+
+  /**
+   * Hold the named joints (figure link names) at these angles through the robot's own torques; joints held before and
+   * not named now return to the controller's posture. `null` releases every held joint. Leg joints stay the gait's.
+   */
+  posture(id: string, angles: Readonly<Record<string, number>> | null) {
+    const m = this.members.get(id);
+    if (!m) return;
+    const names: string[] = [], q: number[] = [];
+    const next = new Set<string>();
+    for (const [fig, angle] of Object.entries(angles ?? {})) {
+      const joint = m.byFigure.get(fig);
+      if (!joint || !Number.isFinite(angle) || /hip|knee|ankle|toe|thigh|shank|foot/.test(fig)) continue;
+      names.push(joint);
+      q.push(angle * figureJointSign(m.archetype, joint));
+      next.add(fig);
+    }
+    for (const fig of m.held) {
+      if (next.has(fig)) continue;
+      names.push(m.byFigure.get(fig)!);
+      q.push(Number.NaN);
+    }
+    m.held = next;
+    if (names.length) this.world!.set_joint_posture(id, names.join("\n"), Float64Array.from(q));
+  }
+
+  /** Advance every robot `dt` seconds under its controller. */
+  step(dt: number) {
+    if (!this.world || dt <= 0) return;
+    const start = performance.now();
+    this.world.step_controlled(dt);
+    this.lastStepMs = performance.now() - start;
+  }
+
+  read(id: string): WorldRobotReading | null {
+    const m = this.members.get(id);
+    if (!m || !this.world) return null;
+    const q = this.world.body_q(id), v = this.world.body_v(id);
+    // body_q: position, quaternion [w, x, y, z], then one angle per scalar joint.
+    const quat: [number, number, number, number] = [q[4]!, q[5]!, q[6]!, q[3]!];
+    const { yaw, roll, pitch } = figureEuler(quat);
+    const angles: Record<string, number> = {};
+    m.joints.forEach((j, k) => { angles[figureJointName(m.archetype, j)] = figureJointSign(m.archetype, j) * q[7 + k]!; });
+    // body_v: world linear velocity, then body angular velocity.
+    const rot = quatMatrix(...quat);
+    const wz = rot[6]! * v[3]! + rot[7]! * v[4]! + rot[8]! * v[5]!;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const tz = q[2]!;
+    return {
+      t: [q[0]!, q[1]!, q[2]!], q: quat, yaw, roll, pitch, heave: tz - m.standHeight,
+      vxBody: c * v[0]! + s * v[1]!, vyBody: -s * v[0]! + c * v[1]!, yawRate: wz,
+      // Figure roll is about the forward axis (URDF x), figure pitch about its right axis (URDF −y).
+      rollRate: v[3]!, pitchRate: -v[4]!,
+      angles, controller: readControllerState(this.world, id),
+      // Tilt: the angle of the base's up axis (URDF z) from vertical.
+      fallen: tz < 0.6 * m.standHeight || Math.acos(Math.max(-1, Math.min(1, rot[8]!))) > 0.7,
+      bumper: this.bumper(m),
+    };
+  }
+
+  /** The strongest contact on a robot that is not a foot on the floor. */
+  private bumper(m: Member): WorldRobotReading["bumper"] {
+    const c = this.world!.contacts();
+    const [lo, hi] = m.linkRange;
+    let best: WorldRobotReading["bumper"] = { forceN: 0, point: null, link: null };
+    for (let i = 0; i + 18 <= c.length; i += 18) {
+      const a = c[i]!, b = c[i + 1]!;
+      const mine = a >= lo && a < hi ? a : b >= lo && b < hi ? b : -1;
+      if (mine < 0) continue;
+      const other = mine === a ? b : a;
+      const name = m.linkNames[mine - lo]!;
+      if (other < 0 && /ankle|toe|foot|shank|sole/.test(name) && Math.abs(c[i + 7]!) > 0.7) continue;
+      const f = Math.hypot(c[i + 9]!, c[i + 10]!, c[i + 11]!);
+      if (f > best.forceN) best = { forceN: f, point: [c[i + 2]!, c[i + 3]!], link: name };
+    }
+    return best;
+  }
+
+  /** Link poses of one robot as `[x, y, z, qw, qx, qy, qz]` by link name, for checks. */
+  linkPoses(id: string): Map<string, number[]> {
+    const m = this.members.get(id);
+    const out = new Map<string, number[]>();
+    if (!m || !this.world) return out;
+    const p = this.world.link_poses();
+    for (let k = m.linkRange[0]; k < m.linkRange[1]; k++) out.set(m.linkNames[k - m.linkRange[0]]!, Array.from(p.subarray(7 * k, 7 * k + 7)));
+    return out;
+  }
+
+  narrowphaseErrors(): number {
+    return this.world?.narrowphase_error_count() ?? 0;
+  }
+
+  dispose() {
+    this.world?.free();
+    this.world = null;
+    this.members.clear();
+    this.key = "";
+  }
+}

@@ -27,6 +27,8 @@ import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
 import { advanceContactStance, advanceGaitBlend, appendOptimusFootprint, waistTurn, type ContactPose } from "./contact_footprints";
 import { driveStance, nominalLegAngles, type LegAngles, type LegSample } from "./stance_drive";
 import { coldRoomWalls } from "./cold_room_walls";
+import { quadArmLinkAngle } from "../figures/quad-arm";
+import type { WorldPhysics } from "./world_fleet";
 import { dockedChassisFootprint } from "./meal_navigation";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
@@ -172,6 +174,9 @@ export interface RobotPacket {
     mast_pitch_rad: number;
     /** A hand task, rather than the unloaded gait, is driving the six dog arm motors. */
     arm_control?: "work";
+    /** The robot stands in FrankenSim's world: its base pose and every angle in `leg_angles_rad` (legs, arms, head)
+     * are the world's, from its whole-body controller; nothing is animated. */
+    physics?: "frankensim-world";
     arm_joints_rad: number[];
     gripper_open: number;
     ee_pos_blender_m: Vec3;
@@ -1040,6 +1045,25 @@ export class CommissaryFleetController {
   private lastObsKey = "";
   private motionAcceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null = null;
   private activeBackend: "rust-wasm-delassus-frob-lie" | "ts-delassus-se3-fallback" = "ts-delassus-se3-fallback";
+  private worldFleet: WorldPhysics | null = null;
+  /** The arm angles a task holds on a humanoid (figure link names), from the posed work grip; null when no task
+   * holds its arms. Set by the page, which owns the posed figures. */
+  armPosture: ((robotId: string) => Record<string, number> | null) | null = null;
+
+  /**
+   * Stand the legged robots (G1, Optimus, quad-arm) in FrankenSim's world: from the next step their base and every
+   * joint come from their whole-body controllers acting in it, and the planar step only predicts the motion the scene
+   * accepts. `null` returns them to the planar mechanics.
+   */
+  useWorldPhysics(fleet: WorldPhysics | null) {
+    if (this.worldFleet && this.worldFleet !== fleet) this.worldFleet.dispose();
+    this.worldFleet = fleet;
+    if (!fleet) for (const robot of this.robots) if (robot.joints.physics) robot.joints.physics = undefined;
+  }
+
+  get worldPhysics(): WorldPhysics | null {
+    return this.worldFleet;
+  }
 
   constructor(
     map: CommissaryManifest = BUILTIN_COMMISSARY,
@@ -2034,6 +2058,7 @@ export class CommissaryFleetController {
 
   private finishStep(start: FleetPacket | null, obstacles: KitchenAabb[], nextTime: number, oldLegs: (LegSample | undefined)[],
     lostTraction: ReadonlySet<string>, articulated?: ReadonlyMap<number, ContactPose>): FleetPacket {
+    const stepDt = nextTime - this.sim_time_s;
     for (const [i, robot] of this.robots.entries()) {
       const spec = ARCHETYPE_CATALOG[robot.archetype_id]!;
       if (spec.id === "optimus") robot.joints.waist_yaw_rad = waistTurn(robot.angular_vel_rps[2]);
@@ -2061,11 +2086,16 @@ export class CommissaryFleetController {
         robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id));
       }
       syncArmDog(robot);
+      // A robot in the world proposes its predicted legs with the rest of its joints where the world has them.
+      const held = this.worldAngles.get(robot.id);
+      if (held && robot.joints.physics) robot.joints.leg_angles_rad = { ...held, ...robot.joints.leg_angles_rad };
     }
     this.tick++;
     this.sim_time_s = nextTime;
     const proposed = this.snapshot(obstacles);
-    if (!start || !this.motionAcceptance) return proposed;
+    if (!start || !this.motionAcceptance) {
+      return this.worldFleet && this.stepWorld(stepDt, obstacles, null).size ? this.snapshot(obstacles) : proposed;
+    }
     const previousArms = this.robots.map(robot => robot.workArm);
     let fractions: ReadonlyMap<string, number>;
     let failed: { cause: unknown } | undefined;
@@ -2076,8 +2106,11 @@ export class CommissaryFleetController {
       this.robots.forEach((robot, i) => { robot.workArm = previousArms[i]; });
       fractions = new Map(start.robots.map((r) => [r.id, 0]));
     }
+    // The world moves the robots that stand in it; the scene's acceptance of their predicted motion scales the command.
+    const inWorld = !failed && this.worldFleet ? this.stepWorld(stepDt, obstacles, fractions) : new Set<string>();
     let clipped = false;
     for (const previous of start.robots) {
+      if (inWorld.has(previous.id)) continue;
       const fraction = fractions.get(previous.id);
       if (fraction === undefined || (Number.isFinite(fraction) && fraction >= 1)) continue;
       const robot = this.robots.find((r) => r.id === previous.id);
@@ -2108,8 +2141,69 @@ export class CommissaryFleetController {
       throw failed.cause;
     }
     // The scene can accept a new hand pose even if the chassis took its entire step.
-    return clipped || this.robots.some((robot, i) => robot.workArm !== previousArms[i])
+    return clipped || inWorld.size || this.robots.some((robot, i) => robot.workArm !== previousArms[i])
       ? this.snapshot(obstacles) : proposed;
+  }
+
+  /** The last joint angles the world gave each robot standing in it (figure link names). */
+  private worldAngles = new Map<string, Record<string, number>>();
+
+  /**
+   * Advance the robots that stand in FrankenSim's world by `dt`: each gets its commanded twist, scaled by the fraction
+   * of its predicted motion the scene accepted, and the arm angles its task holds; then the world steps and its
+   * readings become the robots' state. Returns the ids it moved.
+   */
+  private stepWorld(dt: number, obstacles: KitchenAabb[], fractions: ReadonlyMap<string, number> | null): Set<string> {
+    const fleet = this.worldFleet!;
+    fleet.sync(this.robots.map((r) => ({ id: r.id, archetype: r.archetype_id, x: r.pose.t[0], y: r.pose.t[1], yaw: r.yaw_rad })),
+      obstacles);
+    for (const robot of this.robots) {
+      if (!fleet.has(robot.id)) continue;
+      const cmd = (robot as any)._pendingCmd as { cmdVx: number; cmdVy: number; cmdWz: number } | undefined;
+      const accepted = fractions?.get(robot.id) ?? 1;
+      const f = Number.isFinite(accepted) ? Math.max(0, Math.min(1, accepted)) : 0;
+      fleet.command(robot.id, (cmd?.cmdVx ?? 0) * f, (cmd?.cmdVy ?? 0) * f, (cmd?.cmdWz ?? 0) * f);
+      fleet.posture(robot.id, this.worldArmPosture(robot, fleet));
+    }
+    fleet.step(dt);
+    const moved = new Set<string>();
+    for (const robot of this.robots) {
+      const r = fleet.read(robot.id);
+      if (!r) continue;
+      robot.pose = { q: quatFromRpy(r.roll, r.pitch, r.yaw), t: [r.t[0], r.t[1], r.heave] };
+      robot.yaw_rad = r.yaw;
+      robot.roll_rad = r.roll;
+      robot.pitch_rad = r.pitch;
+      robot.linear_vel_mps = [r.vxBody, r.vyBody, 0];
+      robot.angular_vel_rps = [0, 0, r.yawRate];
+      robot.roll_rate_rps = r.rollRate;
+      robot.pitch_rate_rps = r.pitchRate;
+      robot.joints.leg_angles_rad = r.angles;
+      robot.joints.physics = "frankensim-world";
+      robot.joints.gait_blend = undefined;
+      robot.joints.impact_brace = undefined;
+      robot.contact_point_world_m = r.bumper.forceN > 1 ? r.bumper.point : null;
+      robot.mechanics.contact.bumper_force_n = r.bumper.forceN;
+      this.worldAngles.set(robot.id, r.angles);
+      moved.add(robot.id);
+    }
+    for (const id of [...this.worldAngles.keys()]) if (!fleet.has(id)) this.worldAngles.delete(id);
+    return moved;
+  }
+
+  /** The arm angles a task holds: a humanoid's posed work grip, or the arm-dog's six work motors and jaw. */
+  private worldArmPosture(robot: InternalRobot, fleet: WorldPhysics): Record<string, number> | null {
+    if (robot.archetype_id === "quad-arm") {
+      const arm = robot.joints.arm_joints_rad;
+      if (robot.joints.arm_control !== "work" || arm?.length !== 6) return null;
+      const out: Record<string, number> = {};
+      for (const name of fleet.figureJoints(robot.id)) {
+        const angle = quadArmLinkAngle(name, arm, robot.joints.gripper_open);
+        if (angle !== undefined) out[name] = angle;
+      }
+      return out;
+    }
+    return this.armPosture?.(robot.id) ?? null;
   }
 
   snapshot(obstacles = this.activeObstacles()): FleetPacket {

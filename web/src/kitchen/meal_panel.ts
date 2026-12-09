@@ -6,6 +6,7 @@ import {
   type Station,
 } from "./meal_service";
 import type { GraspOverlap } from "./meal_grasp_contacts";
+import type { MealWorkcell } from "./meal_workcell";
 import type { SoupAdditionReceipt } from "./meal_soup_additions";
 
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
@@ -63,6 +64,8 @@ export class ServicePanel {
   private opening = document.querySelector<HTMLSelectElement>("#meal-opening")!;
   private lastUpdate = -Infinity;
   private lastHistory?: RecipeRun["history"];
+  private lastTrayCarrier?: string;
+  private trayGrip = document.querySelector<HTMLElement>("#tray-grip")!;
   private readonly rawCrew = new CrewJobComparison();
   constructor(
     start: (mode: "hybrid" | "human", menu: MealMenu, startAt: MealStart) => void,
@@ -71,6 +74,7 @@ export class ServicePanel {
     showStation: (station: Station) => void,
     private readonly readFiller: () => SoupAdditionReceipt,
     private readonly readCabinets: () => { steamOn: boolean; holdingOn: boolean },
+    private readonly readTrayGrip: MealWorkcell["trayGripFor"],
   ) {
     this.start.disabled = false;
     this.start.onclick = () =>
@@ -99,9 +103,20 @@ export class ServicePanel {
     contactCount: number,
     force = false,
     handContacts: readonly GraspOverlap[] = [],
+    focalRobot?: string,
   ) {
     const now = performance.now();
-    if (!force && batch?.history === this.lastHistory && now - this.lastUpdate < 500) return;
+    const trayCarrier = focalRobot && batch?.lots.produce.holder === focalRobot ? focalRobot : undefined;
+    if (!force && trayCarrier === this.lastTrayCarrier && batch?.history === this.lastHistory && now - this.lastUpdate < 500) return;
+    this.lastTrayCarrier = trayCarrier;
+    const grip = trayCarrier ? this.readTrayGrip(trayCarrier) : null;
+    this.trayGrip.hidden = !grip;
+    if (grip) {
+      this.trayGrip.querySelector("#tray-pads")!.textContent = `${grip.side} · ${grip.gravityMomentNm === null ? "contact lost" : "both pads"}`;
+      this.trayGrip.querySelector("#tray-weight")!.textContent = `${grip.massKg.toFixed(2)} kg · ${grip.weightN.toFixed(1)} N`;
+      this.trayGrip.querySelector("#tray-moment")!.textContent = grip.gravityMomentNm === null ? "—" : `${grip.gravityMomentNm.toFixed(2)} N·m`;
+      this.trayGrip.querySelector("#tray-twist")!.textContent = grip.twistNm === null ? "—" : `${grip.twistNm.toFixed(2)} N·m`;
+    }
     // A new batch owns the controls. Between restarts the operator can edit the next shift.
     if (batch && batch.history !== this.lastHistory) {
       this.menu.value = batch.menu;

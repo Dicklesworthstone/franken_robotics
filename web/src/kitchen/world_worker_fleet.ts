@@ -1,0 +1,106 @@
+/**
+ * The page's side of FrankenSim's world on a worker (`world_worker.ts`): the fleet controller's commands go out with
+ * each tick and the robots' state comes back, so the world's step never holds up a drawn frame. The fleet reads the
+ * last state the worker sent, one tick behind (as a robot's own sensors are). If the worker falls behind, pending
+ * ticks are merged into one longer step, so world time keeps pace with the kitchen's clock.
+ */
+import { WORLD_ARCHETYPES, type WorldBox, type WorldPhysics, type WorldRobotModel, type WorldRobotReading, type WorldRobotSpawn } from "./world_fleet";
+import type { WorldWorkerReply, WorldWorkerRequest } from "./world_worker";
+
+/** Ticks the worker may have in hand before the page merges further ones into one step. */
+const MAX_IN_FLIGHT = 3;
+
+export class WorldWorkerFleet implements WorldPhysics {
+  builds = 0;
+  lastStepMs = 0;
+  /** Seconds of world time merged into later steps because the worker was behind. */
+  mergedS = 0;
+  error: string | null = null;
+  private readonly worker: Worker;
+  private ready = false;
+  private seq = 0;
+  private acked = 0;
+  private pendingDt = 0;
+  private roster: WorldRobotSpawn[] = [];
+  private boxes: readonly WorldBox[] = [];
+  private boxesKey = "";
+  private sentBoxesKey = "";
+  private readonly commands = new Map<string, [number, number, number]>();
+  private readonly postures = new Map<string, Record<string, number> | null>();
+  private readonly readings = new Map<string, WorldRobotReading>();
+  private readonly joints = new Map<string, string[]>();
+
+  constructor(workerUrl: string, worldUrl: string, models: Record<string, WorldRobotModel>) {
+    this.worker = new Worker(workerUrl, { type: "module", name: "frankensim-world" });
+    this.worker.onmessage = (e: MessageEvent<WorldWorkerReply>) => {
+      const m = e.data;
+      if (m.type === "ready") this.ready = true;
+      else if (m.type === "error") this.error = m.message;
+      else {
+        this.acked = Math.max(this.acked, m.seq);
+        this.lastStepMs = m.stepMs;
+        this.builds = m.builds;
+        for (const [id, r] of Object.entries(m.readings)) this.readings.set(id, r);
+        for (const [id, j] of Object.entries(m.joints)) this.joints.set(id, j);
+      }
+    };
+    this.worker.postMessage({ type: "init", url: worldUrl, models } satisfies WorldWorkerRequest);
+  }
+
+  has(id: string): boolean {
+    return this.roster.some((r) => r.id === id && WORLD_ARCHETYPES.has(r.archetype));
+  }
+
+  figureJoints(id: string): string[] {
+    return this.joints.get(id) ?? [];
+  }
+
+  sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) {
+    this.roster = robots.filter((r) => WORLD_ARCHETYPES.has(r.archetype)).map((r) => ({ ...r }));
+    for (const id of [...this.readings.keys()]) if (!this.has(id)) this.readings.delete(id);
+    const key = boxes.map((b) => `${b.id}:${b.min_m.join(",")}:${b.max_m.join(",")}`).join("|");
+    if (key !== this.boxesKey) {
+      this.boxesKey = key;
+      this.boxes = boxes.map((b) => ({ id: b.id, min_m: [...b.min_m] as [number, number, number], max_m: [...b.max_m] as [number, number, number] }));
+    }
+  }
+
+  command(id: string, vx: number, vy: number, wz: number) {
+    this.commands.set(id, [vx, vy, wz]);
+  }
+
+  posture(id: string, angles: Readonly<Record<string, number>> | null) {
+    this.postures.set(id, angles ? { ...angles } : null);
+  }
+
+  step(dt: number) {
+    // Until the world is loaded the robots stay on the planar mechanics; its clock starts with the first tick sent.
+    if (!(dt > 0) || !this.ready) return;
+    this.pendingDt += dt;
+    if (this.seq - this.acked >= MAX_IN_FLIGHT) {
+      this.mergedS += dt;
+      return;
+    }
+    const message: WorldWorkerRequest = {
+      type: "tick", seq: ++this.seq, dt: this.pendingDt, roster: this.roster,
+      commands: [...this.commands].map(([id, c]) => [id, ...c] as [string, number, number, number]),
+      postures: [...this.postures],
+    };
+    if (this.boxesKey !== this.sentBoxesKey) {
+      message.boxes = this.boxes as WorldBox[];
+      this.sentBoxesKey = this.boxesKey;
+    }
+    this.pendingDt = 0;
+    this.worker.postMessage(message);
+  }
+
+  /** The last state the worker sent for this robot, or null before its first. */
+  read(id: string): WorldRobotReading | null {
+    return this.readings.get(id) ?? null;
+  }
+
+  dispose() {
+    this.worker.terminate();
+    this.readings.clear();
+  }
+}

@@ -44,7 +44,8 @@ import {
   trafficDispatch,
 } from "./meal_traffic";
 import { ServiceContacts } from "./meal_contacts";
-import { fixedControlFor } from "./meal_grasp_contacts";
+import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M } from "./meal_grasp_contacts";
+import { kitchenFromThree } from "./spatial_contacts";
 import { coldPickupStance } from "./cold_room_walls";
 import type { VegetableTransfer } from "./meal_pour";
 import { MealProps } from "./meal_props";
@@ -230,6 +231,7 @@ export class MealWorkcell {
         (id) => this.options.onShowStation?.(this.stations[id]),
         () => this.props.soupAdditions.snapshot().firstWater,
         () => this.contacts.applianceHeat(),
+        id => this.trayGripFor(id),
       );
     }
     options.scene.add(props.root);
@@ -2158,28 +2160,33 @@ export class MealWorkcell {
         (stage?.step ?? 0) >= 3 && cad.saveWorkGrip(r.id)?.hand === savedPinch.hand
         ? this.props.cargo.get("produce")?.getWorldQuaternion(new Quaternion()).multiply(savedPinch.inTray) : undefined;
       const liftAttitude = caddyEntry?.wrist ?? (withdraw && !withdraw.cleared ? withdraw.liftAttitude : regrip);
-      if ((a?.id === "produce" && atShelf || a?.id === "board" && retrieve) &&
-          a.phase === "collect" && stage?.closing && requested) {
-        // Center the opposing pads on the same bar as the finger motors close.
-        const hand = this.contacts.grasp.hand(r.id, cad);
-        const handle = { agent: "produce", shape: this.contacts.grasp.handleOf("produce") };
-        const closestPad = (name: string) => {
-          const pad = hand.selectors.find(p => p.link === hand.side + ".hand." + name);
-          return pad && this.contacts.world.gapsBetween(pad, handle, 0.015).sort((a, b) => a.gap_m - b.gap_m)[0];
-        };
-        const index = closestPad("index.pip"), thumb = closestPad("thumb.ip");
-        if (index && thumb && index.b.shape === thumb.b.shape) {
-          const normalDifference = new Vector3(
-            index.normal[0] - thumb.normal[0], index.normal[2] - thumb.normal[2], thumb.normal[1] - index.normal[1],
-          );
-          const squaredLength = normalDifference.lengthSq();
-          if (squaredLength > 2) {
-            requested = requested.clone().addScaledVector(normalDifference, (thumb.gap_m - index.gap_m) / squaredLength);
+      const closingOnBar = precisionTray && a.phase === "collect" && stage?.closing;
+      let seatPinch = false;
+      if (closingOnBar && requested) {
+        const cargo = this.batch!.cargo(a.id)!;
+        const pads = this.contacts.grasp.pinchWitnesses(r.id, cargo, cad, 0.015);
+        if (pads && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+          const {index, thumb} = pads;
+          const loose = index.gap_m > thumb.gap_m ? index : thumb;
+          const preloadM = this.contacts.grasp.give / 16;
+          // Once there is enough compression on one side, hold the aperture and
+          // move the accepted wrist just far enough to seat the other lining.
+          // Equalising the pressures can run a rigid distal shell into the steel.
+          seatPinch = loose.gap_m <= this.contacts.world.skin && index.gap_m + thumb.gap_m < -2 * preloadM;
+          if (seatPinch) {
+            const n = loose.normal;
+            requested = this.at.clone().addScaledVector(new Vector3(n[0], n[2], -n[1]), -Math.max(0, loose.gap_m + preloadM));
+          } else {
+            const across = new Vector3(index.normal[0] - thumb.normal[0], index.normal[2] - thumb.normal[2],
+              thumb.normal[1] - index.normal[1]);
+            requested = requested.clone().addScaledVector(across, (thumb.gap_m - index.gap_m) / across.lengthSq());
           }
         }
       }
       cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch,
-        { attitude: liftAttitude, precision, returnToGait: r.archetype_id === "g1" });
+        { attitude: liftAttitude, precision: seatPinch ? "carry" : precision,
+          positionToleranceM: seatPinch ? this.contacts.grasp.give / 64 : undefined,
+          returnToGait: r.archetype_id === "g1" });
     }
   }
   private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {
@@ -2523,6 +2530,7 @@ export class MealWorkcell {
       this.contacts.last?.contacts.length ?? 0,
       false,
       this.contacts.grasp.last,
+      this.options.controller.focal_robot,
     );
   }
   private canAdvanceHeat() {
@@ -2552,6 +2560,7 @@ export class MealWorkcell {
       this.contacts.last?.contacts.length ?? 0,
       true,
       this.contacts.grasp.last,
+      this.options.controller.focal_robot,
     );
     return change;
   }
@@ -2562,6 +2571,28 @@ export class MealWorkcell {
   equipmentState() {
     const batch = this.batch;
     return batch?.appliances?.snapshot(batch) ?? null;
+  }
+  /** Static gravity load of the carried produce about the actual index and thumb witnesses, in kitchen axes. */
+  trayGripFor(worker: string) {
+    const batch = this.batch, cad = this.options.cadFleet;
+    if (!batch || batch.lots.produce.holder !== worker || cad.visuals.get(worker)?.archetypeId !== "optimus" ||
+        !this.contacts.last?.agents.get(worker)?.carried.produce) return null;
+    const load = this.props.loadFor(batch, worker);
+    if (!load) return null;
+    const weightN = 9.80665 * load.kg, side = cad.saveWorkGrip(worker)?.hand === 1 ? "left" : "right";
+    const pads = this.contacts.grasp.pinchWitnesses(worker, "produce", cad, 0.008);
+    const reading = {worker, side, massKg: load.kg, weightN, indexGapM: pads?.index.gap_m ?? null,
+      thumbGapM: pads?.thumb.gap_m ?? null};
+    if (!pads || Math.max(pads.index.gap_m, pads.thumb.gap_m) > GRASP_SURFACE_TOLERANCE_M) {
+      return {...reading, gravityMomentNm: null, twistNm: null};
+    }
+    const a = pads.index.point, b = pads.thumb.point;
+    const [x, y] = kitchenFromThree(load.centre.x, load.centre.y, load.centre.z);
+    const tx = -weightN * (y - (a[1] + b[1]) / 2), ty = weightN * (x - (a[0] + b[0]) / 2);
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const span = Math.hypot(dx, dy, dz);
+    return {...reading, gravityMomentNm: Math.hypot(tx, ty),
+      twistNm: span > 0 ? Math.abs(tx * dx + ty * dy) / span : null};
   }
   snapshot() {
     if (!this.batch) return null;
@@ -2576,6 +2607,7 @@ export class MealWorkcell {
       completed: b.history.map((entry) => entry.id),
       finished: b.finished,
       graspContacts: [...this.contacts.grasp.audit.values()],
+      trayGrip: this.trayGripFor(this.options.controller.focal_robot),
       traffic: this.traffic?.snapshot(),
       releases: [...this.releasing.entries()].map(([id, r]) => ({
         id,

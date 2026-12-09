@@ -18,8 +18,8 @@ export const GRIP_ANCHORS = ["meal_grip", "meal_grip_cook", "pinch_grip_R", "gri
 export const PAD_GIVE_M = 0.002;
 /** The hand links a whole prop was exempted against before grasp contact: kept only where a grasp is not enforced. */
 export const LEGACY_HAND = /finger|thumb|jaw|gripper|palm|hand|index|middle|ring|pinky|little|^arm\.pad\./i;
-/** An overlap shallower than this (1 µm) is a touch, not a crossing. */
-const OVERLAP_M = 1e-6;
+/** Surface gaps and penetrations within 1 µm are indistinguishable from a touch. */
+export const GRASP_SURFACE_TOLERANCE_M = 1e-6;
 const staffHandLinks = handModel("p50").bones.map((b) => b.name);
 const workingIndex = ["index_02_R", "index_03_R"] as const;
 const controlIndex = ["index_01_R", ...workingIndex];
@@ -144,19 +144,28 @@ export class GraspContacts {
 
   /** The index and thumb must meet opposite sides of the same solid bar at the last accepted pose. */
   opposedPinch(worker: string, prop: string, fleet: GraspFleet): boolean {
-    if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return false;
+    return this.pinchWitnesses(worker, prop, fleet, GRASP_SURFACE_TOLERANCE_M) !== null;
+  }
+
+  /** Signed surface readings in the kitchen frame. A positive gap is still air between lining and steel. */
+  pinchWitnesses(worker: string, prop: string, fleet: GraspFleet, withinM: number): {index: ContactPoint; thumb: ContactPoint} | null {
+    if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return null;
     const hand = this.hand(worker, fleet);
-    if (hand.kind !== "optimus") return false;
+    if (hand.kind !== "optimus") return null;
     const handle = this.handleOf(prop);
-    if (!handle.length) return false;
+    if (!handle.length) return null;
     const contacts = (joint: string) => {
       const pad = hand.selectors.find(s => s.link === hand.side + joint);
-      return pad ? this.world.gapsBetween(pad, { agent: prop, shape: handle }, this.world.skin)
-        .filter(c => c.gap_m >= -this.give - OVERLAP_M) : [];
+      return pad ? this.world.gapsBetween(pad, { agent: prop, shape: handle }, withinM)
+        .filter(c => c.gap_m >= -this.give - GRASP_SURFACE_TOLERANCE_M) : [];
     };
-    const index = contacts(".hand.index.pip"), thumb = contacts(".hand.thumb.ip");
-    return index.some(a => thumb.some(b => a.b.shape === b.b.shape &&
-      a.normal[0] * b.normal[0] + a.normal[1] * b.normal[1] + a.normal[2] * b.normal[2] < -0.5));
+    const thumbs = contacts(".hand.thumb.ip");
+    for (const index of contacts(".hand.index.pip")) {
+      const thumb = thumbs.find(t => t.b.shape === index.b.shape &&
+        t.normal[0] * index.normal[0] + t.normal[1] * index.normal[1] + t.normal[2] * index.normal[2] < -0.5);
+      if (thumb) return {index, thumb};
+    }
+    return null;
   }
 
   /** The hand a worker holds with now: its active side's fingers and palm pad (or its jaw pads, or both hands). */
@@ -311,12 +320,12 @@ export class GraspContacts {
       audit.ticks++;
       const seen = new Set<GraspClass>();
       for (const contact of this.world.gapsBetween({ agent: p.worker }, { agent: p.prop }, 0)) {
-        if (!(contact.gap_m < -OVERLAP_M)) continue;
+        if (!(contact.gap_m < -GRASP_SURFACE_TOLERANCE_M)) continue;
         const byHand = p.hand.selectors.some((s) => covers(s, contact.a));
         const onHandle = contact.b.shape !== undefined && p.handles.includes(contact.b.shape);
         const kind: GraspClass = !byHand || !onHandle
           ? "forbidden"
-          : contact.gap_m >= -this.give - OVERLAP_M
+          : contact.gap_m >= -this.give - GRASP_SURFACE_TOLERANCE_M
           ? "pad-on-handle"
           : "past-give";
         const o: GraspOverlap = { worker: p.worker, prop: p.prop, held: p.held, enforced: p.enforced, kind, contact };

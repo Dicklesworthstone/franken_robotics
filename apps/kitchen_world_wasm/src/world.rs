@@ -1704,9 +1704,27 @@ impl World {
         self.compile()
     }
 
-    /// Joint names of an owner, one per link (`None` for its root and fixed links).
+    /// Joint names of an owner, one per link (`None` for its root; an imported fixed joint keeps its name).
     pub fn joint_names(&self, id: &str) -> R<Vec<Option<String>>> {
         Ok(self.owners[self.owner_index(id)?].joint_names.clone())
+    }
+
+    /// The joint behind each of an owner's configuration coordinates after its root, in [`Self::owner_state`] order:
+    /// one name per scalar joint (fixed joints have no coordinate).
+    pub fn owner_q_names(&mut self, id: &str) -> R<Vec<String>> {
+        self.compile()?;
+        let oi = self.owner_index(id)?;
+        let c = self.compiled.as_ref().expect("compiled");
+        let base = c.owner_link0[oi];
+        let owner = &self.owners[oi];
+        let mut out = Vec::new();
+        for li in 0..owner.links.len() {
+            let g = base + li;
+            if c.model.qpos_adr(g).is_some() && c.model.links()[g].joint().is_scalar() {
+                out.push(owner.joint_names.get(li).cloned().flatten().unwrap_or_default());
+            }
+        }
+        Ok(out)
     }
 
     /// The last step's contacts.

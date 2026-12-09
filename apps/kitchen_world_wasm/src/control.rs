@@ -397,6 +397,11 @@ pub struct Controller {
     grip_dofs: Vec<Vec<usize>>,
     hips: Vec<usize>,
     q_nom: Vec<f64>,
+    /// Angles a caller commands for named joints (an arm worked by the kitchen's task layer), by qpos address. They
+    /// replace the nominal posture for those joints and are tracked stiffly, through the robot's own dynamics.
+    posture_cmd: Vec<Option<f64>>,
+    /// Joint name to (qpos address, dof address, lower, upper limit), for [`Self::set_joint_posture`].
+    joint_index: Vec<(String, usize, usize, f64, f64)>,
     pub mass: f64,
     ground: f64,
     zc: f64,
@@ -659,6 +664,18 @@ impl Controller {
         }
         let nfeet = feet.len();
         let nhands = hands.len();
+        let joint_names = world.joint_names(id)?;
+        let mut joint_index = Vec::new();
+        for (li, l) in model.links().iter().enumerate() {
+            let (Some(d), Some(qa), true, Some(Some(name))) =
+                (model.dof_adr(li), model.qpos_adr(li), l.joint().is_scalar(), joint_names.get(li))
+            else {
+                continue;
+            };
+            let (lo, hi) = l.joint().limits().map_or((-f64::INFINITY, f64::INFINITY), |lim| (lim.lower(), lim.upper()));
+            joint_index.push((name.clone(), qa, d, lo, hi));
+        }
+        let posture_cmd = vec![None; q.len()];
         Ok(Self {
             id: id.to_owned(),
             kind,
@@ -677,6 +694,8 @@ impl Controller {
             grip_dofs,
             hips,
             q_nom,
+            posture_cmd,
+            joint_index,
             mass,
             ground,
             zc,
@@ -708,6 +727,44 @@ impl Controller {
         let slot = self.hand.get_mut(side).ok_or_else(|| WorldError(format!("{} has no hand {side}", self.id)))?;
         *slot = target;
         Ok(())
+    }
+
+    /// Command named joints to angles [rad] (`NaN` hands a joint back to its nominal posture). The angles are clamped to
+    /// the joints' limits and tracked by a stiff posture task in the QP, so the arm gets there with the robot's own
+    /// torques, inertia and contacts. Leg joints are the gait's and are refused, as are names the robot does not have.
+    pub fn set_joint_posture(&mut self, names: &[&str], q: &[f64]) -> R<()> {
+        if names.len() != q.len() {
+            return Err(WorldError(format!("{}: {} joint names for {} angles", self.id, names.len(), q.len())));
+        }
+        for (&name, &angle) in names.iter().zip(q) {
+            let &(_, qa, d, lo, hi) = self
+                .joint_index
+                .iter()
+                .find(|j| j.0 == name)
+                .ok_or_else(|| WorldError(format!("{} has no joint {name}", self.id)))?;
+            if self.feet_dofs().contains(&d) {
+                return Err(WorldError(format!("{}: {name} carries a foot; the gait drives it", self.id)));
+            }
+            self.posture_cmd[qa] = if angle.is_nan() { None } else { Some(angle.clamp(lo, hi)) };
+        }
+        Ok(())
+    }
+
+    /// Dofs on the path from the base to any foot.
+    fn feet_dofs(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        for f in &self.feet {
+            let mut li = Some(f.link);
+            while let Some(l) = li {
+                if let Some(d) = self.model.dof_adr(l) {
+                    if d >= 6 {
+                        out.push(d);
+                    }
+                }
+                li = self.model.links()[l].parent();
+            }
+        }
+        out
     }
 
     /// Close (`true`) or open a hand's fingers or the jaw.
@@ -1605,9 +1662,14 @@ impl Controller {
                     && ["shoulder", "elbow", "wrist", "forearm"].iter().any(|s| name.contains(s))
                     && (self.kind == Kind::Quadruped || name.contains(if side == 0 { "left" } else { "right" }))
             });
-            let w = if arm_driven { 0.05 } else if knee { 0.5 } else if leg { 0.02 } else { 2.0 };
             let mut row = vec![0.0; nv];
             row[d] = 1.0;
+            if let Some(target) = self.posture_cmd[qa] {
+                // A commanded arm joint: stiff tracking, about 7 Hz with near-critical damping.
+                tasks.push(row, 2000.0 * (target - q[qa]) - 80.0 * v[d], 20.0);
+                continue;
+            }
+            let w = if arm_driven { 0.05 } else if knee { 0.5 } else if leg { 0.02 } else { 2.0 };
             tasks.push(row, 40.0 * (self.q_nom[qa] - q[qa]) - 12.0 * v[d], w);
         }
 
@@ -1787,7 +1849,7 @@ impl Controller {
                 // present velocity forward, so it only resists the change in velocity the QP did not plan.
                 tau[d] += kd[d] * v[d];
             } else {
-                let mut target = self.q_nom[qa];
+                let mut target = self.posture_cmd[qa].unwrap_or(self.q_nom[qa]);
                 for (side, dofs) in self.grip_dofs.iter().enumerate() {
                     if dofs.contains(&d) && self.gripper_closed.get(side).copied().unwrap_or(false) {
                         target = 1.1;

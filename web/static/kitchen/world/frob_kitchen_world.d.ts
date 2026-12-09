@@ -100,6 +100,10 @@ export class KitchenWorld {
      */
     place_on(id: string, z: number, clearance: number): void;
     /**
+     * Remove a robot's controller (its servos keep their last targets).
+     */
+    remove_controller(robot: string): void;
+    /**
      * Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
      */
     set_base_command(robot: string, vx: number, vy: number, wz: number): void;
@@ -116,6 +120,11 @@ export class KitchenWorld {
      * `base_frame`) in the robot's heading frame at floor level.
      */
     set_hand_target(robot: string, side: number, px: number, py: number, pz: number, qw: number, qx: number, qy: number, qz: number, base_frame: boolean): void;
+    /**
+     * Command named joints (newline-separated names) to angles [rad]; `NaN` hands a joint back to the nominal posture.
+     * The robot's own torques track them (see `Controller::set_joint_posture`); leg joints are refused.
+     */
+    set_joint_posture(robot: string, names: string, q: Float64Array): void;
     /**
      * Servo targets and gains, in the body's local qpos and dof order.
      */
@@ -162,10 +171,12 @@ export interface InitOutput {
     readonly kitchenworld_narrowphase_error_count: (a: number) => number;
     readonly kitchenworld_new: (a: number, b: number, c: number, d: number) => number;
     readonly kitchenworld_place_on: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly kitchenworld_remove_controller: (a: number, b: number, c: number) => void;
     readonly kitchenworld_set_base_command: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly kitchenworld_set_feedforward: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_gripper: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_hand_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
+    readonly kitchenworld_set_joint_posture: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly kitchenworld_set_joint_targets: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly kitchenworld_set_payload: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_step: (a: number, b: number) => [number, number];

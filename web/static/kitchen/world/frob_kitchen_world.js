@@ -453,6 +453,15 @@ export class KitchenWorld {
         }
     }
     /**
+     * Remove a robot's controller (its servos keep their last targets).
+     * @param {string} robot
+     */
+    remove_controller(robot) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.kitchenworld_remove_controller(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
      * @param {string} robot
      * @param {number} vx
@@ -514,6 +523,25 @@ export class KitchenWorld {
         const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.kitchenworld_set_hand_target(this.__wbg_ptr, ptr0, len0, side, px, py, pz, qw, qx, qy, qz, base_frame);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Command named joints (newline-separated names) to angles [rad]; `NaN` hands a joint back to the nominal posture.
+     * The robot's own torques track them (see `Controller::set_joint_posture`); leg joints are refused.
+     * @param {string} robot
+     * @param {string} names
+     * @param {Float64Array} q
+     */
+    set_joint_posture(robot, names, q) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(names, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF64ToWasm0(q, wasm.__wbindgen_malloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_joint_posture(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }

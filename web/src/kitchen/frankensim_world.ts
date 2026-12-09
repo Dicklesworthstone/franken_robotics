@@ -37,6 +37,8 @@ export interface KitchenWorldHandle {
   body_q(id: string): Float64Array;
   body_v(id: string): Float64Array;
   joint_names(id: string): string[];
+  /** The joint behind each configuration coordinate after the root, in `body_q` order. */
+  body_q_names(id: string): string[];
   contacts(): Float64Array;
   link_contact_forces(): Float64Array;
   /** Whole-body control (the crate's `src/control.rs`). */
@@ -48,6 +50,10 @@ export interface KitchenWorldHandle {
     qz: number, baseFrame: boolean): void;
   clear_hand_target(robot: string, side: number): void;
   set_gripper(robot: string, side: number, closed: boolean): void;
+  /** Command named joints (newline-separated) to angles [rad], tracked by the robot's own torques; `NaN` releases one.
+   * Leg joints and unknown names are refused. */
+  set_joint_posture(robot: string, names: string, q: Float64Array): void;
+  remove_controller(robot: string): void;
   /** A load held in a hand [kg], for the controller's dynamics (pair with `grasp`). */
   set_payload(robot: string, side: number, mass: number): void;
   hand_link(robot: string, side: number): string;

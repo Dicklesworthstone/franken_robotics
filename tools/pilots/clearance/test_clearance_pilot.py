@@ -149,7 +149,138 @@ class ClearancePilotTests(unittest.TestCase):
         self.assertEqual(full["verdict"], "falsifier-rejected")
         self.assertEqual(full["total_false_witnesses"], 0)
         self.assertEqual(full["total_false_cuts"], 0)
+        self.assertEqual(full["total_unknown_oracles"], 0)
+        self.assertEqual(full["total_unverified_cuts"], 0)
         self.assertTrue(full["planted_wall_flipped"])
+        for case in full["cases"]:
+            self.assertIn(case["oracle_status"], ("passable", "impassable"), case["name"])
+            self.assertFalse(case["oracle_budget_exhausted"], case["name"])
+            if case["brute_force_passable"] is False:
+                self.assertTrue(case["oracle_exclusion_verified"], case["name"])
+                self.assertIsNotNone(case["oracle_certificate"], case["name"])
+
+    def test_budget_exhaustion_preserves_unknown(self) -> None:
+        from clearance_pilot import evaluate_case, home_plan_fixtures, lazy_brute_force_4x
+
+        h_bounds, h_obs, h_queries = home_plan_fixtures()
+        too_large = h_queries[2]
+        # Disabling exact cuts with a tiny expansion budget forces live frontiers at exhaustion.
+        exhausted = lazy_brute_force_4x(
+            bounds=h_bounds,
+            delta_m=0.0125,
+            headings=128,
+            length_m=too_large["length_m"],
+            width_m=too_large["width_m"],
+            obstacles=h_obs,
+            start=too_large["start"],
+            goal=too_large["goal"],
+            factor=4,
+            max_expansions=25,
+            use_exact_cuts=False,
+        )
+        self.assertIsNone(exhausted["passable"])
+        self.assertEqual(exhausted["status"], "unknown")
+        self.assertTrue(exhausted["budget_exhausted"])
+        self.assertFalse(exhausted["exclusion_verified"])
+
+        # evaluate_case must preserve unknown and mark cuts as unverified (never silently verified).
+        # At fine resolution (12.5 mm, 128 headings) this fixture classifies as "cut".
+        ev = evaluate_case(
+            name=too_large["name"],
+            fixture="home_plan",
+            bounds=h_bounds,
+            obstacles=h_obs,
+            length_m=too_large["length_m"],
+            width_m=too_large["width_m"],
+            start=too_large["start"],
+            goal=too_large["goal"],
+            resolutions=({"name": "fine", "delta_m": 0.0125, "headings": 128},),
+            bf_oracle=exhausted,
+        )
+        self.assertEqual(ev["per_resolution"][0]["verdict"], "cut")
+        self.assertIsNone(ev["brute_force_passable"])
+        self.assertEqual(ev["oracle_status"], "unknown")
+        self.assertTrue(ev["oracle_budget_exhausted"])
+        self.assertEqual(ev["unverified_cuts"], 1)
+
+        # Defense in depth: even a legacy dict {passable: False, budget_exhausted: True} stays unknown.
+        ev_legacy = evaluate_case(
+            name="door_cut_0.44m",
+            fixture="doorway",
+            bounds=(-0.75, -0.55, 0.75, 0.55),
+            obstacles=doorway_obstacles(0.44),
+            length_m=0.64,
+            width_m=0.48,
+            start=(-0.45, 0.0, 0.0),
+            goal=(0.45, 0.0, 0.0),
+            resolutions=({"name": "fine", "delta_m": 0.0125, "headings": 128},),
+            bf_oracle={"passable": False, "budget_exhausted": True},
+        )
+        self.assertEqual(ev_legacy["per_resolution"][0]["verdict"], "cut")
+        self.assertIsNone(ev_legacy["brute_force_passable"])
+        self.assertEqual(ev_legacy["oracle_status"], "unknown")
+        self.assertEqual(ev_legacy["unverified_cuts"], 1)
+
+        # With default exact cuts enabled, the registered case is proved impassable without exhausting.
+        proved = lazy_brute_force_4x(
+            bounds=h_bounds,
+            delta_m=0.0125,
+            headings=128,
+            length_m=too_large["length_m"],
+            width_m=too_large["width_m"],
+            obstacles=h_obs,
+            start=too_large["start"],
+            goal=too_large["goal"],
+            factor=4,
+        )
+        self.assertIs(proved["passable"], False)
+        self.assertEqual(proved["status"], "impassable")
+        self.assertEqual(proved["method"], "exact_2d_inscribed_disc_cut")
+        self.assertFalse(proved["budget_exhausted"])
+        self.assertTrue(proved["exclusion_verified"])
+        self.assertLessEqual(proved["exclusion_certificate"]["max_barrier_clearance_m"], -1e-12)
+        self.assertGreater(proved["exclusion_certificate"]["barrier_cells"], 0)
+
+    def test_exact_exclusion_negative_controls(self) -> None:
+        from clearance_pilot import verify_2d_inscribed_disc_cut, verify_4x_heading_slice_cut
+
+        # Tampered 2D barrier (marking a genuinely free doorway cell blocked) must be rejected.
+        xs = np.array([-0.45, 0.0, 0.45], dtype=np.float64)
+        ys = np.array([0.0], dtype=np.float64)
+        obs = doorway_obstacles(0.66)
+        fake_ok = np.array([[True], [False], [True]], dtype=bool)
+        self.assertIsNone(
+            verify_2d_inscribed_disc_cut(
+                xs=xs,
+                ys=ys,
+                obstacles=obs,
+                length_m=0.64,
+                width_m=0.48,
+                start_xy=[(0, 0)],
+                goal_xy=[(2, 0)],
+                ok_mask=fake_ok,
+            )
+        )
+
+        # Passable corner rectangle L=1.30 m cannot be separated by heading slices 64 and 320.
+        c_obs = corner_obstacles(0.90)
+        xs_c = -1.8 + (np.arange(224, dtype=np.float64) + 0.5) * 0.0125
+        ys_c = -0.1 + (np.arange(192, dtype=np.float64) + 0.5) * 0.0125
+        self.assertIsNone(
+            verify_4x_heading_slice_cut(
+                xs=xs_c,
+                ys=ys_c,
+                bf_delta_m=0.0125,
+                bf_headings=512,
+                obstacles=c_obs,
+                length_m=1.30,
+                width_m=0.60,
+                start_ks={0},
+                goal_ks={128},
+                k1=64,
+                k2=320,
+            )
+        )
 
 
 if __name__ == "__main__":

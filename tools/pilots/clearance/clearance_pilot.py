@@ -25,7 +25,6 @@ import platform
 import random
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -391,6 +390,299 @@ def classify_fixture(
     }
 
 
+def _point_to_aabb_dist(px: float, py: float, box: tuple[float, float, float, float]) -> float:
+    """Exact scalar Euclidean distance from (px, py) to closed AABB (negative if strictly inside)."""
+    ox0, oy0, ox1, oy1 = box
+    if ox0 <= px <= ox1 and oy0 <= py <= oy1:
+        return -min(px - ox0, ox1 - px, py - oy0, oy1 - py)
+    gx = max(ox0 - px, 0.0, px - ox1)
+    gy = max(oy0 - py, 0.0, py - oy1)
+    return math.hypot(gx, gy)
+
+
+def verify_2d_inscribed_disc_cut(
+    *,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    obstacles: list[tuple[float, float, float, float]],
+    length_m: float,
+    width_m: float,
+    start_xy: list[tuple[int, int]],
+    goal_xy: list[tuple[int, int]],
+    ok_mask: np.ndarray,
+    margin_eps: float = 1e-12,
+) -> dict[str, Any] | None:
+    """Independently verify that 2D inscribed-disc cells separate starts from goals on the 4x grid.
+
+    Every oriented L x W rectangle contains the closed disc of radius r_in = 0.5 * min(L, W)
+    around its centre for every heading psi. Any 6-connected SE(2) grid path projects to a
+    4-connected walk in (ix, iy). If no 4-connected component of `ok_mask` contains both a start
+    and a goal, and every 4-neighbor barrier cell bordering the isolated side has exact scalar
+    Euclidean distance <= r_in - margin_eps to some obstacle, no collision-free path exists on
+    the 4x SE(2) grid.
+    """
+    r_in = 0.5 * min(length_m, width_m)
+    if r_in <= margin_eps or not obstacles:
+        return None
+    struct = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
+    labeled, _ = ndimage.label(ok_mask, structure=struct)
+
+    start_labels = {int(labeled[ix, iy]) for ix, iy in start_xy if labeled[ix, iy] > 0}
+    goal_labels = {int(labeled[ix, iy]) for ix, iy in goal_xy if labeled[ix, iy] > 0}
+    if start_labels & goal_labels:
+        return None
+
+    # Independently verify blocked endpoints if any start/goal cell lies outside ok_mask.
+    for group_name, pts in (("start", start_xy), ("goal", goal_xy)):
+        if all(not ok_mask[ix, iy] for ix, iy in pts):
+            worst = -math.inf
+            for ix, iy in pts:
+                d_min = min(_point_to_aabb_dist(float(xs[ix]), float(ys[iy]), ob) for ob in obstacles)
+                if d_min > r_in - margin_eps:
+                    return None
+                worst = max(worst, d_min - r_in)
+            return {
+                "kind": "inscribed_disc_2d_cut",
+                "side": group_name,
+                "r_inscribed_m": round(r_in, 9),
+                "component_cells": 0,
+                "barrier_cells": len(pts),
+                "max_barrier_clearance_m": round(worst, 9),
+                "margin_eps_m": margin_eps,
+            }
+
+    # Pick the smaller isolated side so scalar barrier checking stays minimal and exhaustive.
+    start_comp = np.isin(labeled, list(start_labels))
+    goal_comp = np.isin(labeled, list(goal_labels))
+    start_count = int(np.count_nonzero(start_comp))
+    goal_count = int(np.count_nonzero(goal_comp))
+    if goal_count <= start_count:
+        side = "goal"
+        comp_mask = goal_comp
+        comp_count = goal_count
+        other_pts = start_xy
+    else:
+        side = "start"
+        comp_mask = start_comp
+        comp_count = start_count
+        other_pts = goal_xy
+
+    if any(bool(comp_mask[ix, iy]) for ix, iy in other_pts):
+        return None
+
+    dilated = ndimage.binary_dilation(comp_mask, structure=struct)
+    barrier_mask = dilated & (~comp_mask)
+    bx_idx, by_idx = np.nonzero(barrier_mask)
+    if len(bx_idx) == 0:
+        return None
+
+    worst_clearance = -math.inf
+    for ix_np, iy_np in zip(bx_idx.tolist(), by_idx.tolist()):
+        px = float(xs[ix_np])
+        py = float(ys[iy_np])
+        d_min = min(_point_to_aabb_dist(px, py, ob) for ob in obstacles)
+        if d_min > r_in - margin_eps:
+            return None
+        margin = d_min - r_in
+        if margin > worst_clearance:
+            worst_clearance = margin
+
+    return {
+        "kind": "inscribed_disc_2d_cut",
+        "side": side,
+        "r_inscribed_m": round(r_in, 9),
+        "component_cells": comp_count,
+        "barrier_cells": int(len(bx_idx)),
+        "max_barrier_clearance_m": round(worst_clearance, 9),
+        "margin_eps_m": margin_eps,
+    }
+
+
+def _heading_cycle_separated(
+    headings: int,
+    start_ks: set[int],
+    goal_ks: set[int],
+    cut_ks: tuple[int, int],
+) -> bool:
+    """Return True iff removing `cut_ks` disconnects `start_ks` from `goal_ks` on C_headings."""
+    k1, k2 = cut_ks
+    if k1 == k2 or not (0 <= k1 < headings and 0 <= k2 < headings):
+        return False
+    blocked = {k1, k2}
+    if (start_ks & blocked) or (goal_ks & blocked) or (start_ks & goal_ks):
+        return False
+    seen = set(start_ks)
+    q = deque(start_ks)
+    while q:
+        cur = q.popleft()
+        for nxt in ((cur + 1) % headings, (cur - 1) % headings):
+            if nxt in blocked or nxt in seen:
+                continue
+            if nxt in goal_ks:
+                return False
+            seen.add(nxt)
+            q.append(nxt)
+    return True
+
+
+def verify_4x_heading_slice_cut(
+    *,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    bf_delta_m: float,
+    bf_headings: int,
+    obstacles: list[tuple[float, float, float, float]],
+    length_m: float,
+    width_m: float,
+    start_ks: set[int],
+    goal_ks: set[int],
+    k1: int,
+    k2: int,
+    margin_eps: float = 1e-12,
+) -> dict[str, Any] | None:
+    """Independently verify that two exact 4x heading slices have zero free cells and separate S^1.
+
+    Every 6-connected SE(2) grid move changes ik by at most +-1 mod bf_headings. If removing
+    {k1, k2} disconnects start heading indices from goal heading indices on the heading cycle
+    AND every single (ix, iy) cell in slices k1 and k2 strictly penetrates at least one obstacle
+    by >= margin_eps (verified both by an independent 4-axis SAT mask over all nx*ny cells and
+    by scalar signed_polygon_distance at the maximum-clearance cell), no path exists on the 4x grid.
+    """
+    if not obstacles or not _heading_cycle_separated(bf_headings, start_ks, goal_ks, (k1, k2)):
+        return None
+    dpsi = (2.0 * math.pi) / float(bf_headings)
+    hl = 0.5 * length_m
+    hw = 0.5 * width_m
+    obs_polys = [rect_box_vertices(*ob) for ob in obstacles]
+    cx, cy = np.meshgrid(xs, ys, indexing="ij")
+    trans_4x = 0.5 * bf_delta_m * math.sqrt(2.0)
+
+    slice_reports = []
+    for k in (k1, k2):
+        psi = (k + 0.5) * dpsi
+        c = math.cos(psi)
+        s = math.sin(psi)
+        ac = abs(c)
+        as_ = abs(s)
+        rx = hl * ac + hw * as_
+        ry = hl * as_ + hw * ac
+
+        # Independent strict penetration depth over all (ix, iy) cells via direct 4-axis SAT.
+        max_pen = np.full(cx.shape, -np.inf, dtype=np.float64)
+        for ox0, oy0, ox1, oy1 in obstacles:
+            bcx = 0.5 * (ox0 + ox1)
+            bcy = 0.5 * (oy0 + oy1)
+            bhx = 0.5 * (ox1 - ox0)
+            bhy = 0.5 * (oy1 - oy0)
+            dx = np.abs(bcx - cx)
+            dy = np.abs(bcy - cy)
+            ox = (rx + bhx) - dx
+            oy = (ry + bhy) - dy
+            sdx = bcx - cx
+            sdy = bcy - cy
+            bu = np.abs(sdx * c + sdy * s)
+            bv = np.abs(-sdx * s + sdy * c)
+            ou = (hl + bhx * ac + bhy * as_) - bu
+            ov = (hw + bhx * as_ + bhy * ac) - bv
+            pen = np.minimum(np.minimum(ox, oy), np.minimum(ou, ov))
+            max_pen = np.maximum(max_pen, pen)
+
+        min_pen = float(np.min(max_pen))
+        if min_pen < margin_eps:
+            return None
+
+        # Cross-check the least-penetrating cell using pure-Python scalar signed_polygon_distance.
+        flat_idx = int(np.argmin(max_pen))
+        ix_w, iy_w = divmod(flat_idx, cx.shape[1])
+        poly = rectangle_vertices(float(xs[ix_w]), float(ys[iy_w]), psi, length_m, width_m)
+        scalar_c = min(signed_polygon_distance(poly, op) for op in obs_polys)
+        if scalar_c > -margin_eps or abs(scalar_c - (-min_pen)) > 1e-10:
+            return None
+
+        slice_reports.append(
+            {
+                "heading_index": int(k),
+                "psi_rad": round(psi, 9),
+                "cells_checked": int(cx.size),
+                "max_clearance_m": round(scalar_c, 9),
+                "continuous_xy_margin_m": round(scalar_c + trans_4x, 9),
+                "worst_cell": [int(ix_w), int(iy_w)],
+            }
+        )
+
+    return {
+        "kind": "empty_heading_slices_4x_cut",
+        "bf_headings": int(bf_headings),
+        "slices": slice_reports,
+        "margin_eps_m": margin_eps,
+    }
+
+
+def _find_heading_slice_cut(
+    *,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    bf_delta_m: float,
+    bf_headings: int,
+    obstacles: list[tuple[float, float, float, float]],
+    length_m: float,
+    width_m: float,
+    starts: list[tuple[int, int, int]],
+    goals: list[tuple[int, int, int]],
+    margin_eps: float = 1e-12,
+) -> dict[str, Any] | None:
+    """Search cyclic heading gaps between starts and goals for two empty 4x heading slices."""
+    start_ks = {c[2] for c in starts}
+    goal_ks = {c[2] for c in goals}
+    if not start_ks or not goal_ks or (start_ks & goal_ks):
+        return None
+    # Collect maximal empty cyclic runs between start_ks and goal_ks (simple case: 2 arcs).
+    if len(start_ks) != 1 or len(goal_ks) != 1:
+        return None
+    sk = next(iter(start_ks))
+    gk = next(iter(goal_ks))
+    fwd = [(sk + d) % bf_headings for d in range(1, (gk - sk) % bf_headings)]
+    bwd = [(gk + d) % bf_headings for d in range(1, (sk - gk) % bf_headings)]
+    if not fwd or not bwd:
+        return None
+
+    dpsi = (2.0 * math.pi) / float(bf_headings)
+
+    def pick_empty(arc: list[int]) -> int | None:
+        cands: list[int] = []
+        for frac in (0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875):
+            idx = arc[int(frac * len(arc))]
+            if idx not in cands:
+                cands.append(idx)
+        for k in cands:
+            psi = (k + 0.5) * dpsi
+            g = grid_clearance_against_rects(xs, ys, psi, length_m, width_m, obstacles)
+            if float(np.max(g)) <= -margin_eps:
+                return k
+        return None
+
+    k1 = pick_empty(fwd)
+    if k1 is None:
+        return None
+    k2 = pick_empty(bwd)
+    if k2 is None:
+        return None
+    return verify_4x_heading_slice_cut(
+        xs=xs,
+        ys=ys,
+        bf_delta_m=bf_delta_m,
+        bf_headings=bf_headings,
+        obstacles=obstacles,
+        length_m=length_m,
+        width_m=width_m,
+        start_ks=start_ks,
+        goal_ks=goal_ks,
+        k1=k1,
+        k2=k2,
+        margin_eps=margin_eps,
+    )
+
+
 def lazy_brute_force_4x(
     *,
     bounds: tuple[float, float, float, float],
@@ -402,8 +694,17 @@ def lazy_brute_force_4x(
     start: tuple[float, float, float | None],
     goal: tuple[float, float, float | None],
     factor: int = 4,
+    max_expansions: int = 400_000,
+    use_exact_cuts: bool = True,
 ) -> dict[str, Any]:
-    """Exact 4x-finer SE(2) grid collision search (bidirectional A* with lazy 2D slices)."""
+    """Exact 4x-finer SE(2) grid collision search with independently verified exclusion proofs.
+
+    Returns ``passable=True`` only when a collision-free 6-connected path is found on the 4x grid,
+    ``passable=False`` only when non-reachability is proved (blocked endpoint, frontier exhaustion,
+    independently verified 2D inscribed-disc cut, or independently verified empty heading-slice cut),
+    and ``passable=None`` (``status="unknown"``, ``budget_exhausted=True``) if the expansion budget
+    runs out with both frontiers still live and no verified exclusion.
+    """
     bf_delta = delta_m / float(factor)
     bf_headings = headings * factor
     xmin, ymin, xmax, ymax = bounds
@@ -455,9 +756,19 @@ def lazy_brute_force_4x(
     if not starts or not goals:
         return {
             "passable": False,
+            "status": "impassable",
+            "method": "blocked_endpoint",
             "visited_states": 0,
+            "expansions": 0,
             "bf_delta_m": bf_delta,
             "bf_headings": bf_headings,
+            "budget_exhausted": False,
+            "exclusion_verified": True,
+            "exclusion_certificate": {
+                "kind": "blocked_endpoint",
+                "free_starts": len(starts),
+                "free_goals": len(goals),
+            },
         }
 
     start_set = set(starts)
@@ -465,23 +776,56 @@ def lazy_brute_force_4x(
     if start_set & goal_set:
         return {
             "passable": True,
+            "status": "passable",
+            "method": "trivial_overlap",
             "visited_states": 1,
+            "expansions": 0,
             "bf_delta_m": bf_delta,
             "bf_headings": bf_headings,
+            "budget_exhausted": False,
+            "exclusion_verified": False,
         }
 
-    # Precompute 2D Euclidean free mask (center must lie outside all wall interiors, and
-    # inscribed disk radius hw must clear walls) to skip slice lookup on obvious blocked cells.
-    hw = 0.5 * width_m
+    # Precompute 2D Euclidean free mask (inscribed disc of radius 0.5 * min(L, W) must clear walls).
+    # Use an outward-safe tolerance (-1e-12 m) so `min_xy_ok` is a strict superset of free poses.
+    margin_eps = 1e-12
+    r_inscribed = 0.5 * min(length_m, width_m)
     min_xy_ok = np.ones((nx, ny), dtype=bool)
-    if hw > 0.0:
+    if r_inscribed > margin_eps:
         cx_arr, cy_arr = np.meshgrid(xs, ys, indexing="ij")
         for ox0, oy0, ox1, oy1 in obstacles:
             gx = np.maximum(np.maximum(ox0 - cx_arr, 0.0), cx_arr - ox1)
             gy = np.maximum(np.maximum(oy0 - cy_arr, 0.0), cy_arr - oy1)
             inside = (cx_arr >= ox0) & (cx_arr <= ox1) & (cy_arr >= oy0) & (cy_arr <= oy1)
             d_pt = np.where(inside, -1.0, np.hypot(gx, gy))
-            min_xy_ok &= d_pt > hw
+            min_xy_ok &= d_pt > (r_inscribed - margin_eps)
+        if use_exact_cuts:
+            start_xy = sorted({(c[0], c[1]) for c in starts})
+            goal_xy = sorted({(c[0], c[1]) for c in goals})
+            cert_2d = verify_2d_inscribed_disc_cut(
+                xs=xs,
+                ys=ys,
+                obstacles=obstacles,
+                length_m=length_m,
+                width_m=width_m,
+                start_xy=start_xy,
+                goal_xy=goal_xy,
+                ok_mask=min_xy_ok,
+                margin_eps=margin_eps,
+            )
+            if cert_2d is not None:
+                return {
+                    "passable": False,
+                    "status": "impassable",
+                    "method": "exact_2d_inscribed_disc_cut",
+                    "visited_states": 0,
+                    "expansions": 0,
+                    "bf_delta_m": bf_delta,
+                    "bf_headings": bf_headings,
+                    "budget_exhausted": False,
+                    "exclusion_verified": True,
+                    "exclusion_certificate": cert_2d,
+                }
 
     gx_mid = sum(c[0] for c in goals) / float(len(goals))
     gy_mid = sum(c[1] for c in goals) / float(len(goals))
@@ -541,7 +885,8 @@ def lazy_brute_force_4x(
     heapq.heapify(pq_f)
     heapq.heapify(pq_b)
 
-    max_expansions = 400_000
+    probe_before_hslice = 25_000
+    checked_hslice = False
     expansions = 0
     while pq_f and pq_b and expansions < max_expansions:
         # Always advance the smaller frontier (so small disconnected rooms empty immediately).
@@ -553,24 +898,70 @@ def lazy_brute_force_4x(
         if out is True:
             return {
                 "passable": True,
+                "status": "passable",
+                "method": "astar_path",
                 "visited_states": len(vis_f) + len(vis_b),
+                "expansions": expansions,
                 "bf_delta_m": bf_delta,
                 "bf_headings": bf_headings,
+                "budget_exhausted": False,
+                "exclusion_verified": False,
             }
         if not pq_f or not pq_b:
             return {
                 "passable": False,
+                "status": "impassable",
+                "method": "astar_frontier_exhausted",
                 "visited_states": len(vis_f) + len(vis_b),
+                "expansions": expansions,
                 "bf_delta_m": bf_delta,
                 "bf_headings": bf_headings,
+                "budget_exhausted": False,
+                "exclusion_verified": True,
+                "exclusion_certificate": {
+                    "kind": "astar_frontier_exhausted",
+                    "forward_visited": len(vis_f),
+                    "backward_visited": len(vis_b),
+                },
             }
+        if use_exact_cuts and not checked_hslice and expansions == probe_before_hslice:
+            checked_hslice = True
+            cert_h = _find_heading_slice_cut(
+                xs=xs,
+                ys=ys,
+                bf_delta_m=bf_delta,
+                bf_headings=bf_headings,
+                obstacles=obstacles,
+                length_m=length_m,
+                width_m=width_m,
+                starts=starts,
+                goals=goals,
+                margin_eps=margin_eps,
+            )
+            if cert_h is not None:
+                return {
+                    "passable": False,
+                    "status": "impassable",
+                    "method": "exact_4x_heading_slice_cut",
+                    "visited_states": len(vis_f) + len(vis_b),
+                    "expansions": expansions,
+                    "bf_delta_m": bf_delta,
+                    "bf_headings": bf_headings,
+                    "budget_exhausted": False,
+                    "exclusion_verified": True,
+                    "exclusion_certificate": cert_h,
+                }
 
     return {
-        "passable": False,
+        "passable": None,
+        "status": "unknown",
+        "method": "budget_exhausted",
         "visited_states": len(vis_f) + len(vis_b),
+        "expansions": expansions,
         "bf_delta_m": bf_delta,
         "bf_headings": bf_headings,
-        "budget_exhausted": expansions >= max_expansions,
+        "budget_exhausted": True,
+        "exclusion_verified": False,
     }
 
 
@@ -776,9 +1167,22 @@ def evaluate_case(
             factor=4,
         )
 
+    bf_budget_exhausted = bool(bf_oracle.get("budget_exhausted", False))
+    raw_passable = bf_oracle.get("passable")
+    if bf_budget_exhausted or raw_passable is None or bf_oracle.get("status") == "unknown":
+        bf_passable: bool | None = None
+        oracle_status = "unknown"
+    else:
+        bf_passable = bool(raw_passable)
+        oracle_status = "passable" if bf_passable else "impassable"
+    oracle_method = str(bf_oracle.get("method", "budget_exhausted" if oracle_status == "unknown" else "external"))
+    oracle_exclusion_verified = bool(bf_oracle.get("exclusion_verified", False)) if bf_passable is False else False
+    oracle_certificate = bf_oracle.get("exclusion_certificate") if bf_passable is False else None
+
     per_res = []
     false_witnesses_total = 0
     false_cuts_total = 0
+    unverified_cuts_total = 0
     first_offense = None
     for lat in resolutions:
         res = classify_fixture(
@@ -793,11 +1197,13 @@ def evaluate_case(
             variant=variant,
         )
         fw, bad_cfg = verify_witness_exact_collision_free(res, length_m, width_m, obstacles)
-        if res["verdict"] == "witness" and not bf_oracle["passable"] and fw == 0:
+        if res["verdict"] == "witness" and bf_passable is False and fw == 0:
             fw = 1
-        fc = 1 if (res["verdict"] == "cut" and bf_oracle["passable"]) else 0
+        fc = 1 if (res["verdict"] == "cut" and bf_passable is True) else 0
+        uc = 1 if (res["verdict"] == "cut" and bf_passable is None) else 0
         false_witnesses_total += fw
         false_cuts_total += fc
+        unverified_cuts_total += uc
         if first_offense is None and (fw > 0 or fc > 0):
             first_offense = {"fixture": name, "cfg": bad_cfg or list(start)}
         per_res.append(
@@ -809,6 +1215,8 @@ def evaluate_case(
                 "verdict": res["verdict"],
                 "false_witnesses": fw,
                 "false_cuts": fc,
+                "unverified_cuts": uc,
+                "oracle_status": oracle_status,
                 "inner_cells": res["inner_cells"],
                 "outer_cells": res["outer_cells"],
                 "total_cells": res["total_cells"],
@@ -819,16 +1227,21 @@ def evaluate_case(
         "fixture": fixture,
         "length_m": length_m,
         "width_m": width_m,
-        "brute_force_passable": bf_oracle["passable"],
+        "brute_force_passable": bf_passable,
+        "oracle_status": oracle_status,
+        "oracle_budget_exhausted": bf_budget_exhausted,
+        "oracle_method": oracle_method,
+        "oracle_exclusion_verified": oracle_exclusion_verified,
+        "oracle_certificate": oracle_certificate,
         "false_witnesses": false_witnesses_total,
         "false_cuts": false_cuts_total,
+        "unverified_cuts": unverified_cuts_total,
         "first_offense": first_offense,
         "per_resolution": per_res,
     }
 
 
 def run_pilot(variant: str = "none") -> dict[str, Any]:
-    t0 = time.monotonic()
     repo_root = Path(__file__).resolve().parents[3]
     proto_path = repo_root / PROTOCOL_REL
     proto_blake3 = f"blake3:{compute_blake3_hex(proto_path)}"
@@ -978,8 +1391,17 @@ def run_pilot(variant: str = "none") -> dict[str, Any]:
 
     total_fw = sum(c["false_witnesses"] for c in cases)
     total_fc = sum(c["false_cuts"] for c in cases)
+    total_unknown_oracles = sum(
+        1 for c in cases if c["oracle_status"] == "unknown" or c["oracle_budget_exhausted"]
+    )
+    total_unverified_cuts = sum(c["unverified_cuts"] for c in cases)
     falsifier_tripped = (total_fw > 0) or (total_fc > 0)
-    verdict = "falsifier-held" if falsifier_tripped else "falsifier-rejected"
+    if falsifier_tripped:
+        verdict = "falsifier-held"
+    elif total_unknown_oracles > 0 or total_unverified_cuts > 0:
+        verdict = "inconclusive"
+    else:
+        verdict = "falsifier-rejected"
 
     return {
         "schema": "frob.pilot.clearance/1",
@@ -992,6 +1414,8 @@ def run_pilot(variant: str = "none") -> dict[str, Any]:
         "verdict": verdict,
         "total_false_witnesses": total_fw,
         "total_false_cuts": total_fc,
+        "total_unknown_oracles": total_unknown_oracles,
+        "total_unverified_cuts": total_unverified_cuts,
         "planted_wall_open_verdict": gap_open["verdict"],
         "planted_wall_closed_verdict": gap_closed["verdict"],
         "planted_wall_flipped": planted_wall_flipped,

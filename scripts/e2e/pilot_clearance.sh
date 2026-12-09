@@ -71,18 +71,26 @@ frozen_m = re.search(r'frozen\s*=\s*"([^"]+)"', ptxt)
 seq_m = re.search(r'ledger_seq\s*=\s*"([^"]+)"', ptxt)
 assert frozen_m and seq_m and seq_m.group(1) == "0001", "registration ledger_seq must be 0001"
 
-res_m = re.search(r'\[\[pilot\.result\]\](.*)', block, re.S)
-if res_m:
-    rtxt = res_m.group(1)
-    r_b3 = re.search(r'protocol_blake3\s*=\s*"([^"]+)"', rtxt)
-    r_date = re.search(r'date\s*=\s*"([^"]+)"', rtxt)
-    r_seq = re.search(r'ledger_seq\s*=\s*"([^"]+)"', rtxt)
-    r_rec = re.search(r'receipt\s*=\s*"blake3:([0-9a-f]{64})"', rtxt)
-    assert r_b3 and r_b3.group(1) == actual_b3, "result protocol_blake3 mismatch"
-    assert r_date and r_date.group(1) >= frozen_m.group(1), "result predates registration frozen date"
-    assert r_seq and r_seq.group(1) > seq_m.group(1), "result ledger_seq does not follow registration"
-    assert r_rec, "committed receipt hash missing in pilot.result"
-    print(f"STATUS=WITH_RESULT RECEIPT={r_rec.group(1)} PROTO={actual_b3}")
+res_blocks = re.split(r'\n\[\[pilot\.result\]\]\s*\n', block)[1:]
+if res_blocks:
+    prev_seq = seq_m.group(1)
+    latest_rec = None
+    for idx, rtxt in enumerate(res_blocks):
+        r_b3 = re.search(r'protocol_blake3\s*=\s*"([^"]+)"', rtxt)
+        r_date = re.search(r'date\s*=\s*"([^"]+)"', rtxt)
+        r_seq = re.search(r'ledger_seq\s*=\s*"([^"]+)"', rtxt)
+        r_rec = re.search(r'receipt\s*=\s*"blake3:([0-9a-f]{64})"', rtxt)
+        assert r_b3 and r_b3.group(1) == actual_b3, f"result[{idx}] protocol_blake3 mismatch"
+        assert r_date and r_date.group(1) >= frozen_m.group(1), f"result[{idx}] predates registration frozen date"
+        assert r_seq and int(r_seq.group(1)) > int(prev_seq), f"result[{idx}] ledger_seq does not increase strictly"
+        assert r_rec, f"result[{idx}] committed receipt hash missing in pilot.result"
+        rec_file = repo / "receipts/pilots" / f"{r_rec.group(1)}.json"
+        assert rec_file.is_file(), f"result[{idx}] missing receipt file {rec_file}"
+        actual_rec = subprocess.check_output(["b3sum", "--no-names", str(rec_file)], text=True).strip()
+        assert actual_rec == r_rec.group(1), f"result[{idx}] receipt digest mismatch on disk"
+        prev_seq = r_seq.group(1)
+        latest_rec = r_rec.group(1)
+    print(f"STATUS=WITH_RESULT RESULTS={len(res_blocks)} RECEIPT={latest_rec} PROTO={actual_b3}")
 else:
     print(f"STATUS=REGISTERED_ONLY RECEIPT=none PROTO={actual_b3}")
 PY
@@ -129,10 +137,13 @@ expected_verdict = sys.argv[2]
 
 false_w = int(doc["total_false_witnesses"])
 false_c = int(doc["total_false_cuts"])
+unknown_o = int(doc["total_unknown_oracles"])
+unverified_c = int(doc["total_unverified_cuts"])
 unresolved = doc["home_unresolved_share"]
 print(
     f"PILOT_SUMMARY verdict={doc['verdict']} false_witnesses={false_w} "
-    f"false_cuts={false_c} unresolved_default={unresolved.get('default')} "
+    f"false_cuts={false_c} unknown_oracles={unknown_o} unverified_cuts={unverified_c} "
+    f"unresolved_default={unresolved.get('default')} "
     f"unresolved_fine={unresolved.get('fine')} planted_wall_flipped={doc['planted_wall_flipped']}"
 )
 for case in doc["cases"]:
@@ -140,14 +151,23 @@ for case in doc["cases"]:
         print(
             f"FIXTURE name={case['name']} lattice={pr['lattice']} band_m={pr['band_e_m']} "
             f"verdict={pr['verdict']} bf_passable={case['brute_force_passable']} "
+            f"oracle_status={case['oracle_status']} oracle_method={case['oracle_method']} "
             f"false_witnesses={pr['false_witnesses']} false_cuts={pr['false_cuts']} "
-            f"offense={case.get('first_offense')}"
+            f"unverified_cuts={pr['unverified_cuts']} offense={case.get('first_offense')}"
         )
 
 assert doc["planted_wall_flipped"] is True, "planted wall did not flip outer verdict"
 assert doc["verdict"] == expected_verdict, f"verdict mismatch: got {doc['verdict']} expected {expected_verdict}"
 if expected_verdict == "falsifier-rejected":
     assert false_w == 0 and false_c == 0, f"falsifier tripped: fw={false_w} fc={false_c}"
+    assert unknown_o == 0 and unverified_c == 0, (
+        f"incomplete oracle cannot justify falsifier-rejected: unknown={unknown_o} unverified_cuts={unverified_c}"
+    )
+    for case in doc["cases"]:
+        assert case["oracle_status"] in ("passable", "impassable"), f"unknown oracle for {case['name']}"
+        assert case["oracle_budget_exhausted"] is False, f"budget exhausted for {case['name']}"
+        if case["brute_force_passable"] is False:
+            assert case["oracle_exclusion_verified"] is True, f"unverified exclusion for {case['name']}"
 PY
 
 if [ "${ACTIVE_VARIANT}" = "omit_cell_error_e" ]; then

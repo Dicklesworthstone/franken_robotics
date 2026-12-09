@@ -15,7 +15,7 @@ import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } fr
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { SEPARATION_DOCK_M } from "./kitchen/meal_traffic";
-import { SpatialContactWorld, bodyLinkShapes, interpolatePose, poseFromThreeMatrix, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
+import { SpatialContactWorld, bodyLinkShapes, interpolatePose, kitchenLocalPoseFromThreeMatrix, poseFromThreeMatrix, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
@@ -67,6 +67,44 @@ async function fittedKitchen() {
   installEquipmentContacts(scene, model, hardware);
   return scene;
 }
+
+test("a loaded hotel can clear the range stockpot only after its rim opens the measured contact", async () => {
+  const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", directory)).arrayBuffer()});
+  const stations = mealStations(model.fixtures), batch = new KitchenMealService(stations, measureKitchenLab(thermal), "hybrid", "minestrone");
+  const props = await MealProps.load(stations, async id => (await loader.parseAsync(
+    await Bun.file(new URL("meal/" + id + ".glb", directory)).arrayBuffer(), "")).scene);
+  props.update(batch);
+  const hotel = visibleSolids(props.cargo.get("pasta-pan")!);
+  const pot = props.physical(batch).find(prop => prop.id === "stockpot-pasta")!.mesh;
+  const world = new SpatialContactWorld({skin_m: .0015});
+  world.registerAgent(vesselAgentDef("stockpot-pasta", [0, 0, 0], visibleSolids(pot)));
+  world.detachVessel("stockpot-pasta", kitchenLocalPoseFromThreeMatrix(pot.matrixWorld));
+  world.registerAgent(vesselAgentDef("hotel", [0, 0, 0], hotel));
+  const wall = world.fixtureSolids("vessel:stockpot-pasta").find(side => side.shape === 287)!;
+  const gap = (pose: RigidPose) => solidGap(hotel[2]!, pose, wall.solid, null).gap;
+  // Two successive targets from the full browser shift. The second endpoint
+  // clears the steel, but the rotation along the way would enter it.
+  const from: RigidPose = {p: [14.427563392, 8.909292846, .964049278],
+    q: [-.002525116, -.004832368, .000990436, .999984645]};
+  const up: RigidPose = {p: [14.420870124, 8.916992843, 1.004123735],
+    q: [-.023305410, -.040259646, .002940443, .998913096]};
+  const sweep = (to: RigidPose) => {
+    const motion = {from, to};
+    return world.resolve([{id: "hotel", root: motion, links: {body: motion}}]).agents.get("hotel")!;
+  };
+  expect(gap(from)).toBeCloseTo(.000420963, 7);
+  expect(gap(interpolatePose({from, to: up}, .1))).toBeCloseTo(-.000825950, 7);
+  expect(gap(up)).toBeGreaterThan(.034);
+  const blocked = sweep(up);
+  expect(blocked.fraction).toBe(0);
+  expect(blocked.contacts.some(c => c.a.shape === 2 && c.b.fixture === "vessel:stockpot-pasta" && c.b.shape === wall.shape)).toBe(true);
+  expect(sweep({p: up.p, q: from.q}).fraction).toBe(0);
+  expect(sweep({p: [from.p[0] - .07, from.p[1], from.p[2]], q: from.q}).fraction).toBe(0);
+  const away = sweep({p: [from.p[0] - .07, from.p[1] - .02, from.p[2]], q: from.q});
+  expect(away.fraction).toBe(1);
+  expect(gap(away.root)).toBeGreaterThan(.053);
+}, 45_000);
 
 test("the loaded hotel rim strikes the fitted cabinet door on the recorded aisle turn and can withdraw", async () => {
   const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});

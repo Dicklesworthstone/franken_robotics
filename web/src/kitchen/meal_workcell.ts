@@ -31,6 +31,7 @@ import {
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
 import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
+import { fittedRangeDeparture, type FittedCookware } from "./range_withdrawal";
 import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
   convexHull,
@@ -45,7 +46,7 @@ import {
 } from "./meal_traffic";
 import { ServiceContacts } from "./meal_contacts";
 import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M } from "./meal_grasp_contacts";
-import { kitchenFromThree } from "./spatial_contacts";
+import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix } from "./spatial_contacts";
 import { coldPickupStance } from "./cold_room_walls";
 import type { VegetableTransfer } from "./meal_pour";
 import { MealProps } from "./meal_props";
@@ -91,6 +92,9 @@ interface Withdrawal {
   steps: Vector3[];
   index: number;
   exit?: FloorPoint;
+  opening?: boolean;
+  blockedSince?: number;
+  retryAfter?: number;
   deliveryYaw?: number;
   warmerApproach?: WarmerApproach;
   placingOnPass?: boolean;
@@ -641,13 +645,13 @@ export class MealWorkcell {
   }
   private parkedCookware(carried: string, bottom: number, top: number,
     fixtures = Array.from(this.props.cargo.keys(), key => "vessel:" + key)) {
-    const cookware: KitchenAabb[] = [];
+    const cookware: FittedCookware[] = [];
     for (const id of fixtures) {
       if (id === "vessel:" + carried || !id.startsWith("vessel:")) continue;
-      for (const {aabb} of this.contacts.world.fixtureSolids(id)) {
+      for (const {aabb, solid} of this.contacts.world.fixtureSolids(id)) {
         const [x0, y0, z0, x1, y1, z1] = aabb;
         if (z1! < bottom || z0! > top) continue;
-        cookware.push({id, min_m: [x0!, y0!, z0!], max_m: [x1!, y1!, z1!]});
+        cookware.push({id, solid, min_m: [x0!, y0!, z0!], max_m: [x1!, y1!, z1!]});
       }
     }
     return cookware;
@@ -772,6 +776,28 @@ export class MealWorkcell {
       // Keep the settled wrist facing the range until the feet have completed
       // the narrow passage between the bean carrier and the stockpot.
       const toleranceM = backingFromRange ? .025 : .035;
+      const now = this.batch!.elapsedS;
+      if (backingFromRange && motion.exit) {
+        const accepted = this.contacts.last?.agents.get(id);
+        const hit = accepted && accepted.fraction < .02 && accepted.contacts.some(c =>
+          !c.compliant && c.a.agent === cargo && c.b.fixture?.startsWith("vessel:") && Math.abs(c.normal[2]) < .75);
+        if (!hit) motion.blockedSince = undefined;
+        else if (now - (motion.blockedSince ??= now) >= .25) {
+          // After a loaded rim is stopped, its planned approach no longer describes the measured
+          // hardware. Preserve the accepted wrist while the feet step off the stopped surface.
+          const cad = this.options.cadFleet, vis = cad.visuals.get(id);
+          if (vis && motion.liftAttitude && cad.readToolFrame(id, this.at, motion.liftAttitude)) {
+            this.carryLocal.set(id, vis.container.worldToLocal(this.at.clone()));
+          }
+          const robot = this.options.controller.robots.find(r => r.id === id);
+          if (robot) motion.yaw = robot.yaw_rad;
+          motion.exit = undefined;
+          motion.opening = true;
+          motion.blockedSince = undefined;
+          this.options.controller.setTaskPath(id, [[...worker.position, 0]], "Hold the stopped pan",
+            {yaw: motion.yaw, toleranceM: .005, faceDockOnApproach: true});
+        }
+      }
       if (!motion.exit) {
         if (worker.role === "cook" && motion.source === "board") {
           motion.exit = this.retreatFromStation(worker, motion.stance, motion.yaw);
@@ -788,13 +814,26 @@ export class MealWorkcell {
           }
         }
         if (backingFromRange) {
-          const box = new Box3().setFromObject(this.props.cargo.get(cargo)!, true);
+          if ((motion.retryAfter ?? 0) > now) return true;
+          const pan = this.props.cargo.get(cargo)!;
+          const box = new Box3().setFromObject(pan, true);
           const load: KitchenAabb = {id: cargo, min_m: [box.min.x, -box.max.z, box.min.y],
             max_m: [box.max.x, -box.min.z, box.max.y]};
           const parked = this.parkedCookware(cargo, box.min.y - toleranceM, box.max.y + toleranceM,
             this.contacts.world.fixtureIds());
-          motion.exit = loadedRangeExit(motion.stance, motion.yaw, backsteps, load, parked, toleranceM, this.walkMap);
-          if (!motion.exit) return true;
+          const stance = worker.position;
+          if (!motion.opening) motion.exit = loadedRangeExit(stance, motion.yaw, backsteps, load, parked, toleranceM, this.walkMap);
+          if (!motion.exit) {
+            motion.exit = fittedRangeDeparture({stance, yaw: motion.yaw, load, pose: kitchenLocalPoseFromThreeMatrix(pan.matrixWorld),
+              parts: this.contacts.world.agentSolids(cargo).map(s => s.solid), parked, tolerance: toleranceM,
+              floor: this.walkMap, skinM: this.contacts.world.skin});
+            if (!motion.exit) {
+              motion.retryAfter = now + .25;
+              return true;
+            }
+            motion.opening = true;
+          }
+          motion.retryAfter = undefined;
         }
         for (const distance of backsteps) {
           if (motion.exit) break;
@@ -835,11 +874,18 @@ export class MealWorkcell {
           });
         } else {this.options.controller.setTaskPath(id, [[x, y, 0]], "Clear the shelf", {
             yaw: motion.yaw,
-            toleranceM,
+            toleranceM: motion.opening ? .005 : toleranceM,
             faceDockOnApproach: backingFromRange,
           });}
       }
-      if (Math.hypot(worker.position[0] - motion.exit[0], worker.position[1] - motion.exit[1]) > (backingFromRange ? toleranceM : .055)) {
+      const arrival = motion.opening ? .005 : backingFromRange ? toleranceM : .055;
+      if (Math.hypot(worker.position[0] - motion.exit[0], worker.position[1] - motion.exit[1]) > arrival) {
+        return true;
+      }
+      if (motion.opening) {
+        motion.exit = undefined;
+        motion.opening = false;
+        motion.blockedSince = undefined;
         return true;
       }
       motion.cleared = true;
@@ -1572,6 +1618,8 @@ export class MealWorkcell {
       this.walkMap.clear(worker.position, point);
     let route = passStep ? [point] : this.path(worker.position, point, worker);
     const panPickup = worker.archetype === "optimus" && assignment?.id === "pasta-pass" && assignment.phase === "collect";
+    const loadedPass = pastaHotel && assignment?.phase === "deliver" && assignment.station === "pass" && !loadMotion?.placingOnPass;
+    const passTurn = loadedPass ? this.passAisles?.backFromRack(point) : undefined;
     const robot = panPickup && ctrl.robots.find(r => r.id === worker.id);
     const turnBeforeRange = robot && yaw !== undefined && Math.cos(robot.yaw_rad - yaw) < Math.cos(.08);
     if (
@@ -1600,6 +1648,16 @@ export class MealWorkcell {
       }
     }
     const trafficVia = decision?.toGoal ? decision.via : [];
+    let passApproach: FloorPoint[] | undefined;
+    if (passTurn) {
+      // Turn between the two table rows before advancing toward the pass. Allow the apron
+      // waypoint's 35 mm error around the floor solver's full rotating chassis.
+      const body = ARCHETYPE_CATALOG.optimus!;
+      const radius = Math.hypot(body.hull_half_len_m, body.hull_half_wid_m) + .035;
+      if (this.walkMap.clear(passTurn, passTurn, {halfX: radius, halfY: radius}) && this.walkMap.clear(passTurn, point)) {
+        passApproach = this.path(trafficVia.at(-1) ?? worker.position, passTurn, worker);
+      }
+    }
     const aroundCrew = (from: FloorPoint, to: FloorPoint) =>
       this.routeAroundCrew({ ...worker, position: from }, this.path(from, to, worker));
     const toLadle = cook && liftServiceLadle ? this.passAisles?.rackRoute(worker.position, point) : undefined;
@@ -1636,6 +1694,8 @@ export class MealWorkcell {
       const inLine = dx * Math.cos(yaw) + dy * Math.sin(yaw) >= -0.03 &&
         Math.abs(-dx * Math.sin(yaw) + dy * Math.cos(yaw)) < 0.035;
       route = inLine ? [point] : [entry, point];
+    } else if (passApproach?.length) {
+      route = [...trafficVia, ...passApproach, point];
     } else if (departure) {
       if (!departure.length) return;
       route = trafficVia.length ? [...departure, ...trafficVia.slice(1), point] : departure;
@@ -1827,7 +1887,7 @@ export class MealWorkcell {
           assignment && yaw !== undefined
             ? {
               yaw,
-              faceDockOnApproach: panPickup ? "at-apron" : faceOven,
+              faceDockOnApproach: panPickup || passApproach?.length ? "at-apron" : faceOven,
               toleranceM: valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
                   this.coldPickup(assignment) || (worker.archetype === "optimus" && assignment.id === "pasta-pass") ||
                   (worker.role === "humanoid" && assignment.phase === "deliver")

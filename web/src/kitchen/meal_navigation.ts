@@ -22,7 +22,7 @@ export function rangeTurnApron(nominal: FloorPoint, stance: FloorPoint, yaw: num
 }
 
 /** Sweep the lifted cargo bounds through a translation, optionally including the controller's tracking allowance. */
-function crossesCookware(load: KitchenAabb, box: KitchenAabb, dx: number, dy: number, start: number, pad: number) {
+export function crossesCookware(load: KitchenAabb, box: KitchenAabb, dx: number, dy: number, start: number, pad: number) {
   if (load.max_m[2] + pad < box.min_m[2] || load.min_m[2] - pad > box.max_m[2]) return false;
   let enter = start, leave = 1;
   for (const axis of [0, 1] as const) {

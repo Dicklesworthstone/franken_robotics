@@ -623,6 +623,83 @@ test("the docked Optimus seizes the drained pasta hotel with opposing fingertips
   cell.dispose();
 }, 65_000);
 
+test("the loaded Optimus steps off the stockpot and sets its pasta on the steel pass", async () => {
+  const {cell, batch, controller, cadFleet, contacts, robot, pan, lot, localProps} = await pickUpSupportedPasta(true);
+  const id = robot.id, cargo = "pasta-pan", table = "fx_preptable_prep_4";
+  const hand = new Vector3(), wrist = new Quaternion();
+  expect(cadFleet.readToolFrame(id, hand, wrist)).toBe(true);
+  const handInPan = pan.worldToLocal(hand.clone());
+  const wristInPan = pan.getWorldQuaternion(new Quaternion()).invert().multiply(wrist);
+  const pickup = cadFleet.saveWorkGrip(id)!;
+  // The 30 Hz browser stopped here at tick 41187. Use its legs, load and goal;
+  // the working hand comes from the supported pickup above.
+  const steel: RigidPose = {p: [14.416443927, 8.904032841, .968286777],
+    q: [-.001464328966, -.004579644886, .017062381294, .999842866524]};
+  const goal: Vec3 = [13.317661928, 8.815775906, 0];
+  robot.pose = {t: [13.736143221, 8.675769808, -.000158157],
+    q: [-.001131432415, .003078696811, -.000669277508, .999994396761]};
+  robot.roll_rad = -.002267018; robot.pitch_rad = .006155884; robot.yaw_rad = -.001345540;
+  robot.linear_vel_mps = [0, 0, 0]; robot.angular_vel_rps = [0, 0, 0];
+  Object.assign(robot.joints, {mech_clock_s: 545.735421297, gait_phase: 3428.956780699,
+    gait_blend: 1, waist_yaw_rad: -.001791832, mast_yaw_rad: .000508322, mast_pitch_rad: -.001470136,
+    leg_angles_rad: {
+      "left.hip.yaw": .000927761, "left.hip.roll": .034671613, "left.hip.pitch": .153883176,
+      "left.knee": -.594061751, "left.ankle.pitch": .440178836, "left.ankle.roll": -.034671786,
+      "right.hip.yaw": -.001300320, "right.hip.roll": -.057280859, "right.hip.pitch": .405398426,
+      "right.knee": -.590374795, "right.ankle.pitch": .178033476, "right.ankle.roll": .057281018}});
+  controller.tick = 41187; controller.sim_time_s = controller.tick * STEP_S;
+  let packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  localProps.accept(cargo, steel);
+  const target = pan.localToWorld(handInPan), attitude = pan.getWorldQuaternion(new Quaternion()).multiply(wristInPan);
+  for (let i = 0; i < 60; i++) {
+    cadFleet.setWorkTarget(id, target, .024, STEP_S, pickup.waistPitch,
+      {precision: "carry", attitude, positionToleranceM: 1e-7});
+    cadFleet.readToolFrame(id, hand, wrist);
+    if (hand.distanceTo(target) < 1e-7 && wrist.angleTo(attitude) < 1e-6) break;
+  }
+  expect(hand.distanceTo(target)).toBeLessThan(1e-5);
+  expect(wrist.angleTo(attitude)).toBeLessThan(1e-4);
+  expect(cadFleet.saveWorkGrip(id)!.angles[1]!.slice(7)).toEqual(pickup.angles[1]!.slice(7));
+  contacts.reset();
+  contacts.resolve(cadFleet, packet, packet, [], p => cadFleet.sync(p.robots, id, null, false),
+    localProps.physical(batch), new Map([[id, cargo]]), STEP_S, []);
+  const pinch = contacts.grasp.pinchWitnesses(id, cargo, cadFleet, GRASP_SURFACE_TOLERANCE_M)!;
+  expect(pinch.index.gap_m).toBeLessThan(0); expect(pinch.thumb.gap_m).toBeLessThan(0);
+  const stockpot = contacts.world.fixtureSolids("vessel:stockpot-pasta").find(s => s.shape === 288)!;
+  expect(solidGap(visibleSolids(pan)[2]!, steel, stockpot.solid, null).gap).toBeCloseTo(.000748339, 8);
+  cell["carryLocal"].set(id, cadFleet.visuals.get(id)!.container.worldToLocal(hand.clone()));
+  cell["withdrawals"].set(id, {job: "pasta-pass", source: "pasta", stance: [robot.pose.t[0], robot.pose.t[1]],
+    yaw: 0, steps: [], index: 0, cleared: false, liftAttitude: wrist.clone(), exit: [goal[0], goal[1]]});
+  controller.setTaskPath(id, [goal], "Clear the shelf", {yaw: 0, toleranceM: .025, faceDockOnApproach: true});
+  const [startX, startY] = robot.pose.t;
+  let refusedAtPot = false, steppedOff = false, clearedRange = false, landedWhileHeld = false;
+  for (let i = 0; i < 1800 && lot.holder === id; i++) {
+    cell.beforeStep(STEP_S, packet); packet = controller.step(STEP_S, idleCamera); cell.afterStep(packet);
+    if (!clearedRange) {
+      const motion = contacts.last!.agents.get(id)!;
+      refusedAtPot ||= motion.fraction === 0 && motion.contacts.some(c => c.a.agent === cargo && c.a.shape === 2 &&
+        c.b.fixture === "vessel:stockpot-pasta" && c.b.shape === 288);
+      steppedOff ||= refusedAtPot && Math.abs(robot.pose.t[0] - startX) < .025 && robot.pose.t[1] < startY - .025;
+      clearedRange = steppedOff && robot.pose.t[0] < startX - .30;
+      for (const fixture of ["vessel:stockpot-pasta", "vessel:beans"]) {
+        const hits = contacts.world.gapsBetween({agent: cargo}, {fixture}, .002);
+        expect(hits.every(c => c.gap_m >= -1e-8)).toBe(true);
+      }
+    }
+    if (lot.holder === id) {
+      expect(contacts.grasp.opposedPinch(id, cargo, cadFleet)).toBe(true);
+      expect(packet.robots[0]!.payload?.mass_kg).toBeCloseTo(2.610408291, 7);
+      landedWhileHeld ||= contacts.supportsPlacement(cargo, id, "preptable-prep-4");
+    }
+  }
+  expect(refusedAtPot).toBe(true); expect(steppedOff).toBe(true); expect(clearedRange).toBe(true);
+  expect(landedWhileHeld).toBe(true); expect(lot.holder).toBeNull();
+  expect(batch.completed.has("pasta-pass")).toBe(true); expect(lot.kg).toBeCloseTo(1.790408291, 7);
+  expect(contacts.world.restingSupport(cargo, null, table, .002, .88)?.b.node).toBe(table);
+  cell.dispose();
+}, 90_000);
+
 test("the old loaded reach would push the fitted left shoulder into the waist housing", () => {
   const id = "optimus-01", waist = "waist.pitch", shoulder = "left.shoulder.roll";
   const body = articulatedRobotDef(id, makers.optimus!().links);

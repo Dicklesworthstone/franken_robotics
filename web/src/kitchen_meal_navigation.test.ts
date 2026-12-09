@@ -193,9 +193,15 @@ test("a released traffic reservation resumes the loaded aisle and a cook still o
   cell["direct"](worker, job);
   expect(cell["traffic"]!.current(id)?.state).toBe("go");
   const goal: FloorPoint = [robot.goal_pos_m[0], robot.goal_pos_m[1]];
-  const loaded = cell["path"](start, goal, worker);
+  // Traffic releases the loaded aisle. Its last turn is on the surveyed centreline
+  // between the tables, so the carrier can square its chassis before docking.
+  const aisle = servingPassAisles(room.static_aabbs, stations.pass.fixture, stations.board.fixture)!;
+  const turn = aisle.backFromRack(goal)!;
+  expect(turn).toEqual([goal[0], 13.048]);
+  const loaded = [...cell["path"](start, turn, worker), goal];
   const cut = cell["routeAroundCrew"](worker, loaded);
   expect(loaded[0]![0]).toBeCloseTo(11.70, 5);
+  expect(loaded[1]).toEqual([loaded[0]![0], 11.3]);
   expect(cut[1]![0]).toBeCloseTo(12.10, 5);
   expect(cut[1]![1]).toBeCloseTo(10.50, 5);
   expect(robot.active_path.map(([x, y]) => [x, y])).toEqual(loaded);
@@ -693,6 +699,39 @@ for (const [radius, height] of [[0.27, 1.60], [0.32, 1.74]] as const) {
     expect(map.route([1, 2], docks[0]![1].approach)).toEqual([]); // Inside the walk-in shell.
   });
 }
+
+test("the loaded Optimus turns between the prep tables before docking at the pasta pass", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const stations = mealStations(model.fixtures);
+  const aisles = servingPassAisles(room.static_aabbs, stations.pass.fixture, stations.board.fixture)!;
+  const table = room.static_aabbs.find(box => box.id === stations.pass.fixture)!;
+  // Accepted chassis and payload centre from the stalled cold browser shift.
+  const stance: FloorPoint = [5.881461723, 13.157620754], yaw = 2.342818861;
+  const dock: FloorPoint = [5.891, 13.221500006], centre = aisles.backFromRack(dock)!;
+  expect(centre[1]).toBeLessThan(dock[1]);
+
+  function drive(route: FloorPoint[]) {
+    const fleet = new CommissaryFleetController(room, "service");
+    const robot = fleet.robots.find(r => r.archetype_id === "optimus")!;
+    robot.pose = {t: [...stance, -.018], q: quatFromRpy(0, 0, yaw)};
+    robot.yaw_rad = yaw;
+    fleet.setPayload(robot.id, 2.610408291, [.682886790, .188448619, 1.058757078]);
+    fleet.setTaskPath(robot.id, route.map(([x, y]) => [x, y, 0]), "Deliver pasta",
+      {yaw: stations.pass.yaw, toleranceM: .008, faceDockOnApproach: "at-apron"});
+    let packet = fleet.snapshot();
+    for (let tick = 0; tick < 300 && !fleet.isTaskDocked(robot.id); tick++) packet = fleet.step(1/30, idleCamera);
+    expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+    return {robot, arrived: fleet.isTaskDocked(robot.id)};
+  }
+  const stuck = drive([dock]);
+  expect(stuck.arrived).toBe(false);
+  expect(stuck.robot.mechanics.contact.bumper_force_n).toBeGreaterThan(300);
+  expect(stuck.robot.contact_point_world_m?.[1]).toBeCloseTo(table.min_m[1], 3);
+  const turned = drive([centre, dock]);
+  expect(turned.arrived).toBe(true);
+  expect(turned.robot.mechanics.contact.bumper_force_n).toBe(0);
+  expect(Math.hypot(turned.robot.pose.t[0] - dock[0], turned.robot.pose.t[1] - dock[1])).toBeLessThan(.008);
+});
 
 test("the released Optimus steps away from the pass without driving its back into the opposite prep table", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();

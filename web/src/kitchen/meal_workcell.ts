@@ -115,6 +115,8 @@ const gestures: Record<string, StaffGesture> = {
   "broccoli-serve": "ladle",
   "lemon-wash": "wash",
 };
+// In the bean tray's local frame, this line clears the outboard weld through the opening in the glove.
+const beanHandleOut = new Vector3(.40,.21,.89);
 const chefs = [
   { id: "chef-prep", preset: "p50", x: 3.88, y: 13.05, yaw: 0 },
   { id: "chef-line", preset: "p95", x: 13.82, y: 9.78, yaw: 0 },
@@ -1192,10 +1194,12 @@ export class MealWorkcell {
         fromLoad.y = 0;
         if (fromLoad.lengthSq() > 0.0004) out.copy(fromLoad).normalize();
       }
-      if (worker.role === "cook" && cargo === "produce" && load) {
+      if (worker.role === "cook" && isCookPinchTray(cargo) && load) {
         // Draw the pinched fingers off the free end without pushing the index
-        // across it. The bin is already bearing on the rack or dish table.
-        out.set(-.44,.23,.866).normalize().applyQuaternion(load.getWorldQuaternion(new Quaternion()));
+        // across it. The tray is already bearing on its assigned steel surface.
+        if (cargo === "beans") out.copy(beanHandleOut);
+        else out.set(-.44,.23,.866);
+        out.normalize().applyQuaternion(load.getWorldQuaternion(new Quaternion()));
         release.target = this.at.clone().addScaledVector(out,.16);
       } else if (worker.role === "cook" && release.job === "soup-pass") {
         // The two hands hold opposite steel lips. Raise each vertically before backing away.
@@ -2063,7 +2067,7 @@ export class MealWorkcell {
         // descent drives a finger into the steel before the thumb can seat.
         const id = b.cargo(assignment.id)!;
         const tray = this.props.cargo.get(id)!;
-        const out = id === "beans" ? new Vector3(.40,.21,.89) : new Vector3(-.22,.28,.94);
+        const out = id === "beans" ? beanHandleOut.clone() : new Vector3(-.22,.28,.94);
         out.normalize().applyQuaternion(tray.getWorldQuaternion(new Quaternion()));
         if (stage.step === 0) {
           // Raise the empty hand in the aisle first, before reaching over the board or rack.

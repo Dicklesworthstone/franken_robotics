@@ -168,7 +168,7 @@ const pantryTrips = ([
   { job: "dry", prop: "dry-pasta", station: "pasta" },
 ] as const).filter(p => values.opening === "storage" && (values.job === p.job || values.complete)).map(p => ({
   ...p, start: props.cargo.get(p.prop)!.getWorldPosition(new Vector3()),
-  worker: "", heldTicks: 0, opposedTicks: 0, pickupGapM: Infinity, travelM: 0, neighborContacts: 0,
+  worker: "", heldTicks: 0, opposedTicks: 0, handClear: false, pickupGapM: Infinity, travelM: 0, neighborContacts: 0,
   support: undefined as {node: string | undefined; normalZ: number; gapM: number} | undefined,
 }));
 const controls = (["board-setup", "water", "wash"] as const)
@@ -575,6 +575,12 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       if (c.released || !c.worker || !witness.completed.includes(c.job) || witness.releases.some(r => r.object === c.prop)) continue;
       c.released = contacts.world.gapsBetween({agent:c.worker}, {agent:c.prop}, .01).length === 0;
     }
+    for (const trip of pantryTrips) {
+      if (trip.prop === "beans" && !trip.handClear && trip.support && !cadFleet.visuals.has(trip.worker) &&
+          !witness.releases.some(r => r.id === trip.worker && r.object === trip.prop)) {
+        trip.handClear = contacts.world.gapsBetween({agent: trip.worker}, {agent: trip.prop}, .012).length === 0;
+      }
+    }
     for (const trip of trips) {
       if (!trip.heldTicks || trip.support) continue;
       const lot = witness.lots[trip.pan];
@@ -646,6 +652,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) && controls.every(c => c.released) &&
       (values.job !== "produce" || !checkProduce || produceTrip.sinkSupport) &&
       (values.job !== "wash" || !checkRinse || washed.returned) &&
+      (values.job !== "beans" || pantryTrips.every(t => cadFleet.visuals.has(t.worker) || t.handClear)) &&
       (!checkBoard || boardTrip.support && !witness.releases.some(r => r.id === boardTrip.worker && r.object === "produce")) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
       (values.job !== "return-veg-tray" || emptyReturn.handClear &&
@@ -788,6 +795,7 @@ for (const trip of pantryTrips) {
   assert(final.history.some(h => h.id === trip.job && h.worker === trip.worker));
   assert.equal(trip.neighborContacts, 0, "Lowering the tray must clear the neighboring pasta hotel's rolled rim");
   if (trip.prop === "beans" && !cadFleet.visuals.has(trip.worker)) {
+    assert(trip.handClear, "The empty hand must clear the supported bean tray after its pantry trip");
     const grasp = final.graspContacts.find(pair => pair.worker === trip.worker && pair.prop === trip.prop);
     assert(grasp?.enforced, "The cook's hand and the bean carrier must both use fitted contact geometry");
     assert.equal(trip.opposedTicks, trip.heldTicks, "The cook must retain the loaded bean bail on both pads");

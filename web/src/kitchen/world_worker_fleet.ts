@@ -4,7 +4,7 @@
  * last state the worker sent, one tick behind (as a robot's own sensors are). If the worker falls behind, pending
  * ticks are merged into one longer step, so world time keeps pace with the kitchen's clock.
  */
-import { WORLD_ARCHETYPES, type WorldBox, type WorldPhysics, type WorldRobotModel, type WorldRobotReading, type WorldRobotSpawn } from "./world_fleet";
+import { WORLD_ARCHETYPES, type WorldBox, type WorldDiagnostics, type WorldPhysics, type WorldRobotModel, type WorldRobotReading, type WorldRobotSpawn } from "./world_fleet";
 import type { WorldWorkerReply, WorldWorkerRequest } from "./world_worker";
 
 /** Ticks the worker may have in hand before the page merges further ones into one step. */
@@ -20,6 +20,9 @@ export class WorldWorkerFleet implements WorldPhysics {
   /** Seconds of kitchen time the world never stepped because the worker could not keep up. */
   droppedS = 0;
   error: string | null = null;
+  /** The worker's slowest step so far, with the world's diagnostics just after it. */
+  worst: { ms: number; dt: number; diag: WorldDiagnostics } | null = null;
+  firstFall: { t: number; id: string; commands: [string, number, number, number][]; diag: WorldDiagnostics } | null = null;
   private readonly worker: Worker;
   private ready = false;
   private seq = 0;
@@ -45,6 +48,8 @@ export class WorldWorkerFleet implements WorldPhysics {
       else {
         this.acked = Math.max(this.acked, m.seq);
         this.lastStepMs = m.stepMs;
+        this.worst = m.worst;
+        this.firstFall = m.firstFall;
         this.builds = m.builds;
         for (const [id, r] of Object.entries(m.readings)) this.readings.set(id, r);
         for (const [id, j] of Object.entries(m.joints)) this.joints.set(id, j);

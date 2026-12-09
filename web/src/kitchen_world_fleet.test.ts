@@ -149,13 +149,14 @@ async function walkFleet(goals: Record<string, string>, budgetS: number) {
 
 test("each service robot docks at a station to the meal's 3.5 cm and holds it, walking in FrankenSim's world", async () => {
   // Meal tasks dock within 3.5 cm and 0.035 rad of a heading, then stand still (`isTaskDocked`). Optimus walks 1.02 m
-  // and the G1 1.54 m, each turning to its dock heading; the quad-arm trots 1.0 m to the receiving dock.
+  // and the G1 1.54 m, each turning to its dock heading; the quad-arm trots 0.8 m toward the receiving dock.
   const fleet = new CommissaryFleetController(undefined, "service");
   fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));
   const docks: Record<string, { path: [number, number, number][]; yaw: number }> = {
     "optimus-01": { path: [[5.75, 2.633, 0]], yaw: Math.PI },
     "g1-01": { path: [[13.839, 9.1, 0]], yaw: Math.PI / 2 },
-    "quad-arm-01": { path: [[7.362, 0.6, 0]], yaw: -Math.PI / 2 },
+    // Alongside the south wall: facing it from 0.6 m, its arm would reach into the wall.
+    "quad-arm-01": { path: [[7.362, 0.8, 0]], yaw: 0 },
   };
   for (const [id, d] of Object.entries(docks)) fleet.setTaskPath(id, d.path, "dock test", { yaw: d.yaw, toleranceM: 0.035 });
   const docked = new Map<string, number>();
@@ -163,21 +164,31 @@ test("each service robot docks at a station to the meal's 3.5 cm and holds it, w
     fleet.step(1 / 30, IDLE as never);
     for (const id of Object.keys(docks)) if (!docked.has(id) && fleet.isTaskDocked(id)) docked.set(id, k / 30);
   }
-  // Then two more seconds: still docked, nobody stepping off.
-  for (let k = 0; k < 60; k++) fleet.step(1 / 30, IDLE as never);
+  // Then, after 3 s to settle (a humanoid's centre of mass sways for a couple of seconds after its last step), two more
+  // seconds: it holds the dock (`isTaskDocked`, which also asks it to be still, on at least 80 % of the ticks) and never
+  // steps off it.
+  for (let k = 0; k < 90; k++) fleet.step(1 / 30, IDLE as never);
+  const held = new Map(Object.keys(docks).map((id) => [id, 0]));
+  for (let k = 0; k < 60; k++) {
+    fleet.step(1 / 30, IDLE as never);
+    for (const id of Object.keys(docks)) if (fleet.isTaskDocked(id)) held.set(id, held.get(id)! + 1);
+  }
   const packet = fleet.snapshot();
   for (const id of Object.keys(docks)) {
     const r = packet.robots.find((x) => x.id === id)!, reading = fleet.worldPhysics!.read(id)!, goal = docks[id]!.path.at(-1)!;
     const off = Math.hypot(r.pose_blender_m.x - goal[0], r.pose_blender_m.y - goal[1]);
-    console.log(`${id}: docked ${docked.has(id) ? `in ${docked.get(id)!.toFixed(1)} s` : "never"}; 2 s later ${(off * 1e3).toFixed(1)} mm ` +
+    console.log(`${id}: docked ${docked.has(id) ? `in ${docked.get(id)!.toFixed(1)} s` : "never"}; 5 s later ${(off * 1e3).toFixed(1)} mm ` +
       `and ${(Math.abs(Math.atan2(Math.sin(r.pose_blender_m.yaw - docks[id]!.yaw), Math.cos(r.pose_blender_m.yaw - docks[id]!.yaw))) * 1e3).toFixed(1)} mrad off, ` +
-      `docked ${fleet.isTaskDocked(id)}; ${reading.controller.stepsTaken} steps, QP failures ${reading.controller.qpFailures}`);
+      `docked ${fleet.isTaskDocked(id)} (holding ${r.mission_leg}, v ${Math.hypot(r.velocity.linear_mps[0], r.velocity.linear_mps[1]).toFixed(3)} m/s, ` +
+      `yaw rate ${r.velocity.angular_rps[2].toFixed(3)}); docked on ${held.get(id)}/60 ticks of the last 2 s; ` +
+      `${reading.controller.stepsTaken} steps, QP failures ${reading.controller.qpFailures}`);
     expect(r.joints.physics).toBe("frankensim-world");
     expect(r.pose_blender_m.x).toBeCloseTo(reading.station[0], 9);
     expect(reading.fallen).toBe(false);
     expect(reading.controller.qpFailures).toBe(0);
     expect(docked.has(id)).toBe(true);
-    expect(fleet.isTaskDocked(id)).toBe(true);
+    expect(held.get(id)!).toBeGreaterThanOrEqual(48);
+    expect(off).toBeLessThan(0.035);
   }
 }, 300_000);
 

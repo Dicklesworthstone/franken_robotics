@@ -1345,11 +1345,12 @@ export class CommissaryFleetController {
   setWorkArmCommand(robotId: string, command: { angles: number[]; opening: number } | undefined): void {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot || robot.archetype_id !== "quad-arm") throw new Error(`no work arm on ${robotId}`);
+    // A jaw read from FrankenSim's world can sit a hair past its stop (a servo's rounding): within 1e-3 it is the stop.
     if (command && (command.angles.length !== 6 || !command.angles.every(Number.isFinite)
-        || !Number.isFinite(command.opening) || command.opening < 0 || command.opening > 1)) {
+        || !Number.isFinite(command.opening) || command.opening < -1e-3 || command.opening > 1 + 1e-3)) {
       throw new Error("work arm requires six finite joint angles and a normalized jaw opening");
     }
-    robot.workArm = command ? { angles: [...command.angles], opening: command.opening } : undefined;
+    robot.workArm = command ? { angles: [...command.angles], opening: Math.max(0, Math.min(1, command.opening)) } : undefined;
     syncArmDog(robot);
   }
 
@@ -2132,9 +2133,18 @@ export class CommissaryFleetController {
         robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id));
       }
       syncArmDog(robot);
-      // A robot in the world proposes its predicted legs with the rest of its joints where the world has them.
-      const held = this.worldAngles.get(robot.id);
-      if (held && robot.joints.physics) robot.joints.leg_angles_rad = { ...held, ...robot.joints.leg_angles_rad };
+      // A robot in the world proposes its predicted travel as a pure translation of the body the world has (every
+      // joint, and the pelvis's roll, pitch and heading, as they are): the scene checks that straight sweep, and any
+      // arm a task moves. The planar gait's animated legs are not its legs, and sweeping the difference between the
+      // two, or the pelvis's sway turning every link, through the full CAD each tick cost most of a frame.
+      const held = this.worldAngles.get(robot.id), posed = this.worldPoses.get(robot.id);
+      if (held && posed && robot.joints.physics) {
+        robot.joints.leg_angles_rad = { ...held };
+        robot.pose = { q: posed.q, t: [robot.pose.t[0], robot.pose.t[1], 0] };
+        robot.yaw_rad = posed.yaw;
+        robot.roll_rad = posed.roll;
+        robot.pitch_rad = posed.pitch;
+      }
     }
     this.tick++;
     this.sim_time_s = nextTime;
@@ -2191,8 +2201,9 @@ export class CommissaryFleetController {
       ? this.snapshot(obstacles) : proposed;
   }
 
-  /** The last joint angles the world gave each robot standing in it (figure link names). */
+  /** The last joint angles the world gave each robot standing in it (figure link names), and its base attitude. */
   private worldAngles = new Map<string, Record<string, number>>();
+  private worldPoses = new Map<string, { q: Quat; yaw: number; roll: number; pitch: number }>();
 
   /**
    * Advance the robots that stand in FrankenSim's world by `dt`: each gets its commanded twist, scaled by the fraction
@@ -2201,8 +2212,16 @@ export class CommissaryFleetController {
    */
   private stepWorld(dt: number, obstacles: KitchenAabb[], fractions: ReadonlyMap<string, number> | null): Set<string> {
     const fleet = this.worldFleet!;
+    // The room's walls stand in the world too (the planar mechanics keep robots inside the room by its bounds).
+    const w = this.map.room_width_m, d = this.map.room_depth_m, t = 0.2, h = 2.4;
+    const walls: KitchenAabb[] = [
+      { id: "wall-south", min_m: [-t, -t, 0], max_m: [w + t, 0, h] },
+      { id: "wall-north", min_m: [-t, d, 0], max_m: [w + t, d + t, h] },
+      { id: "wall-west", min_m: [-t, 0, 0], max_m: [0, d, h] },
+      { id: "wall-east", min_m: [w, 0, 0], max_m: [w + t, d, h] },
+    ];
     fleet.sync(this.robots.map((r) => ({ id: r.id, archetype: r.archetype_id, x: r.pose.t[0], y: r.pose.t[1], yaw: r.yaw_rad })),
-      obstacles);
+      [...obstacles, ...walls]);
     for (const robot of this.robots) {
       if (!fleet.has(robot.id)) continue;
       const cmd = (robot as any)._pendingCmd as { cmdVx: number; cmdVy: number; cmdWz: number } | undefined;
@@ -2242,9 +2261,11 @@ export class CommissaryFleetController {
       robot.contact_point_world_m = r.bumper.forceN > 1 ? r.bumper.point : null;
       robot.mechanics.contact.bumper_force_n = r.bumper.forceN;
       this.worldAngles.set(robot.id, r.angles);
+      this.worldPoses.set(robot.id, { q: robot.pose.q, yaw: r.yaw, roll: r.roll, pitch: r.pitch });
       moved.add(robot.id);
     }
     for (const id of [...this.worldAngles.keys()]) if (!fleet.has(id)) this.worldAngles.delete(id);
+    for (const id of [...this.worldPoses.keys()]) if (!fleet.has(id)) this.worldPoses.delete(id);
     return moved;
   }
 

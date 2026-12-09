@@ -207,6 +207,8 @@ struct Compiled {
     prev: Vec<Option<ColliderPose>>,
     /// Each geom's shape radius about its pose origin.
     shape_rad: Vec<f64>,
+    /// Each geom's pose in its link, as a row-major rotation matrix and an offset (constant).
+    geom_local: Vec<([f64; 9], [f64; 3])>,
     geoms: Vec<(usize, GeomDef)>,
     q: Vec<f64>,
     v: Vec<f64>,
@@ -822,6 +824,7 @@ impl World {
         let nl = model.link_count();
         self.acc = vec![0.0; nv];
         let shape_rad: Vec<f64> = geoms.iter().map(|(_, g)| self.radius(g.shape)).collect();
+        let geom_local = geoms.iter().map(|(_, g)| (g.local.rotation().matrix().m, v3(g.local.translation()))).collect();
         let self_pairs = self
             .owners
             .iter()
@@ -857,6 +860,7 @@ impl World {
             odo: vec![0.0; geoms.len()],
             prev: vec![None; geoms.len()],
             shape_rad,
+            geom_local,
             geoms,
             self_pairs,
         });
@@ -1208,14 +1212,25 @@ impl World {
             }
         }
 
-        // Posed colliders of every moving geom.
+        // Posed colliders of every moving geom: link pose times the geom's local pose, as matrices (a validated SE(3)
+        // compose per geom per substep was the world step's largest single cost).
+        let link_rot: Vec<[f64; 9]> = c.poses.iter().map(|p| p.rotation().matrix().m).collect();
+        let link_pos: Vec<[f64; 3]> = c.poses.iter().map(|p| v3(p.translation())).collect();
         let geom_pose: Vec<(ColliderPose, [f64; 3], f64)> = c
             .geoms
             .iter()
-            .map(|(_, g)| {
-                let w = c.poses[g.link].compose(g.local).unwrap_or(c.poses[g.link]);
-                let cp = collider_pose(w);
-                (cp, cp.position, c.speeds[g.link] * (1.0 + g.radius))
+            .zip(&c.geom_local)
+            .map(|((_, g), (lr, lt))| {
+                let (r, t) = (&link_rot[g.link], link_pos[g.link]);
+                let mut rot = [[0.0; 3]; 3];
+                for i in 0..3 {
+                    for j in 0..3 {
+                        rot[i][j] = r[3 * i] * lr[j] + r[3 * i + 1] * lr[3 + j] + r[3 * i + 2] * lr[6 + j];
+                    }
+                }
+                let position = [0, 1, 2].map(|i| t[i] + r[3 * i] * lt[0] + r[3 * i + 1] * lt[1] + r[3 * i + 2] * lt[2]);
+                let cp = ColliderPose { position, rotation: rot };
+                (cp, position, c.speeds[g.link] * (1.0 + g.radius))
             })
             .collect();
 

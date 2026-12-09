@@ -21,8 +21,10 @@ import { readControllerState, type ControllerState, type KitchenWorldBindings, t
 /** Archetypes with a URDF and a whole-body controller. */
 export const WORLD_ARCHETYPES: ReadonlySet<string> = new Set(["g1", "optimus", "quad-arm"]);
 
-/** Integrator substep [s] (the world's tests use the same). */
-export const WORLD_SUBSTEP_S = 0.002;
+/** Integrator substep [s]: one per 4 ms control period. The crate's control suite passes at 2 ms and at 4 ms
+ * (`WORLD_H=0.004`), and 4 ms costs a third less (native: world 0.224 against 0.342 s per simulated second, three robots
+ * walking). */
+export const WORLD_SUBSTEP_S = 0.004;
 /** Standing settle after a robot is placed and given its controller [s]. */
 export const WORLD_SETTLE_S = 0.5;
 const GRAVITY = 9.80665;
@@ -66,7 +68,8 @@ export interface WorldRobotReading {
   roll: number;
   pitch: number;
   heave: number;
-  /** Planar velocity in the heading frame [m/s] and yaw rate [rad/s]; roll and pitch rates in the base frame. */
+  /** The centre of mass's planar velocity in the heading frame [m/s] and the base's yaw rate [rad/s]; roll and pitch
+   * rates in the base frame. */
   vxBody: number;
   vyBody: number;
   yawRate: number;
@@ -82,6 +85,16 @@ export interface WorldRobotReading {
   fallen: boolean;
   /** The largest contact force on the robot from anything but the floor under its feet. */
   bumper: { forceN: number; point: [number, number] | null; link: string | null };
+}
+
+export interface WorldDiagnostics {
+  contacts: number;
+  splits: number;
+  narrowphaseErrors: number;
+  /** The link pairs with the most contacts in the last substep (`static` for a fixture or the floor). */
+  pairs?: [string, number][];
+  /** Each robot: base height [m], tilt [deg], fallen. */
+  robots?: [string, number, number, boolean][];
 }
 
 /** What the fleet controller needs of the world, in the page or behind a worker (`world_worker.ts`). */
@@ -303,6 +316,9 @@ export class WorldFleet implements WorldPhysics {
     const { yaw, roll, pitch } = figureEuler(quat);
     const angles: Record<string, number> = {};
     m.joints.forEach((j, k) => { angles[figureJointName(m.archetype, j)] = figureJointSign(m.archetype, j) * q[7 + k]!; });
+    // The arm-dog's jaw is reported within its stops (closed to fully open): held against one, its servo rests a hair
+    // past it, and the task layer reads the jaw's opening from the drawn figure.
+    if (m.archetype === "quad-arm" && "arm.jaw" in angles) angles["arm.jaw"] = Math.max(0, Math.min(Math.PI / 2, angles["arm.jaw"]!));
     // body_v: world linear velocity, then body angular velocity.
     const rot = quatMatrix(...quat);
     const wz = rot[6]! * v[3]! + rot[7]! * v[4]! + rot[8]! * v[5]!;
@@ -315,7 +331,9 @@ export class WorldFleet implements WorldPhysics {
       : [q[0]!, q[1]!];
     return {
       t: [q[0]!, q[1]!, q[2]!], q: quat, yaw, roll, pitch, heave: tz - m.standHeight,
-      vxBody: c * v[0]! + s * v[1]!, vyBody: -s * v[0]! + c * v[1]!, yawRate: wz,
+      // The body's travel is its centre of mass's: the pelvis sways over the feet by several cm/s as it balances.
+      vxBody: c * controller.comVel[0] + s * controller.comVel[1], vyBody: -s * controller.comVel[0] + c * controller.comVel[1],
+      yawRate: wz,
       // Figure roll is about the forward axis (URDF x), figure pitch about its right axis (URDF −y).
       rollRate: v[3]!, pitchRate: -v[4]!,
       angles, station, controller,
@@ -355,6 +373,30 @@ export class WorldFleet implements WorldPhysics {
 
   narrowphaseErrors(): number {
     return this.world?.narrowphase_error_count() ?? 0;
+  }
+
+  /** Contacts in the last substep, substeps split so far, narrowphase refusals so far. */
+  diagnostics(): WorldDiagnostics {
+    const pairs = new Map<string, number>();
+    if (this.world) {
+      const names = this.world.link_names(), c = this.world.contacts();
+      for (let i = 0; i + 18 <= c.length; i += 18) {
+        const name = (k: number) => (k < 0 ? "static" : names[k] ?? String(k));
+        const key = [name(c[i]!), name(c[i + 1]!)].sort().join(" | ");
+        pairs.set(key, (pairs.get(key) ?? 0) + 1);
+      }
+    }
+    return {
+      contacts: this.world?.contact_count() ?? 0,
+      splits: this.world?.split_substeps() ?? 0,
+      narrowphaseErrors: this.world?.narrowphase_error_count() ?? 0,
+      pairs: [...pairs].sort((a, b) => b[1] - a[1]).slice(0, 6),
+      robots: [...this.members.keys()].map((id) => {
+        const r = this.read(id)!;
+        const tilt = Math.acos(Math.max(-1, Math.min(1, quatMatrix(...r.q)[8]!))) * 180 / Math.PI;
+        return [id, Math.round(r.t[2] * 1000) / 1000, Math.round(tilt * 10) / 10, r.fallen] as [string, number, number, boolean];
+      }),
+    };
   }
 
   dispose() {

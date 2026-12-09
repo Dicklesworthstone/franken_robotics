@@ -336,6 +336,18 @@ impl KitchenWorld {
         out
     }
 
+    /// Substeps redone as two halves because the contact solve did not converge at its tolerance, so far.
+    #[must_use]
+    pub fn split_substeps(&self) -> usize {
+        self.world.split_substeps()
+    }
+
+    /// Contacts in the last substep.
+    #[must_use]
+    pub fn contact_count(&self) -> usize {
+        self.world.contacts().len()
+    }
+
     /// Narrowphase queries FrankenSim refused so far (those pairs had no contact that substep).
     #[must_use]
     pub fn narrowphase_error_count(&self) -> usize {

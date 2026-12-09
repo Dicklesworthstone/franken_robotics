@@ -430,7 +430,9 @@ function getStats() {
     rendererRoute: view?.route ?? null,
     rendererBackend: view?.backend ?? null,
     physicsBackend: physicsBackend(),
-    worldPhysics: controller?.worldPhysics ? {builds: controller.worldPhysics.builds, stepMs: controller.worldPhysics.lastStepMs} : null,
+    worldPhysics: controller?.worldPhysics ? {builds: controller.worldPhysics.builds, stepMs: controller.worldPhysics.lastStepMs,
+      ...(controller.worldPhysics instanceof WorldWorkerFleet ? {worst: controller.worldPhysics.worst, firstFall: controller.worldPhysics.firstFall,
+        mergedS: controller.worldPhysics.mergedS, droppedS: controller.worldPhysics.droppedS} : {})} : null,
     selfContacts: [...(cadFleet?.visuals ?? [])].flatMap(([robot, rig]) =>
       (rig.selfContacts ?? []).map(c => ({
         robot, a: c.a.link, aShape: c.a.shape, b: c.b.link, bShape: c.b.shape,

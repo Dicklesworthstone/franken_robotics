@@ -275,6 +275,14 @@ export class KitchenWorld {
         }
     }
     /**
+     * Contacts in the last substep.
+     * @returns {number}
+     */
+    contact_count() {
+        const ret = wasm.kitchenworld_contact_count(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * Last step's contacts, [`CONTACT_FIELDS`] each: link a, link b (`-1` static), point, normal (a→b), distance,
      * normal and two friction forces, tangent 1, tangent 2.
      * @returns {Float64Array}
@@ -634,6 +642,14 @@ export class KitchenWorld {
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
+    }
+    /**
+     * Substeps redone as two halves because the contact solve did not converge at its tolerance, so far.
+     * @returns {number}
+     */
+    split_substeps() {
+        const ret = wasm.kitchenworld_split_substeps(this.__wbg_ptr);
+        return ret >>> 0;
     }
     /**
      * @param {number} dt

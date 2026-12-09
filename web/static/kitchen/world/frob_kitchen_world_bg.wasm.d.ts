@@ -15,6 +15,7 @@ export const kitchenworld_body_q: (a: number, b: number, c: number) => [number, 
 export const kitchenworld_body_q_names: (a: number, b: number, c: number) => [number, number, number, number];
 export const kitchenworld_body_v: (a: number, b: number, c: number) => [number, number, number, number];
 export const kitchenworld_clear_hand_target: (a: number, b: number, c: number, d: number) => [number, number];
+export const kitchenworld_contact_count: (a: number) => number;
 export const kitchenworld_contacts: (a: number) => [number, number];
 export const kitchenworld_controller_state: (a: number, b: number, c: number) => [number, number, number, number];
 export const kitchenworld_grasp: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
@@ -38,6 +39,7 @@ export const kitchenworld_set_joint_targets: (a: number, b: number, c: number, d
 export const kitchenworld_set_link_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
 export const kitchenworld_set_payload: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const kitchenworld_set_stance_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+export const kitchenworld_split_substeps: (a: number) => number;
 export const kitchenworld_step: (a: number, b: number) => [number, number];
 export const kitchenworld_step_controlled: (a: number, b: number) => [number, number];
 export const kitchenworld_time: (a: number) => number;

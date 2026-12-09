@@ -55,6 +55,10 @@ export class KitchenWorld {
     body_v(id: string): Float64Array;
     clear_hand_target(robot: string, side: number): void;
     /**
+     * Contacts in the last substep.
+     */
+    contact_count(): number;
+    /**
      * Last step's contacts, [`CONTACT_FIELDS`] each: link a, link b (`-1` static), point, normal (a→b), distance,
      * normal and two friction forces, tangent 1, tangent 2.
      */
@@ -148,6 +152,10 @@ export class KitchenWorld {
      * footholds about it and stands (see `Controller::set_stance_target`); `on = false` clears it.
      */
     set_stance_target(robot: string, x: number, y: number, yaw: number, on: boolean): void;
+    /**
+     * Substeps redone as two halves because the contact solve did not converge at its tolerance, so far.
+     */
+    split_substeps(): number;
     step(dt: number): void;
     /**
      * Advance `dt` seconds with every controller acting each control period (4 ms).
@@ -174,6 +182,7 @@ export interface InitOutput {
     readonly kitchenworld_body_q_names: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_body_v: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_clear_hand_target: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly kitchenworld_contact_count: (a: number) => number;
     readonly kitchenworld_contacts: (a: number) => [number, number];
     readonly kitchenworld_controller_state: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_grasp: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
@@ -197,6 +206,7 @@ export interface InitOutput {
     readonly kitchenworld_set_link_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly kitchenworld_set_payload: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_stance_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly kitchenworld_split_substeps: (a: number) => number;
     readonly kitchenworld_step: (a: number, b: number) => [number, number];
     readonly kitchenworld_step_controlled: (a: number, b: number) => [number, number];
     readonly kitchenworld_time: (a: number) => number;

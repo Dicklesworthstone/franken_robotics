@@ -231,7 +231,9 @@ function figureUrdf(id: string, body: Body, massOf: (link: Link, volumeM3: numbe
     const axis = toUrdf(link.joint === "x" ? [1, 0, 0] : link.joint === "y" ? [0, 1, 0] : [0, 0, 1]);
     // Range: the figures' own motion stays well inside ±150° on every joint (estimate; the kitchen's stance and grip
     // drives clamp tighter operating bands themselves).
-    parts.push(`<joint name="${link.name}" type="revolute"><parent link="${parent.name}"/><child link="${link.name}"/>${origin(at, rpy)}<axis xyz="${vs(axis)}"/><limit lower="-2.618" upper="2.618" effort="${f(effortOf(link))}" velocity="12"/></joint>`);
+    // The arm-dog's jaw travels from closed to fully open (`figures/quad-arm.ts` jawAngle: 0 to π/2), as its hinge stops.
+    const [lower, upper] = link.name === "arm.jaw" ? [0, Math.PI / 2] : [-2.618, 2.618];
+    parts.push(`<joint name="${link.name}" type="revolute"><parent link="${parent.name}"/><child link="${link.name}"/>${origin(at, rpy)}<axis xyz="${vs(axis)}"/><limit lower="${f(lower)}" upper="${f(upper)}" effort="${f(effortOf(link))}" velocity="12"/></joint>`);
   });
   return { id, urdf: `<robot name="${id}">${parts.join("")}</robot>`, hulls, massKg };
 }

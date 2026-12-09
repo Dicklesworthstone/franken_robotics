@@ -66,6 +66,10 @@ export interface KitchenWorldHandle {
   controller_state(robot: string): Float64Array;
   /** Narrowphase queries FrankenSim refused so far; a refused pair has no contact that substep. */
   narrowphase_error_count(): number;
+  /** Substeps redone as halves after a contact solve missed its tolerance, so far. */
+  split_substeps(): number;
+  /** Contacts in the last substep. */
+  contact_count(): number;
   last_narrowphase_error(): string;
   free(): void;
 }

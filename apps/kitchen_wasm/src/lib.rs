@@ -42,6 +42,7 @@ pub struct WasmKitchenPhysics {
     solver: DelassusContactSolver,
     obstacles: Vec<StaticAabb>,
     suspensions: BTreeMap<u32, SuspensionState>,
+    saved_suspensions: Vec<(u32, SuspensionState)>,
     bodies_scratch: Vec<ObbBody>,
     corners: Vec<(CornerLoadState, f64, f64, f64, f64, f64)>,
     prepared_dt: Option<f64>,
@@ -64,6 +65,7 @@ impl WasmKitchenPhysics {
             solver: DelassusContactSolver::new(),
             obstacles: Vec::with_capacity(48),
             suspensions: BTreeMap::new(),
+            saved_suspensions: Vec::new(),
             bodies_scratch: Vec::with_capacity(16),
             corners: Vec::with_capacity(16),
             prepared_dt: None,
@@ -108,7 +110,47 @@ impl WasmKitchenPhysics {
         self.solver.clear_warmstart();
         self.prepared_dt = None;
         self.suspensions.clear();
+        self.saved_suspensions.clear();
         self.drive_scratch.clear();
+    }
+
+    /// Preserve the spring positions and rates before a scene-checked fleet frame.
+    pub fn save_suspensions(&mut self) {
+        self.saved_suspensions.clear();
+        self.saved_suspensions
+            .extend(self.suspensions.iter().map(|(&id, &state)| (id, state)));
+    }
+
+    /// Undo every native substep of a failed scene transaction, including new bodies.
+    pub fn restore_suspensions(&mut self) {
+        self.suspensions.clear();
+        self.suspensions
+            .extend(self.saved_suspensions.iter().copied());
+    }
+
+    /// Resume a chassis spring at the pose actually admitted by the articulated
+    /// scene. A clipped motor step ends at rest. Other bodies retain their spring
+    /// displacement and velocity, including neighbours in the same native batch.
+    pub fn accept_stopped_suspension(
+        &mut self,
+        body_id: u32,
+        heave_m: f64,
+        pitch_rad: f64,
+        roll_rad: f64,
+    ) -> bool {
+        if ![heave_m, pitch_rad, roll_rad].iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let Some(state) = self.suspensions.get_mut(&body_id) else {
+            return false;
+        };
+        *state = SuspensionState {
+            heave_m,
+            pitch_rad,
+            roll_rad,
+            ..SuspensionState::default()
+        };
+        true
     }
 
     /// Applied body-frame drive Fx/Fy (N), yaw moment (N m), and the force
@@ -570,6 +612,45 @@ impl WasmBadasKernel {
 mod tests {
     use super::*;
     use crate::vehicle_dyn::surface_friction_at;
+
+    #[test]
+    fn clipped_suspension_resumes_from_the_admitted_pose_without_resetting_its_peer() {
+        let mut physics = WasmKitchenPhysics::new();
+        let dt = 1.0 / 60.0;
+        let first = [
+            101., 7.2, 8.65, 0., 0., 0., 0., 0.45, 0.25, 63., 5., 0.6, 0.45, 0.24, 8., 8.65, 0.,
+            0.7, 0.1, 0., 5.,
+        ];
+        let mut second = first;
+        second[0] = 102.;
+        second[2] = 12.;
+        second[15] = 12.;
+        let pair = [first, second].concat();
+        for _ in 0..20 {
+            physics.step_fleet(18., 20., dt, false, &pair);
+        }
+        let mut unmodified = physics.clone();
+        let (heave, pitch, roll) = (-0.0005, -0.07130733343, -0.03548390969);
+        assert!(!physics.accept_stopped_suspension(999, heave, pitch, roll));
+        assert!(!physics.accept_stopped_suspension(101, heave, f64::NAN, roll));
+        assert!(physics.accept_stopped_suspension(101, heave, pitch, roll));
+        let saved = physics.suspensions[&101];
+        assert_eq!(
+            (saved.heave_vel, saved.pitch_vel, saved.roll_vel),
+            (0., 0., 0.)
+        );
+        let corrected = physics.step_fleet(18., 20., dt, false, &pair);
+        let original = unmodified.step_fleet(18., 20., dt, false, &pair);
+        assert_eq!(
+            &corrected[BODY_OUTPUT_STRIDE..],
+            &original[BODY_OUTPUT_STRIDE..]
+        );
+        assert!((corrected[7] - pitch).abs() <= dt * dt * 42. * (0.11 + pitch.abs()));
+        assert!((corrected[8] - roll).abs() <= dt * dt * 48. * (0.10 + roll.abs()));
+        assert!((original[8] - roll).abs() > 0.005);
+        physics.clear_state();
+        assert!(!physics.accept_stopped_suspension(101, heave, pitch, roll));
+    }
 
     #[test]
     fn drive_effort_respects_motor_limit_and_reports_applied_wrench() {

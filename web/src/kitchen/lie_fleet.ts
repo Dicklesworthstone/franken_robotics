@@ -1643,9 +1643,12 @@ export class CommissaryFleetController {
     }
 
     const wasmMod = getKitchenWasmBindings();
-    if (!this.wasmPhysics && typeof wasmMod?.WasmKitchenPhysics?.prototype.last_drive_effort === "function") {
+    const native = wasmMod?.WasmKitchenPhysics;
+    if (!this.wasmPhysics && native && typeof native.prototype.last_drive_effort === "function" &&
+        typeof native.prototype.save_suspensions === "function" && typeof native.prototype.restore_suspensions === "function" &&
+        typeof native.prototype.accept_stopped_suspension === "function") {
       try {
-        this.wasmPhysics = new wasmMod.WasmKitchenPhysics();
+        this.wasmPhysics = new native();
       } catch {
         this.wasmPhysics = null;
       }
@@ -1653,6 +1656,7 @@ export class CommissaryFleetController {
 
     if (this.wasmPhysics) {
       this.activeBackend = "rust-wasm-delassus-frob-lie";
+      if (start) this.wasmPhysics.save_suspensions();
       const bodyHeights = this.robots.map(
         (robot) => (ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!).height_m,
       );
@@ -2178,6 +2182,7 @@ export class CommissaryFleetController {
       fractions = this.motionAcceptance(start, proposed);
     } catch (cause) {
       failed = { cause };
+      this.wasmPhysics?.restore_suspensions();
       this.robots.forEach((robot, i) => { robot.workArm = previousArms[i]; });
       fractions = new Map(start.robots.map((r) => [r.id, 0]));
     }
@@ -2202,6 +2207,9 @@ export class CommissaryFleetController {
       robot.angular_vel_rps = result.velocity.angular_rps;
       robot.roll_rate_rps = result.velocity.angular_rps[0];
       robot.pitch_rate_rps = result.velocity.angular_rps[1];
+      if (!failed && this.wasmPhysics && robot.nativeBodyId !== undefined) {
+        this.wasmPhysics.accept_stopped_suspension(robot.nativeBodyId, p.z, p.pitch, p.roll);
+      }
       robot.mechanics = result.mechanics;
       robot.lie_control = result.lie_control;
       robot.wm_fusion = result.wm_fusion;

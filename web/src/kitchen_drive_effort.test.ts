@@ -103,6 +103,77 @@ test("a carried pot increases axle weight and yaw inertia while preserving the a
   expect(released.mass_kg).toBe(bare.mass_kg);
   expect(released.inertia_zz_kgm2).toBe(bare.inertia_zz_kgm2);
 });
+test("a clipped Optimus resumes at its admitted suspension while the neighboring G1 continues freely", async () => {
+  assert((await initKitchenWasm())?.WasmKitchenPhysics);
+  const dt = 1 / 30, halfStep = dt / 2;
+  const input = {source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0};
+  function driving() {
+    const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");
+    fleet.removeRobot("quad-arm-01");
+    for (const [i, r] of fleet.robots.entries()) {
+      const y = 2.5 + i * 7;
+      r.pose = {t: [6.2, y, 0], q: quatFromRpy(0, 0, 0)};
+      r.yaw_rad = 0;
+      fleet.setTaskPath(r.id, [[10.2, y, 0]], "Drive down the aisle");
+    }
+    return fleet;
+  }
+  const held = driving(), reference = driving();
+  let peakPitch = 0, peerPitch = 0;
+  held.setMotionAcceptance((from, proposed) => {
+    const start = from.robots[0]!.pose_blender_m, next = proposed.robots[0]!.pose_blender_m;
+    // Two semi-implicit Euler substeps from rest, with the physical spring
+    // targets bounded by 0.11/0.10 rad and 0.024 m in the vehicle solver.
+    for (const [a, b, stiffness, limit] of [
+      [start.pitch, next.pitch, 42, .11], [start.roll, next.roll, 48, .10], [start.z, next.z, 68, .024],
+    ] as const) expect(Math.abs(b - a)).toBeLessThanOrEqual(3 * stiffness * (limit + Math.abs(a)) * halfStep ** 2);
+    peakPitch = Math.max(peakPitch, Math.abs(next.pitch - start.pitch));
+    return new Map([["optimus-01", 0]]);
+  });
+  for (let i = 0; i < 16; i++) {
+    const sample = held.step(dt, input), free = reference.step(dt, input);
+    expect(sample.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+    const [optimus, peer] = sample.robots, expected = free.robots[1]!;
+    expect(optimus!.pose_blender_m.pitch).toBe(0);
+    expect(optimus!.velocity.linear_mps).toEqual([0, 0, 0]);
+    expect(peer!.pose_blender_m).toEqual(expected.pose_blender_m);
+    expect(peer!.velocity).toEqual(expected.velocity);
+    peerPitch = Math.max(peerPitch, Math.abs(peer!.pose_blender_m.pitch));
+  }
+  expect(peakPitch).toBeGreaterThan(.001);
+  expect(peerPitch).toBeGreaterThan(.02);
+});
+
+test("a failed scene acceptance retries the actual moving chassis spring from its original state", async () => {
+  assert((await initKitchenWasm())?.WasmKitchenPhysics);
+  const idle = {source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0};
+  const dt = 1 / 30;
+  function moving() {
+    const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");
+    for (const r of fleet.robots.slice(1)) fleet.removeRobot(r.id);
+    const robot = fleet.robots[0]!;
+    robot.pose = {t: [6.2, 1.6, 0], q: quatFromRpy(0, 0, 0)};
+    robot.yaw_rad = 0;
+    fleet.setTaskPath(robot.id, [[10.2, 1.6, 0]], "Walk to the board");
+    fleet.setMotionAcceptance(() => new Map());
+    for (let tick = 0; tick < 4; tick++) fleet.step(dt, idle);
+    return fleet;
+  }
+  const original = moving(), retry = moving();
+  const before = original.snapshot(), movingBody = before.robots[0]!.pose_blender_m;
+  expect(Math.abs(movingBody.pitch)).toBeGreaterThan(.007);
+  expect(retry.snapshot().robots[0]!.pose_blender_m).toEqual(movingBody);
+  retry.setMotionAcceptance(() => { throw new Error("rejected scene transaction"); });
+  expect(() => retry.step(dt, idle)).toThrow("rejected scene transaction");
+  expect(retry.snapshot().tick).toBe(before.tick);
+  expect(retry.snapshot().robots[0]!.pose_blender_m).toEqual(movingBody);
+  retry.setMotionAcceptance(() => new Map());
+  const continued = original.step(dt, idle).robots[0]!, repeated = retry.step(dt, idle).robots[0]!;
+  expect(Math.abs(continued.pose_blender_m.pitch - movingBody.pitch)).toBeGreaterThan(.003);
+  expect(repeated.velocity).toEqual(continued.velocity);
+  expect(repeated.pose_blender_m).toEqual(continued.pose_blender_m);
+});
+
 test("roster edits keep the stationary G1 suspension with its body and give a replacement fresh suspension", async () => {
   assert((await initKitchenWasm())?.WasmKitchenPhysics);
   const idle = { source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0 };

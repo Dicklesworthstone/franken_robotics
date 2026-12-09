@@ -24,13 +24,43 @@ export class WasmBadasKernel {
 export class WasmKitchenPhysics {
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * Resume a chassis spring at the pose actually admitted by the articulated
+     * scene. A clipped motor step ends at rest. Other bodies retain their spring
+     * displacement and velocity, including neighbours in the same native batch.
+     */
+    accept_stopped_suspension(body_id: number, heave_m: number, pitch_rad: number, roll_rad: number): boolean;
     clear_state(): void;
+    /**
+     * Supply the verified cross-body sweeps for this prepared substep. Omitted
+     * pairs use their normal fitted planar manifold. A zero-count row is clear.
+     */
+    finish_peer_step(room_w: number, room_d: number, packed: Float64Array): Float64Array;
     /**
      * Applied body-frame drive Fx/Fy (N), yaw moment (N m), and the force
      * (N) and yaw moment (N m) limits, in the last step's body order.
      */
     last_drive_effort(): Float64Array;
     constructor();
+    /**
+     * Prepare traction once. Rows are body id, free end x/y/yaw, body vx/vy,
+     * yaw rate, free end heave/pitch/roll and measured tire/sole friction slip.
+     */
+    prepare_peer_step(dt_s: number, wet_floor: boolean, body_inputs: Float64Array): Float64Array;
+    /**
+     * Predict the paths left by room, fixture and unchecked peer contacts before
+     * sweeping the fitted pairs. The real substep still owns all warm starts,
+     * traction and suspension. An empty result means the free paths stand.
+     */
+    preview_unchecked_step(room_w: number, room_d: number, checked_zero_headers: Float64Array): Float64Array;
+    /**
+     * Undo every native substep of a failed scene transaction, including new bodies.
+     */
+    restore_suspensions(): void;
+    /**
+     * Preserve the spring positions and rates before a scene-checked fleet frame.
+     */
+    save_suspensions(): void;
     /**
      * Set grounded body heights and fixture underside elevations in packed row
      * order. Re-upload after replacing the obstacles or changing the fleet.
@@ -63,25 +93,40 @@ export class WasmKitchenPhysics {
     step_fleet(room_w: number, room_d: number, dt_s: number, wet_floor: boolean, body_inputs: Float64Array): Float64Array;
 }
 
+/**
+ * Return air density inside the room (kg/m³), exchange mass flow (kg/s),
+ * sensible heat, latent heat, frost-fusion load (W), and incoming moisture (kg/s).
+ * Positive terms enter the enclosure. An invalid boundary condition is an error.
+ */
+export function kitchen_door_exchange(width_m: number, height_m: number, open_fraction: number, curtain_transmission: number, pressure_pa: number, ambient_k: number, ambient_rh: number, enclosure_k: number, enclosure_rh: number): Float64Array;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_wasmbadaskernel_free: (a: number, b: number) => void;
     readonly __wbg_wasmkitchenphysics_free: (a: number, b: number) => void;
+    readonly kitchen_door_exchange: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly wasmbadaskernel_infer_rgba: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly wasmbadaskernel_new: () => number;
     readonly wasmbadaskernel_reset: (a: number) => void;
+    readonly wasmkitchenphysics_accept_stopped_suspension: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly wasmkitchenphysics_clear_state: (a: number) => void;
+    readonly wasmkitchenphysics_finish_peer_step: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly wasmkitchenphysics_last_drive_effort: (a: number) => [number, number];
     readonly wasmkitchenphysics_new: () => number;
+    readonly wasmkitchenphysics_prepare_peer_step: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly wasmkitchenphysics_preview_unchecked_step: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly wasmkitchenphysics_restore_suspensions: (a: number) => void;
+    readonly wasmkitchenphysics_save_suspensions: (a: number) => void;
     readonly wasmkitchenphysics_set_contact_heights: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly wasmkitchenphysics_set_obstacles: (a: number, b: number, c: number) => void;
     readonly wasmkitchenphysics_set_peer_footprints: (a: number, b: number, c: number) => void;
     readonly wasmkitchenphysics_step_fleet: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
-    readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_start: () => void;
 }
 

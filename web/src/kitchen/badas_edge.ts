@@ -48,6 +48,9 @@ export interface KitchenWasmBindings {
     set_peer_footprints?(outlines: Float64Array): void;
     last_drive_effort(): Float64Array;
     clear_state(): void;
+    save_suspensions(): void;
+    restore_suspensions(): void;
+    accept_stopped_suspension(bodyId: number, heaveM: number, pitchRad: number, rollRad: number): boolean;
     step_fleet(room_w: number, room_d: number, dt_s: number, wet_floor: boolean, body_inputs: Float64Array): Float64Array;
     free?: () => void;
   };

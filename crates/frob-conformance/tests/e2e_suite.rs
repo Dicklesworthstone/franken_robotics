@@ -44,13 +44,25 @@ fn listed_scripts(listing: &str) -> usize {
     listing.lines().filter(|l| !l.trim().is_empty()).count()
 }
 
-/// Optional `--script <name>` filter from `FROB_E2E_SUITE_SCRIPT` so a single script can be
-/// verified against the Cargo-built `frob-e2e` binary on remote workers without running the full
-/// suite. When unset or empty, every script is selected (the default).
-fn script_filter_args(raw: Option<&str>) -> Vec<String> {
-    match raw.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(name) => vec!["--script".to_owned(), name.to_owned()],
-        None => Vec::new(),
+/// Optional `--script <name>` filter batches from `FROB_E2E_SUITE_SCRIPT` (single script name or
+/// comma-separated list) so targeted scripts can be verified against the Cargo-built `frob-e2e`
+/// binary on remote workers without running the full suite. When unset or empty, a single empty
+/// batch is returned so every script is selected (the default).
+fn script_filter_batches(raw: Option<&str>) -> Vec<Vec<String>> {
+    let names: Vec<String> = raw
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if names.is_empty() {
+        vec![Vec::new()]
+    } else {
+        names
+            .into_iter()
+            .map(|name| vec!["--script".to_owned(), name])
+            .collect()
     }
 }
 
@@ -64,12 +76,67 @@ fn verdict_and_listing_counts() {
     assert_eq!(verdict_counts("PASSED nothing\n FAIL indented\n"), (0, 0));
     assert_eq!(listed_scripts("a.sh\tN1\nb.sh\tN2\n\n"), 2);
     assert_eq!(listed_scripts(""), 0);
-    assert!(script_filter_args(None).is_empty());
-    assert!(script_filter_args(Some("  ")).is_empty());
+    assert_eq!(script_filter_batches(None), vec![Vec::<String>::new()]);
     assert_eq!(
-        script_filter_args(Some("pilot_clearance")),
-        vec!["--script", "pilot_clearance"]
+        script_filter_batches(Some("  , ")),
+        vec![Vec::<String>::new()]
     );
+    assert_eq!(
+        script_filter_batches(Some("pilot_clearance")),
+        vec![vec!["--script".to_owned(), "pilot_clearance".to_owned()]]
+    );
+    assert_eq!(
+        script_filter_batches(Some("pilot_free_period, mission_boundaries")),
+        vec![
+            vec!["--script".to_owned(), "pilot_free_period".to_owned()],
+            vec!["--script".to_owned(), "mission_boundaries".to_owned()],
+        ]
+    );
+}
+
+fn failed_log_details(logs_dir: &Path) -> String {
+    let mut details = Vec::new();
+    let Ok(entries) = fs::read_dir(logs_dir) else {
+        return String::new();
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let latest = dir.join("LATEST");
+        let Ok(stem) = fs::read_to_string(&latest) else {
+            continue;
+        };
+        let log_path = dir.join(format!("{}.ndjson", stem.trim()));
+        let Ok(text) = fs::read_to_string(&log_path) else {
+            continue;
+        };
+        for line in text.lines() {
+            if line.contains("\"status\":\"fail\"") {
+                details.push(format!("  FAIL-ASSERT: {line}"));
+            } else if line.contains("\"event\":\"cmd\"")
+                && !line.contains("\"exit\":0,")
+                && line.contains("\"stderr_path\":\"")
+            {
+                details.push(format!("  FAIL-CMD: {line}"));
+                if let Some(start) = line.find("\"stderr_path\":\"") {
+                    let rest = &line[start + "\"stderr_path\":\"".len()..];
+                    if let Some(end) = rest.find('"') {
+                        let sp = &rest[..end];
+                        if !sp.is_empty()
+                            && let Ok(err_txt) = fs::read_to_string(sp)
+                            && !err_txt.trim().is_empty()
+                        {
+                            details.push(format!("  STDERR({sp}):\n{}", tail(&err_txt, 15)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if details.is_empty() {
+        String::new()
+    } else {
+        format!("\n--- failed log entries\n{}", details.join("\n"))
+    }
 }
 
 /// Runs `run-all.sh` with `args` in a fresh work directory; returns the output and a context
@@ -100,8 +167,13 @@ fn run_all(label: &str, args: &[&str]) -> (Output, String) {
         .env("CARGO_TARGET_DIR", &target)
         .output()
         .expect("run scripts/e2e/run-all.sh");
+    let log_extra = if out.status.success() {
+        String::new()
+    } else {
+        failed_log_details(&logs)
+    };
     let context = format!(
-        "exit {:?}\n--- stdout (tail)\n{}\n--- stderr (tail)\n{}",
+        "exit {:?}\n--- stdout (tail)\n{}\n--- stderr (tail)\n{}{log_extra}",
         out.status.code(),
         tail(&String::from_utf8_lossy(&out.stdout), 60),
         tail(&String::from_utf8_lossy(&out.stderr), 40)
@@ -113,51 +185,53 @@ fn run_all(label: &str, args: &[&str]) -> (Output, String) {
 #[ignore = "full e2e suite, many minutes; run with `-- --ignored`"]
 fn suite_passes_with_the_cargo_built_tool() {
     let filter_env = std::env::var("FROB_E2E_SUITE_SCRIPT").ok();
-    let filter = script_filter_args(filter_env.as_deref());
-    let mut list_args: Vec<&str> = filter.iter().map(String::as_str).collect();
-    list_args.push("--list");
-    let (listing, list_context) = run_all("list", &list_args);
-    assert!(
-        listing.status.success(),
-        "run-all.sh --list failed: {list_context}"
-    );
-    let listed = listed_scripts(&String::from_utf8_lossy(&listing.stdout));
-    assert!(
-        listed > 0,
-        "run-all.sh --list selected no script: {list_context}"
-    );
+    for filter in script_filter_batches(filter_env.as_deref()) {
+        let mut list_args: Vec<&str> = filter.iter().map(String::as_str).collect();
+        list_args.push("--list");
+        let (listing, list_context) = run_all("list", &list_args);
+        assert!(
+            listing.status.success(),
+            "run-all.sh --list failed: {list_context}"
+        );
+        let listed = listed_scripts(&String::from_utf8_lossy(&listing.stdout));
+        assert!(
+            listed > 0,
+            "run-all.sh --list selected no script: {list_context}"
+        );
 
-    let run_args: Vec<&str> = filter.iter().map(String::as_str).collect();
-    let (out, context) = run_all("run", &run_args);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    print!("{stdout}");
-    let (passed, failed) = verdict_counts(&stdout);
-    assert_eq!(failed, 0, "{failed} e2e scripts failed: {context}");
-    assert!(out.status.success(), "run-all.sh failed: {context}");
-    assert_eq!(
-        passed, listed,
-        "{listed} scripts listed but {passed} passed: {context}"
-    );
+        let run_args: Vec<&str> = filter.iter().map(String::as_str).collect();
+        let (out, context) = run_all("run", &run_args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        print!("{stdout}");
+        let (passed, failed) = verdict_counts(&stdout);
+        assert_eq!(failed, 0, "{failed} e2e scripts failed: {context}");
+        assert!(out.status.success(), "run-all.sh failed: {context}");
+        assert_eq!(
+            passed, listed,
+            "{listed} scripts listed but {passed} passed: {context}"
+        );
+    }
 }
 
 #[test]
 #[ignore = "every declared plant of the e2e suite, many minutes; run with `-- --ignored`"]
 fn suite_catches_every_declared_plant() {
     let filter_env = std::env::var("FROB_E2E_SUITE_SCRIPT").ok();
-    let filter = script_filter_args(filter_env.as_deref());
-    let mut plant_args: Vec<&str> = filter.iter().map(String::as_str).collect();
-    plant_args.push("--verify-plants");
-    let (out, context) = run_all("plants", &plant_args);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    print!("{stdout}");
-    let (caught, missed) = verdict_counts(&stdout);
-    assert_eq!(missed, 0, "{missed} plants were not caught: {context}");
-    assert!(
-        out.status.success(),
-        "run-all.sh --verify-plants failed: {context}"
-    );
-    assert!(
-        caught > 0,
-        "run-all.sh --verify-plants checked no plant: {context}"
-    );
+    for filter in script_filter_batches(filter_env.as_deref()) {
+        let mut plant_args: Vec<&str> = filter.iter().map(String::as_str).collect();
+        plant_args.push("--verify-plants");
+        let (out, context) = run_all("plants", &plant_args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        print!("{stdout}");
+        let (caught, missed) = verdict_counts(&stdout);
+        assert_eq!(missed, 0, "{missed} plants were not caught: {context}");
+        assert!(
+            out.status.success(),
+            "run-all.sh --verify-plants failed: {context}"
+        );
+        assert!(
+            caught > 0,
+            "run-all.sh --verify-plants checked no plant: {context}"
+        );
+    }
 }

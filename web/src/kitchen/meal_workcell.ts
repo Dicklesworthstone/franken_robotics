@@ -537,6 +537,7 @@ export class MealWorkcell {
           position: [x, y],
           yaw,
           footprint: convexHull(footprint),
+          shieldPeer: robot.wm_fusion.shield_peer,
           activity: activity(robot.id, [x, y]),
         }),
       );

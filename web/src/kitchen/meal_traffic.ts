@@ -27,6 +27,8 @@ export type TrafficActivity = "idle" | "crossing" | "working" | "withdrawing" | 
 export type TrafficState = "go" | "detour" | "yield" | "make-way" | "queue" | "hold" | "blocked";
 
 export interface TrafficAgent {
+  /** Nearest robot opposing this leg at the floor drive's current clearance. */
+  shieldPeer?: string;
   id: string;
   kind: "person" | "robot";
   /** Measured root on the floor (kitchen frame) and facing [rad]. */
@@ -888,6 +890,21 @@ export class MealTraffic {
     t.progressAt = this.time;
     t.progressLeft = pathLength(this.ahead(t));
     const by = blocked?.agents.map(id => this.tracks.get(id)).find((o): o is Track => Boolean(o));
+    // The floor drive can come to rest before either hull contacts its peer. Use the
+    // actual limiting body when the empty carrier has stopped making progress.
+    const peer = t.agent.shieldPeer && this.tracks.get(t.agent.shieldPeer);
+    if ((!blocked || blocked.fraction >= .98) && t.agent.kind === "robot" && t.agent.activity === "crossing" &&
+        !t.agent.carrying_kg && peer && peer.agent.kind === "robot" && peer.agent.activity === "idle" &&
+        !this.moving(peer) && this.movable(peer) && !handled.has(peer.agent.id)) {
+      const dx = t.agent.position[0] - peer.agent.position[0], dy = t.agent.position[1] - peer.agent.position[1];
+      const distance = Math.hypot(dx, dy);
+      if (distance > 0 && this.separateWaitingPeer(t, peer, [dx / distance, dy / distance])) {
+        this.setPlan(t, "hold", [t.agent.position], peer.agent.id, `${peer.agent.id} stepping clear`, t.agent.yaw);
+        handled.add(t.agent.id);
+        handled.add(peer.agent.id);
+        return;
+      }
+    }
     const wall = blocked?.cargoFixture;
     if (!by && wall && t.agent.kind === "robot" && t.agent.activity === "crossing" && (t.agent.carrying_kg ?? 0) > 0 &&
         t.plan?.waitFor !== wall.id && this.backLoadOffFixture(t, wall)) return;

@@ -960,7 +960,8 @@ EOF
   # Prepare a scratch result file (never deleted; kept under scratch root).
   _fer_meta_root="${E2E_META_DIR:-$(frob_scratch_dir "frob-envelope-meta")}"
   mkdir -p "$_fer_meta_root"
-  _fer_res_file="${_fer_meta_root}/run.$$.$(date -u +%s).kv"
+  _FROB_ENV_RUN_SEQ=$(( ${_FROB_ENV_RUN_SEQ:-0} + 1 ))
+  _fer_res_file="${_fer_meta_root}/run.$$.$(date -u +%s).${_FROB_ENV_RUN_SEQ}.kv"
 
   # Run guarded command inside a new process group under python3 supervisor.
   # Start supervisor directly in background so the calling shell's INT/TERM/HUP
@@ -1012,14 +1013,53 @@ def pid_alive(pid):
     except PermissionError:
         return True
 
-def pgrp_rss_and_alive(pgid):
+_PAGE_SIZE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+
+def pgrp_rss_and_alive(pgid, timeout_s=1.0):
     if pgid <= 1 or pgid == my_pgid:
         return 0, False
+    # Linux: walk /proc directly (zero subprocess forks, exact pgid match).
+    if sys.platform.startswith("linux") and os.path.isdir("/proc"):
+        total_bytes = 0
+        alive = False
+        try:
+            entries = os.listdir("/proc")
+        except OSError:
+            entries = []
+        for name in entries:
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/stat", "r", encoding="ascii", errors="ignore") as fh:
+                    stat = fh.read()
+                rp = stat.rfind(")")
+                if rp < 0:
+                    continue
+                fields = stat[rp + 2:].split()
+                if len(fields) < 3 or int(fields[2]) != pgid:
+                    continue
+                if fields[0] == "Z":
+                    continue
+                alive = True
+                with open(f"/proc/{name}/statm", "r", encoding="ascii", errors="ignore") as fh:
+                    sm = fh.read().split()
+                if len(sm) >= 2:
+                    total_bytes += int(sm[1]) * _PAGE_SIZE
+            except (OSError, ValueError):
+                continue
+        return total_bytes, alive
+    # macOS: query only the target process group (avoids scanning thousands of unrelated PIDs).
+    ps_cmd = (
+        ["ps", "-g", str(pgid), "-o", "pid=,pgid=,rss="]
+        if sys.platform == "darwin"
+        else ["ps", "-eo", "pid=,pgid=,rss="]
+    )
     try:
         out = subprocess.check_output(
-            ["ps", "-eo", "pid=,pgid=,rss="],
+            ps_cmd,
             stderr=subprocess.DEVNULL,
             text=True,
+            timeout=max(0.05, float(timeout_s)),
         )
     except Exception:
         return 0, False
@@ -1045,10 +1085,18 @@ def kill_owned_pgrp(pgid, proc_ref=None, grace_s=0.35):
         return
     try:
         os.killpg(pgid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
+    except ProcessLookupError:
         if proc_ref is not None:
             proc_ref.poll()
         return
+    except PermissionError:
+        if proc_ref is not None and proc_ref.poll() is None:
+            try:
+                proc_ref.send_signal(signal.SIGTERM)
+            except OSError:
+                return
+        else:
+            return
     deadline = time.monotonic() + grace_s
     while time.monotonic() < deadline:
         if proc_ref is not None:
@@ -1144,9 +1192,23 @@ if proc is not None:
         now = time.monotonic()
         elapsed = now - t0
 
-        if rc is None and (now - last_rss_sample) >= 0.06:
+        if rc is None and elapsed >= wall_limit_s:
+            breach_kind = "wall_time"
+            breach_obs = f"{elapsed:.3f}"
+            breach_thr = f"{wall_limit_s:g}"
+            breach_unit = "s"
+            kill_owned_pgrp(child_pgid, proc, grace_s=0.35)
+            try:
+                proc.wait(timeout=0.5)
+            except Exception:
+                pass
+            exit_code = 124
+            break
+
+        remaining_s = wall_limit_s - elapsed
+        if rc is None and remaining_s >= 0.05 and (now - last_rss_sample) >= 0.10:
             last_rss_sample = now
-            rss_b, _alive = pgrp_rss_and_alive(child_pgid)
+            rss_b, _alive = pgrp_rss_and_alive(child_pgid, timeout_s=min(1.0, remaining_s))
             if rss_b > peak_rss_bytes:
                 peak_rss_bytes = rss_b
             if rss_b > mem_limit_bytes:
@@ -1161,19 +1223,6 @@ if proc is not None:
                     pass
                 exit_code = 137
                 break
-
-        if rc is None and elapsed >= wall_limit_s:
-            breach_kind = "wall_time"
-            breach_obs = f"{elapsed:.3f}"
-            breach_thr = f"{wall_limit_s:g}"
-            breach_unit = "s"
-            kill_owned_pgrp(child_pgid, proc, grace_s=0.35)
-            try:
-                proc.wait(timeout=0.5)
-            except Exception:
-                pass
-            exit_code = 124
-            break
 
         if rc is not None:
             exit_code = rc if rc >= 0 else (128 - rc)
@@ -1196,7 +1245,7 @@ if proc is not None:
                     breach_unit = "GiB"
             break
 
-        time.sleep(0.05)
+        time.sleep(min(0.05, max(0.005, wall_limit_s - (time.monotonic() - t0))))
 
     # Fold child rusage maxrss for short-lived commands.
     ru = resource.getrusage(resource.RUSAGE_CHILDREN)

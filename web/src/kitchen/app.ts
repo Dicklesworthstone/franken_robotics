@@ -1734,13 +1734,17 @@ async function renderFrame(now: number) {
       needsResize = false;
     }
     const cameraHold = serviceCameraHold();
-    const sampleAt = rosterWorker ? crewCameras.nextSampleS : nextSampleS;
-    const untilExposureS = focal && workerMode && controller ? sampleAt - controller.sim_time_s : undefined;
-    const stepS = untilExposureS === undefined ? 1 / 30 : OPTICAL_STEP_S;
+    const previewClock = !externalWsUrl && cadFleet?.visuals.has(focal);
+    const sampleAt = !focal || !controller ? undefined
+      : workerMode ? (rosterWorker ? crewCameras.nextSampleS : nextSampleS)
+      : previewClock ? (previewExposure ? previewExposure.timeS + FPV_INTERVAL_MS / 1000 : controller.sim_time_s)
+      : undefined;
+    const untilExposureS = sampleAt !== undefined && controller ? sampleAt - controller.sim_time_s : undefined;
+    const stepS = workerMode && untilExposureS !== undefined ? OPTICAL_STEP_S : 1 / 30;
     let simDt = cameraHold || simPaused && !stepOnce ? 0 : (stepOnce ? stepS : dt * timeScale);
     let fixedSteps: number | undefined;
     if (meal?.running || untilExposureS !== undefined) {
-      // Every optical interval contains four equal native ticks, at any display refresh rate.
+      // A trained exposure spans four native ticks and the 100 ms preview spans three.
       if (simPaused || cameraHold) serviceRemainderS = 0;
       const budget = fixedMechanicsSteps(serviceRemainderS + simDt, stepS, untilExposureS);
       fixedSteps = budget.steps;
@@ -1808,8 +1812,8 @@ async function renderFrame(now: number) {
     kitchen.equipment?.update(meal?.equipmentState() ?? null, simDt);
     updateActiveCamera(dt);
     if (controls?.enabled) controls.update();
-    const sampleDue = workerMode && controller
-      ? controller.sim_time_s + 1e-7 >= sampleAt
+    const sampleDue = sampleAt !== undefined && controller
+      ? controller.sim_time_s + 1e-7 >= sampleAt || Boolean(previewClock && simPaused)
       : now >= nextFpv;
     const crewExposure = rosterWorker && workerMode && controller && !fpvReadPending && sampleDue
       ? {tick: controller.tick, camera: onboard} : undefined;
@@ -1835,8 +1839,8 @@ async function renderFrame(now: number) {
           (externalWsUrl || previewExposure?.tick !== posed.tick)) {
         nextFpv = now + FPV_INTERVAL_MS;
         await captureOnboard(focal);
-        // The weighted clock cannot advance until this exact sensor sample is published.
-        if (workerMode) await fpvReadPending;
+        // Advance the physical camera clock only after this exposure has its pixels.
+        if (workerMode || previewClock) await fpvReadPending;
       }
     }
     if (now >= nextHud) {

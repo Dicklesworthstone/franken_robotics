@@ -852,6 +852,14 @@ try {
       }
       console.log(JSON.stringify({previewSpeed: speed, samples}));
     }
+    if (params.get("physics") === "world") {
+      const world = (await stats()).worldPhysics;
+      assert(world?.builds > 0, "The camera must observe a running FrankenSim world");
+      const thread = params.get("worldThread");
+      if (thread === "worker") assert.equal(world.droppedS, 0, "Camera pacing dropped physics time");
+      if (thread === "page") assert(world.pairs?.length > 0, "The page-thread world has no contact pairs");
+      console.log(JSON.stringify({previewWorld: {thread, builds: world.builds, droppedS: world.droppedS, pairs: world.pairs?.length}}));
+    }
     assert.deepEqual(errors, []);
   }
   if (servedMenu !== null || requestedRobot || values.mode === "human" || values.opening === "pass") {

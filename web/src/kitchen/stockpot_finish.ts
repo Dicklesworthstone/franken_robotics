@@ -629,19 +629,16 @@ export class KettleFinishAction {
         // the aisle side of the fixed pot-filler valve as the wrists roll.
         stancePoint.z = (target.z + leftTarget.z) / 2 + .13;
       }
-      if (this.task === "front-kettle") {
-        target.x = this.source().x - .486;
+      if (this.task === "front-kettle" || this.task === "align-handles") {
+        target.x = this.source().x - (this.task === "front-kettle" ? .486 : .286);
         target.y -= .045;
+        // Pass the left glove above the parked bean tray's knob, then lower
+        // onto the loop after the forearm has also cleared the steel.
         leftTarget.x = target.x;
-        leftTarget.y -= .041;
-      } else if (this.task === "align-handles") {
-        target.x = this.source().x - .286;
-        target.y -= .045;
-        leftTarget.x = target.x;
-        leftTarget.y -= .041;
+        leftTarget.y += .024;
       } else if (this.task === "beside-handles") {
         target.add(new Vector3(-.075, -.035, 0));
-        leftTarget.add(new Vector3(-.070, -.031, 0));
+        leftTarget.add(new Vector3(-.070, .005, 0));
       } else if (this.task === "outside-handles") {
         target.add(new Vector3(-.025, -.015, 0));
         leftTarget.add(new Vector3(-.030, -.011, 0));

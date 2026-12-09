@@ -225,18 +225,21 @@ test("soup divided by a rim reaches the lower parked lid in the same ballistic s
   }
 });
 
+const kettleHandleApproach = new Set(["front-kettle", "align-handles", "beside-handles", "outside-handles", "reach-kettle"]);
 for (
-  const [preset, displaced] of [["p50", null], ["p95", null], ["p50", "ladle"], ["p50", "kettle"],
-    ["p50", "parked lid"], ["p50", "airborne lid"]] as const
+  const [preset, displaced, hz = 30] of [["p50", null], ["p95", null], ["p50", null, 32], ["p95", null, 32], ["p50", "ladle"], ["p50", "kettle"],
+    ["p50", "parked lid"], ["p50", "airborne lid"], ["p95", "low left hand", 32]] as const
 ) {
   const slidePan = displaced === "ladle" || displaced === "kettle";
-  const title = displaced === "parked lid"
+  const title = displaced === "low left hand"
+    ? "the P95 cannot reach the kettle through the parked bean knob at its former glove height"
+    : displaced === "parked lid"
     ? "the cook probes and transfers the hot soup while the removable steel lid rests on a different counter"
     : displaced === "airborne lid"
     ? "the same stockpot lid suspended in the cook's approach stops the real upper torso before probing"
     : slidePan
     ? "moving the hotel after " + displaced + " release spills the airborne soup and its heat"
-    : preset + " probes, ladles, tips and reseats the 25-serving kettle in the furnished kitchen";
+    : preset + " probes, ladles, tips and reseats the 25-serving kettle in the furnished kitchen at " + hz + " Hz";
   test(title, async () => {
     const b = new KitchenMealService(st, lab, "human");
     const worker: MealWorker = {
@@ -299,7 +302,7 @@ for (
     const cad = new KitchenCadFleet(), fleet = new CommissaryFleetController(room, "service");
     fleet.startServiceShift("human");
     const packet = fleet.snapshot(), crew = new KitchenStaffCrew(rig), d = st.soup;
-    const dx = Math.cos(d.yaw), dy = Math.sin(d.yaw), dt = 1 / 30;
+    const dx = Math.cos(d.yaw), dy = Math.sin(d.yaw), dt = 1 / hz;
     const initialFood = b.soupKettle.foodKg,
       initialWater = b.soupKettle.waterKg,
       sourceC = b.soupKettle.temperatureC;
@@ -314,6 +317,8 @@ for (
       obstacleUp = false;
     let slide = 0, moveReceiver = false, firstStrokeKg = 0, maxCarriedKg = 0;
     let kettleBlocked = 0, shelfUp = false, torsoStops = 0;
+    let nearTraySamples = 0, closestTrayGapM = .10;
+    let lowHandStops = 0;
     let previous = transfer.snapshot();
     for (let tick = 0; tick < 26000; tick++) {
       if (moveReceiver) {
@@ -358,6 +363,11 @@ for (
         }
       }
       if (key !== last) {
+        const leftTarget = plan.leftTarget?.clone();
+        if (displaced === "low left hand" && leftTarget && plan.key.startsWith("soup-kettle/align-handles/")) {
+          // The original cold cook tried to align both hands at this height.
+          leftTarget.y = 1.080000003338;
+        }
         const loaded = plan.held ? transfer.loadFor(worker.id) : null;
         if (loaded?.size_m && plan.leftTarget) {
           maxCarriedKg = Math.max(maxCarriedKg, loaded.kg);
@@ -384,8 +394,8 @@ for (
           free_hand: "tuck",
           gesture: plan.gesture,
           work_point: { x: aim.x, y: -aim.z, z: aim.y },
-          left_work_point: plan.leftTarget
-            ? { x: plan.leftTarget.x, y: -plan.leftTarget.z, z: plan.leftTarget.y }
+          left_work_point: leftTarget
+            ? { x: leftTarget.x, y: -leftTarget.z, z: leftTarget.y }
             : undefined,
         });
         same = 0;
@@ -408,9 +418,24 @@ for (
       if (carried) props.accept(plan.toolId, carried);
       crew.commitFraction(worker.id, result.fraction);
       const frame = crew.frames()[0]!, hand = frame.sockets.pinch_grip_R;
+      if (!displaced && plan.leftTarget && kettleHandleApproach.has(plan.key.split("/")[1]!)) {
+        const nearby = contacts.world.gapsBetween({agent: worker.id}, {fixture: "vessel:beans"}, .10);
+        if (nearby.length) ++nearTraySamples;
+        for (const pair of nearby) closestTrayGapM = Math.min(closestTrayGapM, pair.gap_m);
+      }
       const realHand = new Vector3(hand[0], hand[2], -hand[1]);
       if (stage < 2 && realHand.distanceTo(aim) < 0.065) stage++;
       const r = transfer.observe(b, a, frame, dt)!;
+      if (displaced === "low left hand" && plan.key.startsWith("soup-kettle/align-handles/")) {
+        const knob = contacts.grasp.handleOf("beans", "staff");
+        const strike = result.contacts.find(c => (c.a.link === "pinky_01_L" || c.a.link === "pinky_02_L") &&
+          c.b.fixture === "vessel:beans" && knob.includes(c.b.shape));
+        if (strike && result.fraction < .001) {
+          expect(strike.gap_m).toBeGreaterThan(0);
+          expect(strike.gap_m).toBeLessThan(contacts.world.skin);
+          if (++lowHandStops === 16) break;
+        } else lowHandStops = 0;
+      }
       if (displaced === "parked lid" && (tick === 0 || r.complete)) {
         const support=contacts.world.restingSupport("stockpot-soup-lid",kitchenLocalPoseFromThreeMatrix(opening.lid.matrixWorld),tableName,.002,.95);
         expect(support).not.toBeNull();
@@ -497,6 +522,15 @@ for (
       ) break;
     }
     const r = transfer.snapshot();
+    if (displaced === "low left hand") {
+      expect(lowHandStops).toBe(16);
+      expect(r.depositedKg).toBeGreaterThan(1.6);
+      expect(r.kettleGripSamples).toBe(0);
+      expect(r.tippedKg).toBe(0);
+      expect(r.kettleOnRing).toBe(true);
+      expect(r.complete).toBe(false);
+      return;
+    }
     if (displaced === "airborne lid") {
       expect(torsoStops).toBe(30);
       expect(r.probeC).toBeNull();
@@ -519,6 +553,10 @@ for (
       }
     } else {
       expect(r.complete).toBe(true);
+      if (!displaced) {
+        expect(nearTraySamples).toBeGreaterThan(0);
+        expect(closestTrayGapM).toBeGreaterThan(.005);
+      }
       expect(firstStrokeKg).toBeGreaterThan(.20);
       expect(firstStrokeKg).toBeLessThan(.237);
       expect(r.tippedDepositedKg).toBeGreaterThan(3.5);

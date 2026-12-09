@@ -156,8 +156,15 @@ export class ServicePanel {
       for (const [label, box] of [["Walk-in cooler", plant.cooler], ["Walk-in freezer", plant.freezer]] as const) {
         const degrees = Math.round(box.doorRad * 180 / Math.PI);
         const door = box.doorRad === 0 ? "sealed" : degrees === 0 ? "<1° open" : `${degrees}° open`;
-        metric(label, `${box.airC.toFixed(1)} °C · ${door} · ${Math.round(box.infiltrationW)} W through door`);
+        const plantState = box.defrost ? "defrosting" : box.coolingW > 0 ? `compressor ${Math.round(box.electricW)} W` : "compressor off";
+        metric(label, `${box.airC.toFixed(1)} °C · ${door} · ${Math.round(box.infiltrationW)} W through door · ${plantState}` +
+          (box.warmAlarm ? " · WARM ALARM" : box.doorAlarm ? " · door alarm" : ""));
       }
+      const { ice, blastChiller } = plant;
+      metric("Ice machine", ice.running
+        ? `making ice ${(ice.harvestKgS * 3600).toFixed(1)} kg/h · ${Math.round(ice.electricW)} W · ${ice.iceKg.toFixed(1)} kg in bin`
+        : `${ice.iceKg.toFixed(1)} kg in bin · ${ice.binFull ? "bin full" : "idle"}`);
+      metric("Blast chiller", `${blastChiller.airC.toFixed(1)} °C holding · ${Math.round(blastChiller.electricW)} W`);
       if (plant.produceC !== null) metric("Raw vegetables", `${plant.produceC.toFixed(1)} °C`);
       if (batch.menu === "soup-and-broccoli") {
         metric("Combi cavity", `${plant.combi.airC.toFixed(1)} °C · ${(plant.combi.electricW / 1000).toFixed(1)} kW`);

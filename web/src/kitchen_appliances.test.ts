@@ -108,6 +108,37 @@ test("the commissary walk-ins are FrankenSim's cold rooms: partial, full and sea
   }
 });
 
+test("the ice machine and blast chiller run on FrankenSim's twins: a full bin rests, a scooped one makes ice", () => {
+  const plant = new KitchenAppliances(lab, () => closed);
+  const kettles = { soupKettle: new Stockpot(lab, 2), pastaKettle: new Stockpot(lab, 2) };
+  try {
+    const start = plant.snapshot(kettles);
+    expect(start.ice.source).toBe("FrankenSim kitchen_cold");
+    // The night filled the 250 kg bin; ice melts off it slowly and the cuber waits until it falls below 90 %.
+    expect(start.ice.iceKg).toBeCloseTo(250, 3);
+    expect(start.ice.running).toBe(false);
+    expect(start.blastChiller.source).toBe("FrankenSim kitchen_cooling");
+    for (let t = 0; t < 20; t++) plant.advance(1, undefined, 0);
+    const resting = plant.snapshot(kettles);
+    expect(resting.ice.running).toBe(false);
+    expect(resting.ice.electricJ).toBe(0);
+    // The pre-chilled, empty chiller drifts toward its hold point with its fans running.
+    const hold = resting.blastChiller.setpointC;
+    expect(Math.abs(resting.blastChiller.airC - hold)).toBeLessThan(Math.abs(start.blastChiller.airC - hold));
+    expect(resting.blastChiller.electricJ).toBeGreaterThan(0);
+    plant.coldMachines.scoop(80);
+    for (let t = 0; t < 60; t++) plant.advance(1, undefined, 0);
+    const making = plant.snapshot(kettles);
+    expect(making.ice.running).toBe(true);
+    expect(making.ice.harvestKgS).toBeGreaterThan(0);
+    expect(making.ice.iceKg).toBeLessThan(resting.ice.iceKg - 79);
+    expect(making.ice.iceKg).toBeGreaterThan(resting.ice.iceKg - 80);
+    expect(making.ice.electricJ).toBeGreaterThan(0);
+  } finally {
+    plant.dispose();
+  }
+});
+
 test("a tray keeps its temperature from cooler to prep and rinse and only debits the cooler while inside", () => {
   const doors = { ...closed, cooler: 1.2 }, plant = new KitchenAppliances(lab, () => doors);
   const tray = { kg: 0.88, inCooler: true, washing: false };

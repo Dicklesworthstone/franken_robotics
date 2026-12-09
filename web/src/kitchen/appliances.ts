@@ -1,7 +1,8 @@
 import assembly from "../../static/kitchen/assets/commissary_catering_3200.fsim.json";
 import { addPlacedCombi, stepCombi, type KitchenTwinHandle } from "./appliance_twin";
 import {
-  coldRoomBooks, coldRoomSpec, stepColdRoom, type ColdRoomBooks, type ColdRoomSpec, type ColdTwinHandle,
+  coldRoomBooks, coldRoomSpec, stepBlastChiller, stepColdRoom, stepIceMachine, type ChillerStep, type ColdRoomBooks,
+  type ColdRoomSpec, type ColdTwinHandle, type IceStep,
 } from "./cold_twin";
 import { getKitchenWasmBindings, type KitchenWasmBindings } from "./badas_edge";
 import type { LemonBroccoliSide } from "./meal_side";
@@ -120,6 +121,54 @@ class WalkIn {
       /** What the air, structure and stock gained since the shift began [J], and the books' first-law closure. */
       storedJ: books.gainedJ - books.removedJ,
       closure: books.closure,
+    };
+  }
+}
+
+/** The idle cold-side machines change over minutes; they are stepped on this cadence [s]. */
+const COLD_MACHINE_STEP_S = 5;
+/** The empty blast chiller stands in its holding mode at 3 °C between loads (the commissary's chill-to temperature). */
+const CHILLER_HOLD_C = 3;
+
+/**
+ * The air-cooled cuber and the 15-pan blast chiller on FrankenSim's twins (`kitchen_cold`'s ice harvester on the
+ * `fs-multiphase` cycle over the Choi–Okos water-to-ice enthalpy, and `kitchen_cooling`'s chiller air node on its coil
+ * card). The ice bin starts full from the night; the crew's scoops come out of it and it restarts below its threshold.
+ */
+class ColdMachines {
+  ice: IceStep;
+  chiller: ChillerStep;
+  iceElectricJ = 0;
+  chillerElectricJ = 0;
+  private pendingS = 0;
+  private scoopKg = 0;
+  constructor(private twin: ColdTwinHandle) {
+    // A first millisecond step reads each machine's starting state (the twins expose state through their steps).
+    this.ice = stepIceMachine(twin, 1e-3, roomC, tapC, 0);
+    this.chiller = stepBlastChiller(twin, 1e-3, 0, 0, CHILLER_HOLD_C);
+  }
+  /** Take `kg` of ice from the bin at the next step. */
+  scoop(kg: number) {
+    if (!Number.isFinite(kg) || kg < 0) throw new RangeError("Invalid ice scoop");
+    this.scoopKg += kg;
+  }
+  advance(dt: number) {
+    this.pendingS += dt;
+    if (this.pendingS < COLD_MACHINE_STEP_S) return;
+    const h = this.pendingS;
+    this.pendingS = 0;
+    this.ice = stepIceMachine(this.twin, h, roomC, tapC, this.scoopKg);
+    this.scoopKg = 0;
+    this.chiller = stepBlastChiller(this.twin, h, 0, 0, CHILLER_HOLD_C);
+    this.iceElectricJ += this.ice.electricW * h;
+    this.chillerElectricJ += this.chiller.electricW * h;
+  }
+  snapshot() {
+    return {
+      ice: { source: "FrankenSim kitchen_cold", ...this.ice, electricJ: this.iceElectricJ },
+      blastChiller: {
+        source: "FrankenSim kitchen_cooling", ...this.chiller, setpointC: CHILLER_HOLD_C, electricJ: this.chillerElectricJ,
+      },
     };
   }
 }
@@ -263,6 +312,7 @@ export class KitchenAppliances {
   produceC;
   private produceKg = 0;
   private steamCondensationW = 0;
+  readonly coldMachines;
   private readonly cold: ColdTwinHandle;
   private coldReleased = false;
   constructor(lab: KitchenMeasurements, private doors: () => ApplianceDoors) {
@@ -277,6 +327,7 @@ export class KitchenAppliances {
       this.cooler = room("walkin-cooler-14x16");
       this.produceC = this.cooler.setpointC;
       this.freezer = room("walkin-freezer-10x14");
+      this.coldMachines = new ColdMachines(cold);
       this.combi = new HotCabinet("combi-rollin-1", lab.boilingC, flux, lab.pressurePa, lab.createApplianceTwin);
       const holding = fixture("holding-cab-1");
       this.holding = new HotCabinet(
@@ -372,6 +423,7 @@ export class KitchenAppliances {
         stage === "steaming" || stage === "dressed" || stage === "to-warmer" || stage === "holding",
         stage === "holding" ? received : 0,
       );
+      this.coldMachines.advance(h);
     }
     // Report only latent heat that actually reached the food over this entire solver step.
     this.steamCondensationW = ((side?.steamHeatJ ?? 0) - initialSteamJ) / dt;
@@ -384,6 +436,7 @@ export class KitchenAppliances {
       freezer: this.freezer.snapshot(),
       combi: { ...this.combi.snapshot(), steamCondensationW: this.steamCondensationW },
       holding: this.holding.snapshot(),
+      ...this.coldMachines.snapshot(),
       range: { "range-6b-1": soupKettle.burner(), "range-6b-2": pastaKettle.burner() },
     };
   }

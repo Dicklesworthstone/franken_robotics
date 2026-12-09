@@ -28,6 +28,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries, toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { optimusShell } from "./optimus-shells";
+import { isShoulderTrim, machineShoulderSeats, shoulderBlank, sizeShoulderShell } from "./optimus-socket";
 import { type Body, eggRadius, HULL_TAPER, isMesh, isOptimusShell, type Mat, type MeshSolid, POD_BELLY, podDome, rounding, SHEET, type Solid } from "./bodies";
 import { G1_LINKS, G1_PACK } from "./g1_model";
 
@@ -291,6 +292,10 @@ export function shapeOf(s: Solid, d: readonly [number, number, number], q: 0 | 1
   const fine = q === 2;
   if (isMesh(s)) return meshShape(s, d);
   if (isOptimusShell(s)) return optimusShell(s, d, q);
+  if (isShoulderTrim(s)) {
+    const blank = shoulderBlank(s);
+    return sizeShoulderShell(machineShoulderSeats(shapeOf(blank.shape, blank.d, q), s), d, blank.d);
+  }
   switch (s) {
     case "ball":
       return new SphereGeometry(a, [9, 14, 40][q]!, [6, 9, 26][q]!);

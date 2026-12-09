@@ -11,6 +11,7 @@ import { g1 } from "./g1";
 import { optimus } from "./optimus";
 import { quadArm } from "./quad-arm";
 import type { OptimusShell } from "./optimus-shells";
+import { isShoulderTrim, shoulderBlank, type ShoulderTrim } from "./optimus-socket";
 
 export type V3 = [number, number, number];
 export type Solid =
@@ -38,6 +39,7 @@ export type Solid =
   | "panel"
   | "hull"
   | OptimusShell
+  | ShoulderTrim
   | MeshSolid;
 /**
  * A maker's own mesh, `mesh:<pack>/<name>`: drawn from the pack's baked triangles once they have loaded (three-kit's
@@ -207,6 +209,7 @@ export const HULL_TAPER = 0.8;
 
 /** How far a round solid reaches from its axis, and half its length along the axis. */
 export function girth(p: Part): [r: number, h: number] {
+  if (isShoulderTrim(p.s)) return girth({...p, s: shoulderBlank(p.s).shape});
   const [a, b, c] = p.d;
   // Imported meshes and moulded body shells give their full box dimensions.
   if (isMesh(p.s) || isOptimusShell(p.s)) return [Math.hypot(a, c) / 2, b / 2];

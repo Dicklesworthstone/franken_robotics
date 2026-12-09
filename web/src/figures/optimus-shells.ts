@@ -1,4 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Vector3 } from "three";
+import { machineShoulderSeats, shoulderBlank, sizeShoulderShell } from "./optimus-socket";
 
 /**
  * The shoulder-to-waist moulding, instep and toe follow the visible curves in Tesla’s Gen 2 reveal and the
@@ -43,6 +44,10 @@ const signedPower = (v: number, power: number) => Math.sign(v) * Math.pow(Math.a
 
 export function optimusShell(kind: OptimusShell, size: readonly [number, number, number], detail: 0 | 1 | 2): BufferGeometry {
   const chest = kind === "optimus-chest";
+  if (chest) {
+    const nominal = shoulderBlank(kind).d;
+    if (size.some((value,i)=>value!==nominal[i])) return sizeShoulderShell(optimusShell(kind,nominal,detail),size,nominal);
+  }
   const stations = chest ? ribcage : kind === "optimus-shoe" ? hindfoot : forefoot;
   const sides = [16, 28, 52][detail]!;
   // The first and last vertex of each ring share a position and carry different texture coordinates.
@@ -120,5 +125,5 @@ export function optimusShell(kind: OptimusShell, size: readonly [number, number,
     normals.setXYZ(a, seam.x, seam.y, seam.z);
     normals.setXYZ(b, seam.x, seam.y, seam.z);
   }
-  return geometry;
+  return chest ? machineShoulderSeats(geometry, "optimus-chest") : geometry;
 }

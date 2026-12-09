@@ -337,8 +337,11 @@ test('a 150 ms Optimus reach catches the forearm crossing its own chest between 
   }
   const at = (t: number) => pose(a.map((q, i) => q + t * (b[i]! - q)));
   const def = articulatedRobotDef(id, body.links), start = at(0), end = at(1), middle = at(.5);
-  const shape = (name: string) => def.links.find(l => l.id === name)!.shapes[0]!;
-  const gap = (p: Record<string, RigidPose>) => solidGap(shape(forearm), p[forearm]!, shape(chest), p[chest]!).gap;
+  const forearmCover = def.links.find(l => l.id === forearm)!.shapes[0]!;
+  const torso = body.links.find(l => l.name === chest)!, chestShapes = def.links.find(l => l.id === chest)!.shapes;
+  const casing = bodyLinkShapeIndices(torso, part => part.s === 'optimus-chest').map(i => chestShapes[i]!);
+  const gap = (p: Record<string, RigidPose>) => Math.min(...casing.map(piece =>
+    solidGap(forearmCover, p[forearm]!, piece, p[chest]!).gap));
   expect(gap(start)).toBeGreaterThan(.002);
   expect(gap(end)).toBeGreaterThan(.007);
   expect(gap(middle)).toBeLessThan(-.00059);

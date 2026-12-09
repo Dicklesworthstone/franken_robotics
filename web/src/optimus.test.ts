@@ -5,7 +5,7 @@ import { makers, type Body, type V3 } from "./figures/bodies";
 import { envelope, frames, ownPlace } from "./figures/envelope";
 import { optimus, optimusCard } from "./figures/optimus";
 import { solid } from "./figures/three-kit";
-import { articulatedRobotDef, bodyLinkShapes, poseFromThreeMatrix, solidGap } from "./kitchen/spatial_contacts";
+import { articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap } from "./kitchen/spatial_contacts";
 
 const body = optimus(false);
 const idle = optimus(true);
@@ -108,10 +108,12 @@ test("an upper-arm cover registered against the chest still collides outside its
       ? { ...link, turn: () => side === "left" ? -0.5 : 0.5 } : link);
     const snapshot = { ...body, links }, world = frames(snapshot).pose(0, new Matrix4());
     const cover = bodyLinkShapes(links[index(body, roll)]!)[0]!;
-    const chest = bodyLinkShapes(links[index(body, "waist.pitch")]!)[0]!;
-    const gap = solidGap(cover, poseFromThreeMatrix(world[index(body, roll)]!),
-      chest, poseFromThreeMatrix(world[index(body, "waist.pitch")]!));
-    expect(gap.gap).toBeLessThan(-0.03);
+    const chest = links[index(body, "waist.pitch")]!, casing = bodyLinkShapes(chest);
+    const armPose = poseFromThreeMatrix(world[index(body, roll)]!);
+    const chestPose = poseFromThreeMatrix(world[index(body, "waist.pitch")]!);
+    const gaps = bodyLinkShapeIndices(chest, p => p.s === "optimus-chest")
+      .map(i => solidGap(cover, armPose, casing[i]!, chestPose).gap);
+    expect(Math.min(...gaps)).toBeLessThan(-0.03);
     const mates = articulatedRobotDef("optimus", links).bearings!.flatMap(([a, i, b, j]) =>
       a === roll && i === 0 ? [b] : b === roll && j === 0 ? [a] : []);
     expect(mates).toContain(pitch);

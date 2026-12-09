@@ -700,11 +700,13 @@ test("the loaded Optimus steps off the stockpot and sets its pasta on the steel 
   cell.dispose();
 }, 90_000);
 
-test("the old loaded reach would push the fitted left shoulder into the waist housing", () => {
+test("the recorded loaded shoulder clears its machined seat and stops when driven into the remaining ribs", () => {
   const id = "optimus-01", waist = "waist.pitch", shoulder = "left.shoulder.roll";
-  const body = articulatedRobotDef(id, makers.optimus!().links);
+  const links = makers.optimus!().links, body = articulatedRobotDef(id, links);
   const waistLink = body.links.find(l => l.id === waist)!, shoulderLink = body.links.find(l => l.id === shoulder)!;
-  const housing = waistLink.shapes[0]!, cover = shoulderLink.shapes[1]!;
+  const casing = links.find(l => l.name === waist)!;
+  const housing = bodyLinkShapeIndices(casing, p => p.s === "optimus-chest").map(i => waistLink.shapes[i]!);
+  const cover = shoulderLink.shapes[1]!;
   // Both transforms are the old motor proposal from the loaded route replay.
   const trunk = {
     from: {p: [6.899237729, 13.106845499, 1.079749147], q: [-.024955917, .703213631, .708859047, .048853286]},
@@ -714,18 +716,31 @@ test("the old loaded reach would push the fitted left shoulder into the waist ho
     from: {p: [6.858155547, 12.889957569, 1.400875105], q: [-.152084956, .762545269, .586706896, .226207642]},
     to: {p: [6.851734702, 12.890237324, 1.402210806], q: [-.152366166, .765453786, .581372403, .229937345]},
   } satisfies AgentProposal["root"];
-  const gap = (t: number) => solidGap(housing, interpolatePose(trunk, t), cover, interpolatePose(arm, t)).gap;
-  expect(gap(0)).toBeCloseTo(.000121249, 7);
-  expect(gap(.5)).toBeLessThan(-.00007);
-  expect(gap(1)).toBeLessThan(-.00026);
-  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
-  world.registerAgent({id, kind: "robot", links: [
-    {...waistLink, shapes: [housing]}, {...shoulderLink, shapes: [cover]},
-  ]});
-  const result = world.resolve([{id, root: trunk, links: {[waist]: trunk, [shoulder]: arm}}]).agents.get(id)!;
+  function closest(motion: AgentProposal["root"], t: number) {
+    const torso = interpolatePose(trunk, t), shoulderPose = interpolatePose(motion, t);
+    return housing.map(piece => solidGap(piece, torso, cover, shoulderPose))
+      .reduce((a, b) => a.gap < b.gap ? a : b);
+  }
+  function sweep(motion: AgentProposal["root"]) {
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.registerAgent({id, kind: "robot", links: [
+      {...waistLink, shapes: housing}, {...shoulderLink, shapes: [cover]},
+    ]});
+    return world.resolve([{id, root: trunk, links: {[waist]: trunk, [shoulder]: motion}}]).agents.get(id)!;
+  }
+  // The previous one-piece chest filled the drive seat and refused this motion.
+  for (const t of [0, .5, 1]) expect(closest(arm, t).gap).toBeGreaterThan(.011);
+  expect(sweep(arm).fraction).toBe(1);
+  // Move the same casing cover another 25 mm into the closest surviving rib.
+  const towardRib = closest(arm, 1).n, p = arm.to.p;
+  const inward = {from: arm.from, to: {...arm.to, p: [
+    p[0] + .025 * towardRib[0], p[1] + .025 * towardRib[1], p[2] + .025 * towardRib[2],
+  ]}} satisfies AgentProposal["root"];
+  expect(closest(inward, 1).gap).toBeLessThan(-.005);
+  const result = sweep(inward);
   expect(result.fraction).toBeGreaterThan(0);
-  expect(result.fraction).toBeLessThan(.32);
-  expect(gap(result.fraction)).toBeGreaterThanOrEqual(-1e-7);
+  expect(result.fraction).toBeLessThan(.6);
+  expect(closest(inward, result.fraction).gap).toBeGreaterThanOrEqual(-1e-7);
   expect(result.contacts.some(c => c.a.link === waist && c.b.link === shoulder)).toBe(true);
 });
 

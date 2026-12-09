@@ -170,6 +170,10 @@ test("every solid has finite geometry at every level of detail", () => {
     panel: [0.22, 0.15, 0.29],
     hull: [0.228, 0.31, 0.33],
     "optimus-chest": [0.228, 0.31, 0.324],
+    "optimus-strap-left": [.119, .034, .060],
+    "optimus-strap-right": [.119, .034, .060],
+    "optimus-flank-left": [.12, .20, .03],
+    "optimus-flank-right": [.12, .20, .03],
     "optimus-shoe": [0.19, 0.105, 0.094],
     "optimus-toe": [0.071, 0.052, 0.09],
   };

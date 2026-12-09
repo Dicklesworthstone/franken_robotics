@@ -1,4 +1,5 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
+import { isShoulderTrim, shoulderBlank } from "./optimus-socket";
 import { girth, isMesh, isOptimusShell, SHEET, shoes, type Body, type Link, type MotorAngles, type Part } from "./bodies";
 
 const AXIS = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
@@ -124,6 +125,7 @@ export function envelope(body: Body, close = false): Envelope {
   const belts = body.links.map((l) => (l.belt ? treads(l) : undefined));
   const part = new Matrix4();
   const reach = (p: Part, len: number) => {
+    if (isShoulderTrim(p.s)) p = {...p, s: shoulderBlank(p.s).shape};
     if (p.s === "ball") {
       centre.setFromMatrixPosition(m);
       const r = p.d[0];

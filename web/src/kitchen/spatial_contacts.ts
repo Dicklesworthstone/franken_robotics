@@ -13,6 +13,7 @@ import {type BufferGeometry, InstancedMesh, Matrix4, Mesh, Object3D, Quaternion,
 import {ConvexHull} from 'three/addons/math/ConvexHull.js';
 import type {Link, Part} from '../figures/bodies';
 import {isMesh, isOptimusShell, rounding} from '../figures/bodies';
+import {isShoulderTrim, shoulderCollisionPieces} from '../figures/optimus-socket';
 import {solid} from '../figures/three-kit';
 import type {ArchetypePhysicsSpec} from './frankensim_physics';
 
@@ -2783,7 +2784,19 @@ function separatingLinkTurns(
   normal: Vec3, level: number, start: number, end: number,
 ): number {
   const support: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 0], pa: [0, 0, 0], pb: [0, 0, 0]};
-  const initial = gapAlong(ca, pa, cb, pb, normal, support).gap;
+  let initial = gapAlong(ca, pa, cb, pb, normal, support).gap;
+  const refineForWithdrawal = initial < level && level === 0 && a.agentId === b.agentId;
+  if (refineForWithdrawal) {
+    // At a nanometre-scale joint clearance, subtracting nearly identical GJK
+    // witnesses can give a poor direction. Estimate it with the same features
+    // slightly farther apart, then prove the plane on the original solids.
+    const offset: RigidPose = {q: pa.q, p: [
+      pa.p[0] + CONTACT_TOLERANCE * normal[0], pa.p[1] + CONTACT_TOLERANCE * normal[1],
+      pa.p[2] + CONTACT_TOLERANCE * normal[2],
+    ]};
+    normal = [...gapBetween(sharedGjk, ca, offset, cb, pb, support).n];
+    initial = gapAlong(ca, pa, cb, pb, normal, support).gap;
+  }
   if (initial < level) return 0;
   let curvature = 0;
   for (const [body, group, reach] of [[a, ga, reachA], [b, gb, reachB]] as const) {
@@ -2801,12 +2814,14 @@ function separatingLinkTurns(
     poseAt(a, ga, start + h, endA);
     poseAt(b, gb, start + h, endB);
     const last = gapAlong(ca, endA, cb, endB, normal, support).gap;
+    // A chord rising this much guarantees the initial clearance for every s in [0,h].
+    if (last - initial >= .5 * curvature * h * h + 1e-10) return h;
+    // A recovered normal may only release a joint that is actually withdrawing.
+    if (refineForWithdrawal) continue;
     // A nearly constant bearing clearance can be certified even when neither
     // end is opening. Every point-pair lies above its endpoint chord minus
     // K*h*h/8, so this also covers a closest vertex changing mid-swing.
     if (Math.min(initial, last) - curvature * h * h / 8 > level + 1e-10) return h;
-    // A chord rising this much guarantees the initial clearance for every s in [0,h].
-    if (last - initial >= .5 * curvature * h * h + 1e-10) return h;
     if (a.agentId === b.agentId && initial > level + 1e-10) {
       // Two links can separate while the closest normal turns away from this plane.
       // Every point-pair stays above initial - rate*s for s in [0,h], by the
@@ -3477,11 +3492,8 @@ export function bodyLinkShapeIndices(link: Link, pick: (part: Part, index: numbe
 
 const cadHullEdges = new WeakMap<SolidShape, number[][]>();
 const shellHulls = new WeakMap<BufferGeometry, {points: Vec3[]; edges: number[][]}>();
-const placedShells = new WeakMap<Part, {geometry: BufferGeometry; shape: SolidShape}>();
-function cadShellHull(part: Part, pose: RigidPose): SolidShape {
-  const geometry = solid(part.s, part.d);
-  const placed = placedShells.get(part);
-  if (placed?.geometry === geometry) return placed.shape;
+const placedShells = new WeakMap<Part, {geometry: BufferGeometry; shapes: SolidShape[]}>();
+function cadShellHull(geometry: BufferGeometry, pose: RigidPose): SolidShape {
   let hull = shellHulls.get(geometry);
   if (!hull) {
     const positions = geometry.getAttribute('position');
@@ -3504,8 +3516,16 @@ function cadShellHull(part: Part, pose: RigidPose): SolidShape {
   }
   const shape: SolidShape = {kind: 'hull', points: hull.points.map(p => transformPoint(pose, p))};
   if (hull.points.length >= 48) cadHullEdges.set(shape, hull.edges);
-  placedShells.set(part, {geometry, shape});
   return shape;
+}
+
+function cadShellSolids(part: Part, pose: RigidPose): SolidShape[] {
+  const geometry = solid(part.s, part.d);
+  const placed = placedShells.get(part);
+  if (placed?.geometry === geometry) return placed.shapes;
+  const shapes = (shoulderCollisionPieces.get(geometry) ?? [geometry]).map(piece => cadShellHull(piece, pose));
+  placedShells.set(part, {geometry, shapes});
+  return shapes;
 }
 
 function partShapes(part: Part): SolidShape[] {
@@ -3520,7 +3540,7 @@ function partShapes(part: Part): SolidShape[] {
     kind: 'box', c, q, half: [d[0] / 2 - r, d[1] / 2 - r, d[2] / 2 - r], r,
   });
   const s = String(part.s);
-  if (isMesh(part.s) || isOptimusShell(part.s) || part.s === 'pod') return [cadShellHull(part, {p: c, q})];
+  if (isMesh(part.s) || isOptimusShell(part.s) || isShoulderTrim(part.s) || part.s === 'pod') return cadShellSolids(part, {p: c, q});
   switch (s) {
     case 'box':
     case 'hull':

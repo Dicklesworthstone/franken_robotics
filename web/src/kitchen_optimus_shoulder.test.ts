@@ -1,19 +1,21 @@
 import {expect, test} from 'bun:test';
 import {Box3, DoubleSide, Group, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Triangle, Vector3} from 'three';
-import type {Body} from './figures/bodies';
+import type {Body, Part} from './figures/bodies';
 import {frames, ownPlace} from './figures/envelope';
 import {solid} from './figures/three-kit';
 import {kitchenRobotBody} from './kitchen/contact_footprints';
 import {KitchenCadFleet} from './kitchen/body_mesh';
 import {CommissaryFleetController} from './kitchen/lie_fleet';
 import {ServiceContacts} from './kitchen/meal_contacts';
-import {articulatedRobotDef, bodyLinkShapes, planarPose, poseFromThreeMatrix, solidGap, SpatialContactWorld, type RigidPose} from './kitchen/spatial_contacts';
+import {articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, planarPose, poseFromThreeMatrix,
+  solidGap, SpatialContactWorld, vesselAgentDef, type RigidPose, type SolidShape, type Vec3} from './kitchen/spatial_contacts';
 
 // Test the drawn surfaces in the receiving mesh's own coordinates. Check both
 // directions: either triangle can supply the edge that crosses the other face.
-function shellWitness(body: Body, sourceName: string, targetName: string) {
+function shellWitness(body: Body, sourceName: string, targetName: string,
+  sourcePartMatches: (part: Part) => boolean = p => p.m === 'pearl') {
   const sourceIndex = body.links.findIndex(l => l.name === sourceName), targetIndex = body.links.findIndex(l => l.name === targetName);
-  const sourcePart = body.links[sourceIndex]!.parts.find(p => p.m === 'pearl')!;
+  const sourcePart = body.links[sourceIndex]!.parts.find(sourcePartMatches)!;
   const targetPart = body.links[targetIndex]!.parts.find(p => p.m === 'pearl')!;
   const source = solid(sourcePart.s, sourcePart.d);
   const target = new Mesh(solid(targetPart.s, targetPart.d), new MeshBasicMaterial({side: DoubleSide}));
@@ -145,6 +147,55 @@ for (const side of ['left', 'right'] as const) test(`the complete Optimus keeps 
   expect(crossing).toBeNull();
 }, 30_000);
 
+test('both mounted shoulder barrels fit their drawn and physical seats throughout shoulder pitch', () => {
+  const body = kitchenRobotBody('optimus'), chestIndex = body.links.findIndex(l => l.name === 'waist.pitch');
+  const chest = body.links[chestIndex]!, casing = chest.parts.find(p => p.s === 'optimus-chest')!;
+  const structure = bodyLinkShapes(chest);
+  const vertices = solid(casing.s, casing.d).getAttribute('position'), place = ownPlace(casing);
+  // A single convex collider fills both seats even if the drawing has real openings.
+  const filled: SolidShape = {kind: 'hull', points: Array.from({length: vertices.count}, (_, i) =>
+    new Vector3().fromBufferAttribute(vertices, i).applyMatrix4(place).toArray() as Vec3)};
+  for (const side of ['left', 'right']) {
+    const name = side + '.shoulder.pitch', joint = body.links.findIndex(l => l.name === name);
+    const link = body.links[joint]!, housing = (p: Part) => p.s === 'cyl' && !p.fine;
+    const barrel = bodyLinkShapes(link)[bodyLinkShapeIndices(link, housing)[0]!]!;
+    expect(link.parts.find(housing)?.d).toEqual([.048, .050, .048]);
+    const drawn = shellWitness(body, name, chest.name, housing);
+    let pitch = 0;
+    const rig = frames({...body, links: body.links.map(l => l.name === name ? {...l, turn: () => pitch} : l)});
+    for (pitch of [-1.75, -.75, 0, .75, 1.75, 2.75]) {
+      const matrices = rig.pose(0, new Matrix4());
+      const motor = poseFromThreeMatrix(matrices[joint]!), torso = poseFromThreeMatrix(matrices[chestIndex]!);
+      expect(solidGap(barrel, motor, filled, torso).gap).toBeLessThan(-.020);
+      expect(Math.min(...structure.map(piece => solidGap(barrel, motor, piece, torso).gap)),
+        side + ' housing against the complete torso at ' + pitch).toBeGreaterThanOrEqual(-1e-6);
+      const witness = drawn(matrices);
+      expect(witness.depth).toBeLessThan(1e-6);
+      expect(witness.crossing).toBeNull();
+    }
+  }
+});
+
+test('an unrelated solid approaching the rib beside either motor seat still stops on the white casing', () => {
+  const chest = kitchenRobotBody('optimus').links.find(l => l.name === 'waist.pitch')!;
+  const solids = bodyLinkShapes(chest);
+  const casing = bodyLinkShapeIndices(chest, p => p.s === 'optimus-chest').map(i => solids[i]!);
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent(vesselAgentDef('torso', [0, 0, 0], casing));
+  world.detachVessel('torso', planarPose(0, 0, 0));
+  world.registerAgent(vesselAgentDef('probe', [0, 0, 0], [{kind: 'sphere', c: [0, 0, 0], r: .004}]));
+  for (const side of [-1, 1]) {
+    // In the chest link's coordinates, 73 mm forward of the 48 mm radius drive.
+    const from: RigidPose = {p: [.073, .29, side * .30], q: [0, 0, 0, 1]};
+    const to: RigidPose = {p: [.073, .29, side * .05], q: from.q};
+    world.setAgentPose('probe', from);
+    const move = {from, to}, result = world.resolve([{id: 'probe', root: move, links: {body: move}}]).agents.get('probe')!;
+    expect(result.fraction).toBeGreaterThan(0);
+    expect(result.fraction).toBeLessThan(1);
+    expect(result.contacts.some(c => c.b.fixture === 'vessel:torso')).toBe(true);
+  }
+});
+
 test('the service contact solver rejects the live tray command that drove the left forearm through the chest', () => {
   // Public app-02tkg03w, default raw soup and broccoli, Optimus tick 337 (11.2333 s).
   const leftArm = [-.1522892152, -.6308476932, -.4337092993, 2.0418499191, -.0992562457, -1.15, .6473963853];
@@ -159,14 +210,17 @@ test('the service contact solver rejects the live tray command that drove the le
   const goal = {...start, waistPitch: -.035, angles: [start.angles[0]!, [...leftArm, ...start.angles[1]!.slice(leftArm.length)]]};
   const forearm = rig.posed.find(l => l.link.name === 'left.forearm.roll')!;
   const chest = rig.posed.find(l => l.link.name === 'waist.pitch')!;
-  const forearmShell = bodyLinkShapes(forearm.link)[0]!, chestShell = bodyLinkShapes(chest.link)[0]!;
+  const forearmShell = bodyLinkShapes(forearm.link)[0]!, structuralParts = bodyLinkShapes(chest.link);
+  const casing = bodyLinkShapeIndices(chest.link, p => p.s === 'optimus-chest').map(i => structuralParts[i]!);
   const drawn = shellWitness(rig.body, forearm.link.name, chest.link.name);
   const matrices = () => {
     rig.modelRoot.updateWorldMatrix(true, true);
     return rig.posed.map(p => p.node.matrixWorld);
   };
-  const gap = () => solidGap(forearmShell, poseFromThreeMatrix(forearm.node.matrixWorld),
-    chestShell, poseFromThreeMatrix(chest.node.matrixWorld)).gap;
+  const gap = () => {
+    const armPose = poseFromThreeMatrix(forearm.node.matrixWorld), chestPose = poseFromThreeMatrix(chest.node.matrixWorld);
+    return Math.min(...casing.map(piece => solidGap(forearmShell, armPose, piece, chestPose).gap));
+  };
 
   // Prove this measured command would cross the independently triangulated white chest.
   cad.restoreWorkGrip(id, start, 1, goal);

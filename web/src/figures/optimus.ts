@@ -22,6 +22,7 @@
  * This module imports the drawing kit from bodies.ts, which imports `optimus` back to list it among the makers, so
  * nothing here may touch the kit while the module loads: every use is inside a function.
  */
+import { shoulderBlank, shoulderDrive, seatFloor, type ShoulderTrim } from "./optimus-socket";
 import {
   actuator,
   add,
@@ -99,7 +100,6 @@ const SHIN = 0.425;
 const ANKLE = 0.092;
 /** Half the distance between the hips, and between the shoulder pivots. */
 const HIP_Z = 0.095;
-const SHOULDER_Z = 0.215;
 /** The shoulder's turn out from the side of the chest, and the upper arm and forearm. */
 const SHOULDER_OUT = 0.05;
 const UPPER_ARM = 0.28;
@@ -167,10 +167,17 @@ export function optimus(idle: boolean): Body {
       // shoulders that the neck rises from.
       { s: "optimus-chest", d: [0.228, 0.31, 0.324], p: [0.006, 0.205, 0], m: "pearl" },
       ovoid([0.09, 0.042, 0.105], [-0.008, 0.358, 0], "knit"),
-      // Each strap runs from the neck out over the shoulder and down onto the top corner of the chest, front and back.
-      ...[-1, 1].map((s) => ovoid([0.119, 0.034, 0.060], [0.004, 0.348, s * 0.100], "gloss", [s * 0.36, 0, 0])),
-      // Under each arm, the black side frame the shoulder drive is set into.
-      ...[-1, 1].map((s) => pillow([0.12, 0.2, 0.03], [-0.01, 0.235, s * 0.143], "gloss")),
+      // The neck straps and side frames share the clearance cut around each drive.
+      ...(["optimus-strap-left", "optimus-strap-right", "optimus-flank-left", "optimus-flank-right"] as const)
+        .map((s: ShoulderTrim): Part => {
+          const { d, p, r } = shoulderBlank(s);
+          return { s, d, p, r, m: "gloss" };
+        }),
+      // A stationary thrust face supports the inboard end of each motor.
+      ...([-1, 1] as const).map(side => ({
+        ...cyl(.024, shoulderDrive.running, [0, shoulderDrive.y, side * (seatFloor + shoulderDrive.running / 2)], "steel", "z"),
+        bearingMates: [side < 0 ? "left.shoulder.pitch" : "right.shoulder.pitch"],
+      })),
     ],
   });
 
@@ -227,10 +234,10 @@ export function optimus(idle: boolean): Body {
     let p = mk.add({
       name: `${n}.shoulder.pitch`,
       parent: chest,
-      at: [0, 0.325, s * (SHOULDER_Z - SHOULDER_OUT)],
+      at: [0, shoulderDrive.y, s * shoulderDrive.pivotZ],
       joint: "z",
       turn: swing,
-      parts: [cyl(0.048, 0.05, [0, 0, -s * 0.004], "satin", "z"), { ...cyl(0.034, 0.006, [0, 0, s * 0.023], "steel", "z"), fine: true }],
+      parts: [cyl(shoulderDrive.radius, shoulderDrive.length, [0, 0, -s * shoulderDrive.offset], "satin", "z"), { ...cyl(0.034, 0.006, [0, 0, s * 0.023], "steel", "z"), fine: true }],
     });
     p = mk.add({
       name: `${n}.shoulder.roll`,

@@ -786,11 +786,22 @@ try {
       return {tick: s.tick, frames: s.fpvFrames, inferences: s.fpvInferences, exposure: s.fpvExposure,
         applied: s.lastAppliedPrediction, status: document.getElementById("fpv-status-text")!.textContent};
     });
-    // Let any already submitted GPU read settle, then hold across several normal 100 ms camera intervals.
-    await page.waitForFunction(() => (window as any).__KITCHEN_DEMO__.getStats().fpvRobot !== null);
-    await page.waitForTimeout(700);
+    // A paused body can still have an eye readback in flight for its final pose.
+    await page.waitForFunction(() => {
+      const s = (window as any).__KITCHEN_DEMO__.getStats(), eye = s.fpvExposure;
+      if (s.error) throw Error(s.error);
+      return eye && eye.robot_id === s.focalRobot && eye.exposure_tick === s.tick &&
+        document.getElementById("fpv-status-text")!.textContent!.includes(`Paused · frame ${eye.frame_seq} · tick ${s.tick}`);
+    }, null, {timeout: 60_000});
+    // Give both a fast renderer and a slow one multiple opportunities to emit a duplicate.
+    const holdAcrossDraws = () => Promise.all([page.waitForTimeout(700), page.waitForFunction(async () => {
+      const api = (window as any).__KITCHEN_DEMO__;
+      await api.getMainCanvasPixels();
+      await api.getMainCanvasPixels();
+      return true;
+    }, null, {timeout: 60_000})]);
     const held = await read();
-    await page.waitForTimeout(700);
+    await holdAcrossDraws();
     assert.deepEqual(await read(), held, "Holding one physical pose changed the camera history");
     assert.equal(held.exposure.exposure_tick, held.tick);
     assert(held.status!.includes(`Paused · frame ${held.exposure.frame_seq} · tick ${held.tick}`));
@@ -820,7 +831,7 @@ try {
     assert.equal(advanced.applied.exposure_tick, held.tick);
     assert.equal(advanced.applied.capture_time_s, changed.exposure.capture_time_s);
     assert.equal(advanced.applied.tick, held.tick + 1);
-    await page.waitForTimeout(700);
+    await holdAcrossDraws();
     const settled = await read();
     assert.equal(settled.frames, advanced.frames);
     assert.deepEqual(settled.exposure, advanced.exposure);
@@ -832,7 +843,7 @@ try {
         for (let n = 0; n < 3 && button.textContent !== speed + "× Speed"; n++) button.click();
         if (button.textContent !== speed + "× Speed") throw Error("Unable to set playback speed");
         const frames: {frame_seq: number; generation: number; exposure_tick: number; capture_time_s: number}[] = [];
-        const until = performance.now() + 20_000;
+        const until = performance.now() + 60_000;
         while (frames.length < 10 && performance.now() < until) {
           const state = (window as any).__KITCHEN_DEMO__.getStats();
           if (state.error) throw Error(state.error);

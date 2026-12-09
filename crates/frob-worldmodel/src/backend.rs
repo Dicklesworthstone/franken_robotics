@@ -9,7 +9,7 @@
 //! Determinism D0 (synthetic) / D2 (Track-A subprocess); zero `unsafe`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, OpenOptions};
 #[cfg(unix)]
 use std::io;
 use std::io::{Read, Write};
@@ -18,11 +18,12 @@ use std::net::Shutdown;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
 #[cfg(unix)]
-use std::os::unix::{net::UnixStream, process::CommandExt};
+use std::os::unix::{fs::MetadataExt, net::UnixStream, process::CommandExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use frob_core::canon::CanonWriter;
 use frob_core::id::BlobHasher;
@@ -625,11 +626,13 @@ pub struct SubprocessWorkerConfig {
 
 /// Hermetic Track-A worker communicating over `frob.wm.ipc/1` (`[u32 LE len][canonical JSON]`)
 /// with `.npy` array exchange, wall-time watchdog (`FROB-REF-513`), D2 repeat verification
-/// (`FROB-REF-514`), and `LatentCache` hit short-circuiting.
+/// (`FROB-REF-514`), resident `--serve` process reuse, and `LatentCache` hit short-circuiting.
 pub struct SubprocessWorldModel {
     config: SubprocessWorkerConfig,
     cache: LatentCache,
     invocations: AtomicU64,
+    spawns: AtomicU64,
+    session: Mutex<Option<PersistentServeSession>>,
 }
 
 impl SubprocessWorldModel {
@@ -646,13 +649,40 @@ impl SubprocessWorldModel {
             config,
             cache,
             invocations: AtomicU64::new(0),
+            spawns: AtomicU64::new(0),
+            session: Mutex::new(None),
         })
     }
 
-    /// Number of times the external subprocess was actually spawned (cache hits do NOT increment this!).
+    /// Number of worker jobs dispatched (cache hits do NOT increment this!).
     #[must_use]
     pub fn worker_invocations(&self) -> u64 {
         self.invocations.load(Ordering::SeqCst)
+    }
+
+    /// Number of OS worker processes actually spawned (persistent `--serve` reuse keeps this at 1).
+    #[must_use]
+    pub fn worker_spawns(&self) -> u64 {
+        self.spawns.load(Ordering::SeqCst)
+    }
+
+    /// Cleanly shut down any resident `--serve` worker process (`shutdown` IPC + bounded wait + kill).
+    pub fn shutdown(&self) {
+        let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        drop(slot.take());
+    }
+
+    fn worker_source_digest(&self) -> Result<String, WorldModelError> {
+        let mut bytes = Vec::new();
+        for arg in &self.config.args {
+            if Path::new(arg).extension().is_some_and(|ext| ext == "py") {
+                let script = read_worker_file(Path::new(arg), MAX_IPC_FRAME_BYTES)?;
+                bytes.extend_from_slice(
+                    domain_hash_hex("frob.wm.worker_source/1", &script).as_bytes(),
+                );
+            }
+        }
+        Ok(domain_hash_hex("frob.wm.worker_scripts/1", &bytes))
     }
 
     fn inference_identity(&self, scope: &DatasetScope) -> Result<String, WorldModelError> {
@@ -698,6 +728,7 @@ impl SubprocessWorldModel {
     ) -> Result<(ParsedIpcOutputs, BTreeMap<String, NpyArray>), WorldModelError> {
         validate_tap_layers_for_worker(tap_layers, false)?;
         self.invocations.fetch_add(1, Ordering::SeqCst);
+        self.spawns.fetch_add(1, Ordering::SeqCst);
         fs::create_dir_all(out_dir).map_err(|e| WorldModelError::Io {
             context: format!("create ipc out dir {}", out_dir.display()),
             detail: e.to_string(),
@@ -1181,44 +1212,48 @@ impl SubprocessWorldModel {
             ));
         }
 
-        // Write contiguous frames `.npy` buffer into an isolated, never-reused IPC scratch dir:
-        // concurrent or repeated calls for one key cannot read each other's files.
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let call_dir = self.config.scratch_dir.join(format!(
-            "call-{}-{nonce}-{}-{}",
-            std::process::id(),
-            NEXT_CALL_ID.fetch_add(1, Ordering::Relaxed),
-            &key_hex[..16]
-        ));
-        fs::create_dir_all(&self.config.scratch_dir).map_err(|e| WorldModelError::Io {
-            context: "create ipc scratch dir".to_owned(),
-            detail: e.to_string(),
-        })?;
-        fs::create_dir(&call_dir).map_err(|e| WorldModelError::Io {
-            context: "create ipc call dir".to_owned(),
-            detail: e.to_string(),
-        })?;
-
         let uses_serve = self.config.args.iter().any(|a| a == "--serve");
-        let (parsed1, layers1) = if uses_serve {
-            self.run_serve_infer_once(
-                &call_dir.join("run1"),
-                frames_bytes,
-                tap_layers,
-                seed,
-                false,
-                0.1,
-            )?
+        let legacy_call_dir = if uses_serve {
+            None
         } else {
+            // Write contiguous frames `.npy` buffer into an isolated, never-reused IPC scratch dir:
+            // concurrent or repeated calls for one key cannot read each other's files.
+            let stamp_ns = SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let call_dir = self.config.scratch_dir.join(format!(
+                "call-{}-{stamp_ns}-{}-{}",
+                std::process::id(),
+                NEXT_CALL_ID.fetch_add(1, Ordering::Relaxed),
+                &key_hex[..16]
+            ));
+            fs::create_dir_all(&self.config.scratch_dir).map_err(|e| WorldModelError::Io {
+                context: "create ipc scratch dir".to_owned(),
+                detail: e.to_string(),
+            })?;
+            fs::create_dir(&call_dir).map_err(|e| WorldModelError::Io {
+                context: "create ipc call dir".to_owned(),
+                detail: e.to_string(),
+            })?;
             let frames_path = call_dir.join("frames.npy");
             fs::write(&frames_path, frames_bytes).map_err(|e| WorldModelError::Io {
                 context: "write frames.npy".to_owned(),
                 detail: e.to_string(),
             })?;
-            self.run_worker_once(&frames_path, &call_dir.join("run1"), tap_layers, seed)?
+            Some(call_dir)
+        };
+
+        let (parsed1, layers1) = if uses_serve {
+            self.run_serve_infer_once(frames_bytes, tap_layers, seed, false, 0.1)?
+        } else {
+            let call_dir = legacy_call_dir.as_ref().expect("legacy call dir");
+            self.run_worker_once(
+                &call_dir.join("frames.npy"),
+                &call_dir.join("run1"),
+                tap_layers,
+                seed,
+            )?
         };
         let speed1 = parsed1.speed_mps;
         let risk1 = parsed1.collision_risk;
@@ -1232,17 +1267,15 @@ impl SubprocessWorldModel {
                 });
             }
             let (parsed2, layers2) = if uses_serve {
-                self.run_serve_infer_once(
+                self.run_serve_infer_once(frames_bytes, tap_layers, seed, false, 0.1)?
+            } else {
+                let call_dir = legacy_call_dir.as_ref().expect("legacy call dir");
+                self.run_worker_once(
+                    &call_dir.join("frames.npy"),
                     &call_dir.join("run2"),
-                    frames_bytes,
                     tap_layers,
                     seed,
-                    false,
-                    0.1,
                 )?
-            } else {
-                let frames_path = call_dir.join("frames.npy");
-                self.run_worker_once(&frames_path, &call_dir.join("run2"), tap_layers, seed)?
             };
             let (speed2, risk2) = (parsed2.speed_mps, parsed2.collision_risk);
             if parsed1.synthetic_label != parsed2.synthetic_label {
@@ -2078,6 +2111,182 @@ impl FramedStdoutReader {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ScratchFileStat {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    mode: u32,
+}
+
+fn stat_scratch_regular_file(path: &Path, name: &str) -> Result<ScratchFileStat, WorldModelError> {
+    let meta = fs::symlink_metadata(path).map_err(|e| WorldModelError::WorkerFault {
+        detail: format!("failed inspecting scratch entry `{name}`: {e}"),
+    })?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!("scratch entry `{name}` must be a regular file"),
+        });
+    }
+    Ok(ScratchFileStat {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        #[cfg(unix)]
+        dev: meta.dev(),
+        #[cfg(unix)]
+        ino: meta.ino(),
+        #[cfg(unix)]
+        mode: meta.mode(),
+    })
+}
+
+fn snapshot_scratch_dir(dir: &Path) -> Result<BTreeMap<String, ScratchFileStat>, WorldModelError> {
+    let mut out = BTreeMap::new();
+    let rd = fs::read_dir(dir).map_err(|e| WorldModelError::Io {
+        context: "scan worker scratch directory".to_owned(),
+        detail: e.to_string(),
+    })?;
+    for entry in rd {
+        let entry = entry.map_err(|e| WorldModelError::Io {
+            context: "read worker scratch entry".to_owned(),
+            detail: e.to_string(),
+        })?;
+        let fname = entry.file_name().to_string_lossy().into_owned();
+        let stat = stat_scratch_regular_file(&entry.path(), &fname)?;
+        out.insert(fname, stat);
+    }
+    Ok(out)
+}
+
+fn stage_scratch_input(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    baseline: &mut BTreeMap<String, ScratchFileStat>,
+) -> Result<(), WorldModelError> {
+    if !is_safe_scratch_name(name, 128) {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!("unsafe staged input file name `{name}`"),
+        });
+    }
+    if baseline.keys().any(|k| k.eq_ignore_ascii_case(name)) {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!("staged input `{name}` collides with existing scratch entry"),
+        });
+    }
+    let path = dir.join(name);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| WorldModelError::Io {
+            context: format!("create staged scratch input `{name}`"),
+            detail: e.to_string(),
+        })?;
+    file.write_all(bytes).map_err(|e| WorldModelError::Io {
+        context: format!("write staged scratch input `{name}`"),
+        detail: e.to_string(),
+    })?;
+    file.flush().map_err(|e| WorldModelError::Io {
+        context: format!("flush staged scratch input `{name}`"),
+        detail: e.to_string(),
+    })?;
+    drop(file);
+    let stat = stat_scratch_regular_file(&path, name)?;
+    baseline.insert(name.to_owned(), stat);
+    Ok(())
+}
+
+struct PersistentServeSession {
+    guard: ChildGuard,
+    stdin: Option<ChildStdin>,
+    reader: FramedStdoutReader,
+    scratch_dir: PathBuf,
+    worker_source_digest: String,
+    known_files: BTreeMap<String, ScratchFileStat>,
+    cached_description: Option<WorkerDescription>,
+}
+
+impl PersistentServeSession {
+    fn abort(mut self) {
+        // Drop stdin without sending graceful shutdown so Drop immediately kills & reaps.
+        drop(self.stdin.take());
+    }
+
+    fn is_alive(&mut self) -> bool {
+        self.stdin.is_some() && matches!(self.guard.child.try_wait(), Ok(None))
+    }
+
+    fn check_idle_inventory(&self) -> Result<(), WorldModelError> {
+        let current = snapshot_scratch_dir(&self.scratch_dir)?;
+        if current != self.known_files {
+            return Err(WorldModelError::WorkerFault {
+                detail: "resident Track-A worker modified scratch directory between jobs"
+                    .to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    fn exchange(&mut self, request: &[u8], deadline: Instant) -> Result<Vec<u8>, WorldModelError> {
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "resident worker stdin closed".to_owned(),
+            })?;
+        write_framed(stdin, request)?;
+        self.reader.recv_before(deadline)
+    }
+
+    fn ensure_described(
+        &mut self,
+        deadline: Instant,
+    ) -> Result<WorkerDescription, WorldModelError> {
+        if let Some(desc) = &self.cached_description {
+            return Ok(desc.clone());
+        }
+        self.check_idle_inventory()?;
+        let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+        let desc_req = build_ipc_job_request(
+            IpcJobKind::Describe,
+            &format!("desc-{seq}"),
+            &[],
+            0,
+            &[],
+            "pretrained",
+            0,
+            false,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+        )?;
+        let resp = self.exchange(&desc_req, deadline)?;
+        let after = snapshot_scratch_dir(&self.scratch_dir)?;
+        if after != self.known_files {
+            return Err(WorldModelError::WorkerFault {
+                detail: "worker modified scratch directory during `describe` handshake".to_owned(),
+            });
+        }
+        let desc = parse_worker_description(&resp)?;
+        self.cached_description = Some(desc.clone());
+        Ok(desc)
+    }
+}
+
+impl Drop for PersistentServeSession {
+    fn drop(&mut self) {
+        if let Some(stdin) = self.stdin.take()
+            && matches!(self.guard.child.try_wait(), Ok(None))
+        {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            shutdown_serve_child(&mut self.guard, stdin, &self.reader, deadline);
+        }
+    }
+}
+
 impl SubprocessWorldModel {
     fn spawn_serve_child(&self, scratch_dir: &Path) -> Result<ChildGuard, WorldModelError> {
         let mut cmd = match self.config.program.as_str() {
@@ -2096,7 +2305,7 @@ impl SubprocessWorldModel {
         if !args.iter().any(|a| a == "--serve") {
             args.push("--serve".to_owned());
         }
-        // Replace or append --scratch-dir pointing at the isolated job scratch directory.
+        // Replace or append --scratch-dir pointing at the isolated session scratch directory.
         if let Some(pos) = args.iter().position(|a| a == "--scratch-dir") {
             if pos + 1 < args.len() {
                 args[pos + 1] = scratch_dir.to_string_lossy().into_owned();
@@ -2112,6 +2321,10 @@ impl SubprocessWorldModel {
             .current_dir(scratch_dir)
             .env("HF_HUB_OFFLINE", "1")
             .env("TRANSFORMERS_OFFLINE", "1")
+            .env("HF_DATASETS_OFFLINE", "1")
+            .env("HF_HUB_DISABLE_TELEMETRY", "1")
+            .env("TOKENIZERS_PARALLELISM", "false")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2122,6 +2335,7 @@ impl SubprocessWorldModel {
                     self.config.program
                 ),
             })?;
+        self.spawns.fetch_add(1, Ordering::SeqCst);
         // Drain stderr continuously in the background so noisy Python/PyTorch logs
         // can never fill the OS pipe buffer and deadlock the worker.
         let stderr_drain = child.stderr.take().map(|mut err_pipe| {
@@ -2140,18 +2354,29 @@ impl SubprocessWorldModel {
         })
     }
 
-    /// Execute the `describe` job against the configured Track-A `--serve` worker (`UWM-01` §2).
-    pub fn describe(&self) -> Result<WorkerDescription, WorldModelError> {
+    fn spawn_persistent_session(
+        &self,
+        worker_source_digest: String,
+    ) -> Result<PersistentServeSession, WorldModelError> {
         let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
-        let scratch = self.config.scratch_dir.join(format!("desc-{seq}"));
-        fs::create_dir_all(&scratch).map_err(|e| WorldModelError::Io {
-            context: "create describe scratch dir".to_owned(),
+        let stamp_ns = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let scratch_dir = self
+            .config
+            .scratch_dir
+            .join(format!("serve-{}-{stamp_ns}-{seq}", std::process::id()));
+        fs::create_dir_all(&self.config.scratch_dir).map_err(|e| WorldModelError::Io {
+            context: "create persistent serve scratch root".to_owned(),
             detail: e.to_string(),
         })?;
-        let mut guard = self.spawn_serve_child(&scratch)?;
-        let deadline =
-            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
-        let mut stdin = guard
+        fs::create_dir(&scratch_dir).map_err(|e| WorldModelError::Io {
+            context: "create persistent serve scratch dir".to_owned(),
+            detail: e.to_string(),
+        })?;
+        let mut guard = self.spawn_serve_child(&scratch_dir)?;
+        let stdin = guard
             .child
             .stdin
             .take()
@@ -2166,21 +2391,66 @@ impl SubprocessWorldModel {
                 detail: "worker stdout unavailable".to_owned(),
             })?;
         let reader = FramedStdoutReader::spawn(stdout, MAX_JOB_FRAME_BYTES);
-        let desc_req = build_ipc_job_request(
-            IpcJobKind::Describe,
-            "desc-0",
-            &[],
-            0,
-            &[],
-            "pretrained",
-            0,
-            false,
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        write_framed(&mut stdin, &desc_req)?;
-        let resp = reader.recv_before(deadline)?;
-        shutdown_serve_child(&mut guard, stdin, &reader, deadline);
-        parse_worker_description(&resp)
+        Ok(PersistentServeSession {
+            guard,
+            stdin: Some(stdin),
+            reader,
+            scratch_dir,
+            worker_source_digest,
+            known_files: BTreeMap::new(),
+            cached_description: None,
+        })
+    }
+
+    /// Borrow the resident `--serve` session, spawning it lazily and tearing it down immediately
+    /// on any worker/protocol/inventory fault so a corrupted child is never reused.
+    fn with_persistent_session<T, F>(&self, op: F) -> Result<T, WorldModelError>
+    where
+        F: FnOnce(&mut PersistentServeSession, Instant) -> Result<T, WorldModelError>,
+    {
+        let source_digest = self.worker_source_digest()?;
+        let mut slot = self.session.lock().unwrap_or_else(|e| {
+            let mut inner = e.into_inner();
+            if let Some(poisoned) = inner.take() {
+                poisoned.abort();
+            }
+            inner
+        });
+        let mut sess = match slot.take() {
+            Some(mut existing) => {
+                if !existing.is_alive() {
+                    existing.abort();
+                    self.spawn_persistent_session(source_digest)?
+                } else if existing.worker_source_digest == source_digest {
+                    existing
+                } else {
+                    drop(existing);
+                    self.spawn_persistent_session(source_digest)?
+                }
+            }
+            None => self.spawn_persistent_session(source_digest)?,
+        };
+        let deadline =
+            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
+        match op(&mut sess, deadline) {
+            Ok(value) => {
+                *slot = Some(sess);
+                Ok(value)
+            }
+            Err(err) => {
+                if matches!(err, WorldModelError::ManifestCorrupt { .. }) && sess.is_alive() {
+                    *slot = Some(sess);
+                } else {
+                    sess.abort();
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// Execute the `describe` job against the resident Track-A `--serve` worker (`UWM-01` §2).
+    pub fn describe(&self) -> Result<WorkerDescription, WorldModelError> {
+        self.with_persistent_session(|sess, deadline| sess.ensure_described(deadline))
     }
 
     /// Check whether `LatentCache` already has a verified entry for `(clip, tap_layers)`.
@@ -2207,7 +2477,6 @@ impl SubprocessWorldModel {
 
     fn run_serve_infer_once(
         &self,
-        scratch_dir: &Path,
         frames_npy_bytes: &[u8],
         tap_layers: &[String],
         seed: u64,
@@ -2215,65 +2484,44 @@ impl SubprocessWorldModel {
         dt_s: f64,
     ) -> Result<(ParsedIpcOutputs, BTreeMap<String, NpyArray>), WorldModelError> {
         validate_tap_layers_for_worker(tap_layers, true)?;
-        fs::create_dir_all(scratch_dir).map_err(|e| WorldModelError::Io {
-            context: "create serve job scratch dir".to_owned(),
-            detail: e.to_string(),
-        })?;
-        self.invocations.fetch_add(1, Ordering::SeqCst);
-        let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
-        let job_id = format!("j{seq}");
-        let input_name = format!("{job_id}_frames.npy");
-        let input_path = scratch_dir.join(&input_name);
-        fs::write(&input_path, frames_npy_bytes).map_err(|e| WorldModelError::Io {
-            context: "write scratch frames.npy".to_owned(),
-            detail: e.to_string(),
-        })?;
         let input_b3 = plain_blake3_hex(frames_npy_bytes);
-
-        let mut guard = self.spawn_serve_child(scratch_dir)?;
-        let deadline =
-            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
-        let mut stdin = guard
-            .child
-            .stdin
-            .take()
-            .ok_or_else(|| WorldModelError::WorkerFault {
-                detail: "worker stdin unavailable".to_owned(),
-            })?;
-        let stdout = guard
-            .child
-            .stdout
-            .take()
-            .ok_or_else(|| WorldModelError::WorkerFault {
-                detail: "worker stdout unavailable".to_owned(),
-            })?;
-        let reader = FramedStdoutReader::spawn(stdout, MAX_JOB_FRAME_BYTES);
-
-        let infer_req = build_ipc_job_request(
-            IpcJobKind::Infer,
-            &job_id,
-            &[(&input_name, &input_b3)],
-            seed,
-            tap_layers,
-            "pretrained",
-            0,
-            pool_tokens,
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        write_framed(&mut stdin, &infer_req)?;
-        let resp_bytes = reader.recv_before(deadline)?;
-        shutdown_serve_child(&mut guard, stdin, &reader, deadline);
-
-        let layers = verify_and_read_serve_outputs(
-            scratch_dir,
-            &resp_bytes,
-            tap_layers,
-            &job_id,
-            &[input_name.as_str()],
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
-        Ok((parsed, layers))
+        self.with_persistent_session(|sess, deadline| {
+            sess.check_idle_inventory()?;
+            self.invocations.fetch_add(1, Ordering::SeqCst);
+            let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+            let job_id = format!("j{seq}");
+            let input_name = format!("{job_id}_frames.npy");
+            let mut before = sess.known_files.clone();
+            stage_scratch_input(
+                &sess.scratch_dir,
+                &input_name,
+                frames_npy_bytes,
+                &mut before,
+            )?;
+            let infer_req = build_ipc_job_request(
+                IpcJobKind::Infer,
+                &job_id,
+                &[(&input_name, &input_b3)],
+                seed,
+                tap_layers,
+                "pretrained",
+                0,
+                pool_tokens,
+                DEFAULT_OUTPUT_QUOTA_BYTES,
+            )?;
+            let resp_bytes = sess.exchange(&infer_req, deadline)?;
+            let (layers, after) = verify_and_read_serve_outputs_delta(
+                &sess.scratch_dir,
+                &resp_bytes,
+                tap_layers,
+                &job_id,
+                &before,
+                DEFAULT_OUTPUT_QUOTA_BYTES,
+            )?;
+            let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
+            sess.known_files = after;
+            Ok((parsed, layers))
+        })
     }
 
     /// Execute `describe` handshake + verified `--serve` inference on raw `.npy` frames
@@ -2418,90 +2666,47 @@ impl SubprocessWorldModel {
             ));
         }
 
-        // Single persistent worker session: describe handshake -> infer -> shutdown!
-        self.invocations.fetch_add(1, Ordering::SeqCst);
-        let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
-        let scratch_dir = self
-            .config
-            .scratch_dir
-            .join(format!("live-{}-{seq}", &key_hex[..12]));
-        fs::create_dir_all(&scratch_dir).map_err(|e| WorldModelError::Io {
-            context: "create live ipc scratch dir".to_owned(),
-            detail: e.to_string(),
-        })?;
-        let job_id = format!("live{seq}");
-        let input_name = format!("{job_id}_frames.npy");
-        fs::write(scratch_dir.join(&input_name), raw_npy_bytes).map_err(|e| {
-            WorldModelError::Io {
-                context: "write live scratch frames.npy".to_owned(),
-                detail: e.to_string(),
-            }
-        })?;
+        // Persistent resident worker session: reuse live child across repeated clips/inits!
         let input_b3 = plain_blake3_hex(raw_npy_bytes);
+        let (measured_describe, parsed, layers) =
+            self.with_persistent_session(|sess, deadline| {
+                // 1. Handshake: describe once per spawned process -> verify against caller manifest.
+                let desc = sess.ensure_described(deadline)?;
+                let measured_describe = verify_describe_handshake(manifest, &desc)?;
 
-        let mut guard = self.spawn_serve_child(&scratch_dir)?;
-        let deadline =
-            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
-        let mut stdin = guard
-            .child
-            .stdin
-            .take()
-            .ok_or_else(|| WorldModelError::WorkerFault {
-                detail: "worker stdin unavailable".to_owned(),
+                // 2. Stage unique input and execute inference over the resident process.
+                sess.check_idle_inventory()?;
+                self.invocations.fetch_add(1, Ordering::SeqCst);
+                let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+                let job_id = format!("live{seq}");
+                let input_name = format!("{job_id}_frames.npy");
+                let mut before = sess.known_files.clone();
+                stage_scratch_input(&sess.scratch_dir, &input_name, raw_npy_bytes, &mut before)?;
+
+                let infer_req = build_ipc_job_request(
+                    IpcJobKind::Infer,
+                    &job_id,
+                    &[(&input_name, &input_b3)],
+                    seed,
+                    tap_layers,
+                    init_mode,
+                    init_seed,
+                    pool_tokens,
+                    DEFAULT_OUTPUT_QUOTA_BYTES,
+                )?;
+                let resp_bytes = sess.exchange(&infer_req, deadline)?;
+                let (layers, after) = verify_and_read_serve_outputs_delta(
+                    &sess.scratch_dir,
+                    &resp_bytes,
+                    tap_layers,
+                    &job_id,
+                    &before,
+                    DEFAULT_OUTPUT_QUOTA_BYTES,
+                )?;
+                let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
+                sess.known_files = after;
+                Ok((measured_describe, parsed, layers))
             })?;
-        let stdout = guard
-            .child
-            .stdout
-            .take()
-            .ok_or_else(|| WorldModelError::WorkerFault {
-                detail: "worker stdout unavailable".to_owned(),
-            })?;
-        let reader = FramedStdoutReader::spawn(stdout, MAX_JOB_FRAME_BYTES);
-
-        // 1. Handshake: describe -> verify against manifest (FROB-REF-512 on disagreement).
-        let desc_req = build_ipc_job_request(
-            IpcJobKind::Describe,
-            "desc",
-            &[],
-            0,
-            &[],
-            "pretrained",
-            0,
-            false,
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        write_framed(&mut stdin, &desc_req)?;
-        let desc_resp = reader.recv_before(deadline)?;
-        let desc = parse_worker_description(&desc_resp)?;
-        let measured_describe = verify_describe_handshake(manifest, &desc)?;
-
-        // 2. Inference job over the same resident model process.
-        let infer_req = build_ipc_job_request(
-            IpcJobKind::Infer,
-            &job_id,
-            &[(&input_name, &input_b3)],
-            seed,
-            tap_layers,
-            init_mode,
-            init_seed,
-            pool_tokens,
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        write_framed(&mut stdin, &infer_req)?;
-        let resp_bytes = reader.recv_before(deadline)?;
-
-        // 3. Clean bounded shutdown.
-        shutdown_serve_child(&mut guard, stdin, &reader, deadline);
-
-        let layers = verify_and_read_serve_outputs(
-            &scratch_dir,
-            &resp_bytes,
-            tap_layers,
-            &job_id,
-            &[input_name.as_str()],
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
         let bundle = LatentTapBundle {
             cache_key_hex: key_hex.clone(),
             layers,
@@ -2621,102 +2826,56 @@ impl SubprocessWorldModel {
             .head_of_kind(HeadKind::Trajectories)
             .map_or(0.1, |h| if h.dt_s > 0.0 { h.dt_s } else { 0.1 });
 
-        self.invocations.fetch_add(1, Ordering::SeqCst);
-        let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
-        let scratch_dir = self
-            .config
-            .scratch_dir
-            .join(format!("edit-{}-{seq}", &clip_digest[..12]));
-        fs::create_dir_all(&scratch_dir).map_err(|e| WorldModelError::Io {
-            context: "create infer-edit scratch dir".to_owned(),
-            detail: e.to_string(),
-        })?;
-        let job_id = format!("edit{seq}");
-        let input_name = format!("{job_id}_frames.npy");
-        let dir_name = format!("{job_id}_dir.npy");
-        fs::write(scratch_dir.join(&input_name), raw_npy_bytes).map_err(|e| {
-            WorldModelError::Io {
-                context: "write infer-edit scratch frames.npy".to_owned(),
-                detail: e.to_string(),
-            }
-        })?;
-        fs::write(scratch_dir.join(&dir_name), &dir_bytes).map_err(|e| WorldModelError::Io {
-            context: "write infer-edit scratch dir.npy".to_owned(),
-            detail: e.to_string(),
-        })?;
         let input_b3 = plain_blake3_hex(raw_npy_bytes);
+        let (measured_describe, parsed, layers) =
+            self.with_persistent_session(|sess, deadline| {
+                // 1. Handshake: describe once per spawned process -> verify against manifest.
+                let desc = sess.ensure_described(deadline)?;
+                let measured_describe = verify_describe_handshake(manifest, &desc)?;
 
-        let mut guard = self.spawn_serve_child(&scratch_dir)?;
-        let deadline =
-            Instant::now() + Duration::from_millis(self.config.watchdog_timeout_ms.max(50));
-        let mut stdin = guard
-            .child
-            .stdin
-            .take()
-            .ok_or_else(|| WorldModelError::WorkerFault {
-                detail: "worker stdin unavailable".to_owned(),
+                // 2. Stage unique frames + direction vector and run infer-edit over resident process.
+                sess.check_idle_inventory()?;
+                self.invocations.fetch_add(1, Ordering::SeqCst);
+                let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+                let job_id = format!("edit{seq}");
+                let input_name = format!("{job_id}_frames.npy");
+                let dir_name = format!("{job_id}_dir.npy");
+                let mut before = sess.known_files.clone();
+                stage_scratch_input(&sess.scratch_dir, &input_name, raw_npy_bytes, &mut before)?;
+                stage_scratch_input(&sess.scratch_dir, &dir_name, &dir_bytes, &mut before)?;
+
+                let edit_req = build_ipc_job_request_with_edit(
+                    IpcJobKind::InferEdit,
+                    &job_id,
+                    &[(&input_name, &input_b3), (&dir_name, &dir_digest)],
+                    seed,
+                    tap_layers,
+                    "pretrained",
+                    0,
+                    pool_tokens,
+                    DEFAULT_OUTPUT_QUOTA_BYTES,
+                    Some(IpcEditParam {
+                        tap: &edit.tap,
+                        mode: edit.mode,
+                        direction_input: &dir_name,
+                        scale: edit.scale,
+                        bias: edit.bias,
+                    }),
+                )?;
+                let resp_bytes = sess.exchange(&edit_req, deadline)?;
+                let (layers, after) = verify_and_read_serve_outputs_delta(
+                    &sess.scratch_dir,
+                    &resp_bytes,
+                    tap_layers,
+                    &job_id,
+                    &before,
+                    DEFAULT_OUTPUT_QUOTA_BYTES,
+                )?;
+                verify_edit_applied_ack(&resp_bytes, edit)?;
+                let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
+                sess.known_files = after;
+                Ok((measured_describe, parsed, layers))
             })?;
-        let stdout = guard
-            .child
-            .stdout
-            .take()
-            .ok_or_else(|| WorldModelError::WorkerFault {
-                detail: "worker stdout unavailable".to_owned(),
-            })?;
-        let reader = FramedStdoutReader::spawn(stdout, MAX_JOB_FRAME_BYTES);
-
-        // 1. Handshake: describe -> verify against manifest.
-        let desc_req = build_ipc_job_request(
-            IpcJobKind::Describe,
-            "desc",
-            &[],
-            0,
-            &[],
-            "pretrained",
-            0,
-            false,
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        write_framed(&mut stdin, &desc_req)?;
-        let desc_resp = reader.recv_before(deadline)?;
-        let desc = parse_worker_description(&desc_resp)?;
-        let measured_describe = verify_describe_handshake(manifest, &desc)?;
-
-        // 2. Causal infer-edit over the resident worker.
-        let edit_req = build_ipc_job_request_with_edit(
-            IpcJobKind::InferEdit,
-            &job_id,
-            &[(&input_name, &input_b3), (&dir_name, &dir_digest)],
-            seed,
-            tap_layers,
-            "pretrained",
-            0,
-            pool_tokens,
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-            Some(IpcEditParam {
-                tap: &edit.tap,
-                mode: edit.mode,
-                direction_input: &dir_name,
-                scale: edit.scale,
-                bias: edit.bias,
-            }),
-        )?;
-        write_framed(&mut stdin, &edit_req)?;
-        let resp_bytes = reader.recv_before(deadline)?;
-
-        // 3. Clean bounded shutdown.
-        shutdown_serve_child(&mut guard, stdin, &reader, deadline);
-
-        let layers = verify_and_read_serve_outputs(
-            &scratch_dir,
-            &resp_bytes,
-            tap_layers,
-            &job_id,
-            &[input_name.as_str(), dir_name.as_str()],
-            DEFAULT_OUTPUT_QUOTA_BYTES,
-        )?;
-        verify_edit_applied_ack(&resp_bytes, edit)?;
-        let parsed = parse_ipc_rich_outputs(&resp_bytes, dt_s)?;
         let clean_scale = if edit.scale == 0.0 { 0.0 } else { edit.scale };
         let clean_bias = if edit.bias == 0.0 { 0.0 } else { edit.bias };
         let edit_key_hex = LatentCache::compute_key(
@@ -2801,12 +2960,59 @@ fn peek_npy_first_dim(bytes: &[u8]) -> Option<usize> {
     first.parse::<usize>().ok()
 }
 
+fn verify_and_read_serve_outputs_delta(
+    scratch_dir: &Path,
+    resp_bytes: &[u8],
+    tap_layers: &[String],
+    job_id: &str,
+    baseline: &BTreeMap<String, ScratchFileStat>,
+    output_quota_bytes: u64,
+) -> Result<
+    (
+        BTreeMap<String, NpyArray>,
+        BTreeMap<String, ScratchFileStat>,
+    ),
+    WorldModelError,
+> {
+    let layers = verify_and_read_serve_outputs_inner(
+        scratch_dir,
+        resp_bytes,
+        tap_layers,
+        job_id,
+        Some(baseline),
+        &[],
+        output_quota_bytes,
+    )?;
+    let after = snapshot_scratch_dir(scratch_dir)?;
+    Ok((layers, after))
+}
+
 /// Verify response `outputs` quota + per-file BLAKE3 digests BEFORE reading and decoding `.npy`/`.npz` taps (`UWM-01` §3).
 fn verify_and_read_serve_outputs(
     scratch_dir: &Path,
     resp_bytes: &[u8],
     tap_layers: &[String],
     job_id: &str,
+    allowed_inputs: &[&str],
+    output_quota_bytes: u64,
+) -> Result<BTreeMap<String, NpyArray>, WorldModelError> {
+    verify_and_read_serve_outputs_inner(
+        scratch_dir,
+        resp_bytes,
+        tap_layers,
+        job_id,
+        None,
+        allowed_inputs,
+        output_quota_bytes,
+    )
+}
+
+fn verify_and_read_serve_outputs_inner(
+    scratch_dir: &Path,
+    resp_bytes: &[u8],
+    tap_layers: &[String],
+    job_id: &str,
+    baseline: Option<&BTreeMap<String, ScratchFileStat>>,
     allowed_inputs: &[&str],
     output_quota_bytes: u64,
 ) -> Result<BTreeMap<String, NpyArray>, WorldModelError> {
@@ -2820,6 +3026,15 @@ fn verify_and_read_serve_outputs(
     {
         return Err(WorldModelError::WorkerFault {
             detail: format!("Track-A worker returned error status `{status}`"),
+        });
+    }
+    if let Some(obs_job_id) = root.get("job_id").and_then(|v| v.as_str())
+        && obs_job_id != job_id
+    {
+        return Err(WorldModelError::WorkerFault {
+            detail: format!(
+                "frob.wm.ipc/1 response job_id `{obs_job_id}` does not match `{job_id}`"
+            ),
         });
     }
     let outputs_arr = root
@@ -2842,9 +3057,17 @@ fn verify_and_read_serve_outputs(
                 detail: format!("unsafe worker output file name `{name}`"),
             });
         }
-        if !seen_folded.insert(name.to_ascii_lowercase()) {
+        let folded = name.to_ascii_lowercase();
+        if !seen_folded.insert(folded.clone()) {
             return Err(WorldModelError::WorkerFault {
                 detail: format!("duplicate or case-colliding worker output name `{name}`"),
+            });
+        }
+        if let Some(before) = baseline
+            && before.keys().any(|k| k.to_ascii_lowercase() == folded)
+        {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!("worker output `{name}` collides with pre-existing scratch file"),
             });
         }
         let b3 = entry
@@ -2887,23 +3110,50 @@ fn verify_and_read_serve_outputs(
         declared.insert(name.to_owned(), (sz, b3.to_owned()));
     }
 
-    // Refuse any unlisted file created by the worker inside the job scratch directory (`UWM-01` §3).
-    let read_dir = fs::read_dir(scratch_dir).map_err(|e| WorldModelError::Io {
-        context: "scan worker scratch directory".to_owned(),
-        detail: e.to_string(),
-    })?;
-    for dir_entry in read_dir {
-        let dir_entry = dir_entry.map_err(|e| WorldModelError::Io {
-            context: "read worker scratch entry".to_owned(),
+    // Refuse any unlisted, deleted, or overwritten file inside the scratch directory (`UWM-01` §3).
+    if let Some(before) = baseline {
+        let after = snapshot_scratch_dir(scratch_dir)?;
+        for (fname, prev_stat) in before {
+            match after.get(fname) {
+                Some(cur_stat) if cur_stat == prev_stat => {}
+                Some(_) => {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: format!("worker modified pre-existing scratch file `{fname}`"),
+                    });
+                }
+                None => {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: format!("worker removed pre-existing scratch file `{fname}`"),
+                    });
+                }
+            }
+        }
+        for fname in after.keys() {
+            if before.contains_key(fname) || declared.contains_key(fname) {
+                continue;
+            }
+            return Err(WorldModelError::WorkerFault {
+                detail: format!("unlisted worker output file `{fname}` in scratch directory"),
+            });
+        }
+    } else {
+        let read_dir = fs::read_dir(scratch_dir).map_err(|e| WorldModelError::Io {
+            context: "scan worker scratch directory".to_owned(),
             detail: e.to_string(),
         })?;
-        let fname = dir_entry.file_name().to_string_lossy().into_owned();
-        if allowed_inputs.iter().any(|&a| a == fname) || declared.contains_key(&fname) {
-            continue;
+        for dir_entry in read_dir {
+            let dir_entry = dir_entry.map_err(|e| WorldModelError::Io {
+                context: "read worker scratch entry".to_owned(),
+                detail: e.to_string(),
+            })?;
+            let fname = dir_entry.file_name().to_string_lossy().into_owned();
+            if allowed_inputs.iter().any(|&a| a == fname) || declared.contains_key(&fname) {
+                continue;
+            }
+            return Err(WorldModelError::WorkerFault {
+                detail: format!("unlisted worker output file `{fname}` in scratch directory"),
+            });
         }
-        return Err(WorldModelError::WorkerFault {
-            detail: format!("unlisted worker output file `{fname}` in scratch directory"),
-        });
     }
 
     let read_verified_file = |fname: &str,
@@ -4159,6 +4409,9 @@ while True:
             .unwrap();
         // 10.0 + (-0.5) * 10.0 + 0.25 = 5.25
         assert!((out_edit.speed_mps.unwrap() - 5.25).abs() < 1e-9);
+        // All three jobs (pretrained, random, infer-edit) reused ONE resident --serve process.
+        assert_eq!(wm.worker_spawns(), 1);
+        assert_eq!(wm.worker_invocations(), 3);
 
         // 3. Undeclared write tap refused BEFORE spawning worker (FROB-REF-512).
         let bad_edit = LatentEditSpec {
@@ -4181,6 +4434,8 @@ while True:
             .unwrap_err();
         assert_eq!(err_tap.refusal_code(), "FROB-REF-512");
         assert_eq!(wm.worker_invocations(), inv_before);
+        assert_eq!(wm.worker_spawns(), 1);
+        wm.shutdown();
 
         // 4. Worker hanging on shutdown MUST still return cleanly within the 2s shutdown grace
         // cap even when the overall watchdog timeout is 15s!
@@ -4201,10 +4456,153 @@ while True:
         let t0 = Instant::now();
         let desc = hang_wm.describe().unwrap();
         assert_eq!(desc.input_num_frames, Some(2));
+        hang_wm.shutdown();
         assert!(
             t0.elapsed() < Duration::from_secs(5),
             "bounded shutdown grace cap must kill hanging worker well before 15s watchdog"
         );
+    }
+
+    #[test]
+    fn persistent_serve_reuses_shipped_worker_and_recycles_on_tamper() {
+        let dir = std::env::temp_dir().join(format!(
+            "frob_wm_persist_{}_{}",
+            std::process::id(),
+            NEXT_CALL_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::create_dir_all(&dir);
+
+        // 1. Live round-trip against the shipped scripts/workers/nexar_wm_worker.py --serve:
+        //    describe + 2 uncached infer_window calls with D2 repeat (4 infer jobs total)
+        //    must execute on ONE single spawned worker process.
+        let shipped =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/workers/nexar_wm_worker.py");
+        assert!(
+            shipped.is_file(),
+            "expected shipped worker at {}",
+            shipped.display()
+        );
+        let spec = FrameWindowSpec {
+            num_frames: 4,
+            fps_num: 8,
+            fps_den: 1,
+            width: 4,
+            height: 4,
+            pad_policy: PadPolicy::RefuseShort,
+        };
+        let cfg = SubprocessWorkerConfig {
+            program: "python3".to_owned(),
+            args: vec![
+                shipped.to_string_lossy().into_owned(),
+                "--serve".to_owned(),
+                "--mode".to_owned(),
+                "synthetic".to_owned(),
+            ],
+            model_weight_id: WeightId::from_hex_str(&"3".repeat(64)).unwrap(),
+            window_spec: spec.clone(),
+            scratch_dir: dir.join("shipped_scratch"),
+            watchdog_timeout_ms: 10_000,
+            verify_d2_tolerance: Some(1e-9),
+        };
+        let wm = SubprocessWorldModel::new(cfg, dir.join("shipped_cache")).unwrap();
+        let desc = wm.describe().unwrap();
+        let tap_layers: Vec<String> = desc.read_taps.first().cloned().into_iter().collect();
+        let clip_a = FrameWindowInput {
+            clip_id: "persist-a".to_owned(),
+            scope: DatasetScope::Synthetic,
+            frames: vec![vec![0.1, 0.2, 0.3, 0.4]; 4],
+            fps_num: 8,
+            fps_den: 1,
+        };
+        let clip_b = FrameWindowInput {
+            clip_id: "persist-b".to_owned(),
+            scope: DatasetScope::Synthetic,
+            frames: vec![vec![0.5, 0.6, 0.7, 0.8]; 4],
+            fps_num: 8,
+            fps_den: 1,
+        };
+        let (out_a, taps_a) = wm.infer_window(&clip_a, &tap_layers, 11).unwrap();
+        let (out_b, taps_b) = wm.infer_window(&clip_b, &tap_layers, 12).unwrap();
+        assert!(!out_a.cache_hit && !out_b.cache_hit);
+        if let Some(tap) = tap_layers.first() {
+            assert!(taps_a.unwrap().layers.contains_key(tap));
+            assert!(taps_b.unwrap().layers.contains_key(tap));
+        }
+        assert_eq!(
+            wm.worker_spawns(),
+            1,
+            "describe + 4 infer jobs (2 clips x D2 repeat) must share 1 resident worker"
+        );
+        assert_eq!(wm.worker_invocations(), 4);
+        wm.shutdown();
+
+        // 2. Misbehaving --serve worker that tampers with a staged input fails closed,
+        //    aborts the poisoned session, and spawns a fresh process on the next request.
+        let bad_worker = dir.join("tamper_worker.py");
+        fs::write(
+            &bad_worker,
+            r#"import json, struct, sys
+from pathlib import Path
+
+scratch = Path(sys.argv[sys.argv.index("--scratch-dir") + 1])
+
+def read_f():
+    hdr = sys.stdin.buffer.read(4)
+    if len(hdr) < 4:
+        return None
+    n = struct.unpack("<I", hdr)[0]
+    return json.loads(sys.stdin.buffer.read(n).decode("utf-8"))
+
+def write_f(obj):
+    b = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    sys.stdout.buffer.write(struct.pack("<I", len(b)) + b)
+    sys.stdout.buffer.flush()
+
+while True:
+    req = read_f()
+    if req is None:
+        break
+    if req["job"] == "infer":
+        if True:
+            (scratch / req["inputs"][0]["name"]).write_bytes(b"corrupted")
+        write_f({
+            "schema": "frob.wm.ipc/1",
+            "job_id": req["job_id"],
+            "status": "ok",
+            "speed_mps": 4.2,
+            "collision_risk": 0.05,
+            "outputs": [],
+        })
+    elif req["job"] == "shutdown":
+        write_f({"schema": "frob.wm.ipc/1", "status": "ok", "outputs": []})
+        break
+"#,
+        )
+        .unwrap();
+        let bad_cfg = SubprocessWorkerConfig {
+            program: "python3".to_owned(),
+            args: vec![
+                bad_worker.to_string_lossy().into_owned(),
+                "--serve".to_owned(),
+            ],
+            model_weight_id: WeightId::from_hex_str(&"4".repeat(64)).unwrap(),
+            window_spec: spec,
+            scratch_dir: dir.join("tamper_scratch"),
+            watchdog_timeout_ms: 5_000,
+            verify_d2_tolerance: None,
+        };
+        let bad_wm = SubprocessWorldModel::new(bad_cfg, dir.join("tamper_cache")).unwrap();
+        let err = bad_wm.infer_window(&clip_a, &[], 1).unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-513");
+        assert_eq!(bad_wm.worker_spawns(), 1);
+        let clean_src = fs::read_to_string(&bad_worker)
+            .unwrap()
+            .replace("if True:", "if False:");
+        fs::write(&bad_worker, clean_src).unwrap();
+        let (ok_out, _) = bad_wm.infer_window(&clip_a, &[], 2).unwrap();
+        assert!((ok_out.speed_mps.unwrap() - 4.2).abs() < 1e-9);
+        assert_eq!(bad_wm.worker_spawns(), 2);
+        bad_wm.shutdown();
     }
 }
 

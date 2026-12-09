@@ -23,6 +23,52 @@ const model = await Bun.file(new URL(assets + "scene3d.v1.json", import.meta.url
 const metadata = await Bun.file(new URL(assets + "site_metadata.json", import.meta.url)).json();
 const room = manifestFromKitchenFiles(metadata, model);
 
+test.each([[30, .486669], [32, .492172]] as const)("a detouring P50 cook clears the south wall at %i Hz", async (hz, blockedRootY) => {
+  const rig = parseStaffManifest(await Bun.file(new URL("../static/kitchen/staff/staff_rig_manifest.json", import.meta.url)).json());
+  const kitchen = await fittedKitchen(), id = "chef-prep";
+  const fleet = new CommissaryFleetController(room, "service"), cad = new KitchenCadFleet();
+  fleet.robots = [];
+  const packet = fleet.snapshot(), dt = 1 / hz;
+  const origin = {x: 11.9329159095, y: 4.7673224500, yaw: -.7923257887};
+  const prefix: FloorPoint[] = [[9.1, 2.9], [9.1, 1.9]], corner: FloorPoint = [8.7, .3], west: FloorPoint = [5.3, .5];
+  const narrow = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs!, .30, 1.85);
+  const stride = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs!, .30, 1.85, false, .50);
+  expect(narrow.clear(prefix[1]!, corner)).toBe(true);
+  expect(stride.clear(prefix[1]!, corner)).toBe(false);
+  const detour = stride.route(prefix[1]!, west);
+  expect(detour.at(-1)).toEqual(west);
+  for (const original of [true, false]) {
+    const route = [...prefix, ...(original ? [corner, west] : detour)];
+    const goal = {x: 5.3, y: 2.7}, crew = new KitchenStaffCrew(rig), contacts = new ServiceContacts(kitchen);
+    crew.dispatch({staff_id: id, seq: 1, preset: "p50", at: origin, goal, via: route.map(([x,y]) => ({x,y})), activity: "prep"});
+    let wallHits = 0, minGap = Infinity;
+    for (let tick = 0; tick < 1000; tick++) {
+      const proposal = crew.propose(dt);
+      contacts.resolve(cad, packet, packet, proposal, () => {}, [], new Map(), dt, [], undefined,
+        {pose: (worker,f) => crew.previewFraction(worker,f), physical: () => []});
+      const step = contacts.last!.agents.get(id)!;
+      crew.commitFraction(id, step.fraction);
+      const frame = crew.frames()[0]!;
+      for (const foot of frame.volumes.filter(v => v.capsule_id.startsWith("foot_"))) {
+        minGap = Math.min(minGap, Math.min(foot.p0[1], foot.p1[1]) - foot.radius_m);
+      }
+      if (step.contacts.some(c => c.a.link === "foot_R" && c.b.fixture === "arch_walls_frp_and_ss" && c.b.shape === 9)) wallHits++;
+      if (wallHits > 32 || Math.hypot(frame.root.x - goal.x, frame.root.y - goal.y) < .04) break;
+    }
+    const root = crew.frames()[0]!.root;
+    if (original) {
+      expect(wallHits).toBeGreaterThan(32);
+      expect(root.y).toBeCloseTo(blockedRootY, 3);
+      expect(minGap).toBeGreaterThanOrEqual(0);
+      expect(minGap).toBeLessThan(.002);
+    } else {
+      expect(wallHits).toBe(0);
+      expect(Math.hypot(root.x - goal.x, root.y - goal.y)).toBeLessThan(.04);
+      expect(minGap).toBeGreaterThan(.05);
+    }
+  }
+}, 45000);
+
 test("the loaded hotel chooses the open side of a parked bean carrier and stays put when both sides are obstructed", async () => {
   const loader = new GLTFLoader();
   const props = await MealProps.load(mealStations(model.fixtures), async id => (await loader.parseAsync(

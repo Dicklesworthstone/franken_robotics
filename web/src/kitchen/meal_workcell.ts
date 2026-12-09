@@ -662,7 +662,6 @@ export class MealWorkcell {
       })
     ) return route;
     const obstacles = [...static_aabbs, ...(this.loadedAisles.get(worker.id)?.cookware ?? []), ...blocks];
-    const aisles = new KitchenWalkMap(width, depth, obstacles, 0.30, 1.85);
     const stride = worker.role === "arm-dog"
       ? 0.62
       : worker.role === "humanoid"
@@ -670,6 +669,10 @@ export class MealWorkcell {
       : this.people.find((p) => p.staff_id === worker.id)?.preset === "p95"
       ? 0.66
       : 0.50;
+    // The fallback fits narrow fixture aprons. A cook still takes full strides
+    // around the room perimeter while detouring past a colleague.
+    const aisles = new KitchenWalkMap(width, depth, obstacles, .30, 1.85, false,
+      worker.role === "cook" ? stride : 0);
     const wide = new KitchenWalkMap(
       width,
       depth,

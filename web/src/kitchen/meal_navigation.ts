@@ -200,6 +200,7 @@ export class KitchenWalkMap {
     private radius: number,
     height: number,
     fitAisles = false,
+    private roomEdgeM = 0,
   ) {
     this.blocks = obstacles.filter((b) => b.min_m[2] < height && b.max_m[2] > 0.025).map((b) => ({
       loX: b.min_m[0],
@@ -238,10 +239,11 @@ export class KitchenWalkMap {
   }
   clear(a: FloorPoint, b: FloorPoint, footprint?: {halfX: number; halfY: number}): boolean {
     const halfX = footprint?.halfX ?? this.radius, halfY = footprint?.halfY ?? this.radius;
+    const wallX = Math.max(halfX, this.roomEdgeM), wallY = Math.max(halfY, this.roomEdgeM);
     for (const p of [a, b]) {
       if (
-        p[0] < halfX || p[0] > this.width - halfX || p[1] < halfY ||
-        p[1] > this.depth - halfY
+        p[0] < wallX || p[0] > this.width - wallX || p[1] < wallY ||
+        p[1] > this.depth - wallY
       ) return false;
     }
     for (const block of this.blocks) {

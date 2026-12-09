@@ -825,6 +825,33 @@ try {
     assert.equal(settled.frames, advanced.frames);
     assert.deepEqual(settled.exposure, advanced.exposure);
     console.log(JSON.stringify({previewClock: {held, changed, advanced}}));
+    await pause.click();
+    for (const speed of [1, 2]) {
+      const samples = await page.evaluate(async (speed: number) => {
+        const button = document.querySelector<HTMLButtonElement>("#speed-scale")!;
+        for (let n = 0; n < 3 && button.textContent !== speed + "× Speed"; n++) button.click();
+        if (button.textContent !== speed + "× Speed") throw Error("Unable to set playback speed");
+        const frames: {frame_seq: number; generation: number; exposure_tick: number; capture_time_s: number}[] = [];
+        const until = performance.now() + 20_000;
+        while (frames.length < 10 && performance.now() < until) {
+          const state = (window as any).__KITCHEN_DEMO__.getStats();
+          if (state.error) throw Error(state.error);
+          const frame = state.fpvExposure;
+          if (frame && frame.frame_seq !== frames.at(-1)?.frame_seq) frames.push(frame);
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        }
+        return frames;
+      }, speed);
+      assert.equal(samples.length, 10);
+      for (let i = 1; i < samples.length; i++) {
+        const prior = samples[i - 1]!, next = samples[i]!, periods = next.frame_seq - prior.frame_seq;
+        assert(periods > 0);
+        assert.equal(next.generation, prior.generation);
+        assert.equal(next.exposure_tick - prior.exposure_tick, periods * 3);
+        assert(Math.abs(next.capture_time_s - prior.capture_time_s - 0.1 * periods) < 1e-6);
+      }
+      console.log(JSON.stringify({previewSpeed: speed, samples}));
+    }
     assert.deepEqual(errors, []);
   }
   if (servedMenu !== null || requestedRobot || values.mode === "human" || values.opening === "pass") {

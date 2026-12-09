@@ -161,9 +161,10 @@ fn a_commanded_arm_posture_is_tracked_by_a_standing_robot() {
         }
         println!("{name} with the arm raised: base drift {:.1} mm, tilt {:.2}°, QP failures {}", drift * 1e3,
             tilt.to_degrees(), c.telemetry.qp_failures);
-        // Balanced on the feet where they were (no step, no slip); the pelvis shifts a few centimetres to keep the centre
-        // of mass over them.
-        assert!(upright(&mut w, name, z0) && drift < 0.06, "{name} lost its balance moving the arm");
+        // Balanced on the feet where they were (no step, no slip). The body holds its place over them and the centre of
+        // mass goes where the arm puts it (within the feet); what drift there is, is the settling a standing robot shows
+        // with its arms still (10-15 mm), plus a little. Centring the centre of mass instead slid the body back 39-47 mm.
+        assert!(upright(&mut w, name, z0) && drift < 0.035, "{name} drifted {:.1} mm moving the arm", drift * 1e3);
         assert_eq!(c.telemetry.steps_taken, steps0, "{name} stepped to balance the arm");
         assert!(c.telemetry.max_slip < 0.005, "{name}: feet slipped {:.1} mm", c.telemetry.max_slip * 1e3);
         assert_eq!(c.telemetry.qp_failures, 0, "{name}: QP failed while tracking the arm");

@@ -445,6 +445,10 @@ pub struct Controller {
     zc_stand: f64,
     /// Time standing still, no step and no command [s].
     still_t: f64,
+    /// The centre of mass relative to the base while the robot stands with no arm commanded (followed over 0.2 s),
+    /// in its heading frame (x, y) [m]: a humanoid standing holds its base there over its feet, wherever a commanded
+    /// arm then puts its centre of mass.
+    com_base0: [f64; 2],
     omega: f64,
     base_tilt0: M3,
     yaw_ref: f64,
@@ -623,6 +627,11 @@ impl Controller {
         let zc_stand = if kind == Kind::Biped { com[2] - ground - 0.04 * (com[2] - ground) } else { zc_walk };
         let zc = zc_walk;
         let omega = (9.80665 / zc).sqrt();
+        let com_base0 = {
+            let b0 = pos_of(&poses[0]);
+            let d = mv(&rz(-base_yaw), [com[0] - b0[0], com[1] - b0[1], 0.0]);
+            [d[0], d[1]]
+        };
         let base_tilt0 = mm(&rz(-base_yaw), &base_rot);
         let centers: Vec<[f64; 3]> = feet.iter().map(|f| world_point(f.link, f.center)).collect();
         let gait = match kind {
@@ -760,6 +769,7 @@ impl Controller {
             zc_walk,
             zc_stand,
             still_t: 0.0,
+            com_base0,
             omega,
             base_tilt0,
             yaw_ref: base_yaw,
@@ -1060,6 +1070,11 @@ impl Controller {
             Gait::Quad(g) => g.step.is_some() || g.crawl.is_some(),
         };
         self.still_t = if moving || stepping || self.stance_target.is_none() { 0.0 } else { self.still_t + dt };
+        if !moving && !stepping && self.posture_cmd.iter().all(Option::is_none) {
+            let d = mv(&tr(&rz(base_yaw)), [com[0] - base_pos[0], com[1] - base_pos[1], 0.0]);
+            let k = (dt / 0.2).min(1.0);
+            self.com_base0 = [self.com_base0[0] + k * (d[0] - self.com_base0[0]), self.com_base0[1] + k * (d[1] - self.com_base0[1])];
+        }
         let zc_target = if self.still_t < 0.4 { self.zc_walk } else { self.zc_stand };
         self.zc += (zc_target - self.zc).clamp(-0.2 * dt, 0.2 * dt);
         self.omega = (9.80665 / self.zc).sqrt();
@@ -1459,8 +1474,15 @@ impl Controller {
                     }
                     (vrp_nom, xi_ref, stance, stance)
                 } else {
+                    // Standing: the base held where it stands at rest over the middle of the feet, the centre of mass
+                    // wherever the arms then put it, so long as that stays 3 cm inside the feet. Centred on the feet
+                    // instead, a reaching robot slid its whole body back (39 mm with an arm raised), and Optimus's
+                    // straight arm stopped 16 mm short of a cold-shelf bar its figure, posed over its feet, reaches.
                     let mid = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
-                    (mid, mid, [true, true], [true, true])
+                    let rest = mv(&rz(base_yaw), [self.com_base0[0], self.com_base0[1], 0.0]);
+                    let want = [mid[0] + com[0] - base_pos[0] - rest[0], mid[1] + com[1] - base_pos[1] - rest[1]];
+                    let (held, _) = clamp_to_polygon(want, &support([true, true]), 0.03);
+                    (held, held, [true, true], [true, true])
                 };
                 // End of step: next step or stand.
                 let mut finished = false;

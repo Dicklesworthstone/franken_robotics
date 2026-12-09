@@ -251,6 +251,46 @@ test("the loaded hotel rim strikes the fitted cabinet door on the recorded aisle
   expect(gap(open.root)).toBeGreaterThan(.040);
 }, 45_000);
 
+test("traffic and the cook use the packed pasta carrier's gross weight on both sides of the two-hand limit", async () => {
+  const assets = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", assets)).arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures);
+  const props = await MealProps.load(stations, async name =>
+    (await loader.parseAsync(await Bun.file(new URL("meal/" + name + ".glb", assets)).arrayBuffer(), "")).scene);
+  const rigs = parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json", assets)).json());
+  const batch = new KitchenMealService(stations, lab, "human", "minestrone", "storage");
+  const fleet = new CommissaryFleetController(room, "service"), cad = new KitchenCadFleet();
+  const cell = new MealWorkcell({scene: new Scene(), manifest: model, controller: fleet, cadFleet: cad,
+    contacts: new ServiceContacts(await fittedKitchen())}, stations, rigs, lab, props);
+  cell.start("human", "minestrone", batch);
+  const id = "chef-prep", crew = cell["crew"], at = {x: 9.2, y: 7, yaw: 0};
+  for (const person of crew.ids()) crew.release(person);
+  crew.dispatch({staff_id: id, preset: "p50", seq: 1, at, goal: at, activity: "walk"});
+  cell["people"] = crew.frames();
+  cell["commandSeq"] = 1;
+  const job = {id: "dry", phase: "deliver", worker: id, station: "pasta", progress: 0} as const;
+  batch.assignments.set(id, job);
+  const lot = batch.lots["dry-pasta"];
+  lot.holder = id;
+  props.update(batch);
+  const tare = props.loadFor(batch, id)!.kg - lot.kg;
+  expect(tare).toBeGreaterThan(.26);
+  const stance: FloorPoint = [at.x, at.y], worker: MealWorker = {id, position: stance, role: "cook"};
+  cell["withdrawals"].set(id, {job: job.id, source: "pantry", stance, yaw: at.yaw, index: 0, steps: [], cleared: true});
+  for (const [grossKg, hand] of [[4.99, "right"], [5.01, "both"]] as const) {
+    lot.kg = grossKg - tare;
+    cell["observeTraffic"](1 / 6, fleet.snapshot());
+    const observed = cell["traffic"]!["tracks"].get(id)!.agent.carrying_kg;
+    expect(observed).toBeCloseTo(grossKg, 10);
+    cell["routes"].delete(id);
+    cell["direct"](worker, job);
+    const command = crew["members"].get(id)!.dispatch;
+    expect(command.load?.mass_kg).toBeCloseTo(grossKg, 10);
+    expect(command.carry_hand).toBe(hand);
+  }
+  cell.dispose();
+}, 45_000);
+
 test("a released traffic reservation resumes the loaded aisle and a cook still occupying it stops the hotel", async () => {
   const assets = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
   thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", assets)).arrayBuffer()});
@@ -448,6 +488,11 @@ test("the loaded cook resumes the clear aisle after the G1 gives way without tur
   expect(commanded[0]!.x).toBeCloseTo(12.199379692, 6);
   expect(commanded[0]!.y).toBeCloseTo(9.121913049, 6);
   expect(narrower[0]![1]).toBeGreaterThan(start[1] + .7);
+  // After tipping all the vegetables, the same carrier still supports the steel and its chute.
+  batch.lots.produce.kg = 0;
+  props.vegetablePour.stockEmpty();
+  cell["observeTraffic"](1 / 6, packet);
+  expect(cell["traffic"]!["tracks"].get(id)!.agent.carrying_kg).toBeCloseTo(2.38555930, 7);
   cell.dispose();
 }, 45_000);
 

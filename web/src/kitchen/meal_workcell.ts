@@ -495,7 +495,7 @@ export class MealWorkcell {
       }
       const assignment = b.assignments.get(agent.id), item = assignment && b.cargo(assignment.id);
       if (!item || b.lots[item].holder !== agent.id) return agent;
-      agent.carrying_kg = b.lots[item].kg + 0.25;
+      agent.carrying_kg = this.carriedMass(agent.id, b.lots[item].kg);
       const mesh = this.props.cargo.get(item);
       if (mesh) {
         const rect = new Box3().setFromObject(mesh);
@@ -609,6 +609,10 @@ export class MealWorkcell {
       return true;
     }
     return this.options.cadFleet.readToolFrame(id, out, new Quaternion());
+  }
+  private carriedMass(worker: string, contentsKg: number) {
+    // The held steel, handles and any remaining packaging weigh on the carrier too.
+    return this.props.loadFor(this.batch!, worker)?.kg ?? contentsKg + 0.25;
   }
   private measuredStaffLoad(worker: string, object: string) {
     const load = this.props.loadFor(this.batch!, worker);
@@ -1701,7 +1705,7 @@ export class MealWorkcell {
       if (worker.role === "cook") {
         const hotel = loaded && (cargo === "soup-pan" || cargo === "pasta-pan" || cargo === "produce")
           ? this.measuredStaffLoad(worker.id, cargo) : undefined;
-        const heldKg = loaded ? hotel?.mass_kg ?? b.lots[cargo].kg + 0.25 : undefined;
+        const heldKg = loaded ? hotel?.mass_kg ?? this.carriedMass(worker.id, b.lots[cargo].kg) : undefined;
         const oneHand = cargo !== "soup-pan" &&
           (heldKg === undefined ? Boolean(tool?.held) : heldKg < HEAVY_DUAL_HAND_THRESHOLD_KG);
         const shortHold = hotel && !decision.via.length &&
@@ -1716,8 +1720,8 @@ export class MealWorkcell {
           activity: loaded || tool?.held ? "carry" : "walk",
           carry_hand: oneHand ? "right" : "both",
           keep_grip: Boolean(hotel && facing !== undefined),
-          load: hotel ?? (loaded
-            ? { id: cargo, mass_kg: b.lots[cargo].kg + 0.25, size_m: [0.30, 0.22, 0.10] }
+          load: hotel ?? (cargo && heldKg !== undefined
+            ? { id: cargo, mass_kg: heldKg, size_m: [0.30, 0.22, 0.10] }
             : undefined),
         });
       } else {
@@ -2020,8 +2024,9 @@ export class MealWorkcell {
         ? this.measuredStaffLoad(worker.id, ovenCargo)
         : undefined);
       const keepWorkingGrip = Boolean(tool && "preserveGripDuringWalk" in tool && tool.preserveGripDuringWalk);
+      const heldKg = measuredLoad?.mass_kg ?? (holding ? this.carriedMass(worker.id, b.lots[cargo].kg) : 0);
       const needsBothHands = Boolean(left) || (holding && cargo === "soup-pan") ||
-        (measuredLoad?.mass_kg ?? 0) >= HEAVY_DUAL_HAND_THRESHOLD_KG;
+        heldKg >= HEAVY_DUAL_HAND_THRESHOLD_KG;
       this.crew.dispatch({
         staff_id: worker.id,
         seq: ++this.commandSeq,
@@ -2040,8 +2045,7 @@ export class MealWorkcell {
           : tool?.held || (holding && (assignment?.station === "soup" || assignment?.station === "pasta" ||
               assignment?.station === "board" ||
               (cargo === "side-lemons" && assignment?.station === "sink") || cargo === "produce" ||
-                  cargo === "side-pan" || ovenCargo === "side-dressing" || ovenCargo === "broccoli-stock") &&
-              b.lots[cargo].kg + 0.25 < HEAVY_DUAL_HAND_THRESHOLD_KG)
+                  cargo === "side-pan" || ovenCargo === "side-dressing" || ovenCargo === "broccoli-stock"))
           ? "right"
           : "both",
         gesture: stage.step < 2 || !assignment || assignment.phase === "deliver"
@@ -2049,7 +2053,7 @@ export class MealWorkcell {
           : tool?.gesture ?? gestures[assignment.id] ?? "touch",
         free_hand: !left && (assignment?.id === "knife" || rangeTool) ? "tuck" : undefined,
         carry_pinch_height_m:
-          holding && !placing && approachFacing !== undefined && walkLength <= STAFF_FACING_WALK_MAX_M - 0.02
+          !needsBothHands && holding && !placing && approachFacing !== undefined && walkLength <= STAFF_FACING_WALK_MAX_M - 0.02
             ? ovenLift ?? holdingLift
             : undefined,
         work_point: aim ? { x: aim.x, y: -aim.z, z: aim.y } : undefined,
@@ -2057,7 +2061,7 @@ export class MealWorkcell {
         preserve_work_grip: keepWorkingGrip,
         load: measuredLoad ??
           (holding && !placing
-            ? { id: cargo, mass_kg: b.lots[cargo].kg + 0.25, size_m: [0.30, 0.22, 0.10] }
+            ? { id: cargo, mass_kg: heldKg, size_m: [0.30, 0.22, 0.10] }
             : undefined),
       });
     } else {

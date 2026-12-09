@@ -379,6 +379,12 @@ pub struct Telemetry {
     /// Largest horizontal slip of a planted foot since it landed [m], over all stances.
     pub max_slip: f64,
     pub steps_taken: usize,
+    /// Docking: each foot's distance off its foothold when it counts as off (0 when on it), whether an arm is held, and
+    /// whether a docking step is wanted.
+    pub dock_why: [f64; 4],
+    /// Where the robot stands: where its body rests over its feet (the middle of its feet, moved by `rest_offset`), on
+    /// the floor (x, y) [m]. A place to stand is this point; a figure's root stands there.
+    pub station: [f64; 2],
     /// Centre-of-mass acceleration the controller asked for last period.
     pub com_acc_des: [f64; 3],
     /// The VRP the DCM feedback asked for before it was clamped to the support polygon.
@@ -452,6 +458,9 @@ pub struct Controller {
     /// Where a standing humanoid's pelvis rests, arms at rest: forward and left of the middle of its feet in its heading
     /// frame [m]; learnt as `com_base0` is.
     pelvis_rest: Option<[f64; 2]>,
+    /// The arm-dog's body at rest, arm at rest: forward and left of the middle of its feet in its heading frame, and
+    /// its height above the floor [m].
+    quad_rest: Option<[f64; 3]>,
     /// The mass of the links a commanded joint carries, and their centre of mass's height above the base when they were
     /// first held so: how far the held arm has since raised the centre of mass is not the body's height.
     arm_rise0: Option<(f64, f64)>,
@@ -782,6 +791,7 @@ impl Controller {
             still_t: 0.0,
             com_base0,
             pelvis_rest: None,
+            quad_rest: None,
             arm_rise0: None,
             arm_hold: None,
             planted_t: 0.0,
@@ -1133,6 +1143,7 @@ impl Controller {
             let f = &self.feet[i];
             f.yaw0 + yaw_of(&mm(&rot_of(&poses[f.link]), &tr(&f.rot0)))
         };
+        let rest_off = self.rest_offset();
         let mut swing_tasks: Vec<(usize, [f64; 3], [f64; 3], [f64; 3], f64, f64)> = Vec::new();
         let com_acc: [f64; 3];
         // Where a robot standing on all its feet holds its base while an arm works (below): x, y, and for the arm-dog z.
@@ -1200,6 +1211,9 @@ impl Controller {
                     None
                 } else {
                     self.stance_target.map(|[x, y, yaw]| {
+                        // The place is where the pelvis is to stand; the feet stand about it, back by its rest offset.
+                        let o = mv(&rz(yaw), [rest_off[0], rest_off[1], 0.0]);
+                        let (x, y) = (x - o[0], y - o[1]);
                         core::array::from_fn(|i| {
                             let d = mv(&rz(yaw), [0.0, side_of(i) * 0.5 * w0, 0.0]);
                             [x + d[0], y + d[1], yaw]
@@ -1210,11 +1224,17 @@ impl Controller {
                 if let (Some(_), Some([_, _, yaw])) = (dock, self.stance_target) {
                     self.yaw_ref = wrap(self.yaw_ref + wrap(yaw - self.yaw_ref).clamp(-0.4 * dt, 0.4 * dt));
                 }
+                // While an arm works on the place, a foot is off its foothold only past 2 cm or 0.15 rad: a reaching arm
+                // creeps a planted foot a few millimetres and twists it a few degrees (Optimus's swinging out to the cold
+                // shelf, 0.06 rad), and re-docking for it sank Optimus to walking height and stepped it about with its
+                // hand at the shelf's bar.
+                let arm_on = self.posture_cmd.iter().any(Option::is_some);
+                let (tol_d, tol_yaw) = if arm_on { (0.02, 0.15) } else { (0.006, 0.03) };
                 let dock_off = |i: usize| -> f64 {
                     dock.map_or(0.0, |f| {
                         let m = measured(i);
                         let d = (m[0] - f[i][0]).hypot(m[1] - f[i][1]);
-                        if d > 0.006 || wrap(m[2] - f[i][2]).abs() > 0.03 { d.max(1e-3) } else { 0.0 }
+                        if d > tol_d || wrap(m[2] - f[i][2]).abs() > tol_yaw { d.max(1e-3) } else { 0.0 }
                     })
                 };
                 // Support polygon of the planned stance points.
@@ -1268,10 +1288,14 @@ impl Controller {
                     // Only from a settled stand: the DCM within 3 cm of the middle of the feet and the centre of mass
                     // under 5 cm/s. Docking straight off a walk, still drifting 7 cm/s sideways, the first docking
                     // step's weight shift ran the DCM out of the support and the robot caught itself 34 cm away.
+                    // (The DCM's place at rest: the middle of the feet, moved by where the arms carry the centre of mass.)
                     let mid_feet = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
-                    let settled = (xi[0] - mid_feet[0]).hypot(xi[1] - mid_feet[1]) < 0.03
+                    let rest0 = mv(&rz(base_yaw), [self.com_base0[0], self.com_base0[1], 0.0]);
+                    let at_rest = [mid_feet[0] + com[0] - base_pos[0] - rest0[0], mid_feet[1] + com[1] - base_pos[1] - rest0[1]];
+                    let settled = (xi[0] - at_rest[0]).hypot(xi[1] - at_rest[1]) < 0.03
                         && com_vel[0].hypot(com_vel[1]) < 0.05;
                     g.dock_wanted = !moving && (dock_off(0) > 0.0 || dock_off(1) > 0.0);
+                    self.telemetry.dock_why = [dock_off(0), dock_off(1), f64::from(u8::from(arm_on)), f64::from(u8::from(g.dock_wanted))];
                     let docking = !moving && out <= 0.01 && settled && g.dock_wanted;
                     // A step taken on purpose waits until the robot has sunk to walking height (at most 0.4 s from
                     // standing); a catch step never waits.
@@ -1544,7 +1568,9 @@ impl Controller {
                     // held 6 cm back after a docking step and its arm stopped 16 mm short.
                     let arm_working = !moving && self.posture_cmd.iter().any(Option::is_some);
                     let rel = mv(&tr(&rz(base_yaw)), [base_pos[0] - mid[0], base_pos[1] - mid[1], 0.0]);
-                    if !arm_working && self.planted_t > 0.0 {
+                    // (Not while given a place to stand: the feet are placed by it there, and a rest learnt as the robot
+                    // rose onto its place moved its footholds after it, step after step.)
+                    if !arm_working && self.planted_t > 0.0 && self.stance_target.is_none() {
                         let k = (dt / 0.2).min(1.0);
                         let r = self.pelvis_rest.get_or_insert([rel[0], rel[1]]);
                         *r = [r[0] + k * (rel[0] - r[0]), r[1] + k * (rel[1] - r[1])];
@@ -1710,15 +1736,21 @@ impl Controller {
                 let footholds: Option<[[f64; 2]; 4]> = if moving { None } else {
                     self.stance_target.map(|[x, y, yaw]| {
                         let mean = [0, 1].map(|k| g.nominal.iter().map(|n| n[k]).sum::<f64>() / 4.0);
+                        let ro = mv(&rz(yaw), [rest_off[0], rest_off[1], 0.0]);
+                        let (x, y) = (x - ro[0], y - ro[1]);
                         core::array::from_fn(|j| {
                             let o = mv(&rz(yaw), [g.nominal[j][0] - mean[0], g.nominal[j][1] - mean[1], 0.0]);
                             [x + o[0], y + o[1]]
                         })
                     })
                 };
-                let resettle = footholds.is_some_and(|f| (0..4).any(|j| {
+                // While the arm works, crawling starts again only for a foot 25 mm off: each crawl step shifts the body
+                // over three feet, and an arm swinging out creeps a planted foot past 12 mm, so the arm-dog crawled at
+                // its dock eleven times in 17 s, its arm dragged about with its body.
+                let start_off = if self.posture_cmd.iter().any(Option::is_some) { 0.025 } else { 0.012 };
+                let resettle = g.crawl.is_none() && footholds.is_some_and(|f| (0..4).any(|j| {
                     let (dx, dy) = (feet_centers[j][0] - f[j][0], feet_centers[j][1] - f[j][1]);
-                    dx * dx + dy * dy > 0.012 * 0.012
+                    dx * dx + dy * dy > start_off * start_off
                 }));
                 // While it crawls onto a place to stand (below), the trot stands.
                 let crawling = footholds.is_some() && (resettle || g.crawl.is_some());
@@ -1843,15 +1875,30 @@ impl Controller {
                 if g.step.is_some() {
                     g.hold = [com[0], com[1]];
                 }
-                // Standing while the arm works, the body holds where it stood when the arm began (once on its feet,
-                // not crawling), in height too, and the centre of mass goes wherever the arm puts it over the four feet.
-                // Holding the centre of mass instead moved the body against the arm: 4 cm up and down and 2 cm across
-                // as it reached for the stock base, its tool drifting off the pot.
+                // Standing while the arm works, the body holds where it rests over its four feet, arm at rest (learnt
+                // standing with no arm held: forward and left of their middle in its heading frame, and its height), and
+                // the centre of mass goes wherever the arm puts it. Holding the centre of mass instead moved the body
+                // against the arm, 4 cm up and down and 2 cm across as it reached for the stock base; held where it
+                // stood when the arm began, it was held where its last crawl step had shifted it, 7 cm aside.
                 let arm_working = !moving && !crawling && g.step.is_none() && self.posture_cmd.iter().any(Option::is_some);
+                let c4 = [0, 1].map(|k| feet_centers.iter().map(|p| p[k]).sum::<f64>() / feet_centers.len() as f64);
+                if !moving && !crawling && g.step.is_none() && !arm_working && self.planted_t > 0.3 && self.stance_target.is_none() {
+                    let rel = mv(&tr(&rz(base_yaw)), [base_pos[0] - c4[0], base_pos[1] - c4[1], 0.0]);
+                    let k = (dt / 0.2).min(1.0);
+                    let z = base_pos[2] - self.ground;
+                    let r = self.quad_rest.get_or_insert([rel[0], rel[1], z]);
+                    *r = [r[0] + k * (rel[0] - r[0]), r[1] + k * (rel[1] - r[1]), r[2] + k * (z - r[2])];
+                }
                 if !arm_working {
                     self.arm_hold = None;
                 } else {
-                    let h = *self.arm_hold.get_or_insert(base_pos);
+                    let h = match self.quad_rest {
+                        Some(r) => {
+                            let o = mv(&rz(base_yaw), [r[0], r[1], 0.0]);
+                            [c4[0] + o[0], c4[1] + o[1], self.ground + r[2]]
+                        }
+                        None => *self.arm_hold.get_or_insert(base_pos),
+                    };
                     g.hold = [h[0] + com[0] - base_pos[0], h[1] + com[1] - base_pos[1]];
                     acc = [
                         25.0 * (h[0] - base_pos[0]) - 10.0 * v[0],
@@ -2377,6 +2424,14 @@ impl Controller {
         self.telemetry.plan = plan_out;
         self.telemetry.foot_fz = foot_fz;
         self.telemetry.feet_pos = feet_centers.clone();
+        {
+            let n = feet_centers.len().max(1) as f64;
+            let o = mv(&rz(base_yaw), [rest_off[0], rest_off[1], 0.0]);
+            self.telemetry.station = [
+                feet_centers.iter().map(|p| p[0]).sum::<f64>() / n + o[0],
+                feet_centers.iter().map(|p| p[1]).sum::<f64>() / n + o[1],
+            ];
+        }
         self.telemetry.contact_points =
             self.feet.iter().map(|f| contact_links.iter().filter(|(l, _)| *l == f.link).count()).collect();
         self.telemetry.steps_taken += steps_taken;
@@ -2394,6 +2449,18 @@ impl Controller {
     #[must_use]
     pub fn last_tau_max(&self) -> f64 {
         self.last_tau_max
+    }
+
+    /// Where the body rests over the middle of its feet, forward and left in its heading frame [m]: as learnt standing
+    /// with no arm held (a humanoid's pelvis rests some 3.5 cm behind the middle of its feet), else where its centre of
+    /// mass would be over that middle.
+    #[must_use]
+    pub fn rest_offset(&self) -> [f64; 2] {
+        let fallback = [-self.com_base0[0], -self.com_base0[1]];
+        match self.kind {
+            Kind::Biped => self.pelvis_rest.unwrap_or(fallback),
+            Kind::Quadruped => self.quad_rest.map_or(fallback, |r| [r[0], r[1]]),
+        }
     }
 
     /// Whether the robot is standing still (no step in progress).

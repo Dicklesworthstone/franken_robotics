@@ -162,6 +162,9 @@ impl KitchenWorld {
             let at = t.feet_pos.get(i).copied().unwrap_or([f64::NAN; 3]);
             out.extend_from_slice(&at[..2]);
         }
+        // After the feet: the docking telemetry (`Telemetry::dock_why`), then where the robot stands.
+        out.extend_from_slice(&t.dock_why);
+        out.extend_from_slice(&t.station);
         Ok(out)
     }
 

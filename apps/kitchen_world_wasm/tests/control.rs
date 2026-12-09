@@ -394,8 +394,9 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
     for (dx, dy, dyaw) in [(0.05, 0.03, 0.1), (-0.12, 0.08, -0.25), (0.2, -0.1, 0.0)] {
         let (mut w, mut c) = settled("quad-arm");
         let (p0, yaw0, z0) = base(&mut w, "quad-arm");
-        let mid0 = c.telemetry.feet_pos.iter().fold([0.0; 2], |a, f| [a[0] + f[0] / 4.0, a[1] + f[1] / 4.0]);
-        let target = [mid0[0] + dx, mid0[1] + dy, yaw0 + dyaw];
+        // A place to stand is where the body rests over the feet (`station`), as a figure's root stands at its dock.
+        let st0 = c.telemetry.station;
+        let target = [st0[0] + dx, st0[1] + dy, yaw0 + dyaw];
         c.set_stance_target(Some(target));
         let mut t = 0.0;
         while t < 6.0 {
@@ -412,13 +413,13 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
                 panic!("quad-arm fell stepping to ({dx}, {dy}, {dyaw}) at t = {t:.2} s");
             }
         }
-        let mid = c.telemetry.feet_pos.iter().fold([0.0; 2], |a, f| [a[0] + f[0] / 4.0, a[1] + f[1] / 4.0]);
+        let st = c.telemetry.station;
         let (_, yaw, tilt) = base(&mut w, "quad-arm");
-        let off = ((mid[0] - target[0]).powi(2) + (mid[1] - target[1]).powi(2)).sqrt();
-        println!("quad-arm to ({dx}, {dy}, {dyaw}): feet centred {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
+        let off = ((st[0] - target[0]).powi(2) + (st[1] - target[1]).powi(2)).sqrt();
+        println!("quad-arm to ({dx}, {dy}, {dyaw}): standing {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
             off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, c.telemetry.qp_failures);
         let _ = z0;
-        assert!(off < 0.02, "feet centred {:.1} mm from the place", off * 1e3);
+        assert!(off < 0.02, "standing {:.1} mm from the place", off * 1e3);
         assert!((yaw - target[2]).abs() < 0.05, "heading {:.3} rad off", yaw - target[2]);
         assert!(c.is_standing(), "still stepping");
         assert_eq!(c.telemetry.qp_failures, 0);
@@ -1002,8 +1003,9 @@ fn the_humanoids_step_onto_a_place_to_stand() {
             let (mut w, mut c) = settled(name);
             let (p0, yaw0, _) = base(&mut w, name);
             let walking_height = c.telemetry.com[2];
-            let mid0 = c.telemetry.feet_pos.iter().fold([0.0; 2], |a, f| [a[0] + f[0] / 2.0, a[1] + f[1] / 2.0]);
-            let target = [mid0[0] + dx, mid0[1] + dy, yaw0 + dyaw];
+            // A place to stand is where the pelvis rests over the feet (`station`), as a figure's root stands at its dock.
+            let st0 = c.telemetry.station;
+            let target = [st0[0] + dx, st0[1] + dy, yaw0 + dyaw];
             c.set_stance_target(Some(target));
             let mut t = 0.0;
             while t < 8.0 {
@@ -1014,14 +1016,18 @@ fn the_humanoids_step_onto_a_place_to_stand() {
                     panic!("{name} fell stepping to ({dx}, {dy}, {dyaw}) at t = {t:.2} s");
                 }
             }
-            let mid = c.telemetry.feet_pos.iter().fold([0.0; 2], |a, f| [a[0] + f[0] / 2.0, a[1] + f[1] / 2.0]);
+            let st = c.telemetry.station;
             let (_, yaw, tilt) = base(&mut w, name);
-            let off = ((mid[0] - target[0]).powi(2) + (mid[1] - target[1]).powi(2)).sqrt();
+            let off = ((st[0] - target[0]).powi(2) + (st[1] - target[1]).powi(2)).sqrt();
+            // And the pelvis is there, over its feet as it rests.
+            let (p, _, _) = base(&mut w, name);
+            let pelvis_off = ((p[0] - target[0]).powi(2) + (p[1] - target[1]).powi(2)).sqrt();
             let rise = c.telemetry.com[2] - walking_height;
-            println!("{name} to ({dx}, {dy}, {dyaw}): feet centred {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, risen {:.1} mm, QP failures {}",
-                off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, rise * 1e3,
+            println!("{name} to ({dx}, {dy}, {dyaw}): standing {:.1} mm off (pelvis {:.1} mm), heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, risen {:.1} mm, QP failures {}",
+                off * 1e3, pelvis_off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, rise * 1e3,
                 c.telemetry.qp_failures);
-            assert!(off < 0.008, "{name}: feet centred {:.1} mm from the place", off * 1e3);
+            assert!(off < 0.008, "{name}: standing {:.1} mm from the place", off * 1e3);
+            assert!(pelvis_off < 0.012, "{name}: pelvis {:.1} mm from the place", pelvis_off * 1e3);
             assert!(rise > 0.02, "{name}: risen only {:.1} mm on its place", rise * 1e3);
             assert!((yaw - target[2]).abs() < 0.05, "{name}: heading {:.3} rad off", yaw - target[2]);
             assert!(c.is_standing(), "{name}: still stepping");

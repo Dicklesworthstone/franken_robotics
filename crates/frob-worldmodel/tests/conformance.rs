@@ -56,9 +56,9 @@ fn extract_toml_section(src: &str, header: &str) -> String {
     let mut out = String::new();
     let mut in_section = false;
     for line in src.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') {
-            if trimmed == header {
+        let head = line.split('#').next().unwrap_or("").trim();
+        if head.starts_with('[') && head.ends_with(']') && !head.contains('=') {
+            if head == header {
                 in_section = true;
                 continue;
             }

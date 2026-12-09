@@ -582,7 +582,11 @@ def verify_2d_inscribed_disc_cut(
     r_in = 0.5 * min(length_m, width_m)
     if r_in <= margin_eps or not obstacles or not start_xy or not goal_xy:
         return None
+    if ok_mask.ndim != 2:
+        return None
     nx, ny = ok_mask.shape
+    if xs.shape != (nx,) or ys.shape != (ny,):
+        return None
     if any(not (0 <= ix < nx and 0 <= iy < ny) for ix, iy in start_xy) or any(
         not (0 <= ix < nx and 0 <= iy < ny) for ix, iy in goal_xy
     ):

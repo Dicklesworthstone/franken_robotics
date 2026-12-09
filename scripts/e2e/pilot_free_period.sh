@@ -137,7 +137,7 @@ e2e_assert_eq "run_free_period_pilot_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-F
 
 if [ "${ACTIVE_VARIANT}" = "none" ] && [ -f "${OUT_JSON}" ]; then
   DIGEST_1="$(b3sum --no-names "${OUT_JSON}")"
-  if [ "${REG_RECEIPT}" != "none" ]; then
+  if [ -n "${REG_RECEIPT}" ] && [ "${REG_RECEIPT}" != "none" ]; then
     REG_FILE="${E2E_REPO_ROOT}/receipts/pilots/${REG_RECEIPT}.json"
     COMPARE_REC_PY="${SCRATCH}/compare_receipt.py"
     cat >"${COMPARE_REC_PY}" <<'PY'

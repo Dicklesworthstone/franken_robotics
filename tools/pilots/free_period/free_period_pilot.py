@@ -191,6 +191,14 @@ def _dopri5_solve_ivp(
 
     t = t0
     k1 = np.asarray(fun(t, y), dtype=np.float64)
+    if not (np.all(np.isfinite(y)) and np.all(np.isfinite(k1))):
+        return _IvpResult(
+            success=False,
+            message="Non-finite initial state or derivative in pure-NumPy DOPRI5 fallback.",
+            t=np.array([t0], dtype=np.float64),
+            y=y[:, None],
+            t_events=[np.array([], dtype=np.float64) for _ in event_list],
+        )
     g_prev = [float(ev(t, y)) for ev in event_list]
     t_hist = [t]
     y_hist = [y.copy()]
@@ -204,24 +212,30 @@ def _dopri5_solve_ivp(
             break
 
         y_new, k7, err = _dopri5_step(fun, t, y, h, k1)
-        if not np.all(np.isfinite(y_new)):
-            return _IvpResult(
-                success=False,
-                message="Non-finite state encountered in pure-NumPy DOPRI5 fallback.",
-                t=np.array(t_hist, dtype=np.float64),
-                y=np.column_stack(y_hist),
-                t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
-            )
+        if not (np.all(np.isfinite(y_new)) and np.all(np.isfinite(k7)) and np.all(np.isfinite(err))):
+            h *= 0.2
+            if abs(h) < 1e-15 * max(1.0, abs(t)) or t + h == t:
+                return _IvpResult(
+                    success=False,
+                    message="Non-finite state encountered in pure-NumPy DOPRI5 fallback.",
+                    t=np.array(t_hist, dtype=np.float64),
+                    y=np.column_stack(y_hist),
+                    t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
+                )
+            continue
         scale = np.maximum(atol + rtol * np.maximum(np.abs(y), np.abs(y_new)), 1e-300)
         err_norm = float(np.sqrt(np.mean((err / scale) ** 2)))
         if not math.isfinite(err_norm):
-            return _IvpResult(
-                success=False,
-                message="Non-finite error norm in pure-NumPy DOPRI5 fallback.",
-                t=np.array(t_hist, dtype=np.float64),
-                y=np.column_stack(y_hist),
-                t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
-            )
+            h *= 0.2
+            if abs(h) < 1e-15 * max(1.0, abs(t)) or t + h == t:
+                return _IvpResult(
+                    success=False,
+                    message="Non-finite error norm in pure-NumPy DOPRI5 fallback.",
+                    t=np.array(t_hist, dtype=np.float64),
+                    y=np.column_stack(y_hist),
+                    t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
+                )
+            continue
 
         if err_norm <= 1.0:
             t_next = t + h

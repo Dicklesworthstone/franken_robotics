@@ -132,15 +132,13 @@ fn failed_log_details(logs_dir: &Path) -> String {
         }
         let fallback_any_nonzero = failed_cmd_seqs.is_empty();
         for &line in &lines {
-            if !line.contains("\"event\":\"cmd\"")
-                || line.contains("\"exit\":0,")
-                || line.contains("\"exit\":0}")
-            {
+            if !line.contains("\"event\":\"cmd\"") {
                 continue;
             }
             let seq_matches =
                 parse_u64_field(line, "\"seq\":").is_some_and(|seq| failed_cmd_seqs.contains(&seq));
-            if !fallback_any_nonzero && !seq_matches {
+            let is_zero_exit = line.contains("\"exit\":0,") || line.contains("\"exit\":0}");
+            if !seq_matches && !(fallback_any_nonzero && !is_zero_exit) {
                 continue;
             }
             details.push(format!("  FAIL-CMD: {line}"));
@@ -183,18 +181,23 @@ fn failed_log_details_skips_passing_nonzero_controls() {
     let fail_stdout = root.join("fail.stdout");
     let fail_stderr = root.join("fail.stderr");
     let ctrl_stdout = root.join("ctrl.stdout");
+    let uncaught_stderr = root.join("uncaught.stderr");
     fs::write(&fail_stdout, "real failure output\n").expect("write fail stdout");
     fs::write(&fail_stderr, "real failure stderr\n").expect("write fail stderr");
     fs::write(&ctrl_stdout, "expected caught control\n").expect("write ctrl stdout");
+    fs::write(&uncaught_stderr, "CONTROL_CRASH: boom\n").expect("write uncaught stderr");
 
     let ndjson = format!(
         "{{\"seq\":10,\"event\":\"cmd\",\"exit\":2,\"stdout_path\":\"{}\",\"stderr_path\":\"{}\"}}\n\
          {{\"seq\":11,\"event\":\"assert\",\"status\":\"fail\",\"name\":\"bad_exit\",\"repro\":{{\"cmd_seq\":10}}}}\n\
          {{\"seq\":20,\"event\":\"cmd\",\"exit\":2,\"stdout_path\":\"{}\",\"stderr_path\":\"\"}}\n\
-         {{\"seq\":21,\"event\":\"assert\",\"status\":\"pass\",\"name\":\"caught_control\",\"repro\":{{\"cmd_seq\":20}}}}\n",
+         {{\"seq\":21,\"event\":\"assert\",\"status\":\"pass\",\"name\":\"caught_control\",\"repro\":{{\"cmd_seq\":20}}}}\n\
+         {{\"seq\":30,\"event\":\"cmd\",\"exit\":0,\"stdout_path\":\"\",\"stderr_path\":\"{}\"}}\n\
+         {{\"seq\":31,\"event\":\"assert\",\"status\":\"fail\",\"name\":\"uncaught_control\",\"repro\":{{\"cmd_seq\":30}}}}\n",
         fail_stdout.display(),
         fail_stderr.display(),
         ctrl_stdout.display(),
+        uncaught_stderr.display(),
     );
     fs::write(script_dir.join("LATEST"), "run1\n").expect("write LATEST");
     fs::write(script_dir.join("run1.ndjson"), ndjson).expect("write ndjson");
@@ -208,6 +211,10 @@ fn failed_log_details_skips_passing_nonzero_controls() {
     assert!(
         out.contains("real failure output") && out.contains("real failure stderr"),
         "missing stdout/stderr tail for failing cmd: {out}"
+    );
+    assert!(
+        out.contains("\"seq\":30") && out.contains("CONTROL_CRASH: boom"),
+        "failing zero-exit control cmd seq 30 should appear with stderr tail: {out}"
     );
     assert!(
         !out.contains("\"seq\":20") && !out.contains("expected caught control"),

@@ -4,7 +4,7 @@
 # End-to-end verification of PILOT-C-33 (bead N19b-25, KILL-FCLEAR, C-33, KA-448, KA-449,
 # KA-451, CX-193, CX-194):
 #   1. Verifies PILOT-C-33 registration precedes results and frozen protocol BLAKE3 matches.
-#   2. Runs unit tests in tools/pilots/clearance/ (10/10).
+#   2. Runs unit tests in tools/pilots/clearance/ (11/11).
 #   3. Runs clearance_pilot.py across all 10 cases at both resolutions, logs per-fixture
 #      false_witnesses, false_cuts, unresolved_share, band_m, compares deterministic digest
 #      against the registered receipt (when recorded), emits structured metrics, and verifies
@@ -132,7 +132,7 @@ e2e_assert_eq "run_clearance_pilot_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-FCL
 
 if [ "${ACTIVE_VARIANT}" = "none" ] && [ -f "${OUT_JSON}" ]; then
   DIGEST_1="$(b3sum --no-names "${OUT_JSON}")"
-  if [ "${REG_RECEIPT}" != "none" ]; then
+  if [ -n "${REG_RECEIPT}" ] && [ "${REG_RECEIPT}" != "none" ]; then
     REG_FILE="${E2E_REPO_ROOT}/receipts/pilots/${REG_RECEIPT}.json"
     COMPARE_REC_PY="${SCRATCH}/compare_receipt.py"
     cat >"${COMPARE_REC_PY}" <<'PY'

@@ -1158,6 +1158,23 @@ export class MealWorkcell {
     if (this.withdrawing(worker, assignment)) return;
     const parked = !assignment && !this.yieldBays.has(worker.id)
       ? this.waiting.get(worker.id) : undefined;
+    // If a yielding cook is still touching the parked G1, walk it out of the hot-line approach.
+    if (parked && worker.archetype === "g1" && ctrl.isTaskDocked(worker.id) && this.people.some(cook => {
+      const plan = this.traffic?.current(cook.staff_id), stopped = this.contacts.last?.agents.get(cook.staff_id);
+      return plan?.state === "yield" && plan.waitFor === worker.id && stopped && stopped.fraction < .98 &&
+        stopped.contacts.some(c => c.a.agent === worker.id || c.b.agent === worker.id);
+    })) {
+      const rack = ctrl.map.static_aabbs.find(f => f.id === "speedrack-5");
+      if (rack) {
+        const radius = trafficChassisFootprint(0, ARCHETYPE_CATALOG.g1!).turnRadius;
+        const stand: FloorPoint = [rack.max_m[0] + radius + .24, (rack.min_m[1] + rack.max_m[1]) / 2];
+        if (Math.hypot(stand[0] - parked[0], stand[1] - parked[1]) > .24 &&
+            this.walkMap.clear(stand, stand, {halfX: radius, halfY: radius})) {
+          this.waiting.set(worker.id, stand);
+          this.routes.delete(worker.id);
+        }
+      }
+    }
     if (parked && this.passAisles && [...b.assignments.values()].some(job =>
       job.id === "serve" || job.id === "broccoli-serve" || job.id === "broccoli-pass" && job.phase === "deliver")) {
       const body = worker.archetype && ARCHETYPE_CATALOG[worker.archetype];

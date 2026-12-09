@@ -109,6 +109,60 @@ test('both quad-arm pads can open off a supported round grip while a deeper pres
   expect(solidGap(lining, blocked.links[moving]!, knob, null).gap).toBeGreaterThan(-liningGive);
 });
 
+test('the loaded dog can tip its broccoli clear of the speedrack while the two inward steps still stop', () => {
+  // Committed packed-floret envelope and triangle 3352 of the speedrack GLB from the 32 Hz freezer run.
+  const food: SolidShape = {kind: 'box', c: [.001477848145, -.006047511939, .053609589155],
+    half: [.129522153826, .222047516223, .039567414942], r: .009};
+  const rack: SolidShape = {kind: 'hull', points: [
+    [8.146199595183, 3.059500098228, 1.048900008202],
+    [8.146199595183, 3.059500098228, 1.031499981880],
+    [8.146199595183, 2.400500115880, 1.048900008202],
+  ]};
+  const from: RigidPose = {p: [7.983504549074, 2.672449140628, 1.028369430024],
+    q: [-.002082717109, -.030881469958, -.056122260172, .997944031004]};
+  const dogFrom: RigidPose = {p: [7.311678728641, 2.424957510942, .416079991612],
+    q: [.704374185686, -.050361552479, -.006740440632, .708007971022]};
+  const steps: {load: RigidPose; dog: RigidPose; gapMm: number; accepted: number}[] = [
+    // t64.1875: the florets would enter steel. At t67.21875 they only approach within the contact skin.
+    {load: {p: [7.983609626437, 2.672369553996, 1.028366919316], q: [-.002781342686, -.030929533858, -.057516939377, .997861428132]},
+      dog: {p: [7.311420677696, 2.426096786971, .417471480943], q: [.703842212107, -.050865558829, -.007195397719, .708496338476]},
+      gapMm: -.182437, accepted: 0},
+    {load: {p: [7.983576937063, 2.672518957194, 1.028373212888], q: [-.002208512425, -.030933142854, -.056682648827, .997910487202]},
+      dog: {p: [7.311524455549, 2.425637723800, .415874020326], q: [.704268238237, -.050689272098, -.006998458853, .708087471911]},
+      gapMm: .222352, accepted: 0},
+    // t70.25: the actual backing step opens the gap through the whole pan rotation.
+    {load: {p: [7.982798755354, 2.673171688594, 1.027335332052], q: [-.002847615601, -.027401513093, -.056109090476, .998044497070]},
+      dog: {p: [7.306675476492, 2.425003373244, .420070813745], q: [.703943079062, -.047882196127, -.009198933857, .708580846729]},
+      gapMm: .960520, accepted: 1},
+  ];
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.addFixture('speedrack', [{shape: rack, node: 'fx_speedrack_1'}]);
+  world.registerAgent({id: 'dog', kind: 'robot', links: []});
+  world.registerAgent(vesselAgentDef('broccoli', [0, 0, 0], [food]));
+  const first = solidGap(food, from, rack, null).gap;
+  expect(first * 1000).toBeCloseTo(.519210, 5);
+  for (const step of steps) {
+    const load = {from, to: step.load};
+    let last = first;
+    for (let i = 1; i <= 128; i++) {
+      const gap = solidGap(food, interpolatePose(load, i / 128), rack, null).gap;
+      if (step.accepted) expect(gap).toBeGreaterThan(last);
+      else expect(gap).toBeLessThan(last);
+      last = gap;
+    }
+    expect(last * 1000).toBeCloseTo(step.gapMm, 5);
+    world.setAgentPose('dog', dogFrom);
+    world.setAgentPose('broccoli', from);
+    world.attachVessel('broccoli', 'dog');
+    const result = world.resolve([{id: 'dog', links: {}, root: {from: dogFrom, to: step.dog},
+      carried: {broccoli: load}}]).agents.get('dog')!;
+    expect(result.fraction).toBe(step.accepted);
+    expect(result.carried.broccoli).toEqual(step.accepted ? step.load : from);
+    if (step.accepted) expect(result.contacts).toHaveLength(0);
+    else expect(result.contacts.some(c => c.a.agent === 'broccoli' && c.b.fixture === 'speedrack' && c.b.node === 'fx_speedrack_1')).toBe(true);
+  }
+});
+
 test('a previously separated tray still stops at first contact after translating or turning toward a rail', () => {
   const tray: SolidShape = {kind: 'box', c: [0, 0, 0], half: [.45, .018, .05]};
   const rail: SolidShape = {...tray, q: quatFromYaw(Math.PI / 4)};

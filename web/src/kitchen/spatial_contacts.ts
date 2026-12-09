@@ -2667,13 +2667,15 @@ export class SpatialContactWorld {
       if (room <= CONTACT_TOLERANCE && a > CLOSING_RATE_FLOOR) {
         const kindA = this.agents.get(A.agentId)?.def.kind, kindB = B && this.agents.get(B.agentId)?.def.kind;
         const robotAndCook = kindA === 'robot' && kindB === 'human' || kindA === 'human' && kindB === 'robot';
+        const withdrawingLoad = !B && kindA === 'vessel' && A.agentId !== ga.id &&
+          pair.give === undefined && ca.kind !== K_SEGMENT;
         if (B && gb && (A.theta > 0 || B.theta > 0) && (ga.moving && gb.moving ||
             (robotAndCook || ca.kind === K_SEGMENT && cb.kind === K_SEGMENT) && A.agentId === ga.id && B.agentId === gb.id) ||
-            !B && A.theta > 0 && (pair.give !== undefined || ca.kind === K_SEGMENT)) {
+            !B && A.theta > 0 && (pair.give !== undefined || ca.kind === K_SEGMENT || withdrawingLoad)) {
           // A wrist or shoe can rotate away from the stationary cook even while a
           // remote corner approaches the contact plane. Certify the whole interval
           // on the actual solids, including a wrist on a fixed handle or a sole rolling clear of a table rail.
-          const advance = separatingLinkTurns(A, ga, ca, pa, reachA, B, gb, cb, B ? pb : null, reachB, g.n, pair.tau, t, tMax);
+          const advance = separatingLinkTurns(A, ga, ca, pa, reachA, B, gb, cb, B ? pb : null, reachB, g.n, pair.tau, t, tMax, withdrawingLoad);
           if (advance > 0) {
             t += advance;
             if (t >= tMax) return null;
@@ -2787,7 +2789,7 @@ function keepAxialPlane(A: Body, a: ShapeRec, B: Body, b: ShapeRec): boolean {
 function separatingLinkTurns(
   a: Body, ga: Group, ca: Convex, pa: RigidPose, reachA: number,
   b: Body | null, gb: Group | null, cb: Convex, pb: RigidPose | null, reachB: number,
-  normal: Vec3, level: number, start: number, end: number,
+  normal: Vec3, level: number, start: number, end: number, requireOpening: boolean,
 ): number {
   const support: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 0], pa: [0, 0, 0], pb: [0, 0, 0]};
   let initial = gapAlong(ca, pa, cb, pb, normal, support).gap;
@@ -2822,8 +2824,9 @@ function separatingLinkTurns(
     const last = gapAlong(ca, endA, cb, b ? endB : null, normal, support).gap;
     // A chord rising this much guarantees the initial clearance for every s in [0,h].
     if (last - initial >= .5 * curvature * h * h + 1e-10) return h;
-    // A recovered normal may only release a joint that is actually withdrawing.
-    if (refineForWithdrawal) continue;
+    // A recovered joint normal or a load backing off a fixture must certify an
+    // opening plane. A short closing step inside the contact skin still stops.
+    if (refineForWithdrawal || requireOpening) continue;
     // A nearly constant bearing clearance can be certified even when neither
     // end is opening. Every point-pair lies above its endpoint chord minus
     // K*h*h/8, so this also covers a closest vertex changing mid-swing.

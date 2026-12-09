@@ -167,13 +167,10 @@ describe('meal traffic on the real kitchen floor', () => {
       crew.dispatch({staff_id: line, seq: 1, preset: 'p95', at: entry, activity: 'walk',
         goal: {x: entry.x + 5 * Math.cos(entry.yaw), y: entry.y + 5 * Math.sin(entry.yaw), yaw: entry.yaw}});
       for (let i = 0; i < 93; i++) crew.step(1 / 30);
-      const register = (scene: SpatialContactWorld, p: StaffMotionProposal, kind: 'human' | 'robot') => {
-        scene.registerAgent({...staffAgentDef(p.staff_id, p.volumes_from), kind});
-        const pose = staffProposal(p);
-        scene.setAgentPose(p.staff_id, pose.root.from, Object.fromEntries(Object.entries(pose.links).map(([id, link]) => [id, link.from])));
-      };
       for (const p of crew.propose(1 / 30)) {
-        register(world, p, 'human');
+        world.registerAgent(staffAgentDef(p.staff_id, p.volumes_from));
+        const pose = staffProposal(p);
+        world.setAgentPose(p.staff_id, pose.root.from, Object.fromEntries(Object.entries(pose.links).map(([id, link]) => [id, link.from])));
         crew.commitFraction(p.staff_id, 0);
       }
       const frame = (id: string) => crew.frames().find(f => f.staff_id === id)!;
@@ -195,6 +192,19 @@ describe('meal traffic on the real kitchen floor', () => {
       expect([hit.a.link, hit.b.link, hit.toi]).toEqual(['upper_arm_R', 'forearm_R', 0]);
       expect(hit.gap_m).toBeCloseTo(0.0005855, 5);
       expect(Math.hypot(hit.point[0] - 13.504292, hit.point[1] - 8.657555, hit.point[2] - 1.151154)).toBeLessThan(0.005);
+
+      // Replay the two fitted contact shapes as separate rigid robot links. The full human rigs stay in the floor world.
+      const robotArms = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
+      for (const p of initial) {
+        const link = p.staff_id === prep ? hit.a.link : hit.b.link;
+        const volumes = p.volumes_from.filter(v => v.capsule_id === link);
+        expect(volumes).toHaveLength(1);
+        robotArms.registerAgent({...staffAgentDef(p.staff_id, volumes), kind: 'robot'});
+      }
+      const closing = robotArms.resolve(initial.map(staffProposal));
+      expect(closing.contacts).toContainEqual(expect.objectContaining({a: hit.a, b: hit.b, toi: 0, gap_m: hit.gap_m}));
+      expect(closing.agents.get(prep)?.fraction).toBe(0);
+
       const blockers = trafficBlockers(blocked);
       expect(blockers.get(prep)?.fraction).toBe(0);
       traffic.observe(dt, [worker, waiter]);
@@ -220,10 +230,11 @@ describe('meal traffic on the real kitchen floor', () => {
         if (hold) waitFrames++;
         const proposals = crew.propose(dt).map(p => hold && p.staff_id === prep ? crew.previewFraction(prep, 0) : p);
         if (i === 0) {
-          // The same fitted capsules on a different kind of body must admit the same opening step.
-          const other = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
-          for (const p of proposals) register(other, p, 'robot');
-          expect(other.resolve(proposals.map(staffProposal)).agents.get(line)!.fraction).toBe(1);
+          const opening = robotArms.resolve(proposals.map(staffProposal));
+          expect(opening.agents.get(line)?.fraction).toBe(1);
+          expect(opening.contacts).toHaveLength(0);
+          const [separated] = robotArms.gapsBetween(hit.a, hit.b, room.room_width_m);
+          expect(separated?.gap_m).toBeGreaterThan(hit.gap_m);
         }
         const accepted = world.resolve(proposals.map(staffProposal));
         for (const p of proposals) {
@@ -329,17 +340,20 @@ describe('meal traffic on the real kitchen floor', () => {
 });
 
 describe('meal traffic decisions with a robot', () => {
-  const shoulderCase = 'a carried produce tray meeting the G1 shoulder gives both owners opposite measured separation directions';
-  test.each(['startup', 'loaded'] as const)(shoulderCase + ' with %s geometry', async geometry => {
+  const shoulderCase = 'a carried produce tray meeting the G1 shoulder gives both owners opposite measured separation directions with %s geometry';
+  const shoulderTimeoutMs = 60_000;
+  test.each(['startup', 'loaded'] as const)(shoulderCase, async geometry => {
     const body = kitchenRobotBody('g1'), loaded = geometry === 'loaded';
     // The figure mesh registry is process-wide. Preserve the caller's actual cache in either suite order.
-    if (meshesReady(body) !== loaded && process.env.FROB_G1_TRAY_TEST !== geometry) {
-      const child = Bun.spawn([process.execPath, 'test', import.meta.path, '-t', shoulderCase + ' with ' + geometry + ' geometry'], {
+    const cacheWasLoaded = meshesReady(body);
+    if (cacheWasLoaded !== loaded && process.env.FROB_G1_TRAY_TEST !== geometry) {
+      // Bun's repository-wide discovery can leave new pipe descriptors above Darwin's posix_spawn limit.
+      const child = Bun.spawn([process.execPath, 'test', import.meta.path, '-t', shoulderCase.replace('%s', geometry)], {
         env: {...process.env, FROB_G1_TRAY_TEST: geometry},
-        stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
+        stdio: ['inherit', 'inherit', 'inherit'], timeout: shoulderTimeoutMs,
       });
-      const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-      if (code !== 0) throw new Error(out + err);
+      expect(await child.exited).toBe(0);
+      expect(meshesReady(body)).toBe(cacheWasLoaded);
       return;
     }
     if (loaded && !meshesReady(body)) {
@@ -471,7 +485,7 @@ describe('meal traffic decisions with a robot', () => {
     expect(retreat.root.p[1]).toBeCloseTo(waypoint[1], 10);
     const finalRotation = retreat.carried.produce!.q;
     expect(Math.abs(finalRotation.reduce((dot, value, i) => dot + value * pos.q[i]!, 0))).toBeCloseTo(1, 12);
-  }, 60_000);
+  }, shoulderTimeoutMs);
   const robotAgent = (id: string, archetype: string, x: number, y: number, yaw: number, activity: TrafficAgent['activity']): TrafficAgent => {
     const def = robotEnvelopeAgent(id, ARCHETYPE_CATALOG[archetype]!);
     const pose = planarPose(x, y, yaw);

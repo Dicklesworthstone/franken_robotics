@@ -2,6 +2,7 @@ import {beforeAll, expect, test} from 'bun:test';
 import assert from 'node:assert/strict';
 import {BoxGeometry, CylinderGeometry, DoubleSide, Euler, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Raycaster, Vector3} from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {fitBroccoliCombi} from './kitchen/meal_combi';
 import {MeshoptDecoder} from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import {makers, type Body, type Link} from './figures/bodies';
 import {frames, ownPlace} from './figures/envelope';
@@ -2370,16 +2371,58 @@ beforeAll(async () => {
   expect(ids.length).toBeGreaterThan(70);
 });
 
-async function surveyedFixture(fixture: string) {
+async function surveyedFixture(fixture: string, fit?: (model: Group) => void) {
   const loader = new GLTFLoader();
   const donor = await loader.parseAsync(await Bun.file(new URL(`${asset}.glb`, import.meta.url)).arrayBuffer(), '');
   const hardware = await loader.parseAsync(await Bun.file(new URL('../static/kitchen/fixtures/equipment_contacts.glb', import.meta.url)).arrayBuffer(), '');
   const {installEquipmentContacts} = await import(new URL('../static/kitchen/equipment.mjs', import.meta.url).href);
   installEquipmentContacts(donor.scene, manifest, hardware.scene);
+  fit?.(donor.scene);
   const fitted = new SpatialContactWorld();
   fitted.addFixturesFromGltf(donor.scene);
   return fitted.fixtureSolids(fixture);
 }
+
+test('a held steam insert reaches its hard oven rail from nine micrometres of air', async () => {
+  const oven = await surveyedFixture('fx_combi_rollin_1', fitBroccoliCombi);
+  const rails = oven.filter(part => part.node === 'combi pan support rail');
+  expect(new Set(rails.map(part => part.shape)).size).toBe(2);
+  const rail = rails.reduce((south, next) => south.aabb[1]! < next.aabb[1]! ? south : next);
+  // These four vertices of the recorded frozen-pan hull preserve the original
+  // contact edge and both signed endpoint distances of the 30 Hz wrist stroke.
+  const steel: SolidShape = {kind: 'hull', points: [
+    [.12639999389648438,-.20800000429153442,0], [.10639999806880951,-.2280000001192093,0],
+    [.14858034253120422,.24575570225715637,.046799998730421066], [.14858034253120422,.24575570225715637,.05079999938607216],
+  ]};
+  const from: RigidPose = {
+    p: [14.64513760367498,10.331630265159184,.9304635235356942],
+    q: [.0007908655081827892,.0004740802711521719,.0026693732223624644,.9999960121051704],
+  };
+  const to: RigidPose = {
+    p: [14.64636435968332,10.331878996916524,.9290612627993683],
+    q: [.0008628225821323208,.00046980532940253916,.002802164752026132,.9999955913367053],
+  };
+  const gap = (pose: RigidPose) => solidGap(steel, pose, rail.solid, null).gap;
+  expect(gap(from)).toBeCloseTo(.0000090759484, 9);
+  expect(gap(to)).toBeLessThan(-.00142);
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.addFixture('oven', [{shape: rail.solid, node: rail.node}]);
+  world.registerAgent({id: 'robot', kind: 'robot', links: []});
+  world.registerAgent(vesselAgentDef('stock', [0,0,0], [steel]));
+  const robot = planarPose(14.03, 10.068, 0);
+  world.setAgentPose('robot', robot);
+  world.setAgentPose('stock', from);
+  world.attachVessel('stock', 'robot');
+  world.allowSurfaceContact({agent: 'stock', shape: 0}, {fixture: 'oven', node: rail.node});
+  const accepted = world.resolve([{
+    id: 'robot', root: {from: robot, to: robot}, links: {}, carried: {stock: {from,to}},
+  }]).agents.get('robot')!;
+  expect(accepted.fraction).toBeGreaterThan(0);
+  expect(accepted.fraction).toBeLessThan(.01);
+  expect(accepted.contacts.some(c => c.b.node === rail.node)).toBe(true);
+  expect(gap(accepted.carried.stock!)).toBeGreaterThanOrEqual(0);
+  expect(gap(accepted.carried.stock!)).toBeLessThan(1e-7);
+}, 45000);
 
 async function surveyedFacet(fixture: string, shape: number) {
   const steel = (await surveyedFixture(fixture)).find(s => s.shape === shape)!.solid;

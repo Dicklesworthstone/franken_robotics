@@ -2652,6 +2652,10 @@ export class SpatialContactWorld {
         return gapAlong(ca, pa, cb, B ? pb : null, sep, gap);
       }
       : at;
+    // A held vessel and an explicitly hard fixture bearing may need to close
+    // the last few micrometres of air before the fixture can bear its weight.
+    const touchTolerance = !B && A.agentId !== ga.id && pair.give === 0 && this.agents.get(A.agentId)?.def.kind === 'vessel'
+      ? SUPPORT_TOUCH : CONTACT_TOLERANCE;
     let t = t0;
     for (let iter = 0; iter < MAX_CA_ITERATIONS; iter++) {
       // The first look at a fresh pair is the gap that set its contact level.
@@ -2664,7 +2668,7 @@ export class SpatialContactWorld {
       const room = Math.max(0, g.gap - pair.tau);
       const contact = (): Event => ({t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}});
       // At the contact level, a pair closing at first order is a contact (stepping on would only crawl toward it).
-      if (room <= CONTACT_TOLERANCE && a > CLOSING_RATE_FLOOR) {
+      if (room <= touchTolerance && a > CLOSING_RATE_FLOOR) {
         const kindA = this.agents.get(A.agentId)?.def.kind, kindB = B && this.agents.get(B.agentId)?.def.kind;
         const robotAndCook = kindA === 'robot' && kindB === 'human' || kindA === 'human' && kindB === 'robot';
         const withdrawingLoad = !B && kindA === 'vessel' && A.agentId !== ga.id &&

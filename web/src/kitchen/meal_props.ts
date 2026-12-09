@@ -124,9 +124,9 @@ function handlingBar(root:Object3D,cookBarZ?:number,overhead=false){
     const grip=new Vector3(highX,highY,sideZ);
     const button=part(root,new SphereGeometry(.00875,24,16),bowlSteel,grip.x,grip.y,grip.z);
     button.name="cook bail";
-    // Bring the stem up from the rim, below the thumb and index of each cook.
-    // An outward diagonal here crosses the taller cook's thumb as it closes.
-    const bend=new Vector3(grip.x,grip.y-.015,cookBarZ);
+    // Bring the stem in from the rim through the opening between the fingers
+    // at pickup and while the cook rotates the loaded tray on its rack.
+    const bend=new Vector3(grip.x+.022,grip.y+.0047,cookBarZ);
     const weld=grip.clone().addScaledVector(bend.clone().sub(grip).normalize(),.006);
     const foot=new Vector3(bend.x,.037,cookBarZ);
     for(const [a,b] of [[foot,bend],[bend,weld]] as const) {

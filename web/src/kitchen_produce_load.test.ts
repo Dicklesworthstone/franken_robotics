@@ -1,5 +1,5 @@
 import {expect, test} from "bun:test";
-import {Box3, Group, InstancedMesh, Matrix4, Mesh, Vector3} from "three";
+import {Box3, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {produceMassProperties} from "./kitchen/produce_load";
 import {MealProps} from "./kitchen/meal_props";
@@ -9,7 +9,7 @@ import {KitchenStaffCrew, parseStaffManifest} from "./kitchen/kitchen_staff";
 import {handModel, handPoses} from "./kitchen/staff_hand_contacts";
 import {visibleSolids} from "./kitchen/meal_contacts";
 import {GraspContacts} from "./kitchen/meal_grasp_contacts";
-import {composePose, invertPose, meshSolids, planarPose, solidGap, SpatialContactWorld, transformPoint, vesselAgentDef, type LinkMotion, type RigidPose, type SolidShape} from "./kitchen/spatial_contacts";
+import {composePose, interpolatePose, invertPose, meshSolids, planarPose, solidGap, SpatialContactWorld, transformPoint, vesselAgentDef, type LinkMotion, type RigidPose, type SolidShape} from "./kitchen/spatial_contacts";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const dir = new URL("../static/kitchen/", import.meta.url);
@@ -83,6 +83,69 @@ test("all three cooks can close thumb and index on the board pan without contact
   const blocked = sweep({from: move.to, to: strike});
   expect(blocked.fraction).toBeLessThan(1);
   expect(blocked.contacts[0]?.b.fixture).toBe("weld");
+});
+
+test("the P50 thumb clears the formed stem while rotating the loaded bin on the kettle rest", async () => {
+  // Both steel and glove move in this recorded 30 Hz kettle step. The cook's feet stay planted.
+  const pan: LinkMotion = {
+    from: {p: [14.389253491, 8.193026881, 1.293930498], q: [.000178750, .251100118, -.000046370, .967961103]},
+    to: {p: [14.389771404, 8.193026881, 1.294615101], q: [.000178493, .256398684, -.000047348, .966571094]},
+  };
+  const root = planarPose(13.777740561, 8.144575955, .000259195);
+  const fromQ: RigidPose["q"] = [-.801562992, -.240385494, .493725486, .236530607];
+  const toQ: RigidPose["q"] = [-.804503319, -.242688887, .487288927, .237541607];
+  const links: Record<string, LinkMotion> = {
+    thumb_02_R: {
+      from: {p: [14.447700769, 7.985832801, 1.410570488], q: fromQ},
+      to: {p: [14.449616650, 7.985931300, 1.409636009], q: toQ},
+    },
+    thumb_03_R: {
+      from: {p: [14.472638807, 7.997728233, 1.425166048], q: fromQ},
+      to: {p: [14.474370931, 7.997700031, 1.424641340], q: toQ},
+    },
+  };
+  const thumb = handModel("p50").bones.filter(b => b.name in links).map(b => ({
+    id: b.name, shapes: [{kind: "hull" as const, points: b.vertices}],
+  }));
+  expect(thumb).toHaveLength(2);
+  const sweep = (steel: SolidShape[]) => {
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.registerAgent({id: "cook", kind: "human", links: thumb});
+    world.registerAgent(vesselAgentDef("produce", [0, 0, 0], steel));
+    world.sweepCarried("cook");
+    return world.resolve([{id: "cook", root: {from: root, to: root}, links, carried: {produce: pan}}]).agents.get("cook")!;
+  };
+
+  // Rebuild the previous 3.8 mm radius upper tube, including its weld 6 mm from the knob centre.
+  const bend = new Vector3(.027, .139, .1585), knob = new Vector3(.027, .154, .2085);
+  const axis = knob.clone().sub(bend);
+  const length = axis.length() - .006;
+  axis.normalize();
+  const former = new Mesh(new CylinderGeometry(.0038, .0038, length, 16));
+  former.position.copy(bend).addScaledVector(axis, length / 2);
+  former.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), axis);
+  former.updateMatrixWorld();
+  const blocked = sweep(meshSolids(former));
+  expect(blocked.fraction).toBeCloseTo(.2538, 3);
+  expect(blocked.contacts[0]?.b.link).toBe("thumb_02_R");
+  expect(blocked.contacts[0]?.gap_m).toBeCloseTo(.000298, 5);
+
+  const tray = (await ready()).cargo.get("produce")!;
+  tray.updateWorldMatrix(true, true);
+  const inPan = tray.matrixWorld.clone().invert();
+  const steel = tray.children.filter((m): m is Mesh => m instanceof Mesh && m.name === "welded bail support")
+    .flatMap(m => meshSolids(m, new Matrix4().multiplyMatrices(inPan, m.matrixWorld)));
+  expect(steel).toHaveLength(2);
+  const free = sweep(steel);
+  expect(free.fraction).toBe(1);
+  expect(free.contacts).toHaveLength(0);
+  for (let i = 0; i <= 64; i++) {
+    const panPose = interpolatePose(pan, i / 64);
+    for (const link of thumb) for (const tube of steel) {
+      const thumbPose = interpolatePose(links[link.id]!, i / 64);
+      expect(solidGap(link.shapes[0]!, thumbPose, tube, panPose).gap).toBeGreaterThan(.003);
+    }
+  }
 });
 
 test("the twelve raw ingredients lie on the actual insert, clear of each other and both welded handles", async () => {

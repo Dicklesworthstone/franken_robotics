@@ -2664,11 +2664,14 @@ export class SpatialContactWorld {
       const contact = (): Event => ({t, pair, gap: {...g, n: [...g.n], pa: [...g.pa], pb: [...g.pb]}});
       // At the contact level, a pair closing at first order is a contact (stepping on would only crawl toward it).
       if (room <= CONTACT_TOLERANCE && a > CLOSING_RATE_FLOOR) {
+        const kindA = this.agents.get(A.agentId)?.def.kind, kindB = B && this.agents.get(B.agentId)?.def.kind;
+        const robotAndCook = kindA === 'robot' && kindB === 'human' || kindA === 'human' && kindB === 'robot';
         if (B && gb && (A.theta > 0 || B.theta > 0) && (ga.moving && gb.moving ||
-            ca.kind === K_SEGMENT && cb.kind === K_SEGMENT && A.agentId === ga.id && B.agentId === gb.id) ||
+            (robotAndCook || ca.kind === K_SEGMENT && cb.kind === K_SEGMENT) && A.agentId === ga.id && B.agentId === gb.id) ||
             !B && A.theta > 0 && pair.give !== undefined) {
-          // The nearest material can open on a rotating link or on a finger rolling
-          // against a stationary handle. Certify the whole interval on the support plane.
+          // A wrist or shoe can rotate away from the stationary cook even while a
+          // remote corner approaches the contact plane. Certify the whole interval
+          // on the actual solids, including for a finger rolling on a fixed handle.
           const advance = separatingLinkTurns(A, ga, ca, pa, reachA, B, gb, cb, B ? pb : null, reachB, g.n, pair.tau, t, tMax);
           if (advance > 0) {
             t += advance;

@@ -307,7 +307,11 @@ describe('meal traffic on the real kitchen floor', () => {
       expect((waiter.position[0] - step.stand[0]) * away[0] + (waiter.position[1] - step.stand[1]) * away[1]).toBeGreaterThan(0.2);
       crew.dispatch({staff_id: line, seq: 2, activity: 'walk', walk_facing_rad: step.facing,
         goal: {x: step.stand[0], y: step.stand[1], yaw: step.facing}, via: step.via.map(([x, y]) => ({x, y}))});
-      let minimumGap = Infinity, minimumAdmission = 1, waitFrames = 0, elapsed = 0;
+      const start = world.gapsBetween(hit.a, hit.b, 0.01);
+      expect(start).toHaveLength(1);
+      const startingGap = start[0]!.gap_m;
+      expect(startingGap).toBeCloseTo(hit.gap_m, 5);
+      let minimumGap = startingGap, minimumAdmission = 1, waitFrames = 0, elapsed = 0;
       for (let i = 0; i < 2.75 * hz; i++) {
         const hold = traffic.waitingForSeparation(prep);
         if (hold) waitFrames++;
@@ -320,6 +324,10 @@ describe('meal traffic on the real kitchen floor', () => {
           expect(separated?.gap_m).toBeGreaterThan(hit.gap_m);
         }
         const accepted = world.resolve(proposals.map(staffProposal));
+        if (i === 0) {
+          const [opened] = world.gapsBetween(hit.a, hit.b, room.room_width_m);
+          expect(opened?.gap_m).toBeGreaterThan(startingGap);
+        }
         for (const p of proposals) {
           const share = accepted.agents.get(p.staff_id)!.fraction;
           minimumAdmission = Math.min(minimumAdmission, share);

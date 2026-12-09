@@ -210,7 +210,7 @@ test("real knife must be picked up from the board, meet the actual carrot and re
   expect(parked.holder).toBeNull();
   const bottom=new Box3().setFromObject(parked.mesh,true).min.y;
   const table=raw.fixtures.find((f:{fixture_id:string})=>f.fixture_id==="preptable-prep-3").world_aabb_m;
-  expect(bottom-table.max_m[2]).toBeCloseTo(0.142,2);
+  expect(bottom-table.max_m[2]).toBeCloseTo(0.235,3);
   const rail=p.physical(b).find(p=>p.id==="prep-knife-rest")!.mesh;
   expect(rail.getObjectByName("magnetic blade rail")).toBeDefined();
   expect(new Box3().setFromObject(rail,true).min.y).toBeCloseTo(table.max_m[2],5);

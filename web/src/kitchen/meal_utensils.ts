@@ -224,7 +224,7 @@ export class MealUtensil {
    * In both cases the actual pinch hangs free of the stand, high enough for the cook's posed palm. */
   rack(surface:Vector3,yaw:number){
     const knife=this.kind==="knife",rack=new Group();
-    const pose=this.parkedPose(surface.clone().addScaledVector(up,knife?0.142:0.105),yaw);
+    const pose=this.parkedPose(surface.clone().addScaledVector(up,knife?0.235:0.105),yaw);
     const origin=inThree(pose.p),bottom=surface.y-origin.y;
     const steel=new MeshStandardMaterial({color:0xa0b2b9,roughness:0.33,metalness:0.7});
     const liner=new MeshStandardMaterial({color:knife?0x394543:0x49484b,roughness:0.67});

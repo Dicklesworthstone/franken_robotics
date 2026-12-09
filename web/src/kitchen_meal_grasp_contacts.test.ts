@@ -347,6 +347,125 @@ test("the wet Optimus wrist withdraws past the deposited produce tray before bac
   cell.dispose();
 });
 
+test("the supported knife rack clears the recorded approaches of the washed produce tray", async () => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
+  cell.start("hybrid", batch.menu, batch);
+  const stock = localProps.physical(batch);
+  const knife = stock.find(p => p.id === "prep-knife")!.mesh;
+  const rack = stock.find(p => p.id === "prep-knife-rest")!.mesh;
+  const tray = stock.find(p => p.id === "produce")!.mesh;
+  const bench = controller.map.static_aabbs.find(f => f.id === "preptable-prep-3")!;
+  const board = controller.map.static_aabbs.find(f => f.id === stations.board.fixture)!;
+  const packet = controller.snapshot();
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, stock, new Map(), STEP_S, []);
+  const seat = contacts.world.restingSupport("prep-knife-rest", null, "fx_preptable_prep_3", .002, .88);
+  expect(seat?.b.node).toBe("fx_preptable_prep_3");
+  expect(Math.abs(seat!.gap_m)).toBeLessThan(.002);
+  const bounds = new Box3().setFromObject(rack, true);
+  expect(bounds.min.y).toBeCloseTo(bench.max_m[2], 5);
+  bounds.union(new Box3().setFromObject(knife, true));
+  expect(bounds.min.x).toBeGreaterThan(bench.min_m[0]);
+  expect(bounds.max.x).toBeLessThan(bench.max_m[0]);
+  expect(bounds.max.x < board.min_m[0] || bounds.min.x > board.max_m[0]).toBe(true);
+  const neighboringTool = controller.map.static_aabbs.find(f => f.id === "knife-prep-1")!;
+  expect(bounds.max.x < neighboringTool.min_m[0] || bounds.min.x > neighboringTool.max_m[0]).toBe(true);
+  expect(bounds.intersectsBox(new Box3().setFromObject(stock.find(p => p.id === "board-brush")!.mesh, true))).toBe(false);
+  expect(-bounds.max.z).toBeGreaterThan(bench.min_m[1]);
+  expect(-bounds.min.z).toBeLessThan(bench.max_m[1]);
+  const stand = kitchenLocalPoseFromThreeMatrix(rack.matrixWorld);
+  const parked = kitchenLocalPoseFromThreeMatrix(knife.matrixWorld);
+  const former: RigidPose = {p: [1.321040000208616, 13.941250004172327, 1.067], q: [0, 0, 1, 0]};
+  const trial: RigidPose = {p: [1.401040000208616, 13.981250004172327, 1.067], q: [0, 0, 1, 0]};
+  const moves: {from: RigidPose; to: RigidPose; shape: number; blade: number; blockedBy: RigidPose}[] = [
+    // Two independent optical runs reached the zucchini and the round vegetable at the former rail.
+    {from: {p: [1.266148280, 13.827895051, .975706123], q: [.012665613, .019896787, .520887312, .853299542]},
+      to: {p: [1.246859774, 13.838111315, .979398965], q: [.017479248, .026048933, .534211313, .844768727]}, shape: 12, blade: 4, blockedBy: former},
+    {from: {p: [1.219002730, 13.872029882, .976413981], q: [.019117175, .027248176, .548769744, .835310624]},
+      to: {p: [1.206689981, 13.878132227, .996928171], q: [.027175459, .020222067, .558303142, .828945211]}, shape: 14, blade: 4, blockedBy: former},
+    // A third approach passed the original pinch point, then caught the blade closer to the dock.
+    {from: {p: [1.304044746, 13.938192847, .985722780], q: [.000251180, .000259311, .720310676, .693651497]},
+      to: {p: [1.311429217, 13.939829984, .994312173], q: [.022147708, .022947619, .719191500, .694079587]}, shape: 14, blade: 0, blockedBy: trial},
+  ];
+  const produce = visibleSolids(tray), blade = visibleSolids(knife), foot = visibleSolids(rack);
+  const envelope = new Box3().setFromObject(tray, true).expandByPoint(tray.getWorldPosition(new Vector3()));
+  const diameter = envelope.getSize(new Vector3()).length();
+  for (const move of moves) {
+    const initialGap = solidGap(produce[move.shape]!, move.from, blade[move.blade]!, move.blockedBy).gap;
+    expect(initialGap).toBeGreaterThan(0);
+    expect(initialGap).toBeLessThan(.0005);
+    for (const at of [move.blockedBy, parked]) {
+      const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+      world.registerAgent(vesselAgentDef("prep-knife", [0, 0, 0], blade));
+      world.detachVessel("prep-knife", at);
+      if (at === parked) {
+        world.registerAgent(vesselAgentDef("prep-knife-rest", [0, 0, 0], foot));
+        world.detachVessel("prep-knife-rest", stand);
+      }
+      world.registerAgent(vesselAgentDef("produce", [0, 0, 0], produce));
+      world.setAgentPose("produce", move.from);
+      const step = world.resolve([{id: "produce", root: move, links: {body: move}}]).agents.get("produce")!;
+      if (at === move.blockedBy) {
+        expect(step.fraction).toBeLessThan(1);
+        expect(step.contacts.some(c => c.b.fixture === "vessel:prep-knife" &&
+          c.a.shape === move.shape && c.b.shape === move.blade)).toBe(true);
+      } else {
+        const support = world.restingSupport("prep-knife", null, "vessel:prep-knife-rest", .002, .88);
+        expect(support?.normal[2]).toBeGreaterThan(.88);
+        expect(Math.abs(support!.gap_m)).toBeLessThan(.002);
+        expect(step.fraction).toBe(1);
+        expect(step.contacts).toHaveLength(0);
+      }
+    }
+    // Bound clearance between the measured poses too. Every point lies within one
+    // box diagonal of this tray's origin. 4 tan(angle/4) bounds the angular speed
+    // of both slerp and the normalized lerp used for short turns, per unit interval.
+    const intervals = 8;
+    const turn = new Quaternion(...move.from.q).normalize().angleTo(new Quaternion(...move.to.q).normalize());
+    const distance = new Vector3(...move.from.p).distanceTo(new Vector3(...move.to.p));
+    const maxTravel = (distance + 4 * Math.tan(turn / 4) * diameter) / intervals;
+    let minGap = Infinity;
+    for (let n = 0; n <= intervals; n++) {
+      const pose = interpolatePose(move, n / intervals);
+      for (const [shapes, obstacle] of [[blade, parked], [foot, stand]] as const) {
+        for (const a of produce) for (const b of shapes) minGap = Math.min(minGap, solidGap(a, pose, b, obstacle).gap);
+      }
+    }
+    expect(minGap - maxTravel).toBeGreaterThan(.0015);
+  }
+  cell.dispose();
+}, 65_000);
+
+test("the P50 fingertip cannot sweep through the seated tray's welded cook bail", () => {
+  // A low transfer from the right-hand rail trapped the middle fingertip on this
+  // bail. These are the unaccepted 30 Hz hand proposal and the actually seated tray.
+  const cargo: RigidPose = {p: [1.754165276, 14.017804445, .933817579],
+    q: [.001250951, .000808399, .706084599, .708125922]};
+  const from: RigidPose = {p: [1.870455545, 13.911196343, 1.100774425],
+    q: [.563154955, .521656995, -.193043427, -.611117592]};
+  const to: RigidPose = {p: [1.775905015, 13.877223358, 1.100763119],
+    q: [.522006535, .554975964, -.234107749, -.603907625]};
+  const link = "middle_03_R", worker = "chef-prep";
+  const finger: SolidShape = {kind: "hull", points: handModel("p50").bones.find(b => b.name === link)!.vertices};
+  const tray = visibleSolids(props.cargo.get("produce")!);
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent({id: worker, kind: "human", links: [{id: link, shapes: [finger]}]});
+  world.setAgentPose(worker, from, {[link]: from});
+  world.registerAgent(vesselAgentDef("produce", [0, 0, 0], tray));
+  world.detachVessel("produce", cargo);
+  const step = (target: RigidPose) => world.resolve([{id: worker, root: {from, to: from},
+    links: {[link]: {from, to: target}}}]).agents.get(worker)!;
+  const blocked = step(to);
+  expect(blocked.fraction).toBe(0);
+  const bail = blocked.contacts.find(c => c.b.fixture === "vessel:produce" && c.b.shape === 24)!;
+  expect(bail.a.link).toBe(link);
+  expect(bail.gap_m).toBeCloseTo(.000592087, 6);
+  const retreat = new Vector3(...from.p).addScaledVector(new Vector3(...bail.normal), .030);
+  const clear: RigidPose = {p: retreat.toArray(), q: from.q};
+  expect(step(clear).fraction).toBe(1);
+  expect(solidGap(finger, clear, tray[bail.b.shape]!, cargo).gap).toBeGreaterThan(.025);
+});
+
 function finishRecordedDrain(batch: KitchenMealService) {
   for (const job of ["base", "water", "produce", "beans", "dry", "board-setup", "wash", "board", "soup-water",
     "knife", "load-veg", "pasta-in", "drain"] as const) batch.completed.add(job);

@@ -123,6 +123,7 @@ const produceTrip = { carrier: "", opposedAtPickup: false, heldTicks: 0, maxTilt
   clearRetreatM: 0, sinkSupport: undefined as {node?: string; normalZ: number; gapM: number} | undefined };
 let produceSetdown: {x: number; y: number} | undefined;
 const boardTrip = {worker: "", opposedAtSink: false, carriedTicks: 0, opposedTicks: 0, travelM: 0, departureGapM: 0,
+  minKnifeGapM: Infinity, minKnifeStandGapM: Infinity,
   support: null as RestingSupport | null};
 let sinkSource: Vector3 | undefined;
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
@@ -298,6 +299,10 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       if (contacts.grasp.opposedPinch(boardTrip.worker, "produce", cadFleet)) boardTrip.opposedTicks++;
       const [x, y, z] = held.p;
       boardTrip.travelM = Math.max(boardTrip.travelM, sinkSource.distanceTo(trayPosition.set(x, z, -y)));
+      for (const [id, key] of [["prep-knife", "minKnifeGapM"], ["prep-knife-rest", "minKnifeStandGapM"]] as const) {
+        for (const contact of contacts.world.gapsBetween({agent: "produce"}, {agent: id}, .4))
+          boardTrip[key] = Math.min(boardTrip[key], contact.gap_m);
+      }
     } else if (batch.completed.has("board") && batch.lots.produce.at === "board" && !batch.lots.produce.holder) {
       const support = contacts.world.restingSupport("produce", null, "fx_" + stations.board.fixture.replaceAll("-", "_"), .002, .88);
       if (support) boardTrip.support = support;
@@ -601,6 +606,8 @@ if (checkBoard) {
   assert(boardTrip.opposedAtSink && boardTrip.carriedTicks > 30 && boardTrip.travelM > 2 &&
     boardTrip.support && boardTrip.departureGapM > 0);
   assert.equal(boardTrip.opposedTicks, boardTrip.carriedTicks, "Both pads must oppose the same original bar throughout the carry");
+  for (const gap of [boardTrip.minKnifeGapM, boardTrip.minKnifeStandGapM])
+    assert(Number.isFinite(gap) && gap > .0015, "The loaded tray must clear the knife and its steel stand at the board");
   const audit = final.graspContacts.find(a => a.worker === boardTrip.worker && a.prop === "produce");
   assert(audit?.enforced && audit.overlapTicks.forbidden === 0 && audit.overlapTicks["past-give"] === 0);
 }

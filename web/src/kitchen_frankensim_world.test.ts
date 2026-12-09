@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { addRobot, readContacts, readControllerState, type KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { robotUrdfs } from "./kitchen/robot_urdf";
 
@@ -8,16 +8,31 @@ import { robotUrdfs } from "./kitchen/robot_urdf";
 const fixtures = new URL("../../apps/kitchen_world_wasm/tests/fixtures/", import.meta.url);
 
 test("each kitchen robot's URDF matches the world crate's fixture", () => {
-  mkdirSync(fixtures, { recursive: true });
   for (const r of Object.values(robotUrdfs())) {
     const urdfPath = new URL(`${r.id}.urdf`, fixtures), hullPath = new URL(`${r.id}.hulls.json`, fixtures);
-    const hulls = JSON.stringify(r.hulls);
-    if (process.env.UPDATE || !existsSync(urdfPath)) {
+    if (process.env.UPDATE === "1") {
+      mkdirSync(fixtures, { recursive: true });
       writeFileSync(urdfPath, r.urdf + "\n");
-      writeFileSync(hullPath, hulls + "\n");
+      writeFileSync(hullPath, JSON.stringify(r.hulls) + "\n");
     }
     expect(readFileSync(urdfPath, "utf8")).toBe(r.urdf + "\n");
-    expect(readFileSync(hullPath, "utf8")).toBe(hulls + "\n");
+    const reference: typeof r.hulls = JSON.parse(readFileSync(hullPath, "utf8"));
+    expect(Object.keys(r.hulls).sort()).toEqual(Object.keys(reference).sort());
+    for (const [link, vertices] of Object.entries(r.hulls)) {
+      const expected = reference[link]!;
+      expect(vertices.length, link).toBe(expected.length);
+      for (const [i, vertex] of vertices.entries()) {
+        const point = expected[i]!;
+        expect(point, link).toHaveLength(3);
+        expect(vertex, link).toHaveLength(3);
+        // Hull coordinates are metres. Rotating the same metre-scale link on arm64 and x86-64
+        // can round the last binary64 bit differently, including near a coordinate origin.
+        for (const axis of [0, 1, 2] as const) {
+          expect(typeof point[axis], link).toBe("number");
+          expect(Math.abs(vertex[axis] - point[axis]), `${link} vertex ${i} axis ${axis}`).toBeLessThanOrEqual(Number.EPSILON);
+        }
+      }
+    }
   }
 });
 

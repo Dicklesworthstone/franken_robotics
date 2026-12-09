@@ -867,13 +867,15 @@ fn dbg_quad_trot_arm_pose() {
 }
 
 /// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).
-/// Given the place, each foot steps onto its own foothold beside it.
+/// Given the place, each foot steps onto its own foothold beside it, and once there the robot rises from its walking
+/// crouch toward its figure's height (the meal's reaches are fitted at that height).
 #[test]
 fn the_humanoids_step_onto_a_place_to_stand() {
     for name in ["g1", "optimus"] {
         for (dx, dy, dyaw) in [(0.012, -0.009, 0.02), (-0.05, 0.04, -0.1), (0.1, 0.0, 0.0)] {
             let (mut w, mut c) = settled(name);
             let (p0, yaw0, _) = base(&mut w, name);
+            let walking_height = c.telemetry.com[2];
             let mid0 = c.telemetry.feet_pos.iter().fold([0.0; 2], |a, f| [a[0] + f[0] / 2.0, a[1] + f[1] / 2.0]);
             let target = [mid0[0] + dx, mid0[1] + dy, yaw0 + dyaw];
             c.set_stance_target(Some(target));
@@ -889,9 +891,12 @@ fn the_humanoids_step_onto_a_place_to_stand() {
             let mid = c.telemetry.feet_pos.iter().fold([0.0; 2], |a, f| [a[0] + f[0] / 2.0, a[1] + f[1] / 2.0]);
             let (_, yaw, tilt) = base(&mut w, name);
             let off = ((mid[0] - target[0]).powi(2) + (mid[1] - target[1]).powi(2)).sqrt();
-            println!("{name} to ({dx}, {dy}, {dyaw}): feet centred {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
-                off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, c.telemetry.qp_failures);
+            let rise = c.telemetry.com[2] - walking_height;
+            println!("{name} to ({dx}, {dy}, {dyaw}): feet centred {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, risen {:.1} mm, QP failures {}",
+                off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, rise * 1e3,
+                c.telemetry.qp_failures);
             assert!(off < 0.008, "{name}: feet centred {:.1} mm from the place", off * 1e3);
+            assert!(rise > 0.02, "{name}: risen only {:.1} mm on its place", rise * 1e3);
             assert!((yaw - target[2]).abs() < 0.05, "{name}: heading {:.3} rad off", yaw - target[2]);
             assert!(c.is_standing(), "{name}: still stepping");
             assert_eq!(c.telemetry.qp_failures, 0);

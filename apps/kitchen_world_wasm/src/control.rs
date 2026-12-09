@@ -308,6 +308,8 @@ struct Biped {
     /// Steps taken onto the present place to stand, and that place (a new place starts the count again).
     dock_steps: usize,
     dock_for: Option<[f64; 3]>,
+    /// A foot was off its place to stand last period (a docking step is due, so the robot keeps walking height).
+    dock_wanted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -436,7 +438,13 @@ pub struct Controller {
     joint_index: Vec<(String, usize, usize, f64, f64, f64)>,
     pub mass: f64,
     ground: f64,
+    /// Height of the centre of mass above the floor the controller holds now, walking and standing [m]: a humanoid
+    /// sinks to walk and rises to stand (`zc` moves between them at 0.2 m/s), a quadruped keeps one height.
     zc: f64,
+    zc_walk: f64,
+    zc_stand: f64,
+    /// Time standing still, no step and no command [s].
+    still_t: f64,
     omega: f64,
     base_tilt0: M3,
     yaw_ref: f64,
@@ -603,12 +611,17 @@ impl Controller {
             let c = l.inertia().center_of_mass();
             com = add(com, scale(world_point(li, [c.x, c.y, c.z]), l.inertia().mass() / mass));
         }
-        // A humanoid stands and walks with its knees bent (its centre of mass 12 % lower than in the straight-legged pose
-        // it is imported in): a straight knee is a kinematic singularity, and at 7 % the G1's swing leg ran out of reach
-        // before its foot met the floor (it hovered 1–3 cm up, 0.18 m ahead, knee straight).
-        // The quadruped's imported pose has straight legs too; it stands 15 % lower, knees well bent.
+        // A humanoid walks with its knees bent (its centre of mass 12 % lower than in the straight-legged pose it is
+        // imported in): a straight knee is a kinematic singularity, and at 7 % the G1's swing leg ran out of reach
+        // before its foot met the floor (it hovered 1–3 cm up, 0.18 m ahead, knee straight). Standing still it rises to
+        // 4 % (knees still bent) on a place to stand, near the height its figure stands at: crouched, Optimus stood
+        // 10.8 cm below its figure, and its reach into a cold shelf, fitted at the figure's height, ran its elbow into
+        // its shoulder.
+        // The quadruped's imported pose has straight legs too; it stands and walks 15 % lower, knees well bent.
         let crouch = if kind == Kind::Biped { 0.12 * (com[2] - ground) } else { 0.15 * (com[2] - ground) };
-        let zc = com[2] - ground - crouch;
+        let zc_walk = com[2] - ground - crouch;
+        let zc_stand = if kind == Kind::Biped { com[2] - ground - 0.04 * (com[2] - ground) } else { zc_walk };
+        let zc = zc_walk;
         let omega = (9.80665 / zc).sqrt();
         let base_tilt0 = mm(&rz(-base_yaw), &base_rot);
         let centers: Vec<[f64; 3]> = feet.iter().map(|f| world_point(f.link, f.center)).collect();
@@ -645,6 +658,7 @@ impl Controller {
                     cross_reach,
                     dock_steps: 0,
                     dock_for: None,
+                    dock_wanted: false,
                 })
             }
             Kind::Quadruped => {
@@ -743,6 +757,9 @@ impl Controller {
             mass,
             ground,
             zc,
+            zc_walk,
+            zc_stand,
+            still_t: 0.0,
             omega,
             base_tilt0,
             yaw_ref: base_yaw,
@@ -1034,6 +1051,18 @@ impl Controller {
 
         let mut tasks = Tasks::default();
         let mut contact_links: Vec<(usize, [f64; 3])> = Vec::new();
+        // Rise to stand at a place to stand, sink to walk: standing height once the robot has stood still on its place
+        // (a stance target, every foot on its foothold) for 0.4 s, walking height otherwise. Rising at every pause of a
+        // walk, and sinking again before the next step, unsettled Optimus at a cooler and it fell. The DCM's natural
+        // frequency follows the height.
+        let stepping = match &self.gait {
+            Gait::Biped(g) => g.step.is_some() || g.dock_wanted,
+            Gait::Quad(g) => g.step.is_some() || g.crawl.is_some(),
+        };
+        self.still_t = if moving || stepping || self.stance_target.is_none() { 0.0 } else { self.still_t + dt };
+        let zc_target = if self.still_t < 0.4 { self.zc_walk } else { self.zc_stand };
+        self.zc += (zc_target - self.zc).clamp(-0.2 * dt, 0.2 * dt);
+        self.omega = (9.80665 / self.zc).sqrt();
         let omega = self.omega;
         let feet_centers: Vec<[f64; 3]> = self.feet.iter().map(|f| world_point(f.link, f.center)).collect();
         let foot_yaw = |i: usize| -> f64 {
@@ -1176,8 +1205,12 @@ impl Controller {
                     let mid_feet = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
                     let settled = (xi[0] - mid_feet[0]).hypot(xi[1] - mid_feet[1]) < 0.03
                         && com_vel[0].hypot(com_vel[1]) < 0.05;
-                    let docking = !moving && out <= 0.01 && settled && (dock_off(0) > 0.0 || dock_off(1) > 0.0);
-                    if moving || out > 0.01 || docking {
+                    g.dock_wanted = !moving && (dock_off(0) > 0.0 || dock_off(1) > 0.0);
+                    let docking = !moving && out <= 0.01 && settled && g.dock_wanted;
+                    // A step taken on purpose waits until the robot has sunk to walking height (at most 0.4 s from
+                    // standing); a catch step never waits.
+                    let low = self.zc <= self.zc_walk + 0.01;
+                    if out > 0.01 || ((moving || docking) && low) {
                         let mid = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
                         let left_dir = mv(&heading, [0.0, 1.0, 0.0]);
                         let lat = (xi[0] - mid[0]) * left_dir[0] + (xi[1] - mid[1]) * left_dir[1];

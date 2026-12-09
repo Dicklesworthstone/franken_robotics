@@ -135,6 +135,31 @@ struct StaticGeom {
     shape: Shape,
     aabb: [f64; 6],
     mu: f64,
+    /// The fixture it belongs to: a link's contacts with one fixture are culled together, however many boxes make it.
+    group: usize,
+}
+
+/// Fixed geometry binned by its footprint on a square grid, so a moving geom meets only the statics around it (a
+/// kitchen's fixtures are some twenty thousand boxes).
+#[derive(Clone, Debug, Default)]
+struct StaticGrid {
+    x0: f64,
+    y0: f64,
+    nx: usize,
+    ny: usize,
+    cells: Vec<Vec<u32>>,
+}
+
+/// The grid's cell [m]: about a hand's reach of shelving.
+const STATIC_CELL: f64 = 0.5;
+
+impl StaticGrid {
+    fn ix(&self, x: f64) -> usize {
+        (((x - self.x0) / STATIC_CELL).floor().max(0.0) as usize).min(self.nx.saturating_sub(1))
+    }
+    fn iy(&self, y: f64) -> usize {
+        (((y - self.y0) / STATIC_CELL).floor().max(0.0) as usize).min(self.ny.saturating_sub(1))
+    }
 }
 
 /// One contact of the last step, for readback.
@@ -242,6 +267,13 @@ pub struct World {
     floor: Option<(f64, f64)>,
     owners: Vec<Owner>,
     statics: Vec<StaticGeom>,
+    /// The next fixture group a static is given.
+    static_groups: usize,
+    /// `statics` binned (rebuilt after a static is added), a visit stamp per static, and a reused candidate list.
+    static_grid: Option<StaticGrid>,
+    static_stamp: Vec<u32>,
+    stamp: u32,
+    static_cand: Vec<u32>,
     hulls: Vec<ConvexHull>,
     hull_radius: Vec<f64>,
     grasps: Vec<Grasp>,
@@ -405,6 +437,11 @@ impl World {
             floor: None,
             owners: Vec::new(),
             statics: Vec::new(),
+            static_groups: 0,
+            static_grid: None,
+            static_stamp: Vec::new(),
+            stamp: 0,
+            static_cand: Vec::new(),
             hulls: Vec::new(),
             hull_radius: Vec::new(),
             grasps: Vec::new(),
@@ -464,10 +501,15 @@ impl World {
         self.floor = Some((height, mu));
     }
 
-    fn push_static(&mut self, pose: ColliderPose, shape: Shape, mu: f64) -> usize {
+    fn push_static(&mut self, pose: ColliderPose, shape: Shape, mu: f64, group: usize) -> usize {
         let r = self.radius(shape);
         let p = pose.position;
         let aabb = match shape {
+            // A box's own extent, not its bounding sphere's (a wall's sphere spans the room).
+            Shape::Prim(ColliderShape::Box { half_extents: e }) => {
+                let ext: [f64; 3] = core::array::from_fn(|k| (0..3).map(|j| pose.rotation[k][j].abs() * e[j]).sum());
+                [p[0] - ext[0], p[1] - ext[1], p[2] - ext[2], p[0] + ext[0], p[1] + ext[1], p[2] + ext[2]]
+            }
             Shape::Hull(i) => {
                 let mut b = [f64::INFINITY, f64::INFINITY, f64::INFINITY, -f64::INFINITY, -f64::INFINITY, -f64::INFINITY];
                 for v in self.hulls[i].vertices() {
@@ -485,20 +527,81 @@ impl World {
             }
             Shape::Prim(_) => [p[0] - r, p[1] - r, p[2] - r, p[0] + r, p[1] + r, p[2] + r],
         };
-        self.statics.push(StaticGeom { pose, shape, aabb, mu });
+        self.statics.push(StaticGeom { pose, shape, aabb, mu, group });
+        self.static_grid = None;
         self.statics.len() - 1
+    }
+
+    fn next_group(&mut self) -> usize {
+        self.static_groups += 1;
+        self.static_groups - 1
+    }
+
+    /// Fixed axis-aligned boxes `[min x, y, z, max x, y, z]`, the boxes of one fixture sharing a group number (numbers
+    /// are this call's own: they do not meet any other call's). Returns how many were added.
+    pub fn add_static_boxes(&mut self, boxes: &[[f64; 6]], groups: &[u32], mu: f64) -> R<usize> {
+        if groups.len() != boxes.len() {
+            return Err(WorldError(format!("{} boxes, {} groups", boxes.len(), groups.len())));
+        }
+        let base = self.static_groups;
+        let mut top = 0usize;
+        for (b, &g) in boxes.iter().zip(groups) {
+            if !b.iter().all(|v| v.is_finite()) || (0..3).any(|k| b[k + 3] < b[k]) {
+                return Err(WorldError(format!("box {b:?}")));
+            }
+            let half = [(b[3] - b[0]) / 2.0, (b[4] - b[1]) / 2.0, (b[5] - b[2]) / 2.0];
+            let c = [(b[3] + b[0]) / 2.0, (b[4] + b[1]) / 2.0, (b[5] + b[2]) / 2.0];
+            let pose = ColliderPose { position: c, rotation: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] };
+            self.push_static(pose, Shape::Prim(ColliderShape::Box { half_extents: half }), mu, base + g as usize);
+            top = top.max(g as usize + 1);
+        }
+        self.static_groups = base + top;
+        Ok(boxes.len())
+    }
+
+    fn build_static_grid(&mut self) {
+        let mut g = StaticGrid::default();
+        if !self.statics.is_empty() {
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for s in &self.statics {
+                x0 = x0.min(s.aabb[0]);
+                y0 = y0.min(s.aabb[1]);
+                x1 = x1.max(s.aabb[3]);
+                y1 = y1.max(s.aabb[4]);
+            }
+            // Cap the grid at 400 x 400 cells (200 m); farther statics share the edge cells.
+            g.x0 = x0;
+            g.y0 = y0;
+            g.nx = (((x1 - x0) / STATIC_CELL).floor() as usize + 1).min(400);
+            g.ny = (((y1 - y0) / STATIC_CELL).floor() as usize + 1).min(400);
+            g.cells = vec![Vec::new(); g.nx * g.ny];
+            for (i, s) in self.statics.iter().enumerate() {
+                let (ia, ib) = (g.ix(s.aabb[0]), g.ix(s.aabb[3]));
+                let (ja, jb) = (g.iy(s.aabb[1]), g.iy(s.aabb[4]));
+                for j in ja..=jb {
+                    for ii in ia..=ib {
+                        g.cells[j * g.nx + ii].push(i as u32);
+                    }
+                }
+            }
+        }
+        self.static_stamp = vec![0; self.statics.len()];
+        self.stamp = 0;
+        self.static_grid = Some(g);
     }
 
     /// A fixed convex hull of world points.
     pub fn add_static_hull(&mut self, points: &[[f64; 3]], mu: f64) -> R<usize> {
         let h = self.add_hull(points)?;
-        Ok(self.push_static(ColliderPose::IDENTITY, Shape::Hull(h), mu))
+        let group = self.next_group();
+        Ok(self.push_static(ColliderPose::IDENTITY, Shape::Hull(h), mu, group))
     }
 
     /// A fixed box of half extents `half` at a pose (position, quaternion `[w, x, y, z]`).
     pub fn add_static_box(&mut self, half: [f64; 3], p: [f64; 3], q: [f64; 4], mu: f64) -> R<usize> {
         let pose = collider_pose(pose(p, q)?);
-        Ok(self.push_static(pose, Shape::Prim(ColliderShape::Box { half_extents: half }), mu))
+        let group = self.next_group();
+        Ok(self.push_static(pose, Shape::Prim(ColliderShape::Box { half_extents: half }), mu, group))
     }
 
     fn invalidate(&mut self) {
@@ -1206,6 +1309,9 @@ impl World {
 
     #[allow(clippy::too_many_lines)]
     fn substep_once(&mut self, h: f64) -> R<()> {
+        if self.static_grid.is_none() {
+            self.build_static_grid();
+        }
         let c = self.compiled.as_mut().expect("compiled");
         let base = BaseState::stationary(Se3::identity());
         {
@@ -1420,7 +1526,32 @@ impl World {
                     }
                 }
             }
-            for (si, s) in self.statics.iter().enumerate() {
+            // The statics whose footprints share a grid cell with this geom's reach, in index order (as a scan of all of
+            // them would meet them).
+            let mut cand = std::mem::take(&mut self.static_cand);
+            cand.clear();
+            if let Some(grid) = self.static_grid.as_ref().filter(|grid| !grid.cells.is_empty()) {
+                let r = g.radius + margin;
+                self.stamp = self.stamp.wrapping_add(1);
+                if self.stamp == 0 {
+                    self.static_stamp.fill(0);
+                    self.stamp = 1;
+                }
+                for j in grid.iy(gc[1] - r)..=grid.iy(gc[1] + r) {
+                    for i in grid.ix(gc[0] - r)..=grid.ix(gc[0] + r) {
+                        for &si in &grid.cells[j * grid.nx + i] {
+                            if self.static_stamp[si as usize] != self.stamp {
+                                self.static_stamp[si as usize] = self.stamp;
+                                cand.push(si);
+                            }
+                        }
+                    }
+                }
+                cand.sort_unstable();
+            }
+            for &si in &cand {
+                let si = si as usize;
+                let s = &self.statics[si];
                 let b = s.aabb;
                 let r = g.radius + margin;
                 if gc[0] + r < b[0] || gc[0] - r > b[3] || gc[1] + r < b[1] || gc[1] - r > b[4] || gc[2] + r < b[2] || gc[2] - r > b[5] {
@@ -1443,9 +1574,10 @@ impl World {
                     });
                     self.contact_mu.push(s.mu.max(g.mu));
                     self.contact_links.push((None, Some(g.link)));
-                    self.contact_key.push((usize::MAX - 1 - si, g.link));
+                    self.contact_key.push((usize::MAX - 1 - s.group, g.link));
                 }
             }
+            self.static_cand = cand;
         }
 
         self.contacts_culled +=

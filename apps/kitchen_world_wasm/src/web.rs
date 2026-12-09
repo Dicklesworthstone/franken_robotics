@@ -176,6 +176,13 @@ impl KitchenWorld {
         self.world.add_static_box([hx, hy, hz], [px, py, pz], [qw, qx, qy, qz], mu).map_err(js)
     }
 
+    /// Fixed axis-aligned boxes, flat `[min x, y, z, max x, y, z, …]`, each with the number of the fixture it belongs to
+    /// (a link's contacts with one fixture are culled together). Returns how many were added.
+    pub fn add_static_boxes(&mut self, boxes: Vec<f64>, groups: Vec<u32>, mu: f64) -> Result<usize, JsError> {
+        let b: Vec<[f64; 6]> = boxes.chunks_exact(6).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5]]).collect();
+        self.world.add_static_boxes(&b, &groups, mu).map_err(js)
+    }
+
     /// A fixed convex hull of world points, flat `[x, y, z, …]`.
     pub fn add_static_hull(&mut self, points: Vec<f64>, mu: f64) -> Result<usize, JsError> {
         let pts: Vec<[f64; 3]> = points.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();

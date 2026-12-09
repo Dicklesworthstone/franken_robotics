@@ -623,9 +623,9 @@ export class MealTraffic {
       for (const id of blocked.agents) {
         const peer = this.tracks.get(id), away = blocked.away?.[id];
         if (!peer || !away || handled.has(id)) continue;
-        // A parked cook can stop the pan at chest height while the robot's floor route
-        // still reads clear. Have the cook step off that measured contact before re-routing.
-        const parkedCook = carrier.agent.kind === "robot" && peer.agent.kind === "person" && peer.agent.activity === "idle";
+        // A pan can meet a parked cook's arm above a clear floor route. Hold whoever
+        // carries it and have the idle colleague step off the measured contact.
+        const parkedCook = peer.agent.kind === "person" && peer.agent.activity === "idle";
         // After an unsuccessful cook sidestep the carrier can be the one
         // stepping clear. Keep that facing-held retreat until it reaches its bay.
         if (crossing && parkedCook && this.givingWayTo(carrier, peer) && this.moving(carrier) &&

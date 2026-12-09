@@ -24,6 +24,7 @@ import {
   trafficBlockers,
   trafficDispatch,
   type TrafficAgent,
+  type TrafficBlocker,
   type TrafficPlan,
 } from './kitchen/meal_traffic';
 import {SpatialContactWorld, bodyLinkShapes, composePose, interpolatePose, invertPose, planarPose, poseFromThreeMatrix, robotEnvelopeAgent, solidGap, staffAgentDef, staffProposal, transformPoint, vesselAgentDef, type FrameResolution, type RigidPose, type SolidShape, type Vec3} from './kitchen/spatial_contacts';
@@ -767,6 +768,46 @@ describe('meal traffic decisions with a robot', () => {
       break;
     }
     expect(backed).toBe(true);
+  });
+
+  test('the cook carrying the empty tray holds while the parked cook steps off their measured contact', () => {
+    // Posed hulls and contact normal at 494.527 s in the cold minestrone shift, on the way to the dish table.
+    const carrier: TrafficAgent = {id: 'chef-prep', kind: 'person', activity: 'crossing', carrying_kg: .25,
+      position: [12.00273, 9.07668], yaw: 2.50601, footprint: [
+        [11.46593,9.04622], [11.90716,8.80590], [11.94696,8.78941], [11.98675,8.80590],
+        [12.15963,8.91978], [12.22462,9.07668], [12.17609,9.22110], [12.15961,9.26090],
+        [11.86142,9.56599], [11.69628,9.68781], [11.46593,9.42543],
+      ]};
+    const cook: TrafficAgent = {id: 'chef-line', kind: 'person', activity: 'idle',
+      position: [11.27243, 9.25657], yaw: -3.12890, footprint: [
+        [10.99631,9.36267], [10.99907,9.14510], [11.01746,9.10071], [11.16861,8.95315],
+        [11.20214,8.93926], [11.34151,8.94731], [11.38510,8.96536], [11.45229,9.07671],
+        [11.52679,9.25657], [11.45229,9.43644], [11.37879,9.54946], [11.33521,9.56751],
+        [11.19531,9.57202], [11.16179,9.55813], [11.01470,9.40706],
+      ]};
+    const away: FloorPoint = [-.98705255, .16039720];
+    const blockers = new Map<string, TrafficBlocker>([
+      [carrier.id, {fraction: .01616787, agents: [cook.id], away: {[cook.id]: [-away[0], -away[1]]}}],
+      [cook.id, {fraction: .01616787, agents: [carrier.id], away: {[carrier.id]: away}}],
+    ]);
+    function plans(activity: TrafficAgent['activity'], contact: Map<string, TrafficBlocker>) {
+      const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+      const people = [carrier, {...cook, activity}];
+      traffic.observe(0, people);
+      traffic.plan(cook.id, cook.position, cook.position);
+      traffic.plan(carrier.id, carrier.position, [10.008, 17.793], Math.PI / 2);
+      traffic.observe(1 / 6, people, contact);
+      return {carrier: traffic.current(carrier.id)!, cook: traffic.current(cook.id)!};
+    }
+    const touching = plans('idle', blockers);
+    expect([touching.carrier.state, touching.carrier.waitFor]).toEqual(['hold', cook.id]);
+    expect(touching.carrier.route).toEqual([carrier.position]);
+    expect([touching.cook.state, touching.cook.waitFor]).toEqual(['make-way', carrier.id]);
+    const move = trafficDispatch(touching.cook, cook.position);
+    expect(move.facing).toBe(cook.yaw);
+    expect((move.stand[0] - cook.position[0]) * away[0] + (move.stand[1] - cook.position[1]) * away[1]).toBeGreaterThan(.13);
+    expect(plans('working', blockers).cook.state).not.toBe('make-way');
+    expect(plans('idle', new Map()).carrier.state).toBe('go');
   });
 
   test('a frozen hotel pan meeting a parked cook at chest height clears the route while the arm dog holds its load', async () => {

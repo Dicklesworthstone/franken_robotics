@@ -432,7 +432,9 @@ function getStats() {
     physicsBackend: physicsBackend(),
     worldPhysics: controller?.worldPhysics ? {builds: controller.worldPhysics.builds, stepMs: controller.worldPhysics.lastStepMs,
       ...(controller.worldPhysics instanceof WorldWorkerFleet ? {worst: controller.worldPhysics.worst, firstFall: controller.worldPhysics.firstFall,
-        mergedS: controller.worldPhysics.mergedS, droppedS: controller.worldPhysics.droppedS} : {})} : null,
+        mergedS: controller.worldPhysics.mergedS, droppedS: controller.worldPhysics.droppedS} : {}),
+      ...(controller.worldPhysics instanceof WorldFleet ? {pairs: controller.worldPhysics.diagnostics().pairs ?? []} : {}),
+      fleetFall: controller.worldFall} : null,
     selfContacts: [...(cadFleet?.visuals ?? [])].flatMap(([robot, rig]) =>
       (rig.selfContacts ?? []).map(c => ({
         robot, a: c.a.link, aShape: c.a.shape, b: c.b.link, bShape: c.b.shape,
@@ -1996,7 +1998,7 @@ async function start() {
   // The world runs on its own thread when the site ships its worker bundle (src/build.ts), else in the page.
   if (query.get('physics') === 'world') {
     const models = worldRobotModels();
-    if (typeof __KITCHEN_WORLD_WORKER__ === 'string') {
+    if (typeof __KITCHEN_WORLD_WORKER__ === 'string' && query.get('worldThread') !== 'page') {
       controller.useWorldPhysics(new WorldWorkerFleet(__KITCHEN_WORLD_WORKER__, '/kitchen/world/frob_kitchen_world.js', models));
     } else {
       const bindings = await loadKitchenWorld();

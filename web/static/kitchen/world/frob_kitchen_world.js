@@ -294,6 +294,14 @@ export class KitchenWorld {
         return v1;
     }
     /**
+     * Contacts dropped so far as more than eight between two things, or past the solver's row budget.
+     * @returns {number}
+     */
+    contacts_culled() {
+        const ret = wasm.kitchenworld_contacts_culled(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * The controller's last period: `[com x, y, z, com vx, vy, vz, dcm x, y, dcm ref x, y, vrp x, y, standing (1/0),
      * steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw, at x, y]`
      * (planned `NaN` when that foot has no planned foothold; `at` is where the foot is now).
@@ -304,6 +312,23 @@ export class KitchenWorld {
         const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.kitchenworld_controller_state(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v2;
+    }
+    /**
+     * Sample points of a body's colliders (box corners, cylinder rims, hull vertices) in their links' frames, flat
+     * `[link index within the body, x, y, z]`, for checking the colliders against the shapes they were made from.
+     * @param {string} id
+     * @returns {Float64Array}
+     */
+    geom_samples(id) {
+        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_geom_samples(this.__wbg_ptr, ptr0, len0);
         if (ret[3]) {
             throw takeFromExternrefTable0(ret[2]);
         }
@@ -496,6 +521,22 @@ export class KitchenWorld {
         const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.kitchenworld_set_base_command(this.__wbg_ptr, ptr0, len0, vx, vy, wz);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Set a body's local configuration (as [`Self::body_q`] gives it), e.g. a robot's joints to a posture before its
+     * controller is added (which takes the present posture as its nominal one).
+     * @param {string} id
+     * @param {Float64Array} q
+     */
+    set_body_q(id, q) {
+        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(q, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_body_q(this.__wbg_ptr, ptr0, len0, ptr1, len1);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }

@@ -787,3 +787,114 @@ fn dbg_qdd_mismatch() {
         }
     }
 }
+
+/// Diagnosis (ignored): the arm-dog trotting slowly forward with its arm at zero (held out level) or stowed over the
+/// body (`STOW=1`, the figure's rest angles), the speed command in `VX` (default 0.08). Prints the centre of mass
+/// velocity, the acceleration asked for, the QP's own and the planned and measured contact forces, averaged over 2-4 s.
+#[test]
+#[ignore]
+fn dbg_quad_trot_arm_pose() {
+    let mut w = world();
+    add_robot(&mut w, "quad-arm", "quad-arm", 0.0, 0.0);
+    if std::env::var("STOW").is_ok() {
+        let names = w.owner_q_names("quad-arm").unwrap();
+        let (mut q, _) = w.owner_state("quad-arm").unwrap();
+        for (k, n) in names.iter().enumerate() {
+            let a = match n.as_str() {
+                "arm.shoulder.pitch" => 2.1,
+                "arm.elbow.pitch" => -2.5,
+                "arm.wrist.pitch" => 0.4,
+                _ => continue,
+            };
+            q[7 + k] = a;
+        }
+        w.set_owner_configuration("quad-arm", &q).unwrap();
+        w.place_on("quad-arm", 0.0, 0.001).unwrap();
+    }
+    let mut c = Controller::new(&mut w, "quad-arm").expect("controller");
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 0.5).unwrap();
+    let vx: f64 = std::env::var("VX").ok().and_then(|s| s.parse().ok()).unwrap_or(0.08);
+    c.set_base_command(vx, 0.0, 0.0);
+    let mut sums = [0.0; 6];
+    let mut n = 0.0;
+    let mut t = 0.0;
+    // Floor force x on the feet planned in stance and on those swinging, and on every other link [N], 2-4 s means.
+    let mut by = [0.0; 3];
+    let mut at_limit: BTreeMap<usize, usize> = BTreeMap::new();
+    // Planned CoM acceleration (J q̈ + J̇ v) against what followed (the change in CoM velocity over the period).
+    let (mut planned, mut followed, mut jdot, mut v_prev) = (0.0, 0.0, 0.0, c.telemetry.com_vel[0]);
+    let range = w.owner_links("quad-arm").unwrap();
+    let foot_links: Vec<usize> = c.feet.iter().map(|f| range.start + f.link).collect();
+    while t < 4.0 - 1e-9 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), CONTROL_DT).unwrap();
+        t += CONTROL_DT;
+        let forces = w.link_contact_forces().unwrap();
+        let tl = &c.telemetry;
+        if t > 2.0 {
+            planned += tl.com_acc_qp[0] + tl.com_jdot_v[0];
+            jdot += tl.com_jdot_v[0];
+            followed += (tl.com_vel[0] - v_prev) / CONTROL_DT;
+            for &d in &tl.tau_at_limit {
+                *at_limit.entry(d).or_default() += 1;
+            }
+            for (li, f) in forces.iter().enumerate().take(range.end).skip(range.start) {
+                match foot_links.iter().position(|&l| l == li) {
+                    Some(j) if tl.stance.get(j).copied().unwrap_or(true) => by[0] += f[0],
+                    Some(_) => by[1] += f[0],
+                    None => by[2] += f[0],
+                }
+            }
+            for (k, v) in [tl.com_vel[0], tl.com_acc_des[0], tl.com_acc_qp[0], tl.force_plan[0], tl.force_world[0], tl.com[0] - tl.feet_pos.iter().map(|p| p[0]).sum::<f64>() / 4.0].into_iter().enumerate() {
+                sums[k] += v;
+            }
+            n += 1.0;
+        }
+        v_prev = tl.com_vel[0];
+        if (t / 0.1).fract() < CONTROL_DT / 0.1 && std::env::var("TRACE").is_ok() {
+            println!("t {t:.2} vx {:.3} acc des {:.2} qp {:.2} force plan {:.1} world {:.1} stance {:?}", tl.com_vel[0],
+                tl.com_acc_des[0], tl.com_acc_qp[0], tl.force_plan[0], tl.force_world[0], tl.stance);
+        }
+    }
+    let m: Vec<f64> = sums.iter().map(|s| s / n).collect();
+    println!("  floor force x: stance feet {:.2} N, swinging feet {:.2} N, other links {:.2} N", by[0] / n, by[1] / n, by[2] / n);
+    println!("  CoM acceleration x: planned (J q̈ + J̇ v) {:.3}, of which J̇ v {:.3}; followed {:.3} m/s²", planned / n, jdot / n,
+        followed / n);
+    let names = w.owner_q_names("quad-arm").unwrap();
+    let sat: Vec<String> = at_limit.iter().map(|(&d, &k)| format!("{} {:.0} %", names.get(d.wrapping_sub(6)).cloned().unwrap_or(format!("dof {d}")), 100.0 * k as f64 / n)).collect();
+    println!("  torque at its limit, share of periods: {sat:?}");
+    println!("{} vx {vx}: mean 2-4 s: CoM vx {:.3}, acc asked {:.3}, QP acc {:.3}, contact force x planned {:.2} N, measured {:.2} N, CoM ahead of feet middle {:.1} mm",
+        if std::env::var("STOW").is_ok() { "stowed" } else { "zero" }, m[0], m[1], m[2], m[3], m[4], m[5] * 1e3);
+}
+
+/// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).
+/// Given the place, each foot steps onto its own foothold beside it.
+#[test]
+fn the_humanoids_step_onto_a_place_to_stand() {
+    for name in ["g1", "optimus"] {
+        for (dx, dy, dyaw) in [(0.012, -0.009, 0.02), (-0.05, 0.04, -0.1), (0.1, 0.0, 0.0)] {
+            let (mut w, mut c) = settled(name);
+            let (p0, yaw0, _) = base(&mut w, name);
+            let mid0 = c.telemetry.feet_pos.iter().fold([0.0; 2], |a, f| [a[0] + f[0] / 2.0, a[1] + f[1] / 2.0]);
+            let target = [mid0[0] + dx, mid0[1] + dy, yaw0 + dyaw];
+            c.set_stance_target(Some(target));
+            let mut t = 0.0;
+            while t < 8.0 {
+                step_controlled(&mut w, std::slice::from_mut(&mut c), 0.25).unwrap();
+                t += 0.25;
+                if !upright(&mut w, name, p0[2]) {
+                    trace(&mut w, &c, t);
+                    panic!("{name} fell stepping to ({dx}, {dy}, {dyaw}) at t = {t:.2} s");
+                }
+            }
+            let mid = c.telemetry.feet_pos.iter().fold([0.0; 2], |a, f| [a[0] + f[0] / 2.0, a[1] + f[1] / 2.0]);
+            let (_, yaw, tilt) = base(&mut w, name);
+            let off = ((mid[0] - target[0]).powi(2) + (mid[1] - target[1]).powi(2)).sqrt();
+            println!("{name} to ({dx}, {dy}, {dyaw}): feet centred {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
+                off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, c.telemetry.qp_failures);
+            assert!(off < 0.008, "{name}: feet centred {:.1} mm from the place", off * 1e3);
+            assert!((yaw - target[2]).abs() < 0.05, "{name}: heading {:.3} rad off", yaw - target[2]);
+            assert!(c.is_standing(), "{name}: still stepping");
+            assert_eq!(c.telemetry.qp_failures, 0);
+        }
+    }
+}

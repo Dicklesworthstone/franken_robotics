@@ -42,6 +42,9 @@ export interface WorldRobotModel {
   hullPoints: number[];
   /** Height of the figure's root link above the floor when it stands (`Body.height`). */
   standHeight: number;
+  /** Figure joint angles the robot starts in and holds when nothing is commanded (its controller's nominal posture);
+   * joints not named start at zero. */
+  restAngles?: Readonly<Record<string, number>>;
 }
 
 export interface WorldBox {
@@ -90,6 +93,8 @@ export interface WorldRobotReading {
 export interface WorldDiagnostics {
   contacts: number;
   splits: number;
+  /** Contacts dropped as more than eight between two things, or past the solver's row budget, so far. */
+  culled: number;
   narrowphaseErrors: number;
   /** The link pairs with the most contacts in the last substep (`static` for a fixture or the floor). */
   pairs?: [string, number][];
@@ -228,6 +233,14 @@ export class WorldFleet implements WorldPhysics {
       const x = was?.t[0] ?? r.x, y = was?.t[1] ?? r.y, yaw = was?.yaw ?? r.yaw;
       w.add_robot_urdf(r.id, m.urdf, m.hullNames.join("\n"), Uint32Array.from(m.hullCounts), Float64Array.from(m.hullPoints),
         x, y, 1.5, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2), FLOOR_MU);
+      if (m.restAngles) {
+        const q = Float64Array.from(w.body_q(r.id)), joints = w.body_q_names(r.id);
+        joints.forEach((j, k) => {
+          const a = m.restAngles![figureJointName(r.archetype, j)];
+          if (a !== undefined) q[7 + k] = a * figureJointSign(r.archetype, j);
+        });
+        w.set_body_q(r.id, q);
+      }
       w.place_on(r.id, 0, 0.001);
     }
     const names = w.link_names();
@@ -329,10 +342,14 @@ export class WorldFleet implements WorldPhysics {
     const station: [number, number] = feet.length
       ? [feet.reduce((a, f) => a + f.at[0], 0) / feet.length, feet.reduce((a, f) => a + f.at[1], 0) / feet.length]
       : [q[0]!, q[1]!];
+    // Walking, the body's travel is its centre of mass's (the pelvis sways over the feet by several cm/s as it
+    // balances). Standing, every foot planted, the place it stands on (`station`) is still: the centre of mass moving
+    // over the feet as an arm works, or as the body leans, is no travel.
+    const still = controller.standing && controller.feet.every((f) => f.stance);
+    const vx = still ? 0 : controller.comVel[0], vy = still ? 0 : controller.comVel[1];
     return {
       t: [q[0]!, q[1]!, q[2]!], q: quat, yaw, roll, pitch, heave: tz - m.standHeight,
-      // The body's travel is its centre of mass's: the pelvis sways over the feet by several cm/s as it balances.
-      vxBody: c * controller.comVel[0] + s * controller.comVel[1], vyBody: -s * controller.comVel[0] + c * controller.comVel[1],
+      vxBody: c * vx + s * vy, vyBody: -s * vx + c * vy,
       yawRate: wz,
       // Figure roll is about the forward axis (URDF x), figure pitch about its right axis (URDF −y).
       rollRate: v[3]!, pitchRate: -v[4]!,
@@ -389,6 +406,7 @@ export class WorldFleet implements WorldPhysics {
     return {
       contacts: this.world?.contact_count() ?? 0,
       splits: this.world?.split_substeps() ?? 0,
+      culled: this.world?.contacts_culled() ?? 0,
       narrowphaseErrors: this.world?.narrowphase_error_count() ?? 0,
       pairs: [...pairs].sort((a, b) => b[1] - a[1]).slice(0, 6),
       robots: [...this.members.keys()].map((id) => {

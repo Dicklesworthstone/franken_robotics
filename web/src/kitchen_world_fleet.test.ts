@@ -147,9 +147,11 @@ async function walkFleet(goals: Record<string, string>, budgetS: number) {
   });
 }
 
-test("each service robot docks at a station to the meal's 3.5 cm and holds it, walking in FrankenSim's world", async () => {
-  // Meal tasks dock within 3.5 cm and 0.035 rad of a heading, then stand still (`isTaskDocked`). Optimus walks 1.02 m
-  // and the G1 1.54 m, each turning to its dock heading; the quad-arm trots 0.8 m toward the receiving dock.
+test("each service robot docks at a station to the meal's tightest tolerance and holds it, walking in FrankenSim's world", async () => {
+  // Meal tasks dock within a tolerance and 0.035 rad of a heading, then stand still (`isTaskDocked`); the tightest are
+  // 8 mm for a humanoid at a cold shelf or a delivery and 12 mm for the arm-dog. Optimus walks 1.02 m and the G1
+  // 1.54 m, each turning to its dock heading, then steps its feet onto the dock; the quad-arm trots 0.8 m toward the
+  // receiving dock, then crawls onto it.
   const fleet = new CommissaryFleetController(undefined, "service");
   fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));
   const docks: Record<string, { path: [number, number, number][]; yaw: number }> = {
@@ -158,7 +160,8 @@ test("each service robot docks at a station to the meal's 3.5 cm and holds it, w
     // Alongside the south wall: facing it from 0.6 m, its arm would reach into the wall.
     "quad-arm-01": { path: [[7.362, 0.8, 0]], yaw: 0 },
   };
-  for (const [id, d] of Object.entries(docks)) fleet.setTaskPath(id, d.path, "dock test", { yaw: d.yaw, toleranceM: 0.035 });
+  const tolerance = (id: string) => (id.startsWith("quad-arm") ? 0.012 : 0.008);
+  for (const [id, d] of Object.entries(docks)) fleet.setTaskPath(id, d.path, "dock test", { yaw: d.yaw, toleranceM: tolerance(id) });
   const docked = new Map<string, number>();
   for (let k = 1; k <= 25 * 30 && docked.size < 3; k++) {
     fleet.step(1 / 30, IDLE as never);
@@ -188,7 +191,7 @@ test("each service robot docks at a station to the meal's 3.5 cm and holds it, w
     expect(reading.controller.qpFailures).toBe(0);
     expect(docked.has(id)).toBe(true);
     expect(held.get(id)!).toBeGreaterThanOrEqual(48);
-    expect(off).toBeLessThan(0.035);
+    expect(off).toBeLessThan(tolerance(id));
   }
 }, 300_000);
 
@@ -276,27 +279,37 @@ test("a load put in a robot's hands weighs on its feet, and it stands holding it
   for (const archetype of ["g1", "optimus", "quad-arm"]) {
     const fleet = new WorldFleet(b, worldRobotModels());
     fleet.sync([{ id: archetype, archetype, x: 0, y: 0, yaw: 0 }], []);
-    fleet.step(0.5);
+    // The floor's push on the feet, averaged over a second (a robot that shifts its feet to rebalance a load has some in
+    // the air at any instant; over a step cycle they carry its weight).
     const feet = (r: WorldRobotReading) => r.controller.feet.reduce((a, f) => a + f.fz, 0);
-    const empty = feet(fleet.read(archetype)!);
+    const averaged = () => {
+      let sum = 0;
+      for (let k = 0; k < 30; k++) {
+        fleet.step(1 / 30);
+        sum += feet(fleet.read(archetype)!);
+      }
+      return sum / 30;
+    };
+    fleet.step(0.5);
+    const empty = averaged();
     // Two 3 kg stockpot handles for a humanoid; a 2 kg hotel pan in the arm-dog's jaw (its 30 N·m arm motors cannot
     // hold 6 kg out at reach, as the arm of a real one of its size cannot).
     const kg = archetype === "quad-arm" ? 2 : 6;
     fleet.payload(archetype, kg);
-    fleet.step(2);
-    const loaded = fleet.read(archetype)!;
-    console.log(`${archetype}: feet carry ${empty.toFixed(1)} N empty, ${feet(loaded).toFixed(1)} N holding ${kg} kg ` +
-      `(+${(feet(loaded) - empty).toFixed(1)} N, ${kg} kg weighs ${(kg * 9.80665).toFixed(1)} N); fallen ${loaded.fallen}, ` +
-      `QP failures ${loaded.controller.qpFailures}`);
+    fleet.step(1);
+    const held = averaged(), loaded = fleet.read(archetype)!;
+    console.log(`${archetype}: feet carry ${empty.toFixed(1)} N empty, ${held.toFixed(1)} N holding ${kg} kg (1 s means; ` +
+      `+${(held - empty).toFixed(1)} N, ${kg} kg weighs ${(kg * 9.80665).toFixed(1)} N); fallen ${loaded.fallen}, ` +
+      `steps ${loaded.controller.stepsTaken}, QP failures ${loaded.controller.qpFailures}`);
     expect(loaded.fallen).toBe(false);
     expect(loaded.controller.qpFailures).toBe(0);
-    expect(Math.abs(feet(loaded) - empty - kg * 9.80665)).toBeLessThan(0.05 * kg * 9.80665 + 0.02 * empty);
+    expect(Math.abs(held - empty - kg * 9.80665)).toBeLessThan(0.05 * kg * 9.80665 + 0.02 * empty);
     // Set down, it settles (the arm-dog's unloaded arm lifts and it shifts its feet) and stands on its own weight again.
     fleet.payload(archetype, 0);
-    fleet.step(2);
-    const after = fleet.read(archetype)!;
-    expect(after.fallen).toBe(false);
-    expect(Math.abs(feet(after) - empty)).toBeLessThan(0.05 * empty);
+    fleet.step(1);
+    const unloaded = averaged();
+    expect(fleet.read(archetype)!.fallen).toBe(false);
+    expect(Math.abs(unloaded - empty)).toBeLessThan(0.05 * empty);
     fleet.dispose();
   }
 }, 300_000);

@@ -43,6 +43,11 @@ const WORLD_YAW_DEADBAND_RAD = 0.03;
 const WORLD_STATION_RADIUS_M = 0.12;
 /** How near a precise dock the arm-dog in the world stops trotting and steps its feet onto the dock instead [m]. */
 const QUAD_STANCE_REACH_M = 0.3;
+/** How near a precise dock, and how nearly facing it, a humanoid in the world stops walking and steps each foot onto its
+ * own foothold beside the dock instead [m, rad]; once stepping, it keeps to the dock within the larger reach. */
+const BIPED_STANCE_REACH_M = 0.15;
+const BIPED_STANCE_KEEP_M = 0.25;
+const BIPED_STANCE_YAW_RAD = 0.3;
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
 const LOG_CUT_MARGIN_RAD = 1e-4;
 const TASK_WAYPOINT_RADIUS_M = 0.24;
@@ -1062,6 +1067,8 @@ export class CommissaryFleetController {
   private motionAcceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null = null;
   private activeBackend: "rust-wasm-delassus-frob-lie" | "ts-delassus-se3-fallback" = "ts-delassus-se3-fallback";
   private worldFleet: WorldPhysics | null = null;
+  /** Robots in the world stepping onto a precise dock's place to stand (given it, rather than a walking command). */
+  private worldDocking = new Set<string>();
   /** The arm angles a task holds on a humanoid (figure link names), from the posed work grip; null when no task
    * holds its arms. Set by the page, which owns the posed figures. */
   armPosture: ((robotId: string) => Record<string, number> | null) | null = null;
@@ -2201,6 +2208,11 @@ export class CommissaryFleetController {
       ? this.snapshot(obstacles) : proposed;
   }
 
+  /** The first robot the world reported fallen: when, which, what it was doing and commanded, and the readings of
+   * the ticks before (for diagnosis). */
+  worldFall: { tick: number; id: string; leg: string; before: unknown[] } | null = null;
+  private worldTrail: unknown[] = [];
+
   /** The last joint angles the world gave each robot standing in it (figure link names), and its base attitude. */
   private worldAngles = new Map<string, Record<string, number>>();
   private worldPoses = new Map<string, { q: Quat; yaw: number; roll: number; pitch: number }>();
@@ -2227,11 +2239,19 @@ export class CommissaryFleetController {
       const cmd = (robot as any)._pendingCmd as { cmdVx: number; cmdVy: number; cmdWz: number } | undefined;
       const accepted = fractions?.get(robot.id) ?? 1;
       const f = Number.isFinite(accepted) ? Math.max(0, Math.min(1, accepted)) : 0;
-      // The arm-dog's trot cannot steer to a meal dock's few centimetres: within reach of a precise dock it is given
-      // the place to stand, and steps its feet onto it.
-      const dock = robot.archetype_id === "quad-arm" && robot.task?.precision &&
-        robot.active_path_idx >= robot.active_path.length - 1 &&
-        Math.hypot(robot.goal_pos_m[0] - robot.pose.t[0], robot.goal_pos_m[1] - robot.pose.t[1]) < QUAD_STANCE_REACH_M;
+      // Walking cannot steer to a meal dock's few millimetres (a humanoid stops wherever its last step lands, 1-2 cm
+      // off; the arm-dog's trot is coarser still): within reach of a precise dock the robot is given the place to
+      // stand, and steps its feet onto it.
+      const away = Math.hypot(robot.goal_pos_m[0] - robot.pose.t[0], robot.goal_pos_m[1] - robot.pose.t[1]);
+      const finalLeg = !!robot.task?.precision && robot.active_path_idx >= robot.active_path.length - 1;
+      const humanoid = robot.archetype_id === "g1" || robot.archetype_id === "optimus";
+      const wasDocking = this.worldDocking.has(robot.id);
+      const dock = finalLeg && (robot.archetype_id === "quad-arm"
+        ? away < QUAD_STANCE_REACH_M
+        : humanoid && (wasDocking ? away < BIPED_STANCE_KEEP_M
+          : away < BIPED_STANCE_REACH_M && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < BIPED_STANCE_YAW_RAD));
+      if (dock) this.worldDocking.add(robot.id);
+      else this.worldDocking.delete(robot.id);
       fleet.stance(robot.id, dock ? [robot.goal_pos_m[0], robot.goal_pos_m[1], robot.task!.dockYaw] : null);
       if (dock) fleet.command(robot.id, 0, 0, 0);
       else fleet.command(robot.id, (cmd?.cmdVx ?? 0) * f, (cmd?.cmdVy ?? 0) * f, (cmd?.cmdWz ?? 0) * f);
@@ -2261,9 +2281,24 @@ export class CommissaryFleetController {
       robot.contact_point_world_m = r.bumper.forceN > 1 ? r.bumper.point : null;
       robot.mechanics.contact.bumper_force_n = r.bumper.forceN;
       this.worldAngles.set(robot.id, r.angles);
+      if (r.fallen && !this.worldFall) {
+        this.worldFall = { tick: this.tick, id: robot.id, leg: robot.mission_leg, before: [...this.worldTrail] };
+      }
       this.worldPoses.set(robot.id, { q: robot.pose.q, yaw: r.yaw, roll: r.roll, pitch: r.pitch });
       moved.add(robot.id);
     }
+    // The last 2 s of each robot's state, kept for a fall's record.
+    this.worldTrail.push({ tick: this.tick, robots: this.robots.filter((r) => fleet.has(r.id)).map((r) => {
+      const cmd = (r as any)._pendingCmd, w = fleet.read(r.id);
+      return { id: r.id, leg: r.mission_leg, xy: [+r.pose.t[0].toFixed(3), +r.pose.t[1].toFixed(3)], yaw: +r.yaw_rad.toFixed(3),
+        z: w ? +w.t[2].toFixed(3) : null, roll: w ? +w.roll.toFixed(3) : null, pitch: w ? +w.pitch.toFixed(3) : null,
+        cmd: cmd ? [+cmd.cmdVx.toFixed(3), +cmd.cmdVy.toFixed(3), +cmd.cmdWz.toFixed(3)] : null,
+        bumper: w ? [+w.bumper.forceN.toFixed(0), w.bumper.link] : null, arm: r.joints.arm_control ?? null,
+        armAngles: r.joints.arm_joints_rad?.map((a) => +a.toFixed(3)) ?? null,
+        pairs: w && w.bumper.forceN > 5 ? (fleet as { diagnostics?: () => { pairs?: [string, number][] } }).diagnostics?.().pairs : undefined,
+        payload: r.payload?.mass_kg ?? 0 };
+    }) });
+    if (this.worldTrail.length > 60) this.worldTrail.shift();
     for (const id of [...this.worldAngles.keys()]) if (!fleet.has(id)) this.worldAngles.delete(id);
     for (const id of [...this.worldPoses.keys()]) if (!fleet.has(id)) this.worldPoses.delete(id);
     return moved;

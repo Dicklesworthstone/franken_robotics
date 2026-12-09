@@ -35,6 +35,8 @@ export interface KitchenWorldHandle {
   link_names(): string[];
   link_range(id: string): Uint32Array;
   body_q(id: string): Float64Array;
+  /** Set a body's configuration (as `body_q` gives it); before `add_controller`, its posture becomes the nominal one. */
+  set_body_q(id: string, q: Float64Array): void;
   body_v(id: string): Float64Array;
   joint_names(id: string): string[];
   /** The joint behind each configuration coordinate after the root, in `body_q` order. */
@@ -66,8 +68,12 @@ export interface KitchenWorldHandle {
   controller_state(robot: string): Float64Array;
   /** Narrowphase queries FrankenSim refused so far; a refused pair has no contact that substep. */
   narrowphase_error_count(): number;
+  /** Collider sample points in their links' frames, flat `[link index within the body, x, y, z]`. */
+  geom_samples(id: string): Float64Array;
   /** Substeps redone as halves after a contact solve missed its tolerance, so far. */
   split_substeps(): number;
+  /** Contacts dropped so far as more than eight between two things, or past the solver's row budget. */
+  contacts_culled(): number;
   /** Contacts in the last substep. */
   contact_count(): number;
   last_narrowphase_error(): string;

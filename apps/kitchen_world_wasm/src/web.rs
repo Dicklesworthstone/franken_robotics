@@ -342,6 +342,25 @@ impl KitchenWorld {
         self.world.split_substeps()
     }
 
+    /// Sample points of a body's colliders (box corners, cylinder rims, hull vertices) in their links' frames, flat
+    /// `[link index within the body, x, y, z]`, for checking the colliders against the shapes they were made from.
+    pub fn geom_samples(&self, id: &str) -> Result<Vec<f64>, JsError> {
+        let samples = self.world.owner_geom_samples(id).map_err(js)?;
+        Ok(samples.into_iter().flat_map(|(l, p)| [l as f64, p[0], p[1], p[2]]).collect())
+    }
+
+    /// Set a body's local configuration (as [`Self::body_q`] gives it), e.g. a robot's joints to a posture before its
+    /// controller is added (which takes the present posture as its nominal one).
+    pub fn set_body_q(&mut self, id: &str, q: Vec<f64>) -> Result<(), JsError> {
+        self.world.set_owner_configuration(id, &q).map_err(js)
+    }
+
+    /// Contacts dropped so far as more than eight between two things, or past the solver's row budget.
+    #[must_use]
+    pub fn contacts_culled(&self) -> usize {
+        self.world.contacts_culled()
+    }
+
     /// Contacts in the last substep.
     #[must_use]
     pub fn contact_count(&self) -> usize {

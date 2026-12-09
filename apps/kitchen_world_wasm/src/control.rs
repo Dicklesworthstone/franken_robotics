@@ -283,6 +283,9 @@ struct BStep {
     /// after one, which uncrosses the feet; their swings move across and along the heading in turn, not together.
     catch_step: bool,
     uncross: bool,
+    /// A step onto a place to stand: its foothold is the place's, moved by the DCM step adjustment only past a 2 cm
+    /// deadband, and it touches down only on its foothold or at the end of its swing.
+    dock: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -302,6 +305,9 @@ struct Biped {
     /// How far a foot can swing across towards the other side of the body, from where it stands [m]: the leg's
     /// length times the sine of its hip-roll range in that direction (adduction; at most 0.6 rad), with 15 % kept back.
     cross_reach: f64,
+    /// Steps taken onto the present place to stand, and that place (a new place starts the count again).
+    dock_steps: usize,
+    dock_for: Option<[f64; 3]>,
 }
 
 #[derive(Clone, Debug)]
@@ -339,7 +345,8 @@ struct Quad {
     step: Option<QStep>,
     crawl: Option<Crawl>,
     hold: [f64; 2],
-    /// Forward speed filtered over 0.8 s and the integral of its excess over the command, as for the humanoids.
+    /// Forward speed filtered over 0.8 s and the integral of its excess over the command, as for the humanoids
+    /// (negative: a shortfall being made up).
     v_walk: f64,
     v_over: f64,
 }
@@ -392,6 +399,10 @@ pub struct Telemetry {
     pub qp_status: String,
     /// Joint accelerations the QP planned last period (all dofs; zero where it was not solved).
     pub qdd_plan: Vec<f64>,
+    /// Dofs whose planned torque was at its effort limit (within 1 %) last period.
+    pub tau_at_limit: Vec<usize>,
+    /// The centre of mass's velocity-product acceleration `J̇_com v` the QP planned with, last period.
+    pub com_jdot_v: [f64; 3],
 }
 
 /// A whole-body controller for one robot of the world.
@@ -632,6 +643,8 @@ impl Controller {
                     v_walk: 0.0,
                     v_over: 0.0,
                     cross_reach,
+                    dock_steps: 0,
+                    dock_for: None,
                 })
             }
             Kind::Quadruped => {
@@ -770,8 +783,9 @@ impl Controller {
 
     /// Stand at a place: the middle of the feet at (x, y) [m], heading `yaw` [rad]; `None` returns to following the base
     /// command. A quadruped steps each diagonal pair onto footholds laid out about it (its stance, centred there and
-    /// turned to the heading) until every foot is within 12 mm of its own, then stands; a velocity command still
-    /// takes precedence. A biped docks by its walking command and ignores this.
+    /// turned to the heading) until every foot is within 12 mm of its own, then stands; a biped steps each foot onto
+    /// its own foothold, half its stance width to its side, one weight-shifted step at a time, until both are within
+    /// 6 mm (at most six steps a place). A velocity command still takes precedence.
     pub fn set_stance_target(&mut self, target: Option<[f64; 3]>) {
         self.stance_target = target.filter(|t| t.iter().all(|x| x.is_finite()));
     }
@@ -1079,6 +1093,35 @@ impl Controller {
                     }
                 };
                 let side_of = |i: usize| if i == 0 { 1.0 } else { -1.0 };
+                // A place to stand, when no velocity is commanded: each foot's own foothold, half the stance width to
+                // its side of the place, at the place's heading. A foot more than 6 mm or 0.03 rad off its own is
+                // stepped onto it, one weight-shifted step at a time (the farther foot first), up to six steps a place:
+                // walking stops wherever its last step lands, 1-2 cm from a dock, and a meal dock wants 8 mm.
+                if g.dock_for != self.stance_target {
+                    g.dock_for = self.stance_target;
+                    g.dock_steps = 0;
+                }
+                let dock: Option<[[f64; 3]; 2]> = if moving || g.dock_steps >= 6 {
+                    None
+                } else {
+                    self.stance_target.map(|[x, y, yaw]| {
+                        core::array::from_fn(|i| {
+                            let d = mv(&rz(yaw), [0.0, side_of(i) * 0.5 * w0, 0.0]);
+                            [x + d[0], y + d[1], yaw]
+                        })
+                    })
+                };
+                // The body turns to the place's heading as the feet do.
+                if let (Some(_), Some([_, _, yaw])) = (dock, self.stance_target) {
+                    self.yaw_ref = wrap(self.yaw_ref + wrap(yaw - self.yaw_ref).clamp(-0.4 * dt, 0.4 * dt));
+                }
+                let dock_off = |i: usize| -> f64 {
+                    dock.map_or(0.0, |f| {
+                        let m = measured(i);
+                        let d = (m[0] - f[i][0]).hypot(m[1] - f[i][1]);
+                        if d > 0.006 || wrap(m[2] - f[i][2]).abs() > 0.03 { d.max(1e-3) } else { 0.0 }
+                    })
+                };
                 // Support polygon of the planned stance points.
                 let support = |stance: [bool; 2]| -> Vec<[f64; 2]> {
                     let mut pts = Vec::new();
@@ -1127,7 +1170,14 @@ impl Controller {
                 if g.step.is_none() {
                     let poly = support([true, true]);
                     let (_, out) = clamp_to_polygon(xi, &poly, 0.0);
-                    if moving || out > 0.01 {
+                    // Only from a settled stand: the DCM within 3 cm of the middle of the feet and the centre of mass
+                    // under 5 cm/s. Docking straight off a walk, still drifting 7 cm/s sideways, the first docking
+                    // step's weight shift ran the DCM out of the support and the robot caught itself 34 cm away.
+                    let mid_feet = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
+                    let settled = (xi[0] - mid_feet[0]).hypot(xi[1] - mid_feet[1]) < 0.03
+                        && com_vel[0].hypot(com_vel[1]) < 0.05;
+                    let docking = !moving && out <= 0.01 && settled && (dock_off(0) > 0.0 || dock_off(1) > 0.0);
+                    if moving || out > 0.01 || docking {
                         let mid = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
                         let left_dir = mv(&heading, [0.0, 1.0, 0.0]);
                         let lat = (xi[0] - mid[0]) * left_dir[0] + (xi[1] - mid[1]) * left_dir[1];
@@ -1136,6 +1186,8 @@ impl Controller {
                         // threw onto it, and unloading it first would let the DCM run away twice as fast.
                         let swing = if push {
                             if lat > 0.0 { 1 } else { 0 }
+                        } else if docking {
+                            if dock_off(0) >= dock_off(1) { 0 } else { 1 }
                         } else if cmd[1] > 0.05 || cmd[2] > 0.05 {
                             0
                         } else {
@@ -1145,8 +1197,14 @@ impl Controller {
                         let ms = measured(swing);
                         let prep = if push { 0.0 } else { 0.3 };
                         let t_catch = 0.7 * g.t_ss;
-                        let nominal =
-                            if push { catch_target(1 - swing, swing, t_catch + 0.03) } else { plan(stance, side_of(swing), moving) };
+                        let nominal = if push {
+                            catch_target(1 - swing, swing, t_catch + 0.03)
+                        } else if let (true, Some(f)) = (docking, dock) {
+                            g.dock_steps += 1;
+                            f[swing]
+                        } else {
+                            plan(stance, side_of(swing), moving)
+                        };
                         g.step = Some(BStep {
                             swing,
                             t: -prep,
@@ -1161,6 +1219,7 @@ impl Controller {
                             hold: 0.0,
                             catch_step: push,
                             uncross: false,
+                            dock: docking,
                         });
                     }
                 }
@@ -1223,6 +1282,13 @@ impl Controller {
                             core::array::from_fn(|a| err_l[a].signum() * (err_l[a].abs() - reach[a]).max(0.0));
                         let d_w = mv(&rz(stance_pose[2]), [res[0], res[1], 0.0]);
                         let mut d = [d_w[0], d_w[1]];
+                        // A docking step keeps its foothold unless the DCM strays more than 2 cm from its plan (a
+                        // push, or a robot still moving): then the foothold moves by what lies beyond that.
+                        if st.dock {
+                            let dl = d[0].hypot(d[1]);
+                            let k = if dl > 0.02 { (dl - 0.02) / dl } else { 0.0 };
+                            d = [d[0] * k, d[1] * k];
+                        }
                         let dl = (d[0] * d[0] + d[1] * d[1]).sqrt();
                         let lim = 1.2 * g.step_max;
                         if dl > lim {
@@ -1293,7 +1359,7 @@ impl Controller {
                             + (feet_centers[st.swing][1] - st.target[1]).powi(2))
                         .sqrt();
                         let by_force = st.t > 0.7 * st.t_ss
-                            && (off < 0.05 || st.t >= st.t_ss)
+                            && (off < if st.dock { 0.004 } else { 0.05 } || st.t >= st.t_ss)
                             && (foot_fz[st.swing] > 0.03 * mg || lowest < self.ground + 0.003);
                         if by_force || st.t >= st.t_ss + 0.3 {
                             st.touched = true;
@@ -1381,7 +1447,10 @@ impl Controller {
                     let side_ok = (rel[1] - side_of(s) * w0).abs() < 0.03 && rel[0].abs() < 0.03;
                     let poly = support([true, true]);
                     let (_, out) = clamp_to_polygon(xi, &poly, 0.0);
-                    if moving || !side_ok || out > 0.0 {
+                    if dock.is_some() && !moving && out <= 0.0 {
+                        // Docking: stand; the next docking step, if a foot is still off its foothold, starts with its
+                        // own weight shift.
+                    } else if moving || !side_ok || out > 0.0 {
                         // The foot that was stance swings next. Standing, if the DCM is still outside both feet, that
                         // next step is another catch (after a catch, its swing is staged across first, uncrossing).
                         let catch_again = out > 0.0 && !moving;
@@ -1409,6 +1478,7 @@ impl Controller {
                             hold: 0.0,
                             catch_step: catch_again,
                             uncross: st.catch_step,
+                            dock: false,
                         });
                     }
                 }
@@ -1454,13 +1524,33 @@ impl Controller {
             }
             Gait::Quad(g) => {
                 // Trotting speed regulated like the humanoids' step length: the forward command less any measured
-                // overspeed and its integral (without it the trot ran 21 % fast).
+                // overspeed and its integral (without it the trot ran 21 % fast). The integral also makes up a
+                // shortfall, up to 0.15 m/s. The trot realises about 0.26 m/s² less forward acceleration than the QP
+                // plans (8 N on 32 kg, measured in `dbg_quad_trot_arm_pose`, whichever way the arm is held). With the
+                // arm held out level, its centre of mass 9 cm ahead of the base, the body leaned far enough forward
+                // over its feet to make that up; with the arm stowed over the body (2.6 cm ahead) nothing did, and a
+                // 0.3 m/s command settled at 0.21 m/s and 0.08 m/s at none. A shortfall is summed only while the trot
+                // is not gaining speed (its filtered speed rising under 0.05 m/s²): a trot gathering speed from a
+                // stop is short of its command without anything to make up, and summing that overshot by 16 %.
                 let v_fwd = mv(&tr(&heading), com_vel)[0];
+                let v_walk_was = g.v_walk;
                 g.v_walk += (dt / 0.8).min(1.0) * (if moving { v_fwd } else { 0.0 } - g.v_walk);
                 // Along the commanded direction, as for the humanoids.
                 let forward = self.cmd[0].abs() > 1e-6;
                 let sign = self.cmd[0].signum();
-                g.v_over = if forward { (g.v_over + dt * (g.v_walk - self.cmd[0]) * sign).clamp(0.0, 0.3) } else { 0.0 };
+                let gaining = (g.v_walk - v_walk_was) / dt * sign > 0.05;
+                let short = ((self.cmd[0] - g.v_walk) * sign).max(0.0);
+                // Turning or stepping sideways, the trot is held back on purpose (the envelope gives speed way to
+                // turning), and any shortfall being made up fades over half a second: made up in a turn, it drove an
+                // overdriven curve fast enough to spin the robot out of the turn's reversal.
+                let turning = self.cmd[2].abs() > 0.25 || self.cmd[1].abs() > 0.05;
+                g.v_over = if !forward {
+                    0.0
+                } else if short > 0.0 && (gaining || turning) {
+                    if turning && g.v_over < 0.0 { g.v_over * (1.0 - dt / 0.5) } else { g.v_over }
+                } else {
+                    (g.v_over + dt * (g.v_walk - self.cmd[0]) * sign).clamp(-0.15, 0.3)
+                };
                 let vx_eff = if forward {
                     self.cmd[0] - (((g.v_walk - self.cmd[0]) * sign).max(0.0) + g.v_over) * sign
                 } else {
@@ -1714,6 +1804,7 @@ impl Controller {
             }
             tasks.push(row, com_acc[k] - jdot_com[k], 100.0);
         }
+        self.telemetry.com_jdot_v = jdot_com;
         // Base orientation: upright as when made, yaw following the command.
         self.yaw_ref = wrap(self.yaw_ref + self.cmd[2] * dt);
         if self.kind == Kind::Biped {
@@ -2073,6 +2164,8 @@ impl Controller {
             }
         }
         self.last_tau_max = tau.iter().fold(0.0, |a: f64, t| a.max(t.abs()));
+        self.telemetry.tau_at_limit =
+            (0..nv).filter(|&d| self.effort[d] > 0.0 && tau[d].abs() >= 0.99 * self.effort[d]).collect();
         self.telemetry.qdd_plan = qdd.clone();
         world.set_feedforward(&self.id, &tau)?;
         world.set_joint_targets(&self.id, &q_des, &kp, &kd)?;

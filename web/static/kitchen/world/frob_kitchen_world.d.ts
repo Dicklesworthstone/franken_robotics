@@ -64,11 +64,20 @@ export class KitchenWorld {
      */
     contacts(): Float64Array;
     /**
+     * Contacts dropped so far as more than eight between two things, or past the solver's row budget.
+     */
+    contacts_culled(): number;
+    /**
      * The controller's last period: `[com x, y, z, com vx, vy, vz, dcm x, y, dcm ref x, y, vrp x, y, standing (1/0),
      * steps taken, QP failures, feet n]`, then per foot `[in stance (1/0), vertical force N, planned x, y, yaw, at x, y]`
      * (planned `NaN` when that foot has no planned foothold; `at` is where the foot is now).
      */
     controller_state(robot: string): Float64Array;
+    /**
+     * Sample points of a body's colliders (box corners, cylinder rims, hull vertices) in their links' frames, flat
+     * `[link index within the body, x, y, z]`, for checking the colliders against the shapes they were made from.
+     */
+    geom_samples(id: string): Float64Array;
     grasp(robot: string, link: string, prop: string, on: boolean): void;
     /**
      * Name of a robot's hand link (side 0 = left or the only arm), for [`Self::grasp`].
@@ -115,6 +124,11 @@ export class KitchenWorld {
      * Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
      */
     set_base_command(robot: string, vx: number, vy: number, wz: number): void;
+    /**
+     * Set a body's local configuration (as [`Self::body_q`] gives it), e.g. a robot's joints to a posture before its
+     * controller is added (which takes the present posture as its nominal one).
+     */
+    set_body_q(id: string, q: Float64Array): void;
     /**
      * Feedforward generalized forces, local dof order.
      */
@@ -184,7 +198,9 @@ export interface InitOutput {
     readonly kitchenworld_clear_hand_target: (a: number, b: number, c: number, d: number) => [number, number];
     readonly kitchenworld_contact_count: (a: number) => number;
     readonly kitchenworld_contacts: (a: number) => [number, number];
+    readonly kitchenworld_contacts_culled: (a: number) => number;
     readonly kitchenworld_controller_state: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly kitchenworld_geom_samples: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_grasp: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly kitchenworld_hand_link: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly kitchenworld_joint_names: (a: number, b: number, c: number) => [number, number, number, number];
@@ -198,6 +214,7 @@ export interface InitOutput {
     readonly kitchenworld_place_on: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_remove_controller: (a: number, b: number, c: number) => void;
     readonly kitchenworld_set_base_command: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+    readonly kitchenworld_set_body_q: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_feedforward: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_gripper: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_hand_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];

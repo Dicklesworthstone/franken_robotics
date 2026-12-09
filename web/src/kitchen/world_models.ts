@@ -4,10 +4,41 @@
  * posted to the world's worker.
  */
 import { makers } from "../figures/bodies";
+import { quadArmCommand, quadArmLinkAngle } from "../figures/quad-arm";
 import { robotUrdfs } from "./robot_urdf";
 import { WORLD_ARCHETYPES, type WorldRobotModel } from "./world_fleet";
 
 let cached: Record<string, WorldRobotModel> | null = null;
+
+/** The arm-dog's arm folded back over its body, as it is drawn at rest (`quadArmCommand(0)`). Zero angles hold the arm
+ * out level along the back, where a load bends the elbow down onto the body and the floor. */
+function quadArmStowed(): Record<string, number> {
+  const c = quadArmCommand(0), out: Record<string, number> = {};
+  for (const n of ["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.elbow.roll", "arm.wrist.pitch", "arm.wrist.roll", "arm.jaw"]) {
+    const a = quadArmLinkAngle(n, c.angles, c.opening);
+    if (a !== undefined) out[n] = a;
+  }
+  return out;
+}
+
+/**
+ * A humanoid's arms and hands as its figure stands idle (`turn(0)`, and Optimus's elbows bent the further 0.22 rad the
+ * renderer gives a standing figure). Zero angles hang the arms straight: the G1's elbows then rest on its torso and
+ * Optimus's fingers on its hips, and the scene's contact check refused every arm motion that began there. The G1's
+ * arms are held 0.08 rad further out: it stands in the world with its hips flexed over bent knees, where the drawn
+ * idle arms leave its hands 2.5 mm from its hips (22 mm held out).
+ */
+function humanoidArmsAtRest(archetype: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const link of makers[archetype]!(true).links) {
+    if (link.joint === "fixed" || !link.turn || !/(shoulder|elbow|forearm|wrist|hand)/.test(link.name)) continue;
+    let angle = link.turn(0);
+    if (archetype === "optimus" && link.name.endsWith(".elbow")) angle -= 0.22;
+    if (archetype === "g1" && link.name.endsWith(".shoulder.roll")) angle += link.name.startsWith("left.") ? 0.08 : -0.08;
+    out[link.name] = angle;
+  }
+  return out;
+}
 
 export function worldRobotModels(): Record<string, WorldRobotModel> {
   if (cached) return cached;
@@ -21,6 +52,7 @@ export function worldRobotModels(): Record<string, WorldRobotModel> {
       hullCounts: hullNames.map((n) => r.hulls[n]!.length),
       hullPoints: hullNames.flatMap((n) => r.hulls[n]!.flat()),
       standHeight: makers[archetype]!(true).height,
+      restAngles: archetype === "quad-arm" ? quadArmStowed() : humanoidArmsAtRest(archetype),
     };
   }
   cached = out;

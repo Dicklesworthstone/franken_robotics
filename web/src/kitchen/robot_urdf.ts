@@ -134,10 +134,10 @@ function shapeXml(robot: string, shape: SolidShape, hulls: Record<string, V3[]>,
     points.push(...pts);
     return `<collision>${origin([0, 0, 0])}<geometry><mesh filename="${name}"/></geometry></collision>`;
   };
-  const frame = (c: V3, q?: readonly number[]) => {
-    const r = rotToUrdf(q ? quatM(q) : quatM([0, 0, 0, 1]));
-    return origin(toUrdf(c), rpyOf(r));
-  };
+  // A shape's own axes (its half extents, a cylinder's length along its local z) are R's columns in the figure link
+  // frame, so in the URDF link frame they are C·R's. (C·R·Cᵀ, right for a joint between two figure frames, turned
+  // every box and cylinder: a box's height and width were swapped, a cylinder lay 90° off its axis.)
+  const frame = (c: V3, q?: readonly number[]) => origin(toUrdf(c), rpyOf(mul(C, q ? quatM(q) : quatM([0, 0, 0, 1]))));
   switch (shape.kind) {
     case "sphere":
       points.push([shape.c[0] - shape.r, shape.c[1] - shape.r, shape.c[2] - shape.r], [shape.c[0] + shape.r, shape.c[1] + shape.r, shape.c[2] + shape.r]);
@@ -150,7 +150,7 @@ function shapeXml(robot: string, shape: SolidShape, hulls: Record<string, V3[]>,
       const len = Math.hypot(...d);
       if (len > 1e-6) {
         const mid: V3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
-        out.push(`<collision>${origin(toUrdf(mid), rpyOf(rotToUrdf(zTo(d))))}<geometry><cylinder radius="${f(r)}" length="${f(len)}"/></geometry></collision>`);
+        out.push(`<collision>${origin(toUrdf(mid), rpyOf(mul(C, zTo(d))))}<geometry><cylinder radius="${f(r)}" length="${f(len)}"/></geometry></collision>`);
       }
       return out;
     }

@@ -62,6 +62,11 @@ const MARGIN_MAX: f64 = 0.25;
 /// two dense capacity² matrices, so capacity is memory: 2048 rows hold 64 MB (wasm has 4 GB in all).
 const ROW_START: usize = 256;
 const ROW_CAP: usize = 2048;
+/// Rows kept free of contacts within [`ROW_CAP`], for joint limits and welds.
+const ROW_RESERVE: usize = 256;
+/// Contacts kept between any two things in a substep (see `World::cull_contacts`). A foot flat on the floor makes
+/// four to six; eight leaves every ordinary contact alone.
+const CONTACTS_PER_PAIR: usize = 8;
 /// A joint-limit row engages this far inside the limit [rad or m].
 const LIMIT_ENGAGE: f64 = 0.02;
 
@@ -254,6 +259,10 @@ pub struct World {
     contacts: Vec<ContactRecord>,
     contact_mu: Vec<f64>,
     contact_links: Vec<(Option<usize>, Option<usize>)>,
+    /// What each contact is between: two moving links, or a moving link and the floor or one static solid.
+    contact_key: Vec<(usize, usize)>,
+    /// Contacts dropped by [`CONTACTS_PER_PAIR`] or the row budget, so far.
+    contacts_culled: usize,
     row_dofs: Vec<usize>,
     row_vals: Vec<f64>,
     rows: Vec<RowMeta>,
@@ -412,6 +421,8 @@ impl World {
             contacts: Vec::new(),
             contact_mu: Vec::new(),
             contact_links: Vec::new(),
+            contact_key: Vec::new(),
+            contacts_culled: 0,
             row_dofs: Vec::new(),
             row_vals: Vec::new(),
             rows: Vec::new(),
@@ -1238,6 +1249,7 @@ impl World {
         self.contacts.clear();
         self.contact_mu.clear();
         self.contact_links.clear();
+        self.contact_key.clear();
         let config = GeneralContactConfig::default();
         let mut order: Vec<usize> = (0..c.geoms.len()).collect();
         let keys: Vec<f64> = (0..c.geoms.len()).map(|i| geom_pose[i].1[0] - c.geoms[i].1.radius - MARGIN_MAX).collect();
@@ -1374,6 +1386,8 @@ impl World {
                 });
                 self.contact_mu.push(c.geoms[a].1.mu.max(c.geoms[b].1.mu));
                 self.contact_links.push((Some(c.geoms[a].1.link), Some(c.geoms[b].1.link)));
+                let (la, lb) = (c.geoms[a].1.link, c.geoms[b].1.link);
+                self.contact_key.push((la.min(lb), la.max(lb)));
             }
         }
         // Narrow phase: moving against static (the static is side a, its normal points into the moving body).
@@ -1401,11 +1415,12 @@ impl World {
                             });
                             self.contact_mu.push(mu.max(g.mu));
                             self.contact_links.push((None, Some(g.link)));
+                            self.contact_key.push((usize::MAX, g.link));
                         }
                     }
                 }
             }
-            for s in &self.statics {
+            for (si, s) in self.statics.iter().enumerate() {
                 let b = s.aabb;
                 let r = g.radius + margin;
                 if gc[0] + r < b[0] || gc[0] - r > b[3] || gc[1] + r < b[1] || gc[1] - r > b[4] || gc[2] + r < b[2] || gc[2] - r > b[5] {
@@ -1428,9 +1443,13 @@ impl World {
                     });
                     self.contact_mu.push(s.mu.max(g.mu));
                     self.contact_links.push((None, Some(g.link)));
+                    self.contact_key.push((usize::MAX - 1 - si, g.link));
                 }
             }
         }
+
+        self.contacts_culled +=
+            Self::cull_contacts(&mut self.contacts, &mut self.contact_mu, &mut self.contact_links, &mut self.contact_key);
 
         // Rows.
         self.rows.clear();
@@ -1751,6 +1770,87 @@ impl World {
         }
         self.owners[oi].v.copy_from_slice(v);
         self.compile()
+    }
+
+    /// Keep at most [`CONTACTS_PER_PAIR`] contacts between any two things (two links, or a link and the floor or one
+    /// static solid), and fewer if the substep's rows would pass [`ROW_CAP`]. Contacts beyond that between the same
+    /// two links add nothing a well-spread few do not: the deepest is kept, then each next one the farthest from those
+    /// kept. A robot fallen in a heap, its links pressed into each other through many convex pieces, made thousands of
+    /// contacts; every one became three rows of a dense solve, and the substep failed at the cap. Kept contacts stay in
+    /// their order, so the result is deterministic.
+    fn cull_contacts(contacts: &mut Vec<ContactRecord>, mu: &mut Vec<f64>, links: &mut Vec<(Option<usize>, Option<usize>)>,
+        keys: &mut Vec<(usize, usize)>) -> usize {
+        let n = contacts.len();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&i| keys[i]);
+        let mut keep = vec![false; n];
+        let mut per = CONTACTS_PER_PAIR;
+        loop {
+            keep.iter_mut().for_each(|k| *k = false);
+            let mut kept = 0usize;
+            let mut start = 0;
+            while start < n {
+                let key = keys[order[start]];
+                let mut end = start;
+                while end < n && keys[order[end]] == key {
+                    end += 1;
+                }
+                let group = &order[start..end];
+                if group.len() <= per {
+                    group.iter().for_each(|&i| keep[i] = true);
+                    kept += group.len();
+                } else {
+                    let deepest = group
+                        .iter()
+                        .copied()
+                        .min_by(|&a, &b| contacts[a].distance.total_cmp(&contacts[b].distance).then(a.cmp(&b)))
+                        .expect("a group has members");
+                    let mut chosen = vec![deepest];
+                    keep[deepest] = true;
+                    while chosen.len() < per {
+                        let far = group
+                            .iter()
+                            .copied()
+                            .filter(|&i| !keep[i])
+                            .map(|i| {
+                                let p = contacts[i].point;
+                                let d = chosen.iter().map(|&k| norm(sub(p, contacts[k].point))).fold(f64::INFINITY, f64::min);
+                                (d, i)
+                            })
+                            .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+                        let Some((_, i)) = far else { break };
+                        chosen.push(i);
+                        keep[i] = true;
+                    }
+                    kept += chosen.len();
+                }
+                start = end;
+            }
+            // Three rows a contact, and room for the joint limits and welds.
+            if 3 * kept + ROW_RESERVE <= ROW_CAP || per == 1 {
+                break;
+            }
+            per /= 2;
+        }
+        let culled = keep.iter().filter(|&&k| !k).count();
+        if culled == 0 {
+            return 0;
+        }
+        let mut k = keep.iter();
+        contacts.retain(|_| k.next().copied().unwrap_or(false));
+        let mut k = keep.iter();
+        mu.retain(|_| k.next().copied().unwrap_or(false));
+        let mut k = keep.iter();
+        links.retain(|_| k.next().copied().unwrap_or(false));
+        let mut k = keep.iter();
+        keys.retain(|_| k.next().copied().unwrap_or(false));
+        culled
+    }
+
+    /// Contacts dropped so far as more than [`CONTACTS_PER_PAIR`] between two things, or past the row budget.
+    #[must_use]
+    pub fn contacts_culled(&self) -> usize {
+        self.contacts_culled
     }
 
     /// Set an owner's local configuration (root free joint first: position, quaternion `[w, x, y, z]`).

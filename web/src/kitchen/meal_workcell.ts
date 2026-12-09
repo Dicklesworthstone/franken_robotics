@@ -2213,7 +2213,7 @@ export class MealWorkcell {
           ? "touch"
           : tool?.gesture ?? gestures[assignment.id] ?? "touch",
         free_hand: !left && (assignment?.id === "knife" || rangeTool || assignment?.station === "cooler" ||
-          cargo === "side-dressing" || holding && cargo === "produce") ? "tuck" : undefined,
+          cargo === "side-dressing" || holding && assignment?.id === "produce") ? "tuck" : undefined,
         carry_pinch_height_m: !needsBothHands && holding && !placing && approachFacing !== undefined && walkLength <= STAFF_FACING_WALK_MAX_M - 0.02
             ? transitPinch ?? holdingLift
             : undefined,
@@ -2347,7 +2347,8 @@ export class MealWorkcell {
     if (last && last.fraction < 0.02) {
       for (const c of last.contacts) {
         const own = c.a.agent === "produce" ? c.b : c.b.agent === "produce" ? c.a : undefined;
-        if (own?.agent === id && own.link && (own.link.startsWith("torso") || own.link.endsWith("_L"))) {
+        if (own?.agent === id && own.link && (own.link.startsWith("torso") ||
+            batch.assignments.get(id)?.id === "produce" && own.link.endsWith("_L"))) {
           this.blockedProduceLinks.set(id, own.link);
           break;
         }

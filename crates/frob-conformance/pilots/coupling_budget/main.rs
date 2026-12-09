@@ -7,20 +7,42 @@
 //!   cargo run -p frob-conformance --bin pilot-coupling-budget -- \
 //!     [--seeds 0..200] [--out-json <path>] [--out-report <path>] [--ndjson <path>] \
 //!     [--dump-dir <dir>] [--mutant none|mean-instead-of-max|universal-label|unpreserved-feature] \
-//!     [--assert-sound]
+//!     [--assert-sound] [--print-json | --print-report | --print-bundle] [--no-write]
+//!
+//! For clean (`--mutant none`) runs without `--no-write`, `--out-json` defaults to
+//! `pilot_coupling_budget.json` and `--out-report` defaults to `docs/pilots/coupling_budget.md`
+//! (relative to the current working directory), matching N25e-01 AC1. Under `--mutant <name>`,
+//! file outputs remain opt-in so negative-control runs never overwrite tracked pilot docs.
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
 
 use frob_conformance::coupling_budget::{
     BEAD_ID, BudgetMode, INTEGRATED_GATE, KILL_GATE, PILOT_ID, PROTOCOL_PATH, render_pilot_json,
     render_pilot_report_markdown, run_pilot,
 };
-use frob_conformance::reasons::workspace_root;
 use frob_core::canon::{self, CanonError, Canonical, Value};
 use frob_core::id::hash_blob;
+use frob_core::testkit::registry as testkit_registry;
+
+const DEFAULT_OUT_JSON: &str = "pilot_coupling_budget.json";
+const DEFAULT_OUT_REPORT: &str = "docs/pilots/coupling_budget.md";
+
+fn resolve_workspace_root() -> PathBuf {
+    for var in ["FROB_REGISTRY_ROOT", "FROB_CONFORMANCE_ROOT"] {
+        if let Some(ov) = env::var_os(var)
+            && !ov.is_empty()
+        {
+            return PathBuf::from(ov);
+        }
+    }
+    if let Ok(root) = testkit_registry::root() {
+        return root;
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
 
 struct CliSummary<'a> {
     ok: bool,
@@ -232,8 +254,10 @@ fn main() {
             }
             "-h" | "--help" => {
                 eprintln!(
-                    "Usage: pilot-coupling-budget [--seeds 0..200] [--out-json <path>] \
-                     [--out-report <path>] [--ndjson <path>] [--dump-dir <dir>] \
+                    "Usage: pilot-coupling-budget [--seeds 0..200] \
+                     [--out-json <path> (default: {DEFAULT_OUT_JSON} for clean runs)] \
+                     [--out-report <path> (default: {DEFAULT_OUT_REPORT} for clean runs)] \
+                     [--ndjson <path>] [--dump-dir <dir>] \
                      [--mutant none|mean-instead-of-max|universal-label|unpreserved-feature] \
                      [--assert-sound] [--print-json | --print-report | --print-bundle] [--no-write]"
                 );
@@ -261,7 +285,7 @@ fn main() {
         }
     };
 
-    let root = workspace_root();
+    let root = resolve_workspace_root();
     let proto_path = root.join(PROTOCOL_PATH);
     let proto_bytes = match fs::read(&proto_path) {
         Ok(b) => b,
@@ -285,14 +309,25 @@ fn main() {
     let (json_body, receipt_hex) = render_pilot_json(&report);
     let report_md = render_pilot_report_markdown(&report, &receipt_hex);
 
+    let effective_json = if mutant == "none" {
+        Some(out_json.unwrap_or_else(|| PathBuf::from(DEFAULT_OUT_JSON)))
+    } else {
+        out_json
+    };
+    let effective_report = if mutant == "none" {
+        Some(out_report.unwrap_or_else(|| PathBuf::from(DEFAULT_OUT_REPORT)))
+    } else {
+        out_report
+    };
+
     if !no_write {
-        if let Some(json_path) = &out_json
+        if let Some(json_path) = &effective_json
             && let Err(e) = write_file_creating_parents(json_path, &json_body)
         {
             eprintln!("pilot-coupling-budget: {e}");
             process::exit(2);
         }
-        if let Some(report_path) = &out_report
+        if let Some(report_path) = &effective_report
             && let Err(e) = write_file_creating_parents(report_path, &report_md)
         {
             eprintln!("pilot-coupling-budget: {e}");

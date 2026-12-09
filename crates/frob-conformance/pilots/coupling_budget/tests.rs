@@ -485,9 +485,13 @@ fn cli_binary_end_to_end_and_mutants() {
         );
     }
 
-    // --dump-dir must still write violation dumps when --ndjson, --out-json, and --out-report are omitted.
+    // --dump-dir must still write violation dumps when --ndjson, --out-json, and --out-report are omitted,
+    // without creating default clean-run JSON/report files in the working directory.
+    let mutant_cwd = dir.join("mutant-cwd");
     let dump_only_dir = dir.join("dumps-no-ndjson");
+    fs::create_dir_all(&mutant_cwd).expect("create mutant cwd");
     let mout = Command::new(bin)
+        .current_dir(&mutant_cwd)
         .args([
             "--seeds",
             "0..2",
@@ -507,6 +511,119 @@ fn cli_binary_end_to_end_and_mutants() {
     assert!(
         !dump_only_files.is_empty(),
         "--dump-dir must write dumps even when --ndjson is omitted"
+    );
+    assert!(
+        !mutant_cwd.join("pilot_coupling_budget.json").exists()
+            && !mutant_cwd.join("docs/pilots/coupling_budget.md").exists(),
+        "mutant runs without explicit --out-json/--out-report must not write default clean-run outputs"
+    );
+}
+
+#[test]
+fn cli_seeds_only_writes_default_json_and_report_and_no_write_suppresses() {
+    let bin = env!("CARGO_BIN_EXE_pilot-coupling-budget");
+    let root = workspace_root();
+    let base = env::var_os("BIG_SCRATCH")
+        .or_else(|| env::var_os("TMPDIR"))
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let ac1_cwd = base.join(format!("frob-n25e01-ac1-{nanos}"));
+    let no_write_cwd = base.join(format!("frob-n25e01-nowrite-{nanos}"));
+    fs::create_dir_all(&ac1_cwd).expect("create ac1 cwd");
+    fs::create_dir_all(&no_write_cwd).expect("create no_write cwd");
+
+    // AC1: seeds-only invocation writes both default outputs in <60s on one core.
+    let t0 = Instant::now();
+    let ac1 = Command::new(bin)
+        .current_dir(&ac1_cwd)
+        .args(["--seeds", "0..200"])
+        .output()
+        .expect("run seeds-only pilot-coupling-budget");
+    let elapsed = t0.elapsed();
+    assert!(
+        ac1.status.success(),
+        "seeds-only command must exit 0, stderr={}",
+        String::from_utf8_lossy(&ac1.stderr)
+    );
+    assert!(
+        elapsed.as_secs() < 60,
+        "seeds-only 200-fixture run must finish under 60s, took {elapsed:?}"
+    );
+
+    let default_json = ac1_cwd.join("pilot_coupling_budget.json");
+    let default_report = ac1_cwd.join("docs/pilots/coupling_budget.md");
+    assert!(
+        default_json.is_file(),
+        "seeds-only run must write pilot_coupling_budget.json"
+    );
+    assert!(
+        default_report.is_file(),
+        "seeds-only run must write docs/pilots/coupling_budget.md"
+    );
+
+    let reg = load_register(&root).expect("load pilots.toml");
+    let rec = reg
+        .pilots
+        .iter()
+        .find(|p| p.id == PILOT_ID)
+        .expect("PILOT-COUPLING-01");
+    let rcpt_hex = rec
+        .last_result()
+        .expect("last result")
+        .receipt
+        .strip_prefix("blake3:")
+        .expect("blake3 prefix");
+    let committed_json = fs::read(root.join(format!("receipts/pilots/{rcpt_hex}.json")))
+        .expect("read committed receipt");
+    let committed_report =
+        fs::read(root.join("docs/pilots/coupling_budget.md")).expect("read committed report");
+    assert_eq!(
+        fs::read(&default_json).expect("read default json"),
+        committed_json,
+        "seeds-only pilot_coupling_budget.json must be D0 byte-identical to committed receipt"
+    );
+    assert_eq!(
+        fs::read(&default_report).expect("read default report"),
+        committed_report,
+        "seeds-only docs/pilots/coupling_budget.md must be D0 byte-identical to tracked report"
+    );
+
+    // --no-write must suppress both default outputs as well as optional --dump-dir / --ndjson.
+    let no_write_nd = no_write_cwd.join("should_not_exist.ndjson");
+    let no_write_dumps = no_write_cwd.join("should_not_exist_dumps");
+    let nw = Command::new(bin)
+        .current_dir(&no_write_cwd)
+        .args([
+            "--seeds",
+            "0..10",
+            "--no-write",
+            "--ndjson",
+            no_write_nd.to_str().expect("utf8"),
+            "--dump-dir",
+            no_write_dumps.to_str().expect("utf8"),
+        ])
+        .output()
+        .expect("run pilot-coupling-budget --no-write");
+    assert!(
+        nw.status.success(),
+        "--no-write must exit 0, stderr={}",
+        String::from_utf8_lossy(&nw.stderr)
+    );
+    assert!(
+        !no_write_cwd.join("pilot_coupling_budget.json").exists(),
+        "--no-write must not create pilot_coupling_budget.json"
+    );
+    assert!(
+        !no_write_cwd.join("docs/pilots/coupling_budget.md").exists(),
+        "--no-write must not create docs/pilots/coupling_budget.md"
+    );
+    assert!(
+        !no_write_nd.exists() && !no_write_dumps.exists(),
+        "--no-write must not create --ndjson or --dump-dir files"
     );
 }
 

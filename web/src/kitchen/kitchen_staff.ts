@@ -543,8 +543,8 @@ interface GaitState {
   swingDist: number;
   /** Gait cycle phase in [0, 1): [0, 0.5) while the right foot swings. */
   phase: number;
-  /** How far ahead of the root a foot touches down [m]: 0.6 step while walking, 0 when settling. */
-  lead: number;
+  /** World-floor offset ahead of the root at touchdown [m]. Earlier captures store its length along the last stride. */
+  lead: [number, number] | number;
   /** Path length left to the goal [m]; touchdowns are not predicted past it. */
   travelLeft: number;
   /** Root speed over swing speed: the root travel per unit of swing progress, as a fraction of swingDist. */
@@ -578,7 +578,7 @@ function newGait(root: StaffRoot, p: Profile): GaitState {
     u: 0,
     swingDist: 0,
     phase: 0,
-    lead: 0,
+    lead: [0, 0],
     travelLeft: 0,
     travelRatio: 0,
     left: {pos: l, yaw: root.yaw, liftPos: l, liftYaw: root.yaw},
@@ -591,6 +591,10 @@ function swingAhead(g: GaitState, walking: boolean) {
   return walking ? Math.min((1 - clamp(g.u, 0, 1)) * g.swingDist * g.travelRatio, g.travelLeft) : 0;
 }
 
+function strideLead(g: GaitState, direction: [number, number]): [number, number] {
+  return typeof g.lead === 'number' ? [g.lead * direction[0], g.lead * direction[1]] : g.lead;
+}
+
 /**
  * Touchdown point, aimed at where the root will be when the swing ends so the foot lands at rest. It never crosses
  * the other foot: across the body it stays at least a shoe width (+1 cm) on its own side of it, so stepping sideways
@@ -599,7 +603,8 @@ function swingAhead(g: GaitState, walking: boolean) {
 function swingTarget(g: GaitState, root: StaffRoot, moveDir: [number, number], walking: boolean, p: Profile, side: 'left' | 'right'): Vec3 {
   const ahead = swingAhead(g, walking);
   const n = nominalFoot({x: root.x + moveDir[0] * ahead, y: root.y + moveDir[1] * ahead, yaw: root.yaw}, p, side);
-  const target: Vec3 = [n[0] + moveDir[0] * g.lead, n[1] + moveDir[1] * g.lead, 0];
+  const lead = strideLead(g, moveDir);
+  const target: Vec3 = [n[0] + lead[0], n[1] + lead[1], 0];
   const other = side === 'left' ? g.right : g.left;
   // Only while the stance foot points where the body faces: mid-turn, across the body means nothing to it.
   if (Math.abs(angleDelta(other.yaw, root.yaw)) > CROSS_GUARD_YAW_RAD) return target;
@@ -625,7 +630,11 @@ function stepGait(g: GaitState, root: StaffRoot, speed: number, moveDir: [number
   g.travelRatio = walking ? speed / effective : 0;
   // The lead shrinks near the goal, so the last steps shorten and the feet end under the body.
   const leadWanted = walking ? Math.min(TOUCHDOWN_LEAD_STEPS * step, Math.max(travelLeft - swingAhead(g, walking), 0)) : 0;
-  g.lead = approach(g.lead, leadWanted, STRIDE_LEAD_RATE_M_S * Math.max(dt, 0));
+  // A change of direction cannot move the intended touchdown through half a metre in a single frame.
+  const oldLead = strideLead(g, moveDir), wanted: [number, number] = [leadWanted * moveDir[0], leadWanted * moveDir[1]];
+  const dx = wanted[0] - oldLead[0], dy = wanted[1] - oldLead[1];
+  const span = Math.hypot(dx, dy), stepLimit = STRIDE_LEAD_RATE_M_S * Math.max(dt, 0);
+  g.lead = span > stepLimit ? [oldLead[0] + dx * stepLimit / span, oldLead[1] + dy * stepLimit / span] : wanted;
   const foot = (side: 'left' | 'right') => (side === 'left' ? g.left : g.right);
   const begin = (side: 'left' | 'right', u: number) => {
     const f = foot(side);
@@ -1986,6 +1995,12 @@ interface Member {
   clipped?: {proposal: StaffStep; fraction: number; step: StaffStep};
 }
 
+function copyPoseState(member: Member): SimState {
+  const state = structuredClone(member.state);
+  if (typeof state.gait.lead === 'number') state.gait.lead = strideLead(state.gait, member.plan.moveDir);
+  return state;
+}
+
 function pathLength(waypoints: readonly {x: number; y: number}[], x: number, y: number) {
   let total = 0;
   for (const wp of waypoints) {
@@ -2227,7 +2242,7 @@ export class KitchenStaffCrew {
     const m = this.members.get(staffId);
     if (!m?.pending) throw new Error(`no pending staff motion for ${staffId}`);
     if (m.dispatch.activity !== 'walk' || m.dispatch.walk_facing_rad === undefined || m.dispatch.load) return this.proposal(m, m.pending);
-    const step = m.pending, state = structuredClone(m.state);
+    const step = m.pending, state = copyPoseState(m);
     const solved = solvePose(staffId, m.dispatch, m.rig, state, step.plan, step.dt, step.waypoints[0] ?? m.dispatch.goal, undefined, side);
     m.pending = {...step, state, solved, bracedArm:side};
     m.clipped = undefined;
@@ -2242,7 +2257,7 @@ export class KitchenStaffCrew {
     const load = m.dispatch.load;
     if (!load?.side_grip) return this.proposal(m, m.pending);
     const plan = this.planAt(m, m.waypoints, {...m.state.root}, 0, [0, 0]);
-    const state = structuredClone(m.state);
+    const state = copyPoseState(m);
     const dispatch: StaffDispatch = {
       ...m.dispatch, activity: 'carry', carry_hand: 'right', keep_grip: false, preserve_work_grip: false,
       carry_pinch_height_m: m.solved.sockets.pinch_grip_R[2],
@@ -2266,7 +2281,7 @@ export class KitchenStaffCrew {
       m.pending = null;
       m.clipped = undefined;
       const {plan, waypoints} = this.locomote(m, dt);
-      const state = structuredClone(m.state);
+      const state = copyPoseState(m);
       const solved = solvePose(m.id, m.dispatch, m.rig, state, plan, dt, waypoints[0] ?? m.dispatch.goal);
       m.pending = {state, solved, plan, dt, waypoints};
       out.push(this.proposal(m, m.pending));
@@ -2308,7 +2323,7 @@ export class KitchenStaffCrew {
     const waypoints = [...m.waypoints];
     while (waypoints.length > 1 && Math.hypot(waypoints[0]!.x - accepted.x, waypoints[0]!.y - accepted.y) <= ARRIVE_RADIUS_M) waypoints.shift();
     const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, dt > 0 ? moved / dt : 0, moveDir);
-    const state = structuredClone(m.state);
+    const state = copyPoseState(m);
     const dispatch = p.dispatch ?? m.dispatch;
     const solved = solvePose(m.id, dispatch, m.rig, state, plan, dt, waypoints[0] ?? dispatch.goal, p.seatedRightPinch, p.bracedArm);
     return {state, solved, plan, dt, waypoints, dispatch: p.dispatch, seatedRightPinch: p.seatedRightPinch, bracedArm: p.bracedArm};

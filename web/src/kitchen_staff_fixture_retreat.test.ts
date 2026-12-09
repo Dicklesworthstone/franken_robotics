@@ -42,7 +42,7 @@ test("only a rigid fixture limiting the cook's shoe calls for planting the feet"
 });
 
 const id = "chef-line", fixture = "fx_preptable_prep_1";
-for (const hz of [30, 32]) test(`the real P95 shoe plants clear of the prep table and walks to the board at ${hz} Hz`, async () => {
+async function furnishedKitchen() {
   const loader = new GLTFLoader();
   const mesh = async (path: string) => (await loader.parseAsync(await file(path).arrayBuffer(), "")).scene;
   const [scene, equipment] = await Promise.all([
@@ -53,7 +53,30 @@ for (const hz of [30, 32]) test(`the real P95 shoe plants clear of the prep tabl
   const contacts = new ServiceContacts(scene), cad = new KitchenCadFleet();
   const fleet = new CommissaryFleetController(room, "service");
   fleet.robots = [];
-  const packet = fleet.snapshot(), dt = 1 / hz;
+  const packet = fleet.snapshot();
+  const advance = (crew: KitchenStaffCrew, dt: number) => {
+    const proposals = crew.propose(dt), original = staffProposal(proposals[0]!).links.foot_L!;
+    const fraction = contacts.resolve(cad, packet, packet, proposals, () => {}, [], new Map(), dt, [], undefined,
+      {pose: (actor, f) => crew.previewFraction(actor, f), physical: () => []}).get(id)!;
+    const hit = contacts.last!.agents.get(id)!;
+    crew.commitFraction(id, fraction);
+    const posed = contacts.world.committedPose(id)!.links.foot_L!;
+    return {fraction, hit, original, posed, next:crew.frames()[0]!};
+  };
+  return {contacts, advance};
+}
+
+function restoreCook(capture: CapturedShoe) {
+  const crew = new KitchenStaffCrew(rigs);
+  crew.dispatch({...capture.member.dispatch, preset:"p95", at:capture.member.state.root});
+  const cook = crew["members"].get(id)!;
+  Object.assign(cook, structuredClone(capture.member));
+  Object.assign(cook.solved, structuredClone(capture.from));
+  return crew;
+}
+
+for (const hz of [30, 32]) test(`the real P95 shoe plants clear of the prep table and walks to the board at ${hz} Hz`, async () => {
+  const {contacts, advance:step} = await furnishedKitchen(), dt = 1 / hz;
   for (const capture of frames) {
     const {dispatch, state} = capture.member, goal = dispatch.goal, yaw = goal.yaw!;
     const apron = stride.turnOnApproach([goal.x - .65 * Math.cos(yaw), goal.y - .65 * Math.sin(yaw)], [goal.x, goal.y], narrow)!;
@@ -62,22 +85,10 @@ for (const hz of [30, 32]) test(`the real P95 shoe plants clear of the prep tabl
     expect(stride.clear(apron, apron)).toBe(true);
     const foot = staffAgentDef(id, capture.from.volumes).links.find(link => link.id === "foot_L")!.shapes[0]!;
     const rail = contacts.world.fixtureSolids(fixture).find(s => s.shape === capture.face)!;
-    const restore = () => {
-      const crew = new KitchenStaffCrew(rigs);
-      crew.dispatch({...dispatch, preset:"p95", at:state.root});
-      const cook = crew["members"].get(id)!;
-      Object.assign(cook, structuredClone(capture.member));
-      Object.assign(cook.solved, structuredClone(capture.from));
-      return crew;
-    };
+    const restore = () => restoreCook(capture);
     const advance = (crew: KitchenStaffCrew) => {
-      const proposals = crew.propose(dt), original = staffProposal(proposals[0]!).links.foot_L!;
-      const fraction = contacts.resolve(cad, packet, packet, proposals, () => {}, [], new Map(), dt, [], undefined,
-        {pose: (actor, f) => crew.previewFraction(actor, f), physical: () => []}).get(id)!;
-      const hit = contacts.last!.agents.get(id)!;
-      crew.commitFraction(id, fraction);
-      const posed = contacts.world.committedPose(id)!.links.foot_L!;
-      return {fraction, hit, original, gap:solidGap(foot, posed, rail.solid, null).gap, next:crew.frames()[0]!};
+      const result = step(crew, dt);
+      return {...result, gap:solidGap(foot, result.posed, rail.solid, null).gap};
     };
     const old = restore(), rejected = advance(old);
     expect(rejected.fraction).toBeLessThan(.98);
@@ -130,5 +141,60 @@ for (const hz of [30, 32]) test(`the real P95 shoe plants clear of the prep tabl
     expect(Math.hypot(seated.root.x-goal.x,seated.root.y-goal.y)).toBeLessThan(.026);
     expect(peakSkate).toBeLessThan(.001);
     expect(minimumClearance).toBeGreaterThan(0);
+  }
+}, 30000);
+
+for (const hz of [30, 32]) test(`a late reroute keeps the P95 shoe within reach and still reaches the new stance at ${hz} Hz`, async () => {
+  const {advance} = await furnishedKitchen(), dt = 1 / hz;
+  const capture = frames.find(f => f.face === 4299)!;
+  const {dispatch, state} = capture.member, {x, y, yaw} = state.root, board = dispatch.goal;
+  expect(state.gait.swing).toBe("left");
+  expect(state.gait.u).toBeGreaterThan(.99);
+  const apron = stride.turnOnApproach([board.x, board.y - .65], [board.x, board.y], narrow)!;
+  const turn = {x:apron[0], y:apron[1], yaw:board.yaw!};
+  const back = {x:x-.18*Math.cos(yaw), y:y-.18*Math.sin(yaw), yaw};
+  for (const stand of [turn, back]) {
+    const crew = restoreCook(capture);
+    crew.dispatch({staff_id:id, seq:dispatch.seq+1, goal:stand, activity:"walk", walk_facing_rad:stand === back ? yaw : undefined});
+    // Refusing a proposal from the original scalar-stride capture must leave its feet and gait exactly as recorded.
+    crew.propose(dt);
+    crew.commitFraction(id, 0);
+    expect(crew["members"].get(id)!.state.gait).toEqual(state.gait);
+    let peakSoleSpeed = 0, peakSkate = 0, reached = false;
+    for (let tick = 0; tick < 5*hz; tick++) {
+      const {fraction, original, posed, next} = advance(crew, dt);
+      expect(fraction).toBe(1);
+      const [fromX, fromY, fromZ] = original.from.p;
+      peakSoleSpeed = Math.max(peakSoleSpeed, Math.hypot(posed.p[0]-fromX, posed.p[1]-fromY, posed.p[2]-fromZ) * hz);
+      peakSkate = Math.max(peakSkate, next.audit.stance_skate_m);
+      expect(next.audit.stance_z_err_m).toBeLessThan(.001);
+      if (next.phase === "standing" && Math.hypot(next.root.x-stand.x, next.root.y-stand.y) < .026) {
+        reached = true;
+        break;
+      }
+    }
+    expect(peakSoleSpeed).toBeLessThan(4);
+    expect(peakSkate).toBeLessThan(.001);
+    expect(reached).toBe(true);
+    if (stand !== turn) continue;
+    // In the open aisle a small direction change early in swing should steer on this very tick.
+    const along = {x:turn.x+.5, y:turn.y, yaw:0};
+    crew.dispatch({staff_id:id, seq:dispatch.seq+2, goal:along, activity:"walk"});
+    let steered = false;
+    for (let tick = 0; tick < hz; tick++) {
+      const moving = crew["members"].get(id)!;
+      if (moving.state.gait.swing && moving.state.gait.u > .03 && moving.state.gait.u < .4 && moving.plan.speed > .15) {
+        const before = moving.state.root;
+        crew.dispatch({staff_id:id, seq:dispatch.seq+3, goal:{...along, y:along.y+.045}, activity:"walk"});
+        const {fraction, next} = advance(crew, dt);
+        expect(fraction).toBe(1);
+        expect(next.root.x-before.x).toBeGreaterThan(.001);
+        expect(next.root.y-before.y).toBeGreaterThan(0);
+        steered = true;
+        break;
+      }
+      advance(crew, dt);
+    }
+    expect(steered).toBe(true);
   }
 }, 30000);

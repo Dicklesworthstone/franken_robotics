@@ -405,6 +405,7 @@ export class ServiceContacts {
       pose: (id: string, fraction: number) => StaffMotionProposal;
       physical: (people: readonly StaffMotionProposal[]) => PhysicalProp[];
       workArm?: (id: string) => boolean;
+      waitingForPeer?: (id: string) => string | undefined;
       priorWork?: ReadonlyMap<string, WorkGripSnapshot | undefined>;
     },
   ) {
@@ -483,8 +484,14 @@ export class ServiceContacts {
       const firstMs = this.last.stats.ms;
       for (let attempt = 0;; attempt++) {
         const partial = actors.filter(id => {
-          const f = this.last!.agents.get(id)?.fraction ?? 0;
-          return scale.get(id) !== 0 && f > 0 && f < 1;
+          const actor = this.last!.agents.get(id);
+          if (!actor || scale.get(id) === 0 || actor.fraction >= 1) return false;
+          if (actor.fraction > 0) return true;
+          // The loaded chassis is yielding. Keep the actual stopped motor configuration
+          // and sweep its colleague's step again against every stationary link and the pan.
+          const robot = from.robots.find(r => r.id === id);
+          const peer = robot?.payload && refit?.waitingForPeer?.(id);
+          return Boolean(peer && actor.contacts.some(c => c.a.agent === peer || c.b.agent === peer));
         });
         if (!partial.length) break;
         // Joint motion and staff IK follow curves through the world, while each CCD

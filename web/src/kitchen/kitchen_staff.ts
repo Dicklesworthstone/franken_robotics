@@ -1248,7 +1248,7 @@ interface Solved {
 }
 
 function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimState, plan: Plan, dt: number,
-  waypoint: {x: number; y: number}, seatedRightPinch?: Vec3): Solved {
+  waypoint: {x: number; y: number}, seatedRightPinch?: Vec3, bracedArm?: 'L' | 'R'): Solved {
   const p = rig.profile;
   const rom = rig.rom;
   st.time += Math.max(dt, 0);
@@ -1283,7 +1283,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   // Correction 9: the arm solve places the controlled socket. Its rest offset from the elbow joint (forearm head),
   // through the wrist bent `wrist` about the rest axis normal to the forearm, is the arm's second link.
   for (const side of ['L', 'R'] as const) {
-    sm.wrist[side] = snap ? t.wrist[side] : approach(sm.wrist[side], t.wrist[side], WRIST_RATE_RAD_S * dt);
+    if (side !== bracedArm) sm.wrist[side] = snap ? t.wrist[side] : approach(sm.wrist[side], t.wrist[side], WRIST_RATE_RAD_S * dt);
   }
   const armGeometry = (side: 'L' | 'R', socket: StaffSocket, wrist: number) => {
     const upper = rig.bones[bone(rig, `upper_arm_${side}`)]!;
@@ -1676,6 +1676,12 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     } else if (name === 'head') {
       P[i] = fk(i);
       Q[i] = qMul(Q[b.parent]!, qMul(qAxis(AXIS_Z, -0.55 * gazeYaw), qAxis(AXIS_X, -0.55 * gazePitch)));
+    } else if (bracedArm && side === bracedArm && st.prevLocal &&
+        (name === `upper_arm_${side}` || name === `forearm_${side}` || name === `hand_${side}`)) {
+      // Hold the three accepted arm bearings while the shoulder follows the stepping torso.
+      // Hands, sleeves, and their collision shapes all descend from these same bones.
+      P[i] = fk(i);
+      Q[i] = qNormalize(qMul(Q[b.parent]!, st.prevLocal[i]!));
     } else if (name === 'upper_arm_L' || name === 'upper_arm_R') {
       P[i] = fk(i);
       const shoulderLocal = worldToCookLocal(root, P[i]!);
@@ -1909,6 +1915,12 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const eye = posed(bone(rig, 'head'), [0, 0, p.eye]);
   const gazeError = angleBetween(qRotate(headQ, AXIS_Y), unit(sub(t.gaze, eye)));
   const handErr = (s: 'L' | 'R', target: Vec3 | null) => (target ? dist(sockets[t.sockets[s]], target) : null);
+  if (bracedArm) {
+    // Resume the free swing from the actual wrist when the arm can move again.
+    const heldTarget = worldToCookLocal(root, sockets[t.sockets[bracedArm]]);
+    if (bracedArm === 'L') sm.handL = heldTarget;
+    else sm.handR = heldTarget;
+  }
   sm.prevSockets = sockets;
   let bladeClearance: number | null = null;
   if (bladeNormal) {
@@ -1952,6 +1964,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
 // Crew
 
 interface StaffStep {
+  bracedArm?: 'L' | 'R';
   dispatch?: StaffDispatch;
   seatedRightPinch?: Vec3;
   state: SimState;
@@ -2209,6 +2222,18 @@ export class KitchenStaffCrew {
     };
   }
 
+  /** Keep the free arm's accepted joint angles during a short facing-held step. */
+  steadyFreeArm(staffId: string, side: 'L' | 'R'): StaffMotionProposal {
+    const m = this.members.get(staffId);
+    if (!m?.pending) throw new Error(`no pending staff motion for ${staffId}`);
+    if (m.dispatch.activity !== 'walk' || m.dispatch.walk_facing_rad === undefined || m.dispatch.load) return this.proposal(m, m.pending);
+    const step = m.pending, state = structuredClone(m.state);
+    const solved = solvePose(staffId, m.dispatch, m.rig, state, step.plan, step.dt, step.waypoints[0] ?? m.dispatch.goal, undefined, side);
+    m.pending = {...step, state, solved, bracedArm:side};
+    m.clipped = undefined;
+    return this.proposal(m, m.pending);
+  }
+
   /** Advance the side-held load with the feet planted at their last accepted stance. */
   extendFromStance(staffId: string, pinchAheadM: number): StaffMotionProposal {
     const m = this.members.get(staffId);
@@ -2285,8 +2310,8 @@ export class KitchenStaffCrew {
     const plan = this.planAt(m, waypoints, {x: accepted.x, y: accepted.y, yaw: wrapAngle(accepted.yaw)}, dt > 0 ? moved / dt : 0, moveDir);
     const state = structuredClone(m.state);
     const dispatch = p.dispatch ?? m.dispatch;
-    const solved = solvePose(m.id, dispatch, m.rig, state, plan, dt, waypoints[0] ?? dispatch.goal, p.seatedRightPinch);
-    return {state, solved, plan, dt, waypoints, dispatch: p.dispatch, seatedRightPinch: p.seatedRightPinch};
+    const solved = solvePose(m.id, dispatch, m.rig, state, plan, dt, waypoints[0] ?? dispatch.goal, p.seatedRightPinch, p.bracedArm);
+    return {state, solved, plan, dt, waypoints, dispatch: p.dispatch, seatedRightPinch: p.seatedRightPinch, bracedArm: p.bracedArm};
   }
 
   private fractionalStep(m: Member, p: StaffStep, f: number): StaffStep {

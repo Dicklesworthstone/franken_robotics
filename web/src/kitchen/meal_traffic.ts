@@ -646,6 +646,13 @@ export class MealTraffic {
         const peerBlock = blockers.get(id);
         if (crossing && parkedCook && leaving && peerBlock && peerBlock.fraction < .98 &&
             peerBlock.agents.includes(carrier.agent.id) && this.time - peer.progressAt > TRAFFIC_STALL_S) continue;
+        if (crossing && leaving && peer.agent.kind === "person" && peerBlock && peerBlock.fraction < .98 &&
+            peerBlock.agents.includes(carrier.agent.id) && this.time - peer.progressAt > TRAFFIC_STALL_S) {
+          // A new fingertip or rim can put the original escape waypoint on the wrong side of the contact.
+          const at = peer.agent.position, next = peer.plan!.route[peer.cursor]!;
+          if ((next[0]-at[0])*away[0] + (next[1]-at[1])*away[1] >= 0 &&
+              !this.separateWaitingPeer(carrier, peer, away)) continue;
+        }
         if (!leaving && !this.separateWaitingPeer(carrier, peer, away)) continue;
         if (crossing) this.setPlan(carrier, "hold", [carrier.agent.position], id, `${id} stepping clear`, carrier.agent.yaw);
         handled.add(carrier.agent.id);
@@ -1011,10 +1018,19 @@ export class MealTraffic {
       // A nearby table can exclude the full retreat yet leave room to take the
       // touching hand off the cook. Preserve the measured normal before trying
       // a grid detour whose first segment may skim that same torso.
-      const minimum = short && t.agent.kind === "robot" ? 2 * SEPARATION_DOCK_M : d;
+      const minimum = short ? 2 * SEPARATION_DOCK_M : d;
       for (let distance = d; distance >= minimum; distance /= 2) {
         const q: FloorPoint = [p[0] + away[0] * distance, p[1] + away[1] * distance];
         if (this.walk.clear(p, q) && this.footprintClear(t, q, others)) return [q];
+      }
+      if (short && t.agent.kind === "person") {
+        const normal = Math.atan2(away[1],away[0]);
+        for (const angle of [Math.PI/6,-Math.PI/6,Math.PI/3,-Math.PI/3]) {
+          for (let distance=d;distance*Math.cos(angle)>=minimum;distance/=2) {
+            const q: FloorPoint = [p[0]+distance*Math.cos(normal+angle),p[1]+distance*Math.sin(normal+angle)];
+            if (this.walk.clear(p,q) && this.footprintClear(t,q,others)) return [q];
+          }
+        }
       }
     }
     const turnClear = zone(other.agent.id, need, other.agent.footprint);

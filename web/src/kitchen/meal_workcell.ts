@@ -2154,6 +2154,18 @@ export class MealWorkcell {
   private prepareStaffStep(step: StaffMotionProposal, batch: KitchenMealService): StaffMotionProposal {
     const id = step.staff_id;
     if (this.traffic?.waitingForSeparation(id)) return this.crew.previewFraction(id, 0);
+    const yieldPlan = this.traffic?.current(id), lastMotion = this.contacts.last?.agents.get(id);
+    if (lastMotion && lastMotion.fraction < .02 && yieldPlan?.state === "make-way" && yieldPlan.waitFor &&
+        this.traffic?.waitingForSeparation(yieldPlan.waitFor)) {
+      const held = this.contacts.last?.agents.get(yieldPlan.waitFor)?.carried;
+      for (const c of lastMotion.contacts) {
+        const own = c.a.agent === id ? c.a : c.b.agent === id ? c.b : undefined, other = own === c.a ? c.b : c.a;
+        if (own && other.agent && held?.[other.agent] &&
+            (own.link === "forearm_L" || own.link === "forearm_R" || own.link === "upper_arm_L" || own.link === "upper_arm_R")) {
+          return this.crew.steadyFreeArm(id, own.link.endsWith("_L") ? "L" : "R");
+        }
+      }
+    }
     if (batch.lots.produce.holder !== id) {
       this.clearingChest.delete(id);
       return step;
@@ -2622,6 +2634,8 @@ export class MealWorkcell {
       {pose: (id, f) => this.crew.previewFraction(id, this.pending.find(p => p.staff_id === id)?.dt_s === 0 ? 0 : f),
        physical: people => this.props.physical(this.batch!, people),
        priorWork: prior,
+       waitingForPeer: id => this.traffic?.waitingForSeparation(id) && this.traffic.current(id)?.state === "hold"
+         ? this.traffic.current(id)?.waitFor ?? undefined : undefined,
        workArm: id => this.batch!.assignments.has(id) || this.releasing.has(id)},
     );
     for (const [id, checkpoint] of prior) cad.restoreWorkGrip(id, checkpoint, accepted.get(id) ?? 0);

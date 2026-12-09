@@ -7,7 +7,7 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController, manifestFromKitchenFiles, projectFleetMotion } from "./kitchen/lie_fleet";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
-import { MealWorkcell } from "./kitchen/meal_workcell";
+import { clearOfPickupStation, MealWorkcell } from "./kitchen/meal_workcell";
 import { type MovingFixtures, SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { GraspContacts, GRASP_SURFACE_TOLERANCE_M, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
@@ -654,6 +654,86 @@ function finishRecordedDrain(batch: KitchenMealService) {
   batch.pastaHotel.add(drain.pastaInPanKg - drain.retainedWaterKg + drain.oilInPanKg, drain.retainedWaterKg, 87);
   batch.lots["pasta-pan"].kg = batch.pastaHotel.contentsKg;
 }
+
+test("a stalled fingertip holds the pasta station only while the robot occupies its working area", async () => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
+  for (const atRange of [false, true]) {
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
+    cell.start("hybrid", "minestrone", batch);
+    finishRecordedDrain(batch);
+    const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+    controller.robots = [robot];
+    const {id} = robot, dock: [number, number] = [13.885539443, 8.633];
+    const [x, y, yaw] = atRange ? [dock[0], dock[1], 0] as const
+      : [9.923110651, 8.567371863, .490032890] as const;
+    robot.pose = {t: [x, y, 0], q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+    robot.yaw_rad = yaw;
+    const packet = controller.snapshot();
+    cadFleet.sync(packet.robots, id, null, false);
+    const pickup = {id: "pasta-pass", worker: id, station: "pasta", phase: "collect", progress: 0} as const;
+    batch.assignments.set(id, pickup);
+    cell["docks"].set(id, dock);
+    localProps.update(batch);
+    cell["claimedTarget"].set(id, localProps.targetFor(batch, pickup, new Vector3()));
+    contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map(), STEP_S, []);
+    const world = contacts.world, start = world.committedPose(id)!;
+    const index = "right.hand.index.pip", finger = start.links[index]!;
+    const skin = world.agentSolids(id).find(s => s.link === index && s.shape === 2)!.solid;
+    const witness = solidGap(skin, finger, {kind: "sphere", c: [finger.p[0], finger.p[1] + 2, finger.p[2]], r: 0}, null);
+    const forward = (point: Vec3, distance: number): Vec3 =>
+      [point[0] - distance*witness.n[0], point[1] - distance*witness.n[1], point[2] - distance*witness.n[2]];
+    // A fixed, millimetre-radius probe at the real fingertip's leading surface.
+    // Translating the entire assembled robot preserves every inter-link distance.
+    const probe = atRange ? "pickup-test-range-stop" : "pickup-test-aisle-stop";
+    world.addFixture(probe, [{shape: {kind: "sphere", c: forward(witness.pa, .001 + .25*world.skin), r: .001}}]);
+    const motion = (from: RigidPose) => ({from, to: {p: forward(from.p, .012), q: from.q}});
+    contacts.last = world.resolve([{id, root: motion(start.root),
+      links: Object.fromEntries(Object.entries(start.links).map(([link, pose]) => [link, motion(pose)]))}]);
+    const blocked = contacts.last.agents.get(id)!;
+    expect(blocked.fraction).toBeLessThan(.02);
+    expect(blocked.contacts.some(c => c.a.link?.includes("hand") && c.b.fixture === probe)).toBe(true);
+    const members = cell["workers"](packet).filter(w => w.id === id || w.id === "chef-prep");
+    for (let step = 0; step < 241; step++) cell["clearBlockedPickups"](batch, members, packet, STEP_S);
+    expect(batch.pickupHandoffs).toHaveLength(1);
+    expect(members.find(w => w.id === id)?.available).toBe(false);
+    expect(cell["releasing"].get(id)).toMatchObject({unheld: true, clearOfStation: !atRange, object: "pasta-pan"});
+    cell.beforeStep(STEP_S, packet);
+    expect([...batch.assignments.values()].some(a => a.id === "pasta-pass" && a.worker !== id)).toBe(!atRange);
+    const cook = members.find(w => w.id === "chef-prep")!;
+    const traffic = cell["traffic"]!;
+    expect(traffic.plan(cook.id, cook.position, dock, stations.pasta.yaw).waitFor === id).toBe(atRange);
+    if (!atRange) {
+      const retreat = cell["releasing"].get(id)!.target!;
+      expect(traffic.plan(cook.id, cook.position, [retreat.x,-retreat.z]).waitFor).toBe(id);
+    }
+    expect(batch.lots["pasta-pan"]).toMatchObject({at: "pasta", holder: null});
+    expect(batch.lots["pasta-pan"].kg).toBeCloseTo(1.790408291, 8);
+    expect(world.restingSupport("pasta-pan", null, "fx_" + stations.pasta.fixture.replaceAll("-", "_"), .00001, .99)).not.toBeNull();
+  }
+}, 30000);
+
+test("a fingertip or the overhang of a carried load can occupy a dock while the chassis is clear", () => {
+  const world = new SpatialContactWorld(), id = "carrier";
+  world.registerAgent({id, kind: "robot", links: [
+    {id: "chassis", shapes: [{kind: "box", c: [0, 0, 0], half: [.18, .25, .35]}]},
+    {id: "finger", shapes: [{kind: "sphere", c: [0, 0, 0], r: .012}]},
+  ]});
+  const root = planarPose(1.3, 0, 0, .9), stand: [number, number] = [2.05, 0];
+  const station = {fixture: "range", approach: stand, work: [2.7, 0, .9] as Vec3, yaw: 0};
+  const fixture = {id: "range", min_m: [2.6, -.6, 0] as Vec3, max_m: [3.6, .6, .9] as Vec3};
+  const still = (pose: RigidPose) => ({from: pose, to: pose});
+  const clear = (fingerX: number, withLoad: boolean) => {
+    const finger = planarPose(fingerX, 0, 0, .9);
+    world.setAgentPose(id, root, {chassis: root, finger});
+    const carried = withLoad ? {"long tray": {...still(planarPose(1.5, 0, 0, .9)),
+      shapes: [{kind: "box" as const, c: [0, 0, 0] as Vec3, half: [.25, .10, .025] as Vec3}]}} : undefined;
+    const accepted = world.resolve([{id, root: still(root), links: {chassis: still(root), finger: still(finger)}, carried}]).agents.get(id)!;
+    return clearOfPickupStation(world, accepted, station, fixture, stand, {halfX: .34, halfY: .34}, .04);
+  };
+  expect(clear(1.56, false)).toBe(true);
+  expect(clear(1.72, false)).toBe(false);
+  expect(clear(1.56, true)).toBe(false);
+});
 
 async function pickUpSupportedPasta(parkBeansAtRange = false) {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();

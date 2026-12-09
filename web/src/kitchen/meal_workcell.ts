@@ -25,6 +25,7 @@ import {
   KitchenMealService,
   minestroneIngredients,
   type MealAssignment,
+  type MealDock,
   type MealMenu,
   type MealStations,
   mealStations,
@@ -47,7 +48,7 @@ import {
 } from "./meal_traffic";
 import { ServiceContacts } from "./meal_contacts";
 import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M } from "./meal_grasp_contacts";
-import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix } from "./spatial_contacts";
+import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix, type AgentResolution, type SpatialContactWorld } from "./spatial_contacts";
 import { coldPickupStance } from "./cold_room_walls";
 import { VEGETABLE_POUR_COOK_STANCE, type VegetableTransfer } from "./meal_pour";
 import { MealProps } from "./meal_props";
@@ -145,6 +146,33 @@ export function sideGripCarry(person: StaffFrame, footprint: FloorPoint[], cente
     Math.max(forward(v.p0[0], v.p0[1]), forward(v.p1[0], v.p1[1])) + v.radius_m));
   return {pinch_ahead_m: front + pinch - rear + CARRY_CHEST_CLEARANCE_M,
     center_from_pinch_m: forward(center[0], center[1]) - pinch};
+}
+
+/** Prove that the withdrawing robot and anything it carries are across a separating floor axis
+ * from both the surveyed fixture and the space a worker needs to stand and reach its pickup. */
+export function clearOfPickupStation(world: SpatialContactWorld, accepted: AgentResolution,
+  station: MealDock, fixture: KitchenAabb | undefined, dock: FloorPoint | undefined,
+  operator: {halfX: number; halfY: number}, withdrawalM: number): boolean {
+  if (!fixture || !dock) return false;
+  const occupied: FloorPoint[] = [];
+  for (const id of [accepted.id, ...Object.keys(accepted.carried)]) {
+    const pose = world.committedPose(id);
+    if (!pose) return false;
+    const solids = world.agentSolids(id);
+    if (!solids.length || solids.some(s => !pose.links[s.link])) return false;
+    const footprint = solidsFootprint(solids.map(s => ({shape: s.solid, pose: pose.links[s.link]!})));
+    occupied.push(...footprint);
+  }
+  if (!occupied.length) return false;
+  for (const axis of [0, 1] as const) {
+    const radius = axis === 0 ? operator.halfX : operator.halfY;
+    const front = Math.min(station.approach[axis], dock[axis]) - radius;
+    const back = Math.max(station.approach[axis], dock[axis]) + radius;
+    const min = Math.min(fixture.min_m[axis], station.work[axis], front) - withdrawalM;
+    const max = Math.max(fixture.max_m[axis], station.work[axis], back) + withdrawalM;
+    if (occupied.every(p => p[axis] < min) || occupied.every(p => p[axis] > max)) return true;
+  }
+  return false;
 }
 
 export async function createMealWorkcell(options: WorkcellOptions) {
@@ -2029,19 +2057,39 @@ export class MealWorkcell {
       const seconds = prior?.job === a.id && prior.fixture === fixture ? prior.seconds + dt : dt;
       this.blockedPickups.set(id, { job: a.id, fixture, seconds });
       if (seconds < 8 || !this.palm(id, this.at) || !batch.passBlockedPickup(id, fixture, members)) continue;
-      // Open the unloaded hand along the measured normal before clearing the station.
+      // Open the unloaded hand along the measured normal. A strike out in the aisle
+      // reserves the withdrawing robot, but a clear source is available to its replacement.
       const [nx, ny, nz] = strike.normal, pose = robot.pose_blender_m;
       const normal = new Vector3(nx, nz, -ny);
       const offset = new Vector3(-0.12 * Math.cos(pose.yaw), 0.025, 0.12 * Math.sin(pose.yaw));
       offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
+      const station = this.stations[a.station];
+      const fixtureBox = this.options.controller.map.static_aabbs.find(box => box.id === station.fixture);
+      const operator = {halfX: COOK_SWING_CLEARANCE_M, halfY: COOK_SWING_CLEARANCE_M};
+      for (const worker of members) {
+        const body = worker.archetype && ARCHETYPE_CATALOG[worker.archetype];
+        if (!body) continue;
+        const size = dockedChassisFootprint(station.yaw, body);
+        operator.halfX = Math.max(operator.halfX, size.halfX);
+        operator.halfY = Math.max(operator.halfY, size.halfY);
+      }
+      const member = members.find(w => w.id === id);
+      if (member) member.available = false;
+      const target = this.at.clone().add(offset);
+      // Traffic protects the floor between this hand and its current target.
+      // Replace the old source reach as soon as the hand begins withdrawing.
+      this.claimedTarget.set(id, target);
+      this.intermediate.delete(id);
       this.releasing.set(id, {
         job: a.id,
         station: a.station,
         object: cargo,
         unheld: true,
+        clearOfStation: clearOfPickupStation(this.contacts.world, resolved, station, fixtureBox,
+          this.docks.get(id), operator, offset.length()),
         stance: [pose.x, pose.y],
         yaw: pose.yaw,
-        target: this.at.clone().add(offset),
+        target,
       });
       this.options.controller.setTaskPath(id, [[pose.x, pose.y, 0]], "Withdraw from blocked pickup", {
         yaw: pose.yaw,

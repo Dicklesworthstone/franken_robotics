@@ -41,7 +41,26 @@ intuition.
 
 **This project is building its first milestone.** This repository holds the M0 foundation code, [plan v1.0](#the-plan-v10),
 the editions it was made from, the multi-model research rounds and reviews behind it, and a reproduction bundle for the
-planning experiments. No robot has been simulated yet. Read [Honest status](#honest-status) first.
+planning experiments. The kitchen demo runs today. The [milestone status](#honest-status) tracks the formal gates.
+
+## Run the commissary kitchen
+
+Watch two cooks, Optimus Gen 2, a Unitree G1 and an arm-equipped quadruped prepare family-style minestrone.
+Click a robot and choose **Eye POV** to look through its camera. The hosted demo uses a browser vision heuristic.
+[Open the kitchen](https://frankenrobotics.com/kitchen/).
+
+To run the trained BADAS 3.0 checkpoint on an Apple Silicon Mac, start from the repository root with Bun and Node.js 20 or newer installed.
+
+```sh
+(cd web && bun install --frozen-lockfile)
+tools/kitchen_demo/run_demo.sh --robot optimus
+```
+
+By default the launcher uses the MPS-capable Python at `../badas3/.venv/bin/python` and the `empiricearth/badas-3.0@3.10.0`
+checkpoint at `/Volumes/SANDISK_SSD/scratch/badas3-3.10.0`. Set `BADAS3_PYTHON` and `BADAS3_MODEL` if yours are
+elsewhere. Each robot sends 16 camera frames per clip at 8 Hz of simulation time. Select a robot to see its predicted
+trajectories and the **Applied** readout, which identifies the camera frame and the first control tick that used its
+prediction. Add `--wm-mode synthetic` to exercise the same camera protocol with generated predictions. [Kitchen setup and controls](web/README.md#run-the-kitchen-with-badas).
 
 ---
 
@@ -76,13 +95,13 @@ below cites plan v1.0.
 |---|---|
 | Is there a design? | **Yes.** [Plan v1.0](COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md) has 47 chapters and Appendices A to O in 36,990 lines, about 638,800 words. It was assembled at 00:17 EST on 2026-11-22 and replaces v0.2. At 3.9 MB it is too large for GitHub to display; [read it by part](#read-it-by-part) |
 | Is there a studio implementation? | **Partial M0 scaffolding; 0 gates passed.** Eighteen crates and the `frob` CLI skeleton exist in `crates/`, including `frob-weights` (`WP-82`) and `frob-worldmodel` (`WP-83`) M0 foundations. Full robot simulation, GPU rollout, and training remain unpassed (`registries/gates.toml`). |
-| Can I run anything? | **Workspace checks, unit/fuzz tests, E2E scripts, and M0 `frob` verbs (`doctor`, `capabilities`, `schema`, `weights.*`, `wm.*`). No full robot simulation gate has passed yet.** In the workspace, `cargo xtask <check>` runs the six workspace checks, `cargo test` runs crate suites, and `scripts/e2e/run-all.sh` runs end-to-end scripts. [`planning/astra-10x-reproduction.zip`](planning/astra-10x-reproduction.zip) re-checks Astra's analytic and pilot results; [`planning/verify_plan_math.py`](planning/verify_plan_math.py) re-checks Neon's arithmetic and cross-references. See [Planning experiments](#planning-experiments-already-computed) |
-| Has anything been measured? | **Planning experiments have run on the target hardware.** Astra §11.6 classified points on a docking boundary on the M5 Ultra and on both RTX 4090s; exact integer arithmetic on the CPU had the lowest end-to-end time on both hosts. Astra also ran normalization arithmetic (§11.2) and a sampled slider with three physics updates (§9.1) on those GPUs. Round-2 evidence packs also timed CPU MuJoCo on the M5 Ultra, under background load, to size the referee. No FrankenRobotics physics step, environment step or training run has been measured, and neither round ran an incumbent training loop |
+| Can I run anything? | **Yes.** [Run the commissary kitchen](#run-the-commissary-kitchen) to watch a shift or inspect a robot’s camera. The workspace also provides M0 `frob` verbs (`doctor`, `capabilities`, `schema`, `weights.*`, `wm.*`), six checks via `cargo xtask <check>`, crate unit and fuzz tests, and end-to-end scripts. Run `cargo test` for the crate suites and `scripts/e2e/run-all.sh` for the end-to-end scripts. [`planning/astra-10x-reproduction.zip`](planning/astra-10x-reproduction.zip) re-checks Astra's analytic and pilot results; [`planning/verify_plan_math.py`](planning/verify_plan_math.py) re-checks Neon's arithmetic and cross-references. See [Planning experiments](#planning-experiments-already-computed) |
+| Has anything been measured? | The kitchen reports elapsed simulation time, onboard camera exposures and applied control ticks during a live shift. **Planning experiments have also run on the target hardware.** Astra §11.6 classified points on a docking boundary on the M5 Ultra and on both RTX 4090s; exact integer arithmetic on the CPU had the lowest end-to-end time on both hosts. Astra also ran normalization arithmetic (§11.2) and a sampled slider with three physics updates (§9.1) on those GPUs. Round-2 evidence packs timed CPU MuJoCo on the M5 Ultra, under background load, to size the referee. Neither planning round ran an incumbent training loop |
 | Has v1.0 been reviewed? | **Its chapters have; its last insertions have not.** A mathematical review (26 findings) and a coherence review (44) were applied, and three completeness audits checked it against its sources. The 66 subsections those audits inserted, about 3,200 lines, "have had no independent review" (Appendix K.5). Round 2 tested the hypotheses behind it on paper, and two other model families challenged the verdicts. No review has come from outside the program |
 | Which plan is canonical? | **v1.0.** It absorbs the [Astra edition](COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__ASTRA.md) as of `47e8e89` and [Neon v2.0](COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS__NEON.md) as of `1f5703d`, the current text of both, and keeps v0.2's names. v0.2 is kept as [a backup](planning/fable/blend/PLAN_v0.2_BACKUP.md). See [Where v1.0 came from](#where-v10-came-from) |
 | Public or private, and which license? | Public, under the suite's MIT license with the OpenAI/Anthropic rider. v1.0 still prints this as an open question whose default is "Private" (OPEN-PROG-1) |
 | Anything decided since v1.0 was assembled? | **Yes, and the plan text does not say it yet.** An owner ruling of 2026-11-22, recorded as [Revision 2](planning/fable/blend/REVISION_2.md), says every sibling project is the owner's: a mismatch is fixed in the sibling instead of worked around, one Rust toolchain covers the whole build, and `frob-mcp` is built in the core graph. Where v1.0 says siblings are read-only or puts the MCP server behind a process boundary, Revision 2 governs |
-| What happens next? | The rest of M0 (§43). The first runnable result is `sim.run --tier referee` on the built-in G1 model (BD-024), which needs the referee dynamics over FrankenSim (BD-007), the ledger (BD-009) and the `frob` command (BD-022). M0 also holds the CUDA and Metal kernel backends, the incumbent audit and phase ledger (§39) and the paper-scale pilots that fund Frontier and Moonshot work (§0.7). The conversion to Beads (§45) is done |
+| What happens next? | The rest of M0 (§43). The first referee-tier milestone calls for `sim.run --tier referee` on the built-in G1 model (BD-024), which needs the referee dynamics over FrankenSim (BD-007), the ledger (BD-009) and the `frob` command (BD-022). M0 also holds the CUDA and Metal kernel backends, the incumbent audit and phase ledger (§39) and the paper-scale pilots that fund Frontier and Moonshot work (§0.7). The conversion to Beads (§45) is done |
 
 The plan is written to be falsifiable. Each bet names the measurement that would kill it, and each kill
 gate names its fallback before any code exists ([Gates and kill gates](#gates-and-kill-gates)). For Spark's

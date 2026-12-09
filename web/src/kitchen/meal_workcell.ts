@@ -270,6 +270,7 @@ export class MealWorkcell {
       parking?: {corner: FloorPoint; bay: FloorPoint; turnRadius: number};
       rackPassage?: [FloorPoint, FloorPoint];
       clearOfStation?: boolean;
+      blockedByOwnArm?: boolean;
       clearFinger?: Vector3;
       leftTarget?: Vector3;
       wristAtRelease?: Quaternion;
@@ -1248,7 +1249,14 @@ export class MealWorkcell {
     // Withdraw both pads before the first step raises the chassis. At the sink
     // the wrist also needs to clear the rim and faucet before backing up.
     if (!opened || release.clearFinger) return true;
-    if (paddle) {
+    // A shoulder can stop an empty arm well before its pads reach the pickup.
+    // Back out at the accepted joint angles when every solid of the open robot
+    // is already clear of the registered vessel. The station stays reserved.
+    if (release.blockedByOwnArm) {
+      const world = this.contacts.world;
+      if (!world.committedPose(release.object) ||
+        world.gapsBetween({agent: worker.id}, {agent: release.object}, openWidth).length) return true;
+    } else if (paddle) {
       // The fingers already have their open working aperture. Unload the spring,
       // then back the chassis only after every solid clears both paddle and pipe.
       const all = { agent: worker.id };
@@ -1347,7 +1355,7 @@ export class MealWorkcell {
           ? Math.atan2(release.stance[1] - exit[1], release.stance[0] - exit[0]) : release.yaw;
         this.options.controller.setTaskPath(worker.id, path.map(([x,y]): Vec3 => [x,y,0]), "Clear the work surface", {
           yaw,
-          faceDockOnApproach: Boolean(egress || parking) || valvePalm,
+          faceDockOnApproach: Boolean(egress || parking || release.blockedByOwnArm) || valvePalm,
           toleranceM: 0.035,
         });
       }
@@ -2239,16 +2247,20 @@ export class MealWorkcell {
       const resolved = this.contacts.last?.agents.get(id);
       const strike = a?.phase === "collect" && cargo && !batch.lots[cargo].holder &&
         !this.ready.get(id) && resolved && resolved.fraction < 0.02 &&
-        resolved.contacts.find((c) =>
-          c.a.agent === id && c.b.fixture &&
-          /hand|finger|index|middle|thumb|jaw|gripper|wrist/i.test(c.a.link ?? "") &&
-          !c.compliant && c.b.fixture !== "vessel:" + cargo
-        );
-      if (!strike || !a || !cargo || !strike.b.fixture) {
+        resolved.contacts.find(c => {
+          if (c.a.agent !== id || c.compliant) return false;
+          if (c.b.fixture) return c.b.fixture !== "vessel:" + cargo &&
+            /hand|finger|index|middle|thumb|jaw|gripper|wrist/i.test(c.a.link ?? "");
+          return c.b.agent === id && this.claimedTarget.has(id) && this.options.controller.isTaskDocked(id) &&
+            !Object.keys(resolved.carried).length && [c.a.link, c.b.link].some(link =>
+              /shoulder|upper[._]arm|elbow|forearm|wrist|hand|finger|gripper|jaw/i.test(link ?? ""));
+        });
+      if (!strike || !a || !cargo) {
         this.blockedPickups.delete(id);
         continue;
       }
-      const prior = this.blockedPickups.get(id), fixture = strike.b.fixture;
+      const prior = this.blockedPickups.get(id);
+      const fixture = strike.b.fixture ?? `self:${strike.a.link}/${strike.a.shape}:${strike.b.link}/${strike.b.shape}`;
       const seconds = prior?.job === a.id && prior.fixture === fixture ? prior.seconds + dt : dt;
       this.blockedPickups.set(id, { job: a.id, fixture, seconds });
       if (seconds < 8 || !this.palm(id, this.at) || !batch.passBlockedPickup(id, fixture, members)) continue;
@@ -2257,7 +2269,9 @@ export class MealWorkcell {
       const [nx, ny, nz] = strike.normal, pose = robot.pose_blender_m;
       const normal = new Vector3(nx, nz, -ny);
       const offset = new Vector3(-0.12 * Math.cos(pose.yaw), 0.025, 0.12 * Math.sin(pose.yaw));
-      offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
+      // Fixture normals point off the external surface. A self-contact normal is
+      // internal to this robot; the empty hand should back away from the shelf.
+      if (strike.b.fixture) offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
       const station = this.stations[a.station];
       const fixtureBox = this.options.controller.map.static_aabbs.find(box => box.id === station.fixture);
       const operator = {halfX: COOK_SWING_CLEARANCE_M, halfY: COOK_SWING_CLEARANCE_M};
@@ -2280,6 +2294,7 @@ export class MealWorkcell {
         station: a.station,
         object: cargo,
         unheld: true,
+        blockedByOwnArm: !strike.b.fixture,
         clearOfStation: clearOfPickupStation(this.contacts.world, resolved, station, fixtureBox,
           this.docks.get(id), operator, offset.length()),
         stance: [pose.x, pose.y],
@@ -2399,7 +2414,7 @@ export class MealWorkcell {
         if (withdraw.loadUpInWrist) cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds);
         continue;
       }
-      if (releasing?.exit && (releasing.job === "wash" || releasing.job === "produce" && releasing.station === "sink" ||
+      if (releasing?.exit && (releasing.blockedByOwnArm || releasing.job === "wash" || releasing.job === "produce" && releasing.station === "sink" ||
           r.archetype_id === "optimus" && releasing.object === "pasta-pan" ||
           r.archetype_id === "optimus" && releasing.job === "board" && releasing.station === "board")) continue;
       const release = releasing?.retreatLocal && vis

@@ -755,6 +755,111 @@ function finishRecordedDrain(batch: KitchenMealService) {
   batch.lots["pasta-pan"].kg = batch.pastaHotel.contentsKg;
 }
 
+test("a docked empty arm gives up the cooler only after its shoulder has physically stopped the pickup", async () => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell(true);
+  const batch = new KitchenMealService(stations, lab, "hybrid", "soup-and-broccoli");
+  cell.start("hybrid", "soup-and-broccoli", batch);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!, id = robot.id;
+  const dock: [number, number] = [5.294369562, 2.469496692], yaw = -3.140687721;
+  robot.pose = {t: [...dock, 0], q: [0, 0, Math.sin(yaw/2), Math.cos(yaw/2)]};
+  robot.yaw_rad = yaw;
+  const packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  const job = {id: "lemon-wash", worker: id, phase: "collect", progress: 0, station: "cooler"} as const;
+  batch.assignments.set(id, job);
+  cell["docks"].set(id, dock);
+  localProps.update(batch);
+  cell["claimedTarget"].set(id, localProps.targetFor(batch, job, new Vector3()));
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map(), STEP_S, ["walkin_door"]);
+
+  // First inward motor proposal from the raw 27-job shift at 3690.4 s. Replay the two
+  // actual rigid CAD links, including the shape indices of the colliding surfaces.
+  const waist = "waist.pitch", shoulder = "left.shoulder.roll";
+  const links: AgentProposal["links"] = {
+    [waist]: {
+      from: {p:[5.294417914,2.475381634,1.066098343],q:[-.070819875,.703599608,.703567908,.070173610]},
+      to: {p:[5.294409014,2.475379116,1.066099036],q:[-.077296790,.702908612,.702900513,.076652193]},
+    },
+    [shoulder]: {
+      from: {p:[5.230131996,2.260366608,1.384666796],q:[-.090245778,.676715266,.725905911,.083503037]},
+      to: {p:[5.224266135,2.260350654,1.383420226],q:[-.096169548,.665462457,.735145790,.086439595]},
+    },
+  };
+  const replay = new SpatialContactWorld(), verts = makers.optimus!(false).links;
+  replay.registerAgent({id,kind:"robot",links:[waist,shoulder].map(name =>
+    ({id:name,shapes:bodyLinkShapes(verts.find(link=>link.name===name)!)}))});
+  const root = planarPose(dock[0], dock[1], yaw);
+  replay.setAgentPose(id, root, {[waist]:links[waist]!.from,[shoulder]:links[shoulder]!.from});
+  const propose = () => replay.resolve([{id,root:{from:root,to:root},links}]);
+  const first = propose().agents.get(id)!;
+  expect(first.fraction).toBeGreaterThan(0);
+  expect(first.fraction).toBeLessThan(1);
+  for (const name of [waist,shoulder]) links[name]!.from = first.links[name]!;
+  contacts.last = propose();
+  const stopped = contacts.last.agents.get(id)!;
+  expect(stopped.fraction).toBeLessThan(.02);
+  expect(stopped.contacts).toContainEqual(expect.objectContaining({
+    a:expect.objectContaining({agent:id,link:waist,shape:26}),
+    b:expect.objectContaining({agent:id,link:shoulder,shape:0}),
+  }));
+
+  const members = cell["workers"](packet).filter(w=>w.id===id||w.id==="chef-line");
+  const observe = (n: number, available = members) => {
+    for (let i=0;i<n;i++) cell["clearBlockedPickups"](batch,available,packet,STEP_S);
+  };
+  controller.setTaskPath(id, [[dock[0]+1,dock[1],0]], "Cross the aisle");
+  observe(241);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  controller.setTaskPath(id, [[...dock,0]], "Pick up the lemons", {yaw,toleranceM:.035});
+  robot.task!.holding = true;
+  expect(controller.isTaskDocked(id)).toBe(true);
+  batch.lots["side-lemons"].holder = id;
+  observe(241);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  batch.lots["side-lemons"].holder = null;
+  observe(150);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  observe(100, members.filter(w=>w.id===id));
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  observe(1);
+  expect(batch.pickupHandoffs).toEqual([expect.objectContaining({
+    job:"lemon-wash",worker:id,fixture:"self:waist.pitch/26:left.shoulder.roll/0",
+  })]);
+  expect(batch.lots["side-lemons"].holder).toBeNull();
+  const release = cell["releasing"].get(id)!;
+  expect(release).toMatchObject({blockedByOwnArm:true,unheld:true,clearOfStation:false});
+  const worker = members.find(w=>w.id===id)!, wrist = new Vector3(), attitude = new Quaternion();
+  expect(cadFleet.readToolFrame(id, wrist, attitude)).toBe(true);
+  const hold = wrist.clone();
+  for (let i=0;i<100 && !cadFleet.workContactReached(id,wrist,.055);i++) {
+    cadFleet.setWorkTarget(id, hold, .055, STEP_S);
+    cadFleet.readToolFrame(id, wrist, attitude);
+  }
+  expect(cadFleet.workContactReached(id,wrist,.055)).toBe(true);
+  expect(wrist.distanceTo(release.target!)).toBeGreaterThan(.03);
+  contacts.resolve(cadFleet,packet,packet,[],()=>{},localProps.physical(batch),new Map(),STEP_S,["walkin_door"]);
+  const world = contacts.world, caddy = world.committedPose("side-lemons")!.root;
+  const handle = localProps.cargoGripWorld("side-lemons", new Vector3(), worker.role)!;
+  const near: RigidPose = {q:caddy.q,p:[
+    caddy.p[0]+wrist.x-handle.x,caddy.p[1]-wrist.z+handle.z,caddy.p[2]+wrist.y-handle.y,
+  ]};
+  // An open aperture by itself cannot clear a caddy still between the pads.
+  world.detachVessel("side-lemons",near);
+  const clearance = () => world.gapsBetween({agent:id},{agent:"side-lemons"},.055);
+  expect(clearance().length).toBeGreaterThan(0);
+  const priorTarget = release.target;
+  release.target = wrist.clone();
+  cell["releasingHandle"](worker);
+  expect(release.exit).toBeUndefined();
+  release.target = priorTarget;
+  world.detachVessel("side-lemons",caddy);
+  expect(clearance()).toHaveLength(0);
+  cell["releasingHandle"](worker);
+  expect(release.exit?.[0]).toBeGreaterThan(dock[0]+.25);
+  expect(release.clearOfStation).toBe(false);
+  cell.dispose();
+});
+
 test("a stalled fingertip holds the pasta station only while the robot occupies its working area", async () => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
   for (const atRange of [false, true]) {

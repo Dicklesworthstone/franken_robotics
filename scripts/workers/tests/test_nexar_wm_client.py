@@ -401,6 +401,39 @@ class WorkerClientTests(ClientTestCase):
                 self.fail("worker descendant remained alive after process-group teardown")
             time.sleep(0.01)
 
+    def test_exited_worker_with_sigterm_ignoring_descendant_is_reaped_cleanly(self):
+        client = self.fault_client("""
+            receive()
+            child = subprocess.Popen(
+                [sys.executable, '-c',
+                 'import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)'],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            (scratch / 'descendant.pid').write_text(str(child.pid))
+            sys.stdout.buffer.write(b'\\x05')
+            sys.stdout.buffer.flush()
+        """)
+        with client, self.assertRaises(CLIENT.ClientError):
+            client.request("describe", "exited-with-descendant")
+        self.assert_stopped(client)
+        descendant = int((self.scratch / "descendant.pid").read_text())
+        proc_stat = Path(f"/proc/{descendant}/stat")
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                state = proc_stat.read_text().split(") ", 1)[1][0]
+            except FileNotFoundError:
+                try:
+                    os.kill(descendant, 0)
+                except ProcessLookupError:
+                    break
+            else:
+                if state == "Z":
+                    break
+            if time.monotonic() >= deadline:
+                self.fail("worker descendant survived after parent exited and client tore down group")
+            time.sleep(0.01)
+
     def test_inventory_preflight_rejects_unsafe_duplicate_and_excessive_outputs(self):
         good = {"name": "out.npy", "bytes": 128, "blake3": "0" * 64}
         cases = [

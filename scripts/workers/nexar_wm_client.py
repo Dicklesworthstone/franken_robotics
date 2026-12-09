@@ -682,18 +682,12 @@ class WorkerClient:
                         pass
                 # Address the group even when the direct child has exited: its
                 # descendants may still hold inherited stdout/stderr open.
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+                self._signal_group(proc, signal.SIGTERM)
                 try:
                     proc.wait(timeout=0.25)
                 except subprocess.TimeoutExpired:
                     pass
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                self._signal_group(proc, signal.SIGKILL)
                 proc.wait(timeout=2.0)
         finally:
             if proc is not None:
@@ -701,6 +695,23 @@ class WorkerClient:
                     if pipe is not None:
                         pipe.close()
             os.close(self._scratch_fd)
+
+    @staticmethod
+    def _signal_group(proc, sig):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            # On BSD/macOS, killpg(2) returns EPERM rather than ESRCH when
+            # every remaining member of the process group is exiting or a
+            # zombie awaiting reaping. Fall back to signaling the child
+            # directly only if it has not yet exited, preserving real EPERM.
+            if proc.poll() is None:
+                try:
+                    proc.send_signal(sig)
+                except ProcessLookupError:
+                    return
 
     def close(self):
         """Stop and reap the owned process group; safe to call more than once."""

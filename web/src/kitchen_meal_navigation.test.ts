@@ -15,7 +15,7 @@ import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } fr
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { SEPARATION_DOCK_M } from "./kitchen/meal_traffic";
-import { SpatialContactWorld, bodyLinkShapes, interpolatePose, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
+import { SpatialContactWorld, bodyLinkShapes, interpolatePose, poseFromThreeMatrix, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
@@ -369,7 +369,7 @@ function afterBoardTransfer() {
   return {fleet, r};
 }
 
-test("the empty Optimus reaches its yielding bay from the raw encoders without crossing its ankles", async () => {
+test("the empty Optimus reaches its yielding bay from the raw encoders without crossing its feet", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const contacts = new ServiceContacts(await fittedKitchen()), cad = new KitchenCadFleet();
   const drive = (keepHeading: boolean) => {
@@ -377,15 +377,35 @@ test("the empty Optimus reaches its yielding bay from the raw encoders without c
     const {fleet, r} = afterBoardTransfer();
     fleet.setTaskPath(r.id, [[9.35, 4.65, 0]], "Give way to chef-prep",
       {yaw: keepHeading ? r.yaw_rad : undefined, toleranceM: SEPARATION_DOCK_M});
-    let ankleHits = 0, peakEffort = 0, ticks = 0;
+    // Independently pose the ankle housing and opposite shoe from the commanded or admitted encoders.
+    const measured = new KitchenCadFleet();
+    measured.sync(fleet.snapshot().robots, r.id, null, false);
+    const links = measured.visuals.get(r.id)!.posed;
+    const ankle = links.find(p => p.link.name === "left.ankle.roll")!, toe = links.find(p => p.link.name === "right.toe")!;
+    const housing = bodyLinkShapes(ankle.link)[0]!, shoe = bodyLinkShapes(toe.link)[0]!;
+    const footGap = (packet: ReturnType<typeof fleet.snapshot>) => {
+      measured.sync(packet.robots, r.id, null, false);
+      measured.group.updateMatrixWorld(true);
+      return solidGap(housing, poseFromThreeMatrix(ankle.node.matrixWorld), shoe, poseFromThreeMatrix(toe.node.matrixWorld)).gap;
+    };
+    let selfStops = 0, footHolds = 0, maxHeldDemandGap = -Infinity, minAcceptedGap = Infinity;
+    let missAtHold: number | undefined, peakEffort = 0, ticks = 0;
     fleet.setMotionAcceptance((from, to) => {
       const admitted = contacts.patrol(cad, from, to), step = contacts.last!.agents.get(r.id)!;
-      if (step.fraction < 1 && step.contacts.some(c => c.a.agent === r.id && c.b.agent === r.id &&
-        c.a.link?.includes("ankle") && c.b.link?.includes("ankle"))) ankleHits++;
+      const self = step.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
+      if (step.fraction < 1 && self.length) selfStops++;
+      if (step.fraction === 0 && self.some(({a, b}) => a.shape === 0 && b.shape === 0 &&
+        (a.link === ankle.link.name && b.link === toe.link.name || a.link === toe.link.name && b.link === ankle.link.name))) {
+        footHolds++;
+        maxHeldDemandGap = Math.max(maxHeldDemandGap, footGap(to));
+        const pose = from.robots[0]!.pose_blender_m;
+        missAtHold ??= Math.hypot(pose.x - 9.35, pose.y - 4.65);
+      }
       return admitted;
     }, {coldRoomDoors: true});
     while (ticks < 210 && !fleet.isTaskDocked(r.id)) {
       const packet = fleet.step(1 / 30, idleCamera);
+      minAcceptedGap = Math.min(minAcceptedGap, footGap(packet));
       for (const a of packet.robots[0]!.mechanics.actuators) {
         const ratio = "force_n" in a ? a.force_n / a.max_force_n : a.torque_nm / a.max_torque_nm;
         peakEffort = Math.max(peakEffort, Math.abs(ratio));
@@ -395,14 +415,20 @@ test("the empty Optimus reaches its yielding bay from the raw encoders without c
     expect(fleet.snapshot().engine_backend).toBe("rust-wasm-delassus-frob-lie");
     expect(peakEffort).toBeGreaterThan(0);
     expect(peakEffort).toBeLessThanOrEqual(1 + 1e-9);
-    return {docked: fleet.isTaskDocked(r.id), ankleHits, ticks, miss: Math.hypot(r.pose.t[0] - 9.35, r.pose.t[1] - 4.65)};
+    return {docked: fleet.isTaskDocked(r.id), selfStops, footHolds, maxHeldDemandGap, minAcceptedGap, missAtHold,
+      ticks, miss: Math.hypot(r.pose.t[0] - 9.35, r.pose.t[1] - 4.65)};
   };
   const old = drive(true), alongRoute = drive(false);
   expect(old.docked).toBe(false);
-  expect(old.ankleHits).toBeGreaterThan(60);
-  expect(old.miss).toBeCloseTo(.34483, 3);
+  expect(old.footHolds).toBeGreaterThan(60);
+  expect(old.maxHeldDemandGap).toBeLessThan(-.002);
+  expect(old.minAcceptedGap).toBeGreaterThanOrEqual(0);
+  expect(old.minAcceptedGap).toBeLessThan(1e-6);
+  expect(old.miss).toBeGreaterThan(4 * SEPARATION_DOCK_M);
+  expect(old.miss).toBeCloseTo(old.missAtHold!, 8);
   expect(alongRoute.docked).toBe(true);
-  expect(alongRoute.ankleHits).toBe(0);
+  expect(alongRoute.selfStops).toBe(0);
+  expect(alongRoute.minAcceptedGap).toBeGreaterThan(.08);
   expect(alongRoute.ticks).toBeLessThan(120);
   expect(alongRoute.miss).toBeLessThan(SEPARATION_DOCK_M);
 }, 30_000);

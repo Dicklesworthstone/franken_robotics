@@ -7,11 +7,14 @@ use crate::ice::{IceMachine, commissary_cuber};
 use crate::rooms::{ColdInputs, ColdRoom, commissary_rooms, resolve};
 
 /// Values [`ColdTwin::step_room`] returns, in order.
-pub const ROOM_FIELDS: [&str; 17] = [
+pub const ROOM_FIELDS: [&str; 18] = [
     "air_k", "stock_core_min_k", "stock_core_max_k", "evaporator_w", "capacity_w", "compressor_on",
     "electric_w", "door_sensible_w", "door_latent_w", "door_frost_w", "envelope_w", "stock_w",
-    "frost_kg", "defrost", "warm_alarm", "door_alarm", "time_of_day_s",
+    "frost_kg", "defrost", "warm_alarm", "door_alarm", "time_of_day_s", "door_w",
 ];
+/// Values [`ColdTwin::room_books`] returns, in order.
+pub const BOOK_FIELDS: [&str; 7] =
+    ["gained_j", "removed_j", "to_stock_j", "stock_matter_j", "electric_j", "closure", "air0_k"];
 /// Values [`ColdTwin::step_ice`] returns, in order.
 pub const ICE_FIELDS: [&str; 9] = [
     "harvest_kg_s", "ice_kg", "running", "compressor_w", "electric_w", "rejected_w", "water_kg_s",
@@ -66,6 +69,10 @@ impl ColdTwin {
     #[must_use]
     pub fn ice_fields() -> Vec<String> {
         ICE_FIELDS.iter().map(|s| (*s).to_owned()).collect()
+    }
+    #[must_use]
+    pub fn book_fields() -> Vec<String> {
+        BOOK_FIELDS.iter().map(|s| (*s).to_owned()).collect()
     }
     #[must_use]
     pub fn chiller_fields() -> Vec<String> {
@@ -128,8 +135,20 @@ impl ColdTwin {
         Ok(vec![
             s.air_k, s.stock_core_min_k, s.stock_core_max_k, s.evaporator_w, s.capacity_w, s.compressor_on,
             s.electric_w, s.door_sensible_w, s.door_latent_w, s.door_frost_w, s.envelope_w, s.stock_w,
-            s.frost_kg, b(s.defrost), b(s.warm_alarm), b(s.door_alarm), r.time_of_day_s,
+            s.frost_kg, b(s.defrost), b(s.warm_alarm), b(s.door_alarm), r.time_of_day_s, s.door_w,
         ])
+    }
+
+    /// Room `i`'s books since it was built, [`BOOK_FIELDS`]: heat the air gained from outside (envelope,
+    /// door, fans, defrost heat and the crew's food) and the evaporator removed, heat given to the
+    /// stock and the stock's moisture enthalpy [J], electricity [J], the first-law closure (relative)
+    /// and the air's starting temperature [K].
+    ///
+    /// # Errors
+    /// No such room.
+    pub fn room_books(&self, i: u32) -> Result<Vec<f64>, JsError> {
+        let r = self.rooms.get(i as usize).ok_or_else(|| JsError::new(&format!("no cold room {i}")))?;
+        Ok(vec![r.gained_j, r.removed_j, r.to_stock_j, r.stock_matter_j, r.electric_j, r.closure(), r.air0_k()])
     }
 
     /// Step the ice machine by `dt_s` at condenser air `air_k` and inlet water `water_k`, the crew

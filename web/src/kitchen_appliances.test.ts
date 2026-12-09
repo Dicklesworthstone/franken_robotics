@@ -4,13 +4,17 @@ import { KitchenAppliances } from "./kitchen/appliances";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { LemonBroccoliSide } from "./kitchen/meal_side";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
-import { measureKitchenLab, Stockpot, withRangeBurners } from "./kitchen/meal_thermal";
+import { measureKitchenLab, Stockpot, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
+import type { ColdTwinBindings } from "./kitchen/cold_twin";
+import assembly from "../static/kitchen/assets/commissary_catering_3200.fsim.json";
 
 engine.initSync({
   module: await Bun.file(new URL("../static/kitchen/thermal/fs_kitchen_engine_bg.wasm", import.meta.url))
     .arrayBuffer(),
 });
-const lab = measureKitchenLab(engine);
+const cold = await import(new URL("../static/kitchen/twin/frob_kitchen_cold.js", import.meta.url).href);
+cold.initSync({ module: await Bun.file(new URL("../static/kitchen/twin/frob_kitchen_cold_bg.wasm", import.meta.url)).arrayBuffer() });
+const lab = withColdChain(measureKitchenLab(engine), cold as ColdTwinBindings);
 const native = await initKitchenWasm();
 const closed = { cooler: 0, freezer: 0, combi: 0, holding: 0 };
 
@@ -58,11 +62,15 @@ test("installed native range heads keep the same heat, water and firing at servi
   }
 });
 
-test("real commissary walk-ins respond independently to partial, full and sealed apertures and balance heat", () => {
+test("the commissary walk-ins are FrankenSim's cold rooms: partial, full and sealed doors, and closed books", () => {
   expect(typeof native?.kitchen_door_exchange).toBe("function");
   const doors = { ...closed }, plant = new KitchenAppliances(lab, () => doors);
-  expect(plant.cooler.airC).toBeCloseTo(3, 9);
-  expect(plant.freezer.airC).toBeCloseTo(-18, 9);
+  // FrankenSim resolves each room from the commissary's own walk-in record and starts it at that set point.
+  for (const [room, id] of [[plant.cooler, "walkin-cooler-14x16"], [plant.freezer, "walkin-freezer-10x14"]] as const) {
+    const record = assembly.walk_ins.find((w) => w.fixture_id === id)!;
+    expect(room.setpointC).toBeCloseTo(record.setpoint_k - 273.15, 9);
+    expect(room.airC).toBe(room.setpointC);
+  }
   const frozen = new LemonBroccoliSide(lab);
   plant.advance(0.25, frozen, 0);
   expect(plant.freezer.infiltrationW).toBe(0);
@@ -77,7 +85,10 @@ test("real commissary walk-ins respond independently to partial, full and sealed
   expect(plant.cooler.infiltrationW).toBe(0);
   for (let t = 0; t < 90; t++) plant.advance(1, frozen, 0);
   expect(frozen.temperatureC).toBeGreaterThan(-18);
-  expect(plant.freezer.doorMoistureKg).toBeGreaterThan(0);
+  // The doorway's moisture freezes on the freezer's coil; the cooler's stays clear.
+  expect(plant.freezer.frostKg).toBeGreaterThan(0);
+  expect(plant.cooler.frostKg).toBe(0);
+  expect(plant.freezer.airC).toBeGreaterThan(plant.freezer.setpointC);
   expect(plant.freezer.foodJ).toBeCloseTo(frozen.equipmentHeatJ, 8);
   doors.freezer = 0;
   doors.cooler = Math.PI / 2;
@@ -85,11 +96,15 @@ test("real commissary walk-ins respond independently to partial, full and sealed
   expect(plant.freezer.infiltrationW).toBe(0);
   expect(plant.cooler.infiltrationW).toBeGreaterThan(0);
   expect(plant.cooler.frostLoadW).toBe(0);
-  expect(plant.freezer.snapshot().capacityW).toBe(3800);
-  expect(plant.cooler.snapshot().capacityW).toBe(4200);
   for (const r of [plant.cooler.snapshot(), plant.freezer.snapshot()]) {
-    expect(Math.abs(r.storedJ - (r.doorJ + r.shellJ - r.coolingJ - r.foodJ))).toBeLessThan(1e-5);
+    expect(r.source).toBe("FrankenSim kitchen_cold");
+    // The evaporator's capacity is the refrigeration cycle's at the kitchen air, and it never takes more.
+    expect(r.capacityW).toBeGreaterThan(1000);
     expect(r.coolingW).toBeLessThanOrEqual(r.capacityW);
+    expect(r.coolingJ).toBeGreaterThan(0);
+    expect(r.electricJ).toBeGreaterThan(0);
+    // First law over air, structure and stock, as FrankenSim books it.
+    expect(r.closure).toBeLessThan(1e-9);
   }
 });
 
@@ -97,9 +112,9 @@ test("a tray keeps its temperature from cooler to prep and rinse and only debits
   const doors = { ...closed, cooler: 1.2 }, plant = new KitchenAppliances(lab, () => doors);
   const tray = { kg: 0.88, inCooler: true, washing: false };
   for (let t = 0; t < 90; t++) plant.advance(1, undefined, 0, tray);
-  const chilled = plant.produceC;
-  expect(chilled).toBeGreaterThan(3);
-  expect(plant.cooler.foodJ).toBeCloseTo((chilled - 3) * tray.kg * 3600, 7);
+  const chilled = plant.produceC, setpointC = plant.cooler.setpointC;
+  expect(chilled).toBeGreaterThan(setpointC);
+  expect(plant.cooler.foodJ).toBeCloseTo((chilled - setpointC) * tray.kg * 3600, 7);
   tray.inCooler = false;
   const withdrawn = plant.cooler.foodJ;
   plant.advance(1, undefined, 0, tray);

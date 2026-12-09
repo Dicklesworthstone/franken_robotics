@@ -2,6 +2,7 @@ import type * as KitchenLab from "../../static/kitchen/thermal/fs_kitchen_engine
 import assembly from "../../static/kitchen/assets/commissary_catering_3200.fsim.json";
 import { CarrotCutting } from "./meal_fracture";
 import { loadKitchenTwin, rangeBurnerInputW, stepPot, type KitchenTwinBindings, type KitchenTwinHandle, type PotContents, type PotStep } from "./appliance_twin";
+import { loadColdTwin, type ColdTwinBindings, type ColdTwinHandle } from "./cold_twin";
 
 type KettleSize = "20qt" | "8qt";
 type Setting = "off" | "boil" | "simmer" | "hold" | "pass" | "carried";
@@ -22,6 +23,9 @@ export interface KitchenMeasurements {
   cutReceipt: string;
   range?: Readonly<Record<KettleSize, RangeHead>>;
   createApplianceTwin?(): KitchenTwinHandle;
+  /** The cold chain's FrankenSim twins (`apps/kitchen_cold_wasm`) for one service shift, its rooms stocked at the
+   * shift's time of day [s]. */
+  createColdTwin?(timeOfDayS: number): ColdTwinHandle;
   /** A fresh knife and contact history for one service shift. Its material WASM state is lazy. */
   createCarrotCutting(): CarrotCutting;
 }
@@ -122,9 +126,16 @@ export function measureKitchenLab(lab: typeof KitchenLab, pressurePa = 101325): 
 
 export async function loadKitchenMeasurements() {
   const url = "/kitchen/thermal/fs_kitchen_engine.js";
-  const [bindings, twin]: [typeof KitchenLab, KitchenTwinBindings] = await Promise.all([import(url), loadKitchenTwin()]);
+  const [bindings, twin, cold]: [typeof KitchenLab, KitchenTwinBindings, ColdTwinBindings] =
+    await Promise.all([import(url), loadKitchenTwin(), loadColdTwin()]);
   await bindings.default();
-  return withRangeBurners(measureKitchenLab(bindings), twin);
+  return withColdChain(withRangeBurners(measureKitchenLab(bindings), twin), cold);
+}
+
+/** Give the measurements FrankenSim's cold chain: the walk-ins, reach-ins, ice machine and blast chiller. */
+export function withColdChain(measured: KitchenMeasurements, bindings: ColdTwinBindings): KitchenMeasurements {
+  // The rooms start stocked at their set points and the ice bin full from the night (the twin clamps to its bin).
+  return { ...measured, createColdTwin: (timeOfDayS) => new bindings.ColdTwin(true, timeOfDayS, Number.POSITIVE_INFINITY) };
 }
 
 /** Diameter and lid-seat height from FrankenSim's published 20 qt soup pot and 8 qt pasta pot. */

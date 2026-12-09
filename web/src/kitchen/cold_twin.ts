@@ -20,6 +20,7 @@
 export interface ColdTwinHandle {
   room_fixtures(): string[];
   room_spec(i: number): Float64Array;
+  room_books(i: number): Float64Array;
   step_room(
     i: number,
     dtS: number,
@@ -105,6 +106,8 @@ export interface ColdRoomStep {
   capacityW: number;
   compressorOn: number;
   electricW: number;
+  /** The door's whole exchange load on the air (sensible, latent and frost together). */
+  doorW: number;
   doorSensibleW: number;
   doorLatentW: number;
   doorFrostW: number;
@@ -134,6 +137,7 @@ export function stepColdRoom(twin: ColdTwinHandle, i: number, dtS: number, input
     capacityW: v[4]!,
     compressorOn: v[5]!,
     electricW: v[6]!,
+    doorW: v[17]!,
     doorSensibleW: v[7]!,
     doorLatentW: v[8]!,
     doorFrostW: v[9]!,
@@ -144,6 +148,32 @@ export function stepColdRoom(twin: ColdTwinHandle, i: number, dtS: number, input
     warmAlarm: v[14] === 1,
     doorAlarm: v[15] === 1,
     timeOfDayS: v[16]!,
+  };
+}
+
+/** A room's books since it was built: what its air gained from outside (envelope, door, fans, defrost heat, the
+ * crew's food) and its evaporator removed, heat given to the stock and the stock's moisture enthalpy [J],
+ * electricity [J], the first-law closure (relative) and the air's starting temperature [°C]. */
+export interface ColdRoomBooks {
+  gainedJ: number;
+  removedJ: number;
+  toStockJ: number;
+  stockMatterJ: number;
+  electricJ: number;
+  closure: number;
+  air0C: number;
+}
+
+export function coldRoomBooks(twin: ColdTwinHandle, i: number): ColdRoomBooks {
+  const v = twin.room_books(i);
+  return {
+    gainedJ: v[0]!,
+    removedJ: v[1]!,
+    toStockJ: v[2]!,
+    stockMatterJ: v[3]!,
+    electricJ: v[4]!,
+    closure: v[5]!,
+    air0C: v[6]! - kelvin,
   };
 }
 

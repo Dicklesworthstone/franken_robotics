@@ -242,16 +242,20 @@ pub fn walk_in_freezer() -> RoomSpec {
 
 /// A small hermetic R-290 cycle, the common charge of current self-contained reach-ins.
 /// Estimates: superheat, subcooling, condenser conductance, isentropic and motor efficiencies and
-/// clearance of a fractional-horsepower hermetic compressor; the displacement is sized at build
-/// so the compressor draws [`AddedFixture::compressor_w`].
-const fn r290(t_evap_k: f64, ua_cond_w_k: f64) -> CycleSpec {
+/// clearance of a fractional-horsepower hermetic compressor. The displacement is the one that makes
+/// the compressor draw [`AddedFixture::compressor_w`] at [`AddedFixture::sized_at_k`] in
+/// FrankenSim's cycle: found once by [`sized`] and pinned below, since each candidate is a full
+/// Peng–Robinson cycle solve the browser would otherwise repeat on every load. The test
+/// `pinned_reach_in_displacements_draw_their_nameplates` re-sizes them and fails, printing the new
+/// value, if FrankenSim's cycle ever moves them.
+const fn r290(t_evap_k: f64, ua_cond_w_k: f64, swept_m3_s: f64) -> CycleSpec {
     CycleSpec {
         refrigerant: "R290",
         t_evap_k,
         superheat_k: 6.0,
         subcooling_k: 3.0,
         ua_cond_w_k,
-        swept_m3_s: 1.0e-4,
+        swept_m3_s,
         eta_isentropic: 0.62,
         eta_motor: 0.82,
         clearance_ratio: 0.04,
@@ -295,7 +299,7 @@ pub fn reach_in_refrigerator() -> RoomSpec {
         defrost_minutes: 20.0,
         defrost_heater_w: 0.0,
         defrost_to_box: 0.0,
-        cycle: r290(263.15, 110.0),
+        cycle: r290(263.15, 110.0, REACH_IN_REFRIGERATOR_SWEPT_M3_S),
         stock: vec![
             StockSpec { class: "cheddar", card: "cheese-cheddar-aged", card_text: card!("cheese-cheddar-aged"), family: "plant-tissue", geometry: slab(0.18, 0.1), mass_kg: 25.0, packaging_r: Some(0.01) },
             StockSpec { class: "carrots", card: "carrot-raw", card_text: card!("carrot-raw"), family: "plant-tissue", geometry: FoodGeometry::Cylinder { radius_m: 0.015, length_m: 0.18 }, mass_kg: 35.0, packaging_r: None },
@@ -338,7 +342,7 @@ pub fn reach_in_freezer() -> RoomSpec {
         defrost_minutes: 20.0,
         defrost_heater_w: 400.0,
         defrost_to_box: 0.5,
-        cycle: r290(243.15, 130.0),
+        cycle: r290(243.15, 130.0, REACH_IN_FREEZER_SWEPT_M3_S),
         stock: vec![
             StockSpec { class: "fries", card: "potato-fry-shoestring-frozen", card_text: card!("potato-fry-shoestring-frozen"), family: "plant-tissue", geometry: slab(0.1, 0.12), mass_kg: 25.0, packaging_r: Some(0.2) },
             StockSpec { class: "shrimp", card: "shrimp-raw-peeled", card_text: card!("shrimp-raw-peeled"), family: "muscle", geometry: slab(0.05, 0.06), mass_kg: 15.0, packaging_r: Some(0.05) },
@@ -380,23 +384,54 @@ fn solve(model: &RefrigerantModelV1, c: &CycleSpec, t_amb_k: f64) -> Result<Clos
         .map_err(|e| format!("refrigeration cycle at {t_amb_k:.2} K: {e}"))
 }
 
+/// Relative draw error at which [`sized`] stops (a part in a billion of the nameplate).
+const SIZED_REL_TOL: f64 = 1.0e-9;
+
+/// The reach-ins' displacements [m^3/s], as [`sized`] finds them (see [`r290`]).
+const REACH_IN_REFRIGERATOR_SWEPT_M3_S: f64 = 6.487800075129753e-4;
+const REACH_IN_FREEZER_SWEPT_M3_S: f64 = 1.2712038710194931e-3;
+
 /// The cycle with its displacement sized so the compressor draws `target_w` at `t_amb_k`
 /// (the compressor's draw rises with displacement).
+///
+/// Each draw is a full Peng–Robinson closed-cycle solve, the twin's costliest call, so the root is
+/// bracketed in log-displacement and found by the Illinois variant of regula falsi (superlinear,
+/// about ten solves) rather than by bisection (eighty).
+#[cfg(test)]
 fn sized(model: &RefrigerantModelV1, c: CycleSpec, target_w: f64, t_amb_k: f64) -> Result<CycleSpec, String> {
-    let draw = |swept: f64| solve(model, &CycleSpec { swept_m3_s: swept, ..c }, t_amb_k).map(|s| s.w_comp_w);
-    let (mut lo, mut hi) = (1.0e-6, 1.0e-2);
-    if !(draw(lo)? < target_w && draw(hi)? > target_w) {
+    let excess = |log_swept: f64| {
+        solve(model, &CycleSpec { swept_m3_s: log_swept.exp(), ..c }, t_amb_k).map(|s| s.w_comp_w - target_w)
+    };
+    let (mut a, mut b) = (1.0e-6_f64.ln(), 1.0e-2_f64.ln());
+    let (mut fa, mut fb) = (excess(a)?, excess(b)?);
+    if !(fa < 0.0 && fb > 0.0) {
         return Err(format!("no displacement draws {target_w} W at {t_amb_k} K"));
     }
-    for _ in 0..80 {
-        let mid = (lo * hi).sqrt();
-        if draw(mid)? < target_w {
-            lo = mid;
+    // The side kept on the last step: the Illinois halving applies when the same end survives twice.
+    let mut kept = 0_i8;
+    for _ in 0..100 {
+        let x = (a * fb - b * fa) / (fb - fa);
+        let fx = excess(x)?;
+        if fx.abs() <= SIZED_REL_TOL * target_w || (b - a).abs() <= 1.0e-15 {
+            return Ok(CycleSpec { swept_m3_s: x.exp(), ..c });
+        }
+        if fx < 0.0 {
+            a = x;
+            fa = fx;
+            if kept == -1 {
+                fb *= 0.5;
+            }
+            kept = -1;
         } else {
-            hi = mid;
+            b = x;
+            fb = fx;
+            if kept == 1 {
+                fa *= 0.5;
+            }
+            kept = 1;
         }
     }
-    Ok(CycleSpec { swept_m3_s: (lo * hi).sqrt(), ..c })
+    Err(format!("displacement for {target_w} W at {t_amb_k} K did not converge"))
 }
 
 fn n(x: f64) -> JsonValue {
@@ -532,11 +567,15 @@ pub struct Resolved {
     pub model: RoomModel<'static>,
     pub cycle_model: RefrigerantModelV1,
     pub kitchen: Kitchen,
+    /// The cycle solved at the kitchen air (`duty_air_k`) while resolving, which a room's first
+    /// step at that condenser air would otherwise solve again.
+    pub duty_kitchen: ClosedCycleSummaryV1,
+    pub duty_air_k: f64,
 }
 
 /// Resolve `specs` through FrankenSim's `kitchen_run::cold_parts` and `kitchen_cold::room_model`.
-/// A reach-in's displacement is sized first, and its box carries the sized cycle's capacity at the
-/// kitchen air as its rated evaporator capacity.
+/// A reach-in's box carries its (pinned, nameplate-sized) cycle's capacity at the kitchen air as its
+/// rated evaporator capacity.
 ///
 /// # Errors
 /// FrankenSim refuses the request, a room or a cycle.
@@ -555,16 +594,15 @@ pub fn resolve(specs: Vec<RoomSpec>) -> Result<Vec<Resolved>, String> {
         }
     };
     let kitchen_air_k = amb("t_amb_k")?;
-    let mut specs = specs;
     let mut capacity = Vec::with_capacity(specs.len());
+    let mut duties = Vec::with_capacity(specs.len());
     let mut models = Vec::with_capacity(specs.len());
-    for r in &mut specs {
+    for r in &specs {
         let model = RefrigerantModelV1::for_species(species(r.cycle.refrigerant)?)
             .map_err(|e| format!("{}: refrigerant {}: {e}", r.room_id, r.cycle.refrigerant))?;
-        if let Some(a) = &r.added {
-            r.cycle = sized(&model, r.cycle, a.compressor_w, a.sized_at_k)?;
-        }
-        capacity.push(solve(&model, &r.cycle, kitchen_air_k)?.q_evap_w);
+        let duty = solve(&model, &r.cycle, kitchen_air_k)?;
+        capacity.push(duty.q_evap_w);
+        duties.push(duty);
         models.push(model);
     }
     let mut walk_in_doors = Vec::new();
@@ -612,9 +650,9 @@ pub fn resolve(specs: Vec<RoomSpec>) -> Result<Vec<Resolved>, String> {
         slab_k: assembly.shell.slab_temp_k,
     };
     let mut out = Vec::with_capacity(specs.len());
-    for (spec, cycle_model) in specs.into_iter().zip(models) {
+    for ((spec, cycle_model), duty_kitchen) in specs.into_iter().zip(models).zip(duties) {
         let model = room_model(top.get("operation"), &assembly, &doors, None, dir, spec.room_id)?;
-        out.push(Resolved { spec, model, cycle_model, kitchen });
+        out.push(Resolved { spec, model, cycle_model, kitchen, duty_kitchen, duty_air_k: kitchen_air_k });
     }
     Ok(out)
 }
@@ -654,6 +692,8 @@ pub struct ColdStep {
     pub compressor_on: f64,
     /// Electric draw: compressor and condenser fan in proportion, evaporator fans, defrost heater [W].
     pub electric_w: f64,
+    /// The door's whole exchange load as it entered the air's balance [W].
+    pub door_w: f64,
     /// The door's exchange load, sensible, latent and frost [W].
     pub door_sensible_w: f64,
     pub door_latent_w: f64,
@@ -731,7 +771,8 @@ impl ColdRoom {
             cycle_model: r.cycle_model,
             kitchen: r.kitchen,
             stock,
-            duty_at: None,
+            // The same solve `duty` makes for this air, already done while resolving.
+            duty_at: Some((r.duty_air_k.to_bits(), r.duty_kitchen)),
             time_of_day_s: time_of_day_s.rem_euclid(DAY_S),
             frost_kg: 0.0,
             door_open_s: 0.0,
@@ -754,6 +795,12 @@ impl ColdRoom {
     #[must_use]
     pub fn model(&self) -> &RoomModel<'static> {
         &self.model
+    }
+
+    /// The air temperature the room was built at [K].
+    #[must_use]
+    pub fn air0_k(&self) -> f64 {
+        self.air0_k
     }
 
     /// The kitchen side.
@@ -895,6 +942,7 @@ impl ColdRoom {
             capacity_w: cap,
             compressor_on: on,
             electric_w,
+            door_w,
             door_sensible_w: sens,
             door_latent_w: lat,
             door_frost_w: frost_w,
@@ -976,6 +1024,28 @@ mod tests {
                 let theirs = room.model().capacity_w(t).expect("capacity");
                 assert_eq!(mine.to_bits(), theirs.to_bits(), "{} at {t} K", room.spec.room_id);
             }
+        }
+    }
+
+    /// Each reach-in's pinned displacement draws its nameplate compressor power at its sizing air in
+    /// FrankenSim's cycle, and sizing it afresh lands on the pinned value; a room's seeded first duty
+    /// is bit-for-bit the cycle solved afresh.
+    #[test]
+    fn pinned_reach_in_displacements_draw_their_nameplates() {
+        for spec in [reach_in_refrigerator(), reach_in_freezer()] {
+            let a = spec.added.expect("reach-in");
+            let r = resolve(vec![spec]).expect("resolve").pop().expect("room");
+            let draw = solve(&r.cycle_model, &r.spec.cycle, a.sized_at_k).expect("solve").w_comp_w;
+            assert!((draw - a.compressor_w).abs() <= SIZED_REL_TOL * a.compressor_w, "{draw} W against {} W", a.compressor_w);
+            let fresh = sized(&r.cycle_model, CycleSpec { swept_m3_s: 1.0e-4, ..r.spec.cycle }, a.compressor_w, a.sized_at_k)
+                .expect("sized")
+                .swept_m3_s;
+            let pinned = r.spec.cycle.swept_m3_s;
+            assert!((fresh / pinned - 1.0).abs() < 1.0e-8, "{}: sized {fresh:e} m3/s, pinned {pinned:e}", r.spec.room_id);
+            let solved = solve(&r.cycle_model, &r.spec.cycle, r.kitchen.t_k).expect("solve");
+            let mut room = ColdRoom::new(r, false, 0.0).expect("room");
+            let seeded = room.duty(room.kitchen().t_k).expect("duty");
+            assert_eq!(seeded, solved);
         }
     }
 

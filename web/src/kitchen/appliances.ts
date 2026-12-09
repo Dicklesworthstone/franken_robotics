@@ -1,5 +1,8 @@
 import assembly from "../../static/kitchen/assets/commissary_catering_3200.fsim.json";
 import { addPlacedCombi, stepCombi, type KitchenTwinHandle } from "./appliance_twin";
+import {
+  coldRoomBooks, coldRoomSpec, stepColdRoom, type ColdRoomBooks, type ColdRoomSpec, type ColdTwinHandle,
+} from "./cold_twin";
 import { getKitchenWasmBindings, type KitchenWasmBindings } from "./badas_edge";
 import type { LemonBroccoliSide } from "./meal_side";
 import type { KitchenMeasurements, Stockpot } from "./meal_thermal";
@@ -12,13 +15,13 @@ const roomC = ambient.t_amb_k - kelvin;
 // Kitchen-lab's cold_chain_rig supplies the refrigerated air film. Values for prep air and rinse water are estimates.
 const coldFilm = 18.5, prepFilm = 8, rinseFilm = 140, tapC = 18;
 const steelDensity = 7930, steelCp = 500, airCp = 1006;
+/** The commissary's production shift starts at 09:30 [s into the day]; the cold rooms' defrosts keep their schedule. */
+export const SHIFT_START_TIME_OF_DAY_S = 9.5 * 3600;
 interface ProduceLoad {
   kg: number;
   inCooler: boolean;
   washing: boolean;
 }
-// Kitchen-lab cold_chain_rig uses 85% internal RH and the kitchen-v1 vinyl strip curtain card.
-const coldRh = 0.85, curtainTransmission = 0.15;
 const sealed = (angle: number) => angle <= 0.005;
 
 function fixture(id: string) {
@@ -33,95 +36,90 @@ function aperture(angle: number) {
   return Math.sin(Math.min(angle, Math.PI / 2));
 }
 
-/** A well-mixed cold room with its authored envelope, evaporator and Gosney–Olama doorway. */
+/**
+ * A walk-in on FrankenSim's cold-room twin (`apps/kitchen_cold_wasm`: fs-cli's `kitchen_cold` room step compiled
+ * unchanged): the crew's door through `fs-airflow`'s Gosney–Olama doorway, its implicit evaporator on the
+ * `fs-multiphase` Peng–Robinson cycle, the thermostat, defrost schedule, coil frost and the room's stock as
+ * `kitchen_food` porous bodies.
+ */
 class WalkIn {
-  readonly spec;
-  readonly clearWidth;
-  private readonly wallUK;
-  private readonly floorUK;
-  private readonly capacityJK;
+  readonly spec: ColdRoomSpec;
   readonly setpointC;
   airC;
-  cooling = false;
   doorRad = 0;
+  /** The door's whole exchange load on the air [W]. */
   infiltrationW = 0;
   frostLoadW = 0;
   coolingW = 0;
+  capacityW = 0;
+  electricW = 0;
+  frostKg = 0;
+  defrost = false;
+  warmAlarm = false;
+  doorAlarm = false;
+  stockCoreMinC = Number.NaN;
+  stockCoreMaxC = Number.NaN;
   doorJ = 0;
-  doorMoistureKg = 0;
   shellJ = 0;
-  coolingJ = 0;
+  /** Heat the crew's food took from the air [J]. */
   foodJ = 0;
-  constructor(id: string, private flux: DoorFlux, private pressurePa: number) {
-    const spec = assembly.walk_ins.find((r) => r.fixture_id === id);
-    if (!spec) throw new Error(`Missing walk-in assembly ${id}`);
-    this.spec = spec;
-    const f = fixture(id);
-    this.clearWidth = f.si_parameters.door_clear_width_m!;
-    const w = f.width_mm / 1000, d = f.depth_mm / 1000, h = f.height_mm / 1000;
-    this.floorUK = w * d / spec.wall_r_value_m2_k_w;
-    this.wallUK = this.floorUK + 2 * h * (w + d) / spec.wall_r_value_m2_k_w;
-    this.setpointC = this.airC = spec.setpoint_k - kelvin;
-    this.capacityJK = this.exchange(0)[0]! * spec.internal_volume_m3 * airCp;
-  }
-  private exchange(open: number) {
-    return this.flux(
-      this.clearWidth,
-      this.spec.door_area_m2 / this.clearWidth,
-      open,
-      curtainTransmission,
-      this.pressurePa,
-      ambient.t_amb_k,
-      ambient.rh_amb,
-      this.airC + kelvin,
-      coldRh,
-    );
+  /** The books as they stood when the shift's cold twin was released. */
+  private finalBooks: ColdRoomBooks | null = null;
+  constructor(readonly fixtureId: string, private twin: ColdTwinHandle, private index: number) {
+    if (twin.room_fixtures()[index] !== fixtureId) throw new Error(`Cold twin room ${index} is not ${fixtureId}`);
+    this.spec = coldRoomSpec(twin, index);
+    this.setpointC = this.airC = this.spec.setpointC;
   }
   step(dt: number, angle: number, foodJ: number) {
     this.doorRad = angle;
-    const open = aperture(angle);
-    this.infiltrationW = this.frostLoadW = 0;
-    if (open > 0) {
-      const exchange = this.exchange(open);
-      this.frostLoadW = exchange[4]!;
-      this.infiltrationW = exchange[2]! + exchange[3]! + this.frostLoadW;
-      this.doorMoistureKg += exchange[5]! * dt;
-    }
-    const wallW = this.wallUK * (roomC - this.airC) +
-      this.floorUK * (assembly.shell.slab_temp_k - kelvin - this.airC);
-    const incomingJ = (this.infiltrationW + wallW) * dt - foodJ;
-    // Half a degree of thermostat differential. The final on-cycle stops at the setpoint.
-    if (this.airC >= this.setpointC + 0.5) this.cooling = true;
-    const removedJ = this.cooling
-      ? Math.min(
-        this.spec.evaporator_capacity_w * dt,
-        Math.max(0, (this.airC - this.setpointC) * this.capacityJK + incomingJ),
-      )
-      : 0;
-    this.airC += (incomingJ - removedJ) / this.capacityJK;
-    if (this.airC <= this.setpointC + 1e-9) this.cooling = false;
-    this.coolingW = removedJ / dt;
-    this.coolingJ += removedJ;
-    this.doorJ += this.infiltrationW * dt;
-    this.shellJ += wallW * dt;
+    const s = stepColdRoom(this.twin, this.index, dt, { doorFraction: aperture(angle), foodW: -foodJ / dt });
+    this.airC = s.airC;
+    this.infiltrationW = s.doorW;
+    this.frostLoadW = s.doorFrostW;
+    this.coolingW = s.evaporatorW;
+    this.capacityW = s.capacityW;
+    this.electricW = s.electricW;
+    this.frostKg = s.frostKg;
+    this.defrost = s.defrost;
+    this.warmAlarm = s.warmAlarm;
+    this.doorAlarm = s.doorAlarm;
+    this.stockCoreMinC = s.stockCoreMinC;
+    this.stockCoreMaxC = s.stockCoreMaxC;
+    this.doorJ += s.doorW * dt;
+    this.shellJ += s.envelopeW * dt;
     this.foodJ += foodJ;
   }
+  /** Keep the final books readable after the twin is released. */
+  freeze() {
+    this.finalBooks ??= coldRoomBooks(this.twin, this.index);
+  }
   snapshot() {
+    const books = this.finalBooks ?? coldRoomBooks(this.twin, this.index);
     return {
-      fixture: this.spec.fixture_id,
+      fixture: this.fixtureId,
+      source: "FrankenSim kitchen_cold",
       airC: this.airC,
       setpointC: this.setpointC,
       doorRad: this.doorRad,
       infiltrationW: this.infiltrationW,
       frostLoadW: this.frostLoadW,
       coolingW: this.coolingW,
-      capacityW: this.spec.evaporator_capacity_w,
+      capacityW: this.capacityW,
+      electricW: this.electricW,
+      frostKg: this.frostKg,
+      defrost: this.defrost,
+      warmAlarm: this.warmAlarm,
+      doorAlarm: this.doorAlarm,
+      stockCoreMinC: this.stockCoreMinC,
+      stockCoreMaxC: this.stockCoreMaxC,
       doorJ: this.doorJ,
-      doorMoistureKg: this.doorMoistureKg,
       shellJ: this.shellJ,
-      coolingJ: this.coolingJ,
+      coolingJ: books.removedJ,
+      electricJ: books.electricJ,
       foodJ: this.foodJ,
-      storedJ: (this.airC - this.setpointC) * this.capacityJK,
+      /** What the air, structure and stock gained since the shift began [J], and the books' first-law closure. */
+      storedJ: books.gainedJ - books.removedJ,
+      closure: books.closure,
     };
   }
 }
@@ -265,22 +263,42 @@ export class KitchenAppliances {
   produceC;
   private produceKg = 0;
   private steamCondensationW = 0;
+  private readonly cold: ColdTwinHandle;
+  private coldReleased = false;
   constructor(lab: KitchenMeasurements, private doors: () => ApplianceDoors) {
     const flux = getKitchenWasmBindings()?.kitchen_door_exchange;
     if (!flux) throw new Error("FrankenSim appliance doorway solver is unavailable");
-    this.cooler = new WalkIn("walkin-cooler-14x16", flux, lab.pressurePa);
-    this.produceC = this.cooler.setpointC;
-    this.freezer = new WalkIn("walkin-freezer-10x14", flux, lab.pressurePa);
-    this.combi = new HotCabinet("combi-rollin-1", lab.boilingC, flux, lab.pressurePa, lab.createApplianceTwin);
-    const holding = fixture("holding-cab-1");
-    this.holding = new HotCabinet(
-      holding.fixture_id,
-      holding.si_parameters.setpoint_k! - kelvin,
-      flux,
-      lab.pressurePa,
-    );
+    const cold = lab.createColdTwin?.(SHIFT_START_TIME_OF_DAY_S);
+    if (!cold) throw new Error("FrankenSim cold-chain twin is unavailable");
+    this.cold = cold;
+    try {
+      const rooms = cold.room_fixtures();
+      const room = (id: string) => new WalkIn(id, cold, rooms.indexOf(id));
+      this.cooler = room("walkin-cooler-14x16");
+      this.produceC = this.cooler.setpointC;
+      this.freezer = room("walkin-freezer-10x14");
+      this.combi = new HotCabinet("combi-rollin-1", lab.boilingC, flux, lab.pressurePa, lab.createApplianceTwin);
+      const holding = fixture("holding-cab-1");
+      this.holding = new HotCabinet(
+        holding.fixture_id,
+        holding.si_parameters.setpoint_k! - kelvin,
+        flux,
+        lab.pressurePa,
+      );
+    } catch (error) {
+      cold.free();
+      throw error;
+    }
   }
-  dispose() { this.combi.dispose(); }
+  dispose() {
+    this.combi.dispose();
+    if (!this.coldReleased) {
+      this.cooler.freeze();
+      this.freezer.freeze();
+      this.cold.free();
+      this.coldReleased = true;
+    }
+  }
   private conditionProduce(kg: number, seconds: number, sourceC: number, filmWm2K: number) {
     // Wetted area of the exposed tray, 0.30 × 0.22 m. Positive heat enters the produce.
     if (kg === 0 || seconds === 0) return 0;

@@ -1279,11 +1279,32 @@ fn lowered_arm_drive(ahead: &[f64; 2], side: f64, turn: f64, sequences: u64) {
 /// meeting (on the phone its left hip and knee met its right ones and it fell carrying the tray).
 #[test]
 fn optimus_carries_the_produce_tray_sidestepping_and_turning() {
+    let sequences: u64 = std::env::var("CARRY_SEQUENCES").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let draw = |next: &mut dyn FnMut() -> f64| [0.067, 0.06 * (2.0 * next() - 1.0), 0.25 * (2.0 * next() - 1.0)];
+    tray_carry("sidestepping and turning", sequences, &draw);
+}
+
+/// Probe (ignored, open): the same carry over the whole envelope the meal may command a walking robot in the world
+/// (`lie_fleet.ts`: ahead up to 0.3 m/s, back to 0.066, aside ±0.14, turning ±0.5 rad/s). On the phone (55ab5307) Optimus
+/// carried the tray out of the cooler, then fell turning on the spot at 0.5 rad/s with it.
+#[test]
+#[ignore = "open: probe of Optimus carrying the produce tray over the meal's whole command envelope"]
+fn optimus_carries_the_produce_tray_over_the_whole_envelope() {
+    let sequences: u64 = std::env::var("CARRY_SEQUENCES").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let draw = |next: &mut dyn FnMut() -> f64| {
+        let ahead = if next() < 0.5 { -0.066 + 0.132 * next() } else { 0.3 * next() };
+        [ahead, 0.14 * (2.0 * next() - 1.0), 0.5 * (2.0 * next() - 1.0)]
+    };
+    tray_carry("over the whole envelope", sequences, &draw);
+}
+
+/// Optimus holding the produce tray (2.13 kg) in its left hand in the cooler carry pose, driven for 10 s per sequence by
+/// commands from `draw` (redrawn every 0.3 s, and paused 30 % of the time as the meal's contact gate pauses it).
+fn tray_carry(what: &str, sequences: u64, draw: &dyn Fn(&mut dyn FnMut() -> f64) -> [f64; 3]) {
     let name = "optimus";
     let arm = ["waist.pitch", "left.shoulder.pitch", "left.shoulder.roll", "left.shoulder.yaw", "left.elbow", "left.forearm.roll",
         "left.wrist.pitch", "left.wrist.yaw"];
     let pose = [-0.050, 0.847, -0.070, -0.144, 0.695, 0.651, -0.691, 0.571];
-    let sequences: u64 = std::env::var("CARRY_SEQUENCES").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
     let mut worst = (0.0f64, 0usize);
     for seed in 0..sequences {
         let (mut w, mut c) = settled(name);
@@ -1303,7 +1324,7 @@ fn optimus_carries_the_produce_tray_sidestepping_and_turning() {
         while t < 10.0 {
             let tick = (t / 0.05).round() as u64;
             if tick % 6 == 0 {
-                cmd = [0.067, 0.06 * (2.0 * next() - 1.0), 0.25 * (2.0 * next() - 1.0)];
+                cmd = draw(&mut next);
             }
             if tick % 4 == 0 {
                 go = next() < 0.7;
@@ -1320,7 +1341,7 @@ fn optimus_carries_the_produce_tray_sidestepping_and_turning() {
             assert!(upright(&mut w, name, p0[2]), "{name} fell carrying the tray (sequence {seed}), {t:.2} s in");
         }
     }
-    println!("{name} carrying the produce tray sidestepping and turning: worst tilt {:.1}°, leg contacts {}", worst.0.to_degrees(), worst.1);
+    println!("{name} carrying the produce tray {what}: worst tilt {:.1}°, leg contacts {}", worst.0.to_degrees(), worst.1);
     assert!(worst.0 < 0.2, "{name} tilted {:.1}°", worst.0.to_degrees());
     assert_eq!(worst.1, 0, "{name}'s legs met");
 }
@@ -1342,7 +1363,7 @@ fn optimus_docks_with_the_produce_tray() {
         "left.wrist.pitch", "left.wrist.yaw"];
     let pose = [-0.050, 0.847, -0.070, -0.144, 0.695, 0.651, -0.691, 0.571];
     let mut worst = (0.0f64, 0usize, 0.0f64);
-    for &(ahead, left) in &[(0.10, 0.045), (0.10, -0.045), (-0.08, 0.045), (0.05, 0.08), (0.0, 0.10)] {
+    for &(ahead, left) in &[(0.10, 0.045), (0.10, -0.045), (-0.08, 0.045), (0.05, 0.08), (0.0, 0.10), (0.0, -0.10), (-0.05, -0.08)] {
         let (mut w, mut c) = settled(name);
         if std::env::var("DOCK_NO_TRAY").is_err() {
             c.set_joint_posture(&arm, &pose).expect("posture");

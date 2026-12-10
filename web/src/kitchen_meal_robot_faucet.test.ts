@@ -37,6 +37,109 @@ const { createKitchenMovers, addRichKitchenProps }: {
 } = await import(new URL("kitchen_scene.mjs", dir).href);
 
 const runBun = promisify(execFile);
+test("an available cook takes the direct pasta valve stroke and G1 covers an occupied cook", async () => {
+  engine.initSync({module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+  const position = stations.pasta.approach;
+  const g1: MealWorker = {id:"right-palm", role:"humanoid", archetype:"g1", tool:"palm-support", position};
+  const cook: MealWorker = {id:"line", role:"cook", position};
+  for (const [human, hand, selected] of [
+    [true, "palm-support", cook.id], [false, "palm-support", g1.id], [false, null, undefined],
+  ] as const) {
+    const batch = new KitchenMealService(stations, measureKitchenLab(engine), "hybrid", "minestrone", "storage");
+    batch.advance(1/30, [{...g1, tool:hand}, {...cook, available:human}], "measured", ["board","cooler","pantry","sink","soup"]);
+    expect([...batch.assignments.values()].find(a => a.id === "water")?.worker).toBe(selected);
+  }
+});
+
+test("G1 fills the pasta kettle from storage and leaves the range with the valve closed", async () => {
+  const { stdout } = await runBun(process.execPath, [
+    new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname,
+    "--mode", "one-cook-g1", "--menu", "minestrone", "--opening", "storage",
+    "--job", "water", "--seconds", "150", "--interval", "60",
+  ], { timeout: 240000 });
+  const end = JSON.parse(stdout.trimEnd().split("\n").at(-1)!);
+  expect(end.history).toContainEqual(expect.objectContaining({id: "water", worker: "g1-01"}));
+  const control = end.fixedControls.find((c: {job: string}) => c.job === "water");
+  expect(control).toMatchObject({worker: "g1-01", released: true});
+  expect(control.workTicks).toBeGreaterThan(1000);
+  expect(control.clearTicks).toBeGreaterThan(0);
+  expect(control.deepestM).toBeGreaterThanOrEqual(-.002001);
+  expect(control.deepestM).toBeLessThan(0);
+  expect(end.pastaFill.receivedKg).toBeCloseTo(minestroneIngredients.pastaWaterKg, 10);
+  expect(end.pastaFill.peakFlowKgS).toBeGreaterThan(0);
+  expect(end.pastaFill.valveTravelM + end.pastaFill.airborneKg + end.pastaFill.spilledKg).toBe(0);
+}, 250000);
+
+test("a guard and an off-axis G1 palm leave the pasta valve shut", async () => {
+  const name = "a guard and an off-axis G1 palm leave the pasta valve shut";
+  if (process.env.FROB_G1_FAUCET_TEST !== "1") {
+    await runBun(process.execPath, ["test", "-t", name, import.meta.path], {
+      env: { ...process.env, FROB_G1_FAUCET_TEST: "1" }, timeout: 95000,
+    });
+    return;
+  }
+  await MeshoptDecoder.ready;
+  addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  engine.initSync({module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+  for (const condition of ["guard", "miss", "opposite hand"] as const) {
+    const batch = new KitchenMealService(stations, measureKitchenLab(engine), "hybrid", "minestrone", "storage");
+    const props = await MealProps.load(stations, name => model("meal/" + name + ".glb"));
+    props.update(batch);
+    const kitchen = await model("assets/commissary_catering_3200.glb"), shell = manifest.room_shell;
+    const contacts = new ServiceContacts(kitchen, createKitchenMovers(kitchen, manifest),
+      addRichKitchenProps(new Scene(), shell.width_m, shell.depth_m, shell.ceiling_height_m), manifest.fixtures);
+    const packet = new CommissaryFleetController(room, "service").snapshot();
+    const robot = packet.robots.find(r => r.archetype_id === "g1")!;
+    packet.robots = [robot];
+    const cad = new KitchenCadFleet(), sync = () => cad.sync(packet.robots, robot.id, null, false);
+    const filler = props.pastaFiller, dose = minestroneIngredients.pastaWaterKg, dt = 1/30;
+    sync();
+    const plan = () => filler.robotPlan(robot.id, stations.pasta, cad, dose)!;
+    const first = plan();
+    robot.pose_blender_m = {...robot.pose_blender_m, x: first.stand[0], y: first.stand[1], yaw: first.yaw};
+    sync();
+    if (condition === "guard") {
+      const cap = props.root.getObjectByName("pasta-filler")!.getObjectByName("control_touch")!.getWorldPosition(new Vector3());
+      contacts.world.addFixture("pasta valve guard", [{node:"plate", shape:{
+        kind:"box", c:[cap.x - .08, -cap.z, cap.y], half:[.012,.13,.13],
+      }}]);
+    }
+    let hardStops = 0, pressedByRight = 0, finalApproach = 0;
+    for (let i = 0; i < 600; i++) {
+      const next = plan(), from = robot.pose_blender_m;
+      const target = next.target.clone();
+      if (next.key.endsWith("/3")) {
+        finalApproach++;
+        if (condition === "miss") target.z += .15;
+      }
+      const delta = new Vector3(next.stand[0] - from.x, 0, next.stand[1] - from.y).clampLength(0, .12 * dt);
+      const to = {...robot, pose_blender_m:{...from, x:from.x+delta.x, y:from.y+delta.z}};
+      let prior = cad.saveWorkGrip(robot.id);
+      contacts.resolve(cad, packet, {...packet, robots:[to]}, [], (state, advance) => {
+        cad.sync(state.robots, robot.id, null, false);
+        if (advance) cad.setWorkTarget(robot.id,target,.024,dt,undefined,next.contactMotion);
+        else prior = cad.saveWorkGrip(robot.id);
+      }, props.physical(batch), new Map([[robot.id,"pasta-filler"]]), dt, []);
+      const accepted = contacts.last!.agents.get(robot.id)!;
+      if (accepted.contacts.some(c => c.b.fixture === "pasta valve guard")) hardStops++;
+      cad.restoreWorkGrip(robot.id, prior, accepted.fraction);
+      robot.pose_blender_m = {...from, x:from.x+delta.x*accepted.fraction,y:from.y+delta.z*accepted.fraction};
+      sync();
+      filler.observeApproach(robot.id, stations.pasta, cad, dose);
+      const touch = contacts.grasp.pastaPalmContact(robot.id);
+      if (filler.robotTouch(robot.id, cad, touch)) pressedByRight++;
+      // Plant an opposite-hand report at the same contact point while the real right palm compresses the cap.
+      filler.advance(dt, filler.robotTouch(robot.id, cad, condition === "opposite hand" && touch
+        ? {...touch, a:{...touch.a, link:"left.hand"}} : touch), dose);
+    }
+    if (condition === "guard") expect(hardStops).toBeGreaterThan(0);
+    else expect(finalApproach).toBeGreaterThan(30);
+    if (condition === "opposite hand") expect(pressedByRight).toBeGreaterThan(30);
+    else expect(pressedByRight).toBe(0);
+    expect(filler.snapshot().drawnKg + filler.snapshot().peakValveTravelM).toBe(0);
+  }
+}, 100000);
+
 test("G1 draws the first kettle charge during a native mixed shift from storage", async () => {
   const { stdout } = await runBun(process.execPath, [
     new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname,

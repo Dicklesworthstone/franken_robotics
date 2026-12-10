@@ -38,6 +38,7 @@ assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && inter
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
 assert(isMealCrew(values.mode));
 const mixed = mealCrews[values.mode].fleet !== "none";
+const stockRobots = mixed && mealCrews[values.mode].fleet !== "valves";
 const optimusOnShift = mealCrews[values.mode].fleet === "all" || mealCrews[values.mode].fleet === "pair";
 assert(values.clock === "service" || values.clock === "camera");
 assert(values.opening === "storage" || values.opening === "pass");
@@ -178,7 +179,7 @@ const stockTrips = ([
   support: undefined as {node: string | undefined; normalZ: number; gapM: number} | undefined,
 }));
 const humanProduce = stockTrips.find(trip => trip.job === "produce");
-if (!mixed && stockTrips.some(trip => trip.job === "dry")) {
+if (!stockRobots && stockTrips.some(trip => trip.job === "dry")) {
   assert(contacts.world.fixtureSolids("fx_holding_cab_1").some(part => part.node === "holding cabinet right insulated wall"),
     "The dry route needs the fitted steel cabinet wall that originally stopped the tray");
 }
@@ -247,7 +248,9 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     const job = [...batch.assignments.values()].find(a => a.id === control.job);
     return job ? [{control, job, prior:job.progress, water:batch.pastaKettle.waterKg, drawn:batch.pastaFill?.drawnKg ?? 0,
       received:batch.pastaFill?.receivedKg ?? 0,
-      touch:contacts.grasp.staffControlContact(job.worker, control.prop)}] : [];
+      touch:control.job === "water" && cadFleet.workToolKind(job.worker) === "palm-support"
+        ? props.pastaFiller.robotTouch(job.worker, cadFleet, contacts.grasp.pastaPalmContact(job.worker))
+        : contacts.grasp.staffControlContact(job.worker, control.prop)}] : [];
   });
   const frozen = batch.lots["broccoli-stock"];
   const collectingFrozen = checkSteamPan && !panTrip.carrier && frozen.at === "freezer" && !frozen.holder &&
@@ -519,7 +522,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
           (carrier?.archetypeId === "quad-arm" && trip.prop === "dry-pasta")) {
         trip.opposedTicks = (trip.opposedTicks ?? 0) + Number(contacts.grasp.opposedPinch(actor.id, trip.prop, cadFleet));
       }
-      if (trip.job === "dry" && !mixed) {
+      if (trip.job === "dry" && !stockRobots) {
         // With no surface in the 10 mm query radius, 10 mm is a conservative lower bound.
         trip.cabinetClearanceM ??= .01;
         for (const contact of contacts.world.gapsBetween({agent: trip.prop}, {fixture: "fx_holding_cab_1"}, .01)) {
@@ -865,7 +868,7 @@ for (const trip of trips) {
   assert(trip.heldTicks > 30 && trip.travelM > 8, trip.pan + " must cross the room in its carrier's grip");
   const carrier = packet.robots.find(r => r.id === trip.carrier);
   if (mixed && values.job === "pasta-pass") {
-    if (isSupplyCrew(values.mode)) assert.equal(trip.carrier, hasPrepHandoff(values.mode) ? "chef-line" : "chef-prep");
+    if (!stockRobots || isSupplyCrew(values.mode)) assert.equal(trip.carrier, hasPrepHandoff(values.mode) ? "chef-line" : "chef-prep");
     else assert.equal(carrier?.archetype_id, "optimus");
   }
   if (trip.food === "pasta" && carrier?.archetype_id === "optimus") {
@@ -915,7 +918,7 @@ for (const trip of stockTrips) {
   assert(final.history.some(h => h.id === trip.job && h.worker === trip.worker));
   assert.equal(trip.neighborContacts, 0, "Lowering the tray must clear the neighboring pasta hotel's rolled rim");
   if (trip.prop === "produce") assert(trip.coolerOpenAtPickup, "The cook must take the original bin through the open cooler door");
-  if (trip.job === "dry" && !mixed) {
+  if (trip.job === "dry" && !stockRobots) {
     assert(trip.cabinetClearanceM !== undefined && trip.cabinetClearanceM >= -1e-7, "The dry tray must clear the holding cabinet");
   }
   if (trip.prop === "dry-pasta" && cadFleet.visuals.get(trip.worker)?.archetypeId === "quad-arm") {
@@ -938,7 +941,7 @@ if (checkSteamPan) {
     "The original frozen pan must travel from the open freezer in its carrier's accepted grip");
   assert(final.history.some(h => h.id === "broccoli-stock" && h.worker === panTrip.carrier), "The carrying worker must place the pan");
   assert(panTrip.sealedHeatJ > 0, "The released broccoli must receive heat behind the sealed combi door");
-  if (isSupplyCrew(values.mode)) {
+  if (values.mode === "one-cook-g1" || isSupplyCrew(values.mode)) {
     if (hasPrepHandoff(values.mode)) assert(["chef-line", "chef-prep"].includes(panTrip.carrier));
     else assert.equal(panTrip.carrier, "chef-prep");
   }

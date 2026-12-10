@@ -338,6 +338,10 @@ export class MealWorkcell {
     this.options.controller.startServiceShift(crew.fleet === "none" ? "human" : "hybrid");
     if (crew.fleet === "pair" || crew.fleet === "dog") this.options.controller.removeRobot("g1-01");
     if (crew.fleet === "dog") this.options.controller.removeRobot("optimus-01");
+    if (crew.fleet === "valves") {
+      this.options.controller.removeRobot("optimus-01");
+      this.options.controller.removeRobot("quad-arm-01");
+    }
     if (this.batch && this.batch !== initialBatch) {
       this.batch.cutting.dispose();
       this.batch.appliances?.dispose();
@@ -1137,7 +1141,7 @@ export class MealWorkcell {
   private releasingHandle(worker: MealWorker, assignment?: MealAssignment) {
     const release = this.releasing.get(worker.id);
     if (!release || release.job === assignment?.id) return false;
-    const valvePalm = release.job === "soup-water" && worker.archetype === "g1";
+    const valvePalm = (release.job === "soup-water" || release.job === "water") && worker.archetype === "g1";
     if (release.exit) {
       // Reach the aisle centre before the far hand can swing back toward the soup rim.
       const tolerance = release.job === "soup-pass" ? 0.03 : 0.065;
@@ -1359,7 +1363,7 @@ export class MealWorkcell {
       release.station === "combi" && (release.object === "side-dressing" || broadsidePan) &&
         this.walkMap.clear(worker.position, awayFromOvenHinge)
         ? awayFromOvenHinge
-        : this.retreatFromStation(worker, release.stance, valvePalm ? this.stations.soup.yaw : release.yaw,
+        : this.retreatFromStation(worker, release.stance, valvePalm ? this.stations[release.station].yaw : release.yaw,
           passBody && dockedChassisFootprint(release.yaw, passBody))
     );
     // Keep the released hand clear at the dock until there is room to move the whole chassis.
@@ -1547,9 +1551,8 @@ export class MealWorkcell {
     const transitPinch = ovenLift ?? (sinkCargo && assignment ? this.target(assignment).y + .03 : undefined);
     const holdingLift = cook && assignment?.id === "broccoli-hold" && assignment.phase === "deliver"
       ? this.target(assignment).y + warmerTransitClearanceM : undefined;
-    const valve = worker.archetype === "g1" && assignment?.id === "soup-water"
-      ? this.props.soupAdditions.robotValvePlan(b, assignment, this.options.cadFleet)
-      : undefined;
+    const valve = worker.archetype === "g1" && assignment
+      ? this.g1ValvePlan(assignment, this.options.cadFleet) : undefined;
     const dockYaw = assignment &&
       (valve?.yaw ?? this.withdrawals.get(worker.id)?.deliveryYaw ?? this.stations[assignment.station].yaw);
     const tool = assignment && this.toolPlan(b, assignment, cook?.preset);
@@ -2496,8 +2499,8 @@ export class MealWorkcell {
     const water = [...b.assignments.values()].find(a => a.id === "water");
     const filler = this.props.pastaFiller;
     if (water || filler.active) {
-      const touch = water && this.ready.get(water.worker)
-        ? this.contacts.grasp.staffControlContact(water.worker, "pasta-filler") : undefined;
+      const touch = water && (filler.robotTouch(water.worker, this.options.cadFleet, this.contacts.grasp.pastaPalmContact(water.worker)) ??
+        (this.ready.get(water.worker) ? this.contacts.grasp.staffControlContact(water.worker, "pasta-filler") : undefined));
       filler.advance(dt, touch, minestroneIngredients.pastaWaterKg);
       b.receivePastaWater(filler.snapshot());
     }
@@ -2644,8 +2647,8 @@ export class MealWorkcell {
             leavingPaddle || r.archetype_id === "optimus" && releasing?.object === "produce" ? { precision: "approach" } : undefined);
         continue;
       }
-      if (r.archetype_id === "g1" && a?.id === "soup-water") {
-        const valve = this.props.soupAdditions.robotValvePlan(this.batch!, a, cad);
+      if (r.archetype_id === "g1" && a && (a.id === "soup-water" || a.id === "water")) {
+        const valve = this.g1ValvePlan(a, cad);
         const aligned = valve && (valve.engageDistanceM > 0.05 ||
           Math.cos(r.pose_blender_m.yaw - valve.yaw) > Math.cos(0.05));
         cad.setWorkTarget(
@@ -2882,6 +2885,11 @@ export class MealWorkcell {
           returnToGait: r.archetype_id === "g1" || r.archetype_id === "optimus" });
     }
   }
+  private g1ValvePlan(a: MealAssignment, cad: KitchenCadFleet) {
+    return a.id === "water"
+      ? this.props.pastaFiller.robotPlan(a.worker, this.stations.pasta, cad, minestroneIngredients.pastaWaterKg)
+      : this.props.soupAdditions.robotValvePlan(this.batch!, a, cad);
+  }
   private toolPlan(batch: KitchenMealService, assignment: MealAssignment, preset?: StaffFrame["preset"]) {
     return this.props.tools.plan(batch, assignment) ?? this.props.soupPassPlan(batch, assignment) ??
       this.props.pastaPour.plan(batch, assignment) ?? this.props.pastaDrain.plan(batch, assignment) ??
@@ -3065,6 +3073,21 @@ export class MealWorkcell {
         via = this.intermediate.get(w.id),
         stage = this.handStages.get(w.id);
       const a = this.batch.assignments.get(w.id);
+      if (a?.id === "water" && w.archetype_id === "g1") {
+        const filler = this.props.pastaFiller, dose = minestroneIngredients.pastaWaterKg;
+        filler.observeApproach(w.id, this.stations.pasta, cad, dose);
+        const read = filler.snapshot(), received = read.receivedKg >= dose - 1e-8;
+        const clear = received && !read.valveTravelM && !read.airborneKg &&
+          !this.contacts.world.gapsBetween({agent: w.id}, {agent: "pasta-filler"}, .015).length;
+        const wet = read.drawnKg - read.spilledKg < dose - 1e-8 &&
+          filler.robotTouch(w.id, cad, this.contacts.grasp.pastaPalmContact(w.id));
+        this.ready.set(w.id, Boolean(wet || clear));
+        if (clear && !this.releasing.has(w.id)) {
+          const {x, y, yaw} = w.pose_blender_m;
+          this.releasing.set(w.id, {job: a.id, station: a.station, object: "pasta-filler", unheld: true, stance: [x, y], yaw});
+        }
+        continue;
+      }
       if (a?.id === "soup-water" && w.archetype_id === "g1") {
         const dose = this.props.soupAdditions.observeRobotWater(this.batch, a, cad, this.stepSeconds);
         const accepted = dose &&

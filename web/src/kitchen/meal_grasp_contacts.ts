@@ -255,7 +255,8 @@ export class GraspContacts {
           this.rules.set(key, rules);
         }
         if (held) sweep.add(worker);
-      } else if (!(requested && hand.kind === "staff" && (isFixedStaffControl(prop) || isCookPinchTray(prop)))) {
+      } else if (!(requested && (hand.kind === "g1" && prop === "pasta-filler" ||
+        hand.kind === "staff" && (isFixedStaffControl(prop) || isCookPinchTray(prop))))) {
         for (const link of hand.legacy) {
           const key = ["exempt", worker, prop, link].join("|");
           keep.add(key);
@@ -299,6 +300,17 @@ export class GraspContacts {
       if (sample.kind !== "pad-on-handle") return;
       // The proximal skin can bear on the same knob. The working surface is the middle or distal phalanx.
       if (!workingIndex.some(link => link === sample.contact.a.link)) continue;
+      if (!touch || sample.contact.gap_m < touch.gap_m) touch = sample.contact;
+    }
+    return touch;
+  }
+
+  /** The pasta valve is approached with the G1's right rubber hand. The other hand, wrist and valve bracket stay rigid. */
+  pastaPalmContact(worker: string): ContactPoint | undefined {
+    let touch: ContactPoint | undefined;
+    for (const sample of this.last) {
+      if (sample.worker !== worker || sample.prop !== "pasta-filler" || !sample.enforced) continue;
+      if (sample.kind !== "pad-on-handle" || sample.contact.a.link !== "right.hand") return;
       if (!touch || sample.contact.gap_m < touch.gap_m) touch = sample.contact;
     }
     return touch;

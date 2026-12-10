@@ -1,4 +1,7 @@
-import { Box3, Mesh, Object3D, Plane, Raycaster, Triangle, Vector3 } from "three";
+import { Box3, Euler, Matrix4, Mesh, Object3D, Plane, Quaternion, Raycaster, Triangle, Vector3 } from "three";
+import { solid } from "../figures/three-kit";
+import type { KitchenCadFleet } from "./body_mesh";
+import type { MealDock } from "./meal_service";
 import type { ContactPoint } from "./spatial_contacts";
 
 // Rated single-temperature outlet on the T&S B-0592-LF20. The kitchen uses the same
@@ -319,6 +322,9 @@ export class PastaPotFiller {
   private readonly inlet: StockpotInlet;
   private readonly capX: number;
   private readonly capRadius: number;
+  private readonly capInteriorR: number;
+  private approach = 0;
+  private operator?: Object3D;
   private readonly tubeEnd: Vector3;
   private readonly fillAxis = new Vector3();
   private readonly normal = new Vector3();
@@ -339,6 +345,17 @@ export class PastaPotFiller {
     this.inlet = new StockpotInlet(pot, stockpotOpening(pot, "8qt"));
     this.knob.geometry.computeBoundingBox();
     this.capRadius = this.knob.geometry.boundingBox!.max.x;
+    // Inscribed sphere of the actual faceted cap. Entering it proves that a CAD triangle intersects the cap.
+    const surface = this.knob.geometry.getAttribute("position"), faces = this.knob.geometry.index;
+    const triangle = new Triangle(), normal = new Vector3();
+    let interiorR = this.capRadius;
+    for (let i = 0; i < (faces?.count ?? surface.count); i += 3) {
+      triangle.a.fromBufferAttribute(surface, faces?.getX(i) ?? i);
+      triangle.b.fromBufferAttribute(surface, faces?.getX(i + 1) ?? i + 1);
+      triangle.c.fromBufferAttribute(surface, faces?.getX(i + 2) ?? i + 2);
+      if (triangle.getArea() > 0) interiorR = Math.min(interiorR, Math.abs(triangle.getNormal(normal).dot(triangle.a)));
+    }
+    this.capInteriorR = interiorR;
     this.capX = this.knob.position.x;
     this.outlet.geometry.computeBoundingBox();
     const box = this.outlet.geometry.boundingBox!;
@@ -364,6 +381,8 @@ export class PastaPotFiller {
     this.parcels.length = 0;
     this.chargeEndKg = 0;
     this.wasPressed = false;
+    this.approach = 0;
+    this.operator = undefined;
     this.knob.position.x = this.capX;
     this.knob.scale.x = 1;
     this.jet.visible = false;
@@ -373,6 +392,77 @@ export class PastaPotFiller {
   }
   get active() {
     return this.parcels.length > 0 || this.state.valveTravelM > 0;
+  }
+
+  /** Raise the hand on the aisle side, close the last step with the arm level, and unload along the cap axis. */
+  robotPlan(worker: string, dock: MealDock, cad: KitchenCadFleet, doseKg: number) {
+    const vis = cad.visuals.get(worker), palm = new Vector3(), wrist = new Quaternion();
+    const shoulder = vis?.posed.find(({link}) => link.name === "right.shoulder.pitch");
+    if (vis?.archetypeId !== "g1" || !vis.meshReadySnapshot || !shoulder || !cad.readToolFrame(worker, palm, wrist)) return null;
+    if (this.operator !== vis.modelRoot) {
+      this.operator = vis.modelRoot;
+      this.approach = 0;
+    }
+    const forward = new Vector3(Math.cos(dock.yaw), 0, -Math.sin(dock.yaw));
+    const across = new Vector3(Math.sin(dock.yaw), 0, Math.cos(dock.yaw));
+    const cap = this.knob.parent!.localToWorld(new Vector3(this.capX - this.capRadius, this.knob.position.y, this.knob.position.z));
+    const final = cap.clone().addScaledVector(across, -.10).addScaledVector(forward, -.37);
+    const base = vis.container.getWorldPosition(new Vector3()), stand = final.clone();
+    const stage = this.approach;
+    if (stage < 2) stand.addScaledVector(forward, -.30);
+    const goal = cap.clone(), drawn = this.state.drawnKg - this.state.spilledKg;
+    const finishedDose = drawn >= doseKg - 1e-8;
+    if (stage === 0) shoulder.node.getWorldPosition(goal).addScaledVector(forward, .11).y += .03;
+    else if (stage === 1) goal.addScaledVector(forward, -.48);
+    else if (stage === 2) {
+      const remaining = Math.max(0, Math.min(.30, final.clone().sub(base).dot(forward)));
+      goal.addScaledVector(forward, -.12 - remaining);
+    } else goal.addScaledVector(forward, finishedDose ? -.18 : -.025);
+    let target = goal;
+    if (stage === 3) {
+      if (!finishedDose && this.state.valveTravelM >= .00028) target = palm.clone();
+      else target = goal.clone().sub(palm).clampLength(0, .001).add(palm);
+    }
+    return {
+      key: "pasta-filler/" + stage,
+      target, goal, stand: [stand.x, -stand.z] as [number, number], yaw: dock.yaw + Math.PI / 2,
+      engageDistanceM: stage < 2 ? .05 : .36,
+      contactMotion: stage === 3 ? {positionToleranceM: .00005} : undefined,
+    };
+  }
+
+  observeApproach(worker: string, dock: MealDock, cad: KitchenCadFleet, doseKg: number) {
+    if (this.approach >= 3) return;
+    const plan = this.robotPlan(worker, dock, cad, doseKg), vis = cad.visuals.get(worker);
+    const palm = new Vector3();
+    if (!plan || !vis || !cad.readToolFrame(worker, palm, new Quaternion())) return;
+    const base = vis.container.getWorldPosition(new Vector3());
+    if (Math.hypot(base.x - plan.stand[0], -base.z - plan.stand[1]) <= (this.approach < 2 ? .05 : .009) &&
+      palm.distanceTo(plan.goal) <= (this.approach === 0 ? .040 : .021)) this.approach++;
+  }
+
+  /** Confirm that the accepted OEM rubber surface really enters the button. Its convex contact solid spans gaps between fingers. */
+  robotTouch(worker: string, cad: KitchenCadFleet, touch: ContactPoint | undefined) {
+    if (!touch || touch.a.link !== "right.hand" || touch.gap_m >= 0) return;
+    const vis = cad.visuals.get(worker), hand = vis?.posed.find(({link}) => link.name === "right.hand");
+    const part = hand?.link.parts.find(p => p.m === "rubber");
+    if (vis?.archetypeId !== "g1" || !vis.meshReadySnapshot || !hand || !part || cad.saveWorkGrip(worker)?.hand !== 0) return;
+    this.knob.parent!.updateWorldMatrix(true, false);
+    const front = new Vector3(-1, 0, 0).transformDirection(this.knob.parent!.matrixWorld);
+    if (new Vector3(touch.normal[0], touch.normal[2], -touch.normal[1]).dot(front) < .5) return;
+    hand.node.updateWorldMatrix(true, false);
+    const rotation = part.r ? new Quaternion().setFromEuler(new Euler(...part.r)) : new Quaternion();
+    const frame = new Matrix4().compose(new Vector3(...part.p), rotation, new Vector3(1, 1, 1)).premultiply(hand.node.matrixWorld);
+    const center = this.knob.parent!.localToWorld(new Vector3(this.capX, this.knob.position.y, this.knob.position.z))
+      .applyMatrix4(frame.invert());
+    const rubber = solid(part.s, part.d), pos = rubber.getAttribute("position"), index = rubber.index;
+    const tri = new Triangle(), nearest = new Vector3();
+    for (let i = 0; i < (index?.count ?? pos.count); i += 3) {
+      tri.a.fromBufferAttribute(pos, index?.getX(i) ?? i);
+      tri.b.fromBufferAttribute(pos, index?.getX(i + 1) ?? i + 1);
+      tri.c.fromBufferAttribute(pos, index?.getX(i + 2) ?? i + 2);
+      if (tri.closestPointToPoint(center, nearest).distanceToSquared(center) < this.capInteriorR ** 2) return touch;
+    }
   }
 
   /** The swept world reports overlap against the undeformed rubber surface. Axial load

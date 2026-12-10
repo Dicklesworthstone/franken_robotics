@@ -100,6 +100,8 @@ export const mealCrews = {
   "optimus-dog": {cooks: 2, fleet: "pair"},
   human: {cooks: 2, fleet: "none"},
   "one-cook": {cooks: 1, fleet: "none"},
+  // Available to mechanics replays while the full single-cook service is being qualified.
+  "one-cook-g1": {cooks: 1, fleet: "valves"},
   "one-cook-supply": {cooks: 1, fleet: "pair"},
   "one-cook-dog": {cooks: 1, fleet: "dog"},
   "prep-relief": {cooks: 2, fleet: "none"},
@@ -797,9 +799,10 @@ export class KitchenMealService {
     // Regrasping the rear bar on the pitched drainboard needs the cook's
     // side reach or the humanoid's articulated fingertip approach over the lip.
     if (job.from === "sink" && job.cargo === "produce") return worker.role === "cook" || worker.role === "humanoid";
-    if (job.id === "soup-water") {
+    if (job.id === "soup-water" || job.id === "water") {
       return worker.role === "cook" || (worker.archetype === "g1" && hand === "palm-support");
     }
+    if (worker.archetype === "g1" && hand === "palm-support") return false;
     return worker.role === "cook" ||
       (job.role !== "chef" && (worker.role === "humanoid" || job.role === "carry"));
   }
@@ -1251,7 +1254,9 @@ export class KitchenMealService {
       const clearCook = free.some(w => w.role === "cook" && !w.clearingLoadedCarrier);
       const candidates = clearCook ? free.filter(w => !w.clearingLoadedCarrier) : free;
       candidates.sort((a, b) => cost(a) - cost(b) || a.id.localeCompare(b.id));
-      const worker = candidates[0];
+      // At the pasta range a free cook can press the cap directly. G1 needs an aisle-side
+      // arm raise before stepping in. Let it cover the station when cooks are occupied.
+      const worker = id === "water" && clearCook ? candidates.find(w => w.role === "cook") : candidates[0];
       if (!worker) continue;
       this.waitingSince.delete(id);
       this.assignments.set(worker.id, {

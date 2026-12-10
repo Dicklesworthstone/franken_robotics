@@ -12,7 +12,7 @@ import {ARCHETYPE_CATALOG, gaitGroundRate, WET_FLOOR_MU} from "./kitchen/franken
 import type {FootContact} from "./kitchen/sole_contact";
 import {articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap,
   SpatialContactWorld} from "./kitchen/spatial_contacts";
-import {driveStance, type LegSample} from "./kitchen/stance_drive";
+import {driveStance, nominalLegAngles, type LegSample} from "./kitchen/stance_drive";
 
 beforeAll(async () => {
   await MeshoptDecoder.ready;
@@ -863,3 +863,40 @@ for (const kind of ["g1", "optimus"] as const) {
     }
   });
 }
+
+test.each([
+  {hz: 30, x: 7.16693667236, y: 12.36502765503, z: -.00002080738, yaw: 1.28981657786, pitch: -.00269779765, roll: .00158876568, time: 56.97391862886},
+  {hz: 32, x: 7.16647344323, y: 12.36454316365, z: -.00001836555, yaw: 1.29035472312, pitch: -.00236949747, roll: .00140701557, time: 56.96850460093},
+])("the slipping produce carrier steps free of its opposing ankle at $hz Hz", ({hz, ...motion}) => {
+  // Loaded cooler-to-sink browser pose and encoder angles. Replaying its payload,
+  // path and camera command in the native kitchen drive gives the root steps above.
+  const start = {x: 7.16309317257, y: 12.36118080915, z: -.00035181648, yaw: 1.29646432959,
+    pitch: .00012541119, roll: -.00072817072, time: 56.92435126733, blend: 1, brace: 0,
+    angles: {
+      "left.hip.yaw": -.14590471778, "left.hip.roll": -.12617997131, "left.hip.pitch": .16433887320,
+      "left.knee": -.77474022207, "left.ankle.pitch": .42569083021, "left.ankle.roll": .00500672087,
+      "right.hip.yaw": -.06169706895, "right.hip.roll": .00654767808, "right.hip.pitch": .25017470233,
+      "right.knee": -.52454270438, "right.ankle.pitch": .27429174374, "right.ankle.roll": -.00656416409,
+    }};
+  const rig = humanoidRig("optimus"), from = rig.pose(start, 0);
+  const gap = (p: typeof from) => p.gap("left.toe", 0, "right.ankle.roll", 0);
+  expect(Math.abs(gap(from))).toBeLessThan(1e-8);
+  const next = {...motion, blend: 1, brace: 0}, dt = 1 / hz;
+  const motor = driveStance("optimus", start, next, dt, true);
+  const after = rig.pose({...next, angles: motor}, 1);
+  expect(gap(after)).toBeGreaterThan(.03);
+  expect(rig.sweep(from, after).fraction).toBe(1);
+  expect(Math.min(after.soles.left.floorGapM, after.soles.right.floorGapM)).toBeGreaterThanOrEqual(-FLOOR_TOLERANCE_M);
+  const beforeGait = nominalLegAngles("optimus", {...start, angles: undefined}), nextGait = nominalLegAngles("optimus", next);
+  for (const joint of ["left.hip.yaw", "right.hip.yaw"] as const) {
+    expect(motor[joint]! - start.angles[joint]).toBeCloseTo(nextGait[joint]! - beforeGait[joint]!, 10);
+  }
+  // An inward roll is within the same motor's rate limit and still hits those two solids at time zero.
+  const inward = rig.pose({...start, angles: {...start.angles, "left.hip.roll": start.angles["left.hip.roll"] - .01}}, 2);
+  const stopped = rig.sweep(from, inward);
+  expect(gap(inward)).toBeLessThan(-.001);
+  expect(stopped.fraction).toBe(0);
+  expect(stopped.contacts.some(c => c.toi === 0 && [c.a,c.b].some(s => s.link === "left.toe" && s.shape === 0)
+    && [c.a,c.b].some(s => s.link === "right.ankle.roll" && s.shape === 0))).toBe(true);
+  rig.dispose();
+});

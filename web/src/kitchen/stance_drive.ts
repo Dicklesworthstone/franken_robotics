@@ -202,10 +202,10 @@ function supportShoeNormal(chain: Leg, sole: SoleSurface[], pelvis: Frame, sampl
 }
 
 /** A grounded swing foot can run into the other shoe when hip roll reaches its travel limit.
- * Keep the established support still. Move the closing shoe's actual material off the contact
+ * Preserve the supporting leg's command. Move the closing shoe's actual material off the contact
  * plane and out of the slab with the same joint position and rate limits as the walking servo. */
 function clearClosingShoes(chains: Leg[], soles: SoleSurface[][], gait: Step, from: Frame, to: Frame,
-  previous: LegSample, next: LegSample, dt: number, motors: Record<string, number>) {
+  previous: LegSample, next: LegSample, dt: number, motors: Record<string, number>, tractionLost: boolean) {
   const u = next.time / gait.period, left = u - Math.floor(u), right = u + .5 - Math.floor(u + .5);
   // In double stance the incoming foot can still adjust while the other one carries the body.
   const side = left >= gait.duty ? 0 : right >= gait.duty ? 1 : left < right ? 0 : 1;
@@ -235,8 +235,8 @@ function clearClosingShoes(chains: Leg[], soles: SoleSurface[][], gait: Step, fr
   if (requested >= Math.min(gap, SOLE_FLOOR_MARGIN_M)) return;
   const normalTravel = (next.x - previous.x) * axis.x - (next.y - previous.y) * axis.z;
   const margin = Math.max(SOLE_FLOOR_MARGIN_M, Math.abs(normalTravel));
-  const bounds = swing.map(({band: [lo, hi, speed]}, i) =>
-    [Math.max(lo, old[i]! - speed * dt), Math.min(hi, old[i]! + speed * dt)] as const);
+  // A slipping shoe may clear the other foot while its hip yaw keeps the open-loop drive.
+  const bounds = motorBounds(swing, old, q, dt, tractionLost);
   // Project the normal error through each revolute joint's point Jacobian. Saturated
   // axes cannot contribute further in that direction; the other motors remain available.
   const project = (point: Vector3, normal: Vector3, error: number) => {
@@ -574,8 +574,8 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
     }
     chain.forEach((j, i) => { result[j.link.name] = motor[i]!; });
   }
-  if (kind === "optimus" && surfaces && !tractionLost && clock > 1e-8)
-    clearClosingShoes(chains, surfaces, gait, from, to, previous, next, dt, result);
+  if (kind === "optimus" && surfaces && clock > 1e-8)
+    clearClosingShoes(chains, surfaces, gait, from, to, previous, next, dt, result, tractionLost);
   if (knees && surfaces && clock > 1e-8) clearSwingKnee(knees, surfaces, gait, previous, next, from, to, dt, result);
   return result;
 }

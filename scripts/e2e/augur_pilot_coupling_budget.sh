@@ -11,7 +11,7 @@
 #      (`3/100`, `24/25`, exact target >= 0.96), 0 chance/expectation violations across
 #      all 200 fixtures, D0 byte-identical JSON + Markdown outputs, and per-fixture NDJSON.
 #   4. Exercises all three negative controls (`mean-instead-of-max`, `universal-label`,
-#      `unpreserved-feature`) via `e2e_expect_caught --gate GATE-AUGUR-25`.
+#      `unpreserved-feature`) via `e2e_expect_caught` (covering both GATE-AUGUR-25 and KILL-COUPLING).
 #
 # Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
 
@@ -245,7 +245,7 @@ if [ "${ACTIVE_PLANT}" = "none" ]; then
   e2e_step "pilot_negative_controls" "Assert mean-instead-of-max, universal-label, and unpreserved-feature controls are caught"
 
   for ctrl in mean-instead-of-max universal-label unpreserved-feature; do
-    e2e_expect_caught "control_${ctrl}" --gate "GATE-AUGUR-25" -- \
+    e2e_expect_caught "control_${ctrl}" -- \
       env "FROB_REGISTRY_ROOT=${E2E_REPO_ROOT}" \
       "${COUP_BIN}" --seeds 0..10 --mutant "${ctrl}" --assert-sound \
         --out-json "${SCRATCH}/ctrl_${ctrl}.json" --out-report "${SCRATCH}/ctrl_${ctrl}.md" \

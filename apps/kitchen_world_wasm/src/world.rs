@@ -216,6 +216,46 @@ struct RowMeta {
     vel: f64,
 }
 
+/// A moving geom as the broad phase's sweep reads it.
+#[derive(Clone, Copy, Debug)]
+struct SweepGeom {
+    /// Its sweep key: the low end of its bounding sphere's reach along x.
+    key: f64,
+    pos: [f64; 3],
+    radius: f64,
+    /// Its link's speed bound times `1 + radius` (the third part of its `geom_pose`).
+    speed: f64,
+    geom: usize,
+    owner: usize,
+    /// Its link's index within its owner.
+    local: usize,
+    asleep: bool,
+}
+
+/// A substep's working lists, kept from one substep to the next so that a substep allocates nothing once they have
+/// grown: each is emptied and refilled where the substep used to build a new one (the broad phase's candidate list
+/// alone grew through a dozen reallocations every substep).
+#[derive(Default)]
+struct SubstepScratch {
+    link_rot: Vec<[f64; 9]>,
+    link_pos: Vec<[f64; 3]>,
+    /// Each moving geom's posed collider, its position, and its link's speed bound times `1 + radius`.
+    geom_pose: Vec<(ColliderPose, [f64; 3], f64)>,
+    order: Vec<usize>,
+    keys: Vec<f64>,
+    sweep: Vec<SweepGeom>,
+    candidates: Vec<(usize, usize)>,
+    normal_force: Vec<f64>,
+    disp_passive: Vec<f64>,
+    disp_act: Vec<f64>,
+    applied: Vec<f64>,
+    /// Written by the carried loads' Jacobians and never read.
+    load_touched: Vec<usize>,
+    index_of_row: Vec<usize>,
+    cull_order: Vec<usize>,
+    cull_keep: Vec<bool>,
+}
+
 /// The compiled forest and its state.
 struct Compiled {
     model: ArticulatedModel,
@@ -305,6 +345,73 @@ impl Compiled {
         }
         Ok(())
     }
+
+    /// [`World::point_jacobian`] at the present poses along three directions at once (a contact's normal and two
+    /// tangents), into three accumulators, the thirds of `acc`. One walk up the chain serves all three: each joint's
+    /// term (an axis crossed with the lever arm, or a unit vector) is computed once and dotted with each direction, so
+    /// each accumulator receives exactly the sums `point_jacobian` would add along its direction, in the same order.
+    /// `touched` gets each dof once, as one call of `point_jacobian` would push it.
+    fn point_jacobian3(&self, link: usize, p: [f64; 3], u: [[f64; 3]; 3], scale: f64, acc: &mut [f64],
+        touched: &mut Vec<usize>) {
+        let n = acc.len() / 3;
+        let (a0, rest) = acc.split_at_mut(n);
+        let (a1, a2) = rest.split_at_mut(n);
+        let mut add = |d: usize, w: [f64; 3]| {
+            a0[d] += scale * dot(u[0], w);
+            a1[d] += scale * dot(u[1], w);
+            a2[d] += scale * dot(u[2], w);
+        };
+        let mut cursor = Some(link);
+        while let Some(a) = cursor {
+            let l = &self.model.links()[a];
+            if let Some(d) = self.model.dof_adr(a) {
+                let o = v3(self.poses[a].translation());
+                let r = sub(p, o);
+                let m = self.poses[a].rotation().matrix().m;
+                let col = |c: usize| [m[c], m[3 + c], m[6 + c]];
+                match l.joint().kind() {
+                    JointKind::Free => {
+                        for c in 0..3 {
+                            let mut e = [0.0; 3];
+                            e[c] = 1.0;
+                            add(d + c, e);
+                            add(d + 3 + c, cross(col(c), r));
+                            touched.push(d + c);
+                            touched.push(d + 3 + c);
+                        }
+                    }
+                    JointKind::Ball => {
+                        for c in 0..3 {
+                            add(d + c, cross(col(c), r));
+                            touched.push(d + c);
+                        }
+                    }
+                    JointKind::Revolute => {
+                        let s = l.joint().motion_subspace().angular;
+                        let ax = [
+                            m[0] * s.x + m[1] * s.y + m[2] * s.z,
+                            m[3] * s.x + m[4] * s.y + m[5] * s.z,
+                            m[6] * s.x + m[7] * s.y + m[8] * s.z,
+                        ];
+                        add(d, cross(ax, r));
+                        touched.push(d);
+                    }
+                    JointKind::Prismatic => {
+                        let s = l.joint().motion_subspace().linear;
+                        let ax = [
+                            m[0] * s.x + m[1] * s.y + m[2] * s.z,
+                            m[3] * s.x + m[4] * s.y + m[5] * s.z,
+                            m[6] * s.x + m[7] * s.y + m[8] * s.z,
+                        ];
+                        add(d, ax);
+                        touched.push(d);
+                    }
+                    _ => {}
+                }
+            }
+            cursor = l.parent();
+        }
+    }
 }
 
 /// The kitchen's FrankenSim world.
@@ -353,6 +460,7 @@ pub struct World {
     pub same_step_friction: bool,
     prev_normals: Vec<(i64, i64, [f64; 3], f64)>,
     split_substeps: usize,
+    bufs: SubstepScratch,
 }
 
 /// Servo targets and feedforward for one owner, in its local coordinates.
@@ -516,6 +624,7 @@ impl World {
             same_step_friction: true,
             prev_normals: Vec::new(),
             split_substeps: 0,
+            bufs: SubstepScratch::default(),
         }
     }
 
@@ -989,7 +1098,8 @@ impl World {
         let dm = DiscreteMetricWorkspace::new(&model, ROW_START).map_err(err("workspace"))?;
         let art = ArticulatedWorkspace::new(&model);
         let nl = model.link_count();
-        self.acc = vec![0.0; nv];
+        // Three row accumulators (a contact's three rows are built at once); a single row uses the first.
+        self.acc = vec![0.0; 3 * nv];
         let shape_rad: Vec<f64> = geoms.iter().map(|(_, g)| self.radius(g.shape)).collect();
         let geom_local = geoms.iter().map(|(_, g)| (g.local.rotation().matrix().m, v3(g.local.translation()))).collect();
         let self_pairs = self
@@ -1347,9 +1457,18 @@ impl World {
         -> (usize, usize, f64) {
         touched.sort_unstable();
         touched.dedup();
+        let row = Self::flush_sorted(acc, touched, dofs, vals, v);
+        touched.clear();
+        row
+    }
+
+    /// [`Self::flush_row`] of a `touched` list already sorted and without repeats, left as it is (a contact's three
+    /// rows touch the same dofs).
+    fn flush_sorted(acc: &mut [f64], touched: &[usize], dofs: &mut Vec<usize>, vals: &mut Vec<f64>, v: &[f64])
+        -> (usize, usize, f64) {
         let start = dofs.len();
         let mut jv = 0.0;
-        for &d in touched.iter() {
+        for &d in touched {
             if acc[d] != 0.0 {
                 dofs.push(d);
                 vals.push(acc[d]);
@@ -1357,7 +1476,6 @@ impl World {
             }
             acc[d] = 0.0;
         }
-        touched.clear();
         (start, dofs.len() - start, jv)
     }
 
@@ -1408,27 +1526,30 @@ impl World {
             }
         }
 
+        let SubstepScratch {
+            link_rot, link_pos, geom_pose, order, keys, sweep, candidates, normal_force, disp_passive, disp_act, applied,
+            load_touched, index_of_row, cull_order, cull_keep,
+        } = &mut self.bufs;
         // Posed colliders of every moving geom: link pose times the geom's local pose, as matrices (a validated SE(3)
         // compose per geom per substep was the world step's largest single cost).
-        let link_rot: Vec<[f64; 9]> = c.poses.iter().map(|p| p.rotation().matrix().m).collect();
-        let link_pos: Vec<[f64; 3]> = c.poses.iter().map(|p| v3(p.translation())).collect();
-        let geom_pose: Vec<(ColliderPose, [f64; 3], f64)> = c
-            .geoms
-            .iter()
-            .zip(&c.geom_local)
-            .map(|((_, g), (lr, lt))| {
-                let (r, t) = (&link_rot[g.link], link_pos[g.link]);
-                let mut rot = [[0.0; 3]; 3];
-                for i in 0..3 {
-                    for j in 0..3 {
-                        rot[i][j] = r[3 * i] * lr[j] + r[3 * i + 1] * lr[3 + j] + r[3 * i + 2] * lr[6 + j];
-                    }
+        link_rot.clear();
+        link_rot.extend(c.poses.iter().map(|p| p.rotation().matrix().m));
+        link_pos.clear();
+        link_pos.extend(c.poses.iter().map(|p| v3(p.translation())));
+        geom_pose.clear();
+        geom_pose.extend(c.geoms.iter().zip(&c.geom_local).map(|((_, g), (lr, lt))| {
+            let (r, t) = (&link_rot[g.link], link_pos[g.link]);
+            let mut rot = [[0.0; 3]; 3];
+            for i in 0..3 {
+                for j in 0..3 {
+                    rot[i][j] = r[3 * i] * lr[j] + r[3 * i + 1] * lr[3 + j] + r[3 * i + 2] * lr[6 + j];
                 }
-                let position = [0, 1, 2].map(|i| t[i] + r[3 * i] * lt[0] + r[3 * i + 1] * lt[1] + r[3 * i + 2] * lt[2]);
-                let cp = ColliderPose { position, rotation: rot };
-                (cp, position, c.speeds[g.link] * (1.0 + g.radius))
-            })
-            .collect();
+            }
+            let position = [0, 1, 2].map(|i| t[i] + r[3 * i] * lt[0] + r[3 * i + 1] * lt[1] + r[3 * i + 2] * lt[2]);
+            let cp = ColliderPose { position, rotation: rot };
+            (cp, position, c.speeds[g.link] * (1.0 + g.radius))
+        }));
+        let geom_pose: &[(ColliderPose, [f64; 3], f64)] = geom_pose;
 
         // Broad phase: moving geoms by their bounding spheres, swept along x; statics by their boxes.
         self.contacts.clear();
@@ -1436,52 +1557,63 @@ impl World {
         self.contact_links.clear();
         self.contact_key.clear();
         let config = GeneralContactConfig::default();
-        let mut order: Vec<usize> = (0..c.geoms.len()).collect();
-        let keys: Vec<f64> = (0..c.geoms.len()).map(|i| geom_pose[i].1[0] - c.geoms[i].1.radius - MARGIN_MAX).collect();
+        order.clear();
+        order.extend(0..c.geoms.len());
+        keys.clear();
+        keys.extend((0..c.geoms.len()).map(|i| geom_pose[i].1[0] - c.geoms[i].1.radius - MARGIN_MAX));
         order.sort_by(|&a, &b| keys[a].total_cmp(&keys[b]));
         // A pair's margin is at most `half_margin(a) + half_margin(b)`, so once `b`'s sweep key passes `a`'s reach plus
         // the largest half margin, no later `b` can pass the sphere test: the sweep stops there instead of `MARGIN_MAX`
         // further on, and visits the same candidates in the same order.
         let half_margin = |i: usize| 0.5 * MARGIN_MIN + 1.5 * h * geom_pose[i].2;
         let hm_max = (0..c.geoms.len()).map(half_margin).fold(0.0, f64::max);
-        let mut candidates: Vec<(usize, usize)> = Vec::new();
-        for (k, &a) in order.iter().enumerate() {
-            let (pa, ra) = (geom_pose[a].1, c.geoms[a].1.radius);
-            let reach = pa[0] + ra + half_margin(a) + hm_max - MARGIN_MAX + 1e-9;
-            for &b in &order[k + 1..] {
-                if keys[b] > reach {
+        // What the pair test reads of each geom, gathered once into sweep order: the sweep visits thousands of pairs a
+        // substep, and reading each through the geom, pose and owner tables was most of the substep's own time.
+        sweep.clear();
+        sweep.extend(order.iter().map(|&i| {
+            let (oi, g) = &c.geoms[i];
+            SweepGeom {
+                key: keys[i], pos: geom_pose[i].1, radius: g.radius, speed: geom_pose[i].2, geom: i, owner: *oi,
+                local: g.link - c.owner_link0[*oi], asleep: self.owners[*oi].asleep,
+            }
+        }));
+        candidates.clear();
+        // Whether a candidate pairs a sleeper with a moving body: if none does, the wake rule below has nothing to do.
+        let mut wake = false;
+        for (k, a) in sweep.iter().enumerate() {
+            let reach = a.pos[0] + a.radius + half_margin(a.geom) + hm_max - MARGIN_MAX + 1e-9;
+            // The links of its own owner `a` may collide with: its row of the owner's self-pair table (none without one).
+            let self_row = c.self_pairs[a.owner].as_ref().map(|(n, ok)| &ok[a.local * n..(a.local + 1) * n]);
+            for b in &sweep[k + 1..] {
+                if b.key > reach {
                     break;
                 }
-                let (oa, ob) = (c.geoms[a].0, c.geoms[b].0);
-                if self.owners[oa].asleep && self.owners[ob].asleep {
+                if a.asleep && b.asleep {
                     continue;
                 }
-                let (la, lb) = (c.geoms[a].1.link, c.geoms[b].1.link);
-                if la == lb {
+                // Two geoms of one owner, only as its table allows. That covers two geoms of one link too (one link has
+                // one owner, and the table's diagonal is false; an owner without a table never collides with itself).
+                if a.owner == b.owner && !self_row.is_some_and(|row| row[b.local]) {
                     continue;
                 }
-                if oa == ob {
-                    let base = c.owner_link0[oa];
-                    match &c.self_pairs[oa] {
-                        Some((n, ok)) if ok[(la - base) * n + (lb - base)] => {}
-                        _ => continue,
-                    }
-                }
-                let margin = (MARGIN_MIN + 1.5 * h * (geom_pose[a].2 + geom_pose[b].2)).min(MARGIN_MAX);
-                if norm(sub(pa, geom_pose[b].1)) <= ra + c.geoms[b].1.radius + margin {
-                    candidates.push((a, b));
+                let margin = (MARGIN_MIN + 1.5 * h * (a.speed + b.speed)).min(MARGIN_MAX);
+                if norm(sub(a.pos, b.pos)) <= a.radius + b.radius + margin {
+                    candidates.push((a.geom, b.geom));
+                    wake |= a.asleep != b.asleep;
                 }
             }
         }
         // A sleeping prop within reach of a moving body wakes (its rows join from this substep on).
-        for &(a, b) in &candidates {
-            let (oa, ob) = (c.geoms[a].0, c.geoms[b].0);
-            if self.owners[oa].asleep != self.owners[ob].asleep {
-                let sleeper = if self.owners[oa].asleep { oa } else { ob };
-                self.owners[sleeper].asleep = false;
-                self.owners[sleeper].still = 0;
-                let vg = c.model.dof_adr(c.owner_link0[sleeper]).expect("free root");
-                c.tau[vg..vg + 3].fill(0.0);
+        if wake {
+            for &(a, b) in candidates.iter() {
+                let (oa, ob) = (c.geoms[a].0, c.geoms[b].0);
+                if self.owners[oa].asleep != self.owners[ob].asleep {
+                    let sleeper = if self.owners[oa].asleep { oa } else { ob };
+                    self.owners[sleeper].asleep = false;
+                    self.owners[sleeper].still = 0;
+                    let vg = c.model.dof_adr(c.owner_link0[sleeper]).expect("free root");
+                    c.tau[vg..vg + 3].fill(0.0);
+                }
             }
         }
         // Narrow phase: moving pairs.
@@ -1508,7 +1640,7 @@ impl World {
             c.prev[i] = Some(*now);
         }
         let ng = c.geoms.len();
-        for &(a, b) in &candidates {
+        for &(a, b) in candidates.iter() {
             let margin = (MARGIN_MIN + 1.5 * h * (geom_pose[a].2 + geom_pose[b].2)).min(MARGIN_MAX);
             // The broad phase's spheres bound each geom about its link's origin (as the wake rule above needs); about
             // the geom's own origin its shape's radius bounds it, and spheres that far apart have no contacts.
@@ -1659,39 +1791,48 @@ impl World {
             self.static_cand = cand;
         }
 
-        self.contacts_culled +=
-            Self::cull_contacts(&mut self.contacts, &mut self.contact_mu, &mut self.contact_links, &mut self.contact_key);
+        self.contacts_culled += Self::cull_contacts(&mut self.contacts, &mut self.contact_mu, &mut self.contact_links,
+            &mut self.contact_key, cull_order, cull_keep);
 
         // Rows.
-        self.rows.clear();
+        let mut metas = std::mem::take(&mut self.rows);
+        metas.clear();
         self.row_dofs.clear();
         self.row_vals.clear();
         let (acc, touched, dofs, vals) = (&mut self.acc, &mut self.touched, &mut self.row_dofs, &mut self.row_vals);
+        // A contact's normal and friction rows, all three from one walk up each side's chain (`point_jacobian3`, into
+        // the three thirds of `acc`), then stored in that order from the dofs they share.
+        let nv = c.model.dof_count();
+        for (ci, rec) in self.contacts.iter().enumerate() {
+            let (la, lb) = self.contact_links[ci];
+            let dirs = [rec.normal, rec.tangent1, rec.tangent2];
+            if let Some(lb) = lb {
+                c.point_jacobian3(lb, rec.point, dirs, 1.0, acc, touched);
+            }
+            if let Some(la) = la {
+                c.point_jacobian3(la, rec.point, dirs, -1.0, acc, touched);
+            }
+            touched.sort_unstable();
+            touched.dedup();
+            for axis in 0..3 {
+                let acc = &mut acc[axis * nv..(axis + 1) * nv];
+                let (start, len, vel) = Self::flush_sorted(acc, touched, dofs, vals, &c.v);
+                if len > 0 {
+                    let kind = if axis == 0 {
+                        RowKind::Normal { contact: ci, gap: rec.distance }
+                    } else {
+                        RowKind::Friction { contact: ci, axis }
+                    };
+                    metas.push(RowMeta { start, len, kind, vel });
+                }
+            }
+            touched.clear();
+        }
         let mut add = |kind: RowKind, f: &mut dyn FnMut(&mut [f64], &mut Vec<usize>)| -> RowMeta {
             f(acc, touched);
             let (start, len, vel) = Self::flush_row(acc, touched, dofs, vals, &c.v);
             RowMeta { start, len, kind, vel }
         };
-        let mut metas = Vec::with_capacity(self.contacts.len() * 3 + 64);
-        for (ci, rec) in self.contacts.iter().enumerate() {
-            let (la, lb) = self.contact_links[ci];
-            for (axis, dir) in [rec.normal, rec.tangent1, rec.tangent2].into_iter().enumerate() {
-                let meta = add(
-                    if axis == 0 { RowKind::Normal { contact: ci, gap: rec.distance } } else { RowKind::Friction { contact: ci, axis } },
-                    &mut |acc, touched| {
-                        if let Some(lb) = lb {
-                            Self::point_jacobian(&c.model, &c.poses, lb, rec.point, dir, 1.0, acc, touched);
-                        }
-                        if let Some(la) = la {
-                            Self::point_jacobian(&c.model, &c.poses, la, rec.point, dir, -1.0, acc, touched);
-                        }
-                    },
-                );
-                if meta.len > 0 {
-                    metas.push(meta);
-                }
-            }
-        }
         // Joint limits.
         for (li, l) in c.model.links().iter().enumerate() {
             let (Some(lim), Some(qa), Some(d), true) = (l.joint().limits(), c.model.qpos_adr(li), c.model.dof_adr(li), l.joint().is_scalar()) else { continue };
@@ -1743,7 +1884,8 @@ impl World {
 
         // Two solves: frictionless, then with friction bounded by the first solve's normal forces.
         let gravity = Vec3::new(self.gravity[0], self.gravity[1], self.gravity[2]);
-        let mut normal_force = vec![0.0; self.contacts.len()];
+        normal_force.clear();
+        normal_force.resize(self.contacts.len(), 0.0);
         let first_pass = if self.same_step_friction {
             0
         } else {
@@ -1763,19 +1905,21 @@ impl World {
             1
         };
         // Bias forces and servo/spring displacements at this configuration (the same in both passes).
-        let nv = c.model.dof_count();
-        let zeros = vec![0.0; nv];
         c.ensure_bias(gravity)?;
-        let mut disp_passive = vec![0.0; nv];
-        let mut disp_act = vec![0.0; nv];
-        differentiate_pos_into(&c.model, &c.q_ref, &c.q, 1.0, &mut disp_passive).map_err(err("spring displacement"))?;
-        differentiate_pos_into(&c.model, &c.q_des, &c.q, 1.0, &mut disp_act).map_err(err("servo displacement"))?;
+        disp_passive.clear();
+        disp_passive.resize(nv, 0.0);
+        disp_act.clear();
+        disp_act.resize(nv, 0.0);
+        differentiate_pos_into(&c.model, &c.q_ref, &c.q, 1.0, disp_passive).map_err(err("spring displacement"))?;
+        differentiate_pos_into(&c.model, &c.q_des, &c.q, 1.0, disp_act).map_err(err("servo displacement"))?;
         // Carried loads: each weight m·g at its point, as generalized forces Jᵀ·(m·g) added to the applied forces.
-        let mut applied = c.tau.clone();
+        applied.clear();
+        applied.extend_from_slice(&c.tau);
         if !self.loads.is_empty() {
             let gn = norm(self.gravity);
             let gu = if gn > 0.0 { self.gravity.map(|x| x / gn) } else { [0.0, 0.0, -1.0] };
-            let mut touched = Vec::new();
+            let touched = load_touched;
+            touched.clear();
             for load in &self.loads {
                 let g = c.owner_link0[load.owner] + load.link;
                 let m = c.poses[g].rotation().matrix().m;
@@ -1786,14 +1930,14 @@ impl World {
                     o[1] + m[3] * pt[0] + m[4] * pt[1] + m[5] * pt[2],
                     o[2] + m[6] * pt[0] + m[7] * pt[1] + m[8] * pt[2],
                 ];
-                Self::point_jacobian(&c.model, &c.poses, g, p, gu, load.mass * gn, &mut applied, &mut touched);
+                Self::point_jacobian(&c.model, &c.poses, g, p, gu, load.mass * gn, applied, touched);
             }
         }
         // The mass matrix depends on the configuration only: one CRBA serves both passes, and the controllers before
         // them (again only if a pass has to grow the workspace, which starts empty).
         for pass in first_pass..2 {
             let mut constraint_rows: Vec<CompliantConstraintRow<'_>> = Vec::with_capacity(self.rows.len());
-            let mut index_of_row: Vec<usize> = Vec::with_capacity(self.rows.len());
+            index_of_row.clear();
             for (ri, m) in self.rows.iter().enumerate() {
                 let (d, j) = (&self.row_dofs[m.start..m.start + m.len], &self.row_vals[m.start..m.start + m.len]);
                 let row = match m.kind {
@@ -1847,15 +1991,16 @@ impl World {
             let inputs = DiscreteMetricInputs {
                 timestep: h,
                 integrator: ArticulatedIntegrator::DiscreteMetric,
-                qfrc_applied: &applied,
+                qfrc_applied: applied,
                 qfrc_bias: &c.bias,
-                qfrc_passive_other: &zeros,
-                qfrc_act_other: &zeros,
+                // No other forces: `zero_acc` is nv zeros, never written.
+                qfrc_passive_other: &c.zero_acc,
+                qfrc_act_other: &c.zero_acc,
                 passive_stiffness: &c.pk,
-                passive_displacement: &disp_passive,
+                passive_displacement: disp_passive,
                 passive_damping: &c.pd,
                 act_stiffness: &c.kp,
-                act_displacement: &disp_act,
+                act_displacement: disp_act,
                 act_damping: &c.kd,
                 cross_couplings: &[],
                 constraints: &constraint_rows,
@@ -2038,13 +2183,15 @@ impl World {
     /// two links add nothing a well-spread few do not: the deepest is kept, then each next one the farthest from those
     /// kept. A robot fallen in a heap, its links pressed into each other through many convex pieces, made thousands of
     /// contacts; every one became three rows of a dense solve, and the substep failed at the cap. Kept contacts stay in
-    /// their order, so the result is deterministic.
+    /// their order, so the result is deterministic. `order` and `keep` are working lists, refilled here.
     fn cull_contacts(contacts: &mut Vec<ContactRecord>, mu: &mut Vec<f64>, links: &mut Vec<(Option<usize>, Option<usize>)>,
-        keys: &mut Vec<(usize, usize)>) -> usize {
+        keys: &mut Vec<(usize, usize)>, order: &mut Vec<usize>, keep: &mut Vec<bool>) -> usize {
         let n = contacts.len();
-        let mut order: Vec<usize> = (0..n).collect();
+        order.clear();
+        order.extend(0..n);
         order.sort_by_key(|&i| keys[i]);
-        let mut keep = vec![false; n];
+        keep.clear();
+        keep.resize(n, false);
         let mut per = CONTACTS_PER_PAIR;
         loop {
             keep.iter_mut().for_each(|k| *k = false);

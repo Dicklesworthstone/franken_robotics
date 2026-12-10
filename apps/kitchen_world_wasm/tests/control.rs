@@ -50,6 +50,26 @@ fn world() -> World {
     w
 }
 
+/// Prints the world's state as a digest (FNV-1a over the bits of every link pose and of every contact): a speed change
+/// that claims to be exact must leave each test's `golden` line unchanged (compare the lines of two runs of the suite).
+fn golden(w: &mut World, what: &str) {
+    let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |x: f64| {
+        for b in x.to_bits().to_le_bytes() {
+            digest = (digest ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for x in w.link_poses().expect("poses") {
+        eat(x);
+    }
+    let n = w.contacts().len();
+    for c in w.contacts() {
+        c.point.iter().chain(&c.normal).chain(&c.force).for_each(|&x| eat(x));
+        eat(c.distance);
+    }
+    println!("golden {what}: {digest:016x} ({n} contacts at {:.3} s)", w.time());
+}
+
 /// Base position, yaw, and tilt (angle of the base's z axis from vertical) [rad].
 fn base(w: &mut World, id: &str) -> ([f64; 3], f64, f64) {
     let (q, _) = w.owner_state(id).expect("state");
@@ -277,6 +297,7 @@ fn push_trial(impulse: f64, extra: f64) -> PushOutcome {
         impulse / c.mass, 2.0 + extra, out.upright, out.steps, out.settled_after, if out.standing { "still" } else { "still stepping" },
         out.excursion, out.tilt_deg, worst_tilt.to_degrees()
     );
+    golden(&mut w, &format!("g1 push {impulse} after {extra}"));
     out
 }
 
@@ -393,6 +414,7 @@ fn walk_course(name: &str, vx: f64, wz: f64, budget_s: f64) {
         c.telemetry.steps_taken, c.telemetry.max_slip * 1e3, c.telemetry.qp_failures, c.telemetry.qp_solves,
         wall.elapsed().as_secs_f64() / sim
     );
+    golden(&mut w, &format!("{name} course {vx} {wz}"));
     assert!(upright(&mut w, name, p0[2]), "{name} fell stopping");
     assert!(c.is_standing(), "{name} did not stop");
 }
@@ -479,6 +501,7 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
         assert!(stretch < 0.03, "stance stretched {:.1} mm", stretch * 1e3);
         println!("quad-arm to ({dx}, {dy}, {dyaw}): standing {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
             off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, c.telemetry.qp_failures);
+        golden(&mut w, &format!("quad-arm to ({dx}, {dy}, {dyaw})"));
         let _ = z0;
         assert!(off < 0.01, "standing {:.1} mm from the place", off * 1e3);
         assert!((yaw - target[2]).abs() < 0.05, "heading {:.3} rad off", yaw - target[2]);
@@ -632,6 +655,7 @@ fn pan_scene(walk_with_it: bool) {
     let pan = w.owner_state("pan").unwrap().0;
     println!("g1 carried the pan {:.3} m in {t:.2} s; pan now at [{:.3} {:.3} {:.3}] (held {:.3} m above the counter top), tilt {:.1}°, QP failures {}",
         b1[0] - b0[0], pan[0], pan[1], pan[2], pan[2] - 0.75, tilt.to_degrees(), c.telemetry.qp_failures);
+    golden(&mut w, &format!("g1 pan scene, walking with it {walk_with_it}"));
     assert!(b1[0] - b0[0] >= 1.0, "carried only {:.2} m", b1[0] - b0[0]);
     assert!(pan[2] > 0.8, "pan dropped to {}", pan[2]);
 }
@@ -986,6 +1010,7 @@ fn a_standing_humanoid_holds_its_pelvis_still_while_reaching() {
         println!("{name} reaching: pelvis moved up to {:.1} mm while the arm moved, {:.1} mm while the hand would close, \
             {:.1} mm from where it stood at the end; tilt {:.2}°, steps {}, QP failures {}",
             max_off * 1e3, closing * 1e3, d(p_end, p0) * 1e3, tilt.to_degrees(), c.telemetry.steps_taken, c.telemetry.qp_failures);
+        golden(&mut w, &format!("{name} reaches with its pelvis held"));
         assert!(upright(&mut w, name, p0[2]), "{name} fell reaching");
         assert_eq!(c.telemetry.steps_taken, 0, "{name} stepped to balance its reach");
         // Before the pelvis was held: 5.6 mm (G1) and 6.5 mm (Optimus) after the arm stopped, 7-10 mm while it moved.
@@ -1044,6 +1069,7 @@ fn the_arm_dog_holds_its_body_still_while_its_arm_works() {
     for (j, t) in joints.iter().zip(reach) {
         assert!((held[*j] - t).abs() < 0.03, "{name} {j} reached {:.3} rad, target {t}", held[*j]);
     }
+    golden(&mut w, &format!("{name} holds its body while its arm works"));
     assert!(upright(&mut w, name, p0[2]), "{name} fell reaching");
     assert_eq!(c.telemetry.steps_taken, steps0, "{name} stepped while its arm worked");
     // Held only as firmly as the arm's own tracking, its body sank 1 cm under the arm while the shoulder was at its torque
@@ -1080,6 +1106,7 @@ fn the_arm_dog_turns_away_carrying_the_stock_base() {
     }
     println!("{name} backing out and turning away with 0.6 kg: worst tilt {:.1}°, steps {}, QP failures {}", worst_tilt.to_degrees(),
         c.telemetry.steps_taken, c.telemetry.qp_failures);
+    golden(&mut w, "arm-dog turns away with the stock base");
     assert!(worst_tilt < 0.2, "{name} tilted {:.1}°", worst_tilt.to_degrees());
 }
 
@@ -1351,6 +1378,7 @@ fn tray_carry(what: &str, sequences: u64, gate_ticks: u64, draw: &dyn Fn(&mut dy
             }
             assert!(upright(&mut w, name, p0[2]), "{name} fell carrying the tray (sequence {seed}), {t:.2} s in");
         }
+        golden(&mut w, &format!("{name} carries the tray {what}, sequence {seed}"));
     }
     println!("{name} carrying the produce tray {what}: worst tilt {:.1}°, leg contacts {}", worst.0.to_degrees(), worst.1);
     assert!(worst.0 < 0.2, "{name} tilted {:.1}°", worst.0.to_degrees());
@@ -1405,6 +1433,7 @@ fn optimus_docks_with_the_produce_tray() {
         worst.2 = worst.2.max(off);
         println!("{name} docking with the tray to ({ahead}, {left}): {:.1} mm off, standing {}, steps {}", off * 1e3, c.is_standing(),
             c.telemetry.steps_taken);
+        golden(&mut w, &format!("{name} docks with the tray to ({ahead}, {left})"));
         assert!(c.is_standing(), "{name} still stepping at ({ahead}, {left})");
     }
     println!("{name} docking with the produce tray: worst tilt {:.1}°, leg contacts {}, worst {:.1} mm off", worst.0.to_degrees(), worst.1,

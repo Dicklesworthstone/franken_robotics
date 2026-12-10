@@ -7,7 +7,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { BadasPipe, crewLimit, framePeriodS, frameSize, windowSize } from './badas_pipe.mjs';
+import { BadasPipe, crewLimit, framePeriodS, frameSize, validSpeed, windowSize } from './badas_pipe.mjs';
 
 const demoDir = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(demoDir, '../..');
@@ -382,6 +382,9 @@ function openCameraStream(socket, wm) {
         (lastExposure && (tick <= lastExposure.tick || Math.abs(timeS - lastExposure.timeS - framePeriodS) > 1e-6))) {
       throw new RequestError(409, 'expected consecutive physical camera exposures');
     }
+    if (!validSpeed(packet.sensor_speed_mps)) {
+      throw new RequestError(400, 'sensor_speed_mps must be a finite nonnegative float32 speed');
+    }
     wm.pushRgbFrame(decodeFrame(packet), clocked ? timeS : (packet.frame_seq - 1) * framePeriodS, packet.sensor_speed_mps);
     if (clocked) lastExposure = {tick, timeS};
     acceptedSeq++;
@@ -623,6 +626,10 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
     if (packet.robot_id !== focalRobot) return { ok: true, accepted: false };
     if (packet.capture_time_s !== undefined && (!Number.isFinite(packet.capture_time_s) || packet.capture_time_s < 0))
       throw new RequestError(400, 'Invalid physical camera time');
+    if (!validSpeed(packet.sensor_speed_mps))
+      throw new RequestError(400, 'sensor_speed_mps must be a finite nonnegative float32 speed');
+    if (packet.capture_time_s === undefined && !latest)
+      throw new RequestError(503, 'waiting for kitchen_bridge state');
     const captureTimeS = packet.capture_time_s ?? latest.sim_time_s;
     if (packet.rgb_base64 === undefined) wm.pushRgbaFrame(decoded, captureTimeS, packet.sensor_speed_mps);
     else wm.pushRgbFrame(decoded, captureTimeS, packet.sensor_speed_mps);
@@ -686,7 +693,10 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
       let result = wm.latest;
       let control;
       if (result?.control_plan) {
-        const index = Math.floor((latest.sim_time_s - result.capture_time_s + 1e-9) / result.control_dt_s);
+        const elapsed = latest ? latest.sim_time_s - result.capture_time_s : -1;
+        const index = Number.isFinite(elapsed) && elapsed >= 0
+          ? Math.floor((elapsed + 1e-9) / result.control_dt_s)
+          : -1;
         control = result.control_plan[index];
         if (!control) result = null;
       }

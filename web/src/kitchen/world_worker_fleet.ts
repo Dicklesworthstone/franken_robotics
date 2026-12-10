@@ -61,8 +61,8 @@ export class WorldWorkerFleet implements WorldPhysics {
         this.worst = m.worst;
         this.firstFall = m.firstFall;
         this.builds = m.builds;
-        for (const [id, r] of Object.entries(m.readings)) this.readings.set(id, r);
-        for (const [id, j] of Object.entries(m.joints)) this.joints.set(id, j);
+        for (const [id, r] of Object.entries(m.readings)) if (this.has(id)) this.readings.set(id, r);
+        for (const [id, j] of Object.entries(m.joints)) if (this.has(id)) this.joints.set(id, j);
       }
     };
     this.worker.postMessage({ type: "init", url: worldUrl, models, fixtures } satisfies WorldWorkerRequest);
@@ -78,7 +78,9 @@ export class WorldWorkerFleet implements WorldPhysics {
 
   sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) {
     this.roster = robots.filter((r) => WORLD_ARCHETYPES.has(r.archetype)).map((r) => ({ ...r }));
-    for (const id of [...this.readings.keys()]) if (!this.has(id)) this.readings.delete(id);
+    for (const map of [this.readings, this.joints, this.commands, this.postures, this.payloads, this.stances] as const) {
+      for (const id of [...map.keys()]) if (!this.has(id)) map.delete(id);
+    }
     const key = boxes.map((b) => `${b.id}:${b.min_m.join(",")}:${b.max_m.join(",")}`).join("|");
     if (key !== this.boxesKey) {
       this.boxesKey = key;

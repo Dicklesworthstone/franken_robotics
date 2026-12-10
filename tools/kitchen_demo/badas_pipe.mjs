@@ -229,7 +229,7 @@ export function selectedControlPlan(controls, speed, dt) {
   });
 }
 
-const validSpeed = speed => speed === undefined ||
+export const validSpeed = speed => speed === undefined ||
   (Number.isFinite(speed) && Number.isFinite(Math.fround(speed)) && speed >= 0);
 
 /** Most robots a camera socket may track at once (`crew_track`). */

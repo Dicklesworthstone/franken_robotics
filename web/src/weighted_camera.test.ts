@@ -145,6 +145,7 @@ test('measured stop belongs to the final exposure and elapsed forecast interval 
   expect(cameraCommand(p, anchor + 0.1)).toMatchObject({accel_mps2:-1, steering_rad:-0.01, speed_mps:0.1});
   expect(cameraCommand(p, anchor + 0.2).speed_mps).toBe(0);
   expect(cameraCommand(p, anchor - 0.01).source).toBe('idle');
+  expect(cameraCommand(p, anchor - 5e-10).source).toBe('idle');
   expect(cameraCommand(p, anchor + 6.4).source).toBe('idle');
 });
 

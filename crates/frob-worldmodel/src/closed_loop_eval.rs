@@ -418,7 +418,17 @@ pub fn default_blind_badas_policy(obs: &BlindPolicyObservation) -> BlindPolicyCo
     let by = -sy * dx + cy * dy;
     let heading_err = wrap_angle(dy.atan2(dx) - obs.ego_yaw_rad);
 
-    let risk = obs.wm_risk.clamp(0.0, 1.0);
+    let risk = if obs.wm_risk.is_finite() {
+        obs.wm_risk.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let valid_ctrl = obs.wm_control_step.filter(|c| {
+        c.accel_mps2.is_finite()
+            && c.curvature_inv_m.is_finite()
+            && c.steering_rad.is_finite()
+            && c.target_speed_mps.is_finite()
+    });
     let mut speed_scale = if risk > 0.65 {
         0.24
     } else if risk > 0.35 {
@@ -426,7 +436,7 @@ pub fn default_blind_badas_policy(obs: &BlindPolicyObservation) -> BlindPolicyCo
     } else {
         1.0
     };
-    if let Some(ctrl) = obs.wm_control_step
+    if let Some(ctrl) = valid_ctrl
         && ctrl.accel_mps2 < -0.5
     {
         speed_scale *= 0.78;
@@ -435,17 +445,13 @@ pub fn default_blind_badas_policy(obs: &BlindPolicyObservation) -> BlindPolicyCo
 
     // Desired forward speed comes from BADAS `trajectory_controls` (`target_speed_mps`), NOT current speed.
     let base_goal_speed = obs.max_speed_mps * (goal_dist / 0.8).clamp(0.0, 1.0) * speed_scale;
-    let desired_speed = match obs.wm_control_step {
+    let desired_speed = match valid_ctrl {
         Some(ctrl) => base_goal_speed.min(ctrl.target_speed_mps.max(0.0)),
         None => base_goal_speed,
     };
 
-    let wm_kappa = obs
-        .wm_control_step
-        .map_or(0.0, |c| c.curvature_inv_m.clamp(-2.5, 2.5));
-    let wm_steer = obs
-        .wm_control_step
-        .map_or(0.0, |c| c.steering_rad.clamp(-0.6, 0.6));
+    let wm_kappa = valid_ctrl.map_or(0.0, |c| c.curvature_inv_m.clamp(-2.5, 2.5));
+    let wm_steer = valid_ctrl.map_or(0.0, |c| c.steering_rad.clamp(-0.6, 0.6));
 
     match obs.archetype {
         RobotArchetype::AckermannTug => {
@@ -652,7 +658,13 @@ fn apply_downstream_safety_shield(
     (out, intervened, delta)
 }
 
-fn push_out_of_aabbs_2d(pos: &mut [f64; 2], margin: f64, obstacles: &[Aabb2d]) {
+fn push_out_of_aabbs_2d(
+    pos: &mut [f64; 2],
+    margin: f64,
+    obstacles: &[Aabb2d],
+    room_min_xy: [f64; 2],
+    room_max_xy: [f64; 2],
+) {
     for obs in obstacles {
         let cx = pos[0].clamp(obs.min_xy[0], obs.max_xy[0]);
         let cy = pos[1].clamp(obs.min_xy[1], obs.max_xy[1]);
@@ -662,24 +674,45 @@ fn push_out_of_aabbs_2d(pos: &mut [f64; 2], margin: f64, obstacles: &[Aabb2d]) {
         if d2 < margin * margin {
             let d = d2.sqrt();
             if d > 1e-6 {
-                pos[0] = cx + (dx / d) * margin;
-                pos[1] = cy + (dy / d) * margin;
-            } else {
-                let left = (pos[0] - obs.min_xy[0]).abs();
-                let right = (obs.max_xy[0] - pos[0]).abs();
-                let bot = (pos[1] - obs.min_xy[1]).abs();
-                let top = (obs.max_xy[1] - pos[1]).abs();
-                let m = left.min(right).min(bot).min(top);
-                if (m - left).abs() < 1e-9 {
-                    pos[0] = obs.min_xy[0] - margin;
-                } else if (m - right).abs() < 1e-9 {
-                    pos[0] = obs.max_xy[0] + margin;
-                } else if (m - bot).abs() < 1e-9 {
-                    pos[1] = obs.min_xy[1] - margin;
-                } else {
-                    pos[1] = obs.max_xy[1] + margin;
+                let cand = [cx + (dx / d) * margin, cy + (dy / d) * margin];
+                if (room_min_xy[0]..=room_max_xy[0]).contains(&cand[0])
+                    && (room_min_xy[1]..=room_max_xy[1]).contains(&cand[1])
+                {
+                    *pos = cand;
+                    continue;
                 }
             }
+            let candidates = [
+                (
+                    [obs.min_xy[0] - margin, pos[1]],
+                    (pos[0] - (obs.min_xy[0] - margin)).abs(),
+                ),
+                (
+                    [obs.max_xy[0] + margin, pos[1]],
+                    ((obs.max_xy[0] + margin) - pos[0]).abs(),
+                ),
+                (
+                    [pos[0], obs.min_xy[1] - margin],
+                    (pos[1] - (obs.min_xy[1] - margin)).abs(),
+                ),
+                (
+                    [pos[0], obs.max_xy[1] + margin],
+                    ((obs.max_xy[1] + margin) - pos[1]).abs(),
+                ),
+            ];
+            let best_in_room = candidates
+                .iter()
+                .filter(|(c, _)| {
+                    (room_min_xy[0]..=room_max_xy[0]).contains(&c[0])
+                        && (room_min_xy[1]..=room_max_xy[1]).contains(&c[1])
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            let chosen = best_in_room
+                .or_else(|| candidates.iter().min_by(|a, b| a.1.total_cmp(&b.1)))
+                .expect("four face escape candidates")
+                .0;
+            pos[0] = chosen[0].clamp(room_min_xy[0], room_max_xy[0]);
+            pos[1] = chosen[1].clamp(room_min_xy[1], room_max_xy[1]);
         }
     }
 }
@@ -789,6 +822,7 @@ where
             .min(pos[1] - scenario.ego_radius_m)
             .min(scenario.room_depth_m - pos[1] - scenario.ego_radius_m);
         let finite_clearance = hit.clearance_m.min(wall_clear);
+        let wall_is_nearest = hit.ttc_s.is_none() && wall_clear < hit.clearance_m;
         trace.push(TrajectorySampleWorld {
             t_s,
             pos_m: [pos[0], pos[1], 0.0],
@@ -797,9 +831,15 @@ where
             omega_body_rps: omega_body,
             clearance_m: finite_clearance,
             ttc_s: hit.ttc_s,
-            nearest_hazard_id: hit.ttc_hazard_id.clone().or(hit.nearest_id.clone()),
+            nearest_hazard_id: if wall_is_nearest {
+                Some("room-wall".to_owned())
+            } else {
+                hit.ttc_hazard_id.clone().or(hit.nearest_id.clone())
+            },
             nearest_hazard_kind: if hit.ttc_s.is_some() {
                 hit.ttc_hazard_kind.clone()
+            } else if wall_is_nearest {
+                "room_wall".to_owned()
             } else {
                 hit.nearest_kind.clone()
             },
@@ -823,6 +863,20 @@ where
             active_peers,
         };
         let wm = wm_callback(&snap);
+        let wm_ctrl_invalid = wm.control_step.is_some_and(|c| {
+            !c.accel_mps2.is_finite()
+                || !c.curvature_inv_m.is_finite()
+                || !c.steering_rad.is_finite()
+                || !c.target_speed_mps.is_finite()
+        });
+        if !wm.collision_risk.is_finite() || wm_ctrl_invalid {
+            return Err(WorldModelError::InvalidArgument {
+                field: "wm_callback".to_owned(),
+                detail: format!(
+                    "world-model callback returned non-finite feedback at step {step_idx}"
+                ),
+            });
+        }
         let obs = BlindPolicyObservation {
             sim_time_s: t_s,
             ego_pos_xy: pos,
@@ -882,19 +936,20 @@ where
             .min(scenario.room_depth_m - pre_proj[1] - scenario.ego_radius_m);
         let pre_clearance_m = pre_hit.clearance_m.min(pre_wall_clear);
 
-        let mut next_pos = pre_proj;
-        next_pos[0] = next_pos[0].clamp(
-            scenario.ego_radius_m + 0.10,
+        let room_min_xy = [scenario.ego_radius_m + 0.10, scenario.ego_radius_m + 0.10];
+        let room_max_xy = [
             scenario.room_width_m - scenario.ego_radius_m - 0.10,
-        );
-        next_pos[1] = next_pos[1].clamp(
-            scenario.ego_radius_m + 0.10,
             scenario.room_depth_m - scenario.ego_radius_m - 0.10,
-        );
+        ];
+        let mut next_pos = pre_proj;
+        next_pos[0] = next_pos[0].clamp(room_min_xy[0], room_max_xy[0]);
+        next_pos[1] = next_pos[1].clamp(room_min_xy[1], room_max_xy[1]);
         push_out_of_aabbs_2d(
             &mut next_pos,
             scenario.ego_radius_m + 0.03,
             &snap.active_obstacles,
+            room_min_xy,
+            room_max_xy,
         );
 
         let dx = next_pos[0] - pos[0];
@@ -1536,5 +1591,120 @@ mod tests {
             !strafe_pair.hazard.maneuver_taxonomy.unicycle_representable,
             "lateral strafe must be flagged as non-unicycle-representable"
         );
+    }
+
+    #[test]
+    fn wall_mounted_fixture_ejects_into_room_and_nonfinite_wm_is_refused() {
+        // 1. A robot colliding with a wall-flush fixture (e.g. combi-rollin-1 at x=15.24) must
+        //    eject into the interior aisle, NEVER outside the room wall.
+        let mut scene = KitchenEvalScenario::combi_door_swing();
+        scene.start_xy = [14.70, 10.25];
+        scene.start_yaw_rad = 0.0;
+        let (_, trace) = run_closed_loop_episode(
+            "wall_fixture",
+            &scene,
+            RobotArchetype::MecanumCourier,
+            false,
+            false,
+            2,
+            0.1,
+            |_| ClosedLoopWmFeedback::default(),
+            |_| BlindPolicyCommand {
+                vx_body_mps: 0.5,
+                vy_body_mps: 0.0,
+                omega_z_rps: 0.0,
+                steer_rad: 0.0,
+            },
+        )
+        .expect("wall-flush fixture pushout");
+        let min_x = scene.ego_radius_m + 0.10;
+        let max_x = scene.room_width_m - scene.ego_radius_m - 0.10;
+        let min_y = scene.ego_radius_m + 0.10;
+        let max_y = scene.room_depth_m - scene.ego_radius_m - 0.10;
+        for sample in &trace[1..] {
+            assert!(
+                ((min_x - 1e-9)..=(max_x + 1e-9)).contains(&sample.pos_m[0]),
+                "ejected outside room X bounds: {}",
+                sample.pos_m[0]
+            );
+            assert!(
+                ((min_y - 1e-9)..=(max_y + 1e-9)).contains(&sample.pos_m[1]),
+                "ejected outside room Y bounds: {}",
+                sample.pos_m[1]
+            );
+        }
+
+        // 2. When a room wall is strictly closer than any fixture and TTC is None, trace labels
+        //    report room-wall rather than an unrelated distant fixture.
+        let mut wall_scene = KitchenEvalScenario::speedrack_aisle();
+        wall_scene.static_obstacles.clear();
+        wall_scene.start_xy = [wall_scene.ego_radius_m + 0.12, 10.0];
+        wall_scene.start_yaw_rad = 0.0;
+        let (_, wall_trace) = run_closed_loop_episode(
+            "wall_label",
+            &wall_scene,
+            RobotArchetype::MecanumCourier,
+            false,
+            false,
+            0,
+            0.1,
+            |_| ClosedLoopWmFeedback::default(),
+            default_blind_badas_policy,
+        )
+        .expect("wall label");
+        assert_eq!(
+            wall_trace[0].nearest_hazard_id.as_deref(),
+            Some("room-wall")
+        );
+        assert_eq!(wall_trace[0].nearest_hazard_kind, "room_wall");
+
+        // 3. Direct default_blind_badas_policy fails safe (finite, slow) on NaN wm_risk/control,
+        //    while run_closed_loop_episode refuses non-finite wm_callback feedback cleanly.
+        let bad_obs = BlindPolicyObservation {
+            sim_time_s: 0.0,
+            ego_pos_xy: [7.362, 2.2],
+            ego_yaw_rad: std::f64::consts::FRAC_PI_2,
+            sensor_speed_mps: 0.5,
+            goal_xy: [7.362, 10.6],
+            archetype: RobotArchetype::AckermannTug,
+            max_speed_mps: 1.0,
+            max_omega_rps: 1.5,
+            wm_risk: f64::NAN,
+            wm_control_step: Some(TrajectoryControlStep {
+                accel_mps2: f64::NAN,
+                curvature_inv_m: f64::NAN,
+                steering_rad: f64::NAN,
+                target_speed_mps: f64::NAN,
+            }),
+            wm_speed_head_mps: None,
+            wm_speed_source: None,
+        };
+        let safe = default_blind_badas_policy(&bad_obs);
+        assert!(
+            safe.vx_body_mps.is_finite()
+                && safe.vy_body_mps.is_finite()
+                && safe.omega_z_rps.is_finite()
+                && safe.steer_rad.is_finite()
+                && safe.vx_body_mps <= 0.25
+        );
+        let err = run_closed_loop_episode(
+            "nan_wm",
+            &wall_scene,
+            RobotArchetype::AckermannTug,
+            false,
+            false,
+            2,
+            0.1,
+            |_| ClosedLoopWmFeedback {
+                collision_risk: f64::NAN,
+                ..Default::default()
+            },
+            default_blind_badas_policy,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            WorldModelError::InvalidArgument { ref field, .. } if field == "wm_callback"
+        ));
     }
 }

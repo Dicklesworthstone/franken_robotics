@@ -170,6 +170,48 @@ test("a delayed prior-shift worker reply cannot restore retired readings or join
   }
 });
 
+test("a same-generation worker reply for a removed robot cannot resurrect its reading or leak commands", async () => {
+  const url = URL.createObjectURL(new Blob([`
+    let held;
+    onmessage = ({data: m}) => {
+      if (m.type === "init") postMessage({type: "ready"});
+      if (m.type !== "tick") return;
+      const readings = Object.fromEntries(m.roster.map(r => [r.id, {yaw: 0, cmdCount: m.commands.length}]));
+      const joints = Object.fromEntries(m.roster.map(r => [r.id, ["hip"]]));
+      const reply = {type: "state", generation: m.generation, seq: m.seq, builds: 1, stepMs: 1,
+        readings, joints, worst: null, firstFall: null};
+      if (!held) { held = reply; return; }
+      postMessage(held);
+      postMessage(reply);
+    };
+  `], { type: "text/javascript" }));
+  const world = new WorldWorkerFleet(url, "", {});
+  const waitFor = async (condition: () => boolean) => {
+    const deadline = performance.now() + 3000;
+    while (!condition() && performance.now() < deadline) await Bun.sleep(1);
+    expect(condition()).toBe(true);
+  };
+  try {
+    await waitFor(() => Number.isFinite(world.room()));
+    world.sync([
+      { id: "kept", archetype: "optimus", x: 1, y: 1, yaw: 0 },
+      { id: "swapped", archetype: "g1", x: 2, y: 1, yaw: 0 },
+    ], []);
+    world.command("kept", 0.2, 0, 0);
+    world.command("swapped", 0.3, 0, 0);
+    world.step(1 / 30);
+    // Remove "swapped" on the same generation while tick 1 is still in flight.
+    world.sync([{ id: "kept", archetype: "optimus", x: 1, y: 1, yaw: 0 }], []);
+    world.step(1 / 30);
+    await waitFor(() => (world.read("kept") as {cmdCount?: number} | null)?.cmdCount === 1);
+    expect(world.read("swapped")).toBeNull();
+    expect(world.figureJoints("swapped")).toEqual([]);
+  } finally {
+    world.dispose();
+    URL.revokeObjectURL(url);
+  }
+});
+
 test("restarting the same crew rebuilds its cold native state after walking with a load", async () => {
   const fleet = new CommissaryFleetController(undefined, "service");
   const world = new WorldFleet(await bindings(), worldRobotModels());

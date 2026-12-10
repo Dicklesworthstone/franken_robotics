@@ -81,7 +81,9 @@ function control(value: unknown): value is BadasControl {
 /** Forecast time starts at exposure, including time spent queueing or running inference. */
 export function badasControlAt(p: WmPrediction, nowS: number) {
   if (!p.control_plan || p.capture_time_s === undefined) return undefined;
-  const index = Math.floor((nowS - p.capture_time_s + 1e-9) / 0.1);
+  const elapsed = nowS - p.capture_time_s;
+  if (!Number.isFinite(elapsed) || elapsed < 0) return undefined;
+  const index = Math.floor((elapsed + 1e-9) / 0.1);
   const sample = p.control_plan[index];
   return sample && {...sample, index};
 }

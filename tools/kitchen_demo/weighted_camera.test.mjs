@@ -111,6 +111,10 @@ test('selected-camera windows stay isolated through reselects, late frames and t
     assert.equal((await health()).wm_inferences, 0, '15 frames cannot trigger an inference');
     active.frame(robot, 1, 16, 'incomplete');
     assert.match((await active.next()).error, /base64 size/);
+    for (const badSpeed of [-0.1, 'fast', 1e39]) {
+      active.frame(robot, 1, 16, dark, { sensor_speed_mps: badSpeed });
+      assert.match((await active.next()).error, /sensor_speed_mps/);
+    }
     active.frame(robot, 1, 16, dark);
     active.frame(robot, 1, 17, dark);
     const first = await active.next();

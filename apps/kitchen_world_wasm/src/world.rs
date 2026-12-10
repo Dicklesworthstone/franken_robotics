@@ -676,6 +676,11 @@ impl World {
                     Shape::Hull(self.add_hull(&scaled)?)
                 }
                 LoweredShape::Plane | LoweredShape::Hfield { .. } => continue,
+                // FrankenSim lowers an MJCF `<geom type="sdf"/>` to this; a URDF has none. The world collides convex
+                // shapes only, so a robot with one is refused rather than left with a part that touches nothing.
+                LoweredShape::Sdf { name, .. } => {
+                    return Err(WorldError(format!("{id}: signed-distance collision geom {name:?} is not supported")));
+                }
             };
             let radius = self.radius(shape) + norm(v3(g.pose_in_link.translation()));
             geoms.push(GeomDef { link, local: g.pose_in_link, shape, radius, mu });

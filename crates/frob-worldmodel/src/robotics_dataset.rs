@@ -699,10 +699,11 @@ pub fn build_robotics_training_window(
         if ![x_ego_m, y_ego_m, vx, vy, omega, s.clearance_m]
             .iter()
             .all(|v| v.is_finite())
+            || s.ttc_s.is_some_and(|t| !t.is_finite() || t < 0.0)
         {
             return Err(WorldModelError::InvalidArgument {
                 field: "trajectory".to_owned(),
-                detail: "non-finite future trajectory sample".to_owned(),
+                detail: "non-finite future trajectory sample or invalid ttc_s".to_owned(),
             });
         }
 
@@ -1556,7 +1557,7 @@ mod tests {
                 "clip-nan",
                 "pair-nan",
                 "standalone",
-                rig,
+                rig.clone(),
                 &traj,
                 2,
                 0.1,
@@ -1564,6 +1565,28 @@ mod tests {
             )
             .is_err()
         );
+        // Non-finite or negative future ttc_s must be rejected instead of leaking into labels/JSON.
+        traj[2].t_s = 0.2;
+        for bad_ttc in [f64::NAN, f64::INFINITY, -0.1] {
+            let mut bad = traj.clone();
+            bad[5].ttc_s = Some(bad_ttc);
+            assert!(
+                matches!(
+                    build_robotics_training_window(
+                        "clip-bad-ttc",
+                        "pair-bad-ttc",
+                        "standalone",
+                        rig.clone(),
+                        &bad,
+                        2,
+                        0.1,
+                        vec![],
+                    ),
+                    Err(WorldModelError::InvalidArgument { ref field, .. }) if field == "trajectory"
+                ),
+                "expected InvalidArgument for bad future ttc_s={bad_ttc:?}"
+            );
+        }
     }
 
     #[cfg(feature = "kitchen-demo")]

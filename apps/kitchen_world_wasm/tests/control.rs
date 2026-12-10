@@ -1295,6 +1295,71 @@ fn optimus_carries_the_produce_tray_sidestepping_and_turning() {
     assert_eq!(worst.1, 0, "{name}'s legs met");
 }
 
+/// Probe (ignored, open): Optimus with the produce tray in its left hand (the cooler carry pose, 2.13 kg) steps onto a
+/// place near it, as the meal's by the sink (10 cm ahead and 4.5 cm left). In the world shift, once the tray comes off
+/// the cooler shelf (a lift holding the hand's attitude, not yet landed), Optimus docks at the sink, its left ankle meets
+/// its right one mid-step, then its knees and hips, and it falls backwards with the tray. Measured (2026-12-10): without
+/// the tray (`DOCK_NO_TRAY=1`) every place here is reached within 2.2 mm in 2-3 steps; with it, (0.1, 0.045) 3.9 mm,
+/// (0.1, -0.045) 0.0, (-0.08, 0.045) 144 mm off after 6 steps (a docking foot lands 21 mm off its foothold, past the
+/// arm-on tolerance of 20 mm, each re-step drives the body forward, and a catch step takes it 20 cm away), (0.05, 0.08)
+/// 4.2 mm, (0, 0.1) 11.2 mm. Keeping catch steps 0.75 of the stance width from the planted foot did not stop the shift's
+/// fall.
+#[test]
+#[ignore = "open: Optimus docking with the produce tray drifts (and in the shift falls); see the doc"]
+fn optimus_docks_with_the_produce_tray() {
+    let name = "optimus";
+    let arm = ["waist.pitch", "left.shoulder.pitch", "left.shoulder.roll", "left.shoulder.yaw", "left.elbow", "left.forearm.roll",
+        "left.wrist.pitch", "left.wrist.yaw"];
+    let pose = [-0.050, 0.847, -0.070, -0.144, 0.695, 0.651, -0.691, 0.571];
+    let mut worst = (0.0f64, 0usize, 0.0f64);
+    for &(ahead, left) in &[(0.10, 0.045), (0.10, -0.045), (-0.08, 0.045), (0.05, 0.08), (0.0, 0.10)] {
+        let (mut w, mut c) = settled(name);
+        if std::env::var("DOCK_NO_TRAY").is_err() {
+            c.set_joint_posture(&arm, &pose).expect("posture");
+            c.set_payload(0, 2.13);
+        }
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
+        let (p0, yaw0, _) = base(&mut w, name);
+        let st0 = c.telemetry.station;
+        let target = [st0[0] + ahead * yaw0.cos() - left * yaw0.sin(), st0[1] + ahead * yaw0.sin() + left * yaw0.cos(), yaw0];
+        c.set_stance_target(Some(target));
+        let names = w.link_names().unwrap();
+        let mut t = 0.0_f64;
+        while t < 6.0 {
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 0.05).unwrap();
+            t += 0.05;
+            let (_, _, tilt) = base(&mut w, name);
+            worst.0 = worst.0.max(tilt);
+            if std::env::var("TRACE_DOCK").is_ok_and(|v| v == format!("{ahead},{left}")) && (t * 20.0).round() as i64 % 4 == 0 {
+                trace(&mut w, &c, t);
+                let st = c.telemetry.station;
+                println!("      station [{:.3} {:.3}] target [{:.3} {:.3}] dock_why {:?}", st[0], st[1], target[0], target[1], c.telemetry.dock_why);
+            }
+            for r in w.contacts() {
+                if r.link_a >= 0 && r.link_b >= 0 {
+                    let (a, b) = (&names[r.link_a as usize], &names[r.link_b as usize]);
+                    let legs = |n: &str| ["hip", "knee", "ankle", "toe"].iter().any(|k| n.contains(k));
+                    if legs(a) && legs(b) && a.starts_with("left") != b.starts_with("left") {
+                        worst.1 += 1;
+                        println!("  ({ahead}, {left}) at {t:.2} s: {a} meets {b}, {:.1} N", r.force[0]);
+                    }
+                }
+            }
+            assert!(upright(&mut w, name, p0[2]), "{name} fell docking with the tray to ({ahead}, {left}), {t:.2} s in");
+        }
+        let st = c.telemetry.station;
+        let off = (st[0] - target[0]).hypot(st[1] - target[1]);
+        worst.2 = worst.2.max(off);
+        println!("{name} docking with the tray to ({ahead}, {left}): {:.1} mm off, standing {}, steps {}", off * 1e3, c.is_standing(),
+            c.telemetry.steps_taken);
+    }
+    println!("{name} docking with the produce tray: worst tilt {:.1}°, leg contacts {}, worst {:.1} mm off", worst.0.to_degrees(), worst.1,
+        worst.2 * 1e3);
+    assert!(worst.0 < 0.2, "{name} tilted {:.1}°", worst.0.to_degrees());
+    assert_eq!(worst.1, 0, "{name}'s legs met");
+    assert!(worst.2 < 0.008, "{name} stood {:.1} mm off its place", worst.2 * 1e3);
+}
+
 /// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).
 /// Given the place, each foot steps onto its own foothold beside it, and once there the robot rises from its walking
 /// crouch toward its figure's height (the meal's reaches are fitted at that height).

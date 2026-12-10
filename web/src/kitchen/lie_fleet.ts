@@ -1236,12 +1236,7 @@ export class CommissaryFleetController {
     if (this.worldFleet !== fleet) {
       // A new world (or none) starts the robots' travel afresh: kept, a world attached again later read the jump from
       // where its robots last stood as travel. So does who it holds on a place to stand.
-      this.worldStill.clear();
-      this.worldTravel.clear();
-      this.worldTravelAt.clear();
-      this.worldTravelVel.clear();
-      this.worldDocking.clear();
-      this.worldFolding.clear();
+      this.clearWorldHistory();
     }
     this.worldFleet = fleet;
     if (!fleet) for (const robot of this.robots) {
@@ -1272,7 +1267,22 @@ export class CommissaryFleetController {
     return this.shiftMode && this.sceneHandlesColdDoors ? this.serviceMap : this.enclosedMap;
   }
 
+  private clearWorldHistory() {
+    this.worldStill.clear();
+    this.worldTravel.clear();
+    this.worldTravelAt.clear();
+    this.worldTravelVel.clear();
+    this.worldDocking.clear();
+    this.worldFolding.clear();
+    this.worldAngles.clear();
+    this.worldPoses.clear();
+    this.worldTrail.length = 0;
+    this.worldFall = null;
+  }
+
   reset() {
+    this.worldFleet?.reset();
+    this.clearWorldHistory();
     this.tick = 0;
     this.sim_time_s = 0;
     this.hazards = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: false };

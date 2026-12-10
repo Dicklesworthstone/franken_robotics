@@ -6,6 +6,7 @@ import { G1_JOINTS } from "./figures/g1_model";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
 import { BUILTIN_COMMISSARY, CommissaryFleetController, quadArmFolded, quadTurnToDock } from "./kitchen/lie_fleet";
 import { figureJointName, loadShares, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
+import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
 import { worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 
@@ -128,6 +129,75 @@ test("an arm posture the task layer names (figure joints) is reached by the robo
 }, 120_000);
 
 const IDLE = { collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, source: "idle", frame_seq: 0, latency_ms: 0 };
+
+test("a delayed prior-shift worker reply cannot restore retired readings or joints", async () => {
+  // Exercise the real page-side mailbox with two ordered messages: an outstanding old tick, then the new tick.
+  const url = URL.createObjectURL(new Blob([`
+    let held;
+    onmessage = ({data: m}) => {
+      if (m.type === "init") postMessage({type: "ready"});
+      if (m.type !== "tick") return;
+      const id = m.roster[0].id;
+      const reply = {type: "state", generation: m.generation, seq: m.seq, builds: 1, stepMs: 1,
+        readings: {[id]: {yaw: 0}}, joints: {[id]: ["hip"]}, worst: null, firstFall: null};
+      if (!held) { held = reply; return; }
+      postMessage(held);
+      postMessage(reply);
+    };
+  `], { type: "text/javascript" }));
+  const world = new WorldWorkerFleet(url, "", {});
+  const waitFor = async (condition: () => boolean) => {
+    const deadline = performance.now() + 3000;
+    while (!condition() && performance.now() < deadline) await Bun.sleep(1);
+    expect(condition()).toBe(true);
+  };
+  const step = (id: string) => {
+    world.sync([{ id, archetype: "optimus", x: 1, y: 1, yaw: 0 }], []);
+    world.step(1 / 30);
+  };
+  try {
+    await waitFor(() => Number.isFinite(world.room()));
+    step("previous");
+    world.reset();
+    step("current");
+    await waitFor(() => world.read("current") !== null);
+    expect(world.figureJoints("current")).toEqual(["hip"]);
+    expect(world.read("previous")).toBeNull();
+    expect(world.figureJoints("previous")).toEqual([]);
+  } finally {
+    world.dispose();
+    URL.revokeObjectURL(url);
+  }
+});
+
+test("restarting the same crew rebuilds its cold native state after walking with a load", async () => {
+  const fleet = new CommissaryFleetController(undefined, "service");
+  const world = new WorldFleet(await bindings(), worldRobotModels());
+  const id = "optimus-01";
+  fleet.useWorldPhysics(world);
+  try {
+    const opening = fleet.step(1 / 30, IDLE).robots.find(r => r.id === id)!;
+    const openingTime = world.timeS;
+    fleet.setPayload(id, 2.13, [0.15, 0.25, 0.3]);
+    fleet.setGoalWaypoint(id, "receiving_dock_entry");
+    let carrying = opening;
+    for (let i = 0; i < 100; i++) carrying = fleet.step(1 / 30, IDLE).robots.find(r => r.id === id)!;
+    expect(carrying.payload?.mass_kg).toBe(2.13);
+    expect(Math.hypot(carrying.pose_blender_m.x - opening.pose_blender_m.x,
+      carrying.pose_blender_m.y - opening.pose_blender_m.y)).toBeGreaterThan(0.1);
+    fleet.startServiceShift("hybrid");
+    expect(world.read(id)).toBeNull();
+    expect(world.timeS).toBeNull();
+    const first = fleet.step(1 / 30, IDLE).robots.find(r => r.id === id)!;
+    expect(world.timeS).toBe(openingTime);
+    expect(first.pose_blender_m).toEqual(opening.pose_blender_m);
+    expect(first.joints.leg_angles_rad).toEqual(opening.joints.leg_angles_rad);
+    expect(first.payload).toBeUndefined();
+    expect(first.goal_pos_m).toEqual(opening.goal_pos_m);
+  } finally {
+    world.dispose();
+  }
+});
 
 /** Send robots to waypoints on the service fleet, standing in FrankenSim's world, and step until each is there or
  * `budgetS` runs out. Returns each robot's distance left, the time it took, and its last reading. */

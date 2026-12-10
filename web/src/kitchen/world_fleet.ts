@@ -153,6 +153,8 @@ export interface WorldPhysics {
    * world stepped in place). The page ticks no more than this, so a world slower than the clock slows the clock. */
   room(): number;
   read(id: string): WorldRobotReading | null;
+  /** Start the next shift with no bodies, payloads or solver history. */
+  reset(): void;
   dispose(): void;
 }
 
@@ -517,6 +519,12 @@ export class WorldFleet implements WorldPhysics {
         return [id, Math.round(r.t[2] * 1000) / 1000, Math.round(tilt * 10) / 10, r.fallen] as [string, number, number, boolean];
       }),
     };
+  }
+
+  reset() {
+    this.dispose();
+    this.builds = 0;
+    this.lastStepMs = 0;
   }
 
   dispose() {

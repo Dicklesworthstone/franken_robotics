@@ -19,12 +19,15 @@ export class WorldWorkerFleet implements WorldPhysics {
   mergedS = 0;
   /** Seconds of kitchen time the world never stepped because the worker could not keep up. */
   droppedS = 0;
-  error: string | null = null;
+  private workerError: string | null = null;
+  private stepError: string | null = null;
+  get error(): string | null { return this.workerError ?? this.stepError; }
   /** The worker's slowest step so far, with the world's diagnostics just after it. */
   worst: { ms: number; dt: number; diag: WorldDiagnostics } | null = null;
   firstFall: { t: number; id: string; commands: [string, number, number, number][]; diag: WorldDiagnostics } | null = null;
   private readonly worker: Worker;
   private ready = false;
+  private generation = 0;
   private seq = 0;
   private acked = 0;
   private pendingDt = 0;
@@ -41,13 +44,18 @@ export class WorldWorkerFleet implements WorldPhysics {
 
   constructor(workerUrl: string, worldUrl: string, models: Record<string, WorldRobotModel>, fixtures: FixtureTwinAsset | null = null) {
     this.worker = new Worker(workerUrl, { type: "module", name: "frankensim-world" });
-    this.worker.onerror = event => { this.error = event.message || "The world worker failed to load"; };
+    this.worker.onerror = event => { this.workerError = event.message || "The world worker failed to load"; };
     this.worker.onmessage = (e: MessageEvent<WorldWorkerReply>) => {
       const m = e.data;
+      if (m.type !== "ready" && m.generation !== undefined && m.generation !== this.generation) return;
       if (m.type === "ready") this.ready = true;
-      else if (m.type === "error") this.error = m.message;
+      else if (m.type === "error") {
+        if (m.generation === undefined) this.workerError = m.message;
+        else this.stepError = m.message;
+      }
       else {
-        this.error = null;
+        this.workerError = null;
+        this.stepError = null;
         this.acked = Math.max(this.acked, m.seq);
         this.lastStepMs = m.stepMs;
         this.worst = m.worst;
@@ -113,7 +121,7 @@ export class WorldWorkerFleet implements WorldPhysics {
     }
     this.pendingDt += dt;
     const message: WorldWorkerRequest = {
-      type: "tick", seq: ++this.seq, dt: this.pendingDt, roster: this.roster,
+      type: "tick", generation: this.generation, seq: ++this.seq, dt: this.pendingDt, roster: this.roster,
       commands: [...this.commands].map(([id, c]) => [id, ...c] as [string, number, number, number]),
       postures: [...this.postures],
       payloads: [...this.payloads].map(([id, [kg, left]]) => [id, kg, left] as [string, number, number]),
@@ -130,6 +138,24 @@ export class WorldWorkerFleet implements WorldPhysics {
   /** The last state the worker sent for this robot, or null before its first. */
   read(id: string): WorldRobotReading | null {
     return this.readings.get(id) ?? null;
+  }
+
+  reset() {
+    this.generation++;
+    this.stepError = null;
+    this.worker.postMessage({ type: "reset", generation: this.generation } satisfies WorldWorkerRequest);
+    this.roster = [];
+    this.sentBoxesKey = "";
+    this.seq = this.acked = 0;
+    this.pendingDt = this.mergedS = this.droppedS = 0;
+    this.lastStepMs = this.builds = 0;
+    this.worst = this.firstFall = null;
+    this.commands.clear();
+    this.postures.clear();
+    this.payloads.clear();
+    this.stances.clear();
+    this.readings.clear();
+    this.joints.clear();
   }
 
   dispose() {

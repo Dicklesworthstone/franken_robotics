@@ -8,8 +8,10 @@ import { WorldFleet, type FixtureTwinAsset, type WorldBox, type WorldDiagnostics
 
 export type WorldWorkerRequest =
   | { type: "init"; url: string; models: Record<string, WorldRobotModel>; fixtures?: FixtureTwinAsset | null }
+  | { type: "reset"; generation: number }
   | {
     type: "tick";
+    generation: number;
     seq: number;
     dt: number;
     roster: WorldRobotSpawn[];
@@ -25,6 +27,7 @@ export type WorldWorkerReply =
   | { type: "ready" }
   | {
     type: "state";
+    generation: number;
     seq: number;
     readings: Record<string, WorldRobotReading>;
     joints: Record<string, string[]>;
@@ -35,10 +38,11 @@ export type WorldWorkerReply =
     /** The first time (world seconds) a robot was seen fallen, which, and the commands it had. */
     firstFall: { t: number; id: string; commands: [string, number, number, number][]; diag: WorldDiagnostics } | null;
   }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; generation?: number };
 
 let fleet: WorldFleet | null = null;
-let worst = { ms: 0, dt: 0, diag: { contacts: 0, splits: 0, narrowphaseErrors: 0 } as WorldDiagnostics };
+const emptyWorst = { ms: 0, dt: 0, diag: { contacts: 0, splits: 0, culled: 0, narrowphaseErrors: 0 } satisfies WorldDiagnostics };
+let worst: { ms: number; dt: number; diag: WorldDiagnostics } = emptyWorst;
 let firstFall: { t: number; id: string; commands: [string, number, number, number][]; diag: WorldDiagnostics } | null = null;
 let worldT = 0;
 let boxes: WorldBox[] = [];
@@ -52,6 +56,14 @@ scope.onmessage = async (e: MessageEvent<WorldWorkerRequest>) => {
       await b.default();
       fleet = new WorldFleet(b as KitchenWorldBindings, m.models, m.fixtures ?? null);
       scope.postMessage({ type: "ready" } satisfies WorldWorkerReply);
+      return;
+    }
+    if (m.type === "reset") {
+      fleet?.reset();
+      worst = emptyWorst;
+      firstFall = null;
+      worldT = 0;
+      boxes = [];
       return;
     }
     if (!fleet) return;
@@ -72,8 +84,9 @@ scope.onmessage = async (e: MessageEvent<WorldWorkerRequest>) => {
       readings[r.id] = reading;
       joints[r.id] = fleet.figureJoints(r.id);
     }
-    scope.postMessage({ type: "state", seq: m.seq, readings, joints, stepMs: fleet.lastStepMs, builds: fleet.builds, worst, firstFall } satisfies WorldWorkerReply);
+    scope.postMessage({ type: "state", generation: m.generation, seq: m.seq, readings, joints, stepMs: fleet.lastStepMs, builds: fleet.builds, worst, firstFall } satisfies WorldWorkerReply);
   } catch (err) {
-    scope.postMessage({ type: "error", message: err instanceof Error ? `${err.message}\n${err.stack ?? ""}` : String(err) } satisfies WorldWorkerReply);
+    scope.postMessage({ type: "error", generation: m.type === "init" ? undefined : m.generation,
+      message: err instanceof Error ? `${err.message}\n${err.stack ?? ""}` : String(err) } satisfies WorldWorkerReply);
   }
 };

@@ -27,6 +27,8 @@ export type TrafficActivity = "idle" | "crossing" | "working" | "withdrawing" | 
 export type TrafficState = "go" | "detour" | "yield" | "make-way" | "queue" | "hold" | "blocked";
 
 export interface TrafficAgent {
+  /** Remaining waypoints the base controller is actually driving. */
+  drivenRoute?: FloorPoint[];
   /** Nearest robot opposing this leg at the floor drive's current clearance. */
   shieldPeer?: string;
   id: string;
@@ -552,7 +554,7 @@ export class MealTraffic {
   revision(id: string): number {
     return this.tracks.get(id)?.revision ?? 0;
   }
-  /** Observe the cook on the surveyed route the workcell actually sent to the same goal. */
+  /** Follow the worker's dispatched aisle while it still leads to the current goal. */
   dispatchedWalk(id: string, route: readonly FloorPoint[]) {
     const track = this.tracks.get(id);
     const plan = track?.plan;
@@ -616,6 +618,14 @@ export class MealTraffic {
         t.speed = Math.hypot(v[0], v[1]);
       }
       t.agent = a;
+      // The arm and its load can reach a parked cook beside the drive waypoint.
+      // Use the controller's actual aisle when their fitted footprints come together.
+      if (a.drivenRoute && t.plan?.state === "go" && a.carrying_kg &&
+          agents.some(peer => peer.kind === "person" && peer.activity === "idle" &&
+            (a.footprint.some(p => hullDistance(p, peer.footprint) < TRAFFIC_MARGIN_M) ||
+             peer.footprint.some(p => hullDistance(p, a.footprint) < TRAFFIC_MARGIN_M)))) {
+        this.dispatchedWalk(a.id, a.drivenRoute);
+      }
     }
     for (const [id, t] of [...this.tracks]) if (!seen.has(id) && t.plan === null) this.tracks.delete(id);
     const order = [...this.tracks.values()].filter(t => seen.has(t.agent.id)).sort((x, y) => (x.agent.id < y.agent.id ? -1 : 1));

@@ -567,6 +567,9 @@ export class MealWorkcell {
           yaw,
           footprint: convexHull(footprint),
           shieldPeer: robot.wm_fusion.shield_peer,
+          drivenRoute: robot.payload && robot.archetype_id === "quad-arm"
+            ? robot.planned_path_m.map(([x, y]) => [x, y])
+            : undefined,
           activity: activity(robot.id, [x, y]),
         }),
       );

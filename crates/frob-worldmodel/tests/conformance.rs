@@ -52,12 +52,84 @@ fn contract_md_has_all_ten_non_empty_sections() {
     assert!(oracles.contains("docs/testing/CONVENTIONS.md"));
 }
 
+fn is_toml_table_header(head: &str) -> bool {
+    head.starts_with('[')
+        && head.ends_with(']')
+        && !head.contains('=')
+        && !head.contains(',')
+        && !head.starts_with("[\"")
+        && !head.starts_with("['")
+}
+
+fn update_array_bracket_depth(code: &str, depth: &mut i32) {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for ch in code.chars() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_double = true,
+            '\'' => in_single = true,
+            '[' => *depth += 1,
+            ']' => *depth = (*depth - 1).max(0),
+            _ => {}
+        }
+    }
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_double = true,
+            '\'' => in_single = true,
+            '#' => return &line[..idx],
+            _ => {}
+        }
+    }
+    line
+}
+
 fn extract_toml_section(src: &str, header: &str) -> String {
     let mut out = String::new();
     let mut in_section = false;
+    let mut array_depth = 0i32;
     for line in src.lines() {
-        let head = line.split('#').next().unwrap_or("").trim();
-        if head.starts_with('[') && head.ends_with(']') && !head.contains('=') {
+        let head = strip_toml_comment(line).trim();
+        if array_depth == 0 && is_toml_table_header(head) {
             if head == header {
                 in_section = true;
                 continue;
@@ -65,11 +137,13 @@ fn extract_toml_section(src: &str, header: &str) -> String {
             if in_section {
                 break;
             }
+            continue;
         }
         if in_section {
             out.push_str(line);
             out.push('\n');
         }
+        update_array_bracket_depth(head, &mut array_depth);
     }
     out
 }
@@ -82,8 +156,10 @@ fn contract_toml_validates_against_refusals_and_layer() {
 
     let mut c = Fields::new(top.require_table("crate").unwrap(), "crate");
     assert_eq!(c.require_str("name").unwrap(), "frob-worldmodel");
-    assert_eq!(c.require_int("layer").unwrap(), 4);
-    assert_eq!(c.require_int("rank").unwrap(), 9);
+    let layer = c.require_int("layer").unwrap();
+    let rank = c.require_int("rank").unwrap();
+    assert_eq!(layer, 4);
+    assert_eq!(rank, 9);
     assert_eq!(c.require_str("plane").unwrap(), "decision");
     assert_eq!(c.require_str("determinism").unwrap(), "D2");
     assert_eq!(c.require_str("evidence").unwrap(), "Tested");
@@ -103,6 +179,13 @@ fn contract_toml_validates_against_refusals_and_layer() {
     let contract_features = top.require_table("features").unwrap();
     let _ = top.require_table("api").unwrap();
     top.finish().unwrap();
+
+    let meta_src = extract_toml_section(CARGO_TOML, "[package.metadata.frob]");
+    let meta_tbl = toml::parse(meta_src.as_bytes()).expect("[package.metadata.frob] parses");
+    let mut meta = Fields::new(meta_tbl, "package.metadata.frob");
+    assert_eq!(meta.require_int("layer").unwrap(), layer);
+    assert_eq!(meta.require_int("rank").unwrap(), rank);
+    meta.finish().unwrap();
 
     let cargo_features_src = extract_toml_section(CARGO_TOML, "[features]");
     assert!(

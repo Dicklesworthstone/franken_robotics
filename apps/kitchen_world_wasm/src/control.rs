@@ -1531,10 +1531,12 @@ impl Controller {
                             d = [d[0] * lim / dl, d[1] * lim / dl];
                         }
                         let t = [st.nominal[0] + d[0], st.nominal[1] + d[1], st.nominal[2]];
-                        // Keep the foot on its own side of the stance foot, within reach.
+                        // Keep the foot on its own side of the stance foot, as far out as the plan keeps it (0.75 of the
+                        // stance width), and within reach: let in to 0.6, sidestepping Optimus's closing steps brought
+                        // its knees together, and they struck and tripped it.
                         let local = mv(&rz(-stance_pose[2]), [t[0] - r0[0], t[1] - r0[1], 0.0]);
                         let side = side_of(st.swing);
-                        let ly = if side * local[1] < 0.6 * w0 { side * 0.6 * w0 } else { local[1] };
+                        let ly = if side * local[1] < 0.75 * w0 { side * 0.75 * w0 } else { local[1] };
                         let ly = ly.clamp(-(w0 + 0.4), w0 + 0.4);
                         let lx = local[0].clamp(-g.step_max, g.step_max);
                         let back = mv(&rz(stance_pose[2]), [lx, ly, 0.0]);

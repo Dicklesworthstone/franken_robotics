@@ -6,6 +6,7 @@ import {createKitchenRenderer, FPV_INTERVAL_MS, FPV_SIZE} from '/kitchen/f3d_ren
 // @ts-ignore resolved cleanly as static /kitchen ESM modules on the worker
 import {GUIDE_LAYER, INTERIOR_LAYER, loadKitchen} from '/kitchen/kitchen_scene.mjs';
 import {KitchenCadFleet} from './body_mesh';
+import {measureEyeCalibration} from './eye_calibration';
 import {kitchenRobotBody} from './contact_footprints';
 import {meshesFor} from '../figures/three-kit';
 import {ARCHETYPE_CATALOG, ARCHETYPE_LIST} from './frankensim_physics';
@@ -992,13 +993,16 @@ interface EvaluationLabels {
   x_m: number; y_m: number; yaw_rad: number;
   shield_active: boolean; clearance_m: number; bumper_force_n: number; applied_frame_seq: number;
 }
-type BodyExposure = CameraExposure & {generation: number; speedMps: number; labels: EvaluationLabels};
+type BodyExposure = CameraExposure & {
+  generation: number; speedMps: number; labels: EvaluationLabels; calibration?: ReturnType<typeof measureEyeCalibration>;
+};
 
 function exposureRecorder() {
-  return (window as Window & {__KITCHEN_RGB_EXPOSURE__?: (sample: {
+  type Recorder = ((sample: {
     robot_id: string; generation: number; exposure_tick: number; capture_time_s: number; sensor_speed_mps: number;
-    width: number; height: number; rgb_base64: string;
-  } & EvaluationLabels) => void}).__KITCHEN_RGB_EXPOSURE__;
+    width: number; height: number; rgb_base64: string; calibration?: ReturnType<typeof measureEyeCalibration>;
+  } & EvaluationLabels) => void) & {calibrated?: boolean};
+  return (window as Window & {__KITCHEN_RGB_EXPOSURE__?: Recorder}).__KITCHEN_RGB_EXPOSURE__;
 }
 
 function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, exposure: BodyExposure, stream?: CrewCamera) {
@@ -1032,7 +1036,7 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
   }
   recorder?.({robot_id: robotId, generation: exposure.generation, exposure_tick: exposure.tick,
     capture_time_s: exposure.timeS, sensor_speed_mps: exposure.speedMps, width: FPV_SIZE, height: FPV_SIZE,
-    rgb_base64: encoded, ...exposure.labels});
+    rgb_base64: encoded, ...(exposure.calibration && {calibration: exposure.calibration}), ...exposure.labels});
   if (visible) {
     fpvFrames++;
     showOnboardImage(robotId, connection ? optical.lastSubmission!.atMs : performance.now());
@@ -1073,6 +1077,7 @@ async function captureOnboard(robotId: string, stream?: CrewCamera) {
   if (!body) return;
   const pose = body.pose_blender_m;
   const exposure = {tick: controller.tick, timeS: controller.sim_time_s, generation, speedMps: body.velocity.speed_mps,
+    calibration: exposureRecorder()?.calibrated ? measureEyeCalibration(onboard, pose, FPV_SIZE, FPV_SIZE) : undefined,
     labels: {x_m: pose.x, y_m: pose.y, yaw_rad: pose.yaw, shield_active: body.wm_fusion.shield_active,
       clearance_m: body.wm_fusion.min_clearance_m, bumper_force_n: body.mechanics.contact.bumper_force_n,
       applied_frame_seq: body.wm_fusion.used_wm ? body.wm_fusion.frame_seq : 0}};

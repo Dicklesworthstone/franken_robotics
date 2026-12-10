@@ -100,6 +100,10 @@ node tools/kitchen_demo/capture_eye_trajectory.mjs \
   --robot-id optimus-01 --future-frames 16 --out kitchen-clips.jsonl
 ```
 
+Add `--calibration-dir private-clips` to also write each 16-frame input as a paired-replay JSON manifest and a local RGB8 NumPy array. The manifest names the kitchen scene's Z-up world frame and the accepted robot chassis frame `base_link`. Each exposure includes simulator odometry, its timestamp, and the moving optical mount in metres and XYZW quaternions. Pinhole intrinsics use pixel centres and right/down/forward camera axes. The manifest records the SHA-256 of the complete RGB file. Both files are private to the recording user.
+
+The default manifest declares a simulated camera. When recording a replay of a specific reference, pass `--replay-of reference.json` to bind the replay to that reference's file digest. The paired reader in `scripts/workers/nexar_wm_paired_replay.py` checks the two captures' frames, clocks, intrinsics and poses. A physical comparison requires a separately calibrated, synchronized physical recording in the same frames.
+
 ## Layout
 
 | Path | Holds |

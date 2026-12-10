@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EyeTrajectoryWindows } from './capture_eye_trajectory.mjs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { EyeTrajectoryWindows, replayReference, writeCalibratedRecording } from './capture_eye_trajectory.mjs';
 
 const frame = Buffer.alloc(256 * 256 * 3, 12).toString('base64');
 function sample(index, props = {}) {
@@ -102,4 +106,69 @@ test('safety observations follow their own sampled future exposure and stay outs
   assert(!('sampled_safety' in clip.input.frames[15]));
   assert.equal(clip.label.origin.sampled_safety, undefined);
   assert.throws(() => w.add(sample(17, { bumper_force_n: 4 })));
+});
+
+function cameraClip() {
+  const w = new EyeTrajectoryWindows(1, true);
+  let clip;
+  for (let i = 0; i < 17; i++) {
+    const q = i / 100;
+    const rgb = Buffer.alloc(256 * 256 * 3, i);
+    clip = w.add(sample(i, {rgb_base64: rgb.toString('base64'), calibration: {
+      intrinsics: [170, 170, 127.5, 127.5], world_from_body: [i, 2, 1, 0, 0, 0, 1],
+      body_from_camera: [.15, 0, 1.55, 0, Math.sin(q), 0, Math.cos(q)],
+    }}));
+  }
+  return clip;
+}
+
+test('the private recording binds one set of 16 measured poses to its exact ordered NumPy RGB bytes', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'calibrated-camera-'));
+  t.after(() => rmSync(dir, {recursive: true}));
+  const {calibrations, ...clip} = cameraClip();
+  const path = writeCalibratedRecording(dir, clip, calibrations, 'measured-room');
+  const m = JSON.parse(readFileSync(path));
+  assert.equal(m.source, 'simulation-camera');
+  assert.equal(m.replay_of_sha256, undefined);
+  assert.equal(m.world_frame, 'measured-room');
+  assert.equal(m.body_frame, 'base_link');
+  assert.equal(m.speed_source, 'simulator-odometry');
+  assert.equal(m.robot_id, 'optimus-01');
+  assert.equal(m.exposures.length, 16);
+  const rgbPath = join(dir, m.rgb.path), bytes = readFileSync(rgbPath);
+  assert.equal(statSync(rgbPath).mode & 0o777, 0o600);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), m.rgb.sha256);
+  assert.deepEqual([...bytes.subarray(0, 8)], [147, 78, 85, 77, 80, 89, 1, 0]);
+  const start = 10 + bytes.readUInt16LE(8);
+  assert.equal(start % 64, 0);
+  assert.match(bytes.subarray(10, start).toString(), /'shape': \(16, 256, 256, 3\)/);
+  for (const [i, row] of m.exposures.entries()) {
+    assert.equal(row.time_s, i / 8);
+    assert.deepEqual(row.body_from_camera, calibrations[i].body_from_camera);
+    assert.equal(row.world_from_body[0], i);
+    const size = 256 * 256 * 3;
+    assert.deepEqual(bytes.subarray(start + i * size, start + (i + 1) * size), Buffer.from(clip.input.frames[i].rgb_base64, 'base64'));
+  }
+  assert.equal(bytes.length, start + 16 * 256 * 256 * 3);
+  const replay = JSON.parse(readFileSync(writeCalibratedRecording(dir, clip, calibrations, 'measured-room', replayReference(path))));
+  assert.equal(replay.source, 'simulation-replay');
+  assert.notEqual(m.capture_id, replay.capture_id);
+  assert.equal(replay.replay_of_sha256, createHash('sha256').update(readFileSync(path)).digest('hex'));
+});
+
+test('missing mount, invalid rotation, or mid-clip lens change refuses the calibrated export', () => {
+  const {calibrations, ...clip} = cameraClip();
+  for (const change of [
+    c => { c[7] = undefined; },
+    c => { c[7].world_from_body[6] = .5; },
+    c => { c[7].intrinsics[0] *= 1.1; },
+  ]) {
+    const copy = structuredClone(calibrations);
+    change(copy);
+    assert.throws(() => writeCalibratedRecording('', clip, copy, 'room'), /calibration|odometry/);
+  }
+  const legacy = new EyeTrajectoryWindows(1);
+  start(legacy);
+  assert(!('calibrations' in legacy.add(sample(16))));
 });

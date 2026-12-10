@@ -262,12 +262,13 @@ function syncFleetRoster() {
   if (focused?.archetype_id) archetypeSelect.value = focused.archetype_id;
 }
 
-function selectLaunchRobot() {
+function selectLaunchRobot(service?: MealWorkcell) {
   const fleet = controller;
   if (!fleet || fleet.serviceMode === 'human') return;
   if (launchRobot) {
     const existing = fleet.robots.find(robot => robot.archetype_id === launchRobot.id);
     if (existing) fleet.selectFocal(existing.id);
+    else if (service) service.addStandbyRobot(launchRobot.id);
     else fleet.addRobot(launchRobot.id);
   }
   const selected = fleet.robots.find(robot => robot.id === fleet.focal_robot);
@@ -321,7 +322,7 @@ async function sendCommand(payload: Record<string, unknown>) {
     const roster = controller.robots;
     await meshesFor(kitchenRobotBody(archetype));
     if (shuttingDown || controller.robots !== roster) return state;
-    focal = controller.addRobot(archetype);
+    focal = meal?.running ? meal.addStandbyRobot(archetype) : controller.addRobot(archetype);
     clearFpv();
   } else if (payload.cmd === 'remove_robot') {
     meal?.assertRobotCanChange(String(payload.robot_id));
@@ -2049,7 +2050,7 @@ async function start() {
       clockHeld:()=>serviceCameraHold() !== null,
       onShowPass:dock=>showStation(dock,true), onShowStation:showStation,
       onRosterChange:()=>{
-        selectLaunchRobot();
+        selectLaunchRobot(meal!);
         serviceRemainderS=0;
         state=controller!.snapshot();focal=controller!.focal_robot;
         clearFpv(true);syncFleetRoster();if(!focal && view)showOverview();

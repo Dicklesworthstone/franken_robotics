@@ -32,7 +32,7 @@ import {
   type MealWorker,
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
-import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
+import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, observationStationRoute, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
 import { fittedRangeDeparture, type FittedCookware } from "./range_withdrawal";
 import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
@@ -3296,14 +3296,22 @@ export class MealWorkcell {
   isManuallyDispatched(id: string) {
     return this.manualDispatches.has(id);
   }
-  /** Take a service worker off the meal roster and hold it at the operator's destination. */
+  /** A new robot waits at its clear spawn until dispatch or a recipe job gives it a destination. */
+  addStandbyRobot(archetype: string) {
+    const ctrl = this.options.controller;
+    const id = ctrl.addRobot(archetype);
+    ctrl.setTaskPath(id, [], "Service staging");
+    return id;
+  }
+  /** Hold a robot at the operator's destination, including observers without a meal tool. */
   dispatchRobot(id: string, destination: string | Vec3): boolean {
     if (!this.batch) return false;
     const ctrl = this.options.controller;
+    const robot = ctrl.robots.find(r => r.id === id);
+    if (!robot) throw new Error(`Unknown robot · ${id}`);
     const worker = this.workers(ctrl.snapshot(), true).find(w => w.id === id && w.role !== "cook");
     this.assertRobotCanChange(id);
     if (this.releasing.has(id)) throw new Error("Wait for the robot to clear its last handoff before dispatching it");
-    if (!worker) return false;
     const point = typeof destination === "string"
       ? ctrl.map.waypoints.find(w => w.node === destination)?.pos_m
       : destination;
@@ -3315,10 +3323,13 @@ export class MealWorkcell {
         goal[1] < 0.45 || goal[1] > ctrl.map.room_depth_m - 0.45) {
       throw new Error("Choose a destination inside the kitchen floor");
     }
-    const route = this.path(worker.position, goal, worker);
+    const route = worker ? this.path(worker.position, goal, worker) :
+      observationStationRoute(ctrl.map, ARCHETYPE_CATALOG[robot.archetype_id]!,
+        [robot.pose.t[0], robot.pose.t[1]], robot.yaw_rad, goal);
     if (!route.length) throw new Error("No service aisle reaches this destination");
     const label = typeof destination === "string" ? destination : `(${goal.map(n => n.toFixed(2)).join(", ")})`;
-    ctrl.setTaskPath(id, route.map(([x, y]): Vec3 => [x, y, 0]), `Manual dispatch · ${label}`);
+    ctrl.setTaskPath(id, route.map(([x, y]): Vec3 => [x, y, 0]), `Manual dispatch · ${label}`,
+      worker ? undefined : {toleranceM: 0.04});
     this.bodyChanged(id);
     this.manualDispatches.add(id);
     // The next observation keeps its physical footprint but drops its old station reservation.

@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { Scene } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
-import { BUILTIN_COMMISSARY, CommissaryFleetController, type Vec3 } from "./kitchen/lie_fleet";
+import { initKitchenWasm } from "./kitchen/badas_edge";
+import { BUILTIN_COMMISSARY, CommissaryFleetController, manifestFromKitchenFiles, type CommissaryManifest, type Vec3 } from "./kitchen/lie_fleet";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { ServiceContacts } from "./kitchen/meal_contacts";
 import { MealProps } from "./kitchen/meal_props";
@@ -11,24 +12,34 @@ import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
-test("an operator dispatch holds the robot off meal work until returned and preserves its physical load", async () => {
-  const file = (path: string) => Bun.file(new URL("../static/kitchen/" + path, import.meta.url));
+const file = (path: string) => Bun.file(new URL("../static/kitchen/" + path, import.meta.url));
+
+async function startShift(map?: CommissaryManifest) {
   const manifest = await file("assets/commissary_catering_3200.scene3d.v1.json").json();
   const stations = mealStations(manifest.fixtures);
   engine.initSync({ module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
   const lab = measureKitchenLab(engine);
   const props = await MealProps.load(stations, async id =>
     (await new GLTFLoader().parseAsync(await file("meal/" + id + ".glb").arrayBuffer(), "")).scene);
-  const blocked = { id: "closed-station", min_m: [9, 9, 0] as Vec3, max_m: [10, 10, 2] as Vec3 };
-  const bay = { node: "dispatch_bay", pos_m: [6.2, 3.55, 0] as Vec3 };
-  const map = { ...BUILTIN_COMMISSARY, static_aabbs: [blocked], waypoints: [...BUILTIN_COMMISSARY.waypoints, bay] };
+  const loader = new GLTFLoader();
+  const room = map ? new Scene() : (await loader.parseAsync(await file("assets/commissary_catering_3200.glb").arrayBuffer(), "")).scene;
+  map ??= manifestFromKitchenFiles(await file("assets/commissary_catering_3200.site_metadata.json").json(), manifest);
   const fleet = new CommissaryFleetController(map, "service");
   const cell = new MealWorkcell({
-    scene: new Scene(), manifest, contacts: new ServiceContacts(new Scene()),
+    scene: new Scene(), manifest, contacts: new ServiceContacts(room),
     controller: fleet, cadFleet: new KitchenCadFleet(),
   }, stations, parseStaffManifest(await file("staff/staff_rig_manifest.json").json()), lab, props);
   const batch = new KitchenMealService(stations, lab, "hybrid");
   cell.start("hybrid", undefined, batch);
+  return {cell, fleet, batch};
+}
+
+test("an operator dispatch holds the robot off meal work until returned and preserves its physical load", async () => {
+  const blocked = { id: "closed-station", min_m: [9, 9, 0] as Vec3, max_m: [10, 10, 2] as Vec3 };
+  const bay = { node: "dispatch_bay", pos_m: [6.2, 3.55, 0] as Vec3 };
+  const {cell, fleet, batch} = await startShift({
+    ...BUILTIN_COMMISSARY, static_aabbs: [blocked], waypoints: [...BUILTIN_COMMISSARY.waypoints, bay],
+  });
   try {
     expect(cell.snapshot()?.menu).toBe("minestrone");
     const robot = fleet.robots.find(r => r.archetype_id === "optimus")!, id = robot.id;
@@ -86,3 +97,41 @@ test("an operator dispatch holds the robot off meal work until returned and pres
     cell.dispose();
   }
 }, 18000);
+
+test("a wheeled observation robot waits at spawn and holds its assigned station during service", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {cell, fleet, batch} = await startShift();
+  try {
+    const id = cell.addStandbyRobot("mobile-manipulator");
+    const robot = fleet.robots.find(r => r.id === id)!;
+    const start = [...robot.pose.t];
+    const dt = 1 / 30, idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+    const step = () => {
+      cell.beforeStep(dt, fleet.snapshot());
+      cell.afterStep(fleet.step(dt, idle));
+      expect(batch.assignments.has(id)).toBe(false);
+    };
+    for (let i = 0; i < 30; i++) step();
+    expect(fleet.isTaskDocked(id)).toBe(true);
+    expect(Math.hypot(robot.pose.t[0] - start[0]!, robot.pose.t[1] - start[1]!)).toBeLessThan(.005);
+    const goal: Vec3 = [start[0]!, start[1]! + .8, 0];
+    expect(cell.dispatchRobot(id, goal)).toBe(true);
+    const fixture = fleet.map.static_aabbs.find(b => b.id === "preptable-prep-1")!;
+    const interior: Vec3 = [(fixture.min_m[0] + fixture.max_m[0]) / 2, (fixture.min_m[1] + fixture.max_m[1]) / 2, 0];
+    expect(() => cell.dispatchRobot(id, interior)).toThrow("No service aisle");
+    expect(robot.goal_pos_m).toEqual(goal);
+    for (let i = 0; i < 360 && !fleet.isTaskDocked(id); i++) step();
+    expect(fleet.isTaskDocked(id)).toBe(true);
+    for (let i = 0; i < 120; i++) {
+      step();
+      expect(Math.hypot(robot.pose.t[0] - goal[0], robot.pose.t[1] - goal[1])).toBeLessThanOrEqual(.04);
+    }
+    expect(cell.isManuallyDispatched(id)).toBe(true);
+    cell.returnToService(id);
+    expect(cell.isManuallyDispatched(id)).toBe(false);
+    cell.stop();
+    expect(cell.dispatchRobot(id, goal)).toBe(false);
+  } finally {
+    cell.dispose();
+  }
+}, 45000);

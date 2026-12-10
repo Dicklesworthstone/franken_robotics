@@ -1,5 +1,5 @@
 import type { ArchetypePhysicsSpec } from "./frankensim_physics";
-import type { KitchenAabb } from "./lie_fleet";
+import type { CommissaryManifest, KitchenAabb } from "./lie_fleet";
 import type { FloorPoint } from "./meal_service";
 
 export const COOK_SWING_CLEARANCE_M = .34;
@@ -96,6 +96,40 @@ export function dockedChassisFootprint(yaw: number, body: ArchetypePhysicsSpec, 
   const x = length * c + width * s, y = length * s + width * c;
   const turn = Math.sin(.035);
   return {halfX: x + y * turn + placementM, halfY: y + x * turn + placementM};
+}
+
+/** Drive straight out of a fitted aisle before turning, and enter a tight station facing along its aisle. */
+export function observationStationRoute(room: CommissaryManifest, body: ArchetypePhysicsSpec, from: FloorPoint,
+  yaw: number, goal: FloorPoint): FloorPoint[] {
+  const radius = Math.hypot(Math.max(body.hull_half_len_m, body.wheelbase_m * .48),
+    Math.max(body.hull_half_wid_m, body.track_width_m * .52)) + .04;
+  const floor = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, radius, body.height_m);
+  const aligned = dockedChassisFootprint(yaw, body, .04);
+  const dx = goal[0] - from[0], dy = goal[1] - from[1];
+  if ((Math.hypot(dx, dy) < 1e-9 || Math.cos(Math.atan2(dy, dx) - yaw) >= Math.cos(.035)) &&
+      floor.clear(from, goal, aligned)) return [goal];
+
+  const turnSpace = (end: FloorPoint, heading: number, sign: number): FloorPoint | undefined => {
+    if (floor.clear(end, end)) return end;
+    const footprint = dockedChassisFootprint(heading, body, .04);
+    // Work outwards from the end, stopping at the first obstructed sweep.
+    for (let d = .1; ; d += .1) {
+      const p: FloorPoint = [end[0] + sign * d * Math.cos(heading), end[1] + sign * d * Math.sin(heading)];
+      if (!floor.clear(end, p, footprint)) return;
+      if (floor.clear(p, p)) return p;
+    }
+  };
+  const exit = turnSpace(from, yaw, 1);
+  if (!exit) return [];
+  // The commissary's fitted counters run along the two room axes.
+  for (const heading of [Math.atan2(dy, dx), 0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const entry = turnSpace(goal, heading, -1);
+    if (!entry) continue;
+    const route = floor.route(exit, entry);
+    if (route.length) return [...(exit === from ? [] : [exit]), ...route, ...(entry === goal ? [] : [goal])];
+    if (entry === goal) break;
+  }
+  return [];
 }
 
 /** Find room to rotate the chassis and then approach the handle at the requested heading. */

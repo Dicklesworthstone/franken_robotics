@@ -1,0 +1,133 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
+if np is not None:
+    from scripts.workers import nexar_wm_paired_replay as pair
+
+
+@unittest.skipIf(np is None, "NumPy is required for RGB recordings")
+class PairedInputs(unittest.TestCase):
+    """Small generated inputs exercise admission only."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.rgb = self.root / "rgb.npy"
+        np.save(self.rgb, np.zeros((16, 4, 6, 3), dtype=np.uint8))
+        self.exposures = [
+            {"time_s": i / 8, "world_from_body": [i / 8, 0, 0, 0, 0, 0, 1], "speed_mps": 1} for i in range(16)
+        ]
+        self.doc = {
+            "capture_id": "fixture-a",
+            "source": "simulation-camera",
+            "speed_source": "simulator-odometry",
+            "world_frame": "survey",
+            "body_frame": "base",
+            "camera": {
+                "height": 4,
+                "width": 6,
+                "intrinsics": [3, 3, 3, 2],
+                "body_from_camera": [0, 0, 1, 0, 0, 0, 1],
+            },
+            "rgb": {"path": "rgb.npy", "sha256": hashlib.sha256(self.rgb.read_bytes()).hexdigest()},
+            "exposures": self.exposures,
+        }
+
+    def load(self, doc):
+        path = self.root / (doc["capture_id"] + ".json")
+        path.write_text(json.dumps(doc))
+        return pair.read_record(path, doc["source"])
+
+    def replay_doc(self, ref):
+        return {
+            **self.doc,
+            "capture_id": "fixture-b",
+            "source": "simulation-replay",
+            "replay_of_sha256": ref.digest,
+        }
+
+    def test_render_identity_control_and_quaternion_sign(self):
+        ref = self.load(self.doc)
+        replay = self.replay_doc(ref)
+        replay["camera"] = {**replay["camera"], "body_from_camera": [0, 0, 1, 0, 0, 0, -1]}
+        self.assertEqual(set(pair.match(ref, self.load(replay), True)["worst_difference"].values()), {0})
+
+    def test_must_identify_exact_independent_physical_capture(self):
+        ref = self.load(self.doc)
+        with self.assertRaisesRegex(pair.PairError, "physical-camera"):
+            pair.read_record(self.root / "fixture-a.json", "physical-camera")
+        replay = self.replay_doc(ref)
+        with self.assertRaisesRegex(pair.PairError, "independent"):
+            pair.match(ref, self.load(replay), False)
+        replay["replay_of_sha256"] = "not-the-capture"
+        with self.assertRaisesRegex(pair.PairError, "exact reference"):
+            pair.match(ref, self.load(replay), True)
+
+    def test_articulated_camera_records_every_exposure(self):
+        moving = {**self.doc, "camera": dict(self.doc["camera"])}
+        del moving["camera"]["body_from_camera"]
+        moving["exposures"] = [
+            {**e, "body_from_camera": [0, e["time_s"] / 10, 1, 0, 0, 0, 1]} for e in self.exposures
+        ]
+        ref = self.load(moving)
+        replay = {
+            **moving,
+            "capture_id": "fixture-b",
+            "source": "simulation-replay",
+            "replay_of_sha256": ref.digest,
+        }
+        self.assertEqual(pair.match(ref, self.load(replay), True)["worst_difference"]["mount_m"], 0)
+        replay["exposures"] = [*moving["exposures"][:-1], self.exposures[-1]]
+        with self.assertRaisesRegex(pair.PairError, "missing camera mount"):
+            self.load(replay)
+        replay["exposures"][-1] = {**self.exposures[-1], "body_from_camera": [0, 0, 1, 0, 0, 0, 1]}
+        with self.assertRaisesRegex(pair.PairError, "mount_m"):
+            pair.match(ref, self.load(replay), True)
+
+    def test_v1_planar_recording_refuses_without_calibration(self):
+        path = self.root / "robot-eye.jsonl"
+        path.write_text(json.dumps({"schema": "frankenrobotics.kitchen.eye-trajectory.v1"}))
+        with self.assertRaisesRegex(pair.PairError, "per-exposure SE\\(3\\)"):
+            pair.read_record(path, "simulation-camera")
+
+    def test_missing_inputs_speed_and_temporal_gaps(self):
+        for key in ("camera", "rgb", "exposures"):
+            with self.subTest(key=key), self.assertRaises(KeyError):
+                self.load({k: v for k, v in self.doc.items() if k != key})
+        with self.assertRaisesRegex(pair.PairError, "measured"):
+            self.load({**self.doc, "speed_source": "world-model"})
+        for field, bad in (("speed_mps", -0.2), ("time_s", 0.7), ("world_from_body", [0] * 7)):
+            with self.subTest(field=field), self.assertRaises(pair.PairError):
+                self.load({**self.doc, "exposures": [{**self.exposures[0], field: bad}, *self.exposures[1:]]})
+
+    def test_camera_clock_chassis_and_odometry_all_constrain_admission(self):
+        ref = self.load(self.doc)
+        replay = self.replay_doc(ref)
+        for field, update in (
+            ("coordinate", {"world_frame": "different-survey"}),
+            ("mount_m", {"camera": {**self.doc["camera"], "body_from_camera": [0.01, 0, 1, 0, 0, 0, 1]}}),
+            ("intrinsics", {"camera": {**self.doc["camera"], "intrinsics": [4, 3, 3, 2]}}),
+            ("time_s", {"exposures": [{**e, "time_s": e["time_s"] + 0.1} for e in self.exposures]}),
+            ("speed_mps", {"exposures": [{**e, "speed_mps": 0.5} for e in self.exposures]}),
+            (
+                "chassis_m",
+                {"exposures": [{**e, "world_from_body": [0, 0, 0, 0, 0, 0, 1]} for e in self.exposures]},
+            ),
+        ):
+            with self.subTest(field=field), self.assertRaisesRegex(pair.PairError, field):
+                pair.match(ref, self.load({**replay, **update}), True)
+
+    def test_requires_actual_rgb_file_and_matching_shape_digest(self):
+        with self.assertRaisesRegex(pair.PairError, "digest"):
+            self.load({**self.doc, "rgb": {"path": "rgb.npy", "sha256": "0" * 64}})
+        with self.assertRaisesRegex(pair.PairError, "RGB must"):
+            self.load({**self.doc, "camera": {**self.doc["camera"], "width": 7}})

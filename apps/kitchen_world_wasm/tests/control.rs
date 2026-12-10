@@ -1171,18 +1171,21 @@ fn the_arm_dog_carries_the_stock_base_as_the_meal_drives_it() {
 
 /// Probe (ignored, open): empty-handed after the stock base, the meal lowers the arm-dog's arm along its back on the way
 /// to its next pickup (shoulder 1.29 to -0.12 rad, elbow folded down at -1.36), the trot under it ahead at 0.2-0.3 m/s
-/// with small corrections. The trot cannot carry it so: the arm's 8 kg 10 cm back and low on the body, it runs away
-/// sideways or slides to a stop and tips (one sequence in four within 12 s; feet kept about the centre of mass splay the
-/// legs, under the hips they brake every step; holding the base's height and excluding the elbow's touches of the body
-/// each moved the fall, none removed it). The kitchen's fleet keeps an empty arm stowed while it walks instead
-/// (`worldArmPosture` in web/src/kitchen/lie_fleet.ts, and its test in kitchen_world_fleet.test.ts).
+/// with small corrections. The trot does not carry it reliably: the arm's 8 kg 10 cm back and low on the body, it runs
+/// away sideways or slides to a stop and tips. Measured (2026-12-10): sequences 0-3 hold (worst tilt 3.6°, the body up
+/// 21 mm), sequence 4 falls 3.8 s in (`LOWERED_SEQUENCES=16`). Feet kept under the hips (they brake every step), the base
+/// held at its height, and the elbow's touches of the body excluded each moved the fall and none removed it. The
+/// kitchen's fleet keeps an empty arm stowed while it walks instead (`worldArmPosture` in web/src/kitchen/lie_fleet.ts,
+/// and its test in kitchen_world_fleet.test.ts).
 #[test]
 #[ignore = "open: the trot cannot carry the arm lowered along its back; the fleet stows an empty arm while walking"]
 fn probe_arm_dog_trots_with_its_empty_arm_lowered_along_its_back() {
-    lowered_arm_drive(&[0.2, 0.3], 0.05, 0.2, 4);
+    let sequences = std::env::var("LOWERED_SEQUENCES").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+    lowered_arm_drive(&[0.2, 0.3], 0.05, 0.2, sequences);
 }
 
-/// Probe (ignored, open): the same with commands anywhere in the envelope (aside to 0.1 m/s, turning to 0.4 rad/s).
+/// Probe (ignored, open): the same with commands anywhere in the envelope (aside to 0.1 m/s, turning to 0.4 rad/s, ahead
+/// from rest). Measured (2026-12-10): sequence 1 falls 4.25 s in.
 #[test]
 #[ignore = "open: the trot cannot carry the arm lowered along its back; the fleet stows an empty arm while walking"]
 fn probe_arm_dog_lowered_arm_full_envelope() {

@@ -4,7 +4,7 @@ import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { makers, type Body } from "./figures/bodies";
 import { G1_JOINTS } from "./figures/g1_model";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
-import { BUILTIN_COMMISSARY, CommissaryFleetController } from "./kitchen/lie_fleet";
+import { BUILTIN_COMMISSARY, CommissaryFleetController, quadTurnToDock } from "./kitchen/lie_fleet";
 import { figureJointName, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -283,11 +283,48 @@ test("the arm-dog walks with its empty arm folded over its body, and works it at
   }
   expect(docked).toBeGreaterThanOrEqual(2.5);
   console.log(`arm-dog walking: ${walkingSamples} samples, shoulder at most ${worstWalking.toFixed(3)} rad off its fold; ` +
-    `stopped, shoulder ${shoulder().toFixed(3)} (task ${lowered[1]})`);
+    `docked, shoulder ${shoulder().toFixed(3)} (task ${lowered[1]})`);
   expect(walkingSamples).toBeGreaterThan(30);
   expect(worstWalking).toBeLessThan(0.15);
   expect(Math.abs(shoulder() - lowered[1]!)).toBeLessThan(0.05);
 }, 300_000);
+
+test("the arm-dog stands at a loose dock, as the meal's 35 mm clearing and parking docks ask, and holds it", async () => {
+  const fleet = new CommissaryFleetController(undefined, "service");
+  fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));
+  fleet.setGoalWaypoint("quad-arm-01", "receiving_dock_entry");
+  for (let k = 0; k < 6 * 30; k++) fleet.step(1 / 30, IDLE as never);
+  // Docked where it is (not crawled onto: looser than 2 cm), facing as it walked.
+  const here = fleet.worldPhysics!.read("quad-arm-01")!;
+  fleet.setTaskPath("quad-arm-01", [[here.station[0], here.station[1], 0]], "Park", { yaw: here.yaw, toleranceM: 0.035 });
+  let docked = 0, firstDockedS: number | undefined;
+  for (let k = 0; k < 20 * 30 && docked < 3; k++) {
+    fleet.step(1 / 30, IDLE as never);
+    expect(fleet.worldPhysics!.read("quad-arm-01")!.fallen).toBe(false);
+    docked = fleet.isTaskDocked("quad-arm-01") ? docked + 1 / 30 : 0;
+    if (docked > 0 && firstDockedS === undefined) firstDockedS = k / 30;
+  }
+  const r = fleet.snapshot().robots.find((x) => x.id === "quad-arm-01")!;
+  console.log(`arm-dog at a 35 mm dock: docked from ${firstDockedS?.toFixed(1)} s, held ${docked.toFixed(1)} s; ` +
+    `${(Math.hypot(r.pose_blender_m.x - here.station[0], r.pose_blender_m.y - here.station[1]) * 1e3).toFixed(0)} mm off`);
+  expect(docked).toBeGreaterThanOrEqual(3);
+}, 300_000);
+
+test("the arm-dog standing at its dock but turned too far to crawl onto it turns to it, and only then", () => {
+  const stopped = [0, 0, 0] as const;
+  // The shift's: 23 mm off its dock, 33° turned from it, its route done (it slid there keeping its heading).
+  expect(quadTurnToDock(0.023, -0.577, stopped)).toBeCloseTo(-0.3, 9);
+  expect(quadTurnToDock(0.023, 0.577, stopped)).toBeCloseTo(0.3, 9);
+  // Turned near enough to crawl on: the dock takes it from there.
+  expect(quadTurnToDock(0.023, 0.2, stopped)).toBeNull();
+  // Out of the dock's reach: the route brings it nearer first.
+  expect(quadTurnToDock(0.5, 0.577, stopped)).toBeNull();
+  // The route still moving it (walking, or turning it itself): the route's command stands.
+  expect(quadTurnToDock(0.1, 0.577, [0.05, 0, 0])).toBeNull();
+  expect(quadTurnToDock(0.1, 0.577, [0, 0, 0.2])).toBeNull();
+  // Below a walking robot's deadband, the route is done.
+  expect(quadTurnToDock(0.1, 0.577, [0.01, 0.01, 0.03])).toBeCloseTo(0.3, 9);
+});
 
 test("the kitchen draws each world robot's links exactly where the world has them, mid-stride", async () => {
   const fleet = new CommissaryFleetController(undefined, "service");

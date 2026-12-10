@@ -43,13 +43,30 @@ const WORLD_YAW_DEADBAND_RAD = 0.03;
 const WORLD_STATION_RADIUS_M = 0.12;
 /** How near a precise dock, and how nearly facing it, the arm-dog in the world stops trotting and steps its feet onto
  * the dock instead [m, rad]; once stepping, it keeps to the dock within that reach whatever its heading. Its crawl swings
- * each foot straight to its own foothold, so a place handed to it 61° off its heading crossed its legs under the body. */
+ * each foot straight to its own foothold, so a place handed to it 61° off its heading crossed its legs under the body.
+ * Every dock is crawled onto, the 35 mm ones too: the trot, handed one, circled 13-21 cm off it for 20 s and never stood
+ * docked. (A 35 mm clearing point is often left mid-crawl for the next task; the controller sets a foot in the air down
+ * and comes to rest before it trots off.) */
 const QUAD_STANCE_REACH_M = 0.3;
 const QUAD_STANCE_YAW_RAD = 0.35;
-/** The loosest dock the arm-dog crawls onto [m]: one its trot cannot keep to (its pickups ask 12 mm). Backing clear of
- * the pantry shelf with the stock base (a 35 mm dock), it was handed that clearing point too, crawled there for four
- * seconds, and its next task set it trotting off in the middle of a crawl step. */
-const QUAD_STANCE_TOLERANCE_M = 0.02;
+/** How fast the world arm-dog turns on the spot to a dock it stands too far turned from to crawl onto [rad/s] (within its
+ * 0.5 rad/s envelope, a load in hand). */
+const QUAD_TURN_TO_DOCK_RAD_S = 0.3;
+
+/**
+ * The world arm-dog on its dock's final leg, not yet given the dock: the yaw rate [rad/s] to turn on the spot toward the
+ * dock's heading, or null to follow its route. It turns when it is within reach of the dock (`away` [m]), too far
+ * turned from it to crawl onto it (`yawErr` = dock heading - its heading [rad]), and its route has nothing more for it
+ * (`route` = the route's [vx, vy, wz] below a walking robot's deadband). Without room to pivot, the route slides a
+ * legged robot to its dock keeping its heading and turns it only once it holds the dock (within tolerance): the trot
+ * stops a couple of centimetres short of a 12 mm dock, so it never held it, was never turned, and was never given the
+ * dock to crawl onto (it stood 23 mm off its dock and 33° turned from it with the dry macaroni for the rest of the shift).
+ */
+export function quadTurnToDock(away: number, yawErr: number, route: readonly [number, number, number]): number | null {
+  const routeDone = Math.hypot(route[0], route[1]) < 0.02 && Math.abs(route[2]) < 0.05;
+  if (away >= QUAD_STANCE_REACH_M || Math.abs(yawErr) < QUAD_STANCE_YAW_RAD || !routeDone) return null;
+  return Math.sign(yawErr) * QUAD_TURN_TO_DOCK_RAD_S;
+}
 /** How long an empty-handed arm-dog in the world has stopped travelling before its arm leaves its stowed fold to follow
  * the task layer's work arm [s] (see `stepWorld`). */
 const QUAD_ARM_STOW_STILL_S = 1;
@@ -1100,6 +1117,14 @@ export class CommissaryFleetController {
    */
   useWorldPhysics(fleet: WorldPhysics | null) {
     if (this.worldFleet && this.worldFleet !== fleet) this.worldFleet.dispose();
+    if (this.worldFleet !== fleet) {
+      // A new world (or none) starts the robots' travel afresh: kept, a world attached again later read the jump from
+      // where its robots last stood as travel.
+      this.worldStill.clear();
+      this.worldTravel.clear();
+      this.worldTravelAt.clear();
+      this.worldTravelVel.clear();
+    }
     this.worldFleet = fleet;
     if (!fleet) for (const robot of this.robots) {
       if (robot.joints.physics) robot.joints.physics = undefined;
@@ -2252,11 +2277,12 @@ export class CommissaryFleetController {
 
   /** The last joint angles the world gave each robot standing in it (figure link names), and its base attitude. */
   private worldAngles = new Map<string, Record<string, number>>();
-  /** Seconds since each world robot last travelled (the arm-dog's arm stows while it walks empty-handed), its station's
-   * speed over the floor, and the filtered station that speed is taken from. */
+  /** Seconds since each world robot last travelled (the arm-dog's arm stows while it walks empty-handed), its travel
+   * speed over the floor, and the filtered station and heading, and their filtered rates, that speed is taken from. */
   private worldStill = new Map<string, number>();
   private worldTravel = new Map<string, number>();
   private worldTravelAt = new Map<string, [number, number, number]>();
+  private worldTravelVel = new Map<string, [number, number, number]>();
   private worldPoses = new Map<string, { q: Quat; yaw: number; roll: number; pitch: number }>();
 
   /**
@@ -2289,14 +2315,18 @@ export class CommissaryFleetController {
       const humanoid = robot.archetype_id === "g1" || robot.archetype_id === "optimus";
       const wasDocking = this.worldDocking.has(robot.id);
       const dock = finalLeg && (robot.archetype_id === "quad-arm"
-        ? robot.task!.toleranceM <= QUAD_STANCE_TOLERANCE_M && away < QUAD_STANCE_REACH_M &&
+        ? away < QUAD_STANCE_REACH_M &&
           (wasDocking || Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < QUAD_STANCE_YAW_RAD)
         : humanoid && (wasDocking ? away < BIPED_STANCE_KEEP_M
           : away < BIPED_STANCE_REACH_M && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < BIPED_STANCE_YAW_RAD));
       if (dock) this.worldDocking.add(robot.id);
       else this.worldDocking.delete(robot.id);
+      const turnToDock = robot.archetype_id === "quad-arm" && finalLeg && !dock
+        ? quadTurnToDock(away, wrapAngle(robot.task!.dockYaw - robot.yaw_rad), [cmd?.cmdVx ?? 0, cmd?.cmdVy ?? 0, cmd?.cmdWz ?? 0])
+        : null;
       fleet.stance(robot.id, dock ? [robot.goal_pos_m[0], robot.goal_pos_m[1], robot.task!.dockYaw] : null);
       if (dock) fleet.command(robot.id, 0, 0, 0);
+      else if (turnToDock !== null) fleet.command(robot.id, 0, 0, turnToDock);
       else fleet.command(robot.id, (cmd?.cmdVx ?? 0) * f, (cmd?.cmdVy ?? 0) * f, (cmd?.cmdWz ?? 0) * f);
       // Travelling, as the world has been moving its station over the floor (the small commands that hold a robot at its
       // goal step it in place, its body swaying over its feet, and its arm is then free to work).
@@ -2313,14 +2343,19 @@ export class CommissaryFleetController {
       // The robot is where it stands (the middle of its feet), heading where its pelvis faces; the pelvis itself,
       // swaying over the feet, is drawn from its offset.
       if (dt > 0) {
-        // Its travel: its station and heading filtered over 0.5 s, and how fast those move (each foot that lands moves
-        // the station a few centimetres, to and fro when stepping in place: filtered first, that cancels). A turn on the
-        // spot is travel too, the trot under it as for a walk; it is counted at 0.5 m of speed a radian per second.
+        // Its travel: its station and heading filtered over 0.5 s, and the velocity of that filtered over 0.5 s more,
+        // signed, before its size is taken. Each foot that lands moves the station a few centimetres, to and fro when
+        // stepping in place: the size of each step's motion, taken first, read 3 cm of to and fro as 0.06 m/s of travel.
+        // A turn on the spot is travel too, the trot under it as for a walk: 0.5 m/s of travel for each rad/s.
         const k = Math.min(1, dt / 0.5), at = this.worldTravelAt.get(robot.id) ?? [r.station[0], r.station[1], r.yaw];
         const next: [number, number, number] =
           [at[0] + k * (r.station[0] - at[0]), at[1] + k * (r.station[1] - at[1]), at[2] + k * wrapAngle(r.yaw - at[2])];
+        const was = this.worldTravelVel.get(robot.id) ?? [0, 0, 0];
+        const step = [next[0] - at[0], next[1] - at[1], next[2] - at[2]];
+        const vel: [number, number, number] = [0, 1, 2].map((i) => was[i]! + k * (step[i]! / dt - was[i]!)) as [number, number, number];
         this.worldTravelAt.set(robot.id, next);
-        this.worldTravel.set(robot.id, (Math.hypot(next[0] - at[0], next[1] - at[1]) + 0.5 * Math.abs(next[2] - at[2])) / dt);
+        this.worldTravelVel.set(robot.id, vel);
+        this.worldTravel.set(robot.id, Math.hypot(vel[0], vel[1]) + 0.5 * Math.abs(vel[2]));
       }
       robot.pose = { q: quatFromRpy(r.roll, r.pitch, r.yaw), t: [r.station[0], r.station[1], 0] };
       robot.joints.world_root = [r.t[0] - r.station[0], r.t[1] - r.station[1], r.t[2]];
@@ -2361,6 +2396,7 @@ export class CommissaryFleetController {
     for (const id of [...this.worldStill.keys()]) if (!fleet.has(id)) this.worldStill.delete(id);
     for (const id of [...this.worldTravel.keys()]) if (!fleet.has(id)) this.worldTravel.delete(id);
     for (const id of [...this.worldTravelAt.keys()]) if (!fleet.has(id)) this.worldTravelAt.delete(id);
+    for (const id of [...this.worldTravelVel.keys()]) if (!fleet.has(id)) this.worldTravelVel.delete(id);
     for (const id of [...this.worldPoses.keys()]) if (!fleet.has(id)) this.worldPoses.delete(id);
     return moved;
   }

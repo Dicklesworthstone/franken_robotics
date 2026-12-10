@@ -1,0 +1,256 @@
+/**
+ * Ground-truth safety labels for a robot's camera frames, from what the simulator knows exactly, on BADAS's own
+ * trajectory grid (64 steps of 0.1 s): the robot's motion in its own frame (ahead, aside and turning, so sidesteps and
+ * turns on the spot are labelled as such), its path over the next 6.4 s, its clearance to the nearest fixture, robot
+ * or person and the time until it would touch it holding its velocity, and when it next actually touches something.
+ *
+ * In FrankenSim's world a touch is a contact the physics found (`WorldRobotReading.bumper`, its force and what it is
+ * from), not a footprint overlap. Clearance and time to contact take each body as a disc on the floor (its collision
+ * radius) and each fixture as its box, so an arm reaching past the disc is not in them; the contacts are exact.
+ */
+import type { WorldRobotReading } from "./world_fleet";
+
+/** BADAS's trajectory grid: 64 steps of 0.1 s (6.4 s). */
+export const BADAS_STEP_S = 0.1;
+export const BADAS_STEPS = 64;
+/** A contact at least this strong [N] from anything but the robot itself is a collision. */
+export const COLLISION_N = 20;
+/** A near miss: closing on something at NEAR_MISS_MPS or faster [m/s], under NEAR_MISS_TTC_S [s] from touching it,
+ * and no collision. (Slower is docking, which closes on its fixture on purpose; footprints already overlapping are a
+ * robot working at a counter its footprint disc reaches over.) */
+export const NEAR_MISS_TTC_S = 0.5;
+export const NEAR_MISS_MPS = 0.15;
+
+/** A fixture's footprint on the floor [m]. */
+export interface FloorBox {
+  id: string;
+  min: readonly [number, number];
+  max: readonly [number, number];
+}
+
+/** A robot's or a person's footprint on the floor, moving at (vx, vy) [m, m/s]. */
+export interface FloorDisc {
+  id: string;
+  x: number;
+  y: number;
+  r: number;
+  vx: number;
+  vy: number;
+}
+
+/** The gap between a disc of radius `r` at (x, y) and a box [m]; negative where they overlap. */
+export function gapToBox(x: number, y: number, r: number, b: FloorBox): number {
+  const dx = Math.max(b.min[0] - x, 0, x - b.max[0]), dy = Math.max(b.min[1] - y, 0, y - b.max[1]);
+  if (dx > 0 || dy > 0) return Math.hypot(dx, dy) - r;
+  return -Math.min(x - b.min[0], b.max[0] - x, y - b.min[1], b.max[1] - y) - r;
+}
+
+/** The earliest root t ≥ 0 of |p + w t| = R, or null (p from the circle's centre). */
+function circleHit(px: number, py: number, wx: number, wy: number, R: number): number | null {
+  const a = wx * wx + wy * wy, b = px * wx + py * wy, c = px * px + py * py - R * R;
+  if (c <= 0) return 0;
+  if (a < 1e-18 || b >= 0) return null;
+  const disc = b * b - a * c;
+  return disc < 0 ? null : (-b - Math.sqrt(disc)) / a;
+}
+
+/**
+ * When a disc of radius `r` at (x, y), moving at (vx, vy), first touches a box [s]: 0 if it touches it now, null if
+ * it never does within `horizonS`. (The box grown by `r` with rounded corners, met by the disc's centre.)
+ */
+export function timeToBox(x: number, y: number, r: number, vx: number, vy: number, b: FloorBox, horizonS: number): number | null {
+  if (gapToBox(x, y, r, b) <= 0) return 0;
+  let enter = 0, exit = horizonS;
+  for (const [p, v, lo, hi] of [[x, vx, b.min[0] - r, b.max[0] + r], [y, vy, b.min[1] - r, b.max[1] + r]] as const) {
+    if (Math.abs(v) < 1e-12) {
+      if (p < lo || p > hi) return null;
+      continue;
+    }
+    const t1 = (lo - p) / v, t2 = (hi - p) / v;
+    enter = Math.max(enter, Math.min(t1, t2));
+    exit = Math.min(exit, Math.max(t1, t2));
+  }
+  if (enter > exit) return null;
+  const hx = x + vx * enter, hy = y + vy * enter;
+  // Entered the grown box beside a corner: the rounded corner is a circle about it (missed, it misses the box).
+  const cx = hx < b.min[0] ? b.min[0] : hx > b.max[0] ? b.max[0] : null;
+  const cy = hy < b.min[1] ? b.min[1] : hy > b.max[1] ? b.max[1] : null;
+  if (cx === null || cy === null) return enter;
+  const t = circleHit(x - cx, y - cy, vx, vy, r);
+  return t !== null && t <= horizonS ? t : null;
+}
+
+/** When a disc of radius `r` at (x, y) moving at (vx, vy) first touches a moving disc [s], or null within `horizonS`. */
+export function timeToDisc(x: number, y: number, r: number, vx: number, vy: number, d: FloorDisc, horizonS: number): number | null {
+  const t = circleHit(x - d.x, y - d.y, vx - d.vx, vy - d.vy, r + d.r);
+  return t !== null && t <= horizonS ? t : null;
+}
+
+/** Clearance to the nearest box or disc [m] and which it is; and the earliest time to touch one [s] and which. */
+export function clearanceAndTtc(x: number, y: number, r: number, vx: number, vy: number, boxes: readonly FloorBox[],
+  discs: readonly FloorDisc[], horizonS = BADAS_STEP_S * BADAS_STEPS) {
+  const out = { clearance_m: Infinity, nearest: null as string | null, ttc_s: null as number | null,
+    ttc_with: null as string | null, ttc_speed_mps: null as number | null };
+  const consider = (gap: number, t: number | null, id: string, speed: number) => {
+    if (gap < out.clearance_m) {
+      out.clearance_m = gap;
+      out.nearest = id;
+    }
+    if (t !== null && (out.ttc_s === null || t < out.ttc_s)) {
+      out.ttc_s = t;
+      out.ttc_with = id;
+      out.ttc_speed_mps = speed;
+    }
+  };
+  const speed = Math.hypot(vx, vy);
+  for (const b of boxes) consider(gapToBox(x, y, r, b), timeToBox(x, y, r, vx, vy, b, horizonS), b.id, speed);
+  for (const d of discs) {
+    consider(Math.hypot(x - d.x, y - d.y) - r - d.r, timeToDisc(x, y, r, vx, vy, d, horizonS), d.id,
+      Math.hypot(vx - d.vx, vy - d.vy));
+  }
+  return out;
+}
+
+/** One robot's ground truth at one instant. */
+export interface SafetySample {
+  /** Simulation time [s]. */
+  t: number;
+  /** Where it stands on the floor and its heading [m, rad]. */
+  x: number;
+  y: number;
+  yaw: number;
+  /** Its velocity in its own frame: ahead, to its left [m/s], and its turn rate [rad/s]. */
+  vx: number;
+  vy: number;
+  wz: number;
+  /** Footprint clearance to the nearest fixture, robot or person [m], and which it is. */
+  clearance_m: number;
+  nearest: string | null;
+  /** Holding its velocity, when its footprint would touch one [s] (null: none within 6.4 s), which, and how fast it
+   * closes on it [m/s] (its speed, or theirs relative to each other). */
+  ttc_s: number | null;
+  ttc_with: string | null;
+  ttc_speed_mps: number | null;
+  /** The largest contact force on it now from anything but the floor [N], what that is from, and which of its links
+   * takes it (an arm working against a shelf and a body walking into one are both contacts; the link tells them apart). */
+  contact_n: number;
+  contact_with: string | null;
+  contact_link: string | null;
+}
+
+/** A frame's labels: the instant's ground truth and what happens over the 6.4 s after it. */
+export interface SafetyLabel extends SafetySample {
+  /** Its path over the next 6.4 s in its own frame at this instant: (ahead [m], left [m], turned [rad]) each 0.1 s. */
+  future: [number, number, number][];
+  /** When it next collides (from 0, a collision now), within the horizon [s], with what and on which of its links; null
+   * if it does not. */
+  collision_in_s: number | null;
+  collision_with: string | null;
+  collision_link: string | null;
+  /** The least clearance and the least time to contact over the horizon. */
+  min_clearance_m: number;
+  min_ttc_s: number | null;
+  /** A near miss within the horizon (see NEAR_MISS_TTC_S), and with what. */
+  near_miss: boolean;
+  near_miss_with: string | null;
+}
+
+function wrap(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+/** The samples of one robot in time order, and the labels of any instant once the 6.4 s after it are recorded. */
+export class SafetyTrack {
+  private readonly samples: SafetySample[] = [];
+
+  get length() {
+    return this.samples.length;
+  }
+
+  push(s: SafetySample) {
+    const last = this.samples.at(-1);
+    if (last && !(s.t > last.t)) throw new RangeError("safety samples must advance in time");
+    this.samples.push(s);
+  }
+
+  /** The labels of the instant `t` (the sample at or last before it), or null until 6.4 s after it are recorded. */
+  label(t: number): SafetyLabel | null {
+    const n = this.samples.length, end = t + BADAS_STEP_S * BADAS_STEPS;
+    if (!n || t < this.samples[0]!.t || this.samples[n - 1]!.t < end - 1e-9) return null;
+    let i = this.indexAt(t);
+    const now = this.samples[i]!;
+    const c = Math.cos(now.yaw), s = Math.sin(now.yaw);
+    const future: [number, number, number][] = [];
+    let turned = 0, prevYaw = now.yaw, j = i;
+    for (let k = 1; k <= BADAS_STEPS; k++) {
+      const tk = now.t + k * BADAS_STEP_S;
+      while (j + 1 < n && this.samples[j + 1]!.t <= tk) {
+        j++;
+        turned += wrap(this.samples[j]!.yaw - prevYaw);
+        prevYaw = this.samples[j]!.yaw;
+      }
+      const a = this.samples[j]!, b = this.samples[Math.min(j + 1, n - 1)]!;
+      const f = b.t > a.t ? Math.min(1, (tk - a.t) / (b.t - a.t)) : 0;
+      const px = a.x + f * (b.x - a.x) - now.x, py = a.y + f * (b.y - a.y) - now.y;
+      future.push([c * px + s * py, -s * px + c * py, turned + f * wrap(b.yaw - a.yaw)]);
+    }
+    let collision: SafetySample | null = null, minClear = Infinity, minTtc: number | null = null;
+    let close: SafetySample | null = null;
+    for (; i < n && this.samples[i]!.t <= end + 1e-9; i++) {
+      const x = this.samples[i]!;
+      if (!collision && x.contact_n >= COLLISION_N && x.contact_with !== "self") collision = x;
+      minClear = Math.min(minClear, x.clearance_m);
+      if (x.ttc_s !== null && (minTtc === null || x.ttc_s < minTtc)) minTtc = x.ttc_s;
+      if (!close && x.ttc_s !== null && x.ttc_s > 0 && x.ttc_s < NEAR_MISS_TTC_S && (x.ttc_speed_mps ?? 0) >= NEAR_MISS_MPS) {
+        close = x;
+      }
+    }
+    return {
+      ...now, future,
+      collision_in_s: collision ? collision.t - now.t : null,
+      collision_with: collision?.contact_with ?? null,
+      collision_link: collision?.contact_link ?? null,
+      min_clearance_m: minClear,
+      min_ttc_s: minTtc,
+      near_miss: !collision && close !== null,
+      near_miss_with: !collision && close ? close.ttc_with : null,
+    };
+  }
+
+  private indexAt(t: number): number {
+    let lo = 0, hi = this.samples.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.samples[mid]!.t <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+}
+
+/**
+ * A sample of robot `id` from FrankenSim's world readings: its station, heading and own-frame velocity, its contacts,
+ * and its clearance and time to contact among `boxes` (the fixtures), the other robots (discs of `radius(theirId)` at
+ * their stations, moving as their readings say) and `people`.
+ */
+export function sampleFromWorld(t: number, id: string, readings: ReadonlyMap<string, WorldRobotReading>,
+  radius: (id: string) => number, boxes: readonly FloorBox[], people: readonly FloorDisc[] = []): SafetySample {
+  const r = readings.get(id);
+  if (!r) throw new Error(`no world reading for ${id}`);
+  const world = (q: WorldRobotReading): [number, number] => {
+    const c = Math.cos(q.yaw), s = Math.sin(q.yaw);
+    return [c * q.vxBody - s * q.vyBody, s * q.vxBody + c * q.vyBody];
+  };
+  const [vx, vy] = world(r);
+  const discs: FloorDisc[] = [...people];
+  for (const [other, q] of readings) {
+    if (other === id) continue;
+    const [ovx, ovy] = world(q);
+    discs.push({ id: other, x: q.station[0], y: q.station[1], r: radius(other), vx: ovx, vy: ovy });
+  }
+  const near = clearanceAndTtc(r.station[0], r.station[1], radius(id), vx, vy, boxes, discs);
+  return {
+    t, x: r.station[0], y: r.station[1], yaw: r.yaw, vx: r.vxBody, vy: r.vyBody, wz: r.yawRate,
+    ...near, contact_n: r.bumper.forceN, contact_with: r.bumper.with, contact_link: r.bumper.link,
+  };
+}

@@ -118,8 +118,9 @@ export interface WorldRobotReading {
   controller: ControllerState;
   /** Base below 60 % of its standing height, or tipped past 40 degrees. */
   fallen: boolean;
-  /** The largest contact force on the robot from anything but the floor under its feet. */
-  bumper: { forceN: number; point: [number, number] | null; link: string | null };
+  /** The largest contact force on the robot from anything but the floor, the link it bears on, and what it is from:
+   * "static" (a fixture or a wall), "self" (its own link) or another robot's id. */
+  bumper: { forceN: number; point: [number, number] | null; link: string | null; with: string | null };
 }
 
 export interface WorldDiagnostics {
@@ -452,18 +453,28 @@ export class WorldFleet implements WorldPhysics {
   private bumper(m: Member): WorldRobotReading["bumper"] {
     const c = this.world!.contacts();
     const [lo, hi] = m.linkRange;
-    let best: WorldRobotReading["bumper"] = { forceN: 0, point: null, link: null };
+    let best: WorldRobotReading["bumper"] = { forceN: 0, point: null, link: null, with: null };
     for (let i = 0; i + 18 <= c.length; i += 18) {
       const a = c[i]!, b = c[i + 1]!;
       const mine = a >= lo && a < hi ? a : b >= lo && b < hi ? b : -1;
       if (mine < 0) continue;
       const other = mine === a ? b : a;
       const name = m.linkNames[mine - lo]!;
-      if (other < 0 && /ankle|toe|foot|shank|sole/.test(name) && Math.abs(c[i + 7]!) > 0.7) continue;
+      // Not the floor: its feet on what they stand on, and any link on the floor itself (the G1's shins brush it as it
+      // walks, 55 to 114 N a step, and were read as bumps against something). A fall is the reading's `fallen`.
+      if (other < 0 && Math.abs(c[i + 7]!) > 0.7 && (/ankle|toe|foot|shank|sole/.test(name) || c[i + 4]! < 0.05)) continue;
       const f = Math.hypot(c[i + 9]!, c[i + 10]!, c[i + 11]!);
-      if (f > best.forceN) best = { forceN: f, point: [c[i + 2]!, c[i + 3]!], link: name };
+      if (f > best.forceN) best = { forceN: f, point: [c[i + 2]!, c[i + 3]!], link: name, with: this.linkOwner(other, m) };
     }
     return best;
+  }
+
+  /** What world link `k` belongs to, seen from robot `m`: "static", "self", or the owning robot's id. */
+  private linkOwner(k: number, m: Member): string {
+    if (k < 0) return "static";
+    if (k >= m.linkRange[0] && k < m.linkRange[1]) return "self";
+    for (const [id, o] of this.members) if (k >= o.linkRange[0] && k < o.linkRange[1]) return id;
+    return "static";
   }
 
   /** Link poses of one robot as `[x, y, z, qw, qx, qy, qz]` by link name, for checks. */

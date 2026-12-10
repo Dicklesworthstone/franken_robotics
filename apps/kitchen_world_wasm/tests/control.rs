@@ -39,6 +39,11 @@ fn add_robot(w: &mut World, id: &str, name: &str, x: f64, y: f64) {
     let xml = std::fs::read_to_string(format!("{dir}/tests/fixtures/{name}.urdf")).expect("urdf");
     let json = std::fs::read_to_string(format!("{dir}/tests/fixtures/{name}.hulls.json")).expect("hulls");
     w.add_robot_urdf(id, &xml, &hulls(&json), [x, y, 1.5], UP, 0.9).expect("import");
+    // As the kitchen's fleet builds it (web/src/kitchen/world_fleet.ts, QUAD_FOREARM_AND_BODY): the arm-dog's forearm
+    // and body do not collide (the scene's CAD check keeps the drawn arm off the body).
+    if name == "quad-arm" {
+        w.exclude_self_contacts(id, &["base", "arm.elbow.pitch", "arm.elbow.roll"]).expect("exclusions");
+    }
     w.place_on(id, 0.0, 0.001).expect("place");
 }
 
@@ -1167,6 +1172,92 @@ fn the_arm_dog_carries_the_stock_base_as_the_meal_drives_it() {
     }
     println!("{name} carrying the stock base as the meal drives it: worst tilt {:.1}° (sequence {} at {:.2} s)", worst.0.to_degrees(), worst.1, worst.2);
     assert!(worst.0 < 0.25, "{name} tilted {:.1}°", worst.0.to_degrees());
+}
+
+/// Empty-handed after the stock base, the meal walks the arm-dog to its next pickup with its arm lowering along its back
+/// (shoulder from 1.29 to -0.12 rad, elbow folded down at -1.36), ahead at 0.2-0.3 m/s with small corrections aside and in
+/// heading as the meal gave them on that walk: it must trot on upright, its body not rising on its legs (lowered so, the
+/// arm's 8 kg drew the centre of mass down and back; the body rose 0.43 to 0.51 m, the elbow struck the body, and it fell).
+#[test]
+fn the_arm_dog_trots_with_its_empty_arm_lowered_along_its_back() {
+    lowered_arm_drive(&[0.2, 0.3], 0.05, 0.2, 4);
+}
+
+/// Probe (ignored): the same with commands anywhere in the envelope (aside to 0.1 m/s, turning to 0.4 rad/s, ahead from
+/// rest). Open: one sequence in four (2) still falls some 3 s after the arm is fully lowered, tipping over a diagonal while
+/// drifting back; feet kept about the centre of mass splay the legs, kept under the hips they leave it off the diagonal.
+#[test]
+#[ignore = "open: sequence 2 falls with the arm fully lowered under full-envelope commands"]
+fn probe_arm_dog_lowered_arm_full_envelope() {
+    lowered_arm_drive(&[0.0, 0.3], 0.1, 0.4, 4);
+}
+
+/// Trot under commands drawn every 0.3 s (ahead within `ahead`, aside to `side`, turning to `turn`) while the arm lowers
+/// along the back over 8 s and stays there, for 12 s, `sequences` fixed sequences.
+fn lowered_arm_drive(ahead: &[f64; 2], side: f64, turn: f64, sequences: u64) {
+    let name = "quad-arm";
+    let joints = ["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.elbow.roll", "arm.wrist.pitch", "arm.wrist.roll"];
+    let mut worst = (0.0f64, 0.0f64);
+    for seed in 0..sequences {
+        let (mut w, mut c) = settled(name);
+        let (p0, _, _) = base(&mut w, name);
+        let mut rng = 0x2545_f491_4f6c_dd1d_u64 ^ seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut t = 0.0_f64;
+        let mut cmd = [0.0; 3];
+        while t < 12.0 {
+            let tick = (t / 0.05).round() as u64;
+            // The arm comes down from carrying over the first 8 s, as the meal lowered it.
+            let s = (t / 8.0).min(1.0);
+            let q = [-0.008 - 0.103 * s, 1.289 - 1.41 * s, -1.402 + 0.041 * s, 0.028 * s, 0.113 - 0.212 * s, -0.006 * s];
+            c.set_joint_posture(&joints, &q).expect("posture");
+            if tick % 6 == 0 {
+                cmd = [ahead[0] + (ahead[1] - ahead[0]) * next(), side * (2.0 * next() - 1.0), turn * (2.0 * next() - 1.0)];
+            }
+            c.set_base_command(cmd[0], cmd[1], cmd[2]);
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 0.05).unwrap();
+            t += 0.05;
+            let (p, _, tilt) = base(&mut w, name);
+            worst.0 = worst.0.max(tilt);
+            worst.1 = worst.1.max(p[2] - p0[2]);
+            if std::env::var("TRACE_LOWERED").is_ok_and(|v| v.parse::<u64>().ok() == Some(seed)) && tick % 10 == 0 {
+                trace(&mut w, &c, t);
+            }
+            assert!(upright(&mut w, name, p0[2]), "{name} fell trotting with its arm lowered (sequence {seed}), {t:.2} s in");
+        }
+    }
+    println!("{name} trotting with its empty arm lowered (ahead {ahead:?}, aside {side}, turning {turn}): worst tilt {:.1}°, \
+        body up to {:.1} mm above its standing height", worst.0.to_degrees(), worst.1 * 1e3);
+    assert!(worst.0 < 0.25, "{name} tilted {:.1}°", worst.0.to_degrees());
+    assert!(worst.1 < 0.03, "{name}'s body rose {:.1} mm", worst.1 * 1e3);
+}
+
+/// Probe (ignored): the arm-dog standing in the arm pose the meal walked it in after the stock base (elbow folded down
+/// along the back), and the world's contacts between its own links. `cargo test -- --ignored probe_arm_dog_self`.
+#[test]
+#[ignore = "probe"]
+fn probe_arm_dog_self_contacts() {
+    let name = "quad-arm";
+    let (mut w, mut c) = settled(name);
+    let q: Vec<f64> = std::env::var("PROBE_ARM").ok().map_or(vec![-0.111, -0.121, -1.361, 0.028, -0.099, -0.006],
+        |v| v.split(',').map(|x| x.parse().unwrap()).collect());
+    c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.elbow.roll", "arm.wrist.pitch", "arm.wrist.roll"], &q)
+        .expect("posture");
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 2.0).unwrap();
+    let names = w.link_names().unwrap();
+    let label = |l: i64| if l < 0 { "static".to_owned() } else { names[l as usize].clone() };
+    let (p, _, tilt) = base(&mut w, name);
+    println!("arm {q:?}: base z {:.3} tilt {:.2}°", p[2], tilt.to_degrees());
+    for r in w.contacts() {
+        if r.link_a >= 0 && r.link_b >= 0 {
+            println!("  {} | {}: distance {:.2} mm, normal force {:.1} N", label(r.link_a), label(r.link_b), r.distance * 1e3, r.force[0]);
+        }
+    }
 }
 
 /// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).

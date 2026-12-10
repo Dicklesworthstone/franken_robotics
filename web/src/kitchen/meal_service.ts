@@ -100,7 +100,6 @@ export const mealCrews = {
   "optimus-dog": {cooks: 2, fleet: "pair"},
   human: {cooks: 2, fleet: "none"},
   "one-cook": {cooks: 1, fleet: "none"},
-  // Available to mechanics replays while the full single-cook service is being qualified.
   "one-cook-g1": {cooks: 1, fleet: "valves"},
   "one-cook-supply": {cooks: 1, fleet: "pair"},
   "one-cook-dog": {cooks: 1, fleet: "dog"},

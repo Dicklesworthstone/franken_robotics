@@ -1812,13 +1812,17 @@ export class MealWorkcell {
     let approachFacing: number | undefined = cook && assignment?.id === "broccoli-hold" &&
       loadMotion?.warmerApproach?.steps.length === 0 ? dockYaw : undefined;
     const liftServiceLadle = tool?.key.startsWith("service-ladle/pickup/");
+    // A detour can bring the pasta hotel side-on to the serving bowls. Turn on the free floor
+    // and hold that facing through placement; the ordinary straight-in route clears the bowls.
+    const detouredHotel = assignment?.id === "pasta-pass" && assignment.phase === "deliver" &&
+      (apron?.task === approachKey || this.traffic?.current(worker.id)?.state === "detour");
     if (
       cook && assignment && yaw !== undefined && (
         (assignment.station === "pantry" && assignment.phase === "collect") ||
         rangeTool || boardKnife || emptyTrayPickup || transitPinch !== undefined || liftServiceLadle ||
         (assignment.id === "broccoli-pass" && assignment.phase === "deliver") || (assignment.phase === "deliver" &&
           (assignment.station === "soup" || assignment.station === "pasta" || assignment.station === "board" ||
-            assignment.id === "soup-pass" || assignment.station === "dish-return"))
+            assignment.id === "soup-pass" || detouredHotel || assignment.station === "dish-return"))
       )
     ) {
       // Turn on the free floor before the last step. A cook turning at the dock

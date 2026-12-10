@@ -828,6 +828,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <option value="one-cook">One cook only</option>
           <option value="one-cook-supply">One cook + Optimus and arm-dog on supply duty</option>
           <option value="one-cook-dog">One cook + arm-dog on supply duty</option>
+          <option value="one-cook-g1">One cook + G1 on the pot fillers</option>
           <option value="prep-relief">Line cook + prep cook through raw prep</option>
           <option value="prep-relief-supply">Line cook + prep cook through raw prep, Optimus and arm-dog on supply</option>
         </select>

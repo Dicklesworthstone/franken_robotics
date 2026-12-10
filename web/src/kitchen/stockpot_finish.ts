@@ -622,7 +622,8 @@ export class KettleFinishAction {
       const towardPan = this.kettle.initial.p[1] - goal.p[1] + .023;
       const frontReach = this.preset === "p95" ? -.23 : -.135;
       stancePoint = this.source().clone().add(
-        new Vector3(inAisle ? -.625 : plate ? -.015 : frontReach, 0, towardPan),
+        // Leave room for the rim-mounted tipping rests as both hands pull the pot into the aisle.
+        new Vector3(inAisle ? -.710 : plate ? -.015 : frontReach, 0, towardPan),
       );
       if (["align-hotel", "tilt-kettle", "drain-kettle", "right-kettle"].includes(this.task)) {
         // Approach from the open end of the griddle and keep the rear elbow on

@@ -952,6 +952,11 @@ for (const trip of stockTrips) {
   if (trip.job === "dry" && !stockRobots) {
     assert(trip.cabinetClearanceM !== undefined && trip.cabinetClearanceM >= -1e-7, "The dry tray must clear the holding cabinet");
   }
+  if (trip.prop === "dry-pasta" && !cadFleet.visuals.has(trip.worker)) {
+    const carried = staffBalance.get(trip.worker)?.heldProps[trip.prop];
+    assert(carried?.closest && carried.heldTicks > 30, "Measure the cook and loaded dry tray throughout the carry");
+    assert.equal(carried.overlappingTicks, 0, "The loaded dry tray must clear the cook's torso");
+  }
   if (trip.prop === "dry-pasta" && cadFleet.visuals.get(trip.worker)?.archetypeId === "quad-arm") {
     assert.equal(trip.opposedTicks, trip.heldTicks, "Both jaw pads must retain the same dry-pasta handle throughout the loaded carry");
   }

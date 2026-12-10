@@ -364,6 +364,7 @@ for (
     let lowHandStops = 0;
     const checkedLinks = ["torso_upper", "torso_lower"];
     if (displaced === "turn with ladle") checkedLinks.push("forearm_L", "forearm_R");
+    let heldKettleTicks = 0;
     let ladleHeldTicks = 0, ladleLoadedTicks = 0, closestLadleBodyM = Infinity, loadedTurnRad = 0;
     let previous = transfer.snapshot();
     for (let tick = 0; tick < 26000; tick++) {
@@ -465,6 +466,13 @@ for (
       if (carried) props.accept(plan.toolId, carried);
       crew.commitFraction(worker.id, result.fraction);
       const frame = crew.frames()[0]!, hand = frame.sockets.pinch_grip_R;
+      if (!displaced && result.carried["stockpot-soup"]) {
+        heldKettleTicks++;
+        for (const link of checkedLinks) {
+          const hits = contacts.world.gapsBetween({agent: worker.id, link}, {agent: "stockpot-soup"}, 0);
+          expect(hits.filter(hit => hit.gap_m < -1e-6)).toHaveLength(0);
+        }
+      }
       if (result.carried["deep-stockpot-ladle"]) {
         ladleHeldTicks++;
         if (previous.carriedKg > 0) {
@@ -581,6 +589,7 @@ for (
       ) break;
     }
     const r = transfer.snapshot();
+    if (!displaced) expect(heldKettleTicks).toBeGreaterThan(100);
     if (!displaced || displaced === "turn with ladle") {
       expect(ladleHeldTicks).toBeGreaterThan(ladleLoadedTicks);
       expect(ladleLoadedTicks).toBeGreaterThan(0);

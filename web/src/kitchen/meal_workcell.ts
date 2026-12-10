@@ -823,7 +823,8 @@ export class MealWorkcell {
         carry.y += worker.role === "arm-dog" ? 0.17 : 0.065;
       }
       // Keep the lifted pan ahead of the body while stepping away from the sink.
-      const backWithLoad = cargo === "produce" && lot.at === "sink" && worker.role === "cook" ||
+      const backWithLoad = worker.role === "cook" && (cargo === "produce" && lot.at === "sink" ||
+          cargo === "pasta-pan" && lot.at === "pasta") ||
         worker.archetype === "optimus" && ((cargo === "produce" && (lot.at === "cooler" || lot.at === "sink")) ||
           (cargo === "pasta-pan" && lot.at === "pasta"));
       motion = {
@@ -1007,7 +1008,7 @@ export class MealWorkcell {
           const physical = this.props.loadFor(this.batch!, id);
           const mass = physical?.kg ?? lot.kg + 0.28;
           const keepPinch = (motion.source === "sink" || motion.source === "board" ||
-            (motion.source === "pantry" && cargo === "beans") ||
+            (motion.source === "pantry" && (cargo === "beans" || cargo === "dry-pasta")) ||
             (motion.source === "cooler" && (cargo === "side-lemons" || cargo === "produce")) ||
             (motion.source === "soup" && cargo === "produce") ||
             (motion.source === "freezer" && cargo === "broccoli-stock") ||
@@ -2251,7 +2252,9 @@ export class MealWorkcell {
         : ovenCargo && holding && !placing && approachFacing !== undefined
         ? this.measuredStaffLoad(worker.id, ovenCargo)
         : undefined);
-      const keepWorkingGrip = Boolean(tool && "preserveGripDuringWalk" in tool && tool.preserveGripDuringWalk);
+      // Hold the accepted pantry grip through aisle turns until the cook has a set-down target.
+      const keepWorkingGrip = Boolean(tool && "preserveGripDuringWalk" in tool && tool.preserveGripDuringWalk ||
+        holding && cargo === "dry-pasta" && !placing && !aim);
       const heldKg = measuredLoad?.mass_kg ?? (holding ? this.carriedMass(worker.id, b.lots[cargo].kg) : 0);
       const needsBothHands = Boolean(left) || (holding && cargo === "soup-pan") ||
         heldKg >= HEAVY_DUAL_HAND_THRESHOLD_KG;

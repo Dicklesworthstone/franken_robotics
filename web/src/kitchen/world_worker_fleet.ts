@@ -34,7 +34,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   private sentBoxesKey = "";
   private readonly commands = new Map<string, [number, number, number]>();
   private readonly postures = new Map<string, Record<string, number> | null>();
-  private readonly payloads = new Map<string, number>();
+  private readonly payloads = new Map<string, [number, number]>();
   private readonly stances = new Map<string, [number, number, number] | null>();
   private readonly readings = new Map<string, WorldRobotReading>();
   private readonly joints = new Map<string, string[]>();
@@ -84,8 +84,8 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.postures.set(id, angles ? { ...angles } : null);
   }
 
-  payload(id: string, kg: number) {
-    this.payloads.set(id, kg);
+  payload(id: string, kg: number, left = 0) {
+    this.payloads.set(id, [kg, left]);
   }
 
   stance(id: string, target: readonly [number, number, number] | null) {
@@ -114,7 +114,7 @@ export class WorldWorkerFleet implements WorldPhysics {
       type: "tick", seq: ++this.seq, dt: this.pendingDt, roster: this.roster,
       commands: [...this.commands].map(([id, c]) => [id, ...c] as [string, number, number, number]),
       postures: [...this.postures],
-      payloads: [...this.payloads],
+      payloads: [...this.payloads].map(([id, [kg, left]]) => [id, kg, left] as [string, number, number]),
       stances: [...this.stances],
     };
     if (this.boxesKey !== this.sentBoxesKey) {

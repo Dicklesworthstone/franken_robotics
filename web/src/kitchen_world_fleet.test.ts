@@ -4,8 +4,8 @@ import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { makers, type Body } from "./figures/bodies";
 import { G1_JOINTS } from "./figures/g1_model";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
-import { BUILTIN_COMMISSARY, CommissaryFleetController, quadTurnToDock } from "./kitchen/lie_fleet";
-import { figureJointName, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
+import { BUILTIN_COMMISSARY, CommissaryFleetController, quadArmFolded, quadTurnToDock } from "./kitchen/lie_fleet";
+import { figureJointName, loadShares, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 
@@ -52,6 +52,18 @@ function figureLinkOf(archetype: string, worldLink: string): string | undefined 
   const j = G1_JOINTS.find((x) => x.child === worldLink && x.type === "revolute");
   return j ? figureJointName("g1", j.name) : undefined;
 }
+
+test("a carried load hangs from the hand that holds it: one held out to a side from that hand, one between both shared", () => {
+  // Optimus's produce tray in its left hand, as the meal reports its centre (12 to 17 cm left of its middle).
+  expect(loadShares("optimus", 0.14)).toEqual([1, 0]);
+  expect(loadShares("optimus", -0.15)).toEqual([0, 1]);
+  // A pot between a humanoid's hands: shared, more by the hand it is nearer.
+  expect(loadShares("g1", 0)).toEqual([0.5, 0.5]);
+  expect(loadShares("g1", -0.06)).toEqual([0.25, 0.75]);
+  // Not a number: shared evenly. The arm-dog has one jaw.
+  expect(loadShares("g1", Number.NaN)).toEqual([0.5, 0.5]);
+  expect(loadShares("quad-arm", 0.2)).toEqual([1]);
+});
 
 test("the renderer's figure of each world robot stands exactly where the world's links are", async () => {
   const b = await bindings();
@@ -287,6 +299,31 @@ test("the arm-dog walks with its empty arm folded over its body, and works it at
   expect(walkingSamples).toBeGreaterThan(30);
   expect(worstWalking).toBeLessThan(0.15);
   expect(Math.abs(shoulder() - lowered[1]!)).toBeLessThan(0.05);
+  // Sent on from its dock with the arm still out as the task layer has it: it stands and folds the arm first, and only
+  // then sets off (trotting off with it out, folding it on the way, it lurched and fell backing from the work surface).
+  fleet.setGoalWaypoint("quad-arm-01", "spine_mid_junction");
+  const from = read().station, steps0 = read().controller.stepsTaken;
+  let movedUnfolded = 0, stepsUnfolded = 0, walked = 0, foldedAtS: number | undefined;
+  for (let k = 0; k < 10 * 30; k++) {
+    fleet.step(1 / 30, IDLE as never);
+    expect(read().fallen).toBe(false);
+    const at = read().station, off = Math.hypot(at[0] - from[0], at[1] - from[1]);
+    if (foldedAtS === undefined && quadArmFolded(read().angles)) foldedAtS = k / 30;
+    if (foldedAtS === undefined) {
+      movedUnfolded = Math.max(movedUnfolded, off);
+      stepsUnfolded = read().controller.stepsTaken - steps0;
+    }
+    walked = off;
+  }
+  console.log(`arm-dog sent on with its arm out: folded in ${foldedAtS?.toFixed(1)} s, having moved ` +
+    `${(movedUnfolded * 1e3).toFixed(0)} mm in ${stepsUnfolded} steps; then ${walked.toFixed(2)} m in 10 s`);
+  expect(foldedAtS).toBeDefined();
+  expect(foldedAtS!).toBeLessThan(3);
+  // Not a step before it is folded (its station, the body's rest over its feet, moves 17 mm with the arm itself;
+  // setting off with the arm out it took 6 steps and 67 mm before the arm was folded).
+  expect(stepsUnfolded).toBe(0);
+  expect(movedUnfolded).toBeLessThan(0.03);
+  expect(walked).toBeGreaterThan(0.5);
 }, 300_000);
 
 test("the arm-dog stands at a loose dock, as the meal's 35 mm clearing and parking docks ask, and holds it", async () => {
@@ -308,6 +345,51 @@ test("the arm-dog stands at a loose dock, as the meal's 35 mm clearing and parki
   console.log(`arm-dog at a 35 mm dock: docked from ${firstDockedS?.toFixed(1)} s, held ${docked.toFixed(1)} s; ` +
     `${(Math.hypot(r.pose_blender_m.x - here.station[0], r.pose_blender_m.y - here.station[1]) * 1e3).toFixed(0)} mm off`);
   expect(docked).toBeGreaterThanOrEqual(3);
+}, 300_000);
+
+test("a robot the world holds on its place to stand proposes no walk to the scene, inside its dock's tolerance", async () => {
+  const fleet = new CommissaryFleetController(undefined, "service");
+  fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));
+  fleet.setGoalWaypoint("quad-arm-01", "receiving_dock_entry");
+  for (let k = 0; k < 6 * 30; k++) fleet.step(1 / 30, IDLE as never);
+  // An 8 mm dock `ahead` of where it stands now, facing as it stands.
+  const dockAhead = (ahead: number) => {
+    const r = fleet.snapshot().robots.find((x) => x.id === "quad-arm-01")!, yaw = r.pose_blender_m.yaw;
+    const at: [number, number] = [r.pose_blender_m.x + ahead * Math.cos(yaw), r.pose_blender_m.y + ahead * Math.sin(yaw)];
+    fleet.setTaskPath("quad-arm-01", [[at[0], at[1], 0]], "Pick up", { yaw, toleranceM: 0.008 });
+    return at;
+  };
+  const docked = (seconds: number) => {
+    let held = 0;
+    for (let k = 0; k < 20 * 30 && held < seconds; k++) {
+      fleet.step(1 / 30, IDLE as never);
+      held = fleet.isTaskDocked("quad-arm-01") ? held + 1 / 30 : 0;
+    }
+    return held;
+  };
+  dockAhead(0);
+  expect(docked(2)).toBeGreaterThanOrEqual(2);
+  // Its dock moved 7.2 mm ahead of it: inside the 8 mm, past the 80 % at which a robot on its feet re-centres, short of
+  // the 12 mm at which the world steps a foot back onto its place. The world holds it standing there; the scene must be
+  // shown it standing too (shown a re-centring step every tick, never taken, the meal waited on it for good).
+  const at = dockAhead(0.0072);
+  let worst = 0, proposals = 0;
+  fleet.setMotionAcceptance((start, proposed) => {
+    const a = start.robots.find((r) => r.id === "quad-arm-01")!, b = proposed.robots.find((r) => r.id === "quad-arm-01")!;
+    if (fleet.isTaskDocked("quad-arm-01")) {
+      worst = Math.max(worst, Math.hypot(b.pose_blender_m.x - a.pose_blender_m.x, b.pose_blender_m.y - a.pose_blender_m.y));
+      proposals++;
+    }
+    return new Map();
+  });
+  const held = docked(3);
+  const r = fleet.snapshot().robots.find((x) => x.id === "quad-arm-01")!;
+  console.log(`arm-dog at an 8 mm dock moved 7.2 mm: ${(Math.hypot(r.pose_blender_m.x - at[0], r.pose_blender_m.y - at[1]) * 1e3).toFixed(1)} ` +
+    `mm off, docked ${held.toFixed(1)} s; largest step proposed while docked ${(worst * 1e6).toFixed(1)} µm (${proposals} ticks)`);
+  expect(held).toBeGreaterThanOrEqual(3);
+  expect(proposals).toBeGreaterThan(60);
+  // (Asked to re-centre, it proposed 112 µm a tick.)
+  expect(worst).toBeLessThan(1e-5);
 }, 300_000);
 
 test("the arm-dog standing at its dock but turned too far to crawl onto it turns to it, and only then", () => {

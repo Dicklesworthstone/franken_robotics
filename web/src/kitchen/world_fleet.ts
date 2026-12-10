@@ -32,6 +32,22 @@ const GRAVITY = 9.80665;
 const FLOOR_MU = 0.78;
 /** Stainless and laminate fixtures against shoes, shells and grippers. */
 const FIXTURE_MU = 0.5;
+/** How far either side of its middle a humanoid's hands are taken to hold a load they share [m] (see `loadShares`). */
+const HAND_HALF_SPAN_M = 0.12;
+
+/**
+ * The share of a carried load each hand of an archetype holds (left then right for a humanoid; the arm-dog's jaw), its
+ * centre `left` of the robot's middle [m]. A humanoid's load between its hands is shared by the lever rule, its hands
+ * taken 12 cm either side of its middle; one held out to a side hangs from that hand alone, as Optimus holds the
+ * produce tray in its left hand, its centre 12 to 17 cm left of its middle (shared evenly, half of the tray's weight
+ * hung from its empty right hand). In twentieths, so a load swaying in the hand is not re-hung every tick.
+ */
+export function loadShares(archetype: string, left: number): number[] {
+  if (archetype === "quad-arm") return [1];
+  const l = Number.isFinite(left) ? left : 0;
+  const share = Math.round(20 * Math.min(1, Math.max(0, 0.5 + l / (2 * HAND_HALF_SPAN_M)))) / 20;
+  return [share, 1 - share];
+}
 
 /** How the world's fixture twins are built from the scene's contact solids (`world_fixture_twins.ts`): 1 cm voxels,
  * sheets at least 2 mm thick, nothing above 2.2 m (no robot reaches the hoods or the ceiling). A thin sheet is thickened
@@ -127,8 +143,8 @@ export interface WorldPhysics {
   sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]): void;
   command(id: string, vx: number, vy: number, wz: number): void;
   posture(id: string, angles: Readonly<Record<string, number>> | null): void;
-  /** A load the task layer has put in the robot's hands [kg] (0 when empty). */
-  payload(id: string, kg: number): void;
+  /** A load the task layer has put in the robot's hands [kg] (0 when empty), its centre `left` [m] of the robot's middle. */
+  payload(id: string, kg: number, left?: number): void;
   /** A place to stand: the middle of the feet and a heading, for a quadruped's final dock; null clears it. */
   stance(id: string, target: readonly [number, number, number] | null): void;
   step(dt: number): void;
@@ -201,8 +217,9 @@ interface Member {
   byFigure: Map<string, string>;
   /** Figure link names whose posture the task layer holds now. */
   held: Set<string>;
-  /** The load in its hands now [kg]. */
+  /** The load in its hands now [kg], and the share of it its left hand (side 0) holds. */
   payloadKg: number;
+  payloadLeft: number;
   standHeight: number;
   linkRange: [number, number];
   linkNames: string[];
@@ -315,7 +332,7 @@ export class WorldFleet implements WorldPhysics {
       const byFigure = new Map(joints.map((j) => [figureJointName(r.archetype, j), j]));
       const range = w.link_range(r.id);
       this.members.set(r.id, {
-        id: r.id, archetype: r.archetype, joints, byFigure, held: new Set(), payloadKg: 0,
+        id: r.id, archetype: r.archetype, joints, byFigure, held: new Set(), payloadKg: 0, payloadLeft: 0,
         standHeight: this.models[r.archetype]!.standHeight, linkRange: [range[0]!, range[1]!],
         linkNames: names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1)),
       });
@@ -357,19 +374,21 @@ export class WorldFleet implements WorldPhysics {
   }
 
   /**
-   * A load in the robot's hands [kg]: its weight hangs from the hand links (shared between two hands, or the
-   * arm-dog's jaw), and the robot's controller balances it as part of its body.
+   * A load in the robot's hands [kg], its centre `left` of the robot's middle [m]: its weight hangs from the hands that
+   * hold it (see `loadShares`), and the robot's controller balances it as part of its body.
    */
-  payload(id: string, kg: number) {
+  payload(id: string, kg: number, left = 0) {
     const m = this.members.get(id);
     const mass = Number.isFinite(kg) && kg > 0 ? kg : 0;
-    if (!m || Math.abs(m.payloadKg - mass) < 1e-9) return;
+    if (!m) return;
+    const shares = loadShares(m.archetype, left);
+    if (Math.abs(m.payloadKg - mass) < 1e-9 && m.payloadLeft === shares[0]) return;
     m.payloadKg = mass;
-    const sides = m.archetype === "quad-arm" ? [0] : [0, 1];
-    for (const side of sides) {
-      this.world!.set_link_load(id, this.world!.hand_link(id, side), 0, 0, 0, mass / sides.length);
-      this.world!.set_payload(id, side, mass / sides.length);
-    }
+    m.payloadLeft = shares[0]!;
+    shares.forEach((s, side) => {
+      this.world!.set_link_load(id, this.world!.hand_link(id, side), 0, 0, 0, mass * s);
+      this.world!.set_payload(id, side, mass * s);
+    });
   }
 
   stance(id: string, target: readonly [number, number, number] | null) {

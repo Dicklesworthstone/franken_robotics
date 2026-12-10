@@ -17,7 +17,7 @@ export type WorldWorkerRequest =
     boxes?: WorldBox[];
     commands: [string, number, number, number][];
     postures: [string, Record<string, number> | null][];
-    payloads: [string, number][];
+    payloads: [string, number, number][];
     stances: [string, [number, number, number] | null][];
   };
 
@@ -59,7 +59,7 @@ scope.onmessage = async (e: MessageEvent<WorldWorkerRequest>) => {
     fleet.sync(m.roster, boxes);
     for (const [id, vx, vy, wz] of m.commands) fleet.command(id, vx, vy, wz);
     for (const [id, angles] of m.postures) fleet.posture(id, angles);
-    for (const [id, kg] of m.payloads) fleet.payload(id, kg);
+    for (const [id, kg, left] of m.payloads) fleet.payload(id, kg, left);
     for (const [id, target] of m.stances) fleet.stance(id, target);
     fleet.step(m.dt);
     worldT += m.dt;

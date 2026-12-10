@@ -87,6 +87,15 @@ fn trace(w: &mut World, c: &Controller, t: f64) {
     }
 }
 
+/// Hold a load of `kg` in hand `side`, as the kitchen's world fleet holds one (`world_fleet.ts` `payload`): its weight
+/// hangs from the hand link in the world, and the controller balances it. Told to the controller alone, the load is one
+/// it leans against that is not there.
+fn hold(w: &mut World, c: &mut Controller, side: usize, kg: f64) {
+    let hand = c.hand_link_name(side).expect("hand");
+    w.set_link_load(&c.id, &hand, [0.0; 3], kg).expect("load");
+    c.set_payload(side, kg);
+}
+
 fn upright(w: &mut World, id: &str, z0: f64) -> bool {
     let (p, _, tilt) = base(w, id);
     p[2] > 0.75 * z0 && tilt < 0.45
@@ -433,7 +442,7 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
         if dx < -0.2 {
             c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"],
                 &[-0.015, 2.09, -2.08, -0.004]).expect("posture");
-            c.set_payload(0, 0.6);
+            hold(&mut w, &mut c, 0, 0.6);
             step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
         }
         let (p0, yaw0, z0) = base(&mut w, "quad-arm");
@@ -1055,7 +1064,7 @@ fn the_arm_dog_turns_away_carrying_the_stock_base() {
     // The pot held in the folded arm over the body, as the meal carries it; backed out of the pantry, then turned away.
     c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"], &[-0.015, 2.09, -2.08, -0.004])
         .expect("posture");
-    c.set_payload(0, 0.6);
+    hold(&mut w, &mut c, 0, 0.6);
     step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
     let mut worst_tilt = 0.0f64;
     let mut t = 0.0;
@@ -1086,7 +1095,7 @@ fn the_arm_dog_trots_off_from_any_moment_of_a_crawl() {
         let (mut w, mut c) = settled(name);
         c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"], &[-0.015, 2.09, -2.08, -0.004])
             .expect("posture");
-        c.set_payload(0, 0.6);
+        hold(&mut w, &mut c, 0, 0.6);
         step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
         let (p0, yaw0, _) = base(&mut w, name);
         let st0 = c.telemetry.station;
@@ -1115,7 +1124,7 @@ fn the_arm_dog_trots_off_from_any_moment_of_a_crawl() {
 }
 
 /// Carrying the stock base in its folded arm, the arm-dog is driven anywhere in its envelope, all of it at once (the
-/// meal asked 0.4 m/s ahead, 0.25 aside and 0.93 rad/s together, saturated to the envelope's corner), and stopped and
+/// meal asked 0.4 m/s ahead, 0.25 aside and 0.93 rad/s together, saturated to its envelope), and stopped and
 /// started again as the meal's contact gate refuses and accepts its steps: it must stay on its feet throughout.
 #[test]
 fn the_arm_dog_carries_the_stock_base_through_its_whole_envelope() {
@@ -1125,7 +1134,7 @@ fn the_arm_dog_carries_the_stock_base_through_its_whole_envelope() {
         let (mut w, mut c) = settled(name);
         c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"], &[-0.024, 1.988, -1.85, -0.138])
             .expect("posture");
-        c.set_payload(0, 0.6);
+        hold(&mut w, &mut c, 0, 0.6);
         step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
         let (p0, _, _) = base(&mut w, name);
         let mut t = 0.0_f64;
@@ -1164,7 +1173,7 @@ fn the_arm_dog_carries_the_stock_base_as_the_meal_drives_it() {
             c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"], &poses[k % 4]).expect("posture");
         };
         set_pose(&mut c, 0);
-        c.set_payload(0, 0.6);
+        hold(&mut w, &mut c, 0, 0.6);
         step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
         let (p0, _, _) = base(&mut w, name);
         let mut rng = 0x9e37_79b9_7f4a_7c15_u64 ^ (seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
@@ -1281,26 +1290,29 @@ fn lowered_arm_drive(ahead: &[f64; 2], side: f64, turn: f64, sequences: u64) {
 fn optimus_carries_the_produce_tray_sidestepping_and_turning() {
     let sequences: u64 = std::env::var("CARRY_SEQUENCES").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
     let draw = |next: &mut dyn FnMut() -> f64| [0.067, 0.06 * (2.0 * next() - 1.0), 0.25 * (2.0 * next() - 1.0)];
-    tray_carry("sidestepping and turning", sequences, &draw);
+    tray_carry("sidestepping and turning", sequences, 4, &draw);
 }
 
-/// Probe (ignored, open): the same carry over the whole envelope the meal may command a walking robot in the world
-/// (`lie_fleet.ts`: ahead up to 0.3 m/s, back to 0.066, aside ±0.14, turning ±0.5 rad/s). On the phone (55ab5307) Optimus
-/// carried the tray out of the cooler, then fell turning on the spot at 0.5 rad/s with it.
+/// The same carry over the whole envelope the meal may command a walking robot in the world (`lie_fleet.ts`: ahead up to
+/// 0.3 m/s, back to 0.066, aside ±0.14, turning ±0.5 rad/s), its gate stopping and starting it every tenth of a second
+/// (as it does on the phone, its readings of the world a few ticks late). On the phone Optimus carried the tray out of
+/// the cooler and fell turning on the spot with it; here, stopped mid-sidestep with its body still moving, it stood, its
+/// DCM was driven out past its left foot (its pelvis held toward an earlier stand's place: that hold was kept through
+/// walks), and its hips met under it (908 N).
 #[test]
-#[ignore = "open: probe of Optimus carrying the produce tray over the meal's whole command envelope"]
 fn optimus_carries_the_produce_tray_over_the_whole_envelope() {
-    let sequences: u64 = std::env::var("CARRY_SEQUENCES").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let sequences: u64 = std::env::var("CARRY_SEQUENCES").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
     let draw = |next: &mut dyn FnMut() -> f64| {
         let ahead = if next() < 0.5 { -0.066 + 0.132 * next() } else { 0.3 * next() };
         [ahead, 0.14 * (2.0 * next() - 1.0), 0.5 * (2.0 * next() - 1.0)]
     };
-    tray_carry("over the whole envelope", sequences, &draw);
+    tray_carry("over the whole envelope", sequences, 2, &draw);
 }
 
 /// Optimus holding the produce tray (2.13 kg) in its left hand in the cooler carry pose, driven for 10 s per sequence by
-/// commands from `draw` (redrawn every 0.3 s, and paused 30 % of the time as the meal's contact gate pauses it).
-fn tray_carry(what: &str, sequences: u64, draw: &dyn Fn(&mut dyn FnMut() -> f64) -> [f64; 3]) {
+/// commands from `draw` (redrawn every 0.3 s), and paused 30 % of the time as the meal's contact gate pauses it (decided
+/// every `gate_ticks` twentieths of a second).
+fn tray_carry(what: &str, sequences: u64, gate_ticks: u64, draw: &dyn Fn(&mut dyn FnMut() -> f64) -> [f64; 3]) {
     let name = "optimus";
     let arm = ["waist.pitch", "left.shoulder.pitch", "left.shoulder.roll", "left.shoulder.yaw", "left.elbow", "left.forearm.roll",
         "left.wrist.pitch", "left.wrist.yaw"];
@@ -1309,7 +1321,7 @@ fn tray_carry(what: &str, sequences: u64, draw: &dyn Fn(&mut dyn FnMut() -> f64)
     for seed in 0..sequences {
         let (mut w, mut c) = settled(name);
         c.set_joint_posture(&arm, &pose).expect("posture");
-        c.set_payload(0, 2.13);
+        hold(&mut w, &mut c, 0, 2.13);
         step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
         let (p0, _, _) = base(&mut w, name);
         let names = w.link_names().unwrap();
@@ -1323,10 +1335,10 @@ fn tray_carry(what: &str, sequences: u64, draw: &dyn Fn(&mut dyn FnMut() -> f64)
         let (mut t, mut cmd, mut go) = (0.0_f64, [0.0; 3], true);
         while t < 10.0 {
             let tick = (t / 0.05).round() as u64;
-            if tick % 6 == 0 {
+            if tick.is_multiple_of(6) {
                 cmd = draw(&mut next);
             }
-            if tick % 4 == 0 {
+            if tick.is_multiple_of(gate_ticks) {
                 go = next() < 0.7;
             }
             if go { c.set_base_command(cmd[0], cmd[1], cmd[2]) } else { c.set_base_command(0.0, 0.0, 0.0) }
@@ -1346,17 +1358,14 @@ fn tray_carry(what: &str, sequences: u64, draw: &dyn Fn(&mut dyn FnMut() -> f64)
     assert_eq!(worst.1, 0, "{name}'s legs met");
 }
 
-/// Probe (ignored, open): Optimus with the produce tray in its left hand (the cooler carry pose, 2.13 kg) steps onto a
-/// place near it, as the meal's by the sink (10 cm ahead and 4.5 cm left). In the world shift, once the tray comes off
-/// the cooler shelf (a lift holding the hand's attitude, not yet landed), Optimus docks at the sink, its left ankle meets
-/// its right one mid-step, then its knees and hips, and it falls backwards with the tray. Measured (2026-12-10): without
-/// the tray (`DOCK_NO_TRAY=1`) every place here is reached within 2.2 mm in 2-3 steps; with it, (0.1, 0.045) 3.9 mm,
-/// (0.1, -0.045) 0.0, (-0.08, 0.045) 144 mm off after 6 steps (a docking foot lands 21 mm off its foothold, past the
-/// arm-on tolerance of 20 mm, each re-step drives the body forward, and a catch step takes it 20 cm away), (0.05, 0.08)
-/// 4.2 mm, (0, 0.1) 11.2 mm. Keeping catch steps 0.75 of the stance width from the planted foot did not stop the shift's
-/// fall.
+/// Optimus with the produce tray in its left hand (the cooler carry pose, 2.13 kg, its weight on the hand in the world)
+/// steps onto a place near it, as the meal's by the sink (10 cm ahead and 4.5 cm left) and others about it, and stands
+/// there within the meal's 8 mm. In the world shift, once the tray came off the cooler shelf, Optimus docked at the sink,
+/// its ankles then knees met, and it fell with the tray. Each docking step starts from a stand, and the pelvis's hold
+/// while an arm works was kept from one stand to the next: every stand pulled the body back toward where the first had
+/// been. Before that was fixed, one place here ended 32 mm off still stepping (and with the tray told to the controller
+/// alone, not in the world, 144 mm); without the tray (`DOCK_NO_TRAY=1`) every place is reached within 0.5 mm.
 #[test]
-#[ignore = "open: Optimus docking with the produce tray drifts (and in the shift falls); see the doc"]
 fn optimus_docks_with_the_produce_tray() {
     let name = "optimus";
     let arm = ["waist.pitch", "left.shoulder.pitch", "left.shoulder.roll", "left.shoulder.yaw", "left.elbow", "left.forearm.roll",
@@ -1367,7 +1376,7 @@ fn optimus_docks_with_the_produce_tray() {
         let (mut w, mut c) = settled(name);
         if std::env::var("DOCK_NO_TRAY").is_err() {
             c.set_joint_posture(&arm, &pose).expect("posture");
-            c.set_payload(0, 2.13);
+            hold(&mut w, &mut c, 0, 2.13);
         }
         step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
         let (p0, yaw0, _) = base(&mut w, name);
@@ -1397,6 +1406,7 @@ fn optimus_docks_with_the_produce_tray() {
         worst.2 = worst.2.max(off);
         println!("{name} docking with the tray to ({ahead}, {left}): {:.1} mm off, standing {}, steps {}", off * 1e3, c.is_standing(),
             c.telemetry.steps_taken);
+        assert!(c.is_standing(), "{name} still stepping at ({ahead}, {left})");
     }
     println!("{name} docking with the produce tray: worst tilt {:.1}°, leg contacts {}, worst {:.1} mm off", worst.0.to_degrees(), worst.1,
         worst.2 * 1e3);

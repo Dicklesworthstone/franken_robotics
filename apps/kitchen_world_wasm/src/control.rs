@@ -924,7 +924,8 @@ impl Controller {
     /// 0.5 rad/s, the quadruped 0.6 on the spot, and walks curves combining them; the quadruped follows 0.5 rad/s and turns
     /// more slowly, since a full-rate reversal on the trot slipped its feet 69 mm and dropped it): forward, backward and sideways speed [m/s],
     /// yaw rate [rad/s], and how fast the followed command may change (m/s², rad/s²). A request outside it is
-    /// saturated, forward speed gives way to turning (half of it at the full yaw rate), and every change is slewed.
+    /// saturated, forward speed gives way to turning (half of it at the full yaw rate), a quadruped's forward and
+    /// sideways speeds share an ellipse within those limits, and every change is slewed.
     #[must_use]
     pub fn envelope(&self) -> ([f64; 4], [f64; 2]) {
         match self.kind {
@@ -954,7 +955,18 @@ impl Controller {
         let [rx, ry, rw] = self.cmd_request;
         let w = rw.clamp(-yaw, yaw);
         let fwd_turning = fwd * (1.0 - 0.5 * w.abs() / yaw);
-        let want = [rx.clamp(-back, fwd_turning), ry.clamp(-side, side), w];
+        let mut want = [rx.clamp(-back, fwd_turning), ry.clamp(-side, side), w];
+        // A trotting quadruped's feet carry its forward and sideways speeds together, so the two share one ellipse.
+        // Held in the box's corner (full speed ahead and aside, turning) with its arm folded over its back, the arm-dog
+        // fell 5.2 s in; carrying the stock base (0.4 or 0.6 kg, its weight in the world as well as in the controller)
+        // at 0.3 m/s ahead and 0.1 aside, its body sped off along a diagonal of its feet, to 0.9 m/s, and it fell 3 s in.
+        if self.kind == Kind::Quadruped {
+            let e = (want[0] / if want[0] >= 0.0 { fwd_turning } else { back }).hypot(want[1] / side);
+            if e > 1.0 {
+                want[0] /= e;
+                want[1] /= e;
+            }
+        }
         for (k, limit) in [acc * dt, acc * dt, alpha * dt].into_iter().enumerate() {
             let step = (want[k] - self.cmd[k]).clamp(-limit, limit);
             self.cmd[k] = if (self.cmd[k] + step - want[k]).abs() < 1e-12 { want[k] } else { self.cmd[k] + step };
@@ -1459,6 +1471,13 @@ impl Controller {
                     }
                 }
                 let standing_on_both = g.step.is_none();
+                // The pelvis's hold (while an arm works, standing) starts again from where the pelvis is at each stand:
+                // kept through a walk, the next stand held the pelvis toward where the last one had, as far back as it
+                // walked, and drove the DCM there, out past a foot (Optimus carrying the produce tray, stopped and
+                // started by the meal's gate, its legs then met under it), and pulled each docking step back.
+                if !standing_on_both {
+                    self.hold_pt = None;
+                }
                 let (vrp_nom, xi_ref, stance_now, polygon_stance) = if let Some(st) = &mut g.step {
                     st.t += dt;
                     let s = 1 - st.swing;

@@ -76,6 +76,24 @@ export function quadTurnToDock(away: number, yawErr: number, route: readonly [nu
 /** How long an empty-handed arm-dog in the world has stopped travelling before its arm leaves its stowed fold to follow
  * the task layer's work arm [s] (see `stepWorld`). */
 const QUAD_ARM_STOW_STILL_S = 1;
+/** How near its fold (each joint) an empty arm-dog's arm is before it sets off in the world [rad], and how long it stands
+ * folding it at most [s]: past that it sets off anyway, still folding (see `stepWorld`). */
+const QUAD_ARM_FOLDED_RAD = 0.15;
+const QUAD_ARM_FOLD_MAX_S = 3;
+const QUAD_ARM_FOLD: Readonly<Record<string, number>> = (() => {
+  const c = quadArmCommand(0), out: Record<string, number> = {};
+  for (const n of ["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"]) {
+    const a = quadArmLinkAngle(n, c.angles, c.opening);
+    if (a !== undefined) out[n] = a;
+  }
+  return out;
+})();
+
+/** Whether the arm-dog's arm, at these joint angles (by figure link), is folded over its body as it is drawn at rest. */
+export function quadArmFolded(angles: Readonly<Record<string, number>> | undefined): boolean {
+  if (!angles) return true;
+  return Object.entries(QUAD_ARM_FOLD).every(([n, a]) => angles[n] === undefined || Math.abs(angles[n]! - a) <= QUAD_ARM_FOLDED_RAD);
+}
 /** How near a precise dock, and how nearly facing it, a humanoid in the world stops walking and steps each foot onto its
  * own foothold beside the dock instead [m, rad]; once stepping, it keeps to the dock within the larger reach. */
 const BIPED_STANCE_REACH_M = 0.15;
@@ -1112,6 +1130,8 @@ export class CommissaryFleetController {
   private worldFleet: WorldPhysics | null = null;
   /** Robots in the world stepping onto a precise dock's place to stand (given it, rather than a walking command). */
   private worldDocking = new Set<string>();
+  /** How long each empty arm-dog has stood folding its arm before setting off [s] (0 when not). */
+  private worldFolding = new Map<string, number>();
   /** The arm angles a task holds on a humanoid (figure link names), from the posed work grip; null when no task
    * holds its arms. Set by the page, which owns the posed figures. */
   armPosture: ((robotId: string) => Record<string, number> | null) | null = null;
@@ -1125,11 +1145,13 @@ export class CommissaryFleetController {
     if (this.worldFleet && this.worldFleet !== fleet) this.worldFleet.dispose();
     if (this.worldFleet !== fleet) {
       // A new world (or none) starts the robots' travel afresh: kept, a world attached again later read the jump from
-      // where its robots last stood as travel.
+      // where its robots last stood as travel. So does who it holds on a place to stand.
       this.worldStill.clear();
       this.worldTravel.clear();
       this.worldTravelAt.clear();
       this.worldTravelVel.clear();
+      this.worldDocking.clear();
+      this.worldFolding.clear();
     }
     this.worldFleet = fleet;
     if (!fleet) for (const robot of this.robots) {
@@ -1636,8 +1658,14 @@ export class CommissaryFleetController {
           // Station keeping on its feet: past 80 % of the tolerance it re-centres until it is within half of it, so it
           // neither leaves the dock nor shuffles inside it. It steps back at 4 to 6 cm/s: slower, a walking robot
           // marks time without getting anywhere.
+          // Not while the world holds it on its place to stand (`stepWorld`): its feet are stepped back onto the place
+          // there when they leave it, and a re-centring asked for besides is never walked (the world is commanded to
+          // stand). Asked anyway, it was proposed to the scene tick after tick: the arm-dog stood 9.6 mm off a 12 mm
+          // dock at the soup (past 80 %, short of the 10 mm at which its feet are re-seated) and the meal held the stock
+          // base in its carry for the rest of the shift.
           const task = robot.task;
-          if (subDist > 0.8 * task.toleranceM) task.recentring = true;
+          if (this.worldDocking.has(robot.id)) task.recentring = false;
+          else if (subDist > 0.8 * task.toleranceM) task.recentring = true;
           else if (subDist < 0.5 * task.toleranceM) task.recentring = false;
           const e = Math.hypot(gE.t[0], gE.t[1]);
           if (task.recentring && e > 1e-6) {
@@ -2332,7 +2360,16 @@ export class CommissaryFleetController {
         ? quadTurnToDock(away, wrapAngle(robot.task!.dockYaw - robot.yaw_rad), [cmd?.cmdVx ?? 0, cmd?.cmdVy ?? 0, cmd?.cmdWz ?? 0])
         : null;
       fleet.stance(robot.id, dock ? [robot.goal_pos_m[0], robot.goal_pos_m[1], robot.task!.dockYaw] : null);
-      if (dock) fleet.command(robot.id, 0, 0, 0);
+      // An empty arm-dog sets off with its arm folded over its body: asked to walk with it out (just released its load,
+      // the task layer moving the arm on to its next work), it stands and folds it first (at most 3 s). Trotting off
+      // with it out and folding it on the way, backing from the work surface, its body lurched 5 to 8 cm at a time and
+      // it fell.
+      const setOff = !dock && (turnToDock !== null || Math.abs(cmd?.cmdVx ?? 0) >= WORLD_WALK_DEADBAND_MPS ||
+        Math.abs(cmd?.cmdVy ?? 0) >= WORLD_WALK_DEADBAND_MPS || Math.abs(cmd?.cmdWz ?? 0) >= WORLD_TURN_DEADBAND_RAD_S);
+      const folding = setOff && robot.archetype_id === "quad-arm" && !(robot.payload?.mass_kg ?? 0) &&
+        !quadArmFolded(this.worldAngles.get(robot.id)) ? (this.worldFolding.get(robot.id) ?? 0) + dt : 0;
+      this.worldFolding.set(robot.id, folding);
+      if (dock || (folding > 0 && folding <= QUAD_ARM_FOLD_MAX_S)) fleet.command(robot.id, 0, 0, 0);
       // Scaled, as the route's command is, by the share of its motion the scene accepted: refused (a held load already
       // against a fixture), it does not swing its arm round either.
       else if (turnToDock !== null) fleet.command(robot.id, 0, 0, turnToDock * f);
@@ -2341,8 +2378,8 @@ export class CommissaryFleetController {
       // goal step it in place, its body swaying over its feet, and its arm is then free to work).
       const travelling = (this.worldTravel.get(robot.id) ?? 0) > 0.05;
       this.worldStill.set(robot.id, travelling ? 0 : (this.worldStill.get(robot.id) ?? Infinity) + dt);
-      fleet.posture(robot.id, this.worldArmPosture(robot, fleet, dock));
-      fleet.payload(robot.id, robot.payload?.mass_kg ?? 0);
+      fleet.posture(robot.id, this.worldArmPosture(robot, fleet, dock, setOff));
+      fleet.payload(robot.id, robot.payload?.mass_kg ?? 0, robot.payload?.offset_body_m[1] ?? 0);
     }
     fleet.step(dt);
     const moved = new Set<string>();
@@ -2411,15 +2448,16 @@ export class CommissaryFleetController {
   }
 
   /** The arm angles a task holds: a humanoid's posed work grip, or the arm-dog's six work motors and jaw. */
-  private worldArmPosture(robot: InternalRobot, fleet: WorldPhysics, docking: boolean): Record<string, number> | null {
+  private worldArmPosture(robot: InternalRobot, fleet: WorldPhysics, docking: boolean, setOff: boolean): Record<string, number> | null {
     if (robot.archetype_id === "quad-arm") {
       const arm = robot.joints.arm_joints_rad;
       if (robot.joints.arm_control !== "work" || arm?.length !== 6) return null;
-      // Walking empty-handed (and until it has stood still a moment, or is stepping onto a dock), its arm stays folded
-      // over its body, its stowed rest: the task layer lowers it along the back on the way to its next pickup, and
-      // trotting so, the arm's 8 kg 10 cm back and low on the body, it ran away sideways or slid to a stop and fell
-      // (in the shift, after the stock base). With a load it follows the task layer's carry.
-      if (!(robot.payload?.mass_kg ?? 0) && !docking && (this.worldStill.get(robot.id) ?? Infinity) < QUAD_ARM_STOW_STILL_S) {
+      // Walking empty-handed, or setting off to (and until it has stood still a moment, or is stepping onto a dock), its
+      // arm stays folded over its body, its stowed rest: the task layer lowers it along the back on the way to its next
+      // pickup, and trotting so, the arm's 8 kg 10 cm back and low on the body, it ran away sideways or slid to a stop
+      // and fell (in the shift, after the stock base). With a load it follows the task layer's carry.
+      if (!(robot.payload?.mass_kg ?? 0) && !docking &&
+          (setOff || (this.worldStill.get(robot.id) ?? Infinity) < QUAD_ARM_STOW_STILL_S)) {
         return null;
       }
       const out: Record<string, number> = {};

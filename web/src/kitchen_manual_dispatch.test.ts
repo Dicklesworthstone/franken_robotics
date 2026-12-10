@@ -7,14 +7,14 @@ import { BUILTIN_COMMISSARY, CommissaryFleetController, manifestFromKitchenFiles
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { ServiceContacts } from "./kitchen/meal_contacts";
 import { MealProps } from "./kitchen/meal_props";
-import { KitchenMealService, mealStations } from "./kitchen/meal_service";
+import { KitchenMealService, mealStations, type MealCrew } from "./kitchen/meal_service";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const file = (path: string) => Bun.file(new URL("../static/kitchen/" + path, import.meta.url));
 
-async function startShift(map?: CommissaryManifest, mode: "hybrid" | "human" = "hybrid") {
+async function startShift(map?: CommissaryManifest, mode: MealCrew = "hybrid") {
   const manifest = await file("assets/commissary_catering_3200.scene3d.v1.json").json();
   const stations = mealStations(manifest.fixtures);
   engine.initSync({ module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
@@ -43,6 +43,8 @@ test("a service restart installs the selected cooking crew before its first assi
       ["one-cook-supply", ["optimus-01", "quad-arm-01"]],
       ["one-cook-dog", ["quad-arm-01"]],
       ["one-cook", []],
+      ["prep-relief", []],
+      ["prep-relief-supply", ["optimus-01", "quad-arm-01"]],
       ["hybrid", ["optimus-01", "g1-01", "quad-arm-01"]],
       ["optimus-dog", ["optimus-01", "quad-arm-01"]],
     ] as const) {
@@ -56,6 +58,48 @@ test("a service restart installs the selected cooking crew before its first assi
     }
   } finally { cell.dispose(); }
 });
+
+test("the prep cook stays paid and solid on the walk to receiving, and returns on restart", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const door = {node: "receiving_dock_entry", pos_m: [4.88, 13.05, 0] as Vec3};
+  const {cell, fleet, batch} = await startShift({...BUILTIN_COMMISSARY, static_aabbs: [], waypoints: [door]}, "prep-relief");
+  const dt = 1 / 30;
+  const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+  const step = () => {
+    cell.beforeStep(dt, fleet.snapshot());
+    cell.afterStep(fleet.step(dt, idle));
+  };
+  try {
+    batch.completed.add("return-veg-tray");
+    expect(cell.advanceCooking()).toBe(0);
+    let travelled = 0;
+    for (let i = 0; i < 180 && !batch.prepClockOut; i++) {
+      step();
+      const cook = cell.snapshot()!.people.find(p => p.id === "chef-prep");
+      expect(batch.assignments.has("chef-prep")).toBe(false);
+      if (cook) {
+        expect(batch.humanOnShiftS).toBeCloseTo(2 * batch.elapsedS, 8);
+        travelled = Math.max(travelled, cook.root.x - 3.88);
+      }
+    }
+    expect(travelled).toBeGreaterThan(.94);
+    expect(batch.prepClockOut!.atS).toBeGreaterThan(1);
+    expect(cell.snapshot()!.people.map(p => p.id)).toEqual(["chef-line"]);
+    expect(cell.snapshot()!.traffic!.agents.map(agent => agent.id)).toEqual(["chef-line"]);
+    const out = batch.prepClockOut!.atS;
+    for (let i = 0; i < 15; i++) step();
+    expect(batch.humanOnShiftS).toBeCloseTo(out + batch.elapsedS, 8);
+    cell.start("prep-relief", "minestrone", "pass");
+    step();
+    expect(cell.snapshot()!.people.map(p => p.id)).toEqual(["chef-line"]);
+    expect(cell.snapshot()!.humanOnShiftS).toBeCloseTo(dt, 9);
+    cell.start("prep-relief", "minestrone");
+    expect(cell.snapshot()!.prepClockOut).toBeUndefined();
+    expect(cell.snapshot()!.people.map(p => p.id)).toEqual(["chef-prep", "chef-line"]);
+    step();
+    expect(cell.snapshot()!.humanOnShiftS).toBeCloseTo(2 * dt, 9);
+  } finally { cell.dispose(); }
+}, 15000);
 
 test("an operator dispatch holds the robot off meal work until returned and preserves its physical load", async () => {
   const blocked = { id: "closed-station", min_m: [9, 9, 0] as Vec3, max_m: [10, 10, 2] as Vec3 };

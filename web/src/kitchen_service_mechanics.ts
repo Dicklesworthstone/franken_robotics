@@ -8,7 +8,7 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { MealProps } from "./kitchen/meal_props";
-import { KitchenMealService, isMealCrew, isSupplyCrew, mealCrews, mealStations, minestroneIngredients } from "./kitchen/meal_service";
+import { KitchenMealService, hasPrepHandoff, isMealCrew, isSupplyCrew, mealCrews, mealStations, minestroneIngredients } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { ServingPan } from "./kitchen/serving_pan";
@@ -107,7 +107,7 @@ const dt = values.clock === "camera" ? FRAME_PERIOD_S / Math.ceil(FRAME_PERIOD_S
 let packet = controller.snapshot(),
   reportAt = 0,
   reportedJobs = 0,
-  witness = cell.snapshot()!,
+  witness: NonNullable<ReturnType<MealWorkcell["snapshot"]>> = cell.snapshot()!,
   witnessed = false;
 const checkSteamPan = values.menu === "soup-and-broccoli" && values.opening === "storage" &&
   (values.job === "broccoli-stock" || values.complete);
@@ -650,6 +650,18 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   if (tick % Math.round(1 / dt) === 0) {
     cell.advanceCooking();
     witness = cell.snapshot()!;
+    if (hasPrepHandoff(values.mode)) {
+      const paid: boolean = values.opening === "storage" && !witness.prepClockOut;
+      assert.equal(witness.people.some(p => p.id === "chef-prep"), paid);
+      assert.equal(contacts.world.hasAgent("chef-prep"), paid);
+      assert(contacts.world.hasAgent("chef-line"));
+      if (!paid) {
+        assert(!batch.assignments.has("chef-prep"));
+        assert(!witness.traffic?.agents.some(agent => agent.id === "chef-prep"));
+      }
+      const prepSeconds: number = witness.prepClockOut?.atS ?? (paid ? batch.elapsedS : 0);
+      assert(Math.abs(batch.humanOnShiftS - batch.elapsedS - prepSeconds) < 1e-5);
+    }
     if (checkRinse && !washed.returned && washed.wetTicks && witness.completed.includes("wash") &&
       props.rinse.angle<1e-9 && !batch.rinseValveOpen && !props.rinse.spray.visible &&
       !witness.releases.some(r=>r.object==="rinse-sprayer")) {
@@ -760,6 +772,12 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
 }
 const final = cell.snapshot()!;
+if (values.complete && final.finished && hasPrepHandoff(values.mode) && values.opening === "storage") {
+  const exit = controller.map.waypoints.find(w => w.node === "receiving_dock_entry")!;
+  const out = final.prepClockOut, handoff = final.history.find(job => job.id === "return-veg-tray");
+  assert(out && handoff && out.atS > handoff.atS && out.atS < final.elapsedS);
+  assert(Math.hypot(out.position[0] - exit.pos_m[0], out.position[1] - exit.pos_m[1]) <= .05);
+}
 const g1ValveDrawS = g1Fill && Number.isFinite(g1Fill.lastWetS) ? g1Fill.lastWetS - g1Fill.firstWetS : undefined;
 console.log(
   JSON.stringify({
@@ -768,6 +786,7 @@ console.log(
     menu: final.menu,
     mechanicsStepS: dt,
     elapsed: final.elapsedS,
+    prepClockOut: final.prepClockOut,
     heatOnly: final.heatOnlyS,
     steamPanTrip: checkSteamPan ? panTrip : undefined,
     rinse: checkRinse ? washed : undefined,
@@ -846,7 +865,7 @@ for (const trip of trips) {
   assert(trip.heldTicks > 30 && trip.travelM > 8, trip.pan + " must cross the room in its carrier's grip");
   const carrier = packet.robots.find(r => r.id === trip.carrier);
   if (mixed && values.job === "pasta-pass") {
-    if (isSupplyCrew(values.mode)) assert.equal(trip.carrier, "chef-prep");
+    if (isSupplyCrew(values.mode)) assert.equal(trip.carrier, hasPrepHandoff(values.mode) ? "chef-line" : "chef-prep");
     else assert.equal(carrier?.archetype_id, "optimus");
   }
   if (trip.food === "pasta" && carrier?.archetype_id === "optimus") {
@@ -919,7 +938,10 @@ if (checkSteamPan) {
     "The original frozen pan must travel from the open freezer in its carrier's accepted grip");
   assert(final.history.some(h => h.id === "broccoli-stock" && h.worker === panTrip.carrier), "The carrying worker must place the pan");
   assert(panTrip.sealedHeatJ > 0, "The released broccoli must receive heat behind the sealed combi door");
-  if (isSupplyCrew(values.mode)) assert.equal(panTrip.carrier, "chef-prep");
+  if (isSupplyCrew(values.mode)) {
+    if (hasPrepHandoff(values.mode)) assert(["chef-line", "chef-prep"].includes(panTrip.carrier));
+    else assert.equal(panTrip.carrier, "chef-prep");
+  }
   else if (mixed) assert(panTrip.broadsideAtOven, "The arm-dog must fit the loaded pan beside the oven and holding bank");
 }
 if (values.job === "knife" || values.complete && values.opening === "storage") {

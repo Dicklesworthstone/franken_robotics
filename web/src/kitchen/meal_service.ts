@@ -102,10 +102,15 @@ export const mealCrews = {
   "one-cook": {cooks: 1, fleet: "none"},
   "one-cook-supply": {cooks: 1, fleet: "pair"},
   "one-cook-dog": {cooks: 1, fleet: "dog"},
+  "prep-relief": {cooks: 2, fleet: "none"},
+  "prep-relief-supply": {cooks: 2, fleet: "pair"},
 } as const;
 export type MealCrew = keyof typeof mealCrews;
+export function hasPrepHandoff(mode: MealCrew) {
+  return mode === "prep-relief" || mode === "prep-relief-supply";
+}
 export function isSupplyCrew(mode: MealCrew): boolean {
-  return mode === "one-cook-supply" || mode === "one-cook-dog";
+  return mode === "one-cook-supply" || mode === "one-cook-dog" || mode === "prep-relief-supply";
 }
 export function isMealCrew(value: unknown): value is MealCrew {
   return typeof value === "string" && Object.hasOwn(mealCrews, value);
@@ -505,6 +510,11 @@ export class KitchenMealService {
   // Worker-seconds staffed throughout the shift, including unassigned time.
   humanOnShiftS = 0;
   robotOnShiftS = 0;
+  prepClockOut?: { atS: number; position: FloorPoint };
+  get prepHandoffDue() {
+    return hasPrepHandoff(this.mode) && this.startAt === "storage" && !this.prepClockOut &&
+      this.completed.has("return-veg-tray");
+  }
   soupDwellS = 0;
   fillingWater = false;
   pastaFill?: PotFillReading;

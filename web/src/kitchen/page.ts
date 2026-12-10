@@ -821,7 +821,16 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         <label for="meal-menu">Menu</label>
         <select id="meal-menu"><option value="minestrone">Minestrone with macaroni</option><option value="soup-and-broccoli">Minestrone and lemon broccoli</option></select>
         <label for="meal-crew">Crew</label>
-        <select id="meal-crew"><option value="hybrid">Cooks + Optimus, G1 and arm-dog</option><option value="optimus-dog">Cooks + Optimus and arm-dog</option><option value="human">Cooks only</option><option value="one-cook">One cook only</option><option value="one-cook-supply">One cook + Optimus and arm-dog on supply duty</option><option value="one-cook-dog">One cook + arm-dog on supply duty</option></select>
+        <select id="meal-crew">
+          <option value="hybrid">Cooks + Optimus, G1 and arm-dog</option>
+          <option value="optimus-dog">Cooks + Optimus and arm-dog</option>
+          <option value="human">Cooks only</option>
+          <option value="one-cook">One cook only</option>
+          <option value="one-cook-supply">One cook + Optimus and arm-dog on supply duty</option>
+          <option value="one-cook-dog">One cook + arm-dog on supply duty</option>
+          <option value="prep-relief">Line cook + prep cook through raw prep</option>
+          <option value="prep-relief-supply">Line cook + prep cook through raw prep, Optimus and arm-dog on supply</option>
+        </select>
         <label for="meal-opening">Starting inventory</label>
         <select id="meal-opening"><option value="storage">Raw ingredients in storage</option><option value="pass">Cooked pans at the pass</option></select>
         <label for="meal-station-view">Station camera</label>

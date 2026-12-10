@@ -4,6 +4,22 @@ import type { KitchenMealService, MealMenu, MealStart } from "./kitchen/meal_ser
 
 type Job = KitchenMealService["history"][number]["id"];
 
+test("a prep handoff compares only to the same raw cook schedule", () => {
+  const timing = new CrewJobComparison();
+  const totals = {elapsedS: 100, humanWorkS: 60, humanOnShiftS: 150, robotOnShiftS: 200, finished: true};
+  const fixed = {...run("human", [["serve", 105]]), ...totals};
+  const mixed = {...run("prep-relief-supply", [["serve", 100]]), ...totals};
+  const cooks = {...run("prep-relief", [["serve", 103]]), ...totals, robotOnShiftS: 0};
+  timing.observe(fixed);
+  timing.completedShifts(fixed);
+  expect(timing.observe(mixed)).toBeUndefined();
+  expect(timing.completedShifts(mixed)).toBeUndefined();
+  expect(timing.completedShifts({...cooks, startAt: "pass"})).toBeUndefined();
+  expect(timing.observe(cooks)).toEqual({id: "serve", humanS: 103, hybridS: 100});
+  expect(timing.completedShifts(cooks)?.mixed.robotOnShiftS).toBe(200);
+  expect(timing.completedShifts(fixed)).toBeUndefined();
+});
+
 function run(
   mode: KitchenMealService["mode"],
   steps: [Job, number][],

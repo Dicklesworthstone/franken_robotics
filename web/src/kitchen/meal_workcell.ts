@@ -23,6 +23,7 @@ import {
   type FixtureRow,
   type FloorPoint,
   KitchenMealService,
+  hasPrepHandoff,
   mealCrews,
   minestroneIngredients,
   type MealAssignment,
@@ -240,6 +241,7 @@ export class MealWorkcell {
   private intermediate = new Map<string, Vector3>();
   private commandSeq = 0;
   private heatOnlyS = 0;
+  private prepExit?: FloorPoint;
   private contactTicks = 0;
   private lastPanel: MealWorker[] = [];
   private walkMap: KitchenWalkMap;
@@ -327,6 +329,10 @@ export class MealWorkcell {
     if (initialBatch && (initialBatch.mode !== mode || initialBatch.menu !== menu)) {
       throw new Error("Prepared inventory must match the selected crew and menu");
     }
+    const receiving = this.options.controller.map.waypoints.find(w => w.node === "receiving_dock_entry");
+    if (hasPrepHandoff(mode) && (initialBatch?.startAt ?? opening) === "storage" && !receiving) {
+      throw new Error("The prep handoff needs a receiving-door waypoint");
+    }
     this.options.controller.setMotionAcceptance(null);
     const crew = mealCrews[mode];
     this.options.controller.startServiceShift(crew.fleet === "none" ? "human" : "hybrid");
@@ -367,6 +373,7 @@ export class MealWorkcell {
     this.staffAprons.clear();
     this.intermediate.clear();
     this.heatOnlyS = 0;
+    this.prepExit = receiving && [receiving.pos_m[0], receiving.pos_m[1]];
     this.contactTicks = 0;
     this.waiting.clear();
     this.boardParkingTurns.clear();
@@ -379,7 +386,8 @@ export class MealWorkcell {
         r.archetype_id === "g1" && this.walkMap.clear(bay, bay) ? bay : [r.pose.t[0], r.pose.t[1]],
       );
     }
-    for (const c of chefs.slice(0, crew.cooks)) {
+    const lineOnly = hasPrepHandoff(mode) && this.batch.startAt === "pass";
+    for (const c of lineOnly ? chefs.slice(1) : chefs.slice(0, crew.cooks)) {
       this.waiting.set(c.id, [c.x, c.y]);
       this.crew.dispatch({
         staff_id: c.id,
@@ -475,7 +483,7 @@ export class MealWorkcell {
     const workers: MealWorker[] = this.people.map((f) => ({
       id: f.staff_id,
       role: "cook",
-      available: !this.releasing.has(f.staff_id),
+      available: !this.releasing.has(f.staff_id) && !(f.staff_id === "chef-prep" && this.batch?.prepHandoffDue),
       clearingLoadedCarrier: clearingCarrier(f.staff_id),
       position: [f.root.x, f.root.y],
       atDock: () => reached(f.staff_id, [f.root.x, f.root.y]),
@@ -520,6 +528,7 @@ export class MealWorkcell {
       if (this.manualDispatches.has(id)) return "manual";
       const withdrawal = this.withdrawals.get(id);
       if (this.releasing.get(id)?.target || withdrawal && !withdrawal.cleared) return "withdrawing";
+      if (id === "chef-prep" && b.prepHandoffDue && !b.assignments.has(id)) return "crossing";
       if (!b.assignments.has(id)) return "idle";
       // A queued cook can stand inside the assigned dock without working there.
       if (this.givingWay.has(id)) return "crossing";
@@ -1641,10 +1650,11 @@ export class MealWorkcell {
       (assignment?.phase === "deliver" || tool?.held) &&
       (cook.phase === "holding" || cook.phase === "working") &&
       dockYaw !== undefined && Math.cos(cook.root.yaw - dockYaw) > Math.cos(0.05);
+    const leaving = worker.id === "chef-prep" && b.prepHandoffDue && !assignment && this.prepExit;
     const taskKey = assignment
       ? [assignment.id, assignment.phase, assignment.station, valve?.key ?? tool?.key ?? pour?.key ?? ""]
         .join("/")
-      : "idle";
+      : leaving ? "clock-out" : "idle";
     let stage = this.handStages.get(worker.id);
     if (!stage || stage.key !== taskKey) {
       const last = stage?.key.split("/");
@@ -1683,7 +1693,7 @@ export class MealWorkcell {
       const prior = this.claimedTarget.get(worker.id);
       if (!pour || !near || !prior || prior.distanceTo(pour.target) < 0.012) return;
     }
-    let point: FloorPoint = this.waiting.get(worker.id) ?? worker.position,
+    let point: FloorPoint = leaving || this.waiting.get(worker.id) || worker.position,
       yaw: number | undefined,
       target: Vector3 | undefined;
     if (valve) {
@@ -2467,6 +2477,18 @@ export class MealWorkcell {
     if (!b) return;
     this.stepSeconds = dt;
     this.props.update(b);
+    if (b.prepHandoffDue && this.prepExit && !b.assignments.has("chef-prep") && !this.releasing.has("chef-prep")) {
+      const cook = this.people.find(f => f.staff_id === "chef-prep");
+      // Clock out at the inside of the authored receiving doors, using the last swept, accepted pose.
+      if (cook && !cook.carried &&
+          Math.hypot(cook.root.x - this.prepExit[0], cook.root.y - this.prepExit[1]) <= .05 &&
+          cook.speed_m_s < .02 && !this.contacts.world.hasCarriedVessel(cook.staff_id) &&
+          !this.props.loadFor(b, cook.staff_id) && this.crew.release(cook.staff_id)) {
+        b.prepClockOut = {atS: b.elapsedS, position: [cook.root.x, cook.root.y]};
+        this.people = this.crew.frames();
+        this.traffic?.forget(cook.staff_id);
+      }
+    }
     const members = this.workers(packet);
     this.observeTraffic(dt, packet);
     this.clearBlockedPickups(b, members, packet, dt);
@@ -3219,7 +3241,7 @@ export class MealWorkcell {
     return Boolean(
       this.batch && !this.options.clockHeld?.() && !this.batch.finished && !this.batch.assignments.size &&
         (this.batch.menu === "minestrone" || cabinets.steamOn && cabinets.holdingOn) &&
-        !this.releasing.size && [...this.manualDispatches].every(id => this.options.controller.isTaskDocked(id)) &&
+        !this.batch.prepHandoffDue && !this.releasing.size && [...this.manualDispatches].every(id => this.options.controller.isTaskDocked(id)) &&
         this.people.every((f) => f.speed_m_s < 0.02) &&
         this.options.controller.robots.every((r) => Math.hypot(...r.linear_vel_mps) < 0.02),
     );
@@ -3284,6 +3306,7 @@ export class MealWorkcell {
       manualDispatches: [...this.manualDispatches],
       startAt: b.startAt,
       elapsedS: b.elapsedS,
+      prepClockOut: b.prepClockOut,
       heatOnlyS: this.heatOnlyS,
       completed: b.history.map((entry) => entry.id),
       finished: b.finished,

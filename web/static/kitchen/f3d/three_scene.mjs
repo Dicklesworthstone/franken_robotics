@@ -178,12 +178,13 @@ export async function createGpuThreeScene(device,scene,{
   // Disabled packages do not import the optional native fog dependency graph.
   const fogApi=fogEnabled?await import('./three_fog.mjs'):null;
   if(shadow!==null&&(!shadow||typeof shadow!=='object'||Array.isArray(shadow)))fail('OPTIONS','Expected shadow options or null');
-  for(const key of Object.keys(shadow??{}))if(!['maxBytes','blend','filter','texelSnap'].includes(key))fail('OPTIONS',`Unsupported source shadow option: ${key}`);
+  for(const key of Object.keys(shadow??{}))if(!['maxBytes','blend','filter','texelSnap','staticCache'].includes(key))fail('OPTIONS',`Unsupported source shadow option: ${key}`);
   const shadowEnabled=shadow!==null,shadowBlend=shadow?.blend??'reject',maxShadowBytes=shadow?.maxBytes??64*1024*1024;
-  const shadowFilter=shadow?.filter??'vogel5',shadowTexelSnap=shadow?.texelSnap??false;
+  const shadowFilter=shadow?.filter??'vogel5',shadowTexelSnap=shadow?.texelSnap??false,shadowStaticCache=shadow?.staticCache??false;
   if(!['reject','skip'].includes(shadowBlend))fail('OPTIONS','Shadow blend policy must be reject or skip');
   if(!['pcf3x3','vogel5','pcss'].includes(shadowFilter))fail('OPTIONS',`Unsupported source shadow filter: ${shadowFilter}`);
   if(typeof shadowTexelSnap!=='boolean')fail('OPTIONS','Shadow texelSnap must be boolean');
+  if(typeof shadowStaticCache!=='boolean')fail('OPTIONS','Shadow staticCache must be boolean');
   integer(maxShadowBytes,1,Number.MAX_SAFE_INTEGER,'shadow budget');
   if(shadowEnabled&&renderOptions.shadows===false)fail('OPTIONS','Source shadows require receiver pipelines');
   // Keep ordinary source-scene packages independent of this optional module.
@@ -191,13 +192,19 @@ export async function createGpuThreeScene(device,scene,{
   let shadowOwner=null,pendingShadow=null,casters=new Map(),shadowStats=null;
   if(environment!==null&&(!environment||typeof environment!=='object'||Array.isArray(environment)))fail('OPTIONS','Expected environment options or null');
   const environmentOptions=Object.freeze({...environment});
-  for(const key of Object.keys(environmentOptions))if(!['maxBytes','maxPixels','size','diffuseSize','lutSize','samples','maxSampleWork'].includes(key))
+  for(const key of Object.keys(environmentOptions))if(!['maxBytes','maxPixels','size','diffuseSize','lutSize','samples','maxSampleWork','autoIbl','autoIblIntensity','scattering'].includes(key))
     fail('OPTIONS',`Unsupported source environment option: ${key}`);
   const environmentEnabled=environment!==null,maxEnvironmentBytes=environmentOptions.maxBytes??128*1024*1024;
+  const autoIblMode=environmentOptions.autoIbl??'none';
+  if(!['none','studio-softbox','sky-dome'].includes(autoIblMode))fail('OPTIONS',`Unsupported autoIbl mode: ${autoIblMode}`);
+  const autoIblIntensity=environmentOptions.autoIblIntensity??1.0;
+  if(typeof autoIblIntensity!=='number'||!Number.isFinite(autoIblIntensity)||autoIblIntensity<0)fail('OPTIONS','Invalid autoIblIntensity');
+  const envScattering=environmentOptions.scattering??'single';
+  if(!['single','multiple'].includes(envScattering))fail('OPTIONS',`Unsupported environment scattering: ${envScattering}`);
   integer(maxEnvironmentBytes,1,Number.MAX_SAFE_INTEGER,'environment budget');
   if(environmentEnabled&&renderOptions.environment===false)fail('OPTIONS','Source environments require IBL pipelines');
   const environmentApi=environmentEnabled?await import('./three_environment.mjs'):null;
-  let environmentOwner=null,pendingEnvironment=null;
+  let environmentOwner=null,pendingEnvironment=null,autoIblOwner=null,pendingAutoIbl=null;
   if(background!==null&&(!background||typeof background!=='object'||Array.isArray(background)))fail('OPTIONS','Expected background options or null');
   const backgroundOptions=Object.freeze({...background});
   for(const key of Object.keys(backgroundOptions))if(!['maxBytes','maxPixels','label'].includes(key))fail('OPTIONS',`Unsupported source background option: ${key}`);
@@ -257,7 +264,7 @@ export async function createGpuThreeScene(device,scene,{
   const anyProgramFailed=()=>{for(const m of programGeometries.values())if(anyFailed(m.values()))return true;return false;};
   const residencyFailed=()=>(scanResidency||geometryAccount.failed||instanceAccount.failed)&&
     (anyFailed(geometries.values())||anyProgramFailed()||anyFailed(instances.values()));
-  const resourceFailed=()=>!!renderer?.failed||!!textureOwner?.failed||!!shadowOwner?.failed||!!pendingShadow?.failed||!!environmentOwner?.failed||!!pendingEnvironment?.failed||!!backgroundOwner?.failed||!!pendingBackground?.failed||
+  const resourceFailed=()=>!!renderer?.failed||!!textureOwner?.failed||!!shadowOwner?.failed||!!pendingShadow?.failed||!!environmentOwner?.failed||!!pendingEnvironment?.failed||!!autoIblOwner?.failed||!!pendingAutoIbl?.failed||!!backgroundOwner?.failed||!!pendingBackground?.failed||
     residencyFailed()||anyFailed(deformations.values())||anyFailed(pendingDeformations);
   let programTargetSize=null;
   // Native node draws the last preparation left out, kept for later passes: entry -> preparations since drawn.
@@ -293,6 +300,7 @@ export async function createGpuThreeScene(device,scene,{
     deformationLifetime.abort();
     backgroundOwner?.dispose();pendingBackground?.dispose();backgroundOwner=null;pendingBackground=null;
     environmentOwner?.dispose();pendingEnvironment?.dispose();environmentOwner=null;pendingEnvironment=null;
+    autoIblOwner?.dispose();pendingAutoIbl?.dispose();autoIblOwner=null;pendingAutoIbl=null;
     pmremOwner?.dispose();pmremOwner=null;programShadowOwner?.dispose();programShadowOwner=null;transmissionOwner?.dispose();transmissionOwner=null;shadowOwner?.dispose();pendingShadow?.dispose();shadowOwner=null;pendingShadow=null;casters.clear();
     for(const entry of [...entries,...retired.keys()])entry.mesh.dispose();entries=[];retired.clear();lookup.clear();
     for(const gpu of [...deformations.values(),...pendingDeformations])gpu.dispose();deformations.clear();pendingDeformations.clear();
@@ -954,7 +962,10 @@ export async function createGpuThreeScene(device,scene,{
       const raster=programSupport.raster(m,{side,topology});
       const options={program:compiled.program,textures:bindings,raster,topology,
         ...(topology==='line-strip'&&programSource(object).index?{stripIndexFormat:programSource(object).index.array instanceof Uint16Array?'uint16':'uint32'}:{})};
-      const structural=[epoch,'program',compiled.key,topology,side,JSON.stringify(raster),...textureKey];
+      const rasterKey=!raster.blend&&!raster.blendConstant&&!raster.stencil
+        ?`${raster.writeMask}|${raster.depthCompare}|${raster.depthWriteEnabled?1:0}|${raster.cullMode}|${raster.frontFace}|${raster.depthBias}|${raster.depthBiasSlopeScale}|${raster.alphaToCoverage?1:0}`
+        :JSON.stringify(raster);
+      const structural=[epoch,'program',compiled.key,topology,side,rasterKey,...textureKey];
       return {options,values:{},structural,clipped:null,program:compiled,programTextures:sourceTextures,programSide:side,programEnv:{envMap,envMapRotation},compileOptions,refreshOptions,retained};
     });
   }
@@ -1518,7 +1529,7 @@ export async function createGpuThreeScene(device,scene,{
           const available=maxShadowBytes-(shadowOwner?.allocatedBytes??0);
           if(available<1)fail('LIMIT','Shadow replacement exceeds the old-plus-new GPU budget');
           nextShadow=await shadowApi.createGpuThreeShadow(device,selected,{three,maxBytes:available,clipping:clippingEnabled,maxClippingPlanes,textureTransforms,alphaMaps,alphaTextureComponent:programRoute()?'g':'r',
-            ...(shadowFilter!=='vogel5'?{filter:shadowFilter}:{}),...(shadowTexelSnap?{texelSnap:true}:{}),
+            ...(shadowFilter!=='vogel5'?{filter:shadowFilter}:{}),...(shadowTexelSnap?{texelSnap:true}:{}),...(shadowStaticCache?{staticCache:true}:{}),
             maxDraws:renderOptions.maxDraws??1024,maxMeshes:2*maxBindings,signal:deformationLifetime.signal});
           pendingShadow=nextShadow;live();
         }
@@ -1552,7 +1563,22 @@ export async function createGpuThreeScene(device,scene,{
       // Filter only at an explicit preparation boundary. Keep the old map
       // usable until the replacement and every preceding draw have completed.
       if(environmentEnabled){
-        if(!selectedEnvironment)nextEnvironment=null;
+        if(!selectedEnvironment){
+          nextEnvironment=null;
+          if(autoIblMode!=='none'&&(!autoIblOwner||autoIblOwner.disposed||autoIblOwner.mode!==autoIblMode)){
+            const {createGpuProceduralIblEnvironment}=await import('./gpu_compute_pmrem.mjs');
+            const construction=createGpuProceduralIblEnvironment(device,{
+              mode:autoIblMode,
+              signal:deformationLifetime.signal,
+            }).then(value=>{
+              if(disposed||terminal){value.dispose();throw terminal??new ThreeSceneError('DISPOSED','Source scene is disposed');}
+              pendingAutoIbl=value;return value;
+            });
+            const built=await Promise.race([construction,stopped]);live();
+            if(autoIblOwner&&autoIblOwner!==built)autoIblOwner.dispose();
+            autoIblOwner=built;pendingAutoIbl=null;
+          }
+        }
         else if(!environmentOwner||environmentOwner.source!==selectedEnvironment||!environmentOwner.matches()){
           const available=maxEnvironmentBytes-(environmentOwner?.allocatedBytes??0);
           if(available<1)fail('LIMIT','Environment replacement exceeds the old-plus-new GPU budget');
@@ -1653,6 +1679,7 @@ export async function createGpuThreeScene(device,scene,{
     }catch(error){
       if(nextBackground!==backgroundOwner)nextBackground?.dispose();pendingBackground=null;
       if(nextEnvironment!==environmentOwner)nextEnvironment?.dispose();pendingEnvironment=null;
+      if(pendingAutoIbl&&pendingAutoIbl!==autoIblOwner)pendingAutoIbl.dispose();pendingAutoIbl=null;
       for(const caster of createdCasters)caster.dispose();
       if(nextShadow!==shadowOwner)nextShadow?.dispose();pendingShadow=null;
       for(const entry of created)entry.mesh.dispose();
@@ -1783,7 +1810,12 @@ export async function createGpuThreeScene(device,scene,{
       if(environmentEnabled){
         if(coreEnvironment()!==(environmentOwner?.source??null))fail('PREPARE','Call prepare() after changing the source environment');
         environmentOwner?.check();
-        environmentFrame=environmentApi.threeEnvironmentDescriptor(environmentOwner,scene,three);
+        const sourceDesc=environmentApi.threeEnvironmentDescriptor(environmentOwner,scene,three);
+        if(sourceDesc){
+          environmentFrame=envScattering==='multiple'?{...sourceDesc,scattering:'multiple'}:sourceDesc;
+        }else if(autoIblOwner&&!autoIblOwner.disposed){
+          environmentFrame={map:autoIblOwner,intensity:autoIblIntensity,rotation:[1,0,0,0,1,0,0,0,1],scattering:envScattering};
+        }
       }
       if(backgroundEnabled){
         if(sourceBackground()!==(backgroundOwner?.source??null))fail('PREPARE','Call prepare() after changing the source background');
@@ -2592,11 +2624,11 @@ export async function createGpuThreeScene(device,scene,{
       textures:textureOwner?.diagnostics??null,
       batchHistoryBytes,
       shadowBytes:(shadowOwner?.allocatedBytes??0)+(pendingShadow?.allocatedBytes??0),shadowStats,
-      environmentBytes:(environmentOwner?.allocatedBytes??0)+(pendingEnvironment?.allocatedBytes??0),
+      environmentBytes:(environmentOwner?.allocatedBytes??0)+(pendingEnvironment?.allocatedBytes??0)+(autoIblOwner?.allocatedBytes??0)+(pendingAutoIbl?.allocatedBytes??0),
       backgroundBytes:(backgroundOwner?.allocatedBytes??0)+(pendingBackground?.allocatedBytes??0),backgroundPasses,
       colorPasses:backgroundEnabled?backgroundColorPasses:shadowEnabled||environmentEnabled||fogEnabled?(renderer?.colorPassCount??0):null,
       bundles:renderer?.bundleDiagnostics??null});},
-    async whenIdle(){live();try{await Promise.race([Promise.all([renderer.whenIdle(),programShadowOwner?.whenIdle(),transmissionOwner?.whenIdle(),textureOwner?.whenIdle(),batchHistoryValidation,shadowOwner?.whenIdle(),pendingShadow?.whenIdle(),environmentOwner?.whenIdle(),pendingEnvironment?.whenIdle(),backgroundOwner?.whenIdle(),pendingBackground?.whenIdle(),...[...geometries.values(),...programGpus(),...instances.values(),...deformations.values(),...pendingDeformations].map(g=>g.whenIdle())]),stopped]);live();return bridge;}catch(error){return failed(error);}},
+    async whenIdle(){live();try{await Promise.race([Promise.all([renderer.whenIdle(),programShadowOwner?.whenIdle(),transmissionOwner?.whenIdle(),textureOwner?.whenIdle(),batchHistoryValidation,shadowOwner?.whenIdle(),pendingShadow?.whenIdle(),environmentOwner?.whenIdle(),pendingEnvironment?.whenIdle(),autoIblOwner?.whenIdle(),pendingAutoIbl?.whenIdle(),backgroundOwner?.whenIdle(),pendingBackground?.whenIdle(),...[...geometries.values(),...programGpus(),...instances.values(),...deformations.values(),...pendingDeformations].map(g=>g.whenIdle())]),stopped]);live();return bridge;}catch(error){return failed(error);}},
     dispose(){if(busy&&!preparing)fail('REENTRANT','Cannot dispose during source submission');if(!disposed){disposed=true;rejectStopped(new ThreeSceneError('DISPOSED','Source scene bridge is disposed'));release();}},
   });
   try{

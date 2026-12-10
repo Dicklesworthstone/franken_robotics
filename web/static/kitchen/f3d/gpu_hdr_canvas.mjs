@@ -9,6 +9,8 @@ import {createGpuRenderTarget} from './gpu_render_target.mjs';
 import {createGpuAnimationBloom} from './animation_bloom.mjs';
 import {ANIMATION_DITHER_MODES, animationOutputSettings, animationOutputColorMatrix, createGpuAnimationOutput} from './animation_output.mjs';
 import {createGpuVisualQualityPipeline, extractVisualCameraAndLightParams} from './gpu_visual_pipeline.mjs';
+import {createGpuTextureVisualPipeline} from './gpu_texture_visual_pipeline.mjs';
+import {createGpuAutoExposure} from './gpu_auto_exposure.mjs';
 import {resolveVisualPreset} from './visual_preset.mjs';
 
 export class GpuHdrCanvasError extends Error {
@@ -82,7 +84,7 @@ export async function createGpuHdrCanvasRenderer(canvas, createRenderer, options
   session.lazyAttachments = true;
   return createGpuCanvasRenderer(canvas, async (device, presentation, {signal}) => {
     let offscreen = null, finalOutput = null, renderer = null;
-    let activeVisualPipeline = null, ownsVisualPipeline = false, visualBloom = null;
+    let activeVisualPipeline = null, ownsVisualPipeline = false, visualBloom = null, autoExposure = null;
     let visualOut = null, bloomOut = null, visualTargetW = 0, visualTargetH = 0;
     let visualFrameIndex = 0, lastVisualResult = null;
     const visualCameraState = {initialized: false};
@@ -150,15 +152,17 @@ export async function createGpuHdrCanvasRenderer(canvas, createRenderer, options
     }
     function release() {
       signal.removeEventListener('abort', aborted);
-      const a = renderer, b = finalOutput, c = offscreen, d = visualBloom;
+      const a = renderer, b = finalOutput, c = offscreen, d = visualBloom, e = autoExposure;
       const vp = ownsVisualPipeline ? activeVisualPipeline : null;
-      renderer = finalOutput = offscreen = visualBloom = activeVisualPipeline = null;
+      renderer = finalOutput = offscreen = visualBloom = autoExposure = activeVisualPipeline = null;
       ownsVisualPipeline = false;
       destroyVisualTargetsNow();
       try { a?.dispose?.(); } finally {
-        try { d?.dispose?.(); } finally {
-          try { vp?.dispose?.(); } finally {
-            try { b?.dispose(); } finally { c?.dispose(); }
+        try { e?.dispose?.(); } finally {
+          try { d?.dispose?.(); } finally {
+            try { vp?.dispose?.(); } finally {
+              try { b?.dispose(); } finally { c?.dispose(); }
+            }
           }
         }
       }
@@ -186,7 +190,8 @@ export async function createGpuHdrCanvasRenderer(canvas, createRenderer, options
       // its transform changes; creating a plain view needs no new viewFormat.
       const format = profile.sourceOutput || profile.outputColorSpace === 'linear'
         ? presentation.format.replace(/-srgb$/, '') : presentation.format;
-      return createGpuAnimationOutput(device, {...defaultsFor(profile.sourceOutput), format, ...profile, signal}).then(value => {
+      const useAutoExp = Boolean(autoExposure && !autoExposure.disposed);
+      return createGpuAnimationOutput(device, {...defaultsFor(profile.sourceOutput), format, ...profile, ...(useAutoExp ? {autoExposure: true} : {}), signal}).then(value => {
         if (closed()) { value.dispose(); throw terminal; }
         return value;
       });
@@ -199,8 +204,10 @@ export async function createGpuHdrCanvasRenderer(canvas, createRenderer, options
         outputBytes: finalOutput?.allocatedBytes ?? 0,
         ...(activePreset ? {
           visualPreset: activePreset.name,
+          visualPipelineKind: activeVisualPipeline?.zeroStorageIngress ? 'texture-native' : 'buffer-legacy',
           visualPasses: lastVisualResult?.passesDispatched ?? 0,
           visualBloomMode: visualBloom?.mode ?? null,
+          autoExposureEnabled: Boolean(autoExposure && !autoExposure.disposed),
         } : {}),
         defaults}); },
       render(input, frame, texture) {
@@ -270,6 +277,7 @@ export async function createGpuHdrCanvasRenderer(canvas, createRenderer, options
                     ...camLight,
                     reversedZ: reversedDepthBuffer,
                     enableSkyBackdrop: skyBackdrop,
+                    ...(activeVisualPipeline.zeroStorageIngress ? {hdrPassThrough: true} : {}),
                     colorTexture: presentSource,
                     depthTexture: depthTex,
                     targetTexture: visualOut,
@@ -283,7 +291,18 @@ export async function createGpuHdrCanvasRenderer(canvas, createRenderer, options
                   presentSource = bloomOut;
                 }
               }
-              finalOutput.render({source: presentSource, target, ...selected, timestamp: frame.timestamp});
+              if (autoExposure && !autoExposure.disposed) {
+                const expEnc = device.createCommandEncoder({label: 'F3D HDR auto-exposure'});
+                autoExposure.dispatchTexture(expEnc, presentSource, {timestamp: frame.timestamp});
+                device.queue.submit([expEnc.finish()]);
+              }
+              finalOutput.render({
+                source: presentSource,
+                target,
+                ...selected,
+                ...(autoExposure && !autoExposure.disposed ? {autoExposureBuffer: autoExposure.stateBuffer} : {}),
+                timestamp: frame.timestamp,
+              });
             }
           });
           live(); return api;
@@ -374,6 +393,18 @@ export async function createGpuHdrCanvasRenderer(canvas, createRenderer, options
         width: canvas.width,
         height: canvas.height,
       });
+      if (activePreset && activePreset.exposure?.auto && typeof device.createComputePipelineAsync === 'function') {
+        const expReady = createGpuAutoExposure(device, activePreset.exposure).then(
+          ae => {
+            if (closed()) { ae.dispose(); throw terminal; }
+            autoExposure = ae;
+            return ae;
+          },
+          err => { if (closed()) throw terminal; throw err; },
+        );
+        await wait(expReady);
+        live();
+      }
       const outputReady = createOutput(outputProfile).then(value => {
         finalOutput = value; return value;
       });
@@ -384,10 +415,17 @@ export async function createGpuHdrCanvasRenderer(canvas, createRenderer, options
           activeVisualPipeline = borrowedVisualPipeline;
           ownsVisualPipeline = false;
         } else if (typeof device.createComputePipelineAsync === 'function') {
-          const vpReady = createGpuVisualQualityPipeline(device, {
-            visualPreset: activePreset.name,
-            outputFormat: 'rgba16float',
-          }).then(
+          const vpReady = (skyBackdrop
+            ? createGpuVisualQualityPipeline(device, {
+                visualPreset: activePreset.name,
+                outputFormat: 'rgba16float',
+              })
+            : createGpuTextureVisualPipeline(device, {
+                visualPreset: activePreset.name,
+                outputFormat: 'rgba16float',
+                enableAutoExposure: false,
+              })
+          ).then(
             vp => {
               if (closed()) { vp.dispose(); throw terminal; }
               activeVisualPipeline = vp;

@@ -3,6 +3,107 @@ export const SHADOW_UNIFORM_BYTES = 96;
 // The Three.js light profile appends a second cascade matrix plus two
 // (tile, cascade) vec4 pairs for cascaded SunLight shadows.
 export const SUN_SHADOW_EXTRA_BYTES = 128;
+// Opt-in 3-cascade texel-snapped CSM + temporally-jittered IGN PCSS uniform block (288B).
+export const CSM3_SHADOW_UNIFORM_BYTES = 288;
+
+/**
+ * Opt-in 3-Cascade Texel-Snapped CSM + Temporally-Jittered IGN PCSS WGSL helper
+ * (`--visual-preset studio|cinematic`, `isParity: false`).
+ * Uses 6-tap golden-angle Vogel blocker search + 8-tap variable-radius PCF disk
+ * rotated per frame via `frame_index` so TAA resolves silky contact-hardening
+ * penumbras at half the tap cost of static PCSS.
+ */
+export function projectedCsm3PcssWgsl(group) {
+  return /* wgsl */ `
+struct Csm3Shadow {
+  clip_0: mat4x4<f32>,
+  clip_1: mat4x4<f32>,
+  clip_2: mat4x4<f32>,
+  tile_0: vec4<f32>,
+  tile_1: vec4<f32>,
+  tile_2: vec4<f32>,
+  cascade_0: vec4<f32>, // (near, far, fadeStart, radius)
+  cascade_1: vec4<f32>,
+  cascade_2: vec4<f32>,
+  options: vec4<f32>,   // (bias, normalBias, strength, lightSize)
+  texel: vec4<f32>,     // (1/atlasW, 1/atlasH, frameIndex, cascadeCount)
+}
+
+@group(${group}) @binding(1) var<uniform> csm3_info: Csm3Shadow;
+@group(${group}) @binding(2) var csm3_depth: texture_depth_2d;
+@group(${group}) @binding(3) var csm3_sampler: sampler_comparison;
+
+fn csm3_temporal_ign(frag_xy: vec2<f32>, frame_f: f32) -> f32 {
+  let j = (frame_f % 64.0) * 5.588238;
+  return fract(52.9829189 * fract(dot(frag_xy + vec2<f32>(j, j * 0.713), vec2<f32>(0.06711056, 0.00583715))));
+}
+
+fn csm3_sample_cascade_pcss(clip_from_world: mat4x4<f32>, tile: vec4<f32>, shifted: vec3<f32>, frag_xy: vec2<f32>) -> f32 {
+  let clip = clip_from_world * vec4<f32>(shifted, 1.0);
+  if (clip.w <= 1e-5) { return 1.0; }
+  let ndc = clip.xyz / clip.w;
+  let local = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (any(local < vec2<f32>(0.0)) || any(local > vec2<f32>(1.0)) || ndc.z < 0.0 || ndc.z > 1.0) { return 1.0; }
+  let uv_min = tile.xy + csm3_info.texel.xy;
+  let uv_max = tile.xy + tile.zw - csm3_info.texel.xy;
+  let uv = clamp(tile.xy + local * tile.zw, uv_min, uv_max);
+  let reference = ndc.z - csm3_info.options.x;
+  let phi = csm3_temporal_ign(frag_xy, csm3_info.texel.z) * 6.28318530718;
+  let dims = vec2<f32>(textureDimensions(csm3_depth));
+  let max_c = vec2<i32>(dims) - vec2<i32>(1);
+  let light_size = max(csm3_info.options.w, 0.5);
+  let search_r = light_size * 3.0 * csm3_info.texel.xy;
+
+  // 6-tap temporally-jittered Vogel blocker search (resolved across frames by TAA)
+  var blocker_sum = 0.0;
+  var blocker_cnt = 0.0;
+  for (var i = 0; i < 6; i++) {
+    let r = sqrt((f32(i) + 0.5) / 6.0);
+    let th = f32(i) * 2.399963229728653 + phi;
+    let tap_uv = clamp(uv + vec2<f32>(cos(th), sin(th)) * r * search_r, uv_min, uv_max);
+    let tc = clamp(vec2<i32>(tap_uv * dims), vec2<i32>(0), max_c);
+    let d = textureLoad(csm3_depth, tc, 0);
+    if (d < reference) {
+      blocker_sum += d;
+      blocker_cnt += 1.0;
+    }
+  }
+  if (blocker_cnt == 0.0) { return 1.0; }
+  let avg_blocker = blocker_sum / blocker_cnt;
+  let recv_dist = max(reference - avg_blocker, 0.0);
+  let penumbra_texels = clamp(light_size * (0.65 + 22.0 * recv_dist / max(avg_blocker, 0.02)), 0.65, light_size * 5.0);
+  let filter_r = penumbra_texels * csm3_info.texel.xy;
+
+  // 8-tap temporally-jittered variable-radius hardware PCF
+  var vis = 0.0;
+  for (var j = 0; j < 8; j++) {
+    let r = sqrt((f32(j) + 0.5) / 8.0);
+    let th = f32(j) * 2.399963229728653 + phi + 0.5;
+    let tap = clamp(uv + vec2<f32>(cos(th), sin(th)) * r * filter_r, uv_min, uv_max);
+    vis += textureSampleCompareLevel(csm3_depth, csm3_sampler, tap, reference);
+  }
+  return vis / 8.0;
+}
+
+fn csm3_projected_shadow(position: vec3<f32>, normal: vec3<f32>, view_depth: f32, frag_xy: vec2<f32>) -> f32 {
+  let shifted = position + normal * csm3_info.options.y;
+  var shadow = 1.0;
+  if (view_depth >= csm3_info.cascade_2.x && view_depth < csm3_info.cascade_2.y) {
+    let s2 = csm3_sample_cascade_pcss(csm3_info.clip_2, csm3_info.tile_2, shifted, frag_xy);
+    shadow = mix(s2, shadow, smoothstep(csm3_info.cascade_2.z, csm3_info.cascade_2.y, view_depth));
+  }
+  if (view_depth >= csm3_info.cascade_1.x && view_depth < csm3_info.cascade_1.y) {
+    let s1 = csm3_sample_cascade_pcss(csm3_info.clip_1, csm3_info.tile_1, shifted, frag_xy);
+    shadow = mix(s1, shadow, smoothstep(csm3_info.cascade_1.z, csm3_info.cascade_1.y, view_depth));
+  }
+  if (view_depth >= csm3_info.cascade_0.x && view_depth < csm3_info.cascade_0.y) {
+    let s0 = csm3_sample_cascade_pcss(csm3_info.clip_0, csm3_info.tile_0, shifted, frag_xy);
+    shadow = mix(s0, shadow, smoothstep(csm3_info.cascade_0.z, csm3_info.cascade_0.y, view_depth));
+  }
+  return mix(1.0, shadow, csm3_info.options.z);
+}
+`;
+}
 
 // Fixed 3x3 PCF, WebGPU clip depth 0..1, framebuffer Y downward. CompareLevel
 // deliberately has no implicit derivatives: lit branches and alpha discard may

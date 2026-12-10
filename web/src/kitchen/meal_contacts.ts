@@ -285,7 +285,8 @@ export class ServiceContacts {
       if (cad.readToolFrame(r.id, pos, rot)) {
         // Preserve all three wrist rotations at a rigid pinch so the vessel follows its two contact surfaces.
         const cargo = intent.get(r.id);
-        if (r.archetype_id === "quad-arm" || r.archetype_id === "optimus" && (cargo === "produce" || cargo === "pasta-pan")) {
+        if (r.archetype_id === "quad-arm" || r.archetype_id === "optimus" &&
+          (cargo === "produce" || cargo === "beans" || cargo === "pasta-pan")) {
           grip = { p: [pos.x, -pos.z, pos.y], q: [rot.x, -rot.z, rot.y, rot.w] };
           pinch = v.workGrip?.pinchConfiguration();
         } else grip = upright(pos, rot);

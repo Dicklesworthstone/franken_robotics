@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, BoxGeometry, Group, Mesh, Raycaster, Scene, Vector3 } from "three";
+import { Box3, BoxGeometry, Group, Mesh, Quaternion, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
@@ -12,6 +12,35 @@ import { MealWorkcell } from "./kitchen/meal_workcell";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { kitchenLocalPoseFromThreeMatrix, planarPose, solidGap, vesselAgentDef, type RigidPose } from "./kitchen/spatial_contacts";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
+
+test("the bean carrier keeps its full wrist rotation when the working fingers hold still", () => {
+  const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;
+  controller.setRobotArchetype(id, "optimus");
+  const packet = controller.snapshot();
+  packet.robots = packet.robots.filter(robot => robot.id === id);
+  const cad = new KitchenCadFleet(), contacts = new ServiceContacts(new Group());
+  const pose = () => cad.sync(packet.robots, id, null, false);
+  pose();
+  const rig = cad.visuals.get(id)!;
+  const shoulder = rig.posed.find(p => p.link.name === "left.shoulder.pitch")!;
+  const target = shoulder.node.getWorldPosition(new Vector3())
+    .add(new Vector3(.30, -.16, -.06).applyQuaternion(rig.container.quaternion));
+  const dt = 1 / 30;
+  for (let i = 0; i < 65 && !cad.setWorkTarget(id, target, .024, dt); i++) pose();
+  expect(cad.workContactReached(id, target, .024)).toBe(true);
+  const position = new Vector3(), orientation = new Quaternion();
+  expect(cad.readToolFrame(id, position, orientation)).toBe(true);
+  expect(Math.hypot(orientation.x, orientation.z)).toBeGreaterThan(.1);
+
+  contacts.resolve(cad, packet, packet, [], pose, [], new Map([[id, "beans"]]), dt, []);
+  const grip = contacts["nextGrips"].get(id)!;
+  expect(grip.rigidLink).toBe("left.wrist.yaw");
+  const kitchenOrientation = new Quaternion(orientation.x, -orientation.z, orientation.y, orientation.w);
+  for (const frame of [grip.from, grip.to]) {
+    expect(frame.p).toEqual([position.x, -position.z, position.y]);
+    expect(new Quaternion(...frame.q).angleTo(kitchenOrientation)).toBeLessThan(1e-7);
+  }
+});
 
 test("the physical spare cookware rests on GLB shelves and leaves both worktops clear", async () => {
   const assets = new URL("../static/kitchen/assets/commissary_catering_3200.glb", import.meta.url);

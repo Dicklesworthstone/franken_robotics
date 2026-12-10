@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 use frob_worldmodel::IpcJobKind;
 use frob_worldmodel::fuzz_targets::{ipc_frame, manifest_reader, npy_reader, npz_reader};
 use frob_worldmodel::{
-    NpyArray, NpyDtype, WorldModelError, build_ipc_job_request, encode_npz_stored,
+    MAX_MANIFEST_BYTES, NpyArray, NpyDtype, WorldModelError, build_ipc_job_request,
+    encode_npz_stored,
 };
 
 static FUZZ_SERIALIZE: Mutex<()> = Mutex::new(());
@@ -469,6 +470,61 @@ fn fuzz_smoke_manifest_reader() {
     run_fuzz_target("manifest_reader", 4, &corpus, manifest_reader);
 }
 
+/// Construct a structurally valid stored-only ZIP container (LFH + CD + EOCD) whose declared
+/// entry size or EOCD member count violates `WmReadLimits` without carrying gigabytes of payload.
+fn build_hostile_stored_zip(
+    name: &[u8],
+    comp_size: u32,
+    uncomp_size: u32,
+    eocd_total_entries: u16,
+) -> Vec<u8> {
+    let mut zip = Vec::new();
+    // 1. Local File Header (`PK\x03\x04`)
+    zip.extend_from_slice(b"PK\x03\x04");
+    zip.extend_from_slice(&20u16.to_le_bytes()); // version needed
+    zip.extend_from_slice(&0u16.to_le_bytes()); // flags
+    zip.extend_from_slice(&0u16.to_le_bytes()); // method = stored
+    zip.extend_from_slice(&0u32.to_le_bytes()); // mod time/date
+    zip.extend_from_slice(&0u32.to_le_bytes()); // crc32
+    zip.extend_from_slice(&comp_size.to_le_bytes());
+    zip.extend_from_slice(&uncomp_size.to_le_bytes());
+    zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes()); // extra len
+    zip.extend_from_slice(name);
+
+    // 2. Central Directory Header (`PK\x01\x02`)
+    let cd_offset = zip.len() as u32;
+    zip.extend_from_slice(b"PK\x01\x02");
+    zip.extend_from_slice(&20u16.to_le_bytes()); // version made by
+    zip.extend_from_slice(&20u16.to_le_bytes()); // version needed
+    zip.extend_from_slice(&0u16.to_le_bytes()); // flags
+    zip.extend_from_slice(&0u16.to_le_bytes()); // method = stored
+    zip.extend_from_slice(&0u32.to_le_bytes()); // mod time/date
+    zip.extend_from_slice(&0u32.to_le_bytes()); // crc32
+    zip.extend_from_slice(&comp_size.to_le_bytes());
+    zip.extend_from_slice(&uncomp_size.to_le_bytes());
+    zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes()); // extra len
+    zip.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    zip.extend_from_slice(&0u16.to_le_bytes()); // disk start
+    zip.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+    zip.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+    zip.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+    zip.extend_from_slice(name);
+    let cd_size = (zip.len() as u32) - cd_offset;
+
+    // 3. End of Central Directory (`PK\x05\x06`)
+    zip.extend_from_slice(b"PK\x05\x06");
+    zip.extend_from_slice(&0u16.to_le_bytes()); // disk number
+    zip.extend_from_slice(&0u16.to_le_bytes()); // cd disk number
+    zip.extend_from_slice(&eocd_total_entries.to_le_bytes());
+    zip.extend_from_slice(&eocd_total_entries.to_le_bytes());
+    zip.extend_from_slice(&cd_size.to_le_bytes());
+    zip.extend_from_slice(&cd_offset.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    zip
+}
+
 #[test]
 fn hostile_allocation_bombs_refuse_before_allocating() {
     let _guard = FUZZ_SERIALIZE.lock().unwrap_or_else(|e| e.into_inner());
@@ -484,33 +540,50 @@ fn hostile_allocation_bombs_refuse_before_allocating() {
     let mut ipc_bomb = 0x7FFF_FFFFu32.to_le_bytes().to_vec();
     ipc_bomb.extend_from_slice(b"{}");
 
-    // 3. Stored NPZ claiming 4 GiB entry size with only a handful of trailing bytes.
-    let mut npz_bomb = Vec::new();
-    npz_bomb.extend_from_slice(b"PK\x03\x04");
-    npz_bomb.extend_from_slice(&20u16.to_le_bytes()); // version
-    npz_bomb.extend_from_slice(&0u16.to_le_bytes()); // flags
-    npz_bomb.extend_from_slice(&0u16.to_le_bytes()); // method = stored
-    npz_bomb.extend_from_slice(&0u32.to_le_bytes()); // mod time/date
-    npz_bomb.extend_from_slice(&0u32.to_le_bytes()); // crc32
-    npz_bomb.extend_from_slice(&u32::MAX.to_le_bytes()); // comp size
-    npz_bomb.extend_from_slice(&u32::MAX.to_le_bytes()); // uncomp size
-    npz_bomb.extend_from_slice(&5u16.to_le_bytes()); // name len
-    npz_bomb.extend_from_slice(&0u16.to_le_bytes()); // extra len
-    npz_bomb.extend_from_slice(b"a.npy");
+    // 3. Structurally valid stored NPZ (LFH+CD+EOCD) claiming a 512 MiB member (> 256 MiB per-array cap).
+    let npz_size_bomb = build_hostile_stored_zip(b"a.npy", 512 * 1024 * 1024, 512 * 1024 * 1024, 1);
 
-    // 4. Deeply nested TOML array bomb exceeding strict parser depth limit.
-    let mut manifest_bomb = b"k = ".to_vec();
-    manifest_bomb.extend(std::iter::repeat_n(b'[', 128));
-    manifest_bomb.extend(std::iter::repeat_n(b']', 128));
-    manifest_bomb.push(b'\n');
+    // 4. Structurally valid EOCD claiming 65,535 members (> MAX_NPZ_MEMBERS cap) before Vec::with_capacity.
+    let npz_member_count_bomb = build_hostile_stored_zip(b"a.npy", 0, 0, u16::MAX);
 
-    let cases: [(&str, &[u8], fn(&[u8]) -> Result<(), WorldModelError>); 4] = [
-        ("npy_reader", &npy_bomb, npy_reader),
-        ("ipc_frame", &ipc_bomb, ipc_frame),
-        ("npz_reader", &npz_bomb, npz_reader),
-        ("manifest_reader", &manifest_bomb, manifest_reader),
+    // 5. Deeply nested TOML array bomb exceeding strict parser depth limit.
+    let mut manifest_depth_bomb = b"k = ".to_vec();
+    manifest_depth_bomb.extend(std::iter::repeat_n(b'[', 128));
+    manifest_depth_bomb.extend(std::iter::repeat_n(b']', 128));
+    manifest_depth_bomb.push(b'\n');
+
+    // 6. Oversized TOML manifest exceeding MAX_MANIFEST_BYTES (1 MiB).
+    let manifest_size_bomb = vec![b'a'; MAX_MANIFEST_BYTES + 64];
+
+    let cases: [(&str, &[u8], fn(&[u8]) -> Result<(), WorldModelError>, &str); 6] = [
+        ("npy_shape_bomb", &npy_bomb, npy_reader, "exceeds cap"),
+        ("ipc_length_bomb", &ipc_bomb, ipc_frame, "out of bounds"),
+        (
+            "npz_per_array_size_bomb",
+            &npz_size_bomb,
+            npz_reader,
+            "exceeds per-array cap",
+        ),
+        (
+            "npz_member_count_bomb",
+            &npz_member_count_bomb,
+            npz_reader,
+            "member count",
+        ),
+        (
+            "manifest_depth_bomb",
+            &manifest_depth_bomb,
+            manifest_reader,
+            "",
+        ),
+        (
+            "manifest_size_bomb",
+            &manifest_size_bomb,
+            manifest_reader,
+            "exceeds cap",
+        ),
     ];
-    for (name, bytes, target) in cases {
+    for (name, bytes, target, expected_reason) in cases {
         let t0 = Instant::now();
         let err = target(bytes).expect_err(&format!(
             "allocation bomb for `{name}` must refuse, not succeed"
@@ -520,6 +593,13 @@ fn hostile_allocation_bombs_refuse_before_allocating() {
             "bomb `{name}` returned unregistered refusal `{}`",
             err.refusal_code()
         );
+        if !expected_reason.is_empty() {
+            let msg = err.to_string();
+            assert!(
+                msg.contains(expected_reason),
+                "bomb `{name}` refused for unexpected reason (wanted `{expected_reason}`): {msg}"
+            );
+        }
         assert!(
             t0.elapsed() < Duration::from_millis(500),
             "bomb `{name}` took too long ({:?})",

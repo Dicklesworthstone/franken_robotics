@@ -625,6 +625,52 @@ fn cli_seeds_only_writes_default_json_and_report_and_no_write_suppresses() {
         !no_write_nd.exists() && !no_write_dumps.exists(),
         "--no-write must not create --ndjson or --dump-dir files"
     );
+
+    // Mutant run under --no-write: violations DO occur (fixture 0 under universal-label),
+    // yet --no-write must suppress explicit --out-json, --out-report, --ndjson, AND --dump-dir.
+    let no_write_mut_cwd = base.join(format!("frob-n25e01-nowrite-mut-{nanos}"));
+    fs::create_dir_all(&no_write_mut_cwd).expect("create no_write_mut cwd");
+    let mut_out_json = no_write_mut_cwd.join("explicit_out.json");
+    let mut_out_report = no_write_mut_cwd.join("explicit_out.md");
+    let mut_nd = no_write_mut_cwd.join("explicit_out.ndjson");
+    let mut_dumps = no_write_mut_cwd.join("explicit_dumps");
+    let nw_mut = Command::new(bin)
+        .current_dir(&no_write_mut_cwd)
+        .args([
+            "--seeds",
+            "0..2",
+            "--mutant",
+            "universal-label",
+            "--assert-sound",
+            "--no-write",
+            "--out-json",
+            mut_out_json.to_str().expect("utf8"),
+            "--out-report",
+            mut_out_report.to_str().expect("utf8"),
+            "--ndjson",
+            mut_nd.to_str().expect("utf8"),
+            "--dump-dir",
+            mut_dumps.to_str().expect("utf8"),
+        ])
+        .output()
+        .expect("run mutant pilot-coupling-budget --no-write");
+    assert_eq!(
+        nw_mut.status.code(),
+        Some(3),
+        "mutant --assert-sound --no-write must still exit 3 on violation, stderr={}",
+        String::from_utf8_lossy(&nw_mut.stderr)
+    );
+    assert!(
+        !mut_out_json.exists()
+            && !mut_out_report.exists()
+            && !mut_nd.exists()
+            && !mut_dumps.exists()
+            && !no_write_mut_cwd.join("pilot_coupling_budget.json").exists()
+            && !no_write_mut_cwd
+                .join("docs/pilots/coupling_budget.md")
+                .exists(),
+        "--no-write must suppress all explicit and default writes even when violations occur"
+    );
 }
 
 #[test]

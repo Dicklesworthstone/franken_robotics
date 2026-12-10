@@ -774,8 +774,39 @@ function solveLeg(hip: Vec3, ankle: Vec3, l1: number, l2: number, pole: Vec3): V
   return add(hip, scale(add(scale(u, cosA), scale(unit(perp), sinA)), l1));
 }
 
+/** Winter anthropometric segment mass fractions matching `fs-mbd::kitchen_human::ik`. */
+export const COOK_LEG_MASS_FRACTION = 0.32;
+export const COOK_PELVIS_MASS_FRACTION = 0.14;
+export const COOK_UPPER_BODY_MASS_FRACTION = 0.54;
+
+/**
+ * Project the combined cook + carried-load Center-of-Mass onto the cook-local forward (`+y`)
+ * axis [m], weighting anthropometric body segments by `bodyMassKg` so body and load moments
+ * share `kg * m` units before dividing by total mass. Mirrors `fs-mbd::kitchen_human::ik::projected_com_local_y_m`.
+ */
+export function cookProjectedComLocalY(
+  torsoFlexDeg: number,
+  pelvisShiftY: number,
+  spineLenM: number,
+  bodyMassKg: number,
+  carriedMassKg: number,
+  carryAheadM: number,
+): number {
+  const s = Math.sin(torsoFlexDeg * RAD);
+  const c = Math.cos(torsoFlexDeg * RAD);
+  const upperY = pelvisShiftY + 0.52 * spineLenM * s;
+  const bodyM = Math.max(bodyMassKg, 0);
+  const loadM = Math.max(carriedMassKg, 0);
+  const loadY = pelvisShiftY + 0.72 * spineLenM * s + carryAheadM * c;
+  const totalM = bodyM + loadM;
+  if (totalM <= 1e-12) return 0;
+  const bodyMoment =
+    bodyM * (COOK_LEG_MASS_FRACTION * 0 + COOK_PELVIS_MASS_FRACTION * pelvisShiftY + COOK_UPPER_BODY_MASS_FRACTION * upperY);
+  return (bodyMoment + loadM * loadY) / totalM;
+}
+
 /** fs-mbd `point_in_bipedal_support_polygon`. */
-function inSupportPolygon(com: [number, number], left: Vec3, right: Vec3, yaw: number, p: Profile) {
+export function inSupportPolygon(com: [number, number], left: Vec3, right: Vec3, yaw: number, p: Pick<Profile, 'shoeLength' | 'shoeWidth'>) {
   const fwd: [number, number] = [Math.cos(yaw), Math.sin(yaw)];
   const rgt: [number, number] = [Math.sin(yaw), -Math.cos(yaw)];
   const heel = -0.32 * p.shoeLength;
@@ -1456,12 +1487,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   }
   let shiftY = -0.2 * Math.sin(tfDeg * RAD) * p.scale;
   const comXY = (tf: number, shift: number): [number, number] => {
-    const s = Math.sin(tf * RAD);
-    const c = Math.cos(tf * RAD);
-    const upperY = shift + 0.52 * spineLen * s;
-    const loadM = Math.max(t.carriedMass, 0);
-    const loadY = shift + 0.72 * spineLen * s + t.carryAhead * c;
-    const localY = (0.14 * shift + 0.54 * upperY + loadM * loadY) / (p.mass + loadM);
+    const localY = cookProjectedComLocalY(tf, shift, spineLen, p.mass, t.carriedMass, t.carryAhead);
     const w = cookLocalToWorld(root, [0, localY, 0]);
     return [w[0], w[1]];
   };

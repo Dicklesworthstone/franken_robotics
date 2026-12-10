@@ -148,6 +148,10 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       font: 500 10.5px var(--mono);
       box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
     }
+    .physics-pill { cursor: pointer; }
+    .physics-pill:hover, .physics-pill:focus-visible { border-color: var(--mint); color: var(--ink); }
+    .physics-pill[data-world="true"] { color: var(--mint); border-color: #5df2be66; }
+    .world-kpis[hidden] { display: none; }
     .lamp { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #d5a85f; }
     [data-live="true"] .lamp { background: var(--mint); box-shadow: 0 0 10px #5df2be99; }
 
@@ -805,6 +809,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     </div>
     <div class="status-track">
       <span class="pill" id="connection" data-live="false"><i class="lamp" aria-hidden="true"></i><span id="connection-text">Awaiting simulation</span></span>
+      <button class="pill physics-pill" id="physics-mode" type="button" data-world="false">Planar physics</button>
       <span class="pill" id="renderer-badge">Initializing renderer</span>
     </div>
   </header>
@@ -1017,6 +1022,12 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
               <div class="kpi-card" title="Collision shield force or % requested traction clipped by Coulomb saturation"><dt>Shield / Traction</dt><dd id="risk">—</dd></div>
               <div class="kpi-card"><dt>Clearance</dt><dd id="clearance">—</dd></div>
               <div class="kpi-card"><dt>||log(gₑ)||</dt><dd id="pose-error">—</dd></div>
+            </dl>
+            <dl class="kpi-grid world-kpis" id="world-kpis" hidden aria-label="This robot in FrankenSim's world">
+              <div class="kpi-card" title="The largest contact force on this robot from anything but the floor, as FrankenSim finds it"><dt>World contact</dt><dd id="world-contact">—</dd></div>
+              <div class="kpi-card" title="Holding its velocity, when its footprint would touch the nearest fixture or robot"><dt>Time to contact</dt><dd id="world-ttc">—</dd></div>
+              <div class="kpi-card" title="Its footprint's gap to the nearest fixture or robot"><dt>Footprint gap</dt><dd id="world-gap">—</dd></div>
+              <div class="kpi-card" title="This shift: contacts · close calls"><dt>Contacts · close</dt><dd id="world-tally">—</dd></div>
             </dl>
             <div class="meters">
               <div class="meter-row">

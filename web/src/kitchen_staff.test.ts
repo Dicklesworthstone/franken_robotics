@@ -1,5 +1,8 @@
 import {describe, expect, test} from 'bun:test';
 import {
+  COOK_LEG_MASS_FRACTION,
+  COOK_PELVIS_MASS_FRACTION,
+  COOK_UPPER_BODY_MASS_FRACTION,
   KitchenStaffCrew,
   MAX_FOOT_SKATE_M,
   MAX_STANCE_FOOT_Z_ERR_M,
@@ -12,6 +15,8 @@ import {
   STAFF_GESTURES,
   STAFF_PRESETS,
   cookLocalToWorld,
+  cookProjectedComLocalY,
+  inSupportPolygon,
   parseStaffManifest,
   prepareStaffRig,
   verifyStaffGlb,
@@ -999,4 +1004,146 @@ describe('prep gestures', () => {
     const crew = new KitchenStaffCrew(manifest);
     expect(() => crew.dispatch({...prep('p50'), gesture: 'juggle' as StaffGesture})).toThrow('gesture');
   });
+});
+
+describe('cook segment mass moments and bipedal support balance (FD-KITCHEN-COM)', () => {
+  test('bare 100 mm shift and zero-load mass-scaling invariance match fs-mbd analytically', () => {
+    expect(COOK_LEG_MASS_FRACTION).toBe(0.32);
+    expect(COOK_PELVIS_MASS_FRACTION).toBe(0.14);
+    expect(COOK_UPPER_BODY_MASS_FRACTION).toBe(0.54);
+    expect(COOK_LEG_MASS_FRACTION + COOK_PELVIS_MASS_FRACTION + COOK_UPPER_BODY_MASS_FRACTION).toBeCloseTo(1, 12);
+
+    const p50 = prepareStaffRig(manifest, 'p50').profile;
+    const p50Spine = p50.shoulder - p50.hip;
+
+    // 74 kg P50 and 75 kg reference with 100 mm bare pelvis + upper shift -> 68.0 mm (NOT 0.919 mm / 0.907 mm).
+    expect(cookProjectedComLocalY(0, 0.1, p50Spine, 74, 0, 0.24)).toBeCloseTo(0.068, 12);
+    expect(cookProjectedComLocalY(0, 0.1, p50Spine, 75, 0, 0.24)).toBeCloseTo(0.068, 12);
+
+    // Zero carried load is invariant to body mass across upright, leaned and rearward poses.
+    const masses = [40, 52, 74, 75, 96, 180];
+    for (const [tfDeg, shiftY] of [[0, 0.1], [28, -0.06], [-8, -0.09]] as const) {
+      const s = Math.sin((tfDeg * Math.PI) / 180);
+      const expected = COOK_PELVIS_MASS_FRACTION * shiftY + COOK_UPPER_BODY_MASS_FRACTION * (shiftY + 0.52 * p50Spine * s);
+      const ref = cookProjectedComLocalY(tfDeg, shiftY, p50Spine, masses[0]!, 0, 0.24);
+      expect(Math.abs(ref - expected)).toBeLessThan(1e-12);
+      for (const m of masses.slice(1)) {
+        expect(Math.abs(cookProjectedComLocalY(tfDeg, shiftY, p50Spine, m, 0, 0.24) - ref)).toBeLessThan(1e-12);
+      }
+    }
+  });
+
+  test('off-centre carried load moment and combined body + load projection agree with fs-mbd', () => {
+    const p50 = prepareStaffRig(manifest, 'p50').profile;
+    const p50Spine = p50.shoulder - p50.hip;
+
+    // Upright zero-shift 74 kg cook + 6 kg load 0.24 m ahead -> 1.44 / 80 = 0.018 m.
+    expect(cookProjectedComLocalY(0, 0, p50Spine, 74, 6, 0.24)).toBeCloseTo(0.018, 12);
+
+    // Combined flex + pelvis shift + off-centre load (exact parity with fs-mbd::kitchen_human::ik).
+    const tfDeg = 25;
+    const shift = -0.04;
+    const s = Math.sin((tfDeg * Math.PI) / 180);
+    const c = Math.cos((tfDeg * Math.PI) / 180);
+    const upperY = shift + 0.52 * p50Spine * s;
+    const loadY = shift + 0.72 * p50Spine * s + 0.24 * c;
+    const expected = (74 * (0.14 * shift + 0.54 * upperY) + 8 * loadY) / (74 + 8);
+    expect(Math.abs(cookProjectedComLocalY(tfDeg, shift, p50Spine, 74, 8, 0.24) - expected)).toBeLessThan(1e-12);
+
+    // Negative load clamps to zero; zero total mass returns 0.
+    expect(cookProjectedComLocalY(0, 0.1, p50Spine, 74, -5, 0.24)).toBeCloseTo(0.068, 12);
+    expect(cookProjectedComLocalY(15, 0.1, p50Spine, 0, 0, 0.24)).toBe(0);
+  });
+
+  test('zero-shift equilibrium lies inside support while shifted/leaned poses genuinely leave the measured polygon', () => {
+    for (const preset of STAFF_PRESETS) {
+      const p = prepareStaffRig(manifest, preset).profile;
+      const spineLen = p.shoulder - p.hip;
+      const hx = 0.215 * p.breadth;
+      for (const yaw of [0, 0.45, -1.85]) {
+        const root = {x: 2, y: 1.5, yaw};
+        const left = cookLocalToWorld(root, [-hx, 0, 0]);
+        const right = cookLocalToWorld(root, [hx, 0, 0]);
+        const toXY = (localY: number): [number, number] => {
+          const w = cookLocalToWorld(root, [0, localY, 0]);
+          return [w[0], w[1]];
+        };
+
+        // Zero-shift equilibrium: CoM sits at root and strictly inside the support polygon.
+        const eqY = cookProjectedComLocalY(0, 0, spineLen, p.mass, 0, 0.24);
+        expect(eqY).toBe(0);
+        expect(inSupportPolygon(toXY(eqY), left, right, yaw, p)).toBe(true);
+
+        // Bare rearward shift (-0.16 m -> -0.1088 m < heel = -0.32 * shoeLength) must leave support.
+        const rearY = cookProjectedComLocalY(0, -0.16, spineLen, p.mass, 0, 0.24);
+        expect(rearY).toBeCloseTo(-0.1088, 12);
+        expect(inSupportPolygon(toXY(rearY), left, right, yaw, p)).toBe(false);
+
+        // Extreme unloaded forward lean + shift must exceed toe = +0.78 * shoeLength.
+        const fwdY = cookProjectedComLocalY(55, 0.22, spineLen, p.mass, 0, 0.24);
+        expect(inSupportPolygon(toXY(fwdY), left, right, yaw, p)).toBe(false);
+
+        // Heavy off-centre forward load + lean must leave support.
+        const loadedY = cookProjectedComLocalY(35, 0.12, spineLen, p.mass, 18, 0.48);
+        expect(inSupportPolygon(toXY(loadedY), left, right, yaw, p)).toBe(false);
+      }
+    }
+  });
+
+  for (const hz of [30, 32] as const) {
+    test(`real ${hz} Hz walking, loaded withdrawal and loaded reach keep CoM inside support across P05/P50/P95`, () => {
+      const dt = 1 / hz;
+      const tray = {id: 'sheet-pan', mass_kg: 6, size_m: [0.33, 0.46, 0.06] as Vec3};
+      const dock = {x: 5.48, y: 2.77, yaw: Math.PI};
+      for (const preset of STAFF_PRESETS) {
+        // 1. Loaded carry walk
+        const carryCrew = new KitchenStaffCrew(manifest);
+        expect(carryCrew.dispatch(scenario('carry', preset))).toBe(true);
+        for (let k = 0; k < Math.round(7 * hz); k++) {
+          const f = carryCrew.step(dt)[0]!;
+          expect(f.audit.rom_violations).toEqual([]);
+          expect(f.audit.stance_skate_m).toBeLessThan(MAX_FOOT_SKATE_M);
+          expect(f.audit.stance_z_err_m).toBeLessThan(MAX_STANCE_FOOT_Z_ERR_M);
+          expect(f.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+          expect(f.audit.com_inside_support).toBe(true);
+          expect(f.audit.hand_error_m.left!).toBeLessThan(1e-4);
+          expect(f.audit.hand_error_m.right!).toBeLessThan(1e-4);
+        }
+
+        // 2. Loaded facing-held withdrawal (service backstep)
+        const withdrawCrew = new KitchenStaffCrew(manifest);
+        expect(withdrawCrew.dispatch({staff_id: 'cook', seq: 1, preset, at: dock, goal: dock, activity: 'carry', load: tray})).toBe(true);
+        for (let k = 0; k < Math.round(1.5 * hz); k++) withdrawCrew.step(dt);
+        expect(
+          withdrawCrew.dispatch({staff_id: 'cook', seq: 2, goal: {x: dock.x + 0.45, y: dock.y}, activity: 'carry', load: tray, walk_facing_rad: dock.yaw}),
+        ).toBe(true);
+        let withdrew = false;
+        for (let k = 0; k < Math.round(4 * hz); k++) {
+          const f = withdrawCrew.step(dt)[0]!;
+          expect(f.audit.rom_violations).toEqual([]);
+          expect(f.audit.stance_skate_m).toBeLessThan(MAX_FOOT_SKATE_M);
+          expect(f.audit.stance_z_err_m).toBeLessThan(MAX_STANCE_FOOT_Z_ERR_M);
+          expect(f.audit.max_joint_omega_rad_s).toBeLessThan(13);
+          expect(f.audit.com_inside_support).toBe(true);
+          expect(f.speed_m_s).toBeLessThanOrEqual(STAFF_FACING_WALK_MAX_SPEED_M_S + 1e-12);
+          withdrew ||= f.phase === 'walking';
+        }
+        expect(withdrew).toBe(true);
+        const end = withdrawCrew.frames()[0]!;
+        expect(Math.hypot(end.root.x - (dock.x + 0.45), end.root.y - dock.y)).toBeLessThan(0.05);
+
+        // 3. Prep reach lean over work point
+        const prepCrew = new KitchenStaffCrew(manifest);
+        expect(prepCrew.dispatch(scenario('prep', preset))).toBe(true);
+        for (let k = 0; k < Math.round(6 * hz); k++) {
+          const f = prepCrew.step(dt)[0]!;
+          expect(f.audit.rom_violations).toEqual([]);
+          expect(f.audit.stance_skate_m).toBeLessThan(MAX_FOOT_SKATE_M);
+          expect(f.audit.stance_z_err_m).toBeLessThan(MAX_STANCE_FOOT_Z_ERR_M);
+          expect(f.audit.max_joint_omega_rad_s).toBeLessThan(JOINT_RATE_BOUND_RAD_S);
+          expect(f.audit.com_inside_support).toBe(true);
+        }
+      }
+    });
+  }
 });

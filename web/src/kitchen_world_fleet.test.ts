@@ -244,6 +244,51 @@ test("the service robots stand and walk among the kitchen's fixtures under their
   fleet.dispose();
 }, 120_000);
 
+test("the arm-dog walks with its empty arm folded over its body, and works it at its dock", async () => {
+  const fleet = new CommissaryFleetController(undefined, "service");
+  fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));
+  // The task layer's arm on the way to the next pickup, lowered along the back with the elbow folded down (the meal's).
+  const lowered = [-0.111, -0.121, -1.361, 0.028, -0.099, -0.006];
+  fleet.setWorkArmCommand("quad-arm-01", { angles: lowered, opening: 0.33 });
+  fleet.setGoalWaypoint("quad-arm-01", "receiving_dock_entry");
+  const read = () => fleet.worldPhysics!.read("quad-arm-01")!;
+  const shoulder = () => read().angles["arm.shoulder.pitch"]!;
+  fleet.step(1 / 30, IDLE as never);
+  let walkingSamples = 0, worstWalking = 0, walkingFor = 0;
+  const trail = [read().station];
+  // Walking 8 s: folded as it rests (`quadArmCommand(0)`: shoulder 2.1 rad), not lowered toward the task's -0.121, once
+  // it has been walking a second (setting off, its travel takes half a second to tell from stepping in place).
+  for (let k = 0; k < 8 * 30; k++) {
+    fleet.step(1 / 30, IDLE as never);
+    expect(read().fallen).toBe(false);
+    // Its speed over the last half second (the station moves only as feet land).
+    const at = read().station, back = trail[Math.max(0, trail.length - 15)]!;
+    trail.push(at);
+    const speed = Math.hypot(at[0] - back[0], at[1] - back[1]) / 0.5;
+    walkingFor = speed > 0.1 ? walkingFor + 1 / 30 : 0;
+    if (walkingFor > 1) {
+      walkingSamples++;
+      worstWalking = Math.max(worstWalking, Math.abs(shoulder() - 2.1));
+    }
+  }
+  // Then docked where it stands, as for a pickup (the meal's 12 mm, crawled onto): there it works the arm as the task
+  // layer has it.
+  const here = read().station;
+  fleet.setTaskPath("quad-arm-01", [[here[0], here[1], 0]], "Pick up", { toleranceM: 0.012 });
+  let docked = 0;
+  for (let k = 0; k < 20 * 30 && docked < 2.5; k++) {
+    fleet.step(1 / 30, IDLE as never);
+    expect(read().fallen).toBe(false);
+    docked = fleet.isTaskDocked("quad-arm-01") ? docked + 1 / 30 : 0;
+  }
+  expect(docked).toBeGreaterThanOrEqual(2.5);
+  console.log(`arm-dog walking: ${walkingSamples} samples, shoulder at most ${worstWalking.toFixed(3)} rad off its fold; ` +
+    `stopped, shoulder ${shoulder().toFixed(3)} (task ${lowered[1]})`);
+  expect(walkingSamples).toBeGreaterThan(30);
+  expect(worstWalking).toBeLessThan(0.15);
+  expect(Math.abs(shoulder() - lowered[1]!)).toBeLessThan(0.05);
+}, 300_000);
+
 test("the kitchen draws each world robot's links exactly where the world has them, mid-stride", async () => {
   const fleet = new CommissaryFleetController(undefined, "service");
   const world = new WorldFleet(await bindings(), worldRobotModels());

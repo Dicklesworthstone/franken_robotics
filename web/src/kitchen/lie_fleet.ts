@@ -50,6 +50,9 @@ const QUAD_STANCE_YAW_RAD = 0.35;
  * the pantry shelf with the stock base (a 35 mm dock), it was handed that clearing point too, crawled there for four
  * seconds, and its next task set it trotting off in the middle of a crawl step. */
 const QUAD_STANCE_TOLERANCE_M = 0.02;
+/** How long an empty-handed arm-dog in the world has stopped travelling before its arm leaves its stowed fold to follow
+ * the task layer's work arm [s] (see `stepWorld`). */
+const QUAD_ARM_STOW_STILL_S = 1;
 /** How near a precise dock, and how nearly facing it, a humanoid in the world stops walking and steps each foot onto its
  * own foothold beside the dock instead [m, rad]; once stepping, it keeps to the dock within the larger reach. */
 const BIPED_STANCE_REACH_M = 0.15;
@@ -2249,6 +2252,11 @@ export class CommissaryFleetController {
 
   /** The last joint angles the world gave each robot standing in it (figure link names), and its base attitude. */
   private worldAngles = new Map<string, Record<string, number>>();
+  /** Seconds since each world robot last travelled (the arm-dog's arm stows while it walks empty-handed), its station's
+   * speed over the floor, and the filtered station that speed is taken from. */
+  private worldStill = new Map<string, number>();
+  private worldTravel = new Map<string, number>();
+  private worldTravelAt = new Map<string, [number, number, number]>();
   private worldPoses = new Map<string, { q: Quat; yaw: number; roll: number; pitch: number }>();
 
   /**
@@ -2290,7 +2298,11 @@ export class CommissaryFleetController {
       fleet.stance(robot.id, dock ? [robot.goal_pos_m[0], robot.goal_pos_m[1], robot.task!.dockYaw] : null);
       if (dock) fleet.command(robot.id, 0, 0, 0);
       else fleet.command(robot.id, (cmd?.cmdVx ?? 0) * f, (cmd?.cmdVy ?? 0) * f, (cmd?.cmdWz ?? 0) * f);
-      fleet.posture(robot.id, this.worldArmPosture(robot, fleet));
+      // Travelling, as the world has been moving its station over the floor (the small commands that hold a robot at its
+      // goal step it in place, its body swaying over its feet, and its arm is then free to work).
+      const travelling = (this.worldTravel.get(robot.id) ?? 0) > 0.05;
+      this.worldStill.set(robot.id, travelling ? 0 : (this.worldStill.get(robot.id) ?? Infinity) + dt);
+      fleet.posture(robot.id, this.worldArmPosture(robot, fleet, dock));
       fleet.payload(robot.id, robot.payload?.mass_kg ?? 0);
     }
     fleet.step(dt);
@@ -2300,6 +2312,16 @@ export class CommissaryFleetController {
       if (!r) continue;
       // The robot is where it stands (the middle of its feet), heading where its pelvis faces; the pelvis itself,
       // swaying over the feet, is drawn from its offset.
+      if (dt > 0) {
+        // Its travel: its station and heading filtered over 0.5 s, and how fast those move (each foot that lands moves
+        // the station a few centimetres, to and fro when stepping in place: filtered first, that cancels). A turn on the
+        // spot is travel too, the trot under it as for a walk; it is counted at 0.5 m of speed a radian per second.
+        const k = Math.min(1, dt / 0.5), at = this.worldTravelAt.get(robot.id) ?? [r.station[0], r.station[1], r.yaw];
+        const next: [number, number, number] =
+          [at[0] + k * (r.station[0] - at[0]), at[1] + k * (r.station[1] - at[1]), at[2] + k * wrapAngle(r.yaw - at[2])];
+        this.worldTravelAt.set(robot.id, next);
+        this.worldTravel.set(robot.id, (Math.hypot(next[0] - at[0], next[1] - at[1]) + 0.5 * Math.abs(next[2] - at[2])) / dt);
+      }
       robot.pose = { q: quatFromRpy(r.roll, r.pitch, r.yaw), t: [r.station[0], r.station[1], 0] };
       robot.joints.world_root = [r.t[0] - r.station[0], r.t[1] - r.station[1], r.t[2]];
       robot.joints.world_settled = r.controller.standing && r.controller.feet.every((f) => f.stance);
@@ -2336,15 +2358,25 @@ export class CommissaryFleetController {
     }) });
     if (this.worldTrail.length > 60) this.worldTrail.shift();
     for (const id of [...this.worldAngles.keys()]) if (!fleet.has(id)) this.worldAngles.delete(id);
+    for (const id of [...this.worldStill.keys()]) if (!fleet.has(id)) this.worldStill.delete(id);
+    for (const id of [...this.worldTravel.keys()]) if (!fleet.has(id)) this.worldTravel.delete(id);
+    for (const id of [...this.worldTravelAt.keys()]) if (!fleet.has(id)) this.worldTravelAt.delete(id);
     for (const id of [...this.worldPoses.keys()]) if (!fleet.has(id)) this.worldPoses.delete(id);
     return moved;
   }
 
   /** The arm angles a task holds: a humanoid's posed work grip, or the arm-dog's six work motors and jaw. */
-  private worldArmPosture(robot: InternalRobot, fleet: WorldPhysics): Record<string, number> | null {
+  private worldArmPosture(robot: InternalRobot, fleet: WorldPhysics, docking: boolean): Record<string, number> | null {
     if (robot.archetype_id === "quad-arm") {
       const arm = robot.joints.arm_joints_rad;
       if (robot.joints.arm_control !== "work" || arm?.length !== 6) return null;
+      // Walking empty-handed (and until it has stood still a moment, or is stepping onto a dock), its arm stays folded
+      // over its body, its stowed rest: the task layer lowers it along the back on the way to its next pickup, and
+      // trotting so, the arm's 8 kg 10 cm back and low on the body, it ran away sideways or slid to a stop and fell
+      // (in the shift, after the stock base). With a load it follows the task layer's carry.
+      if (!(robot.payload?.mass_kg ?? 0) && !docking && (this.worldStill.get(robot.id) ?? Infinity) < QUAD_ARM_STOW_STILL_S) {
+        return null;
+      }
       const out: Record<string, number> = {};
       for (const name of fleet.figureJoints(robot.id)) {
         const angle = quadArmLinkAngle(name, arm, robot.joints.gripper_open);

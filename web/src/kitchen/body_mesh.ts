@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import type { Body, Link, Mat, Part } from '../figures/bodies';
 import { kitchenRobotBody } from './contact_footprints';
+import { MOBILE_ARM, mobileArmLinkAngle } from '../figures/mobile-arm';
 import { quadArmLinkAngle } from '../figures/quad-arm';
 import { ownPlace, placed, treads } from '../figures/envelope';
 import * as threeKit from '../figures/three-kit';
@@ -637,10 +638,14 @@ export class KitchenCadFleet {
       const sideways = r.joints.mecanum_side_rad ?? 0;
       const mecanumTurn = (rightRot - leftRot) * (spec.track_width_m + spec.wheelbase_m) / (2 * spec.track_width_m);
 
+      const spanMotors = arch === 'mobile-manipulator' && Number.isFinite(r.joints.gripper_open)
+        ? { ...r.joints.leg_angles_rad, [MOBILE_ARM.gripperOpenMotor]: r.joints.gripper_open }
+        : r.joints.leg_angles_rad;
+
       for (const linkPose of vis.posed) {
         const { link, node, set, belt, moving } = linkPose;
         for (const { part, mesh, own } of moving) {
-          const len = placed(part, own, t, mesh.matrix, r.joints.leg_angles_rad);
+          const len = placed(part, own, t, mesh.matrix, spanMotors);
           if (part.span) mesh.matrix.scale(this._stretch.set(1, len / part.d[1], 1));
           mesh.matrixWorldNeedsUpdate = true;
         }
@@ -723,6 +728,9 @@ export class KitchenCadFleet {
         } else if (arch === 'diff-drive' || arch === 'mobile-manipulator' || arch === 'balancer-2w') {
           if (link.name.includes('left.wheel')) angle = -leftRot - (arch === 'balancer-2w' ? p.pitch : 0);
           else if (link.name.includes('right.wheel')) angle = -rightRot - (arch === 'balancer-2w' ? p.pitch : 0);
+          else if (arch === 'mobile-manipulator') {
+            angle = mobileArmLinkAngle(link.name, r.joints.arm_joints_rad) ?? angle;
+          }
         } else if (arch === 'swerve-4' && link.name.endsWith('.steer')) {
           angle = steer;
         } else if (arch === 'tracked-flipper' && (link.name === 'left.sprocket' || link.name === 'right.sprocket')) {
@@ -764,14 +772,6 @@ export class KitchenCadFleet {
           const swing = (link.name.endsWith('.elbow') ? -0.22 - 0.18 * motionBlend : 0.24 * sideSign * motionBlend * Math.sin(phase)) + impactBrace * 0.45;
           this._swing.setFromAxisAngle(AXIS.z, swing);
           node.quaternion.multiply(this._swing);
-        } else if (arch === 'mobile-manipulator' && r.joints.arm_joints_rad?.length >= 4) {
-          if (link.name.includes('shoulder')) {
-            this._swing.setFromAxisAngle(AXIS.z, (r.joints.arm_joints_rad[1]! + 0.5) * 0.45);
-            node.quaternion.multiply(this._swing);
-          } else if (link.name.includes('elbow')) {
-            this._swing.setFromAxisAngle(AXIS.z, (r.joints.arm_joints_rad[2]! - 0.9) * 0.45);
-            node.quaternion.multiply(this._swing);
-          }
         }
       }
 

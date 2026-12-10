@@ -8,6 +8,7 @@
  * waits on the spot: legs mark time and wheels hold still, which is how the crowd stands in front of the door.
  */
 import { g1 } from "./g1";
+import { MOBILE_ARM, MOBILE_ARM_JOINTS, mobileArmCommand, mobileArmGripperLean } from "./mobile-arm";
 import { optimus } from "./optimus";
 import { quadArm } from "./quad-arm";
 import type { OptimusShell } from "./optimus-shells";
@@ -2531,22 +2532,19 @@ function manipulator(idle: boolean): Body {
   wheel(mk, "left.wheel", 0, [0, 0, -0.22], r, 0.05, (t) => (-v * t) / r);
   wheel(mk, "right.wheel", 0, [0, 0, 0.22], r, 0.05, (t) => (-v * t) / r);
   mk.add({ name: "caster", parent: 0, at: [-0.23, -0.06, 0], joint: "y", passive: true, turn: () => 0, parts: [ball(0.04, [0, 0, 0], "steel")] });
-  const l = [0.14, 0.2, 0.16, 0.18, 0.13, 0.1, 0.07];
-  const axes = ["y", "z", "y", "z", "y", "z", "y"] as const;
-  const rest = [0.4, -0.5, 0.2, -1.1, 0.1, -0.9, 0];
   let p = 0;
-  let at: V3 = [0.14, 0.22, 0.1];
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < MOBILE_ARM_JOINTS.length; i++) {
+    const j = MOBILE_ARM_JOINTS[i]!;
     const w = 0.062 - i * 0.005;
-    const len = l[i]!;
+    const len = j.lengthM;
     p = mk.add({
-      name: `arm${i + 1}`,
+      name: j.name,
       parent: p,
-      at,
-      joint: axes[i]!,
-      turn: (t) => rest[i]! + 0.22 * Math.sin(t * 0.7 + i * 1.3),
+      at: j.at,
+      joint: j.axis,
+      turn: (t) => mobileArmCommand(t).angles[i]!,
       parts: [
-        ...(axes[i] === "y"
+        ...(j.axis === "y"
           ? [cyl(w * 1.04, 0.045, [0, 0.012, 0], "dark"), ring(w * 1.04, 0.004, [0, 0.036, 0], "glow"), bolts(w * 0.9, 0.0019, 10, [0, 0.0345 + 0.001, 0], "y")]
           : [
               cyl(w * 0.98, w * 2.2, [0, 0, 0], "dark", "z"),
@@ -2564,17 +2562,20 @@ function manipulator(idle: boolean): Body {
         ...(len > 0.09 ? [0.3, 0.7].map((f) => ({ ...ring(w * 0.78 + 0.0005, 0.0016, [0, 0.045 + f * (len - 0.057), 0], "dark"), fine: true })) : []),
       ],
     });
-    at = [0, len + 0.03, 0];
   }
-  // How far each finger's links lean out from upright: the gripper opens and closes twice in the arm's cycle.
-  const lean = (t: number) => (idle ? 0.2 : 0.24 - 0.24 * Math.cos(1.4 * t));
-  const reach = 0.026;
+  // How far each finger's links lean out from upright: driven by accepted gripper opening when supplied,
+  // otherwise opening and closing twice in the arm's cycle.
+  const lean = (t: number, motors?: MotorAngles) => mobileArmGripperLean(motors?.[MOBILE_ARM.gripperOpenMotor], t, idle);
+  const reach = MOBILE_ARM.gripperReachM;
   /** Where a pin at p on the housing carries the far end of its link. */
-  const swing = (p: V3, s: number, t: number): V3 => [p[0], p[1] + reach * Math.cos(lean(t)), p[2] + s * reach * Math.sin(lean(t))];
+  const swing = (p: V3, s: number, t: number, motors?: MotorAngles): V3 => {
+    const a = lean(t, motors);
+    return [p[0], p[1] + reach * Math.cos(a), p[2] + s * reach * Math.sin(a)];
+  };
   mk.add({
-    name: "gripper",
+    name: MOBILE_ARM.gripperLink,
     parent: p,
-    at,
+    at: MOBILE_ARM.gripperOffset,
     joint: "fixed",
     // A parallel gripper: its housing with dark end caps and a light line. Far off its fingers stand still. Close up
     // each finger rides on a parallelogram of links, an inner and an outer pair, that turn on pins in lugs on the
@@ -2590,7 +2591,7 @@ function manipulator(idle: boolean): Body {
           [0, 0.047, s * 0.03],
         ];
         const [inner, outer] = pins as [V3, V3];
-        const top = (t: number) => swing(inner, s, t);
+        const top = (t: number, motors?: MotorAngles) => swing(inner, s, t, motors);
         return [
           box([0.05, 0.03, 0.012], [0, 0.022, s * 0.049], "dark"),
           ...[box([0.026, 0.07, 0.014], [0, 0.075, s * 0.042], "steel"), box([0.018, 0.016, 0.01], [0, 0.102, s * 0.036], "steel"), box([0.022, 0.04, 0.006], [0, 0.088, s * 0.032], "rubber")].map(
@@ -2601,15 +2602,15 @@ function manipulator(idle: boolean): Body {
               box([0.009, 0.008, 0.008], [q[0], q[1] - 0.002, q[2]], "steel"),
               cyl(0.0022, 0.016, q, "steel", "x"),
               // Each link is a pair of plates, one either side of its lug.
-              ...[-1, 1].map((e): Part => ({ ...box([0.0015, reach, 0.006], q, "dark"), span: (t) => [add(q, [e * 0.006, 0, 0]), add(swing(q, s, t), [e * 0.006, 0, 0])] })),
+              ...[-1, 1].map((e): Part => ({ ...box([0.0015, reach, 0.006], q, "dark"), span: (t, m) => [add(q, [e * 0.006, 0, 0]), add(swing(q, s, t, m), [e * 0.006, 0, 0])] })),
             ]),
           ),
           ...fine([
             // The pins at the links' far ends, and the finger's block between them.
-            ...pins.map((q) => bar(0.0022, "steel", (t) => [add(swing(q, s, t), [-0.008, 0, 0]), add(swing(q, s, t), [0.008, 0, 0])])),
-            { ...box([0.009, 0.024, 0.008], [0, 0.073, s * 0.021], "steel"), span: (t: number) => [add(swing(inner, s, t), [0, 0, -s * 0.003]), add(swing(outer, s, t), [0, 0, s * 0.003])] as [V3, V3] },
-            { ...box([0.014, 0.039, 0.005], [0, 0.09, s * 0.012], "steel"), span: (t: number) => [add(top(t), [0, -0.003, 0]), add(top(t), [0, 0.036, 0])] as [V3, V3] },
-            { ...box([0.014, 0.026, 0.003], [0, 0.094, s * 0.008], "rubber"), span: (t: number) => [add(top(t), [0, 0.008, -s * 0.004]), add(top(t), [0, 0.034, -s * 0.004])] as [V3, V3] },
+            ...pins.map((q) => bar(0.0022, "steel", (t, m) => [add(swing(q, s, t, m), [-0.008, 0, 0]), add(swing(q, s, t, m), [0.008, 0, 0])])),
+            { ...box([0.009, 0.024, 0.008], [0, 0.073, s * 0.021], "steel"), span: (t: number, m?: MotorAngles) => [add(swing(inner, s, t, m), [0, 0, -s * 0.003]), add(swing(outer, s, t, m), [0, 0, s * 0.003])] as [V3, V3] },
+            { ...box([0.014, 0.039, 0.005], [0, 0.09, s * 0.012], "steel"), span: (t: number, m?: MotorAngles) => [add(top(t, m), [0, -0.003, 0]), add(top(t, m), [0, 0.036, 0])] as [V3, V3] },
+            { ...box([0.014, 0.026, 0.003], [0, 0.094, s * 0.008], "rubber"), span: (t: number, m?: MotorAngles) => [add(top(t, m), [0, 0.008, -s * 0.004]), add(top(t, m), [0, 0.034, -s * 0.004])] as [V3, V3] },
           ]),
         ];
       }),

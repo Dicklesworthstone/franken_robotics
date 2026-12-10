@@ -1,0 +1,134 @@
+import base64
+import copy
+import json
+import math
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+from tools.kitchen_demo import score_eye_trajectory as eye
+
+
+def recording():
+    rgb = base64.b64encode(bytes(eye.RGB_BYTES)).decode()
+    frames, labels = [], []
+    for i in range(16):
+        time, tick, t = i / 8, 4 * i, 2 + .128 * i
+        frames.append(dict(exposure_tick=tick, capture_time_s=time, sensor_speed_mps=1., rgb_base64=rgb))
+        labels.append(dict(robot_id="r", generation=2, world_build=1, t=t, x=0., y=0., yaw=0.,
+                           exposure_tick=tick, capture_time_s=time, through_tick=tick+200, reading_dt_s=.032,
+                           through_s=time+200/32, through_world_s=t+6.4, vx=0., vy=1., wz=0.,
+                           future=[[0., j*.1, 0.] for j in range(1, 65)]))
+    return dict(schema="frankenrobotics.kitchen.eye-trajectory.v1", robot_id="r", generation=2,
+                source=dict(generation=2), input=dict(format="rgb8-top-down-row-major-base64", width=256,
+                height=256, fps=8, frames=frames), world_safety=dict(source="frankensim-world",
+                frame="forward-left-yaw at each input exposure", trajectory_dt_s=.1, horizon_s=6.4,
+                camera_tick_dt_s=1/32, frames=labels), label=dict(origin=dict(exposure_tick=60,
+                capture_time_s=15/8, x_m=0., y_m=0., yaw_rad=0.)))
+
+
+def model(paths, mode):
+    return dict(model_mode="badas3", initialization={"mode": "pretrained"}, speed_source="sensor",
+                speed_mps=1., trajectory_dt_s=.1, trajectory_best_mode=mode, trajectory_xy=paths.tolist())
+
+
+class EyeTrajectoryTests(unittest.TestCase):
+    def test_hindsight_cannot_select_the_forecast_and_lateral_drift_is_scored(self):
+        _, speed, truth, twist, identity = eye.load_clip(recording())
+        self.assertEqual(identity["exposure_tick"], 60)
+        paths = np.tile(truth, (6, 1, 1))
+        paths[3, :, 0] += np.arange(1, 65)*.1
+        scores = eye.score(model(paths, 3), speed, truth, twist)
+        self.assertEqual(scores["selected_mode"], 3)
+        self.assertAlmostEqual(scores["selected_mean_displacement_error_m"], 3.25)
+        self.assertAlmostEqual(scores["selected_final_displacement_error_m"], 6.4)
+        self.assertEqual(scores["hindsight_min_mean_error_mode"], 0)
+        self.assertAlmostEqual(scores["hindsight_min_mean_displacement_error_m"], 0.)
+        self.assertAlmostEqual(scores["constant_body_twist_mean_displacement_error_m"], 0.)
+
+    def test_constant_body_twist_turns_forward_left_and_in_place(self):
+        t = np.arange(1, 65)*.1
+        for vx, vy, w in ((.5,-.3,-1.), (0.,0.,2.)):
+            truth = np.column_stack(((np.sin(w*t)*vx - (1-np.cos(w*t))*vy) / w,
+                                     ((1-np.cos(w*t))*vx + np.sin(w*t)*vy) / w))
+            result = model(np.zeros((6,64,2)), 5)
+            out = eye.score(result, 1., truth, (vx,vy,w))
+            self.assertLess(out["constant_body_twist_final_displacement_error_m"], 1e-10)
+            self.assertLess(out["constant_body_twist_mean_displacement_error_m"], 1e-10)
+
+    def test_infer_receives_only_pixels_and_final_odometry(self):
+        a = recording()
+        b = copy.deepcopy(a)
+        b["world_safety"]["frames"][-1]["future"][-1] = [-10., 15., 2.]
+        payloads = []
+        for row in (a, b):
+            pixels, speed, *_ = eye.load_clip(row)
+            proc, client = Mock(), Mock()
+            proc.return_value = {"pixel_values_videos": Mock(numpy=lambda: pixels)}
+            client.stage_array.return_value = {"name": "eye.npy"}
+            eye.forecast(client, proc, pixels, speed, "eye")
+            self.assertEqual(proc.call_args.args, (pixels,))
+            client.stage_array.assert_called_once_with("eye.npy", pixels)
+            request = client.request.call_args.kwargs
+            self.assertEqual(request["params"], {"init":"pretrained","init_seed":"0","seed":"1","tap_layers":[],
+                                                 "sensor_speed_mps":1.})
+            self.assertEqual(request["inputs"], [{"name":"eye.npy"}])
+            payloads.append((pixels, request))
+        np.testing.assert_array_equal(payloads[0][0], payloads[1][0])
+        self.assertEqual(payloads[0][1], payloads[1][1])
+
+    def test_mismatched_exposures_native_clock_and_bad_odometry_are_rejected(self):
+        mutations = [
+            (("world_safety","frames",0,"robot_id"), "other"),
+            (("world_safety","frames",4,"generation"), 1),
+            (("world_safety","frames",2,"world_build"), 2),
+            (("input","frames",3,"exposure_tick"), 13),
+            (("world_safety","frames",15,"through_world_s"), 7.),
+            (("world_safety","frames",7,"through_tick"), 229),
+            (("world_safety","frames",15,"future"), [[0,0,0]]*63),
+            (("input","frames",9,"rgb_base64"), "AA=="),
+            (("input","frames",8,"sensor_speed_mps"), .2),
+            (("label","origin","yaw_rad"), .3),
+            (("world_safety","trajectory_dt_s"), .125),
+        ]
+        for path, value in mutations:
+            with self.subTest(path=path):
+                row = recording()
+                parent = row
+                for key in path[:-1]:
+                    parent = parent[key]
+                parent[path[-1]] = value
+                with self.assertRaises(ValueError):
+                    eye.load_clip(row)
+
+    def test_native_head_refuses_wrong_mode_rate_shape_and_initialization(self):
+        truth = np.zeros((64, 2))
+        for key, value in [("trajectory_dt_s", .125), ("trajectory_best_mode", True), ("trajectory_best_mode", 6),
+                           ("trajectory_xy", [[[0.,0.]]*63]*6), ("speed_source", "model"),
+                           ("initialization", {"mode":"random"}), ("trajectory_xy", [[[math.nan,0.]]*64]*6)]:
+            result = model(np.zeros((6,64,2)), 3)
+            result[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                eye.score(result, 1., truth, (1.,0.,0.))
+
+    def test_jsonl_stream_limits_invalid_lines_and_empty_input(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "eyes.jsonl"
+            path.write_text(json.dumps(recording())+"\n{}\n")
+            it = eye.rows([path])
+            self.assertEqual(next(it)[0].shape, (16,256,256,3))
+            with self.assertRaisesRegex(ValueError, "eyes.jsonl:2"):
+                next(it)
+            with patch.object(eye, "MAX_ROW", 64), self.assertRaisesRegex(ValueError, "eyes.jsonl:1"):
+                next(eye.rows([path]))
+            with patch.object(eye, "MAX_CLIPS", 1):
+                it = eye.rows([path])
+                next(it)
+                with self.assertRaisesRegex(ValueError, "batch exceeds"):
+                    next(it)
+            path.write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, "empty"):
+                next(eye.rows([path]))

@@ -1,0 +1,208 @@
+"""Score a BADAS3 robot-eye forecast against subsequent accepted kitchen motion."""
+
+import argparse
+import base64
+import hashlib
+import itertools
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/workers"))
+from nexar_wm_client import ClientError, WorkerClient
+from nexar_wm_interventions import _bad_constant, _json_object
+from nexar_wm_paired_replay import scalar
+
+RGB_BYTES = 256 * 256 * 3
+MAX_ROW = 6 * 1024**2
+MAX_CLIPS = 32
+STEPS = 64
+DT = 0.1
+HORIZON = STEPS * DT
+
+
+class Clip(NamedTuple):
+    pixels: np.ndarray
+    speed: float
+    actual_xy: np.ndarray
+    twist: tuple
+    identity: dict
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def integer(value):
+    require(type(value) is int and 0 <= value <= 2**53 - 1, "expected a nonnegative integer")
+    return value
+
+
+def close(left, right, tolerance=1e-7):
+    return math.isclose(scalar(left), scalar(right), abs_tol=tolerance, rel_tol=0)
+
+
+def finite_array(values, shape):
+    array = np.asarray(values, dtype=object)
+    require(array.shape == shape and all(type(v) in (int, float) and math.isfinite(v) for v in array.flat),
+            f"expected finite numbers with shape {shape}")
+    return array.astype(np.float64)
+
+
+def load_clip(row):
+    require(row["schema"] == "frankenrobotics.kitchen.eye-trajectory.v1", "unknown recorder schema")
+    robot, generation = row["robot_id"], integer(row["generation"])
+    require(isinstance(robot, str) and robot.strip() and len(robot) <= 128, "invalid robot identity")
+    source, video, world = row["source"], row["input"], row["world_safety"]
+    require(integer(source["generation"]) == generation and world["source"] == "frankensim-world"
+            and world["frame"] == "forward-left-yaw at each input exposure", "wrong camera or native path frame")
+    require(video["format"] == "rgb8-top-down-row-major-base64" and
+            (video["width"], video["height"], video["fps"]) == (256, 256, 8), "expected 256x256 RGB at 8 Hz")
+    require(close(world["trajectory_dt_s"], DT) and close(world["horizon_s"], HORIZON) and
+            close(world["camera_tick_dt_s"], 1/32), "wrong native horizon or capture clock")
+    frames, labels = video["frames"], world["frames"]
+    require(isinstance(frames, list) and isinstance(labels, list) and len(frames) == len(labels) == 16,
+            "expected 16 matched RGB and world exposures")
+    pixels = np.empty((16, 256, 256, 3), dtype=np.uint8)
+    physics = source.get("world_physics")
+    if physics is not None or "fixture_geometry" in world or "world_thread" in world:
+        require(isinstance(physics, dict) and physics.get("solver") == "frankensim-world" and
+                physics.get("thread") == world.get("world_thread") == "page" and
+                physics.get("fixture_geometry") == world.get("fixture_geometry") in ("cad-twins", "fixture-boxes"),
+                "camera and world physics provenance differ")
+    previous = None
+    for index, (frame, label) in enumerate(zip(frames, labels)):
+        tick, time = integer(frame["exposure_tick"]), scalar(frame["capture_time_s"])
+        build = integer(label["world_build"])
+        native_time, native_step = scalar(label["t"]), scalar(label["reading_dt_s"])
+        require(label["robot_id"] == robot and integer(label["generation"]) == generation and
+                integer(label["exposure_tick"]) == tick and close(label["capture_time_s"], time) and
+                build > 0 and time >= 0 and native_time >= 0, "mismatched robot, generation, tick, time or world")
+        if physics is not None:
+            require(label.get("fixture_geometry") == world["fixture_geometry"], "fixture geometry changed")
+        require(abs(native_step - 1/32) <= .002000001, "unsupported native mechanics step")
+        if previous is not None:
+            old_tick, old_time, old_native, old_build = previous
+            require(tick == old_tick + 4 and close(time - old_time, .125) and build == old_build and
+                    close(native_time - old_native, 4 * native_step), "discontinuous camera or native world")
+        delta_ticks = integer(label["through_tick"]) - tick
+        elapsed = scalar(label["through_world_s"]) - native_time
+        require(HORIZON - 1e-9 <= elapsed < HORIZON + native_step - 1e-9 and
+                close(elapsed, delta_ticks * native_step) and close(scalar(label["through_s"]) - time, delta_ticks/32),
+                "incomplete or misaligned native future")
+        truth = finite_array(label["future"], (STEPS, 3))
+        twist = tuple(scalar(label[key]) for key in ("vx", "vy", "wz"))
+        speed = scalar(frame["sensor_speed_mps"])
+        require(speed >= 0 and close(speed, math.hypot(*twist[:2]), 1e-6), "exposure odometry mismatch")
+        rgb = frame["rgb_base64"]
+        require(isinstance(rgb, str) and len(rgb) == RGB_BYTES * 4 // 3, "truncated RGB exposure")
+        data = base64.b64decode(rgb, validate=True)
+        require(len(data) == RGB_BYTES, "truncated RGB exposure")
+        pixels[index] = np.frombuffer(data, dtype=np.uint8).reshape(256, 256, 3)
+        previous = tick, time, native_time, build
+    origin = row["label"]["origin"]
+    require(integer(origin["exposure_tick"]) == tick and close(origin["capture_time_s"], time) and
+            all(close(origin[a], label[b]) for a, b in (("x_m", "x"), ("y_m", "y"), ("yaw_rad", "yaw"))),
+            "label origin differs from the final camera exposure")
+    identity = dict(robot_id=robot, generation=generation, world_build=build, exposure_tick=tick,
+                    capture_time_s=time, native_time_s=native_time)
+    return Clip(pixels, speed, truth[:, :2], twist, identity)
+
+
+def forecast(client, processor, pixels, speed, key):
+    """The checkpoint receives the RGB input window and its latest measured speed."""
+    tensor = processor(pixels, return_tensors="pt")["pixel_values_videos"].numpy()
+    return client.request("infer", key, inputs=[client.stage_array(key + ".npy", tensor)],
+                          params={"init": "pretrained", "init_seed": "0", "seed": "1",
+                                  "tap_layers": [], "sensor_speed_mps": speed},
+                          output_quota_bytes=4 * 1024**2)
+
+
+def score(result, speed, truth, twist):
+    require(result["model_mode"] == "badas3" and result["initialization"] == {"mode": "pretrained"}
+            and result["speed_source"] == "sensor" and close(result["speed_mps"], speed, 1e-6)
+            and close(result["trajectory_dt_s"], DT), "expected pretrained BADAS3 at native rate with measured speed")
+    mode = integer(result["trajectory_best_mode"])
+    paths = finite_array(result["trajectory_xy"], (6, STEPS, 2))
+    require(mode < len(paths), "invalid selected native mode")
+    errors = np.linalg.norm(paths - truth, axis=2)
+    means = errors.mean(axis=1)
+    oracle = int(np.argmin(means))
+    vx, vy, wz = twist
+    t = np.arange(1, STEPS + 1) * DT
+    # Integrals of cos(wt) and sin(wt), including their zero-angular-speed limits.
+    si = t * np.sinc(wz * t / np.pi)
+    co = .5 * wz * t**2 * np.sinc(.5 * wz * t / np.pi)**2
+    baseline = np.column_stack((si * vx - co * vy, co * vx + si * vy))
+    baseline_errors = np.linalg.norm(baseline - truth, axis=1)
+    return dict(native_horizon_s=HORIZON, trajectory_dt_s=DT, sensor_speed_mps=speed, selected_mode=mode,
+                selected_mean_displacement_error_m=float(means[mode]), selected_final_displacement_error_m=float(errors[mode, -1]),
+                hindsight_min_mean_error_mode=oracle, hindsight_min_mean_displacement_error_m=float(means[oracle]),
+                constant_body_twist_mean_displacement_error_m=float(baseline_errors.mean()),
+                constant_body_twist_final_displacement_error_m=float(baseline_errors[-1]),
+                actual_endpoint_forward_left_m=truth[-1].tolist(), predicted_endpoint_forward_left_m=paths[mode, -1].tolist())
+
+
+def rows(paths):
+    count = 0
+    for path in paths:
+        require(path.is_file(), f"expected a regular JSONL file: {path}")
+        with path.open("rb") as handle:
+            for line_no, line in enumerate(iter(lambda: handle.readline(MAX_ROW + 1), b""), start=1):
+                try:
+                    count += 1
+                    require(count <= MAX_CLIPS and len(line) <= MAX_ROW, "batch exceeds 32 clips or row exceeds 6 MiB")
+                    clip = load_clip(json.loads(line, object_pairs_hook=_json_object, parse_constant=_bad_constant))
+                    clip.identity["record_sha256"] = hashlib.sha256(line).hexdigest()
+                    yield clip
+                except (TypeError, KeyError, ValueError, OverflowError, RecursionError) as exc:
+                    raise ValueError(f"{path}:{line_no}: {exc}") from exc
+            require(handle.tell() > 0, f"empty recording: {path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""From the repository root, record a running kitchen eye (see web/README.md):
+  node tools/kitchen_demo/capture_eye_trajectory.mjs --world-safety --robot-id optimus-01 --out eye.jsonl
+Use the Python environment with numpy, PyTorch and BADAS3 installed:
+  python tools/kitchen_demo/score_eye_trajectory.py --model-dir /path/to/badas3-3.10.0 --device mps eye.jsonl
+Writes one JSON score per clip (up to 32 per invocation, 6 MiB per JSONL row).
+Selected-mode mean/final Euclidean XY error uses all 64 native 0.1 s intervals in
+the final exposure's forward/left frame. The hindsight mode minimizes mean error
+using the observed future. Constant body twist uses the final measured forward,
+left and angular velocities. Only the sixteen RGBs and measured speed enter BADAS.""")
+    parser.add_argument("recordings", type=Path, nargs="+", help="kitchen --world-safety JSONL files")
+    parser.add_argument("--model-dir", type=Path, required=True, help="local released BADAS3 checkpoint directory")
+    parser.add_argument("--scratch-dir", type=Path, help="existing parent for temporary worker tensors")
+    parser.add_argument("--device", default="cpu", help="cpu, mps or cuda[:N]")
+    args = parser.parse_args()
+    try:
+        stream = rows(args.recordings)
+        clips = itertools.chain((next(stream),), stream)
+        from badas3 import BADAS3Config, BADAS3VideoProcessor
+        processor = BADAS3VideoProcessor(config=BADAS3Config.from_pretrained(str(args.model_dir), local_files_only=True))
+        digest = hashlib.sha256()
+        with (args.model_dir / "model.safetensors").open("rb") as weights:
+            for chunk in iter(lambda: weights.read(4 * 1024**2), b""):
+                digest.update(chunk)
+        checkpoint = digest.hexdigest()
+        with tempfile.TemporaryDirectory(dir=args.scratch_dir, prefix="kitchen-eye-score-") as private:
+            with WorkerClient(model_dir=args.model_dir, scratch_dir=private, device=args.device, timeout_s=120) as client:
+                client.request("describe", "model")
+                for i, clip in enumerate(clips):
+                    result = forecast(client, processor, clip.pixels, clip.speed, f"eye{i}")
+                    metrics = score(result, clip.speed, clip.actual_xy, clip.twist)
+                    print(json.dumps({**clip.identity, "checkpoint_sha256": checkpoint, **metrics}, allow_nan=False),
+                          flush=True)
+    except (OSError, ImportError, ValueError, TypeError, KeyError, ClientError) as exc:
+        parser.exit(1, f"score_eye_trajectory: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

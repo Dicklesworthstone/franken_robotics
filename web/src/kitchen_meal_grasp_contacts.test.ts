@@ -100,6 +100,62 @@ test("the P50 carries the bean tray on its own knob with the working forearm out
   expect(solidGap(arm,oldArm,originalStrut,identity).gap).toBeCloseTo(-.00880464,7);
 });
 
+test("turning the P95 wrist on the pantry withdrawal retains both pads on the bean knob", () => {
+  // These are the fourth and fifth loaded frames at 30 Hz, just after lifting from the pantry.
+  const worker = "chef-line", id = "beans", link = "hand_R", yaw = Math.PI / 2;
+  const from: RigidPose = {p: [11.323401501, 2.058174735, .974595046],
+    q: [.049979136, -.462429761, .856631764, -.223255061]};
+  const to: RigidPose = {p: [11.322146273, 2.017368163, .979288758],
+    q: [.070290078, -.442977010, .871024314, -.200367956]};
+  const prior = planarPose(11.1095, 2.382966720, yaw, .796651892);
+  const old = planarPose(11.1095, 2.342511353, yaw, .799069379);
+  const pinch = {from: planarPose(11.251248547, 2.153752578, yaw, .951064471),
+    to: planarPose(11.251248547, 2.113297211, yaw, .953481957)};
+  const root = planarPose(11.249689136, 1.740726704, yaw);
+  const rig = handModel("p95").bones.filter(bone => bone.name.endsWith("_R"));
+  const digits = (hand: RigidPose) => {
+    const poses: Record<string, RigidPose> = {[link]: hand};
+    for (const b of rig) if (b.name !== link) {
+      poses[b.name] = composePose(poses[b.parent]!, {p: b.origin, q: b.angles.tool!});
+    }
+    return poses;
+  };
+  const start = digits(from), end = digits(to), fleet = new KitchenCadFleet();
+  const mesh = props.cargo.get(id)!.clone(true);
+  mesh.position.set(prior.p[0], prior.p[2], -prior.p[1]);
+  mesh.rotation.set(0, yaw, 0);
+  mesh.updateMatrixWorld(true);
+  const contacts = new ServiceContacts(new Group()), world = contacts.world;
+  world.registerAgent({id: worker, kind: "human", links: rig.map(b => ({
+    id: b.name, shapes: [{kind: "hull", points: b.vertices}],
+  }))});
+  contacts["staffPresets"].set(worker, "p95");
+  const intent = new Map([[worker, id]]);
+  contacts["props"]([{id, mesh, holder: null}], [], intent, fleet);
+  const knob = contacts.grasp.handleOf(id, "staff")[0]!;
+  const knobShape = visibleSolids(mesh)[knob]!;
+  const thumb = rig.find(b => b.name === "thumb_02_R")!;
+  const tip: SolidShape = {kind: "hull", points: thumb.vertices};
+  // Moving the steel with just the pinch socket and body yaw lifts it off the thumb.
+  expect(solidGap(tip, start[thumb.name]!, knobShape, prior).gap).toBeCloseTo(-.000112476, 7);
+  expect(solidGap(tip, end[thumb.name]!, knobShape, old).gap).toBeCloseTo(.000027904, 7);
+  world.setAgentPose(worker, root, start);
+  expect(contacts.grasp.opposedPinch(worker, id, fleet)).toBe(true);
+  const proposal: AgentProposal = {id: worker, root: {from: root, to: root},
+    links: Object.fromEntries(rig.map(b => [b.name, {from: start[b.name]!, to: end[b.name]!}]))};
+  contacts["nextGrips"].set(worker, pinch);
+  contacts["props"]([{id, mesh, holder: worker}], [proposal], intent, fleet);
+  const admitted = world.resolve([proposal]).agents.get(worker)!;
+  expect(admitted.fraction).toBe(1);
+  expect(admitted.carried[id]!.q).toEqual(prior.q);
+  const pads = contacts.grasp.pinchWitnesses(worker, id, fleet, 0)!;
+  for (const pad of [pads.thumb, pads.index]) {
+    expect(pad.b.shape).toBe(knob);
+    expect(pad.gap_m).toBeLessThan(0);
+    expect(pad.gap_m).toBeGreaterThan(-PAD_GIVE_M);
+  }
+});
+
 test("the handle takes load only when both opposed linings touch the steel", () => {
   const world = new SpatialContactWorld({skin_m: .0015});
   const grasp = new GraspContacts(world, SERVICE_GRASP);

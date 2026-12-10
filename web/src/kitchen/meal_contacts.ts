@@ -28,6 +28,8 @@ import {
   SpatialContactWorld,
   staffAgentDef,
   staffProposal,
+  transformPoint,
+  type Vec3,
   vesselAgentDef,
 } from "./spatial_contacts";
 
@@ -53,6 +55,7 @@ interface PlacedProp {
   variant?: string;
   holder: string | null;
   offset?: RigidPose;
+  knob?: {onTray: Vec3; inHand: Vec3};
   pose: RigidPose;
   motion?: LinkMotion;
   releaseBearing?: () => void;
@@ -351,14 +354,26 @@ export class ServiceContacts {
         if (placed.holder || changed) this.world.detachVessel(p.id, current);
         placed.holder = null;
         placed.offset = undefined;
+        placed.knob = undefined;
         placed.motion = undefined;
         placed.pose = current;
         continue;
       }
       const proposal = proposals.find((q) => q.id === p.holder), grip = this.nextGrips.get(p.holder);
       if (!proposal || !grip) continue;
+      const hand = proposal.links.hand_R;
       if (placed.holder !== p.holder || !placed.offset) {
         placed.offset = composePose(invertPose(grip.from), placed.pose);
+        placed.knob = undefined;
+        if (p.id === "beans" && hand && this.staffPresets.has(p.holder)) {
+          const anchor = p.mesh.getObjectByName("meal_grip_cook");
+          if (anchor) {
+            const local = p.mesh.worldToLocal(anchor.getWorldPosition(new Vector3()));
+            const onTray: Vec3 = [local.x, -local.z, local.y];
+            const inHand = transformPoint(invertPose(hand.from), transformPoint(placed.pose, onTray));
+            placed.knob = {onTray, inHand};
+          }
+        }
         placed.holder = p.holder;
       }
       const fraction = scale?.get(p.holder) ?? 1;
@@ -375,6 +390,13 @@ export class ServiceContacts {
       // and the arm-dog stood with it for the rest of the shift.
       if (!commanded && this.worldCarriers.has(p.holder)) placed.pose = composePose(grip.from, placed.offset);
       const motion = { from: placed.pose, to: commanded ?? composePose(grip.to, placed.offset) };
+      if (!commanded && placed.knob && hand) {
+        // The cook keeps the food level while the wrist rotates around the round knob.
+        // Its measured centre must travel with the pads throughout the swept step.
+        const held = transformPoint(hand.to, placed.knob.inHand);
+        const nominal = transformPoint(motion.to, placed.knob.onTray);
+        for (const axis of [0, 1, 2] as const) motion.to.p[axis] += held[axis] - nominal[axis];
+      }
       placed.motion = motion;
       const carried = proposal.carried ??= {};
       const wrist = grip.rigidLink && proposal.links[grip.rigidLink];

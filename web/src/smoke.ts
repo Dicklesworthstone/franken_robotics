@@ -25,6 +25,39 @@ const watch = (page: Page) => {
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
 try {
+  // Hold the real 3D module while a visitor picks a robot from the static catalog.
+  const cold = watch(await browser.newPage({ baseURL: base }));
+  let releaseStage!: () => void;
+  const stageGate = new Promise<void>(resolve => { releaseStage = resolve; });
+  const stageChunk = (url: URL) => /^\/assets\/stage-[^/]+\.js$/.test(url.pathname);
+  await cold.route(stageChunk, async route => { await stageGate; await route.continue(); });
+  try {
+    const requested = cold.waitForRequest(request => stageChunk(new URL(request.url())));
+    await cold.goto("/", { waitUntil: "domcontentloaded" });
+    const picker = cold.locator("#fig-stage");
+    await picker.scrollIntoViewIfNeeded();
+    await requested;
+    const g1 = picker.locator('button[data-robot-id="g1"]');
+    await g1.click();
+    assert.equal(await picker.getAttribute("data-ready"), null);
+    const selected = picker.getByRole("radio", { checked: true });
+    const link = picker.locator("[data-kitchen-link]");
+    assert.equal(await selected.getAttribute("data-robot-id"), "g1");
+    assert.equal(await link.getAttribute("href"), "/kitchen/?robot=g1");
+    await g1.press("ArrowLeft");
+    const previous = await selected.getAttribute("data-robot-id");
+    assert(previous && previous !== "g1");
+    assert.equal(await link.getAttribute("href"), `/kitchen/?robot=${previous}`);
+    await selected.press("ArrowRight");
+    releaseStage();
+    await cold.locator("#fig-stage[data-ready]").waitFor();
+    assert.equal(await selected.getAttribute("data-robot-id"), "g1");
+    assert.equal(await link.getAttribute("href"), "/kitchen/?robot=g1");
+    assert.equal(await picker.locator("[data-links]").textContent(), String(await picker.locator("[data-rows] tr").count()));
+  } finally {
+    releaseStage();
+    await cold.close();
+  }
   const page = watch(await browser.newPage({ baseURL: base, viewport: { width: 1440, height: 900 } }));
 
   /* The hero: live, and its count follows the place. */

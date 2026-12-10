@@ -102,7 +102,12 @@ const page = (o: Omit<Shell, "version">) =>
   emit(`${o.path}index.html`, shell({ ...o, version: asset }));
 const round = (v: number) => (Math.round(v / 1000) * 1000).toLocaleString("en-US");
 // The class is set before the first paint, so that content waits for its entrance only where scripts run.
-const js = `<script>document.documentElement.classList.add("js")</script>`;
+const picker = await Bun.build({
+  entrypoints: [join(root, "src/client/stage-picker.ts")], target: "browser", format: "iife", minify: true,
+});
+if (!picker.success) throw new AggregateError(picker.logs, "The catalog controls did not bundle");
+const pickerScript = (await picker.outputs[0]!.text()).replace(/<\/script/gi, "<\\/script");
+const js = `<script>document.documentElement.classList.add("js");${pickerScript}</script>`;
 page({
   path: "/",
   share: share("home", ""),

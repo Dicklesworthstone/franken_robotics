@@ -19,9 +19,8 @@ import {
   Vector3,
   type BufferGeometry,
 } from "three";
-import { $, $$, clamp, fit, loop, mix, reduced, smooth } from "./lib";
+import { $, clamp, fit, loop, mix, reduced, smooth } from "./lib";
 import { envelope, ownPlace, placed, treads, type Envelope } from "./envelope";
-import { roster } from "./archetypes";
 import { makers, type Body, type Link, type Mat, type Part } from "./bodies";
 import { lit, materials, merged, meshesFor, meshesReady, renderer, solid } from "./three-kit";
 
@@ -65,30 +64,11 @@ function fadeTexture() {
 }
 
 function mountPicker(root: HTMLElement, show?: (body: Body) => void) {
-  const buttons = $$<HTMLButtonElement>(root, ".stage-list button");
-  const kitchen = $<HTMLAnchorElement>(root, "[data-kitchen-link]");
-  let picked = -1;
-  const pick = (i: number, focus = false) => {
-    picked = i;
-    const a = roster[i]!;
-    const body = makers[a.id]!();
-    const button = buttons[i]!;
-    for (const [j, choice] of buttons.entries()) {
-      choice.setAttribute("aria-checked", String(i === j));
-      choice.tabIndex = i === j ? 0 : -1;
-    }
-    const list = button.parentElement!;
-    if (list.scrollWidth > list.clientWidth)
-      list.scrollTo({ left: button.offsetLeft - list.clientWidth / 2 + 80, behavior: reduced ? "auto" : "smooth" });
-    if (focus) button.focus({ preventScroll: true });
-    kitchen.href = `/kitchen/?robot=${encodeURIComponent(a.id)}`;
-    kitchen.setAttribute("aria-label", `Try in kitchen with ${a.name}`);
-    $(root, "[data-no]").textContent = `Body ${i + 1} of ${roster.length}`;
-    $(root, "[data-name]").textContent = a.name;
-    $(root, "[data-layout]").textContent = a.layout;
-    $(root, "[data-tests]").textContent = a.tests;
-    $(root, "[data-dof]").textContent = String(a.dof);
-    $(root, "[data-sym]").textContent = a.symmetry;
+  let picked: Body;
+  const pick = () => {
+    const id = $<HTMLButtonElement>(root, '.stage-list [aria-checked="true"]').dataset.robotId!;
+    const body = makers[id]!();
+    picked = body;
     $(root, "[data-links]").textContent = String(body.links.length);
     const num = (v: number) => (Math.abs(v) < 5e-4 ? "0" : v.toFixed(3).replace("-", "−"));
     $(root, "[data-rows]").innerHTML = body.links
@@ -103,20 +83,12 @@ function mountPicker(root: HTMLElement, show?: (body: Body) => void) {
     // meanwhile; if they cannot load, it is shown with their boxes.
     if (meshesReady(body)) show?.(body);
     else {
-      const then = () => picked === i && show?.(body);
+      const then = () => picked === body && show?.(body);
       void meshesFor(body).then(then, then);
     }
   };
-  for (const [i, button] of buttons.entries()) {
-    button.addEventListener("click", () => pick(i));
-    button.addEventListener("keydown", (e) => {
-      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-      if (!step) return;
-      e.preventDefault();
-      pick((i + step + buttons.length) % buttons.length, true);
-    });
-  }
-  pick(0);
+  root.addEventListener("stage-selection", pick);
+  pick();
 }
 
 export default function mount(root: HTMLElement) {
@@ -189,6 +161,7 @@ export default function mount(root: HTMLElement) {
 
   const build = (selectedBody: Body) => {
     if (rootNode) scene.remove(rootNode);
+    else size = selectedBody.size;
     for (const geo of made) geo.dispose();
     made = [];
     body = selectedBody;
@@ -348,6 +321,7 @@ export default function mount(root: HTMLElement) {
     view.poke();
   };
   const draw = (dt: number, now: number) => {
+    if (!rootNode) return; // The first selected body may still be fetching its CAD.
     if (view.running) clock += dt;
     const open = reduced ? 1 : clamp((now - born) / 900, 0, 1);
     pose(clock, open);
@@ -513,5 +487,4 @@ export default function mount(root: HTMLElement) {
     build(selectedBody);
     view.poke();
   });
-  size = body!.size;
 }

@@ -580,6 +580,34 @@ test("the supported knife rack clears the recorded approaches of the washed prod
   cell.dispose();
 }, 65_000);
 
+test("the original P50 reach for the washed pan stops its ring finger at the rinse paddle", () => {
+  // At 30 Hz the cold-storage shift proposed this link motion after the wash had finished.
+  const from: RigidPose = {p: [2.414061853, 18.882624162, 1.082013057],
+    q: [.670349542, -.118626782, .293736206, -.671027734]};
+  const to: RigidPose = {p: [2.427899077, 18.905075142, 1.073958545],
+    q: [.670501208, -.109826352, .325063975, -.657799144]};
+  const link = "ring_02_R", worker = "chef-prep", sprayer = "rinse-sprayer";
+  const finger: SolidShape = {kind: "hull", points: handModel("p50").bones.find(b => b.name === link)!.vertices};
+  const solids = visibleSolids(props.rinse.trigger), paddle = planarPose(2.387, 18.907, Math.PI / 2, 1.059);
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent({id: worker, kind: "human", links: [{id: link, shapes: [finger]}]});
+  world.registerAgent(vesselAgentDef(sprayer, [0, 0, 0], solids));
+  world.setAgentPose(worker, from, {[link]: from});
+  world.setAgentPose(sprayer, paddle);
+  const stationary = {from: paddle, to: paddle};
+  const result = world.resolve([
+    {id: worker, root: {from, to: from}, links: {[link]: {from, to}}},
+    {id: sprayer, root: stationary, links: {body: stationary}},
+  ]).agents.get(worker)!;
+  expect(result.fraction).toBe(0);
+  const strike = result.contacts.find(c => c.a.link === link && c.b.agent === sprayer && c.b.shape === 1)!;
+  expect(strike.gap_m).toBeCloseTo(.000612717, 7);
+  // Both endpoints clear the paddle. The ring crosses it between them.
+  expect(solidGap(finger, to, solids[1]!, paddle).gap).toBeGreaterThan(.011);
+  const swept = interpolatePose({from, to}, .2);
+  expect(solidGap(finger, swept, solids[1]!, paddle).gap).toBeCloseTo(-.000142873, 7);
+});
+
 test("the P50 fingertip cannot sweep through the seated tray's welded cook bail", () => {
   // A low transfer from the right-hand rail trapped the middle fingertip on this
   // bail. These are the unaccepted 30 Hz hand proposal and the actually seated tray.

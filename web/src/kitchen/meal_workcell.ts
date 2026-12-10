@@ -787,6 +787,10 @@ export class MealWorkcell {
       if (cargo !== "side-pan" || lot.at !== "combi" && lot.at !== "warmer") {
         carry.y += worker.role === "arm-dog" ? 0.17 : 0.065;
       }
+      // Keep the lifted pan ahead of the body while stepping away from the sink.
+      const backWithLoad = cargo === "produce" && lot.at === "sink" && worker.role === "cook" ||
+        worker.archetype === "optimus" && ((cargo === "produce" && (lot.at === "cooler" || lot.at === "sink")) ||
+          (cargo === "pasta-pan" && lot.at === "pasta"));
       motion = {
         job: assignment.id,
         source: lot.at,
@@ -794,9 +798,7 @@ export class MealWorkcell {
         yaw,
         // Lift off the shelf, drainboard or grate first, then back out with the
         // opposed grip. Pulling the loaded wrist in folds the elbow into the shoulder cover.
-        steps: worker.archetype === "optimus" &&
-          ((cargo === "produce" && (lot.at === "cooler" || lot.at === "sink")) ||
-           (cargo === "pasta-pan" && lot.at === "pasta")) ? [lift] : [lift, clear, carry],
+        steps: backWithLoad ? [lift] : [lift, clear, carry],
         index: 0,
         cleared: false,
       };
@@ -1338,7 +1340,8 @@ export class MealWorkcell {
         // Keep the open working hand above the dish table until the cook has
         // backed out. Starting the arm swing here lowers the ring finger into steel.
         const leavingSink = release.station === "sink" && release.object === "produce";
-        const hand = release.leftTarget ? "both" : release.station === "dish-return" || leavingSink ? "right" : undefined;
+        const leavingBoard = release.station === "board" && release.object === "produce";
+        const hand = release.leftTarget ? "both" : release.station === "dish-return" || leavingSink || leavingBoard ? "right" : undefined;
         this.crew.dispatch({
           staff_id: worker.id,
           seq: ++this.commandSeq,
@@ -1450,6 +1453,7 @@ export class MealWorkcell {
     const near = assignment && priorDock &&
       Math.hypot(worker.position[0] - priorDock[0], worker.position[1] - priorDock[1]) < 0.10;
     const cook = worker.role === "cook" ? this.people.find((p) => p.staff_id === worker.id) : undefined;
+    const washedPanPickup = cook && assignment?.id === "board" && this.sinkPickup(assignment);
     const loadMotion = this.withdrawals.get(worker.id);
     const pastaHotel = worker.archetype === "optimus" && assignment?.id === "pasta-pass";
     if (pastaHotel && assignment.phase === "deliver" && loadMotion?.cleared && !loadMotion.placingOnPass && near &&
@@ -1686,6 +1690,9 @@ export class MealWorkcell {
         ? (hand === 1 ? 0.14 : -0.14)
         : cook && ovenCargo === "broccoli-stock"
         ? -CHEST_CARRY_RIGHT_M * this.crew.rig(cook.preset).profile.scale
+        // Keep the right shoulder behind the knob so the forearm stays beside the paddle.
+        : washedPanPickup
+        ? -this.crew.rig(cook.preset).profile.breadth / 2
         : emptyTrayPickup ? VEGETABLE_POUR_COOK_STANCE.shoulderM
         : worker.role === "cook" && assignment.phase === "deliver"
         ? pour ? VEGETABLE_POUR_COOK_STANCE.shoulderM : -0.16
@@ -2078,7 +2085,10 @@ export class MealWorkcell {
         // descent drives a finger into the steel before the thumb can seat.
         const id = b.cargo(assignment.id)!;
         const tray = this.props.cargo.get(id)!;
-        const out = id === "beans" ? beanHandleOut.clone() : new Vector3(-.22,.28,.94);
+        // The sink paddle sits on the far side of the fitted knob. Feed it
+        // between the thumb and index from the aisle, rising 15 degrees.
+        const out = id === "beans" ? beanHandleOut.clone() : washedPanPickup
+          ? new Vector3(-1, -Math.tan(Math.PI / 12), 0) : new Vector3(-.22,.28,.94);
         out.normalize().applyQuaternion(tray.getWorldQuaternion(new Quaternion()));
         if (stage.step === 0) {
           // Raise the empty hand in the aisle first, before reaching over the board or rack.
@@ -2120,13 +2130,15 @@ export class MealWorkcell {
           const carton = tool?.toolId === "macaroni-carton" && !tool.held;
           // Lift a side-held bin without drawing its rear edge across the cook's chest.
           // The loaded pinch already cleared the real steel during the approach.
-          const loadedReach = cook && (pour || assignment?.station === "dish-return") && produceCarry?.side_grip
+          const boardSetdown = assignment?.id === "board" && assignment.phase === "deliver";
+          const loadedReach = cook && (pour || boardSetdown || assignment?.station === "dish-return") && produceCarry?.side_grip
             ? Math.max(produceCarry.side_grip.pinch_ahead_m, worldToCookLocal(cook.root, cook.sockets.pinch_grip_R)[1])
             : undefined;
           aim.copy(pointWorld).addScaledVector(n, loadedReach ?? (carton ? 0.055 : worker.role === "arm-dog" ? 0.44 : 0.20));
           const applianceDelivery = worker.role === "cook" && assignment?.phase === "deliver" &&
             (assignment.station === "soup" || assignment.station === "pasta" ||
-              assignment.station === "combi" || assignment.station === "warmer" || assignment.station === "dish-return" || sinkCargo || assignment.id === "soup-pass");
+              assignment.station === "combi" || assignment.station === "warmer" || assignment.station === "dish-return" ||
+              boardSetdown || sinkCargo || assignment.id === "soup-pass");
           if (carton || (assignment?.id === "wash" && worker.role === "humanoid") || applianceDelivery || precisionPickup) {
             // Raise the pinching hand in the plane of its bar so the fingers clear the hip.
             // Align the load in front of the opening. A diagonal reach can sweep a full

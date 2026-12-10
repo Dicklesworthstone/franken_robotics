@@ -115,7 +115,7 @@ const panTrip = { carrier: "", collectedFromOpenFreezer: false, pickupTick: -1, 
   heldTicks: 0, pickupGapM: undefined as number | undefined, travelM: 0, broadsideAtOven: false, sealedHeatJ: 0 };
 const checkProduce = values.mode === "hybrid" && values.opening === "storage" && (values.job === "produce" || values.complete);
 const produce = props.cargo.get("produce")!;
-const checkBoard = values.opening === "storage" && values.mode === "hybrid" && values.job === "board";
+const checkBoard = values.opening === "storage" && values.job === "board";
 const checkRinse = values.opening === "storage" && (values.job === "wash" || checkBoard || values.complete);
 const washed = {worker:"",idleTicks:0,wetTicks:0,exposureS:0,peakCompressionM:0,peakAngleRad:0,
   foodRays:0,boardRays:0,supported:false,returned:false};
@@ -247,7 +247,8 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   cell.beforeStep(dt, packet);
   if (checkBoard && !sinkSource && batch.completed.has("wash") && batch.lots.produce.holder) {
     const worker = batch.lots.produce.holder;
-    assert(packet.robots.some(r => r.id === worker && r.archetype_id === "optimus"));
+    if (values.mode === "human") assert(cell.snapshot()?.people.some(p => p.id === worker && p.preset === "p50"));
+    else assert(packet.robots.some(r => r.id === worker && r.archetype_id === "optimus"));
     assert(contacts.world.restingSupport("produce", null, "fx_" + stations.sink.fixture.replaceAll("-", "_"), .002, .88));
     boardTrip.worker = worker;
     boardTrip.opposedAtSink = contacts.grasp.opposedPinch(worker, "produce", cadFleet);
@@ -406,11 +407,13 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   if (boardTrip.support && !boardTrip.departureGapM) {
     const id = boardTrip.worker, release = cell.snapshot()?.releases.find(r => r.id === id && r.object === "produce");
     if (release?.exit) {
-      assert(cadFleet.readToolFrame(id, wristPosition, wristRotation) && cadFleet.workContactReached(id, wristPosition, .055));
+      if (values.mode === "hybrid") {
+        assert(cadFleet.readToolFrame(id, wristPosition, wristRotation) && cadFleet.workContactReached(id, wristPosition, .055));
+      }
       const gaps = contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .4);
       boardTrip.departureGapM = Math.min(...gaps.map(c => c.gap_m));
       assert(Number.isFinite(boardTrip.departureGapM) && boardTrip.departureGapM >= .055 / 2,
-        "Every part of the open robot must clear the seated tray before the chassis leaves the board");
+        "Every part of the carrier must clear the seated tray before leaving the board");
     }
   }
   if (checkSteamPan && frozen.holder) {

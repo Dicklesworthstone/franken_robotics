@@ -64,7 +64,7 @@ EOF
 }
 
 _write_reg_crate() {
-  local reg="$1" name="$2" ver="$3" extra="$4"
+  local reg="$1" name="$2" ver="$3" extra_toml="$4"
   local dir="${reg}/${name}-${ver}"
   mkdir -p "${dir}/src"
   cat > "${dir}/Cargo.toml" <<EOF
@@ -73,14 +73,14 @@ name = "${name}"
 version = "${ver}"
 edition = "2021"
 
-${extra}
+${extra_toml}
 EOF
   printf '// synthetic registry crate\n' > "${dir}/src/lib.rs"
   printf '{"files":{}}\n' > "${dir}/.cargo-checksum.json"
 }
 
 _write_sib_crate() {
-  local base="$1" rel="$2" name="$3" ver="$4" extra="$5"
+  local base="$1" rel="$2" name="$3" ver="$4" extra_toml="$5"
   local dir="${base}/${rel}"
   mkdir -p "${dir}/src"
   cat > "${dir}/Cargo.toml" <<EOF
@@ -89,13 +89,13 @@ name = "${name}"
 version = "${ver}"
 edition = "2021"
 
-${extra}
+${extra_toml}
 EOF
   printf '// synthetic sibling crate\n' > "${dir}/src/lib.rs"
 }
 
 _write_ws_crate() {
-  local repo="$1" rel="$2" name="$3" layer_toml="$4" rank="$5" extra="$6"
+  local repo="$1" rel="$2" name="$3" layer_toml="$4" rank="$5" extra_toml="$6"
   local dir="${repo}/${rel}"
   mkdir -p "${dir}/src"
   {
@@ -103,7 +103,7 @@ _write_ws_crate() {
     if [ -n "${layer_toml}" ]; then
       printf '[package.metadata.frob]\nlayer = %s\nrank = %s\n\n' "${layer_toml}" "${rank}"
     fi
-    printf '%s\n' "${extra}"
+    printf '%s\n' "${extra_toml}"
   } > "${dir}/Cargo.toml"
   printf '// synthetic workspace crate\n' > "${dir}/src/lib.rs"
 }

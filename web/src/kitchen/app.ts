@@ -24,6 +24,7 @@ import {batchStaticMeshes, shareEquipmentChassisBuffers} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {rendererBadge} from './renderer_badge';
 import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
+import {mealCrew} from './meal_service';
 import {ServiceContacts} from './meal_contacts';
 import {loadKitchenWorld} from './frankensim_world';
 import {WorldFleet, type FixtureTwinAsset} from './world_fleet';
@@ -82,6 +83,7 @@ const query = new URLSearchParams(location.search);
 const requestedRobot = query.get('robot');
 const launchRobot = ARCHETYPE_LIST.find(spec => spec.id === requestedRobot);
 const menuSelect = $('meal-menu') as HTMLSelectElement;
+const crewSelect = $('meal-crew') as HTMLSelectElement;
 function selectedMealMenu(value: string | null = menuSelect.value) {
   return value === 'soup-and-broccoli' ? 'soup-and-broccoli' : 'minestrone';
 }
@@ -262,14 +264,16 @@ function syncFleetRoster() {
   if (focused?.archetype_id) archetypeSelect.value = focused.archetype_id;
 }
 
-function selectLaunchRobot(service?: MealWorkcell) {
+function selectLaunchRobot(service?: MealWorkcell, addMissing = true) {
   const fleet = controller;
   if (!fleet || fleet.serviceMode === 'human') return;
   if (launchRobot) {
     const existing = fleet.robots.find(robot => robot.archetype_id === launchRobot.id);
     if (existing) fleet.selectFocal(existing.id);
-    else if (service) service.addStandbyRobot(launchRobot.id);
-    else fleet.addRobot(launchRobot.id);
+    else if (addMissing) {
+      if (service) service.addStandbyRobot(launchRobot.id);
+      else fleet.addRobot(launchRobot.id);
+    }
   }
   const selected = fleet.robots.find(robot => robot.id === fleet.focal_robot);
   if (selected) archetypeSelect.value = selected.archetype_id;
@@ -334,7 +338,7 @@ async function sendCommand(payload: Record<string, unknown>) {
     }
   } else if (payload.cmd === 'reset') {
     if (controller.preset === 'service' && meal) {
-      meal.start('hybrid', selectedMealMenu());
+      meal.start(mealCrew(crewSelect.value), selectedMealMenu());
     } else {
       controller.reset();
       selectLaunchRobot();
@@ -2049,15 +2053,15 @@ async function start() {
     meal = await createMealWorkcell({scene:kitchen.scene, manifest:kitchen.manifest, contacts:serviceContacts, controller, cadFleet,
       clockHeld:()=>serviceCameraHold() !== null,
       onShowPass:dock=>showStation(dock,true), onShowStation:showStation,
-      onRosterChange:()=>{
-        selectLaunchRobot(meal!);
+      onRosterChange:(crew)=>{
+        selectLaunchRobot(meal!, crew === 'hybrid');
         serviceRemainderS=0;
         state=controller!.snapshot();focal=controller!.focal_robot;
         clearFpv(true);syncFleetRoster();if(!focal && view)showOverview();
       }});
     if (shuttingDown) { meal.dispose(); return; }
     menuSelect.value = selectedMealMenu(query.get('menu'));
-    meal.start('hybrid', selectedMealMenu());
+    meal.start(mealCrew(query.get('crew')), selectedMealMenu());
     for (const button of scenarioButtons) press(button, false);
   } else {
     selectLaunchRobot();

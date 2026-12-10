@@ -95,6 +95,10 @@ export type Station =
   | "pass"
   | keyof typeof lemonBroccoliDocks;
 export type MealMenu = "minestrone" | "soup-and-broccoli";
+export type MealCrew = "hybrid" | "optimus-dog" | "human";
+export function mealCrew(value: string | null): MealCrew {
+  return value === "human" || value === "optimus-dog" ? value : "hybrid";
+}
 type CabinetHeat = { steamOn: boolean; holdingOn: boolean };
 export type MealStart = "storage" | "pass";
 export type MealRole = "cook" | "humanoid" | "arm-dog";
@@ -508,7 +512,7 @@ export class KitchenMealService {
   constructor(
     readonly stations: MealStations,
     readonly lab: KitchenMeasurements,
-    readonly mode: "hybrid" | "human",
+    readonly mode: MealCrew,
     readonly menu: MealMenu = "minestrone",
     readonly startAt: MealStart = "storage",
   ) {
@@ -1196,7 +1200,7 @@ export class KitchenMealService {
       this.waitingSince.set(id, since);
       // A stock run can wait for an assigned carrier while the cooks stay on their line.
       // A cook takes over if the queue has waited a full prep cycle without a robot.
-      const reserveCarrier = this.mode === "hybrid" && job.role === "carry" && capable.some((w) =>
+      const reserveCarrier = this.mode !== "human" && job.role === "carry" && capable.some((w) =>
         w.role !== "cook"
       ) &&
         this.elapsedS - since < 90;
@@ -1299,7 +1303,7 @@ export class KitchenMealService {
     this.dispatch(crew, clearing);
     for (const worker of crew) {
       if (worker.role === "cook") this.humanOnShiftS += dt;
-      else if (this.mode === "hybrid") this.robotOnShiftS += dt;
+      else if (this.mode !== "human") this.robotOnShiftS += dt;
       const a = this.assignments.get(worker.id);
       if (!a) continue;
       if (worker.role === "cook") this.humanWorkS += dt;

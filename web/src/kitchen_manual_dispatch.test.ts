@@ -34,6 +34,26 @@ async function startShift(map?: CommissaryManifest) {
   return {cell, fleet, batch};
 }
 
+test("a service restart installs the selected cooking crew before its first assignment", async () => {
+  const {cell, fleet} = await startShift();
+  try {
+    for (const [crew, ids] of [
+      ["optimus-dog", ["optimus-01", "quad-arm-01"]],
+      ["human", []],
+      ["hybrid", ["optimus-01", "g1-01", "quad-arm-01"]],
+      ["optimus-dog", ["optimus-01", "quad-arm-01"]],
+    ] as const) {
+      cell.start(crew, "minestrone");
+      expect(fleet.snapshot().robots.map(r => r.id)).toEqual([...ids]);
+      const meal = cell.snapshot()!;
+      expect(meal.mode).toBe(crew);
+      expect(meal.people.length).toBe(2);
+      expect(meal.elapsedS).toBe(0);
+      expect(meal.assignments).toHaveLength(0);
+    }
+  } finally { cell.dispose(); }
+});
+
 test("an operator dispatch holds the robot off meal work until returned and preserves its physical load", async () => {
   const blocked = { id: "closed-station", min_m: [9, 9, 0] as Vec3, max_m: [10, 10, 2] as Vec3 };
   const bay = { node: "dispatch_bay", pos_m: [6.2, 3.55, 0] as Vec3 };

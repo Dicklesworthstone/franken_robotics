@@ -25,6 +25,7 @@ import {
   KitchenMealService,
   minestroneIngredients,
   type MealAssignment,
+  type MealCrew,
   type MealDock,
   type MealMenu,
   type MealStations,
@@ -81,11 +82,10 @@ interface WorkcellOptions {
   controller: CommissaryFleetController;
   cadFleet: KitchenCadFleet;
   clockHeld?: () => boolean;
-  onRosterChange?: () => void;
+  onRosterChange?: (crew: MealCrew) => void;
   onShowPass?: (dock: MealStations["pass"]) => void;
   onShowStation?: (dock: MealStations["pass"]) => void;
 }
-type Mode = "hybrid" | "human";
 interface Withdrawal {
   job: string;
   source: keyof MealStations;
@@ -319,12 +319,13 @@ export class MealWorkcell {
     if (staff) staff.group.visible = false;
     this.panel?.update(null, [], false, 0, true);
   }
-  start(mode: Mode, menu: MealMenu = "minestrone", initialBatch?: KitchenMealService) {
+  start(mode: MealCrew, menu: MealMenu = "minestrone", initialBatch?: KitchenMealService) {
     if (initialBatch && (initialBatch.mode !== mode || initialBatch.menu !== menu)) {
       throw new Error("Prepared inventory must match the selected crew and menu");
     }
     this.options.controller.setMotionAcceptance(null);
-    this.options.controller.startServiceShift(mode);
+    this.options.controller.startServiceShift(mode === "human" ? "human" : "hybrid");
+    if (mode === "optimus-dog") this.options.controller.removeRobot("g1-01");
     if (this.batch && this.batch !== initialBatch) {
       this.batch.cutting.dispose();
       this.batch.appliances?.dispose();
@@ -337,7 +338,7 @@ export class MealWorkcell {
     this.contacts.reset();
     this.props.reset();
     this.blockedProduceLinks.clear();
-    this.options.onRosterChange?.();
+    this.options.onRosterChange?.(mode);
     this.carryLocal.clear();
     this.loadedAisles.clear();
     this.givingWay.clear();

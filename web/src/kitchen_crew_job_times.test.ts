@@ -47,6 +47,22 @@ test("a raw restart replaces the previous run, including the other crew's view o
   expect(timings.observe(restarted)).toBeUndefined();
 });
 
+test("the two-robot shift compares only its own raw times with the cooks", () => {
+  const timings = new CrewJobComparison();
+  const cooks = run("human", [["base", 35]]);
+  const three = run("hybrid", [["base", 20]]);
+  const two = run("optimus-dog", [["base", 24]]);
+  timings.observe(cooks);
+  timings.observe(three);
+  expect(timings.observe(two)).toEqual({id:"base", humanS:35, hybridS:24});
+  expect(timings.observe(cooks)).toEqual({id:"base", humanS:35, hybridS:24});
+  const summary = {elapsedS:30, humanWorkS:10, humanOnShiftS:60, robotOnShiftS:90, finished:true};
+  timings.completedShifts({...three, ...summary});
+  timings.completedShifts({...cooks, ...summary, robotOnShiftS:0});
+  expect(timings.completedShifts({...two, ...summary, finished:false})).toBeUndefined();
+  expect(timings.completedShifts({...two, ...summary, robotOnShiftS:60})?.mixed.robotOnShiftS).toBe(60);
+});
+
 test("each raw menu keeps its own last pair and cooked-pass receipts never enter it", () => {
   const timings = new CrewJobComparison();
   const human = run("human", [["serve", 6755.1]]);

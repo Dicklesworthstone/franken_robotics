@@ -36,7 +36,8 @@ const { values } = parseArgs({
 const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interval = Number(values.interval);
 assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && interval > 0);
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
-assert(values.mode === "human" || values.mode === "hybrid");
+assert(values.mode === "human" || values.mode === "hybrid" || values.mode === "optimus-dog");
+const mixed = values.mode !== "human";
 assert(values.clock === "service" || values.clock === "camera");
 assert(values.opening === "storage" || values.opening === "pass");
 assert(values.menu === "minestrone" || values.menu === "soup-and-broccoli");
@@ -113,7 +114,7 @@ const steamPan = props.cargo.get("broccoli-stock")!;
 const panOrigin = steamPan.getWorldPosition(steamPan.position.clone()), panPosition = panOrigin.clone();
 const panTrip = { carrier: "", collectedFromOpenFreezer: false, pickupTick: -1, freezerAngleRad: 0,
   heldTicks: 0, pickupGapM: undefined as number | undefined, travelM: 0, broadsideAtOven: false, sealedHeatJ: 0 };
-const checkProduce = values.mode === "hybrid" && values.opening === "storage" && (values.job === "produce" || values.complete);
+const checkProduce = mixed && values.opening === "storage" && (values.job === "produce" || values.complete);
 const produce = props.cargo.get("produce")!;
 const checkBoard = values.opening === "storage" && values.job === "board";
 const checkRinse = values.opening === "storage" && (values.job === "wash" || checkBoard || values.complete);
@@ -238,10 +239,10 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   const clearsCooler = coolerOpening !== null && coolerOpening > 0 && contacts.canCollect("cooler", produce);
   const wash = checkRinse && [...batch.assignments.values()].find(a=>a.id==="wash");
   const priorWash = wash ? wash.progress : 0;
-  const applied: ContactPoint | undefined = wash ? values.mode==="hybrid" ? contacts.grasp.robotRinseContact(wash.worker) :
+  const applied: ContactPoint | undefined = wash ? mixed ? contacts.grasp.robotRinseContact(wash.worker) :
     contacts.grasp.staffControlContact(wash.worker,"rinse-sprayer") : undefined;
   const rinseFraction = wash ? props.rinse.flowFraction : 0;
-  const rinseDocked: boolean = Boolean(wash && (values.mode==="hybrid"
+  const rinseDocked: boolean = Boolean(wash && (mixed
     ? controller.isTaskDocked(wash.worker) && packet.robots.some(r=>r.id===wash.worker && r.archetype_id==="optimus")
     : cell.snapshot()?.people.some(p=>p.id===wash.worker && p.phase==="working")));
   cell.beforeStep(dt, packet);
@@ -407,7 +408,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   if (boardTrip.support && !boardTrip.departureGapM) {
     const id = boardTrip.worker, release = cell.snapshot()?.releases.find(r => r.id === id && r.object === "produce");
     if (release?.exit) {
-      if (values.mode === "hybrid") {
+      if (mixed) {
         assert(cadFleet.readToolFrame(id, wristPosition, wristRotation) && cadFleet.workContactReached(id, wristPosition, .055));
       }
       const gaps = contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .4);
@@ -772,7 +773,7 @@ for (const trip of trips) {
   assert(final.history.some(job => job.id === trip.food + "-pass" && job.worker === trip.carrier));
   assert(trip.heldTicks > 30 && trip.travelM > 8, trip.pan + " must cross the room in its carrier's grip");
   const carrier = packet.robots.find(r => r.id === trip.carrier);
-  if (values.mode === "hybrid" && values.job === "pasta-pass") assert.equal(carrier?.archetype_id, "optimus");
+  if (mixed && values.job === "pasta-pass") assert.equal(carrier?.archetype_id, "optimus");
   if (trip.food === "pasta" && carrier?.archetype_id === "optimus") {
     const audit = final.graspContacts.find(a => a.worker === trip.carrier && a.prop === trip.pan);
     assert(trip.opposedAtPickup && audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"],
@@ -840,7 +841,7 @@ if (checkSteamPan) {
     "The original frozen pan must travel from the open freezer in its carrier's accepted grip");
   assert(final.history.some(h => h.id === "broccoli-stock" && h.worker === panTrip.carrier), "The carrying worker must place the pan");
   assert(panTrip.sealedHeatJ > 0, "The released broccoli must receive heat behind the sealed combi door");
-  if (values.mode === "hybrid") assert(panTrip.broadsideAtOven, "The arm-dog must fit the loaded pan beside the oven and holding bank");
+  if (mixed) assert(panTrip.broadsideAtOven, "The arm-dog must fit the loaded pan beside the oven and holding bank");
 }
 if (values.job === "knife" || values.complete && values.opening === "storage") {
   assert(final.carrotCuts.strokes > 0 && final.carrotCuts.fractureWorkJ > 0, "No measured carrot cuts");

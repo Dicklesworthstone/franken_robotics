@@ -22,15 +22,20 @@ use frob_worldmodel::{
 };
 
 fn sanitize_filename(raw: &str) -> String {
-    raw.chars()
+    let mut cleaned: String = raw
+        .chars()
         .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
                 c
             } else {
                 '_'
             }
         })
-        .collect()
+        .collect();
+    if cleaned.is_empty() {
+        cleaned.push_str("window");
+    }
+    cleaned
 }
 
 fn main() -> ExitCode {
@@ -38,7 +43,14 @@ fn main() -> ExitCode {
     let mut out_dir: Option<PathBuf> = None;
     while let Some(arg) = args.next() {
         if arg == "--out-dir" {
-            out_dir = args.next().map(PathBuf::from);
+            let Some(path) = args.next() else {
+                eprintln!("--out-dir requires a directory path");
+                return ExitCode::FAILURE;
+            };
+            out_dir = Some(PathBuf::from(path));
+        } else {
+            eprintln!("unknown argument `{arg}`; usage: robotics_data_engine [--out-dir <path>]");
+            return ExitCode::FAILURE;
         }
     }
 

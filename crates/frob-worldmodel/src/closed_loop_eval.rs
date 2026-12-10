@@ -159,6 +159,41 @@ impl KitchenEvalScenario {
                 detail: "scenario dimensions, poses, or kinematic limits are invalid".to_owned(),
             });
         }
+        for obs in self.static_obstacles.iter().chain(&self.hazard_obstacles) {
+            if !obs.min_xy[0].is_finite()
+                || !obs.min_xy[1].is_finite()
+                || !obs.max_xy[0].is_finite()
+                || !obs.max_xy[1].is_finite()
+                || obs.min_xy[0] > obs.max_xy[0]
+                || obs.min_xy[1] > obs.max_xy[1]
+            {
+                return Err(WorldModelError::InvalidArgument {
+                    field: "scenario.obstacles".to_owned(),
+                    detail: format!(
+                        "obstacle `{}` has non-finite or inverted AABB bounds",
+                        obs.id
+                    ),
+                });
+            }
+        }
+        for actor in &self.hazard_actors {
+            if !actor.start_xy.iter().all(|v| v.is_finite())
+                || !actor.vel_xy.iter().all(|v| v.is_finite())
+                || !actor.radius_m.is_finite()
+                || actor.radius_m < 0.0
+                || !actor.active_from_s.is_finite()
+                || !actor.active_until_s.is_finite()
+                || actor.active_from_s > actor.active_until_s
+            {
+                return Err(WorldModelError::InvalidArgument {
+                    field: "scenario.hazard_actors".to_owned(),
+                    detail: format!(
+                        "hazard actor `{}` has invalid kinematics or window",
+                        actor.id
+                    ),
+                });
+            }
+        }
         Ok(())
     }
 
@@ -497,8 +532,13 @@ pub fn default_blind_badas_policy(obs: &BlindPolicyObservation) -> BlindPolicyCo
                 };
             }
             let vx = desired_speed.clamp(0.0, obs.max_speed_mps);
-            let omega_z = (1.9 * heading_err + wm_kappa * vx.max(0.3) + 1.2 * wm_steer)
-                .clamp(-obs.max_omega_rps, obs.max_omega_rps);
+            let wm_omega = if wm_kappa.abs() > 1e-6 {
+                wm_kappa * vx.max(0.3)
+            } else {
+                1.2 * wm_steer
+            };
+            let omega_z =
+                (1.9 * heading_err + wm_omega).clamp(-obs.max_omega_rps, obs.max_omega_rps);
             BlindPolicyCommand {
                 vx_body_mps: vx,
                 vy_body_mps: 0.0,
@@ -800,6 +840,16 @@ where
         } else {
             blind_policy(&obs)
         };
+        if !raw_cmd.vx_body_mps.is_finite()
+            || !raw_cmd.vy_body_mps.is_finite()
+            || !raw_cmd.omega_z_rps.is_finite()
+            || !raw_cmd.steer_rad.is_finite()
+        {
+            return Err(WorldModelError::InvalidArgument {
+                field: "blind_policy".to_owned(),
+                detail: format!("policy returned non-finite command at step {step_idx}"),
+            });
+        }
         let (safe_cmd, shield_hit, shield_delta) =
             apply_downstream_safety_shield(raw_cmd, yaw, &snap, archetype);
 
@@ -1195,6 +1245,38 @@ mod tests {
                 0.05,
                 |_| ClosedLoopWmFeedback::default(),
                 default_blind_badas_policy,
+            )
+            .is_err()
+        );
+
+        // Inverted obstacle bounds must be refused before clamp can panic.
+        let mut bad_obs = KitchenEvalScenario::speedrack_aisle();
+        bad_obs.static_obstacles.push(Aabb2d {
+            id: "inverted".to_owned(),
+            kind: "static_fixture".to_owned(),
+            min_xy: [5.0, 5.0],
+            max_xy: [4.0, 4.0],
+        });
+        assert!(bad_obs.validate().is_err());
+
+        // Non-finite blind policy commands must be refused cleanly.
+        let ok_scene = KitchenEvalScenario::speedrack_aisle();
+        assert!(
+            run_closed_loop_episode(
+                "nan_policy",
+                &ok_scene,
+                RobotArchetype::DiffDriveCart,
+                false,
+                false,
+                4,
+                0.05,
+                |_| ClosedLoopWmFeedback::default(),
+                |_| BlindPolicyCommand {
+                    vx_body_mps: f64::NAN,
+                    vy_body_mps: 0.0,
+                    omega_z_rps: 0.0,
+                    steer_rad: 0.0,
+                },
             )
             .is_err()
         );

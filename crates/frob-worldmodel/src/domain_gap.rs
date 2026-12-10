@@ -1042,7 +1042,7 @@ pub fn kendall_tau_b(x: &[f64], y: &[f64]) -> Result<f64, WorldModelError> {
                 (true, false) => ties_x += 1,
                 (false, true) => ties_y += 1,
                 (false, false) => {
-                    if dx * dy > 0.0 {
+                    if (dx > 0.0) == (dy > 0.0) {
                         concordant += 1;
                     } else {
                         discordant += 1;
@@ -1051,6 +1051,7 @@ pub fn kendall_tau_b(x: &[f64], y: &[f64]) -> Result<f64, WorldModelError> {
             }
         }
     }
+    // Symmetric Kendall tau-b denominator: (n_0 - n_2) * (n_0 - n_1) = (C + D + T_x) * (C + D + T_y).
     let n_x = (concordant + discordant + ties_x) as f64;
     let n_y = (concordant + discordant + ties_y) as f64;
     let denom = (n_x * n_y).sqrt();

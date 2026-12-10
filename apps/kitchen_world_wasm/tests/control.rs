@@ -401,6 +401,9 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
             step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
         }
         let (p0, yaw0, z0) = base(&mut w, "quad-arm");
+        // Nose to tail (fore left to hind left foot), as it stands before it moves.
+        let span = |p: &[[f64; 3]]| ((p[0][0] - p[2][0]).powi(2) + (p[0][1] - p[2][1]).powi(2)).sqrt();
+        let span0 = span(&c.telemetry.feet_pos);
         // A place to stand is where the body rests over the feet (`station`), as a figure's root stands at its dock.
         let st0 = c.telemetry.station;
         let target = [st0[0] + dx, st0[1] + dy, yaw0 + dyaw];
@@ -425,9 +428,8 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
         let st = c.telemetry.station;
         let (_, yaw, tilt) = base(&mut w, "quad-arm");
         let off = ((st[0] - target[0]).powi(2) + (st[1] - target[1]).powi(2)).sqrt();
-        // And it stands on its own stance, not stretched: nose to tail as when it began (48 cm).
-        let span = |p: &[[f64; 3]]| ((p[0][0] - p[2][0]).powi(2) + (p[0][1] - p[2][1]).powi(2)).sqrt();
-        let stretch = (span(&c.telemetry.feet_pos) - 0.482).abs();
+        // And it stands on its own stance, not stretched: nose to tail as when it began.
+        let stretch = (span(&c.telemetry.feet_pos) - span0).abs();
         println!("quad-arm to ({dx}, {dy}, {dyaw}): stance {:.1} mm off its own length", stretch * 1e3);
         assert!(stretch < 0.03, "stance stretched {:.1} mm", stretch * 1e3);
         println!("quad-arm to ({dx}, {dy}, {dyaw}): standing {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
@@ -1007,8 +1009,8 @@ fn the_arm_dog_holds_its_body_still_while_its_arm_works() {
     assert_eq!(c.telemetry.qp_failures, 0);
 }
 
-/// The arm-dog carries the stock base (0.6 kg) out of the pantry with its arm held out and turns away at the fleet's
-/// full turning rate while creeping forward, as the meal shift has it do: it must stay on its feet.
+/// The arm-dog carries the stock base (0.6 kg) out of the pantry in its folded arm, backing out and then turning away at
+/// its full turning rate while creeping forward, as the meal shift has it do: it must stay on its feet.
 #[test]
 fn the_arm_dog_turns_away_carrying_the_stock_base() {
     let name = "quad-arm";
@@ -1032,7 +1034,7 @@ fn the_arm_dog_turns_away_carrying_the_stock_base() {
         }
         assert!(upright(&mut w, name, p0[2]), "{name} fell backing out and turning away with the load at {t:.1} s");
     }
-    println!("{name} turning away with 0.6 kg held out: worst tilt {:.1}°, steps {}, QP failures {}", worst_tilt.to_degrees(),
+    println!("{name} backing out and turning away with 0.6 kg: worst tilt {:.1}°, steps {}, QP failures {}", worst_tilt.to_degrees(),
         c.telemetry.steps_taken, c.telemetry.qp_failures);
     assert!(worst_tilt < 0.2, "{name} tilted {:.1}°", worst_tilt.to_degrees());
 }
@@ -1052,6 +1054,7 @@ fn the_arm_dog_trots_off_from_any_moment_of_a_crawl() {
         step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
         let (p0, yaw0, _) = base(&mut w, name);
         let st0 = c.telemetry.station;
+        // 30 cm back: the farthest the fleet hands it a place to crawl onto (lie_fleet's QUAD_STANCE_REACH_M).
         let back = [-yaw0.cos() * 0.3, -yaw0.sin() * 0.3];
         c.set_stance_target(Some([st0[0] + back[0], st0[1] + back[1], yaw0]));
         step_controlled(&mut w, std::slice::from_mut(&mut c), cut).unwrap();

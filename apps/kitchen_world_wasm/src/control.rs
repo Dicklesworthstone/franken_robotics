@@ -2291,7 +2291,9 @@ impl Controller {
         for k in 0..3 {
             let mut u = [0.0; 3];
             u[k] = 1.0;
-            let wdes = if k == 2 { self.cmd[2] } else { 0.0 };
+            // A held turn (above) holds the yaw rate too: asked for the command's rate against a held heading, the body
+            // settled some 0.09 rad ahead of it.
+            let wdes = if k == 2 && !turn_held { self.cmd[2] } else { 0.0 };
             tasks.push(self.row_angular(&poses, 0, u), kr * e_r[k] + dr * (wdes - w_base[k]) - bias_ang(0)[k], wr);
         }
         // Stance feet held still: hard rows `J_foot q̈ = −k v_foot` (`J̇ v` neglected at walking speeds), one set per foot
@@ -2709,7 +2711,8 @@ impl Controller {
         // Not while it still means to step: a humanoid with a docking step pending, or the arm-dog crawling onto its
         // place. Between two crawl steps all four feet are down, and taken for standing the arm-dog was given its
         // pickup and reached out while it still had feet to seat, its arm dragged about by each crawl shift.
-        // Nor while its body is still turning to its heading (see `settled`).
+        // Nor while its body is still turning to its heading, nor (the arm-dog) before its feet have been still half a
+        // second, its body still rising from its last crawl step (see `settled`).
         self.settled
     }
 }

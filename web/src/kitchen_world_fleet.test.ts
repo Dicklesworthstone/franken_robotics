@@ -294,7 +294,7 @@ test("the arm-dog stands at a loose dock, as the meal's 35 mm clearing and parki
   fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));
   fleet.setGoalWaypoint("quad-arm-01", "receiving_dock_entry");
   for (let k = 0; k < 6 * 30; k++) fleet.step(1 / 30, IDLE as never);
-  // Docked where it is (not crawled onto: looser than 2 cm), facing as it walked.
+  // A 35 mm dock where it is, facing as it walked: crawled onto, as every dock is (left to the trot, it circled one).
   const here = fleet.worldPhysics!.read("quad-arm-01")!;
   fleet.setTaskPath("quad-arm-01", [[here.station[0], here.station[1], 0]], "Park", { yaw: here.yaw, toleranceM: 0.035 });
   let docked = 0, firstDockedS: number | undefined;
@@ -322,7 +322,9 @@ test("the arm-dog standing at its dock but turned too far to crawl onto it turns
   // The route still moving it (walking, or turning it itself): the route's command stands.
   expect(quadTurnToDock(0.1, 0.577, [0.05, 0, 0])).toBeNull();
   expect(quadTurnToDock(0.1, 0.577, [0, 0, 0.2])).toBeNull();
-  // Below a walking robot's deadband, the route is done.
+  // Turning it slowly, past the route's own deadband in the world (0.04 rad/s), is still the route's.
+  expect(quadTurnToDock(0.1, 0.577, [0, 0, 0.045])).toBeNull();
+  // Below the route's deadband on every axis, the route is done.
   expect(quadTurnToDock(0.1, 0.577, [0.01, 0.01, 0.03])).toBeCloseTo(0.3, 9);
 });
 

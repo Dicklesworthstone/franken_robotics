@@ -41,6 +41,10 @@ const WORLD_YAW_GAIN = 1.2;
 const WORLD_YAW_DEADBAND_RAD = 0.03;
 /** How near a route's point a robot in the world counts as there [m]: its feet land within a few centimetres. */
 const WORLD_STATION_RADIUS_M = 0.12;
+/** Below these on every axis the route commands a robot in the world nothing [m/s, rad/s]: a walking robot steps for
+ * any command at all, and holds a station within its own repeatability instead. */
+const WORLD_WALK_DEADBAND_MPS = 0.02;
+const WORLD_TURN_DEADBAND_RAD_S = 0.04;
 /** How near a precise dock, and how nearly facing it, the arm-dog in the world stops trotting and steps its feet onto
  * the dock instead [m, rad]; once stepping, it keeps to the dock within that reach whatever its heading. Its crawl swings
  * each foot straight to its own foothold, so a place handed to it 61° off its heading crossed its legs under the body.
@@ -57,13 +61,15 @@ const QUAD_TURN_TO_DOCK_RAD_S = 0.3;
  * The world arm-dog on its dock's final leg, not yet given the dock: the yaw rate [rad/s] to turn on the spot toward the
  * dock's heading, or null to follow its route. It turns when it is within reach of the dock (`away` [m]), too far
  * turned from it to crawl onto it (`yawErr` = dock heading - its heading [rad]), and its route has nothing more for it
- * (`route` = the route's [vx, vy, wz] below a walking robot's deadband). Without room to pivot, the route slides a
+ * (`route` = the route's [vx, vy, wz], each below the route's own deadband in the world: while the route still turns
+ * it, even slowly, the route's turn stands). Without room to pivot, the route slides a
  * legged robot to its dock keeping its heading and turns it only once it holds the dock (within tolerance): the trot
  * stops a couple of centimetres short of a 12 mm dock, so it never held it, was never turned, and was never given the
  * dock to crawl onto (it stood 23 mm off its dock and 33° turned from it with the dry macaroni for the rest of the shift).
  */
 export function quadTurnToDock(away: number, yawErr: number, route: readonly [number, number, number]): number | null {
-  const routeDone = Math.hypot(route[0], route[1]) < 0.02 && Math.abs(route[2]) < 0.05;
+  const routeDone = Math.abs(route[0]) < WORLD_WALK_DEADBAND_MPS && Math.abs(route[1]) < WORLD_WALK_DEADBAND_MPS &&
+    Math.abs(route[2]) < WORLD_TURN_DEADBAND_RAD_S;
   if (away >= QUAD_STANCE_REACH_M || Math.abs(yawErr) < QUAD_STANCE_YAW_RAD || !routeDone) return null;
   return Math.sign(yawErr) * QUAD_TURN_TO_DOCK_RAD_S;
 }
@@ -1647,7 +1653,8 @@ export class CommissaryFleetController {
       if (inWorld) {
         // A walking robot steps for any command at all: below these it stands where it is, as a real one holds a
         // station within its own repeatability rather than shuffling on the spot.
-        if (Math.abs(cmdVx) < 0.02 && Math.abs(cmdVy) < 0.02 && Math.abs(cmdWz) < 0.04) cmdVx = cmdVy = cmdWz = 0;
+        if (Math.abs(cmdVx) < WORLD_WALK_DEADBAND_MPS && Math.abs(cmdVy) < WORLD_WALK_DEADBAND_MPS &&
+          Math.abs(cmdWz) < WORLD_TURN_DEADBAND_RAD_S) cmdVx = cmdVy = cmdWz = 0;
         // At the end of a plain route (no task's dock), inside the station radius it holds where it stands.
         if (!robot.task && remaining <= 1 && subDist < WORLD_STATION_RADIUS_M) cmdVx = cmdVy = 0;
       }
@@ -2326,7 +2333,9 @@ export class CommissaryFleetController {
         : null;
       fleet.stance(robot.id, dock ? [robot.goal_pos_m[0], robot.goal_pos_m[1], robot.task!.dockYaw] : null);
       if (dock) fleet.command(robot.id, 0, 0, 0);
-      else if (turnToDock !== null) fleet.command(robot.id, 0, 0, turnToDock);
+      // Scaled, as the route's command is, by the share of its motion the scene accepted: refused (a held load already
+      // against a fixture), it does not swing its arm round either.
+      else if (turnToDock !== null) fleet.command(robot.id, 0, 0, turnToDock * f);
       else fleet.command(robot.id, (cmd?.cmdVx ?? 0) * f, (cmd?.cmdVy ?? 0) * f, (cmd?.cmdWz ?? 0) * f);
       // Travelling, as the world has been moving its station over the floor (the small commands that hold a robot at its
       // goal step it in place, its body swaying over its feet, and its arm is then free to work).

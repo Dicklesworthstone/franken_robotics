@@ -155,6 +155,8 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         // The cold fitted kitchen and its robot eye reach 142 MiB in one geometry
         // bridge, then release the cold buffers. Leave room for additional bodies.
         f3dOptions.scene.maxGeometryBytes = 192 * 1024 * 1024;
+        // The family opening samples more than 128 MiB of robot and staff textures.
+        f3dOptions.scene.texture = {maxTextureBytes: 192 * 1024 * 1024};
         const WebGPURenderer = factories.createWebGPURendererClass(gpuThree, f3dOptions);
         renderer = new WebGPURenderer(config);
       } else if (route === 'webgl') {

@@ -1237,6 +1237,64 @@ fn lowered_arm_drive(ahead: &[f64; 2], side: f64, turn: f64, sequences: u64) {
     assert!(worst.1 < 0.03, "{name}'s body rose {:.1} mm", worst.1 * 1e3);
 }
 
+/// Optimus carries the produce tray (2.13 kg) out of the cooler in its left hand, pinched as the meal holds it, and the
+/// meal walks it out sidestepping and turning both ways (on the phone: ahead 0.067 m/s, aside ±0.06, turning ±0.19 rad/s
+/// and reversing within a second), its contact gate stopping and starting it: it must stay upright, its legs never
+/// meeting (on the phone its left hip and knee met its right ones and it fell carrying the tray).
+#[test]
+fn optimus_carries_the_produce_tray_sidestepping_and_turning() {
+    let name = "optimus";
+    let arm = ["waist.pitch", "left.shoulder.pitch", "left.shoulder.roll", "left.shoulder.yaw", "left.elbow", "left.forearm.roll",
+        "left.wrist.pitch", "left.wrist.yaw"];
+    let pose = [-0.050, 0.847, -0.070, -0.144, 0.695, 0.651, -0.691, 0.571];
+    let sequences: u64 = std::env::var("CARRY_SEQUENCES").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let mut worst = (0.0f64, 0usize);
+    for seed in 0..sequences {
+        let (mut w, mut c) = settled(name);
+        c.set_joint_posture(&arm, &pose).expect("posture");
+        c.set_payload(0, 2.13);
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
+        let (p0, _, _) = base(&mut w, name);
+        let names = w.link_names().unwrap();
+        let mut rng = 0x9e37_79b9_7f4a_7c15_u64 ^ seed.wrapping_mul(0x2545_f491_4f6c_dd1d);
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (mut t, mut cmd, mut go) = (0.0_f64, [0.0; 3], true);
+        while t < 10.0 {
+            let tick = (t / 0.05).round() as u64;
+            if tick % 6 == 0 {
+                cmd = [0.067, 0.06 * (2.0 * next() - 1.0), 0.25 * (2.0 * next() - 1.0)];
+            }
+            if tick % 4 == 0 {
+                go = next() < 0.7;
+            }
+            if go { c.set_base_command(cmd[0], cmd[1], cmd[2]) } else { c.set_base_command(0.0, 0.0, 0.0) }
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 0.05).unwrap();
+            t += 0.05;
+            let (_, _, tilt) = base(&mut w, name);
+            worst.0 = worst.0.max(tilt);
+            for r in w.contacts() {
+                if r.link_a >= 0 && r.link_b >= 0 {
+                    let (a, b) = (&names[r.link_a as usize], &names[r.link_b as usize]);
+                    let legs = |n: &str| ["hip", "knee", "ankle", "toe"].iter().any(|k| n.contains(k));
+                    if legs(a) && legs(b) && a.starts_with("left") != b.starts_with("left") {
+                        worst.1 += 1;
+                        println!("  sequence {seed} at {t:.2} s: {a} meets {b}, {:.1} N", r.force[0]);
+                    }
+                }
+            }
+            assert!(upright(&mut w, name, p0[2]), "{name} fell carrying the tray (sequence {seed}), {t:.2} s in");
+        }
+    }
+    println!("{name} carrying the produce tray sidestepping and turning: worst tilt {:.1}°, leg contacts {}", worst.0.to_degrees(), worst.1);
+    assert!(worst.0 < 0.2, "{name} tilted {:.1}°", worst.0.to_degrees());
+    assert_eq!(worst.1, 0, "{name}'s legs met");
+}
+
 /// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).
 /// Given the place, each foot steps onto its own foothold beside it, and once there the robot rises from its walking
 /// crouch toward its figure's height (the meal's reaches are fitted at that height).

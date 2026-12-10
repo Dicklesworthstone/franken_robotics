@@ -317,7 +317,12 @@ pub fn sample_control_plan_at(
     dt_s: f64,
     elapsed_s: f64,
 ) -> Option<(usize, TrajectoryControlStep)> {
-    if plan.is_empty() || !dt_s.is_finite() || dt_s <= 0.0 || !elapsed_s.is_finite() {
+    if plan.is_empty()
+        || !dt_s.is_finite()
+        || dt_s <= 0.0
+        || !elapsed_s.is_finite()
+        || elapsed_s < 0.0
+    {
         return None;
     }
     let raw_idx = ((elapsed_s + 1e-9) / dt_s).floor();
@@ -3789,25 +3794,62 @@ pub fn parse_ipc_rich_outputs(
     let effective_dt_s = trajectory_dt_s.unwrap_or(dt_s);
 
     let mut candidate_trajectories = Vec::new();
-    if let Some(traj_modes) = root.get("trajectory_xy").and_then(|v| v.as_array()) {
-        let probs: Vec<f64> = root
-            .get("trajectory_mode_probs")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|p| p.as_f64_lexeme().ok().map(|x| x.1))
-                    .collect()
-            })
-            .unwrap_or_default();
+    if let Some(traj_val) = root.get("trajectory_xy").filter(|v| !v.is_null()) {
+        let traj_modes = traj_val
+            .as_array()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "trajectory_xy must be an array of modes".to_owned(),
+            })?;
+        let probs: Vec<f64> = match root.get("trajectory_mode_probs").filter(|v| !v.is_null()) {
+            None => Vec::new(),
+            Some(v) => {
+                let arr = v.as_array().ok_or_else(|| WorldModelError::WorkerFault {
+                    detail: "trajectory_mode_probs must be an array of numbers".to_owned(),
+                })?;
+                if arr.len() != traj_modes.len() {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: format!(
+                            "trajectory_mode_probs length {} does not match trajectory_xy mode count {}",
+                            arr.len(),
+                            traj_modes.len()
+                        ),
+                    });
+                }
+                let mut parsed_probs = Vec::with_capacity(arr.len());
+                for p in arr {
+                    let val = p
+                        .as_f64_lexeme()
+                        .map_err(|e| WorldModelError::WorkerFault {
+                            detail: format!("invalid trajectory_mode_probs entry: {e}"),
+                        })?
+                        .1;
+                    if !val.is_finite() {
+                        return Err(WorldModelError::WorkerFault {
+                            detail: "non-finite trajectory_mode_probs entry".to_owned(),
+                        });
+                    }
+                    parsed_probs.push(val);
+                }
+                parsed_probs
+            }
+        };
         let mut flat_traj = Vec::new();
-        let mut steps_per_mode = 0usize;
+        let mut expected_steps: Option<usize> = None;
         for (m_idx, mode_node) in traj_modes.iter().enumerate() {
             let pts = mode_node
                 .as_array()
                 .ok_or_else(|| WorldModelError::WorkerFault {
                     detail: "trajectory_xy mode must be an array of [x, y]".to_owned(),
                 })?;
-            steps_per_mode = pts.len();
+            if let Some(prev) = expected_steps {
+                if pts.len() != prev {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: "ragged step counts across trajectory_xy modes".to_owned(),
+                    });
+                }
+            } else {
+                expected_steps = Some(pts.len());
+            }
             let mut waypoints = Vec::with_capacity(pts.len());
             for (k, pt) in pts.iter().enumerate() {
                 let coords = pt.as_array().ok_or_else(|| WorldModelError::WorkerFault {
@@ -3854,7 +3896,7 @@ pub fn parse_ipc_rich_outputs(
             HeadOutput {
                 name: "trajectory_xy".to_owned(),
                 kind: HeadKind::Trajectories,
-                shape: vec![candidate_trajectories.len(), steps_per_mode, 2],
+                shape: vec![candidate_trajectories.len(), expected_steps.unwrap_or(0), 2],
                 values: flat_traj,
             },
         );
@@ -3926,7 +3968,12 @@ pub fn parse_ipc_rich_outputs(
     };
 
     let mut trajectory_controls: Vec<Vec<[f64; 2]>> = Vec::new();
-    if let Some(ctrl_modes) = root.get("trajectory_controls").and_then(|v| v.as_array()) {
+    if let Some(ctrl_val) = root.get("trajectory_controls").filter(|v| !v.is_null()) {
+        let ctrl_modes = ctrl_val
+            .as_array()
+            .ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "trajectory_controls must be an array of modes".to_owned(),
+            })?;
         let mut expected_steps: Option<usize> = None;
         for mode_node in ctrl_modes {
             let steps = mode_node
@@ -5804,6 +5851,29 @@ sys.stdout.buffer.write(struct.pack('<I', len(payload)) + payload)
         assert_eq!(sampled, s1);
         assert!(sample_control_plan_at(&parsed.selected_control_plan, 0.1, 0.35).is_none());
         assert!(sample_control_plan_at(&parsed.selected_control_plan, 0.1, -0.05).is_none());
+        // Sub-nanosecond negative elapsed time must still return None rather than rounding into step 0.
+        assert!(sample_control_plan_at(&parsed.selected_control_plan, 0.1, -5e-10).is_none());
+        assert_eq!(
+            sample_control_plan_at(&parsed.selected_control_plan, 0.1, 0.0),
+            Some((0, s0))
+        );
+
+        // Malformed non-array trajectory_controls, ragged trajectory_xy, and misaligned
+        // trajectory_mode_probs must refuse with FROB-REF-513 instead of silently dropping or shifting data.
+        for bad_payload in [
+            r#"{"schema":"frob.wm.ipc/1","status":"ok","model_mode":"badas3","authorization":{"execution_authorized":false,"hardware_safety_signoff":false,"sim_to_real_certified":false},"speed_mps":0.5,"collision_risk":0.1,"trajectory_controls":"corrupt"}"#,
+            r#"{"schema":"frob.wm.ipc/1","status":"ok","model_mode":"badas3","authorization":{"execution_authorized":false,"hardware_safety_signoff":false,"sim_to_real_certified":false},"speed_mps":0.5,"collision_risk":0.1,"trajectory_xy":[[[0.0,0.0],[0.1,0.0]],[[0.0,0.0]]]}"#,
+            r#"{"schema":"frob.wm.ipc/1","status":"ok","model_mode":"badas3","authorization":{"execution_authorized":false,"hardware_safety_signoff":false,"sim_to_real_certified":false},"speed_mps":0.5,"collision_risk":0.1,"trajectory_xy":[[[0.0,0.0]],[[0.1,0.0]]],"trajectory_mode_probs":[0.5,"bad"]}"#,
+            r#"{"schema":"frob.wm.ipc/1","status":"ok","model_mode":"badas3","authorization":{"execution_authorized":false,"hardware_safety_signoff":false,"sim_to_real_certified":false},"speed_mps":0.5,"collision_risk":0.1,"trajectory_xy":[[[0.0,0.0]],[[0.1,0.0]]],"trajectory_mode_probs":[1.0]}"#,
+        ] {
+            assert_eq!(
+                parse_ipc_rich_outputs(bad_payload.as_bytes(), 0.1)
+                    .unwrap_err()
+                    .refusal_code(),
+                "FROB-REF-513",
+                "expected FROB-REF-513 for malformed payload: {bad_payload}"
+            );
+        }
 
         // Negative speed_mps when speed_source == "sensor" must refuse with FROB-REF-513.
         let bad_neg = br#"{

@@ -101,8 +101,12 @@ export const mealCrews = {
   human: {cooks: 2, fleet: "none"},
   "one-cook": {cooks: 1, fleet: "none"},
   "one-cook-supply": {cooks: 1, fleet: "pair"},
+  "one-cook-dog": {cooks: 1, fleet: "dog"},
 } as const;
 export type MealCrew = keyof typeof mealCrews;
+export function isSupplyCrew(mode: MealCrew): boolean {
+  return mode === "one-cook-supply" || mode === "one-cook-dog";
+}
 export function isMealCrew(value: unknown): value is MealCrew {
   return typeof value === "string" && Object.hasOwn(mealCrews, value);
 }
@@ -774,12 +778,15 @@ export class KitchenMealService {
   private eligible(worker: MealWorker, job: JobSpec) {
     if (worker.role !== "cook") {
       if (mealCrews[this.mode].fleet === "none") return false;
-      if (this.mode === "one-cook-supply" && job.from !== "cooler" && job.from !== "pantry" && job.from !== "sink") return false;
+      if (isSupplyCrew(this.mode) && job.from !== "cooler" && job.from !== "pantry" && job.from !== "sink") return false;
     }
     const hand = worker.tool === undefined
       ? (worker.id.startsWith("g1-") ? "palm-support" : "pinch")
       : worker.tool;
     if (!hand || (hand === "palm-support" && job.cargo)) return false;
+    // Regrasping the rear bar on the pitched drainboard needs the cook's
+    // side reach or the humanoid's articulated fingertip approach over the lip.
+    if (job.from === "sink" && job.cargo === "produce") return worker.role === "cook" || worker.role === "humanoid";
     if (job.id === "soup-water") {
       return worker.role === "cook" || (worker.archetype === "g1" && hand === "palm-support");
     }

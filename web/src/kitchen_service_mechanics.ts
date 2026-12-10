@@ -8,7 +8,7 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { MealProps } from "./kitchen/meal_props";
-import { KitchenMealService, isMealCrew, mealCrews, mealStations, minestroneIngredients } from "./kitchen/meal_service";
+import { KitchenMealService, isMealCrew, isSupplyCrew, mealCrews, mealStations, minestroneIngredients } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { ServingPan } from "./kitchen/serving_pan";
@@ -38,6 +38,7 @@ assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && inter
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
 assert(isMealCrew(values.mode));
 const mixed = mealCrews[values.mode].fleet !== "none";
+const optimusOnShift = mealCrews[values.mode].fleet === "all" || mealCrews[values.mode].fleet === "pair";
 assert(values.clock === "service" || values.clock === "camera");
 assert(values.opening === "storage" || values.opening === "pass");
 assert(values.menu === "minestrone" || values.menu === "soup-and-broccoli");
@@ -114,9 +115,9 @@ const steamPan = props.cargo.get("broccoli-stock")!;
 const panOrigin = steamPan.getWorldPosition(steamPan.position.clone()), panPosition = panOrigin.clone();
 const panTrip = { carrier: "", collectedFromOpenFreezer: false, pickupTick: -1, freezerAngleRad: 0,
   heldTicks: 0, pickupGapM: undefined as number | undefined, travelM: 0, broadsideAtOven: false, sealedHeatJ: 0 };
-const checkProduce = mixed && values.opening === "storage" && (values.job === "produce" || values.complete);
+const checkProduce = optimusOnShift && values.opening === "storage" && (values.job === "produce" || values.complete);
 const produce = props.cargo.get("produce")!;
-const checkBoard = values.opening === "storage" && values.job === "board";
+const checkBoard = values.opening === "storage" && (values.job === "board" || values.complete && values.mode === "one-cook-dog");
 const checkRinse = values.opening === "storage" && (values.job === "wash" || checkBoard || values.complete);
 const washed = {worker:"",idleTicks:0,wetTicks:0,exposureS:0,peakCompressionM:0,peakAngleRad:0,
   foodRays:0,boardRays:0,supported:false,returned:false};
@@ -168,7 +169,7 @@ const stockTrips = ([
   { job: "beans", prop: "beans", station: "soup" },
   { job: "dry", prop: "dry-pasta", station: "pasta" },
   { job: "produce", prop: "produce", station: "sink" },
-] as const).filter(p => values.opening === "storage" && (p.job !== "produce" || !mixed) &&
+] as const).filter(p => values.opening === "storage" && (p.job !== "produce" || !optimusOnShift) &&
   (values.job === p.job || values.complete)).map(p => ({
   ...p, start: props.cargo.get(p.prop)!.getWorldPosition(new Vector3()),
   worker: "", heldTicks: 0, opposedTicks: undefined as number | undefined, handClear: false, pickupGapM: Infinity, travelM: 0, neighborContacts: 0,
@@ -182,7 +183,7 @@ if (!mixed && stockTrips.some(trip => trip.job === "dry")) {
     "The dry route needs the fitted steel cabinet wall that originally stopped the tray");
 }
 const controls = (["board-setup", "water", "wash"] as const)
-  .filter(job => job !== "wash" || !mixed)
+  .filter(job => job !== "wash" || !optimusOnShift)
   .filter(job => values.opening === "storage" && (values.job === job || values.complete))
   .map(job => ({job, prop:fixedControlFor(job)!, worker:"", workTicks:0, clearTicks:0, workS:0, deepestM:0, waterKg:0, released:false}));
 const pastaRange = controller.map.static_aabbs.find(b => b.id === stations.pasta.fixture)!;
@@ -239,16 +240,17 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   const clearsCooler = coolerOpening !== null && coolerOpening > 0 && contacts.canCollect("cooler", produce);
   const wash = checkRinse && [...batch.assignments.values()].find(a=>a.id==="wash");
   const priorWash = wash ? wash.progress : 0;
-  const applied: ContactPoint | undefined = wash ? mixed ? contacts.grasp.robotRinseContact(wash.worker) :
+  const robotWashing = wash && cadFleet.visuals.has(wash.worker);
+  const applied: ContactPoint | undefined = wash ? robotWashing ? contacts.grasp.robotRinseContact(wash.worker) :
     contacts.grasp.staffControlContact(wash.worker,"rinse-sprayer") : undefined;
   const rinseFraction = wash ? props.rinse.flowFraction : 0;
-  const rinseDocked: boolean = Boolean(wash && (mixed
+  const rinseDocked: boolean = Boolean(wash && (robotWashing
     ? controller.isTaskDocked(wash.worker) && packet.robots.some(r=>r.id===wash.worker && r.archetype_id==="optimus")
     : cell.snapshot()?.people.some(p=>p.id===wash.worker && p.phase==="working")));
   cell.beforeStep(dt, packet);
   if (checkBoard && !sinkSource && batch.completed.has("wash") && batch.lots.produce.holder) {
     const worker = batch.lots.produce.holder;
-    if (!mixed) assert(cell.snapshot()?.people.some(p => p.id === worker && p.preset === "p50"));
+    if (!optimusOnShift) assert(cell.snapshot()?.people.some(p => p.id === worker && p.preset === "p50"));
     else assert(packet.robots.some(r => r.id === worker && r.archetype_id === "optimus"));
     assert(contacts.world.restingSupport("produce", null, "fx_" + stations.sink.fixture.replaceAll("-", "_"), .002, .88));
     boardTrip.worker = worker;
@@ -408,7 +410,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   if (boardTrip.support && !boardTrip.departureGapM) {
     const id = boardTrip.worker, release = cell.snapshot()?.releases.find(r => r.id === id && r.object === "produce");
     if (release?.exit) {
-      if (mixed) {
+      if (cadFleet.visuals.has(id)) {
         assert(cadFleet.readToolFrame(id, wristPosition, wristRotation) && cadFleet.workContactReached(id, wristPosition, .055));
       }
       const gaps = contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .4);
@@ -777,7 +779,7 @@ for (const trip of trips) {
   assert(trip.heldTicks > 30 && trip.travelM > 8, trip.pan + " must cross the room in its carrier's grip");
   const carrier = packet.robots.find(r => r.id === trip.carrier);
   if (mixed && values.job === "pasta-pass") {
-    if (values.mode === "one-cook-supply") assert.equal(trip.carrier, "chef-prep");
+    if (isSupplyCrew(values.mode)) assert.equal(trip.carrier, "chef-prep");
     else assert.equal(carrier?.archetype_id, "optimus");
   }
   if (trip.food === "pasta" && carrier?.archetype_id === "optimus") {
@@ -850,7 +852,7 @@ if (checkSteamPan) {
     "The original frozen pan must travel from the open freezer in its carrier's accepted grip");
   assert(final.history.some(h => h.id === "broccoli-stock" && h.worker === panTrip.carrier), "The carrying worker must place the pan");
   assert(panTrip.sealedHeatJ > 0, "The released broccoli must receive heat behind the sealed combi door");
-  if (values.mode === "one-cook-supply") assert.equal(panTrip.carrier, "chef-prep");
+  if (isSupplyCrew(values.mode)) assert.equal(panTrip.carrier, "chef-prep");
   else if (mixed) assert(panTrip.broadsideAtOven, "The arm-dog must fit the loaded pan beside the oven and holding bank");
 }
 if (values.job === "knife" || values.complete && values.opening === "storage") {

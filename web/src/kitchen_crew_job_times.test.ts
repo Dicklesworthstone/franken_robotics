@@ -104,7 +104,7 @@ test("single-cook labor and job times compare with an equally staffed control af
   const times = new CrewJobComparison();
   const shift = (mode: KitchenMealService["mode"], atS: number) => ({
     ...run(mode, [["serve", atS]], "minestrone"), elapsedS: atS, humanWorkS: atS,
-    humanOnShiftS: atS, robotOnShiftS: mode === "one-cook-supply" ? atS * 2 : 0, finished: true,
+    humanOnShiftS: atS, robotOnShiftS: mode === "one-cook-supply" ? atS * 2 : mode === "one-cook-dog" ? atS : 0, finished: true,
   });
   const two = shift("human", 5000), one = shift("one-cook", 5956),
     supply = shift("one-cook-supply", 5796.4), larger = shift("optimus-dog", 5774);
@@ -117,4 +117,12 @@ test("single-cook labor and job times compare with an equally staffed control af
   expect(times.observe(larger)).toEqual({id: "serve", humanS: 5000, hybridS: 5774});
   expect(times.completedShifts(larger)?.cooksOnly.elapsedS).toBe(5000);
   expect(times.observe(one)?.hybridS).toBe(5796.4);
+  const dog = shift("one-cook-dog", 5867.1);
+  expect(times.observe(dog)).toEqual({id: "serve", humanS: 5956, hybridS: 5867.1});
+  expect(times.completedShifts(dog)?.mixed.robotOnShiftS).toBe(5867.1);
+  expect(times.mixedLabel(one)).toBe("One cook + arm-dog");
+  expect(times.observe(one)?.hybridS).toBe(5867.1);
+  expect(times.observe(two)?.hybridS).toBe(5774);
+  expect(times.observe(supply)?.humanS).toBe(5956);
+  expect(times.mixedLabel(one)).toBe("One cook + supply robots");
 });

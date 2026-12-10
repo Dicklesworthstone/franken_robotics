@@ -21,15 +21,21 @@ export class CrewJobComparison {
   private readonly runs = new Map<MealMenu, Partial<Record<RecipeRun["mode"], RecipeRun["history"]>>>();
   private readonly completed = new Map<MealMenu, Partial<Record<RecipeRun["mode"], ShiftTotals>>>();
   private readonly lastMixed = new Map<MealMenu, "hybrid" | "optimus-dog">();
+  private readonly lastSingle = new Map<MealMenu, "one-cook-supply" | "one-cook-dog">();
 
   private mixedCrew(batch: Pick<RecipeRun, "mode" | "menu">) {
-    if (mealCrews[batch.mode].cooks === 1) return "one-cook-supply";
+    if (mealCrews[batch.mode].cooks === 1) {
+      if (batch.mode === "one-cook-supply" || batch.mode === "one-cook-dog") this.lastSingle.set(batch.menu, batch.mode);
+      return this.lastSingle.get(batch.menu) ?? "one-cook-supply";
+    }
     if (batch.mode === "hybrid" || batch.mode === "optimus-dog") this.lastMixed.set(batch.menu, batch.mode);
     return this.lastMixed.get(batch.menu) ?? "hybrid";
   }
 
   mixedLabel(batch: Pick<RecipeRun, "mode" | "menu">) {
-    if (mealCrews[batch.mode].cooks === 1) return "One cook + supply robots";
+    if (mealCrews[batch.mode].cooks === 1) {
+      return this.mixedCrew(batch) === "one-cook-dog" ? "One cook + arm-dog" : "One cook + supply robots";
+    }
     return this.lastMixed.get(batch.menu) === "optimus-dog" ? "Cooks + Optimus and arm-dog" : "Cooks and robots";
   }
 

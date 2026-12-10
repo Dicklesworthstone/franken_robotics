@@ -989,3 +989,24 @@ test("the single-cook supply team dispatches cold stock runs and leaves both loa
   hot.advance(0.1, [...staff, cook], "measured");
   expect([...hot.assignments.values()].map(a => a.worker)).toEqual(["chef-prep"]);
 });
+
+test("the washed drainboard tray waits for a supported reach while the arm-dog can collect pantry stock", () => {
+  const dog: MealWorker = {id: "stock-carrier", role: "arm-dog", tool: "pinch", position: stations.sink.approach};
+  const cook: MealWorker = {id: "prep", role: "cook", position: stations.sink.approach};
+  const robot: MealWorker = {id: "tray-carrier", role: "humanoid", tool: "pinch", position: stations.sink.approach};
+  const flatPalm: MealWorker = {...robot, id: "flat-palm", tool: "palm-support"};
+  for (const [crew, expected] of [
+    [[dog, flatPalm], undefined],
+    [[dog, cook], cook.id],
+    [[dog, cook, robot], robot.id],
+  ] as const) {
+    const batch = new KitchenMealService(stations, measured, "one-cook-supply", "minestrone");
+    for (const id of ["board-setup", "produce", "wash", "base", "water"] as const) batch.completed.add(id);
+    batch.lots.produce.at = "sink";
+    batch.advance(.1, [...crew], "measured");
+    const board = [...batch.assignments.values()].find(a => a.id === "board");
+    expect(board?.worker).toBe(expected);
+    expect(batch.assignments.get(dog.id)?.id).toBe("dry");
+    expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
+  }
+});

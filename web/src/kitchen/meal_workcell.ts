@@ -329,7 +329,8 @@ export class MealWorkcell {
     this.options.controller.setMotionAcceptance(null);
     const crew = mealCrews[mode];
     this.options.controller.startServiceShift(crew.fleet === "none" ? "human" : "hybrid");
-    if (crew.fleet === "pair") this.options.controller.removeRobot("g1-01");
+    if (crew.fleet === "pair" || crew.fleet === "dog") this.options.controller.removeRobot("g1-01");
+    if (crew.fleet === "dog") this.options.controller.removeRobot("optimus-01");
     if (this.batch && this.batch !== initialBatch) {
       this.batch.cutting.dispose();
       this.batch.appliances?.dispose();

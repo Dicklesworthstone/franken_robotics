@@ -1058,6 +1058,29 @@ impl World {
         Ok(())
     }
 
+    /// [`Self::set_feedforward`] and then [`Self::set_joint_targets`]: the same two commands latched and applied in that
+    /// order, written into the owner's latched command in place rather than into new copies of it (a controller sets
+    /// both every control period).
+    pub fn set_controls(&mut self, id: &str, tau: &[f64], q_des: &[f64], kp: &[f64], kd: &[f64]) -> R<()> {
+        let oi = self.owner_index(id)?;
+        // Taken out of the map while it is applied (`apply_command` borrows the world), and put back after.
+        let mut cmd = std::mem::take(self.commands.entry(oi).or_default());
+        cmd.tau.clear();
+        cmd.tau.extend_from_slice(tau);
+        let mut applied = if self.compiled.is_some() { self.apply_command(oi, &cmd) } else { Ok(()) };
+        if applied.is_ok() {
+            for (to, from) in [(&mut cmd.q_des, q_des), (&mut cmd.kp, kp), (&mut cmd.kd, kd)] {
+                to.clear();
+                to.extend_from_slice(from);
+            }
+            if self.compiled.is_some() {
+                applied = self.apply_command(oi, &cmd);
+            }
+        }
+        *self.commands.get_mut(&oi).expect("latched above") = cmd;
+        applied
+    }
+
     /// Weld (`on`) or release a prop to a robot link, at their poses now.
     pub fn grasp(&mut self, robot: &str, link_name: &str, prop: &str, on: bool) -> R<()> {
         self.compile()?;
@@ -1881,10 +1904,19 @@ impl World {
 
     /// An owner's local configuration and velocity (root free joint first).
     pub fn owner_state(&mut self, id: &str) -> R<(Vec<f64>, Vec<f64>)> {
+        let (mut q, mut v) = (Vec::new(), Vec::new());
+        self.owner_state_into(id, &mut q, &mut v)?;
+        Ok((q, v))
+    }
+
+    /// [`Self::owner_state`] written into `q` and `v` (emptied first), for a caller that reads it every control period
+    /// and keeps its buffers rather than allocating two vectors each time.
+    pub fn owner_state_into(&mut self, id: &str, q: &mut Vec<f64>, v: &mut Vec<f64>) -> R<()> {
         self.compile()?;
         let oi = self.owner_index(id)?;
         let c = self.compiled.as_ref().expect("compiled");
-        let (mut q, mut v) = (Vec::new(), Vec::new());
+        q.clear();
+        v.clear();
         let base = c.owner_link0[oi];
         for li in 0..self.owners[oi].links.len() {
             let g = base + li;
@@ -1894,7 +1926,7 @@ impl World {
                 v.extend_from_slice(&c.v[va..va + joint.dof_count()]);
             }
         }
-        Ok((q, v))
+        Ok(())
     }
 
     /// Set an owner's local velocity (root free joint first: world linear, body angular).
@@ -2067,9 +2099,18 @@ impl World {
 
     /// Total contact force [N] on each link from the last step (world frame), in the world's link order.
     pub fn link_contact_forces(&mut self) -> R<Vec<[f64; 3]>> {
+        let mut out = Vec::new();
+        self.link_contact_forces_into(&mut out)?;
+        Ok(out)
+    }
+
+    /// [`Self::link_contact_forces`] written into `out` (emptied first), for a caller that reads them every control
+    /// period and keeps the buffer.
+    pub fn link_contact_forces_into(&mut self, out: &mut Vec<[f64; 3]>) -> R<()> {
         self.compile()?;
         let n = self.compiled.as_ref().expect("compiled").model.link_count();
-        let mut out = vec![[0.0; 3]; n];
+        out.clear();
+        out.resize(n, [0.0; 3]);
         for c in &self.contacts {
             let f: [f64; 3] = core::array::from_fn(|k| {
                 c.force[0] * c.normal[k] + c.force[1] * c.tangent1[k] + c.force[2] * c.tangent2[k]
@@ -2085,7 +2126,7 @@ impl World {
                 }
             }
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Global link index range of an owner.

@@ -22,6 +22,7 @@
 //! end-of-step DCM error, which is also how a pushed robot catches itself. The quadruped trots (diagonal pairs) with
 //! Raibert foot placement and velocity tracking of its centre of mass.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use fs_alloc::{ArenaConfig, ArenaPool};
@@ -148,30 +149,37 @@ fn bump(s: f64) -> (f64, f64, f64) {
 
 /// The convex hull of points (xy), counter-clockwise (Andrew's monotone chain).
 fn hull2(mut pts: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    let mut hull = Vec::new();
+    hull2_into(&mut pts, &mut hull);
+    hull
+}
+
+/// [`hull2`] into `hull` (emptied first), `pts` sorted and deduplicated in place: the lower chain, then the upper chain
+/// built on after it (each without its last point, the other's first), as the two were built apart and joined.
+fn hull2_into(pts: &mut Vec<[f64; 2]>, hull: &mut Vec<[f64; 2]>) {
     pts.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     pts.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9);
+    hull.clear();
     if pts.len() < 3 {
-        return pts;
+        hull.extend_from_slice(pts);
+        return;
     }
     let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    let mut lower: Vec<[f64; 2]> = Vec::new();
-    for &p in &pts {
-        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 0.0 {
-            lower.pop();
+    for &p in pts.iter() {
+        while hull.len() >= 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0 {
+            hull.pop();
         }
-        lower.push(p);
+        hull.push(p);
     }
-    let mut upper: Vec<[f64; 2]> = Vec::new();
+    hull.pop();
+    let upper = hull.len();
     for &p in pts.iter().rev() {
-        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 0.0 {
-            upper.pop();
+        while hull.len() >= upper + 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0 {
+            hull.pop();
         }
-        upper.push(p);
+        hull.push(p);
     }
-    lower.pop();
-    upper.pop();
-    lower.extend(upper);
-    lower
+    hull.pop();
 }
 
 /// `p` clamped into the polygon shrunk by `margin` toward its centroid; and how far outside the unshrunk polygon it
@@ -211,20 +219,21 @@ fn clamp_to_polygon(p: [f64; 2], poly: &[[f64; 2]], margin: f64) -> ([f64; 2], f
     }
     let n = poly.len() as f64;
     let c = [poly.iter().map(|q| q[0]).sum::<f64>() / n, poly.iter().map(|q| q[1]).sum::<f64>() / n];
-    let shrink: Vec<[f64; 2]> = poly
-        .iter()
-        .map(|q| {
-            let d = [q[0] - c[0], q[1] - c[1]];
-            let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-9);
-            let k = ((l - margin) / l).max(0.05);
-            [c[0] + d[0] * k, c[1] + d[1] * k]
-        })
-        .collect();
-    let outside = |poly: &[[f64; 2]], p: [f64; 2]| -> f64 {
+    // Vertex `i` of the polygon shrunk toward its centroid (worked out where it is read rather than collected: this runs
+    // every control period).
+    let shrink = |i: usize| -> [f64; 2] {
+        let q = poly[i];
+        let d = [q[0] - c[0], q[1] - c[1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-9);
+        let k = ((l - margin) / l).max(0.05);
+        [c[0] + d[0] * k, c[1] + d[1] * k]
+    };
+    // How far `p` is past the edges of the polygon whose `n` vertices are `vertex(i)`.
+    fn outside(n: usize, vertex: impl Fn(usize) -> [f64; 2], p: [f64; 2]) -> f64 {
         let mut worst: f64 = f64::NEG_INFINITY;
-        for i in 0..poly.len() {
-            let a = poly[i];
-            let b = poly[(i + 1) % poly.len()];
+        for i in 0..n {
+            let a = vertex(i);
+            let b = vertex((i + 1) % n);
             let e = [b[0] - a[0], b[1] - a[1]];
             let l = (e[0] * e[0] + e[1] * e[1]).sqrt().max(1e-12);
             // Outward normal of a counter-clockwise edge.
@@ -232,16 +241,16 @@ fn clamp_to_polygon(p: [f64; 2], poly: &[[f64; 2]], margin: f64) -> ([f64; 2], f
             worst = worst.max((p[0] - a[0]) * nrm[0] + (p[1] - a[1]) * nrm[1]);
         }
         worst
-    };
-    let out = outside(poly, p).max(0.0);
-    if outside(&shrink, p) <= 0.0 {
+    }
+    let out = outside(poly.len(), |i| poly[i], p).max(0.0);
+    if outside(poly.len(), shrink, p) <= 0.0 {
         return (p, out);
     }
     // Nearest point on the shrunk boundary.
     let mut best = (f64::INFINITY, p);
-    for i in 0..shrink.len() {
-        let a = shrink[i];
-        let b = shrink[(i + 1) % shrink.len()];
+    for i in 0..poly.len() {
+        let a = shrink(i);
+        let b = shrink((i + 1) % poly.len());
         let e = [b[0] - a[0], b[1] - a[1]];
         let ll = (e[0] * e[0] + e[1] * e[1]).max(1e-18);
         let t = (((p[0] - a[0]) * e[0] + (p[1] - a[1]) * e[1]) / ll).clamp(0.0, 1.0);
@@ -585,6 +594,7 @@ pub struct Controller {
     pub telemetry: Telemetry,
     slip_ref: Vec<Option<[f64; 2]>>,
     last_tau_max: f64,
+    scratch: Scratch,
 }
 
 fn base_state() -> BaseState {
@@ -604,6 +614,119 @@ impl Tasks {
         self.b.push(b);
         self.w.push(w);
     }
+}
+
+/// Memory [`Controller::update`] works in, kept from one control period to the next so that a period, once these have
+/// grown to the robot's sizes, allocates nothing for them. Every buffer is emptied or overwritten before it is read:
+/// none carries a value from one period into the next.
+#[derive(Default)]
+struct Scratch {
+    /// The robot's configuration and velocity this period.
+    q: Vec<f64>,
+    v: Vec<f64>,
+    /// The dense mass matrix, a zero joint acceleration and zero external wrenches for inverse dynamics, and the bias
+    /// forces `h`.
+    m: Vec<f64>,
+    zeros: Vec<f64>,
+    ext: Vec<Wrench>,
+    h: Vec<f64>,
+    /// The QP: Hessian and linear term, constraint rows and their bounds, the torque rows, variable bounds, solution.
+    hess: Vec<f64>,
+    lin: Vec<f64>,
+    a_rows: Vec<f64>,
+    lo: Vec<f64>,
+    hi: Vec<f64>,
+    torque_rows: Vec<(usize, usize)>,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    x: Vec<f64>,
+    /// What goes to the world: torques, planned accelerations, servo targets and gains.
+    tau: Vec<f64>,
+    qdd: Vec<f64>,
+    q_des: Vec<f64>,
+    kp: Vec<f64>,
+    kd: Vec<f64>,
+    /// Jacobian rows, and what holds them through a period: the centre of mass's three rows, the tasks, the stance
+    /// feet's equality rows, each contact point's three rows, and one task row's nonzeros as the Hessian is summed.
+    rows: Rows,
+    jcom: [Vec<f64>; 3],
+    tasks: Tasks,
+    eq_rows: Vec<(Vec<f64>, f64)>,
+    jc: Vec<[Vec<f64>; 3]>,
+    nz: Vec<(usize, f64)>,
+    /// Link poses; the links an arm the task layer holds carries; the links whose point motion is prepared, and that
+    /// motion; contact forces on every link of the world.
+    poses: Vec<Se3>,
+    carried: Vec<bool>,
+    want: Vec<bool>,
+    motion: Vec<Option<PreparedLinkPointMotion>>,
+    forces: Vec<[f64; 3]>,
+    /// Per foot: its vertical contact force and sole centre; the planned contact points; swing trajectories; the
+    /// planned footholds and stance (these two and `foot_fz` become the telemetry's, whose last ones come back here).
+    foot_fz: Vec<f64>,
+    feet_centers: Vec<[f64; 3]>,
+    contact_links: Vec<(usize, [f64; 3])>,
+    swing_tasks: Vec<SwingTask>,
+    plan: Vec<[f64; 3]>,
+    stance: Vec<bool>,
+    /// A support polygon's points and their hull; the dofs of commanded joints; which hands have targets.
+    pts: Vec<[f64; 2]>,
+    hull: Vec<[f64; 2]>,
+    commanded: Vec<usize>,
+    hand_active: Vec<bool>,
+}
+
+impl Scratch {
+    /// Give last period's task, equality and contact rows back to the pool, emptying the lists that held them.
+    fn recycle(&mut self) {
+        self.rows.spare.append(&mut self.tasks.a);
+        self.tasks.b.clear();
+        self.tasks.w.clear();
+        self.rows.spare.extend(self.eq_rows.drain(..).map(|(row, _)| row));
+        self.rows.spare.extend(self.jc.drain(..).flatten());
+    }
+}
+
+/// A swinging foot's task this period: the foot, its target position, velocity and acceleration, and its target yaw and
+/// yaw rate (NaN when its yaw is free).
+type SwingTask = (usize, [f64; 3], [f64; 3], [f64; 3], f64, f64);
+
+/// Jacobian rows handed out and taken back, so that a period's rows reuse the last period's memory; and the dofs
+/// [`World::point_jacobian`] and [`World::angular_jacobian`] report touching (the rows here are dense; not read).
+#[derive(Default)]
+struct Rows {
+    spare: Vec<Vec<f64>>,
+    touched: Vec<usize>,
+}
+
+impl Rows {
+    /// A row of `n` zeros, as `vec![0.0; n]`.
+    fn zeroed(&mut self, n: usize) -> Vec<f64> {
+        let mut row = self.spare.pop().unwrap_or_default();
+        row.clear();
+        row.resize(n, 0.0);
+        row
+    }
+
+    /// A copy of `src`, as `src.to_vec()`.
+    fn copy_of(&mut self, src: &[f64]) -> Vec<f64> {
+        let mut row = self.spare.pop().unwrap_or_default();
+        row.clear();
+        row.extend_from_slice(src);
+        row
+    }
+
+    /// A row read and done with.
+    fn give(&mut self, row: Vec<f64>) {
+        self.spare.push(row);
+    }
+}
+
+/// `buf` emptied and refilled with `n` copies of `x`: what `vec![x; n]` makes, in memory kept from the last period.
+fn refill<T: Clone>(buf: &mut Vec<T>, x: T, n: usize) -> &mut Vec<T> {
+    buf.clear();
+    buf.resize(n, x);
+    buf
 }
 
 impl Controller {
@@ -912,6 +1035,7 @@ impl Controller {
             telemetry: Telemetry { stance: vec![true; nfeet], foot_fz: vec![0.0; nfeet], ..Telemetry::default() },
             slip_ref: vec![None; nfeet],
             last_tau_max: 0.0,
+            scratch: Scratch::default(),
         })
     }
 
@@ -1046,17 +1170,17 @@ impl Controller {
         Ok(pos_of(&kin.world_from_link[l]))
     }
 
-    fn row_point(&self, poses: &[Se3], link: usize, p: [f64; 3], u: [f64; 3]) -> Vec<f64> {
-        let mut acc = vec![0.0; self.nv];
-        let mut touched = Vec::new();
-        World::point_jacobian(&self.model, poses, link, p, u, 1.0, &mut acc, &mut touched);
+    fn row_point(&self, rows: &mut Rows, poses: &[Se3], link: usize, p: [f64; 3], u: [f64; 3]) -> Vec<f64> {
+        let mut acc = rows.zeroed(self.nv);
+        rows.touched.clear();
+        World::point_jacobian(&self.model, poses, link, p, u, 1.0, &mut acc, &mut rows.touched);
         acc
     }
 
-    fn row_angular(&self, poses: &[Se3], link: usize, u: [f64; 3]) -> Vec<f64> {
-        let mut acc = vec![0.0; self.nv];
-        let mut touched = Vec::new();
-        World::angular_jacobian(&self.model, poses, link, u, 1.0, &mut acc, &mut touched);
+    fn row_angular(&self, rows: &mut Rows, poses: &[Se3], link: usize, u: [f64; 3]) -> Vec<f64> {
+        let mut acc = rows.zeroed(self.nv);
+        rows.touched.clear();
+        World::angular_jacobian(&self.model, poses, link, u, 1.0, &mut acc, &mut rows.touched);
         acc
     }
 
@@ -1064,15 +1188,22 @@ impl Controller {
     #[allow(clippy::too_many_lines)]
     pub fn update(&mut self, world: &mut World, dt: f64) -> R<()> {
         self.follow_request(dt);
-        let (q, v) = world.owner_state(&self.id)?;
+        // The period's buffers, taken out of `self` so that they can be filled while `self` is borrowed, and put back
+        // at the end (a period that fails drops them; the next one starts afresh).
+        let mut sc = std::mem::take(&mut self.scratch);
+        sc.recycle();
+        world.owner_state_into(&self.id, &mut sc.q, &mut sc.v)?;
+        let (q, v) = (&sc.q, &sc.v);
         let nv = self.nv;
         let gravity = world.gravity();
-        let poses: Vec<Se3> = {
-            let kin = forward_kinematics_into(&self.model, base_state(), &q, &v, &mut self.ws).map_err(err("FK"))?;
-            kin.world_from_link.to_vec()
-        };
-        crba_into(&self.model, &q, &mut self.ws, &mut self.mass_sparse).map_err(err("CRBA"))?;
-        let mut m = vec![0.0; nv * nv];
+        {
+            let kin = forward_kinematics_into(&self.model, base_state(), q, v, &mut self.ws).map_err(err("FK"))?;
+            sc.poses.clear();
+            sc.poses.extend_from_slice(kin.world_from_link);
+        }
+        let poses = &sc.poses;
+        crba_into(&self.model, q, &mut self.ws, &mut self.mass_sparse).map_err(err("CRBA"))?;
+        let m = refill(&mut sc.m, 0.0, nv * nv);
         {
             let vals = self.mass_sparse.values();
             for (i, (&start, &count)) in self.pattern.row_adr().iter().zip(self.pattern.row_nnz()).enumerate() {
@@ -1083,13 +1214,16 @@ impl Controller {
                 }
             }
         }
-        let mut h = {
-            let zeros = vec![0.0; nv];
-            let ext = vec![Wrench::default(); self.model.link_count()];
-            let id = inverse_dynamics_into(&self.model, base_state(), &q, &v, &zeros,
-                Vec3::new(gravity[0], gravity[1], gravity[2]), &ext, &mut self.ws)
+        // Both inverse dynamics calls below take a zero joint acceleration and no external wrenches.
+        let zeros: &[f64] = refill(&mut sc.zeros, 0.0, nv);
+        let ext: &[Wrench] = refill(&mut sc.ext, Wrench::default(), self.model.link_count());
+        let h = {
+            let id = inverse_dynamics_into(&self.model, base_state(), q, v, zeros,
+                Vec3::new(gravity[0], gravity[1], gravity[2]), ext, &mut self.ws)
                 .map_err(err("RNEA"))?;
-            id.generalized_force.to_vec()
+            sc.h.clear();
+            sc.h.extend_from_slice(id.generalized_force);
+            &mut sc.h
         };
         let world_point = |li: usize, p: [f64; 3]| add(pos_of(&poses[li]), mv(&rot_of(&poses[li]), p));
         // Payloads in hands: their weight acts at the hand.
@@ -1100,10 +1234,11 @@ impl Controller {
                     for k in 0..3 {
                         let mut u = [0.0; 3];
                         u[k] = 1.0;
-                        let row = self.row_point(&poses, hl, p, u);
+                        let row = self.row_point(&mut sc.rows, poses, hl, p, u);
                         for d in 0..nv {
                             h[d] -= row[d] * pm * gravity[k];
                         }
+                        sc.rows.give(row);
                     }
                 }
             }
@@ -1119,7 +1254,7 @@ impl Controller {
         // it was first held: a working humanoid stands its body, not its arm, at the height it is asked for.
         let arm_lift = {
             let links = self.model.links();
-            let mut carried = vec![false; links.len()];
+            let carried = refill(&mut sc.carried, false, links.len());
             let (mut ma, mut za) = (0.0, 0.0);
             for (li, l) in links.iter().enumerate() {
                 let own = self.model.qpos_adr(li).is_some_and(|qa| self.posture_cmd.get(qa).is_some_and(Option::is_some));
@@ -1144,19 +1279,22 @@ impl Controller {
                 0.0
             }
         };
-        let jcom: Vec<Vec<f64>> = (0..3).map(|k| m[k * nv..(k + 1) * nv].iter().map(|x| x / self.mass).collect()).collect();
-        let jv = |row: &[f64]| row.iter().zip(&v).map(|(a, b)| a * b).sum::<f64>();
+        let jcom = &mut sc.jcom;
+        for (k, row) in jcom.iter_mut().enumerate() {
+            row.clear();
+            row.extend(m[k * nv..(k + 1) * nv].iter().map(|x| x / self.mass));
+        }
+        let jv = |row: &[f64]| row.iter().zip(v).map(|(a, b)| a * b).sum::<f64>();
         let com_vel = [jv(&jcom[0]), jv(&jcom[1]), jv(&jcom[2])];
         // Velocity-product accelerations (`J̇ v`): FrankenSim's RNEA at zero joint acceleration and zero gravity. Its
         // root linear force is the rate of linear momentum, so `J̇_com v` is that over the mass; feet, hands and the
         // base go through `fs-mbd`'s point-motion map. Task rows ask `J q̈ = a − J̇ v`.
         let zero = Vec3::new(0.0, 0.0, 0.0);
-        let kin = forward_kinematics(&self.model, base_state(), &q, &v).map_err(err("FK"))?;
-        let ext = vec![Wrench::default(); self.model.link_count()];
-        let id0 = inverse_dynamics(&self.model, base_state(), &q, &v, &vec![0.0; nv], zero, &ext).map_err(err("RNEA"))?;
+        let kin = forward_kinematics(&self.model, base_state(), q, v).map_err(err("FK"))?;
+        let id0 = inverse_dynamics(&self.model, base_state(), q, v, zeros, zero, ext).map_err(err("RNEA"))?;
         let jdot_com: [f64; 3] = core::array::from_fn(|k| id0.generalized_force[k] / self.mass);
-        let motion: Vec<Option<PreparedLinkPointMotion>> = {
-            let mut want = vec![false; self.model.link_count()];
+        {
+            let want = refill(&mut sc.want, false, self.model.link_count());
             want[0] = true;
             for f in &self.feet {
                 want[f.link] = true;
@@ -1164,11 +1302,12 @@ impl Controller {
             for &h in &self.hands {
                 want[h] = true;
             }
-            want.iter()
+            sc.motion.clear();
+            sc.motion.extend(want.iter()
                 .enumerate()
-                .map(|(l, &w)| if w { id0.prepare_point_motion(&kin, l, zero).ok() } else { None })
-                .collect()
-        };
+                .map(|(l, &w)| if w { id0.prepare_point_motion(&kin, l, zero).ok() } else { None }));
+        }
+        let motion = &sc.motion;
         let vv = |a: Vec3| [a.x, a.y, a.z];
         let bias_lin = |link: usize, p_world: [f64; 3]| -> [f64; 3] {
             // The point in link coordinates.
@@ -1183,10 +1322,13 @@ impl Controller {
                 .map_or([0.0; 3], |m| vv(m.angular_acceleration_world))
         };
         // Contact force on each foot from the world's last step.
-        let forces = world.link_contact_forces()?;
+        world.link_contact_forces_into(&mut sc.forces)?;
+        let forces = &sc.forces;
         let range = world.owner_links(&self.id)?;
         self.telemetry.force_world = forces[range.clone()].iter().fold([0.0; 3], |a, f| add(a, *f));
-        let foot_fz: Vec<f64> = self.feet.iter().map(|f| forces[range.start + f.link][2]).collect();
+        sc.foot_fz.clear();
+        sc.foot_fz.extend(self.feet.iter().map(|f| forces[range.start + f.link][2]));
+        let foot_fz = &sc.foot_fz;
         let base_rot = rot_of(&poses[0]);
         let base_pos = pos_of(&poses[0]);
         let base_yaw = yaw_of(&base_rot);
@@ -1196,9 +1338,10 @@ impl Controller {
         // mass, its Jacobian and `J̇ v`, and the weight the feet carry.
         let m_load: f64 = self.payload.iter().sum();
         let m_total = self.mass + m_load;
-        let (com, jcom, com_vel, jdot_com) = if m_load > 0.0 {
+        // (The centre of mass's Jacobian is reworked in place.)
+        let (com, com_vel, jdot_com) = if m_load > 0.0 {
             let mut c = scale(com, self.mass);
-            let mut j: Vec<Vec<f64>> = jcom.iter().map(|r| r.iter().map(|x| x * self.mass).collect()).collect();
+            jcom.iter_mut().flatten().for_each(|x| *x *= self.mass);
             let mut jd = scale(jdot_com, self.mass);
             for (side, &pm) in self.payload.iter().enumerate() {
                 let Some(&hl) = self.hands.get(side) else { continue };
@@ -1207,26 +1350,28 @@ impl Controller {
                 }
                 let ph = pos_of(&poses[hl]);
                 c = add(c, scale(ph, pm));
-                for (k, jk) in j.iter_mut().enumerate() {
+                for (k, jk) in jcom.iter_mut().enumerate() {
                     let mut u = [0.0; 3];
                     u[k] = 1.0;
-                    let row = self.row_point(&poses, hl, ph, u);
+                    let row = self.row_point(&mut sc.rows, poses, hl, ph, u);
                     for d in 0..nv {
                         jk[d] += pm * row[d];
                     }
+                    sc.rows.give(row);
                 }
                 jd = add(jd, scale(bias_lin(hl, ph), pm));
             }
-            let j: Vec<Vec<f64>> = j.iter().map(|r| r.iter().map(|x| x / m_total).collect()).collect();
-            let cv = [jv(&j[0]), jv(&j[1]), jv(&j[2])];
-            (scale(c, 1.0 / m_total), j, cv, scale(jd, 1.0 / m_total))
+            jcom.iter_mut().flatten().for_each(|x| *x /= m_total);
+            let cv = [jv(&jcom[0]), jv(&jcom[1]), jv(&jcom[2])];
+            (scale(c, 1.0 / m_total), cv, scale(jd, 1.0 / m_total))
         } else {
-            (com, jcom, com_vel, jdot_com)
+            (com, com_vel, jdot_com)
         };
         let mg = m_total * gravity[2].abs();
 
-        let mut tasks = Tasks::default();
-        let mut contact_links: Vec<(usize, [f64; 3])> = Vec::new();
+        let tasks = &mut sc.tasks;
+        let contact_links = &mut sc.contact_links;
+        contact_links.clear();
         // Rise to stand at a place to stand, sink to walk: standing height once the robot has stood still on its place
         // (a stance target, every foot on its foothold) for 0.4 s, walking height otherwise. Rising at every pause of a
         // walk, and sinking again before the next step, unsettled Optimus at a cooler and it fell. The DCM's natural
@@ -1250,7 +1395,9 @@ impl Controller {
         self.zc += (zc_target - self.zc).clamp(-0.2 * dt, 0.2 * dt);
         self.omega = (9.80665 / self.zc).sqrt();
         let omega = self.omega;
-        let feet_centers: Vec<[f64; 3]> = self.feet.iter().map(|f| world_point(f.link, f.center)).collect();
+        sc.feet_centers.clear();
+        sc.feet_centers.extend(self.feet.iter().map(|f| world_point(f.link, f.center)));
+        let feet_centers = &sc.feet_centers;
         let foot_yaw = |i: usize| -> f64 {
             let f = &self.feet[i];
             f.yaw0 + yaw_of(&mm(&rot_of(&poses[f.link]), &tr(&f.rot0)))
@@ -1265,12 +1412,14 @@ impl Controller {
             Some(_) => *self.dock_rest.get_or_insert(now_rest),
             None => now_rest,
         };
-        let mut swing_tasks: Vec<(usize, [f64; 3], [f64; 3], [f64; 3], f64, f64)> = Vec::new();
+        let swing_tasks = &mut sc.swing_tasks;
+        swing_tasks.clear();
         let com_acc: [f64; 3];
         // Where a robot standing on all its feet holds its base while an arm works (below): x, y, and for the arm-dog z.
         let mut pelvis_hold: Option<[f64; 3]> = None;
-        let mut plan_out: Vec<[f64; 3]> = Vec::new();
-        let stance_out: Vec<bool>;
+        let plan_out = &mut sc.plan;
+        plan_out.clear();
+        sc.stance.clear();
         let (dcm_out, dcm_ref_out, vrp_out): ([f64; 2], [f64; 2], [f64; 2]);
         let mut steps_taken = 0usize;
         // The commanded turn waits while the arm-dog sets down a crawl foot or comes to rest before trotting: turning
@@ -1361,9 +1510,9 @@ impl Controller {
                         if d > tol_d || wrap(m[2] - f[i][2]).abs() > tol_yaw { d.max(1e-3) } else { 0.0 }
                     })
                 };
-                // Support polygon of the planned stance points.
-                let support = |stance: [bool; 2]| -> Vec<[f64; 2]> {
-                    let mut pts = Vec::new();
+                // Support polygon of the planned stance points (into `hull`, from `pts`).
+                let support = |stance: [bool; 2], pts: &mut Vec<[f64; 2]>, hull: &mut Vec<[f64; 2]>| {
+                    pts.clear();
                     for i in 0..2 {
                         if stance[i] {
                             for p in &self.feet[i].points {
@@ -1372,7 +1521,7 @@ impl Controller {
                             }
                         }
                     }
-                    hull2(pts)
+                    hull2_into(pts, hull);
                 };
                 // The catch step's foothold, `t_left` seconds before touchdown: where the DCM will be by then, with the
                 // VRP held at the point of the stance sole nearest it, plus 2 cm so it lands inside the new sole; no
@@ -1407,8 +1556,8 @@ impl Controller {
                 };
                 // Stand → step: a command, or a DCM outside the support (a push).
                 if g.step.is_none() {
-                    let poly = support([true, true]);
-                    let (_, out) = clamp_to_polygon(xi, &poly, 0.0);
+                    support([true, true], &mut sc.pts, &mut sc.hull);
+                    let (_, out) = clamp_to_polygon(xi, &sc.hull, 0.0);
                     // Only from a settled stand: the DCM within 3 cm of the middle of the feet and the centre of mass
                     // under 5 cm/s. Docking straight off a walk, still drifting 7 cm/s sideways, the first docking
                     // step's weight shift ran the DCM out of the support and the robot caught itself 34 cm away.
@@ -1500,17 +1649,17 @@ impl Controller {
                     // beside the last, then rest between the last two feet), so a new command moves footholds but
                     // never makes the reference jump: a jump at the stop command was what tipped Optimus over.
                     let plan_dcm = |r1: [f64; 3]| -> ([f64; 2], [f64; 2]) {
-                        let mut r: Vec<[f64; 2]> = vec![r0, [r1[0], r1[1]]];
+                        // The stance foot, `r1`, the two steps after it, and rest between those two.
+                        let mut r = [r0, [r1[0], r1[1]], [0.0; 2], [0.0; 2], [0.0; 2]];
                         let mut prev = r1;
                         let mut side = side_of(s);
-                        for _ in 0..2 {
+                        for slot in &mut r[2..4] {
                             let nxt = plan(prev, side, moving);
-                            r.push([nxt[0], nxt[1]]);
+                            *slot = [nxt[0], nxt[1]];
                             prev = nxt;
                             side = -side;
                         }
-                        let n = r.len();
-                        r.push([(r[n - 2][0] + r[n - 1][0]) * 0.5, (r[n - 2][1] + r[n - 1][1]) * 0.5]);
+                        r[4] = [(r[2][0] + r[3][0]) * 0.5, (r[2][1] + r[3][1]) * 0.5];
                         dcm_plan(&r, t_ss, t_ds, omega)
                     };
                     // A catch step re-aims its foothold from the DCM as it swings (moving it at most 1.5 m/s).
@@ -1723,7 +1872,8 @@ impl Controller {
                         pelvis_at[0] + com[0] - base_pos[0] + reach_v[0] / omega,
                         pelvis_at[1] + com[1] - base_pos[1] + reach_v[1] / omega,
                     ];
-                    let (held, out) = clamp_to_polygon(want, &support([true, true]), 0.03);
+                    support([true, true], &mut sc.pts, &mut sc.hull);
+                    let (held, out) = clamp_to_polygon(want, &sc.hull, 0.03);
                     if out <= 0.0 && arm_working && self.pelvis_rest.is_some() {
                         // While an arm works (held always, the pelvis kept a docked G1 from rising its full 2 cm). Its
                         // height is the body's own centre of mass's (below).
@@ -1747,8 +1897,8 @@ impl Controller {
                     let s = 1 - st.swing;
                     let rel = mv(&rz(-foot_yaw(st.swing)), sub(feet_centers[s], feet_centers[st.swing]));
                     let side_ok = (rel[1] - side_of(s) * w0).abs() < 0.03 && rel[0].abs() < 0.03;
-                    let poly = support([true, true]);
-                    let (_, out) = clamp_to_polygon(xi, &poly, 0.0);
+                    support([true, true], &mut sc.pts, &mut sc.hull);
+                    let (_, out) = clamp_to_polygon(xi, &sc.hull, 0.0);
                     if dock.is_some() && !moving && out <= 0.0 {
                         // Docking: stand; the next docking step, if a foot is still off its foothold, starts with its
                         // own weight shift.
@@ -1786,7 +1936,7 @@ impl Controller {
                 }
                 g.stance = stance_now;
                 // DCM feedback → VRP, clamped to the support of the feet planted now.
-                let poly = support(polygon_stance);
+                support(polygon_stance, &mut sc.pts, &mut sc.hull);
                 // Standing on both feet the DCM is held twice as stiffly: the pelvis is back over the feet within a
                 // tenth of a second of an arm stopping, not a third.
                 let kxi = if standing_on_both { 6.0 } else { 3.0 };
@@ -1794,7 +1944,7 @@ impl Controller {
                     vrp_nom[0] + (1.0 + kxi / omega) * (xi[0] - xi_ref[0]),
                     vrp_nom[1] + (1.0 + kxi / omega) * (xi[1] - xi_ref[1]),
                 ];
-                let (vrp, _) = clamp_to_polygon(raw, &poly, 0.01);
+                let (vrp, _) = clamp_to_polygon(raw, &sc.hull, 0.01);
                 self.telemetry.vrp_raw = raw;
                 com_acc = [
                     omega * omega * (com[0] - vrp[0]),
@@ -1828,7 +1978,7 @@ impl Controller {
                         }
                     }
                 }
-                stance_out = stance_now.to_vec();
+                sc.stance.extend_from_slice(&stance_now);
                 if let Some(st) = &g.step {
                     plan_out.push(st.target);
                 }
@@ -1930,7 +2080,7 @@ impl Controller {
                     // back at 0.38 m/s, the first pair lifted with the centre of mass beside the other two, and the
                     // arm-dog fell sideways carrying the stock base.
                     let x = {
-                        let c = diagonals_cross(&feet_centers);
+                        let c = diagonals_cross(feet_centers);
                         let n = diagonals_cross(&g.nominal.map(|o| [o[0], o[1], 0.0]));
                         let o = mv(&rz(base_yaw), [n[0], n[1], 0.0]);
                         [c[0] - o[0], c[1] - o[1]]
@@ -2238,21 +2388,24 @@ impl Controller {
                         }
                     }
                 }
-                stance_out = stance.to_vec();
+                sc.stance.extend_from_slice(&stance);
                 dcm_out = [com[0] + com_vel[0] / omega, com[1] + com_vel[1] / omega];
                 dcm_ref_out = dcm_out;
                 vrp_out = [com[0], com[1]];
             }
         }
+        let stance_out = &sc.stance;
 
         // ---- tasks ----
         // Centre of mass. An arm the caller commands is not used to correct it: its motion still moves the centre of
         // mass (the physics is the world's), and the legs and torso balance that, instead of the light arm being
         // pulled off its commanded angle.
-        let commanded: Vec<usize> = self.joint_index.iter().filter(|j| self.posture_cmd[j.1].is_some()).map(|j| j.2).collect();
+        sc.commanded.clear();
+        sc.commanded.extend(self.joint_index.iter().filter(|j| self.posture_cmd[j.1].is_some()).map(|j| j.2));
+        let commanded = &sc.commanded;
         for k in 0..3 {
-            let mut row = jcom[k].clone();
-            for &d in &commanded {
+            let mut row = sc.rows.copy_of(&jcom[k]);
+            for &d in commanded {
                 row[d] = 0.0;
             }
             tasks.push(row, com_acc[k] - jdot_com[k], 100.0);
@@ -2269,7 +2422,7 @@ impl Controller {
         // shoulder); held first, the arm lags instead.
         if let Some(hold) = pelvis_hold {
             for k in (0..3).filter(|&k| hold[k].is_finite()) {
-                let mut row = vec![0.0; nv];
+                let mut row = sc.rows.zeroed(nv);
                 row[k] = 1.0;
                 tasks.push(row, 400.0 * (hold[k] - base_pos[k]) - 40.0 * v[k], 1000.0);
             }
@@ -2304,7 +2457,10 @@ impl Controller {
         let w_base: [f64; 3] = core::array::from_fn(|k| {
             let mut u = [0.0; 3];
             u[k] = 1.0;
-            jv(&self.row_angular(&poses, 0, u))
+            let row = self.row_angular(&mut sc.rows, poses, 0, u);
+            let w = jv(&row);
+            sc.rows.give(row);
+            w
         });
         // While an arm works with the body held (above), its orientation is held as firmly: the arm-dog's arm swinging
         // out to the stock base turned its body 31 mrad, and turned back the body swept the arm 13 mm into the pot.
@@ -2315,11 +2471,11 @@ impl Controller {
             // A held turn (above) holds the yaw rate too: asked for the command's rate against a held heading, the body
             // settled some 0.09 rad ahead of it.
             let wdes = if k == 2 && !turn_held { self.cmd[2] } else { 0.0 };
-            tasks.push(self.row_angular(&poses, 0, u), kr * e_r[k] + dr * (wdes - w_base[k]) - bias_ang(0)[k], wr);
+            tasks.push(self.row_angular(&mut sc.rows, poses, 0, u), kr * e_r[k] + dr * (wdes - w_base[k]) - bias_ang(0)[k], wr);
         }
         // Stance feet held still: hard rows `J_foot q̈ = −k v_foot` (`J̇ v` neglected at walking speeds), one set per foot
         // (sole centre and rotation for a humanoid, the point for a quadruped), so no row depends on another.
-        let mut eq_rows: Vec<(Vec<f64>, f64)> = Vec::new();
+        let eq_rows = &mut sc.eq_rows;
         for (i, f) in self.feet.iter().enumerate() {
             if !stance_out.get(i).copied().unwrap_or(false) {
                 continue;
@@ -2334,7 +2490,7 @@ impl Controller {
             for k in 0..3 {
                 let mut u = [0.0; 3];
                 u[k] = 1.0;
-                let row = self.row_point(&poses, f.link, pw, u);
+                let row = self.row_point(&mut sc.rows, poses, f.link, pw, u);
                 let vel = jv(&row);
                 let press = if k == 2 && unloaded { if touching { -2.0 } else { -3.0 } } else { 0.0 };
                 let b = (-10.0 * vel).clamp(-5.0, 5.0) + press - bl[k];
@@ -2354,7 +2510,7 @@ impl Controller {
                 for k in 0..3 {
                     let mut u = [0.0; 3];
                     u[k] = 1.0;
-                    let row = self.row_angular(&poses, f.link, u);
+                    let row = self.row_angular(&mut sc.rows, poses, f.link, u);
                     let w = jv(&row);
                     let level = if k < 2 { (30.0 * tilt[k]).clamp(-10.0, 10.0) } else { 0.0 };
                     let b = (-10.0 * w).clamp(-20.0, 20.0) + level - ba[k];
@@ -2367,14 +2523,14 @@ impl Controller {
             }
         }
         // Swing feet on their trajectories.
-        for &(fi, p, pd, pdd, yaw, yawd) in &swing_tasks {
+        for &(fi, p, pd, pdd, yaw, yawd) in swing_tasks.iter() {
             let f = &self.feet[fi];
             let pw = world_point(f.link, f.center);
             let bl = bias_lin(f.link, pw);
             for k in 0..3 {
                 let mut u = [0.0; 3];
                 u[k] = 1.0;
-                let row = self.row_point(&poses, f.link, pw, u);
+                let row = self.row_point(&mut sc.rows, poses, f.link, pw, u);
                 let vel = jv(&row);
                 tasks.push(row, pdd[k] + 250.0 * (p[k] - pw[k]) + 32.0 * (pd[k] - vel) - bl[k], 100.0);
             }
@@ -2384,7 +2540,7 @@ impl Controller {
                 for k in 0..3 {
                     let mut u = [0.0; 3];
                     u[k] = 1.0;
-                    let row = self.row_angular(&poses, f.link, u);
+                    let row = self.row_angular(&mut sc.rows, poses, f.link, u);
                     let w = jv(&row);
                     let wd = if k == 2 { yawd } else { 0.0 };
                     tasks.push(row, 150.0 * e[k] + 25.0 * (wd - w) - bias_ang(f.link)[k], 40.0);
@@ -2392,7 +2548,7 @@ impl Controller {
             }
         }
         // Hands.
-        let mut hand_active = vec![false; self.hands.len()];
+        let hand_active = refill(&mut sc.hand_active, false, self.hands.len());
         for (side, target) in self.hand.iter().enumerate() {
             let (Some(t), Some(&hl)) = (target, self.hands.get(side)) else { continue };
             hand_active[side] = true;
@@ -2407,7 +2563,7 @@ impl Controller {
             for k in 0..3 {
                 let mut u = [0.0; 3];
                 u[k] = 1.0;
-                let row = self.row_point(&poses, hl, pw, u);
+                let row = self.row_point(&mut sc.rows, poses, hl, pw, u);
                 let vel = jv(&row);
                 tasks.push(row, 250.0 * (pt[k] - pw[k]) - 32.0 * vel - bl[k], 30.0);
             }
@@ -2415,7 +2571,7 @@ impl Controller {
             for k in 0..3 {
                 let mut u = [0.0; 3];
                 u[k] = 1.0;
-                let row = self.row_angular(&poses, hl, u);
+                let row = self.row_angular(&mut sc.rows, poses, hl, u);
                 let w = jv(&row);
                 tasks.push(row, 60.0 * e[k] - 15.0 * w - bias_ang(hl)[k], 3.0);
             }
@@ -2438,7 +2594,7 @@ impl Controller {
                     && ["shoulder", "elbow", "wrist", "forearm"].iter().any(|s| name.contains(s))
                     && (self.kind == Kind::Quadruped || name.contains(if side == 0 { "left" } else { "right" }))
             });
-            let mut row = vec![0.0; nv];
+            let mut row = sc.rows.zeroed(nv);
             row[d] = 1.0;
             if let (Some(target), Some(&(.., rate))) = (self.posture_cmd[qa], self.joint_index.iter().find(|j| j.1 == qa)) {
                 // A commanded arm joint: its reference moves toward the command at the posture rate, and the joint
@@ -2468,13 +2624,15 @@ impl Controller {
         let n_act = self.sel.iter().filter(|&&d| d >= 6).count();
         let n_eq = eq_rows.len();
         let rows_m = 6 + n_act + n_eq + 4 * nc;
-        let mut hess = vec![0.0; n * n];
-        let mut lin = vec![0.0; n];
+        let hess = refill(&mut sc.hess, 0.0, n * n);
+        let lin = refill(&mut sc.lin, 0.0, n);
+        let nz = &mut sc.nz;
         for ((a, &b), &w) in tasks.a.iter().zip(&tasks.b).zip(&tasks.w) {
-            let nz: Vec<(usize, f64)> = self.sel.iter().enumerate().filter(|&(_, &d)| a[d] != 0.0).map(|(c, &d)| (c, a[d])).collect();
-            for &(ci, ai) in &nz {
+            nz.clear();
+            nz.extend(self.sel.iter().enumerate().filter(|&(_, &d)| a[d] != 0.0).map(|(c, &d)| (c, a[d])));
+            for &(ci, ai) in nz.iter() {
                 lin[ci] -= w * ai * b;
-                for &(cj, aj) in &nz {
+                for &(cj, aj) in nz.iter() {
                     hess[ci * n + cj] += w * ai * aj;
                 }
             }
@@ -2490,21 +2648,21 @@ impl Controller {
             hess[c * n + c] += reg;
         }
         // Contact Jacobians (world axes), nv each.
-        let jc: Vec<[Vec<f64>; 3]> = contact_links
-            .iter()
-            .map(|&(link, p)| {
-                let pw = world_point(link, p);
-                core::array::from_fn(|k| {
-                    let mut u = [0.0; 3];
-                    u[k] = 1.0;
-                    self.row_point(&poses, link, pw, u)
-                })
+        let jc = &mut sc.jc;
+        let rows = &mut sc.rows;
+        jc.extend(contact_links.iter().map(|&(link, p)| {
+            let pw = world_point(link, p);
+            core::array::from_fn(|k| {
+                let mut u = [0.0; 3];
+                u[k] = 1.0;
+                self.row_point(rows, poses, link, pw, u)
             })
-            .collect();
-        let mut a_rows = vec![0.0; rows_m * n];
-        let mut lo = vec![f64::NEG_INFINITY; rows_m];
-        let mut hi = vec![f64::INFINITY; rows_m];
-        let mut torque_rows: Vec<(usize, usize)> = Vec::with_capacity(n_act);
+        }));
+        let a_rows = refill(&mut sc.a_rows, 0.0, rows_m * n);
+        let lo = refill(&mut sc.lo, f64::NEG_INFINITY, rows_m);
+        let hi = refill(&mut sc.hi, f64::INFINITY, rows_m);
+        let torque_rows = &mut sc.torque_rows;
+        torque_rows.clear();
         for &d in &self.sel {
             if d >= 6 {
                 torque_rows.push((6 + torque_rows.len(), d));
@@ -2522,17 +2680,17 @@ impl Controller {
             }
         };
         for d in 0..6 {
-            fill_dyn(d, d, &mut a_rows);
+            fill_dyn(d, d, a_rows);
             lo[d] = -h[d];
             hi[d] = -h[d];
         }
-        for &(row, d) in &torque_rows {
-            fill_dyn(row, d, &mut a_rows);
+        for &(row, d) in torque_rows.iter() {
+            fill_dyn(row, d, a_rows);
             lo[row] = -self.effort[d] - h[d];
             hi[row] = self.effort[d] - h[d];
         }
         let mut r = 6 + n_act;
-        for (row, b) in &eq_rows {
+        for (row, b) in eq_rows.iter() {
             for (c, &d) in self.sel.iter().enumerate() {
                 a_rows[r * n + c] = row[d];
             }
@@ -2549,8 +2707,8 @@ impl Controller {
                 r += 1;
             }
         }
-        let mut lower = vec![f64::NEG_INFINITY; n];
-        let mut upper = vec![f64::INFINITY; n];
+        let lower = refill(&mut sc.lower, f64::NEG_INFINITY, n);
+        let upper = refill(&mut sc.upper, f64::INFINITY, n);
         // Joint limits as acceleration bounds: no joint is planned past its stop (less a 0.02 rad margin) within the
         // next 80 ms. The world holds the stops with constraint rows; a QP that ignored them would plan motion the
         // stops then refuse (a straight knee, for one, pushed into hyperextension).
@@ -2577,30 +2735,38 @@ impl Controller {
             self.qp.push((size, QpWorkspace::new(n, rows_m).map_err(err("QP workspace"))?));
         }
         let qpw = &mut self.qp.iter_mut().find(|(s, _)| *s == size).expect("qp").1;
-        let problem = QpProblem::new(&hess, &lin).bounds(Some(&lower), Some(&upper)).constraints(&a_rows, Some(&lo), Some(&hi));
+        let problem = QpProblem::new(hess, lin).bounds(Some(lower), Some(upper)).constraints(a_rows, Some(lo), Some(hi));
         let key = StreamKey { seed: 7, kernel_id: 0x6b77_6263, tile: 0, iteration: 0 };
         let gate = &self.gate;
-        let (status, iterations, x) = self.pool.scope(|arena| {
+        // The solution lives in the arena only for the scope: it is copied out, into memory kept between periods.
+        let solution = &mut sc.x;
+        let (status, iterations) = self.pool.scope(|arena| {
             let cx = Cx::new(gate, arena, key, Budget::INFINITE, ExecMode::Deterministic);
             match solve_qp(&problem, qpw, if warm { QpStart::Warm } else { QpStart::Cold }, &cx) {
-                Ok(rep) => Ok((rep.status, rep.iterations, rep.solution.to_vec())),
+                Ok(rep) => {
+                    solution.clear();
+                    solution.extend_from_slice(rep.solution);
+                    Ok((rep.status, rep.iterations))
+                }
                 Err(e) => Err(e),
             }
         }).map_err(err("QP"))?;
+        let x = &sc.x;
         self.last_size = size;
         self.telemetry.qp_solves += 1;
         self.telemetry.qp_iterations = iterations;
-        self.telemetry.qp_status = format!("{status:?}");
-        let mut tau = vec![0.0; nv];
-        let mut qdd = vec![0.0; nv];
+        self.telemetry.qp_status.clear();
+        let _ = write!(self.telemetry.qp_status, "{status:?}");
+        let tau = refill(&mut sc.tau, 0.0, nv);
+        let qdd = refill(&mut sc.qdd, 0.0, nv);
         if status == QpStatus::Optimal {
             for (c, &d) in self.sel.iter().enumerate() {
                 qdd[d] = x[c];
             }
-            self.telemetry.com_acc_qp = core::array::from_fn(|k| jcom[k].iter().zip(&qdd).map(|(a, b)| a * b).sum());
+            self.telemetry.com_acc_qp = core::array::from_fn(|k| jcom[k].iter().zip(qdd.iter()).map(|(a, b)| a * b).sum());
             self.telemetry.force_plan =
                 core::array::from_fn(|k| (0..nc).map(|i| x[ns + 3 * i + k]).sum::<f64>() * fs);
-            for &(_, d) in &torque_rows {
+            for &(_, d) in torque_rows.iter() {
                 let mut t = h[d];
                 for (c, &dj) in self.sel.iter().enumerate() {
                     t += m[d * nv + dj] * x[c];
@@ -2615,15 +2781,17 @@ impl Controller {
         } else {
             // No solution this period: gravity and Coriolis compensation, the servos holding the posture.
             self.telemetry.qp_failures += 1;
-            for &(_, d) in &torque_rows {
+            for &(_, d) in torque_rows.iter() {
                 tau[d] = h[d].clamp(-self.effort[d], self.effort[d]);
             }
         }
         // Servo targets: where this acceleration takes each joint one period ahead (low gain); weak joints held at
         // their posture or gripper angle (ordinary gain).
-        let mut q_des = q.clone();
-        let mut kp = vec![0.0; nv];
-        let mut kd = vec![0.0; nv];
+        let q_des = &mut sc.q_des;
+        q_des.clear();
+        q_des.extend_from_slice(q);
+        let kp = refill(&mut sc.kp, 0.0, nv);
+        let kd = refill(&mut sc.kd, 0.0, nv);
         for (li, l) in self.model.links().iter().enumerate() {
             let (Some(d), Some(qa), true) = (self.model.dof_adr(li), self.model.qpos_adr(li), l.joint().is_scalar()) else { continue };
             if self.col[d].is_some() {
@@ -2658,11 +2826,12 @@ impl Controller {
             }
         }
         self.last_tau_max = tau.iter().fold(0.0, |a: f64, t| a.max(t.abs()));
-        self.telemetry.tau_at_limit =
-            (0..nv).filter(|&d| self.effort[d] > 0.0 && tau[d].abs() >= 0.99 * self.effort[d]).collect();
-        self.telemetry.qdd_plan = qdd.clone();
-        world.set_feedforward(&self.id, &tau)?;
-        world.set_joint_targets(&self.id, &q_des, &kp, &kd)?;
+        self.telemetry.tau_at_limit.clear();
+        self.telemetry.tau_at_limit
+            .extend((0..nv).filter(|&d| self.effort[d] > 0.0 && tau[d].abs() >= 0.99 * self.effort[d]));
+        self.telemetry.qdd_plan.clear();
+        self.telemetry.qdd_plan.extend_from_slice(qdd);
+        world.set_controls(&self.id, tau, q_des, kp, kd)?;
 
         // Telemetry: slip of planted feet.
         for (i, f) in self.feet.iter().enumerate() {
@@ -2683,10 +2852,12 @@ impl Controller {
         self.telemetry.dcm = dcm_out;
         self.telemetry.dcm_ref = dcm_ref_out;
         self.telemetry.vrp = vrp_out;
-        self.telemetry.stance = stance_out;
-        self.telemetry.plan = plan_out;
-        self.telemetry.foot_fz = foot_fz;
-        self.telemetry.feet_pos = feet_centers.clone();
+        // This period's lists become the telemetry's; the telemetry's last ones come back as buffers for the next period.
+        std::mem::swap(&mut self.telemetry.stance, &mut sc.stance);
+        std::mem::swap(&mut self.telemetry.plan, &mut sc.plan);
+        std::mem::swap(&mut self.telemetry.foot_fz, &mut sc.foot_fz);
+        self.telemetry.feet_pos.clear();
+        self.telemetry.feet_pos.extend_from_slice(feet_centers);
         {
             let n = feet_centers.len().max(1) as f64;
             let o = mv(&rz(base_yaw), [rest_off[0], rest_off[1], 0.0]);
@@ -2695,10 +2866,12 @@ impl Controller {
                 feet_centers.iter().map(|p| p[1]).sum::<f64>() / n + o[1],
             ];
         }
-        self.telemetry.contact_points =
-            self.feet.iter().map(|f| contact_links.iter().filter(|(l, _)| *l == f.link).count()).collect();
+        self.telemetry.contact_points.clear();
+        self.telemetry.contact_points
+            .extend(self.feet.iter().map(|f| contact_links.iter().filter(|(l, _)| *l == f.link).count()));
         self.telemetry.steps_taken += steps_taken;
         let _ = (&self.actuated, &self.hips);
+        self.scratch = sc;
         Ok(())
     }
 

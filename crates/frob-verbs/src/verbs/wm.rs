@@ -53,7 +53,9 @@ use frob_worldmodel::{
 use crate::dispatch::{
     DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest, in_process::FnHandler,
 };
-use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
+use crate::envelope::{
+    Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree, Warning,
+};
 use crate::operator::argument_fields;
 
 pub(super) fn register(table: &mut HandlerTable) {
@@ -1212,6 +1214,7 @@ mod inference_admission_tests {
         let second = request("7");
         for answer in [&first, &second] {
             assert_eq!(answer.exit().code(), 0, "{}", answer.as_str());
+            assert!(!answer.as_str().contains("cache-corrupt"));
             assert_eq!(
                 answer
                     .tree()
@@ -1251,6 +1254,55 @@ mod inference_admission_tests {
             first.get("latent_cache_key"),
             different_seed.get("latent_cache_key")
         );
+        let key = first
+            .get("latent_cache_key")
+            .and_then(Tree::as_str)
+            .unwrap();
+        let entries = frob_worldmodel::LatentCache::open(&cache).unwrap();
+        let layers = first
+            .get("tapped_layers")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|layer| layer.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        let (_, taps) = entries.get(key, &layers).unwrap().unwrap();
+        entries.put(key, "{}", &taps).unwrap();
+        let repaired = request("7");
+        assert_eq!(repaired.exit().code(), 0, "{}", repaired.as_str());
+        assert_eq!(
+            repaired
+                .tree()
+                .get("result")
+                .unwrap()
+                .get("cache_hit")
+                .and_then(Tree::as_bool),
+            Some(false)
+        );
+        let warnings = repaired
+            .tree()
+            .get("warnings")
+            .and_then(Tree::as_array)
+            .unwrap();
+        let warning = warnings
+            .iter()
+            .find(|w| w.get("code").and_then(Tree::as_str) == Some("cache-corrupt"))
+            .unwrap();
+        assert_eq!(
+            warning.get("message").and_then(Tree::as_str),
+            Some(format!("key={key} invalid cached worker response").as_str())
+        );
+        let warm = request("7");
+        assert_eq!(
+            warm.tree()
+                .get("result")
+                .unwrap()
+                .get("cache_hit")
+                .and_then(Tree::as_bool),
+            Some(true)
+        );
+        assert!(!warm.as_str().contains("cache-corrupt"));
     }
     fn video_tensor(shape: Vec<usize>, dtype: frob_worldmodel::NpyDtype) -> NpyArray {
         let count: usize = shape.iter().product();
@@ -1728,6 +1780,7 @@ fn infer(
         && clip_doc.get("frames_npy").is_some()
         && clip_doc.get("frame_axis").is_none();
 
+    let mut cache_warning = None;
     let (output, taps) = if backend_name == "track-a" {
         let expected_script_b3 = model
             .loaded
@@ -1826,6 +1879,7 @@ fn infer(
                     init_seed,
                 )
                 .map_err(wm_fault)?;
+            cache_warning = worker.take_cache_corruption();
             (out, taps_opt)
         } else {
             let clip = inference_input(clip_path, &clip_doc, &model, backend_name)?;
@@ -1866,13 +1920,15 @@ fn infer(
                     let _ = verify_describe_handshake(&loaded.manifest, &desc).map_err(wm_fault)?;
                 }
             }
-            match &clip {
+            let result = match &clip {
                 InferenceInput::Frames(frames) => worker.infer_window(frames, &tap_layers, seed),
                 InferenceInput::Prepared(tensor) => {
                     worker.infer_prepared_window(tensor, &tap_layers, seed)
                 }
             }
-            .map_err(wm_fault)?
+            .map_err(wm_fault)?;
+            cache_warning = worker.take_cache_corruption();
+            result
         }
     } else {
         let clip = inference_input(clip_path, &clip_doc, &model, backend_name)?;
@@ -1937,7 +1993,13 @@ fn infer(
         ("hardware_safety_signoff", Tree::Bool(false)),
         ("sim_to_real_certified", Tree::Bool(false)),
     ]);
-    completed_envelope("wm.infer", &body, det_class)
+    let mut reply = completed_envelope("wm.infer", &body, det_class)?;
+    if let Some((key, reason)) = cache_warning {
+        let warning = Warning::new("cache-corrupt", &format!("key={key} {reason}"))
+            .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+        reply = reply.with_warning(warning);
+    }
+    Ok(reply)
 }
 
 fn audit_physics(

@@ -1263,6 +1263,20 @@ impl WorldModelBackend for SubprocessWorldModel {
 }
 
 impl SubprocessWorldModel {
+    /// Take the latest recoverable cache warning for reporting at the operator boundary.
+    pub fn take_cache_corruption(&self) -> Option<(String, &'static str)> {
+        self.cache.take_corruption()
+    }
+
+    fn parse_cached_outputs(&self, key: &str, json: &str, dt_s: f64) -> Option<ParsedIpcOutputs> {
+        parse_ipc_rich_outputs(json.as_bytes(), dt_s)
+            .inspect_err(|_| {
+                self.cache
+                    .record_corruption(key, "invalid cached worker response")
+            })
+            .ok()
+    }
+
     /// Run an already prepared tensor without changing its axes, dtype or temporal extent.
     ///
     /// The explicit temporal axis and exact frame rate/count are validated before
@@ -1313,13 +1327,8 @@ impl SubprocessWorldModel {
             self.cache
                 .get_with_mark(&key_hex, tap_layers)?
                 .and_then(|(json, bundle, mark)| {
-                    match parse_ipc_rich_outputs(json.as_bytes(), 0.1) {
-                        Ok(parsed) => Some((parsed, bundle, mark)),
-                        Err(_) => {
-                            eprintln!("worldmodel cache-corrupt key={key_hex}");
-                            None
-                        }
-                    }
+                    self.parse_cached_outputs(&key_hex, &json, 0.1)
+                        .map(|parsed| (parsed, bundle, mark))
                 });
         if let Some((parsed, bundle, cached_mark)) = cached_entry {
             let mark = cached_mark.unwrap_or_else(|| WmMark::from_scope_and_licence(scope, None));
@@ -2762,10 +2771,11 @@ impl SubprocessWorldModel {
             seed,
             &self.inference_identity(&clip.scope)?,
         );
+        let key = cache_key.to_hex();
         Ok(self
             .cache
-            .get_with_mark(&cache_key.to_hex(), tap_layers)?
-            .is_some())
+            .get_with_mark(&key, tap_layers)?
+            .is_some_and(|(json, ..)| self.parse_cached_outputs(&key, &json, 0.1).is_some()))
     }
 
     fn run_serve_infer_once(
@@ -2975,7 +2985,7 @@ impl SubprocessWorldModel {
 
         if let Some((cached_json, bundle, cached_mark)) =
             self.cache.get_with_mark(&key_hex, tap_layers)?
-            && let Ok(parsed) = parse_ipc_rich_outputs(cached_json.as_bytes(), dt_s)
+            && let Some(parsed) = self.parse_cached_outputs(&key_hex, &cached_json, dt_s)
         {
             let mark = cached_mark.unwrap_or_else(|| {
                 WmMark::join(&[model_mark, &WmMark::from_scope_and_licence(scope, None)])

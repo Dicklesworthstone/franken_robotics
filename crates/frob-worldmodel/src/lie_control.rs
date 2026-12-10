@@ -499,6 +499,7 @@ pub struct WmStepInput {
     pub collision_risk: f64,
     pub steering_rad: f64,
     pub accel_mps2: f64,
+    /// Forward reference from the selected control interval, in metres per second.
     pub speed_mps: f64,
     pub source: String,
     pub frame_seq: u64,
@@ -890,6 +891,8 @@ impl CommissaryFleetController {
                 wm_risk.max(if dynamic_ahead { 0.48 } else { 0.0 })
             } else if dynamic_ahead {
                 0.45
+            } else if wm.source == "badas3-mps" {
+                0.0
             } else {
                 wm_risk * 0.25
             };
@@ -939,7 +942,10 @@ impl CommissaryFleetController {
             let ff_speed = (robot.max_speed_mps
                 * speed_scale
                 * (subgoal_dist / 0.8).clamp(0.25, 1.0))
-            .min(if is_focal && wm_speed > 0.05 {
+            .min(if is_focal && wm.source == "badas3-mps" {
+                // Selected trajectory's next forward speed, including a full stop.
+                wm_speed
+            } else if is_focal && wm_speed > 0.05 {
                 (wm_speed * 1.15).max(0.45)
             } else {
                 robot.max_speed_mps
@@ -1115,7 +1121,7 @@ impl CommissaryFleetController {
                 chart: chart_name,
             };
             robot.wm_fusion = WmFusionMetrics {
-                used_wm: wm.source != "idle",
+                used_wm: wm.source != "idle" && (is_focal || wm.source != "badas3-mps"),
                 collision_risk: eff_risk,
                 speed_scale,
                 evasion_offset_m: evasion_lat,
@@ -1742,6 +1748,32 @@ pub const fn cayley_angular_bound_sq() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trained_camera_risk_stays_with_its_own_robot() {
+        let mut observed = CommissaryFleetController::new(CommissaryMap::builtin_commissary());
+        let mut baseline = CommissaryFleetController::new(CommissaryMap::builtin_commissary());
+        let camera = WmStepInput {
+            source: "badas3-mps".to_owned(),
+            collision_risk: 1.0,
+            speed_mps: 0.0,
+            accel_mps2: -1.0,
+            ..WmStepInput::default()
+        };
+        observed.step(1.0 / 32.0, &camera).expect("camera step");
+        baseline
+            .step(1.0 / 32.0, &WmStepInput::default())
+            .expect("baseline step");
+        for (body, neutral) in observed.robots.iter().zip(&baseline.robots) {
+            if body.id == observed.focal_robot {
+                assert!(body.wm_fusion.used_wm);
+                assert!(body.wm_fusion.speed_scale < neutral.wm_fusion.speed_scale);
+            } else {
+                assert_eq!(body.wm_fusion, neutral.wm_fusion);
+                assert_eq!(body.linear_vel_mps, neutral.linear_vel_mps);
+            }
+        }
+    }
 
     #[test]
     fn fleet_se3_convergence_and_navigation() {

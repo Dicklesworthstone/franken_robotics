@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use frob_core::id::Blake3;
@@ -1147,6 +1148,7 @@ pub struct LatentTapBundle {
 #[derive(Debug, Clone)]
 pub struct LatentCache {
     root: PathBuf,
+    last_corruption: Arc<Mutex<Option<(String, &'static str)>>>,
 }
 
 const MAX_CACHE_METADATA_BYTES: usize = 1024 * 1024;
@@ -1166,7 +1168,26 @@ impl LatentCache {
             context: format!("create latent cache dir {}", root.display()),
             detail: e.to_string(),
         })?;
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            last_corruption: Arc::default(),
+        })
+    }
+
+    /// Take the latest corrupt cache key and cause observed through this handle or its clones.
+    /// A cold miss or a later successful repair leaves a pending diagnostic available.
+    pub fn take_corruption(&self) -> Option<(String, &'static str)> {
+        self.last_corruption
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
+    pub(crate) fn record_corruption(&self, key: &str, cause: &'static str) {
+        *self
+            .last_corruption
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((key.to_owned(), cause));
     }
 
     #[must_use]
@@ -1306,7 +1327,7 @@ impl LatentCache {
         }
         let result = self.read_generation(&dir, key_hex, tap_layers);
         if result.is_none() {
-            eprintln!("frob-worldmodel: cache-corrupt key={key_hex}");
+            self.record_corruption(key_hex, "invalid cache generation");
         }
         Ok(result)
     }
@@ -2237,6 +2258,8 @@ mod cache_tests {
         let (cache, key) = fixture("corrupt");
         let bundle = scalar_bundle(&key, 1.0);
         let taps = vec!["block/final".to_owned()];
+        assert!(cache.get(&key, &taps).unwrap().is_none());
+        assert_eq!(cache.take_corruption(), None);
         cache.put(&key, r#"{"version":1}"#, &bundle).unwrap();
         let old = generation_dir(&cache, &key);
         fs::write(old.join("output.json"), br#"{"version":2}"#).unwrap();
@@ -2245,6 +2268,11 @@ mod cache_tests {
         cache.put(&key, r#"{"version":1}"#, &bundle).unwrap();
         assert!(old.is_dir(), "repair preserves existing generations");
         assert!(cache.get(&key, &taps).unwrap().is_some());
+        assert_eq!(
+            cache.clone().take_corruption(),
+            Some((key.clone(), "invalid cache generation"))
+        );
+        assert_eq!(cache.take_corruption(), None);
         let file = generation_dir(&cache, &key).join(LatentCache::layer_filename(&taps[0]));
         let mut bytes = fs::read(&file).unwrap();
         *bytes.last_mut().unwrap() ^= 1;

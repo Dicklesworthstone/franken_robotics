@@ -2100,7 +2100,14 @@ async function start() {
     for (const button of scenarioButtons) press(button, false);
   } else {
     selectLaunchRobot();
+    const hazard = query.get('hazard');
+    // A rollout that starts with the rack deployed needs its visible mesh at the collider at tick zero.
+    if (hazard === 'wet_floor' || hazard === 'speedrack_aisle') {
+      controller.toggleHazard(hazard, true);
+      if (hazard === 'speedrack_aisle') kitchen.rack.userData.deployment = 1;
+    }
     state = controller.snapshot();
+    kitchen.updateHazards(state, 0);
     focal = controller.focal_robot;
     controller.setMotionAcceptance((a, b) => serviceContacts.patrol(cadFleet!, a, b));
     text('meal-status', 'Patrol scenario');

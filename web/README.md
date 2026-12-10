@@ -85,6 +85,13 @@ node tools/kitchen_demo/verify_weighted_camera.mjs --robot optimus \
   --renderer WebGPU-backed --physics rust-wasm-delassus-frob-lie --compare-motion
 ```
 
+For a closed-loop comparison, start the trained launcher and run the paired patrol. Each arm starts from the same pose and route. Both run the checkpoint on their own subsequent images. One arm observes the proposals, and the other applies them behind the same safety shield. The evaluator checks the first RGB clip and inference identities, then reports goal progress, minimum clearance, shield activity and sampled bumper force. Omit `--hazard` for the dry patrol, or choose `wet_floor` or `speedrack_aisle`. Eight windows span 16 simulated seconds.
+
+```sh
+node tools/kitchen_demo/evaluate_camera_policy.mjs \
+  --url 'http://127.0.0.1:18795/kitchen/?wm_ws=/ws' --robot optimus --windows 8 --hazard wet_floor
+```
+
 To save a training example, record the selected robot's eye and its subsequent executed motion. The recorder writes 16 RGB exposures at 8 Hz with a future trajectory in the chassis frame of the final exposure. Forward displacement, lateral displacement and yaw are independent labels. The default future horizon is one second. This example requests two seconds.
 
 ```sh

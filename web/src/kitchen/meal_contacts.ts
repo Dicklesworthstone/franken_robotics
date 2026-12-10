@@ -90,6 +90,8 @@ export class ServiceContacts {
   private staffPresets = new Map<string, StaffPreset | undefined>();
   private placed = new Map<string, PlacedProp>();
   private nextGrips = new Map<string, LinkMotion & {rigidLink?: string}>();
+  /** Robots standing in FrankenSim's world this step (`joints.physics`): their bodies move as the world moves them. */
+  private worldCarriers = new Set<string>();
   /** Which hand solids may hold which handle solids, and how deep; an audit of every hand-prop overlap. */
   readonly grasp: GraspContacts;
   private foodPair: FoodCutContact | null = null;
@@ -366,6 +368,12 @@ export class ServiceContacts {
         ? interpolatePose({from: placed.pose, to: p.motion.to}, fraction)
         : p.motion?.to;
       const commanded = driven ?? supportedMotion?.(p.id, p.holder, grip, fraction)?.to;
+      // A robot in FrankenSim's world holds its load in its hand (the world carries it there, as its payload), and its
+      // body goes where the world takes it, not only as far as the scene accepted: so the load starts each step where
+      // that hand holds it. Left where an earlier, shortened step stopped it on its swept chord, the stock base lay up to
+      // 33 cm off the arm-dog's trotting wrist; each step then swept it back through the wrist, every step was refused,
+      // and the arm-dog stood with it for the rest of the shift.
+      if (!commanded && this.worldCarriers.has(p.holder)) placed.pose = composePose(grip.from, placed.offset);
       const motion = { from: placed.pose, to: commanded ?? composePose(grip.to, placed.offset) };
       placed.motion = motion;
       const carried = proposal.carried ??= {};
@@ -409,6 +417,7 @@ export class ServiceContacts {
       priorWork?: ReadonlyMap<string, WorkGripSnapshot | undefined>;
     },
   ) {
+    this.worldCarriers = new Set(from.robots.filter((r) => r.joints.physics === "frankensim-world").map((r) => r.id));
     pose(from, false);
     const previous = this.robots(cad, from, intent);
     const beforeWork = refit?.priorWork ?? new Map(from.robots.map(r => [r.id, cad.saveWorkGrip(r.id)]));

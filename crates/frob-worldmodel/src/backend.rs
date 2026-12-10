@@ -216,6 +216,118 @@ pub struct CandidateTrajectory {
     pub waypoints: Vec<[f64; 3]>,
 }
 
+/// Source of the ego speed fed into BADAS 3.0 trajectory integration and mode ranking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeedSource {
+    /// Video speed head estimate (`speed_head_mps`).
+    Head,
+    /// External simulator / vehicle sensor speed (`sensor_speed_mps`).
+    Sensor,
+    /// Few-shot calibrated speed head (`speed_head_mps * speed_factor`).
+    FewShot,
+}
+
+impl SpeedSource {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Head => "head",
+            Self::Sensor => "sensor",
+            Self::FewShot => "fewshot",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, WorldModelError> {
+        match raw {
+            "head" => Ok(Self::Head),
+            "sensor" => Ok(Self::Sensor),
+            "fewshot" => Ok(Self::FewShot),
+            other => Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "unsupported BADAS speed_source `{other}`; expected head|sensor|fewshot"
+                ),
+            }),
+        }
+    }
+}
+
+/// One 100 ms control interval derived from BADAS 3.0 `trajectory_controls[best_mode]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrajectoryControlStep {
+    /// Longitudinal acceleration `a` in m/s^2.
+    pub accel_mps2: f64,
+    /// Path curvature `kappa` in 1/m.
+    pub curvature_inv_m: f64,
+    /// Incremental heading change `v_prev * kappa * dt` in rad (BADAS stopping-integrator convention).
+    pub steering_rad: f64,
+    /// Desired forward speed `max(0, v_prev + a * dt)` at the end of this interval in m/s.
+    pub target_speed_mps: f64,
+}
+
+/// Integrate a BADAS 3.0 selected-mode `[accel_mps2, curvature_inv_m]` sequence into per-interval
+/// desired controls, matching BADAS `integrate_forward_stopping` (heading advances with incoming
+/// speed and speed clamps at zero after braking).
+pub fn integrate_selected_control_plan(
+    controls: &[[f64; 2]],
+    initial_speed_mps: f64,
+    dt_s: f64,
+) -> Result<Vec<TrajectoryControlStep>, WorldModelError> {
+    if !initial_speed_mps.is_finite() || initial_speed_mps < 0.0 {
+        return Err(WorldModelError::InvalidArgument {
+            field: "initial_speed_mps".to_owned(),
+            detail: format!("initial speed must be finite and >= 0, got {initial_speed_mps}"),
+        });
+    }
+    if !dt_s.is_finite() || dt_s <= 0.0 {
+        return Err(WorldModelError::InvalidArgument {
+            field: "dt_s".to_owned(),
+            detail: format!("dt_s must be finite and > 0, got {dt_s}"),
+        });
+    }
+    let mut speed = initial_speed_mps;
+    let mut plan = Vec::with_capacity(controls.len());
+    for &[accel_mps2, curvature_inv_m] in controls {
+        if !accel_mps2.is_finite() || !curvature_inv_m.is_finite() {
+            return Err(WorldModelError::WorkerFault {
+                detail: "trajectory_controls contained non-finite (accel, curvature)".to_owned(),
+            });
+        }
+        let steering_rad = speed * curvature_inv_m * dt_s;
+        speed = (speed + accel_mps2 * dt_s).max(0.0);
+        if !steering_rad.is_finite() || !speed.is_finite() {
+            return Err(WorldModelError::WorkerFault {
+                detail: "integrated trajectory control plan overflowed finite range".to_owned(),
+            });
+        }
+        plan.push(TrajectoryControlStep {
+            accel_mps2,
+            curvature_inv_m,
+            steering_rad,
+            target_speed_mps: speed,
+        });
+    }
+    Ok(plan)
+}
+
+/// Sample a BADAS selected-mode control plan at `elapsed_s = now_s - capture_time_s`, accounting
+/// for capture/queue/inference latency. Returns `None` when `elapsed_s` is negative or past horizon.
+#[must_use]
+pub fn sample_control_plan_at(
+    plan: &[TrajectoryControlStep],
+    dt_s: f64,
+    elapsed_s: f64,
+) -> Option<(usize, TrajectoryControlStep)> {
+    if plan.is_empty() || !dt_s.is_finite() || dt_s <= 0.0 || !elapsed_s.is_finite() {
+        return None;
+    }
+    let raw_idx = ((elapsed_s + 1e-9) / dt_s).floor();
+    if raw_idx < 0.0 || raw_idx >= plan.len() as f64 {
+        return None;
+    }
+    let idx = raw_idx as usize;
+    plan.get(idx).copied().map(|step| (idx, step))
+}
+
 /// Optional vehicle control head prediction (`steer_rad`, `throttle`, `brake`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VehicleActionCmd {
@@ -342,9 +454,20 @@ pub struct WorldModelOutput {
     pub padded_window: bool,
     pub heads: BTreeMap<String, HeadOutput>,
     pub speed_mps: Option<f64>,
+    /// Video speed-head estimate (`speed_head_mps`), preserved alongside `speed_mps` when `speed_source == Sensor`.
+    pub speed_head_mps: Option<f64>,
+    /// Speed conditioning source actually used by the world model (`head`, `sensor`, or `fewshot`).
+    pub speed_source: Option<SpeedSource>,
     pub collision_risk: Option<f64>,
+    pub risk_logit: Option<f64>,
     pub ego_path_xy: Vec<[f64; 2]>,
     pub candidate_trajectories: Vec<CandidateTrajectory>,
+    pub trajectory_dt_s: Option<f64>,
+    pub trajectory_best_mode: Option<usize>,
+    /// Native `[mode][step][a, kappa]` controls from BADAS 3.0 `trajectory_controls`.
+    pub trajectory_controls: Vec<Vec<[f64; 2]>>,
+    /// Stopping-integrated per-interval control plan for `trajectory_best_mode`.
+    pub selected_control_plan: Vec<TrajectoryControlStep>,
     pub action_cmd: Option<VehicleActionCmd>,
     pub wall_ms: u64,
     pub determinism: WmDeterminism,
@@ -590,13 +713,20 @@ impl WorldModelBackend for SyntheticMockWorldModel {
             padded_window: padded,
             heads,
             speed_mps: Some(speed_mps),
+            speed_head_mps: None,
+            speed_source: None,
             collision_risk: Some(collision_risk),
+            risk_logit: None,
             ego_path_xy,
             candidate_trajectories: vec![CandidateTrajectory {
                 mode_index: 0,
                 probability: 1.0,
                 waypoints: mode0_pts,
             }],
+            trajectory_dt_s: None,
+            trajectory_best_mode: Some(0),
+            trajectory_controls: Vec::new(),
+            selected_control_plan: Vec::new(),
             action_cmd: Some(VehicleActionCmd {
                 steer_rad: steer,
                 throttle: if collision_risk > 0.7 { 0.0 } else { 0.3 },
@@ -1202,9 +1332,16 @@ impl SubprocessWorldModel {
                     padded_window: padded,
                     heads: parsed.heads,
                     speed_mps: Some(parsed.speed_mps),
+                    speed_head_mps: parsed.speed_head_mps,
+                    speed_source: parsed.speed_source,
                     collision_risk: Some(parsed.collision_risk),
+                    risk_logit: parsed.risk_logit,
                     ego_path_xy: parsed.ego_path_xy,
                     candidate_trajectories: parsed.candidate_trajectories,
+                    trajectory_dt_s: parsed.trajectory_dt_s,
+                    trajectory_best_mode: parsed.trajectory_best_mode,
+                    trajectory_controls: parsed.trajectory_controls,
+                    selected_control_plan: parsed.selected_control_plan,
                     action_cmd: None,
                     wall_ms: t0.elapsed().as_millis() as u64,
                     determinism: WmDeterminism::D2,
@@ -1360,9 +1497,16 @@ impl SubprocessWorldModel {
                 padded_window: padded,
                 heads: parsed1.heads,
                 speed_mps: Some(speed1),
+                speed_head_mps: parsed1.speed_head_mps,
+                speed_source: parsed1.speed_source,
                 collision_risk: Some(risk1),
+                risk_logit: parsed1.risk_logit,
                 ego_path_xy: parsed1.ego_path_xy,
                 candidate_trajectories: parsed1.candidate_trajectories,
+                trajectory_dt_s: parsed1.trajectory_dt_s,
+                trajectory_best_mode: parsed1.trajectory_best_mode,
+                trajectory_controls: parsed1.trajectory_controls,
+                selected_control_plan: parsed1.selected_control_plan,
                 action_cmd: None,
                 wall_ms: t0.elapsed().as_millis() as u64,
                 determinism: WmDeterminism::D2,
@@ -1382,9 +1526,16 @@ impl SubprocessWorldModel {
 #[derive(Debug, Clone)]
 pub struct ParsedIpcOutputs {
     pub speed_mps: f64,
+    pub speed_head_mps: Option<f64>,
+    pub speed_source: Option<SpeedSource>,
     pub collision_risk: f64,
+    pub risk_logit: Option<f64>,
     pub ego_path_xy: Vec<[f64; 2]>,
     pub candidate_trajectories: Vec<CandidateTrajectory>,
+    pub trajectory_dt_s: Option<f64>,
+    pub trajectory_best_mode: Option<usize>,
+    pub trajectory_controls: Vec<Vec<[f64; 2]>>,
+    pub selected_control_plan: Vec<TrajectoryControlStep>,
     pub heads: BTreeMap<String, HeadOutput>,
     /// True unless the worker declared a learned model (`nexar-hf` or `badas3`).
     pub synthetic_label: bool,
@@ -1491,6 +1642,37 @@ pub fn build_ipc_job_request_with_edit(
     output_quota_bytes: u64,
     edit: Option<IpcEditParam<'_>>,
 ) -> Result<Vec<u8>, WorldModelError> {
+    build_ipc_job_request_with_options(
+        kind,
+        job_id,
+        inputs,
+        seed,
+        tap_layers,
+        init_mode,
+        init_seed,
+        pool_tokens,
+        output_quota_bytes,
+        edit,
+        None,
+    )
+}
+
+/// Build a canonical `frob.wm.ipc/1` job request with optional causal `params.edit` and optional
+/// simulator/vehicle `params.sensor_speed_mps` (activates `speed_source="sensor"` in BADAS 3.0).
+#[allow(clippy::too_many_arguments)]
+pub fn build_ipc_job_request_with_options(
+    kind: IpcJobKind,
+    job_id: &str,
+    inputs: &[(&str, &str)],
+    seed: u64,
+    tap_layers: &[String],
+    init_mode: &str,
+    init_seed: u64,
+    pool_tokens: bool,
+    output_quota_bytes: u64,
+    edit: Option<IpcEditParam<'_>>,
+    sensor_speed_mps: Option<f64>,
+) -> Result<Vec<u8>, WorldModelError> {
     if !is_safe_scratch_name(job_id, 64) {
         return Err(WorldModelError::WorkerFault {
             detail: format!("invalid frob.wm.ipc/1 job_id `{job_id}`"),
@@ -1501,6 +1683,20 @@ pub fn build_ipc_job_request_with_edit(
             detail: "IpcJobKind::InferEdit requires edit param (and non-edit jobs forbid it)"
                 .to_owned(),
         });
+    }
+    if let Some(speed) = sensor_speed_mps {
+        if !matches!(kind, IpcJobKind::Infer | IpcJobKind::InferEdit) {
+            return Err(WorldModelError::WorkerFault {
+                detail: "sensor_speed_mps is only valid for infer and infer-edit jobs".to_owned(),
+            });
+        }
+        if !speed.is_finite() || !(0.0..=f64::from(f32::MAX)).contains(&speed) {
+            return Err(WorldModelError::WorkerFault {
+                detail: format!(
+                    "sensor_speed_mps must be a finite nonnegative float32 speed, got {speed}"
+                ),
+            });
+        }
     }
     if let Some(ep) = edit
         && (!ep.scale.is_finite()
@@ -1568,6 +1764,10 @@ pub fn build_ipc_job_request_with_edit(
                             po.int53("seed", seed as i64)?;
                         } else {
                             po.u64str("seed", seed)?;
+                        }
+                        if let Some(speed) = sensor_speed_mps {
+                            let clean_speed = if speed == 0.0 { 0.0 } else { speed };
+                            po.f64_shortest("sensor_speed_mps", clean_speed)?;
                         }
                         po.array("tap_layers", |ta| {
                             for layer in tap_layers {
@@ -2664,11 +2864,54 @@ impl SubprocessWorldModel {
         init_mode: &str,
         init_seed: u64,
     ) -> Result<(WorldModelOutput, Option<LatentTapBundle>, Vec<String>), WorldModelError> {
+        self.infer_raw_npy_window_with_sensor_speed(
+            manifest,
+            model_mark,
+            clip_id,
+            scope,
+            raw_npy_bytes,
+            tap_layers,
+            seed,
+            pool_tokens,
+            init_mode,
+            init_seed,
+            None,
+        )
+    }
+
+    /// Execute `describe` handshake + verified `--serve` inference on raw `.npy` frames with
+    /// optional ground-truth simulator/vehicle `sensor_speed_mps` (`speed_source="sensor"` in
+    /// BADAS 3.0), isolating sensor-speed cache entries from video-head entries in `LatentCache`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn infer_raw_npy_window_with_sensor_speed(
+        &self,
+        manifest: &WorldModelManifest,
+        model_mark: &WmMark,
+        clip_id: &str,
+        scope: &DatasetScope,
+        raw_npy_bytes: &[u8],
+        tap_layers: &[String],
+        seed: u64,
+        pool_tokens: bool,
+        init_mode: &str,
+        init_seed: u64,
+        sensor_speed_mps: Option<f64>,
+    ) -> Result<(WorldModelOutput, Option<LatentTapBundle>, Vec<String>), WorldModelError> {
         let t0 = Instant::now();
         if !matches!(init_mode, "pretrained" | "random") {
             return Err(WorldModelError::ManifestCorrupt {
                 detail: format!(
                     "invalid init_mode `{init_mode}`; expected `pretrained` or `random`"
+                ),
+            });
+        }
+        if let Some(speed) = sensor_speed_mps
+            && (!speed.is_finite() || !(0.0..=f64::from(f32::MAX)).contains(&speed))
+        {
+            return Err(WorldModelError::InvalidArgument {
+                field: "sensor_speed_mps".to_owned(),
+                detail: format!(
+                    "sensor_speed_mps must be a finite nonnegative float32 speed, got {speed}"
                 ),
             });
         }
@@ -2703,7 +2946,7 @@ impl SubprocessWorldModel {
             });
         }
         let clip_digest = domain_hash_hex("frob.wm.raw_clip/1", raw_npy_bytes);
-        let cache_desc = if init_mode == "random" {
+        let mut cache_desc = if init_mode == "random" {
             format!(
                 "{}:pool={pool_tokens}:init=random:{init_seed}",
                 self.config.window_spec.descriptor()
@@ -2714,6 +2957,10 @@ impl SubprocessWorldModel {
                 self.config.window_spec.descriptor()
             )
         };
+        if let Some(speed) = sensor_speed_mps {
+            let clean_speed = if speed == 0.0 { 0.0 } else { speed };
+            cache_desc.push_str(&format!(":sensor_speed={:016x}", clean_speed.to_bits()));
+        }
         let cache_key = LatentCache::compute_key(
             self.config.model_weight_id.as_str(),
             &clip_digest,
@@ -2742,9 +2989,16 @@ impl SubprocessWorldModel {
                     padded_window: false,
                     heads: parsed.heads,
                     speed_mps: Some(parsed.speed_mps),
+                    speed_head_mps: parsed.speed_head_mps,
+                    speed_source: parsed.speed_source,
                     collision_risk: Some(parsed.collision_risk),
+                    risk_logit: parsed.risk_logit,
                     ego_path_xy: parsed.ego_path_xy,
                     candidate_trajectories: parsed.candidate_trajectories,
+                    trajectory_dt_s: parsed.trajectory_dt_s,
+                    trajectory_best_mode: parsed.trajectory_best_mode,
+                    trajectory_controls: parsed.trajectory_controls,
+                    selected_control_plan: parsed.selected_control_plan,
                     action_cmd: None,
                     wall_ms: t0.elapsed().as_millis() as u64,
                     determinism: WmDeterminism::D2,
@@ -2773,7 +3027,7 @@ impl SubprocessWorldModel {
                 let seq = IPC_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
                 let job_id = format!("live{seq}");
                 let input_name = format!("{job_id}_frames.npy");
-                let infer_req = build_ipc_job_request(
+                let infer_req = build_ipc_job_request_with_options(
                     IpcJobKind::Infer,
                     &job_id,
                     &[(&input_name, &input_b3)],
@@ -2783,6 +3037,8 @@ impl SubprocessWorldModel {
                     init_seed,
                     pool_tokens,
                     DEFAULT_OUTPUT_QUOTA_BYTES,
+                    None,
+                    sensor_speed_mps,
                 )?;
                 let mut before = sess.known_files.clone();
                 stage_scratch_input(&sess.scratch_dir, &input_name, raw_npy_bytes, &mut before)?;
@@ -2828,9 +3084,16 @@ impl SubprocessWorldModel {
                 padded_window: false,
                 heads: parsed.heads,
                 speed_mps: Some(parsed.speed_mps),
+                speed_head_mps: parsed.speed_head_mps,
+                speed_source: parsed.speed_source,
                 collision_risk: Some(parsed.collision_risk),
+                risk_logit: parsed.risk_logit,
                 ego_path_xy: parsed.ego_path_xy,
                 candidate_trajectories: parsed.candidate_trajectories,
+                trajectory_dt_s: parsed.trajectory_dt_s,
+                trajectory_best_mode: parsed.trajectory_best_mode,
+                trajectory_controls: parsed.trajectory_controls,
+                selected_control_plan: parsed.selected_control_plan,
                 action_cmd: None,
                 wall_ms: t0.elapsed().as_millis() as u64,
                 determinism: WmDeterminism::D2,
@@ -3003,9 +3266,16 @@ impl SubprocessWorldModel {
                 padded_window: false,
                 heads: parsed.heads,
                 speed_mps: Some(parsed.speed_mps),
+                speed_head_mps: parsed.speed_head_mps,
+                speed_source: parsed.speed_source,
                 collision_risk: Some(parsed.collision_risk),
+                risk_logit: parsed.risk_logit,
                 ego_path_xy: parsed.ego_path_xy,
                 candidate_trajectories: parsed.candidate_trajectories,
+                trajectory_dt_s: parsed.trajectory_dt_s,
+                trajectory_best_mode: parsed.trajectory_best_mode,
+                trajectory_controls: parsed.trajectory_controls,
+                selected_control_plan: parsed.selected_control_plan,
                 action_cmd: None,
                 wall_ms: t0.elapsed().as_millis() as u64,
                 determinism: WmDeterminism::D2,
@@ -3489,6 +3759,25 @@ pub fn parse_ipc_rich_outputs(
         );
     }
 
+    let trajectory_dt_s = match root.get("trajectory_dt_s") {
+        None => None,
+        Some(v) => {
+            let val = v
+                .as_f64_lexeme()
+                .map_err(|e| WorldModelError::WorkerFault {
+                    detail: format!("invalid `trajectory_dt_s` in frob.wm.ipc/1 response: {e}"),
+                })?
+                .1;
+            if !val.is_finite() || val <= 0.0 {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "frob.wm.ipc/1 `trajectory_dt_s` must be finite and > 0".to_owned(),
+                });
+            }
+            Some(val)
+        }
+    };
+    let effective_dt_s = trajectory_dt_s.unwrap_or(dt_s);
+
     let mut candidate_trajectories = Vec::new();
     if let Some(traj_modes) = root.get("trajectory_xy").and_then(|v| v.as_array()) {
         let probs: Vec<f64> = root
@@ -3536,7 +3825,7 @@ pub fn parse_ipc_rich_outputs(
                         detail: "non-finite trajectory_xy coordinate".to_owned(),
                     });
                 }
-                waypoints.push([x, y, (k as f64) * dt_s]);
+                waypoints.push([x, y, (k as f64) * effective_dt_s]);
                 flat_traj.push(x);
                 flat_traj.push(y);
             }
@@ -3561,12 +3850,181 @@ pub fn parse_ipc_rich_outputs(
         );
     }
 
+    let speed_source = match root.get("speed_source") {
+        None => None,
+        Some(v) => {
+            let s = v.as_str().ok_or_else(|| WorldModelError::WorkerFault {
+                detail: "frob.wm.ipc/1 `speed_source` must be a string".to_owned(),
+            })?;
+            Some(SpeedSource::parse(s)?)
+        }
+    };
+    let speed_head_mps = match root.get("speed_head_mps") {
+        None => None,
+        Some(v) => {
+            let val = v
+                .as_f64_lexeme()
+                .map_err(|e| WorldModelError::WorkerFault {
+                    detail: format!("invalid `speed_head_mps` in frob.wm.ipc/1 response: {e}"),
+                })?
+                .1;
+            if !val.is_finite() {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "non-finite `speed_head_mps` in frob.wm.ipc/1 response".to_owned(),
+                });
+            }
+            Some(val)
+        }
+    };
+    let risk_logit = match root.get("risk_logit") {
+        None => None,
+        Some(v) => {
+            let val = v
+                .as_f64_lexeme()
+                .map_err(|e| WorldModelError::WorkerFault {
+                    detail: format!("invalid `risk_logit` in frob.wm.ipc/1 response: {e}"),
+                })?
+                .1;
+            if !val.is_finite() {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "non-finite `risk_logit` in frob.wm.ipc/1 response".to_owned(),
+                });
+            }
+            Some(val)
+        }
+    };
+
+    let trajectory_best_mode = match root.get("trajectory_best_mode") {
+        None => None,
+        Some(v) => {
+            let idx = v.as_int53().map_err(|e| WorldModelError::WorkerFault {
+                detail: format!("invalid `trajectory_best_mode` in frob.wm.ipc/1 response: {e}"),
+            })?;
+            if idx < 0 {
+                return Err(WorldModelError::WorkerFault {
+                    detail: "negative `trajectory_best_mode` in frob.wm.ipc/1 response".to_owned(),
+                });
+            }
+            Some(idx as usize)
+        }
+    };
+
+    let mut trajectory_controls: Vec<Vec<[f64; 2]>> = Vec::new();
+    if let Some(ctrl_modes) = root.get("trajectory_controls").and_then(|v| v.as_array()) {
+        let mut expected_steps: Option<usize> = None;
+        for mode_node in ctrl_modes {
+            let steps = mode_node
+                .as_array()
+                .ok_or_else(|| WorldModelError::WorkerFault {
+                    detail: "trajectory_controls mode must be an array of [accel, curvature]"
+                        .to_owned(),
+                })?;
+            if let Some(prev) = expected_steps {
+                if steps.len() != prev {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: "ragged step counts across trajectory_controls modes".to_owned(),
+                    });
+                }
+            } else {
+                expected_steps = Some(steps.len());
+            }
+            let mut mode_controls = Vec::with_capacity(steps.len());
+            for step in steps {
+                let pair = step
+                    .as_array()
+                    .ok_or_else(|| WorldModelError::WorkerFault {
+                        detail: "trajectory_controls entry must be [accel, curvature]".to_owned(),
+                    })?;
+                if pair.len() != 2 {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: "trajectory_controls entry must have length 2".to_owned(),
+                    });
+                }
+                let accel = pair[0]
+                    .as_f64_lexeme()
+                    .map_err(|e| WorldModelError::WorkerFault {
+                        detail: format!("invalid trajectory_controls accel: {e}"),
+                    })?
+                    .1;
+                let kappa = pair[1]
+                    .as_f64_lexeme()
+                    .map_err(|e| WorldModelError::WorkerFault {
+                        detail: format!("invalid trajectory_controls curvature: {e}"),
+                    })?
+                    .1;
+                if !accel.is_finite() || !kappa.is_finite() {
+                    return Err(WorldModelError::WorkerFault {
+                        detail: "non-finite trajectory_controls entry".to_owned(),
+                    });
+                }
+                mode_controls.push([accel, kappa]);
+            }
+            trajectory_controls.push(mode_controls);
+        }
+        if !candidate_trajectories.is_empty()
+            && (trajectory_controls.len() != candidate_trajectories.len()
+                || trajectory_controls
+                    .iter()
+                    .zip(&candidate_trajectories)
+                    .any(|(c, t)| c.len() != t.waypoints.len()))
+        {
+            return Err(WorldModelError::WorkerFault {
+                detail: "trajectory_controls shape does not match trajectory_xy".to_owned(),
+            });
+        }
+    }
+
+    let resolved_best_mode = match trajectory_best_mode {
+        Some(idx) => {
+            if !candidate_trajectories.is_empty() && idx >= candidate_trajectories.len() {
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!(
+                        "trajectory_best_mode {idx} out of range for {} modes",
+                        candidate_trajectories.len()
+                    ),
+                });
+            }
+            if !trajectory_controls.is_empty() && idx >= trajectory_controls.len() {
+                return Err(WorldModelError::WorkerFault {
+                    detail: format!(
+                        "trajectory_best_mode {idx} out of range for {} control modes",
+                        trajectory_controls.len()
+                    ),
+                });
+            }
+            Some(idx)
+        }
+        None if !candidate_trajectories.is_empty() => candidate_trajectories
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a.probability.total_cmp(&b.probability))
+            .map(|(i, _)| i),
+        None if !trajectory_controls.is_empty() => Some(0),
+        None => None,
+    };
+
+    let selected_control_plan = match (resolved_best_mode, trajectory_controls.is_empty()) {
+        (Some(best_idx), false) if speed_mps >= 0.0 => integrate_selected_control_plan(
+            &trajectory_controls[best_idx],
+            speed_mps,
+            effective_dt_s,
+        )?,
+        _ => Vec::new(),
+    };
+
     let raw_json = std::str::from_utf8(json_bytes).unwrap_or("{}").to_owned();
     Ok(ParsedIpcOutputs {
         speed_mps,
+        speed_head_mps,
+        speed_source,
         collision_risk,
+        risk_logit,
         ego_path_xy,
         candidate_trajectories,
+        trajectory_dt_s,
+        trajectory_best_mode: resolved_best_mode,
+        trajectory_controls,
+        selected_control_plan,
         heads,
         synthetic_label,
         raw_json,
@@ -5215,5 +5673,120 @@ sys.stdout.buffer.write(struct.pack('<I', len(payload)) + payload)
             .infer_window(&test_clip(), &taps, 1)
             .unwrap();
         assert_ne!(a.0.latent_cache_key_hex, other.0.latent_cache_key_hex);
+    }
+
+    #[test]
+    fn ipc_request_with_sensor_speed_roundtrip_and_refusals() {
+        let b3 = plain_blake3_hex(b"badas3-clip");
+        let req = build_ipc_job_request_with_options(
+            IpcJobKind::Infer,
+            "job_sensor",
+            &[("frames.npy", b3.as_str())],
+            42,
+            &["pool".to_owned()],
+            "pretrained",
+            0,
+            true,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+            None,
+            Some(0.375),
+        )
+        .expect("valid sensor speed request");
+        validate_ipc_job_request(&req).unwrap();
+        let text = std::str::from_utf8(&req).unwrap();
+        assert!(text.contains("\"sensor_speed_mps\":0.375"), "req={text}");
+
+        // Negative, NaN, Inf, > f32::MAX, or non-infer jobs must refuse cleanly.
+        for bad in [-0.1, f64::NAN, f64::INFINITY, f64::from(f32::MAX) * 2.0] {
+            let err = build_ipc_job_request_with_options(
+                IpcJobKind::Infer,
+                "job_bad",
+                &[("frames.npy", b3.as_str())],
+                42,
+                &[],
+                "pretrained",
+                0,
+                true,
+                DEFAULT_OUTPUT_QUOTA_BYTES,
+                None,
+                Some(bad),
+            )
+            .unwrap_err();
+            assert_eq!(err.refusal_code(), "FROB-REF-513");
+        }
+        let err = build_ipc_job_request_with_options(
+            IpcJobKind::Describe,
+            "job_desc",
+            &[],
+            0,
+            &[],
+            "pretrained",
+            0,
+            false,
+            DEFAULT_OUTPUT_QUOTA_BYTES,
+            None,
+            Some(1.0),
+        )
+        .unwrap_err();
+        assert_eq!(err.refusal_code(), "FROB-REF-513");
+    }
+
+    #[test]
+    fn parse_ipc_rich_outputs_extracts_sensor_speed_and_selected_control_plan() {
+        let resp = br#"{
+            "schema": "frob.wm.ipc/1",
+            "status": "ok",
+            "model_mode": "badas3",
+            "authorization": {
+                "execution_authorized": false,
+                "hardware_safety_signoff": false,
+                "sim_to_real_certified": false
+            },
+            "speed_mps": 0.0,
+            "speed_head_mps": 2.4,
+            "speed_source": "sensor",
+            "collision_risk": 0.12,
+            "risk_logit": -1.99,
+            "trajectory_dt_s": 0.1,
+            "trajectory_best_mode": 1,
+            "trajectory_mode_probs": [0.2, 0.8],
+            "trajectory_xy": [
+                [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+                [[0.0, 0.0], [0.02, 0.0], [0.06, 0.005]]
+            ],
+            "trajectory_controls": [
+                [[-2.0, 0.0], [-2.0, 0.0], [-2.0, 0.0]],
+                [[2.0, 0.5], [1.0, 0.5], [-5.0, 0.5]]
+            ]
+        }"#;
+        let parsed = parse_ipc_rich_outputs(resp, 0.1).expect("rich badas3 response");
+        assert!(!parsed.synthetic_label);
+        assert_eq!(parsed.speed_source, Some(SpeedSource::Sensor));
+        assert_eq!(parsed.speed_head_mps, Some(2.4));
+        assert_eq!(parsed.risk_logit, Some(-1.99));
+        assert_eq!(parsed.trajectory_best_mode, Some(1));
+        assert_eq!(parsed.selected_control_plan.len(), 3);
+        // Step 0: starting from stationary v=0.0 with a=+2.0 m/s^2 must command desired target_speed=0.2 m/s
+        // (proving we use trajectory_controls rather than pinning to current speed_mps=0.0!).
+        let s0 = parsed.selected_control_plan[0];
+        assert!((s0.accel_mps2 - 2.0).abs() < 1e-12);
+        assert!((s0.steering_rad - 0.0).abs() < 1e-12);
+        assert!((s0.target_speed_mps - 0.2).abs() < 1e-12);
+        // Step 1: v_in=0.2, kappa=0.5, dt=0.1 -> steering=0.01 rad, target_speed=0.3 m/s.
+        let s1 = parsed.selected_control_plan[1];
+        assert!((s1.steering_rad - 0.01).abs() < 1e-12);
+        assert!((s1.target_speed_mps - 0.3).abs() < 1e-12);
+        // Step 2: hard brake a=-5.0 clamps desired speed cleanly to 0.0 (stopping integrator).
+        let s2 = parsed.selected_control_plan[2];
+        assert!((s2.steering_rad - 0.015).abs() < 1e-12);
+        assert!((s2.target_speed_mps - 0.0).abs() < 1e-12);
+
+        // Latency-indexed sampling: at elapsed=0.15 s -> index 1; past horizon -> None.
+        let (idx, sampled) = sample_control_plan_at(&parsed.selected_control_plan, 0.1, 0.15)
+            .expect("in-horizon sample");
+        assert_eq!(idx, 1);
+        assert_eq!(sampled, s1);
+        assert!(sample_control_plan_at(&parsed.selected_control_plan, 0.1, 0.35).is_none());
+        assert!(sample_control_plan_at(&parsed.selected_control_plan, 0.1, -0.05).is_none());
     }
 }

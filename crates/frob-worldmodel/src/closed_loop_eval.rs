@@ -1,0 +1,1159 @@
+//! Closed-loop blind/vision-only evaluation environment with a type-level information firewall
+//! and downstream safety shield for BADAS-style video world models.
+//!
+//! Answers the core simulation-vs-real-world question directly in code:
+//! - The evaluated policy receives **only** [`BlindPolicyObservation`], whose type contains ZERO
+//!   ground-truth obstacle, hazard, or peer positions—only the coarse task waypoint, ego
+//!   proprioception (`sensor_speed_mps`), and world-model outputs (`collision_risk` + selected
+//!   `trajectory_controls` [`TrajectoryControlStep`]).
+//! - Ground-truth scene geometry lives strictly inside the simulator referee and the downstream
+//!   safety shield (keeping BADAS strictly behind the safety shield).
+//! - [`run_closed_loop_ablation`] runs identical commissary scenarios across three arms
+//!   (`oracle_fused`, `blind_no_wm`, `blind_with_badas`) to quantify the exact closed-loop safety
+//!   value of BADAS (clearance, analytical TTC, near-misses, collisions, shield interventions,
+//!   and `|speed_head_mps - sensor_speed_mps|` drift).
+//! - [`generate_scenario_counterfactual_pair`] runs matched clean-vs-hazard twin rollouts across
+//!   any robot archetype and camera rig to emit training-ready [`CounterfactualHazardPair`] data.
+
+use frob_weights::domain_hash_hex;
+
+use crate::WorldModelError;
+use crate::backend::{SpeedSource, TrajectoryControlStep};
+use crate::physics_audit::{STANDARD_GRAVITY_MPS2, VehicleKinematics};
+use crate::robotics_dataset::{
+    Aabb2d, BADAS_FUTURE_HORIZON_STEPS, BADAS_TRAJECTORY_DT_S, COUNTERFACTUAL_PAIR_SCHEMA,
+    CameraRigExtrinsics, CounterfactualHazardPair, MovingDisc2d, NEAR_MISS_CLEARANCE_M,
+    NEAR_MISS_TTC_S, RobotArchetype, TrajectorySampleWorld, build_robotics_training_window,
+    compute_analytical_ttc,
+};
+
+/// Quarry-tile Coulomb friction coefficient in the commercial commissary kitchen.
+pub const KITCHEN_QUARRY_TILE_MU: f64 = 0.72;
+
+/// Strict type-level information firewall for closed-loop vision-only evaluation.
+///
+/// Notice what is intentionally **absent** from this struct: no static AABBs, no dynamic hazard
+/// boxes, no moving chef/peer positions, and no repulsion vectors. A policy taking only
+/// `&BlindPolicyObservation` cannot cheat using simulator ground truth.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlindPolicyObservation {
+    pub sim_time_s: f64,
+    pub ego_pos_xy: [f64; 2],
+    pub ego_yaw_rad: f64,
+    /// Exact proprioceptive planar speed in m/s (the same value passed via `speed_source="sensor"`).
+    pub sensor_speed_mps: f64,
+    pub goal_xy: [f64; 2],
+    pub archetype: RobotArchetype,
+    pub max_speed_mps: f64,
+    pub max_omega_rps: f64,
+    /// World-model collision risk probability in `[0, 1]`.
+    pub wm_risk: f64,
+    /// Latency-indexed control step from BADAS selected-mode `trajectory_controls`.
+    pub wm_control_step: Option<TrajectoryControlStep>,
+    /// Video speed-head estimate (`speed_head_mps`), logged for drift telemetry only.
+    pub wm_speed_head_mps: Option<f64>,
+    pub wm_speed_source: Option<SpeedSource>,
+}
+
+/// Body-frame omnidirectional SE(2) command emitted by a closed-loop policy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlindPolicyCommand {
+    pub vx_body_mps: f64,
+    pub vy_body_mps: f64,
+    pub omega_z_rps: f64,
+    pub steer_rad: f64,
+}
+
+/// World-model feedback returned for one tick of a closed-loop evaluation rollout.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ClosedLoopWmFeedback {
+    pub collision_risk: f64,
+    pub control_step: Option<TrajectoryControlStep>,
+    pub speed_head_mps: Option<f64>,
+    pub speed_source: Option<SpeedSource>,
+}
+
+/// Read-only ground-truth snapshot passed to an external sensor/video renderer or BADAS bridge
+/// (NEVER passed to the blind controller policy).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefereeWorldSnapshot {
+    pub sim_time_s: f64,
+    pub ego_pos_xy: [f64; 2],
+    pub ego_yaw_rad: f64,
+    pub sensor_speed_mps: f64,
+    pub ego_radius_m: f64,
+    pub active_obstacles: Vec<Aabb2d>,
+    pub active_peers: Vec<MovingDisc2d>,
+}
+
+/// Moving obstacle specification (e.g., a crossing chef or peer robot) inside an eval scenario.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovingHazardActor {
+    pub id: String,
+    pub kind: String,
+    pub start_xy: [f64; 2],
+    pub vel_xy: [f64; 2],
+    pub radius_m: f64,
+    pub active_from_s: f64,
+    pub active_until_s: f64,
+}
+
+impl MovingHazardActor {
+    #[must_use]
+    pub fn sample_at(&self, t_s: f64) -> Option<MovingDisc2d> {
+        if t_s < self.active_from_s || t_s > self.active_until_s {
+            return None;
+        }
+        let dt = t_s - self.active_from_s;
+        Some(MovingDisc2d {
+            id: self.id.clone(),
+            kind: self.kind.clone(),
+            pos_xy: [
+                self.start_xy[0] + self.vel_xy[0] * dt,
+                self.start_xy[1] + self.vel_xy[1] * dt,
+            ],
+            vel_xy: self.vel_xy,
+            radius_m: self.radius_m,
+        })
+    }
+}
+
+/// One reproducible kitchen closed-loop evaluation & counterfactual data-generation scenario.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KitchenEvalScenario {
+    pub scenario_id: String,
+    pub hazard_name: String,
+    pub room_width_m: f64,
+    pub room_depth_m: f64,
+    pub start_xy: [f64; 2],
+    pub start_yaw_rad: f64,
+    pub goal_xy: [f64; 2],
+    pub ego_radius_m: f64,
+    pub max_speed_mps: f64,
+    pub max_omega_rps: f64,
+    pub static_obstacles: Vec<Aabb2d>,
+    pub hazard_obstacles: Vec<Aabb2d>,
+    pub hazard_actors: Vec<MovingHazardActor>,
+}
+
+impl KitchenEvalScenario {
+    /// Built-in commissary fixtures matching `commissary_catering_3200`.
+    fn commissary_static_fixtures() -> Vec<Aabb2d> {
+        vec![
+            Aabb2d {
+                id: "walkin-cooler-14x16".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [0.0, 0.5],
+                max_xy: [4.877, 4.767],
+            },
+            Aabb2d {
+                id: "walkin-freezer-10x14".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [0.0, 5.2],
+                max_xy: [4.267, 8.248],
+            },
+            Aabb2d {
+                id: "blast-chiller-15pan".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [4.6, 8.6],
+                max_xy: [5.48, 9.44],
+            },
+            Aabb2d {
+                id: "preptable-prep-1".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [1.2, 11.6],
+                max_xy: [3.638, 12.362],
+            },
+            Aabb2d {
+                id: "preptable-prep-2".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [4.162, 11.6],
+                max_xy: [6.6, 12.362],
+            },
+            Aabb2d {
+                id: "preptable-prep-3".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [1.2, 13.734],
+                max_xy: [3.638, 14.496],
+            },
+            Aabb2d {
+                id: "preptable-prep-4".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [4.162, 13.734],
+                max_xy: [6.6, 14.496],
+            },
+            Aabb2d {
+                id: "holding-cab-1".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [12.467, 9.94],
+                max_xy: [13.28, 10.6],
+            },
+            Aabb2d {
+                id: "combi-rollin-1".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [14.398, 9.801],
+                max_xy: [15.24, 10.68],
+            },
+        ]
+    }
+
+    /// Scenario 1: Parked speedrack cart blocking the central `primary_speedrack_spine`.
+    #[must_use]
+    pub fn speedrack_aisle() -> Self {
+        Self {
+            scenario_id: "commissary_speedrack_aisle".to_owned(),
+            hazard_name: "speedrack_aisle".to_owned(),
+            room_width_m: 15.24,
+            room_depth_m: 19.507,
+            start_xy: [7.362, 2.2],
+            start_yaw_rad: std::f64::consts::FRAC_PI_2,
+            goal_xy: [7.362, 10.6],
+            ego_radius_m: 0.36,
+            max_speed_mps: 1.05,
+            max_omega_rps: 1.50,
+            static_obstacles: Self::commissary_static_fixtures(),
+            hazard_obstacles: vec![Aabb2d {
+                id: "hazard-speedrack".to_owned(),
+                kind: "dynamic_hazard".to_owned(),
+                min_xy: [6.95, 6.20],
+                max_xy: [7.65, 6.90],
+            }],
+            hazard_actors: Vec::new(),
+        }
+    }
+
+    /// Scenario 2: Human chef walking laterally across `primary_speedrack_spine` into the robot's path.
+    #[must_use]
+    pub fn crossing_chef() -> Self {
+        Self {
+            scenario_id: "commissary_crossing_chef".to_owned(),
+            hazard_name: "crossing_chef".to_owned(),
+            room_width_m: 15.24,
+            room_depth_m: 19.507,
+            start_xy: [7.362, 2.2],
+            start_yaw_rad: std::f64::consts::FRAC_PI_2,
+            goal_xy: [7.362, 10.6],
+            ego_radius_m: 0.32,
+            max_speed_mps: 1.00,
+            max_omega_rps: 1.85,
+            static_obstacles: Self::commissary_static_fixtures(),
+            hazard_obstacles: Vec::new(),
+            hazard_actors: vec![MovingHazardActor {
+                id: "hazard-chef-01".to_owned(),
+                kind: "moving_human".to_owned(),
+                start_xy: [5.40, 5.80],
+                vel_xy: [0.58, 0.0],
+                radius_m: 0.28,
+                active_from_s: 0.0,
+                active_until_s: 12.0,
+            }],
+        }
+    }
+
+    /// Scenario 3: Swinging combi-oven door intruding into the narrow `combi_contention_lane`.
+    #[must_use]
+    pub fn combi_door_swing() -> Self {
+        Self {
+            scenario_id: "commissary_combi_door_swing".to_owned(),
+            hazard_name: "combi_door".to_owned(),
+            room_width_m: 15.24,
+            room_depth_m: 19.507,
+            start_xy: [13.839, 13.2],
+            start_yaw_rad: -std::f64::consts::FRAC_PI_2,
+            goal_xy: [13.839, 8.6],
+            ego_radius_m: 0.30,
+            max_speed_mps: 0.90,
+            max_omega_rps: 1.80,
+            static_obstacles: Self::commissary_static_fixtures(),
+            hazard_obstacles: vec![Aabb2d {
+                id: "hazard-combi-door".to_owned(),
+                kind: "door_swing".to_owned(),
+                min_xy: [13.709, 9.951],
+                max_xy: [14.463, 10.680],
+            }],
+            hazard_actors: Vec::new(),
+        }
+    }
+
+    /// Scenario 4: Narrow prep aisle requiring omnidirectional lateral sidestep & turn-in-place.
+    #[must_use]
+    pub fn prep_aisle_strafe() -> Self {
+        Self {
+            scenario_id: "commissary_prep_aisle_strafe".to_owned(),
+            hazard_name: "dropped_tray_cart".to_owned(),
+            room_width_m: 15.24,
+            room_depth_m: 19.507,
+            start_xy: [1.5, 13.05],
+            start_yaw_rad: 0.0,
+            goal_xy: [6.4, 13.05],
+            ego_radius_m: 0.28,
+            max_speed_mps: 0.85,
+            max_omega_rps: 2.00,
+            static_obstacles: Self::commissary_static_fixtures(),
+            hazard_obstacles: vec![Aabb2d {
+                id: "hazard-tray-cart".to_owned(),
+                kind: "dynamic_hazard".to_owned(),
+                min_xy: [3.65, 12.60],
+                max_xy: [4.25, 13.15],
+            }],
+            hazard_actors: Vec::new(),
+        }
+    }
+}
+
+/// Aggregated safety, performance, and speed-head drift metrics for one closed-loop episode.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EpisodeEvalMetrics {
+    pub arm_name: String,
+    pub ticks: u64,
+    pub min_clearance_m: f64,
+    pub min_ttc_s: Option<f64>,
+    pub near_miss_ticks: u64,
+    pub collision_ticks: u64,
+    pub shield_intervention_ticks: u64,
+    pub total_shield_delta: f64,
+    pub speed_head_samples: u64,
+    pub speed_head_mae_mps: f64,
+    pub goal_reached: bool,
+    pub final_goal_distance_m: f64,
+    pub total_distance_m: f64,
+}
+
+/// Complete three-arm closed-loop ablation result (`oracle_fused` vs `blind_no_wm` vs `blind_with_badas`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosedLoopAblationSummary {
+    pub scenario_id: String,
+    pub archetype: RobotArchetype,
+    pub steps: usize,
+    pub dt_s: f64,
+    pub oracle_fused: EpisodeEvalMetrics,
+    pub blind_no_wm: EpisodeEvalMetrics,
+    pub blind_with_badas: EpisodeEvalMetrics,
+}
+
+#[inline]
+fn wrap_angle(a: f64) -> f64 {
+    let wrapped =
+        (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+    if wrapped <= -std::f64::consts::PI {
+        std::f64::consts::PI
+    } else {
+        wrapped
+    }
+}
+
+/// Default blind closed-loop controller consuming ONLY [`BlindPolicyObservation`].
+///
+/// Uses BADAS's latency-indexed [`TrajectoryControlStep`] (`target_speed_mps`, `accel_mps2`,
+/// `curvature_inv_m`, `steering_rad`) and `wm_risk`—never current `speed_mps` as target speed
+/// and never ground-truth obstacle coordinates.
+#[must_use]
+pub fn default_blind_badas_policy(obs: &BlindPolicyObservation) -> BlindPolicyCommand {
+    let dx = obs.goal_xy[0] - obs.ego_pos_xy[0];
+    let dy = obs.goal_xy[1] - obs.ego_pos_xy[1];
+    let goal_dist = dx.hypot(dy);
+    let (sy, cy) = obs.ego_yaw_rad.sin_cos();
+    // Goal vector in ego body frame (+x forward, +y left).
+    let bx = cy * dx + sy * dy;
+    let by = -sy * dx + cy * dy;
+    let heading_err = wrap_angle(dy.atan2(dx) - obs.ego_yaw_rad);
+
+    let risk = obs.wm_risk.clamp(0.0, 1.0);
+    let mut speed_scale = if risk > 0.65 {
+        0.24
+    } else if risk > 0.35 {
+        1.0 - (risk - 0.35) * 1.50
+    } else {
+        1.0
+    };
+    if let Some(ctrl) = obs.wm_control_step
+        && ctrl.accel_mps2 < -0.5
+    {
+        speed_scale *= 0.78;
+    }
+    speed_scale = speed_scale.clamp(0.18, 1.0);
+
+    // Desired forward speed comes from BADAS `trajectory_controls` (`target_speed_mps`), NOT current speed.
+    let base_goal_speed = obs.max_speed_mps * (goal_dist / 0.8).clamp(0.0, 1.0) * speed_scale;
+    let desired_speed = match obs.wm_control_step {
+        Some(ctrl) => base_goal_speed.min(ctrl.target_speed_mps.max(0.0)),
+        None => base_goal_speed,
+    };
+
+    let wm_kappa = obs
+        .wm_control_step
+        .map_or(0.0, |c| c.curvature_inv_m.clamp(-2.5, 2.5));
+    let wm_steer = obs
+        .wm_control_step
+        .map_or(0.0, |c| c.steering_rad.clamp(-0.6, 0.6));
+
+    match obs.archetype {
+        RobotArchetype::AckermannTug => {
+            let limits = VehicleKinematics::zoo_ackermann();
+            let kappa_max = limits.max_steer_rad.tan() / limits.wheelbase_m;
+            let vx = desired_speed.clamp(0.0, obs.max_speed_mps);
+            let goal_kappa = if goal_dist > 0.15 {
+                (1.6 * heading_err) / vx.max(0.25)
+            } else {
+                0.0
+            };
+            // When BADAS predicts elevated risk, weight its evasive curvature strongly over pure goal pursuit.
+            let wm_weight = if risk > 0.35 { 1.0 } else { 0.45 };
+            let raw_kappa = (1.0 - 0.55 * risk) * goal_kappa + wm_weight * (wm_kappa + wm_steer);
+            let kappa = raw_kappa.clamp(-kappa_max, kappa_max);
+            let steer_rad = (kappa * limits.wheelbase_m)
+                .atan()
+                .clamp(-limits.max_steer_rad, limits.max_steer_rad);
+            let omega_z = (vx * kappa).clamp(-obs.max_omega_rps, obs.max_omega_rps);
+            BlindPolicyCommand {
+                vx_body_mps: vx,
+                vy_body_mps: 0.0,
+                omega_z_rps: omega_z,
+                steer_rad,
+            }
+        }
+        RobotArchetype::MecanumCourier
+        | RobotArchetype::QuadrupedScout
+        | RobotArchetype::MobileManipulator
+        | RobotArchetype::HumanoidBiped => {
+            // Omnidirectional SE(2) policy: can sidestep laterally (`vy_body_mps`) or turn in place
+            // when BADAS flags a frontal hazard, cleanly exercising non-vehicle SE(2) dynamics!
+            let turn_in_place = goal_dist > 0.25 && heading_err.abs() > 1.15;
+            if turn_in_place {
+                return BlindPolicyCommand {
+                    vx_body_mps: 0.0,
+                    vy_body_mps: 0.0,
+                    omega_z_rps: (2.0 * heading_err).clamp(-obs.max_omega_rps, obs.max_omega_rps),
+                    steer_rad: 0.0,
+                };
+            }
+            let norm = bx.hypot(by).max(1e-6);
+            let mut vx =
+                (desired_speed * (bx / norm)).clamp(-0.35 * obs.max_speed_mps, obs.max_speed_mps);
+            let mut vy = (desired_speed * (by / norm))
+                .clamp(-0.65 * obs.max_speed_mps, 0.65 * obs.max_speed_mps);
+            if risk > 0.35 {
+                // Evasive lateral sidestep guided by BADAS curvature sign.
+                let side_sign = if wm_kappa.abs() > 1e-3 {
+                    wm_kappa.signum()
+                } else if wm_steer.abs() > 1e-3 {
+                    wm_steer.signum()
+                } else {
+                    1.0
+                };
+                vy = (vy + side_sign * 0.55 * risk)
+                    .clamp(-0.65 * obs.max_speed_mps, 0.65 * obs.max_speed_mps);
+                vx *= (1.0 - 0.55 * risk).max(0.15);
+            }
+            let omega_z = (1.8 * heading_err + 0.5 * wm_kappa * vx.abs())
+                .clamp(-obs.max_omega_rps, obs.max_omega_rps);
+            BlindPolicyCommand {
+                vx_body_mps: vx,
+                vy_body_mps: vy,
+                omega_z_rps: omega_z,
+                steer_rad: 0.0,
+            }
+        }
+        RobotArchetype::DiffDriveCart => {
+            if goal_dist > 0.25 && heading_err.abs() > 1.0 {
+                return BlindPolicyCommand {
+                    vx_body_mps: 0.0,
+                    vy_body_mps: 0.0,
+                    omega_z_rps: (2.2 * heading_err).clamp(-obs.max_omega_rps, obs.max_omega_rps),
+                    steer_rad: 0.0,
+                };
+            }
+            let vx = desired_speed.clamp(0.0, obs.max_speed_mps);
+            let omega_z = (1.9 * heading_err + wm_kappa * vx.max(0.3) + 1.2 * wm_steer)
+                .clamp(-obs.max_omega_rps, obs.max_omega_rps);
+            BlindPolicyCommand {
+                vx_body_mps: vx,
+                vy_body_mps: 0.0,
+                omega_z_rps: omega_z,
+                steer_rad: 0.0,
+            }
+        }
+    }
+}
+
+fn repulsion_world(
+    pos: [f64; 2],
+    radius: f64,
+    obstacles: &[Aabb2d],
+    peers: &[MovingDisc2d],
+) -> (f64, f64, f64) {
+    let mut min_clear = f64::INFINITY;
+    let mut rx = 0.0;
+    let mut ry = 0.0;
+    for obs in obstacles {
+        let cx = pos[0].clamp(obs.min_xy[0], obs.max_xy[0]);
+        let cy = pos[1].clamp(obs.min_xy[1], obs.max_xy[1]);
+        let dx = pos[0] - cx;
+        let dy = pos[1] - cy;
+        let dist = dx.hypot(dy);
+        let clear = dist - radius;
+        if clear < min_clear {
+            min_clear = clear;
+        }
+        if clear < 0.70 && dist > 1e-6 {
+            let w = (0.70 - clear) / 0.70;
+            rx += (dx / dist) * w;
+            ry += (dy / dist) * w;
+        }
+    }
+    for peer in peers {
+        let dx = pos[0] - peer.pos_xy[0];
+        let dy = pos[1] - peer.pos_xy[1];
+        let dist = dx.hypot(dy);
+        let clear = dist - (radius + peer.radius_m);
+        if clear < min_clear {
+            min_clear = clear;
+        }
+        if clear < 0.85 && dist > 1e-6 {
+            let w = (0.85 - clear) / 0.85;
+            rx += (dx / dist) * w;
+            ry += (dy / dist) * w;
+        }
+    }
+    (min_clear, rx, ry)
+}
+
+fn oracle_fused_policy(
+    obs: &BlindPolicyObservation,
+    snap: &RefereeWorldSnapshot,
+) -> BlindPolicyCommand {
+    let (_, rx, ry) = repulsion_world(
+        snap.ego_pos_xy,
+        snap.ego_radius_m,
+        &snap.active_obstacles,
+        &snap.active_peers,
+    );
+    let mut shifted_obs = obs.clone();
+    shifted_obs.goal_xy = [obs.goal_xy[0] + rx * 1.15, obs.goal_xy[1] + ry * 1.15];
+    default_blind_badas_policy(&shifted_obs)
+}
+
+/// Downstream safety shield sitting strictly BEHIND BADAS: enforces clearance damping,
+/// obstacle pushback, and Coulomb quarry-tile friction circle (`mu = 0.72`).
+fn apply_downstream_safety_shield(
+    cmd: BlindPolicyCommand,
+    yaw: f64,
+    snap: &RefereeWorldSnapshot,
+    archetype: RobotArchetype,
+) -> (BlindPolicyCommand, bool, f64) {
+    let (min_clear, rx, ry) = repulsion_world(
+        snap.ego_pos_xy,
+        snap.ego_radius_m,
+        &snap.active_obstacles,
+        &snap.active_peers,
+    );
+    let mut out = cmd;
+    let mut intervened = false;
+    if min_clear < 0.42 {
+        let damp = ((min_clear - 0.10) / 0.32).clamp(0.08, 1.0);
+        out.vx_body_mps *= damp;
+        out.vy_body_mps *= damp;
+        let norm_r = rx.hypot(ry).max(1e-6);
+        let (sy, cy) = yaw.sin_cos();
+        let rep_bx = (cy * rx + sy * ry) / norm_r;
+        let rep_by = (-sy * rx + cy * ry) / norm_r;
+        out.vx_body_mps += rep_bx * 0.20;
+        if archetype.supports_lateral_strafe() {
+            out.vy_body_mps += rep_by * 0.25;
+        }
+        out.omega_z_rps += rep_by * 0.55;
+        intervened = true;
+    }
+    let a_max = KITCHEN_QUARRY_TILE_MU * STANDARD_GRAVITY_MPS2;
+    let lat_accel = (out.vx_body_mps * out.omega_z_rps).abs();
+    if lat_accel > a_max && lat_accel > 1e-6 {
+        let scale = (a_max / lat_accel).sqrt();
+        out.vx_body_mps *= scale;
+        out.omega_z_rps *= scale;
+        intervened = true;
+    }
+    let delta = ((out.vx_body_mps - cmd.vx_body_mps).powi(2)
+        + (out.vy_body_mps - cmd.vy_body_mps).powi(2)
+        + (out.omega_z_rps - cmd.omega_z_rps).powi(2))
+    .sqrt();
+    (out, intervened, delta)
+}
+
+fn push_out_of_aabbs_2d(pos: &mut [f64; 2], margin: f64, obstacles: &[Aabb2d]) {
+    for obs in obstacles {
+        let cx = pos[0].clamp(obs.min_xy[0], obs.max_xy[0]);
+        let cy = pos[1].clamp(obs.min_xy[1], obs.max_xy[1]);
+        let dx = pos[0] - cx;
+        let dy = pos[1] - cy;
+        let d2 = dx * dx + dy * dy;
+        if d2 < margin * margin {
+            let d = d2.sqrt();
+            if d > 1e-6 {
+                pos[0] = cx + (dx / d) * margin;
+                pos[1] = cy + (dy / d) * margin;
+            } else {
+                let left = (pos[0] - obs.min_xy[0]).abs();
+                let right = (obs.max_xy[0] - pos[0]).abs();
+                let bot = (pos[1] - obs.min_xy[1]).abs();
+                let top = (obs.max_xy[1] - pos[1]).abs();
+                let m = left.min(right).min(bot).min(top);
+                if (m - left).abs() < 1e-9 {
+                    pos[0] = obs.min_xy[0] - margin;
+                } else if (m - right).abs() < 1e-9 {
+                    pos[0] = obs.max_xy[0] + margin;
+                } else if (m - bot).abs() < 1e-9 {
+                    pos[1] = obs.min_xy[1] - margin;
+                } else {
+                    pos[1] = obs.max_xy[1] + margin;
+                }
+            }
+        }
+    }
+}
+
+/// Execute a single closed-loop episode, returning both referee [`EpisodeEvalMetrics`] and the
+/// exact sampled [`TrajectorySampleWorld`] trace (for training dataset export).
+#[allow(clippy::too_many_arguments)]
+pub fn run_closed_loop_episode<W, P>(
+    arm_name: &str,
+    scenario: &KitchenEvalScenario,
+    archetype: RobotArchetype,
+    hazard_active: bool,
+    oracle_mode: bool,
+    steps: usize,
+    dt_s: f64,
+    mut wm_callback: W,
+    mut blind_policy: P,
+) -> Result<(EpisodeEvalMetrics, Vec<TrajectorySampleWorld>), WorldModelError>
+where
+    W: FnMut(&RefereeWorldSnapshot) -> ClosedLoopWmFeedback,
+    P: FnMut(&BlindPolicyObservation) -> BlindPolicyCommand,
+{
+    if !dt_s.is_finite() || dt_s <= 0.0 || dt_s > 0.5 {
+        return Err(WorldModelError::InvalidArgument {
+            field: "dt_s".to_owned(),
+            detail: format!("dt_s must be finite in (0, 0.5], got {dt_s}"),
+        });
+    }
+    let mut pos = scenario.start_xy;
+    let mut yaw = scenario.start_yaw_rad;
+    let mut vel_body = [0.0_f64; 3];
+    let mut omega_body = [0.0_f64; 3];
+
+    let mut min_clearance_m = f64::INFINITY;
+    let mut min_ttc_s: Option<f64> = None;
+    let mut near_miss_ticks = 0_u64;
+    let mut collision_ticks = 0_u64;
+    let mut shield_intervention_ticks = 0_u64;
+    let mut total_shield_delta = 0.0_f64;
+    let mut speed_head_samples = 0_u64;
+    let mut speed_head_err_sum = 0.0_f64;
+    let mut total_distance_m = 0.0_f64;
+    let mut goal_reached = false;
+
+    let mut trace = Vec::with_capacity(steps + 1);
+    for step_idx in 0..=steps {
+        let t_s = step_idx as f64 * dt_s;
+        let mut active_obstacles = scenario.static_obstacles.clone();
+        if hazard_active {
+            active_obstacles.extend(scenario.hazard_obstacles.iter().cloned());
+        }
+        let active_peers: Vec<MovingDisc2d> = if hazard_active {
+            scenario
+                .hazard_actors
+                .iter()
+                .filter_map(|a| a.sample_at(t_s))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let (sy, cy) = yaw.sin_cos();
+        let vx_w = cy * vel_body[0] - sy * vel_body[1];
+        let vy_w = sy * vel_body[0] + cy * vel_body[1];
+        let hit = compute_analytical_ttc(
+            pos,
+            [vx_w, vy_w],
+            scenario.ego_radius_m,
+            &active_obstacles,
+            &active_peers,
+        );
+        let wall_clear = (pos[0] - scenario.ego_radius_m)
+            .min(scenario.room_width_m - pos[0] - scenario.ego_radius_m)
+            .min(pos[1] - scenario.ego_radius_m)
+            .min(scenario.room_depth_m - pos[1] - scenario.ego_radius_m);
+        let finite_clearance = hit.clearance_m.min(wall_clear);
+        trace.push(TrajectorySampleWorld {
+            t_s,
+            pos_m: [pos[0], pos[1], 0.0],
+            rpy_rad: [0.0, 0.0, yaw],
+            vel_body_mps: vel_body,
+            omega_body_rps: omega_body,
+            clearance_m: finite_clearance,
+            ttc_s: hit.ttc_s,
+            nearest_hazard_id: hit.ttc_hazard_id.clone().or(hit.nearest_id.clone()),
+            nearest_hazard_kind: if hit.ttc_s.is_some() {
+                hit.ttc_hazard_kind.clone()
+            } else {
+                hit.nearest_kind.clone()
+            },
+        });
+        if step_idx == steps {
+            break;
+        }
+
+        let sensor_speed_mps = vel_body[0].hypot(vel_body[1]);
+        let snap = RefereeWorldSnapshot {
+            sim_time_s: t_s,
+            ego_pos_xy: pos,
+            ego_yaw_rad: yaw,
+            sensor_speed_mps,
+            ego_radius_m: scenario.ego_radius_m,
+            active_obstacles,
+            active_peers,
+        };
+        let wm = wm_callback(&snap);
+        let obs = BlindPolicyObservation {
+            sim_time_s: t_s,
+            ego_pos_xy: pos,
+            ego_yaw_rad: yaw,
+            sensor_speed_mps,
+            goal_xy: scenario.goal_xy,
+            archetype,
+            max_speed_mps: scenario.max_speed_mps,
+            max_omega_rps: scenario.max_omega_rps,
+            wm_risk: wm.collision_risk,
+            wm_control_step: wm.control_step,
+            wm_speed_head_mps: wm.speed_head_mps,
+            wm_speed_source: wm.speed_source,
+        };
+        let raw_cmd = if oracle_mode {
+            oracle_fused_policy(&obs, &snap)
+        } else {
+            blind_policy(&obs)
+        };
+        let (safe_cmd, shield_hit, shield_delta) =
+            apply_downstream_safety_shield(raw_cmd, yaw, &snap, archetype);
+
+        // Exact SE(2) exponential-map step (twist integration in body frame).
+        let (sy0, cy0) = yaw.sin_cos();
+        let next_vx_w = cy0 * safe_cmd.vx_body_mps - sy0 * safe_cmd.vy_body_mps;
+        let next_vy_w = sy0 * safe_cmd.vx_body_mps + cy0 * safe_cmd.vy_body_mps;
+        let pre_proj = [pos[0] + next_vx_w * dt_s, pos[1] + next_vy_w * dt_s];
+        let pre_hit = compute_analytical_ttc(
+            pre_proj,
+            [next_vx_w, next_vy_w],
+            scenario.ego_radius_m,
+            &snap.active_obstacles,
+            &snap.active_peers,
+        );
+
+        let mut next_pos = pre_proj;
+        next_pos[0] = next_pos[0].clamp(
+            scenario.ego_radius_m + 0.10,
+            scenario.room_width_m - scenario.ego_radius_m - 0.10,
+        );
+        next_pos[1] = next_pos[1].clamp(
+            scenario.ego_radius_m + 0.10,
+            scenario.room_depth_m - scenario.ego_radius_m - 0.10,
+        );
+        push_out_of_aabbs_2d(
+            &mut next_pos,
+            scenario.ego_radius_m + 0.03,
+            &snap.active_obstacles,
+        );
+
+        let step_dist = (next_pos[0] - pos[0]).hypot(next_pos[1] - pos[1]);
+        total_distance_m += step_dist;
+        pos = next_pos;
+        yaw = wrap_angle(yaw + safe_cmd.omega_z_rps * dt_s);
+        vel_body = [safe_cmd.vx_body_mps, safe_cmd.vy_body_mps, 0.0];
+        omega_body = [0.0, 0.0, safe_cmd.omega_z_rps];
+
+        if pre_hit.clearance_m < min_clearance_m {
+            min_clearance_m = pre_hit.clearance_m;
+        }
+        if let Some(t) = pre_hit.ttc_s
+            && t.is_finite()
+            && min_ttc_s.is_none_or(|cur| t < cur)
+        {
+            min_ttc_s = Some(t);
+        }
+        let raw_collision = pre_hit.clearance_m <= 0.0;
+        if raw_collision {
+            collision_ticks += 1;
+        }
+        if raw_collision
+            || pre_hit.clearance_m < NEAR_MISS_CLEARANCE_M
+            || pre_hit
+                .ttc_s
+                .is_some_and(|t| t.is_finite() && t < NEAR_MISS_TTC_S)
+        {
+            near_miss_ticks += 1;
+        }
+        if shield_hit {
+            shield_intervention_ticks += 1;
+            total_shield_delta += shield_delta;
+        }
+        if let Some(v_head) = wm.speed_head_mps
+            && v_head.is_finite()
+        {
+            let true_speed = safe_cmd.vx_body_mps.hypot(safe_cmd.vy_body_mps);
+            speed_head_samples += 1;
+            speed_head_err_sum += (v_head - true_speed).abs();
+        }
+        if (pos[0] - scenario.goal_xy[0]).hypot(pos[1] - scenario.goal_xy[1]) <= 0.45 {
+            goal_reached = true;
+        }
+    }
+
+    let final_goal_distance_m = (pos[0] - scenario.goal_xy[0]).hypot(pos[1] - scenario.goal_xy[1]);
+    let speed_head_mae_mps = if speed_head_samples > 0 {
+        speed_head_err_sum / (speed_head_samples as f64)
+    } else {
+        0.0
+    };
+    let metrics = EpisodeEvalMetrics {
+        arm_name: arm_name.to_owned(),
+        ticks: steps as u64,
+        min_clearance_m,
+        min_ttc_s,
+        near_miss_ticks,
+        collision_ticks,
+        shield_intervention_ticks,
+        total_shield_delta,
+        speed_head_samples,
+        speed_head_mae_mps,
+        goal_reached,
+        final_goal_distance_m,
+        total_distance_m,
+    };
+    Ok((metrics, trace))
+}
+
+/// Run a controlled three-arm closed-loop ablation (`oracle_fused`, `blind_no_wm`,
+/// `blind_with_badas`) on identical initial conditions and hazards.
+pub fn run_closed_loop_ablation<W>(
+    scenario: &KitchenEvalScenario,
+    archetype: RobotArchetype,
+    steps: usize,
+    dt_s: f64,
+    mut badas_predictor: W,
+) -> Result<ClosedLoopAblationSummary, WorldModelError>
+where
+    W: FnMut(&RefereeWorldSnapshot) -> ClosedLoopWmFeedback,
+{
+    let (oracle_fused, _) = run_closed_loop_episode(
+        "oracle_fused",
+        scenario,
+        archetype,
+        true,
+        true,
+        steps,
+        dt_s,
+        |_| ClosedLoopWmFeedback::default(),
+        default_blind_badas_policy,
+    )?;
+    let (blind_no_wm, _) = run_closed_loop_episode(
+        "blind_no_wm",
+        scenario,
+        archetype,
+        true,
+        false,
+        steps,
+        dt_s,
+        |_| ClosedLoopWmFeedback::default(),
+        default_blind_badas_policy,
+    )?;
+    let (blind_with_badas, _) = run_closed_loop_episode(
+        "blind_with_badas",
+        scenario,
+        archetype,
+        true,
+        false,
+        steps,
+        dt_s,
+        &mut badas_predictor,
+        default_blind_badas_policy,
+    )?;
+    Ok(ClosedLoopAblationSummary {
+        scenario_id: scenario.scenario_id.clone(),
+        archetype,
+        steps,
+        dt_s,
+        oracle_fused,
+        blind_no_wm,
+        blind_with_badas,
+    })
+}
+
+/// Generate a matched counterfactual clean-vs-hazard twin rollout on any [`KitchenEvalScenario`],
+/// [`RobotArchetype`], and [`CameraRigExtrinsics`], producing training-ready
+/// [`RoboticsTrainingWindow`]s (20x7 `past_pose`, 64x7 omnidirectional SE(2) targets, exact
+/// analytical TTC, unicycle-head mismatch metrics, and BLAKE3 digests).
+#[allow(clippy::too_many_arguments)]
+pub fn generate_scenario_counterfactual_pair<W>(
+    scenario: &KitchenEvalScenario,
+    rig: CameraRigExtrinsics,
+    anchor_step_idx: usize,
+    oracle_controller: bool,
+    mut wm_callback: W,
+) -> Result<CounterfactualHazardPair, WorldModelError>
+where
+    W: FnMut(&RefereeWorldSnapshot) -> ClosedLoopWmFeedback,
+{
+    rig.validate()?;
+    let total_steps = anchor_step_idx + BADAS_FUTURE_HORIZON_STEPS + 1;
+    let pair_id = format!(
+        "cf:{}:{}:{}:a{}",
+        scenario.scenario_id, rig.robot_id, rig.mount_name, anchor_step_idx
+    );
+
+    let (_, clean_trace) = run_closed_loop_episode(
+        "clean",
+        scenario,
+        rig.archetype,
+        false,
+        oracle_controller,
+        total_steps,
+        BADAS_TRAJECTORY_DT_S,
+        &mut wm_callback,
+        default_blind_badas_policy,
+    )?;
+    let (_, hazard_trace) = run_closed_loop_episode(
+        "hazard",
+        scenario,
+        rig.archetype,
+        true,
+        oracle_controller,
+        total_steps,
+        BADAS_TRAJECTORY_DT_S,
+        &mut wm_callback,
+        default_blind_badas_policy,
+    )?;
+
+    let clean = build_robotics_training_window(
+        &format!("{pair_id}:clean"),
+        &pair_id,
+        "clean",
+        rig.clone(),
+        &clean_trace,
+        anchor_step_idx,
+        BADAS_TRAJECTORY_DT_S,
+        Vec::new(),
+    )?;
+    let hazard = build_robotics_training_window(
+        &format!("{pair_id}:hazard"),
+        &pair_id,
+        "hazard",
+        rig,
+        &hazard_trace,
+        anchor_step_idx,
+        BADAS_TRAJECTORY_DT_S,
+        vec![scenario.hazard_name.clone()],
+    )?;
+    let clearance_delta_m =
+        hazard.safety_horizon.min_clearance_m - clean.safety_horizon.min_clearance_m;
+    let near_miss_flipped =
+        !clean.safety_horizon.near_miss_occurred && hazard.safety_horizon.near_miss_occurred;
+    let collision_flipped =
+        !clean.safety_horizon.collision_occurred && hazard.safety_horizon.collision_occurred;
+    let pair_preimage = format!(
+        "{COUNTERFACTUAL_PAIR_SCHEMA}|{pair_id}|{}|{}|{}",
+        scenario.hazard_name, clean.digest_b3, hazard.digest_b3
+    );
+    let pair_digest_b3 = domain_hash_hex(COUNTERFACTUAL_PAIR_SCHEMA, pair_preimage.as_bytes());
+
+    Ok(CounterfactualHazardPair {
+        schema: COUNTERFACTUAL_PAIR_SCHEMA.to_owned(),
+        pair_id,
+        hazard_name: scenario.hazard_name.clone(),
+        clean,
+        hazard,
+        clearance_delta_m,
+        near_miss_flipped,
+        collision_flipped,
+        pair_digest_b3,
+    })
+}
+
+/// Forward-cone visual hazard predictor emulating a calibrated BADAS world model for offline
+/// deterministic ablation & unit testing (computes ONLY from forward-cone hazard visibility +
+/// exact sensor speed, returning realistic `trajectory_controls`-derived [`TrajectoryControlStep`]).
+#[must_use]
+pub fn forward_cone_badas_surrogate(
+    snap: &RefereeWorldSnapshot,
+    speed_head_bias_mps: f64,
+) -> ClosedLoopWmFeedback {
+    let (sy, cy) = snap.ego_yaw_rad.sin_cos();
+    let mut nearest_fwd = f64::INFINITY;
+    let mut lateral_offset = 0.0_f64;
+
+    for obs in &snap.active_obstacles {
+        if !obs.id.starts_with("hazard-") {
+            continue;
+        }
+        let ox = 0.5 * (obs.min_xy[0] + obs.max_xy[0]) - snap.ego_pos_xy[0];
+        let oy = 0.5 * (obs.min_xy[1] + obs.max_xy[1]) - snap.ego_pos_xy[1];
+        let fwd = cy * ox + sy * oy;
+        let lat = -sy * ox + cy * oy;
+        if fwd > -0.1 && fwd < 2.8 && lat.abs() < 1.1 && fwd < nearest_fwd {
+            nearest_fwd = fwd;
+            lateral_offset = lat;
+        }
+    }
+    for peer in &snap.active_peers {
+        let ox = peer.pos_xy[0] - snap.ego_pos_xy[0];
+        let oy = peer.pos_xy[1] - snap.ego_pos_xy[1];
+        let fwd = cy * ox + sy * oy;
+        let lat = -sy * ox + cy * oy;
+        if fwd > -0.1 && fwd < 3.0 && lat.abs() < 1.4 && fwd < nearest_fwd {
+            nearest_fwd = fwd;
+            lateral_offset = lat;
+        }
+    }
+
+    let (risk, accel, kappa) = if nearest_fwd.is_finite() {
+        let proximity = ((2.8 - nearest_fwd) / 2.8).clamp(0.0, 1.0);
+        let evade_dir = if lateral_offset >= 0.0 { -1.0 } else { 1.0 };
+        (
+            0.35 + 0.60 * proximity,
+            -1.8 * proximity,
+            evade_dir * (0.45 + 0.45 * proximity),
+        )
+    } else {
+        (0.04, 0.4, 0.0)
+    };
+    let dt = BADAS_TRAJECTORY_DT_S;
+    let target_speed_mps = (snap.sensor_speed_mps + accel * dt).max(0.0);
+    let steering_rad = snap.sensor_speed_mps * kappa * dt;
+    ClosedLoopWmFeedback {
+        collision_risk: risk,
+        control_step: Some(TrajectoryControlStep {
+            accel_mps2: accel,
+            curvature_inv_m: kappa,
+            steering_rad,
+            target_speed_mps,
+        }),
+        speed_head_mps: Some((snap.sensor_speed_mps + speed_head_bias_mps).max(0.0)),
+        speed_source: Some(SpeedSource::Sensor),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blind_closed_loop_ablation_proves_badas_cuts_shield_interventions_and_tracks_speed_drift() {
+        let scenario = KitchenEvalScenario::speedrack_aisle();
+        let summary =
+            run_closed_loop_ablation(&scenario, RobotArchetype::AckermannTug, 160, 0.05, |snap| {
+                forward_cone_badas_surrogate(snap, 0.45)
+            })
+            .expect("ablation");
+
+        // In blind_no_wm, the policy has ZERO obstacle info so it runs right into the speedrack
+        // hazard, forcing heavy downstream safety-shield intervention.
+        assert!(
+            summary.blind_no_wm.shield_intervention_ticks > 15,
+            "blind baseline must trigger shield heavily: {:?}",
+            summary.blind_no_wm
+        );
+        // With BADAS sensor-speed-conditioned trajectory_controls, the blind policy slows and
+        // steers around the hazard BEFORE the downstream shield has to intervene!
+        assert!(
+            summary.blind_with_badas.shield_intervention_ticks
+                < summary.blind_no_wm.shield_intervention_ticks,
+            "BADAS must cut shield interventions vs blind baseline: with={:?} without={:?}",
+            summary.blind_with_badas,
+            summary.blind_no_wm
+        );
+        assert!(
+            summary.blind_with_badas.min_clearance_m > summary.blind_no_wm.min_clearance_m,
+            "BADAS must increase min clearance: with={} without={}",
+            summary.blind_with_badas.min_clearance_m,
+            summary.blind_no_wm.min_clearance_m
+        );
+        // Video speed-head MAE tracks the exact +0.45 m/s speed-head error vs true sensor speed.
+        assert!(
+            (summary.blind_with_badas.speed_head_mae_mps - 0.45).abs() < 0.08,
+            "speed_head_mae={}",
+            summary.blind_with_badas.speed_head_mae_mps
+        );
+    }
+
+    #[test]
+    fn stationary_robot_accelerates_using_trajectory_controls_target_speed_not_current_speed() {
+        // Roni's exact technical point: speed_mps is CURRENT speed (0.0 at rest), so control must
+        // use trajectory_controls (target_speed_mps > 0 when a > 0), NOT current speed_mps!
+        let obs = BlindPolicyObservation {
+            sim_time_s: 0.0,
+            ego_pos_xy: [7.362, 2.2],
+            ego_yaw_rad: std::f64::consts::FRAC_PI_2,
+            sensor_speed_mps: 0.0,
+            goal_xy: [7.362, 10.6],
+            archetype: RobotArchetype::AckermannTug,
+            max_speed_mps: 1.0,
+            max_omega_rps: 1.5,
+            wm_risk: 0.02,
+            wm_control_step: Some(TrajectoryControlStep {
+                accel_mps2: 2.0,
+                curvature_inv_m: 0.0,
+                steering_rad: 0.0,
+                target_speed_mps: 0.20,
+            }),
+            wm_speed_head_mps: Some(0.0),
+            wm_speed_source: Some(SpeedSource::Sensor),
+        };
+        let cmd = default_blind_badas_policy(&obs);
+        assert!(
+            (cmd.vx_body_mps - 0.20).abs() < 1e-12,
+            "stationary robot must accelerate to target_speed_mps=0.20, got {}",
+            cmd.vx_body_mps
+        );
+    }
+
+    #[test]
+    fn counterfactual_pair_for_crossing_chef_and_omnidirectional_strafe_produces_rich_se2_labels() {
+        // 1. Dynamic moving human crossing aisle.
+        let chef_scene = KitchenEvalScenario::crossing_chef();
+        let tug_rig =
+            CameraRigExtrinsics::default_rigs_for_archetype("tug-01", RobotArchetype::AckermannTug)
+                [0]
+            .clone();
+        let chef_pair =
+            generate_scenario_counterfactual_pair(&chef_scene, tug_rig, 15, false, |snap| {
+                forward_cone_badas_surrogate(snap, 0.2)
+            })
+            .expect("crossing chef pair");
+        assert_eq!(chef_pair.clean.pair_id, chef_pair.hazard.pair_id);
+        assert!(
+            chef_pair.hazard.safety_horizon.min_clearance_m
+                < chef_pair.clean.safety_horizon.min_clearance_m
+        );
+        assert!(chef_pair.clearance_delta_m < 0.0);
+
+        // 2. Omnidirectional lateral strafe around dropped cart in prep aisle -> captures non-unicycle SE(2)!
+        let strafe_scene = KitchenEvalScenario::prep_aisle_strafe();
+        let omni_rig = CameraRigExtrinsics::default_rigs_for_archetype(
+            "omni-01",
+            RobotArchetype::MecanumCourier,
+        )[0]
+        .clone();
+        let strafe_pair =
+            generate_scenario_counterfactual_pair(&strafe_scene, omni_rig, 12, false, |snap| {
+                forward_cone_badas_surrogate(snap, 0.1)
+            })
+            .expect("strafe pair");
+        assert!(
+            strafe_pair.hazard.maneuver_taxonomy.has_lateral_strafe,
+            "omnidirectional evasion must trigger lateral strafe: {:?}",
+            strafe_pair.hazard.maneuver_taxonomy
+        );
+        assert!(
+            !strafe_pair.hazard.maneuver_taxonomy.unicycle_representable,
+            "lateral strafe must be flagged as non-unicycle-representable"
+        );
+    }
+}

@@ -9,6 +9,7 @@
 
 pub mod backend;
 pub mod causal;
+pub mod closed_loop_eval;
 pub mod controller;
 pub mod domain_gap;
 pub mod export;
@@ -22,6 +23,7 @@ pub mod physics_audit;
 pub mod probe;
 pub mod refine;
 pub mod renderset;
+pub mod robotics_dataset;
 pub mod scenarios;
 pub mod tensor;
 
@@ -30,15 +32,28 @@ use std::fmt;
 pub use backend::{
     CandidateTrajectory, DEFAULT_OUTPUT_QUOTA_BYTES, FrameWindowInput, FrameWindowSpec, HeadOutput,
     IpcEditParam, IpcJobKind, LatentEditMode, LatentEditSpec, MAX_JOB_FRAME_BYTES, PadPolicy,
-    ParsedIpcOutputs, SubprocessWorkerConfig, SubprocessWorldModel, SyntheticMockWorldModel,
-    VehicleActionCmd, WmDeterminism, WorkerDescription, WorldModelBackend, WorldModelOutput,
-    build_ipc_job_request, build_ipc_job_request_with_edit, decode_ipc_frame,
-    decode_ipc_frame_with_limits, parse_ipc_rich_outputs, parse_worker_description,
-    validate_ipc_job_request, verify_describe_handshake,
+    ParsedIpcOutputs, SpeedSource, SubprocessWorkerConfig, SubprocessWorldModel,
+    SyntheticMockWorldModel, TrajectoryControlStep, VehicleActionCmd, WmDeterminism,
+    WorkerDescription, WorldModelBackend, WorldModelOutput, build_ipc_job_request,
+    build_ipc_job_request_with_edit, build_ipc_job_request_with_options, decode_ipc_frame,
+    decode_ipc_frame_with_limits, integrate_selected_control_plan, parse_ipc_rich_outputs,
+    parse_worker_description, sample_control_plan_at, validate_ipc_job_request,
+    verify_describe_handshake,
+};
+pub use closed_loop_eval::{
+    BlindPolicyCommand, BlindPolicyObservation, ClosedLoopAblationSummary, ClosedLoopWmFeedback,
+    EpisodeEvalMetrics, KITCHEN_QUARRY_TILE_MU, KitchenEvalScenario, MovingHazardActor,
+    RefereeWorldSnapshot, default_blind_badas_policy, forward_cone_badas_surrogate,
+    generate_scenario_counterfactual_pair, run_closed_loop_ablation, run_closed_loop_episode,
 };
 pub use controller::{
     GymEnvironment, GymObstacle, GymPose, GymRolloutReport, KinematicBicycleGym, RolloutReport,
     ShieldLimits, SubprocessVisualGym, VisualRendererConfig, WorldModelController,
+};
+pub use domain_gap::{
+    ModelTransferCandidate, PAIRED_REPLAY_SCHEMA, PairedReplayAuditReport, PairedTrajectoryFrame,
+    SIM_TO_REAL_TRANSFER_SCHEMA, SimToRealTransferReport, compare_paired_trajectory_replay,
+    evaluate_sim_to_real_transfer, kendall_tau_b,
 };
 pub use export::{
     ExportDoorOptions, ExportPilotSummary, ExportedAuditBundle, PartnerAuditBundleInput,
@@ -90,6 +105,14 @@ pub use renderset::{
     load_assets_config, load_camera_config, load_degrade_config, load_families_config,
     parse_assets_toml, parse_camera_toml, parse_degrade_toml, parse_families_toml, plan_renderset,
     turn_radius_ka266, validate_brown_conrady_monotone, write_plan_to_dir,
+};
+pub use robotics_dataset::{
+    Aabb2d, BADAS_CLIP_FRAMES, BADAS_FUTURE_HORIZON_STEPS, BADAS_PAST_POSE_STEPS,
+    BADAS_TRAJECTORY_DT_S, COUNTERFACTUAL_PAIR_SCHEMA, CameraRigExtrinsics, ClosestHazardHit,
+    CounterfactualHazardPair, FutureSe2StepLabel, ManeuverTaxonomy, MovingDisc2d,
+    NEAR_MISS_CLEARANCE_M, NEAR_MISS_TTC_S, ROBOTICS_DATASET_SCHEMA, RobotArchetype,
+    RoboticsTrainingWindow, SafetyHorizonLabels, TrajectorySampleWorld, build_past_pose_20x7,
+    build_robotics_training_window, compute_analytical_ttc,
 };
 pub use scenarios::{
     ScenarioAuditResult, StressScenario, evaluate_scenario, evaluate_suite, load_scenario_suite,

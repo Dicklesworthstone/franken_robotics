@@ -17,6 +17,8 @@ use frob_weights::linalg::{Matrix, jacobi_symmetric_eigen};
 use crate::WorldModelError;
 
 pub const DOMAIN_GAP_RECEIPT_SCHEMA: &str = "frob.wm.domain-gap.receipt/1";
+pub const PAIRED_REPLAY_SCHEMA: &str = "frob.wm.paired-replay.receipt/1";
+pub const SIM_TO_REAL_TRANSFER_SCHEMA: &str = "frob.wm.sim-to-real-transfer.receipt/1";
 pub const GATE_SCOPE_IN_SUPPORT_ONLY: &str = "in-support-only";
 
 /// Shrinkage covariance & Mahalanobis support model (`support.json`).
@@ -709,6 +711,413 @@ pub fn evaluate_domain_gap(
     })
 }
 
+/// One synchronized frame along a trajectory recorded on a real robot and replayed in simulation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairedTrajectoryFrame {
+    pub timestamp_s: f64,
+    /// Shared ground-truth robot speed at this trajectory timestamp (m/s).
+    pub sensor_speed_mps: f64,
+    /// Video speed-head prediction (`speed_head_mps`).
+    pub speed_head_mps: f64,
+    pub risk_logit: f64,
+    pub collision_risk: f64,
+    pub selected_mode: usize,
+    /// Selected-mode longitudinal acceleration from `trajectory_controls[best_mode]` (m/s^2).
+    pub control_accel_mps2: f64,
+    /// Selected-mode path curvature from `trajectory_controls[best_mode]` (1/m).
+    pub control_kappa_inv_m: f64,
+    /// Internal world-model representation at `layer` (e.g. `pool` or transformer block).
+    pub latent: Vec<f64>,
+}
+
+/// Paired real-vs-sim trajectory replay audit receipt comparing BADAS internal representations,
+/// video speed-head bias, selected `trajectory_controls` `(a, kappa)`, and risk predictions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairedReplayAuditReport {
+    pub schema: String,
+    pub model_weight_id: String,
+    pub layer: String,
+    pub scene_family: String,
+    pub num_frames: usize,
+    pub bandwidth_h: f64,
+    pub mean_latent_cosine: f64,
+    pub mean_latent_l2: f64,
+    pub mmd2_unbiased: f64,
+    pub c2st_raw_accuracy: f64,
+    pub c2st_effect_size: f64,
+    pub real_speed_head_mae_mps: f64,
+    pub sim_speed_head_mae_mps: f64,
+    pub speed_head_bias_sim_minus_real_mps: f64,
+    pub accel_mae_mps2: f64,
+    pub kappa_mae_inv_m: f64,
+    pub mode_agreement_rate: f64,
+    pub risk_logit_spearman: f64,
+    pub risk_prob_mae: f64,
+    pub risk_brier_sim_vs_real: f64,
+    pub receipt_digest: String,
+}
+
+fn cosine_similarity_vec(a: &[f64], b: &[f64]) -> f64 {
+    let mut dot = 0.0;
+    let mut na = 0.0;
+    let mut nb = 0.0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        dot += x * y;
+        na += x * x;
+        nb += y * y;
+    }
+    let denom = (na * nb).sqrt();
+    if denom <= 1e-18 {
+        if na <= 1e-18 && nb <= 1e-18 { 1.0 } else { 0.0 }
+    } else {
+        (dot / denom).clamp(-1.0, 1.0)
+    }
+}
+
+/// Compare BADAS predictions and internal representations across a real-robot recording and a
+/// matched simulation replay of the exact same trajectory (`UWM-09` paired replay protocol).
+pub fn compare_paired_trajectory_replay(
+    model_weight_id: &str,
+    layer: &str,
+    scene_family: &str,
+    real_frames: &[PairedTrajectoryFrame],
+    sim_frames: &[PairedTrajectoryFrame],
+    bandwidth_h_override: Option<f64>,
+) -> Result<PairedReplayAuditReport, WorldModelError> {
+    let n = real_frames.len();
+    if n < 4 || sim_frames.len() != n {
+        return Err(WorldModelError::ProbeInput {
+            detail: "paired trajectory replay requires matching real/sim slices of length >= 4"
+                .to_owned(),
+        });
+    }
+    let dim = real_frames[0].latent.len();
+    if dim == 0 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "paired trajectory replay latents must be non-empty".to_owned(),
+        });
+    }
+
+    let mut real_latents = Vec::with_capacity(n);
+    let mut sim_latents = Vec::with_capacity(n);
+    let mut real_logits = Vec::with_capacity(n);
+    let mut sim_logits = Vec::with_capacity(n);
+
+    let mut cos_sum = 0.0;
+    let mut l2_sum = 0.0;
+    let mut real_speed_err = 0.0;
+    let mut sim_speed_err = 0.0;
+    let mut speed_bias = 0.0;
+    let mut accel_err = 0.0;
+    let mut kappa_err = 0.0;
+    let mut mode_matches = 0usize;
+    let mut risk_mae_sum = 0.0;
+    let mut risk_mse_sum = 0.0;
+
+    for (idx, (r, s)) in real_frames.iter().zip(sim_frames.iter()).enumerate() {
+        let scalars_ok = [
+            r.timestamp_s,
+            r.sensor_speed_mps,
+            r.speed_head_mps,
+            r.risk_logit,
+            r.collision_risk,
+            r.control_accel_mps2,
+            r.control_kappa_inv_m,
+            s.timestamp_s,
+            s.sensor_speed_mps,
+            s.speed_head_mps,
+            s.risk_logit,
+            s.collision_risk,
+            s.control_accel_mps2,
+            s.control_kappa_inv_m,
+        ]
+        .iter()
+        .all(|v| v.is_finite());
+        if !scalars_ok
+            || r.sensor_speed_mps < 0.0
+            || s.sensor_speed_mps < 0.0
+            || !(0.0..=1.0).contains(&r.collision_risk)
+            || !(0.0..=1.0).contains(&s.collision_risk)
+        {
+            return Err(WorldModelError::ProbeInput {
+                detail: format!("invalid scalar field at paired replay frame {idx}"),
+            });
+        }
+        if (r.timestamp_s - s.timestamp_s).abs() > 0.05
+            || (r.sensor_speed_mps - s.sensor_speed_mps).abs() > 0.05
+        {
+            return Err(WorldModelError::ProbeInput {
+                detail: format!(
+                    "desynchronized real/sim trajectory at frame {idx}: dt={:.4}s dv={:.4}m/s",
+                    (r.timestamp_s - s.timestamp_s).abs(),
+                    (r.sensor_speed_mps - s.sensor_speed_mps).abs()
+                ),
+            });
+        }
+        if r.latent.len() != dim
+            || s.latent.len() != dim
+            || r.latent.iter().any(|v| !v.is_finite())
+            || s.latent.iter().any(|v| !v.is_finite())
+        {
+            return Err(WorldModelError::ProbeInput {
+                detail: format!("invalid or mismatched latent vector at paired replay frame {idx}"),
+            });
+        }
+
+        let d2 = sq_dist(&r.latent, &s.latent);
+        if !d2.is_finite() {
+            return Err(WorldModelError::ProbeInput {
+                detail: "paired latent distance overflowed finite range".to_owned(),
+            });
+        }
+        cos_sum += cosine_similarity_vec(&r.latent, &s.latent);
+        l2_sum += d2.sqrt();
+        real_speed_err += (r.speed_head_mps - r.sensor_speed_mps).abs();
+        sim_speed_err += (s.speed_head_mps - s.sensor_speed_mps).abs();
+        speed_bias += s.speed_head_mps - r.speed_head_mps;
+        accel_err += (s.control_accel_mps2 - r.control_accel_mps2).abs();
+        kappa_err += (s.control_kappa_inv_m - r.control_kappa_inv_m).abs();
+        if s.selected_mode == r.selected_mode {
+            mode_matches += 1;
+        }
+        let dr = s.collision_risk - r.collision_risk;
+        risk_mae_sum += dr.abs();
+        risk_mse_sum += dr * dr;
+
+        real_latents.push(r.latent.clone());
+        sim_latents.push(s.latent.clone());
+        real_logits.push(r.risk_logit);
+        sim_logits.push(s.risk_logit);
+    }
+
+    let h = match bandwidth_h_override {
+        Some(v) => v,
+        None => median_heuristic_bandwidth(&real_latents)?,
+    };
+    let mmd2_unbiased = unbiased_gaussian_mmd2(&real_latents, &sim_latents, h)?;
+    let (c2st_raw_accuracy, c2st_effect_size) = logistic_c2st(&real_latents, &sim_latents, 0.1)?;
+    let risk_logit_spearman = if real_logits
+        .iter()
+        .zip(&sim_logits)
+        .all(|(a, b)| (a - b).abs() <= 1e-12)
+        && real_logits.windows(2).all(|w| (w[0] - w[1]).abs() <= 1e-12)
+    {
+        1.0
+    } else {
+        spearman_rank_correlation(&real_logits, &sim_logits)?
+    };
+
+    let nf = n as f64;
+    let mean_latent_cosine = cos_sum / nf;
+    let mean_latent_l2 = l2_sum / nf;
+    let real_speed_head_mae_mps = real_speed_err / nf;
+    let sim_speed_head_mae_mps = sim_speed_err / nf;
+    let speed_head_bias_sim_minus_real_mps = speed_bias / nf;
+    let accel_mae_mps2 = accel_err / nf;
+    let kappa_mae_inv_m = kappa_err / nf;
+    let mode_agreement_rate = mode_matches as f64 / nf;
+    let risk_prob_mae = risk_mae_sum / nf;
+    let risk_brier_sim_vs_real = risk_mse_sum / nf;
+
+    let preimage = format!(
+        "{PAIRED_REPLAY_SCHEMA}|{model_weight_id}|{layer}|{scene_family}|{n}|{h:.9}|{mean_latent_cosine:.9}|{mmd2_unbiased:.9}|{c2st_effect_size:.9}|{accel_mae_mps2:.9}|{kappa_mae_inv_m:.9}|{risk_logit_spearman:.9}"
+    );
+    let receipt_digest = domain_hash_hex(PAIRED_REPLAY_SCHEMA, preimage.as_bytes());
+
+    Ok(PairedReplayAuditReport {
+        schema: PAIRED_REPLAY_SCHEMA.to_owned(),
+        model_weight_id: model_weight_id.to_owned(),
+        layer: layer.to_owned(),
+        scene_family: scene_family.to_owned(),
+        num_frames: n,
+        bandwidth_h: h,
+        mean_latent_cosine,
+        mean_latent_l2,
+        mmd2_unbiased,
+        c2st_raw_accuracy,
+        c2st_effect_size,
+        real_speed_head_mae_mps,
+        sim_speed_head_mae_mps,
+        speed_head_bias_sim_minus_real_mps,
+        accel_mae_mps2,
+        kappa_mae_inv_m,
+        mode_agreement_rate,
+        risk_logit_spearman,
+        risk_prob_mae,
+        risk_brier_sim_vs_real,
+        receipt_digest,
+    })
+}
+
+/// One candidate checkpoint evaluated on both simulation replay and real-robot replay.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelTransferCandidate {
+    pub model_id: String,
+    /// Higher-is-better score measured in simulation closed-loop / replay evaluation.
+    pub sim_score: f64,
+    /// Higher-is-better score measured on the matched real-robot evaluation.
+    pub real_score: f64,
+}
+
+/// Audit receipt verifying whether model improvements measured in simulation rank-transfer
+/// to real-robot performance (Spearman rho, Kendall tau-b, top-1 real regret, baseline gain).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimToRealTransferReport {
+    pub schema: String,
+    pub benchmark_name: String,
+    pub num_models: usize,
+    pub spearman_rho: f64,
+    pub kendall_tau: f64,
+    pub sim_best_model_id: String,
+    pub real_best_model_id: String,
+    pub sim_best_real_regret: f64,
+    pub baseline_to_sim_best_real_gain: Option<f64>,
+    pub transfer_validated: bool,
+    pub receipt_digest: String,
+}
+
+/// Exact Kendall's tau-b rank correlation coefficient (tie-adjusted).
+pub fn kendall_tau_b(x: &[f64], y: &[f64]) -> Result<f64, WorldModelError> {
+    let n = x.len();
+    if n < 2 || y.len() != n {
+        return Err(WorldModelError::ProbeInput {
+            detail: "Kendall tau-b requires >= 2 paired values".to_owned(),
+        });
+    }
+    if x.iter().any(|v| !v.is_finite()) || y.iter().any(|v| !v.is_finite()) {
+        return Err(WorldModelError::ProbeInput {
+            detail: "Kendall tau-b inputs must be finite".to_owned(),
+        });
+    }
+    let mut concordant = 0_i64;
+    let mut discordant = 0_i64;
+    let mut ties_x = 0_i64;
+    let mut ties_y = 0_i64;
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let dx = x[i] - x[j];
+            let dy = y[i] - y[j];
+            let tx = dx.abs() <= 1e-12;
+            let ty = dy.abs() <= 1e-12;
+            match (tx, ty) {
+                (true, true) => {}
+                (true, false) => ties_x += 1,
+                (false, true) => ties_y += 1,
+                (false, false) => {
+                    if dx * dy > 0.0 {
+                        concordant += 1;
+                    } else {
+                        discordant += 1;
+                    }
+                }
+            }
+        }
+    }
+    let n_x = (concordant + discordant + ties_x) as f64;
+    let n_y = (concordant + discordant + ties_y) as f64;
+    let denom = (n_x * n_y).sqrt();
+    if denom <= 1e-15 {
+        Ok(0.0)
+    } else {
+        Ok(((concordant - discordant) as f64 / denom).clamp(-1.0, 1.0))
+    }
+}
+
+/// Evaluate whether improvements measured across candidate checkpoints in simulation actually
+/// translate to better real-robot performance.
+pub fn evaluate_sim_to_real_transfer(
+    benchmark_name: &str,
+    candidates: &[ModelTransferCandidate],
+    baseline_model_id: Option<&str>,
+    max_top1_regret: f64,
+) -> Result<SimToRealTransferReport, WorldModelError> {
+    if candidates.len() < 3 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "sim-to-real transfer audit requires >= 3 candidate models".to_owned(),
+        });
+    }
+    if !max_top1_regret.is_finite() || max_top1_regret < 0.0 {
+        return Err(WorldModelError::ProbeInput {
+            detail: "max_top1_regret must be finite and >= 0".to_owned(),
+        });
+    }
+    let mut seen_ids = std::collections::BTreeSet::new();
+    for c in candidates {
+        if c.model_id.is_empty()
+            || !seen_ids.insert(c.model_id.as_str())
+            || !c.sim_score.is_finite()
+            || !c.real_score.is_finite()
+        {
+            return Err(WorldModelError::ProbeInput {
+                detail: "candidates must have unique non-empty model_ids and finite scores"
+                    .to_owned(),
+            });
+        }
+    }
+    let sim_scores: Vec<f64> = candidates.iter().map(|c| c.sim_score).collect();
+    let real_scores: Vec<f64> = candidates.iter().map(|c| c.real_score).collect();
+    let spearman_rho = spearman_rank_correlation(&sim_scores, &real_scores)?;
+    let kendall_tau = kendall_tau_b(&sim_scores, &real_scores)?;
+
+    let sim_best = candidates
+        .iter()
+        .max_by(|a, b| {
+            a.sim_score
+                .total_cmp(&b.sim_score)
+                .then_with(|| b.model_id.cmp(&a.model_id))
+        })
+        .expect("len >= 3");
+    let real_best = candidates
+        .iter()
+        .max_by(|a, b| {
+            a.real_score
+                .total_cmp(&b.real_score)
+                .then_with(|| b.model_id.cmp(&a.model_id))
+        })
+        .expect("len >= 3");
+    let sim_best_real_regret = (real_best.real_score - sim_best.real_score).max(0.0);
+
+    let baseline_to_sim_best_real_gain = match baseline_model_id {
+        None => None,
+        Some(base_id) => {
+            let base = candidates
+                .iter()
+                .find(|c| c.model_id == base_id)
+                .ok_or_else(|| WorldModelError::ProbeInput {
+                    detail: format!("baseline model `{base_id}` not found in candidates"),
+                })?;
+            Some(sim_best.real_score - base.real_score)
+        }
+    };
+
+    let transfer_validated = spearman_rho >= 0.7
+        && kendall_tau >= 0.5
+        && sim_best_real_regret <= max_top1_regret
+        && baseline_to_sim_best_real_gain.is_none_or(|g| g >= 0.0);
+
+    let preimage = format!(
+        "{SIM_TO_REAL_TRANSFER_SCHEMA}|{benchmark_name}|{}|{spearman_rho:.9}|{kendall_tau:.9}|{}|{}|{sim_best_real_regret:.9}|{transfer_validated}",
+        candidates.len(),
+        sim_best.model_id,
+        real_best.model_id
+    );
+    let receipt_digest = domain_hash_hex(SIM_TO_REAL_TRANSFER_SCHEMA, preimage.as_bytes());
+
+    Ok(SimToRealTransferReport {
+        schema: SIM_TO_REAL_TRANSFER_SCHEMA.to_owned(),
+        benchmark_name: benchmark_name.to_owned(),
+        num_models: candidates.len(),
+        spearman_rho,
+        kendall_tau,
+        sim_best_model_id: sim_best.model_id.clone(),
+        real_best_model_id: real_best.model_id.clone(),
+        sim_best_real_regret,
+        baseline_to_sim_best_real_gain,
+        transfer_validated,
+        receipt_digest,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -877,5 +1286,172 @@ mod tests {
             acc.is_finite() && eff.is_finite() && acc > 0.9,
             "acc={acc} eff={eff}"
         );
+    }
+
+    #[test]
+    fn paired_trajectory_replay_detects_identical_vs_shifted_sim_and_desync() {
+        let real: Vec<PairedTrajectoryFrame> = (0..12)
+            .map(|i| {
+                let t = i as f64 * 0.125;
+                let v = 0.5 + 0.05 * i as f64;
+                PairedTrajectoryFrame {
+                    timestamp_s: t,
+                    sensor_speed_mps: v,
+                    speed_head_mps: v + 0.04,
+                    risk_logit: -2.0 + 0.25 * i as f64,
+                    collision_risk: 1.0 / (1.0 + (2.0 - 0.25 * i as f64).exp()),
+                    selected_mode: i % 3,
+                    control_accel_mps2: -0.2 + 0.05 * i as f64,
+                    control_kappa_inv_m: 0.1 * (i as f64 - 5.0),
+                    latent: vec![1.0 + 0.1 * i as f64, -0.5 + 0.05 * i as f64, 0.2, 0.8],
+                }
+            })
+            .collect();
+
+        // 1. Identical replay -> exact cosine=1, L2=0, control MAE=0, mode agreement=1, Spearman=1.
+        let same = compare_paired_trajectory_replay(
+            "badas3-3.10.0",
+            "pool",
+            "commissary_kitchen",
+            &real,
+            &real,
+            Some(1.0),
+        )
+        .expect("identical replay");
+        assert!((same.mean_latent_cosine - 1.0).abs() < 1e-12);
+        assert!(same.mean_latent_l2.abs() < 1e-12);
+        assert!(same.accel_mae_mps2.abs() < 1e-12);
+        assert!(same.kappa_mae_inv_m.abs() < 1e-12);
+        assert!((same.mode_agreement_rate - 1.0).abs() < 1e-12);
+        assert!((same.risk_logit_spearman - 1.0).abs() < 1e-12);
+        assert!(same.speed_head_bias_sim_minus_real_mps.abs() < 1e-12);
+
+        // 2. Domain-shifted simulation replay: shifted latents, +0.40 m/s speed-head bias,
+        //    control mismatch, and altered selected modes.
+        let shifted: Vec<PairedTrajectoryFrame> = real
+            .iter()
+            .enumerate()
+            .map(|(i, f)| PairedTrajectoryFrame {
+                timestamp_s: f.timestamp_s,
+                sensor_speed_mps: f.sensor_speed_mps,
+                speed_head_mps: f.speed_head_mps + 0.40,
+                risk_logit: f.risk_logit - 0.5,
+                collision_risk: (f.collision_risk * 0.7).clamp(0.0, 1.0),
+                selected_mode: if i % 2 == 0 {
+                    f.selected_mode
+                } else {
+                    (f.selected_mode + 1) % 6
+                },
+                control_accel_mps2: f.control_accel_mps2 + 0.30,
+                control_kappa_inv_m: f.control_kappa_inv_m - 0.15,
+                latent: vec![
+                    f.latent[0] + 4.0,
+                    f.latent[1] - 3.0,
+                    f.latent[2] + 2.0,
+                    f.latent[3],
+                ],
+            })
+            .collect();
+        let drift = compare_paired_trajectory_replay(
+            "badas3-3.10.0",
+            "pool",
+            "commissary_kitchen",
+            &real,
+            &shifted,
+            Some(1.0),
+        )
+        .expect("shifted replay");
+        assert!(drift.mean_latent_l2 > 5.0);
+        assert!(drift.mmd2_unbiased > 0.5);
+        assert!(drift.c2st_effect_size > 0.7);
+        assert!((drift.speed_head_bias_sim_minus_real_mps - 0.40).abs() < 1e-12);
+        assert!((drift.accel_mae_mps2 - 0.30).abs() < 1e-12);
+        assert!((drift.kappa_mae_inv_m - 0.15).abs() < 1e-12);
+        assert!((drift.mode_agreement_rate - 0.5).abs() < 1e-12);
+
+        // 3. Desynchronized trajectory (timestamp offset 0.5 s) must refuse cleanly.
+        let mut bad_time = real.clone();
+        bad_time[3].timestamp_s += 0.5;
+        assert!(
+            compare_paired_trajectory_replay(
+                "badas3-3.10.0",
+                "pool",
+                "commissary_kitchen",
+                &real,
+                &bad_time,
+                Some(1.0),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn sim_to_real_transfer_validates_monotone_gains_and_rejects_sim_overfit() {
+        let good = vec![
+            ModelTransferCandidate {
+                model_id: "badas3-pretrained".to_owned(),
+                sim_score: 0.62,
+                real_score: 0.58,
+            },
+            ModelTransferCandidate {
+                model_id: "badas3-ft-10k-sim".to_owned(),
+                sim_score: 0.74,
+                real_score: 0.70,
+            },
+            ModelTransferCandidate {
+                model_id: "badas3-ft-50k-se2".to_owned(),
+                sim_score: 0.85,
+                real_score: 0.81,
+            },
+            ModelTransferCandidate {
+                model_id: "badas3-ft-100k-cf-se2".to_owned(),
+                sim_score: 0.91,
+                real_score: 0.88,
+            },
+        ];
+        let pass = evaluate_sim_to_real_transfer(
+            "kitchen-replay-v1",
+            &good,
+            Some("badas3-pretrained"),
+            0.03,
+        )
+        .expect("good transfer");
+        assert!((pass.spearman_rho - 1.0).abs() < 1e-12);
+        assert!((pass.kendall_tau - 1.0).abs() < 1e-12);
+        assert_eq!(pass.sim_best_model_id, "badas3-ft-100k-cf-se2");
+        assert_eq!(pass.real_best_model_id, "badas3-ft-100k-cf-se2");
+        assert!(pass.sim_best_real_regret.abs() < 1e-12);
+        assert!((pass.baseline_to_sim_best_real_gain.unwrap() - 0.30).abs() < 1e-12);
+        assert!(pass.transfer_validated);
+
+        // Overfit to synthetic textures: sim score rises while real score collapses!
+        let overfit = vec![
+            ModelTransferCandidate {
+                model_id: "badas3-pretrained".to_owned(),
+                sim_score: 0.60,
+                real_score: 0.75,
+            },
+            ModelTransferCandidate {
+                model_id: "sim-overfit-1".to_owned(),
+                sim_score: 0.82,
+                real_score: 0.62,
+            },
+            ModelTransferCandidate {
+                model_id: "sim-overfit-2".to_owned(),
+                sim_score: 0.96,
+                real_score: 0.45,
+            },
+        ];
+        let fail = evaluate_sim_to_real_transfer(
+            "kitchen-replay-v1",
+            &overfit,
+            Some("badas3-pretrained"),
+            0.03,
+        )
+        .expect("overfit transfer");
+        assert!(fail.spearman_rho < 0.0);
+        assert!(fail.kendall_tau < 0.0);
+        assert!(fail.baseline_to_sim_best_real_gain.unwrap() < 0.0);
+        assert!(!fail.transfer_validated);
     }
 }

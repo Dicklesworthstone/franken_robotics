@@ -891,6 +891,78 @@ test("the cooler pickup rolls both linings onto the steel without driving the ri
   cell.dispose();
 }, 45_000);
 
+test.each([30, 32])("Optimus lifts the loaded produce tray off the cooler shelf before turning at %i Hz", async hz => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell(true);
+  const batch = new KitchenMealService(stations, lab, "prep-relief-supply", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!, id = robot.id;
+  controller.robots = [robot];
+  // Accepted encoders and pan load from browser tick 456, while both pads held the bar on the shelf.
+  const yaw = -3.141088076988309, dock: Vec3 = [5.302859947022214, 2.917043680869953, 0];
+  robot.pose = {t: dock, q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+  robot.yaw_rad = yaw;
+  Object.assign(robot.joints, {mech_clock_s: 5.089156307, gait_phase: 31.976112133, gait_blend: 0, impact_brace: 0,
+    waist_yaw_rad: 0, leg_angles_rad: {
+      "left.hip.yaw": .044998942, "left.hip.roll": -.036389772, "left.hip.pitch": .209773628,
+      "left.knee": -.625333412, "left.ankle.pitch": .415566984, "left.ankle.roll": .036389679,
+      "right.hip.yaw": -.006990853, "right.hip.roll": -.039571396, "right.hip.pitch": .365579286,
+      "right.knee": -.653758236, "right.ankle.pitch": .288185078, "right.ankle.roll": .039571355,
+    }});
+  controller.setPayload(id, 2.13278308774, [.598686682, .124708949, 1.015955636]);
+  controller.setTaskPath(id, [dock], "Collect produce", {yaw: -Math.PI, toleranceM: .008});
+  robot.task!.holding = true;
+  let packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  const grip = cadFleet.saveWorkGrip(id)!;
+  const left = [0.873884746, -0.09141599071, -0.04052402813, 0.6258053968, 0.5116482422, -0.6750456469, 0.5710855748,
+    -0.7375839488, -0.8482215411, -0.9, -1.035, -0.9, -1.035, -0.9, -1.035, -0.6132275391, -0.5427185059, -0.651262207];
+  expect(cadFleet.restoreWorkGrip(id, {...grip, hand: 1, activeMask: 2, waistPitch: -.034999997,
+    angles: [grip.angles[0]!, left], carryAttitude: [-.146311106, .145033437, -.421206362, .883257359]})).toBe(true);
+  batch.lots.produce.holder = id;
+  batch.assignments.set(id, {id: "produce", worker: id, phase: "deliver", station: "sink", progress: 0});
+  localProps.update(batch);
+  const pan = localProps.cargo.get("produce")!, start = pan.getWorldPosition(new Vector3()), at = new Vector3();
+  let rise = 0, acceptedGrips = 0;
+  for (let i = 0; i < 5 * hz; i++) {
+    cell.beforeStep(1 / hz, packet);
+    packet = controller.step(1 / hz, idleCamera);
+    cell.afterStep(packet);
+    if (contacts.grasp.opposedPinch(id, "produce", cadFleet)) acceptedGrips++;
+    expect(packet.robots[0]!.payload?.mass_kg).toBeCloseTo(2.13278308774, 8);
+    rise = Math.max(rise, pan.getWorldPosition(at).y - start.y);
+    if (rise < .045) expect(packet.robots[0]!.pose_blender_m.yaw).toBeCloseTo(yaw, 6);
+  }
+  expect(acceptedGrips).toBe(5 * hz);
+  expect(rise).toBeGreaterThan(.065);
+  expect(Math.hypot(at.x - start.x, at.z - start.z)).toBeGreaterThan(3);
+  const turned = packet.robots[0]!.pose_blender_m.yaw - yaw;
+  expect(Math.abs(Math.atan2(Math.sin(turned), Math.cos(turned)))).toBeGreaterThan(1.5);
+
+  // Repeat the refused rotating first step on the actual tray and shelf, plus an inward control.
+  const probe = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  const shapes = visibleSolids(pan), shelf = contacts.world.fixtureSolids("vessel:cooler-shelf");
+  expect(shapes).toHaveLength(28);
+  expect(shelf).toHaveLength(5);
+  probe.addFixture("shelf", shelf.map(s => ({shape: s.solid})));
+  probe.registerAgent({id, kind: "robot", links: [{id: "tray", shapes}]});
+  const from: RigidPose = {p: [4.705999999534, 2.773499999965, .974], q: [0, 0, 1, -1.02552e-10]};
+  const to: RigidPose = {p: [4.701732073600, 2.777623955396, .980499169862],
+    q: [.009416802984, -.015752160588, .999640938978, -.019523994921]};
+  const sweep = (end: RigidPose) => {
+    probe.setAgentPose(id, from, {tray: from});
+    const motion = {from, to: end};
+    return probe.resolve([{id, root: motion, links: {tray: motion}}]).agents.get(id)!;
+  };
+  for (const inward of [to, {...from, p: [from.p[0], from.p[1], from.p[2] - .001] as Vec3}]) {
+    const held = sweep(inward);
+    expect(held.fraction).toBe(0);
+    expect(held.contacts[0]).toMatchObject({a: {link: "tray", shape: 0}, b: {fixture: "shelf", shape: 0}, toi: 0});
+  }
+  expect(sweep({p: to.p, q: from.q}).fraction).toBe(1);
+  cell.dispose();
+}, 45_000);
+
 function finishRecordedDrain(batch: KitchenMealService) {
   for (const job of ["base", "water", "produce", "beans", "dry", "board-setup", "wash", "board", "soup-water",
     "knife", "load-veg", "pasta-in", "drain"] as const) batch.completed.add(job);

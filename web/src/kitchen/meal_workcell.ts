@@ -838,9 +838,9 @@ export class MealWorkcell {
         cleared: false,
       };
       this.withdrawals.set(id, motion);
-      if (worker.archetype === "optimus" && cargo === "pasta-pan") {
-        // The accepted handle sits beside the bean carrier. Rotating during
-        // the first lift swings the far rim sideways into its neighbour.
+      if (worker.archetype === "optimus" && (cargo === "pasta-pan" || cargo === "produce" && lot.at === "cooler")) {
+        // Lift a seated tray with the wrist attitude that secured its handle.
+        // Rotating here sweeps the produce tray into the shelf or the pasta hotel into the bean carrier.
         const attitude = new Quaternion();
         if (this.options.cadFleet.readToolFrame(id, this.at, attitude)) motion.liftAttitude = attitude;
       }

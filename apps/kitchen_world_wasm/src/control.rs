@@ -1,8 +1,9 @@
 //! Whole-body control of the kitchen's legged robots on the FrankenSim world: balance, walking, trotting, reaching.
 //!
 //! A robot's base moves only because its feet push on the floor. Every control period each [`Controller`] reads its
-//! robot's state from the [`World`], evaluates FrankenSim's rigid-body dynamics of that robot (composite-rigid-body
-//! mass matrix `crba_into` and Newton–Euler bias `inverse_dynamics_into`, both `fs-mbd`), and solves one quadratic
+//! robot's state from the [`World`], takes FrankenSim's rigid-body dynamics of that robot (composite-rigid-body mass
+//! matrix `crba_into` and Newton–Euler bias `inverse_dynamics_into`, both `fs-mbd`, which the world evaluates for its
+//! whole forest each state and hands each robot its part of), and solves one quadratic
 //! program with FrankenSim's dense dual active-set solver (`fs_solver::qp::solve_qp`, a port of MuJoCo's `mju_QP`):
 //!
 //! - unknowns: joint accelerations `q̈` and one force per planned contact point;
@@ -31,8 +32,8 @@ use fs_ga::lie::Se3;
 use fs_ga::{Vec3, Wrench};
 use fs_mbd::articulated::tree_sparse::{TreeBoundary, TreeSparseMatrix, TreeSparsityPattern, crba_into};
 use fs_mbd::articulated::{
-    ArticulatedModel, ArticulatedWorkspace, BaseState, PreparedLinkPointMotion, forward_kinematics,
-    forward_kinematics_into, inverse_dynamics, inverse_dynamics_into,
+    ArticulatedModel, ArticulatedWorkspace, BaseState, InverseDynamics, Kinematics, PreparedLinkPointMotion,
+    forward_kinematics_into, inverse_dynamics_into,
 };
 use fs_solver::qp::{QpProblem, QpStart, QpStatus, QpWorkspace, solve_qp};
 
@@ -654,9 +655,10 @@ struct Scratch {
     eq_rows: Vec<(Vec<f64>, f64)>,
     jc: Vec<[Vec<f64>; 3]>,
     nz: Vec<(usize, f64)>,
-    /// Link poses; the links an arm the task layer holds carries; the links whose point motion is prepared, and that
-    /// motion; contact forces on every link of the world.
-    poses: Vec<Se3>,
+    /// The period's kinematics and velocity-product dynamics (their poses are the link poses); the links an arm the
+    /// task layer holds carries; the links whose point motion is prepared, and that motion; contact forces on every
+    /// link of the world.
+    receipts: Receipts,
     carried: Vec<bool>,
     want: Vec<bool>,
     motion: Vec<Option<PreparedLinkPointMotion>>,
@@ -685,6 +687,32 @@ impl Scratch {
         self.rows.spare.extend(self.eq_rows.drain(..).map(|(row, _)| row));
         self.rows.spare.extend(self.jc.drain(..).flatten());
     }
+}
+
+/// The robot's forward kinematics this period, and its inverse dynamics at zero joint acceleration under zero gravity,
+/// as `fs-mbd`'s owned receipts: `prepare_point_motion` is offered only on those. They are filled from borrowed results
+/// (the world's kinematics, the workspace's inverse dynamics), which the same code computes (`forward_kinematics` and
+/// `inverse_dynamics` are that code run into newly allocated receipts), so the kinematics that give the link poses
+/// serve the point motion as well, instead of being computed a second time. Only the fields `prepare_point_motion` and
+/// `update` read are filled: the inverse dynamics' body wrenches stay empty.
+struct Receipts {
+    kin: Kinematics,
+    id0: InverseDynamics,
+}
+
+impl Default for Receipts {
+    fn default() -> Self {
+        Self {
+            kin: Kinematics { world_from_link: Vec::new(), body_twist: Vec::new() },
+            id0: InverseDynamics { generalized_force: Vec::new(), body_acceleration: Vec::new(), body_wrench: Vec::new() },
+        }
+    }
+}
+
+/// `buf` emptied and refilled with a copy of `src`.
+fn copy_into<T: Copy>(buf: &mut Vec<T>, src: &[T]) {
+    buf.clear();
+    buf.extend_from_slice(src);
 }
 
 /// A swinging foot's task this period: the foot, its target position, velocity and acceleration, and its target yaw and
@@ -1196,15 +1224,21 @@ impl Controller {
         let (q, v) = (&sc.q, &sc.v);
         let nv = self.nv;
         let gravity = world.gravity();
-        {
-            let kin = forward_kinematics_into(&self.model, base_state(), q, v, &mut self.ws).map_err(err("FK"))?;
-            sc.poses.clear();
-            sc.poses.extend_from_slice(kin.world_from_link);
-        }
-        let poses = &sc.poses;
-        crba_into(&self.model, q, &mut self.ws, &mut self.mass_sparse).map_err(err("CRBA"))?;
-        let m = refill(&mut sc.m, 0.0, nv * nv);
-        {
+        // Both inverse dynamics calls below take a zero joint acceleration and no external wrenches.
+        let zeros: &[f64] = refill(&mut sc.zeros, 0.0, nv);
+        let ext: &[Wrench] = refill(&mut sc.ext, Wrench::default(), self.model.link_count());
+        // The robot's kinematics, mass matrix and bias forces `h` at this state: its part of the world's own, which the
+        // world's next substep computes for the whole forest anyway, bit for bit what this controller's model of the
+        // robot gives (`World::owner_dynamics_into`). Should the world refuse them (a state its next substep refuses
+        // too), the controller computes them itself, and fails or not as it always did.
+        if world.owner_dynamics_into(&self.id, &mut sc.receipts.kin, &mut sc.h, &mut sc.m).is_err() {
+            {
+                let kin = forward_kinematics_into(&self.model, base_state(), q, v, &mut self.ws).map_err(err("FK"))?;
+                copy_into(&mut sc.receipts.kin.world_from_link, kin.world_from_link);
+                copy_into(&mut sc.receipts.kin.body_twist, kin.body_twist);
+            }
+            crba_into(&self.model, q, &mut self.ws, &mut self.mass_sparse).map_err(err("CRBA"))?;
+            let m = refill(&mut sc.m, 0.0, nv * nv);
             let vals = self.mass_sparse.values();
             for (i, (&start, &count)) in self.pattern.row_adr().iter().zip(self.pattern.row_nnz()).enumerate() {
                 for a in start..start + count {
@@ -1213,18 +1247,14 @@ impl Controller {
                     m[j * nv + i] = vals[a];
                 }
             }
-        }
-        // Both inverse dynamics calls below take a zero joint acceleration and no external wrenches.
-        let zeros: &[f64] = refill(&mut sc.zeros, 0.0, nv);
-        let ext: &[Wrench] = refill(&mut sc.ext, Wrench::default(), self.model.link_count());
-        let h = {
             let id = inverse_dynamics_into(&self.model, base_state(), q, v, zeros,
                 Vec3::new(gravity[0], gravity[1], gravity[2]), ext, &mut self.ws)
                 .map_err(err("RNEA"))?;
-            sc.h.clear();
-            sc.h.extend_from_slice(id.generalized_force);
-            &mut sc.h
-        };
+            copy_into(&mut sc.h, id.generalized_force);
+        }
+        let poses = &sc.receipts.kin.world_from_link;
+        let m = &sc.m;
+        let h = &mut sc.h;
         let world_point = |li: usize, p: [f64; 3]| add(pos_of(&poses[li]), mv(&rot_of(&poses[li]), p));
         // Payloads in hands: their weight acts at the hand.
         for (side, &pm) in self.payload.iter().enumerate() {
@@ -1290,8 +1320,13 @@ impl Controller {
         // root linear force is the rate of linear momentum, so `J̇_com v` is that over the mass; feet, hands and the
         // base go through `fs-mbd`'s point-motion map. Task rows ask `J q̈ = a − J̇ v`.
         let zero = Vec3::new(0.0, 0.0, 0.0);
-        let kin = forward_kinematics(&self.model, base_state(), q, v).map_err(err("FK"))?;
-        let id0 = inverse_dynamics(&self.model, base_state(), q, v, zeros, zero, ext).map_err(err("RNEA"))?;
+        {
+            let id = inverse_dynamics_into(&self.model, base_state(), q, v, zeros, zero, ext, &mut self.ws)
+                .map_err(err("RNEA"))?;
+            copy_into(&mut sc.receipts.id0.generalized_force, id.generalized_force);
+            copy_into(&mut sc.receipts.id0.body_acceleration, id.body_acceleration);
+        }
+        let (kin, id0) = (&sc.receipts.kin, &sc.receipts.id0);
         let jdot_com: [f64; 3] = core::array::from_fn(|k| id0.generalized_force[k] / self.mass);
         {
             let want = refill(&mut sc.want, false, self.model.link_count());
@@ -1305,7 +1340,7 @@ impl Controller {
             sc.motion.clear();
             sc.motion.extend(want.iter()
                 .enumerate()
-                .map(|(l, &w)| if w { id0.prepare_point_motion(&kin, l, zero).ok() } else { None }));
+                .map(|(l, &w)| if w { id0.prepare_point_motion(kin, l, zero).ok() } else { None }));
         }
         let motion = &sc.motion;
         let vv = |a: Vec3| [a.x, a.y, a.z];

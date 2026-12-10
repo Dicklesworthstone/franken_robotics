@@ -24,7 +24,7 @@ use fs_contact::multiccd::{
     ColliderPose, ColliderShape, ContactPoint, ContactQuery, ConvexHull, GeneralContactConfig, GjkEpaScratch,
     PosedConvexCollider, collide_convex,
 };
-use fs_ga::{Mat3, Quat, Vec3};
+use fs_ga::{Mat3, Quat, Twist, Vec3, Wrench};
 use fs_ga::lie::{Se3, So3};
 use fs_io::urdf::UrdfParseOptions;
 use fs_mbd::articulated::discrete_metric::{
@@ -33,8 +33,8 @@ use fs_mbd::articulated::discrete_metric::{
 };
 use fs_mbd::articulated::tree_sparse::crba_into;
 use fs_mbd::articulated::{
-    ArticulatedModel, ArticulatedWorkspace, BaseState, JointKind, JointLimitPolicy, JointLimits, JointModel, Link,
-    SpatialInertia,
+    ArticulatedModel, ArticulatedWorkspace, BaseState, JointKind, JointLimitPolicy, JointLimits, JointModel, Kinematics,
+    Link, SpatialInertia,
     differentiate_pos_into, forward_kinematics_into, inverse_dynamics_into,
 };
 use fs_mbd_material::robot_import::{LoweredShape, RobotImportOptions, import_urdf_str};
@@ -253,10 +253,58 @@ struct Compiled {
     pd: Vec<f64>,
     art: ArticulatedWorkspace,
     dm: DiscreteMetricWorkspace,
+    /// The forest's forward kinematics at the present state `(q, v)` (`poses`, `twists`; `speeds` follow from the
+    /// twists each substep), its bias forces there (Newton–Euler at zero joint acceleration under gravity, no external
+    /// wrench, from the zero `zero_acc` and `no_wrench`) and its mass matrix (in `dm`'s raw mass), with whether each
+    /// holds the present state yet. Each is a function of the state alone, computed at most once per state: by the
+    /// substep that needs it, or earlier, when the controllers read their robots' parts of it each control period
+    /// (`World::owner_dynamics_into`), and then the substep uses it as it is. A substep moving the state clears the
+    /// flags; anything else that sets the state rebuilds this whole struct.
     poses: Vec<Se3>,
+    twists: Vec<Twist>,
     speeds: Vec<f64>,
+    bias: Vec<f64>,
+    zero_acc: Vec<f64>,
+    no_wrench: Vec<Wrench>,
+    kinematics_ready: bool,
+    bias_ready: bool,
+    mass_ready: bool,
     /// Commands are latched per owner and survive rebuilds.
     servo: Vec<bool>,
+}
+
+impl Compiled {
+    /// The forward kinematics of the present state into `poses` and `twists`, unless they hold it already.
+    fn ensure_kinematics(&mut self) -> R<()> {
+        if !self.kinematics_ready {
+            let kin = forward_kinematics_into(&self.model, BaseState::stationary(Se3::identity()), &self.q, &self.v,
+                &mut self.art).map_err(err("FK"))?;
+            self.poses.copy_from_slice(kin.world_from_link);
+            self.twists.copy_from_slice(kin.body_twist);
+            self.kinematics_ready = true;
+        }
+        Ok(())
+    }
+
+    /// The bias forces of the present state under `gravity` into `bias`, unless it holds them already.
+    fn ensure_bias(&mut self, gravity: Vec3) -> R<()> {
+        if !self.bias_ready {
+            let id = inverse_dynamics_into(&self.model, BaseState::stationary(Se3::identity()), &self.q, &self.v,
+                &self.zero_acc, gravity, &self.no_wrench, &mut self.art).map_err(err("bias"))?;
+            self.bias.copy_from_slice(id.generalized_force);
+            self.bias_ready = true;
+        }
+        Ok(())
+    }
+
+    /// The mass matrix of the present state into the solver workspace's raw mass, unless it holds it already.
+    fn ensure_mass(&mut self) -> R<()> {
+        if !self.mass_ready {
+            crba_into(&self.model, &self.q, &mut self.art, self.dm.raw_mass_mut()).map_err(err("CRBA"))?;
+            self.mass_ready = true;
+        }
+        Ok(())
+    }
 }
 
 /// The kitchen's FrankenSim world.
@@ -970,7 +1018,14 @@ impl World {
             art,
             dm,
             poses: vec![Se3::identity(); nl],
+            twists: vec![Twist::zero(); nl],
             speeds: vec![0.0; nl],
+            bias: vec![0.0; nv],
+            zero_acc: vec![0.0; nv],
+            no_wrench: vec![Wrench::default(); nl],
+            kinematics_ready: false,
+            bias_ready: false,
+            mass_ready: false,
             servo: vec![false; self.owners.len()],
             model,
             link_owner,
@@ -1341,13 +1396,9 @@ impl World {
             self.build_static_grid();
         }
         let c = self.compiled.as_mut().expect("compiled");
-        let base = BaseState::stationary(Se3::identity());
-        {
-            let kin = forward_kinematics_into(&c.model, base, &c.q, &c.v, &mut c.art).map_err(err("FK"))?;
-            c.poses.copy_from_slice(kin.world_from_link);
-            for (i, t) in kin.body_twist.iter().enumerate() {
-                c.speeds[i] = norm(v3(t.linear)) + norm(v3(t.angular));
-            }
+        c.ensure_kinematics()?;
+        for (i, t) in c.twists.iter().enumerate() {
+            c.speeds[i] = norm(v3(t.linear)) + norm(v3(t.angular));
         }
         // Free-joint and passive dofs hold their current configuration as the servo target.
         for (li, l) in c.model.links().iter().enumerate() {
@@ -1714,13 +1765,7 @@ impl World {
         // Bias forces and servo/spring displacements at this configuration (the same in both passes).
         let nv = c.model.dof_count();
         let zeros = vec![0.0; nv];
-        let bias = {
-            let no_wrench = vec![fs_ga::Wrench::default(); c.model.link_count()];
-            inverse_dynamics_into(&c.model, base, &c.q, &c.v, &zeros, gravity, &no_wrench, &mut c.art)
-                .map_err(err("bias"))?
-                .generalized_force
-                .to_vec()
-        };
+        c.ensure_bias(gravity)?;
         let mut disp_passive = vec![0.0; nv];
         let mut disp_act = vec![0.0; nv];
         differentiate_pos_into(&c.model, &c.q_ref, &c.q, 1.0, &mut disp_passive).map_err(err("spring displacement"))?;
@@ -1744,9 +1789,8 @@ impl World {
                 Self::point_jacobian(&c.model, &c.poses, g, p, gu, load.mass * gn, &mut applied, &mut touched);
             }
         }
-        // The mass matrix depends on the configuration only: one CRBA serves both passes (again only if a pass has to
-        // grow the workspace, which starts empty).
-        let mut mass_ready = false;
+        // The mass matrix depends on the configuration only: one CRBA serves both passes, and the controllers before
+        // them (again only if a pass has to grow the workspace, which starts empty).
         for pass in first_pass..2 {
             let mut constraint_rows: Vec<CompliantConstraintRow<'_>> = Vec::with_capacity(self.rows.len());
             let mut index_of_row: Vec<usize> = Vec::with_capacity(self.rows.len());
@@ -1804,7 +1848,7 @@ impl World {
                 timestep: h,
                 integrator: ArticulatedIntegrator::DiscreteMetric,
                 qfrc_applied: &applied,
-                qfrc_bias: &bias,
+                qfrc_bias: &c.bias,
                 qfrc_passive_other: &zeros,
                 qfrc_act_other: &zeros,
                 passive_stiffness: &c.pk,
@@ -1826,11 +1870,12 @@ impl World {
                 }
                 c.dm = DiscreteMetricWorkspace::new(&c.model, rows.next_power_of_two().clamp(ROW_START, ROW_CAP))
                     .map_err(err("workspace"))?;
-                mass_ready = false;
+                c.mass_ready = false;
             }
-            if !mass_ready {
+            // (`Compiled::ensure_mass`, written out: `inputs` borrows other fields of `c`.)
+            if !c.mass_ready {
                 crba_into(&c.model, &c.q, &mut c.art, c.dm.raw_mass_mut()).map_err(err("CRBA"))?;
-                mass_ready = true;
+                c.mass_ready = true;
             }
             step_discrete_metric_from_mass_into(&c.model, &c.q, &c.v, &inputs, &mut c.dm, &mut c.qn, &mut c.vn)
                 .map_err(err("step"))?;
@@ -1871,6 +1916,10 @@ impl World {
         }
         std::mem::swap(&mut c.q, &mut c.qn);
         std::mem::swap(&mut c.v, &mut c.vn);
+        // A new state: what was computed from the last one no longer holds.
+        c.kinematics_ready = false;
+        c.bias_ready = false;
+        c.mass_ready = false;
         // Last-resort guard: FrankenSim's kinematics refuse a joint beyond its velocity limit; the speed rows above keep
         // the solve inside it, so this only trims rounding.
         for (li, l) in c.model.links().iter().enumerate() {
@@ -1924,6 +1973,49 @@ impl World {
             if let (Some(qa), Some(va)) = (c.model.qpos_adr(g), c.model.dof_adr(g)) {
                 q.extend_from_slice(&c.q[qa..qa + joint.qpos_count()]);
                 v.extend_from_slice(&c.v[va..va + joint.dof_count()]);
+            }
+        }
+        Ok(())
+    }
+
+    /// An owner's forward kinematics, bias forces (Newton–Euler at zero joint acceleration, under gravity, no external
+    /// wrench) and dense mass matrix at the present state, in its own link and dof order: its part of what the next
+    /// substep computes for the whole forest, computed now if it has not been and kept for that substep (see
+    /// `Compiled::poses`). A controller asks for its robot's every control period instead of computing them on its own
+    /// model of the robot, the same links in the same order: forward kinematics, Newton–Euler and the composite-rigid-
+    /// body algorithm treat each tree of the forest on its own (a link's results depend on its own joint, its ancestors'
+    /// and, for the mass and the bias, its descendants', summed in link order), so its part here is bit for bit what it
+    /// would compute itself.
+    pub(crate) fn owner_dynamics_into(&mut self, id: &str, kin: &mut Kinematics, bias: &mut Vec<f64>,
+        mass: &mut Vec<f64>) -> R<()> {
+        self.compile()?;
+        let oi = self.owner_index(id)?;
+        let gravity = Vec3::new(self.gravity[0], self.gravity[1], self.gravity[2]);
+        let c = self.compiled.as_mut().expect("compiled");
+        c.ensure_kinematics()?;
+        c.ensure_bias(gravity)?;
+        c.ensure_mass()?;
+        let links = c.owner_link0[oi]..c.owner_link0[oi] + self.owners[oi].links.len();
+        // Its dofs follow one another in its links' order.
+        let first = links.clone().find_map(|g| c.model.dof_adr(g)).ok_or_else(|| WorldError(format!("{id} has no dofs")))?;
+        let nv: usize = links.clone().map(|g| c.model.links()[g].joint().dof_count()).sum();
+        kin.world_from_link.clear();
+        kin.world_from_link.extend_from_slice(&c.poses[links.clone()]);
+        kin.body_twist.clear();
+        kin.body_twist.extend_from_slice(&c.twists[links]);
+        bias.clear();
+        bias.extend_from_slice(&c.bias[first..first + nv]);
+        mass.clear();
+        mass.resize(nv * nv, 0.0);
+        // Its rows of the forest's lower-triangle mass hold its own dofs' columns only (the trees are apart).
+        let (pattern, vals) = (c.dm.pattern(), c.dm.raw_mass().values());
+        for i in 0..nv {
+            let start = pattern.row_adr()[first + i];
+            let row = start..start + pattern.row_nnz()[first + i];
+            for (&col, &x) in pattern.col_ind()[row.clone()].iter().zip(&vals[row]) {
+                let j = col - first;
+                mass[i * nv + j] = x;
+                mass[j * nv + i] = x;
             }
         }
         Ok(())

@@ -1175,7 +1175,13 @@ export class KitchenMealService {
     const claimed = new Set(active.map((a) => a.id));
     const booked = new Set(active.flatMap((a) => [a.station, this.spec(a.id).to]));
     for (const station of clearing) booked.add(station);
-    for (const job of this.jobs) {
+    // Give the waiting replacement first use of a newly cleared station. Otherwise
+    // the robot that just withdrew can immediately reserve the same shelf for another job.
+    const pending = [...this.blockedCarriers.keys()].filter(id => !this.completed.has(id) && !claimed.has(id));
+    const queue = pending.length
+      ? [...pending.map(id => this.spec(id)), ...this.jobs.filter(job => !pending.includes(job.id as JobId))]
+      : this.jobs;
+    for (const job of queue) {
       const id = job.id as JobId;
       if (
         this.completed.has(id) || claimed.has(id) || booked.has(job.from) || booked.has(job.to) ||

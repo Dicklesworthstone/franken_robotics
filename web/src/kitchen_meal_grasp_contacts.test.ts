@@ -944,6 +944,91 @@ test("a docked empty arm gives up the cooler only after its shoulder has physica
   cell.dispose();
 });
 
+test("alternating pantry carton and shoulder strikes withdraw only an empty robot at its final reach", async () => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
+  cell.start("hybrid", "minestrone", batch);
+  const id = cell.addStandbyRobot("optimus"), robot = controller.robots.find(r => r.id === id)!;
+  expect(cell["waiting"].get(id)).toEqual([robot.pose.t[0],robot.pose.t[1]]);
+  const pos: [number, number] = [11.0967113672, 1.8875648305], yaw = 1.5537753438;
+  const dock: [number, number] = [11.1095, 1.9309999940];
+  robot.pose = {t:[...pos,0],q:[0,0,Math.sin(yaw/2),Math.cos(yaw/2)]};
+  robot.yaw_rad = yaw;
+  const job = {id:"beans",worker:id,phase:"collect",progress:0,station:"pantry"} as const;
+  batch.assignments.set(id, job);
+  cell["docks"].set(id, dock);
+  controller.setTaskPath(id, [[...dock,0]], "Pick up pantry beans", {yaw,toleranceM:.035});
+  const packet = controller.snapshot();
+  const r = packet.robots.find(r => r.id === id)!;
+  cadFleet.sync(packet.robots, id, null, false);
+  localProps.update(batch);
+  contacts.resolve(cadFleet,packet,packet,[],()=>{},localProps.physical(batch),new Map(),STEP_S,[]);
+  const wrist = new Vector3();
+  expect(cadFleet.readToolFrame(id,wrist,new Quaternion())).toBe(true);
+  cell["claimedTarget"].set(id, wrist.clone().add(new Vector3(0,0,-.134)));
+  expect(controller.isTaskDocked(id)).toBe(false);
+  const carton = "vessel:dry-pasta", finger = "left.hand.little.pip", shoulder = "left.shoulder.roll", waist = "waist.pitch";
+  const body = makers.optimus!(false).links, root = planarPose(...pos,yaw);
+  const replay = (links: AgentProposal["links"], shelf: boolean) => {
+    const world = new SpatialContactWorld();
+    if (shelf) world.addFixture(carton, contacts.world.fixtureSolids(carton).map(s => ({shape:s.solid,node:s.node})));
+    world.registerAgent({id,kind:"robot",links:Object.keys(links).map(name =>
+      ({id:name,shapes:bodyLinkShapes(body.find(l=>l.name===name)!)}))});
+    world.setAgentPose(id,root,Object.fromEntries(Object.entries(links).map(([name,m])=>[name,m.from])));
+    return world.resolve([{id,root:{from:root,to:root},links}]);
+  };
+  // Consecutive rigid-body proposals from t85.0333 and t85.0667 of the four-robot cold shift.
+  const shelf = replay({[finger]:{
+    from:{p:[10.9269916508,2.3181549694,.8896466409],q:[.3955727975,-.0052490548,.2521871260,.8831173551]},
+    to:{p:[10.8860106836,2.3117562654,.8793514371],q:[.3932410773,.0302819764,.2660139574,.8795914003]},
+  }},true);
+  const self = replay({[shoulder]:{
+    from:{p:[10.8754602288,1.9013841290,1.4004887926],q:[.6206534513,.2646947282,.6602722143,.3297978127]},
+    to:{p:[10.8769366407,1.9043627296,1.4002700839],q:[.6016907804,.2519296077,.6651906913,.3633469716]},
+  },[waist]:{
+    from:{p:[11.0892282598,1.8898043580,1.0748829913],q:[.4837669899,.5179554139,.4915811497,.5060036185]},
+    to:{p:[11.0906297918,1.8924646217,1.0746266099],q:[.4838868850,.5179459369,.4912168164,.5062524354]},
+  }},false);
+  expect(shelf.agents.get(id)!.fraction).toBeLessThan(.02);
+  expect(shelf.contacts[0]!.b).toMatchObject({fixture:carton,shape:10});
+  expect(self.agents.get(id)!.fraction).toBeLessThan(.02);
+  expect(self.contacts[0]!.a).toMatchObject({agent:id,link:shoulder});
+  expect(self.contacts[0]!.b).toMatchObject({agent:id,link:waist,shape:28});
+  const members = cell["workers"](packet).filter(w=>w.id===id || w.id==="chef-prep");
+  const observe = (count:number) => {
+    for(let i=0;i<count;i++) {
+      contacts.last = i%2 ? self : shelf;
+      cell["clearBlockedPickups"](batch,members,packet,STEP_S);
+    }
+  };
+  const stage = {key:"beans/collect/pantry/",step:1};
+  cell["handStages"].set(id,stage);
+  observe(242);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  stage.step = 2;
+  r.velocity.speed_mps = .10;
+  observe(242);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  r.velocity.speed_mps = 0;
+  batch.lots.produce.holder = id;
+  observe(242);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  batch.lots.produce.holder = null;
+  observe(222);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  observe(22);
+  expect(batch.pickupHandoffs).toEqual([expect.objectContaining({job:"beans",worker:id,fixture:"self:left.shoulder.roll/0:waist.pitch/28"})]);
+  expect(cell["releasing"].get(id)).toMatchObject({object:"beans",blockedByOwnArm:true,unheld:true});
+  expect(batch.lots.beans).toMatchObject({at:"pantry",holder:null});
+  // The dry-pasta trip was eligible first in the recipe and uses this same shelf.
+  // When the retiring robot clears the pantry, the waiting cook takes the interrupted pickup.
+  for (const done of ["board-setup","base","water","produce"] as const) batch.completed.add(done);
+  batch["dispatch"](members, []);
+  expect(batch.assignments.get("chef-prep")).toMatchObject({id:"beans",phase:"collect"});
+  expect([...batch.assignments.values()].some(a=>a.id==="dry")).toBe(false);
+  cell.dispose();
+});
+
 test("a stalled fingertip holds the pasta station only while the robot occupies its working area", async () => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
   for (const atRange of [false, true]) {

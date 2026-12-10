@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, OPTICAL_STEP_S, CrewCameras, WeightedCamera, encodeCameraRgb, fixedMechanicsSteps, restoreCameraImage} from './kitchen/weighted_camera';
+import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, OPTICAL_STEP_S, CrewCameras, WeightedCamera, cameraCommand, encodeCameraRgb, fixedMechanicsSteps, restoreCameraImage} from './kitchen/weighted_camera';
 import {initKitchenWasm} from './kitchen/badas_edge';
 import {CommissaryFleetController} from './kitchen/lie_fleet';
 
@@ -116,11 +116,37 @@ function clip(camera: WeightedCamera, robot: string) {
   return {type: 'prediction', robot_id: robot, generation: focus.generation, prediction: {
     frame_seq: 16, capture_time_s: 15/8, model_source: 'badas3-mps', collision_risk: 0.1, risk_logit: -2.2,
     speed_mps: 1, accel_mps2: 0, steering_rad: 0.3, latency_ms: 120, latent_norm: 3.3, latent_delta: 0,
+    speed_source: 'head', control_dt_s: 0.1, control_plan: Array.from({length:64}, () =>
+      ({accel_mps2: 0, curvature_inv_m: 3, steering_rad: 0.3, target_speed_mps: 1})),
     latent_groups: Array(16).fill(0.4), latent_summary: {tap: 'pool', count: 1408},
     trajectory_best_mode: 5, trajectory_xy: Array.from({length: 6}, () => points),
     trajectory_mode_probs: [0.1, 0.1, 0.1, 0.1, 0.1, 0.5],
   }};
 }
+
+test('measured stop belongs to the final exposure and elapsed forecast interval drives the robot', () => {
+  const camera = new WeightedCamera(), id = 'quad-arm-01', origin = 150;
+  const packet = clip(new WeightedCamera(), id);
+  camera.focus(id);
+  for (let i = 0; i < 16; i++) {
+    const speedMps = i === 15 ? 0 : 0.52;
+    expect(camera.frame('rgb', {tick: 60 + i * 4, timeS: origin + i / 8, speedMps}).sensor_speed_mps).toBe(speedMps);
+  }
+  const anchor = origin + 15 / 8;
+  const controls = Array.from({length:64}, (_, i) => ({accel_mps2: i ? -1 : 2,
+    curvature_inv_m: -0.5, steering_rad: i === 1 ? -0.01 : 0, target_speed_mps: Math.max(0, 0.2 - 0.1*i)}));
+  const prediction = {...packet.prediction, capture_time_s: anchor, speed_mps: 0, speed_source: 'sensor',
+    steering_rad: 0, accel_mps2: 2, control_plan: controls};
+  for (const change of [{speed_source:'head'}, {speed_mps:.52}, {control_plan:controls.slice(1)}]) {
+    expect(() => camera.accept({...packet,prediction:{...prediction,...change}}, 'nexar-hf')).toThrow();
+  }
+  const p = camera.accept({...packet, prediction}, 'nexar-hf');
+  expect(cameraCommand(p, anchor).speed_mps).toBe(0.2);
+  expect(cameraCommand(p, anchor + 0.1)).toMatchObject({accel_mps2:-1, steering_rad:-0.01, speed_mps:0.1});
+  expect(cameraCommand(p, anchor + 0.2).speed_mps).toBe(0);
+  expect(cameraCommand(p, anchor - 0.01).source).toBe('idle');
+  expect(cameraCommand(p, anchor + 6.4).source).toBe('idle');
+});
 
 test('a selected eye picked mid-shift binds the result to its physical exposure and retires stale control', () => {
   const cam = new WeightedCamera(), id = 'g1-01', origin = 87.75, startTick = 2812;

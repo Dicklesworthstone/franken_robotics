@@ -342,7 +342,7 @@ function openCameraStream(socket, wm) {
     } catch {
       return reject(packet, 'invalid');
     }
-    const result = wm.pushCrewFrame(packet.robot_id, packet.generation, packet.frame_seq, packet.capture_time_s, rgb, packet.exposure_tick);
+    const result = wm.pushCrewFrame(packet.robot_id, packet.generation, packet.frame_seq, packet.capture_time_s, rgb, packet.exposure_tick, packet.sensor_speed_mps);
     if (!result.accepted) return reject(packet, result.reason);
     if (result.windowStartSeq !== undefined) {
       sendPacket(socket, { type: 'crew_restart', robot_id: packet.robot_id, generation: packet.generation, frame_seq: result.windowStartSeq });
@@ -382,7 +382,7 @@ function openCameraStream(socket, wm) {
         (lastExposure && (tick <= lastExposure.tick || Math.abs(timeS - lastExposure.timeS - framePeriodS) > 1e-6))) {
       throw new RequestError(409, 'expected consecutive physical camera exposures');
     }
-    wm.pushRgbFrame(decodeFrame(packet), clocked ? timeS : (packet.frame_seq - 1) * framePeriodS);
+    wm.pushRgbFrame(decodeFrame(packet), clocked ? timeS : (packet.frame_seq - 1) * framePeriodS, packet.sensor_speed_mps);
     if (clocked) lastExposure = {tick, timeS};
     acceptedSeq++;
   }
@@ -621,8 +621,11 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
     if (!robots.has(packet.robot_id)) throw new RequestError(400, 'expected a kitchen robot_id');
     const decoded = decodeFrame(packet);
     if (packet.robot_id !== focalRobot) return { ok: true, accepted: false };
-    if (packet.rgb_base64 === undefined) wm.pushRgbaFrame(decoded);
-    else wm.pushRgbFrame(decoded);
+    if (packet.capture_time_s !== undefined && (!Number.isFinite(packet.capture_time_s) || packet.capture_time_s < 0))
+      throw new RequestError(400, 'Invalid physical camera time');
+    const captureTimeS = packet.capture_time_s ?? latest.sim_time_s;
+    if (packet.rgb_base64 === undefined) wm.pushRgbaFrame(decoded, captureTimeS, packet.sensor_speed_mps);
+    else wm.pushRgbFrame(decoded, captureTimeS, packet.sensor_speed_mps);
     framesReceived++;
     return { ok: true, accepted: true, fpv_frames_received: framesReceived };
   }
@@ -680,14 +683,20 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
     stepping = true;
     const revision = viewRevision;
     try {
-      const result = wm.latest;
+      let result = wm.latest;
+      let control;
+      if (result?.control_plan) {
+        const index = Math.floor((latest.sim_time_s - result.capture_time_s + 1e-9) / result.control_dt_s);
+        control = result.control_plan[index];
+        if (!control) result = null;
+      }
       const reply = await forward({
         cmd: 'step', dt_s: dt, focal_robot: focalRobot,
         wm: result ? {
           collision_risk: result.collision_risk,
-          steering_rad: result.steering_rad,
-          accel_mps2: result.accel_mps2,
-          speed_mps: result.speed_mps,
+          steering_rad: control?.steering_rad ?? result.steering_rad,
+          accel_mps2: control?.accel_mps2 ?? result.accel_mps2,
+          speed_mps: control?.target_speed_mps ?? result.speed_mps,
           source: result.model_source,
           frame_seq: result.frame_seq,
           latency_ms: result.latency_ms,

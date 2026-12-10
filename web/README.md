@@ -52,7 +52,11 @@ The Unitree G1 is drawn from Unitree’s own description of it: `g1_29dof_rev_1_
 
 The worker uses the BADAS 3.0 checkpoint `empiricearth/badas-3.0@3.10.0`. Set `BADAS3_MODEL` to its local directory and `BADAS3_PYTHON` to the MPS-capable Python environment if they differ from the defaults in `tools/kitchen_demo/badas_pipe.mjs`. A static site preview uses the browser vision heuristic. The **BADAS 3.0 · checkpoint** panel appears when the local model connects.
 
-The local BADAS worker takes 16 onboard RGB frames at 8 Hz of simulation time from each robot. One checkpoint serves the cameras in turn and keeps each robot’s newest complete clip when inference falls behind. Selecting a robot shows its eye view, six trajectory modes, selected mode probability and 16 groups of pooled channels. **Applied** identifies the input frame and first control tick that used the prediction. Switching views preserves the other robots’ histories and control. The road-trained checkpoint supplies risk and desired speed. The kitchen controller applies speed and contact limits. **Station camera** brings the cooler, cutting board and ranges into close view as the crew moves food through the kitchen.
+The local BADAS worker takes 16 onboard RGB frames at 8 Hz of simulation time from each robot. At the final exposure it supplies that body's measured planar speed to BADAS with `speed_source="sensor"`. BADAS uses the current speed to integrate and rank six candidate paths. Each 100 ms interval of the selected mode supplies longitudinal acceleration and signed curvature. The kitchen controller uses the interval corresponding to the current simulation time, computes its forward-speed and heading references, and applies the robot's speed and contact limits. The road-trained trajectory head describes forward motion along a curve. Independent lateral translation and rotation in place are outside its motion model.
+
+One checkpoint serves the cameras in turn and keeps each robot’s newest complete clip when inference falls behind. Selecting a robot shows its eye view, measured speed, six trajectory modes, selection probability and 16 groups of pooled channels. **Applied** identifies the input frame and first control tick that used the prediction. Switching views preserves the other robots’ histories and control. **Station camera** brings the cooler, cutting board and ranges into close view as the crew moves food through the kitchen.
+
+The route planner and safety shield can see simulator geometry. The trained model receives the onboard images and current speed. To measure what vision contributes, hold the scene, route, roster and shield fixed and compare task completion, clearance, contacts and shield interventions with the camera proposal enabled and disabled. A shift that finishes under this shield establishes simulated performance only. A transfer test needs synchronized real video and odometry, a calibrated camera mount, and a replay of the same path in the reconstructed scene.
 
 If a camera gets 32 frames ahead of its latest usable prediction, the shift waits for inference. Losing the worker connection also holds the shift, including cooking and crew motion. Each camera starts a fresh clip after reconnection. The renderer badge displays frames per second and the ratio of simulated time to wall time. At 0.25×, four seconds at the keyboard advance the kitchen by one second.
 
@@ -79,6 +83,14 @@ The original patrol has a controlled physical replay. This command runs the same
 node tools/kitchen_demo/verify_weighted_camera.mjs --robot optimus \
   --url 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=optimus&wm_ws=/ws' \
   --renderer WebGPU-backed --physics rust-wasm-delassus-frob-lie --compare-motion
+```
+
+To save a training example, record the selected robot's eye and its subsequent executed motion. The recorder writes 16 RGB exposures at 8 Hz with a future trajectory in the chassis frame of the final exposure. Forward displacement, lateral displacement and yaw are independent labels. The default future horizon is one second. This example requests two seconds.
+
+```sh
+node tools/kitchen_demo/capture_eye_trajectory.mjs \
+  --url 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=optimus&renderer=webgl' \
+  --robot-id optimus-01 --future-frames 16 --out kitchen-clips.jsonl
 ```
 
 ## Layout

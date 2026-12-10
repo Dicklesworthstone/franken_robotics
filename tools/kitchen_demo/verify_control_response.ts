@@ -1,6 +1,8 @@
 /** Replay two real camera predictions against an identical kitchen fleet with its model disabled. */
 import assert from 'node:assert/strict';
 import {initKitchenWasm} from '../../web/src/kitchen/badas_edge';
+import type {WmPrediction} from '../../web/src/kitchen/badas_edge';
+import {cameraCommand} from '../../web/src/kitchen/weighted_camera';
 import {CommissaryFleetController, manifestFromKitchenFiles, type RobotPacket, type WmStepInput} from '../../web/src/kitchen/lie_fleet';
 
 interface Observation {
@@ -9,14 +11,15 @@ interface Observation {
   backend: string;
   preset: 'patrol';
   warmupSteps: number;
-  predictions: WmStepInput[];
+  predictions: (WmPrediction & {received_tick: number})[];
 }
 
 const observed: Observation = await Bun.stdin.json();
 assert.equal(observed.preset,'patrol','The replay requires the observed patrol roster and goals');
 const [first, second] = observed.predictions;
-assert(first && second && first.source === 'badas3-mps' && second.source === first.source);
-assert.equal(second.frame_seq - first.frame_seq, 16);
+assert(first && second && first.model_source === 'badas3-mps' && second.model_source === first.model_source);
+assert(second.frame_seq > first.frame_seq && second.received_tick > first.received_tick);
+assert.equal(first.received_tick, observed.warmupSteps);
 assert(Number.isSafeInteger(observed.warmupSteps) && observed.warmupSteps >= 0 && observed.warmupSteps < 4096);
 
 const asset = '../../web/static/kitchen/assets/commissary_catering_3200.';
@@ -67,8 +70,9 @@ let firstDifferentTick: number | null = null;
 let peakPositionM = 0;
 let peakYawRad = 0;
 for (const prediction of observed.predictions) {
-  for (let i = 0; i < 64; i++) {
-    const withModel = step(weighted, prediction);
+  const untilTick = prediction === first ? second.received_tick : second.received_tick + 64;
+  while (weighted.tick < untilTick) {
+    const withModel = step(weighted, cameraCommand(prediction, weighted.sim_time_s));
     const withoutModel = step(baseline, idle);
     assert.equal(withModel.wm_fusion.frame_seq, prediction.frame_seq);
     assert.equal(withoutModel.wm_fusion.used_wm, false);
@@ -82,4 +86,5 @@ for (const prediction of observed.predictions) {
   }
 }
 assert(firstDifferentTick !== null, 'The actual camera outputs must change at least one integrated physical pose');
-console.log(JSON.stringify({dt, secondsWithModel: 4, warmupTicks: observed.warmupSteps, firstDifferentTick, peakPositionM, peakYawRad}));
+console.log(JSON.stringify({dt, secondsWithModel: (weighted.tick-observed.warmupSteps)*dt,
+  warmupTicks: observed.warmupSteps, firstDifferentTick, peakPositionM, peakYawRad}));

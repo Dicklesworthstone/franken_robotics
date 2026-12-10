@@ -20,6 +20,13 @@ export interface CandidateRolloutArc {
   points: Array<[number, number]>;
 }
 
+export interface BadasControl {
+  accel_mps2: number;
+  curvature_inv_m: number;
+  steering_rad: number;
+  target_speed_mps: number;
+}
+
 export interface WmPrediction {
   frame_seq: number;
   collision_risk: number;
@@ -27,6 +34,9 @@ export interface WmPrediction {
   steering_rad: number;
   accel_mps2: number;
   speed_mps: number;
+  speed_source?: 'sensor' | 'head';
+  control_plan?: BadasControl[];
+  capture_time_s?: number;
   latency_ms: number;
   model_source: string;
   window_fill: number;

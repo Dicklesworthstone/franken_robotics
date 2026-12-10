@@ -19,7 +19,6 @@ export const frameSize = 256;
 const pixels = frameSize * frameSize;
 const rgbBytes = pixels * 3;
 const latentGroupCount = 16;
-const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function makeNpyHeader() {
   // The checkpoint's video processor accepts native RGB bytes. Keeping that dtype
@@ -208,15 +207,30 @@ function readPooledChannels(npy, tap, previous) {
   };
 }
 
-function validTrajectoryHeads({ trajectory_xy: modes, trajectory_mode_probs: probs, trajectory_best_mode: best }) {
-  return Array.isArray(modes) && modes.length === 6
-    && modes.every((path) => Array.isArray(path) && path.length === 64
-      && path.every((point) => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)))
+const sixPaths = modes => Array.isArray(modes) && modes.length === 6
+  && modes.every(path => Array.isArray(path) && path.length === 64
+    && path.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)));
+
+function validTrajectoryHeads({ trajectory_xy: modes, trajectory_controls: controls, trajectory_mode_probs: probs, trajectory_best_mode: best }) {
+  return sixPaths(modes) && sixPaths(controls)
     && Array.isArray(probs) && probs.length === modes.length
     && probs.every((p) => Number.isFinite(p) && p >= 0 && p <= 1)
     && Math.abs(probs.reduce((sum, p) => sum + p, 0) - 1) < 1e-5
     && Number.isInteger(best) && best >= 0 && best < modes.length;
 }
+
+// BADAS advances heading with the incoming speed and clamps speed at zero after braking.
+// Retain the native controls and their derived forward reference for each 100 ms interval.
+export function selectedControlPlan(controls, speed, dt) {
+  return controls.map(([accel_mps2, curvature_inv_m]) => {
+    const steering_rad = speed * curvature_inv_m * dt;
+    speed = Math.max(0, speed + accel_mps2 * dt);
+    return {accel_mps2, curvature_inv_m, steering_rad, target_speed_mps: speed};
+  });
+}
+
+const validSpeed = speed => speed === undefined ||
+  (Number.isFinite(speed) && Number.isFinite(Math.fround(speed)) && speed >= 0);
 
 /** Most robots a camera socket may track at once (`crew_track`). */
 export const crewLimit = 8;
@@ -285,7 +299,7 @@ class CameraHistory {
   }
 
   /** Appends a frame of the current run; returns the clip it completes, if any (and the waiting clip it replaced). */
-  append(rgb, frameSeq, captureTimeS, exposureTick) {
+  append(rgb, frameSeq, captureTimeS, exposureTick, sensorSpeed) {
     this.frames[this.next] = { rgb, frameSeq, captureTimeS, exposureTick };
     this.next = (this.next + 1) % windowSize;
     this.run++;
@@ -302,6 +316,7 @@ class CameraHistory {
       frameSeq: frameSeq,
       startS: window[0].captureTimeS,
       captureTimeS,
+      sensorSpeed,
       generation: this.generation,
       completedAt: performance.now(),
     };
@@ -363,14 +378,14 @@ export class BadasPipe {
     h.lastSeq = 0;
   }
 
-  pushRgbFrame(rgb, captureTimeS = performance.now() / 1000) {
+  pushRgbFrame(rgb, captureTimeS = performance.now() / 1000, sensorSpeed) {
     if (!(rgb instanceof Uint8Array) || rgb.length !== rgbBytes) {
       throw new TypeError('expected a 256×256 RGB Uint8Array');
     }
-    this.#pushSelected(Uint8Array.from(rgb), captureTimeS);
+    this.#pushSelected(Uint8Array.from(rgb), captureTimeS, sensorSpeed);
   }
 
-  pushRgbaFrame(rgba, captureTimeS = performance.now() / 1000) {
+  pushRgbaFrame(rgba, captureTimeS = performance.now() / 1000, sensorSpeed) {
     if (!(rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) || rgba.length !== pixels * 4) {
       throw new TypeError('expected 256×256 RGBA bytes');
     }
@@ -380,13 +395,14 @@ export class BadasPipe {
       rgb[dst + 1] = rgba[src + 1];
       rgb[dst + 2] = rgba[src + 2];
     }
-    this.#pushSelected(rgb, captureTimeS);
+    this.#pushSelected(rgb, captureTimeS, sensorSpeed);
   }
 
-  #pushSelected(rgb, captureTimeS) {
+  #pushSelected(rgb, captureTimeS, sensorSpeed) {
+    if (!validSpeed(sensorSpeed)) throw new RangeError('Expected finite nonnegative sensor speed');
     if (!Number.isFinite(captureTimeS)) throw new RangeError('camera capture time must be finite seconds');
     const h = this.#selected;
-    const { completed } = h.append(rgb, ++h.lastSeq, captureTimeS);
+    const { completed } = h.append(rgb, ++h.lastSeq, captureTimeS, undefined, sensorSpeed);
     if (completed) this.#poke();
   }
 
@@ -436,13 +452,13 @@ export class BadasPipe {
    * non-negative integer, the simulation tick the frame was rendered at) or never does.
    * @returns {{accepted: boolean, reason?: string, restarted?: boolean, windowStartSeq?: number, dropped?: {frame_seq: number}}}
    */
-  pushCrewFrame(robotId, generation, frameSeq, captureTimeS, rgb, exposureTick) {
+  pushCrewFrame(robotId, generation, frameSeq, captureTimeS, rgb, exposureTick, sensorSpeed) {
     if (!validCamera(robotId, generation)) return { accepted: false, reason: 'invalid' };
     const h = this.#crew.get(robotId);
     if (!h) return { accepted: false, reason: 'untracked' };
     if (generation !== h.generation) return { accepted: false, reason: generation < h.generation ? 'late' : 'mixed' };
     if (!Number.isSafeInteger(frameSeq) || frameSeq < 1 || !Number.isFinite(captureTimeS) || captureTimeS < 0
-        || !(rgb instanceof Uint8Array) || rgb.length !== rgbBytes) {
+        || !validSpeed(sensorSpeed) || !(rgb instanceof Uint8Array) || rgb.length !== rgbBytes) {
       return { accepted: false, reason: 'invalid' };
     }
     const exposed = exposureTick !== undefined;
@@ -476,7 +492,7 @@ export class BadasPipe {
     h.lastRgb = copy;
     h.exposed = exposed;
     if (exposed) h.lastExposure = exposureTick;
-    const { completed, replaced } = h.append(copy, frameSeq, captureTimeS, exposureTick);
+    const { completed, replaced } = h.append(copy, frameSeq, captureTimeS, exposureTick, sensorSpeed);
     if (completed) this.#poke();
     return { accepted: true, restarted, ...(windowStartSeq && { windowStartSeq }),
       ...(replaced ? { dropped: { frame_seq: replaced.frameSeq } } : {}) };
@@ -562,7 +578,8 @@ export class BadasPipe {
       if (stale(history, clip)) continue;
       const reply = await this.worker.request('infer', id, {
         inputs: [{ name: clipName, blake3: digest }],
-        params: { seed: 42, tap_layers: [tap], pool_tokens: true },
+        params: { seed: 42, tap_layers: [tap], pool_tokens: true,
+          ...(live && clip.sensorSpeed !== undefined && {sensor_speed_mps: clip.sensorSpeed}) },
         output_quota_bytes: 1024 * 1024,
       });
       const npy = await readFile(latentPath);
@@ -572,25 +589,23 @@ export class BadasPipe {
           || !Number.isFinite(reply.collision_risk) || !Number.isFinite(reply.speed_mps)) {
         throw new Error('world-model result has an unexpected model or non-finite risk or speed');
       }
-      if (live && (!Number.isFinite(reply.risk_logit) || !validTrajectoryHeads(reply))) {
+      if (live && (!Number.isFinite(reply.risk_logit) || !validTrajectoryHeads(reply)
+          || reply.trajectory_dt_s !== 0.1 || reply.speed_source !== (clip.sensorSpeed === undefined ? 'head' : 'sensor')
+          || (clip.sensorSpeed !== undefined && Math.abs(reply.speed_mps - Math.fround(clip.sensorSpeed)) > 1e-5))) {
         throw new Error('invalid BADAS3 risk logit or trajectory heads');
       }
       const { channels, ...latent } = readPooledChannels(npy, tap, history.previous?.channels);
-      const point = live ? reply.trajectory_xy[reply.trajectory_best_mode][12] : null;
-      const steering = point?.[0] > 0 ? clamp(Math.atan2(point[1], point[0]), -0.45, 0.45) : 0;
-      const previous = history.previous;
-      const elapsed = previous ? clip.captureTimeS - previous.captureTimeS : 0;
-      // Acceleration is derived from successive observed speeds of this camera at its capture times.
-      const accel = live && elapsed > 0 ? (reply.speed_mps - previous.speed) / elapsed : 0;
-      history.previous = { channels, captureTimeS: clip.captureTimeS, speed: reply.speed_mps };
+      const plan = live ? selectedControlPlan(reply.trajectory_controls[reply.trajectory_best_mode], reply.speed_mps, reply.trajectory_dt_s) : [];
+      history.previous = { channels };
       this.inferenceCount++;
       history.inferenceCount++;
       const finished = performance.now();
       const prediction = {
         collision_risk: reply.collision_risk,
         risk_logit: live ? reply.risk_logit : null,
-        steering_rad: steering,
-        accel_mps2: accel,
+        steering_rad: plan[0]?.steering_rad ?? 0,
+        accel_mps2: plan[0]?.accel_mps2 ?? 0,
+        ...(live && {speed_source: reply.speed_source, control_plan: plan, control_dt_s: reply.trajectory_dt_s}),
         speed_mps: reply.speed_mps,
         trajectory_xy: live ? reply.trajectory_xy : [],
         trajectory_mode_probs: live ? reply.trajectory_mode_probs : [],

@@ -136,6 +136,7 @@ export interface WmStepInput {
   collision_risk: number;
   steering_rad: number;
   accel_mps2: number;
+  /** Forward control reference. For trained BADAS this is the speed after applying the selected acceleration. */
   speed_mps: number;
   source: string;
   frame_seq: number;
@@ -1578,7 +1579,7 @@ export class CommissaryFleetController {
       const gEInv = se3Inverse(gE);
       const ffBase = spec.max_speed_mps * speedScale * Math.max(0.25, Math.min(1, subDist / 0.8));
       // A stationary forecast removes forward feedforward. Position feedback still tracks the route.
-      const ffSpeed = wm ? Math.min(ffBase, wmSpeed * 1.15) : ffBase;
+      const ffSpeed = wm ? Math.min(ffBase, wm.source === 'badas3-mps' ? wmSpeed : wmSpeed * 1.15) : ffBase;
       const xiFf = adjointTwist(gEInv, { angular: [0, 0, 0], linear: [reverse ? -ffSpeed : ffSpeed, 0, 0] });
 
       const linE = xiE.linear;

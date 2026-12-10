@@ -1,4 +1,5 @@
-import type {WmPrediction} from './badas_edge';
+import type {BadasControl, WmPrediction} from './badas_edge';
+import type {WmStepInput} from './lie_fleet';
 
 export const CLIP_FRAMES = 16;
 export const MAX_CONTROL_LAG_FRAMES = 2 * CLIP_FRAMES;
@@ -20,6 +21,7 @@ export type WorkerMode = 'nexar-hf' | 'synthetic';
 export interface CameraExposure {
   tick: number;
   timeS: number;
+  speedMps?: number;
 }
 
 interface CameraFrame {
@@ -32,6 +34,7 @@ interface CameraFrame {
   width: number;
   height: number;
   rgb_base64: string;
+  sensor_speed_mps?: number;
 }
 
 /** Encode the captured RGB view for the camera socket, including on browsers predating toBase64(). */
@@ -68,6 +71,30 @@ function vector(value: unknown, length: number): value is number[] {
 
 function trajectory(value: unknown): value is [number, number][] {
   return Array.isArray(value) && value.length === 64 && value.every(point => vector(point, 2));
+}
+
+function control(value: unknown): value is BadasControl {
+  return record(value) && finite(value.accel_mps2) && finite(value.curvature_inv_m) &&
+    finite(value.steering_rad) && finite(value.target_speed_mps) && value.target_speed_mps >= 0;
+}
+
+/** Forecast time starts at exposure, including time spent queueing or running inference. */
+export function badasControlAt(p: WmPrediction, nowS: number) {
+  if (!p.control_plan || p.capture_time_s === undefined) return undefined;
+  const index = Math.floor((nowS - p.capture_time_s + 1e-9) / 0.1);
+  const sample = p.control_plan[index];
+  return sample && {...sample, index};
+}
+
+export function cameraCommand(p: WmPrediction | null, nowS: number): WmStepInput {
+  const sample = p && badasControlAt(p, nowS);
+  if (p?.model_source === 'badas3-mps' && !sample) p = null;
+  return {
+    collision_risk: p?.collision_risk ?? 0, steering_rad: sample?.steering_rad ?? p?.steering_rad ?? 0,
+    accel_mps2: sample?.accel_mps2 ?? p?.accel_mps2 ?? 0,
+    speed_mps: sample?.target_speed_mps ?? p?.speed_mps ?? 0,
+    source: p?.model_source ?? 'idle', frame_seq: p?.frame_seq ?? 0, latency_ms: p?.latency_ms ?? 0,
+  };
 }
 
 export interface CameraPrediction extends WmPrediction {
@@ -123,12 +150,14 @@ export class WeightedCamera {
   frame(rgbBase64: string, exposure?: CameraExposure, send?: (frame: CameraFrame) => void): CameraFrame {
     if (!this.robot) throw new Error('Select a robot before submitting camera frames');
     if (exposure && (!Number.isSafeInteger(exposure.tick) || exposure.tick < 0 ||
-        !Number.isFinite(exposure.timeS) || exposure.timeS < 0)) throw new RangeError('Invalid camera exposure');
+        !Number.isFinite(exposure.timeS) || exposure.timeS < 0 || (exposure.speedMps !== undefined &&
+          (!Number.isFinite(exposure.speedMps) || exposure.speedMps < 0)))) throw new RangeError('Invalid camera exposure');
     if (this.sent && Boolean(exposure) !== this.exposures.has(this.sent)) throw new Error('Camera exposure clock changed');
     const seq = this.sent + 1;
     const frame: CameraFrame = {
       type: 'fpv', robot_id: this.robot, generation: this.generation, frame_seq: seq,
       ...(exposure && {exposure_tick: exposure.tick, capture_time_s: exposure.timeS}),
+      ...(exposure?.speedMps !== undefined && {sensor_speed_mps: exposure.speedMps}),
       width: 256, height: 256, rgb_base64: rgbBase64,
     };
     if (send) {
@@ -138,7 +167,7 @@ export class WeightedCamera {
     }
     this.sent = seq;
     if (exposure) {
-      this.exposures.set(seq, {...exposure});
+      this.exposures.set(seq, {tick: exposure.tick, timeS: exposure.timeS, speedMps: exposure.speedMps});
       // Keep both ends of every clip that can still drive the controller.
       this.exposures.delete(seq - MAX_CONTROL_LAG_FRAMES - CLIP_FRAMES);
     }
@@ -185,6 +214,11 @@ export class WeightedCamera {
       const probs = p.trajectory_mode_probs;
       const best = p.trajectory_best_mode;
       if (!finite(p.risk_logit) || !Array.isArray(paths) || paths.length !== 6 || !paths.every(trajectory) ||
+          p.speed_source !== (last?.speedMps === undefined ? 'head' : 'sensor') ||
+          (last?.speedMps !== undefined && Math.abs(speed_mps - Math.fround(last.speedMps)) > 1e-5) ||
+          p.control_dt_s !== 0.1 || !Array.isArray(p.control_plan) || p.control_plan.length !== 64 ||
+          !p.control_plan.every(control) || p.control_plan[0]?.accel_mps2 !== accel_mps2 ||
+          p.control_plan[0]?.steering_rad !== steering_rad ||
           !vector(probs, 6) || probs.some(v => v < 0 || v > 1) || Math.abs(probs.reduce((a, b) => a + b, 0) - 1) > 1e-4 ||
           !finite(best) || !Number.isInteger(best) || best < 0 || best >= paths.length) {
         throw new Error('Invalid BADAS trajectory heads');
@@ -206,6 +240,7 @@ export class WeightedCamera {
       robot_id: this.robot, generation: this.generation, frame_seq: seq, capture_time_s,
       ...(last && {exposure_tick: last.tick}),
       model_source: source, collision_risk, risk_logit: riskLogit, steering_rad, speed_mps, accel_mps2,
+      ...(weighted && {speed_source: p.speed_source as 'sensor' | 'head', control_plan: p.control_plan as BadasControl[]}),
       latency_ms, window_fill: CLIP_FRAMES, window_capacity: CLIP_FRAMES,
       latent_norm, latent_delta, latent_summary: groups, latent_channels: summary.count, latent_history: history,
       patch_risk_16x16: [], candidate_trajectories: arcs, mode_probabilities: probabilities,

@@ -19,7 +19,7 @@ import {
   type WmStepInput,
 } from './lie_fleet';
 import {FpvWorldModel, type WmPrediction} from './badas_edge';
-import {CLIP_FRAMES, FRAME_PERIOD_S, OPTICAL_STEP_S, CrewCameras, WeightedCamera, encodeCameraRgb, fixedMechanicsSteps, restoreCameraImage, type AppliedPrediction, type CameraExposure, type CrewCamera, type WorkerMode} from './weighted_camera';
+import {CLIP_FRAMES, FRAME_PERIOD_S, OPTICAL_STEP_S, CrewCameras, WeightedCamera, badasControlAt, cameraCommand, encodeCameraRgb, fixedMechanicsSteps, restoreCameraImage, type AppliedPrediction, type CameraExposure, type CrewCamera, type WorkerMode} from './weighted_camera';
 import {batchStaticMeshes, shareEquipmentChassisBuffers} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {rendererBadge} from './renderer_badge';
@@ -89,6 +89,8 @@ function selectedMealMenu(value: string | null = menuSelect.value) {
 }
 const rendererOption = query.get('renderer');
 const externalWsUrl = query.get('wm_ws');
+const observeCamera = Boolean(externalWsUrl) && query.get('cameraPolicy') === 'observe';
+const evaluateLockstep = Boolean(externalWsUrl) && query.get('evaluation') === 'lockstep';
 const rendererRequest =
   rendererOption && ['webgpu', 'webgl', 'webgl2'].includes(rendererOption) ? rendererOption : externalWsUrl ? 'webgl' : 'auto';
 
@@ -423,8 +425,10 @@ function physicsBackend(): string | null {
 }
 
 function serviceCameraHold() {
-  if (!externalWsUrl || !meal?.running || !controller?.robots.length) return null;
+  if (!externalWsUrl || (!meal?.running && !evaluateLockstep) || !controller?.robots.length) return null;
   if (!workerMode || socket?.readyState !== WebSocket.OPEN) return 'connection';
+  if (evaluateLockstep && (rosterWorker ? [...crewCameras.streams.values()].some(s => s.camera.waiting) : opticalStream.waiting))
+    return 'inference';
   return (rosterWorker ? crewCameras.inferenceBacklogFull : opticalStream.inferenceBacklogFull) ? 'inference' : null;
 }
 
@@ -477,6 +481,7 @@ function getStats() {
     stateTransport,
     stateLive: Boolean(controller && view && !failure),
     wmMode: externalWsUrl ? workerMode ?? 'disconnected' : 'browser-edge',
+    cameraPolicy: observeCamera ? 'observe' : 'apply', evaluationLockstep: evaluateLockstep,
     serviceCameraHold: serviceCameraHold(),
     wmSource: wm?.model_source ?? null,
     wmWindowFill: externalWsUrl ? opticalStream.windowFill : wm?.window_fill ?? 0,
@@ -983,7 +988,20 @@ function showOnboardImage(robotId: string, capturedAtMs: number) {
   text('fpv-robot', robot ? `${robot.label} (${robot.short}) Eye` : `${robotId} eye`);
 }
 
-function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, exposure: CameraExposure, stream?: CrewCamera) {
+interface EvaluationLabels {
+  x_m: number; y_m: number; yaw_rad: number;
+  shield_active: boolean; clearance_m: number; bumper_force_n: number; applied_frame_seq: number;
+}
+type BodyExposure = CameraExposure & {generation: number; speedMps: number; labels: EvaluationLabels};
+
+function exposureRecorder() {
+  return (window as Window & {__KITCHEN_RGB_EXPOSURE__?: (sample: {
+    robot_id: string; generation: number; exposure_tick: number; capture_time_s: number; sensor_speed_mps: number;
+    width: number; height: number; rgb_base64: string;
+  } & EvaluationLabels) => void}).__KITCHEN_RGB_EXPOSURE__;
+}
+
+function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, exposure: BodyExposure, stream?: CrewCamera) {
   const visible = robotId === focal;
   const connection = workerMode && socket?.readyState === WebSocket.OPEN ? socket : null;
   // The next draw retries this same physical exposure after the socket drains.
@@ -1002,13 +1020,19 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
     }
   }
   const optical = stream?.camera ?? opticalStream;
+  // Evaluation labels travel to the optional recorder only. The model receives RGB and speed.
+  const recorder = exposureRecorder();
+  const encoded = connection || recorder ? encodeCameraRgb(rgb) : '';
   if (connection) {
-    optical.frame(encodeCameraRgb(rgb), stream || selectedExposureClock ? exposure : undefined, frame => {
+    optical.frame(encoded, stream || selectedExposureClock ? exposure : undefined, frame => {
       connection.send(JSON.stringify(stream ? {...frame, type: 'crew_fpv'} : frame));
     });
     if (stream) stream.nextSampleS += FRAME_PERIOD_S;
     else nextSampleS += FRAME_PERIOD_S;
   }
+  recorder?.({robot_id: robotId, generation: exposure.generation, exposure_tick: exposure.tick,
+    capture_time_s: exposure.timeS, sensor_speed_mps: exposure.speedMps, width: FPV_SIZE, height: FPV_SIZE,
+    rgb_base64: encoded, ...exposure.labels});
   if (visible) {
     fpvFrames++;
     showOnboardImage(robotId, connection ? optical.lastSubmission!.atMs : performance.now());
@@ -1025,7 +1049,7 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
       FPV_SIZE,
       fpvFrames,
       3,
-      robot?.velocity?.speed_mps ?? 0.85,
+      exposure.speedMps ?? 0,
       robot?.mechanics?.contact?.mu_floor ?? 0.78,
       activeSpec?.wheelbase_m ?? 0.65,
       0.52,
@@ -1045,7 +1069,13 @@ async function captureOnboard(robotId: string, stream?: CrewCamera) {
   const activeView = view;
   const generation = (stream?.camera ?? opticalStream).generation;
   // Bind the pixels to the accepted pose before the asynchronous GPU copy or a roster change.
-  const exposure = {tick: controller.tick, timeS: controller.sim_time_s};
+  const body = state.robots.find(r => r.id === robotId);
+  if (!body) return;
+  const pose = body.pose_blender_m;
+  const exposure = {tick: controller.tick, timeS: controller.sim_time_s, generation, speedMps: body.velocity.speed_mps,
+    labels: {x_m: pose.x, y_m: pose.y, yaw_rad: pose.yaw, shield_active: body.wm_fusion.shield_active,
+      clearance_m: body.wm_fusion.min_clearance_m, bumper_force_n: body.mechanics.contact.bumper_force_n,
+      applied_frame_seq: body.wm_fusion.used_wm ? body.wm_fusion.frame_seq : 0}};
   const {readback} = await activeView.renderFpv(onboard, exposure.tick, stream?.camera ?? opticalStream);
   const pending = (readback as Promise<Uint8Array>)
     .then((pixels) => {
@@ -1080,6 +1110,10 @@ async function captureCrew(captureS: number) {
     else if (fpvReadPending) reads.push(fpvReadPending);
   }
   await Promise.all(reads);
+}
+
+function peakStepSlip(contact?: {step_peak_slip_ratio?: number; slip_ratio: number}) {
+  return contact?.step_peak_slip_ratio ?? contact?.slip_ratio ?? 0;
 }
 
 function updateHud(now: number) {
@@ -1129,7 +1163,7 @@ function updateHud(now: number) {
   text('mission', destination ? `${meal?.running ? 'Kitchen task' : 'Patrol'} · ${pretty(destination)} · ${robot?.motion_class ?? ''}` : 'Awaiting poses');
   text('speed', fmt(robot?.velocity?.speed_mps, 2, ' m/s'));
   const bumperN = robot?.mechanics?.contact?.bumper_force_n ?? 0;
-  const slipNow = robot?.mechanics?.contact?.slip_ratio ?? 0;
+  const slipNow = peakStepSlip(robot?.mechanics?.contact);
   const shieldEl = $('risk');
   if (!robot) {
     shieldEl.textContent = '—';
@@ -1156,7 +1190,8 @@ function updateHud(now: number) {
     : weighted ? 'This robot’s camera supplies the 16-frame RGB clip for the BADAS checkpoint.'
     : externalWsUrl ? (workerMode ? 'This robot’s camera supplies the synthetic worker.' : 'Waiting for the camera worker to connect.')
     : 'This robot’s camera supplies the browser vision preview.');
-  text('control-source-title', weighted ? '3. BADAS → SE(3) control' : '3. Vision → SE(3) control');
+  text('control-source-title', observeCamera ? '3. Camera observation · nominal SE(3)' :
+    weighted ? '3. BADAS → SE(3) control' : '3. Vision → SE(3) control');
   text('model-title', externalWsUrl ? (weighted ? '2. BADAS 3.0 · checkpoint' : workerMode ? '2. Synthetic worker' : '2. Model offline') : '2. Browser vision preview');
   text('wm-ring-fill', externalWsUrl
     ? `Clip ${opticalStream.windowFill}/${CLIP_FRAMES}`
@@ -1169,7 +1204,9 @@ function updateHud(now: number) {
   const choice = model?.mode_probabilities[mode];
   $('wm-mode-detail').hidden = choice === undefined;
   if (choice !== undefined && model) {
-    text('wm-mode-detail', `Mode ${mode + 1} · ${(choice * 100).toFixed(1)}% · predicted speed ${model.speed_mps.toFixed(1)} m/s`);
+    const interval = controller && badasControlAt(model, controller.sim_time_s - OPTICAL_STEP_S);
+    const controls = interval ? ` · a ${interval.accel_mps2.toFixed(2)} m/s² · κ ${interval.curvature_inv_m.toFixed(3)} m⁻¹` : '';
+    text('wm-mode-detail', `Mode ${mode + 1} · ${(choice * 100).toFixed(1)}% · ${model.speed_source === 'sensor' ? 'Measured' : 'Video-estimated'} speed ${model.speed_mps.toFixed(2)} m/s${controls}`);
   }
   const heatmapBtn = $('fpv-heatmap-toggle') as HTMLButtonElement;
   heatmapBtn.disabled = Boolean(externalWsUrl);
@@ -1196,7 +1233,7 @@ function updateHud(now: number) {
   text('vision-fps-tag', wm ? `${wm.latency_ms.toFixed(1)} ms · #${wm.frame_seq}` : '—');
   text('bridge-source-badge', !robot ? '—' : fusion?.used_wm ? (weighted ? 'BADAS checkpoint' : externalWsUrl ? 'Synthetic worker' : 'Browser preview') : 'Nominal SE(3)');
   const proposal = fusion?.proposal;
-  text('bridge-wm-val', fusion && proposal ? `#${fusion.frame_seq} · δ=${proposal.steering_rad >= 0 ? '+' : ''}${(proposal.steering_rad * 180 / Math.PI).toFixed(1)}° · v=${proposal.speed_mps.toFixed(2)} m/s` : 'No WM input');
+  text('bridge-wm-val', fusion && proposal ? `#${fusion.frame_seq} · Δheading ${proposal.steering_rad >= 0 ? '+' : ''}${(proposal.steering_rad * 180 / Math.PI).toFixed(2)}° · target ${proposal.speed_mps.toFixed(2)} m/s` : 'No WM input');
   text('bridge-shift-val', targetShift === null || yawDelta === undefined ? reference :
     `${reference} · Δψ ${yawDelta >= 0 ? '+' : ''}${yawDelta.toFixed(2)}°`);
   text('bridge-xi-val', robot ? `||log||=${robot.lie_control.log_error_norm.toFixed(2)} · P=${robot.lie_control.power_w.toFixed(0)}W` : '—');
@@ -1260,12 +1297,12 @@ function updateHud(now: number) {
     const muEl = $('friction-bar-fill');
     const bumperN = robot.mechanics.contact.bumper_force_n;
     muEl.style.width = `${muPct.toFixed(1)}%`;
-    muEl.style.background = bumperN > 5 || robot.mechanics.contact.slip_ratio > 0.02 ? '#ff695d' : muPct > 80 ? '#f2c37f' : '#5df2be';
+    muEl.style.background = bumperN > 5 || slipNow > 0.02 ? '#ff695d' : muPct > 80 ? '#f2c37f' : '#5df2be';
     text(
       'friction-val',
       bumperN > 5
         ? `µ=${robot.mechanics.contact.mu_floor.toFixed(2)} · HIT ${bumperN.toFixed(0)}N`
-        : `µ=${robot.mechanics.contact.mu_floor.toFixed(2)} · ${(robot.mechanics.contact.slip_ratio * 100).toFixed(0)}% traction loss`,
+        : `µ=${robot.mechanics.contact.mu_floor.toFixed(2)} · ${(slipNow * 100).toFixed(0)}% peak traction loss this step`,
     );
 
     const lin = robot.velocity.linear_mps;
@@ -1601,7 +1638,7 @@ function placePins() {
     chip.style.top = `${((1 - projection.y) * clientHeight) / 2}px`;
     chip.dataset.focal = String(isFocal);
     const hit = r.mechanics.contact.bumper_force_n > 6;
-    const slip = r.mechanics.contact.slip_ratio > 0.03;
+    const slip = peakStepSlip(r.mechanics.contact) > 0.03;
     chip.textContent = isFocal
       ? `${r.short} · ${r.label}${hit ? ' [HIT]' : slip ? ' [SLIP]' : ''}`
       : `${r.short} ${r.velocity.speed_mps.toFixed(2)}`;
@@ -1740,12 +1777,14 @@ async function renderFrame(now: number) {
     }
     const cameraHold = serviceCameraHold();
     const previewClock = !externalWsUrl && cadFleet?.visuals.has(focal);
+    const recordingPreview = previewClock && Boolean(exposureRecorder());
+    const previewPeriod = recordingPreview ? FRAME_PERIOD_S : FPV_INTERVAL_MS / 1000;
     const sampleAt = !focal || !controller ? undefined
       : workerMode ? (rosterWorker ? crewCameras.nextSampleS : nextSampleS)
-      : previewClock ? (previewExposure ? previewExposure.timeS + FPV_INTERVAL_MS / 1000 : controller.sim_time_s)
+      : previewClock ? (previewExposure ? previewExposure.timeS + previewPeriod : controller.sim_time_s)
       : undefined;
     const untilExposureS = sampleAt !== undefined && controller ? sampleAt - controller.sim_time_s : undefined;
-    const stepS = workerMode && untilExposureS !== undefined ? OPTICAL_STEP_S : 1 / 30;
+    const stepS = (workerMode || recordingPreview) && untilExposureS !== undefined ? OPTICAL_STEP_S : 1 / 30;
     let simDt = cameraHold || simPaused && !stepOnce ? 0 : (stepOnce ? stepS : dt * timeScale);
     let fixedSteps: number | undefined;
     if (meal?.running || untilExposureS !== undefined) {
@@ -1758,18 +1797,8 @@ async function renderFrame(now: number) {
     } else serviceRemainderS = 0;
     if (controller && simDt > 1e-7) {
       stepOnce = false;
-      const command = (p: WmPrediction | null): WmStepInput => ({
-        collision_risk: p?.collision_risk ?? 0, steering_rad: p?.steering_rad ?? 0,
-        accel_mps2: p?.accel_mps2 ?? 0, speed_mps: p?.speed_mps ?? 0,
-        source: p?.model_source ?? 'idle', frame_seq: p?.frame_seq ?? 0, latency_ms: p?.latency_ms ?? 0,
-      });
-      const selectedSample = rosterWorker ? null : workerMode ? opticalStream.controlPrediction : wm;
-      const input = command(selectedSample);
+      const selectedSample = observeCamera || rosterWorker ? null : workerMode ? opticalStream.controlPrediction : wm;
       const crewInputs = new Map<string, WmStepInput>();
-      for (const [id, {camera}] of crewCameras.streams) {
-        const sample = camera.controlPrediction;
-        if (sample) crewInputs.set(id, command(sample));
-      }
       let substeps = fixedSteps ?? Math.ceil(simDt / (1 / 30));
       const tickS = simDt / substeps;
       // A FrankenSim world slower than the kitchen's clock holds the clock back rather than losing time: a slow frame
@@ -1782,6 +1811,12 @@ async function renderFrame(now: number) {
         simDt = substeps * tickS;
       }
       for (let n = 0; n < substeps; n++) {
+        const input = cameraCommand(selectedSample, controller.sim_time_s);
+        for (const [id, {camera}] of crewCameras.streams) {
+          const sample = cameraCommand(observeCamera ? null : camera.controlPrediction, controller.sim_time_s);
+          if (sample.source !== 'idle') crewInputs.set(id, sample);
+          else crewInputs.delete(id);
+        }
         if (meal) meal.beforeStep(tickS, state as FleetPacket);
         state = controller.step(tickS, input, crewInputs);
         meal?.afterStep(state);
@@ -1798,7 +1833,7 @@ async function renderFrame(now: number) {
             received_tick: stream.receivedTick, tick: controller.tick, source: sample.source};
           if (id === focal) applied = stream.applied;
         }
-        if (selectedSample && applied?.frame_seq !== selectedSample.frame_seq) {
+        if (selectedSample && input.source !== 'idle' && applied?.frame_seq !== selectedSample.frame_seq) {
           const optical = workerMode ? opticalStream.controlPrediction : null;
           applied = {robot_id: focal, generation: opticalStream.generation, frame_seq: selectedSample.frame_seq,
             exposure_tick: optical?.exposure_tick ?? previewExposure?.tick,

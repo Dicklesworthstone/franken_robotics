@@ -4,10 +4,20 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { BadasPipe, frameSize, windowSize } from './badas_pipe.mjs';
+import { BadasPipe, frameSize, windowSize, selectedControlPlan } from './badas_pipe.mjs';
 
 const pixels = frameSize * frameSize;
 const rgbBytes = pixels * 3;
+
+test('native controls integrate speed in m/s and signed heading over each model interval', () => {
+  const plan = selectedControlPlan([[-2, .5], [-1, -.5], [2, 1], [0, -.5]], .1, .1);
+  assert.deepEqual(plan.map(s => s.target_speed_mps), [0, 0, .2, .2]);
+  assert.deepEqual(plan.map(s => s.accel_mps2), [-2,-1,2,0]);
+  assert(Math.abs(plan[0].steering_rad - .005) < 1e-12);
+  assert.equal(Math.abs(plan[1].steering_rad), 0);
+  assert.equal(plan[2].steering_rad, 0);
+  assert(Math.abs(plan[3].steering_rad + .01) < 1e-12);
+});
 
 function pushFrames(pipe, start, count, firstCaptureS) {
   const rgb = new Uint8Array(rgbBytes);

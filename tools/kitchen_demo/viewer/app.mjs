@@ -258,11 +258,11 @@ function encodeRgb() {
   return btoa(bytes);
 }
 
-function streamFpv(robotId) {
+function streamFpv(robotId, exposure) {
   const useSocket = socket?.readyState === WebSocket.OPEN;
   // Keep at most one HTTP upload or roughly two queued socket frames.
   if (useSocket ? socket.bufferedAmount > 525_000 : fpvPostPending) return;
-  const payload = {robot_id: robotId, width: FPV_SIZE, height: FPV_SIZE, rgb_base64: encodeRgb()};
+  const payload = {robot_id: robotId, ...exposure, width: FPV_SIZE, height: FPV_SIZE, rgb_base64: encodeRgb()};
   const record = transport => {
     fpvSent++;
     if (robotId === focal) {
@@ -286,7 +286,7 @@ function streamFpv(robotId) {
   }
 }
 
-function publishOnboard(pixels, bottomUp, robotId) {
+function publishOnboard(pixels, bottomUp, robotId, exposure) {
   for (let y = 0; y < FPV_SIZE; y++) {
     const srcRow = bottomUp ? FPV_SIZE - 1 - y : y;
     for (let x = 0; x < FPV_SIZE; x++) {
@@ -303,10 +303,13 @@ function publishOnboard(pixels, bottomUp, robotId) {
   fpvFrames++;
   fpvRobot = robotId;
   text('fpv-robot', robotId);
-  streamFpv(robotId);
+  streamFpv(robotId, exposure);
 }
 
 async function captureOnboard(rig, robotId) {
+  const robot = state.robots.find(r => r.id === robotId);
+  if (!robot) return;
+  const exposure = {sensor_speed_mps: robot.velocity.speed_mps, capture_time_s: state.sim_time_s};
   rig.camera.getWorldPosition(onboard.position);
   rig.camera.getWorldQuaternion(onboard.quaternion);
   const activeView = view;
@@ -315,7 +318,7 @@ async function captureOnboard(rig, robotId) {
   // reserved until it finishes and discard frames from a retired camera.
   const pending = readback.then(pixels => {
     if (!shuttingDown && view === activeView && robotId === focal) {
-      publishOnboard(pixels, activeView.fpvBottomUp, robotId);
+      publishOnboard(pixels, activeView.fpvBottomUp, robotId, exposure);
     }
   }).catch(error => {
     if (!shuttingDown && view === activeView) fpvReadError = error;

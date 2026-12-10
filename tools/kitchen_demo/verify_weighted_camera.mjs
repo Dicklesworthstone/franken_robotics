@@ -57,7 +57,7 @@ try {
     const frame = JSON.parse(payload);
     if (frame.type !== 'crew_fpv' && frame.type !== 'fpv') return;
     const key = frame.robot_id + '/' + frame.generation;
-    exposures.set(key + '/' + frame.frame_seq, {timeS: frame.capture_time_s, tick: frame.exposure_tick});
+    exposures.set(key + '/' + frame.frame_seq, {timeS: frame.capture_time_s, tick: frame.exposure_tick, speed: frame.sensor_speed_mps});
     exposures.delete(key + '/' + (frame.frame_seq - 96));
     if (frame.type !== 'crew_fpv') return;
     const pixels = Buffer.from(frame.rgb_base64, 'base64');
@@ -131,8 +131,10 @@ try {
     const applied = s.lastAppliedPrediction;
     if (!prediction || applied?.robot_id !== id || applied.source !== 'badas3-mps' ||
       applied.frame_seq !== prediction.frame_seq || applied.frame_seq <= after) return false;
-    const fleet = k.getLatestState().robots;
+    const state = k.getLatestState(), fleet = state.robots;
     const r = fleet.find(entry => entry.id === s.focalRobot);
+    const index = Math.floor((state.sim_time_s - 1/32 - prediction.capture_time_s + 1e-9) / 0.1);
+    const control = prediction.control_plan[index];
     return {
       robot: r.id, archetype: r.archetype_id, renderer: s.rendererBackend, rendererRoute: s.rendererRoute,
       rendererFallbacks: s.rendererFallbacks,
@@ -142,7 +144,8 @@ try {
       latentChannels: prediction.latent_channels, groups: prediction.latent_summary.length,
       norm: prediction.latent_norm, modes: prediction.candidate_trajectories.map(arc => arc.points.length),
       chosen: prediction.candidate_trajectories.filter(arc => arc.chosen).length,
-      risk: prediction.collision_risk, steer: prediction.steering_rad, speed: prediction.speed_mps, acceleration: prediction.accel_mps2,
+      risk: prediction.collision_risk, steer: control.steering_rad, speed: prediction.speed_mps, speedSource: prediction.speed_source,
+      acceleration: control.accel_mps2, control, index, plan: prediction.control_plan,
       captureTimeS: prediction.capture_time_s,
       latencyMs: prediction.latency_ms, fusion: r.wm_fusion, admitted: r.lie_control.cayley_admitted,
       raw: r.raw_subgoal_blender_m, target: r.desired_pose_blender_m,
@@ -168,7 +171,9 @@ try {
   assert.equal(result.applied.capture_time_s, measured.timeS);
   assert.equal(result.applied.exposure_tick, measured.tick);
   assert(measured.tick <= result.applied.received_tick);
-  assert.deepEqual(result.fusion.proposal, {steering_rad: result.steer, speed_mps: result.speed});
+  assert.equal(result.speedSource, 'sensor');
+  assert.equal(result.speed, Math.fround(measured.speed));
+  assert.deepEqual(result.fusion.proposal, {steering_rad: result.control.steering_rad, speed_mps: result.control.target_speed_mps});
   assert.equal(result.applied.tick, result.applied.received_tick + 1, 'The first step after receipt must consume the result');
   assert(result.applied.tick > boundary.tick);
   assert.equal(result.latentChannels, 1408);
@@ -184,7 +189,8 @@ try {
     if (!p || applied?.robot_id !== id || p.frame_seq !== applied.frame_seq || p.frame_seq <= after) return false;
     return { source: p.model_source, frameSeq: p.frame_seq, captureTimeS: p.capture_time_s,
       inferenceCount: k.getStats().fpvInferences,
-      speed: p.speed_mps, acceleration: p.accel_mps2, risk: p.collision_risk, steer: p.steering_rad,
+      speed: p.speed_mps, speedSource: p.speed_source, risk: p.collision_risk, plan: p.control_plan,
+      receivedTick: applied.received_tick,
       latentDelta: p.latent_delta, latencyMs: p.latency_ms };
   }, { id: robot, after: result.applied.frame_seq }, { timeout: 150000 });
   const second = await nextObservation.jsonValue();
@@ -192,8 +198,11 @@ try {
   const duration = second.captureTimeS - result.captureTimeS;
   if (!crew) assert.equal(second.frameSeq % 16, 0);
   assert.equal(duration, (second.frameSeq - result.applied.frame_seq) / 8);
-  assert.equal(second.inferenceCount, result.inferenceCount + 1, 'Acceleration must compare consecutive model inferences');
-  assert(Math.abs(second.acceleration - (second.speed - result.speed) / duration) < 1e-6);
+  assert(second.inferenceCount > result.inferenceCount);
+  assert.equal(second.speedSource, 'sensor');
+  const secondExposure = exposures.get(robot + '/' + result.generation + '/' + second.frameSeq);
+  assert.equal(second.speed, Math.fround(secondExposure.speed));
+  assert.equal(second.plan.length, 64);
   assert(second.latentDelta > 0, 'Moving eye-camera windows must exhibit a measured change in pooled features');
   // The selected worker may already be docked. Observe a real steering change on a travelling robot as well.
   // Three native eye renders can advance the service clock at 0.05x while the crew collects stock.
@@ -203,7 +212,7 @@ try {
     for (const r of k.getLatestState().robots) {
       const eye = stats.crewCameras?.find(c => c.robot === r.id);
       const applied = eye?.applied ?? (r.id === stats.focalRobot ? stats.lastAppliedPrediction : null);
-      const steer = eye?.steeringRad ?? (r.id === stats.focalRobot ? k.getLatestWm()?.steering_rad : null);
+      const steer = r.wm_fusion.proposal?.steering_rad;
       if (applied?.source !== 'badas3-mps' || !r.wm_fusion.used_wm || r.wm_fusion.station_frame_held ||
           applied.frame_seq !== r.wm_fusion.frame_seq || !Number.isFinite(steer) || Math.abs(steer) < 1e-6) continue;
       return {robot: r.id, applied, steer, fusion: r.wm_fusion, raw: r.raw_subgoal_blender_m, target: r.desired_pose_blender_m};
@@ -407,10 +416,9 @@ try {
     const predictions = [
       { ...result, source: result.applied.source, frameSeq: result.applied.frame_seq },
       second,
-    ].map(p => ({
-      source: p.source, frame_seq: p.frameSeq, collision_risk: p.risk, steering_rad: p.steer,
-      accel_mps2: p.acceleration, speed_mps: p.speed, latency_ms: p.latencyMs,
-    }));
+    ].map(p => ({model_source: p.source, frame_seq: p.frameSeq, collision_risk: p.risk,
+      control_plan: p.plan, capture_time_s: p.captureTimeS, latency_ms: p.latencyMs,
+      received_tick: p.receivedTick ?? p.applied.received_tick}));
     const input = { robot, archetype: result.archetype, preset:initial.fleetPreset, backend: result.physics, warmupSteps: result.applied.received_tick, predictions };
     const replay = fileURLToPath(new URL('./verify_control_response.ts', import.meta.url));
     controlReplay = JSON.parse(execFileSync('bun', [replay], { input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 }));

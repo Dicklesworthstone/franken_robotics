@@ -152,6 +152,9 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         },
       };
       if (route === 'webgpu') {
+        // The cold fitted kitchen and its robot eye reach 142 MiB in one geometry
+        // bridge, then release the cold buffers. Leave room for additional bodies.
+        f3dOptions.scene.maxGeometryBytes = 192 * 1024 * 1024;
         const WebGPURenderer = factories.createWebGPURendererClass(gpuThree, f3dOptions);
         renderer = new WebGPURenderer(config);
       } else if (route === 'webgl') {
@@ -188,6 +191,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         : renderer.render(scene, view);
       const reversed = renderer.reversedDepthBuffer === true || renderer.capabilities?.reversedDepthBuffer === true;
       const eyeFrustum = new THREE.Frustum(), eyeMatrix = new THREE.Matrix4();
+      const preparedSkinIndices = new WeakSet();
       const draw = async (view, reuseShadow = false) => {
         // The same onboard camera survives a renderer change. Stock GL only sets its reversed flag when enabling it.
         if (route === 'webgl2' && (view.coordinateSystem !== THREE.WebGLCoordinateSystem || view.reversedDepth !== reversed)) {
@@ -196,7 +200,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
           view.updateProjectionMatrix();
         }
         const eyesOnly = route === 'webgl' && reuseShadow;
-        if (!reversed && !eyesOnly) return renderScene(view, reuseShadow);
+        if (!reversed && !eyesOnly && route !== 'webgpu') return renderScene(view, reuseShadow);
         const offscreen = [];
         if (eyesOnly) {
           view.updateWorldMatrix(true, false);
@@ -208,6 +212,18 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         const biased = new Set();
         const collect = material => { if (material?.polygonOffset) biased.add(material); };
         scene.traverseVisible(node => {
+          if (route === 'webgpu' && node.isSkinnedMesh) {
+            const joints = node.geometry.getAttribute('skinIndex');
+            if (joints && !preparedSkinIndices.has(joints)) {
+              // r186 widens unsigned joint IDs during its native upload. Give both
+              // the shadow and color bridges that representation on their first draw.
+              if (!joints.isInterleavedBufferAttribute && !joints.normalized &&
+                  (joints.array instanceof Uint16Array || joints.array instanceof Uint8Array)) {
+                joints.array = new Uint32Array(joints.array);
+              }
+              preparedSkinIndices.add(joints);
+            }
+          }
           if (eyesOnly && node.userData.posedStaffSphere && !eyeFrustum.intersectsSphere(node.userData.posedStaffSphere)) {
             offscreen.push(node);
           }

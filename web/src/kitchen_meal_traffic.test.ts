@@ -1396,4 +1396,62 @@ describe('meal traffic decisions with a robot', () => {
       }
     }
   });
+
+  test('standalone make-way stall with tiny creep hands off to peer separation and multi-entry blockers keep earliest fixture TOI', () => {
+    const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs ?? room.static_aabbs, 0.30, 1.85);
+    const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+    const cookAt: FloorPoint = [7.0, 13.0];
+    const robotAt: FloorPoint = [6.3, 13.0];
+    const cookAgent = (pos: FloorPoint): TrafficAgent => ({
+      id: 'chef-line', kind: 'person', activity: 'crossing', position: pos, yaw: Math.PI,
+      footprint: [[pos[0] - .2, pos[1] - .2], [pos[0] + .2, pos[1] - .2], [pos[0] + .2, pos[1] + .2], [pos[0] - .2, pos[1] + .2]],
+    });
+    const robotAgent: TrafficAgent = {
+      id: 'optimus-01', kind: 'robot', activity: 'idle', position: robotAt, yaw: 0,
+      footprint: [[robotAt[0] - .25, robotAt[1] - .25], [robotAt[0] + .25, robotAt[1] - .25], [robotAt[0] + .25, robotAt[1] + .25], [robotAt[0] - .25, robotAt[1] + .25]],
+    };
+    traffic.observe(0, [cookAgent(cookAt), robotAgent]);
+    traffic.plan('chef-line', cookAt, [1.5, 13.4]);
+    traffic.plan('optimus-01', robotAt, [6.2, 3.55]);
+    // Seed both into cook=yield, robot=yield -> mutual stop sets cook=make-way, robot=hold.
+    const tCook = (traffic as any).tracks.get('chef-line');
+    const tRob = (traffic as any).tracks.get('optimus-01');
+    tCook.plan = {...tCook.plan, state: 'yield', waitFor: 'optimus-01', route: [[7.4, 13.0]], facing: Math.PI};
+    tRob.plan = {...tRob.plan, state: 'yield', waitFor: 'chef-line', route: [[5.8, 13.0]]};
+    const bothPin = new Map<string, TrafficBlocker>([
+      ['chef-line', {fraction: 0, agents: ['optimus-01'], away: {'optimus-01': [1, 0]}}],
+      ['optimus-01', {fraction: 0, agents: ['chef-line'], away: {'chef-line': [-1, 0]}}],
+    ]);
+    traffic.observe(0.1, [cookAgent(cookAt), robotAgent], bothPin);
+    expect(traffic.current('chef-line')!.state).toBe('make-way');
+    expect(traffic.current('optimus-01')!.state).toBe('hold');
+    // Creep 2 mm while still blocked for > TRAFFIC_STALL_S without admitStaffRetreat:
+    // must NOT loop-reissue the same make-way direction; stalled() must hand off to separateWaitingPeer.
+    const creptCook = cookAgent([cookAt[0] + 0.002, cookAt[1]]);
+    for (let t = 0; t < TRAFFIC_STALL_S + 0.5; t += 0.2) {
+      traffic.observe(0.2, [creptCook, robotAgent], bothPin);
+    }
+    expect(traffic.current('chef-line')!.state).toBe('hold');
+    expect(traffic.current('optimus-01')!.state).toBe('make-way');
+
+    // Multi-entry same-owner resolution must retain the earliest-TOI bodyFixture.
+    const identityPose = {p: [0, 0, 0] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number]};
+    const mkContact = (fixture: string, toi: number, nx: number) => ({
+      a: {agent: 'chef-line', link: 'pinky_01_L', shape: 0},
+      b: {fixture, node: fixture, shape: 0},
+      toi, pass: 0, point: [0, 0, 0.8] as [number, number, number],
+      normal: [nx, 0, 0] as [number, number, number], gap_m: 0.0005,
+    });
+    const fakeRes = {
+      agents: new Map([
+        ['chef-line', {id: 'chef-line', fraction: 0, root: identityPose, links: {}, carried: {}, slide: [0, 0, 0] as [number, number, number], slid: false, contacts: [mkContact('fx_first', 0.1, 1)], touches: []}],
+        ['chef-line/sub', {id: 'chef-line/sub', fraction: 0.5, root: identityPose, links: {}, carried: {}, slide: [0, 0, 0] as [number, number, number], slid: false, contacts: [mkContact('fx_later', 0.6, -1)], touches: []}],
+      ]),
+      contacts: [],
+      stats: {staticSolids: 0, bodies: 0, staticPairs: 0, dynamicPairs: 0, gjkCalls: 0, events: 0, passes: 0, maxLinkRotation_rad: 0, ms: 0},
+    };
+    const merged = trafficBlockers(fakeRes).get('chef-line')!;
+    expect(merged.bodyFixture?.id).toBe('fx_first');
+    expect(merged.bodyFixture?.away).toEqual([1, 0]);
+  });
 });

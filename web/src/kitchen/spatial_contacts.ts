@@ -1803,6 +1803,12 @@ export class SpatialContactWorld {
     return {root: clonePose(a.committedRoot), links: Object.fromEntries([...a.committed].map(([k, v]) => [k, clonePose(v)]))};
   }
 
+  /** True when any vessel is currently attached to `id` as its carrier. */
+  hasCarriedVessel(id: string): boolean {
+    for (const v of this.agents.values()) if (v.carrier === id) return true;
+    return false;
+  }
+
   /**
    * How a named fixture holds up a vessel at `pose`: the vessel's world pose, as accepted (null: its committed pose).
    * The result comes from the actual solids, the vessel's own in its frame (as carried) and the fixture's as

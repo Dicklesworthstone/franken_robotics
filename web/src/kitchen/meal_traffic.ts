@@ -262,13 +262,15 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
   }
   const ownerOf = (id: string | undefined) => id === undefined ? undefined : carriers.get(id) ?? contactOwner(id);
   const sums = new Map<string, Map<string, FloorPoint>>();
+  const cargoTois = new Map<string, number>();
+  const bodyTois = new Map<string, number>();
   for (const [id, r] of resolution.agents) {
     const self = contactOwner(id);
     const prior = out.get(self);
     let cargoFixture = prior?.cargoFixture;
-    let firstFixtureToi = Infinity;
+    let firstFixtureToi = cargoTois.get(self) ?? Infinity;
     let bodyFixture = prior?.bodyFixture;
-    let firstBodyFixtureToi = Infinity;
+    let firstBodyFixtureToi = bodyTois.get(self) ?? Infinity;
     const agents = new Set(prior?.agents ?? []);
     const sum = sums.get(self) ?? new Map<string, FloorPoint>();
     sums.set(self, sum);
@@ -309,8 +311,8 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
       sum.set(owner, [acc[0] + s * c.normal[0], acc[1] + s * c.normal[1]]);
     }
     const blocker: TrafficBlocker = {fraction: Math.min(prior?.fraction ?? 1, r.fraction), agents: [...agents].sort()};
-    if (cargoFixture) blocker.cargoFixture = cargoFixture;
-    if (bodyFixture) blocker.bodyFixture = bodyFixture;
+    if (cargoFixture) { blocker.cargoFixture = cargoFixture; cargoTois.set(self, firstFixtureToi); }
+    if (bodyFixture) { blocker.bodyFixture = bodyFixture; bodyTois.set(self, firstBodyFixtureToi); }
     out.set(self, blocker);
   }
   for (const [self, b] of out) {
@@ -1180,6 +1182,10 @@ export class MealTraffic {
     const prevRev = cook.revision;
     const back = this.stepBack(cook, robot, away, true, true);
     if (!back) return;
+    if (heldRobotPinned && cook.plan?.state === "make-way" && cook.plan.route.length === 1 && back.length === 1 &&
+        Math.hypot(back[0]![0] - cook.plan.route[0]![0], back[0]![1] - cook.plan.route[0]![1]) < ARRIVE_M) {
+      return;
+    }
     this.setPlan(cook, "make-way", back, robot.agent.id, `back off stopped ${robot.agent.id}`, cook.agent.yaw);
     if (heldRobotPinned && cook.revision === prevRev) return;
     this.setPlan(robot, "hold", [robot.agent.position], cook.agent.id, `wait for ${cook.agent.id} to separate`, robot.agent.yaw);

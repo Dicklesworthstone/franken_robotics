@@ -2840,6 +2840,14 @@ test('pinned P95 planted-shoe retreat clears the held Optimus toe at 30 and 32 H
     }
     const afterBoard = crew.frames()[0]!.root;
     expect(Math.hypot(afterBoard.x - boardGoal[0], afterBoard.y - boardGoal[1])).toBeLessThan(distBefore - .5);
+
+    // Defensive check: fittedStaffRetreatClear refuses and keeps any attached world vessel intact.
+    contacts.world.registerAgent(vesselAgentDef('side-utensil', [.04, .04, .04]));
+    contacts.world.attachVessel('side-utensil', cook);
+    contacts.world.setAgentPose('side-utensil', {p: [afterBoard.x, afterBoard.y, 1.0], q: [0, 0, 0, 1]});
+    expect(contacts.world.hasCarriedVessel(cook)).toBe(true);
+    expect(fittedStaffRetreatClear(contacts.world, crew, cook, [afterBoard.x + .25, afterBoard.y], afterBoard.yaw, dt)).toBe(false);
+    expect(contacts.world.hasCarriedVessel(cook)).toBe(true);
   }
 }, 60000);
 

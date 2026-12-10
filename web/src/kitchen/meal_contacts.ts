@@ -658,7 +658,7 @@ export function fittedStaffRetreatClear(
   const probe = crew.cloneMember(staffId);
   if (!saved || !probe || !(dt > 0) || !Number.isFinite(dt) ||
       !Number.isFinite(facing) || !Number.isFinite(goal[0]) || !Number.isFinite(goal[1]) ||
-      probe.frames()[0]?.carried) return false;
+      probe.frames()[0]?.carried || world.hasCarriedVessel(staffId)) return false;
   const dispatched = probe.dispatch({
     staff_id: staffId,
     seq: probe.dispatchSeq(staffId) + 1,

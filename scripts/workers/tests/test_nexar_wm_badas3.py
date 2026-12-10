@@ -167,6 +167,35 @@ class Badas3WorkerTests(unittest.TestCase):
             "trajectory_xy": [6, 8, 2],
         })
 
+    def test_sensor_speed_conditions_native_trajectory_integration(self):
+        from badas3.modeling_badas3 import integrate_forward_stopping
+
+        rgb = np.zeros((4, 32, 32, 3), dtype=np.uint8)
+        name, digest = self._save_input("robot.npy", rgb)
+        base = {"schema": "frob.wm.ipc/1", "job": "infer", "job_id": "robot",
+                "inputs": [{"name": name, "blake3": digest}]}
+        video = self.session.handle({**base, "params": {}})
+        self.assertEqual(video["speed_source"], "head")
+        self.assertEqual(video["speed_mps"], video["speed_head_mps"])
+        controls = torch.tensor(video["trajectory_controls"])
+        self.assertEqual(tuple(controls.shape), (6, 8, 2))
+        for speed in (0, 0.875):
+            with self.subTest(speed=speed):
+                result = self.session.handle({**base, "params": {"sensor_speed_mps": speed}})
+                self.assertEqual(result["speed_source"], "sensor")
+                self.assertEqual(result["speed_mps"], speed)
+                self.assertEqual(result["speed_head_mps"], video["speed_head_mps"])
+                self.assertEqual(result["trajectory_controls"], video["trajectory_controls"])
+                self.assertEqual(result["collision_risk"], video["collision_risk"])
+                self.assertEqual(result["trajectory_dt_s"], 0.1)
+                expected = integrate_forward_stopping(controls, torch.full((6,), float(speed)), 0.1)
+                np.testing.assert_allclose(result["trajectory_xy"], expected.numpy(), rtol=1e-5, atol=1e-6)
+                self.assertNotEqual(result["trajectory_xy"], video["trajectory_xy"])
+        for invalid in (-1, None, True, "1.5", float("nan"), float("inf"), 1e39, 10**400):
+            with self.subTest(invalid=invalid), self.assertRaises(self.worker.WorkerError) as e:
+                self.session.handle({**base, "params": {"sensor_speed_mps": invalid}})
+            self.assertEqual(e.exception.status, "invalid-request")
+
     def test_infer_raw_rgb_and_preprocessed_taps_and_determinism(self):
         rng = np.random.default_rng(12)
         rgb = rng.integers(0, 256, size=(4, 48, 64, 3), dtype=np.uint8)
@@ -660,6 +689,23 @@ class Badas3WorkerTests(unittest.TestCase):
             for out_entry in inf_resp["outputs"]:
                 arr = np.load(self.scratch / out_entry["name"], allow_pickle=False)
                 self.assertEqual(arr.shape, (1, 1408))
+
+            _send_frame(proc.stdin, {
+                "schema": "frob.wm.ipc/1", "job": "infer", "job_id": "live-robot",
+                "inputs": [{"name": x_name, "blake3": x_b3}],
+                "params": {"seed": 42, "sensor_speed_mps": 0.375},
+            })
+            sensor = _recv_frame(proc.stdout)
+            self.assertEqual(sensor["status"], "ok", sensor.get("error"))
+            self.assertEqual((inf_resp["speed_source"], sensor["speed_source"]), ("head", "sensor"))
+            self.assertEqual(sensor["speed_mps"], 0.375)
+            self.assertEqual(sensor["speed_head_mps"], inf_resp["speed_mps"])
+            controls = np.array(sensor["trajectory_controls"])
+            self.assertEqual(controls.shape, (6, 64, 2))
+            self.assertTrue(np.isfinite(controls).all())
+            self.assertEqual(sensor["trajectory_controls"], inf_resp["trajectory_controls"])
+            self.assertNotEqual(sensor["trajectory_xy"], inf_resp["trajectory_xy"])
+            self.assertEqual(sensor["trajectory_best_xy"], sensor["trajectory_xy"][sensor["trajectory_best_mode"]])
 
             _send_frame(proc.stdin, {
                 "schema": "frob.wm.ipc/1", "job": "shutdown", "job_id": "live-stop", "inputs": [], "params": {},

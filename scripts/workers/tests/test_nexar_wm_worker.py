@@ -65,8 +65,9 @@ class WorkerTensorTransferTests(unittest.TestCase):
                     "u": axis, "v": axis, "anchor": np.zeros(2), "alpha": 0.5,
                 })
                 self.assertEqual((edited.dtype, edited.device), (activation.dtype, activation.device))
-                np.testing.assert_array_equal(worker._tensor_to_finite_list(edited), [[0.75, -2.0]])
-                np.testing.assert_array_equal(worker._tensor_to_finite_list(activation), [[1.5, -2.0]])
+                for tensor, expected in [(edited, [[0.75, -2.0]]), (activation, [[1.5, -2.0]])]:
+                    recovered = worker._head_array({"pose": tensor}, {"name": "pose", "output_shape": [1, 2]})
+                    np.testing.assert_array_equal(recovered, expected)
 
 
 class WorkerFileDigestTests(unittest.TestCase):

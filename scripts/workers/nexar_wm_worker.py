@@ -19,6 +19,9 @@ the worker accepts describe/infer/infer-edit/shutdown jobs until shutdown or cle
 use scratch-relative input names and BLAKE3 digests, never request-supplied host
 paths. Synthetic mode hashes with the checked-in, pure-stdlib BLAKE3 implementation.
 Live jobs can accelerate the same digest with the optional in-process blake3 package.
+BADAS3 accepts an optional sensor_speed_mps at the final exposure of a video window.
+Its response names the speed source and includes all native trajectory_controls,
+ordered [longitudinal acceleration in m/s², curvature in 1/m] at trajectory_dt_s.
 """
 
 import argparse
@@ -46,6 +49,7 @@ MAX_ARRAY_BYTES = 256 * 1024 * 1024
 MAX_NPY_HEADER_BYTES = 64 * 1024
 MAX_DECLARED_HEADS = 256
 MAX_TAP_OUTPUT_DEPTH = 16
+MAX_FLOAT32 = float.fromhex("0x1.fffffep127")
 HEAD_KINDS = frozenset(("speed", "ego-path", "collision-risk", "trajectories", "action", "other"))
 DEFAULT_OUTPUT_QUOTA_BYTES = 512 * 1024 * 1024
 MAX_OUTPUT_QUOTA_BYTES = 16 * 1024 * 1024 * 1024
@@ -115,6 +119,15 @@ def _u64(value) -> int:
     if type(value) is not int or not 0 <= value < 2**64:
         raise WorkerError("invalid-request", "expected an unsigned 64-bit integer")
     return value
+
+
+def _sensor_speed_mps(request: dict):
+    if "sensor_speed_mps" not in request:
+        return None
+    value = request["sensor_speed_mps"]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= MAX_FLOAT32:
+        raise WorkerError("invalid-request", "sensor_speed_mps must be a finite nonnegative float32 speed")
+    return float(value)
 
 
 def _unique_object(pairs) -> dict:
@@ -207,6 +220,8 @@ def read_npy_bytes_digest(path: str) -> bytes:
 
 
 def run_synthetic(req: dict, latent_dim: int, *, frames_digest=None, output_names=None) -> dict:
+    if "sensor_speed_mps" in req:
+        raise WorkerError("invalid-request", "sensor_speed_mps requires BADAS3")
     frames_path = req["frames_npy"]
     out_dir = req["out_dir"]
     seed = int(req.get("seed", 0))
@@ -465,7 +480,9 @@ def _extract_badas3_outputs(outputs, heads):
         else:
             arrays[name] = _head_array(outputs, head)
     pose_arr, traj_arr = arrays["pose_xy"], arrays["trajectory_xy"]
+    controls = _head_array(outputs, {"name": "trajectory_controls", "output_shape": [1, *traj_arr.shape]})[0]
     speed_mps = float(arrays["speed_mps"].item())
+    speed_head_mps = float(_head_array(outputs, {"name": "speed_head_mps", "output_shape": [1]}).item())
     risk_prob = float(arrays["risk_prob"].item())
     risk_logit = float(_head_array(outputs, {"name": "risk_logit", "output_shape": [1]}).item())
     logits_arr = _head_array(outputs, {"name": "trajectory_logits", "output_shape": [1, traj_arr.shape[0]]})[0]
@@ -475,10 +492,12 @@ def _extract_badas3_outputs(outputs, heads):
     best_idx = int(np.argmax(logits_arr))
     return {
         "speed_mps": speed_mps,
+        "speed_head_mps": speed_head_mps,
         "collision_risk": risk_prob,
         "risk_logit": risk_logit,
         "pose_xy": pose_arr.tolist(),
         "trajectory_xy": traj_arr.tolist(),
+        "trajectory_controls": controls.tolist(),
         "trajectory_logits": logits_arr.tolist(),
         "trajectory_mode_probs": probs_arr.tolist(),
         "trajectory_best_mode": best_idx,
@@ -996,6 +1015,9 @@ def run_nexar_hf(
     resolved_device = _resolve_device(device)
 
     badas3_input = _is_badas3_model(model) if model is not None else _is_badas3_dir(model_dir)
+    sensor_speed = _sensor_speed_mps(req)
+    if sensor_speed is not None and not badas3_input:
+        raise WorkerError("invalid-request", "sensor_speed_mps requires BADAS3")
     if frames is None:
         if badas3_input:
             # BADAS 3.0 accepts integer or float RGB pixels; its processor validates them.
@@ -1115,13 +1137,19 @@ def run_nexar_hf(
         if is_badas3:
             x = _prepare_badas3_tensor(frames, model.config, model_device)
             dev_type = torch.device(model_device).type
+            speed_inputs = {"speed_source": "head"}
+            if sensor_speed is not None:
+                speed_inputs = {
+                    "speed_source": "sensor",
+                    "speed_mps": torch.tensor([sensor_speed], dtype=torch.float32, device=model_device),
+                }
             with torch.no_grad():
                 if dev_type in ("cuda", "mps"):
                     with torch.autocast(device_type=dev_type, dtype=torch.bfloat16):
                         tokens = model.encode(x)
-                    outputs = model.from_tokens(tokens.float())
+                    outputs = model.from_tokens(tokens.float(), **speed_inputs)
                 else:
-                    outputs = model(pixel_values_videos=x)
+                    outputs = model(pixel_values_videos=x, **speed_inputs)
         else:
             x = torch.from_numpy(frames).to(model_device)
             with torch.no_grad():
@@ -1149,7 +1177,8 @@ def run_nexar_hf(
             tap_layers, captured, extra["speed_mps"], extra["collision_risk"],
         )
         result.update(extra)
-        result.update(speed_mps=speed_mps, collision_risk=collision_risk)
+        result.update(speed_mps=speed_mps, collision_risk=collision_risk,
+                      speed_source=speed_inputs["speed_source"], trajectory_dt_s=float(model.config.dt))
     elif heads is None:
         if declarations:
             scalars = {
@@ -1456,13 +1485,14 @@ class WorkerSession:
 
         allowed_params = {"seed", "tap_layers", "init", "init_seed", "pool_tokens"}
         if self.mode == "nexar-hf":
-            allowed_params.add("head_sidecars")
+            allowed_params.update(("head_sidecars", "sensor_speed_mps"))
         if job == "infer-edit":
             if self.mode == "synthetic":
                 raise WorkerError("unsupported-job", "synthetic backend has no writable taps")
             allowed_params.update(("tap", "alpha", "edit"))
         if set(params) - allowed_params:
             raise WorkerError("invalid-request", "unknown inference parameter")
+        sensor_speed = _sensor_speed_mps(params)
         seed = _u64(params.get("seed", 0))
         init_seed = _u64(params.get("init_seed", 0))
         init = params.get("init", "pretrained")
@@ -1550,6 +1580,8 @@ class WorkerSession:
             "frames_npy": str(self.scratch_dir / input_name),
             "out_dir": str(self.scratch_dir), "seed": seed, "tap_layers": layers,
         }
+        if sensor_speed is not None:
+            legacy_request["sensor_speed_mps"] = sensor_speed
         model, heads, head_output_names = None, None, {}
         if self.mode != "synthetic":
             with redirect_stdout(sys.stderr):

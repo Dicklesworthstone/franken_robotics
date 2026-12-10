@@ -193,6 +193,48 @@ test("an empty board carrier has a checked turning aisle and leaves an occupied 
   }
 }, 45000);
 
+for (const hz of [30, 32]) test(`an idle cook plants clear of the pasta burner and can leave for the basket at ${hz} Hz`, async () => {
+  const dir = new URL("../static/kitchen/", import.meta.url), file = (name: string) => Bun.file(new URL(name, dir));
+  thermal.initSync({module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures), loader = new GLTFLoader();
+  const props = await MealProps.load(stations, async name => (await loader.parseAsync(await file("meal/"+name+".glb").arrayBuffer(), "")).scene);
+  const rigs = parseStaffManifest(await file("staff/staff_rig_manifest.json").json());
+  const scene = new Scene(), contacts = new ServiceContacts(await fittedKitchen()), cad = new KitchenCadFleet();
+  const fleet = new CommissaryFleetController(room, "service"), id = "chef-line";
+  const cell = new MealWorkcell({scene, controller:fleet, manifest:model, cadFleet:cad, contacts}, stations, rigs, lab, props);
+  cell.start("human", "minestrone");
+  try {
+    const crew = cell["crew"], packet = fleet.snapshot(), dt = 1/hz;
+    for (const who of crew.ids()) crew.release(who);
+    // Ladle release and the next waiting spot in the cold four-robot shift.
+    const at = {x:13.58173916, y:9.53637529, yaw:0}, waiting: FloorPoint = [14.04630566, 8.72575398];
+    cell["waiting"].set(id, waiting);
+    crew.dispatch({staff_id:id, seq:++cell["commandSeq"], preset:"p95", at, goal:{x:waiting[0],y:waiting[1]}, activity:"walk"});
+    const step = () => {
+      contacts.resolve(cad,packet,packet,crew.propose(dt),()=>{},[],new Map(),dt,[],undefined,
+        {pose:(who,f)=>crew.previewFraction(who,f),physical:()=>[]});
+      const resolved = contacts.last!.agents.get(id)!;
+      crew.commitFraction(id,resolved.fraction);
+      cell["people"] = crew.frames();
+      return resolved;
+    };
+    for (let i=0; i<4*hz; i++) step();
+    const blocked = step();
+    expect(blocked.fraction).toBe(0);
+    expect(blocked.contacts.some(c => c.b.node === "fx_range_6b_2_burner_knobs" && c.gap_m >= 0)).toBe(true);
+    const stopped = cell["people"][0]!.root;
+    cell["direct"](cell["workers"](packet)[0]!, undefined);
+    expect(cell["waiting"].get(id)).toEqual([stopped.x, stopped.y]);
+    for (let i=0; i<hz; i++) expect(step().fraction).toBe(1);
+    expect(cell["people"][0]!.phase).toBe("standing");
+    const goal = {x:13.35228,y:8.89440,yaw:0};
+    crew.dispatch({staff_id:id,seq:++cell["commandSeq"],activity:"prep",gesture:"touch",free_hand:"tuck",goal});
+    for (let i=0; i<5*hz; i++) step();
+    const end = cell["people"][0]!.root;
+    expect(Math.hypot(end.x-goal.x,end.y-goal.y)).toBeLessThan(.026);
+  } finally { cell.dispose(); }
+}, 45_000);
+
 for (const hz of [30, 32]) test(`the cook backs the empty hand clear of the fixed basket rest before turning to the soup ladle at ${hz} Hz`, async () => {
   const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
   const file = (name: string) => Bun.file(new URL(name, directory));

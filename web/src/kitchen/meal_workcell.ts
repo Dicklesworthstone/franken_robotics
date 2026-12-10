@@ -1435,6 +1435,20 @@ export class MealWorkcell {
     }
     const parked = !assignment && !this.yieldBays.has(worker.id)
       ? this.waiting.get(worker.id) : undefined;
+    const cook = worker.role === "cook" ? this.people.find((p) => p.staff_id === worker.id) : undefined;
+    if (parked && cook?.phase === "walking" && !cook.carried && !this.traffic?.current(worker.id)?.waitFor) {
+      const remaining = Math.hypot(parked[0] - cook.root.x, parked[1] - cook.root.y);
+      const prior = this.contacts.last?.agents.get(worker.id);
+      // A waiting spot can be close enough for the feet but too close for the swinging hand.
+      // Plant at the last accepted pose instead of walking the glove farther into the fixture.
+      if (remaining > SEPARATION_DOCK_M && remaining < this.crew.rig(cook.preset).profile.hand &&
+          prior?.fraction === 0 && !Object.keys(prior.carried).length && prior.contacts.some(c =>
+            !c.compliant && c.a.agent === worker.id && c.b.fixture?.startsWith("fx_") &&
+            handModel(cook.preset).bones.some(bone => bone.name === c.a.link))) {
+        this.waiting.set(worker.id, [...worker.position]);
+        this.routes.delete(worker.id);
+      }
+    }
     // If a yielding cook is still touching the parked G1, walk it out of the hot-line approach.
     if (parked && worker.archetype === "g1" && ctrl.isTaskDocked(worker.id) && this.people.some(cook => {
       const plan = this.traffic?.current(cook.staff_id), stopped = this.contacts.last?.agents.get(cook.staff_id);
@@ -1466,7 +1480,6 @@ export class MealWorkcell {
     const priorDock = this.docks.get(worker.id);
     const near = assignment && priorDock &&
       Math.hypot(worker.position[0] - priorDock[0], worker.position[1] - priorDock[1]) < 0.10;
-    const cook = worker.role === "cook" ? this.people.find((p) => p.staff_id === worker.id) : undefined;
     const washedPanPickup = cook && assignment?.id === "board" && this.sinkPickup(assignment);
     const loadMotion = this.withdrawals.get(worker.id);
     const pastaHotel = worker.archetype === "optimus" && assignment?.id === "pasta-pass";

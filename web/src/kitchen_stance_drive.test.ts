@@ -145,6 +145,71 @@ test.each([30, 32])("Optimus carries the tray through a simultaneous sidestep an
   rig.dispose();
 });
 
+test("the loaded Optimus keeps toe clearance in mid-swing before selecting its landing", () => {
+  // Kitchen camera frame 1781. The original swing retained 141.639 mm between
+  // the left toe and right ankle. An early landing correction used 23 mm of
+  // that space before a traction clip and eventually wedged the loaded legs.
+  const rig = humanoidRig("optimus");
+  const previous: LegSample = {x:7.164084803,y:12.312691962,z:-.000352400,yaw:1.317835809,
+    roll:.000523741,pitch:-.000410009,time:63.148418493,blend:1,brace:0,angles:{
+      "left.hip.yaw":.06624001, "left.hip.roll":.00113930, "left.hip.pitch":.02426809,
+      "left.knee":-.55256098, "left.ankle.pitch":.52839173, "left.ankle.roll":-.00112057,
+      "right.hip.yaw":-.14754221, "right.hip.roll":-.13503885, "right.hip.pitch":.59788975,
+      "right.knee":-.65663793, "right.ankle.pitch":.10980621, "right.ankle.roll":.07258402,
+    }};
+  const next: LegSample = {x:7.161680185,y:12.320235110,z:-.000347839,yaw:1.322587494,
+    roll:-.000979298,pitch:.000081401,time:63.204958557,blend:1,brace:0};
+  next.angles = driveStance("optimus", previous, next, 1 / 30, false);
+  const before = rig.pose(previous, 1781), after = rig.pose(next, 1782);
+  expect(after.gap("left.toe", 0, "right.ankle.roll", 0)).toBeGreaterThan(.14);
+  expect(rig.sweep(before, after).fraction).toBe(1);
+  rig.dispose();
+});
+
+test("the loaded Optimus plants its trailing right shoe before the cooler aisle turn consumes its hip roll", () => {
+  const rig = humanoidRig("optimus");
+  // Accepted production packets 1803–1814, in kitchen x, y, height, yaw, roll, pitch, and gait seconds.
+  // Tick 1803 is the last airborne frame on which the trailing foot can change its landing.
+  const packets = [
+    [7.151443787,12.482081597,-.000317166,1.338210137,-.001813048,.000385371,64.331831882],
+    [7.148901425,12.489586801,-.000302731,1.339346330,-.002163670,.000603852,64.383662678],
+    [7.146351166,12.497089443,-.000286554,1.340322684,-.002307485,.000734461,64.435285279],
+    [7.148944685,12.505634867,-.000289289,1.321194868,.000556446,-.000461115,64.478346943],
+    [7.147803009,12.514250111,-.000306334,1.319746566,.000298062,-.000751706,64.530022270],
+    [7.145396252,12.521799004,-.000310809,1.321716108,-.000412915,-.000217673,64.582938523],
+    [7.142975603,12.529343753,-.000305449,1.323450194,-.000897451,.000174310,64.635548089],
+    [7.140544618,12.536885832,-.000294542,1.324503862,-.001197566,.000447411,64.687271394],
+    [7.138106284,12.544425639,-.000281030,1.325406728,-.001352876,.000623902,64.738798276],
+    [7.135661682,12.551963495,-.000266855,1.326172564,-.001398693,.000723571,64.790146672],
+    [7.134743245,12.558984177,-.000252173,1.343011215,-.000447863,.000823818,64.842480907],
+    [7.134392415,12.565857162,-.000237621,1.358255479,.000581115,.000849493,64.884435913],
+  ] as const;
+  const sample = ([x,y,z,yaw,roll,pitch,time]: typeof packets[number]): LegSample =>
+    ({x,y,z,yaw,roll,pitch,time,blend:1,brace:0});
+  let previous = sample(packets[0]);
+  previous.angles = {
+    "left.hip.yaw":-.13086764, "left.hip.roll":-.16464965, "left.hip.pitch":.00701971,
+    "left.knee":-.40826996, "left.ankle.pitch":.40101393, "left.ankle.roll":.16458384,
+    "right.hip.yaw":-.00230996, "right.hip.roll":-.13783316, "right.hip.pitch":.37856172,
+    "right.knee":-.60847262, "right.ankle.pitch":.24798301, "right.ankle.roll":.13785383,
+  };
+  let last = rig.pose(previous, 1803).soles;
+  for (let i = 1; i < packets.length; i++) {
+    const tick = 1803 + i, next = sample(packets[i]!);
+    // Measured native traction clips on 1806 and 1807 precede the dry single support.
+    next.angles = driveStance("optimus", previous, next, 1 / 30, tick === 1806 || tick === 1807);
+    const current = rig.pose(next, tick).soles;
+    if (tick >= 1809) {
+      expect(current.left.floorGapM).toBeGreaterThan(.003);
+      expect(Math.abs(current.right.floorGapM)).toBeLessThan(FLOOR_TOLERANCE_M);
+      expect(Math.abs(current.right.stanceTravelM! - last.right.stanceTravelM!)).toBeLessThan(FLOOR_TOLERANCE_M);
+    }
+    previous = next;
+    last = current;
+  }
+  rig.dispose();
+});
+
 test("Optimus keeps its articulated shoe on the slab when a loaded reverse step clips traction", () => {
   const rig = humanoidRig("optimus"), dt = 1 / 30;
   // Accepted carrier motors and pelvis at tick 387. The reverse-to-turn command at 388

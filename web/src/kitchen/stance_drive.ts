@@ -2,7 +2,7 @@ import {Euler, MathUtils, Quaternion, Vector3} from "three";
 import {foot, makers, type Axis, type Body, type Link, type Step, type MotorAngles} from "../figures/bodies";
 import {ownPlace} from "../figures/envelope";
 import {G1_GAIT, g1Legs, solve6} from "../figures/g1";
-import {OPTIMUS_GAIT} from "../figures/optimus";
+import {OPTIMUS_GAIT, OPTIMUS_LATERAL_STANCE_M} from "../figures/optimus";
 import {meshesReady, solid} from "../figures/three-kit";
 import {SOLE_FLOOR_MARGIN_M} from "./sole_contact";
 import {bodyLinkShapes, rigidLinkClearance, solidGap, type RigidPose, type SolidShape} from "./spatial_contacts";
@@ -485,9 +485,21 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
         // A sidestep can leave the planted ankle off its nominal track. Keep
         // this phase's gait width between the swing target and that actual ankle.
         const outward = side === 0 ? -1 : 1, other = chains[1 - side]!;
-        const support = forward(other, from, angles(other, previous), frame()).p.dot(lateral);
+        const supportPose = forward(other, from, angles(other, previous), frame());
+        const support = supportPose.p.dot(lateral);
         const nominalSupport = forward(other, to, angles(other, next, true), frame()).p.dot(lateral);
         const width = outward * (track - nominalSupport);
+        const steeredTrack = goal.p.dot(lateral);
+        let shortfall = 0;
+        if (kind === "optimus" && outward * left > 0 && Math.floor(u) !== Math.floor(prior)) {
+          // As the body moves away from the trailing hip, the planted ankle must
+          // cover the next stance's lateral displacement within its roll stop.
+          // The chord of the remaining hip rotation bounds that ankle travel.
+          const hipRoll = chain[1]!, rollStop = hipRoll.band[side === 0 ? 1 : 0];
+          const remainingTravel = 2 * hipRoll.origin.distanceTo(planted.p) * Math.sin(Math.abs(old[1]! - rollStop) / 2);
+          const stanceTravel = Math.min(OPTIMUS_LATERAL_STANCE_M, Math.abs(left / clock) * gait.period * gait.duty);
+          shortfall = stanceTravel - remainingTravel;
+        }
         const missing = Math.max(outward * track, outward * support + width) - outward * goal.p.dot(lateral);
         if (missing > 0) goal.p.addScaledVector(lateral, outward * missing);
         if (kind === "g1") {
@@ -515,6 +527,16 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
           if (outward * turn > 0) turn = 0;
         }
         goal.q.premultiply(rotation.setFromAxisAngle(up, turn));
+        if (shortfall > 0 && surfaces) {
+          // The trailing shoe must follow the chassis across the aisle before it
+          // lands. Forcing it to the nominal outboard track consumes the stance
+          // hip's roll travel. Keep real shoe clearance at the steered touchdown.
+          const outside = shoeSupport(surfaces[1 - side]!, supportPose, previous, lateral, outward);
+          const inside = shoeSupport(surfaces[side]!, goal, next, lateral, -outward);
+          const clearance = outward * inside.sub(outside).dot(lateral);
+          const correction = Math.min(shortfall, clearance - SOLE_FLOOR_MARGIN_M, outward * (goal.p.dot(lateral) - steeredTrack));
+          if (correction > 0) goal.p.addScaledVector(lateral, -outward * correction);
+        }
       } else goal.q.copy(nominalQ);
       motor = reach(chain, to, goal, old, nominal, dt, kind === "g1");
       if (kind === "g1" && pivot) {

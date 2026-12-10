@@ -156,7 +156,7 @@ export class GraspContacts {
     return this.handles.get(prop) ?? [];
   }
 
-  /** The index and thumb must meet opposite sides of the same solid bar at the last accepted pose. */
+  /** Both working digits or jaw pads must meet opposite sides of the same solid bar at the last accepted pose. */
   opposedPinch(worker: string, prop: string, fleet: GraspFleet): boolean {
     return this.pinchWitnesses(worker, prop, fleet, GRASP_SURFACE_TOLERANCE_M) !== null;
   }
@@ -165,15 +165,18 @@ export class GraspContacts {
   pinchWitnesses(worker: string, prop: string, fleet: GraspFleet, withinM: number): {index: ContactPoint; thumb: ContactPoint} | null {
     if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return null;
     const hand = this.hand(worker, fleet, prop);
-    if (hand.kind !== "optimus" && !(hand.kind === "staff" && isCookPinchTray(prop))) return null;
+    if (hand.kind !== "quad-arm" && hand.kind !== "optimus" && !(hand.kind === "staff" && isCookPinchTray(prop))) return null;
     const handle = this.handleOf(prop, hand.kind);
     if (!handle.length) return null;
     const contacts = (links: readonly string[]) => hand.selectors.filter(s => typeof s.link === "string" && links.includes(s.link))
       .flatMap(pad => this.world.gapsBetween(pad, {agent:prop,shape:handle}, withinM))
       .filter(c => c.gap_m >= -this.give-GRASP_SURFACE_TOLERANCE_M);
-    const staff=hand.kind==="staff";
-    const thumbs = contacts(staff ? workingThumb : [hand.side+".hand.thumb.ip"]);
-    for (const index of contacts(staff ? workingIndex : [hand.side+".hand.index.pip"])) {
+    const thumbLinks = hand.kind === "staff" ? workingThumb
+      : [hand.kind === "quad-arm" ? QUAD_ARM.movingPad : hand.side + ".hand.thumb.ip"];
+    const indexLinks = hand.kind === "staff" ? workingIndex
+      : [hand.kind === "quad-arm" ? QUAD_ARM.fixedPad : hand.side + ".hand.index.pip"];
+    const thumbs = contacts(thumbLinks);
+    for (const index of contacts(indexLinks)) {
       const thumb = thumbs.find(t => t.b.shape === index.b.shape &&
         t.normal[0] * index.normal[0] + t.normal[1] * index.normal[1] + t.normal[2] * index.normal[2] < -0.5);
       if (thumb) return {index, thumb};

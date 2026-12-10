@@ -371,7 +371,7 @@ test("the actual Optimus index lifts the registered rinse paddle against its spr
   rinse.reset();
 });
 
-async function fittedWorkcell(openCooler = false) {
+async function fittedWorkcell(cooler: boolean | "cold-start" = false) {
   thermal.initSync({module: await asset("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
   let lab = measureKitchenLab(thermal);
   const stations = mealStations(scene.fixtures);
@@ -385,22 +385,86 @@ async function fittedWorkcell(openCooler = false) {
   const controller = new CommissaryFleetController(map, "service"), cadFleet = new KitchenCadFleet();
   room.add(cadFleet.group);
   let movers: MovingFixtures | undefined;
-  if (openCooler) {
-    const {createKitchenMovers} = await import(new URL("../static/kitchen/kitchen_scene.mjs", import.meta.url).href);
+  let equipment: Group | undefined;
+  if (cooler) {
+    const {createKitchenMovers, addRichKitchenProps} = await import(new URL("../static/kitchen/kitchen_scene.mjs", import.meta.url).href);
     const cold = await import(new URL("../static/kitchen/twin/frob_kitchen_cold.js", import.meta.url).href);
     const range = await import(new URL("../static/kitchen/twin/frob_kitchen_twin.js", import.meta.url).href);
     cold.initSync({module: await asset("twin/frob_kitchen_cold_bg.wasm").arrayBuffer()});
     range.initSync({module: await asset("twin/frob_kitchen_twin_bg.wasm").arrayBuffer()});
     lab = withColdChain(withRangeBurners(lab, range), cold);
     const doors: MovingFixtures = createKitchenMovers(fixtures, scene);
-    const empty = controller.snapshot();
-    for (let i = 0; i < 180; i++) doors.updateHazards(empty, 1 / 30, ["walkin_door"]);
+    if (cooler === "cold-start") {
+      room.add(doors.rack);
+      const shell = scene.room_shell;
+      equipment = addRichKitchenProps(room, shell.width_m, shell.depth_m, shell.ceiling_height_m);
+    } else {
+      const empty = controller.snapshot();
+      for (let i = 0; i < 180; i++) doors.updateHazards(empty, 1 / 30, ["walkin_door"]);
+    }
     movers = doors;
   }
-  const contacts = new ServiceContacts(fixtures, movers, undefined, openCooler ? scene.fixtures : undefined);
+  const contacts = new ServiceContacts(fixtures, movers, equipment, cooler ? scene.fixtures : undefined);
   const cell = new MealWorkcell({scene: room, manifest: scene, controller, cadFleet, contacts}, stations, people, lab, localProps);
   return {lab, stations, controller, cadFleet, contacts, cell, localProps};
 }
+
+test("a single pad on the cooler bar yields to the cook after a sustained hard shoulder stop", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "one-cook-supply", "minestrone");
+  cell.start(batch.mode, batch.menu, batch);
+  controller.removeRobot("optimus-01");
+  const dog = "quad-arm-01", cook = "chef-prep", tray = localProps.cargo.get("produce")!;
+  const origin = tray.getWorldPosition(new Vector3()), at = new Vector3();
+  let packet = controller.snapshot(), padStops = 0, selfStops = 0, held = 0, opposed = 0, travelled = 0;
+  let dogCleared = false;
+  const handle = () => contacts.grasp.handleOf("produce", "quad-arm");
+  for (let tick = 0; tick < 165 / STEP_S; tick++) {
+    cell.beforeStep(STEP_S, packet);
+    packet = controller.step(STEP_S, idleCamera);
+    cell.afterStep(packet);
+    if (tick % 30 === 0) cell.advanceCooking();
+    const agents = contacts.last?.agents, motion = agents?.get(dog);
+    if (!motion) throw new Error("The cold shift lost the arm-dog's accepted contact frame");
+    if (!batch.pickupHandoffs.length && motion.fraction < .02) {
+      if (motion.contacts.some(c => c.a.link === QUAD_ARM.fixedPad && c.compliant &&
+          c.b.fixture === "vessel:produce" && handle().includes(c.b.shape!))) {
+        const far = contacts.world.gapsBetween({agent: dog, link: QUAD_ARM.movingPad}, {agent: "produce", shape: handle()}, .06)[0];
+        if (far && far.gap_m > .02) {
+          expect(contacts.grasp.opposedPinch(dog, "produce", cadFleet)).toBe(false);
+          padStops++;
+        }
+      }
+      if (motion.contacts.some(c => c.a.link === "arm.shoulder.pitch" && c.b.agent === dog &&
+          c.b.link === "arm.shoulder.yaw")) selfStops++;
+    }
+    if (batch.pickupHandoffs.length && !dogCleared && !cell["releasing"].has(dog)) {
+      expect(batch.lots.produce).toMatchObject({at: "cooler", holder: null});
+      expect(contacts.world.gapsBetween({agent: dog}, {agent: "produce"}, .055)).toHaveLength(0);
+      dogCleared = true;
+    }
+    if (agents?.get(cook)?.carried.produce) {
+      expect(batch.lots.produce).toMatchObject({holder: cook});
+      held++;
+      if (contacts.grasp.opposedPinch(cook, "produce", cadFleet)) opposed++;
+      travelled = Math.max(travelled, origin.distanceTo(tray.getWorldPosition(at)));
+    }
+    if (batch.completed.has("produce") && !cell["releasing"].has(cook)) break;
+  }
+  expect(padStops).toBeGreaterThan(30);
+  expect(selfStops * STEP_S).toBeGreaterThanOrEqual(8);
+  expect(dogCleared).toBe(true);
+  expect(batch.pickupHandoffs).toEqual([expect.objectContaining({job: "produce", worker: dog})]);
+  expect(held).toBeGreaterThan(30);
+  expect(opposed).toBe(held);
+  expect(travelled).toBeGreaterThan(10);
+  expect(batch.history).toContainEqual(expect.objectContaining({id: "produce", worker: cook}));
+  expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
+  const sinkFixture = stations.sink.fixture;
+  expect(contacts.world.restingSupport("produce", null, "fx_" + sinkFixture.replaceAll("-", "_"), .002, .88)).toBeTruthy();
+  cell.dispose();
+}, 120_000);
 
 test("the wet Optimus hand releases the sink while a distant arm-dog takes a fast stride", async () => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
@@ -1800,7 +1864,8 @@ function rig(enforce: boolean) {
     cad.readToolFrame(id, at, new Quaternion());
     return at;
   };
-  return { world, grasp, id, root, grip, handles, reach, step, hold, audit, tool };
+  return { world, grasp, id, root, grip, handles, reach, step, hold, audit, tool,
+    pinch: () => grasp.pinchWitnesses(id, "base", cad, GRASP_SURFACE_TOLERANCE_M) };
 }
 
 /** Close the open jaw on the bar it was placed around; the steps it took. */
@@ -1858,6 +1923,10 @@ function bounded(r: ReturnType<typeof rig>, steps: AgentResolution[]) {
 test("the real quad-arm closes its rubber pads on the measured bar by at most their give", () => {
   const r = rig(true);
   const steps = closeOnBar(r);
+  const pinch = r.pinch();
+  expect(pinch?.index.a.link).toBe(QUAD_ARM.fixedPad);
+  expect(pinch?.thumb.a.link).toBe(QUAD_ARM.movingPad);
+  expect(pinch?.index.b.shape).toBe(pinch?.thumb.b.shape);
   // The open jaw goes around the bar; its fixed finger, 20 mm past the pads, is stopped at the tray's wall short of
   // the anchor, and the pads close on the bar from there.
   const seen = bounded(r, steps);

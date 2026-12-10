@@ -225,7 +225,7 @@ export class MealWorkcell {
   private yieldBays = new Map<string, FloorPoint>();
   private ready = new Map<string, boolean>();
   private blockedPickups = new Map<string, {
-    job: string; fixture: string; seconds: number; hand: Vector3; base: FloorPoint; selfStop?: string;
+    job: string; fixture: string; seconds: number; hand: Vector3; base: FloorPoint; selfStop?: string; unopposedPad?: boolean;
   }>();
   private claimedTarget = new Map<string, Vector3>();
   private handStages = new Map<
@@ -276,6 +276,7 @@ export class MealWorkcell {
       rackPassage?: [FloorPoint, FloorPoint];
       clearOfStation?: boolean;
       blockedByOwnArm?: boolean;
+      unopposedPad?: boolean;
       clearFinger?: Vector3;
       leftTarget?: Vector3;
       wristAtRelease?: Quaternion;
@@ -2319,6 +2320,9 @@ export class MealWorkcell {
         Math.hypot(robot.goal_pos_m[0] - dock[0], robot.goal_pos_m[1] - dock[1]) < 1e-5 &&
         Math.hypot(pose.x - dock[0], pose.y - dock[1]) < .11 && robot.velocity.speed_mps < .025 &&
         Math.abs(robot.velocity.angular_rps[2]) < .055 && this.at.distanceTo(target) < .24;
+      const prior = this.blockedPickups.get(id);
+      const stationary = prior?.job === a.id && prior.hand.distanceTo(this.at) < .01 &&
+        Math.hypot(pose.x - prior.base[0], pose.y - prior.base[1]) < .01;
       const strike = resolved.contacts.find(c => {
           if (c.a.agent !== id || c.compliant) return false;
           if (c.b.fixture) return c.b.fixture !== "vessel:" + cargo &&
@@ -2328,20 +2332,27 @@ export class MealWorkcell {
               /shoulder|upper[._]arm|elbow|forearm|wrist|hand|finger|gripper|jaw/i.test(link ?? ""));
       });
       if (!strike) {
+        // The first contact can alternate between a stopped joint and its loaded
+        // pad. Preserve accumulated hard-stop time through those stationary
+        // ticks, without counting any time spent making a compliant contact.
+        if (atFinalReach && stationary && workToolForArchetype(robot.archetype_id) === "pinch" &&
+            resolved.contacts.some(c => c.compliant &&
+            c.a.agent === id && c.b.fixture === "vessel:" + cargo) &&
+            !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet)) {
+          prior.unopposedPad = true;
+          continue;
+        }
         this.blockedPickups.delete(id);
         continue;
       }
-      const prior = this.blockedPickups.get(id);
       const fixture = strike.b.fixture ?? `self:${strike.a.link}/${strike.a.shape}:${strike.b.link}/${strike.b.shape}`;
       // The earliest hard contact can alternate across successive sweeps. Count the
       // same failed reach only while both the accepted hand and chassis stay put.
-      const stationary = prior && prior.hand.distanceTo(this.at) < .01 &&
-        Math.hypot(pose.x - prior.base[0], pose.y - prior.base[1]) < .01;
       const continues = prior?.job === a.id && (atFinalReach ? stationary : prior.fixture === fixture);
       const seconds = continues ? prior.seconds + dt : dt;
       const selfStop = !strike.b.fixture ? fixture : continues && stationary ? prior.selfStop : undefined;
       this.blockedPickups.set(id, {
-        job: a.id, fixture, seconds, selfStop,
+        job: a.id, fixture, seconds, selfStop, unopposedPad: continues && prior.unopposedPad,
         hand: continues ? prior.hand : this.at.clone(),
         base: continues ? prior.base : [pose.x, pose.y],
       });
@@ -2377,6 +2388,7 @@ export class MealWorkcell {
         object: cargo,
         unheld: true,
         blockedByOwnArm: Boolean(selfStop),
+        unopposedPad: continues && prior.unopposedPad,
         waistPitch: selfStop ? this.options.cadFleet.saveWorkGrip(id)?.waistPitch : undefined,
         clearOfStation: clearOfPickupStation(this.contacts.world, resolved, station, fixtureBox,
           this.docks.get(id), operator, offset.length()),
@@ -2568,6 +2580,23 @@ export class MealWorkcell {
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
         if (releasing?.blockedByOwnArm &&
             this.contacts.world.gapsBetween({agent:r.id}, {agent:releasing.object}, opening).length) {
+          if (releasing.unopposedPad) {
+            // While the opposite jaw is in air, unload the pad along the steel
+            // normal and let the arm motors separate their contacting housings.
+            const hand = this.contacts.grasp.hand(r.id, cad, releasing.object);
+            const gap = 2 * this.contacts.world.skin;
+            const nearby = hand.selectors.flatMap(s => this.contacts.world.gapsBetween(s, {agent: releasing.object}, gap));
+            const touch = nearby.sort((a,b) => a.gap_m-b.gap_m)[0];
+            if (touch) {
+              const [nx, ny, nz] = touch.normal, n = new Vector3(nx, nz, -ny);
+              const travel = Math.min(gap - touch.gap_m, .18 * this.stepSeconds);
+              delta.addScaledVector(n, Math.max(0, travel - delta.dot(n)));
+            }
+            const selfContacts = this.contacts.last?.agents.get(r.id)?.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
+            cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds,
+              releasing.waistPitch, {precision: "approach", selfContacts});
+            continue;
+          }
           // Keep the actual thumb, fingers and wrist orientation while pulling the empty
           // hand away. Opening the digits first can sweep the little finger into its neighbor.
           const blocked = this.contacts.last?.agents.get(r.id)?.contacts.find(c => c.b.fixture && c.a.agent === r.id);

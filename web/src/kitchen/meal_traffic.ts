@@ -890,9 +890,14 @@ export class MealTraffic {
       // of contact along the measured normal, holding the facing (a turn would sweep it), then on once it has gone.
       // (svc-mech-50: Optimus's detour, planned while chef-prep walked towards it, ran its hip into the chef's hand.)
       const away = blocked?.away?.[other.agent.id];
-      if (pinned && away && !this.moving(other) && this.headsInto(t, away)) {
+      const into = Boolean(away && this.headsInto(t, away));
+      if (pinned && away && !this.moving(other) &&
+          (into || (t.agent.kind === "robot" && t.plan!.facing === undefined))) {
         const back = this.stepBack(t, other, away, true);
-        if (back) this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`, t.agent.yaw);
+        const facing = back ? this.holdStepFacing(t, back, away) : undefined;
+        if (back && (into || facing !== undefined)) {
+          this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`, facing ?? t.agent.yaw);
+        }
       }
       return;
     }
@@ -903,13 +908,33 @@ export class MealTraffic {
         return;
       }
       if (!pinned && this.replan(t, `around ${other.agent.id}`, false)) return;
-      const back = pinned ? this.stepBack(t, other, blocked?.away?.[other.agent.id]) : null;
-      if (back) this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`, t.agent.kind === "person" ? t.agent.yaw : undefined);
+      const away = blocked?.away?.[other.agent.id];
+      const back = pinned ? this.stepBack(t, other, away, Boolean(away)) : null;
+      if (back) this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`,
+        this.holdStepFacing(t, back, away));
       else this.setPlan(t, "hold", [t.agent.position], other.agent.id, `waiting on ${other.agent.id}`);
       return;
     }
     if (!this.moving(other)) {
       if (this.givingWay(t)) {
+        const away = blocked?.away?.[other.agent.id];
+        if (pinned && away) {
+          // Giving way to a third party while pinned against someone standing:
+          // clear the measured contact first (holding heading, or letting the
+          // stationary peer step clear) before resuming the corridor detour.
+          const back = this.stepBack(t, other, away, true);
+          const facing = back ? this.holdStepFacing(t, back, away) : undefined;
+          if (back && facing !== undefined) {
+            this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`, facing);
+            return;
+          }
+          if (!isProtected(other.agent) && !handled.has(other.agent.id) && this.separateWaitingPeer(t, other, away)) {
+            this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} stepping clear`,
+              t.agent.kind === "robot" ? t.agent.yaw : undefined);
+            handled.add(other.agent.id);
+            return;
+          }
+        }
         // Its way out runs into someone standing: find another, else wait.
         const w = this.tracks.get(t.plan!.waitFor!);
         const makeWay = t.plan!.state === "make-way";
@@ -937,10 +962,19 @@ export class MealTraffic {
         }
       }
       if (pinned) {
-        const back = this.stepBack(t, other, blocked?.away?.[other.agent.id]);
+        const away = blocked?.away?.[other.agent.id];
+        const back = this.stepBack(t, other, away, Boolean(away));
         if (back) {
-          // A person steps back facing as they stand (turning would sweep a load into them).
-          this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`, t.agent.kind === "person" ? t.agent.yaw : undefined);
+          // Keep heading on a measured contact step-back so turning does not sweep an arm or load into the peer.
+          this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`,
+            this.holdStepFacing(t, back, away));
+          return;
+        }
+        if (away && !isProtected(other.agent) && !handled.has(other.agent.id) &&
+            this.separateWaitingPeer(t, other, away)) {
+          handled.add(other.agent.id);
+          this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} stepping clear`,
+            t.agent.kind === "robot" ? t.agent.yaw : undefined);
           return;
         }
       }
@@ -990,15 +1024,19 @@ export class MealTraffic {
     if (!by && wall && t.agent.kind === "robot" && t.agent.activity === "crossing" && (t.agent.carrying_kg ?? 0) > 0 &&
         t.plan?.waitFor !== wall.id && this.backLoadOffFixture(t, wall)) return;
     if (by) {
-      // A cook backing out can be pinned between a colleague and the range.
-      // If that colleague is holding for this very step, waiting longer cannot
-      // separate their arms. Let the waiting body step off the measured contact.
+      // A cook or robot backing out can be pinned between a colleague and a fixture.
+      // If that colleague is waiting or idle, waiting longer cannot separate their
+      // limbs. Let the waiting body step off the measured contact.
       const away = blocked?.away?.[by.agent.id];
       const holdingForUs = by.plan?.state === "hold" && by.plan.waitFor === t.agent.id;
+      const queuedForUs = by.plan?.state === "queue" && by.plan.waitFor === t.agent.id;
       const parkedRobot = t.agent.kind === "person" && by.agent.kind === "robot" && by.agent.activity === "idle";
-      if (away && this.givingWayTo(t, by) && (holdingForUs || parkedRobot) &&
+      const parkedPerson = t.agent.kind === "robot" && by.agent.kind === "person" && !this.moving(by) &&
+        (by.agent.activity === "idle" || queuedForUs);
+      if (away && this.givingWayTo(t, by) && (holdingForUs || parkedRobot || parkedPerson) &&
           !isProtected(by.agent) && !handled.has(by.agent.id) && this.separateWaitingPeer(t, by, away)) {
-        this.setPlan(t, "hold", [t.agent.position], by.agent.id, `${by.agent.id} stepping clear`);
+        this.setPlan(t, "hold", [t.agent.position], by.agent.id, `${by.agent.id} stepping clear`,
+          t.agent.kind === "robot" ? t.agent.yaw : undefined);
         handled.add(t.agent.id);
         handled.add(by.agent.id);
         return;
@@ -1070,7 +1108,9 @@ export class MealTraffic {
     const expired = this.time - t.since > MAX_WAIT_S;
     if (plan.state === "yield" || plan.state === "make-way") {
       // Until the one given way to has passed or stopped (not merely paused to let this one clear).
-      const pausedForUs = w?.plan?.waitFor === t.agent.id && (w.plan.state === "hold" || w.plan.state === "queue");
+      // An idle worker queueing on this spot needs this agent to leave rather than remain parked beside it.
+      const pausedForUs = w?.plan?.waitFor === t.agent.id &&
+        (w.plan.state === "hold" || (w.plan.state === "queue" && w.agent.activity !== "idle"));
       if (!expired && w && (pausedForUs || (this.moving(w) && this.corridorCrosses(w, t)))) return;
       this.replan(t, w ? `${w.agent.id} passed` : "clear");
       return;
@@ -1107,7 +1147,7 @@ export class MealTraffic {
       // touching hand off the cook. Preserve the measured normal before trying
       // a grid detour whose first segment may skim that same torso.
       const minimum = short ? 2 * SEPARATION_DOCK_M : d;
-      const angles = short && t.agent.kind === "person"
+      const angles = short
         ? (checkRetreat
           ? [0, Math.PI / 12, -Math.PI / 12, Math.PI / 6, -Math.PI / 6, Math.PI / 4, -Math.PI / 4,
              Math.PI / 3, -Math.PI / 3, 5 * Math.PI / 12, -5 * Math.PI / 12]
@@ -1137,9 +1177,20 @@ export class MealTraffic {
     return truncate([p, ...back], limit).slice(1);
   }
 
+  /** Hold current yaw for people and for single-step robot retreats that open the measured contact normal. */
+  private holdStepFacing(t: Track, route: FloorPoint[], away: FloorPoint | undefined): number | undefined {
+    if (t.agent.kind === "person") return t.agent.yaw;
+    if (!away || route.length !== 1) return undefined;
+    const dx = route[0]![0] - t.agent.position[0], dy = route[0]![1] - t.agent.position[1];
+    return dx * away[0] + dy * away[1] > 0 ? t.agent.yaw : undefined;
+  }
+
   /** Step the waiting body off the measured contact, keeping its current facing. */
   private separateWaitingPeer(t: Track, peer: Track, away: FloorPoint) {
-    const back = this.stepBack(peer, t, [-away[0], -away[1]], true);
+    const checkFitted = Boolean(this.options.admitStaffRetreat) &&
+      peer.agent.kind === "person" && !(peer.agent.carrying_kg ?? 0);
+    const back = (checkFitted ? this.stepBack(peer, t, [-away[0], -away[1]], true, true) : null)
+      ?? this.stepBack(peer, t, [-away[0], -away[1]], true);
     if (!back) return false;
     this.setPlan(peer, "make-way", back, t.agent.id, `separate from ${t.agent.id}`, peer.agent.yaw);
     return true;

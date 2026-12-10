@@ -44,12 +44,103 @@ fn normalize_heading(heading: &str) -> String {
     stripped.to_ascii_lowercase()
 }
 
+fn is_toml_table_header(head: &str) -> bool {
+    head.starts_with('[')
+        && head.ends_with(']')
+        && !head.contains('=')
+        && !head.contains(',')
+        && !head.starts_with("[\"")
+        && !head.starts_with("['")
+}
+
+fn update_array_bracket_depth(code: &str, depth: &mut i32) {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for ch in code.chars() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_double = true,
+            '\'' => in_single = true,
+            '[' => *depth += 1,
+            ']' => *depth = (*depth - 1).max(0),
+            _ => {}
+        }
+    }
+}
+
+fn is_dependency_table_header(head: &str) -> bool {
+    if !is_toml_table_header(head) || head.starts_with("[[") {
+        return false;
+    }
+    let inner = &head[1..head.len() - 1];
+    inner == "dependencies"
+        || inner == "dev-dependencies"
+        || inner == "build-dependencies"
+        || inner.starts_with("dependencies.")
+        || inner.starts_with("dev-dependencies.")
+        || inner.starts_with("build-dependencies.")
+        || inner.ends_with(".dependencies")
+        || inner.ends_with(".dev-dependencies")
+        || inner.ends_with(".build-dependencies")
+        || inner.contains(".dependencies.")
+        || inner.contains(".dev-dependencies.")
+        || inner.contains(".build-dependencies.")
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_double = true,
+            '\'' => in_single = true,
+            '#' => return &line[..idx],
+            _ => {}
+        }
+    }
+    line
+}
+
 fn extract_toml_section(src: &str, header: &str) -> String {
     let mut out = String::new();
     let mut in_section = false;
+    let mut array_depth = 0i32;
     for line in src.lines() {
-        let head = line.split('#').next().unwrap_or("").trim();
-        if head.starts_with('[') && head.ends_with(']') && !head.contains('=') {
+        let head = strip_toml_comment(line).trim();
+        if array_depth == 0 && is_toml_table_header(head) {
             if head == header {
                 in_section = true;
                 continue;
@@ -57,11 +148,13 @@ fn extract_toml_section(src: &str, header: &str) -> String {
             if in_section {
                 break;
             }
+            continue;
         }
         if in_section {
             out.push_str(line);
             out.push('\n');
         }
+        update_array_bracket_depth(head, &mut array_depth);
     }
     out
 }
@@ -144,19 +237,29 @@ fn contract_toml_matches_manifest_and_forbids_cert_dependency() {
     assert_eq!(meta.require_int("rank").unwrap(), rank);
     meta.finish().unwrap();
 
-    for section in [
-        "[dependencies]",
-        "[dev-dependencies]",
-        "[build-dependencies]",
-    ] {
-        let body = extract_toml_section(CARGO_TOML, section);
-        for line in body.lines() {
-            let code = line.split('#').next().unwrap_or("").trim();
+    let mut in_dep_section = false;
+    let mut current_dep_header = "";
+    let mut array_depth = 0i32;
+    for line in CARGO_TOML.lines() {
+        let code = strip_toml_comment(line).trim();
+        if array_depth == 0 && is_toml_table_header(code) {
+            in_dep_section = is_dependency_table_header(code);
+            current_dep_header = code;
+            if in_dep_section {
+                assert!(
+                    !code.contains("frob-cert") && !code.contains("frob_cert"),
+                    "frob-lemma must stay independent of the offline auditor (found table header {code})"
+                );
+            }
+            continue;
+        }
+        if in_dep_section {
             assert!(
                 !code.contains("frob-cert") && !code.contains("frob_cert"),
-                "frob-lemma must stay independent of the offline auditor (found in {section}: {code})"
+                "frob-lemma must stay independent of the offline auditor (found in {current_dep_header}: {code})"
             );
         }
+        update_array_bracket_depth(code, &mut array_depth);
     }
 }
 

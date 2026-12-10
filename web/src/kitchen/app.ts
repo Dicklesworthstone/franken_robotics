@@ -31,6 +31,7 @@ import {ServiceContacts} from './meal_contacts';
 import {loadKitchenWorld} from './frankensim_world';
 import {WorldFleet, type FixtureTwinAsset} from './world_fleet';
 import {worldRobotModels} from './world_models';
+import {initPhysicsSwitch, updateWorldView} from './world_view';
 import {WorldWorkerFleet} from './world_worker_fleet';
 /** The world worker's bundle path, defined by src/build.ts. */
 declare const __KITCHEN_WORLD_WORKER__: string | undefined;
@@ -1223,6 +1224,7 @@ function updateHud(now: number) {
   }
   text('clearance', fmt(robot?.wm_fusion?.min_clearance_m, 2, ' m'));
   text('pose-error', fmt(robot?.lie_control?.log_error_norm, 2));
+  if (controller) updateWorldView(controller, robot?.id ?? null);
 
   const weighted = workerMode === 'nexar-hf';
   text('vision-feed-description', !robot ? 'Awaiting a robot camera.'
@@ -2105,6 +2107,7 @@ async function start() {
   // `?physics=world`: the G1, Optimus and quad-arm stand and walk in FrankenSim's world (world_fleet.ts), their bases
   // moving only by what their feet push under whole-body control.
   // The world runs on its own thread when the site ships its worker bundle (src/build.ts), else in the page.
+  initPhysicsSwitch(query);
   if (query.get('physics') === 'world') {
     const models = worldRobotModels();
     // The kitchen's fixtures as the world holds them: boxes built from the scene's own contact solids (every counter,

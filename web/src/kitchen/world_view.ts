@@ -23,7 +23,17 @@ export function initPhysicsSwitch(query: URLSearchParams) {
   if (!button) return;
   const world = query.get("physics") === "world";
   button.dataset.world = String(world);
-  button.textContent = world ? "FrankenSim world physics" : "Planar physics";
+  // Built once; each frame only the world's step time changes ("FrankenSim" is dropped on a phone's header).
+  button.replaceChildren();
+  if (world) {
+    const wide = document.createElement("span"), step = document.createElement("span");
+    wide.className = "wide-only";
+    wide.textContent = "FrankenSim ";
+    step.id = "physics-step";
+    button.append(wide, "world physics", step);
+  } else {
+    button.append("Planar physics");
+  }
   button.title = world
     ? "Every robot walks under whole-body control in FrankenSim's world: its feet, its contacts and the loads in its hands "
       + "are simulated. Click for the planar fleet model."
@@ -40,6 +50,8 @@ export interface Tally {
 }
 
 const tallies = new Map<string, Tally>();
+/** The simulation time last shown: a reset takes it back, and the shift's tallies start again. */
+let lastSimS = -Infinity;
 
 /** The tally after one more sample: a contact or a close call counts once, when it begins. */
 export function tally(t: Tally | undefined, s: SafetySample): Tally {
@@ -80,8 +92,10 @@ export function updateWorldView(controller: CommissaryFleetController, focal: st
   const world = controller.worldPhysics, row = document.getElementById("world-kpis");
   if (row) row.hidden = !world;
   if (!world) return;
-  const pill = document.getElementById("physics-mode");
-  if (pill) pill.textContent = `FrankenSim world physics · ${world.lastStepMs.toFixed(0)} ms`;
+  const step = document.getElementById("physics-step");
+  if (step) step.textContent = ` · ${world.lastStepMs.toFixed(0)} ms`;
+  if (controller.sim_time_s < lastSimS) tallies.clear();
+  lastSimS = controller.sim_time_s;
   const readings = new Map<string, WorldRobotReading>();
   const archetype = new Map<string, string>();
   for (const r of controller.robots) {
@@ -107,7 +121,11 @@ export function updateWorldView(controller: CommissaryFleetController, focal: st
   const s: SafetySample = shown, e = sampleEvents(s), t = tallies.get(focal)!;
   if (readings.get(focal)!.fallen) set("world-contact", "Fallen", "Its body is down", "hit");
   else if (e.contact) set("world-contact", `${s.contact_n.toFixed(0)} N`, `On its ${s.contact_link} from ${what(s.contact_with)}`, "hit");
-  else set("world-contact", "None", s.contact_n > 0 ? `${s.contact_n.toFixed(0)} N between its own links` : "Only its feet on the floor");
+  else {
+    set("world-contact", "None", s.contact_n <= 0 ? "Only its feet on the floor"
+      : s.contact_with === "self" ? `${s.contact_n.toFixed(0)} N between its own links`
+      : `${s.contact_n.toFixed(0)} N from ${what(s.contact_with)}, under the ${COLLISION_N} N of a contact`);
+  }
   set("world-ttc", s.ttc_s === null ? "> 6.4 s" : `${s.ttc_s.toFixed(1)} s`,
     s.ttc_s === null ? "Holding its velocity, it touches nothing within 6.4 s" : `To ${what(s.ttc_with)}, closing at ${(s.ttc_speed_mps ?? 0).toFixed(2)} m/s`,
     e.close ? "warn" : undefined);

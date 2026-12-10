@@ -973,3 +973,19 @@ for (const mode of ["human", "hybrid"] as const) {
     });
   }
 }
+
+test("the single-cook supply team dispatches cold stock runs and leaves both loaded hot pans to the cook", () => {
+  const staff: MealWorker[] = [
+    {id: "optimus-01", role: "humanoid", tool: "pinch", position: stations.cooler.approach},
+    {id: "quad-arm-01", role: "arm-dog", tool: "pinch", position: stations.pantry.approach},
+  ];
+  const cold = new KitchenMealService(stations, measured, "one-cook-supply", "minestrone");
+  cold.advance(0.1, staff, "measured");
+  expect([...cold.assignments.values()].map(a => a.id).sort()).toEqual(["base", "produce"]);
+  const hot = new KitchenMealService(stations, measured, "one-cook-supply", "minestrone", "pass");
+  hot.advance(0.1, staff, "measured");
+  expect(hot.assignments.size).toBe(0);
+  const cook: MealWorker = {id: "chef-prep", role: "cook", position: stations.pasta.approach};
+  hot.advance(0.1, [...staff, cook], "measured");
+  expect([...hot.assignments.values()].map(a => a.worker)).toEqual(["chef-prep"]);
+});

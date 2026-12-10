@@ -95,9 +95,19 @@ export type Station =
   | "pass"
   | keyof typeof lemonBroccoliDocks;
 export type MealMenu = "minestrone" | "soup-and-broccoli";
-export type MealCrew = "hybrid" | "optimus-dog" | "human";
+export const mealCrews = {
+  hybrid: {cooks: 2, fleet: "all"},
+  "optimus-dog": {cooks: 2, fleet: "pair"},
+  human: {cooks: 2, fleet: "none"},
+  "one-cook": {cooks: 1, fleet: "none"},
+  "one-cook-supply": {cooks: 1, fleet: "pair"},
+} as const;
+export type MealCrew = keyof typeof mealCrews;
+export function isMealCrew(value: unknown): value is MealCrew {
+  return typeof value === "string" && Object.hasOwn(mealCrews, value);
+}
 export function mealCrew(value: string | null): MealCrew {
-  return value === "human" || value === "optimus-dog" ? value : "hybrid";
+  return isMealCrew(value) ? value : "hybrid";
 }
 type CabinetHeat = { steamOn: boolean; holdingOn: boolean };
 export type MealStart = "storage" | "pass";
@@ -762,7 +772,10 @@ export class KitchenMealService {
     return true;
   }
   private eligible(worker: MealWorker, job: JobSpec) {
-    if (this.mode === "human" && worker.role !== "cook") return false;
+    if (worker.role !== "cook") {
+      if (mealCrews[this.mode].fleet === "none") return false;
+      if (this.mode === "one-cook-supply" && job.from !== "cooler" && job.from !== "pantry" && job.from !== "sink") return false;
+    }
     const hand = worker.tool === undefined
       ? (worker.id.startsWith("g1-") ? "palm-support" : "pinch")
       : worker.tool;
@@ -1200,7 +1213,7 @@ export class KitchenMealService {
       this.waitingSince.set(id, since);
       // A stock run can wait for an assigned carrier while the cooks stay on their line.
       // A cook takes over if the queue has waited a full prep cycle without a robot.
-      const reserveCarrier = this.mode !== "human" && job.role === "carry" && capable.some((w) =>
+      const reserveCarrier = mealCrews[this.mode].fleet !== "none" && job.role === "carry" && capable.some((w) =>
         w.role !== "cook"
       ) &&
         this.elapsedS - since < 90;
@@ -1302,7 +1315,7 @@ export class KitchenMealService {
     this.rinseValveOpen = this.rinseFlowFraction > 0;
     this.updateHeat(dt, sinkKg !== undefined, cabinetHeat);
     this.dispatch(crew, clearing);
-    if (this.mode !== "human") {
+    if (mealCrews[this.mode].fleet !== "none") {
       const robots = deployedRobotCount ?? crew.reduce((n, worker) => n + Number(worker.role !== "cook"), 0);
       this.robotOnShiftS += robots * dt;
     }

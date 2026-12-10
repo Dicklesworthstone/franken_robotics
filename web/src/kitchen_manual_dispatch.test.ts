@@ -40,6 +40,8 @@ test("a service restart installs the selected cooking crew before its first assi
     for (const [crew, ids] of [
       ["optimus-dog", ["optimus-01", "quad-arm-01"]],
       ["human", []],
+      ["one-cook-supply", ["optimus-01", "quad-arm-01"]],
+      ["one-cook", []],
       ["hybrid", ["optimus-01", "g1-01", "quad-arm-01"]],
       ["optimus-dog", ["optimus-01", "quad-arm-01"]],
     ] as const) {
@@ -47,7 +49,7 @@ test("a service restart installs the selected cooking crew before its first assi
       expect(fleet.snapshot().robots.map(r => r.id)).toEqual([...ids]);
       const meal = cell.snapshot()!;
       expect(meal.mode).toBe(crew);
-      expect(meal.people.length).toBe(2);
+      expect(meal.people.map(p => p.id)).toEqual(crew.startsWith("one-cook") ? ["chef-prep"] : ["chef-prep", "chef-line"]);
       expect(meal.elapsedS).toBe(0);
       expect(meal.assignments).toHaveLength(0);
     }

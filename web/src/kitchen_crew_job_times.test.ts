@@ -99,3 +99,22 @@ test("matched raw minestrone shifts save assigned time while using more staffed 
   expect(timings.completedShifts(restart)).toEqual(pair);
   expect(timings.completedShifts({ ...restart, startAt: "pass" })).toBeUndefined();
 });
+
+test("single-cook labor and job times compare with an equally staffed control after switching presets", () => {
+  const times = new CrewJobComparison();
+  const shift = (mode: KitchenMealService["mode"], atS: number) => ({
+    ...run(mode, [["serve", atS]], "minestrone"), elapsedS: atS, humanWorkS: atS,
+    humanOnShiftS: atS, robotOnShiftS: mode === "one-cook-supply" ? atS * 2 : 0, finished: true,
+  });
+  const two = shift("human", 5000), one = shift("one-cook", 5956),
+    supply = shift("one-cook-supply", 5796.4), larger = shift("optimus-dog", 5774);
+  for (const batch of [two, supply]) {
+    expect(times.observe(batch)).toBeUndefined();
+    expect(times.completedShifts(batch)).toBeUndefined();
+  }
+  expect(times.observe(one)).toEqual({id: "serve", humanS: 5956, hybridS: 5796.4});
+  expect(times.completedShifts(one)?.mixed.robotOnShiftS).toBe(5796.4 * 2);
+  expect(times.observe(larger)).toEqual({id: "serve", humanS: 5000, hybridS: 5774});
+  expect(times.completedShifts(larger)?.cooksOnly.elapsedS).toBe(5000);
+  expect(times.observe(one)?.hybridS).toBe(5796.4);
+});

@@ -1,6 +1,7 @@
 import {
   KitchenMealService,
   mealCrew,
+  mealCrews,
   type MealCrew,
   type MealMenu,
   type MealStart,
@@ -19,15 +20,17 @@ export class CrewJobComparison {
   // Keep only the latest raw history for each menu and crew. History grows by one entry per recipe job.
   private readonly runs = new Map<MealMenu, Partial<Record<RecipeRun["mode"], RecipeRun["history"]>>>();
   private readonly completed = new Map<MealMenu, Partial<Record<RecipeRun["mode"], ShiftTotals>>>();
-  private readonly lastMixed = new Map<MealMenu, Exclude<MealCrew, "human">>();
+  private readonly lastMixed = new Map<MealMenu, "hybrid" | "optimus-dog">();
 
   private mixedCrew(batch: Pick<RecipeRun, "mode" | "menu">) {
-    if (batch.mode !== "human") this.lastMixed.set(batch.menu, batch.mode);
+    if (mealCrews[batch.mode].cooks === 1) return "one-cook-supply";
+    if (batch.mode === "hybrid" || batch.mode === "optimus-dog") this.lastMixed.set(batch.menu, batch.mode);
     return this.lastMixed.get(batch.menu) ?? "hybrid";
   }
 
-  mixedLabel(menu: MealMenu) {
-    return this.lastMixed.get(menu) === "optimus-dog" ? "Cooks + Optimus and arm-dog" : "Cooks and robots";
+  mixedLabel(batch: Pick<RecipeRun, "mode" | "menu">) {
+    if (mealCrews[batch.mode].cooks === 1) return "One cook + supply robots";
+    return this.lastMixed.get(batch.menu) === "optimus-dog" ? "Cooks + Optimus and arm-dog" : "Cooks and robots";
   }
 
   completedShifts(batch: Pick<RecipeRun, "menu" | "mode" | "startAt"> & ShiftTotals & { finished: boolean }) {
@@ -39,7 +42,8 @@ export class CrewJobComparison {
       pair[batch.mode] = { elapsedS, humanWorkS, humanOnShiftS, robotOnShiftS };
       this.completed.set(batch.menu, pair);
     }
-    if (pair[mixed] && pair.human) return { mixed: pair[mixed], cooksOnly: pair.human };
+    const cooksOnly = pair[mealCrews[batch.mode].cooks === 1 ? "one-cook" : "human"];
+    if (pair[mixed] && cooksOnly) return { mixed: pair[mixed], cooksOnly };
   }
 
   observe(batch: RecipeRun) {
@@ -48,7 +52,8 @@ export class CrewJobComparison {
     runs[batch.mode] = batch.history;
     this.runs.set(batch.menu, runs);
     const mixed = this.mixedCrew(batch);
-    const other = runs[batch.mode === "human" ? mixed : "human"];
+    const human = mealCrews[batch.mode].cooks === 1 ? "one-cook" : "human";
+    const other = runs[batch.mode === human ? mixed : human];
     if (!other) return;
     for (let i = batch.history.length - 1; i >= 0; i--) {
       const step = batch.history[i]!;
@@ -56,8 +61,8 @@ export class CrewJobComparison {
       if (match) {
         return {
           id: step.id,
-          humanS: batch.mode === "human" ? step.atS : match.atS,
-          hybridS: batch.mode === "human" ? match.atS : step.atS,
+          humanS: batch.mode === human ? step.atS : match.atS,
+          hybridS: batch.mode === human ? match.atS : step.atS,
         };
       }
     }
@@ -169,7 +174,8 @@ export class ServicePanel {
     this.comparison.hidden = !shared;
     if (shared) {
       this.sharedStep.textContent = batch.label(shared.id);
-      this.crewTimes.textContent = `Cooks only ${shared.humanS.toFixed(1)} s · ${this.rawCrew.mixedLabel(batch.menu)} ${shared.hybridS.toFixed(1)} s`;
+      const baseline = mealCrews[batch.mode].cooks === 1 ? "One cook" : "Cooks only";
+      this.crewTimes.textContent = `${baseline} ${shared.humanS.toFixed(1)} s · ${this.rawCrew.mixedLabel(batch)} ${shared.hybridS.toFixed(1)} s`;
     }
     const list = document.createDocumentFragment();
     const metric = (name: string, value: string) => {
@@ -360,7 +366,8 @@ export class ServicePanel {
     const shifts = this.rawCrew.completedShifts(batch);
     if (shifts) {
       const { mixed, cooksOnly } = shifts;
-      const times = (mixedS: number, cooksOnlyS: number) => `${this.rawCrew.mixedLabel(batch.menu)} ${elapsed(mixedS)} · cooks only ${elapsed(cooksOnlyS)}`;
+      const baseline = mealCrews[batch.mode].cooks === 1 ? "one cook" : "cooks only";
+      const times = (mixedS: number, cooksOnlyS: number) => `${this.rawCrew.mixedLabel(batch)} ${elapsed(mixedS)} · ${baseline} ${elapsed(cooksOnlyS)}`;
       metric("Completed shift duration", times(mixed.elapsedS, cooksOnly.elapsedS));
       metric("Cook time on assigned jobs", times(mixed.humanWorkS, cooksOnly.humanWorkS));
       metric("Staffed cook time", times(mixed.humanOnShiftS, cooksOnly.humanOnShiftS));

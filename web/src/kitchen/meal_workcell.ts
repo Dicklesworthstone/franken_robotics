@@ -23,6 +23,7 @@ import {
   type FixtureRow,
   type FloorPoint,
   KitchenMealService,
+  mealCrews,
   minestroneIngredients,
   type MealAssignment,
   type MealCrew,
@@ -324,8 +325,9 @@ export class MealWorkcell {
       throw new Error("Prepared inventory must match the selected crew and menu");
     }
     this.options.controller.setMotionAcceptance(null);
-    this.options.controller.startServiceShift(mode === "human" ? "human" : "hybrid");
-    if (mode === "optimus-dog") this.options.controller.removeRobot("g1-01");
+    const crew = mealCrews[mode];
+    this.options.controller.startServiceShift(crew.fleet === "none" ? "human" : "hybrid");
+    if (crew.fleet === "pair") this.options.controller.removeRobot("g1-01");
     if (this.batch && this.batch !== initialBatch) {
       this.batch.cutting.dispose();
       this.batch.appliances?.dispose();
@@ -373,7 +375,7 @@ export class MealWorkcell {
         r.archetype_id === "g1" && this.walkMap.clear(bay, bay) ? bay : [r.pose.t[0], r.pose.t[1]],
       );
     }
-    for (const c of chefs) {
+    for (const c of chefs.slice(0, crew.cooks)) {
       this.waiting.set(c.id, [c.x, c.y]);
       this.crew.dispatch({
         staff_id: c.id,

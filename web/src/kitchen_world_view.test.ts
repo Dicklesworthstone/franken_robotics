@@ -17,6 +17,18 @@ function sample(over: Partial<SafetySample>): SafetySample {
     ttc_speed_mps: null, contact_n: 0, contact_with: null, contact_link: null, ...over };
 }
 
+test("switching physics restarts the active crew, menu and inventory, even when the original URL names another shift", () => {
+  const shift = {mode: "human", menu: "soup-and-broccoli", startAt: "pass"} as const;
+  const off = new URL(physicsHref("https://example.test/kitchen/?physics=world&crew=hybrid&menu=minestrone&renderer=webgpu#vision", false, shift));
+  expect(Object.fromEntries(off.searchParams)).toEqual({crew: "human", menu: "soup-and-broccoli", renderer: "webgpu", opening: "pass"});
+  expect(off.hash).toBe("#vision");
+  const restored = new URL(physicsHref(off.href, true, shift));
+  expect(restored.searchParams.get("physics")).toBe("world");
+  expect(restored.searchParams.get("opening")).toBe("pass");
+  const patrol = new URL(physicsHref("https://example.test/kitchen/?scenario=patrol", true, null));
+  expect([...patrol.searchParams.keys()]).toEqual(["scenario", "physics"]);
+});
+
 test("a contact and a close call each count once, when they begin; its own links and slow closing do not", () => {
   const hit = sample({ contact_n: 60, contact_with: "static", contact_link: "hind.left.thigh" });
   const close = sample({ ttc_s: 0.3, ttc_with: "g1-01", ttc_speed_mps: 0.3 });

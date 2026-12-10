@@ -1,24 +1,34 @@
 /**
- * The kitchen page's view of FrankenSim's world physics: the header's physics switch (planar kinematics or FrankenSim's
- * world, a reload either way, as the world is attached at boot), and for the focal robot in the world its contacts,
- * time to contact and footprint gap, with a tally over the shift, from the same ground truth the safety labels give
- * (`safety_labels.ts`).
+ * The physics switch restarts the chosen kitchen shift using planar kinematics or FrankenSim's world.
+ * The panel shows the focal robot's bumper force and footprint estimates against low fixture boxes and
+ * world-tracked robots. It tallies events observed at HUD updates.
  */
 import { ARCHETYPE_CATALOG } from "./frankensim_physics";
 import type { CommissaryFleetController } from "./lie_fleet";
+import type { KitchenMealService } from "./meal_service";
 import { COLLISION_N, NEAR_MISS_MPS, NEAR_MISS_TTC_S, sampleFromWorld, type FloorBox, type SafetySample } from "./safety_labels";
 import type { WorldRobotReading } from "./world_fleet";
+import { WorldWorkerFleet } from "./world_worker_fleet";
+
+type ShiftSetup = Pick<KitchenMealService, "mode" | "menu" | "startAt">;
+const worldTitle = "FrankenSim simulates the feet, contacts and carried loads of Optimus, G1 and the arm-dog. Click to restart with planar physics.";
+const footprintScope = "This footprint estimate covers fixture boxes starting below 1 m and robots with live world readings.";
 
 /** The page's address with world physics on or off. */
-export function physicsHref(href: string, world: boolean): string {
+export function physicsHref(href: string, world: boolean, shift?: ShiftSetup | null): string {
   const url = new URL(href);
   if (world) url.searchParams.set("physics", "world");
   else url.searchParams.delete("physics");
+  if (shift) {
+    url.searchParams.set("crew", shift.mode);
+    url.searchParams.set("menu", shift.menu);
+    url.searchParams.set("opening", shift.startAt);
+  }
   return url.toString();
 }
 
 /** The header's physics switch: shows which physics runs, and reloads the kitchen with the other. */
-export function initPhysicsSwitch(query: URLSearchParams) {
+export function initPhysicsSwitch(query: URLSearchParams, shift?: () => ShiftSetup | null | undefined) {
   const button = document.getElementById("physics-mode") as HTMLButtonElement | null;
   if (!button) return;
   const world = query.get("physics") === "world";
@@ -26,19 +36,20 @@ export function initPhysicsSwitch(query: URLSearchParams) {
   // Built once; each frame only the world's step time changes ("FrankenSim" is dropped on a phone's header).
   button.replaceChildren();
   if (world) {
-    const wide = document.createElement("span"), step = document.createElement("span");
+    const wide = document.createElement("span"), mode = document.createElement("span"), step = document.createElement("span");
     wide.className = "wide-only";
     wide.textContent = "FrankenSim ";
+    mode.id = "world-physics-status";
+    mode.textContent = "world starting";
     step.id = "physics-step";
-    button.append(wide, "world physics", step);
+    button.append(wide, mode, step);
   } else {
     button.append("Planar physics");
   }
   button.title = world
-    ? "Every robot walks under whole-body control in FrankenSim's world: its feet, its contacts and the loads in its hands "
-      + "are simulated. Click for the planar fleet model."
+    ? worldTitle
     : "Robots move on the planar fleet model. Click to run them in FrankenSim's world, under whole-body control.";
-  button.addEventListener("click", () => location.assign(physicsHref(location.href, !world)));
+  button.addEventListener("click", () => location.assign(physicsHref(location.href, !world, shift?.())));
 }
 
 /** A robot's contact and close-call tally over the shift, counted as each begins. */
@@ -90,21 +101,23 @@ function set(id: string, value: string, title?: string, tone?: "warn" | "hit") {
  */
 export function updateWorldView(controller: CommissaryFleetController, focal: string | null) {
   const world = controller.worldPhysics, row = document.getElementById("world-kpis");
-  if (row) row.hidden = !world;
-  if (!world) return;
+  if (!world) { if (row) row.hidden = true; return; }
+  const error = world instanceof WorldWorkerFleet ? world.error : null;
+  const button = document.getElementById("physics-mode"), mode = document.getElementById("world-physics-status");
+  if (mode) mode.textContent = error ? "world unavailable" : (!world.builds && controller.robots.length ? "world starting" : "world physics");
+  if (button) button.title = error ? `FrankenSim world unavailable (${error.split("\n")[0]}). Click to restart with planar physics.` : worldTitle;
   const step = document.getElementById("physics-step");
-  if (step) step.textContent = ` · ${world.lastStepMs.toFixed(0)} ms`;
+  if (step) step.textContent = !error && world.builds && controller.robots.length ? ` · ${world.lastStepMs.toFixed(0)} ms` : "";
   if (controller.sim_time_s < lastSimS) tallies.clear();
   lastSimS = controller.sim_time_s;
   const readings = new Map<string, WorldRobotReading>();
   const archetype = new Map<string, string>();
   for (const r of controller.robots) {
-    const q = world.has(r.id) ? world.read(r.id) : null;
+    const q = !error && world.has(r.id) ? world.read(r.id) : null;
     if (!q) continue;
     readings.set(r.id, q);
     archetype.set(r.id, r.archetype_id);
   }
-  if (!readings.size) return;
   const boxes: FloorBox[] = controller.activeObstacles().filter((o) => o.min_m[2] < 1)
     .map((o) => ({ id: o.id, min: [o.min_m[0], o.min_m[1]], max: [o.max_m[0], o.max_m[1]] }));
   const radius = (id: string) => ARCHETYPE_CATALOG[archetype.get(id) ?? ""]?.collision_radius_m ?? 0.3;
@@ -114,23 +127,24 @@ export function updateWorldView(controller: CommissaryFleetController, focal: st
     tallies.set(id, tally(tallies.get(id), s));
     if (id === focal) shown = s;
   }
+  if (row) row.hidden = !shown;
   if (!shown || !focal) {
-    for (const id of ["world-contact", "world-ttc", "world-gap", "world-tally"]) set(id, "—");
+    for (const id of ["world-contact", "world-ttc", "world-gap", "world-tally"]) set(id, "—", "");
     return;
   }
   const s: SafetySample = shown, e = sampleEvents(s), t = tallies.get(focal)!;
   if (readings.get(focal)!.fallen) set("world-contact", "Fallen", "Its body is down", "hit");
   else if (e.contact) set("world-contact", `${s.contact_n.toFixed(0)} N`, `On its ${s.contact_link} from ${what(s.contact_with)}`, "hit");
   else {
-    set("world-contact", "None", s.contact_n <= 0 ? "Only its feet on the floor"
+    set("world-contact", "None", s.contact_n <= 0 ? "No non-floor bumper force reported"
       : s.contact_with === "self" ? `${s.contact_n.toFixed(0)} N between its own links`
       : `${s.contact_n.toFixed(0)} N from ${what(s.contact_with)}, under the ${COLLISION_N} N of a contact`);
   }
   set("world-ttc", s.ttc_s === null ? "> 6.4 s" : `${s.ttc_s.toFixed(1)} s`,
-    s.ttc_s === null ? "Holding its velocity, it touches nothing within 6.4 s" : `To ${what(s.ttc_with)}, closing at ${(s.ttc_speed_mps ?? 0).toFixed(2)} m/s`,
+    s.ttc_s === null ? `6.4 s projection at the current velocity. ${footprintScope}` : `To ${what(s.ttc_with)}, closing at ${(s.ttc_speed_mps ?? 0).toFixed(2)} m/s. ${footprintScope}`,
     e.close ? "warn" : undefined);
-  set("world-gap", `${Math.max(0, s.clearance_m).toFixed(2)} m`, `Footprint to ${what(s.nearest)}`);
-  set("world-tally", `${t.contacts} · ${t.close}`, "This shift: contacts of 20 N or more · close calls (closing at 0.15 m/s or more, under 0.5 s from touching)",
+  set("world-gap", `${Math.max(0, s.clearance_m).toFixed(2)} m`, `Footprint to ${what(s.nearest)}. ${footprintScope}`);
+  set("world-tally", `${t.contacts} · ${t.close}`, "Events observed at HUD updates during this shift. Contacts require at least 20 N. A footprint approach requires less than 0.5 s to contact and a closing speed of at least 0.15 m/s.",
     t.contacts ? "warn" : undefined);
   if (e.contact) set("risk", `HIT ${s.contact_n.toFixed(0)}N`, undefined, "hit");
 }

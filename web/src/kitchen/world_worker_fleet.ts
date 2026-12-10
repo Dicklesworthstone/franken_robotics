@@ -41,11 +41,13 @@ export class WorldWorkerFleet implements WorldPhysics {
 
   constructor(workerUrl: string, worldUrl: string, models: Record<string, WorldRobotModel>, fixtures: FixtureTwinAsset | null = null) {
     this.worker = new Worker(workerUrl, { type: "module", name: "frankensim-world" });
+    this.worker.onerror = event => { this.error = event.message || "The world worker failed to load"; };
     this.worker.onmessage = (e: MessageEvent<WorldWorkerReply>) => {
       const m = e.data;
       if (m.type === "ready") this.ready = true;
       else if (m.type === "error") this.error = m.message;
       else {
+        this.error = null;
         this.acked = Math.max(this.acked, m.seq);
         this.lastStepMs = m.stepMs;
         this.worst = m.worst;

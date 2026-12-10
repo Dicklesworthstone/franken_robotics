@@ -2115,7 +2115,7 @@ async function start() {
   // `?physics=world`: the G1, Optimus and quad-arm stand and walk in FrankenSim's world (world_fleet.ts), their bases
   // moving only by what their feet push under whole-body control.
   // The world runs on its own thread when the site ships its worker bundle (src/build.ts), else in the page.
-  initPhysicsSwitch(query);
+  initPhysicsSwitch(query, () => meal?.snapshot());
   if (query.get('physics') === 'world') {
     const models = worldRobotModels();
     // The kitchen's fixtures as the world holds them: boxes built from the scene's own contact solids (every counter,
@@ -2148,7 +2148,7 @@ async function start() {
       }});
     if (shuttingDown) { meal.dispose(); return; }
     menuSelect.value = selectedMealMenu(query.get('menu'));
-    meal.start(mealCrew(query.get('crew')), selectedMealMenu());
+    meal.start(mealCrew(query.get('crew')), selectedMealMenu(), query.get('opening') === 'pass' ? 'pass' : 'storage');
     for (const button of scenarioButtons) press(button, false);
   } else {
     selectLaunchRobot();

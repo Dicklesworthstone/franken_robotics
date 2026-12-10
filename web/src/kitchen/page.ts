@@ -1026,9 +1026,9 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
             </dl>
             <dl class="kpi-grid world-kpis" id="world-kpis" hidden aria-label="This robot in FrankenSim's world">
               <div class="kpi-card" title="The largest contact force on this robot from anything but the floor, as FrankenSim finds it"><dt>World contact</dt><dd id="world-contact">—</dd></div>
-              <div class="kpi-card" title="Holding its velocity, when its footprint would touch the nearest fixture or robot"><dt>Time to contact</dt><dd id="world-ttc">—</dd></div>
-              <div class="kpi-card" title="Its footprint's gap to the nearest fixture or robot"><dt>Footprint gap</dt><dd id="world-gap">—</dd></div>
-              <div class="kpi-card" title="This shift: contacts · close calls"><dt>Contacts · close</dt><dd id="world-tally">—</dd></div>
+              <div class="kpi-card" title="Time to reach a fixture box starting below 1 m or a robot with a live world reading, holding current velocity"><dt>Time to contact</dt><dd id="world-ttc">—</dd></div>
+              <div class="kpi-card" title="Planar footprint gap to fixture boxes starting below 1 m and robots with live world readings"><dt>Footprint gap</dt><dd id="world-gap">—</dd></div>
+              <div class="kpi-card" title="Contacts and footprint approaches observed at HUD updates during this shift"><dt>Contacts · close</dt><dd id="world-tally">—</dd></div>
             </dl>
             <div class="meters">
               <div class="meter-row">

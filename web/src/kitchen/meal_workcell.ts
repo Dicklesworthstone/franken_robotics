@@ -29,6 +29,7 @@ import {
   type MealCrew,
   type MealDock,
   type MealMenu,
+  type MealStart,
   type MealStations,
   mealStations,
   type MealWorker,
@@ -304,8 +305,7 @@ export class MealWorkcell {
     this.walkMap = new KitchenWalkMap(m.room_width_m, m.room_depth_m, m.static_aabbs, 0.30, 1.85);
     if (typeof document !== "undefined") {
       this.panel = new ServicePanel(
-        (mode, menu, startAt) =>
-          this.start(mode, menu, new KitchenMealService(this.stations, this.lab, mode, menu, startAt)),
+        (mode, menu, startAt) => this.start(mode, menu, startAt),
         () => this.advanceCooking(),
         () => this.options.onShowPass?.(this.stations.pass),
         (id) => this.options.onShowStation?.(this.stations[id]),
@@ -322,7 +322,8 @@ export class MealWorkcell {
     if (staff) staff.group.visible = false;
     this.panel?.update(null, [], false, 0, true);
   }
-  start(mode: MealCrew, menu: MealMenu = "minestrone", initialBatch?: KitchenMealService) {
+  start(mode: MealCrew, menu: MealMenu = "minestrone", opening: KitchenMealService | MealStart = "storage") {
+    const initialBatch = typeof opening === "string" ? undefined : opening;
     if (initialBatch && (initialBatch.mode !== mode || initialBatch.menu !== menu)) {
       throw new Error("Prepared inventory must match the selected crew and menu");
     }
@@ -351,7 +352,7 @@ export class MealWorkcell {
     this.releasing.clear();
     this.blockedPickups.clear();
     this.crew = new KitchenStaffCrew(this.rigs);
-    this.batch = initialBatch ?? new KitchenMealService(this.stations, this.lab, mode, menu);
+    this.batch = typeof opening === "string" ? new KitchenMealService(this.stations, this.lab, mode, menu, opening) : opening;
     if (Object.values(this.contacts.applianceDoors()).every((angle) => angle !== null)) {
       this.batch.appliances ??= new KitchenAppliances(this.lab, () => this.contacts.applianceDoors());
     }

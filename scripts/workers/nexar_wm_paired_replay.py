@@ -17,10 +17,10 @@ camera exposure. For a rigid calibrated camera set camera.body_from_camera.
 For an articulated camera omit that constant and log body_from_camera from
 measured joint transforms at every exposure. Export the corresponding accepted
 simulator poses, active camera matrices, and simulator odometry on the same clock.
-The kitchen eye-trajectory v1 recorder supplies RGB, speed and planar chassis
-motion. It alone cannot supply the calibrated SE(3) manifests this tool consumes.
-N must be a
-multiple of 16. The replay uses source "simulation-replay", speed_source
+In the kitchen, capture_eye_trajectory.mjs --calibration-dir DIR exports the
+per-exposure SE(3) manifest and RGB array alongside its planar trajectory JSONL.
+Set --replay-of on a run that follows the recorded route. N must be a multiple
+of 16. The replay uses source "simulation-replay", speed_source
 "simulator-odometry", a distinct capture_id and replay_of_sha256 equal to the
 physical manifest's file digest. Capture provenance is declared by the operator.
 For an instrument control, --render-reference accepts a "simulation-camera"

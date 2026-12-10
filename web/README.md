@@ -104,6 +104,14 @@ Add `--calibration-dir private-clips` to also write each 16-frame input as a pai
 
 The default manifest declares a simulated camera. When recording a replay of a specific reference, pass `--replay-of reference.json` to bind the replay to that reference's file digest. The paired reader in `scripts/workers/nexar_wm_paired_replay.py` checks the two captures' frames, clocks, intrinsics and poses. A physical comparison requires a separately calibrated, synchronized physical recording in the same frames.
 
+Reproduce the recorded route and head motion in the reconstructed kitchen before comparing the views. From the repository root, use the interpreter with the BADAS dependencies installed and pass the two manifest paths. The report includes layer-39 cosine similarity, differences in the predicted speed and collision risk, and errors in the selected acceleration and curvature over 64 intervals. For two simulated recordings, add `--render-reference`.
+
+```sh
+python scripts/workers/nexar_wm_paired_replay.py \
+  --real "$REFERENCE_MANIFEST" --replay "$REPLAY_MANIFEST" \
+  --model-dir "$BADAS_MODEL_DIR" --scratch-dir "$PRIVATE_SCRATCH" --device mps
+```
+
 ## Layout
 
 | Path | Holds |

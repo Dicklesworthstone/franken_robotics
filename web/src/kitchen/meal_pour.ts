@@ -1,7 +1,7 @@
 import { BufferGeometry, CylinderGeometry, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, SphereGeometry, Vector3 } from "three";
 import { minestroneIngredients, type MealRole } from "./meal_service";
 import { StockpotInlet, stockpotOpening } from "./meal_pot_filler";
-import { kitchenLocalPoseFromThreeMatrix, type LinkMotion, type RigidPose } from "./spatial_contacts";
+import { kitchenLocalPoseFromThreeMatrix, solidGap, type LinkMotion, type RigidPose, type SpatialContactWorld } from "./spatial_contacts";
 
 type Phase = "approach" | "seat" | "tilt" | "drain" | "lower" | "parked";
 type Piece = {kind:number; matrix:Matrix4; flightMatrix:Matrix4;start:Vector3; position:Vector3; velocity:Vector3; speed:number;
@@ -27,6 +27,7 @@ const maxPitch=1.21, maxPitchRate=1.35, gravity=9.80665;
 const staticFriction=0.38,slidingFriction=0.27;
 const steel=new MeshStandardMaterial({color:0xaab9bf,metalness:0.76,roughness:0.35});
 const v=(p:RigidPose)=>new Vector3(p.p[0],p.p[2],-p.p[1]);
+type CarrierContact = {world:SpatialContactWorld; carrier:string; holder:string; baseShape:number};
 const surface=(x:number)=>boardTop+Math.max(0,Math.min(1,(x-rampStart)/(rampEnd-rampStart)))*(rampTop-boardTop);
 const chuteHalfWidth=(x:number)=>entryHalfWidth+(lipHalfWidth-entryHalfWidth)*
   Math.max(0,Math.min(1,(x-guideStart)/(rampEnd-guideStart)));
@@ -79,7 +80,10 @@ export class VegetablePour {
   private readonly fulcrum:Vector3;
   private readonly upright:Quaternion;
   private readonly fixtureFloor:number;
-  private supported?:{pivot:Vector3;localPivot:Vector3;rotation:Quaternion;arm:Vector3;axis:Vector3;radial:Vector3;pinchOffset:Vector3};
+  private readonly rearPads:Mesh[]=[];
+  private rearSeat?:{holder:string;role:MealRole;pivot:Vector3;axis:Vector3;travel:number;pinchOffset:Vector3};
+  private bearingContacts:(()=>void)[]=[];
+  private supported?:{holder:string;pivot:Vector3;localPivot:Vector3;rotation:Quaternion;arm:Vector3;axis:Vector3;radial:Vector3;pinchOffset:Vector3};
   private initialKg=0;
   private received=0;
   private spilled=0;
@@ -108,6 +112,7 @@ export class VegetablePour {
       rail(this.rack,new Vector3(rear,h-0.047,z),new Vector3(rear,h-0.004,z),0.008,"rear pad stud");
       const pad=new Mesh(new SphereGeometry(0.009,12,8),steel);
       pad.position.set(rear,h,z);pad.name="rear supporting pad";this.rack.add(pad);
+      this.rearPads.push(pad);
     }
     for(const side of [-1,1]){
       rail(this.rack,new Vector3(front,h,side*0.028),new Vector3(front,h,side*0.039),0.007,"roller axle");
@@ -142,6 +147,7 @@ export class VegetablePour {
     this.render();
   }
   reset(){
+    this.releaseGrip();
     this.phase="approach";this.supported=undefined;this.lastRole=undefined;this.observedStep=0;
     this.received=this.spilled=this.initialKg=0;this.startedEmpty=false;
     for(const p of this.pieces){p.position.copy(p.start);p.velocity.set(0,0,0);p.state="tray";p.speed=0;}
@@ -186,11 +192,43 @@ export class VegetablePour {
     const s=this.supported!;
     return s.arm.clone().applyAxisAngle(s.axis,angle).add(s.pivot);
   }
+  /** Match the surveyed bearing centres to the steel currently registered as a fixed fixture. */
+  private seatContacts(contact:CarrierContact){
+    const {world,carrier,baseShape}=contact;
+    if(!world.hasAgent(carrier))return;
+    const base=world.agentSolids(carrier).find(s=>s.link==="body"&&s.shape===baseShape);
+    if(!base)return;
+    const at=kitchenLocalPoseFromThreeMatrix(this.tray.matrixWorld);
+    const parts=world.fixtureSolids("vessel:soup-tipping-rest");
+    const gapAt=(centre:Vector3)=>{
+      const part=parts.find(({aabb:b})=>Math.hypot((b[0]!+b[3]!)/2-centre.x,
+        (b[1]!+b[4]!)/2+centre.z,(b[2]!+b[5]!)/2-centre.y)<1e-5);
+      if(!part)return;
+      const gap=solidGap(base.solid,at,part.solid,null);
+      if(gap.n[2]>.88&&gap.gap>=-1e-7)return {gap:gap.gap,shape:part.shape};
+    };
+    const front=gapAt(this.fulcrum);
+    if(front===undefined)return;
+    const rear=this.rearPads.flatMap(pad=>{
+      const pivot=pad.getWorldPosition(new Vector3()),witness=gapAt(pivot);
+      return witness&&witness.gap<=world.skin?[{pivot,...witness}]:[];
+    }).sort((a,b)=>a.gap-b.gap);
+    return {front:front.gap,rollerShape:front.shape,rear};
+  }
+  releaseGrip(){
+    this.rearSeat=undefined;
+    for(const release of this.bearingContacts)release();
+    this.bearingContacts.length=0;
+  }
   plan(role:MealRole){
     const grip=this.handle(role),stancePoint=grip.position.clone().sub(pivotLocal).applyQuaternion(this.upright).add(this.fulcrum);
     let target=stancePoint.clone(),key:string=this.phase;
     // Correct the actual grip-to-fulcrum offset; a transported tray can arrive with a small yaw deviation.
-    if(this.phase==="approach"||this.phase==="seat"){
+    if(this.rearSeat){
+      const s=this.rearSeat;
+      target=grip.getWorldPosition(new Vector3()).sub(s.pivot).applyAxisAngle(s.axis,s.travel).add(s.pivot);
+      key="seat/rear-pad";
+    }else if(this.phase==="approach"||this.phase==="seat"){
       const d=this.fulcrum.clone().sub(this.tray.localToWorld(pivotLocal.clone()));
       target=grip.getWorldPosition(new Vector3()).add(d);
       target.y+=this.phase==="approach"?0.075:-0.003;
@@ -207,12 +245,25 @@ export class VegetablePour {
     }
     return {phase:this.phase,key,target,stancePoint};
   }
-  motion(grip:LinkMotion,role:MealRole,dt:number):LinkMotion|null{
+  motion(grip:LinkMotion,role:MealRole,dt:number,holder:string):LinkMotion|null{
+    if(this.rearSeat){
+      const seat=this.rearSeat,from=kitchenLocalPoseFromThreeMatrix(this.tray.matrixWorld);
+      const handle=this.handle(role).getWorldPosition(new Vector3());
+      if(holder!==seat.holder||role!==seat.role||dt<=0||v(grip.from).sub(seat.pinchOffset).distanceTo(handle)>.032)return {from,to:from};
+      const arm=handle.sub(seat.pivot).projectOnPlane(seat.axis);
+      const target=v(grip.to).sub(seat.pinchOffset).sub(seat.pivot).projectOnPlane(seat.axis);
+      const turn=Math.atan2(seat.axis.dot(arm.clone().cross(target)),arm.dot(target));
+      const angle=Math.max(0,Math.min(turn,seat.travel,maxPitchRate*dt));
+      const dq=new Quaternion().setFromAxisAngle(seat.axis,angle);
+      const q=dq.clone().multiply(this.tray.getWorldQuaternion(new Quaternion()));
+      const p=v(from).sub(seat.pivot).applyQuaternion(dq).add(seat.pivot);
+      return {from,to:kitchenLocalPoseFromThreeMatrix(new Matrix4().compose(p,q,unit))};
+    }
     const s=this.supported;
     if(!s)return null;
     const accepted=kitchenLocalPoseFromThreeMatrix(this.tray.matrixWorld);
     const from=this.handle(role).getWorldPosition(new Vector3()),pinch=v(grip.from).sub(s.pinchOffset);
-    if(role!==this.lastRole||dt<=0||this.phase==="parked"||pinch.distanceTo(from)>0.032)return {from:accepted,to:accepted};
+    if(holder!==s.holder||role!==this.lastRole||dt<=0||this.phase==="parked"||pinch.distanceTo(from)>0.032)return {from:accepted,to:accepted};
     // When the hand reaches a waypoint before the loaded carrier, its observed absolute position
     // continues to supply torque while the rate-limited, swept carrier catches up.
     const arm=v(grip.to).sub(s.pinchOffset).sub(s.pivot),a=this.currentAngle();
@@ -223,27 +274,56 @@ export class VegetablePour {
     return {from:accepted,to:kitchenLocalPoseFromThreeMatrix(new Matrix4().compose(p,q,unit))};
   }
   /** Called once after the physical solver has applied the shared accepted hand/tray fraction. */
-  observe(dt:number,availableKg:number,role:MealRole,acceptedPinch:Vector3):VegetableTransfer{
+  observe(dt:number,availableKg:number,role:MealRole,acceptedPinch:Vector3,contact:CarrierContact|null):VegetableTransfer{
     if(!Number.isFinite(dt)||dt<0||dt>0.25||!Number.isFinite(availableKg)||availableKg<0)
       throw new RangeError("Invalid vegetable pour step");
     if(this.initialKg&&Math.abs(this.initialKg-availableKg)>1e-8)throw new Error("The initial vegetable load changed during transfer");
     if(dt>0)this.observedStep=dt;
     const before=this.received,loss=this.spilled;
     const grip=this.handle(role).getWorldPosition(new Vector3()),pivot=this.tray.localToWorld(pivotLocal.clone());
-    const q=this.tray.getWorldQuaternion(new Quaternion()),held=grip.distanceTo(acceptedPinch)<0.032;
+    const q=this.tray.getWorldQuaternion(new Quaternion()),held=grip.distanceTo(acceptedPinch)<0.032&&
+      (!this.supported||this.supported.holder===contact?.holder);
     const xy=Math.hypot(pivot.x-this.fulcrum.x,pivot.z-this.fulcrum.z);
+    const aligned=xy<0.010&&q.angleTo(this.upright)<0.15;
+    if(this.rearSeat&&(!held||!aligned||this.rearSeat.holder!==contact?.holder||role!==this.rearSeat.role)){
+      this.releaseGrip();
+    }
     if(!this.startedEmpty&&held&&dt>0&&availableKg>0){
       if(this.phase==="approach"&&xy<0.020&&Math.abs(pivot.y-this.fulcrum.y-0.075)<0.025)this.phase="seat";
-      if(this.phase==="seat"&&xy<0.010&&Math.abs(pivot.y-this.fulcrum.y)<0.0019&&q.angleTo(this.upright)<0.15){
-        this.initialKg=availableKg;this.lastRole=role;
-        // Tip straight down the chute. The cook's lateral bail offset stays constant along
-        // the transverse hinge axis, so one side of the carrier cannot drop into the rim.
-        const arm=grip.clone().sub(this.fulcrum),radial=new Vector3(-1,0,0).applyQuaternion(q);radial.y=0;radial.normalize();
-        // The world-space bearing centre is fixed. Capture its actual local coordinate including
-        // the contact skin. Rotating about a vertically offset nominal centre pinches the steel on descent.
-        this.supported={pivot:this.fulcrum.clone(),localPivot:this.tray.worldToLocal(this.fulcrum.clone()),
-          rotation:q,arm,radial,axis:radial.clone().cross(up).normalize(),pinchOffset:acceptedPinch.clone().sub(grip)};
-        this.phase="tilt";
+      if(this.phase==="seat"&&aligned&&contact){
+        const seat=this.seatContacts(contact);
+        const rear=seat?.rear[0];
+        if(seat&&rear&&seat.front>contact.world.skin){
+          const axis=new Vector3(0,0,-1).applyQuaternion(this.upright);
+          const lever=this.fulcrum.clone().sub(rear.pivot).cross(up).dot(axis);
+          // The spherical pads admit pitch around their shared centreline. Only the wrist's
+          // observed angular travel can lower the nose, and the regular swept solver still limits it.
+          if(!this.bearingContacts.length){
+            // These two machined surfaces must roll through their navigation clearance.
+            // Keep the CCD boundary at the steel itself; every other shape pair keeps its clearance.
+            this.bearingContacts=seat.rear.map(pad=>contact.world.allowSurfaceContact(
+              {agent:contact.carrier,link:"body",shape:contact.baseShape},
+              {fixture:"vessel:soup-tipping-rest",shape:pad.shape}));
+          }
+          this.rearSeat={holder:contact.holder,role,pivot:rear.pivot,axis,travel:Math.atan2(seat.front,Math.abs(lever)),
+            pinchOffset:this.rearSeat?.pinchOffset??acceptedPinch.clone().sub(grip)};
+        }else {
+          this.rearSeat=undefined;
+          if(!seat||seat.front>contact.world.skin)this.releaseGrip();
+        }
+        if(seat&&seat.front<=contact.world.skin&&Math.abs(pivot.y-this.fulcrum.y)<0.0019){
+          this.bearingContacts.push(contact.world.allowSurfaceContact(
+            {agent:contact.carrier,link:"body",shape:contact.baseShape},
+            {fixture:"vessel:soup-tipping-rest",shape:seat.rollerShape}));
+          this.initialKg=availableKg;this.lastRole=role;
+          // Tip straight down the chute. The cook's lateral bail offset stays constant along
+          // the transverse hinge axis, so one side of the carrier cannot drop into the rim.
+          const arm=grip.clone().sub(this.fulcrum),radial=new Vector3(-1,0,0).applyQuaternion(q);radial.y=0;radial.normalize();
+          // The bearing centre stays fixed, including the actual gap at the accepted pose.
+          this.supported={holder:contact.holder,pivot:this.fulcrum.clone(),localPivot:this.tray.worldToLocal(this.fulcrum.clone()),
+            rotation:q,arm,radial,axis:radial.clone().cross(up).normalize(),pinchOffset:acceptedPinch.clone().sub(grip)};
+          this.phase="tilt";
+        }
       }
     }
     if(this.supported&&dt>0&&this.phase!=="parked"){
@@ -254,7 +334,10 @@ export class VegetablePour {
       for(let i=0;i<steps;i++)this.advanceFood(dt/steps,held&&xy<0.015);
       if(this.phase==="tilt"&&(angle>=maxPitch-0.018||this.pieces.every(p=>p.state!=="tray")))this.phase="drain";
       if(heldForDrain&&this.pieces.every(p=>p.state==="pot"))this.phase="lower";
-      if(this.phase==="lower"&&held&&angle<0.018&&this.supportedAtRest())this.phase="parked";
+      if(this.phase==="lower"&&held&&angle<0.018&&this.supportedAtRest()){
+        this.phase="parked";
+        this.releaseGrip();
+      }
       this.render();
     }
     const onTrayKg=this.carriedKg(availableKg);

@@ -60,10 +60,13 @@ test("the fitted chute clears the physical GN wall, and both rear bearings sit b
 });
 
 for(const {role,setup} of [{role:"cook",setup:"open"},{role:"humanoid",setup:"open"},
+  {role:"cook",setup:"rear pad first"},{role:"cook",setup:"roller absent"},
   {role:"cook",setup:"closed"},{role:"cook",setup:"partial"},{role:"cook",setup:"parked"},
   {role:"cook",setup:"pot moved"}] as const){
   const covered=setup==="closed"||setup==="pot moved";
-  const name=setup==="closed"?"an actual closed stockpot lid refuses every released parcel and preserves the full outside mass":
+  const name=setup==="rear pad first"?"the P50 cook rocks the stopped carrier from its rear pad onto the roller before pouring":
+    setup==="roller absent"?"a carrier resting on the rear pads cannot pour without the registered front roller":
+    setup==="closed"?"an actual closed stockpot lid refuses every released parcel and preserves the full outside mass":
     setup==="partial"?"a partly covered kettle catches only chopped pieces whose paths clear the lid":
     setup==="parked"?"the visible lid parked beside the kettle leaves all four chopped vegetables a clear path":
     setup==="pot moved"?"moving the open kettle away from the tipping rest prevents the chopped vegetables entering it":
@@ -76,6 +79,7 @@ for(const {role,setup} of [{role:"cook",setup:"open"},{role:"humanoid",setup:"op
     world.addFixturesFromGltf(await read("assets/commissary_catering_3200.glb"));
     let deckY=0,checkedLanding=false;
     for(const prop of props.physical(batch).filter(p=>p.id==="stockpot-soup"||p.id==="soup-tipping-rest")){
+      if(setup==="roller absent"&&prop.id==="soup-tipping-rest")prop.mesh.getObjectByName("transverse tipping roller")!.visible=false;
       if(prop.id==="stockpot-soup"){
         deckY=stockpotOpening(prop.mesh,"20qt").fixtureFloor;
         const lid=prop.mesh.getObjectByName("asset_nsf_stockpot_20qt_lid")!;
@@ -92,23 +96,67 @@ for(const {role,setup} of [{role:"cook",setup:"open"},{role:"humanoid",setup:"op
     world.registerAgent(vesselAgentDef("carrier",[0,0,0],source));
     const hover:RigidPose={q:park.q,p:[park.p[0],park.p[1],park.p[2]+0.075]};props.accept("produce",hover);
     const amount=batch.lots.produce.kg,dt=1/30,phases=new Set<string>();
+    const contact={world,carrier:"carrier",holder:role,baseShape:props.produceBaseShape};
     let actual=hover,maxAir=0,firstRelease=false,delta=0,spilled=0,lastContact="",receipt="",frozen=false,positioned=false;
+    if(setup==="rear pad first"||setup==="roller absent"){
+      phases.add("approach");
+      pour.observe(dt,amount,role,props.cargoGripWorld("produce",new Vector3(),role)!,contact);
+      const from:RigidPose={p:[14.374134958822772,8.193026580616992,1.2573460231650062],
+        q:[.0004311103012375708,-.004347030636870311,.0000018739650195775948,.999990458687001]};
+      const to:RigidPose={p:[14.374924663012372,8.19299223994219,1.2523302233971645],q:from.q};
+      const blocked=world.resolve([{id:"carrier",root:{from,to},links:{body:{from,to}}}]).agents.get("carrier")!;
+      expect(blocked.fraction).toBe(0);
+      expect(blocked.contacts.some(c=>c.b.fixture==="vessel:soup-tipping-rest"&&c.normal[2]>.99)).toBe(true);
+      if(setup==="rear pad first"){
+        const pad=blocked.contacts.find(c=>c.a.shape===props.produceBaseShape&&c.b.shape===10);
+        expect(pad?.gap_m).toBeCloseTo(.000740216598,8);
+        const roller=world.fixtureSolids("vessel:soup-tipping-rest")[0]!;
+        expect(solidGap(source[props.produceBaseShape]!,from,roller.solid,null).gap).toBeCloseTo(.001997898085,8);
+      }
+      actual=from;props.accept("produce",actual);
+      const pinch=props.cargoGripWorld("produce",new Vector3(),role)!;
+      pour.observe(dt,amount,role,pinch,contact);
+      if(setup==="roller absent"){
+        for(let i=0;i<3;i++)expect(pour.observe(dt,amount,role,pinch,contact).enteredKg).toBe(0);
+        expect(pour.plan(role).phase).toBe("seat");
+        expect(pour.motion({from:asPose(pinch),to:asPose(pour.plan(role).target)},role,dt,role)).toBeNull();
+        return;
+      }
+      expect(pour.plan(role).key).toBe("seat/rear-pad");
+      const still=pour.motion({from:asPose(pinch),to:asPose(pinch)},role,dt,role)!;
+      expect(new Quaternion(...from.q).angleTo(new Quaternion(...still.to.q))).toBeLessThan(1e-7);
+      const other=pour.motion({from:asPose(pinch),to:asPose(pour.plan(role).target)},role,dt,"relief-cook")!;
+      expect(other.to).toEqual(other.from);
+      // Losing the working hand revokes the bearing pair and its stored wrist offset.
+      pour.observe(dt,amount,role,pinch.clone().addScalar(1),contact);
+      expect(pour.plan(role).key).toBe("seat");
+      const again=world.resolve([{id:"carrier",root:{from,to},links:{body:{from,to}}}]).agents.get("carrier")!;
+      expect(again.fraction).toBe(0);
+      pour.observe(dt,amount,role,pinch,contact);
+    }
     for(let k=0;k<660;k++){
       const plan=pour.plan(role),pinch=props.cargoGripWorld("produce",new Vector3(),role)!;
       phases.add(plan.phase);
       const motion=plan.target.clone().sub(pinch).clampLength(0,0.20*dt);
       const destination=pinch.clone().add(motion);
-      const proposed=pour.motion({from:asPose(pinch),to:asPose(destination)},role,dt);
+      const proposed=pour.motion({from:asPose(pinch),to:asPose(destination)},role,dt,role);
       if(plan.phase==="tilt"&&!frozen){
-        const still=pour.motion({from:asPose(pinch),to:asPose(pinch)},role,dt)!;
+        if(setup==="rear pad first"){
+          const roller=world.fixtureSolids("vessel:soup-tipping-rest")[0]!;
+          const front=solidGap(source[props.produceBaseShape]!,actual,roller.solid,null);
+          expect(front.n[2]).toBeGreaterThan(.99);
+          expect(front.gap).toBeGreaterThanOrEqual(0);
+          expect(front.gap).toBeLessThanOrEqual(world.skin);
+        }
+        const still=pour.motion({from:asPose(pinch),to:asPose(pinch)},role,dt,role)!;
         expect(Math.abs(still.to.q.reduce((s,x,i)=>s+x*actual.q[i]!,0))).toBeCloseTo(1,7);
-        for(let j=0;j<25;j++)expect(pour.observe(dt,amount,role,pinch).enteredKg).toBe(0);
+        for(let j=0;j<25;j++)expect(pour.observe(dt,amount,role,pinch,contact).enteredKg).toBe(0);
         // A fast wrist can reach the 6° waypoint before the rate-limited metal. The next
         // stationary wrist observation must still turn the loaded carrier about its real bearing.
-        const end=asPose(plan.target),first=pour.motion({from:asPose(pinch),to:end},role,dt/4)!;
+        const end=asPose(plan.target),first=pour.motion({from:asPose(pinch),to:end},role,dt/4,role)!;
         const step=world.resolve([{id:"carrier",root:first,links:{body:first}}]).agents.get("carrier")!;
         actual=interpolatePose(first,step.fraction);props.accept("produce",actual);
-        const next=pour.motion({from:end,to:end},role,dt/4)!;
+        const next=pour.motion({from:end,to:end},role,dt/4,role)!;
         expect(new Quaternion(...actual.q).angleTo(new Quaternion(...next.to.q))).toBeGreaterThan(0.004);
         frozen=true;
         continue;
@@ -119,7 +167,7 @@ for(const {role,setup} of [{role:"cook",setup:"open"},{role:"humanoid",setup:"op
       actual=interpolatePose(advance,resolve.fraction);props.accept("produce",actual);
       const accepted=props.cargoGripWorld("produce",new Vector3(),role)!;
       // This fixture supplies the accepted pinch exactly. The live workcell supplies accepted staff/motor FK.
-      const report=pour.observe(dt,amount,role,accepted);
+      const report=pour.observe(dt,amount,role,accepted,contact);
       if(setup==="pot moved"&&!checkedLanding&&report.spilledKg>0){
         const transform=new Matrix4();
         let gap=Infinity;
@@ -159,7 +207,7 @@ for(const {role,setup} of [{role:"cook",setup:"open"},{role:"humanoid",setup:"op
     expect(maxAir).toBeGreaterThan(0.10);expect(delta).toBeCloseTo(amount,10);expect(pour.onTray).toBe(0);
     expect(pour.plan(role).phase).toBe("parked");
     expect(world.restingSupport("carrier",actual,"vessel:soup-tipping-rest",0.002,0.88)).not.toBeNull();
-    expect(pour.observe(dt,amount,role,props.cargoGripWorld("produce",new Vector3(),role)!).enteredKg).toBe(0);
+    expect(pour.observe(dt,amount,role,props.cargoGripWorld("produce",new Vector3(),role)!,contact).enteredKg).toBe(0);
     batch.lots.produce.kg=0;batch.lots.produce.at="soup";batch.lots.produce.holder=null;props.update(batch);
     expect(tray.visible).toBe(true);expect(props.physical(batch).find(p=>p.id==="produce")?.holder).toBeNull();
   },20000);
@@ -168,7 +216,7 @@ for(const {role,setup} of [{role:"cook",setup:"open"},{role:"humanoid",setup:"op
 test("a wrong or absent grip cannot arm the pour; the cooked-inventory opening retains the original empty carrier",async()=>{
   const props=await ready(),pour=props.vegetablePour,batch=new KitchenMealService(stations,lab,"human");
   props.update(batch);const wrong=new Vector3(-35,0,-30),role:MealRole="cook";
-  for(let i=0;i<70;i++)expect(pour.observe(1/30,batch.lots.produce.kg,role,wrong).receivedKg).toBe(0);
+  for(let i=0;i<70;i++)expect(pour.observe(1/30,batch.lots.produce.kg,role,wrong,null).receivedKg).toBe(0);
   expect(pour.plan(role).phase).toBe("approach");
   const prepared=new KitchenMealService(stations,lab,"human","minestrone","pass");
   props.reset();props.update(prepared);
@@ -461,7 +509,7 @@ test.each(["working stance", "crowded stance", "recorded crowded stance"] as con
     }
     const staff=crew.propose(dt),physical=props.physical(batch,staff),cargo=physical.find(item=>item.id==="produce")!;
     const from=staff[0]!.sockets_from.pinch_grip_R,to=staff[0]!.sockets_to.pinch_grip_R;
-    cargo.motion=pour.motion({from:planarPose(from[0],from[1],0,from[2]),to:planarPose(to[0],to[1],0,to[2])},role,dt)??undefined;
+    cargo.motion=pour.motion({from:planarPose(from[0],from[1],0,from[2]),to:planarPose(to[0],to[1],0,to[2])},role,dt,worker)??undefined;
     contacts.resolve(cad,packet,packet,staff,()=>{},physical,new Map([[worker,"produce"]]),dt,[]);
     const a=contacts.last!.agents.get(worker)!;
     const rackLink = stance === "recorded crowded stance" ? "hand_L" : "forearm_L";
@@ -474,7 +522,7 @@ test.each(["working stance", "crowded stance", "recorded crowded stance"] as con
     crew.commitFraction(worker,a.fraction);
     const raw=crew.frames()[0]!.sockets.pinch_grip_R,pinch=new Vector3(raw[0],raw[2],-raw[1]);
     const grip=props.cargoGripWorld("produce",new Vector3(),role)!;
-    const r=pour.observe(dt,originalKg,role,pinch);
+    const r=pour.observe(dt,originalKg,role,pinch,{world:contacts.world,carrier:"produce",holder:worker,baseShape:props.produceBaseShape});
     entered+=r.enteredKg;
     if(r.complete&&contacts.world.restingSupport("produce",kitchenLocalPoseFromThreeMatrix(tray.matrixWorld),"vessel:soup-tipping-rest",0.002,0.88)){complete=true;break;}
     summary=JSON.stringify({step:k,entered,offset:pinch.distanceTo(point),toGrip:pinch.distanceTo(grip),

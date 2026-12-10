@@ -2817,7 +2817,7 @@ export class MealWorkcell {
       (id, holder, grip, timeScale) => {
         if (id !== "produce" || !atSoupPot(this.batch!.assignments.get(holder))) return null;
         const worker = this.lastPanel.find((w) => w.id === holder);
-        return worker ? this.props.vegetablePour.motion(grip, worker.role, this.stepSeconds * timeScale) : null;
+        return worker ? this.props.vegetablePour.motion(grip, worker.role, this.stepSeconds * timeScale, holder) : null;
       },
       {pose: (id, f) => this.crew.previewFraction(id, this.pending.find(p => p.staff_id === id)?.dt_s === 0 ? 0 : f),
        physical: people => this.props.physical(this.batch!, people),
@@ -2889,19 +2889,16 @@ export class MealWorkcell {
         this.producePinch = {worker: carrier, hand, inTray};
       }
     }
-    if (carrier && atSoupPot(this.batch.assignments.get(carrier)) && this.palm(carrier, this.at)) {
-      const worker = this.lastPanel.find((w) => w.id === carrier);
-      if (worker) {
-        const transfer = this.props.vegetablePour.observe(
-          this.stepSeconds,
-          this.batch.vegetableLoadKg,
-          worker.role,
-          this.at,
-        );
-        this.vegetableTransfer = { ...transfer, phase: this.props.vegetablePour.plan(worker.role).phase };
-        this.batch.receiveVegetables(carrier, transfer.receivedKg, transfer.spilledTotalKg);
-      }
-    }
+    const pouringWorker = carrier && atSoupPot(this.batch.assignments.get(carrier)) && this.palm(carrier, this.at)
+      ? this.lastPanel.find(w => w.id === carrier) : undefined;
+    if (pouringWorker) {
+      const transfer = this.props.vegetablePour.observe(
+        this.stepSeconds, this.batch.vegetableLoadKg, pouringWorker.role, this.at,
+        {world:this.contacts.world,carrier:"produce",holder:pouringWorker.id,baseShape:this.props.produceBaseShape},
+      );
+      this.vegetableTransfer = { ...transfer, phase: this.props.vegetablePour.plan(pouringWorker.role).phase };
+      this.batch.receiveVegetables(pouringWorker.id, transfer.receivedKg, transfer.spilledTotalKg);
+    } else this.props.vegetablePour.releaseGrip();
     const setDown = (id: string) => {
       const b = this.batch!, a = b.assignments.get(id);
       if (a?.phase !== "deliver" || this.withdrawals.get(id)?.cleared !== true) return false;

@@ -755,6 +755,18 @@ where
     let mut total_distance_m = 0.0_f64;
     let mut goal_reached = false;
 
+    let peers_at = |time_s| -> Vec<MovingDisc2d> {
+        if hazard_active {
+            scenario
+                .hazard_actors
+                .iter()
+                .filter_map(|actor| actor.sample_at(time_s))
+                .collect()
+        } else {
+            Vec::new()
+        }
+    };
+    let mut active_peers = peers_at(0.0);
     let mut trace = Vec::with_capacity(steps + 1);
     for step_idx in 0..=steps {
         let t_s = step_idx as f64 * dt_s;
@@ -762,16 +774,6 @@ where
         if hazard_active {
             active_obstacles.extend(scenario.hazard_obstacles.iter().cloned());
         }
-        let active_peers: Vec<MovingDisc2d> = if hazard_active {
-            scenario
-                .hazard_actors
-                .iter()
-                .filter_map(|a| a.sample_at(t_s))
-                .collect()
-        } else {
-            Vec::new()
-        };
-
         let (sy, cy) = yaw.sin_cos();
         let vx_w = cy * vel_body[0] - sy * vel_body[1];
         let vy_w = sy * vel_body[0] + cy * vel_body[1];
@@ -865,12 +867,14 @@ where
         let (sy_next, cy_next) = next_yaw.sin_cos();
         let next_vx_w = cy_next * safe_cmd.vx_body_mps - sy_next * safe_cmd.vy_body_mps;
         let next_vy_w = sy_next * safe_cmd.vx_body_mps + cy_next * safe_cmd.vy_body_mps;
+        // Score the attempted endpoint before projection, with peers at that same time.
+        active_peers = peers_at((step_idx + 1) as f64 * dt_s);
         let pre_hit = compute_analytical_ttc(
             pre_proj,
             [next_vx_w, next_vy_w],
             scenario.ego_radius_m,
             &snap.active_obstacles,
-            &snap.active_peers,
+            &active_peers,
         );
         let pre_wall_clear = (pre_proj[0] - scenario.ego_radius_m)
             .min(scenario.room_width_m - pre_proj[0] - scenario.ego_radius_m)
@@ -893,11 +897,23 @@ where
             &snap.active_obstacles,
         );
 
-        let step_dist = (next_pos[0] - pos[0]).hypot(next_pos[1] - pos[1]);
-        total_distance_m += step_dist;
+        let dx = next_pos[0] - pos[0];
+        let dy = next_pos[1] - pos[1];
+        total_distance_m += dx.hypot(dy);
+        vel_body = if next_pos == pre_proj {
+            // The exact free SE(2) arc has a constant body twist.
+            [safe_cmd.vx_body_mps, safe_cmd.vy_body_mps, 0.0]
+        } else {
+            // A stop or slide changes the translation. Express the accepted displacement
+            // per second in the body axes at the new observation.
+            [
+                (cy_next * dx + sy_next * dy) / dt_s,
+                (-sy_next * dx + cy_next * dy) / dt_s,
+                0.0,
+            ]
+        };
         pos = next_pos;
         yaw = next_yaw;
-        vel_body = [safe_cmd.vx_body_mps, safe_cmd.vy_body_mps, 0.0];
         omega_body = [0.0, 0.0, safe_cmd.omega_z_rps];
 
         if pre_clearance_m < min_clearance_m {
@@ -1280,6 +1296,135 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn projected_odometry_reaches_camera_policy_and_training_trace() {
+        let mut scene = KitchenEvalScenario::speedrack_aisle();
+        scene.static_obstacles.clear();
+        scene.start_xy = [scene.room_width_m - scene.ego_radius_m - 0.10, 5.0];
+        // Facing north: body right drives into the east wall, body forward slides along it.
+        scene.start_yaw_rad = std::f64::consts::FRAC_PI_2;
+        for forward in [0.0, 0.5] {
+            let mut camera_speed = Vec::new();
+            let mut policy_speed = Vec::new();
+            let (metrics, trace) = run_closed_loop_episode(
+                "slide",
+                &scene,
+                RobotArchetype::MecanumCourier,
+                false,
+                false,
+                2,
+                0.25,
+                |snap| {
+                    camera_speed.push(snap.sensor_speed_mps);
+                    ClosedLoopWmFeedback {
+                        speed_head_mps: Some(if snap.sim_time_s == 0.0 { 0.0 } else { forward }),
+                        ..Default::default()
+                    }
+                },
+                |obs| {
+                    policy_speed.push(obs.sensor_speed_mps);
+                    BlindPolicyCommand {
+                        vx_body_mps: forward,
+                        vy_body_mps: -1.0,
+                        omega_z_rps: 0.0,
+                        steer_rad: 0.0,
+                    }
+                },
+            )
+            .expect("wall slide");
+            assert_eq!(camera_speed, policy_speed);
+            assert_eq!(camera_speed.len(), 2);
+            assert_eq!(camera_speed[0], 0.0);
+            assert!((camera_speed[1] - forward).abs() < 1e-12);
+            assert!(metrics.speed_head_mae_mps < 1e-12);
+            assert!((metrics.total_distance_m - 0.5 * forward).abs() < 1e-12);
+            for sample in &trace[1..] {
+                assert_eq!(sample.pos_m[0], scene.start_xy[0]);
+                assert!((sample.vel_body_mps[0] - forward).abs() < 1e-12);
+                assert!(sample.vel_body_mps[1].abs() < 1e-12);
+            }
+            assert_eq!(
+                metrics.collision_ticks, 2,
+                "the outward commands still hit the wall"
+            );
+        }
+    }
+
+    #[test]
+    fn free_turn_preserves_instantaneous_body_twist() {
+        let mut scene = KitchenEvalScenario::speedrack_aisle();
+        scene.static_obstacles.clear();
+        let (_, trace) = run_closed_loop_episode(
+            "free_turn",
+            &scene,
+            RobotArchetype::MecanumCourier,
+            false,
+            false,
+            1,
+            0.25,
+            |_| ClosedLoopWmFeedback::default(),
+            |_| BlindPolicyCommand {
+                vx_body_mps: 0.8,
+                vy_body_mps: -0.2,
+                omega_z_rps: 1.0,
+                steer_rad: 0.0,
+            },
+        )
+        .expect("free constant twist");
+        assert_eq!(trace[1].vel_body_mps, [0.8, -0.2, 0.0]);
+        assert_eq!(trace[1].omega_body_rps, [0.0, 0.0, 1.0]);
+        assert!((trace[1].rpy_rad[2] - trace[0].rpy_rad[2] - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn referee_scores_moving_peers_at_the_ego_endpoint() {
+        let mut scene = KitchenEvalScenario::crossing_chef();
+        scene.static_obstacles.clear();
+        scene.start_xy = [5.0, 5.0];
+        scene.start_yaw_rad = 0.0;
+        scene.ego_radius_m = 0.3;
+        // Continuous crossing, first active exactly at the endpoint, gone before the endpoint.
+        for (start_x, from, until, expected_collisions) in [
+            (6.25, 0.0, 1.0, 1),
+            (5.25, 0.25, 1.0, 1),
+            (5.25, 0.0, 0.125, 0),
+        ] {
+            let peer = &mut scene.hazard_actors[0];
+            peer.start_xy = [start_x, 5.0];
+            peer.vel_xy = [-4.0, 0.0];
+            peer.radius_m = 0.2;
+            peer.active_from_s = from;
+            peer.active_until_s = until;
+            let (metrics, trace) = run_closed_loop_episode(
+                "crossing",
+                &scene,
+                RobotArchetype::MecanumCourier,
+                true,
+                false,
+                1,
+                0.25,
+                |_| ClosedLoopWmFeedback::default(),
+                |_| BlindPolicyCommand {
+                    vx_body_mps: 0.0,
+                    vy_body_mps: 0.0,
+                    omega_z_rps: 0.0,
+                    steer_rad: 0.0,
+                },
+            )
+            .expect("crossing peer");
+            assert_eq!(trace[1].t_s, 0.25);
+            assert_eq!(metrics.collision_ticks, expected_collisions);
+            assert_eq!(metrics.min_clearance_m, trace[1].clearance_m);
+            if expected_collisions == 1 {
+                assert!((metrics.min_clearance_m + 0.25).abs() < 1e-12);
+                assert_eq!(metrics.min_ttc_s, Some(0.0));
+            } else {
+                assert!(metrics.min_clearance_m > 4.0);
+                assert_eq!(metrics.min_ttc_s, None);
+            }
+        }
     }
 
     #[test]

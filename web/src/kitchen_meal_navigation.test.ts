@@ -6,7 +6,7 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
-import { KitchenStaffCrew, parseStaffManifest, STAFF_FACING_WALK_MAX_M } from "./kitchen/kitchen_staff";
+import { KitchenStaffCrew, parseStaffManifest, STAFF_FACING_WALK_MAX_M, type StaffRoot } from "./kitchen/kitchen_staff";
 import { combiDepartureRoute } from "./kitchen/meal_combi";
 import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
@@ -900,35 +900,52 @@ function afterBoardTransfer() {
 test("the empty Optimus reaches its yielding bay from the raw encoders without crossing its feet", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const contacts = new ServiceContacts(await fittedKitchen()), cad = new KitchenCadFleet();
+  const sample = afterBoardTransfer(), measured = new KitchenCadFleet();
+  measured.sync(sample.fleet.snapshot().robots, sample.r.id, null, false);
+  const links = measured.visuals.get(sample.r.id)!.posed;
+  const ankle = links.find(p => p.link.name === "left.ankle.roll")!, toe = links.find(p => p.link.name === "right.toe")!;
+  const housing = bodyLinkShapes(ankle.link)[0]!, shoe = bodyLinkShapes(toe.link)[0]!;
+  const footGap = (packet: ReturnType<typeof sample.fleet.snapshot>) => {
+    measured.sync(packet.robots, sample.r.id, null, false);
+    measured.group.updateMatrixWorld(true);
+    return solidGap(housing, poseFromThreeMatrix(ankle.node.matrixWorld), shoe, poseFromThreeMatrix(toe.node.matrixWorld)).gap;
+  };
+  // Recorded from the fixed-heading route at 3fb53408. Replay the actual
+  // encoder proposals which first crossed the ankle, then pressed into it.
+  type RecordedFrame = Pick<ReturnType<typeof sample.fleet.snapshot>["robots"][number], "pose_blender_m"|"velocity"|"joints">;
+  const strokes: {tick:number;fraction:number;from:RecordedFrame;to:RecordedFrame}[] =
+    await Bun.file(new URL("./kitchen/testdata/optimus-yield-foot-sweep.json", import.meta.url)).json();
+  expect(strokes.map(s=>s.tick)).toEqual([123,126]);
+  const restore = (frame: RecordedFrame) => {
+    const packet = sample.fleet.snapshot(), robot = packet.robots[0]!;
+    robot.pose_blender_m = frame.pose_blender_m;
+    robot.velocity = frame.velocity;
+    robot.joints = {...robot.joints, ...frame.joints};
+    return packet;
+  };
+  for (const stroke of strokes) {
+    const from = restore(stroke.from), to = restore(stroke.to);
+    expect(footGap(from)).toBeGreaterThanOrEqual(0);
+    expect(footGap(to)).toBeLessThan(-.002);
+    contacts.reset();
+    contacts.patrol(cad, from, to);
+    const hit = contacts.last!.agents.get(sample.r.id)!;
+    const contact = hit.contacts.find(({a,b}) => a.agent === sample.r.id && b.agent === sample.r.id && a.shape === 0 && b.shape === 0 &&
+      ((a.link === ankle.link.name && b.link === toe.link.name) || (b.link === ankle.link.name && a.link === toe.link.name)));
+    expect(contact?.committed_gap_m).toBeGreaterThanOrEqual(0);
+    if (stroke.fraction === 0) expect(hit.fraction).toBe(0);
+    else expect(hit.fraction).toBeCloseTo(stroke.fraction,3);
+  }
   const drive = (keepHeading: boolean) => {
     contacts.reset();
     const {fleet, r} = afterBoardTransfer();
     fleet.setTaskPath(r.id, [[9.35, 4.65, 0]], "Give way to chef-prep",
       {yaw: keepHeading ? r.yaw_rad : undefined, toleranceM: SEPARATION_DOCK_M});
-    // Independently pose the ankle housing and opposite shoe from the commanded or admitted encoders.
-    const measured = new KitchenCadFleet();
-    measured.sync(fleet.snapshot().robots, r.id, null, false);
-    const links = measured.visuals.get(r.id)!.posed;
-    const ankle = links.find(p => p.link.name === "left.ankle.roll")!, toe = links.find(p => p.link.name === "right.toe")!;
-    const housing = bodyLinkShapes(ankle.link)[0]!, shoe = bodyLinkShapes(toe.link)[0]!;
-    const footGap = (packet: ReturnType<typeof fleet.snapshot>) => {
-      measured.sync(packet.robots, r.id, null, false);
-      measured.group.updateMatrixWorld(true);
-      return solidGap(housing, poseFromThreeMatrix(ankle.node.matrixWorld), shoe, poseFromThreeMatrix(toe.node.matrixWorld)).gap;
-    };
-    let selfStops = 0, footHolds = 0, maxHeldDemandGap = -Infinity, minAcceptedGap = Infinity;
-    let missAtHold: number | undefined, peakEffort = 0, ticks = 0;
+    let selfStops = 0, minAcceptedGap = Infinity, peakEffort = 0, ticks = 0;
     fleet.setMotionAcceptance((from, to) => {
       const admitted = contacts.patrol(cad, from, to), step = contacts.last!.agents.get(r.id)!;
       const self = step.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
       if (step.fraction < 1 && self.length) selfStops++;
-      if (step.fraction === 0 && self.some(({a, b}) => a.shape === 0 && b.shape === 0 &&
-        (a.link === ankle.link.name && b.link === toe.link.name || a.link === toe.link.name && b.link === ankle.link.name))) {
-        footHolds++;
-        maxHeldDemandGap = Math.max(maxHeldDemandGap, footGap(to));
-        const pose = from.robots[0]!.pose_blender_m;
-        missAtHold ??= Math.hypot(pose.x - 9.35, pose.y - 4.65);
-      }
       return admitted;
     }, {coldRoomDoors: true});
     while (ticks < 210 && !fleet.isTaskDocked(r.id)) {
@@ -943,22 +960,17 @@ test("the empty Optimus reaches its yielding bay from the raw encoders without c
     expect(fleet.snapshot().engine_backend).toBe("rust-wasm-delassus-frob-lie");
     expect(peakEffort).toBeGreaterThan(0);
     expect(peakEffort).toBeLessThanOrEqual(1 + 1e-9);
-    return {docked: fleet.isTaskDocked(r.id), selfStops, footHolds, maxHeldDemandGap, minAcceptedGap, missAtHold,
+    return {docked: fleet.isTaskDocked(r.id), selfStops, minAcceptedGap,
       ticks, miss: Math.hypot(r.pose.t[0] - 9.35, r.pose.t[1] - 4.65)};
   };
-  const old = drive(true), alongRoute = drive(false);
-  expect(old.docked).toBe(false);
-  expect(old.footHolds).toBeGreaterThan(60);
-  expect(old.maxHeldDemandGap).toBeLessThan(-.002);
-  expect(old.minAcceptedGap).toBeGreaterThanOrEqual(0);
-  expect(old.minAcceptedGap).toBeLessThan(1e-6);
-  expect(old.miss).toBeGreaterThan(4 * SEPARATION_DOCK_M);
-  expect(old.miss).toBeCloseTo(old.missAtHold!, 8);
-  expect(alongRoute.docked).toBe(true);
-  expect(alongRoute.selfStops).toBe(0);
-  expect(alongRoute.minAcceptedGap).toBeGreaterThan(.08);
-  expect(alongRoute.ticks).toBeLessThan(120);
-  expect(alongRoute.miss).toBeLessThan(SEPARATION_DOCK_M);
+  for (const keepHeading of [true,false]) {
+    const result = drive(keepHeading);
+    expect(result.docked).toBe(true);
+    expect(result.selfStops).toBe(0);
+    expect(result.minAcceptedGap).toBeGreaterThan(.08);
+    expect(result.ticks).toBeLessThan(keepHeading ? 210 : 120);
+    expect(result.miss).toBeLessThan(SEPARATION_DOCK_M);
+  }
 }, 30_000);
 
 test("the unloaded humanoid reaches the pasta pickup apron before facing the pan", async () => {
@@ -1184,3 +1196,64 @@ test("the released Optimus steps away from the pass without driving its back int
   expect(clear.missM).toBeLessThan(.035);
   expect(clear.peakBumperN).toBe(0);
 });
+
+test("a ladle handle raised from the pasta and soup hotels clears the P95 chest at the chosen standing position", async () => {
+  const dir = new URL("../static/kitchen/", import.meta.url);
+  const file = (name: string) => Bun.file(new URL(name, dir));
+  thermal.initSync({module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+  const rigs = parseStaffManifest(await file("staff/staff_rig_manifest.json").json());
+  const stations = mealStations(model.fixtures), lab = measureKitchenLab(thermal), loader = new GLTFLoader();
+  const props = await MealProps.load(stations, async name =>
+    (await loader.parseAsync(await file(`meal/${name}.glb`).arrayBuffer(), "")).scene);
+  const cell = new MealWorkcell({
+    scene: new Scene(), controller: new CommissaryFleetController(room, "service"), manifest: model,
+    cadFleet: new KitchenCadFleet(), contacts: new ServiceContacts(await fittedKitchen()),
+  }, stations, rigs, lab, props);
+  const batch = new KitchenMealService(stations, lab, "prep-relief", "minestrone", "pass");
+  const id = "chef-line", yaw = Math.PI / 2;
+  const job = {id: "serve", worker: id, station: "pass", phase: "collect", progress: 0} as const;
+  cell.start("prep-relief", "minestrone", batch);
+  const crew = cell["crew"];
+  try {
+    // Two accepted lift-scoop strokes in the cold shift. The pinch and dip
+    // angle must stay fixed while the complete catalog ladle clears the cook.
+    for (const [component, ordinal, stand, wrist, panStand, dipY, dipZ] of [
+      ["pasta",10,[5.68817974,13.43315480],[5.74790691,13.73305070,1.22691351],[5.71245346,14.06838573],.27635565,.96105544],
+      ["soup",4,[5.35138683,13.43214832],[5.39498953,13.73178715,1.23102979],[5.32707561,14.06748855],.32076656,.94715828],
+    ] as const) {
+      const slot = props.tools["state"](batch, job)!;
+      const metal = visibleSolids(slot.tool.mesh);
+      const key = `service-ladle/lift-scoop/${component}/${ordinal}`;
+      const root = {x: stand[0], y: stand[1], yaw};
+      const work_point = {x: wrist[0], y: wrist[1], z: wrist[2]};
+      const clearance = (at: StaffRoot) => {
+        crew.release(id);
+        crew.dispatch({staff_id: id, seq: ++cell["commandSeq"], preset: "p95", at, goal: at,
+          gesture: "touch", activity: "prep", work_point});
+        for (let i = 0; i < 60; i++) {
+          crew.propose(1 / 30);
+          crew.commitFraction(id, 1);
+        }
+        cell["people"] = crew.frames();
+        const next = crew.propose(1 / 30).find(p => p.staff_id === id)!;
+        const chest = staffAgentDef(id, next.volumes_to).links.find(link => link.id === "torso_upper")!.shapes[0]!;
+        const pose = staffProposal(next).links.torso_upper!.to;
+        const accepted = next.sockets_to.pinch_grip_R;
+        const ladle: RigidPose = {p: accepted, q: [0, dipY, dipZ, 0]};
+        expect(Math.hypot(...accepted.map((v, i) => v - wrist[i]!))).toBeLessThan(.001);
+        return Math.min(...metal.map(shape => solidGap(chest, pose, shape, ladle).gap));
+      };
+      expect(clearance(root)).toBeLessThan(-.006);
+      slot.hold.step = "lift-scoop";
+      slot.hold.component = component;
+      slot.hold.ordinal = ordinal;
+      slot.hold.command = {phase: key, gesture: "touch", revision: 0, at: 0,
+        target: new Vector3(wrist[0], 1.251, -wrist[1]), stancePoint: new Vector3(panStand[0], .915, -panStand[1])};
+      cell["routes"].delete(id);
+      cell["docks"].set(id, [...stand]);
+      cell["direct"]({id, role: "cook", position: [...stand]}, job);
+      const dock = cell["docks"].get(id)!;
+      expect(clearance({x: dock[0], y: dock[1], yaw})).toBeGreaterThan(.010);
+    }
+  } finally { cell.dispose(); }
+}, 30_000);

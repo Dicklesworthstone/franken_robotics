@@ -46,7 +46,7 @@ scripts/lib/envelope.sh run --class E0 --cores 2 --mem-gib 4 --wall-s 1500 -- \
   bun web/src/kitchen_service_mechanics.ts --complete --interval 90
 ```
 
-The mechanics replay records each cook’s closest signed torso clearance for every held prop, including the two shapes, recipe step, and simulated time. Add `--check-torso-clearance` to fail the replay if a held prop penetrates the cook’s torso by more than one micrometre. The final JSON includes the number of overlapping ticks even when the check fails.
+During service, the contact solver sweeps the shapes of every held pan, tray and utensil against the cook’s upper and lower torso between accepted poses. A cook can back away from contact and continue with the same grip. The mechanics replay independently measures clearance at the accepted poses and records the closest pair of shapes, recipe step and time for every held prop. Add `--check-torso-clearance` to fail the replay if penetration exceeds one micrometre. The final JSON includes the number of overlapping ticks even when the check fails.
 
 Optimus Gen 2 uses the same articulated body on the landing page and in the kitchen. It has two head-mounted lenses and 11 moving joints in each hand. The renderer articulates 42 coordinates. The kitchen models locomotion with a planar body and aggregate drive forces. Link masses, actuator assignments and the 63 kg total are simulation parameters. The exterior follows Tesla’s Gen 2 demonstration and scale figure. [Gen 2 demonstration](https://www.youtube.com/watch?v=cpraXaw7dyc) · [Tesla scale figure](https://shop.tesla.com/product/tesla-bot-action-figure)
 

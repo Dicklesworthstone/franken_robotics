@@ -183,7 +183,8 @@ export interface SpatialContactOptions {
   /**
    * Carried vessels also collide with their own carrier's solids, under the same exemptions and compliant pairs as
    * any other contact. A solid the carrier holds still relative to the vessel over the step is not swept against it.
-   * Defaults to false. Individual carriers can still opt in with `sweepCarried`.
+   * Defaults to false for other links. Kitchen staff torsos always meet their loads.
+   * Individual carriers can opt in for every link with `sweepCarried`.
    */
   carrierContact?: boolean;
 }
@@ -1163,6 +1164,7 @@ interface Body {
   axis: Vec3;
   linkId: string;
   agentId: string;
+  staffTorso: boolean;
   rigidBody?: RigidBodyId;
   /** Shared-frame displacement, calculated once for overlapping internal pairs. */
   displacement?: RigidPose;
@@ -2140,7 +2142,8 @@ export class SpatialContactWorld {
       if (this.agents.get(P.agentId)?.carrier === Q.agentId) [vi, li] = [i, j];
       else if (this.agents.get(Q.agentId)?.carrier === P.agentId) [vi, li] = [j, i];
       else return;
-      if (!this.sweepsCarried(bodies[li]!.agentId)) return;
+      const carrier = bodies[li]!;
+      if (!carrier.staffTorso && !this.sweepsCarried(carrier.agentId)) return;
     }
     const V = bodies[vi]!, L = bodies[li]!;
     if (!overlaps(V.aabb, L.aabb)) return;
@@ -2222,6 +2225,7 @@ export class SpatialContactWorld {
         const agent = this.agents.get(agentId)!, parent = agent.frameParents.get(linkId);
         bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, theta, reach, aabb, shapeAabbs, axis,
           linkId, agentId, rigidBody: agent.rigidBodies.get(linkId),
+          staffTorso: agent.def.kind === 'human' && (linkId === 'torso_upper' || linkId === 'torso_lower'),
           parentMotion: fullHierarchy && parent && agentId === id ? m.links.get(parent) : undefined});
       };
       for (const [linkId, lm] of m.links) addBody(id, linkId, a.links.get(linkId)!, lm, a.reach.get(linkId)!);
@@ -2394,7 +2398,8 @@ export class SpatialContactWorld {
         const B = bodies[bj]!;
         if (B.aabb[0]! > A.aabb[3]!) break;
         if (A.group === B.group) {
-          if (A.agentId === B.agentId ? A.rigidBody !== undefined && B.rigidBody !== undefined : this.carrierContact || this.sweptCarriers.size) {
+          if (A.agentId === B.agentId ? A.rigidBody !== undefined && B.rigidBody !== undefined :
+              A.staffTorso || B.staffTorso || this.carrierContact || this.sweptCarriers.size) {
             this.internalPairs(bodies, groups, bi, bj, staticPairs);
           }
           continue;

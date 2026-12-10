@@ -2062,6 +2062,24 @@ test('real pads and a mesh-measured handle: the robots name their pad solids, an
   expect(step(padAt(0.001), padAt(0.001, 0.02)).fraction).toBe(1);
 });
 
+test.each(['torso_lower', 'torso_upper'])('a held vessel cannot cross the cook’s %s between frames and can withdraw', link => {
+  const world = new SpatialContactWorld(), id = 'chef-line';
+  const base = planarPose(0, 0, 0), chest = planarPose(0, 0, 0, 1);
+  world.registerAgent(staffAgentDef(id, [{id: link, staff_id: id, capsule_id: link, part: 'torso',
+    p0: [0, 0, .9], p1: [0, 0, 1.1], radius_m: .12}]));
+  world.setAgentPose(id, base, {[link]: chest});
+  const shapes: SolidShape[] = [{kind: 'sphere', c: [0, .4, 0], r: .01}, {kind: 'box', c: [0, 0, 0], half: [.03, .04, .04]}];
+  const step = (from: RigidPose, to: RigidPose) => world.resolve([{id, root: {from: base, to: base},
+    links: {[link]: {from: chest, to: chest}}, carried: {vessel: {from, to, shapes}}}]).agents.get(id)!;
+  const near = planarPose(-.4, 0, 0, 1), far = planarPose(.4, 0, 0, 1);
+  const stopped = step(near, far);
+  expect(stopped.fraction).toBeGreaterThan(0);
+  expect(stopped.fraction).toBeLessThan(.5);
+  expect(stopped.contacts[0]).toMatchObject({a: {agent: 'vessel', shape: 1}, b: {agent: id, link}});
+  expect(stopped.carried.vessel!.p[0]).toBeLessThanOrEqual(-.15);
+  expect(step(stopped.carried.vessel!, near).fraction).toBe(1);
+});
+
 test('a carried pan collides with its own carrier except where it is held, when carrier contact is on', () => {
   const run = (carrierContact: boolean) => {
     const world = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0, carrierContact});
@@ -3096,16 +3114,16 @@ test('a tray lifted overhead stops under the kettle hood, and rises freely in th
   const world = kitchen;
   // The chef stands in the aisle facing the kettle, clear of the shelving behind and the kettle in front.
   world.registerAgent(staffAgentDef('chef-line', chefVolumes('chef-line', 13.55, 3.0, 0)));
-  const lift = (x: number) => {
+  const lift = (x: number, cookX: number) => {
     const id = `tray-${x}`;
     const from: CarriedLoad = {id, center: [x, 3.0, 1.1], half_m: half, yaw: 0};
-    const p = staffStep('chef-line', [13.55, 3.0, 0, 0], [13.55, 3.0, 0, 0], [from, {...from, center: [x, 3.0, 2.4]}]);
+    const p = staffStep('chef-line', [cookX, 3.0, 0, 0], [cookX, 3.0, 0, 0], [from, {...from, center: [x, 3.0, 2.4]}]);
     const r = world.resolve([p]).agents.get('chef-line')!;
     world.removeAgent(id);
     return r;
   };
   // Under the hood's front edge, above the kettle's rim.
-  const under = lift(14.1);
+  const under = lift(14.1, 13.55);
   const top = under.carried['tray-14.1']!.p[2] + half[2];
   expect(under.fraction).toBeLessThan(1);
   expect(top).toBeLessThan(hood.min_m[2]);
@@ -3114,8 +3132,12 @@ test('a tray lifted overhead stops under the kettle hood, and rises freely in th
   assert(stop, 'the tray must meet the hood');
   expect(stop.a.agent).toBe('tray-14.1');
   expect(stop.normal[2]).toBeLessThan(-0.99);
-  // A step back, clear of the hood's footprint, the same lift goes all the way.
-  const aisle = lift(13.75);
+  // Moving just the tray backwards places it inside the cook before the lift.
+  const againstChest = lift(13.75, 13.55);
+  expect(againstChest.fraction).toBe(0);
+  expect(againstChest.contacts.some(c => c.b.agent === 'chef-line' && c.b.link?.startsWith('torso_'))).toBe(true);
+  // A step back with the tray held at the same reach clears the hood and the cook.
+  const aisle = lift(13.75, 13.20);
   expect(aisle.fraction).toBe(1);
   expect(aisle.carried['tray-13.75']!.p[2]).toBeCloseTo(2.4, 9);
   world.removeAgent('chef-line');

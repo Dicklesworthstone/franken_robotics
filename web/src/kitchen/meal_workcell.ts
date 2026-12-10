@@ -1783,12 +1783,20 @@ export class MealWorkcell {
           distance = Math.max(distance, seat.x * n[0] - seat.z * n[1] - face + forward);
         }
       }
+      // The handle projects behind the pinch while a cook raises a full ladle.
+      // Leave half a hand of room ahead of the actual torso, including at a
+      // reused dock between the pan and a nearby bowl.
+      const scooping = cook && tool?.toolId === "service-ladle" &&
+        /^service-ladle\/(over-pan|scoop|lift-scoop)\//.test(tool.key);
+      const profile = scooping ? this.crew.rig(cook.preset).profile : undefined;
+      const clearsLadle = (stand: FloorPoint) => !profile ||
+        (target!.x - stand[0]) * n[0] + (-target!.z - stand[1]) * n[1] >= profile.torsoRadius + profile.hand / 2;
       for (let reach = distance; reach < 1.05; reach += 0.025) {
         const candidate: FloorPoint = [
           seat.x - reach * n[0] + shoulder * n[1],
           -seat.z - reach * n[1] - shoulder * n[0],
         ];
-        if (this.walkMap.clear(candidate, candidate)) {
+        if (clearsLadle(candidate) && this.walkMap.clear(candidate, candidate)) {
           point = candidate;
           break;
         }
@@ -1806,7 +1814,7 @@ export class MealWorkcell {
           yaw = dock.yaw - Math.PI / 2;
         }
       }
-      if (tool && near && priorDock && Math.hypot(priorDock[0] - point[0], priorDock[1] - point[1]) < 0.04) {
+      if (tool && near && priorDock && clearsLadle(priorDock) && Math.hypot(priorDock[0] - point[0], priorDock[1] - point[1]) < 0.04) {
         point = priorDock;
       }
     }

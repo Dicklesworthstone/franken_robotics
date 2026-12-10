@@ -34,7 +34,7 @@ frob_disk_preflight "${E2E_WORK_DIR}" "1"
 
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n12-41-${E2E_RUN_ID}"
-CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}"
+CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}}"
 mkdir -p "${CARGO_DIR}"
 
 ACTIVE_PLANT=""
@@ -182,12 +182,12 @@ if [ -z "${ACTIVE_PLANT}" ]; then
 
   e2e_cmd --name "registry_check" -- \
     env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
-    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test registry_check
+    cargo test --offline -j 2 --manifest-path "${MANIFEST}" -p frob-conformance --test registry_check
   e2e_assert_eq "registry_check_exit" "${E2E_LAST_EXIT}" "0"
 
   e2e_cmd --name "compendium_registry" -- \
     env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
-    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test compendium_registry
+    cargo test --offline -j 2 --manifest-path "${MANIFEST}" -p frob-conformance --test compendium_registry
   e2e_assert_eq "compendium_registry_exit" "${E2E_LAST_EXIT}" "0"
 
   for _spec in ${_SECTION_SPECS}; do
@@ -232,11 +232,11 @@ if [ -z "${ACTIVE_PLANT}" ] || [ "${ACTIVE_PLANT}" = "coadjoint-minus" ]; then
       _plant_coad="1"
       e2e_cmd --name "compendium_d1_planted" --expect-exit "0,1,101" -- \
         env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_EVIDENCE_DIR=${_ev_dir}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
-        cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --features plant-coadjoint-minus --test "${_target}" -- d1_ad_star_pairing --exact
+        cargo test --offline -j 2 --manifest-path "${MANIFEST}" -p frob-conformance --features plant-coadjoint-minus --test "${_target}" -- d1_ad_star_pairing --exact
     else
       e2e_cmd --name "${_target}" -- \
         env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_EVIDENCE_DIR=${_ev_dir}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
-        cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --test "${_target}" -- --test-threads=1
+        cargo test --offline -j 2 --manifest-path "${MANIFEST}" -p frob-conformance --test "${_target}" -- --test-threads=1
       e2e_assert_eq "${_target}_exit" "${E2E_LAST_EXIT}" "0"
     fi
 
@@ -265,7 +265,7 @@ if [ -z "${ACTIVE_PLANT}" ]; then
 
   e2e_expect_caught "coadjoint-minus" -- \
     env "CARGO_TARGET_DIR=${CARGO_DIR}" "FROB_TEST_SEED=${E2E_SEED:-0}" \
-    cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --features plant-coadjoint-minus --test compendium_d1 -- d1_ad_star_pairing --exact
+    cargo test --offline -j 2 --manifest-path "${MANIFEST}" -p frob-conformance --features plant-coadjoint-minus --test compendium_d1 -- d1_ad_star_pairing --exact
 fi
 
 # ---------------------------------------------------------------------------
@@ -279,7 +279,7 @@ if [ -z "${ACTIVE_PLANT}" ] || [ "${ACTIVE_PLANT}" = "doc-drift" ]; then
 
   e2e_cmd --name "compendium_doc" -- \
     env "CARGO_TARGET_DIR=${CARGO_DIR}" \
-    cargo run --offline -j 1 --manifest-path "${MANIFEST}" -p frob-conformance --example compendium_doc -- --out "${_GEN_DOC}"
+    cargo run --offline -j 2 --manifest-path "${MANIFEST}" -p frob-conformance --example compendium_doc -- --out "${_GEN_DOC}"
   e2e_assert_eq "compendium_doc_exit" "${E2E_LAST_EXIT}" "0"
 
   if [ "${ACTIVE_PLANT}" = "doc-drift" ]; then

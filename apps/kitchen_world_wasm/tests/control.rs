@@ -92,6 +92,42 @@ fn upright(w: &mut World, id: &str, z0: f64) -> bool {
     p[2] > 0.75 * z0 && tilt < 0.45
 }
 
+/// Contacts of the world's last substep between a left and a right leg link (hip, knee, ankle, toe) of one robot that
+/// bear on one another (over 0.5 N: the world also reports pairs within its contact margin, at no force), as (link, link,
+/// normal force [N]). The world names links `owner/link`: compared whole, no link starts with "left", and a check that
+/// did so never fired.
+fn legs_meeting(w: &World, names: &[String]) -> Vec<(String, String, f64)> {
+    w.contacts()
+        .iter()
+        .filter(|r| r.link_a >= 0 && r.link_b >= 0 && r.force[0].abs() > 0.5)
+        .filter_map(|r| {
+            let (a, b) = (&names[r.link_a as usize], &names[r.link_b as usize]);
+            legs_meet(a, b).then(|| (a.clone(), b.clone(), r.force[0]))
+        })
+        .collect()
+}
+
+/// Whether two `owner/link` names are a left and a right leg link of the same robot.
+fn legs_meet(a: &str, b: &str) -> bool {
+    fn split(n: &str) -> (&str, &str) {
+        n.split_once('/').unwrap_or(("", n))
+    }
+    let leg = |l: &str| ["hip", "knee", "ankle", "toe"].iter().any(|k| l.contains(k));
+    let ((oa, la), (ob, lb)) = (split(a), split(b));
+    oa == ob && leg(la) && leg(lb) && la.starts_with("left") != lb.starts_with("left")
+}
+
+#[test]
+fn legs_meet_reads_owner_qualified_link_names() {
+    assert!(legs_meet("optimus/left.ankle.roll", "optimus/right.ankle.roll"));
+    assert!(legs_meet("optimus/right.knee", "optimus/left.hip.pitch"));
+    assert!(legs_meet("g1/left_knee_link", "g1/right_ankle_roll_link"));
+    // Same side, an arm, or two robots: not legs meeting.
+    assert!(!legs_meet("optimus/left.knee", "optimus/left.hip.pitch"));
+    assert!(!legs_meet("optimus/left.elbow", "optimus/right.knee"));
+    assert!(!legs_meet("optimus/left.knee", "g1/right_knee_link"));
+}
+
 /// Two seconds of standing after the controller takes over: base drift, height change, tilt, QP failures.
 fn stand(name: &str) -> (World, Controller, f64) {
     let (mut w, mut c) = settled(name);
@@ -1277,15 +1313,9 @@ fn optimus_carries_the_produce_tray_sidestepping_and_turning() {
             t += 0.05;
             let (_, _, tilt) = base(&mut w, name);
             worst.0 = worst.0.max(tilt);
-            for r in w.contacts() {
-                if r.link_a >= 0 && r.link_b >= 0 {
-                    let (a, b) = (&names[r.link_a as usize], &names[r.link_b as usize]);
-                    let legs = |n: &str| ["hip", "knee", "ankle", "toe"].iter().any(|k| n.contains(k));
-                    if legs(a) && legs(b) && a.starts_with("left") != b.starts_with("left") {
-                        worst.1 += 1;
-                        println!("  sequence {seed} at {t:.2} s: {a} meets {b}, {:.1} N", r.force[0]);
-                    }
-                }
+            for (a, b, n) in legs_meeting(&w, &names) {
+                worst.1 += 1;
+                println!("  sequence {seed} at {t:.2} s: {a} meets {b}, {n:.1} N");
             }
             assert!(upright(&mut w, name, p0[2]), "{name} fell carrying the tray (sequence {seed}), {t:.2} s in");
         }
@@ -1335,15 +1365,9 @@ fn optimus_docks_with_the_produce_tray() {
                 let st = c.telemetry.station;
                 println!("      station [{:.3} {:.3}] target [{:.3} {:.3}] dock_why {:?}", st[0], st[1], target[0], target[1], c.telemetry.dock_why);
             }
-            for r in w.contacts() {
-                if r.link_a >= 0 && r.link_b >= 0 {
-                    let (a, b) = (&names[r.link_a as usize], &names[r.link_b as usize]);
-                    let legs = |n: &str| ["hip", "knee", "ankle", "toe"].iter().any(|k| n.contains(k));
-                    if legs(a) && legs(b) && a.starts_with("left") != b.starts_with("left") {
-                        worst.1 += 1;
-                        println!("  ({ahead}, {left}) at {t:.2} s: {a} meets {b}, {:.1} N", r.force[0]);
-                    }
-                }
+            for (a, b, n) in legs_meeting(&w, &names) {
+                worst.1 += 1;
+                println!("  ({ahead}, {left}) at {t:.2} s: {a} meets {b}, {n:.1} N");
             }
             assert!(upright(&mut w, name, p0[2]), "{name} fell docking with the tray to ({ahead}, {left}), {t:.2} s in");
         }

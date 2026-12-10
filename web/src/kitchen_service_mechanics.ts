@@ -382,7 +382,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         phase: f.phase,
         root: { ...f.root },
         torsoFlexDeg: f.audit.joint_angles_deg.torso_flex,
-        carriedKg: f.carried?.mass_kg ?? 0,
+        carriedKg: f.carried?.mass_kg ?? props.loadFor(batch, f.staff_id)?.kg ?? 0,
         stance: f.audit.stance,
       };
     }
@@ -395,7 +395,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       rec.heldVesselFrames++;
       for (const propId of heldProps) {
         for (const link of ["torso_upper", "torso_lower"] as const) {
-          for (const g of contacts.world.gapsBetween({ agent: f.staff_id, link }, { agent: propId }, 0.25)) {
+          for (const g of contacts.world.gapsBetween({ agent: f.staff_id, link }, { agent: propId }, 1.5)) {
             rec.minHeldVesselTorsoGapM = rec.minHeldVesselTorsoGapM === null
               ? g.gap_m
               : Math.min(rec.minHeldVesselTorsoGapM, g.gap_m);

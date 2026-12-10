@@ -33,6 +33,13 @@ pub const BADAS_TRAJECTORY_DT_S: f64 = 0.1;
 pub const NEAR_MISS_CLEARANCE_M: f64 = 0.30;
 pub const NEAR_MISS_TTC_S: f64 = 1.50;
 
+/// A separated body can be close in space or approaching contact in time.
+pub(crate) fn sample_is_near_miss(clearance_m: f64, ttc_s: Option<f64>) -> bool {
+    clearance_m > 0.0
+        && (clearance_m < NEAR_MISS_CLEARANCE_M
+            || ttc_s.is_some_and(|t| t > 0.0 && t < NEAR_MISS_TTC_S))
+}
+
 /// Robot kinematic morphology class for multi-platform BADAS robotics training.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RobotArchetype {
@@ -732,10 +739,7 @@ pub fn build_robotics_training_window(
         max_uni_yaw_err = max_uni_yaw_err.max(yaw_err);
 
         let collision = s.clearance_m <= 0.0;
-        let near_miss = collision
-            || s.clearance_m < NEAR_MISS_CLEARANCE_M
-            || s.ttc_s
-                .is_some_and(|t| t.is_finite() && t < NEAR_MISS_TTC_S);
+        let near_miss = sample_is_near_miss(s.clearance_m, s.ttc_s);
 
         if s.clearance_m < min_clearance {
             min_clearance = s.clearance_m;
@@ -1249,6 +1253,70 @@ mod tests {
             ttc_s,
             nearest_hazard_id: Some("obs-1".to_owned()),
             nearest_hazard_kind: "static_fixture".to_owned(),
+        }
+    }
+
+    #[test]
+    fn exported_hazards_distinguish_contact_and_near_miss_per_step() {
+        let rig =
+            CameraRigExtrinsics::default_rigs_for_archetype("cart", RobotArchetype::DiffDriveCart)
+                [0]
+            .clone();
+        // At both strict upper bounds the sample is clean. A touch counts as contact.
+        let clean = (NEAR_MISS_CLEARANCE_M, Some(NEAR_MISS_TTC_S), false, false);
+        let overlap = (-0.02, Some(0.0), true, false);
+        let touch = (0.0, Some(0.0), true, false);
+        let close = (0.29, None, false, true);
+        let approaching = (1.0, Some(1.49), false, true);
+        for pair in [
+            [clean, clean],
+            [overlap, touch],
+            [close, approaching],
+            [overlap, approaching],
+        ] {
+            let trajectory = (0..=BADAS_FUTURE_HORIZON_STEPS)
+                .map(|i| {
+                    let (clearance, ttc, _, _) = if i == 0 { clean } else { pair[(i - 1) % 2] };
+                    sample_world(
+                        i as f64 * BADAS_TRAJECTORY_DT_S,
+                        [0.0; 3],
+                        0.0,
+                        [0.0; 3],
+                        clearance,
+                        ttc,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let window = build_robotics_training_window(
+                "observations",
+                "pair",
+                "standalone",
+                rig.clone(),
+                &trajectory,
+                0,
+                BADAS_TRAJECTORY_DT_S,
+                vec![],
+            )
+            .expect("export sampled safety labels");
+            let mut collisions = 0;
+            let mut near_misses = 0;
+            for (i, step) in window.future_se2.iter().enumerate() {
+                let (_, _, contact, near) = pair[i % 2];
+                assert_eq!(
+                    (step.collision, step.near_miss),
+                    (contact, near),
+                    "step {i}"
+                );
+                collisions += usize::from(contact);
+                near_misses += usize::from(near);
+            }
+            assert_eq!(window.safety_horizon.collision_occurred, collisions > 0);
+            assert_eq!(window.safety_horizon.near_miss_occurred, near_misses > 0);
+            let export = window.canonical_json().expect("canonical training window");
+            assert_eq!(export.matches("\"collision\":true").count(), collisions);
+            assert_eq!(export.matches("\"near_miss\":true").count(), near_misses);
+            assert!(export.contains(&format!("\"collision_occurred\":{}", collisions > 0)));
+            assert!(export.contains(&format!("\"near_miss_occurred\":{}", near_misses > 0)));
         }
     }
 

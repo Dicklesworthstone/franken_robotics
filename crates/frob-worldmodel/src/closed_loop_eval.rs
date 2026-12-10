@@ -22,9 +22,9 @@ use crate::backend::{SpeedSource, TrajectoryControlStep};
 use crate::physics_audit::{STANDARD_GRAVITY_MPS2, VehicleKinematics};
 use crate::robotics_dataset::{
     Aabb2d, BADAS_FUTURE_HORIZON_STEPS, BADAS_TRAJECTORY_DT_S, COUNTERFACTUAL_PAIR_SCHEMA,
-    CameraRigExtrinsics, CounterfactualHazardPair, MovingDisc2d, NEAR_MISS_CLEARANCE_M,
-    NEAR_MISS_TTC_S, RobotArchetype, TrajectorySampleWorld, build_robotics_training_window,
-    compute_analytical_ttc,
+    CameraRigExtrinsics, CounterfactualHazardPair, MovingDisc2d, RobotArchetype,
+    TrajectorySampleWorld, build_robotics_training_window, compute_analytical_ttc,
+    sample_is_near_miss,
 };
 
 /// Quarry-tile Coulomb friction coefficient in the commercial commissary kitchen.
@@ -929,12 +929,7 @@ where
         if raw_collision {
             collision_ticks += 1;
         }
-        if raw_collision
-            || pre_clearance_m < NEAR_MISS_CLEARANCE_M
-            || pre_hit
-                .ttc_s
-                .is_some_and(|t| t.is_finite() && t < NEAR_MISS_TTC_S)
-        {
+        if sample_is_near_miss(pre_clearance_m, pre_hit.ttc_s) {
             near_miss_ticks += 1;
         }
         if shield_hit {
@@ -1424,6 +1419,48 @@ mod tests {
                 assert!(metrics.min_clearance_m > 4.0);
                 assert_eq!(metrics.min_ttc_s, None);
             }
+        }
+    }
+
+    #[test]
+    fn referee_counts_physical_contacts_separately_from_near_misses() {
+        let mut scene = KitchenEvalScenario::crossing_chef();
+        scene.static_obstacles.clear();
+        scene.start_xy = [5.0, 5.0];
+        scene.ego_radius_m = 0.25;
+        for (peer_x, peer_vx, contacts, near_misses) in [
+            (5.25, 0.0, 1, 0), // overlap
+            (5.5, 0.0, 1, 0),  // exact touch
+            (5.75, 0.0, 0, 1), // +0.25 m clearance with no approach
+            (6.5, -1.0, 0, 1), // +1.0 m clearance, approaching in 1.0 s
+            (6.5, 1.0, 0, 0),  // same clearance, moving away
+        ] {
+            let peer = &mut scene.hazard_actors[0];
+            peer.start_xy = [peer_x, 5.0];
+            peer.vel_xy = [peer_vx, 0.0];
+            peer.radius_m = 0.25;
+            peer.active_from_s = 0.25;
+            let (metrics, _) = run_closed_loop_episode(
+                "approach",
+                &scene,
+                RobotArchetype::MecanumCourier,
+                true,
+                false,
+                1,
+                0.25,
+                |_| ClosedLoopWmFeedback::default(),
+                |_| BlindPolicyCommand {
+                    vx_body_mps: 0.0,
+                    vy_body_mps: 0.0,
+                    omega_z_rps: 0.0,
+                    steer_rad: 0.0,
+                },
+            )
+            .expect("stationary robot and observed peer");
+            assert_eq!(
+                (metrics.collision_ticks, metrics.near_miss_ticks),
+                (contacts, near_misses)
+            );
         }
     }
 

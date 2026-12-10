@@ -228,6 +228,8 @@ export class WorldFleet implements WorldPhysics {
   constructor(private readonly bindings: KitchenWorldBindings, private readonly models: Readonly<Record<string, WorldRobotModel>>,
     fixtures: FixtureTwinAsset | null = null) {
     if (fixtures?.fixtures.length) {
+      const bad = fixtures.fixtures.find((f) => f.boxes.length % 6 !== 0);
+      if (bad) throw new Error(`fixture twin ${bad.id}: ${bad.boxes.length} box values, not whole sextets`);
       const n = fixtures.fixtures.reduce((a, f) => a + f.boxes.length / 6, 0);
       this.twinBoxes = new Float64Array(6 * n);
       this.twinGroups = new Uint32Array(n);

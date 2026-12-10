@@ -204,7 +204,8 @@ export interface RobotPacket {
      * x and y, and the base link's height [m]. The packet's pose is the station; the drawn body hangs from this. */
     world_root?: [number, number, number];
     /** For a robot in the world: standing on its feet with no step to take (none in progress, pending, or in a crawl
-     * onto its place). A dock is held only so: between two crawl steps every foot is down and the body still. */
+     * onto its place), done turning to its heading, and (the arm-dog) its feet still half a second. A dock is held only
+     * so: between two crawl steps every foot is down and the body still. */
     world_settled?: boolean;
     arm_joints_rad: number[];
     gripper_open: number;

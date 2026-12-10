@@ -155,9 +155,11 @@ impl KitchenWorld {
             let stance = t.stance.get(i).copied().unwrap_or(true);
             out.push(if stance { 1.0 } else { 0.0 });
             out.push(t.foot_fz.get(i).copied().unwrap_or(0.0));
-            match (stance, plans.next()) {
-                (false, Some(p)) => out.extend_from_slice(p),
-                _ => out.extend_from_slice(&[f64::NAN; 3]),
+            // `plan` holds the swinging feet's footholds only, in foot order: a planted foot takes none of them (taking
+            // one, it left the swinging foot after it without its own).
+            match if stance { None } else { plans.next() } {
+                Some(p) => out.extend_from_slice(p),
+                None => out.extend_from_slice(&[f64::NAN; 3]),
             }
             let at = t.feet_pos.get(i).copied().unwrap_or([f64::NAN; 3]);
             out.extend_from_slice(&at[..2]);
@@ -182,6 +184,9 @@ impl KitchenWorld {
     /// Fixed axis-aligned boxes, flat `[min x, y, z, max x, y, z, …]`, each with the number of the fixture it belongs to
     /// (a link's contacts with one fixture are culled together). Returns how many were added.
     pub fn add_static_boxes(&mut self, boxes: Vec<f64>, groups: Vec<u32>, mu: f64) -> Result<usize, JsError> {
+        if boxes.len() % 6 != 0 {
+            return Err(JsError::new(&format!("{} box values: not whole sextets", boxes.len())));
+        }
         let b: Vec<[f64; 6]> = boxes.chunks_exact(6).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5]]).collect();
         self.world.add_static_boxes(&b, &groups, mu).map_err(js)
     }

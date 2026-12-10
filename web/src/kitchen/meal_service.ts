@@ -1283,6 +1283,7 @@ export class KitchenMealService {
     cabinetHeat?: CabinetHeat,
     rinseCoverage?: () => number,
     rinseFlow?: number,
+    deployedRobotCount?: number,
   ) {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 2.5) {
       throw new Error("Meal clock requires a finite step in (0, 2.5] s");
@@ -1301,9 +1302,12 @@ export class KitchenMealService {
     this.rinseValveOpen = this.rinseFlowFraction > 0;
     this.updateHeat(dt, sinkKg !== undefined, cabinetHeat);
     this.dispatch(crew, clearing);
+    if (this.mode !== "human") {
+      const robots = deployedRobotCount ?? crew.reduce((n, worker) => n + Number(worker.role !== "cook"), 0);
+      this.robotOnShiftS += robots * dt;
+    }
     for (const worker of crew) {
       if (worker.role === "cook") this.humanOnShiftS += dt;
-      else if (this.mode !== "human") this.robotOnShiftS += dt;
       const a = this.assignments.get(worker.id);
       if (!a) continue;
       if (worker.role === "cook") this.humanWorkS += dt;

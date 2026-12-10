@@ -14,7 +14,7 @@ import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const file = (path: string) => Bun.file(new URL("../static/kitchen/" + path, import.meta.url));
 
-async function startShift(map?: CommissaryManifest) {
+async function startShift(map?: CommissaryManifest, mode: "hybrid" | "human" = "hybrid") {
   const manifest = await file("assets/commissary_catering_3200.scene3d.v1.json").json();
   const stations = mealStations(manifest.fixtures);
   engine.initSync({ module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
@@ -29,8 +29,8 @@ async function startShift(map?: CommissaryManifest) {
     scene: new Scene(), manifest, contacts: new ServiceContacts(room),
     controller: fleet, cadFleet: new KitchenCadFleet(),
   }, stations, parseStaffManifest(await file("staff/staff_rig_manifest.json").json()), lab, props);
-  const batch = new KitchenMealService(stations, lab, "hybrid");
-  cell.start("hybrid", undefined, batch);
+  const batch = new KitchenMealService(stations, lab, mode);
+  cell.start(mode, undefined, batch);
   return {cell, fleet, batch};
 }
 
@@ -153,5 +153,50 @@ test("a wheeled observation robot waits at spawn and holds its assigned station 
     expect(cell.dispatchRobot(id, goal)).toBe(false);
   } finally {
     cell.dispose();
+  }
+}, 45000);
+
+test("staffed time counts each physical robot through standby, dispatch, removal and unattended cooking", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const ordinary = await startShift(), observed = await startShift(), human = await startShift(undefined, "human");
+  try {
+    const idle = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0};
+    const step = ({cell, fleet}: typeof ordinary) => {
+      cell.beforeStep(1 / 30, fleet.snapshot());
+      cell.afterStep(fleet.step(1 / 30, idle));
+    };
+    const {cell, fleet, batch} = observed, observer = cell.addStandbyRobot("mobile-manipulator");
+    expect(fleet.robots).toHaveLength(4);
+    expect(human.fleet.robots).toHaveLength(0);
+    const seconds = cell.advanceCooking();
+    expect(seconds).toBeGreaterThan(0);
+    expect(ordinary.cell.advanceCooking()).toBe(seconds);
+    expect(human.cell.advanceCooking()).toBeGreaterThan(0);
+    expect(ordinary.batch.robotOnShiftS).toBeCloseTo(3 * seconds, 9);
+    expect(batch.robotOnShiftS).toBeCloseTo(4 * seconds, 9);
+    expect(batch.robotWorkS).toBe(ordinary.batch.robotWorkS);
+    expect([...batch.assignments.values()]).toEqual([...ordinary.batch.assignments.values()]);
+    expect(batch.lots).toEqual(ordinary.batch.lots);
+    const robot = fleet.robots.find(r => r.archetype_id === "g1")!;
+    expect(cell.dispatchRobot(robot.id, robot.pose.t)).toBe(true);
+    for (let i = 0; i < 30; i++) step(observed);
+    expect(batch.robotOnShiftS).toBeCloseTo(4 * (seconds + 1), 8);
+    expect(batch.assignments.has(observer)).toBe(false);
+    expect(batch.assignments.has(robot.id)).toBe(false);
+    cell.returnToService(robot.id);
+    step(observed);
+    expect(batch.robotOnShiftS).toBeCloseTo(4 * batch.elapsedS, 8);
+    cell.assertRobotCanChange(observer);
+    fleet.removeRobot(observer);
+    cell.bodyChanged(observer);
+    const beforeRemoval = batch.robotOnShiftS;
+    for (let i = 0; i < 30; i++) step(observed);
+    expect(batch.robotOnShiftS - beforeRemoval).toBeCloseTo(3, 8);
+    step(human);
+    expect(human.batch.robotOnShiftS).toBe(0);
+    expect(human.batch.robotWorkS).toBe(0);
+    expect(human.batch.humanOnShiftS).toBeCloseTo(2 * human.batch.elapsedS, 8);
+  } finally {
+    for (const shift of [ordinary, observed, human]) shift.cell.dispose();
   }
 }, 45000);

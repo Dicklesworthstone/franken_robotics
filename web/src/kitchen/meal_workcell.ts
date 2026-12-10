@@ -2447,7 +2447,8 @@ export class MealWorkcell {
     const pressing = wash && (this.contacts.grasp.robotRinseContact(wash.worker) ??
       this.contacts.grasp.staffControlContact(wash.worker, "rinse-sprayer"));
     rinse.request(dt, pressing);
-    b.advance(dt, members, "measured", clearing, this.contacts.applianceHeat(), () => this.props.rinseCoverage(), rinse.flowFraction);
+    b.advance(dt, members, "measured", clearing, this.contacts.applianceHeat(), () => this.props.rinseCoverage(),
+      rinse.flowFraction, packet.robots.length);
     this.props.update(b);
     for (const r of packet.robots) {
       const load = this.props.loadFor(b, r.id), vis = this.options.cadFleet.visuals.get(r.id);
@@ -3173,10 +3174,10 @@ export class MealWorkcell {
   /** Advance only unattended cooking while all workers and robots are parked. Stop at the next actionable job. */
   advanceCooking() {
     if (!this.canAdvanceHeat() || !this.batch) return 0;
-    const before = this.batch.elapsedS, workers = this.workers(this.options.controller.snapshot());
+    const before = this.batch.elapsedS, packet = this.options.controller.snapshot(), workers = this.workers(packet);
     const cabinets = this.contacts.applianceHeat();
     for (let i = 0; i < 900 && !this.batch.assignments.size && !this.batch.finished; i++) {
-      this.batch.advance(1, workers, "measured", [], cabinets);
+      this.batch.advance(1, workers, "measured", [], cabinets, undefined, undefined, packet.robots.length);
     }
     const change = this.batch.elapsedS - before;
     this.heatOnlyS += change;

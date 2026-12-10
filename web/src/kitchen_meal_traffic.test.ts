@@ -16,6 +16,7 @@ import {KitchenMealService, mealStations, minestroneIngredients, type FloorPoint
 import {measureKitchenLab} from './kitchen/meal_thermal';
 import {
   MealTraffic,
+  SEPARATION_DOCK_M,
   convexHull,
   hullDistance,
   solidsFootprint,
@@ -1188,5 +1189,211 @@ describe('meal traffic decisions with a robot', () => {
     expect(movers.find(m => m.id === 'chef-prep')!.arrived!).toBeLessThan(25);
     // Deterministic.
     expect(JSON.stringify(run().events)).toBe(JSON.stringify(events));
+  });
+
+  test('P95 cook steps off the holding cabinet door along the contact normal before leaving for the knife', async () => {
+    const dir = new URL('../static/kitchen/', import.meta.url), loader = new GLTFLoader();
+    const load = async (name: string) => (await loader.parseAsync(await Bun.file(new URL(name, dir)).arrayBuffer(), '')).scene;
+    const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
+    const {installEquipmentContacts} = await import(new URL('equipment.mjs', dir).href);
+    const fitted = glbScene.clone(true);
+    installEquipmentContacts(fitted, manifest, await load('fixtures/equipment_contacts.glb'));
+
+    const fixture = 'fx_holding_cab_3', doorNode = 'asset_nsf_holding_cabinet_door_mesh';
+    const witness = {x: 12.19229665261002, y: 12.549986900471614, yaw: -2.39424072128673};
+    const witnessNormal: FloorPoint = [-0.24135437327282697, 0.9704370492216798];
+    const boardGoal: FloorPoint = [1.5185553844264021, 13.048];
+    const start = {
+      x: witness.x - 0.65 * Math.cos(witness.yaw),
+      y: witness.y - 0.65 * Math.sin(witness.yaw),
+      yaw: witness.yaw,
+    };
+    const pastCorner = {
+      x: witness.x + 1.0 * Math.cos(witness.yaw),
+      y: witness.y + 1.0 * Math.sin(witness.yaw),
+    };
+    const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs ?? room.static_aabbs, 0.30, 1.85);
+    // Archived witness lies inside the 0.30 m square corner inflation of holding-cab-3, so direct routing fails.
+    expect(walk.clear([witness.x, witness.y], [witness.x, witness.y])).toBe(false);
+    expect(walk.route([witness.x, witness.y], boardGoal)).toEqual([]);
+
+    // 1. Exact archived corner-margin witness in hold state: traffic steps off fx_holding_cab_3 along door normal,
+    //    preserves the active retreat if the knife goal arrives mid-step, and refuses to step into a blocking peer.
+    {
+      const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+      const id = 'chef-line';
+      const crew = new KitchenStaffCrew(rigs);
+      crew.dispatch({staff_id: id, seq: 1, preset: 'p95', at: witness, goal: witness, activity: 'walk'});
+      const agent = staffTrafficAgent(crew.frames()[0]!, 'idle');
+      const quad: TrafficAgent = {
+        id: 'quad-arm-01', kind: 'robot', activity: 'crossing', position: [12.9, 10.1], yaw: 1.57,
+        footprint: [[12.6, 9.8], [13.2, 9.8], [13.2, 10.4], [12.6, 10.4]],
+      };
+      traffic.observe(0, [agent, quad]);
+      const held = traffic.plan(id, agent.position, boardGoal);
+      expect(held.state).toBe('hold');
+      const pin = new Map<string, TrafficBlocker>([
+        [id, {fraction: 0, agents: [], bodyFixture: {id: fixture, away: witnessNormal, arm: 'L'}}],
+      ]);
+      for (let t = 0; t < TRAFFIC_STALL_S + 0.4; t += 0.2) traffic.observe(0.2, [agent, quad], pin);
+      const retreat = traffic.current(id)!;
+      expect(retreat.state).toBe('yield');
+      expect(retreat.waitFor).toBe(fixture);
+      expect(retreat.facing).toBe(witness.yaw);
+      expect(retreat.braceArm).toBe('L');
+      const q = retreat.route[0]!;
+      const stepLen = Math.hypot(q[0] - witness.x, q[1] - witness.y);
+      const arrivedFloor: FloorPoint = [
+        q[0] - ((q[0] - witness.x) / stepLen) * SEPARATION_DOCK_M,
+        q[1] - ((q[1] - witness.y) / stepLen) * SEPARATION_DOCK_M,
+      ];
+      expect(walk.clear(q, q)).toBe(true);
+      expect(walk.clear(arrivedFloor, q)).toBe(true);
+      expect(walk.route(q, boardGoal).length).toBeGreaterThan(0);
+      expect(walk.route(arrivedFloor, boardGoal).length).toBeGreaterThan(0);
+      expect((q[0] - witness.x) * witnessNormal[0] + (q[1] - witness.y) * witnessNormal[1]).toBeGreaterThan(0.09);
+      // Assigning a new board goal mid-retreat must not cancel the active fixture step-off.
+      const midRetreat = traffic.plan(id, agent.position, [boardGoal[0] + 0.5, boardGoal[1]]);
+      expect(midRetreat.state).toBe('yield');
+      expect(midRetreat.waitFor).toBe(fixture);
+      expect(midRetreat.route[0]).toEqual(q);
+
+      // Obstructed negative control: a peer parked directly across the exit floor prevents stepping into it.
+      const blockedTraffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+      const blockerRobot: TrafficAgent = {
+        id: 'optimus-01', kind: 'robot', activity: 'working', position: [witness.x - 0.10, witness.y + 0.40], yaw: 0,
+        footprint: [[witness.x - 0.70, witness.y + 0.12], [witness.x + 0.60, witness.y + 0.12],
+          [witness.x + 0.60, witness.y + 0.90], [witness.x - 0.70, witness.y + 0.90]],
+      };
+      blockedTraffic.observe(0, [agent, blockerRobot]);
+      blockedTraffic.plan(id, agent.position, boardGoal);
+      for (let t = 0; t < TRAFFIC_STALL_S + 0.4; t += 0.2) blockedTraffic.observe(0.2, [agent, blockerRobot], pin);
+      expect(blockedTraffic.current(id)!.state).toBe('hold');
+    }
+
+    const toProp = (person: StaffMotionProposal) => {
+      const {staff_id, from, to, volumes_from, volumes_to} = person;
+      const body = staffProposal({staff_id, from, to, volumes_from, volumes_to});
+      if (person.hands) {
+        for (const [name, pose] of Object.entries(person.hands.to)) {
+          body.links[name] = {from: person.hands.from[name]!, to: pose};
+        }
+      }
+      return body;
+    };
+
+    // 2. Full 30 Hz and 32 Hz articulated P95 + fitted hand hulls + solid fx_holding_cab_3 door mesh.
+    for (const hz of [30, 32] as const) {
+      const dt = 1 / hz, id = 'chef-line';
+      const setupHit = () => {
+        const world = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
+        world.addFixturesFromGltf(fitted, {skip: n => n.parent === fitted && n.name !== fixture});
+        const crew = new KitchenStaffCrew(rigs);
+        let seq = 1;
+        crew.dispatch({staff_id: id, seq, preset: 'p95', at: start, goal: pastCorner, activity: 'walk'});
+        const p0 = crew.propose(0)[0]!;
+        const def = staffAgentDef(id, p0.volumes_from);
+        def.links = def.links.filter(l => l.id !== 'hand_R' && l.id !== 'hand_L');
+        for (const bone of handModel('p95').bones) def.links.push({id: bone.name, shapes: [{kind: 'hull', points: bone.vertices}]});
+        world.registerAgent(def);
+        world.resolve([toProp(p0)]);
+        crew.commitFraction(id, 1);
+        let lastRes: FrameResolution | null = null;
+        for (let k = 0; k < Math.round(3 * hz); k++) {
+          const prop = crew.propose(dt)[0]!;
+          lastRes = world.resolve([toProp(prop)]);
+          const r = lastRes.agents.get(id)!;
+          crew.commitFraction(id, r.fraction);
+          if (r.fraction < 1 && r.contacts.some(c => c.b.fixture === fixture)) break;
+        }
+        return {world, crew, lastRes: lastRes!, nextSeq: () => ++seq};
+      };
+
+      // Same-pose negative control: holding in place and then commanding the board stays blocked on door shape 5.
+      {
+        const {world, crew, lastRes, nextSeq} = setupHit();
+        const hit = lastRes.agents.get(id)!.contacts.find(c => c.b.fixture === fixture)!;
+        expect(hit.b.node).toBe(doorNode);
+        expect(hit.b.shape).toBe(5);
+        expect(handModel('p95').bones.some(b => b.name === hit.a.link && b.name.endsWith('_L'))).toBe(true);
+        const atHit = crew.frames()[0]!.root;
+        crew.dispatch({staff_id: id, seq: nextSeq(), goal: {x: atHit.x, y: atHit.y}, activity: 'walk'});
+        for (let k = 0; k < Math.round(1.5 * hz); k++) {
+          const r = world.resolve([toProp(crew.propose(dt)[0]!)]).agents.get(id)!;
+          crew.commitFraction(id, r.fraction);
+        }
+        const heldRoot = crew.frames()[0]!.root;
+        crew.dispatch({staff_id: id, seq: nextSeq(), goal: {x: boardGoal[0], y: boardGoal[1]}, activity: 'walk'});
+        let blocked = 0;
+        for (let k = 0; k < Math.round(1.5 * hz); k++) {
+          const r = world.resolve([toProp(crew.propose(dt)[0]!)]).agents.get(id)!;
+          if (r.fraction < 1 && r.contacts.some(c => c.b.fixture === fixture && c.b.shape === 5)) blocked++;
+          crew.commitFraction(id, r.fraction);
+        }
+        expect(blocked).toBe(Math.round(1.5 * hz));
+        const endRoot = crew.frames()[0]!.root;
+        expect(Math.hypot(endRoot.x - heldRoot.x, endRoot.y - heldRoot.y)).toBeLessThan(0.005);
+      }
+
+      // Positive recovery via MealTraffic: facing-held step off fx_holding_cab_3, then clear departure toward board.
+      {
+        const {world, crew, lastRes, nextSeq} = setupHit();
+        const atHit = crew.frames()[0]!;
+        const hit = lastRes.agents.get(id)!.contacts.find(c => c.b.fixture === fixture)!;
+        const b0 = trafficBlockers(lastRes).get(id)!;
+        expect(b0.agents).toEqual([]);
+        expect(b0.bodyFixture?.id).toBe(fixture);
+        expect(b0.bodyFixture?.arm).toBe('L');
+        const nLen = Math.hypot(hit.normal[0], hit.normal[1]);
+        expect(b0.bodyFixture!.away[0] * (hit.normal[0] / nLen) + b0.bodyFixture!.away[1] * (hit.normal[1] / nLen)).toBeGreaterThan(0.999);
+
+        const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+        traffic.observe(0, [staffTrafficAgent(atHit, 'crossing')], trafficBlockers(lastRes));
+        // Hold in place first (matching the frozen queue/hold window in the hybrid shift), then assign knife.
+        crew.dispatch({staff_id: id, seq: nextSeq(), goal: {x: atHit.root.x, y: atHit.root.y}, activity: 'walk'});
+        traffic.plan(id, [atHit.root.x, atHit.root.y], boardGoal);
+        let lastRev = -1, sawStepOff = false, sawDeparture = false, stepOffBlocked = 0, departBlocked = 0;
+        let elapsed = 0;
+        for (let k = 0; k < Math.round(6 * hz); k++) {
+          let prop = crew.propose(dt)[0]!;
+          const cur = traffic.current(id)!;
+          if (cur.state === 'yield' && cur.facing !== undefined && cur.braceArm && cur.waitFor?.startsWith('fx_')) {
+            prop = crew.steadyFreeArm(id, cur.braceArm);
+          }
+          const res = world.resolve([toProp(prop)]);
+          const r = res.agents.get(id)!;
+          crew.commitFraction(id, r.fraction);
+          const f = crew.frames()[0]!;
+          if (cur.state === 'yield' && cur.waitFor === fixture && r.fraction < 1) stepOffBlocked++;
+          if (sawStepOff && cur.state === 'go' && r.fraction < 1) departBlocked++;
+          elapsed += dt;
+          if (elapsed >= 0.16) {
+            traffic.observe(elapsed, [staffTrafficAgent(f, 'crossing')], trafficBlockers(res));
+            elapsed = 0;
+            const plan = traffic.plan(id, [f.root.x, f.root.y], boardGoal);
+            if (plan.state === 'yield' && plan.waitFor === fixture) sawStepOff = true;
+            if (sawStepOff && plan.state === 'go') sawDeparture = true;
+            if (plan.revision !== lastRev) {
+              lastRev = plan.revision;
+              const d = trafficDispatch(plan, [f.root.x, f.root.y]);
+              crew.dispatch({
+                staff_id: id, seq: nextSeq(),
+                goal: {x: d.stand[0], y: d.stand[1], yaw: d.facing ?? d.yaw},
+                via: d.via.map(([x, y]) => ({x, y})),
+                walk_facing_rad: d.facing,
+                activity: 'walk',
+              });
+            }
+          }
+        }
+        const finalRoot = crew.frames()[0]!.root;
+        expect(sawStepOff).toBe(true);
+        expect(sawDeparture).toBe(true);
+        expect(stepOffBlocked).toBe(0);
+        expect(departBlocked).toBe(0);
+        expect(Math.hypot(finalRoot.x - boardGoal[0], finalRoot.y - boardGoal[1]))
+          .toBeLessThan(Math.hypot(atHit.root.x - boardGoal[0], atHit.root.y - boardGoal[1]) - 1.5);
+      }
+    }
   });
 });

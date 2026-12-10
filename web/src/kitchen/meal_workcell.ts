@@ -2410,6 +2410,10 @@ export class MealWorkcell {
     const id = step.staff_id;
     if (this.traffic?.waitingForSeparation(id)) return this.crew.previewFraction(id, 0);
     const yieldPlan = this.traffic?.current(id), lastMotion = this.contacts.last?.agents.get(id);
+    if (yieldPlan?.state === "yield" && yieldPlan.facing !== undefined && yieldPlan.braceArm &&
+        yieldPlan.waitFor?.startsWith("fx_")) {
+      return this.crew.steadyFreeArm(id, yieldPlan.braceArm);
+    }
     if (lastMotion && lastMotion.fraction < .02 && yieldPlan?.state === "make-way" && yieldPlan.waitFor &&
         this.traffic?.waitingForSeparation(yieldPlan.waitFor)) {
       const held = this.contacts.last?.agents.get(yieldPlan.waitFor)?.carried;

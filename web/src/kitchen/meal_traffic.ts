@@ -57,6 +57,8 @@ export interface TrafficBlocker {
   away?: Record<string, FloorPoint>;
   /** A fixed surface stopping the held vessel, and its outward floor normal. */
   cargoFixture?: {id: string; away: FloorPoint};
+  /** A fixed equipment surface stopping an unladen body link, and its outward floor normal. */
+  bodyFixture?: {id: string; away: FloorPoint; arm?: "L" | "R"};
 }
 
 export interface TrafficPlan {
@@ -80,6 +82,8 @@ export interface TrafficPlan {
    * robot drives it holding this heading (its base strafes or reverses; turning would sweep whoever it touches).
    */
   facing?: number;
+  /** Which unladen arm to hold steady against its shoulder while executing a facing-held fixture step-off. */
+  braceArm?: "L" | "R";
   reason: string;
   /** Increases whenever the plan changes: put it in the dispatch key. */
   revision: number;
@@ -263,6 +267,8 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
     const prior = out.get(self);
     let cargoFixture = prior?.cargoFixture;
     let firstFixtureToi = Infinity;
+    let bodyFixture = prior?.bodyFixture;
+    let firstBodyFixtureToi = Infinity;
     const agents = new Set(prior?.agents ?? []);
     const sum = sums.get(self) ?? new Map<string, FloorPoint>();
     sums.set(self, sum);
@@ -274,8 +280,23 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
       if (fixed && load && carriers.get(load) === self && !c.compliant && r.fraction < .98 &&
           Math.abs(c.normal[2]) < .7 && c.toi < firstFixtureToi) {
         const sign = c.b.fixture ? 1 : -1, length = Math.hypot(c.normal[0], c.normal[1]);
-        cargoFixture = {id: fixed, away: [sign * c.normal[0] / length, sign * c.normal[1] / length]};
-        firstFixtureToi = c.toi;
+        if (length > 1e-9) {
+          cargoFixture = {id: fixed, away: [sign * c.normal[0] / length, sign * c.normal[1] / length]};
+          firstFixtureToi = c.toi;
+        }
+      }
+      if (fixed && fixed.startsWith("fx_") && load && contactOwner(load) === self && !carriers.has(load) &&
+          !c.compliant && r.fraction < .98 && Math.abs(c.normal[2]) < .7 && c.toi < firstBodyFixtureToi) {
+        const sign = c.b.fixture ? 1 : -1, length = Math.hypot(c.normal[0], c.normal[1]);
+        if (length > 1e-9) {
+          const link = c.b.fixture ? c.a.link : c.b.link;
+          const isArmOrHand = Boolean(link && !/^(foot|shin|thigh|toe)_/.test(link));
+          const arm: "L" | "R" | undefined = isArmOrHand
+            ? (link!.endsWith("_L") ? "L" : link!.endsWith("_R") ? "R" : undefined)
+            : undefined;
+          bodyFixture = {id: fixed, away: [sign * c.normal[0] / length, sign * c.normal[1] / length], ...(arm ? {arm} : {})};
+          firstBodyFixtureToi = c.toi;
+        }
       }
       const a = ownerOf(c.a.agent), b = ownerOf(c.b.agent);
       const aSelf = a === self;
@@ -289,6 +310,7 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
     }
     const blocker: TrafficBlocker = {fraction: Math.min(prior?.fraction ?? 1, r.fraction), agents: [...agents].sort()};
     if (cargoFixture) blocker.cargoFixture = cargoFixture;
+    if (bodyFixture) blocker.bodyFixture = bodyFixture;
     out.set(self, blocker);
   }
   for (const [self, b] of out) {
@@ -454,6 +476,8 @@ interface Track {
   fixedUntil: number;
   /** Index of the next route waypoint not yet passed. */
   cursor: number;
+  /** Continuous duration [s] this unladen person has been pinned at ~0 fraction against a rigid fixture. */
+  fixturePinS: number;
 }
 
 const isProtected = (a: TrafficAgent) => a.activity === "working" || a.activity === "withdrawing" || a.activity === "manual";
@@ -590,12 +614,17 @@ export class MealTraffic {
     if (same) return t.plan!;
     t.goal = [goal[0], goal[1]];
     t.goalYaw = goalYaw;
+    if (t.plan?.state === "yield" && t.plan.facing !== undefined && t.plan.waitFor?.startsWith("fx_") && !this.arrived(t)) {
+      t.plan.goal = [goal[0], goal[1]];
+      t.plan.goalYaw = goalYaw;
+      return t.plan;
+    }
     this.replan(t, "new goal");
     return t.plan!;
   }
 
   private track(agent: TrafficAgent): Track {
-    return {agent, velocity: [0, 0], speed: 0, goal: null, plan: null, revision: 0, debt: 0, since: this.time, checked: -Infinity, progressAt: this.time, progressLeft: Infinity, fixedUntil: -Infinity, cursor: 0};
+    return {agent, velocity: [0, 0], speed: 0, goal: null, plan: null, revision: 0, debt: 0, since: this.time, checked: -Infinity, progressAt: this.time, progressLeft: Infinity, fixedUntil: -Infinity, cursor: 0, fixturePinS: 0};
   }
 
   /**
@@ -689,7 +718,19 @@ export class MealTraffic {
     for (const t of order) {
       if (!t.plan || handled.has(t.agent.id)) continue;
       this.progress(t);
+      const blocked = blockers.get(t.agent.id);
+      const fixturePinned = Boolean(
+        !isProtected(t.agent) && t.agent.kind === "person" && !(t.agent.carrying_kg ?? 0) &&
+        blocked && blocked.fraction < .02 && !blocked.agents.length && blocked.bodyFixture &&
+        t.plan.waitFor !== blocked.bodyFixture.id,
+      );
+      t.fixturePinS = fixturePinned ? t.fixturePinS + dt : 0;
       if (isProtected(t.agent)) continue;
+      if (fixturePinned && t.fixturePinS >= TRAFFIC_STALL_S &&
+          this.backOffFixture(t, blocked!.bodyFixture!, `step off ${blocked!.bodyFixture!.id}`)) {
+        t.fixturePinS = 0;
+        continue;
+      }
       const state = t.plan.state;
       const parked = state === "hold" || state === "blocked" || ((state === "yield" || state === "make-way" || state === "queue") && this.arrived(t));
       // Parked agents, and anyone queueing, look again every RECHECK_S whether they may go.
@@ -698,7 +739,6 @@ export class MealTraffic {
         this.release(t);
       }
       if (parked || this.arrived(t) || !this.moving(t)) continue;
-      const blocked = blockers.get(t.agent.id);
       if (this.time - t.progressAt > TRAFFIC_STALL_S) {
         this.stalled(t, blocked, handled);
         continue;
@@ -725,8 +765,9 @@ export class MealTraffic {
   private arrived(t: Track) {
     const r = t.plan!.route;
     const g = r.length ? r[r.length - 1]! : t.agent.position;
-    const tolerance = t.agent.kind === "robot" && t.plan!.facing !== undefined && this.givingWay(t)
-      ? Math.min(SEPARATION_DOCK_M, stopRadius(t.agent)) : stopRadius(t.agent);
+    const facingStep = t.plan!.facing !== undefined && this.givingWay(t) &&
+      (t.agent.kind === "robot" || Boolean(t.plan!.waitFor?.startsWith("fx_")));
+    const tolerance = facingStep ? Math.min(SEPARATION_DOCK_M, stopRadius(t.agent)) : stopRadius(t.agent);
     return Math.hypot(g[0] - t.agent.position[0], g[1] - t.agent.position[1]) <= tolerance;
   }
   private moving(t: Track) {
@@ -992,18 +1033,27 @@ export class MealTraffic {
   }
 
   private backLoadOffFixture(t: Track, wall: NonNullable<TrafficBlocker["cargoFixture"]>) {
+    return this.backOffFixture(t, wall, `back load off ${wall.id}`);
+  }
+
+  private backOffFixture(t: Track, wall: {id: string; away: FloorPoint; arm?: "L" | "R"}, reason: string) {
     const from = t.agent.position, hard = this.zonesFor(t).concat(this.yieldZones());
     const extent = Math.min(BACKSTEP_M, turnRadius(t.agent)), normal = Math.atan2(wall.away[1], wall.away[0]);
+    const fromInsideMargin = t.agent.kind === "person" && !this.walk.clear(from, from);
     // The normal opens the gap fastest. If a neighbor occupies that floor,
-    // try oblique steps that still open the gap while the load holds its facing.
+    // try oblique steps that still open the gap while holding the current facing.
     for (const angle of [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3, 5 * Math.PI / 12, -5 * Math.PI / 12]) {
       const dx = Math.cos(normal + angle), dy = Math.sin(normal + angle);
       for (const scale of [1, .75, .5, .35, .25]) {
         const distance = extent * scale;
         if (distance * Math.cos(angle) < 2 * SEPARATION_DOCK_M) break;
         const q: FloorPoint = [from[0] + dx * distance, from[1] + dy * distance];
-        if (!this.walk.clear(from, q) || !this.footprintClear(t, q, hard)) continue;
-        this.setPlan(t, "yield", [q], wall.id, `back load off ${wall.id}`, t.agent.yaw);
+        const arrivedFloor: FloorPoint = [q[0] - dx * SEPARATION_DOCK_M, q[1] - dy * SEPARATION_DOCK_M];
+        const floorClear = this.walk.clear(from, q) ||
+          (fromInsideMargin && this.walk.clear(q, q) && this.walk.clear(arrivedFloor, q) &&
+            this.walk.clear(from, q, {halfX: 0.05, halfY: 0.05}));
+        if (!floorClear || !this.footprintClear(t, q, hard)) continue;
+        this.setPlan(t, "yield", [q], wall.id, reason, t.agent.yaw, wall.arm);
         return true;
       }
     }
@@ -1228,11 +1278,11 @@ export class MealTraffic {
     this.setPlan(t, "queue", at ?? [t.agent.position], occupant, occupant ? `${occupant} at the goal` : "goal occupied");
   }
 
-  private setPlan(t: Track, state: TrafficState, route: FloorPoint[], waitFor: string | null, reason: string, facing?: number) {
+  private setPlan(t: Track, state: TrafficState, route: FloorPoint[], waitFor: string | null, reason: string, facing?: number, braceArm?: "L" | "R") {
     const prev = t.plan;
     // Standing in place is the same plan however the body sways.
     const tolerance = state === "hold" || state === "blocked" ? 0.05 : 1e-9;
-    const same = prev && prev.state === state && prev.waitFor === waitFor && prev.facing === facing && prev.route.length === route.length &&
+    const same = prev && prev.state === state && prev.waitFor === waitFor && prev.facing === facing && prev.braceArm === braceArm && prev.route.length === route.length &&
       prev.route.every((p, i) => Math.hypot(p[0] - route[i]![0], p[1] - route[i]![1]) < tolerance);
     if (same) return;
     t.revision++;
@@ -1243,7 +1293,7 @@ export class MealTraffic {
     t.cursor = 0;
     t.dispatchedRoute = undefined;
     t.plan = {id: t.agent.id, state, route: route.map(p => [p[0], p[1]] as FloorPoint), goal: t.goal ?? t.agent.position,
-      goalYaw: t.goalYaw, waitFor, facing, reason, revision: t.revision};
+      goalYaw: t.goalYaw, waitFor, facing, ...(braceArm ? {braceArm} : {}), reason, revision: t.revision};
     this.events.push({t: this.time, id: t.agent.id, state, waitFor, reason, revision: t.revision, at: [t.agent.position[0], t.agent.position[1]]});
   }
 

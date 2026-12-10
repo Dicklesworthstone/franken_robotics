@@ -30,6 +30,7 @@ const { values } = parseArgs({
     menu: { type: "string", default: "soup-and-broccoli" },
     job: { type: "string" },
     complete: { type: "boolean", default: false },
+    "check-torso-clearance": { type: "boolean", default: false },
     interval: { type: "string", default: "10" },
   },
 });
@@ -240,7 +241,16 @@ interface StaffBalanceAudit {
   maxTorsoFlexDeg: number;
   heldVesselFrames: number;
   minHeldVesselTorsoGapM: number | null;
+  heldProps: Record<string, {
+    heldTicks: number;
+    overlappingTicks: number;
+    closest: {
+      gapM: number; atS: number; job: string | null;
+      torsoLink: string; torsoShape: number; propLink: string | null; propShape: number;
+    } | null;
+  }>;
 }
+const penetrationToleranceM = 1e-6;
 const staffBalance = new Map<string, StaffBalanceAudit>();
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   const working = controls.flatMap(control => {
@@ -374,6 +384,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         maxTorsoFlexDeg: 0,
         heldVesselFrames: 0,
         minHeldVesselTorsoGapM: null,
+        heldProps: Object.create(null),
       };
       staffBalance.set(f.staff_id, rec);
     }
@@ -397,13 +408,22 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     if (heldProps.length > 0) {
       rec.heldVesselFrames++;
       for (const propId of heldProps) {
+        const prop = rec.heldProps[propId] ??= { heldTicks: 0, overlappingTicks: 0, closest: null };
+        prop.heldTicks++;
+        let overlapping = false;
         for (const link of ["torso_upper", "torso_lower"] as const) {
           for (const g of contacts.world.gapsBetween({ agent: f.staff_id, link }, { agent: propId }, 1.5)) {
+            if (!prop.closest || g.gap_m < prop.closest.gapM) {
+              prop.closest = { gapM: g.gap_m, atS: batch.elapsedS, job: batch.assignments.get(f.staff_id)?.id ?? null,
+                torsoLink: link, torsoShape: g.a.shape, propLink: g.b.link ?? null, propShape: g.b.shape };
+            }
+            if (g.gap_m < -penetrationToleranceM) overlapping = true;
             rec.minHeldVesselTorsoGapM = rec.minHeldVesselTorsoGapM === null
               ? g.gap_m
               : Math.min(rec.minHeldVesselTorsoGapM, g.gap_m);
           }
         }
+        if (overlapping) prop.overlappingTicks++;
       }
     }
   }
@@ -833,6 +853,17 @@ console.log(
 );
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
 assert(final.contactStats && final.contactStats.staticSolids > 1000);
+if (values["check-torso-clearance"]) {
+  let heldTicks = 0;
+  for (const [cook, balance] of staffBalance) {
+    for (const [id, prop] of Object.entries(balance.heldProps)) {
+      heldTicks += prop.heldTicks;
+      assert(prop.closest, `No measured torso clearance for ${cook} carrying ${id}`);
+      assert.equal(prop.overlappingTicks, 0, `${cook} carrying ${id} crossed the torso in ${prop.overlappingTicks}/${prop.heldTicks} ticks; closest ${JSON.stringify(prop.closest)}`);
+    }
+  }
+  assert(heldTicks > 0, "The replay did not exercise a cook carrying a prop");
+}
 if (values.job) assert(witnessed, "No witnessed completion of " + values.job);
 if (checkBoard) {
   assert(boardTrip.opposedAtSink && boardTrip.carriedTicks > 30 && boardTrip.travelM > 2 &&

@@ -317,7 +317,7 @@ export class MealWorkcell {
     if (staff) staff.group.visible = false;
     this.panel?.update(null, [], false, 0, true);
   }
-  start(mode: Mode, menu: MealMenu = "soup-and-broccoli", initialBatch?: KitchenMealService) {
+  start(mode: Mode, menu: MealMenu = "minestrone", initialBatch?: KitchenMealService) {
     if (initialBatch && (initialBatch.mode !== mode || initialBatch.menu !== menu)) {
       throw new Error("Prepared inventory must match the selected crew and menu");
     }

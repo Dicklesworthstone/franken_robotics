@@ -74,10 +74,17 @@ const staticSite = values.url ? null : Bun.serve({
   },
 });
 const url = new URL(values.url ?? new URL("/kitchen/", staticSite!.url).href);
+const needsSideDish = pours > 50 ||
+  [values.job, values["control-job"]].some(job => /^(?:broccoli|lemon)-/.test(job ?? ""));
 if (values.menu !== undefined) url.searchParams.set("menu", values.menu);
+else if (!url.searchParams.has("menu") && needsSideDish) {
+  url.searchParams.set("menu", "soup-and-broccoli");
+}
 const requestedMenu = url.searchParams.get("menu");
 assert(requestedMenu === null || requestedMenu === "minestrone" || requestedMenu === "soup-and-broccoli",
   "Choose minestrone or soup-and-broccoli");
+assert(!needsSideDish || requestedMenu === "soup-and-broccoli",
+  "The requested side-dish job or extra portions require the broccoli menu");
 assert(Number.isInteger(pours) && pours >= 0 && pours <= 75);
 if (values.renderer) url.searchParams.set("renderer", values.renderer);
 if (values["preview-clock"]) assert(values.mode === "hybrid" && !url.searchParams.has("wm_ws"),
@@ -160,7 +167,7 @@ try {
   await page.goto(url.href, {waitUntil: heldPack ? "domcontentloaded" : "load"});
   const params = new URL(page.url()).searchParams;
   const servedMenu = params.get("menu");
-  const menu = servedMenu ?? "soup-and-broccoli";
+  const menu = servedMenu ?? "minestrone";
   if (requestedMenu !== null) assert.equal(menu, requestedMenu);
   assert(menu === "minestrone" || menu === "soup-and-broccoli");
   const withBroccoli = menu === "soup-and-broccoli";
@@ -196,6 +203,9 @@ try {
   assert(!first.error, first.error);
   assert.equal(first.meal.menu, menu);
   assert.equal(await page.locator("#meal-menu").inputValue(), menu);
+  if (first.meal.startAt === "storage") {
+    assert.equal(await page.locator("#meal-progress").evaluate((bar: HTMLProgressElement) => bar.max), withBroccoli ? 27 : 20);
+  }
   const requestedRobot = params.get("robot");
   const hybridArchetypes = ["optimus", "g1", "quad-arm"];
   if (requestedRobot && !hybridArchetypes.includes(requestedRobot)) hybridArchetypes.push(requestedRobot);

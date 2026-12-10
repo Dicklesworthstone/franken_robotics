@@ -80,7 +80,7 @@ export class ServicePanel {
     this.start.onclick = () =>
       start(
         this.mode.value === "human" ? "human" : "hybrid",
-        this.menu.value === "minestrone" ? "minestrone" : "soup-and-broccoli",
+        this.menu.value === "soup-and-broccoli" ? "soup-and-broccoli" : "minestrone",
         this.opening.value === "pass" ? "pass" : "storage",
       );
     this.heat.onclick = advanceHeat;

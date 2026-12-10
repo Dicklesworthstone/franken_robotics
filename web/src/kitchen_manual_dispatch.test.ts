@@ -28,8 +28,9 @@ test("an operator dispatch holds the robot off meal work until returned and pres
     controller: fleet, cadFleet: new KitchenCadFleet(),
   }, stations, parseStaffManifest(await file("staff/staff_rig_manifest.json").json()), lab, props);
   const batch = new KitchenMealService(stations, lab, "hybrid");
-  cell.start("hybrid", batch.menu, batch);
+  cell.start("hybrid", undefined, batch);
   try {
+    expect(cell.snapshot()?.menu).toBe("minestrone");
     const robot = fleet.robots.find(r => r.archetype_id === "optimus")!, id = robot.id;
     const job = { worker: id, id: "produce", phase: "collect", station: "cooler", progress: 1.25 } as const;
     batch.assignments.set(id, job);

@@ -82,8 +82,8 @@ const query = new URLSearchParams(location.search);
 const requestedRobot = query.get('robot');
 const launchRobot = ARCHETYPE_LIST.find(spec => spec.id === requestedRobot);
 const menuSelect = $('meal-menu') as HTMLSelectElement;
-function selectedMealMenu() {
-  return menuSelect.value === 'minestrone' ? 'minestrone' : 'soup-and-broccoli';
+function selectedMealMenu(value: string | null = menuSelect.value) {
+  return value === 'soup-and-broccoli' ? 'soup-and-broccoli' : 'minestrone';
 }
 const rendererOption = query.get('renderer');
 const externalWsUrl = query.get('wm_ws');
@@ -2055,7 +2055,7 @@ async function start() {
         clearFpv(true);syncFleetRoster();if(!focal && view)showOverview();
       }});
     if (shuttingDown) { meal.dispose(); return; }
-    menuSelect.value = query.get('menu') === 'minestrone' ? 'minestrone' : 'soup-and-broccoli';
+    menuSelect.value = selectedMealMenu(query.get('menu'));
     meal.start('hybrid', selectedMealMenu());
     for (const button of scenarioButtons) press(button, false);
   } else {

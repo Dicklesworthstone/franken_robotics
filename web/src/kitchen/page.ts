@@ -813,7 +813,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       <section class="meal-service" id="meal-service" aria-label="Family-style catering">
         <div class="section-title"><h2>Family-style service</h2><span class="eyebrow">25 guests</span></div>
         <label for="meal-menu">Menu</label>
-        <select id="meal-menu"><option value="soup-and-broccoli">Minestrone and lemon broccoli</option><option value="minestrone">Minestrone with macaroni</option></select>
+        <select id="meal-menu"><option value="minestrone">Minestrone with macaroni</option><option value="soup-and-broccoli">Minestrone and lemon broccoli</option></select>
         <label for="meal-crew">Crew</label>
         <select id="meal-crew"><option value="hybrid">Cooks and robots</option><option value="human">Cooks only</option></select>
         <label for="meal-opening">Starting inventory</label>
@@ -824,7 +824,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <button id="meal-heat" type="button" disabled>Advance cooking</button>
           <button id="meal-view" type="button" aria-pressed="false" disabled>View serving pass</button></div>
         <p id="meal-status" role="status">Preparing the kitchen</p>
-        <progress id="meal-progress" value="0" max="17" aria-label="Completed recipe steps"></progress>
+        <progress id="meal-progress" aria-label="Completed recipe steps"></progress>
         <dl id="meal-crew-comparison" aria-label="Simulated completion times from raw storage" hidden>
           <dt>Latest step completed by both crews</dt>
           <dd><strong id="meal-shared-step"></strong><br><span id="meal-crew-times"></span></dd>

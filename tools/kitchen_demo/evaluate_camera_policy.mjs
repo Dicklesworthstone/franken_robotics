@@ -11,16 +11,20 @@ const {chromium} = createRequire(new URL('../../web/package.json', import.meta.u
 const {values} = parseArgs({options: {
   url: {type: 'string', default: 'http://127.0.0.1:18795/kitchen/?wm_ws=/ws'},
   robot: {type: 'string', default: 'optimus'},
+  hazard: {type: 'string', default: 'none'},
   windows: {type: 'string', default: '4'},
 }});
 const windows = Number(values.windows), framesPerWindow = 16, target = windows * framesPerWindow + 1;
 assert(Number.isInteger(windows) && windows >= 2 && windows <= 60, 'Choose 2 through 60 inference windows');
+assert(['none', 'wet_floor', 'speedrack_aisle'].includes(values.hazard), 'Choose none, wet_floor or speedrack_aisle');
 
 async function episode(browser, policy) {
   const url = new URL(values.url);
   for (const [key, value] of Object.entries({scenario: 'patrol', cameras: 'selected', evaluation: 'lockstep',
     cameraPolicy: policy, robot: values.robot, renderer: 'webgl'})) url.searchParams.set(key, value);
   if (!url.searchParams.has('wm_ws')) url.searchParams.set('wm_ws', '/ws');
+  if (values.hazard === 'none') url.searchParams.delete('hazard');
+  else url.searchParams.set('hazard', values.hazard);
   const context = await browser.newContext({viewport: {width: 1280, height: 800}});
   try {
     const page = await context.newPage(), wire = new Map(), predictions = [], errors = [];
@@ -84,11 +88,15 @@ async function episode(browser, policy) {
     assert.equal(rows.length, target, 'The requested physical exposure horizon must complete');
     const first = rows[0], end = rows.at(-1);
     assert.equal(first.archetype, values.robot);
+    assert.equal(first.exposure_tick, 0, 'The complete patrol must start at its first physical exposure');
     assert.equal(wire.size, target);
     for (const [i, row] of rows.entries()) {
       const source = wire.get(i + 1);
       assert.equal(row.frame, i + 1);
       assert.equal(row.policy, policy); assert.equal(row.lockstep, true);
+      const activeHazards = Object.keys(row.hazards).filter(key => row.hazards[key]);
+      assert.deepEqual(activeHazards, values.hazard === 'none' ? [] : [values.hazard],
+        'The requested hazard must be the only active hazard throughout the episode');
       if (row.exposure_tick > 0) assert.equal(row.engine, 'rust-wasm-delassus-frob-lie');
       assert.equal(row.rendererRoute, 'webgl');
       assert.equal(row.renderer, 'WebGPU-backed');
@@ -129,7 +137,7 @@ async function episode(browser, policy) {
       if (before.goal !== after.goal) goalTransitions++;
     }
     const simS = end.capture_time_s - first.capture_time_s, wallS = (end.wallMs - first.wallMs) / 1000;
-    return {policy, robot: first.robot_id, archetype: first.archetype, generation: first.generation,
+    return {policy, hazard: values.hazard, robot: first.robot_id, archetype: first.archetype, generation: first.generation,
       physicsBackend: end.engine, renderer: end.renderer, rendererRoute: end.rendererRoute,
       initial: {tick: first.exposure_tick, timeS: first.capture_time_s, x: first.x_m, y: first.y_m, yaw: first.yaw_rad,
         goal: first.goal, goalXY: first.goalXY, engine: first.engine, hazards: first.hazards, roster: first.roster},

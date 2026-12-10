@@ -23,6 +23,7 @@ import {
 import { getKitchenWasmBindings, initKitchenWasm, type KitchenWasmBindings } from "./badas_edge";
 import { Euler, Vector3 } from "three";
 import { makers, type Body } from "../figures/bodies";
+import { MOBILE_ARM_DOF, mobileArmCommand, mobileArmGripLocal, resolveMobileArmAngles } from "../figures/mobile-arm";
 import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
 import { advanceContactStance, advanceGaitBlend, appendOptimusFootprint, waistTurn, type ContactPose } from "./contact_footprints";
 import { driveStance, nominalLegAngles, type LegAngles, type LegSample } from "./stance_drive";
@@ -770,6 +771,7 @@ interface InternalRobot {
 }
 
 let armDogBody: Body | undefined;
+let mobileArmBody: Body | undefined;
 
 function contactPose(r: InternalRobot): ContactPose {
   return {
@@ -821,6 +823,51 @@ function syncArmDog(robot: InternalRobot) {
   if (robot.archetype_id === "quad-arm") robot.joints = armDogJoints(robot.joints, legSample(robot)!, robot.workArm);
 }
 
+function mobileArmStance(r: InternalRobot) {
+  return {
+    x: r.pose.t[0], y: r.pose.t[1], z: r.pose.t[2],
+    yaw: r.yaw_rad, roll: r.roll_rad, pitch: r.pitch_rad,
+    time: r.joints.mech_clock_s,
+    brace: r.joints.impact_brace ?? Math.min(0.28, r.mechanics.contact.bumper_force_n / 650),
+  };
+}
+
+function mobileArmGripWorld(
+  stance: Pick<LegSample, "x" | "y" | "z" | "yaw" | "roll" | "pitch" | "brace">,
+  angles: readonly number[],
+  opening: number,
+): Vec3 {
+  const body = mobileArmBody ??= makers["mobile-manipulator"]!(false);
+  const grip = new Vector3(...mobileArmGripLocal(angles, opening))
+    .applyEuler(new Euler(stance.roll, 0, stance.pitch + stance.brace * 0.22));
+  grip.y += body.height;
+  const c = Math.cos(stance.yaw), s = Math.sin(stance.yaw);
+  return [stance.x + c * grip.x + s * grip.z, stance.y + s * grip.x - c * grip.z, stance.z + grip.y];
+}
+
+function mobileArmJoints(
+  joints: RobotPacket["joints"],
+  stance: Pick<LegSample, "x" | "y" | "z" | "yaw" | "roll" | "pitch" | "time" | "brace">,
+  work?: WorkArm,
+): RobotPacket["joints"] {
+  const command = work ?? mobileArmCommand(stance.time);
+  const angles = [...command.angles];
+  const opening = Math.max(0, Math.min(1, command.opening));
+  return {
+    ...joints,
+    arm_control: work ? "work" : undefined,
+    arm_joints_rad: angles,
+    gripper_open: opening,
+    ee_pos_blender_m: mobileArmGripWorld(stance, angles, opening),
+  };
+}
+
+function syncMobileArm(robot: InternalRobot) {
+  if (robot.archetype_id === "mobile-manipulator") {
+    robot.joints = mobileArmJoints(robot.joints, mobileArmStance(robot), robot.workArm);
+  }
+}
+
 function packetStance(r: RobotPacket): LegSample {
   return {...r.pose_blender_m, time: r.joints.mech_clock_s, angles: r.joints.leg_angles_rad,
     blend: r.joints.gait_blend ?? Math.min(1, r.velocity.speed_mps / 0.14),
@@ -859,7 +906,9 @@ export function projectRobotMotion(from: RobotPacket, to: RobotPacket, fraction:
     }
     if (to.motion_class === "legged") joints.gait_blend = lerp(previous.blend, next.blend);
     joints.impact_brace = lerp(previous.brace, next.brace);
-    joints.arm_joints_rad = to.joints.arm_joints_rad.map((value, i) => lerp(from.joints.arm_joints_rad[i] ?? value, value));
+    joints.arm_joints_rad = t === 0
+      ? [...from.joints.arm_joints_rad]
+      : to.joints.arm_joints_rad.map((value, i) => lerp(from.joints.arm_joints_rad[i] ?? value, value));
     joints.ee_pos_blender_m = to.joints.ee_pos_blender_m.map((value, i) => lerp(from.joints.ee_pos_blender_m[i]!, value)) as Vec3;
     result = {...to, joints, pose_blender_m: {x, y, z, roll, pitch, yaw, quat_xyzw: q}, se3_matrix_row_major: se3RowMajor(q, [x, y, z]),
       velocity: {linear_mps: [0, 0, 0], angular_rps: [0, 0, 0], speed_mps: 0}, lie_control: {...to.lie_control, power_w: 0},
@@ -871,6 +920,45 @@ export function projectRobotMotion(from: RobotPacket, to: RobotPacket, fraction:
     const j = result.joints;
     const work = workArm === undefined && j.arm_control === "work" ? {angles: j.arm_joints_rad, opening: j.gripper_open} : workArm;
     result = {...result, joints: armDogJoints(j, packetStance(result), work ?? undefined)};
+  }
+  if (result.archetype_id === "mobile-manipulator" && (t < 1 || workArm !== undefined)) {
+    const j = result.joints;
+    const stance = packetStance(result);
+    if (workArm) {
+      result = {...result, joints: mobileArmJoints(j, stance, workArm)};
+    } else if (t === 0) {
+      const retainedAngles = [...from.joints.arm_joints_rad];
+      const retainedOpen = from.joints.gripper_open;
+      const resolved = resolveMobileArmAngles(retainedAngles);
+      result = {
+        ...result,
+        joints: {
+          ...j,
+          arm_control: from.joints.arm_control,
+          arm_joints_rad: retainedAngles,
+          gripper_open: retainedOpen,
+          ee_pos_blender_m: resolved
+            ? mobileArmGripWorld(stance, resolved, retainedOpen)
+            : [...from.joints.ee_pos_blender_m] as Vec3,
+        },
+      };
+    } else if (t < 1) {
+      const a0 = resolveMobileArmAngles(from.joints.arm_joints_rad);
+      const a1 = resolveMobileArmAngles(to.joints.arm_joints_rad);
+      const angles = a0 && a1 ? a0.map((v, i) => v + (a1[i]! - v) * t) : j.arm_joints_rad;
+      const resolved = resolveMobileArmAngles(angles);
+      result = {
+        ...result,
+        joints: {
+          ...j,
+          arm_control: j.arm_control ?? from.joints.arm_control,
+          arm_joints_rad: angles,
+          ee_pos_blender_m: resolved ? mobileArmGripWorld(stance, resolved, j.gripper_open) : j.ee_pos_blender_m,
+        },
+      };
+    } else {
+      result = {...result, joints: mobileArmJoints(j, stance, undefined)};
+    }
   }
   return result;
 }
@@ -1039,13 +1127,14 @@ function buildRobot(
       gait_phase: 0,
       mast_yaw_rad: 0,
       mast_pitch_rad: 0,
-      arm_joints_rad: spec.id === "mobile-manipulator" ? [0, -0.5, 0.9, -0.4, 0, 0] : [],
+      arm_joints_rad: [],
       gripper_open: 0.5,
       ee_pos_blender_m: [startPos[0] + 0.45, startPos[1], 0.95],
     },
     mechanics: initialMechanics(spec, startPos, startYaw, wetFloor),
   };
   syncArmDog(robot);
+  syncMobileArm(robot);
   return robot;
 }
 
@@ -1169,13 +1258,14 @@ export class CommissaryFleetController {
     map: CommissaryManifest = BUILTIN_COMMISSARY,
     readonly preset: "patrol" | "service" = "patrol",
     private readonly scenePlacementClear?: (bounds: RosterBounds, replacedId?: string) => boolean,
+    private readonly useWasm = true,
   ) {
     this.enclosedMap = map;
     this.serviceMap = map.service_static_aabbs ? { ...map, static_aabbs: map.service_static_aabbs } : map;
     this.shiftMode = preset === "service" ? "hybrid" : null;
     this.robots = [];
     this.reset();
-    void initKitchenWasm();
+    if (this.useWasm) void initKitchenWasm();
   }
 
   get map(): CommissaryManifest {
@@ -1256,10 +1346,11 @@ export class CommissaryFleetController {
     robot.joints.mecanum_side_rad = undefined;
     robot.joints.arm_control = undefined;
     robot.joints.leg_angles_rad = undefined;
-    robot.joints.arm_joints_rad = spec.id === "mobile-manipulator" ? [0, -0.5, 0.9, -0.4, 0, 0] : [];
+    robot.joints.arm_joints_rad = [];
     robot.workArm = undefined;
     robot.payload = undefined;
     syncArmDog(robot);
+    syncMobileArm(robot);
   }
 
   /** Spawn an additional landing-page archetype into a clear corridor cell (up to 8 active). */
@@ -1425,17 +1516,21 @@ export class CommissaryFleetController {
       && Math.hypot(...robot.linear_vel_mps) < 0.025 && Math.abs(robot.angular_vel_rps[2]) < 0.055;
   }
 
-  /** Keep an accepted arm-dog grasp until the owner releases or replaces it. */
+  /** Keep an accepted arm grasp (6-axis arm-dog or 7-axis mobile arm) until released or replaced. */
   setWorkArmCommand(robotId: string, command: { angles: number[]; opening: number } | undefined): void {
     const robot = this.robots.find((r) => r.id === robotId);
-    if (!robot || robot.archetype_id !== "quad-arm") throw new Error(`no work arm on ${robotId}`);
+    if (!robot || (robot.archetype_id !== "quad-arm" && robot.archetype_id !== "mobile-manipulator")) {
+      throw new Error(`no work arm on ${robotId}`);
+    }
+    const expectedDof = robot.archetype_id === "mobile-manipulator" ? MOBILE_ARM_DOF : 6;
     // A jaw read from FrankenSim's world can sit a hair past its stop (a servo's rounding): within 1e-3 it is the stop.
-    if (command && (command.angles.length !== 6 || !command.angles.every(Number.isFinite)
+    if (command && (command.angles.length !== expectedDof || !command.angles.every(Number.isFinite)
         || !Number.isFinite(command.opening) || command.opening < -1e-3 || command.opening > 1 + 1e-3)) {
-      throw new Error("work arm requires six finite joint angles and a normalized jaw opening");
+      throw new Error(`work arm requires ${expectedDof} finite joint angles and a normalized jaw opening`);
     }
     robot.workArm = command ? { angles: [...command.angles], opening: Math.max(0, Math.min(1, command.opening)) } : undefined;
     syncArmDog(robot);
+    syncMobileArm(robot);
   }
 
   /** Attach a point load at measured chassis-local forward, left and height coordinates, in metres. */
@@ -1720,7 +1815,7 @@ export class CommissaryFleetController {
       };
     }
 
-    const wasmMod = getKitchenWasmBindings();
+    const wasmMod = this.useWasm ? getKitchenWasmBindings() : null;
     const native = wasmMod?.WasmKitchenPhysics;
     if (!this.wasmPhysics && native && typeof native.prototype.last_drive_effort === "function" &&
         typeof native.prototype.save_suspensions === "function" && typeof native.prototype.restore_suspensions === "function" &&
@@ -2167,24 +2262,6 @@ export class CommissaryFleetController {
           const gazeYaw = Math.max(-1.4, Math.min(1.4, wrapAngle(ctx.desYaw - rb.yaw)));
           robot.joints.mast_yaw_rad += (gazeYaw - robot.joints.mast_yaw_rad) * Math.min(1, 8 * dt);
           robot.joints.mast_pitch_rad = Math.max(-0.35, Math.min(0.35, -0.08 + 0.12 * ctx.fusion.collision_risk));
-          if (ctx.spec.id === "mobile-manipulator") {
-            const phase = robot.joints.mech_clock_s * 1.4;
-            const reach = 0.42 + 0.1 * Math.sin(phase);
-            robot.joints.ee_pos_blender_m = [
-              robot.pose.t[0] + reach * Math.cos(rb.yaw),
-              robot.pose.t[1] + reach * Math.sin(rb.yaw),
-              0.96 + 0.08 * Math.cos(phase * 0.7),
-            ];
-            robot.joints.arm_joints_rad = [
-              0.2 * Math.sin(phase),
-              -0.55 + 0.15 * Math.cos(phase),
-              0.95 - 0.18 * Math.sin(phase),
-              -0.4 + 0.1 * Math.cos(phase),
-              0.14 * Math.sin(phase * 1.5),
-              0.35 * phase,
-            ];
-            robot.joints.gripper_open = 0.5 + 0.4 * Math.sin(phase * 2);
-          }
 
           robot.lie_control = {
             log_error_norm: ctx.logErrNorm,
@@ -2242,6 +2319,7 @@ export class CommissaryFleetController {
         robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id));
       }
       syncArmDog(robot);
+      syncMobileArm(robot);
       // A robot in the world proposes its predicted travel as a pure translation of the body the world has (every
       // joint, and the pelvis's roll, pitch and heading, as they are): the scene checks that straight sweep, and any
       // arm a task moves. The planar gait's animated legs are not its legs, and sweeping the difference between the

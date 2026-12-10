@@ -87,7 +87,7 @@ export function mobileArmGripperLean(opening: number | undefined, fallbackT: num
  * Returns `undefined` when no finite joint command is present (empty / uninitialized packet).
  */
 export function resolveMobileArmAngles(angles: readonly number[] | undefined): MobileArmAngles | undefined {
-  if (!angles || angles.length === 0 || !angles.some(Number.isFinite)) return undefined;
+  if (!angles || angles.length === 0 || !angles.slice(0, MOBILE_ARM_DOF).some(Number.isFinite)) return undefined;
   return MOBILE_ARM_JOINTS.map((j, i) => {
     const v = angles[i];
     return v !== undefined && Number.isFinite(v) ? v : j.restRad;

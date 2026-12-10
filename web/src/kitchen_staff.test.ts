@@ -1146,4 +1146,86 @@ describe('cook segment mass moments and bipedal support balance (FD-KITCHEN-COM)
       }
     });
   }
+
+  test('upright and forward reaches keep P05/P50/P95 vessel clearance, while an impossible forward load stays visibly out of support', () => {
+    const dt = 1 / 30;
+    const at = {x: 2, y: 2, yaw: 0};
+    for (const preset of STAFF_PRESETS) {
+      const p = prepareStaffRig(manifest, preset).profile;
+      // Upright carry + forward-leaning counter reach both clear torso capsules and keep CoM inside support.
+      const carry = new KitchenStaffCrew(manifest);
+      expect(
+        carry.dispatch({
+          staff_id: 'cook',
+          seq: 1,
+          preset,
+          at,
+          goal: {x: 3.4, y: 2},
+          activity: 'carry',
+          load: {id: 'hotel-pan', mass_kg: 8, size_m: [0.32, 0.26, 0.15]},
+        }),
+      ).toBe(true);
+      let minClearance = Infinity;
+      for (let k = 0; k < 90; k++) {
+        const f = carry.step(dt)[0]!;
+        expect(f.audit.com_inside_support).toBe(true);
+        expect(f.audit.rom_violations).toEqual([]);
+        expect(f.audit.stance_skate_m).toBeLessThan(MAX_FOOT_SKATE_M);
+        expect(f.audit.stance_z_err_m).toBeLessThan(MAX_STANCE_FOOT_Z_ERR_M);
+        for (const torso of f.volumes.filter(v => v.part === 'torso')) {
+          for (let i = 0; i <= 10; i++) {
+            minClearance = Math.min(minClearance, pointToBox(lerp3(torso.p0, torso.p1, i / 10), f.carried!) - torso.radius_m);
+          }
+        }
+      }
+      expect(minClearance).toBeGreaterThan(0.01);
+
+      // Upright vs deep forward reach work points
+      for (const aheadM of [0.36, 0.68]) {
+        const reach = new KitchenStaffCrew(manifest);
+        expect(
+          reach.dispatch({
+            staff_id: 'cook',
+            seq: 1,
+            preset,
+            at,
+            goal: at,
+            activity: 'prep',
+            gesture: 'touch',
+            work_point: {x: at.x + aheadM, y: at.y, z: p.elbow - 0.05},
+          }),
+        ).toBe(true);
+        let sawFlex = false;
+        for (let k = 0; k < 60; k++) {
+          const f = reach.step(dt)[0]!;
+          expect(f.audit.com_inside_support).toBe(true);
+          expect(f.audit.rom_violations).toEqual([]);
+          if (Math.abs(f.audit.joint_angles_deg.torso_flex) > 1) sawFlex = true;
+        }
+        if (aheadM > 0.6) expect(sawFlex).toBe(true);
+      }
+
+      // Extreme unsupported load held far ahead (0.65 m) with two hands must remain visibly out of support (never concealed).
+      const impossible = new KitchenStaffCrew(manifest);
+      expect(
+        impossible.dispatch({
+          staff_id: 'cook',
+          seq: 1,
+          preset,
+          at,
+          goal: at,
+          activity: 'prep',
+          gesture: 'touch',
+          work_point: {x: at.x + 0.65, y: at.y - 0.16, z: p.elbow},
+          left_work_point: {x: at.x + 0.65, y: at.y + 0.16, z: p.elbow},
+          load: {id: 'overweight-kettle', mass_kg: 120, size_m: [0.3, 0.4, 0.25], center_m: [at.x + 0.65, at.y, p.elbow]},
+        }),
+      ).toBe(true);
+      let sawOutOfSupport = false;
+      for (let k = 0; k < 20; k++) {
+        if (!impossible.step(dt)[0]!.audit.com_inside_support) sawOutOfSupport = true;
+      }
+      expect(sawOutOfSupport).toBe(true);
+    }
+  });
 });

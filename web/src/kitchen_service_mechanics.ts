@@ -221,6 +221,26 @@ let trayReleaseM: number | undefined;
 const g1Fill = values.mode === "hybrid" && values.job === "soup-water"
   ? { firstWetS: Infinity, lastWetS: -Infinity, meteringBandS: 0 }
   : undefined;
+interface StaffBalanceAudit {
+  preset: string;
+  samples: number;
+  comOutsideFrames: number;
+  firstComOutside?: {
+    t: number;
+    phase: string;
+    root: { x: number; y: number; yaw: number };
+    torsoFlexDeg: number;
+    carriedKg: number;
+    stance: string;
+  };
+  romViolationFrames: number;
+  maxFootSkateM: number;
+  maxStanceZErrM: number;
+  maxTorsoFlexDeg: number;
+  heldVesselFrames: number;
+  minHeldVesselTorsoGapM: number | null;
+}
+const staffBalance = new Map<string, StaffBalanceAudit>();
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   const working = controls.flatMap(control => {
     if (control.released) return [];
@@ -338,6 +358,52 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  for (const f of cell.acceptedStaff) {
+    let rec = staffBalance.get(f.staff_id);
+    if (!rec) {
+      rec = {
+        preset: f.preset,
+        samples: 0,
+        comOutsideFrames: 0,
+        romViolationFrames: 0,
+        maxFootSkateM: 0,
+        maxStanceZErrM: 0,
+        maxTorsoFlexDeg: 0,
+        heldVesselFrames: 0,
+        minHeldVesselTorsoGapM: null,
+      };
+      staffBalance.set(f.staff_id, rec);
+    }
+    rec.samples++;
+    if (!f.audit.com_inside_support) {
+      rec.comOutsideFrames++;
+      rec.firstComOutside ??= {
+        t: batch.elapsedS,
+        phase: f.phase,
+        root: { ...f.root },
+        torsoFlexDeg: f.audit.joint_angles_deg.torso_flex,
+        carriedKg: f.carried?.mass_kg ?? 0,
+        stance: f.audit.stance,
+      };
+    }
+    if (f.audit.rom_violations.length > 0) rec.romViolationFrames++;
+    rec.maxFootSkateM = Math.max(rec.maxFootSkateM, f.audit.stance_skate_m);
+    rec.maxStanceZErrM = Math.max(rec.maxStanceZErrM, f.audit.stance_z_err_m);
+    rec.maxTorsoFlexDeg = Math.max(rec.maxTorsoFlexDeg, Math.abs(f.audit.joint_angles_deg.torso_flex));
+    const heldProps = Object.keys(contacts.last?.agents.get(f.staff_id)?.carried ?? {});
+    if (heldProps.length > 0) {
+      rec.heldVesselFrames++;
+      for (const propId of heldProps) {
+        for (const link of ["torso_upper", "torso_lower"] as const) {
+          for (const g of contacts.world.gapsBetween({ agent: f.staff_id, link }, { agent: propId }, 0.25)) {
+            rec.minHeldVesselTorsoGapM = rec.minHeldVesselTorsoGapM === null
+              ? g.gap_m
+              : Math.min(rec.minHeldVesselTorsoGapM, g.gap_m);
+          }
+        }
+      }
+    }
+  }
   if (checkEmptyReturn && batch.completed.has("load-veg") && !emptyReturn.handClear) {
     const lot = batch.lots.produce;
     if (!lot.holder && lot.at === "soup" && !emptyReturn.rack) {
@@ -740,6 +806,7 @@ console.log(
     g1ValveInBandS: g1Fill?.meteringBandS,
     broccoliFinish: final.broccoliFinish,
     stoveTools: final.stoveTools,
+    staffBalance: Object.fromEntries(staffBalance),
   }),
 );
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");

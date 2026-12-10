@@ -209,7 +209,15 @@ def _dopri5_solve_ivp(
         if direction * (t + h - t_end) > 0.0:
             h = t_end - t
         if abs(h) == 0.0 or t + h == t:
-            break
+            if abs(t_end - t) <= 1e-15 * max(1.0, abs(t), abs(t_end)):
+                break
+            return _IvpResult(
+                success=False,
+                message="Required step size is less than spacing between numbers.",
+                t=np.array(t_hist, dtype=np.float64),
+                y=np.column_stack(y_hist),
+                t_events=[np.array(ev_ts, dtype=np.float64) for ev_ts in t_events_lists],
+            )
 
         y_new, k7, err = _dopri5_step(fun, t, y, h, k1)
         if not (np.all(np.isfinite(y_new)) and np.all(np.isfinite(k7)) and np.all(np.isfinite(err))):

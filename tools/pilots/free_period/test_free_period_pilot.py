@@ -288,6 +288,50 @@ class FreePeriodPilotTests(unittest.TestCase):
         self.assertEqual(len(sol_lin.t_events[0]), 1)
         self.assertAlmostEqual(float(sol_lin.t_events[0][0]), 0.01, places=14)
 
+        # Non-finite initial derivative must fail cleanly with success=False.
+        def bad_init_ode(_t: float, _y: np.ndarray) -> np.ndarray:
+            return np.array([float("nan")], dtype=np.float64)
+
+        sol_bad_init = _dopri5_solve_ivp(
+            bad_init_ode,
+            (0.0, 0.5),
+            np.array([0.0], dtype=np.float64),
+        )
+        self.assertFalse(sol_bad_init.success)
+
+        # Transient non-finite trial step (e.g. stiff barrier outside domain) must shrink h and recover.
+        def barrier_ode(_t: float, y: np.ndarray) -> np.ndarray:
+            if float(y[0]) > 1.01:
+                return np.array([float("nan")], dtype=np.float64)
+            return np.array([1.0 - float(y[0])], dtype=np.float64)
+
+        sol_barrier = _dopri5_solve_ivp(
+            barrier_ode,
+            (0.0, 1.0),
+            np.array([0.999], dtype=np.float64),
+            rtol=1e-11,
+            atol=1e-13,
+        )
+        self.assertTrue(sol_barrier.success)
+        expected_barrier = 1.0 - 0.001 * math.exp(-1.0)
+        self.assertLess(abs(float(sol_barrier.y[0, -1]) - expected_barrier), 1e-10)
+
+        # Finite-time blowup (y' = y^2, y(0) = 1 -> blows up at t = 1) must return success=False,
+        # never silently truncate with success=True on step-size underflow.
+        def blowup_ode(_t: float, y: np.ndarray) -> np.ndarray:
+            return np.array([float(y[0]) * float(y[0])], dtype=np.float64)
+
+        sol_blowup = _dopri5_solve_ivp(
+            blowup_ode,
+            (0.0, 2.0),
+            np.array([1.0], dtype=np.float64),
+            rtol=1e-9,
+            atol=1e-11,
+            max_steps=5000,
+        )
+        self.assertFalse(sol_blowup.success)
+        self.assertLess(float(sol_blowup.t[-1]), 1.1)
+
 
 if __name__ == "__main__":
     unittest.main()

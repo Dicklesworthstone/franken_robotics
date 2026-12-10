@@ -1285,7 +1285,7 @@ fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, WorldModelError> {
         }
     };
     let mut out = Vec::with_capacity((raw.len() / 4) * 3);
-    for (idx, chunk) in raw.chunks_exact(4).enumerate() {
+    for (idx, chunk) in raw.as_chunks::<4>().0.iter().enumerate() {
         let is_last = (idx + 1) * 4 == raw.len();
         let a = val(chunk[0])?;
         let b = val(chunk[1])?;
@@ -1336,7 +1336,7 @@ fn rgba_to_packed_rgb(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, W
         });
     }
     let mut rgb = Vec::with_capacity(pixel_count * 3);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         rgb.push(px[0]);
         rgb.push(px[1]);
         rgb.push(px[2]);

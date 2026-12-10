@@ -3334,6 +3334,11 @@ fn peek_npy_first_dim(bytes: &[u8]) -> Option<usize> {
     first.parse::<usize>().ok()
 }
 
+type ServeOutputsDelta = (
+    BTreeMap<String, NpyArray>,
+    BTreeMap<String, ScratchFileStat>,
+);
+
 fn verify_and_read_serve_outputs_delta(
     scratch_dir: &Path,
     resp_bytes: &[u8],
@@ -3342,13 +3347,7 @@ fn verify_and_read_serve_outputs_delta(
     baseline: &BTreeMap<String, ScratchFileStat>,
     staged_inputs: &[(&str, &str)],
     output_quota_bytes: u64,
-) -> Result<
-    (
-        BTreeMap<String, NpyArray>,
-        BTreeMap<String, ScratchFileStat>,
-    ),
-    WorldModelError,
-> {
+) -> Result<ServeOutputsDelta, WorldModelError> {
     let (layers, verified_after) = verify_and_read_serve_outputs_inner(
         scratch_dir,
         resp_bytes,
@@ -3673,7 +3672,7 @@ pub fn parse_ipc_rich_outputs(
             detail: format!("malformed frob.wm.ipc/1 JSON response: {e}"),
         })?;
     let root = admitted.value();
-    let synthetic_label = check_ipc_response_header(&root)?;
+    let synthetic_label = check_ipc_response_header(root)?;
     let speed_mps = root
         .get("speed_mps")
         .ok_or_else(|| WorldModelError::WorkerFault {

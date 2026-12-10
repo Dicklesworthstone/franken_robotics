@@ -1171,9 +1171,7 @@ mod tests {
         t_s: f64,
         pos_m: [f64; 3],
         yaw: f64,
-        vx: f64,
-        vy: f64,
-        omega: f64,
+        vel_omega: [f64; 3],
         clearance_m: f64,
         ttc_s: Option<f64>,
     ) -> TrajectorySampleWorld {
@@ -1181,8 +1179,8 @@ mod tests {
             t_s,
             pos_m,
             rpy_rad: [0.0, 0.0, yaw],
-            vel_body_mps: [vx, vy, 0.0],
-            omega_body_rps: [0.0, 0.0, omega],
+            vel_body_mps: [vel_omega[0], vel_omega[1], 0.0],
+            omega_body_rps: [0.0, 0.0, vel_omega[2]],
             clearance_m,
             ttc_s,
             nearest_hazard_id: Some("obs-1".to_owned()),
@@ -1258,9 +1256,7 @@ mod tests {
                 t,
                 [3.0, 4.0, 0.0],
                 yaw,
-                0.0,
-                0.0,
-                omega,
+                [0.0, 0.0, omega],
                 1.2,
                 None,
             ));
@@ -1297,7 +1293,14 @@ mod tests {
                 0.5 * ((i - 20) as f64 * BADAS_TRAJECTORY_DT_S)
             };
             let vy = if i <= 20 { 0.0 } else { 0.5 };
-            strafe_traj.push(sample_world(t, [1.0, y, 0.0], 0.0, 0.0, vy, 0.0, 0.8, None));
+            strafe_traj.push(sample_world(
+                t,
+                [1.0, y, 0.0],
+                0.0,
+                [0.0, vy, 0.0],
+                0.8,
+                None,
+            ));
         }
         let strafe_win = build_robotics_training_window(
             "clip-strafe",
@@ -1340,9 +1343,7 @@ mod tests {
                 t,
                 [x, 0.0, 0.0],
                 0.0,
-                1.0,
-                0.0,
-                0.0,
+                [1.0, 0.0, 0.0],
                 1.5,
                 None,
             ));
@@ -1398,9 +1399,7 @@ mod tests {
                     i as f64 * 0.1,
                     [i as f64 * 0.1, 0.0, 0.0],
                     0.0,
-                    1.0,
-                    0.0,
-                    0.0,
+                    [1.0, 0.0, 0.0],
                     1.0,
                     None,
                 )

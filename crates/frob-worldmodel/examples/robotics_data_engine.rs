@@ -13,6 +13,7 @@
 
 use std::env;
 use std::fs;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -39,17 +40,22 @@ fn sanitize_filename(raw: &str) -> String {
 }
 
 fn main() -> ExitCode {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    let mut err = io::BufWriter::new(io::stderr().lock());
     let mut args = env::args().skip(1);
     let mut out_dir: Option<PathBuf> = None;
     while let Some(arg) = args.next() {
         if arg == "--out-dir" {
             let Some(path) = args.next() else {
-                eprintln!("--out-dir requires a directory path");
+                let _ = writeln!(err, "--out-dir requires a directory path");
                 return ExitCode::FAILURE;
             };
             out_dir = Some(PathBuf::from(path));
         } else {
-            eprintln!("unknown argument `{arg}`; usage: robotics_data_engine [--out-dir <path>]");
+            let _ = writeln!(
+                err,
+                "unknown argument `{arg}`; usage: robotics_data_engine [--out-dir <path>]"
+            );
             return ExitCode::FAILURE;
         }
     }
@@ -77,13 +83,14 @@ fn main() -> ExitCode {
         ),
     ];
 
-    println!("=== BADAS Closed-Loop Blind Evaluation Ablations ===");
+    let _ = writeln!(out, "=== BADAS Closed-Loop Blind Evaluation Ablations ===");
     for (tag, scenario, archetype) in &scenarios {
         match run_closed_loop_ablation(scenario, *archetype, 160, 0.05, |snap| {
             forward_cone_badas_surrogate(snap, 0.35)
         }) {
             Ok(rep) => {
-                println!(
+                let _ = writeln!(
+                    out,
                     "[{tag} | {}] blind_no_wm(shield={}, near_miss={}, min_clear={:.3}m) -> blind_with_badas(shield={}, near_miss={}, min_clear={:.3}m, speed_head_mae={:.3}m/s) | oracle(shield={}, min_clear={:.3}m)",
                     archetype.as_str(),
                     rep.blind_no_wm.shield_intervention_ticks,
@@ -98,13 +105,16 @@ fn main() -> ExitCode {
                 );
             }
             Err(e) => {
-                eprintln!("ablation `{tag}` failed: {e}");
+                let _ = writeln!(err, "ablation `{tag}` failed: {e}");
                 return ExitCode::FAILURE;
             }
         }
     }
 
-    println!("\n=== Counterfactual Clean-vs-Hazard SE(2) Robotics Dataset Generation ===");
+    let _ = writeln!(
+        out,
+        "\n=== Counterfactual Clean-vs-Hazard SE(2) Robotics Dataset Generation ==="
+    );
     let mut jsonl_lines = Vec::new();
     let mut total_windows = 0usize;
     let mut non_unicycle_windows = 0usize;
@@ -112,7 +122,11 @@ fn main() -> ExitCode {
     if let Some(ref dir) = out_dir
         && let Err(e) = fs::create_dir_all(dir.join("tensors"))
     {
-        eprintln!("failed creating output directory {}: {e}", dir.display());
+        let _ = writeln!(
+            err,
+            "failed creating output directory {}: {e}",
+            dir.display()
+        );
         return ExitCode::FAILURE;
     }
 
@@ -125,11 +139,12 @@ fn main() -> ExitCode {
                 }) {
                     Ok(p) => p,
                     Err(e) => {
-                        eprintln!("counterfactual pair `{tag}` failed: {e}");
+                        let _ = writeln!(err, "counterfactual pair `{tag}` failed: {e}");
                         return ExitCode::FAILURE;
                     }
                 };
-            println!(
+            let _ = writeln!(
+                out,
                 "pair={} clearance_delta={:+.3}m near_miss_flipped={} hazard_se2(strafe={}, turn_in_place={}, unicycle_ok={}, max_uni_pos_err={:.3}m, max_uni_yaw_err={:.3}rad)",
                 pair.pair_id,
                 pair.clearance_delta_m,
@@ -148,7 +163,7 @@ fn main() -> ExitCode {
                 match win.canonical_json() {
                     Ok(line) => jsonl_lines.push(line),
                     Err(e) => {
-                        eprintln!("canonical json failed: {e}");
+                        let _ = writeln!(err, "canonical json failed: {e}");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -176,7 +191,7 @@ fn main() -> ExitCode {
                             })
                         })
                     {
-                        eprintln!("tensor export failed for {}: {e}", win.clip_id);
+                        let _ = writeln!(err, "tensor export failed for {}: {e}", win.clip_id);
                         return ExitCode::FAILURE;
                     }
                 }
@@ -188,19 +203,22 @@ fn main() -> ExitCode {
         let manifest_path = dir.join("windows.jsonl");
         let payload = format!("{}\n", jsonl_lines.join("\n"));
         if let Err(e) = fs::write(&manifest_path, payload) {
-            eprintln!("failed writing {}: {e}", manifest_path.display());
+            let _ = writeln!(err, "failed writing {}: {e}", manifest_path.display());
             return ExitCode::FAILURE;
         }
-        println!(
+        let _ = writeln!(
+            out,
             "\nWrote {total_windows} labeled windows ({non_unicycle_windows} non-unicycle SE(2)) and {} .npy tensors to {}",
             total_windows * 2,
             dir.display()
         );
     } else {
-        println!(
+        let _ = writeln!(
+            out,
             "\nGenerated {total_windows} labeled windows ({non_unicycle_windows} non-unicycle SE(2)); pass --out-dir <path> to persist windows.jsonl + .npy tensors."
         );
     }
 
+    let _ = out.flush();
     ExitCode::SUCCESS
 }

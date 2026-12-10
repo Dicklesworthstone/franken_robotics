@@ -555,7 +555,8 @@ fn hostile_allocation_bombs_refuse_before_allocating() {
     // 6. Oversized TOML manifest exceeding MAX_MANIFEST_BYTES (1 MiB).
     let manifest_size_bomb = vec![b'a'; MAX_MANIFEST_BYTES + 64];
 
-    let cases: [(&str, &[u8], fn(&[u8]) -> Result<(), WorldModelError>, &str); 6] = [
+    type ByteDecoder = fn(&[u8]) -> Result<(), WorldModelError>;
+    let cases: [(&str, &[u8], ByteDecoder, &str); 6] = [
         ("npy_shape_bomb", &npy_bomb, npy_reader, "exceeds cap"),
         ("ipc_length_bomb", &ipc_bomb, ipc_frame, "out of bounds"),
         (

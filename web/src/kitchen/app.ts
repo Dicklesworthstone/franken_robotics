@@ -997,14 +997,18 @@ interface EvaluationLabels {
   x_m: number; y_m: number; yaw_rad: number;
   shield_active: boolean; clearance_m: number; bumper_force_n: number; applied_frame_seq: number;
 }
+interface EyeSource {
+  generation: number; scene: string; renderer: string; physics: string | null; camera_mode: string; camera_model: string | null;
+}
 type BodyExposure = CameraExposure & {
   generation: number; speedMps: number; labels: EvaluationLabels; calibration?: ReturnType<typeof measureEyeCalibration>;
+  source?: EyeSource;
 };
 
 type RecordedEye = EvaluationLabels & {
   robot_id: string; generation: number; exposure_tick: number; capture_time_s: number; sensor_speed_mps: number;
   width: number; height: number; rgb_base64: string; calibration?: ReturnType<typeof measureEyeCalibration>;
-  world_safety?: EyeSafetyLabel & {fixture_geometry: 'cad-twins' | 'fixture-boxes'};
+  source?: EyeSource; world_safety?: EyeSafetyLabel & {fixture_geometry: 'cad-twins' | 'fixture-boxes'};
 };
 let safetyHistory: EyeSafetyHistory<RecordedEye> | undefined;
 const previousStaffPositions = new Map<string, [number, number, number]>();
@@ -1067,7 +1071,7 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
   if (recorder) {
     const frame = {robot_id: robotId, generation: exposure.generation, exposure_tick: exposure.tick,
       capture_time_s: exposure.timeS, sensor_speed_mps: exposure.speedMps, width: FPV_SIZE, height: FPV_SIZE,
-      rgb_base64: encoded, ...(exposure.calibration && {calibration: exposure.calibration}), ...exposure.labels};
+      rgb_base64: encoded, source: exposure.source, ...(exposure.calibration && {calibration: exposure.calibration}), ...exposure.labels};
     if (recorder.worldSafetyRobot === robotId && controller?.worldPhysics instanceof WorldFleet && controller.worldPhysics.has(robotId)) {
       safetyHistory?.expose(frame);
     } else recorder(frame);
@@ -1111,8 +1115,12 @@ async function captureOnboard(robotId: string, stream?: CrewCamera) {
   const body = state.robots.find(r => r.id === robotId);
   if (!body) return;
   const pose = body.pose_blender_m;
+  const recorder = exposureRecorder();
   const exposure = {tick: controller.tick, timeS: controller.sim_time_s, generation, speedMps: body.velocity.speed_mps,
-    calibration: exposureRecorder()?.calibrated ? measureEyeCalibration(onboard, pose, FPV_SIZE, FPV_SIZE,
+    source: recorder ? {generation, scene: kitchen.manifest.scene_id, renderer: activeView.label, physics: physicsBackend(),
+      camera_mode: externalWsUrl ? workerMode ?? 'disconnected' : 'browser-edge',
+      camera_model: (stream ? stream.camera.latest : wm)?.model_source ?? null} : undefined,
+    calibration: recorder?.calibrated ? measureEyeCalibration(onboard, pose, FPV_SIZE, FPV_SIZE,
       body.joints.physics === 'frankensim-world' ? body.joints.world_root : undefined) : undefined,
     labels: {x_m: pose.x, y_m: pose.y, yaw_rad: pose.yaw, shield_active: body.wm_fusion.shield_active,
       clearance_m: body.wm_fusion.min_clearance_m, bumper_force_n: body.mechanics.contact.bumper_force_n,

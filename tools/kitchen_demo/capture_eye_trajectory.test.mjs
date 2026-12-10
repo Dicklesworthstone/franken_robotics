@@ -86,9 +86,29 @@ test('invalid dimensions, malformed bytes, clock, pose and horizon fail closed',
       sample(0, { rgb_base64: '@'.repeat(frame.length) }),
       sample(0, { yaw_rad: NaN }),
       sample(0, { capture_time_s: -1 }),
+      sample(0, { sensor_speed_mps: -0.1 }),
     ]
   ) assert.throws(() => windows.add(f));
   assert.throws(() => new EyeTrajectoryWindows(0));
+});
+
+test('a backend change or skipped mechanics tick starts a new recording at that exposure', () => {
+  for (const field of ['renderer', 'physics', 'camera_mode', 'scene', 'timing', 'camera_model', 'tick']) {
+    const windows = new EyeTrajectoryWindows(1);
+    const initial = {generation: 1, renderer: 'native', physics: 'world', camera_mode: 'browser-edge',
+      camera_model: 'preview', scene: 'kitchen', timing: 'exposure'};
+    let clip;
+    for (let i = 0; i < 25; i++) {
+      const source = field !== 'tick' && i >= 8 ? {...initial, [field]: 'changed'} : initial;
+      const tick = 4*i + (field === 'tick' && i >= 8 ? 4 : 0);
+      clip = windows.add(sample(i, {exposure_tick: tick}), source);
+      if (i < 24) assert.equal(clip, undefined, field);
+    }
+    assert.equal(clip.input.frames[0].capture_time_s, 1, field);
+    assert.equal(clip.label.future[0].exposure_tick, field === 'tick' ? 100 : 96, field);
+    assert.equal(clip.source[field], field === 'tick' ? undefined : 'changed', field);
+  }
+  assert.throws(() => new EyeTrajectoryWindows(1).add(sample(0), {generation: 2}), /generation/);
 });
 
 test('safety observations follow their own sampled future exposure and stay outside the RGB inputs', () => {
@@ -176,7 +196,7 @@ test('missing mount, invalid rotation, or mid-clip lens change refuses the calib
 test('world training accepts only a matching original RGB sample with a complete native-time horizon', () => {
   function world(i, change = {}) {
     const f = sample(i), t = .5 + i * 4 * .032;
-    return {...f, world_safety: {robot_id: f.robot_id, generation: f.generation, exposure_tick: f.exposure_tick,
+    return {...f, sensor_speed_mps: Math.hypot(-.2,.1), world_safety: {robot_id: f.robot_id, generation: f.generation, exposure_tick: f.exposure_tick,
       t, capture_time_s: f.capture_time_s, x: f.x_m, y: f.y_m, yaw: f.yaw_rad, vx: -.2, vy: .1, wz: 0,
       world_build: 1, fixture_geometry: 'fixture-boxes', reading_dt_s: .032, through_tick: f.exposure_tick + 200, through_s: f.capture_time_s + 6.25,
       through_world_s: t + 6.4, contact_n: 2, clearance_m: .1, future: Array.from({length: 64}, (_, k) => [-.02*(k+1), .01*(k+1), 0]),
@@ -191,6 +211,22 @@ test('world training accepts only a matching original RGB sample with a complete
   assert.equal(clip.world_safety.frames[15].exposure_tick, clip.input.frames[15].exposure_tick);
   assert.deepEqual(clip.world_safety.frames[0].future[63], [-1.28,.64,0]);
   assert(!('world_safety' in clip.input.frames[0]));
+  assert.throws(() => win.add({...world(17), sensor_speed_mps: 0}), /world-safety/);
+  for (const change of ['world clock', 'fixture geometry', 'world build']) {
+    const reset = new EyeTrajectoryWindows(1, false, true);
+    let restarted;
+    for (let i = 0; i < 25; i++) {
+      const row = world(i);
+      if (i >= 8) {
+        if (change === 'world clock') { row.world_safety.t += .032; row.world_safety.through_world_s += .032; }
+        if (change === 'fixture geometry') row.world_safety.fixture_geometry = 'cad-twins';
+        if (change === 'world build') row.world_safety.world_build++;
+      }
+      restarted = reset.add(row);
+      if (i < 24) assert.equal(restarted, undefined, change);
+    }
+    assert.equal(restarted.input.frames[0].exposure_tick, 32, change);
+  }
   const legacy = new EyeTrajectoryWindows(1);
   for (let i = 0; i < 16; i++) legacy.add(world(i));
   assert(!('world_safety' in legacy.add(world(16))));

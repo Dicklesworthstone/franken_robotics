@@ -122,12 +122,17 @@ fn failed_log_details(logs_dir: &Path) -> String {
         };
         let lines: Vec<&str> = text.lines().collect();
         let mut failed_cmd_seqs = std::collections::BTreeSet::new();
+        let mut passed_cmd_seqs = std::collections::BTreeSet::new();
         for &line in &lines {
             if line.contains("\"status\":\"fail\"") {
                 details.push(format!("  FAIL-ASSERT: {line}"));
                 if let Some(seq) = parse_u64_field(line, "\"cmd_seq\":") {
                     failed_cmd_seqs.insert(seq);
                 }
+            } else if line.contains("\"status\":\"pass\"")
+                && let Some(seq) = parse_u64_field(line, "\"cmd_seq\":")
+            {
+                passed_cmd_seqs.insert(seq);
             }
         }
         let fallback_any_nonzero = failed_cmd_seqs.is_empty();
@@ -135,10 +140,11 @@ fn failed_log_details(logs_dir: &Path) -> String {
             if !line.contains("\"event\":\"cmd\"") {
                 continue;
             }
-            let seq_matches =
-                parse_u64_field(line, "\"seq\":").is_some_and(|seq| failed_cmd_seqs.contains(&seq));
+            let seq_opt = parse_u64_field(line, "\"seq\":");
+            let seq_matches = seq_opt.is_some_and(|seq| failed_cmd_seqs.contains(&seq));
+            let seq_passed = seq_opt.is_some_and(|seq| passed_cmd_seqs.contains(&seq));
             let is_zero_exit = line.contains("\"exit\":0,") || line.contains("\"exit\":0}");
-            if !seq_matches && !(fallback_any_nonzero && !is_zero_exit) {
+            if !seq_matches && !(fallback_any_nonzero && !is_zero_exit && !seq_passed) {
                 continue;
             }
             details.push(format!("  FAIL-CMD: {line}"));
@@ -219,6 +225,46 @@ fn failed_log_details_skips_passing_nonzero_controls() {
     assert!(
         !out.contains("\"seq\":20") && !out.contains("expected caught control"),
         "passing non-zero control cmd should not appear as FAIL-CMD: {out}"
+    );
+}
+
+#[test]
+fn failed_log_details_fallback_still_skips_passing_controls() {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock after 1970")
+        .as_nanos();
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("e2e_suite-fb-{}-{stamp}", std::process::id()));
+    let script_dir = root.join("fallback_script");
+    fs::create_dir_all(&script_dir).expect("create fallback dir");
+    let ctrl_stdout = root.join("ctrl.stdout");
+    let crash_stderr = root.join("crash.stderr");
+    fs::write(&ctrl_stdout, "expected passing control output\n").expect("write ctrl stdout");
+    fs::write(&crash_stderr, "unasserted crash stderr\n").expect("write crash stderr");
+
+    // No failed assert carries cmd_seq (e.g. script aborted via set -e after a passing control
+    // or failed an e2e_assert_file without cmd_seq): fallback must report the unasserted crash
+    // (seq 30) while still skipping the passing non-zero control (seq 20).
+    let ndjson = format!(
+        "{{\"seq\":20,\"event\":\"cmd\",\"exit\":2,\"stdout_path\":\"{}\",\"stderr_path\":\"\"}}\n\
+         {{\"seq\":21,\"event\":\"assert\",\"status\":\"pass\",\"name\":\"caught_control\",\"repro\":{{\"cmd_seq\":20}}}}\n\
+         {{\"seq\":30,\"event\":\"cmd\",\"exit\":1,\"stdout_path\":\"\",\"stderr_path\":\"{}\"}}\n\
+         {{\"seq\":31,\"event\":\"assert\",\"status\":\"fail\",\"name\":\"missing_file\"}}\n",
+        ctrl_stdout.display(),
+        crash_stderr.display(),
+    );
+    fs::write(script_dir.join("LATEST"), "run1\n").expect("write LATEST");
+    fs::write(script_dir.join("run1.ndjson"), ndjson).expect("write ndjson");
+
+    let out = failed_log_details(&root);
+    assert!(
+        out.contains("\"seq\":30") && out.contains("unasserted crash stderr"),
+        "fallback should include unasserted non-zero crash cmd seq 30: {out}"
+    );
+    assert!(
+        !out.contains("\"seq\":20") && !out.contains("expected passing control output"),
+        "fallback must still skip passing non-zero control cmd seq 20: {out}"
     );
 }
 

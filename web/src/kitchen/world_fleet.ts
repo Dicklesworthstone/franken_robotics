@@ -268,6 +268,9 @@ export class WorldFleet implements WorldPhysics {
     return this.twinBoxes !== null;
   }
 
+  /** Native time includes settling and any rounding to whole control periods. */
+  get timeS(): number | null { return this.world?.time() ?? null; }
+
   has(id: string): boolean {
     return this.members.has(id);
   }

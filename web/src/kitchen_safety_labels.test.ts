@@ -8,6 +8,7 @@ import {
 } from "./kitchen/safety_labels";
 import { WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { worldRobotModels } from "./kitchen/world_models";
+import {EyeSafetyHistory, type EyeSafetyLabel} from './kitchen/eye_safety';
 
 async function bindings(): Promise<KitchenWorldBindings> {
   const pkg = new URL("../static/kitchen/world/", import.meta.url);
@@ -17,6 +18,71 @@ async function bindings(): Promise<KitchenWorldBindings> {
 }
 
 const counter: FloorBox = { id: "counter", min: [1, 0], max: [2, 1] };
+
+function record(tick: number, generation = 1, build = 1) {
+  const t = .5 + .032 * tick, capture = tick / 32;
+  const sample: SafetySample = {t, x: -t, y: .5*t, yaw: 0, vx: -1, vy: .5, wz: 0, clearance_m: 2,
+    nearest: 'range', ttc_s: null, ttc_with: null, ttc_speed_mps: null,
+    contact_n: tick === 27 ? 44 : 0, contact_with: tick === 27 ? 'static' : null, contact_link: tick === 27 ? 'wrist' : null};
+  return {frame: {robot_id: 'g1', generation, capture_time_s: capture, exposure_tick: tick, x_m: sample.x,
+    y_m: sample.y, yaw_rad: sample.yaw, rgb: 'immutable original ' + tick}, sample, tick, capture, generation, build};
+}
+
+test('one original camera exposure receives its signed 64-point path and observed force after 6.4 native world seconds', () => {
+  type Frame = ReturnType<typeof record>['frame'];
+  const history = new EyeSafetyHistory<Frame>('g1'), done: [Frame, EyeSafetyLabel][] = [];
+  for (let tick = 0; tick <= 204; tick++) {
+    const r = record(tick);
+    history.observe(tick, r.capture, 1, 1, r.sample, (frame, label) => done.push([frame, label]));
+    if (tick === 4) {
+      history.expose({...r.frame, x_m: 5});
+      history.expose({...r.frame, robot_id: 'optimus'});
+      history.expose({...r.frame, generation: 9});
+      history.expose(r.frame);
+      history.expose(r.frame);
+    }
+    if (tick < 204) expect(done).toHaveLength(0);
+  }
+  expect(done).toHaveLength(1);
+  const [frame, label] = done[0]!;
+  expect(frame.rgb).toBe('immutable original 4');
+  expect(label.robot_id).toBe(frame.robot_id);
+  expect(label.exposure_tick).toBe(4);
+  expect(label.capture_time_s).toBe(.125);
+  expect(label.t).toBeCloseTo(.628, 12);
+  expect(label.through_world_s - label.t).toBeCloseTo(6.4, 12);
+  expect(label.through_s - label.capture_time_s).toBe(6.25);
+  expect(label.reading_dt_s).toBeCloseTo(.032, 12);
+  expect(label.collision_in_s).toBeCloseTo(23 * .032, 12);
+  expect(label.collision_link).toBe('wrist');
+  expect(label.future).toHaveLength(64);
+  expect(label.future[63]![0]).toBeCloseTo(-6.4, 12);
+  expect(label.future[63]![1]).toBeCloseTo(3.2, 12);
+});
+
+test('a dropped outer tick, new body generation, world rebuild or native-clock jump retires waiting RGB', () => {
+  for (const reason of ['gap', 'generation', 'rebuild', 'world time', 'camera time', 'reset']) {
+    const history = new EyeSafetyHistory<ReturnType<typeof record>['frame']>('g1');
+    let emitted = 0;
+    for (let i = 0; i < 215; i++) {
+      if (reason === 'gap' && i === 16) continue;
+      if (reason === 'reset' && i === 16) history.reset();
+      const r = record(i, reason === 'generation' && i >= 16 ? 2 : 1, reason === 'rebuild' && i >= 16 ? 2 : 1);
+      if (reason === 'world time' && i >= 16) r.sample.t += .08;
+      if (reason === 'camera time' && i >= 16) r.capture += .08;
+      history.observe(i, r.capture, r.generation, r.build, r.sample, () => emitted++);
+      if (i === 4) history.expose(r.frame);
+    }
+    expect(emitted).toBe(0);
+  }
+  const track = new SafetyTrack();
+  for (let i = 0; i < 1400; i++) {
+    const {sample} = record(i);
+    track.push(sample);
+    track.discardBefore(sample.t - 6.41);
+    expect(track.length).toBeLessThanOrEqual(202);
+  }
+});
 
 test("a footprint's gap to a fixture, outside it and overlapping it", () => {
   expect(gapToBox(0, 0.5, 0.2, counter)).toBeCloseTo(0.8, 12);

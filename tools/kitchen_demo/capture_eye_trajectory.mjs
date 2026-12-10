@@ -15,6 +15,7 @@ const usage = [
   'node tools/kitchen_demo/capture_eye_trajectory.mjs --out clips.jsonl [--url <kitchen-url>] [--robot-id <exact-id>] [--clips 1] [--future-frames 8] [--timeout-s 120]',
   'Each JSONL record contains 16 original 256x256 RGB frames at 8 Hz, followed by the requested number of future poses in the final input chassis frame.',
   'Add --calibration-dir DIR for a private paired-replay JSON manifest and NumPy RGB per clip. For an actual replay add --replay-of REFERENCE.json.',
+  'Add --world-safety --robot-id ID to collect signed 6.4-second paths, footprint clearance and sampled bumper contacts for each input frame. This selects synchronized in-page FrankenSim world physics.',
   'The output must be a new file. A timeout leaves any complete records already written and exits with failure.',
 ].join('\n');
 
@@ -56,9 +57,10 @@ function futureTrajectory(origin, frames) {
 }
 
 export class EyeTrajectoryWindows {
-  constructor(futureFrames = 8, calibrated = false) {
+  constructor(futureFrames = 8, calibrated = false, worldSafety = false) {
     this.futureFrames = positiveInteger(futureFrames, 'future frames', 128);
     this.calibrated = calibrated;
+    this.worldSafety = worldSafety;
     this.cameras = new Map();
   }
 
@@ -75,6 +77,21 @@ export class EyeTrajectoryWindows {
       throw new Error('Invalid RGB exposure, accepted pose, or exposure clock');
     }
     sampledSafety(f);
+    if (this.worldSafety) {
+      const s = f.world_safety;
+      if (!s || s.robot_id !== f.robot_id || s.generation !== f.generation || s.exposure_tick !== f.exposure_tick ||
+          !['cad-twins', 'fixture-boxes'].includes(s.fixture_geometry) ||
+          s.capture_time_s !== f.capture_time_s || s.x !== f.x_m || s.y !== f.y_m || Math.abs(s.yaw - f.yaw_rad) > 1e-9 ||
+          !Number.isSafeInteger(s.world_build) || s.world_build < 1 || !Number.isSafeInteger(s.through_tick) ||
+          Math.abs(s.reading_dt_s - 1 / 32) > .002000001 || s.through_tick <= f.exposure_tick ||
+          s.through_world_s - s.t < 6.4 - 1e-9 || s.through_world_s - s.t >= 6.4 + s.reading_dt_s - 1e-9 ||
+          Math.abs(s.through_world_s - s.t - (s.through_tick - f.exposure_tick) * s.reading_dt_s) > 1e-7 ||
+          Math.abs(s.through_s - s.capture_time_s - (s.through_tick - f.exposure_tick) / 32) > 1e-9 ||
+          ![s.t, s.yaw, s.through_s, s.through_world_s, s.reading_dt_s, s.contact_n, s.clearance_m, s.vx, s.vy, s.wz].every(Number.isFinite) ||
+          !Array.isArray(s.future) || s.future.length !== 64 || !s.future.every(p => finiteVector(p, 3))) {
+        throw new Error('--world-safety requires a supported synchronous world robot and a complete matching 6.4-second safety horizon');
+      }
+    }
     let stream = this.cameras.get(f.robot_id);
     if (stream && f.generation < stream.generation) return;
     if (!stream || f.generation > stream.generation) {
@@ -82,6 +99,10 @@ export class EyeTrajectoryWindows {
       this.cameras.set(f.robot_id, stream);
     }
     if (f.exposure_tick <= stream.lastTick || f.capture_time_s <= stream.lastTime) return;
+    if (this.worldSafety && stream.worldBuild !== f.world_safety.world_build) {
+      stream.frames = [];
+      stream.worldBuild = f.world_safety.world_build;
+    }
     if (Math.abs(f.capture_time_s - stream.lastTime - 1 / fps) > 1e-6) stream.frames = [];
     stream.lastTick = f.exposure_tick;
     stream.lastTime = f.capture_time_s;
@@ -98,6 +119,15 @@ export class EyeTrajectoryWindows {
       robot_id: f.robot_id,
       generation: f.generation,
       ...(this.calibrated && {calibrations: sequence.slice(0, clipLength).map(row => row.calibration)}),
+      ...(this.worldSafety && {world_safety: {
+        source: 'frankensim-world', world_thread: 'page', fixture_geometry: origin.world_safety.fixture_geometry,
+        frame: 'forward-left-yaw at each input exposure',
+        horizon_s: 6.4, trajectory_dt_s: .1, camera_tick_dt_s: 1 / 32,
+        clock: 'Path, contacts and t use native world seconds. capture_time_s and through_s use the kitchen camera clock.',
+        geometry: 'Robot and enclosing staff discs against active fixture bounding boxes and room boundaries, projected onto the floor.',
+        contacts: 'Largest non-floor bumper force at each outer mechanics reading. Internal solver-substep impulses between readings are unobserved.',
+        frames: sequence.slice(0, clipLength).map(row => row.world_safety),
+      }}),
       input: {
         format: 'rgb8-top-down-row-major-base64',
         width,
@@ -192,6 +222,16 @@ export function replayReference(path) {
   return createHash('sha256').update(data).digest('hex');
 }
 
+export function selectSafetyWorld(url, robotId) {
+  if (!robotId) throw new Error('--world-safety requires --robot-id for one recorded eye');
+  for (const [key, value] of [['physics', 'world'], ['worldThread', 'page']]) {
+    if (url.searchParams.has(key) && url.searchParams.get(key) !== value) {
+      throw new Error('--world-safety requires ' + key + '=' + value + ' to match the rendered body to each completed world step');
+    }
+    url.searchParams.set(key, value);
+  }
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -199,6 +239,7 @@ async function main() {
       out: { type: 'string' },
       'calibration-dir': { type: 'string' },
       'replay-of': { type: 'string' },
+      'world-safety': { type: 'boolean' },
       url: { type: 'string', default: 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=optimus' },
       'robot-id': { type: 'string' },
       clips: { type: 'string', default: '1' },
@@ -212,13 +253,14 @@ async function main() {
   }
   if (!values.out) throw new Error(usage);
   const url = new URL(values.url);
+  if (values['world-safety']) selectSafetyWorld(url, values['robot-id']);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Expected an HTTP kitchen URL');
   const count = positiveInteger(values.clips, 'clips', 10000);
   const timeout = positiveInteger(values['timeout-s'], 'timeout seconds', 3600) * 1000;
   const dir = values['calibration-dir'];
   if (values['replay-of'] && !dir) throw new Error('--replay-of requires --calibration-dir');
   const replayOf = values['replay-of'] ? replayReference(values['replay-of']) : undefined;
-  const windows = new EyeTrajectoryWindows(values['future-frames'], Boolean(dir));
+  const windows = new EyeTrajectoryWindows(values['future-frames'], Boolean(dir), values['world-safety']);
   const manifests = [];
   const { chromium } = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
   const browser = await chromium.launch({
@@ -231,7 +273,7 @@ async function main() {
       '--ignore-gpu-blocklist',
     ],
   });
-  let fd, timer, written = 0, accepting = true;
+  let fd, timer, recordedWorld, written = 0, accepting = true;
   try {
     const page = await browser.newPage();
     let resolveDone, rejectDone;
@@ -249,6 +291,7 @@ async function main() {
         fd ??= openSync(values.out, 'wx', 0o600);
         if (dir) manifests.push(resolve(writeCalibratedRecording(dir, clip, calibrations, source.scene, replayOf)));
         writeFileSync(fd, JSON.stringify({ ...clip, source }) + '\n');
+        recordedWorld = source.world_physics;
         written++;
         if (written === count) resolveDone();
       } catch (e) {
@@ -256,7 +299,7 @@ async function main() {
         rejectDone(e);
       }
     });
-    await page.addInitScript((calibrated) => {
+    await page.addInitScript(({calibrated, worldSafetyRobot}) => {
       const sources = new Map();
       window.__KITCHEN_RGB_EXPOSURE__ = (sample) => {
         if (sample.exposure_tick === 0) return;
@@ -271,10 +314,14 @@ async function main() {
             camera_mode: stats.wmMode,
           });
         }
-        void window.recordKitchenExposure(sample, sources.get(sample.robot_id));
+        const source = sources.get(sample.robot_id);
+        void window.recordKitchenExposure(sample, sample.world_safety ? {...source, world_physics: {
+          solver: 'frankensim-world', thread: 'page', fixture_geometry: sample.world_safety.fixture_geometry,
+        }} : source);
       };
       window.__KITCHEN_RGB_EXPOSURE__.calibrated = calibrated;
-    }, Boolean(dir));
+      window.__KITCHEN_RGB_EXPOSURE__.worldSafetyRobot = worldSafetyRobot;
+    }, {calibrated: Boolean(dir), worldSafetyRobot: values['world-safety'] ? values['robot-id'] : undefined});
     page.on('pageerror', rejectDone);
     timer = setTimeout(
       () => rejectDone(new Error('Capture timed out with ' + written + '/' + count + ' complete clips')),
@@ -291,11 +338,22 @@ async function main() {
     );
     const startupError = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats().error);
     if (startupError) throw new Error('Kitchen initialization failed: ' + startupError);
+    if (values['world-safety']) {
+      await page.evaluate(async id => {
+        const kitchen = window.__KITCHEN_DEMO__;
+        const robot = kitchen.getLatestState().robots.find(r => r.id === id);
+        if (!robot || !['optimus', 'quad-arm', 'g1'].includes(robot.archetype_id)) {
+          throw new Error('Selected eye requires an Optimus, arm dog or G1 in the current FrankenSim world roster: ' + id);
+        }
+        if (kitchen.getStats().focalRobot !== id) await kitchen.selectFocal(id);
+      }, values['robot-id']);
+    }
     await done;
     const source = await page.evaluate(() => {
       const s = window.__KITCHEN_DEMO__.getStats();
       return { scene: s.sceneId, renderer: s.renderer, physics: s.physicsBackend, camera_model: s.wmSource };
     });
+    if (recordedWorld) source.world_physics = recordedWorld;
     console.log(JSON.stringify({ output: resolve(values.out), clips: written, source, ...(dir && {manifests}) }));
   } finally {
     accepting = false;

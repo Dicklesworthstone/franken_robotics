@@ -3,6 +3,7 @@ import {Euler, Object3D, PerspectiveCamera, Quaternion, Vector3} from 'three';
 import {measureEyeCalibration} from './kitchen/eye_calibration';
 import {WeightedCamera} from './kitchen/weighted_camera';
 import type {RobotPacket} from './kitchen/lie_fleet';
+import {figureEuler} from './kitchen/world_fleet';
 
 function bodyPose(): RobotPacket['pose_blender_m'] {
   const angles = new Euler(-.31, .22, .7, 'ZYX');
@@ -63,4 +64,12 @@ test('the model frame only receives its optical sample and measured speed when r
     type: 'fpv', robot_id: 'optimus-01', generation: stream.generation, frame_seq: 1,
     exposure_tick: 4, capture_time_s: .125, sensor_speed_mps: .37, width: 256, height: 256, rgb_base64: 'rgb',
   });
+});
+
+test('world odometry uses the native tilted base link and height above the walking station', () => {
+  const native = new Quaternion().setFromEuler(new Euler(-.32,.29,1.3,'ZYX'));
+  const p = {...bodyPose(), ...figureEuler(native.toArray()), x: 4.5, y: 3, z: 0};
+  const measured = measureEyeCalibration(new PerspectiveCamera(76,1,.04,45), p, 256,256, [.04,-.02,.87]).world_from_body;
+  expect(measured.slice(0,3)).toEqual([4.54,2.98,.87]);
+  expect(Math.abs(native.dot(new Quaternion().fromArray(measured, 3)))).toBeCloseTo(1, 12);
 });

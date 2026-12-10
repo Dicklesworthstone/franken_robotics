@@ -215,6 +215,7 @@ export class MealWorkcell {
   private batch: KitchenMealService | null = null;
   private crew: KitchenStaffCrew;
   private people: StaffFrame[] = [];
+  get acceptedStaff(): readonly StaffFrame[] { return this.people; }
   private pending: StaffMotionProposal[] = [];
   private blockedProduceLinks = new Map<string, string>();
   private routes = new Map<string, string>();

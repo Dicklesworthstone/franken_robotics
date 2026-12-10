@@ -167,6 +167,12 @@ export class SafetyTrack {
     return this.samples.length;
   }
 
+  /** Samples older than the first exposure still needed do not belong to any future label. */
+  discardBefore(t: number) {
+    const first = this.samples.findIndex(s => s.t >= t);
+    this.samples.splice(0, first === -1 ? this.samples.length : first);
+  }
+
   push(s: SafetySample) {
     const last = this.samples.at(-1);
     if (last && !(s.t > last.t)) throw new RangeError("safety samples must advance in time");

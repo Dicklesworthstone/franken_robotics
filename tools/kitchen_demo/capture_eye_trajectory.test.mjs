@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EyeTrajectoryWindows, replayReference, writeCalibratedRecording } from './capture_eye_trajectory.mjs';
+import { EyeTrajectoryWindows, replayReference, selectSafetyWorld, writeCalibratedRecording } from './capture_eye_trajectory.mjs';
 
 const frame = Buffer.alloc(256 * 256 * 3, 12).toString('base64');
 function sample(index, props = {}) {
@@ -171,4 +171,35 @@ test('missing mount, invalid rotation, or mid-clip lens change refuses the calib
   const legacy = new EyeTrajectoryWindows(1);
   start(legacy);
   assert(!('calibrations' in legacy.add(sample(16))));
+});
+
+test('world training accepts only a matching original RGB sample with a complete native-time horizon', () => {
+  function world(i, change = {}) {
+    const f = sample(i), t = .5 + i * 4 * .032;
+    return {...f, world_safety: {robot_id: f.robot_id, generation: f.generation, exposure_tick: f.exposure_tick,
+      t, capture_time_s: f.capture_time_s, x: f.x_m, y: f.y_m, yaw: f.yaw_rad, vx: -.2, vy: .1, wz: 0,
+      world_build: 1, fixture_geometry: 'fixture-boxes', reading_dt_s: .032, through_tick: f.exposure_tick + 200, through_s: f.capture_time_s + 6.25,
+      through_world_s: t + 6.4, contact_n: 2, clearance_m: .1, future: Array.from({length: 64}, (_, k) => [-.02*(k+1), .01*(k+1), 0]),
+      ...change}};
+  }
+  const win = new EyeTrajectoryWindows(1, false, true);
+  for (const bad of [sample(0),world(0,{robot_id:'other'}), world(0,{t:.6}), world(0,{through_tick:201}),
+    world(0,{through_world_s:6.8}), world(0,{future:[[0,0,0]]})]) assert.throws(() => win.add(bad), /world-safety/);
+  for (let i = 0; i < 16; i++) assert.equal(win.add(world(i)), undefined);
+  const clip = win.add(world(16));
+  assert.equal(clip.world_safety.frames.length, 16);
+  assert.equal(clip.world_safety.frames[15].exposure_tick, clip.input.frames[15].exposure_tick);
+  assert.deepEqual(clip.world_safety.frames[0].future[63], [-1.28,.64,0]);
+  assert(!('world_safety' in clip.input.frames[0]));
+  const legacy = new EyeTrajectoryWindows(1);
+  for (let i = 0; i < 16; i++) legacy.add(world(i));
+  assert(!('world_safety' in legacy.add(world(16))));
+  const url = new URL('http://localhost/kitchen/?robot=g1');
+  selectSafetyWorld(url, 'g1-01');
+  assert.equal(url.searchParams.get('physics'), 'world');
+  assert.equal(url.searchParams.get('worldThread'), 'page');
+  for (const query of ['physics=planar','worldThread=worker']) {
+    assert.throws(() => selectSafetyWorld(new URL('http://localhost/?'+query),'g1-01'), /requires/);
+  }
+  assert.throws(() => selectSafetyWorld(url,''), /requires/);
 });

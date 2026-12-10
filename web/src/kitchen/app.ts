@@ -7,6 +7,7 @@ import {createKitchenRenderer, FPV_INTERVAL_MS, FPV_SIZE} from '/kitchen/f3d_ren
 import {GUIDE_LAYER, INTERIOR_LAYER, loadKitchen} from '/kitchen/kitchen_scene.mjs';
 import {KitchenCadFleet} from './body_mesh';
 import {measureEyeCalibration} from './eye_calibration';
+import {EyeSafetyHistory, eyeWorldSample, type EyeSafetyLabel} from './eye_safety';
 import {kitchenRobotBody} from './contact_footprints';
 import {meshesFor} from '../figures/three-kit';
 import {ARCHETYPE_CATALOG, ARCHETYPE_LIST} from './frankensim_physics';
@@ -595,6 +596,8 @@ function connectExternalWs() {
 }
 
 function clearFpv(renew: true | string | false = false) {
+  safetyHistory?.reset();
+  previousStaffPositions.clear();
   const nowS = controller?.sim_time_s ?? 0;
   if (rosterWorker && controller && socket?.readyState === WebSocket.OPEN) {
     const old = new Map(crewCameras.streams);
@@ -997,12 +1000,38 @@ type BodyExposure = CameraExposure & {
   generation: number; speedMps: number; labels: EvaluationLabels; calibration?: ReturnType<typeof measureEyeCalibration>;
 };
 
+type RecordedEye = EvaluationLabels & {
+  robot_id: string; generation: number; exposure_tick: number; capture_time_s: number; sensor_speed_mps: number;
+  width: number; height: number; rgb_base64: string; calibration?: ReturnType<typeof measureEyeCalibration>;
+  world_safety?: EyeSafetyLabel & {fixture_geometry: 'cad-twins' | 'fixture-boxes'};
+};
+let safetyHistory: EyeSafetyHistory<RecordedEye> | undefined;
+const previousStaffPositions = new Map<string, [number, number, number]>();
+
 function exposureRecorder() {
-  type Recorder = ((sample: {
-    robot_id: string; generation: number; exposure_tick: number; capture_time_s: number; sensor_speed_mps: number;
-    width: number; height: number; rgb_base64: string; calibration?: ReturnType<typeof measureEyeCalibration>;
-  } & EvaluationLabels) => void) & {calibrated?: boolean};
+  type Recorder = ((sample: RecordedEye) => void) & {calibrated?: boolean; worldSafetyRobot?: string};
   return (window as Window & {__KITCHEN_RGB_EXPOSURE__?: Recorder}).__KITCHEN_RGB_EXPOSURE__;
+}
+
+function sampleRecordedWorld(packet: FleetPacket, dt: number) {
+  const recorder = exposureRecorder(), id = recorder?.worldSafetyRobot;
+  if (!recorder || !id) return;
+  const world = controller?.worldPhysics;
+  if (!(world instanceof WorldFleet) || !world.has(id) || Math.abs(dt - OPTICAL_STEP_S) > 1e-9) {
+    safetyHistory?.reset();
+    previousStaffPositions.clear();
+    return;
+  }
+  if (safetyHistory?.robot !== id) {
+    safetyHistory = new EyeSafetyHistory(id);
+    previousStaffPositions.clear();
+  }
+  const sample = eyeWorldSample(packet, world, id, controller!.map, meal?.acceptedStaff ?? [], previousStaffPositions);
+  if (!sample) { safetyHistory.reset(); return; }
+  const camera = rosterWorker ? crewCameras.streams.get(id)?.camera : opticalStream;
+  if (camera?.robot !== id) { safetyHistory.reset(); return; }
+  safetyHistory.observe(packet.tick, packet.sim_time_s, camera.generation, world.builds, sample,
+    (frame, label) => recorder({...frame, world_safety: {...label, fixture_geometry: world.twinned ? 'cad-twins' : 'fixture-boxes'}}));
 }
 
 function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, exposure: BodyExposure, stream?: CrewCamera) {
@@ -1034,9 +1063,14 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
     if (stream) stream.nextSampleS += FRAME_PERIOD_S;
     else nextSampleS += FRAME_PERIOD_S;
   }
-  recorder?.({robot_id: robotId, generation: exposure.generation, exposure_tick: exposure.tick,
-    capture_time_s: exposure.timeS, sensor_speed_mps: exposure.speedMps, width: FPV_SIZE, height: FPV_SIZE,
-    rgb_base64: encoded, ...(exposure.calibration && {calibration: exposure.calibration}), ...exposure.labels});
+  if (recorder) {
+    const frame = {robot_id: robotId, generation: exposure.generation, exposure_tick: exposure.tick,
+      capture_time_s: exposure.timeS, sensor_speed_mps: exposure.speedMps, width: FPV_SIZE, height: FPV_SIZE,
+      rgb_base64: encoded, ...(exposure.calibration && {calibration: exposure.calibration}), ...exposure.labels};
+    if (recorder.worldSafetyRobot === robotId && controller?.worldPhysics instanceof WorldFleet && controller.worldPhysics.has(robotId)) {
+      safetyHistory?.expose(frame);
+    } else recorder(frame);
+  }
   if (visible) {
     fpvFrames++;
     showOnboardImage(robotId, connection ? optical.lastSubmission!.atMs : performance.now());
@@ -1077,7 +1111,8 @@ async function captureOnboard(robotId: string, stream?: CrewCamera) {
   if (!body) return;
   const pose = body.pose_blender_m;
   const exposure = {tick: controller.tick, timeS: controller.sim_time_s, generation, speedMps: body.velocity.speed_mps,
-    calibration: exposureRecorder()?.calibrated ? measureEyeCalibration(onboard, pose, FPV_SIZE, FPV_SIZE) : undefined,
+    calibration: exposureRecorder()?.calibrated ? measureEyeCalibration(onboard, pose, FPV_SIZE, FPV_SIZE,
+      body.joints.physics === 'frankensim-world' ? body.joints.world_root : undefined) : undefined,
     labels: {x_m: pose.x, y_m: pose.y, yaw_rad: pose.yaw, shield_active: body.wm_fusion.shield_active,
       clearance_m: body.wm_fusion.min_clearance_m, bumper_force_n: body.mechanics.contact.bumper_force_n,
       applied_frame_seq: body.wm_fusion.used_wm ? body.wm_fusion.frame_seq : 0}};
@@ -1825,6 +1860,7 @@ async function renderFrame(now: number) {
         if (meal) meal.beforeStep(tickS, state as FleetPacket);
         state = controller.step(tickS, input, crewInputs);
         meal?.afterStep(state);
+        sampleRecordedWorld(state, tickS);
         if (cadFleet && n + 1 < substeps && state.robots.some(r => hasCadSoles(r.archetype_id))) {
           // The workcell has already restored the accepted rig. Patrol normally poses just once per draw.
           if (!meal?.running) cadFleet.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
@@ -2057,7 +2093,7 @@ async function start() {
   focal = controller.focal_robot;
   state = controller.snapshot();
   stateTransport = 'Local SE(3) controller';
-  clearFpv();
+  if (practical) clearFpv();
   receivedAt = performance.now();
 
   const {width_m, depth_m} = kitchen.manifest.room_shell;
@@ -2114,6 +2150,7 @@ async function start() {
     state = controller.snapshot();
     kitchen.updateHazards(state, 0);
     focal = controller.focal_robot;
+    clearFpv();
     controller.setMotionAcceptance((a, b) => serviceContacts.patrol(cadFleet!, a, b));
     text('meal-status', 'Patrol scenario');
     const startService = $('meal-start') as HTMLButtonElement;

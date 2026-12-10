@@ -1,7 +1,8 @@
 import { Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "three";
 import { KitchenCadFleet } from "./body_mesh";
 import { projectFleetMotion, projectRobotMotion, type FleetPacket } from "./lie_fleet";
-import type { StaffMotionProposal, StaffPreset } from "./kitchen_staff";
+import type { KitchenStaffCrew, StaffMotionProposal, StaffPreset } from "./kitchen_staff";
+import type { FloorPoint } from "./meal_service";
 import { handModel } from "./staff_hand_contacts";
 import { hotelPanSteelSolids } from "./meal_hot_carry";
 import type { FoodCutContact, PhysicalProp } from "./meal_props";
@@ -636,5 +637,58 @@ export class ServiceContacts {
     }
     for (const p of physical) p.fittedLid?.acceptFitted(p.mesh, this.placed.get(p.id)!.pose);
     return new Map([...this.last.agents].map(([id, accepted]) => [id, accepted.fraction]));
+  }
+}
+
+/**
+ * Preview a facing-held unladen cook step against the current stationary
+ * `SpatialContactWorld` without mutating either the live crew or committed poses.
+ * Returns true only when every swept tick through arrival is accepted at fraction 1.
+ */
+export function fittedStaffRetreatClear(
+  world: SpatialContactWorld,
+  crew: KitchenStaffCrew,
+  staffId: string,
+  goal: FloorPoint,
+  facing: number,
+  dt: number,
+  toleranceM = 0.06,
+): boolean {
+  const saved = world.committedPose(staffId);
+  const probe = crew.cloneMember(staffId);
+  if (!saved || !probe || !(dt > 0) || !Number.isFinite(dt) ||
+      !Number.isFinite(facing) || !Number.isFinite(goal[0]) || !Number.isFinite(goal[1]) ||
+      probe.frames()[0]?.carried) return false;
+  const dispatched = probe.dispatch({
+    staff_id: staffId,
+    seq: probe.dispatchSeq(staffId) + 1,
+    goal: { x: goal[0], y: goal[1], yaw: facing },
+    via: [],
+    activity: "walk",
+    walk_facing_rad: facing,
+  });
+  if (!dispatched) return false;
+  const maxSteps = Math.max(1, Math.ceil(2.5 / dt));
+  try {
+    for (let i = 0; i < maxSteps; i++) {
+      const step = probe.propose(dt)[0];
+      if (!step) return false;
+      const proposal = staffProposal(step);
+      if (step.hands) {
+        for (const [name, pose] of Object.entries(step.hands.to)) {
+          proposal.links[name] = { from: step.hands.from[name] ?? pose, to: pose };
+        }
+      }
+      const res = world.resolve([proposal]);
+      const r = res.agents.get(staffId);
+      if (!r || r.fraction < 1) return false;
+      probe.commitFraction(staffId, 1);
+      const f = probe.frames()[0];
+      if (!f) return false;
+      if (Math.hypot(f.root.x - goal[0], f.root.y - goal[1]) <= toleranceM) return true;
+    }
+    return false;
+  } finally {
+    world.setAgentPose(staffId, saved.root, saved.links);
   }
 }

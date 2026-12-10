@@ -50,7 +50,7 @@ import {
   trafficBlockers,
   trafficDispatch,
 } from "./meal_traffic";
-import { ServiceContacts } from "./meal_contacts";
+import { fittedStaffRetreatClear, ServiceContacts } from "./meal_contacts";
 import { handModel } from "./staff_hand_contacts";
 import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M, isCookPinchTray } from "./meal_grasp_contacts";
 import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix, type AgentResolution, type SpatialContactWorld } from "./spatial_contacts";
@@ -404,6 +404,8 @@ export class MealWorkcell {
         const id = "vessel:produce", solids = this.contacts.world.fixtureSolids(id);
         return solids.length ? [{id, footprint: solidsFootprint(solids.map(s => ({shape: s.solid, pose: null})))}] : [];
       },
+      admitStaffRetreat: (cookId, _peerId, goal, facing) =>
+        fittedStaffRetreatClear(this.contacts.world, this.crew, cookId, goal, facing, this.stepSeconds),
     });
     this.passAisles = servingPassAisles(map.static_aabbs, this.stations.pass.fixture, this.stations.board.fixture);
     this.trafficSeconds = 0.16;

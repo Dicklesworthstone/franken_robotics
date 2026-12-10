@@ -510,6 +510,8 @@ export interface MealTrafficOptions {
   cell_m?: number;
   /** Accepted floor footprints of stationed equipment that projects into a worker's way out. */
   yieldObstacles?: () => Array<{id: string; footprint: FloorPoint[]}>;
+  /** Verify a facing-held unladen cook retreat sweeps clear of the stationary peer and room solids. */
+  admitStaffRetreat?: (cookId: string, peerId: string, goal: FloorPoint, facing: number) => boolean;
 }
 
 export class MealTraffic {
@@ -1083,12 +1085,17 @@ export class MealTraffic {
    * direction when the floor allows (a sideways step slides along the contact, which the contacts layer refuses), else
    * the nearest such point. At most BACKSTEP_M for a person, who walks it facing as they stand.
    */
-  private stepBack(t: Track, other: Track, away: FloorPoint | undefined, short = false): FloorPoint[] | null {
+  private stepBack(t: Track, other: Track, away: FloorPoint | undefined, short = false, fitted = false): FloorPoint[] | null {
     const p = t.agent.position;
     const need = turnRadius(t.agent) + TRAFFIC_MARGIN_M;
     const limit = t.agent.kind === "person" || short ? BACKSTEP_M : ESCAPE_SEARCH_M;
     const parked = this.yieldZones();
     const others = this.zonesFor(t, other.agent.id).concat(parked);
+    const checkRetreat = fitted && short && t.agent.kind === "person" && !(t.agent.carrying_kg ?? 0)
+      ? this.options.admitStaffRetreat : undefined;
+    const admit = (q: FloorPoint) =>
+      this.walk.clear(p, q) && this.footprintClear(t, q, others) &&
+      (!checkRetreat || checkRetreat(t.agent.id, other.agent.id, q, t.agent.yaw));
     if (away) {
       const now = hullDistance(p, other.agent.footprint);
       // A robot counts as there within its stop radius: aim that much further, so it really covers the distance.
@@ -1098,19 +1105,29 @@ export class MealTraffic {
       // touching hand off the cook. Preserve the measured normal before trying
       // a grid detour whose first segment may skim that same torso.
       const minimum = short ? 2 * SEPARATION_DOCK_M : d;
-      for (let distance = d; distance >= minimum; distance /= 2) {
-        const q: FloorPoint = [p[0] + away[0] * distance, p[1] + away[1] * distance];
-        if (this.walk.clear(p, q) && this.footprintClear(t, q, others)) return [q];
+      const angles = short && t.agent.kind === "person"
+        ? (checkRetreat
+          ? [0, Math.PI / 12, -Math.PI / 12, Math.PI / 6, -Math.PI / 6, Math.PI / 4, -Math.PI / 4,
+             Math.PI / 3, -Math.PI / 3, 5 * Math.PI / 12, -5 * Math.PI / 12]
+          : [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3])
+        : [0];
+      const normal = Math.atan2(away[1], away[0]);
+      const distances: number[] = [];
+      for (let distance = d; distance >= minimum; distance /= 2) distances.push(distance);
+      if (checkRetreat && d > 0.35 + 1e-6 && 0.35 >= minimum && distances.every(v => Math.abs(v - 0.35) > 1e-3)) {
+        distances.push(0.35);
+        distances.sort((a, b) => b - a);
       }
-      if (short && t.agent.kind === "person") {
-        const normal = Math.atan2(away[1],away[0]);
-        for (const angle of [Math.PI/6,-Math.PI/6,Math.PI/3,-Math.PI/3]) {
-          for (let distance=d;distance*Math.cos(angle)>=minimum;distance/=2) {
-            const q: FloorPoint = [p[0]+distance*Math.cos(normal+angle),p[1]+distance*Math.sin(normal+angle)];
-            if (this.walk.clear(p,q) && this.footprintClear(t,q,others)) return [q];
-          }
+      for (const angle of angles) {
+        const c = Math.cos(angle);
+        const dx = Math.cos(normal + angle), dy = Math.sin(normal + angle);
+        for (const distance of distances) {
+          if (distance * c < minimum) continue;
+          const q: FloorPoint = [p[0] + dx * distance, p[1] + dy * distance];
+          if (admit(q)) return [q];
         }
       }
+      if (checkRetreat) return null;
     }
     const turnClear = zone(other.agent.id, need, other.agent.footprint);
     const back = this.escape(t, [], this.zonesFor(t).concat(parked), undefined, [turnClear]);
@@ -1138,23 +1155,33 @@ export class MealTraffic {
     const bothStopped = cook.plan?.state === "yield" && robot?.plan?.state === "yield" &&
       robot.speed === 0 && !robot.agent.carrying_kg && blocked?.fraction === 0 &&
       robotBlock?.fraction === 0 && robotBlock.agents.includes(cook.agent.id);
-    if (cook.agent.kind !== "person" || cook.agent.activity !== "crossing" || (cook.plan?.state !== "hold" && !bothStopped) ||
+    // An idle unladen robot already holding for a cook whose facing-held retreat
+    // is still pinned against it needs a fitted make-way step while the robot
+    // keeps its stationary encoders.
+    const heldRobotPinned = robot?.plan?.state === "hold" && robot.plan.waitFor === cook.agent.id &&
+      robot.speed === 0 && !robot.agent.carrying_kg && blocked !== undefined && blocked.fraction < .98 &&
+      (cook.plan?.state === "yield" ||
+        (cook.plan?.state === "make-way" && this.time - cook.progressAt >= TRAFFIC_STALL_S));
+    if (cook.agent.kind !== "person" || cook.agent.activity !== "crossing" ||
+        (cook.plan?.state !== "hold" && !bothStopped && !heldRobotPinned) ||
         !robot || robot.agent.kind !== "robot" || robot.agent.activity !== "idle" ||
-        !this.givingWayTo(robot, cook) || !blocked || blocked.fraction >= .98 || !away) {
+        (!this.givingWayTo(robot, cook) && !heldRobotPinned) || !blocked || blocked.fraction >= .98 || !away) {
       cook.blockedYield = undefined;
       return;
     }
     const [x,y] = robot.agent.position, last = cook.blockedYield;
-    if (!bothStopped) {
+    if (!bothStopped && !heldRobotPinned) {
       if (!last || last.peer !== robot.agent.id || Math.hypot(x-last.at[0], y-last.at[1]) > STALL_PROGRESS_M) {
         cook.blockedYield = {peer: robot.agent.id, at: [x,y], since: this.time};
         return;
       }
       if (this.time - last.since < TRAFFIC_STALL_S) return;
     }
-    const back = this.stepBack(cook, robot, away, true);
+    const prevRev = cook.revision;
+    const back = this.stepBack(cook, robot, away, true, true);
     if (!back) return;
-    this.setPlan(cook, bothStopped ? "make-way" : "yield", back, robot.agent.id, `back off stopped ${robot.agent.id}`, cook.agent.yaw);
+    this.setPlan(cook, "make-way", back, robot.agent.id, `back off stopped ${robot.agent.id}`, cook.agent.yaw);
+    if (heldRobotPinned && cook.revision === prevRev) return;
     this.setPlan(robot, "hold", [robot.agent.position], cook.agent.id, `wait for ${cook.agent.id} to separate`, robot.agent.yaw);
     cook.blockedYield = undefined;
     return robot;

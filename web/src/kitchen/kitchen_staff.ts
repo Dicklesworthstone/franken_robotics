@@ -2067,6 +2067,30 @@ export class KitchenStaffCrew {
     return [...this.members.keys()];
   }
 
+  /** Sequence number of the last accepted dispatch for `staffId` (0 if unknown). */
+  dispatchSeq(staffId: string): number {
+    return this.members.get(staffId)?.dispatch.seq ?? 0;
+  }
+
+  /** Isolated single-member clone sharing prepared rigs, for non-mutating motion previews. */
+  cloneMember(staffId: string): KitchenStaffCrew | null {
+    const m = this.members.get(staffId);
+    if (!m) return null;
+    const copy = new KitchenStaffCrew(this.manifest);
+    copy.rigs.set(m.rig.preset, m.rig);
+    copy.members.set(staffId, {
+      id: m.id,
+      rig: m.rig,
+      dispatch: structuredClone(m.dispatch),
+      waypoints: m.waypoints.map(p => ({x: p.x, y: p.y})),
+      state: copyPoseState(m),
+      solved: structuredClone(m.solved),
+      plan: structuredClone(m.plan),
+      pending: null,
+    });
+    return copy;
+  }
+
   /** Apply an accepted command; returns false for a stale or repeated seq. */
   dispatch(cmd: StaffDispatch): boolean {
     if (!cmd.staff_id) throw new Error('staff dispatch: staff_id is empty');

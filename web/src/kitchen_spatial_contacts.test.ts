@@ -13,7 +13,7 @@ import {KitchenCadFleet} from './kitchen/body_mesh';
 import {KitchenStaffCrew, parseStaffManifest, type StaffDispatch, type StaffRoot} from './kitchen/kitchen_staff';
 import {CommissaryFleetController, manifestFromKitchenFiles, type RobotPacket} from './kitchen/lie_fleet';
 import {handModel} from './kitchen/staff_hand_contacts';
-import {ServiceContacts, visibleSolids} from './kitchen/meal_contacts';
+import {fittedStaffRetreatClear, ServiceContacts, visibleSolids} from './kitchen/meal_contacts';
 import {KitchenWalkMap} from './kitchen/meal_navigation';
 import {MealTraffic, staffTrafficAgent, trafficBlockers, trafficDispatch, type TrafficAgent, type TrafficPlan} from './kitchen/meal_traffic';
 import {MealProps} from './kitchen/meal_props';
@@ -2459,8 +2459,10 @@ async function surveyedFacet(fixture: string, shape: number) {
 // Refit each solid from the production model before measuring its separation.
 type WorkerEgressCapture = {
   toeTraffic: [string, {agent: TrafficAgent; plan: TrafficPlan}][];
+  heldToeTraffic: [string, {agent: TrafficAgent; plan: TrafficPlan}][];
   wrist: {robot: LinkPackets; staff: {root: StaffRoot; volumes: StaffVolume[]; hands: Record<string, RigidPose>}};
   toe: {robot: LinkPackets; cook: {state: {root: StaffRoot}; dispatch: StaffDispatch}; normal: Vec3};
+  heldToe: {robot: LinkPackets; cook: {state: {root: StaffRoot}; dispatch: StaffDispatch}; normal: Vec3};
 };
 type LinkPackets = {from: RobotPacket; to: RobotPacket};
 const workerCapture = Bun.file(new URL('./kitchen/testdata/recorded-worker-egress.json', import.meta.url));
@@ -2680,6 +2682,166 @@ test('mutually blocked cook and parked robot get one physically clear departure 
     expect(gap).toBeGreaterThan(.20);
   }
 }, 45000);
+
+test('pinned P95 planted-shoe retreat clears the held Optimus toe at 30 and 32 Hz before resuming board travel (11gjp)', async () => {
+  const {heldToe, heldToeTraffic} = await workerCapture.json() as WorkerEgressCapture;
+  const staff = parseStaffManifest(await Bun.file(new URL('../static/kitchen/staff/staff_rig_manifest.json', import.meta.url)).json());
+  const metadata = await Bun.file(new URL(`${asset}.site_metadata.json`, import.meta.url)).json();
+  const map = manifestFromKitchenFiles(metadata, manifest);
+  const walk = new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, .30, 1.85);
+  const actors = heldToeTraffic.map(([, record]) => record.agent);
+  const fleet = new CommissaryFleetController(map, 'service').snapshot();
+  const robotId = heldToe.robot.from.id, cook = heldToe.cook.dispatch.staff_id, at = heldToe.cook.state.root;
+  const from = {...fleet, robots: [heldToe.robot.from], focal_robot: robotId};
+  const toward = {...from, robots: [heldToe.robot.to]};
+  const boardGoal = heldToeTraffic.find(([id]) => id === cook)![1].plan.goal;
+  const tableId = 'fx_preptable_prep_4', table = await surveyedFixture(tableId);
+
+  function recordedTraffic(admit?: (cookId: string, peerId: string, goal: [number, number], facing: number) => boolean) {
+    const traffic = new MealTraffic(walk, map.room_width_m, map.room_depth_m, admit ? {admitStaffRetreat: admit} : {});
+    traffic.observe(0, actors.map(a => structuredClone(a)));
+    for (const [id, {plan}] of heldToeTraffic) {
+      const track = traffic['tracks'].get(id)!;
+      Object.assign(track, {plan: structuredClone(plan), goal: plan.goal, goalYaw: plan.goalYaw, revision: plan.revision});
+    }
+    return traffic;
+  }
+
+  for (const hz of [30, 32]) {
+    const dt = 1 / hz;
+    const cad = new KitchenCadFleet(), crew = new KitchenStaffCrew(staff), contacts = new ServiceContacts(new Group());
+    contacts.world.addFixture(tableId, table.map(s => ({shape: s.solid})));
+    crew.dispatch({...heldToe.cook.dispatch, at, preset: 'p95'});
+    Object.assign(crew['members'].get(cook)!, structuredClone(heldToe.cook));
+    const pose = (packet: typeof from) => cad.sync(packet.robots, robotId, null, false);
+    const refit = {pose: (id: string, f: number) => crew.previewFraction(id, f), physical: () => []};
+
+    // Replay the captured 30 Hz incoming pair: both stop on right.toe vs foot_L at ~+0.408 mm.
+    contacts.resolve(cad, from, toward, crew.propose(1 / 30), pose, [], new Map(), 1 / 30, [], undefined, refit);
+    const initial = trafficBlockers(contacts.last);
+    expect(initial.get(cook)).toMatchObject({fraction: 0, agents: [robotId]});
+    expect(initial.get(robotId)).toMatchObject({fraction: 0, agents: [cook]});
+    const stopped = contacts.last!.agents.get(robotId)!;
+    const contact = stopped.contacts.find(c =>
+      c.a.link === 'right.toe' && c.b.link === 'foot_L' || c.b.link === 'right.toe' && c.a.link === 'foot_L');
+    expect(contact).toBeDefined();
+    expect(contact!.gap_m).toBeGreaterThan(.0003);
+    expect(contact!.gap_m).toBeLessThan(.0006);
+
+    const shoe = contacts.world.agentSolids(cook).find(s => s.link === 'foot_L')!.solid;
+    const toeSolid = contacts.world.agentSolids(robotId).find(s => s.link === 'right.toe')!.solid;
+    const toePose = contacts.world.committedPose(robotId)!.links['right.toe']!;
+    const startGap = solidGap(shoe, contacts.world.committedPose(cook)!.links.foot_L!, toeSolid, toePose).gap;
+
+    // Negative controls:
+    // (a) Original pure-normal NE retreat stalls on planted foot_L pitch against right.toe.
+    const oldTarget = heldToeTraffic.find(([id]) => id === cook)![1].plan.route[0]!;
+    expect(fittedStaffRetreatClear(contacts.world, crew, cook, oldTarget, at.yaw, dt)).toBe(false);
+    // (b) Inward step along the robot-facing normal is strictly refused.
+    const inwardAngle = Math.atan2(heldToe.normal[1], heldToe.normal[0]);
+    const inwardGoal: [number, number] = [at.x + .35 * Math.cos(inwardAngle), at.y + .35 * Math.sin(inwardAngle)];
+    expect(fittedStaffRetreatClear(contacts.world, crew, cook, inwardGoal, at.yaw, dt)).toBe(false);
+    // (c) Non-stationary robot in traffic does not trigger the stopped-robot upgrade.
+    const movingTraffic = recordedTraffic((id, _peer, goal, facing) =>
+      fittedStaffRetreatClear(contacts.world, crew, id, goal, facing, dt));
+    movingTraffic.observe(dt, actors.map(a =>
+      a.id === robotId ? {...structuredClone(a), position: [a.position[0] + .02, a.position[1]] as [number, number]} : structuredClone(a)), initial);
+    expect(movingTraffic.current(cook)?.state).toBe('yield');
+
+    // Positive fitted retreat via MealTraffic + fittedStaffRetreatClear.
+    const traffic = recordedTraffic((id, _peer, goal, facing) =>
+      fittedStaffRetreatClear(contacts.world, crew, id, goal, facing, dt));
+    traffic.observe(dt, actors.map(a => structuredClone(a)), initial);
+    const plan = traffic.current(cook)!;
+    expect(plan).toMatchObject({state: 'make-way', waitFor: robotId, facing: at.yaw});
+    expect(traffic.current(robotId)).toMatchObject({state: 'hold', waitFor: cook});
+    const route = trafficDispatch(plan, [at.x, at.y]);
+    const [tx, ty] = route.stand;
+    expect(Math.hypot(tx - oldTarget[0], ty - oldTarget[1])).toBeGreaterThan(.20);
+
+    // (d) Neighboring fixture blocking the selected retreat corridor causes fittedStaffRetreatClear to reject it.
+    const obstructed = new ServiceContacts(new Group());
+    obstructed.world.addFixture(tableId, table.map(s => ({shape: s.solid})));
+    obstructed.world.addFixture('blocking_counter', [{shape: {kind: 'box', c: [tx, ty, .65], half: [.35, .12, .65]}}]);
+    const obCad = new KitchenCadFleet(), obCrew = new KitchenStaffCrew(staff);
+    obCrew.dispatch({...heldToe.cook.dispatch, at, preset: 'p95'});
+    Object.assign(obCrew['members'].get(cook)!, structuredClone(heldToe.cook));
+    obstructed.resolve(obCad, from, from, obCrew.propose(1 / 30), p => obCad.sync(p.robots, robotId, null, false), [], new Map(), 1 / 30, [], undefined,
+      {pose: (id, f) => obCrew.previewFraction(id, f), physical: () => []});
+    expect(fittedStaffRetreatClear(obstructed.world, obCrew, cook, [tx, ty], at.yaw, dt)).toBe(false);
+
+    // Execute the full fitted retreat at this service clock against the stationary robot and surveyed table.
+    let issued = heldToe.cook.dispatch.seq;
+    crew.dispatch({staff_id: cook, seq: ++issued, preset: 'p95', activity: 'walk',
+      goal: {x: tx, y: ty, yaw: at.yaw}, via: route.via.map(([x, y]) => ({x, y})), walk_facing_rad: route.facing});
+    const waiting = {...refit, waitingForPeer: (id: string) => traffic.waitingForSeparation(id) ? traffic.current(id)?.waitFor ?? undefined : undefined};
+    let remaining = Infinity, gap = startGap, minGap = startGap, gapAtArrival = 0;
+    for (let step = 0; step < 3 * hz && remaining >= .05; step++) {
+      if (remaining >= .12) expect(traffic.waitingForSeparation(robotId)).toBe(true);
+      const proposed = crew.propose(dt), after = step === 0 ? toward : from;
+      if (step === 0) {
+        // Non-stationary robot packet must still refuse the stopped-robot refit.
+        const savedCook = contacts.world.committedPose(cook)!, savedRob = contacts.world.committedPose(robotId)!;
+        const movingPacket = {...from, robots: [{...heldToe.robot.from, velocity: {linear_mps: [.25, 0, 0] as Vec3, angular_rps: [0, 0, 0] as Vec3, speed_mps: .25}}]};
+        contacts.resolve(cad, movingPacket, after, proposed, pose, [], new Map(), dt, [], undefined, waiting);
+        expect(contacts.last!.agents.get(cook)!.fraction).toBeLessThan(1);
+        contacts.world.setAgentPose(cook, savedCook.root, savedCook.links);
+        contacts.world.setAgentPose(robotId, savedRob.root, savedRob.links);
+      }
+      contacts.resolve(cad, from, after, proposed, pose, [], new Map(), dt, [], undefined, waiting);
+      expect(contacts.last!.agents.get(cook)!.fraction).toBe(1);
+      if (step === 0) {
+        const parked = contacts.last!.agents.get(robotId)!;
+        expect(parked.fraction).toBe(0);
+        expect(parked.root).toEqual(stopped.root);
+      }
+      crew.commitFraction(cook, 1);
+      const frame = crew.frames()[0]!;
+      gap = solidGap(shoe, contacts.world.committedPose(cook)!.links.foot_L!, toeSolid, toePose).gap;
+      minGap = Math.min(minGap, gap);
+      expect(gap).toBeGreaterThan(startGap);
+      remaining = Math.hypot(frame.root.x - tx, frame.root.y - ty);
+      if (remaining < .12 && gapAtArrival === 0) gapAtArrival = gap;
+      traffic.observe(dt, actors.map(a => a.id === cook ? staffTrafficAgent(frame, 'crossing') : a), trafficBlockers(contacts.last));
+    }
+    expect(remaining).toBeLessThan(.05);
+    expect(minGap).toBeGreaterThanOrEqual(startGap);
+    expect(gapAtArrival).toBeGreaterThan(.05);
+    expect(gap).toBeGreaterThan(.15);
+
+    // Once the robot moves clear along its south aisle, traffic releases the cook back to board travel.
+    const southRobot = actors.find(a => a.id === robotId)!;
+    const robotGoal = heldToeTraffic.find(([id]) => id === robotId)![1].plan.goal;
+    const clearRobot: TrafficAgent = {
+      ...structuredClone(southRobot),
+      position: [robotGoal[0], robotGoal[1]],
+      footprint: southRobot.footprint.map(([px, py]) => [px + (robotGoal[0] - southRobot.position[0]), py + (robotGoal[1] - southRobot.position[1])]),
+    };
+    const arrivedFrame = crew.frames()[0]!;
+    for (let k = 0; k < Math.ceil(1.0 * hz) && traffic.current(cook)?.state !== 'go'; k++) {
+      traffic.observe(dt, actors.map(a => a.id === cook ? staffTrafficAgent(arrivedFrame, 'crossing') : a.id === robotId ? clearRobot : a));
+    }
+    const resumed = traffic.current(cook)!;
+    expect(resumed.state).toBe('go');
+    expect(resumed.goal).toEqual(boardGoal);
+    const boardRoute = trafficDispatch(resumed, [arrivedFrame.root.x, arrivedFrame.root.y]);
+    crew.dispatch({staff_id: cook, seq: ++issued, preset: 'p95', activity: 'walk',
+      goal: {x: boardRoute.stand[0], y: boardRoute.stand[1], yaw: boardRoute.yaw},
+      via: boardRoute.via.map(([x, y]) => ({x, y}))});
+    const distBefore = Math.hypot(arrivedFrame.root.x - boardGoal[0], arrivedFrame.root.y - boardGoal[1]);
+    // Move the stationary robot out of the spatial world to match clearRobot and verify board travel resumes freely.
+    const movedRobot = {...heldToe.robot.from, pose_blender_m: {...heldToe.robot.from.pose_blender_m, x: robotGoal[0], y: robotGoal[1]}};
+    const clearPacket = {...fleet, robots: [movedRobot], focal_robot: robotId};
+    for (let step = 0; step < Math.round(1.5 * hz); step++) {
+      const proposed = crew.propose(dt);
+      contacts.resolve(cad, clearPacket, clearPacket, proposed, pose, [], new Map(), dt, [], undefined, refit);
+      expect(contacts.last!.agents.get(cook)!.fraction).toBe(1);
+      crew.commitFraction(cook, 1);
+    }
+    const afterBoard = crew.frames()[0]!.root;
+    expect(Math.hypot(afterBoard.x - boardGoal[0], afterBoard.y - boardGoal[1])).toBeLessThan(distBefore - .5);
+  }
+}, 60000);
 
 test('the loaded pasta hotel clears the surveyed range grate on the first step, and lowering it hits the grate', async () => {
   const grate = await surveyedFacet('fx_range_6b_2', 240);

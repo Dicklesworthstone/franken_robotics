@@ -171,7 +171,7 @@ const stockTrips = ([
 ] as const).filter(p => values.opening === "storage" && (p.job !== "produce" || !mixed) &&
   (values.job === p.job || values.complete)).map(p => ({
   ...p, start: props.cargo.get(p.prop)!.getWorldPosition(new Vector3()),
-  worker: "", heldTicks: 0, opposedTicks: 0, handClear: false, pickupGapM: Infinity, travelM: 0, neighborContacts: 0,
+  worker: "", heldTicks: 0, opposedTicks: undefined as number | undefined, handClear: false, pickupGapM: Infinity, travelM: 0, neighborContacts: 0,
   cabinetClearanceM: undefined as number | undefined,
   coolerOpenAtPickup: undefined as boolean | undefined,
   support: undefined as {node: string | undefined; normalZ: number; gapM: number} | undefined,
@@ -446,8 +446,11 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       const [x,y,z] = tray.p;
       const distance = trip.start.distanceTo(carriedPosition.set(x,z,-y));
       trip.heldTicks++;
-      if ((trip.prop === "beans" || trip.prop === "produce") && !cadFleet.visuals.has(actor.id) &&
-          contacts.grasp.opposedPinch(actor.id, trip.prop, cadFleet)) trip.opposedTicks++;
+      const carrier = cadFleet.visuals.get(actor.id);
+      if ((!carrier && (trip.prop === "beans" || trip.prop === "produce")) ||
+          (carrier?.archetypeId === "quad-arm" && trip.prop === "dry-pasta")) {
+        trip.opposedTicks = (trip.opposedTicks ?? 0) + Number(contacts.grasp.opposedPinch(actor.id, trip.prop, cadFleet));
+      }
       if (trip.job === "dry" && !mixed) {
         // With no surface in the 10 mm query radius, 10 mm is a conservative lower bound.
         trip.cabinetClearanceM ??= .01;
@@ -826,6 +829,9 @@ for (const trip of stockTrips) {
   if (trip.prop === "produce") assert(trip.coolerOpenAtPickup, "The cook must take the original bin through the open cooler door");
   if (trip.job === "dry" && !mixed) {
     assert(trip.cabinetClearanceM !== undefined && trip.cabinetClearanceM >= -1e-7, "The dry tray must clear the holding cabinet");
+  }
+  if (trip.prop === "dry-pasta" && cadFleet.visuals.get(trip.worker)?.archetypeId === "quad-arm") {
+    assert.equal(trip.opposedTicks, trip.heldTicks, "Both jaw pads must retain the same dry-pasta handle throughout the loaded carry");
   }
   if ((trip.prop === "beans" || trip.prop === "produce") && !cadFleet.visuals.has(trip.worker)) {
     assert(trip.handClear, "The empty hand must clear the supported " + trip.prop + " tray");

@@ -276,7 +276,23 @@ pub fn compute_analytical_ttc(
     obstacles: &[Aabb2d],
     peers: &[MovingDisc2d],
 ) -> ClosestHazardHit {
+    if !ego_pos_xy[0].is_finite()
+        || !ego_pos_xy[1].is_finite()
+        || !ego_vel_xy[0].is_finite()
+        || !ego_vel_xy[1].is_finite()
+        || !ego_radius_m.is_finite()
+    {
+        return ClosestHazardHit {
+            clearance_m: f64::INFINITY,
+            ttc_s: None,
+            nearest_id: None,
+            nearest_kind: "none".to_owned(),
+            ttc_hazard_id: None,
+            ttc_hazard_kind: "none".to_owned(),
+        };
+    }
     let r = ego_radius_m.max(0.0);
+    let ego_speed_sq = ego_vel_xy[0] * ego_vel_xy[0] + ego_vel_xy[1] * ego_vel_xy[1];
     let mut min_clearance = f64::INFINITY;
     let mut nearest_id: Option<String> = None;
     let mut nearest_kind = "none".to_owned();
@@ -296,8 +312,25 @@ pub fn compute_analytical_ttc(
     };
 
     for obs in obstacles {
-        let cx = ego_pos_xy[0].clamp(obs.min_xy[0], obs.max_xy[0]);
-        let cy = ego_pos_xy[1].clamp(obs.min_xy[1], obs.max_xy[1]);
+        if !obs.min_xy[0].is_finite()
+            || !obs.min_xy[1].is_finite()
+            || !obs.max_xy[0].is_finite()
+            || !obs.max_xy[1].is_finite()
+        {
+            continue;
+        }
+        let (lo_x, hi_x) = if obs.min_xy[0] <= obs.max_xy[0] {
+            (obs.min_xy[0], obs.max_xy[0])
+        } else {
+            (obs.max_xy[0], obs.min_xy[0])
+        };
+        let (lo_y, hi_y) = if obs.min_xy[1] <= obs.max_xy[1] {
+            (obs.min_xy[1], obs.max_xy[1])
+        } else {
+            (obs.max_xy[1], obs.min_xy[1])
+        };
+        let cx = ego_pos_xy[0].clamp(lo_x, hi_x);
+        let cy = ego_pos_xy[1].clamp(lo_y, hi_y);
         let dist = (ego_pos_xy[0] - cx).hypot(ego_pos_xy[1] - cy);
         let clear = dist - r;
         if clear < min_clearance {
@@ -307,6 +340,9 @@ pub fn compute_analytical_ttc(
         }
         if clear <= 0.0 {
             consider_ttc(Some(0.0), &obs.id, &obs.kind);
+            continue;
+        }
+        if ego_speed_sq <= 1e-18 {
             continue;
         }
         let mut obs_ttc: Option<f64> = None;
@@ -321,25 +357,20 @@ pub fn compute_analytical_ttc(
         take_min(ray_vs_aabb_t_entry(
             ego_pos_xy,
             ego_vel_xy,
-            obs.min_xy[0] - r,
-            obs.max_xy[0] + r,
-            obs.min_xy[1],
-            obs.max_xy[1],
+            lo_x - r,
+            hi_x + r,
+            lo_y,
+            hi_y,
         ));
         take_min(ray_vs_aabb_t_entry(
             ego_pos_xy,
             ego_vel_xy,
-            obs.min_xy[0],
-            obs.max_xy[0],
-            obs.min_xy[1] - r,
-            obs.max_xy[1] + r,
+            lo_x,
+            hi_x,
+            lo_y - r,
+            hi_y + r,
         ));
-        for corner in [
-            [obs.min_xy[0], obs.min_xy[1]],
-            [obs.max_xy[0], obs.min_xy[1]],
-            [obs.min_xy[0], obs.max_xy[1]],
-            [obs.max_xy[0], obs.max_xy[1]],
-        ] {
+        for corner in [[lo_x, lo_y], [hi_x, lo_y], [lo_x, hi_y], [hi_x, hi_y]] {
             let dp = [ego_pos_xy[0] - corner[0], ego_pos_xy[1] - corner[1]];
             take_min(ray_vs_disc_t_entry(dp, ego_vel_xy, r));
         }
@@ -347,6 +378,14 @@ pub fn compute_analytical_ttc(
     }
 
     for peer in peers {
+        if !peer.pos_xy[0].is_finite()
+            || !peer.pos_xy[1].is_finite()
+            || !peer.vel_xy[0].is_finite()
+            || !peer.vel_xy[1].is_finite()
+            || !peer.radius_m.is_finite()
+        {
+            continue;
+        }
         let dp = [
             ego_pos_xy[0] - peer.pos_xy[0],
             ego_pos_xy[1] - peer.pos_xy[1],
@@ -569,7 +608,12 @@ pub fn build_robotics_training_window(
             detail: format!("dt_s must be finite and > 0, got {dt_s}"),
         });
     }
-    let required_end = anchor_idx + BADAS_FUTURE_HORIZON_STEPS;
+    let required_end = anchor_idx
+        .checked_add(BADAS_FUTURE_HORIZON_STEPS)
+        .ok_or_else(|| WorldModelError::InvalidArgument {
+            field: "anchor_idx".to_owned(),
+            detail: "anchor_idx + future horizon overflows usize".to_owned(),
+        })?;
     if required_end >= trajectory.len() {
         return Err(WorldModelError::InvalidArgument {
             field: "trajectory".to_owned(),
@@ -582,6 +626,12 @@ pub fn build_robotics_training_window(
 
     let past_pose_20x7 = build_past_pose_20x7(trajectory, anchor_idx)?;
     let anchor = &trajectory[anchor_idx];
+    if !anchor.t_s.is_finite() {
+        return Err(WorldModelError::InvalidArgument {
+            field: "trajectory".to_owned(),
+            detail: "non-finite anchor timestamp".to_owned(),
+        });
+    }
     let (sy0, cy0) = anchor.rpy_rad[2].sin_cos();
     let sensor_speed_mps = anchor.vel_body_mps[0].hypot(anchor.vel_body_mps[1]);
     if !sensor_speed_mps.is_finite() {
@@ -972,7 +1022,12 @@ pub fn generate_counterfactual_hazard_pair(
     anchor_step_idx: usize,
 ) -> Result<CounterfactualHazardPair, WorldModelError> {
     rig.validate()?;
-    let total_steps = anchor_step_idx + BADAS_FUTURE_HORIZON_STEPS + 1;
+    let total_steps = anchor_step_idx
+        .checked_add(BADAS_FUTURE_HORIZON_STEPS + 1)
+        .ok_or_else(|| WorldModelError::InvalidArgument {
+            field: "anchor_step_idx".to_owned(),
+            detail: "anchor_step_idx overflows step horizon".to_owned(),
+        })?;
     let pair_id = format!(
         "cf:{}:{}:{}:a{}",
         robot_id, rig.mount_name, hazard_name, anchor_step_idx
@@ -1305,6 +1360,79 @@ mod tests {
         .expect("fwd window");
         assert!(fwd_win.maneuver_taxonomy.unicycle_representable);
         assert!(fwd_win.maneuver_taxonomy.max_unicycle_pos_error_m < 1e-9);
+    }
+
+    #[test]
+    fn ttc_and_window_builder_reject_malformed_bounds_overflow_and_nan_without_panicking() {
+        // Inverted AABB bounds and NaN obstacles/peers must NEVER panic in clamp.
+        let weird_obs = vec![
+            Aabb2d {
+                id: "inverted".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [4.0, 4.0],
+                max_xy: [2.0, 2.0],
+            },
+            Aabb2d {
+                id: "nan-box".to_owned(),
+                kind: "static_fixture".to_owned(),
+                min_xy: [f64::NAN, 0.0],
+                max_xy: [1.0, 1.0],
+            },
+        ];
+        let hit = compute_analytical_ttc([0.0, 3.0], [2.0, 0.0], 0.5, &weird_obs, &[]);
+        assert!((hit.clearance_m - 1.5).abs() < 1e-12);
+        assert!((hit.ttc_s.unwrap() - 0.75).abs() < 1e-12);
+
+        // Stationary ego outside box must return None TTC cleanly.
+        let still = compute_analytical_ttc([0.0, 3.0], [0.0, 0.0], 0.5, &weird_obs, &[]);
+        assert!(still.ttc_s.is_none());
+
+        // Overflowing anchor_idx and non-finite anchor timestamp must return InvalidArgument.
+        let rig =
+            CameraRigExtrinsics::default_rigs_for_archetype("tug-01", RobotArchetype::AckermannTug)
+                [0]
+            .clone();
+        let mut traj: Vec<TrajectorySampleWorld> = (0..70)
+            .map(|i| {
+                sample_world(
+                    i as f64 * 0.1,
+                    [i as f64 * 0.1, 0.0, 0.0],
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    None,
+                )
+            })
+            .collect();
+        assert!(
+            build_robotics_training_window(
+                "clip-ovf",
+                "pair-ovf",
+                "standalone",
+                rig.clone(),
+                &traj,
+                usize::MAX,
+                0.1,
+                vec![],
+            )
+            .is_err()
+        );
+        traj[2].t_s = f64::NAN;
+        assert!(
+            build_robotics_training_window(
+                "clip-nan",
+                "pair-nan",
+                "standalone",
+                rig,
+                &traj,
+                2,
+                0.1,
+                vec![],
+            )
+            .is_err()
+        );
     }
 
     #[cfg(feature = "kitchen-demo")]

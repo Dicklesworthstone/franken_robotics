@@ -3373,6 +3373,7 @@ fn verify_and_read_serve_outputs_delta(
 }
 
 /// Verify response `outputs` quota + per-file BLAKE3 digests BEFORE reading and decoding `.npy`/`.npz` taps (`UWM-01` §3).
+#[cfg(test)]
 fn verify_and_read_serve_outputs(
     scratch_dir: &Path,
     resp_bytes: &[u8],
@@ -3869,6 +3870,12 @@ pub fn parse_ipc_rich_outputs(
             Some(SpeedSource::parse(s)?)
         }
     };
+    if speed_source == Some(SpeedSource::Sensor) && speed_mps < 0.0 {
+        return Err(WorldModelError::WorkerFault {
+            detail: "frob.wm.ipc/1 `speed_mps` must be nonnegative when speed_source is `sensor`"
+                .to_owned(),
+        });
+    }
     let speed_head_mps = match root.get("speed_head_mps") {
         None => None,
         Some(v) => {
@@ -5798,5 +5805,26 @@ sys.stdout.buffer.write(struct.pack('<I', len(payload)) + payload)
         assert_eq!(sampled, s1);
         assert!(sample_control_plan_at(&parsed.selected_control_plan, 0.1, 0.35).is_none());
         assert!(sample_control_plan_at(&parsed.selected_control_plan, 0.1, -0.05).is_none());
+
+        // Negative speed_mps when speed_source == "sensor" must refuse with FROB-REF-513.
+        let bad_neg = br#"{
+            "schema": "frob.wm.ipc/1",
+            "status": "ok",
+            "model_mode": "badas3",
+            "authorization": {
+                "execution_authorized": false,
+                "hardware_safety_signoff": false,
+                "sim_to_real_certified": false
+            },
+            "speed_mps": -0.5,
+            "speed_source": "sensor",
+            "collision_risk": 0.1
+        }"#;
+        assert_eq!(
+            parse_ipc_rich_outputs(bad_neg, 0.1)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-513"
+        );
     }
 }

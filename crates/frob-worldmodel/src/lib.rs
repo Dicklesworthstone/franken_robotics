@@ -44,7 +44,8 @@ pub use closed_loop_eval::{
     BlindPolicyCommand, BlindPolicyObservation, ClosedLoopAblationSummary, ClosedLoopWmFeedback,
     EpisodeEvalMetrics, KITCHEN_QUARRY_TILE_MU, KitchenEvalScenario, MovingHazardActor,
     RefereeWorldSnapshot, default_blind_badas_policy, forward_cone_badas_surrogate,
-    generate_scenario_counterfactual_pair, run_closed_loop_ablation, run_closed_loop_episode,
+    generate_scenario_counterfactual_pair, integrate_se2_exact, run_closed_loop_ablation,
+    run_closed_loop_episode,
 };
 pub use controller::{
     GymEnvironment, GymObstacle, GymPose, GymRolloutReport, KinematicBicycleGym, RolloutReport,

@@ -137,6 +137,31 @@ pub struct KitchenEvalScenario {
 }
 
 impl KitchenEvalScenario {
+    /// Validate scenario dimensions and limits so downstream clamping and integration cannot panic.
+    pub fn validate(&self) -> Result<(), WorldModelError> {
+        let min_room = 2.0 * (self.ego_radius_m + 0.10);
+        if !self.room_width_m.is_finite()
+            || !self.room_depth_m.is_finite()
+            || !self.ego_radius_m.is_finite()
+            || self.ego_radius_m < 0.0
+            || self.room_width_m <= min_room
+            || self.room_depth_m <= min_room
+            || !self.start_xy.iter().all(|v| v.is_finite())
+            || !self.goal_xy.iter().all(|v| v.is_finite())
+            || !self.start_yaw_rad.is_finite()
+            || !self.max_speed_mps.is_finite()
+            || self.max_speed_mps <= 0.0
+            || !self.max_omega_rps.is_finite()
+            || self.max_omega_rps <= 0.0
+        {
+            return Err(WorldModelError::InvalidArgument {
+                field: "scenario".to_owned(),
+                detail: "scenario dimensions, poses, or kinematic limits are invalid".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
     /// Built-in commissary fixtures matching `commissary_catering_3200`.
     fn commissary_static_fixtures() -> Vec<Aabb2d> {
         vec![
@@ -397,9 +422,17 @@ pub fn default_blind_badas_policy(obs: &BlindPolicyObservation) -> BlindPolicyCo
             } else {
                 0.0
             };
-            // When BADAS predicts elevated risk, weight its evasive curvature strongly over pure goal pursuit.
+            // When BADAS predicts elevated risk, weight its evasive curvature (1/m) strongly over
+            // pure goal pursuit; fall back to `steering_rad / (v * dt)` only if curvature is zero.
             let wm_weight = if risk > 0.35 { 1.0 } else { 0.45 };
-            let raw_kappa = (1.0 - 0.55 * risk) * goal_kappa + wm_weight * (wm_kappa + wm_steer);
+            let wm_kappa_eff = if wm_kappa.abs() > 1e-9 {
+                wm_kappa
+            } else if wm_steer.abs() > 1e-9 {
+                (wm_steer / (vx.max(0.25) * BADAS_TRAJECTORY_DT_S)).clamp(-2.5, 2.5)
+            } else {
+                0.0
+            };
+            let raw_kappa = (1.0 - 0.55 * risk) * goal_kappa + wm_weight * wm_kappa_eff;
             let kappa = raw_kappa.clamp(-kappa_max, kappa_max);
             let steer_rad = (kappa * limits.wheelbase_m)
                 .atan()
@@ -611,6 +644,36 @@ fn push_out_of_aabbs_2d(pos: &mut [f64; 2], margin: f64, obstacles: &[Aabb2d]) {
     }
 }
 
+/// Exact closed-form `SE(2)` exponential map step `exp([omega_z, vx, vy] * dt)` from `(pos, yaw)`.
+#[must_use]
+pub fn integrate_se2_exact(
+    pos: [f64; 2],
+    yaw: f64,
+    vx_body: f64,
+    vy_body: f64,
+    omega_z: f64,
+    dt_s: f64,
+) -> ([f64; 2], f64) {
+    let theta = omega_z * dt_s;
+    let (a, b) = if theta.abs() > 1e-7 {
+        (theta.sin() / theta, (1.0 - theta.cos()) / theta)
+    } else {
+        let t2 = theta * theta;
+        (
+            1.0 - t2 / 6.0 + (t2 * t2) / 120.0,
+            0.5 * theta - (theta * t2) / 24.0,
+        )
+    };
+    let dx_body = (a * vx_body - b * vy_body) * dt_s;
+    let dy_body = (b * vx_body + a * vy_body) * dt_s;
+    let (sy, cy) = yaw.sin_cos();
+    let next_pos = [
+        pos[0] + cy * dx_body - sy * dy_body,
+        pos[1] + sy * dx_body + cy * dy_body,
+    ];
+    (next_pos, wrap_angle(yaw + theta))
+}
+
 /// Execute a single closed-loop episode, returning both referee [`EpisodeEvalMetrics`] and the
 /// exact sampled [`TrajectorySampleWorld`] trace (for training dataset export).
 #[allow(clippy::too_many_arguments)]
@@ -629,6 +692,7 @@ where
     W: FnMut(&RefereeWorldSnapshot) -> ClosedLoopWmFeedback,
     P: FnMut(&BlindPolicyObservation) -> BlindPolicyCommand,
 {
+    scenario.validate()?;
     if !dt_s.is_finite() || dt_s <= 0.0 || dt_s > 0.5 {
         return Err(WorldModelError::InvalidArgument {
             field: "dt_s".to_owned(),
@@ -699,6 +763,10 @@ where
             },
         });
         if step_idx == steps {
+            if steps == 0 {
+                min_clearance_m = finite_clearance;
+                min_ttc_s = hit.ttc_s;
+            }
             break;
         }
 
@@ -735,11 +803,18 @@ where
         let (safe_cmd, shield_hit, shield_delta) =
             apply_downstream_safety_shield(raw_cmd, yaw, &snap, archetype);
 
-        // Exact SE(2) exponential-map step (twist integration in body frame).
-        let (sy0, cy0) = yaw.sin_cos();
-        let next_vx_w = cy0 * safe_cmd.vx_body_mps - sy0 * safe_cmd.vy_body_mps;
-        let next_vy_w = sy0 * safe_cmd.vx_body_mps + cy0 * safe_cmd.vy_body_mps;
-        let pre_proj = [pos[0] + next_vx_w * dt_s, pos[1] + next_vy_w * dt_s];
+        // Exact closed-form SE(2) exponential-map step (twist integration in body frame).
+        let (pre_proj, next_yaw) = integrate_se2_exact(
+            pos,
+            yaw,
+            safe_cmd.vx_body_mps,
+            safe_cmd.vy_body_mps,
+            safe_cmd.omega_z_rps,
+            dt_s,
+        );
+        let (sy_next, cy_next) = next_yaw.sin_cos();
+        let next_vx_w = cy_next * safe_cmd.vx_body_mps - sy_next * safe_cmd.vy_body_mps;
+        let next_vy_w = sy_next * safe_cmd.vx_body_mps + cy_next * safe_cmd.vy_body_mps;
         let pre_hit = compute_analytical_ttc(
             pre_proj,
             [next_vx_w, next_vy_w],
@@ -747,6 +822,11 @@ where
             &snap.active_obstacles,
             &snap.active_peers,
         );
+        let pre_wall_clear = (pre_proj[0] - scenario.ego_radius_m)
+            .min(scenario.room_width_m - pre_proj[0] - scenario.ego_radius_m)
+            .min(pre_proj[1] - scenario.ego_radius_m)
+            .min(scenario.room_depth_m - pre_proj[1] - scenario.ego_radius_m);
+        let pre_clearance_m = pre_hit.clearance_m.min(pre_wall_clear);
 
         let mut next_pos = pre_proj;
         next_pos[0] = next_pos[0].clamp(
@@ -766,12 +846,12 @@ where
         let step_dist = (next_pos[0] - pos[0]).hypot(next_pos[1] - pos[1]);
         total_distance_m += step_dist;
         pos = next_pos;
-        yaw = wrap_angle(yaw + safe_cmd.omega_z_rps * dt_s);
+        yaw = next_yaw;
         vel_body = [safe_cmd.vx_body_mps, safe_cmd.vy_body_mps, 0.0];
         omega_body = [0.0, 0.0, safe_cmd.omega_z_rps];
 
-        if pre_hit.clearance_m < min_clearance_m {
-            min_clearance_m = pre_hit.clearance_m;
+        if pre_clearance_m < min_clearance_m {
+            min_clearance_m = pre_clearance_m;
         }
         if let Some(t) = pre_hit.ttc_s
             && t.is_finite()
@@ -779,12 +859,12 @@ where
         {
             min_ttc_s = Some(t);
         }
-        let raw_collision = pre_hit.clearance_m <= 0.0;
+        let raw_collision = pre_clearance_m <= 0.0;
         if raw_collision {
             collision_ticks += 1;
         }
         if raw_collision
-            || pre_hit.clearance_m < NEAR_MISS_CLEARANCE_M
+            || pre_clearance_m < NEAR_MISS_CLEARANCE_M
             || pre_hit
                 .ttc_s
                 .is_some_and(|t| t.is_finite() && t < NEAR_MISS_TTC_S)
@@ -798,9 +878,9 @@ where
         if let Some(v_head) = wm.speed_head_mps
             && v_head.is_finite()
         {
-            let true_speed = safe_cmd.vx_body_mps.hypot(safe_cmd.vy_body_mps);
+            // Compare video speed-head estimate against actual speed AT EXPOSURE `t_s` (not post-command).
             speed_head_samples += 1;
-            speed_head_err_sum += (v_head - true_speed).abs();
+            speed_head_err_sum += (v_head - sensor_speed_mps).abs();
         }
         if (pos[0] - scenario.goal_xy[0]).hypot(pos[1] - scenario.goal_xy[1]) <= 0.45 {
             goal_reached = true;
@@ -903,7 +983,13 @@ where
     W: FnMut(&RefereeWorldSnapshot) -> ClosedLoopWmFeedback,
 {
     rig.validate()?;
-    let total_steps = anchor_step_idx + BADAS_FUTURE_HORIZON_STEPS + 1;
+    scenario.validate()?;
+    let total_steps = anchor_step_idx
+        .checked_add(BADAS_FUTURE_HORIZON_STEPS + 1)
+        .ok_or_else(|| WorldModelError::InvalidArgument {
+            field: "anchor_step_idx".to_owned(),
+            detail: "anchor_step_idx overflows step horizon".to_owned(),
+        })?;
     let pair_id = format!(
         "cf:{}:{}:{}:a{}",
         scenario.scenario_id, rig.robot_id, rig.mount_name, anchor_step_idx
@@ -1075,11 +1161,42 @@ mod tests {
             summary.blind_with_badas.min_clearance_m,
             summary.blind_no_wm.min_clearance_m
         );
-        // Video speed-head MAE tracks the exact +0.45 m/s speed-head error vs true sensor speed.
+        // Video speed-head MAE tracks the exact +0.45 m/s speed-head error at exposure time.
         assert!(
-            (summary.blind_with_badas.speed_head_mae_mps - 0.45).abs() < 0.08,
+            (summary.blind_with_badas.speed_head_mae_mps - 0.45).abs() < 1e-12,
             "speed_head_mae={}",
             summary.blind_with_badas.speed_head_mae_mps
+        );
+    }
+
+    #[test]
+    fn se2_exponential_map_tracks_exact_circular_arc_and_invalid_scenario_refuses() {
+        // Exact unit-radius quarter-circle arc: vx=1, vy=0, omega=1 over dt=pi/2 -> (1, 1), yaw=pi/2.
+        let (p, yaw) =
+            integrate_se2_exact([0.0, 0.0], 0.0, 1.0, 0.0, 1.0, std::f64::consts::FRAC_PI_2);
+        assert!((p[0] - 1.0).abs() < 1e-12, "x={}", p[0]);
+        assert!((p[1] - 1.0).abs() < 1e-12, "y={}", p[1]);
+        assert!(
+            (yaw - std::f64::consts::FRAC_PI_2).abs() < 1e-12,
+            "yaw={yaw}"
+        );
+
+        // Invalid tiny room width would panic in clamp if unvalidated; must return Err.
+        let mut bad = KitchenEvalScenario::speedrack_aisle();
+        bad.room_width_m = 0.5;
+        assert!(
+            run_closed_loop_episode(
+                "bad",
+                &bad,
+                RobotArchetype::AckermannTug,
+                false,
+                false,
+                10,
+                0.05,
+                |_| ClosedLoopWmFeedback::default(),
+                default_blind_badas_policy,
+            )
+            .is_err()
         );
     }
 

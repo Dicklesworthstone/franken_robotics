@@ -758,17 +758,27 @@ pub struct PairedReplayAuditReport {
 }
 
 fn cosine_similarity_vec(a: &[f64], b: &[f64]) -> f64 {
+    let scale_a = a.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+    let scale_b = b.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+    if scale_a <= 1e-300 && scale_b <= 1e-300 {
+        return 1.0;
+    }
+    if scale_a <= 1e-300 || scale_b <= 1e-300 {
+        return 0.0;
+    }
     let mut dot = 0.0;
     let mut na = 0.0;
     let mut nb = 0.0;
     for (&x, &y) in a.iter().zip(b.iter()) {
-        dot += x * y;
-        na += x * x;
-        nb += y * y;
+        let sx = x / scale_a;
+        let sy = y / scale_b;
+        dot += sx * sy;
+        na += sx * sx;
+        nb += sy * sy;
     }
     let denom = (na * nb).sqrt();
-    if denom <= 1e-18 {
-        if na <= 1e-18 && nb <= 1e-18 { 1.0 } else { 0.0 }
+    if !denom.is_finite() || denom <= 1e-18 {
+        0.0
     } else {
         (dot / denom).clamp(-1.0, 1.0)
     }
@@ -784,6 +794,11 @@ pub fn compare_paired_trajectory_replay(
     sim_frames: &[PairedTrajectoryFrame],
     bandwidth_h_override: Option<f64>,
 ) -> Result<PairedReplayAuditReport, WorldModelError> {
+    if model_weight_id.is_empty() || layer.is_empty() || scene_family.is_empty() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "model_weight_id, layer, and scene_family must be non-empty".to_owned(),
+        });
+    }
     let n = real_frames.len();
     if n < 4 || sim_frames.len() != n {
         return Err(WorldModelError::ProbeInput {
@@ -918,6 +933,29 @@ pub fn compare_paired_trajectory_replay(
     let mode_agreement_rate = mode_matches as f64 / nf;
     let risk_prob_mae = risk_mae_sum / nf;
     let risk_brier_sim_vs_real = risk_mse_sum / nf;
+    if ![
+        mean_latent_cosine,
+        mean_latent_l2,
+        mmd2_unbiased,
+        c2st_raw_accuracy,
+        c2st_effect_size,
+        real_speed_head_mae_mps,
+        sim_speed_head_mae_mps,
+        speed_head_bias_sim_minus_real_mps,
+        accel_mae_mps2,
+        kappa_mae_inv_m,
+        mode_agreement_rate,
+        risk_logit_spearman,
+        risk_prob_mae,
+        risk_brier_sim_vs_real,
+    ]
+    .iter()
+    .all(|v| v.is_finite())
+    {
+        return Err(WorldModelError::ProbeInput {
+            detail: "paired trajectory replay metrics overflowed finite range".to_owned(),
+        });
+    }
 
     let preimage = format!(
         "{PAIRED_REPLAY_SCHEMA}|{model_weight_id}|{layer}|{scene_family}|{n}|{h:.9}|{mean_latent_cosine:.9}|{mmd2_unbiased:.9}|{c2st_effect_size:.9}|{accel_mae_mps2:.9}|{kappa_mae_inv_m:.9}|{risk_logit_spearman:.9}"
@@ -1031,6 +1069,11 @@ pub fn evaluate_sim_to_real_transfer(
     baseline_model_id: Option<&str>,
     max_top1_regret: f64,
 ) -> Result<SimToRealTransferReport, WorldModelError> {
+    if benchmark_name.is_empty() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "benchmark_name must be non-empty".to_owned(),
+        });
+    }
     if candidates.len() < 3 {
         return Err(WorldModelError::ProbeInput {
             detail: "sim-to-real transfer audit requires >= 3 candidate models".to_owned(),
@@ -1076,6 +1119,11 @@ pub fn evaluate_sim_to_real_transfer(
         })
         .expect("len >= 3");
     let sim_best_real_regret = (real_best.real_score - sim_best.real_score).max(0.0);
+    if !sim_best_real_regret.is_finite() {
+        return Err(WorldModelError::ProbeInput {
+            detail: "sim_best_real_regret overflowed finite range".to_owned(),
+        });
+    }
 
     let baseline_to_sim_best_real_gain = match baseline_model_id {
         None => None,
@@ -1086,7 +1134,13 @@ pub fn evaluate_sim_to_real_transfer(
                 .ok_or_else(|| WorldModelError::ProbeInput {
                     detail: format!("baseline model `{base_id}` not found in candidates"),
                 })?;
-            Some(sim_best.real_score - base.real_score)
+            let gain = sim_best.real_score - base.real_score;
+            if !gain.is_finite() {
+                return Err(WorldModelError::ProbeInput {
+                    detail: "baseline_to_sim_best_real_gain overflowed finite range".to_owned(),
+                });
+            }
+            Some(gain)
         }
     };
 
@@ -1453,5 +1507,20 @@ mod tests {
         assert!(fail.kendall_tau < 0.0);
         assert!(fail.baseline_to_sim_best_real_gain.unwrap() < 0.0);
         assert!(!fail.transfer_validated);
+
+        // Exact Kendall tau-b known answers:
+        // 1. One adjacent swap of 4 items: 6 pairs (5 concordant, 1 discordant) => 4/6 = 2/3.
+        let tau_swap = kendall_tau_b(&[1.0, 2.0, 3.0, 4.0], &[1.0, 3.0, 2.0, 4.0]).unwrap();
+        assert!((tau_swap - (2.0 / 3.0)).abs() < 1e-12, "tau={tau_swap}");
+        // 2. With a tie in x: pairs=(0,1):tie_x, (0,2):C, (0,3):C, (1,2):C, (1,3):C, (2,3):D
+        //    C=4, D=1, T_x=1, T_y=0 -> (4 - 1) / sqrt(6 * 5) = 3 / sqrt(30).
+        let tau_tie = kendall_tau_b(&[1.0, 1.0, 2.0, 3.0], &[1.0, 2.0, 4.0, 3.0]).unwrap();
+        assert!(
+            (tau_tie - 3.0 / 30.0_f64.sqrt()).abs() < 1e-12,
+            "tau_tie={tau_tie}"
+        );
+        // 3. Cosine similarity stays exact (no overflow/NaN) even at 1e200 and 1e-200 scale.
+        assert!((cosine_similarity_vec(&[1e200, 1e200], &[1e200, 1e200]) - 1.0).abs() < 1e-12);
+        assert!((cosine_similarity_vec(&[1e-200, 0.0], &[0.0, 1e-200])).abs() < 1e-12);
     }
 }

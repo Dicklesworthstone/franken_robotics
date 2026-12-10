@@ -7,7 +7,7 @@ import { ARCHETYPE_CATALOG } from "./frankensim_physics";
 import type { CommissaryFleetController } from "./lie_fleet";
 import type { KitchenMealService } from "./meal_service";
 import { COLLISION_N, NEAR_MISS_MPS, NEAR_MISS_TTC_S, sampleFromWorld, type FloorBox, type SafetySample } from "./safety_labels";
-import type { WorldRobotReading } from "./world_fleet";
+import { WORLD_ARCHETYPES, type WorldRobotReading } from "./world_fleet";
 import { WorldWorkerFleet } from "./world_worker_fleet";
 
 type ShiftSetup = Pick<KitchenMealService, "mode" | "menu" | "startAt">;
@@ -104,20 +104,21 @@ export function updateWorldView(controller: CommissaryFleetController, focal: st
   if (!world) { if (row) row.hidden = true; return; }
   const error = world instanceof WorldWorkerFleet ? world.error : null;
   const button = document.getElementById("physics-mode"), mode = document.getElementById("world-physics-status");
-  if (mode) mode.textContent = error ? "world unavailable" : (!world.builds && controller.robots.length ? "world starting" : "world physics");
   if (button) button.title = error ? `FrankenSim world unavailable (${error.split("\n")[0]}). Click to restart with planar physics.` : worldTitle;
-  const step = document.getElementById("physics-step");
-  if (step) step.textContent = !error && world.builds && controller.robots.length ? ` · ${world.lastStepMs.toFixed(0)} ms` : "";
   if (controller.sim_time_s < lastSimS) tallies.clear();
   lastSimS = controller.sim_time_s;
   const readings = new Map<string, WorldRobotReading>();
   const archetype = new Map<string, string>();
   for (const r of controller.robots) {
-    const q = !error && world.has(r.id) ? world.read(r.id) : null;
+    const q = !error && r.joints.physics === "frankensim-world" && world.has(r.id) ? world.read(r.id) : null;
     if (!q) continue;
     readings.set(r.id, q);
     archetype.set(r.id, r.archetype_id);
   }
+  const waiting = !readings.size && controller.robots.some(r => WORLD_ARCHETYPES.has(r.archetype_id));
+  if (mode) mode.textContent = error ? "world unavailable" : waiting ? "world starting" : "world physics";
+  const step = document.getElementById("physics-step");
+  if (step) step.textContent = readings.size ? ` · ${world.lastStepMs.toFixed(0)} ms` : "";
   const boxes: FloorBox[] = controller.activeObstacles().filter((o) => o.min_m[2] < 1)
     .map((o) => ({ id: o.id, min: [o.min_m[0], o.min_m[1]], max: [o.max_m[0], o.max_m[1]] }));
   const radius = (id: string) => ARCHETYPE_CATALOG[archetype.get(id) ?? ""]?.collision_radius_m ?? 0.3;

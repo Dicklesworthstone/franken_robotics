@@ -2145,6 +2145,7 @@ async function start() {
         serviceRemainderS=0;
         state=controller!.snapshot();focal=controller!.focal_robot;
         clearFpv(true);syncFleetRoster();if(!focal && view)showOverview();
+        updateHud(performance.now());
       }});
     if (shuttingDown) { meal.dispose(); return; }
     menuSelect.value = selectedMealMenu(query.get('menu'));

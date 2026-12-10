@@ -241,7 +241,7 @@ try {
   await phone.close();
 
   /* Interactive 3D Commissary Kitchen demo at /kitchen (and /kitchen/). */
-  const kRes = await page.goto("/kitchen");
+  const kRes = await page.goto("/kitchen?physics=world");
   assert(kRes && kRes.status() < 400, `/kitchen returned ${kRes?.status()}`);
   const kitchenFailure=async(stage:string)=>{
     const state=await page.evaluate(()=>{
@@ -258,6 +258,29 @@ try {
   assert.deepEqual(service.robotArchetypes, ["optimus", "g1", "quad-arm"]);
   assert.deepEqual(service.meal.people.map((p: {volumes:number}) => p.volumes), [15, 15]);
   assert(service.meal.contactStats.staticSolids > 1000);
+  await page.waitForFunction(() => !document.getElementById("world-kpis")!.hidden
+    && document.getElementById("world-gap")!.textContent!.endsWith(" m"));
+  for (const crew of ["human", "hybrid"]) {
+    await page.locator("#meal-crew").selectOption(crew);
+    const hud = await page.evaluate(() => {
+      document.getElementById("meal-start")!.click();
+      return {
+        hidden: document.getElementById("world-kpis")!.hidden,
+        status: document.getElementById("world-physics-status")!.textContent,
+        step: document.getElementById("physics-step")!.textContent,
+        readings: ["world-contact", "world-gap", "world-ttc", "world-tally"].map(id => {
+          const el = document.getElementById(id)!;
+          return [el.textContent, el.title];
+        }),
+      };
+    });
+    assert.equal(hud.hidden, true, crew);
+    assert.equal(hud.status, crew === "human" ? "world physics" : "world starting");
+    assert.equal(hud.step, "");
+    assert.deepEqual(hud.readings, Array(4).fill(["—", ""]));
+  }
+  await page.waitForFunction(() => !document.getElementById("world-kpis")!.hidden
+    && document.getElementById("world-gap")!.textContent!.endsWith(" m"));
   await page.goto("/kitchen/?scenario=patrol");
   await page.waitForFunction(() => {
     const k = (window as any).__KITCHEN_DEMO__?.getStats?.();

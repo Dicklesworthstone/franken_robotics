@@ -166,6 +166,41 @@ function shoeSupport(surfaces: SoleSurface[], ankle: Frame, sample: LegSample, a
   return best;
 }
 
+/** At an actuator limit the requested ankle position and orientation may be incompatible.
+ * Use the remaining joint travel to support the lowest material point on the shoe or toe. */
+function supportShoeNormal(chain: Leg, sole: SoleSurface[], pelvis: Frame, sample: LegSample,
+  seed: number[], bounds: ReturnType<typeof motorBounds>) {
+  const tip = frame();
+  const lowest = (q: number[]) => shoeSupport(sole, forward(chain, pelvis, q, tip), sample, up, -1);
+  let motor = seed;
+  for (let iteration = 0; iteration < 12; iteration++) {
+    const foot = lowest(motor);
+    if (foot.y >= -floorSolveToleranceM) break;
+    const gradient = chain.map(({origin, worldAxis}, i) => {
+      // Vertical component of axis × (contact point − joint origin).
+      const dy = worldAxis.z * (foot.x - origin.x) - worldAxis.x * (foot.z - origin.z);
+      const [lo, hi] = bounds[i]!;
+      if ((dy > 0 && motor[i]! >= hi - 1e-9) || (dy < 0 && motor[i]! <= lo + 1e-9)) return 0;
+      return dy;
+    });
+    const normSquared = gradient.reduce((sum, dy) => sum + dy * dy, 0);
+    if (normSquared < 1e-14) break;
+    const start = motor;
+    motor = start.map((q, i) => bounded(q - foot.y * gradient[i]! / normSquared, ...bounds[i]!));
+    if (lowest(motor).y <= floorSolveToleranceM) continue;
+    // Rotation can carry the sole past the floor. Find first contact along the bounded move.
+    const interpolate = (fraction: number) => start.map((q, i) => q + fraction * (motor[i]! - q));
+    let below = 0, above = 1;
+    for (let step = 0; step < 13; step++) {
+      const mid = (below + above) / 2;
+      if (lowest(interpolate(mid)).y < 0) below = mid;
+      else above = mid;
+    }
+    return interpolate(above);
+  }
+  return motor;
+}
+
 /** A grounded swing foot can run into the other shoe when hip roll reaches its travel limit.
  * Keep the established support still. Move the closing shoe's actual material off the contact
  * plane and out of the slab with the same joint position and rate limits as the walking servo. */
@@ -233,14 +268,18 @@ function poseErrorSquared(tip: Frame, goal: Frame) {
   return tip.p.distanceToSquared(goal.p) + (2 * shoeRadius) ** 2 * Math.max(0, 1 - cos * cos);
 }
 
+function motorBounds(chain: Leg, old: number[], seed: number[], dt: number, holdHipYaw: boolean) {
+  return chain.map(({link, band: [lo, hi, speed]}, i) => {
+    if (holdHipYaw && link.name.endsWith(".hip.yaw")) return [seed[i]!, seed[i]!] as const;
+    return [Math.max(lo, old[i]! - speed * dt), Math.min(hi, old[i]! + speed * dt)] as const;
+  });
+}
+
 // A damped SE(3) leg servo. Both the endpoint and columns of its geometric Jacobian come from
 // the same six drawn rigid links. Limits bound the absolute motor position, including during swing.
 function reach(chain: Leg, pelvis: Frame, goal: Frame, old: number[], seed: number[], dt: number,
   backtrack = false, holdHipYaw = false) {
-  const bounds = chain.map(({link, band: [lo, hi, speed]}, i) => {
-    if (holdHipYaw && link.name.endsWith(".hip.yaw")) return [seed[i]!, seed[i]!] as const;
-    return [Math.max(lo, old[i]! - speed * dt), Math.min(hi, old[i]! + speed * dt)] as const;
-  });
+  const bounds = motorBounds(chain, old, seed, dt, holdHipYaw);
   const q = seed.map((v, i) => bounded(v, ...bounds[i]!));
   // Express orientation error as motion at the outside of the foot, in metres,
   // so that an inadmissible yaw cannot drag a whole stance foot through the floor.
@@ -433,7 +472,11 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
         goal.p.z += (pivot?.before ?? planted.p).z - (pivot?.after ?? goal.p).z;
         // A stance target can meet the surveyed slab by rotating its real motors. When
         // lifting, keep the material from scraping sideways until the sole actually clears it.
-        if (pivot && phase < gait.duty && pivot.ga <= SOLE_FLOOR_MARGIN_M && Math.abs(pivot.gb) <= 0.025) goal.p.y -= pivot.gb;
+        if (pivot && pivot.ga <= SOLE_FLOOR_MARGIN_M) {
+          // While braking, even an authored swing can aim an articulated toe below the slab.
+          const throughFloor = kind === "optimus" && pivot.gb < 0;
+          if (throughFloor || (phase < gait.duty && Math.abs(pivot.gb) <= 0.025)) goal.p.y -= pivot.gb;
+        }
       } else if (clock > 1e-8) {
         goal.q.copy(nominalQ);
         const stride = foot(u, gait)[0] * next.blend;
@@ -485,9 +528,10 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
         }
       }
     }
-    if (kind === "g1" && surfaces) {
+    if (surfaces) {
       const sole = surfaces[side]!, tip = forward(chain, to, motor, frame());
-      let gap = rigidSoleGap(sole, tip);
+      const surfaceGap = () => kind === "g1" ? rigidSoleGap(sole, tip) : shoeSupport(sole, tip, next, up, -1).y;
+      let gap = surfaceGap();
       if (gap < -floorSolveToleranceM) {
         // A sliding shoe still carries normal load. Lift its lowest CAD point
         // through the real joints, retaining its free tangential pose and,
@@ -496,11 +540,14 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
         for (let n = 0; n < 3 && gap < -floorSolveToleranceM; n++) {
           goal.p.y -= gap;
           const supported = reach(chain, to, goal, old, motor, dt, true, tractionLost);
-          const nextGap = rigidSoleGap(sole, forward(chain, to, supported, tip));
+          forward(chain, to, supported, tip);
+          const nextGap = surfaceGap();
           if (nextGap <= gap) break;
           motor = supported;
           gap = nextGap;
         }
+        if (kind === "optimus" && gap < -floorSolveToleranceM)
+          motor = supportShoeNormal(chain, sole, to, next, motor, motorBounds(chain, old, motor, dt, tractionLost));
       }
     }
     chain.forEach((j, i) => { result[j.link.name] = motor[i]!; });

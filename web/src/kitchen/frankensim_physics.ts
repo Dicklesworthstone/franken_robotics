@@ -12,7 +12,7 @@ import { makers, TROT, type Body } from '../figures/bodies';
 import { envelope, frames, ownPlace, placed } from '../figures/envelope';
 import { G1_GAIT, g1Card, g1Legs } from '../figures/g1';
 import { G1_LINKS } from '../figures/g1_model';
-import { OPTIMUS_GAIT, optimusCard } from '../figures/optimus';
+import { OPTIMUS_GAIT, OPTIMUS_LATERAL_STANCE_M, optimusCard } from '../figures/optimus';
 import { QUAD_ARM } from '../figures/quad-arm';
 import { solid } from '../figures/three-kit';
 
@@ -42,7 +42,11 @@ export function gaitGroundRate(spec: ArchetypePhysicsSpec, speed: number, yawRat
   const stanceAngle = spec.id === 'optimus' ? Math.PI / 6 : Math.PI / 4;
   const turningArm = gait ? spec.nominal_speed_mps * gait.duty * gait.period / stanceAngle
     : Math.max(0.24, spec.track_width_m / 2) * 0.78;
-  return Math.max(speed, Math.abs(yawRate) * turningArm);
+  // Turning and sidestepping together consume the planted leg's lateral travel.
+  // As the gait engages, the pelvis sway and the extra sidestep cadence grow together.
+  const sideRate = spec.id === 'optimus' ? Math.abs(sideSpeed) * OPTIMUS_GAIT.stride / OPTIMUS_LATERAL_STANCE_M : 0;
+  const gaitBlend = Math.min(1, speed / 0.14);
+  return Math.max(speed, Math.abs(yawRate) * turningArm + sideRate * gaitBlend);
 }
 
 function aabbSignedDist2D(x: number, y: number, minX: number, minY: number, maxX: number, maxY: number): number {
@@ -140,6 +144,8 @@ export interface ContactTelemetry {
   friction_cone_limit_n: number;
   friction_utilization: number;
   slip_ratio: number;
+  /** Largest solver slip ratio across the native substeps in this control frame. */
+  step_peak_slip_ratio?: number;
   bumper_force_n: number;
   friction_heat_w: number;
   fl_load_n?: number;

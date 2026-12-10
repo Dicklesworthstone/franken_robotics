@@ -1812,6 +1812,7 @@ export class CommissaryFleetController {
 
       let out!: Float64Array;
       const peakContacts = this.robots.map(() => ({ force: 0, x: 0, y: 0 }));
+      const peakSlip = this.robots.map(() => 0);
       for (let sub = 0; sub < NUM_SUBSTEPS; sub++) {
         // The G1's stance servo takes one velocity command per control frame.
         // The native drive divides each requested velocity change by subDt to
@@ -1832,12 +1833,13 @@ export class CommissaryFleetController {
           const bi = i * IN_STRIDE, bo = i * OUT_STRIDE;
           const speed = Math.hypot(bodyIn[bi + 4]!, bodyIn[bi + 5]!);
           const yawRate = bodyIn[bi + 6]!;
-          const groundRate = gaitGroundRate(spec, speed, yawRate);
+          const sideSpeed = bodyIn[bi + 5]!;
+          const groundRate = gaitGroundRate(spec, speed, yawRate, sideSpeed);
           const clockStep = groundRate > 0.015 ? subDt * groundRate / Math.max(0.15, spec.nominal_speed_mps) : 0;
           // Read the actual preceding substep, including the change of stance after a body impulse.
           const sensed = {
             time: previous.time + clockStep, phase: previous.phase + 2 * Math.PI * clockStep,
-            speed: groundRate, yawRate, roll: sub ? out[bo + 8]! : r.roll_rad, pitch: sub ? out[bo + 7]! : r.pitch_rad,
+            speed: gaitGroundRate(spec, speed, yawRate), yawRate, roll: sub ? out[bo + 8]! : r.roll_rad, pitch: sub ? out[bo + 7]! : r.pitch_rad,
             gazeYaw: r.joints.mast_yaw_rad, gazePitch: r.joints.mast_pitch_rad,
             bumperForce: sub ? out[bo + 21]! : r.mechanics.contact.bumper_force_n,
             legAngles: previous.legAngles,
@@ -1850,8 +1852,9 @@ export class CommissaryFleetController {
             current = { ...sensed, waistYaw: previous.waistYaw, time: r.joints.mech_clock_s + sub * clockStep,
               phase: r.joints.gait_phase + sub * 2 * Math.PI * clockStep };
             const braking = Math.min(bodyIn[bi + 20]!, r.mechanics.contact.mu_floor * STANDARD_GRAVITY_MPS2);
+            const brakedSpeed = Math.max(0, speed - braking * subDt);
             pose = { ...current, waistYaw: waistTurn(yawRate), time: current.time + clockStep, phase: current.phase + 2 * Math.PI * clockStep,
-              speed: gaitGroundRate(spec, Math.max(0, speed - braking * subDt), yawRate) };
+              speed: gaitGroundRate(spec, brakedSpeed, yawRate) };
             // The free native substep can cross walking speed in a single solve.
             // Start its swept CAD at the accepted engagement, including when braking.
             current.gaitBlend = Math.min(1, previous.speed / 0.14);
@@ -1885,6 +1888,7 @@ export class CommissaryFleetController {
         );
         for (let i = 0; i < this.robots.length; i++) {
           const bo = i * OUT_STRIDE, force = out[bo + 21]!;
+          peakSlip[i] = Math.max(peakSlip[i]!, out[bo + 9]!);
           if (oldLegs[i] && (out[bo + 9]! > 1e-6 || force > 0)) lostTraction.add(this.robots[i]!.id);
           if (out[bo + 22]! > 0.5 && force > peakContacts[i]!.force) {
             peakContacts[i] = { force, x: out[bo + 23]!, y: out[bo + 24]! };
@@ -2039,6 +2043,7 @@ export class CommissaryFleetController {
             friction_cone_limit_n: coneLimit,
             friction_utilization: traction / coneLimit,
             slip_ratio: slipRatio,
+            step_peak_slip_ratio: peakSlip[i],
             bumper_force_n: maxForceN,
           },
         };
@@ -2229,7 +2234,10 @@ export class CommissaryFleetController {
         const speed = Math.hypot(...robot.linear_vel_mps);
         // A loaded start can saturate traction and reach walking speed in one tick.
         // Engage the gait from its accepted amplitude before applying any open-loop motor increment.
-        const blend = advanceGaitBlend(oldLeg.blend, gaitGroundRate(spec, speed, robot.angular_vel_rps[2], robot.linear_vel_mps[1]), dt, spec.gait_period_s!);
+        // Optimus takes shorter, more frequent lateral steps. At a slow dock, increasing
+        // their frequency must not throw its pelvis and the carried pan into full sway.
+        const blendSide = spec.id === "optimus" ? 0 : robot.linear_vel_mps[1];
+        const blend = advanceGaitBlend(oldLeg.blend, gaitGroundRate(spec, speed, robot.angular_vel_rps[2], blendSide), dt, spec.gait_period_s!);
         robot.joints.gait_blend = blend === Math.min(1, speed / 0.14) && robot.joints.impact_brace === undefined ? undefined : blend;
         robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id));
       }

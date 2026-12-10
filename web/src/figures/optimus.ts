@@ -100,6 +100,9 @@ const SHIN = 0.425;
 const ANKLE = 0.092;
 /** Half the distance between the hips, and between the shoulder pivots. */
 const HIP_Z = 0.095;
+const WALK_SWAY_M = 0.019;
+/** Lateral body travel over a planted foot after the full sideways pelvis excursion. */
+export const OPTIMUS_LATERAL_STANCE_M = HIP_Z - 2 * WALK_SWAY_M;
 /** The shoulder's turn out from the side of the chest, and the upper arm and forearm. */
 const SHOULDER_OUT = 0.05;
 const UPPER_ARM = 0.28;
@@ -137,7 +140,7 @@ export function optimus(idle: boolean): Body {
   const phase = (t: number, side: number) => t / g.period + (side < 0 ? 0 : 0.5);
   // The pelvis rides highest over the planted foot at mid-stance and shifts sideways over it.
   const bob = (t: number) => (idle ? 0.004 : 0.011) * Math.cos(2 * TAU * (t / g.period - 0.3));
-  const sway = (t: number) => -(idle ? 0.008 : 0.019) * Math.cos(TAU * (t / g.period - 0.3));
+  const sway = (t: number) => -(idle ? 0.008 : WALK_SWAY_M) * Math.cos(TAU * (t / g.period - 0.3));
   const twist = (t: number) => (idle ? 0.015 : 0.055) * Math.sin(TAU * phase(t, -1));
 
   /* The pelvis: a glossy black shell over the hip drives, broad at the waist and narrowing to the fork. */

@@ -107,8 +107,9 @@ test("a rejected chassis advance keeps the accepted Optimus toe pose after the o
 });
 
 for (const approach of [
-  {name: "a turning Optimus wrist and then its thigh", x: 5.45, links: ["left.wrist.yaw", "left.hip.pitch"],
-    links30: ["left.wrist.yaw", "left.hip.roll", "left.hip.pitch"]},
+  {name: "a turning Optimus wrist and then its thigh", x: 5.45, y: 13.264, links: ["left.wrist.yaw", "left.hip.pitch"],
+    links30: ["left.wrist.yaw", "left.hip.roll", "left.hip.pitch", "left.knee", "left.hip.roll"]},
+  {name: "the advancing knee before the wrist on the longer turn", x: 5.45, links: ["left.knee"]},
   {name: "the outer knee on the aisle-side turn", x: 5.10, links: ["left.knee"]},
   {name: "the working thumb reaching for the surveyed socket", x: null, links: ["left.hand.thumb.mcp"]},
 ]) test("the steel prep table stops " + approach.name + " at both service rates", async () => {
@@ -134,7 +135,7 @@ for (const approach of [
     const robot = fleet.robots[0]!, id = robot.id;
     for (const peer of fleet.robots.slice(1)) fleet.removeRobot(peer.id);
     const aisleX = approach.x ?? grip.x;
-    robot.pose = {t: [aisleX, 13.22, 0], q: quatFromRpy(0, 0, 0)};
+    robot.pose = {t: [aisleX, approach.y ?? 13.22, 0], q: quatFromRpy(0, 0, 0)};
     robot.yaw_rad = 0;
     fleet.setTaskPath(id, [[aisleX, 15.55, 0]], "Turn at prep table four");
     const cad = new KitchenCadFleet(), contacts = new ServiceContacts(table);

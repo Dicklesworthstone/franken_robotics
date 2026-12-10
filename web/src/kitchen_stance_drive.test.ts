@@ -55,7 +55,7 @@ const limits = G1_JOINTS.filter(j => j.limit && /_hip_|_knee_|_ankle_/.test(j.na
   ...j.limit!,
 }));
 // The bounded leg pose solve stops at 10 µm of endpoint error.
-const G1_FLOOR_TOLERANCE_M = 1e-5;
+const FLOOR_TOLERANCE_M = 1e-5;
 
 function humanoidRig(kind: "g1" | "optimus") {
   const id = kind + "-01", cad = new KitchenCadFleet();
@@ -85,6 +85,113 @@ function humanoidRig(kind: "g1" | "optimus") {
   }
   return {pose, sweep, dispose: () => cad.sync([], "", null, false)};
 }
+
+test.each([30, 32])("Optimus exchanges support on the diagonal loaded produce carry at %i Hz", hz => {
+  const rig = humanoidRig("optimus"), spec = ARCHETYPE_CATALOG.optimus!, dt = 1 / hz;
+  // Measured kitchen-frame velocities from the loaded cooler-to-sink route, ticks 815–865.
+  const vx = (5.50700678 - 5.52239912) * 30 / 50, vy = (6.43929273 - 6.04388300) * 30 / 50;
+  const yawRate = (1.00773136 - 1.02864160) * 30 / 50;
+  let sample: LegSample = {x:5.52239912, y:6.04388300, z:-.00019019, roll:.00004704, pitch:0,
+    yaw:1.02864160, time:11.56505865, blend:1, brace:0};
+  let highestSingleStanceTravel = 0, singleSupportTicks = 0, supportChanges = 0, lastSupport = "";
+  for (let i = 1; i <= 4 * hz; i++) {
+    const yaw = sample.yaw + yawRate * dt, mid = (yaw + sample.yaw) / 2;
+    const sideSpeed = -Math.sin(mid) * vx + Math.cos(mid) * vy;
+    const next = {...sample, x:sample.x + vx * dt, y:sample.y + vy * dt, yaw,
+      time:sample.time + dt * gaitGroundRate(spec, Math.hypot(vx, vy), yawRate, sideSpeed) / spec.nominal_speed_mps};
+    sample = {...next, angles:driveStance("optimus", sample, next, dt, false)};
+    const {soles} = rig.pose(sample, i);
+    if (i <= hz) continue; // Let both legs leave the initial authored posture.
+    expect(Math.min(soles.left.floorGapM, soles.right.floorGapM)).toBeGreaterThanOrEqual(-1e-5);
+    for (const side of ["left", "right"] as const) {
+      const other = side === "left" ? "right" : "left";
+      if (!soles[side].nearFloor || soles[other].floorGapM < .02 || soles[side].partialStance) continue;
+      highestSingleStanceTravel = Math.max(highestSingleStanceTravel, soles[side].stanceTravelM!);
+      if (side !== lastSupport) supportChanges++;
+      lastSupport = side;
+      singleSupportTicks++;
+    }
+  }
+  expect(singleSupportTicks).toBeGreaterThan(hz);
+  expect(supportChanges).toBeGreaterThan(3);
+  expect(highestSingleStanceTravel).toBeLessThan(.0001);
+  rig.dispose();
+});
+
+test.each([30, 32])("Optimus carries the tray through a simultaneous sidestep and turn at %i Hz", hz => {
+  const rig = humanoidRig("optimus"), spec = ARCHETYPE_CATALOG.optimus!, dt = 1 / hz;
+  // Body-frame velocity, turn rate and pelvis attitude from the loaded aisle turn.
+  const forward = .75, sideSpeed = .127, yawRate = .58;
+  const rate = gaitGroundRate(spec, Math.hypot(forward, sideSpeed), yawRate, sideSpeed) / spec.nominal_speed_mps;
+  let sample: LegSample = {x:0, y:0, z:-.0006, yaw:0, roll:-.0066, pitch:-.0042, time:24.2323, blend:1, brace:0};
+  let previous = rig.pose(sample, 0), groundedIntervals = 0, worstTravel = 0;
+  for (let i = 1; i <= 4 * hz; i++) {
+    const mid = sample.yaw + yawRate * dt / 2, c = Math.cos(mid), s = Math.sin(mid);
+    const next = {...sample, x:sample.x + dt * (c * forward - s * sideSpeed),
+      y:sample.y + dt * (s * forward + c * sideSpeed), yaw:sample.yaw + yawRate * dt, time:sample.time + rate * dt};
+    sample = {...next, angles:driveStance("optimus", sample, next, dt, false)};
+    const current = rig.pose(sample, i);
+    if (i > hz) for (const side of ["left", "right"] as const) {
+      const a = previous.soles[side], b = current.soles[side];
+      expect(b.floorGapM).toBeGreaterThanOrEqual(-FLOOR_TOLERANCE_M);
+      if (Math.max(Math.abs(a.floorGapM), Math.abs(b.floorGapM)) > FLOOR_TOLERANCE_M) continue;
+      worstTravel = Math.max(worstTravel, b.stanceTravelM! - a.stanceTravelM!);
+      groundedIntervals++;
+    }
+    previous = current;
+  }
+  expect(groundedIntervals).toBeGreaterThan(2 * hz);
+  expect(worstTravel).toBeLessThan(.0001);
+  rig.dispose();
+});
+
+test("Optimus keeps its articulated shoe on the slab when a loaded reverse step clips traction", () => {
+  const rig = humanoidRig("optimus"), dt = 1 / 30;
+  // Accepted carrier motors and pelvis at tick 387. The reverse-to-turn command at 388
+  // exhausted traction, with the right knee at full extension and the toe changing pitch.
+  const previous: LegSample = {x:5.8086716205, y:2.9163481785, z:-.00011879464, yaw:-3.1415577572,
+    roll:.00000032547, pitch:-.0043704731, time:4.4653316527, blend:.10490172329/.14, brace:0, angles:{
+      "left.hip.yaw":-.00005484045,"left.hip.roll":.00082679378,"left.hip.pitch":.08722663373,
+      "left.knee":-.55627021196,"left.ankle.pitch":.46904398617,"left.ankle.roll":-.00082655411,
+      "right.hip.yaw":.00071561997,"right.hip.roll":-.00182405270,"right.hip.pitch":.34459822401,
+      "right.knee":0,"right.ankle.pitch":-.34460196585,"right.ankle.roll":.00182092518,
+    }};
+  const next: LegSample = {x:5.8057973671, y:2.9164184055, z:-.00011222831, yaw:3.1008374438,
+    roll:.00004950195, pitch:-.00756199606, time:4.5361737352, blend:.84449780091, brace:0};
+  const motors = driveStance("optimus", previous, next, dt, true);
+  rig.pose(previous, 387);
+  const {soles} = rig.pose({...next, angles:motors}, 388);
+  expect(Math.abs(soles.right.floorGapM)).toBeLessThan(.00001);
+  expect(soles.left.floorGapM).toBeGreaterThanOrEqual(-.00001);
+  // Friction cannot steer a saturated hip yaw towards an artificial planted target.
+  const yawMotor = optimus(false).links.find(l => l.name === "right.hip.yaw")!;
+  const authoredYaw = (s: LegSample) => yawMotor.turn!(0) + s.blend * (yawMotor.turn!(s.time) - yawMotor.turn!(0));
+  expect(motors["right.hip.yaw"]).toBeCloseTo(previous.angles!["right.hip.yaw"]! + authoredYaw(next) - authoredYaw(previous), 8);
+  rig.dispose();
+});
+
+test("the loaded Optimus preserves ground contact when its scheduled swing begins during sink braking", () => {
+  const rig = humanoidRig("optimus");
+  // Two successive cold Chrome frames with both shoes on the slab and both traction substeps accepted.
+  const a: LegSample = {x:2.2770688918, y:18.1943537384, z:-.00011461439, yaw:1.5707978214,
+    roll:.00002995049, pitch:.00101623268, time:95.3035123786, blend:.1153277618/.14, brace:0, angles:{
+      "left.hip.yaw":.0028361665,"left.hip.roll":.0016303732,"left.hip.pitch":-.0328035217,
+      "left.knee":-.4305588069,"left.ankle.pitch":.4447881447,"left.ankle.roll":-.0016259335,
+      "right.hip.yaw":.0003531446,"right.hip.roll":.0008160466,"right.hip.pitch":.4073235661,
+      "right.knee":-.6035628478,"right.ankle.pitch":.1962407997,"right.ankle.roll":-.0008158462,
+    }};
+  const b: LegSample = {x:2.2769345698, y:18.1979648718, z:-.00011118350, yaw:1.5707977018,
+    roll:.00004321743, pitch:.00140284062, time:95.3095350965, blend:.1084089231/.14, brace:0};
+  const before = rig.pose(a, 3483);
+  const after = rig.pose({...b, angles:driveStance("optimus", a, b, 1/30, false)}, 3484);
+  for (const side of ["left","right"] as const) {
+    expect(Math.abs(before.soles[side].floorGapM)).toBeLessThan(FLOOR_TOLERANCE_M);
+    expect(Math.abs(after.soles[side].floorGapM)).toBeLessThan(FLOOR_TOLERANCE_M);
+    expect(after.soles[side].stanceTravelM!).toBeLessThan(.0001);
+  }
+  expect(rig.sweep(before, after).fraction).toBe(1);
+  rig.dispose();
+});
 
 test("G1 exchanges support before its loaded leg crosses the other leg during sideways steps and dock turns", () => {
   const spec = ARCHETYPE_CATALOG.g1!, dt = 1 / 32, rig = humanoidRig("g1");
@@ -118,7 +225,7 @@ test("G1 exchanges support before its loaded leg crosses the other leg during si
       previous = current;
     }
     expect(closest).toBeGreaterThan(.03);
-    expect(lowestSole).toBeGreaterThanOrEqual(-G1_FLOOR_TOLERANCE_M);
+    expect(lowestSole).toBeGreaterThanOrEqual(-FLOOR_TOLERANCE_M);
     expect(supportTicks).toBeGreaterThan(50);
     expect(largestTravel).toBeLessThan(.002);
     expect(highestRate).toBeLessThanOrEqual(1.000001);
@@ -582,6 +689,7 @@ function maneuver(kind: "optimus" | "g1", wet: boolean, hz: number) {
     const packet = fleet.step(dt, noPrediction), r = packet.robots[0]!;
     expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
     const c = r.mechanics.contact, angles = r.joints.leg_angles_rad!;
+    expect(c.step_peak_slip_ratio!).toBeGreaterThanOrEqual(c.slip_ratio);
     expect(Object.keys(angles).length).toBe(12);
     const soles = read(cad, r, i);
     lowestSole = Math.min(lowestSole, soles.left.floorGapM, soles.right.floorGapM);
@@ -589,7 +697,7 @@ function maneuver(kind: "optimus" | "g1", wet: boolean, hz: number) {
     // new commands to measure what the unsteered CAD gait would have done.
     const unsteered = read(straight, {...r, joints: {...r.joints, leg_angles_rad: undefined}}, i);
     const current = travel(previous, soles), original = travel(oldStraight, unsteered);
-    if (c.slip_ratio < 1e-6 && Math.abs(r.velocity.angular_rps[2]) > 0.3) {
+    if (c.step_peak_slip_ratio! < 1e-6 && Math.abs(r.velocity.angular_rps[2]) > 0.3) {
       dry += current.length; drySamples += current.points;
       nominal += original.length; nominalSamples += original.points;
     }
@@ -634,7 +742,7 @@ for (const kind of ["g1", "optimus"] as const) {
     fleet.setTaskPath(carrier.id, [[x + 0.55 * back[0], y + 0.55 * back[1], 0]], "Withdraw loaded tray",
       {yaw, toleranceM: 0.035, faceDockOnApproach: true});
     const period = ARCHETYPE_CATALOG[kind]!.gait_period_s!;
-    let prior = 0, peakSlip = 0, reverseM = 0, engagedUnderAcceleration = false, reachedFullGait = false;
+    let prior = 0, peakSlip = 0, earlierSlip = 0, reverseM = 0, engagedUnderAcceleration = false, reachedFullGait = false;
     for (let i = 0; i < 60; i++) {
       const packet = fleet.step(dt, noPrediction), robot = packet.robots[0]!;
       expect(packet.engine_backend).toBe("rust-wasm-delassus-frob-lie");
@@ -642,17 +750,22 @@ for (const kind of ["g1", "optimus"] as const) {
       expect(Math.abs(blend - prior)).toBeLessThanOrEqual(dt * Math.PI / period + 1e-10);
       engagedUnderAcceleration ||= robot.velocity.linear_mps[0] < -0.14 && blend < 0.5;
       reachedFullGait ||= blend === 1;
-      peakSlip = Math.max(peakSlip, robot.mechanics.contact.slip_ratio);
+      const contact = robot.mechanics.contact;
+      peakSlip = Math.max(peakSlip, contact.slip_ratio);
+      earlierSlip = Math.max(earlierSlip, contact.step_peak_slip_ratio! - contact.slip_ratio);
       reverseM = (robot.pose_blender_m.x - x) * back[0] + (robot.pose_blender_m.y - y) * back[1];
       prior = blend;
     }
     expect(engagedUnderAcceleration).toBe(true);
     // The loaded Gen 2 saturates on the first dry reverse step in the real cooler.
-    if (kind === "optimus") expect(peakSlip).toBeGreaterThan(0.2);
+    if (kind === "optimus") {
+      expect(peakSlip).toBeGreaterThan(0.2);
+      expect(earlierSlip).toBeGreaterThan(0.01);
+    }
     expect(reachedFullGait).toBe(true);
     expect(reverseM).toBeGreaterThan(0.4);
   });
-  const cadences = kind === "g1" ? [50, 30, 32] : [50];
+  const cadences = [50, 30, 32];
   test.each(cadences)(kind + " steers its actual planted shoes through a native turn while lifting the swing foot at %i Hz", hz => {
     const r = maneuver(kind, false, hz);
     expect(r.maxYawSpeed).toBeGreaterThan(1.3);
@@ -661,11 +774,11 @@ for (const kind of ["g1", "optimus"] as const) {
     expect(r.nominalSamples).toBeGreaterThan(20);
     expect(r.nominal).toBeGreaterThan(0.08);
     expect(r.dry / r.drySamples).toBeLessThan(0.15 * r.nominal / r.nominalSamples);
+    expect(r.lowestSole).toBeGreaterThanOrEqual(-FLOOR_TOLERANCE_M);
     if (kind === "optimus") expect(r.pinError).toBeLessThan(2e-7);
     else {
       // The initial acceleration still exceeds the G1's dry traction limit.
       expect(r.maxLoss).toBeGreaterThan(0.2);
-      expect(r.lowestSole).toBeGreaterThanOrEqual(-G1_FLOOR_TOLERANCE_M);
       expect(r.limitError).toBeLessThan(1e-8);
       expect(r.worstRate).toBeLessThanOrEqual(1.000001);
     }
@@ -677,8 +790,8 @@ for (const kind of ["g1", "optimus"] as const) {
     expect(r.slipping).toBeGreaterThan(0.015);
     expect(r.openLoopChecks).toBeGreaterThan(4);
     expect(r.excessYaw).toBeLessThan(1e-9);
+    expect(r.lowestSole).toBeGreaterThanOrEqual(-FLOOR_TOLERANCE_M);
     if (kind === "g1") {
-      expect(r.lowestSole).toBeGreaterThanOrEqual(-G1_FLOOR_TOLERANCE_M);
       expect(r.swing).toBeGreaterThan(0.035);
       expect(r.limitError).toBeLessThan(1e-8);
       expect(r.worstRate).toBeLessThanOrEqual(1.000001);

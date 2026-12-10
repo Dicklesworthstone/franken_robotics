@@ -5,13 +5,14 @@ import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
-import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
+import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
+import { GraspContacts } from "./kitchen/meal_grasp_contacts";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { stockpotOpening } from "./kitchen/meal_pour";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations, type MealAssignment, type MealWorker } from "./kitchen/meal_service";
 import { measureKitchenLab, withRangeBurners } from "./kitchen/meal_thermal";
-import { kitchenLocalPoseFromThreeMatrix, meshSolids, planarPose, SpatialContactWorld, type RigidPose } from "./kitchen/spatial_contacts";
+import { kitchenLocalPoseFromThreeMatrix, meshSolids, planarPose, SpatialContactWorld, staffAgentDef, staffProposal, vesselAgentDef, type RigidPose } from "./kitchen/spatial_contacts";
 import { StockpotFinish } from "./kitchen/stockpot_finish";
 
 const dir = new URL("../static/kitchen/", import.meta.url);
@@ -226,12 +227,51 @@ test("soup divided by a rim reaches the lower parked lid in the same ballistic s
 });
 
 const kettleHandleApproach = new Set(["front-kettle", "align-handles", "beside-handles", "outside-handles", "reach-kettle"]);
+test("the cook's torso arrests an inward sweep of the deep stockpot ladle and lets the cook draw it clear", async () => {
+  const id = "deep-stockpot-ladle", worker = "chef-prep";
+  const props = await MealProps.load(st, (name) => model("meal/" + name + ".glb"));
+  const batch = new KitchenMealService(st, lab, "human");
+  const mesh = props.physical(batch).find(p => p.id === id)!.mesh;
+  const crew = new KitchenStaffCrew(rig), at = { x: 0, y: 0, yaw: 0 };
+  crew.dispatch({staff_id: worker, seq: 1, preset: "p50", at, goal: at, activity: "walk"});
+  const person = crew.propose(1 / 30)[0]!, body = staffProposal(person);
+  const chest = person.volumes_from.find(v => v.capsule_id === "torso_upper")!;
+  const center = new Vector3(...chest.p0).lerp(new Vector3(...chest.p1), 0.5);
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent(staffAgentDef(worker, person.volumes_from));
+  world.registerAgent(vesselAgentDef(id, [0, 0, 0], visibleSolids(mesh)));
+  world.attachVessel(id, worker);
+  const grasp = new GraspContacts(world);
+  grasp.update(new Map(), new Map([[id, worker]]), new KitchenCadFleet());
+  const rest = kitchenLocalPoseFromThreeMatrix(mesh.matrixWorld);
+  const cup = mesh.getObjectByName("pour_target")!.getWorldPosition(new Vector3());
+  function cupAt(x: number): RigidPose {
+    return {p: [rest.p[0] + center.x - cup.x + x, rest.p[1] + center.y + cup.z, rest.p[2] + center.z - cup.y], q: rest.q};
+  }
+  const from = cupAt(-0.65);
+  const sweep = (a: RigidPose, b: RigidPose) =>
+    world.resolve([{...body, carried: {[id]: {from: a, to: b}}}]).agents.get(worker)!;
+  const inward = sweep(from, cupAt(0));
+  expect(inward.fraction).toBeGreaterThan(0);
+  expect(inward.fraction).toBeLessThan(1);
+  const strike = inward.contacts.find(c => c.a.agent === id && c.b.agent === worker && c.b.link === "torso_upper");
+  expect(strike).toBeDefined();
+  const closest = world.gapsBetween({agent: worker, link: "torso_upper"}, {agent: id}, .05);
+  const clearance = Math.min(...closest.map(g => g.gap_m));
+  expect(clearance).toBeCloseTo(strike!.gap_m, 6);
+  expect(clearance).toBeGreaterThanOrEqual(-1e-6);
+  expect(clearance).toBeLessThan(2 * world.skin);
+  expect(sweep(inward.carried[id]!, from).fraction).toBe(1);
+});
+
 for (
   const [preset, displaced, hz = 30] of [["p50", null], ["p95", null], ["p50", null, 32], ["p95", null, 32], ["p50", "ladle"], ["p50", "kettle"],
-    ["p50", "parked lid"], ["p50", "airborne lid"], ["p95", "low left hand", 32]] as const
+    ["p50", "parked lid"], ["p50", "airborne lid"], ["p95", "low left hand", 32], ["p50", "turn with ladle"]] as const
 ) {
   const slidePan = displaced === "ladle" || displaced === "kettle";
-  const title = displaced === "low left hand"
+  const title = displaced === "turn with ladle"
+    ? "the cook turns with a full ladle and returns it clear of both forearms after serving the soup"
+    : displaced === "low left hand"
     ? "the P95 cannot reach the kettle through the parked bean knob at its former glove height"
     : displaced === "parked lid"
     ? "the cook probes and transfers the hot soup while the removable steel lid rests on a different counter"
@@ -293,6 +333,9 @@ for (
     const originalHotel = kitchenLocalPoseFromThreeMatrix(hotel.matrixWorld);
     const kettle = props.physical(b).find((p) => p.id === "stockpot-soup")!.mesh;
     const originalKettle = kitchenLocalPoseFromThreeMatrix(kettle.matrixWorld);
+    const originalLadle = kitchenLocalPoseFromThreeMatrix(
+      props.physical(b).find(p => p.id === "deep-stockpot-ladle")!.mesh.matrixWorld,
+    );
     const contacts = new ServiceContacts(
       kitchen,
       kitchenScene.createKitchenMovers(kitchen, manifest),
@@ -319,6 +362,9 @@ for (
     let kettleBlocked = 0, shelfUp = false, torsoStops = 0;
     let nearTraySamples = 0, closestTrayGapM = .10;
     let lowHandStops = 0;
+    const checkedLinks = ["torso_upper", "torso_lower"];
+    if (displaced === "turn with ladle") checkedLinks.push("forearm_L", "forearm_R");
+    let ladleHeldTicks = 0, ladleLoadedTicks = 0, closestLadleBodyM = Infinity, loadedTurnRad = 0;
     let previous = transfer.snapshot();
     for (let tick = 0; tick < 26000; tick++) {
       if (moveReceiver) {
@@ -379,7 +425,8 @@ for (
           seq: ++seq,
           ...(seq === 1 ? { at: { x: x - 0.70 * dx, y: y - 0.70 * dy, yaw: d.yaw } } : {}),
           goal: { x, y, yaw: d.yaw },
-          walk_facing_rad: d.yaw,
+          walk_facing_rad: displaced === "turn with ladle" && ["cross", "back-range"].includes(plan.key.split("/")[2]!)
+            ? undefined : d.yaw,
           activity: "prep",
           carry_hand: plan.held && !plan.leftTarget ? "right" : "both",
           preserve_work_grip: plan.preserveGripDuringWalk,
@@ -418,6 +465,18 @@ for (
       if (carried) props.accept(plan.toolId, carried);
       crew.commitFraction(worker.id, result.fraction);
       const frame = crew.frames()[0]!, hand = frame.sockets.pinch_grip_R;
+      if (result.carried["deep-stockpot-ladle"]) {
+        ladleHeldTicks++;
+        if (previous.carriedKg > 0) {
+          ladleLoadedTicks++;
+          loadedTurnRad = Math.max(loadedTurnRad, Math.acos(Math.cos(frame.root.yaw - d.yaw)));
+        }
+        for (const link of checkedLinks) {
+          const gaps = contacts.world.gapsBetween({agent: worker.id, link}, {agent: "deep-stockpot-ladle"}, 1.5);
+          expect(gaps.length).toBeGreaterThan(0);
+          for (const g of gaps) closestLadleBodyM = Math.min(closestLadleBodyM, g.gap_m);
+        }
+      }
       if (!displaced && plan.leftTarget && kettleHandleApproach.has(plan.key.split("/")[1]!)) {
         const nearby = contacts.world.gapsBetween({agent: worker.id}, {fixture: "vessel:beans"}, .10);
         if (nearby.length) ++nearTraySamples;
@@ -522,6 +581,19 @@ for (
       ) break;
     }
     const r = transfer.snapshot();
+    if (!displaced || displaced === "turn with ladle") {
+      expect(ladleHeldTicks).toBeGreaterThan(ladleLoadedTicks);
+      expect(ladleLoadedTicks).toBeGreaterThan(0);
+      expect(closestLadleBodyM).toBeGreaterThanOrEqual(-1e-6);
+      const parked = props.physical(b).find(p => p.id === "deep-stockpot-ladle")!;
+      expect(parked.holder).toBeNull();
+      const returned = kitchenLocalPoseFromThreeMatrix(parked.mesh.matrixWorld);
+      expect(Math.hypot(...returned.p.map((v, i) => v - originalLadle.p[i]!))).toBeLessThan(0.006);
+      if (displaced === "turn with ladle") {
+        expect(loadedTurnRad).toBeGreaterThan(1.4);
+        expect(r.spilledKg).toBe(0);
+      }
+    }
     if (displaced === "low left hand") {
       expect(lowHandStops).toBe(16);
       expect(r.depositedKg).toBeGreaterThan(1.6);

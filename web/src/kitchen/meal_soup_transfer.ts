@@ -438,19 +438,17 @@ export class SoupPanTransfer {
     }
     if (step === "rack-high") return park.addScaledVector(up, 0.14);
     if (step === "unseat") return park.addScaledVector(up, 0.28).addScaledVector(this.forward, -0.19);
-    if (["back", "rack-aisle", "leave-rack", "aisle", "apron"].includes(step)) {
-      const hand = this.stance(step).addScaledVector(this.forward, -0.13);
-      hand.y = mouth.y + 0.16;
-      return hand;
-    }
-    if (step === "at-range" || step === "raise") {
-      const hand = this.stance(step).addScaledVector(this.forward, -0.28);
-      hand.y = step === "at-range" ? mouth.y - 0.045 : high - 0.04;
-      return hand;
-    }
-    if (["fold-pan", "cross", "pan-apron", "fold-from-pan", "back-pan", "back-range"].includes(step)) {
-      const hand = this.stance(step).addScaledVector(this.forward, -0.28);
-      hand.y = mouth.y + (step === "pan-apron" || step === "fold-from-pan" ? 0.32 : 0.18);
+    if ([
+      "back", "rack-aisle", "leave-rack", "aisle", "apron", "at-range", "raise",
+      "fold-pan", "cross", "pan-apron", "fold-from-pan", "back-pan", "back-range",
+    ].includes(step)) {
+      // Keep the grip ahead of the chest. The steel cup hangs 30 cm below it
+      // and must clear the ingredient carriers before the cook crosses the line.
+      const hand = this.stance(step).addScaledVector(this.forward, -0.04).addScaledVector(this.along, -0.08);
+      if (["back", "rack-aisle", "leave-rack", "aisle"].includes(step)) hand.y = mouth.y + 0.16;
+      else if (step === "apron" || step === "at-range") hand.y = mouth.y + 0.42;
+      else if (step === "raise") hand.y = high - 0.04;
+      else hand.y = mouth.y + 0.34;
       return hand;
     }
     if (["grasp", "lift", "return", "reseat", "clear", "done"].includes(step)) {
@@ -563,16 +561,7 @@ export class SoupPanTransfer {
       stancePoint: this.stance(h.step),
       gesture: "touch" as const,
       held: held(h.step),
-      preserveGripDuringWalk: [
-        "fold-pan",
-        "cross",
-        "pan-apron",
-        "back-pan",
-        "back-range",
-        "unlevel",
-        "return",
-        "reseat",
-      ].includes(h.step),
+      preserveGripDuringWalk: held(h.step) && !parking(h.step),
       toolId: parking(h.step) ? "stove-ladle-soup" : id,
     };
   }
@@ -602,7 +591,12 @@ export class SoupPanTransfer {
     const holder = h && !parking(h.step) && held(h.step) ? h.worker : null;
     const p = proposals.find((s) => s.staff_id === holder);
     if (!p || !h) return [...rows, { id, mesh: this.ladle.tool.mesh, holder }];
-    const q = rotation(this.accepted).rotateTowards(this.orientation(h.step), 2.7 * p.dt_s);
+    // The grip turns with the cook. Apply the body's heading change before
+    // the wrist's own rotation, keeping gravity vertical through a corner.
+    const turn = new Quaternion().setFromAxisAngle(up, p.to.yaw - p.from.yaw);
+    const heading = new Quaternion().setFromAxisAngle(up, p.to.yaw - this.dock.yaw);
+    const q = rotation(this.accepted).premultiply(turn)
+      .rotateTowards(this.orientation(h.step).premultiply(heading), 2.7 * p.dt_s);
     const pinch = vec(p.sockets_to.pinch_grip_R).sub(gripLocal.clone().applyQuaternion(q));
     return [...rows, {
       id,

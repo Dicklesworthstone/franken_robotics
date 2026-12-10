@@ -240,7 +240,7 @@ export class GraspContacts {
       const enforced = requested && handles.length > 0 && hand.selectors.length > 0;
       const held = holders.get(prop) === worker;
       this.pairs.push({ worker, prop, hand, handles, enforced, held });
-      if (held && hand.kind === "staff" && isCookPinchTray(prop)) sweep.add(worker);
+      if (held && hand.kind === "staff" && (isCookPinchTray(prop) || prop === "deep-stockpot-ladle")) sweep.add(worker);
       if (enforced) {
         const key = ["give", worker, prop, hand.side ?? "", handles.join(",")].join("|");
         keep.add(key);

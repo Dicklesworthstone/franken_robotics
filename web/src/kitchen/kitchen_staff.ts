@@ -1093,6 +1093,8 @@ interface SimState {
 }
 
 interface KeptGrip {
+  /** Forward moment arm of the held load in the cook frame at its last dispatched measurement. */
+  loadAheadM?: number;
   L: {socket: StaffSocket; at: Vec3};
   R: {socket: StaffSocket; at: Vec3};
   wrist: {L: number; R: number};
@@ -1175,7 +1177,7 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
       carry: {load: d.load ?? null, hand},
       carriedMass: d.load?.mass_kg ?? 0,
       carryAhead: hand === 'right' && d.load?.side_grip ? k.R.at[1] + d.load.side_grip.center_from_pinch_m :
-        d.load?.center_m ? worldToCookLocal(root, d.load.center_m)[1] :
+        k.loadAheadM !== undefined ? k.loadAheadM :
         hand === 'right' ? k.R.at[1] + 0.5 * depth : 0.5 * (k.L.at[1] + k.R.at[1]),
     };
   }
@@ -2171,6 +2173,9 @@ export class KitchenStaffCrew {
           R: {socket: sm.handSocket.R, at: at(sm.handSocket.R)},
           wrist: {...sm.wrist},
         };
+      }
+      if (existing.state.kept) {
+        existing.state.kept.loadAheadM = cmd.load?.center_m ? worldToCookLocal(existing.state.root, cmd.load.center_m)[1] : undefined;
       }
       existing.dispatch = cmd;
       existing.waypoints = [...(cmd.via ?? []), cmd.goal];

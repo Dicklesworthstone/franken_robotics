@@ -2187,7 +2187,10 @@ export class MealWorkcell {
           const loadedReach = cook && (pour || boardSetdown || assignment?.station === "dish-return") && produceCarry?.side_grip
             ? Math.max(produceCarry.side_grip.pinch_ahead_m, worldToCookLocal(cook.root, cook.sockets.pinch_grip_R)[1])
             : undefined;
-          aim.copy(pointWorld).addScaledVector(n, loadedReach ?? (carton ? 0.055 : worker.role === "arm-dog" ? 0.44 : 0.20));
+          // Keep the loaded soup hotel's leading rim in front of the chest while raising it for set-down.
+          const apronReach = soupSetdown && cook ? Math.max(0.20, worldToCookLocal(cook.root, cook.sockets.pinch_grip_R)[1])
+            : carton ? 0.055 : worker.role === "arm-dog" ? 0.44 : 0.20;
+          aim.copy(pointWorld).addScaledVector(n, loadedReach ?? apronReach);
           const applianceDelivery = worker.role === "cook" && assignment?.phase === "deliver" &&
             (assignment.station === "soup" || assignment.station === "pasta" ||
               assignment.station === "combi" || assignment.station === "warmer" || assignment.station === "dish-return" ||

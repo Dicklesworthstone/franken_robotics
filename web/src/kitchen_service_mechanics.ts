@@ -918,8 +918,13 @@ for (const trip of trips) {
   if (trip.food === "soup") {
     assert(maxSoupGripErrorM <= 0.015, "An accepted hand left its physical flange before the pan was seated");
     assert(minSoupFreeboardKg !== undefined && minSoupFreeboardKg >= 0, "Stock overtopped the flanges during the hot carry");
+    if (!carrier) {
+      const carried = staffBalance.get(trip.carrier)?.heldProps[trip.pan];
+      assert(carried?.closest && carried.heldTicks > 30, "Measure the loaded soup pan against the cook throughout its carry");
+      assert.equal(carried.overlappingTicks, 0, "The loaded soup pan must clear the cook's torso");
+    }
+    assert.equal(final.carriedSoupSpilledKg, 0, "Hot soup spilled on the route to service");
   }
-  if (trip.food === "soup") assert.equal(final.carriedSoupSpilledKg, 0, "Hot soup spilled on the route to service");
   assert(!final.releases.some(release => release.object === trip.pan), trip.pan + " must be clear of the carrier on the serving shelf");
   assert(trip.support && trip.support.normalZ > 0.88 && Math.abs(trip.support.gapM) <= 0.002,
     trip.pan + " must be released onto the assigned steel worktop");

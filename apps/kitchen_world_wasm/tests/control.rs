@@ -636,7 +636,6 @@ fn pan_scene(walk_with_it: bool) {
     assert!(pan[2] > 0.8, "pan dropped to {}", pan[2]);
 }
 
-#[test]
 /// Profiling only (`--ignored`): the three robots walking curves for `BENCH_S` seconds (default 20), timed in the
 /// controllers' and the world's parts, for a sampler to attribute.
 #[test]

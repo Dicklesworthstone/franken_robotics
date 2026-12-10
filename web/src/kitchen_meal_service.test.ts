@@ -820,6 +820,26 @@ test("a nearby free carrier takes the drained hotel while the cook stays on the 
   }
 });
 
+test("a cook clearing a loaded carrier can yield new work to a free cook and remains a fallback", () => {
+  for (const [nearClearing, farAvailable, farClearing, expected] of [
+    [true, true, false, "far"],
+    [true, false, false, "near"],
+    [true, true, true, "near"],
+    [false, true, false, "near"],
+  ] as const) {
+    const batch = new KitchenMealService(stations, measured, "hybrid", "minestrone", "pass");
+    const [x, y] = stations.pass.approach;
+    const crew: MealWorker[] = [
+      { id: "near", role: "cook", position: [x, y], clearingLoadedCarrier: nearClearing },
+      { id: "far", role: "cook", position: [x + 5, y + 5], clearingLoadedCarrier: farClearing, available: farAvailable },
+      { id: "optimus", role: "humanoid", archetype: "optimus", tool: "pinch", position: [x, y] },
+    ];
+    batch.advance(1 / 30, crew, "measured");
+    expect([...batch.assignments.values()].map(a => [a.id, a.worker])).toEqual([["serve", expected]]);
+    expect(batch.portionsServed("soup")).toBe(0);
+  }
+});
+
 test("only a ready carrier with its own measured support can leave the hot pasta on the pass", () => {
   const batch = new KitchenMealService(stations, measured, "hybrid", "minestrone", "pass");
   const pan = batch.lots["pasta-pan"];

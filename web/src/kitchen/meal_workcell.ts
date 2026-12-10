@@ -454,10 +454,18 @@ export class MealWorkcell {
       return a.phase !== "collect" || !cargo ||
         this.contacts.canCollect(a.station, this.props.cargo.get(cargo));
     };
+    const clearingCarrier = (id: string) => {
+      const plan = this.traffic?.current(id);
+      if (!plan?.waitFor || !this.batch ||
+          (plan.state !== "hold" && plan.state !== "yield" && plan.state !== "make-way")) return false;
+      const peer = this.batch.assignments.get(plan.waitFor), cargo = peer && this.batch.cargo(peer.id);
+      return Boolean(cargo && this.batch.lots[cargo].holder === plan.waitFor);
+    };
     const workers: MealWorker[] = this.people.map((f) => ({
       id: f.staff_id,
       role: "cook",
       available: !this.releasing.has(f.staff_id),
+      clearingLoadedCarrier: clearingCarrier(f.staff_id),
       position: [f.root.x, f.root.y],
       atDock: () => reached(f.staff_id, [f.root.x, f.root.y]),
       handReady: (a) => canAct(f.staff_id, a),

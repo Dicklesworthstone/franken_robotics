@@ -107,6 +107,8 @@ export interface MealWorker {
   archetype?: string;
   /** A worker retracting a hand from the last task still occupies its station. */
   available?: boolean;
+  /** The cook is making room for a neighbour who is carrying a meal lot. */
+  clearingLoadedCarrier?: boolean;
   position: FloorPoint;
   /** Live workcells require the accepted hand to reach the object or workstation. */
   handReady?: (assignment: MealAssignment) => boolean;
@@ -1206,8 +1208,10 @@ export class KitchenMealService {
         return walk +
           (w.role === "cook" && (job.role !== "chef" || id === "soup-water") && !adjacent ? 18 : 0);
       };
-      free.sort((a, b) => cost(a) - cost(b) || a.id.localeCompare(b.id));
-      const worker = free[0];
+      const clearCook = free.some(w => w.role === "cook" && !w.clearingLoadedCarrier);
+      const candidates = clearCook ? free.filter(w => !w.clearingLoadedCarrier) : free;
+      candidates.sort((a, b) => cost(a) - cost(b) || a.id.localeCompare(b.id));
+      const worker = candidates[0];
       if (!worker) continue;
       this.waitingSince.delete(id);
       this.assignments.set(worker.id, {

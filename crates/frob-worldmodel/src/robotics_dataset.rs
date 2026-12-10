@@ -602,10 +602,10 @@ pub fn build_robotics_training_window(
             ),
         });
     }
-    if !dt_s.is_finite() || dt_s <= 0.0 {
+    if dt_s <= 0.0 || !(dt_s * BADAS_FUTURE_HORIZON_STEPS as f64).is_finite() {
         return Err(WorldModelError::InvalidArgument {
             field: "dt_s".to_owned(),
-            detail: format!("dt_s must be finite and > 0, got {dt_s}"),
+            detail: format!("dt_s must give a finite positive future horizon, got {dt_s}"),
         });
     }
     let required_end = anchor_idx
@@ -624,14 +624,25 @@ pub fn build_robotics_training_window(
         });
     }
 
+    // Early windows repeat the first pose for padding. Only actual samples consume clock ticks.
+    let first = anchor_idx.saturating_sub(BADAS_PAST_POSE_STEPS - 1);
+    for pair in trajectory[first..=required_end].windows(2) {
+        let (before, after) = (pair[0].t_s, pair[1].t_s);
+        let elapsed = after - before;
+        // Allow timestamp rounding at a large clock origin, while still resolving this cadence.
+        let roundoff = 4.0 * f64::EPSILON * before.abs().max(after.abs()).max(dt_s);
+        let tolerance = roundoff.min(dt_s * 0.001);
+        if !elapsed.is_finite() || elapsed <= 0.0 || (elapsed - dt_s).abs() > tolerance {
+            return Err(WorldModelError::InvalidArgument {
+                field: "trajectory".to_owned(),
+                detail: format!(
+                    "expected samples {dt_s} s apart, got timestamps {before} and {after}"
+                ),
+            });
+        }
+    }
     let past_pose_20x7 = build_past_pose_20x7(trajectory, anchor_idx)?;
     let anchor = &trajectory[anchor_idx];
-    if !anchor.t_s.is_finite() {
-        return Err(WorldModelError::InvalidArgument {
-            field: "trajectory".to_owned(),
-            detail: "non-finite anchor timestamp".to_owned(),
-        });
-    }
     let (sy0, cy0) = anchor.rpy_rad[2].sin_cos();
     let sensor_speed_mps = anchor.vel_body_mps[0].hypot(anchor.vel_body_mps[1]);
     if !sensor_speed_mps.is_finite() {
@@ -1166,6 +1177,59 @@ pub fn generate_counterfactual_hazard_pair(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn training_window_uses_only_contiguous_measured_history_and_future() {
+        let dt = 0.1;
+        let rig =
+            CameraRigExtrinsics::default_rigs_for_archetype("tug", RobotArchetype::AckermannTug)[0]
+                .clone();
+        let original: Vec<_> = (0..90)
+            .map(|i| TrajectorySampleWorld {
+                t_s: 1_700_000_000.0 + f64::from(i) * dt,
+                pos_m: [f64::from(i) * dt, 0.0, 0.0],
+                rpy_rad: [0.0; 3],
+                vel_body_mps: [1.0, 0.0, 0.0],
+                omega_body_rps: [0.0; 3],
+                clearance_m: if i == 29 { -0.01 } else { 1.0 },
+                ttc_s: None,
+                nearest_hazard_id: None,
+                nearest_hazard_kind: "none".to_owned(),
+            })
+            .collect();
+        let build = |trace: &[TrajectorySampleWorld], anchor| {
+            build_robotics_training_window(
+                "clip",
+                "pair",
+                "standalone",
+                rig.clone(),
+                trace,
+                anchor,
+                dt,
+                vec![],
+            )
+        };
+        let mut valid = original.clone();
+        valid[0].t_s = f64::NAN; // Outside the 20 poses leading to anchor 24.
+        valid[89].t_s = f64::INFINITY; // After the last future sample (88).
+        let result = build(&valid, 24).expect("regular epoch-based clock");
+        assert_eq!(result.safety_horizon.time_to_first_collision_s, Some(0.5));
+        assert!(build(&original, 0).is_ok(), "early history uses padding");
+        for (index, wrong) in [
+            (5, f64::NAN),
+            (23, original[22].t_s),
+            (29, original[28].t_s),
+            (29, original[30].t_s),
+            (88, f64::INFINITY),
+            (80, original[80].t_s + 0.001),
+        ] {
+            let mut bad = original.clone();
+            bad[index].t_s = wrong;
+            assert!(
+                matches!(build(&bad, 24), Err(WorldModelError::InvalidArgument { field, .. }) if field == "trajectory")
+            );
+        }
+    }
 
     fn sample_world(
         t_s: f64,

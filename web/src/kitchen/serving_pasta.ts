@@ -273,7 +273,8 @@ export class ServingPasta {
       const under = new Vector3(), closest = new Vector3();
       for (let i = 0; i < facets; i++) {
         const angle = ordinal % 5 * sector + i * 2 * Math.PI / facets;
-        const path = new Line3(edge(angle), edge(angle + sector));
+        // Sweep across the receiving bowl so pasta can settle in its open centre.
+        const path = new Line3(edge(angle), edge(angle + Math.PI));
         let peak = 0, fill = 0;
         for (const food of deposited) {
           under.set(food.x, 0, food.z);

@@ -233,7 +233,8 @@ export class MealWorkcell {
   private claimedTarget = new Map<string, Vector3>();
   private handStages = new Map<
     string,
-    { key: string; step: number; implement?: string; closing?: boolean; leftApproach?: Vector3; shellRolls?: number }
+    { key: string; step: number; implement?: string; closing?: boolean; leftApproach?: Vector3; shellRolls?: number;
+      ladleStance?: FloorPoint }
   >();
   private staffAprons = new Map<string, {
     task: string; at: FloorPoint; facing: number; aligned: boolean; emptyHandExit?: {x: number; y: number; yaw: number};
@@ -1753,8 +1754,19 @@ export class MealWorkcell {
       stage = { key: taskKey, implement: tool?.toolId, step: continuingTool || pour && atSameVessel ? 2 : 0 };
       this.handStages.set(worker.id, stage);
     }
+    // If the back of the held ladle reaches the cook's chest, make room for the
+    // same scoop by stepping back half a hand. The original hand target and all
+    // swept contacts still govern the utensil. Keep this stance for this stroke.
+    if (cook && tool?.held && tool.key.startsWith("service-ladle/scoop/") && !stage.ladleStance &&
+      this.contacts.last?.contacts.some(({a, b, compliant}) => !compliant && (
+        a.agent === tool.toolId && b.agent === worker.id && b.link === "torso_upper" ||
+        b.agent === tool.toolId && a.agent === worker.id && a.link === "torso_upper"))) {
+      const back = this.crew.rig(cook.preset).profile.hand / 2;
+      const stand: FloorPoint = [cook.root.x - back * Math.cos(cook.root.yaw), cook.root.y - back * Math.sin(cook.root.yaw)];
+      if (this.walkMap.clear(worker.position, stand)) stage.ladleStance = stand;
+    }
     const routeKey = [taskKey, placing || loadMotion?.placingOnPass ? "place" : "route", stage.step].join("/") + (trafficApron ? "/apron" : "");
-    const key = routeKey + "/" + (this.traffic?.revision(worker.id) ?? 0);
+    const key = routeKey + "/" + (this.traffic?.revision(worker.id) ?? 0) + (stage.ladleStance ? "/ladle-clear" : "");
     // Keep the accepted intermediate foot target until the cook has reached it.
     if (this.routes.get(worker.id) === key + "/side-step" && priorDock &&
       Math.hypot(worker.position[0] - priorDock[0], worker.position[1] - priorDock[1]) > .04) return;
@@ -1903,6 +1915,7 @@ export class MealWorkcell {
         point = priorDock;
       }
     }
+    if (stage.ladleStance) point = stage.ladleStance;
     let approachFacing: number | undefined = cook && assignment?.id === "broccoli-hold" &&
       loadMotion?.warmerApproach?.steps.length === 0 ? dockYaw : undefined;
     const liftServiceLadle = tool?.key.startsWith("service-ladle/pickup/");

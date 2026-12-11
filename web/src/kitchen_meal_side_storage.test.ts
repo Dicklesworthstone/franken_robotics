@@ -208,7 +208,7 @@ test("the loaded Optimus takes the north end of the scale before turning toward 
     undefined, "side-dressing", true)).toEqual([goal]);
 });
 
-async function startColdStores(mode: "human" | "hybrid") {
+async function startColdStores(mode: "human" | "hybrid" | "prep-relief-supply") {
   expect(await initKitchenWasm()).toBeTruthy();
   const b = new KitchenMealService(stations, lab, mode, "soup-and-broccoli", "storage");
   if (mode === "human") {
@@ -605,6 +605,109 @@ test("the empty dog clears a cook's shoe before crossing the warmer, and the coo
 
 const idleColdInput = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0,
   steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
+
+for (const obstructed of [false, true]) test(obstructed
+  ? "a trolley across the oven route stops the P95's frozen GN"
+  : "the P95 seats the frozen GN on the oven rails and clears its closing door", async () => {
+  const { b, cell, controller, props, contacts } = await startColdStores("prep-relief-supply");
+  const id = "chef-line", cargo = "broccoli-stock", rail = "temporary trolley rail";
+  // The normal storage shift had finished the bean charge and clocked out the prep cook.
+  // Keep the packed GN at its original freezer seat and use the occupied aisle from that shift.
+  for (const job of ["board-setup", "base", "water", "produce", "beans", "dry", "wash", "board",
+    "soup-water", "knife", "load-veg", "return-veg-tray", "pasta-in", "drain", "pasta-pass", "broth", "beans-in"] as const) {
+    b.completed.add(job);
+  }
+  b.elapsedS = 3661.6;
+  b.prepClockOut = { atS: 534.166667, position: [7.34, .406] };
+  const crew = new KitchenStaffCrew(staff);
+  const start = { x: 13.9535825, y: 7.7950423, yaw: 0 };
+  crew.dispatch({ staff_id: id, preset: "p95", seq: 1, at: start, goal: start, activity: "walk" });
+  cell["crew"] = crew;
+  cell["people"] = crew.frames();
+  for (const [peer, x, y, yaw] of [
+    ["optimus-01", 5.287420637, 2.474847854, -3.14150346],
+    ["quad-arm-01", 7.162843787, 1.528186283, 3.105271785],
+  ] as const) {
+    const robot = controller.robots.find(r => r.id === peer)!;
+    robot.pose.t = [x, y, 0];
+    robot.yaw_rad = yaw;
+    robot.pose.q = [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)];
+    cell["waiting"].set(peer, [x, y]);
+  }
+  b.assignments.set(id, { id: cargo, phase: "collect", worker: id, station: "freezer", progress: 0 });
+  b.assignments.set("optimus-01", { id: "lemon-wash", phase: "collect", worker: "optimus-01", station: "cooler", progress: 0 });
+  if (obstructed) contacts.world.addFixture(rail, [{ shape: { kind: "box", c: [11.1, 9.28, 1.23], half: [.02, .36, .10] } }]);
+  const pan = props.cargo.get(cargo)!;
+  const origin = pan.getWorldPosition(new Vector3()), at = new Vector3();
+  let packet = controller.snapshot(), openAtPickup = false, travelM = 0, heldTicks = 0, stoppedTicks = 0;
+  const cook = cell["workers"](packet).find(worker => worker.id === id)!;
+  expect(cell["routeAroundCrew"](cook, [], true)).toEqual([]);
+  let shelfContacts = 0, satOnRail = false, minTrolleyGapM = Infinity;
+  for (let tick = 0; tick < 85 * 30; tick++) {
+    cell.beforeStep(1 / 30, packet);
+    packet = controller.step(1 / 30, idleColdInput);
+    cell.afterStep(packet);
+    if (b.lots[cargo].holder === id) {
+      if (heldTicks === 0) openAtPickup = contacts.canCollect("freezer", pan);
+      heldTicks++;
+      travelM = Math.max(travelM, origin.distanceTo(pan.getWorldPosition(at)));
+      const accepted = contacts.last!.agents.get(id)!;
+      for (const hit of accepted.contacts) {
+        if (hit.a.agent !== cargo) continue;
+        if (hit.b.fixture === "fx_shelving_pack_1") shelfContacts++;
+        if (hit.b.node === "combi pan support rail" && hit.normal[2] > .9) satOnRail = true;
+        if (hit.b.fixture === rail && accepted.fraction < .001) {
+          stoppedTicks++;
+          minTrolleyGapM = Math.min(minTrolleyGapM, hit.gap_m);
+        }
+      }
+    }
+    if (stoppedTicks >= 30 || b.completed.has(cargo) && contacts.applianceHeat().steamOn) break;
+  }
+  expect(openAtPickup).toBe(true);
+  expect(heldTicks).toBeGreaterThan(30);
+  expect(shelfContacts).toBe(0);
+  if (obstructed) {
+    expect(stoppedTicks).toBeGreaterThanOrEqual(30);
+    expect(minTrolleyGapM).toBeGreaterThanOrEqual(-1e-6);
+    expect(b.lots[cargo].holder).toBe(id);
+    expect(b.completed.has(cargo)).toBe(false);
+  } else {
+    expect(travelM).toBeGreaterThan(10);
+    expect(satOnRail).toBe(true);
+    expect(b.history.find(h => h.id === cargo)?.worker).toBe(id);
+    expect(b.lots[cargo].holder).toBeNull();
+    expect(contacts.applianceHeat().steamOn).toBe(true);
+  }
+}, 160_000);
+
+test("the recorded loaded turn into the packing shelf still stops the pan", async () => {
+  const { contacts, props } = await startColdStores("human");
+  const id = "chef-line", cargo = "broccoli-stock", shelf = "fx_shelving_pack_1";
+  const geometry = contacts.world.fixtureSolids(shelf);
+  const world = new SpatialContactWorld({ skin_m: .0015, slideIterations: 0 });
+  world.addFixture(shelf, geometry.map(s => ({ shape: s.solid, node: s.node })));
+  world.registerAgent({ id, kind: "human", links: [] });
+  world.registerAgent(vesselAgentDef(cargo, [0, 0, 0], props.cargo.get(cargo)!.userData.contactShapes));
+  const root = planarPose(9.4964635883, 3.0878014127, .1505857542);
+  // Captured P95 proposal from the normal raw shift at the packing shelf corner.
+  const motion: LinkMotion = {
+    from: { p: [10.04394102027, 3.03796324221, 1.22832], q: [0, 0, -.07522175785, -.99716683015] },
+    to: { p: [10.04570717726, 3.13848648797, 1.22832], q: [0, 0, -.14148321710, -.98994065442] },
+  };
+  world.setAgentPose(id, root);
+  world.attachVessel(cargo, id);
+  const attempt = (to: RigidPose) => {
+    world.setAgentPose(cargo, motion.from);
+    return world.resolve([{ id, root: { from: root, to: root }, links: {}, carried: { [cargo]: { from: motion.from, to } } }]).agents.get(id)!;
+  };
+  const blocked = attempt(motion.to);
+  const contact = blocked.contacts.find(c => c.a.agent === cargo && c.b.fixture === shelf);
+  expect(blocked.fraction).toBe(0);
+  expect(contact?.gap_m).toBeCloseTo(.000716365, 6);
+  const [x, y, z] = motion.from.p;
+  expect(attempt({ p: [x - .05, y, z], q: motion.from.q }).fraction).toBe(1);
+});
 
 test("the P50 cook withdraws the actual lemon caddy past his left fingertips and delivers it to the sink", async () => {
   const { b, cell, controller, props, contacts } = await startColdStores("human");

@@ -690,7 +690,7 @@ export class MealWorkcell {
     };
   }
   /** Dispatch knows the shared crew poses and parking spaces. Leave other bodies room to finish their steps. */
-  private routeAroundCrew(worker: MealWorker, route: FloorPoint[]) {
+  private routeAroundCrew(worker: MealWorker, route: FloorPoint[], detourToGoal = false) {
     const blocks: KitchenAabb[] = [];
     const add = (id: string, x: number, y: number, dx: number, dy: number) => {
       if (id !== worker.id) blocks.push({ id, min_m: [x - dx, y - dy, 0], max_m: [x + dx, y + dy, 2] });
@@ -761,7 +761,11 @@ export class MealWorkcell {
     const result: FloorPoint[] = [];
     // A waypoint from the static map may lie inside a colleague's new footprint.
     // Route past that waypoint to the next free one instead of steering right back into it.
-    const stops = route.filter((next, i) => i === route.length - 1 || peers.clear(next, next));
+    // The combi's gate is a physical constraint. The grid cells leading to it are
+    // not stops. After a peer forces a detour, returning to a superseded cell can
+    // turn the full pan back into the packing shelf in a straight, narrow aisle.
+    const stops = detourToGoal ? [route[route.length - 1]!] :
+      route.filter((next, i) => i === route.length - 1 || peers.clear(next, next));
     for (const next of stops) {
       if (wide.clear(start, next)) result.push(next);
       else {
@@ -1350,11 +1354,13 @@ export class MealWorkcell {
     const egress = corridor && this.walkMap.clear(worker.position, corridor[0]) &&
       this.walkMap.clear(corridor[0], corridor[1]) ? corridor : undefined;
     const passBody = release.station === "pass" && worker.archetype ? ARCHETYPE_CATALOG[worker.archetype] : undefined;
-    const cookAtCabinet = worker.role === "cook" && release.station === "warmer"
-      ? this.people.find(person => person.staff_id === worker.id) : undefined;
-    const leaf = cookAtCabinet && this.options.scene.getObjectByName("fx_holding_cab_1_door");
-    const beyondLeaf = cookAtCabinet && leaf &&
-      clearCabinetDoor(leaf, worker.position, this.stations.warmer.yaw, staffFootprint(cookAtCabinet));
+    const cook = worker.role === "cook" ? this.people.find(person => person.staff_id === worker.id) : undefined;
+    const leavingCombi = cook?.preset === "p95" && release.station === "combi" && release.object === "broccoli-stock";
+    const leaf = cook && (release.station === "warmer" || leavingCombi) &&
+      this.options.scene.getObjectByName(leavingCombi ? "fx_combi_rollin_1_cavity_door" : "fx_holding_cab_1_door");
+    // The oven faces a narrow aisle. Step south of its hinge sweep before the glass closes on the torso.
+    const beyondLeaf = cook && leaf && clearCabinetDoor(leaf, worker.position,
+      leavingCombi ? release.yaw + Math.PI / 2 : this.stations.warmer.yaw, staffFootprint(cook));
     const cabinetExit = beyondLeaf &&
       Math.hypot(beyondLeaf[0] - worker.position[0], beyondLeaf[1] - worker.position[1]) <= STAFF_FACING_WALK_MAX_M &&
       this.walkMap.clear(worker.position, beyondLeaf) ? beyondLeaf : undefined;
@@ -2016,7 +2022,8 @@ export class MealWorkcell {
       }
     }
     const aroundCrew = (from: FloorPoint, to: FloorPoint) =>
-      this.routeAroundCrew({ ...worker, position: from }, this.path(from, to, worker));
+      this.routeAroundCrew({ ...worker, position: from }, this.path(from, to, worker),
+        cook?.preset === "p95" && ovenCargo === "broccoli-stock");
     const toLadle = cook && liftServiceLadle ? this.passAisles?.rackRoute(worker.position, point) : undefined;
     const hotPan = assignment?.id === "broccoli-hold" && b.lots["side-pan"].holder === worker.id;
     const fittedPan = hotPan && this.props.cargo.get("side-pan");
@@ -2297,7 +2304,8 @@ export class MealWorkcell {
           ? "touch"
           : tool?.gesture ?? gestures[assignment.id] ?? "touch",
         free_hand: !left && (assignment?.id === "knife" || rangeTool || assignment?.station === "cooler" ||
-          cargo === "side-dressing" || holding && assignment?.id === "produce") ? "tuck" : undefined,
+          cargo === "side-dressing" || holding && (assignment?.id === "produce" ||
+            cargo === "broccoli-stock" && cook?.preset === "p95")) ? "tuck" : undefined,
         carry_pinch_height_m: !needsBothHands && holding && !placing && approachFacing !== undefined && walkLength <= STAFF_FACING_WALK_MAX_M - 0.02
             ? transitPinch ?? holdingLift
             : undefined,

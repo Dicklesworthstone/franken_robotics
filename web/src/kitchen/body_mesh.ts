@@ -222,6 +222,7 @@ interface BuiltRobotVisual {
   posed: PosedLink[];
   workGrip: ReturnType<typeof buildWorkGrip>;
   selfContacts?: ContactPoint[];
+  fixtureContacts?: ContactPoint[];
   soles: ReturnType<typeof bindSoleContacts>;
   disposables: THREE.BufferGeometry[];
   meshReadySnapshot: boolean;
@@ -943,9 +944,13 @@ export class KitchenCadFleet {
   setWorkTarget(robotId: string, target: THREE.Vector3 | null, openingM = 0.024, dtSeconds = 1/60,
                 waistPitch?: number, options?: WorkGripOptions): boolean {
     const vis = this.visuals.get(robotId);
-    if (!vis?.workGrip || (!target && !vis.workGrip.active())) return false;
-    const reached = vis.workGrip.set(target, openingM, dtSeconds, waistPitch,
-      vis.selfContacts?.length ? {...options, selfContacts: vis.selfContacts} : options);
+    const hasFixture = Boolean(vis?.fixtureContacts?.length);
+    if (!vis?.workGrip || (!target && !vis.workGrip.active() && !(hasFixture && options?.returnToGait))) return false;
+    const withContacts = vis.selfContacts?.length || hasFixture
+      ? {...options, ...(vis.selfContacts?.length ? {selfContacts: vis.selfContacts} : {}),
+        ...(hasFixture ? {fixtureContacts: vis.fixtureContacts} : {})}
+      : options;
+    const reached = vis.workGrip.set(target, openingM, dtSeconds, waistPitch, withContacts);
     vis.rigidInstances.update();
     return reached;
   }
@@ -953,7 +958,9 @@ export class KitchenCadFleet {
   /** The next motor command can withdraw from the link contacts measured on this rig. */
   observeWorkContacts(robotId: string, contacts: ContactPoint[]) {
     const vis = this.visuals.get(robotId);
-    if (vis) vis.selfContacts = contacts.filter(c => c.a.agent === robotId && c.b.agent === robotId);
+    if (!vis) return;
+    vis.selfContacts = contacts.filter(c => c.a.agent === robotId && c.b.agent === robotId);
+    vis.fixtureContacts = contacts.filter(c => !c.compliant && c.a.agent === robotId && Boolean(c.b.fixture?.startsWith("fx_")));
   }
 
   workToolKind(robotId: string) {

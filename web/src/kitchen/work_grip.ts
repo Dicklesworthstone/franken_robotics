@@ -20,6 +20,8 @@ export interface WorkGripOptions {
   attitude?: Quaternion;
   /** Measured contacts between two links of this robot at the last accepted step. */
   selfContacts?: readonly ContactPoint[];
+  /** Measured rigid fixture contacts on links of this robot at the last accepted step. */
+  fixtureContacts?: readonly ContactPoint[];
   /** Surface-normal travel requested at the accepted shell and two linings of an unloaded pinch. */
   seatContacts?: readonly [SurfaceStep, SurfaceStep, SurfaceStep];
 }
@@ -295,7 +297,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     return { arm, contact, pinchDrives, all: [...arm, ...contact.drives] };
   });
   const rig = Symbol();
-  let hand = hands[0]!, activeMask = 0;
+  let hand = hands[0]!, activeMask = 0, freeClearMask = 0;
   let carryAttitude: Quaternion | undefined;
   const rootAttitude = new Quaternion(), targetAttitude = new Quaternion();
   /**
@@ -304,27 +306,86 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
    */
   let letGo: { centre: Vector3; across: Vector3 } | null = null;
   const held = (i: number) => (activeMask & (1 << i)) !== 0;
+  const below = (link: Object3D, joint: Object3D) => {
+    for (let p: Object3D | null = link; p; p = p.parent) if (p === joint) return 1;
+    return 0;
+  };
   const redraw = () => {
     if (trunk && activeMask) apply(trunk, trunk.angle);
     hands.forEach((h, i) => { if (held(i)) for (const d of h.all) apply(d, d.angle); });
   };
-  const reset = (seconds: number) => {
-    let moving = false;
-    const returnDrive = (d: Drive) => {
-      const target = motorAngle(d, d.gait);
-      if (Math.abs(d.angle - target) > d.speed * seconds) {
-        slew(d, target, seconds);
-        moving = true;
-      } else {
-        d.posed.node.quaternion.copy(d.gait);
-        d.angle = target;
-      }
-    };
-    if (trunk && activeMask) returnDrive(trunk);
-    hands.forEach((h, i) => { if (held(i)) h.all.forEach(returnDrive); });
-    if (!moving) activeMask = 0;
+  const returnDrive = (d: Drive, seconds: number) => {
+    const target = motorAngle(d, d.gait);
+    if (Math.abs(d.angle - target) > d.speed * seconds) {
+      slew(d, target, seconds);
+      return true;
+    }
+    d.posed.node.quaternion.copy(d.gait);
+    d.angle = target;
+    return false;
+  };
+  const reset = (seconds: number, keepMask = 0) => {
+    let nextMask = keepMask;
+    let trunkMoving = false;
+    if (trunk && activeMask) trunkMoving = returnDrive(trunk, seconds);
+    hands.forEach((h, i) => {
+      if (!held(i) || (keepMask & (1 << i))) return;
+      let moving = false;
+      for (const d of h.all) if (returnDrive(d, seconds)) moving = true;
+      if (moving) nextMask |= 1 << i;
+    });
+    if (trunkMoving && !nextMask) nextMask = activeMask;
+    activeMask = nextMask;
+    freeClearMask = keepMask | (freeClearMask & nextMask);
     letGo = null;
     carryAttitude = undefined;
+  };
+  /** Pull any non-working hand off a rigid fixture contact along its outward normal using the arm Jacobian. */
+  const clearFreeHands = (excludeIdx: number | null, fixtureContacts: readonly ContactPoint[] | undefined, step: number) => {
+    let freeMask = 0;
+    for (const [i, h] of hands.entries()) {
+      if (i === excludeIdx || !h.arm.length) continue;
+      const rootJoint = h.arm[0]!.posed.node;
+      const hits = fixtureContacts?.filter(c => {
+        if (c.compliant || !c.b.fixture?.startsWith("fx_")) return false;
+        const linkNode = nodes.get(c.a.link ?? "")?.node;
+        return Boolean(linkNode && below(linkNode, rootJoint));
+      });
+      if (hits?.length) {
+        for (const d of h.all) apply(d, d.angle);
+        const delta = h.arm.map(() => 0);
+        for (const contact of hits) {
+          const linkNode = nodes.get(contact.a.link ?? "")!.node;
+          const [nx, ny, nz] = contact.normal, normal = new Vector3(nx, nz, -ny);
+          const [x, y, z] = contact.point, point = new Vector3(x, z, -y);
+          const gradient = h.arm.map(drive => {
+            if (!below(linkNode, drive.posed.node)) return 0;
+            drive.posed.node.getWorldPosition(origin);
+            axis.copy(drive.axis).applyQuaternion(drive.posed.node.getWorldQuaternion(rotation));
+            return normal.dot(cross.crossVectors(axis, aim.subVectors(point, origin)));
+          });
+          const norm = gradient.reduce((sum, g) => sum + g * g, 0);
+          if (norm < 1e-12) continue;
+          const clearance = Math.max(0.008, 0.015 - contact.gap_m);
+          const gain = Math.max(0, (clearance - gradient.reduce((sum, g, k) => sum + g * delta[k]!, 0)) / norm);
+          for (const [k, drive] of h.arm.entries()) {
+            delta[k] = MathUtils.clamp(delta[k]! + gain * gradient[k]!,
+              Math.max(drive.low - drive.angle, -step * drive.speed),
+              Math.min(drive.high - drive.angle, step * drive.speed));
+          }
+        }
+        for (const [k, drive] of h.arm.entries()) {
+          drive.angle += delta[k]!;
+          apply(drive, drive.angle);
+        }
+        freeMask |= 1 << i;
+      } else if (excludeIdx !== null && held(i)) {
+        let moving = false;
+        for (const d of h.all) if (returnDrive(d, step)) moving = true;
+        if (moving) freeMask |= 1 << i;
+      }
+    }
+    return freeMask;
   };
   const meets = (target: Vector3, openingM: number, attitude?: Quaternion, barAxis?: Vector3) => {
     const gap = hand.contact.frame(end, attitude && toolOrientation, barAxis);
@@ -359,6 +420,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       const endHand = proposed?.hand ?? hands.indexOf(hand);
       hand = hands[fraction === 0 || !endMask ? prior.hand : endHand]!;
       activeMask = fraction === 0 ? prior.activeMask : fraction === 1 ? endMask : endMask | prior.activeMask;
+      freeClearMask &= activeMask;
       if (fraction === 0 || proposed) {
         const attitude = (fraction === 0 ? prior : proposed)?.carryAttitude;
         carryAttitude = attitude ? (carryAttitude ?? new Quaternion()).fromArray(attitude) : undefined;
@@ -393,7 +455,9 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     set(target: Vector3 | null, openingM: number, dt: number, waistPitch = neutralPitch, options?: WorkGripOptions) {
       if (!target) {
         if (options?.returnToGait && !(Number.isFinite(dt) && dt >= 0)) return false;
-        reset(options?.returnToGait ? Math.min(dt, .15) : Infinity);
+        const step = Number.isFinite(dt) && dt >= 0 ? Math.min(dt, .15) : 0;
+        const cleared = options?.returnToGait && step > 0 ? clearFreeHands(null, options?.fixtureContacts, step) : 0;
+        reset(options?.returnToGait ? step : Infinity, cleared);
         return false;
       }
       if (![target.x, target.y, target.z, openingM, dt, waistPitch].every(Number.isFinite) || openingM < 0 || dt < 0) return false;
@@ -401,12 +465,18 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       const positionToleranceM = options?.positionToleranceM ?? 0.002;
       if (!Number.isFinite(positionToleranceM) || positionToleranceM <= 0) return false;
       if (attitude && (!Number.isFinite(attitude.lengthSq()) || Math.abs(attitude.lengthSq() - 1) > 1e-6)) return false;
-      if (!activeMask && hands.length > 1) {
+      const workingMask = activeMask & ~freeClearMask;
+      if (!workingMask && hands.length > 1) {
         hand = hands.reduce((a, b) => a.arm[0]!.posed.node.getWorldPosition(origin).distanceToSquared(target) <=
           b.arm[0]!.posed.node.getWorldPosition(origin).distanceToSquared(target) ? a : b);
       }
+      const step = Math.min(dt, 0.15);
+      const activeIdx = hands.indexOf(hand);
+      const otherHeldMask = clearFreeHands(activeIdx, options?.fixtureContacts, step);
+      freeClearMask = otherHeldMask;
+      activeMask = (workingMask & (1 << activeIdx)) | otherHeldMask;
       if (hand.arm[0]!.posed.node.getWorldPosition(origin).distanceTo(target) > (dog ? 1.05 : kind === "g1" ? 0.57 : 0.75)) return false;
-      const carrying = precision === "carry" && activeMask !== 0;
+      const carrying = precision === "carry" && (workingMask & (1 << activeIdx)) !== 0;
       if (carrying) {
         root.getWorldQuaternion(rootAttitude);
         if (!carryAttitude) {
@@ -415,15 +485,10 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         }
         targetAttitude.multiplyQuaternions(rootAttitude, carryAttitude);
       } else carryAttitude = undefined;
-      const step = Math.min(dt, 0.15);
       if (options?.seatContacts?.length) {
         seatFingertips(hand.arm, options.seatContacts, step);
         return false;
       }
-      const below = (link: Object3D, joint: Object3D) => {
-        for (let p: Object3D | null = link; p; p = p.parent) if (p === joint) return 1;
-        return 0;
-      };
       // An elbow or wrist on its own hard stop can still move the pan using
       // the upstream arm. Re-solve the tool pose on those free motor axes.
       const held = new Set<Drive>();
@@ -476,7 +541,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
           apply(drive, drive.angle);
         }
       };
-      if (!carrying && activeMask && hand.contact.drives.length && hand.contact.frame(centre) < openingM - OPEN_FIRST_M) {
+      if (!carrying && workingMask && hand.contact.drives.length && hand.contact.frame(centre) < openingM - OPEN_FIRST_M) {
         // Let go before moving away. A grip asked to open wider first opens about what it holds, the waist held: the
         // arm follows the opening digits so that the grip centre keeps the place across the pads it had when the hand
         // began to open, and every pad leaves the handle. Along the pads the centre goes where the digits take it; the
@@ -510,7 +575,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         for (const d of hand.all) apply(d, d.angle);
         return false;
       }
-      activeMask = 1 << hands.indexOf(hand);
+      activeMask = (1 << activeIdx) | otherHeldMask;
       driveArm(desired);
       width.forEach((a,i) => slew(hand.contact.drives[i]!, a, step));
       return meets(target, openingM, attitude);

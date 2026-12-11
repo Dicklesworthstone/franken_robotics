@@ -292,9 +292,11 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined, 
         }
       }
       if (fixed && fixed.startsWith("fx_") && load && contactOwner(load) === self && !carriers.has(load) &&
-          !c.compliant && r.fraction < .98 && Math.abs(c.normal[2]) < .7 && c.toi < firstBodyFixtureToi) {
+          !c.compliant && r.fraction < .98 && c.toi < firstBodyFixtureToi) {
         const sign = fixedB ? 1 : -1, length = Math.hypot(c.normal[0], c.normal[1]);
-        if (length > 1e-9) {
+        // Side contacts (< 0.7 vertical) and slanted lower-frame/caster contacts (horizontal >= 0.25)
+        // both provide a clear horizontal escape direction away from the fixture.
+        if (length >= 0.25) {
           const link = fixedB ? c.a.link : c.b.link;
           const isArmOrHand = Boolean(link && !/^(foot|shin|thigh|toe)_/.test(link));
           const arm: "L" | "R" | undefined = isArmOrHand
@@ -728,7 +730,7 @@ export class MealTraffic {
       this.progress(t);
       const blocked = blockers.get(t.agent.id);
       const fixturePinned = Boolean(
-        !isProtected(t.agent) && t.agent.kind === "person" && !(t.agent.carrying_kg ?? 0) &&
+        !isProtected(t.agent) && (t.agent.kind === "person" || t.agent.activity === "crossing") && !(t.agent.carrying_kg ?? 0) &&
         blocked && blocked.fraction < .02 && !blocked.agents.length && blocked.bodyFixture &&
         t.plan.waitFor !== blocked.bodyFixture.id,
       );

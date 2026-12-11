@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Scene, Vector3 } from "three";
+import { Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
@@ -1393,4 +1393,96 @@ test("a ladle handle raised from the pasta and soup hotels clears the P95 chest 
       expect(clearance({x: dock[0], y: dock[1], yaw})).toBeGreaterThan(.010);
     }
   } finally { cell.dispose(); }
+}, 30_000);
+
+test.each([30, 32] as const)("an unloaded Optimus pulls its struck free right finger clear of fx_speedrack_7 while retracting its left hand at %i Hz (frob-o32eg)", async (hz) => {
+  await MeshoptDecoder.ready;
+  addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  const kitchen = await fittedKitchen(), contacts = new ServiceContacts(kitchen), world = contacts.world;
+  const fleet = new CommissaryFleetController(room, "service"), cad = new KitchenCadFleet();
+  fleet.startServiceShift("hybrid");
+  const id = "optimus-01", opt = fleet.robots.find(r => r.id === id)!;
+  // Exact rack7-right-index-1494.json witness: left hand (hand=1, activeMask=2) retreating after unheld handoff
+  // while remote right.hand.index.pip[2] sits +0.49 mm off fx_speedrack_7[112] (normal [0, -1, 0]).
+  const pose = {x: 9.923110650796225, y: 8.567371862848775, yaw: 0.4900328896886492};
+  const joints = {
+    gait_phase: 808.2793284242578,
+    gait_blend: 0.9028057487154941,
+    mech_clock_s: 128.64165051771843,
+    waist_yaw_rad: -0.010546749496216493,
+    impact_brace: 0.2723685013538053,
+    leg_angles_rad: {
+      "left.hip.yaw": -0.2899202390099171, "left.hip.roll": 0.07986947545842853, "left.hip.pitch": 0.502970758297961,
+      "left.knee": -0.5001791951501038, "left.ankle.pitch": 0.0644663453786089, "left.ankle.roll": -0.07477006076175638,
+      "right.hip.yaw": -0.40269155744293245, "right.hip.roll": -0.061473104037812025, "right.hip.pitch": 0.36590616902076256,
+      "right.knee": -0.6260259396813022, "right.ankle.pitch": 0.2646736906720467, "right.ankle.roll": 0.03982960127326041,
+    },
+  };
+  const relTarget = new Vector3(9.721453375745305, 0.7349303615869031, -8.744950688485131);
+  const relAtt = new Quaternion(-0.11750632954972097, 0.16674382748948735, -0.6386507434965902, 0.7419662973081466);
+  const savedAngles = [
+    [0.467548, -0.179256, 0.04, 0.398029, 0, 0.029058, 0.05, 0.239694, 0.275648, 0.299617, 0.34456, 0.299617, 0.34456, 0.299617, 0.34456, 0.479426, 0.239809, 0.28777],
+    [-0.248298, 0.150571, -0.024256, 0.185126, -0.0034, 0.11912, -0.107953, -0.33478, -0.384998, -0.378815, -0.435637, -0.378815, -0.435637, -0.378815, -0.435637, -0.411909, -0.242365, -0.290837],
+  ];
+  const dt = 1 / hz;
+  opt.pose = {t: [pose.x, pose.y, 0], q: quatFromRpy(0, 0, pose.yaw)};
+  opt.yaw_rad = pose.yaw;
+  opt.joints = {...opt.joints, ...joints, leg_angles_rad: {...joints.leg_angles_rad}};
+  opt.linear_vel_mps = [0, 0, 0];
+  opt.angular_vel_rps = [0, 0, 0];
+  fleet.setTaskPath(id, [[pose.x, pose.y, 0]], "Withdraw", {yaw: pose.yaw, toleranceM: .035});
+  let pkt = fleet.snapshot();
+  cad.sync(pkt.robots, id, null, false);
+  const baseSnap = cad.saveWorkGrip(id)!;
+  const activeLeftSnap = {...baseSnap, hand: 1, activeMask: 2, angles: savedAngles, waistPitch: 0.050966569320582834};
+  cad.restoreWorkGrip(id, activeLeftSnap, 0);
+  cad.sync(pkt.robots, id, null, false);
+  contacts.resolve(cad, pkt, pkt, [], () => {}, [], new Map(), dt, []);
+  const startGap = Math.min(...world.gapsBetween({agent: id, link: "right.hand.index.pip"}, {fixture: "fx_speedrack_7", shape: 112}, .05).map(g => g.gap_m));
+  expect(startGap).toBeGreaterThan(0);
+  expect(startGap).toBeLessThan(.0015);
+  // First step without prior fixture contact reproduces the exact solid-sweep refusal on fx_speedrack_7 shape 112.
+  const runStep = (seq: number) => {
+    const savedP = {t: [...opt.pose.t] as [number, number, number], q: [...opt.pose.q] as [number, number, number, number]};
+    const savedY = opt.yaw_rad;
+    const savedJ = {...opt.joints, leg_angles_rad: {...opt.joints.leg_angles_rad!}};
+    const priorWork = cad.saveWorkGrip(id)!;
+    const next = fleet.step(dt, {source: "idle", frame_seq: seq, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0});
+    const f = contacts.resolve(cad, pkt, next, [], (p, move) => {
+      cad.sync(p.robots, id, null, false);
+      if (move) cad.setWorkTarget(id, relTarget, .055, dt, undefined, {precision: "approach", attitude: relAtt});
+    }, [], new Map(), dt, [], undefined, {
+      pose: () => { throw new Error("no staff"); },
+      physical: () => [],
+      priorWork: new Map([[id, priorWork]]),
+    }).get(id)!;
+    cad.restoreWorkGrip(id, priorWork, f);
+    if (f === 1) pkt = next;
+    else {
+      opt.pose = savedP; opt.yaw_rad = savedY; opt.joints = savedJ;
+      opt.linear_vel_mps = [0, 0, 0]; opt.angular_vel_rps = [0, 0, 0];
+    }
+    return f;
+  };
+  expect(runStep(0)).toBeLessThan(.1);
+  const blocked = contacts.last!.agents.get(id)!.contacts.find(c => c.a.link === "right.hand.index.pip" && c.b.fixture === "fx_speedrack_7");
+  expect(blocked).toBeDefined();
+  expect(blocked!.gap_m).toBeGreaterThan(0);
+  // Negative control: clearing observed fixture contacts keeps the unsteered right finger clipped against fx_speedrack_7.
+  cad.observeWorkContacts(id, []);
+  expect(runStep(1)).toBeLessThan(.1);
+  // Once observeWorkContacts retains the rigid rack strike, clearFreeHands separates the right digit while
+  // keeping the rack 100% solid and continuing the left-hand release at fraction 1.
+  for (let i = 2; i <= 9; i++) expect(runStep(i)).toBe(1);
+  const endGaps = world.gapsBetween({agent: id, link: "right.hand.index.pip"}, {fixture: "fx_speedrack_7"}, .05);
+  expect(endGaps.length === 0 || Math.min(...endGaps.map(g => g.gap_m)) > .04).toBe(true);
+  // Also verify transit clearance (target = null) clears a struck free arm without hijacking later hand selection.
+  cad.observeWorkContacts(id, [blocked!]);
+  cad.setWorkTarget(id, null, .055, dt, undefined, {returnToGait: true});
+  expect(cad.saveWorkGrip(id)!.activeMask).toBeGreaterThan(0);
+  cad.observeWorkContacts(id, []);
+  // A target near the left shoulder must still select left hand (hand=1) even while right free-clear bit is active.
+  const leftShoulder = cad.visuals.get(id)!.posed.find(p => p.link.name === "left.shoulder.pitch")!.node.getWorldPosition(new Vector3());
+  cad.setWorkTarget(id, leftShoulder.clone().add(new Vector3(0.25, -0.25, 0)), .055, dt);
+  expect(cad.saveWorkGrip(id)!.hand).toBe(1);
 }, 30_000);

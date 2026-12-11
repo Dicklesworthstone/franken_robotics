@@ -1748,4 +1748,81 @@ describe('meal traffic decisions with a robot', () => {
       expect(boxedTraffic.current('chef-line')!.waitFor).not.toBe('fx_range_6b_1');
     }
   });
+
+  test('unladen crossing robot backs off slanted fx_speedrack_8 toe contact while laden and working robots hold (frob-o32eg)', () => {
+    const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, 0.24, 1.85);
+    const id = 'optimus-01';
+    const pose: FloorPoint = [9.923703084, 10.523215030];
+    const yaw = -0.502693443238158;
+    const goal: FloorPoint = [13.8855, 8.633];
+    // 1. trafficBlockers extracts horizontal escape [-1, 0] from slanted toe/caster normal [-0.3918, 0, +0.9200]
+    //    and ignores purely vertical floor normals [0, 0, 1].
+    const toeRes: FrameResolution = {
+      agents: new Map([[id, {
+        id, fraction: 0, root: planarPose(pose[0], pose[1], yaw), links: {}, carried: {},
+        slide: [0, 0, 0], slid: false,
+        contacts: [{
+          a: {agent: id, link: 'right.toe', shape: 0},
+          b: {fixture: 'fx_speedrack_8', node: 'fx_speedrack_8', shape: 1669},
+          toi: 0, pass: 0,
+          point: [10.5236857974, 10.2939139185, 0.2147681518],
+          normal: [-0.391827915, 0, 0.920038524],
+          gap_m: 0.000582924859,
+        }],
+        touches: [],
+      }]]),
+      contacts: [],
+      stats: {staticSolids: 0, bodies: 1, staticPairs: 0, dynamicPairs: 0, gjkCalls: 0, events: 0, passes: 1, ms: 0, maxLinkRotation_rad: 0},
+    };
+    const blockers = trafficBlockers(toeRes);
+    expect(blockers.get(id)?.bodyFixture?.id).toBe('fx_speedrack_8');
+    expect(blockers.get(id)?.bodyFixture?.away[0]).toBeCloseTo(-1, 6);
+    expect(blockers.get(id)?.bodyFixture?.away[1]).toBeCloseTo(0, 6);
+
+    const floorRes: FrameResolution = {
+      ...toeRes,
+      agents: new Map([[id, {
+        id, fraction: 0, root: planarPose(pose[0], pose[1], yaw), links: {}, carried: {},
+        slide: [0, 0, 0], slid: false,
+        contacts: [{
+          a: {agent: id, link: 'right.toe', shape: 0},
+          b: {fixture: 'fx_speedrack_8', node: 'fx_speedrack_8', shape: 1669},
+          toi: 0, pass: 0,
+          point: [10.5236857974, 10.2939139185, 0.2147681518],
+          normal: [-0.05, 0, 0.9987],
+          gap_m: 0.0005,
+        }],
+        touches: [],
+      }]]),
+    };
+    expect(trafficBlockers(floorRes).get(id)?.bodyFixture).toBeUndefined();
+
+    // 2. Unladen crossing robot gets a facing-held backstep west into the clear aisle after TRAFFIC_STALL_S.
+    const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+    const robotAgent: TrafficAgent = {
+      id, kind: 'robot', position: pose, yaw, activity: 'crossing', carrying_kg: 0,
+      footprint: [[pose[0] - 0.30, pose[1] - 0.28], [pose[0] + 0.30, pose[1] - 0.28],
+        [pose[0] + 0.30, pose[1] + 0.28], [pose[0] - 0.30, pose[1] + 0.28]],
+    };
+    traffic.observe(0, [robotAgent]);
+    traffic.plan(id, pose, goal);
+    for (let t = 0; t < TRAFFIC_STALL_S + 0.4; t += 0.2) traffic.observe(0.2, [robotAgent], blockers);
+    const plan = traffic.current(id)!;
+    expect(plan.state).toBe('yield');
+    expect(plan.waitFor).toBe('fx_speedrack_8');
+    expect(plan.facing).toBeCloseTo(yaw, 6);
+    expect(plan.route[0]![0]).toBeLessThan(pose[0] - 0.15);
+
+    // 3. Negative controls: a laden robot or working robot never triggers unladen bodyFixture step-off.
+    for (const variant of [
+      {...robotAgent, carrying_kg: 2.1},
+      {...robotAgent, activity: 'working' as const},
+    ]) {
+      const guarded = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+      guarded.observe(0, [variant]);
+      guarded.plan(id, pose, goal);
+      for (let t = 0; t < TRAFFIC_STALL_S + 0.4; t += 0.2) guarded.observe(0.2, [variant], blockers);
+      expect(guarded.current(id)!.waitFor).not.toBe('fx_speedrack_8');
+    }
+  });
 });

@@ -906,7 +906,8 @@ export class MealTraffic {
     if (this.givingWayTo(other, t)) {
       // Wait while it steps aside. Parked short of our way: around it (it is firm now), else back out of contact.
       if (this.moving(other)) {
-        this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} giving way`);
+        this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} giving way`,
+          other.plan?.facing !== undefined && t.agent.kind === "robot" ? t.agent.yaw : undefined);
         return;
       }
       if (!pinned && this.replan(t, `around ${other.agent.id}`, false)) return;
@@ -1130,8 +1131,8 @@ export class MealTraffic {
     }
     // Waiting on someone stepping aside or clearing a contact: until they are clear.
     if (plan.state === "hold" && !expired && w &&
-        (this.givingWayTo(w, t) || (w.plan?.facing !== undefined && this.givingWay(w))) &&
-        this.moving(w)) return;
+        (this.waitingForSeparation(w.agent.id) ||
+          ((this.givingWayTo(w, t) || (w.plan?.facing !== undefined && this.givingWay(w))) && this.moving(w)))) return;
     // Queueing: until the goal is clear to stand on.
     if (plan.state === "queue" && !expired && t.goal && !this.standable(t, t.goal, this.routeZones(t).firm)) return;
     this.replan(t, plan.state === "queue" ? "station free" : "way clear", true);
@@ -1425,7 +1426,7 @@ export class MealTraffic {
     return {firm, movable};
   }
   private movable(o: Track) {
-    return !isProtected(o.agent) && !this.givingWay(o) && this.time >= o.fixedUntil;
+    return !isProtected(o.agent) && !this.givingWay(o) && !this.waitingForSeparation(o.agent.id) && this.time >= o.fixedUntil;
   }
 
   /** `t`'s footprint moved to stand at `p` (same facing). */

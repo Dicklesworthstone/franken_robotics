@@ -33,6 +33,7 @@ import {WorldFleet, type FixtureTwinAsset} from './world_fleet';
 import {worldRobotModels} from './world_models';
 import {initPhysicsSwitch, useWorldPhysics, updateWorldView} from './world_view';
 import {WorldWorkerFleet} from './world_worker_fleet';
+import {parsePatrolSeed, patrolRecord, patrolWorld, type PatrolWorld} from './patrol_world_family';
 /** The world worker's bundle path, defined by src/build.ts. */
 declare const __KITCHEN_WORLD_WORKER__: string | undefined;
 import {hasCadSoles, SOLE_FLOOR_MARGIN_M} from './sole_contact';
@@ -100,6 +101,7 @@ const emptyCamera = new WeightedCamera();
 const crewCameras = new CrewCameras();
 let opticalStream = emptyCamera;
 let controller: CommissaryFleetController | null = null;
+let patrolContacts: ServiceContacts | null = null;
 const bodyChoices = new WeakMap<object, symbol>();
 let meal: MealWorkcell | null = null;
 let state: FleetPacket | {robots: RobotPacket[]; hazards: Record<string, boolean>; tick?: number} = {
@@ -277,6 +279,25 @@ function selectLaunchRobot(service?: MealWorkcell, addMissing = true) {
   if (selected) archetypeSelect.value = selected.archetype_id;
 }
 
+/** A seeded reset must restore both the contact geometry and the camera scene before exposure one. */
+function setupPatrol(fleet: CommissaryFleetController) {
+  selectLaunchRobot();
+  const member = fleet.patrolWorld;
+  const requested = query.get('hazard');
+  const hazard = requested === 'door' && member ? member.door : requested;
+  if (hazard === 'wet_floor' || hazard === 'speedrack_aisle' ||
+      member && (hazard === 'combi_door' || hazard === 'walkin_door')) {
+    fleet.toggleHazard(hazard, true);
+  }
+  fleet.checkPatrolStart();
+  if (member || hazard === 'speedrack_aisle') kitchen.rack.userData.deployment = hazard === 'speedrack_aisle' ? 1 : 0;
+  if (member) {
+    for (const hinge of kitchen.doors) {
+      hinge.angle = hinge.hazard === hazard ? hinge.joint.angle_max_rad : hinge.joint.angle_min_rad;
+    }
+  }
+}
+
 async function sendCommand(payload: Record<string, unknown>) {
   if (!controller) throw new Error('Kitchen simulation is still initializing');
   if (payload.cmd === 'select_focal') {
@@ -336,8 +357,14 @@ async function sendCommand(payload: Record<string, unknown>) {
     if (controller.preset === 'service' && meal) {
       meal.start(mealCrew(crewSelect.value), selectedMealMenu(), openingSelect.value === 'pass' ? 'pass' : 'storage');
     } else {
+      // The outgoing patrol's committed links can occupy a spawn cell. Retire them
+      // before the first placement query, keeping the kitchen's static solids.
+      if (controller.patrolWorld) patrolContacts?.reset();
       controller.reset();
-      selectLaunchRobot();
+      if (controller.patrolWorld) {
+        setupPatrol(controller);
+        kitchen.updateHazards(controller.snapshot(), 0);
+      } else selectLaunchRobot();
       focal = controller.focal_robot;
       clearFpv(true);
     }
@@ -431,6 +458,18 @@ function displayedExposure() {
   return opticalStream.lastSubmission?.frame;
 }
 
+function patrolGeometry(member: PatrolWorld) {
+  if (!kitchen) return null;
+  const hinge = kitchen.doors.find((h: {hazard: string}) => h.hazard === member.door);
+  const floorPosition = (node: THREE.Object3D) => {
+    const pos = node.getWorldPosition(new THREE.Vector3());
+    return [pos.x, -pos.z];
+  };
+  return {rack: {visible: kitchen.rack.visible, centerM: floorPosition(kitchen.rack)},
+    wet: {visible: kitchen.wetSpill.visible, centerM: floorPosition(kitchen.wetSpill.children[0])},
+    door: {hazard: member.door, node: hinge.door.name, pivotM: floorPosition(hinge.door), angleRad: hinge.angle}};
+}
+
 function getStats() {
   const image = displayedExposure();
   return {
@@ -467,6 +506,8 @@ function getStats() {
     archetypeCount: ARCHETYPE_LIST.length,
     focalRobot: focal,
     hazards: {...state.hazards},
+    ...(controller && !controller.serviceMode && {patrolWorld: patrolRecord(controller.patrolWorld, controller.hazards),
+      ...(controller.patrolWorld && {patrolGeometry: patrolGeometry(controller.patrolWorld)})}),
     doors: Object.fromEntries((kitchen?.doors ?? []).map((hinge: any) => [hinge.door.name, hinge.angle])),
     speedrackVisible: kitchen?.rack?.visible ?? false,
     wetFloorVisible: kitchen?.wetSpill?.visible ?? false,
@@ -964,6 +1005,7 @@ interface EvaluationLabels {
 }
 interface EyeSource {
   generation: number; scene: string; renderer: string; physics: string | null; camera_mode: string; camera_model: string | null;
+  patrol_world?: ReturnType<typeof patrolRecord>;
 }
 type BodyExposure = CameraExposure & {
   generation: number; speedMps: number; labels: EvaluationLabels; calibration?: ReturnType<typeof measureEyeCalibration>;
@@ -1055,7 +1097,8 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
   const exposure = {tick: controller.tick, timeS: controller.sim_time_s, generation, speedMps: body.velocity.speed_mps,
     source: recorder ? {generation, scene: kitchen.manifest.scene_id, renderer: activeView.label, physics: physicsBackend(),
       camera_mode: workerMode ?? 'disconnected',
-      camera_model: stream.camera.latest?.model_source ?? null} : undefined,
+      camera_model: stream.camera.latest?.model_source ?? null,
+      ...(!controller.serviceMode && {patrol_world: patrolRecord(controller.patrolWorld, controller.hazards)})} : undefined,
     calibration: recorder?.calibrated ? measureEyeCalibration(onboard, pose, FPV_SIZE, FPV_SIZE,
       body.joints.physics === 'frankensim-world' ? body.joints.world_root : undefined) : undefined,
     labels: {x_m: pose.x, y_m: pose.y, yaw_rad: pose.yaw, shield_active: body.wm_fusion.shield_active,
@@ -1987,7 +2030,12 @@ window.addEventListener('pagehide', (event) => {
 async function start() {
   kitchen = await loadKitchen();
   if (shuttingDown) return;
-  const practical = query.get('scenario') !== 'patrol';
+  const seed = parsePatrolSeed(query.get('seed'));
+  const practical = query.get('scenario') !== 'patrol' && seed === undefined;
+  if (seed !== undefined && query.has('scenario') && query.get('scenario') !== 'patrol') {
+    throw new Error('A seed selects a patrol. Remove the conflicting scenario or seed.');
+  }
+  const member = seed === undefined ? undefined : patrolWorld(seed);
   kitchen.updateHazards(null,0);
   const props = kitchen.scene.getObjectByName('commissary_rich_props');
   const serviceContacts = new ServiceContacts(kitchen.model,kitchen,props,kitchen.manifest.fixtures);
@@ -2000,7 +2048,7 @@ async function start() {
   if (!await initKitchenWasm()) throw new Error('FrankenSim dynamics could not be loaded.');
   controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest), practical ? 'service' : 'patrol',
     ({min_m, max_m}, replacedId) => serviceContacts.world.placementClear(min_m, max_m,
-      new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id))), true, 'fixed-map');
+      new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id))), true, 'fixed-map', member);
   if (!controller.initializeNativeMechanics()) throw new Error('FrankenSim could not initialize its native mechanics solver.');
   focal = controller.focal_robot;
   state = controller.snapshot();
@@ -2025,7 +2073,8 @@ async function start() {
     const fixtures = query.get('worldFixtures') === 'boxes' ? null
       : await fetch('/kitchen/world/fixture_twins.json').then(r => r.ok ? r.json() as Promise<FixtureTwinAsset> : null).catch(() => null);
     if (shuttingDown) return;
-    if (typeof __KITCHEN_WORLD_WORKER__ === 'string' && query.get('worldThread') !== 'page') {
+    // Stepping on the page makes seeded RGB histories independent of worker completion order.
+    if (!member && typeof __KITCHEN_WORLD_WORKER__ === 'string' && query.get('worldThread') !== 'page') {
       controller.useWorldPhysics(new WorldWorkerFleet(__KITCHEN_WORLD_WORKER__, '/kitchen/world/frob_kitchen_world.js', models, fixtures));
     } else {
       const bindings = await loadKitchenWorld();
@@ -2054,23 +2103,22 @@ async function start() {
     meal.start(mealCrew(query.get('crew')), selectedMealMenu(), query.get('opening') === 'pass' ? 'pass' : 'storage');
     for (const button of scenarioButtons) press(button, false);
   } else {
-    selectLaunchRobot();
-    const hazard = query.get('hazard');
-    // A rollout that starts with the rack deployed needs its visible mesh at the collider at tick zero.
-    if (hazard === 'wet_floor' || hazard === 'speedrack_aisle') {
-      controller.toggleHazard(hazard, true);
-      if (hazard === 'speedrack_aisle') kitchen.rack.userData.deployment = 1;
-    }
+    patrolContacts = serviceContacts;
+    setupPatrol(controller);
     controller.setMotionAcceptance((a, b) => serviceContacts.patrol(cadFleet!, a, b),
       { coldRoomDoors: false, articulatedRobots: true });
     state = controller.snapshot();
     kitchen.updateHazards(state, 0);
     focal = controller.focal_robot;
     clearFpv();
-    text('meal-status', 'Patrol scenario');
+    text('meal-status', member ? `Patrol · seed ${member.seed}` : 'Patrol scenario');
     const startService = $('meal-start') as HTMLButtonElement;
     startService.disabled = false;
-    startService.onclick = () => { const u=new URL(location.href); u.searchParams.delete('scenario'); location.assign(u.href); };
+    startService.onclick = () => {
+      const u = new URL(location.href);
+      for (const key of ['scenario', 'seed', 'hazard']) u.searchParams.delete(key);
+      location.assign(u.href);
+    };
   }
   if (requestedRobot && !launchRobot) announce(`Unknown robot “${requestedRobot}”`);
   syncFleetRoster();

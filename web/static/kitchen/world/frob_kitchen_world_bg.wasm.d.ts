@@ -37,6 +37,7 @@ export const kitchenworld_remove_controller: (a: number, b: number, c: number) =
 export const kitchenworld_set_base_command: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
 export const kitchenworld_set_body_q: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const kitchenworld_set_feedforward: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+export const kitchenworld_set_floor_spill: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
 export const kitchenworld_set_gripper: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const kitchenworld_set_hand_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const kitchenworld_set_joint_posture: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];

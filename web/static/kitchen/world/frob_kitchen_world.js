@@ -594,6 +594,20 @@ export class KitchenWorld {
         }
     }
     /**
+     * World-aligned bounds of a grease spill on the existing floor.
+     * @param {number} x0
+     * @param {number} y0
+     * @param {number} x1
+     * @param {number} y1
+     * @param {number} mu
+     */
+    set_floor_spill(x0, y0, x1, y1, mu) {
+        const ret = wasm.kitchenworld_set_floor_spill(this.__wbg_ptr, x0, y0, x1, y1, mu);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Close or open a hand's fingers (or the jaw).
      * @param {string} robot
      * @param {number} side

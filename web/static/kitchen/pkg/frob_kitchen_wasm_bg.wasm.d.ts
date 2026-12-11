@@ -19,6 +19,7 @@ export const wasmkitchenphysics_save_suspensions: (a: number) => void;
 export const wasmkitchenphysics_set_contact_heights: (a: number, b: number, c: number, d: number, e: number) => void;
 export const wasmkitchenphysics_set_obstacles: (a: number, b: number, c: number) => void;
 export const wasmkitchenphysics_set_peer_footprints: (a: number, b: number, c: number) => void;
+export const wasmkitchenphysics_set_spill_offset: (a: number, b: number, c: number) => void;
 export const wasmkitchenphysics_step_fleet: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
 export const __wbindgen_externrefs: WebAssembly.Table;
 export const __externref_table_dealloc: (a: number) => void;

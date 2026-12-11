@@ -197,6 +197,14 @@ export class WasmKitchenPhysics {
         wasm.wasmkitchenphysics_set_peer_footprints(this.__wbg_ptr, ptr0, len0);
     }
     /**
+     * Move only the central grease spill, preserving the surveyed freezer and dish-pit surfaces.
+     * @param {number} x_m
+     * @param {number} y_m
+     */
+    set_spill_offset(x_m, y_m) {
+        wasm.wasmkitchenphysics_set_spill_offset(this.__wbg_ptr, x_m, y_m);
+    }
+    /**
      * Step all robots simultaneously over `dt_s` with coupled Delassus contact resolution.
      *
      * Input per robot (`BODY_INPUT_STRIDE = 21`):

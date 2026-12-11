@@ -32,6 +32,7 @@ import { quadArmLinkAngle } from "../figures/quad-arm";
 import type { WorldPhysics } from "./world_fleet";
 import { dockedChassisFootprint } from "./meal_navigation";
 import {floorRectGap, type FloorRect} from "./patrol_footprint";
+import {PATROL_FAMILY, patrolRobot, type PatrolWorld} from "./patrol_world_family";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
 /** The walking and turning a FrankenSim whole-body controller follows (`control.rs` `Controller::envelope`). */
@@ -305,6 +306,7 @@ export interface RobotPacket {
 }
 
 export interface FleetPacket {
+  patrol_world?: PatrolWorld;
   ok: true;
   tick: number;
   sim_time_s: number;
@@ -790,6 +792,7 @@ interface InternalRobot {
   goal_pos_m: Vec3;
   goal_yaw_rad: number;
   patrol_route: string[];
+  patrolStartDelayS?: number;
   route_cursor: number;
   active_path: Vec3[];
   active_path_idx: number;
@@ -1015,11 +1018,11 @@ export function projectFleetMotion(from: FleetPacket, to: FleetPacket, fractions
 }
 
 /** Seed the same four planar material samples as the Rust contact plant, oriented with the chassis. */
-function floorContact(spec: ArchetypePhysicsSpec, position: Vec3, yaw: number, wet: boolean, previous?: RobotPacket["mechanics"]["contact"]) {
+function floorContact(spec: ArchetypePhysicsSpec, position: Vec3, yaw: number, wet: boolean, previous?: RobotPacket["mechanics"]["contact"], spillCenter?: [number, number]) {
   const x = Math.max(0.24, spec.wheelbase_m) / 2, y = Math.max(0.22, spec.track_width_m) / 2;
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const mu = (forward: number, left: number) =>
-    surfaceFrictionAt(position[0] + c * forward - s * left, position[1] + s * forward + c * left, wet);
+    surfaceFrictionAt(position[0] + c * forward - s * left, position[1] + s * forward + c * left, wet, spillCenter);
   const fl = mu(x, y), fr = mu(x, -y), rl = mu(-x, y), rr = mu(-x, -y);
   const load = previous?.normal_load_total_n ?? spec.mass_kg * STANDARD_GRAVITY_MPS2;
   const quarter = 0.25 * load;
@@ -1032,7 +1035,7 @@ function floorContact(spec: ArchetypePhysicsSpec, position: Vec3, yaw: number, w
     friction_cone_limit_n: cone, friction_utilization: (previous?.traction_force_n ?? 0) / cone};
 }
 
-function initialMechanics(spec: ArchetypePhysicsSpec, position: Vec3, yaw: number, wet: boolean): RobotPacket["mechanics"] {
+function initialMechanics(spec: ArchetypePhysicsSpec, position: Vec3, yaw: number, wet: boolean, spillCenter?: [number, number]): RobotPacket["mechanics"] {
   const fn = spec.mass_kg * STANDARD_GRAVITY_MPS2;
   return {
     actuators: spec.actuator_names.map((name) => ({
@@ -1043,7 +1046,7 @@ function initialMechanics(spec: ArchetypePhysicsSpec, position: Vec3, yaw: numbe
       power_w: 0,
     })),
     contact: {
-      ...floorContact(spec, position, yaw, wet),
+      ...floorContact(spec, position, yaw, wet, undefined, spillCenter),
       normal_load_total_n: fn,
       front_load_n: 0.5 * fn,
       rear_load_n: 0.5 * fn,
@@ -1128,6 +1131,7 @@ function buildRobot(
   patrol_route: string[],
   wps: KitchenWaypoint[],
   wetFloor = false,
+  spillCenter?: [number, number],
 ): InternalRobot {
   const spec = ARCHETYPE_CATALOG[archetypeId] ?? ARCHETYPE_CATALOG["ackermann"]!;
   const goal_waypoint = patrol_route[0] ?? "receiving_dock_entry";
@@ -1175,7 +1179,7 @@ function buildRobot(
       gripper_open: 0.5,
       ee_pos_blender_m: [startPos[0] + 0.45, startPos[1], 0.95],
     },
-    mechanics: initialMechanics(spec, startPos, startYaw, wetFloor),
+    mechanics: initialMechanics(spec, startPos, startYaw, wetFloor, spillCenter),
   };
   syncArmDog(robot);
   syncMobileArm(robot);
@@ -1261,6 +1265,7 @@ export class CommissaryFleetController {
   private nextNativeBodyId = 3_000_000;
   private shiftMode: "hybrid" | "human" | null = null;
   private wasmPhysics: InstanceType<KitchenWasmBindings["WasmKitchenPhysics"]> | null = null;
+  private nativeSpillCenter?: [number, number];
   private lastObsKey = "";
   private motionAcceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null = null;
   private activeBackend: "rust-wasm-delassus-frob-lie" | "ts-delassus-se3-fallback" = "ts-delassus-se3-fallback";
@@ -1302,6 +1307,7 @@ export class CommissaryFleetController {
     private readonly scenePlacementClear?: (bounds: RosterBounds, replacedId?: string) => boolean,
     private readonly useWasm = true,
     private readonly navigationMap: "fixed-map" | "scene" = "scene",
+    readonly patrolWorld?: PatrolWorld,
   ) {
     this.enclosedMap = map;
     this.serviceMap = map.service_static_aabbs ? { ...map, static_aabbs: map.service_static_aabbs } : map;
@@ -1351,6 +1357,10 @@ export class CommissaryFleetController {
     this.sim_time_s = 0;
     this.hazards = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: false };
     this.robots = this.shiftMode === "human" ? [] : buildFleet(this.map.waypoints, this.shiftMode ? "service" : this.preset);
+    if (this.patrolWorld && !this.shiftMode) {
+      this.robots = this.robots.map(r => this.seedPatrolRobot(r));
+      this.checkPatrolStart();
+    }
     this.focal_robot = this.robots[0]?.id ?? "";
     this.nextSpawnSeq = 1;
     this.nextNativeBodyId = 3_000_000;
@@ -1400,6 +1410,23 @@ export class CommissaryFleetController {
     this.focal_robot = robotId;
   }
 
+  private seedPatrolRobot(body: InternalRobot) {
+    const member = patrolRobot(this.patrolWorld!.seed, body.id, body.pose.t, body.yaw_rad, body.patrol_route);
+    const robot = buildRobot(body.id, body.archetype_id, body.color, member.position, member.yaw,
+      member.route, this.map.waypoints, this.hazards.wet_floor, this.patrolWorld!.wetCenterM);
+    robot.patrolStartDelayS = member.delayS;
+    return robot;
+  }
+
+  checkPatrolStart() {
+    if (!this.patrolWorld || this.shiftMode || this.tick !== 0) return;
+    for (const r of this.robots) {
+      if (!this.placementClear(rosterBounds(ARCHETYPE_CATALOG[r.archetype_id]!, r.pose.t, r.yaw_rad), r.id)) {
+        throw new Error(`Excluded patrol seed ${this.patrolWorld.seed}: ${r.id} obstructed at tick zero`);
+      }
+    }
+  }
+
   private placementClear(bounds: RosterBounds, replacedId?: string): boolean {
     const lo = bounds.min_m, hi = bounds.max_m;
     if (!(lo[0] >= 0 && lo[1] >= 0 && hi[0] <= this.map.room_width_m && hi[1] <= this.map.room_depth_m)) return false;
@@ -1423,7 +1450,8 @@ export class CommissaryFleetController {
     if (!robot) throw new Error(`unknown robot ${robotId}`);
     if (robot.archetype_id === spec.id) {
       // Selecting the body already on screen preserves its accepted motor state and payload.
-      Object.assign(robot.mechanics.contact, floorContact(loadedSpec(robot), robot.pose.t, robot.yaw_rad, this.hazards.wet_floor, robot.mechanics.contact));
+      Object.assign(robot.mechanics.contact, floorContact(loadedSpec(robot), robot.pose.t, robot.yaw_rad, this.hazards.wet_floor, robot.mechanics.contact,
+        this.shiftMode ? undefined : this.patrolWorld?.wetCenterM));
       return;
     }
     const bounds = rosterBounds(spec, robot.pose.t, robot.yaw_rad, Math.hypot(robot.roll_rad, robot.pitch_rad));
@@ -1443,7 +1471,8 @@ export class CommissaryFleetController {
     } else {
       this.refreshPatrolClearances();
     }
-    robot.mechanics = initialMechanics(spec, robot.pose.t, robot.yaw_rad, this.hazards.wet_floor);
+    robot.mechanics = initialMechanics(spec, robot.pose.t, robot.yaw_rad, this.hazards.wet_floor,
+      this.shiftMode ? undefined : this.patrolWorld?.wetCenterM);
     robot.joints.gait_blend = undefined;
     robot.joints.impact_brace = undefined;
     robot.joints.waist_yaw_rad = undefined;
@@ -1490,8 +1519,13 @@ export class CommissaryFleetController {
     ];
     const route = routes[idx % routes.length]!;
     const color = ROSTER_COLORS[this.robots.length % ROSTER_COLORS.length]!;
-    const robot = buildRobot(id, archetypeId, color, spot, yaw, route, this.map.waypoints, this.hazards.wet_floor);
-    this.robots.push(robot);
+    const robot = buildRobot(id, archetypeId, color, spot, yaw, route, this.map.waypoints, this.hazards.wet_floor,
+      this.shiftMode ? undefined : this.patrolWorld?.wetCenterM);
+    const added = this.patrolWorld && !this.shiftMode && !staging && this.tick === 0 ? this.seedPatrolRobot(robot) : robot;
+    if (added !== robot && !this.placementClear(rosterBounds(spec, added.pose.t, added.yaw_rad))) {
+      throw new Error(`Excluded patrol seed ${this.patrolWorld!.seed}: ${id} obstructed at tick zero`);
+    }
+    this.robots.push(added);
     this.nextSpawnSeq = idx + 1;
     this.focal_robot = id;
     this.refreshPatrolClearances();
@@ -1511,6 +1545,12 @@ export class CommissaryFleetController {
     if (!(hazard in this.hazards)) throw new Error(`unknown hazard ${hazard}`);
     if (this.hazards[hazard] === active) return;
     this.hazards[hazard] = active;
+    if (this.tick === 0 && hazard === "wet_floor" && this.patrolWorld && !this.shiftMode) {
+      for (const robot of this.robots) {
+        Object.assign(robot.mechanics.contact, floorContact(loadedSpec(robot), robot.pose.t, robot.yaw_rad, active,
+          robot.mechanics.contact, this.patrolWorld.wetCenterM));
+      }
+    }
     this.refreshPatrolClearances();
   }
 
@@ -1681,7 +1721,10 @@ export class CommissaryFleetController {
   activeObstacles(): KitchenAabb[] {
     const out = [...this.map.static_aabbs];
     if (this.hazards.speedrack_aisle) {
-      out.push({ id: "hazard-speedrack-aisle", min_m: SPEEDRACK_HAZARD_MIN, max_m: SPEEDRACK_HAZARD_MAX });
+      const rack = !this.shiftMode && this.patrolWorld?.rackCenterM, [w,d,h] = PATROL_FAMILY.rack.sizeM;
+      out.push({ id: "hazard-speedrack-aisle",
+        min_m: rack ? [rack[0]-w/2, rack[1]-d/2, 0] : SPEEDRACK_HAZARD_MIN,
+        max_m: rack ? [rack[0]+w/2, rack[1]+d/2, h] : SPEEDRACK_HAZARD_MAX });
     }
     if (this.hazards.combi_door) {
       out.push({ id: "hazard-combi-door", min_m: this.map.combi_door_aabb[0], max_m: this.map.combi_door_aabb[1] });
@@ -1940,6 +1983,9 @@ export class CommissaryFleetController {
         cmdWz = spec.motionClass === "ackermann" || Math.abs(yawError) < (inWorld ? WORLD_YAW_DEADBAND_RAD : 0.01)
           ? 0 : Math.max(-turnMax, Math.min(turnMax, (inWorld ? WORLD_YAW_GAIN : 2.4) * yawError));
       }
+      if (!this.shiftMode && this.sim_time_s < (robot.patrolStartDelayS ?? 0)) {
+        cmdVx = cmdVy = cmdWz = 0;
+      }
       if (inWorld) {
         // A walking robot steps for any command at all: below these it stands where it is, as a real one holds a
         // station within its own repeatability rather than shuffling on the spot.
@@ -1997,6 +2043,14 @@ export class CommissaryFleetController {
 
     if (!this.wasmPhysics) this.initializeNativeMechanics();
     if (this.wasmPhysics) {
+      if (this.hazards.wet_floor) {
+        const center = this.shiftMode ? undefined : this.patrolWorld?.wetCenterM;
+        if (this.nativeSpillCenter !== center) {
+          const [x, y] = PATROL_FAMILY.wet.centerM;
+          this.wasmPhysics.set_spill_offset(center ? center[0] - x : 0, center ? center[1] - y : 0);
+          this.nativeSpillCenter = center;
+        }
+      }
       if (start) this.wasmPhysics.save_suspensions();
       const bodyHeights = this.robots.map(
         (robot) => loadedSpec(robot, this.sceneSweepsArticulatedRobots).height_m,
@@ -2328,7 +2382,8 @@ export class CommissaryFleetController {
       for (const robot of this.robots) {
         const ctx = (robot as any)._pendingCmd;
         const spec = ctx.spec;
-        const muLocal = surfaceFrictionAt(robot.pose.t[0], robot.pose.t[1], this.hazards.wet_floor);
+        const muLocal = surfaceFrictionAt(robot.pose.t[0], robot.pose.t[1], this.hazards.wet_floor,
+          this.shiftMode ? undefined : this.patrolWorld?.wetCenterM);
 
         const mech = stepRobotMechanics({
           spec,
@@ -2601,8 +2656,14 @@ export class CommissaryFleetController {
       { id: "wall-west", min_m: [-t, 0, 0], max_m: [0, d, h] },
       { id: "wall-east", min_m: [w, 0, 0], max_m: [w + t, d, h] },
     ];
-    fleet.sync(this.robots.map((r) => ({ id: r.id, archetype: r.archetype_id, x: r.pose.t[0], y: r.pose.t[1], yaw: r.yaw_rad })),
-      [...obstacles, ...walls]);
+    const floor = !this.shiftMode && this.hazards.wet_floor && this.patrolWorld?.wetCenterM;
+    const boxes = [...obstacles, ...walls];
+    if (floor) {
+      const [width, depth] = PATROL_FAMILY.wet.sizeM;
+      boxes.push({id: "hazard-spill-material", min_m: [floor[0]-width/2, floor[1]-depth/2, 0],
+        max_m: [floor[0]+width/2, floor[1]+depth/2, 0]});
+    }
+    fleet.sync(this.robots.map((r) => ({ id: r.id, archetype: r.archetype_id, x: r.pose.t[0], y: r.pose.t[1], yaw: r.yaw_rad })), boxes);
     for (const robot of this.robots) {
       if (!fleet.has(robot.id)) continue;
       const cmd = (robot as any)._pendingCmd as { cmdVx: number; cmdVy: number; cmdWz: number } | undefined;
@@ -2750,6 +2811,7 @@ export class CommissaryFleetController {
       focal_robot: this.focal_robot,
       engine_backend: this.activeBackend,
       hazards: { ...this.hazards },
+      ...(!this.shiftMode && this.patrolWorld && {patrol_world: this.patrolWorld}),
       waypoints: this.map.waypoints,
       obstacles_active: obstacles,
       robots: this.robots.map((r) => {

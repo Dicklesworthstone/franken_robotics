@@ -16,6 +16,7 @@
  * axes, and three.js is Cᵀ of the kitchen, so a link's three.js orientation is Cᵀ·R·C.
  */
 import { G1_JOINTS } from "../figures/g1_model";
+import { PATROL_FAMILY } from "./patrol_world_family";
 import { readControllerState, type ControllerState, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
 
 /** Archetypes with a URDF and a whole-body controller. */
@@ -303,6 +304,8 @@ export class WorldFleet implements WorldPhysics {
     }
     const w = new this.bindings.KitchenWorld(WORLD_SUBSTEP_S, 0, 0, -GRAVITY);
     w.add_floor(0, FLOOR_MU);
+    const spill = boxes.find(b => b.id === "hazard-spill-material");
+    if (spill) w.set_floor_spill(spill.min_m[0], spill.min_m[1], spill.max_m[0], spill.max_m[1], PATROL_FAMILY.wet.friction);
     if (this.twinBoxes && this.twinGroups) w.add_static_boxes(this.twinBoxes, this.twinGroups, FIXTURE_MU);
     for (const b of boxes) {
       if (b.max_m[2] <= 0.002) continue;

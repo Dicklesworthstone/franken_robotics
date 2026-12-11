@@ -174,6 +174,11 @@ impl KitchenWorld {
         self.world.add_floor(height, mu);
     }
 
+    /// World-aligned bounds of a grease spill on the existing floor.
+    pub fn set_floor_spill(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, mu: f64) -> Result<(), JsError> {
+        self.world.set_floor_spill([x0, y0, x1, y1], mu).map_err(js)
+    }
+
     /// A fixed box; pose as position and quaternion `[w, x, y, z]`.
     #[allow(clippy::too_many_arguments)]
     pub fn add_static_box(&mut self, hx: f64, hy: f64, hz: f64, px: f64, py: f64, pz: f64, qw: f64, qx: f64, qy: f64,

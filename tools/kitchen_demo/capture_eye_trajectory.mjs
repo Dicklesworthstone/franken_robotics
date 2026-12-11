@@ -4,7 +4,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync }
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 
 const fps = 8, clipLength = 16, width = 256, height = 256;
 const rgbLength = width * height * 3;
@@ -12,7 +12,7 @@ const usage = [
   'Record RGB and future accepted chassis motion from a running FrankenRobotics kitchen.',
   'From the repository root, run (cd web && bun install --frozen-lockfile) and install Google Chrome.',
   'Start the local kitchen using the instructions in web/README.md, or pass its existing URL.',
-  'node tools/kitchen_demo/capture_eye_trajectory.mjs --out clips.jsonl [--url <kitchen-url>] [--robot-id <exact-id>] [--clips 1] [--future-frames 8] [--timeout-s SECONDS]',
+  'node tools/kitchen_demo/capture_eye_trajectory.mjs --out clips.jsonl [--url <kitchen-url>] [--seed N] [--robot-id <exact-id>] [--clips 1] [--future-frames 8] [--timeout-s SECONDS]',
   'Each JSONL record contains 16 original 256x256 RGB frames at 8 Hz, followed by the requested number of future poses in the final input chassis frame.',
   'Add --calibration-dir DIR for a private paired-replay JSON manifest and NumPy RGB per clip. For an actual replay add --replay-of REFERENCE.json.',
   'Add --world-safety --robot-id ID to collect signed 6.4-second paths, footprint clearance and sampled bumper contacts for each input frame. This selects synchronized in-page FrankenSim world physics.',
@@ -103,6 +103,7 @@ export class EyeTrajectoryWindows {
     if (f.exposure_tick <= stream.lastTick || f.capture_time_s <= stream.lastTime) return;
     const old = stream.source;
     if (source?.renderer !== old?.renderer || source?.scene !== old?.scene || source?.physics !== old?.physics ||
+        !isDeepStrictEqual(source?.patrol_world, old?.patrol_world) ||
         source?.camera_mode !== old?.camera_mode || source?.camera_model !== old?.camera_model || source?.timing !== old?.timing ||
         f.exposure_tick !== stream.lastTick + 4 || Math.abs(f.capture_time_s - stream.lastTime - 1 / fps) > 1e-6) {
       stream.frames = [];
@@ -209,6 +210,7 @@ export function writeCalibratedRecording(dir, clip, calibrations, scene, replayO
   const pixels = numpyRgb(frames);
   const manifest = {
     source: replayOf ? 'simulation-replay' : 'simulation-camera', capture_id: id,
+    ...(clip.source?.patrol_world && {patrol_world: clip.source.patrol_world}),
     ...(replayOf && {replay_of_sha256: replayOf}),
     world_frame: scene, body_frame: 'base_link', robot_id: clip.robot_id, generation: clip.generation,
     speed_source: 'simulator-odometry', camera: {width, height, intrinsics}, exposures,
@@ -252,6 +254,7 @@ async function main() {
       'replay-of': { type: 'string' },
       'world-safety': { type: 'boolean' },
       url: { type: 'string', default: 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=optimus' },
+      seed: {type: 'string'},
       'robot-id': { type: 'string' },
       clips: { type: 'string', default: '1' },
       'future-frames': { type: 'string', default: '8' },
@@ -264,7 +267,13 @@ async function main() {
   }
   if (!values.out) throw new Error(usage);
   const url = new URL(values.url);
+  if (values.seed !== undefined) url.searchParams.set('seed', values.seed);
+  if (url.searchParams.has('seed')) {
+    if (url.searchParams.has('scenario') && url.searchParams.get('scenario') !== 'patrol') throw Error('A patrol seed requires scenario=patrol');
+    url.searchParams.set('scenario', 'patrol');
+  }
   if (values['world-safety']) selectSafetyWorld(url, values['robot-id']);
+  if (url.searchParams.has('seed')) url.searchParams.set('worldThread','page');
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Expected an HTTP kitchen URL');
   const count = positiveInteger(values.clips, 'clips', 10000);
   const timeout = positiveInteger(values['timeout-s'] ?? (values['world-safety'] ? 300 : 120), 'timeout seconds', 3600) * 1000;
@@ -298,6 +307,11 @@ async function main() {
       try {
         const record = windows.add(sample, source);
         if (!record) return;
+        if (url.searchParams.get('scenario') === 'patrol') {
+          const member = record.source?.patrol_world;
+          const expected = url.searchParams.has('seed') ? Number(url.searchParams.get('seed')) : null;
+          if (member?.seed !== expected || !/^[a-f0-9]{64}$/.test(member?.family_sha256)) throw Error('Missing patrol family provenance');
+        }
         const {calibrations, ...clip} = record;
         fd ??= openSync(values.out, 'wx', 0o600);
         if (dir) manifests.push(resolve(writeCalibratedRecording(dir, clip, calibrations, source.scene, replayOf)));

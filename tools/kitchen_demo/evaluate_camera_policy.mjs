@@ -13,14 +13,17 @@ const {values} = parseArgs({options: {
   url: {type: 'string', default: 'http://127.0.0.1:18795/kitchen/'},
   robot: {type: 'string', default: 'optimus'},
   hazard: {type: 'string', default: 'none'},
+  seed: {type: 'string'},
   windows: {type: 'string', default: '4'},
 }});
 const windows = Number(values.windows), framesPerWindow = 16, target = windows * framesPerWindow + 1;
 assert(Number.isInteger(windows) && windows >= 2 && windows <= 60, 'Choose 2 through 60 inference windows');
-assert(['none', 'wet_floor', 'speedrack_aisle'].includes(values.hazard), 'Choose none, wet_floor or speedrack_aisle');
+assert(['none', 'wet_floor', 'speedrack_aisle', 'door'].includes(values.hazard), 'Choose none, wet_floor, speedrack_aisle or door');
 
 async function episode(browser, policy) {
   const url = new URL(values.url);
+  if (values.seed !== undefined) url.searchParams.set('seed', values.seed);
+  if (values.hazard === 'door') assert(url.searchParams.has('seed'), 'The patrol family chooses a fitted door by seed');
   for (const [key, value] of Object.entries({scenario: 'patrol', cameras: 'selected', evaluation: 'lockstep',
     cameraPolicy: policy, robot: values.robot, renderer: 'webgl'})) url.searchParams.set(key, value);
   if (values.hazard === 'none') url.searchParams.delete('hazard');
@@ -64,7 +67,7 @@ async function episode(browser, policy) {
         rows.push({...bodySample, frame, wallMs: performance.now(), archetype: body.archetype_id,
           goal: body.goal_waypoint, goalXY: body.goal_pos_m.slice(0, 2), engine: stats.physicsBackend,
           renderer: stats.rendererBackend, rendererRoute: stats.rendererRoute,
-          roster: stats.robotIds, hazards: stats.hazards, policy: stats.cameraPolicy, lockstep: stats.evaluationLockstep,
+          roster: stats.robotIds, hazards: stats.hazards, patrolWorld: stats.patrolWorld, policy: stats.cameraPolicy, lockstep: stats.evaluationLockstep,
           latestModelFrame: demo.getLatestWm()?.frame_seq ?? 0});
       };
     }, target);
@@ -90,9 +93,10 @@ async function episode(browser, policy) {
     for (const [i, row] of rows.entries()) {
       const source = wire.get(i + 1);
       assert.equal(row.frame, i + 1);
+      assert.deepEqual(row.patrolWorld, first.patrolWorld, 'The patrol family must remain fixed across all exposures');
       assert.equal(row.policy, policy); assert.equal(row.lockstep, true);
       const activeHazards = Object.keys(row.hazards).filter(key => row.hazards[key]);
-      assert.deepEqual(activeHazards, values.hazard === 'none' ? [] : [values.hazard],
+      assert.deepEqual(activeHazards, values.hazard === 'none' ? [] : [values.hazard === 'door' ? row.patrolWorld.door : values.hazard],
         'The requested hazard must be the only active hazard throughout the episode');
       if (row.exposure_tick > 0) assert.equal(row.engine, 'rust-wasm-delassus-frob-lie');
       assert.equal(row.rendererRoute, 'webgl');
@@ -134,10 +138,13 @@ async function episode(browser, policy) {
       if (before.goal !== after.goal) goalTransitions++;
     }
     const simS = end.capture_time_s - first.capture_time_s, wallS = (end.wallMs - first.wallMs) / 1000;
+    assert.equal(first.patrolWorld?.seed, url.searchParams.has('seed') ? Number(url.searchParams.get('seed')) : null);
+    assert.match(first.patrolWorld.family_sha256, /^[a-f0-9]{64}$/);
     return {policy, hazard: values.hazard, robot: first.robot_id, archetype: first.archetype, generation: first.generation,
       physicsBackend: end.engine, renderer: end.renderer, rendererRoute: end.rendererRoute,
       initial: {tick: first.exposure_tick, timeS: first.capture_time_s, x: first.x_m, y: first.y_m, yaw: first.yaw_rad,
-        goal: first.goal, goalXY: first.goalXY, engine: first.engine, hazards: first.hazards, roster: first.roster},
+        goal: first.goal, goalXY: first.goalXY, engine: first.engine, hazards: first.hazards, roster: first.roster,
+        ...(first.patrolWorld && {patrol_world: first.patrolWorld})},
       samples: rows.length, simS, wallS, sampledPathM: pathM, goalProgressM: progressM, goalTransitions,
       final: {x: end.x_m, y: end.y_m, yaw: end.yaw_rad, goal: end.goal, remainingM: gap(end, end.goalXY)},
       minClearanceM: Math.min(...rows.map(r => r.clearance_m)), shieldSamples: rows.filter(r => r.shield_active).length,

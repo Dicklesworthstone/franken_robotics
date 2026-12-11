@@ -729,8 +729,9 @@ export function createKitchenMovers(model, manifest, doors = findDoors(model, ma
     rack.userData.deployment = deployment;
     rack.visible = active || deployment > 0.025;
     if (!rack.visible) return;
-    blenderPosition(obstacle?.min_m ?? [6.95, 7.2, 0], a);
-    blenderPosition(obstacle?.max_m ?? [7.65, 7.9, 1.8], b);
+    const rackCenter = state?.patrol_world?.rackCenterM;
+    blenderPosition(rackCenter ? [rackCenter[0],rackCenter[1],0] : obstacle?.min_m ?? [6.95, 7.2, 0], a);
+    blenderPosition(rackCenter ? [rackCenter[0],rackCenter[1],1.8] : obstacle?.max_m ?? [7.65, 7.9, 1.8], b);
     const centreX = (a.x + b.x) / 2, centreY = -(a.z + b.z) / 2;
     // The surveyed insulated carriers border the east end of this aisle.
     // Park on the open side of their near faces before rolling into service.
@@ -852,6 +853,8 @@ export async function loadKitchen() {
   function updateHazards(state, dt, openDoors) {
     movers.updateHazards(state, dt, openDoors);
     wetSpill.visible = Boolean(state?.hazards?.wet_floor);
+    const wetCenter = state?.patrol_world?.wetCenterM;
+    wetSpill.position.set(wetCenter ? wetCenter[0] - 7.362 : 0, 0, wetCenter ? 8.8 - wetCenter[1] : 0);
     if (wetSpill.visible) {
       wetTime += Math.max(0, dt || 0.016);
       wetMesh.material.emissive.setHex(0x164e63);

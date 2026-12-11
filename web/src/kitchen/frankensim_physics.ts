@@ -57,7 +57,7 @@ function aabbSignedDist2D(x: number, y: number, minX: number, minY: number, maxX
 }
 
 /** Match `apps/kitchen_wasm/src/vehicle_dyn.rs` surface_friction_at(x, y, wet_floor). */
-export function surfaceFrictionAt(x: number, y: number, wetFloor: boolean): number {
+export function surfaceFrictionAt(x: number, y: number, wetFloor: boolean, spillCenter?: readonly [number, number]): number {
   let mu = DRY_FLOOR_MU;
   const dFrost = aabbSignedDist2D(x, y, 4.1, 5.2, 4.75, 8.2);
   if (dFrost < 0.3) {
@@ -70,7 +70,8 @@ export function surfaceFrictionAt(x: number, y: number, wetFloor: boolean): numb
       const t = clamp((0.35 - dDish) / 0.55, 0, 1);
       mu = Math.min(mu, DRY_FLOOR_MU + (0.24 - DRY_FLOOR_MU) * t);
     }
-    const dGrease = aabbSignedDist2D(x, y, 6.55, 7.2, 8.15, 10.2);
+    const gx = spillCenter ? x - (spillCenter[0] - 7.35) : x, gy = spillCenter ? y - (spillCenter[1] - 8.70) : y;
+    const dGrease = aabbSignedDist2D(gx, gy, 6.55, 7.2, 8.15, 10.2);
     if (dGrease < 0.45) {
       const t = clamp((0.45 - dGrease) / 0.7, 0, 1);
       const s = t * t * (3 - 2 * t);

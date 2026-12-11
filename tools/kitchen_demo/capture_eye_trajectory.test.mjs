@@ -111,6 +111,22 @@ test('a backend change or skipped mechanics tick starts a new recording at that 
   assert.throws(() => new EyeTrajectoryWindows(1).add(sample(0), {generation: 2}), /generation/);
 });
 
+test('paired patrols never mix exposures across a seed, hazard switch or family change', () => {
+  const original = {seed:0, family_sha256:'a'.repeat(64), active_hazards:[]};
+  for (const change of [{seed:1}, {active_hazards:['wet_floor']}, {family_sha256:'b'.repeat(64)}]) {
+    const w = new EyeTrajectoryWindows(1);
+    const next = {...original,...change};
+    for (let i = 0; i < 24; i++) {
+      assert.equal(w.add(sample(i), {generation:1, patrol_world:structuredClone(i < 8 ? original : next)}), undefined);
+    }
+    const clip = w.add(sample(24), {generation:1, patrol_world:next});
+    assert.deepEqual(clip.source.patrol_world, next);
+    assert.equal(clip.input.frames[0].exposure_tick, 32);
+    assert.equal(clip.label.future[0].exposure_tick, 96);
+    for (const frame of clip.input.frames) assert(!('patrol_world' in frame));
+  }
+});
+
 test('safety observations follow their own sampled future exposure and stay outside the RGB inputs', () => {
   const w = new EyeTrajectoryWindows(1);
   start(w);
@@ -146,9 +162,12 @@ test('the private recording binds one set of 16 measured poses to its exact orde
   const dir = mkdtempSync(join(tmpdir(), 'calibrated-camera-'));
   t.after(() => rmSync(dir, {recursive: true}));
   const {calibrations, ...clip} = cameraClip();
+  const patrol = {seed:0, family_sha256:'a'.repeat(64), active_hazards:['speedrack_aisle']};
+  clip.source = {patrol_world:patrol};
   const path = writeCalibratedRecording(dir, clip, calibrations, 'measured-room');
   const m = JSON.parse(readFileSync(path));
   assert.equal(m.source, 'simulation-camera');
+  assert.deepEqual(m.patrol_world, patrol);
   assert.equal(m.replay_of_sha256, undefined);
   assert.equal(m.world_frame, 'measured-room');
   assert.equal(m.body_frame, 'base_link');

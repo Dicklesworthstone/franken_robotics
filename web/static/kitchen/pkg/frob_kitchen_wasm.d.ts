@@ -75,6 +75,10 @@ export class WasmKitchenPhysics {
      */
     set_peer_footprints(packed: Float64Array): void;
     /**
+     * Move only the central grease spill, preserving the surveyed freezer and dish-pit surfaces.
+     */
+    set_spill_offset(x_m: number, y_m: number): void;
+    /**
      * Step all robots simultaneously over `dt_s` with coupled Delassus contact resolution.
      *
      * Input per robot (`BODY_INPUT_STRIDE = 21`):
@@ -122,6 +126,7 @@ export interface InitOutput {
     readonly wasmkitchenphysics_set_contact_heights: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly wasmkitchenphysics_set_obstacles: (a: number, b: number, c: number) => void;
     readonly wasmkitchenphysics_set_peer_footprints: (a: number, b: number, c: number) => void;
+    readonly wasmkitchenphysics_set_spill_offset: (a: number, b: number, c: number) => void;
     readonly wasmkitchenphysics_step_fleet: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __externref_table_dealloc: (a: number) => void;

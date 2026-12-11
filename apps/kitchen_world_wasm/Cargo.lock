@@ -660,6 +660,7 @@ dependencies = [
  "fs-ports",
  "fs-simd",
  "fs-solver",
+ "fs-sparse",
  "fs-time",
  "fs-tribo",
 ]

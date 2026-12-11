@@ -57,6 +57,7 @@ export interface KitchenWasmBindings {
     pressurePa: number, ambientK: number, ambientRh: number, enclosureK: number, enclosureRh: number): Float64Array;
   WasmKitchenPhysics: new () => {
     set_obstacles(data: Float64Array): void;
+    set_spill_offset(xM: number, yM: number): void;
     set_contact_heights(bodyHeights: Float64Array, obstacleBases: Float64Array): void;
     set_peer_footprints?(outlines: Float64Array): void;
     last_drive_effort(): Float64Array;

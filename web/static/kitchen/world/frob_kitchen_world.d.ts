@@ -144,6 +144,10 @@ export class KitchenWorld {
      */
     set_feedforward(id: string, tau: Float64Array): void;
     /**
+     * World-aligned bounds of a grease spill on the existing floor.
+     */
+    set_floor_spill(x0: number, y0: number, x1: number, y1: number, mu: number): void;
+    /**
      * Close or open a hand's fingers (or the jaw).
      */
     set_gripper(robot: string, side: number, closed: boolean): void;
@@ -228,6 +232,7 @@ export interface InitOutput {
     readonly kitchenworld_set_base_command: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly kitchenworld_set_body_q: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_feedforward: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly kitchenworld_set_floor_spill: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly kitchenworld_set_gripper: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_hand_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly kitchenworld_set_joint_posture: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];

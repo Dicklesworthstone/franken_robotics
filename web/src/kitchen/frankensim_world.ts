@@ -12,6 +12,7 @@ import type { RobotUrdf } from "./robot_urdf";
 /** The wasm-bindgen class `apps/kitchen_world_wasm` exports (its `src/web.rs`). */
 export interface KitchenWorldHandle {
   add_floor(height: number, mu: number): void;
+  set_floor_spill(x0: number, y0: number, x1: number, y1: number, mu: number): void;
   add_static_box(hx: number, hy: number, hz: number, px: number, py: number, pz: number, qw: number, qx: number, qy: number, qz: number, mu: number): number;
   /** Axis-aligned boxes, flat min/max sextets, each with its fixture's number. */
   add_static_boxes(boxes: Float64Array, groups: Uint32Array, mu: number): number;

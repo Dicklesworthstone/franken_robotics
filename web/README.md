@@ -100,6 +100,18 @@ node tools/kitchen_demo/evaluate_camera_policy.mjs \
   --url 'http://127.0.0.1:18795/kitchen/' --robot optimus --windows 8 --hazard wet_floor
 ```
 
+Open `/kitchen/?seed=3&robot=optimus&hazard=wet_floor` for a repeatable patrol. A seed selects
+the robot starts, waypoint order, dispatch delays, rack and grease locations, and which fitted
+door opens when you choose `hazard=door`. The hazard switch is independent of the seed, so
+you can remove the hazard and repeat the same start. Reset restores the requested hazard.
+The ranges in `src/kitchen/patrol_world_family.ts` are assumptions. A blocked start is
+reported before the first camera frame and never resampled.
+
+Pass the same unsigned 32-bit `--seed` to `evaluate_camera_policy.mjs` or
+`capture_eye_trajectory.mjs`. Each patrol record includes the seed, active hazards and a SHA-256
+hash of the family definition. Seeded runs step FrankenSim synchronously on the page to keep camera
+timing reproducible. Omit the seed for the original patrol.
+
 To save a training example, record the selected robot's eye and its subsequent executed motion. The recorder writes 16 RGB exposures at 8 Hz with a future trajectory in the chassis frame of the final exposure. Forward displacement, lateral displacement and yaw are independent labels. The default future horizon is one second. This example requests two seconds.
 
 ```sh

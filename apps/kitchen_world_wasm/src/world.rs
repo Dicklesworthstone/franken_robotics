@@ -447,6 +447,8 @@ pub struct World {
     gravity: [f64; 3],
     time: f64,
     floor: Option<(f64, f64)>,
+    /// Contact-pair friction of a grease patch on the floor, with its surveyed edge collar.
+    floor_spill: Option<([f64; 4], f64)>,
     owners: Vec<Owner>,
     statics: Vec<StaticGeom>,
     /// The next fixture group a static is given.
@@ -629,6 +631,7 @@ impl World {
             gravity,
             time: 0.0,
             floor: None,
+            floor_spill: None,
             owners: Vec::new(),
             statics: Vec::new(),
             static_groups: 0,
@@ -717,6 +720,20 @@ impl World {
     /// The floor: the plane `z = height`, friction coefficient `mu`.
     pub fn add_floor(&mut self, height: f64, mu: f64) {
         self.floor = Some((height, mu));
+    }
+
+    /// Set the central grease spill at its world bounds. It affects contacts with the floor plane only.
+    pub fn set_floor_spill(&mut self, bounds: [f64; 4], mu: f64) -> R<()> {
+        if bounds.iter().any(|x| !x.is_finite())
+            || bounds[2] <= bounds[0]
+            || bounds[3] <= bounds[1]
+            || !mu.is_finite()
+            || mu < 0.0
+        {
+            return Err(WorldError("invalid floor spill bounds or friction".into()));
+        }
+        self.floor_spill = Some((bounds, mu));
+        Ok(())
     }
 
     fn push_static(&mut self, pose: ColliderPose, shape: Shape, mu: f64, group: usize) -> usize {
@@ -1898,7 +1915,17 @@ impl World {
                                 link_a: -1, link_b: g.link as i64, point: cp.position, normal: cp.normal,
                                 distance: cp.distance, force: [0.0; 3], tangent1: cp.tangent1, tangent2: cp.tangent2,
                             });
-                            self.contact_mu.push(mu.max(g.mu));
+                            let dry = mu.max(g.mu);
+                            let friction = self.floor_spill.map_or(dry, |([x0, y0, x1, y1], wet)| {
+                                let [x, y, _] = cp.position;
+                                let dx = (x0 - x).max(x - x1);
+                                let dy = (y0 - y).max(y - y1);
+                                let distance = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0);
+                                // Same 0.45 m outer collar and 0.25 m inner transition as the planar drive.
+                                let t = ((0.45 - distance) / 0.70).clamp(0.0, 1.0);
+                                dry + (wet - dry) * t * t * (3.0 - 2.0 * t)
+                            });
+                            self.contact_mu.push(friction);
                             self.contact_links.push((None, Some(g.link)));
                             self.contact_key.push((usize::MAX, g.link));
                         }

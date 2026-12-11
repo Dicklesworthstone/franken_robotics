@@ -199,6 +199,15 @@ fn aabb_signed_dist(x: f64, y: f64, min_x: f64, min_y: f64, max_x: f64, max_y: f
 /// - Dry quarry tile -> `0.78`
 #[must_use]
 pub fn surface_friction_at(x: f64, y: f64, wet_floor: bool) -> (f64, u8) {
+    surface_friction_with_spill(x, y, wet_floor, [0.0, 0.0])
+}
+
+fn surface_friction_with_spill(
+    x: f64,
+    y: f64,
+    wet_floor: bool,
+    spill_offset: [f64; 2],
+) -> (f64, u8) {
     let mut mu = DRY_QUARRY_MU;
     let mut zone = 0_u8;
 
@@ -226,7 +235,14 @@ pub fn surface_friction_at(x: f64, y: f64, wet_floor: bool) -> (f64, u8) {
         }
 
         // Central spine grease spill around (7.35, 8.70)
-        let d_grease = aabb_signed_dist(x, y, 6.55, 7.20, 8.15, 10.20);
+        let d_grease = aabb_signed_dist(
+            x - spill_offset[0],
+            y - spill_offset[1],
+            6.55,
+            7.20,
+            8.15,
+            10.20,
+        );
         if d_grease < 0.45 {
             let t = ((0.45 - d_grease) / 0.70).clamp(0.0, 1.0);
             // Smoothstep for authentic wet meniscus gradient
@@ -266,6 +282,49 @@ pub fn step_4corner_split_mu(
     wet_floor: bool,
     dt_s: f64,
 ) -> (f64, f64, f64, CornerLoadState) {
+    step_4corner_with_spill(
+        x,
+        y,
+        yaw,
+        vx_prev,
+        vy_prev,
+        omega_prev,
+        cmd_vx,
+        cmd_vy,
+        cmd_omega,
+        mass_kg,
+        inertia_zz,
+        wheelbase_m,
+        track_w_m,
+        cg_h_m,
+        max_accel_mps2,
+        wet_floor,
+        [0.0, 0.0],
+        dt_s,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn step_4corner_with_spill(
+    x: f64,
+    y: f64,
+    yaw: f64,
+    vx_prev: f64,
+    vy_prev: f64,
+    omega_prev: f64,
+    cmd_vx: f64,
+    cmd_vy: f64,
+    cmd_omega: f64,
+    mass_kg: f64,
+    inertia_zz: f64,
+    wheelbase_m: f64,
+    track_w_m: f64,
+    cg_h_m: f64,
+    max_accel_mps2: f64,
+    wet_floor: bool,
+    spill_offset: [f64; 2],
+    dt_s: f64,
+) -> (f64, f64, f64, CornerLoadState) {
     let dt = dt_s.max(1e-4);
     let mass = mass_kg.max(1e-6);
     let izz = inertia_zz.max(1e-6);
@@ -303,7 +362,7 @@ pub fn step_4corner_split_mu(
     let sample = |lx: f64, ly: f64| -> f64 {
         let wx = x + cy * lx - sy * ly;
         let wy = y + sy * lx + cy * ly;
-        surface_friction_at(wx, wy, wet_floor).0
+        surface_friction_with_spill(wx, wy, wet_floor, spill_offset).0
     };
     let fl_mu = sample(hl, hw);
     let fr_mu = sample(hl, -hw);

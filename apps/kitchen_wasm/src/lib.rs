@@ -17,7 +17,7 @@ use badas_kernel::{BadasEdgeHyperKernel, CameraFrame, GRID_CELLS, HORIZON_STEPS,
 use mujoco_contact::{DelassusContactSolver, ObbBody, PeerManifolds, StaticAabb};
 use vehicle_dyn::{
     CornerLoadState, DRY_QUARRY_MU, SuspensionState, compute_lie_power_w, integrate_cayley_bounded,
-    quat_to_rpy, se3_error_and_log, se3_from_xyz_rpy, step_4corner_split_mu, step_suspension,
+    quat_to_rpy, se3_error_and_log, se3_from_xyz_rpy, step_suspension,
 };
 
 pub const BODY_INPUT_STRIDE: usize = 21;
@@ -43,6 +43,7 @@ pub struct WasmKitchenPhysics {
     obstacles: Vec<StaticAabb>,
     suspensions: BTreeMap<u32, SuspensionState>,
     saved_suspensions: Vec<(u32, SuspensionState)>,
+    spill_offset: [f64; 2],
     bodies_scratch: Vec<ObbBody>,
     corners: Vec<(CornerLoadState, f64, f64, f64, f64, f64)>,
     prepared_dt: Option<f64>,
@@ -66,6 +67,7 @@ impl WasmKitchenPhysics {
             obstacles: Vec::with_capacity(48),
             suspensions: BTreeMap::new(),
             saved_suspensions: Vec::new(),
+            spill_offset: [0.0, 0.0],
             bodies_scratch: Vec::with_capacity(16),
             corners: Vec::with_capacity(16),
             prepared_dt: None,
@@ -112,6 +114,12 @@ impl WasmKitchenPhysics {
         self.suspensions.clear();
         self.saved_suspensions.clear();
         self.drive_scratch.clear();
+    }
+
+    /// Move only the central grease spill, preserving the surveyed freezer and dish-pit surfaces.
+    pub fn set_spill_offset(&mut self, x_m: f64, y_m: f64) {
+        assert!(x_m.is_finite() && y_m.is_finite());
+        self.spill_offset = [x_m, y_m];
     }
 
     /// Preserve the spring positions and rates before a scene-checked fleet frame.
@@ -336,9 +344,25 @@ impl WasmKitchenPhysics {
             let cmd_omega = b[19];
             let max_accel = b[20].max(0.0);
 
-            let (vx_free, vy_free, omega_free, c_state) = step_4corner_split_mu(
-                x, y, yaw, vx_prev, vy_prev, omega_prev, cmd_vx, cmd_vy, cmd_omega, mass_kg,
-                inertia_zz, wheelbase, track_w, cg_h, max_accel, wet_floor, dt,
+            let (vx_free, vy_free, omega_free, c_state) = vehicle_dyn::step_4corner_with_spill(
+                x,
+                y,
+                yaw,
+                vx_prev,
+                vy_prev,
+                omega_prev,
+                cmd_vx,
+                cmd_vy,
+                cmd_omega,
+                mass_kg,
+                inertia_zz,
+                wheelbase,
+                track_w,
+                cg_h,
+                max_accel,
+                wet_floor,
+                self.spill_offset,
+                dt,
             );
 
             let (sy, cy) = yaw.sin_cos();
@@ -611,7 +635,7 @@ impl WasmBadasKernel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vehicle_dyn::surface_friction_at;
+    use crate::vehicle_dyn::{step_4corner_split_mu, surface_friction_at};
 
     #[test]
     fn clipped_suspension_resumes_from_the_admitted_pose_without_resetting_its_peer() {

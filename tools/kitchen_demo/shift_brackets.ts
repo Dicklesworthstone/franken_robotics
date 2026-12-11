@@ -6,8 +6,8 @@
  *
  * `jobs` writes the batch for tools/kitchen_demo/shift_batch.ts; `table` reads the batch's receipts and prints the
  * bracket table (factor, end, value, seed, durations, staffed cook time, break-even) as Markdown and JSON.
- * Plan options: --menu (minestrone) --mixed (hybrid) --control (human) --job (pasta-in) --world-job (dry) --seed (1)
- * --factors (web/src/kitchen/shift_factors.json).
+ * Plan options: --menu (minestrone) --mixed (hybrid) --control (human) --job (pasta-in) --world-job (base) --seed (1)
+ * --limit-s (3000) --world-limit-s (900) --factors (web/src/kitchen/shift_factors.json).
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -21,12 +21,14 @@ const { values, positionals } = parseArgs({
     out: { type: "string" }, runs: { type: "string" },
     menu: { type: "string", default: "minestrone" }, mixed: { type: "string", default: "hybrid" },
     control: { type: "string", default: "human" }, job: { type: "string", default: "pasta-in" },
-    "world-job": { type: "string", default: "dry" }, seed: { type: "string", default: "1" },
+    "world-job": { type: "string", default: "base" }, seed: { type: "string", default: "1" },
+    "limit-s": { type: "string", default: "3000" }, "world-limit-s": { type: "string", default: "900" },
     factors: { type: "string", default: resolve(import.meta.dir, "../../web/src/kitchen/shift_factors.json") },
   },
 });
 const plan: BracketPlan = { menu: values.menu!, mixed: values.mixed!, control: values.control!, job: values.job!,
-  worldJob: values["world-job"]!, seed: Number(values.seed), factorsPath: resolve(values.factors!) };
+  worldJob: values["world-job"]!, limitS: Number(values["limit-s"]), worldLimitS: Number(values["world-limit-s"]),
+  seed: Number(values.seed), factorsPath: resolve(values.factors!) };
 const file = parseFactorFile(JSON.parse(readFileSync(plan.factorsPath, "utf8")));
 
 if (positionals[0] === "jobs" && values.out) {

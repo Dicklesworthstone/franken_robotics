@@ -4,7 +4,7 @@ import { bracketJobs, bracketMarkdown, bracketRows, breakEvenPercent, runOutputs
 import shipped from "./shift_factors.json";
 
 const file = parseFactorFile(shipped);
-const plan: BracketPlan = { menu: "minestrone", mixed: "hybrid", control: "human", job: "pasta-in", worldJob: "dry", seed: 1,
+const plan: BracketPlan = { menu: "minestrone", mixed: "hybrid", control: "human", job: "pasta-in", worldJob: "dry", limitS: 3000, worldLimitS: 900, seed: 1,
   factorsPath: "/f.json" };
 
 test("a final receipt gives the study outputs, and break-even is the panel's saved staffed time per robot hour", () => {
@@ -26,11 +26,11 @@ test("the bracket check runs every factor at both ends for both crews, the world
   expect(jobs.length).toBe(2 + 9 * 2 * 2 + 2);
   expect(new Set(jobs.map((j) => j.name)).size).toBe(jobs.length);
   const labourHigh = jobs.find((j) => j.name === "labour-high-human")!;
-  expect(labourHigh.args).toEqual(expect.arrayContaining(["--mode", "human", "--job", "pasta-in", "--seed", "1", "--at", "labour=high", "--at", "tare=nominal"]));
+  expect(labourHigh.args).toEqual(expect.arrayContaining(["--mode", "human", "--job", "pasta-in", "--seconds", "3000", "--seed", "1", "--at", "labour=high", "--at", "tare=nominal"]));
   expect(labourHigh.args.filter((a) => a === "--at").length).toBe(10);
   const delay = jobs.filter((j) => j.name.startsWith("read-delay"));
   expect(delay.map((j) => j.name)).toEqual(["read-delay-low-hybrid", "read-delay-high-hybrid"]);
-  for (const j of delay) expect(j.args).toEqual(expect.arrayContaining(["--physics", "world", "--job", "dry", "--stall-s", "600"]));
+  for (const j of delay) expect(j.args).toEqual(expect.arrayContaining(["--physics", "world", "--job", "dry", "--seconds", "900", "--stall-s", "600"]));
   expect(jobs.filter((j) => !j.name.startsWith("read-delay")).every((j) => !j.args.includes("--physics"))).toBe(true);
 });
 

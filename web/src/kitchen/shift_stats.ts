@@ -50,6 +50,9 @@ export interface BracketPlan {
   job: string;
   /** World physics runs for factors that act only there (`read-delay`), and their milestone. */
   worldJob: string;
+  /** Meal-time limits of the planar and the world runs [s] (the runner's own default is 120 s). */
+  limitS: number;
+  worldLimitS: number;
   seed: number;
   factorsPath: string;
 }
@@ -64,17 +67,17 @@ export function bracketJobs(file: FactorFile, plan: BracketPlan): BatchJob[] {
   const jobs: BatchJob[] = [];
   const pinsFor = (id: string | null, end: Pin) => file.factors.flatMap((f) => ["--at", `${f.id}=${f.id === id ? end : "nominal"}`]);
   for (const crew of [plan.mixed, plan.control]) {
-    jobs.push({ name: `nominal-${crew}`, args: [...base, "--mode", crew, "--job", plan.job, ...pinsFor(null, "nominal")] });
+    jobs.push({ name: `nominal-${crew}`, args: [...base, "--mode", crew, "--job", plan.job, "--seconds", String(plan.limitS), ...pinsFor(null, "nominal")] });
   }
   for (const f of file.factors) {
     for (const end of ["low", "high"] as const) {
       if (f.id === "read-delay") {
-        jobs.push({ name: `${f.id}-${end}-${plan.mixed}`, args: [...base, "--mode", plan.mixed, "--job", plan.worldJob,
+        jobs.push({ name: `${f.id}-${end}-${plan.mixed}`, args: [...base, "--mode", plan.mixed, "--job", plan.worldJob, "--seconds", String(plan.worldLimitS),
           "--physics", "world", "--stall-s", "600", ...pinsFor(f.id, end)] });
         continue;
       }
       for (const crew of [plan.mixed, plan.control]) {
-        jobs.push({ name: `${f.id}-${end}-${crew}`, args: [...base, "--mode", crew, "--job", plan.job, ...pinsFor(f.id, end)] });
+        jobs.push({ name: `${f.id}-${end}-${crew}`, args: [...base, "--mode", crew, "--job", plan.job, "--seconds", String(plan.limitS), ...pinsFor(f.id, end)] });
       }
     }
   }

@@ -1,0 +1,83 @@
+{
+ "bead": "frob-kitchen-badas-constant-twist-baseline-nmnxa",
+ "checkpoint_sha256": "ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7",
+ "falsifier": "If BADAS beats constant twist on final error in more than half of the primary arm's windows and the 95% interval excludes 0.5, the 'no value added' reading of the first six windows was a small-sample artefact.",
+ "horizon_s": 6.4,
+ "kitchen_build_commit": "2f5c8a3441b8c907240e116d2896bb18106af408",
+ "note": "Supersedes plan 09e292e0 (badas_baseline_plan_seeded.json), whose members 2, 4, 5 and 6 the family's exclusion rule rejected in Chrome (mobile-manip-01 obstructed at tick zero), which would leave 72 windows. The family rule, evaluated by CommissaryFleetController at 2f5c8a34 for each focal robot, admits the same 34 of seeds 1-60 for Optimus, the arm dog and G1 and rejects the other 26, all for mobile-manip-01 obstructed at tick zero; it agrees with Chrome on seeds 1-6. This plan takes the first nine admitted seeds for every robot: 108 planned windows. Kitchens of 09e292e0 at the same seeds are reused unchanged (same build, recorder, query, clip count and stride). Plan 489604f3 (unseeded) was stopped earlier because its long patrol stalls (31 of 36 Optimus windows stationary). No window of any of the three plans had been scored when this plan was fixed. Kitchen site built with web/src/build.ts --fresh-out from a git archive of the build commit; recorder run from the same export. BADAS 3.10.0 weights restored from empiricearth/badas-3.0@3.10.0 and checked against the pinned SHA-256. Fixed 2026-12-11 by CopperMink.",
+ "primary": {
+  "arm": "observe",
+  "interval": "Clopper-Pearson 95% interval of the BADAS win rate",
+  "metric": "final displacement error at 6.4 s, BADAS selected mode minus constant body twist",
+  "test": "exact two-sided sign test over windows (ties within tie_m excluded)"
+ },
+ "question": "Does BADAS's selected 6.4 s path predict the executed kitchen motion better than constant body twist?",
+ "reality": "no-claim",
+ "schema": "frankenrobotics.kitchen.badas-baseline-plan.v1",
+ "secondary": [
+  "mean displacement error over the 64 native 0.1 s steps, same test",
+  "per-stratum and per-robot medians of both errors and of their difference",
+  "every further arm, reported separately"
+ ],
+ "selection": {
+  "arms": [
+   {
+    "name": "observe",
+    "note": "The nominal SE(3) patrol controller drives; BADAS only observes, so the executed path is independent of it.",
+    "primary": true,
+    "query": {
+     "cameraPolicy": "observe",
+     "cameras": "selected",
+     "evaluation": "lockstep",
+     "physics": "world",
+     "renderer": "webgl",
+     "scenario": "patrol",
+     "worldThread": "page"
+    },
+    "windows_per_robot": 4
+   }
+  ],
+  "camera_fps": 8,
+  "future_frames": 52,
+  "input_frames": 16,
+  "robots": [
+   {
+    "archetype": "optimus",
+    "robot_id": "optimus-01"
+   },
+   {
+    "archetype": "quad-arm",
+    "robot_id": "quad-arm-01"
+   },
+   {
+    "archetype": "g1",
+    "robot_id": "g1-01"
+   }
+  ],
+  "rule": "One kitchen per arm, robot and seed, each from a fresh page. Windows are the recorder's consecutive 16-frame inputs, each followed by 52 unused camera frames, so window starts are 8.5 s of camera time apart along the patrol route. A camera generation change, world rebuild or exposure gap restarts the sequence. Every captured window is scored; none is dropped after capture.",
+  "scenario": "patrol",
+  "seed_family": "frob-kitchen-patrol-seeded-world-family-g1ipr: each seed draws start jitter, waypoint order and peer dispatch delays; a start the family's exclusion rule rejects is reported as excluded and never resampled",
+  "seeds": [
+   1,
+   3,
+   7,
+   8,
+   9,
+   10,
+   11,
+   17,
+   18
+  ],
+  "stride_frames": 68,
+  "stride_s": 8.5
+ },
+ "strata": {
+  "lateral_share": 0.25,
+  "lateral_travel_m": 0.15,
+  "order": "lateral, turning, stationary, straight",
+  "stationary_path_m": 0.2,
+  "turn_rad": 0.35
+ },
+ "tie_m": 1e-09,
+ "trajectory_dt_s": 0.1
+}

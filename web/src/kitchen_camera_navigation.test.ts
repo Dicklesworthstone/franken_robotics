@@ -1,0 +1,101 @@
+import {beforeAll, expect, test} from 'bun:test';
+import {initKitchenWasm} from './kitchen/badas_edge';
+import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type WmStepInput} from './kitchen/lie_fleet';
+
+beforeAll(async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+});
+
+const input: WmStepInput = {
+  source: 'badas3-mps', frame_seq: 16, speed_mps: 0.42, steering_rad: 0.1,
+  accel_mps2: 0.08, collision_risk: 0.07, latency_ms: 260,
+};
+
+function patrol(peerX: number, peerY: number, camera: WmStepInput, ticks = 1, startSpeed = 0, hold = false) {
+  const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []});
+  for (const robot of fleet.robots.slice(2)) fleet.removeRobot(robot.id);
+  for (const [index, robot] of fleet.robots.entries()) {
+    fleet.setRobotArchetype(robot.id, 'mecanum');
+    const x = index ? peerX : 5, y = index ? peerY : 5;
+    robot.pose = {t: [x, y, 0], q: quatFromRpy(0, 0, 0)};
+    robot.yaw_rad = 0;
+    if (!index) robot.linear_vel_mps = [startSpeed, 0, 0];
+    fleet.setTaskPath(robot.id, [[index || hold ? x : 6.5, y, 0]], index || hold ? 'Hold station' : 'Traverse aisle');
+  }
+  fleet.selectFocal(fleet.robots[0]!.id);
+  let state = fleet.snapshot();
+  for (let tick = 0; tick < ticks; tick++) state = fleet.step(1 / 32, camera);
+  expect(state.engine_backend).toBe('rust-wasm-delassus-frob-lie');
+  return state.robots[0]!;
+}
+
+test.each(['badas3-mps', 'badas3-cpu', 'badas3-cuda', 'badas3-webgpu'])(
+  '%s route is invariant to a changed off-camera peer, while simulator clearance reflects it', source => {
+    const sample = {...input, source};
+    const far = patrol(2, 5, sample), behind = patrol(3.98, 5.1, sample);
+    expect(behind.wm_fusion.min_clearance_m).toBeLessThan(far.wm_fusion.min_clearance_m - 1);
+    expect(behind.raw_subgoal_blender_m).toEqual(far.raw_subgoal_blender_m);
+    expect(behind.desired_pose_blender_m).toEqual(far.desired_pose_blender_m);
+    expect(behind.pose_blender_m).toEqual(far.pose_blender_m);
+    expect(behind.wm_fusion).toMatchObject({navigation_basis: 'camera-and-fixed-map',
+      shield_basis: 'simulator-state', collision_risk: sample.collision_risk, speed_scale: 1});
+    // The identical intervention on the baseline is a positive control for the oracle's repulsion.
+    const baseline = {...sample, source: 'idle'};
+    expect(patrol(3.98, 5.1, baseline).desired_pose_blender_m)
+      .not.toEqual(patrol(2, 5, baseline).desired_pose_blender_m);
+  });
+
+test('a near physical obstacle limits the trained proposal and still produces native contact at impact', () => {
+  const far = patrol(8, 5, input), ahead = patrol(6.01, 5, input);
+  expect(ahead.desired_pose_blender_m).toEqual(far.desired_pose_blender_m);
+  expect(ahead.wm_fusion.collision_risk).toBe(far.wm_fusion.collision_risk);
+  expect(ahead.wm_fusion.speed_scale).toBe(far.wm_fusion.speed_scale);
+  expect(ahead.wm_fusion.shield_speed_cap).toBeLessThan(ahead.wm_fusion.speed_scale);
+  expect(ahead.wm_fusion.shield_active).toBe(true);
+  expect(far.wm_fusion.shield_speed_cap).toBeUndefined();
+  const impact = patrol(5.48, 5.02, input);
+  expect(impact.wm_fusion.min_clearance_m).toBeLessThan(0);
+  expect(impact.wm_fusion.shield_active).toBe(true);
+  expect(impact.mechanics.contact.bumper_force_n).toBeGreaterThan(1);
+});
+
+test('changing the camera proposal steers the same native chassis in opposite directions', () => {
+  const left = patrol(2, 5, {...input, steering_rad: 0.42}, 16);
+  const right = patrol(2, 5, {...input, steering_rad: -0.42}, 16);
+  expect(left.desired_pose_blender_m.y).toBeGreaterThan(right.desired_pose_blender_m.y + .3);
+  expect(left.pose_blender_m.y).toBeGreaterThan(right.pose_blender_m.y + .01);
+  expect(left.pose_blender_m.yaw).toBeGreaterThan(right.pose_blender_m.yaw + .02);
+});
+
+test('positive selected forward speed constrains the moving body even when the route servo wants more', () => {
+  const approach = {...input, steering_rad: 0};
+  const slow = patrol(2, 5, {...approach, speed_mps: .18}, 24, .7);
+  const fast = patrol(2, 5, {...approach, speed_mps: .72}, 24, .7);
+  expect(slow.wm_fusion.selected_forward_limit_mps).toBe(.18);
+  expect(slow.velocity.speed_mps).toBeLessThan(.2);
+  expect(fast.pose_blender_m.x).toBeGreaterThan(slow.pose_blender_m.x + .2);
+});
+
+test('a high-risk braking sample stops the moving chassis through its drive, while a clear start can depart', () => {
+  const stop = {...input, speed_mps: 0, accel_mps2: -0.6, steering_rad: 0, collision_risk: .82};
+  const advance = {...stop, collision_risk: .05};
+  const first = patrol(2, 5, stop, 1, .7), stopped = patrol(2, 5, stop, 32, .7);
+  const rolling = patrol(2, 5, {...advance, speed_mps: .7}, 32, .7), starting = patrol(2, 5, advance, 16);
+  expect(first.pose_blender_m.x).toBeGreaterThan(5);
+  expect(first.velocity.speed_mps).toBeGreaterThan(.05);
+  expect(stopped.velocity.speed_mps).toBeLessThan(.02);
+  expect(stopped.pose_blender_m.x).toBeLessThan(rolling.pose_blender_m.x - .3);
+  expect(stopped.wm_fusion.visual_braking_limit_mps).toBe(0);
+  expect(starting.wm_fusion.visual_braking_limit_mps).toBeUndefined();
+  expect(starting.wm_fusion.startup_creep_limit_mps).toBe(.04);
+  expect(starting.pose_blender_m.x).toBeGreaterThan(5.005);
+  expect(starting.pose_blender_m.x).toBeLessThan(5.04);
+  expect(patrol(2, 5, {...stop, source: 'idle'}, 16).wm_fusion.used_wm).toBe(false);
+  const parked = patrol(2, 5, advance, 16, 0, true);
+  expect(parked.wm_fusion.station_frame_held).toBe(true);
+  expect(parked.wm_fusion.visual_braking_limit_mps).toBeUndefined();
+  expect(parked.pose_blender_m.x).toBeCloseTo(5, 3);
+  const contact = patrol(5.48, 5.02, stop);
+  expect(contact.wm_fusion.shield_active).toBe(true);
+  expect(contact.mechanics.contact.bumper_force_n).toBeGreaterThan(1);
+});

@@ -7,6 +7,10 @@
  * BADAS 3.0 checkpoint separately.
  */
 
+export function isTrainedBadasSource(source: unknown): source is 'badas3-webgpu' | 'badas3-mps' | 'badas3-cpu' | 'badas3-cuda' {
+  return source === 'badas3-webgpu' || source === 'badas3-mps' || source === 'badas3-cpu' || source === 'badas3-cuda';
+}
+
 export interface CandidateRolloutArc {
   id: string;
   steer_rad: number;

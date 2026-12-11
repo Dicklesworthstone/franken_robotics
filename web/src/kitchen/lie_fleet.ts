@@ -20,7 +20,7 @@ import {
   type MotionClass,
   type PlanarRigidBody,
 } from "./frankensim_physics";
-import { getKitchenWasmBindings, initKitchenWasm, type KitchenWasmBindings } from "./badas_edge";
+import { getKitchenWasmBindings, initKitchenWasm, isTrainedBadasSource, type KitchenWasmBindings } from "./badas_edge";
 import { Euler, Vector3 } from "three";
 import { makers, type Body } from "../figures/bodies";
 import { MOBILE_ARM_DOF, mobileArmCommand, mobileArmGripLocal, resolveMobileArmAngles } from "../figures/mobile-arm";
@@ -47,6 +47,8 @@ const WORLD_STATION_RADIUS_M = 0.12;
  * any command at all, and holds a station within its own repeatability instead. */
 const WORLD_WALK_DEADBAND_MPS = 0.02;
 const WORLD_TURN_DEADBAND_RAD_S = 0.04;
+/** A clear stationary image can initiate motion at the same gentle speed as a walking stance correction. */
+const CAMERA_START_CREEP_MPS = 0.04;
 /** How near a precise dock, and how nearly facing it, the arm-dog in the world stops trotting and steps its feet onto
  * the dock instead [m, rad]; once stepping, it keeps to the dock within that reach whatever its heading. Its crawl swings
  * each foot straight to its own foothold, so a place handed to it 61° off its heading crossed its legs under the body.
@@ -280,6 +282,17 @@ export interface RobotPacket {
     source: string;
     frame_seq: number;
     proposal?: Pick<WmStepInput, "steering_rad" | "speed_mps">;
+    /** Dynamic occupancy outside the camera observations is unknown to the trained navigation policy. */
+    navigation_basis: "camera-and-fixed-map" | "simulator-state";
+    /** The independent safety supervisor can see the physical scene, including occluded solids. */
+    shield_basis: "simulator-state";
+    /** Present when the simulator's lookahead imposes a stricter scale than navigation requested. */
+    shield_speed_cap?: number;
+    /** Non-accelerating selected speed while the checkpoint forecasts high collision risk [m/s]. */
+    visual_braking_limit_mps?: number;
+    /** Positive forward reference applied to a travelling robot before the simulator shield [m/s]. */
+    selected_forward_limit_mps?: number;
+    startup_creep_limit_mps?: number;
     collision_risk: number;
     speed_scale: number;
     evasion_offset_m: number;
@@ -1095,6 +1108,8 @@ function initialBodyControl(pos: Vec3, yaw: number): Pick<InternalRobot,
       used_wm: false,
       source: "baseline",
       frame_seq: 0,
+      navigation_basis: "simulator-state",
+      shield_basis: "simulator-state",
       collision_risk: 0,
       speed_scale: 1,
       evasion_offset_m: 0,
@@ -1709,9 +1724,19 @@ export class CommissaryFleetController {
       const precisionDock = robot.task?.precision && ((lastWaypoint && subDist <= 0.9) || faceOnApproach);
       const directedDock = robot.task && (robot.task.holding || (precisionDock && canSidestep));
       const inWorld = this.worldFleet?.has(robot.id) ?? false;
-      const { minClear, rx, ry, dynAhead, nearestPeer, roomToTurn } = computeClearanceAndRepulsion(
-        curPos, robot.yaw_rad, spec, robot.id, obstacles, peers, this.map, this.usesPatrolFootprint(robot, inWorld),
+      const input = perRobot?.get(robot.id) ?? (robot.id === this.focal_robot ? focalDefault : undefined);
+      const wm = input?.source === "idle" ? undefined : input;
+      const trained = isTrainedBadasSource(wm?.source);
+      const patrol = this.usesPatrolFootprint(robot, inWorld);
+      const physical = computeClearanceAndRepulsion(
+        curPos, robot.yaw_rad, spec, robot.id, obstacles, peers, this.map, patrol,
       );
+      const { minClear, rx, ry, dynAhead, nearestPeer } = physical;
+      // Only surveyed fixtures inform the trained route. Movable doors, temporary racks and peers
+      // remain available to the independent simulator shield and the native contact solver.
+      const route = trained ? computeClearanceAndRepulsion(curPos, robot.yaw_rad, spec, robot.id,
+        this.map.static_aabbs, [], this.map, patrol) : physical;
+      const { roomToTurn } = route;
       // A robot in FrankenSim's world stops within a few centimetres of a point, not on it: inside its station radius
       // it keeps the heading it had, rather than turning after the bearing to a point it is standing over.
       const bearing = subDist > (inWorld ? WORLD_STATION_RADIUS_M : 0.05) ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
@@ -1728,29 +1753,34 @@ export class CommissaryFleetController {
         reverse ? wrapAngle(bearing + Math.PI) : bearing;
       robot.goal_yaw_rad = desYaw;
 
-      const input = perRobot?.get(robot.id) ?? (robot.id === this.focal_robot ? focalDefault : undefined);
-      const wm = input?.source === "idle" ? undefined : input;
       const wmRisk = Math.max(0, Math.min(1, wm?.collision_risk || 0));
       const wmSteer = Math.max(-0.6, Math.min(0.6, wm?.steering_rad || 0));
       const wmSpeed = Math.max(0, Math.min(2.5, wm?.speed_mps || 0));
-      const effRisk = wm
+      const supervisedRisk = wm
         ? Math.max(wmRisk, dynAhead ? 0.48 : 0)
         : dynAhead
           ? 0.45
           : 0;
-      let speedScale = effRisk > 0.65 ? 0.28 : effRisk > 0.35 ? 1 - (effRisk - 0.35) * 1.45 : 1;
-      if (wm && wm.accel_mps2 < -0.5) speedScale *= 0.8;
-      speedScale = Math.max(0.22, Math.min(1.05, speedScale));
+      const navigationRisk = trained ? wmRisk : supervisedRisk;
+      const speedFromRisk = (risk: number) => Math.max(0.22,
+        (risk > 0.65 ? 0.28 : risk > 0.35 ? 1 - (risk - 0.35) * 1.45 : 1) *
+        (wm && wm.accel_mps2 < -0.5 ? 0.8 : 1));
+      const navigationScale = speedFromRisk(navigationRisk);
+      const speedScale = speedFromRisk(supervisedRisk);
+      const visualBrake = wm && trained && wmRisk > 0.65 && wm.accel_mps2 <= 0 && !robot.task?.holding
+        ? wmSpeed : undefined;
+      const forwardLimit = trained && wmSpeed > 0 && !precisionDock && !robot.task?.holding ? wmSpeed : undefined;
+      const startCreep = trained && wmSpeed === 0 && wmRisk < 0.35 && !precisionDock && !robot.task?.holding;
 
       const evasionLat = Math.max(-0.38, Math.min(0.38, wmSteer * 0.55));
       const nxLat = -Math.sin(robot.yaw_rad);
       const nyLat = Math.cos(robot.yaw_rad);
       // A route cleared for this task still has to make forward progress toward a nearby waypoint.
-      const repulsionScale = robot.task ? Math.min(0.65, 0.45 * subDist / Math.max(1e-9, Math.hypot(rx, ry))) : 0.65;
+      const repulsionScale = robot.task ? Math.min(0.65, 0.45 * subDist / Math.max(1e-9, Math.hypot(route.rx, route.ry))) : 0.65;
       const holdStation = Boolean(precisionDock || robot.task?.holding);
       const roomLimit = (v: number, extent: number) => Math.max(0.45, Math.min(extent - 0.45, v));
       const width = this.map.room_width_m, depth = this.map.room_depth_m;
-      const safeX = activeSub[0] + rx * repulsionScale, safeY = activeSub[1] + ry * repulsionScale;
+      const safeX = activeSub[0] + route.rx * repulsionScale, safeY = activeSub[1] + route.ry * repulsionScale;
       const shiftedX = holdStation ? activeSub[0] : roomLimit(safeX + nxLat * evasionLat, width);
       const shiftedY = holdStation ? activeSub[1] : roomLimit(safeY + nyLat * evasionLat, depth);
       // Compare against the same clearance correction and room limits with the camera neutral.
@@ -1768,7 +1798,7 @@ export class CommissaryFleetController {
       const gEInv = se3Inverse(gE);
       const ffBase = spec.max_speed_mps * speedScale * Math.max(0.25, Math.min(1, subDist / 0.8));
       // A stationary forecast removes forward feedforward. Position feedback still tracks the route.
-      const ffSpeed = wm ? Math.min(ffBase, wm.source === 'badas3-mps' ? wmSpeed : wmSpeed * 1.15) : ffBase;
+      const ffSpeed = wm ? Math.min(ffBase, trained ? wmSpeed : wmSpeed * 1.15) : ffBase;
       const xiFf = adjointTwist(gEInv, { angular: [0, 0, 0], linear: [reverse ? -ffSpeed : ffSpeed, 0, 0] });
 
       const linE = xiE.linear;
@@ -1808,7 +1838,19 @@ export class CommissaryFleetController {
         cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.3 * angE[2] + 0.5 * linE[1]));
       }
 
-      let shieldActive = minClear < 0.28 || (this.hazards.speedrack_aisle && dynAhead) || this.hazards.wet_floor;
+      // The vehicle head specifies a forward speed. Reverse travel, sideways motion and precision
+      // docking still use the robot's own policy. A clear stationary clip permits departure.
+      if (forwardLimit !== undefined) cmdVx = Math.min(cmdVx, forwardLimit);
+      if (startCreep) cmdVx = Math.min(cmdVx, CAMERA_START_CREEP_MPS);
+      // At high visual risk the selected braking speed bounds the route servo as well as feedforward.
+      // The native drive removes momentum; the physical shield below can still command an escape.
+      const routeSpeed = Math.hypot(cmdVx, cmdVy);
+      if (visualBrake !== undefined && routeSpeed > visualBrake) {
+        cmdVx *= visualBrake / routeSpeed;
+        cmdVy *= visualBrake / routeSpeed;
+      }
+      let shieldActive = speedScale < navigationScale || minClear < 0.28 ||
+        (this.hazards.speedrack_aisle && dynAhead) || this.hazards.wet_floor;
       let shieldPeer: string | undefined;
       if (minClear < 0.22) {
         if (nearestPeer && !holdStation &&
@@ -1842,7 +1884,7 @@ export class CommissaryFleetController {
       if (precisionDock && canSidestep && !robot.task!.holding) {
         // gE.t is the station displacement in the actual body frame. In the final
         // approach, the authored hand/fixture stance is the control target.
-        const maxSpeed = Math.min(0.55, walkMax) * speedScale;
+        const maxSpeed = Math.min(Math.min(0.55, walkMax) * speedScale, visualBrake ?? Infinity);
         // A walking robot comes to rest a step after its command does: it closes on the dock at half the gain, so
         // that last step lands it inside the tolerance.
         const gain = Math.min(inWorld ? 0.9 : 1.8, maxSpeed / Math.max(subDist, 1e-6));
@@ -1903,8 +1945,14 @@ export class CommissaryFleetController {
           source: wm?.source ?? "baseline",
           frame_seq: wm?.frame_seq ?? 0,
           ...(wm && {proposal: {steering_rad: wm.steering_rad, speed_mps: wm.speed_mps}}),
-          collision_risk: effRisk,
-          speed_scale: speedScale,
+          navigation_basis: trained ? "camera-and-fixed-map" : "simulator-state",
+          shield_basis: "simulator-state",
+          ...(speedScale < navigationScale && {shield_speed_cap: speedScale}),
+          ...(visualBrake !== undefined && {visual_braking_limit_mps: visualBrake}),
+          ...(forwardLimit !== undefined && {selected_forward_limit_mps: forwardLimit}),
+          ...(startCreep && {startup_creep_limit_mps: CAMERA_START_CREEP_MPS}),
+          collision_risk: navigationRisk,
+          speed_scale: navigationScale,
           evasion_offset_m: appliedLateral,
           station_frame_held: holdStation,
           min_clearance_m: minClear,

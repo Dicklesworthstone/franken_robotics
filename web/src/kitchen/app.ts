@@ -2161,11 +2161,12 @@ async function start() {
       controller.toggleHazard(hazard, true);
       if (hazard === 'speedrack_aisle') kitchen.rack.userData.deployment = 1;
     }
+    controller.setMotionAcceptance((a, b) => serviceContacts.patrol(cadFleet!, a, b),
+      { coldRoomDoors: false, articulatedRobots: true });
     state = controller.snapshot();
     kitchen.updateHazards(state, 0);
     focal = controller.focal_robot;
     clearFpv();
-    controller.setMotionAcceptance((a, b) => serviceContacts.patrol(cadFleet!, a, b));
     text('meal-status', 'Patrol scenario');
     const startService = $('meal-start') as HTMLButtonElement;
     startService.disabled = false;

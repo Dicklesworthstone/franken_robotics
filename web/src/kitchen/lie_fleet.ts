@@ -628,11 +628,11 @@ function chassisRect(pos: Vec3, yaw: number, spec: ArchetypePhysicsSpec): FloorR
     width: Math.max(.14, spec.hull_half_wid_m, .52 * spec.track_width_m)};
 }
 
-function clearancePeers(robots: InternalRobot[]) {
+function clearancePeers(robots: InternalRobot[], articulatedGuard = false) {
   return robots.map(robot => {
     const spec = ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG["ackermann"]!;
     return { id: robot.id, pos: [...robot.pose.t] as Vec3, r: spec.collision_radius_m,
-      rect: chassisRect(robot.pose.t, robot.yaw_rad, spec) };
+      rect: chassisRect(robot.pose.t, robot.yaw_rad, driveSpec(spec, articulatedGuard)) };
   });
 }
 
@@ -812,10 +812,13 @@ function legSample(r: InternalRobot): LegSample | undefined {
     brace: r.joints.impact_brace ?? Math.min(0.28, r.mechanics.contact.bumper_force_n / 650), angles: r.joints.leg_angles_rad};
 }
 
-function loadedSpec(robot: InternalRobot, articulatedGuard = false): ArchetypePhysicsSpec {
-  const spec = ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!;
+function driveSpec(spec: ArchetypePhysicsSpec, articulatedGuard: boolean): ArchetypePhysicsSpec {
   const chassis = articulatedGuard && spec.chassisHull;
-  const base = chassis ? {...spec, height_m: chassis.height, hull_half_len_m: chassis.halfLen, hull_half_wid_m: chassis.halfWid} : spec;
+  return chassis ? {...spec, height_m: chassis.height, hull_half_len_m: chassis.halfLen, hull_half_wid_m: chassis.halfWid} : spec;
+}
+
+function loadedSpec(robot: InternalRobot, articulatedGuard = false): ArchetypePhysicsSpec {
+  const base = driveSpec(ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!, articulatedGuard);
   const load = robot.payload;
   if (!load) return base;
   const [x, y, z] = load.offset_body_m;
@@ -1202,9 +1205,11 @@ function buildFleet(wps: KitchenWaypoint[], preset: "patrol" | "service"): Inter
       "mobile-manip-01",
       "mobile-manipulator",
       "#e86694",
-      [3.9, 13.1, 0],
+      // Start between prep tables 2 and 4. The south combi exit is beyond the
+      // sealed carriers, whose gaps are narrower than this robot's chassis.
+      [4.60, 13.048, 0],
       0,
-      ["spine_mid_junction", "combi_staging_south_exit", "carrier_packout_apron", "blast_chiller_dock"],
+      ["combi_staging_north_entry", "dish_pit_return", "spine_mid_junction"],
       wps,
     ),
   ];
@@ -1326,9 +1331,9 @@ export class CommissaryFleetController {
   /** Cameras can expose a frame immediately after a roster change, before the first control tick. */
   private refreshPatrolClearances() {
     if (this.shiftMode) return;
-    const obstacles = this.activeObstacles(), peers = clearancePeers(this.robots);
+    const obstacles = this.activeObstacles(), peers = clearancePeers(this.robots, this.sceneSweepsArticulatedRobots);
     for (const robot of this.robots) {
-      const spec = ARCHETYPE_CATALOG[robot.archetype_id]!;
+      const spec = loadedSpec(robot, this.sceneSweepsArticulatedRobots);
       robot.wm_fusion.min_clearance_m = computeClearanceAndRepulsion(
         robot.pose.t, robot.yaw_rad, spec, robot.id, obstacles, peers, this.map, this.usesPatrolFootprint(robot),
       ).minClear;
@@ -1343,8 +1348,8 @@ export class CommissaryFleetController {
   patrolCameraClearance(robotId: string): number | undefined {
     const robot = this.robots.find(r => r.id === robotId);
     if (!robot || !this.usesPatrolFootprint(robot)) return undefined;
-    return computeClearanceAndRepulsion(robot.pose.t, robot.yaw_rad, ARCHETYPE_CATALOG[robot.archetype_id]!,
-      robotId, this.activeObstacles(), clearancePeers(this.robots), this.map, true).minClear;
+    return computeClearanceAndRepulsion(robot.pose.t, robot.yaw_rad, loadedSpec(robot, this.sceneSweepsArticulatedRobots),
+      robotId, this.activeObstacles(), clearancePeers(this.robots, this.sceneSweepsArticulatedRobots), this.map, true).minClear;
   }
 
   get serviceMode(): "hybrid" | "human" | null {
@@ -1622,7 +1627,11 @@ export class CommissaryFleetController {
   ): void {
     this.motionAcceptance = acceptance;
     this.sceneHandlesColdDoors = Boolean(acceptance && scene?.coldRoomDoors);
-    this.sceneSweepsArticulatedRobots = Boolean(acceptance && scene?.articulatedRobots);
+    const articulatedGuard = Boolean(acceptance && scene?.articulatedRobots);
+    if (articulatedGuard !== this.sceneSweepsArticulatedRobots) {
+      this.sceneSweepsArticulatedRobots = articulatedGuard;
+      this.refreshPatrolClearances();
+    }
   }
 
   activeObstacles(): KitchenAabb[] {
@@ -1646,7 +1655,7 @@ export class CommissaryFleetController {
     const start = this.motionAcceptance ? this.snapshot(obstacles) : null;
     const oldLegs = this.robots.map(legSample);
     const lostTraction = new Set<string>();
-    const peers = clearancePeers(this.robots);
+    const peers = clearancePeers(this.robots, !this.shiftMode && this.sceneSweepsArticulatedRobots);
     const nextTime = this.sim_time_s + dt;
     for (const robot of this.robots) {
       const spec = loadedSpec(robot, this.sceneSweepsArticulatedRobots);

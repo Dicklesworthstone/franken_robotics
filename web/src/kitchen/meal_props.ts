@@ -146,7 +146,7 @@ function handlingBar(root:Object3D,cookBarZ?:number,fittedFor?:"produce"|"beans"
       // moment across the R-L handle axis within P50 pinch/wrist limits through the full
       // pour arc while clearing the cooler back panel, sink/board/dish-return counters,
       // the tipping rest, and the robot's axial approach.
-      const leftKnob=new Vector3(-0.082,0.020,-0.205);
+      const leftKnob=new Vector3(-0.079,0.020,-0.205);
       const leftButton=part(root,new SphereGeometry(.00875,24,16),bowlSteel,leftKnob.x,leftKnob.y,leftKnob.z);
       leftButton.name="rear cook grip";
       const bendOuter=new Vector3(leftKnob.x+0.030,0.045,-0.190);
@@ -594,7 +594,8 @@ export class MealProps {
     const side=id==="soup-pan" ? -0.31 : id==="pasta-pan" ? 0.30 : id==="beans" ? 0.30 : id==="base" ? -0.30 : id==="side-lemons"?0.22:0;
     const cold=at==="cooler"||at==="freezer";
     if(at==="cooler"){
-      this.place(node,this.stations.cooler,id==="side-lemons"?-0.38:0,id==="produce"?-0.174:0);
+      // Leave a hand's width alongside the GN's rear grip for the whole pull through the door.
+      this.place(node,this.stations.cooler,id==="side-lemons"?-0.440:0,id==="produce"?-0.174:0);
       node.position.y-=0.050;return;
     }
     if(at==="soup"||at==="pasta"){

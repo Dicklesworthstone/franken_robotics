@@ -327,9 +327,19 @@ test("both cooler parcels clear the surveyed open portal and remain supported; t
   const position=veg.getWorldPosition(new Vector3()), citrus=lemons.getWorldPosition(new Vector3());
   expect(-position.z).toBeCloseTo(stations.cooler.work[1],6);
   expect(position.x-citrus.x).toBeCloseTo(.174,6);
-  expect(citrus.z-position.z).toBeCloseTo(.380,6);
+  expect(citrus.z-position.z).toBeCloseTo(.440,6);
   const vegBox=new Box3().setFromObject(veg,true),caddyBox=new Box3().setFromObject(lemons,true);
-  expect(Math.max(vegBox.min.z-caddyBox.max.z,caddyBox.min.z-vegBox.max.z)).toBeGreaterThan(0.09);
+  // Separation perpendicular to withdrawal is maintained along the entire straight pull.
+  expect(Math.max(vegBox.min.z-caddyBox.max.z,caddyBox.min.z-vegBox.max.z)).toBeGreaterThan(0.10);
+  const producePose = kitchenLocalPoseFromThreeMatrix(veg.matrixWorld);
+  const caddyPose = kitchenLocalPoseFromThreeMatrix(lemons.matrixWorld);
+  const produceParts = visibleSolids(veg), caddyParts = visibleSolids(lemons);
+  const parcelGap = (pose: RigidPose) => Math.min(...produceParts.flatMap(a =>
+    caddyParts.map(b => solidGap(a, producePose, b, pose).gap)));
+  expect(parcelGap(caddyPose)).toBeGreaterThan(.09);
+  // Moving the loaded caddy inward on the same shelf drives steel into the other parcel.
+  const crowded: RigidPose = {...caddyPose, p: [caddyPose.p[0], caddyPose.p[1] + .16, caddyPose.p[2]]};
+  expect(parcelGap(crowded)).toBeLessThan(0);
   const deck = new Box3().setFromObject(shelf.children[0]!, true);
   const doorSolids = visibleSolids(leaf), doorPose = kitchenLocalPoseFromThreeMatrix(leaf.matrixWorld);
   expect(doorSolids.length).toBeGreaterThan(0);

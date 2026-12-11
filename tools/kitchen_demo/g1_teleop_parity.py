@@ -5,25 +5,38 @@ measured arm joint positions only). Status: at most Parity (published-anchor): t
 unit ids, firmware or attempt denominators.
 
     python3 -I tools/kitchen_demo/g1_teleop_parity.py identify --work <work dir> --out <identify.json>
-    python3 -I tools/kitchen_demo/g1_teleop_parity.py score --work <work dir> --identify <identify.json> \
-        --predictions <replay predictions> --predictions-sha256 <frozen hash> --out <score.json>
+    python3 -I tools/kitchen_demo/g1_teleop_parity.py freeze --work DIR --identify identify.json \
+        --kitchen kitchen_predictions.txt --out identified_predictions.npz --record frozen.json
+    python3 -I tools/kitchen_demo/g1_teleop_parity.py score --work DIR --record frozen.json \
+        --record-sha256 HASH --kitchen-sha256 HASH --identified-sha256 HASH --out score.json
 
-`identify` reads the calibration episodes only. `score` checks the frozen predictions' hash before it opens the
-sealed held-out states.
+Retain the three freeze hashes independently before opening held-out states. New fits omit the 42 band
+episodes. Use --prediction-dir DIR to relocate prediction files without editing the frozen record.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import math
 import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
 
-FPS = 30.0
+if __package__:
+    from . import g1_teleop_data as data
+else:
+    # The documented -I invocation omits even the script directory from sys.path.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import g1_teleop_data as data
+
+# Immutable v1 pre-score record in c41688ac. Only this historical file omits dimensions and fit IDs.
+V1_SHA256 = "43b5e27904611f55e9e8526a25efb455bca8e609a2c159b5fcef17fab6cd1ea0"
+FPS = data.FPS
 DT = 1.0 / FPS
 # Delay grid: 0 to 300 ms in 1/10 frame; first-order time constants: 1 ms to 1 s.
 DELAYS = np.arange(0.0, 0.3 + 1e-9, DT / 10)
@@ -35,8 +48,9 @@ def xcorr_delay(u: np.ndarray, y: np.ndarray, max_lag: int = 15) -> float:
     of a frame by a parabola through the peak and its two neighbours."""
     du, dy = np.diff(u), np.diff(y)
     du, dy = du - du.mean(), dy - dy.mean()
+    max_lag = min(max_lag, len(du) - 1)
     lags = np.arange(-max_lag, max_lag + 1)
-    c = np.array([np.dot(du[max(0, -k):len(du) - max(0, k)], dy[max(0, k):len(dy) - max(0, -k)]) for k in lags])
+    c = np.array([np.dot(du[max(0, -k) : len(du) - max(0, k)], dy[max(0, k) : len(dy) - max(0, -k)]) for k in lags])
     i = int(np.argmax(c))
     if i == 0 or i == len(c) - 1:
         return float(lags[i])
@@ -67,8 +81,17 @@ def sse_table(episodes: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
     out = np.empty((len(episodes), len(DELAYS), len(TAUS)))
     for k, (u, y) in enumerate(episodes):
         f, U, Y = spectra(u, y)
-        H = response(f, DELAYS, TAUS)
-        out[k] = (np.abs(Y[None, None, :] - H * U[None, None, :]) ** 2).sum(axis=2)
+        # A delay has unit magnitude. Expand ||Y - D L U||² to avoid materializing
+        # the entire delay × lag × frequency cube for each episode and joint.
+        w = 2j * np.pi * f
+        delay = np.exp(-DELAYS[:, None] * w)
+        lagged = U / (1.0 + TAUS[:, None] * w)
+        energy = np.vdot(Y, Y).real + np.sum(np.abs(lagged) ** 2, axis=1)
+        out[k] = energy - 2 * ((delay * Y.conj()) @ lagged.T).real
+        # Direct residuals preserve precision near a perfect fit.
+        for i, j in zip(*np.nonzero(out[k] < 1e-8 * energy)):
+            residual = Y - delay[i] * lagged[j]
+            out[k, i, j] = np.vdot(residual, residual).real
     return out
 
 
@@ -108,59 +131,148 @@ def power_quantiles(episodes) -> dict:
     return q
 
 
-def load_calibration(work: Path):
-    split = json.loads((work / "split.json").read_text())
-    data = np.load(work / "calibration.npz")
-    eps = {e: (data[f"action_{e}"], data[f"state_{e}"]) for e in split["calibration"]}
-    return split, eps
+def checked_bytes(path: Path, expected: str) -> bytes:
+    """Parse exactly the bytes we hashed, even if a path is replaced during scoring."""
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError(f"{path.name}: SHA-256 differs from frozen input")
+    return raw
+
+
+def archive(raw: bytes, split: dict, ids: list[int], fields: tuple[str, ...]) -> dict:
+    expected = {f"{key}_{e}.npy" for e in ids for key in fields}
+    with zipfile.ZipFile(io.BytesIO(raw)) as bundle:
+        names = bundle.namelist()
+        if len(names) != len(set(names)):
+            raise ValueError(f"duplicate NPZ member in {fields}")
+        if set(names) != expected:
+            raise ValueError(f"unexpected NPZ membership: {min(set(names) ^ expected)}")
+        arrays = {}
+        for e in ids:
+            n = split["frames"][str(e)]
+            for key in fields:
+                name = f"{key}_{e}"
+                with bundle.open(name + ".npy") as stream:
+                    a = np.lib.format.read_array(stream, allow_pickle=False)
+                    if stream.read(1):
+                        raise ValueError(f"extra data in {name}")
+                shape = (n,) if key == "t" else (n, len(data.ARM_JOINTS))
+                if a.dtype.kind != "f" or a.shape != shape or not np.isfinite(a).all():
+                    raise ValueError(f"{name}: expected finite float array {shape}")
+                arrays[name] = a
+            if "t" in fields:
+                data.check_episode(e, arrays[f"t_{e}"], np.arange(n), arrays[f"action_{e}"], arrays[f"state_{e}"])
+    return arrays
+
+
+def calibration(work: Path, split: dict) -> dict:
+    raw = checked_bytes(work / "calibration.npz", split["sha256"]["calibration.npz"])
+    return archive(raw, split, split["calibration"], ("t", "action", "state"))
+
+
+def fit_digest(cal: dict, ids: list[int]) -> str:
+    """Bind the fit to its own inputs only, separately from band and test data."""
+    h = hashlib.sha256()
+    for e in ids:
+        for key in ("action", "state"):
+            a = np.ascontiguousarray(cal[f"{key}_{e}"], dtype="<f8")
+            h.update(f"{key}:{e}:{len(a)}:".encode())
+            h.update(a)
+    return h.hexdigest()
 
 
 def identify(work: Path, boot: int = 200, seed: int = 20261211) -> dict:
-    split, eps = load_calibration(work)
-    ids = sorted(eps)
+    split = data.read_split(work)
+    cal = calibration(work, split)
+    ids = data.FIT
     rng = np.random.default_rng(seed)
-    resamples = [rng.integers(0, len(ids), len(ids)) for _ in range(boot)]
+    if boot < 1:
+        raise ValueError("bootstrap count must be positive")
+    resamples = rng.integers(0, len(ids), size=(boot, len(ids)))
+    weights = np.stack([np.bincount(r, minlength=len(ids)) for r in resamples])
     joints = {}
     for j, name in enumerate(split["arm_joints"]):
-        pairs = [(eps[e][0][:, j], eps[e][1][:, j]) for e in ids]
+        pairs = [(cal[f"action_{e}"][:, j], cal[f"state_{e}"][:, j]) for e in ids]
         table = sse_table(pairs)
         d, tau = fit(table)
-        bd, bt = np.array([fit(table, r) for r in resamples]).T
+        # One row per paired episode draw. Reuse the same draws across all joints.
+        best = np.argmin(weights @ table.reshape(len(ids), -1), axis=1)
+        di, ti = np.unravel_index(best, table.shape[1:])
+        bd, bt = DELAYS[di], TAUS[ti]
         lag = bd + bt
         xc = np.array([xcorr_delay(u, y) for u, y in pairs]) * DT
         offset = np.concatenate([y - u for u, y in pairs])
         # Profile over tau (best delay at each tau): how much worse the fit gets as the lag grows.
         prof = table.sum(axis=0).min(axis=0)
         joints[name] = {
-            "delay_s": d, "tau_s": tau, "lag_s": d + tau,
+            "delay_s": d,
+            "tau_s": tau,
+            "lag_s": d + tau,
             "delay_ci95_s": [float(np.quantile(bd, 0.025)), float(np.quantile(bd, 0.975))],
             "tau_ci95_s": [float(np.quantile(bt, 0.025)), float(np.quantile(bt, 0.975))],
             "lag_ci95_s": [float(np.quantile(lag, 0.025)), float(np.quantile(lag, 0.975))],
-            "xcorr_delay_s": {"median": float(np.median(xc)), "q10": float(np.quantile(xc, 0.1)),
-                              "q90": float(np.quantile(xc, 0.9))},
+            "xcorr_delay_s": {
+                "median": float(np.median(xc)),
+                "q10": float(np.quantile(xc, 0.1)),
+                "q90": float(np.quantile(xc, 0.9)),
+            },
             "tau_profile_rel": {f"{t:.4g}": float(p / prof.min()) for t, p in zip(TAUS[::10], prof[::10])},
             "sensitivity_corr_delay_tau": sensitivity_correlation(pairs, d, max(tau, 1e-3)),
             "command_power": power_quantiles(pairs),
-            "state_minus_command_rad": {"mean": float(offset.mean()), "rms": float(np.sqrt((offset ** 2).mean()))},
+            "state_minus_command_rad": {"mean": float(offset.mean()), "rms": float(np.sqrt((offset**2).mean()))},
         }
-    return {"calibration_episodes": len(ids), "bootstrap": boot, "seed": seed, "nyquist_hz": FPS / 2,
-            "grid": {"delay_step_s": float(DELAYS[1]), "delay_max_s": float(DELAYS[-1]),
-                     "tau_min_s": float(TAUS[0]), "tau_max_s": float(TAUS[-1])},
-            "joints": joints}
+    return {
+        "fit_ids": ids,
+        "fit_sha256": fit_digest(cal, ids),
+        "calibration_episodes": len(ids),
+        "bootstrap": boot,
+        "seed": seed,
+        "nyquist_hz": FPS / 2,
+        "grid": {
+            "delay_step_s": float(DELAYS[1]),
+            "delay_max_s": float(DELAYS[-1]),
+            "tau_min_s": float(TAUS[0]),
+            "tau_max_s": float(TAUS[-1]),
+        },
+        "joints": joints,
+    }
 
 
-def read_series(path: Path) -> dict[int, np.ndarray]:
+def read_series(path: Path, *, raw: bytes | None = None, split: dict | None = None) -> dict[int, np.ndarray]:
     """The replay's text format: `episode <id> <frames>` headers, then one row of 14 joint values per frame."""
     out: dict[int, list] = {}
-    current = None
-    for line in path.read_text().splitlines():
+    current, count = None, 0
+    for number, line in enumerate((path.read_bytes() if raw is None else raw).decode().splitlines(), 1):
+        line = line.strip()
+        if line.startswith("# G1 arm commands") and line != "# G1 arm commands (rad) at 30 fps; joints: " + " ".join(
+            data.URDF_JOINTS
+        ):
+            raise ValueError(f"{path.name}: wrong command axes or sampling rate")
         if not line or line.startswith("#"):
             continue
-        if line.startswith("episode "):
-            current = int(line.split()[1])
+        parts = line.split()
+        if parts[0] == "episode":
+            if current is not None and len(out[current]) != count:
+                raise ValueError(f"{path.name}: truncated episode {current}")
+            if len(parts) != 3 or not all(s.isdecimal() for s in parts[1:]):
+                raise ValueError(f"{path.name}:{number}: malformed episode header")
+            current, count = map(int, parts[1:])
+            if current in out or count < 2:
+                raise ValueError(f"{path.name}: duplicate or short episode {current}")
+            if split is not None and split["frames"].get(str(current)) != count:
+                raise ValueError(f"{path.name}: frame count differs for episode {current}")
             out[current] = []
             continue
-        out[current].append([float(x) for x in line.split()])
+        if current is None or len(out[current]) >= count or len(parts) != len(data.ARM_JOINTS):
+            raise ValueError(f"{path.name}:{number}: unexpected row or joint count in episode {current}")
+        row = list(map(float, parts))
+        if not all(map(math.isfinite, row)):
+            raise ValueError(f"{path.name}:{number}: nonfinite values in episode {current}")
+        out[current].append(row)
+    if current is None or len(out[current]) != count:
+        raise ValueError(f"{path.name}: missing or truncated episode {current}")
+    if split is not None and list(out) != split["replay_calibration"] + split["heldout"]:
+        raise ValueError(f"{path.name}: episode order or membership differs from replay schedule")
     return {e: np.asarray(rows) for e, rows in out.items()}
 
 
@@ -180,27 +292,51 @@ def lag_model(u: np.ndarray, delay: float, tau: float, offset: float) -> np.ndar
 def freeze(work: Path, identify_json: Path, kitchen: Path, out: Path) -> dict:
     """Write the identified model's held-out predictions next to the kitchen replay's, and hash both. Reads commands
     and the calibration fit only: the sealed held-out states stay closed."""
-    split = json.loads((work / "split.json").read_text())
-    ident = json.loads(identify_json.read_text())
-    commands = read_series(work / "replay_commands.txt")
-    sim = read_series(kitchen)
-    if sorted(sim) != sorted(commands) or any(sim[e].shape != commands[e].shape for e in commands):
-        raise ValueError("the kitchen replay does not cover the replayed episodes frame for frame")
+    split = data.read_split(work)
+    raw_ident = identify_json.read_bytes()
+    ident = data.parse_json(raw_ident)
+    if (
+        ident.get("fit_ids") != data.FIT
+        or ident.get("calibration_episodes") != len(data.FIT)
+        or ident.get("fit_sha256") != fit_digest(calibration(work, split), data.FIT)
+    ):
+        raise ValueError("identification does not match the independent fit cohort")
+    commands = replay_commands(work, split)
+    raw_kitchen = kitchen.read_bytes()
+    read_series(kitchen, raw=raw_kitchen, split=split)
     names = split["arm_joints"]
     model = {}
     for e in split["replay_calibration"] + split["heldout"]:
         u = commands[e]
-        model[e] = np.stack([lag_model(u[:, j], ident["joints"][n]["delay_s"], ident["joints"][n]["tau_s"],
-                                       ident["joints"][n]["state_minus_command_rad"]["mean"])
-                             for j, n in enumerate(names)], axis=1)
-    np.savez_compressed(out, **{f"model_{e}": m for e, m in model.items()})
-    sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
-    return {"kitchen_predictions": str(kitchen), "kitchen_sha256": sha(kitchen),
-            "identified_predictions": str(out), "identified_sha256": sha(out),
-            "identify_sha256": sha(identify_json), "heldout_states_sha256": split["sha256"]["heldout_states.npz"],
-            "split": {k: split[k] for k in ("dataset", "license", "rule", "calibration", "heldout",
-                                            "replay_calibration", "sha256")},
-            "identifiability_note": identifiability_note(ident), "identify": ident}
+        model[e] = np.stack(
+            [
+                lag_model(
+                    u[:, j],
+                    ident["joints"][n]["delay_s"],
+                    ident["joints"][n]["tau_s"],
+                    ident["joints"][n]["state_minus_command_rad"]["mean"],
+                )
+                for j, n in enumerate(names)
+            ],
+            axis=1,
+        )
+    if not all(np.isfinite(m).all() for m in model.values()):
+        raise ValueError("nonfinite identified predictions")
+    note = identifiability_note(ident)
+    with out.open("xb") as stream:
+        np.savez_compressed(stream, **{f"model_{e}": m for e, m in model.items()})
+    return {
+        "version": 2,
+        "kitchen_predictions": str(kitchen.resolve()),
+        "kitchen_sha256": hashlib.sha256(raw_kitchen).hexdigest(),
+        "identified_predictions": str(out.resolve()),
+        "identified_sha256": data.sha256(out),
+        "identify_sha256": hashlib.sha256(raw_ident).hexdigest(),
+        "heldout_states_sha256": split["sha256"]["heldout_states.npz"],
+        "split": split,
+        "identifiability_note": note,
+        "identify": ident,
+    }
 
 
 def identifiability_note(ident: dict) -> list[str]:
@@ -215,23 +351,34 @@ def identifiability_note(ident: dict) -> list[str]:
     pure = [r["tau_profile_rel"][f"{TAUS[0]:.4g}"] for r in j]
     off = max(abs(r["state_minus_command_rad"]["mean"]) for r in j)
     return [
-        f"Sampling: {FPS:.0f} fps, so nothing above the {FPS / 2:.0f} Hz Nyquist limit is observable, and the recorded "
-        "command is itself a 30 fps sample of the teleoperation stream the robot received.",
-        f"Command bandwidth: 90 % of each arm joint's command power lies below {min(f90):.2f}-{max(f90):.2f} Hz and "
-        f"99 % below {min(f99):.2f}-{max(f99):.2f} Hz; at most {100 * hi:.3f} % lies above 5 Hz.",
-        "Over that band a pure delay d and a first-order lag tau shift the phase alike (by 2 pi f (d + tau)), and tau's "
-        "magnitude droop is second order: the sensitivities to d and tau correlate at "
-        f"{min(rho):.2f}-{max(rho):.2f}. Only the effective lag d + tau is resolved; d and tau apart are not, and the "
-        "fitted tau is not a servo bandwidth.",
-        f"Effective lag d + tau: {min(lag):.0f}-{max(lag):.0f} ms per joint (2-5 frames), with episode-bootstrap 95 % "
-        f"intervals {min(width):.0f}-{max(width):.0f} ms wide (about a frame at most): the lag is resolved to within a "
-        "frame, so the kill gate (lag unresolvable within one frame) does not apply.",
-        f"A pure-delay model (tau -> 0) fits {100 * (min(pure) - 1):.0f}-{100 * (max(pure) - 1):.0f} % worse in "
-        "squared error than the best delay-and-lag pair.",
+        (
+            f"The recorded command samples the teleoperation stream at {FPS:.0f} fps. "
+            f"The Nyquist limit is {FPS / 2:.0f} Hz."
+        ),
+        (
+            f"90 % of each joint's command power lies below {min(f90):.2f}-{max(f90):.2f} Hz and "
+            f"99 % below {min(f99):.2f}-{max(f99):.2f} Hz. At most {100 * hi:.3f} % lies above 5 Hz."
+        ),
+        (
+            "At low frequencies a pure delay d and first-order lag tau have similar phase shifts. "
+            f"Their sensitivities correlate at {min(rho):.2f}-{max(rho):.2f}. "
+            "The fit cannot establish a servo bandwidth."
+        ),
+        (
+            f"Effective lag d + tau ranges from {min(lag):.2f} to {max(lag):.2f} ms. "
+            f"Episode-bootstrap 95 % interval widths range from {min(width):.2f} to {max(width):.2f} ms. "
+            f"One frame lasts {1e3 * DT:.3f} ms. These measurements alone do not adjudicate the stop rule."
+        ),
+        (
+            f"A pure-delay model (tau -> 0) fits {100 * (min(pure) - 1):.0f}-{100 * (max(pure) - 1):.0f} % worse in "
+            "squared error than the best delay-and-lag pair."
+        ),
         f"Static offset (state - command) is at most {off:.4f} rad per joint on average.",
-        "Not identifiable from these data: PD gains, torque limits, friction or motor parameters (no torques, currents "
-        "or velocities are recorded), unit-to-unit or firmware differences (no unit ids or firmware), and recording "
-        "sessions (no dates; the split is by contiguous episode blocks).",
+        (
+            "The data lack torques, currents, velocities, unit identifiers, firmware and recording dates. "
+            "They cannot identify PD gains, torque limits, friction, motor parameters or between-unit variation. "
+            "The split uses contiguous episode blocks."
+        ),
     ]
 
 
@@ -240,11 +387,11 @@ def overshoot(u: np.ndarray, y: np.ndarray, prominence: float = 0.05, window: in
     within +-`window` frames): how far the response goes past the command's extreme within `after` frames."""
     out = []
     for k in range(window, len(u) - after):
-        seg = u[k - window:k + window + 1]
+        seg = u[k - window : k + window + 1]
         for s in (1.0, -1.0):
             ss = s * seg
             if int(np.argmax(ss)) == window and ss[window] - ss.min() >= prominence:
-                out.append(float((s * y[k:k + after + 1]).max() - s * u[k]))
+                out.append(float((s * y[k : k + after + 1]).max() - s * u[k]))
     return out
 
 
@@ -252,45 +399,90 @@ def rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(x))))
 
 
-def score(work: Path, frozen: dict, frozen_sha: dict) -> dict:
-    """Held-out metrics per joint for the kitchen law and the identified model, with split-conformal bands on the
-    per-episode RMS error from the replayed calibration episodes. The hashes are checked before the states open."""
-    sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
+def replay_commands(work: Path, split: dict) -> dict:
+    path = work / "replay_commands.txt"
+    return read_series(path, raw=checked_bytes(path, split["sha256"][path.name]), split=split)
+
+
+def encode(obj: dict) -> bytes:
+    return (json.dumps(obj, indent=1, sort_keys=True, allow_nan=False) + "\n").encode()
+
+
+def score(
+    work: Path,
+    frozen: dict | Path,
+    frozen_sha: dict,
+    *,
+    record_sha256: str = V1_SHA256,
+    prediction_dir: Path | None = None,
+) -> dict:
+    """Authenticate the experiment and both predictors before opening the sealed states."""
+    raw = frozen.read_bytes() if isinstance(frozen, Path) else encode(frozen)
+    if hashlib.sha256(raw).hexdigest() != record_sha256:
+        raise ValueError("record SHA-256 differs from pre-score pin")
+    frozen = data.parse_json(raw)
+    legacy = record_sha256 == V1_SHA256
+    split = data.read_split(work)
+    if not legacy and (frozen.get("version") != 2 or frozen["identify"].get("fit_ids") != data.FIT):
+        raise ValueError("expected version 2 with independent fit IDs")
+    if not legacy and set(frozen["split"]) != set(split):
+        raise ValueError("frozen split fields differ")
+    for field, value in frozen["split"].items():
+        if split.get(field) != value:
+            raise ValueError(f"split.{field} differs from frozen record")
+    if frozen["heldout_states_sha256"] != split["sha256"]["heldout_states.npz"]:
+        raise ValueError("held-out state pin disagrees with split")
+    predictions = {}
     for key in ("kitchen", "identified"):
-        got = sha(frozen[f"{key}_predictions"])
-        if got != frozen_sha[key]:
-            raise SystemExit(f"{key} predictions hash {got} is not the frozen {frozen_sha[key]}")
-    split = json.loads((work / "split.json").read_text())
-    if sha(work / "heldout_states.npz") != split["sha256"]["heldout_states.npz"]:
-        raise SystemExit("the sealed held-out states changed")
-    commands = read_series(work / "replay_commands.txt")
-    kitchen = read_series(Path(frozen["kitchen_predictions"]))
-    ident = np.load(frozen["identified_predictions"])
-    held = np.load(work / "heldout_states.npz")
-    cal = np.load(work / "calibration.npz")
+        if frozen_sha[key] != frozen[f"{key}_sha256"]:
+            raise ValueError(f"{key} prediction pin disagrees with record")
+        path = Path(frozen[f"{key}_predictions"])
+        if prediction_dir is not None:
+            path = prediction_dir / path.name
+        predictions[key] = checked_bytes(path, frozen_sha[key])
+    commands = replay_commands(work, split)
+    kitchen = read_series(Path(frozen["kitchen_predictions"]), raw=predictions["kitchen"], split=split)
+    ident = archive(predictions["identified"], split, list(commands), ("model",))
+    cal = calibration(work, split)
+    fit_ids = split["calibration"] if legacy else data.FIT
+    if not legacy and fit_digest(cal, fit_ids) != frozen["identify"]["fit_sha256"]:
+        raise ValueError("fit input digest differs from record")
+    held = archive(
+        checked_bytes(work / "heldout_states.npz", frozen["heldout_states_sha256"]), split, split["heldout"], ("state",)
+    )
+    return metrics(split, commands, kitchen, ident, held, cal, fit_ids, frozen_sha, record_sha256)
+
+
+def metrics(split, commands, kitchen, ident, held, cal, fit_ids, frozen_sha, record_sha256):
     names = split["arm_joints"]
     states = {e: held[f"state_{e}"] for e in split["heldout"]}
     states.update({e: cal[f"state_{e}"] for e in split["replay_calibration"]})
-    predictors = {"kitchen_servo_law": lambda e: kitchen[e], "identified_delay_lag": lambda e: ident[f"model_{e}"],
-                  "command_as_state": lambda e: commands[e]}
+    predictors = {
+        "kitchen_servo_law": lambda e: kitchen[e],
+        "identified_delay_lag": lambda e: ident[f"model_{e}"],
+        "command_as_state": lambda e: commands[e],
+    }
     level = 0.9
     joints = {}
     for j, name in enumerate(names):
         row = {}
         meas_lag = [xcorr_delay(commands[e][:, j], states[e][:, j]) * DT for e in split["heldout"]]
-        meas_over = sum((overshoot(commands[e][:, j], states[e][:, j]) for e in split["heldout"]), [])
-        row["measured"] = {"lag_s_median": float(np.median(meas_lag)),
-                           "overshoot_rad_median": float(np.median(meas_over)) if meas_over else None,
-                           "overshoot_events": len(meas_over)}
+        meas_over = [x for e in split["heldout"] for x in overshoot(commands[e][:, j], states[e][:, j])]
+        row["measured"] = {
+            "lag_s_median": float(np.median(meas_lag)),
+            "overshoot_rad_median": float(np.median(meas_over)) if meas_over else None,
+            "overshoot_events": len(meas_over),
+        }
         for pname, pred in predictors.items():
             per_ep = {e: rms(pred(e)[:, j] - states[e][:, j]) for e in split["heldout"] + split["replay_calibration"]}
             held_err = np.concatenate([pred(e)[:, j] - states[e][:, j] for e in split["heldout"]])
             cal_scores = np.sort([per_ep[e] for e in split["replay_calibration"]])
             n = len(cal_scores)
-            q = float(cal_scores[min(n - 1, math.ceil((n + 1) * level) - 1)])
-            covered = float(np.mean([per_ep[e] <= q for e in split["heldout"]]))
+            rank = math.ceil((n + 1) * level)
+            q = float(cal_scores[rank - 1])
+            hits = sum(per_ep[e] <= q for e in split["heldout"])
             lags = [xcorr_delay(commands[e][:, j], pred(e)[:, j]) * DT for e in split["heldout"]]
-            over = sum((overshoot(commands[e][:, j], pred(e)[:, j]) for e in split["heldout"]), [])
+            over = [x for e in split["heldout"] for x in overshoot(commands[e][:, j], pred(e)[:, j])]
             row[pname] = {
                 "rms_error_rad": rms(held_err),
                 "max_abs_error_rad": float(np.abs(held_err).max()),
@@ -298,21 +490,46 @@ def score(work: Path, frozen: dict, frozen_sha: dict) -> dict:
                 "lag_error_s": float(np.median(lags) - np.median(meas_lag)),
                 "overshoot_rad_median": float(np.median(over)) if over else None,
                 "overshoot_events": len(over),
-                "conformal": {"level": level, "calibration_episodes": n, "episode_rms_bound_rad": q,
-                              "heldout_coverage": covered},
+                "conformal": {
+                    "level": level,
+                    "calibration_episodes": n,
+                    "episode_rms_bound_rad": q,
+                    "rank": rank,
+                    "covered_episodes": hits,
+                    "heldout_episodes": len(split["heldout"]),
+                    "heldout_coverage": hits / len(split["heldout"]),
+                },
             }
         joints[name] = row
-    return {"status": "Parity", "reality": "published-anchor",
-            "dataset": split["dataset"], "license": split["license"],
-            "predictions_sha256": {"kitchen_servo_law": frozen_sha["kitchen"], "identified_delay_lag": frozen_sha["identified"]},
-            "heldout_states_sha256": split["sha256"]["heldout_states.npz"],
-            "metrics": "rms_error_rad and max_abs_error_rad of predicted minus measured joint position over every held-out "
-                       "frame; lag_s_median: median over episodes of the cross-correlation delay of the response's velocity "
-                       "behind the command's; overshoot_rad_median: median excursion past each command turning point "
-                       "(negative: the response stops short); conformal: split-conformal bound on per-episode RMS error "
-                       "from the replayed calibration episodes, and the share of held-out episodes inside it",
-            "heldout_episodes": split["heldout"], "replay_calibration_episodes": split["replay_calibration"],
-            "joints": joints}
+    band, test = set(split["replay_calibration"]), set(split["heldout"])
+    # Numeric replay is separate from the disposition of the lag stop rule.
+    return {
+        "status": "Scored",
+        "reality": "no-claim",
+        "record_sha256": record_sha256,
+        "cohort": {
+            "fit_ids": fit_ids,
+            "fit_band_overlap": len(set(fit_ids) & band),
+            "fit_test_overlap": len(set(fit_ids) & test),
+            "band_test_overlap": len(band & test),
+            "heldout_frames": sum(split["frames"][str(e)] for e in test),
+        },
+        "dataset": split["dataset"],
+        "license": split["license"],
+        "predictions_sha256": {
+            "kitchen_servo_law": frozen_sha["kitchen"],
+            "identified_delay_lag": frozen_sha["identified"],
+        },
+        "heldout_states_sha256": split["sha256"]["heldout_states.npz"],
+        "metrics": "rms_error_rad and max_abs_error_rad of predicted minus measured joint position over every held-out "
+        "frame; lag_s_median: median over episodes of the cross-correlation delay of the response's velocity "
+        "behind the command's; overshoot_rad_median: median excursion past each command turning point "
+        "(negative: the response stops short). The band uses ranked episode RMS. Coverage is descriptive "
+        "for contiguous episodes. A fit/band overlap uses training residuals for the identified model.",
+        "heldout_episodes": split["heldout"],
+        "replay_calibration_episodes": split["replay_calibration"],
+        "joints": joints,
+    }
 
 
 def main(argv: list[str]) -> int:
@@ -331,38 +548,71 @@ def main(argv: list[str]) -> int:
     s = sub.add_parser("score")
     s.add_argument("--work", type=Path, required=True)
     s.add_argument("--record", type=Path, required=True)
+    s.add_argument("--record-sha256", default=V1_SHA256, help="pre-score pin (defaults to the c41688ac record)")
+    s.add_argument("--prediction-dir", type=Path, help="relocate both prediction files without modifying the record")
     s.add_argument("--kitchen-sha256", required=True)
     s.add_argument("--identified-sha256", required=True)
     s.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
     if a.cmd == "freeze":
+        if a.record.exists() or a.record.resolve() == a.out.resolve():
+            raise ValueError("use fresh, distinct prediction and record paths")
         record = freeze(a.work, a.identify, a.kitchen, a.out)
-        a.record.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
-        print(json.dumps(record, indent=1))
+        with a.record.open("xb") as stream:
+            stream.write(encode(record))
+        print(
+            json.dumps(
+                {
+                    "record_sha256": data.sha256(a.record),
+                    "kitchen_sha256": record["kitchen_sha256"],
+                    "identified_sha256": record["identified_sha256"],
+                }
+            )
+        )
         return 0
     if a.cmd == "score":
-        frozen = json.loads(a.record.read_text())
-        result = score(a.work, frozen, {"kitchen": a.kitchen_sha256, "identified": a.identified_sha256})
-        a.out.write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
+        result = score(
+            a.work,
+            a.record,
+            {"kitchen": a.kitchen_sha256, "identified": a.identified_sha256},
+            record_sha256=a.record_sha256,
+            prediction_dir=a.prediction_dir,
+        )
+        payload = encode(result)
+        with a.out.open("xb") as stream:
+            stream.write(payload)
+        print(
+            f"record {result['record_sha256']}  held-out {len(result['heldout_episodes'])} episodes "
+            f"{result['cohort']['heldout_frames']} frames  fit/band overlap {result['cohort']['fit_band_overlap']}"
+        )
         for name, r in result["joints"].items():
             k, m = r["kitchen_servo_law"], r["identified_delay_lag"]
-            print(f"{name:22s} kitchen rms {k['rms_error_rad']:.4f} lag {1e3 * k['lag_s_median']:6.1f} ms  "
-                  f"identified rms {m['rms_error_rad']:.4f} lag {1e3 * m['lag_s_median']:6.1f} ms  "
-                  f"measured lag {1e3 * r['measured']['lag_s_median']:6.1f} ms  "
-                  f"command-as-state rms {r['command_as_state']['rms_error_rad']:.4f}  "
-                  f"band90 kitchen {k['conformal']['episode_rms_bound_rad']:.4f} cov {k['conformal']['heldout_coverage']:.2f}")
+            print(
+                f"{name:22s} kitchen rms {k['rms_error_rad']:.4f} lag {1e3 * k['lag_s_median']:6.1f} ms  "
+                f"identified rms {m['rms_error_rad']:.4f} lag {1e3 * m['lag_s_median']:6.1f} ms  "
+                f"measured lag {1e3 * r['measured']['lag_s_median']:6.1f} ms  "
+                f"command-as-state rms {r['command_as_state']['rms_error_rad']:.4f}  "
+                f"band90 kitchen {k['conformal']['episode_rms_bound_rad']:.4f} cov {k['conformal']['heldout_coverage']:.2f}"
+            )
         return 0
     if a.cmd == "identify":
         result = identify(a.work, a.bootstrap)
-        a.out.write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
+        payload = encode(result)
+        with a.out.open("xb") as stream:
+            stream.write(payload)
         for name, r in result["joints"].items():
-            print(f"{name:22s} delay {1e3 * r['delay_s']:6.1f} ms [{1e3 * r['delay_ci95_s'][0]:.1f},"
-                  f"{1e3 * r['delay_ci95_s'][1]:.1f}]  tau {1e3 * r['tau_s']:7.1f} ms [{1e3 * r['tau_ci95_s'][0]:.1f},"
-                  f"{1e3 * r['tau_ci95_s'][1]:.1f}]  lag {1e3 * r['lag_s']:6.1f}  xcorr {1e3 * r['xcorr_delay_s']['median']:6.1f}"
-                  f"  rho {r['sensitivity_corr_delay_tau']:+.3f}  f90 {r['command_power']['f90_hz']:.2f} Hz"
-                  f"  >5Hz {100 * r['command_power']['share_above_5hz']:.3f}%  offset {r['state_minus_command_rad']['mean']:+.4f}")
+            print(
+                f"{name:22s} delay {1e3 * r['delay_s']:6.1f} ms [{1e3 * r['delay_ci95_s'][0]:.1f},"
+                f"{1e3 * r['delay_ci95_s'][1]:.1f}]  tau {1e3 * r['tau_s']:7.1f} ms [{1e3 * r['tau_ci95_s'][0]:.1f},"
+                f"{1e3 * r['tau_ci95_s'][1]:.1f}]  lag {1e3 * r['lag_s']:6.1f}  xcorr {1e3 * r['xcorr_delay_s']['median']:6.1f}"
+                f"  rho {r['sensitivity_corr_delay_tau']:+.3f}  f90 {r['command_power']['f90_hz']:.2f} Hz"
+                f"  >5Hz {100 * r['command_power']['share_above_5hz']:.3f}%  offset {r['state_minus_command_rad']['mean']:+.4f}"
+            )
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (ValueError, TypeError, OSError, KeyError, EOFError, zipfile.BadZipFile) as exc:
+        sys.exit(f"G1 teleoperation: {exc}")

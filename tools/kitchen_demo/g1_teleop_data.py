@@ -70,7 +70,7 @@ DATASET = "unitreerobotics/G1_Dex3_ToastedBread_Dataset"
 RULE = "contiguous episode blocks (the dataset lists no recording dates); held-out = the last 40 episodes"
 
 
-def parse_json(raw: bytes) -> dict:
+def parse_json(raw: bytes | str) -> dict:
     def unique(pairs):
         obj = {}
         for k, v in pairs:
@@ -79,7 +79,10 @@ def parse_json(raw: bytes) -> dict:
             obj[k] = v
         return obj
 
-    obj = json.loads(raw, object_pairs_hook=unique)
+    try:
+        obj = json.loads(raw, object_pairs_hook=unique)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid G1 JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
     if not isinstance(obj, dict):
         raise TypeError("expected JSON object")
     # Reject infinities including numeric overflow such as 1e400.

@@ -1,4 +1,19 @@
+"""Run with python3 -m tools.kitchen_demo.test_g1_teleop_parity [--recorded].
+
+The explicit --recorded exercise requires the archived real files. G1_REPLAY_DIR may point
+to a relocated copy containing the manifest, both predictors and the three source artifacts.
+"""
+
+import copy
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import time
 import unittest
+import zipfile
+from pathlib import Path
 
 import numpy as np
 
@@ -25,6 +40,15 @@ def delayed_lagged(u, delay_s, tau_s):
 
 
 class DelayEstimation(unittest.TestCase):
+    def test_factored_grid_matches_direct_complex_residuals(self):
+        u = smooth_signal(84, 5, 42)
+        eps = [(u, delayed_lagged(u, 0.067, 0.03)), (u, u * 0.8)]
+        table = par.sse_table(eps)
+        for actual, (x, y) in zip(table, eps, strict=True):
+            f, X, Y = par.spectra(x, y)
+            expected = (abs(Y - par.response(f, par.DELAYS, par.TAUS) * X) ** 2).sum(axis=2)
+            np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=1e-10)
+
     def test_cross_correlation_recovers_a_sub_frame_delay(self):
         for true_frames in (0.0, 1.0, 2.4, 3.7):
             u = smooth_signal(3000, 3.0, 7)
@@ -77,9 +101,18 @@ class Metrics(unittest.TestCase):
 def info(**over):
     names = list(data.ARM_JOINTS) + [f"hand{i}" for i in range(14)]
     feat = {"dtype": "float32", "shape": [28], "names": [names]}
-    i = {"codebase_version": "v3.0", "fps": 30.0, "total_episodes": 2,
-         "features": {"action": dict(feat), "observation.state": dict(feat), "timestamp": {}, "episode_index": {},
-                      "frame_index": {}}}
+    i = {
+        "codebase_version": "v3.0",
+        "fps": 30.0,
+        "total_episodes": 2,
+        "features": {
+            "action": dict(feat),
+            "observation.state": dict(feat),
+            "timestamp": {},
+            "episode_index": {},
+            "frame_index": {},
+        },
+    }
     i.update(over)
     return i
 
@@ -117,6 +150,11 @@ class LoaderFields(unittest.TestCase):
             data.check_episode(0, t, frame, a, nan)
         with self.assertRaises(ValueError):
             data.check_episode(0, t, frame, a[:, :13], a)
+        for value in (np.nan, np.inf):
+            bad = t.copy()
+            bad[1] = value
+            with self.assertRaisesRegex(ValueError, "timestamps"):
+                data.check_episode(0, bad, frame, a, a)
 
     def test_the_declared_split_is_disjoint_and_by_contiguous_blocks(self):
         cal, held = set(data.CALIBRATION), set(data.HELDOUT)
@@ -127,5 +165,282 @@ class LoaderFields(unittest.TestCase):
         self.assertGreaterEqual(len(data.REPLAY_CALIBRATION), 19)
 
 
+def scratch():
+    return Path(tempfile.mkdtemp(prefix="frob-g1-", dir=os.environ.get("BIG_SCRATCH") or None))
+
+
+def cli(stage, work, *args, error=None):
+    start = time.monotonic()
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", par.__file__, stage, "--work", work, *args],
+        capture_output=True,
+        text=True,
+        timeout=100,
+        check=False,
+    )
+    print(
+        f"{work.name} {stage}: exit={result.returncode} elapsed={time.monotonic() - start:.3f}s",
+        result.stdout,
+        result.stderr,
+        flush=True,
+    )
+    if error is None:
+        result.check_returncode()
+    elif result.returncode == 0 or error not in result.stderr:
+        raise AssertionError(f"expected refusal containing {error}")
+    return result.stdout
+
+
+def score_args(record, pins, out):
+    return (
+        "--record",
+        record,
+        "--record-sha256",
+        pins["record_sha256"],
+        "--identified-sha256",
+        pins["identified_sha256"],
+        "--kitchen-sha256",
+        pins["kitchen_sha256"],
+        "--out",
+        out,
+    )
+
+
+class InputIntegrity(unittest.TestCase):
+    def test_series_membership_and_shape_before_conversion(self):
+        row = " ".join(["1"] * 14)
+        header = "episode 1 2"
+        valid = f"{header}\n{row}\n{row}\n"
+        path = Path("series.txt")
+        self.assertEqual(par.read_series(path, raw=valid.encode())[1].shape, (2, 14))
+        for bad in (
+            "",
+            row,
+            valid * 2,
+            valid + row,
+            f"{header}\n{row}",
+            valid.replace(header, "episode 1"),
+            valid.replace(row, row + " 1"),
+            valid.replace(row, "nan " + row[2:]),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                par.read_series(path, raw=bad.encode())
+
+    def test_duplicate_members_and_nonfinite_model_refused(self):
+        with self.assertRaisesRegex(ValueError, "duplicate JSON"):
+            data.parse_json(b'{"frames":{"1":2,"1":3}}')
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as z:
+            z.writestr("model_1.npy", b"x")
+            with self.assertWarns(UserWarning):
+                z.writestr("model_1.npy", b"x")
+        with self.assertRaisesRegex(ValueError, "duplicate NPZ"):
+            par.archive(raw.getvalue(), {}, [1], ("model",))
+        for a in (np.full((2, 14), np.inf), np.zeros((2, 15))):
+            raw = io.BytesIO()
+            np.savez(raw, model_1=a)
+            with self.assertRaisesRegex(ValueError, "model_1"):
+                par.archive(raw.getvalue(), {"frames": {"1": 2}}, [1], ("model",))
+
+    def test_episode_quantile_and_frame_rms_have_distinct_denominators(self):
+        band, test = list(range(42)), [42, 43]
+        split = {
+            "arm_joints": ["j"],
+            "dataset": "unit",
+            "license": "unit",
+            "heldout": test,
+            "replay_calibration": band,
+            "frames": {"42": 20, "43": 40},
+            "sha256": {"heldout_states.npz": "unit"},
+        }
+        commands = {e: np.zeros((40 if e == 43 else 20, 1)) for e in band + test}
+        cal = {f"state_{e}": commands[e] + e + 1 for e in band}
+        held = {"state_42": commands[42] + 39, "state_43": commands[43] + 42}
+        model = {f"model_{e}": v for e, v in commands.items()}
+        result = par.metrics(
+            split, commands, commands, model, held, cal, [], {"identified": "unit", "kitchen": "unit"}, "unit"
+        )
+        row = result["joints"]["j"]["kitchen_servo_law"]
+        self.assertAlmostEqual(row["rms_error_rad"], np.sqrt((39**2 + 2 * 42**2) / 3))
+        self.assertEqual(row["conformal"]["episode_rms_bound_rad"], 39)
+        self.assertEqual(row["conformal"]["covered_episodes"], 1)
+        self.assertEqual(row["conformal"]["heldout_coverage"], 0.5)
+
+
+def miniature(band_shift=0.0, test_shift=0.0):
+    """Keep the real role counts and axes. Use short generated signals, never recorded proof."""
+    w = scratch()
+    band, test = list(data.REPLAY_CALIBRATION), list(data.HELDOUT)
+    frames, episodes, cal, held = {}, {}, {}, {}
+    rng = np.random.default_rng(71)
+    for e in (*data.CALIBRATION, *test):
+        n = 20 + e % 3
+        frames[str(e)] = n
+        signal = rng.normal(size=(n, 14))
+        episodes[e] = {"action": signal}
+        state = np.roll(signal, 1, axis=0) * 0.8
+        if e in test:
+            held[f"state_{e}"] = state + test_shift
+        else:
+            cal[f"action_{e}"] = signal
+            cal[f"state_{e}"] = state + (band_shift if e in band else 0)
+            cal[f"t_{e}"] = np.arange(n) / data.FPS
+    np.savez(w / "calibration.npz", **cal)
+    np.savez(w / "heldout_states.npz", **held)
+    data.write_commands(w / "replay_commands.txt", episodes, band + test)
+    hashes = {n: data.sha256(w / n) for n in ("calibration.npz", "heldout_states.npz", "replay_commands.txt")}
+    split = {
+        "dataset": data.DATASET,
+        "license": "Apache-2.0",
+        "rule": data.RULE,
+        "fps": data.FPS,
+        "arm_joints": data.ARM_JOINTS,
+        "urdf_joints": data.URDF_JOINTS,
+        "frames": frames,
+        "calibration": list(data.CALIBRATION),
+        "replay_calibration": band,
+        "heldout": test,
+        "sha256": hashes,
+    }
+    (w / "split.json").write_bytes(par.encode(split))
+    return w
+
+
+def exercise(w):
+    cli("identify", w, "--bootstrap", "5", "--out", w / "fit.json")
+    # This synthetic kitchen predictor follows the commands exactly.
+    pins = data.parse_json(
+        cli(
+            "freeze",
+            w,
+            "--identify",
+            w / "fit.json",
+            "--kitchen",
+            w / "replay_commands.txt",
+            "--out",
+            w / "identified.npz",
+            "--record",
+            w / "freeze.json",
+        )
+    )
+    cli("score", w, *score_args(w / "freeze.json", pins, w / "score.json"))
+    return pins, data.parse_json((w / "score.json").read_bytes())
+
+
+class RoleIsolation(unittest.TestCase):
+    def test_fit_freeze_and_score_on_independently_changed_roles(self):
+        original = miniature()
+        base, result = exercise(original)
+        self.assertEqual((result["status"], result["reality"]), ("Scored", "no-claim"))
+        self.assertEqual(result["cohort"]["fit_ids"], data.FIT)
+        self.assertEqual(len(data.FIT), 336)
+        for key in ("fit_band_overlap", "fit_test_overlap", "band_test_overlap"):
+            self.assertEqual(result["cohort"][key], 0)
+        for role, work in (("band", miniature(band_shift=5)), ("test", miniature(test_shift=5))):
+            pins, shifted = exercise(work)
+            self.assertEqual((original / "fit.json").read_bytes(), (work / "fit.json").read_bytes())
+            self.assertEqual(base["identified_sha256"], pins["identified_sha256"])
+            for joint, rows in result["joints"].items():
+                before = rows["identified_delay_lag"]
+                after = shifted["joints"][joint]["identified_delay_lag"]
+                self.assertEqual(
+                    before["conformal"]["episode_rms_bound_rad"] == after["conformal"]["episode_rms_bound_rad"],
+                    role == "test",
+                )
+                self.assertEqual(before["rms_error_rad"] == after["rms_error_rad"], role == "band")
+
+
+def recorded_replay():
+    """Real archive E2E. Deliberately fail on missing artifacts instead of silently skipping."""
+    here = Path(__file__).resolve().parent
+    record = here / "g1_teleop_frozen.json"
+    baseline = here / "g1_teleop_parity_results.json"
+    f = data.parse_json(record.read_bytes())
+    source = Path(os.environ.get("G1_REPLAY_DIR", Path(f["identified_predictions"]).parent))
+    pins = {f"{k}_sha256": f[f"{k}_sha256"] for k in ("kitchen", "identified")}
+    pins["record_sha256"] = par.V1_SHA256
+    paths = {name: source / name for name in f["split"]["sha256"]}
+    for model in ("kitchen", "identified"):
+        p = Path(f[f"{model}_predictions"])
+        paths[p.name] = source / p.name if "G1_REPLAY_DIR" in os.environ else p
+    inputs = [record, baseline, source / "split.json", *paths.values()]
+    before = [data.sha256(p) for p in inputs]
+    split = data.read_split(source)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=here, text=True, timeout=10).strip()
+    print(revision, "pins", pins, "input SHA-256", before, flush=True)
+    check = unittest.TestCase()
+
+    def attempt(name, error=None, amend=None, corrupt=None, replace_pins=False):
+        w = scratch()
+        manifest = copy.deepcopy(split)
+        if amend is not None:
+            amend(manifest)
+        for filename, src in paths.items():
+            dest = w / filename
+            if filename == corrupt:
+                dest.write_bytes(src.read_bytes() + b"\n")
+                if replace_pins:
+                    manifest["sha256"][filename] = data.sha256(dest)
+            else:
+                dest.symlink_to(src.resolve())
+        (w / "split.json").write_bytes(par.encode(manifest))
+        test_pins = pins.copy()
+        test_record = record
+        if name == "swapped caller":
+            test_pins["identified_sha256"] = pins["kitchen_sha256"]
+        if name == "replaced freeze":
+            forged = copy.deepcopy(f)
+            forged["split"]["sha256"] = manifest["sha256"]
+            for key in ("kitchen_sha256", "identified_sha256"):
+                forged[key] = test_pins[key] = "0" * 64
+            test_record = w / "replaced.json"
+            test_record.write_bytes(par.encode(forged))
+        out = w / "score.json"
+        print("attempt", name, flush=True)
+        cli("score", w, *score_args(test_record, test_pins, out), "--prediction-dir", w, error=error)
+        if error is not None:
+            check.assertFalse(out.exists())
+            return
+        result = data.parse_json(out.read_bytes())
+        check.assertEqual(result["heldout_episodes"], list(data.HELDOUT))
+        check.assertEqual(result["replay_calibration_episodes"], list(data.REPLAY_CALIBRATION))
+        check.assertEqual(result["cohort"]["heldout_frames"], 31203)
+        check.assertEqual(result["cohort"]["fit_band_overlap"], 42)
+        expected = data.parse_json(baseline.read_bytes())["joints"]
+        check.assertEqual(set(result["joints"]), set(data.ARM_JOINTS))
+        for joint, rows in expected.items():
+            for predictor, metrics in rows.items():
+                actual = result["joints"][joint][predictor]
+                if predictor != "measured":
+                    band = actual["conformal"]
+                    check.assertEqual(band.pop("rank"), 39)
+                    check.assertEqual(band.pop("heldout_episodes"), 40)
+                    check.assertEqual(band.pop("covered_episodes") / 40, band["heldout_coverage"])
+                check.assertEqual(actual, metrics, (joint, predictor))
+        print(f"exact numerical replay of {len(expected)} joints, 3 predictors, 31,203 held-out frames")
+
+    try:
+        attempt("original")
+        attempt("omit 417", "split.heldout", lambda s: s["heldout"].pop())
+        attempt("duplicate", "split.heldout", lambda s: s["heldout"].__setitem__(1, 378))
+        attempt("swap", "split.heldout", lambda s: s["heldout"].reverse())
+        attempt("overlap", "split.replay_calibration", lambda s: s["replay_calibration"].append(378))
+        attempt("axis", "split.arm_joints", lambda s: s["arm_joints"].reverse())
+        attempt("URDF", "split.urdf_joints", lambda s: s["urdf_joints"].reverse())
+        attempt("fps", "split.fps", lambda s: s.update(fps=60))
+        attempt("frames", "episode 417", lambda s: s["frames"].update({"417": 767}))
+        for filename in paths:
+            attempt(filename, "SHA-256", corrupt=filename)
+        attempt("live rehash", "split.sha256", corrupt="replay_commands.txt", replace_pins=True)
+        attempt("swapped caller", "prediction pin")
+        attempt("replaced freeze", "record SHA-256", corrupt="replay_commands.txt", replace_pins=True)
+    finally:
+        check.assertEqual(before, [data.sha256(p) for p in inputs])
+    print("recorded replay and controls passed, source hashes unchanged")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--recorded"]:
+        recorded_replay()
+    else:
+        unittest.main()

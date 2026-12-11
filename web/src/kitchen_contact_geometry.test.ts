@@ -5,6 +5,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
+import { floorRectGap } from "./kitchen/patrol_footprint";
 import { CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy, type FleetPacket } from "./kitchen/lie_fleet";
 
 const asset = "../static/kitchen/assets/commissary_catering_3200";
@@ -61,6 +62,60 @@ function shellCenters(cad: KitchenCadFleet, id: string) {
   expect(centers.length).toBeGreaterThan(0);
   return centers;
 }
+
+test("a patrolling snake measures its nose and flank against the same fixture before contact", () => {
+  const spec = ARCHETYPE_CATALOG["snake-crawler"]!;
+  const length = Math.max(.16, spec.hull_half_len_m, .48 * spec.wheelbase_m);
+  const width = Math.max(.14, spec.hull_half_wid_m, .52 * spec.track_width_m);
+  const clearance = (yaw: number, height: number) => {
+    const fleet = new CommissaryFleetController({...kitchen, static_aabbs: [
+      {id: "counter", min_m: [8 + length + .08, 8, height], max_m: [11, 12, height + .1]},
+    ]});
+    for (const peer of fleet.robots.slice(1)) fleet.removeRobot(peer.id);
+    const robot = fleet.robots[0]!;
+    fleet.setRobotArchetype(robot.id, "snake-crawler");
+    robot.pose = {t: [8, 10, 0], q: quatFromRpy(0, 0, yaw)};
+    robot.yaw_rad = yaw;
+    fleet.setGoalPosition(robot.id, [10, 10, 0]);
+    const accepted = step(fleet).robots[0]!;
+    if (yaw === 0 && height === 0) {
+      const expected = 8 + length + .08 - accepted.pose_blender_m.x - length * Math.abs(Math.cos(accepted.pose_blender_m.yaw))
+        - width * Math.abs(Math.sin(accepted.pose_blender_m.yaw));
+      expect(fleet.patrolCameraClearance(robot.id)).toBeCloseTo(expected, 8);
+      fleet.setTaskPath(robot.id, [[8, 10, 0]], "Dock");
+      expect(fleet.patrolCameraClearance(robot.id)).toBeUndefined();
+    }
+    return accepted.wm_fusion;
+  };
+  const nose = clearance(0, 0);
+  expect(nose.min_clearance_m).toBeCloseTo(.08, 8);
+  expect(nose.shield_active).toBe(true);
+  expect(clearance(Math.PI / 2, 0).min_clearance_m).toBeCloseTo(length + .08 - width, 8);
+  expect(clearance(0, spec.height_m + .5).min_clearance_m).toBeGreaterThan(2);
+});
+
+test("oriented peer clearances use corner distance and penetration along the separating normal", () => {
+  const first = {x: 0, y: 0, c: 1, s: 0, length: 1, width: .2};
+  const second = {x: 1.5, y: 1.6, c: 0, s: 1, length: 1, width: .2};
+  const forward = floorRectGap(first, second), reverse = floorRectGap(second, first);
+  expect(forward.gap).toBeCloseTo(.5, 10);
+  expect(forward.nx).toBeCloseTo(-.6, 10);
+  expect(forward.ny).toBeCloseTo(-.8, 10);
+  expect(reverse.gap).toBeCloseTo(forward.gap, 10);
+  expect(reverse.nx).toBeCloseTo(-forward.nx, 10);
+  expect(reverse.ny).toBeCloseTo(-forward.ny, 10);
+  expect(floorRectGap(first, {...second, x: 1.17, y: 0}).gap).toBeCloseTo(-.03, 10);
+});
+
+test("an operator-added robot stays on the service controller after receiving a manual goal", () => {
+  const fleet = new CommissaryFleetController(kitchen, "service");
+  const id = fleet.addRobot("snake-crawler");
+  fleet.setGoalPosition(id, [7.362, 10.6, 0]);
+  expect(fleet.patrolCameraClearance(id)).toBeUndefined();
+  const packet = step(fleet);
+  expect(packet.robots.some(r => r.id === id && Number.isFinite(r.wm_fusion.min_clearance_m))).toBe(true);
+  expect(fleet.patrolCameraClearance(id)).toBeUndefined();
+});
 
 const encounters: Array<[string, Start, Start]> = [
   ["head-on", ["snake-crawler", 6.20, 1.40, 0, 9.80, 1.40], ["snake-crawler", 9.25, 1.40, Math.PI, 5.80, 1.40]],

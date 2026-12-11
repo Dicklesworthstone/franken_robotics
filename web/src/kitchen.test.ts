@@ -28,7 +28,13 @@ describe("kitchen SE(3) Lie controller", () => {
       expect(moved).toBeGreaterThan(0.5);
       expect(Number.isFinite(robot.lie_control.log_error_norm)).toBe(true);
       expect(robot.lie_control.cayley_admitted).toBe(true);
-      expect(robot.lie_control.power_w).toBeGreaterThanOrEqual(0);
+      if (snap.engine_backend === "rust-wasm-delassus-frob-lie") {
+        // Native drive power is signed: braking opposes the measured twist.
+        const workRate = robot.mechanics.actuators.reduce((sum, a) => sum + a.power_w, 0);
+        expect(robot.lie_control.power_w).toBeCloseTo(workRate, 7);
+      } else {
+        expect(robot.lie_control.power_w).toBeGreaterThanOrEqual(0);
+      }
       expect(robot.se3_matrix_row_major.slice(12)).toEqual([0, 0, 0, 1]);
     });
   });

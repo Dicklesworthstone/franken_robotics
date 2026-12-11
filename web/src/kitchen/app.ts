@@ -1123,7 +1123,8 @@ async function captureOnboard(robotId: string, stream?: CrewCamera) {
     calibration: recorder?.calibrated ? measureEyeCalibration(onboard, pose, FPV_SIZE, FPV_SIZE,
       body.joints.physics === 'frankensim-world' ? body.joints.world_root : undefined) : undefined,
     labels: {x_m: pose.x, y_m: pose.y, yaw_rad: pose.yaw, shield_active: body.wm_fusion.shield_active,
-      clearance_m: body.wm_fusion.min_clearance_m, bumper_force_n: body.mechanics.contact.bumper_force_n,
+      clearance_m: controller.patrolCameraClearance(robotId) ?? body.wm_fusion.min_clearance_m,
+      bumper_force_n: body.mechanics.contact.bumper_force_n,
       applied_frame_seq: body.wm_fusion.used_wm ? body.wm_fusion.frame_seq : 0}};
   const {readback} = await activeView.renderFpv(onboard, exposure.tick, stream?.camera ?? opticalStream);
   const pending = (readback as Promise<Uint8Array>)

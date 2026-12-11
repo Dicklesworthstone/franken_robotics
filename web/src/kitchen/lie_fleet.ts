@@ -31,6 +31,7 @@ import { coldRoomWalls } from "./cold_room_walls";
 import { quadArmLinkAngle } from "../figures/quad-arm";
 import type { WorldPhysics } from "./world_fleet";
 import { dockedChassisFootprint } from "./meal_navigation";
+import {floorRectGap, type FloorRect} from "./patrol_footprint";
 
 export const CAYLEY_BOUND_SQUARED = 0.04;
 /** The walking and turning a FrankenSim whole-body controller follows (`control.rs` `Controller::envelope`). */
@@ -619,10 +620,17 @@ function planCorridorRoute(start: Vec3, goal: Vec3): Vec3[] {
   return path;
 }
 
+function chassisRect(pos: Vec3, yaw: number, spec: ArchetypePhysicsSpec): FloorRect {
+  return {x: pos[0], y: pos[1], c: Math.cos(yaw), s: Math.sin(yaw),
+    length: Math.max(.16, spec.hull_half_len_m, .48 * spec.wheelbase_m),
+    width: Math.max(.14, spec.hull_half_wid_m, .52 * spec.track_width_m)};
+}
+
 function clearancePeers(robots: InternalRobot[]) {
   return robots.map(robot => {
     const spec = ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG["ackermann"]!;
-    return { id: robot.id, pos: [...robot.pose.t] as Vec3, r: spec.collision_radius_m };
+    return { id: robot.id, pos: [...robot.pose.t] as Vec3, r: spec.collision_radius_m,
+      rect: chassisRect(robot.pose.t, robot.yaw_rad, spec) };
   });
 }
 
@@ -632,19 +640,24 @@ function computeClearanceAndRepulsion(
   spec: ArchetypePhysicsSpec,
   selfId: string,
   obstacles: KitchenAabb[],
-  peers: Array<{ id: string; pos: Vec3; r: number }>,
+  peers: ReturnType<typeof clearancePeers>,
   room: CommissaryManifest,
+  patrol = false,
 ) {
   const radius = Math.max(spec.collision_radius_m, spec.hull_half_wid_m);
-  const turnRadius = Math.hypot(Math.max(spec.hull_half_len_m, spec.wheelbase_m * 0.48),
-    Math.max(spec.hull_half_wid_m, spec.track_width_m * 0.52));
+  const rect = patrol ? chassisRect(pos, yaw, spec) : undefined;
+  const turnRadius = rect ? Math.hypot(rect.length, rect.width) :
+    Math.hypot(Math.max(spec.hull_half_len_m, spec.wheelbase_m * 0.48),
+      Math.max(spec.hull_half_wid_m, spec.track_width_m * 0.52));
   const fx = Math.cos(yaw);
   const fy = Math.sin(yaw);
   // The native solver contacts the inner face of each 40 mm perimeter wall.
-  const west = pos[0] - 0.04 - radius, east = room.room_width_m - 0.04 - pos[0] - radius;
-  const south = pos[1] - 0.04 - radius, north = room.room_depth_m - 0.04 - pos[1] - radius;
+  const extentX = rect ? Math.abs(fx) * rect.length + Math.abs(fy) * rect.width : radius;
+  const extentY = rect ? Math.abs(fy) * rect.length + Math.abs(fx) * rect.width : radius;
+  const west = pos[0] - 0.04 - extentX, east = room.room_width_m - 0.04 - pos[0] - extentX;
+  const south = pos[1] - 0.04 - extentY, north = room.room_depth_m - 0.04 - pos[1] - extentY;
   let minClear = Math.min(10, west, east, south, north);
-  let left = west + radius, right = east + radius, back = south + radius, front = north + radius;
+  let left = west + extentX, right = east + extentX, back = south + extentY, front = north + extentY;
   const weight = (clear: number) => Math.max(0, 1 - clear / 0.75);
   let plusX = weight(west), minusX = weight(east), plusY = weight(south), minusY = weight(north);
   let dynAhead = fx < -1e-6 && west < 0.75 || fx > 1e-6 && east < 0.75 ||
@@ -657,7 +670,6 @@ function computeClearanceAndRepulsion(
     const dx = pos[0] - cx;
     const dy = pos[1] - cy;
     const dist = Math.hypot(dx, dy);
-    const clear = dist - radius;
     // A fixture end still constrains the turning circle until the trailing corner clears it.
     if (Math.abs(dy) < turnRadius) {
       if (dx > 0) left = Math.min(left, dx);
@@ -667,14 +679,21 @@ function computeClearanceAndRepulsion(
       if (dy > 0) back = Math.min(back, dy);
       if (dy < 0) front = Math.min(front, -dy);
     }
+    if (rect && dist - turnRadius > Math.max(.75, minClear)) continue;
+    const fitted = rect && floorRectGap(rect, {x: (obs.min_m[0]+obs.max_m[0])/2, y: (obs.min_m[1]+obs.max_m[1])/2,
+      c: 1, s: 0, length: (obs.max_m[0]-obs.min_m[0])/2, width: (obs.max_m[1]-obs.min_m[1])/2});
+    const clear = fitted?.gap ?? dist - radius;
     if (clear < minClear) minClear = clear;
-    if (clear < 0.75 && dist > 1e-6) {
+    if (clear < 0.75 && (fitted || dist > 1e-6)) {
       // A board bolted to a table does not make their shared side twice as imposing.
-      const scale = weight(clear) / dist;
-      plusX = Math.max(plusX, dx * scale);
-      minusX = Math.max(minusX, -dx * scale);
-      plusY = Math.max(plusY, dy * scale);
-      minusY = Math.max(minusY, -dy * scale);
+      const strength = weight(clear);
+      const scale = dist > 0 ? strength / dist : 0;
+      const x = fitted ? fitted.nx * strength : dx * scale;
+      const y = fitted ? fitted.ny * strength : dy * scale;
+      plusX = Math.max(plusX, x);
+      minusX = Math.max(minusX, -x);
+      plusY = Math.max(plusY, y);
+      minusY = Math.max(minusY, -y);
       const ahead = (cx - pos[0]) * fx + (cy - pos[1]) * fy;
       if (ahead > 0 && dist < 1.8) dynAhead = true;
     }
@@ -687,15 +706,16 @@ function computeClearanceAndRepulsion(
     const dx = pos[0] - peer.pos[0];
     const dy = pos[1] - peer.pos[1];
     const dist = Math.hypot(dx, dy);
-    const clear = dist - (radius + peer.r);
+    const fitted = rect && floorRectGap(rect, peer.rect);
+    const clear = fitted?.gap ?? dist - (radius + peer.r);
     if (clear < minClear) {
       minClear = clear;
       nearestPeer = peer;
     }
-    if (clear < 0.65 && dist > 1e-6) {
+    if (clear < 0.65 && (fitted || dist > 1e-6)) {
       const weight = (0.65 - clear) / 0.65;
-      rx += (dx / dist) * weight;
-      ry += (dy / dist) * weight;
+      rx += (fitted?.nx ?? dx / dist) * weight;
+      ry += (fitted?.ny ?? dy / dist) * weight;
       const ahead = (peer.pos[0] - pos[0]) * fx + (peer.pos[1] - pos[1]) * fy;
       if (ahead > 0 && dist < 1.6) dynAhead = true;
     }
@@ -1295,6 +1315,31 @@ export class CommissaryFleetController {
     }
     this.wasmPhysics?.clear_state();
     this.lastObsKey = "";
+    this.refreshPatrolClearances();
+  }
+
+  /** Cameras can expose a frame immediately after a roster change, before the first control tick. */
+  private refreshPatrolClearances() {
+    if (this.shiftMode) return;
+    const obstacles = this.activeObstacles(), peers = clearancePeers(this.robots);
+    for (const robot of this.robots) {
+      const spec = ARCHETYPE_CATALOG[robot.archetype_id]!;
+      robot.wm_fusion.min_clearance_m = computeClearanceAndRepulsion(
+        robot.pose.t, robot.yaw_rad, spec, robot.id, obstacles, peers, this.map, this.usesPatrolFootprint(robot),
+      ).minClear;
+    }
+  }
+
+  private usesPatrolFootprint(robot: InternalRobot, inWorld = this.worldFleet?.has(robot.id) ?? false): boolean {
+    return !this.shiftMode && !robot.task && !inWorld;
+  }
+
+  /** Ground truth for the current accepted planar pose, after drive and contact have both advanced. */
+  patrolCameraClearance(robotId: string): number | undefined {
+    const robot = this.robots.find(r => r.id === robotId);
+    if (!robot || !this.usesPatrolFootprint(robot)) return undefined;
+    return computeClearanceAndRepulsion(robot.pose.t, robot.yaw_rad, ARCHETYPE_CATALOG[robot.archetype_id]!,
+      robotId, this.activeObstacles(), clearancePeers(this.robots), this.map, true).minClear;
   }
 
   get serviceMode(): "hybrid" | "human" | null {
@@ -1346,9 +1391,14 @@ export class CommissaryFleetController {
     robot.drive = `${spec.dof} DoF · ${spec.motionClass}`;
     robot.short = shortCodeFor(spec.id);
     Object.assign(robot, initialBodyControl(robot.pose.t, robot.yaw_rad));
-    robot.wm_fusion.min_clearance_m = computeClearanceAndRepulsion(
-      robot.pose.t, robot.yaw_rad, spec, robotId, this.activeObstacles(), clearancePeers(this.robots), this.map,
-    ).minClear;
+    if (this.shiftMode) {
+      robot.wm_fusion.min_clearance_m = computeClearanceAndRepulsion(
+        robot.pose.t, robot.yaw_rad, spec, robotId, this.activeObstacles(), clearancePeers(this.robots), this.map,
+        this.usesPatrolFootprint(robot),
+      ).minClear;
+    } else {
+      this.refreshPatrolClearances();
+    }
     robot.mechanics = initialMechanics(spec, robot.pose.t, robot.yaw_rad, this.hazards.wet_floor);
     robot.joints.gait_blend = undefined;
     robot.joints.impact_brace = undefined;
@@ -1398,6 +1448,7 @@ export class CommissaryFleetController {
     this.robots.push(robot);
     this.nextSpawnSeq = idx + 1;
     this.focal_robot = id;
+    this.refreshPatrolClearances();
     return id;
   }
 
@@ -1406,12 +1457,15 @@ export class CommissaryFleetController {
     const idx = this.robots.findIndex((r) => r.id === robotId);
     if (idx < 0) throw new Error(`unknown robot ${robotId}`);
     this.robots.splice(idx, 1);
+    this.refreshPatrolClearances();
     if (this.focal_robot === robotId) this.focal_robot = this.robots[0]!.id;
   }
 
   toggleHazard(hazard: HazardKey, active: boolean) {
     if (!(hazard in this.hazards)) throw new Error(`unknown hazard ${hazard}`);
+    if (this.hazards[hazard] === active) return;
     this.hazards[hazard] = active;
+    this.refreshPatrolClearances();
   }
 
   /** Apply choreographed traffic, friction, or obstacle test scenarios cleanly. */
@@ -1626,12 +1680,12 @@ export class CommissaryFleetController {
       const faceOnApproach = robot.task?.faceDockOnApproach && (remaining === 1 || remaining === 2 && subDist <= faceFromM);
       const precisionDock = robot.task?.precision && ((lastWaypoint && subDist <= 0.9) || faceOnApproach);
       const directedDock = robot.task && (robot.task.holding || (precisionDock && canSidestep));
+      const inWorld = this.worldFleet?.has(robot.id) ?? false;
       const { minClear, rx, ry, dynAhead, nearestPeer, roomToTurn } = computeClearanceAndRepulsion(
-        curPos, robot.yaw_rad, spec, robot.id, obstacles, peers, this.map,
+        curPos, robot.yaw_rad, spec, robot.id, obstacles, peers, this.map, this.usesPatrolFootprint(robot, inWorld),
       );
       // A robot in FrankenSim's world stops within a few centimetres of a point, not on it: inside its station radius
       // it keeps the heading it had, rather than turning after the bearing to a point it is standing over.
-      const inWorld = this.worldFleet?.has(robot.id) ?? false;
       const bearing = subDist > (inWorld ? WORLD_STATION_RADIUS_M : 0.05) ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
       if (robot.task && !directedDock && spec.motionClass === "legged" &&
         Math.cos(bearing - robot.yaw_rad) < -0.25 && !roomToTurn) {

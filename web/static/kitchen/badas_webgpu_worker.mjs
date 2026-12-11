@@ -1,0 +1,510 @@
+/** Dedicated on-device BADAS 3.10.0 worker. init supplies a pinned same-origin manifest, followed by frob.kitchen.crew/1 packets. */
+const CHECKPOINT = 'ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7';
+const MODEL = 'empiricearth/badas-3.0@3.10.0';
+const PIXELS = 256 * 256,
+  FRAME_BYTES = 3 * PIXELS,
+  CLIP = 16;
+const GRAPH_NAMES = [
+  'stem.onnx',
+  ...Array.from({ length: 40 }, (_, i) => 'layer-' + i + '.onnx'),
+  'heads.onnx',
+];
+const SHA = /^[a-f0-9]{64}$/;
+const finite = Number.isFinite;
+const integer = Number.isSafeInteger;
+const hex = (bytes) => Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('');
+const hash = async (bytes) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+
+function sameOrigin(path, base) {
+  const u = new URL(path, base);
+  if (u.origin !== self.location.origin || u.username || u.password)
+    throw Error('Expected a same-origin model asset');
+  return u.href;
+}
+
+async function download(url, limit, exact = true) {
+  const response = await fetch(url, { redirect: 'error', credentials: 'omit' });
+  if (!response.ok || !response.body)
+    throw Error('Could not fetch model asset (HTTP ' + response.status + ')');
+  const bytes = new Uint8Array(limit),
+    reader = response.body.getReader();
+  let offset = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.length > limit - offset) {
+        await reader.cancel();
+        throw Error('Oversized model asset');
+      }
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (exact && offset !== limit) throw Error('Incomplete model asset');
+  return bytes.subarray(0, offset);
+}
+
+export function validateManifest(m) {
+  if (
+    m?.schema !== 'frob.badas.webgpu/1' ||
+    m.model_id !== MODEL ||
+    m.checkpoint_sha256 !== CHECKPOINT ||
+    m.precision !== 'fp32' ||
+    !m.graphs ||
+    Object.keys(m.graphs).length !== GRAPH_NAMES.length
+  )
+    throw Error('Expected the released FP32 BADAS 3.10.0 graph set');
+  for (const name of GRAPH_NAMES) {
+    const g = m.graphs[name];
+    if (
+      !g ||
+      !SHA.test(g.sha256) ||
+      !integer(g.bytes) ||
+      g.bytes <= 0 ||
+      g.bytes > 128 * 1024 ** 2 ||
+      !Array.isArray(g.parts) ||
+      !g.parts.length ||
+      g.parts.length > 128 ||
+      g.parts.some(
+        (p) =>
+          !p || typeof p.url !== 'string' || !integer(p.bytes) || p.bytes < 1 || p.bytes > 24 * 1024 ** 2,
+      ) ||
+      g.parts.reduce((sum, p) => sum + p.bytes, 0) !== g.bytes
+    )
+      throw Error('Invalid model graph ' + name);
+  }
+  return m;
+}
+
+async function loadModel(message, post) {
+  if (!SHA.test(message.manifest_sha256) || typeof message.manifest_url !== 'string')
+    throw Error('A pinned browser model manifest is required');
+  const url = sameOrigin(message.manifest_url, self.location.href);
+  const manifestBytes = await download(url, 1024 * 1024, false);
+  if ((await hash(manifestBytes)) !== message.manifest_sha256) throw Error('Model manifest SHA-256 mismatch');
+  const { graphs } = validateManifest(JSON.parse(new TextDecoder().decode(manifestBytes)));
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw Error('This browser did not provide a WebGPU adapter');
+  const runtime = new URL('./badas-runtime/', import.meta.url);
+  const ort = await import(new URL('ort.webgpu.min.mjs', runtime).href);
+  const { blake3 } = await import(new URL('blake3.mjs', runtime).href);
+  const { loadRuntimeWasm } = await import(new URL('load-wasm.mjs', runtime).href);
+  ort.env.wasm.wasmPaths = runtime.href;
+  ort.env.wasm.wasmBinary = await loadRuntimeWasm();
+  ort.env.wasm.numThreads = 1;
+  const cache = await caches.open('frob-badas-webgpu-v1');
+  const cacheKey = (g) => new URL('./.badas-graphs/' + g.sha256, self.location.href).href;
+  const total = GRAPH_NAMES.reduce((n, k) => n + graphs[k].bytes, 0);
+  let completed = 0;
+  for (const name of GRAPH_NAMES) {
+    const g = graphs[name],
+      key = cacheKey(g);
+    const cached = await cache.match(key);
+    let found = false;
+    if (cached) {
+      const stored = await cached.arrayBuffer();
+      found = stored.byteLength === g.bytes && (await hash(stored)) === g.sha256;
+    }
+    if (!found) {
+      const graph = new Uint8Array(g.bytes);
+      let offset = 0;
+      // Keep at most two 24 MiB network pieces beside the one graph being assembled.
+      for (let i = 0; i < g.parts.length; i += 2) {
+        const parts = g.parts.slice(i, i + 2);
+        const chunks = await Promise.all(
+          parts.map((part) => download(sameOrigin(part.url, url), part.bytes)),
+        );
+        for (const chunk of chunks) {
+          graph.set(chunk, offset);
+          offset += chunk.length;
+          post({ type: 'loading', graph: name, loaded_bytes: completed + offset, total_bytes: total });
+        }
+      }
+      if ((await hash(graph)) !== g.sha256) throw Error('Model weights failed SHA-256 for ' + name);
+      await cache.put(key, new Response(graph));
+    }
+    completed += g.bytes;
+    post({ type: 'loading', graph: name, loaded_bytes: completed, total_bytes: total });
+  }
+
+  async function graphBytes(name) {
+    const cached = await cache.match(cacheKey(graphs[name]));
+    if (!cached) throw Error('Browser storage evicted ' + name + '. Reload the model to continue.');
+    const bytes = await cached.arrayBuffer();
+    if (bytes.byteLength !== graphs[name].bytes || (await hash(bytes)) !== graphs[name].sha256)
+      throw Error('Cached model weights failed SHA-256 for ' + name);
+    return new Uint8Array(bytes);
+  }
+
+  async function run(bytes, inputs) {
+    const session = await ort.InferenceSession.create(bytes, {
+      executionProviders: ['webgpu'],
+      graphOptimizationLevel: 'all',
+    });
+    try {
+      const values = await session.run(inputs),
+        result = {};
+      try {
+        for (const [key, tensor] of Object.entries(values))
+          result[key] = new ort.Tensor(tensor.type, (await tensor.getData()).slice(), tensor.dims);
+        return result;
+      } finally {
+        for (const tensor of Object.values(values)) tensor.dispose();
+      }
+    } finally {
+      await session.release();
+    }
+  }
+
+  return async (frames, previous, current) => {
+    const rgb = normalize(frames);
+    const clipHash = clipBlake3(frames, blake3);
+    let [stem, bytes] = await Promise.all([
+      run(await graphBytes('stem.onnx'), { rgb: new ort.Tensor('float32', rgb, [1, 3, 16, 256, 256]) }),
+      graphBytes('layer-0.onnx'),
+    ]);
+    let tokens = stem.tokens;
+    for (let i = 0; i < 40; i++) {
+      if (!current()) return null;
+      // Overlap one verified disk read with the current GPU computation. Only one session runs.
+      const [output, following] = await Promise.all([
+        run(bytes, { tokens }),
+        graphBytes(i === 39 ? 'heads.onnx' : 'layer-' + (i + 1) + '.onnx'),
+      ]);
+      tokens.dispose();
+      tokens = output.next;
+      bytes = following;
+    }
+    const speed = Math.fround(frames.at(-1).speed);
+    if (!current()) return null;
+    const outputs = await run(bytes, {
+      tokens,
+      sensor_speed: new ort.Tensor('float32', Float32Array.of(speed), [1]),
+    });
+    return {
+      clipHash,
+      ...decodeHeads(
+        Object.fromEntries(Object.entries(outputs).map(([k, t]) => [k, t.data])),
+        speed,
+        previous,
+      ),
+    };
+  };
+}
+
+function normalize(frames) {
+  const x = new Float32Array(CLIP * FRAME_BYTES),
+    means = [0.485, 0.456, 0.406],
+    std = [0.229, 0.224, 0.225];
+  for (let t = 0; t < CLIP; t++)
+    for (let c = 0; c < 3; c++) {
+      const offset = (c * CLIP + t) * PIXELS,
+        pixels = frames[t].rgb;
+      for (let i = 0; i < PIXELS; i++) x[offset + i] = (pixels[3 * i + c] / 255 - means[c]) / std[c];
+    }
+  return x;
+}
+
+/** Match the released worker's BLAKE3 of the uint8 (16,256,256,3) NPY, including its v1 header. */
+export function clipBlake3(frames, blake3) {
+  const dict = "{'descr': '|u1', 'fortran_order': False, 'shape': (16, 256, 256, 3), }";
+  const padding = (64 - ((10 + dict.length + 1) % 64)) % 64,
+    header = new Uint8Array(10 + dict.length + padding + 1);
+  header.set([0x93, 78, 85, 77, 80, 89, 1, 0, header.length - 10, 0]);
+  header.set(new TextEncoder().encode(dict + ' '.repeat(padding) + '\n'), 10);
+  const digest = blake3.create().update(header);
+  for (const f of frames) digest.update(f.rgb);
+  return hex(digest.digest());
+}
+
+export function decodeHeads(out, speed, previous) {
+  for (const [key, size] of Object.entries({
+    logits: 6,
+    controls: 6 * 64 * 2,
+    risk_logit: 1,
+    visual_speed: 1,
+    latent: 1408,
+  })) {
+    if (out[key]?.length !== size || !out[key].every(finite)) throw Error('Invalid checkpoint output ' + key);
+  }
+  const max = Math.max(...out.logits),
+    mode = out.logits.indexOf(max);
+  const weights = Array.from(out.logits, (l) => Math.exp(l - max)),
+    total = weights.reduce((a, b) => a + b, 0);
+  const controlPlan = [];
+  const paths = Array.from({ length: 6 }, (_, k) => {
+    let x = 0,
+      y = 0,
+      h = 0,
+      v = speed;
+    return Array.from({ length: 64 }, (_, t) => {
+      const i = 2 * (k * 64 + t),
+        a = out.controls[i],
+        kappa = out.controls[i + 1];
+      x += 0.1 * v * Math.cos(h);
+      y += 0.1 * v * Math.sin(h);
+      const steering = 0.1 * v * kappa;
+      h += steering;
+      v = Math.max(0, v + 0.1 * a);
+      if (k === mode)
+        controlPlan.push({
+          accel_mps2: a,
+          curvature_inv_m: kappa,
+          steering_rad: steering,
+          target_speed_mps: v,
+        });
+      return [x, y];
+    });
+  });
+  const channels = out.latent,
+    groups = Array(16).fill(0);
+  let sum = 0,
+    squares = 0,
+    delta = 0;
+  for (let i = 0; i < channels.length; i++) {
+    const v = channels[i];
+    sum += v;
+    squares += v * v;
+    groups[Math.floor(i / 88)] += v * v;
+    if (previous) delta += (v - previous[i]) ** 2;
+  }
+  return {
+    channels,
+    prediction: {
+      model_source: 'badas3-webgpu',
+      model_id: MODEL,
+      device: 'webgpu',
+      risk_logit: out.risk_logit[0],
+      collision_risk: 1 / (1 + Math.exp(-out.risk_logit[0])),
+      speed_source: 'sensor',
+      speed_mps: speed,
+      visual_speed_mps: out.visual_speed[0],
+      trajectory_xy: paths,
+      trajectory_mode_probs: weights.map((w) => w / total),
+      trajectory_best_mode: mode,
+      control_plan: controlPlan,
+      control_dt_s: 0.1,
+      steering_rad: controlPlan[0].steering_rad,
+      accel_mps2: controlPlan[0].accel_mps2,
+      latent_norm: Math.sqrt(squares),
+      latent_delta: Math.sqrt(delta),
+      latent_groups: groups.map((s) => Math.sqrt(s / 88)),
+      latent_summary: {
+        tap: 'pool',
+        count: 1408,
+        mean: sum / 1408,
+        rms: Math.sqrt(squares / 1408),
+        min: Math.min(...channels),
+        max: Math.max(...channels),
+      },
+    },
+  };
+}
+
+/** One waiting window per robot. Replacing a queued window keeps its turn. */
+export function createCrewScheduler(predict, post, fail) {
+  const cameras = new Map(),
+    generations = new Map(),
+    queue = new Set();
+  let running = false,
+    failed = false,
+    inferenceCount = 0,
+    lastServed;
+
+  async function drain() {
+    if (running || failed) return;
+    running = true;
+    try {
+      while (queue.size) {
+        const roster = Array.from(cameras.values());
+        const start = roster.indexOf(lastServed) + 1;
+        let camera;
+        for (let i = 0; i < roster.length; i++) {
+          camera = roster[(start + i) % roster.length];
+          if (queue.has(camera)) break;
+        }
+        lastServed = camera;
+        queue.delete(camera);
+        const clip = camera.pending;
+        camera.pending = null;
+        const started = performance.now();
+        const first = clip.frames[0],
+          last = clip.frames.at(-1);
+        const current = () => cameras.get(camera.id) === camera && first.seq > camera.interrupted;
+        const result = await predict(clip.frames, camera.previous, current);
+        if (!result || !current()) continue;
+        camera.previous = result.channels;
+        camera.count++;
+        post({
+          type: 'crew_prediction',
+          robot_id: camera.id,
+          generation: camera.generation,
+          prediction: {
+            ...result.prediction,
+            clip_blake3: result.clipHash,
+            frame_seq: last.seq,
+            capture_time_s: last.time,
+            exposure_tick: last.tick,
+            window_first_seq: first.seq,
+            window_start_s: first.time,
+            window_first_exposure_tick: first.tick,
+            window_fill: 16,
+            latency_ms: performance.now() - started,
+            queue_ms: started - clip.completedAt,
+            robot_inference_count: camera.count,
+            inference_count: ++inferenceCount,
+          },
+        });
+      }
+    } catch (error) {
+      failed = true;
+      queue.clear();
+      cameras.clear();
+      fail(error);
+    } finally {
+      running = false;
+    }
+  }
+
+  return (message) => {
+    if (failed) return;
+    const id = message?.robot_id,
+      gen = message?.generation,
+      seq = message?.frame_seq;
+    const reject = (reason) =>
+      post({ type: 'crew_reject', robot_id: id, generation: gen, frame_seq: seq, reason });
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(id) || !integer(gen) || gen < 1)
+      return reject('invalid');
+    const camera = cameras.get(id);
+    if (message.type === 'crew_track') {
+      if (camera?.generation === gen) return;
+      if (gen < (generations.get(id) ?? 0)) return reject('late');
+      if (!camera && cameras.size >= 8) return reject('capacity');
+      if (camera) queue.delete(camera);
+      generations.set(id, gen);
+      cameras.set(id, {
+        id,
+        generation: gen,
+        frames: [],
+        pending: null,
+        previous: null,
+        last: null,
+        interrupted: 0,
+        count: 0,
+      });
+      return;
+    }
+    if (!camera) return reject('untracked');
+    if (camera.generation !== gen) return reject(gen < camera.generation ? 'late' : 'mixed');
+    if (message.type === 'crew_untrack') {
+      cameras.delete(id);
+      queue.delete(camera);
+      return;
+    }
+    const time = message.capture_time_s,
+      tick = message.exposure_tick,
+      speed = message.sensor_speed_mps;
+    if (
+      message.type !== 'crew_fpv' ||
+      !integer(seq) ||
+      seq < 1 ||
+      !finite(time) ||
+      time < 0 ||
+      !integer(tick) ||
+      tick < 0 ||
+      !finite(speed) ||
+      speed < 0 ||
+      speed > 8 ||
+      message.width !== 256 ||
+      message.height !== 256 ||
+      typeof message.rgb_base64 !== 'string' ||
+      message.rgb_base64.length !== (FRAME_BYTES * 4) / 3
+    )
+      return reject('invalid');
+    const last = camera.last;
+    if (last && (seq <= last.seq || time < last.time || tick < last.tick)) return reject('late');
+    let binary;
+    try {
+      binary = atob(message.rgb_base64);
+    } catch {
+      return reject('invalid');
+    }
+    if (binary.length !== FRAME_BYTES) return reject('invalid');
+    camera.last = { seq, time, tick };
+    if (last && (last.time === time || last.tick === tick)) {
+      camera.frames = [];
+      camera.pending = null;
+      queue.delete(camera);
+      camera.interrupted = seq;
+      return reject('frozen');
+    }
+    if (
+      last &&
+      (seq !== last.seq + 1 || tick !== last.tick + 4 || Math.abs(time - last.time - 0.125) > 1e-6)
+    ) {
+      camera.frames = [];
+      camera.pending = null;
+      queue.delete(camera);
+      camera.interrupted = seq - 1;
+      post({ type: 'crew_restart', robot_id: id, generation: gen, frame_seq: seq });
+    }
+    const rgb = new Uint8Array(FRAME_BYTES);
+    for (let i = 0; i < rgb.length; i++) rgb[i] = binary.charCodeAt(i);
+    camera.frames.push({ rgb, seq, time, tick, speed });
+    if (camera.frames.length !== CLIP) return;
+    if (camera.pending)
+      post({
+        type: 'crew_drop',
+        robot_id: id,
+        generation: gen,
+        frame_seq: camera.pending.frames.at(-1).seq,
+        reason: 'stale',
+      });
+    camera.pending = { frames: camera.frames, completedAt: performance.now() };
+    camera.frames = [];
+    queue.add(camera);
+    void drain();
+  };
+}
+
+if (typeof DedicatedWorkerGlobalScope !== 'undefined' && self instanceof DedicatedWorkerGlobalScope) {
+  let state = 'cold',
+    handle;
+  const post = (p) => self.postMessage(p);
+  const fail = (error) => {
+    state = 'failed';
+    post({ type: 'error', error: error instanceof Error ? error.message : String(error) });
+  };
+  self.onmessage = (event) => {
+    const packet = event.data;
+    if (packet?.type === 'init') {
+      if (state !== 'cold') return;
+      state = 'loading';
+      loadModel(packet, post)
+        .then((predict) => {
+          handle = createCrewScheduler(predict, post, fail);
+          state = 'ready';
+          post({
+            type: 'ready',
+            mode: 'nexar-hf',
+            model_source: 'badas3-webgpu',
+            model_id: MODEL,
+            device: 'webgpu',
+            checkpoint_sha256: CHECKPOINT,
+            crew: {
+              protocol: 'frob.kitchen.crew/1',
+              window_frames: 16,
+              fps: 8,
+              width: 256,
+              height: 256,
+              max_robots: 8,
+            },
+          });
+        })
+        .catch(fail);
+    } else if (state === 'ready') handle(packet);
+  };
+}

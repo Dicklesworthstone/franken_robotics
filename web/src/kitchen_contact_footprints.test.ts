@@ -108,7 +108,7 @@ test("a rejected chassis advance keeps the accepted Optimus toe pose after the o
 
 for (const approach of [
   {name: "a turning Optimus wrist and then its thigh", x: 5.45, y: 13.264, links: ["left.wrist.yaw", "left.hip.pitch"],
-    links30: ["left.wrist.yaw", "left.hip.roll", "left.hip.pitch", "left.knee", "left.hip.roll"]},
+    links30: ["left.wrist.yaw", "left.hip.pitch", "left.hip.roll", "left.hip.pitch"]},
   {name: "the advancing knee before the wrist on the longer turn", x: 5.45, links: ["left.knee"]},
   {name: "the outer knee on the aisle-side turn", x: 5.10, links: ["left.knee"]},
   {name: "the working thumb reaching for the surveyed socket", x: null, links: ["left.hand.thumb.mcp"]},

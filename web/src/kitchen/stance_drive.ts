@@ -201,6 +201,48 @@ function supportShoeNormal(chain: Leg, sole: SoleSurface[], pelvis: Frame, sampl
   return motor;
 }
 
+/** During dry double support, when the leading shoe already anchors the body on the slab
+ * and the trailing leg reaches a joint limit that would drag its sole, unload and lift the
+ * trailing shoe clear of the slab through its real bounded motors before toe-off. */
+function exchangeSaturatedSupport(chains: Leg[], soles: SoleSurface[][], gait: Step, from: Frame, to: Frame,
+  previous: LegSample, next: LegSample, dt: number, motors: Record<string, number>) {
+  const apexPhase = (gait.duty + 1) / 2;
+  for (let side = 0; side < 2; side++) {
+    const u = next.time / gait.period + side / 2, phase = u - Math.floor(u);
+    if (phase < 0.5 || phase >= apexPhase) continue;
+    const other = 1 - side, support = chains[other]!, supportSole = soles[other]!;
+    const supportBefore = forward(support, from, angles(support, previous), frame());
+    const supportAfter = forward(support, to, support.map(j => motors[j.link.name]!), frame());
+    const anchor = solePivot(supportSole, supportBefore, supportAfter, previous, next);
+    if (anchor.ga > SOLE_FLOOR_MARGIN_M || anchor.gb > SOLE_FLOOR_MARGIN_M) continue;
+    if (Math.hypot(anchor.after.x - anchor.before.x, anchor.after.z - anchor.before.z) > 1e-4) continue;
+
+    const chain = chains[side]!, sole = soles[side]!, old = angles(chain, previous);
+    const current = chain.map(j => motors[j.link.name]!);
+    const before = forward(chain, from, old, frame()), after = forward(chain, to, current, frame());
+    const trailing = solePivot(sole, before, after, previous, next);
+    if (trailing.gb > SOLE_FLOOR_MARGIN_M) continue;
+    const dragging = trailing.ga <= SOLE_FLOOR_MARGIN_M &&
+      Math.hypot(trailing.after.x - trailing.before.x, trailing.after.z - trailing.before.z) > 1e-4;
+    const dipping = trailing.ga > SOLE_FLOOR_MARGIN_M;
+    if (!dragging && !dipping) continue;
+
+    const clearance = SOLE_FLOOR_MARGIN_M + 0.001;
+    const goal = {p: after.p.clone(), q: after.q.clone()};
+    let lifted = current, gap = trailing.gb;
+    for (let n = 0; n < 3 && gap < clearance - floorSolveToleranceM; n++) {
+      goal.p.y += clearance - gap;
+      const candidate = reach(chain, to, goal, old, lifted, dt, true);
+      const nextGap = shoeSupport(sole, forward(chain, to, candidate, frame()), next, up, -1).y;
+      if (nextGap <= gap) break;
+      lifted = candidate;
+      gap = nextGap;
+    }
+    if (gap > SOLE_FLOOR_MARGIN_M) chain.forEach((j, i) => { motors[j.link.name] = lifted[i]!; });
+    return;
+  }
+}
+
 /** A grounded swing foot can run into the other shoe when hip roll reaches its travel limit.
  * Preserve the supporting leg's command. Move the closing shoe's actual material off the contact
  * plane and out of the slab with the same joint position and rate limits as the walking servo. */
@@ -577,7 +619,7 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
           if (correction > 0) goal.p.addScaledVector(lateral, -outward * correction);
         }
       } else goal.q.copy(nominalQ);
-      motor = reach(chain, to, goal, old, nominal, dt, kind === "g1");
+      motor = reach(chain, to, goal, old, nominal, dt, true);
       if (kind === "g1" && pivot) {
         // A nearly extended knee has two local IK branches. Try continuity
         // from the accepted motors when the authored seed misses its target.
@@ -614,6 +656,8 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
     if (hips && surfaces) motor = clearPelvis(hips[side]!, chain, surfaces[side]!, to, next, motor, old, dt, tractionLost);
     chain.forEach((j, i) => { result[j.link.name] = motor[i]!; });
   }
+  if (kind === "optimus" && surfaces && !tractionLost && clock > 1e-8)
+    exchangeSaturatedSupport(chains, surfaces, gait, from, to, previous, next, dt, result);
   if (kind === "optimus" && surfaces && clock > 1e-8)
     clearClosingShoes(chains, surfaces, gait, from, to, previous, next, dt, result, tractionLost);
   if (knees && surfaces && clock > 1e-8) clearSwingKnee(knees, surfaces, gait, previous, next, from, to, dt, result);

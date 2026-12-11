@@ -9,7 +9,7 @@ import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
 import {BUILTIN_COMMISSARY, CommissaryFleetController, type RobotPacket} from "./kitchen/lie_fleet";
 import {ARCHETYPE_CATALOG, gaitGroundRate, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
-import type {FootContact} from "./kitchen/sole_contact";
+import {SOLE_FLOOR_MARGIN_M, type FootContact} from "./kitchen/sole_contact";
 import {articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap,
   SpatialContactWorld} from "./kitchen/spatial_contacts";
 import {driveStance, nominalLegAngles, type LegSample} from "./kitchen/stance_drive";
@@ -207,6 +207,193 @@ test("the loaded Optimus plants its trailing right shoe before the cooler aisle 
     previous = next;
     last = current;
   }
+  rig.dispose();
+});
+
+test("the loaded Optimus backtracks its rate-limited swing solve so single support clears the +0.145 hip-roll stop (frob-uuwxh 1995)", () => {
+  const rig = humanoidRig("optimus");
+  // Verbatim accepted production packets 1961–2002 [tick, x, y, z, yaw, roll, pitch, time, dt, slip].
+  // Without backtracking in reach(), tick 1962 oscillated left.hip.roll to +0.1414 rad, landed at
+  // +0.1281 rad after traction clips 1964–1967, and slid 2.019 mm/tick at tick 1995 in single support.
+  const packets = [
+    [1961,7.098800897,13.475563183,-0.000268224,1.222803476,-0.00084918,-0.000689773,72.228749101,0,1],
+    [1962,7.103358583,13.479869342,-0.000261339,1.212677089,0.000437289,-0.000588527,72.275358308,0.03333333,0],
+    [1964,7.108480299,13.490946841,-0.000259135,1.239996509,0.000238503,-0.000764224,72.403705177,0.06666667,1],
+    [1965,7.109819334,13.49708593,-0.000262664,1.26350054,-0.000916889,-0.000910937,72.45505253,0.03333333,1],
+    [1967,7.118999684,13.506890266,-0.000285508,1.306355832,0.000977313,-0.000782537,72.593820885,0.06666667,1],
+    [1968,7.121679851,13.512858686,-0.000283361,1.333026749,0.000385166,-0.00091359,72.641905838,0.03333333,0],
+    [1970,7.126818464,13.525345066,-0.000260731,1.358445196,-0.000457972,-0.001160502,72.70170722,0.06666667,0],
+    [1971,7.129849841,13.531527269,-0.000246446,1.369489249,-0.000420354,-0.001173093,72.736439184,0.03333333,0],
+    [1973,7.13544498,13.544103653,-0.000219538,1.376678699,-0.000540043,-0.001092217,72.781969618,0.06666667,0],
+    [1974,7.138370648,13.550375816,-0.000208222,1.379871022,-0.000467117,-0.001000937,72.806166592,0.03333333,0],
+    [1976,7.143714059,13.563029452,-0.000190493,1.378556899,-0.000566208,-0.00077992,72.841874832,0.06666667,0],
+    [1977,7.146361322,13.569359866,-0.000183932,1.378078514,-0.000569994,-0.000664265,72.859130716,0.03333333,0],
+    [1979,7.151198576,13.582099421,-0.000174471,1.373353744,-0.000725592,-0.000447337,72.892558612,0.06666667,0],
+    [1980,7.153533586,13.58848291,-0.000171205,1.371396089,-0.000768166,-0.000353654,72.907466877,0.03333333,0],
+    [1981,7.15571385,13.594893397,-0.000168672,1.368434638,-0.000850472,-0.00027026,72.921602063,0.03333333,0],
+    [1982,7.157824068,13.601316645,-0.000166727,1.365798062,-0.000908182,-0.000199256,72.934235337,0.03333333,0],
+    [1983,7.159871396,13.607751692,-0.000165251,1.363454431,-0.000941647,-0.000140109,72.945519563,0.03333333,0],
+    [1984,7.161801,13.614208974,-0.000164136,1.360657611,-0.000988087,-0.000091197,72.956751945,0.03333333,0],
+    [1985,7.163664407,13.620679633,-0.000163299,1.358164421,-0.001011836,-0.000052559,72.967974659,0.03333333,0],
+    [1986,7.165468197,13.627162642,-0.000162678,1.355944984,-0.001014656,-0.000022877,72.979190111,0.03333333,0],
+    [1987,7.167183018,13.633663973,-0.00016222,1.353556853,-0.001019593,-4.52e-7,72.990396254,0.03333333,0],
+    [1988,7.168840287,13.640177904,-0.000161885,1.351429155,-0.001007714,0.000015392,73.001598668,0.03333333,0],
+    [1989,7.170445373,13.646703482,-0.000161644,1.34953624,-0.000981458,0.000025889,73.012798803,0.03333333,0],
+    [1990,7.171982587,13.653244087,-0.000161474,1.347611944,-0.000955449,0.000032327,73.023996838,0.03333333,0],
+    [1991,7.173471244,13.659795966,-0.000161357,1.345900613,-0.000919733,0.00003539,73.035194958,0.03333333,0],
+    [1992,7.174915406,13.666358321,-0.00016128,1.344381239,-0.000876546,0.000035933,73.046393931,0.03333333,0],
+    [1993,7.176306851,13.672933002,-0.000161234,1.342893751,-0.000834957,0.000034759,73.057594446,0.03333333,0],
+    [1994,7.177657348,13.679517582,-0.000161212,1.341575042,-0.000789695,0.000032324,73.068797193,0.03333333,0],
+    [1995,7.178969776,13.686111449,-0.000161208,1.340408405,-0.000742347,0.000029109,73.080002543,0.03333333,0],
+    [1996,7.180240123,13.69271553,-0.000161217,1.339300363,-0.000698142,0.000025527,73.09121113,0.03333333,0],
+    [1997,7.18147527,13.699328332,-0.000161238,1.338322854,-0.000654287,0.000021804,73.102423072,0.03333333,0],
+    [1998,7.182677115,13.705949423,-0.000161268,1.337462876,-0.000611678,0.000018153,73.113638548,0.03333333,0],
+    [1999,7.18384339,13.712579331,-0.000161304,1.336661646,-0.000573309,0.000014736,73.124858059,0.03333333,0],
+    [2000,7.184978245,13.719217115,-0.000161346,1.335959884,-0.000537357,0.000011621,73.136081556,0.03333333,0],
+    [2001,7.186082826,13.725862497,-0.000161392,1.335347573,-0.000504158,0.000008865,73.147309151,0.03333333,0],
+    [2002,7.187155817,13.732515777,-0.000161443,1.334788217,-0.000475252,0.000006495,73.15854123,0.03333333,0],
+  ] as const;
+  const sample = ([,x,y,z,yaw,roll,pitch,time]: typeof packets[number]): LegSample =>
+    ({x,y,z,yaw,roll,pitch,time,blend:1,brace:0});
+  const startAngles = {
+    "left.hip.yaw":0.03912663,"left.hip.roll":0.05472965,"left.hip.pitch":-0.03971524,
+    "left.knee":-0.47248852,"left.ankle.pitch":0.45002183,"left.ankle.roll":-0.05474051,
+    "right.hip.yaw":-0.03496546,"right.hip.roll":-0.01106303,"right.hip.pitch":0.27946414,
+    "right.knee":-0.69793398,"right.ankle.pitch":0.41848824,"right.ankle.roll":0.0110744,
+  };
+  const replay = (override1962?: Record<string, number>) => {
+    let previous: LegSample = {...sample(packets[0]), angles: {...startAngles}};
+    let prevPose = rig.pose(previous, packets[0][0]);
+    let peakSingleLift = 0, maxSingleSlide = 0, maxRoll = -Infinity, minShoeGap = Infinity, worstSweep = 1;
+    for (let i = 1; i < packets.length; i++) {
+      const row = packets[i]!, [tick,,,,,,,, dt, slip] = row;
+      const next = sample(row);
+      next.angles = tick === 1962 && override1962 ? {...override1962} : driveStance("optimus", previous, next, dt, slip === 1);
+      const curPose = rig.pose(next, tick);
+      if (tick === 1962 && !override1962) expect(next.angles["left.hip.roll"]!).toBeLessThan(0.05);
+      if (tick === packets[i - 1]![0] + 1) worstSweep = Math.min(worstSweep, rig.sweep(prevPose, curPose).fraction);
+      minShoeGap = Math.min(minShoeGap, curPose.gap("left.ankle.roll", 0, "right.ankle.roll", 0),
+        curPose.gap("left.toe", 0, "right.ankle.roll", 0), curPose.gap("left.ankle.roll", 0, "right.toe", 0));
+      if (tick >= 1980 && tick <= 2002) {
+        if (!override1962 || tick <= 2001) expect(Math.abs(curPose.soles.left.floorGapM)).toBeLessThan(FLOOR_TOLERANCE_M);
+        peakSingleLift = Math.max(peakSingleLift, curPose.soles.right.floorGapM);
+        maxRoll = Math.max(maxRoll, next.angles["left.hip.roll"]!);
+        if (tick === packets[i - 1]![0] + 1 && prevPose.soles.left.nearFloor && curPose.soles.left.nearFloor) {
+          maxSingleSlide = Math.max(maxSingleSlide, curPose.soles.left.stanceTravelM! - prevPose.soles.left.stanceTravelM!);
+        }
+      }
+      previous = next;
+      prevPose = curPose;
+    }
+    return {peakSingleLift, maxSingleSlide, maxRoll, minShoeGap, worstSweep};
+  };
+  const clean = replay();
+  expect(clean.peakSingleLift).toBeGreaterThan(0.05);
+  expect(clean.maxRoll).toBeLessThan(0.05);
+  expect(clean.maxSingleSlide).toBeLessThan(FLOOR_TOLERANCE_M);
+  expect(clean.minShoeGap).toBeGreaterThan(0.10);
+  expect(clean.worstSweep).toBe(1);
+  // Negative control: injecting the old oscillating tick-1962 angles reproduces +0.145 saturation and >1.5 mm dry slide.
+  const corrupted = replay({
+    "left.hip.yaw":0.14576667,"left.hip.roll":0.14141,"left.hip.pitch":0.1603,
+    "left.knee":-0.73916667,"left.ankle.pitch":0.4305,"left.ankle.roll":-0.073,
+    "right.hip.yaw":-0.02483,"right.hip.roll":-0.0049,"right.hip.pitch":0.198,
+    "right.knee":-0.556,"right.ankle.pitch":0.358,"right.ankle.roll":0.0049,
+  });
+  expect(corrupted.maxRoll).toBeCloseTo(0.145, 4);
+  expect(corrupted.maxSingleSlide).toBeGreaterThan(0.0015);
+  rig.dispose();
+});
+
+test("the loaded Optimus exchanges double support cleanly before its trailing hip roll drags on dry floor (frob-uuwxh 2290)", () => {
+  const rig = humanoidRig("optimus");
+  // Verbatim accepted production packets 2280–2294 [tick, x, y, z, yaw, roll, pitch, time, dt].
+  // Right lands at tick 2281–2282; left approaches +0.145 rad at tick 2288–2289 and previously dragged 1.96/3.90/3.87 mm.
+  const packets = [
+    [2280,7.459884626,15.580179753,-0.000162872,1.444527245,0.000234727,3.06e-7,78.633614682,0],
+    [2281,7.461797503,15.586711035,-0.000162944,1.445368228,0.00022814,3.84e-7,78.647633038,0.03333333],
+    [2282,7.46372478,15.593241416,-0.000163017,1.446266808,0.000220676,4.46e-7,78.66196912,0.03333333],
+    [2283,7.465665648,15.59977109,-0.000163092,1.447219387,0.000212486,4.91e-7,78.676612834,0.03333333],
+    [2284,7.467619279,15.606300253,-0.000163167,1.448222682,0.0002037,5.24e-7,78.691553972,0.03333333],
+    [2285,7.469584826,15.612829095,-0.000163243,1.449273688,0.000194426,5.46e-7,78.706782247,0.03333333],
+    [2286,7.47156143,15.619357811,-0.000163318,1.450369653,0.000184759,5.59e-7,78.722287319,0.03333333],
+    [2288,7.475545001,15.63241553,-0.000163469,1.452679126,0.000164878,5.6e-7,78.75408423,0.06666667],
+    [2289,7.477549823,15.638944945,-0.000163544,1.453892454,0.000154505,5.54e-7,78.770356121,0.03333333],
+    [2290,7.478800242,15.645531693,-0.000163457,1.463374108,-0.000307615,0.000019274,78.788764189,0.03333333],
+    [2291,7.480128799,15.652120725,-0.000163256,1.47207981,-0.000570485,0.000028875,78.807819066,0.03333333],
+    [2292,7.481526665,15.658713332,-0.000163028,1.480087211,-0.000686237,0.000032044,78.82745753,0.03333333],
+    [2293,7.481770869,15.665275122,-0.00016259,1.50047268,-0.001411521,0.000107174,78.857419267,0.03333333],
+    [2294,7.482181234,15.671850078,-0.00016202,1.519010246,-0.001753158,0.000141275,78.881665971,0.03333333],
+  ] as const;
+  const sample = ([,x,y,z,yaw,roll,pitch,time]: typeof packets[number]): LegSample =>
+    ({x,y,z,yaw,roll,pitch,time,blend:1,brace:0});
+  const rates: Record<string, number> = {"hip.yaw":3.2, "hip.roll":4.5, "hip.pitch":6, knee:8, "ankle.pitch":6, "ankle.roll":4.5};
+  let previous: LegSample = {
+    ...sample(packets[0]),
+    angles: {
+      "left.hip.yaw":0.22007322,"left.hip.roll":0.10143657,"left.hip.pitch":0.21016667,
+      "left.knee":-0.59628873,"left.ankle.pitch":0.38607183,"left.ankle.roll":-0.10143082,
+      "right.hip.yaw":-0.00049525,"right.hip.roll":-0.04131831,"right.hip.pitch":0.48048754,
+      "right.knee":-0.4915904,"right.ankle.pitch":0.02664687,"right.ankle.roll":0.04132215,
+    },
+  };
+  let prevPose = rig.pose(previous, 2280);
+  let saved2288: LegSample | undefined, saved2289: LegSample | undefined;
+  let maxRate = 0, maxDrySlide = 0, minShoeGap = Infinity;
+  for (let i = 1; i < packets.length; i++) {
+    const row = packets[i]!, [tick,,,,,,,, dt] = row, next = sample(row);
+    next.angles = driveStance("optimus", previous, next, dt, false);
+    for (const [name, ang] of Object.entries(next.angles)) {
+      maxRate = Math.max(maxRate, Math.abs(ang - previous.angles![name]!) / (rates[name.slice(name.indexOf(".") + 1)]! * dt));
+    }
+    if (tick === 2288) saved2288 = {...next, angles: {...next.angles}};
+    if (tick === 2289) saved2289 = {...next, angles: undefined};
+    if (tick >= 2289 && tick <= 2291) {
+      let last = prevPose;
+      for (let sub = 1; sub <= 8; sub++) {
+        const f = sub / 8;
+        const angles = Object.fromEntries(Object.entries(next.angles).map(([k, v]) => [k, previous.angles![k]! + f * (v - previous.angles![k]!)]));
+        const part = rig.pose({
+          ...previous, angles,
+          x: previous.x + f * (next.x - previous.x), y: previous.y + f * (next.y - previous.y), z: previous.z + f * (next.z - previous.z),
+          yaw: previous.yaw + f * (next.yaw - previous.yaw), roll: previous.roll + f * (next.roll - previous.roll),
+          pitch: previous.pitch + f * (next.pitch - previous.pitch), time: previous.time + f * (next.time - previous.time),
+        }, tick * 10 + sub);
+        expect(rig.sweep(last, part).fraction).toBe(1);
+        if (tick === 2289) expect(part.soles.left.floorGapM).toBeGreaterThan(last.soles.left.floorGapM);
+        else expect(part.soles.left.floorGapM).toBeGreaterThan(SOLE_FLOOR_MARGIN_M);
+        last = part;
+      }
+      prevPose = rig.pose(previous, tick - 1);
+    }
+    const curPose = rig.pose(next, tick);
+    minShoeGap = Math.min(minShoeGap, curPose.gap("left.ankle.roll", 0, "right.ankle.roll", 0),
+      curPose.gap("left.toe", 0, "right.ankle.roll", 0), curPose.gap("left.ankle.roll", 0, "right.toe", 0));
+    if (tick === packets[i - 1]![0] + 1) {
+      expect(rig.sweep(prevPose, curPose).fraction).toBe(1);
+      for (const side of ["left", "right"] as const) {
+        if (prevPose.soles[side].nearFloor && curPose.soles[side].nearFloor) {
+          maxDrySlide = Math.max(maxDrySlide, curPose.soles[side].stanceTravelM! - prevPose.soles[side].stanceTravelM!);
+        }
+      }
+    }
+    if (tick >= 2282) expect(Math.abs(curPose.soles.right.floorGapM)).toBeLessThan(FLOOR_TOLERANCE_M);
+    if (tick >= 2289) expect(curPose.soles.left.floorGapM).toBeGreaterThan(SOLE_FLOOR_MARGIN_M);
+    previous = next;
+    prevPose = curPose;
+  }
+  expect(maxRate).toBeLessThanOrEqual(1.000001);
+  expect(maxDrySlide).toBeLessThan(FLOOR_TOLERANCE_M);
+  expect(minShoeGap).toBeGreaterThan(0.14);
+  // Wet/traction-clip control: losing traction at 2288→2289 keeps open-loop hip yaw and measurable near-floor travel.
+  const clipped = driveStance("optimus", saved2288!, saved2289!, 1 / 30, true);
+  const beforeGait = nominalLegAngles("optimus", {...saved2288!, angles: undefined}), nextGait = nominalLegAngles("optimus", saved2289!);
+  for (const joint of ["left.hip.yaw", "right.hip.yaw"] as const) {
+    expect(clipped[joint]! - saved2288!.angles![joint]!).toBeCloseTo(nextGait[joint]! - beforeGait[joint]!, 10);
+  }
+  const wetFrom = rig.pose(saved2288!, 3288), wetTo = rig.pose({...saved2289!, angles: clipped}, 3289);
+  expect(wetTo.soles.left.nearFloor).toBe(true);
+  expect(wetTo.soles.left.stanceTravelM! - wetFrom.soles.left.stanceTravelM!).toBeGreaterThan(0.004);
   rig.dispose();
 });
 

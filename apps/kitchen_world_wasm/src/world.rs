@@ -272,9 +272,21 @@ struct Compiled {
     /// lower geom first; −∞ unproven): while `budget − odo[a] − odo[b]`, a lower bound on its distance now, stays above
     /// the contact margin, the pair has no contacts and `collide_convex` (whose distance is an upper bound) would
     /// return none, so skipping it changes nothing.
-    sep_budget: Vec<f64>,
+    ///
+    /// Two geoms of one robot also keep a second budget, beside the first in `sep_budget` (`[world, root]`), on the
+    /// odometers `rodo`: the same sums over the geoms' poses in their robot's root frame (`rprev`). A distance is the
+    /// same in any rigid frame, so motion the two share (the whole robot walking or turning) does not use up that
+    /// budget, and a pair stays proven while either budget holds. Its rotation term is `r·‖ΔR‖_F/√2`, the same
+    /// `r·2·sin(θ/2)` without the cancellation of `3 − tr`.
+    sep_budget: Vec<[f64; 2]>,
     odo: Vec<f64>,
     prev: Vec<Option<ColliderPose>>,
+    rodo: Vec<f64>,
+    rprev: Vec<Option<([f64; 9], [f64; 3])>>,
+    /// For each moving pair GJK last failed to prove apart (by its `sep_budget` index): the two witness points that
+    /// query returned, one in each shape, each in its own geom's frame. They stay points of their shapes as the geoms
+    /// move, so their distance bounds the pair's distance from above (see `World::substep_once`).
+    witness: BTreeMap<usize, ([f64; 3], [f64; 3])>,
     /// Each geom's shape radius about its pose origin.
     shape_rad: Vec<f64>,
     /// Each geom's pose in its link, as a row-major rotation matrix and an offset (constant).
@@ -493,6 +505,15 @@ fn rot_rows(r: So3) -> [[f64; 3]; 3] {
 }
 fn collider_pose(p: Se3) -> ColliderPose {
     ColliderPose { position: v3(p.translation()), rotation: rot_rows(p.rotation()) }
+}
+/// A point of a posed collider's frame, in the world.
+fn posed_point(p: &ColliderPose, x: [f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|i| p.position[i] + dot(p.rotation[i], x))
+}
+/// A world point, in a posed collider's frame.
+fn local_point(p: &ColliderPose, x: [f64; 3]) -> [f64; 3] {
+    let d = sub(x, p.position);
+    [0, 1, 2].map(|k| p.rotation[0][k] * d[0] + p.rotation[1][k] * d[1] + p.rotation[2][k] * d[2])
 }
 /// Quaternion `[w, x, y, z]` of a rotation (Shepperd).
 pub fn quat_of(r: So3) -> [f64; 4] {
@@ -1140,9 +1161,12 @@ impl World {
             model,
             link_owner,
             owner_link0,
-            sep_budget: vec![f64::NEG_INFINITY; geoms.len() * geoms.len()],
+            sep_budget: vec![[f64::NEG_INFINITY; 2]; geoms.len() * geoms.len()],
             odo: vec![0.0; geoms.len()],
             prev: vec![None; geoms.len()],
+            rodo: vec![0.0; geoms.len()],
+            rprev: vec![None; geoms.len()],
+            witness: BTreeMap::new(),
             shape_rad,
             geom_local,
             geoms,
@@ -1638,6 +1662,25 @@ impl World {
                 c.odo[i] += norm(sub(now.position, then.position)) + c.shape_rad[i] * (3.0 - tr).max(0.0).sqrt();
             }
             c.prev[i] = Some(*now);
+            // And in its robot's root frame (only a robot's geoms pair with geoms of their own owner).
+            let oi = c.geoms[i].0;
+            if c.self_pairs[oi].is_some() {
+                let root = c.owner_link0[oi];
+                let (rr, d) = (&link_rot[root], sub(now.position, link_pos[root]));
+                let rot: [f64; 9] = core::array::from_fn(|k| {
+                    let (r, j) = (k / 3, k % 3);
+                    rr[r] * now.rotation[0][j] + rr[3 + r] * now.rotation[1][j] + rr[6 + r] * now.rotation[2][j]
+                });
+                let pos = [0, 1, 2].map(|r| rr[r] * d[0] + rr[3 + r] * d[1] + rr[6 + r] * d[2]);
+                if let Some((rot0, pos0)) = c.rprev[i] {
+                    let mut f2 = 0.0;
+                    for k in 0..9 {
+                        f2 += (rot[k] - rot0[k]) * (rot[k] - rot0[k]);
+                    }
+                    c.rodo[i] += norm(sub(pos, pos0)) + c.shape_rad[i] * (0.5 * f2).sqrt();
+                }
+                c.rprev[i] = Some((rot, pos));
+            }
         }
         let ng = c.geoms.len();
         for &(a, b) in candidates.iter() {
@@ -1650,34 +1693,56 @@ impl World {
             }
             let (ka, kb) = (a.min(b), a.max(b));
             let slot = ka * ng + kb;
-            if c.sep_budget[slot] - c.odo[ka] - c.odo[kb] > margin + SEP_SLACK {
+            // The root budget is −∞ but for two geoms of one robot.
+            let [world_budget, root_budget] = c.sep_budget[slot];
+            if world_budget - c.odo[ka] - c.odo[kb] > margin + SEP_SLACK
+                || root_budget - c.rodo[ka] - c.rodo[kb] > margin + SEP_SLACK
+            {
                 self.narrow_counts[2] += 1;
                 continue;
             }
-            let (sa, sb) = (c.geoms[ka].1.shape, c.geoms[kb].1.shape);
-            // Prove the pair apart (a lower bound past the margin), or else query its contacts.
-            let proof = ccd_query(
-                &PosedConvex { geom: geom_of(sa), pose: geom_pose[ka].0, margin: 0.0 },
-                &PosedConvex { geom: geom_of(sb), pose: geom_pose[kb].0, margin: 0.0 },
-                &CcdConfig {
-                    max_iterations: config.max_iterations,
-                    tolerance: config.tolerance,
-                    dist_cutoff: margin + SEP_LOOKAHEAD,
-                    run_epa: false,
-                },
-                &mut self.scratch,
-                None,
-            );
-            if let Ok(r) = proof
-                && r.separated
-                && r.lower_bound.is_finite()
-                && r.lower_bound > margin + SEP_SLACK
-            {
-                c.sep_budget[slot] = r.lower_bound + c.odo[ka] + c.odo[kb];
-                self.narrow_counts[1] += 1;
-                continue;
+            // A pair GJK last left unproven keeps that query's two witness points, one in each shape (a convex
+            // combination of the shape's support points). Both stay in their shapes as the geoms move, so their
+            // distance now bounds the pair's distance from above, and GJK's lower bound from below. Witnesses at most
+            // the margin apart leave no room for a lower bound past `margin + SEP_SLACK` (the slack covers the
+            // rounding of the bound and of the two points): the proof below would fail, and the pair goes straight to
+            // its contact query, as it would after the proof. A pair in contact is that pair nearly every substep.
+            let unproven = c.witness.get(&slot).is_some_and(|&(wa, wb)| {
+                norm(sub(posed_point(&geom_pose[ka].0, wa), posed_point(&geom_pose[kb].0, wb))) <= margin
+            });
+            if !unproven {
+                let (sa, sb) = (c.geoms[ka].1.shape, c.geoms[kb].1.shape);
+                // Prove the pair apart (a lower bound past the margin), or else query its contacts.
+                let proof = ccd_query(
+                    &PosedConvex { geom: geom_of(sa), pose: geom_pose[ka].0, margin: 0.0 },
+                    &PosedConvex { geom: geom_of(sb), pose: geom_pose[kb].0, margin: 0.0 },
+                    &CcdConfig {
+                        max_iterations: config.max_iterations,
+                        tolerance: config.tolerance,
+                        dist_cutoff: margin + SEP_LOOKAHEAD,
+                        run_epa: false,
+                    },
+                    &mut self.scratch,
+                    None,
+                );
+                match proof {
+                    Ok(r) if r.separated && r.lower_bound.is_finite() && r.lower_bound > margin + SEP_SLACK => {
+                        let root_budget = if c.geoms[ka].0 == c.geoms[kb].0 {
+                            r.lower_bound + c.rodo[ka] + c.rodo[kb]
+                        } else {
+                            f64::NEG_INFINITY
+                        };
+                        c.sep_budget[slot] = [r.lower_bound + c.odo[ka] + c.odo[kb], root_budget];
+                        self.narrow_counts[1] += 1;
+                        continue;
+                    }
+                    Ok(r) if r.x1.iter().chain(&r.x2).all(|x| x.is_finite()) => {
+                        c.witness.insert(slot, (local_point(&geom_pose[ka].0, r.x1), local_point(&geom_pose[kb].0, r.x2)));
+                    }
+                    _ => {}
+                }
             }
-            c.sep_budget[slot] = f64::NEG_INFINITY;
+            c.sep_budget[slot] = [f64::NEG_INFINITY; 2];
             self.narrow_counts[0] += 1;
             let ca = posed(c.geoms[a].1.shape, geom_pose[a].0);
             let cb = posed(c.geoms[b].1.shape, geom_pose[b].0);
@@ -1737,8 +1802,10 @@ impl World {
                     }
                 }
             }
-            // The statics whose footprints share a grid cell with this geom's reach, in index order (as a scan of all of
-            // them would meet them).
+            // The statics whose footprints share a grid cell with this geom's reach and whose boxes meet its reach, in
+            // index order (as a scan of all of them would meet them). The box test does not depend on the cell, so it
+            // runs once per static, as each is first met, and only statics within reach are kept and sorted (a cell of
+            // shelving holds every shelf of its column, at every height).
             let mut cand = std::mem::take(&mut self.static_cand);
             cand.clear();
             if let Some(grid) = self.static_grid.as_ref().filter(|grid| !grid.cells.is_empty()) {
@@ -1753,7 +1820,12 @@ impl World {
                         for &si in &grid.cells[j * grid.nx + i] {
                             if self.static_stamp[si as usize] != self.stamp {
                                 self.static_stamp[si as usize] = self.stamp;
-                                cand.push(si);
+                                let b = self.statics[si as usize].aabb;
+                                let apart = gc[0] + r < b[0] || gc[0] - r > b[3] || gc[1] + r < b[1] || gc[1] - r > b[4]
+                                    || gc[2] + r < b[2] || gc[2] - r > b[5];
+                                if !apart {
+                                    cand.push(si);
+                                }
                             }
                         }
                     }
@@ -1761,13 +1833,7 @@ impl World {
                 cand.sort_unstable();
             }
             for &si in &cand {
-                let si = si as usize;
-                let s = &self.statics[si];
-                let b = s.aabb;
-                let r = g.radius + margin;
-                if gc[0] + r < b[0] || gc[0] - r > b[3] || gc[1] + r < b[1] || gc[1] - r > b[4] || gc[2] + r < b[2] || gc[2] - r > b[5] {
-                    continue;
-                }
+                let s = &self.statics[si as usize];
                 let cs = posed(s.shape, s.pose);
                 let res = match collide_convex(&cs, &cg, &ContactQuery::new(margin), &config, &mut self.scratch, None,
                     &mut self.contact_buf) {

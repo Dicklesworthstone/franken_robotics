@@ -15,7 +15,7 @@ import { ServingPan } from "./kitchen/serving_pan";
 import { ServiceContacts } from "./kitchen/meal_contacts";
 import { FRAME_PERIOD_S } from "./kitchen/weighted_camera";
 import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
-import { bodyLinkShapes, poseFromThreeMatrix, solidGap, type ContactPoint, type RestingSupport } from "./kitchen/spatial_contacts";
+import { bodyLinkShapes, poseFromThreeMatrix, solidGap, type ContactPoint, type RestingSupport, type Vec3 } from "./kitchen/spatial_contacts";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
 import type { MovingFixtures } from "./kitchen/meal_contacts";
@@ -117,6 +117,10 @@ const steamPan = props.cargo.get("broccoli-stock")!;
 const panOrigin = steamPan.getWorldPosition(steamPan.position.clone()), panPosition = panOrigin.clone();
 const panTrip = { carrier: "", collectedFromOpenFreezer: false, pickupTick: -1, freezerAngleRad: 0,
   heldTicks: 0, pickupGapM: undefined as number | undefined, travelM: 0, broadsideAtOven: false, sealedHeatJ: 0 };
+const checkDressing = values.menu === "soup-and-broccoli" && values.opening === "storage" &&
+  (values.job === "lemon-dressing" || values.complete);
+const caddyTrip = { carrier: "", heldTicks: 0, travelM: 0, ovenSupport: null as RestingSupport | null };
+let sinkPickup: Vec3 | undefined;
 const checkProduce = optimusOnShift && values.opening === "storage" && (values.job === "produce" || values.complete);
 const produce = props.cargo.get("produce")!;
 const checkBoard = values.opening === "storage" && (values.job === "board" || values.complete && values.mode === "one-cook-dog");
@@ -508,6 +512,22 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         "Every part of the carrier must clear the seated tray before leaving the board");
     }
   }
+  if (checkDressing && !batch.completed.has("lemon-dressing")) {
+    const id = "side-dressing", holder = batch.lots[id].holder;
+    const carried = holder && contacts.last?.agents.get(holder)?.carried[id];
+    if (holder && carried) {
+      const [x, y, z] = carried.p;
+      sinkPickup ??= [...carried.p];
+      caddyTrip.carrier = holder;
+      caddyTrip.heldTicks++;
+      caddyTrip.travelM = Math.max(caddyTrip.travelM, Math.hypot(x - sinkPickup[0], y - sinkPickup[1], z - sinkPickup[2]));
+    }
+  }
+  if (checkDressing && caddyTrip.heldTicks && !caddyTrip.ovenSupport && !batch.lots["side-dressing"].holder &&
+      batch.lots["side-dressing"].at === "combi") {
+    const oven = "fx_" + stations.combi.fixture.replaceAll("-", "_");
+    caddyTrip.ovenSupport = contacts.world.restingSupport("side-dressing", null, oven, .002, .88);
+  }
   if (checkSteamPan && frozen.holder) {
     const carried = contacts.last?.agents.get(frozen.holder)?.carried["broccoli-stock"];
     if (carried) {
@@ -788,6 +808,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
       (values.job !== "return-veg-tray" || emptyReturn.handClear &&
         !witness.releases.some(r => r.id === emptyReturn.worker && r.object === "produce")) &&
+      (values.job !== "lemon-dressing" || !checkDressing || caddyTrip.ovenSupport) &&
       (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
       (values.job !== "pasta-pass" || !witness.releases.some(release => release.object === "pasta-pan")) &&
       (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
@@ -812,6 +833,7 @@ console.log(
     prepClockOut: final.prepClockOut,
     heatOnly: final.heatOnlyS,
     steamPanTrip: checkSteamPan ? panTrip : undefined,
+    dressingTrip: checkDressing ? caddyTrip : undefined,
     rinse: checkRinse ? washed : undefined,
     beanTrayTrip: stockTrips.find(trip => trip.job === "beans"),
     dryPastaTrayTrip: stockTrips.find(trip => trip.job === "dry"),
@@ -977,6 +999,18 @@ for (const trip of stockTrips) {
   }
   assert(trip.support && trip.support.normalZ > .88 && Math.abs(trip.support.gapM) <= .002,
     trip.prop + " must rest on its assigned " + trip.station + " fixture");
+}
+if (checkDressing) {
+  assert(caddyTrip.heldTicks > 30 && caddyTrip.travelM > 10, "The dressing caddy must travel from sink to combi in the accepted grasp");
+  assert(caddyTrip.ovenSupport, "The original caddy must reach a bearing surface in the combi");
+  assert(!batch.lots["side-dressing"].holder && final.history.some(h => h.id === "lemon-dressing" && h.worker === caddyTrip.carrier),
+    "The carrier must set the caddy down at the oven");
+  const balance = staffBalance.get(caddyTrip.carrier);
+  if (balance) {
+    const load = balance.heldProps["side-dressing"];
+    assert(load?.closest && load.heldTicks >= caddyTrip.heldTicks && load.overlappingTicks === 0,
+      "The cook must keep the caddy outside both torso hulls throughout the carry");
+  }
 }
 if (checkSteamPan) {
   assert(panTrip.collectedFromOpenFreezer && panTrip.heldTicks > 30 && panTrip.pickupGapM !== undefined &&

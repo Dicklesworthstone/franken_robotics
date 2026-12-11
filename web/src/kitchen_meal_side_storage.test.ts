@@ -10,7 +10,7 @@ import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
-import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
+import { type MovingFixtures, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { combiBroadsideApron, combiCookExit, combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry, combiSeat, combiServiceExit, squareCaddyInsertionM } from "./kitchen/meal_combi";
 import { KitchenWalkMap, servingPassAisles } from "./kitchen/meal_navigation";
 import { MealTraffic, staffTrafficAgent, trafficBlockers, trafficDispatch } from "./kitchen/meal_traffic";
@@ -22,7 +22,7 @@ import { warmerPanSeat } from "./kitchen/meal_warmer";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { bodyLinkShapes, interpolatePose, type LinkMotion, planarPose, type RigidPose, solidGap, type SolidShape,
-  SpatialContactWorld, type Vec3, vesselAgentDef } from "./kitchen/spatial_contacts";
+  SpatialContactWorld, staffAgentDef, type Vec3, vesselAgentDef } from "./kitchen/spatial_contacts";
 import { handModel } from "./kitchen/staff_hand_contacts";
 
 const assets = new URL("../static/kitchen/", import.meta.url);
@@ -828,6 +828,31 @@ for (const obstructed of [false, true]) test(obstructed
     expect(contacts.applianceHeat().steamOn).toBe(true);
   }
 }, 160_000);
+
+test("the filled dressing caddy stops on the P95 torso when pulled inward at the sink", async () => {
+  const { cell, props } = await startColdStores("prep-relief-supply");
+  const cook = "chef-line", cargo = "side-dressing";
+  const body = cell["crew"].propose(0).find(p => p.staff_id === cook)!;
+  const torso = staffAgentDef(cook, body.volumes_from).links.find(link => link.id === "torso_lower")!;
+  const shapes = visibleSolids(props.cargo.get(cargo)!);
+  const world = new SpatialContactWorld({ skin_m: .0015, slideIterations: 0 });
+  world.registerAgent({id:cook, kind:"human", links:[torso]});
+  world.registerAgent(vesselAgentDef(cargo, [0,0,0], shapes));
+  // Actual first blocked inward proposal after the original caddy was lifted off the sink.
+  const axis: RigidPose["q"] = [.000836036, -.000925256, .7072885133, .7069239025];
+  const from: RigidPose = {p:[2.096964868, 18.789254613, .9865924774], q:axis};
+  const to: RigidPose = {p:[2.096964868, 18.7428426828, .9889991585], q:axis};
+  const lower: RigidPose = {p:[2.1376655363, 18.4024824752, 1.112575], q:[0,0,0,1]};
+  const root = planarPose(2.1376655363,18.4024824752,Math.PI/2);
+  const links = {torso_lower: {from:lower, to:lower}};
+  world.setAgentPose(cook,root,{torso_lower:lower});
+  world.attachVessel(cargo,cook);
+  world.setAgentPose(cargo,from);
+  const collision = world.resolve([{id:cook,root:{from:root,to:root},links,carried:{[cargo]:{from,to}}}]).agents.get(cook)!;
+  expect(solidGap(shapes[13]!,to,torso.shapes[0]!,lower).gap).toBeLessThan(-.02);
+  expect(collision.fraction).toBeLessThan(.03);
+  expect(collision.contacts.some(c => c.a.agent === cargo && c.a.shape === 13 && c.b.link === "torso_lower")).toBe(true);
+}, 15_000);
 
 test("the recorded loaded turn into the packing shelf still stops the pan", async () => {
   const { contacts, props } = await startColdStores("human");

@@ -838,7 +838,7 @@ export class MealWorkcell {
         carry.y += worker.role === "arm-dog" ? 0.17 : 0.065;
       }
       // Keep the lifted pan ahead of the body while stepping away from the sink.
-      const backWithLoad = worker.role === "cook" && (cargo === "produce" && lot.at === "sink" ||
+      const backWithLoad = worker.role === "cook" && ((cargo === "produce" || cargo === "side-dressing") && lot.at === "sink" ||
           cargo === "pasta-pan" && lot.at === "pasta") ||
         worker.archetype === "optimus" && ((cargo === "produce" && (lot.at === "cooler" || lot.at === "sink")) ||
           (cargo === "side-lemons" && lot.at === "cooler") ||

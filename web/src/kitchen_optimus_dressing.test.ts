@@ -1,0 +1,349 @@
+import { expect, test } from "bun:test";
+import { Box3, Group, Quaternion, Scene, Vector3 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
+import { optimus } from "./figures/optimus";
+import { addPack } from "./figures/three-kit";
+import { initKitchenWasm } from "./kitchen/badas_edge";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { parseStaffManifest } from "./kitchen/kitchen_staff";
+import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
+import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
+import { MealProps } from "./kitchen/meal_props";
+import { KitchenMealService, mealStations } from "./kitchen/meal_service";
+import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
+import { MealWorkcell } from "./kitchen/meal_workcell";
+import {
+  bodyLinkShapes,
+  interpolatePose,
+  type LinkMotion,
+  type RigidPose,
+  solidGap,
+  SpatialContactWorld,
+} from "./kitchen/spatial_contacts";
+
+const assets = new URL("../static/kitchen/", import.meta.url);
+const read = (name: string) => Bun.file(new URL(name, assets));
+const loader = new GLTFLoader();
+const glb = async (name: string) => (await loader.parseAsync(await read(name).arrayBuffer(), "")).scene;
+const manifest = await read("assets/commissary_catering_3200.scene3d.v1.json").json();
+const metadata = await read("assets/commissary_catering_3200.site_metadata.json").json();
+const stations = mealStations(manifest.fixtures);
+const staff = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
+const { createKitchenMovers, addRichKitchenProps }: {
+  createKitchenMovers: (g: Group, s: unknown) => MovingFixtures;
+  addRichKitchenProps: (s: Scene, w: number, d: number, h: number) => Group;
+} = await import(new URL("kitchen_scene.mjs", assets).href);
+thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+const twin = await import(new URL("twin/frob_kitchen_twin.js", assets).href);
+twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
+const cold = await import(new URL("twin/frob_kitchen_cold.js", assets).href);
+cold.initSync({ module: await read("twin/frob_kitchen_cold_bg.wasm").arrayBuffer() });
+const lab = withColdChain(withRangeBurners(measureKitchenLab(thermal), twin), cold);
+
+const idleInput = {
+  source: "idle" as const,
+  frame_seq: 0,
+  latency_ms: 0,
+  collision_risk: 0,
+  steering_rad: 0,
+  accel_mps2: 0,
+  speed_mps: 0,
+};
+
+let g1Loaded = false;
+async function setupDressingAssay(options: { withCrew: boolean; obstructCombiShelf?: boolean }) {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  if (!g1Loaded) {
+    await MeshoptDecoder.ready;
+    addPack("g1", new Uint8Array(await read("../figures/g1.bin").arrayBuffer()), MeshoptDecoder);
+    g1Loaded = true;
+  }
+  const room = await glb("assets/commissary_catering_3200.glb");
+  const scene = new Scene();
+  const { installEquipmentContacts } = await import(new URL("equipment.mjs", assets).href);
+  installEquipmentContacts(room, manifest, await glb("fixtures/equipment_contacts.glb"));
+  const spec = manifest.room_shell;
+  const moving = createKitchenMovers(room, manifest);
+  const rich = addRichKitchenProps(scene, spec.width_m, spec.depth_m, spec.ceiling_height_m);
+  const contacts = new ServiceContacts(room, moving, rich, manifest.fixtures);
+  const cadFleet = new KitchenCadFleet();
+  scene.add(room, moving.rack, cadFleet.group);
+  const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+  const props = await MealProps.load(stations, id => glb(`meal/${id}.glb`));
+  const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest }, stations, staff, lab, props);
+  const b = new KitchenMealService(stations, lab, "hybrid", "soup-and-broccoli", "storage");
+  for (const done of [
+    "board-setup", "base", "water", "produce", "beans", "dry", "wash", "board", "soup-water",
+    "knife", "load-veg", "return-veg-tray", "pasta-in", "drain", "pasta-pass", "broth", "beans-in",
+    "broccoli-stock", "lemon-wash",
+  ] as const) b.completed.add(done);
+  b.side.completed.add("broccoli-stock");
+  b.side.completed.add("lemon-wash");
+  b.side.stage = "steaming";
+  b.lots["produce"].at = "dish-return"; b.lots["produce"].kg = 0;
+  b.lots["base"].at = "soup"; b.lots["base"].kg = 0;
+  b.lots["beans"].at = "soup"; b.lots["beans"].kg = 0;
+  b.lots["dry-pasta"].at = "pasta"; b.lots["dry-pasta"].kg = 0;
+  b.lots["pasta-pan"].at = "pass"; b.lots["pasta-pan"].kg = 1.8;
+  b.lots["broccoli-stock"].at = "combi";
+  b.lots["side-lemons"].at = "sink"; b.lots["side-lemons"].kg = 0;
+  b.lots["side-dressing"].at = "sink"; b.lots["side-dressing"].kg = b.side.cargoKg("side-dressing");
+  cell.start("hybrid", "soup-and-broccoli", b);
+
+  const id = "optimus-01";
+  const robot = controller.robots.find(r => r.id === id)!;
+  robot.pose.t = [2.2, 17.5, 0];
+  robot.yaw_rad = Math.PI / 2;
+  robot.pose.q = [0, 0, Math.sin(robot.yaw_rad / 2), Math.cos(robot.yaw_rad / 2)];
+  const g1 = controller.robots.find(r => r.id === "g1-01");
+  if (g1) g1.pose.t = [11.6, 5.5, 0];
+  if (!options.withCrew) {
+    (cell as unknown as { crew: { release: (s: string) => void; frames: () => unknown[] }; people: unknown[] }).crew.release("chef-prep");
+    (cell as unknown as { crew: { release: (s: string) => void; frames: () => unknown[] }; people: unknown[] }).crew.release("chef-line");
+    (cell as unknown as { crew: { frames: () => unknown[] }; people: unknown[] }).people =
+      (cell as unknown as { crew: { frames: () => unknown[] } }).crew.frames();
+  }
+  if (options.obstructCombiShelf) {
+    // Rigid pan occupying the genuine combi dressing landing shelf (X=[14.471,14.818], Y=[9.813,10.1115], Z>=1.164).
+    contacts.world.addFixture("occupied-combi-dressing-shelf", [{
+      shape: { kind: "box", c: [14.63, 9.96, 1.28], half: [0.14, 0.12, 0.11] },
+    }]);
+  }
+  b.assignments.set(id, { worker: id, id: "lemon-dressing", station: "sink", phase: "collect", progress: 0 });
+  props.update(b);
+  return { b, cell, controller, props, cadFleet, contacts, robot, id };
+}
+
+// Recorded BLENDER [x,y,z,qx,qy,qz,qw] poses from the rejected inward sink reach (rsyxe).
+const REJECTED_HIP_SWEEPS: Record<30 | 32, { hand: LinkMotion; hip: LinkMotion; maxMinGapM: number }> = {
+  30: {
+    hand: {
+      from: { p: [2.0753136539, 18.3175866413, 0.7399700086], q: [0.2623379475, -0.0443754416, 0.7273625169, 0.6325767863] },
+      to: { p: [2.0656088246, 18.3554875156, 0.7604096203], q: [0.2237195367, -0.1883639474, 0.7203276616, 0.6289647463] },
+    },
+    hip: {
+      from: { p: [2.1855433412, 18.2468416138, 0.8910908338], q: [0.6037718007, 0.3749982356, 0.6017001217, 0.3644076009] },
+      to: { p: [2.1855434058, 18.246839262, 0.8910913845], q: [0.6037711566, 0.3749994076, 0.6016992573, 0.3644088891] },
+    },
+    maxMinGapM: -2e-5,
+  },
+  32: {
+    hand: {
+      from: { p: [2.0776798945, 18.3190233779, 0.7400247435], q: [0.2642956542, -0.0436701659, 0.7268732415, 0.632373319] },
+      to: { p: [2.068924688, 18.3550890766, 0.7592650481], q: [0.2280843168, -0.1792801954, 0.7209632573, 0.6293235556] },
+    },
+    hip: {
+      from: { p: [2.189852018, 18.2472095508, 0.8911145694], q: [0.6086005188, 0.3766458601, 0.5962540219, 0.363626795] },
+      to: { p: [2.1898526945, 18.2472076265, 0.8911142647], q: [0.6085947059, 0.3766564584, 0.5962471284, 0.3636368494] },
+    },
+    maxMinGapM: -5e-7,
+  },
+};
+
+for (const hz of [30, 32] as const) {
+  test(`the recorded ${hz} Hz inward sink dressing reach still arrests left.hand.middle.pip#2 against left.hip.pitch#1`, () => {
+    const { hand, hip, maxMinGapM } = REJECTED_HIP_SWEEPS[hz];
+    const body = optimus(false);
+    const id = "optimus-01", hipLink = "left.hip.pitch", fingerLink = "left.hand.middle.pip";
+    const housing = bodyLinkShapes(body.links.find(link => link.name === hipLink)!)[1]!;
+    const knuckle = bodyLinkShapes(body.links.find(link => link.name === fingerLink)!)[2]!;
+    const proposed = (t: number) => solidGap(housing, interpolatePose(hip, t), knuckle, interpolatePose(hand, t)).gap;
+
+    // Both proposed endpoints are clear (t=0 just clear, t=1 > 14 mm), while the interior sweep intersects.
+    expect(proposed(0)).toBeGreaterThan(0);
+    expect(proposed(1)).toBeGreaterThan(0.014);
+    let minGap = Infinity;
+    for (let i = 0; i <= 200; i++) minGap = Math.min(minGap, proposed(i / 200));
+    expect(minGap).toBeLessThan(maxMinGapM);
+
+    const world = new SpatialContactWorld({ skin_m: 0.0015, slideIterations: 0 });
+    const root: RigidPose = { p: [hip.from.p[0], hip.from.p[1], 0.966], q: [0, 0, Math.SQRT1_2, Math.SQRT1_2] };
+    world.registerAgent({ id, kind: "robot", links: [{ id: hipLink, shapes: [housing] }, { id: fingerLink, shapes: [knuckle] }] });
+    world.setAgentPose(id, root, { [hipLink]: hip.from, [fingerLink]: hand.from });
+    const accepted = world.resolve([{ id, root: { from: root, to: root }, links: { [hipLink]: hip, [fingerLink]: hand } }]).agents.get(id)!;
+    expect(accepted.fraction).toBeGreaterThan(0);
+    expect(accepted.fraction).toBeLessThan(1);
+    expect(accepted.contacts.some(c =>
+      (c.a.link === hipLink && c.b.link === fingerLink) || (c.a.link === fingerLink && c.b.link === hipLink),
+    )).toBe(true);
+    expect(solidGap(housing, accepted.links[hipLink]!, knuckle, accepted.links[fingerLink]!).gap).toBeGreaterThanOrEqual(0);
+  });
+}
+
+for (const [hz, obstructed] of [[30, false], [32, false], [30, true], [32, true]] as const) {
+  test(
+    obstructed
+      ? `fitted physical assay: an occupied combi dressing shelf fails closed for Optimus at ${hz} Hz`
+      : `fitted physical assay: Optimus lifts the dressed lemon caddy by two opposed pads on raised bail #13, carries > 10 m, seats it on the combi shelf and seals steam heat at ${hz} Hz`,
+    async () => {
+      const { b, cell, controller, props, cadFleet, contacts, id } = await setupDressingAssay({
+        withCrew: false,
+        obstructCombiShelf: obstructed,
+      });
+      const caddy = props.cargo.get("side-dressing")!;
+      const startPos = caddy.getWorldPosition(new Vector3());
+      const dt = 1 / hz;
+      let packet = controller.snapshot();
+      let raisedBailShape: number | undefined;
+      let heldTicks = 0, bailTicks = 0, unopposed = 0, maxCarryM = 0;
+      let minRigidGapM = Infinity, hipHits = 0, sinkViolations = 0;
+      let supportedOnCombi = false, shelfBlockedHits = 0, sealedSteam = false;
+
+      const maxSeconds = obstructed ? 75 : 185;
+      for (let tick = 0; tick < hz * maxSeconds; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+        if (tick % hz === 0) cell.advanceCooking();
+        if (raisedBailShape === undefined) {
+          const staffHandles = contacts.grasp.handleOf("side-dressing", "staff");
+          if (staffHandles.length) raisedBailShape = staffHandles.at(-1);
+        }
+
+        const res = contacts.last?.agents.get(id);
+        if (res) {
+          for (const c of res.contacts) {
+            if (!c.compliant && c.gap_m < minRigidGapM) minRigidGapM = c.gap_m;
+            if (c.a.agent === id && c.b.agent === id &&
+              ((c.a.link?.includes("hand") && c.b.link?.includes("hip")) ||
+                (c.b.link?.includes("hand") && c.a.link?.includes("hip")))) {
+              hipHits++;
+            }
+            if (b.lots["side-dressing"].holder === id &&
+              (c.b.fixture === "fx_sink_3comp_1" || c.b.fixture === "rinse-sprayer") &&
+              !c.compliant && c.gap_m < -1e-6) {
+              sinkViolations++;
+            }
+            if (obstructed && c.b.fixture === "occupied-combi-dressing-shelf") {
+              shelfBlockedHits++;
+            }
+          }
+        }
+
+        if (b.lots["side-dressing"].holder === id) {
+          heldTicks++;
+          maxCarryM = Math.max(maxCarryM, caddy.getWorldPosition(new Vector3()).distanceTo(startPos));
+          const witness = contacts.grasp.pinchWitnesses(id, "side-dressing", cadFleet, contacts.world.skin);
+          const bothOnSameRaisedBail = Boolean(
+            witness &&
+            raisedBailShape !== undefined &&
+            witness.index.a.shape === 2 &&
+            witness.thumb.a.shape === 2 &&
+            witness.index.b.shape === raisedBailShape &&
+            witness.thumb.b.shape === raisedBailShape,
+          );
+          if (bothOnSameRaisedBail) bailTicks++;
+          else unopposed++;
+          supportedOnCombi ||= contacts.supportsPlacement("side-dressing", id, stations.combi.fixture);
+        }
+
+        const heat = contacts.applianceHeat();
+        if (!obstructed && b.completed.has("lemon-dressing") && (contacts.applianceDoors().combi ?? 1) < 1e-3 &&
+          heat.steamOn && b.side.steamHeatJ > 0) {
+          sealedSteam = true;
+          break;
+        }
+        if (obstructed && shelfBlockedHits > hz) break;
+      }
+
+      const diag = JSON.stringify({
+        hz, obstructed, raisedBailShape, heldTicks, bailTicks, unopposed,
+        maxCarryM: +maxCarryM.toFixed(2), minRigidGapM: +minRigidGapM.toFixed(6),
+        hipHits, sinkViolations, supportedOnCombi, shelfBlockedHits,
+        completed: b.completed.has("lemon-dressing"),
+        owner: b.history.find(h => h.id === "lemon-dressing")?.worker,
+        door: contacts.applianceDoors().combi,
+        steamOn: contacts.applianceHeat().steamOn,
+        steamHeatJ: b.side.steamHeatJ,
+      });
+
+      expect(raisedBailShape, diag).toBe(13);
+      expect(heldTicks, diag).toBeGreaterThan(hz * 20);
+      expect(unopposed, diag).toBe(0);
+      expect(bailTicks, diag).toBe(heldTicks);
+      expect(minRigidGapM, diag).toBeGreaterThanOrEqual(-1e-6);
+      expect(hipHits, diag).toBe(0);
+      expect(sinkViolations, diag).toBe(0);
+      expect(maxCarryM, diag).toBeGreaterThan(10);
+
+      if (obstructed) {
+        expect(shelfBlockedHits, diag).toBeGreaterThan(hz);
+        expect(b.completed.has("lemon-dressing"), diag).toBe(false);
+        expect(supportedOnCombi, diag).toBe(false);
+      } else {
+        expect(supportedOnCombi, diag).toBe(true);
+        expect(b.completed.has("lemon-dressing"), diag).toBe(true);
+        expect(b.history.find(h => h.id === "lemon-dressing")?.worker, diag).toBe(id);
+        expect(contacts.applianceDoors().combi, diag).toBeLessThan(1e-3);
+        expect(sealedSteam, diag).toBe(true);
+        expect(b.side.steamHeatJ, diag).toBeGreaterThan(0);
+      }
+      cell.dispose();
+    },
+    240_000,
+  );
+}
+
+test("a permanently obstructed Optimus at the sink fails closed and leaves the unheld dressing caddy for P50 chef-prep to deliver", async () => {
+  const { b, cell, controller, props, cadFleet, contacts, id } = await setupDressingAssay({ withCrew: true });
+  const caddy = props.cargo.get("side-dressing")!;
+  const startBox = new Box3().setFromObject(caddy, true);
+  // Permanent rigid barrier on Optimus's west-side left-hand pickup approach (X = [1.97, 2.09],
+  // Y = [18.62, 18.74]), north of P50 chef-prep's torso (y <= 18.58) and west of the raised bail
+  // (grip.x = 2.138) so chef-prep's right-hand pickup from the east stays unobstructed.
+  const grip = props.cargoGripWorld("side-dressing", new Vector3(), "cook")!;
+  contacts.world.addFixture("sink-optimus-guard", [{
+    shape: { kind: "box", c: [grip.x - 0.11, -grip.z - 0.12, grip.y + 0.04], half: [0.06, 0.06, 0.10] },
+  }]);
+
+  const dt = 1 / 30;
+  let packet = controller.snapshot();
+  let robotHeld = false, cookHeld = false, minRigidGapM = Infinity;
+  let handoffRecorded = false, cookSupportedCombi = false;
+
+  for (let tick = 0; tick < 30 * 180; tick++) {
+    cell.beforeStep(dt, packet);
+    packet = controller.step(dt, idleInput);
+    cell.afterStep(packet);
+    if (tick % 30 === 0) cell.advanceCooking();
+
+    const res = contacts.last?.agents.get(id);
+    if (res) {
+      for (const c of res.contacts) {
+        if (!c.compliant && c.gap_m < minRigidGapM) minRigidGapM = c.gap_m;
+      }
+    }
+    const holder = b.lots["side-dressing"].holder;
+    if (holder === id) robotHeld = true;
+    if (holder === "chef-prep") {
+      cookHeld = true;
+      cookSupportedCombi ||= contacts.supportsPlacement("side-dressing", "chef-prep", stations.combi.fixture);
+    }
+    if (b.pickupHandoffs.some(h => h.job === "lemon-dressing" && h.worker === id)) {
+      handoffRecorded = true;
+    }
+    if (b.completed.has("lemon-dressing") && contacts.applianceDoors().combi === 0) break;
+  }
+
+  const diag = JSON.stringify({
+    robotHeld, cookHeld, handoffRecorded, cookSupportedCombi,
+    minRigidGapM: +minRigidGapM.toFixed(6),
+    handoffs: b.pickupHandoffs,
+    owner: b.history.find(h => h.id === "lemon-dressing")?.worker,
+    completed: b.completed.has("lemon-dressing"),
+    lot: b.lots["side-dressing"],
+    startY: startBox.min.y,
+  });
+
+  expect(minRigidGapM, diag).toBeGreaterThanOrEqual(-1e-6);
+  expect(robotHeld, diag).toBe(false);
+  expect(handoffRecorded, diag).toBe(true);
+  expect(cookHeld, diag).toBe(true);
+  expect(b.completed.has("lemon-dressing"), diag).toBe(true);
+  expect(b.history.find(h => h.id === "lemon-dressing")?.worker, diag).toBe("chef-prep");
+  expect(cookSupportedCombi, diag).toBe(true);
+  expect(contacts.grasp.opposedPinch(id, "side-dressing", cadFleet)).toBe(false);
+  cell.dispose();
+}, 240_000);

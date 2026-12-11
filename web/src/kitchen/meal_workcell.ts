@@ -1343,15 +1343,8 @@ export class MealWorkcell {
         release.target = this.at.clone();
         release.target.y += lift;
       } else {
-        if (worker.archetype === "optimus" && release.object === "side-dressing" && release.station === "combi") {
-          // Lift the open fingers straight above the raised bail without retracting the elbow
-          // into its wrist-yaw stop, then back the chassis straight west out of the bay.
-          release.target = this.at.clone();
-          release.target.y += 0.045;
-        } else {
-          release.target = this.at.clone().addScaledVector(out, retreat);
-          release.target.y += lift;
-        }
+        release.target = this.at.clone().addScaledVector(out, retreat);
+        release.target.y += lift;
         if (worker.archetype === "optimus" && release.object === "produce" && load) {
           const centre = load.getObjectByName("meal_grip")!.getWorldPosition(new Vector3());
           const tip = load.getObjectByName("free grip end")!.getWorldPosition(new Vector3());
@@ -1390,7 +1383,7 @@ export class MealWorkcell {
         });}
     }
     const paddle = worker.archetype === "optimus" && release.job === "wash";
-    const openWidth = paddle ? 0.048 : 0.055;
+    const openWidth = paddle || (release.unheld && !release.unopposedPad) ? 0.048 : 0.055;
     const opened = worker.role === "cook" ||
       this.options.cadFleet.workContactReached(worker.id, this.at, openWidth);
     // Withdraw both pads before the first step raises the chassis. At the sink
@@ -1415,9 +1408,7 @@ export class MealWorkcell {
         release.object === "side-dressing" && release.station === "combi" ? "side-dressing" : undefined;
       if (worker.archetype !== "optimus" || !tray) return true;
       const handle = this.props.cargoGripWorld(tray, new Vector3(), tray === "side-dressing" ? "cook" : worker.role);
-      const away = handle && release.target.clone().sub(handle);
-      if (away && tray !== "side-dressing") away.setY(0);
-      if (away && away.lengthSq() > 1e-8) away.normalize();
+      const away = handle && release.target.clone().sub(handle).setY(0).normalize();
       // If every robot solid is over half the open jaw width from every part of the
       // tray, the bar has cleared both pads. Back the chassis away with that open hand.
       if (!handle || !away || this.at.clone().sub(handle).dot(away) <= this.contacts.world.skin ||
@@ -1449,7 +1440,7 @@ export class MealWorkcell {
     }, this.people.map(staffFootprint));
     const bayExit: [FloorPoint, FloorPoint] | undefined =
       corridor && !broadsidePan && worker.archetype === "optimus" && release.object === "side-dressing"
-        ? [[release.stance[0] - 0.18 * Math.cos(ovenYaw), release.stance[1] - 0.18 * Math.sin(ovenYaw) - 0.02], corridor[1]]
+        ? [[release.stance[0] - 0.14 * Math.cos(ovenYaw), corridor[0][1]], corridor[1]]
         : corridor || undefined;
     const egress = bayExit && this.walkMap.clear(worker.position, bayExit[0]) &&
       this.walkMap.clear(bayExit[0], bayExit[1]) ? bayExit : undefined;
@@ -1514,7 +1505,7 @@ export class MealWorkcell {
           ? Math.atan2(release.stance[1] - exit[1], release.stance[0] - exit[0]) : release.yaw;
         this.options.controller.setTaskPath(worker.id, path.map(([x,y]): Vec3 => [x,y,0]), "Clear the work surface", {
           yaw,
-          faceDockOnApproach: Boolean(egress || parking || release.blockedByOwnArm) || valvePalm,
+          faceDockOnApproach: Boolean(egress || parking || release.blockedByOwnArm || release.unheld) || valvePalm,
           toleranceM: 0.035,
         });
       }
@@ -2834,7 +2825,7 @@ export class MealWorkcell {
         if (withdraw.loadUpInWrist) cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds);
         continue;
       }
-      if (releasing?.exit && (releasing.blockedByOwnArm || releasing.job === "wash" || releasing.job === "produce" && releasing.station === "sink" ||
+      if (releasing?.exit && (releasing.blockedByOwnArm || releasing.unheld || releasing.job === "wash" || releasing.job === "produce" && releasing.station === "sink" ||
           r.archetype_id === "optimus" && releasing.object === "pasta-pan" ||
           r.archetype_id === "optimus" && releasing.object === "side-dressing" && releasing.station === "combi" ||
           r.archetype_id === "optimus" && releasing.job === "board" && releasing.station === "board")) continue;
@@ -2842,7 +2833,7 @@ export class MealWorkcell {
         ? vis.container.localToWorld(releasing.retreatLocal.clone())
         : releasing?.target;
       if (release && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
-        if ((releasing?.object === "pasta-pan" || releasing?.object === "produce") && r.archetype_id === "optimus") {
+        if ((releasing?.object === "pasta-pan" || releasing?.object === "produce" || releasing?.object === "side-dressing") && r.archetype_id === "optimus") {
           // Retain the wrist attitude that placed the vessel on the shelf while the
           // fingers open and the arm withdraws over the rolled transport bar.
           releasing.wristAtRelease ??= this.toolAttitude.clone();
@@ -2856,14 +2847,13 @@ export class MealWorkcell {
           releasing.clearFinger = undefined;
         }
         if (releasing && !releasing.exit && (releasing.job === "wash" || releasing.job === "lemon-wash" ||
-            releasing.job === "lemon-dressing" ||
             releasing.job === "board" && releasing.object === "produce")) {
           if (releasing.clearFinger && this.at.distanceTo(releasing.clearFinger) < 0.009) {
             releasing.clearFinger = undefined;
           }
           const move = this.contacts.last?.agents.get(r.id);
           const sink = "fx_" + this.stations.sink.fixture.replaceAll("-", "_");
-          const caddy = releasing.job === "lemon-wash" || releasing.job === "lemon-dressing" ? "vessel:side-dressing" : "vessel:produce";
+          const caddy = releasing.job === "lemon-wash" ? "vessel:side-dressing" : "vessel:produce";
           const touch = move && move.fraction < 0.95 &&
             move.contacts.find((c) =>
               c.a.agent === r.id && (c.a.link?.includes(".hand.") ||
@@ -2890,7 +2880,7 @@ export class MealWorkcell {
         // Lift a knuckle touching the drainboard with the accepted grip before opening its fingers.
         const leavingPaddle = r.archetype_id === "optimus" && releasing?.job === "wash";
         const opening = releasing?.object === "produce" && releasing.clearFinger ? 0.036 :
-          leavingPaddle ? 0.048 : releasing?.job === "lemon-wash" && releasing.clearFinger
+          leavingPaddle || (releasing?.unheld && !releasing.unopposedPad) ? 0.048 : releasing?.job === "lemon-wash" && releasing.clearFinger
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
         if (releasing?.blockedByOwnArm &&
             this.contacts.world.gapsBetween({agent:r.id}, {agent:releasing.object}, opening).length) {

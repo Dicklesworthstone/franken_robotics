@@ -122,7 +122,7 @@ function armLimits(kind: string, link: string, side: Side): [number, number, num
   if (name === "shoulder.pitch") return [-1.75, 2.75, 2.2];
   if (name === "shoulder.roll") return side === "right" ? [-1.65, 0.75, 2.2] : [-0.75, 1.65, 2.2];
   if (name === "elbow") return [0.03, 2.55, 2.8];
-  if (name === "wrist.yaw") return [-0.65, 0.65, 2.8];
+  if (name === "wrist.yaw") return [-0.58, 0.58, 2.8];
   if (name === "wrist.pitch") return [-1.15, 1.15, 2.8];
   return [-1.65, 1.65, 2.6];
 }

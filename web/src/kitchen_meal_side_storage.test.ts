@@ -21,7 +21,7 @@ import { broccoliPourPoint } from "./kitchen/meal_side_props";
 import { warmerPanSeat } from "./kitchen/meal_warmer";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
-import { bodyLinkShapes, interpolatePose, type LinkMotion, planarPose, type RigidPose, solidGap, type SolidShape,
+import { bodyLinkShapes, interpolatePose, kitchenLocalPoseFromThreeMatrix, type LinkMotion, planarPose, type RigidPose, solidGap, type SolidShape,
   SpatialContactWorld, staffAgentDef, type Vec3, vesselAgentDef } from "./kitchen/spatial_contacts";
 import { handModel } from "./kitchen/staff_hand_contacts";
 
@@ -365,6 +365,74 @@ for (const hz of [30, 32]) test(`Optimus takes the lemon caddy by its opposed pa
   expect(supported, diag).toBe(true);
   expect(b.history.find(job => job.id === "lemon-wash")?.worker, diag).toBe(id);
 }, 180_000);
+
+for (const hz of [30, 32]) test(`Optimus unloads the bottoming caddy pad before taking its weight at ${hz} Hz`, async () => {
+  const record = await Bun.file(new URL("./kitchen/testdata/cold-caddy-wrist.json", import.meta.url)).json();
+  const {b, cell, controller, props, cadFleet, contacts} = await startColdStores("prep-relief-supply");
+  const id = "optimus-01", cargo = "side-lemons", dt = 1 / hz;
+  const robot = controller.robots.find(r => r.id === id)!, caddy = props.cargo.get(cargo)!;
+  b.completed.add("beans-in");
+  b.assignments.set(id, {worker: id, id: "lemon-wash", station: "cooler", phase: "collect", progress: 0});
+  // The original 32 Hz shift parked this caddy 8 mm inboard of the nominal slot.
+  props.update(b);
+  const shelfPose = kitchenLocalPoseFromThreeMatrix(caddy.matrixWorld);
+  props.accept(cargo, {...shelfPose, p: [shelfPose.p[0], shelfPose.p[1] + .008, shelfPose.p[2]]});
+  props.update(b);
+  robot.pose.t = [6.7, 3.1, 0];
+  robot.yaw_rad = 3.14;
+  robot.pose.q = [0, 0, Math.sin(robot.yaw_rad / 2), Math.cos(robot.yaw_rad / 2)];
+  let packet = controller.snapshot();
+  for (let tick = 0; tick < 4 * hz && !contacts.canCollect("cooler", caddy); tick++) {
+    cell.beforeStep(dt, packet);
+    packet = controller.step(dt, idleColdInput);
+    cell.afterStep(packet);
+  }
+  expect(contacts.canCollect("cooler", caddy)).toBe(true);
+  Object.assign(robot, {pose: record.pose, joints: record.joints, yaw_rad: record.yaw,
+    roll_rad: record.roll, pitch_rad: record.pitch, linear_vel_mps: [0, 0, 0], angular_vel_rps: [0, 0, 0]});
+  const dock: FloorPoint = [record.dock[0], record.dock[1]];
+  cell["docks"].set(id, dock);
+  cell["handStages"].set(id, {key: "lemon-wash/collect/cooler/", step: 2, closing: true});
+  packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  expect(cadFleet.restoreWorkGrip(id, {...cadFleet.saveWorkGrip(id)!, ...record.work})).toBe(true);
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, props.physical(b), new Map([[id, cargo]]), dt, ["walkin_door"]);
+  const pads = () => contacts.grasp.pinchWitnesses(id, cargo, cadFleet, .015)!;
+  const before = pads();
+  expect(before.index.gap_m).toBeCloseTo(-.001989112, 6);
+  expect(before.thumb.gap_m).toBeCloseTo(.001996740, 6);
+  expect(contacts.grasp.opposedPinch(id, cargo, cadFleet)).toBe(false);
+  expect(b.lots[cargo].holder).toBeNull();
+
+  // Isolate the wrist at the recorded stopped chassis. The usual arm motor limits,
+  // swept contacts, opposing-pad requirement and scheduler dwell still run every tick.
+  let held = 0;
+  for (let tick = 0; tick < 20 * hz && held < 20; tick++) {
+    cell.beforeStep(dt, packet);
+    if (tick === 0) {
+      controller.setTaskPath(id, [[dock[0], dock[1], 0]], "Collect lemons",
+        {yaw: record.dockYaw, toleranceM: record.toleranceM, faceDockOnApproach: false});
+      robot.task!.holding = true;
+      expect(controller.isTaskDocked(id)).toBe(true);
+    }
+    const next = {...packet, tick: packet.tick + 1, sim_time_s: packet.sim_time_s + dt};
+    cell["accept"](packet, next);
+    packet = next;
+    cell.afterStep(packet);
+    if (tick % hz === 0) cell.advanceCooking();
+    if (tick === 0) {
+      expect(pads().index.gap_m).toBeGreaterThan(before.index.gap_m + .001);
+      expect(pads().thumb.gap_m).toBeLessThan(before.thumb.gap_m - .001);
+      expect(b.lots[cargo].holder).toBeNull();
+    }
+    if (b.lots[cargo].holder === id) {
+      expect(contacts.grasp.opposedPinch(id, cargo, cadFleet)).toBe(true);
+      held++;
+    }
+  }
+  expect(held).toBe(20);
+  cell.dispose();
+}, 60_000);
 
 test("the rejected inward lemon pickup still stops at the Optimus hip", () => {
   // The old aisle approach proposed this motor step at 5.0 s, before either digit reached the caddy.

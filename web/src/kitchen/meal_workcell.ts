@@ -3091,6 +3091,7 @@ export class MealWorkcell {
           // move the accepted wrist just far enough to seat the other lining.
           // Equalising the pressures can run a rigid distal shell into the steel.
           const netGapM = index.gap_m + thumb.gap_m;
+          const firm = loose === thumb ? index : thumb;
           // On the 18 mm caddy bail one pad can bottom out before the other seats.
           // When the compression covers the opposing air gap, roll the wrist with the
           // existing aperture. Pickup still requires both linings to touch the same bar.
@@ -3099,14 +3100,22 @@ export class MealWorkcell {
           const hardShell = lastStep && lastStep.fraction < 0.05
             ? lastStep.contacts.find(c => !c.compliant && c.a.agent === r.id && c.b.fixture === "vessel:" + cargo)
             : undefined;
-          if (seatPinch && loose.gap_m <= GRASP_SURFACE_TOLERANCE_M) {
+          if (cargo === "side-lemons" && !seatPinch && firm.gap_m < -this.contacts.grasp.give + preloadM &&
+              loose.gap_m <= this.contacts.grasp.give + preloadM) {
+            // One lining has used its travel before the other reaches the bail.
+            // Hold the jaw aperture while shifting the wrist halfway between the
+            // measured gaps. The finger motors can close once the lining unloads.
+            const n = loose.normal;
+            const travelM = (loose.gap_m - firm.gap_m) / 2;
+            requested = this.at.clone().addScaledVector(new Vector3(n[0], n[2], -n[1]), -travelM);
+            seatPinch = true;
+          } else if (seatPinch && loose.gap_m <= GRASP_SURFACE_TOLERANCE_M) {
             // Both linings already bear on the same bar. Hold that grasp through the pickup dwell.
             requested = this.at.clone();
           } else if (seatPinch) {
             const n = loose.normal;
             const close = Math.max(0, loose.gap_m + preloadM);
             requested = this.at.clone().addScaledVector(new Vector3(n[0], n[2], -n[1]), -close);
-            const firm = loose === thumb ? index : thumb;
             const shell = this.contacts.world.gapsBetween({agent: r.id, link: loose.a.link},
               {agent: cargo, shape: loose.b.shape}, preloadM).find(c => c.a.shape !== loose.a.shape) ??
               (hardShell && (hardShell.a.link === loose.a.link || hardShell.a.link === firm.a.link) ? hardShell : undefined);

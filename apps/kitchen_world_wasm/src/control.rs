@@ -35,6 +35,7 @@ use fs_mbd::articulated::{
     ArticulatedModel, ArticulatedWorkspace, BaseState, InverseDynamics, JointKind, Kinematics, PreparedLinkPointMotion,
     forward_kinematics_into, inverse_dynamics_into,
 };
+use fs_control::history::{HistoryBuffer, HistoryChannelSpec, HistoryInterp};
 use fs_solver::qp::{QpProblem, QpStart, QpStatus, QpWorkspace, solve_qp};
 
 use crate::world::{World, WorldError};
@@ -460,6 +461,95 @@ enum Gait {
     Quad(Quad),
 }
 
+/// Noise and delay at a controller's reads of its robot's state ([`Controller::set_sensing`]): the joint angles and
+/// velocities (`World::owner_state_into`) and the feet's vertical loads (`World::link_contact_forces_into`). Every
+/// level is `assumed` (no vendor figure is cited for it).
+///
+/// Delay: each period's true readings go into a `fs_control` [`HistoryBuffer`] and the controller reads them back as
+/// they were `delay_s` earlier, zero-order hold (a period's samples are 4 ms apart, so 10 ms reads the sample 12 ms old
+/// and 30 ms the one 32 ms old). Noise: then each value gets a draw of standard deviation σ for its channel, from a
+/// counter-based generator keyed by (seed, robot, period, channel, index): the same draws on every run, platform and
+/// browser (sums of uniforms from an integer hash, no transcendental function; twelve of them, less six, give a
+/// standard deviation of one, cut off at six).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sensing {
+    pub seed: u64,
+    /// Base linear velocity [m/s] (world axes) and angular velocity [rad/s].
+    pub sigma_v: f64,
+    pub sigma_w: f64,
+    /// Joint angles [rad] and velocities [rad/s].
+    pub sigma_q: f64,
+    pub sigma_qd: f64,
+    /// Each foot's vertical load [N].
+    pub sigma_f: f64,
+    /// Transport delay [s].
+    pub delay_s: f64,
+}
+
+impl Sensing {
+    /// No noise and no delay: the controller still reads through the sensing path (and computes its robot's dynamics
+    /// itself), which gives bit for bit the motion of a controller without it.
+    pub const EXACT: Self = Self { seed: 0, sigma_v: 0.0, sigma_w: 0.0, sigma_q: 0.0, sigma_qd: 0.0, sigma_f: 0.0, delay_s: 0.0 };
+}
+
+/// SplitMix64's finaliser.
+fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// A standard normal draw (Irwin–Hall: twelve uniforms less six) for one key: integer arithmetic, then twelve exact
+/// conversions and a fixed-order sum, so the same on every platform.
+fn sensed_normal(seed: u64, robot: u64, period: u64, channel: u64, index: u64) -> f64 {
+    let key = mix64(mix64(mix64(mix64(seed ^ 0x5eed_5eed_5eed_5eed) ^ robot) ^ period) ^ ((channel << 40) | index));
+    let mut sum = 0.0;
+    for k in 0..12u64 {
+        let u = mix64(key ^ k.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        sum += ((u >> 11) as f64 + 0.5) * (1.0 / 9_007_199_254_740_992.0);
+    }
+    sum - 6.0
+}
+
+/// The sensing state of one controller: its settings, the history its delayed reads come from, and the periods read.
+struct Sensor {
+    cfg: Sensing,
+    robot: u64,
+    period: u64,
+    state: Option<HistoryBuffer>,
+    feet: Option<HistoryBuffer>,
+    /// Working lists: the joined state, and a delayed read.
+    tmp: Vec<f64>,
+    read: Vec<f64>,
+    /// Each dof's speed limit (∞ without one): a sensed joint velocity is held within it, as the world holds the true one.
+    vmax: Vec<f64>,
+}
+
+impl Sensor {
+    /// The delayed reading of `now` (`values` hold the true one, and are replaced by the sensed one).
+    fn delayed(buf: &mut Option<HistoryBuffer>, delay_s: f64, period_s: f64, now: f64, values: &mut [f64], tmp: &mut Vec<f64>)
+        -> R<()> {
+        if delay_s <= 0.0 {
+            return Ok(());
+        }
+        let b = match buf {
+            Some(b) => b,
+            None => {
+                let capacity = (delay_s / period_s).ceil() as usize + 3;
+                let spec = HistoryChannelSpec::new(values.len(), capacity, delay_s, 0.0, 0.0, HistoryInterp::ZeroOrderHold)
+                    .map_err(err("sensing history"))?;
+                buf.insert(HistoryBuffer::new(spec, now, values).map_err(err("sensing history"))?)
+            }
+        };
+        b.insert(now, values).map_err(err("sensing history"))?;
+        tmp.clear();
+        tmp.resize(values.len(), 0.0);
+        b.read_delayed(now, tmp).map_err(err("sensing history"))?;
+        values.copy_from_slice(tmp);
+        Ok(())
+    }
+}
+
 /// What the controller did last period, for the HUD and the tests.
 #[derive(Clone, Debug, Default)]
 pub struct Telemetry {
@@ -613,6 +703,8 @@ pub struct Controller {
     slip_ref: Vec<Option<[f64; 2]>>,
     last_tau_max: f64,
     scratch: Scratch,
+    /// Noise and delay at its state reads ([`Self::set_sensing`]); `None` reads the world exactly.
+    sensor: Option<Sensor>,
 }
 
 fn base_state() -> BaseState {
@@ -1155,10 +1247,34 @@ impl Controller {
             slip_ref: vec![None; nfeet],
             last_tau_max: 0.0,
             scratch: Scratch::default(),
+            sensor: None,
         })
     }
 
     /// Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
+    /// Read the robot's state through noise and delay ([`Sensing`]) from the next period on, or exactly (`None`). While
+    /// sensing is on, the controller computes its robot's kinematics, mass matrix and bias forces itself, from the state it
+    /// senses, rather than taking the world's (which are of the true state): its centre of mass, feet and capture point
+    /// all see what it senses.
+    pub fn set_sensing(&mut self, sensing: Option<Sensing>) {
+        let robot = self.id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        let mut vmax = vec![f64::INFINITY; self.nv];
+        for (li, l) in self.model.links().iter().enumerate() {
+            if let (Some(d), true, Some(lim)) = (self.model.dof_adr(li), l.joint().is_scalar(), l.joint().limits()) {
+                vmax[d] = lim.velocity();
+            }
+        }
+        self.sensor = sensing.map(|cfg| Sensor {
+            cfg, robot, period: 0, state: None, feet: None, tmp: Vec::new(), read: Vec::new(), vmax,
+        });
+    }
+
+    /// Its sensing settings, if any.
+    #[must_use]
+    pub fn sensing(&self) -> Option<Sensing> {
+        self.sensor.as_ref().map(|s| s.cfg)
+    }
+
     pub fn set_base_command(&mut self, vx: f64, vy: f64, wz: f64) {
         self.cmd_request = [vx, vy, wz].map(|c| if c.is_finite() { c } else { 0.0 });
     }
@@ -1405,6 +1521,36 @@ impl Controller {
                 }
             }
         }
+        // Sensing: the state as it was `delay_s` ago, with noise.
+        if let Some(sn) = self.sensor.as_mut() {
+            let (nq, cfg, now) = (sc.q.len(), sn.cfg, world.time());
+            sn.tmp.clear();
+            sn.tmp.extend_from_slice(&sc.q);
+            sn.tmp.extend_from_slice(&sc.v);
+            let mut joined = std::mem::take(&mut sn.tmp);
+            Sensor::delayed(&mut sn.state, cfg.delay_s, dt, now, &mut joined, &mut sn.read)?;
+            sc.q.copy_from_slice(&joined[..nq]);
+            sc.v.copy_from_slice(&joined[nq..]);
+            sn.tmp = joined;
+            // Channels: 0 joint angles (after the root's 7 coordinates), 1 base linear velocity, 2 base angular velocity,
+            // 3 joint velocities, 4 foot loads (below).
+            let draw = |channel: u64, k: usize| sensed_normal(cfg.seed, sn.robot, sn.period, channel, k as u64);
+            if cfg.sigma_q > 0.0 {
+                for (k, x) in sc.q.iter_mut().enumerate().skip(7) {
+                    *x += cfg.sigma_q * draw(0, k);
+                }
+            }
+            for k in 0..sc.v.len() {
+                let (channel, sigma) = match k {
+                    0..3 => (1, cfg.sigma_v),
+                    3..6 => (2, cfg.sigma_w),
+                    _ => (3, cfg.sigma_qd),
+                };
+                if sigma > 0.0 {
+                    sc.v[k] = (sc.v[k] + sigma * draw(channel, k)).clamp(-sn.vmax[k], sn.vmax[k]);
+                }
+            }
+        }
         let (q, v) = (&sc.q, &sc.v);
         let nv = self.nv;
         let gravity = world.gravity();
@@ -1416,7 +1562,9 @@ impl Controller {
         // robot gives (`World::owner_dynamics_into`). Should the world refuse them (a state its next substep refuses
         // too), the controller computes them itself, and fails or not as it always did.
         // The world gives the link frames too, lowered from the same poses (`rot_of`, `pos_of` would give the same).
-        if world.owner_dynamics_into(&self.id, &mut sc.receipts.kin, &mut sc.frames, &mut sc.h, &mut sc.m).is_err() {
+        if self.sensor.is_some()
+            || world.owner_dynamics_into(&self.id, &mut sc.receipts.kin, &mut sc.frames, &mut sc.h, &mut sc.m).is_err()
+        {
             {
                 let kin = forward_kinematics_into(&self.model, base_state(), q, v, &mut self.ws).map_err(err("FK"))?;
                 copy_into(&mut sc.receipts.kin.world_from_link, kin.world_from_link);
@@ -1547,6 +1695,16 @@ impl Controller {
         self.telemetry.force_world = forces[range.clone()].iter().fold([0.0; 3], |a, f| add(a, *f));
         sc.foot_fz.clear();
         sc.foot_fz.extend(self.feet.iter().map(|f| forces[range.start + f.link][2]));
+        if let Some(sn) = self.sensor.as_mut() {
+            let (cfg, now) = (sn.cfg, world.time());
+            Sensor::delayed(&mut sn.feet, cfg.delay_s, dt, now, &mut sc.foot_fz, &mut sn.read)?;
+            if cfg.sigma_f > 0.0 {
+                for (k, fz) in sc.foot_fz.iter_mut().enumerate() {
+                    *fz += cfg.sigma_f * sensed_normal(cfg.seed, sn.robot, sn.period, 4, k as u64);
+                }
+            }
+            sn.period += 1;
+        }
         let foot_fz = &sc.foot_fz;
         let base_rot = frames[0].0;
         let base_pos = frames[0].1;

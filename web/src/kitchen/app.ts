@@ -33,6 +33,7 @@ import {WorldFleet, type FixtureTwinAsset} from './world_fleet';
 import {worldRobotModels} from './world_models';
 import {initPhysicsSwitch, useWorldPhysics, updateWorldView} from './world_view';
 import {WorldWorkerFleet} from './world_worker_fleet';
+import {encoderKind, noisySpeed, SpeedOdometry, speedSettings} from './odometry';
 import {parsePatrolSeed, patrolRecord, patrolWorld, type PatrolWorld} from './patrol_world_family';
 /** The world worker's bundle path, defined by src/build.ts. */
 declare const __KITCHEN_WORLD_WORKER__: string | undefined;
@@ -82,6 +83,8 @@ const frictionConeCtx = frictionConeCanvas.getContext('2d')!;
 const rgb = new Uint8Array(FPV_SIZE * FPV_SIZE * 3);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const query = new URLSearchParams(location.search);
+let speedInput: ReturnType<typeof speedSettings> = {source: 'ground-truth', sigma: 0};
+const odometers = new WeakMap<WeightedCamera, SpeedOdometry>();
 const requestedRobot = query.get('robot');
 const launchRobot = ARCHETYPE_LIST.find(spec => spec.id === requestedRobot);
 const menuSelect = $('meal-menu') as HTMLSelectElement;
@@ -517,6 +520,7 @@ function getStats() {
     checkpointStatus: workerStatus, checkpointError: modelError, checkpointBytes, checkpointTotal,
     checkpointSha256: workerMode ? BADAS_CHECKPOINT_SHA256 : null,
     cameraPolicy: observeCamera ? 'observe' : 'apply', evaluationLockstep: evaluateLockstep,
+    speedInput: speedInput.source, speedNoiseStdMps: speedInput.sigma,
     serviceCameraHold: serviceCameraHold(),
     wmSource: wm?.model_source ?? null,
     wmWindowFill: opticalStream.windowFill,
@@ -1006,6 +1010,10 @@ interface EvaluationLabels {
 interface EyeSource {
   generation: number; scene: string; renderer: string; physics: string | null; camera_mode: string; camera_model: string | null;
   patrol_world?: ReturnType<typeof patrolRecord>;
+  speed_source?: 'odometry';
+  speed_estimator?: 'wheel' | 'stance-foot';
+  speed_noise_std_mps?: number;
+  speed_noise_seed?: number;
 }
 type BodyExposure = CameraExposure & {
   generation: number; speedMps: number; labels: EvaluationLabels; calibration?: ReturnType<typeof measureEyeCalibration>;
@@ -1026,9 +1034,20 @@ function exposureRecorder() {
 }
 
 function sampleRecordedWorld(packet: FleetPacket, dt: number) {
+  // Read each mechanical tick, including those between camera frames. A camera
+  // replacement gets a new odometer even if the robot's ID is reused.
+  const world = controller?.worldPhysics;
+  if (speedInput.source === 'odometry') {
+    for (const robot of packet.robots) {
+      const camera = crewCameras.streams.get(robot.id)?.camera;
+      if (!camera) continue;
+      const meter = odometers.get(camera) ?? new SpeedOdometry();
+      meter.update(robot, world instanceof WorldFleet ? world : undefined, packet.sim_time_s);
+      odometers.set(camera, meter);
+    }
+  }
   const recorder = exposureRecorder(), id = recorder?.worldSafetyRobot;
   if (!recorder || !id) return;
-  const world = controller?.worldPhysics;
   if (!(world instanceof WorldFleet) || !world.has(id) || Math.abs(dt - OPTICAL_STEP_S) > 1e-9) {
     safetyHistory?.reset();
     previousStaffPositions.clear();
@@ -1094,8 +1113,19 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
   if (!body) return;
   const pose = body.pose_blender_m;
   const recorder = exposureRecorder();
-  const exposure = {tick: controller.tick, timeS: controller.sim_time_s, generation, speedMps: body.velocity.speed_mps,
+  const odometry = speedInput.source === 'odometry';
+  const estimator = encoderKind(body.archetype_id, controller.worldPhysics instanceof WorldFleet);
+  const seed = controller.patrolWorld?.seed ?? 0;
+  const measured = odometers.get(stream.camera)?.speed ?? 0;
+  if (odometry && (estimator === 'unsupported' || !Number.isFinite(measured))) {
+    fatal(new Error('Odometry ' + (estimator === 'unsupported' ? 'unsupported for ' : 'lost foot support for ') + robotId));
+    return;
+  }
+  const speedMps = odometry ? noisySpeed(measured, speedInput.sigma, seed, controller.tick, robotId) : body.velocity.speed_mps;
+  const exposure: BodyExposure = {tick: controller.tick, timeS: controller.sim_time_s, generation, speedMps,
     source: recorder ? {generation, scene: kitchen.manifest.scene_id, renderer: activeView.label, physics: physicsBackend(),
+      ...(odometry && estimator !== 'unsupported' && {speed_source: 'odometry', speed_estimator: estimator,
+        speed_noise_std_mps: speedInput.sigma, speed_noise_seed: seed}),
       camera_mode: workerMode ?? 'disconnected',
       camera_model: stream.camera.latest?.model_source ?? null,
       ...(!controller.serviceMode && {patrol_world: patrolRecord(controller.patrolWorld, controller.hazards)})} : undefined,
@@ -1230,7 +1260,9 @@ function updateHud(now: number) {
   if (choice !== undefined && model) {
     const interval = controller && badasControlAt(model, controller.sim_time_s - OPTICAL_STEP_S);
     const controls = interval ? ` · a ${interval.accel_mps2.toFixed(2)} m/s² · κ ${interval.curvature_inv_m.toFixed(3)} m⁻¹` : '';
-    text('wm-mode-detail', `Mode ${mode + 1} · ${(choice * 100).toFixed(1)}% · ${model.speed_source === 'sensor' ? 'Measured' : 'Video-estimated'} speed ${model.speed_mps.toFixed(2)} m/s${controls}`);
+    const source = model.speed_source !== 'sensor' ? 'Video-estimated' :
+      speedInput.source === 'odometry' ? 'Odometry' : 'Ground-truth';
+    text('wm-mode-detail', `Mode ${mode + 1} · ${(choice * 100).toFixed(1)}% · ${source} speed ${model.speed_mps.toFixed(2)} m/s${controls}`);
   }
   text('wm-risk-pct', wm ? `${(wm.collision_risk * 100).toFixed(0)}%` : '—');
   text('wm-steer-bias', wm ? `${wm.steering_rad >= 0 ? '+' : ''}${(wm.steering_rad * 180 / Math.PI).toFixed(2)}°` : '—');
@@ -2031,6 +2063,7 @@ async function start() {
   kitchen = await loadKitchen();
   if (shuttingDown) return;
   const seed = parsePatrolSeed(query.get('seed'));
+  speedInput = speedSettings(query);
   const practical = query.get('scenario') !== 'patrol' && seed === undefined;
   if (seed !== undefined && query.has('scenario') && query.get('scenario') !== 'patrol') {
     throw new Error('A seed selects a patrol. Remove the conflicting scenario or seed.');
@@ -2048,7 +2081,8 @@ async function start() {
   if (!await initKitchenWasm()) throw new Error('FrankenSim dynamics could not be loaded.');
   controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest), practical ? 'service' : 'patrol',
     ({min_m, max_m}, replacedId) => serviceContacts.world.placementClear(min_m, max_m,
-      new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id))), true, 'fixed-map', member);
+      new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id))), true, 'fixed-map', member,
+    speedInput.source === 'odometry');
   if (!controller.initializeNativeMechanics()) throw new Error('FrankenSim could not initialize its native mechanics solver.');
   focal = controller.focal_robot;
   state = controller.snapshot();
@@ -2074,7 +2108,7 @@ async function start() {
       : await fetch('/kitchen/world/fixture_twins.json').then(r => r.ok ? r.json() as Promise<FixtureTwinAsset> : null).catch(() => null);
     if (shuttingDown) return;
     // Stepping on the page makes seeded RGB histories independent of worker completion order.
-    if (!member && typeof __KITCHEN_WORLD_WORKER__ === 'string' && query.get('worldThread') !== 'page') {
+    if (!member && speedInput.source !== 'odometry' && typeof __KITCHEN_WORLD_WORKER__ === 'string' && query.get('worldThread') !== 'page') {
       controller.useWorldPhysics(new WorldWorkerFleet(__KITCHEN_WORLD_WORKER__, '/kitchen/world/frob_kitchen_world.js', models, fixtures));
     } else {
       const bindings = await loadKitchenWorld();

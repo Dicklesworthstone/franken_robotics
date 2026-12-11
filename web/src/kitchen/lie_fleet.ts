@@ -236,7 +236,7 @@ export interface RobotPacket {
     wheel_spin_rad: number;
     left_wheel_rad: number;
     right_wheel_rad: number;
-    /** Lateral component of mecanum wheel travel, in wheel radians. */
+    /** Lateral wheel travel in radians. Other holonomic bases expose this with odometry enabled. */
     mecanum_side_rad?: number;
     /** Waist compensation already swept on the Optimus yaw axis. */
     waist_yaw_rad?: number;
@@ -1308,6 +1308,7 @@ export class CommissaryFleetController {
     private readonly useWasm = true,
     private readonly navigationMap: "fixed-map" | "scene" = "scene",
     readonly patrolWorld?: PatrolWorld,
+    private readonly recordLateralEncoders = false,
   ) {
     this.enclosedMap = map;
     this.serviceMap = map.service_static_aabbs ? { ...map, static_aabbs: map.service_static_aabbs } : map;
@@ -2297,7 +2298,7 @@ export class CommissaryFleetController {
         robot.joints.wheel_spin_rad += 0.5 * (leftDelta + rightDelta);
         robot.joints.left_wheel_rad += leftDelta;
         robot.joints.right_wheel_rad += rightDelta;
-        if (spec.id === "mecanum") {
+        if (spec.id === "mecanum" || (this.recordLateralEncoders && spec.motionClass === "holonomic")) {
           robot.joints.mecanum_side_rad = (robot.joints.mecanum_side_rad ?? 0) + vy * dt * slipFactor / rW;
         }
         const posed = articulatedBodies.get(i);
@@ -2424,7 +2425,7 @@ export class CommissaryFleetController {
         robot.joints.wheel_spin_rad += mech.wheel_spin_delta_rad;
         robot.joints.left_wheel_rad += mech.left_wheel_delta_rad;
         robot.joints.right_wheel_rad += mech.right_wheel_delta_rad;
-        if (spec.id === "mecanum") {
+        if (spec.id === "mecanum" || (this.recordLateralEncoders && spec.motionClass === "holonomic")) {
           const slip = 1 + 0.35 * mech.contact.slip_ratio;
           robot.joints.mecanum_side_rad = (robot.joints.mecanum_side_rad ?? 0) +
             mech.next_vy_body_mps * subDt * slip / Math.max(0.05, spec.wheel_radius_m);

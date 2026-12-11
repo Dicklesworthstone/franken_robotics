@@ -1878,6 +1878,14 @@ export class CommissaryFleetController {
       // Record per-robot Lie control commands; dynamics & MuJoCo PGS collisions execute in coupled substeps below
       (robot as any)._pendingCmd = {
         spec,
+        // A settled whole-body stance can be clear while the coarser planar hull overlaps a wall.
+        // Keep its last measured station, twist and bumper for the scene's stationary chassis sweep.
+        restingDock: inWorld && this.worldDocking.has(robot.id) && robot.joints.world_settled
+          && cmdVx === 0 && cmdVy === 0 && cmdWz === 0 && this.isTaskDocked(robot.id) ? {
+            pose: robot.pose, linear: robot.linear_vel_mps, angular: robot.angular_vel_rps,
+            rollRate: robot.roll_rate_rps, pitchRate: robot.pitch_rate_rps,
+            point: robot.contact_point_world_m, force: robot.mechanics.contact.bumper_force_n, shieldActive,
+          } : undefined,
         fusion: {
           used_wm: wm !== undefined,
           source: wm?.source ?? "baseline",
@@ -2383,6 +2391,17 @@ export class CommissaryFleetController {
     const stepDt = nextTime - this.sim_time_s;
     for (const [i, robot] of this.robots.entries()) {
       const spec = ARCHETYPE_CATALOG[robot.archetype_id]!;
+      const dock = (robot as any)._pendingCmd.restingDock;
+      if (dock) {
+        robot.pose = dock.pose;
+        robot.linear_vel_mps = dock.linear;
+        robot.angular_vel_rps = dock.angular;
+        robot.roll_rate_rps = dock.rollRate;
+        robot.pitch_rate_rps = dock.pitchRate;
+        robot.contact_point_world_m = dock.point;
+        robot.mechanics.contact.bumper_force_n = dock.force;
+        robot.wm_fusion.shield_active = dock.shieldActive || dock.force > 1;
+      }
       if (spec.id === "optimus") robot.joints.waist_yaw_rad = waistTurn(robot.angular_vel_rps[2]);
       if (spec.id === "swerve-4") {
         const [vx, vy] = robot.linear_vel_mps;

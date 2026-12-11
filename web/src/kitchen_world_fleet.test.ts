@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { makers, type Body } from "./figures/bodies";
 import { G1_JOINTS } from "./figures/g1_model";
-import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
+import type { KitchenWorldBindings, KitchenWorldHandle } from "./kitchen/frankensim_world";
+import { initKitchenWasm } from "./kitchen/badas_edge";
 import { BUILTIN_COMMISSARY, CommissaryFleetController, quadArmFolded, quadTurnToDock } from "./kitchen/lie_fleet";
 import { figureJointName, loadShares, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
@@ -495,8 +496,14 @@ test("the arm-dog stands at a loose dock, as the meal's 35 mm clearing and parki
 }, 300_000);
 
 test("a robot the world holds on its place to stand proposes no walk to the scene, inside its dock's tolerance", async () => {
+  expect(await initKitchenWasm()).not.toBeNull();
   const fleet = new CommissaryFleetController(undefined, "service");
-  fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));
+  const b = await bindings();
+  let native!: KitchenWorldHandle;
+  const world = new WorldFleet({ KitchenWorld: class extends b.KitchenWorld {
+    constructor(...args: ConstructorParameters<typeof b.KitchenWorld>) { super(...args); native = this; }
+  } }, worldRobotModels());
+  fleet.useWorldPhysics(world);
   fleet.setGoalWaypoint("quad-arm-01", "receiving_dock_entry");
   for (let k = 0; k < 6 * 30; k++) fleet.step(1 / 30, IDLE as never);
   // An 8 mm dock `ahead` of where it stands now, facing as it stands.
@@ -523,6 +530,13 @@ test("a robot the world holds on its place to stand proposes no walk to the scen
   let worst = 0, proposals = 0;
   fleet.setMotionAcceptance((start, proposed) => {
     const a = start.robots.find((r) => r.id === "quad-arm-01")!, b = proposed.robots.find((r) => r.id === "quad-arm-01")!;
+    expect(proposed.engine_backend).toBe("rust-wasm-delassus-frob-lie");
+    const actual = world.read("quad-arm-01")!;
+    expect([b.pose_blender_m.x, b.pose_blender_m.y]).toEqual(actual.station);
+    expect(b.velocity.linear_mps).toEqual([actual.vxBody, actual.vyBody, 0]);
+    expect(b.velocity.angular_rps[2]).toBe(actual.yawRate);
+    expect(b.mechanics.contact.bumper_force_n).toBe(actual.bumper.forceN);
+    expect(b.contact_point_world_m ?? null).toEqual(actual.bumper.forceN > 1 ? actual.bumper.point : null);
     if (fleet.isTaskDocked("quad-arm-01")) {
       worst = Math.max(worst, Math.hypot(b.pose_blender_m.x - a.pose_blender_m.x, b.pose_blender_m.y - a.pose_blender_m.y));
       proposals++;
@@ -537,6 +551,26 @@ test("a robot the world holds on its place to stand proposes no walk to the scen
   expect(proposals).toBeGreaterThan(60);
   // (Asked to re-centre, it proposed 112 µm a tick.)
   expect(worst).toBeLessThan(1e-5);
+
+  // A real carton dropped from above its back must register at the same resting station.
+  const base = world.read("quad-arm-01")!.t;
+  native.add_prop_box("carton", 0.5, 0.075, 0.065, 0.035, base[0], base[1], base[2] + 0.4, 1, 0, 0, 0, 0.5);
+  let contactTicks = 0;
+  fleet.setMotionAcceptance((_a, proposal) => {
+    const actual = world.read("quad-arm-01")!;
+    if (fleet.isTaskDocked("quad-arm-01") && actual.bumper.forceN > 1) {
+      const robot = proposal.robots.find((r) => r.id === "quad-arm-01")!;
+      expect(robot.mechanics.contact.bumper_force_n).toBe(actual.bumper.forceN);
+      expect(robot.contact_point_world_m).toEqual(actual.bumper.point);
+      expect(robot.wm_fusion.shield_active).toBe(true);
+      contactTicks++;
+    }
+    return new Map();
+  });
+  for (let k = 0; k < 120; k++) fleet.step(1 / 30, IDLE as never);
+  expect(contactTicks).toBeGreaterThan(0);
+  expect(world.narrowphaseErrors()).toBe(0);
+  world.dispose();
 }, 300_000);
 
 test("the arm-dog standing at its dock but turned too far to crawl onto it turns to it, and only then", () => {

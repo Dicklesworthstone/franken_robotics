@@ -36,15 +36,25 @@ function camera(t, url) {
   };
 }
 
-test('selected-camera windows stay isolated through reselects, late frames and tab handover',
+async function launch(t, command, args, env = process.env) {
+  const proc = spawn(command, args, {env, stdio: ['ignore', 'pipe', 'inherit']});
+  const exited = once(proc, 'exit');
+  t.after(async () => {proc.kill('SIGTERM'); await exited;});
+  for await (const line of createInterface({input: proc.stdout})) {
+    const match = line.match(/Kitchen demo listening at (http:\/\/\S+)/);
+    if (match) return new URL(match[1]);
+  }
+  throw new Error('Kitchen process exited before listening');
+}
+
+test('the default launcher and explicit web kitchen serve the built site with no inference process or camera socket',
   { timeout: 90_000 }, async t => {
-    // This static page only tests the file mount. Predictions below use the real synthetic worker process.
     const site = await mkdtemp(join(tmpdir(), 'kitchen-camera-site-'));
     t.after(() => rm(site, { recursive: true }));
     await mkdir(join(site, 'kitchen'));
     await writeFile(join(site, 'index.html'), 'robot landing page');
     await writeFile(join(site, 'kitchen/index.html'), 'test kitchen entry');
-    await t.test('the normal kitchen requires a checkpoint and explicit bridge options select the native path', () => {
+    await t.test('only the explicit research bridge takes an inference mode', () => {
       const launcher = fileURLToPath(new URL('./run_demo.sh', import.meta.url));
       for (const [command, prefix] of [[process.execPath, [serverPath]], [launcher, ['--no-open']]]) {
         const run = args => {
@@ -55,7 +65,7 @@ test('selected-camera windows stay isolated through reselects, late frames and t
           assert.notEqual(child.status, 0);
           return child.stderr;
         };
-        assert.match(run(['--site-root', site, '--port', '0']), /nexar-hf requires/);
+        assert.match(run(['--site-root', site, '--wm-mode', 'synthetic']), /only valid with the native/);
         assert.match(run(['--native-bridge', '--site-root', site]), /either the native bridge or the web kitchen/);
         assert.match(run(['--native-bridge', '--menu', 'minestrone']), /either the native bridge or the web kitchen/);
         assert.match(run(['--menu', 'unknown-recipe']), /--menu must be minestrone or soup-and-broccoli/);
@@ -63,36 +73,46 @@ test('selected-camera windows stay isolated through reselects, late frames and t
         assert.match(run(['--bridge-bin', join(site, 'absent-bridge')]), /kitchen_bridge is unavailable/);
       }
     });
-    const proc = spawn(process.execPath, [serverPath, '--site-root', site,
-      '--port', '0', '--wm-mode', 'synthetic', '--robot', 'optimus', '--menu', 'minestrone'], { stdio: ['ignore', 'pipe', 'inherit'] });
-    const exited = once(proc, 'exit');
-    t.after(async () => { proc.kill('SIGTERM'); await exited; });
-    const lines = createInterface({ input: proc.stdout });
-    const [line] = await Promise.race([
-      once(lines, 'line', { signal: t.signal }),
-      exited.then(([code]) => { throw new Error(`camera server exited before listening (${code})`); }),
-    ]);
-    const url = new URL(line.match(/http:\/\/\S+/)[0]);
+    const env = {...process.env, BADAS3_PYTHON: join(site, 'absent-python'), BADAS3_MODEL: join(site, 'absent-checkpoint')};
+    const launcher = fileURLToPath(new URL('./run_demo.sh', import.meta.url));
+    const plain = await launch(t, launcher, ['--no-open', '--site-root', site, '--port', '0'], env);
+    assert.equal(plain.pathname + plain.search, '/kitchen/');
+    assert.equal(await (await fetch(plain, {signal: t.signal})).text(), 'test kitchen entry');
+    const url = await launch(t, process.execPath, [serverPath, '--web-kitchen', '--site-root', site,
+      '--port', '0', '--robot', 'optimus', '--menu', 'minestrone'], env);
     const { origin } = url;
     assert.equal(url.pathname, '/kitchen/');
-    assert.equal(url.searchParams.get('wm_ws'), '/ws');
+    assert.equal(url.searchParams.has('wm_ws'), false);
     assert.equal(url.searchParams.get('robot'), 'optimus');
     assert.equal(url.searchParams.get('menu'), 'minestrone');
     assert.equal(await (await fetch(origin + '/', { signal: t.signal })).text(), 'robot landing page');
     for (const path of ['/kitchen', '/kitchen/']) {
       const redirect = await fetch(origin + path, { redirect: 'manual', signal: t.signal });
       assert.equal(redirect.status, 302);
-      assert.equal(redirect.headers.get('Location'), '/kitchen/?wm_ws=/ws&menu=minestrone&robot=optimus');
+      assert.equal(redirect.headers.get('Location'), '/kitchen/?menu=minestrone&robot=optimus');
     }
     const selected = await fetch(origin + '/kitchen/?robot=optimus', { redirect: 'manual', signal: t.signal });
-    assert.equal(selected.headers.get('Location'), '/kitchen/?robot=optimus&wm_ws=%2Fws&menu=minestrone');
+    assert.equal(selected.headers.get('Location'), '/kitchen/?robot=optimus&menu=minestrone');
     const otherMeal = await fetch(origin + '/kitchen/?menu=soup-and-broccoli', { redirect: 'manual', signal: t.signal });
-    assert.equal(otherMeal.headers.get('Location'), '/kitchen/?menu=soup-and-broccoli&wm_ws=%2Fws&robot=optimus');
+    assert.equal(otherMeal.headers.get('Location'), '/kitchen/?menu=soup-and-broccoli&robot=optimus');
     const otherRobot = await fetch(origin + '/kitchen/?robot=g1&wm_ws=/ws', { redirect: 'manual', signal: t.signal });
-    assert.equal(otherRobot.headers.get('Location'), '/kitchen/?robot=g1&wm_ws=%2Fws&menu=minestrone');
+    assert.equal(otherRobot.headers.get('Location'), '/kitchen/?robot=g1&menu=minestrone');
     assert.equal(await (await fetch(url, { signal: t.signal })).text(), 'test kitchen entry');
     const foreign = await fetch(url, { headers: { Origin: 'http://example.invalid' }, signal: t.signal });
     assert.equal(foreign.status, 403);
+    for (const path of ['/ws', '/api/health', '/api/state']) {
+      assert.equal((await fetch(origin + path, {signal: t.signal})).status, 404);
+    }
+    // A WebSocket Upgrade must also fail even though the page itself was available.
+    const socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws');
+    await once(socket, 'error', {signal: t.signal});
+  });
+
+test('research camera windows stay isolated through reselects, late frames and tab handover',
+  {timeout: 90_000}, async t => {
+    const {origin} = await launch(t, process.execPath, ['--input-type=module', '--eval',
+      'const {runResearchCameraProtocol} = await import(process.argv[1]); await runResearchCameraProtocol();',
+      new URL('./server.mjs', import.meta.url).href]);
     const health = async () => (await fetch(origin + '/api/health', { signal: t.signal })).json();
     const wsUrl = origin.replace('http:', 'ws:') + '/ws';
     const ready = {

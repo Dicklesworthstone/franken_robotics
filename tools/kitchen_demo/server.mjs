@@ -5,7 +5,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { BadasPipe, crewLimit, framePeriodS, frameSize, validSpeed, windowSize } from './badas_pipe.mjs';
 
@@ -47,7 +47,6 @@ const hazards = new Set(['speedrack_aisle', 'combi_door', 'walkin_door']);
 const maxMessage = 384 * 1024;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 const dt = 1 / 30;
-const weightedKitchenPath = '/kitchen/?wm_ws=/ws';
 const inspectFile = promisify(execFile);
 
 class RequestError extends Error {
@@ -508,7 +507,8 @@ function parseArgs(argv) {
     throw new Error('Choose either the native bridge or the web kitchen options (--web-kitchen, --robot, --menu, --site-root).');
   }
   options.webKitchen = !bridge;
-  options.mode ??= bridge ? 'auto' : 'nexar-hf';
+  if (!bridge && options.mode) throw new Error('--wm-mode is only valid with the native research bridge');
+  if (bridge) options.mode ??= 'auto';
   return options;
 }
 
@@ -599,17 +599,62 @@ async function findBridge(explicitPath) {
   throw new Error(`${errors.join('\n')}. Build it with run_demo.sh --native-bridge or pass --bridge-bin.`);
 }
 
-async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu, siteRoot = resolve(repo, 'web/out') }) {
-  const kitchenPath = weightedKitchenPath + (menu ? `&menu=${encodeURIComponent(menu)}` : '')
-    + (robot ? `&robot=${encodeURIComponent(robot)}` : '');
-  if (webKitchen) {
-    const entry = join(siteRoot, 'kitchen/index.html');
-    if (!(await stat(entry).catch(() => null))?.isFile()) {
-      throw new Error(`missing built kitchen at ${entry}; run bun run build in web/ or supply --site-root`);
-    }
+async function listen(server, port, path, openBrowser, mode, openPath = '/') {
+  await new Promise((onListen, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', onListen);
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  console.log(`Kitchen demo listening at ${origin}${path} (${mode})`);
+  if (openBrowser) {
+    // The static entry applies menu/robot defaults itself. Only the fixed local entry reaches the OS opener.
+    const url = origin + openPath;
+    const opener = spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], {stdio: 'ignore'});
+    opener.once('error', error => console.error(`[kitchen demo] Open ${url} in your browser (${error.message})`));
+    opener.unref();
   }
-  const bin = webKitchen ? undefined : await findBridge(bridgeBin);
-  const wm = webKitchen ? await BadasPipe.start(mode, { strideFrames: windowSize }) : await BadasPipe.start(mode);
+}
+
+async function runStaticKitchen({port, robot, menu, openBrowser, siteRoot = resolve(repo, 'web/out')}) {
+  const entry = join(siteRoot, 'kitchen/index.html');
+  if (!(await stat(entry).catch(() => null))?.isFile()) {
+    throw new Error(`missing built kitchen at ${entry}; run bun run build in web/ or supply --site-root`);
+  }
+  const defaults = new URLSearchParams();
+  if (menu) defaults.set('menu', menu);
+  if (robot) defaults.set('robot', robot);
+  async function handle(request, response) {
+    if (!sameOrigin(request)) throw new RequestError(403, 'request origin must match the kitchen server');
+    if (request.method !== 'GET' && request.method !== 'HEAD') throw new RequestError(405, 'method not allowed');
+    const path = readPath(request);
+    if (path === '/ws') throw new RequestError(404, 'file not found');
+    if (path === '/kitchen' || path === '/kitchen/') {
+      const url = new URL(request.url, 'http://localhost');
+      if (path !== '/kitchen/' || url.searchParams.has('wm_ws') || (menu && !url.searchParams.has('menu')) ||
+          (robot && !url.searchParams.has('robot'))) {
+        url.searchParams.delete('wm_ws');
+        for (const [key, value] of defaults) if (!url.searchParams.has(key)) url.searchParams.set(key, value);
+        return response.writeHead(302, {Location: '/kitchen/' + url.search, 'Cache-Control': 'no-store'}).end();
+      }
+    }
+    return serveFile(response, request.method, path, siteRoot);
+  }
+  const server = createServer((request, response) => {
+    handle(request, response).catch(error => {
+      if (!response.destroyed) sendJson(response, error.status ?? 500, {ok: false, error: error.message});
+    });
+  });
+  await listen(server, port, '/kitchen/' + (defaults.size ? '?' + defaults : ''), openBrowser, 'static site; on-device BADAS', '/kitchen/');
+}
+
+// The offline camera protocol harness exercises sequencing and crew isolation without publishing a kitchen site.
+export function runResearchCameraProtocol(port = 0) {
+  return runResearch({port, mode: 'synthetic', cameraOnly: true});
+}
+
+async function runResearch({ port, mode, bridgeBin, openBrowser, cameraOnly = false }) {
+  const bin = cameraOnly ? undefined : await findBridge(bridgeBin);
+  const wm = cameraOnly ? await BadasPipe.start(mode, { strideFrames: windowSize }) : await BadasPipe.start(mode);
   const bridge = bin ? new Bridge(bin) : undefined;
   let cameraStream;
   const clients = new Map();
@@ -732,7 +777,7 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
   async function handleHttp(request, response) {
     const path = readPath(request);
     const { method } = request;
-    if (webKitchen) {
+    if (cameraOnly) {
       if (!sameOrigin(request)) throw new RequestError(403, 'request origin must match the kitchen server');
       if (method !== 'GET' && method !== 'HEAD') throw new RequestError(405, 'method not allowed');
       if (path === '/api/health') {
@@ -741,21 +786,7 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
           wm_error: wm.error ?? null,
         });
       }
-      if (path === '/kitchen' || path === '/kitchen/') {
-        const url = new URL(request.url, 'http://localhost');
-        if (path !== '/kitchen/' || !url.searchParams.has('wm_ws') ||
-            (menu && !url.searchParams.has('menu')) || (robot && !url.searchParams.has('robot'))) {
-          let location = kitchenPath;
-          if (url.searchParams.size) {
-            if (!url.searchParams.has('wm_ws')) url.searchParams.set('wm_ws', '/ws');
-            if (menu && !url.searchParams.has('menu')) url.searchParams.set('menu', menu);
-            if (robot && !url.searchParams.has('robot')) url.searchParams.set('robot', robot);
-            location = `/kitchen/?${url.searchParams}`;
-          }
-          return response.writeHead(302, { Location: location, 'Cache-Control': 'no-store' }).end();
-        }
-      }
-      return serveFile(response, method, path, siteRoot);
+      throw new RequestError(404, 'research camera endpoint');
     }
     if (method === 'GET' && path === '/api/health') {
       const ok = Boolean(latest && bridge.alive && !wm.error);
@@ -808,11 +839,11 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
     const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     socket.setNoDelay(true);
-    if (webKitchen && cameraStream) {
+    if (cameraOnly && cameraStream) {
       sendPacket(socket, { type: 'error', error: 'another tab owns the kitchen camera stream' });
       return acceptWebSocket(socket, Buffer.alloc(0), () => {})(1013);
     }
-    const stream = webKitchen ? openCameraStream(socket, wm) : undefined;
+    const stream = cameraOnly ? openCameraStream(socket, wm) : undefined;
     if (stream) {
       cameraStream = stream;
       sendPacket(socket, {
@@ -845,7 +876,7 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
     if (latest && socket.writable) socket.write(stateFrame());
   });
 
-  const timer = setInterval(webKitchen ? () => cameraStream?.publish() : tick, dt * 1000);
+  const timer = setInterval(cameraOnly ? () => cameraStream?.publish() : tick, dt * 1000);
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   const stop = async () => {
     if (stopping) return;
@@ -861,20 +892,7 @@ async function run({ port, mode, bridgeBin, openBrowser, webKitchen, robot, menu
   for (const signal of signals) process.on(signal, onSignal);
 
   try {
-    await new Promise((onListen, reject) => {
-      server.once('error', reject);
-      server.listen(port, '127.0.0.1', onListen);
-    });
-    if (server.listening) {
-      const entry = webKitchen ? kitchenPath : '/';
-      const url = `http://127.0.0.1:${server.address().port}${entry}`;
-      console.log(`Kitchen demo listening at ${url} (${wm.mode})`);
-      if (openBrowser) {
-        const opener = spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: 'ignore' });
-        opener.once('error', (error) => console.error(`[kitchen demo] Open ${url} in your browser (${error.message})`));
-        opener.unref();
-      }
-    }
+    await listen(server, port, '/', openBrowser, wm.mode);
   } catch (error) {
     await stop();
     throw error;
@@ -886,11 +904,14 @@ function reportError(error) {
   process.exitCode = 1;
 }
 
-try {
+async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options?.checkBridgeBin) await checkBridgeBinary(options.checkBridgeBin);
-  else if (options) await run(options);
-  else console.log('Usage: node server.mjs [--port N] [--wm-mode nexar-hf|synthetic|auto] [--site-root PATH] [--robot ID] [--menu minestrone|soup-and-broccoli] [--open]\nThe catalog kitchen uses the trained checkpoint by default. Use --native-bridge or --bridge-bin PATH for the Rust bridge.');
-} catch (error) {
-  reportError(error);
+  else if (options?.webKitchen) await runStaticKitchen(options);
+  else if (options) await runResearch(options);
+  else console.log('Usage: node server.mjs [--web-kitchen] [--port N] [--site-root PATH] [--robot ID] [--menu minestrone|soup-and-broccoli] [--open]\nThe catalog kitchen serves static assets and runs trained BADAS on the visitor device. Use --native-bridge or --bridge-bin PATH with optional --wm-mode for the original Rust research bridge.');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  await main().catch(reportError);
 }

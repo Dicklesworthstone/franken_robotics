@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { BadasPipe, crewLimit, digestClip, encodeClip, framePeriodS, frameSize, windowSize } from './badas_pipe.mjs';
 
 // Concurrent crew cameras on one shared worker (the real synthetic worker process): per-robot 16-frame histories,
@@ -241,15 +240,12 @@ test('a stalled clock cannot rewind the physical exposure used by the next crew 
   assert.equal(pipe.pushCrewFrame('g1-01', 2, 1, -framePeriodS, rgb, 0).reason, 'invalid');
 });
 
-const serverPath = fileURLToPath(new URL('./server.mjs', import.meta.url));
 
 test('crew wire protocol on /ws next to the selected camera: predictions per robot, non-fatal rejects',
   { timeout: 120_000 }, async (t) => {
-    const site = await mkdtemp(join(tmpdir(), 'kitchen-crew-site-'));
-    t.after(() => rm(site, { recursive: true }));
-    await mkdir(join(site, 'kitchen'));
-    await writeFile(join(site, 'kitchen/index.html'), 'test kitchen entry');
-    const proc = spawn(process.execPath, [serverPath, '--web-kitchen', '--site-root', site, '--port', '0', '--wm-mode', 'synthetic'],
+    const proc = spawn(process.execPath, ['--input-type=module', '--eval',
+      'const {runResearchCameraProtocol} = await import(process.argv[1]); await runResearchCameraProtocol();',
+      new URL('./server.mjs', import.meta.url).href],
       { stdio: ['ignore', 'pipe', 'inherit'] });
     const exited = once(proc, 'exit');
     t.after(async () => { proc.kill('SIGTERM'); await exited; });

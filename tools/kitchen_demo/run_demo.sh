@@ -2,8 +2,9 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: run_demo.sh [--port N] [--wm-mode nexar-hf|synthetic|auto] [--robot ID] [--menu minestrone|soup-and-broccoli] [--site-root PATH] [--no-open]' \
-    'The default is the catalog kitchen with trained BADAS cameras. Use --native-bridge or --bridge-bin PATH for the original Rust demo.'
+  printf '%s\n' 'Usage: run_demo.sh [--port N] [--robot ID] [--menu minestrone|soup-and-broccoli] [--site-root PATH] [--no-open]' \
+    'The catalog kitchen serves static assets and runs trained BADAS on the visitor device.' \
+    'Research: add --native-bridge or --bridge-bin PATH and optionally --wm-mode nexar-hf|synthetic|auto.'
 }
 
 demo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -52,8 +53,9 @@ case "$menu" in
   ''|minestrone|soup-and-broccoli) ;;
   *) printf '%s\n' '--menu must be minestrone or soup-and-broccoli' >&2; exit 2 ;;
 esac
-if [[ -z $wm_mode ]]; then
-  if [[ $native_bridge == true ]]; then wm_mode=auto; else wm_mode=nexar-hf; fi
+if [[ $native_bridge == false && -n $wm_mode ]]; then
+  printf '%s\n' '--wm-mode is only valid with the native research bridge' >&2
+  exit 2
 fi
 
 if ! command -v node >/dev/null || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 20 ? 1 : 0)'; then
@@ -65,11 +67,12 @@ if ! node -e 'const port = process.argv[1]; process.exit(/^\d+$/.test(port) && N
   exit 2
 fi
 case "$wm_mode" in
-  auto|nexar-hf|synthetic) ;;
+  ''|auto|nexar-hf|synthetic) ;;
   *) printf '%s\n' '--wm-mode must be auto, nexar-hf, or synthetic' >&2; exit 2 ;;
 esac
 
-args=(--port "$port" --wm-mode "$wm_mode")
+args=(--port "$port")
+if [[ $native_bridge == true ]]; then args+=(--wm-mode "${wm_mode:-auto}"); fi
 if [[ $open_browser == true ]]; then
   args+=(--open)
 fi

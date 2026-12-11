@@ -1904,7 +1904,10 @@ export class MealWorkcell {
       }
     }
     if (decision && !decision.toGoal) {
-      if (!assignment && (traffic?.state === "make-way" || traffic?.state === "yield")) {
+      // A facing-held yield is a short contact step-back so the worker can turn
+      // and continue to its bay, not a new parking spot beside the obstruction.
+      if (!assignment && (traffic?.state === "make-way" ||
+          (traffic?.state === "yield" && decision.facing === undefined))) {
         this.yieldBays.set(worker.id, [...decision.stand]);
       }
       this.givingWay.add(worker.id);
@@ -2563,6 +2566,12 @@ export class MealWorkcell {
       // Keep the accepted load rigid relative to the chassis while backing out of a
       // pedestrian contact. Raising it toward the shelf here can pin the cook in place.
       if (!atWork && carry && withdraw?.cleared && a?.phase === "deliver") continue;
+      // Hold an unassigned robot's accepted arm joints while executing a facing-held
+      // contact step-back or waiting for a separating peer; relaxing toward gait
+      // here sweeps an outstretched hand back into the person it is clearing.
+      if (!a && !releasing &&
+          ((!atWork && this.traffic?.current(r.id)?.facing !== undefined) ||
+            this.traffic?.waitingForSeparation(r.id))) continue;
       // Hold the accepted joint configuration while backing away with the pan.
       // Resolving the same grip again can rotate the vessel into the faucet.
       if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) continue;

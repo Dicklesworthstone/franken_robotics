@@ -24,6 +24,13 @@ MAX_CLIPS = 32
 STEPS = 64
 DT = 0.1
 HORIZON = STEPS * DT
+# A paired difference this small (metres) is a tie and leaves the sign test.
+TIE_M = 1e-9
+# Motion strata of the observed 6.4 s future, fixed before any batch is scored. Lateral travel is the
+# sideways component of each 0.1 s step in the body frame at that step; BADAS's unicycle head cannot
+# represent it. Turning is the largest absolute heading change reached within the horizon.
+STRATA = dict(lateral_travel_m=0.15, lateral_share=0.25, turn_rad=0.35, stationary_path_m=0.20,
+              order="lateral, turning, stationary, straight")
 
 
 class Clip(NamedTuple):
@@ -32,6 +39,7 @@ class Clip(NamedTuple):
     actual_xy: np.ndarray
     twist: tuple
     identity: dict
+    motion: dict
 
 
 def require(ok, message):
@@ -112,7 +120,29 @@ def load_clip(row):
             "label origin differs from the final camera exposure")
     identity = dict(robot_id=robot, generation=generation, world_build=build, exposure_tick=tick,
                     capture_time_s=time, native_time_s=native_time)
-    return Clip(pixels, speed, truth[:, :2], twist, identity)
+    return Clip(pixels, speed, truth[:, :2], twist, identity, motion_profile(truth))
+
+
+def motion_profile(future):
+    """Path length, body-frame lateral travel, largest turn and stratum of a 64 x [forward, left, yaw] path."""
+    future = np.asarray(future, dtype=np.float64)
+    points = np.vstack((np.zeros((1, 2)), future[:, :2]))
+    yaw = np.concatenate(([0.], future[:, 2]))
+    step = np.diff(points, axis=0)
+    heading = .5 * (yaw[:-1] + yaw[1:])
+    lateral = np.abs(-np.sin(heading) * step[:, 0] + np.cos(heading) * step[:, 1]).sum()
+    path = np.linalg.norm(step, axis=1).sum()
+    turn = np.abs(yaw).max()
+    if lateral >= STRATA["lateral_travel_m"] and lateral >= STRATA["lateral_share"] * path:
+        stratum = "lateral"
+    elif turn >= STRATA["turn_rad"]:
+        stratum = "turning"
+    elif path < STRATA["stationary_path_m"]:
+        stratum = "stationary"
+    else:
+        stratum = "straight"
+    return dict(motion_stratum=stratum, future_path_length_m=float(path), future_body_lateral_travel_m=float(lateral),
+                future_max_abs_turn_rad=float(turn))
 
 
 def forecast(client, processor, pixels, speed, key):
@@ -141,12 +171,90 @@ def score(result, speed, truth, twist):
     co = .5 * wz * t**2 * np.sinc(.5 * wz * t / np.pi)**2
     baseline = np.column_stack((si * vx - co * vy, co * vx + si * vy))
     baseline_errors = np.linalg.norm(baseline - truth, axis=1)
-    return dict(native_horizon_s=HORIZON, trajectory_dt_s=DT, sensor_speed_mps=speed, selected_mode=mode,
-                selected_mean_displacement_error_m=float(means[mode]), selected_final_displacement_error_m=float(errors[mode, -1]),
-                hindsight_min_mean_error_mode=oracle, hindsight_min_mean_displacement_error_m=float(means[oracle]),
-                constant_body_twist_mean_displacement_error_m=float(baseline_errors.mean()),
-                constant_body_twist_final_displacement_error_m=float(baseline_errors[-1]),
-                actual_endpoint_forward_left_m=truth[-1].tolist(), predicted_endpoint_forward_left_m=paths[mode, -1].tolist())
+    out = dict(native_horizon_s=HORIZON, trajectory_dt_s=DT, sensor_speed_mps=speed, selected_mode=mode,
+               selected_mean_displacement_error_m=float(means[mode]), selected_final_displacement_error_m=float(errors[mode, -1]),
+               hindsight_min_mean_error_mode=oracle, hindsight_min_mean_displacement_error_m=float(means[oracle]),
+               constant_body_twist_mean_displacement_error_m=float(baseline_errors.mean()),
+               constant_body_twist_final_displacement_error_m=float(baseline_errors[-1]),
+               actual_endpoint_forward_left_m=truth[-1].tolist(), predicted_endpoint_forward_left_m=paths[mode, -1].tolist(),
+               constant_body_twist_endpoint_forward_left_m=baseline[-1].tolist())
+    return {**out, **paired(out)}
+
+
+def paired(row):
+    """BADAS's selected mode against constant body twist on one window: error difference and outcome."""
+    out = {}
+    for metric in ("mean", "final"):
+        difference = (scalar(row[f"selected_{metric}_displacement_error_m"]) -
+                      scalar(row[f"constant_body_twist_{metric}_displacement_error_m"]))
+        out[f"{metric}_error_minus_constant_twist_m"] = difference
+        out[f"badas_vs_constant_twist_{metric}"] = "tie" if abs(difference) <= TIE_M else "win" if difference < 0 else "loss"
+    return out
+
+
+def sign_test(wins, losses):
+    """Exact two-sided binomial sign test of wins against losses at p = 1/2 (ties excluded)."""
+    n = integer(wins) + integer(losses)
+    if n == 0:
+        return 1.
+    tail = sum(math.comb(n, k) for k in range(min(wins, losses) + 1))
+    return min(1., 2 * tail / 2**n)
+
+
+def clopper_pearson(k, n, alpha=.05):
+    """Exact (Clopper-Pearson) two-sided confidence interval for a binomial proportion k / n."""
+    require(0 <= integer(k) <= integer(n) <= 1000, "expected 0 <= k <= n <= 1000")
+    if n == 0:
+        return [0., 1.]
+
+    def upper_tail(p):  # P(X >= k)
+        return sum(math.comb(n, j) * p**j * (1 - p)**(n - j) for j in range(k, n + 1))
+
+    def lower_tail(p):  # P(X <= k)
+        return sum(math.comb(n, j) * p**j * (1 - p)**(n - j) for j in range(k + 1))
+
+    def solve(f, increasing):
+        lo, hi = 0., 1.
+        for _ in range(200):
+            mid = .5 * (lo + hi)
+            if (f(mid) < alpha / 2) == increasing:
+                lo = mid
+            else:
+                hi = mid
+        return .5 * (lo + hi)
+
+    lower = 0. if k == 0 else solve(upper_tail, True)
+    upper = 1. if k == n else solve(lower_tail, False)
+    return [lower, upper]
+
+
+def _median(values):
+    return float(np.median(values)) if values else None
+
+
+def _compare(rows, metric):
+    outcomes = [paired(r)[f"badas_vs_constant_twist_{metric}"] for r in rows]
+    wins, losses, ties = (outcomes.count(o) for o in ("win", "loss", "tie"))
+    selected = [scalar(r[f"selected_{metric}_displacement_error_m"]) for r in rows]
+    baseline = [scalar(r[f"constant_body_twist_{metric}_displacement_error_m"]) for r in rows]
+    return dict(wins=wins, losses=losses, ties=ties,
+                badas_win_rate=wins / (wins + losses) if wins + losses else None,
+                badas_win_rate_ci95=clopper_pearson(wins, wins + losses),
+                sign_test_p_two_sided=sign_test(wins, losses),
+                median_badas_error_m=_median(selected), median_constant_twist_error_m=_median(baseline),
+                median_error_minus_constant_twist_m=_median([a - b for a, b in zip(selected, baseline)]))
+
+
+def summarize(rows):
+    """Pooled and per-stratum BADAS-versus-constant-twist comparison over scored windows."""
+    rows = list(rows)
+    strata = {}
+    for row in rows:
+        strata.setdefault(row.get("motion_stratum", "unrecorded"), []).append(row)
+    return dict(record="summary", windows=len(rows), tie_m=TIE_M, strata_rule=STRATA,
+                mean=_compare(rows, "mean"), final=_compare(rows, "final"),
+                strata={name: dict(windows=len(group), mean=_compare(group, "mean"), final=_compare(group, "final"))
+                        for name, group in sorted(strata.items())})
 
 
 def rows(paths):
@@ -166,6 +274,39 @@ def rows(paths):
             require(handle.tell() > 0, f"empty recording: {path}")
 
 
+def scored(paths, limit=100_000):
+    """Window records from score JSONL files (summary lines are skipped)."""
+    out = []
+    for path in paths:
+        require(path.is_file(), f"expected a regular score JSONL file: {path}")
+        with path.open("rb") as handle:
+            for line_no, line in enumerate(iter(lambda: handle.readline(MAX_ROW + 1), b""), start=1):
+                try:
+                    require(len(line) <= MAX_ROW, "score row exceeds 6 MiB")
+                    row = json.loads(line, object_pairs_hook=_json_object, parse_constant=_bad_constant)
+                    if row.get("record") == "summary":
+                        continue
+                    paired(row)
+                    out.append(row)
+                    require(len(out) <= limit, f"more than {limit} scored windows")
+                except (TypeError, KeyError, ValueError, OverflowError, RecursionError, AttributeError) as exc:
+                    raise ValueError(f"{path}:{line_no}: {exc}") from exc
+    require(out, "no scored windows")
+    return out
+
+
+def report(summary):
+    """The summary as the last stdout JSON line, and its pooled comparison in words on stderr."""
+    print(json.dumps(summary, allow_nan=False), flush=True)
+    for metric in ("final", "mean"):
+        c = summary[metric]
+        low, high = c["badas_win_rate_ci95"]
+        print(f"BADAS vs constant twist, {metric} displacement error, {summary['windows']} windows: "
+              f"{c['wins']} wins, {c['losses']} losses, {c['ties']} ties; exact sign test p = {c['sign_test_p_two_sided']:.4g}; "
+              f"win rate 95% CI [{low:.3f}, {high:.3f}]; median BADAS {c['median_badas_error_m']:.3f} m, "
+              f"constant twist {c['median_constant_twist_error_m']:.3f} m", file=sys.stderr, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""From the repository root, record a running kitchen eye (see web/README.md):
@@ -176,13 +317,23 @@ Writes one JSON score per clip (up to 32 per invocation, 6 MiB per JSONL row).
 Selected-mode mean/final Euclidean XY error uses all 64 native 0.1 s intervals in
 the final exposure's forward/left frame. The hindsight mode minimizes mean error
 using the observed future. Constant body twist uses the final measured forward,
-left and angular velocities. Only the sixteen RGBs and measured speed enter BADAS.""")
-    parser.add_argument("recordings", type=Path, nargs="+", help="kitchen --world-safety JSONL files")
-    parser.add_argument("--model-dir", type=Path, required=True, help="local released BADAS3 checkpoint directory")
+left and angular velocities. Only the sixteen RGBs and measured speed enter BADAS.
+Every window line states BADAS's win, loss or tie against constant twist and the
+paired error differences, and the run ends with a summary line: wins, losses, an
+exact two-sided sign test, the Clopper-Pearson 95% win-rate interval and medians,
+pooled and per motion stratum of the observed future (lateral, turning,
+stationary, straight). --summarize recomputes that summary from score JSONL.""")
+    parser.add_argument("recordings", type=Path, nargs="+", help="kitchen --world-safety JSONL files (score JSONL with --summarize)")
+    parser.add_argument("--model-dir", type=Path, help="local released BADAS3 checkpoint directory")
     parser.add_argument("--scratch-dir", type=Path, help="existing parent for temporary worker tensors")
     parser.add_argument("--device", default="cpu", help="cpu, mps or cuda[:N]")
+    parser.add_argument("--summarize", action="store_true", help="summarize existing score JSONL files without the model")
     args = parser.parse_args()
     try:
+        if args.summarize:
+            report(summarize(scored(args.recordings)))
+            return
+        require(args.model_dir is not None, "--model-dir is required to score recordings")
         stream = rows(args.recordings)
         clips = itertools.chain((next(stream),), stream)
         from badas3 import BADAS3Config, BADAS3VideoProcessor
@@ -195,11 +346,14 @@ left and angular velocities. Only the sixteen RGBs and measured speed enter BADA
         with tempfile.TemporaryDirectory(dir=args.scratch_dir, prefix="kitchen-eye-score-") as private:
             with WorkerClient(model_dir=args.model_dir, scratch_dir=private, device=args.device, timeout_s=120) as client:
                 client.request("describe", "model")
+                windows = []
                 for i, clip in enumerate(clips):
                     result = forecast(client, processor, clip.pixels, clip.speed, f"eye{i}")
                     metrics = score(result, clip.speed, clip.actual_xy, clip.twist)
-                    print(json.dumps({**clip.identity, "checkpoint_sha256": checkpoint, **metrics}, allow_nan=False),
-                          flush=True)
+                    windows.append({"record": "window", **clip.identity, "checkpoint_sha256": checkpoint,
+                                    **clip.motion, **metrics})
+                    print(json.dumps(windows[-1], allow_nan=False), flush=True)
+                report(summarize(windows))
     except (OSError, ImportError, ValueError, TypeError, KeyError, ClientError) as exc:
         parser.exit(1, f"score_eye_trajectory: {exc}\n")
 

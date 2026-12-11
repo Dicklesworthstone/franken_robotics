@@ -1,0 +1,119 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from tools.kitchen_demo import badas_baseline_batch as batch
+
+CHECKPOINT = "ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7"
+
+
+def plan(**overrides):
+    args = dict(robots=["optimus", "g1"], arms=[("observe", 3), ("apply", 1)], future_frames=52,
+                checkpoint=CHECKPOINT, site_commit="a41fabf5")
+    return batch.make_plan(**{**args, **overrides})
+
+
+def scored(robot, tick, badas_final, twist_final, stratum="straight", checkpoint=CHECKPOINT):
+    return dict(robot_id=robot, generation=1, exposure_tick=tick, capture_time_s=tick / 32, native_time_s=tick / 30,
+                motion_stratum=stratum, sensor_speed_mps=.25, selected_mean_displacement_error_m=badas_final / 2,
+                constant_body_twist_mean_displacement_error_m=twist_final / 2,
+                selected_final_displacement_error_m=badas_final, constant_body_twist_final_displacement_error_m=twist_final,
+                future_path_length_m=1., future_body_lateral_travel_m=.1, future_max_abs_turn_rad=.1,
+                record_sha256="ab" * 32, checkpoint_sha256=checkpoint)
+
+
+class PlanTests(unittest.TestCase):
+    def test_plan_fixes_selection_strata_and_arms(self):
+        p = plan()
+        self.assertEqual(p, plan())
+        self.assertEqual(p["selection"]["stride_frames"], 68)
+        self.assertEqual(p["selection"]["stride_s"], 8.5)
+        self.assertEqual([r["robot_id"] for r in p["selection"]["robots"]], ["optimus-01", "g1-01"])
+        observe, apply = p["selection"]["arms"]
+        self.assertTrue(observe["primary"] and not apply["primary"])
+        self.assertEqual(observe["query"]["cameraPolicy"], "observe")
+        self.assertNotIn("cameraPolicy", apply["query"])
+        self.assertEqual(p["strata"], batch.eye.STRATA)
+        self.assertEqual(p["reality"], "no-claim")
+        for bad in (dict(robots=["hexapod"]), dict(robots=["g1", "g1"]), dict(arms=[("observe", 3), ("observe", 2)]),
+                    dict(arms=[("random", 3)]), dict(arms=[("observe", 0)]), dict(future_frames=129),
+                    dict(checkpoint="abc")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                plan(**bad)
+
+    def test_plan_hash_is_checked_before_use(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "plan.json"
+            path.write_text(json.dumps(plan()))
+            digest = batch.sha256(path)
+            self.assertEqual(batch.load_plan(path, digest)["schema"], batch.SCHEMA)
+            path.write_text(json.dumps(plan(future_frames=40)))
+            with self.assertRaisesRegex(ValueError, "pre-registered"):
+                batch.load_plan(path, digest)
+
+    def test_capture_command_carries_the_planned_arm_and_robot(self):
+        p = plan()
+        robot = p["selection"]["robots"][1]
+        command = batch.capture_command(p, "observe", robot, "http://127.0.0.1:18911/kitchen/", Path("o.jsonl"), 900)
+        self.assertEqual(command[command.index("--robot-id") + 1], "g1-01")
+        self.assertEqual(command[command.index("--clips") + 1], "3")
+        self.assertEqual(command[command.index("--future-frames") + 1], "52")
+        self.assertIn("--world-safety", command)
+        query = parse_qs(urlsplit(command[command.index("--url") + 1]).query)
+        self.assertEqual({k: v[0] for k, v in query.items()},
+                         {"scenario": "patrol", "renderer": "webgl", "evaluation": "lockstep", "cameras": "selected",
+                          "physics": "world", "worldThread": "page", "cameraPolicy": "observe", "robot": "g1"})
+        apply = batch.capture_command(p, "apply", robot, "http://h/kitchen/", Path("a.jsonl"), 900)
+        self.assertEqual(apply[apply.index("--clips") + 1], "1")
+        self.assertNotIn("cameraPolicy", apply[apply.index("--url") + 1])
+        with self.assertRaises(ValueError):
+            batch.capture_command(p, "observe", robot, "file:///kitchen/", Path("x"), 9)
+        with self.assertRaises(ValueError):
+            batch.capture_command(p, "shadow", robot, "http://h/kitchen/", Path("x"), 9)
+
+
+class ScoreAndReportTests(unittest.TestCase):
+    def test_chunks_keep_record_bytes_and_respect_the_scorer_limit(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            capture = Path(scratch) / "observe.g1-01.capture.jsonl"
+            lines = [json.dumps({"i": i}).encode() + b"\n" for i in range(batch.CHUNK + 3)]
+            capture.write_bytes(b"".join(lines))
+            paths = batch.chunks(capture, scratch, "observe.g1-01")
+            self.assertEqual([p.name for p in paths], ["observe.g1-01.chunk000.jsonl", "observe.g1-01.chunk001.jsonl"])
+            self.assertEqual(paths[0].read_bytes(), b"".join(lines[:batch.CHUNK]))
+            self.assertEqual(paths[1].read_bytes(), b"".join(lines[batch.CHUNK:]))
+            self.assertEqual(batch.chunks(capture, scratch, "observe.g1-01"), paths)
+            paths[1].write_bytes(b"{}\n")
+            with self.assertRaisesRegex(ValueError, "differs"):
+                batch.chunks(capture, scratch, "observe.g1-01")
+
+    def test_verdict_follows_the_preregistered_falsifier(self):
+        self.assertTrue(batch.verdict(dict(badas_win_rate=.7, badas_win_rate_ci95=[.6, .8])).startswith("falsified"))
+        self.assertTrue(batch.verdict(dict(badas_win_rate=.2, badas_win_rate_ci95=[.1, .3])).startswith("constant twist"))
+        self.assertTrue(batch.verdict(dict(badas_win_rate=.55, badas_win_rate_ci95=[.45, .65])).startswith("inconclusive"))
+        self.assertTrue(batch.verdict(dict(badas_win_rate=None, badas_win_rate_ci95=[0., 1.])).startswith("inconclusive"))
+
+    def test_report_states_n_strata_win_rate_interval_and_plan_hash(self):
+        p = plan()
+        rows = [scored("optimus-01", 64, 1.1, .7), scored("optimus-01", 336, .4, .6, "turning"),
+                scored("g1-01", 64, 1.0, .5, "lateral"), scored("g1-01", 336, .9, .8, "turning")]
+        report = batch.build_report(p, "f" * 64, "observe", rows)
+        self.assertEqual((report["windows"], report["planned_windows"], report["plan_sha256"]), (4, 6, "f" * 64))
+        self.assertEqual(report["strata"], {"lateral": 1, "straight": 1, "turning": 2})
+        final = report["pooled"]["final"]
+        self.assertEqual((final["wins"], final["losses"]), (1, 3))
+        self.assertEqual(final["badas_win_rate_ci95"], batch.eye.clopper_pearson(1, 4))
+        self.assertEqual(final["sign_test_p_two_sided"], batch.eye.sign_test(1, 3))
+        self.assertAlmostEqual(report["pooled"]["strata"]["turning"]["final"]["median_badas_error_m"], .65)
+        self.assertEqual(sorted(report["per_robot"]), ["g1-01", "optimus-01"])
+        self.assertTrue(report["verdict"].startswith("inconclusive"))
+        log = batch.window_log(rows[1], "observe", "f" * 64)
+        self.assertEqual(log["window_id"], "optimus-01/g1/t336")
+        self.assertEqual(log["badas_vs_constant_twist_final"], "win")
+        self.assertAlmostEqual(log["first_input_capture_time_s"], 336 / 32 - 15 / 8)
+        for bad in ([scored("optimus-01", 64, 1., 1., checkpoint="0" * 64)], [scored("quad-arm-01", 64, 1., 1.)],
+                    [scored("g1-01", 64, 1., 1.), scored("g1-01", 64, 1., 2.)], []):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                batch.build_report(p, "f" * 64, "observe", bad)

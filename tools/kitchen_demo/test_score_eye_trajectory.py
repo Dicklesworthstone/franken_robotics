@@ -37,7 +37,9 @@ def model(paths, mode):
 
 class EyeTrajectoryTests(unittest.TestCase):
     def test_hindsight_cannot_select_the_forecast_and_lateral_drift_is_scored(self):
-        _, speed, truth, twist, identity = eye.load_clip(recording())
+        _, speed, truth, twist, identity, motion = eye.load_clip(recording())
+        self.assertEqual(motion["motion_stratum"], "lateral")
+        self.assertAlmostEqual(motion["future_body_lateral_travel_m"], 6.4)
         self.assertEqual(identity["exposure_tick"], 60)
         paths = np.tile(truth, (6, 1, 1))
         paths[3, :, 0] += np.arange(1, 65)*.1
@@ -132,3 +134,107 @@ class EyeTrajectoryTests(unittest.TestCase):
             path.write_bytes(b"")
             with self.assertRaisesRegex(ValueError, "empty"):
                 next(eye.rows([path]))
+
+
+def window(selected_mean, selected_final, baseline_mean, baseline_final, stratum="straight"):
+    return dict(selected_mean_displacement_error_m=selected_mean, selected_final_displacement_error_m=selected_final,
+                constant_body_twist_mean_displacement_error_m=baseline_mean,
+                constant_body_twist_final_displacement_error_m=baseline_final, motion_stratum=stratum)
+
+
+class ConstantTwistComparisonTests(unittest.TestCase):
+    def test_baseline_columns_and_paired_outcomes_on_hand_built_paths(self):
+        t = np.arange(1, 65) * .1
+        truth = np.column_stack((.3 * t, np.zeros(64)))      # straight ahead at 0.3 m/s
+        paths = np.zeros((6, 64, 2))
+        paths[2] = np.column_stack((.2 * t, np.zeros(64)))   # BADAS selects a slower straight path
+        out = eye.score(model(paths, 2), 1., truth, (.25, 0., 0.))  # constant twist at 0.25 m/s
+        self.assertAlmostEqual(out["selected_final_displacement_error_m"], .64)
+        self.assertAlmostEqual(out["constant_body_twist_final_displacement_error_m"], .32)
+        self.assertAlmostEqual(out["selected_mean_displacement_error_m"], .1 * 3.25)
+        self.assertAlmostEqual(out["constant_body_twist_mean_displacement_error_m"], .05 * 3.25)
+        np.testing.assert_allclose(out["constant_body_twist_endpoint_forward_left_m"], [1.6, 0.], atol=1e-12)
+        self.assertAlmostEqual(out["final_error_minus_constant_twist_m"], .32)
+        self.assertAlmostEqual(out["mean_error_minus_constant_twist_m"], .05 * 3.25)
+        self.assertEqual((out["badas_vs_constant_twist_final"], out["badas_vs_constant_twist_mean"]), ("loss", "loss"))
+        paths[2] = truth
+        out = eye.score(model(paths, 2), 1., truth, (.25, 0., 0.))
+        self.assertEqual((out["badas_vs_constant_twist_final"], out["badas_vs_constant_twist_mean"]), ("win", "win"))
+        out = eye.score(model(paths, 2), 1., truth, (.3, 0., 0.))
+        self.assertEqual(out["badas_vs_constant_twist_final"], "tie")
+
+    def test_exact_sign_test_arithmetic(self):
+        self.assertEqual(eye.sign_test(0, 6), 2 / 64)
+        self.assertEqual(eye.sign_test(6, 0), 2 / 64)
+        self.assertEqual(eye.sign_test(1, 5), 2 * 7 / 64)
+        self.assertEqual(eye.sign_test(3, 3), 1.)
+        self.assertEqual(eye.sign_test(0, 0), 1.)
+        # 100 windows, 40 wins: 2 * P(X <= 40), X ~ Bin(100, 1/2).
+        self.assertAlmostEqual(eye.sign_test(40, 60), 2 * sum(math.comb(100, k) for k in range(41)) / 2**100, places=15)
+        self.assertAlmostEqual(eye.sign_test(40, 60), .056887933640980, places=12)
+
+    def test_clopper_pearson_interval(self):
+        low, high = eye.clopper_pearson(0, 10)
+        self.assertEqual(low, 0.)
+        self.assertAlmostEqual(high, 1 - .025 ** .1, places=10)
+        low, high = eye.clopper_pearson(10, 10)
+        self.assertAlmostEqual(low, .025 ** .1, places=10)
+        self.assertEqual(high, 1.)
+        low, high = eye.clopper_pearson(5, 10)
+        self.assertAlmostEqual(low, .187086, places=6)
+        self.assertAlmostEqual(high, .812914, places=6)
+        self.assertEqual(eye.clopper_pearson(0, 0), [0., 1.])
+        with self.assertRaises(ValueError):
+            eye.clopper_pearson(3, 2)
+
+    def test_motion_strata_of_hand_built_futures(self):
+        t = np.arange(1, 65) * .1
+        zero = np.zeros(64)
+        straight = np.column_stack((.3 * t, zero, zero))
+        sidestep = np.column_stack((.1 * t, .1 * t, zero))
+        w = .2
+        arc = np.column_stack((np.sin(w * t) / w * .3, (1 - np.cos(w * t)) / w * .3, w * t))
+        in_place = np.column_stack((zero, zero, .5 * t))
+        waiting = np.column_stack((.01 * t, zero, zero))
+        for future, stratum in ((straight, "straight"), (sidestep, "lateral"), (arc, "turning"),
+                                (in_place, "turning"), (waiting, "stationary")):
+            with self.subTest(stratum=stratum):
+                self.assertEqual(eye.motion_profile(future)["motion_stratum"], stratum)
+        profile = eye.motion_profile(arc)
+        self.assertAlmostEqual(profile["future_path_length_m"], 1.92, places=3)
+        self.assertLess(profile["future_body_lateral_travel_m"], 1e-3)  # a unicycle arc has no sideways travel
+        self.assertAlmostEqual(profile["future_max_abs_turn_rad"], 1.28)
+        self.assertAlmostEqual(eye.motion_profile(sidestep)["future_body_lateral_travel_m"], .64)
+
+    def test_summary_pools_and_stratifies(self):
+        rows = [window(.5, 1.1, .3, .7), window(.4, 1.2, .4, .7, "turning"), window(.2, .3, .3, .6, "turning"),
+                window(.6, 1., .5, .9, "lateral")]
+        summary = eye.summarize(rows)
+        self.assertEqual(summary["windows"], 4)
+        final, mean = summary["final"], summary["mean"]
+        self.assertEqual((final["wins"], final["losses"], final["ties"]), (1, 3, 0))
+        self.assertEqual((mean["wins"], mean["losses"], mean["ties"]), (1, 2, 1))
+        self.assertEqual(final["sign_test_p_two_sided"], 2 * 5 / 16)
+        self.assertEqual(mean["sign_test_p_two_sided"], 1.)
+        self.assertAlmostEqual(final["badas_win_rate"], .25)
+        self.assertAlmostEqual(final["median_badas_error_m"], 1.05)
+        self.assertAlmostEqual(final["median_constant_twist_error_m"], .7)
+        self.assertAlmostEqual(final["median_error_minus_constant_twist_m"], .25)
+        self.assertEqual(sorted(summary["strata"]), ["lateral", "straight", "turning"])
+        turning = summary["strata"]["turning"]
+        self.assertEqual((turning["windows"], turning["final"]["wins"], turning["final"]["losses"]), (2, 1, 1))
+        self.assertAlmostEqual(turning["final"]["median_error_minus_constant_twist_m"], (.5 - .3) / 2)
+
+    def test_summarize_reads_recorded_scores_and_skips_summaries(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "scores.jsonl"
+            old = {k: v for k, v in window(.61, 1.12, .34, .67).items() if k != "motion_stratum"}
+            path.write_text("\n".join(json.dumps(r) for r in (old, eye.summarize([old]), window(.3, .5, .4, .9))) + "\n")
+            rows = eye.scored([path])
+            self.assertEqual(len(rows), 2)
+            summary = eye.summarize(rows)
+            self.assertEqual(sorted(summary["strata"]), ["straight", "unrecorded"])
+            self.assertEqual((summary["final"]["wins"], summary["final"]["losses"]), (1, 1))
+            path.write_text(json.dumps({"selected_final_displacement_error_m": 1.}) + "\n")
+            with self.assertRaisesRegex(ValueError, "scores.jsonl:1"):
+                eye.scored([path])

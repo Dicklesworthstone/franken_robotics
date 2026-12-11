@@ -1,0 +1,86 @@
+{
+ "bead": "frob-kitchen-badas-constant-twist-baseline-nmnxa",
+ "checkpoint_sha256": "ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7",
+ "falsifier": "If BADAS beats constant twist on final error in more than half of the primary arm's windows and the 95% interval excludes 0.5, the 'no value added' reading of the first six windows was a small-sample artefact.",
+ "horizon_s": 6.4,
+ "kitchen_build_commit": "a41fabf5d54c514472a34b4d0285f6add0251f93",
+ "note": "Kitchen site built with web/src/build.ts --fresh-out from a git archive of the build commit. BADAS 3.10.0 weights restored from empiricearth/badas-3.0@3.10.0 and checked against the pinned SHA-256. Fixed 2026-12-11 by CopperMink before any window of this plan was captured or scored.",
+ "primary": {
+  "arm": "observe",
+  "interval": "Clopper-Pearson 95% interval of the BADAS win rate",
+  "metric": "final displacement error at 6.4 s, BADAS selected mode minus constant body twist",
+  "test": "exact two-sided sign test over windows (ties within tie_m excluded)"
+ },
+ "question": "Does BADAS's selected 6.4 s path predict the executed kitchen motion better than constant body twist?",
+ "reality": "no-claim",
+ "schema": "frankenrobotics.kitchen.badas-baseline-plan.v1",
+ "secondary": [
+  "mean displacement error over the 64 native 0.1 s steps, same test",
+  "per-stratum and per-robot medians of both errors and of their difference",
+  "every further arm, reported separately"
+ ],
+ "selection": {
+  "arms": [
+   {
+    "name": "observe",
+    "note": "The nominal SE(3) patrol controller drives; BADAS only observes, so the executed path is independent of it.",
+    "primary": true,
+    "query": {
+     "cameraPolicy": "observe",
+     "cameras": "selected",
+     "evaluation": "lockstep",
+     "physics": "world",
+     "renderer": "webgl",
+     "scenario": "patrol",
+     "worldThread": "page"
+    },
+    "windows_per_robot": 36
+   },
+   {
+    "name": "apply",
+    "note": "BADAS's selected mode steers the robot behind the route and shield, as deployed; the executed path partly follows BADAS's own command, which favours BADAS.",
+    "primary": false,
+    "query": {
+     "cameras": "selected",
+     "evaluation": "lockstep",
+     "physics": "world",
+     "renderer": "webgl",
+     "scenario": "patrol",
+     "worldThread": "page"
+    },
+    "windows_per_robot": 12
+   }
+  ],
+  "camera_fps": 8,
+  "future_frames": 52,
+  "input_frames": 16,
+  "robots": [
+   {
+    "archetype": "optimus",
+    "robot_id": "optimus-01"
+   },
+   {
+    "archetype": "quad-arm",
+    "robot_id": "quad-arm-01"
+   },
+   {
+    "archetype": "g1",
+    "robot_id": "g1-01"
+   }
+  ],
+  "rule": "One kitchen per arm and robot from a fresh page. Windows are the recorder's consecutive 16-frame inputs, each followed by 52 unused camera frames, so window starts are 8.5 s of camera time apart along the patrol route. A camera generation change, world rebuild or exposure gap restarts the sequence. Every captured window is scored; none is dropped after capture.",
+  "scenario": "patrol",
+  "seed_family": "not used: frob-kitchen-patrol-seeded-world-family-g1ipr had not landed when this plan was fixed",
+  "stride_frames": 68,
+  "stride_s": 8.5
+ },
+ "strata": {
+  "lateral_share": 0.25,
+  "lateral_travel_m": 0.15,
+  "order": "lateral, turning, stationary, straight",
+  "stationary_path_m": 0.2,
+  "turn_rad": 0.35
+ },
+ "tie_m": 1e-09,
+ "trajectory_dt_s": 0.1
+}

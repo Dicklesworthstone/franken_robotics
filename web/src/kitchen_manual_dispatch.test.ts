@@ -41,6 +41,7 @@ test("a service restart installs the selected cooking crew before its first assi
       ["optimus-dog", ["optimus-01", "quad-arm-01"]],
       ["human", []],
       ["one-cook-supply", ["optimus-01", "quad-arm-01"]],
+      ["one-cook-supply-g1", ["optimus-01", "g1-01", "quad-arm-01"]],
       ["one-cook-dog", ["quad-arm-01"]],
       ["one-cook-g1", ["g1-01"]],
       ["one-cook", []],

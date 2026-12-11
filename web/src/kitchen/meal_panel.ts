@@ -31,12 +31,12 @@ export class CrewJobComparison {
   private readonly runs = new Map<MealMenu, Partial<Record<RecipeRun["mode"], RecipeRun["history"]>>>();
   private readonly completed = new Map<MealMenu, Partial<Record<RecipeRun["mode"], ShiftTotals>>>();
   private readonly lastMixed = new Map<MealMenu, "hybrid" | "optimus-dog">();
-  private readonly lastSingle = new Map<MealMenu, "one-cook-supply" | "one-cook-dog" | "one-cook-g1">();
+  private readonly lastSingle = new Map<MealMenu, "one-cook-supply" | "one-cook-supply-g1" | "one-cook-dog" | "one-cook-g1">();
 
   private mixedCrew(batch: Pick<RecipeRun, "mode" | "menu">) {
     if (hasPrepHandoff(batch.mode)) return "prep-relief-supply";
     if (mealCrews[batch.mode].cooks === 1) {
-      if (batch.mode === "one-cook-supply" || batch.mode === "one-cook-dog" || batch.mode === "one-cook-g1") {
+      if (batch.mode === "one-cook-supply" || batch.mode === "one-cook-supply-g1" || batch.mode === "one-cook-dog" || batch.mode === "one-cook-g1") {
         this.lastSingle.set(batch.menu, batch.mode);
       }
       return this.lastSingle.get(batch.menu) ?? "one-cook-supply";
@@ -49,6 +49,7 @@ export class CrewJobComparison {
     if (hasPrepHandoff(batch.mode)) return "Prep handoff + Optimus and arm-dog";
     if (mealCrews[batch.mode].cooks === 1) {
       const crew = this.mixedCrew(batch);
+      if (crew === "one-cook-supply-g1") return "One cook + three robots on supplies, hot pasta and water";
       if (crew === "one-cook-g1") return "One cook + G1";
       return crew === "one-cook-dog" ? "One cook + arm-dog" : "One cook + supply robots";
     }

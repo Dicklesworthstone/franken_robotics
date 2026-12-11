@@ -102,6 +102,7 @@ export const mealCrews = {
   "one-cook": {cooks: 1, fleet: "none"},
   "one-cook-g1": {cooks: 1, fleet: "valves"},
   "one-cook-supply": {cooks: 1, fleet: "pair"},
+  "one-cook-supply-g1": {cooks: 1, fleet: "all"},
   "one-cook-dog": {cooks: 1, fleet: "dog"},
   "prep-relief": {cooks: 2, fleet: "none"},
   "prep-relief-supply": {cooks: 2, fleet: "pair"},
@@ -111,7 +112,7 @@ export function hasPrepHandoff(mode: MealCrew) {
   return mode === "prep-relief" || mode === "prep-relief-supply";
 }
 export function isSupplyCrew(mode: MealCrew): boolean {
-  return mode === "one-cook-supply" || mode === "one-cook-dog" || mode === "prep-relief-supply";
+  return mode === "one-cook-supply" || mode === "one-cook-supply-g1" || mode === "one-cook-dog" || mode === "prep-relief-supply";
 }
 export function isMealCrew(value: unknown): value is MealCrew {
   return typeof value === "string" && Object.hasOwn(mealCrews, value);
@@ -787,9 +788,12 @@ export class KitchenMealService {
     return true;
   }
   private eligible(worker: MealWorker, job: JobSpec) {
+    const filler = job.id === "soup-water" || job.id === "water";
     if (worker.role !== "cook") {
       if (mealCrews[this.mode].fleet === "none") return false;
-      if (isSupplyCrew(this.mode) && job.from !== "cooler" && job.from !== "pantry" && job.from !== "sink") return false;
+      const specialist = this.mode === "one-cook-supply-g1" &&
+        (worker.archetype === "g1" && filler || worker.archetype === "optimus" && job.id === "pasta-pass");
+      if (isSupplyCrew(this.mode) && !specialist && job.from !== "cooler" && job.from !== "pantry" && job.from !== "sink") return false;
     }
     const hand = worker.tool === undefined
       ? (worker.id.startsWith("g1-") ? "palm-support" : "pinch")
@@ -798,7 +802,7 @@ export class KitchenMealService {
     // Regrasping the rear bar on the pitched drainboard needs the cook's
     // side reach or the humanoid's articulated fingertip approach over the lip.
     if (job.from === "sink" && job.cargo === "produce") return worker.role === "cook" || worker.role === "humanoid";
-    if (job.id === "soup-water" || job.id === "water") {
+    if (filler) {
       return worker.role === "cook" || (worker.archetype === "g1" && hand === "palm-support");
     }
     if (worker.archetype === "g1" && hand === "palm-support") return false;

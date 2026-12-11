@@ -899,7 +899,7 @@ for (const trip of trips) {
   assert(trip.heldTicks > 30 && trip.travelM > 8, trip.pan + " must cross the room in its carrier's grip");
   const carrier = packet.robots.find(r => r.id === trip.carrier);
   if (mixed && values.job === "pasta-pass") {
-    if (!stockRobots || isSupplyCrew(values.mode)) assert.equal(trip.carrier, hasPrepHandoff(values.mode) ? "chef-line" : "chef-prep");
+    if (!stockRobots || (isSupplyCrew(values.mode) && values.mode !== "one-cook-supply-g1")) assert.equal(trip.carrier, hasPrepHandoff(values.mode) ? "chef-line" : "chef-prep");
     else assert.equal(carrier?.archetype_id, "optimus");
   }
   if (trip.food === "pasta" && carrier?.archetype_id === "optimus") {
@@ -1074,6 +1074,15 @@ if (values.job === "broccoli-finish" || values.complete && values.opening === "s
 }
 if (values.complete) {
   assert(final.finished, "The accepted physical service did not finish before the time limit");
+  if (values.mode === "one-cook-supply-g1" && values.opening === "storage" && values.menu === "minestrone") {
+    const jobsFor = (worker: string) => final.history.filter(entry => entry.worker === worker).map(entry => entry.id);
+    const valves = jobsFor("g1-01");
+    assert.deepEqual(valves.toSorted(), ["soup-water", "water"]);
+    assert(jobsFor("quad-arm-01").includes("base") && jobsFor("optimus-01").includes("produce"));
+    assert(jobsFor("optimus-01").includes("pasta-pass"));
+    for (const job of ["soup-pass", "serve"] as const) assert(jobsFor("chef-prep").includes(job));
+    assert(Math.abs(final.robotOnShiftS - 3 * final.elapsedS) < 1e-4 && Math.abs(final.humanOnShiftS - final.elapsedS) < 1e-5);
+  }
   assert.equal(final.dishes.length, 5);
   assert.deepEqual(final.portions, { soup: 25, pasta: 25, broccoli: values.menu === "minestrone" ? 0 : 25 });
   assert(final.dishes.every((dish) => dish.soupKg > 0 && dish.pastaKg > 0));

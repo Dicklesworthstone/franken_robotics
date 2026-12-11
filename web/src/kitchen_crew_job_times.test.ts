@@ -143,6 +143,10 @@ test("single-cook labor and job times compare with an equally staffed control af
   expect(times.completedShifts(valves)?.mixed.robotOnShiftS).toBe(valves.elapsedS);
   expect(times.mixedLabel(one)).toBe("One cook + G1");
   expect(times.observe(one)?.hybridS).toBe(valves.elapsedS);
+  const three = {...shift("one-cook-supply-g1", 5780), robotOnShiftS: 3 * 5780};
+  expect(times.observe(three)).toEqual({id: "serve", humanS: one.elapsedS, hybridS: three.elapsedS});
+  expect(times.completedShifts(three)?.mixed.robotOnShiftS).toBe(3 * three.elapsedS);
+  expect(times.mixedLabel(one)).toBe("One cook + three robots on supplies, hot pasta and water");
   expect(times.observe(two)?.hybridS).toBe(5774);
   expect(times.observe(supply)?.humanS).toBe(5956);
   expect(times.mixedLabel(one)).toBe("One cook + supply robots");

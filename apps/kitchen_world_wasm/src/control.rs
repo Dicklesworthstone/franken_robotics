@@ -32,7 +32,7 @@ use fs_ga::lie::Se3;
 use fs_ga::{Vec3, Wrench};
 use fs_mbd::articulated::tree_sparse::{TreeBoundary, TreeSparseMatrix, TreeSparsityPattern, crba_into};
 use fs_mbd::articulated::{
-    ArticulatedModel, ArticulatedWorkspace, BaseState, InverseDynamics, Kinematics, PreparedLinkPointMotion,
+    ArticulatedModel, ArticulatedWorkspace, BaseState, InverseDynamics, JointKind, Kinematics, PreparedLinkPointMotion,
     forward_kinematics_into, inverse_dynamics_into,
 };
 use fs_solver::qp::{QpProblem, QpStart, QpStatus, QpWorkspace, solve_qp};
@@ -61,6 +61,12 @@ fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 }
 fn scale(a: [f64; 3], s: f64) -> [f64; 3] {
     [a[0] * s, a[1] * s, a[2] * s]
+}
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 fn mv(m: &M3, v: [f64; 3]) -> [f64; 3] {
     [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]]
@@ -521,6 +527,9 @@ pub struct Controller {
     actuated: Vec<bool>,
     sel: Vec<usize>,
     col: Vec<Option<usize>>,
+    /// Per link: the QP columns of the dofs on its chain to the root, with those dofs, in column order (where its
+    /// Jacobian rows can be nonzero).
+    chain_cols: Vec<Vec<(usize, usize)>>,
     pub feet: Vec<Foot>,
     /// Per dof: its qpos address and position limits, for actuated scalar joints that have them.
     qlim: Vec<Option<(usize, f64, f64)>>,
@@ -537,6 +546,9 @@ pub struct Controller {
     /// Joint name to (qpos address, dof address, lower, upper limit, posture rate rad/s), for
     /// [`Self::set_joint_posture`]. The rate is half the joint's speed limit, at most 2 rad/s.
     joint_index: Vec<(String, usize, usize, f64, f64, f64)>,
+    /// Per link: what its name says about its joint, for the posture task's weights (names never change, so they are
+    /// read once here rather than searched every period).
+    posture_class: Vec<PostureClass>,
     pub mass: f64,
     ground: f64,
     /// Height of the centre of mass above the floor the controller holds now, walking and standing [m]: a humanoid
@@ -602,19 +614,58 @@ fn base_state() -> BaseState {
     BaseState::stationary(Se3::identity())
 }
 
-/// Dense rows of a task: `a · q̈ = b`, weight `w` per row.
+/// What a link's name says about its joint, for the posture task: a leg joint ("hip", "knee", "ankle", "thigh" or
+/// "shank" in its name), the knee (a humanoid's "knee", a quadruped's "shank"), an arm joint ("shoulder", "elbow",
+/// "wrist" or "forearm"), and its side ("left", "right").
+#[derive(Clone, Copy)]
+struct PostureClass {
+    leg: bool,
+    knee: bool,
+    arm: bool,
+    left: bool,
+    right: bool,
+}
+
+impl PostureClass {
+    fn of(name: &str, kind: Kind) -> Self {
+        Self {
+            leg: ["hip", "knee", "ankle", "thigh", "shank"].iter().any(|s| name.contains(s)),
+            knee: match kind {
+                Kind::Biped => name.contains("knee"),
+                Kind::Quadruped => name.contains("shank"),
+            },
+            arm: ["shoulder", "elbow", "wrist", "forearm"].iter().any(|s| name.contains(s)),
+            left: name.contains("left"),
+            right: name.contains("right"),
+        }
+    }
+}
+
+/// Dense rows of a task: `a · q̈ = b`, weight `w` per row, and where each row can be nonzero.
 #[derive(Default)]
 struct Tasks {
     a: Vec<Vec<f64>>,
     b: Vec<f64>,
     w: Vec<f64>,
+    at: Vec<Support>,
 }
 impl Tasks {
-    fn push(&mut self, a: Vec<f64>, b: f64, w: f64) {
+    fn push(&mut self, a: Vec<f64>, b: f64, w: f64, at: Support) {
         self.a.push(a);
         self.b.push(b);
         self.w.push(w);
+        self.at.push(at);
     }
+}
+
+/// The dofs outside which a task row is zero: any (the centre of mass's rows), those of a link's chain to the root
+/// (a Jacobian row of the link: [`Controller::rows_point`], [`Controller::rows_angular`]), or one (a posture or base
+/// hold row). The Hessian is summed over each row's nonzeros, and they are looked for only there.
+#[derive(Clone, Copy)]
+enum Support {
+    Any,
+    Chain(usize),
+    Dof(usize),
 }
 
 /// Memory [`Controller::update`] works in, kept from one control period to the next so that a period, once these have
@@ -659,6 +710,8 @@ struct Scratch {
     /// task layer holds carries; the links whose point motion is prepared, and that motion; contact forces on every
     /// link of the world.
     receipts: Receipts,
+    /// Every link's frame this period, from those poses.
+    frames: Vec<Frame>,
     carried: Vec<bool>,
     want: Vec<bool>,
     motion: Vec<Option<PreparedLinkPointMotion>>,
@@ -684,6 +737,7 @@ impl Scratch {
         self.rows.spare.append(&mut self.tasks.a);
         self.tasks.b.clear();
         self.tasks.w.clear();
+        self.tasks.at.clear();
         self.rows.spare.extend(self.eq_rows.drain(..).map(|(row, _)| row));
         self.rows.spare.extend(self.jc.drain(..).flatten());
     }
@@ -719,12 +773,26 @@ fn copy_into<T: Copy>(buf: &mut Vec<T>, src: &[T]) {
 /// yaw rate (NaN when its yaw is free).
 type SwingTask = (usize, [f64; 3], [f64; 3], [f64; 3], f64, f64);
 
-/// Jacobian rows handed out and taken back, so that a period's rows reuse the last period's memory; and the dofs
-/// [`World::point_jacobian`] and [`World::angular_jacobian`] report touching (the rows here are dense; not read).
+/// Jacobian rows handed out and taken back, so that a period's rows reuse the last period's memory.
 #[derive(Default)]
 struct Rows {
     spare: Vec<Vec<f64>>,
-    touched: Vec<usize>,
+}
+
+/// A link's rotation (row-major) and origin in the world this period: its pose converted once (`rot_of`, `pos_of`).
+/// A pose's conversion composes its motor, and the period's Jacobian rows, world points and orientations would
+/// otherwise convert the same few poses again on every visit, to the same values.
+type Frame = (M3, [f64; 3]);
+
+/// The world's axes: the directions `u` of the three rows [`Controller::rows_point`] and [`Controller::rows_angular`]
+/// give, as the period's callers set them (`u[k] = 1.0` in a vector of zeros).
+const AXES: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// Add a joint's term `w` at dof `d` to each of three rows along its axis.
+fn add_axes(acc: &mut [Vec<f64>; 3], d: usize, w: [f64; 3]) {
+    for (row, u) in acc.iter_mut().zip(AXES) {
+        row[d] += dot(u, w);
+    }
 }
 
 impl Rows {
@@ -786,6 +854,21 @@ impl Controller {
         for (c, &d) in sel.iter().enumerate() {
             col[d] = Some(c);
         }
+        let chain_cols = (0..model.link_count())
+            .map(|li| {
+                let mut cols = Vec::new();
+                let mut cursor = Some(li);
+                while let Some(a) = cursor {
+                    let l = &model.links()[a];
+                    if let Some(d0) = model.dof_adr(a) {
+                        cols.extend((d0..d0 + l.joint().dof_count()).filter_map(|d| col[d].map(|c| (c, d))));
+                    }
+                    cursor = l.parent();
+                }
+                cols.sort_unstable();
+                cols
+            })
+            .collect();
         let (q, v) = world.owner_state(id)?;
         let kin = forward_kinematics_into(&model, base_state(), &q, &v, &mut ws).map_err(err("FK"))?;
         let poses: Vec<Se3> = kin.world_from_link.to_vec();
@@ -1009,6 +1092,7 @@ impl Controller {
         }
         let posture_cmd = vec![None; q.len()];
         let posture_ref = vec![None; q.len()];
+        let posture_class = names.iter().map(|name| PostureClass::of(name, kind)).collect();
         Ok(Self {
             id: id.to_owned(),
             kind,
@@ -1021,6 +1105,7 @@ impl Controller {
             actuated,
             sel,
             col,
+            chain_cols,
             feet,
             qlim,
             hands,
@@ -1030,6 +1115,7 @@ impl Controller {
             posture_cmd,
             posture_ref,
             joint_index,
+            posture_class,
             mass,
             ground,
             zc,
@@ -1198,17 +1284,97 @@ impl Controller {
         Ok(pos_of(&kin.world_from_link[l]))
     }
 
-    fn row_point(&self, rows: &mut Rows, poses: &[Se3], link: usize, p: [f64; 3], u: [f64; 3]) -> Vec<f64> {
-        let mut acc = rows.zeroed(self.nv);
-        rows.touched.clear();
-        World::point_jacobian(&self.model, poses, link, p, u, 1.0, &mut acc, &mut rows.touched);
+    /// The rows `e_k · J(link, p)` along the world's three axes: [`World::point_jacobian`] (scale 1, `u` each axis)
+    /// into three rows of zeros, from the period's frames and from one walk up the chain. Each joint's term (a unit
+    /// vector, or an axis crossed with the lever arm) is computed once and dotted with each axis, so each row receives
+    /// exactly the sums `point_jacobian` would add along its axis, in the same order; and the frames hold exactly what
+    /// it converts each pose to on every visit.
+    fn rows_point(&self, rows: &mut Rows, frames: &[Frame], link: usize, p: [f64; 3]) -> [Vec<f64>; 3] {
+        let mut acc: [Vec<f64>; 3] = core::array::from_fn(|_| rows.zeroed(self.nv));
+        let model = &self.model;
+        let mut cursor = Some(link);
+        while let Some(a) = cursor {
+            let l = &model.links()[a];
+            if let Some(d) = model.dof_adr(a) {
+                let (m, o) = &frames[a];
+                let r = sub(p, *o);
+                let col = |c: usize| [m[c], m[3 + c], m[6 + c]];
+                match l.joint().kind() {
+                    JointKind::Free => {
+                        for c in 0..3 {
+                            let mut e = [0.0; 3];
+                            e[c] = 1.0;
+                            add_axes(&mut acc, d + c, e);
+                            add_axes(&mut acc, d + 3 + c, cross(col(c), r));
+                        }
+                    }
+                    JointKind::Ball => {
+                        for c in 0..3 {
+                            add_axes(&mut acc, d + c, cross(col(c), r));
+                        }
+                    }
+                    JointKind::Revolute => {
+                        let s = l.joint().motion_subspace().angular;
+                        let ax = [
+                            m[0] * s.x + m[1] * s.y + m[2] * s.z,
+                            m[3] * s.x + m[4] * s.y + m[5] * s.z,
+                            m[6] * s.x + m[7] * s.y + m[8] * s.z,
+                        ];
+                        add_axes(&mut acc, d, cross(ax, r));
+                    }
+                    JointKind::Prismatic => {
+                        let s = l.joint().motion_subspace().linear;
+                        let ax = [
+                            m[0] * s.x + m[1] * s.y + m[2] * s.z,
+                            m[3] * s.x + m[4] * s.y + m[5] * s.z,
+                            m[6] * s.x + m[7] * s.y + m[8] * s.z,
+                        ];
+                        add_axes(&mut acc, d, ax);
+                    }
+                    _ => {}
+                }
+            }
+            cursor = l.parent();
+        }
         acc
     }
 
-    fn row_angular(&self, rows: &mut Rows, poses: &[Se3], link: usize, u: [f64; 3]) -> Vec<f64> {
-        let mut acc = rows.zeroed(self.nv);
-        rows.touched.clear();
-        World::angular_jacobian(&self.model, poses, link, u, 1.0, &mut acc, &mut rows.touched);
+    /// The rows `e_k · Jω(link)` along the world's three axes: [`World::angular_jacobian`] (scale 1, `u` each axis),
+    /// from the period's frames and one walk up the chain, as [`Self::rows_point`].
+    fn rows_angular(&self, rows: &mut Rows, frames: &[Frame], link: usize) -> [Vec<f64>; 3] {
+        let mut acc: [Vec<f64>; 3] = core::array::from_fn(|_| rows.zeroed(self.nv));
+        let model = &self.model;
+        let mut cursor = Some(link);
+        while let Some(a) = cursor {
+            let l = &model.links()[a];
+            if let Some(d) = model.dof_adr(a) {
+                let m = &frames[a].0;
+                let col = |c: usize| [m[c], m[3 + c], m[6 + c]];
+                match l.joint().kind() {
+                    JointKind::Free => {
+                        for c in 0..3 {
+                            add_axes(&mut acc, d + 3 + c, col(c));
+                        }
+                    }
+                    JointKind::Ball => {
+                        for c in 0..3 {
+                            add_axes(&mut acc, d + c, col(c));
+                        }
+                    }
+                    JointKind::Revolute => {
+                        let s = l.joint().motion_subspace().angular;
+                        let ax = [
+                            m[0] * s.x + m[1] * s.y + m[2] * s.z,
+                            m[3] * s.x + m[4] * s.y + m[5] * s.z,
+                            m[6] * s.x + m[7] * s.y + m[8] * s.z,
+                        ];
+                        add_axes(&mut acc, d, ax);
+                    }
+                    _ => {}
+                }
+            }
+            cursor = l.parent();
+        }
         acc
     }
 
@@ -1252,19 +1418,18 @@ impl Controller {
                 .map_err(err("RNEA"))?;
             copy_into(&mut sc.h, id.generalized_force);
         }
-        let poses = &sc.receipts.kin.world_from_link;
+        sc.frames.clear();
+        sc.frames.extend(sc.receipts.kin.world_from_link.iter().map(|p| (rot_of(p), pos_of(p))));
+        let frames = &sc.frames;
         let m = &sc.m;
         let h = &mut sc.h;
-        let world_point = |li: usize, p: [f64; 3]| add(pos_of(&poses[li]), mv(&rot_of(&poses[li]), p));
+        let world_point = |li: usize, p: [f64; 3]| add(frames[li].1, mv(&frames[li].0, p));
         // Payloads in hands: their weight acts at the hand.
         for (side, &pm) in self.payload.iter().enumerate() {
             if pm > 0.0 {
                 if let Some(&hl) = self.hands.get(side) {
-                    let p = pos_of(&poses[hl]);
-                    for k in 0..3 {
-                        let mut u = [0.0; 3];
-                        u[k] = 1.0;
-                        let row = self.row_point(&mut sc.rows, poses, hl, p, u);
+                    let p = frames[hl].1;
+                    for (k, row) in self.rows_point(&mut sc.rows, frames, hl, p).into_iter().enumerate() {
                         for d in 0..nv {
                             h[d] -= row[d] * pm * gravity[k];
                         }
@@ -1296,7 +1461,7 @@ impl Controller {
                 }
             }
             if ma > 0.0 {
-                let above = za / ma - pos_of(&poses[0])[2];
+                let above = za / ma - frames[0].1[2];
                 let r0 = *self.arm_rise0.get_or_insert((ma, above));
                 if (r0.0 - ma).abs() > 1e-9 {
                     self.arm_rise0 = Some((ma, above));
@@ -1346,7 +1511,7 @@ impl Controller {
         let vv = |a: Vec3| [a.x, a.y, a.z];
         let bias_lin = |link: usize, p_world: [f64; 3]| -> [f64; 3] {
             // The point in link coordinates.
-            let local = mv(&tr(&rot_of(&poses[link])), sub(p_world, pos_of(&poses[link])));
+            let local = mv(&tr(&frames[link].0), sub(p_world, frames[link].1));
             motion[link]
                 .and_then(|m| m.point_motion(Vec3::new(local[0], local[1], local[2])).ok())
                 .map_or([0.0; 3], |m| vv(m.point_acceleration_world))
@@ -1364,8 +1529,8 @@ impl Controller {
         sc.foot_fz.clear();
         sc.foot_fz.extend(self.feet.iter().map(|f| forces[range.start + f.link][2]));
         let foot_fz = &sc.foot_fz;
-        let base_rot = rot_of(&poses[0]);
-        let base_pos = pos_of(&poses[0]);
+        let base_rot = frames[0].0;
+        let base_pos = frames[0].1;
         let base_yaw = yaw_of(&base_rot);
         let heading = rz(base_yaw);
         let moving = self.cmd.iter().any(|c| c.abs() > 1e-6);
@@ -1383,12 +1548,9 @@ impl Controller {
                 if pm <= 0.0 {
                     continue;
                 }
-                let ph = pos_of(&poses[hl]);
+                let ph = frames[hl].1;
                 c = add(c, scale(ph, pm));
-                for (k, jk) in jcom.iter_mut().enumerate() {
-                    let mut u = [0.0; 3];
-                    u[k] = 1.0;
-                    let row = self.row_point(&mut sc.rows, poses, hl, ph, u);
+                for (jk, row) in jcom.iter_mut().zip(self.rows_point(&mut sc.rows, frames, hl, ph)) {
                     for d in 0..nv {
                         jk[d] += pm * row[d];
                     }
@@ -1435,7 +1597,7 @@ impl Controller {
         let feet_centers = &sc.feet_centers;
         let foot_yaw = |i: usize| -> f64 {
             let f = &self.feet[i];
-            f.yaw0 + yaw_of(&mm(&rot_of(&poses[f.link]), &tr(&f.rot0)))
+            f.yaw0 + yaw_of(&mm(&frames[f.link].0, &tr(&f.rot0)))
         };
         // Fixed while the robot has a place to stand: taken as it changed (the fallback follows the centre of mass
         // between crawls), it moved the arm-dog's footholds after each crawl, and it crawled at its dock for 30 s.
@@ -2443,7 +2605,7 @@ impl Controller {
             for &d in commanded {
                 row[d] = 0.0;
             }
-            tasks.push(row, com_acc[k] - jdot_com[k], 100.0);
+            tasks.push(row, com_acc[k] - jdot_com[k], 100.0, Support::Any);
         }
         self.telemetry.com_jdot_v = jdot_com;
         // A humanoid standing on both feet while an arm works holds its pelvis (where, above). The
@@ -2459,7 +2621,7 @@ impl Controller {
             for k in (0..3).filter(|&k| hold[k].is_finite()) {
                 let mut row = sc.rows.zeroed(nv);
                 row[k] = 1.0;
-                tasks.push(row, 400.0 * (hold[k] - base_pos[k]) - 40.0 * v[k], 1000.0);
+                tasks.push(row, 400.0 * (hold[k] - base_pos[k]) - 40.0 * v[k], 1000.0, Support::Dof(k));
             }
         }
         // Base orientation: upright as when made, yaw following the command.
@@ -2468,8 +2630,8 @@ impl Controller {
         }
         if self.kind == Kind::Biped {
             // Heading between the feet's.
-            let fy0 = yaw_of(&mm(&rot_of(&poses[self.feet[0].link]), &tr(&self.feet[0].rot0))) + self.feet[0].yaw0;
-            let fy1 = yaw_of(&mm(&rot_of(&poses[self.feet[1].link]), &tr(&self.feet[1].rot0))) + self.feet[1].yaw0;
+            let fy0 = yaw_of(&mm(&frames[self.feet[0].link].0, &tr(&self.feet[0].rot0))) + self.feet[0].yaw0;
+            let fy1 = yaw_of(&mm(&frames[self.feet[1].link].0, &tr(&self.feet[1].rot0))) + self.feet[1].yaw0;
             let mid = fy0 + 0.5 * wrap(fy1 - fy0);
             self.yaw_ref = mid + wrap(self.yaw_ref - mid).clamp(-0.25, 0.25);
         }
@@ -2489,24 +2651,18 @@ impl Controller {
         }
         let r_des = mm(&rz(self.yaw_ref), &self.base_tilt0);
         let e_r = rotvec(&mm(&r_des, &tr(&base_rot)));
-        let w_base: [f64; 3] = core::array::from_fn(|k| {
-            let mut u = [0.0; 3];
-            u[k] = 1.0;
-            let row = self.row_angular(&mut sc.rows, poses, 0, u);
-            let w = jv(&row);
-            sc.rows.give(row);
-            w
-        });
+        // The base's angular rows give its angular velocity and are its orientation task's rows.
+        let base_rows = self.rows_angular(&mut sc.rows, frames, 0);
+        let w_base: [f64; 3] = core::array::from_fn(|k| jv(&base_rows[k]));
         // While an arm works with the body held (above), its orientation is held as firmly: the arm-dog's arm swinging
         // out to the stock base turned its body 31 mrad, and turned back the body swept the arm 13 mm into the pot.
         let (kr, dr, wr) = if pelvis_hold.is_some() { (400.0, 40.0, 1000.0) } else { (120.0, 22.0, 40.0) };
-        for k in 0..3 {
-            let mut u = [0.0; 3];
-            u[k] = 1.0;
+        let ba = bias_ang(0);
+        for (k, row) in base_rows.into_iter().enumerate() {
             // A held turn (above) holds the yaw rate too: asked for the command's rate against a held heading, the body
             // settled some 0.09 rad ahead of it.
             let wdes = if k == 2 && !turn_held { self.cmd[2] } else { 0.0 };
-            tasks.push(self.row_angular(&mut sc.rows, poses, 0, u), kr * e_r[k] + dr * (wdes - w_base[k]) - bias_ang(0)[k], wr);
+            tasks.push(row, kr * e_r[k] + dr * (wdes - w_base[k]) - ba[k], wr, Support::Chain(0));
         }
         // Stance feet held still: hard rows `J_foot q̈ = −k v_foot` (`J̇ v` neglected at walking speeds), one set per foot
         // (sole centre and rotation for a humanoid, the point for a quadruped), so no row depends on another.
@@ -2522,37 +2678,31 @@ impl Controller {
             let pw = world_point(f.link, f.center);
             let bl = bias_lin(f.link, pw);
             let ba = bias_ang(f.link);
-            for k in 0..3 {
-                let mut u = [0.0; 3];
-                u[k] = 1.0;
-                let row = self.row_point(&mut sc.rows, poses, f.link, pw, u);
+            for (k, row) in self.rows_point(&mut sc.rows, frames, f.link, pw).into_iter().enumerate() {
                 let vel = jv(&row);
                 let press = if k == 2 && unloaded { if touching { -2.0 } else { -3.0 } } else { 0.0 };
                 let b = (-10.0 * vel).clamp(-5.0, 5.0) + press - bl[k];
                 if touching {
                     eq_rows.push((row, b));
                 } else {
-                    tasks.push(row, b, 200.0);
+                    tasks.push(row, b, 200.0, Support::Chain(f.link));
                 }
             }
             if self.kind == Kind::Biped {
                 // A planted sole is turned flat (its tilt from the pose it was made in, yaw kept), so it rests on all
                 // its corners rather than rolling on an edge.
-                let r = rot_of(&poses[f.link]);
+                let r = frames[f.link].0;
                 let rel = mm(&r, &tr(&f.rot0));
                 let flat = mm(&rz(yaw_of(&rel)), &f.rot0);
                 let tilt = rotvec(&mm(&flat, &tr(&r)));
-                for k in 0..3 {
-                    let mut u = [0.0; 3];
-                    u[k] = 1.0;
-                    let row = self.row_angular(&mut sc.rows, poses, f.link, u);
+                for (k, row) in self.rows_angular(&mut sc.rows, frames, f.link).into_iter().enumerate() {
                     let w = jv(&row);
                     let level = if k < 2 { (30.0 * tilt[k]).clamp(-10.0, 10.0) } else { 0.0 };
                     let b = (-10.0 * w).clamp(-20.0, 20.0) + level - ba[k];
                     if touching {
                         eq_rows.push((row, b));
                     } else {
-                        tasks.push(row, b, 40.0);
+                        tasks.push(row, b, 40.0, Support::Chain(f.link));
                     }
                 }
             }
@@ -2562,23 +2712,18 @@ impl Controller {
             let f = &self.feet[fi];
             let pw = world_point(f.link, f.center);
             let bl = bias_lin(f.link, pw);
-            for k in 0..3 {
-                let mut u = [0.0; 3];
-                u[k] = 1.0;
-                let row = self.row_point(&mut sc.rows, poses, f.link, pw, u);
+            for (k, row) in self.rows_point(&mut sc.rows, frames, f.link, pw).into_iter().enumerate() {
                 let vel = jv(&row);
-                tasks.push(row, pdd[k] + 250.0 * (p[k] - pw[k]) + 32.0 * (pd[k] - vel) - bl[k], 100.0);
+                tasks.push(row, pdd[k] + 250.0 * (p[k] - pw[k]) + 32.0 * (pd[k] - vel) - bl[k], 100.0, Support::Chain(f.link));
             }
             if yaw.is_finite() {
                 let rd = mm(&rz(yaw - f.yaw0), &f.rot0);
-                let e = rotvec(&mm(&rd, &tr(&rot_of(&poses[f.link]))));
-                for k in 0..3 {
-                    let mut u = [0.0; 3];
-                    u[k] = 1.0;
-                    let row = self.row_angular(&mut sc.rows, poses, f.link, u);
+                let e = rotvec(&mm(&rd, &tr(&frames[f.link].0)));
+                let ba = bias_ang(f.link);
+                for (k, row) in self.rows_angular(&mut sc.rows, frames, f.link).into_iter().enumerate() {
                     let w = jv(&row);
                     let wd = if k == 2 { yawd } else { 0.0 };
-                    tasks.push(row, 150.0 * e[k] + 25.0 * (wd - w) - bias_ang(f.link)[k], 40.0);
+                    tasks.push(row, 150.0 * e[k] + 25.0 * (wd - w) - ba[k], 40.0, Support::Chain(f.link));
                 }
             }
         }
@@ -2593,22 +2738,17 @@ impl Controller {
             } else {
                 (t.p, t.r)
             };
-            let pw = pos_of(&poses[hl]);
+            let pw = frames[hl].1;
             let bl = bias_lin(hl, pw);
-            for k in 0..3 {
-                let mut u = [0.0; 3];
-                u[k] = 1.0;
-                let row = self.row_point(&mut sc.rows, poses, hl, pw, u);
+            for (k, row) in self.rows_point(&mut sc.rows, frames, hl, pw).into_iter().enumerate() {
                 let vel = jv(&row);
-                tasks.push(row, 250.0 * (pt[k] - pw[k]) - 32.0 * vel - bl[k], 30.0);
+                tasks.push(row, 250.0 * (pt[k] - pw[k]) - 32.0 * vel - bl[k], 30.0, Support::Chain(hl));
             }
-            let e = rotvec(&mm(&rt, &tr(&rot_of(&poses[hl]))));
-            for k in 0..3 {
-                let mut u = [0.0; 3];
-                u[k] = 1.0;
-                let row = self.row_angular(&mut sc.rows, poses, hl, u);
+            let e = rotvec(&mm(&rt, &tr(&frames[hl].0)));
+            let ba = bias_ang(hl);
+            for (k, row) in self.rows_angular(&mut sc.rows, frames, hl).into_iter().enumerate() {
                 let w = jv(&row);
-                tasks.push(row, 60.0 * e[k] - 15.0 * w - bias_ang(hl)[k], 3.0);
+                tasks.push(row, 60.0 * e[k] - 15.0 * w - ba[k], 3.0, Support::Chain(hl));
             }
         }
         // Posture: every joint toward its nominal angle (weaker on the legs, which the tasks above move).
@@ -2618,20 +2758,18 @@ impl Controller {
             if self.col[d].is_none() {
                 continue;
             }
-            let name = l.name();
-            let leg = ["hip", "knee", "ankle", "thigh", "shank"].iter().any(|s| name.contains(s));
-            let knee = match self.kind {
-                Kind::Biped => name.contains("knee"),
-                Kind::Quadruped => name.contains("shank"),
-            };
+            let PostureClass { leg, knee, arm, left, right } = self.posture_class[li];
             let arm_driven = self.hands.iter().enumerate().any(|(side, _)| {
                 hand_active.get(side).copied().unwrap_or(false)
-                    && ["shoulder", "elbow", "wrist", "forearm"].iter().any(|s| name.contains(s))
-                    && (self.kind == Kind::Quadruped || name.contains(if side == 0 { "left" } else { "right" }))
+                    && arm
+                    && (self.kind == Kind::Quadruped || if side == 0 { left } else { right })
             });
             let mut row = sc.rows.zeroed(nv);
             row[d] = 1.0;
-            if let (Some(target), Some(&(.., rate))) = (self.posture_cmd[qa], self.joint_index.iter().find(|j| j.1 == qa)) {
+            // (The joint's posture rate is looked up only for a commanded joint.)
+            if let Some(target) = self.posture_cmd[qa]
+                && let Some(&(.., rate)) = self.joint_index.iter().find(|j| j.1 == qa)
+            {
                 // A commanded arm joint: its reference moves toward the command at the posture rate, and the joint
                 // tracks the reference stiffly (about 7 Hz, near-critically damped) with its rate fed forward. The
                 // arm-dog walking moves its arm more gently: re-posed 0.2 rad at a time as it trotted with the stock
@@ -2641,12 +2779,12 @@ impl Controller {
                 let step = (target - *r).clamp(-rate * dt, rate * dt);
                 *r += step;
                 let r = *r;
-                tasks.push(row, 2000.0 * (r - q[qa]) + 80.0 * (step / dt - v[d]), 20.0);
+                tasks.push(row, 2000.0 * (r - q[qa]) + 80.0 * (step / dt - v[d]), 20.0, Support::Dof(d));
                 continue;
             }
             self.posture_ref[qa] = None;
             let w = if arm_driven { 0.05 } else if knee { 0.5 } else if leg { 0.02 } else { 2.0 };
-            tasks.push(row, 40.0 * (self.q_nom[qa] - q[qa]) - 12.0 * v[d], w);
+            tasks.push(row, 40.0 * (self.q_nom[qa] - q[qa]) - 12.0 * v[d], w, Support::Dof(d));
         }
 
         // ---- QP ----
@@ -2659,16 +2797,35 @@ impl Controller {
         let n_act = self.sel.iter().filter(|&&d| d >= 6).count();
         let n_eq = eq_rows.len();
         let rows_m = 6 + n_act + n_eq + 4 * nc;
-        let hess = refill(&mut sc.hess, 0.0, n * n);
-        let lin = refill(&mut sc.lin, 0.0, n);
+        // (Summed through slices: indexed through the buffers' `Vec`s, every element's add reloaded the buffer's
+        // address and length. `w · aᵢ` is the left product of both `w · aᵢ · b` and `w · aᵢ · aⱼ`.)
+        let hess: &mut [f64] = refill(&mut sc.hess, 0.0, n * n);
+        let lin: &mut [f64] = refill(&mut sc.lin, 0.0, n);
         let nz = &mut sc.nz;
-        for ((a, &b), &w) in tasks.a.iter().zip(&tasks.b).zip(&tasks.w) {
+        for (((a, &b), &w), &at) in tasks.a.iter().zip(&tasks.b).zip(&tasks.w).zip(&tasks.at) {
+            // The row's nonzero QP columns, in column order: a row is zero outside its support, so the support's
+            // columns give the same list a scan of every column would.
             nz.clear();
-            nz.extend(self.sel.iter().enumerate().filter(|&(_, &d)| a[d] != 0.0).map(|(c, &d)| (c, a[d])));
+            let mut take = |c: usize, d: usize| {
+                if a[d] != 0.0 {
+                    nz.push((c, a[d]));
+                }
+            };
+            match at {
+                Support::Any => self.sel.iter().enumerate().for_each(|(c, &d)| take(c, d)),
+                Support::Chain(link) => self.chain_cols[link].iter().for_each(|&(c, d)| take(c, d)),
+                Support::Dof(d) => {
+                    if let Some(c) = self.col[d] {
+                        take(c, d);
+                    }
+                }
+            }
             for &(ci, ai) in nz.iter() {
-                lin[ci] -= w * ai * b;
+                let wa = w * ai;
+                lin[ci] -= wa * b;
+                let hrow = &mut hess[ci * n..(ci + 1) * n];
                 for &(cj, aj) in nz.iter() {
-                    hess[ci * n + cj] += w * ai * aj;
+                    hrow[cj] += wa * aj;
                 }
             }
         }
@@ -2685,14 +2842,7 @@ impl Controller {
         // Contact Jacobians (world axes), nv each.
         let jc = &mut sc.jc;
         let rows = &mut sc.rows;
-        jc.extend(contact_links.iter().map(|&(link, p)| {
-            let pw = world_point(link, p);
-            core::array::from_fn(|k| {
-                let mut u = [0.0; 3];
-                u[k] = 1.0;
-                self.row_point(rows, poses, link, pw, u)
-            })
-        }));
+        jc.extend(contact_links.iter().map(|&(link, p)| self.rows_point(rows, frames, link, world_point(link, p))));
         let a_rows = refill(&mut sc.a_rows, 0.0, rows_m * n);
         let lo = refill(&mut sc.lo, f64::NEG_INFINITY, rows_m);
         let hi = refill(&mut sc.hi, f64::INFINITY, rows_m);
@@ -2704,13 +2854,17 @@ impl Controller {
             }
         }
         // Base dynamics rows (equalities), then torque rows.
+        // (Rows are written through slices of the row and of `M`'s row: indexed whole, every element paid for its
+        // address arithmetic and two bounds checks.)
         let fill_dyn = |row: usize, d: usize, a_rows: &mut [f64]| {
-            for (c, &dj) in self.sel.iter().enumerate() {
-                a_rows[row * n + c] = m[d * nv + dj];
+            let (accel, forces) = a_rows[row * n..(row + 1) * n].split_at_mut(ns);
+            let m_d = &m[d * nv..(d + 1) * nv];
+            for (a, &dj) in accel.iter_mut().zip(&self.sel) {
+                *a = m_d[dj];
             }
-            for (k, jk) in jc.iter().enumerate() {
+            for (f, jk) in forces.as_chunks_mut::<3>().0.iter_mut().zip(jc.iter()) {
                 for axis in 0..3 {
-                    a_rows[row * n + ns + 3 * k + axis] = -jk[axis][d] * fs;
+                    f[axis] = -jk[axis][d] * fs;
                 }
             }
         };
@@ -2726,8 +2880,8 @@ impl Controller {
         }
         let mut r = 6 + n_act;
         for (row, b) in eq_rows.iter() {
-            for (c, &d) in self.sel.iter().enumerate() {
-                a_rows[r * n + c] = row[d];
+            for (a, &d) in a_rows[r * n..r * n + ns].iter_mut().zip(&self.sel) {
+                *a = row[d];
             }
             lo[r] = *b;
             hi[r] = *b;
@@ -2803,12 +2957,13 @@ impl Controller {
                 core::array::from_fn(|k| (0..nc).map(|i| x[ns + 3 * i + k]).sum::<f64>() * fs);
             for &(_, d) in torque_rows.iter() {
                 let mut t = h[d];
-                for (c, &dj) in self.sel.iter().enumerate() {
-                    t += m[d * nv + dj] * x[c];
+                let m_d = &m[d * nv..(d + 1) * nv];
+                for (&dj, &xc) in self.sel.iter().zip(&x[..ns]) {
+                    t += m_d[dj] * xc;
                 }
-                for (k, jk) in jc.iter().enumerate() {
+                for (jk, f) in jc.iter().zip(x[ns..].as_chunks::<3>().0) {
                     for axis in 0..3 {
-                        t -= jk[axis][d] * x[ns + 3 * k + axis] * fs;
+                        t -= jk[axis][d] * f[axis] * fs;
                     }
                 }
                 tau[d] = t.clamp(-self.effort[d], self.effort[d]);

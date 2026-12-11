@@ -87,6 +87,7 @@ const requestedRobot = query.get('robot');
 const launchRobot = ARCHETYPE_LIST.find(spec => spec.id === requestedRobot);
 const menuSelect = $('meal-menu') as HTMLSelectElement;
 const crewSelect = $('meal-crew') as HTMLSelectElement;
+const openingSelect = $('meal-opening') as HTMLSelectElement;
 function selectedMealMenu(value: string | null = menuSelect.value) {
   return value === 'soup-and-broccoli' ? 'soup-and-broccoli' : 'minestrone';
 }
@@ -343,7 +344,7 @@ async function sendCommand(payload: Record<string, unknown>) {
     }
   } else if (payload.cmd === 'reset') {
     if (controller.preset === 'service' && meal) {
-      meal.start(mealCrew(crewSelect.value), selectedMealMenu());
+      meal.start(mealCrew(crewSelect.value), selectedMealMenu(), openingSelect.value === 'pass' ? 'pass' : 'storage');
     } else {
       controller.reset();
       selectLaunchRobot();

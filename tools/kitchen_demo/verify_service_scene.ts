@@ -884,7 +884,7 @@ try {
     assert.deepEqual(errors, []);
   }
   if (servedMenu !== null || requestedRobot || values.mode === "human" || values.opening === "pass") {
-    const reset = await page.locator("#reset-sim").evaluate((button: HTMLButtonElement) => {
+    const resetShift = () => page.locator("#reset-sim").evaluate((button: HTMLButtonElement) => {
       button.click();
       const s = (window as any).__KITCHEN_DEMO__.getStats();
       const controls = ["meal-menu", "meal-crew", "meal-opening"].map(id =>
@@ -892,8 +892,11 @@ try {
       return {menu: s.meal.menu, seconds: s.meal.elapsedS, mode: s.meal.mode, opening: s.meal.startAt,
         controls, roster: s.robotArchetypes, focal: s.focalRobot};
     });
-    assert.deepEqual(reset, {menu, seconds: 0, mode: "hybrid", opening: "storage",
-      controls: [menu, "hybrid", "storage"], roster: hybridArchetypes, focal: first.focalRobot});
+    for (const opening of [values.opening, values.opening === "pass" ? "storage" : "pass"]) {
+      await page.locator("#meal-opening").selectOption(opening);
+      assert.deepEqual(await resetShift(), {menu, seconds: 0, mode: "hybrid", opening,
+        controls: [menu, "hybrid", opening], roster: hybridArchetypes, focal: first.focalRobot});
+    }
   }
 } finally {
   await browser.close();

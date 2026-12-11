@@ -4,12 +4,15 @@ import type {StaffFrame} from './kitchen_staff';
 import {BADAS_STEPS, BADAS_STEP_S, SafetyTrack, sampleFromWorld, type FloorBox, type FloorDisc, type SafetyLabel, type SafetySample} from './safety_labels';
 import {FRAME_PERIOD_S, OPTICAL_STEP_S} from './weighted_camera';
 import {WORLD_SUBSTEP_S, type WorldFleet, type WorldRobotReading} from './world_fleet';
+import {WORLD_CLOCK, worldElapsed} from './world_clock';
 
 interface Exposure {
   robot_id: string; generation: number; exposure_tick: number; capture_time_s: number;
   x_m: number; y_m: number; yaw_rad: number;
 }
-export type EyeSafetyLabel = SafetyLabel & {
+type Clock = {world_clock?: typeof WORLD_CLOCK};
+type EyeSample = SafetySample & Clock;
+export type EyeSafetyLabel = SafetyLabel & Clock & {
   robot_id: string; generation: number; exposure_tick: number; world_build: number;
   capture_time_s: number; through_tick: number; through_s: number; through_world_s: number; reading_dt_s: number;
 };
@@ -19,7 +22,7 @@ const horizon = BADAS_STEPS * BADAS_STEP_S;
 export class EyeSafetyHistory<F extends Exposure> {
   private track = new SafetyTrack();
   private pending: {frame: F; worldS: number}[] = [];
-  private last?: {tick: number; cameraS: number; generation: number; build: number; sample: SafetySample; worldDt?: number};
+  private last?: {tick: number; cameraS: number; generation: number; build: number; sample: EyeSample; worldDt?: number};
 
   constructor(readonly robot: string) {}
 
@@ -39,13 +42,16 @@ export class EyeSafetyHistory<F extends Exposure> {
     this.pending.push({frame, worldS: at.sample.t});
   }
 
-  observe(tick: number, cameraS: number, generation: number, build: number, sample: SafetySample, emit: (frame: F, label: EyeSafetyLabel) => void) {
+  observe(tick: number, cameraS: number, generation: number, build: number, sample: EyeSample, emit: (frame: F, label: EyeSafetyLabel) => void) {
     const last = this.last;
     const worldDt = last ? sample.t - last.sample.t : undefined;
     if (last && (generation !== last.generation || build !== last.build || tick !== last.tick + 1 ||
         Math.abs(cameraS - last.cameraS - OPTICAL_STEP_S) > 1e-9 ||
-        Math.abs(worldDt! - OPTICAL_STEP_S) > WORLD_SUBSTEP_S / 2 + 1e-9 ||
-        (last.worldDt !== undefined && Math.abs(worldDt! - last.worldDt) > 1e-9))) this.reset();
+        last.sample.world_clock !== sample.world_clock ||
+        (sample.world_clock === WORLD_CLOCK
+          ? Math.abs(worldDt! - worldElapsed(last.cameraS, cameraS)) > 1e-9
+          : Math.abs(worldDt! - OPTICAL_STEP_S) > WORLD_SUBSTEP_S / 2 + 1e-9 ||
+            (last.worldDt !== undefined && Math.abs(worldDt! - last.worldDt) > 1e-9)))) this.reset();
     this.last = {tick, cameraS, generation, build, sample, worldDt: this.last ? worldDt : undefined};
     this.track.push(sample);
     while (this.pending.length && this.pending[0]!.worldS + horizon <= sample.t + 1e-9) {
@@ -80,7 +86,8 @@ export function eyeWorldSample(packet: FleetPacket, world: WorldFleet, selected:
   for (const person of staff) {
     const {x, y} = person.root, old = previousStaff.get(person.staff_id);
     previousStaff.set(person.staff_id, [x, y, worldS]);
-    if (!old || Math.abs(worldS - old[2] - OPTICAL_STEP_S) > WORLD_SUBSTEP_S / 2 + 1e-9) { staffReady = false; continue; }
+    const expected = worldElapsed(packet.sim_time_s - OPTICAL_STEP_S, packet.sim_time_s);
+    if (!old || Math.abs(worldS - old[2] - expected) > 1e-9) { staffReady = false; continue; }
     // Enclose the horizontal projection of the accepted human capsules in a disc at the root.
     let r = 0;
     for (const volume of person.volumes) for (const p of [volume.p0, volume.p1]) {
@@ -99,5 +106,5 @@ export function eyeWorldSample(packet: FleetPacket, world: WorldFleet, selected:
   }));
   boxes.push({id: 'wall-south', min: [0, 0], max: [w, 0]}, {id: 'wall-north', min: [0, d], max: [w, d]},
     {id: 'wall-west', min: [0, 0], max: [0, d]}, {id: 'wall-east', min: [w, 0], max: [w, d]});
-  return sampleFromWorld(worldS, selected, readings, id => radii.get(id)!, boxes, discs);
+  return {...sampleFromWorld(worldS, selected, readings, id => radii.get(id)!, boxes, discs), world_clock: WORLD_CLOCK};
 }

@@ -58,6 +58,35 @@ function futureTrajectory(origin, frames) {
   });
 }
 
+// Match web/src/kitchen/world_clock.ts. The native origin includes settling
+// and can change on rebuild, so compare elapsed times within one build.
+function worldBoundary(s) {
+  return Math.floor((s + 1e-10) * 250 + .5) / 250;
+}
+
+function completeWorldClock(s) {
+  const ticks = s.through_tick - s.exposure_tick, elapsed = s.through_world_s - s.t;
+  if (s.t < 0 || ticks <= 0 || Math.abs(s.through_s - s.capture_time_s - ticks / 32) > 1e-9 ||
+      elapsed < 6.4 - 1e-9 || elapsed >= 6.4 + s.reading_dt_s - 1e-9) return false;
+  if (s.world_clock === undefined) {
+    return Math.abs(s.reading_dt_s - 1/32) <= .002000001 && Math.abs(elapsed - ticks*s.reading_dt_s) <= 1e-7;
+  }
+  const end = worldBoundary(s.through_s);
+  return s.world_clock === 'rounded-4ms' &&
+    Math.abs(end - worldBoundary(s.through_s - 1/32) - s.reading_dt_s) <= 1e-9 &&
+    Math.abs(end - worldBoundary(s.capture_time_s) - elapsed) <= 1e-7;
+}
+
+function consecutiveWorldClock(last, now) {
+  if (now.world_clock !== last.world_clock) return false;
+  if (now.world_clock === undefined) {
+    return Math.abs(now.reading_dt_s - last.reading_dt_s) <= 1e-9 &&
+      Math.abs(now.t - last.t - 4 * now.reading_dt_s) <= 1e-7;
+  }
+  const elapsed = worldBoundary(now.capture_time_s) - worldBoundary(last.capture_time_s);
+  return Math.abs(now.t - last.t - elapsed) <= 1e-7;
+}
+
 export class EyeTrajectoryWindows {
   constructor(futureFrames = 8, calibrated = false, worldSafety = false) {
     this.futureFrames = positiveInteger(futureFrames, 'future frames', 128);
@@ -95,11 +124,8 @@ export class EyeTrajectoryWindows {
           !['cad-twins', 'fixture-boxes'].includes(s.fixture_geometry) ||
           s.capture_time_s !== f.capture_time_s || s.x !== f.x_m || s.y !== f.y_m || Math.abs(s.yaw - f.yaw_rad) > 1e-9 ||
           !Number.isSafeInteger(s.world_build) || s.world_build < 1 || !Number.isSafeInteger(s.through_tick) ||
-          Math.abs(s.reading_dt_s - 1 / 32) > .002000001 || s.through_tick <= f.exposure_tick ||
-          s.through_world_s - s.t < 6.4 - 1e-9 || s.through_world_s - s.t >= 6.4 + s.reading_dt_s - 1e-9 ||
-          Math.abs(s.through_world_s - s.t - (s.through_tick - f.exposure_tick) * s.reading_dt_s) > 1e-7 ||
-          Math.abs(s.through_s - s.capture_time_s - (s.through_tick - f.exposure_tick) / 32) > 1e-9 ||
           ![s.t, s.yaw, s.through_s, s.through_world_s, s.reading_dt_s, s.contact_n, s.clearance_m, s.vx, s.vy, s.wz].every(Number.isFinite) ||
+          !completeWorldClock(s) ||
           (!odometry && Math.abs(f.sensor_speed_mps - Math.hypot(s.vx, s.vy)) > 1e-6) ||
           !Array.isArray(s.future) || s.future.length !== 64 || !s.future.every(p => finiteVector(p, 3))) {
         throw new Error('--world-safety requires a supported synchronous world robot and a complete matching 6.4-second safety horizon');
@@ -125,7 +151,7 @@ export class EyeTrajectoryWindows {
     if (this.worldSafety) {
       const now = f.world_safety, last = stream.world;
       if (!last || now.world_build !== last.world_build || now.fixture_geometry !== last.fixture_geometry ||
-          Math.abs(now.reading_dt_s - last.reading_dt_s) > 1e-9 || Math.abs(now.t - last.t - 4 * now.reading_dt_s) > 1e-7) stream.frames = [];
+          !consecutiveWorldClock(last, now)) stream.frames = [];
       stream.world = now;
     }
     stream.source = source;

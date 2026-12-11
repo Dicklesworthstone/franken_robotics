@@ -246,6 +246,35 @@ test('world training accepts only a matching original RGB sample with a complete
   assert.equal(measured.input.frames[0].exposure_tick, 64);
   assert.equal(measured.input.frames[15].sensor_speed_mps, .4);
   assert.equal(measured.source.speed_noise_std_mps, .15);
+  // A 32 Hz step consumes seven or eight whole solver periods. The
+  // horizon ends on tick +205. Generate the fixture in integer units.
+  function synced(i) {
+    const at = (tick) => .5 + Math.floor((125*tick+8)/16) / 250;
+    const tick = i*4, end = tick+205;
+    return world(i, {world_clock:'rounded-4ms', t:at(tick), through_tick:end, through_s:end/32,
+      through_world_s:at(end), reading_dt_s:at(end)-at(end-1)});
+  }
+  for (const bad of [{world_clock:'other'}, {world_clock:null}, {through_tick:204},
+    {through_world_s:6.904}, {reading_dt_s:.028}]) {
+    const row = synced(0);
+    Object.assign(row.world_safety,bad);
+    assert.throws(() => new EyeTrajectoryWindows(1,false,true).add(row), /world-safety/);
+  }
+  for (const change of ['missing step', 'clock switch']) {
+    const buffer = new EyeTrajectoryWindows(1,false,true);
+    let complete;
+    for (let i=0; i<=24; i++) {
+      const f = change === 'clock switch' && i < 8 ? world(i) : synced(i);
+      if (change === 'missing step' && i >= 8) {
+        f.world_safety.t -= .004;
+        f.world_safety.through_world_s -= .004;
+      }
+      complete = buffer.add(f);
+      if (i < 24) assert.equal(complete, undefined);
+    }
+    assert.equal(complete.input.frames[0].exposure_tick, 32);
+    assert.equal(complete.world_safety.frames[0].world_clock, 'rounded-4ms');
+  }
   for (const change of ['world clock', 'fixture geometry', 'world build']) {
     const reset = new EyeTrajectoryWindows(1, false, true);
     let restarted;

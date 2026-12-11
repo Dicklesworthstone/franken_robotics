@@ -30,6 +30,7 @@ import { driveStance, nominalLegAngles, type LegAngles, type LegContactRelief, t
 import { coldRoomWalls } from "./cold_room_walls";
 import { quadArmLinkAngle } from "../figures/quad-arm";
 import type { WorldPhysics } from "./world_fleet";
+import { worldElapsed } from "./world_clock";
 import { dockedChassisFootprint } from "./meal_navigation";
 import {floorRectGap, type FloorRect} from "./patrol_footprint";
 import {PATROL_FAMILY, patrolRobot, type PatrolWorld} from "./patrol_world_family";
@@ -2709,7 +2710,9 @@ export class CommissaryFleetController {
       fleet.posture(robot.id, this.worldArmPosture(robot, fleet, dock, setOff));
       fleet.payload(robot.id, robot.payload?.mass_kg ?? 0, robot.payload?.offset_body_m[1] ?? 0);
     }
-    fleet.step(dt);
+    // Send the same whole control periods to the page and worker. Rounding
+    // each camera tick in isolation gained 24 ms per second at 32 Hz.
+    fleet.step(worldElapsed(this.sim_time_s - dt, this.sim_time_s));
     const moved = new Set<string>();
     for (const robot of this.robots) {
       const r = fleet.read(robot.id);

@@ -7,7 +7,7 @@ import {optimus, OPTIMUS_GAIT} from "./figures/optimus";
 import {addPack, solid} from "./figures/three-kit";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
-import {BUILTIN_COMMISSARY, CommissaryFleetController, type RobotPacket} from "./kitchen/lie_fleet";
+import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type RobotPacket} from "./kitchen/lie_fleet";
 import {ARCHETYPE_CATALOG, gaitGroundRate, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
 import {SOLE_FLOOR_MARGIN_M, type FootContact} from "./kitchen/sole_contact";
 import {articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap,
@@ -507,6 +507,115 @@ test("G1 clears the pelvis motor cover while turning away from the stockpot", ()
   expect(stopped.contacts.some(c => [c.a,c.b].some(s => s.link === "left.hip.roll") &&
     [c.a,c.b].some(s => s.link === "base"))).toBe(true);
   rig.dispose();
+});
+
+test.each([30, 32])("G1 clears its captured soup-water yield hip-cover contact and walks to the goal at %i Hz (frob-p3gch)", hz => {
+  // Verbatim trained-final/browser.log tick 6568 captured G1 state on soup-water yield:
+  // left.hip.roll solid 0 met base solid 0 at gap +2.185 µm, 1.348 m from goal [13.751, 7.583].
+  const dt = 1 / hz;
+  const tick6568: LegSample = {
+    x: 12.443460749935833, y: 7.25509002924583, z: -0.0006112269159691475,
+    roll: -0.007609143952404196, pitch: -0.030000018166202125, yaw: 1.976944866683704,
+    time: 38.42807311587916, blend: 1, brace: 0,
+    angles: {
+      "left.hip.pitch": 0.2951846541637424, "left.hip.roll": -0.3970254886113094, "left.hip.yaw": -0.5505054908228567,
+      "left.knee": -0.5168348379534748, "left.ankle.pitch": 0.08445969755391643, "left.ankle.roll": 0.1130606063988965,
+      "right.hip.pitch": -0.05398175130347847, "right.hip.roll": -0.1712606927291465, "right.hip.yaw": -0.224135631003043,
+      "right.knee": -0.5094961810546839, "right.ankle.pitch": 0.5236967871826136, "right.ankle.roll": 0.11734175732405616,
+    },
+  };
+  const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, "service");
+  const g1 = fleet.robots.find(r => r.id === "g1-01")!;
+  for (const r of [...fleet.robots]) if (r.id !== "g1-01") fleet.removeRobot(r.id);
+  g1.pose = {t: [tick6568.x, tick6568.y, tick6568.z], q: quatFromRpy(tick6568.roll, tick6568.pitch, tick6568.yaw)};
+  g1.yaw_rad = tick6568.yaw; g1.roll_rad = tick6568.roll; g1.pitch_rad = tick6568.pitch;
+  g1.joints.mech_clock_s = tick6568.time; g1.joints.gait_phase = 2 * Math.PI * tick6568.time;
+  g1.joints.gait_blend = 1; g1.joints.impact_brace = 0; g1.joints.leg_angles_rad = {...tick6568.angles};
+
+  const cad = new KitchenCadFleet(), snap0 = fleet.snapshot();
+  cad.sync(snap0.robots, "g1-01", null, false);
+  const rig = cad.visuals.get("g1-01")!, def = articulatedRobotDef("g1-01", rig.posed.map(p => p.link));
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent(def);
+  const readPose = (pkt: typeof snap0, tick: number) => {
+    cad.sync(pkt.robots, "g1-01", null, false);
+    cad.sampleAcceptedSoles(tick);
+    rig.container.updateWorldMatrix(true, true);
+    const links = Object.fromEntries(rig.posed.map(p => [p.link.name, poseFromThreeMatrix(p.node.matrixWorld)]));
+    const root = poseFromThreeMatrix(rig.modelRoot.matrixWorld);
+    const hipGap = solidGap(
+      def.links.find(l => l.id === "left.hip.roll")!.shapes[0]!, links["left.hip.roll"]!,
+      def.links.find(l => l.id === "base")!.shapes[0]!, links["base"]!,
+    ).gap;
+    return {links, root, soles: rig.soles!.reading!, hipGap};
+  };
+
+  const initial = readPose(snap0, 0);
+  expect(initial.hipGap).toBeCloseTo(2.1854776875e-6, 10);
+  // Negative control: stepping left.hip.roll further inward from the captured stance stops at TOI 0 on base.
+  const inwardSnap = structuredClone(snap0);
+  inwardSnap.robots[0]!.joints.leg_angles_rad = {...tick6568.angles, "left.hip.roll": tick6568.angles!["left.hip.roll"]! - 0.015};
+  const inward = readPose(inwardSnap, 1);
+  expect(inward.hipGap).toBeLessThan(0);
+  world.setAgentPose("g1-01", initial.root, initial.links);
+  const blocked = world.resolve([{
+    id: "g1-01", root: {from: initial.root, to: inward.root},
+    links: Object.fromEntries(Object.entries(initial.links).map(([k, f]) => [k, {from: f, to: inward.links[k]!}])),
+  }]).agents.get("g1-01")!;
+  expect(blocked.fraction).toBeLessThan(0.01);
+  expect(blocked.contacts.some(c => [c.a.link, c.b.link].includes("left.hip.roll") && [c.a.link, c.b.link].includes("base"))).toBe(true);
+
+  let blockedTicks = 0, minHipGap = Infinity, maxRate = 0, maxUrdfErr = 0, minFloorAfterSettle = Infinity;
+  fleet.setMotionAcceptance((from, to) => {
+    const a = readPose(from, 99990), b = readPose(to, 99991);
+    world.setAgentPose("g1-01", a.root, a.links);
+    const sw = world.resolve([{
+      id: "g1-01", root: {from: a.root, to: b.root},
+      links: Object.fromEntries(Object.entries(a.links).map(([k, f]) => [k, {from: f, to: b.links[k]!}])),
+    }]).agents.get("g1-01")!;
+    if (sw.fraction < 1) blockedTicks++;
+    return new Map([["g1-01", sw.fraction]]);
+  });
+
+  // Phase 1: metered hold/yield at captured pose opens left.hip.roll/base clearance cleanly.
+  fleet.setTaskPath("g1-01", [[tick6568.x, tick6568.y, 0]], "Yield to quad-arm-01");
+  let pkt = snap0, prevAngles = {...tick6568.angles!};
+  for (let i = 1; i <= 10; i++) {
+    pkt = fleet.step(dt, noPrediction);
+    const cur = readPose(pkt, i), ang = pkt.robots[0]!.joints.leg_angles_rad!;
+    for (const j of limits) {
+      const urdf = j.sign * ang[j.name]!;
+      maxUrdfErr = Math.max(maxUrdfErr, j.lower - urdf, urdf - j.upper);
+      maxRate = Math.max(maxRate, Math.abs(ang[j.name]! - prevAngles[j.name]!) / (dt * j.velocity));
+    }
+    minHipGap = Math.min(minHipGap, cur.hipGap);
+    if (i >= 2) minFloorAfterSettle = Math.min(minFloorAfterSettle, cur.soles.left.floorGapM, cur.soles.right.floorGapM);
+    prevAngles = {...ang};
+  }
+  expect(minHipGap).toBeGreaterThanOrEqual(0.000375 - 1e-7);
+
+  // Phase 2: peer clears -> G1 walks cleanly toward the soup-water collection goal [13.751, 7.583].
+  fleet.setTaskPath("g1-01", [[13.751, 7.583, 0]], "Collect soup-water");
+  for (let i = 11; i <= 10 + 4 * hz; i++) {
+    pkt = fleet.step(dt, noPrediction);
+    const cur = readPose(pkt, i), ang = pkt.robots[0]!.joints.leg_angles_rad!;
+    for (const j of limits) {
+      const urdf = j.sign * ang[j.name]!;
+      maxUrdfErr = Math.max(maxUrdfErr, j.lower - urdf, urdf - j.upper);
+      maxRate = Math.max(maxRate, Math.abs(ang[j.name]! - prevAngles[j.name]!) / (dt * j.velocity));
+    }
+    minHipGap = Math.min(minHipGap, cur.hipGap);
+    minFloorAfterSettle = Math.min(minFloorAfterSettle, cur.soles.left.floorGapM, cur.soles.right.floorGapM);
+    prevAngles = {...ang};
+  }
+  const endPos = pkt.robots[0]!.pose_blender_m;
+  expect(blockedTicks).toBe(0);
+  expect(Math.hypot(13.751 - endPos.x, 7.583 - endPos.y)).toBeLessThan(0.25);
+  expect(minHipGap).toBeGreaterThanOrEqual(0.000375 - 1e-7);
+  expect(minFloorAfterSettle).toBeGreaterThanOrEqual(-FLOOR_TOLERANCE_M);
+  expect(maxUrdfErr).toBeLessThan(1e-8);
+  expect(maxRate).toBeLessThanOrEqual(1.000001);
+  cad.sync([], "", null, false);
 });
 
 test("G1 can step clear of the recorded knee-cap contact and still rejects a further inward motion", () => {

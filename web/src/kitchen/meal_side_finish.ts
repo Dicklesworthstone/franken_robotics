@@ -362,9 +362,10 @@ export class BroccoliFinish {
       }
     }
     if (this.isCaddy() && !["over", "pour", "upright"].includes(step)) turn = quat(s.caddy);
-    // The bay and steaming insert share a counter. Work both from one stance so the
-    // worker keeps the accepted pinch above the steel while crossing between them.
     const stance = pg.clone().add(this.localDelta(-0.058, 0, 0.132));
+    // Step back with an empty hand before picking up the caddy. Its 190 mm tray
+    // and raised bail have to pass between the oven control bank and the cook's chest.
+    if (this.isCaddy()) stance.add(this.localDelta(-.23, 0, 0));
     return { hand, stance, turn };
   }
   plan(b: KitchenMealService, a: MealAssignment, _preset?: StaffFrame["preset"]) {

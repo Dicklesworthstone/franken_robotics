@@ -200,6 +200,8 @@ for (
         prior = -1,
         debug = "",
         blocked = 0,
+        caddyTicks = 0,
+        closestTorsoM = Infinity,
         drip = false,
         sawDrop = false;
       for (let n = 0; n < 5700; n++) {
@@ -249,6 +251,17 @@ for (
           ["combi_door"],
         );
         const accepted = contacts.last!.agents.get(worker)!;
+        if (accepted.carried["side-dressing"]) {
+          let gapM = Infinity;
+          for (const link of ["torso_upper", "torso_lower"]) {
+            for (const gap of contacts.world.gapsBetween({ agent: worker, link }, { agent: "side-dressing" }, 1.5)) {
+              gapM = Math.min(gapM, gap.gap_m);
+            }
+          }
+          expect(Number.isFinite(gapM)).toBe(true);
+          closestTorsoM = Math.min(closestTorsoM, gapM);
+          caddyTicks++;
+        }
         for (const [id, pose] of Object.entries(accepted.carried)) p.accept(id, pose);
         if (accepted.contacts.some((c) => c.b.fixture === "obstructed-steam-rail")) blocked++;
         crew.commitFraction(worker, accepted.fraction);
@@ -306,6 +319,8 @@ for (
         return;
       }
       expect(s.complete, debug).toBe(true);
+      expect(caddyTicks).toBeGreaterThan(0);
+      expect(closestTorsoM).toBeGreaterThanOrEqual(0);
       expect(s.rocks).toBe(4);
       expect(s.juiceIntoPanKg).toBeCloseTo(recipe.juiceKg, 9);
       expect(s.margarineIntoPanKg).toBeCloseTo(recipe.margarineKg, 9);

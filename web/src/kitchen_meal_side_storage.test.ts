@@ -234,6 +234,67 @@ async function startColdStores(mode: "human" | "hybrid" | "prep-relief-supply") 
   return { b, cell, controller, props, contacts, cadFleet };
 }
 
+test("Optimus takes the lemon caddy by its opposed pads and carries it to the drainboard", async () => {
+  const {b, cell, controller, props, cadFleet, contacts} = await startColdStores("prep-relief-supply");
+  const robot = controller.robots.find(r => r.id === "optimus-01")!, id = robot.id;
+  // Begin in the cooler aisle with the soup already charged. The caddy still rests on its original shelf.
+  b.completed.add("beans-in");
+  b.assignments.set(id, {worker: id, id: "lemon-wash", station: "cooler", phase: "collect", progress: 0});
+  robot.pose.t = [6.7, 3.1, 0];
+  robot.yaw_rad = 3.14;
+  robot.pose.q = [0, 0, Math.sin(robot.yaw_rad / 2), Math.cos(robot.yaw_rad / 2)];
+  let packet = controller.snapshot(), held = 0, unsupported = 0, travelM = 0, openAtPickup = false, supported = false;
+  const caddy = props.cargo.get("side-lemons")!, p = new Vector3(), source = caddy.getWorldPosition(new Vector3());
+  for (let tick = 0; tick < 160 * 30 && !b.completed.has("lemon-wash"); tick++) {
+    cell.beforeStep(1/30, packet);
+    packet = controller.step(1/30, idleColdInput);
+    cell.afterStep(packet);
+    if (tick % 30 === 0) cell.advanceCooking();
+    if (b.lots["side-lemons"].holder !== id) continue;
+    if (!held) openAtPickup = contacts.canCollect("cooler", caddy);
+    held++;
+    if (!contacts.grasp.opposedPinch(id, "side-lemons", cadFleet)) unsupported++;
+    const dist = caddy.getWorldPosition(p).distanceTo(source);
+    travelM = Math.max(travelM, dist);
+    if (dist > 14) supported ||= contacts.supportsPlacement("side-lemons", id, stations.sink.fixture);
+  }
+  const diag = JSON.stringify({held, unsupported, travelM, supported, jobs:cell.snapshot()?.assignments});
+  expect(openAtPickup, diag).toBe(true);
+  expect(held, diag).toBeGreaterThan(30);
+  expect(unsupported, diag).toBe(0);
+  expect(travelM, diag).toBeGreaterThan(14);
+  expect(supported, diag).toBe(true);
+  expect(b.history.find(job => job.id === "lemon-wash")?.worker, diag).toBe(id);
+}, 180_000);
+
+test("the rejected inward lemon pickup still stops at the Optimus hip", () => {
+  // The old aisle approach proposed this motor step at 5.0 s, before either digit reached the caddy.
+  const hip: LinkMotion = {
+    from: { p: [5.288123615, 2.3856691171, 0.8911600061], q: [0.1378174958, 0.6858169694, 0.7005144191, -0.1412125026] },
+    to: { p: [5.2881230656, 2.3856652714, 0.8911666768], q: [0.1378075498, 0.6858151405, 0.7005199384, -0.1412037116] },
+  };
+  const finger: LinkMotion = {
+    from: { p: [5.2372020901, 2.2683790911, 0.7311220457], q: [0.1935448227, 0.2253129179, 0.9547525674, -0.0149005276] },
+    to: { p: [5.1870500916, 2.3031652641, 0.7535635682], q: [0.2746960014, 0.0512066109, 0.9601661356, 0.0009909025] },
+  };
+  const body = optimus(false), id = "optimus-01", hipLink = "left.hip.pitch", fingerLink = "left.hand.middle.pip";
+  const housing = bodyLinkShapes(body.links.find(link => link.name === hipLink)!)[1]!;
+  const knuckle = bodyLinkShapes(body.links.find(link => link.name === fingerLink)!)[2]!;
+  const proposed = (t: number) => solidGap(housing, interpolatePose(hip,t), knuckle, interpolatePose(finger,t)).gap;
+  expect(proposed(0)).toBeGreaterThan(0);
+  expect(Math.min(proposed(.5), proposed(1))).toBeLessThan(-.001);
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  const root: RigidPose = { p: [5.2881309864, 2.4807250168, 0.9660891453], q: [0.0000374025, 0.7073703679, 0.7068430929, -0.0000571071] };
+  world.registerAgent({id, kind:"robot", links:[{id:hipLink, shapes:[housing]}, {id:fingerLink, shapes:[knuckle]}]});
+  world.setAgentPose(id, root, {[hipLink]:hip.from, [fingerLink]:finger.from});
+  const accepted = world.resolve([{id, root:{from:root, to:root}, links:{[hipLink]:hip, [fingerLink]:finger}}]).agents.get(id)!;
+  expect(accepted.fraction).toBeGreaterThan(0);
+  expect(accepted.fraction).toBeLessThan(.5);
+  expect(accepted.contacts.some(c => c.a.link === hipLink && c.b.link === fingerLink ||
+    c.a.link === fingerLink && c.b.link === hipLink)).toBe(true);
+  expect(solidGap(housing, accepted.links[hipLink]!, knuckle, accepted.links[fingerLink]!).gap).toBeGreaterThanOrEqual(-1e-6);
+});
+
 test("the frozen broccoli clears the surveyed rack edge and stops when a drawn crown crosses it", async () => {
   const {contacts, props} = await startColdStores("hybrid");
   const rack = contacts.world.fixtureSolids("fx_speedrack_1").find(s => s.shape === 3389)?.solid;

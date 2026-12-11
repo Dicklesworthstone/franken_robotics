@@ -472,7 +472,7 @@ export class MealWorkcell {
       const cargo = this.batch?.cargo(a.id);
       if (a.phase === "collect" && isCookPinchTray(cargo) && this.people.some(p=>p.staff_id===id) &&
           !this.contacts.grasp.opposedPinch(id,cargo,this.options.cadFleet)) return false;
-      if (a.phase === "collect" && (cargo === "produce" || cargo === "pasta-pan") && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
+      if (a.phase === "collect" && (cargo === "produce" || cargo === "pasta-pan" || cargo === "side-lemons") && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
           !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet)) return false;
       return a.phase !== "collect" || !cargo ||
         this.contacts.canCollect(a.station, this.props.cargo.get(cargo));
@@ -830,6 +830,7 @@ export class MealWorkcell {
       const backWithLoad = worker.role === "cook" && (cargo === "produce" && lot.at === "sink" ||
           cargo === "pasta-pan" && lot.at === "pasta") ||
         worker.archetype === "optimus" && ((cargo === "produce" && (lot.at === "cooler" || lot.at === "sink")) ||
+          (cargo === "side-lemons" && lot.at === "cooler") ||
           (cargo === "pasta-pan" && lot.at === "pasta"));
       motion = {
         job: assignment.id,
@@ -843,7 +844,7 @@ export class MealWorkcell {
         cleared: false,
       };
       this.withdrawals.set(id, motion);
-      if (worker.archetype === "optimus" && (cargo === "pasta-pan" || cargo === "produce" && lot.at === "cooler")) {
+      if (worker.archetype === "optimus" && (cargo === "pasta-pan" || (cargo === "produce" || cargo === "side-lemons") && lot.at === "cooler")) {
         // Lift a seated tray with the wrist attitude that secured its handle.
         // Rotating here sweeps the produce tray into the shelf or the pasta hotel into the bean carrier.
         const attitude = new Quaternion();
@@ -1737,7 +1738,7 @@ export class MealWorkcell {
         // Centre the bar on the left shoulder's pitch and roll axes (165 and
         // 215 mm from the centreline). A cross-body pinch brings the knuckle
         // into the steel before both fingertips can contact its round surface.
-        : alignHotel ? (hand === 0 ? -0.19 : 0.19) : worker.archetype === "optimus" && assignment.id === "produce" && cold ? 0.14 : retrieve
+        : alignHotel ? (hand === 0 ? -0.19 : 0.19) : worker.archetype === "optimus" && (assignment.id === "produce" || assignment.id === "lemon-wash") && cold ? 0.14 : retrieve
         ? 0.14
         : worker.archetype === "optimus" && assignment.id === "produce" && assignment.station === "sink"
         ? (hand === 1 ? .19 : -.19)
@@ -2150,6 +2151,14 @@ export class MealWorkcell {
         const back = [approachDepth - .20, .225, .115, .020][stage.step]!;
         aim = target.clone().addScaledVector(inward, -back);
         aim.y += [0, .018, .045, .025][stage.step]!;
+        this.intermediate.set(worker.id, aim);
+      } else if (worker.archetype === "optimus" && assignment?.id === "lemon-wash" && assignment.phase === "collect" && stage.step < 2) {
+        const ahead = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        const left = new Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+        // Extend in the shoulder plane before approaching the raised bail from the aisle.
+        aim = stage.step === 0 ? new Vector3(point[0], target.y - .10, -point[1])
+          .addScaledVector(ahead, .38).addScaledVector(left, .17)
+          : target.clone().addScaledVector(ahead, -.070);
         this.intermediate.set(worker.id, aim);
       } else if (cook && assignment?.phase === "collect" && isCookPinchTray(b.cargo(assignment.id)) && stage.step < 3) {
         // Enter the free side of the fitted knob past its weld. A vertical
@@ -2586,7 +2595,7 @@ export class MealWorkcell {
       // Keep the settled pinch through the final chassis turn. Reaching for the pass
       // while still sideways can fold the loaded shoulder into the waist housing.
       if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
-          (a.id === "pasta-pass" || a.id === "produce" && withdraw.source === "cooler" ||
+          (a.id === "pasta-pass" || (a.id === "produce" || a.id === "lemon-wash") && withdraw.source === "cooler" ||
             a.id === "board" && withdraw.source === "sink") && !this.options.controller.isTaskDocked(r.id)) {
         if (withdraw.loadUpInWrist) cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds);
         continue;
@@ -2740,7 +2749,7 @@ export class MealWorkcell {
           ? carriedGrip
           : null);
       const retrieve = this.sinkPickup(a) && r.archetype_id === "optimus";
-      const precisionTray = r.archetype_id === "optimus" && a && (this.batch!.cargo(a.id) === "produce" || a.id === "pasta-pass");
+      const precisionTray = r.archetype_id === "optimus" && a && (this.batch!.cargo(a.id) === "produce" || a.id === "pasta-pass" || a.id === "lemon-wash");
       const alignPickup = (r.archetype_id === "quad-arm" || precisionTray) && a?.phase === "collect";
       const atShelf = r.archetype_id === "optimus" && this.coldPickup(a);
       if (
@@ -2854,15 +2863,15 @@ export class MealWorkcell {
       }
       const lemonDock = r.archetype_id === "optimus" && a?.id === "lemon-wash" &&
         this.options.controller.isTaskDocked(r.id);
-      // Keep the shelf lean while the caddy pulls clear. Bow lower only over the sink drainboard.
-      const lowCaddy = lemonDock && a.phase === "deliver" && withdraw?.cleared && separation < .05;
       const dressSink = raisedCaddy && a?.id === "lemon-dressing" && (a.phase === "collect" || withdraw?.source === "sink" && !withdraw.cleared) &&
         this.options.controller.isTaskDocked(r.id);
       const returning = retrieve && a?.id === "board" && (stage?.step ?? 0)>=3 &&
         this.produceExit?.worker === r.id && this.produceExit.retreat ? this.produceExit : undefined;
       const loweringToSink = a?.id === "produce" && a.phase === "deliver" && withdraw?.cleared &&
         this.options.controller.isTaskDocked(r.id);
-      const pitch = lowBoard ? -.38 : lowCaddy || dressSink ? -.32 : lemonDock || loweringToSink ? -.22 : returning?.pitch;
+      // Keep the same shallow lean from the shelf to the drainboard. Bowing over the
+      // caddy during set-down folds the loaded elbow against its shoulder cover.
+      const pitch = lowBoard ? -.38 : dressSink ? -.32 : lemonDock ? -.15 : loweringToSink ? -.22 : returning?.pitch;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
       const savedPinch = this.producePinch;

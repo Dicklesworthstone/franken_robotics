@@ -248,7 +248,7 @@ export class GraspContacts {
         if (!this.rules.has(key)) {
           const bar = { agent: prop, shape: handles };
           const rules = hand.selectors.map(s => this.world.allowCompliantContact(s, bar, this.give));
-          if (hand.kind === "optimus" && (prop === "produce" || prop === "pasta-pan")) {
+          if (hand.kind === "optimus" && (prop === "produce" || prop === "pasta-pan" || prop === "side-lemons")) {
             for (const finger of ["index.pip", "thumb.ip"]) {
               rules.push(this.world.allowSurfaceContact({agent: worker, link: hand.side + ".hand." + finger}, bar));
             }

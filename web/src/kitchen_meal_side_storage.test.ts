@@ -829,6 +829,73 @@ for (const obstructed of [false, true]) test(obstructed
   }
 }, 160_000);
 
+for (const [hz, obstructed] of [[30, false], [32, false], [30, true]] as const) test(
+  `the P95 carries the hot broccoli pan from the warmer to a ${obstructed ? "blocked" : "clear"} serving shelf at ${hz} Hz`,
+  async () => {
+    const { b, cell, controller, props, contacts } = await startColdStores("human");
+    const id = "chef-line", cargo = "side-pan", blocker = "steel pan on the serving shelf";
+    cell["crew"].release("chef-prep");
+    // Start this transfer with a cooked, dressed pan in the holding cabinet.
+    for (const job of ["broccoli-stock", "lemon-wash", "lemon-dressing"] as const) {
+      expect(b.side.pickup(job) && b.side.complete(job)).toBe(true);
+      b.completed.add(job);
+    }
+    for (let s = 0; s < 900 && !b.side.ready("broccoli-finish"); s++) b.side.advance(1);
+    expect(b.side.complete("broccoli-finish")).toBe(true);
+    expect(b.side.pickup("broccoli-hold") && b.side.complete("broccoli-hold")).toBe(true);
+    b.completed.add("broccoli-finish");
+    b.completed.add("broccoli-hold");
+    b.lots[cargo].at = "warmer";
+    b.lots[cargo].kg = b.side.panKg;
+    for (const spent of ["broccoli-stock", "side-dressing", "side-lemons"] as const) {
+      b.lots[spent].at = "in-pot";
+      b.lots[spent].kg = 0;
+    }
+    const target = new Group(), pan = props.cargo.get(cargo)!;
+    props["seat"](target, cargo, "pass");
+    const {x, y, z} = target.position;
+    if (obstructed) contacts.world.addFixture(blocker, [{shape: {
+      kind: "box", c: [x, -z, y + .050], half: [.17, .22, .050],
+    }}]);
+    const mass = b.lots[cargo].kg, shelf = "fx_" + stations.pass.fixture.replaceAll("-", "_");
+    const freeHand = new Set(handModel("p95").bones.filter(bone => bone.name.endsWith("_L")).map(bone => bone.name));
+    freeHand.add("hand_L");
+    let packet = controller.snapshot(), held = 0, stopped = 0, minTorsoGap = .10, minFreeHandGap = .10;
+    let seated = false, withdrawn = false;
+    for (let i = 0; i < 65 * hz && !withdrawn && stopped < hz; i++) {
+      cell.beforeStep(1 / hz, packet);
+      packet = controller.step(1 / hz, idleColdInput);
+      cell.afterStep(packet);
+      const accepted = contacts.last?.agents.get(id);
+      if (accepted?.carried[cargo]) {
+        held++;
+        for (const c of contacts.world.gapsBetween({agent: id}, {agent: cargo}, .10)) {
+          if (c.a.link === "torso_upper" || c.a.link === "torso_lower") minTorsoGap = Math.min(minTorsoGap, c.gap_m);
+          if (c.a.link && freeHand.has(c.a.link)) minFreeHandGap = Math.min(minFreeHandGap, c.gap_m);
+        }
+        if (accepted.fraction < .02 && accepted.contacts.some(c => c.a.agent === cargo && c.b.fixture === blocker)) stopped++;
+      }
+      if (b.completed.has("broccoli-pass") && !b.lots[cargo].holder) {
+        seated = Boolean(contacts.world.restingSupport(cargo, null, shelf, .002, .88));
+        withdrawn = seated && !contacts.world.gapsBetween({agent: id}, {agent: cargo}, .012).length;
+      }
+    }
+    expect(held).toBeGreaterThan(hz);
+    expect(minTorsoGap).toBeGreaterThan(0);
+    expect(minFreeHandGap).toBeGreaterThan(0);
+    expect(b.lots[cargo].kg).toBe(mass);
+    expect(withdrawn).toBe(!obstructed);
+    if (obstructed) {
+      expect(stopped).toBe(hz);
+      expect(b.lots[cargo].holder).toBe(id);
+      expect(b.completed.has("broccoli-pass")).toBe(false);
+    } else {
+      expect(pan.getWorldPosition(new Vector3()).distanceTo(target.position)).toBeLessThan(.025);
+      expect(pan.getWorldQuaternion(new Quaternion()).angleTo(target.quaternion)).toBeLessThan(.035);
+      expect(b.side.temperatureC).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
+    }
+  }, 60_000);
+
 test("the filled dressing caddy stops on the P95 torso when pulled inward at the sink", async () => {
   const { cell, props } = await startColdStores("prep-relief-supply");
   const cook = "chef-line", cargo = "side-dressing";

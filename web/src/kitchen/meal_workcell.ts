@@ -2233,7 +2233,11 @@ export class MealWorkcell {
         aim = target.clone();
         const soupSetdown = assignment?.id === "soup-pass" && assignment.phase === "deliver";
         aim.y = transitPinch ?? holdingLift ?? aim.y + (barAhead ? 0 : frontal ? 0.015 : pour ? 0.012 : soupSetdown ? 0.085 : 0.14);
-        if (stage.step === 0) {
+        // Keep the loaded macaroni carrier or hot side pan over its seat.
+        // Bringing either bail back to the empty-hand staging point pulls the steel into the chest.
+        const seatFromAbove = cook && assignment?.phase === "deliver" &&
+          (assignment.id === "dry" || assignment.id === "broccoli-pass");
+        if (stage.step === 0 && !seatFromAbove) {
           const pointWorld = new Vector3(point[0], aim.y, -point[1]);
           // Raise the empty hand on the aisle side of the macaroni carrier rim first.
           const carton = tool?.toolId === "macaroni-carton" && !tool.held;
@@ -2243,12 +2247,8 @@ export class MealWorkcell {
           const loadedReach = cook && (pour || boardSetdown || assignment?.station === "dish-return") && produceCarry?.side_grip
             ? Math.max(produceCarry.side_grip.pinch_ahead_m, worldToCookLocal(cook.root, cook.sockets.pinch_grip_R)[1])
             : undefined;
-          // Bring the loaded macaroni carrier over its grate before lowering it.
-          // Pulling the bail back to the usual staging depth draws the tray into the chest.
-          const seatDryCarrier = cook && assignment?.id === "dry" && assignment.phase === "deliver";
           // The soup hotel also needs its leading rim to stay ahead of the chest.
-          const apronReach = seatDryCarrier ? target.clone().sub(pointWorld).dot(n)
-            : soupSetdown && cook ? Math.max(0.20, worldToCookLocal(cook.root, cook.sockets.pinch_grip_R)[1])
+          const apronReach = soupSetdown && cook ? Math.max(0.20, worldToCookLocal(cook.root, cook.sockets.pinch_grip_R)[1])
             : carton ? 0.055 : worker.role === "arm-dog" ? 0.44 : 0.20;
           aim.copy(pointWorld).addScaledVector(n, loadedReach ?? apronReach);
           const applianceDelivery = worker.role === "cook" && assignment?.phase === "deliver" &&

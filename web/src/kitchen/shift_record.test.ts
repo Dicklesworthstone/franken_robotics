@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { DelayedWorldPhysics, outsideScalers, progressKey, ShiftDigest, WorldShiftRecorder, type RecordedWorld } from "./shift_record";
+import {
+  DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder, type PacketRobot,
+  type RecordedWorld,
+} from "./shift_record";
 import type { ContactPoint } from "./spatial_contacts";
 import type { WorldDiagnostics, WorldPhysics, WorldRobotReading } from "./world_fleet";
 
@@ -160,6 +163,36 @@ test("coverage counts world-robot ticks cut short by cooks, the mobile arm, or l
   expect(c).toMatchObject({ worldRobotTicks: 4, scaledTicks: 3, scaledByNonWorldTicks: 2, fraction: 0.5,
     byBody: { "chef-prep": 2, "mobile-manip-01": 1 } });
   expect(c.byRobot["g1-01"]).toEqual({ ticks: 3, scaled: 2, byNonWorld: 1 });
+});
+
+test("packet safety samples and their tally: clearance, time to contact, collisions, impulses, self-contacts excluded", () => {
+  const robot = (id: string, x: number, vx: number, bumper = 0): PacketRobot => ({ id, pose_blender_m: { x, y: 1, yaw: 0 },
+    velocity: { linear_mps: [vx, 0, 0], angular_rps: [0, 0, 0] }, mechanics: { contact: { bumper_force_n: bumper } } });
+  const a = robot("g1-01", 1, 0.5), b = robot("optimus-01", 2.5, 0);
+  const wall = { id: "wall", min: [4, 0] as const, max: [5, 2] as const };
+  const s = packetSafetySample(3, a, [a, b], () => 0.25, [wall], [{ id: "chef-prep", x: 1, y: 3, r: 0.25, vx: 0, vy: 0 }]);
+  // Robot b's disc is nearest: 1.5 m apart less two 0.25 m radii; closing at 0.5 m/s it is 2 s away.
+  expect(s.clearance_m).toBeCloseTo(1.0, 12);
+  expect(s.nearest).toBe("optimus-01");
+  expect(s.ttc_s).toBeCloseTo(2, 9);
+  expect(s.ttc_with).toBe("optimus-01");
+  expect(s).toMatchObject({ t: 3, x: 1, y: 1, vx: 0.5, contact_n: 0, contact_with: null });
+  const tally = new SafetyTally(), dt = 1 / 30;
+  const sample = (contact_n: number, contact_with: string | null, ttc: number | null, speed = 0.5) =>
+    ({ ...s, id: "g1-01", contact_n, contact_with, ttc_s: ttc, ttc_speed_mps: speed });
+  tally.observe(dt, [sample(0, null, 2)]);
+  tally.observe(dt, [sample(30, "static", 0.4)]); // A collision begins, and a near miss.
+  tally.observe(dt, [sample(40, "static", 0.4)]); // The same contact: no new event.
+  tally.observe(dt, [sample(0, null, 0.8, 0.1)]); // Under 1 s, but closing too slowly for a near miss.
+  tally.observe(dt, [sample(3000, "self", null)]); // Its own links: neither a collision nor impulse.
+  tally.observe(dt, [sample(25, "optimus-01", null)]);
+  tally.observeContacts(3);
+  tally.observeContacts(0);
+  const r = tally.report();
+  expect(r.byRobot["g1-01"]).toMatchObject({ ticks: 6, collisionEvents: 2, nearMissTicks: 2, ttcUnder1sTicks: 3 });
+  expect(r.byRobot["g1-01"]!.contactImpulseNs).toBeCloseTo((30 + 40 + 25) * dt, 12);
+  expect(r.byRobot["g1-01"]!.minClearanceM).toBeCloseTo(1.0, 12);
+  expect(r).toMatchObject({ contactPoints: 3, contactTicks: 1 });
 });
 
 test("the progress key changes with jobs done, holders, phases and work, not with map order", () => {

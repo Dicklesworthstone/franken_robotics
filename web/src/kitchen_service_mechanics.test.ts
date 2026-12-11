@@ -43,9 +43,17 @@ test("recording a planar shift leaves its receipt unchanged and repeats its dige
   expect(recorded.final).toMatchObject({ physics: "planar", readDelayTicks: 0, ticks: 150, stall: null });
   expect(recorded.final.world).toBeUndefined();
   expect(again.final.digest).toBe(recorded.final.digest);
+  // The safety labels of every robot from its packets, and the scene's contact counts, repeat with the digest.
+  expect(Object.keys(recorded.final.safety.byRobot).sort()).toEqual(["g1-01", "optimus-01", "quad-arm-01"]);
+  for (const row of Object.values(recorded.final.safety.byRobot) as { ticks: number; minClearanceM: number }[]) {
+    expect(row.ticks).toBe(150);
+    expect(Number.isFinite(row.minClearanceM)).toBe(true);
+  }
+  expect(again.final.safety).toEqual(recorded.final.safety);
   // Without the record's own fields, the recorded run prints exactly the plain run's lines.
   const strip = (stdout: string) => stdout.split("\n").filter(Boolean).map((line) => {
-    const { digest: _d, falls: _f, fallen: _n, physics: _p, readDelayTicks: _r, ticks: _t, stall: _s, world: _w, ...rest } = JSON.parse(exact(line));
+    const { digest: _d, falls: _f, fallen: _n, physics: _p, readDelayTicks: _r, ticks: _t, stall: _s, safety: _y, world: _w, ...rest } =
+      JSON.parse(exact(line));
     return JSON.stringify(rest);
   });
   expect(strip(recorded.stdout)).toEqual(strip(plain.stdout));

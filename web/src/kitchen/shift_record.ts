@@ -7,6 +7,7 @@
  *
  * Plain data and arithmetic: no clock, no randomness. Two runs of the same shift give the same record and digest.
  */
+import { clearanceAndTtc, COLLISION_N, NEAR_MISS_MPS, NEAR_MISS_TTC_S, type FloorBox, type FloorDisc, type SafetySample } from "./safety_labels";
 import type { ContactPoint } from "./spatial_contacts";
 import type { WorldBox, WorldDiagnostics, WorldPhysics, WorldRobotReading, WorldRobotSpawn } from "./world_fleet";
 
@@ -354,6 +355,85 @@ export class WorldShiftRecorder {
       builds: this.world.builds,
       coverage: this.coverage,
     };
+  }
+}
+
+/** A robot as the fleet packet gives it, for its safety sample. */
+export interface PacketRobot {
+  id: string;
+  pose_blender_m: { x: number; y: number; yaw: number };
+  velocity: { linear_mps: readonly number[]; angular_rps: readonly number[] };
+  mechanics: { contact: { bumper_force_n: number } };
+}
+
+/**
+ * A robot's ground-truth safety sample from the fleet packet, the same in planar and world physics: its clearance
+ * and time to contact among the fixtures (`boxes`), the other robots (discs of `radius(id)`, moving as their packets
+ * say) and the cooks (`people`), and its strongest non-floor contact force.
+ */
+export function packetSafetySample(t: number, robot: PacketRobot, robots: readonly PacketRobot[], radius: (id: string) => number,
+  boxes: readonly FloorBox[], people: readonly FloorDisc[]): SafetySample {
+  const world = (r: PacketRobot): [number, number] => {
+    const c = Math.cos(r.pose_blender_m.yaw), s = Math.sin(r.pose_blender_m.yaw), [vx = 0, vy = 0] = r.velocity.linear_mps;
+    return [c * vx - s * vy, s * vx + c * vy];
+  };
+  const [vx, vy] = world(robot);
+  const discs: FloorDisc[] = [...people];
+  for (const other of robots) {
+    if (other.id === robot.id) continue;
+    const [ovx, ovy] = world(other);
+    discs.push({ id: other.id, x: other.pose_blender_m.x, y: other.pose_blender_m.y, r: radius(other.id), vx: ovx, vy: ovy });
+  }
+  const near = clearanceAndTtc(robot.pose_blender_m.x, robot.pose_blender_m.y, radius(robot.id), vx, vy, boxes, discs);
+  return {
+    t, x: robot.pose_blender_m.x, y: robot.pose_blender_m.y, yaw: robot.pose_blender_m.yaw,
+    vx: robot.velocity.linear_mps[0] ?? 0, vy: robot.velocity.linear_mps[1] ?? 0, wz: robot.velocity.angular_rps[2] ?? 0,
+    ...near, contact_n: robot.mechanics.contact.bumper_force_n, contact_with: null, contact_link: null,
+  };
+}
+
+export interface SafetyRow {
+  ticks: number;
+  /** Contacts of at least COLLISION_N newton (rising edges), and the force-time integral of every contact [N s]; a
+   * robot's contact with its own links (which world physics reports and planar physics has none of) is neither. */
+  collisionEvents: number;
+  contactImpulseNs: number;
+  /** Ticks whose time to contact was under NEAR_MISS_TTC_S at a closing speed of at least NEAR_MISS_MPS. */
+  nearMissTicks: number;
+  ttcUnder1sTicks: number;
+  minClearanceM: number;
+}
+
+/** The shift's safety labels summed per robot, and the scene's contact counts. */
+export class SafetyTally {
+  readonly byRobot: Record<string, SafetyRow> = {};
+  private readonly touching = new Map<string, boolean>();
+  /** Scene contact points summed over the scene's resolutions, and the resolutions that had any. */
+  contactPoints = 0;
+  contactTicks = 0;
+
+  observe(dt: number, samples: readonly (SafetySample & { id: string })[]) {
+    for (const s of samples) {
+      const row = this.byRobot[s.id] ??= { ticks: 0, collisionEvents: 0, contactImpulseNs: 0, nearMissTicks: 0, ttcUnder1sTicks: 0, minClearanceM: Infinity };
+      row.ticks++;
+      const touching = s.contact_n >= COLLISION_N && s.contact_with !== "self";
+      if (touching && !this.touching.get(s.id)) row.collisionEvents++;
+      this.touching.set(s.id, touching);
+      if (s.contact_with !== "self") row.contactImpulseNs += s.contact_n * dt;
+      if (s.ttc_s !== null && s.ttc_s > 0 && s.ttc_s < NEAR_MISS_TTC_S && (s.ttc_speed_mps ?? 0) >= NEAR_MISS_MPS) row.nearMissTicks++;
+      if (s.ttc_s !== null && s.ttc_s > 0 && s.ttc_s < 1) row.ttcUnder1sTicks++;
+      row.minClearanceM = Math.min(row.minClearanceM, s.clearance_m);
+    }
+  }
+
+  /** One resolution of the scene's contacts and how many contact points it found. */
+  observeContacts(points: number) {
+    this.contactPoints += points;
+    if (points > 0) this.contactTicks++;
+  }
+
+  report() {
+    return { contactPoints: this.contactPoints, contactTicks: this.contactTicks, byRobot: this.byRobot };
   }
 }
 

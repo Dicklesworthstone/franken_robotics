@@ -1,0 +1,28 @@
+/**
+ * The world-versus-planar divergence table of one meal-shift scenario (`kitchen/shift_divergence.ts`):
+ *   bun src/kitchen_shift_divergence.ts <planar.jsonl> <world.jsonl> [--bands bands.json] [--title T] [--out PREFIX]
+ * Both logs come from `kitchen_service_mechanics.ts --record` (the world one with `--physics world`). `--bands` holds
+ * ensemble bands by output key (`duration`, `staffedCook`, `job:<id>`, ...). Prints Markdown; with `--out`, also
+ * writes PREFIX.md and PREFIX.json.
+ */
+import { writeFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { divergenceInputs, divergenceMarkdown, divergenceTable, type Band } from "./kitchen/shift_divergence";
+
+const { values, positionals } = parseArgs({ allowPositionals: true,
+  options: { bands: { type: "string" }, title: { type: "string" }, out: { type: "string" } } });
+if (positionals.length !== 2) {
+  console.error("usage: bun src/kitchen_shift_divergence.ts <planar.jsonl> <world.jsonl> [--bands bands.json] [--title T] [--out PREFIX]");
+  process.exit(2);
+}
+const planar = divergenceInputs(await Bun.file(positionals[0]!).text());
+const world = divergenceInputs(await Bun.file(positionals[1]!).text());
+const bands: Record<string, Band> = values.bands ? await Bun.file(values.bands).json() : {};
+const rows = divergenceTable(planar, world, bands);
+const md = divergenceMarkdown(values.title ?? "World against planar physics", planar, world, rows);
+console.log(md);
+if (values.out) {
+  writeFileSync(values.out + ".md", md);
+  writeFileSync(values.out + ".json", JSON.stringify({ planar: positionals[0], world: positionals[1], planarDigest: planar.digest,
+    worldDigest: world.digest, rows }, null, 1) + "\n");
+}

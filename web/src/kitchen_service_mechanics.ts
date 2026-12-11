@@ -22,7 +22,9 @@ import type { MovingFixtures } from "./kitchen/meal_contacts";
 import { WorldFleet, type FixtureTwinAsset } from "./kitchen/world_fleet";
 import { worldRobotModels } from "./kitchen/world_models";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
-import { DelayedWorldPhysics, outsideScalers, progressKey, ShiftDigest, WorldShiftRecorder } from "./kitchen/shift_record";
+import { DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder } from "./kitchen/shift_record";
+import type { FloorBox, FloorDisc } from "./kitchen/safety_labels";
+import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { factorValue, labourMultiples, parseFactorFile, parsePins, resolveFactors, scaleRobotSpeedCaps, startJitter } from "./kitchen/shift_factors";
 import { setScenarioWalkSpeed } from "./kitchen/kitchen_staff";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -331,6 +333,9 @@ const staffBalance = new Map<string, StaffBalanceAudit>();
 // every fall, the world's failures and how often bodies outside the world cut a world robot's motion short.
 const digest = recording ? new ShiftDigest() : undefined;
 const recorder = worldFleet ? new WorldShiftRecorder(worldFleet) : undefined;
+const safety = new SafetyTally();
+/** A cook's floor footprint for the robots' clearance and time to contact [m]. */
+const STAFF_DISC_M = 0.25;
 let ticksRun = 0, lastResolution: unknown, progressSeen = "", progressAt = 0, shiftReported = false;
 let stall: { tick: number; t: number; sinceS: number; fallen: string[];
   assignments: { worker: string; job: string; phase: string; progress: number; fallen: boolean }[] } | null = null;
@@ -351,6 +356,18 @@ function recordTick(tick: number) {
   // Once for each resolution of the scene's contacts (a tick without one accepted no motion).
   const fresh = resolution !== undefined && resolution !== null && resolution !== lastResolution;
   lastResolution = resolution;
+  if (fresh) safety.observeContacts(resolution.contacts.length);
+  // Safety labels from the packets, alike in both physics; a world robot's contact names what it is from.
+  const boxes: FloorBox[] = packet.obstacles_active.filter((o) => o.min_m[2] < 1.0)
+    .map((o) => ({ id: o.id, min: [o.min_m[0], o.min_m[1]], max: [o.max_m[0], o.max_m[1]] }));
+  const people: FloorDisc[] = cell.acceptedStaff.map((f) => ({ id: f.staff_id, x: f.root.x, y: f.root.y, r: STAFF_DISC_M, vx: 0, vy: 0 }));
+  const archetype = new Map(packet.robots.map((r) => [r.id, r.archetype_id]));
+  const radius = (id: string) => ARCHETYPE_CATALOG[archetype.get(id)!]?.collision_radius_m ?? 0.3;
+  safety.observe(dt, packet.robots.map((r) => {
+    const sample = packetSafetySample(batch.elapsedS, r, packet.robots, radius, boxes, people);
+    const bumper = worldFleet?.has(r.id) ? worldFleet.read(r.id)?.bumper : undefined;
+    return { id: r.id, ...sample, ...(bumper ? { contact_with: bumper.with, contact_link: bumper.link } : {}) };
+  }));
   if (!recorder || !worldFleet) return;
   for (const fall of recorder.observe(tick, batch.elapsedS, packet.robots, (id) => batch.assignments.get(id)?.id ?? null, d)) {
     console.log(JSON.stringify({ fall }));
@@ -369,7 +386,7 @@ function recordTick(tick: number) {
 }
 function shiftRecord() {
   return { physics: values.physics, readDelayTicks: readDelay, ticks: ticksRun, digest: digest!.hex(), stall,
-    world: recorder?.report() };
+    safety: safety.report(), world: recorder?.report() };
 }
 const shiftStart = performance.now();
 if (recording) {

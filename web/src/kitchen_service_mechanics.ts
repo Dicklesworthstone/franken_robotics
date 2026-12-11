@@ -707,7 +707,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       c.released = contacts.world.gapsBetween({agent:c.worker}, {agent:c.prop}, .01).length === 0;
     }
     for (const trip of stockTrips) {
-      if ((trip.prop === "beans" || trip.prop === "produce") && !trip.handClear && trip.support && !cadFleet.visuals.has(trip.worker) &&
+      if (!trip.handClear && trip.support && !cadFleet.visuals.has(trip.worker) &&
           !witness.releases.some(r => r.id === trip.worker && r.object === trip.prop)) {
         trip.handClear = contacts.world.gapsBetween({agent: trip.worker}, {agent: trip.prop}, .012).length === 0;
       }
@@ -783,7 +783,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) && controls.every(c => c.released) &&
       (values.job !== "produce" || !checkProduce || produceTrip.sinkSupport) &&
       (values.job !== "wash" || !checkRinse || washed.returned) &&
-      stockTrips.every(t => t.prop === "dry-pasta" || cadFleet.visuals.has(t.worker) || t.handClear) &&
+      stockTrips.every(t => cadFleet.visuals.has(t.worker) || t.handClear) &&
       (!checkBoard || boardTrip.support && !witness.releases.some(r => r.id === boardTrip.worker && r.object === "produce")) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
       (values.job !== "return-veg-tray" || emptyReturn.handClear &&
@@ -960,7 +960,9 @@ for (const trip of stockTrips) {
   if (trip.prop === "dry-pasta" && !cadFleet.visuals.has(trip.worker)) {
     const carried = staffBalance.get(trip.worker)?.heldProps[trip.prop];
     assert(carried?.closest && carried.heldTicks > 30, "Measure the cook and loaded dry tray throughout the carry");
+    assert.equal(carried.heldTicks, trip.heldTicks, "Check torso clearance on every accepted dry-tray frame");
     assert.equal(carried.overlappingTicks, 0, "The loaded dry tray must clear the cook's torso");
+    assert(trip.handClear, "The cook must withdraw the hand from the supported macaroni carrier");
   }
   if (trip.prop === "dry-pasta" && cadFleet.visuals.get(trip.worker)?.archetypeId === "quad-arm") {
     assert.equal(trip.opposedTicks, trip.heldTicks, "Both jaw pads must retain the same dry-pasta handle throughout the loaded carry");

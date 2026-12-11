@@ -1714,6 +1714,76 @@ export class SpatialContactWorld {
     return this.pairsWithin([[a, b]], within_m, true).map(({x, y, g}) => this.touchContact(x, y, g, false));
   }
 
+  /** Can the actor and its load translate through these successive offsets, holding every link's current attitude?
+   * Each pair's starting support plane must keep its clearance, up to the skin. Gait still goes through resolve(). */
+  translationClear(id: string, offsets: readonly Vec3[]): boolean {
+    const actor = this.mustAgent(id);
+    if (!actor.committed || actor.placed || actor.carrier) throw new Error('translationClear requires a posed free actor');
+    if (!offsets.length) return true;
+    const low: Vec3 = [0, 0, 0], high: Vec3 = [0, 0, 0];
+    for (const offset of offsets) {
+      for (const i of [0, 1, 2] as const) {
+        if (!Number.isFinite(offset[i])) throw new Error('translationClear requires finite offsets');
+        low[i] = Math.min(low[i], offset[i]);
+        high[i] = Math.max(high[i], offset[i]);
+      }
+    }
+    type Solid = {cv: Convex; pose: RigidPose | null; box: Float64Array};
+    const moving: Solid[] = [], peers: Solid[] = [];
+    for (const [key, other] of this.agents) {
+      if (other.placed || !other.committed) continue;
+      const translates = key === id || other.carrier === id;
+      for (const [link, shapes] of other.links) {
+        const pose = other.committed.get(link);
+        if (!pose) continue;
+        for (const {cv} of shapes) {
+          const box = new Float64Array(6);
+          solidAabb(cv, pose, box, translates ? this.skin : 0);
+          (translates ? moving : peers).push({cv, pose, box});
+        }
+      }
+    }
+    if (!moving.length) return true;
+    const entire = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    for (const {box} of moving) for (const i of [0, 1, 2] as const) {
+      entire[i] = Math.min(entire[i]!, box[i]! + low[i]);
+      entire[i + 3] = Math.max(entire[i + 3]!, box[i + 3]! + high[i]);
+    }
+    // A dense kitchen column can contain thousands of fitted triangles. Collect the ones near the entire
+    // worker once, then test their bounds against each moving solid's actual path.
+    const nearby = peers.filter(s => overlaps(entire, s.box)), seen = new Set<number>();
+    for (const key of this.cellsOf(entire)) {
+      const column = this.grid.get(key);
+      if (!column) continue;
+      for (const index of this.atHeight(column, entire)) {
+        const solid = this.statics[index]!;
+        if (!overlaps(entire, solid.aabb) || seen.has(index)) continue;
+        seen.add(index);
+        nearby.push({cv: solid.cv, pose: null, box: solid.aabb});
+      }
+    }
+    const swept = new Float64Array(6);
+    const g: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};
+    for (const body of moving) {
+      for (const i of [0, 1, 2] as const) {
+        swept[i] = body.box[i]! + low[i];
+        swept[i + 3] = body.box[i + 3]! + high[i];
+      }
+      const blocked = nearby.some(other => {
+        if (!overlaps(swept, other.box) || !crossesTranslation(body.box, other.box, offsets)) return false;
+        // Both support seeds are private to the query. Use actual extreme points along the chosen plane.
+        const a = {...body.cv, supportVertex: 0}, b = {...other.cv, supportVertex: 0};
+        gapBetween(sharedGjk, a, body.pose, b, other.pose, g);
+        const minimum = Math.min(g.gap, this.skin) - 1e-8;
+        gapAlong(a, body.pose, b, other.pose, g.n, g);
+        if (g.gap < minimum) return true;
+        return offsets.some(d => g.gap + d[0] * g.n[0] + d[1] * g.n[1] + d[2] * g.n[2] < minimum);
+      });
+      if (blocked) return false;
+    }
+    return true;
+  }
+
   /** A pair found at the committed poses, as a contact from x's side. */
   private touchContact(x: ShapeRec, y: ShapeRec, g: GapResult, compliant: boolean): ContactPoint {
     const side = (rec: ShapeRec): ContactSide => {
@@ -2968,6 +3038,28 @@ function sweptAabb(shape: ShapeRec, m: LinkMotion, theta: number, margin: number
     out[i] = Math.min(out[i]!, end[i]!);
     out[i + 3] = Math.max(out[i + 3]!, end[i + 3]!);
   }
+}
+
+/** Whether a translated box intersects a second box on any complete path segment. */
+function crossesTranslation(a: Float64Array, b: Float64Array, offsets: readonly Vec3[]): boolean {
+  let from: Vec3 = [0, 0, 0];
+  for (const to of offsets) {
+    let entry = 0, exit = 1;
+    for (const i of [0, 1, 2] as const) {
+      const distance = to[i] - from[i];
+      const lo = b[i]! - a[i + 3]! - from[i], hi = b[i + 3]! - a[i]! - from[i];
+      if (distance === 0) {
+        if (lo > 0 || hi < 0) { exit = -1; break; }
+      } else {
+        entry = Math.max(entry, Math.min(lo / distance, hi / distance));
+        exit = Math.min(exit, Math.max(lo / distance, hi / distance));
+        if (entry > exit) break;
+      }
+    }
+    if (entry <= exit) return true;
+    from = to;
+  }
+  return false;
 }
 
 function overlaps(a: Float64Array, b: Float64Array) {

@@ -26,6 +26,51 @@ import {
 
 /* ---------- Independent references ---------- */
 
+test('a fixed-attitude retreat checks every segment, carried solid and committed peer before the gait solver', () => {
+  const body: SolidShape = {kind: 'sphere', c: [0, 0, 0], r: .04};
+  const origin = planarPose(0, 0, 0), destination = planarPose(.9, 0, 0);
+  const corner: Vec3[] = [[0, .25, 0], [.9, .25, 0]];
+  const scene = () => {
+    const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+    world.registerAgent({id: 'cook', kind: 'robot', links: [{id: 'torso', shapes: [body]}]});
+    world.setAgentPose('cook', origin);
+    world.addFixture('foil', [{shape: {kind: 'box', c: [.45, 0, 0], half: [.002, .09, .07]}}]);
+    // Positive but already inside the contact skin at the origin.
+    world.addFixture('back', [{shape: {kind: 'box', c: [-.0455, 0, 0], half: [.005, .2, .07]}}]);
+    return world;
+  };
+  const world = scene();
+  expect(world.translationClear('cook', [])).toBe(true);
+  expect(() => world.translationClear('cook', [[NaN, 0, 0]])).toThrow();
+  expect(world.translationClear('cook', [[-.01, 0, 0]])).toBe(false);
+  expect(world.translationClear('cook', [[0, .05, 0]])).toBe(true);
+  expect(world.translationClear('cook', [[.01, 0, 0]])).toBe(true);
+  expect(world.translationClear('cook', [[.9, 0, 0]])).toBe(false);
+  expect(world.translationClear('cook', corner)).toBe(true);
+  world.setAgentPose('cook', planarPose(-.002, 0, 0));
+  expect(world.translationClear('cook', [[.01, 0, 0]])).toBe(true);
+  expect(world.translationClear('cook', [[-.01, 0, 0]])).toBe(false);
+  world.setAgentPose('cook', origin);
+  const blockedStep = [{id: 'cook', root: {from: origin, to: destination}, links: {torso: {from: origin, to: destination}}}];
+  const queried = world.resolve(blockedStep), original = scene().resolve(blockedStep);
+  expect(queried.agents).toEqual(original.agents);
+  expect(queried.contacts).toEqual(original.contacts);
+  expect(queried.stats.gjkCalls).toBe(original.stats.gjkCalls);
+  world.setAgentPose('cook', origin);
+
+  world.registerAgent({id: 'peer', kind: 'robot', links: [{id: 'arm', shapes: [body]}]});
+  world.setAgentPose('peer', planarPose(.45, .25, 0));
+  expect(world.translationClear('cook', corner)).toBe(false);
+  world.setAgentPose('peer', planarPose(1.5, .25, 0));
+  world.addFixture('load-height rail', [{shape: {kind: 'box', c: [.45, .47, 0], half: [.002, .016, .07]}}]);
+  expect(world.translationClear('cook', corner)).toBe(true);
+  world.registerAgent({id: 'tray', kind: 'vessel', links: [{id: 'body', shapes: [body]}]});
+  const held = planarPose(0, .22, 0);
+  world.setAgentPose('tray', held);
+  world.attachVessel('tray', 'cook', 'torso', held);
+  expect(world.translationClear('cook', corner)).toBe(false);
+});
+
 test('reused link clearance follows both moving solids and retains the requested running gap', () => {
   const barrel: SolidShape = {kind: 'capsule', a: [-.08, 0, 0], b: [.08, 0, 0], r: .015};
   const end: SolidShape = {kind: 'sphere', c: [.18, 0, 0], r: .012};

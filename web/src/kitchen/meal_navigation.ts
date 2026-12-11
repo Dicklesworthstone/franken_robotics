@@ -1,8 +1,37 @@
 import type { ArchetypePhysicsSpec } from "./frankensim_physics";
 import type { CommissaryManifest, KitchenAabb } from "./lie_fleet";
 import type { FloorPoint } from "./meal_service";
+import type { ContactPoint, SpatialContactWorld } from "./spatial_contacts";
 
 export const COOK_SWING_CLEARANCE_M = .34;
+
+/** Back a cook away from a seated vessel before continuing across the range.
+ * Every solid along the proposed path supplies a separating plane at the last accepted pose.
+ * Actual gait and finger motions still pass through the articulated solver. */
+export function clearLadleExit(
+  id: string,
+  from: FloorPoint,
+  exit: FloorPoint,
+  yaw: number,
+  hit: ContactPoint,
+  world: SpatialContactWorld,
+  floor: Pick<KitchenWalkMap, "clear">,
+  maxTravelM: number,
+) {
+  const across: FloorPoint = [exit[0] - from[0], exit[1] - from[1]];
+  const distance = Math.hypot(...across), normal = hit.normal;
+  if (hit.a.agent !== id || !hit.b.fixture?.startsWith("vessel:") ||
+      across[0] * normal[0] + across[1] * normal[1] >= -world.skin) return;
+  const back: FloorPoint = [-Math.cos(yaw), -Math.sin(yaw)];
+  if (back[0] * normal[0] + back[1] * normal[1] <= 0) return;
+  const steps = [.20, .28, .35].filter(d => d + distance <= maxTravelM - 1e-6);
+  for (const length of steps) {
+    const dx = length * back[0], dy = length * back[1];
+    const via: FloorPoint = [from[0] + dx, from[1] + dy], goal: FloorPoint = [exit[0] + dx, exit[1] + dy];
+    if (!floor.clear(from, via) || !floor.clear(via, goal)) continue;
+    if (world.translationClear(id, [[dx, dy, 0], [dx + across[0], dy + across[1], 0]])) return { via, goal };
+  }
+}
 
 /** A cook turns with a full stride and then walks facing the range to its tool.
  * Along a bank of cabinets the open turning space can lie sideways from the

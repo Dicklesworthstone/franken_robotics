@@ -36,7 +36,7 @@ import {
   type MealWorker,
 } from "./meal_service";
 import { type KitchenMeasurements, loadKitchenMeasurements } from "./meal_thermal";
-import { COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, observationStationRoute, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
+import { clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, observationStationRoute, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./meal_navigation";
 import { fittedRangeDeparture, type FittedCookware } from "./range_withdrawal";
 import { clearCabinetDoor, loadedCabinetBackstep } from "./meal_warmer";
 import {
@@ -276,6 +276,7 @@ export class MealWorkcell {
       target?: Vector3;
       exit?: FloorPoint;
       retreatLocal?: Vector3;
+      cookwareCheckAt?: number;
       parking?: {corner: FloorPoint; bay: FloorPoint; turnRadius: number};
       rackPassage?: [FloorPoint, FloorPoint];
       clearOfStation?: boolean;
@@ -1163,6 +1164,29 @@ export class MealWorkcell {
       // Reach the aisle centre before the far hand can swing back toward the soup rim.
       const tolerance = release.job === "soup-pass" ? 0.03 : 0.065;
       if (Math.hypot(worker.position[0] - release.exit[0], worker.position[1] - release.exit[1]) > tolerance) {
+        const stopped = this.contacts.last?.agents.get(worker.id);
+        if (worker.role === "cook" && release.object.startsWith("stove-ladle-") && stopped && stopped.fraction < .02 &&
+            this.batch!.elapsedS >= (release.cookwareCheckAt ?? 0)) {
+          const dx = release.exit[0] - worker.position[0], dy = release.exit[1] - worker.position[1];
+          const hit = stopped.contacts.find(c => c.a.agent === worker.id && c.b.fixture?.startsWith("vessel:") &&
+            dx * c.normal[0] + dy * c.normal[1] < -this.contacts.world.skin);
+          if (hit) {
+            release.cookwareCheckAt = this.batch!.elapsedS + 1;
+            const route = clearLadleExit(worker.id, worker.position, release.exit, release.yaw, hit,
+              this.contacts.world, this.walkMap, STAFF_FACING_WALK_MAX_M);
+            if (route) {
+              release.exit = route.goal;
+              this.crew.dispatch({
+                staff_id: worker.id,
+                seq: ++this.commandSeq,
+                activity: "walk",
+                walk_facing_rad: release.yaw,
+                via: [{ x: route.via[0], y: route.via[1] }],
+                goal: { x: route.goal[0], y: route.goal[1], yaw: release.yaw },
+              });
+            }
+          }
+        }
         return true;
       }
       if (release.rackPassage) {

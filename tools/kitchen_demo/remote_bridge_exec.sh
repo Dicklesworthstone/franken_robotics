@@ -31,6 +31,7 @@ local_elf=''
 local_elf=$(resolve_local_elf || true)
 
 remote_host="${KITCHEN_BRIDGE_SSH:-}"
+[[ ${USER:-agent} =~ ^[a-zA-Z0-9_.-]+$ ]] || { printf 'Invalid bridge cache owner\n' >&2; exit 1; }
 remote_bin="/tmp/frob_kitchen_bridge_${USER:-agent}"
 hosts=(ubuntu@194.140.197.98 root@109.205.181.92 root@38.242.209.154 root@212.90.121.76 root@38.242.134.66)
 
@@ -63,10 +64,18 @@ else
   if [[ -n $remote_host ]]; then
     hosts=("$remote_host")
   fi
+  cached_bin=$remote_bin
   remote_bin=''
   for candidate_host in "${hosts[@]}"; do
-    found=$(ssh -n -T -o BatchMode=yes -o ConnectTimeout=3 "$candidate_host" \
-      'ls -1t /data/projects/franken_robotics/.rch-target-*-pool-*/debug/examples/kitchen_bridge 2>/dev/null | head -n 1' || true)
+    found=$(ssh -T -o BatchMode=yes -o ConnectTimeout=3 "$candidate_host" bash -s -- "$cached_bin" <<'REMOTE' || true
+cached=$1
+if [[ -f $cached && -x $cached && -O $cached && ! -L $cached ]]; then
+  printf '%s\n' "$cached"
+else
+  ls -1t /data/projects/franken_robotics/.rch-target-*-pool-*/debug/examples/kitchen_bridge 2>/dev/null | head -n 1
+fi
+REMOTE
+)
     if [[ -n $found ]]; then
       remote_host="$candidate_host"
       remote_bin="$found"

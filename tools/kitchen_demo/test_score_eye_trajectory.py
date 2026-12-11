@@ -32,7 +32,8 @@ def recording():
 
 def model(paths, mode):
     return dict(model_mode="badas3", initialization={"mode": "pretrained"}, speed_source="sensor",
-                speed_mps=1., trajectory_dt_s=.1, trajectory_best_mode=mode, trajectory_xy=paths.tolist())
+                speed_mps=1., trajectory_dt_s=.1, trajectory_best_mode=mode, trajectory_xy=paths.tolist(),
+                trajectory_mode_probs=[.1, .1, .2, .3, .2, .1], collision_risk=.25, risk_logit=-1.0986, speed_head_mps=.4)
 
 
 class EyeTrajectoryTests(unittest.TestCase):
@@ -110,7 +111,9 @@ class EyeTrajectoryTests(unittest.TestCase):
         truth = np.zeros((64, 2))
         for key, value in [("trajectory_dt_s", .125), ("trajectory_best_mode", True), ("trajectory_best_mode", 6),
                            ("trajectory_xy", [[[0.,0.]]*63]*6), ("speed_source", "model"),
-                           ("initialization", {"mode":"random"}), ("trajectory_xy", [[[math.nan,0.]]*64]*6)]:
+                           ("initialization", {"mode":"random"}), ("trajectory_xy", [[[math.nan,0.]]*64]*6),
+                           ("collision_risk", 1.5), ("collision_risk", math.nan), ("trajectory_mode_probs", [.5]*5),
+                           ("speed_head_mps", -1.)]:
             result = model(np.zeros((6,64,2)), 3)
             result[key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
@@ -157,6 +160,10 @@ class ConstantTwistComparisonTests(unittest.TestCase):
         self.assertAlmostEqual(out["final_error_minus_constant_twist_m"], .32)
         self.assertAlmostEqual(out["mean_error_minus_constant_twist_m"], .05 * 3.25)
         self.assertEqual((out["badas_vs_constant_twist_final"], out["badas_vs_constant_twist_mean"]), ("loss", "loss"))
+        self.assertEqual((out["collision_risk"], out["risk_logit"], out["speed_head_mps"]), (.25, -1.0986, .4))
+        self.assertEqual(out["selected_mode_probability"], .2)
+        self.assertAlmostEqual(out["predicted_final_heading_rad"], 0.)
+        self.assertEqual(out["constant_body_twist_final_turn_rad"], 0.)
         paths[2] = truth
         out = eye.score(model(paths, 2), 1., truth, (.25, 0., 0.))
         self.assertEqual((out["badas_vs_constant_twist_final"], out["badas_vs_constant_twist_mean"]), ("win", "win"))
@@ -205,6 +212,22 @@ class ConstantTwistComparisonTests(unittest.TestCase):
         self.assertLess(profile["future_body_lateral_travel_m"], 1e-3)  # a unicycle arc has no sideways travel
         self.assertAlmostEqual(profile["future_max_abs_turn_rad"], 1.28)
         self.assertAlmostEqual(eye.motion_profile(sidestep)["future_body_lateral_travel_m"], .64)
+        self.assertAlmostEqual(eye.motion_profile(arc)["future_final_turn_rad"], 1.28)
+
+    def test_final_heading_of_a_predicted_path(self):
+        t = np.arange(1, 65) * .1
+        w = .2
+        arc = np.column_stack((np.sin(w * t) / w * .3, (1 - np.cos(w * t)) / w * .3))
+        # The last 0.1 s chord of a circular arc points half a step behind the final tangent.
+        self.assertAlmostEqual(eye.final_heading(arc), w * (6.4 - .05), places=6)
+        loop = np.column_stack((np.sin(1.2 * t) / 1.2, (1 - np.cos(1.2 * t)) / 1.2))  # turns 7.68 rad, unwrapped
+        self.assertAlmostEqual(eye.final_heading(loop), 1.2 * (6.4 - .05), places=6)
+        stops = arc.copy()
+        stops[40:] = stops[39]
+        self.assertAlmostEqual(eye.final_heading(stops), w * (4. - .05), places=6)
+        self.assertEqual(eye.final_heading(np.zeros((64, 2))), 0.)
+        out = eye.score(model(np.tile(arc, (6, 1, 1)), 0), 1., arc, (.3, 0., w))
+        self.assertAlmostEqual(out["constant_body_twist_final_turn_rad"], 1.28)
 
     def test_summary_pools_and_stratifies(self):
         rows = [window(.5, 1.1, .3, .7), window(.4, 1.2, .4, .7, "turning"), window(.2, .3, .3, .6, "turning"),

@@ -142,7 +142,7 @@ def motion_profile(future):
     else:
         stratum = "straight"
     return dict(motion_stratum=stratum, future_path_length_m=float(path), future_body_lateral_travel_m=float(lateral),
-                future_max_abs_turn_rad=float(turn))
+                future_max_abs_turn_rad=float(turn), future_final_turn_rad=float(yaw[-1]))
 
 
 def forecast(client, processor, pixels, speed, key):
@@ -171,14 +171,27 @@ def score(result, speed, truth, twist):
     co = .5 * wz * t**2 * np.sinc(.5 * wz * t / np.pi)**2
     baseline = np.column_stack((si * vx - co * vy, co * vx + si * vy))
     baseline_errors = np.linalg.norm(baseline - truth, axis=1)
+    probabilities = finite_array(result["trajectory_mode_probs"], (6,))
+    risk, logit, speed_head = (scalar(result[k]) for k in ("collision_risk", "risk_logit", "speed_head_mps"))
+    require(0 <= risk <= 1 and speed_head >= 0, "invalid collision risk or speed head")
     out = dict(native_horizon_s=HORIZON, trajectory_dt_s=DT, sensor_speed_mps=speed, selected_mode=mode,
                selected_mean_displacement_error_m=float(means[mode]), selected_final_displacement_error_m=float(errors[mode, -1]),
                hindsight_min_mean_error_mode=oracle, hindsight_min_mean_displacement_error_m=float(means[oracle]),
                constant_body_twist_mean_displacement_error_m=float(baseline_errors.mean()),
                constant_body_twist_final_displacement_error_m=float(baseline_errors[-1]),
                actual_endpoint_forward_left_m=truth[-1].tolist(), predicted_endpoint_forward_left_m=paths[mode, -1].tolist(),
-               constant_body_twist_endpoint_forward_left_m=baseline[-1].tolist())
+               constant_body_twist_endpoint_forward_left_m=baseline[-1].tolist(),
+               predicted_final_heading_rad=final_heading(paths[mode]), constant_body_twist_final_turn_rad=wz * HORIZON,
+               selected_mode_probability=float(probabilities[mode]), collision_risk=risk, risk_logit=logit,
+               speed_head_mps=speed_head)
     return {**out, **paired(out)}
+
+
+def final_heading(path):
+    """Unwrapped heading of a forward/left path's last moving 0.1 s step [rad]; 0 if it never moves."""
+    steps = np.diff(np.vstack((np.zeros((1, 2)), path)), axis=0)
+    moving = steps[np.linalg.norm(steps, axis=1) > 1e-4]
+    return float(np.unwrap(np.arctan2(moving[:, 1], moving[:, 0]))[-1]) if len(moving) else 0.
 
 
 def paired(row):

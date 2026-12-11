@@ -853,8 +853,8 @@ export async function loadKitchen() {
   function updateHazards(state, dt, openDoors) {
     movers.updateHazards(state, dt, openDoors);
     wetSpill.visible = Boolean(state?.hazards?.wet_floor);
-    const wetCenter = state?.patrol_world?.wetCenterM;
-    wetSpill.position.set(wetCenter ? wetCenter[0] - 7.362 : 0, 0, wetCenter ? 8.8 - wetCenter[1] : 0);
+    const wetCenter = state?.patrol_world?.wetCenterM ?? [7.35, 8.70];
+    wetSpill.position.set(wetCenter[0] - wetMesh.position.x, 0, -wetMesh.position.z - wetCenter[1]);
     if (wetSpill.visible) {
       wetTime += Math.max(0, dt || 0.016);
       wetMesh.material.emissive.setHex(0x164e63);

@@ -1547,10 +1547,10 @@ export class CommissaryFleetController {
     if (!(hazard in this.hazards)) throw new Error(`unknown hazard ${hazard}`);
     if (this.hazards[hazard] === active) return;
     this.hazards[hazard] = active;
-    if (this.tick === 0 && hazard === "wet_floor" && this.patrolWorld && !this.shiftMode) {
+    if (this.tick === 0 && hazard === "wet_floor") {
       for (const robot of this.robots) {
         Object.assign(robot.mechanics.contact, floorContact(loadedSpec(robot), robot.pose.t, robot.yaw_rad, active,
-          robot.mechanics.contact, this.patrolWorld.wetCenterM));
+          robot.mechanics.contact, this.shiftMode ? undefined : this.patrolWorld?.wetCenterM));
       }
     }
     this.refreshPatrolClearances();
@@ -1914,8 +1914,10 @@ export class CommissaryFleetController {
         cmdVx *= visualBrake / routeSpeed;
         cmdVy *= visualBrake / routeSpeed;
       }
+      // A spill changes the contact law. Its presence elsewhere in the
+      // kitchen says nothing about whether this robot needed the shield.
       let shieldActive = speedScale < navigationScale || minClear < 0.28 ||
-        (this.hazards.speedrack_aisle && dynAhead) || this.hazards.wet_floor;
+        (this.hazards.speedrack_aisle && dynAhead);
       let shieldPeer: string | undefined;
       if (minClear < 0.22) {
         if (nearestPeer && !holdStation &&
@@ -2658,9 +2660,9 @@ export class CommissaryFleetController {
       { id: "wall-west", min_m: [-t, 0, 0], max_m: [0, d, h] },
       { id: "wall-east", min_m: [w, 0, 0], max_m: [w + t, d, h] },
     ];
-    const floor = !this.shiftMode && this.hazards.wet_floor && this.patrolWorld?.wetCenterM;
     const boxes = [...obstacles, ...walls];
-    if (floor) {
+    if (this.hazards.wet_floor) {
+      const floor = (!this.shiftMode && this.patrolWorld?.wetCenterM) || PATROL_FAMILY.wet.centerM;
       const [width, depth] = PATROL_FAMILY.wet.sizeM;
       boxes.push({id: "hazard-spill-material", min_m: [floor[0]-width/2, floor[1]-depth/2, 0],
         max_m: [floor[0]+width/2, floor[1]+depth/2, 0]});

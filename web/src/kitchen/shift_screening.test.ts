@@ -1,0 +1,123 @@
+import { expect, test } from "bun:test";
+import { keyedUniform, parseFactorFile } from "./shift_factors";
+import {
+  band, bandNeedsRange, factorAt, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, quantile, screeningShares,
+  signTest, zeroCrossing, type MorrisFactor,
+} from "./shift_screening";
+import shipped from "./shift_factors.json";
+
+const draws = (seed: number) => (t: number, key: string) => keyedUniform(seed, `morris:${t}:${key}`);
+
+test("Morris trajectories move one factor at a time by delta, stay on the grid, and repeat from their seed", () => {
+  const d = morrisDesign(5, 12, 4, draws(3));
+  expect(d.delta).toBeCloseTo(2 / 3, 15);
+  expect(d.trajectories.length).toBe(12);
+  for (const { points, moved } of d.trajectories) {
+    expect(points.length).toBe(6);
+    expect(moved.toSorted()).toEqual([0, 1, 2, 3, 4]);
+    for (let j = 1; j < points.length; j++) {
+      const changed = points[j]!.map((x, i) => [i, x - points[j - 1]![i]!] as const).filter(([, dx]) => Math.abs(dx) > 1e-12);
+      expect(changed.length).toBe(1);
+      expect(changed[0]![0]).toBe(moved[j - 1]!);
+      expect(Math.abs(Math.abs(changed[0]![1]) - 2 / 3)).toBeLessThan(1e-12);
+    }
+    for (const p of points) for (const x of p) {
+      expect(x).toBeGreaterThanOrEqual(-1e-12);
+      expect(x).toBeLessThanOrEqual(1 + 1e-12);
+      expect(Math.abs(x * 3 - Math.round(x * 3))).toBeLessThan(1e-9);
+    }
+  }
+  expect(morrisDesign(5, 12, 4, draws(3))).toEqual(d);
+  expect(morrisDesign(5, 12, 4, draws(4))).not.toEqual(d);
+  expect(() => morrisDesign(5, 12, 3, draws(3))).toThrow(/even/);
+});
+
+test("elementary effects recover a known function: linear, quadratic, interacting and inert factors", () => {
+  const factors: MorrisFactor[] = ["a", "b", "c", "inert", "lin"].map((id) => ({ id, low: 0, high: 1 }));
+  // y = 3a + 2b² + a·c + 5·lin; `inert` does nothing.
+  const f = (x: number[]) => 3 * x[0]! + 2 * x[1]! ** 2 + x[0]! * x[2]! + 5 * x[4]!;
+  const d = morrisDesign(5, 40, 4, draws(11));
+  const ys = d.trajectories.map((tr) => tr.points.map(f));
+  const e = Object.fromEntries(morrisEffects(d, factors, ys).map((x) => [x.id, x]));
+  expect(e.lin!.mu).toBeCloseTo(5, 12);
+  expect(e.lin!.muStar).toBeCloseTo(5, 12);
+  expect(e.lin!.sigma).toBeCloseTo(0, 12);
+  expect(e.inert!.muStar).toBe(0);
+  expect(e.inert!.n).toBe(40);
+  // a: 3 + c, c on {0, 1/3, 2/3, 1}: effects in [3, 4], and they vary.
+  expect(e.a!.muStar).toBeGreaterThanOrEqual(3);
+  expect(e.a!.muStar).toBeLessThanOrEqual(4);
+  expect(e.a!.sigma).toBeGreaterThan(0);
+  // b: 2 (x + x') over a step between grid points 0<->2/3 or 1/3<->1: 4/3 or 8/3 exactly.
+  expect(e.b!.mu).toBeGreaterThanOrEqual(4 / 3 - 1e-12);
+  expect(e.b!.mu).toBeLessThanOrEqual(8 / 3 + 1e-12);
+  const shares = screeningShares(Object.values(e));
+  expect(Object.values(shares).reduce((s, x) => s + x, 0)).toBeCloseTo(1, 12);
+  expect(shares.lin).toBeGreaterThan(shares.a!);
+  expect(shares.inert).toBe(0);
+  // A failed run drops only the effects it touches.
+  const holed = ys.map((row, t) => (t === 0 ? row.map((y, j) => (j === 2 ? null : y)) : row));
+  const fewer = morrisEffects(d, factors, holed);
+  expect(fewer.reduce((s, x) => s + x.n, 0)).toBe(5 * 40 - 2);
+});
+
+test("discrete and whole-number factors map the unit interval onto their values", () => {
+  expect(factorAt({ id: "step-rate", low: 30, high: 32, values: [30, 32] }, 1 / 3)).toBe(30);
+  expect(factorAt({ id: "step-rate", low: 30, high: 32, values: [30, 32] }, 2 / 3)).toBe(32);
+  expect(factorAt({ id: "start-offset", low: 0, high: 29, integer: true }, 1 / 3)).toBe(10);
+  expect(factorAt({ id: "labour", low: 0.75, high: 1.5 }, 2 / 3)).toBeCloseTo(1.25, 12);
+  // A step that does not change a discrete value gives no elementary effect.
+  const d = { levels: 4, delta: 2 / 3, trajectories: [{ points: [[0], [1 / 3]], moved: [0] }] };
+  expect(morrisEffects(d, [{ id: "s", low: 30, high: 32, values: [30, 32] }], [[1, 2]])[0]!.n).toBe(0);
+});
+
+test("a Morris plan over the factor file pins every varied factor at each point, and finds the inert ones", () => {
+  const file = parseFactorFile(shipped);
+  const factors = morrisFactors(file, ["read-delay"]);
+  expect(factors.map((f) => f.id)).toEqual(["labour", "tare", "cook-walk-speed", "robot-speed-cap", "start-jitter",
+    "burner-power", "pot-heat-loss", "step-rate", "start-offset"]);
+  expect(factors.find((f) => f.id === "start-offset")?.integer).toBe(true);
+  expect(factors.find((f) => f.id === "step-rate")?.values).toEqual([30, 32]);
+  const d = morrisDesign(factors.length, 3, 4, draws(5));
+  const runs = morrisRuns(d, factors);
+  expect(runs.length).toBe(3 * (factors.length + 1));
+  for (const r of runs) {
+    for (const f of file.factors.filter((x) => x.id !== "read-delay")) {
+      expect(r.values[f.id]).toBeGreaterThanOrEqual(f.low);
+      expect(r.values[f.id]).toBeLessThanOrEqual(f.high);
+    }
+    expect([30, 32]).toContain(r.values["step-rate"]!);
+    expect(Number.isInteger(r.values["start-offset"])).toBe(true);
+  }
+  // An output that only labour moves by more than 2 %: every other factor is insensitive.
+  const ys = d.trajectories.map((tr, t) => tr.points.map((_, j) => {
+    const v = runs.find((r) => r.t === t && r.j === j)!.values;
+    return 1000 * v.labour! + 0.1 * v["burner-power"]!;
+  }));
+  expect(insensitiveFactors(d, factors, ys)).toEqual(factors.map((f) => f.id).filter((id) => id !== "labour"));
+});
+
+test("bands, ranges, the break-even sign flip and the sign test on fixed inputs", () => {
+  expect(quantile([1, 2, 3, 4, 5], 0.5)).toBe(3);
+  expect(quantile([1, 2, 3, 4], 0.1)).toBeCloseTo(1.3, 12);
+  expect(quantile([10, 1, 4, 7], 0.9)).toBeCloseTo(9.1, 12);
+  expect(quantile([], 0.5)).toBeNaN();
+  const b = band([100, 101, 99, 102, 98, 100, 100, 103, 97, 100]);
+  expect(b.p50).toBe(100);
+  expect(b.n).toBe(10);
+  expect(bandNeedsRange(b)).toBe(false);
+  expect(bandNeedsRange(b, [100.5])).toBe(true);
+  expect(bandNeedsRange(band([1, 2, 3]))).toBe(true); // Wider than 20 % of its median.
+  expect(zeroCrossing([{ x: 0.75, y: -2 }, { x: 1, y: -1 }, { x: 1.5, y: 1 }])).toBeCloseTo(1.25, 12);
+  expect(zeroCrossing([{ x: 1.5, y: 1 }, { x: 0.75, y: -2 }, { x: 1, y: -1 }])).toBeCloseTo(1.25, 12);
+  expect(zeroCrossing([{ x: 1, y: 0 }, { x: 2, y: 3 }])).toBe(1);
+  expect(zeroCrossing([{ x: 1, y: 2 }, { x: 2, y: 3 }])).toBeNull();
+  // 9 of 10 positive: p = 2 * 11/1024.
+  const t = signTest([1, 2, 3, 4, 5, 6, 7, 8, 9, -1, 0]);
+  expect(t).toMatchObject({ positive: 9, negative: 1, ties: 1, verdict: "positive" });
+  expect(t.p).toBeCloseTo(22 / 1024, 15);
+  expect(signTest([1, -1, 2, -2, 3, -3, 4])).toMatchObject({ verdict: "inside the spread" });
+  expect(signTest([-1, -2, -3, -4, -5, -6]).p).toBeCloseTo(2 / 64, 15);
+  expect(signTest([-1, -2, -3, -4, -5, -6]).verdict).toBe("negative");
+  expect(signTest([0, 0]).p).toBe(1);
+});

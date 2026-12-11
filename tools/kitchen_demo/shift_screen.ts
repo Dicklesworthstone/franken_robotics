@@ -1,0 +1,192 @@
+/**
+ * Screening, bands, the break-even curve and the crew sign test of the headless meal shift
+ * (frob-kitchen-shift-screen-bands-signtest-3td5l). Each subcommand writes a batch for tools/kitchen_demo/shift_batch.ts
+ * (and its plan beside it), or analyses a finished batch:
+ *
+ *   bun tools/kitchen_demo/shift_screen.ts morris --out DIR/jobs.json [--r 6] [--levels 4] [--seed 1] [--mode hybrid] [--menu minestrone]
+ *   bun tools/kitchen_demo/shift_screen.ts pairs  --out DIR/jobs.json --kind ensemble|curve|sign [--n 10] [--top a,b] [--mixed hybrid] [--control human]
+ *   bun tools/kitchen_demo/shift_screen.ts analyze --runs DIR [--boundaries breakEven=0]
+ *
+ * Every run is a complete planar service (`--complete`) with the factor file (`--factors`), each factor pinned or
+ * drawn from the stream keyed by (seed, factor); `analyze` reads the receipts and the plan, and writes
+ * `analysis.md` and `analysis.json` into DIR.
+ */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { keyedUniform, parseFactorFile, type FactorFile } from "../../web/src/kitchen/shift_factors";
+import {
+  band, bandNeedsRange, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signTest,
+  zeroCrossing, type MorrisDesign, type MorrisFactor,
+} from "../../web/src/kitchen/shift_screening";
+import { breakEvenPercent, runOutputs, type BatchJob, type RunOutputs } from "../../web/src/kitchen/shift_stats";
+import { summarizeShift } from "../../web/src/kitchen/shift_report";
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    out: { type: "string" }, runs: { type: "string" }, kind: { type: "string" },
+    r: { type: "string", default: "6" }, levels: { type: "string", default: "4" }, seed: { type: "string", default: "1" },
+    n: { type: "string", default: "10" }, top: { type: "string" },
+    mode: { type: "string", default: "hybrid" }, mixed: { type: "string", default: "hybrid" }, control: { type: "string", default: "human" },
+    menu: { type: "string", default: "minestrone" },
+    factors: { type: "string", default: resolve(import.meta.dir, "../../web/src/kitchen/shift_factors.json") },
+  },
+});
+const factorsPath = resolve(values.factors!);
+const file: FactorFile = parseFactorFile(JSON.parse(readFileSync(factorsPath, "utf8")));
+/** Planar runs: a reading delay has no effect there, so the screen leaves it out. */
+const PLANAR_ONLY_SKIP = ["read-delay"];
+const base = (menu: string, mode: string, seed: number) =>
+  ["--menu", menu, "--mode", mode, "--complete", "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "900"];
+const pin = (id: string, v: number | "nominal") => ["--at", `${id}=${v}`];
+
+interface Plan {
+  kind: "morris" | "ensemble" | "curve" | "sign";
+  menu: string;
+  mixed?: string;
+  control?: string;
+  mode?: string;
+  seed?: number;
+  r?: number;
+  levels?: number;
+  top?: string[];
+  design?: MorrisDesign;
+  factors?: MorrisFactor[];
+  jobs: BatchJob[];
+}
+
+function write(plan: Plan) {
+  writeFileSync(values.out!, JSON.stringify(plan.jobs, null, 1) + "\n");
+  writeFileSync(join(dirname(values.out!), "plan.json"), JSON.stringify(plan) + "\n");
+  console.log(`${plan.kind}: ${plan.jobs.length} runs written to ${values.out}`);
+}
+
+if (positionals[0] === "morris" && values.out) {
+  const seed = Number(values.seed), r = Number(values.r), levels = Number(values.levels);
+  const factors = morrisFactors(file, PLANAR_ONLY_SKIP);
+  const design = morrisDesign(factors.length, r, levels, (t, key) => keyedUniform(seed, `morris:${t}:${key}`));
+  const jobs = morrisRuns(design, factors).map(({ t, j, values: v }) => ({
+    name: `morris-t${t}-p${j}`,
+    args: [...base(values.menu!, values.mode!, seed), ...Object.entries(v).flatMap(([id, x]) => pin(id, x)),
+      ...PLANAR_ONLY_SKIP.flatMap((id) => pin(id, "nominal"))],
+  }));
+  write({ kind: "morris", menu: values.menu!, mode: values.mode!, seed, r, levels, design, factors, jobs });
+} else if (positionals[0] === "pairs" && values.out && ["ensemble", "curve", "sign"].includes(values.kind ?? "")) {
+  const kind = values.kind as "ensemble" | "curve" | "sign", n = Number(values.n);
+  const top = kind === "ensemble" ? (values.top ?? "").split(",").filter(Boolean)
+    : kind === "sign" ? ["step-rate", "start-offset", "start-jitter"] : [];
+  for (const id of top) if (!file.factors.some((f) => f.id === id)) throw new Error(`--top ${id}: no such factor`);
+  if (kind === "ensemble" && !top.length) throw new Error("--top names the factors the ensemble draws");
+  const jobs: BatchJob[] = [];
+  const crews = [values.mixed!, values.control!];
+  if (kind === "curve") {
+    for (const m of [0.75, 1, 1.25, 1.5]) for (const crew of crews) {
+      jobs.push({ name: `curve-labour${m}-${crew}`, args: [...base(values.menu!, crew, 1),
+        ...file.factors.flatMap((f) => pin(f.id, f.id === "labour" ? m : "nominal"))] });
+    }
+  } else {
+    for (let seed = 1; seed <= n; seed++) for (const crew of crews) {
+      // The drawn factors come from (seed, factor); the rest stay nominal.
+      jobs.push({ name: `${kind}-s${seed}-${crew}`, args: [...base(values.menu!, crew, seed),
+        ...file.factors.filter((f) => !top.includes(f.id)).flatMap((f) => pin(f.id, "nominal"))] });
+    }
+  }
+  write({ kind, menu: values.menu!, mixed: values.mixed!, control: values.control!, top, jobs });
+} else if (positionals[0] === "analyze" && values.runs) {
+  const dir = values.runs, plan: Plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
+  type Out = RunOutputs & { spilledKg: number; contactPoints: number; collisionEvents: number; falls: number };
+  const outputs = new Map<string, Out | null>(), notes = new Map<string, string>(), drawn = new Map<string, Record<string, number>>();
+  for (const job of plan.jobs) {
+    const log = join(dir, job.name + ".jsonl");
+    if (!existsSync(join(dir, job.name + ".meta.json"))) { outputs.set(job.name, null); notes.set(job.name, "not run"); continue; }
+    const text = readFileSync(log, "utf8");
+    const final = text.split("\n").filter((l) => l.startsWith("{") && l.includes('"history"')).flatMap((l) => {
+      try { return [JSON.parse(l)]; } catch { return []; }
+    }).at(-1);
+    const meta = JSON.parse(readFileSync(join(dir, job.name + ".meta.json"), "utf8"));
+    if (!final) { outputs.set(job.name, null); notes.set(job.name, `exit ${meta.exit}, no final receipt`); continue; }
+    const s = summarizeShift(text), o = runOutputs(final);
+    // A receipt without the safety record (a runner older than it) leaves those outputs unmeasured.
+    const safety = final.safety as { contactPoints: number; byRobot: Record<string, { collisionEvents: number }> } | undefined;
+    outputs.set(job.name, o.finished ? { ...o, spilledKg: s.spilledKg ?? Number.NaN, contactPoints: safety?.contactPoints ?? Number.NaN,
+      collisionEvents: safety ? Object.values(safety.byRobot).reduce((a, r) => a + r.collisionEvents, 0) : Number.NaN,
+      falls: s.falls.length } : null);
+    notes.set(job.name, `exit ${meta.exit}, ${Math.round(meta.wallS)} s wall${o.finished ? "" : ", not served"}`);
+    drawn.set(job.name, final.factors?.values ?? {});
+  }
+  const metrics: [keyof Out, string][] = [["durationS", "shift duration [s]"], ["staffedCookS", "staffed cook time [s]"],
+    ["cookWorkS", "cook work [s]"], ["spilledKg", "spilled mass [kg]"], ["contactPoints", "scene contact points"],
+    ["collisionEvents", "robot collision events"], ["falls", "falls"]];
+  const md: string[] = [], json: Record<string, unknown> = { plan: { ...plan, jobs: plan.jobs.length } };
+  const done = [...outputs.values()].filter(Boolean).length;
+  md.push(`# ${plan.kind} batch: ${done} of ${plan.jobs.length} runs served the menu`, "");
+  if (plan.kind === "morris") {
+    const d = plan.design!, factors = plan.factors!;
+    md.push(`Morris screening: ${plan.menu}, ${plan.mode} crew, k = ${factors.length}, r = ${plan.r}, ${plan.levels} levels, delta ${d.delta.toFixed(3)}, seed ${plan.seed}.`,
+      "Effects are per full bracket (output change over a step, divided by the step's share of the bracket). The share is mu*² normalised over the factors.", "");
+    const result: Record<string, unknown> = {};
+    for (const [key, label] of metrics) {
+      const ys = d.trajectories.map((tr, t) => tr.points.map((_, j) => outputs.get(`morris-t${t}-p${j}`)?.[key] as number | undefined ?? null));
+      const effects = morrisEffects(d, factors, ys), shares = screeningShares(effects), inert = insensitiveFactors(d, factors, ys);
+      result[key] = { effects, shares, insensitive: inert };
+      md.push(`## ${label}`, "", "| factor | mu | mu* | sigma | n | share % | insensitive (< 2 % per step) |", "|---|---|---|---|---|---|---|");
+      for (const e of effects.toSorted((a, b) => (b.muStar || 0) - (a.muStar || 0))) {
+        md.push(`| ${e.id} | ${e.mu.toFixed(3)} | ${e.muStar.toFixed(3)} | ${e.sigma.toFixed(3)} | ${e.n} | ${(100 * shares[e.id]!).toFixed(1)} | ${inert.includes(e.id) ? "yes" : ""} |`);
+      }
+      md.push("");
+    }
+    json.morris = result;
+  } else {
+    const pairs = plan.jobs.filter((j) => j.name.endsWith(`-${plan.mixed}`)).map((j) => {
+      const stem = j.name.slice(0, -plan.mixed!.length - 1);
+      return { stem, mixed: outputs.get(j.name) ?? null, control: outputs.get(`${stem}-${plan.control}`) ?? null };
+    });
+    const rows = pairs.map((p) => ({ ...p, breakEven: p.mixed && p.control ? breakEvenPercent(p.mixed, p.control) : Number.NaN,
+      durationDiff: p.mixed && p.control ? p.mixed.durationS - p.control.durationS : Number.NaN,
+      staffedDiff: p.mixed && p.control ? p.mixed.staffedCookS - p.control.staffedCookS : Number.NaN }));
+    md.push(`${plan.kind}: ${plan.menu}, ${plan.mixed} against ${plan.control}${plan.top?.length ? `, drawing ${plan.top.join(", ")}` : ""}.`, "",
+      "| run | mixed duration s | control duration s | mixed staffed cook s | control staffed cook s | break-even % | values |", "|---|---|---|---|---|---|---|");
+    for (const r of rows) {
+      md.push(`| ${r.stem} | ${r.mixed?.durationS.toFixed(1) ?? "–"} | ${r.control?.durationS.toFixed(1) ?? "–"} | ${r.mixed?.staffedCookS.toFixed(1) ?? "–"} | ` +
+        `${r.control?.staffedCookS.toFixed(1) ?? "–"} | ${Number.isFinite(r.breakEven) ? r.breakEven.toFixed(3) : "–"} | ${JSON.stringify(Object.fromEntries(Object.entries(drawn.get(`${r.stem}-${plan.mixed}`) ?? {}).filter(([id]) => plan.top?.includes(id) || plan.kind === "curve" && id === "labour")))} |`);
+    }
+    md.push("");
+    if (plan.kind === "ensemble") {
+      const bands: Record<string, unknown> = {};
+      md.push("| output | crew | p10 | p50 | p90 | n | width / p50 | shown as a range |", "|---|---|---|---|---|---|---|---|");
+      for (const [key, label] of metrics) for (const crew of ["mixed", "control"] as const) {
+        const b = band(rows.map((r) => (r[crew]?.[key] as number | undefined) ?? Number.NaN));
+        bands[`${crew}:${key}`] = b;
+        md.push(`| ${label} | ${crew} | ${b.p10.toFixed(3)} | ${b.p50.toFixed(3)} | ${b.p90.toFixed(3)} | ${b.n} | ${b.relativeWidth.toFixed(3)} | ${bandNeedsRange(b) ? "yes" : ""} |`);
+      }
+      const be = band(rows.map((r) => r.breakEven));
+      bands.breakEven = be;
+      md.push(`| break-even % | pair | ${be.p10.toFixed(3)} | ${be.p50.toFixed(3)} | ${be.p90.toFixed(3)} | ${be.n} | ${be.relativeWidth.toFixed(3)} | ${bandNeedsRange(be, [0]) ? "yes" : ""} |`, "");
+      json.bands = bands;
+    }
+    if (plan.kind === "curve") {
+      const points = rows.map((r) => ({ x: Number(/labour([0-9.]+)/.exec(r.stem)![1]), y: r.breakEven }));
+      const flip = zeroCrossing(points);
+      json.curve = { points, flip };
+      md.push(`Break-even over the labour multiple: ${points.map((p) => `${p.x}: ${Number.isFinite(p.y) ? p.y.toFixed(3) : "–"} %`).join(", ")}.`,
+        flip === null ? "The break-even does not change sign between the multiples run." : `The break-even changes sign at a labour multiple of ${flip.toFixed(3)}.`, "");
+    }
+    if (plan.kind === "sign") {
+      const duration = signTest(rows.map((r) => r.durationDiff).filter(Number.isFinite));
+      const staffed = signTest(rows.map((r) => r.staffedDiff).filter(Number.isFinite));
+      json.signTest = { duration, staffed, differences: rows.map((r) => ({ stem: r.stem, durationDiff: r.durationDiff, staffedDiff: r.staffedDiff })) };
+      md.push(`Crew-difference sign test (mixed minus control, across seeds, step rates, start offsets and start jitter):`,
+        `- shift duration: ${duration.positive} longer, ${duration.negative} shorter, ${duration.ties} equal; p = ${duration.p.toFixed(4)}: ${duration.verdict}`,
+        `- staffed cook time: ${staffed.positive} more, ${staffed.negative} less, ${staffed.ties} equal; p = ${staffed.p.toFixed(4)}: ${staffed.verdict}`, "");
+    }
+  }
+  md.push("## Runs", "");
+  for (const job of plan.jobs) md.push(`- ${job.name}: ${notes.get(job.name) ?? "?"}`);
+  writeFileSync(join(dir, "analysis.md"), md.join("\n") + "\n");
+  writeFileSync(join(dir, "analysis.json"), JSON.stringify(json, null, 1) + "\n");
+  console.log(md.join("\n"));
+} else {
+  console.error("usage: shift_screen.ts morris --out DIR/jobs.json | pairs --out DIR/jobs.json --kind ensemble|curve|sign | analyze --runs DIR");
+  process.exit(2);
+}

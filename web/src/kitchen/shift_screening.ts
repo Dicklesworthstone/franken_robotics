@@ -1,0 +1,212 @@
+/**
+ * Screening and spread of meal-shift outputs over the factor brackets (`shift_factors.ts`): Morris elementary-effects
+ * trajectories and effects, screening shares, percentile bands and when a band is shown as a range, the labour
+ * multiple that flips the break-even's sign, and the exact sign test of the crew difference. Pure arithmetic.
+ */
+
+import { FACTOR_KINDS, factorKind, type FactorFile } from "./shift_factors";
+
+/* ---------- Morris elementary-effects screening ---------- */
+
+export interface MorrisFactor {
+  id: string;
+  low: number;
+  high: number;
+  /** A discrete factor's values; a whole-number factor rounds within its bracket. */
+  values?: readonly number[];
+  integer?: boolean;
+}
+
+export interface MorrisDesign {
+  levels: number;
+  /** The step in the unit cube: levels / (2 (levels - 1)). */
+  delta: number;
+  /** r trajectories of k + 1 points each, in unit coordinates, and which factor each step moved. */
+  trajectories: { points: number[][]; moved: number[] }[];
+}
+
+/**
+ * Morris's (1991) one-step-at-a-time trajectories in the unit cube on a `levels`-level grid: each starts at a grid
+ * point from which every factor can move by delta, and moves each factor once, in a shuffled order, up by delta if it
+ * can, else down. `uniform(t, key)` supplies the draws (a keyed stream: the design repeats from its seed).
+ */
+export function morrisDesign(k: number, r: number, levels: number, uniform: (trajectory: number, key: string) => number): MorrisDesign {
+  if (!(Number.isInteger(k) && k >= 1 && Number.isInteger(r) && r >= 1 && Number.isInteger(levels) && levels >= 2 && levels % 2 === 0)) {
+    throw new RangeError("Morris needs k >= 1 factors, r >= 1 trajectories and an even number of levels");
+  }
+  const delta = levels / (2 * (levels - 1));
+  const trajectories = Array.from({ length: r }, (_, t) => {
+    // Any grid level is a start: a factor that cannot step up by delta steps down, and stays on the grid.
+    let x = Array.from({ length: k }, (_, i) => Math.min(levels - 1, Math.floor(uniform(t, `start:${i}`) * levels)) / (levels - 1));
+    const order = Array.from({ length: k }, (_, i) => i);
+    for (let i = k - 1; i > 0; i--) {
+      const j = Math.floor(uniform(t, `order:${i}`) * (i + 1));
+      [order[i], order[j]] = [order[j]!, order[i]!];
+    }
+    const points = [x.slice()];
+    for (const i of order) {
+      x = x.slice();
+      x[i] = x[i]! + delta <= 1 + 1e-12 ? x[i]! + delta : x[i]! - delta;
+      points.push(x);
+    }
+    return { points, moved: order };
+  });
+  return { levels, delta, trajectories };
+}
+
+/** A factor's value at a unit coordinate: linear in its bracket, rounded for whole-number factors, nearest for discrete. */
+export function factorAt(f: MorrisFactor, u: number): number {
+  const c = Math.max(0, Math.min(1, u));
+  if (f.values) return f.values[Math.round(c * (f.values.length - 1))]!;
+  // Clamped: rounding in low + c (high - low) must not step outside the bracket the runner validates against.
+  const v = Math.min(f.high, Math.max(f.low, f.low + c * (f.high - f.low)));
+  return f.integer ? Math.round(v) : v;
+}
+
+export interface MorrisEffects {
+  id: string;
+  /** Mean, mean absolute (Campolongo's mu*) and standard deviation of the elementary effects, per unit of the
+   * factor's bracket (an effect is the output change over a full bracket's step of delta, divided by delta). */
+  mu: number;
+  muStar: number;
+  sigma: number;
+  /** Elementary effects counted (a step whose discrete value did not change gives none). */
+  n: number;
+}
+
+/**
+ * The elementary effects of each factor on one output: for each trajectory step, (y after - y before) / (signed unit
+ * step). `ys[t][j]` is the output at point j of trajectory t; null outputs (failed runs) drop the effects they touch.
+ */
+export function morrisEffects(design: MorrisDesign, factors: readonly MorrisFactor[], ys: readonly (readonly (number | null)[])[]): MorrisEffects[] {
+  const effects = factors.map(() => [] as number[]);
+  design.trajectories.forEach((tr, t) => {
+    tr.moved.forEach((i, step) => {
+      const a = ys[t]?.[step], b = ys[t]?.[step + 1];
+      const f = factors[i]!, from = tr.points[step]![i]!, to = tr.points[step + 1]![i]!;
+      if (a === null || b === null || a === undefined || b === undefined) return;
+      // A discrete factor whose value did not change has no effect to measure.
+      if (factorAt(f, from) === factorAt(f, to)) return;
+      effects[i]!.push((b - a) / (to - from));
+    });
+  });
+  return factors.map((f, i) => {
+    const e = effects[i]!, n = e.length;
+    const mu = n ? e.reduce((s, x) => s + x, 0) / n : Number.NaN;
+    const muStar = n ? e.reduce((s, x) => s + Math.abs(x), 0) / n : Number.NaN;
+    const sigma = n > 1 ? Math.sqrt(e.reduce((s, x) => s + (x - mu) ** 2, 0) / (n - 1)) : Number.NaN;
+    return { id: f.id, mu, muStar, sigma, n };
+  });
+}
+
+/** Each factor's screening share of an output: mu*² normalised over the factors (a ranking, not a Sobol index). */
+export function screeningShares(effects: readonly MorrisEffects[]): Record<string, number> {
+  const total = effects.reduce((s, e) => s + (Number.isFinite(e.muStar) ? e.muStar ** 2 : 0), 0);
+  return Object.fromEntries(effects.map((e) => [e.id, total > 0 && Number.isFinite(e.muStar) ? e.muStar ** 2 / total : 0]));
+}
+
+/* ---------- Bands, the break-even curve and the sign test ---------- */
+
+/** The q-quantile (0..1) of a sample by linear interpolation between order statistics (Hyndman and Fan type 7). */
+export function quantile(sample: readonly number[], q: number): number {
+  const xs = sample.filter(Number.isFinite).toSorted((a, b) => a - b);
+  if (!xs.length || !(q >= 0 && q <= 1)) return Number.NaN;
+  const h = (xs.length - 1) * q, lo = Math.floor(h);
+  return lo + 1 < xs.length ? xs[lo]! + (h - lo) * (xs[lo + 1]! - xs[lo]!) : xs[lo]!;
+}
+
+export interface Band {
+  p10: number;
+  p50: number;
+  p90: number;
+  n: number;
+  /** (p90 - p10) / |p50|. */
+  relativeWidth: number;
+}
+
+export function band(sample: readonly number[]): Band {
+  const p10 = quantile(sample, 0.1), p50 = quantile(sample, 0.5), p90 = quantile(sample, 0.9);
+  return { p10, p50, p90, n: sample.filter(Number.isFinite).length, relativeWidth: (p90 - p10) / Math.abs(p50) };
+}
+
+/**
+ * Whether a band should be shown as a range: it crosses a decision boundary (a value the decision turns on, such as
+ * zero saved cook time) or spans more than 20 % of its median.
+ */
+export function bandNeedsRange(b: Band, boundaries: readonly number[] = []): boolean {
+  return boundaries.some((x) => b.p10 < x && x < b.p90) || b.relativeWidth > 0.2;
+}
+
+/**
+ * Where a piecewise-linear curve through (x, y) points first crosses y = 0, by linear interpolation, or null if it
+ * does not within the points (the labour multiple that flips the break-even's sign).
+ */
+export function zeroCrossing(points: readonly { x: number; y: number }[]): number | null {
+  const ps = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)).toSorted((a, b) => a.x - b.x);
+  for (let i = 0; i < ps.length; i++) {
+    if (ps[i]!.y === 0) return ps[i]!.x;
+    if (i + 1 < ps.length && Math.sign(ps[i]!.y) !== Math.sign(ps[i + 1]!.y) && ps[i + 1]!.y !== 0) {
+      const a = ps[i]!, b = ps[i + 1]!;
+      return a.x + (0 - a.y) * (b.x - a.x) / (b.y - a.y);
+    }
+  }
+  return null;
+}
+
+export interface SignTest {
+  positive: number;
+  negative: number;
+  ties: number;
+  /** Exact two-sided binomial p-value of the split of signs (ties dropped). */
+  p: number;
+  verdict: "positive" | "negative" | "inside the spread";
+}
+
+/** The two-sided exact sign test of paired differences, at level `alpha`. */
+export function signTest(differences: readonly number[], alpha = 0.05): SignTest {
+  const positive = differences.filter((d) => d > 0).length, negative = differences.filter((d) => d < 0).length;
+  const ties = differences.length - positive - negative, n = positive + negative, k = Math.min(positive, negative);
+  let tail = 0;
+  // P(X <= k) for X ~ Binomial(n, 1/2), by exact terms.
+  let term = 0.5 ** n;
+  for (let i = 0; i <= k; i++) {
+    tail += term;
+    term = term * (n - i) / (i + 1);
+  }
+  const p = n ? Math.min(1, 2 * tail) : 1;
+  return { positive, negative, ties, p, verdict: p < alpha ? (positive > negative ? "positive" : "negative") : "inside the spread" };
+}
+
+/* ---------- Plans over a factor file ---------- */
+
+/** The factors a Morris screen varies, from a factor file (all but those named in `skip`). */
+export function morrisFactors(file: FactorFile, skip: readonly string[] = []): MorrisFactor[] {
+  return file.factors.filter((f) => !skip.includes(f.id)).map((f) => ({
+    id: f.id, low: f.low, high: f.high, ...(f.values ? { values: f.values } : {}),
+    ...("integer" in FACTOR_KINDS[factorKind(f.id)!] ? { integer: true } : {}),
+  }));
+}
+
+/** Each run of a Morris screen: its trajectory, its point, and every varied factor's value there. */
+export function morrisRuns(design: MorrisDesign, factors: readonly MorrisFactor[]) {
+  return design.trajectories.flatMap((tr, t) => tr.points.map((x, j) => ({
+    t, j, values: Object.fromEntries(factors.map((f, i) => [f.id, factorAt(f, x[i]!)])) as Record<string, number>,
+  })));
+}
+
+/**
+ * Which factors leave an output insensitive: every step of the screen that moved the factor changed the output by
+ * less than `threshold` of its value before the step (a factor never measured is not called insensitive).
+ */
+export function insensitiveFactors(design: MorrisDesign, factors: readonly MorrisFactor[], ys: readonly (readonly (number | null)[])[],
+  threshold = 0.02): string[] {
+  const largest = factors.map(() => -Infinity);
+  design.trajectories.forEach((tr, t) => tr.moved.forEach((i, step) => {
+    const a = ys[t]?.[step], b = ys[t]?.[step + 1];
+    if (a === null || b === null || a === undefined || b === undefined) return;
+    const f = factors[i]!;
+    if (factorAt(f, tr.points[step]![i]!) === factorAt(f, tr.points[step + 1]![i]!)) return;
+    largest[i] = Math.max(largest[i]!, a === 0 ? (b === 0 ? 0 : Infinity) : Math.abs(b - a) / Math.abs(a));
+  }));
+  return factors.filter((_, i) => largest[i]! >= 0 && largest[i]! < threshold).map((f) => f.id);
+}

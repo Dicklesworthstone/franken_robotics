@@ -510,6 +510,11 @@ pub struct Telemetry {
     pub qdd_plan: Vec<f64>,
     /// Dofs whose planned torque was at its effort limit (within 1 %) last period.
     pub tau_at_limit: Vec<usize>,
+    /// What the joints delivered in the world's last substep before this period, while the world reads it back
+    /// (`World::set_torque_readback`; 0 and empty otherwise): the largest |τ| / effort among them, and the dofs above
+    /// their effort. `tau_at_limit` is what was commanded; the world's servos add to it (see `world::TorqueReadback`).
+    pub tau_real_max_ratio: f64,
+    pub tau_real_over: Vec<usize>,
     /// The centre of mass's velocity-product acceleration `J̇_com v` the QP planned with, last period.
     pub com_jdot_v: [f64; 3],
 }
@@ -1387,6 +1392,19 @@ impl Controller {
         let mut sc = std::mem::take(&mut self.scratch);
         sc.recycle();
         world.owner_state_into(&self.id, &mut sc.q, &mut sc.v)?;
+        self.telemetry.tau_real_max_ratio = 0.0;
+        self.telemetry.tau_real_over.clear();
+        if let Some(rb) = world.last_torques(&self.id) {
+            for (k, &d) in rb.dof.iter().enumerate() {
+                if rb.effort[k] > 0.0 {
+                    let ratio = rb.tau[k].abs() / rb.effort[k];
+                    self.telemetry.tau_real_max_ratio = self.telemetry.tau_real_max_ratio.max(ratio);
+                    if ratio > 1.0 {
+                        self.telemetry.tau_real_over.push(d);
+                    }
+                }
+            }
+        }
         let (q, v) = (&sc.q, &sc.v);
         let nv = self.nv;
         let gravity = world.gravity();

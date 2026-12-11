@@ -34,6 +34,9 @@ pub const CONTROLLER_FIELDS: usize = 16;
 /// Values in [`KitchenWorld::take_bumper`].
 pub const BUMPER_FIELDS: usize = 15;
 
+/// Values per joint in [`KitchenWorld::take_torques`], after its three-value head.
+pub const TORQUE_FIELDS: usize = 7;
+
 /// The kitchen's FrankenSim world.
 #[wasm_bindgen]
 pub struct KitchenWorld {
@@ -423,6 +426,27 @@ impl KitchenWorld {
             b.min_substep_s,
         ];
         debug_assert_eq!(out.len(), BUMPER_FIELDS);
+        Ok(out)
+    }
+
+    /// Read back, from the next substep on, the torque every robot joint delivers (`world::TorqueReadback`); `false`
+    /// stops it. It only reads.
+    pub fn set_torque_readback(&mut self, on: bool) {
+        self.world.set_torque_readback(on);
+    }
+
+    /// A robot's joint torques since they were last taken, and a fresh readback started: `[joints n, time s, substeps]`,
+    /// then per joint (in [`Self::body_q_names`] order) [`TORQUE_FIELDS`] values: rated effort [N·m], the last
+    /// substep's torque [N·m], the largest |torque| [N·m] and its ratio to the effort, time above the effort [s],
+    /// mechanical energy [J] and the largest mechanical power [W]. Empty while the readback is off.
+    pub fn take_torques(&mut self, id: &str) -> Result<Vec<f64>, JsError> {
+        let Some(rb) = self.world.take_torques(id).map_err(js)? else { return Ok(Vec::new()) };
+        let mut out = Vec::with_capacity(3 + TORQUE_FIELDS * rb.dof.len());
+        out.extend_from_slice(&[rb.dof.len() as f64, rb.span_s, rb.substeps as f64]);
+        for k in 0..rb.dof.len() {
+            out.extend_from_slice(&[rb.effort[k], rb.tau[k], rb.peak_tau[k], rb.peak_ratio[k], rb.over_s[k], rb.energy_j[k],
+                rb.peak_power_w[k]]);
+        }
         Ok(out)
     }
 

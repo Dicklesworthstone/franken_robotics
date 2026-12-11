@@ -234,6 +234,45 @@ impl Bumper {
 /// How close to the floor a fixture's upward face counts as ground for [`Bumper`] [m].
 const BUMPER_GROUND_M: f64 = 0.05;
 
+/// What a robot's joints delivered over the substeps since its readback was last taken ([`World::take_torques`], while
+/// [`World::set_torque_readback`] is on): one entry per scalar joint, in [`World::owner_q_names`] order.
+///
+/// The torque a joint delivers is not what its controller commands. The world runs each joint's PD servo inside its
+/// implicit integrator, so over a substep of length h a joint delivers τ = τ_ff + kp·(q_des − q − h·v′) − kd·v′: the
+/// feedforward τ_ff, plus the servo force the discrete-metric step applies (`fs_mbd`'s `act_stiffness` and
+/// `act_damping` rows, the spring evaluated at the end of the substep), with q the joint's angle at the substep's start
+/// and v′ its velocity at the end. The controller clamps τ_ff to the joint's rated effort; nothing clamps τ.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TorqueReadback {
+    /// Each joint's local dof index (the owner's dof order, root free joint first) and rated effort [N·m] (its URDF
+    /// limit, 0 when it has none).
+    pub dof: Vec<usize>,
+    pub effort: Vec<f64>,
+    /// Each joint's torque in the last substep [N·m].
+    pub tau: Vec<f64>,
+    /// The largest |τ| [N·m], and the largest |τ| / effort (0 without an effort).
+    pub peak_tau: Vec<f64>,
+    pub peak_ratio: Vec<f64>,
+    /// Time with |τ| above the effort [s].
+    pub over_s: Vec<f64>,
+    /// Mechanical energy Σ |τ·v′|·h [J], and the largest mechanical power |τ·v′| [W].
+    pub energy_j: Vec<f64>,
+    pub peak_power_w: Vec<f64>,
+    /// Simulated time [s] and substeps covered.
+    pub span_s: f64,
+    pub substeps: usize,
+}
+
+impl TorqueReadback {
+    fn fresh(dof: Vec<usize>, effort: Vec<f64>) -> Self {
+        let n = dof.len();
+        Self {
+            dof, effort, tau: vec![0.0; n], peak_tau: vec![0.0; n], peak_ratio: vec![0.0; n], over_s: vec![0.0; n],
+            energy_j: vec![0.0; n], peak_power_w: vec![0.0; n], span_s: 0.0, substeps: 0,
+        }
+    }
+}
+
 /// A load an owner's link carries that is not a body of the world (a pot the kitchen's task layer has in a robot's
 /// hands): its weight acts at a point of the link, as generalized forces Jᵀ·m·g each substep.
 #[derive(Clone, Debug)]
@@ -326,6 +365,8 @@ struct Compiled {
     self_pairs: Vec<Option<(usize, Vec<bool>)>>,
     /// Per link: a foot link by its name (see [`Bumper`]).
     foot_link: Vec<bool>,
+    /// Per dof: its joint's rated effort [N·m] (its limit's; 0 for a dof without one).
+    effort: Vec<f64>,
     /// Separation proofs of moving pairs. Each geom's odometer `odo` sums, substep by substep, the most any of its
     /// points moved (`|Δp| + r·2·sin(θ/2)`, r its shape's radius about its pose origin, θ the rotation between poses
     /// `prev`). A pair proven apart by GJK's lower bound `lb` stores `budget = lb + odo[a] + odo[b]` (index `a·n + b`,
@@ -550,6 +591,10 @@ pub struct World {
     bufs: SubstepScratch,
     /// Per owner, its [`Bumper`] since it was last taken (kept through recompiles: it is a reading, not state).
     bumpers: Vec<Bumper>,
+    /// Whether each substep reads back the torque each robot joint delivers, and per owner what it has read since the
+    /// readback was last taken (robots only; see [`TorqueReadback`]).
+    torque_readback: bool,
+    torques: Vec<Option<TorqueReadback>>,
 }
 
 /// Servo targets and feedforward for one owner, in its local coordinates.
@@ -724,6 +769,8 @@ impl World {
             split_substeps: 0,
             bufs: SubstepScratch::default(),
             bumpers: Vec::new(),
+            torque_readback: false,
+            torques: Vec::new(),
         }
     }
 
@@ -1271,6 +1318,12 @@ impl World {
                 })
             })
             .collect();
+        let mut effort = vec![0.0; nv];
+        for (li, l) in model.links().iter().enumerate() {
+            if let (Some(d), true, Some(lim)) = (model.dof_adr(li), l.joint().is_scalar(), l.joint().limits()) {
+                effort[d] = lim.effort();
+            }
+        }
         let foot_link = self
             .owners
             .iter()
@@ -1318,6 +1371,7 @@ impl World {
             geoms,
             self_pairs,
             foot_link,
+            effort,
         });
         // Re-apply latched commands in the new numbering.
         let cmds: Vec<(usize, Command)> = self.commands.iter().map(|(k, v)| (*k, v.clone())).collect();
@@ -2313,6 +2367,43 @@ impl World {
         self.bumpers.resize(self.owners.len(), Bumper::EMPTY);
         Self::accumulate_bumpers(&self.contacts, &self.contact_key, &c.link_owner, &c.foot_link,
             self.floor.map_or(0.0, |(height, _)| height), h, bump_items, bump_sub, &mut self.bumpers);
+        if self.torque_readback {
+            self.torques.resize(self.owners.len(), None);
+            for (oi, owner) in self.owners.iter().enumerate() {
+                if owner.kind != OwnerKind::Robot {
+                    continue;
+                }
+                let base = c.owner_link0[oi];
+                let first = (base..base + owner.links.len()).find_map(|g| c.model.dof_adr(g)).unwrap_or(0);
+                let rb = self.torques[oi].get_or_insert_with(|| {
+                    let dof: Vec<usize> = (base..base + owner.links.len())
+                        .filter(|&g| c.model.links()[g].joint().is_scalar())
+                        .filter_map(|g| c.model.dof_adr(g))
+                        .collect();
+                    let effort = dof.iter().map(|&d| c.effort[d]).collect();
+                    TorqueReadback::fresh(dof.iter().map(|&d| d - first).collect(), effort)
+                });
+                rb.span_s += h;
+                rb.substeps += 1;
+                for k in 0..rb.dof.len() {
+                    let d = first + rb.dof[k];
+                    let v1 = c.vn[d];
+                    // The servo force of the step: −kp·(u0 + h·v′) − kd·v′, with u0 = q ⊖ q_des (`disp_act`).
+                    let tau = c.tau[d] - c.kp[d] * (disp_act[d] + h * v1) - c.kd[d] * v1;
+                    let (mag, power) = (tau.abs(), (tau * v1).abs());
+                    rb.tau[k] = tau;
+                    rb.peak_tau[k] = rb.peak_tau[k].max(mag);
+                    if rb.effort[k] > 0.0 {
+                        rb.peak_ratio[k] = rb.peak_ratio[k].max(mag / rb.effort[k]);
+                        if mag > rb.effort[k] {
+                            rb.over_s[k] += h;
+                        }
+                    }
+                    rb.energy_j[k] += power * h;
+                    rb.peak_power_w[k] = rb.peak_power_w[k].max(power);
+                }
+            }
+        }
         for (oi, owner) in self.owners.iter_mut().enumerate() {
             if owner.kind != OwnerKind::Prop || owner.asleep {
                 continue;
@@ -2443,6 +2534,68 @@ impl World {
             self.bumpers.resize(self.owners.len(), Bumper::EMPTY);
         }
         Ok(std::mem::replace(&mut self.bumpers[oi], Bumper::EMPTY))
+    }
+
+    /// Read back, from the next substep on, the torque every robot joint delivers (see [`TorqueReadback`]); `false`
+    /// stops it and drops what was read. It only reads: the motion is the same either way.
+    pub fn set_torque_readback(&mut self, on: bool) {
+        self.torque_readback = on;
+        if !on {
+            self.torques.clear();
+        }
+    }
+
+    /// Whether [`Self::set_torque_readback`] is on.
+    #[must_use]
+    pub fn torque_readback(&self) -> bool {
+        self.torque_readback
+    }
+
+    /// A robot's [`TorqueReadback`] since it was last taken, and a fresh one started (its last torques kept). `None`
+    /// while the readback is off or before its first substep with it on.
+    pub fn take_torques(&mut self, id: &str) -> R<Option<TorqueReadback>> {
+        let oi = self.owner_index(id)?;
+        let Some(rb) = self.torques.get_mut(oi).and_then(Option::as_mut) else { return Ok(None) };
+        let mut fresh = TorqueReadback::fresh(rb.dof.clone(), rb.effort.clone());
+        fresh.tau.clone_from(&rb.tau);
+        Ok(Some(std::mem::replace(rb, fresh)))
+    }
+
+    /// The torques a robot's joints delivered in the last substep, as [`Self::take_torques`] has them, without taking
+    /// the readback.
+    #[must_use]
+    pub fn last_torques(&self, id: &str) -> Option<&TorqueReadback> {
+        let oi = self.owner_index(id).ok()?;
+        self.torques.get(oi).and_then(Option::as_ref)
+    }
+
+    /// The generalized forces on an owner's dofs, in its own dof order (root free joint first): its bias forces at the
+    /// present state (Newton–Euler at zero joint acceleration, under gravity), and what its contacts of the last substep
+    /// apply (Σ Jᵀ·F over the contacts on its links, at the present link poses). For a body at rest, its joints' torques
+    /// make up the difference: τ = bias − contact force (with a load it carries, `set_link_load`, adding its own).
+    pub fn owner_generalized_forces(&mut self, id: &str) -> R<(Vec<f64>, Vec<f64>)> {
+        self.compile()?;
+        let oi = self.owner_index(id)?;
+        let gravity = Vec3::new(self.gravity[0], self.gravity[1], self.gravity[2]);
+        let c = self.compiled.as_mut().expect("compiled");
+        c.ensure_kinematics()?;
+        c.ensure_bias(gravity)?;
+        let links = c.owner_link0[oi]..c.owner_link0[oi] + self.owners[oi].links.len();
+        let first = links.clone().find_map(|g| c.model.dof_adr(g)).ok_or_else(|| WorldError(format!("{id} has no dofs")))?;
+        let nv: usize = links.clone().map(|g| c.model.links()[g].joint().dof_count()).sum();
+        let mut acc = vec![0.0; c.model.dof_count()];
+        let mut touched = Vec::new();
+        for rec in &self.contacts {
+            let f: [f64; 3] = core::array::from_fn(|k| {
+                rec.force[0] * rec.normal[k] + rec.force[1] * rec.tangent1[k] + rec.force[2] * rec.tangent2[k]
+            });
+            for (link, sign) in [(rec.link_b, 1.0), (rec.link_a, -1.0)] {
+                if link >= 0 && links.contains(&(link as usize)) {
+                    Self::point_jacobian(&c.model, &c.poses, link as usize, rec.point, f, sign, &mut acc, &mut touched);
+                }
+            }
+        }
+        Ok((c.bias[first..first + nv].to_vec(), acc[first..first + nv].to_vec()))
     }
 
     /// World pose `[x, y, z, qw, qx, qy, qz]` of every link, in the world's link order.

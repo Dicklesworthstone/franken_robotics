@@ -1211,6 +1211,19 @@ limits = ["Exact planar convex-polygon/AABB walls only (zero field discretizatio
 receipt = "blake3:48285d1e5aa0c1607b75dc8ac37e5a5e28143917b2a7a7196319f61dac217506"
 synthetic = true
 
+[[pilot.result]]
+date = "2026-12-11"
+ledger_seq = "0004"
+protocol_blake3 = "blake3:f3c7e569f74c200fe90748ff3c56bc2a2535db460b7802b783168acfab2fd802"
+site = "host"
+environment = "Darwin-arm64; Python 3.15.0 (NumPy + SciPy & pure-NumPy fallback; periodic 6-neighbour SE(2) C-space + 4x-finer bidirectional SAT A* with exact 2D inscribed-disc and empty heading-slice exclusion proofs)"
+commands = ["PYTHONPATH=tools/pilots/clearance python3 -m unittest discover -s tools/pilots/clearance -v", "python3 tools/pilots/clearance/clearance_pilot.py --variant none --out-json receipts/pilots/bcaa8a421d8200b04bfc87915ed9c9de68b907dffbc5d8155974bebb75e540ba.json", "scripts/e2e/run-all.sh --script pilot_clearance --verify-plants"]
+values = [{ name = "ka448_corner_limit_m", observed = "1.3456", expected = "1.3456", kind = "known-answer" }, { name = "ka449_e_50mm_32_mm", observed = "74.625", expected = "74.6", kind = "known-answer" }, { name = "ka449_e_12p5mm_128_mm", observed = "18.656", expected = "18.7", kind = "known-answer" }, { name = "ka449_e_5mm_512_mm", observed = "5.99", expected = "6.0", kind = "known-answer" }, { name = "ka451_band_2e_mm", observed = "149.25", expected = "149.25", kind = "known-answer" }, { name = "near_fit_share_50mm", observed = "0.2228", expected = "~0.2220", kind = "ratio" }, { name = "near_fit_share_12p5mm", observed = "0.0139", expected = "~0.014", kind = "ratio" }, { name = "near_fit_share_5mm", observed = "0.0014", expected = "~0.0014", kind = "ratio" }, { name = "total_false_witnesses", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "total_false_cuts", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "total_unknown_oracles", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "total_unverified_cuts", observed = "0", expected = "0", kind = "falsifier-check" }, { name = "rect_jam_1_40m_oracle", observed = "impassable (exact_4x_heading_slice_cut)", expected = "impassable", kind = "known-answer" }, { name = "planted_wall_flipped", observed = "true", expected = "true", kind = "negative-control" }, { name = "planted_wall_default_changed_se2", observed = "2 (1 reachable bridge [34,13,4] + pi-twin [34,13,20])", expected = "1 physical pose (2 SE(2) cells), unresolved->cut", kind = "negative-control" }, { name = "planted_wall_fine_changed_se2", observed = "2 (1 reachable bridge [136,58,18] + pi-twin [136,58,82])", expected = "1 physical pose (2 SE(2) cells), unresolved->cut", kind = "negative-control" }, { name = "home_unresolved_default", observed = "0.6667", expected = "reported", kind = "ratio" }, { name = "home_unresolved_fine", observed = "0.0", expected = "reported", kind = "ratio" }]
+verdict = "falsifier-rejected"
+limits = ["Exact planar convex-polygon/AABB walls only (zero field discretization error epsilon_field and zero registration uncertainty u_reg).", "Standalone prototype under tools/pilots/clearance/ outside the core workspace (frob-scene C-33 mechanisms N19b-26..N19b-36 and BD-233 are gated downstream).", "Planar rigid rectangular/rod footprints only; articulated multi-body limbs and rigid-body contact dynamics are out of scope.", "Supersedes ledger_seq 0003 by adding the registered rectangle_fail_len_m = 1.40 m polygon fixture (retaining 1.36 m) and replacing the 50 mm-only solid-wall check with a two-resolution (50 mm / 32 H and 12.5 mm / 128 H) single outer-complex gap-cell planted-wall fixture independently verified at both lattices."]
+receipt = "blake3:bcaa8a421d8200b04bfc87915ed9c9de68b907dffbc5d8155974bebb75e540ba"
+synthetic = true
+
 [[pilot]]
 id = "PILOT-FREEPERIOD-01"
 mechanism = "orbits with a free period"

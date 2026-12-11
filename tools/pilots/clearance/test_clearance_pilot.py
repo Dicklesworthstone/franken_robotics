@@ -10,15 +10,18 @@ import unittest
 import numpy as np
 
 from clearance_pilot import (
+    PLANTED_WALL_SPECS,
     cell_error_terms_m,
     classify_fixture,
     corner_obstacles,
     disc_screens_for_corner,
     doorway_obstacles,
+    evaluate_planted_wall_single_cell,
     grid_clearance_against_rects,
     near_fit_exact_share,
     near_fit_monte_carlo,
     periodic_6_connected_reachable,
+    planted_wall_corner_obstacles,
     rect_box_vertices,
     rectangle_vertices,
     run_pilot,
@@ -152,12 +155,132 @@ class ClearancePilotTests(unittest.TestCase):
         self.assertEqual(full["total_unknown_oracles"], 0)
         self.assertEqual(full["total_unverified_cuts"], 0)
         self.assertTrue(full["planted_wall_flipped"])
+        self.assertEqual(
+            [row["lattice"] for row in full["planted_wall_per_resolution"]],
+            ["default", "fine"],
+        )
+        for row in full["planted_wall_per_resolution"]:
+            self.assertTrue(row["flipped"], row["lattice"])
+            self.assertEqual(row["changed_se2_cells"], 2, row["lattice"])
+            self.assertEqual(row["changed_physical_poses"], 1, row["lattice"])
+            self.assertTrue(row["single_cell_outer_flipped"], row["lattice"])
+            self.assertTrue(row["unreachable_twin_stays_connected"], row["lattice"])
+        case_by_name = {c["name"]: c for c in full["cases"]}
+        self.assertIn("rect_jam_1.40m", case_by_name)
+        self.assertIn("rect_jam_1.36m", case_by_name)
+        self.assertIn("rect_pass_1.30m", case_by_name)
         for case in full["cases"]:
             self.assertIn(case["oracle_status"], ("passable", "impassable"), case["name"])
             self.assertFalse(case["oracle_budget_exhausted"], case["name"])
             if case["brute_force_passable"] is False:
                 self.assertTrue(case["oracle_exclusion_verified"], case["name"])
                 self.assertIsNotNone(case["oracle_certificate"], case["name"])
+            # AC2 closed-form limit monotonicity: no witness above limit, no cut below limit.
+            if case["fixture"] == "ladder":
+                limit_m = 2.0 * math.sqrt(2.0) * 0.90
+                for pr in case["per_resolution"]:
+                    if case["length_m"] < limit_m:
+                        self.assertNotEqual(pr["verdict"], "cut", case["name"])
+                    else:
+                        self.assertNotEqual(pr["verdict"], "witness", case["name"])
+            elif case["fixture"] == "rectangle":
+                limit_m = 2.0 * math.sqrt(2.0) * 0.90 - 2.0 * 0.60
+                for pr in case["per_resolution"]:
+                    if case["length_m"] < limit_m:
+                        self.assertNotEqual(pr["verdict"], "cut", case["name"])
+                    else:
+                        self.assertNotEqual(pr["verdict"], "witness", case["name"])
+
+    def test_registered_rectangle_1_40m_fixture(self) -> None:
+        from clearance_pilot import evaluate_case
+
+        ev = evaluate_case(
+            name="rect_jam_1.40m",
+            fixture="rectangle",
+            bounds=(-1.8, -0.1, 1.0, 2.3),
+            obstacles=corner_obstacles(0.90),
+            length_m=1.40,
+            width_m=0.60,
+            start=(-1.1, 0.45, 0.0),
+            goal=(0.45, 1.75, 0.5 * math.pi),
+            variant="none",
+        )
+        self.assertEqual(ev["length_m"], 1.40)
+        self.assertEqual(ev["width_m"], 0.60)
+        self.assertIs(ev["brute_force_passable"], False)
+        self.assertEqual(ev["oracle_status"], "impassable")
+        self.assertEqual(ev["oracle_method"], "exact_4x_heading_slice_cut")
+        self.assertTrue(ev["oracle_exclusion_verified"])
+        self.assertEqual(ev["false_witnesses"], 0)
+        self.assertEqual(ev["false_cuts"], 0)
+        self.assertEqual([pr["lattice"] for pr in ev["per_resolution"]], ["default", "fine"])
+        for pr in ev["per_resolution"]:
+            self.assertNotEqual(pr["verdict"], "witness")
+
+    def test_planted_wall_single_cell_both_resolutions(self) -> None:
+        rows = evaluate_planted_wall_single_cell(variant="none")
+        self.assertEqual([r["lattice"] for r in rows], ["default", "fine"])
+        for spec, row in zip(PLANTED_WALL_SPECS, rows):
+            delta_m = float(spec["delta_m"])
+            headings = int(spec["headings"])
+            obs_open = planted_wall_corner_obstacles(
+                float(spec["a_h_m"]), float(spec["a_v_m"]), float(spec["plant_open_m"])
+            )
+            obs_closed = planted_wall_corner_obstacles(
+                float(spec["a_h_m"]), float(spec["a_v_m"]), float(spec["plant_closed_m"])
+            )
+            res_open = classify_fixture(
+                bounds=spec["bounds"],
+                delta_m=delta_m,
+                headings=headings,
+                length_m=float(spec["length_m"]),
+                width_m=float(spec["width_m"]),
+                obstacles=obs_open,
+                start=spec["start"],
+                goal=spec["goal"],
+            )
+            res_closed = classify_fixture(
+                bounds=spec["bounds"],
+                delta_m=delta_m,
+                headings=headings,
+                length_m=float(spec["length_m"]),
+                width_m=float(spec["width_m"]),
+                obstacles=obs_closed,
+                start=spec["start"],
+                goal=spec["goal"],
+            )
+            self.assertEqual(res_open["verdict"], "unresolved", spec["lattice"])
+            self.assertEqual(res_closed["verdict"], "cut", spec["lattice"])
+            diff = np.argwhere(res_open["outer"] ^ res_closed["outer"])
+            self.assertEqual(len(diff), 2, spec["lattice"])
+            self.assertTrue(row["flipped"], spec["lattice"])
+            self.assertIsNotNone(row["bridge_cell"], spec["lattice"])
+            self.assertIsNotNone(row["unreachable_twin_cell"], spec["lattice"])
+            bx, by, bk = row["bridge_cell"]
+            tx, ty, tk = row["unreachable_twin_cell"]
+            self.assertEqual((bx, by), (tx, ty), spec["lattice"])
+            self.assertEqual((bk - tk) % headings, headings // 2, spec["lattice"])
+            self.assertTrue(bool(res_open["outer"][bx, by, bk]))
+            self.assertFalse(bool(res_closed["outer"][bx, by, bk]))
+
+            # Direct single-cell outer-complex modification (exact 1 cell changed) flips connectivity.
+            outer_minus_bridge = res_open["outer"].copy()
+            outer_minus_bridge[bx, by, bk] = False
+            self.assertEqual(int(np.count_nonzero(res_open["outer"] ^ outer_minus_bridge)), 1)
+            self.assertTrue(
+                periodic_6_connected_reachable(res_open["outer"], res_open["starts"], res_open["goals"])
+            )
+            self.assertFalse(
+                periodic_6_connected_reachable(outer_minus_bridge, res_open["starts"], res_open["goals"])
+            )
+
+            # Negative control: removing the unreachable pi-twin alone leaves outer connectivity True.
+            outer_minus_twin = res_open["outer"].copy()
+            outer_minus_twin[tx, ty, tk] = False
+            self.assertEqual(int(np.count_nonzero(res_open["outer"] ^ outer_minus_twin)), 1)
+            self.assertTrue(
+                periodic_6_connected_reachable(outer_minus_twin, res_open["starts"], res_open["goals"])
+            )
 
     def test_budget_exhaustion_preserves_unknown(self) -> None:
         from clearance_pilot import evaluate_case, home_plan_fixtures, lazy_brute_force_4x

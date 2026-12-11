@@ -4,11 +4,12 @@
 # End-to-end verification of PILOT-C-33 (bead N19b-25, KILL-FCLEAR, C-33, KA-448, KA-449,
 # KA-451, CX-193, CX-194):
 #   1. Verifies PILOT-C-33 registration precedes results and frozen protocol BLAKE3 matches.
-#   2. Runs unit tests in tools/pilots/clearance/ (11/11).
-#   3. Runs clearance_pilot.py across all 10 cases at both resolutions, logs per-fixture
-#      false_witnesses, false_cuts, unresolved_share, band_m, compares deterministic digest
-#      against the registered receipt (when recorded), emits structured metrics, and verifies
-#      falsifier-rejected verdict (failing with plant-named assert under --verify-plants).
+#   2. Runs unit tests in tools/pilots/clearance/ (13/13).
+#   3. Runs clearance_pilot.py across all 11 cases at both resolutions (including registered
+#      rect_jam_1.40m) plus the two-resolution single outer-complex gap-cell planted wall, logs
+#      per-fixture false_witnesses, false_cuts, unresolved_share, band_m, compares deterministic
+#      digest against the registered receipt (when recorded), emits structured metrics, and
+#      verifies falsifier-rejected verdict (failing with plant-named assert under --verify-plants).
 #   4. Runs both negative controls via e2e_expect_caught (omit-heading-term on the rotating
 #      rectangle corner fixture; omit-cell-error-e on the doorway fixture) so KILL-FCLEAR
 #      always carries caught controls on positive runs as well as planted runs.
@@ -157,6 +158,7 @@ for key in (
     "total_unknown_oracles",
     "total_unverified_cuts",
     "planted_wall_flipped",
+    "planted_wall_per_resolution",
     "home_unresolved_share",
 ):
     assert live.get(key) == ref.get(key), f"cross-platform mismatch on {key}: {live.get(key)!r} vs {ref.get(key)!r}"
@@ -212,13 +214,30 @@ for case in doc["cases"]:
             f"unverified_cuts={pr['unverified_cuts']} offense={case.get('first_offense')}"
         )
 
-assert doc["planted_wall_flipped"] is True, "planted wall did not flip outer verdict"
+for pw in doc.get("planted_wall_per_resolution", []):
+    print(
+        f"PLANTED_WALL lattice={pw['lattice']} open={pw['open_verdict']} closed={pw['closed_verdict']} "
+        f"changed_se2={pw['changed_se2_cells']} changed_poses={pw['changed_physical_poses']} "
+        f"bridge={pw['bridge_cell']} twin={pw['unreachable_twin_cell']} "
+        f"single_cell_flipped={pw['single_cell_outer_flipped']} twin_connected={pw['unreachable_twin_stays_connected']}"
+    )
+
 assert doc["verdict"] == expected_verdict, f"verdict mismatch: got {doc['verdict']} expected {expected_verdict}"
+assert doc["planted_wall_flipped"] is True, "planted wall did not flip outer verdict at both resolutions"
+pw_rows = doc.get("planted_wall_per_resolution", [])
+assert [r["lattice"] for r in pw_rows] == ["default", "fine"], f"missing planted-wall lattices: {pw_rows}"
+for pw in pw_rows:
+    assert pw["flipped"] is True, f"planted wall failed at {pw['lattice']}"
+    assert pw["changed_se2_cells"] == 2 and pw["changed_physical_poses"] == 1, f"not single-cell pose at {pw['lattice']}"
+    assert pw["single_cell_outer_flipped"] is True, f"single-cell flip failed at {pw['lattice']}"
+    assert pw["unreachable_twin_stays_connected"] is True, f"twin negative control failed at {pw['lattice']}"
 if expected_verdict == "falsifier-rejected":
     assert false_w == 0 and false_c == 0, f"falsifier tripped: fw={false_w} fc={false_c}"
     assert unknown_o == 0 and unverified_c == 0, (
         f"incomplete oracle cannot justify falsifier-rejected: unknown={unknown_o} unverified_cuts={unverified_c}"
     )
+    case_names = {c["name"] for c in doc["cases"]}
+    assert "rect_jam_1.40m" in case_names, "registered rectangle_fail_len_m=1.40 polygon fixture missing"
     for case in doc["cases"]:
         assert case["oracle_status"] in ("passable", "impassable"), f"unknown oracle for {case['name']}"
         assert case["oracle_budget_exhausted"] is False, f"budget exhausted for {case['name']}"

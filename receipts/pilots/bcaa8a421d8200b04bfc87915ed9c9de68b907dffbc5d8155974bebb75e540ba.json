@@ -1,0 +1,707 @@
+{
+  "bead": "N19b-25",
+  "cases": [
+    {
+      "brute_force_passable": true,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "ladder",
+      "length_m": 1.7,
+      "name": "ladder_pass_1.70m",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": null,
+      "oracle_exclusion_verified": false,
+      "oracle_method": "astar_path",
+      "oracle_status": "passable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.118804,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 3804,
+          "lattice": "default",
+          "oracle_status": "passable",
+          "outer_cells": 13084,
+          "total_cells": 86016,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        },
+        {
+          "band_e_m": 0.029701,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 412952,
+          "lattice": "fine",
+          "oracle_status": "passable",
+          "outer_cells": 569148,
+          "total_cells": 5505024,
+          "unverified_cuts": 0,
+          "verdict": "witness"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.0
+    },
+    {
+      "brute_force_passable": false,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "ladder",
+      "length_m": 2.65,
+      "name": "ladder_jam_2.65m",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": {
+        "bf_headings": 512,
+        "kind": "empty_heading_slices_4x_cut",
+        "margin_eps_m": 1e-12,
+        "slices": [
+          {
+            "cells_checked": 688128,
+            "continuous_xy_margin_m": -0.020125451,
+            "heading_index": 64,
+            "max_clearance_m": -0.022335159,
+            "psi_rad": 0.791534087,
+            "worst_cell": [
+              572,
+              326
+            ]
+          },
+          {
+            "cells_checked": 688128,
+            "continuous_xy_margin_m": -0.020125451,
+            "heading_index": 320,
+            "max_clearance_m": -0.022335159,
+            "psi_rad": 3.93312674,
+            "worst_cell": [
+              572,
+              326
+            ]
+          }
+        ]
+      },
+      "oracle_exclusion_verified": true,
+      "oracle_method": "exact_4x_heading_slice_cut",
+      "oracle_status": "impassable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.165437,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 1088,
+          "lattice": "default",
+          "oracle_status": "impassable",
+          "outer_cells": 8148,
+          "total_cells": 86016,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        },
+        {
+          "band_e_m": 0.041359,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 179548,
+          "lattice": "fine",
+          "oracle_status": "impassable",
+          "outer_cells": 285088,
+          "total_cells": 5505024,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.0
+    },
+    {
+      "brute_force_passable": true,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "rectangle",
+      "length_m": 1.3,
+      "name": "rect_pass_1.30m",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": null,
+      "oracle_exclusion_verified": false,
+      "oracle_method": "astar_path",
+      "oracle_status": "passable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.105638,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 24,
+          "lattice": "default",
+          "oracle_status": "passable",
+          "outer_cells": 4268,
+          "total_cells": 86016,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        },
+        {
+          "band_e_m": 0.026409,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 51804,
+          "lattice": "fine",
+          "oracle_status": "passable",
+          "outer_cells": 111744,
+          "total_cells": 5505024,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.6
+    },
+    {
+      "brute_force_passable": false,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "rectangle",
+      "length_m": 1.36,
+      "name": "rect_jam_1.36m",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": {
+        "bf_headings": 512,
+        "kind": "empty_heading_slices_4x_cut",
+        "margin_eps_m": 1e-12,
+        "slices": [
+          {
+            "cells_checked": 688128,
+            "continuous_xy_margin_m": -0.001681342,
+            "heading_index": 64,
+            "max_clearance_m": -0.003891051,
+            "psi_rad": 0.791534087,
+            "worst_cell": [
+              643,
+              253
+            ]
+          },
+          {
+            "cells_checked": 688128,
+            "continuous_xy_margin_m": -0.001681342,
+            "heading_index": 320,
+            "max_clearance_m": -0.003891051,
+            "psi_rad": 3.93312674,
+            "worst_cell": [
+              643,
+              253
+            ]
+          }
+        ]
+      },
+      "oracle_exclusion_verified": true,
+      "oracle_method": "exact_4x_heading_slice_cut",
+      "oracle_status": "impassable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.108322,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 20,
+          "lattice": "default",
+          "oracle_status": "impassable",
+          "outer_cells": 3560,
+          "total_cells": 86016,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        },
+        {
+          "band_e_m": 0.027081,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 48024,
+          "lattice": "fine",
+          "oracle_status": "impassable",
+          "outer_cells": 105588,
+          "total_cells": 5505024,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.6
+    },
+    {
+      "brute_force_passable": false,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "rectangle",
+      "length_m": 1.4,
+      "name": "rect_jam_1.40m",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": {
+        "bf_headings": 512,
+        "kind": "empty_heading_slices_4x_cut",
+        "margin_eps_m": 1e-12,
+        "slices": [
+          {
+            "cells_checked": 688128,
+            "continuous_xy_margin_m": -0.010520011,
+            "heading_index": 64,
+            "max_clearance_m": -0.012729719,
+            "psi_rad": 0.791534087,
+            "worst_cell": [
+              641,
+              255
+            ]
+          },
+          {
+            "cells_checked": 688128,
+            "continuous_xy_margin_m": -0.010520011,
+            "heading_index": 320,
+            "max_clearance_m": -0.012729719,
+            "psi_rad": 3.93312674,
+            "worst_cell": [
+              641,
+              255
+            ]
+          }
+        ]
+      },
+      "oracle_exclusion_verified": true,
+      "oracle_method": "exact_4x_heading_slice_cut",
+      "oracle_status": "impassable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.110123,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 0,
+          "lattice": "default",
+          "oracle_status": "impassable",
+          "outer_cells": 3564,
+          "total_cells": 86016,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        },
+        {
+          "band_e_m": 0.027531,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 45028,
+          "lattice": "fine",
+          "oracle_status": "impassable",
+          "outer_cells": 102008,
+          "total_cells": 5505024,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.6
+    },
+    {
+      "brute_force_passable": true,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "doorway",
+      "length_m": 0.64,
+      "name": "door_pass_0.66m",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": null,
+      "oracle_exclusion_verified": false,
+      "oracle_method": "astar_path",
+      "oracle_status": "passable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.074625,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 5600,
+          "lattice": "default",
+          "oracle_status": "passable",
+          "outer_cells": 12552,
+          "total_cells": 21120,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        },
+        {
+          "band_e_m": 0.018656,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 498080,
+          "lattice": "fine",
+          "oracle_status": "passable",
+          "outer_cells": 610488,
+          "total_cells": 1351680,
+          "unverified_cuts": 0,
+          "verdict": "witness"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.48
+    },
+    {
+      "brute_force_passable": true,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "doorway",
+      "length_m": 0.64,
+      "name": "door_near_0.52m",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": null,
+      "oracle_exclusion_verified": false,
+      "oracle_method": "astar_path",
+      "oracle_status": "passable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.074625,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 5064,
+          "lattice": "default",
+          "oracle_status": "passable",
+          "outer_cells": 11480,
+          "total_cells": 21120,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        },
+        {
+          "band_e_m": 0.018656,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 444152,
+          "lattice": "fine",
+          "oracle_status": "passable",
+          "outer_cells": 548000,
+          "total_cells": 1351680,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.48
+    },
+    {
+      "brute_force_passable": false,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "doorway",
+      "length_m": 0.64,
+      "name": "door_cut_0.44m",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": {
+        "barrier_cells": 622,
+        "component_cells": 47946,
+        "kind": "inscribed_disc_2d_cut",
+        "margin_eps_m": 1e-12,
+        "max_barrier_clearance_m": -0.000110296,
+        "r_inscribed_m": 0.24,
+        "side": "goal"
+      },
+      "oracle_exclusion_verified": true,
+      "oracle_method": "exact_2d_inscribed_disc_cut",
+      "oracle_status": "impassable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.074625,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 4800,
+          "lattice": "default",
+          "oracle_status": "impassable",
+          "outer_cells": 10984,
+          "total_cells": 21120,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        },
+        {
+          "band_e_m": 0.018656,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 426152,
+          "lattice": "fine",
+          "oracle_status": "impassable",
+          "outer_cells": 521720,
+          "total_cells": 1351680,
+          "unverified_cuts": 0,
+          "verdict": "cut"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.48
+    },
+    {
+      "brute_force_passable": true,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "home_plan",
+      "length_m": 0.64,
+      "name": "home_doorA_wide_0.64x0.48",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": null,
+      "oracle_exclusion_verified": false,
+      "oracle_method": "astar_path",
+      "oracle_status": "passable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.074625,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 11880,
+          "lattice": "default",
+          "oracle_status": "passable",
+          "outer_cells": 43724,
+          "total_cells": 147968,
+          "unverified_cuts": 0,
+          "verdict": "witness"
+        },
+        {
+          "band_e_m": 0.018656,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 1431148,
+          "lattice": "fine",
+          "oracle_status": "passable",
+          "outer_cells": 1937892,
+          "total_cells": 9469952,
+          "unverified_cuts": 0,
+          "verdict": "witness"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.48
+    },
+    {
+      "brute_force_passable": true,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "home_plan",
+      "length_m": 0.78,
+      "name": "home_doorB_nearfit_0.78x0.58",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": null,
+      "oracle_exclusion_verified": false,
+      "oracle_method": "astar_path",
+      "oracle_status": "passable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.083069,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 3280,
+          "lattice": "default",
+          "oracle_status": "passable",
+          "outer_cells": 28644,
+          "total_cells": 147968,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        },
+        {
+          "band_e_m": 0.020767,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 593174,
+          "lattice": "fine",
+          "oracle_status": "passable",
+          "outer_cells": 1023196,
+          "total_cells": 9469952,
+          "unverified_cuts": 0,
+          "verdict": "witness"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.58
+    },
+    {
+      "brute_force_passable": false,
+      "false_cuts": 0,
+      "false_witnesses": 0,
+      "first_offense": null,
+      "fixture": "home_plan",
+      "length_m": 0.82,
+      "name": "home_doorB_toolarge_0.82x0.80",
+      "oracle_budget_exhausted": false,
+      "oracle_certificate": {
+        "barrier_cells": 1492,
+        "component_cells": 27246,
+        "kind": "inscribed_disc_2d_cut",
+        "margin_eps_m": 1e-12,
+        "max_barrier_clearance_m": -1.6358e-05,
+        "r_inscribed_m": 0.4,
+        "side": "goal"
+      },
+      "oracle_exclusion_verified": true,
+      "oracle_method": "exact_2d_inscribed_disc_cut",
+      "oracle_status": "impassable",
+      "per_resolution": [
+        {
+          "band_e_m": 0.09159,
+          "delta_m": 0.05,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 32,
+          "inner_cells": 0,
+          "lattice": "default",
+          "oracle_status": "impassable",
+          "outer_cells": 15166,
+          "total_cells": 147968,
+          "unverified_cuts": 0,
+          "verdict": "unresolved"
+        },
+        {
+          "band_e_m": 0.022897,
+          "delta_m": 0.0125,
+          "false_cuts": 0,
+          "false_witnesses": 0,
+          "headings": 128,
+          "inner_cells": 91136,
+          "lattice": "fine",
+          "oracle_status": "impassable",
+          "outer_cells": 335680,
+          "total_cells": 9469952,
+          "unverified_cuts": 0,
+          "verdict": "cut"
+        }
+      ],
+      "unverified_cuts": 0,
+      "width_m": 0.8
+    }
+  ],
+  "environment": "Darwin-arm64; Python 3.15.0",
+  "home_unresolved_share": {
+    "default": 0.6666666666666666,
+    "fine": 0.0
+  },
+  "ka": {
+    "disc_1_30m": {
+      "circumscribed_accepts": false,
+      "circumscribed_diam_m": 1.4317821063276353,
+      "inscribed_accepts": true,
+      "inscribed_diam_m": 0.6
+    },
+    "disc_1_40m": {
+      "circumscribed_accepts": false,
+      "circumscribed_diam_m": 1.5231546211727816,
+      "inscribed_accepts": true,
+      "inscribed_diam_m": 0.6
+    },
+    "ka448_corner_limit_m": 1.3455844122715714,
+    "ka449_e_12p5mm_128_mm": 18.656,
+    "ka449_e_50mm_32_mm": 74.625,
+    "ka449_e_5mm_512_mm": 5.99,
+    "ka451_band_2e_mm": 149.25,
+    "near_fit_share_12p5mm": 0.0139,
+    "near_fit_share_50mm": 0.2228,
+    "near_fit_share_5mm": 0.0014
+  },
+  "pilot_id": "PILOT-C-33",
+  "planted_wall_closed_verdict": "cut",
+  "planted_wall_flipped": true,
+  "planted_wall_open_verdict": "unresolved",
+  "planted_wall_per_resolution": [
+    {
+      "band_e_m": 0.105638,
+      "bridge_cell": [
+        34,
+        13,
+        4
+      ],
+      "changed_physical_poses": 1,
+      "changed_se2_cells": 2,
+      "closed_outer_cells": 2574,
+      "closed_verdict": "cut",
+      "delta_m": 0.05,
+      "flipped": true,
+      "headings": 32,
+      "lattice": "default",
+      "open_outer_cells": 2576,
+      "open_verdict": "unresolved",
+      "plant_closed_m": 0.10945345,
+      "plant_open_m": 0.10942232,
+      "single_cell_outer_flipped": true,
+      "unreachable_twin_cell": [
+        34,
+        13,
+        20
+      ],
+      "unreachable_twin_stays_connected": true
+    },
+    {
+      "band_e_m": 0.026409,
+      "bridge_cell": [
+        136,
+        58,
+        18
+      ],
+      "changed_physical_poses": 1,
+      "changed_se2_cells": 2,
+      "closed_outer_cells": 76156,
+      "closed_verdict": "cut",
+      "delta_m": 0.0125,
+      "flipped": true,
+      "headings": 128,
+      "lattice": "fine",
+      "open_outer_cells": 76158,
+      "open_verdict": "unresolved",
+      "plant_closed_m": 0.01680755,
+      "plant_open_m": 0.01680342,
+      "single_cell_outer_flipped": true,
+      "unreachable_twin_cell": [
+        136,
+        58,
+        82
+      ],
+      "unreachable_twin_stays_connected": true
+    }
+  ],
+  "protocol_blake3": "blake3:f3c7e569f74c200fe90748ff3c56bc2a2535db460b7802b783168acfab2fd802",
+  "protocol_path": "docs/pilots/clearance-complexes.md",
+  "schema": "frob.pilot.clearance/1",
+  "total_false_cuts": 0,
+  "total_false_witnesses": 0,
+  "total_unknown_oracles": 0,
+  "total_unverified_cuts": 0,
+  "variant": "none",
+  "verdict": "falsifier-rejected"
+}

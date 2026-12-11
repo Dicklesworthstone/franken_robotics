@@ -1251,6 +1251,162 @@ def doorway_obstacles(d: float, wall_thickness: float = 0.04) -> list[tuple[floa
     ]
 
 
+# Two-resolution single outer-complex gap-cell planted-wall specs (AC3).
+# An asymmetric 90-degree corridor (a_h=0.90 m, a_v=0.84 m) places the rotating 1.30 m x 0.60 m
+# rectangle's unique saddle bottleneck inside a single heading bin center. Extending a compact
+# corner-tip plug from plant_open_m to plant_closed_m crosses c(q0) + e = 0 at exactly one
+# reachable SE(2) cell (and its algebraically inseparable pi-rotation twin, since c(q)=c(q+pi)
+# for every centered rectangle) at each registered lattice, flipping outer connectivity from
+# connected (unresolved) to cut.
+PLANTED_WALL_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "lattice": "default",
+        "delta_m": 0.050,
+        "headings": 32,
+        "a_h_m": 0.90,
+        "a_v_m": 0.84,
+        "length_m": 1.30,
+        "width_m": 0.60,
+        "bounds": (-1.5, -0.05, 1.0, 2.0),
+        "start": (-1.1, 0.45, 0.0),
+        "goal": (0.45, 1.75, 0.5 * math.pi),
+        "plant_open_m": 0.10942232,
+        "plant_closed_m": 0.10945345,
+    },
+    {
+        "lattice": "fine",
+        "delta_m": 0.0125,
+        "headings": 128,
+        "a_h_m": 0.90,
+        "a_v_m": 0.84,
+        "length_m": 1.30,
+        "width_m": 0.60,
+        "bounds": (-1.5, -0.05, 1.0, 2.0),
+        "start": (-1.1, 0.45, 0.0),
+        "goal": (0.45, 1.75, 0.5 * math.pi),
+        "plant_open_m": 0.01680342,
+        "plant_closed_m": 0.01680755,
+    },
+)
+
+
+def planted_wall_corner_obstacles(
+    a_h: float = 0.90,
+    a_v: float = 0.84,
+    plant_m: float = 0.0,
+) -> list[tuple[float, float, float, float]]:
+    """Asymmetric 90-degree corridor with a compact planted plug protruding from the inner corner tip."""
+    walls = [
+        (-3.0, -1.0, a_v + 1.0, 0.0),   # bottom outer wall (y <= 0)
+        (a_v, -1.0, a_v + 1.0, 3.0),    # right outer wall (x >= a_v)
+        (-3.0, a_h, 0.0, 3.0),          # fixed inner corner (x <= 0, y >= a_h)
+    ]
+    if plant_m > 0.0:
+        walls.append((-0.001, a_h - plant_m, plant_m, a_h + 0.001))
+    return walls
+
+
+def evaluate_planted_wall_single_cell(variant: str = "none") -> list[dict[str, Any]]:
+    """Verify a single outer-complex gap cell flips connectivity at both registered resolutions."""
+    rows: list[dict[str, Any]] = []
+    for spec in PLANTED_WALL_SPECS:
+        delta_m = float(spec["delta_m"])
+        headings = int(spec["headings"])
+        a_h = float(spec["a_h_m"])
+        a_v = float(spec["a_v_m"])
+        obs_open = planted_wall_corner_obstacles(a_h, a_v, float(spec["plant_open_m"]))
+        obs_closed = planted_wall_corner_obstacles(a_h, a_v, float(spec["plant_closed_m"]))
+        res_open = classify_fixture(
+            bounds=spec["bounds"],
+            delta_m=delta_m,
+            headings=headings,
+            length_m=float(spec["length_m"]),
+            width_m=float(spec["width_m"]),
+            obstacles=obs_open,
+            start=spec["start"],
+            goal=spec["goal"],
+            variant=variant,
+        )
+        res_closed = classify_fixture(
+            bounds=spec["bounds"],
+            delta_m=delta_m,
+            headings=headings,
+            length_m=float(spec["length_m"]),
+            width_m=float(spec["width_m"]),
+            obstacles=obs_closed,
+            start=spec["start"],
+            goal=spec["goal"],
+            variant=variant,
+        )
+        outer_open = res_open["outer"]
+        outer_closed = res_closed["outer"]
+        diff_mask = outer_open ^ outer_closed
+        changed_coords = [[int(v) for v in row] for row in np.argwhere(diff_mask)]
+        changed_se2 = len(changed_coords)
+        all_closed_monotone = all(
+            bool(outer_open[ix, iy, ik]) and not bool(outer_closed[ix, iy, ik])
+            for ix, iy, ik in changed_coords
+        )
+        # Centered rectangles satisfy c(x, y, psi) == c(x, y, psi + pi), so closing one physical
+        # pose removes its pi-symmetric twin at the exact same (ix, iy) spatial cell.
+        unique_xy = {(ix, iy) for ix, iy, _ in changed_coords}
+        is_single_pi_pair = (
+            changed_se2 == 2
+            and len(unique_xy) == 1
+            and ((changed_coords[0][2] - changed_coords[1][2]) % headings == (headings // 2))
+        )
+
+        disconnecting: list[list[int]] = []
+        non_disconnecting: list[list[int]] = []
+        open_connected = periodic_6_connected_reachable(outer_open, res_open["starts"], res_open["goals"])
+        if open_connected and changed_se2 <= 8:
+            for ix, iy, ik in changed_coords:
+                probe = outer_open.copy()
+                probe[ix, iy, ik] = False
+                still_conn = periodic_6_connected_reachable(probe, res_open["starts"], res_open["goals"])
+                if not still_conn:
+                    disconnecting.append([ix, iy, ik])
+                else:
+                    non_disconnecting.append([ix, iy, ik])
+
+        single_cell_outer_flipped = (
+            open_connected and is_single_pi_pair and len(disconnecting) == 1
+        )
+        unreachable_twin_stays_connected = (
+            open_connected and is_single_pi_pair and len(non_disconnecting) == 1
+        )
+        flipped = (
+            (res_open["verdict"] != "cut")
+            and (res_closed["verdict"] == "cut")
+            and all_closed_monotone
+            and is_single_pi_pair
+            and single_cell_outer_flipped
+            and unreachable_twin_stays_connected
+        )
+        rows.append(
+            {
+                "lattice": spec["lattice"],
+                "delta_m": delta_m,
+                "headings": headings,
+                "band_e_m": round(res_open["band_e_m"], 6),
+                "plant_open_m": spec["plant_open_m"],
+                "plant_closed_m": spec["plant_closed_m"],
+                "open_verdict": res_open["verdict"],
+                "closed_verdict": res_closed["verdict"],
+                "open_outer_cells": res_open["outer_cells"],
+                "closed_outer_cells": res_closed["outer_cells"],
+                "changed_se2_cells": changed_se2,
+                "changed_physical_poses": 1 if is_single_pi_pair else len(unique_xy),
+                "bridge_cell": disconnecting[0] if len(disconnecting) == 1 else None,
+                "unreachable_twin_cell": non_disconnecting[0] if len(non_disconnecting) == 1 else None,
+                "single_cell_outer_flipped": single_cell_outer_flipped,
+                "unreachable_twin_stays_connected": unreachable_twin_stays_connected,
+                "flipped": flipped,
+            }
+        )
+    return rows
+
+
 def home_plan_fixtures() -> tuple[tuple[float, float, float, float], list[tuple[float, float, float, float]], list[dict[str, Any]]]:
     """Hand-authored apartment slice: hallway [0..3.0] x [0..0.95], Room A door 0.86 m, Room B door 0.72 m."""
     bounds = (-0.2, -1.2, 3.2, 2.2)
@@ -1499,6 +1655,19 @@ def run_pilot(variant: str = "none") -> dict[str, Any]:
             variant=variant,
         )
     )
+    cases.append(
+        evaluate_case(
+            name="rect_jam_1.40m",
+            fixture="rectangle",
+            bounds=c_bounds,
+            obstacles=c_obs,
+            length_m=1.40,
+            width_m=0.60,
+            start=corner_start,
+            goal=corner_goal,
+            variant=variant,
+        )
+    )
 
     # 3. Doorway sandwich (w=0.48 m, rho=0.40 m): passable D=0.66 m, near-fit D=0.52 m, impassable D=0.44 m
     d_bounds = (-0.75, -0.55, 0.75, 0.55)
@@ -1517,32 +1686,9 @@ def run_pilot(variant: str = "none") -> dict[str, Any]:
             )
         )
 
-    # 4. Planted wall closing outer gap by 1 cell
-    # Opening width 0.42 m vs body w=0.48 m with coarse cell (0.05 m, 32 H): e=74.6mm -> c+e = -0.03+0.0746 > 0 (outer open),
-    # whereas filling the 0.06 m doorway gap (D=0.0) flips outer verdict from unresolved -> cut!
-    gap_open = classify_fixture(
-        bounds=d_bounds,
-        delta_m=0.050,
-        headings=32,
-        length_m=0.64,
-        width_m=0.48,
-        obstacles=doorway_obstacles(0.42),
-        start=(-0.45, 0.0, 0.0),
-        goal=(0.45, 0.0, 0.0),
-        variant=variant,
-    )
-    gap_closed = classify_fixture(
-        bounds=d_bounds,
-        delta_m=0.050,
-        headings=32,
-        length_m=0.64,
-        width_m=0.48,
-        obstacles=[(-0.02, -0.60, 0.02, 0.60)],
-        start=(-0.45, 0.0, 0.0),
-        goal=(0.45, 0.0, 0.0),
-        variant=variant,
-    )
-    planted_wall_flipped = (gap_open["verdict"] != "cut") and (gap_closed["verdict"] == "cut")
+    # 4. Planted wall closing a single outer-complex gap cell at both registered resolutions (50 mm and 12.5 mm)
+    planted_wall_rows = evaluate_planted_wall_single_cell(variant=variant)
+    planted_wall_flipped = bool(planted_wall_rows) and all(row["flipped"] for row in planted_wall_rows)
 
     # 5. Home plan (2 resolutions vs 4x-finer brute force)
     h_bounds, h_obs, h_queries = home_plan_fixtures()
@@ -1606,8 +1752,9 @@ def run_pilot(variant: str = "none") -> dict[str, Any]:
         "total_false_cuts": total_fc,
         "total_unknown_oracles": total_unknown_oracles,
         "total_unverified_cuts": total_unverified_cuts,
-        "planted_wall_open_verdict": gap_open["verdict"],
-        "planted_wall_closed_verdict": gap_closed["verdict"],
+        "planted_wall_open_verdict": planted_wall_rows[0]["open_verdict"],
+        "planted_wall_closed_verdict": planted_wall_rows[0]["closed_verdict"],
+        "planted_wall_per_resolution": planted_wall_rows,
         "planted_wall_flipped": planted_wall_flipped,
         "home_unresolved_share": unresolved_by_res,
         "ka": {

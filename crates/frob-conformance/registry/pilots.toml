@@ -1266,3 +1266,20 @@ verdict = "falsifier-rejected"
 limits = ["Three low-dimensional benchmark systems only (planar loop 2D, rimless wheel 2D hybrid, compass gait 4D hybrid); full articulated multi-body robot orbits live in gated downstream frob-gait beads N22c-36..N22c-38.", "Compass gait requires seeding within its small passive walking basin (3 passive settling steps from Goswami 1998 3-deg seed recorded in receipt).", "Standalone prototype under tools/pilots/free_period/ outside the Cargo workspace; event-located referee integration on robot models depends on upstream simulator support.", "Supersedes ledger_seq 0002 to fix compass-gait impact_energy_loss_J datum shift (now reports true plastic kinetic-energy loss ke_pre - ke_post = 5.498122 J matching downhill m*g*step*sin(gamma), plus separate stride_energy_closure_J = 0.0 J); all Floquet multipliers and references are unchanged to full precision."]
 receipt = "blake3:7a20d7d59e56ce20ef7cb528e213f50a23f1370e3bb6479689ffbe725494e7c3"
 synthetic = true
+
+[[pilot]]
+id = "PILOT-HAB-01"
+mechanism = "payload slosh by an equivalent mechanical model"
+tier = "F"
+owner = "§19.10.4"
+bead = "N19b-12"
+work_package = "WP-73"
+milestone = "M6"
+gated_beads = ["N19b-13", "N19b-14"]
+protocol = { path = "docs/pilots/hab-slosh-band.md", blake3 = "blake3:947c078ed7aedb93e35aed78713652cc10a7096d3116be7dbf18279ca81a3110", frozen = "2026-12-11", ledger_seq = "0001" }
+falsifier = "in-band count = 0 of 102 first-mode frequencies in [1, 2.5] Hz across both pan axes and 30 to 80 percent fill"
+ceiling = { statement = "none on throughput; it exposes resonance between gait and payload", value = "none on speed", basis = "§19.10.4: benefit ceiling none on throughput" }
+fallback = { ships = "rigid ballast with a spill metric", tier = "S", kill_gate = "KILL-SLOSH" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.1", envelope = "default" }
+tool = { name = "tools/pilots/slosh_band/slosh_band.py", pin = "N19b-12-v1", site = "host" }
+status = "registered"

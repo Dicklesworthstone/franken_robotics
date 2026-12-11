@@ -58,7 +58,7 @@ export interface TrafficBlocker {
   /** A fixed surface stopping the held vessel, and its outward floor normal. */
   cargoFixture?: {id: string; away: FloorPoint};
   /** A fixed equipment surface stopping an unladen body link, and its outward floor normal. */
-  bodyFixture?: {id: string; away: FloorPoint; arm?: "L" | "R"};
+  bodyFixture?: {id: string; away: FloorPoint; arm?: "L" | "R"; toe?: FloorPoint};
 }
 
 export interface TrafficPlan {
@@ -302,7 +302,8 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined, 
           const arm: "L" | "R" | undefined = isArmOrHand
             ? (link!.endsWith("_L") ? "L" : link!.endsWith("_R") ? "R" : undefined)
             : undefined;
-          bodyFixture = {id: fixed, away: [sign * c.normal[0] / length, sign * c.normal[1] / length], ...(arm ? {arm} : {})};
+          bodyFixture = {id: fixed, away: [sign * c.normal[0] / length, sign * c.normal[1] / length], ...(arm ? {arm} : {}),
+            ...(link === "left.toe" || link === "right.toe" ? {toe: [c.point[0], c.point[1]] as FloorPoint} : {})};
           firstBodyFixtureToi = c.toi;
         }
       }
@@ -1089,6 +1090,24 @@ export class MealTraffic {
         this.setPlan(t, "hold", [t.agent.position], peer.agent.id, `${peer.agent.id} stepping clear`, t.agent.yaw);
         handled.add(t.agent.id);
         handled.add(peer.agent.id);
+        return;
+      }
+    }
+    const fixture = blocked?.bodyFixture, prior = t.plan!;
+    if (!by && blocked && blocked.fraction < .02 && fixture?.toe && t.agent.kind === "robot" &&
+        t.agent.activity === "crossing" && !t.agent.carrying_kg && prior.state === "yield" &&
+        prior.waitFor === fixture.id && prior.facing === t.agent.yaw && prior.route.length === 1) {
+      // If the straight sidestep jams the same toe, turn it off the post while the
+      // chassis moves outward. Only turn when the moment of the contact opens the gap.
+      const [x, y] = t.agent.position, [ex, ey] = prior.route[0]!;
+      const facing = Math.atan2(ey - y, ex - x);
+      const rx = fixture.toe[0] - x, ry = fixture.toe[1] - y, [nx, ny] = fixture.away;
+      const angle = facing - t.agent.yaw;
+      const turning = (rx * ny - ry * nx) * Math.sin(angle);
+      const opening = turning + (rx * nx + ry * ny) * (Math.cos(angle) - 1);
+      const step: FloorPoint = [(x + ex) / 2, (y + ey) / 2];
+      if (turning > 0 && opening > 0 && this.standable(t, step, this.zonesFor(t).concat(this.yieldZones()))) {
+        this.setPlan(t, "yield", [step], fixture.id, `turn toe clear of ${fixture.id}`, facing);
         return;
       }
     }

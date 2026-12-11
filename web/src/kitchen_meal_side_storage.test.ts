@@ -1463,3 +1463,65 @@ for (const hz of [30, 32]) for (const blocked of [false, true]) {
     }
   }, 150_000);
 }
+
+for (const hz of [30, 32]) test(`Optimus frees its toe from the prep table and washes the lemons at ${hz} Hz`, async () => {
+  const capture = await Bun.file(new URL("./kitchen/testdata/recorded-prep-table-toe.json", import.meta.url)).json();
+  const {b, cell, controller, props, cadFleet, contacts} = await startColdStores("prep-relief-supply");
+  const id = "optimus-01", robot = controller.robots.find(r => r.id === id)!, dt = 1 / hz;
+  const p = capture.pose;
+  // Restore the stopped suspension as well as the encoders. A fresh suspension
+  // would lift this particular toe 18 mm before the first proposed swing.
+  controller.step(dt, idleColdInput);
+  expect(controller["wasmPhysics"]!.accept_stopped_suspension(robot.nativeBodyId!, p.z, p.pitch, p.roll)).toBe(true);
+  robot.pose = {t: [p.x, p.y, p.z], q: p.quat_xyzw};
+  robot.yaw_rad = p.yaw; robot.roll_rad = p.roll; robot.pitch_rad = p.pitch;
+  robot.linear_vel_mps = [0, 0, 0]; robot.angular_vel_rps = [0, 0, 0];
+  robot.roll_rate_rps = 0; robot.pitch_rate_rps = 0;
+  robot.joints = capture.joints;
+
+  const dog = controller.robots.find(r => r.id === "quad-arm-01")!;
+  const [x, y] = capture.dog.position, yaw = capture.dog.yaw;
+  dog.pose = {t:[x, y, 0], q:[0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+  dog.yaw_rad = yaw;
+  controller.setTaskPath(dog.id, [[x, y, 0]], "Hold for service");
+  const crew = cell["crew"];
+  b.prepClockOut = {atS:644, position:[7.362, .4]};
+  crew.release("chef-prep");
+  crew.release("chef-line");
+  crew.dispatch({staff_id:"chef-line", preset:"p95", seq:10, at:capture.lineCook, goal:capture.lineCook, activity:"walk"});
+  cell["people"] = crew.frames();
+  cell["commandSeq"] = 10;
+  for (const who of [id, dog.id, "chef-line"]) cell["waiting"].set(who, capture.waiting[who]);
+
+  for (const job of ["board-setup", "base", "water", "beans", "produce", "dry", "wash", "board", "soup-water",
+    "knife", "load-veg", "return-veg-tray", "pasta-in", "drain", "pasta-pass", "broth", "beans-in", "broccoli-stock"] as const) b.completed.add(job);
+  b.assignments.set(id, {worker:id, id:"lemon-wash", station:"cooler", phase:"collect", progress:0});
+  controller.setTaskPath(id, capture.initialPath, b.label("lemon-wash"),
+    {yaw:capture.goalYaw, toleranceM:.035, faceDockOnApproach:"at-apron"});
+  const caddy = props.cargo.get("side-lemons")!;
+  let packet = controller.snapshot(), stopped = 0, turned = false, nearShelf = false, held = 0, unsupported = 0;
+  let firstGap: number | undefined;
+  for (let tick = 0; tick < hz * 180 && !b.completed.has("lemon-wash"); tick++) {
+    cell.beforeStep(dt, packet);
+    packet = controller.step(dt, capture.camera);
+    cell.afterStep(packet);
+    const motion = contacts.last!.agents.get(id)!;
+    const toe = motion.contacts.find(c => c.a.link === "left.toe" && c.b.fixture === "fx_preptable_prep_3" &&
+      c.b.shape === capture.toeContact.shape);
+    if (toe && motion.fraction === 0) { stopped++; firstGap ??= toe.gap_m; }
+    const plan = cell["traffic"]!.current(id);
+    if (plan?.waitFor === "fx_preptable_prep_3" && plan.facing !== undefined &&
+        Math.abs(plan.facing - p.yaw) > .25) turned = true;
+    if (b.lots["side-lemons"].holder !== id) continue;
+    if (!held) nearShelf = contacts.canCollect("cooler", caddy);
+    held++;
+    if (!contacts.grasp.opposedPinch(id, "side-lemons", cadFleet)) unsupported++;
+  }
+  expect(stopped).toBeGreaterThan(hz);
+  expect(firstGap).toBeCloseTo(capture.toeContact.gap_m, 7);
+  expect(turned).toBe(true);
+  expect(nearShelf).toBe(true);
+  expect(held).toBeGreaterThan(hz);
+  expect(unsupported).toBe(0);
+  expect(b.history.find(job => job.id === "lemon-wash")?.worker).toBe(id);
+}, 180_000);

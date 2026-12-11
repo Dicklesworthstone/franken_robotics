@@ -893,8 +893,32 @@ for (const [hz, obstructed] of [[30, false], [32, false], [30, true]] as const) 
       expect(pan.getWorldPosition(new Vector3()).distanceTo(target.position)).toBeLessThan(.025);
       expect(pan.getWorldQuaternion(new Quaternion()).angleTo(target.quaternion)).toBeLessThan(.035);
       expect(b.side.temperatureC).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
+      let plated = 0, shoeStops = 0;
+      const pos = new Vector3();
+      for (let i = 0; i < 410 * hz && !b.completed.has("broccoli-serve"); i++) {
+        cell.beforeStep(1 / hz, packet);
+        packet = controller.step(1 / hz, idleColdInput);
+        cell.afterStep(packet);
+        const actor = contacts.last?.agents.get(id);
+        if (actor && actor.fraction < .02 && actor.contacts.some(c =>
+          c.a.agent === id && c.a.link === "foot_R" && c.b.fixture === "fx_preptable_prep_2")) shoeStops++;
+        const served = b.portionsServed("broccoli");
+        if (served > plated) {
+          const objects = props.physical(b), bowl = objects.find(o => o.id === "broccoli-bowl-" + (1 + Math.floor(plated / 5)))!;
+          const ladle = objects.find(o => o.id === "service-ladle")!;
+          expect(ladle.holder).toBe(id);
+          expect(served).toBe(plated + 1);
+          expect(ladle.mesh.getObjectByName("pour_target")!.getWorldPosition(pos).distanceTo(broccoliPourPoint(bowl.mesh))).toBeLessThan(.035);
+          expect(b.side.temperatureC).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
+          plated = served;
+        }
+      }
+      expect(shoeStops).toBe(0);
+      expect(b.completed.has("broccoli-serve")).toBe(true);
+      expect(b.side.dishes.map(dish => dish.portions)).toEqual([5, 5, 5, 5, 5]);
+      expect(b.side.dishes.reduce((kg, dish) => kg + dish.kg, 0)).toBeCloseTo(mass, 7);
     }
-  }, 60_000);
+  }, 120_000);
 
 test("the filled dressing caddy stops on the P95 torso when pulled inward at the sink", async () => {
   const { cell, props } = await startColdStores("prep-relief-supply");

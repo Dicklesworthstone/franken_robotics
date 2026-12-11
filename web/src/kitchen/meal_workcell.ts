@@ -1705,6 +1705,9 @@ export class MealWorkcell {
     }
     const routeKey = [taskKey, placing || loadMotion?.placingOnPass ? "place" : "route", stage.step].join("/") + (trafficApron ? "/apron" : "");
     const key = routeKey + "/" + (this.traffic?.revision(worker.id) ?? 0);
+    // Keep the accepted intermediate foot target until the cook has reached it.
+    if (this.routes.get(worker.id) === key + "/side-step" && priorDock &&
+      Math.hypot(worker.position[0] - priorDock[0], worker.position[1] - priorDock[1]) > .04) return;
     if (this.routes.get(worker.id) === key) {
       const control = assignment && fixedControlFor(assignment.id);
       const stand = this.docks.get(worker.id);
@@ -1995,6 +1998,19 @@ export class MealWorkcell {
     this.givingWay.delete(worker.id);
     // Sidestep along the counter from the ladle stand to the hotel pan. Turning
     // to walk sideways here sweeps the empty cook's fingers through the counter.
+    const alongSideBowls = assignment?.id === "broccoli-serve" && tool?.held &&
+      this.passAisles?.onServingFrontage(worker.position) && this.passAisles.onServingFrontage(point) &&
+      this.walkMap.clear(worker.position, point);
+    const passDistance = Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]);
+    const sideStep = alongSideBowls && passDistance >= STAFF_FACING_WALK_MAX_M - .02;
+    if (sideStep) {
+      // A long sideways trip must stay inside the staff rig's per-command limit.
+      // Turning into the opposite prep aisle catches the trailing shoe on its lower rail.
+      const segments = Math.ceil(passDistance / (STAFF_FACING_WALK_MAX_M - .04));
+      point = [worker.position[0] + (point[0] - worker.position[0]) / segments,
+        worker.position[1] + (point[1] - worker.position[1]) / segments];
+      target = undefined;
+    }
     const passStep = worker.role === "cook" && assignment?.station === "pass" &&
       (tool?.held || tool?.toolId === "soup-pan" ||
         liftServiceLadle && cook && yaw !== undefined && Math.cos(cook.root.yaw - yaw) > Math.cos(.075)) &&
@@ -2122,7 +2138,7 @@ export class MealWorkcell {
         route = this.routeAroundCrew(worker, route);
       }
     }
-    this.routes.set(worker.id, dispatchKey);
+    this.routes.set(worker.id, sideStep ? dispatchKey + "/side-step" : dispatchKey);
     this.docks.set(worker.id, point);
     this.ready.delete(worker.id);
     this.claimedTarget.delete(worker.id);

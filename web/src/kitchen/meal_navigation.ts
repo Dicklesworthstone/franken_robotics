@@ -176,11 +176,13 @@ export function servingPassAisles(obstacles: readonly KitchenAabb[], passId: str
   const northY = (pass.max_m[1] + north.min_m[1]) / 2, southY = (pass.min_m[1] + south.max_m[1]) / 2;
   const eastX = pass.max_m[0] + northY - pass.max_m[1];
   const halfAisle = pass.min_m[1] - southY;
+  const onServingFrontage = (p: FloorPoint) => p[1] > southY && p[1] < pass.min_m[1] &&
+    p[0] >= pass.min_m[0] - halfAisle && p[0] <= pass.max_m[0] + halfAisle;
   return {
+    onServingFrontage,
     /** Lower the empty arms on the centreline, clear of both steel worktops. */
     backFromRack(stance: FloorPoint): FloorPoint | undefined {
-      if (stance[1] > southY && stance[1] < pass.min_m[1] &&
-        stance[0] >= pass.min_m[0] - halfAisle && stance[0] <= pass.max_m[0] + halfAisle) {
+      if (onServingFrontage(stance)) {
         return [stance[0], southY];
       }
     },

@@ -2,7 +2,15 @@ import random
 import unittest
 from decimal import Decimal as D
 
-from slosh_band import BAND, canonical, compare_receipt, deep_limit, measure, mode
+from slosh_band import (
+    BAND,
+    canonical,
+    compare_receipt,
+    deep_limit,
+    measure,
+    mode,
+    verify,
+)
 
 
 class SloshBand(unittest.TestCase):
@@ -65,6 +73,15 @@ class SloshBand(unittest.TestCase):
             compare_receipt(frozen, b"{")
         with self.assertRaisesRegex(ValueError, "Receipt bytes differ"):
             compare_receipt(frozen, frozen.rstrip())
+
+    def test_registered_replay(self):
+        result = measure()
+        replay = verify(canonical(result))
+        self.assertNotEqual(replay["frozen"], replay["scored"])
+        self.assertEqual(replay["verdict"], result["verdict"])
+        result["grid"][0]["in_band"] = not result["grid"][0]["in_band"]
+        with self.assertRaisesRegex(ValueError, "First differing grid point 0"):
+            verify(canonical(result))
 
     def test_grid_and_intervals(self):
         result = measure()

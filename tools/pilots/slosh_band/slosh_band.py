@@ -177,9 +177,13 @@ def verify(output):
         and p["protocol"]["frozen"] <= result["date"]
         and int(p["protocol"]["ledger_seq"]) < int(result["ledger_seq"])
         and p["gated_beads"] == ["N19b-13", "N19b-14"]
-        and digest((ROOT / ASSET).read_bytes()).encode() in protocol
     ):
-        raise ValueError("Protocol, scope, ledger order or pan geometry differs")
+        raise ValueError("Protocol, scope or ledger order differs")
+    # The Markdown contains a backtick-delimited hex string. Only the TOML
+    # register uses the algorithm-prefixed form.
+    asset_hex = digest((ROOT / ASSET).read_bytes()).removeprefix("blake3:")
+    if f"`{asset_hex}`".encode() not in protocol:
+        raise ValueError("Pan geometry differs from the registered mesh")
     expected = (ROOT / path).read_bytes()
     if expected != git("show", f"{scored}:{path}") or not compare_digest(
         digest(expected), result["receipt"]

@@ -228,7 +228,7 @@ export class MealWorkcell {
   private yieldBays = new Map<string, FloorPoint>();
   private ready = new Map<string, boolean>();
   private blockedPickups = new Map<string, {
-    job: string; fixture: string; seconds: number; hand: Vector3; base: FloorPoint; selfStop?: string; unopposedPad?: boolean;
+    job: string; fixture: string; seconds: number; padSeconds?: number; hand: Vector3; base: FloorPoint; selfStop?: string; unopposedPad?: boolean;
   }>();
   private claimedTarget = new Map<string, Vector3>();
   private handStages = new Map<
@@ -484,7 +484,7 @@ export class MealWorkcell {
       const cargo = this.batch?.cargo(a.id);
       if (a.phase === "collect" && isCookPinchTray(cargo) && this.people.some(p=>p.staff_id===id) &&
           !this.contacts.grasp.opposedPinch(id,cargo,this.options.cadFleet)) return false;
-      if (a.phase === "collect" && (cargo === "produce" || cargo === "pasta-pan" || cargo === "side-lemons") && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
+      if (a.phase === "collect" && (cargo === "produce" || cargo === "pasta-pan" || cargo === "side-lemons" || cargo === "side-dressing") && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
           !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet)) return false;
       return a.phase !== "collect" || !cargo ||
         this.contacts.canCollect(a.station, this.props.cargo.get(cargo));
@@ -867,6 +867,7 @@ export class MealWorkcell {
           cargo === "pasta-pan" && lot.at === "pasta") ||
         worker.archetype === "optimus" && ((cargo === "produce" && (lot.at === "cooler" || lot.at === "sink")) ||
           (cargo === "side-lemons" && lot.at === "cooler") ||
+          (cargo === "side-dressing" && lot.at === "sink") ||
           (cargo === "pasta-pan" && lot.at === "pasta"));
       motion = {
         job: assignment.id,
@@ -880,7 +881,8 @@ export class MealWorkcell {
         cleared: false,
       };
       this.withdrawals.set(id, motion);
-      if (worker.archetype === "optimus" && (cargo === "pasta-pan" || (cargo === "produce" || cargo === "side-lemons") && lot.at === "cooler")) {
+      if (worker.archetype === "optimus" && (cargo === "pasta-pan" || (cargo === "produce" || cargo === "side-lemons") && lot.at === "cooler" ||
+          cargo === "side-dressing" && lot.at === "sink")) {
         // Lift a seated tray with the wrist attitude that secured its handle.
         // Rotating here sweeps the produce tray into the shelf or the pasta hotel into the bean carrier.
         const attitude = new Quaternion();
@@ -1828,7 +1830,7 @@ export class MealWorkcell {
         // Centre the bar on the left shoulder's pitch and roll axes (165 and
         // 215 mm from the centreline). A cross-body pinch brings the knuckle
         // into the steel before both fingertips can contact its round surface.
-        : alignHotel ? (hand === 0 ? -0.19 : 0.19) : worker.archetype === "optimus" && (assignment.id === "produce" || assignment.id === "lemon-wash") && cold ? 0.14 : retrieve
+        : alignHotel ? (hand === 0 ? -0.19 : 0.19) : worker.archetype === "optimus" && assignment.id === "lemon-dressing" ? (hand === 0 ? -0.19 : 0.19) : worker.archetype === "optimus" && (assignment.id === "produce" || assignment.id === "lemon-wash") && cold ? 0.14 : retrieve
         ? 0.14
         : worker.archetype === "optimus" && assignment.id === "produce" && assignment.station === "sink"
         ? (hand === 1 ? .19 : -.19)
@@ -1847,6 +1849,8 @@ export class MealWorkcell {
         ? 0.587
         : delivery && assignment.station === "board"
         ? 0.665
+        : citrusBody && assignment.id === "lemon-dressing" && assignment.phase === "collect"
+        ? 0.57
         : retrieve || delivery && !alignHotel
         ? 0.50
         : worker.role === "arm-dog"
@@ -2222,6 +2226,7 @@ export class MealWorkcell {
       const washedTray = worker.archetype === "optimus" && assignment?.id === "board";
       const priorExit = washedTray && this.produceExit?.worker === worker.id && this.produceExit.retreat ? this.produceExit : undefined;
       if (assignment && worker.role === "humanoid" && this.sinkPickup(assignment) &&
+          !takesRaisedCaddyBail(worker.archetype, assignment) &&
           stage.step < (priorExit ? 7 : washedTray ? 4 : 3)) {
         const cargo = this.props.cargo.get(b.cargo(assignment.id)!)!;
         const exit = priorExit;
@@ -2268,7 +2273,7 @@ export class MealWorkcell {
         aim = target.clone().addScaledVector(inward, -back);
         aim.y += [0, .018, .045, .025][stage.step]!;
         this.intermediate.set(worker.id, aim);
-      } else if (worker.archetype === "optimus" && assignment?.id === "lemon-wash" && assignment.phase === "collect" && stage.step < 2) {
+      } else if (worker.archetype === "optimus" && (assignment?.id === "lemon-wash" || assignment?.id === "lemon-dressing") && assignment.phase === "collect" && stage.step < 2) {
         const ahead = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
         const left = new Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
         // Extend in the shoulder plane before approaching the raised bail from the aisle.
@@ -2512,40 +2517,61 @@ export class MealWorkcell {
             [c.a.link, c.b.link].some(link =>
               /shoulder|upper[._]arm|elbow|forearm|wrist|hand|finger|gripper|jaw/i.test(link ?? ""));
       });
+      let contact = strike;
+      let selfStop: string | undefined;
+      let unopposedPad = false;
       if (!strike) {
         // The first contact can alternate between a stopped joint and its loaded
         // pad. Preserve accumulated hard-stop time through those stationary
-        // ticks, without counting any time spent making a compliant contact.
-        if (atFinalReach && stationary && workToolForArchetype(robot.archetype_id) === "pinch" &&
-            resolved.contacts.some(c => c.compliant &&
-            c.a.agent === id && c.b.fixture === "vessel:" + cargo) &&
-            !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet)) {
+        // ticks without counting compliant time toward the hard-stop clock, and
+        // hand off after sustained purely compliant unilateral pad exhaustion.
+        const padHit = atFinalReach && workToolForArchetype(robot.archetype_id) === "pinch" &&
+            !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet)
+          ? resolved.contacts.find(c => c.compliant && c.a.agent === id && c.b.fixture === "vessel:" + cargo)
+          : undefined;
+        if (!padHit) {
+          this.blockedPickups.delete(id);
+          continue;
+        }
+        if (stationary && prior.seconds > 0) {
           prior.unopposedPad = true;
           continue;
         }
-        this.blockedPickups.delete(id);
-        continue;
+        const padContinues = prior?.job === a.id && stationary && prior.seconds === 0;
+        const padSeconds = padContinues ? (prior.padSeconds ?? 0) + dt : dt;
+        const fixture = "pad:" + padHit.b.fixture;
+        this.blockedPickups.set(id, {
+          job: a.id, fixture, seconds: 0, padSeconds, unopposedPad: true,
+          hand: padContinues ? prior.hand : this.at.clone(),
+          base: padContinues ? prior.base : [pose.x, pose.y],
+        });
+        if (padSeconds < 8 || !batch.passBlockedPickup(id, fixture, members)) continue;
+        contact = padHit;
+        unopposedPad = true;
+      } else {
+        const fixture = strike.b.fixture ?? `self:${strike.a.link}/${strike.a.shape}:${strike.b.link}/${strike.b.shape}`;
+        // The earliest hard contact can alternate across successive sweeps. Count the
+        // same failed reach only while both the accepted hand and chassis stay put.
+        const continues = prior?.job === a.id && prior.seconds > 0 && (atFinalReach ? stationary : prior.fixture === fixture);
+        const seconds = continues ? prior.seconds + dt : dt;
+        selfStop = !strike.b.fixture ? fixture : continues && stationary ? prior.selfStop : undefined;
+        unopposedPad = Boolean(continues && prior.unopposedPad);
+        this.blockedPickups.set(id, {
+          job: a.id, fixture, seconds, selfStop, unopposedPad,
+          hand: continues ? prior.hand : this.at.clone(),
+          base: continues ? prior.base : [pose.x, pose.y],
+        });
+        if (seconds < 8 || !batch.passBlockedPickup(id, selfStop ?? fixture, members)) continue;
       }
-      const fixture = strike.b.fixture ?? `self:${strike.a.link}/${strike.a.shape}:${strike.b.link}/${strike.b.shape}`;
-      // The earliest hard contact can alternate across successive sweeps. Count the
-      // same failed reach only while both the accepted hand and chassis stay put.
-      const continues = prior?.job === a.id && (atFinalReach ? stationary : prior.fixture === fixture);
-      const seconds = continues ? prior.seconds + dt : dt;
-      const selfStop = !strike.b.fixture ? fixture : continues && stationary ? prior.selfStop : undefined;
-      this.blockedPickups.set(id, {
-        job: a.id, fixture, seconds, selfStop, unopposedPad: continues && prior.unopposedPad,
-        hand: continues ? prior.hand : this.at.clone(),
-        base: continues ? prior.base : [pose.x, pose.y],
-      });
-      if (seconds < 8 || !batch.passBlockedPickup(id, selfStop ?? fixture, members)) continue;
+      if (!contact) continue;
       // Open the unloaded hand along the measured normal. A strike out in the aisle
       // reserves the withdrawing robot, but a clear source is available to its replacement.
-      const [nx, ny, nz] = strike.normal;
+      const [nx, ny, nz] = contact.normal;
       const normal = new Vector3(nx, nz, -ny);
       const offset = new Vector3(-0.12 * Math.cos(pose.yaw), 0.025, 0.12 * Math.sin(pose.yaw));
       // Fixture normals point off the external surface. A self-contact normal is
       // internal to this robot; the empty hand should back away from the shelf.
-      if (strike.b.fixture) offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
+      if (contact.b.fixture) offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
       const station = this.stations[a.station];
       const fixtureBox = this.options.controller.map.static_aabbs.find(box => box.id === station.fixture);
       const operator = {halfX: COOK_SWING_CLEARANCE_M, halfY: COOK_SWING_CLEARANCE_M};
@@ -2569,7 +2595,7 @@ export class MealWorkcell {
         object: cargo,
         unheld: true,
         blockedByOwnArm: Boolean(selfStop),
-        unopposedPad: continues && prior.unopposedPad,
+        unopposedPad,
         waistPitch: selfStop ? this.options.cadFleet.saveWorkGrip(id)?.waistPitch : undefined,
         clearOfStation: clearOfPickupStation(this.contacts.world, resolved, station, fixtureBox,
           this.docks.get(id), operator, offset.length()),
@@ -2752,7 +2778,8 @@ export class MealWorkcell {
       // while still sideways can fold the loaded shoulder into the waist housing.
       if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
           (a.id === "pasta-pass" || (a.id === "produce" || a.id === "lemon-wash") && withdraw.source === "cooler" ||
-            a.id === "board" && withdraw.source === "sink") && !this.options.controller.isTaskDocked(r.id)) {
+            a.id === "board" && withdraw.source === "sink" ||
+            a.id === "lemon-dressing" && withdraw.source === "sink" && separation >= 2.10) && !this.options.controller.isTaskDocked(r.id)) {
         if (withdraw.loadUpInWrist) cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds);
         continue;
       }
@@ -2907,7 +2934,7 @@ export class MealWorkcell {
           ? carriedGrip
           : null);
       const retrieve = this.sinkPickup(a) && r.archetype_id === "optimus";
-      const precisionTray = r.archetype_id === "optimus" && a && (this.batch!.cargo(a.id) === "produce" || a.id === "pasta-pass" || a.id === "lemon-wash");
+      const precisionTray = r.archetype_id === "optimus" && a && (this.batch!.cargo(a.id) === "produce" || a.id === "pasta-pass" || a.id === "lemon-wash" || a.id === "lemon-dressing");
       const alignPickup = (r.archetype_id === "quad-arm" || precisionTray) && a?.phase === "collect";
       const atShelf = r.archetype_id === "optimus" && this.coldPickup(a);
       if (
@@ -3036,7 +3063,7 @@ export class MealWorkcell {
         this.options.controller.isTaskDocked(r.id);
       // Keep the same shallow lean from the shelf to the drainboard. Bowing over the
       // caddy during set-down folds the loaded elbow against its shoulder cover.
-      const pitch = lowBoard ? -.38 : dressSink ? -.32 : lemonDock ? -.15 : loweringToSink ? -.22 : returning?.pitch;
+      const pitch = lowBoard ? -.38 : dressSink ? -.15 : lemonDock ? -.15 : loweringToSink ? -.22 : returning?.pitch;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
       const savedPinch = this.producePinch;
@@ -3067,7 +3094,7 @@ export class MealWorkcell {
           // On the 18 mm caddy bail one pad can bottom out before the other seats.
           // When the compression covers the opposing air gap, roll the wrist with the
           // existing aperture. Pickup still requires both linings to touch the same bar.
-          seatPinch = cargo === "side-lemons" ? netGapM < 0 : loose.gap_m <= this.contacts.world.skin && netGapM < -2 * preloadM;
+          seatPinch = cargo === "side-lemons" || cargo === "side-dressing" ? netGapM < 0 : loose.gap_m <= this.contacts.world.skin && netGapM < -2 * preloadM;
           const lastStep = this.contacts.last?.agents.get(r.id);
           const hardShell = lastStep && lastStep.fraction < 0.05
             ? lastStep.contacts.find(c => !c.compliant && c.a.agent === r.id && c.b.fixture === "vessel:" + cargo)

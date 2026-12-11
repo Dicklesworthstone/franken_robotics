@@ -320,7 +320,7 @@ export class GraspContacts {
               rules.push(this.world.allowCompliantContact({ agent: worker, link }, leftBar, give));
             }
           }
-          if (hand.kind === "optimus" && (prop === "produce" || prop === "pasta-pan" || prop === "side-lemons")) {
+          if (hand.kind === "optimus" && (prop === "produce" || prop === "pasta-pan" || prop === "side-lemons" || prop === "side-dressing")) {
             for (const finger of ["index.pip", "thumb.ip"]) {
               rules.push(this.world.allowSurfaceContact({agent: worker, link: hand.side + ".hand." + finger}, bar));
             }

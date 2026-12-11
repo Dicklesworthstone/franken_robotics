@@ -1029,6 +1029,7 @@ test.each([30, 32])(
     expect(g0.y - robotGrip.y).toBeCloseTo(.133, 6);
     const dt = 1 / hz;
     let packet = controller.snapshot(), held = 0, furthest = 0, open = false, owner = "";
+    let freeFingerGapM = Infinity;
     let frozenHeld = 0, frozenOpen = false, ovenAisle = false, panCarryM = 0, sealedWithStock = false;
     let sealedAfterDressing = false;
     const freezerPan = props.cargo.get("broccoli-stock")!;
@@ -1042,6 +1043,12 @@ test.each([30, 32])(
         b.side.steamHeatJ > 0;
       sealedAfterDressing ||= sealedWithStock && b.completed.has("lemon-dressing") && contacts.applianceHeat().steamOn;
       const holder = b.lots["side-lemons"].holder;
+      if (!held && b.assignments.get("chef-line")?.id === "lemon-wash") {
+        const gaps = contacts.world.gapsBetween(
+          {agent: "chef-line", link: "ring_02_L"}, {agent: "fx_walkin_cooler_14x16_cam_door"}, .40,
+        );
+        for (const contact of gaps) freeFingerGapM = Math.min(freeFingerGapM, contact.gap_m);
+      }
       if (holder) {
         if (held === 0) {
           const load = props.loadFor(b, holder)!;
@@ -1076,6 +1083,7 @@ test.each([30, 32])(
       contacts: last.contacts.slice(0, 3),
       held,
       owner,
+      freeFingerGapM,
       furthest,
       frozenHeld,
       frozenOpen,
@@ -1086,6 +1094,9 @@ test.each([30, 32])(
       side: b.side.stage,
     });
     expect(held, diagnostic).toBeGreaterThan(10);
+    expect(owner, diagnostic).toBe("chef-line");
+    expect(Number.isFinite(freeFingerGapM), diagnostic).toBe(true);
+    expect(freeFingerGapM, diagnostic).toBeGreaterThan(.001);
     expect(open).toBe(true);
     expect(furthest, diagnostic).toBeGreaterThan(14);
     expect(b.completed.has("lemon-wash"), diagnostic).toBe(true);

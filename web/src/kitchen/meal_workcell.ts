@@ -1898,10 +1898,15 @@ export class MealWorkcell {
           break;
         }
       }
-      if (citrusBody && this.coldPickup(assignment)) {
+      const coolerCook = cook && assignment.station === "cooler" ? this.crew.rig(cook.preset).profile : undefined;
+      // During the last stride the free glove still swings beside the shoulder.
+      // Reserve half a hand beyond it before the cook tucks the arm for the reach.
+      const doorwayHalfWidth = citrusBody
+        ? citrusBody.hull_half_wid_m * c + citrusBody.hull_half_len_m * s + .008
+        : coolerCook ? (coolerCook.breadth + coolerCook.hand) / 2 : undefined;
+      if (doorwayHalfWidth !== undefined && this.coldPickup(assignment)) {
         const fixture = this.options.manifest.fixtures.find(f => f.fixture_id === dock.fixture);
-        const width = citrusBody.hull_half_wid_m * c + citrusBody.hull_half_len_m * s + .008;
-        const aligned = fixture && coldPickupStance(fixture, point, width);
+        const aligned = fixture && coldPickupStance(fixture, point, doorwayHalfWidth);
         if (aligned && this.walkMap.clear(aligned, aligned)) point = aligned;
       }
       if (dogApron) {

@@ -251,7 +251,7 @@ function contactOwner(agent: string) {
  * Per agent, the accepted fraction, the other agents named in its contacts (loads count as their carriers) and the
  * floor direction away from each.
  */
-export function trafficBlockers(resolution: FrameResolution | null | undefined): Map<string, TrafficBlocker> {
+export function trafficBlockers(resolution: FrameResolution | null | undefined, movingFixtures?: ReadonlySet<string>): Map<string, TrafficBlocker> {
   const out = new Map<string, TrafficBlocker>();
   if (!resolution) return out;
   // Original cookware retains its own agent ID in contact witnesses. The
@@ -260,11 +260,12 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
   for (const [id, result] of resolution.agents) {
     for (const vessel of Object.keys(result.carried)) carriers.set(vessel, contactOwner(id));
   }
-  const ownerOf = (id: string | undefined) => id === undefined ? undefined : carriers.get(id) ?? contactOwner(id);
+  const ownerOf = (id: string | undefined) => id === undefined || movingFixtures?.has(id) ? undefined : carriers.get(id) ?? contactOwner(id);
   const sums = new Map<string, Map<string, FloorPoint>>();
   const cargoTois = new Map<string, number>();
   const bodyTois = new Map<string, number>();
   for (const [id, r] of resolution.agents) {
+    if (movingFixtures?.has(id)) continue;
     const self = contactOwner(id);
     const prior = out.get(self);
     let cargoFixture = prior?.cargoFixture;
@@ -275,13 +276,14 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
     const sum = sums.get(self) ?? new Map<string, FloorPoint>();
     sums.set(self, sum);
     for (const c of r.contacts) {
-      const fixed = c.b.fixture ?? c.a.fixture;
-      const load = c.b.fixture ? c.a.agent : c.b.agent;
+      const fixedB = c.b.fixture ?? (c.b.agent && movingFixtures?.has(c.b.agent) ? c.b.agent : undefined);
+      const fixed = fixedB ?? c.a.fixture ?? (c.a.agent && movingFixtures?.has(c.a.agent) ? c.a.agent : undefined);
+      const load = fixedB ? c.a.agent : c.b.agent;
       // Resting on a worktop does not call for a lateral retreat. Only use an
       // rigid side contact on the vessel the actor actually holds.
       if (fixed && load && carriers.get(load) === self && !c.compliant && r.fraction < .98 &&
           Math.abs(c.normal[2]) < .7 && c.toi < firstFixtureToi) {
-        const sign = c.b.fixture ? 1 : -1, length = Math.hypot(c.normal[0], c.normal[1]);
+        const sign = fixedB ? 1 : -1, length = Math.hypot(c.normal[0], c.normal[1]);
         if (length > 1e-9) {
           cargoFixture = {id: fixed, away: [sign * c.normal[0] / length, sign * c.normal[1] / length]};
           firstFixtureToi = c.toi;
@@ -289,9 +291,9 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined):
       }
       if (fixed && fixed.startsWith("fx_") && load && contactOwner(load) === self && !carriers.has(load) &&
           !c.compliant && r.fraction < .98 && Math.abs(c.normal[2]) < .7 && c.toi < firstBodyFixtureToi) {
-        const sign = c.b.fixture ? 1 : -1, length = Math.hypot(c.normal[0], c.normal[1]);
+        const sign = fixedB ? 1 : -1, length = Math.hypot(c.normal[0], c.normal[1]);
         if (length > 1e-9) {
-          const link = c.b.fixture ? c.a.link : c.b.link;
+          const link = fixedB ? c.a.link : c.b.link;
           const isArmOrHand = Boolean(link && !/^(foot|shin|thigh|toe)_/.test(link));
           const arm: "L" | "R" | undefined = isArmOrHand
             ? (link!.endsWith("_L") ? "L" : link!.endsWith("_R") ? "R" : undefined)

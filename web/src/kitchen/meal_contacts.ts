@@ -90,6 +90,8 @@ export const SERVICE_GRASP: GraspOptions = {
 /** Feed accepted crew and proposed vehicle motion into a single continuous 3D contact step. */
 export class ServiceContacts {
   readonly world = new SpatialContactWorld({ skin_m: 0.0015, slideIterations: 0 });
+  /** Door leaves sweep as kinematic agents in CCD and remain equipment in the traffic planner. */
+  readonly doorIds: ReadonlySet<string>;
   last: FrameResolution | null = null;
   private bodyIdentity = new Map<string, Object3D>();
   private staffPresets = new Map<string, StaffPreset | undefined>();
@@ -113,6 +115,7 @@ export class ServiceContacts {
     this.grasp = new GraspContacts(this.world, grasp);
     this.moving = moving;
     const leaves = new Set(moving?.doors.map((h) => h.door));
+    this.doorIds = new Set(Array.from(leaves, door => door.name));
     fitBroccoliCombi(model);
     this.world.addFixturesFromGltf(model, { skip: (n) => leaves.has(n) });
     if (rich) {

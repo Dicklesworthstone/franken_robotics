@@ -13,6 +13,7 @@ import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles }
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
 import { combiBroadsideApron, combiCookExit, combiDeliveryRoute, combiDepartureRoute, combiPanApron, combiPanEntry, combiSeat, combiServiceExit, squareCaddyInsertionM } from "./kitchen/meal_combi";
 import { KitchenWalkMap, servingPassAisles } from "./kitchen/meal_navigation";
+import { MealTraffic, staffTrafficAgent, trafficBlockers, trafficDispatch } from "./kitchen/meal_traffic";
 import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, minestroneIngredients } from "./kitchen/meal_service";
 import { lemonBroccoliRecipe } from "./kitchen/meal_side";
@@ -233,6 +234,92 @@ async function startColdStores(mode: "human" | "hybrid" | "prep-relief-supply") 
   cell.start(mode, "soup-and-broccoli", b);
   return { b, cell, controller, props, contacts, cadFleet };
 }
+
+for (const hz of [30, 32]) test(`the P95 cook steps clear of the articulated warmer door at ${hz} Hz`, async () => {
+  const { cell, controller, contacts, cadFleet } = await startColdStores("prep-relief-supply");
+  const packet = controller.snapshot(), id = "chef-line", door = "fx_holding_cab_1_door", dt = 1/hz;
+  // The cold shift pins the left glove here on the walk from the soup station.
+  const x = 12.0767576, y = 9.8348753, yaw = -.40396073;
+  const start: FloorPoint = [x - .45 * Math.cos(yaw), y - .45 * Math.sin(yaw)];
+  const goal: FloorPoint = [x + .95 * Math.cos(yaw), y + .95 * Math.sin(yaw)];
+  for (const recognizeDoor of [false, true]) {
+    const crew = new KitchenStaffCrew(staff);
+    let seq = 1, blocked = 0, retreatDistance = 0, reached = false;
+    let firstStop: FloorPoint | undefined;
+    crew.dispatch({ staff_id: id, preset: "p95", seq, at: {x: start[0], y: start[1], yaw},
+      goal: {x: goal[0], y: goal[1]}, activity: "walk" });
+    const traffic = new MealTraffic(cell["walkMap"], controller.map.room_width_m, controller.map.room_depth_m);
+    traffic.observe(0, [staffTrafficAgent(crew.frames()[0]!, "crossing")]);
+    let revision = traffic.plan(id, start, goal).revision, observedS = 0;
+    for (let tick = 0; tick < 10 * hz && !reached; tick++) {
+      const motion = crew.propose(dt), plan = traffic.current(id)!;
+      if (plan.state === "yield" && plan.facing !== undefined && plan.braceArm) {
+        motion[0] = crew.steadyFreeArm(id, plan.braceArm);
+      }
+      contacts.resolve(cadFleet, packet, packet, motion, () => {}, [], new Map(), dt, [], undefined, {
+        pose: (workerId, f) => crew.previewFraction(workerId, f), physical: () => [],
+      });
+      const resolution = contacts.last!, accepted = resolution.agents.get(id)!;
+      crew.commitFraction(id, accepted.fraction);
+      const frame = crew.frames()[0]!, at: FloorPoint = [frame.root.x, frame.root.y];
+      const contact = accepted.contacts.find(c => c.a.agent === door || c.b.agent === door);
+      if (accepted.fraction < .02 && contact) {
+        const link = contact.a.agent === id ? contact.a.link : contact.b.link;
+        if (link?.endsWith("_L") && handModel("p95").bones.some(b => b.name === link)) {
+          firstStop ??= at;
+          blocked++;
+        }
+      }
+      if (firstStop && plan.state === "yield" && plan.waitFor === door && plan.braceArm === "L") {
+        retreatDistance = Math.max(retreatDistance, Math.hypot(at[0] - firstStop[0], at[1] - firstStop[1]));
+      }
+      reached = Math.hypot(at[0] - goal[0], at[1] - goal[1]) < .05;
+      observedS += dt;
+      // Repeat the original inward command for the negative control.
+      if (!recognizeDoor || observedS < .16) continue;
+      traffic.observe(observedS, [staffTrafficAgent(frame, "crossing")],
+        trafficBlockers(resolution, contacts.doorIds));
+      observedS = 0;
+      const next = traffic.plan(id, at, goal);
+      if (next.revision === revision) continue;
+      revision = next.revision;
+      const command = trafficDispatch(next, at);
+      crew.dispatch({ staff_id: id, seq: ++seq, activity: "walk",
+        goal: {x: command.stand[0], y: command.stand[1], yaw: command.facing ?? command.yaw},
+        via: command.via.map(([x, y]) => ({x, y})), walk_facing_rad: command.facing });
+    }
+    expect(blocked).toBeGreaterThan(recognizeDoor ? 10 : 3 * hz);
+    expect(reached).toBe(recognizeDoor);
+    if (recognizeDoor) expect(retreatDistance).toBeGreaterThan(.24);
+    else expect(retreatDistance).toBe(0);
+    contacts.resolve(cadFleet, packet, packet, [], () => {}, [], new Map(), dt, []);
+  }
+}, 90_000);
+
+test("the combi stays sealed while its incoming cook is at the sink and opens on approach", async () => {
+  for (const near of [false, true]) {
+    const {cell, b, controller, contacts} = await startColdStores("prep-relief-supply");
+    const id = "chef-line", dt = 1/30;
+    const start = near ? {x: 13.9, y: 9.32, yaw: 0} : {x: 2.13767, y: 18.40248, yaw: Math.PI/2};
+    const crew = new KitchenStaffCrew(staff);
+    crew.dispatch({staff_id:id, preset:"p95", seq:1, at:start, goal:start, activity:"walk"});
+    cell["crew"] = crew;
+    cell["people"] = crew.frames();
+    b.assignments.set(id, {worker:id, id:"lemon-dressing", phase:"deliver", station:"combi", progress:0});
+    let packet = controller.snapshot(), widest = 0;
+    for (let tick=0; tick<30; tick++) {
+      cell.beforeStep(dt,packet);
+      packet = controller.step(dt,idleColdInput);
+      cell.afterStep(packet);
+      const angle = contacts.applianceDoors().combi;
+      if (angle === null) throw new Error("The fitted combi has no hinge");
+      widest = Math.max(widest, angle);
+    }
+    expect(b.assignments.get(id)?.id).toBe("lemon-dressing");
+    if (near) expect(widest).toBeGreaterThan(.15);
+    else expect(widest).toBeLessThan(.005);
+  }
+}, 30_000);
 
 test("Optimus takes the lemon caddy by its opposed pads and carries it to the drainboard", async () => {
   const {b, cell, controller, props, cadFleet, contacts} = await startColdStores("prep-relief-supply");

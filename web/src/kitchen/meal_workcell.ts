@@ -607,7 +607,7 @@ export class MealWorkcell {
         }),
       );
     }
-    this.traffic.observe(this.trafficSeconds, agents, trafficBlockers(this.contacts.last));
+    this.traffic.observe(this.trafficSeconds, agents, trafficBlockers(this.contacts.last, this.contacts.doorIds));
     this.trafficSeconds = 0;
   }
   private sinkPickup(a: MealAssignment | undefined) {
@@ -1491,9 +1491,13 @@ export class MealWorkcell {
       // A waiting spot can be close enough for the feet but too close for the swinging hand.
       // Plant at the last accepted pose instead of walking the glove farther into the fixture.
       if (remaining > SEPARATION_DOCK_M && remaining < this.crew.rig(cook.preset).profile.hand &&
-          prior?.fraction === 0 && !Object.keys(prior.carried).length && prior.contacts.some(c =>
-            !c.compliant && c.a.agent === worker.id && c.b.fixture?.startsWith("fx_") &&
-            handModel(cook.preset).bones.some(bone => bone.name === c.a.link))) {
+          prior?.fraction === 0 && !Object.keys(prior.carried).length && prior.contacts.some(c => {
+            const hand = c.a.agent === worker.id ? c.a : c.b.agent === worker.id ? c.b : undefined;
+            const surface = hand === c.a ? c.b : c.a;
+            return !c.compliant && (surface.fixture?.startsWith("fx_") ||
+              surface.agent && this.contacts.doorIds.has(surface.agent)) &&
+              handModel(cook.preset).bones.some(bone => bone.name === hand?.link);
+          })) {
         this.waiting.set(worker.id, [...worker.position]);
         this.routes.delete(worker.id);
       }
@@ -2999,9 +3003,16 @@ export class MealWorkcell {
       combi: "combi_door",
       warmer: "warmer_door",
     };
-    const openDoors = [...this.batch!.assignments.values()].flatMap((job) =>
-      doorAt[job.station] ? [doorAt[job.station]!] : []
-    );
+    const openDoors = [...this.batch!.assignments.values()].flatMap((job) => {
+      const door = doorAt[job.station];
+      if (!door) return [];
+      if (job.station === "combi") {
+        const worker = this.lastPanel.find(w => w.id === job.worker), [x, y] = this.stations.combi.approach;
+        // A cook dressing the caddy at the sink cannot hold the oven open across the room.
+        if (!worker || Math.hypot(worker.position[0] - x, worker.position[1] - y) >= 1.70) return [];
+      }
+      return [door];
+    });
     for (const release of this.releasing.values()) {
       if (release.clearOfStation) continue;
       // The cook still occupies the doorway while retracting from the seated pan.

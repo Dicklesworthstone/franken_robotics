@@ -11,31 +11,46 @@ export function indexCadGeometry(geometry: BufferGeometry): BufferGeometry {
     const words = new Uint32Array(attr.array.buffer, attr.array.byteOffset, attr.array.length);
     streams.push({name, attr, words, size: attr.itemSize});
   }
-  // The key is an exact byte string. Sharing a position alone would smooth hard edges and break UV seams.
-  const halves = new Uint16Array(2 * streams.reduce((width, stream) => width + stream.size, 0));
-  const record = new Uint32Array(halves.buffer);
-  const unique = new Map<string, number>();
-  const sources: number[] = [];
+  // Build the index in first-occurrence order, without allocating a string per vertex.
+  // Zero means vacant. Even if every record differs, at least a third of the table stays free.
+  const stride = 4 * streams.reduce((width, stream) => width + stream.size, 0);
+  const slots = new Uint32Array(2 ** Math.ceil(Math.log2(vertices * 1.5)));
+  const mask = slots.length - 1;
+  const sources = new Uint32Array(vertices);
   const indices = new Uint32Array(vertices);
+  let unique = 0;
   for (let i = 0; i < vertices; i++) {
-    let k = 0;
+    let hash = 0x811c9dc5;
     for (const {words, size} of streams) {
-      for (let j = 0; j < size; j++) record[k++] = words[i * size + j]!;
+      for (let j = 0; j < size; j++) hash = Math.imul(hash ^ words[i * size + j]!, 0x01000193);
     }
-    const key = String.fromCharCode(...halves);
-    let slot = unique.get(key);
-    if (slot === undefined) {
-      slot = sources.length;
-      unique.set(key, slot);
-      sources.push(i);
+    // Mix the high bits of the floats into the bucket. A hash match alone
+    // cannot establish equality, even at coincident positions (UV seams).
+    hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
+    let bucket = (hash ^ (hash >>> 16)) & mask;
+    probe: while (slots[bucket]) {
+      const source = sources[slots[bucket]! - 1]!;
+      for (const {words, size} of streams) {
+        for (let j = 0; j < size; j++) {
+          if (words[i * size + j] !== words[source * size + j]) {
+            bucket = (bucket + 1) & mask;
+            continue probe;
+          }
+        }
+      }
+      break;
     }
-    indices[i] = slot;
+    if (!slots[bucket]) {
+      sources[unique] = i;
+      slots[bucket] = ++unique;
+    }
+    indices[i] = slots[bucket]! - 1;
   }
-  const small = sources.length <= 65535;
-  if (sources.length * record.byteLength + vertices * (small ? 2 : 4) >= vertices * record.byteLength) return geometry;
+  const small = unique <= 65535;
+  if (unique * stride + vertices * (small ? 2 : 4) >= vertices * stride) return geometry;
   for (const {name, attr, words, size} of streams) {
-    const packed = new Uint32Array(sources.length * size);
-    for (let i = 0; i < sources.length; i++) {
+    const packed = new Uint32Array(unique * size);
+    for (let i = 0; i < unique; i++) {
       const start = sources[i]! * size;
       for (let j = 0; j < size; j++) packed[i * size + j] = words[start + j]!;
     }

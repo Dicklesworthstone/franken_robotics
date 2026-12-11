@@ -64,14 +64,36 @@ test("a processor chops a carrot batch finer and warms it", () => {
     twin.processor_load(i, PrepFood.rawCarrot, 1.5, 0.025, 4);
     twin.processor_switch(i, true);
     let s = stepProcessor(twin, i, 1 / 30);
+    expect(s.loaded).toBe(true);
     const d50 = s.d50Mm;
     for (let k = 0; k < 300; k++) s = stepProcessor(twin, i, 1 / 30);
     expect(s.d50Mm).toBeLessThan(d50);
     expect(s.batchC).toBeGreaterThan(4);
     expect(s.batchKg).toBeCloseTo(1.5, 9);
     expect(twin.processor_unload(i).length).toBe(3);
+    const empty = stepProcessor(twin, i, 1 / 30);
+    expect(empty.loaded).toBe(false);
+    expect(empty.batchKg).toBe(0);
+    expect(twin.processor_unload(i)).toHaveLength(0);
   } finally {
     twin.free();
+  }
+});
+
+test("fresh prep twins share the WASM module but keep their own processor loads", () => {
+  const a = new PrepTwin();
+  const b = new PrepTwin();
+  try {
+    const first = a.add_processor(roomC);
+    a.processor_load(first, PrepFood.rawCarrot, 1.5, 0.025, 4);
+    const second = b.add_processor(roomC);
+    expect(b.processor_unload(second)).toHaveLength(0);
+    b.processor_load(second, PrepFood.rawPotato, 1, 0.025, 8);
+    expect(Array.from(a.processor_unload(first))).toEqual([PrepFood.rawCarrot, 1.5, 4]);
+    expect(Array.from(b.processor_unload(second))).toEqual([PrepFood.rawPotato, 1, 8]);
+  } finally {
+    a.free();
+    b.free();
   }
 });
 
@@ -83,6 +105,7 @@ test("the mixer refuses to run with its guard open and refuses a carrot", () => 
     twin.mixer_set(i, true, 1, false, true);
     let s = stepMixer(twin, i, 0.5);
     expect(s.interlocked).toBe(true);
+    expect(Math.abs(s.hookRpm)).toBeLessThan(1);
     twin.mixer_set(i, true, 1, true, true);
     for (let k = 0; k < 40; k++) s = stepMixer(twin, i, 0.25);
     expect(s.hookRpm).toBeGreaterThan(85);

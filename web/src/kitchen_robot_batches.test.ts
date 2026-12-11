@@ -68,15 +68,30 @@ test('different UVs, indices, materials and draw states keep their original mesh
   const attributes = uv.geometry.getAttribute('uv');
   attributes.setX(0, attributes.getX(0) + 0.125);
   const indices = new Mesh(base.clone(), material);
-  indices.geometry.index!.setX(0, indices.geometry.index!.getX(1));
+  const index = indices.geometry.index;
+  if (!index) throw new Error('The box must have an index for the changed-index control');
+  index.setX(0, index.getX(1));
   const otherMaterial = new Mesh(base.clone(), material.clone());
   const otherState = new Mesh(base.clone(), material);
   otherState.castShadow = true;
   root.add(source, duplicate, uv, indices, otherMaterial, otherState);
   const batch = instanceRobotMeshes(root);
   expect(batch.groups).toHaveLength(1);
-  expect(batch.groups[0]!.members).toEqual([source, duplicate]);
+  const group = batch.groups[0];
+  if (!group) throw new Error('No group for the two identical boxes');
+  expect(group.members).toEqual([source, duplicate]);
   expect([uv, indices, otherMaterial, otherState].every(mesh => mesh.visible)).toBe(true);
+  // A new pose must update only the moving member, even with identical CAD.
+  const instances = group.mesh;
+  batch.update();
+  const first = new Matrix4(), second = new Matrix4();
+  instances.getMatrixAt(0, first);
+  duplicate.position.set(0.25, -0.5, 1);
+  batch.update();
+  instances.getMatrixAt(0, second);
+  expect(second.elements).toEqual(first.elements);
+  instances.getMatrixAt(1, second);
+  expect(second.elements).toEqual(duplicate.matrix.elements);
   batch.dispose();
   for (const mesh of [source, duplicate, uv, indices, otherMaterial, otherState]) mesh.geometry.dispose();
   otherMaterial.material.dispose();
@@ -97,7 +112,8 @@ for (const spec of ARCHETYPE_LIST) test(`instanced ${spec.id} retains its animat
     expect(drawingKit.meshesReady(makers[spec.id]!(false))).toBe(true);
   }
   const physics = new CommissaryFleetController();
-  const id = physics.robots[0]!.id;
+  const id = physics.robots[0]?.id;
+  if (!id) throw new Error(`No robot to pose for ${spec.id}`);
   physics.setRobotArchetype(id, spec.id);
   let packet = physics.snapshot().robots.find(robot => robot.id === id)!;
   const raw = new KitchenCadFleet();
@@ -106,6 +122,8 @@ for (const spec of ARCHETYPE_LIST) test(`instanced ${spec.id} retains its animat
   fleet.sync([packet], id, null, false);
   const original = raw.visuals.get(id)!;
   const rig = fleet.visuals.get(id)!;
+  expect(rig.modelRoot).not.toBe(original.modelRoot);
+  expect(rig.rigidInstances).not.toBe(original.rigidInstances);
   // Restore every original on an independent rig. Both rigs receive the same live physics packets.
   for (const {mesh, members} of original.rigidInstances.groups) {
     original.modelRoot.remove(mesh);
@@ -149,19 +167,24 @@ for (const spec of ARCHETYPE_LIST) test(`instanced ${spec.id} retains its animat
     const actual = ray.intersectObject(rig.modelRoot, true)[0];
     expect(reference).toBeDefined();
     expect(actual).toBeDefined();
-    expect(actual!.distance).toBeCloseTo(reference!.distance, 7);
-    expect(actual!.object.userData.robotId).toBe(id);
+    if (!reference || !actual) throw new Error(`No picking hit for ${spec.id} pose ${pose}`);
+    expect(actual.distance).toBeCloseTo(reference.distance, 7);
+    expect(actual.object.userData.robotId).toBe(id);
 
     for (const {mesh, members} of rig.rigidInstances.articulated) {
       let offset = 0;
+      const bound = mesh.boundingSphere;
+      if (!bound) throw new Error(`Missing articulated bound for ${spec.id} pose ${pose}`);
       for (const [slot, source] of members.entries()) {
         expect(mesh.material).toBe(source.material);
         const positions = source.geometry.getAttribute('position'), normals = source.geometry.getAttribute('normal');
-        const boneMatrix = mesh.skeleton.bones[slot]!.matrixWorld.clone().multiply(mesh.skeleton.boneInverses[slot]!);
+        const bone = mesh.skeleton.bones[slot], inverse = mesh.skeleton.boneInverses[slot];
+        if (!bone || !inverse) throw new Error(`Missing ${spec.id} bone or inverse at slot ${slot}`);
+        const boneMatrix = bone.matrixWorld.clone().multiply(inverse);
         for (const vertex of [0, Math.floor(positions.count / 2), positions.count - 1]) {
           const dst = mesh.getVertexPosition(offset + vertex, new Vector3());
           const original = source.localToWorld(source.getVertexPosition(vertex, new Vector3()));
-          expect(mesh.boundingSphere!.distanceToPoint(dst)).toBeLessThan(1e-5);
+          expect(bound.distanceToPoint(dst)).toBeLessThan(1e-5);
           expect(mesh.localToWorld(dst).distanceTo(original)).toBeLessThan(3e-6);
           const srcNormal = new Vector3().fromBufferAttribute(normals, vertex)
             .applyNormalMatrix(new Matrix3().getNormalMatrix(source.matrixWorld));
@@ -193,4 +216,6 @@ for (const spec of ARCHETYPE_LIST) test(`instanced ${spec.id} retains its animat
   }
   raw.sync([], id, null, false);
   fleet.sync([], id, null, false);
+  expect(raw.visuals.size).toBe(0);
+  expect(fleet.visuals.size).toBe(0);
 });

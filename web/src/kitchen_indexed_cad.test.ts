@@ -5,6 +5,21 @@ import {optimus} from './figures/optimus';
 import {merged, solid} from './figures/three-kit';
 import {indexCadGeometry} from './kitchen/indexed_cad';
 
+test('colliding vertex hashes and signed-zero seams keep independent first-occurrence slots', () => {
+  // The first two positions collide after the second word in the 32-bit multiply/xor hash.
+  const points = [1, 1, 0, 2, 2 ** -33, 0, 1, 1, 0];
+  const coords = new Float32Array([...points, ...points, ...points]);
+  const uv = new Float32Array([0, 1, 0, 1, -0, 1, 0, 1, 0, 1, -0, 1, 0, 1, 0, 1, -0, 1]);
+  const mesh = new BufferGeometry()
+    .setAttribute('position', new BufferAttribute(coords, 3))
+    .setAttribute('uv', new BufferAttribute(uv, 2));
+  indexCadGeometry(mesh);
+  if (!mesh.index) throw new Error('Colliding vertices were left unindexed');
+  expect(Array.from(mesh.index.array)).toEqual([0, 1, 2, 0, 1, 2, 0, 1, 2]);
+  expect(mesh.getAttribute('position').getY(1)).toBe(2 ** -33);
+  expect(Object.is(mesh.getAttribute('uv').getX(2), -0)).toBe(true);
+});
+
 test('all rigid Optimus link triangles reconstruct the exact CAD coordinates, normals and UV seams', () => {
   let before = 0, after = 0, triangles = 0;
   for (const link of optimus(false).links) {

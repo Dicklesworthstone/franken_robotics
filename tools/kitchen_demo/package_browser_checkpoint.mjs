@@ -1,5 +1,5 @@
 import {createHash, randomUUID} from 'node:crypto';
-import {copyFile, link, mkdir, readFile, rename, stat, writeFile} from 'node:fs/promises';
+import {copyFile, link, mkdir, readFile, rename, stat, statfs, writeFile} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -23,6 +23,77 @@ const ortNotices = {
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const cacheRoot = () => process.env.FROB_BROWSER_CHECKPOINT_CACHE || join(process.env.BIG_SCRATCH || process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'franken-robotics', 'browser-checkpoint', manifestSha256);
 
+// The 208 pinned model files (including the manifest and licenses), plus the two
+// ORT notices. This is known before the first network request, even on a cold cache.
+export const packageBytes = 4_114_133_913 + 1_073 + 338_088;
+const runtimeBudget = 30 * 1024 ** 2; // 28,747,738 bytes of WASM, JS, bundler output and licenses
+
+function checkedBytes(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new RangeError('Invalid or overflowing checkpoint byte count');
+  return value;
+}
+
+// Available space already excludes the old site, corrupt files and partial downloads.
+// A replacement .partial becomes the final inode by rename, so charge its full size once.
+export function checkpointBudget({cache, output, reusable, siteBytes = 0, runtimeBytes = runtimeBudget,
+  reserveBytes = 0, published = 0, hardLinks = true}) {
+  for (const n of [cache.available, output.available, reusable, published, siteBytes, runtimeBytes, reserveBytes])
+    checkedBytes(n);
+  const same = cache.device === output.device;
+  const cacheBytes = checkedBytes(packageBytes - reusable);
+  const remaining = checkedBytes(packageBytes - published);
+  const copyBytes = same && hardLinks ? 0 : remaining;
+  const site = checkedBytes(siteBytes + runtimeBytes + copyBytes);
+  const volumes = same
+    ? [{role: 'cache and site', required: checkedBytes(cacheBytes + site + reserveBytes),
+        available: Math.min(cache.available, output.available)}]
+    : [{role: 'cache', required: checkedBytes(cacheBytes + reserveBytes), available: cache.available},
+       {role: 'site', required: checkedBytes(site + reserveBytes), available: output.available}];
+  return {cacheBytes, reusable, copyBytes, runtimeBytes, siteBytes, reserveBytes, volumes};
+}
+
+export function requireCapacity(plan) {
+  for (const v of plan.volumes) {
+    if (v.available < v.required) {
+      throw new Error(`BADAS ${v.role} needs ${v.required} bytes, ${v.available} bytes available. ` +
+        'Use --site-root with an existing build, or select volumes with enough free space using FROB_BROWSER_CHECKPOINT_CACHE and BIG_SCRATCH.');
+    }
+  }
+  return plan;
+}
+
+async function volume(dir) {
+  const [info, fs] = await Promise.all([stat(dir), statfs(dir, {bigint:true})]);
+  return {device:info.dev, available:checkedBytes(Number(fs.bavail * fs.bsize))};
+}
+
+async function packageIndex() {
+  const text = await readFile(new URL('./badas_browser_parts.sha256', import.meta.url), 'utf8');
+  const index = new Map(text.trim().split('\n').map(line => {
+    const [hash, name] = line.split('  ');
+    if (!/^[0-9a-f]{64}$/.test(hash) || !/^[\w.-]+$/.test(name) || name.startsWith('.'))
+      throw new Error('Invalid BADAS release index');
+    return [name, hash];
+  }));
+  if (index.size !== 208 || index.get('manifest.json') !== manifestSha256) throw new Error('Incomplete BADAS release index');
+  for (const [name, hash] of Object.entries(ortNotices)) index.set('ONNX-Runtime-' + name, hash);
+  return index;
+}
+
+export async function checkpointPreflight({cacheDir = cacheRoot(), siteRoot, siteBytes = 0}) {
+  await Promise.all([cacheDir, siteRoot].map(dir => mkdir(dir, {recursive:true})));
+  let reusable = 0;
+  for (const [name, digest] of await packageIndex()) {
+    const bytes = await verified(join(cacheDir, name), chunkBytes, digest);
+    if (bytes) reusable += bytes.length;
+  }
+  const reserveBytes = checkedBytes(Number(process.env.FROB_CHECKPOINT_RESERVE_BYTES ?? 0));
+  const [cache, output] = await Promise.all([volume(cacheDir), volume(siteRoot)]);
+  const plan = checkpointBudget({cache, output, reusable, siteBytes, reserveBytes});
+  console.log(JSON.stringify({step:'checkpoint-space', ...plan}));
+  return requireCapacity(plan);
+}
+
 async function local(path, max) {
   try {
     if ((await stat(path)).size > max) throw new Error('Oversize asset: ' + path);
@@ -34,7 +105,7 @@ async function local(path, max) {
 
 async function verified(path, bytes, digest) {
   const entry = await stat(path).catch(e => { if (e.code !== 'ENOENT') throw e; });
-  if (!entry || entry.size > bytes) return;
+  if (!entry || !entry.isFile() || entry.size > bytes) return;
   const data = await readFile(path);
   return sha256(data) === digest ? data : undefined;
 }
@@ -58,39 +129,52 @@ async function atomicBytes(path, data) {
   await rename(temp, path);
 }
 
-async function publishFile(source, dest) {
-  if (resolve(source) === resolve(dest)) return;
+async function publishFile(source, dest, beforeCopy) {
+  if (resolve(source) === resolve(dest)) return 'existing';
   const existing = await stat(dest).catch(e => { if (e.code !== 'ENOENT') throw e; });
   const original = await stat(source);
-  if (existing && original.dev === existing.dev && original.ino === existing.ino) return;
+  if (existing && original.dev === existing.dev && original.ino === existing.ino) return 'existing';
   const temp = dest + '.' + randomUUID() + '.partial';
+  let method = 'links';
   try { await link(source, temp); } catch (e) {
-    if (!['EXDEV', 'ENOTSUP', 'EPERM', 'EMLINK'].includes(e.code)) throw e;
+    if (!['EXDEV', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EMLINK', 'ENOSYS'].includes(e.code)) throw e;
+    await beforeCopy();
     await copyFile(source, temp, constants.COPYFILE_FICLONE);
+    method = 'copies';
   }
   await rename(temp, dest);
+  return method;
 }
 
 export async function installBrowserCheckpoint({siteRoot, sourceDir = process.env.FROB_BROWSER_CHECKPOINT_DIR,
   runtimeDir = join(root, 'web/node_modules/onnxruntime-web'), nobleDir = join(root, 'web/node_modules/@noble/hashes'),
-  noticesDir = process.env.FROB_ORT_NOTICES_DIR, cacheDir = cacheRoot()} = {}) {
+  noticesDir = process.env.FROB_ORT_NOTICES_DIR, cacheDir = cacheRoot(), siteBytes = 0} = {}) {
   if (!siteRoot) throw new Error('A built website directory is required');
   const output = join(siteRoot, 'kitchen/badas', manifestSha256), runtime = join(siteRoot, 'kitchen/badas-runtime');
-  await Promise.all([output, runtime, cacheDir].map(dir => mkdir(dir, {recursive:true})));
-  const index = new Map((await readFile(new URL('./badas_browser_parts.sha256', import.meta.url), 'utf8')).trim().split('\n')
-    .map(line => { const [hash, name] = line.split('  '); return [name, hash]; }));
+  const plan = await checkpointPreflight({cacheDir, siteRoot, siteBytes});
+  const index = await packageIndex();
+  const files = new Map();
+  let acquiredBytes = 0;
   // Each physical piece has a checked-in digest in addition to the release
   // manifest's digest of the assembled graph. Retry only a missing/bad piece.
-  async function acquire(name, size) {
+  async function acquire(name, size, notice = false) {
     const digest = index.get(name);
     if (!digest || !/^[0-9a-f]{64}$/.test(digest)) throw new Error('Unregistered BADAS asset: ' + name);
     const path = join(cacheDir, name);
     let data = await verified(path, size, digest);
     if (!data) {
-      data = sourceDir ? await local(join(sourceDir, name), size) : await download(site + prefix + '/' + name, size);
+      if (notice) {
+        const file = name.slice('ONNX-Runtime-'.length);
+        data = noticesDir ? await local(join(noticesDir, file), size)
+          : await download('https://raw.githubusercontent.com/microsoft/onnxruntime/6af1a932e2286d5c58166085d24c68783033edee/' + file, size);
+      } else {
+        data = sourceDir ? await local(join(sourceDir, name), size) : await download(site + prefix + '/' + name, size);
+      }
       if (!data || sha256(data) !== digest) throw new Error('BADAS part checksum mismatch: ' + name);
       await atomicBytes(path, data);
+      acquiredBytes += data.length;
     }
+    files.set(name, {length:data.length, dest:join(notice ? runtime : output, name)});
     return data;
   }
   const manifest = await acquire('manifest.json', 64 * 1024);
@@ -105,15 +189,15 @@ export async function installBrowserCheckpoint({siteRoot, sourceDir = process.en
       const data = await acquire(part.url, part.bytes);
       if (data.length !== part.bytes) throw new Error('Incomplete model piece: ' + part.url);
       hash.update(data); bytes += data.length; parts++;
-      await publishFile(join(cacheDir, part.url), join(output, part.url));
     }
     if (bytes !== graph.bytes || hash.digest('hex') !== graph.sha256) throw new Error('Bad assembled graph: ' + name);
     totalBytes += bytes;
   }
-  for (const name of ['LICENSE', 'LICENSE-WEIGHTS', 'NOTICE']) {
-    await acquire(name, 128 * 1024);
-    await publishFile(join(cacheDir, name), join(output, name));
-  }
+  for (const name of ['LICENSE', 'LICENSE-WEIGHTS', 'NOTICE']) await acquire(name, 128 * 1024);
+  for (const name of Object.keys(ortNotices)) await acquire('ONNX-Runtime-' + name, 1024 ** 2, true);
+  if (files.size !== index.size || [...files.values()].reduce((n, f) => n + f.length, 0) !== packageBytes)
+    throw new Error('BADAS release byte count mismatch');
+  await Promise.all([output, runtime].map(dir => mkdir(dir, {recursive:true})));
   const pkg = async dir => JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
   const ortPkg = await pkg(runtimeDir), noblePkg = await pkg(nobleDir);
   if (ortPkg.name !== 'onnxruntime-web' || ortPkg.version !== '1.31.1' || noblePkg.name !== '@noble/hashes' || noblePkg.version !== '2.0.1') {
@@ -131,21 +215,28 @@ export async function installBrowserCheckpoint({siteRoot, sourceDir = process.en
     const slice = wasm.subarray(i, i + chunkBytes);
     await atomicBytes(join(runtime, sha256(slice) + '.bin'), slice);
   }
-  for (const [name, digest] of Object.entries(ortNotices)) {
-    const filename = 'ONNX-Runtime-' + name, cached = join(cacheDir, filename);
-    const data = await verified(cached, 1024**2, digest) || (noticesDir ? await local(join(noticesDir, name), 1024**2)
-      : await download('https://raw.githubusercontent.com/microsoft/onnxruntime/6af1a932e2286d5c58166085d24c68783033edee/' + name, 1024**2));
-    if (!data || sha256(data) !== digest) throw new Error('Invalid ORT notice: ' + name);
-    await atomicBytes(cached, data);
-    await publishFile(cached, join(runtime, filename));
-  }
   const noble = await Bun.build({entrypoints:[join(nobleDir, 'blake3.js')], format:'esm', target:'browser', minify:true, sourcemap:'none'});
   if (!noble.success || noble.outputs.length !== 1) throw new Error('Could not bundle the BLAKE3 browser module: ' + noble.logs.join('\n'));
   await atomicBytes(join(runtime, 'blake3.mjs'), new Uint8Array(await noble.outputs[0].arrayBuffer()));
   await atomicBytes(join(runtime, 'noble-hashes-LICENSE'), await readFile(join(nobleDir, 'LICENSE')));
   await atomicBytes(join(runtime, 'load-wasm.mjs'), await readFile(join(root, 'web/static/kitchen/badas-runtime/load-wasm.mjs')));
-  await publishFile(join(cacheDir, 'manifest.json'), join(output, 'manifest.json'));
-  return {manifestUrl:prefix + '/manifest.json', manifestSha256, graphs:graphNames.length, parts, totalBytes};
+  const counts = {links:0, copies:0, existing:0};
+  let published = 0;
+  // On a filesystem without hard links, charge all remaining copies against
+  // current free space. Both the verified cache and runtime are now allocated.
+  const beforeCopy = async () => {
+    const [cache, dest] = await Promise.all([volume(cacheDir), volume(output)]);
+    requireCapacity(checkpointBudget({cache, output:dest, reusable:packageBytes, siteBytes,
+      runtimeBytes:0, published, hardLinks:false, reserveBytes:plan.reserveBytes}));
+  };
+  // Make the manifest visible only after all its pieces and notices are in place.
+  for (const name of [...files.keys()].filter(n => n !== 'manifest.json').concat('manifest.json')) {
+    const file = files.get(name);
+    counts[await publishFile(join(cacheDir, name), file.dest, beforeCopy)]++;
+    published += file.length;
+  }
+  return {manifestUrl:prefix + '/manifest.json', manifestSha256, graphs:graphNames.length, parts, totalBytes,
+    acquiredBytes, published, ...counts};
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

@@ -80,23 +80,26 @@ if [[ $native_bridge == false ]]; then
   args+=(--web-kitchen)
   if [[ -n $robot ]]; then args+=(--robot "$robot"); fi
   if [[ -n $menu ]]; then args+=(--menu "$menu"); fi
-  "$envelope" disk-preflight "${BIG_SCRATCH:-${TMPDIR:-/tmp}}" 0.1
   if [[ -z $site_root ]]; then
     web_dir="$repo_root/web"
     site_root="$web_dir/out"
     entry="$site_root/kitchen/index.html"
     if [[ ! -f $entry || $repo_root/COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md -nt $entry ||
-          $web_dir/package.json -nt $entry || $web_dir/bun.lock -nt $entry ]] ||
+          $web_dir/package.json -nt $entry || $web_dir/bun.lock -nt $entry ||
+          $demo_dir/package_browser_checkpoint.mjs -nt $entry || $demo_dir/badas_browser_parts.sha256 -nt $entry ]] ||
        [[ -n $(find "$web_dir/src" "$web_dir/static" "$web_dir/media" -type f -newer "$entry" -print -quit) ]]; then
       if ! command -v bun >/dev/null || [[ ! -x $web_dir/node_modules/.bin/pagefind ]]; then
         printf '%s\n' 'Install the site dependencies with bun install --frozen-lockfile in web/, or pass --site-root with a built site.' >&2
         exit 1
       fi
+      "$envelope" disk-preflight "${BIG_SCRATCH:-${TMPDIR:-/tmp}}" 0.1
       scratch=$("$envelope" scratch-dir frob-kitchen-site)
       mkdir -p -- "$scratch"
       preview=$(mktemp -d "$scratch/preview.XXXXXX")
       site_root="$preview/out"
-      "$envelope" run --class E0 --cores 2 --wall-s 120 -- bun "$web_dir/src/build.ts" --fresh-out "$site_root"
+      # A first build may need all 4.11 GB over the network. Subsequent runs
+      # resume at the first missing or corrupt piece.
+      "$envelope" run --class E0 --cores 2 --wall-s 1200 -- bun "$web_dir/src/build.ts" --fresh-out "$site_root"
       "$envelope" run --class E0 --cores 2 --wall-s 120 -- "$web_dir/node_modules/.bin/pagefind" --site "$site_root" --quiet
     fi
   fi

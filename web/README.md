@@ -27,6 +27,10 @@ To serve the same assets locally, install the site dependencies and run the laun
 tools/kitchen_demo/run_demo.sh --robot optimus
 ```
 
+The browser download and the local build cache use separate storage. A cold build needs 4,114,473,074 bytes for the pinned model and notices, plus room for the web files and runtime. The build prints the required and available bytes per volume before transferring weights. It checks cached pieces by SHA-256 and resumes with only missing or corrupt files. A shared filesystem normally lets the site hard-link the cached files. Budget another 4.12 GB for copies on a separate volume or a filesystem without hard links.
+
+Set `FROB_BROWSER_CHECKPOINT_CACHE` to the cache directory and `BIG_SCRATCH` to a volume with room for a fresh preview. To leave extra space free on each volume, set `FROB_CHECKPOINT_RESERVE_BYTES`. To serve a working build without installing anything, use `tools/kitchen_demo/run_demo.sh --site-root web/out --robot optimus`. An unsuccessful download leaves the old site in place. Successful normal builds retain the displaced output under `web/.wrangler/`.
+
 The launcher rebuilds when its sources are newer than the built site. Use `--site-root PATH` to serve a specific build. Choose a body in **Robot catalog**, click **Add to kitchen**, then use **Inspect** for a close view or **Eye POV** to ride its camera. Clicking another robot switches the eye monitor, model display and actuator telemetry to that body. A newly installed body starts a fresh camera history.
 
 The family-service shift starts with minestrone and macaroni for 25 guests. Two FrankenSim cooks, Optimus Gen 2, a Unitree G1 and the arm-equipped quadruped work from raw storage. Choose **Minestrone and lemon broccoli** in **Menu** to add the side dish, or pass `--menu soup-and-broccoli` to the launcher. **Crew** starts a repeatable mixed or cooks-only shift. Expand **Stations, temperatures and labour** to see assignments, cooking temperatures and elapsed work. **Advance cooking** runs the food clock while the parked crew waits for an unattended process. It stops at the next actionable task.

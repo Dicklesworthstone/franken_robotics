@@ -1,5 +1,5 @@
 import { blurbs } from "./blurbs";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { home, homeNav } from "./home";
@@ -10,14 +10,29 @@ import { library, missing, reader, readerDock, search } from "./reader";
 
 const root = resolve(import.meta.dir, "..");
 const { values } = parseArgs({ options: { "fresh-out": { type: "string" } } });
-const out = values["fresh-out"] ? resolve(values["fresh-out"]) : join(root, "out");
-// Pagefind leaves content-addressed shards from previous runs in its output directory.
-if (values["fresh-out"] !== undefined) {
-  if (!values["fresh-out"]) throw new Error("--fresh-out needs a new output directory");
-  mkdirSync(out); // An existing preview may still be serving another kitchen.
-} else {
-  rmSync(out, { recursive: true, force: true });
+const fresh = values["fresh-out"] !== undefined;
+if (fresh && !values["fresh-out"]) throw new Error("--fresh-out needs a new output directory");
+const destination = values["fresh-out"] ? resolve(values["fresh-out"]) : join(root, "out");
+if (fresh && existsSync(destination)) throw new Error("--fresh-out needs a new output directory");
+// Each builder owns a new directory on the destination filesystem. Never clear
+// a preview being served, even if the next cache download fails half way through.
+const staging = fresh ? dirname(destination) : join(root, ".wrangler");
+mkdirSync(staging, { recursive: true });
+const out = mkdtempSync(join(staging, ".kitchen-build-"));
+function treeBytes(dir: string): number {
+  return readdirSync(dir, { withFileTypes: true }).reduce((total, file) => {
+    const path = join(dir, file.name);
+    return total + (file.isDirectory() ? treeBytes(path) : statSync(path).size);
+  }, 0);
 }
+// Allow for the rendered plan, its download and search index, fonts, JS and
+// filesystem metadata in addition to the actual source asset trees.
+const siteBytes = treeBytes(join(root, "static")) + treeBytes(join(root, "media")) + 6 * bytes.length + 16 * 1024 ** 2;
+const { installBrowserCheckpoint } = await import(resolve(root, "../tools/kitchen_demo/package_browser_checkpoint.mjs"));
+const checkpoint = await installBrowserCheckpoint({
+  siteRoot: out, siteBytes, runtimeDir: join(root, "node_modules/onnxruntime-web"), nobleDir: join(root, "node_modules/@noble/hashes"),
+});
+console.log(JSON.stringify({step: "checkpoint-installed", ...checkpoint}));
 
 function emit(path: string, data: string | Uint8Array) {
   const dest = join(out, path);
@@ -161,8 +176,6 @@ const jumps = entries.flatMap((e) => [
 ]);
 emit("jump.json", JSON.stringify({ sections: jumps, ids: Object.fromEntries([...definitions].map(([id, d]) => [id, d.href])) }));
 cpSync(join(root, "static"), out, { recursive: true });
-const { installBrowserCheckpoint } = await import(resolve(root, "../tools/kitchen_demo/package_browser_checkpoint.mjs"));
-await installBrowserCheckpoint({ siteRoot: out, runtimeDir: join(root, "node_modules/onnxruntime-web"), nobleDir: join(root, "node_modules/@noble/hashes") });
 // The still from the first site is kept in the repository and no longer published.
 cpSync(join(root, "media"), join(out, "media"), {
   recursive: true,
@@ -193,6 +206,14 @@ emit(
 emit("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 // Read by hosts that take a headers file; everything under these paths has a hash in its name.
 emit("_headers", "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n/kitchen/badas/*\n  Cache-Control: public, max-age=31536000, immutable\n");
+const previous = out + ".previous";
+if (!fresh && existsSync(destination)) renameSync(destination, previous);
+try {
+  renameSync(out, destination);
+} catch (error) {
+  if (!existsSync(destination) && existsSync(previous)) renameSync(previous, destination);
+  throw error;
+}
 console.log(
   `Built plan ${version}: ${entries.length} reader entries, ${definitions.size} linked identifiers, ${bytes.length} Markdown bytes.`,
 );

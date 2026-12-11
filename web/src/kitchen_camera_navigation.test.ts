@@ -11,8 +11,9 @@ const input: WmStepInput = {
   accel_mps2: 0.08, collision_risk: 0.07, latency_ms: 260,
 };
 
-function patrol(peerX: number, peerY: number, camera: WmStepInput, ticks = 1, startSpeed = 0, hold = false) {
-  const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []});
+function patrol(peerX: number, peerY: number, camera: WmStepInput, ticks = 1, startSpeed = 0, hold = false, fixedMap = false) {
+  const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, 'patrol', undefined, true,
+    fixedMap ? 'fixed-map' : 'scene');
   for (const robot of fleet.robots.slice(2)) fleet.removeRobot(robot.id);
   for (const [index, robot] of fleet.robots.entries()) {
     fleet.setRobotArchetype(robot.id, 'mecanum');
@@ -44,6 +45,15 @@ test.each(['badas3-mps', 'badas3-cpu', 'badas3-cuda', 'badas3-webgpu'])(
     expect(patrol(3.98, 5.1, baseline).desired_pose_blender_m)
       .not.toEqual(patrol(2, 5, baseline).desired_pose_blender_m);
   });
+
+test('warmup and observe-only navigation use the same fixed map as the trained proposal', () => {
+  const idle = {...input, source: 'idle', frame_seq: 0};
+  const far = patrol(2, 5, idle, 1, 0, false, true), near = patrol(3.98, 5.1, idle, 1, 0, false, true);
+  expect(near.wm_fusion).toMatchObject({used_wm: false, navigation_basis:'fixed-map', shield_basis:'simulator-state'});
+  expect(near.wm_fusion.min_clearance_m).toBeLessThan(far.wm_fusion.min_clearance_m - 1);
+  expect(near.desired_pose_blender_m).toEqual(far.desired_pose_blender_m);
+  expect(near.pose_blender_m).toEqual(far.pose_blender_m);
+});
 
 test('a near physical obstacle limits the trained proposal and still produces native contact at impact', () => {
   const far = patrol(8, 5, input), ahead = patrol(6.01, 5, input);

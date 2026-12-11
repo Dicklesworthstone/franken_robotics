@@ -283,7 +283,7 @@ export interface RobotPacket {
     frame_seq: number;
     proposal?: Pick<WmStepInput, "steering_rad" | "speed_mps">;
     /** Dynamic occupancy outside the camera observations is unknown to the trained navigation policy. */
-    navigation_basis: "camera-and-fixed-map" | "simulator-state";
+    navigation_basis: "camera-and-fixed-map" | "fixed-map" | "simulator-state";
     /** The independent safety supervisor can see the physical scene, including occluded solids. */
     shield_basis: "simulator-state";
     /** Present when the simulator's lookahead imposes a stricter scale than navigation requested. */
@@ -1301,6 +1301,7 @@ export class CommissaryFleetController {
     readonly preset: "patrol" | "service" = "patrol",
     private readonly scenePlacementClear?: (bounds: RosterBounds, replacedId?: string) => boolean,
     private readonly useWasm = true,
+    private readonly navigationMap: "fixed-map" | "scene" = "scene",
   ) {
     this.enclosedMap = map;
     this.serviceMap = map.service_static_aabbs ? { ...map, static_aabbs: map.service_static_aabbs } : map;
@@ -1743,6 +1744,7 @@ export class CommissaryFleetController {
       const input = perRobot?.get(robot.id) ?? (robot.id === this.focal_robot ? focalDefault : undefined);
       const wm = input?.source === "idle" ? undefined : input;
       const trained = isTrainedBadasSource(wm?.source);
+      const fixedMap = this.navigationMap === "fixed-map" || trained;
       const patrol = this.usesPatrolFootprint(robot, inWorld);
       const physical = computeClearanceAndRepulsion(
         curPos, robot.yaw_rad, spec, robot.id, obstacles, peers, this.map, patrol,
@@ -1750,7 +1752,7 @@ export class CommissaryFleetController {
       const { minClear, rx, ry, dynAhead, nearestPeer } = physical;
       // Only surveyed fixtures inform the trained route. Movable doors, temporary racks and peers
       // remain available to the independent simulator shield and the native contact solver.
-      const route = trained ? computeClearanceAndRepulsion(curPos, robot.yaw_rad, spec, robot.id,
+      const route = fixedMap ? computeClearanceAndRepulsion(curPos, robot.yaw_rad, spec, robot.id,
         this.map.static_aabbs, [], this.map, patrol) : physical;
       const { roomToTurn } = route;
       // A robot in FrankenSim's world stops within a few centimetres of a point, not on it: inside its station radius
@@ -1777,7 +1779,7 @@ export class CommissaryFleetController {
         : dynAhead
           ? 0.45
           : 0;
-      const navigationRisk = trained ? wmRisk : supervisedRisk;
+      const navigationRisk = fixedMap ? wmRisk : supervisedRisk;
       const speedFromRisk = (risk: number) => Math.max(0.22,
         (risk > 0.65 ? 0.28 : risk > 0.35 ? 1 - (risk - 0.35) * 1.45 : 1) *
         (wm && wm.accel_mps2 < -0.5 ? 0.8 : 1));
@@ -1961,7 +1963,7 @@ export class CommissaryFleetController {
           source: wm?.source ?? "baseline",
           frame_seq: wm?.frame_seq ?? 0,
           ...(wm && {proposal: {steering_rad: wm.steering_rad, speed_mps: wm.speed_mps}}),
-          navigation_basis: trained ? "camera-and-fixed-map" : "simulator-state",
+          navigation_basis: trained ? "camera-and-fixed-map" : fixedMap ? "fixed-map" : "simulator-state",
           shield_basis: "simulator-state",
           ...(speedScale < navigationScale && {shield_speed_cap: speedScale}),
           ...(visualBrake !== undefined && {visual_braking_limit_mps: visualBrake}),

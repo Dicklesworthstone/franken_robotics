@@ -421,7 +421,7 @@ function physicsBackend(): string | null {
 function serviceCameraHold() {
   if (!controller?.robots.length) return null;
   if (!workerMode || !checkpointWorker) return 'connection';
-  if (evaluateLockstep && [...crewCameras.streams.values()].some(s => s.camera.waiting))
+  if ([...crewCameras.streams.values()].some(({camera}) => camera.waiting && (evaluateLockstep || !camera.latest)))
     return 'inference';
   return crewCameras.inferenceBacklogFull ? 'inference' : null;
 }
@@ -1988,7 +1988,7 @@ async function start() {
   if (!await initKitchenWasm()) throw new Error('FrankenSim dynamics could not be loaded.');
   controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest), practical ? 'service' : 'patrol',
     ({min_m, max_m}, replacedId) => serviceContacts.world.placementClear(min_m, max_m,
-      new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id))));
+      new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id))), true, 'fixed-map');
   if (!controller.initializeNativeMechanics()) throw new Error('FrankenSim could not initialize its native mechanics solver.');
   focal = controller.focal_robot;
   state = controller.snapshot();

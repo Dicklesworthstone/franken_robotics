@@ -97,12 +97,12 @@ def arm(plan, name):
     return found[0]
 
 
-def capture_command(plan, arm_name, robot, url, out, timeout_s):
+def capture_command(plan, arm_name, robot, url, out, timeout_s, script=HERE / "capture_eye_trajectory.mjs"):
     parts = urlsplit(url)
     require(parts.scheme in ("http", "https") and parts.path.endswith("/kitchen/"), "expected the kitchen URL ending /kitchen/")
     spec = arm(plan, arm_name)
     page = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode({**spec["query"], "robot": robot["archetype"]}), ""))
-    return ["node", str(HERE / "capture_eye_trajectory.mjs"), "--world-safety", "--robot-id", robot["robot_id"],
+    return ["node", str(script), "--world-safety", "--robot-id", robot["robot_id"],
             "--clips", str(spec["windows_per_robot"]), "--future-frames", str(plan["selection"]["future_frames"]),
             "--timeout-s", str(timeout_s), "--url", page, "--out", str(out)]
 
@@ -179,6 +179,8 @@ def main():
             s.add_argument("--robot", action="append", help="capture only these archetypes")
             s.add_argument("--arm", action="append", help="capture only these arms")
             s.add_argument("--timeout-s", type=int, default=3600)
+            s.add_argument("--capture-script", type=Path, default=HERE / "capture_eye_trajectory.mjs",
+                           help="the recorder to run, e.g. the copy at the kitchen build commit of an exported tree")
         if name == "score":
             s.add_argument("--model-dir", type=Path, required=True)
             s.add_argument("--device", default="mps")
@@ -202,9 +204,9 @@ def main():
                     continue
                 out = args.dir / f"{name}.{robot['robot_id']}.capture.jsonl"
                 require(not out.exists(), f"{out} exists; captures are not appended")
-                command = capture_command(plan, name, robot, args.url, out, args.timeout_s)
-                print(json.dumps({"step": "capture", "arm": name, "robot": robot["robot_id"], "command": command}),
-                      flush=True)
+                command = capture_command(plan, name, robot, args.url, out, args.timeout_s, args.capture_script)
+                print(json.dumps({"step": "capture", "arm": name, "robot": robot["robot_id"], "command": command,
+                                  "capture_script_sha256": sha256(args.capture_script)}), flush=True)
                 subprocess.run(command, check=True, timeout=args.timeout_s + 120)
             return
         if args.command == "score":

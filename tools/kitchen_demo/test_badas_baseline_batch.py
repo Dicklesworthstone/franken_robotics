@@ -68,6 +68,10 @@ class PlanTests(unittest.TestCase):
         apply = batch.capture_command(p, "apply", robot, "http://h/kitchen/", Path("a.jsonl"), 900)
         self.assertEqual(apply[apply.index("--clips") + 1], "1")
         self.assertNotIn("cameraPolicy", apply[apply.index("--url") + 1])
+        pinned = batch.capture_command(p, "apply", robot, "http://h/kitchen/", Path("a.jsonl"), 900,
+                                       Path("/export/tools/kitchen_demo/capture_eye_trajectory.mjs"))
+        self.assertEqual(pinned[:2], ["node", "/export/tools/kitchen_demo/capture_eye_trajectory.mjs"])
+        self.assertEqual(pinned[2:], apply[2:])
         with self.assertRaises(ValueError):
             batch.capture_command(p, "observe", robot, "file:///kitchen/", Path("x"), 9)
         with self.assertRaises(ValueError):

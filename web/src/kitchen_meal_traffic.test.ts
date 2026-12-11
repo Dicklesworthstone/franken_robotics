@@ -1522,4 +1522,70 @@ describe('meal traffic decisions with a robot', () => {
     expect(traffic.current('g1-01')!.state).toBe('go');
     expect(traffic.current('g1-01')!.waitFor).toBeNull();
   });
+
+  test('standing cook backs off a stalled idle robot with braced arm fallback and holds separation until 6 cm arrival (uq8xi)', () => {
+    const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs ?? room.static_aabbs, 0.30, 1.85);
+    const cookAt: FloorPoint = [6.958, 13.081];
+    const cookYaw = 2.155;
+    const robAt: FloorPoint = [6.445, 12.874];
+    const robYaw = -0.132;
+    const cookAgent = (pos: FloorPoint): TrafficAgent => ({
+      id: 'chef-line', kind: 'person', activity: 'crossing', position: pos, yaw: cookYaw,
+      footprint: [[pos[0] - .22, pos[1] - .22], [pos[0] + .22, pos[1] - .22], [pos[0] + .22, pos[1] + .22], [pos[0] - .22, pos[1] + .22]],
+    });
+    const robAgent = (pos: FloorPoint): TrafficAgent => robotAgent('optimus-01', 'optimus', pos[0], pos[1], robYaw, 'idle');
+
+    // Only braced left-arm steps clear; unbraced steps fail (simulating free-arm swing into the robot wrist).
+    const seenBraces: Array<string | undefined> = [];
+    const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m, {
+      admitStaffRetreat: (_cookId, _peerId, _goal, _facing, braceArm) => {
+        seenBraces.push(braceArm);
+        return braceArm === 'L';
+      },
+    });
+    const agents = [cookAgent(cookAt), robAgent(robAt)];
+    traffic.observe(0, agents);
+    traffic.plan('chef-line', cookAt, [1.52, 13.42], Math.PI / 2);
+    traffic.plan('optimus-01', robAt, [6.2, 3.55]);
+
+    // Case 1: Standing cook in hold:optimus-01 has fraction 1 (stationary), while idle optimus-01
+    // in make-way:chef-line is blocked at fraction 0 against chef-line.
+    const tCook = (traffic as any).tracks.get('chef-line');
+    const tRob = (traffic as any).tracks.get('optimus-01');
+    tCook.plan = {...tCook.plan, state: 'hold', waitFor: 'optimus-01', route: [cookAt], facing: undefined};
+    tRob.plan = {...tRob.plan, state: 'make-way', waitFor: 'chef-line', route: [[6.2, 13.85]], facing: undefined};
+    const robotOnlyBlock = new Map<string, TrafficBlocker>([
+      ['chef-line', {fraction: 1, agents: [], away: {}}],
+      ['optimus-01', {fraction: 0, agents: ['chef-line'], away: {'chef-line': [-0.783, 0.622]}}],
+    ]);
+    // Negative control: while robot makes > 5 cm chassis progress, cook stays in hold.
+    traffic.observe(0.2, [cookAgent(cookAt), robAgent([robAt[0] - 0.08, robAt[1]])], robotOnlyBlock);
+    expect(traffic.current('chef-line')!.state).toBe('hold');
+
+    // Once robot stays stalled for TRAFFIC_STALL_S, cook gets a fitted make-way with braceArm 'L' and robot holds.
+    const stalledAgents = [cookAgent(cookAt), robAgent(robAt)];
+    for (let t = 0; t <= TRAFFIC_STALL_S + 0.4; t += 0.2) {
+      traffic.observe(0.2, stalledAgents, robotOnlyBlock);
+    }
+    const plan = traffic.current('chef-line')!;
+    expect(plan.state).toBe('make-way');
+    expect(plan.waitFor).toBe('optimus-01');
+    expect(plan.facing).toBe(cookYaw);
+    expect(plan.braceArm).toBe('L');
+    expect(seenBraces).toContain(undefined);
+    expect(seenBraces).toContain('L');
+    expect(traffic.current('optimus-01')!).toMatchObject({state: 'hold', waitFor: 'chef-line', facing: robYaw});
+    expect(traffic.waitingForSeparation('optimus-01')).toBe(true);
+
+    // Case 2: waitingForSeparation stays true at 9 cm remaining (would have dropped early at 12 cm ARRIVE_M),
+    // and clears once the cook arrives within 6 cm of the separation target.
+    const target = plan.route[0]!;
+    const dx = target[0] - cookAt[0], dy = target[1] - cookAt[1], dist = Math.hypot(dx, dy);
+    const nineCmShort: FloorPoint = [target[0] - (dx / dist) * 0.09, target[1] - (dy / dist) * 0.09];
+    traffic.observe(0.2, [cookAgent(nineCmShort), robAgent(robAt)], new Map());
+    expect(traffic.waitingForSeparation('optimus-01')).toBe(true);
+    const fourCmShort: FloorPoint = [target[0] - (dx / dist) * 0.04, target[1] - (dy / dist) * 0.04];
+    traffic.observe(0.2, [cookAgent(fourCmShort), robAgent(robAt)], new Map());
+    expect(traffic.waitingForSeparation('optimus-01')).toBe(false);
+  });
 });

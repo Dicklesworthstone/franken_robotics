@@ -425,8 +425,8 @@ export class MealWorkcell {
         const id = "vessel:produce", solids = this.contacts.world.fixtureSolids(id);
         return solids.length ? [{id, footprint: solidsFootprint(solids.map(s => ({shape: s.solid, pose: null})))}] : [];
       },
-      admitStaffRetreat: (cookId, _peerId, goal, facing) =>
-        fittedStaffRetreatClear(this.contacts.world, this.crew, cookId, goal, facing, this.stepSeconds),
+      admitStaffRetreat: (cookId, _peerId, goal, facing, braceArm) =>
+        fittedStaffRetreatClear(this.contacts.world, this.crew, cookId, goal, facing, this.stepSeconds, undefined, braceArm),
     });
     this.passAisles = servingPassAisles(map.static_aabbs, this.stations.pass.fixture, this.stations.board.fixture);
     this.trafficSeconds = 0.16;
@@ -2512,8 +2512,8 @@ export class MealWorkcell {
     const id = step.staff_id;
     if (this.traffic?.waitingForSeparation(id)) return this.crew.previewFraction(id, 0);
     const yieldPlan = this.traffic?.current(id), lastMotion = this.contacts.last?.agents.get(id);
-    if (yieldPlan?.state === "yield" && yieldPlan.facing !== undefined && yieldPlan.braceArm &&
-        yieldPlan.waitFor?.startsWith("fx_")) {
+    if ((yieldPlan?.state === "yield" || yieldPlan?.state === "make-way") &&
+        yieldPlan.facing !== undefined && yieldPlan.braceArm) {
       return this.crew.steadyFreeArm(id, yieldPlan.braceArm);
     }
     if (lastMotion && lastMotion.fraction < .02 && yieldPlan?.state === "make-way" && yieldPlan.waitFor &&

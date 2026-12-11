@@ -697,6 +697,7 @@ export function fittedStaffRetreatClear(
   facing: number,
   dt: number,
   toleranceM = 0.06,
+  braceArm?: "L" | "R",
 ): boolean {
   const saved = world.committedPose(staffId);
   const probe = crew.cloneMember(staffId);
@@ -715,8 +716,9 @@ export function fittedStaffRetreatClear(
   const maxSteps = Math.max(1, Math.ceil(2.5 / dt));
   try {
     for (let i = 0; i < maxSteps; i++) {
-      const step = probe.propose(dt)[0];
-      if (!step) return false;
+      const proposed = probe.propose(dt)[0];
+      if (!proposed) return false;
+      const step = braceArm ? probe.steadyFreeArm(staffId, braceArm) : proposed;
       const proposal = staffProposal(step);
       if (step.hands) {
         for (const [name, pose] of Object.entries(step.hands.to)) {

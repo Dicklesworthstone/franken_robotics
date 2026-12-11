@@ -52,6 +52,18 @@ scripts/lib/envelope.sh run --class E0 --cores 2 --mem-gib 4 --wall-s 1500 -- \
   bun web/src/kitchen_service_mechanics.ts --complete --interval 90
 ```
 
+To study robot sharing, run `bun tools/kitchen_demo/commissary_shift.ts` from the repository root.
+Three 25-cover minestrone lines start 90 seconds apart. Each has its own pots and cooks.
+Two supply robots share a receiving door. The recipe simulation uses thermal gates and floor routes
+at 0.6 m/s. It omits articulated contact and traffic between workers.
+
+Each JSON line pairs a cooks-only shift with a robot-assisted shift at the same assumed labour times.
+Job and deployment timestamps use seconds from the first line’s start. The last record gives break-even
+bands as percentages of one cook’s hourly cost across ten seeded labour draws and three bracket cases.
+The staffed basis counts paid cook time. The active basis counts time on assignments, including travel
+and delays. Both charge robots until they return to receiving. The continuous comparison charges the same
+robots through the entire shift, including idle time. These ranges describe sensitivity to assumptions.
+
 During service, the contact solver sweeps the shapes of every held pan, tray and utensil against the cook’s upper and lower torso between accepted poses. A cook can back away from contact and continue with the same grip. The mechanics replay independently measures clearance at the accepted poses and records the closest pair of shapes, recipe step and time for every held prop. Add `--check-torso-clearance` to fail the replay if penetration exceeds one micrometre. The final JSON includes the number of overlapping ticks even when the check fails.
 
 Optimus Gen 2 uses the same articulated body on the landing page and in the kitchen. It has two head-mounted lenses and 11 moving joints in each hand. The renderer articulates 42 coordinates. FrankenSim steps the whole-body dynamics of Optimus, G1 and the arm-dog in the default kitchen. Link masses, actuator assignments and the 63 kg Optimus total are simulation parameters. The exterior follows Tesla’s Gen 2 demonstration and scale figure. [Gen 2 demonstration](https://www.youtube.com/watch?v=cpraXaw7dyc) · [Tesla scale figure](https://shop.tesla.com/product/tesla-bot-action-figure)

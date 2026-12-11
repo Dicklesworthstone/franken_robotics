@@ -1044,6 +1044,10 @@ export class KitchenMealService {
     this.ladled = { ...r, kettleOnRing: r.kettleOnRing ?? prev?.kettleOnRing };
     return true;
   }
+  // The temperature gates are the recipe's own critical control points (minestroneSource): "Heat to 165 °F or
+  // higher for at least 15 seconds" (the 73.9 °C probe and drain gates) and "Hold for hot service at 140 °F or
+  // higher" (the 60 °C pass and portion gates). The FDA Food Code's hot-holding floor (3-501.16) is 135 °F (57 °C),
+  // so 60 °C is the stricter of the two. The 15, 30 and 20 min simmer dwells are the recipe's steps too.
   private processReady(id: JobId) {
     if (isBroccoliJob(id)) return this.completed.has("beans-in") && this.side.ready(id);
     switch (id) {

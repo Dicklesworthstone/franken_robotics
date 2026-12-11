@@ -13,11 +13,15 @@ import type { WorldRobotReading } from "./world_fleet";
 /** BADAS's trajectory grid: 64 steps of 0.1 s (6.4 s). */
 export const BADAS_STEP_S = 0.1;
 export const BADAS_STEPS = 64;
-/** A contact at least this strong [N] from anything but the robot itself is a collision. */
+/** A contact at least this strong [N] from anything but the robot itself is a collision. This is a detection
+ * threshold, not a harm one: ISO/TS 15066 Annex A puts the quasi-static contact limits for the human body regions
+ * at 65 N (face) to 220 N (thighs and knees) (as reproduced in arXiv 2311.13814, Table 1). The value itself is a
+ * scenario choice (`assumed`). */
 export const COLLISION_N = 20;
 /** A near miss: closing on something at NEAR_MISS_MPS or faster [m/s], under NEAR_MISS_TTC_S [s] from touching it,
  * and no collision. (Slower is docking, which closes on its fixture on purpose; footprints already overlapping are a
- * robot working at a counter its footprint disc reaches over.) */
+ * robot working at a counter its footprint disc reaches over.) Both values are scenario choices (`assumed`); no
+ * robot TTC standard was found to anchor them. */
 export const NEAR_MISS_TTC_S = 0.5;
 export const NEAR_MISS_MPS = 0.15;
 

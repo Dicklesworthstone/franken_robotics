@@ -121,3 +121,47 @@ class ScoreAndReportTests(unittest.TestCase):
                     [scored("g1-01", 64, 1., 1.), scored("g1-01", 64, 1., 2.)], []):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 batch.build_report(p, "f" * 64, "observe", bad)
+
+
+class SeededFamilyTests(unittest.TestCase):
+    def test_seeded_plan_cells_and_commands(self):
+        p = plan(seeds=[3, 5], arms=[("observe", 4)])
+        self.assertEqual(p["selection"]["seeds"], [3, 5])
+        self.assertIn("never resampled", p["selection"]["seed_family"])
+        stems = [stem for *_, stem in batch.cells(p)]
+        self.assertEqual(stems, ["observe.optimus-01.s3", "observe.optimus-01.s5", "observe.g1-01.s3", "observe.g1-01.s5"])
+        self.assertEqual([stem for *_, stem in batch.cells(plan())],
+                         ["observe.optimus-01", "observe.g1-01", "apply.optimus-01", "apply.g1-01"])
+        name, robot, seed, _ = batch.cells(p)[1]
+        command = batch.capture_command(p, name, robot, "http://h/kitchen/", Path("o.jsonl"), 900, seed=seed)
+        self.assertEqual(command[-2:], ["--seed", "5"])
+        self.assertNotIn("--seed", batch.capture_command(plan(), "observe", robot, "http://h/kitchen/", Path("o"), 9))
+        for bad in ([], [1, 1], [-1], [2**32], [1.5]):
+            with self.subTest(seeds=bad), self.assertRaises(ValueError):
+                plan(seeds=bad)
+
+    def test_seeded_report_keys_windows_by_seed_and_lists_exclusions(self):
+        p = plan(seeds=[3, 5], arms=[("observe", 2)])
+        rows = [dict(scored("optimus-01", 64, 1.1, .7), patrol_seed=3, patrol_family_sha256="a" * 64),
+                dict(scored("optimus-01", 64, .5, .7), patrol_seed=5, patrol_family_sha256="a" * 64)]
+        excluded = [dict(arm="observe", robot_id="g1-01", seed=3, stem="observe.g1-01.s3", reason="Excluded patrol seed 3")]
+        report = batch.build_report(p, "f" * 64, "observe", rows, excluded)
+        self.assertEqual((report["windows"], report["planned_kitchens"], report["planned_windows"]), (2, 4, 8))
+        self.assertEqual(report["excluded_kitchens"], excluded)
+        self.assertEqual(report["patrol_family_sha256"], "a" * 64)
+        self.assertEqual(batch.window_id(rows[1]), "optimus-01/s5/g1/t64")
+        self.assertEqual(batch.window_log(rows[1], "observe", "f" * 64)["patrol_seed"], 5)
+        for bad in ([rows[0], dict(rows[0])], [dict(rows[0], patrol_seed=4)],
+                    [rows[0], dict(rows[1], patrol_family_sha256="b" * 64)]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                batch.build_report(p, "f" * 64, "observe", bad)
+
+    def test_exclusion_log_reader(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "exclusions.jsonl"
+            self.assertEqual(batch.read_jsonl(path), [])
+            path.write_text('{"stem": "a"}\n\n{"stem": "b"}\n')
+            self.assertEqual([r["stem"] for r in batch.read_jsonl(path)], ["a", "b"])
+            path.write_text('{"stem": \n')
+            with self.assertRaisesRegex(ValueError, "exclusions.jsonl:1"):
+                batch.read_jsonl(path)

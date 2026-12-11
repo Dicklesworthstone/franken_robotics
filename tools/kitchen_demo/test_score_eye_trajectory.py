@@ -83,6 +83,20 @@ class EyeTrajectoryTests(unittest.TestCase):
         np.testing.assert_array_equal(payloads[0][0], payloads[1][0])
         self.assertEqual(payloads[0][1], payloads[1][1])
 
+    def test_patrol_family_member_joins_the_window_identity(self):
+        row = recording()
+        self.assertNotIn("patrol_seed", eye.load_clip(row).identity)
+        row["source"]["patrol_world"] = dict(seed=7, family_sha256="c" * 64, active_hazards=["wet_floor"])
+        identity = eye.load_clip(row).identity
+        self.assertEqual((identity["patrol_seed"], identity["patrol_family_sha256"], identity["active_hazards"]),
+                         (7, "c" * 64, ["wet_floor"]))
+        row["source"]["patrol_world"]["seed"] = None
+        self.assertIsNone(eye.load_clip(row).identity["patrol_seed"])
+        for bad in (dict(seed=-1, family_sha256="c" * 64), dict(seed=1, family_sha256="short"), "seed"):
+            row["source"]["patrol_world"] = bad
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                eye.load_clip(row)
+
     def test_mismatched_exposures_native_clock_and_bad_odometry_are_rejected(self):
         mutations = [
             (("world_safety","frames",0,"robot_id"), "other"),

@@ -1,0 +1,173 @@
+import { expect, test } from "bun:test";
+import { DelayedWorldPhysics, outsideScalers, progressKey, ShiftDigest, WorldShiftRecorder, type RecordedWorld } from "./shift_record";
+import type { ContactPoint } from "./spatial_contacts";
+import type { WorldDiagnostics, WorldPhysics, WorldRobotReading } from "./world_fleet";
+
+function reading(z: number, opts: Partial<WorldRobotReading> = {}): WorldRobotReading {
+  return {
+    t: [1, 2, z], q: [0, 0, 0, 1], yaw: 0, roll: 0, pitch: 0, heave: 0, vxBody: 0, vyBody: 0, yawRate: 0,
+    rollRate: 0, pitchRate: 0, angles: { "left.knee": z }, station: [1, 2],
+    controller: { com: [0, 0, 0], comVel: [0, 0, 0], dcm: [0, 0], dcmRef: [0, 0], vrp: [0, 0], standing: true,
+      stepsTaken: 0, qpFailures: 0, feet: [], station: [1, 2] },
+    fallen: false, bumper: { forceN: 0, point: null, link: null, with: null }, ...opts,
+  };
+}
+
+/** A world whose one robot's base height is its step count, so a reading names the step it was taken after. */
+class CountingWorld implements WorldPhysics {
+  builds = 1;
+  lastStepMs = 0;
+  steps = 0;
+  present = true;
+  has(id: string) { return this.present && id === "g1-01"; }
+  figureJoints() { return []; }
+  sync() {}
+  command() {}
+  posture() {}
+  payload() {}
+  stance() {}
+  step() { this.steps++; }
+  room() { return Infinity; }
+  read(id: string) { return this.has(id) ? reading(this.steps) : null; }
+  reset() { this.steps = 0; }
+  dispose() {}
+}
+
+test("the digest separates kinds, signs and order, and repeats exactly", () => {
+  const run = (feed: (d: ShiftDigest) => void) => { const d = new ShiftDigest(); feed(d); return d.hex(); };
+  const base = run((d) => { d.num(1); d.text("a"); d.value(null); });
+  expect(base).toMatch(/^[0-9a-f]{16}$/);
+  expect(run((d) => { d.num(1); d.text("a"); d.value(null); })).toBe(base);
+  expect(run((d) => { d.text("a"); d.num(1); d.value(null); })).not.toBe(base);
+  expect(run((d) => { d.num(1); d.text("a"); d.value(undefined); })).not.toBe(base);
+  expect(run((d) => d.num(0))).not.toBe(run((d) => d.num(-0)));
+  expect(run((d) => d.num(1))).not.toBe(run((d) => d.text("1")));
+  expect(run((d) => d.text("ab"))).not.toBe(run((d) => { d.text("a"); d.text("b"); }));
+  expect(run((d) => d.num(Number.NaN))).toBe(run((d) => d.num(0 / 0)));
+  expect(run((d) => d.value(true))).not.toBe(run((d) => d.value(false)));
+});
+
+test("a delayed world is read the given number of steps late, and delay 0 is the world itself", () => {
+  for (const delay of [0, 1, 2, 3]) {
+    const world = new CountingWorld(), late = new DelayedWorldPhysics(world, delay);
+    expect(late.read("g1-01")!.t[2]).toBe(0);
+    for (let k = 1; k <= 10; k++) {
+      late.step(1 / 30);
+      expect(world.steps).toBe(k); // Every tick is stepped: none merged or dropped.
+      expect(late.read("g1-01")!.t[2]).toBe(Math.max(0, k - delay));
+    }
+  }
+  const world = new CountingWorld(), late = new DelayedWorldPhysics(world, 2);
+  late.read("g1-01");
+  late.step(1 / 30);
+  world.present = false;
+  expect(late.read("g1-01")).toBeNull();
+  late.step(1 / 30);
+  world.present = true;
+  // A robot back in the world after a step without it starts a fresh history: its first reading is current.
+  expect(late.read("g1-01")!.t[2]).toBe(2);
+  late.step(1 / 30);
+  expect(late.read("g1-01")!.t[2]).toBe(2);
+  late.step(1 / 30);
+  late.step(1 / 30);
+  expect(late.read("g1-01")!.t[2]).toBe(3);
+  expect(() => new DelayedWorldPhysics(world, 1.5)).toThrow(/whole number/);
+  expect(() => new DelayedWorldPhysics(world, -1)).toThrow(/whole number/);
+});
+
+/** A scripted world for the recorder: readings, link poses and counters set by the test. */
+class ScriptedWorld implements RecordedWorld {
+  builds = 1;
+  readings = new Map<string, WorldRobotReading>();
+  links = new Map<string, Map<string, number[]>>();
+  counters = { splits: 0, culled: 0, narrowphaseErrors: 0 };
+  has(id: string) { return this.readings.has(id); }
+  read(id: string) { return this.readings.get(id) ?? null; }
+  linkPoses(id: string) { return this.links.get(id) ?? new Map(); }
+  diagnostics(): WorldDiagnostics { return { contacts: 0, ...this.counters }; }
+}
+
+const robots = [
+  { id: "g1-01", archetype_id: "g1", mission_leg: "walk to range", payload: { mass_kg: 2 } },
+  { id: "mobile-manip-01", archetype_id: "mobile-manip", mission_leg: "idle" },
+];
+
+test("every fall is recorded with its tick, job, robot and link, and a robot standing again can fall again", () => {
+  const world = new ScriptedWorld(), rec = new WorldShiftRecorder(world);
+  world.links.set("g1-01", new Map([["left.ankle.roll", [0, 0, 0.02]], ["torso", [0, 0, 0.18]], ["head", [0, 0, 0.3]]]));
+  const job = (id: string) => (id === "g1-01" ? "soup-water" : null);
+  world.readings.set("g1-01", reading(0.75));
+  expect(rec.observe(0, 0, robots, job)).toEqual([]);
+  world.readings.set("g1-01", reading(0.2, { fallen: true, q: [0.5, 0, 0, Math.sqrt(0.75)],
+    bumper: { forceN: 140, point: [1, 2], link: "right.elbow", with: "static" } }));
+  const [fall] = rec.observe(1, 0.5, robots, job);
+  expect(fall).toMatchObject({ tick: 1, t: 0.5, robot: "g1-01", archetype: "g1", job: "soup-water", leg: "walk to range",
+    link: "torso", linkZ: 0.18, bumper: { forceN: 140, link: "right.elbow", with: "static" }, baseZ: 0.2, payloadKg: 2,
+    recoveredTick: null });
+  expect(fall!.tiltDeg).toBeCloseTo(60, 6);
+  expect(fall!.before.map((s) => s.tick)).toEqual([0, 1]);
+  expect(rec.observe(2, 1, robots, job)).toEqual([]); // Still lying: the same fall.
+  expect(rec.fallen).toEqual(["g1-01"]);
+  world.readings.set("g1-01", reading(0.75));
+  rec.observe(3, 1.5, robots, job);
+  expect(rec.falls[0]!.recoveredTick).toBe(3);
+  expect(rec.fallen).toEqual([]);
+  world.readings.set("g1-01", reading(0.1, { fallen: true }));
+  rec.observe(4, 2, robots, () => null);
+  expect(rec.report().falls.map((f) => [f.tick, f.job])).toEqual([[1, "soup-water"], [4, null]]);
+  expect(rec.report().fallenAtEnd).toEqual(["g1-01"]);
+});
+
+test("QP failures and the world's counters accumulate across world rebuilds", () => {
+  const world = new ScriptedWorld(), rec = new WorldShiftRecorder(world);
+  const qp = (n: number) => reading(0.75, { controller: { ...reading(0).controller, qpFailures: n } });
+  world.readings.set("g1-01", qp(0));
+  rec.observe(0, 0, robots, () => "board");
+  world.readings.set("g1-01", qp(3));
+  world.counters = { splits: 2, culled: 5, narrowphaseErrors: 0 };
+  rec.observe(1, 0, robots, () => "board");
+  // The roster changed: a new world, its counters from zero.
+  world.builds = 2;
+  world.readings.set("g1-01", qp(1));
+  world.counters = { splits: 1, culled: 0, narrowphaseErrors: 1 };
+  rec.observe(2, 0, robots, () => "wash");
+  rec.observe(3, 0, robots, () => "wash");
+  const r = rec.report();
+  expect(r.qpFailures).toEqual({ total: 4, byRobot: { "g1-01": { count: 4, firstTick: 1, firstJob: "board", lastTick: 2 } } });
+  expect(r.splitSubsteps).toEqual({ total: 3, firstTick: 1, lastTick: 2 });
+  expect(r.contactsCulled).toEqual({ total: 5, firstTick: 1, lastTick: 1 });
+  expect(r.narrowphaseErrors).toEqual({ total: 1, firstTick: 2, lastTick: 2 });
+  expect(r.builds).toBe(2);
+});
+
+function contact(a: string, b: string): ContactPoint {
+  return { a: { agent: a, shape: 0 }, b: { agent: b, shape: 0 }, toi: 0.5, pass: 0, point: [0, 0, 0], normal: [0, 0, 1], gap_m: 0.001 };
+}
+
+test("coverage counts world-robot ticks cut short by cooks, the mobile arm, or loads they carry", () => {
+  const owner = (agent: string) => ({ "chef-prep": "chef-prep", "mobile-manip-01": "mobile-manip-01", "soup-pan": "chef-prep" } as Record<string, string>)[agent] ?? null;
+  expect(outsideScalers("g1-01", 1, [contact("g1-01", "chef-prep")], owner)).toEqual([]);
+  expect(outsideScalers("g1-01", 0.4, [contact("g1-01", "optimus-01")], owner)).toEqual([]);
+  expect(outsideScalers("g1-01", 0.4, [contact("soup-pan", "g1-01"), contact("g1-01", "mobile-manip-01")], owner))
+    .toEqual(["chef-prep", "mobile-manip-01"]);
+  expect(outsideScalers("g1-01", 0, [{ ...contact("g1-01", "x"), b: { fixture: "fx_range", shape: 1 } }], owner)).toEqual([]);
+  const rec = new WorldShiftRecorder(new ScriptedWorld());
+  rec.tallyAcceptance("g1-01", 1, []);
+  rec.tallyAcceptance("g1-01", 0.5, []);
+  rec.tallyAcceptance("g1-01", 0.5, ["chef-prep"]);
+  rec.tallyAcceptance("optimus-01", 0.2, ["chef-prep", "mobile-manip-01"]);
+  const c = rec.report().coverage;
+  expect(c).toMatchObject({ worldRobotTicks: 4, scaledTicks: 3, scaledByNonWorldTicks: 2, fraction: 0.5,
+    byBody: { "chef-prep": 2, "mobile-manip-01": 1 } });
+  expect(c.byRobot["g1-01"]).toEqual({ ticks: 3, scaled: 2, byNonWorld: 1 });
+});
+
+test("the progress key changes with jobs done, holders, phases and work, not with map order", () => {
+  const a = { id: "wash", worker: "optimus-01", phase: "deliver", progress: 3 };
+  const b = { id: "knife", worker: "chef-prep", phase: "collect", progress: 0 };
+  expect(progressKey(4, [a, b])).toBe(progressKey(4, [b, a]));
+  expect(progressKey(5, [a, b])).not.toBe(progressKey(4, [a, b]));
+  expect(progressKey(4, [{ ...a, progress: 3.1 }, b])).not.toBe(progressKey(4, [a, b]));
+  expect(progressKey(4, [{ ...a, phase: "collect" }, b])).not.toBe(progressKey(4, [a, b]));
+  expect(progressKey(4, [a])).not.toBe(progressKey(4, [a, b]));
+});

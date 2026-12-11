@@ -19,6 +19,10 @@ import { bodyLinkShapes, poseFromThreeMatrix, solidGap, type ContactPoint, type 
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
 import type { MovingFixtures } from "./kitchen/meal_contacts";
+import { WorldFleet, type FixtureTwinAsset } from "./kitchen/world_fleet";
+import { worldRobotModels } from "./kitchen/world_models";
+import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
+import { DelayedWorldPhysics, outsideScalers, progressKey, ShiftDigest, WorldShiftRecorder } from "./kitchen/shift_record";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const { values } = parseArgs({
@@ -32,11 +36,25 @@ const { values } = parseArgs({
     complete: { type: "boolean", default: false },
     "check-torso-clearance": { type: "boolean", default: false },
     interval: { type: "string", default: "10" },
+    // `world`: the G1, Optimus and arm-dog stand and walk in FrankenSim's world (`world_fleet.ts`), as `?physics=world`.
+    physics: { type: "string", default: "planar" },
+    // World physics read this many ticks late, as through the page's world worker (`shift_record.ts`).
+    "read-delay": { type: "string", default: "0" },
+    // Add the per-tick state digest and the shift record to the output (always on with world physics).
+    record: { type: "boolean", default: false },
+    // End the shift with a stall report when the meal has made no progress for this many seconds.
+    "stall-s": { type: "string" },
   },
 });
 const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interval = Number(values.interval);
 assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && interval > 0);
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
+assert(values.physics === "planar" || values.physics === "world", "--physics is planar or world");
+const readDelay = Number(values["read-delay"]), stallS = values["stall-s"] === undefined ? Infinity : Number(values["stall-s"]);
+assert(Number.isInteger(readDelay) && readDelay >= 0 && readDelay <= 8, "--read-delay is a whole number of ticks, 0 to 8");
+assert(values.physics === "world" || readDelay === 0, "--read-delay applies to world physics");
+assert(stallS > 0, "--stall-s must be positive");
+const recording = values.physics === "world" || values.record || values["stall-s"] !== undefined;
 assert(isMealCrew(values.mode));
 const mixed = mealCrews[values.mode].fleet !== "none";
 const stockRobots = mixed && mealCrews[values.mode].fleet !== "valves" && mealCrews[values.mode].fleet !== "mobile";
@@ -80,6 +98,15 @@ const contacts = new ServiceContacts(model, movers, equipment, manifest.fixtures
 const cadFleet = new KitchenCadFleet();
 scene.add(cadFleet.group);
 const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+let worldFleet: WorldFleet | undefined;
+if (values.physics === "world") {
+  const bindings = await import(new URL("../static/kitchen/world/frob_kitchen_world.js", import.meta.url).href);
+  bindings.initSync({ module: await read("world/frob_kitchen_world_bg.wasm").arrayBuffer() });
+  const fixtures: FixtureTwinAsset = await read("world/fixture_twins.json").json();
+  worldFleet = new WorldFleet(bindings as KitchenWorldBindings, worldRobotModels(), fixtures);
+  controller.useWorldPhysics(readDelay ? new DelayedWorldPhysics(worldFleet, readDelay) : worldFleet);
+  controller.armPosture = (id) => cadFleet.workArmAngles(id);
+}
 const props = await MealProps.load(
   stations,
   async (id) => (await loader.parseAsync(await read("meal/" + id + ".glb").arrayBuffer(), "")).scene,
@@ -256,6 +283,60 @@ interface StaffBalanceAudit {
 }
 const penetrationToleranceM = 1e-6;
 const staffBalance = new Map<string, StaffBalanceAudit>();
+// The shift record (`--record`, `--stall-s`, world physics): a digest of every tick's state and, in world physics,
+// every fall, the world's failures and how often bodies outside the world cut a world robot's motion short.
+const digest = recording ? new ShiftDigest() : undefined;
+const recorder = worldFleet ? new WorldShiftRecorder(worldFleet) : undefined;
+let ticksRun = 0, lastResolution: unknown, progressSeen = "", progressAt = 0, shiftReported = false;
+let stall: { tick: number; t: number; sinceS: number; fallen: string[];
+  assignments: { worker: string; job: string; phase: string; progress: number; fallen: boolean }[] } | null = null;
+function recordTick(tick: number) {
+  ticksRun = tick + 1;
+  const d = digest!;
+  d.num(tick);
+  d.num(batch.elapsedS);
+  for (const r of packet.robots) {
+    d.text(r.id);
+    d.num(r.pose_blender_m.x); d.num(r.pose_blender_m.y); d.num(r.pose_blender_m.z); d.num(r.pose_blender_m.yaw);
+  }
+  for (const [worker, a] of batch.assignments) { d.text(worker); d.text(a.id); d.text(a.phase); d.num(a.progress); }
+  for (const [id, lot] of Object.entries(batch.lots)) { d.text(id); d.value(lot.holder); d.text(lot.at); d.num(lot.kg); }
+  for (const f of cell.acceptedStaff) { d.text(f.staff_id); d.num(f.root.x); d.num(f.root.y); d.num(f.root.yaw); }
+  const resolution = contacts.last;
+  for (const [id, a] of resolution?.agents ?? []) { d.text(id); d.num(a.fraction); }
+  if (!recorder || !worldFleet) return;
+  for (const fall of recorder.observe(tick, batch.elapsedS, packet.robots, (id) => batch.assignments.get(id)?.id ?? null, d)) {
+    console.log(JSON.stringify({ fall }));
+  }
+  // Coverage, once for each resolution of the scene's contacts (a tick without one accepted no motion).
+  if (!resolution || resolution === lastResolution) return;
+  lastResolution = resolution;
+  const holders = new Map<string, string>(), staff = new Set(cell.acceptedStaff.map((f) => f.staff_id));
+  for (const [id, a] of resolution.agents) for (const prop of Object.keys(a.carried)) holders.set(prop, id);
+  const outside = (agent: string) => {
+    const owner = holders.get(agent) ?? agent;
+    return staff.has(owner) || packet.robots.some((r) => r.id === owner && !worldFleet!.has(owner)) ? owner : null;
+  };
+  for (const r of packet.robots) {
+    const a = worldFleet.has(r.id) ? resolution.agents.get(r.id) : undefined;
+    if (a) recorder.tallyAcceptance(r.id, a.fraction, outsideScalers(r.id, a.fraction, a.contacts, outside));
+  }
+}
+function shiftRecord() {
+  return { physics: values.physics, readDelayTicks: readDelay, ticks: ticksRun, digest: digest!.hex(), stall,
+    world: recorder?.report() };
+}
+const shiftStart = performance.now();
+if (recording) {
+  // A failed physical check ends the shift; report where, with everything recorded up to it.
+  process.on("uncaughtException", (error) => {
+    // After the final receipt, a failure is one of the end-of-shift checks.
+    console.log(JSON.stringify({ aborted: { tick: ticksRun, t: batch.elapsedS, finalChecks: shiftReported,
+      error: String((error as Error)?.message ?? error) }, ...shiftRecord() }));
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   const working = controls.flatMap(control => {
     if (control.released) return [];
@@ -375,6 +456,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  if (digest) recordTick(tick);
   for (const f of cell.acceptedStaff) {
     let rec = staffBalance.get(f.staff_id);
     if (!rec) {
@@ -691,8 +773,20 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     }
   }
   if (tick % Math.round(1 / dt) === 0) {
-    cell.advanceCooking();
+    const heatedS = cell.advanceCooking();
     witness = cell.snapshot()!;
+    if (recording) {
+      const key = progressKey(batch.history.length, batch.assignments.values());
+      if (key !== progressSeen || heatedS > 0) {
+        progressSeen = key;
+        progressAt = batch.elapsedS;
+      } else if (!witness.finished && batch.elapsedS - progressAt >= stallS) {
+        const fallen = recorder?.fallen ?? [];
+        stall = { tick, t: batch.elapsedS, sinceS: progressAt, fallen,
+          assignments: [...batch.assignments].map(([worker, a]) =>
+            ({ worker, job: a.id, phase: a.phase, progress: a.progress, fallen: fallen.includes(worker) })) };
+      }
+    }
     if (hasPrepHandoff(values.mode)) {
       const paid: boolean = values.opening === "storage" && !witness.prepClockOut;
       assert.equal(witness.people.some(p => p.id === "chef-prep"), paid);
@@ -795,6 +889,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
             reason,
           })),
           ms: witness.contactStats?.ms,
+          ...(digest ? { digest: digest.hex(), falls: recorder?.falls.length, fallen: recorder?.fallen } : {}),
         }),
       );
       reportAt = witness.elapsedS + interval;
@@ -812,7 +907,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
       (values.job !== "pasta-pass" || !witness.releases.some(release => release.object === "pasta-pan")) &&
       (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
-    if (witnessed || witness.finished || witness.elapsedS >= limit) break;
+    if (stall || witnessed || witness.finished || witness.elapsedS >= limit) break;
   }
 }
 const final = cell.snapshot()!;
@@ -871,8 +966,11 @@ console.log(
     broccoliFinish: final.broccoliFinish,
     stoveTools: final.stoveTools,
     staffBalance: Object.fromEntries(staffBalance),
+    ...(digest ? shiftRecord() : {}),
   }),
 );
+shiftReported = true;
+if (recording) console.error(JSON.stringify({ wallS: (performance.now() - shiftStart) / 1000, ticks: ticksRun }));
 assert.equal(packet.engine_backend, "rust-wasm-delassus-frob-lie");
 assert(final.contactStats && final.contactStats.staticSolids > 1000);
 if (values["check-torso-clearance"]) {

@@ -1,0 +1,148 @@
+/**
+ * Reads the JSON lines of a headless meal shift (`kitchen_service_mechanics.ts --record`, or with world physics) into
+ * a summary: how the run ended, its digest, every fall, the world's failures, coverage, per-job completion times,
+ * portions and temperatures; and writes it as a Markdown report (`kitchen_shift_report.ts`).
+ */
+import type { CounterRecord, CoverageTally, FallRecord } from "./shift_record";
+
+export interface JobTime {
+  id: string;
+  atS: number;
+  worker: string;
+}
+
+export interface ShiftSummary {
+  physics: string;
+  readDelayTicks: number;
+  mode: string;
+  menu: string;
+  /** finished: the menu was served; stalled: the runner's stall report; aborted: a physical check failed before the
+   * final receipt; limit: the time limit came first. */
+  outcome: "finished" | "stalled" | "aborted" | "limit";
+  elapsedS: number;
+  ticks: number;
+  digest: string;
+  jobs: JobTime[];
+  falls: FallRecord[];
+  stall: { tick: number; t: number; sinceS: number; fallen: string[]; assignments: { worker: string; job: string; phase: string; progress: number; fallen: boolean }[] } | null;
+  aborted: { tick: number; t: number; finalChecks: boolean; error: string } | null;
+  qpFailures: number | null;
+  splitSubsteps: CounterRecord | null;
+  contactsCulled: CounterRecord | null;
+  narrowphaseErrors: CounterRecord | null;
+  coverage: CoverageTally | null;
+  portions: Record<string, number> | null;
+  temperaturesC: Record<string, number> | null;
+  probeC: number | null;
+  sideC: number | null;
+  /** Labour and spill outputs, for comparing runs. */
+  staffedCookS: number | null;
+  cookWorkS: number | null;
+  robotWorkS: number | null;
+  spilledKg: number | null;
+}
+
+type Line = Record<string, unknown>;
+
+function sumSpilled(final: Line): number {
+  let kg = 0;
+  const visit = (x: unknown, key: string) => {
+    if (typeof x === "number" && /spilled/i.test(key) && !/heat/i.test(key) && /kg$/i.test(key)) kg += x;
+    else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) visit(v, k);
+  };
+  for (const key of ["carriedSoupSpilledKg", "vegetableTransfer", "pastaTransfer", "pastaFill", "pastaDrain",
+    "soupTransfer", "soupAdditions", "broccoliFinish", "servingSoup"]) visit(final[key], key);
+  return kg;
+}
+
+/** Parse a shift log (the runner's stdout). Throws when it holds neither a final receipt nor an abort record. */
+export function summarizeShift(text: string): ShiftSummary {
+  const raw = text.split("\n");
+  const last = raw.findLastIndex((l) => l.trim() !== "");
+  const lines: Line[] = raw.flatMap((l, i) => {
+    if (!l.startsWith("{")) return [];
+    try {
+      return [JSON.parse(l) as Line];
+    } catch (cause) {
+      // A run stopped by its wall limit can leave its last line half written.
+      if (i === last) return [];
+      throw new Error(`shift log line ${i + 1} is not JSON`, { cause });
+    }
+  });
+  const final = [...lines].reverse().find((l) => "history" in l);
+  const abortLine = [...lines].reverse().find((l) => "aborted" in l);
+  const periodic = [...lines].reverse().find((l) => "temperaturesC" in l && "t" in l);
+  const record = (abortLine ?? final) as Line | undefined;
+  if (!record) throw new Error("the log holds no final receipt or abort record");
+  const world = record.world as { falls: FallRecord[]; qpFailures: { total: number }; splitSubsteps: CounterRecord;
+    contactsCulled: CounterRecord; narrowphaseErrors: CounterRecord; coverage: CoverageTally } | undefined;
+  const falls = world?.falls ?? lines.filter((l) => "fall" in l).map((l) => l.fall as FallRecord);
+  const aborted = (abortLine?.aborted ?? null) as ShiftSummary["aborted"];
+  const stall = (record.stall ?? null) as ShiftSummary["stall"];
+  const history = ((final?.history ?? periodic?.newlyCompleted ?? []) as JobTime[]).map(({ id, atS, worker }) => ({ id, atS, worker }));
+  const finished = Boolean(final && (final.portions as Record<string, number> | undefined)?.soup === 25 &&
+    (final.portions as Record<string, number>).pasta === 25 && (final.jobs as string[]).includes("serve"));
+  const outcome: ShiftSummary["outcome"] = aborted && !aborted.finalChecks ? "aborted" : stall ? "stalled" : finished ? "finished" : "limit";
+  const staffed = final?.staffedHours as { cooks: number } | undefined, work = final?.workHours as { cooks: number; robots: number } | undefined;
+  return {
+    physics: String(record.physics ?? "planar"),
+    readDelayTicks: Number(record.readDelayTicks ?? 0),
+    mode: String(final?.mode ?? ""),
+    menu: String(final?.menu ?? ""),
+    outcome,
+    elapsedS: Number(final?.elapsed ?? aborted?.t ?? NaN),
+    ticks: Number(record.ticks ?? 0),
+    digest: String(record.digest ?? ""),
+    jobs: history,
+    falls,
+    stall,
+    aborted,
+    qpFailures: world ? world.qpFailures.total : null,
+    splitSubsteps: world?.splitSubsteps ?? null,
+    contactsCulled: world?.contactsCulled ?? null,
+    narrowphaseErrors: world?.narrowphaseErrors ?? null,
+    coverage: world?.coverage ?? null,
+    portions: (final?.portions ?? null) as Record<string, number> | null,
+    temperaturesC: (periodic?.temperaturesC ?? null) as Record<string, number> | null,
+    probeC: ((final?.soupTransfer as { probeC?: number | null } | undefined)?.probeC ?? null),
+    sideC: ((final?.side as { temperatureC?: number } | undefined)?.temperatureC ?? null),
+    staffedCookS: staffed ? staffed.cooks * 3600 : null,
+    cookWorkS: work ? work.cooks * 3600 : null,
+    robotWorkS: work ? work.robots * 3600 : null,
+    spilledKg: final ? sumSpilled(final) : null,
+  };
+}
+
+const f = (x: number | null | undefined, d = 1) => (x === null || x === undefined || !Number.isFinite(x) ? "–" : x.toFixed(d));
+
+/** The summary as Markdown: one section per run. */
+export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
+  const out: string[] = [];
+  out.push(`## ${name}`, "");
+  out.push(`- ${s.menu}, ${s.mode} crew, ${s.physics} physics${s.physics === "world" ? `, reading delay ${s.readDelayTicks} ticks` : ""}`);
+  out.push(`- outcome: **${s.outcome}** at ${f(s.elapsedS)} s of meal time, ${s.ticks} ticks; digest \`${s.digest}\``);
+  if (s.stall) {
+    out.push(`- stall at tick ${s.stall.tick} (${f(s.stall.t)} s), no progress since ${f(s.stall.sinceS)} s; fallen: ${s.stall.fallen.join(", ") || "none"}`);
+    for (const a of s.stall.assignments) out.push(`  - blocking: ${a.job} (${a.phase}) held by ${a.worker}${a.fallen ? " (fallen)" : ""}, progress ${f(a.progress, 2)}`);
+  }
+  if (s.aborted) out.push(`- ${s.aborted.finalChecks ? "end-of-shift check failed" : "aborted"} at tick ${s.aborted.tick} (${f(s.aborted.t)} s): ${s.aborted.error}`);
+  if (s.portions) out.push(`- portions ${JSON.stringify(s.portions)}; soup probe ${f(s.probeC)} °C; side ${f(s.sideC)} °C; last temperatures ${JSON.stringify(s.temperaturesC && Object.fromEntries(Object.entries(s.temperaturesC).map(([k, v]) => [k, Math.round(v * 10) / 10])))}`);
+  if (s.staffedCookS !== null) out.push(`- staffed cook time ${f(s.staffedCookS)} s, cook work ${f(s.cookWorkS)} s, robot work ${f(s.robotWorkS)} s, spilled ${f(s.spilledKg, 4)} kg`);
+  if (s.physics === "world") {
+    out.push(`- falls: ${s.falls.length}; QP failures ${s.qpFailures ?? "–"}; split substeps ${s.splitSubsteps?.total ?? "–"}; contacts culled ${s.contactsCulled?.total ?? "–"}; narrowphase refusals ${s.narrowphaseErrors?.total ?? "–"}`);
+    if (s.coverage) {
+      const c = s.coverage;
+      out.push(`- coverage: ${c.scaledByNonWorldTicks} of ${c.worldRobotTicks} world-robot ticks (${f(100 * c.fraction, 2)}%) had their accepted motion scaled below 1 by bodies outside the world ${JSON.stringify(c.byBody)}; ${c.scaledTicks} scaled by anything`);
+    }
+    if (s.falls.length) {
+      out.push("", "| tick | t s | robot | job | leg | link (z m) | bumper | base z m | tilt ° | stood again |", "|---|---|---|---|---|---|---|---|---|---|");
+      for (const x of s.falls) {
+        out.push(`| ${x.tick} | ${f(x.t)} | ${x.robot} | ${x.job ?? "–"} | ${x.leg} | ${x.link ?? "–"} (${f(x.linkZ, 3)}) | ${f(x.bumper.forceN, 0)} N ${x.bumper.link ?? ""} ${x.bumper.with ?? ""} | ${f(x.baseZ, 3)} | ${f(x.tiltDeg)} | ${x.recoveredTick ?? "no"} |`);
+      }
+    }
+  }
+  out.push("", "| job | done at s | worker |", "|---|---|---|");
+  for (const j of s.jobs) out.push(`| ${j.id} | ${f(j.atS)} | ${j.worker} |`);
+  out.push("");
+  return out.join("\n");
+}

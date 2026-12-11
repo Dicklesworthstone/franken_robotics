@@ -1,0 +1,49 @@
+import { expect, test } from "bun:test";
+import { shiftReportMarkdown, summarizeShift } from "./shift_report";
+
+const fall = { tick: 3876, t: 129.2, robot: "optimus-01", archetype: "optimus", job: "produce", leg: "Collect chilled vegetables",
+  link: "right.knee", linkZ: 0.27, bumper: { forceN: 0, link: null, with: null }, baseZ: 0.58, tiltDeg: 36.7, payloadKg: 2.2,
+  recoveredTick: null, before: [] };
+const counter = { total: 0, firstTick: null, lastTick: null };
+const world = { falls: [fall], fallenAtEnd: ["optimus-01"], qpFailures: { total: 2, byRobot: {} }, splitSubsteps: counter,
+  contactsCulled: { total: 7, firstTick: 10, lastTick: 90 }, narrowphaseErrors: counter, builds: 1,
+  coverage: { worldRobotTicks: 300, scaledTicks: 30, scaledByNonWorldTicks: 3, fraction: 0.01, byRobot: {}, byBody: { "chef-prep": 3 } } };
+const periodic = { t: 120, jobs: ["board-setup"], newlyCompleted: [{ id: "board-setup", atS: 25.4, worker: "chef-prep" }], temperaturesC: { soup: 22, pasta: 18 } };
+const final = { mode: "hybrid", menu: "minestrone", elapsed: 1500, jobs: ["board-setup"], history: [{ id: "board-setup", atS: 25.4, worker: "chef-prep" }],
+  portions: { soup: 0, pasta: 0, broccoli: 0 }, staffedHours: { cooks: 1, robots: 2 }, workHours: { cooks: 0.5, robots: 0.25 },
+  carriedSoupSpilledKg: 0.25, soupTransfer: { spilledKg: 0.5, probeC: null }, pastaTransfer: { spilledTotalKg: 1, spilledHeatJ: 9 },
+  physics: "world", readDelayTicks: 2, ticks: 9000, digest: "0123456789abcdef", stall: null, world };
+const log = (...lines: unknown[]) => lines.map((l) => JSON.stringify(l)).join("\n") + "\n";
+
+test("a world run's log becomes its summary: outcome, digest, falls, failures, coverage, jobs and outputs", () => {
+  const s = summarizeShift(log(periodic, { fall }, final));
+  expect(s).toMatchObject({ physics: "world", readDelayTicks: 2, mode: "hybrid", menu: "minestrone", outcome: "limit",
+    elapsedS: 1500, ticks: 9000, digest: "0123456789abcdef", qpFailures: 2, staffedCookS: 3600, cookWorkS: 1800, robotWorkS: 900 });
+  expect(s.jobs).toEqual([{ id: "board-setup", atS: 25.4, worker: "chef-prep" }]);
+  expect(s.falls).toEqual([fall]);
+  expect(s.spilledKg).toBeCloseTo(1.75, 12); // Spilled masses only: no heat, no totals counted twice.
+  expect(s.temperaturesC).toEqual({ soup: 22, pasta: 18 });
+  const md = shiftReportMarkdown("run", s);
+  expect(md).toContain("outcome: **limit**");
+  expect(md).toContain("| 3876 | 129.2 | optimus-01 | produce |");
+  expect(md).toContain("3 of 300 world-robot ticks (1.00%)");
+});
+
+test("a stall, an abort, a served menu and a run cut off mid-line are each told apart", () => {
+  const stall = { tick: 50000, t: 2400, sinceS: 1500, fallen: ["optimus-01"],
+    assignments: [{ worker: "optimus-01", job: "produce", phase: "deliver", progress: 0, fallen: true }] };
+  const stalled = summarizeShift(log({ ...final, stall }));
+  expect(stalled.outcome).toBe("stalled");
+  expect(shiftReportMarkdown("s", stalled)).toContain("blocking: produce (deliver) held by optimus-01 (fallen)");
+  const aborted = summarizeShift(log(periodic, { aborted: { tick: 4000, t: 133, finalChecks: false, error: "Optimus arm entered its chest" },
+    physics: "world", readDelayTicks: 0, ticks: 4000, digest: "ff", stall: null, world }));
+  expect(aborted).toMatchObject({ outcome: "aborted", elapsedS: 133, ticks: 4000, digest: "ff" });
+  expect(aborted.jobs).toEqual([{ id: "board-setup", atS: 25.4, worker: "chef-prep" }]);
+  const served = summarizeShift(log({ ...final, jobs: ["serve"], portions: { soup: 25, pasta: 25, broccoli: 0 } },
+    { aborted: { tick: 9000, t: 1500, finalChecks: true, error: "late check" }, physics: "world", readDelayTicks: 2,
+      ticks: 9000, digest: "0123456789abcdef", stall: null, world }));
+  expect(served.outcome).toBe("finished");
+  expect(summarizeShift(log(periodic, final) + '{"t": 1').digest).toBe("0123456789abcdef");
+  expect(() => summarizeShift('{"t": 1\n' + log(final))).toThrow(/line 1 is not JSON/);
+  expect(() => summarizeShift(log(periodic))).toThrow(/no final receipt/);
+});

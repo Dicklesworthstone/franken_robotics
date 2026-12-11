@@ -714,7 +714,7 @@ export class ServiceContacts {
       // A refit can retain the pair that stopped an earlier trial. Read its two solids
       // only after every actor's final sweep, while keeping the trial witness for the motor.
       this.world.measureCommittedSelfGaps(a.contacts);
-      cad.observeWorkContacts(a.id, a.contacts);
+      cad.observeWorkContacts(a.id, a.contacts, a.fraction);
       for (const [id, pose] of Object.entries(a.carried)) {
         const placed = this.placed.get(id);
         if (placed) {

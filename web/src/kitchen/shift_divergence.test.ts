@@ -51,6 +51,8 @@ test("the table compares every job either run did, the shift's outputs and each 
   expect(md).toContain("world digest `bbbb`");
   expect(md).toContain(`${rows.filter((r) => r.flagged).length} of ${rows.length} outputs diverge`);
   expect(md).toContain("| job produce done at [s] | 46.40 | – | – | – | – | missing |");
+  expect(md).not.toContain("different meal times");
+  expect(divergenceMarkdown("t", planar, { ...world, elapsedS: 1178 }, rows)).toContain("totals cover 1500.0 s and 1178.0 s");
 });
 
 test("a run's inputs are read from its log and need the safety record", () => {

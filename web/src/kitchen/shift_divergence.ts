@@ -110,7 +110,10 @@ export function divergenceMarkdown(title: string, planar: DivergenceInputs, worl
   const out = [`# ${title}`, "",
     `- planar digest \`${planar.digest}\`, ${fmt(planar.elapsedS, 1)} s${planar.finished ? " (served)" : ""}`,
     `- world digest \`${world.digest}\`, ${fmt(world.elapsedS, 1)} s${world.finished ? " (served)" : ""}`,
-    `- ${flagged.length} of ${rows.length} outputs diverge beyond their band (or 5 % with no band yet)`, "",
+    `- ${flagged.length} of ${rows.length} outputs diverge beyond their band (or 5 % with no band yet)`,
+    ...(Math.abs(planar.elapsedS - world.elapsedS) > 1
+      ? [`- the runs end at different meal times, so their totals cover ${fmt(planar.elapsedS, 1)} s and ${fmt(world.elapsedS, 1)} s; each job's completion time compares directly`]
+      : []), "",
     "## Flagged", "", "| output | planar | world | gap | gap % | threshold | basis |", "|---|---|---|---|---|---|---|"];
   for (const r of flagged) out.push(`| ${r.output} | ${fmt(r.planar)} | ${fmt(r.world)} | ${fmt(r.gap)} | ${fmt(r.gapPct, 1)} | ${fmt(r.threshold)} | ${r.basis} |`);
   out.push("", "## All outputs", "", "| output | planar | world | gap | gap % | threshold | basis | flagged |", "|---|---|---|---|---|---|---|---|");

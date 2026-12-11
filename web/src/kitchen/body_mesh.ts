@@ -956,10 +956,23 @@ export class KitchenCadFleet {
   }
 
   /** The next motor command can withdraw from the link contacts measured on this rig. */
-  observeWorkContacts(robotId: string, contacts: ContactPoint[]) {
+  observeWorkContacts(robotId: string, contacts: ContactPoint[], fraction = 1) {
     const vis = this.visuals.get(robotId);
     if (!vis) return;
-    vis.selfContacts = contacts.filter(c => c.a.agent === robotId && c.b.agent === robotId);
+    const fresh = contacts.filter(c => c.a.agent === robotId && c.b.agent === robotId);
+    if (fresh.length && fraction < 0.05 && vis.selfContacts?.length) {
+      // Retain recently measured self-contacts across consecutive stalled ticks so two
+      // simultaneous joint stops cannot ping-pong when CCD reports only the earliest TOI.
+      const merged = [...fresh];
+      const samePair = (x: ContactPoint, y: ContactPoint) =>
+        (x.a.link === y.a.link && x.b.link === y.b.link) || (x.a.link === y.b.link && x.b.link === y.a.link);
+      for (const prior of vis.selfContacts) {
+        if (!merged.some(c => samePair(c, prior))) merged.push(prior);
+      }
+      vis.selfContacts = merged;
+    } else {
+      vis.selfContacts = fresh;
+    }
     vis.fixtureContacts = contacts.filter(c => !c.compliant && c.a.agent === robotId && Boolean(c.b.fixture?.startsWith("fx_")));
   }
 

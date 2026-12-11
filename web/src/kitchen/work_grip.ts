@@ -515,8 +515,8 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
             if (!a || !b) continue;
             const [nx, ny, nz] = contact.normal, normal = new Vector3(nx, nz, -ny);
             const [x, y, z] = contact.point, point = new Vector3(x, z, -y);
-            const gradient = hand.arm.map(drive => {
-              if (held.has(drive)) return 0;
+            const computeGradient = (skipHeld: boolean) => hand.arm.map(drive => {
+              if (skipHeld && held.has(drive)) return 0;
               const {posed, axis: local} = drive;
               const sign = below(a, posed.node) - below(b, posed.node);
               if (!sign) return 0;
@@ -524,9 +524,16 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
               axis.copy(local).applyQuaternion(posed.node.getWorldQuaternion(rotation));
               return sign * normal.dot(cross.crossVectors(axis, aim.subVectors(point, origin)));
             });
+            let gradient = computeGradient(true);
             // Project a closing command onto a separating motion at the contact,
             // with the speed and travel bounds of each actual motor.
-            const norm = gradient.reduce((sum, g) => sum + g * g, 0);
+            let norm = gradient.reduce((sum, g) => sum + g * g, 0);
+            if (norm < 1e-12) {
+              // Every drive separating this intra-arm hard stop was held by IK; back it
+              // off gently by the small clearance so the joint leaves zero-gap lock.
+              gradient = computeGradient(false);
+              norm = gradient.reduce((sum, g) => sum + g * g, 0);
+            }
             if (norm < 1e-12) continue;
             // A carried tray constrains wrist attitude. Clear a close joint
             // gently during the lift; an unloaded hand can retract farther.

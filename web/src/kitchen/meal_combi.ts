@@ -101,19 +101,26 @@ export function combiDeliveryRoute(
   const dressing = cargo ? cargo === "side-dressing" : goal[1] < (oven.min_m[1] + oven.max_m[1]) / 2;
   const caddyLift = dressing && goal[0] < (front + warmerEnd) / 2;
   const runoutX = Math.min(front - Math.max(turnRadiusM, .62) - .12, warmerEnd + (caddyLift ? -.15 : .12));
-  const turn: FloorPoint = [runoutX, aisleY];
+  const lateralDock = canSidestep && cargo === "broccoli-stock";
+  const carryDressing = canSidestep && cargo === "side-dressing";
+  const turn: FloorPoint = [carryDressing ? Math.min(runoutX, warmerEnd - .06) : runoutX,
+    carryDressing ? Math.min(warmer.min_m[1] - .54, aisleY + .12) : aisleY];
   const doorApproach: FloorPoint = [
     dressing ? (front + warmerEnd) / 2 : warmerEnd + .29,
     Math.min(southEdge - .06, warmer.min_m[1] - .17),
   ];
   const distance = Math.hypot(goal[0] - from[0], goal[1] - from[1]);
-  const lateralDock = canSidestep && cargo === "broccoli-stock";
-  const carryDressing = canSidestep && cargo === "side-dressing";
   // Square the long chassis to the passage on open floor. Face south to keep the suspended
   // pan clear of the open leaf while reversing north beside the oven.
   const apron = combiBroadsideApron(obstacles, turnRadiusM)!;
-  if ((lateralDock || carryDressing) && Math.abs(from[0] - goal[0]) < .06 && from[1] >= apron[1] - .06 &&
+  const dressingLaneX = Math.min(goal[0] - .37, warmerEnd + .24);
+  const dressingCornerY = Math.min(warmer.min_m[1] - .40, goal[1] - .01);
+  if (lateralDock && Math.abs(from[0] - goal[0]) < .06 && from[1] >= apron[1] - .06 &&
     from[1] <= oven.max_m[1] + .06) return [goal];
+  if (carryDressing && from[0] >= dressingLaneX - .05 && from[0] <= goal[0] + .06 &&
+    Math.abs(from[1] - goal[1]) < .08) return [goal];
+  if (carryDressing && from[0] >= turn[0] - .08 && from[0] < dressingLaneX - .05 &&
+    Math.abs(from[1] - dressingCornerY) < .14) return [[dressingLaneX, dressingCornerY], goal];
   if (!lateralDock && !carryDressing && distance < .50 && from[1] <= goal[1] + .06) return null;
   const points: FloorPoint[] = [];
   const freezer = find("walkin-freezer-10x14") ?? find("walkin-freezer-10x14/roof");
@@ -166,8 +173,13 @@ export function combiDeliveryRoute(
   } else if (!lateralDock && (points.length || from[0] < turn[0] - .13)) {
     points.push(turn);
   }
-  if (lateralDock || carryDressing) {
+  if (lateralDock) {
     return [...points, [goal[0], apron[1]], goal];
+  }
+  if (carryDressing) {
+    // Pass south of the holding cabinet via turn, square to the oven at the bay mouth
+    // outside the cabinet face, then step straight east onto the combi dock.
+    return [...points, [dressingLaneX, dressingCornerY], goal];
   }
   // Stop before the pasta cook's station when raising the compact carrier at its external apron.
   if (caddyLift) return [...points, goal];

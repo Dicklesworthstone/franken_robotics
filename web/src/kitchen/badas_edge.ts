@@ -2,9 +2,8 @@
  * Browser vision preview for the selected robot's RGB or RGBA camera.
  * The Rust WASM kernel and TypeScript fallback use fixed image features on a
  * 16×16 grid and score six acceleration/curvature candidates against recent
- * frames. These features and rollout scores drive nominal SE(3) control when
- * the preview is selected. The same-origin camera worker loads the learned
- * BADAS 3.0 checkpoint separately.
+ * frames. This reference is used by offline comparisons. The kitchen uses the
+ * trained BADAS checkpoint for its camera predictions.
  */
 
 export function isTrainedBadasSource(source: unknown): source is 'badas3-webgpu' | 'badas3-mps' | 'badas3-cpu' | 'badas3-cuda' {
@@ -115,7 +114,7 @@ export function initKitchenWasm(): Promise<KitchenWasmBindings | null> {
   wasmInitPromise = (async () => {
     try {
       let bindings = await loadKitchenPackage<KitchenWasmBindings>('pkg/frob_kitchen_wasm');
-      if (!bindings.WasmKitchenPhysics || !bindings.WasmBadasKernel) return null;
+      if (!bindings.WasmKitchenPhysics) return null;
       if (typeof bindings.kitchen_door_exchange !== 'function') {
         // Previously distributed fleet bundles can load the same native doorway solver independently.
         try {

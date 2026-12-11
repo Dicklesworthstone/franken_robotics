@@ -1,5 +1,6 @@
-/** Exercise the running full-CAD kitchen against its local pretrained checkpoint. */
+/** Exercise the running full-CAD kitchen against its on-device checkpoint. */
 import assert from 'node:assert/strict';
+import {observeCheckpointWorker} from './observe_checkpoint_worker.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -30,7 +31,7 @@ function checkLieReference({ raw, target, fusion, steer }, room) {
 }
 
 const { values } = parseArgs({ options: {
-  url: { type: 'string', default: 'http://127.0.0.1:18795/kitchen/?wm_ws=/ws' },
+  url: { type: 'string', default: 'http://127.0.0.1:18795/kitchen/' },
   robot: { type: 'string', default: 'humanoid' },
   peer: { type: 'string' },
   physics: { type: 'string' },
@@ -52,14 +53,10 @@ try {
   // Inspect the first clip on the wire, before its trained control can change
   // the trajectory. Each eye must supply its own complete RGB at the same tick.
   const firstClips = new Map(), simultaneous = new Map(), exposures = new Map();
-  page.on('websocket', ws => ws.on('framesent', ({payload}) => {
-    if (typeof payload !== 'string') return;
-    const frame = JSON.parse(payload);
-    if (frame.type !== 'crew_fpv' && frame.type !== 'fpv') return;
+  await observeCheckpointWorker(page, {sent(frame) {
     const key = frame.robot_id + '/' + frame.generation;
     exposures.set(key + '/' + frame.frame_seq, {timeS: frame.capture_time_s, tick: frame.exposure_tick, speed: frame.sensor_speed_mps});
     exposures.delete(key + '/' + (frame.frame_seq - 96));
-    if (frame.type !== 'crew_fpv') return;
     const pixels = Buffer.from(frame.rgb_base64, 'base64');
     const sample = {bytes: pixels.length, digest: createHash('sha256').update(pixels).digest('hex')};
     if (frame.frame_seq <= 16) {
@@ -69,7 +66,7 @@ try {
     if (!simultaneous.has(frame.exposure_tick)) simultaneous.set(frame.exposure_tick, new Map());
     simultaneous.get(frame.exposure_tick).set(key, sample.digest);
     if (simultaneous.size > 64) simultaneous.delete(simultaneous.keys().next().value);
-  }));
+  }});
   const url = new URL(values.url);
   const addFromPicker = !values['from-catalog'] && url.searchParams.get('robot') !== values.robot;
   if (values['from-catalog']) {
@@ -87,8 +84,9 @@ try {
   }
   await page.waitForFunction(() => {
     const s = window.__KITCHEN_DEMO__?.getStats();
-    return s?.renderReady && s.wmMode === 'nexar-hf';
-  }, undefined, { timeout: 45000 });
+    if (s?.checkpointError) throw new Error(s.checkpointError);
+    return s?.renderReady && s.wmMode === 'webgpu';
+  }, undefined, { timeout: 900000 });
 
   if (addFromPicker) {
     await page.locator('#archetype-select').selectOption(values.robot);
@@ -129,7 +127,7 @@ try {
     const prediction = k.getLatestWm();
     const s = k.getStats();
     const applied = s.lastAppliedPrediction;
-    if (!prediction || applied?.robot_id !== id || applied.source !== 'badas3-mps' ||
+    if (!prediction || applied?.robot_id !== id || applied.source !== 'badas3-webgpu' ||
       applied.frame_seq !== prediction.frame_seq || applied.frame_seq <= after) return false;
     const state = k.getLatestState(), fleet = state.robots;
     const r = fleet.find(entry => entry.id === s.focalRobot);
@@ -213,7 +211,7 @@ try {
       const eye = stats.crewCameras?.find(c => c.robot === r.id);
       const applied = eye?.applied ?? (r.id === stats.focalRobot ? stats.lastAppliedPrediction : null);
       const steer = r.wm_fusion.proposal?.steering_rad;
-      if (applied?.source !== 'badas3-mps' || !r.wm_fusion.used_wm || r.wm_fusion.station_frame_held ||
+      if (applied?.source !== 'badas3-webgpu' || !r.wm_fusion.used_wm || r.wm_fusion.station_frame_held ||
           applied.frame_seq !== r.wm_fusion.frame_seq || !Number.isFinite(steer) || Math.abs(steer) < 1e-6) continue;
       return {robot: r.id, applied, steer, fusion: r.wm_fusion, raw: r.raw_subgoal_blender_m, target: r.desired_pose_blender_m};
     }
@@ -240,7 +238,7 @@ try {
       const demo = window.__KITCHEN_DEMO__, {crewCameras} = demo.getStats(), fleet = demo.getLatestState().robots;
       return crewCameras.length === fleet.length && crewCameras.every(c => {
         const r = fleet.find(entry => entry.id === c.robot), a = c.applied;
-        return a?.robot_id === c.robot && a.generation === c.generation && a.source === 'badas3-mps' &&
+        return a?.robot_id === c.robot && a.generation === c.generation && a.source === 'badas3-webgpu' &&
           a.tick === a.received_tick + 1 && r?.wm_fusion.used_wm && r.wm_fusion.frame_seq === a.frame_seq &&
           Number.isFinite(c.latentNorm) && c.latentNorm > 0;
       }) && crewCameras;
@@ -319,7 +317,7 @@ try {
   }
   await page.waitForFunction(id => {
     const s = window.__KITCHEN_DEMO__.getStats();
-    return s.fpvRobot === id && s.lastAppliedPrediction?.robot_id === id && s.lastAppliedPrediction.source === 'badas3-mps';
+    return s.fpvRobot === id && s.lastAppliedPrediction?.robot_id === id && s.lastAppliedPrediction.source === 'badas3-webgpu';
   }, peerId, { timeout: 150000 });
   const peer = await page.evaluate(previousId => {
     const k = window.__KITCHEN_DEMO__, s = k.getStats(), p = k.getLatestWm(), fleet = k.getLatestState().robots;
@@ -387,7 +385,7 @@ try {
     const {before, reselected, after} = changed;
     assert.notEqual(before.kind, values['swap-peer-to']);
     assert.deepEqual(reselected, before, 'Reselecting an installed body must preserve its eye and controls');
-    assert(before.fusion.used_wm && before.camera.applied?.source === 'badas3-mps');
+    assert(before.fusion.used_wm && before.camera.applied?.source === 'badas3-webgpu');
     assert.equal(after.tick, before.tick);
     assert.equal(after.kind, values['swap-peer-to']);
     assert.equal(after.focused, robot);
@@ -403,7 +401,7 @@ try {
       const k = window.__KITCHEN_DEMO__, s = k.getStats();
       const c = s.crewCameras.find(eye => eye.robot === id);
       const r = k.getLatestState().robots.find(body => body.id === id);
-      return c?.applied?.generation === generation && c.applied.source === 'badas3-mps' &&
+      return c?.applied?.generation === generation && c.applied.source === 'badas3-webgpu' &&
         c.applied.frame_seq >= 16 && c.applied.tick === c.applied.received_tick + 1 &&
         r.wm_fusion.used_wm && r.wm_fusion.frame_seq === c.applied.frame_seq && c.applied;
     }, {id: peerId, generation: after.camera.generation}, {timeout: 150000});

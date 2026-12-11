@@ -19,17 +19,19 @@ bun run dev
 
 ## Run the kitchen with BADAS
 
-From the repository root on an Apple Silicon Mac with the site dependencies installed, launch the kitchen and its local camera worker.
+Open the kitchen with a WebGPU-capable browser. The rendering, physics, and trained BADAS checkpoint run on the visitor’s device. The model downloads 4.11 GB of FP32 weights on the first visit. Each robot has an independent camera history inside the tab. [Open the kitchen](https://frankenrobotics.com/kitchen/).
+
+To serve the same assets locally, install the site dependencies and run the launcher from the repository root.
 
 ```sh
 tools/kitchen_demo/run_demo.sh --robot optimus
 ```
 
-The launcher opens the kitchen in a browser and builds a fresh preview when its sources are newer than the built site. It requires the trained BADAS checkpoint by default. Use `--wm-mode synthetic` for a labelled protocol preview, `--site-root PATH` for a specific build, or `--native-bridge` for the original Rust bridge demo. Choose a body in **Robot catalog**, click **Add to kitchen**, then use **Inspect** for a close view or **Eye POV** to ride its camera. Clicking another robot switches the eye monitor, model display and actuator telemetry to the selected body. A newly installed body starts a fresh camera history.
+The launcher rebuilds when its sources are newer than the built site. Use `--site-root PATH` to serve a specific build. Choose a body in **Robot catalog**, click **Add to kitchen**, then use **Inspect** for a close view or **Eye POV** to ride its camera. Clicking another robot switches the eye monitor, model display and actuator telemetry to that body. A newly installed body starts a fresh camera history.
 
 The family-service shift starts with minestrone and macaroni for 25 guests. Two FrankenSim cooks, Optimus Gen 2, a Unitree G1 and the arm-equipped quadruped work from raw storage. Choose **Minestrone and lemon broccoli** in **Menu** to add the side dish, or pass `--menu soup-and-broccoli` to the launcher. **Crew** starts a repeatable mixed or cooks-only shift. Expand **Stations, temperatures and labour** to see assignments, cooking temperatures and elapsed work. **Advance cooking** runs the food clock while the parked crew waits for an unattended process. It stops at the next actionable task.
 
-The trained launcher opens the FrankenThreeD renderer. To inspect the same renderer with the hosted vision preview, follow Optimus in the public kitchen. [Open the FrankenThreeD kitchen](https://frankenrobotics.com/kitchen/?robot=optimus&renderer=webgl).
+The default renderer is FrankenThreeD. [Follow Optimus in the kitchen](https://frankenrobotics.com/kitchen/?robot=optimus).
 
 Minestrone includes chilled vegetables, washing and knife prep, separately cooked and drained pasta, three timed soup stages and five family serving dishes. The broccoli side starts with frozen florets, crosses the thawing transition, then steams, drains, receives fresh lemon dressing, and moves through hot holding. Labour times and estimated vessel heat losses are scenario parameters. Completed shifts of the same menu record paid crew time and the robot operating cost that would break even on saved cook hours. [USDA adult minestrone](https://fns-prod.azureedge.us/sites/default/files/resource-files/Minestrone%20Soup%20As%20Vegetable%2025%20Servings.pdf) · [Ohio lemon broccoli, page 25](https://web.archive.org/web/20240629030310id_/https://education.ohio.gov/getattachment/Topics/Other-Resources/Food-and-Nutrition/Resources-and-Tools-for-Food-and-Nutrition/Menus-that-Move/ES_Spring_Recipes.pdf.aspx#page=25)
 
@@ -48,19 +50,19 @@ scripts/lib/envelope.sh run --class E0 --cores 2 --mem-gib 4 --wall-s 1500 -- \
 
 During service, the contact solver sweeps the shapes of every held pan, tray and utensil against the cook’s upper and lower torso between accepted poses. A cook can back away from contact and continue with the same grip. The mechanics replay independently measures clearance at the accepted poses and records the closest pair of shapes, recipe step and time for every held prop. Add `--check-torso-clearance` to fail the replay if penetration exceeds one micrometre. The final JSON includes the number of overlapping ticks even when the check fails.
 
-Optimus Gen 2 uses the same articulated body on the landing page and in the kitchen. It has two head-mounted lenses and 11 moving joints in each hand. The renderer articulates 42 coordinates. The kitchen models locomotion with a planar body and aggregate drive forces. Link masses, actuator assignments and the 63 kg total are simulation parameters. The exterior follows Tesla’s Gen 2 demonstration and scale figure. [Gen 2 demonstration](https://www.youtube.com/watch?v=cpraXaw7dyc) · [Tesla scale figure](https://shop.tesla.com/product/tesla-bot-action-figure)
+Optimus Gen 2 uses the same articulated body on the landing page and in the kitchen. It has two head-mounted lenses and 11 moving joints in each hand. The renderer articulates 42 coordinates. FrankenSim steps the whole-body dynamics of Optimus, G1 and the arm-dog in the default kitchen. Link masses, actuator assignments and the 63 kg Optimus total are simulation parameters. The exterior follows Tesla’s Gen 2 demonstration and scale figure. [Gen 2 demonstration](https://www.youtube.com/watch?v=cpraXaw7dyc) · [Tesla scale figure](https://shop.tesla.com/product/tesla-bot-action-figure)
 
 The Unitree G1 is drawn from Unitree’s own description of it: `g1_29dof_rev_1_0.urdf` and its meshes in [unitreerobotics/unitree_ros](https://github.com/unitreerobotics/unitree_ros/tree/de7f712acbe0b9dde77ca4e1c35183396c2a9b82/robots/g1_description) (BSD-3-Clause). Its 29 joints sit where the URDF puts them and stay inside its limits. `g1Card` in `src/figures/g1.ts` gives physics the URDF’s 33.3 kg of links, their centre of mass and yaw inertia, and each joint’s torque and speed limits. The meshes are simplified to within 0.7 mm into `static/figures/g1.bin`, with Unitree’s licence beside it, and load only when a G1 is shown. To bake them again from a checkout of unitree_ros, run `bun src/bake-g1.ts <unitree_ros>/robots/g1_description <commit>` in `web/`. It rewrites the pack, the licence and `src/figures/g1_model.ts`.
 
-The worker uses the BADAS 3.0 checkpoint `empiricearth/badas-3.0@3.10.0`. Set `BADAS3_MODEL` to its local directory and `BADAS3_PYTHON` to the MPS-capable Python environment if they differ from the defaults in `tools/kitchen_demo/badas_pipe.mjs`. A static site preview uses the browser vision heuristic. The **BADAS 3.0 · checkpoint** panel appears when the local model connects.
+The worker uses `empiricearth/badas-3.0@3.10.0`. The build installs all 42 graphs from a verified local cache or the versioned static release. Set `FROB_BROWSER_CHECKPOINT_DIR` to a prepared directory containing the pinned `manifest.json` and its parts to build offline with the runtime and license files already cached. The browser verifies each graph and keeps it in Cache Storage. Robot simulation waits when the checkpoint is unavailable or the fleet has exhausted its camera backlog. The model panel shows download progress, errors and a retry control.
 
 The local BADAS worker takes 16 onboard RGB frames at 8 Hz of simulation time from each robot. At the final exposure it supplies that body's measured planar speed to BADAS with `speed_source="sensor"`. BADAS uses the current speed to integrate and rank six candidate paths. Each 100 ms interval of the selected mode supplies longitudinal acceleration and signed curvature. The kitchen controller uses the interval corresponding to the current simulation time, computes its forward-speed and heading references, and applies the robot's speed and contact limits. The road-trained trajectory head describes forward motion along a curve. Independent lateral translation and rotation in place are outside its motion model.
 
 One checkpoint serves the cameras in turn and keeps each robot’s newest complete clip when inference falls behind. Selecting a robot shows its eye view, measured speed, six trajectory modes, selection probability and 16 groups of pooled channels. **Applied** identifies the input frame and first control tick that used the prediction. Switching views preserves the other robots’ histories and control. **Station camera** brings the cooler, cutting board and ranges into close view as the crew moves food through the kitchen.
 
-The route planner and safety shield can see simulator geometry. The trained model receives the onboard images and current speed. To measure what vision contributes, hold the scene, route, roster and shield fixed and compare task completion, clearance, contacts and shield interventions with the camera proposal enabled and disabled. A shift that finishes under this shield establishes simulated performance only. A transfer test needs synchronized real video and odometry, a calibrated camera mount, and a replay of the same path in the reconstructed scene.
+BADAS receives onboard images and measured speed. The SE(3) navigation controller combines its selected forward motion with the route and fixed kitchen map. The independent safety shield uses the simulator’s dynamic geometry, including people and other robots. To measure what vision contributes, hold the route, roster and shield fixed and compare task completion, clearance, contacts and shield interventions with the camera proposal enabled and disabled. A transfer test needs synchronized real video and odometry, a calibrated camera mount, and a replay of the same path in the reconstructed scene.
 
-If a camera gets 32 frames ahead of its latest usable prediction, the shift waits for inference. Losing the worker connection also holds the shift, including cooking and crew motion. Each camera starts a fresh clip after reconnection. The renderer badge displays frames per second and the ratio of simulated time to wall time. At 0.25×, four seconds at the keyboard advance the kitchen by one second.
+If a camera gets 32 frames ahead of its latest usable prediction, the shift waits for inference. If the device worker reports a failure, the robot shift holds its clock, including cooking and crew motion. **Retry model loading** reuses verified weights and starts a fresh clip for each robot. The renderer badge shows frames per second and the measured ratio of simulated time to wall time.
 
 With the launcher running, this check clicks through from the landing page in Chrome, follows two camera clips into the controller, and checks camera switching on the active service fleet.
 
@@ -75,7 +77,7 @@ To follow the arm-dog delivering soup base from the pantry, use the port printed
 
 ```sh
 bun tools/kitchen_demo/verify_service_scene.ts \
-  --url 'http://127.0.0.1:18795/kitchen/?wm_ws=/ws&robot=quad-arm' \
+  --url 'http://127.0.0.1:18795/kitchen/?robot=quad-arm' \
   --checkpoint --job base --follow quad-arm-01 --timeout 550
 ```
 
@@ -83,7 +85,7 @@ The original patrol has a controlled physical replay. This command runs the same
 
 ```sh
 node tools/kitchen_demo/verify_weighted_camera.mjs --robot optimus \
-  --url 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=optimus&wm_ws=/ws' \
+  --url 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=optimus' \
   --renderer WebGPU-backed --physics rust-wasm-delassus-frob-lie --compare-motion
 ```
 
@@ -91,7 +93,7 @@ For a closed-loop comparison, start the trained launcher and run the paired patr
 
 ```sh
 node tools/kitchen_demo/evaluate_camera_policy.mjs \
-  --url 'http://127.0.0.1:18795/kitchen/?wm_ws=/ws' --robot optimus --windows 8 --hazard wet_floor
+  --url 'http://127.0.0.1:18795/kitchen/' --robot optimus --windows 8 --hazard wet_floor
 ```
 
 To save a training example, record the selected robot's eye and its subsequent executed motion. The recorder writes 16 RGB exposures at 8 Hz with a future trajectory in the chassis frame of the final exposure. Forward displacement, lateral displacement and yaw are independent labels. The default future horizon is one second. This example requests two seconds.

@@ -1,7 +1,22 @@
 import {expect, test} from 'bun:test';
-import {CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, OPTICAL_STEP_S, CrewCameras, WeightedCamera, cameraCommand, encodeCameraRgb, fixedMechanicsSteps, restoreCameraImage} from './kitchen/weighted_camera';
+import {BADAS_CHECKPOINT_SHA256, CLIP_FRAMES, FRAME_PERIOD_S, MAX_CONTROL_LAG_FRAMES, OPTICAL_STEP_S, CrewCameras, WeightedCamera, cameraCommand, encodeCameraRgb, fixedMechanicsSteps, requireKitchenCheckpoint, restoreCameraImage} from './kitchen/weighted_camera';
 import {initKitchenWasm} from './kitchen/badas_edge';
 import {CommissaryFleetController} from './kitchen/lie_fleet';
+
+test('the kitchen requires the released checkpoint on this device and a native solver at tick zero', async () => {
+  const ready = {type:'ready', mode:'nexar-hf', model_source:'badas3-webgpu', checkpoint_sha256:BADAS_CHECKPOINT_SHA256,
+    crew:{protocol:'frob.kitchen.crew/1', window_frames:16, fps:8}};
+  requireKitchenCheckpoint(ready);
+  for (const bad of [{mode:'synthetic'}, {model_source:'badas-fpv-edge'}, {model_source:'badas3-mps'},
+    {checkpoint_sha256:undefined}, {checkpoint_sha256:'0'.repeat(64)}, {crew:{...ready.crew, fps:10}}]) {
+    expect(() => requireKitchenCheckpoint({...ready, ...bad})).toThrow();
+  }
+  await initKitchenWasm();
+  const native = new CommissaryFleetController();
+  expect(native.initializeNativeMechanics()).toBe(true);
+  expect(native.snapshot()).toMatchObject({tick:0, engine_backend:'rust-wasm-delassus-frob-lie'});
+  expect(new CommissaryFleetController(undefined, 'patrol', undefined, false).initializeNativeMechanics()).toBe(false);
+});
 
 test('fast, slow and uneven displays expose the same accepted native poses every four mechanics ticks', async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
@@ -137,10 +152,11 @@ test('measured stop belongs to the final exposure and elapsed forecast interval 
     curvature_inv_m: -0.5, steering_rad: i === 1 ? -0.01 : 0, target_speed_mps: Math.max(0, 0.2 - 0.1*i)}));
   const prediction = {...packet.prediction, capture_time_s: anchor, speed_mps: 0, speed_source: 'sensor',
     steering_rad: 0, accel_mps2: 2, control_plan: controls};
+  expect(() => camera.accept({...packet, prediction}, 'webgpu')).toThrow();
   for (const change of [{speed_source:'head'}, {speed_mps:.52}, {control_plan:controls.slice(1)}]) {
     expect(() => camera.accept({...packet,prediction:{...prediction,...change}}, 'nexar-hf')).toThrow();
   }
-  const p = camera.accept({...packet, prediction}, 'nexar-hf');
+  const p = camera.accept({...packet, prediction:{...prediction, model_source:'badas3-webgpu'}}, 'webgpu');
   expect(cameraCommand(p, anchor).speed_mps).toBe(0.2);
   expect(cameraCommand(p, anchor + 0.1)).toMatchObject({accel_mps2:-1, steering_rad:-0.01, speed_mps:0.1});
   expect(cameraCommand(p, anchor + 0.2).speed_mps).toBe(0);

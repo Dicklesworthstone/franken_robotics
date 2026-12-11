@@ -241,19 +241,20 @@ try {
   await phone.close();
 
   /* Interactive 3D Commissary Kitchen demo at /kitchen (and /kitchen/). */
-  const kRes = await page.goto("/kitchen?physics=world");
+  const kRes = await page.goto("/kitchen/");
   assert(kRes && kRes.status() < 400, `/kitchen returned ${kRes?.status()}`);
   const kitchenFailure=async(stage:string)=>{
     const state=await page.evaluate(()=>{
       const k=(window as any).__KITCHEN_DEMO__?.getStats?.();
-      return k&&{renderer:k.renderer,error:k.error,tick:k.tick,meal:k.meal?.elapsedS,frames:k.fpvFrames,inferences:k.fpvInferences};
+      return k&&{renderer:k.renderer,error:k.error,checkpoint:k.checkpointStatus,tick:k.tick,meal:k.meal?.elapsedS,frames:k.fpvFrames,inferences:k.fpvInferences};
     });
     throw new Error(`${stage} at ${page.url()}: ${JSON.stringify(state)} ${errors.join(", ")}`);
   };
   await page.waitForFunction(() => {
     const k = (window as any).__KITCHEN_DEMO__?.getStats?.();
-    return k?.renderReady && k.meal?.elapsedS > 0.3;
-  }, undefined, {timeout: 40_000}).catch(()=>kitchenFailure("Family service startup"));
+    if (k?.checkpointError || k?.error) throw new Error(k.checkpointError || k.error);
+    return k?.renderReady && k.wmMode === "webgpu" && k.meal?.elapsedS > 0.3;
+  }, undefined, {timeout: 900_000}).catch(()=>kitchenFailure("Family service startup"));
   const service = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
   assert.deepEqual(service.robotArchetypes, ["optimus", "g1", "quad-arm"]);
   assert.deepEqual(service.meal.people.map((p: {volumes:number}) => p.volumes), [15, 15]);
@@ -285,7 +286,7 @@ try {
   await page.waitForFunction(() => {
     const k = (window as any).__KITCHEN_DEMO__?.getStats?.();
     return k && k.assetLoaded && k.renderReady && k.tick > 15 && k.fpvFrames > 0 && k.fpvInferences > 0;
-  }, undefined, { timeout: 40_000 }).catch(()=>kitchenFailure("Patrol camera startup"));
+  }, undefined, { timeout: 240_000 }).catch(()=>kitchenFailure("Patrol camera startup"));
   const kStats0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getStats());
   const kState0 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestState());
   const kPixels = await page.evaluate(async () => {
@@ -300,7 +301,7 @@ try {
   await page.waitForFunction(
     (targetTick) => ((window as any).__KITCHEN_DEMO__?.getStats?.()?.tick ?? 0) >= targetTick,
     kStats0.tick + 40,
-    { timeout: 45_000 },
+    { timeout: 150_000 },
   );
   const kState1 = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestState());
   assert.equal(kState1.robots.length, 4);
@@ -314,8 +315,13 @@ try {
     assert(r1.mechanics.actuators.length >= 2, `${r1.id} has no actuators`);
   }
   const wmNow = await page.evaluate(() => (window as any).__KITCHEN_DEMO__.getLatestWm());
-  assert.equal(wmNow?.patch_risk_16x16?.length, 256);
-  assert((wmNow?.candidate_trajectories?.length ?? 0) >= 5);
+  assert.equal(wmNow?.model_source, "badas3-webgpu");
+  assert.equal(wmNow.speed_source, "sensor");
+  assert.equal(wmNow.latent_channels, 1408);
+  assert.equal(wmNow.latent_summary.length, 16);
+  assert.equal(wmNow.control_plan.length, 64);
+  assert.match(wmNow.clip_blake3, /^[0-9a-f]{64}$/);
+  assert.deepEqual(wmNow.candidate_trajectories.map((t: {points: unknown[]}) => t.points.length), [64,64,64,64,64,64]);
   const desktopBoxes = await page.evaluate(() => {
     const v = document.getElementById("viewport")?.getBoundingClientRect();
     const d = document.getElementById("pipeline-dock")?.getBoundingClientRect();

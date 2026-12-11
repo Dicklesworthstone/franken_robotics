@@ -1,15 +1,16 @@
 /** Compare the same physical patrol with observation and application of native BADAS controls.
  * Against a running pretrained web kitchen: node tools/kitchen_demo/evaluate_camera_policy.mjs --windows 8
- * The JSON report contains fixed-clock exposure samples. Wall rates include warmup on the shared server.
+ * The JSON report contains fixed-clock exposure samples. Wall rates include on-device inference.
  */
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {parseArgs} from 'node:util';
+import {observeCheckpointWorker} from './observe_checkpoint_worker.mjs';
 
 const {chromium} = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
 const {values} = parseArgs({options: {
-  url: {type: 'string', default: 'http://127.0.0.1:18795/kitchen/?wm_ws=/ws'},
+  url: {type: 'string', default: 'http://127.0.0.1:18795/kitchen/'},
   robot: {type: 'string', default: 'optimus'},
   hazard: {type: 'string', default: 'none'},
   windows: {type: 'string', default: '4'},
@@ -22,7 +23,6 @@ async function episode(browser, policy) {
   const url = new URL(values.url);
   for (const [key, value] of Object.entries({scenario: 'patrol', cameras: 'selected', evaluation: 'lockstep',
     cameraPolicy: policy, robot: values.robot, renderer: 'webgl'})) url.searchParams.set(key, value);
-  if (!url.searchParams.has('wm_ws')) url.searchParams.set('wm_ws', '/ws');
   if (values.hazard === 'none') url.searchParams.delete('hazard');
   else url.searchParams.set('hazard', values.hazard);
   const context = await browser.newContext({viewport: {width: 1280, height: 800}});
@@ -30,11 +30,9 @@ async function episode(browser, policy) {
     const page = await context.newPage(), wire = new Map(), predictions = [], errors = [];
     let clip = createHash('sha256'), seq = 0;
     page.on('pageerror', error => errors.push(error.message));
-    page.on('websocket', ws => {
-      ws.on('framesent', ({payload}) => {
-        if (typeof payload !== 'string') return;
-        const f = JSON.parse(payload);
-        if (f.type !== 'fpv' || f.frame_seq > target) return;
+    await observeCheckpointWorker(page, {
+      sent(f) {
+        if (f.frame_seq > target) return;
         if (f.frame_seq !== ++seq) errors.push('Noncontiguous selected-camera frame ' + f.frame_seq);
         const pixels = Buffer.from(f.rgb_base64, 'base64');
         if (pixels.length !== 256 * 256 * 3) errors.push('Incomplete RGB frame ' + f.frame_seq);
@@ -43,17 +41,15 @@ async function episode(browser, policy) {
         wire.set(f.frame_seq, {robot: f.robot_id, generation: f.generation, tick: f.exposure_tick,
           timeS: f.capture_time_s, speed: f.sensor_speed_mps, clipSha256: terminal ? clip.digest('hex') : null});
         if (terminal) clip = createHash('sha256');
-      });
-      ws.on('framereceived', ({payload}) => {
-        if (typeof payload !== 'string') return;
-        const packet = JSON.parse(payload);
-        if (packet.type !== 'prediction' || packet.prediction.frame_seq >= target) return;
+      },
+      received(packet) {
+        if (packet.prediction.frame_seq >= target) return;
         const r = packet.prediction;
         predictions.push({robot: packet.robot_id, generation: packet.generation, frame: r.frame_seq,
           model: r.model_source, speedSource: r.speed_source, speed: r.speed_mps, captureS: r.capture_time_s,
           mode: r.trajectory_best_mode, controlSteps: r.control_plan?.length, dtS: r.control_dt_s,
           latencyMs: r.latency_ms, risk: r.collision_risk});
-      });
+      },
     });
     await page.addInitScript(limit => {
       const rows = [];
@@ -62,7 +58,7 @@ async function episode(browser, policy) {
         const demo = window.__KITCHEN_DEMO__;
         if (!demo || rows.length === limit) return;
         const stats = demo.getStats(), frame = stats.submittedFrames;
-        if (!frame || stats.wmMode !== 'nexar-hf') return;
+        if (!frame || stats.wmMode !== 'webgpu') return;
         const body = demo.getLatestState().robots.find(r => r.id === sample.robot_id);
         const {rgb_base64, ...bodySample} = sample;
         rows.push({...bodySample, frame, wallMs: performance.now(), archetype: body.archetype_id,
@@ -75,11 +71,12 @@ async function episode(browser, policy) {
     await page.goto(url.href, {waitUntil: 'domcontentloaded', timeout: 45000});
     const ready = await page.waitForFunction(() => {
       const stats = window.__KITCHEN_DEMO__?.getStats();
-      return stats?.error || stats?.renderReady && stats.wmMode !== 'disconnected' && {
+      if (stats?.error || stats?.checkpointError) throw new Error(stats.error || stats.checkpointError);
+      return stats?.renderReady && stats.wmMode === 'webgpu' && {
         mode: stats.wmMode, policy: stats.cameraPolicy, lockstep: stats.evaluationLockstep, preset: stats.fleetPreset,
       };
-    }, undefined, {timeout: 60000});
-    assert.deepEqual(await ready.jsonValue(), {mode: 'nexar-hf', policy, lockstep: true, preset: 'patrol'},
+    }, undefined, {timeout: 900000});
+    assert.deepEqual(await ready.jsonValue(), {mode: 'webgpu', policy, lockstep: true, preset: 'patrol'},
       'The evaluation requires a live pretrained worker and policy-aware, lockstep patrol build');
     await page.waitForFunction(n => window.__policyEvaluationRows.length >= n ||
       Boolean(window.__KITCHEN_DEMO__?.getStats().error), target, {timeout: 120_000 + windows * 25_000});
@@ -117,7 +114,7 @@ async function episode(browser, policy) {
       assert.equal(r.frame, (i + 1) * framesPerWindow);
       const source = wire.get(r.frame);
       assert.equal(r.robot, source.robot); assert.equal(r.generation, source.generation);
-      assert.equal(r.model, 'badas3-mps'); assert.equal(r.speedSource, 'sensor');
+      assert.equal(r.model, 'badas3-webgpu'); assert.equal(r.speedSource, 'sensor');
       assert.equal(r.dtS, 0.1); assert.equal(r.controlSteps, 64);
       assert(Number.isInteger(r.mode) && r.mode >= 0 && r.mode < 6 && Number.isFinite(r.latencyMs));
       assert(Math.abs(r.speed - source.speed) <= 1e-5);

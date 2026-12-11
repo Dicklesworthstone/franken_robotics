@@ -46,21 +46,17 @@ planning experiments. The kitchen demo runs today. The [milestone status](#hones
 ## Run the commissary kitchen
 
 Watch two cooks, Optimus Gen 2, a Unitree G1 and an arm-equipped quadruped prepare family-style minestrone.
-Click a robot and choose **Eye POV** to look through its camera. The hosted demo uses a browser vision heuristic.
+Click a robot and choose **Eye POV** to look through its camera. The kitchen runs the released BADAS 3.0 checkpoint on your device with WebGPU. The first visit downloads 4.11 GB of FP32 model data. Returning visits reuse the verified graphs in browser storage.
 [Open the kitchen](https://frankenrobotics.com/kitchen/).
 
-To run the trained BADAS 3.0 checkpoint on an Apple Silicon Mac, start from the repository root with Bun and Node.js 20 or newer installed.
+To serve the same kitchen locally, start from the repository root with Bun and Node.js 20 or newer installed.
 
 ```sh
 (cd web && bun install --frozen-lockfile)
 tools/kitchen_demo/run_demo.sh --robot optimus
 ```
 
-By default the launcher uses the MPS-capable Python at `../badas3/.venv/bin/python` and the `empiricearth/badas-3.0@3.10.0`
-checkpoint at `/Volumes/SANDISK_SSD/scratch/badas3-3.10.0`. Set `BADAS3_PYTHON` and `BADAS3_MODEL` if yours are
-elsewhere. Each robot sends 16 camera frames per clip at 8 Hz of simulation time. Select a robot to see its predicted
-trajectories and the **Applied** readout, which identifies the camera frame and the first control tick that used its
-prediction. Add `--wm-mode synthetic` to exercise the same camera protocol with generated predictions. [Kitchen setup and controls](web/README.md#run-the-kitchen-with-badas).
+Each robot supplies 16 onboard RGB frames at 8 Hz of simulation time and its measured speed. Select a robot to inspect its six predicted trajectories and the **Applied** readout, which identifies the camera frame and first control tick that used the selected trajectory. The independent collision shield uses simulator state. [Kitchen setup and controls](web/README.md#run-the-kitchen-with-badas).
 
 ---
 

@@ -161,6 +161,8 @@ const jumps = entries.flatMap((e) => [
 ]);
 emit("jump.json", JSON.stringify({ sections: jumps, ids: Object.fromEntries([...definitions].map(([id, d]) => [id, d.href])) }));
 cpSync(join(root, "static"), out, { recursive: true });
+const { installBrowserCheckpoint } = await import(resolve(root, "../tools/kitchen_demo/package_browser_checkpoint.mjs"));
+await installBrowserCheckpoint({ siteRoot: out, runtimeDir: join(root, "node_modules/onnxruntime-web"), nobleDir: join(root, "node_modules/@noble/hashes") });
 // The still from the first site is kept in the repository and no longer published.
 cpSync(join(root, "media"), join(out, "media"), {
   recursive: true,
@@ -190,7 +192,7 @@ emit(
 );
 emit("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 // Read by hosts that take a headers file; everything under these paths has a hash in its name.
-emit("_headers", "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n");
+emit("_headers", "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n/kitchen/badas/*\n  Cache-Control: public, max-age=31536000, immutable\n");
 console.log(
   `Built plan ${version}: ${entries.length} reader entries, ${definitions.size} linked identifiers, ${bytes.length} Markdown bytes.`,
 );

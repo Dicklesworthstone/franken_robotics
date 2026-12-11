@@ -1314,6 +1314,22 @@ export class CommissaryFleetController {
     return this.shiftMode && this.sceneHandlesColdDoors ? this.serviceMap : this.enclosedMap;
   }
 
+  /** Bind the native solver before the first exposure so its availability is known at tick zero. */
+  initializeNativeMechanics(): boolean {
+    if (this.wasmPhysics) return true;
+    const native = this.useWasm ? getKitchenWasmBindings()?.WasmKitchenPhysics : undefined;
+    if (!native || typeof native.prototype.last_drive_effort !== "function" ||
+        typeof native.prototype.save_suspensions !== "function" || typeof native.prototype.restore_suspensions !== "function" ||
+        typeof native.prototype.accept_stopped_suspension !== "function") return false;
+    try {
+      this.wasmPhysics = new native();
+      this.activeBackend = "rust-wasm-delassus-frob-lie";
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private clearWorldHistory() {
     this.worldStill.clear();
     this.worldTravel.clear();
@@ -1975,20 +1991,8 @@ export class CommissaryFleetController {
       };
     }
 
-    const wasmMod = this.useWasm ? getKitchenWasmBindings() : null;
-    const native = wasmMod?.WasmKitchenPhysics;
-    if (!this.wasmPhysics && native && typeof native.prototype.last_drive_effort === "function" &&
-        typeof native.prototype.save_suspensions === "function" && typeof native.prototype.restore_suspensions === "function" &&
-        typeof native.prototype.accept_stopped_suspension === "function") {
-      try {
-        this.wasmPhysics = new native();
-      } catch {
-        this.wasmPhysics = null;
-      }
-    }
-
+    if (!this.wasmPhysics) this.initializeNativeMechanics();
     if (this.wasmPhysics) {
-      this.activeBackend = "rust-wasm-delassus-frob-lie";
       if (start) this.wasmPhysics.save_suspensions();
       const bodyHeights = this.robots.map(
         (robot) => loadedSpec(robot, this.sceneSweepsArticulatedRobots).height_m,

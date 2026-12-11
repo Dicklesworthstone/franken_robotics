@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { SafetySample } from "./kitchen/safety_labels";
-import { physicsHref, sampleEvents, tally } from "./kitchen/world_view";
+import { physicsHref, sampleEvents, tally, useWorldPhysics } from "./kitchen/world_view";
 
 test("the physics switch keeps the page's address and only turns world physics on or off", () => {
   const on = physicsHref("https://frankenrobotics.com/kitchen/?meal=minestrone&robot=g1", true);
@@ -8,7 +8,9 @@ test("the physics switch keeps the page's address and only turns world physics o
   expect(new URL(on).searchParams.get("meal")).toBe("minestrone");
   expect(new URL(on).searchParams.get("robot")).toBe("g1");
   const off = physicsHref(on, false);
-  expect(new URL(off).searchParams.has("physics")).toBe(false);
+  expect(new URL(off).searchParams.get("physics")).toBe("planar");
+  expect(useWorldPhysics(new URLSearchParams())).toBe(true);
+  expect(useWorldPhysics(new URL(off).searchParams)).toBe(false);
   expect(new URL(off).searchParams.get("meal")).toBe("minestrone");
 });
 
@@ -20,7 +22,7 @@ function sample(over: Partial<SafetySample>): SafetySample {
 test("switching physics restarts the active crew, menu and inventory, even when the original URL names another shift", () => {
   const shift = {mode: "human", menu: "soup-and-broccoli", startAt: "pass"} as const;
   const off = new URL(physicsHref("https://example.test/kitchen/?physics=world&crew=hybrid&menu=minestrone&renderer=webgpu#vision", false, shift));
-  expect(Object.fromEntries(off.searchParams)).toEqual({crew: "human", menu: "soup-and-broccoli", renderer: "webgpu", opening: "pass"});
+  expect(Object.fromEntries(off.searchParams)).toEqual({physics: "planar", crew: "human", menu: "soup-and-broccoli", renderer: "webgpu", opening: "pass"});
   expect(off.hash).toBe("#vision");
   const restored = new URL(physicsHref(off.href, true, shift));
   expect(restored.searchParams.get("physics")).toBe("world");

@@ -403,8 +403,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       overflow: hidden;
       background: #091015;
     }
-    #fpv-canvas, #fpv-overlay-canvas { grid-area: 1 / 1; width: 100%; height: 100%; min-width: 0; min-height: 0; display: block; }
-    #fpv-overlay-canvas { pointer-events: none; opacity: 0.78; }
+    #fpv-canvas { grid-area: 1 / 1; width: 100%; height: 100%; min-width: 0; min-height: 0; display: block; }
     .screen-id {
       position: absolute;
       bottom: 6px;
@@ -803,14 +802,14 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <a href="/plan/">Plan</a>
           <a href="/search/">Search</a>
           <a href="${escape(repo)}">GitHub</a>
-          <a href="${escape(repo)}/blob/main/web/README.md#run-the-kitchen-with-badas">Run with BADAS</a>
+          <a href="${escape(repo)}/blob/main/web/README.md#run-the-kitchen-with-badas">Kitchen controls</a>
         </div>
         <h1>Commissary Kitchen</h1>
       </div>
     </div>
     <div class="status-track">
       <span class="pill" id="connection" data-live="false"><i class="lamp" aria-hidden="true"></i><span id="connection-text">Awaiting simulation</span></span>
-      <button class="pill physics-pill" id="physics-mode" type="button" data-world="false">Planar physics</button>
+      <button class="pill physics-pill" id="physics-mode" type="button" data-world="true">FrankenSim starting</button>
       <span class="pill" id="renderer-badge">Initializing renderer</span>
     </div>
   </header>
@@ -935,12 +934,10 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       <section class="card monitor" id="monitor" aria-label="Selected robot’s onboard camera feed">
         <div class="card-head">
           <strong>1. Onboard Robot Vision</strong>
-          <button id="fpv-heatmap-toggle" type="button" aria-pressed="true">Risk heatmap</button>
         </div>
         <div class="vision-split">
           <div class="screen">
             <canvas id="fpv-canvas" width="256" height="256" aria-label="First-person camera from the focal robot"></canvas>
-            <canvas id="fpv-overlay-canvas" width="256" height="256" aria-hidden="true"></canvas>
             <span class="reticle" aria-hidden="true"></span>
             <span class="screen-id mono" id="fpv-robot">No camera</span>
           </div>
@@ -949,7 +946,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
             <div class="vision-kv">
               <div><span>Resolution</span><b>256 × 256 RGB</b></div>
               <div><span>Optics FOV</span><b>76° pinhole</b></div>
-              <div><span>Window T</span><b id="vision-window-tag">Ring 0 / 16</b></div>
+              <div><span>Clip</span><b id="vision-window-tag">0 / 16</b></div>
               <div><span>Stream</span><b id="vision-fps-tag">—</b></div>
             </div>
           </div>
@@ -961,19 +958,21 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       </section>
 
       <div class="pipe-link" id="pipe-vision-to-wm" aria-hidden="true" title="Camera tensor flows into 16-frame spatiotemporal token arena">
-        <span class="pipe-tag">256² RGB tensor → T=16 tubelets</span>
+        <span class="pipe-tag">16 RGB frames · 256 × 256</span>
         <span class="pipe-arrow">▼ INFER ▼</span>
       </div>
 
       <section class="card wm-panel" id="wm-panel" aria-labelledby="model-title">
         <div class="card-head">
-          <strong id="model-title">2. Camera model · BADAS 3.0</strong>
-          <span class="flow-tag" id="wm-ring-fill">Ring 0/16</span>
+          <strong id="model-title">2. BADAS 3.0 · awaiting checkpoint</strong>
+          <span class="flow-tag" id="wm-ring-fill">Clip 0/16</span>
         </div>
+        <p id="checkpoint-status" role="status">Loading the 4.11 GB trained checkpoint on this device. Returning visits reuse verified weights.</p>
+        <button type="button" id="checkpoint-retry" hidden>Retry model loading</button>
         <div class="wm-bento-row">
           <div class="wm-grid">
             <div class="wm-box">
-              <span class="eyebrow" id="wm-feature-label">Image risk grid (16×16)</span>
+              <span class="eyebrow" id="wm-feature-label">Pooled channel activations · RMS</span>
               <canvas id="wm-patch-canvas" width="240" height="240" aria-labelledby="wm-feature-label"></canvas>
             </div>
             <div class="wm-box">

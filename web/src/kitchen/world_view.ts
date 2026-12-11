@@ -14,11 +14,14 @@ type ShiftSetup = Pick<KitchenMealService, "mode" | "menu" | "startAt">;
 const worldTitle = "FrankenSim simulates the feet, contacts and carried loads of Optimus, G1 and the arm-dog. Click to restart with planar physics.";
 const footprintScope = "This footprint estimate covers fixture boxes starting below 1 m and robots with live world readings.";
 
+export function useWorldPhysics(query: URLSearchParams) {
+  return query.get("physics") !== "planar";
+}
+
 /** The page's address with world physics on or off. */
 export function physicsHref(href: string, world: boolean, shift?: ShiftSetup | null): string {
   const url = new URL(href);
-  if (world) url.searchParams.set("physics", "world");
-  else url.searchParams.delete("physics");
+  url.searchParams.set("physics", world ? "world" : "planar");
   if (shift) {
     url.searchParams.set("crew", shift.mode);
     url.searchParams.set("menu", shift.menu);
@@ -31,7 +34,7 @@ export function physicsHref(href: string, world: boolean, shift?: ShiftSetup | n
 export function initPhysicsSwitch(query: URLSearchParams, shift?: () => ShiftSetup | null | undefined) {
   const button = document.getElementById("physics-mode") as HTMLButtonElement | null;
   if (!button) return;
-  const world = query.get("physics") === "world";
+  const world = useWorldPhysics(query);
   button.dataset.world = String(world);
   // Built once; each frame only the world's step time changes ("FrankenSim" is dropped on a phone's header).
   button.replaceChildren();

@@ -1,10 +1,22 @@
-import type {BadasControl, WmPrediction} from './badas_edge';
+import {isTrainedBadasSource, type BadasControl, type WmPrediction} from './badas_edge';
 import type {WmStepInput} from './lie_fleet';
 
 export const CLIP_FRAMES = 16;
 export const MAX_CONTROL_LAG_FRAMES = 2 * CLIP_FRAMES;
 export const FRAME_PERIOD_S = 1 / 8;
 export const OPTICAL_STEP_S = FRAME_PERIOD_S / 4;
+export const BADAS_CHECKPOINT_SHA256 = 'ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7';
+export const BADAS_BROWSER_MANIFEST_SHA256 = '18889600c80a136f3fc54ce32e39c4151d37d20e89d4ffb3ae6c7dc9330320d6';
+
+/** The site and local launcher use the same released weights and camera protocol. */
+export function requireKitchenCheckpoint(packet: unknown) {
+  if (!record(packet) || packet.type !== 'ready' || packet.mode !== 'nexar-hf' ||
+      packet.model_source !== 'badas3-webgpu' || packet.checkpoint_sha256 !== BADAS_CHECKPOINT_SHA256 || !record(packet.crew) ||
+      packet.crew.protocol !== 'frob.kitchen.crew/1' || packet.crew.window_frames !== CLIP_FRAMES ||
+      packet.crew.fps !== 8) {
+    throw new Error('The kitchen requires the trained BADAS 3.0 checkpoint and per-robot cameras.');
+  }
+}
 
 /** Consume whole mechanics ticks. A pending exposure owns its physical pose until the camera reads it. */
 export function fixedMechanicsSteps(elapsedS: number, stepS: number, untilExposureS = Infinity) {
@@ -17,7 +29,7 @@ export function fixedMechanicsSteps(elapsedS: number, stepS: number, untilExposu
   };
 }
 
-export type WorkerMode = 'nexar-hf' | 'synthetic';
+export type WorkerMode = 'webgpu' | 'nexar-hf' | 'synthetic';
 export interface CameraExposure {
   tick: number;
   timeS: number;
@@ -37,7 +49,7 @@ interface CameraFrame {
   sensor_speed_mps?: number;
 }
 
-/** Encode the captured RGB view for the camera socket, including on browsers predating toBase64(). */
+/** Encode the captured RGB view for the checkpoint worker and exposure recorder. */
 export function encodeCameraRgb(rgb: Uint8Array): string {
   if (typeof rgb.toBase64 === 'function') return rgb.toBase64();
   let bytes = '';
@@ -90,7 +102,7 @@ export function badasControlAt(p: WmPrediction, nowS: number) {
 
 export function cameraCommand(p: WmPrediction | null, nowS: number): WmStepInput {
   const sample = p && badasControlAt(p, nowS);
-  if (p?.model_source === 'badas3-mps' && !sample) p = null;
+  if (p && isTrainedBadasSource(p.model_source) && !sample) p = null;
   return {
     collision_risk: p?.collision_risk ?? 0, steering_rad: sample?.steering_rad ?? p?.steering_rad ?? 0,
     accel_mps2: sample?.accel_mps2 ?? p?.accel_mps2 ?? 0,
@@ -104,6 +116,7 @@ export interface CameraPrediction extends WmPrediction {
   generation: number;
   capture_time_s: number;
   exposure_tick?: number;
+  clip_blake3?: string;
   latent_channels: number;
   mode_probabilities: number[];
 }
@@ -198,9 +211,11 @@ export class WeightedCamera {
     const {collision_risk, steering_rad, speed_mps, accel_mps2, latency_ms, latent_norm, latent_delta, capture_time_s} = p;
     const summary = p.latent_summary;
     const groups = p.latent_groups;
-    const weighted = mode === 'nexar-hf';
-    const source = weighted ? 'badas3-mps' : 'synthetic';
-    if (p.model_source !== source || capture_time_s !== (last?.timeS ?? (seq - 1) * FRAME_PERIOD_S) ||
+    const weighted = mode !== 'synthetic';
+    const source = p.model_source;
+    if (typeof source !== 'string' || (weighted ? !isTrainedBadasSource(source) : source !== 'synthetic') ||
+        (mode === 'webgpu' && (source !== 'badas3-webgpu' || last?.speedMps === undefined)) ||
+        capture_time_s !== (last?.timeS ?? (seq - 1) * FRAME_PERIOD_S) ||
         !finite(collision_risk) || collision_risk < 0 || collision_risk > 1 ||
         !finite(steering_rad) || !finite(speed_mps) || !finite(accel_mps2) || !finite(latency_ms) || latency_ms < 0 ||
         !finite(latent_norm) || !finite(latent_delta) || latent_norm < 0 || latent_delta < 0 ||
@@ -241,6 +256,7 @@ export class WeightedCamera {
     this.latest = {
       robot_id: this.robot, generation: this.generation, frame_seq: seq, capture_time_s,
       ...(last && {exposure_tick: last.tick}),
+      ...(crew && {clip_blake3: p.clip_blake3 as string}),
       model_source: source, collision_risk, risk_logit: riskLogit, steering_rad, speed_mps, accel_mps2,
       ...(weighted && {speed_source: p.speed_source as 'sensor' | 'head', control_plan: p.control_plan as BadasControl[]}),
       latency_ms, window_fill: CLIP_FRAMES, window_capacity: CLIP_FRAMES,

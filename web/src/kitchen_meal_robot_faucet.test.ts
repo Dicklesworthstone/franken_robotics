@@ -6,7 +6,11 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
+import * as twin from "../static/kitchen/twin/frob_kitchen_twin.js";
+import * as cold from "../static/kitchen/twin/frob_kitchen_cold.js";
+import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
@@ -17,8 +21,10 @@ import {
   type MealWorker,
   minestroneIngredients,
 } from "./kitchen/meal_service";
-import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import type { SoupAdditionReceipt } from "./kitchen/meal_soup_additions";
+import { MealWorkcell } from "./kitchen/meal_workcell";
+import { SpatialContactWorld, poseFromThreeMatrix } from "./kitchen/spatial_contacts";
 
 const dir = new URL("../static/kitchen/", import.meta.url);
 const file = (p: string) => Bun.file(new URL(p, dir));
@@ -445,3 +451,165 @@ for (const condition of ["open", "guarded", "covered", "off-axis"] as const) {
     expect(batch.history.some((h) => h.worker === robot.id && h.id === "soup-water")).toBe(true);
   }, 110000);
 }
+
+test("G1 soup-water withdrawal clears captured P50 upper_arm_L contact so P95 chef-line seats vegetables at 30 Hz and 32 Hz", async () => {
+  const name = "G1 soup-water withdrawal clears captured P50 upper_arm_L contact so P95 chef-line seats vegetables at 30 Hz and 32 Hz";
+  if (process.env.FROB_G1_RANGE_CLEAR_TEST !== "1") {
+    await runBun(process.execPath, ["test", "-t", name, import.meta.path], {
+      env: { ...process.env, FROB_G1_RANGE_CLEAR_TEST: "1" }, timeout: 240000,
+    });
+    return;
+  }
+  await MeshoptDecoder.ready;
+  addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  expect(await initKitchenWasm()).toBeTruthy();
+  engine.initSync({ module: await file("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+  twin.initSync({ module: await file("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
+  cold.initSync({ module: await file("twin/frob_kitchen_cold_bg.wasm").arrayBuffer() });
+  const lab = withColdChain(withRangeBurners(measureKitchenLab(engine), twin), cold);
+  const rigs = parseStaffManifest(await file("staff/staff_rig_manifest.json").json());
+  const { installEquipmentContacts } = await import(new URL("equipment.mjs", dir).href);
+  const modelBytes = await file("assets/commissary_catering_3200.glb").arrayBuffer();
+  const hardwareBytes = await file("fixtures/equipment_contacts.glb").arrayBuffer();
+  const prepPose = { x: 14.026553359838834, y: 8.454727438123458, yaw: 3.050195849331142 };
+  const lineStart = { x: 1.52, y: 13.048, yaw: Math.PI / 2 };
+
+  for (const hz of [30, 32] as const) {
+    const dt = 1 / hz;
+    const kitchen = (await loader.parseAsync(modelBytes.slice(0), "")).scene;
+    const hardware = (await loader.parseAsync(hardwareBytes.slice(0), "")).scene;
+    installEquipmentContacts(kitchen, manifest, hardware);
+    const scene = new Scene();
+    scene.add(kitchen);
+    const movers = createKitchenMovers(kitchen, manifest);
+    scene.add(movers.rack);
+    const shell = manifest.room_shell;
+    const equipment = addRichKitchenProps(scene, shell.width_m, shell.depth_m, shell.ceiling_height_m);
+    const contacts = new ServiceContacts(kitchen, movers, equipment, manifest.fixtures);
+    const cadFleet = new KitchenCadFleet();
+    scene.add(cadFleet.group);
+    const controller = new CommissaryFleetController(room, "service");
+    const props = await MealProps.load(stations, (id) => model(`meal/${id}.glb`));
+    const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest }, stations, rigs, lab, props);
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+    for (const id of ["board-setup", "produce", "base", "dry", "water", "wash", "board", "beans", "knife", "pasta-in"] as const) {
+      batch.completed.add(id);
+    }
+    batch.history.push({ id: "knife", worker: "chef-line", atS: 100 });
+    batch.lots.produce.at = "board";
+    batch.lots.produce.holder = null;
+    batch.lots.beans.at = "soup";
+    batch.lots.beans.holder = null;
+    batch.lots["dry-pasta"].at = "pasta";
+    batch.lots["dry-pasta"].holder = null;
+
+    cell.start("hybrid", "minestrone", batch);
+    const internal = cell as unknown as {
+      crew: import("./kitchen/kitchen_staff").KitchenStaffCrew;
+      waiting: Map<string, [number, number]>;
+      commandSeq: number;
+    };
+    const g1 = controller.robots.find((r) => r.id === "g1-01")!;
+    g1.pose.t = [13.751, 7.583, 0];
+    g1.yaw_rad = 0;
+    g1.pose.q = [0, 0, 0, 1];
+    internal.crew.release("chef-line");
+    internal.crew.dispatch({
+      staff_id: "chef-line", preset: "p95", seq: ++internal.commandSeq,
+      at: lineStart, goal: lineStart, activity: "walk",
+    });
+    internal.waiting.set("chef-line", [lineStart.x, lineStart.y]);
+
+    const neutral = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 };
+    let packet = controller.snapshot();
+    let contactWitness: { g1Link?: string; prepLink?: string; gapM: number; g1At: [number, number] } | null = null;
+    let negativeBlocked = false;
+    let loadVegWorker: string | null = null;
+
+    for (let tick = 0; tick < Math.ceil(135 * hz); tick++) {
+      if (!batch.completed.has("soup-water")) {
+        internal.crew.release("chef-prep");
+        internal.crew.dispatch({
+          staff_id: "chef-prep", preset: "p50", seq: ++internal.commandSeq,
+          at: prepPose, goal: prepPose, activity: "walk",
+        });
+        internal.waiting.set("chef-prep", [prepPose.x, prepPose.y]);
+      }
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, neutral);
+      cell.afterStep(packet);
+
+      const lv = [...batch.assignments.values()].find((a) => a.id === "load-veg");
+      if (lv && !loadVegWorker) loadVegWorker = lv.worker;
+      const g1Res = contacts.last?.agents.get("g1-01");
+      const g1Hit = g1Res?.contacts.find((c) => c.a.agent === "chef-prep" || c.b.agent === "chef-prep");
+      if (g1Hit && !contactWitness) {
+        const g1End = g1Hit.a.agent === "g1-01" ? g1Hit.a : g1Hit.b;
+        const prepEnd = g1Hit.a.agent === "chef-prep" ? g1Hit.a : g1Hit.b;
+        const g1Now = packet.robots.find((r) => r.id === "g1-01")!.pose_blender_m;
+        contactWitness = { g1Link: g1End.link, prepLink: prepEnd.link, gapM: g1Hit.gap_m, g1At: [g1Now.x, g1Now.y] };
+
+        // Same-pose negative control (non-mutating): relaxing G1's arm toward gait in place
+        // without stepping back stays obstructed by chef-prep/upper_arm_L with solid collisions.
+        const g1Commit = contacts.world.committedPose("g1-01")!;
+        const prepCommit = contacts.world.committedPose("chef-prep")!;
+        const handFrom = g1Commit.links["right.hand"]!;
+        const armPose = prepCommit.links["upper_arm_L"]!;
+        const handSolids = contacts.world.agentSolids("g1-01").filter((s) => s.link === "right.hand").map((s) => s.solid);
+        const armSolids = contacts.world.agentSolids("chef-prep").filter((s) => s.link === "upper_arm_L").map((s) => s.solid);
+        const saved = cadFleet.saveWorkGrip("g1-01");
+        cadFleet.sync(packet.robots, packet.focal_robot, null, false);
+        cadFleet.group.updateMatrixWorld(true);
+        const handNode = cadFleet.visuals.get("g1-01")!.posed.find((p) => p.link.name === "right.hand")!.node;
+        const negWorld = new SpatialContactWorld({ skin_m: contacts.world.skin, slideIterations: 0 });
+        negWorld.registerAgent({ id: "g1-01", kind: "robot", links: [{ id: "right.hand", shapes: handSolids }] });
+        negWorld.registerAgent({ id: "chef-prep", kind: "human", links: [{ id: "upper_arm_L", shapes: armSolids }] });
+        negWorld.setAgentPose("g1-01", g1Commit.root, { "right.hand": handFrom });
+        negWorld.setAgentPose("chef-prep", prepCommit.root, { upper_arm_L: armPose });
+        let curHand = handFrom;
+        let sawZero = false;
+        let sawPair = false;
+        for (let step = 0; step < 6; step++) {
+          cadFleet.setWorkTarget("g1-01", null, 0.024, dt, undefined, { returnToGait: true });
+          cadFleet.group.updateMatrixWorld(true);
+          const handTo = poseFromThreeMatrix(handNode.matrixWorld);
+          const neg = negWorld.resolve([
+            { id: "g1-01", root: { from: g1Commit.root, to: g1Commit.root }, links: { "right.hand": { from: curHand, to: handTo } } },
+            { id: "chef-prep", root: { from: prepCommit.root, to: prepCommit.root }, links: { upper_arm_L: { from: armPose, to: armPose } } },
+          ]);
+          const negRes = neg.agents.get("g1-01")!;
+          curHand = negRes.links["right.hand"]!;
+          const pairHit = neg.contacts.some((c) =>
+            (c.a.agent === "g1-01" && c.a.link === "right.hand" && c.b.agent === "chef-prep" && c.b.link === "upper_arm_L") ||
+            (c.b.agent === "g1-01" && c.b.link === "right.hand" && c.a.agent === "chef-prep" && c.a.link === "upper_arm_L"),
+          );
+          if (pairHit) sawPair = true;
+          if (pairHit && negRes.fraction < 0.01) { sawZero = true; break; }
+        }
+        if (saved) cadFleet.restoreWorkGrip("g1-01", saved, 0, saved);
+        cadFleet.sync(packet.robots, packet.focal_robot, null, false);
+        cadFleet.group.updateMatrixWorld(true);
+        negativeBlocked = sawPair && sawZero;
+      }
+      if (batch.completed.has("load-veg")) break;
+    }
+
+    const g1EndPose = packet.robots.find((r) => r.id === "g1-01")!.pose_blender_m;
+    expect(batch.completed.has("soup-water")).toBe(true);
+    expect(batch.firstWater.receivedKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 6);
+    expect(batch.soup.waterKg + batch.soup.evaporatedKg).toBeGreaterThanOrEqual(minestroneIngredients.firstWaterKg - 1e-6);
+    expect(contactWitness).not.toBeNull();
+    expect(contactWitness!.g1Link).toBe("right.hand");
+    expect(contactWitness!.prepLink).toBe("upper_arm_L");
+    expect(contactWitness!.gapM).toBeLessThan(0.002);
+    expect(negativeBlocked).toBe(true);
+    expect(Math.hypot(g1EndPose.x - contactWitness!.g1At[0], g1EndPose.y - contactWitness!.g1At[1])).toBeGreaterThan(0.75);
+    expect(contacts.world.gapsBetween({ agent: "g1-01" }, { agent: "chef-prep" }, 0.30)).toHaveLength(0);
+    expect(loadVegWorker).toBe("chef-line");
+    expect(batch.completed.has("load-veg")).toBe(true);
+    expect(batch.vegetablesInSoupKg).toBeCloseTo(batch.vegetableLoadKg, 6);
+    expect(batch.spilledVegetablesKg).toBe(0);
+    expect(batch.humanWorkS).toBeGreaterThan(0);
+    expect(batch.robotWorkS).toBeGreaterThan(0);
+  }
+}, 240000);

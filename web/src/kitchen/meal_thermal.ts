@@ -22,6 +22,8 @@ export interface KitchenMeasurements {
   carrotPieces: number;
   cutReceipt: string;
   range?: Readonly<Record<KettleSize, RangeHead>>;
+  /** A shift scenario's multiple of the off-range vessels' lumped heat-loss coefficient (`withRangeBurners`). */
+  potLossScale?: number;
   createApplianceTwin?(): KitchenTwinHandle;
   /** The cold chain's FrankenSim twins (`apps/kitchen_cold_wasm`) for one service shift, its rooms stocked at the
    * shift's time of day [s]. */
@@ -138,21 +140,34 @@ export function withColdChain(measured: KitchenMeasurements, bindings: ColdTwinB
   return { ...measured, createColdTwin: (timeOfDayS) => new bindings.ColdTwin(true, timeOfDayS, Number.POSITIVE_INFINITY) };
 }
 
+/**
+ * A shift scenario's pot heat (`shift_factors.ts`, the headless runner's `--factors`), as multiples of the published
+ * values: the range burners' full input, and the vessels' heat loss (the range pots' surface emissivity, which sets the
+ * native hob plant's radiant loss, and the off-range vessels' lumped 5.5 W/K). Omitted, each is 1.
+ */
+export interface PotHeatScenario {
+  burnerPowerScale?: number;
+  heatLossScale?: number;
+}
+
 /** Diameter and lid-seat height from FrankenSim's published 20 qt soup pot and 8 qt pasta pot. */
-export function withRangeBurners(measured: KitchenMeasurements, bindings: KitchenTwinBindings): KitchenMeasurements {
+export function withRangeBurners(measured: KitchenMeasurements, bindings: KitchenTwinBindings,
+  scenario: PotHeatScenario = {}): KitchenMeasurements {
+  const power = scenario.burnerPowerScale ?? 1, loss = scenario.heatLossScale ?? 1;
+  if (!(power > 0 && power <= 4 && loss > 0 && loss <= 3)) throw new RangeError("Pot heat scenario outside (0, 4] power, (0, 3] loss");
   const twin = new bindings.KitchenTwin();
   function head(fixtureId: string, diameterM: number, heightM: number): RangeHead {
     const fixture = assembly.fixtures.find(f => f.fixture_id === fixtureId)!;
-    const fullInputW = rangeBurnerInputW(fixture);
+    const fullInputW = rangeBurnerInputW(fixture) * power;
     const roomK = assembly.ambient.t_amb_k, pressurePa = measured.pressurePa;
     // The assembly names no standing pilot input. Stainless emissivity is the source grade's 0.3.
     const index = twin.add_burner(fullInputW, 0, diameterM, roomK, pressurePa);
-    const shape = { diameterM, heightM, emissivity: 0.3 };
+    const shape = { diameterM, heightM, emissivity: 0.3 * loss };
     return { fullInputW, step: (pot, knob, dt) =>
       stepPot(twin, knob === undefined ? undefined : index, knob ?? 0, dt, pot, shape, roomK - 273.15, pressurePa) };
   }
   try {
-    return { ...measured, createApplianceTwin: () => new bindings.KitchenTwin(),
+    return { ...measured, ...(loss === 1 ? {} : { potLossScale: loss }), createApplianceTwin: () => new bindings.KitchenTwin(),
       range: { "20qt": head("range-6b-1", 0.31, 0.259), "8qt": head("range-6b-2", 0.24, 0.179) } };
   } catch (error) {
     twin.free();
@@ -186,6 +201,10 @@ export class Stockpot {
 
   get contentsKg() {
     return this.foodKg + this.waterKg;
+  }
+  /** Lumped heat-loss coefficient of a vessel off the range [W/K]. */
+  private get lossWK() {
+    return 5.5 * (this.lab.potLossScale ?? 1);
   }
   private get capacity() {
     return this.steelKg * 500 + this.foodKg * 3600 + this.waterKg * waterHeatJkgK;
@@ -259,7 +278,7 @@ export class Stockpot {
     if (this.contentsKg === 0) {
       // An empty kettle's steel still exchanges heat with the room.
       if (this.steelKg > 0) {
-        this.temperatureC += (ambientC - this.temperatureC) * -Math.expm1(-5.5 * dt / this.capacity);
+        this.temperatureC += (ambientC - this.temperatureC) * -Math.expm1(-this.lossWK * dt / this.capacity);
       }
       return;
     }
@@ -279,7 +298,7 @@ export class Stockpot {
       : 66;
     // Commercial gas ring rated 10 kW as in the source stove. A cook turns it down at the target.
     const full = setting === "pass" ? shelf!.limitW : this.lab.gasRingW * this.lab.gasEfficiency;
-    const lossW = 5.5 * (this.temperatureC - ambientC);
+    const lossW = this.lossWK * (this.temperatureC - ambientC);
     const powerW = setting === "off" || setting === "carried"
       ? 0
       : Math.min(full, Math.max(0, lossW + (target - this.temperatureC) * (setting === "pass" ? 18 : 230)));

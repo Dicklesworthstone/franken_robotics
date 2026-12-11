@@ -1,0 +1,72 @@
+/**
+ * Run a batch of headless meal shifts (web/src/kitchen_service_mechanics.ts), a few at a time, each under the machine
+ * envelope (scripts/lib/envelope.sh, E0, explicit wall limit), and keep every run's receipts in one directory:
+ * `<name>.jsonl` (the runner's lines), `<name>.stderr.log`, and `<name>.meta.json` (arguments, start and end wall
+ * times, exit status, commit and runner blob). A run whose `.meta.json` exists is not run again, so a batch stopped
+ * part way resumes where it stopped.
+ *
+ *   bun tools/kitchen_demo/shift_batch.ts --jobs jobs.json --out DIR [--parallel 3] [--wall-s 3600] [--cores 2] [--mem-gib 5]
+ *
+ * `jobs.json`: `[{ "name": "labour-low-hybrid", "args": ["--mode", "hybrid", ...] }, ...]`. Never deletes files.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+const { values } = parseArgs({
+  options: {
+    jobs: { type: "string" },
+    out: { type: "string" },
+    parallel: { type: "string", default: "3" },
+    "wall-s": { type: "string", default: "3600" },
+    cores: { type: "string", default: "2" },
+    "mem-gib": { type: "string", default: "5" },
+  },
+});
+if (!values.jobs || !values.out) {
+  console.error("usage: bun tools/kitchen_demo/shift_batch.ts --jobs jobs.json --out DIR [--parallel N] [--wall-s S] [--cores C] [--mem-gib G]");
+  process.exit(2);
+}
+const parallel = Number(values.parallel), wallS = Number(values["wall-s"]);
+if (!(Number.isInteger(parallel) && parallel >= 1 && parallel <= 4)) throw new Error("--parallel is 1 to 4");
+if (!(wallS > 0 && wallS <= 3600)) throw new Error("--wall-s is at most the E0 hour");
+const repo = resolve(import.meta.dir, "../..");
+const jobs: { name: string; args: string[] }[] = await Bun.file(values.jobs).json();
+const names = new Set<string>();
+for (const job of jobs) {
+  if (!/^[A-Za-z0-9._-]+$/.test(job.name) || names.has(job.name)) throw new Error(`bad or repeated job name ${job.name}`);
+  if (!Array.isArray(job.args) || job.args.some((a) => typeof a !== "string")) throw new Error(`job ${job.name}: args must be strings`);
+  names.add(job.name);
+}
+const out = resolve(values.out);
+mkdirSync(out, { recursive: true });
+const git = (...args: string[]) => spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" }).stdout.trim();
+const commit = git("rev-parse", "HEAD"), blob = git("hash-object", "web/src/kitchen_service_mechanics.ts");
+const pending = jobs.filter((job) => !existsSync(join(out, job.name + ".meta.json")));
+console.log(`${jobs.length} runs, ${jobs.length - pending.length} already done, ${parallel} at a time, wall limit ${wallS} s each`);
+
+function run(job: { name: string; args: string[] }): Promise<void> {
+  return new Promise((done) => {
+    const log = openSync(join(out, job.name + ".jsonl"), "w"), err = openSync(join(out, job.name + ".stderr.log"), "w");
+    const started = new Date(), t0 = performance.now();
+    const child = spawn("sh", [join(repo, "scripts/lib/envelope.sh"), "run", "--class", "E0", "--cores", values.cores!,
+      "--mem-gib", values["mem-gib"]!, "--wall-s", String(wallS), "--", "bun", join(repo, "web/src/kitchen_service_mechanics.ts"),
+      ...job.args], { stdio: ["ignore", log, err] });
+    child.on("close", (code, signal) => {
+      closeSync(log);
+      closeSync(err);
+      const meta = { run: job.name, args: job.args, started: started.toISOString(), ended: new Date().toISOString(),
+        wallS: (performance.now() - t0) / 1000, exit: code, signal, commit, runnerBlob: blob };
+      writeFileSync(join(out, job.name + ".meta.json"), JSON.stringify(meta) + "\n");
+      console.log(`${meta.ended} ${job.name}: exit ${code}${signal ? " " + signal : ""} after ${meta.wallS.toFixed(0)} s`);
+      done();
+    });
+  });
+}
+
+const queue = [...pending];
+await Promise.all(Array.from({ length: Math.min(parallel, queue.length) }, async () => {
+  for (let job = queue.shift(); job; job = queue.shift()) await run(job);
+}));
+console.log("batch done");

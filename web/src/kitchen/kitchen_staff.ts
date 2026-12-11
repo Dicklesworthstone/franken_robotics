@@ -84,6 +84,13 @@ export const HEAVY_DUAL_HAND_THRESHOLD_KG = 5.0;
 export const MAX_JOINT_OMEGA_RAD_S = 8.0;
 /** fs-mbd `kitchen_human_motion` scenarios walk staff at 0.95 to 1.1 m/s. */
 export const DEFAULT_MAX_WALK_SPEED_M_S = 1.05;
+/** The walk speed a dispatch that names none uses [m/s]: the default, unless a shift scenario sets another
+ * (`shift_factors.ts`, the headless runner's `--factors`). */
+let scenarioWalkSpeedMps = DEFAULT_MAX_WALK_SPEED_M_S;
+export function setScenarioWalkSpeed(mps: number = DEFAULT_MAX_WALK_SPEED_M_S) {
+  if (!Number.isFinite(mps) || mps <= 0 || mps > 2) throw new RangeError(`staff walk speed ${mps} m/s is outside (0, 2]`);
+  scenarioWalkSpeedMps = mps;
+}
 const WALK_TURN_RATE_RAD_S = 4.0;
 const ARRIVE_TURN_RATE_RAD_S = 3.0;
 const STOP_RADIUS_M = 0.025;
@@ -2264,7 +2271,7 @@ export class KitchenStaffCrew {
   private locomote(m: Member, dt: number): {plan: Plan; waypoints: {x: number; y: number}[]} {
     const r = m.state.root;
     const waypoints = [...m.waypoints];
-    const vmax = m.dispatch.max_walk_speed_m_s ?? DEFAULT_MAX_WALK_SPEED_M_S;
+    const vmax = m.dispatch.max_walk_speed_m_s ?? scenarioWalkSpeedMps;
     const facing = m.dispatch.walk_facing_rad;
     const gaitSpeed = m.dispatch.activity === 'carry' ? Math.max(0.78 * vmax, 0.45) : vmax;
     const maxSpeed = facing === undefined ? gaitSpeed : Math.min(gaitSpeed, STAFF_FACING_WALK_MAX_SPEED_M_S);

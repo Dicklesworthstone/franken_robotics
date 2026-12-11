@@ -511,7 +511,7 @@ export class KitchenMealService {
   private portionCount = { soup: 0, pasta: 0 };
   readonly side: LemonBroccoliSide;
   readonly cutting: ReturnType<KitchenMeasurements["createCarrotCutting"]>;
-  private readonly jobs: readonly JobSpec[];
+  private jobs: readonly JobSpec[];
   elapsedS = 0;
   // Worker-seconds on assigned jobs, including travel and blocked time.
   humanWorkS = 0;
@@ -631,8 +631,26 @@ export class KitchenMealService {
   private spec(id: JobId): JobSpec {
     return this.jobs.find((j) => j.id === id)!;
   }
+  /**
+   * Scale the scenario labour seconds before the shift starts: every job's by `multiplier`, and each job named in
+   * `perJob` by its own multiple as well (`shift_factors.ts`, the headless runner's `--factors`). 1 leaves them as
+   * written; the page never calls this.
+   */
+  scaleLabour(multiplier: number, perJob: Readonly<Record<string, number>> = {}) {
+    if (this.elapsedS > 0 || this.history.length) throw new Error("Scale labour before the shift starts");
+    for (const [id, m] of [["all", multiplier], ...Object.entries(perJob)] as const) {
+      if (!(m > 0 && Number.isFinite(m))) throw new RangeError(`labour multiple for ${id} must be positive, not ${m}`);
+    }
+    for (const id of Object.keys(perJob)) if (!this.jobs.some((j) => j.id === id)) throw new Error(`no job ${id} on this menu`);
+    if (multiplier === 1 && Object.values(perJob).every((m) => m === 1)) return;
+    this.jobs = this.jobs.map((j) => ({ ...j, seconds: j.seconds * multiplier * (perJob[j.id] ?? 1) }));
+  }
   label(id: JobId) {
     return this.spec(id).label;
+  }
+  /** A job's labour seconds as this shift runs it (scaled by `scaleLabour`). */
+  jobSeconds(id: JobId) {
+    return this.spec(id).seconds;
   }
   cargo(id: JobId) {
     return this.spec(id).cargo;

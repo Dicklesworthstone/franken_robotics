@@ -237,6 +237,8 @@ export class MealProps {
   readonly root=new Group();
   readonly produceBaseShape:number;
   readonly cargo=new Map<CargoId,Object3D>();
+  /** A shift scenario's multiple of the nominal pan and tray tares in `loadFor` (`shift_factors.ts`); 1 as written. */
+  tareScale=1;
   private readonly carrySizes=new Map<CargoId,[number,number,number]>();
   readonly tools:MealToolsWork;
   readonly vegetablePour:VegetablePour;
@@ -864,13 +866,13 @@ export class MealProps {
     if(finishing?.held&&finishing.worker===owner){
       const steel=finishing.source;
       const size=new Box3().setFromObject(steel).getSize(new Vector3());
-      return {kg:batch.soup.contentsKg+0.82,centre:steel.localToWorld(new Vector3(0,0.045,0)),size_m:[size.z,size.x,size.y]};
+      return {kg:batch.soup.contentsKg+0.82*this.tareScale,centre:steel.localToWorld(new Vector3(0,0.045,0)),size_m:[size.z,size.x,size.y]};
     }
     const accessory=this.pastaPour.loadFor(owner)??this.pastaDrain.loadFor(owner)??this.soupAdditions.loadFor(owner)??this.soupTransfer.loadFor(owner)??this.broccoliFinish.loadFor(owner);if(accessory)return accessory;
     for(const [id,mesh] of this.cargo)if(batch.lots[id].holder===owner){
       if(id==="produce")return this.produceLoad(batch.lots.produce.kg,this.diced.visible);
       // Nominal tare of the stainless hotel pan or small ingredient tray in kg.
-      const tare=id.endsWith("pan")||id==="broccoli-stock"?0.82:0.28;
+      const tare=(id.endsWith("pan")||id==="broccoli-stock"?0.82:0.28)*this.tareScale;
       const packaging=id==="dry-pasta"?this.pastaPour.bottleTareKg+(this.pastaPour.detached?0:this.pastaPour.cartonTareKg):0;
       const centre=mesh.localToWorld(new Vector3(0,id.endsWith("pan")?0.054:0.045,0));
       return {kg:batch.lots[id].kg+tare+packaging,centre,size_m:this.carrySizes.get(id)};

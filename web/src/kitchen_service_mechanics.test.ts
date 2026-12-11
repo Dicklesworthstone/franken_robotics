@@ -51,6 +51,52 @@ test("recording a planar shift leaves its receipt unchanged and repeats its dige
   expect(strip(recorded.stdout)).toEqual(strip(plain.stdout));
 }, 900_000);
 
+const factorFile = new URL("./kitchen/shift_factors.json", import.meta.url).pathname;
+
+test("factor brackets: nominal factors leave the receipt unchanged, a seed repeats exactly, and seeds differ", () => {
+  const args = ["--seconds", "5", "--interval", "5", "--record"];
+  const plain = runner(...args), nominal = runner(...args, "--factors", factorFile);
+  const seeded = runner(...args, "--factors", factorFile, "--seed", "3"), again = runner(...args, "--factors", factorFile, "--seed", "3");
+  const other = runner(...args, "--factors", factorFile, "--seed", "4");
+  for (const run of [plain, nominal, seeded, again, other]) expect(run.status).toBe(0);
+  // Every factor at its nominal value is the shift as written: the same lines, digest included, plus the factors.
+  const { factors, ...rest } = JSON.parse(exact(nominal.lines.at(-1)!));
+  expect(JSON.stringify(rest)).toBe(exact(plain.lines.at(-1)!));
+  expect(exact(nominal.stdout.slice(0, nominal.stdout.lastIndexOf(nominal.lines.at(-1)!)))).toBe(
+    exact(plain.stdout.slice(0, plain.stdout.lastIndexOf(plain.lines.at(-1)!))));
+  expect(Object.values(factors.how).every((h) => h === "nominal")).toBe(true);
+  expect(factors.inactive).toEqual([]);
+  expect(seeded.final.factors.seed).toBe(3);
+  expect(Object.values(seeded.final.factors.how).every((h) => h === "drawn")).toBe(true);
+  expect(again.final.factors).toEqual(seeded.final.factors);
+  expect(again.final.digest).toBe(seeded.final.digest);
+  expect(exact(again.stdout)).toBe(exact(seeded.stdout));
+  expect(other.final.factors.values).not.toEqual(seeded.final.factors.values);
+  expect(other.final.digest).not.toBe(seeded.final.digest);
+  expect(seeded.final.digest).not.toBe(plain.final.digest);
+  // A planar run draws the world-only reading delay but has nothing for it to act on, and says so.
+  if (seeded.final.factors.values["read-delay"] !== 0) expect(seeded.final.factors.inactive).toEqual(["read-delay"]);
+  // Pinned bracket ends: labour at its high end lengthens every job's labour, recorded as pinned.
+  const pinned = runner(...args, "--factors", factorFile, "--at", "labour=high", "--at", "step-rate=32");
+  expect(pinned.status).toBe(0);
+  expect(pinned.final.factors.values).toMatchObject({ labour: 1.5, "step-rate": 32, tare: 1 });
+  expect(pinned.final.mechanicsStepS).toBe(1 / 32);
+  expect(pinned.final.ticks).toBe(160);
+}, 900_000);
+
+test("the runner refuses malformed factor files and factor flags without a file", () => {
+  const dir = process.env.TMPDIR ?? "/tmp", bad = `${dir}/frob-bad-factors-${process.pid}.json`;
+  Bun.write(bad, JSON.stringify({ schema: "frob.shift-factors/1", factors: [{ id: "humidity", low: 0, high: 1, nominal: 0,
+    provenance: "assumed", source: "not a factor of this shift" }] }));
+  for (const [args, why] of [[["--factors", bad], /unknown factor "humidity"/], [["--seed", "3"], /need a --factors file/],
+    [["--factors", factorFile, "--at", "labour=9"], /outside \[0.75, 1.5\]/],
+    [["--factors", factorFile, "--seed", "-2"], /--seed/]] as const) {
+    const run = runner(...args, "--seconds", "1");
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toMatch(why);
+  }
+}, 300_000);
+
 test("the runner refuses physics and delay flags it cannot honour", () => {
   for (const args of [["--physics", "rigid"], ["--read-delay", "2"], ["--physics", "world", "--read-delay", "1.5"],
     ["--physics", "world", "--read-delay", "-1"], ["--stall-s", "0"]]) {

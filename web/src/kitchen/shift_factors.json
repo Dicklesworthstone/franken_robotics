@@ -1,0 +1,86 @@
+{
+  "schema": "frob.shift-factors/1",
+  "factors": [
+    {
+      "id": "labour",
+      "low": 0.75,
+      "high": 1.5,
+      "nominal": 1,
+      "provenance": "assumed",
+      "source": "meal_service.ts job table: labour times are scenario assumptions in active seconds; bracket -25%/+50%"
+    },
+    {
+      "id": "tare",
+      "low": 0.8,
+      "high": 1.25,
+      "nominal": 1,
+      "provenance": "assumed",
+      "source": "meal_props.ts loadFor: nominal 0.82 kg hotel pan and 0.28 kg ingredient tray; bracket -20%/+25%"
+    },
+    {
+      "id": "cook-walk-speed",
+      "low": 0.95,
+      "high": 1.1,
+      "nominal": 1.05,
+      "provenance": "generic",
+      "source": "kitchen_staff.ts DEFAULT_MAX_WALK_SPEED_M_S; fs-mbd kitchen_human_motion scenarios walk staff at 0.95 to 1.1 m/s"
+    },
+    {
+      "id": "robot-speed-cap",
+      "low": 0.8,
+      "high": 1.2,
+      "nominal": 1,
+      "provenance": "assumed",
+      "source": "frankensim_physics.ts ARCHETYPE_CATALOG max_speed_mps (figure cards); bracket +-20%"
+    },
+    {
+      "id": "read-delay",
+      "low": 0,
+      "high": 3,
+      "nominal": 0,
+      "provenance": "generic",
+      "source": "world_worker_fleet.ts MAX_IN_FLIGHT 3: the page's world worker reads the world up to three ticks late; world physics only"
+    },
+    {
+      "id": "start-jitter",
+      "low": 0,
+      "high": 0.05,
+      "nominal": 0,
+      "provenance": "assumed",
+      "source": "robots' start poses from the commissary waypoints, moved by up to 5 cm in x and y"
+    },
+    {
+      "id": "burner-power",
+      "low": 0.85,
+      "high": 1.15,
+      "nominal": 1,
+      "provenance": "published-anchor",
+      "source": "appliance_twin.ts rangeBurnerInputW: the assembly's rated range-burner input; bracket +-15%"
+    },
+    {
+      "id": "pot-heat-loss",
+      "low": 0.7,
+      "high": 1.4,
+      "nominal": 1,
+      "provenance": "assumed",
+      "source": "meal_thermal.ts: range-pot emissivity 0.3 and off-range lumped 5.5 W/K (README: estimated vessel heat losses are scenario parameters); bracket -30%/+40%"
+    },
+    {
+      "id": "step-rate",
+      "low": 30,
+      "high": 32,
+      "nominal": 30,
+      "values": [30, 32],
+      "provenance": "generic",
+      "source": "kitchen_service_mechanics.ts fixed 1/30 s step; frob-m9qxm recorded the same scenario at 1/30 s and 1/32 s"
+    },
+    {
+      "id": "start-offset",
+      "low": 0,
+      "high": 29,
+      "nominal": 0,
+      "provenance": "generic",
+      "source": "kitchen_service_mechanics.ts: the one-second cooking and report cadence starts on tick 0; offset by up to one second"
+    }
+  ]
+}

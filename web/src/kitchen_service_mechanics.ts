@@ -23,6 +23,8 @@ import { WorldFleet, type FixtureTwinAsset } from "./kitchen/world_fleet";
 import { worldRobotModels } from "./kitchen/world_models";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
 import { DelayedWorldPhysics, outsideScalers, progressKey, ShiftDigest, WorldShiftRecorder } from "./kitchen/shift_record";
+import { factorValue, labourMultiples, parseFactorFile, parsePins, resolveFactors, scaleRobotSpeedCaps, startJitter } from "./kitchen/shift_factors";
+import { setScenarioWalkSpeed } from "./kitchen/kitchen_staff";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const { values } = parseArgs({
@@ -44,15 +46,39 @@ const { values } = parseArgs({
     record: { type: "boolean", default: false },
     // End the shift with a stall report when the meal has made no progress for this many seconds.
     "stall-s": { type: "string" },
+    // Factor brackets (`kitchen/shift_factors.ts`): each factor nominal, pinned by `--at id=low|high|nominal|<v>`,
+    // or drawn within its bracket from the stream keyed by (--seed, factor).
+    factors: { type: "string" },
+    seed: { type: "string" },
+    at: { type: "string", multiple: true },
   },
 });
 const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interval = Number(values.interval);
 assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && interval > 0);
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
 assert(values.physics === "planar" || values.physics === "world", "--physics is planar or world");
-const readDelay = Number(values["read-delay"]), stallS = values["stall-s"] === undefined ? Infinity : Number(values["stall-s"]);
+assert(values.factors || (values.seed === undefined && !values.at?.length), "--seed and --at need a --factors file");
+const seed = values.seed === undefined ? null : Number(values.seed);
+assert(seed === null || (Number.isSafeInteger(seed) && seed >= 0), "--seed is a whole number from 0");
+const factors = values.factors
+  ? resolveFactors(parseFactorFile(await Bun.file(values.factors).json()), seed, parsePins(values.at ?? []))
+  : undefined;
+// Factors with no effect on this run (a reading delay in planar physics).
+const inactiveFactors = factors && values.physics !== "world" && factorValue(factors, "read-delay", 0) !== 0 ? ["read-delay"] : [];
+assert(!(factors && Object.hasOwn(factors.values, "read-delay") && values["read-delay"] !== "0"),
+  "Give the reading delay by --read-delay or by the factor file, not both");
+const readDelay = factors && values.physics === "world" ? factorValue(factors, "read-delay", 0) : Number(values["read-delay"]);
+const stallS = values["stall-s"] === undefined ? Infinity : Number(values["stall-s"]);
 assert(Number.isInteger(readDelay) && readDelay >= 0 && readDelay <= 8, "--read-delay is a whole number of ticks, 0 to 8");
 assert(values.physics === "world" || readDelay === 0, "--read-delay applies to world physics");
+const stepRate = factors ? factorValue(factors, "step-rate", 30) : 30;
+const startOffset = factors ? factorValue(factors, "start-offset", 0) : 0;
+assert(stepRate === 30 || values.clock === "service", "A step-rate factor needs the service clock");
+assert(startOffset < stepRate, "The start offset must be under one second of ticks");
+if (factors) {
+  scaleRobotSpeedCaps(factorValue(factors, "robot-speed-cap", 1));
+  if (Object.hasOwn(factors.values, "cook-walk-speed")) setScenarioWalkSpeed(factors.values["cook-walk-speed"]);
+}
 assert(stallS > 0, "--stall-s must be positive");
 const recording = values.physics === "world" || values.record || values["stall-s"] !== undefined;
 assert(isMealCrew(values.mode));
@@ -87,7 +113,10 @@ const twin = await import(new URL("../static/kitchen/twin/frob_kitchen_twin.js",
 twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
 const cold = await import(new URL("../static/kitchen/twin/frob_kitchen_cold.js", import.meta.url).href);
 cold.initSync({ module: await read("twin/frob_kitchen_cold_bg.wasm").arrayBuffer() });
-const lab = withColdChain(withRangeBurners(measureKitchenLab(thermal), twin), cold), stations = mealStations(manifest.fixtures);
+const potHeat = factors
+  ? { burnerPowerScale: factorValue(factors, "burner-power", 1), heatLossScale: factorValue(factors, "pot-heat-loss", 1) }
+  : {};
+const lab = withColdChain(withRangeBurners(measureKitchenLab(thermal), twin, potHeat), cold), stations = mealStations(manifest.fixtures);
 const scene = new Scene();
 scene.add(model);
 const movers = createKitchenMovers(model, manifest);
@@ -120,10 +149,25 @@ const cell = new MealWorkcell(
   props,
 );
 const batch = new KitchenMealService(stations, lab, values.mode, values.menu, values.opening);
+if (factors) {
+  const labour = labourMultiples(factors);
+  batch.scaleLabour(labour.all, labour.perJob);
+  props.tareScale = factorValue(factors, "tare", 1);
+}
 cell.start(values.mode, values.menu, batch);
+// The rinse's full exposure: the wash job's labour seconds (90 s as written).
+const washS = batch.jobSeconds("wash");
+if (factors) {
+  // Each robot starts moved from its staging pose; its staging route still ends where it was.
+  const jitter = startJitter(seed ?? 0, factorValue(factors, "start-jitter", 0), controller.robots.map((r) => r.id));
+  for (const robot of controller.robots) {
+    const [dx, dy] = jitter.get(robot.id) ?? [0, 0];
+    if (dx || dy) robot.pose = { ...robot.pose, t: [robot.pose.t[0] + dx, robot.pose.t[1] + dy, robot.pose.t[2]] };
+  }
+}
 // A rendered camera interval is integrated in equal steps of at most 1/30 s.
 // Reproduce this clock without supplying an inferred steering command.
-const dt = values.clock === "camera" ? FRAME_PERIOD_S / Math.ceil(FRAME_PERIOD_S * 30) : 1 / 30,
+const dt = values.clock === "camera" ? FRAME_PERIOD_S / Math.ceil(FRAME_PERIOD_S * 30) : 1 / stepRate,
   input = {
     source: "idle",
     frame_seq: 0,
@@ -304,13 +348,14 @@ function recordTick(tick: number) {
   for (const f of cell.acceptedStaff) { d.text(f.staff_id); d.num(f.root.x); d.num(f.root.y); d.num(f.root.yaw); }
   const resolution = contacts.last;
   for (const [id, a] of resolution?.agents ?? []) { d.text(id); d.num(a.fraction); }
+  // Once for each resolution of the scene's contacts (a tick without one accepted no motion).
+  const fresh = resolution !== undefined && resolution !== null && resolution !== lastResolution;
+  lastResolution = resolution;
   if (!recorder || !worldFleet) return;
   for (const fall of recorder.observe(tick, batch.elapsedS, packet.robots, (id) => batch.assignments.get(id)?.id ?? null, d)) {
     console.log(JSON.stringify({ fall }));
   }
-  // Coverage, once for each resolution of the scene's contacts (a tick without one accepted no motion).
-  if (!resolution || resolution === lastResolution) return;
-  lastResolution = resolution;
+  if (!fresh) return;
   const holders = new Map<string, string>(), staff = new Set(cell.acceptedStaff.map((f) => f.staff_id));
   for (const [id, a] of resolution.agents) for (const prop of Object.keys(a.carried)) holders.set(prop, id);
   const outside = (agent: string) => {
@@ -388,7 +433,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       assert(applied.gap_m<0 && applied.gap_m>=-PAD_GIVE_M-1e-6 && applied.normal[2]<0);
       assert(contacts.grasp.handleOf("rinse-sprayer").includes(applied.b.shape));
       assert(props.rinse.spray.visible && batch.rinseValveOpen && batch.washingProduce);
-      assert(Math.abs(work-Math.min(dt*props.rinseCoverage()*rinseFraction,90-priorWash))<1e-8);
+      assert(Math.abs(work-Math.min(dt*props.rinseCoverage()*rinseFraction,washS-priorWash))<1e-8);
       washed.wetTicks++;washed.exposureS+=work;
       washed.peakCompressionM=Math.max(washed.peakCompressionM,-applied.gap_m);
       washed.peakAngleRad=Math.max(washed.peakAngleRad,props.rinse.angle);
@@ -772,7 +817,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       } else if (nearby.length) produceTrip.waitedBesideTray = true;
     }
   }
-  if (tick % Math.round(1 / dt) === 0) {
+  if ((tick + startOffset) % Math.round(1 / dt) === 0) {
     const heatedS = cell.advanceCooking();
     witness = cell.snapshot()!;
     if (recording) {
@@ -966,6 +1011,7 @@ console.log(
     broccoliFinish: final.broccoliFinish,
     stoveTools: final.stoveTools,
     staffBalance: Object.fromEntries(staffBalance),
+    ...(factors ? { factors: { ...factors, inactive: inactiveFactors } } : {}),
     ...(digest ? shiftRecord() : {}),
   }),
 );
@@ -997,14 +1043,14 @@ if (checkBoard) {
 if (checkRinse) {
   assert(washed.returned && washed.supported && washed.idleTicks>0 && washed.wetTicks>0);
   assert(washed.foodRays>0 && washed.foodRays+washed.boardRays===7);
-  assert(Math.abs(washed.exposureS-90)<1e-7 && washed.peakAngleRad>0 && washed.peakAngleRad<=.15);
+  assert(Math.abs(washed.exposureS-washS)<1e-7 && washed.peakAngleRad>0 && washed.peakAngleRad<=.15);
 }
 for (const c of controls) {
   const audit = final.graspContacts.find(a => a.worker === c.worker && a.prop === c.prop);
   assert(audit?.enforced && !audit.overlapTicks.forbidden && !audit.overlapTicks["past-give"]);
   assert(c.released && c.workTicks > 30 && c.clearTicks > 0 && c.workS > 0);
   if (c.job === "wash") {
-    assert(Math.abs(c.workS - 90) < 1e-6 && !batch.rinseValveOpen && props.rinse.trigger.rotation.z === 0,
+    assert(Math.abs(c.workS - washS) < 1e-6 && !batch.rinseValveOpen && props.rinse.trigger.rotation.z === 0,
       "The raw produce must receive its full rinse and the paddle must return after release");
   }
   if (c.job === "water") {

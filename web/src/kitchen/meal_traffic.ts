@@ -993,6 +993,17 @@ export class MealTraffic {
       return;
     }
     // Both moving: the lower-ranked one gives way; if it cannot, the other does.
+    // Never interrupt an active facing-held contact step-back with a corridor yield,
+    // which would turn the limb back into contact and reset its stall timer.
+    if (other.plan?.facing !== undefined && this.givingWay(other)) {
+      this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} clearing contact`);
+      return;
+    }
+    if (!pinned && t.plan?.facing !== undefined && this.givingWay(t) && !isProtected(other.agent)) {
+      handled.add(other.agent.id);
+      this.setPlan(other, "hold", [other.agent.position], t.agent.id, `${t.agent.id} clearing contact`);
+      return;
+    }
     const [winner, loser] = this.outranks(t, other) ? [t, other] : [other, t];
     handled.add(other.agent.id);
     if (this.giveWay(loser, winner, "yield", `oncoming ${winner.agent.id}`)) return;
@@ -1115,8 +1126,10 @@ export class MealTraffic {
       this.replan(t, w ? `${w.agent.id} passed` : "clear");
       return;
     }
-    // Waiting on someone stepping aside: until they are clear.
-    if (plan.state === "hold" && !expired && w && this.givingWayTo(w, t) && this.moving(w)) return;
+    // Waiting on someone stepping aside or clearing a contact: until they are clear.
+    if (plan.state === "hold" && !expired && w &&
+        (this.givingWayTo(w, t) || (w.plan?.facing !== undefined && this.givingWay(w))) &&
+        this.moving(w)) return;
     // Queueing: until the goal is clear to stand on.
     if (plan.state === "queue" && !expired && t.goal && !this.standable(t, t.goal, this.routeZones(t).firm)) return;
     this.replan(t, plan.state === "queue" ? "station free" : "way clear", true);

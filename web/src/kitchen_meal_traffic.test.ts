@@ -1454,4 +1454,72 @@ describe('meal traffic decisions with a robot', () => {
     expect(merged.bodyFixture?.id).toBe('fx_first');
     expect(merged.bodyFixture?.away).toEqual([1, 0]);
   });
+
+  test('pinned idle robot clears queued/idle cook before third-party detour and hands off to peer separation when stalled', () => {
+    const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs ?? room.static_aabbs, 0.30, 1.85);
+    const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+    const g1At: FloorPoint = [13.56, 7.83];
+    const g1Yaw = 2.12;
+    const prepAt: FloorPoint = [14.03, 8.45];
+    const prepYaw = 3.05;
+    const lineAt: FloorPoint = [12.87, 8.66];
+    const lineYaw = -1.22;
+    const g1Agent = (pos: FloorPoint): TrafficAgent => robotAgent('g1-01', 'g1', pos[0], pos[1], g1Yaw, 'idle');
+    const prepAgent = (pos: FloorPoint): TrafficAgent => ({
+      id: 'chef-prep', kind: 'person', activity: 'idle', position: pos, yaw: prepYaw,
+      footprint: [[pos[0] - .2, pos[1] - .2], [pos[0] + .2, pos[1] - .2], [pos[0] + .2, pos[1] + .2], [pos[0] - .2, pos[1] + .2]],
+    });
+    const lineAgent: TrafficAgent = {
+      id: 'chef-line', kind: 'person', activity: 'crossing', carrying_kg: 1.4, position: lineAt, yaw: lineYaw,
+      footprint: [[lineAt[0] - .24, lineAt[1] - .24], [lineAt[0] + .24, lineAt[1] - .24], [lineAt[0] + .24, lineAt[1] + .24], [lineAt[0] - .24, lineAt[1] + .24]],
+    };
+    const agents = [g1Agent(g1At), prepAgent(prepAt), lineAgent];
+    traffic.observe(0, agents);
+    traffic.plan('g1-01', g1At, [11.6, 8.48]);
+    traffic.plan('chef-prep', prepAt, prepAt);
+    traffic.plan('chef-line', lineAt, [13.15, 8.14]);
+
+    // Case 1: Reproduce the captured three-party deadlock state (g1 detouring for chef-line,
+    // chef-prep queued for g1-01, chef-line queued for g1-01) while g1 is pinned against chef-prep.
+    const tG1 = (traffic as any).tracks.get('g1-01');
+    const tPrep = (traffic as any).tracks.get('chef-prep');
+    const tLine = (traffic as any).tracks.get('chef-line');
+    tG1.plan = {...tG1.plan, state: 'detour', waitFor: 'chef-line', route: [[12.6, 7.6], [11.6, 8.48]], facing: undefined};
+    tPrep.plan = {...tPrep.plan, state: 'queue', waitFor: 'g1-01', route: [prepAt]};
+    tLine.plan = {...tLine.plan, state: 'queue', waitFor: 'g1-01', route: [lineAt]};
+    const pinBlock = new Map<string, TrafficBlocker>([
+      ['g1-01', {fraction: 0, agents: ['chef-prep'], away: {'chef-prep': [0.49, -0.87]}}],
+    ]);
+    traffic.observe(0.16, agents, pinBlock);
+    const stepPlan = traffic.current('g1-01')!;
+    expect(stepPlan.state).toBe('yield');
+    expect(stepPlan.waitFor).toBe('chef-prep');
+    expect(stepPlan.facing).toBe(g1Yaw);
+    expect(stepPlan.route).toHaveLength(1);
+    const stepDx = stepPlan.route[0]![0] - g1At[0], stepDy = stepPlan.route[0]![1] - g1At[1];
+    expect(stepDx * 0.49 + stepDy * -0.87).toBeGreaterThan(0);
+
+    // Case 2: If g1 stays pinned on its facing-held step-back against idle/queued chef-prep,
+    // stalled() hands off to separateWaitingPeer so chef-prep steps clear while g1 holds heading.
+    for (let t = 0; t < TRAFFIC_STALL_S + 0.4; t += 0.16) {
+      traffic.observe(0.16, agents, pinBlock);
+    }
+    expect(traffic.current('g1-01')!.state).toBe('hold');
+    expect(traffic.current('g1-01')!.waitFor).toBe('chef-prep');
+    expect(traffic.current('g1-01')!.facing).toBe(g1Yaw);
+    const prepStep = traffic.current('chef-prep')!;
+    expect(prepStep.state).toBe('make-way');
+    expect(prepStep.waitFor).toBe('g1-01');
+    expect(prepStep.facing).toBe(prepYaw);
+    expect(traffic.waitingForSeparation('g1-01')).toBe(true);
+
+    // Case 3: Once g1 arrives at a step-back bay while an idle chef-prep is queueing on g1,
+    // release() does not park g1 beside the idle cook; g1 resumes toward its waiting bay.
+    const arrivedG1: FloorPoint = [...stepPlan.route[0]!];
+    tG1.plan = {...stepPlan, state: 'yield', waitFor: 'chef-prep', route: [arrivedG1], facing: g1Yaw};
+    tPrep.plan = {...tPrep.plan, state: 'queue', waitFor: 'g1-01', route: [prepAt], facing: undefined};
+    traffic.observe(0.5, [g1Agent(arrivedG1), prepAgent(prepAt), lineAgent], new Map());
+    expect(traffic.current('g1-01')!.state).toBe('go');
+    expect(traffic.current('g1-01')!.waitFor).toBeNull();
+  });
 });

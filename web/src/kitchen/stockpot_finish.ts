@@ -138,6 +138,7 @@ export class StockpotFinish {
   readonly left: Vector3;
   readonly right: Vector3;
   private readonly grateCentre: Vector3;
+  private rangeSupported: boolean | null = null;
   private readonly footprint: Vector3[] = [];
   private readonly steelCentre: Vector3;
   private hardware?: RimHardware;
@@ -148,10 +149,10 @@ export class StockpotFinish {
     new BufferGeometry(),
     new MeshStandardMaterial({ color: 0x994624, roughness: .3, side: DoubleSide }),
   );
-  constructor(readonly pot: Object3D) {
+  constructor(readonly pot: Object3D, gratePoint?: Vector3) {
     this.initial = current(pot);
     this.opening = stockpotOpening(pot, "20qt");
-    this.grateCentre = transform(this.opening.bottomLocal, this.initial);
+    this.grateCentre = gratePoint ? gratePoint.clone() : transform(this.opening.bottomLocal, this.initial);
     const mouth = this.opening.mouth.clone(), p = mouth.clone();
     p.y = this.opening.fixtureFloor + .012;
     this.floor = pot.worldToLocal(p);
@@ -253,7 +254,11 @@ export class StockpotFinish {
   }
   reset() {
     apply(this.pot, this.initial);
+    this.rangeSupported = null;
     this.release();
+  }
+  setRangeSupport(supported: boolean | null) {
+    this.rangeSupported = supported;
   }
   release() {
     for (const row of this.mounted ?? []) row.parent.attach(row.node);
@@ -268,15 +273,16 @@ export class StockpotFinish {
   pose() {
     return current(this.pot);
   }
-  /** The F1521 pot-on-burner grade applies when the flat base covers the head at grate height. */
+  /** The F1521 pot-on-burner grade applies when the flat base covers the head on the physical range grate. */
   get onRing() {
+    if (this.rangeSupported === false) return false;
     const seat = this.pot.worldToLocal(this.grateCentre.clone()).sub(this.opening.bottomLocal);
     const normal = up.clone().applyQuaternion(this.pot.getWorldQuaternion(new Quaternion()));
     // The range's star head has a 52 mm radius. The donor's twenty-sided flat base ends at 94% of rim radius.
     const headRadius = .052, baseApothem = this.opening.radius * .94 * Math.cos(Math.PI / 20);
-    // The entire burner face must lie within the workcell contact skin of the base plane.
+    // The entire burner face must lie within the resting support tolerance of the physical grate plane.
     const maxGap = Math.abs(seat.y) + headRadius * Math.hypot(normal.x, normal.z);
-    return normal.y > 0 && maxGap <= .0015 && Math.hypot(seat.x, seat.z) + headRadius <= baseApothem;
+    return normal.y > 0 && maxGap <= .002 && Math.hypot(seat.x, seat.z) + headRadius <= baseApothem;
   }
   hands(p: RigidPose) {
     return { leftTarget: transform(this.left, p), target: transform(this.right, p) };
@@ -707,7 +713,8 @@ export class KettleFinishAction {
     if (!this.carriesTray()) return null;
     return this.kettle.bindings!.produceLoad();
   }
-  update(f: StaffFrame, kg: number, dt: number, airborne: number) {
+  update(f: StaffFrame, kg: number, dt: number, airborne: number, rangeSupported?: boolean) {
+    if (rangeSupported !== undefined) this.kettle.setRangeSupport(rangeSupported);
     const plan = this.plan(), right = vector(f.sockets.pinch_grip_R), left = vector(f.sockets.grip_L);
     const result = { kg: 0, edge: new Vector3(), velocity: new Vector3() };
     if (this.carriesPot()) {

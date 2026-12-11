@@ -1259,6 +1259,7 @@ export class SpatialContactWorld {
   private readonly ignored: Array<[PairSelector, PairSelector]> = [];
   private readonly compliance: Array<{a: PairSelector; b: PairSelector; depth: number}> = [];
   private mountCount = 0;
+  private fixtureRev = 0;
 
   constructor(options: SpatialContactOptions = {}) {
     this.skin = options.skin_m ?? 0.003;
@@ -1273,6 +1274,12 @@ export class SpatialContactWorld {
 
   get staticSolidCount() {
     return this.statics.length - this.freeStaticSlots.length;
+  }
+  get fixtureRevision() {
+    return this.fixtureRev;
+  }
+  hasFixture(id: string): boolean {
+    return this.fixtures.has(id);
   }
   fixtureIds(): string[] {
     return [...this.fixtures.keys()];
@@ -1344,6 +1351,7 @@ export class SpatialContactWorld {
       }
     }
     this.fixtures.set(id, indices);
+    this.fixtureRev++;
   }
 
   /**
@@ -1425,6 +1433,7 @@ export class SpatialContactWorld {
       this.freeStaticSlots.push(index);
     }
     this.fixtures.delete(id);
+    this.fixtureRev++;
   }
 
   /**

@@ -280,7 +280,8 @@ export class SoupPanTransfer {
     this.along = new Vector3(Math.sin(dock.yaw), 0, Math.cos(dock.yaw));
     const plate = new Vector3(dock.work[0], pan.getWorldPosition(new Vector3()).y, -dock.work[1]);
     const trayRest = plate.clone().addScaledVector(this.forward, 0.104).addScaledVector(this.along, 1.623);
-    this.finish = new KettleFinishAction(new StockpotFinish(pot), pan, trayRest);
+    const grate = new Vector3(dock.work[0], dock.work[2], -dock.work[1]);
+    this.finish = new KettleFinishAction(new StockpotFinish(pot, grate), pan, trayRest);
     const shelf = donor.tool.mesh.parent!.getObjectByName("stove-ladle-soup-rest")!;
     const originalSaddle = shelf.children.find((n) => n.getObjectByName("counter shoe"));
     if (!originalSaddle) throw new Error("Soup burner lacks its measured two-saddle utensil shelf");
@@ -740,7 +741,11 @@ export class SoupPanTransfer {
     // Keep the observed surface horizontal while the steel cup rolls around it.
     this.liquid.quaternion.copy(this.ladle.tool.cup.getWorldQuaternion(new Quaternion()).invert());
   }
-  observe(b: Batch, a: MealAssignment, f: StaffFrame, dt: number): SoupTransferReading | null {
+  setKettleSupport(supported: boolean | null) {
+    this.finish.kettle.setRangeSupport(supported);
+  }
+  observe(b: Batch, a: MealAssignment, f: StaffFrame, dt: number, kettleSupported?: boolean): SoupTransferReading | null {
+    if (kettleSupported !== undefined) this.finish.kettle.setRangeSupport(kettleSupported);
     if (!this.ownership(b, a) || f.staff_id !== a.worker) return null;
     const h = this.active!;
     if (!Number.isFinite(dt) || dt <= 0 || dt > 0.25 || !Number.isFinite(f.time_s) || f.time_s <= h.last) {

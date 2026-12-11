@@ -3110,6 +3110,9 @@ export class MealWorkcell {
         if (id === "soup-pan") this.props.advanceSoupCarry(this.batch!, agent.id, this.stepSeconds);
       }
     }
+    this.props.soupTransfer.setKettleSupport(
+      this.contacts.supportsResting("stockpot-soup", this.stations.soup.fixture),
+    );
     if (this.contacts.last?.contacts.length) this.contactTicks++;
     for (const proposal of this.pending) {
       const r = this.contacts.last!.agents.get(proposal.staff_id);
@@ -3318,7 +3321,8 @@ export class MealWorkcell {
         this.batch.receiveSoupAddition(f.staff_id, addition.received, addition.spilled, addition.complete);
       const drain = this.props.pastaDrain.observe(this.batch, a, f, this.stepSeconds);
       const drained = drain && this.batch.receivePastaDrain(f.staff_id, drain) && drain.complete;
-      const scoop = this.props.soupTransfer.observe(this.batch, a, f, this.stepSeconds);
+      const kettleSupported = this.contacts.supportsResting("stockpot-soup", this.stations.soup.fixture);
+      const scoop = this.props.soupTransfer.observe(this.batch, a, f, this.stepSeconds, kettleSupported);
       const ladled = scoop && this.batch.receiveSoupLadle(f.staff_id, scoop) && scoop.complete;
       const dressing = this.props.broccoliFinish.observe(this.batch, a, f, this.stepSeconds, supported);
       const dressed = dressing && this.batch.side.receiveFinish(dressing) && dressing.complete;

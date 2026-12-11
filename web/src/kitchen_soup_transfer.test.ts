@@ -519,7 +519,8 @@ for (
       }
       const realHand = new Vector3(hand[0], hand[2], -hand[1]);
       if (stage < 2 && realHand.distanceTo(aim) < 0.065) stage++;
-      const r = transfer.observe(b, a, frame, dt)!;
+      const kettleSupported = contacts.supportsResting("stockpot-soup", st.soup.fixture);
+      const r = transfer.observe(b, a, frame, dt, kettleSupported)!;
       if (displaced === "drooping right elbow" && plan.key.startsWith("soup-kettle/tilt-kettle/")) {
         const hit = result.contacts.find(c =>
           c.a.agent === "stockpot-soup" && c.b.agent === worker.id && c.b.link === "forearm_R");
@@ -577,7 +578,7 @@ for (
         9,
       );
       // A second poll of one accepted frame cannot credit another sample or another scoop.
-      expect(transfer.observe(b, a, frame, dt)).toEqual(r);
+      expect(transfer.observe(b, a, frame, dt, kettleSupported)).toEqual(r);
       submerged ||= r.tipImmersionM >= 0.012;
       airborne ||= r.airborneKg > 0;
       if (
@@ -716,6 +717,12 @@ for (
       expect(Math.abs(returned.q.reduce((s, v, i) => s + v * originalKettle.q[i]!, 0))).toBeGreaterThan(
         .9999,
       );
+      const returnedSupport = contacts.world.restingSupport("stockpot-soup", returned, "fx_range_6b_1", .002, .88);
+      expect(returnedSupport).not.toBeNull();
+      expect(returnedSupport!.b.fixture).toBe("fx_range_6b_1");
+      expect(returnedSupport!.normal[2]).toBeGreaterThan(.99);
+      expect(returnedSupport!.gap_m).toBeGreaterThan(-1e-6);
+      expect(returnedSupport!.gap_m).toBeLessThanOrEqual(.002);
       expect(r.spilledKg).toBe(0);
     }
     expect(blocked).toBe(5);
@@ -741,3 +748,87 @@ for (
     expect(thermalJ(b) + b.spilledSoupHeatJ).toBeCloseTo(initialHeat, 7);
   }, 120000);
 }
+
+test("the soup stockpot seats on the physical range grate at start and refuses onRing when hovering or without the grate", async () => {
+  const props = await MealProps.load(st, (id) => model("meal/" + id + ".glb"));
+  const b = new KitchenMealService(st, lab, "human");
+  const kitchen = await model("assets/commissary_catering_3200.glb"), sh = manifest.room_shell;
+  const contacts = new ServiceContacts(
+    kitchen,
+    kitchenScene.createKitchenMovers(kitchen, manifest),
+    kitchenScene.addRichKitchenProps(new Scene(), sh.width_m, sh.depth_m, sh.ceiling_height_m),
+    manifest.fixtures,
+  );
+  const kettleMesh = props.physical(b).find((p) => p.id === "stockpot-soup")!.mesh;
+  const originalKettle = kitchenLocalPoseFromThreeMatrix(kettleMesh.matrixWorld);
+  expect(originalKettle.p[2]).toBeCloseTo(st.soup.work[2], 6);
+
+  const cad = new KitchenCadFleet(), fleet = new CommissaryFleetController(room, "service");
+  fleet.startServiceShift("human");
+  const packet = fleet.snapshot();
+  contacts.resolve(cad, packet, packet, [], () => {}, props.physical(b), new Map(), 1 / 30, []);
+
+  const initialSupport = contacts.world.restingSupport("stockpot-soup", originalKettle, "fx_range_6b_1", .002, .88);
+  expect(initialSupport).not.toBeNull();
+  expect(initialSupport!.b.fixture).toBe("fx_range_6b_1");
+  expect(initialSupport!.normal[2]).toBeGreaterThan(.99);
+  expect(initialSupport!.gap_m).toBeGreaterThan(-1e-6);
+  expect(initialSupport!.gap_m).toBeLessThan(.0005);
+
+  const transfer = props.soupTransfer, kettle = transfer["finish"].kettle;
+  transfer.setKettleSupport(contacts.supportsResting("stockpot-soup", st.soup.fixture));
+  expect(kettle.onRing).toBe(true);
+
+  // Hovering at the former +4 mm dock height (0.918 m) or +2.5 mm has no upward steel support and must not count as onRing.
+  for (const hoverM of [.004, .0025]) {
+    const hovering = kettle.translated(new Vector3(0, hoverM, 0));
+    kettle.accept(hovering);
+    expect(contacts.world.restingSupport("stockpot-soup", hovering, "fx_range_6b_1", .002, .88)).toBeNull();
+    transfer.setKettleSupport(false);
+    expect(kettle.onRing).toBe(false);
+    // Even without an explicit physical override, StockpotFinish.onRing rejects hovering above the physical dock plane.
+    transfer.setKettleSupport(null);
+    expect(kettle.onRing).toBe(false);
+  }
+
+  // 100 mm vertical lift and swept return back onto the physical range grate with the rim hardware mounted.
+  kettle.accept(originalKettle);
+  kettle.mount();
+  const lifted = kettle.translated(new Vector3(0, .10, 0));
+  contacts.world.removeFixture("vessel:stockpot-soup");
+  contacts.world.removeFixture("vessel:soup-tipping-rest");
+  contacts.world.removeFixture("vessel:soup-addition-tipping-rest");
+  contacts.world.registerAgent({ id: "stockpot-soup-cycle", kind: "vessel", links: [{ id: "body", shapes: visibleSolids(kettleMesh) }] });
+  contacts.world.setAgentPose("stockpot-soup-cycle", originalKettle);
+  const upMove = contacts.world.resolve([{ id: "stockpot-soup-cycle", root: { from: originalKettle, to: lifted }, links: {} }]).agents.get("stockpot-soup-cycle")!;
+  expect(upMove.fraction).toBe(1);
+  kettle.accept(upMove.root);
+  expect(contacts.world.restingSupport("stockpot-soup-cycle", upMove.root, "fx_range_6b_1", .002, .88)).toBeNull();
+  transfer.setKettleSupport(false);
+  expect(kettle.onRing).toBe(false);
+
+  const downMove = contacts.world.resolve([{ id: "stockpot-soup-cycle", root: { from: upMove.root, to: originalKettle }, links: {} }]).agents.get("stockpot-soup-cycle")!;
+  expect(downMove.fraction).toBeLessThan(1);
+  expect(downMove.contacts.some(c => c.b.fixture === "fx_range_6b_1" && c.normal[2] > .99)).toBe(true);
+  kettle.accept(downMove.root);
+  const landedSupport = contacts.world.restingSupport("stockpot-soup-cycle", downMove.root, "fx_range_6b_1", .002, .88);
+  expect(landedSupport).not.toBeNull();
+  expect(landedSupport!.b.fixture).toBe("fx_range_6b_1");
+  expect(landedSupport!.normal[2]).toBeGreaterThan(.99);
+  expect(landedSupport!.gap_m).toBeGreaterThan(-1e-6);
+  expect(landedSupport!.gap_m).toBeLessThanOrEqual(.002);
+  transfer.setKettleSupport(true);
+  expect(kettle.onRing).toBe(true);
+  contacts.world.removeAgent("stockpot-soup-cycle");
+  kettle.release();
+
+  // Negative control: removing the physical range grate refuses onRing even at the nominal dock coordinates.
+  kettle.accept(originalKettle);
+  contacts.world.detachVessel("stockpot-soup", originalKettle);
+  contacts.resolve(cad, packet, packet, [], () => {}, props.physical(b), new Map(), 1 / 30, []);
+  expect(contacts.supportsResting("stockpot-soup", st.soup.fixture)).toBe(true);
+  contacts.world.removeFixture("fx_range_6b_1");
+  expect(contacts.supportsResting("stockpot-soup", st.soup.fixture)).toBe(false);
+  transfer.setKettleSupport(contacts.supportsResting("stockpot-soup", st.soup.fixture));
+  expect(kettle.onRing).toBe(false);
+});

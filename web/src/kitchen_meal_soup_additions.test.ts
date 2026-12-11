@@ -104,7 +104,7 @@ async function transfer(
       // Actual transform immediately after the P50 released the upright GN onto its bearings.
       b.lots.produce.at = "soup";
       props.accept("produce", {
-        p: [14.374487011495024, 8.193030278772667, 1.2591524858122605],
+        p: [14.374487011495024, 8.193030278772667, st.soup.work[2] + 0.3411524858122605],
         q: [0.00012544110403744924, 0.00812580954555345, -0.0000010194467238320779, 0.999966977196107],
       });
     } else {

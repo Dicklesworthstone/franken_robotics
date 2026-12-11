@@ -131,6 +131,7 @@ export class ServiceContacts {
   private bodyIdentity = new Map<string, Object3D>();
   private staffPresets = new Map<string, StaffPreset | undefined>();
   private placed = new Map<string, PlacedProp>();
+  private restingCache = new Map<string, { pose: RigidPose; variant?: string; rev: number; ok: boolean }>();
   private nextGrips = new Map<string, LinkMotion & {rigidLink?: string}>();
   /** Robots standing in FrankenSim's world this step (`joints.physics`): their bodies move as the world moves them. */
   private worldCarriers = new Set<string>();
@@ -244,6 +245,36 @@ export class ServiceContacts {
     // hand is still above it. Only the carried object's final pose bears weight.
     return this.world.restingSupport(cargo, load.pose, name, toleranceM, 0.88) !== null;
   }
+  supportsResting(cargo: string, fixture: string, toleranceM = .002) {
+    const name = fixture.startsWith("vessel:") ? fixture : "fx_" + fixture.replaceAll("-", "_");
+    const load = this.placed.get(cargo);
+    if (!load || !this.world.hasFixture(name)) return false;
+    const key = `${cargo}|${name}|${toleranceM}`;
+    const rev = this.world.fixtureRevision;
+    const cached = this.restingCache.get(key);
+    if (
+      cached &&
+      cached.rev === rev &&
+      cached.variant === load.variant &&
+      cached.pose.p[0] === load.pose.p[0] &&
+      cached.pose.p[1] === load.pose.p[1] &&
+      cached.pose.p[2] === load.pose.p[2] &&
+      cached.pose.q[0] === load.pose.q[0] &&
+      cached.pose.q[1] === load.pose.q[1] &&
+      cached.pose.q[2] === load.pose.q[2] &&
+      cached.pose.q[3] === load.pose.q[3]
+    ) {
+      return cached.ok;
+    }
+    const ok = this.world.restingSupport(cargo, load.pose, name, toleranceM, 0.88) !== null;
+    this.restingCache.set(key, {
+      pose: { p: [load.pose.p[0], load.pose.p[1], load.pose.p[2]], q: [load.pose.q[0], load.pose.q[1], load.pose.q[2], load.pose.q[3]] },
+      variant: load.variant,
+      rev,
+      ok,
+    });
+    return ok;
+  }
   private fixtureAgent(node: Object3D) {
     this.world.registerAgent({
       id: node.name,
@@ -260,6 +291,7 @@ export class ServiceContacts {
     }
     this.grasp.reset();
     this.placed.clear();
+    this.restingCache.clear();
     this.bodyIdentity.clear();
     this.last = null;
   }

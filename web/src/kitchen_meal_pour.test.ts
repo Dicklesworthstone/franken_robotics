@@ -101,9 +101,9 @@ for(const {role,setup} of [{role:"cook",setup:"open"},{role:"humanoid",setup:"op
     if(setup==="rear pad first"||setup==="roller absent"){
       phases.add("approach");
       pour.observe(dt,amount,role,props.cargoGripWorld("produce",new Vector3(),role)!,contact);
-      const from:RigidPose={p:[14.374134958822772,8.193026580616992,1.2573460231650062],
+      const from:RigidPose={p:[14.374134958822772,8.193026580616992,deckY+0.3393460231650062],
         q:[.0004311103012375708,-.004347030636870311,.0000018739650195775948,.999990458687001]};
-      const to:RigidPose={p:[14.374924663012372,8.19299223994219,1.2523302233971645],q:from.q};
+      const to:RigidPose={p:[14.374924663012372,8.19299223994219,deckY+0.3343302233971645],q:from.q};
       const blocked=world.resolve([{id:"carrier",root:{from,to},links:{body:{from,to}}}]).agents.get("carrier")!;
       expect(blocked.fraction).toBe(0);
       expect(blocked.contacts.some(c=>c.b.fixture==="vessel:soup-tipping-rest"&&c.normal[2]>.99)).toBe(true);

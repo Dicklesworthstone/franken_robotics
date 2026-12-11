@@ -231,6 +231,21 @@ test('world training accepts only a matching original RGB sample with a complete
   assert.deepEqual(clip.world_safety.frames[0].future[63], [-1.28,.64,0]);
   assert(!('world_safety' in clip.input.frames[0]));
   assert.throws(() => win.add({...world(17), sensor_speed_mps: 0}), /world-safety/);
+  const stance = {generation:1, speed_source:'odometry', speed_estimator:'stance-foot', speed_noise_std_mps:0,
+    patrol_world:{seed:3}, speed_noise_seed:3};
+  const noisy = new EyeTrajectoryWindows(1, false, true);
+  for (const change of [{speed_source:'ground-truth'}, {speed_source:null}, {speed_estimator:'wheel'},
+    {speed_noise_std_mps:-1}, {speed_noise_seed:4}, {speed_noise_seed:-1, patrol_world:{seed:-1}}]) {
+    assert.throws(() => noisy.add(world(0), {...stance,...change}), /speed provenance/);
+  }
+  for (let i = 0; i < 8; i++) assert.equal(noisy.add(world(i)), undefined);
+  for (let i = 8; i < 16; i++) assert.equal(noisy.add(world(i),stance), undefined);
+  const source = {...stance,speed_noise_std_mps:.15};
+  for (let i = 16; i < 32; i++) assert.equal(noisy.add({...world(i),sensor_speed_mps:.4},source), undefined);
+  const measured = noisy.add(world(32), source);
+  assert.equal(measured.input.frames[0].exposure_tick, 64);
+  assert.equal(measured.input.frames[15].sensor_speed_mps, .4);
+  assert.equal(measured.source.speed_noise_std_mps, .15);
   for (const change of ['world clock', 'fixture geometry', 'world build']) {
     const reset = new EyeTrajectoryWindows(1, false, true);
     let restarted;

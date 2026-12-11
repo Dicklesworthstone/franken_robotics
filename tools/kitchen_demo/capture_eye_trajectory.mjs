@@ -16,6 +16,8 @@ const usage = [
   'Each JSONL record contains 16 original 256x256 RGB frames at 8 Hz, followed by the requested number of future poses in the final input chassis frame.',
   'Add --calibration-dir DIR for a private paired-replay JSON manifest and NumPy RGB per clip. For an actual replay add --replay-of REFERENCE.json.',
   'Add --world-safety --robot-id ID to collect signed 6.4-second paths, footprint clearance and sampled bumper contacts for each input frame. This selects synchronized in-page FrankenSim world physics.',
+  'Add --speed-source odometry to measure loaded-foot or wheel motion. With --robot-id it selects that camera in lockstep.',
+  'Optional --speed-noise-std-mps S adds seeded odometry noise. Default speed is ground truth.',
   'The default timeout is 300 seconds with --world-safety and 120 seconds otherwise. A timeout keeps complete records in the new output file and exits with failure.',
 ].join('\n');
 
@@ -77,6 +79,16 @@ export class EyeTrajectoryWindows {
       throw new Error('Invalid RGB exposure, accepted pose, or exposure clock');
     }
     sampledSafety(f);
+    const odometry = source?.speed_source === 'odometry';
+    if (odometry ? !['wheel', 'stance-foot'].includes(source.speed_estimator) ||
+        !Number.isFinite(source.speed_noise_std_mps) || source.speed_noise_std_mps < 0 ||
+        !Number.isInteger(source.speed_noise_seed) || source.speed_noise_seed < 0 || source.speed_noise_seed > 0xffffffff ||
+        source.speed_noise_seed !== (source.patrol_world?.seed ?? 0) ||
+        this.worldSafety && source.speed_estimator !== 'stance-foot'
+      : (source?.speed_source !== undefined && source.speed_source !== 'ground-truth') ||
+        source?.speed_estimator !== undefined || source?.speed_noise_std_mps !== undefined || source?.speed_noise_seed !== undefined) {
+      throw new Error('Invalid camera speed provenance');
+    }
     if (this.worldSafety) {
       const s = f.world_safety;
       if (!s || s.robot_id !== f.robot_id || s.generation !== f.generation || s.exposure_tick !== f.exposure_tick ||
@@ -88,7 +100,7 @@ export class EyeTrajectoryWindows {
           Math.abs(s.through_world_s - s.t - (s.through_tick - f.exposure_tick) * s.reading_dt_s) > 1e-7 ||
           Math.abs(s.through_s - s.capture_time_s - (s.through_tick - f.exposure_tick) / 32) > 1e-9 ||
           ![s.t, s.yaw, s.through_s, s.through_world_s, s.reading_dt_s, s.contact_n, s.clearance_m, s.vx, s.vy, s.wz].every(Number.isFinite) ||
-          Math.abs(f.sensor_speed_mps - Math.hypot(s.vx, s.vy)) > 1e-6 ||
+          (!odometry && Math.abs(f.sensor_speed_mps - Math.hypot(s.vx, s.vy)) > 1e-6) ||
           !Array.isArray(s.future) || s.future.length !== 64 || !s.future.every(p => finiteVector(p, 3))) {
         throw new Error('--world-safety requires a supported synchronous world robot and a complete matching 6.4-second safety horizon');
       }
@@ -103,6 +115,8 @@ export class EyeTrajectoryWindows {
     if (f.exposure_tick <= stream.lastTick || f.capture_time_s <= stream.lastTime) return;
     const old = stream.source;
     if (source?.renderer !== old?.renderer || source?.scene !== old?.scene || source?.physics !== old?.physics ||
+        source?.speed_source !== old?.speed_source || source?.speed_estimator !== old?.speed_estimator ||
+        source?.speed_noise_std_mps !== old?.speed_noise_std_mps || source?.speed_noise_seed !== old?.speed_noise_seed ||
         !isDeepStrictEqual(source?.patrol_world, old?.patrol_world) ||
         source?.camera_mode !== old?.camera_mode || source?.camera_model !== old?.camera_model || source?.timing !== old?.timing ||
         f.exposure_tick !== stream.lastTick + 4 || Math.abs(f.capture_time_s - stream.lastTime - 1 / fps) > 1e-6) {
@@ -199,7 +213,8 @@ export function writeCalibratedRecording(dir, clip, calibrations, scene, replayO
   }
   const exposures = calibrations.map((c, i) => {
     if (!finiteVector(c?.intrinsics, 4) || !c.intrinsics.every((v, j) => v === intrinsics[j]) ||
-        !rigidPose(c.body_from_camera) || !rigidPose(c.world_from_body) || frames[i].sensor_speed_mps < 0) {
+        !rigidPose(c.body_from_camera) || !rigidPose(c.world_from_body) ||
+        !Number.isFinite(frames[i].sensor_speed_mps) || frames[i].sensor_speed_mps < 0) {
       throw new Error('Camera calibration changed or measured odometry was invalid within a clip');
     }
     return {time_s: frames[i].capture_time_s, speed_mps: frames[i].sensor_speed_mps, exposure_tick: frames[i].exposure_tick,
@@ -211,6 +226,8 @@ export function writeCalibratedRecording(dir, clip, calibrations, scene, replayO
   const manifest = {
     source: replayOf ? 'simulation-replay' : 'simulation-camera', capture_id: id,
     ...(clip.source?.patrol_world && {patrol_world: clip.source.patrol_world}),
+    ...(clip.source?.speed_source === 'odometry' && {speed_estimator: clip.source.speed_estimator,
+      speed_noise_seed: clip.source.speed_noise_seed, speed_noise_std_mps: clip.source.speed_noise_std_mps}),
     ...(replayOf && {replay_of_sha256: replayOf}),
     world_frame: scene, body_frame: 'base_link', robot_id: clip.robot_id, generation: clip.generation,
     speed_source: 'simulator-odometry', camera: {width, height, intrinsics}, exposures,
@@ -253,6 +270,8 @@ async function main() {
       'calibration-dir': { type: 'string' },
       'replay-of': { type: 'string' },
       'world-safety': { type: 'boolean' },
+      'speed-source': { type: 'string' },
+      'speed-noise-std-mps': { type: 'string' },
       url: { type: 'string', default: 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=optimus' },
       seed: {type: 'string'},
       'robot-id': { type: 'string' },
@@ -267,6 +286,20 @@ async function main() {
   }
   if (!values.out) throw new Error(usage);
   const url = new URL(values.url);
+  if (values['speed-source'] !== undefined) url.searchParams.set('speed_source', values['speed-source']);
+  if (values['speed-noise-std-mps'] !== undefined) url.searchParams.set('speed_noise_std_mps', values['speed-noise-std-mps']);
+  const speedSource = url.searchParams.get('speed_source') ?? 'ground-truth';
+  const noise = url.searchParams.get('speed_noise_std_mps') ?? '0';
+  if (!['ground-truth','odometry'].includes(speedSource) || !noise.trim() || !Number.isFinite(Number(noise)) ||
+      Number(noise) < 0 || (Number(noise) > 0 && speedSource !== 'odometry')) throw Error('Invalid speed source or noise');
+  if (speedSource === 'odometry' && values['robot-id']) {
+    for (const [key, value] of [['evaluation', 'lockstep'], ['cameras', 'selected']]) {
+      if (url.searchParams.has(key) && url.searchParams.get(key) !== value) {
+        throw Error('Single-robot odometry capture requires ' + key + '=' + value);
+      }
+      url.searchParams.set(key, value);
+    }
+  }
   if (values.seed !== undefined) url.searchParams.set('seed', values.seed);
   if (url.searchParams.has('seed')) {
     if (url.searchParams.has('scenario') && url.searchParams.get('scenario') !== 'patrol') throw Error('A patrol seed requires scenario=patrol');
@@ -305,6 +338,9 @@ async function main() {
     await page.exposeFunction('recordKitchenExposure', (sample, source) => {
       if (!accepting || written >= count || values['robot-id'] && sample.robot_id !== values['robot-id']) return;
       try {
+        if ((source?.speed_source ?? 'ground-truth') !== speedSource || (source?.speed_noise_std_mps ?? 0) !== Number(noise)) {
+          throw Error('Requested speed source or noise did not reach the recorded camera');
+        }
         const record = windows.add(sample, source);
         if (!record) return;
         if (url.searchParams.get('scenario') === 'patrol') {
@@ -364,15 +400,22 @@ async function main() {
     );
     const startupError = await page.evaluate(() => window.__KITCHEN_DEMO__.getStats().error);
     if (startupError) throw new Error('Kitchen initialization failed: ' + startupError);
-    if (values['world-safety']) {
-      await page.evaluate(async id => {
+    // A later loss of foot support can halt the sim with no further exposure callbacks.
+    if (speedSource === 'odometry') {
+      void page.waitForFunction(() => window.__KITCHEN_DEMO__.getStats().error, undefined, {timeout})
+        .then(handle => handle.jsonValue()).then(message => rejectDone(new Error(String(message))))
+        .catch(error => { if (accepting) rejectDone(error); });
+    }
+    if (values['world-safety'] || (speedSource === 'odometry' && values['robot-id'])) {
+      await page.evaluate(async ({id, safety}) => {
         const kitchen = window.__KITCHEN_DEMO__;
         const robot = kitchen.getLatestState().robots.find(r => r.id === id);
-        if (!robot || !['optimus', 'quad-arm', 'g1'].includes(robot.archetype_id)) {
+        if (!robot) throw Error('Unknown camera robot ' + id);
+        if (safety && !['optimus', 'quad-arm', 'g1'].includes(robot.archetype_id)) {
           throw new Error('Selected eye requires an Optimus, arm dog or G1 in the current FrankenSim world roster: ' + id);
         }
         if (kitchen.getStats().focalRobot !== id) await kitchen.selectFocal(id);
-      }, values['robot-id']);
+      }, {id: values['robot-id'], safety: values['world-safety']});
     }
     await done;
     console.log(JSON.stringify({ output: resolve(values.out), clips: written, source: recordedSource, ...(dir && {manifests}) }));

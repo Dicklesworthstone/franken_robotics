@@ -78,6 +78,8 @@ export function quadTurnToDock(away: number, yawErr: number, route: readonly [nu
 /** How long an empty-handed arm-dog in the world has stopped travelling before its arm leaves its stowed fold to follow
  * the task layer's work arm [s] (see `stepWorld`). */
 const QUAD_ARM_STOW_STILL_S = 1;
+/** How near its dock an empty arm-dog crawling onto it in the world lets its arm leave the fold to work [m]. */
+const QUAD_ARM_DOCK_REACH_M = 0.05;
 /** How near its fold (each joint) an empty arm-dog's arm is before it sets off in the world [rad], and how long it stands
  * folding it at most [s]: past that it sets off anyway, still folding (see `stepWorld`). */
 const QUAD_ARM_FOLDED_RAD = 0.15;
@@ -2624,8 +2626,13 @@ export class CommissaryFleetController {
       // arm stays folded over its body, its stowed rest: the task layer lowers it along the back on the way to its next
       // pickup, and trotting so, the arm's 8 kg 10 cm back and low on the body, it ran away sideways or slid to a stop
       // and fell (in the shift, after the stock base). With a load it follows the task layer's carry.
-      if (!(robot.payload?.mass_kg ?? 0) && !docking &&
-          (setOff || (this.worldStill.get(robot.id) ?? Infinity) < QUAD_ARM_STOW_STILL_S)) {
+      // Crawling onto a dock from further than QUAD_ARM_DOCK_REACH_M, empty-handed, it keeps the arm folded too: handed
+      // its 12 mm dock 25 cm off (the stance reach is 30 cm) with the arm following the task layer's work over the
+      // counter, it crawled there one foot at a time, its hind feet came within 3 cm of each other, and it fell sideways,
+      // its hind legs meeting ("Clear the work surface", the page reading the world 2 ticks late). Nearer, it works it.
+      const away = Math.hypot(robot.goal_pos_m[0] - robot.pose.t[0], robot.goal_pos_m[1] - robot.pose.t[1]);
+      if (!(robot.payload?.mass_kg ?? 0) && (docking ? away > QUAD_ARM_DOCK_REACH_M
+          : setOff || (this.worldStill.get(robot.id) ?? Infinity) < QUAD_ARM_STOW_STILL_S)) {
         return null;
       }
       const out: Record<string, number> = {};

@@ -438,6 +438,41 @@ test("the arm-dog walks with its empty arm folded over its body, and works it at
   expect(walked).toBeGreaterThan(0.5);
 }, 300_000);
 
+test("the arm-dog crawls onto a dock 25 cm off with its empty arm folded, and works the arm once there", async () => {
+  const fleet = new CommissaryFleetController(undefined, "service");
+  fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));
+  fleet.setGoalWaypoint("quad-arm-01", "receiving_dock_entry");
+  const read = () => fleet.worldPhysics!.read("quad-arm-01")!;
+  for (let k = 0; k < 6 * 30; k++) fleet.step(1 / 30, IDLE as never);
+  // The meal's 12 mm dock for clearing the work surface, handed 18 cm behind and 18 cm to the right of where it stands
+  // (within the 30 cm the arm-dog crawls), with the task layer's arm working over the counter (the meal's angles when it
+  // fell there: crawling with the arm following them, its hind feet came within 3 cm of each other).
+  const here = read(), c = Math.cos(here.yaw), s = Math.sin(here.yaw);
+  const goal: [number, number] = [here.station[0] - 0.18 * c + 0.18 * s, here.station[1] - 0.18 * s - 0.18 * c];
+  const working = [0.205, 1.182, -1.253, 0, 0.071, 0];
+  fleet.setWorkArmCommand("quad-arm-01", { angles: working, opening: 0.33 });
+  fleet.setTaskPath("quad-arm-01", [[goal[0], goal[1], 0]], "Clear the work surface", { yaw: here.yaw, toleranceM: 0.012 });
+  let farSamples = 0, farUnfolded = 0, docked = 0;
+  for (let k = 0; k < 25 * 30 && docked < 2.5; k++) {
+    fleet.step(1 / 30, IDLE as never);
+    expect(read().fallen).toBe(false);
+    const at = read().station;
+    // Clear of the 5 cm within which the arm may leave its fold (the arm takes a moment to move).
+    if (Math.hypot(goal[0] - at[0], goal[1] - at[1]) > 0.08) {
+      farSamples++;
+      if (!quadArmFolded(read().angles)) farUnfolded++;
+    }
+    docked = fleet.isTaskDocked("quad-arm-01") ? docked + 1 / 30 : 0;
+  }
+  const shoulder = read().angles["arm.shoulder.pitch"]!;
+  console.log(`arm-dog crawling 25 cm onto its dock: ${farUnfolded} of ${farSamples} samples beyond 8 cm with the arm out ` +
+    `of its fold; docked ${docked.toFixed(1)} s, shoulder ${shoulder.toFixed(3)} (task ${working[1]})`);
+  expect(farSamples).toBeGreaterThan(15);
+  expect(farUnfolded).toBe(0);
+  expect(docked).toBeGreaterThanOrEqual(2.5);
+  expect(Math.abs(shoulder - working[1]!)).toBeLessThan(0.05);
+}, 300_000);
+
 test("the arm-dog stands at a loose dock, as the meal's 35 mm clearing and parking docks ask, and holds it", async () => {
   const fleet = new CommissaryFleetController(undefined, "service");
   fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));

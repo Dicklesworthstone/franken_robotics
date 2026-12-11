@@ -230,6 +230,8 @@ interface JobSpec {
   after: readonly string[];
 }
 // Labour times are scenario assumptions in active seconds. The simmer durations come from USDA.
+/** Jobs whose measured progress runs only while a physical flow does (the pot filler's): not scaled as labour. */
+const METERED_JOBS: ReadonlySet<string> = new Set(["water"]);
 const soupJobs = [
   {
     id: "board-setup",
@@ -634,16 +636,21 @@ export class KitchenMealService {
   /**
    * Scale the scenario labour seconds before the shift starts: every job's by `multiplier`, and each job named in
    * `perJob` by its own multiple as well (`shift_factors.ts`, the headless runner's `--factors`). 1 leaves them as
-   * written; the page never calls this.
+   * written; the page never calls this. The pasta kettle's fill is not labour: measured, its progress runs only
+   * while the filler's flow does, so its seconds stay as written (scaled past the fill's own duration, it never
+   * ended).
    */
   scaleLabour(multiplier: number, perJob: Readonly<Record<string, number>> = {}) {
     if (this.elapsedS > 0 || this.history.length) throw new Error("Scale labour before the shift starts");
     for (const [id, m] of [["all", multiplier], ...Object.entries(perJob)] as const) {
       if (!(m > 0 && Number.isFinite(m))) throw new RangeError(`labour multiple for ${id} must be positive, not ${m}`);
     }
-    for (const id of Object.keys(perJob)) if (!this.jobs.some((j) => j.id === id)) throw new Error(`no job ${id} on this menu`);
+    for (const id of Object.keys(perJob)) {
+      if (!this.jobs.some((j) => j.id === id)) throw new Error(`no job ${id} on this menu`);
+      if (METERED_JOBS.has(id)) throw new Error(`job ${id} is metered by its flow, not labour`);
+    }
     if (multiplier === 1 && Object.values(perJob).every((m) => m === 1)) return;
-    this.jobs = this.jobs.map((j) => ({ ...j, seconds: j.seconds * multiplier * (perJob[j.id] ?? 1) }));
+    this.jobs = this.jobs.map((j) => METERED_JOBS.has(j.id) ? j : { ...j, seconds: j.seconds * multiplier * (perJob[j.id] ?? 1) });
   }
   label(id: JobId) {
     return this.spec(id).label;

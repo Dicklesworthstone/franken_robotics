@@ -92,6 +92,15 @@ test("factor brackets: nominal factors leave the receipt unchanged, a seed repea
   expect(pinned.final.ticks).toBe(160);
 }, 900_000);
 
+test("labour at its high end lengthens labour but leaves the metered pasta-kettle fill to its flow", () => {
+  // Scaled as labour, the fill's 28 s became 42 s, longer than the measured flow runs (~41 s): it never ended.
+  const run = runner("--job", "water", "--seconds", "300", "--interval", "300", "--factors", factorFile, "--at", "labour=high");
+  expect(run.status).toBe(0);
+  expect(run.final.history).toContainEqual(expect.objectContaining({ id: "water" }));
+  expect(run.final.pastaFill.receivedKg).toBeGreaterThan(0);
+  expect(run.final.factors.values.labour).toBe(1.5);
+}, 300_000);
+
 test("the runner refuses malformed factor files and factor flags without a file", () => {
   const dir = process.env.TMPDIR ?? "/tmp", bad = `${dir}/frob-bad-factors-${process.pid}.json`;
   Bun.write(bad, JSON.stringify({ schema: "frob.shift-factors/1", factors: [{ id: "humidity", low: 0, high: 1, nominal: 0,

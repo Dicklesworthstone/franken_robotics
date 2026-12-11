@@ -746,11 +746,11 @@ test("the loaded cook resumes the clear aisle after the G1 gives way without tur
   expect(commanded[0]!.x).toBeCloseTo(12.199379692, 6);
   expect(commanded[0]!.y).toBeCloseTo(9.121913049, 6);
   expect(narrower[0]![1]).toBeGreaterThan(start[1] + .7);
-  // After tipping all the vegetables, the same carrier still supports the steel and its chute.
+  // After tipping all the vegetables, the same carrier still supports the steel (including rear cook grip) and its chute.
   batch.lots.produce.kg = 0;
   props.vegetablePour.stockEmpty();
   cell["observeTraffic"](1 / 6, packet);
-  expect(cell["traffic"]!["tracks"].get(id)!.agent.carrying_kg).toBeCloseTo(2.38555930, 7);
+  expect(cell["traffic"]!["tracks"].get(id)!.agent.carrying_kg).toBeCloseTo(2.41829438, 7);
   cell.dispose();
 }, 45_000);
 

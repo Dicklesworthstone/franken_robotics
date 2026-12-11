@@ -624,7 +624,8 @@ export class ServiceContacts {
             proposals[staffStart + i] = proposePerson(people[i]!);
           }
         }
-        if (partial.some(id => previous.has(id))) {
+        const refitRobots = partial.filter(id => previous.has(id));
+        if (refitRobots.some(id => (scale.get(id) ?? 1) > 0)) {
           fullWork ??= new Map(to.robots.map(r => [r.id, cad.saveWorkGrip(r.id)]));
           const projected = projectFleetMotion(from, to, scale);
           for (const [i, robot] of projected.robots.entries()) {
@@ -643,7 +644,22 @@ export class ServiceContacts {
           cad.sync(projected.robots, projected.focal_robot, null, false);
           refreshSyncedFleet(cad);
           const fitted = this.robots(cad, projected, intent, true);
-          for (const [i, id] of robotIds.entries()) proposals[i] = proposeRobot(id, fitted.get(id)!);
+          for (const [i, id] of robotIds.entries()) {
+            proposals[i] = proposeRobot(id, scale.get(id) === 0 ? previous.get(id)! : fitted.get(id)!);
+          }
+        } else if (refitRobots.length) {
+          for (const id of refitRobots) {
+            const start = beforeWork.get(id);
+            if (start) {
+              const current = cad.saveWorkGrip(id);
+              if (current && current.hand !== start.hand) {
+                fullWork ??= new Map(to.robots.map(r => [r.id, cad.saveWorkGrip(r.id)]));
+                cad.restoreWorkGrip(id, start, 0, fullWork.get(id));
+              }
+            }
+            const i = robotIds.indexOf(id);
+            if (i >= 0) proposals[i] = proposeRobot(id, previous.get(id)!);
+          }
         }
         this.props(refit ? refit.physical(people) : physical, proposals, intent, cad, supportedMotion, scale);
         const prior = this.last.stats;

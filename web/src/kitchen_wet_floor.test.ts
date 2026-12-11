@@ -68,7 +68,7 @@ test('an ordinary spill acts on G1 soles, clearing it before departure restores 
 }, 30000);
 
 test('wet-floor labels distinguish an unobstructed aisle from a real shield intervention', () => {
-  function step(x: number, wet: boolean) {
+  function step(x: number, wet: boolean, risk?: number, rack = false) {
     const fleet = new CommissaryFleetController(map,'patrol',undefined,true,'fixed-map');
     for (const peer of fleet.robots.slice(2)) fleet.removeRobot(peer.id);
     for (const [i,robot] of fleet.robots.entries()) {
@@ -78,11 +78,29 @@ test('wet-floor labels distinguish an unobstructed aisle from a real shield inte
       fleet.setTaskPath(robot.id,[[i ? x : 6.5,5,0]],'cross aisle');
     }
     fleet.toggleHazard('wet_floor',wet);
-    return fleet.step(1/32,idle).robots[0]!;
+    fleet.toggleHazard('speedrack_aisle',rack);
+    const request = risk === undefined ? idle :
+      {...idle,source:'badas3-webgpu',frame_seq:16,collision_risk:risk,speed_mps:.55};
+    return fleet.step(1/32,request).robots[0]!;
   }
   const dry = step(8,false), wet = step(8,true), blocked = step(5.48,true);
   expect(wet.pose_blender_m).toEqual(dry.pose_blender_m);
   expect(wet.wm_fusion.shield_active).toBe(false);
   expect(blocked.mechanics.contact.bumper_force_n).toBeGreaterThan(1);
   expect(blocked.wm_fusion.shield_active).toBe(true);
+  const rear = step(4.125,true,.05), distant = step(2,true,.05);
+  expect(rear.wm_fusion.min_clearance_m).toBeGreaterThan(.22);
+  expect(rear.wm_fusion.min_clearance_m).toBeLessThan(.28);
+  const rack = step(6.2,true,.82,true), alreadyBraking = step(6.2,true,.82);
+  for (const [actual, control] of [[rear,distant],[rack,alreadyBraking]] as const) {
+    expect(actual.desired_pose_blender_m).toEqual(control.desired_pose_blender_m);
+    expect(actual.pose_blender_m).toEqual(control.pose_blender_m);
+    expect(actual.velocity).toEqual(control.velocity);
+    expect(actual.mechanics.contact.bumper_force_n).toBe(0);
+    expect(actual.wm_fusion.shield_speed_cap).toBeUndefined();
+    expect(actual.wm_fusion.shield_active).toBe(false);
+  }
+  const limited = step(6.2,true,.05,true);
+  expect(limited.wm_fusion.shield_speed_cap).toBeLessThan(limited.wm_fusion.speed_scale);
+  expect(limited.wm_fusion.shield_active).toBe(true);
 });

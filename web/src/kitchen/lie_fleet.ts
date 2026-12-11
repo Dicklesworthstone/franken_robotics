@@ -1914,10 +1914,9 @@ export class CommissaryFleetController {
         cmdVx *= visualBrake / routeSpeed;
         cmdVy *= visualBrake / routeSpeed;
       }
-      // A spill changes the contact law. Its presence elsewhere in the
-      // kitchen says nothing about whether this robot needed the shield.
-      let shieldActive = speedScale < navigationScale || minClear < 0.28 ||
-        (this.hazards.speedrack_aisle && dynAhead);
+      // Count the simulator's speed cap and the repulsion applied below.
+      // An enabled hazard or a nearby body alone can leave the command unchanged.
+      let shieldActive = speedScale < navigationScale;
       let shieldPeer: string | undefined;
       if (minClear < 0.22) {
         if (nearestPeer && !holdStation &&

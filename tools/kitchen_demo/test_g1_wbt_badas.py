@@ -1,0 +1,187 @@
+import hashlib
+import json
+import math
+import shutil
+import subprocess
+import tempfile
+import unittest
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+
+from tools.kitchen_demo import g1_wbt_badas as g
+
+
+def twist_track(vx, vy, wz, seconds=20., fps=30, yaw0=.3, origin=(1., -2.)):
+    """Per-frame world xy and yaw of a body holding a constant body twist (exact integration)."""
+    t = np.arange(int(seconds * fps) + 1) / fps
+    yaw = yaw0 + wz * t
+    if abs(wz) < 1e-12:
+        fx, fy = vx * t, vy * t
+    else:
+        fx = (np.sin(wz * t) * vx - (1 - np.cos(wz * t)) * vy) / wz
+        fy = ((1 - np.cos(wz * t)) * vx + np.sin(wz * t) * vy) / wz
+    c, s = math.cos(yaw0), math.sin(yaw0)
+    return np.column_stack((origin[0] + c * fx - s * fy, origin[1] + s * fx + c * fy)), yaw
+
+
+class WindowCutterTests(unittest.TestCase):
+    def test_anchors_inputs_and_frame_selection(self):
+        windows = g.cut_windows(1971)  # 65.7 s at 30 fps
+        self.assertEqual([w["anchor_s"] for w in windows], [2., 10.5, 19., 27.5, 36., 44.5, 53.])
+        first = windows[0]
+        self.assertEqual(first["input_times_s"], [i / 8 + .125 for i in range(16)])
+        # Nearest frame, round half up: 0.125 s = frame 3.75 -> 4; 1.75 s = 52.5 -> 53; 2.0 s -> 60.
+        self.assertEqual(first["frames"][0], 4)
+        self.assertEqual(first["frames"][13], 53)
+        self.assertEqual(first["frames"][-1], 60)
+        for w in windows:
+            steps = np.diff(w["frames"])
+            self.assertTrue(set(steps.tolist()) <= {3, 4})
+            self.assertTrue(all(abs(f / 30 - t) <= 1 / 60 + 1e-12 for f, t in zip(w["frames"], w["input_times_s"])))
+            self.assertEqual(w["frames"][-1], round(w["anchor_s"] * 30))
+
+    def test_future_must_be_recorded(self):
+        self.assertEqual(g.cut_windows(252), [])          # 8.367 s: 2.0 + 6.4 does not fit
+        self.assertEqual([w["anchor_s"] for w in g.cut_windows(253)], [2.])  # 8.4 s exactly
+        self.assertEqual(len(g.cut_windows(253 + 255)), 2)  # 8.5 s more fits the second anchor
+        with self.assertRaises(ValueError):
+            g.cut_windows(1000, first_anchor_s=Fraction(1))  # its first input would precede the episode
+
+
+class LabelTests(unittest.TestCase):
+    def test_constant_twist_labels_are_exact_on_the_frame_grid(self):
+        vx, vy, wz = .3, -.1, .4
+        xy, yaw = twist_track(vx, vy, wz)
+        labels = g.window_labels(xy, yaw, np.full(len(yaw), .2), 2.)
+        t = np.arange(1, 65) * .1
+        path = np.column_stack(((np.sin(wz * t) * vx - (1 - np.cos(wz * t)) * vy) / wz,
+                                ((1 - np.cos(wz * t)) * vx + np.sin(wz * t) * vy) / wz))
+        np.testing.assert_allclose(labels["path"], path, atol=1e-12)
+        np.testing.assert_allclose(labels["turn"], wz * t, atol=1e-12)
+        np.testing.assert_allclose(labels["torso_turn"], wz * t, atol=1e-12)  # a fixed waist adds nothing
+        self.assertAlmostEqual(labels["twist"][2], wz, places=12)
+        # A 0.1 s chord of the arc: speed within (w dt)^2 / 24 of the true speed, direction half a step back.
+        speed = math.hypot(vx, vy)
+        self.assertAlmostEqual(labels["v0"], speed * math.sin(wz * .05) / (wz * .05), places=12)
+        chord = math.atan2(vy, vx) - wz * .05
+        self.assertAlmostEqual(math.atan2(labels["twist"][1], labels["twist"][0]), chord, places=12)
+        self.assertEqual(labels["future"].shape, (64, 3))
+
+    def test_waist_yaw_moves_the_torso_heading_only(self):
+        xy, yaw = twist_track(.2, 0., 0.)
+        waist = np.linspace(0., .6, len(yaw))
+        labels = g.window_labels(xy, yaw, waist, 2.)
+        np.testing.assert_allclose(labels["turn"], 0., atol=1e-12)
+        np.testing.assert_allclose(labels["torso_turn"], .6 / (len(yaw) - 1) * 30 * np.arange(1, 65) * .1, atol=1e-12)
+
+    def test_path_headings_and_heading_scores(self):
+        t = np.arange(1, 65) * .1
+        np.testing.assert_allclose(g.path_headings(np.column_stack((t, 0 * t))), 0.)
+        w = .3
+        arc = np.column_stack((np.sin(w * t) / w, (1 - np.cos(w * t)) / w))
+        np.testing.assert_allclose(g.path_headings(arc), w * (t - .05), atol=1e-9)
+        stop = arc.copy()
+        stop[30:] = stop[29]
+        h = g.path_headings(stop)
+        np.testing.assert_allclose(h[30:], w * (3. - .05), atol=1e-9)
+        np.testing.assert_allclose(g.path_headings(np.zeros((64, 2))), 0.)
+        scores = g.heading_scores(np.zeros(64), .1, .2 * t)
+        self.assertAlmostEqual(scores["selected_final_displacement_error_m"], 1.28)
+        self.assertAlmostEqual(scores["constant_body_twist_final_displacement_error_m"], .64)
+        self.assertAlmostEqual(scores["selected_mean_displacement_error_m"], .2 * 3.25)
+        self.assertAlmostEqual(scores["constant_body_twist_mean_displacement_error_m"], .1 * 3.25)
+
+
+class ProvenanceTests(unittest.TestCase):
+    def test_command_copies_and_integration_are_detected(self):
+        vx, vy, wz = .25, .05, .2
+        xy, yaw = twist_track(vx, vy, wz, seconds=10.)
+        n = len(yaw)
+        quat = np.column_stack((np.zeros(n), np.zeros(n), np.sin(yaw / 2), np.cos(yaw / 2))).astype(np.float32)
+        pose = np.column_stack((xy, np.full(n, .75), quat)).astype(np.float32)
+        command = np.column_stack((np.full(n, vx), np.full(n, vy), np.full(n, wz), np.full(n, .75))).astype(np.float32)
+        gyro = np.column_stack((np.zeros((n, 5)), np.full(n, wz))).astype(np.float32)
+        columns = dict(pose=pose, target=pose.copy(), imu=quat, gyro=gyro, command=command)
+        audit = g.provenance(columns)
+        self.assertEqual((audit["frames"], audit["position_equals_target"], audit["z_equals_commanded_height"],
+                          audit["quaternion_equals_imu"]), (n, n, n, n))
+        self.assertLess(audit["integrated_command_max_error_m"], .01)  # 30 Hz Euler on a 2.5 m arc
+        self.assertAlmostEqual(audit["path_length_m"], math.hypot(vx, vy) * 10, places=2)
+        columns["target"] = pose.copy()
+        columns["target"][::2, 0] += .01
+        self.assertEqual(g.provenance(columns)["position_equals_target"], n // 2)
+        np.testing.assert_allclose(np.unwrap(g.yaw_of(quat)), yaw, atol=1e-6)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+class DecodeTests(unittest.TestCase):
+    def test_frame_numbers_map_to_the_frames_of_the_file(self):
+        width, height, count = 32, 24, 90
+        raw = b"".join(bytes([2 * k]) * (width * height * 3) for k in range(count))
+        with tempfile.TemporaryDirectory() as scratch:
+            video = Path(scratch) / "gray.mkv"
+            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                            "-s", f"{width}x{height}", "-r", "30", "-i", "-", "-c:v", "ffv1", "-pix_fmt", "bgr0",
+                            str(video)], input=raw, check=True, timeout=120)
+            frames = [41, 45, 48, 52, 86, 41]
+            out = g.decode(video, frames, width=width, height=height)
+            self.assertEqual(out.shape, (6, height, width, 3))
+            self.assertEqual([int(f.mean()) for f in out], [2 * k for k in frames])
+            self.assertEqual([int(f.mean()) for f in g.decode(video, [0, 1, 2], width=width, height=height)], [0, 2, 4])
+            with self.assertRaises(ValueError):
+                g.decode(video, [80, 95], width=width, height=height)  # past the last frame
+
+
+class ReportTests(unittest.TestCase):
+    def test_auc_and_quantiles(self):
+        self.assertEqual(g.auc([.2, .8], [.5]), .5)
+        self.assertEqual(g.auc([.6, .6], [.6, .1]), .75)
+        q = g.quantiles([0., 1., 2., 3., 4.])
+        self.assertEqual((q["n"], q["q00"], q["q50"], q["q100"], q["mean"]), (5, 0., 2., 4., 2.))
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "scores.jsonl"
+            path.write_text('{"a": 1}\n\n{"a": 2}\n')
+            self.assertEqual(g.read_rows(path), [{"a": 1}, {"a": 2}])
+            path.write_text('{"a": 1}\n{"a": \n')
+            with self.assertRaisesRegex(ValueError, "scores.jsonl:2"):
+                g.read_rows(path)
+
+    def test_plan_hash_and_report_grouping(self):
+        plan = dict(schema=g.SCHEMA, status="external-data evaluation", dataset=dict(repo="r", revision="v"),
+                    provenance=dict(totals=dict(frames=10), max_integrated_command_error_m=.05),
+                    selection=dict(windows=[dict(episode_index=0, anchor_s=2.), dict(episode_index=0, anchor_s=10.5)]))
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "plan.json"
+            path.write_text(json.dumps(plan))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertEqual(g.load_plan(path, digest)["schema"], g.SCHEMA)
+            with self.assertRaisesRegex(ValueError, "pre-registered"):
+                g.load_plan(path, "0" * 64)
+
+        def row(anchor, presentation, risk, heading_badas, heading_twist):
+            score = dict(selected_mean_displacement_error_m=1., selected_final_displacement_error_m=2.,
+                         constant_body_twist_mean_displacement_error_m=.5, constant_body_twist_final_displacement_error_m=1.,
+                         speed_head_mps=4., sensor_speed_mps=.25, collision_risk=risk)
+            heading = dict(selected_mean_displacement_error_m=heading_badas, selected_final_displacement_error_m=heading_badas,
+                           constant_body_twist_mean_displacement_error_m=heading_twist,
+                           constant_body_twist_final_displacement_error_m=heading_twist)
+            return dict(plan_sha256="d", presentation=presentation, episode_index=0, anchor_s=anchor,
+                        motion_stratum="turning", translation=score, heading=heading, torso_heading=heading,
+                        collision_risk=risk)
+
+        rows = [row(2., "generic", .1, .3, .2), row(10.5, "generic", .7, .1, .2), row(2., "pinhole-60deg", .4, .5, .2)]
+        out = g.report(plan, "d", rows, [dict(collision_risk=.5), dict(collision_risk=.2)])
+        generic = out["presentations"]["generic"]
+        self.assertEqual((generic["windows"], generic["strata"]), (2, {"turning": 2}))
+        self.assertEqual((generic["a_heading_vs_imu_yaw"]["final"]["wins"], generic["a_heading_vs_imu_yaw"]["final"]["losses"]),
+                         (1, 1))
+        self.assertEqual(generic["b_translation_vs_command"]["final"]["losses"], 2)
+        self.assertEqual(generic["c_risk"]["auc_real_above_sim"], .5)
+        self.assertEqual(out["presentations"]["pinhole-60deg"]["windows"], 1)
+        self.assertNotIn("pinhole-70deg", out["presentations"])
+        with self.assertRaises(ValueError):
+            g.report(plan, "d", [row(19., "generic", .1, .1, .1)], [])
+        with self.assertRaises(ValueError):
+            g.report(plan, "other", rows, [])

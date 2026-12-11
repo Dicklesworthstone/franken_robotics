@@ -321,9 +321,9 @@ test("the combi stays sealed while its incoming cook is at the sink and opens on
   }
 }, 30_000);
 
-test("Optimus takes the lemon caddy by its opposed pads and carries it to the drainboard", async () => {
+for (const hz of [30, 32]) test(`Optimus takes the lemon caddy by its opposed pads and carries it to the drainboard at ${hz} Hz`, async () => {
   const {b, cell, controller, props, cadFleet, contacts} = await startColdStores("prep-relief-supply");
-  const robot = controller.robots.find(r => r.id === "optimus-01")!, id = robot.id;
+  const robot = controller.robots.find(r => r.id === "optimus-01")!, id = robot.id, dt = 1 / hz;
   // Begin in the cooler aisle with the soup already charged. The caddy still rests on its original shelf.
   b.completed.add("beans-in");
   b.assignments.set(id, {worker: id, id: "lemon-wash", station: "cooler", phase: "collect", progress: 0});
@@ -332,11 +332,21 @@ test("Optimus takes the lemon caddy by its opposed pads and carries it to the dr
   robot.pose.q = [0, 0, Math.sin(robot.yaw_rad / 2), Math.cos(robot.yaw_rad / 2)];
   let packet = controller.snapshot(), held = 0, unsupported = 0, travelM = 0, openAtPickup = false, supported = false;
   const caddy = props.cargo.get("side-lemons")!, p = new Vector3(), source = caddy.getWorldPosition(new Vector3());
-  for (let tick = 0; tick < 160 * 30 && !b.completed.has("lemon-wash"); tick++) {
-    cell.beforeStep(1/30, packet);
-    packet = controller.step(1/30, idleColdInput);
+  let oneSided = 0, collectedOnOnePad = 0;
+  for (let tick = 0; tick < 160 * hz && !b.completed.has("lemon-wash"); tick++) {
+    cell.beforeStep(dt, packet);
+    packet = controller.step(dt, idleColdInput);
     cell.afterStep(packet);
-    if (tick % 30 === 0) cell.advanceCooking();
+    if (tick % hz === 0) cell.advanceCooking();
+    const assignment = b.assignments.get(id);
+    if (assignment?.id === "lemon-wash" && assignment.phase === "collect") {
+      const pads = contacts.grasp.pinchWitnesses(id, "side-lemons", cadFleet, .010);
+      if (pads && Math.min(pads.index.gap_m, pads.thumb.gap_m) < 0 &&
+          Math.max(pads.index.gap_m, pads.thumb.gap_m) > .0001) {
+        oneSided++;
+        if (cell["workers"](packet).find(w => w.id === id)?.handReady?.(assignment)) collectedOnOnePad++;
+      }
+    }
     if (b.lots["side-lemons"].holder !== id) continue;
     if (!held) openAtPickup = contacts.canCollect("cooler", caddy);
     held++;
@@ -347,6 +357,8 @@ test("Optimus takes the lemon caddy by its opposed pads and carries it to the dr
   }
   const diag = JSON.stringify({held, unsupported, travelM, supported, jobs:cell.snapshot()?.assignments});
   expect(openAtPickup, diag).toBe(true);
+  expect(oneSided).toBeGreaterThan(0);
+  expect(collectedOnOnePad).toBe(0);
   expect(held, diag).toBeGreaterThan(30);
   expect(unsupported, diag).toBe(0);
   expect(travelM, diag).toBeGreaterThan(14);

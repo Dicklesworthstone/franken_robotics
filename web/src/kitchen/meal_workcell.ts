@@ -2947,7 +2947,11 @@ export class MealWorkcell {
           // Once there is enough compression on one side, hold the aperture and
           // move the accepted wrist just far enough to seat the other lining.
           // Equalising the pressures can run a rigid distal shell into the steel.
-          seatPinch = loose.gap_m <= this.contacts.world.skin && index.gap_m + thumb.gap_m < -2 * preloadM;
+          const netGapM = index.gap_m + thumb.gap_m;
+          // On the 18 mm caddy bail one pad can bottom out before the other seats.
+          // When the compression covers the opposing air gap, roll the wrist with the
+          // existing aperture. Pickup still requires both linings to touch the same bar.
+          seatPinch = cargo === "side-lemons" ? netGapM < 0 : loose.gap_m <= this.contacts.world.skin && netGapM < -2 * preloadM;
           if (seatPinch && loose.gap_m <= GRASP_SURFACE_TOLERANCE_M) {
             // Both linings already bear on the same bar. Hold that grasp through the pickup dwell.
             requested = this.at.clone();

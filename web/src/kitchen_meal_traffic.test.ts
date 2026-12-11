@@ -1,5 +1,5 @@
 import {beforeAll, describe, expect, test} from 'bun:test';
-import {Box3, Mesh, Vector3} from 'three';
+import {Box3, Mesh, SphereGeometry, Vector3} from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import {addPack, meshesReady} from './figures/three-kit';
@@ -1029,16 +1029,42 @@ describe('meal traffic decisions with a robot', () => {
     world.addFixturesFromGltf(glbScene);
     const tray = props.cargo.get('produce')!;
     world.registerAgent(vesselAgentDef('produce', [0, 0, 0], visibleSolids(tray)));
-    world.detachVessel('produce', props.vegetablePour.parkedPose());
+    const parked = props.vegetablePour.parkedPose();
+    world.detachVessel('produce', parked);
     const id = 'vessel:produce', solids = world.fixtureSolids(id);
     const footprint = solidsFootprint(solids.map(s => ({shape: s.solid, pose: null})));
     const cook = 'chef-line';
     const dog = robotAgent('quad-arm-01', 'quad-arm', 11.935, 9.633, -1.06, 'crossing');
     const target: FloorPoint = [13.839, 8.804];
-    function makeWay(at: {x: number; y: number; yaw: number}, aware: boolean) {
+    type Stance = {x: number; y: number; yaw: number};
+    function tallerCook(at: Stance) {
       const crew = new KitchenStaffCrew(rigs);
       crew.dispatch({staff_id: cook, preset: 'p95', seq: 1, at, goal: at, activity: 'walk'});
-      const frame = crew.frames()[0]!, chef = staffTrafficAgent(frame, 'idle');
+      world.registerAgent(staffAgentDef(cook, crew.frames()[0]!.volumes));
+      return crew;
+    }
+    function walk(crew: KitchenStaffCrew, goal: {x: number; y: number; yaw?: number}, facing?: number,
+      via: {x: number; y: number}[] = []) {
+      crew.dispatch({staff_id: cook, seq: 2, activity: 'walk', goal, via, walk_facing_rad: facing});
+      const hits = new Set<string>();
+      let firstTrayContact: FrameResolution['contacts'][number] | undefined;
+      let contactHeightM = 0;
+      for (let tick = 0; tick < 150; tick++) {
+        const proposal = crew.propose(1 / 30)[0]!, resolved = world.resolve([staffProposal(proposal)]);
+        crew.commitFraction(cook, resolved.agents.get(cook)!.fraction);
+        for (const contact of resolved.contacts) {
+          hits.add(contact.a.link + '/' + contact.b.fixture);
+          if (contact.b.fixture === id) {
+            firstTrayContact ??= contact;
+            contactHeightM = Math.max(contactHeightM, contact.point[2]);
+          }
+        }
+      }
+      const root = crew.frames()[0]!.root;
+      return {hits, firstTrayContact, contactHeightM, distance: Math.hypot(root.x - goal.x, root.y - goal.y)};
+    }
+    function makeWay(at: Stance, aware: boolean) {
+      const crew = tallerCook(at), chef = staffTrafficAgent(crew.frames()[0]!, 'idle');
       const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m, {
         yieldObstacles: () => aware ? [{id, footprint}] : [],
       });
@@ -1050,34 +1076,41 @@ describe('meal traffic decisions with a robot', () => {
       expect(plan.state).toBe('make-way');
       expect(plan.waitFor).toBe(dog.id);
       const d = trafficDispatch(plan, chef.position);
-      crew.dispatch({staff_id: cook, seq: 2, activity: 'walk',
-        goal: {x:d.stand[0], y:d.stand[1], yaw:d.yaw}, via:d.via.map(([x, y]) => ({x, y})), walk_facing_rad:d.facing});
-      world.registerAgent(staffAgentDef(cook, frame.volumes));
-      const hits = new Set<string>();
-      let contactHeightM = 0;
-      for (let tick = 0; tick < 150; tick++) {
-        const proposal = crew.propose(1 / 30)[0]!, resolved = world.resolve([staffProposal(proposal)]);
-        crew.commitFraction(cook, resolved.agents.get(cook)!.fraction);
-        for (const contact of resolved.contacts) {
-          hits.add(contact.a.link + '/' + contact.b.fixture);
-          if (contact.b.fixture === id) contactHeightM = Math.max(contactHeightM, contact.point[2]);
-        }
-      }
-      const root = crew.frames()[0]!.root;
-      return {hits, contactHeightM, distance: Math.hypot(root.x - d.stand[0], root.y - d.stand[1])};
+      return walk(crew, {x:d.stand[0], y:d.stand[1], yaw:d.yaw}, d.facing, d.via.map(([x,y]) => ({x,y})));
     }
     // The centred GN clears the P95 at the earlier, wider carrier's obstruction.
     const previous = makeWay({x: 13.87, y: 9.76, yaw: 1.06}, false);
     expect(previous.hits.size).toBe(0);
     expect(previous.distance).toBeLessThan(.03);
-    // A cook standing closer to the range still strikes the actual upper rim.
+    // A cook standing closer to the range still strikes the elevated overhanging tray (rear cook grip at ~1.275 m).
     const near = {x: 13.95, y: 9.58, yaw: .85};
     const direct = makeWay(near, false), around = makeWay(near, true);
     expect(direct.hits.has('upper_arm_L/' + id)).toBe(true);
-    expect(direct.contactHeightM).toBeGreaterThan(1.3);
+    expect(direct.contactHeightM).toBeGreaterThan(1.25);
     expect(direct.distance).toBeGreaterThan(.5);
     expect(around.hits.size).toBe(0);
     expect(around.distance).toBeLessThan(.03);
+    const contact = direct.firstTrayContact!;
+    expect(contact.a.link).toBe('upper_arm_L');
+    const knob = tray.getObjectByName('rear cook grip');
+    if (!(knob instanceof Mesh) || !(knob.geometry instanceof SphereGeometry)) throw Error('Missing rear cook grip');
+    const {x, y, z} = knob.position, center = transformPoint(parked, [x, -z, y]);
+    const radius = knob.geometry.parameters.radius;
+    const bounds = solids.find(s => s.shape === contact.b.shape)!.aabb;
+    for (let axis = 0; axis < 3; axis++) {
+      expect(bounds[axis]).toBeCloseTo(center[axis]! - radius, 5);
+      expect(bounds[axis + 3]).toBeCloseTo(center[axis]! + radius, 5);
+    }
+    expect(Math.abs(Math.hypot(...contact.point.map((v,i) => v - center[i]!)) - radius)).toBeLessThan(world.skin);
+
+    // From the south the cook can reach the original upper rim before either handhold.
+    const south = {x: 14.05, y: 7.84, yaw: 1.55};
+    const rim = walk(tallerCook(south), {...south, y: south.y + .8}, south.yaw).firstTrayContact!;
+    expect(rim.a.link).toBe('upper_arm_R');
+    expect(rim.toi).toBeGreaterThan(0);
+    expect(rim.point[2]).toBeGreaterThan(1.3);
+    const rimTop = solids.find(s => s.shape === rim.b.shape)!.aabb[5]!;
+    expect(Math.abs(rim.point[2] - rimTop)).toBeLessThan(world.skin);
   });
 
   test('an idle robot parked at the board stand makes way off a footprint that really clears it (svc-mech-44)', () => {

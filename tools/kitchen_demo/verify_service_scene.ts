@@ -1,8 +1,10 @@
 /** Exercise the published kitchen page through Chrome. Accept either an existing launcher URL or a built site. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { observeCheckpointWorker } from "./observe_checkpoint_worker.mjs";
 
 const { chromium } = createRequire(new URL("../../web/package.json", import.meta.url))("playwright-core");
 const { values } = parseArgs({
@@ -49,16 +51,11 @@ assert(values.speed === "1" || values.speed === "2");
 const routes = ["webgpu", "webgl", "webgl2"];
 assert(values.renderer === undefined || routes.includes(values.renderer));
 assert(!(values.follow && values.station), "Choose a robot or a station for the camera");
-if (values.reconnect) assert(values.url && values.mode === "hybrid", "Reconnect needs a live robot crew");
-if (values["cold-cad"]) assert(values.url && values.mode === "hybrid", "Cold CAD needs a served robot crew");
+if (values.reconnect || values["cold-cad"] || values["preview-clock"] || values.checkpoint) {
+  assert.equal(values.mode, "hybrid", "Camera verification needs a robot crew");
+}
 if (values["tray-grip"]) assert(values.job === "produce" && values.mode === "hybrid" && values.opening === "storage",
   "Checking the grip panel needs the hybrid raw produce delivery");
-if (values.checkpoint) {
-  assert(
-    values.url && values.mode === "hybrid",
-    "A checkpoint shift needs the local model launcher and robot crew",
-  );
-}
 if (!values.url) {
   assert(await Bun.file(resolve(site, "kitchen/index.html")).exists(), "Build the kitchen site first");
 }
@@ -70,7 +67,9 @@ const staticSite = values.url ? null : Bun.serve({
       file = resolve(site, "." + pathname + (pathname.endsWith("/") ? "index.html" : ""));
     if (!file.startsWith(site + sep)) return new Response(null, { status: 403 });
     const asset = Bun.file(file);
-    return await asset.exists() ? new Response(asset) : new Response(null, { status: 404 });
+    return await asset.exists() ? new Response(asset, {
+      headers: {"Content-Type": /\.m?js$/.test(file) ? "text/javascript" : asset.type},
+    }) : new Response(null, { status: 404 });
   },
 });
 const url = new URL(values.url ?? new URL("/kitchen/", staticSite!.url).href);
@@ -87,8 +86,6 @@ assert(!needsSideDish || requestedMenu === "soup-and-broccoli",
   "The requested side-dish job or extra portions require the broccoli menu");
 assert(Number.isInteger(pours) && pours >= 0 && pours <= 75);
 if (values.renderer) url.searchParams.set("renderer", values.renderer);
-if (values["preview-clock"]) assert(values.mode === "hybrid" && !url.searchParams.has("wm_ws"),
-  "The browser preview clock needs the hosted camera path");
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
@@ -103,26 +100,21 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors: string[] = [];
-  page.on("pageerror", (e: Error) => errors.push(e.message));
-  if (values.reconnect) {
-    await page.addInitScript(() => {
-      let connected: WebSocket | undefined, blocked = false;
-      // Close Chrome's actual model socket. Images and predictions still use the native network implementation.
-      globalThis.WebSocket = new Proxy(WebSocket, {
-        construct(WebSocketClass, args: [url: string | URL, protocols?: string | string[]]) {
-          const socket = new WebSocketClass(...args);
-          if (new URL(socket.url).pathname === "/ws") {
-            connected = socket;
-            if (blocked) socket.addEventListener("open", () => socket.close(1000), { once: true });
-          }
-          return socket;
-        },
-      });
-      (window as any).__holdKitchenCamera = (hold: boolean) => {
-        blocked = hold;
-        if (hold) connected?.close(1000, "Kitchen camera recovery check");
-      };
-    });
+  const injectedLoss = "Service verifier interrupted the on-device BADAS worker";
+  page.on("pageerror", (e: Error) => {
+    if (!(values.reconnect && e.message === injectedLoss)) errors.push(e.message);
+  });
+  type EyeFrame = {robot_id: string; generation: number; frame_seq: number; exposure_tick: number; capture_time_s: number};
+  const sent = new Map<string, EyeFrame & {rgb: string}>();
+  let sentCount = 0;
+  if (values["cold-cad"] || values["preview-clock"]) {
+    await observeCheckpointWorker(page, {received: undefined, sent: (frame: EyeFrame & {rgb_base64: string}) => {
+      sentCount++;
+      if (!values["preview-clock"]) return;
+      const {robot_id, generation, frame_seq, exposure_tick, capture_time_s} = frame;
+      sent.set(robot_id, {robot_id, generation, frame_seq, exposure_tick, capture_time_s,
+        rgb: createHash("sha256").update(frame.rgb_base64, "base64").digest("hex")});
+    }});
   }
   const stats = () =>
     page.evaluate((checkpoint: boolean) => {
@@ -160,9 +152,6 @@ try {
       await gate;
       await route.continue();
     });
-    page.on("websocket", socket => socket.on("framesent", ({payload}) => {
-      if (releasePack && typeof payload === "string" && JSON.parse(payload).type === "crew_fpv") framesBeforePack++;
-    }));
   }
   await page.goto(url.href, {waitUntil: heldPack ? "domcontentloaded" : "load"});
   const params = new URL(page.url()).searchParams;
@@ -174,7 +163,7 @@ try {
   assert(withBroccoli || pours <= 50, "The two-dish menu has 50 portions");
   const requestedRenderer = params.get("renderer");
   const expectedRenderer = requestedRenderer && routes.includes(requestedRenderer)
-    ? requestedRenderer : params.get("wm_ws") ? "webgl" : "webgl2";
+    ? requestedRenderer : "webgl";
   if (heldPack) {
     await heldPack;
     await page.waitForFunction(() => {
@@ -185,22 +174,27 @@ try {
     const pending = await stats();
     assert.equal(pending.tick, 0, "Cold geometry must hold mechanics");
     assert.equal(pending.renderReady, false, "The overview must wait for the detailed fleet");
+    framesBeforePack = sentCount;
     assert.equal(framesBeforePack, 0, "All robot eyes must wait for the entire fleet");
-    const health = await (await fetch(new URL("/api/health", url))).json();
-    assert.equal(health.ws_clients, 0, "A viewer waiting for its bodies must leave the camera worker available");
+    assert.equal(pending.crewCameras.length, 0);
+    assert(!page.workers().some(w => new URL(w.url()).pathname === "/kitchen/badas_webgpu_worker.mjs"),
+      "Cold CAD must precede checkpoint initialization");
     releasePack!();
     releasePack = undefined;
   }
   await page.waitForFunction(
     () => {
       const s = (window as any).__KITCHEN_DEMO__?.getStats();
+      if (s?.checkpointError) throw Error(s.checkpointError);
       return (s?.renderReady && s.tick > 0 && s.meal?.elapsedS >= 0.5) || s?.error;
     },
     null,
-    { timeout: 60000 },
+    { timeout: timeout * 1000 },
   );
   const first = await stats();
   assert(!first.error, first.error);
+  assert.equal(first.wmMode, "webgpu");
+  assert.equal(first.checkpointSha256, "ef0e12517cbea460e644e8aa6153f52923306b1cc7651fc74ed5551688c011c7");
   assert.equal(first.meal.menu, menu);
   assert.equal(await page.locator("#meal-menu").inputValue(), menu);
   if (first.meal.startAt === "storage") {
@@ -226,8 +220,8 @@ try {
         c.applied.robot_id === c.robot && c.applied.frame_seq >= 16 &&
         Number.isSafeInteger(c.applied.exposure_tick) && c.applied.exposure_tick < c.applied.tick &&
         c.applied.tick === c.applied.received_tick + 1 &&
-        c.applied.source === (s.wmMode === "nexar-hf" ? "badas3-mps" : "synthetic"));
-    }, hybridArchetypes.length, {polling: 150, timeout: 90000});
+        c.applied.source === "badas3-webgpu" && c.speedSource === "sensor" && c.controlSteps === 64);
+    }, hybridArchetypes.length, {polling: 150, timeout: timeout * 1000});
     const resumed = await stats();
     assert(!resumed.error, resumed.error);
     checkRenderer(resumed);
@@ -278,14 +272,17 @@ try {
   if (values.reconnect) {
     const freshCrew = ({generation, count}: {generation: number; count: number}) => {
       const state = (window as any).__KITCHEN_DEMO__.getStats();
-      return state.crewCameras.length === count &&
+      if (state.checkpointError) throw Error(state.checkpointError);
+      return state.wmMode === "webgpu" && state.crewCameras.length === count &&
         state.crewCameras.every((c: any) =>
-          c.generation > generation && c.applied?.tick === c.applied?.received_tick + 1
+          c.generation > generation && c.applied?.source === "badas3-webgpu" &&
+          c.applied.generation === c.generation && c.applied.robot_id === c.robot &&
+          c.applied.frame_seq >= 16 && c.applied.tick === c.applied.received_tick + 1
         );
     };
     const waitForCrew = async (generation: number) => {
       try {
-        await page.waitForFunction(freshCrew, {generation, count: hybridArchetypes.length}, { timeout: 120_000 });
+        await page.waitForFunction(freshCrew, {generation, count: hybridArchetypes.length}, {timeout: timeout * 1000});
       } catch (error) {
         const s = await stats();
         console.error(
@@ -301,12 +298,15 @@ try {
     };
     await waitForCrew(0);
     const generation = Math.max(...(await stats()).crewCameras.map((c: any) => c.generation));
-    await page.evaluate(() => (window as any).__holdKitchenCamera(true));
+    const worker = page.workers().find(w => new URL(w.url()).pathname === "/kitchen/badas_webgpu_worker.mjs");
+    assert(worker, "The running kitchen must own a dedicated checkpoint worker");
+    await worker.evaluate((message: string) => { setTimeout(() => { throw Error(message); }, 0); }, injectedLoss);
     await page.waitForFunction(() => {
       const s = (window as any).__KITCHEN_DEMO__.getStats();
-      return s.serviceCameraHold === "connection" && !s.crewCameras.length;
+      return s.wmMode === "unavailable" && s.checkpointError && s.serviceCameraHold === "connection" && !s.crewCameras.length;
     });
     const held = await stats();
+    assert(held.checkpointError.includes(injectedLoss), "The hold must identify the interrupted worker");
     await page.evaluate(() =>
       new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
     );
@@ -316,7 +316,7 @@ try {
     assert.deepEqual(still.meal.people, held.meal.people);
     assert.equal(await page.locator("#meal-heat").isDisabled(), true);
     console.log(JSON.stringify({ cameraHeld: { tick: held.tick, mealSeconds: held.meal.elapsedS } }));
-    await page.evaluate(() => (window as any).__holdKitchenCamera(false));
+    await page.getByRole("button", {name: "Retry model loading"}).click();
     await waitForCrew(generation);
     const resumed = await stats();
     assert(resumed.tick > held.tick && resumed.meal.elapsedS > held.meal.elapsedS);
@@ -391,6 +391,15 @@ try {
     yawFrame: number;
     stationPoseSamples: number;
   }>();
+  const hasCameraDrivenDelivery = (history: {worker: string; id: string}[]) => history.some(step => {
+    if (controlJob && controlJob !== step.id) return false;
+    const task = taskMotion.get([step.worker, step.id].join("/"));
+    return task && task.travelM > 0.25 && task.peakMotorW > 0 && task.peakTargetYawChangeRad > 1e-8;
+  });
+  const observedTwoControls = (id: string) => {
+    const trace = traces.get(id);
+    return trace && trace.latestSeq > trace.firstSeq;
+  };
   while (performance.now() - start < 1000 * timeout) {
     if (values["advance-cooking"]) {
       const advanced = await page.evaluate(() => {
@@ -472,7 +481,7 @@ try {
       for (const camera of last.crewCameras) {
         const robot = last.controls.find((r: { id: string }) => r.id === camera.robot), a = camera.applied;
         if (
-          !robot?.fusion.used_wm || a?.source !== "badas3-mps" || a.robot_id !== camera.robot ||
+          !robot?.fusion.used_wm || a?.source !== "badas3-webgpu" || a.robot_id !== camera.robot ||
           a.generation !== camera.generation || a.tick !== a.received_tick + 1 ||
           !Number.isSafeInteger(a.exposure_tick) || a.exposure_tick > a.received_tick ||
           !Number.isFinite(a.capture_time_s) || a.capture_time_s < 0 ||
@@ -496,7 +505,7 @@ try {
               "Station work must preserve the accepted work position and heading");
             task.stationPoseSamples++;
           }
-          const requested = 0.42 * Math.max(-0.6, Math.min(0.6, camera.steeringRad));
+          const requested = 0.42 * Math.max(-0.6, Math.min(0.6, robot.fusion.proposal?.steering_rad));
           if (Math.abs(turn - requested) < 1e-8 && Math.abs(turn) > task.peakTargetYawChangeRad) {
             task.peakTargetYawChangeRad = Math.abs(turn);
             task.yawFrame = a.frame_seq;
@@ -522,6 +531,7 @@ try {
     if (
       last.meal.elapsedS >= seconds && (!values.job || last.meal.completed.includes(values.job)) &&
       (!values["control-job"] || last.meal.completed.includes(controlJob)) &&
+      (!values.checkpoint || last.robotIds.every(observedTwoControls) && hasCameraDrivenDelivery(last.meal.history)) &&
       (!values.complete || last.meal.finished) && poured(last.meal) >= pours
     ) break;
     if (performance.now() - lastLog > 12000) {
@@ -614,22 +624,15 @@ try {
     }
   }
   if (values.checkpoint) {
-    assert.equal(final.wmMode, "nexar-hf");
+    assert.equal(final.wmMode, "webgpu");
     for (const robot of final.robotIds) {
-      const trace = traces.get(robot);
       assert(
-        trace && trace.latestSeq > trace.firstSeq,
+        observedTwoControls(robot),
         robot + " needs two distinct checkpoint outputs applied by its own controller",
       );
     }
-    const handlers = final.meal.history.filter((step: { id: string }) =>
-      !controlJob || controlJob === step.id
-    );
     assert(
-      handlers.some((step: { worker: string; id: string }) => {
-        const task = taskMotion.get([step.worker, step.id].join("/"));
-        return task && task.travelM > 0.25 && task.peakMotorW > 0 && task.peakTargetYawChangeRad > 1e-8;
-      }),
+      hasCameraDrivenDelivery(final.meal.history),
       "A robot must finish " + (controlJob ?? "a navigation job") +
         " with measured travel, motor power and a camera-induced change in target heading",
     );
@@ -791,17 +794,22 @@ try {
   if (values["preview-clock"]) {
     const pause = page.locator("#pause-sim"), step = page.locator("#step-sim");
     if (await pause.getAttribute("aria-pressed") !== "true") await pause.click();
-    const read = () => page.evaluate(() => {
+    const read = () => page.evaluate(async () => {
       const s = (window as any).__KITCHEN_DEMO__.getStats();
-      return {tick: s.tick, frames: s.fpvFrames, inferences: s.fpvInferences, exposure: s.fpvExposure,
-        applied: s.lastAppliedPrediction, status: document.getElementById("fpv-status-text")!.textContent};
+      const canvas = document.querySelector<HTMLCanvasElement>("#fpv-canvas")!;
+      const {data} = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      const rgb = new Uint8Array(canvas.width * canvas.height * 3);
+      for (let p = 0; p < rgb.length / 3; p++) rgb.set(data.subarray(p * 4, p * 4 + 3), p * 3);
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", rgb)).toHex();
+      return {tick: s.tick, exposure: s.fpvExposure, digest, crew: s.crewCameras.map((c: any) =>
+        ({robot: c.robot, generation: c.generation, frames: c.frames})), status: document.getElementById("fpv-status-text")!.textContent};
     });
-    // A paused body can still have an eye readback in flight for its final pose.
+    // A pause between exposures shows the last captured pose, up to three mechanics ticks earlier.
     await page.waitForFunction(() => {
       const s = (window as any).__KITCHEN_DEMO__.getStats(), eye = s.fpvExposure;
       if (s.error) throw Error(s.error);
-      return eye && eye.robot_id === s.focalRobot && eye.exposure_tick === s.tick &&
-        document.getElementById("fpv-status-text")!.textContent!.includes(`Paused · frame ${eye.frame_seq} · tick ${s.tick}`);
+      return eye && eye.robot_id === s.focalRobot && eye.exposure_tick <= s.tick && s.tick - eye.exposure_tick < 4 &&
+        document.getElementById("fpv-status-text")!.textContent!.includes(`Paused · frame ${eye.frame_seq} · tick ${eye.exposure_tick}`);
     }, null, {timeout: 60_000});
     // Give both a fast renderer and a slow one multiple opportunities to emit a duplicate.
     const holdAcrossDraws = () => Promise.all([page.waitForTimeout(700), page.waitForFunction(async () => {
@@ -810,11 +818,19 @@ try {
       await api.getMainCanvasPixels();
       return true;
     }, null, {timeout: 60_000})]);
-    const held = await read();
+    await holdAcrossDraws();
+    const held = await read(), heldCount = sentCount;
     await holdAcrossDraws();
     assert.deepEqual(await read(), held, "Holding one physical pose changed the camera history");
-    assert.equal(held.exposure.exposure_tick, held.tick);
-    assert(held.status!.includes(`Paused · frame ${held.exposure.frame_seq} · tick ${held.tick}`));
+    assert.equal(sentCount, heldCount, "Paused renders submitted duplicate camera frames");
+    const verifyVisibleFrame = (view: Awaited<ReturnType<typeof read>>) => {
+      const frame = sent.get(view.exposure.robot_id);
+      assert(frame, "The inspector must show a real worker submission");
+      const {rgb, ...identity} = frame;
+      assert.deepEqual(identity, view.exposure);
+      assert.equal(rgb, view.digest, "The selected eye must display the exact RGB delivered to BADAS");
+    };
+    verifyVisibleFrame(held);
 
     const peer = final.robotIds.find((id: string) => id !== held.exposure.robot_id);
     assert(peer, "The hybrid crew needs a second eye");
@@ -822,29 +838,26 @@ try {
     await page.waitForFunction((id: string) => (window as any).__KITCHEN_DEMO__.getStats().fpvExposure?.robot_id === id, peer);
     const changed = await read();
     assert.equal(changed.tick, held.tick);
-    assert.equal(changed.exposure.exposure_tick, held.tick);
-    assert(changed.exposure.generation > held.exposure.generation);
-    assert.equal(changed.frames, held.frames + 1);
-    assert.equal(changed.inferences, held.inferences + 1);
-    assert.equal(changed.applied, null);
+    verifyVisibleFrame(changed);
+    assert.deepEqual(changed.crew, held.crew, "Inspecting another eye must preserve every robot's existing history");
+    assert.equal(sentCount, heldCount);
+    assert.notEqual(changed.digest, held.digest, "Distinct robot cameras must show distinct kitchen views");
 
-    await step.click();
-    await page.waitForFunction((tick: number) => (window as any).__KITCHEN_DEMO__.getStats().fpvExposure?.exposure_tick === tick + 1, held.tick);
+    for (let i = 1; i <= 4; i++) {
+      await step.click();
+      await page.waitForFunction((tick: number) => (window as any).__KITCHEN_DEMO__.getStats().tick === tick, held.tick + i);
+    }
+    await page.waitForFunction((seq: number) => (window as any).__KITCHEN_DEMO__.getStats().fpvExposure?.frame_seq === seq + 1,
+      changed.exposure.frame_seq);
+    await holdAcrossDraws();
     const advanced = await read();
-    assert.equal(advanced.frames, changed.frames + 1);
-    assert.equal(advanced.inferences, changed.inferences + 1);
-    assert.equal(advanced.exposure.generation, changed.exposure.generation);
-    assert(advanced.exposure.capture_time_s > changed.exposure.capture_time_s);
-    assert.equal(advanced.applied.robot_id, peer);
-    assert.equal(advanced.applied.generation, changed.exposure.generation);
-    assert.equal(advanced.applied.frame_seq, changed.exposure.frame_seq);
-    assert.equal(advanced.applied.exposure_tick, held.tick);
-    assert.equal(advanced.applied.capture_time_s, changed.exposure.capture_time_s);
-    assert.equal(advanced.applied.tick, held.tick + 1);
+    verifyVisibleFrame(advanced);
+    assert.deepEqual(advanced.crew, changed.crew.map((c: {frames: number}) => ({...c, frames: c.frames + 1})));
+    assert.equal(advanced.exposure.exposure_tick, changed.exposure.exposure_tick + 4);
+    assert.equal(advanced.exposure.capture_time_s - changed.exposure.capture_time_s, 1 / 8);
     await holdAcrossDraws();
     const settled = await read();
-    assert.equal(settled.frames, advanced.frames);
-    assert.deepEqual(settled.exposure, advanced.exposure);
+    assert.deepEqual(settled, advanced);
     console.log(JSON.stringify({previewClock: {held, changed, advanced}}));
     await pause.click();
     for (const speed of [1, 2]) {
@@ -868,15 +881,15 @@ try {
         const prior = samples[i - 1]!, next = samples[i]!, periods = next.frame_seq - prior.frame_seq;
         assert(periods > 0);
         assert.equal(next.generation, prior.generation);
-        assert.equal(next.exposure_tick - prior.exposure_tick, periods * 3);
-        assert(Math.abs(next.capture_time_s - prior.capture_time_s - 0.1 * periods) < 1e-6);
+        assert.equal(next.exposure_tick - prior.exposure_tick, periods * 4);
+        assert(Math.abs(next.capture_time_s - prior.capture_time_s - 0.125 * periods) < 1e-6);
       }
       console.log(JSON.stringify({previewSpeed: speed, samples}));
     }
-    if (params.get("physics") === "world") {
+    if (params.get("physics") !== "planar") {
       const world = (await stats()).worldPhysics;
       assert(world?.builds > 0, "The camera must observe a running FrankenSim world");
-      const thread = params.get("worldThread");
+      const thread = params.get("worldThread") ?? "worker";
       if (thread === "worker") assert.equal(world.droppedS, 0, "Camera pacing dropped physics time");
       if (thread === "page") assert(world.pairs?.length > 0, "The page-thread world has no contact pairs");
       console.log(JSON.stringify({previewWorld: {thread, builds: world.builds, droppedS: world.droppedS, pairs: world.pairs?.length}}));

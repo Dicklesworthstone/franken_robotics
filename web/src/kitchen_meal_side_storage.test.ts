@@ -1543,7 +1543,9 @@ for (const hz of [30, 32]) for (const blocked of [false, true]) {
   }, 150_000);
 }
 
-for (const hz of [30, 32]) test(`Optimus frees its toe from the prep table and washes the lemons at ${hz} Hz`, async () => {
+for (const [hz, obstructed] of [[30, false], [32, false], [30, true]] as const) test(obstructed
+  ? "a parked rack blocks the loaded caddy's sidestep off the cooler door"
+  : `Optimus frees its toe from the prep table and washes the lemons at ${hz} Hz`, async () => {
   const capture = await Bun.file(new URL("./kitchen/testdata/recorded-prep-table-toe.json", import.meta.url)).json();
   const {b, cell, controller, props, cadFleet, contacts} = await startColdStores("prep-relief-supply");
   const id = "optimus-01", robot = controller.robots.find(r => r.id === id)!, dt = 1 / hz;
@@ -1580,6 +1582,8 @@ for (const hz of [30, 32]) test(`Optimus frees its toe from the prep table and w
   const caddy = props.cargo.get("side-lemons")!;
   let packet = controller.snapshot(), stopped = 0, turned = false, nearShelf = false, held = 0, unsupported = 0;
   let firstGap: number | undefined;
+  let doorStopped = 0, rackStopped = 0, sawSinkSupport = false;
+  const rack = "caddy-side-rack";
   for (let tick = 0; tick < hz * 180 && !b.completed.has("lemon-wash"); tick++) {
     cell.beforeStep(dt, packet);
     packet = controller.step(dt, capture.camera);
@@ -1595,6 +1599,21 @@ for (const hz of [30, 32]) test(`Optimus frees its toe from the prep table and w
     if (!held) nearShelf = contacts.canCollect("cooler", caddy);
     held++;
     if (!contacts.grasp.opposedPinch(id, "side-lemons", cadFleet)) unsupported++;
+    sawSinkSupport ||= contacts.supportsPlacement("side-lemons", id, stations.sink.fixture);
+    if (motion.fraction < .02 && motion.contacts.some(c => c.a.agent === "side-lemons" &&
+        c.b.agent === "fx_walkin_cooler_14x16_cam_door")) {
+      if (obstructed && doorStopped === 0) {
+        const box = new Box3().setFromObject(caddy, true);
+        // Leave 5 mm beside the stationary caddy before the recovery step.
+        contacts.world.addFixture(rack, [{shape: {kind: "box",
+          c: [(box.min.x + box.max.x) / 2, -box.min.z + .015, (box.min.y + box.max.y) / 2],
+          half: [.14, .01, .10]}}]);
+      }
+      doorStopped++;
+    }
+    if (motion.fraction < .02 && motion.contacts.some(c => c.a.agent === "side-lemons" && c.b.fixture === rack)) {
+      if (++rackStopped > hz) break;
+    }
   }
   expect(stopped).toBeGreaterThan(hz);
   expect(firstGap).toBeCloseTo(capture.toeContact.gap_m, 7);
@@ -1602,5 +1621,14 @@ for (const hz of [30, 32]) test(`Optimus frees its toe from the prep table and w
   expect(nearShelf).toBe(true);
   expect(held).toBeGreaterThan(hz);
   expect(unsupported).toBe(0);
-  expect(b.history.find(job => job.id === "lemon-wash")?.worker).toBe(id);
+  if (hz === 30) expect(doorStopped).toBeGreaterThan(0);
+  if (obstructed) {
+    expect(rackStopped).toBeGreaterThan(hz);
+    expect(b.lots["side-lemons"].holder).toBe(id);
+    expect(b.completed.has("lemon-wash")).toBe(false);
+    expect(sawSinkSupport).toBe(false);
+  } else {
+    expect(sawSinkSupport).toBe(true);
+    expect(b.history.find(job => job.id === "lemon-wash")?.worker).toBe(id);
+  }
 }, 180_000);

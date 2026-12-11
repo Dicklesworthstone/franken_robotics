@@ -957,6 +957,29 @@ export class MealWorkcell {
       // the narrow passage between the bean carrier and the stockpot.
       const toleranceM = backingFromRange ? .025 : .035;
       const now = this.batch!.elapsedS;
+      if (worker.archetype === "optimus" && cargo === "side-lemons" && motion.source === "cooler" &&
+          motion.exit && !motion.opening) {
+        const accepted = this.contacts.last?.agents.get(id);
+        const leaf = accepted && accepted.fraction < .02 && accepted.contacts.find(c => c.a.agent === cargo &&
+          c.b.agent === "fx_walkin_cooler_14x16_cam_door" && !c.compliant &&
+          Math.abs(-Math.sin(motion.yaw) * c.normal[0] + Math.cos(motion.yaw) * c.normal[1]) > .75);
+        if (!leaf) motion.blockedSince = undefined;
+        else if (now - (motion.blockedSince ??= now) >= .25) {
+          // The lifted caddy has reached the side of the open leaf. Keep the same
+          // grip and heading. Take a short step off the measured face before backing
+          // the rest of the way out on the parallel line through that new stance.
+          const dx = 2 * toleranceM * leaf.normal[0], dy = 2 * toleranceM * leaf.normal[1];
+          const step: FloorPoint = [worker.position[0] + dx, worker.position[1] + dy];
+          if (this.walkMap.clear(worker.position, step)) {
+            motion.exit = step;
+            motion.opening = true;
+            motion.stance = [motion.stance[0] + dx, motion.stance[1] + dy];
+            this.docks.set(id, step);
+            this.options.controller.setTaskPath(id, [[...step, 0]], "Step the loaded caddy off the cooler door",
+              {yaw: motion.yaw, toleranceM: .005, faceDockOnApproach: true});
+          }
+        }
+      }
       if (backingFromRange && motion.exit) {
         const accepted = this.contacts.last?.agents.get(id);
         const hit = accepted && accepted.fraction < .02 && accepted.contacts.some(c =>

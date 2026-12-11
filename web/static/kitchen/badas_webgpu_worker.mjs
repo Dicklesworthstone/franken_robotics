@@ -201,59 +201,56 @@ async function loadModel(message, post) {
     return new Uint8Array(bytes);
   }
 
-  async function run(bytes, inputs) {
+  // A graph is much larger than its activations. Read and verify each set of
+  // weights once, then run every ready camera through that session separately.
+  async function runLayer(bytes, name, jobs) {
     const session = await ort.InferenceSession.create(bytes, {
       executionProviders: ['webgpu'],
       graphOptimizationLevel: 'all',
     });
     try {
-      const values = await session.run(inputs),
-        result = {};
-      try {
-        for (const [key, tensor] of Object.entries(values))
-          result[key] = new ort.Tensor(tensor.type, (await tensor.getData()).slice(), tensor.dims);
-        return result;
-      } finally {
-        for (const tensor of Object.values(values)) tensor.dispose();
+      for (const job of jobs) {
+        if (!job.current()) continue;
+        const inputs = job.tokens
+          ? { tokens: job.tokens }
+          : { rgb: new ort.Tensor('float32', normalize(job.frames), [1, 3, 16, 256, 256]) };
+        if (name === 'heads.onnx') {
+          inputs.sensor_speed = new ort.Tensor('float32', Float32Array.of(job.speed), [1]);
+        }
+        let values;
+        try {
+          values = await session.run(inputs);
+          if (name === 'heads.onnx') {
+            const heads = {};
+            for (const [key, tensor] of Object.entries(values)) heads[key] = (await tensor.getData()).slice();
+            job.result = {
+              clipHash: clipBlake3(job.frames, blake3),
+              ...decodeHeads(heads, job.speed, job.previous),
+            };
+          } else {
+            const tokens = values.tokens ?? values.next;
+            job.tokens = new ort.Tensor(tokens.type, (await tokens.getData()).slice(), tokens.dims);
+          }
+        } finally {
+          for (const tensor of Object.values(inputs)) tensor.dispose();
+          for (const tensor of Object.values(values ?? {})) tensor.dispose();
+        }
       }
     } finally {
       await session.release();
     }
   }
 
-  return async (frames, previous, current) => {
-    const rgb = normalize(frames);
-    const clipHash = clipBlake3(frames, blake3);
-    let [stem, bytes] = await Promise.all([
-      run(await graphBytes('stem.onnx'), { rgb: new ort.Tensor('float32', rgb, [1, 3, 16, 256, 256]) }),
-      graphBytes('layer-0.onnx'),
-    ]);
-    let tokens = stem.tokens;
-    for (let i = 0; i < 40; i++) {
-      if (!current()) return null;
-      // Overlap one verified disk read with the current GPU computation. Only one session runs.
-      const [output, following] = await Promise.all([
-        run(bytes, { tokens }),
-        graphBytes(i === 39 ? 'heads.onnx' : 'layer-' + (i + 1) + '.onnx'),
-      ]);
-      tokens.dispose();
-      tokens = output.next;
+  return async (clips) => {
+    const jobs = clips.map((clip) => ({ ...clip, speed: Math.fround(clip.frames.at(-1).speed) }));
+    let bytes = await graphBytes(GRAPH_NAMES[0]);
+    for (const [i, name] of GRAPH_NAMES.entries()) {
+      if (!jobs.some((job) => job.current())) break;
+      const next = GRAPH_NAMES[i + 1];
+      const [, following] = await Promise.all([runLayer(bytes, name, jobs), next && graphBytes(next)]);
       bytes = following;
     }
-    const speed = Math.fround(frames.at(-1).speed);
-    if (!current()) return null;
-    const outputs = await run(bytes, {
-      tokens,
-      sensor_speed: new ort.Tensor('float32', Float32Array.of(speed), [1]),
-    });
-    return {
-      clipHash,
-      ...decodeHeads(
-        Object.fromEntries(Object.entries(outputs).map(([k, t]) => [k, t.data])),
-        speed,
-        previous,
-      ),
-    };
+    return jobs.map((job) => job.result);
   };
 }
 
@@ -367,59 +364,81 @@ export function decodeHeads(out, speed, previous) {
 }
 
 /** One waiting window per robot. Replacing a queued window keeps its turn. */
-export function createCrewScheduler(predict, post, fail) {
+export function createCrewScheduler(predictBatch, post, fail) {
   const cameras = new Map(),
     generations = new Map(),
     queue = new Set();
   let running = false,
     failed = false,
     inferenceCount = 0,
-    lastServed;
+    lastServed,
+    joinTimer;
+
+  function schedule() {
+    if (running || failed) return;
+    // Eye readbacks for one exposure can complete on different event turns.
+    // Never hold a complete clip indefinitely for a paused or removed camera.
+    if (Array.from(cameras.values()).some((c) => !c.pending && c.frames.length === CLIP - 1)) {
+      joinTimer ??= setTimeout(drain, 400);
+    } else {
+      void drain();
+    }
+  }
+
+  function takeClip(camera) {
+    const { frames, completedAt } = camera.pending;
+    camera.pending = null;
+    const current = () => cameras.get(camera.id) === camera && frames[0].seq > camera.interrupted;
+    return { camera, frames, completedAt, current, previous: camera.previous };
+  }
 
   async function drain() {
+    clearTimeout(joinTimer);
+    joinTimer = undefined;
     if (running || failed) return;
     running = true;
     try {
       while (queue.size) {
         const roster = Array.from(cameras.values());
         const start = roster.indexOf(lastServed) + 1;
-        let camera;
-        for (let i = 0; i < roster.length; i++) {
-          camera = roster[(start + i) % roster.length];
-          if (queue.has(camera)) break;
-        }
-        lastServed = camera;
-        queue.delete(camera);
-        const clip = camera.pending;
-        camera.pending = null;
+        const clips = [...roster.slice(start), ...roster.slice(0, start)]
+          .filter((camera) => queue.has(camera))
+          .map(takeClip);
+        queue.clear();
+        lastServed = clips.at(-1).camera;
         const started = performance.now();
-        const first = clip.frames[0],
-          last = clip.frames.at(-1);
-        const current = () => cameras.get(camera.id) === camera && first.seq > camera.interrupted;
-        const result = await predict(clip.frames, camera.previous, current);
-        if (!result || !current()) continue;
-        camera.previous = result.channels;
-        camera.count++;
-        post({
-          type: 'crew_prediction',
-          robot_id: camera.id,
-          generation: camera.generation,
-          prediction: {
-            ...result.prediction,
-            clip_blake3: result.clipHash,
-            frame_seq: last.seq,
-            capture_time_s: last.time,
-            exposure_tick: last.tick,
-            window_first_seq: first.seq,
-            window_start_s: first.time,
-            window_first_exposure_tick: first.tick,
-            window_fill: 16,
-            latency_ms: performance.now() - started,
-            queue_ms: started - clip.completedAt,
-            robot_inference_count: camera.count,
-            inference_count: ++inferenceCount,
-          },
-        });
+        const results = await predictBatch(clips);
+        for (const [i, clip] of clips.entries()) {
+          if (!clip.current()) continue;
+          const result = results[i];
+          if (!result) throw Error('Missing BADAS prediction for ' + clip.camera.id);
+          const { camera, frames } = clip;
+          const first = frames[0],
+            last = frames.at(-1);
+          camera.previous = result.channels;
+          camera.count++;
+          post({
+            type: 'crew_prediction',
+            robot_id: camera.id,
+            generation: camera.generation,
+            prediction: {
+              ...result.prediction,
+              clip_blake3: result.clipHash,
+              frame_seq: last.seq,
+              capture_time_s: last.time,
+              exposure_tick: last.tick,
+              window_first_seq: first.seq,
+              window_start_s: first.time,
+              window_first_exposure_tick: first.tick,
+              window_fill: CLIP,
+              batch_size: clips.length,
+              latency_ms: performance.now() - started,
+              queue_ms: started - clip.completedAt,
+              robot_inference_count: camera.count,
+              inference_count: ++inferenceCount,
+            },
+          });
+        }
       }
     } catch (error) {
       failed = true;
@@ -443,7 +462,7 @@ export function createCrewScheduler(predict, post, fail) {
     const camera = cameras.get(id);
     if (message.type === 'crew_track') {
       if (camera?.generation === gen) return;
-      if (gen < (generations.get(id) ?? 0)) return reject('late');
+      if (gen <= (generations.get(id) ?? 0)) return reject('late');
       if (!camera && cameras.size >= 8) return reject('capacity');
       if (camera) queue.delete(camera);
       generations.set(id, gen);
@@ -499,6 +518,7 @@ export function createCrewScheduler(predict, post, fail) {
     if (last && (last.time === time || last.tick === tick)) {
       camera.frames = [];
       camera.pending = null;
+      camera.previous = null;
       queue.delete(camera);
       camera.interrupted = seq;
       return reject('frozen');
@@ -509,6 +529,7 @@ export function createCrewScheduler(predict, post, fail) {
     ) {
       camera.frames = [];
       camera.pending = null;
+      camera.previous = null;
       queue.delete(camera);
       camera.interrupted = seq - 1;
       post({ type: 'crew_restart', robot_id: id, generation: gen, frame_seq: seq });
@@ -528,7 +549,7 @@ export function createCrewScheduler(predict, post, fail) {
     camera.pending = { frames: camera.frames, completedAt: performance.now() };
     camera.frames = [];
     queue.add(camera);
-    void drain();
+    schedule();
   };
 }
 

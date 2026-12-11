@@ -141,11 +141,11 @@ test('each ready robot gets a turn and repeated track preserves its first half-w
     started = [],
     releases = [];
   const scheduler = createCrewScheduler(
-    (frames) =>
+    (clips) =>
       new Promise((resolve) => {
-        started.push([frames[0].seq, frames.at(-1).seq]);
+        started.push(clips.map(({ frames }) => [frames[0].seq, frames.at(-1).seq]));
         releases.push(() =>
-          resolve({ channels: new Float32Array(1408), clipHash: 'a'.repeat(64), prediction: {} }),
+          resolve(clips.map(() => ({ channels: new Float32Array(1408), clipHash: 'a'.repeat(64), prediction: {} }))),
         );
       }),
     (m) => out.push(m),
@@ -165,7 +165,7 @@ test('each ready robot gets a turn and repeated track preserves its first half-w
   window('b', 1);
   window('c', 1);
   window('a', 33);
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 2; i++) {
     releases.shift()();
     await nextTurn();
   }
@@ -179,10 +179,8 @@ test('each ready robot gets a turn and repeated track preserves its first half-w
     ],
   );
   assert.deepEqual(started, [
-    [1, 16],
-    [1, 16],
-    [1, 16],
-    [33, 48],
+    [[1, 16]],
+    [[1, 16], [1, 16], [33, 48]],
   ]);
   assert.deepEqual(
     out.filter((m) => m.type === 'crew_drop').map((m) => m.frame_seq),
@@ -195,10 +193,10 @@ test('replacing the camera suppresses its in-flight result; gaps, stale clocks a
     clips = [],
     releases = [];
   const scheduler = createCrewScheduler(
-    (frames) =>
+    ([{ frames }]) =>
       new Promise((resolve) => {
         clips.push(frames);
-        releases.push(() => resolve({ channels: [], clipHash: 'b'.repeat(64), prediction: {} }));
+        releases.push(() => resolve([{ channels: [], clipHash: 'b'.repeat(64), prediction: {} }]));
       }),
     (p) => receipts.push(p),
     (e) => {
@@ -235,6 +233,69 @@ test('replacing the camera suppresses its in-flight result; gaps, stale clocks a
       ['crew_prediction', 2],
     ],
   );
+});
+
+test('synchronized cameras share a pass and preserve individual speed, cancellation and history', async () => {
+  const out = [], batches = [], releases = [];
+  const scheduler = createCrewScheduler(
+    (clips) => new Promise((resolve) => {
+      batches.push(clips);
+      releases.push(() => resolve(clips.map(({ frames }) => {
+        const speed = frames.at(-1).speed;
+        return { channels: Float32Array.of(speed), clipHash: String(speed).repeat(64), prediction: { speed_mps: speed } };
+      })));
+    }),
+    (packet) => out.push(packet),
+    assert.fail,
+  );
+  const ids = ['g1', 'dog', 'optimus'];
+  for (const id of ids) scheduler(track(id));
+  function expose(start, end, roster) {
+    for (let seq = start; seq <= end; seq++) {
+      for (const id of roster) scheduler({ ...frame(id, seq), sensor_speed_mps: ids.indexOf(id) + 1 });
+    }
+  }
+  expose(1, 15, ids);
+  expose(16, 16, ['g1']);
+  await nextTurn();
+  assert.equal(batches.length, 0);
+  expose(16, 16, ['optimus', 'dog']);
+  assert.equal(batches[0].length, 3);
+  scheduler({ ...track('dog'), type: 'crew_untrack' });
+  scheduler(track('dog'));
+  assert.deepEqual(batches[0].map((clip) => clip.current()), [true, false, true]);
+  releases.shift()();
+  await nextTurn();
+  assert.equal(out[0].reason, 'late');
+  assert.deepEqual(out.slice(1).map((m) => [m.robot_id, m.prediction.speed_mps, m.prediction.batch_size]), [
+    ['g1', 1, 3], ['optimus', 3, 3],
+  ]);
+  expose(17, 32, ['optimus', 'g1']);
+  assert.deepEqual(batches[1].map((clip) => [clip.frames[0].speed, clip.previous[0]]), [[1, 1], [3, 3]]);
+  releases.shift()();
+  await nextTurn();
+  assert.deepEqual(out.slice(3).map((m) => m.prediction.robot_inference_count), [2, 2]);
+});
+
+test('a stalled peer on its last frame cannot starve a complete camera window', async () => {
+  let done;
+  const received = new Promise((resolve) => { done = resolve; });
+  const scheduler = createCrewScheduler(
+    async () => [{ channels: [], clipHash: 'c'.repeat(64), prediction: {} }],
+    done,
+    assert.fail,
+  );
+  scheduler(track('a'));
+  scheduler(track('b'));
+  for (let i = 1; i <= 15; i++) {
+    scheduler(frame('a', i));
+    scheduler(frame('b', i));
+  }
+  scheduler(frame('a', 16));
+  const result = await received;
+  assert.equal(result.robot_id, 'a');
+  assert.equal(result.prediction.batch_size, 1);
+  assert.equal(result.prediction.frame_seq, 16);
 });
 
 test('sensor-speed stopping integration, chosen-mode controls, latent RMS and old-latent delta', () => {

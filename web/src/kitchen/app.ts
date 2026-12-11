@@ -537,11 +537,18 @@ function checkpointFailed(message: string) {
   modelError = message;
   crewCameras.roster([], 0);
   clearFpv();
+  if (failure) {
+    // Renderer startup can fail before there is a first frame to refresh the panel.
+    text('checkpoint-status', workerStatus);
+    $('checkpoint-status').hidden = false;
+    $('checkpoint-retry').hidden = true;
+    return;
+  }
   updateHud(performance.now());
 }
 
 function startCheckpoint() {
-  if (shuttingDown || checkpointWorker) return;
+  if (shuttingDown || failure || checkpointWorker) return;
   modelError = null;
   checkpointBytes = checkpointTotal = 0;
   workerStatus = 'Loading BADAS on this device';
@@ -1716,7 +1723,12 @@ function fatal(error: Error) {
   text('stage-message', failure);
   $('stage-message').hidden = false;
   text('renderer-badge', 'Renderer stopped');
+  $('connection').dataset.live = 'false';
+  text('connection-text', 'Simulation stopped');
   for (const {reject} of pixelRequests.splice(0)) reject(error);
+  checkpointFailed(/WebGPU/.test(failure)
+    ? 'BADAS needs a working camera renderer. Reload in a WebGPU-enabled browser on a compatible device.'
+    : 'BADAS stopped with the simulation. ' + failure);
   console.error(error);
 }
 

@@ -1787,8 +1787,10 @@ export class CommissaryFleetController {
       const speedScale = speedFromRisk(supervisedRisk);
       const visualBrake = wm && trained && wmRisk > 0.65 && wm.accel_mps2 <= 0 && !robot.task?.holding
         ? wmSpeed : undefined;
-      const forwardLimit = trained && wmSpeed > 0 && !precisionDock && !robot.task?.holding ? wmSpeed : undefined;
-      const startCreep = trained && wmSpeed === 0 && wmRisk < 0.35 && !precisionDock && !robot.task?.holding;
+      const followSpeed = trained && !precisionDock && !robot.task?.holding;
+      const startCreep = followSpeed && wmSpeed === 0 && wmRisk < 0.35;
+      // A zero target is still a forward limit. Only a clear start permits creep.
+      const forwardLimit = followSpeed && !startCreep ? wmSpeed : undefined;
 
       const evasionLat = Math.max(-0.38, Math.min(0.38, wmSteer * 0.55));
       const nxLat = -Math.sin(robot.yaw_rad);

@@ -86,6 +86,18 @@ test('positive selected forward speed constrains the moving body even when the r
   expect(fast.pose_blender_m.x).toBeGreaterThan(slow.pose_blender_m.x + .2);
 });
 
+test.each([.35, .5, .65])('a selected stop at risk %f cannot re-enable route acceleration', collision_risk => {
+  const zero = {...input, source: 'badas3-webgpu', speed_mps: 0, steering_rad: 0, accel_mps2: -.6, collision_risk};
+  const braking = patrol(2, 5, zero, 32, .7);
+  const slow = patrol(2, 5, {...zero, speed_mps: .01}, 32, .7);
+  const resting = patrol(2, 5, zero, 16);
+  expect(braking.velocity.speed_mps).toBeLessThan(.02);
+  expect(braking.pose_blender_m.x).toBeLessThanOrEqual(slow.pose_blender_m.x);
+  expect(resting.pose_blender_m.x).toBeCloseTo(5, 4);
+  expect(resting.wm_fusion.selected_forward_limit_mps).toBe(0);
+  expect(resting.wm_fusion.startup_creep_limit_mps).toBeUndefined();
+});
+
 test('a high-risk braking sample stops the moving chassis through its drive, while a clear start can depart', () => {
   const stop = {...input, speed_mps: 0, accel_mps2: -0.6, steering_rad: 0, collision_risk: .82};
   const advance = {...stop, collision_risk: .05};

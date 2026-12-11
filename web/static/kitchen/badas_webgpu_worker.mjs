@@ -17,34 +17,108 @@ const hash = async (bytes) => hex(new Uint8Array(await crypto.subtle.digest('SHA
 
 function sameOrigin(path, base) {
   const u = new URL(path, base);
-  if (u.origin !== self.location.origin || u.username || u.password)
+  if (u.origin !== new URL(base).origin || u.username || u.password)
     throw Error('Expected a same-origin model asset');
   return u.href;
 }
 
-async function download(url, limit, exact = true) {
-  const response = await fetch(url, { redirect: 'error', credentials: 'omit' });
-  if (!response.ok || !response.body)
-    throw Error('Could not fetch model asset (HTTP ' + response.status + ')');
-  const bytes = new Uint8Array(limit),
-    reader = response.body.getReader();
+class InvalidAsset extends Error {}
+
+async function download(url, limit, exact, label, signal) {
+  const bytes = new Uint8Array(limit);
   let offset = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value.length > limit - offset) {
-        await reader.cancel();
-        throw Error('Oversized model asset');
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    const start = exact && offset < limit ? offset : 0;
+    let delayMs = 250 * 2 ** attempt;
+    try {
+      const timeout = AbortSignal.timeout(120_000);
+      const response = await fetch(url, {
+        redirect: 'error',
+        credentials: 'omit',
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        headers: start ? { Range: 'bytes=' + start + '-' } : {},
+      });
+      const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('Content-Range') ?? '');
+      if (
+        response.status === 206 &&
+        exact &&
+        range &&
+        Number(range[1]) === start &&
+        Number(range[2]) === limit - 1 &&
+        Number(range[3]) === limit
+      ) {
+        offset = start;
+      } else if (response.status === 200) {
+        // Some static hosts ignore Range and return a complete fresh copy.
+        offset = 0;
+      } else {
+        await response.body?.cancel();
+        if ([408, 425, 429].includes(response.status) || response.status >= 500) {
+          const retryAfter = response.headers.get('Retry-After');
+          if (retryAfter && /^\d+$/.test(retryAfter))
+            delayMs = Math.max(delayMs, Math.min(8000, Number(retryAfter) * 1000));
+          throw Error('HTTP ' + response.status);
+        }
+        throw new InvalidAsset(response.status === 206 ? 'Invalid Content-Range' : 'HTTP ' + response.status);
       }
-      bytes.set(value, offset);
-      offset += value.length;
+      if (!response.body) throw Error('Response has no body');
+      const reader = response.body.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value.length > limit - offset) {
+            await reader.cancel();
+            throw new InvalidAsset('Oversized asset');
+          }
+          bytes.set(value, offset);
+          offset += value.length;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (exact && offset !== limit) throw Error('Incomplete response: ' + offset + '/' + limit + ' bytes');
+      return bytes.subarray(0, offset);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error instanceof InvalidAsset || attempt >= 3)
+        throw Error(label + ' (' + new URL(url).pathname + '): ' + error.message, { cause: error });
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
-  } finally {
-    reader.releaseLock();
   }
-  if (exact && offset !== limit) throw Error('Incomplete model asset');
-  return bytes.subarray(0, offset);
+}
+
+export async function downloadGraph(g, name, url, progress) {
+  const graph = new Uint8Array(g.bytes);
+  const group = new AbortController();
+  let offset = 0;
+  // Keep at most two 24 MiB network pieces beside the one graph being assembled.
+  for (let i = 0; i < g.parts.length; i += 2) {
+    const chunks = await Promise.all(
+      g.parts
+        .slice(i, i + 2)
+        .map((part, j) =>
+          download(
+            sameOrigin(part.url, url),
+            part.bytes,
+            true,
+            name + ' part ' + (i + j + 1) + '/' + g.parts.length,
+            group.signal,
+          ),
+        ),
+    ).catch((error) => {
+      group.abort(error);
+      throw error;
+    });
+    for (const chunk of chunks) {
+      graph.set(chunk, offset);
+      offset += chunk.length;
+      progress(offset);
+    }
+  }
+  if ((await hash(graph)) !== g.sha256) throw Error('Model weights failed SHA-256 for ' + name);
+  return graph;
 }
 
 export function validateManifest(m) {
@@ -83,7 +157,7 @@ async function loadModel(message, post) {
   if (!SHA.test(message.manifest_sha256) || typeof message.manifest_url !== 'string')
     throw Error('A pinned browser model manifest is required');
   const url = sameOrigin(message.manifest_url, self.location.href);
-  const manifestBytes = await download(url, 1024 * 1024, false);
+  const manifestBytes = await download(url, 1024 * 1024, false, 'Model manifest');
   if ((await hash(manifestBytes)) !== message.manifest_sha256) throw Error('Model manifest SHA-256 mismatch');
   const { graphs } = validateManifest(JSON.parse(new TextDecoder().decode(manifestBytes)));
   const adapter = await navigator.gpu?.requestAdapter();
@@ -109,21 +183,9 @@ async function loadModel(message, post) {
       found = stored.byteLength === g.bytes && (await hash(stored)) === g.sha256;
     }
     if (!found) {
-      const graph = new Uint8Array(g.bytes);
-      let offset = 0;
-      // Keep at most two 24 MiB network pieces beside the one graph being assembled.
-      for (let i = 0; i < g.parts.length; i += 2) {
-        const parts = g.parts.slice(i, i + 2);
-        const chunks = await Promise.all(
-          parts.map((part) => download(sameOrigin(part.url, url), part.bytes)),
-        );
-        for (const chunk of chunks) {
-          graph.set(chunk, offset);
-          offset += chunk.length;
-          post({ type: 'loading', graph: name, loaded_bytes: completed + offset, total_bytes: total });
-        }
-      }
-      if ((await hash(graph)) !== g.sha256) throw Error('Model weights failed SHA-256 for ' + name);
+      const graph = await downloadGraph(g, name, url, (offset) =>
+        post({ type: 'loading', graph: name, loaded_bytes: completed + offset, total_bytes: total }),
+      );
       await cache.put(key, new Response(graph));
     }
     completed += g.bytes;

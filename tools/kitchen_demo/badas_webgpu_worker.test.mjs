@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { test } from 'node:test';
 import {
   createCrewScheduler,
+  downloadGraph,
   decodeHeads,
   clipBlake3,
   validateManifest,
@@ -24,6 +27,94 @@ const frame = (id, seq, generation = 1) => ({
   rgb_base64: b64,
 });
 const nextTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('a real interrupted HTTP piece can resume or restart without losing its verified graph bytes', async (t) => {
+  const head = Buffer.from('a pinned header');
+  const body = Buffer.from('real bytes after a network interruption');
+  const split = 7;
+  const cases = new Map();
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const behavior = url.searchParams.get('case');
+    const requests = cases.get(behavior);
+    requests.push([url.pathname, req.headers.range ?? null]);
+    if (url.pathname === '/head') {
+      res.end(head);
+      return;
+    }
+    const attempts = requests.filter(([path]) => path === '/body').length;
+    if (behavior === 'missing') {
+      res.writeHead(404).end();
+    } else if (behavior === 'corrupt') {
+      res.end(Buffer.alloc(body.length, 7));
+    } else if (behavior === 'unavailable' || (behavior === 'resume' && attempts === 2)) {
+      res.writeHead(attempts % 2 ? 503 : 429).end();
+    } else if (attempts === 1) {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      res.write(body.subarray(0, split));
+      // Cover both an interrupted connection and a normally closed, truncated response.
+      if (behavior === 'resume') setTimeout(() => res.destroy(), 25);
+      else res.end();
+    } else if (behavior === 'restart') {
+      res.end(body);
+    } else {
+      const start = behavior === 'invalid range' ? 0 : split;
+      res.writeHead(206, { 'Content-Range': 'bytes ' + start + '-' + (body.length - 1) + '/' + body.length });
+      res.end(body.subarray(start));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  const url = 'http://127.0.0.1:' + server.address().port + '/manifest.json';
+  const original = Buffer.concat([head, body]);
+  const graph = {
+    bytes: original.length,
+    sha256: createHash('sha256').update(original).digest('hex'),
+    parts: [
+      { url: 'head', bytes: head.length },
+      { url: 'body', bytes: body.length },
+    ],
+  };
+  for (const behavior of ['resume', 'restart', 'invalid range', 'missing', 'corrupt', 'unavailable']) {
+    const requests = [];
+    cases.set(behavior, requests);
+    const parts = graph.parts.map((part) => ({
+      ...part,
+      url: part.url + '?case=' + encodeURIComponent(behavior),
+    }));
+    const progress = [];
+    const result = downloadGraph({ ...graph, parts }, 'layer-7.onnx', url, (n) => progress.push(n));
+    if (behavior === 'resume' || behavior === 'restart') {
+      assert.deepEqual(Buffer.from(await result), original);
+      assert.deepEqual(progress, [head.length, original.length]);
+      assert.equal(requests.filter(([path]) => path === '/head').length, 1);
+    } else {
+      const reason = {
+        'invalid range': /layer-7\.onnx part 2\/2 .*Invalid Content-Range/,
+        missing: /layer-7\.onnx part 2\/2 .*HTTP 404/,
+        corrupt: /failed SHA-256 for layer-7\.onnx/,
+        unavailable: /layer-7\.onnx part 2\/2 .*HTTP 429/,
+      }[behavior];
+      await assert.rejects(result, reason);
+    }
+    const ranges = requests.filter(([path]) => path === '/body').map(([, range]) => range);
+    const range = 'bytes=' + split + '-';
+    assert.deepEqual(
+      ranges,
+      {
+        resume: [null, range, range],
+        restart: [null, range],
+        'invalid range': [null, range],
+        missing: [null],
+        corrupt: [null],
+        unavailable: [null, null, null, null],
+      }[behavior],
+    );
+  }
+});
 
 test('the digest input is byte-identical to the native replay clip including its NPY header', () => {
   const data = [];

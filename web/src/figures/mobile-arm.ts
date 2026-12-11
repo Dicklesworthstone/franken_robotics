@@ -81,6 +81,20 @@ export function mobileArmGripperLean(opening: number | undefined, fallbackT: num
   return idle ? MOBILE_ARM.gripperIdleLeanRad : 0.24 - 0.24 * Math.cos(1.4 * fallbackT);
 }
 
+/** Mirrored four-bar linkages with one driven opening and two parallel gripping faces. */
+export const MOBILE_JAWS = [
+  { inner: "jaw.left.inner", outer: "jaw.left.outer", finger: "jaw.left.finger", side: -1 },
+  { inner: "jaw.right.inner", outer: "jaw.right.outer", finger: "jaw.right.finger", side: 1 },
+] as const;
+
+const jawDrive = new Map(MOBILE_JAWS.flatMap(({ inner, outer, finger, side }) =>
+  [[inner, side], [outer, side], [finger, -side]] as [string, number][]));
+
+export function mobileJawAngle(link: string, opening: number | undefined, time: number): number | undefined {
+  const sign = jawDrive.get(link);
+  return sign === undefined ? undefined : sign * mobileArmGripperLean(opening, time);
+}
+
 /**
  * Normalize a 7-axis or supported legacy (e.g. 6-axis) `arm_joints_rad` array into 7 finite joint angles.
  * Missing trailing axes fall back deterministically to the authored rest pose (arm7 rest = 0 rad).

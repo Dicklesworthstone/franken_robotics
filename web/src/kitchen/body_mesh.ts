@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import type { Body, Link, Mat, Part } from '../figures/bodies';
 import { kitchenRobotBody } from './contact_footprints';
-import { MOBILE_ARM, mobileArmLinkAngle } from '../figures/mobile-arm';
+import { mobileArmLinkAngle, mobileJawAngle } from '../figures/mobile-arm';
 import { quadArmLinkAngle } from '../figures/quad-arm';
 import { ownPlace, placed, treads } from '../figures/envelope';
 import * as threeKit from '../figures/three-kit';
@@ -638,14 +638,10 @@ export class KitchenCadFleet {
       const sideways = r.joints.mecanum_side_rad ?? 0;
       const mecanumTurn = (rightRot - leftRot) * (spec.track_width_m + spec.wheelbase_m) / (2 * spec.track_width_m);
 
-      const spanMotors = arch === 'mobile-manipulator' && Number.isFinite(r.joints.gripper_open)
-        ? { ...r.joints.leg_angles_rad, [MOBILE_ARM.gripperOpenMotor]: r.joints.gripper_open }
-        : r.joints.leg_angles_rad;
-
       for (const linkPose of vis.posed) {
         const { link, node, set, belt, moving } = linkPose;
         for (const { part, mesh, own } of moving) {
-          const len = placed(part, own, t, mesh.matrix, spanMotors);
+          const len = placed(part, own, t, mesh.matrix, r.joints.leg_angles_rad);
           if (part.span) mesh.matrix.scale(this._stretch.set(1, len / part.d[1], 1));
           mesh.matrixWorldNeedsUpdate = true;
         }
@@ -729,7 +725,7 @@ export class KitchenCadFleet {
           if (link.name.includes('left.wheel')) angle = -leftRot - (arch === 'balancer-2w' ? p.pitch : 0);
           else if (link.name.includes('right.wheel')) angle = -rightRot - (arch === 'balancer-2w' ? p.pitch : 0);
           else if (arch === 'mobile-manipulator') {
-            angle = mobileArmLinkAngle(link.name, r.joints.arm_joints_rad) ?? angle;
+            angle = mobileArmLinkAngle(link.name, r.joints.arm_joints_rad) ?? mobileJawAngle(link.name, r.joints.gripper_open, t) ?? angle;
           }
         } else if (arch === 'swerve-4' && link.name.endsWith('.steer')) {
           angle = steer;

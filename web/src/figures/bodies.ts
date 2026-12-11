@@ -8,7 +8,7 @@
  * waits on the spot: legs mark time and wheels hold still, which is how the crowd stands in front of the door.
  */
 import { g1 } from "./g1";
-import { MOBILE_ARM, MOBILE_ARM_JOINTS, mobileArmCommand, mobileArmGripperLean } from "./mobile-arm";
+import { MOBILE_ARM, MOBILE_ARM_JOINTS, MOBILE_JAWS, mobileArmCommand, mobileArmGripperLean } from "./mobile-arm";
 import { optimus } from "./optimus";
 import { quadArm } from "./quad-arm";
 import type { OptimusShell } from "./optimus-shells";
@@ -2563,59 +2563,46 @@ function manipulator(idle: boolean): Body {
       ],
     });
   }
-  // How far each finger's links lean out from upright: driven by accepted gripper opening when supplied,
-  // otherwise opening and closing twice in the arm's cycle.
-  const lean = (t: number, motors?: MotorAngles) => mobileArmGripperLean(motors?.[MOBILE_ARM.gripperOpenMotor], t, idle);
   const reach = MOBILE_ARM.gripperReachM;
-  /** Where a pin at p on the housing carries the far end of its link. */
-  const swing = (p: V3, s: number, t: number, motors?: MotorAngles): V3 => {
-    const a = lean(t, motors);
-    return [p[0], p[1] + reach * Math.cos(a), p[2] + s * reach * Math.sin(a)];
-  };
-  mk.add({
-    name: MOBILE_ARM.gripperLink,
-    parent: p,
-    at: MOBILE_ARM.gripperOffset,
-    joint: "fixed",
-    // A parallel gripper: its housing with dark end caps and a light line. Far off its fingers stand still. Close up
-    // each finger rides on a parallelogram of links, an inner and an outer pair, that turn on pins in lugs on the
-    // housing, so the finger stays upright as it opens and closes, its rubber pad facing the other's.
+  const housing = mk.add({
+    name: MOBILE_ARM.gripperLink, parent: p, at: MOBILE_ARM.gripperOffset, joint: "fixed",
     parts: [
       cyl(0.03, 0.02, [0, 0, 0], "steel"),
       box([0.05, 0.03, 0.086], [0, 0.022, 0], "shell"),
       box([0.004, 0.006, 0.05], [0.0235, 0.022, 0], "glow"),
       box([0.03, 0.006, 0.09], [0, 0.04, 0], "dark"),
-      ...twin((s) => {
-        const pins: V3[] = [
-          [0, 0.047, s * 0.012],
-          [0, 0.047, s * 0.03],
-        ];
-        const [inner, outer] = pins as [V3, V3];
-        const top = (t: number, motors?: MotorAngles) => swing(inner, s, t, motors);
-        return [
-          box([0.05, 0.03, 0.012], [0, 0.022, s * 0.049], "dark"),
-          ...[box([0.026, 0.07, 0.014], [0, 0.075, s * 0.042], "steel"), box([0.018, 0.016, 0.01], [0, 0.102, s * 0.036], "steel"), box([0.022, 0.04, 0.006], [0, 0.088, s * 0.032], "rubber")].map(
-            (q) => ({ ...q, coarse: true }),
-          ),
-          ...fine(
-            pins.flatMap((q) => [
-              box([0.009, 0.008, 0.008], [q[0], q[1] - 0.002, q[2]], "steel"),
-              cyl(0.0022, 0.016, q, "steel", "x"),
-              // Each link is a pair of plates, one either side of its lug.
-              ...[-1, 1].map((e): Part => ({ ...box([0.0015, reach, 0.006], q, "dark"), span: (t, m) => [add(q, [e * 0.006, 0, 0]), add(swing(q, s, t, m), [e * 0.006, 0, 0])] })),
-            ]),
-          ),
-          ...fine([
-            // The pins at the links' far ends, and the finger's block between them.
-            ...pins.map((q) => bar(0.0022, "steel", (t, m) => [add(swing(q, s, t, m), [-0.008, 0, 0]), add(swing(q, s, t, m), [0.008, 0, 0])])),
-            { ...box([0.009, 0.024, 0.008], [0, 0.073, s * 0.021], "steel"), span: (t: number, m?: MotorAngles) => [add(swing(inner, s, t, m), [0, 0, -s * 0.003]), add(swing(outer, s, t, m), [0, 0, s * 0.003])] as [V3, V3] },
-            { ...box([0.014, 0.039, 0.005], [0, 0.09, s * 0.012], "steel"), span: (t: number, m?: MotorAngles) => [add(top(t, m), [0, -0.003, 0]), add(top(t, m), [0, 0.036, 0])] as [V3, V3] },
-            { ...box([0.014, 0.026, 0.003], [0, 0.094, s * 0.008], "rubber"), span: (t: number, m?: MotorAngles) => [add(top(t, m), [0, 0.008, -s * 0.004]), add(top(t, m), [0, 0.034, -s * 0.004])] as [V3, V3] },
-          ]),
-        ];
-      }),
+      ...twin(s => [
+        box([.05, .03, .012], [0, .022, s * .049], "dark"),
+        ...[MOBILE_ARM.gripperInnerPinZ, .03].flatMap(z => [
+          box([.009, .008, .008], [0, MOBILE_ARM.gripperInnerPinY - .002, s * z], "steel"),
+          cyl(.0022, .016, [0, MOBILE_ARM.gripperInnerPinY, s * z], "steel", "x"),
+        ]),
+      ]),
     ],
   });
+  // The matched cranks advance the pin centres on arcs. A counter-rotation at the distal
+  // pin keeps the rubber face parallel to its mate throughout the opening stroke.
+  for (const jaw of MOBILE_JAWS) {
+    const crank = (name: string, z: number) => mk.add({
+      name, parent: housing, at: [0, MOBILE_ARM.gripperInnerPinY, jaw.side * z],
+      joint: "x", passive: true, turn: t => jaw.side * mobileArmGripperLean(undefined, t, idle),
+      parts: twin(e => [box([.0015, reach, .006], [e * .006, reach / 2, 0], "dark")]),
+    });
+    const inner = crank(jaw.inner, MOBILE_ARM.gripperInnerPinZ);
+    crank(jaw.outer, .03);
+    const span = .03 - MOBILE_ARM.gripperInnerPinZ;
+    mk.add({
+      name: jaw.finger, parent: inner, at: [0, reach, 0], joint: "x", passive: true, pins: [jaw.outer],
+      turn: t => -jaw.side * mobileArmGripperLean(undefined, t, idle),
+      parts: [
+        cyl(.0022, .016, [0, 0, 0], "steel", "x"),
+        cyl(.0022, .016, [0, 0, jaw.side * span], "steel", "x"),
+        box([.009, .008, span + .006], [0, 0, jaw.side * span / 2], "steel"),
+        box([.014, .039, .005], [0, .0165, 0], "steel"),
+        box([.014, .026, .003], [0, MOBILE_ARM.gripperPadMidOffsetY, -jaw.side * .004], "rubber"),
+      ],
+    });
+  }
   return { links: mk.links, height: r, speed: v, travel: idle ? undefined : (t) => ({ x: v * t, z: 0, yaw: 0 }), cycle: (TAU / 0.7) * 1, size: 0.9 };
 }
 

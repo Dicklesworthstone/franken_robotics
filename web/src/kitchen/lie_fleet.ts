@@ -924,7 +924,7 @@ export function projectRobotMotion(from: RobotPacket, to: RobotPacket, fraction:
   if (result.archetype_id === "mobile-manipulator" && (t < 1 || workArm !== undefined)) {
     const j = result.joints;
     const stance = packetStance(result);
-    if (workArm) {
+    if (t === 1 && workArm) {
       result = {...result, joints: mobileArmJoints(j, stance, workArm)};
     } else if (t === 0) {
       const retainedAngles = [...from.joints.arm_joints_rad];
@@ -1540,7 +1540,9 @@ export class CommissaryFleetController {
     }
     robot.workArm = command ? { angles: [...command.angles], opening: Math.max(0, Math.min(1, command.opening)) } : undefined;
     syncArmDog(robot);
-    syncMobileArm(robot);
+    // While the scene owns acceptance, retain the start of the sweep. The next
+    // mechanics step proposes the new arm and jaw positions against the actual solids.
+    if (!this.motionAcceptance) syncMobileArm(robot);
   }
 
   /** Attach a point load at measured chassis-local forward, left and height coordinates, in metres. */

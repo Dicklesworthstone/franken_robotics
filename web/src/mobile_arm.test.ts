@@ -1,12 +1,13 @@
 import { beforeAll, expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import { InstancedMesh, Matrix4, Mesh, Quaternion, Vector3 } from "three";
+import { Group, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3 } from "three";
 import { makers } from "./figures/bodies";
-import { frames, ownPlace, placed } from "./figures/envelope";
+import { frames, ownPlace } from "./figures/envelope";
 import {
   MOBILE_ARM,
   MOBILE_ARM_DOF,
   MOBILE_ARM_JOINTS,
+  MOBILE_JAWS,
   MOBILE_ARM_REST,
   mobileArmCommand,
   mobileArmGripLocal,
@@ -15,6 +16,7 @@ import {
 } from "./figures/mobile-arm";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
+import { ServiceContacts } from "./kitchen/meal_contacts";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import {
   BUILTIN_COMMISSARY,
@@ -24,8 +26,10 @@ import {
 } from "./kitchen/lie_fleet";
 import {
   articulatedRobotDef,
+  bodyLinkShapeIndices,
   poseFromThreeMatrix,
   quatAngle,
+  transformPoint,
   SpatialContactWorld,
   type RigidPose,
 } from "./kitchen/spatial_contacts";
@@ -48,12 +52,99 @@ beforeAll(async () => {
   if (await binary.exists()) assert(bindings?.WasmKitchenPhysics, "the shipped Rust physics module must load");
 });
 
+test("the accepted mobile jaws stop on a steel pin, back away and close after it clears", () => {
+  const fleet = new CommissaryFleetController(BUILTIN_COMMISSARY, "patrol"), id = "mobile-manip-01";
+  for (const r of fleet.snapshot().robots) if (r.id !== id) fleet.removeRobot(r.id);
+  const cad = new KitchenCadFleet(), contacts = new ServiceContacts(new Group());
+  const command = (opening: number) => fleet.setWorkArmCommand(id, {angles: [...MOBILE_ARM_REST], opening});
+  command(1);
+  let packet = fleet.snapshot(), robot = packet.robots[0]!;
+  const dock = robot.pose_blender_m;
+  fleet.setTaskPath(id, [[dock.x, dock.y, dock.z]], "park at the pin", {yaw: dock.yaw, toleranceM: .01});
+  const pose = () => {
+    cad.sync([robot], id, null, false);
+    cad.group.updateMatrixWorld(true);
+    return rubberPadWorldMidpoint(cad, id);
+  };
+  const open = pose(), center = open.mid.clone().lerp(open.left, .08);
+  const pin = {kind: "sphere" as const, c: [center.x, -center.z, center.y] as [number, number, number], r: .012};
+  contacts.world.addFixture("steel-pin", [{shape: pin}]);
+  fleet.setMotionAcceptance((from, to) => contacts.patrol(cad, from, to));
+  const step = () => {
+    packet = fleet.step(dt, idleWm);
+    robot = packet.robots[0]!;
+    return pose();
+  };
+  const checkBothPads = (pads: ReturnType<typeof pose>) => {
+    const accepted = contacts.world.committedPose(id)!;
+    for (const jaw of MOBILE_JAWS) {
+      const link = cad.visuals.get(id)!.posed.find(p => p.link.name === jaw.finger)!.link;
+      const [pad] = bodyLinkShapeIndices(link, p => p.m === "rubber");
+      const registered = contacts.world.agentSolids(id).find(s => s.link === jaw.finger && s.shape === pad);
+      assert(registered?.solid.kind === "box");
+      expect(registered.solid.half).toEqual([.007, .013, .0015]);
+      const at = transformPoint(accepted.links[jaw.finger]!, registered.solid.c);
+      const rendered = jaw.side === -1 ? pads.left : pads.right;
+      expect(threeFromBlender(at).distanceTo(rendered)).toBeLessThan(1e-7);
+    }
+  };
+  try {
+    checkBothPads(step());
+    command(0);
+    expect(fleet.snapshot().robots[0]!.joints.gripper_open).toBe(1);
+    const stopped = step(), opening = robot.joints.gripper_open;
+    expect(opening).toBeGreaterThan(0);
+    expect(opening).toBeLessThan(1);
+    const jaw = MOBILE_JAWS[0], link = cad.visuals.get(id)!.posed.find(p => p.link.name === jaw.finger)!.link;
+    const pad = bodyLinkShapeIndices(link, p => p.m === "rubber");
+    expect(pad).toHaveLength(1);
+    const gap = () => contacts.world.gapsBetween({agent:id,link:jaw.finger,shape:pad}, {fixture:"steel-pin"}, .05)[0]!.gap_m;
+    const acceptedGap = gap();
+    expect(acceptedGap).toBeGreaterThanOrEqual(-1e-6);
+    expect(acceptedGap).toBeLessThan(2 * contacts.world.skin);
+    // The pin meets the inner face of the same 3 mm lining drawn by the CAD.
+    const normal = stopped.left.clone().sub(stopped.right).normalize();
+    const faceGap = stopped.left.clone().sub(center).dot(normal) - .0015 - pin.r;
+    expect(Math.abs(faceGap - acceptedGap)).toBeLessThan(.0002);
+    let refused = false;
+    for (let repeat = 0; repeat < 10; repeat++) {
+      const before = robot.joints.gripper_open;
+      step();
+      expect(gap()).toBeGreaterThanOrEqual(-1e-6);
+      if (contacts.last!.agents.get(id)!.fraction === 0) {
+        expect(robot.joints.gripper_open).toBe(before);
+        refused = true;
+        break;
+      }
+    }
+    expect(refused).toBe(true);
+    command(1);
+    const free = step();
+    expect(robot.joints.gripper_open).toBe(1);
+    expect(free.left.distanceTo(free.right)).toBeGreaterThan(stopped.left.distanceTo(stopped.right));
+    contacts.world.removeFixture("steel-pin");
+    command(0);
+    const closed = step();
+    expect(robot.joints.gripper_open).toBe(0);
+    expect(closed.left.distanceTo(closed.right)).toBeCloseTo(.016, 7);
+    checkBothPads(closed);
+  } finally {
+    cad.sync([], "", null, false);
+  }
+});
+
 function rubberPadWorldMidpoint(cad: KitchenCadFleet, id: string): { mid: Vector3; left: Vector3; right: Vector3 } {
   const vis = cad.visuals.get(id)!;
-  const gripper = vis.posed.find((p) => p.link.name === MOBILE_ARM.gripperLink)!;
-  const pads = gripper.moving.filter((m) => m.part.m === "rubber");
-  assert.equal(pads.length, 2, "parallel gripper must render two moving rubber pads");
-  const centers = pads.map((m) => new Vector3().setFromMatrixPosition(m.mesh.matrixWorld));
+  const centers = MOBILE_JAWS.map(jaw => {
+    const finger = vis.posed.find(p => p.link.name === jaw.finger)!;
+    const pad = finger.node.children.find((child): child is Mesh => {
+      if (!(child instanceof Mesh)) return false;
+      child.geometry.computeBoundingBox();
+      return Math.abs(child.geometry.boundingBox!.getSize(new Vector3()).z - .003) < 1e-6;
+    });
+    assert(pad, "each finger must render its 3 mm rubber lining");
+    return pad.localToWorld(pad.geometry.boundingBox!.getCenter(new Vector3()));
+  });
   const [a, b] = centers as [Vector3, Vector3];
   return { mid: a.clone().lerp(b, 0.5), left: a, right: b };
 }
@@ -475,12 +566,10 @@ test("both renderers that share the CAD (figures stage/lineup frames and Kitchen
   worldRoot.setPosition(packet.pose_blender_m.x, packet.pose_blender_m.z, -packet.pose_blender_m.y);
 
   const cad = new KitchenCadFleet();
-  const partMat = new Matrix4();
-  const stretch = new Vector3();
-  const gripperIdx = body.links.findIndex((l) => l.name === MOBILE_ARM.gripperLink);
-  const rubberParts = body.links[gripperIdx]!.parts
-    .filter((p) => p.span && p.m === "rubber")
-    .map((part) => ({ part, own: ownPlace(part) }));
+  const rubberParts = MOBILE_JAWS.map(jaw => {
+    const link = body.links.findIndex(l => l.name === jaw.finger);
+    return {link, own: ownPlace(body.links[link]!.parts.find(p => p.m === "rubber")!)};
+  });
   assert.equal(rubberParts.length, 2);
 
   try {
@@ -507,15 +596,13 @@ test("both renderers that share the CAD (figures stage/lineup frames and Kitchen
         expect(quatDiffRad(kitchenNode.getWorldQuaternion(new Quaternion()), stageQuat)).toBeLessThan(1e-9);
       }
 
-      // Check rendered parallel rubber grip pads match between stage/envelope placed() and KitchenCadFleet.
-      const stagePads = rubberParts.map(({ part, own }) => {
-        const len = placed(part, own, t, partMat);
-        partMat.scale(stretch.set(1, len / part.d[1], 1));
-        return new Vector3().setFromMatrixPosition(new Matrix4().multiplyMatrices(stageMats[gripperIdx]!, partMat));
-      });
+      const stagePads = rubberParts.map(({link, own}) => new Vector3().setFromMatrixPosition(
+        new Matrix4().multiplyMatrices(stageMats[link]!, own)));
       const stageMid = stagePads[0]!.clone().lerp(stagePads[1]!, 0.5);
       const kitchenPads = rubberPadWorldMidpoint(cad, id);
-      expect(kitchenPads.mid.distanceTo(stageMid)).toBeLessThan(1e-9);
+      expect(kitchenPads.left.distanceTo(stagePads[0]!)).toBeLessThan(1e-8);
+      expect(kitchenPads.right.distanceTo(stagePads[1]!)).toBeLessThan(1e-8);
+      expect(kitchenPads.mid.distanceTo(stageMid)).toBeLessThan(1e-8);
       const fkMid = new Vector3(...mobileArmGripLocal(cmd.angles, cmd.opening)).applyMatrix4(stageMats[0]!);
       expect(fkMid.distanceTo(stageMid)).toBeLessThan(1e-11);
     }

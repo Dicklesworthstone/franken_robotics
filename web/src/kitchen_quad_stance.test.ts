@@ -10,7 +10,8 @@ import {BUILTIN_COMMISSARY, CommissaryFleetController} from "./kitchen/lie_fleet
 import {ServiceContacts} from "./kitchen/meal_contacts";
 import {SOLE_FLOOR_MARGIN_M} from "./kitchen/sole_contact";
 import {articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, planarPose, poseFromThreeMatrix, solidGap, SpatialContactWorld} from "./kitchen/spatial_contacts";
-import {driveStance, type LegSample} from "./kitchen/stance_drive";
+import {driveStance, nominalLegAngles, type LegSample} from "./kitchen/stance_drive";
+import {quadStanceRig} from "./kitchen/quad_stance";
 
 beforeAll(async () => { expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined(); });
 const idle = {source: "idle", frame_seq: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, latency_ms: 0};
@@ -357,4 +358,63 @@ test("a traction-limited arm-dog driven backwards on the real spill slides tange
   expect(r.signedDistance).toBeLessThan(-1.3);
   expect(r.minGap).toBeGreaterThan(-0.00001);
   expect(r.pinError).toBeLessThan(2e-7);
+});
+
+test.each([30, 32] as const)("driveStance unloads and retracts only the contacted arm-dog leg along its 3D normal at %i Hz (frob-pk0ho)", (hz) => {
+  const dt = 1 / hz;
+  const {body, legs} = quadStanceRig();
+  const foreLeg = legs.find(l => l.joints[0]!.name === "fore.right.hip")!;
+  const stanceTime = ((0.15 - foreLeg.phase + 1) % 1) * TROT.period;
+  const baseSample = {x: 13.34, y: 7.50, z: 0, yaw: 1.601, roll: 0, pitch: 0, time: stanceTime, blend: 1, brace: 0};
+  const initial = nominalLegAngles("quad-arm", baseSample);
+  const previous: LegSample = {...baseSample, angles: initial};
+  const next: LegSample = {...baseSample, y: baseSample.y - 0.015, time: baseSample.time + dt};
+  const normal: readonly [number, number, number] = [0.123, -0.869, 0.480];
+
+  const plain = driveStance("quad-arm", previous, next, dt, false);
+  const relieved = driveStance("quad-arm", previous, next, dt, false, {leg: "fore.right", normal});
+  const downward = driveStance("quad-arm", previous, next, dt, false, {leg: "fore.right", normal: [0, -0.5, -0.866]});
+
+  for (const leg of legs) {
+    if (leg.joints[0]!.name === "fore.right.hip") continue;
+    for (const j of leg.joints) {
+      expect(relieved[j.name]).toBeCloseTo(plain[j.name]!, 12);
+    }
+  }
+
+  const rootMat = (s: LegSample) => new Matrix4().makeRotationY(s.yaw).setPosition(s.x, s.z, -s.y);
+  const pawWorld = (s: LegSample, q: Record<string, number>, legName: string) => {
+    const model = frames({...body, links: body.links.map(l => l.name in q ? {...l, turn: () => q[l.name]!} : l)});
+    const mats = model.pose(s.time, rootMat(s));
+    const idx = body.links.findIndex(l => l.name === legName + ".shank");
+    const paw = body.links[idx]!.parts.find(p => p.s === "ball" && p.m === "rubber")!;
+    return {center: new Vector3(...paw.p).applyMatrix4(mats[idx]!), radius: paw.d[0], pose: poseFromThreeMatrix(mats[idx]!)};
+  };
+
+  const pOld = pawWorld(previous, initial, "fore.right");
+  const pPlain = pawWorld(next, plain, "fore.right");
+  const pRel = pawWorld(next, relieved, "fore.right");
+  const pDown = pawWorld(next, downward, "fore.right");
+  const nThree = new Vector3(normal[0], normal[2], -normal[1]).normalize();
+
+  expect(pPlain.center.y - pPlain.radius).toBeLessThan(0.002);
+  expect(pRel.center.y - pRel.radius).toBeGreaterThan(SOLE_FLOOR_MARGIN_M + 0.005);
+  const relAlong = pRel.center.clone().sub(pOld.center).dot(nThree);
+  const plainAlong = pPlain.center.clone().sub(pOld.center).dot(nThree);
+  expect(relAlong).toBeGreaterThan(0.015);
+  expect(plainAlong).toBeLessThan(0.004);
+  expect(relAlong).toBeGreaterThan(plainAlong + 0.012);
+  expect(pDown.center.y - pDown.radius).toBeGreaterThanOrEqual(SOLE_FLOOR_MARGIN_M);
+
+  expect(relieved["fore.right.shank"]!).toBeGreaterThanOrEqual(foreLeg.kneeMin - 1e-9);
+  expect(relieved["fore.right.shank"]!).toBeLessThanOrEqual(foreLeg.kneeMax + 1e-9);
+  for (const j of foreLeg.joints) {
+    expect(Math.abs(relieved[j.name]! - initial[j.name]!)).toBeLessThanOrEqual(foreLeg.rate * dt + 1e-8);
+  }
+  for (const name of ["fore.left", "fore.right", "hind.left", "hind.right"]) {
+    const pw = pawWorld(next, relieved, name);
+    expect(pw.center.y - pw.radius).toBeGreaterThanOrEqual(-1e-5);
+  }
+  const fl = pawWorld(next, relieved, "fore.left");
+  expect(fl.center.distanceTo(pRel.center) - fl.radius - pRel.radius).toBeGreaterThan(0.005);
 });

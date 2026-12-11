@@ -111,10 +111,14 @@ function obeyFloor(leg: PawLeg, base: Frame, q: number[], old: number[], maxStep
 
 const cycloid = (s: number) => s - Math.sin(2 * Math.PI * s) / (2 * Math.PI);
 
+/** Measured non-floor contact on one quadruped leg; `normal` is in kitchen axes pointing away from the obstacle. */
+export type LegContactRelief = { leg: string; normal: readonly [number, number, number] };
+
 /** Stance follows the last admitted rubber material point. Swing lands the
  * same paw on the signed chassis arc. A traction-limited drive keeps slipping. */
 export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to: Frame, dt: number,
-  lostTraction: boolean, steerSwing: (p: Vector3, stride: number, along?: number) => number): MotorAngles {
+  lostTraction: boolean, steerSwing: (p: Vector3, stride: number, along?: number) => number,
+  legContact?: LegContactRelief): MotorAngles {
   const result: Record<string, number> = {}, legs = quadStanceRig().legs;
   const feet = legs.map(leg => {
     const q = angles(leg, previous, false);
@@ -124,7 +128,35 @@ export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to:
     const nominal = angles(leg, next, true);
     const maxStep = leg.rate * Math.max(dt, next.time - previous.time);
     let q: number[];
-    if (lostTraction) {
+    const contactRelief = legContact && leg.joints[0]!.name === legContact.leg + ".hip";
+    if (contactRelief) {
+      // Unload and retract only the blocked leg along the chassis step and measured 3D contact normal
+      // while the other three legs keep their ordinary floor support.
+      const nThree = new Vector3(legContact.normal[0], legContact.normal[2], -legContact.normal[1]);
+      const nLen = nThree.length();
+      if (nLen > 1e-6) nThree.divideScalar(nLen);
+      const reliefM = Math.min(0.025, 0.45 * dt);
+      const target = oldPaw.p.clone().add(to.p).sub(from.p).addScaledVector(nThree, reliefM);
+      const liftFloor = leg.radius + SOLE_FLOOR_MARGIN_M + 0.008;
+      target.y = nThree.y >= -0.15
+        ? MathUtils.clamp(Math.max(target.y, oldPaw.p.y + 0.008, liftFloor), liftFloor, leg.radius + TROT.lift)
+        : MathUtils.clamp(target.y, leg.radius + SOLE_FLOOR_MARGIN_M + 0.002, leg.radius + TROT.lift);
+      const side = Math.sign(leg.hip.z), lateral = new Vector3(Math.sin(next.yaw), 0, Math.cos(next.yaw));
+      const across = (target.x - next.x) * lateral.x + (target.z + next.y) * lateral.z;
+      target.addScaledVector(lateral, side * Math.max(0, leg.radius - side * across));
+      for (const other of feet) {
+        if (Math.sign(other.leg.hip.z) === side) continue;
+        const gap = leg.radius + other.leg.radius + SOLE_FLOOR_MARGIN_M;
+        if (Math.abs(target.y - other.paw.p.y) >= gap) continue;
+        const dx = target.x - other.paw.p.x, dz = target.z - other.paw.p.z;
+        const forward = dx * lateral.z - dz * lateral.x;
+        if (Math.abs(forward) >= gap) continue;
+        const width = Math.sqrt(gap * gap - forward * forward);
+        const outward = side * (dx * lateral.x + dz * lateral.z);
+        target.addScaledVector(lateral, side * Math.max(0, width - outward));
+      }
+      q = solvePaw(leg, to, target, old, maxStep);
+    } else if (lostTraction) {
       // Unload the old planted error over one swing. An airborne paw can
       // return to the commanded gait more directly as its load clears.
       // Without position feedback a braked turn drives the rear paw into
@@ -196,7 +228,7 @@ export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to:
     obeyFloor(leg, to, q, old, maxStep);
     leg.joints.forEach((joint, i) => { result[joint.name] = q[i]!; });
   }
-  if (lostTraction) {
+  if (lostTraction || legContact) {
     const normal = new Vector3();
     for (let i = 0; i < feet.length; i++) for (let j = i + 1; j < feet.length; j++) {
       const a = feet[i]!, b = feet[j]!;

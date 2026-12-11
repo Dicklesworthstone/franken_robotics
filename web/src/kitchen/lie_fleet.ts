@@ -26,7 +26,7 @@ import { makers, type Body } from "../figures/bodies";
 import { MOBILE_ARM_DOF, mobileArmCommand, mobileArmGripLocal, resolveMobileArmAngles } from "../figures/mobile-arm";
 import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
 import { advanceContactStance, advanceGaitBlend, appendOptimusFootprint, waistTurn, type ContactPose } from "./contact_footprints";
-import { driveStance, nominalLegAngles, type LegAngles, type LegSample } from "./stance_drive";
+import { driveStance, nominalLegAngles, type LegAngles, type LegContactRelief, type LegSample } from "./stance_drive";
 import { coldRoomWalls } from "./cold_room_walls";
 import { quadArmLinkAngle } from "../figures/quad-arm";
 import type { WorldPhysics } from "./world_fleet";
@@ -784,6 +784,7 @@ interface InternalRobot {
     /** A docked robot in FrankenSim's world is stepping back toward the centre of its station. */
     recentring?: boolean } | null;
   workArm: { angles: number[]; opening: number } | undefined;
+  legContactRelief: LegContactRelief | undefined;
   payload: { mass_kg: number; offset_body_m: Vec3 } | undefined;
   mission_leg: string;
   joints: RobotPacket["joints"];
@@ -1143,6 +1144,7 @@ function buildRobot(
     active_path_idx: 0,
     task: null,
     workArm: undefined,
+    legContactRelief: undefined,
     payload: undefined,
     mission_leg: `patrol -> ${goal_waypoint}`,
     joints: {
@@ -1418,6 +1420,7 @@ export class CommissaryFleetController {
     robot.joints.leg_angles_rad = undefined;
     robot.joints.arm_joints_rad = [];
     robot.workArm = undefined;
+    robot.legContactRelief = undefined;
     robot.payload = undefined;
     syncArmDog(robot);
     syncMobileArm(robot);
@@ -1608,6 +1611,15 @@ export class CommissaryFleetController {
     // While the scene owns acceptance, retain the start of the sweep. The next
     // mechanics step proposes the new arm and jaw positions against the actual solids.
     if (!this.motionAcceptance) syncMobileArm(robot);
+  }
+
+  /** Unload one blocked quadruped leg along its measured 3D contact normal during a separation step. */
+  setLegContactRelief(robotId: string, contact: LegContactRelief | undefined): void {
+    const robot = this.robots.find((r) => r.id === robotId);
+    if (!robot) return;
+    robot.legContactRelief = contact && robot.archetype_id === "quad-arm"
+      ? { leg: contact.leg, normal: [contact.normal[0], contact.normal[1], contact.normal[2]] }
+      : undefined;
   }
 
   /** Attach a point load at measured chassis-local forward, left and height coordinates, in metres. */
@@ -2427,7 +2439,7 @@ export class CommissaryFleetController {
         const blendSide = spec.id === "optimus" ? 0 : robot.linear_vel_mps[1];
         const blend = advanceGaitBlend(oldLeg.blend, gaitGroundRate(spec, speed, robot.angular_vel_rps[2], blendSide), dt, spec.gait_period_s!);
         robot.joints.gait_blend = blend === Math.min(1, speed / 0.14) && robot.joints.impact_brace === undefined ? undefined : blend;
-        robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id));
+        robot.joints.leg_angles_rad = driveStance(robot.archetype_id, oldLeg, legSample(robot)!, dt, lostTraction.has(robot.id), robot.legContactRelief);
       }
       syncArmDog(robot);
       syncMobileArm(robot);

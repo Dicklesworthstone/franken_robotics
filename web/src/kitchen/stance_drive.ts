@@ -6,7 +6,8 @@ import {OPTIMUS_GAIT, OPTIMUS_LATERAL_STANCE_M} from "../figures/optimus";
 import {meshesReady, solid} from "../figures/three-kit";
 import {SOLE_FLOOR_MARGIN_M} from "./sole_contact";
 import {bodyLinkShapes, rigidLinkClearance, solidGap, type RigidPose, type SolidShape} from "./spatial_contacts";
-import {drivePaws, nominalPawAngles, quadStanceRig} from "./quad_stance";
+import {drivePaws, nominalPawAngles, quadStanceRig, type LegContactRelief} from "./quad_stance";
+export type {LegContactRelief} from "./quad_stance";
 
 export type LegAngles = MotorAngles;
 export interface LegSample {
@@ -499,7 +500,8 @@ export function nominalLegAngles(kind: string, s: LegSample): LegAngles {
 /** A stance foot retains its horizontal position and heading through the measured chassis step.
  * Swing follows the authored height, pitch and toe action and lands along the measured turn.
  * Saturated tangential motion follows the open-loop drive. The G1 still supports its soles vertically. */
-export function driveStance(kind: string, previous: LegSample, next: LegSample, dt: number, tractionLost: boolean): LegAngles {
+export function driveStance(kind: string, previous: LegSample, next: LegSample, dt: number, tractionLost: boolean,
+  legContact?: LegContactRelief): LegAngles {
   const body = kind === "quad-arm" ? quadStanceRig().body : rig(kind).body;
   const from = pelvis(body, previous), to = pelvis(body, next);
   const clock = next.time - previous.time;
@@ -527,7 +529,7 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
     target.z = -next.y + local.z;
     return turn;
   };
-  if (kind === "quad-arm") return drivePaws(previous, next, from, to, dt, tractionLost, steerSwing);
+  if (kind === "quad-arm") return drivePaws(previous, next, from, to, dt, tractionLost, steerSwing, legContact);
   const {gait, chains, surfaces, knees, hips} = rig(kind);
   const lateral = new Vector3(Math.sin(next.yaw), 0, Math.cos(next.yaw));
   const result: Record<string, number> = {};

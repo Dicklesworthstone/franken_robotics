@@ -10,7 +10,7 @@
  * `jobs.json`: `[{ "name": "labour-low-hybrid", "args": ["--mode", "hybrid", ...] }, ...]`. Never deletes files.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -42,7 +42,10 @@ for (const job of jobs) {
 const out = resolve(values.out);
 mkdirSync(out, { recursive: true });
 const git = (...args: string[]) => spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" }).stdout.trim();
-const commit = git("rev-parse", "HEAD"), blob = git("hash-object", "web/src/kitchen_service_mechanics.ts");
+// A frozen export of a commit (FROZEN_COMMIT at its root, no .git) names its commit; a checkout asks git.
+const frozen = join(repo, "FROZEN_COMMIT");
+const commit = existsSync(frozen) ? readFileSync(frozen, "utf8").trim() : git("rev-parse", "HEAD");
+const blob = git("hash-object", join(repo, "web/src/kitchen_service_mechanics.ts"));
 const pending = jobs.filter((job) => !existsSync(join(out, job.name + ".meta.json")));
 console.log(`${jobs.length} runs, ${jobs.length - pending.length} already done, ${parallel} at a time, wall limit ${wallS} s each`);
 

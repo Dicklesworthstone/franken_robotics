@@ -38,7 +38,9 @@ const file: FactorFile = parseFactorFile(JSON.parse(readFileSync(factorsPath, "u
 /** Planar runs: a reading delay has no effect there, so the screen leaves it out. */
 const PLANAR_ONLY_SKIP = ["read-delay"];
 const base = (menu: string, mode: string, seed: number) =>
-  ["--menu", menu, "--mode", mode, "--complete", "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "900"];
+  // A shift that makes no progress for 900 s of meal time ends with a stall report instead of running to its limit.
+  ["--menu", menu, "--mode", mode, "--complete", "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "900",
+    "--stall-s", "900"];
 const pin = (id: string, v: number | "nominal") => ["--at", `${id}=${v}`];
 
 interface Plan {

@@ -37,7 +37,9 @@ fi
 log="$out/$name.jsonl" err="$out/$name.stderr.log" meta="$out/$name.meta.json"
 
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-blob="$(git hash-object "$runner")" commit="$(git -C "$repo" rev-parse HEAD)"
+# A frozen export of a commit (FROZEN_COMMIT at its root, no .git) names its commit; a checkout asks git.
+blob="$(git hash-object "$runner")"
+if [ -f "$repo/FROZEN_COMMIT" ]; then commit="$(cat "$repo/FROZEN_COMMIT")"; else commit="$(git -C "$repo" rev-parse HEAD)"; fi
 t0="$(date +%s)"
 printf 'run %s: started %s (wall limit %s s, %s cores, %s GiB)\n' "$name" "$started" "$wall" "$cores" "$mem"
 status=0

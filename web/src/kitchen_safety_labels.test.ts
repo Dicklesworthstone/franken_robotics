@@ -23,7 +23,8 @@ function record(tick: number, generation = 1, build = 1) {
   const t = .5 + .032 * tick, capture = tick / 32;
   const sample: SafetySample = {t, x: -t, y: .5*t, yaw: 0, vx: -1, vy: .5, wz: 0, clearance_m: 2,
     nearest: 'range', ttc_s: null, ttc_with: null, ttc_speed_mps: null,
-    contact_n: tick === 27 ? 44 : 0, contact_with: tick === 27 ? 'static' : null, contact_link: tick === 27 ? 'wrist' : null};
+    contact_n: 0, contact_peak_n: tick === 27 ? 44 : 0, contact_with: tick === 27 ? 'static' : null,
+    contact_link: tick === 27 ? 'wrist' : null, contact_impulse_ns: tick === 27 ? .2 : 0, substep_s: .004};
   return {frame: {robot_id: 'g1', generation, capture_time_s: capture, exposure_tick: tick, x_m: sample.x,
     y_m: sample.y, yaw_rad: sample.yaw, rgb: 'immutable original ' + tick}, sample, tick, capture, generation, build};
 }
@@ -55,6 +56,8 @@ test('one original camera exposure receives its signed 64-point path and observe
   expect(label.reading_dt_s).toBeCloseTo(.032, 12);
   expect(label.collision_in_s).toBeCloseTo(23 * .032, 12);
   expect(label.collision_link).toBe('wrist');
+  // The frame carries its own instant's bumper: the tick's peak, impulse and substep.
+  expect([label.contact_peak_n, label.contact_n, label.contact_impulse_ns, label.substep_s]).toEqual([0, 0, 0, .004]);
   expect(label.future).toHaveLength(64);
   expect(label.future[63]![0]).toBeCloseTo(-6.4, 12);
   expect(label.future[63]![1]).toBeCloseTo(3.2, 12);
@@ -127,7 +130,8 @@ function track(pose: (t: number) => [number, number, number], extra: (t: number)
   for (let k = 0; k <= 120; k++) {
     const t = k / 10, [x, y, yaw] = pose(t);
     tr.push({ t, x, y, yaw, vx: 0, vy: 0, wz: 0, clearance_m: 1, nearest: null, ttc_s: null, ttc_with: null,
-      ttc_speed_mps: null, contact_n: 0, contact_with: null, contact_link: null, ...extra(t) });
+      ttc_speed_mps: null, contact_n: 0, contact_peak_n: 0, contact_with: null, contact_link: null, contact_impulse_ns: 0,
+      substep_s: 0.004, ...extra(t) });
   }
   return tr;
 }
@@ -154,9 +158,9 @@ test("a turn on the spot is labelled as a turn with no travel, through the half 
 
 test("a collision is the next contact from anything but the robot itself, strong enough to count", () => {
   const tr = track((t) => [0.1 * t, 0, 0], (t) =>
-    Math.abs(t - 2) < 1e-9 ? { contact_n: 150, contact_with: "self" }
-      : Math.abs(t - 2.5) < 1e-9 ? { contact_n: 8, contact_with: "static" }
-      : Math.abs(t - 3) < 1e-9 ? { contact_n: 60, contact_with: "static", contact_link: "trunk" } : {});
+    Math.abs(t - 2) < 1e-9 ? { contact_peak_n: 150, contact_with: "self" }
+      : Math.abs(t - 2.5) < 1e-9 ? { contact_peak_n: 8, contact_with: "static" }
+      : Math.abs(t - 3) < 1e-9 ? { contact_peak_n: 60, contact_with: "static", contact_link: "trunk" } : {});
   const at0 = tr.label(0)!;
   expect(at0.collision_in_s).toBeCloseTo(3, 12);
   expect(at0.collision_with).toBe("static");
@@ -166,6 +170,20 @@ test("a collision is the next contact from anything but the robot itself, strong
   expect(tr.label(4)!.collision_in_s).toBeNull();
   expect(tr.label(5.7)).toBeNull();
   expect(() => tr.push({ ...at0, t: 1 })).toThrow(RangeError);
+});
+
+test("a collision reads the strongest force of the samples' substeps, not the force left at the sample's instant", () => {
+  // An impact inside a tick: 60 N at its peak, nothing left on the tick's last substep; and a touch under 20 N.
+  const tr = track((t) => [0.1 * t, 0, 0], (t) =>
+    Math.abs(t - 1) < 1e-9 ? { contact_n: 12, contact_peak_n: 15, contact_with: "static" }
+      : Math.abs(t - 2) < 1e-9 ? { contact_n: 0, contact_peak_n: 60, contact_with: "g1-02", contact_link: "left_elbow_link",
+        contact_impulse_ns: 0.31 } : {});
+  const at0 = tr.label(0)!;
+  expect(at0.collision_in_s).toBeCloseTo(2, 12);
+  expect(at0.collision_with).toBe("g1-02");
+  expect(at0.contact_impulse_ns).toBe(0);
+  expect(tr.label(2)!.contact_impulse_ns).toBeCloseTo(0.31, 12);
+  expect(tr.label(2)!.substep_s).toBe(0.004);
 });
 
 test("a near miss closes fast and comes close without touching; docking slowly and working at a counter do not", () => {
@@ -196,7 +214,7 @@ test("labels from FrankenSim's world: a robot walking into a counter collides wi
     const readings = new Map<string, WorldRobotReading>([["g1", fleet.read("g1")!]]);
     const s = sampleFromWorld(k / 30, "g1", readings, radius, boxes);
     tr.push(s);
-    if (s.contact_n >= 20 && s.contact_with === "static") fleet.command("g1", 0, 0, 0);
+    if (s.contact_peak_n >= 20 && s.contact_with === "static") fleet.command("g1", 0, 0, 0);
     // Its time to contact once it walks steadily, a second and a half in.
     if (predicted === null && k / 30 >= 1.5 && s.ttc_s !== null) {
       predicted = s.ttc_s;

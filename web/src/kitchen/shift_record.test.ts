@@ -12,7 +12,7 @@ function reading(z: number, opts: Partial<WorldRobotReading> = {}): WorldRobotRe
     rollRate: 0, pitchRate: 0, angles: { "left.knee": z }, station: [1, 2],
     controller: { com: [0, 0, 0], comVel: [0, 0, 0], dcm: [0, 0], dcmRef: [0, 0], vrp: [0, 0], standing: true,
       stepsTaken: 0, qpFailures: 0, feet: [], station: [1, 2] },
-    fallen: false, bumper: { forceN: 0, point: null, link: null, with: null }, ...opts,
+    fallen: false, bumper: { forceN: 0, point: null, link: null, with: null, lastN: 0, impulseNs: 0, substepS: 0.004 }, ...opts,
   };
 }
 
@@ -102,7 +102,7 @@ test("every fall is recorded with its tick, job, robot and link, and a robot sta
   world.readings.set("g1-01", reading(0.75));
   expect(rec.observe(0, 0, robots, job)).toEqual([]);
   world.readings.set("g1-01", reading(0.2, { fallen: true, q: [0.5, 0, 0, Math.sqrt(0.75)],
-    bumper: { forceN: 140, point: [1, 2], link: "right.elbow", with: "static" } }));
+    bumper: { forceN: 140, point: [1, 2], link: "right.elbow", with: "static", lastN: 90, impulseNs: 0.5, substepS: 0.004 } }));
   const [fall] = rec.observe(1, 0.5, robots, job);
   expect(fall).toMatchObject({ tick: 1, t: 0.5, robot: "g1-01", archetype: "g1", job: "soup-water", leg: "walk to range",
     link: "torso", linkZ: 0.18, bumper: { forceN: 140, link: "right.elbow", with: "static" }, baseZ: 0.2, payloadKg: 2,
@@ -180,10 +180,10 @@ test("packet safety samples and their tally: clearance, time to contact, collisi
   expect(s.nearest).toBe("optimus-01");
   expect(s.ttc_s).toBeCloseTo(2, 9);
   expect(s.ttc_with).toBe("optimus-01");
-  expect(s).toMatchObject({ t: 3, x: 1, y: 1, vx: 0.5, contact_n: 0, contact_with: null });
+  expect(s).toMatchObject({ t: 3, x: 1, y: 1, vx: 0.5, contact_n: 0, contact_peak_n: 0, contact_with: null });
   const tally = new SafetyTally(), dt = 1 / 30;
   const sample = (contact_n: number, contact_with: string | null, ttc: number | null, speed = 0.5) =>
-    ({ ...s, id: "g1-01", contact_n, contact_with, ttc_s: ttc, ttc_speed_mps: speed });
+    ({ ...s, id: "g1-01", contact_n, contact_peak_n: contact_n, contact_with, ttc_s: ttc, ttc_speed_mps: speed });
   tally.observe(dt, [sample(0, null, 2)]);
   tally.observe(dt, [sample(30, "static", 0.4)]); // A collision begins, and a near miss.
   tally.observe(dt, [sample(40, "static", 0.4)]); // The same contact: no new event.

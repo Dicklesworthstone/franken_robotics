@@ -6,7 +6,10 @@ import { G1_JOINTS } from "./figures/g1_model";
 import type { KitchenWorldBindings, KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { BUILTIN_COMMISSARY, CommissaryFleetController, quadArmFolded, quadTurnToDock } from "./kitchen/lie_fleet";
-import { figureJointName, loadShares, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
+import { figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
+import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
+import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "./kitchen/safety_labels";
+import { contactKpi, worldContactStats } from "./kitchen/world_view";
 import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
 import { worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -686,3 +689,45 @@ test("an Optimus hand closing in the world makes no contacts among its own finge
   expect(r.fallen).toBe(false);
   fleet.dispose();
 }, 120_000);
+
+test("a robot walking into a wall: the bumper reads every substep of each tick, with the tick's impulse and substep", async () => {
+  const fleet = new WorldFleet(await bindings(), worldRobotModels());
+  // A wall 0.7 m ahead of the G1, walked into at 0.3 m/s.
+  const wall = { id: "wall-test", min_m: [0.7, -1, 0] as const, max_m: [0.8, 1, 2] as const };
+  fleet.sync([{ id: "g1", archetype: "g1", x: 0, y: 0, yaw: 0 }], [wall]);
+  fleet.command("g1", 0.3, 0, 0);
+  const boxes: FloorBox[] = [{ id: wall.id, min: [0.7, -1], max: [0.8, 1] }];
+  const radius = () => ARCHETYPE_CATALOG.g1!.collision_radius_m;
+  let hit: SafetySample | null = null, impulse = 0, k = 0;
+  while (!hit && ++k <= 8 * 30) {
+    fleet.step(1 / 30);
+    const r = fleet.read("g1")!;
+    // Read again within the tick: the same reading (the world's bumper is taken once a step).
+    expect(fleet.read("g1")!.bumper).toEqual(r.bumper);
+    expect(r.bumper.forceN).toBeGreaterThanOrEqual(r.bumper.with === "self" ? 0 : r.bumper.lastN);
+    impulse += r.bumper.impulseNs;
+    const s = sampleFromWorld(k / 30, "g1", new Map([["g1", r]]), radius, boxes);
+    expect([s.contact_peak_n, s.contact_n, s.contact_impulse_ns, s.substep_s])
+      .toEqual([r.bumper.forceN, r.bumper.lastN, r.bumper.impulseNs, r.bumper.substepS]);
+    if (s.contact_peak_n >= COLLISION_N && s.contact_with === "static") hit = s;
+  }
+  expect(hit).not.toBeNull();
+  const s = hit!;
+  console.log(`G1 into a wall: ${s.contact_peak_n.toFixed(1)} N on its ${s.contact_link} after ${(k / 30).toFixed(2)} s ` +
+    `(${s.contact_n.toFixed(1)} N at the tick's end), ${s.contact_impulse_ns.toFixed(3)} N·s that tick, ` +
+    `${impulse.toFixed(3)} N·s so far, read in a ${(s.substep_s * 1000).toFixed(0)} ms substep`);
+  expect(s.substep_s).toBe(WORLD_SUBSTEP_S);
+  expect(s.contact_impulse_ns).toBeGreaterThan(0);
+  expect(s.contact_link).not.toBeNull();
+  // The KPI shows the tick's peak, and its tooltip the impulse and the substep.
+  const kpi = contactKpi(s, false);
+  expect(kpi.text).toBe(`${s.contact_peak_n.toFixed(0)} N`);
+  expect(kpi.tone).toBe("hit");
+  expect(kpi.title).toContain(`${s.contact_impulse_ns.toFixed(2)} N·s this tick`);
+  expect(kpi.title).toContain("4 ms substep");
+  // getStats carries the same per robot.
+  expect(worldContactStats(fleet, ["g1", "nobody"])).toEqual({ g1: { contact_peak_n: s.contact_peak_n,
+    contact_n: s.contact_n, contact_with: "static", contact_link: s.contact_link,
+    contact_impulse_ns: s.contact_impulse_ns, substep_s: WORLD_SUBSTEP_S } });
+  fleet.dispose();
+}, 300_000);

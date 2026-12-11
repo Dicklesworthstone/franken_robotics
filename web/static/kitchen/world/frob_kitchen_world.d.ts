@@ -189,6 +189,15 @@ export class KitchenWorld {
      * Advance `dt` seconds with every controller acting each control period (4 ms).
      */
     step_controlled(dt: number): void;
+    /**
+     * A body's bumper over every substep since it was last taken, and a fresh one started (`world::Bumper`), as
+     * [`BUMPER_FIELDS`] values: the strongest total force between it and any one other body [N] (the floor and what it
+     * stands on excluded), its link and the other side (world link indices, `-1` for none or the static world), that
+     * pair's point x, y, z, the substep it was read in [s], the strongest such force in the last substep [N], the
+     * contact impulse Σ F·h [N·s], the strongest force between two of its own links [N] and those links, then the time
+     * [s] and substeps covered and the shortest substep [s].
+     */
+    take_bumper(id: string): Float64Array;
     time(): number;
 }
 
@@ -243,6 +252,7 @@ export interface InitOutput {
     readonly kitchenworld_split_substeps: (a: number) => number;
     readonly kitchenworld_step: (a: number, b: number) => [number, number];
     readonly kitchenworld_step_controlled: (a: number, b: number) => [number, number];
+    readonly kitchenworld_take_bumper: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_time: (a: number) => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

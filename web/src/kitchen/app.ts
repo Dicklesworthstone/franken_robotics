@@ -31,7 +31,7 @@ import {ServiceContacts} from './meal_contacts';
 import {loadKitchenWorld} from './frankensim_world';
 import {WorldFleet, type FixtureTwinAsset} from './world_fleet';
 import {worldRobotModels} from './world_models';
-import {initPhysicsSwitch, useWorldPhysics, updateWorldView} from './world_view';
+import {initPhysicsSwitch, updateWorldView, useWorldPhysics, worldContactStats} from './world_view';
 import {WorldWorkerFleet} from './world_worker_fleet';
 import {encoderKind, noisySpeed, SpeedOdometry, speedSettings} from './odometry';
 import {parsePatrolSeed, patrolRecord, patrolWorld, type PatrolWorld} from './patrol_world_family';
@@ -491,6 +491,7 @@ function getStats() {
       ...(controller.worldPhysics instanceof WorldWorkerFleet ? {worst: controller.worldPhysics.worst, firstFall: controller.worldPhysics.firstFall,
         mergedS: controller.worldPhysics.mergedS, droppedS: controller.worldPhysics.droppedS} : {}),
       ...(controller.worldPhysics instanceof WorldFleet ? {pairs: controller.worldPhysics.diagnostics().pairs ?? []} : {}),
+      contacts: worldContactStats(controller.worldPhysics, controller.robots.map(r => r.id)),
       fleetFall: controller.worldFall} : null,
     selfContacts: [...(cadFleet?.visuals ?? [])].flatMap(([robot, rig]) =>
       (rig.selfContacts ?? []).map(c => ({

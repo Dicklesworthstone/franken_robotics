@@ -48,6 +48,7 @@ export const kitchenworld_set_stance_target: (a: number, b: number, c: number, d
 export const kitchenworld_split_substeps: (a: number) => number;
 export const kitchenworld_step: (a: number, b: number) => [number, number];
 export const kitchenworld_step_controlled: (a: number, b: number) => [number, number];
+export const kitchenworld_take_bumper: (a: number, b: number, c: number) => [number, number, number, number];
 export const kitchenworld_time: (a: number) => number;
 export const __wbindgen_externrefs: WebAssembly.Table;
 export const __wbindgen_malloc: (a: number, b: number) => number;

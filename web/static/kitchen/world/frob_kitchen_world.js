@@ -763,6 +763,27 @@ export class KitchenWorld {
         }
     }
     /**
+     * A body's bumper over every substep since it was last taken, and a fresh one started (`world::Bumper`), as
+     * [`BUMPER_FIELDS`] values: the strongest total force between it and any one other body [N] (the floor and what it
+     * stands on excluded), its link and the other side (world link indices, `-1` for none or the static world), that
+     * pair's point x, y, z, the substep it was read in [s], the strongest such force in the last substep [N], the
+     * contact impulse Σ F·h [N·s], the strongest force between two of its own links [N] and those links, then the time
+     * [s] and substeps covered and the shortest substep [s].
+     * @param {string} id
+     * @returns {Float64Array}
+     */
+    take_bumper(id) {
+        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_take_bumper(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v2;
+    }
+    /**
      * @returns {number}
      */
     time() {

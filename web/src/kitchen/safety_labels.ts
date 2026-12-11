@@ -4,8 +4,9 @@
  * turns on the spot are labelled as such), its path over the next 6.4 s, its clearance to the nearest fixture, robot
  * or person and the time until it would touch it holding its velocity, and when it next actually touches something.
  *
- * In FrankenSim's world a touch is a contact the physics found (`WorldRobotReading.bumper`, its force and what it is
- * from), not a footprint overlap. Clearance and time to contact take each body as a disc on the floor (its collision
+ * In FrankenSim's world a touch is a contact the physics found (`WorldRobotReading.bumper`: the strongest total force
+ * between the robot and any one other body over every substep since the last sample, and what it is from), not a
+ * footprint overlap. Clearance and time to contact take each body as a disc on the floor (its collision
  * radius) and each fixture as its box, so an arm reaching past the disc is not in them; the contacts are exact.
  */
 import type { WorldRobotReading } from "./world_fleet";
@@ -13,10 +14,12 @@ import type { WorldRobotReading } from "./world_fleet";
 /** BADAS's trajectory grid: 64 steps of 0.1 s (6.4 s). */
 export const BADAS_STEP_S = 0.1;
 export const BADAS_STEPS = 64;
-/** A contact at least this strong [N] from anything but the robot itself is a collision. This is a detection
- * threshold, not a harm one: ISO/TS 15066 Annex A puts the quasi-static contact limits for the human body regions
- * at 65 N (face) to 220 N (thighs and knees) (as reproduced in arXiv 2311.13814, Table 1). The value itself is a
- * scenario choice (`assumed`). */
+/** A contact at least this strong [N] from anything but the robot itself is a collision. It applies per body pair: to
+ * the total force between one of the robot's links and one other body (a fixture, another robot), summed over that
+ * pair's contact points, at its largest over every world substep since the last sample (`contact_peak_n`). This is a
+ * detection threshold, not a harm one: ISO/TS 15066 Annex A puts the quasi-static contact limits for the human body
+ * regions at 65 N (face) to 220 N (thighs and knees) (as reproduced in arXiv 2311.13814, Table 1). The value itself is
+ * a scenario choice (`assumed`). */
 export const COLLISION_N = 20;
 /** A near miss: closing on something at NEAR_MISS_MPS or faster [m/s], under NEAR_MISS_TTC_S [s] from touching it,
  * and no collision. (Slower is docking, which closes on its fixture on purpose; footprints already overlapping are a
@@ -135,11 +138,19 @@ export interface SafetySample {
   ttc_s: number | null;
   ttc_with: string | null;
   ttc_speed_mps: number | null;
-  /** The largest contact force on it now from anything but the floor [N], what that is from, and which of its links
-   * takes it (an arm working against a shelf and a body walking into one are both contacts; the link tells them apart). */
+  /** The largest total force on it from one other body at this instant (the last substep before the sample) [N],
+   * the floor and what it stands on excluded. */
   contact_n: number;
+  /** The largest total force on it from one other body over every substep since the last sample [N] (what the
+   * collision label reads, against `COLLISION_N`), what that body is, and which of its links takes it (an arm working
+   * against a shelf and a body walking into one are both contacts; the link tells them apart). */
+  contact_peak_n: number;
   contact_with: string | null;
   contact_link: string | null;
+  /** Its contact impulse from anything but itself since the last sample [N·s], and the substep the peak was read in
+   * [s]: an impact's peak force scales as 1/substep, its impulse does not. */
+  contact_impulse_ns: number;
+  substep_s: number;
 }
 
 /** A frame's labels: the instant's ground truth and what happens over the 6.4 s after it. */
@@ -208,7 +219,7 @@ export class SafetyTrack {
     let close: SafetySample | null = null;
     for (; i < n && this.samples[i]!.t <= end + 1e-9; i++) {
       const x = this.samples[i]!;
-      if (!collision && x.contact_n >= COLLISION_N && x.contact_with !== "self") collision = x;
+      if (!collision && x.contact_peak_n >= COLLISION_N && x.contact_with !== "self") collision = x;
       minClear = Math.min(minClear, x.clearance_m);
       if (x.ttc_s !== null && (minTtc === null || x.ttc_s < minTtc)) minTtc = x.ttc_s;
       if (!close && x.ttc_s !== null && x.ttc_s > 0 && x.ttc_s < NEAR_MISS_TTC_S && (x.ttc_speed_mps ?? 0) >= NEAR_MISS_MPS) {
@@ -261,6 +272,7 @@ export function sampleFromWorld(t: number, id: string, readings: ReadonlyMap<str
   const near = clearanceAndTtc(r.station[0], r.station[1], radius(id), vx, vy, boxes, discs);
   return {
     t, x: r.station[0], y: r.station[1], yaw: r.yaw, vx: r.vxBody, vy: r.vyBody, wz: r.yawRate,
-    ...near, contact_n: r.bumper.forceN, contact_with: r.bumper.with, contact_link: r.bumper.link,
+    ...near, contact_n: r.bumper.lastN, contact_peak_n: r.bumper.forceN, contact_with: r.bumper.with,
+    contact_link: r.bumper.link, contact_impulse_ns: r.bumper.impulseNs, substep_s: r.bumper.substepS,
   };
 }

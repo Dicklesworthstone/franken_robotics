@@ -17,7 +17,7 @@
  */
 import { G1_JOINTS } from "../figures/g1_model";
 import { PATROL_FAMILY } from "./patrol_world_family";
-import { readControllerState, type ControllerState, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
+import { readBumper, readControllerState, type ControllerState, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
 
 /** Archetypes with a URDF and a whole-body controller. */
 export const WORLD_ARCHETYPES: ReadonlySet<string> = new Set(["g1", "optimus", "quad-arm"]);
@@ -119,9 +119,14 @@ export interface WorldRobotReading {
   controller: ControllerState;
   /** Base below 60 % of its standing height, or tipped past 40 degrees. */
   fallen: boolean;
-  /** The largest contact force on the robot from anything but the floor, the link it bears on, and what it is from:
-   * "static" (a fixture or a wall), "self" (its own link) or another robot's id. */
-  bumper: { forceN: number; point: [number, number] | null; link: string | null; with: string | null };
+  /** Its contacts over every substep of the last tick (the world's bumper, `readBumper`): the largest total force
+   * between one of its links and one other body, the floor and what it stands on excluded [N], the link it bears on and
+   * what it is from: "static" (a fixture or a wall), another robot's id, or "self" (two of its own links, reported only
+   * when nothing else touched it). `lastN` is the largest such force in the tick's last substep, `impulseNs` the
+   * tick's contact impulse with anything but itself [N·s], and `substepS` the substep the largest force was read in
+   * [s]: an impact's peak force scales as 1/substep, its impulse does not. */
+  bumper: { forceN: number; point: [number, number] | null; link: string | null; with: string | null; lastN: number;
+    impulseNs: number; substepS: number };
 }
 
 export interface WorldDiagnostics {
@@ -227,6 +232,8 @@ interface Member {
   standHeight: number;
   linkRange: [number, number];
   linkNames: string[];
+  /** Its bumper over the last step (taken from the world once per step: a reading takes it and starts a new one). */
+  bump: WorldRobotReading["bumper"];
 }
 
 function addFixture(w: KitchenWorldHandle, b: WorldBox) {
@@ -239,6 +246,8 @@ function addFixture(w: KitchenWorldHandle, b: WorldBox) {
   const c = [0, 1, 2].map((k) => (b.max_m[k]! + b.min_m[k]!) / 2);
   w.add_static_box(half[0]!, half[1]!, half[2]!, c[0]!, c[1]!, c[2]!, 1, 0, 0, 0, FIXTURE_MU);
 }
+
+const NO_BUMP: WorldRobotReading["bumper"] = { forceN: 0, point: null, link: null, with: null, lastN: 0, impulseNs: 0, substepS: 0 };
 
 export class WorldFleet implements WorldPhysics {
   private world: KitchenWorldHandle | null = null;
@@ -360,10 +369,12 @@ export class WorldFleet implements WorldPhysics {
         id: r.id, archetype: r.archetype, joints, byFigure, held: new Set(), payloadKg: 0, payloadLeft: 0,
         standHeight: this.models[r.archetype]!.standHeight, linkRange: [range[0]!, range[1]!],
         linkNames: names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1)),
+        bump: NO_BUMP,
       });
     }
     w.step_controlled(WORLD_SETTLE_S);
     this.world = w;
+    this.takeBumpers();
     this.builds++;
   }
 
@@ -427,6 +438,7 @@ export class WorldFleet implements WorldPhysics {
     const start = performance.now();
     this.world.step_controlled(dt);
     this.lastStepMs = performance.now() - start;
+    this.takeBumpers();
   }
 
   room(): number {
@@ -469,28 +481,30 @@ export class WorldFleet implements WorldPhysics {
       angles, station, controller,
       // Tilt: the angle of the base's up axis (URDF z) from vertical.
       fallen: tz < 0.6 * m.standHeight || Math.acos(Math.max(-1, Math.min(1, rot[8]!))) > 0.7,
-      bumper: this.bumper(m),
+      bumper: m.bump,
     };
   }
 
-  /** The strongest contact on a robot that is not a foot on the floor. */
-  private bumper(m: Member): WorldRobotReading["bumper"] {
-    const c = this.world!.contacts();
-    const [lo, hi] = m.linkRange;
-    let best: WorldRobotReading["bumper"] = { forceN: 0, point: null, link: null, with: null };
-    for (let i = 0; i + 18 <= c.length; i += 18) {
-      const a = c[i]!, b = c[i + 1]!;
-      const mine = a >= lo && a < hi ? a : b >= lo && b < hi ? b : -1;
-      if (mine < 0) continue;
-      const other = mine === a ? b : a;
-      const name = m.linkNames[mine - lo]!;
-      // Not the floor: its feet on what they stand on, and any link on the floor itself (the G1's shins brush it as it
-      // walks, 55 to 114 N a step, and were read as bumps against something). A fall is the reading's `fallen`.
-      if (other < 0 && Math.abs(c[i + 7]!) > 0.7 && (/ankle|toe|foot|shank|sole/.test(name) || c[i + 4]! < 0.05)) continue;
-      const f = Math.hypot(c[i + 9]!, c[i + 10]!, c[i + 11]!);
-      if (f > best.forceN) best = { forceN: f, point: [c[i + 2]!, c[i + 3]!], link: name, with: this.linkOwner(other, m) };
+  /** Each robot's bumper over the step just taken, from the world (which then starts a new one). */
+  private takeBumpers() {
+    for (const m of this.members.values()) m.bump = this.bumperOf(m);
+  }
+
+  /**
+   * A robot's bumper as the world read it over every substep since it was last taken: the strongest total force
+   * between one of its links and one other body. The world leaves out the floor and what the robot stands on (its feet
+   * on what they stand on, and any link on the floor itself: the G1's shins brush it as it walks, 55 to 114 N a step,
+   * and were read as bumps against something). A fall is the reading's `fallen`.
+   */
+  private bumperOf(m: Member): WorldRobotReading["bumper"] {
+    const b = readBumper(this.world!, m.id), lo = m.linkRange[0];
+    const name = (k: number) => m.linkNames[k - lo] ?? null;
+    const at = { lastN: b.lastN, impulseNs: b.impulseNs, substepS: b.peakN > 0 ? b.substepS : b.minSubstepS };
+    if (b.peakN > 0) {
+      return { forceN: b.peakN, point: [b.point[0], b.point[1]], link: name(b.link), with: this.linkOwner(b.other, m), ...at };
     }
-    return best;
+    if (b.selfPeakN > 0) return { forceN: b.selfPeakN, point: null, link: name(b.selfLink), with: "self", ...at };
+    return { ...NO_BUMP, ...at };
   }
 
   /** What world link `k` belongs to, seen from robot `m`: "static", "self", or the owning robot's id. */

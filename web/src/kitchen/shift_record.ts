@@ -395,7 +395,10 @@ export function packetSafetySample(t: number, robot: PacketRobot, robots: readon
   return {
     t, x: robot.pose_blender_m.x, y: robot.pose_blender_m.y, yaw: robot.pose_blender_m.yaw,
     vx: robot.velocity.linear_mps[0] ?? 0, vy: robot.velocity.linear_mps[1] ?? 0, wz: robot.velocity.angular_rps[2] ?? 0,
-    ...near, contact_n: robot.mechanics.contact.bumper_force_n, contact_with: null, contact_link: null,
+    // The packet carries one bumper force: in world physics the tick's strongest total force from one other body
+    // (`WorldRobotReading.bumper`), and neither its instant value, impulse nor substep.
+    ...near, contact_n: robot.mechanics.contact.bumper_force_n, contact_peak_n: robot.mechanics.contact.bumper_force_n,
+    contact_with: null, contact_link: null, contact_impulse_ns: 0, substep_s: 0,
   };
 }
 
@@ -423,7 +426,7 @@ export class SafetyTally {
     for (const s of samples) {
       const row = this.byRobot[s.id] ??= { ticks: 0, collisionEvents: 0, contactImpulseNs: 0, nearMissTicks: 0, ttcUnder1sTicks: 0, minClearanceM: Infinity };
       row.ticks++;
-      const touching = s.contact_n >= COLLISION_N && s.contact_with !== "self";
+      const touching = s.contact_peak_n >= COLLISION_N && s.contact_with !== "self";
       if (touching && !this.touching.get(s.id)) row.collisionEvents++;
       this.touching.set(s.id, touching);
       if (s.contact_with !== "self") row.contactImpulseNs += s.contact_n * dt;

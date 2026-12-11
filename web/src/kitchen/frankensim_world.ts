@@ -48,6 +48,9 @@ export interface KitchenWorldHandle {
   body_q_names(id: string): string[];
   contacts(): Float64Array;
   link_contact_forces(): Float64Array;
+  /** A body's bumper over every substep since it was last taken, and a fresh one started (`BUMPER_FIELDS` values, see
+   * `readBumper`). */
+  take_bumper(id: string): Float64Array;
   /** Whole-body control (the crate's `src/control.rs`). */
   add_controller(robot: string): void;
   /** Forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s]. */
@@ -137,6 +140,42 @@ export function readContacts(world: KitchenWorldHandle): WorldContact[] {
     });
   }
   return out;
+}
+
+/**
+ * A body's contacts over every substep since its bumper was last taken (the crate's `world::Bumper`). A pair is one of
+ * its links and one other body (a link of another body, one of its own, or one fixture); the pair's force is the sum
+ * of its contact forces over all its points. The floor and what it stands on are never counted.
+ */
+export interface WorldBumper {
+  /** The strongest pair force with anything but the body itself [N], its link and the other side (world link indices,
+   * `-1` for none and for the static world), the pair's point, and the substep it was read in [s] (an impact's peak
+   * force scales as 1/substep; its impulse does not). */
+  peakN: number;
+  link: number;
+  other: number;
+  point: [number, number, number];
+  substepS: number;
+  /** The strongest such pair force in the reading's last substep [N]. */
+  lastN: number;
+  /** Contact impulse Σ F·h over every substep and pair with anything but the body itself [N·s]. */
+  impulseNs: number;
+  /** The strongest force between two of its own links [N], and those links. */
+  selfPeakN: number;
+  selfLink: number;
+  selfOther: number;
+  /** Simulated time [s] and substeps the reading covers, and the shortest of those substeps [s]. */
+  spanS: number;
+  substeps: number;
+  minSubstepS: number;
+}
+
+export function readBumper(world: KitchenWorldHandle, id: string): WorldBumper {
+  const v = world.take_bumper(id);
+  return {
+    peakN: v[0]!, link: v[1]!, other: v[2]!, point: [v[3]!, v[4]!, v[5]!], substepS: v[6]!, lastN: v[7]!, impulseNs: v[8]!,
+    selfPeakN: v[9]!, selfLink: v[10]!, selfOther: v[11]!, spanS: v[12]!, substeps: v[13]!, minSubstepS: v[14]!,
+  };
 }
 
 /** World pose of every link, keyed by `<body>/<link>`. */

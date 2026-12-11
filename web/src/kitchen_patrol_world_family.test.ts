@@ -115,7 +115,8 @@ async function worldBindings() {
   return mod as KitchenWorldBindings;
 }
 test('an unseeded patrol preserves 128 physical ticks of both the drive and the articulated G1', async () => {
-  // Reference traces measured on the original deployed a41fabf5 binaries, before either spill API existed.
+  // Reference traces measured on the original deployed a41fabf5 binaries, before either spill API existed (the G1's
+  // without its bumper, whose per-tick fields came later, on the same FrankenSim 37ec624 module).
   await initKitchenWasm();
   const f = new CommissaryFleetController(map,'patrol',undefined,true,'fixed-map');
   f.addRobot('optimus');
@@ -132,10 +133,13 @@ test('an unseeded patrol preserves 128 physical ticks of both the drive and the 
     native.command('g1-01',.22,0,.05);
     for (let tick=0;tick<128;tick++) {
       native.step(1/32);
-      world.update(JSON.stringify(native.read('g1-01')));
+      // The physical trace: the reading less its bumper, which reads contacts over each tick's substeps (its fields
+      // and per-tick maximum were added after this reference; the motion is unchanged).
+      const {bumper: _, ...physical} = native.read('g1-01')!;
+      world.update(JSON.stringify(physical));
     }
   } finally { native.dispose(); }
-  expect(world.digest('hex')).toBe('ccaac38ce532f1c5ac7eeeb7f5e3dbd4493d316b380b3d93a39959788ccb7283');
+  expect(world.digest('hex')).toBe('a8083d3a748a2ebac640c08e73af22aa1c2298e64f888085429b95b4461dfd5d');
 });
 test('the same sideways load slides a grippy body on seeded grease, while an adjacent dry contact holds', async () => {
   const bindings = await worldBindings();

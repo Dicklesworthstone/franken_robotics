@@ -7,7 +7,7 @@ import { ARCHETYPE_CATALOG } from "./frankensim_physics";
 import type { CommissaryFleetController } from "./lie_fleet";
 import type { KitchenMealService } from "./meal_service";
 import { COLLISION_N, NEAR_MISS_MPS, NEAR_MISS_TTC_S, sampleFromWorld, type FloorBox, type SafetySample } from "./safety_labels";
-import { WORLD_ARCHETYPES, type WorldRobotReading } from "./world_fleet";
+import { WORLD_ARCHETYPES, type WorldPhysics, type WorldRobotReading } from "./world_fleet";
 import { WorldWorkerFleet } from "./world_worker_fleet";
 
 type ShiftSetup = Pick<KitchenMealService, "mode" | "menu" | "startAt">;
@@ -81,13 +81,45 @@ export function tally(t: Tally | undefined, s: SafetySample): Tally {
 /** Whether a sample is a contact (as the labels count a collision) or a close call (a near miss as it happens). */
 export function sampleEvents(s: SafetySample): { contact: boolean; close: boolean } {
   return {
-    contact: s.contact_n >= COLLISION_N && s.contact_with !== "self",
+    contact: s.contact_peak_n >= COLLISION_N && s.contact_with !== "self",
     close: s.ttc_s !== null && s.ttc_s > 0 && s.ttc_s < NEAR_MISS_TTC_S && (s.ttc_speed_mps ?? 0) >= NEAR_MISS_MPS,
   };
 }
 
 function what(id: string | null): string {
   return id === "static" ? "fixture" : id ?? "—";
+}
+
+/** Each world robot's contacts over the last tick, for `getStats`, in the world-safety frames' terms: the strongest
+ * total force from one other body over the tick's substeps (what the collision label reads) and at its end [N], what
+ * it was from and on which link, the tick's contact impulse [N·s], and the substep the peak was read in [s]. */
+export function worldContactStats(world: Pick<WorldPhysics, "has" | "read">, ids: readonly string[]) {
+  const out: Record<string, { contact_peak_n: number; contact_n: number; contact_with: string | null;
+    contact_link: string | null; contact_impulse_ns: number; substep_s: number }> = {};
+  for (const id of ids) {
+    const r = world.has(id) ? world.read(id) : null;
+    if (!r) continue;
+    const b = r.bumper;
+    out[id] = { contact_peak_n: b.forceN, contact_n: b.lastN, contact_with: b.with, contact_link: b.link,
+      contact_impulse_ns: b.impulseNs, substep_s: b.substepS };
+  }
+  return out;
+}
+
+/** The contact KPI for a sample: its value, its tooltip, and its tone. The force is the strongest total force from one
+ * other body over the tick's substeps (what the collision label reads); the tooltip adds the tick's contact impulse and
+ * the substep the force was read in. */
+export function contactKpi(s: SafetySample, fallen: boolean): { text: string; title: string; tone?: "hit" } {
+  if (fallen) return { text: "Fallen", title: "Its body is down", tone: "hit" };
+  const n = s.contact_peak_n.toFixed(0);
+  const detail = ` (${s.contact_impulse_ns.toFixed(2)} N·s this tick; peak read in a ${(s.substep_s * 1000).toFixed(0)} ms substep)`;
+  if (sampleEvents(s).contact) return { text: `${n} N`, title: `On its ${s.contact_link} from ${what(s.contact_with)}${detail}`, tone: "hit" };
+  return {
+    text: "None",
+    title: s.contact_peak_n <= 0 ? "No non-floor bumper force reported"
+      : s.contact_with === "self" ? `${n} N between its own links`
+      : `${n} N from ${what(s.contact_with)}, under the ${COLLISION_N} N of a contact${detail}`,
+  };
 }
 
 function set(id: string, value: string, title?: string, tone?: "warn" | "hit") {
@@ -137,18 +169,13 @@ export function updateWorldView(controller: CommissaryFleetController, focal: st
     return;
   }
   const s: SafetySample = shown, e = sampleEvents(s), t = tallies.get(focal)!;
-  if (readings.get(focal)!.fallen) set("world-contact", "Fallen", "Its body is down", "hit");
-  else if (e.contact) set("world-contact", `${s.contact_n.toFixed(0)} N`, `On its ${s.contact_link} from ${what(s.contact_with)}`, "hit");
-  else {
-    set("world-contact", "None", s.contact_n <= 0 ? "No non-floor bumper force reported"
-      : s.contact_with === "self" ? `${s.contact_n.toFixed(0)} N between its own links`
-      : `${s.contact_n.toFixed(0)} N from ${what(s.contact_with)}, under the ${COLLISION_N} N of a contact`);
-  }
+  const kpi = contactKpi(s, readings.get(focal)!.fallen);
+  set("world-contact", kpi.text, kpi.title, kpi.tone);
   set("world-ttc", s.ttc_s === null ? "> 6.4 s" : `${s.ttc_s.toFixed(1)} s`,
     s.ttc_s === null ? `6.4 s projection at the current velocity. ${footprintScope}` : `To ${what(s.ttc_with)}, closing at ${(s.ttc_speed_mps ?? 0).toFixed(2)} m/s. ${footprintScope}`,
     e.close ? "warn" : undefined);
   set("world-gap", `${Math.max(0, s.clearance_m).toFixed(2)} m`, `Footprint to ${what(s.nearest)}. ${footprintScope}`);
   set("world-tally", `${t.contacts} · ${t.close}`, "Events observed at HUD updates during this shift. Contacts require at least 20 N. A footprint approach requires less than 0.5 s to contact and a closing speed of at least 0.15 m/s.",
     t.contacts ? "warn" : undefined);
-  if (e.contact) set("risk", `HIT ${s.contact_n.toFixed(0)}N`, undefined, "hit");
+  if (e.contact) set("risk", `HIT ${s.contact_peak_n.toFixed(0)}N`, undefined, "hit");
 }

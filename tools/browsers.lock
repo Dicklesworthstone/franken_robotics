@@ -1,4 +1,4 @@
-# Pinned host browser and Node.js builds for offline headless viewer tests (bead N32b-44).
+# Pinned headless browser and Node.js archives for offline viewer tests (bead N32b-44).
 # Development and conformance tooling only; zero Cargo dependencies enter any crate build graph.
 
 schema = "frob.browsers-lock/1"
@@ -9,9 +9,11 @@ cargo = "never"
 bead = "N32b-44"
 posture = "development-only"
 redistributed = false
-notes = "Host-local pinned Chrome (Chromium/CDP) and Firefox (Gecko/BiDi) + Node.js runtime; verified by SHA-256 before every launch. linux-x86_64 rows are recorded unavailable until staged on a Linux runner."
+confinement = "test tooling outside every Cargo workspace; unpacked read-only under target/browsers/"
+fallback = "lane reports not run if a pinned browser family lacks software WebGL 2 on a platform"
+notes = "Pinned official Chrome for Testing (Chromium/CDP), Mozilla Firefox (Gecko/BiDi), and Node.js LTS archives for both macos-arm64 and linux-x86_64; archive, binary, and driver SHA-256 digests are verified before unpacking and before every launch."
 licenses = [
-  "Chromium BSD-3-Clause / Google Chrome Terms of Service (macos-arm64 host install)",
+  "BSD-3-Clause (Chrome for Testing / Chromium)",
   "MPL-2.0 (Mozilla Firefox)",
   "MIT (Node.js)",
 ]
@@ -19,54 +21,77 @@ licenses = [
 [[browser]]
 name = "chromium"
 family = "chromium"
-version = "158.0.8127.108"
-version_output = "Google Chrome 158.0.8127.108"
+version = "159.0.8154.59"
+version_output = "Google Chrome for Testing 159.0.8154.59"
 platform = "macos-arm64"
 status = "available"
-binary_path = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-cache_subdir = "chromium-158.0.8127.108-macos-arm64"
-cache_binary = "Google Chrome"
-archive_sha256 = "host-local"
-binary_sha256 = "ba5c0957218608175ae9a97f6641b9ba6228cda4c32145e79b07a4a511ba3065"
-driver = { name = "native-cdp-websocket", version = "node-v26.8.1", sha256 = "902b6a6984d5d825829ea9064ab73b734548df37bc0683990dca31c8dc2a9253" }
-source = "host:/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+cache_subdir = "chromium-159.0.8154.59-macos-arm64"
+cache_binary = "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+archive_name = "chromium-159.0.8154.59-macos-arm64.zip"
+archive_format = "zip-mac"
+archive_url = "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/mac-arm64/chrome-mac-arm64.zip"
+archive_sha256 = "f5ee4cd641f1c3b0b15ec3f5126881fc08a9bf61a35c84b869379c842b6da0b4"
+binary_sha256 = "5cece4d8ec2b7cbd8234951dfb3cc15010a31b51e24dd2710db11e22d4e9e315"
+driver = { name = "native-cdp-websocket", version = "node-v26.15.0", sha256 = "01664f317e265db40aafb46abcc7c3800fda6f315a07349219d9041da0722e8b" }
+source = "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/mac-arm64/chrome-mac-arm64.zip"
 
 [[browser]]
 name = "firefox"
 family = "gecko"
-version = "161.0.1"
-version_output = "Mozilla Firefox 161.0.1"
+version = "162.0"
+version_output = "Mozilla Firefox 162.0"
 platform = "macos-arm64"
 status = "available"
-binary_path = "/Applications/Firefox.app/Contents/MacOS/firefox"
-cache_subdir = "firefox-161.0.1-macos-arm64"
-cache_binary = "firefox"
-archive_sha256 = "host-local"
-binary_sha256 = "7b9d77264b26fa2daa34450891eabf7381153ffa79a3ebec4b3ea3d9fb72e92f"
-driver = { name = "native-bidi-websocket", version = "node-v26.8.1", sha256 = "902b6a6984d5d825829ea9064ab73b734548df37bc0683990dca31c8dc2a9253" }
-source = "host:/Applications/Firefox.app/Contents/MacOS/firefox"
+cache_subdir = "firefox-162.0-macos-arm64"
+cache_binary = "Firefox.app/Contents/MacOS/firefox"
+archive_name = "firefox-162.0-macos-arm64.dmg"
+archive_format = "dmg-mac"
+archive_url = "https://archive.mozilla.org/pub/firefox/releases/162.0/mac/en-US/Firefox%20162.0.dmg"
+archive_sha256 = "5a4df3dcf430831b698bc5ba95a2bf607a05401aab25630223261e382bcdd536"
+binary_sha256 = "6276704ebccb2fad0fc4b2d8d6e16b892aa7f87650826c46677c2624dcd99f6c"
+driver = { name = "native-bidi-websocket", version = "node-v26.15.0", sha256 = "01664f317e265db40aafb46abcc7c3800fda6f315a07349219d9041da0722e8b" }
+source = "https://archive.mozilla.org/pub/firefox/releases/162.0/mac/en-US/Firefox%20162.0.dmg"
 
 [[browser]]
 name = "chromium"
 family = "chromium"
-version = "unavailable"
-version_output = ""
+version = "159.0.8154.59"
+version_output = "Google Chrome for Testing 159.0.8154.59"
 platform = "linux-x86_64"
-status = "unavailable"
-unavailable_reason = "No pinned linux-x86_64 Chromium binary staged on macos-arm64 host; stage archive into target/browsers/ and pin exact SHA-256 on Linux runner."
-source = "unfetched"
+status = "available"
+cache_subdir = "chromium-159.0.8154.59-linux-x86_64"
+cache_binary = "chrome-linux64/chrome"
+archive_name = "chromium-159.0.8154.59-linux-x86_64.zip"
+archive_format = "zip"
+archive_url = "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip"
+archive_sha256 = "90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423"
+binary_sha256 = "e357836ae85a62af3f1c6fcbfaed34d3542b337119ed9d98f8ea060ae14c8636"
+driver = { name = "native-cdp-websocket", version = "node-v26.15.0", sha256 = "8d6c23efd53826dd23137d83c44b504c0909357067947bfc3245513ad42027c6" }
+source = "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip"
 
 [[browser]]
 name = "firefox"
 family = "gecko"
-version = "unavailable"
-version_output = ""
+version = "162.0"
+version_output = "Mozilla Firefox 162.0"
 platform = "linux-x86_64"
-status = "unavailable"
-unavailable_reason = "No pinned linux-x86_64 Firefox binary staged on macos-arm64 host; stage archive into target/browsers/ and pin exact SHA-256 on Linux runner."
-source = "unfetched"
+status = "available"
+cache_subdir = "firefox-162.0-linux-x86_64"
+cache_binary = "firefox/firefox"
+archive_name = "firefox-162.0-linux-x86_64.tar.xz"
+archive_format = "tar.xz"
+archive_url = "https://archive.mozilla.org/pub/firefox/releases/162.0/linux-x86_64/en-US/firefox-162.0.tar.xz"
+archive_sha256 = "3cd015b2a42a2ae679680bfc711c3fcc1e18efc76c0c1a91e3a020b5a1747c03"
+binary_sha256 = "fc49b1e88dea0c87947672010b8b4f2ddcb41771f7d8f9b974e98422bd661b8c"
+driver = { name = "native-bidi-websocket", version = "node-v26.15.0", sha256 = "8d6c23efd53826dd23137d83c44b504c0909357067947bfc3245513ad42027c6" }
+source = "https://archive.mozilla.org/pub/firefox/releases/162.0/linux-x86_64/en-US/firefox-162.0.tar.xz"
 
 [node]
-version = "v26.8.1"
-binary_path = "/opt/homebrew/bin/node"
-sha256 = { "macos-arm64" = "902b6a6984d5d825829ea9064ab73b734548df37bc0683990dca31c8dc2a9253", "linux-x86_64" = "unavailable" }
+version = "v26.15.0"
+sha256 = { "macos-arm64" = "01664f317e265db40aafb46abcc7c3800fda6f315a07349219d9041da0722e8b", "linux-x86_64" = "8d6c23efd53826dd23137d83c44b504c0909357067947bfc3245513ad42027c6" }
+archive_sha256 = { "macos-arm64" = "6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406", "linux-x86_64" = "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6" }
+archive_name = { "macos-arm64" = "node-v26.15.0-macos-arm64.tar.gz", "linux-x86_64" = "node-v26.15.0-linux-x86_64.tar.xz" }
+archive_format = { "macos-arm64" = "tar.gz", "linux-x86_64" = "tar.xz" }
+archive_url = { "macos-arm64" = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz", "linux-x86_64" = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz" }
+cache_subdir = { "macos-arm64" = "node-v26.15.0-macos-arm64", "linux-x86_64" = "node-v26.15.0-linux-x86_64" }
+cache_binary = { "macos-arm64" = "node-v26.15.0-darwin-arm64/bin/node", "linux-x86_64" = "node-v26.15.0-linux-x64/bin/node" }

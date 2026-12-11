@@ -3,6 +3,7 @@
  * Exercises Chromium (Chrome/CDP) and Gecko (Firefox/BiDi) against local file:// fixtures.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -15,6 +16,7 @@ import {
   isolatedLoopback,
   launch,
   parseBrowsersLock,
+  resolveLockedBinary,
 } from '../../build/browser.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -43,22 +45,67 @@ test('lock_parses_and_is_complete', async () => {
   }
   for (const fam of ['chromium', 'gecko']) {
     for (const plat of ['macos-arm64', 'linux-x86_64']) {
-      assert.ok(pairs.has(`${fam}:${plat}`), `missing browser entry for ${fam}:${plat}`);
+      const row = pairs.get(`${fam}:${plat}`);
+      assert.ok(row, `missing browser entry for ${fam}:${plat}`);
+      assert.equal(row.status, 'available', `${fam}:${plat} must be available`);
+      assert.match(row.archive_sha256, /^[0-9a-f]{64}$/, `${fam}:${plat} archive_sha256 must be 64 hex`);
+      assert.match(row.binary_sha256, /^[0-9a-f]{64}$/, `${fam}:${plat} binary_sha256 must be 64 hex`);
+      assert.match(row.driver.sha256, /^[0-9a-f]{64}$/, `${fam}:${plat} driver.sha256 must be 64 hex`);
     }
   }
-  const plat = detectPlatform();
-  for (const fam of ['chromium', 'gecko']) {
-    const row = pairs.get(`${fam}:${plat}`);
-    assert.ok(row && row.status === 'available', `active platform ${plat} must have available ${fam}`);
-    assert.match(row.binary_sha256, /^[0-9a-f]{64}$/);
-    assert.match(row.driver.sha256, /^[0-9a-f]{64}$/);
+  for (const plat of ['macos-arm64', 'linux-x86_64']) {
+    assert.match(lock.node.sha256[plat], /^[0-9a-f]{64}$/, `node sha256 missing for ${plat}`);
+    assert.match(lock.node.archive_sha256[plat], /^[0-9a-f]{64}$/, `node archive_sha256 missing for ${plat}`);
   }
-  assert.match(lock.node.sha256[plat], /^[0-9a-f]{64}$/);
+});
+
+test('fetch_refuses_tampered_archive_and_binary', async () => {
+  const plat = detectPlatform();
+  const lockText = fs.readFileSync(DEFAULT_LOCK_PATH, 'utf8');
+  const lock = parseBrowsersLock(lockText);
+  const chrRow = lock.browsers.find((b) => b.name === 'chromium' && b.platform === plat);
+  assert.ok(chrRow, `missing chromium row for ${plat}`);
+  const fetchSh = path.join(DEFAULT_REPO_ROOT, 'tools', 'browsers', 'fetch.sh');
+
+  // 1. Tampered archive in a fresh cache directory: fetch.sh must exit 1, print both expected and
+  //    observed hashes, and leave NOTHING unpacked in the fresh cache.
+  const freshCache = path.join(SCRATCH_BASE, 'fresh-cache');
+  const freshArcDir = path.join(freshCache, '_archives');
+  fs.mkdirSync(freshArcDir, { recursive: true });
+  const nodeArcName = lock.node.archive_name[plat];
+  const nodeSubdir = lock.node.cache_subdir[plat];
+  fs.writeFileSync(path.join(freshArcDir, nodeArcName), 'tampered-archive-payload');
+  const freshRes = spawnSync(fetchSh, ['--offline', '--cache-dir', freshCache], { encoding: 'utf8' });
+  assert.equal(freshRes.status, 1, `expected exit 1 on tampered archive file, got ${freshRes.status}`);
+  assert.ok(freshRes.stderr.includes(lock.node.archive_sha256[plat]), `stderr must include expected hash: ${freshRes.stderr}`);
+  assert.match(freshRes.stderr, /observed [0-9a-f]{64}/, `stderr must include observed hash: ${freshRes.stderr}`);
+  assert.equal(fs.existsSync(path.join(freshCache, nodeSubdir)), false, 'nothing must be left unpacked on archive mismatch');
+
+  // 2. Tampered browser archive_sha256 in lock against real cache: must exit 1 and print both hashes.
+  const badArcHash = '0'.repeat(64);
+  const badArcLock = path.join(SCRATCH_BASE, 'bad_archive.lock');
+  fs.writeFileSync(badArcLock, lockText.replace(chrRow.archive_sha256, badArcHash));
+  const arcRes = spawnSync(fetchSh, ['--offline', '--lock', badArcLock], { encoding: 'utf8' });
+  assert.equal(arcRes.status, 1, `expected exit 1 on browser archive hash mismatch, got ${arcRes.status}`);
+  assert.ok(arcRes.stderr.includes(badArcHash), `stderr must include expected hash: ${arcRes.stderr}`);
+  assert.ok(arcRes.stderr.includes(chrRow.archive_sha256), `stderr must include observed hash: ${arcRes.stderr}`);
+
+  // 3. Tampered browser binary_sha256 in --offline mode against real cache: must exit 1 and print both hashes.
+  const badBinHash = 'f'.repeat(64);
+  const badBinLock = path.join(SCRATCH_BASE, 'bad_binary.lock');
+  fs.writeFileSync(badBinLock, lockText.replace(chrRow.binary_sha256, badBinHash));
+  const binRes = spawnSync(fetchSh, ['--offline', '--lock', badBinLock], { encoding: 'utf8' });
+  assert.equal(binRes.status, 1, `expected exit 1 on binary hash mismatch, got ${binRes.status}`);
+  assert.ok(binRes.stderr.includes(badBinHash), `stderr must include expected hash: ${binRes.stderr}`);
+  assert.ok(binRes.stderr.includes(chrRow.binary_sha256), `stderr must include observed hash: ${binRes.stderr}`);
 });
 
 test('launch_refuses_hash_mismatch', async () => {
+  const plat = detectPlatform();
+  const lock = parseBrowsersLock(fs.readFileSync(DEFAULT_LOCK_PATH, 'utf8'));
+  const chrRow = lock.browsers.find((b) => b.name === 'chromium' && b.platform === plat);
   const fakeBin = path.join(SCRATCH_BASE, 'tampered-chrome');
-  fs.writeFileSync(fakeBin, '#!/bin/sh\necho "Google Chrome 158.0.8127.108"\n', { mode: 0o755 });
+  fs.writeFileSync(fakeBin, `#!/bin/sh\necho "${chrRow.version_output}"\n`, { mode: 0o755 });
   await assert.rejects(
     () => launch('chromium', { executablePathOverride: fakeBin }),
     /hash mismatch/
@@ -66,9 +113,12 @@ test('launch_refuses_hash_mismatch', async () => {
 });
 
 test('launch_refuses_version_drift', async () => {
+  const plat = detectPlatform();
   const lockText = fs.readFileSync(DEFAULT_LOCK_PATH, 'utf8');
+  const lock = parseBrowsersLock(lockText);
+  const chrRow = lock.browsers.find((b) => b.name === 'chromium' && b.platform === plat);
   const driftedLock = path.join(SCRATCH_BASE, 'drifted.lock');
-  fs.writeFileSync(driftedLock, lockText.replace('version = "158.0.8127.108"', 'version = "999.0.0.1"'));
+  fs.writeFileSync(driftedLock, lockText.replaceAll(`version = "${chrRow.version}"`, 'version = "999.0.0.1"'));
   await assert.rejects(
     () => launch('chromium', { lockPath: driftedLock }),
     /version drift/
@@ -94,7 +144,7 @@ test('off_runner_cannot_get_loopback', async () => {
 
 test('isolation_skipped_reports_unavailable', async () => {
   const events = [];
-  const sess = await launch('chromium', {
+  const sess = await launch('firefox', {
     runnerMode: 'off',
     skipHostIsolation: true,
     onLog: (ev) => events.push(ev),
@@ -141,18 +191,20 @@ test('selftest_ready_both_browsers_and_pixels', async () => {
 });
 
 test('pixel_dump_repeatable', async () => {
-  const dumps = [];
-  for (let i = 0; i < 2; i++) {
-    const sess = await launch('chromium', { runnerMode: 'off' });
-    try {
-      await sess.open(fixtureUrl('selftest.html'));
-      const rect = await sess.pixels({ x: 48, y: 48, width: 32, height: 32 });
-      dumps.push(Buffer.from(rect));
-    } finally {
-      await sess.close();
+  for (const name of ['chromium', 'firefox']) {
+    const dumps = [];
+    for (let i = 0; i < 2; i++) {
+      const sess = await launch(name, { runnerMode: 'off' });
+      try {
+        await sess.open(fixtureUrl('selftest.html'));
+        const rect = await sess.pixels({ x: 48, y: 48, width: 32, height: 32 });
+        dumps.push(Buffer.from(rect));
+      } finally {
+        await sess.close();
+      }
     }
+    assert.ok(dumps[0].equals(dumps[1]), `${name}: repeated software WebGL2 pixel dumps must be byte-identical`);
   }
-  assert.ok(dumps[0].equals(dumps[1]), 'repeated software WebGL2 pixel dumps must be byte-identical');
 });
 
 test('request_log_catches_fetch', async () => {
@@ -212,7 +264,7 @@ setTimeout(() => process.exit(0), 20000);
   try {
     const localUrl = `http://127.0.0.1:${port}/ping`;
     // 1. In loopback mode, loopback succeeds and remote fails.
-    const sessLoop = await launch('chromium', { network: 'loopback', runnerMode: 'loopback' });
+    const sessLoop = await launch('chromium', { network: 'loopback', runnerMode: 'loopback', loopbackPeer: srvChild });
     try {
       await sessLoop.open(fixtureUrl('loopback.html', `?local=${encodeURIComponent(localUrl)}`));
       const res = await sessLoop.evaluate('window.__loopbackDone');

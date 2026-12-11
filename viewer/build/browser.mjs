@@ -5,16 +5,19 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const NETNS_BRIDGE_PATH = path.join(HERE, 'netns_bridge.mjs');
+const activeLoopbackPeers = new Set();
 export const DEFAULT_REPO_ROOT = path.resolve(HERE, '..', '..');
 export const DEFAULT_LOCK_PATH = path.join(DEFAULT_REPO_ROOT, 'tools', 'browsers.lock');
 
 export function detectPlatform() {
   if (process.platform === 'darwin' && process.arch === 'arm64') return 'macos-arm64';
-  if (process.platform === 'linux' && process.arch === 'x86_64') return 'linux-x86_64';
+  if (process.platform === 'linux' && (process.arch === 'x64' || process.arch === 'x86_64')) return 'linux-x86_64';
   return `${process.platform}-${process.arch}`;
 }
 
@@ -116,18 +119,21 @@ export function parseBrowsersLock(lockText) {
 }
 
 function buildSeatbeltProfile(networkMode) {
+  // Deny com.apple.tccd lookups so headless browsers never trigger interactive macOS
+  // TCC disclosure prompts or stall if the host user tccd daemon is busy.
+  const denyTcc = '(deny mach-lookup (global-name "com.apple.tccd") (global-name "com.apple.tccd.system"))';
   if (networkMode === 'off') {
-    return '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))';
+    return `(version 1)(allow default)${denyTcc}(deny network-outbound (remote ip "*:*"))`;
   }
   if (networkMode === 'loopback') {
-    return '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))';
+    return `(version 1)(allow default)${denyTcc}(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))`;
   }
   throw new Error(`unsupported network mode: ${networkMode}`);
 }
 
-function resolveHostWrapper(networkMode, skipHostIsolation) {
+function resolveHostWrapper(networkMode, skipHostIsolation, loopbackPeer = null) {
   if (skipHostIsolation) {
-    return { wrap: (bin, args) => ({ bin, args }), hostIsolation: 'unavailable' };
+    return { wrap: (bin, args) => ({ bin, args }), hostIsolation: 'unavailable', useNetnsBridge: false };
   }
   if (process.platform === 'darwin') {
     const probe = spawnSync('sandbox-exec', ['-p', buildSeatbeltProfile(networkMode), '/usr/bin/true'], {
@@ -138,31 +144,44 @@ function resolveHostWrapper(networkMode, skipHostIsolation) {
       return {
         wrap: (bin, args) => ({ bin: 'sandbox-exec', args: ['-p', profile, bin, ...args] }),
         hostIsolation: networkMode === 'off' ? 'macos-seatbelt-deny-outbound' : 'macos-seatbelt-loopback-only',
+        useNetnsBridge: false,
       };
     }
-    return { wrap: (bin, args) => ({ bin, args }), hostIsolation: 'unavailable' };
+    return { wrap: (bin, args) => ({ bin, args }), hostIsolation: 'unavailable', useNetnsBridge: false };
   }
   if (process.platform === 'linux') {
-    const unshare = spawnSync('unshare', ['--help'], { stdio: 'ignore' });
-    if (unshare.status === 0) {
-      const probe = networkMode === 'off'
-        ? spawnSync('unshare', ['-r', '-n', '/bin/true'], { stdio: 'ignore' })
-        : spawnSync('unshare', ['-r', '-n', 'sh', '-c', 'ip link set lo up 2>/dev/null || true'], { stdio: 'ignore' });
-      if (probe.status === 0) {
-        return {
-          wrap: (bin, args) => networkMode === 'off'
-            ? ({ bin: 'unshare', args: ['-r', '-n', bin, ...args] })
-            : ({ bin: 'unshare', args: ['-r', '-n', 'sh', '-c', 'ip link set lo up 2>/dev/null || true; exec "$@"', 'frob', bin, ...args] }),
-          hostIsolation: networkMode === 'off' ? 'linux-user-netns-off' : 'linux-user-netns-loopback',
-        };
+    const probe = spawnSync('unshare', ['-r', '-n', 'sh', '-c', 'ip link set lo up 2>/dev/null || true'], {
+      stdio: 'ignore',
+    });
+    if (probe.status === 0) {
+      if (networkMode === 'loopback') {
+        const peer = loopbackPeer || Array.from(activeLoopbackPeers).at(-1) || null;
+        if (peer && peer.pid && peer.exitCode === null) {
+          return {
+            wrap: (bin, args) => ({
+              bin: 'nsenter',
+              args: ['--preserve-credentials', '-U', '-n', '-t', String(peer.pid), '--', bin, ...args],
+            }),
+            hostIsolation: 'linux-user-netns-loopback',
+            useNetnsBridge: true,
+          };
+        }
       }
+      return {
+        wrap: (bin, args) => ({
+          bin: 'unshare',
+          args: ['-r', '-n', '--', 'sh', '-c', 'ip link set lo up 2>/dev/null || true; exec "$@"', 'frob', bin, ...args],
+        }),
+        hostIsolation: networkMode === 'off' ? 'linux-user-netns-off' : 'linux-user-netns-loopback',
+        useNetnsBridge: true,
+      };
     }
   }
-  return { wrap: (bin, args) => ({ bin, args }), hostIsolation: 'unavailable' };
+  return { wrap: (bin, args) => ({ bin, args }), hostIsolation: 'unavailable', useNetnsBridge: false };
 }
 
 export function isolatedLoopback(command, args = [], opts = {}) {
-  const { wrap, hostIsolation } = resolveHostWrapper('loopback', Boolean(opts.skipHostIsolation));
+  const { wrap, hostIsolation } = resolveHostWrapper('loopback', Boolean(opts.skipHostIsolation), null);
   const wrapped = wrap(command, args);
   const child = spawn(wrapped.bin, wrapped.args, {
     stdio: opts.stdio || ['ignore', 'pipe', 'pipe'],
@@ -170,7 +189,27 @@ export function isolatedLoopback(command, args = [], opts = {}) {
     cwd: opts.cwd || DEFAULT_REPO_ROOT,
   });
   child.hostIsolation = hostIsolation;
+  if (process.platform === 'linux' && hostIsolation === 'linux-user-netns-loopback') {
+    activeLoopbackPeers.add(child);
+    child.once('exit', () => activeLoopbackPeers.delete(child));
+  }
   return child;
+}
+
+export function resolveLockedBinary(repoRoot, row) {
+  if (row.cache_subdir && row.cache_binary) {
+    return path.join(repoRoot, 'target', 'browsers', row.cache_subdir, row.cache_binary);
+  }
+  return row.binary_path || '';
+}
+
+export function resolveLockedNode(repoRoot, lock, platform) {
+  const sub = lock.node?.cache_subdir?.[platform];
+  const rel = lock.node?.cache_binary?.[platform];
+  if (sub && rel) {
+    return path.join(repoRoot, 'target', 'browsers', sub, rel);
+  }
+  return lock.node?.binary_path || process.execPath;
 }
 
 function makeUniqueProfileDir(repoRoot, name) {
@@ -214,7 +253,7 @@ export async function launch(name, options = {}) {
     throw new Error(`browser \`${name}\` unavailable on \`${platform}\`: ${row.unavailable_reason || 'unavailable'}`);
   }
 
-  const binPath = options.executablePathOverride || row.binary_path;
+  const binPath = options.executablePathOverride || resolveLockedBinary(repoRoot, row);
   if (!binPath || !fs.existsSync(binPath)) {
     throw new Error(`browser binary missing on disk: ${binPath}`);
   }
@@ -226,6 +265,20 @@ export async function launch(name, options = {}) {
     );
   }
 
+  const nodeBinPath = resolveLockedNode(repoRoot, lock, platform);
+  const driverPath = row.driver?.path || (fs.existsSync(nodeBinPath) ? nodeBinPath : process.execPath);
+  if (row.driver?.sha256) {
+    if (!fs.existsSync(driverPath)) {
+      throw new Error(`driver binary missing on disk: ${driverPath}`);
+    }
+    const driverSha = sha256File(driverPath);
+    if (driverSha !== row.driver.sha256) {
+      throw new Error(
+        `driver hash mismatch for ${name} (${platform}): expected ${row.driver.sha256}, observed ${driverSha}`
+      );
+    }
+  }
+
   const verProbe = spawnSync(binPath, ['--version'], { encoding: 'utf8', timeout: 8000 });
   const verActual = (verProbe.stdout || '').trim();
   if (!verActual.includes(row.version)) {
@@ -235,26 +288,35 @@ export async function launch(name, options = {}) {
   }
 
   const profileDir = options.profileDir || makeUniqueProfileDir(repoRoot, name);
-  const { wrap, hostIsolation } = resolveHostWrapper(network, Boolean(options.skipHostIsolation));
+  const { wrap, hostIsolation, useNetnsBridge } = resolveHostWrapper(
+    network,
+    Boolean(options.skipHostIsolation),
+    options.loopbackPeer || null
+  );
+  const bridgeNode = fs.existsSync(nodeBinPath) ? nodeBinPath : process.execPath;
 
   let session;
   if (row.family === 'chromium') {
     session = await startChromium({
       binPath,
       wrap,
+      useNetnsBridge,
+      bridgeNode,
       sandboxWrapped: hostIsolation !== 'unavailable',
       profileDir,
       network,
-      timeoutMs: options.timeoutMs || 15000,
+      timeoutMs: options.timeoutMs || 20000,
     });
   } else if (row.family === 'gecko') {
     session = await startFirefox({
       binPath,
       wrap,
+      useNetnsBridge,
+      bridgeNode,
       sandboxWrapped: hostIsolation !== 'unavailable',
       profileDir,
       network,
-      timeoutMs: options.timeoutMs || 15000,
+      timeoutMs: options.timeoutMs || 25000,
     });
   } else {
     throw new Error(`unsupported browser family: ${row.family}`);
@@ -356,7 +418,85 @@ function makeRpcSocket(ws) {
   };
 }
 
-async function startChromium({ binPath, wrap, sandboxWrapped, profileDir, network, timeoutMs }) {
+function startBridgeSession({ bridgeCmd, env, timeoutMs, label }) {
+  const child = spawn(bridgeCmd.bin, bridgeCmd.args, { stdio: ['pipe', 'pipe', 'pipe'], env });
+  let nextId = 1;
+  const pending = new Map();
+  const listeners = [];
+  let errBuf = '';
+
+  const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+  child.stderr.on('data', (c) => { errBuf += c.toString(); });
+
+  const readyPromise = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+      reject(new Error(`${label} bridge launch timeout: ${errBuf.slice(0, 400)}`));
+    }, timeoutMs);
+
+    let settled = false;
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve();
+    };
+
+    child.on('error', (err) => finish(err));
+    child.on('exit', (code, sig) => {
+      finish(new Error(`${label} bridge exited early (code=${code} sig=${sig}): ${errBuf.slice(0, 400)}`));
+      for (const { rej } of pending.values()) rej(new Error(`${label} bridge closed`));
+      pending.clear();
+    });
+
+    rl.on('line', (line) => {
+      if (!line.trim()) return;
+      let frame;
+      try { frame = JSON.parse(line); } catch { return; }
+      if (frame.__bridge === 'ready') {
+        finish(null);
+      } else if (frame.__bridge === 'error') {
+        finish(new Error(`${label} bridge error: ${frame.message}`));
+      } else if (frame.__bridge === 'msg') {
+        let msg;
+        try { msg = JSON.parse(frame.data); } catch { return; }
+        if (msg.id && pending.has(msg.id)) {
+          const { res, rej } = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) {
+            rej(new Error(`${msg.error.message || msg.error}: ${msg.message || ''}`.trim()));
+          } else {
+            res(msg.result);
+          }
+        } else if (msg.method) {
+          for (const fn of listeners) fn(msg);
+        }
+      }
+    });
+  });
+
+  const rpc = {
+    call(method, params = {}) {
+      return new Promise((res, rej) => {
+        const id = nextId++;
+        pending.set(id, { res, rej });
+        child.stdin.write(`${JSON.stringify({ __bridge: 'send', data: JSON.stringify({ id, method, params }) })}\n`);
+      });
+    },
+    onEvent(fn) {
+      listeners.push(fn);
+    },
+    close() {
+      try { child.stdin.write(`${JSON.stringify({ __bridge: 'close' })}\n`); } catch {}
+      try { child.stdin.end(); } catch {}
+    },
+  };
+
+  return { child, rpc, readyPromise };
+}
+
+async function startChromium({ binPath, wrap, useNetnsBridge, bridgeNode, sandboxWrapped, profileDir, network, timeoutMs }) {
   const args = [
     '--headless=new',
     '--remote-debugging-port=0',
@@ -366,6 +506,7 @@ async function startChromium({ binPath, wrap, sandboxWrapped, profileDir, networ
     '--no-default-browser-check',
     '--disable-background-networking',
     '--disable-component-update',
+    '--disable-dev-shm-usage',
     '--use-gl=angle',
     '--use-angle=swiftshader',
     '--enable-unsafe-swiftshader',
@@ -373,8 +514,9 @@ async function startChromium({ binPath, wrap, sandboxWrapped, profileDir, networ
     '--ignore-gpu-blocklist',
     '--proxy-server=http://127.0.0.1:9',
   ];
-  if (sandboxWrapped) {
-    // Nested macOS Seatbelt / Linux userns prevents Chrome's inner helper sandbox_init() from double-nesting.
+  const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+  if (sandboxWrapped || isRoot) {
+    // Nested macOS Seatbelt / Linux userns (or UID 0 on headless Linux workers) requires --no-sandbox.
     args.push('--no-sandbox');
   }
   if (network === 'loopback') {
@@ -382,77 +524,103 @@ async function startChromium({ binPath, wrap, sandboxWrapped, profileDir, networ
   }
   args.push('about:blank');
 
-  const cmd = wrap(binPath, args);
-  const ffEnv = sandboxWrapped
-    ? {
-        ...process.env,
-        MOZ_DISABLE_CONTENT_SANDBOX: '1',
-        MOZ_DISABLE_GMP_SANDBOX: '1',
-        MOZ_DISABLE_RDD_SANDBOX: '1',
-        MOZ_DISABLE_SOCKET_PROCESS_SANDBOX: '1',
-      }
-    : process.env;
-  const child = spawn(cmd.bin, cmd.args, { stdio: ['ignore', 'pipe', 'pipe'], env: ffEnv });
-
-  let errBuf = '';
-  let started = false;
-  let ws;
+  let child;
   let rpc;
-
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch {}
-      reject(new Error(`chromium launch timeout: ${errBuf.slice(0, 300)}`));
-    }, timeoutMs);
-
-    child.on('error', (err) => { clearTimeout(timer); reject(err); });
-    child.stderr.on('data', async (chunk) => {
-      errBuf += chunk.toString();
-      const m = errBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (!m || started) return;
-      started = true;
-      try {
-        const base = m[1].replace('ws://', 'http://').replace(/\/devtools\/browser\/.*$/, '');
-        const targets = await (await fetch(`${base}/json/list`)).json();
-        const page = targets.find((t) => t.type === 'page');
-        if (!page) throw new Error('chromium DevTools has no page target');
-        ws = new WebSocket(page.webSocketDebuggerUrl);
-        rpc = makeRpcSocket(ws);
-        ws.addEventListener('open', () => {
-          setTimeout(async () => {
-            try {
-              await rpc.call('Page.enable');
-              await rpc.call('Network.enable');
-              await rpc.call('Network.emulateNetworkConditions', {
-                offline: network === 'off',
-                latency: 0,
-                downloadThroughput: network === 'off' ? 0 : -1,
-                uploadThroughput: network === 'off' ? 0 : -1,
-              });
-              await rpc.call('Runtime.enable');
-              clearTimeout(timer);
-              resolve();
-            } catch (e) {
-              clearTimeout(timer);
-              reject(e);
-            }
-          }, 0);
-        });
-        ws.addEventListener('error', (e) => { clearTimeout(timer); reject(new Error(`chromium ws error: ${e.message || 'unknown'}`)); });
-      } catch (e) {
-        clearTimeout(timer);
-        reject(e);
-      }
+  if (useNetnsBridge) {
+    const bridgeCmd = wrap(bridgeNode, [NETNS_BRIDGE_PATH, 'chromium', binPath, ...args]);
+    const bridged = startBridgeSession({ bridgeCmd, env: process.env, timeoutMs, label: 'chromium' });
+    child = bridged.child;
+    rpc = bridged.rpc;
+    await bridged.readyPromise;
+    await rpc.call('Page.enable');
+    await rpc.call('Network.enable');
+    await rpc.call('Network.emulateNetworkConditions', {
+      offline: network === 'off',
+      latency: 0,
+      downloadThroughput: network === 'off' ? 0 : -1,
+      uploadThroughput: network === 'off' ? 0 : -1,
     });
-  });
+    await rpc.call('Runtime.enable');
+  } else {
+    const cmd = wrap(binPath, args);
+    child = spawn(cmd.bin, cmd.args, { stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
+
+    let errBuf = '';
+    let started = false;
+    let settled = false;
+    let ws;
+
+    await new Promise((resolve, reject) => {
+      const finish = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (err) {
+          try { child.kill('SIGKILL'); } catch {}
+          reject(err);
+        } else {
+          resolve();
+        }
+      };
+      const timer = setTimeout(() => {
+        finish(new Error(`chromium launch timeout: ${errBuf.slice(0, 300)}`));
+      }, timeoutMs);
+
+      child.on('error', (err) => finish(err));
+      child.once('exit', (code, sig) => {
+        if (!settled) {
+          finish(new Error(`chromium exited early (code=${code} sig=${sig}): ${errBuf.slice(0, 300)}`));
+        }
+      });
+      child.stderr.on('data', async (chunk) => {
+        errBuf += chunk.toString();
+        const m = errBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (!m || started) return;
+        started = true;
+        try {
+          const base = m[1].replace('ws://', 'http://').replace(/\/devtools\/browser\/.*$/, '');
+          const targets = await (await fetch(`${base}/json/list`)).json();
+          const page = targets.find((t) => t.type === 'page');
+          if (!page) throw new Error('chromium DevTools has no page target');
+          ws = new WebSocket(page.webSocketDebuggerUrl);
+          rpc = makeRpcSocket(ws);
+          ws.addEventListener('open', () => {
+            setTimeout(async () => {
+              try {
+                await rpc.call('Page.enable');
+                await rpc.call('Network.enable');
+                await rpc.call('Network.emulateNetworkConditions', {
+                  offline: network === 'off',
+                  latency: 0,
+                  downloadThroughput: network === 'off' ? 0 : -1,
+                  uploadThroughput: network === 'off' ? 0 : -1,
+                });
+                await rpc.call('Runtime.enable');
+                finish(null);
+              } catch (e) {
+                finish(e);
+              }
+            }, 0);
+          });
+          ws.addEventListener('error', (e) => finish(new Error(`chromium ws error: ${e.message || 'unknown'}`)));
+        } catch (e) {
+          finish(e);
+        }
+      });
+    });
+  }
 
   const requests = [];
   const errors = [];
   let loadedDocUrl = '';
-  const failedMap = new Map();
+  let loadDone = null;
 
   rpc.onEvent((msg) => {
-    if (msg.method === 'Network.requestWillBeSent') {
+    if (msg.method === 'Page.loadEventFired' && loadDone) {
+      const fn = loadDone;
+      loadDone = null;
+      fn();
+    } else if (msg.method === 'Network.requestWillBeSent') {
       const url = msg.params?.request?.url || '';
       if (url && url !== loadedDocUrl && !url.startsWith('data:')) {
         requests.push({ requestId: msg.params.requestId, url, failed: false });
@@ -460,7 +628,6 @@ async function startChromium({ binPath, wrap, sandboxWrapped, profileDir, networ
     } else if (msg.method === 'Network.loadingFailed') {
       const req = requests.find((r) => r.requestId === msg.params?.requestId);
       if (req) req.failed = true;
-      failedMap.set(msg.params?.requestId, msg.params?.errorText || 'failed');
     } else if (msg.method === 'Runtime.exceptionThrown') {
       const ex = msg.params?.exceptionDetails;
       errors.push(ex?.exception?.description || ex?.text || 'uncaught exception');
@@ -494,17 +661,10 @@ async function startChromium({ binPath, wrap, sandboxWrapped, profileDir, networ
       requests.length = 0;
       errors.length = 0;
       loadedDocUrl = fileUrl;
-      let loadDone;
       const waitLoad = new Promise((res) => { loadDone = res; });
-      rpc.onEvent((msg) => {
-        if (msg.method === 'Page.loadEventFired' && loadDone) {
-          const fn = loadDone;
-          loadDone = null;
-          fn();
-        }
-      });
       await rpc.call('Page.navigate', { url: fileUrl });
       await Promise.race([waitLoad, new Promise((r) => setTimeout(r, 3000))]);
+      loadDone = null;
       await new Promise((r) => setTimeout(r, 250));
     },
     async evaluate(expression) {
@@ -561,10 +721,28 @@ async function startChromium({ binPath, wrap, sandboxWrapped, profileDir, networ
   };
 }
 
-async function startFirefox({ binPath, wrap, sandboxWrapped, profileDir, network, timeoutMs }) {
+async function startFirefox({ binPath, wrap, useNetnsBridge, bridgeNode, sandboxWrapped, profileDir, network, timeoutMs }) {
   const prefs = [
     'user_pref("app.update.enabled", false);',
     'user_pref("app.update.auto", false);',
+    'user_pref("browser.startup.page", 0);',
+    'user_pref("browser.startup.homepage", "about:blank");',
+    'user_pref("browser.shell.checkDefaultBrowser", false);',
+    'user_pref("browser.shell.skipDefaultBrowserCheckOnFirstRun", true);',
+    'user_pref("browser.shell.didSkipDefaultBrowserCheckOnFirstRun", true);',
+    'user_pref("browser.aboutwelcome.enabled", false);',
+    'user_pref("browser.newtabpage.enabled", false);',
+    'user_pref("browser.sessionstore.resume_from_crash", false);',
+    // Disable background Nimbus/Normandy/Telemetry targeting probes so Firefox never blocks
+    // initial-window startup on LaunchServices/default-handler queries or telemetry pings.
+    'user_pref("nimbus.telemetry.targetingContextEnabled", false);',
+    'user_pref("nimbus.rollouts.enabled", false);',
+    'user_pref("app.normandy.enabled", false);',
+    'user_pref("datareporting.healthreport.uploadEnabled", false);',
+    'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
+    'user_pref("toolkit.telemetry.enabled", false);',
+    'user_pref("toolkit.telemetry.unified", false);',
+    'user_pref("widget.macos.enable-app-nap", false);',
     'user_pref("webgl.force-enabled", true);',
     'user_pref("webgl.disable-angle", true);',
     'user_pref("gfx.webrender.software", true);',
@@ -590,62 +768,155 @@ async function startFirefox({ binPath, wrap, sandboxWrapped, profileDir, network
     '--no-remote',
     '--profile',
     profileDir,
-    'about:blank',
   ];
-  const cmd = wrap(binPath, args);
-  const ffEnv = sandboxWrapped
+  if (process.platform === 'darwin') {
+    args.push('-NSAppSleepDisabled', 'YES');
+  }
+  const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+  const linuxSoftwareEnv = process.platform === 'linux'
+    ? {
+        MOZ_HEADLESS: '1',
+        LIBGL_ALWAYS_SOFTWARE: '1',
+        GALLIUM_DRIVER: 'llvmpipe',
+      }
+    : {};
+  const ffEnv = (sandboxWrapped || isRoot)
     ? {
         ...process.env,
+        ...linuxSoftwareEnv,
         MOZ_DISABLE_CONTENT_SANDBOX: '1',
         MOZ_DISABLE_GMP_SANDBOX: '1',
+        MOZ_DISABLE_GPU_SANDBOX: '1',
         MOZ_DISABLE_RDD_SANDBOX: '1',
         MOZ_DISABLE_SOCKET_PROCESS_SANDBOX: '1',
+        MOZ_DISABLE_UTILITY_SANDBOX: '1',
       }
-    : process.env;
-  const child = spawn(cmd.bin, cmd.args, { stdio: ['ignore', 'pipe', 'pipe'], env: ffEnv });
+    : { ...process.env, ...linuxSoftwareEnv };
 
-  let outBuf = '';
-  let started = false;
-  let ws;
+  let child;
   let rpc;
   let ctxId = '';
+  let directXvfb = null;
+  const killDirectXvfb = () => {
+    if (directXvfb && directXvfb.exitCode === null) {
+      try { directXvfb.kill('SIGTERM'); } catch {}
+    }
+  };
 
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch {}
-      reject(new Error(`firefox launch timeout: ${outBuf.slice(0, 300)}`));
-    }, timeoutMs);
+  if (useNetnsBridge) {
+    const bridgeCmd = wrap(bridgeNode, [NETNS_BRIDGE_PATH, 'gecko', binPath, ...args]);
+    const bridged = startBridgeSession({ bridgeCmd, env: ffEnv, timeoutMs, label: 'firefox' });
+    child = bridged.child;
+    rpc = bridged.rpc;
+    await bridged.readyPromise;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch {}
+        reject(new Error('firefox bridge session.new timeout'));
+      }, timeoutMs);
+      (async () => {
+        try {
+          await rpc.call('session.new', { capabilities: { alwaysMatch: {} } });
+          const tree = await rpc.call('browsingContext.getTree', {});
+          ctxId = tree.contexts[0].context;
+          await rpc.call('session.subscribe', {
+            events: ['network.beforeRequestSent', 'network.fetchError', 'network.responseCompleted', 'log.entryAdded'],
+          });
+          clearTimeout(timer);
+          resolve();
+        } catch (err) {
+          clearTimeout(timer);
+          try { child.kill('SIGKILL'); } catch {}
+          reject(err);
+        }
+      })();
+    });
+  } else {
+    let launchEnv = ffEnv;
+    if (process.platform === 'linux' && !launchEnv.DISPLAY) {
+      const hasXvfb = spawnSync('Xvfb', ['-help'], { stdio: 'ignore' });
+      if (!hasXvfb.error) {
+        directXvfb = spawn('Xvfb', ['-displayfd', '1', '-screen', '0', '1280x800x24', '-nolisten', 'tcp'], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let xOut = '';
+        const disp = await new Promise((resolve) => {
+          const t = setTimeout(() => resolve(''), 5000);
+          directXvfb.stdout.on('data', (c) => {
+            xOut += c.toString();
+            const m = xOut.match(/(\d+)\s*\n/);
+            if (m) { clearTimeout(t); resolve(`:${m[1]}`); }
+          });
+          directXvfb.once('exit', () => { clearTimeout(t); resolve(''); });
+          directXvfb.once('error', () => { clearTimeout(t); resolve(''); });
+        });
+        if (disp) {
+          launchEnv = { ...launchEnv, DISPLAY: disp };
+        } else {
+          try { directXvfb.kill('SIGKILL'); } catch {}
+          directXvfb = null;
+        }
+      }
+    }
+    const cmd = wrap(binPath, args);
+    child = spawn(cmd.bin, cmd.args, { stdio: ['ignore', 'pipe', 'pipe'], env: launchEnv });
 
-    child.on('error', (err) => { clearTimeout(timer); reject(err); });
-    const onData = (chunk) => {
-      outBuf += chunk.toString();
-      const m = outBuf.match(/WebDriver BiDi listening on (ws:\/\/[^\s]+)/);
-      if (!m || started) return;
-      started = true;
-      ws = new WebSocket(`${m[1]}/session`);
-      rpc = makeRpcSocket(ws);
-      ws.addEventListener('open', () => {
-        setTimeout(async () => {
-          try {
-            await rpc.call('session.new', { capabilities: { alwaysMatch: {} } });
-            const tree = await rpc.call('browsingContext.getTree', {});
-            ctxId = tree.contexts[0].context;
-            await rpc.call('session.subscribe', {
-              events: ['network.beforeRequestSent', 'network.fetchError', 'network.responseCompleted', 'log.entryAdded'],
-            });
-            clearTimeout(timer);
-            resolve();
-          } catch (e) {
-            clearTimeout(timer);
-            reject(e);
-          }
-        }, 0);
+    let outBuf = '';
+    let started = false;
+    let settled = false;
+    let ws;
+
+    await new Promise((resolve, reject) => {
+      const finish = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (err) {
+          try { child.kill('SIGKILL'); } catch {}
+          killDirectXvfb();
+          reject(err);
+        } else {
+          resolve();
+        }
+      };
+      const timer = setTimeout(() => {
+        finish(new Error(`firefox launch timeout: ${outBuf.slice(0, 300)}`));
+      }, timeoutMs);
+
+      child.on('error', (err) => finish(err));
+      child.once('exit', (code, sig) => {
+        if (!settled) {
+          finish(new Error(`firefox exited early (code=${code} sig=${sig}): ${outBuf.slice(0, 300)}`));
+        }
       });
-      ws.addEventListener('error', (e) => { clearTimeout(timer); reject(new Error(`firefox ws error: ${e.message || 'unknown'}`)); });
-    };
-    child.stdout.on('data', onData);
-    child.stderr.on('data', onData);
-  });
+      const onData = (chunk) => {
+        outBuf += chunk.toString();
+        const m = outBuf.match(/WebDriver BiDi listening on (ws:\/\/[^\s]+)/);
+        if (!m || started) return;
+        started = true;
+        ws = new WebSocket(`${m[1]}/session`);
+        rpc = makeRpcSocket(ws);
+        ws.addEventListener('open', () => {
+          setTimeout(async () => {
+            try {
+              await rpc.call('session.new', { capabilities: { alwaysMatch: {} } });
+              const tree = await rpc.call('browsingContext.getTree', {});
+              ctxId = tree.contexts[0].context;
+              await rpc.call('session.subscribe', {
+                events: ['network.beforeRequestSent', 'network.fetchError', 'network.responseCompleted', 'log.entryAdded'],
+              });
+              finish(null);
+            } catch (e) {
+              finish(e);
+            }
+          }, 0);
+        });
+        ws.addEventListener('error', (e) => finish(new Error(`firefox ws error: ${e.message || 'unknown'}`)));
+      };
+      child.stdout.on('data', onData);
+      child.stderr.on('data', onData);
+    });
+  }
 
   const requests = [];
   const errors = [];
@@ -683,6 +954,7 @@ async function startFirefox({ binPath, wrap, sandboxWrapped, profileDir, network
   const probe = JSON.parse(probeRes.result.value);
   if (!probe.webgl2) {
     try { child.kill('SIGTERM'); } catch {}
+    killDirectXvfb();
     throw new Error('WebGL 2 is unavailable under Firefox software rasterizer');
   }
 
@@ -750,6 +1022,9 @@ async function startFirefox({ binPath, wrap, sandboxWrapped, profileDir, network
           const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} res(); }, 3000);
           child.once('exit', () => { clearTimeout(t); res(); });
         });
+      }
+      if (directXvfb && directXvfb.exitCode === null) {
+        try { directXvfb.kill('SIGTERM'); } catch {}
       }
     },
   };

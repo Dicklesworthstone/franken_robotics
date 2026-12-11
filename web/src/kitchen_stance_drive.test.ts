@@ -298,6 +298,30 @@ test("G1 exchanges support before its loaded leg crosses the other leg during si
   rig.dispose();
 }, 30000);
 
+test("G1 clears the pelvis motor cover while turning away from the stockpot", () => {
+  const rig = humanoidRig("g1");
+  const previous: LegSample = {x:13.7017946436, y:7.5094997461, z:-.0002877696, yaw:2.7143554405,
+    roll:-.0082635054, pitch:-.0132583196, time:6.9577655219, blend:1, brace:0, angles:{
+      "left.hip.pitch":.4573689041, "left.hip.roll":-.3548600826, "left.hip.yaw":-.4734207410,
+      "left.knee":-1.0026464269, "left.ankle.pitch":.4580770687, "left.ankle.roll":-.0140490092,
+      "right.hip.pitch":.2624963957, "right.hip.roll":-.2647338016, "right.hip.yaw":-.5280913429,
+      "right.knee":-.6126110705, "right.ankle.pitch":.2740068771, "right.ankle.roll":-.0027598125}};
+  const next = {...previous, x:13.6894899387, y:7.5146259693, z:-.0002971076, yaw:2.7793497200,
+    roll:-.0088726769, pitch:-.0112112399, time:7.0394563631};
+  const before = rig.pose(previous, 664);
+  const angles = driveStance("g1", previous, next, 1 / 30, false);
+  const after = rig.pose({...next, angles}, 665);
+  expect(after.gap("left.hip.roll", 0, "base", 0)).toBeGreaterThanOrEqual(.000375 - 1e-7);
+  expect(rig.sweep(before, after).fraction).toBe(1);
+  const further = rig.pose({...next, angles:{...angles, "left.hip.roll":angles["left.hip.roll"]! - .03}}, 666);
+  expect(further.gap("left.hip.roll", 0, "base", 0)).toBeLessThan(0);
+  const stopped = rig.sweep(after, further);
+  expect(stopped.fraction).toBeLessThan(1);
+  expect(stopped.contacts.some(c => [c.a,c.b].some(s => s.link === "left.hip.roll") &&
+    [c.a,c.b].some(s => s.link === "base"))).toBe(true);
+  rig.dispose();
+});
+
 test("G1 can step clear of the recorded knee-cap contact and still rejects a further inward motion", () => {
   const rig = humanoidRig("g1");
   const sample: LegSample = {x:13.57424801996014, y:7.089953813237413, z:-.00017085408812317864,

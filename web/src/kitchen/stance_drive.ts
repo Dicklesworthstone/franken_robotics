@@ -390,7 +390,45 @@ function clearSwingKnee(knees: KneeHousings, soles: SoleSurface[][], gait: Step,
   motors[pitch.link.name] = best;
 }
 
-const rigs = new Map<string, {body: Body; gait: Step; chains: Leg[]; surfaces?: SoleSurface[][]; knees?: KneeHousings}>();
+function hipHousings(body: Body, chains: Leg[]) {
+  const base = bodyLinkShapes(body.links.find(link => link.name === "base")!);
+  return chains.map(chain => {
+    // The G1 roll housing moves with the hip's pitch and roll, upstream of yaw.
+    const pair = chain.slice(0, 2);
+    const free = rigidLinkClearance(base, bodyLinkShapes(pair[1]!.link), .000375);
+    const neutral = frame(), posed = frame();
+    const fixed: RigidPose = {p: [0, 0, 0], q: [0, 0, 0, 1]};
+    return (pitch: number, roll: number) => {
+      forward(pair, neutral, [pitch, roll], posed);
+      return free(fixed, {p: posed.p.toArray(), q: posed.q.toArray()});
+    };
+  });
+}
+
+/** Keep the pelvis clear while turning over a planted leg. With hip pitch and roll
+ * fixed at a clear configuration, the other four motors seek the original ankle target. */
+function clearPelvis(hipFree: (pitch: number, roll: number) => boolean, chain: Leg, sole: SoleSurface[],
+  pelvis: Frame, sample: LegSample, motor: number[], old: number[], dt: number, tractionLost: boolean) {
+  const pitch = motor[0]!, desired = motor[1]!;
+  if (hipFree(pitch, desired)) return motor;
+  const [lo, hi, rate] = chain[1]!.band;
+  let free = bounded(0, Math.max(lo, old[1]! - rate * dt), Math.min(hi, old[1]! + rate * dt));
+  if (!hipFree(pitch, free)) return motor;
+  let closed = desired;
+  for (let n = 0; n < 10; n++) {
+    const trial = (free + closed) / 2;
+    if (hipFree(pitch, trial)) free = trial;
+    else closed = trial;
+  }
+  const target = forward(chain, pelvis, motor, frame()), seed = motor.slice();
+  seed[1] = free;
+  const fixed = chain.map((joint, i) => i > 1 ? joint : {...joint, band: [seed[i]!, seed[i]!, joint.band[2]] as Band});
+  const fitted = reach(fixed, pelvis, target, old, seed, dt, true, tractionLost);
+  if (rigidSoleGap(sole, forward(chain, pelvis, fitted, frame())) >= -floorSolveToleranceM) return fitted;
+  return supportShoeNormal(fixed, sole, pelvis, sample, fitted, motorBounds(fixed, old, fitted, dt, tractionLost));
+}
+const rigs = new Map<string, {body: Body; gait: Step; chains: Leg[]; surfaces?: SoleSurface[][];
+  knees?: KneeHousings; hips?: ReturnType<typeof hipHousings>}>();
 function rig(kind: string) {
   let r = rigs.get(kind);
   if (!r) {
@@ -401,6 +439,7 @@ function rig(kind: string) {
   if (!r.surfaces && meshesReady(r.body)) {
     r.surfaces = [soleSurfaces(r.body, "left"), soleSurfaces(r.body, "right")];
     if (kind === "optimus") r.knees = kneeHousings(r.chains);
+    if (kind === "g1") r.hips = hipHousings(r.body, r.chains);
   }
   return r;
 }
@@ -447,7 +486,7 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
     return turn;
   };
   if (kind === "quad-arm") return drivePaws(previous, next, from, to, dt, tractionLost, steerSwing);
-  const {gait, chains, surfaces, knees} = rig(kind);
+  const {gait, chains, surfaces, knees, hips} = rig(kind);
   const lateral = new Vector3(Math.sin(next.yaw), 0, Math.cos(next.yaw));
   const result: Record<string, number> = {};
   for (const [side, chain] of chains.entries()) {
@@ -572,6 +611,7 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
           motor = supportShoeNormal(chain, sole, to, next, motor, motorBounds(chain, old, motor, dt, tractionLost));
       }
     }
+    if (hips && surfaces) motor = clearPelvis(hips[side]!, chain, surfaces[side]!, to, next, motor, old, dt, tractionLost);
     chain.forEach((j, i) => { result[j.link.name] = motor[i]!; });
   }
   if (kind === "optimus" && surfaces && clock > 1e-8)

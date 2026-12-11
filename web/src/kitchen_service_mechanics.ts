@@ -612,7 +612,10 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
   if (checkProduce && !produceTrip.departureGapM) {
     const carrier = packet.robots.find(r => r.archetype_id === "optimus");
-    if (carrier) {
+    // Lying fallen in world physics, Optimus is posed by the world, not its task: its rendered arm is not checked
+    // (the fall itself is recorded; the run goes on to record any later fall or a stall).
+    if (carrier && recorder?.fallen.includes(carrier.id)) recorder.suspendCheck("optimus-arm-chest");
+    else if (carrier) {
       readArmClearance ??= armChestClearance(carrier.id);
       const gapM = readArmClearance();
       assert(gapM >= -1e-6, `Optimus arm entered its chest at tick ${packet.tick}, gap ${gapM} m`);

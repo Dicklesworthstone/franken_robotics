@@ -332,6 +332,12 @@ export class WorldShiftRecorder {
     c.fraction = c.worldRobotTicks ? c.scaledByNonWorldTicks / c.worldRobotTicks : 0;
   }
 
+  /** Ticks each per-tick physical check was suspended for a robot lying fallen (the world poses it, not its task). */
+  readonly suspendedChecks: Record<string, number> = {};
+  suspendCheck(check: string) {
+    this.suspendedChecks[check] = (this.suspendedChecks[check] ?? 0) + 1;
+  }
+
   /** Robots lying fallen now. */
   get fallen(): string[] {
     return [...this.lying.keys()];
@@ -354,6 +360,7 @@ export class WorldShiftRecorder {
       narrowphaseErrors: this.narrowphaseErrors,
       builds: this.world.builds,
       coverage: this.coverage,
+      suspendedChecks: this.suspendedChecks,
     };
   }
 }

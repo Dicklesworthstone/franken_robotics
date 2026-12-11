@@ -8,7 +8,8 @@
 #   DELAY     world reading delay in ticks (0 for planar)
 #   SECONDS   meal seconds to run, or "complete" for the whole service
 # Env: WALL_S (default 3600, the E0 limit), CORES (2), MEM_GIB (6), STALL_S (900; meal seconds without progress
-#      before the runner ends the shift with a stall report).
+#      before the runner ends the shift with a stall report), RUNNER (the runner file; default
+#      web/src/kitchen_service_mechanics.ts, e.g. a copy of a committed revision).
 # Prints the run's report (tools: web/src/kitchen_shift_report.ts) and exits with the runner's status.
 # Never deletes files.
 set -eu
@@ -21,6 +22,7 @@ out="$1" menu="$2" mode="$3" physics="$4" delay="$5" seconds="$6"
 shift 6
 repo="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)"
 wall="${WALL_S:-3600}" cores="${CORES:-2}" mem="${MEM_GIB:-6}" stall="${STALL_S:-900}"
+runner="${RUNNER:-$repo/web/src/kitchen_service_mechanics.ts}"
 case "$physics" in world|planar) ;; *) printf 'PHYSICS must be world or planar, not %s\n' "$physics" >&2; exit 2 ;; esac
 mkdir -p "$out"
 name="${menu}-${mode}-${physics}"
@@ -35,20 +37,20 @@ fi
 log="$out/$name.jsonl" err="$out/$name.stderr.log" meta="$out/$name.meta.json"
 
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-blob="$(git -C "$repo" hash-object web/src/kitchen_service_mechanics.ts)" commit="$(git -C "$repo" rev-parse HEAD)"
+blob="$(git hash-object "$runner")" commit="$(git -C "$repo" rev-parse HEAD)"
 t0="$(date +%s)"
 printf 'run %s: started %s (wall limit %s s, %s cores, %s GiB)\n' "$name" "$started" "$wall" "$cores" "$mem"
 status=0
 # shellcheck disable=SC2086
 sh "$repo/scripts/lib/envelope.sh" run --class E0 --cores "$cores" --mem-gib "$mem" --wall-s "$wall" -- \
-  bun "$repo/web/src/kitchen_service_mechanics.ts" --menu "$menu" --mode "$mode" --physics "$physics" \
+  bun "$runner" --menu "$menu" --mode "$mode" --physics "$physics" \
   --read-delay "$delay" --record --stall-s "$stall" --interval 60 $span "$@" >"$log" 2>"$err" || status=$?
 ended="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 t1="$(date +%s)"
 # The commit, and the blob of the runner as run (it may differ from the commit's in a working tree).
-printf '{"run":"%s","menu":"%s","mode":"%s","physics":"%s","readDelay":%s,"span":"%s","started":"%s","ended":"%s","wallS":%s,"exit":%s,"commit":"%s","runnerBlob":"%s"}\n' \
+printf '{"run":"%s","menu":"%s","mode":"%s","physics":"%s","readDelay":%s,"span":"%s","started":"%s","ended":"%s","wallS":%s,"exit":%s,"commit":"%s","runner":"%s","runnerBlob":"%s"}\n' \
   "$name" "$menu" "$mode" "$physics" "$delay" "$seconds" "$started" "$ended" "$((t1 - t0))" "$status" \
-  "$commit" "$blob" >"$meta"
+  "$commit" "$runner" "$blob" >"$meta"
 printf 'run %s: ended %s after %s s, exit %s\n' "$name" "$ended" "$((t1 - t0))" "$status"
 bun "$repo/web/src/kitchen_shift_report.ts" "$log" || true
 exit "$status"

@@ -119,6 +119,10 @@ test("every fall is recorded with its tick, job, robot and link, and a robot sta
   rec.observe(4, 2, robots, () => null);
   expect(rec.report().falls.map((f) => [f.tick, f.job])).toEqual([[1, "soup-water"], [4, null]]);
   expect(rec.report().fallenAtEnd).toEqual(["g1-01"]);
+  // A per-tick check of the lying robot is suspended, and counted, rather than ending the run.
+  rec.suspendCheck("optimus-arm-chest");
+  rec.suspendCheck("optimus-arm-chest");
+  expect(rec.report().suspendedChecks).toEqual({ "optimus-arm-chest": 2 });
 });
 
 test("QP failures and the world's counters accumulate across world rebuilds", () => {

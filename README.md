@@ -47,7 +47,8 @@ planning experiments. The kitchen demo runs today. The [milestone status](#hones
 
 Watch two cooks, Optimus Gen 2, a Unitree G1 and an arm-equipped quadruped prepare family-style minestrone.
 Click a robot and choose **Eye POV** to look through its camera. The kitchen runs the released BADAS 3.0 checkpoint on your device with WebGPU. The first visit downloads 4.11 GB of FP32 model data. Returning visits reuse the verified graphs in browser storage.
-[Open the kitchen](https://frankenrobotics.com/kitchen/).
+[Open the kitchen](https://frankenrobotics.com/kitchen/). The scene can render while weights load. Check
+the selected robot's prediction and **Applied** readout to see whether a model output reached the controller.
 
 To serve the same kitchen locally, start from the repository root with Bun and Node.js 20 or newer installed.
 
@@ -60,21 +61,50 @@ Each robot supplies 16 onboard RGB frames at 8 Hz of simulation time and its mea
 
 ---
 
+## Try the M0 CLI
+
+Use the `frob` binary from a workspace build of [frob-cli](crates/frob-cli/Cargo.toml).
+Put it on your path and check which handlers it links.
+
+```sh
+frob capabilities --json
+frob sim run g1 --tier referee --seconds 2 --key first-g1 --json
+```
+
+Find `sim.run` in `result.capabilities`. A linked handler has `linked: true` and status `partial`.
+An unlinked handler reports `not-in-build`. Even a linked handler can refuse a tier.
+
+| Build or request | Expected result |
+|---|---|
+| Default `frob-cli` build | The second command exits 5 with `FROB-REF-790` at `foundation/referee/compiled`. The referee is disabled. |
+| `frob-cli` built with `--features referee` | On success, exit 0 with `result.steps` equal to 960 and both `oracle_match` and `rollout_match` equal to `equal`. Exit 2 means the run completed with findings. Inspect the differences before relying on it. |
+| Changing the tier to `batch-cpu` | Exit 5 with `FROB-REF-724` at `/tier`. This tier is unsupported here. |
+
+If the binary is missing, the G1 test skips with exit 77. The example remains untested.
+The key identifies a request. Use a fresh key to repeat the run. To exercise these examples with both
+workspace builds, set `FROB_DEFAULT_BIN` and `FROB_REFEREE_BIN` to their executable paths and run
+`scripts/e2e/bridge_docs_sync.sh --first-run` with Python 3.11 or newer. The
+[G1 replay test](scripts/e2e/sim_run_referee_g1.sh) checks two distinct execution traces for the same
+run, chunks and final state digest. Agreement checks 960 free steps against the pinned CPU oracle.
+The evidence class is `Estimated` with no real-world claim or authorization.
+It cannot establish ground contact, balance or walking stability. The [full design loop](#the-design-loop)
+is planned.
+
 ## Honest status
 
 **Status.** Building M0, the bootstrap milestone (§43; FACT, synced with `registries/gates.toml`). The Cargo
-workspace runs on one toolchain with eighteen crates: `frob-core` (identities, canonical JSON, claims, refusals,
+workspace runs on one toolchain. Its [members](Cargo.toml) include `frob-core` (identities, canonical JSON, claims, refusals,
 units), `frob-fsim` (the airlock taking FrankenSim by path), `frob-lie` (SO(3) and SE(3) over FrankenSim's `fs-ga`),
 `frob-kir` and `frob-kernels` (kernel dialect lint and prelude), `frob-actuate` and `frob-scene` (actuator and scene
-foundations), `frob-arena` and `frob-spec` (requirement and mission schemas), `frob-weights` (Layer 4 rank 8,
+foundations), `frob-arena` and `frob-spec` (requirement and mission schemas), `frob-mission` (mission queries),
+`frob-lemma` (certificate bundle writers), `frob-weights` (Layer 4 rank 8,
 Algebraic Weight-Space Programming over SafeTensors, `WP-82`), `frob-worldmodel` (Layer 4 rank 9, video world-model
 airlock, physics-lawfulness audit, and latent probing, `WP-83`), `frob-ground` and `frob-chronicle` (calibration and
 ledger foundations), `frob-verbs` (verb registry, envelope, and schemas), `frob-cert` (the std-only certificate
-auditor and `frob-verify` binary), `frob-cli` (the `frob` command skeleton), `frob-conformance` (end-to-end harness
+auditor and `frob-verify` binary), `frob-cli` (the `frob` command), `frob-conformance` (end-to-end harness
 `frob-e2e`, gate/pilot/hypothesis registers, ten-fold harness `frob-tenfold`), and `xtask` (six workspace checks:
-layers, deps, unsafe, stack, contracts, and generated files). Implemented scaffolding and CLI subcommands exist,
-but **0 of 577 gates** in `registries/gates.toml` are marked `pass` (0 of 6 M0 foundation gates passed; 0 of 39 bets
-resolved). No full robot physics simulation, GPU kernel rollout, or training run has passed a gate yet, and every
+layers, deps, unsafe, stack, contracts, and generated files). The generated tables below give the current
+gate results and bet verdicts. Every
 artifact carries constant-`false` authorization flags (`execution_authorized`, `hardware_safety_signoff`,
 `sim_to_real_certified`). Stage-0 recovery decisions are recorded in
 [`ADR-WS-08`](docs/adr/ADR-WS-08-loc-cap-informational.md) (per-crate LoC caps converted to informational-only
@@ -90,7 +120,7 @@ below cites plan v1.0.
 | Question | Answer |
 |---|---|
 | Is there a design? | **Yes.** [Plan v1.0](COMPREHENSIVE_PLAN_FOR_FRANKEN_ROBOTICS.md) has 47 chapters and Appendices A to O in 36,990 lines, about 638,800 words. It was assembled at 00:17 EST on 2026-11-22 and replaces v0.2. At 3.9 MB it is too large for GitHub to display; [read it by part](#read-it-by-part) |
-| Is there a studio implementation? | **Partial M0 scaffolding; 0 gates passed.** Eighteen crates and the `frob` CLI skeleton exist in `crates/`, including `frob-weights` (`WP-82`) and `frob-worldmodel` (`WP-83`) M0 foundations. Full robot simulation, GPU rollout, and training remain unpassed (`registries/gates.toml`). |
+| Is there a studio implementation? | **Partial M0 implementation.** [Try the CLI](#try-the-m0-cli) to see what your build supports. The table below tracks formal acceptance separately for each gate. |
 | Can I run anything? | **Yes.** [Run the commissary kitchen](#run-the-commissary-kitchen) to watch a shift or inspect a robot’s camera. The workspace also provides M0 `frob` verbs (`doctor`, `capabilities`, `schema`, `weights.*`, `wm.*`), six checks via `cargo xtask <check>`, crate unit and fuzz tests, and end-to-end scripts. Run `cargo test` for the crate suites and `scripts/e2e/run-all.sh` for the end-to-end scripts. [`planning/astra-10x-reproduction.zip`](planning/astra-10x-reproduction.zip) re-checks Astra's analytic and pilot results; [`planning/verify_plan_math.py`](planning/verify_plan_math.py) re-checks Neon's arithmetic and cross-references. See [Planning experiments](#planning-experiments-already-computed) |
 | Has anything been measured? | The kitchen reports elapsed simulation time, onboard camera exposures and applied control ticks during a live shift. **Planning experiments have also run on the target hardware.** Astra §11.6 classified points on a docking boundary on the M5 Ultra and on both RTX 4090s; exact integer arithmetic on the CPU had the lowest end-to-end time on both hosts. Astra also ran normalization arithmetic (§11.2) and a sampled slider with three physics updates (§9.1) on those GPUs. Round-2 evidence packs timed CPU MuJoCo on the M5 Ultra, under background load, to size the referee. Neither planning round ran an incumbent training loop |
 | Has v1.0 been reviewed? | **Its chapters have; its last insertions have not.** A mathematical review (26 findings) and a coherence review (44) were applied, and three completeness audits checked it against its sources. The 66 subsections those audits inserted, about 3,200 lines, "have had no independent review" (Appendix K.5). Round 2 tested the hypotheses behind it on paper, and two other model families challenged the verdicts. No review has come from outside the program |
@@ -690,7 +720,7 @@ say what a gate has recorded.
 Summary: 577 gates (open: 566, pass: 0, fail: 0, killed: 0, blocked: 11, no-claim: 0, superseded: 0; no registered control: 372)
 <!-- status:end -->
 
-The thirty-seven program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).
+The current program bets below are generated from `crates/frob-conformance/registry/bets.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-28).
 
 <!-- bets:begin -->
 | Bet | Capability | Verdict | Deciding gates | Next milestone | Fallback / Consequence |
@@ -738,7 +768,7 @@ The thirty-seven program bets below are generated from `crates/frob-conformance/
 Bets summary: 39 bets (untested: 39, held: 0, held-in-part: 0, falsified: 0, gate-failed-short: 0)
 <!-- bets:end -->
 
-The forty-three program goals below are generated from `registries/goals.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-22).
+The current program goals below are generated from `registries/goals.toml` and `registries/gates.toml` by `cargo xtask check-generated --write` (N00-22).
 
 <!-- goals:begin -->
 | Goal | Tier | Subsystems | Gates | Status | Text / Active Fallback |
@@ -908,9 +938,9 @@ join v0.2's seventeen:
 | **Ground** | Calibration against imported measurements; reality bands inside a calibrated family only [F] |
 | **Foundry** | Structure, fatigue, tolerances and build packets; every export says it authorizes nothing [F] |
 
-**What it counts** (identifiers counted here in the assembled file). 37 bets, 43 goals and 16 non-goals, 24 North-Star
+**Historical counts in the assembled v1.0 plan.** The plan lists 37 bets, 43 goals and 16 non-goals, 24 North-Star
 scenarios, 40 constructions, 35 theorem cards, 11 decision cores, 54 risks, 163 open questions, 80 work packages and 442
-beads (1,091 dependencies, all pointing to a lower number; one root and one sink). 835 known answers, of which 133 print
+Bead seeds (1,091 dependencies, all pointing to a lower number, one root and one sink). 835 known answers, of which 133 print
 no full tolerance and 325 no negative control, and 384 counterexamples. 243 registered verbs by Appendix J's own count;
 294 refusal codes in Appendix O. Bets are meant to name a competing arm or a potency control, since a test that could
 not have failed does not count. The ten-fold claim is BET-13: a ratio of restricted mean times to an independently
@@ -1025,8 +1055,8 @@ that step different robots in one launch (831). See [`planning/fable/`](planning
 ## The design loop
 
 The studio enforces an order (§28.3): "check before you simulate, simulate before you train, train
-before you claim." This is a target session from §32.16. None of these commands exist yet, and the
-numbers in the comments illustrate the envelope rather than report output.
+before you claim." This target session from §32.16 illustrates the planned workflow and uses example
+numbers. See [Try the M0 CLI](#try-the-m0-cli) for commands you can run today.
 
 ```text
 $ frob design new quad-a --template quadruped-12dof --json            # exit 0, design d:41aa…
@@ -1438,8 +1468,9 @@ Measurements of complete robot dynamics, sensor pipelines and the integrated des
 The [gate register](planning/fable/blend/parts2/P13b.md) (§40) lists 37 admission gates (`INT-*`), 279 convergence gates
 and 112 kill gates, with thirteen gates and seven kill gates of the ten-fold test beside them. Two indexes add gates that
 later subsections define: 49 gates and 22 kill gates (§40.8) and 33 more (§40.9). It says that it governs where a chapter
-differs. Every gate has a registered negative control that it must catch, and "No self-certification": a PASS is recorded
-by a fresh-context session that did not build the capability. Ten that matter most to a reader:
+differs. To pass, a gate must catch its registered negative controls. The live table separates gates with
+**none registered** from those with a count caught. Kill decisions have their own triggers and fallbacks.
+An independent session records each pass. Ten examples follow.
 
 | Kill gate | Trigger | Fallback |
 |---|---|---|
@@ -1454,12 +1485,29 @@ by a fresh-context session that did not build the capability. Ten that matter mo
 | KILL-RANK | Cheap and expensive evaluation disagree on the ranking for every morphology class tested | Surviving candidates are all scored on the higher rung; the lost factor is recorded |
 | KILL-PARITY | At M2 exit a physics row is below 0.33 of the incumbent on the same card after one profile-guided pass | Feature work on the device tier stops; whether to ship a layer over an incumbent is decided at the partial ten-fold gate |
 
-**The ten-fold test** (§39) compares the time to an independently accepted answer on a sealed suite of missions, as a
-ratio of restricted mean times with the strongest composed rival as denominator. Three parties hold separate roles:
-builders, rival advocates and an adjudicator. The outcome rules are written in advance (§39.10): a measured ratio below
-3 withdraws the speed claim for that class; 3 to 10 is published as measured and "the word 'ten-fold' is not used"; a
-tie, where the ablation arm comes within a factor of 1.5 or a layer recovers 0.8 of the saving in time and compute, means
-"say so and ship the layer". One false certificate disqualifies an arm. A schedule gate (BET-12) pauses for a written
+**Ten-fold is a target** (§39). For one sealed stratum and regime, time each arm to its first independently
+accepted answer. On the same eligible mission and seed pairs, charge the full deadline H for each timeout,
+crash or missing acceptance, even if both arms time out. Keep cold and warm results separate.
+For the cold comparison (§39.2), A is FrankenRobotics and X is the eligible rival with the smaller total
+capped time across the whole cell (B or the composed incumbent C). Compute
+`R = sum(capped X) / sum(capped A)`. Averaging individual ratios or switching rivals per pair changes the result.
+
+| Illustrative seconds, H = 100 | A | B | C | R |
+|---|---|---|---|---|
+| Faster | 20 | 40 | 60 | 40 / 20 = 2 |
+| Equal time | 10 | 10 | 30 | 10 / 10 = 1 |
+| Censored | 10, 90 | 50, timeout | 90, 80 | 150 / 100 = 1.5 |
+
+These examples are arithmetic only. No verdict is available below ten pairs. Under §§39.3, 39.7 and 39.10,
+an underpowered or unregistered cell, or one with more than 5% of pairs excluded, is descriptive only.
+One false certificate disqualifies an arm. Report one-sided 95% bounds with the estimate. The bootstrap
+interval alone cannot justify a population claim (§39.20). Below 3 or on a futility stop, withdraw the
+speed claim. Award the target only at R ≥ 10 with the adjusted family guard, non-inferior completion
+and coverage, independent adjudication and no ablation tie. Otherwise publish the measured ratio.
+If C reaches the same scope within a factor of 1.5 or a layer recovers at least 0.8 of the saving in
+both time and compute, report the tie and ship the layer.
+
+A schedule gate (BET-12) pauses for a written
 re-plan if M0 and M1 together take more than 1.5× their estimate because a sibling lacked a primitive.
 
 Neon adds three Brenner exclusion tests (XT-P1, campaign algebra against per-step algebra; XT-P2, heterogeneous
@@ -1487,9 +1535,9 @@ and "are not acceptance evidence". The critical path, M0 to M4 and M7, sums to 3
 | **M7** ten-fold tournament | The sealed suite, every pin frozen, the rival arms, neutral adjudication, publication whatever the ratio | 6 | NS-24 |
 | **M8** frontier delivery (off the critical path) | Facility co-design, multi-robot handoff, skill transport, continuation-based synthesis, firmware export | per epic | |
 
-Behind the milestones are 80 work packages ([§44](planning/fable/blend/parts2/P14.md)) and 442 beads
-([§45](planning/fable/blend/parts2/P15.md)), tasks for a future implementation phase. They have not been created in the
-issue tracker, and §46 describes the first session they would begin with.
+The original plan proposed 80 work packages ([§44](planning/fable/blend/parts2/P14.md)) and 442 Bead seeds
+([§45](planning/fable/blend/parts2/P15.md)). Implementation is underway. Run `br ready --json` from the
+repository root for dependency-ready work in the live tracker.
 
 ---
 
@@ -1589,7 +1637,7 @@ AGENTS.md                                           agent contract and swarm rul
 .beads/                                             issue tracker (`br`): the plan as Beads
 Cargo.toml  rust-toolchain.toml  franken-stack.lock core workspace (M0); one toolchain; sibling pins
 .cargo/config.toml  DEPENDENCY_ADMISSION.md         build identity; admission evidence per foundation
-crates/frob-*/  crates/xtask/                       the 18 crates listed under Honest status (incl. frob-weights, frob-worldmodel)
+crates/frob-*/  crates/xtask/                       core workspace members and the six workspace checks
 docs/adr/  docs/provenance/                         ADRs (incl. ADR-WS-08, ADR-WS-09) and append-only review log
 registries/  schemas/                               registries as data; their JSON schemas
 scripts/e2e/  scripts/lib/  scripts/precommit.sh    end-to-end scripts and harness; shared shell; pre-commit

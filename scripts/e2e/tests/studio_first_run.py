@@ -1,0 +1,312 @@
+"""Offline checks for the M0 first run in README.md. Never builds or changes a checkout."""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from fractions import Fraction
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+DISCOVER = "frob capabilities --json"
+G1 = "frob sim run g1 --tier referee --seconds 2 --key first-g1 --json"
+
+
+def registry(path):
+    with (ROOT / path).open("rb") as source:
+        return tomllib.load(source)
+
+
+def gate_cells(gate):
+    if gate["kind"] == "kill":
+        return None
+    # Same milestone precedence as render_non_kill_row_cells, last entry breaks ties.
+    parts = gate.get("part", [])
+    part = max(reversed(parts), key=lambda p: int(p["milestone"][1:]), default={})
+    status = part.get("status", "not-run")
+    total = len(gate["controls"])
+    caught = part.get("controls_caught", total if status == "pass" else 0)
+    if not 0 <= caught <= total or (status == "pass" and (not total or caught != total)):
+        raise ValueError(f"{gate['id']} invalid control coverage {caught}/{total} for {status}")
+    controls = f"{caught} of {total} caught" if total else "**none registered**"
+    return ("open" if status == "not-run" else status), controls
+
+
+def pooled(a, b, c, cap):
+    if not a or len(a) != len(b) or len(a) != len(c):
+        raise ValueError("expected the same nonempty set of pairs for all arms")
+
+    def total(times):
+        return sum(cap if t is None else min(t, cap) for t in times)
+
+    return min(total(b), total(c)), total(a)
+
+
+def region(readme, name):
+    start, end = (f"<!-- {name}:{mark} -->" for mark in ("begin", "end"))
+    if readme.count(start) != 1 or readme.count(end) != 1:
+        raise ValueError(f"expected one {name} region")
+    return readme.split(start)[1].split(end)[0]
+
+
+def check_prose(text):
+    # The original editions and target layout have their own historical crate counts.
+    text = re.sub(r"## Where v1.0 came from.*?## The design loop", "", text, flags=re.DOTALL)
+    text = re.sub(r"Target \(§34.1.*?## Reading paths", "", text, flags=re.DOTALL)
+    prose = " ".join(text.lower().split())
+    for stale in (
+        r"\b(?:\d+|eighteen|twenty|thirty-seven|thirty-nine|forty-three) (?:workspace )?crates\b",
+        r"\b(?:\d+|thirty-seven|thirty-nine|forty-three) (?:program )?(?:bets|goals) below",
+        r"\b\d+ (?:of \d+ )?(?:foundation )?gates (?:passed|in |are )",
+        r"(?:have not been created in the (?:issue )?tracker|no (?:beads|issue tracker) (?:exist|yet))",
+        r"(?:every|each|all) gates? (?:has|have) (?:a )?registered (?:negative )?control",
+        r"rival as (?:the )?denominator",
+    ):
+        if match := re.search(stale, prose.replace("*", "")):
+            raise ValueError(f"stale live claim: {match[0]}")
+    for required in ("br ready --json", "r = sum(capped x) / sum(capped a)", "ten-fold is a target"):
+        if required not in prose:
+            raise ValueError(f"missing {required}")
+
+
+def check_home(home, passed):
+    pill = re.search(r'<p class="pill">.*?(\d+) gates? passed</p>', home)
+    counts = re.findall(r"(\d+) gates? passed\b", home)
+    if not pill or len(counts) < 2 or any(int(n) != passed for n in counts):
+        raise ValueError(f"home pill and body expected {passed} gates passed, observed {counts}")
+
+
+class FirstRun(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.readme = (ROOT / "README.md").read_text()
+        cls.home = (ROOT / "web/src/home.ts").read_text()
+        cls.gates = registry("registries/gates.toml")["gate"]
+        cls.status = region(cls.readme, "status")
+        cls.prose = cls.readme
+        for name in ("status", "bets", "goals"):
+            cls.prose = cls.prose.replace(region(cls.readme, name), "")
+
+    def test_workspace_and_tracker(self):
+        workspace = registry("Cargo.toml")["workspace"]
+        members = {
+            registry(d / "Cargo.toml")["package"]["name"]
+            for pattern in workspace["members"]
+            for d in ROOT.glob(pattern)
+            if (d / "Cargo.toml").is_file() and str(d.relative_to(ROOT)) not in workspace["exclude"]
+        }
+        listed = self.prose.split("## Honest status")[1].split("The generated tables")[0]
+        binaries = {"frob-e2e", "frob-verify", "frob-tenfold"}
+        self.assertEqual(members, set(re.findall(r"`(frob-[\w-]+|xtask)`", listed)) - binaries)
+        self.assertTrue((ROOT / ".beads/issues.jsonl").stat().st_size)
+        features = registry("crates/frob-cli/Cargo.toml")["features"]
+        self.assertNotIn("referee", features["default"])
+        self.assertIn("frob-verbs/referee", features["referee"])
+        self.assertIn("Historical snapshot", (ROOT / "CHANGELOG.md").read_text().split("Scope window")[0])
+        check_prose(self.prose)
+        self.assertIn(f"\n{DISCOVER}\n{G1}\n", self.prose)
+        for item in (
+            "FROB-REF-790",
+            "FROB-REF-724",
+            "foundation/referee/compiled",
+            "--features referee",
+            "960 free steps",
+            "scripts/e2e/sim_run_referee_g1.sh",
+        ):
+            self.assertIn(item, self.prose)
+        print(f"workspace={len(members)} tracker=.beads/issues.jsonl CLI features={features}")
+
+    def test_bets_and_goals(self):
+        for key, path in (("bet", "crates/frob-conformance/registry/bets.toml"), ("goal", "registries/goals.toml")):
+            expected = [row["id"] for row in registry(path)[key]]
+            seen = re.findall(r"^\| `([^`]+)` \|", region(self.readme, key + "s"), re.MULTILINE)
+            self.assertCountEqual(expected, seen)
+            print(f"{key}s expected={len(expected)} observed={len(seen)}")
+
+    def test_gate_rows_and_home(self):
+        rows = [
+            [v.strip() for v in line.split("|")[1:-1]] for line in self.status.splitlines() if line.startswith("|")
+        ][2:]
+        self.assertCountEqual([g["id"] for g in self.gates], [r[0].removesuffix(" ✖") for r in rows])
+        table = {r[0].removesuffix(" ✖"): r for r in rows}
+        passed = missing = kills = 0
+        for gate in self.gates:
+            row = table[gate["id"]]
+            cells = gate_cells(gate)
+            if cells is None:
+                self.assertTrue(row[0].endswith(" ✖"), gate["id"])
+                kills += 1
+                continue
+            status, control = cells
+            self.assertEqual(status, row[3].split(":")[0], gate["id"])
+            self.assertEqual(control, row[5], gate["id"])
+            passed += status == "pass"
+            missing += not gate["controls"]
+        self.assertIn(f"Summary: {len(rows)} gates (", self.status)
+        self.assertIn(f", pass: {passed},", self.status)
+        self.assertIn(f"no registered control: {missing})", self.status)
+        check_home(self.home, passed)
+        print(
+            f"rows={len(rows)} kills={kills} controlled={len(rows) - kills - missing}/{len(rows) - kills} "
+            f"unregistered={missing} passed={passed} web={passed}"
+        )
+
+    def test_future_status(self):
+        future = {
+            "id": "future",
+            "kind": "admission",
+            "controls": ["a", "b"],
+            "part": [{"milestone": "M2", "status": "pass"}, {"milestone": "M1", "status": "not-run"}],
+        }
+        self.assertEqual(gate_cells(future), ("pass", "2 of 2 caught"))
+        future["part"].append({"milestone": "M2", "status": "fail", "controls_caught": 1})
+        self.assertEqual(gate_cells(future), ("fail", "1 of 2 caught"))
+        future["part"][-1]["status"] = "pass"
+        with self.assertRaises(ValueError):
+            gate_cells(future)
+        home = '<p class="pill">Building M0 · 1 gate passed</p><p>1 gate passed</p>'
+        check_home(home, 1)
+        with self.assertRaises(ValueError):
+            check_home(home.replace("1 gate", "0 gates", 1), 1)
+
+    def test_prose_controls(self):
+        for plant in (
+            "eighteen crates",
+            "18 workspace crates",
+            "The thirty-seven program bets below",
+            "Beads have not been created in the issue tracker",
+            "Every gate has a registered negative control",
+            "the strongest composed rival as denominator",
+            "0 of 577 gates passed",
+        ):
+            with self.subTest(plant=plant), self.assertRaises(ValueError):
+                check_prose(self.prose + "\n" + plant)
+        with self.assertRaises(ValueError):
+            check_prose(self.prose.replace("sum(capped X) / sum(capped A)", "sum(capped A) / sum(capped X)"))
+
+    def test_deadline_examples(self):
+        def show(times):
+            return ", ".join("timeout" if t is None else str(t) for t in times)
+
+        self.assertIn("Illustrative seconds, H = 100", self.prose)
+        for label, a, b, c, expected in (
+            ("Faster", [20], [40], [60], (40, 20)),
+            ("Equal time", [10], [10], [30], (10, 10)),
+            ("Censored", [10, 90], [50, None], [90, 80], (150, 100)),
+        ):
+            self.assertEqual(pooled(a, b, c, 100), expected)
+            x, y = expected
+            self.assertIn(f"| {label} | {show(a)} | {show(b)} | {show(c)} | {x} / {y} = {x / y:g} |", self.prose)
+        ratio = Fraction(*pooled([10, 90], [50, None], [90, 80], 100))
+        self.assertEqual(ratio, Fraction(3, 2))
+        self.assertNotIn(ratio, [Fraction(100, 150), Fraction(50, 10), (Fraction(50, 10) + Fraction(100, 90)) / 2])
+        self.assertEqual(pooled([10, 90], [50, 120], [100, 30], 100), (130, 100))
+        with self.assertRaises(ValueError):
+            pooled([10, 90], [50], [90, 80], 100)
+
+    def test_oracle_source(self):
+        oracle = registry("tests/fixtures/oracle/fsim/g1_fd_digest.toml")
+        stack = registry("franken-stack.lock")["foundation"]
+        self.assertEqual(oracle["pin"], next(p["git_rev"] for p in stack if p["id"] == "FD-FSIM"))
+        self.assertEqual(oracle["status"], "active")
+        self.assertEqual(oracle["payload"]["rollout_steps"], 960)
+        for field in ("fd_digest", "rollout_2s_digest"):
+            self.assertRegex(oracle["payload"][field], "^[0-9a-f]{64}$")
+
+
+def examples(binary, features):
+    """Exercise a specified central build in an empty ledger. No local or PATH fallback."""
+    binary = Path(binary).absolute()
+    scratch = os.getenv("BIG_SCRATCH") or tempfile.gettempdir()
+    store = Path(tempfile.mkdtemp(prefix="studio-g1-", dir=scratch)) / "store.db"
+    verify = unittest.TestCase()
+    with binary.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    print(f"binary={binary} sha256={digest} expected_features={features}")
+
+    def run(command, expected):
+        argv = command.split()
+        print(f"command={command} expected_exit={expected}", flush=True)
+        proc = subprocess.run(
+            [binary, *argv[1:]], env={"FROB_STORE": str(store)}, stdout=subprocess.PIPE, timeout=45, check=False
+        )
+        print(f"observed_exit={proc.returncode}", flush=True)
+        try:
+            doc = json.loads(proc.stdout)
+        except (ValueError, UnicodeDecodeError) as error:
+            raise ValueError(f"{command} did not return one JSON envelope: {error}") from error
+        print(json.dumps(doc, sort_keys=True), flush=True)
+        if proc.returncode == 2:
+            verify.assertEqual(doc["exit"], 2)
+            verify.assertTrue(doc["result"]["findings"])
+            verify.fail(f"{command} completed with findings, so oracle agreement is unverified")
+        verify.assertEqual(proc.returncode, expected)
+        verify.assertEqual(doc["exit"], expected)
+        verify.assertEqual(doc["schema"], "frob.envelope/1")
+        verify.assertEqual(doc["verb"], "capabilities" if command == DISCOVER else "sim.run")
+        verify.assertIs(doc["ok"], expected == 0)
+        return doc
+
+    rows = run(DISCOVER, 0)["result"]["capabilities"]
+    verify.assertCountEqual([v["name"] for v in registry("registries/verbs.toml")["verb"]], [v["verb"] for v in rows])
+    for row in rows:
+        verify.assertIsInstance(row["linked"], bool)
+        verify.assertEqual(row["status"], "partial" if row["linked"] else "not-in-build")
+    verify.assertTrue(next(v["linked"] for v in rows if v["verb"] == "sim.run"))
+    if features == "default":
+        refusal = run(G1, 5)["refusal"]
+        verify.assertEqual((refusal["code"], refusal["pointer"]), ("FROB-REF-790", "foundation/referee/compiled"))
+        verify.assertFalse(store.exists())
+        print("observed referee=disabled (FROB-REF-790)")
+    else:
+        oracle = registry("tests/fixtures/oracle/fsim/g1_fd_digest.toml")
+        pinned = oracle["payload"]
+        runs = []
+        for key in ("first-g1", "repeat-g1"):
+            doc = run(G1.replace("first-g1", key), 0)
+            evidence = doc["evidence"]
+            verify.assertEqual(
+                [evidence[k] for k in ("class", "tier", "reality", "seed")], ["Estimated", "referee", "no-claim", "0"]
+            )
+            result = doc["result"]
+            verify.assertEqual((result["steps"], result["outcome"], result["findings"]), (960, "completed", []))
+            verify.assertEqual((result["oracle_match"], result["rollout_match"]), ("equal", "equal"))
+            verify.assertEqual(result["oracle_pin"], oracle["pin"])
+            verify.assertEqual(result["oracle_fd_digest"], pinned["fd_digest"])
+            verify.assertEqual(result["t0"]["forward_dynamics_digest"], pinned["fd_digest"])
+            verify.assertEqual(result["oracle_rollout_digest"], pinned["rollout_2s_digest"])
+            verify.assertEqual(result["final_state_digest"], pinned["rollout_2s_digest"])
+            for flag in ("execution_authorized", "hardware_safety_signoff", "sim_to_real_certified"):
+                verify.assertIs(result[flag], False)
+            for field in ("run", "chunks", "trace"):
+                verify.assertTrue(result[field])
+            runs.append(result)
+        verify.assertIs(runs[1]["reproduced"], True)
+        verify.assertNotEqual(runs[0]["trace"], runs[1]["trace"])
+        for field in ("run", "chunks"):
+            verify.assertEqual(runs[0][field], runs[1][field])
+        print("observed referee=enabled evidence=Estimated reality=no-claim traces=2 oracle matches=2/2 per trace")
+    refusal = run(G1.replace("referee", "batch-cpu").replace("first-g1", "batch-g1"), 5)["refusal"]
+    verify.assertEqual((refusal["code"], refusal["pointer"]), ("FROB-REF-724", "/tier"))
+
+
+if __name__ == "__main__":
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=10).strip()
+    readme_digest = hashlib.sha256((ROOT / "README.md").read_bytes()).hexdigest()
+    print(f"checkout={revision} README.sha256={readme_digest}", flush=True)
+    if sys.argv[1:] == ["--first-run"]:
+        missing = False
+        for build, var in (("default", "FROB_DEFAULT_BIN"), ("referee", "FROB_REFEREE_BIN")):
+            path = os.getenv(var)
+            if not path or not Path(path).is_file() or not os.access(path, os.X_OK):
+                print(f"UNTESTED features={build} missing executable {var} commands={DISCOVER!r}, {G1!r}")
+                missing = True
+            else:
+                examples(path, build)
+        sys.exit(77 if missing else 0)
+    unittest.main(verbosity=2)

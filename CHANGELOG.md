@@ -1,7 +1,8 @@
 # Changelog
 
-This is a synthesized, agent-facing history of `franken_robotics`. No code is committed yet. Its history is
-its planning record: three plan editions, the multi-model research rounds that produced or reviewed them, and the
+**Historical snapshot of the planning phase.** For current implementation status, see the
+[README](README.md#honest-status). At the end of the window below, no code had been committed. This history covers
+three plan editions, the multi-model research rounds that produced or reviewed them, and the
 plan v1.0 that replaced one of them, written between 18:01 EST on 2026-11-21 and the first hour of 2026-11-22.
 
 Scope window: project inception (the owner prompt recorded at 2026-11-21 18:01 EST) through the README revision

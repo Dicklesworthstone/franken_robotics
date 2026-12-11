@@ -16,6 +16,13 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+FIRST_RUN="${SCRIPT_DIR}/tests/studio_first_run.py"
+# Standalone, build-free subsets. The verifier supplies both centrally built CLIs
+# via FROB_DEFAULT_BIN and FROB_REFEREE_BIN. A missing build exits 77.
+case "${1:-}" in
+  --offline-status) exec python3 -B "${FIRST_RUN}" ;;
+  --first-run) exec python3 -B "${FIRST_RUN}" --first-run ;;
+esac
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
@@ -97,8 +104,6 @@ def check_web_home(home_path: Path) -> None:
     ):
         if banned in low:
             sys.exit(f"banned ungrounded claim in web/src/home.ts: {banned}")
-    if "0 gates passed" not in low:
-        sys.exit("web/src/home.ts must accurately state `0 gates passed` matching registries/gates.toml")
 
 
 def stage_hand_edited_readme(dst: Path) -> None:
@@ -180,6 +185,14 @@ e2e_step "web_honesty" "Audit web/src/home.ts honesty claims and run web typeche
 e2e_cmd --name "check_web_home" -- \
   python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" check-web "${E2E_REPO_ROOT}/web/src/home.ts"
 e2e_assert_eq "check_web_home_exit" "${E2E_LAST_EXIT}" "0"
+
+e2e_step "first_run" "Compare README examples, generated rows and web pass counts with their sources"
+e2e_cmd --name first_run_offline -- python3 -B "${FIRST_RUN}"
+e2e_assert_eq first_run_offline_exit "${E2E_LAST_EXIT}" 0
+e2e_cmd --name first_run_examples --expect-exit 0,77 -- python3 -B "${FIRST_RUN}" --first-run
+if [ "${E2E_LAST_EXIT}" = 77 ]; then
+  e2e_skip "First-run CLI examples incomplete. See first_run_examples for each untested build."
+fi
 
 if [ -d "${E2E_REPO_ROOT}/web/node_modules" ] && command -v bun >/dev/null 2>&1; then
   e2e_cmd --name "web_bun_test" -- bash -c "cd '${E2E_REPO_ROOT}/web' && bun run test"

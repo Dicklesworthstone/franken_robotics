@@ -1388,14 +1388,19 @@ export class MealWorkcell {
       this.options.cadFleet.workContactReached(worker.id, this.at, openWidth);
     // Withdraw both pads before the first step raises the chassis. At the sink
     // the wrist also needs to clear the rim and faucet before backing up.
-    if (!opened || release.clearFinger) return true;
-    // A shoulder can stop an empty arm well before its pads reach the pickup.
-    // Back out at the accepted joint angles when every solid of the open robot
+    const unheldClear = Boolean(release.unheld &&
+      this.contacts.world.committedPose(release.object) &&
+      !this.contacts.world.gapsBetween({agent: worker.id}, {agent: release.object}, openWidth).length);
+    if ((!opened && (!unheldClear || release.unopposedPad)) || release.clearFinger) return true;
+    // A shoulder or an external obstacle can stop an empty arm well before its pads reach the pickup.
+    // Back out at the accepted joint angles when every solid of the unheld robot
     // is already clear of the registered vessel. The station stays reserved.
     if (release.blockedByOwnArm) {
       const world = this.contacts.world;
       if (!world.committedPose(release.object) ||
         world.gapsBetween({agent: worker.id}, {agent: release.object}, openWidth).length) return true;
+    } else if (unheldClear) {
+      // Every solid already clears the unheld vessel; step straight back out of the bay.
     } else if (paddle) {
       // The fingers already have their open working aperture. Unload the spring,
       // then back the chassis only after every solid clears both paddle and pipe.
@@ -2632,7 +2637,7 @@ export class MealWorkcell {
         unheld: true,
         blockedByOwnArm: Boolean(selfStop),
         unopposedPad,
-        waistPitch: selfStop ? this.options.cadFleet.saveWorkGrip(id)?.waistPitch : undefined,
+        waistPitch: this.options.cadFleet.saveWorkGrip(id)?.waistPitch,
         clearOfStation: clearOfPickupStation(this.contacts.world, resolved, station, fixtureBox,
           this.docks.get(id), operator, offset.length()),
         stance: [pose.x, pose.y],
@@ -2882,7 +2887,7 @@ export class MealWorkcell {
         const opening = releasing?.object === "produce" && releasing.clearFinger ? 0.036 :
           leavingPaddle || (releasing?.unheld && !releasing.unopposedPad) ? 0.048 : releasing?.job === "lemon-wash" && releasing.clearFinger
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
-        if (releasing?.blockedByOwnArm &&
+        if ((releasing?.blockedByOwnArm || releasing?.unopposedPad) &&
             this.contacts.world.gapsBetween({agent:r.id}, {agent:releasing.object}, opening).length) {
           if (releasing.unopposedPad) {
             // While the opposite jaw is in air, unload the pad along the steel
@@ -2898,7 +2903,7 @@ export class MealWorkcell {
             }
             const selfContacts = this.contacts.last?.agents.get(r.id)?.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
             cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds,
-              releasing.waistPitch, {precision: "approach", selfContacts});
+              releasing.waistPitch, {precision: touch ? "carry" : "approach", selfContacts});
             continue;
           }
           // Keep the actual thumb, fingers and wrist orientation while pulling the empty
@@ -3263,7 +3268,7 @@ export class MealWorkcell {
       else if (fixedControl) intent.set(worker, fixedControl);
     }
     for (const [id, release] of this.releasing) {
-      if (release.target && !release.unheld) {
+      if (release.target && (!release.unheld || (release.unopposedPad && !release.exit))) {
         // The same steel caddy now holds the squeezed dressing on the sink.
         const object = release.object === "side-lemons" && this.batch!.side.completed.has("lemon-wash")
           ? "side-dressing"

@@ -212,7 +212,7 @@ for (const [hz, obstructed] of [[30, false], [32, false], [30, true], [32, true]
               hipHits++;
             }
             if (b.lots["side-dressing"].holder === id &&
-              (c.b.fixture === "fx_sink_3comp_1" || c.b.fixture === "rinse-sprayer") &&
+              (c.b.fixture === "fx_sink_3comp_1" || c.b.fixture === "rinse-sprayer" || c.b.fixture === "rinse-supply") &&
               !c.compliant && c.gap_m < -1e-6) {
               sinkViolations++;
             }
@@ -290,12 +290,11 @@ test("a permanently obstructed Optimus at the sink fails closed and leaves the u
   const { b, cell, controller, props, cadFleet, contacts, id } = await setupDressingAssay({ withCrew: true });
   const caddy = props.cargo.get("side-dressing")!;
   const startBox = new Box3().setFromObject(caddy, true);
-  // Permanent rigid barrier on Optimus's west-side left-hand pickup approach (X = [1.97, 2.09],
-  // Y = [18.62, 18.74]), north of P50 chef-prep's torso (y <= 18.58) and west of the raised bail
-  // (grip.x = 2.138) so chef-prep's right-hand pickup from the east stays unobstructed.
-  const grip = props.cargoGripWorld("side-dressing", new Vector3(), "cook")!;
+  // Permanent rigid barrier on the east edge of the sink apron (X = [2.56, 2.64], Y = [18.50, 18.58],
+  // Z = [0.77, 0.91]), blocking Optimus's broader right-hand stance when leaning into dock [2.33, 18.22]
+  // while staying > 22 cm clear of P50 chef-prep's entire sink pickup and withdrawal envelope.
   contacts.world.addFixture("sink-optimus-guard", [{
-    shape: { kind: "box", c: [grip.x - 0.11, -grip.z - 0.12, grip.y + 0.04], half: [0.06, 0.06, 0.10] },
+    shape: { kind: "box", c: [2.60, 18.54, 0.84], half: [0.04, 0.04, 0.07] },
   }]);
 
   const dt = 1 / 30;
@@ -324,7 +323,7 @@ test("a permanently obstructed Optimus at the sink fails closed and leaves the u
     if (b.pickupHandoffs.some(h => h.job === "lemon-dressing" && h.worker === id)) {
       handoffRecorded = true;
     }
-    if (b.completed.has("lemon-dressing") && contacts.applianceDoors().combi === 0) break;
+    if (b.completed.has("lemon-dressing") && (contacts.applianceDoors().combi ?? 1) < 1e-3) break;
   }
 
   const diag = JSON.stringify({
@@ -340,6 +339,79 @@ test("a permanently obstructed Optimus at the sink fails closed and leaves the u
   expect(minRigidGapM, diag).toBeGreaterThanOrEqual(-1e-6);
   expect(robotHeld, diag).toBe(false);
   expect(handoffRecorded, diag).toBe(true);
+  expect(cookHeld, diag).toBe(true);
+  expect(b.completed.has("lemon-dressing"), diag).toBe(true);
+  expect(b.history.find(h => h.id === "lemon-dressing")?.worker, diag).toBe("chef-prep");
+  expect(cookSupportedCombi, diag).toBe(true);
+  expect(contacts.grasp.opposedPinch(id, "side-dressing", cadFleet)).toBe(false);
+  cell.dispose();
+}, 240_000);
+
+test("exhausted unilateral compliant pad travel on side-dressing fails closed and hands off to P50 chef-prep", async () => {
+  const { b, cell, controller, props, cadFleet, contacts, id } = await setupDressingAssay({ withCrew: true });
+  const grip = props.cargoGripWorld("side-dressing", new Vector3(), "cook")!;
+  // Command an offset unilateral approach (+20 mm up, +20 mm south -> 28.3 mm miss) until handoff
+  // so only left.hand.index.pip#2 loads compliantly (-2.00 mm) on raised bail #13 while thumb stays in air.
+  const unilateralTarget = grip.clone().add(new Vector3(0, 0.020, 0.020));
+  const dt = 1 / 30;
+  let packet = controller.snapshot();
+  let robotHeld = false, cookHeld = false, sawCompliantPadStop = false;
+  let cookSupportedCombi = false, minRigidGapM = Infinity;
+  const internals = cell as unknown as {
+    claimedTarget: Map<string, Vector3>;
+    handStages: Map<string, { step: number; closing?: boolean }>;
+  };
+
+  for (let tick = 0; tick < 30 * 180; tick++) {
+    if (!b.pickupHandoffs.length && b.assignments.get(id)?.id === "lemon-dressing") {
+      const stage = internals.handStages.get(id);
+      if (stage && stage.step >= 2) {
+        internals.claimedTarget.set(id, unilateralTarget.clone());
+        stage.closing = false;
+      }
+    }
+    cell.beforeStep(dt, packet);
+    packet = controller.step(dt, idleInput);
+    cell.afterStep(packet);
+    if (tick % 30 === 0) cell.advanceCooking();
+
+    const res = contacts.last?.agents.get(id);
+    if (res) {
+      for (const c of res.contacts) {
+        if (!c.compliant && c.gap_m < minRigidGapM) minRigidGapM = c.gap_m;
+      }
+      if (!b.pickupHandoffs.length && res.fraction < 0.02 &&
+        res.contacts.some(c => c.compliant && c.a.agent === id && c.b.fixture === "vessel:side-dressing") &&
+        !res.contacts.some(c => !c.compliant && c.a.agent === id)) {
+        sawCompliantPadStop = true;
+      }
+    }
+    const holder = b.lots["side-dressing"].holder;
+    if (holder === id) robotHeld = true;
+    if (holder === "chef-prep") {
+      cookHeld = true;
+      cookSupportedCombi ||= contacts.supportsPlacement("side-dressing", "chef-prep", stations.combi.fixture);
+    }
+    if (b.completed.has("lemon-dressing") && (contacts.applianceDoors().combi ?? 1) < 1e-3) break;
+  }
+
+  const diag = JSON.stringify({
+    robotHeld, cookHeld, sawCompliantPadStop, cookSupportedCombi,
+    minRigidGapM: +minRigidGapM.toFixed(6),
+    handoffs: b.pickupHandoffs,
+    owner: b.history.find(h => h.id === "lemon-dressing")?.worker,
+    completed: b.completed.has("lemon-dressing"),
+    lot: b.lots["side-dressing"],
+  });
+
+  expect(minRigidGapM, diag).toBeGreaterThanOrEqual(-1e-6);
+  expect(robotHeld, diag).toBe(false);
+  expect(sawCompliantPadStop, diag).toBe(true);
+  expect(b.pickupHandoffs, diag).toEqual([expect.objectContaining({
+    job: "lemon-dressing",
+    worker: id,
+    fixture: "pad:vessel:side-dressing",
+  })]);
   expect(cookHeld, diag).toBe(true);
   expect(b.completed.has("lemon-dressing"), diag).toBe(true);
   expect(b.history.find(h => h.id === "lemon-dressing")?.worker, diag).toBe("chef-prep");

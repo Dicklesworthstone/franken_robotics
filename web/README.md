@@ -112,6 +112,46 @@ Pass the same unsigned 32-bit `--seed` to `evaluate_camera_policy.mjs` or
 hash of the family definition. Seeded runs step FrankenSim synchronously on the page to keep camera
 timing reproducible. Omit the seed for the original patrol.
 
+To measure what changes when an obstacle appears, run the following from the repository root
+against the same trained kitchen. Use a new filename for each run.
+
+```sh
+node tools/kitchen_demo/capture_hazard_twins.mjs \
+  --url 'http://127.0.0.1:18795/kitchen/' --out twins.jsonl \
+  --robot optimus --seeds 0,1,3,7,8 --toggle-tick 16
+```
+
+For each seed the recorder reuses one clean patrol as the reference for the rack and the seeded
+door. Use `--hazards speedrack_aisle,door,wet_floor` to include the contact-friction experiment.
+The switch follows the exposure at the chosen tick. At tick 16 this leaves five identical input
+frames, including tick zero. Each arm runs the trained checkpoint and applies its own prediction.
+The recorder checks the images sent to the worker against the recorded bytes and rejects changes
+to the physical or camera history through the switch.
+
+Two adjacent `eye-trajectory.v1` lines share a `pair_id`. Keep a seed together when splitting the
+dataset. The origin's active hazards appear in `source.patrol_world`. The `counterfactual` object
+records the switch, the first differing RGB tick (null if none), both risks, the selected 64-point
+predictions in each robot's own frame and the hazard-minus-clean differences. The executed future
+covers one second. Clearance and projected time to collision use floor footprints. A null TTC
+means no projected intersection in 6.4 seconds, so the difference is null if either estimate is
+absent. Collision counts use the simulator's 20 N non-self contact threshold at outer physics
+ticks. These labels stay out of the model inputs. A risk change alone does not establish that
+the controller improved.
+
+Run `node tools/kitchen_demo/capture_hazard_twins.mjs --analyze twins.jsonl` to recheck
+the recorded images and read the executed motion beside each prediction difference.
+For the default switch the post-intervention metrics cover ticks 17–92. The analysis also
+splits this into ticks 17–60 before prediction and 61–92 with the first prediction available.
+The 6.4 s TTC projection extends past the one second of observed response. The articulated
+world inserts the rack destination box or swept door box as soon as the hazard is activated.
+Clearance and projected TTC use these boxes while the visible rack or door is still moving.
+The scene checks contacts with moving meshes separately. The bumper field identifies
+whether contact detection used an outer tick sample or the peak over substeps.
+`model_samples` counts future camera samples using prediction 16 in the clean and hazard
+runs respectively, out of eight each. The final offset measures the difference between
+displacements in the two local body frames over one second. The obstacle can also affect
+the safety controller, so this is a paired scene experiment, not a model ablation.
+
 To save a training example, record the selected robot's eye and its subsequent executed motion. The recorder writes 16 RGB exposures at 8 Hz with a future trajectory in the chassis frame of the final exposure. Forward displacement, lateral displacement and yaw are independent labels. The default future horizon is one second. This example requests two seconds.
 
 ```sh

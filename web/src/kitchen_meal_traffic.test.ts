@@ -9,7 +9,7 @@ import {kitchenRobotBody} from './kitchen/contact_footprints';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {KitchenStaffCrew, parseStaffManifest, type StaffFrame, type StaffMotionProposal, type StaffPreset, type StaffRigManifest} from './kitchen/kitchen_staff';
 import {CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy} from './kitchen/lie_fleet';
-import {visibleSolids} from './kitchen/meal_contacts';
+import {fittedStaffRetreatClear, visibleSolids} from './kitchen/meal_contacts';
 import {MealProps} from './kitchen/meal_props';
 import {KitchenWalkMap} from './kitchen/meal_navigation';
 import {KitchenMealService, mealStations, minestroneIngredients, type FloorPoint} from './kitchen/meal_service';
@@ -1587,5 +1587,165 @@ describe('meal traffic decisions with a robot', () => {
     const fourCmShort: FloorPoint = [target[0] - (dx / dist) * 0.04, target[1] - (dy / dist) * 0.04];
     traffic.observe(0.2, [cookAgent(fourCmShort), robAgent(robAt)], new Map());
     expect(traffic.waitingForSeparation('optimus-01')).toBe(false);
+  });
+
+  test('empty pasta pickup Optimus steps back from range-knob-pinned P95 cook and P95 escapes via 3D-admitted braced retreat (5gpop)', async () => {
+    const dir = new URL('../static/kitchen/', import.meta.url), loader = new GLTFLoader();
+    const load = async (name: string) => (await loader.parseAsync(await Bun.file(new URL(name, dir)).arrayBuffer(), '')).scene;
+    const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
+    const {installEquipmentContacts} = await import(new URL('equipment.mjs', dir).href);
+    const fitted = glbScene.clone(true);
+    installEquipmentContacts(fitted, manifest, await load('fixtures/equipment_contacts.glb'));
+
+    const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs ?? room.static_aabbs, 0.30, 1.85);
+    // Exact 5gpop witness coordinates from pasta-traffic-contact.json.
+    const cookPose = {x: 14.02564167532601, y: 8.675720562978686, yaw: 0.4770861106418078};
+    const knobNormal: FloorPoint = [0.3368962691541778, -0.941348303200108];
+    const robAt: FloorPoint = [13.50, 8.40];
+    const robYaw = 0.56;
+    const pastaGoal: FloorPoint = [13.885539443026424, 8.633000000100596];
+    const cookGoal: FloorPoint = [13.375999999826275, 7.8030000002051025];
+    const thumbAway: FloorPoint = [-0.768609584513248, -0.5008234222256347];
+
+    // Part 1: Empty crossing Optimus in queue or unbraced yield for a fixture-pinned P95 cook
+    // must immediately take a facing-held step-back instead of alternating queue/yield forever.
+    for (const startState of ['queue', 'yield'] as const) {
+      const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+      const crew = new KitchenStaffCrew(rigs);
+      crew.dispatch({staff_id: 'chef-line', seq: 1, preset: 'p95', at: cookPose, goal: cookPose, activity: 'walk'});
+      const cookAgent = staffTrafficAgent(crew.frames()[0]!, 'crossing');
+      const optAgent = robotAgent('optimus-01', 'optimus', robAt[0], robAt[1], robYaw, 'crossing');
+      traffic.observe(0, [cookAgent, optAgent]);
+      traffic.plan('chef-line', cookAgent.position, cookGoal);
+      traffic.plan('optimus-01', optAgent.position, pastaGoal);
+
+      const tCook = (traffic as any).tracks.get('chef-line');
+      const tOpt = (traffic as any).tracks.get('optimus-01');
+      tCook.plan = {...tCook.plan, state: 'go', waitFor: null, route: [cookGoal], facing: undefined};
+      tOpt.plan = {...tOpt.plan, state: startState, waitFor: 'chef-line', route: [pastaGoal], facing: undefined};
+
+      // Negative control: when Optimus is not in physical contact (fraction=1), it takes ordinary yield/detour without a spurious step-back.
+      const unpinned = new Map<string, TrafficBlocker>([
+        ['chef-line', {fraction: 1, agents: [], away: {}}],
+        ['optimus-01', {fraction: 1, agents: [], away: {}}],
+      ]);
+      traffic.observe(0.16, [cookAgent, optAgent], unpinned);
+      expect(traffic.current('optimus-01')!.reason).not.toBe('step back from chef-line');
+
+      // Re-arm the exact state and pin chef-line against fx_range_6b_1_burner_knobs (fraction=0).
+      tCook.plan = {...tCook.plan, state: 'go', waitFor: null, route: [cookGoal], facing: undefined};
+      tOpt.plan = {...tOpt.plan, state: startState, waitFor: 'chef-line', route: [pastaGoal], facing: undefined};
+      const bothPinned = new Map<string, TrafficBlocker>([
+        ['chef-line', {fraction: 0, agents: [], bodyFixture: {id: 'fx_range_6b_1', away: knobNormal, arm: 'R'}}],
+        ['optimus-01', {fraction: 0, agents: ['chef-line'], away: {'chef-line': thumbAway}}],
+      ]);
+      traffic.observe(0.16, [cookAgent, optAgent], bothPinned);
+      const stepPlan = traffic.current('optimus-01')!;
+      expect(stepPlan.state).toBe('yield');
+      expect(stepPlan.waitFor).toBe('chef-line');
+      expect(stepPlan.facing).toBe(robYaw);
+      expect(stepPlan.reason).toBe('step back from chef-line');
+      expect(stepPlan.route).toHaveLength(1);
+      const stepDx = stepPlan.route[0]![0] - robAt[0], stepDy = stepPlan.route[0]![1] - robAt[1];
+      expect(stepDx * thumbAway[0] + stepDy * thumbAway[1]).toBeGreaterThan(0.1);
+    }
+
+    // Part 2: Real 3D GLB + fittedStaffRetreatClear for P95 pinned against fx_range_6b_1_burner_knobs
+    // whose local normal points into the range/southwest Optimus: P95 escapes via 3D-admitted braced step at 30 & 32 Hz.
+    for (const hz of [30, 32] as const) {
+      const dt = 1 / hz;
+      const world = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
+      world.addFixturesFromGltf(fitted);
+      const crew = new KitchenStaffCrew(rigs);
+      crew.dispatch({staff_id: 'chef-line', seq: 1, preset: 'p95', at: cookPose, goal: cookPose, activity: 'walk'});
+      const initProp = crew.propose(dt)[0]!;
+      const def = staffAgentDef('chef-line', initProp.volumes_from);
+      def.links = def.links.filter(l => l.id !== 'hand_R' && l.id !== 'hand_L');
+      for (const bone of handModel('p95').bones) def.links.push({id: bone.name, shapes: [{kind: 'hull', points: bone.vertices}]});
+      world.registerAgent(def);
+      const seedProp = staffProposal({
+        staff_id: 'chef-line',
+        from: initProp.from,
+        to: initProp.from,
+        volumes_from: initProp.volumes_from,
+        volumes_to: initProp.volumes_from,
+      });
+      if (initProp.hands) for (const [k, v] of Object.entries(initProp.hands.from)) seedProp.links[k] = {from: v, to: v};
+      expect(world.resolve([seedProp]).agents.get('chef-line')!.fraction).toBe(1);
+      crew.commitFraction('chef-line', 1);
+
+      const cookAgent = staffTrafficAgent(crew.frames()[0]!, 'crossing');
+      const optAgent = robotAgent('optimus-01', 'optimus', robAt[0], robAt[1], robYaw, 'crossing');
+      const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m, {
+        admitStaffRetreat: (cookId, _peerId, goal, facing, braceArm) =>
+          fittedStaffRetreatClear(world, crew, cookId, goal, facing, dt, undefined, braceArm),
+      });
+      traffic.observe(0, [cookAgent, optAgent]);
+      traffic.plan('chef-line', cookAgent.position, cookGoal);
+      const knobPin = new Map<string, TrafficBlocker>([
+        ['chef-line', {fraction: 0, agents: [], bodyFixture: {id: 'fx_range_6b_1', away: knobNormal, arm: 'R'}}],
+      ]);
+      for (let t = 0; t < TRAFFIC_STALL_S + 0.4; t += 0.2) traffic.observe(0.2, [cookAgent, optAgent], knobPin);
+      const escape = traffic.current('chef-line')!;
+      expect(escape.state).toBe('yield');
+      expect(escape.waitFor).toBe('fx_range_6b_1');
+      expect(escape.facing).toBe(cookPose.yaw);
+      expect(escape.braceArm).toBe('R');
+      expect(escape.route).toHaveLength(1);
+      const escapeGoal = escape.route[0]!;
+
+      // Physically execute the admitted retreat step in the real 3D SpatialContactWorld.
+      crew.dispatch({
+        staff_id: 'chef-line',
+        seq: 2,
+        goal: {x: escapeGoal[0], y: escapeGoal[1], yaw: cookPose.yaw},
+        via: [],
+        activity: 'walk',
+        walk_facing_rad: cookPose.yaw,
+      });
+      let movedM = 0;
+      for (let tick = 0; tick < Math.ceil(2.5 * hz); tick++) {
+        crew.propose(dt);
+        const step = crew.steadyFreeArm('chef-line', 'R');
+        const pr = staffProposal(step);
+        if (step.hands) for (const [k, v] of Object.entries(step.hands.to)) pr.links[k] = {from: step.hands.from[k]!, to: v};
+        const res = world.resolve([pr]).agents.get('chef-line')!;
+        expect(res.fraction).toBe(1);
+        expect(res.contacts).toHaveLength(0);
+        crew.commitFraction('chef-line', res.fraction);
+        const fr = crew.frames()[0]!;
+        expect(fr.audit.rom_violations).toEqual([]);
+        expect(fr.audit.com_inside_support).toBe(true);
+        movedM = Math.hypot(fr.root.x - cookPose.x, fr.root.y - cookPose.y);
+        if (Math.hypot(fr.root.x - escapeGoal[0], fr.root.y - escapeGoal[1]) <= 0.06) break;
+      }
+      expect(movedM).toBeGreaterThan(0.15);
+
+      // Obstructed 3D negative control: boxing the aisle around chef-line causes admitStaffRetreat to refuse every step.
+      const boxedWorld = new SpatialContactWorld({skin_m: 0.0015, slideIterations: 0});
+      boxedWorld.addFixturesFromGltf(fitted);
+      boxedWorld.addFixture('test-aisle-cage', [
+        {shape: {kind: 'box', c: [cookPose.x - 0.32, cookPose.y, 1.0], half: [0.05, 0.9, 0.9]}},
+        {shape: {kind: 'box', c: [cookPose.x, cookPose.y + 0.34, 1.0], half: [0.4, 0.05, 0.9]}},
+        {shape: {kind: 'box', c: [cookPose.x, cookPose.y - 0.34, 1.0], half: [0.4, 0.05, 0.9]}},
+      ]);
+      const boxedCrew = new KitchenStaffCrew(rigs);
+      boxedCrew.dispatch({staff_id: 'chef-line', seq: 1, preset: 'p95', at: cookPose, goal: cookPose, activity: 'walk'});
+      const bp = boxedCrew.propose(dt)[0]!;
+      boxedWorld.registerAgent(def);
+      const bSeed = staffProposal({staff_id: 'chef-line', from: bp.from, to: bp.from, volumes_from: bp.volumes_from, volumes_to: bp.volumes_from});
+      if (bp.hands) for (const [k, v] of Object.entries(bp.hands.from)) bSeed.links[k] = {from: v, to: v};
+      boxedWorld.resolve([bSeed]);
+      boxedCrew.commitFraction('chef-line', 1);
+      const boxedTraffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m, {
+        admitStaffRetreat: (cookId, _peerId, goal, facing, braceArm) =>
+          fittedStaffRetreatClear(boxedWorld, boxedCrew, cookId, goal, facing, dt, undefined, braceArm),
+      });
+      const bAgent = staffTrafficAgent(boxedCrew.frames()[0]!, 'crossing');
+      boxedTraffic.observe(0, [bAgent, optAgent]);
+      boxedTraffic.plan('chef-line', bAgent.position, cookGoal);
+      for (let t = 0; t < TRAFFIC_STALL_S + 0.4; t += 0.2) boxedTraffic.observe(0.2, [bAgent, optAgent], knobPin);
+      expect(boxedTraffic.current('chef-line')!.waitFor).not.toBe('fx_range_6b_1');
+    }
   });
 });

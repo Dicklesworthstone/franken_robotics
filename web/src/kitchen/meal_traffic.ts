@@ -741,18 +741,19 @@ export class MealTraffic {
       }
       const state = t.plan.state;
       const parked = state === "hold" || state === "blocked" || ((state === "yield" || state === "make-way" || state === "queue") && this.arrived(t));
-      // Parked agents, and anyone queueing, look again every RECHECK_S whether they may go.
-      if ((parked || state === "queue") && this.time - t.checked >= RECHECK_S) {
+      // Parked agents, and anyone queueing (unless physically pinned against a peer), look again every RECHECK_S whether they may go.
+      const pinnedQueue = state === "queue" && Boolean(blocked && blocked.fraction < 0.02 && blocked.agents.length);
+      if ((parked || (state === "queue" && !pinnedQueue)) && this.time - t.checked >= RECHECK_S) {
         t.checked = this.time;
         this.release(t);
       }
       if (parked || this.arrived(t) || !this.moving(t)) continue;
       if (this.time - t.progressAt > TRAFFIC_STALL_S) {
-        this.stalled(t, blocked, handled);
+        this.stalled(t, blocked, handled, blockers);
         continue;
       }
       const other = this.conflict(t, blocked);
-      if (other) this.resolve(t, other, handled, blocked);
+      if (other) this.resolve(t, other, handled, blocked, blockers);
     }
   }
 
@@ -889,18 +890,26 @@ export class MealTraffic {
     return best;
   }
 
-  private resolve(t: Track, other: Track, handled: Set<string>, blocked: TrafficBlocker | undefined) {
+  private resolve(
+    t: Track,
+    other: Track,
+    handled: Set<string>,
+    blocked: TrafficBlocker | undefined,
+    blockers: ReadonlyMap<string, TrafficBlocker>,
+  ) {
     // Already decided for this frame: look again next frame.
     if (handled.has(other.agent.id)) return;
     handled.add(t.agent.id);
     const pinned = Boolean(blocked && blocked.fraction < 0.98 && blocked.agents.includes(other.agent.id));
+    const otherBlocked = blockers.get(other.agent.id);
+    const otherPinned = Boolean(otherBlocked && otherBlocked.fraction < 0.02);
     if (this.givingWayTo(t, other)) {
-      // Giving way round it, but pressed into it where it now stands (it stopped for us): a short step straight out
+      // Giving way round it, but pressed into it where it now stands (it stopped or is pinned): a short step straight out
       // of contact along the measured normal, holding the facing (a turn would sweep it), then on once it has gone.
       // (svc-mech-50: Optimus's detour, planned while chef-prep walked towards it, ran its hip into the chef's hand.)
       const away = blocked?.away?.[other.agent.id];
       const into = Boolean(away && this.headsInto(t, away));
-      if (pinned && away && !this.moving(other) &&
+      if (pinned && away && (!this.moving(other) || otherPinned) &&
           (into || (t.agent.kind === "robot" && t.plan!.facing === undefined))) {
         const back = this.stepBack(t, other, away, true);
         const facing = back ? this.holdStepFacing(t, back, away) : undefined;
@@ -913,10 +922,24 @@ export class MealTraffic {
     if (this.givingWayTo(other, t)) {
       // Wait while it steps aside. Parked short of our way: around it (it is firm now), else back out of contact.
       if (this.moving(other)) {
+        const otherAway = otherBlocked && otherBlocked.fraction < 0.98 && otherBlocked.agents.includes(t.agent.id)
+          ? otherBlocked.away?.[t.agent.id]
+          : undefined;
+        if (otherAway && other.agent.kind === "robot" && other.plan!.facing === undefined) {
+          const back = this.stepBack(other, t, otherAway, true);
+          const facing = back ? this.holdStepFacing(other, back, otherAway) : undefined;
+          if (back && facing !== undefined) {
+            handled.add(other.agent.id);
+            this.setPlan(other, "yield", back, t.agent.id, `step back from ${t.agent.id}`, facing);
+          }
+        }
+        // Do not interrupt an active facing-held fixture step-off while a peer yields.
+        if (!pinned && t.plan?.facing !== undefined && t.plan.waitFor?.startsWith("fx_")) return;
         this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} giving way`,
           other.plan?.facing !== undefined && t.agent.kind === "robot" ? t.agent.yaw : undefined);
         return;
       }
+      if (!pinned && t.plan?.facing !== undefined && t.plan.waitFor?.startsWith("fx_")) return;
       if (!pinned && this.replan(t, `around ${other.agent.id}`, false)) return;
       const away = blocked?.away?.[other.agent.id];
       const back = pinned ? this.stepBack(t, other, away, Boolean(away)) : null;
@@ -925,7 +948,7 @@ export class MealTraffic {
       else this.setPlan(t, "hold", [t.agent.position], other.agent.id, `waiting on ${other.agent.id}`);
       return;
     }
-    if (!this.moving(other)) {
+    if (!this.moving(other) || (pinned && otherPinned)) {
       if (this.givingWay(t)) {
         const away = blocked?.away?.[other.agent.id];
         if (pinned && away) {
@@ -953,6 +976,15 @@ export class MealTraffic {
         return;
       }
       if (t.plan!.state === "queue") {
+        if (pinned) {
+          const away = blocked?.away?.[other.agent.id];
+          const back = this.stepBack(t, other, away, Boolean(away));
+          if (back) {
+            this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`,
+              this.holdStepFacing(t, back, away));
+            return;
+          }
+        }
         this.replan(t, `around ${other.agent.id}`);
         return;
       }
@@ -1016,13 +1048,30 @@ export class MealTraffic {
     }
     const [winner, loser] = this.outranks(t, other) ? [t, other] : [other, t];
     handled.add(other.agent.id);
+    const loserBlocked = blockers.get(loser.agent.id);
+    const loserAway = loserBlocked && loserBlocked.fraction < 0.98 && loserBlocked.agents.includes(winner.agent.id)
+      ? loserBlocked.away?.[winner.agent.id]
+      : undefined;
+    if (loserAway && (loser.plan?.facing === undefined || !this.givingWayTo(loser, winner))) {
+      const back = this.stepBack(loser, winner, loserAway, true);
+      const facing = back ? this.holdStepFacing(loser, back, loserAway) : undefined;
+      if (back && facing !== undefined) {
+        this.setPlan(loser, "yield", back, winner.agent.id, `step back from ${winner.agent.id}`, facing);
+        return;
+      }
+    }
     if (this.giveWay(loser, winner, "yield", `oncoming ${winner.agent.id}`)) return;
     if (this.giveWay(winner, loser, "yield", `${loser.agent.id} has no way out`)) return;
     this.setPlan(t, "blocked", [t.agent.position], other.agent.id, `no way past ${other.agent.id}`);
     this.setPlan(other, "blocked", [other.agent.position], t.agent.id, `no way past ${t.agent.id}`);
   }
 
-  private stalled(t: Track, blocked: TrafficBlocker | undefined, handled: Set<string>) {
+  private stalled(
+    t: Track,
+    blocked: TrafficBlocker | undefined,
+    handled: Set<string>,
+    blockers: ReadonlyMap<string, TrafficBlocker>,
+  ) {
     t.progressAt = this.time;
     t.progressLeft = pathLength(this.ahead(t));
     const by = blocked?.agents.map(id => this.tracks.get(id)).find((o): o is Track => Boolean(o));
@@ -1077,7 +1126,7 @@ export class MealTraffic {
           return;
         }
       }
-      this.resolve(t, by, handled, blocked);
+      this.resolve(t, by, handled, blocked, blockers);
       return;
     }
     if (this.givingWay(t)) {
@@ -1103,21 +1152,59 @@ export class MealTraffic {
     const from = t.agent.position, hard = this.zonesFor(t).concat(this.yieldZones());
     const extent = Math.min(BACKSTEP_M, turnRadius(t.agent)), normal = Math.atan2(wall.away[1], wall.away[0]);
     const fromInsideMargin = t.agent.kind === "person" && !this.walk.clear(from, from);
+    const admit = t.agent.kind === "person" ? this.options.admitStaffRetreat : undefined;
+    const clearanceOf = (p: FloorPoint) => {
+      let best = Infinity;
+      for (const pt of this.movedFootprint(t, p)) best = Math.min(best, minClearance(pt, hard, 0));
+      return best;
+    };
+    const startClearance = clearanceOf(from);
+    const tryCandidate = (dx: number, dy: number, distance: number, allowOpeningPeer: boolean) => {
+      const q: FloorPoint = [from[0] + dx * distance, from[1] + dy * distance];
+      const arrivedFloor: FloorPoint = [q[0] - dx * SEPARATION_DOCK_M, q[1] - dy * SEPARATION_DOCK_M];
+      const floorClear = this.walk.clear(from, q) ||
+        (fromInsideMargin && this.walk.clear(q, q) && this.walk.clear(arrivedFloor, q) &&
+          this.walk.clear(from, q, {halfX: 0.05, halfY: 0.05}));
+      if (!floorClear) return false;
+      const peerClear = this.footprintClear(t, q, hard) ||
+        (allowOpeningPeer && startClearance < 0 && clearanceOf(q) >= startClearance + 0.02);
+      if (!peerClear) return false;
+      if (admit && !admit(t.agent.id, wall.id, q, t.agent.yaw, wall.arm)) return false;
+      this.setPlan(t, "yield", [q], wall.id, reason, t.agent.yaw, wall.arm);
+      return true;
+    };
+    const normalAngles = [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3, 5 * Math.PI / 12, -5 * Math.PI / 12];
+    const wideAngles = [Math.PI / 2, -Math.PI / 2, 2 * Math.PI / 3, -2 * Math.PI / 3, 5 * Math.PI / 6, -5 * Math.PI / 6, Math.PI];
     // The normal opens the gap fastest. If a neighbor occupies that floor,
     // try oblique steps that still open the gap while holding the current facing.
-    for (const angle of [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3, 5 * Math.PI / 12, -5 * Math.PI / 12]) {
+    for (const angle of normalAngles) {
       const dx = Math.cos(normal + angle), dy = Math.sin(normal + angle);
       for (const scale of [1, .75, .5, .35, .25]) {
         const distance = extent * scale;
         if (distance * Math.cos(angle) < 2 * SEPARATION_DOCK_M) break;
-        const q: FloorPoint = [from[0] + dx * distance, from[1] + dy * distance];
-        const arrivedFloor: FloorPoint = [q[0] - dx * SEPARATION_DOCK_M, q[1] - dy * SEPARATION_DOCK_M];
-        const floorClear = this.walk.clear(from, q) ||
-          (fromInsideMargin && this.walk.clear(q, q) && this.walk.clear(arrivedFloor, q) &&
-            this.walk.clear(from, q, {halfX: 0.05, halfY: 0.05}));
-        if (!floorClear || !this.footprintClear(t, q, hard)) continue;
-        this.setPlan(t, "yield", [q], wall.id, reason, t.agent.yaw, wall.arm);
-        return true;
+        if (tryCandidate(dx, dy, distance, false)) return true;
+      }
+    }
+    // A protruding knob or corner can report a tangential normal pointing into the fixture
+    // or an adjacent peer. When the 3D swept retreat verifies clearance, allow wider escape directions.
+    if (admit) {
+      for (const angle of wideAngles) {
+        const dx = Math.cos(normal + angle), dy = Math.sin(normal + angle);
+        for (const scale of [1, .75, .5, .35, .25]) {
+          const distance = extent * scale;
+          if (distance < 2 * SEPARATION_DOCK_M) break;
+          if (tryCandidate(dx, dy, distance, false)) return true;
+        }
+      }
+      if (startClearance < 0) {
+        for (const angle of [...normalAngles, ...wideAngles]) {
+          const dx = Math.cos(normal + angle), dy = Math.sin(normal + angle);
+          for (const scale of [1, .75, .5, .35, .25]) {
+            const distance = extent * scale;
+            if (distance < 2 * SEPARATION_DOCK_M) break;
+            if (tryCandidate(dx, dy, distance, true)) return true;
+          }
+        }
       }
     }
     return false;

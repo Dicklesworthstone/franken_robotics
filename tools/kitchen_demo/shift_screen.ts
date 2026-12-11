@@ -25,7 +25,7 @@ import { summarizeShift } from "../../web/src/kitchen/shift_report";
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    out: { type: "string" }, runs: { type: "string" }, kind: { type: "string" },
+    out: { type: "string" }, runs: { type: "string" }, kind: { type: "string" }, "bands-out": { type: "string" },
     r: { type: "string", default: "6" }, levels: { type: "string", default: "4" }, seed: { type: "string", default: "1" },
     n: { type: "string", default: "10" }, top: { type: "string" },
     mode: { type: "string", default: "hybrid" }, mixed: { type: "string", default: "hybrid" }, control: { type: "string", default: "human" },
@@ -164,6 +164,26 @@ if (positionals[0] === "morris" && values.out) {
       bands.breakEven = be;
       md.push(`| break-even % | pair | ${be.p10.toFixed(3)} | ${be.p50.toFixed(3)} | ${be.p90.toFixed(3)} | ${be.n} | ${be.relativeWidth.toFixed(3)} | ${bandNeedsRange(be, [0]) ? "yes" : ""} |`, "");
       json.bands = bands;
+      // The bands the meal panel shows as ranges (web/src/kitchen/shift_bands.json): those crossing a decision
+      // boundary (zero break-even; the other crew's median for a crew output) or wider than 20 % of their median.
+      if (values["bands-out"]) {
+        const shown: Record<string, unknown>[] = [];
+        const metricOf: Partial<Record<keyof Out, string>> = { durationS: "duration", cookWorkS: "cookWork", staffedCookS: "staffedCook" };
+        for (const [key, metric] of Object.entries(metricOf) as [keyof Out, string][]) for (const crew of ["mixed", "control"] as const) {
+          const b = bands[`${crew}:${key}`] as ReturnType<typeof band>, other = bands[`${crew === "mixed" ? "control" : "mixed"}:${key}`] as ReturnType<typeof band>;
+          if (bandNeedsRange(b, [other.p50])) {
+            shown.push({ menu: plan.menu, mixed: plan.mixed, control: plan.control, metric, crew, p10: b.p10, p50: b.p50, p90: b.p90, n: b.n,
+              ...(b.p10 < other.p50 && other.p50 < b.p90 ? { boundary: other.p50 } : {}) });
+          }
+        }
+        if (bandNeedsRange(be, [0])) {
+          shown.push({ menu: plan.menu, mixed: plan.mixed, control: plan.control, metric: "breakEven", crew: "pair", p10: be.p10, p50: be.p50,
+            p90: be.p90, n: be.n, ...(be.p10 < 0 && 0 < be.p90 ? { boundary: 0 } : {}) });
+        }
+        writeFileSync(values["bands-out"], JSON.stringify({ schema: "frob.shift-bands/1",
+          source: `tools/kitchen_demo/shift_screen.ts ensemble over ${plan.top?.join(", ")}, ${be.n} seeded pairs`, bands: shown }, null, 1) + "\n");
+        md.push(`${shown.length} band(s) written for the meal panel to ${values["bands-out"]}.`, "");
+      }
     }
     if (plan.kind === "curve") {
       const points = rows.map((r) => ({ x: Number(/labour([0-9.]+)/.exec(r.stem)![1]), y: r.breakEven }));

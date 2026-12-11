@@ -12,6 +12,7 @@ import {
 import type { GraspOverlap } from "./meal_grasp_contacts";
 import type { MealWorkcell } from "./meal_workcell";
 import type { SoupAdditionReceipt } from "./meal_soup_additions";
+import shiftBands from "./shift_bands.json";
 
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
 type RecipeRun = Pick<KitchenMealService, "menu" | "mode" | "startAt" | "history">;
@@ -25,6 +26,32 @@ function cookOnlyLabel(mode: MealCrew) {
   if (hasPrepHandoff(mode)) return "Cooks with prep handoff";
   return mealCrews[mode].cooks === 1 ? "One cook" : "Cooks only";
 }
+
+/** A measured p10-p90 band of one completed-shift output over seeded headless shifts (`shift_bands.json`, written by
+ * tools/kitchen_demo/shift_screen.ts from an ensemble): only bands that cross a decision boundary or span more than
+ * 20 % of their median are kept, and the panel shows those outputs as ranges. */
+export interface MeasuredBand {
+  menu: string;
+  mixed: string;
+  control: string;
+  metric: "duration" | "cookWork" | "staffedCook" | "breakEven";
+  crew: "mixed" | "control" | "pair";
+  p10: number;
+  p50: number;
+  p90: number;
+  n: number;
+  /** The decision boundary the band crosses, when that is why it is kept (0 for the break-even; the other crew's
+   * median for a crew output). */
+  boundary?: number;
+}
+
+export function measuredBand(bands: readonly MeasuredBand[], menu: string, mixed: string, control: string,
+  metric: MeasuredBand["metric"], crew: MeasuredBand["crew"]): MeasuredBand | undefined {
+  return bands.find((b) => b.menu === menu && b.mixed === mixed && b.control === control && b.metric === metric && b.crew === crew);
+}
+
+/** A share in percent with enough places to tell small values apart. */
+const percent = (x: number) => (Math.abs(x) < 1 ? x.toFixed(2) : x.toFixed(1));
 
 export class CrewJobComparison {
   // Keep only the latest raw history for each menu and crew. History grows by one entry per recipe job.
@@ -44,6 +71,11 @@ export class CrewJobComparison {
     }
     if (batch.mode === "hybrid" || batch.mode === "optimus-dog") this.lastMixed.set(batch.menu, batch.mode);
     return this.lastMixed.get(batch.menu) ?? "hybrid";
+  }
+
+  /** The mixed crew and the cooks-only crew a completed-shift pair compares. */
+  crews(batch: Pick<RecipeRun, "mode" | "menu">) {
+    return { mixed: this.mixedCrew(batch), control: cookOnlyCrew(batch.mode) };
   }
 
   mixedLabel(batch: Pick<RecipeRun, "mode" | "menu">) {
@@ -396,13 +428,24 @@ export class ServicePanel {
     const shifts = this.rawCrew.completedShifts(batch);
     if (shifts) {
       const { mixed, cooksOnly } = shifts;
-      const baseline = cookOnlyLabel(batch.mode);
-      const times = (mixedS: number, cooksOnlyS: number) => `${this.rawCrew.mixedLabel(batch)} ${elapsed(mixedS)} · ${baseline} ${elapsed(cooksOnlyS)}`;
-      metric("Completed shift duration", times(mixed.elapsedS, cooksOnly.elapsedS));
-      metric("Cook time on assigned jobs", times(mixed.humanWorkS, cooksOnly.humanWorkS));
-      metric("Staffed cook time", times(mixed.humanOnShiftS, cooksOnly.humanOnShiftS));
-      const paidSaved = cooksOnly.humanOnShiftS - mixed.humanOnShiftS;
-      if (paidSaved <= 0) {
+      const baseline = cookOnlyLabel(batch.mode), crews = this.rawCrew.crews(batch);
+      const band = (m: MeasuredBand["metric"], crew: MeasuredBand["crew"]) =>
+        measuredBand(shiftBands.bands as MeasuredBand[], batch.menu, crews.mixed, crews.control, m, crew);
+      // An output whose measured band matters is shown as that range.
+      const value = (m: MeasuredBand["metric"], crew: "mixed" | "control", s: number) => {
+        const b = band(m, crew);
+        return b ? `${elapsed(b.p10)}–${elapsed(b.p90)}` : elapsed(s);
+      };
+      const times = (m: MeasuredBand["metric"], mixedS: number, cooksOnlyS: number) =>
+        `${this.rawCrew.mixedLabel(batch)} ${value(m, "mixed", mixedS)} · ${baseline} ${value(m, "control", cooksOnlyS)}`;
+      metric("Completed shift duration", times("duration", mixed.elapsedS, cooksOnly.elapsedS));
+      metric("Cook time on assigned jobs", times("cookWork", mixed.humanWorkS, cooksOnly.humanWorkS));
+      metric("Staffed cook time", times("staffedCook", mixed.humanOnShiftS, cooksOnly.humanOnShiftS));
+      const paidSaved = cooksOnly.humanOnShiftS - mixed.humanOnShiftS, breakEven = band("breakEven", "pair");
+      if (breakEven) {
+        metric("Break-even hourly robot cost",
+          `${percent(breakEven.p10)} to ${percent(breakEven.p90)}% of the loaded hourly cost of one cook`);
+      } else if (paidSaved <= 0) {
         metric("Labour cost", "The measured mixed shift saved no staffed cook time");
       } else if (mixed.robotOnShiftS > 0) {
         metric(

@@ -6,8 +6,46 @@ const panGaugeM = .0004, tubeWallM = .001;
 const ingredients = ["onion", "carrot", "cabbage", "celery", "spinach", "zucchini"] as const;
 type Ingredient = typeof ingredients[number];
 type MassProperties = {kg: number; moment: Vector3};
+/** Symmetric 3x3 inertia tensor in tray-local kitchen axes [ixx, iyy, izz, ixy, ixz, iyz] (kg·m^2). */
+export type SymInertia3 = [number, number, number, number, number, number];
+export interface MassInertiaProperties extends MassProperties {
+  /** Inertia tensor about the tray origin in tray-local kitchen axes [kg·m^2]. */
+  inertiaOrigin: SymInertia3;
+}
 
-function empty(): MassProperties { return {kg: 0, moment: new Vector3()}; }
+function empty(): MassInertiaProperties { return {kg: 0, moment: new Vector3(), inertiaOrigin: [0, 0, 0, 0, 0, 0]}; }
+
+function addPointInertia(I: SymInertia3, threePos: Vector3, kg: number) {
+  // Tray-local Three (x, y, z) -> tray-local kitchen (x, -z, y)
+  const x = threePos.x, y = -threePos.z, z = threePos.y;
+  I[0] += kg * (y * y + z * z);
+  I[1] += kg * (x * x + z * z);
+  I[2] += kg * (x * x + y * y);
+  I[3] -= kg * x * y;
+  I[4] -= kg * x * z;
+  I[5] -= kg * y * z;
+}
+
+function addBoxInertia(I: SymInertia3, threePos: Vector3, wx: number, hy: number, dz: number, kg: number) {
+  // Box local principal moments (Three width=wx along X, height=hy along kitchen Z, depth=dz along kitchen Y)
+  I[0] += (kg / 12) * (dz * dz + hy * hy);
+  I[1] += (kg / 12) * (wx * wx + hy * hy);
+  I[2] += (kg / 12) * (wx * wx + dz * dz);
+  addPointInertia(I, threePos, kg);
+}
+
+/** Shift an inertia tensor from the tray origin to the center of mass (kitchen axes) via parallel-axis theorem. */
+export function shiftInertiaToCom(inertiaOrigin: readonly number[], comKitchen: readonly [number, number, number], kg: number): SymInertia3 {
+  const [cx, cy, cz] = comKitchen;
+  return [
+    Math.max(1e-7, inertiaOrigin[0]! - kg * (cy * cy + cz * cz)),
+    Math.max(1e-7, inertiaOrigin[1]! - kg * (cx * cx + cz * cz)),
+    Math.max(1e-7, inertiaOrigin[2]! - kg * (cx * cx + cy * cy)),
+    inertiaOrigin[3]! + kg * cx * cy,
+    inertiaOrigin[4]! + kg * cx * cz,
+    inertiaOrigin[5]! + kg * cy * cz,
+  ];
+}
 
 /** Integral of the indexed, closed solid in its own mesh frame. Convexity is unnecessary. */
 function solidVolume(mesh: Mesh, frame: Object3D) {
@@ -31,9 +69,12 @@ function solidVolume(mesh: Mesh, frame: Object3D) {
   return {volume, centroid};
 }
 
-function addPart(sum: MassProperties, mesh: Mesh, frame: Object3D, kg: number) {
+function addPart(sum: MassInertiaProperties, mesh: Mesh, frame: Object3D, kg: number, boxDims?: [number, number, number]) {
+  const pos = frame.worldToLocal(mesh.getWorldPosition(new Vector3()));
   sum.kg += kg;
-  sum.moment.addScaledVector(frame.worldToLocal(mesh.getWorldPosition(new Vector3())), kg);
+  sum.moment.addScaledVector(pos, kg);
+  if (boxDims) addBoxInertia(sum.inertiaOrigin, pos, boxDims[0], boxDims[1], boxDims[2], kg);
+  else addPointInertia(sum.inertiaOrigin, pos, kg);
 }
 
 /** Mass and first moments are in the tray frame. The sheet's contact envelope
@@ -58,7 +99,7 @@ export function produceMassProperties(carrier: Object3D, whole: Group, diced: Gr
     const dims = [width, height, depth].sort((a,b) => a-b);
     const kg = node.name === "prep-board-insert" ? width * height * depth * boardDensity :
       dims[1]! * dims[2]! * panGaugeM * steelDensity;
-    addPart(tare, node, carrier, kg);
+    addPart(tare, node, carrier, kg, [width, height, depth]);
   }
   for (const key of ingredients) {
     const samples = lots.get(key);
@@ -70,10 +111,11 @@ export function produceMassProperties(carrier: Object3D, whole: Group, diced: Gr
   }
   for (const node of carrier.children) {
     if (!(node instanceof Mesh)) continue;
-    if (node.name === "cook bail" && node.geometry instanceof SphereGeometry) {
+    if ((node.name === "cook bail" || node.name === "rear cook grip") && node.geometry instanceof SphereGeometry) {
       const {volume, centroid} = solidVolume(node, carrier), kg = volume * steelDensity;
       tare.kg += kg;
       tare.moment.addScaledVector(centroid, kg);
+      addPointInertia(tare.inertiaOrigin, centroid, kg);
       continue;
     }
     if (!(node.geometry instanceof CylinderGeometry)) throw new Error("Unweighed handle part: " + node.name);
@@ -89,6 +131,7 @@ export function produceMassProperties(carrier: Object3D, whole: Group, diced: Gr
       const kg = volume * steelDensity;
       chute.kg += kg;
       chute.moment.addScaledVector(centroid, kg);
+      addPointInertia(chute.inertiaOrigin, centroid, kg);
     } else if (node.name === "chute guide" && node.geometry instanceof CylinderGeometry) {
       const {radiusTop, height} = node.geometry.parameters;
       addPart(chute, node, carrier, Math.PI * radiusTop ** 2 * height * steelDensity);

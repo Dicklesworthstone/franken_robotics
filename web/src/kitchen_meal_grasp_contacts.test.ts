@@ -877,11 +877,12 @@ test("the cooler pickup rolls both linings onto the steel without driving the ri
     if (pinched) opposedSteps++;
     if (batch.lots.produce.holder === id) {
       expect(pinched).toBe(true);
-      // The loaded tray and robot bar weigh 2.08314443 kg before the cook grip.
-      // Its 17.5 mm faceted knob weighs 21.70575 g. Two 7.6 mm OD, 1 mm wall tubes support it.
-      const tubeLengthM = (.154 + .0047 - .037) + Math.hypot(.022, .0047, .050) - .006;
-      const supportKg = tubeLengthM * Math.PI * (.0038 ** 2 - .0028 ** 2) * 7900;
-      expect(packet.robots[0]!.payload?.mass_kg ?? localProps.loadFor(batch, id)?.kg).toBeCloseTo(2.08314443 + .02170575 + supportKg, 6);
+      // The loaded tray and robot bar weigh 2.08314443 kg before the two cook grips.
+      // Each 17.5 mm faceted knob weighs 21.70575 g, supported by 7.6 mm OD, 1 mm wall tubes.
+      const rightTubeM = (.154 + .0047 - .037) + Math.hypot(.022, .0047, .050) - .006;
+      const leftTubeM = (.190 - .1585) + Math.hypot(.030, .025, .015) - .006;
+      const supportKg = (rightTubeM + leftTubeM) * Math.PI * (.0038 ** 2 - .0028 ** 2) * 7900;
+      expect(packet.robots[0]!.payload?.mass_kg ?? localProps.loadFor(batch, id)?.kg).toBeCloseTo(2.08314443 + 2 * .02170575 + supportKg, 6);
       heldSteps++;
     }
   }
@@ -909,7 +910,7 @@ test.each([30, 32])("Optimus lifts the loaded produce tray off the cooler shelf 
       "right.hip.yaw": -.006990853, "right.hip.roll": -.039571396, "right.hip.pitch": .365579286,
       "right.knee": -.653758236, "right.ankle.pitch": .288185078, "right.ankle.roll": .039571355,
     }});
-  controller.setPayload(id, 2.13278308774, [.598686682, .124708949, 1.015955636]);
+  controller.setPayload(id, 2.16551816495, [.598686682, .124708949, 1.015955636]);
   controller.setTaskPath(id, [dock], "Collect produce", {yaw: -Math.PI, toleranceM: .008});
   robot.task!.holding = true;
   let packet = controller.snapshot();
@@ -929,7 +930,7 @@ test.each([30, 32])("Optimus lifts the loaded produce tray off the cooler shelf 
     packet = controller.step(1 / hz, idleCamera);
     cell.afterStep(packet);
     if (contacts.grasp.opposedPinch(id, "produce", cadFleet)) acceptedGrips++;
-    expect(packet.robots[0]!.payload?.mass_kg).toBeCloseTo(2.13278308774, 8);
+    expect(packet.robots[0]!.payload?.mass_kg).toBeCloseTo(2.16551816495, 8);
     rise = Math.max(rise, pan.getWorldPosition(at).y - start.y);
     if (rise < .045) expect(packet.robots[0]!.pose_blender_m.yaw).toBeCloseTo(yaw, 6);
   }
@@ -942,7 +943,7 @@ test.each([30, 32])("Optimus lifts the loaded produce tray off the cooler shelf 
   // Repeat the refused rotating first step on the actual tray and shelf, plus an inward control.
   const probe = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
   const shapes = visibleSolids(pan), shelf = contacts.world.fixtureSolids("vessel:cooler-shelf");
-  expect(shapes).toHaveLength(28);
+  expect(shapes).toHaveLength(31);
   expect(shelf).toHaveLength(5);
   probe.addFixture("shelf", shelf.map(s => ({shape: s.solid})));
   probe.registerAgent({id, kind: "robot", links: [{id: "tray", shapes}]});

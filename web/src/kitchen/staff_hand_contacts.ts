@@ -20,7 +20,7 @@ export function handShape(socket: string | null, gesture: StaffFrame["gesture"])
   if (!socket) return "relax";
   if (gesture === "wash") return "flat";
   if (socket === "claw_grip_L") return "claw";
-  return socket === "pinch_grip_R" ? "tool" : "bar";
+  return socket === "pinch_grip_R" || socket === "pinch_grip_L" ? "tool" : "bar";
 }
 export const handModel = (preset: StaffPreset) => handModels[preset];
 export type StaffDigitAngles = Record<string, Quat>;

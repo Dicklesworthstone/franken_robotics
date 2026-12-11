@@ -1609,6 +1609,22 @@ test.each([30, 32] as const)("P50 carries the diced 3.25 kg produce tray past a 
   expect(veg.complete).toBe(true);
   expect(veg.receivedKg).toBeGreaterThan(0.86);
   expect(veg.spilledTotalKg).toBe(0);
+  // Cold-pickup wrench provenance & feasibility audit (frob-de1sr)
+  expect(veg.wrench).toBeDefined();
+  expect(veg.wrench!.warmStart).toBe(false);
+  expect(veg.wrench!.feasible).toBe(true);
+  expect(veg.wrench!.mode).toBe("two-hand");
+  expect(veg.wrench!.refusedSteps).toBe(1);
+  expect(veg.wrench!.slippedSteps).toBe(0);
+  expect(veg.wrench!.twoHandSteps).toBeGreaterThan(40);
+  expect(veg.wrench!.minRollerNormalN).toBeGreaterThanOrEqual(0);
+  expect(veg.wrench!.peakPinchRN).toBeLessThanOrEqual(veg.wrench!.capacity.maxPinchN);
+  expect(veg.wrench!.peakPinchLN).toBeLessThanOrEqual(veg.wrench!.capacity.maxPinchN);
+  expect(veg.wrench!.peakWristRNm).toBeLessThanOrEqual(veg.wrench!.capacity.maxWristTorqueNm);
+  expect(veg.wrench!.peakWristLNm).toBeLessThanOrEqual(veg.wrench!.capacity.maxWristTorqueNm);
+  expect(veg.wrench!.peakForceResidualN).toBeLessThan(1e-9);
+  expect(veg.wrench!.peakMomentResidualNm).toBeLessThan(1e-9);
+  expect(veg.wrench!.capacity.calibration).toBe("modeled");
   cell.dispose();
 }, 60_000);
 

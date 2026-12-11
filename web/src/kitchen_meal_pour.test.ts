@@ -2,7 +2,8 @@ import {expect,test} from "bun:test";
 import {Box3,BoxGeometry,CylinderGeometry,Group,InstancedMesh,Matrix4,Mesh,Quaternion,Raycaster,Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {MealProps} from "./kitchen/meal_props";
-import {VEGETABLE_POUR_COOK_STANCE} from "./kitchen/meal_pour";
+import {VEGETABLE_POUR_COOK_STANCE,type PourWrenchContext} from "./kitchen/meal_pour";
+import {DEFAULT_P50_GRASP_CAPACITY,solveGraspWrench,solveMinimumFreeCouple,type GraspCapacityLimits,type WrenchPadContact} from "./kitchen/pour_wrench";
 import {stockpotOpening} from "./kitchen/meal_pot_filler";
 import {KitchenMealService,mealStations,type MealRole} from "./kitchen/meal_service";
 import {measureKitchenLab} from "./kitchen/meal_thermal";
@@ -499,17 +500,34 @@ test.each(["working stance", "crowded stance", "recorded crowded stance"] as con
   const shift=new Vector3(initial[0],initial[2],-initial[1]).sub(rawGrip);
   props.accept("produce",{q:parked.q,p:[parked.p[0]+shift.x,parked.p[1]-shift.z,parked.p[2]+shift.y]});
   batch.lots.produce.holder=worker;
-  let last="",seq=1,summary="",entered=0,complete=false,rackHit=false;
+  const makeWrench=(override?:Partial<GraspCapacityLimits>):PourWrenchContext=>{
+    const f=crew.frames()[0]!;
+    const lp=f.sockets.pinch_grip_L;
+    return {
+      dynamics:props.produceDynamicsLocal(originalKg,true),
+      padContacts:contacts.grasp.staffPadContacts(worker,"produce",0.004),
+      wrists:{R:f.bones.hand_R?.head,L:f.bones.hand_L?.head},
+      warmStart:true,
+      leftPinchWorld:new Vector3(lp[0],lp[2],-lp[1]),
+      ...(override?{capacity:override}:{}),
+    };
+  };
+  let last="",seq=1,summary="",entered=0,complete=false,rackHit=false,lastTransfer:ReturnType<typeof pour.observe>|undefined;
   for(let i=0;i<1250;i++){
     const plan=pour.plan(role),k=plan.key,point=plan.target;
     if(last!==k){
       crew.dispatch({staff_id:worker,preset:"p50",seq:++seq,goal,activity:"prep",
-        gesture:"touch",free_hand:"tuck",work_point:{x:point.x,y:-point.z,z:point.y}});
+        gesture:"touch",free_hand:plan.leftTarget?undefined:"tuck",
+        work_point:{x:point.x,y:-point.z,z:point.y},
+        left_work_point:plan.leftTarget?{x:plan.leftTarget.x,y:-plan.leftTarget.z,z:plan.leftTarget.y}:undefined,
+        left_pinch:plan.leftPinch});
       last=k;
     }
     const staff=crew.propose(dt),physical=props.physical(batch,staff),cargo=physical.find(item=>item.id==="produce")!;
     const from=staff[0]!.sockets_from.pinch_grip_R,to=staff[0]!.sockets_to.pinch_grip_R;
-    cargo.motion=pour.motion({from:planarPose(from[0],from[1],0,from[2]),to:planarPose(to[0],to[1],0,to[2])},role,dt,worker)??undefined;
+    const wrench=stance==="working stance"?makeWrench():undefined;
+    const contact={world:contacts.world,carrier:"produce",holder:worker,baseShape:props.produceBaseShape,wrench};
+    cargo.motion=pour.motion({from:planarPose(from[0],from[1],0,from[2]),to:planarPose(to[0],to[1],0,to[2])},role,dt,worker,contact)??undefined;
     contacts.resolve(cad,packet,packet,staff,()=>{},physical,new Map([[worker,"produce"]]),dt,[]);
     const a=contacts.last!.agents.get(worker)!;
     const rackLink = stance === "recorded crowded stance" ? "hand_L" : "forearm_L";
@@ -522,13 +540,307 @@ test.each(["working stance", "crowded stance", "recorded crowded stance"] as con
     crew.commitFraction(worker,a.fraction);
     const raw=crew.frames()[0]!.sockets.pinch_grip_R,pinch=new Vector3(raw[0],raw[2],-raw[1]);
     const grip=props.cargoGripWorld("produce",new Vector3(),role)!;
-    const r=pour.observe(dt,originalKg,role,pinch,{world:contacts.world,carrier:"produce",holder:worker,baseShape:props.produceBaseShape});
+    const r=pour.observe(dt,originalKg,role,pinch,{world:contacts.world,carrier:"produce",holder:worker,baseShape:props.produceBaseShape,
+      wrench:stance==="working stance"?makeWrench():undefined});
+    lastTransfer=r;
     entered+=r.enteredKg;
     if(r.complete&&contacts.world.restingSupport("produce",kitchenLocalPoseFromThreeMatrix(tray.matrixWorld),"vessel:soup-tipping-rest",0.002,0.88)){complete=true;break;}
     summary=JSON.stringify({step:k,entered,offset:pinch.distanceTo(point),toGrip:pinch.distanceTo(grip),
-      point:point.toArray(),pinch:pinch.toArray(),fraction:a.fraction,hit:a.contacts[0]});
+      point:point.toArray(),pinch:pinch.toArray(),fraction:a.fraction,hit:a.contacts[0],wrench:r.wrench?.reason});
   }
   if(stance!=="working stance"){expect(rackHit,summary).toBe(true);expect(complete).toBe(false);expect(entered).toBe(0);return;}
   expect(complete,summary).toBe(true);expect(entered).toBeCloseTo(originalKg,9);
   expect(contacts.last!.stats.staticSolids).toBeGreaterThan(1000);
+  const w=lastTransfer?.wrench;
+  expect(w).toBeDefined();
+  expect(w!.warmStart).toBe(true);
+  expect(w!.feasible).toBe(true);
+  expect(w!.mode).toBe("two-hand");
+  expect(w!.refusedSteps).toBe(1);
+  expect(w!.slippedSteps).toBe(0);
+  expect(w!.twoHandSteps).toBeGreaterThan(50);
+  expect(w!.peakPinchRN).toBeLessThanOrEqual(DEFAULT_P50_GRASP_CAPACITY.maxPinchN);
+  expect(w!.peakPinchLN).toBeLessThanOrEqual(DEFAULT_P50_GRASP_CAPACITY.maxPinchN);
+  expect(w!.peakWristRNm).toBeLessThanOrEqual(DEFAULT_P50_GRASP_CAPACITY.maxWristTorqueNm);
+  expect(w!.peakWristLNm).toBeLessThanOrEqual(DEFAULT_P50_GRASP_CAPACITY.maxWristTorqueNm);
+  expect(w!.minRollerNormalN).toBeGreaterThanOrEqual(0);
+  expect(w!.peakForceResidualN).toBeLessThan(1e-9);
+  expect(w!.peakMomentResidualNm).toBeLessThan(1e-9);
+  expect(w!.capacity.calibration).toBe("modeled");
 },20000);
+
+test("P50 tick-8 frictionless benchmark, 48-ray squeeze bounds, and finite soft-contact torsion limits (frob-de1sr)",()=>{
+  // Exact tick-8 measured geometry from frob-kitchen-cook-grip-wrench-de1sr (kitchen axes, z up).
+  const massKg=3.250219755,g=9.80665;
+  const com:[number,number,number]=[14.390499,8.185813,1.303462];
+  const idx:[number,number,number]=[14.412103,7.980421,1.409377];
+  const thm:[number,number,number]=[14.398858,7.987836,1.415985];
+  const H:[number,number,number]=[0.5*(idx[0]+thm[0]),0.5*(idx[1]+thm[1]),0.5*(idx[2]+thm[2])];
+  const r1:[number,number,number]=[14.452204,8.222000,1.255998];
+  const r2:[number,number,number]=[14.452204,8.164000,1.255998];
+  const nR:[number,number,number]=[0.022697,0,0.999742];
+  const dyn={massKg,comKitchen:com,inertiaWorld:[0.05,0,0,0.05,0,0.05] as [number,number,number,number,number,number],
+    linearAccelKitchen:[0,0,0] as [number,number,number],angularVelKitchen:[0,0,0] as [number,number,number],angularAccelKitchen:[0,0,0] as [number,number,number],gravityMps2:g};
+  const couple=solveMinimumFreeCouple(dyn,H,[r1,r2],nR);
+  expect(couple.freeCoupleNm).toBeCloseTo(1.80191,4);
+  expect(couple.rollerTotalN).toBeCloseTo(25.45687,4);
+  expect(couple.handForceN[0]).toBeCloseTo(-0.57780,4);
+  expect(couple.handForceN[1]).toBeCloseTo(0,4);
+  expect(couple.handForceN[2]).toBeCloseTo(6.42346,4);
+  expect(couple.freeCoupleVecNm[0]).toBeCloseTo(0.37455,4);
+  expect(couple.freeCoupleVecNm[1]).toBeCloseTo(1.75718,4);
+  expect(couple.freeCoupleVecNm[2]).toBeCloseTo(0.13744,4);
+  expect(couple.rollerNormalN[0]!).toBeGreaterThanOrEqual(0);
+  expect(couple.rollerNormalN[1]!).toBeGreaterThanOrEqual(0);
+
+  // Two-point Coulomb model with padMu=0.6, rollerMu=0, zero pad spin, 48-ray inner/outer brackets.
+  const pads:WrenchPadContact[]=[
+    {hand:"R",link:"index_03_R",point:idx,normalIntoTray:[-0.854455,0.417594,0.309066],gapM:-0.000236},
+    {hand:"R",link:"thumb_03_R",point:thm,normalIntoTray:[0.805497,-0.338137,-0.486659],gapM:-0.001352},
+  ];
+  const rollers=[
+    {point:r1,normalIntoTray:nR,gapM:0.001177},
+    {point:r2,normalIntoTray:nR,gapM:0.001177},
+  ];
+  const inner=solveGraspWrench({
+    dynamics:dyn,rollerSupports:rollers,padContacts:pads,wrists:{R:[H[0]-0.08,H[1],H[2]-0.05]},
+    capacity:{padMu:0.6,rollerMu:0,maxPinchN:1e6,maxHandForceN:1e6,maxWristTorqueNm:1e6,torsionalCoeff:0,coneRays:48,outerCone:false},
+  });
+  const outer=solveGraspWrench({
+    dynamics:dyn,rollerSupports:rollers,padContacts:pads,wrists:{R:[H[0]-0.08,H[1],H[2]-0.05]},
+    capacity:{padMu:0.6,rollerMu:0,maxPinchN:1e6,maxHandForceN:1e6,maxWristTorqueNm:1e6,torsionalCoeff:0,coneRays:48,outerCone:true},
+  });
+  expect(inner.feasible).toBe(true);
+  expect(outer.feasible).toBe(true);
+  expect(outer.hands.R.summedPinchN).toBeLessThanOrEqual(inner.hands.R.summedPinchN);
+  expect(outer.hands.R.summedPinchN).toBeCloseTo(521.005,1);
+  expect(inner.hands.R.summedPinchN).toBeCloseTo(522.329,1);
+  expect(inner.forceResidualN).toBeLessThan(1e-9);
+  expect(inner.momentResidualNm).toBeLessThan(1e-9);
+  expect(inner.hands.R.spinTorqueSumNm).toBe(0);
+
+  // Under modeled P50 capacity, single-hand lift is genuinely refused (never a fictional hinge).
+  const singleModeled=solveGraspWrench({dynamics:dyn,rollerSupports:rollers,padContacts:pads,wrists:{R:[H[0]-0.08,H[1],H[2]-0.05]}});
+  expect(singleModeled.feasible).toBe(false);
+  expect(singleModeled.reason).toBe("pinch-exceeded");
+  expect(singleModeled.capacity.calibration).toBe("modeled");
+
+  // Finite soft-contact torsional capacity stays strictly bounded and still cannot rescue single-hand P50 lift.
+  const softBounded=solveGraspWrench({
+    dynamics:dyn,rollerSupports:rollers,padContacts:pads,wrists:{R:[H[0]-0.08,H[1],H[2]-0.05]},
+    capacity:{torsionalCoeff:0.25,patchRadiusM:0.005},
+  });
+  expect(softBounded.feasible).toBe(false);
+  expect(softBounded.reason).toBe("pinch-exceeded");
+  const softRelaxed=solveGraspWrench({
+    dynamics:dyn,rollerSupports:rollers,padContacts:pads,wrists:{R:[H[0]-0.08,H[1],H[2]-0.05]},
+    capacity:{maxPinchN:1e6,maxHandForceN:1e6,maxWristTorqueNm:1e6,torsionalCoeff:0.25,patchRadiusM:0.005,coneRays:48},
+  });
+  expect(softRelaxed.feasible).toBe(true);
+  expect(softRelaxed.hands.R.spinTorqueSumNm).toBeLessThanOrEqual(
+    0.25*DEFAULT_P50_GRASP_CAPACITY.padMu*0.005*softRelaxed.hands.R.summedPinchN+1e-9,
+  );
+  // Explicit separated-pad and past-give refusal checks.
+  const separated=solveGraspWrench({
+    dynamics:dyn,rollerSupports:rollers,
+    padContacts:pads.map(p=>({...p,gapM:0.004})),
+    wrists:{R:[H[0]-0.08,H[1],H[2]-0.05]},
+  });
+  expect(separated.feasible).toBe(false);
+  expect(separated.reason).toBe("separated-pads");
+  expect(separated.hands.R.activeContacts).toBe(0);
+  const pastGive=solveGraspWrench({
+    dynamics:dyn,rollerSupports:rollers,
+    padContacts:pads.map(p=>({...p,gapM:-0.003})),
+    wrists:{R:[H[0]-0.08,H[1],H[2]-0.05]},
+  });
+  expect(pastGive.feasible).toBe(false);
+  expect(pastGive.reason).toBe("past-give");
+});
+
+test.each([30,32] as const)("P50 warm-start two-hand wrench-gated pour conserves mass with zero faults at %i Hz (frob-de1sr)",async hz=>{
+  const props=await ready(),batch=new KitchenMealService(stations,lab,"human"),role="cook",worker="chef-prep";
+  const rig=parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json",directory)).json());
+  const crew=new KitchenStaffCrew(rig),cad=new KitchenCadFleet(),fleet=new CommissaryFleetController(undefined,"service");
+  fleet.startServiceShift("human");const packet=fleet.snapshot();
+  const contacts=new ServiceContacts(await read("assets/commissary_catering_3200.glb"));
+  batch.completed.add("knife");props.update(batch);
+  const pour=props.vegetablePour,dt=1/hz,originalKg=batch.lots.produce.kg,tray=props.cargo.get("produce")!;
+  // Verify full vs empty diced mass, bare tray mass, COM shift, and positive-definite inertia tensor.
+  const fullDyn=props.produceDynamicsLocal(originalKg,true);
+  const emptyDicedDyn=props.produceDynamicsLocal(0,true);
+  const bareDyn=props.produceDynamicsLocal(0,false);
+  expect(fullDyn.kg-emptyDicedDyn.kg).toBeCloseTo(originalKg,6);
+  expect(emptyDicedDyn.kg-bareDyn.kg).toBeGreaterThan(1.0); // HDPE board + removable chute
+  expect(fullDyn.inertiaLocal[0]).toBeGreaterThan(emptyDicedDyn.inertiaLocal[0]);
+  expect(fullDyn.inertiaLocal[1]).toBeGreaterThan(emptyDicedDyn.inertiaLocal[1]);
+  expect(fullDyn.inertiaLocal[2]).toBeGreaterThan(emptyDicedDyn.inertiaLocal[2]);
+
+  const parked=pour.parkedPose();props.accept("produce",parked);
+  const seat=pour.plan(role).stancePoint;
+  const goal={x:seat.x-VEGETABLE_POUR_COOK_STANCE.reachM,y:-seat.z-VEGETABLE_POUR_COOK_STANCE.shoulderM,yaw:stations.soup.yaw};
+  crew.dispatch({staff_id:worker,preset:"p50",seq:1,at:goal,goal,activity:"prep",gesture:"touch",free_hand:"tuck",
+    work_point:{x:seat.x-0.14,y:-seat.z,z:seat.y+0.075}});
+  for(let i=0;i<2*hz;i++)crew.step(dt);
+  const initial=crew.frames()[0]!.sockets.pinch_grip_R,rawGrip=props.cargoGripWorld("produce",new Vector3(),role)!;
+  const shift=new Vector3(initial[0],initial[2],-initial[1]).sub(rawGrip);
+  props.accept("produce",{q:parked.q,p:[parked.p[0]+shift.x,parked.p[1]-shift.z,parked.p[2]+shift.y]});
+  batch.lots.produce.holder=worker;
+
+  const makeWrench=():PourWrenchContext=>{
+    const f=crew.frames()[0]!;const lp=f.sockets.pinch_grip_L;
+    return {dynamics:props.produceDynamicsLocal(originalKg,true),padContacts:contacts.grasp.staffPadContacts(worker,"produce",0.004),
+      wrists:{R:f.bones.hand_R?.head,L:f.bones.hand_L?.head},warmStart:true,leftPinchWorld:new Vector3(lp[0],lp[2],-lp[1])};
+  };
+  let last="",seq=1,entered=0,spilled=0,complete=false,penetrationCount=0,audit:ReturnType<typeof pour.observe>["wrench"];
+  for(let i=0;i<15*hz;i++){
+    const plan=pour.plan(role),k=plan.key,point=plan.target;
+    if(last!==k){
+      crew.dispatch({staff_id:worker,preset:"p50",seq:++seq,goal,activity:"prep",gesture:"touch",
+        free_hand:plan.leftTarget?undefined:"tuck",
+        work_point:{x:point.x,y:-point.z,z:point.y},
+        left_work_point:plan.leftTarget?{x:plan.leftTarget.x,y:-plan.leftTarget.z,z:plan.leftTarget.y}:undefined,
+        left_pinch:plan.leftPinch});
+      last=k;
+    }
+    const staff=crew.propose(dt),physical=props.physical(batch,staff),cargo=physical.find(item=>item.id==="produce")!;
+    const from=staff[0]!.sockets_from.pinch_grip_R,to=staff[0]!.sockets_to.pinch_grip_R;
+    const contact={world:contacts.world,carrier:"produce",holder:worker,baseShape:props.produceBaseShape,wrench:makeWrench()};
+    cargo.motion=pour.motion({from:planarPose(from[0],from[1],0,from[2]),to:planarPose(to[0],to[1],0,to[2])},role,dt,worker,contact)??undefined;
+    contacts.resolve(cad,packet,packet,staff,()=>{},physical,new Map([[worker,"produce"]]),dt,[]);
+    const a=contacts.last!.agents.get(worker)!;
+    for(const c of a.contacts)if(c.gap_m<0&&!c.compliant)penetrationCount++;
+    if(a.carried.produce)props.accept("produce",a.carried.produce);
+    crew.commitFraction(worker,a.fraction);
+    const raw=crew.frames()[0]!.sockets.pinch_grip_R,pinch=new Vector3(raw[0],raw[2],-raw[1]);
+    const r=pour.observe(dt,originalKg,role,pinch,{world:contacts.world,carrier:"produce",holder:worker,baseShape:props.produceBaseShape,wrench:makeWrench()});
+    entered+=r.enteredKg;spilled+=r.spilledKg;audit=r.wrench;
+    if(r.complete){complete=true;break;}
+  }
+  expect(complete).toBe(true);
+  expect(entered).toBeCloseTo(originalKg,9);
+  expect(spilled).toBe(0);
+  expect(penetrationCount).toBe(0);
+  expect(contacts.grasp.faults()).toHaveLength(0);
+  expect(audit).toBeDefined();
+  expect(audit!.warmStart).toBe(true);
+  expect(audit!.feasible).toBe(true);
+  expect(audit!.mode).toBe("two-hand");
+  expect(audit!.refusedSteps).toBe(1);
+  expect(audit!.slippedSteps).toBe(0);
+  expect(audit!.twoHandSteps).toBeGreaterThan(50);
+  expect(audit!.minRollerNormalN).toBeGreaterThanOrEqual(0);
+  expect(audit!.peakPinchRN).toBeLessThanOrEqual(DEFAULT_P50_GRASP_CAPACITY.maxPinchN);
+  expect(audit!.peakPinchLN).toBeLessThanOrEqual(DEFAULT_P50_GRASP_CAPACITY.maxPinchN);
+  expect(audit!.peakWristRNm).toBeLessThanOrEqual(DEFAULT_P50_GRASP_CAPACITY.maxWristTorqueNm);
+  expect(audit!.peakWristLNm).toBeLessThanOrEqual(DEFAULT_P50_GRASP_CAPACITY.maxWristTorqueNm);
+  expect(audit!.peakHandForceRN).toBeLessThanOrEqual(DEFAULT_P50_GRASP_CAPACITY.maxHandForceN);
+  expect(audit!.peakHandForceLN).toBeLessThanOrEqual(DEFAULT_P50_GRASP_CAPACITY.maxHandForceN);
+  expect(audit!.peakForceResidualN).toBeLessThan(1e-9);
+  expect(audit!.peakMomentResidualNm).toBeLessThan(1e-9);
+  expect(audit!.maxSaturation).toBeLessThan(1);
+},25000);
+
+test.each([
+  "reduced-friction",
+  "reduced-pinch",
+  "reduced-wrist-torque",
+  "removed-left-contact",
+  "overload-and-com-shift",
+  "separated-pads",
+  "mid-pour-grip-loss-slips",
+] as const)("wrench negative control (%s) stops or slips instead of retaining a fictional hinge (frob-de1sr)",async mode=>{
+  const props=await ready(),batch=new KitchenMealService(stations,lab,"human"),role="cook",worker="chef-prep";
+  const rig=parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json",directory)).json());
+  const crew=new KitchenStaffCrew(rig),cad=new KitchenCadFleet(),fleet=new CommissaryFleetController(undefined,"service");
+  fleet.startServiceShift("human");const packet=fleet.snapshot();
+  const contacts=new ServiceContacts(await read("assets/commissary_catering_3200.glb"));
+  batch.completed.add("knife");props.update(batch);
+  const pour=props.vegetablePour,dt=1/30,originalKg=batch.lots.produce.kg,tray=props.cargo.get("produce")!;
+  const parked=pour.parkedPose();props.accept("produce",parked);
+  const seat=pour.plan(role).stancePoint;
+  const goal={x:seat.x-VEGETABLE_POUR_COOK_STANCE.reachM,y:-seat.z-VEGETABLE_POUR_COOK_STANCE.shoulderM,yaw:stations.soup.yaw};
+  crew.dispatch({staff_id:worker,preset:"p50",seq:1,at:goal,goal,activity:"prep",gesture:"touch",free_hand:"tuck",
+    work_point:{x:seat.x-0.14,y:-seat.z,z:seat.y+0.075}});
+  for(let i=0;i<60;i++)crew.step(dt);
+  const initial=crew.frames()[0]!.sockets.pinch_grip_R,rawGrip=props.cargoGripWorld("produce",new Vector3(),role)!;
+  const shift=new Vector3(initial[0],initial[2],-initial[1]).sub(rawGrip);
+  props.accept("produce",{q:parked.q,p:[parked.p[0]+shift.x,parked.p[1]-shift.z,parked.p[2]+shift.y]});
+  batch.lots.produce.holder=worker;
+
+  let peakAngle=0,angleAfterFault=Infinity,faultTriggered=false;
+  const makeWrench=(step:number):PourWrenchContext=>{
+    const f=crew.frames()[0]!;const lp=f.sockets.pinch_grip_L;
+    const dyn=props.produceDynamicsLocal(originalKg,true);
+    let padContacts=contacts.grasp.staffPadContacts(worker,"produce",0.004);
+    let capacity:Partial<GraspCapacityLimits>|undefined;
+    if(mode==="reduced-friction")capacity={padMu:0.05};
+    else if(mode==="reduced-pinch")capacity={maxPinchN:8};
+    else if(mode==="reduced-wrist-torque")capacity={maxWristTorqueNm:0.20};
+    else if(mode==="removed-left-contact")padContacts=padContacts.filter(p=>p.hand==="R");
+    else if(mode==="overload-and-com-shift"){
+      dyn.kg*=4.5;
+      dyn.comLocalKitchen=[dyn.comLocalKitchen[0]-0.08,dyn.comLocalKitchen[1],dyn.comLocalKitchen[2]+0.06];
+    }else if(mode==="separated-pads"){
+      padContacts=padContacts.map(p=>({...p,gapM:0.004}));
+    }else if(mode==="mid-pour-grip-loss-slips"&&faultTriggered){
+      // Cut left hand contact & reduce pinch mid-tilt once lifted past 0.25 rad; must slip back toward rack.
+      padContacts=padContacts.filter(p=>p.hand==="R");
+      capacity={maxPinchN:15};
+    }
+    void step;
+    return {dynamics:dyn,padContacts,wrists:{R:f.bones.hand_R?.head,L:f.bones.hand_L?.head},
+      warmStart:true,leftPinchWorld:new Vector3(lp[0],lp[2],-lp[1]),...(capacity?{capacity}:{})};
+  };
+
+  let last="",seq=1,entered=0,complete=false,audit:ReturnType<typeof pour.observe>["wrench"];
+  const reasons=new Set<string>();
+  for(let i=0;i<160;i++){
+    const plan=pour.plan(role),k=plan.key,point=plan.target;
+    if(last!==k){
+      crew.dispatch({staff_id:worker,preset:"p50",seq:++seq,goal,activity:"prep",gesture:"touch",
+        free_hand:plan.leftTarget?undefined:"tuck",
+        work_point:{x:point.x,y:-point.z,z:point.y},
+        left_work_point:plan.leftTarget?{x:plan.leftTarget.x,y:-plan.leftTarget.z,z:plan.leftTarget.y}:undefined,
+        left_pinch:plan.leftPinch});
+      last=k;
+    }
+    const staff=crew.propose(dt),physical=props.physical(batch,staff),cargo=physical.find(item=>item.id==="produce")!;
+    const from=staff[0]!.sockets_from.pinch_grip_R,to=staff[0]!.sockets_to.pinch_grip_R;
+    const contact={world:contacts.world,carrier:"produce",holder:worker,baseShape:props.produceBaseShape,wrench:makeWrench(i)};
+    cargo.motion=pour.motion({from:planarPose(from[0],from[1],0,from[2]),to:planarPose(to[0],to[1],0,to[2])},role,dt,worker,contact)??undefined;
+    contacts.resolve(cad,packet,packet,staff,()=>{},physical,new Map([[worker,"produce"]]),dt,[]);
+    const a=contacts.last!.agents.get(worker)!;
+    if(a.carried.produce)props.accept("produce",a.carried.produce);
+    crew.commitFraction(worker,a.fraction);
+    const raw=crew.frames()[0]!.sockets.pinch_grip_R,pinch=new Vector3(raw[0],raw[2],-raw[1]);
+    const r=pour.observe(dt,originalKg,role,pinch,{world:contacts.world,carrier:"produce",holder:worker,baseShape:props.produceBaseShape,wrench:makeWrench(i)});
+    entered+=r.enteredKg;audit=r.wrench;
+    if(audit&&!audit.feasible)reasons.add(audit.reason);
+    const ang=tray.getWorldQuaternion(new Quaternion()).angleTo(new Quaternion().setFromAxisAngle(new Vector3(0,1,0),stations.soup.yaw));
+    peakAngle=Math.max(peakAngle,ang);
+    if(mode==="mid-pour-grip-loss-slips"&&!faultTriggered&&ang>0.28){
+      faultTriggered=true;
+    }else if(faultTriggered){
+      angleAfterFault=Math.min(angleAfterFault,ang);
+    }
+    if(r.complete){complete=true;break;}
+  }
+  expect(complete).toBe(false);
+  expect(entered).toBe(0);
+  expect(audit).toBeDefined();
+  expect(audit!.refusedSteps).toBeGreaterThan(0);
+  if(mode==="mid-pour-grip-loss-slips"){
+    expect(faultTriggered).toBe(true);
+    expect(audit!.slippedSteps).toBeGreaterThan(0);
+    expect(angleAfterFault).toBeLessThan(peakAngle-0.05);
+  }else{
+    // Under reduced friction (mu=0.05), spherical-knob normal closure cannot sustain the pour past early tilt.
+    expect(peakAngle).toBeLessThan(mode==="reduced-friction"?0.50:0.05);
+    expect(audit!.feasible).toBe(false);
+    if(mode==="reduced-friction")expect(reasons.has("friction-slip")||reasons.has("pinch-exceeded")).toBe(true);
+    if(mode==="reduced-pinch"||mode==="removed-left-contact")expect(audit!.reason).toBe("pinch-exceeded");
+    if(mode==="reduced-wrist-torque")expect(audit!.reason).toBe("wrist-torque-exceeded");
+    if(mode==="separated-pads")expect(audit!.reason).toBe("separated-pads");
+  }
+},25000);

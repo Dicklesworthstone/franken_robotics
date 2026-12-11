@@ -22,7 +22,7 @@ import {BroccoliFinish,fitSideCookBail} from "./meal_side_finish";
 import {combiSeat} from "./meal_combi";
 import {warmerPanSeat} from "./meal_warmer";
 import {HotPanCarry} from "./meal_hot_carry";
-import {produceMassProperties} from "./produce_load";
+import {produceMassProperties, shiftInertiaToCom, type SymInertia3} from "./produce_load";
 
 const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,roughness:metalness ? 0.34 : 0.72,metalness});
 const bowlSteel=material(0xb9c9d0,0.72), tomatoRed=material(0xa94124), green=material(0x588940);
@@ -140,6 +140,26 @@ function handlingBar(root:Object3D,cookBarZ?:number,fittedFor?:"produce"|"beans"
       tube.quaternion.setFromUnitVectors(new Vector3(0,1,0),axis.normalize());
     }
     const cook=new Object3D();cook.name="meal_grip_cook";cook.position.copy(grip);root.add(cook);
+    if(fittedFor==="produce"){
+      // Lower rear-left 17.5 mm stainless knob for two-hand P50 tipping balance on the
+      // 58 mm transverse roller. Placing it low and aft on the -Z rim keeps the gravity
+      // moment across the R-L handle axis within P50 pinch/wrist limits through the full
+      // pour arc while clearing the cooler back panel, sink/board/dish-return counters,
+      // the tipping rest, and the robot's axial approach.
+      const leftKnob=new Vector3(-0.082,0.020,-0.205);
+      const leftButton=part(root,new SphereGeometry(.00875,24,16),bowlSteel,leftKnob.x,leftKnob.y,leftKnob.z);
+      leftButton.name="rear cook grip";
+      const bendOuter=new Vector3(leftKnob.x+0.030,0.045,-0.190);
+      const leftWeld=leftKnob.clone().addScaledVector(bendOuter.clone().sub(leftKnob).normalize(),.006);
+      const leftFoot=new Vector3(bendOuter.x,0.045,-0.1585);
+      for(const [a,b] of [[leftFoot,bendOuter],[bendOuter,leftWeld]] as const){
+        const axis=b.clone().sub(a),mid=a.clone().lerp(b,.5);
+        const tube=part(root,new CylinderGeometry(.0038,.0038,axis.length(),16),bowlSteel,mid.x,mid.y,mid.z);
+        tube.name="rear cook grip support";
+        tube.quaternion.setFromUnitVectors(new Vector3(0,1,0),axis.normalize());
+      }
+      const leftAnchor=new Object3D();leftAnchor.name="meal_grip_cook_left";leftAnchor.position.copy(leftKnob);root.add(leftAnchor);
+    }
     return;
   }
   const bail=part(root,new CylinderGeometry(0.012,0.012,0.104,14),bowlSteel,highX,highY,sideZ);
@@ -809,6 +829,34 @@ export class MealProps {
       kg+=foodKg;
     }
     return {kg,centre:this.cargo.get("produce")!.localToWorld(moment.divideScalar(kg)),size_m:this.carrySizes.get("produce")!};
+  }
+  /** World-space position of a cargo prop's secondary left-hand cook grip anchor, when fitted. */
+  cargoLeftGripWorld(id:CargoId,target:Vector3):Vector3|null {
+    const obj=this.cargo.get(id),anchor=obj?.getObjectByName("meal_grip_cook_left");
+    if(!obj||!anchor)return null;
+    obj.updateWorldMatrix(true,true);
+    return anchor.getWorldPosition(target);
+  }
+  /** Exact tray-local kitchen-axis mass, COM, and 3x3 inertia tensor of the produce carrier + remaining food. */
+  produceDynamicsLocal(foodKg:number,diced:boolean):{kg:number;comLocalKitchen:[number,number,number];inertiaLocal:SymInertia3} {
+    const {tare,chute,rawCentre}=this.produceMass;
+    let kg=tare.kg;
+    const moment=tare.moment.clone();
+    const I:SymInertia3=[...tare.inertiaOrigin];
+    if(diced){
+      moment.add(chute.moment);
+      for(let i=0;i<6;i++)I[i]!+=chute.inertiaOrigin[i]!;
+      kg+=chute.kg+this.vegetablePour.carriedKg(foodKg,moment,I);
+    }else{
+      moment.addScaledVector(rawCentre,foodKg);
+      const x=rawCentre.x,y=-rawCentre.z,z=rawCentre.y;
+      I[0]+=foodKg*(y*y+z*z);I[1]+=foodKg*(x*x+z*z);I[2]+=foodKg*(x*x+y*y);
+      I[3]-=foodKg*x*y;I[4]-=foodKg*x*z;I[5]-=foodKg*y*z;
+      kg+=foodKg;
+    }
+    const comThree=moment.divideScalar(kg);
+    const comLocalKitchen:[number,number,number]=[comThree.x,-comThree.z,comThree.y];
+    return {kg,comLocalKitchen,inertiaLocal:shiftInertiaToCom(I,comLocalKitchen,kg)};
   }
   loadFor(batch:KitchenMealService,owner:string):{kg:number;centre:Vector3;size_m?:[number,number,number]}|null {
     const finishing=this.tools.pan;

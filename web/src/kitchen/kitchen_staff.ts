@@ -45,7 +45,7 @@
  * `RobotPacket`. A three.js point is `(x, z, -y)`, which is the manifest's `blender_to_gltf_matrix`.
  */
 
-import { handPoses, type StaffDigitAngles } from './staff_hand_contacts';
+import { handModel, handPoses, type StaffDigitAngles } from './staff_hand_contacts';
 import type { RigidPose } from './spatial_contacts';
 
 export type Vec3 = [number, number, number];
@@ -220,7 +220,7 @@ export const STAFF_CAPSULE_IDS = [
   'hand_R', 'thigh_L', 'thigh_R', 'shin_L', 'shin_R', 'foot_L', 'foot_R',
 ] as const;
 const SOCKET_NAMES = ['gaze_target', 'carry_chest', 'grip_L', 'grip_R', 'claw_grip_L', 'pinch_grip_R'] as const;
-export type StaffSocket = (typeof SOCKET_NAMES)[number];
+export type StaffSocket = (typeof SOCKET_NAMES)[number] | 'pinch_grip_L';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -858,6 +858,8 @@ export interface StaffDispatch {
   work_point?: {x: number; y: number; z: number};
   /** Optional second handle for a prep touch. The authored left palm grip and right pinch follow separate targets. */
   left_work_point?: {x: number; y: number; z: number};
+  /** When true with `left_work_point` on a prep touch, use the left thumb/index pinch socket (`pinch_grip_L`) instead of `grip_L`. */
+  left_pinch?: boolean;
   /** prep: what the hands do at the work point (default `chop`); see `StaffGesture`. */
   gesture?: StaffGesture;
   /**
@@ -1229,7 +1231,8 @@ function activityTargets(d: StaffDispatch, rig: StaffRig, st: SimState, plan: Pl
       const l = d.left_work_point;
       const left: Vec3 | null = l ? [l.x, l.y, l.z] : null;
       const midpoint = left ? scale(add(left, w), 0.5) : null;
-      return {...task, left, right: w, sockets: {L: 'grip_L', R: 'pinch_grip_R'}, reach: {L: left, R: w},
+      const leftSocket: StaffSocket = d.left_pinch ? 'pinch_grip_L' : 'grip_L';
+      return {...task, left, right: w, sockets: {L: leftSocket, R: 'pinch_grip_R'}, reach: {L: left, R: w},
         carriedMass: midpoint ? d.load?.mass_kg ?? 0 : 0,
         carryAhead: midpoint ? Math.max(0, worldToCookLocal(root, d.load?.center_m ?? midpoint)[1]) : BOTH_CARRY_AHEAD_M};
     }
@@ -1333,6 +1336,15 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   for (const side of ['L', 'R'] as const) {
     if (side !== bracedArm) sm.wrist[side] = snap ? t.wrist[side] : approach(sm.wrist[side], t.wrist[side], WRIST_RATE_RAD_S * dt);
   }
+  const leftPinchOffset = (): Vec3 => {
+    const handR = rig.bones[bone(rig, 'hand_R')]!, pinchR = rig.bones[bone(rig, 'pinch_grip_R')]!;
+    const offR = sub(pinchR.head, handR.head);
+    // Map through the authored hand-mesh basis frames (basis.L is not a bare sagittal reflection of basis.R)
+    // so pinch_grip_L sits at the exact mirrored thumb_03_L / index_03_L jaw across p05/p50/p95.
+    const { L, R } = handModel(rig.preset).basis;
+    const localR = qRotate(qConj(R), offR);
+    return qRotate(L, [-localR[0], localR[1], localR[2]]);
+  };
   const armGeometry = (side: 'L' | 'R', socket: StaffSocket, wrist: number) => {
     const upper = rig.bones[bone(rig, `upper_arm_${side}`)]!;
     const fore = rig.bones[bone(rig, `forearm_${side}`)]!;
@@ -1340,7 +1352,10 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const along = unit(sub(hand.head, fore.head));
     const axis = unit(sub(AXIS_X, scale(along, dot(AXIS_X, along))));
     const wristQ = qAxis(axis, wrist);
-    const link = add(sub(hand.head, fore.head), qRotate(wristQ, sub(rig.bones[bone(rig, socket)]!.head, hand.head)));
+    const socketOffset = socket === 'pinch_grip_L'
+      ? leftPinchOffset()
+      : sub(rig.bones[bone(rig, socket)]!.head, hand.head);
+    const link = add(sub(hand.head, fore.head), qRotate(wristQ, socketOffset));
     return {l1: dist(upper.head, fore.head), link, l2: norm(link), wristQ, axis};
   };
   const arm = {L: armGeometry('L', t.sockets.L, sm.wrist.L), R: armGeometry('R', t.sockets.R, sm.wrist.R)};
@@ -1403,7 +1418,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       : HAND_TARGET_SPEED_M_S;
     return approachVec(from, want, speed * dt);
   };
-  if (!snap && d.load && t.gesture === 'touch' && t.left && t.right && sm.handL && sm.handR) {
+  if (!snap && d.load && t.gesture === 'touch' && t.left && t.right && sm.handL && sm.handR && !d.left_pinch) {
     // Both wrists hold the same rigid vessel. Stepping independently tilts a level pan when
     // one flange has farther to travel. Move the midpoint and rotate the pair together.
     const half = scale(sub(sm.handL, sm.handR), 0.5), nextHalf = scale(sub(wantL, wantR), 0.5);
@@ -1805,7 +1820,12 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const b = bones[i]!;
     bonePoses[b.name] = {head: P[i]!, tail: posed(i, b.tail), q: Q[i]!};
   }
-  const sockets = Object.fromEntries(SOCKET_NAMES.map(s => [s, P[bone(rig, s)]!])) as Record<StaffSocket, Vec3>;
+  const iHandL = bone(rig, 'hand_L');
+  const pinchGripL = add(P[iHandL]!, qRotate(Q[iHandL]!, leftPinchOffset()));
+  const sockets = {
+    ...Object.fromEntries(SOCKET_NAMES.map(s => [s, P[bone(rig, s)]!])),
+    pinch_grip_L: pinchGripL,
+  } as Record<StaffSocket, Vec3>;
   // Each end rides its bone; a capsule spanning a bending joint is then held at its manifest length about its
   // midpoint, so every volume is a rigid capsule (the contact solver moves capsules as rigid links).
   const volumes: StaffVolume[] = rig.capsules.map(c => {

@@ -4,6 +4,7 @@ import { QUAD_ARM } from "../figures/quad-arm";
 import { MOBILE_JAWS } from "../figures/mobile-arm";
 import { hotPanFlangeNames } from "./meal_hot_carry";
 import { handModel } from "./staff_hand_contacts";
+import type { WrenchPadContact } from "./pour_wrench";
 import {
   bodyLinkShapeIndices,
   type ContactPoint,
@@ -24,6 +25,8 @@ export const GRASP_SURFACE_TOLERANCE_M = 1e-6;
 const staffHandLinks = handModel("p50").bones.map((b) => b.name);
 const workingIndex = ["index_02_R", "index_03_R"] as const;
 const workingThumb = ["thumb_02_R", "thumb_03_R"] as const;
+const workingLeftIndex = ["index_02_L", "index_03_L"] as const;
+const workingLeftThumb = ["thumb_02_L", "thumb_03_L"] as const;
 export function isCookPinchTray(prop: string | null | undefined): prop is "produce" | "beans" {
   return prop === "produce" || prop === "beans";
 }
@@ -113,7 +116,7 @@ interface Pair {
  */
 export class GraspContacts {
   private readonly handles = new Map<string, number[]>();
-  private readonly trayHandles = new Map<string, {staff: number[]; robot: number[]}>();
+  private readonly trayHandles = new Map<string, {staff: number[]; leftStaff: number[]; robot: number[]}>();
   private readonly rules = new Map<string, Array<() => void>>();
   private readonly sweeps = new Map<string, () => void>();
   private pairs: Pair[] = [];
@@ -133,7 +136,7 @@ export class GraspContacts {
   measure(prop: string, mesh: Object3D): number[] {
     mesh.updateWorldMatrix(true, true);
     const inv = new Matrix4().copy(mesh.matrixWorld).invert(), at = new Vector3(), found = new Set<number>();
-    const handles = isCookPinchTray(prop) ? {staff: [] as number[], robot: [] as number[]} : undefined;
+    const handles = isCookPinchTray(prop) ? {staff: [] as number[], leftStaff: [] as number[], robot: [] as number[]} : undefined;
     for (const name of GRIP_ANCHORS) {
       const anchor = mesh.getObjectByName(name);
       if (!anchor) continue;
@@ -142,6 +145,13 @@ export class GraspContacts {
       for (const shape of shapes) found.add(shape);
       if (handles && (name === "meal_grip" || name === "meal_grip_cook")) {
         handles[name === "meal_grip_cook" ? "staff" : "robot"] = shapes;
+      }
+    }
+    if (handles) {
+      const leftAnchor = mesh.getObjectByName("meal_grip_cook_left");
+      if (leftAnchor) {
+        leftAnchor.getWorldPosition(at).applyMatrix4(inv);
+        handles.leftStaff = this.world.solidsNear(prop, kitchenFromThree(at.x, at.y, at.z), 0).map(s => s.shape);
       }
     }
     const shapes = [...found].sort((a, b) => a - b);
@@ -155,6 +165,56 @@ export class GraspContacts {
       return this.trayHandles.get(prop)?.[kind === "staff" ? "staff" : "robot"] ?? [];
     }
     return this.handles.get(prop) ?? [];
+  }
+
+  /** Secondary left-hand cook grip shapes (e.g. rear-left stainless knob on produce carrier). */
+  handleOfLeft(prop: string): readonly number[] {
+    return this.trayHandles.get(prop)?.leftStaff ?? [];
+  }
+
+  /** Signed opposing thumb/index readings on the secondary left-hand cook knob. */
+  leftPinchWitnesses(worker: string, prop: string, withinM: number): {index: ContactPoint; thumb: ContactPoint} | null {
+    if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return null;
+    const handle = this.handleOfLeft(prop);
+    if (!handle.length) return null;
+    const contacts = (links: readonly string[]) => links
+      .flatMap(link => this.world.gapsBetween({ agent: worker, link }, { agent: prop, shape: handle }, withinM))
+      .filter(c => c.gap_m >= -this.give - GRASP_SURFACE_TOLERANCE_M);
+    const thumbs = contacts(workingLeftThumb);
+    for (const index of contacts(workingLeftIndex)) {
+      const thumb = thumbs.find(t => t.b.shape === index.b.shape &&
+        t.normal[0] * index.normal[0] + t.normal[1] * index.normal[1] + t.normal[2] * index.normal[2] < -0.5);
+      if (thumb) return { index, thumb };
+    }
+    return null;
+  }
+
+  /** Collect measured right- and left-hand pad contacts on a cook-pinch tray for wrench equilibrium checks. */
+  staffPadContacts(worker: string, prop: string, withinM: number): WrenchPadContact[] {
+    if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return [];
+    const out: WrenchPadContact[] = [];
+    const collect = (hand: "R" | "L", links: readonly string[], shapes: readonly number[]) => {
+      if (!shapes.length) return;
+      for (const link of links) {
+        let best: ContactPoint | undefined;
+        for (const c of this.world.gapsBetween({ agent: worker, link }, { agent: prop, shape: shapes }, withinM)) {
+          if (!best || c.gap_m < best.gap_m) best = c;
+        }
+        if (!best) continue;
+        // gapsBetween({agent: worker}, {agent: prop}) normal points from prop (b) to finger (a);
+        // negate so normalIntoTray points from finger pad INTO the tray steel.
+        out.push({
+          hand,
+          link,
+          point: [best.point[0], best.point[1], best.point[2]],
+          normalIntoTray: [-best.normal[0], -best.normal[1], -best.normal[2]],
+          gapM: best.gap_m,
+        });
+      }
+    };
+    collect("R", [...workingIndex, ...workingThumb], this.handleOf(prop, "staff"));
+    collect("L", [...workingLeftIndex, ...workingLeftThumb], this.handleOfLeft(prop));
+    return out;
   }
 
   /** Both working digits or jaw pads must meet opposite sides of the same solid bar at the last accepted pose. */
@@ -247,12 +307,19 @@ export class GraspContacts {
       if (held && hand.kind === "staff" &&
           (isCookPinchTray(prop) || prop === "dry-pasta" || prop === "deep-stockpot-ladle" || prop === "stockpot-soup")) sweep.add(worker);
       if (enforced) {
-        const key = ["give", worker, prop, hand.side ?? "", handles.join(",")].join("|");
+        const leftHandles = hand.kind === "staff" ? this.handleOfLeft(prop) : [];
+        const key = ["give", worker, prop, hand.side ?? "", handles.join(","), leftHandles.join(",")].join("|");
         keep.add(key);
         if (!this.rules.has(key)) {
           const bar = { agent: prop, shape: handles };
           const give = hand.kind === "mobile-manipulator" ? Math.min(.001, this.give) : this.give;
           const rules = hand.selectors.map(s => this.world.allowCompliantContact(s, bar, give));
+          if (leftHandles.length) {
+            const leftBar = { agent: prop, shape: leftHandles };
+            for (const link of [...workingLeftThumb, ...workingLeftIndex]) {
+              rules.push(this.world.allowCompliantContact({ agent: worker, link }, leftBar, give));
+            }
+          }
           if (hand.kind === "optimus" && (prop === "produce" || prop === "pasta-pan" || prop === "side-lemons")) {
             for (const finger of ["index.pip", "thumb.ip"]) {
               rules.push(this.world.allowSurfaceContact({agent: worker, link: hand.side + ".hand." + finger}, bar));
@@ -359,9 +426,14 @@ export class GraspContacts {
       const seen = new Set<GraspClass>();
       for (const contact of this.world.gapsBetween({ agent: p.worker }, { agent: p.prop }, 0)) {
         if (!(contact.gap_m < -GRASP_SURFACE_TOLERANCE_M)) continue;
-        const byHand = p.hand.selectors.some((s) => covers(s, contact.a));
-        const onHandle = contact.b.shape !== undefined && p.handles.includes(contact.b.shape);
-        const kind: GraspClass = !byHand || !onHandle
+        const leftHandles = p.hand.kind === "staff" ? this.handleOfLeft(p.prop) : [];
+        const byRightHand = p.hand.selectors.some((s) => covers(s, contact.a));
+        const onRightHandle = contact.b.shape !== undefined && p.handles.includes(contact.b.shape);
+        const byLeftHand = leftHandles.length > 0 && contact.a.link !== undefined &&
+          (workingLeftThumb.some(l => l === contact.a.link) || workingLeftIndex.some(l => l === contact.a.link));
+        const onLeftHandle = contact.b.shape !== undefined && leftHandles.includes(contact.b.shape);
+        const validPair = (byRightHand && onRightHandle) || (byLeftHand && onLeftHandle);
+        const kind: GraspClass = !validPair
           ? "forbidden"
           : contact.gap_m >= -this.give - GRASP_SURFACE_TOLERANCE_M
           ? "pad-on-handle"

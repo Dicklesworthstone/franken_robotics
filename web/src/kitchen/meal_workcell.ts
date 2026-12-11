@@ -56,7 +56,7 @@ import { handModel } from "./staff_hand_contacts";
 import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M, isCookPinchTray } from "./meal_grasp_contacts";
 import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix, type AgentResolution, type SpatialContactWorld } from "./spatial_contacts";
 import { coldPickupStance } from "./cold_room_walls";
-import { VEGETABLE_POUR_COOK_STANCE, type VegetableTransfer } from "./meal_pour";
+import { VEGETABLE_POUR_COOK_STANCE, type PourWrenchContext, type VegetableTransfer } from "./meal_pour";
 import { MealProps } from "./meal_props";
 import { raisedBailDiameterM } from "./meal_side_finish";
 import {
@@ -667,6 +667,24 @@ export class MealWorkcell {
       }
     }
     return narrowFallback ? narrow.route(from, to) : [];
+  }
+  private produceWrenchContext(holder: string, warmStart: boolean): PourWrenchContext | undefined {
+    const b = this.batch;
+    const cook = this.people.find(p => p.staff_id === holder);
+    if (!b || !cook) return undefined;
+    const dynamics = this.props.produceDynamicsLocal(b.vegetableLoadKg, true);
+    const padContacts = this.contacts.grasp.staffPadContacts(holder, "produce", 0.004);
+    const lp = cook.sockets.pinch_grip_L;
+    return {
+      dynamics,
+      padContacts,
+      wrists: {
+        R: cook.bones.hand_R?.head,
+        L: cook.bones.hand_L?.head,
+      },
+      warmStart,
+      leftPinchWorld: lp ? new Vector3(lp[0], lp[2], -lp[1]) : undefined,
+    };
   }
   private palm(id: string, out: Vector3) {
     const staff = this.people.find((person) => person.staff_id === id);
@@ -2334,7 +2352,7 @@ export class MealWorkcell {
         ? tool.leftTarget.clone().sub(tool.target).add(aim) :
         stage.step >= 2 && aim && tool && "leftTarget" in tool && tool.leftTarget instanceof Vector3
           ? tool.leftTarget
-          : undefined;
+          : pour?.leftTarget;
       if (holding && assignment?.id === "soup-pass" && !aim && cook && yaw !== undefined) {
         // At the end of the turn, keep both actual sockets in the same positions
         // on the steel. An empty prep target would drop the far hand at the waypoint.
@@ -2404,6 +2422,7 @@ export class MealWorkcell {
             : undefined,
         work_point: aim ? { x: aim.x, y: -aim.z, z: aim.y } : undefined,
         left_work_point: left ? { x: left.x, y: -left.z, z: left.y } : undefined,
+        left_pinch: Boolean(pour?.leftPinch && left),
         preserve_work_grip: keepWorkingGrip,
         right_elbow_swivel_rad: tool && "rightElbowSwivelRad" in tool && typeof tool.rightElbowSwivelRad === "number"
           ? tool.rightElbowSwivelRad
@@ -3174,7 +3193,10 @@ export class MealWorkcell {
       (id, holder, grip, timeScale) => {
         if (id !== "produce" || !atSoupPot(this.batch!.assignments.get(holder))) return null;
         const worker = this.lastPanel.find((w) => w.id === holder);
-        return worker ? this.props.vegetablePour.motion(grip, worker.role, this.stepSeconds * timeScale, holder) : null;
+        if (!worker) return null;
+        const wrench = worker.role === "cook" ? this.produceWrenchContext(holder, false) : undefined;
+        const contact = { world: this.contacts.world, carrier: "produce", holder, baseShape: this.props.produceBaseShape, wrench };
+        return this.props.vegetablePour.motion(grip, worker.role, this.stepSeconds * timeScale, holder, contact);
       },
       {pose: (id, f) => this.crew.previewFraction(id, this.pending.find(p => p.staff_id === id)?.dt_s === 0 ? 0 : f),
        physical: people => this.props.physical(this.batch!, people),
@@ -3252,9 +3274,10 @@ export class MealWorkcell {
     const pouringWorker = carrier && atSoupPot(this.batch.assignments.get(carrier)) && this.palm(carrier, this.at)
       ? this.lastPanel.find(w => w.id === carrier) : undefined;
     if (pouringWorker) {
+      const wrench = pouringWorker.role === "cook" ? this.produceWrenchContext(pouringWorker.id, false) : undefined;
       const transfer = this.props.vegetablePour.observe(
         this.stepSeconds, this.batch.vegetableLoadKg, pouringWorker.role, this.at,
-        {world:this.contacts.world,carrier:"produce",holder:pouringWorker.id,baseShape:this.props.produceBaseShape},
+        {world:this.contacts.world,carrier:"produce",holder:pouringWorker.id,baseShape:this.props.produceBaseShape,wrench},
       );
       this.vegetableTransfer = { ...transfer, phase: this.props.vegetablePour.plan(pouringWorker.role).phase };
       this.batch.receiveVegetables(pouringWorker.id, transfer.receivedKg, transfer.spilledTotalKg);

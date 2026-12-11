@@ -821,6 +821,10 @@ export class MealWorkcell {
       const yaw = this.stations[lot.at].yaw;
       const lift = this.at.clone();
       lift.y += 0.072;
+      if (worker.role === "arm-dog" && lot.at === "freezer") {
+        // Raise the frozen hotel along its shelf opening while bending the loaded elbow.
+        lift.addScaledVector(new Vector3(-Math.cos(yaw), 0, Math.sin(yaw)), .07);
+      }
       if (worker.role === "cook" && lot.at === "pantry") {
         // The wrist is level with the shelf lip. Bring the pan forward while lifting
         // so the heel of the hand stays on the aisle side of the steel.
@@ -1263,7 +1267,7 @@ export class MealWorkcell {
       }
       // Clear the handling bar along its approach before raising the unloaded wrist.
       // The quadruped's roll housing passes just below the tray's horizontal rim.
-      const retreat = worker.role === "cook" ? 0.34 : 0.19;
+      const retreat = worker.role === "cook" || worker.role === "arm-dog" && release.job === "broccoli-stock" ? 0.34 : 0.19;
       const lift = worker.role === "cook" ? 0.125 : worker.role === "arm-dog" ? -0.008 : 0.018;
       const out = new Vector3(-Math.cos(release.yaw), 0, Math.sin(release.yaw));
       const cargo = this.batch!.cargo(release.job);
@@ -1594,6 +1598,9 @@ export class MealWorkcell {
     const dogApron = worker.role === "arm-dog" && ovenCargo === "broccoli-stock"
       ? combiBroadsideApron(ctrl.map.static_aabbs, this.loadedAisles.get(worker.id)?.radius ?? .66)
       : null;
+    // The full GN projects beyond the elbow. Offset the broadside stance toward the
+    // warmer so its leading corner clears the parked cookware and oven control bank.
+    if (dogApron) dogApron[0] -= .125;
     const trafficApron = dogApron && !(Math.abs(worker.position[0] - dogApron[0]) < .055 &&
       worker.position[1] >= dogApron[1] - .04 && worker.position[1] < this.stations.combi.work[1] + .38)
       ? dogApron : null;
@@ -2800,7 +2807,9 @@ export class MealWorkcell {
         const normal = new Vector3(Math.cos(ovenYaw), 0, -Math.sin(ovenYaw));
         const excess = (carriedGrip.x - apron[0]) * normal.x + (carriedGrip.z + apron[1]) * normal.z;
         if (excess > 0) carriedGrip.addScaledVector(normal, -excess);
-        carriedGrip.y = handle.y + .085;
+        // Keep transport height beside the occupied range. Lower only when aligned
+        // in front of the open steam-pan rails.
+        if (separation < .085) carriedGrip.y = handle.y + .085;
       }
       let caddyEntry: { at: Vector3; normal: Vector3; yawError: number; wrist?: Quaternion } | undefined;
       if (carriedGrip && takesRaisedCaddyBail(r.archetype_id, a) && a?.station === "combi" && a.phase === "deliver" &&
@@ -2882,6 +2891,13 @@ export class MealWorkcell {
             const alignment = Math.min(1, Math.max(0, (Math.hypot(delta.x, delta.z) - 0.035) / 0.10));
             const height = alignment * alignment * (3 - 2 * alignment);
             delta.y += -0.008 + (overhead + 0.008) * height;
+            // Clear the leading ends of the rails before feeding the broadside
+            // dog's pan into the oven. A diagonal from below catches the drawn steel.
+            if (r.archetype_id === "quad-arm" && a.id === "broccoli-stock" &&
+                alignment === 1 && delta.y > .035) {
+              delta.x = 0;
+              delta.z = 0;
+            }
           }
           if (caddyEntry && docked) {
             // A yawed caddy catches the control-side wall. Align it outside the mouth

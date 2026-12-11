@@ -1330,3 +1330,136 @@ test("from raw storage the arm-dog and Optimus supply the combi and the cook ser
   expect(b.side.dishes.reduce((sum, dish) => sum + dish.kg, 0)).toBeCloseTo(loadedKg, 7);
   expect(minServingC).toBeGreaterThan(lemonBroccoliRecipe.hotHoldC);
 }, 870_000);
+
+test("lowering the loaded GN early still strikes the parked bean carrier", async () => {
+  const { props } = await startColdStores("hybrid");
+  const dog = "quad-arm-01", pan = "broccoli-stock";
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.registerAgent({id: dog, kind: "robot", links: []});
+  world.registerAgent(vesselAgentDef(pan, [0,0,0], props.cargo.get(pan)!.userData.contactShapes));
+  world.registerAgent(vesselAgentDef("beans", [0,0,0], visibleSolids(props.cargo.get("beans")!)));
+  world.detachVessel("beans", planarPose(14.560291, 8.563998, 0, .914375));
+  // The loaded wrist aimed for the oven rails while still 1.478 m short of the dock.
+  const root = planarPose(13.66705248, 8.86781651, -1.57071914);
+  const motion: LinkMotion = {
+    from: {p:[14.23831307, 8.87852718, .90736331], q:[-.00231239, .10801060, .02610112, .99380435]},
+    to: {p:[14.26352644, 8.88006025, .85178104], q:[-.00350949, .15704696, .02626055, .98723570]},
+  };
+  world.setAgentPose(dog, root);
+  world.attachVessel(pan, dog);
+  world.setAgentPose(pan, motion.from);
+  const step = world.resolve([{id: dog, root: {from: root, to: root}, links: {}, carried: {[pan]: motion}}]).agents.get(dog)!;
+  const hit = step.contacts.find(c => c.a.agent === pan && c.b.fixture === "vessel:beans");
+  expect(step.fraction).toBeLessThan(.02);
+  expect(hit?.gap_m).toBeGreaterThanOrEqual(0);
+  expect(hit?.gap_m).toBeLessThan(world.skin);
+});
+
+test("the dog can raise the GN at the combi rail before inserting it", async () => {
+  const { contacts, props } = await startColdStores("hybrid");
+  const dog = "quad-arm-01", pan = "broccoli-stock", oven = "fx_combi_rollin_1";
+  const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.addFixture(oven, contacts.world.fixtureSolids(oven).map(s => ({shape: s.solid, node: s.node})));
+  world.registerAgent({id: dog, kind: "robot", links: []});
+  world.registerAgent(vesselAgentDef(pan, [0,0,0], props.cargo.get(pan)!.userData.contactShapes));
+  // The 32 Hz loaded proposal hit the end of the rail before the pan could rise over it.
+  const root = planarPose(13.71410968, 10.32390042, -1.57087030);
+  const from: RigidPose = {p:[14.32796065,10.34245683,.92234714],q:[-.00211342,.00004479,.02897098,.99957802]};
+  const to: RigidPose = {p:[14.33519623,10.34202736,.92436638],q:[-.00205177,.00004227,.02834676,.99959604]};
+  world.setAgentPose(dog, root);
+  world.attachVessel(pan, dog);
+  const attempt = (next: RigidPose) => {
+    world.setAgentPose(pan, from);
+    return world.resolve([{id: dog, root: {from: root, to: root}, links: {}, carried: {[pan]: {from,to: next}}}]).agents.get(dog)!;
+  };
+  const blocked = attempt(to);
+  expect(blocked.fraction).toBeLessThan(.02);
+  expect(blocked.contacts.some(c => c.a.agent === pan && c.b.node === "combi pan support rail")).toBe(true);
+  expect(attempt({p:[from.p[0],from.p[1],from.p[2] + .045],q:from.q}).fraction).toBe(1);
+});
+
+for (const hz of [30, 32]) for (const blocked of [false, true]) {
+  test(`the arm-dog carries the freezer GN to the ${blocked ? "blocked" : "open"} oven at ${hz} Hz`, async () => {
+    const { b, cell, controller, props, contacts, cadFleet } = await startColdStores("hybrid");
+    const id = "quad-arm-01", cargo = "broccoli-stock", dt = 1 / hz;
+    // A late-shift freezer handoff with the prep cook washing lemons and both range carriers in place.
+    for (const job of ["board-setup", "base", "water", "produce", "beans", "dry", "wash", "board",
+      "soup-water", "knife", "load-veg", "return-veg-tray", "pasta-in", "drain", "pasta-pass", "broth", "beans-in"] as const) {
+      b.completed.add(job);
+    }
+    const crew = new KitchenStaffCrew(staff);
+    for (const [staffId, preset, x, y, yaw] of [
+      ["chef-prep", "p50", 10.00758432, 17.97226174, 1.97079633],
+      ["chef-line", "p95", 14.00135966, 7.79584107, 0],
+    ] as const) {
+      const at = { x, y, yaw };
+      crew.dispatch({ staff_id: staffId, preset, seq: 1, at, goal: at, activity: "walk" });
+    }
+    cell["crew"] = crew;
+    cell["people"] = crew.frames();
+    for (const [peer, x, y, yaw] of [
+      [id, 6.6, 6.86, Math.PI],
+      ["optimus-01", 7.30751513, 11.86053981, -1.69432970],
+      ["g1-01", 11.63832446, 7.19127973, -1.68980629],
+    ] as const) {
+      const robot = controller.robots.find(r => r.id === peer)!;
+      robot.pose.t = [x, y, 0];
+      robot.yaw_rad = yaw;
+      robot.pose.q = [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)];
+    }
+    b.lots.beans.at = "soup";
+    b.lots["dry-pasta"].at = "pasta";
+    b.lots["pasta-pan"].at = "pass";
+    b.assignments.set("chef-prep", { worker: "chef-prep", id: "lemon-wash", station: "cooler", phase: "collect", progress: 0 });
+    b.assignments.set(id, { worker: id, id: cargo, station: "freezer", phase: "collect", progress: 0 });
+    const rail = "trolley crossbar at combi mouth";
+    if (blocked) contacts.world.addFixture(rail, [{shape: {
+      kind: "box", c: [14.42, 10.3355, .975], half: [.025, .36, .11],
+    }}]);
+    const pan = props.cargo.get(cargo)!, origin = pan.getWorldPosition(new Vector3()), at = new Vector3();
+    let packet = controller.snapshot(), held = 0, unsupported = 0, firstStop: number | undefined, travelled = 0, heat = 0;
+    let freezerOpen = false, onOvenRail = false, blockedGap = Infinity, afterStop = 0;
+    // Keep the crossbar in place after the first rejected move. The controller may back the pan away from it.
+    for (let tick = 0; tick < 180 * hz && heat === 0 && (firstStop === undefined || tick <= firstStop + 2 * hz); tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleColdInput);
+      cell.afterStep(packet);
+      if (tick % hz === 0) cell.advanceCooking();
+      if (b.lots[cargo].holder === id) {
+        if (held === 0) freezerOpen = contacts.canCollect("freezer", pan);
+        held++;
+        if (!contacts.grasp.opposedPinch(id, cargo, cadFleet)) unsupported++;
+        travelled = Math.max(travelled, origin.distanceTo(pan.getWorldPosition(at)));
+        const step = contacts.last!.agents.get(id)!;
+        onOvenRail ||= step.contacts.some(hit => hit.a.agent === cargo &&
+          hit.b.node === "combi pan support rail" && hit.normal[2] > .9);
+        const obstruction = step.contacts.find(hit => hit.a.agent === cargo && hit.b.fixture === rail);
+        if (obstruction && step.fraction < .02) firstStop ??= tick;
+        if (firstStop !== undefined) afterStop = tick - firstStop;
+        if (obstruction) blockedGap = Math.min(blockedGap, obstruction.gap_m);
+      } else if (b.completed.has(cargo) && contacts.applianceHeat().steamOn) {
+        heat = b.side.steamHeatJ;
+      }
+    }
+    const diag = JSON.stringify({held, unsupported, firstStop, travelled, heat, onOvenRail, blockedGap,
+      assignments: cell.snapshot()?.assignments, releases: cell.snapshot()?.releases});
+    expect(freezerOpen, diag).toBe(true);
+    expect(held, diag).toBeGreaterThan(hz);
+    expect(unsupported, diag).toBe(0);
+    expect(travelled, diag).toBeGreaterThan(8.5);
+    if (blocked) {
+      expect(firstStop, diag).toBeDefined();
+      expect(afterStop, diag).toBe(2 * hz);
+      expect(blockedGap, diag).toBeGreaterThanOrEqual(-1e-6);
+      expect(b.lots[cargo].holder).toBe(id);
+      expect(onOvenRail).toBe(false);
+      expect(b.completed.has(cargo)).toBe(false);
+      expect(b.side.steamHeatJ).toBe(0);
+    } else {
+      expect(onOvenRail, diag).toBe(true);
+      expect(b.lots[cargo].holder).toBeNull();
+      expect(b.history.find(h => h.id === cargo)?.worker).toBe(id);
+      expect(heat, diag).toBeGreaterThan(0);
+    }
+  }, 150_000);
+}

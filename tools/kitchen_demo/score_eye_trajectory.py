@@ -63,6 +63,11 @@ def finite_array(values, shape):
     return array.astype(np.float64)
 
 
+def world_boundary(seconds):
+    # Match kitchen/world_clock.ts, including ties at half of a 4 ms period.
+    return math.floor((seconds + 1e-10) * 250 + .5) / 250
+
+
 def load_clip(row):
     require(row["schema"] == "frankenrobotics.kitchen.eye-trajectory.v1", "unknown recorder schema")
     robot, generation = row["robot_id"], integer(row["generation"])
@@ -84,6 +89,23 @@ def load_clip(row):
                 physics.get("thread") == world.get("world_thread") == "page" and
                 physics.get("fixture_geometry") == world.get("fixture_geometry") in ("cad-twins", "fixture-boxes"),
                 "camera and world physics provenance differ")
+    # Historical recordings carry the simulator's accepted speed implicitly.
+    speed_source = source.get("speed_source", "ground-truth")
+    speed_keys = ("speed_estimator", "speed_noise_std_mps", "speed_noise_seed")
+    if speed_source == "odometry":
+        member = source.get("patrol_world")
+        seed = member.get("seed") if isinstance(member, dict) else None
+        require(source.get("speed_estimator") == "stance-foot" and
+                scalar(source.get("speed_noise_std_mps")) >= 0 and
+                integer(source.get("speed_noise_seed")) == (0 if seed is None else seed) <= 2**32 - 1,
+                "invalid world odometry provenance")
+    else:
+        require(speed_source == "ground-truth" and not any(k in source for k in speed_keys),
+                "invalid ground-truth speed provenance")
+    readings = []
+    require(all(isinstance(label, dict) for label in labels), "expected world readings")
+    clock = labels[0].get("world_clock", "fixed")
+    require(clock == "rounded-4ms" or "world_clock" not in labels[0], "unsupported world clock")
     previous = None
     for index, (frame, label) in enumerate(zip(frames, labels)):
         tick, time = integer(frame["exposure_tick"]), scalar(frame["capture_time_s"])
@@ -94,32 +116,53 @@ def load_clip(row):
                 build > 0 and time >= 0 and native_time >= 0, "mismatched robot, generation, tick, time or world")
         if physics is not None:
             require(label.get("fixture_geometry") == world["fixture_geometry"], "fixture geometry changed")
-        require(abs(native_step - 1/32) <= .002000001, "unsupported native mechanics step")
-        if previous is not None:
-            old_tick, old_time, old_native, old_build = previous
-            require(tick == old_tick + 4 and close(time - old_time, .125) and build == old_build and
-                    close(native_time - old_native, 4 * native_step), "discontinuous camera or native world")
+        require(("world_clock" not in label if clock == "fixed" else label.get("world_clock") == clock),
+                "world clock changed during clip")
+        through = scalar(label["through_s"])
         delta_ticks = integer(label["through_tick"]) - tick
         elapsed = scalar(label["through_world_s"]) - native_time
+        if clock == "rounded-4ms":
+            end = world_boundary(through)
+            require(close(native_step, end - world_boundary(through-1/32), 1e-9), "wrong final physics step")
+            expected = end - world_boundary(time)
+        else:
+            require(abs(native_step - 1/32) <= .002000001, "unsupported native mechanics step")
+            expected = delta_ticks * native_step
+        if previous is not None:
+            old_tick, old_time, old_native, old_build, old_step = previous
+            if clock == "rounded-4ms":
+                gap = world_boundary(time) - world_boundary(old_time)
+            else:
+                require(close(native_step, old_step, 1e-9), "fixed world step changed")
+                gap = 4 * native_step
+            require(tick == old_tick + 4 and close(time - old_time, .125) and build == old_build and
+                    close(native_time - old_native, gap), "discontinuous camera or native world")
         require(HORIZON - 1e-9 <= elapsed < HORIZON + native_step - 1e-9 and
-                close(elapsed, delta_ticks * native_step) and close(scalar(label["through_s"]) - time, delta_ticks/32),
+                close(elapsed, expected) and close(through - time, delta_ticks/32, 1e-9),
                 "incomplete or misaligned native future")
         truth = finite_array(label["future"], (STEPS, 3))
         twist = tuple(scalar(label[key]) for key in ("vx", "vy", "wz"))
         speed = scalar(frame["sensor_speed_mps"])
-        require(speed >= 0 and close(speed, math.hypot(*twist[:2]), 1e-6), "exposure odometry mismatch")
+        actual_speed = math.hypot(*twist[:2])
+        require(speed >= 0 and math.isfinite(actual_speed) and
+                (speed_source == "odometry" or close(speed, actual_speed, 1e-6)), "exposure odometry mismatch")
+        readings.append(dict(exposure_tick=tick, sensor_mps=speed, truth_mps=actual_speed, error_mps=speed-actual_speed))
         rgb = frame["rgb_base64"]
         require(isinstance(rgb, str) and len(rgb) == RGB_BYTES * 4 // 3, "truncated RGB exposure")
         data = base64.b64decode(rgb, validate=True)
         require(len(data) == RGB_BYTES, "truncated RGB exposure")
         pixels[index] = np.frombuffer(data, dtype=np.uint8).reshape(256, 256, 3)
-        previous = tick, time, native_time, build
+        previous = tick, time, native_time, build, native_step
     origin = row["label"]["origin"]
     require(integer(origin["exposure_tick"]) == tick and close(origin["capture_time_s"], time) and
             all(close(origin[a], label[b]) for a, b in (("x_m", "x"), ("y_m", "y"), ("yaw_rad", "yaw"))),
             "label origin differs from the final camera exposure")
     identity = dict(robot_id=robot, generation=generation, world_build=build, exposure_tick=tick,
-                    capture_time_s=time, native_time_s=native_time)
+                    capture_time_s=time, native_time_s=native_time, world_clock=clock, speed_source=speed_source,
+                    speed_readings=readings, speed_error_mps=readings[-1]["error_mps"],
+                    speed_mae_mps=math.fsum(abs(r["error_mps"])/len(readings) for r in readings))
+    if speed_source == "odometry":
+        identity.update({key: source[key] for key in speed_keys})
     member = source.get("patrol_world")
     if member is not None:
         require(isinstance(member, dict) and (member.get("seed") is None or integer(member["seed"]) <= 2**32 - 1) and
@@ -179,7 +222,9 @@ def score(result, speed, truth, twist):
     baseline = np.column_stack((si * vx - co * vy, co * vx + si * vy))
     baseline_errors = np.linalg.norm(baseline - truth, axis=1)
     probabilities = finite_array(result["trajectory_mode_probs"], (6,))
-    risk, logit, speed_head = (scalar(result[k]) for k in ("collision_risk", "risk_logit", "speed_head_mps"))
+    risk = scalar(result["collision_risk"])
+    logit = scalar(result["risk_logit"])
+    speed_head = scalar(result["speed_head_mps"])
     require(0 <= risk <= 1 and speed_head >= 0, "invalid collision risk or speed head")
     out = dict(native_horizon_s=HORIZON, trajectory_dt_s=DT, sensor_speed_mps=speed, selected_mode=mode,
                selected_mean_displacement_error_m=float(means[mode]), selected_final_displacement_error_m=float(errors[mode, -1]),
@@ -192,6 +237,17 @@ def score(result, speed, truth, twist):
                selected_mode_probability=float(probabilities[mode]), collision_risk=risk, risk_logit=logit,
                speed_head_mps=speed_head)
     return {**out, **paired(out)}
+
+
+def compare_speed(estimate, reference):
+    """Same pixels, exposure and future. Only the last scalar speed input changes."""
+    metric = "selected_mean_displacement_error_m"
+    delta = estimate[metric] - reference[metric]
+    return dict(truth_speed_mps=reference["sensor_speed_mps"], truth_selected_mode=reference["selected_mode"],
+                truth_selected_mean_displacement_error_m=reference[metric],
+                truth_selected_final_displacement_error_m=reference["selected_final_displacement_error_m"],
+                truth_collision_risk=reference["collision_risk"], selected_mean_error_change_m=delta,
+                selected_mean_error_change_fraction=delta/reference[metric] if reference[metric] else None)
 
 
 def final_heading(path):
@@ -254,7 +310,7 @@ def _median(values):
 
 def _compare(rows, metric):
     outcomes = [paired(r)[f"badas_vs_constant_twist_{metric}"] for r in rows]
-    wins, losses, ties = (outcomes.count(o) for o in ("win", "loss", "tie"))
+    wins, losses, ties = outcomes.count("win"), outcomes.count("loss"), outcomes.count("tie")
     selected = [scalar(r[f"selected_{metric}_displacement_error_m"]) for r in rows]
     baseline = [scalar(r[f"constant_body_twist_{metric}_displacement_error_m"]) for r in rows]
     return dict(wins=wins, losses=losses, ties=ties,
@@ -336,8 +392,8 @@ Use the Python environment with numpy, PyTorch and BADAS3 installed:
 Writes one JSON score per clip (up to 32 per invocation, 6 MiB per JSONL row).
 Selected-mode mean/final Euclidean XY error uses all 64 native 0.1 s intervals in
 the final exposure's forward/left frame. The hindsight mode minimizes mean error
-using the observed future. Constant body twist uses the final measured forward,
-left and angular velocities. Only the sixteen RGBs and measured speed enter BADAS.
+using the observed future. Constant body twist uses the final simulator forward,
+left and angular velocities. Only sixteen RGBs and the last sensor speed enter BADAS.
 Every window line states BADAS's win, loss or tie against constant twist and the
 paired error differences, and the run ends with a summary line: wins, losses, an
 exact two-sided sign test, the Clopper-Pearson 95% win-rate interval and medians,
@@ -347,10 +403,13 @@ stationary, straight). --summarize recomputes that summary from score JSONL.""")
     parser.add_argument("--model-dir", type=Path, help="local released BADAS3 checkpoint directory")
     parser.add_argument("--scratch-dir", type=Path, help="existing parent for temporary worker tensors")
     parser.add_argument("--device", default="cpu", help="cpu, mps or cuda[:N]")
+    parser.add_argument("--compare-ground-truth-speed", action="store_true",
+                        help="rescore the same odometry clip with the simulator speed, holding the RGBs and future fixed")
     parser.add_argument("--summarize", action="store_true", help="summarize existing score JSONL files without the model")
     args = parser.parse_args()
     try:
         if args.summarize:
+            require(not args.compare_ground_truth_speed, "speed comparisons require recordings and a checkpoint")
             report(summarize(scored(args.recordings)))
             return
         require(args.model_dir is not None, "--model-dir is required to score recordings")
@@ -368,8 +427,15 @@ stationary, straight). --summarize recomputes that summary from score JSONL.""")
                 client.request("describe", "model")
                 windows = []
                 for i, clip in enumerate(clips):
+                    if args.compare_ground_truth_speed:
+                        require(clip.identity["speed_source"] == "odometry", "speed comparison requires odometry clips")
                     result = forecast(client, processor, clip.pixels, clip.speed, f"eye{i}")
                     metrics = score(result, clip.speed, clip.actual_xy, clip.twist)
+                    if args.compare_ground_truth_speed:
+                        truth_speed = math.hypot(*clip.twist[:2])
+                        reference = forecast(client, processor, clip.pixels, truth_speed, f"truth{i}")
+                        metrics["speed_comparison"] = compare_speed(
+                            metrics, score(reference, truth_speed, clip.actual_xy, clip.twist))
                     windows.append({"record": "window", **clip.identity, "checkpoint_sha256": checkpoint,
                                     **clip.motion, **metrics})
                     print(json.dumps(windows[-1], allow_nan=False), flush=True)

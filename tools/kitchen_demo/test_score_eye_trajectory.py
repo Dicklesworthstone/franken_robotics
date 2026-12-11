@@ -97,6 +97,77 @@ class EyeTrajectoryTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 eye.load_clip(row)
 
+    def test_rounded_clock_accepts_whole_periods_and_rejects_discontinuities(self):
+        row = recording()
+        self.assertEqual(eye.load_clip(row).identity["world_clock"], "fixed")
+
+        def at(tick):
+            return 2 + ((125*tick + 8)//16) / 250
+
+        for label in row["world_safety"]["frames"]:
+            tick = label["exposure_tick"]
+            end = tick + 205
+            label.update(world_clock="rounded-4ms", t=at(tick), through_tick=end, through_s=end/32,
+                         through_world_s=at(end), reading_dt_s=at(end)-at(end-1))
+        self.assertEqual(eye.load_clip(row).identity["world_clock"], "rounded-4ms")
+        for bad in [dict(world_clock="fixed"), dict(world_clock=None), dict(through_tick=204),
+                    dict(reading_dt_s=.028), dict(through_world_s=at(205)+.004)]:
+            clip = copy.deepcopy(row)
+            clip["world_safety"]["frames"][0].update(bad)
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                eye.load_clip(clip)
+        for i in [0, 8]:
+            clip = copy.deepcopy(row)
+            clip["world_safety"]["frames"][i].pop("world_clock")
+            with self.assertRaises(ValueError):
+                eye.load_clip(clip)
+        row["world_safety"]["frames"][8]["t"] -= .004
+        row["world_safety"]["frames"][8]["through_world_s"] -= .004
+        with self.assertRaisesRegex(ValueError, "discontinuous"):
+            eye.load_clip(row)
+
+    def test_speed_provenance_signed_error_and_strict_default(self):
+        row = recording()
+        for fields in ({}, {"speed_source": "ground-truth"}):
+            row["source"].update(fields)
+            clip = eye.load_clip(row)
+            self.assertEqual(clip.identity["speed_source"], "ground-truth")
+            self.assertEqual(clip.identity["speed_mae_mps"], 0.)
+            row["input"]["frames"][7]["sensor_speed_mps"] = .1
+            with self.assertRaisesRegex(ValueError, "odometry mismatch"):
+                eye.load_clip(row)
+            row["input"]["frames"][7]["sensor_speed_mps"] = 1.
+        row["source"].update(speed_source="odometry", speed_estimator="stance-foot",
+                             speed_noise_seed=0, speed_noise_std_mps=.2)
+        row["input"]["frames"][1]["sensor_speed_mps"] = .75
+        row["input"]["frames"][-1]["sensor_speed_mps"] = 1.5
+        clip = eye.load_clip(row)
+        self.assertEqual(clip.speed, 1.5)
+        self.assertEqual(clip.twist, (0., 1., 0.))
+        self.assertEqual(clip.identity["speed_error_mps"], .5)
+        self.assertEqual(clip.identity["speed_mae_mps"], .75/16)
+        self.assertEqual(clip.identity["speed_readings"][1],
+                         dict(exposure_tick=4, sensor_mps=.75, truth_mps=1., error_mps=-.25))
+        for change in [dict(speed_source=None), dict(speed_source="ground-truth"), dict(speed_noise_seed=True),
+                       dict(speed_noise_seed=1), dict(speed_noise_std_mps=-1), dict(speed_estimator="wheel"),
+                       dict(speed_noise_std_mps=float("nan"))]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                eye.load_clip({**row, "source": {**row["source"], **change}})
+        row["input"]["frames"][0]["sensor_speed_mps"] = -.01
+        with self.assertRaises(ValueError):
+            eye.load_clip(row)
+
+    def test_speed_comparison_uses_selected_error_and_handles_perfect_reference(self):
+        clip = eye.load_clip(recording())
+        paths = np.tile(clip.actual_xy, (6, 1, 1))
+        paths[1, :, 0], paths[2, :, 0] = 1., 2.
+        scores = [eye.score(model(paths, i), clip.speed, clip.actual_xy, clip.twist) for i in range(3)]
+        pair = eye.compare_speed(scores[1], scores[2])
+        self.assertEqual(pair["truth_selected_mode"], 2)
+        self.assertEqual(pair["selected_mean_error_change_m"], -1.)
+        self.assertEqual(pair["selected_mean_error_change_fraction"], -.5)
+        self.assertIsNone(eye.compare_speed(scores[1], scores[0])["selected_mean_error_change_fraction"])
+
     def test_mismatched_exposures_native_clock_and_bad_odometry_are_rejected(self):
         mutations = [
             (("world_safety","frames",0,"robot_id"), "other"),

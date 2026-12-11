@@ -120,11 +120,27 @@ node tools/kitchen_demo/capture_eye_trajectory.mjs \
   --robot-id optimus-01 --future-frames 16 --out kitchen-clips.jsonl
 ```
 
+**Speed at exposure.** The default is ground truth, the horizontal speed accepted by the simulator. The camera HUD names the source. Both sources use the BADAS `sensor` input. For compatibility, a recording without `source.speed_source` means ground truth. The world scorer checks it against the recorded velocity at every exposure.
+
+Use `?speed_source=odometry` in the browser or `--speed-source odometry` in the recorder to estimate speed on the same control path. With `--robot-id`, this selects one camera in lockstep. World-mode G1, Optimus and the arm dog estimate speed from loaded feet relative to the centre of mass, with heading compensation. The estimate can be wrong on a slipping floor. It holds the last supported speed for up to 125 ms of lost support and stops on a stale reading. Wheeled bases use simulated wheel travel including slip. Planar legged robots and snakes lack independent encoders. The recorder rejects those combinations. Add `--speed-noise-std-mps 0.05` to perturb each reading with repeatable Gaussian noise keyed by patrol seed (zero if absent), robot and tick, clipped at zero. Noise defaults to zero.
+
+To measure sensitivity to speed alone, use the same pixels and the same recorded future for both forecasts.
+
+```sh
+node tools/kitchen_demo/capture_eye_trajectory.mjs \
+  --url 'http://127.0.0.1:18795/kitchen/?scenario=patrol&robot=g1&renderer=webgl' \
+  --world-safety --seed 3 --robot-id g1-01 --speed-source odometry --out g1-eye.jsonl
+python tools/kitchen_demo/score_eye_trajectory.py --model-dir "$BADAS_MODEL_DIR" \
+  --scratch-dir "$PRIVATE_SCRATCH" --device mps --compare-ground-truth-speed g1-eye.jsonl
+```
+
+Each window reports all 16 sensor readings, their signed errors (sensor minus truth) and mean absolute error in m/s. BADAS uses the last speed. The comparison reports the change in the selected mode’s mean displacement error over 64 future positions relative to using the true final speed. A positive fraction means a worse forecast. The fraction is null for a perfect reference. Constant twist always uses the simulator’s three velocity components. This paired replay tests forecast sensitivity. To evaluate navigation, run each controller from the same start and let its commands change the future.
+
 Add `--calibration-dir private-clips` to also write each 16-frame input as a paired-replay JSON manifest and a local RGB8 NumPy array. The manifest names the kitchen scene's Z-up world frame and the accepted robot chassis frame `base_link`. Each exposure includes simulator odometry, its timestamp, and the moving optical mount in metres and XYZW quaternions. Pinhole intrinsics use pixel centres and right/down/forward camera axes. The manifest records the SHA-256 of the complete RGB file. Both files are private to the recording user.
 
 The default manifest declares a simulated camera. When recording a replay of a specific reference, pass `--replay-of reference.json` to bind the replay to that reference's file digest. The paired reader in `scripts/workers/nexar_wm_paired_replay.py` checks the two captures' frames, clocks, intrinsics and poses. A physical comparison requires a separately calibrated, synchronized physical recording in the same frames.
 
-Add `--world-safety --robot-id optimus-01` to record the executed 6.4-second path and safety observations after each of the 16 original RGB exposures. The recorder selects the synchronous FrankenSim world (`physics=world&worldThread=page`), which supports Optimus, G1 and the arm dog. Each camera tick requests 31.25 ms. The current solver advances eight 4 ms periods, so the recorder reads each actual 32 ms world step and waits 200 more readings for the 6.4 world-second horizon. The row retains both its original camera time and measured native world time. A change of camera generation, world rebuild or gap discards the unfinished examples.
+Add `--world-safety --robot-id optimus-01` to record the executed 6.4-second path and safety observations after each of the 16 original RGB exposures. The recorder selects the synchronous FrankenSim world (`physics=world&worldThread=page`), which supports Optimus, G1 and the arm dog. Each 31.25 ms camera tick sends seven or eight whole 4 ms control periods to the world. Rounding the cumulative clock keeps the two within 2 ms after initial settling. Each `rounded-4ms` label retains both clocks and waits 205 ticks to cover the 6.4-second horizon. The scorer also accepts historical fixed-step clips, which typically needed 200 ticks. A change of clock, camera generation, world rebuild or gap discards the unfinished examples.
 
 The JSONL record's `world_safety.frames` contains 64 signed forward, left and yaw displacements at 0.1-second intervals from each input frame, along with measured velocity, footprint clearance, time to contact and the first observed collision of at least 20 N. Clearance uses horizontal robot and staff discs, room walls and fixture boxes within the robot's height. The native bumper reports the strongest non-floor contact among bodies represented in the world. Shorter impulses between readings at the solver's nominal 4 ms substep are unobserved. `source.world_physics` records the actual solver, thread and fixture geometry. With `--calibration-dir`, the optical mount is relative to the world robot's measured base link above its foot station.
 

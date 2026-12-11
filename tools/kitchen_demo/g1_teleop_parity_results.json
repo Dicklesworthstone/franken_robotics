@@ -1,0 +1,786 @@
+{
+ "dataset": "unitreerobotics/G1_Dex3_ToastedBread_Dataset",
+ "heldout_episodes": [
+  378,
+  379,
+  380,
+  381,
+  382,
+  383,
+  384,
+  385,
+  386,
+  387,
+  388,
+  389,
+  390,
+  391,
+  392,
+  393,
+  394,
+  395,
+  396,
+  397,
+  398,
+  399,
+  400,
+  401,
+  402,
+  403,
+  404,
+  405,
+  406,
+  407,
+  408,
+  409,
+  410,
+  411,
+  412,
+  413,
+  414,
+  415,
+  416,
+  417
+ ],
+ "heldout_states_sha256": "7f87c9903750ba89648159200b1586b99d887e87f32c6a3eb56eea84480788df",
+ "joints": {
+  "kLeftElbow": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.07330632581127178,
+     "heldout_coverage": 0.925,
+     "level": 0.9
+    },
+    "lag_error_s": -0.08001312037050914,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.4584187863884277,
+    "overshoot_events": 331,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.05186473789243099
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.06287339758204573,
+     "heldout_coverage": 0.975,
+     "level": 0.9
+    },
+    "lag_error_s": -0.0063419501714238324,
+    "lag_s_median": 0.07367117019908531,
+    "max_abs_error_rad": 0.27979295036285345,
+    "overshoot_events": 331,
+    "overshoot_rad_median": -0.009248048976082834,
+    "rms_error_rad": 0.03741504676580931
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.06728760062590163,
+     "heldout_coverage": 0.975,
+     "level": 0.9
+    },
+    "lag_error_s": 0.016441055446483305,
+    "lag_s_median": 0.09645417581699245,
+    "max_abs_error_rad": 0.30723939743625484,
+    "overshoot_events": 331,
+    "overshoot_rad_median": -0.0030406556499999876,
+    "rms_error_rad": 0.03977904518873239
+   },
+   "measured": {
+    "lag_s_median": 0.08001312037050914,
+    "overshoot_events": 331,
+    "overshoot_rad_median": -0.012211296726391603
+   }
+  },
+  "kLeftShoulderPitch": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.044644760765089185,
+     "heldout_coverage": 0.775,
+     "level": 0.9
+    },
+    "lag_error_s": -0.08536681426355765,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.22908782942285155,
+    "overshoot_events": 272,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.04141553482507816
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.0377350063993294,
+     "heldout_coverage": 0.825,
+     "level": 0.9
+    },
+    "lag_error_s": 0.0005201809885167358,
+    "lag_s_median": 0.08588699525207438,
+    "max_abs_error_rad": 0.20570957487676483,
+    "overshoot_events": 272,
+    "overshoot_rad_median": -0.007187269611522815,
+    "rms_error_rad": 0.033217902158299284
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.04338562083910093,
+     "heldout_coverage": 0.65,
+     "level": 0.9
+    },
+    "lag_error_s": 0.07684980155386455,
+    "lag_s_median": 0.1622166158174222,
+    "max_abs_error_rad": 0.23545170757094724,
+    "overshoot_events": 272,
+    "overshoot_rad_median": 0.012548918850000007,
+    "rms_error_rad": 0.041623331233952975
+   },
+   "measured": {
+    "lag_s_median": 0.08536681426355765,
+    "overshoot_events": 272,
+    "overshoot_rad_median": -0.007402643718139673
+   }
+  },
+  "kLeftShoulderRoll": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.05301587945269359,
+     "heldout_coverage": 0.275,
+     "level": 0.9
+    },
+    "lag_error_s": -0.08204930982083561,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.44168323273720705,
+    "overshoot_events": 267,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.07481784092586655
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.04256514558861343,
+     "heldout_coverage": 0.2,
+     "level": 0.9
+    },
+    "lag_error_s": 0.01139166415335291,
+    "lag_s_median": 0.09344097397418852,
+    "max_abs_error_rad": 0.3744490936503395,
+    "overshoot_events": 267,
+    "overshoot_rad_median": -0.009085197883342944,
+    "rms_error_rad": 0.06754980842905932
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.05497487075073663,
+     "heldout_coverage": 0.275,
+     "level": 0.9
+    },
+    "lag_error_s": 0.08448365194994054,
+    "lag_s_median": 0.16653296177077614,
+    "max_abs_error_rad": 0.4781161004494629,
+    "overshoot_events": 267,
+    "overshoot_rad_median": 0.020822070299999995,
+    "rms_error_rad": 0.07624952968337415
+   },
+   "measured": {
+    "lag_s_median": 0.08204930982083561,
+    "overshoot_events": 267,
+    "overshoot_rad_median": -0.014174818691406244
+   }
+  },
+  "kLeftShoulderYaw": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.07143463453534721,
+     "heldout_coverage": 0.625,
+     "level": 0.9
+    },
+    "lag_error_s": -0.08258991127392167,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.31265222998071285,
+    "overshoot_events": 243,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.0697458625615894
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.06534133920682506,
+     "heldout_coverage": 0.55,
+     "level": 0.9
+    },
+    "lag_error_s": 0.02732718874223529,
+    "lag_s_median": 0.10991710001615695,
+    "max_abs_error_rad": 0.26714454943797605,
+    "overshoot_events": 243,
+    "overshoot_rad_median": -0.009568427069262031,
+    "rms_error_rad": 0.06384605027955607
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.07164608018826163,
+     "heldout_coverage": 0.55,
+     "level": 0.9
+    },
+    "lag_error_s": 0.04529131620193409,
+    "lag_s_median": 0.12788122747585576,
+    "max_abs_error_rad": 0.291702110070459,
+    "overshoot_events": 243,
+    "overshoot_rad_median": 0.002685984099999983,
+    "rms_error_rad": 0.06951329423100003
+   },
+   "measured": {
+    "lag_s_median": 0.08258991127392167,
+    "overshoot_events": 243,
+    "overshoot_rad_median": -0.006889029976074212
+   }
+  },
+  "kLeftWristPitch": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.03321176922100122,
+     "heldout_coverage": 0.6,
+     "level": 0.9
+    },
+    "lag_error_s": -0.06706465662015532,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.25161528636352537,
+    "overshoot_events": 410,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.033035074295918516
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.023422053993826453,
+     "heldout_coverage": 0.425,
+     "level": 0.9
+    },
+    "lag_error_s": -0.016066634144095995,
+    "lag_s_median": 0.05099802247605932,
+    "max_abs_error_rad": 0.23963480383801872,
+    "overshoot_events": 410,
+    "overshoot_rad_median": -0.009713942628802319,
+    "rms_error_rad": 0.030075332419112942
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.02615604560963807,
+     "heldout_coverage": 0.425,
+     "level": 0.9
+    },
+    "lag_error_s": 0.034352054704575904,
+    "lag_s_median": 0.10141671132473122,
+    "max_abs_error_rad": 0.2670228389635254,
+    "overshoot_events": 410,
+    "overshoot_rad_median": -0.0009429275799999956,
+    "rms_error_rad": 0.031777695360706154
+   },
+   "measured": {
+    "lag_s_median": 0.06706465662015532,
+    "overshoot_events": 410,
+    "overshoot_rad_median": -0.007087469024658191
+   }
+  },
+  "kLeftWristRoll": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.03503845910017853,
+     "heldout_coverage": 0.575,
+     "level": 0.9
+    },
+    "lag_error_s": -0.06739378487947073,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.27044773110937503,
+    "overshoot_events": 371,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.035444844128736115
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.03156356418631615,
+     "heldout_coverage": 0.575,
+     "level": 0.9
+    },
+    "lag_error_s": -0.02427730201525702,
+    "lag_s_median": 0.04311648286421371,
+    "max_abs_error_rad": 0.2547796574994008,
+    "overshoot_events": 371,
+    "overshoot_rad_median": -0.0058319127103536594,
+    "rms_error_rad": 0.03305027336440923
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.03304831501089784,
+     "heldout_coverage": 0.575,
+     "level": 0.9
+    },
+    "lag_error_s": 0.0023693201694194588,
+    "lag_s_median": 0.06976310504889019,
+    "max_abs_error_rad": 0.2588359849744629,
+    "overshoot_events": 371,
+    "overshoot_rad_median": -0.004786563299999991,
+    "rms_error_rad": 0.03480681241370491
+   },
+   "measured": {
+    "lag_s_median": 0.06739378487947073,
+    "overshoot_events": 371,
+    "overshoot_rad_median": -0.008766233641357424
+   }
+  },
+  "kLeftWristYaw": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.07481516026609525,
+     "heldout_coverage": 0.9,
+     "level": 0.9
+    },
+    "lag_error_s": -0.07126308542047988,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.4025103305107956,
+    "overshoot_events": 363,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.05638749948653449
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.06577674826606514,
+     "heldout_coverage": 0.8,
+     "level": 0.9
+    },
+    "lag_error_s": -0.023571573676462274,
+    "lag_s_median": 0.0476915117440176,
+    "max_abs_error_rad": 0.3334587305870101,
+    "overshoot_events": 363,
+    "overshoot_rad_median": -0.006350973238384433,
+    "rms_error_rad": 0.05258664172792888
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.07323474113466229,
+     "heldout_coverage": 0.9,
+     "level": 0.9
+    },
+    "lag_error_s": 0.027954049268954534,
+    "lag_s_median": 0.09921713468943441,
+    "max_abs_error_rad": 0.34179384788970824,
+    "overshoot_events": 363,
+    "overshoot_rad_median": -0.003461053699999994,
+    "rms_error_rad": 0.05636862391620119
+   },
+   "measured": {
+    "lag_s_median": 0.07126308542047988,
+    "overshoot_events": 363,
+    "overshoot_rad_median": -0.007593341539154058
+   }
+  },
+  "kRightElbow": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.03907670781949808,
+     "heldout_coverage": 1.0,
+     "level": 0.9
+    },
+    "lag_error_s": -0.06868814604552603,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.2678560021541748,
+    "overshoot_events": 341,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.02520565370681614
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.012803199371746862,
+     "heldout_coverage": 0.95,
+     "level": 0.9
+    },
+    "lag_error_s": -0.023328824533623567,
+    "lag_s_median": 0.045359321511902466,
+    "max_abs_error_rad": 0.10343689585079807,
+    "overshoot_events": 341,
+    "overshoot_rad_median": -0.005534760971756092,
+    "rms_error_rad": 0.009547857715339132
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.01505238688054705,
+     "heldout_coverage": 0.95,
+     "level": 0.9
+    },
+    "lag_error_s": 0.013694907643380258,
+    "lag_s_median": 0.08238305368890629,
+    "max_abs_error_rad": 0.0766923445537353,
+    "overshoot_events": 341,
+    "overshoot_rad_median": -0.004798810600000092,
+    "rms_error_rad": 0.011894766349578097
+   },
+   "measured": {
+    "lag_s_median": 0.06868814604552603,
+    "overshoot_events": 341,
+    "overshoot_rad_median": -0.01118202877722168
+   }
+  },
+  "kRightShoulderPitch": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.034396211779283536,
+     "heldout_coverage": 0.75,
+     "level": 0.9
+    },
+    "lag_error_s": -0.07361567649549312,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.23778247854101564,
+    "overshoot_events": 215,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.031793408487717154
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.015269479489577296,
+     "heldout_coverage": 0.925,
+     "level": 0.9
+    },
+    "lag_error_s": -0.01012988698332977,
+    "lag_s_median": 0.06348578951216335,
+    "max_abs_error_rad": 0.14131222676601585,
+    "overshoot_events": 215,
+    "overshoot_rad_median": -0.0010580099682554467,
+    "rms_error_rad": 0.012322317722996226
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.03514413787796832,
+     "heldout_coverage": 0.75,
+     "level": 0.9
+    },
+    "lag_error_s": 0.09191275935892655,
+    "lag_s_median": 0.16552843585441968,
+    "max_abs_error_rad": 0.21661884236269535,
+    "overshoot_events": 215,
+    "overshoot_rad_median": 0.011718668000000099,
+    "rms_error_rad": 0.032107916337352556
+   },
+   "measured": {
+    "lag_s_median": 0.07361567649549312,
+    "overshoot_events": 215,
+    "overshoot_rad_median": -0.006021201204101545
+   }
+  },
+  "kRightShoulderRoll": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.0192541036586522,
+     "heldout_coverage": 0.55,
+     "level": 0.9
+    },
+    "lag_error_s": -0.07635367506245755,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.0948348345352783,
+    "overshoot_events": 206,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.018895763390086195
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.008431701148109446,
+     "heldout_coverage": 0.575,
+     "level": 0.9
+    },
+    "lag_error_s": -0.019120824310783935,
+    "lag_s_median": 0.057232850751673614,
+    "max_abs_error_rad": 0.07277902768328037,
+    "overshoot_events": 206,
+    "overshoot_rad_median": -0.0027133160295705894,
+    "rms_error_rad": 0.008668603804832368
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.02337657377513066,
+     "heldout_coverage": 0.8,
+     "level": 0.9
+    },
+    "lag_error_s": 0.09802498276170502,
+    "lag_s_median": 0.17437865782416256,
+    "max_abs_error_rad": 0.12960908776826174,
+    "overshoot_events": 206,
+    "overshoot_rad_median": 0.007413079299999958,
+    "rms_error_rad": 0.02117276436814093
+   },
+   "measured": {
+    "lag_s_median": 0.07635367506245755,
+    "overshoot_events": 206,
+    "overshoot_rad_median": -0.007506787446838359
+   }
+  },
+  "kRightShoulderYaw": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.0188333670780393,
+     "heldout_coverage": 0.675,
+     "level": 0.9
+    },
+    "lag_error_s": -0.0673455713434624,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.10759514562060546,
+    "overshoot_events": 307,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.01768614516773334
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.007314476388249321,
+     "heldout_coverage": 0.85,
+     "level": 0.9
+    },
+    "lag_error_s": -0.013507200242436582,
+    "lag_s_median": 0.05383837110102582,
+    "max_abs_error_rad": 0.06971601087523865,
+    "overshoot_events": 307,
+    "overshoot_rad_median": -0.0031771543056384743,
+    "rms_error_rad": 0.0061835745775887935
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.011452385663295005,
+     "heldout_coverage": 0.75,
+     "level": 0.9
+    },
+    "lag_error_s": 0.03482403527419446,
+    "lag_s_median": 0.10216960661765687,
+    "max_abs_error_rad": 0.06923381157036132,
+    "overshoot_events": 307,
+    "overshoot_rad_median": -0.0004564408899999997,
+    "rms_error_rad": 0.010837073970927409
+   },
+   "measured": {
+    "lag_s_median": 0.0673455713434624,
+    "overshoot_events": 307,
+    "overshoot_rad_median": -0.005631372144409175
+   }
+  },
+  "kRightWristPitch": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.030102595047218978,
+     "heldout_coverage": 0.85,
+     "level": 0.9
+    },
+    "lag_error_s": -0.0686810330812816,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.1624818447686157,
+    "overshoot_events": 422,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.02662983632671989
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.013734436955955815,
+     "heldout_coverage": 0.9,
+     "level": 0.9
+    },
+    "lag_error_s": -0.019490097023654784,
+    "lag_s_median": 0.04919093605762681,
+    "max_abs_error_rad": 0.062264311362730806,
+    "overshoot_events": 422,
+    "overshoot_rad_median": -0.007899410296280052,
+    "rms_error_rad": 0.011983037190872407
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.017942245726199905,
+     "heldout_coverage": 0.85,
+     "level": 0.9
+    },
+    "lag_error_s": 0.03649507734138421,
+    "lag_s_median": 0.10517611042266581,
+    "max_abs_error_rad": 0.10541344832201538,
+    "overshoot_events": 422,
+    "overshoot_rad_median": -0.0008445615999999601,
+    "rms_error_rad": 0.016169692969822118
+   },
+   "measured": {
+    "lag_s_median": 0.0686810330812816,
+    "overshoot_events": 422,
+    "overshoot_rad_median": -0.015587561108612064
+   }
+  },
+  "kRightWristRoll": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.03241886038976739,
+     "heldout_coverage": 0.65,
+     "level": 0.9
+    },
+    "lag_error_s": -0.06325308715547204,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.29454758768115236,
+    "overshoot_events": 351,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.03142433443080578
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.011410544028017364,
+     "heldout_coverage": 0.65,
+     "level": 0.9
+    },
+    "lag_error_s": -0.018904771519813506,
+    "lag_s_median": 0.04434831563565853,
+    "max_abs_error_rad": 0.15794114178978225,
+    "overshoot_events": 351,
+    "overshoot_rad_median": -0.005906968906017773,
+    "rms_error_rad": 0.01107607920014093
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.013830754904004948,
+     "heldout_coverage": 0.8,
+     "level": 0.9
+    },
+    "lag_error_s": 0.012278383057582304,
+    "lag_s_median": 0.07553147021305434,
+    "max_abs_error_rad": 0.10059710228500976,
+    "overshoot_events": 351,
+    "overshoot_rad_median": -0.006784660400000031,
+    "rms_error_rad": 0.012386880105976036
+   },
+   "measured": {
+    "lag_s_median": 0.06325308715547204,
+    "overshoot_events": 351,
+    "overshoot_rad_median": -0.013122499359741191
+   }
+  },
+  "kRightWristYaw": {
+   "command_as_state": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.0363601603562418,
+     "heldout_coverage": 0.6,
+     "level": 0.9
+    },
+    "lag_error_s": -0.06480036330081676,
+    "lag_s_median": 0.0,
+    "max_abs_error_rad": 0.4114593569099121,
+    "overshoot_events": 415,
+    "overshoot_rad_median": 0.0,
+    "rms_error_rad": 0.034654757213967956
+   },
+   "identified_delay_lag": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.011163171321065356,
+     "heldout_coverage": 0.675,
+     "level": 0.9
+    },
+    "lag_error_s": -0.02108456444066796,
+    "lag_s_median": 0.0437157988601488,
+    "max_abs_error_rad": 0.24789463798193068,
+    "overshoot_events": 415,
+    "overshoot_rad_median": -0.005095319889363514,
+    "rms_error_rad": 0.011674701335801525
+   },
+   "kitchen_servo_law": {
+    "conformal": {
+     "calibration_episodes": 42,
+     "episode_rms_bound_rad": 0.018300881095892542,
+     "heldout_coverage": 0.575,
+     "level": 0.9
+    },
+    "lag_error_s": 0.04041744838985448,
+    "lag_s_median": 0.10521781169067124,
+    "max_abs_error_rad": 0.12038670174321286,
+    "overshoot_events": 415,
+    "overshoot_rad_median": -0.0031336605999999767,
+    "rms_error_rad": 0.017185266503675502
+   },
+   "measured": {
+    "lag_s_median": 0.06480036330081676,
+    "overshoot_events": 415,
+    "overshoot_rad_median": -0.008389473241455059
+   }
+  }
+ },
+ "license": "Apache-2.0",
+ "metrics": "rms_error_rad and max_abs_error_rad of predicted minus measured joint position over every held-out frame; lag_s_median: median over episodes of the cross-correlation delay of the response's velocity behind the command's; overshoot_rad_median: median excursion past each command turning point (negative: the response stops short); conformal: split-conformal bound on per-episode RMS error from the replayed calibration episodes, and the share of held-out episodes inside it",
+ "predictions_sha256": {
+  "identified_delay_lag": "1f476f7279b144ba3cec86973bd66e862726ce932fdc47b72cbe37aa4316a1f2",
+  "kitchen_servo_law": "38b771779ec72546e11e9a42d69458817f83ba148b332accc52c925415e88cf8"
+ },
+ "reality": "published-anchor",
+ "replay_calibration_episodes": [
+  0,
+  9,
+  18,
+  27,
+  36,
+  45,
+  54,
+  63,
+  72,
+  81,
+  90,
+  99,
+  108,
+  117,
+  126,
+  135,
+  144,
+  153,
+  162,
+  171,
+  180,
+  189,
+  198,
+  207,
+  216,
+  225,
+  234,
+  243,
+  252,
+  261,
+  270,
+  279,
+  288,
+  297,
+  306,
+  315,
+  324,
+  333,
+  342,
+  351,
+  360,
+  369
+ ],
+ "status": "Parity"
+}

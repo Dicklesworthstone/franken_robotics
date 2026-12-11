@@ -302,7 +302,16 @@ def score(work: Path, frozen: dict, frozen_sha: dict) -> dict:
                               "heldout_coverage": covered},
             }
         joints[name] = row
-    return {"heldout_episodes": split["heldout"], "replay_calibration_episodes": split["replay_calibration"],
+    return {"status": "Parity", "reality": "published-anchor",
+            "dataset": split["dataset"], "license": split["license"],
+            "predictions_sha256": {"kitchen_servo_law": frozen_sha["kitchen"], "identified_delay_lag": frozen_sha["identified"]},
+            "heldout_states_sha256": split["sha256"]["heldout_states.npz"],
+            "metrics": "rms_error_rad and max_abs_error_rad of predicted minus measured joint position over every held-out "
+                       "frame; lag_s_median: median over episodes of the cross-correlation delay of the response's velocity "
+                       "behind the command's; overshoot_rad_median: median excursion past each command turning point "
+                       "(negative: the response stops short); conformal: split-conformal bound on per-episode RMS error "
+                       "from the replayed calibration episodes, and the share of held-out episodes inside it",
+            "heldout_episodes": split["heldout"], "replay_calibration_episodes": split["replay_calibration"],
             "joints": joints}
 
 

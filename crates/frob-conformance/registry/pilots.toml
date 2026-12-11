@@ -1282,4 +1282,23 @@ ceiling = { statement = "none on throughput; it exposes resonance between gait a
 fallback = { ships = "rigid ballast with a spill metric", tier = "S", kill_gate = "KILL-SLOSH" }
 cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.1", envelope = "default" }
 tool = { name = "tools/pilots/slosh_band/slosh_band.py", pin = "N19b-12-v1", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-11"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:947c078ed7aedb93e35aed78713652cc10a7096d3116be7dbf18279ca81a3110"
+site = "host"
+environment = "Darwin arm64, Python 3.15.0, Decimal precision 50"
+commands = ["python3 -B -m unittest discover -s tools/pilots/slosh_band -v", "python3 -B tools/pilots/slosh_band/slosh_band.py", "scripts/e2e/pilot_slosh_band.sh --measure-only"]
+values = [
+  { name = "worked_point_hz", observed = "1.4253", expected = "1.4253", kind = "known-answer" },
+  { name = "f1_min_hz", observed = "0.891641033456", expected = "observed minimum", kind = "measurement" },
+  { name = "f1_max_hz", observed = "1.620305862532", expected = "observed maximum", kind = "measurement" },
+  { name = "share_in_band", observed = "0.911764705882", expected = "0 if no overlap", kind = "ratio" },
+  { name = "count_in_band", observed = "93", expected = "0 of 102 if falsifier holds", kind = "falsifier-check" },
+]
+verdict = "falsifier-rejected"
+limits = ["Assumed walking band and one rectangular service pan. Carry 229 mm at 30 to 80 percent fill and 289 mm at 39 to 80 percent fill into N19b-14 and N19b-15, height 93 mm, integer percentages only.", "Frequency overlap alone does not establish gait instability, modal participation, damping or a change in ranking. Round pots, braking and off-axis excitation are outside this pilot."]
+receipt = "blake3:b048fa634ae8033e54065a794e9318ab45ed2fe91c36f2e40acc07441a8cb12a"
+synthetic = true

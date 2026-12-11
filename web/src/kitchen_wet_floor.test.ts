@@ -12,10 +12,66 @@ beforeAll(async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
 });
 
-test('an ordinary spill acts on G1 soles, clearing it before departure restores the dry trace', async () => {
+async function worldBindings() {
   const base = new URL('../static/kitchen/world/', import.meta.url);
   const wasm = await import(new URL('frob_kitchen_world.js',base).href);
   wasm.initSync({module:new WebAssembly.Module(await Bun.file(new URL('frob_kitchen_world_bg.wasm',base)).arrayBuffer())});
+  return wasm;
+}
+
+test('adding a hazard preserves the moving G1, native clock, controller and contacts', async () => {
+  const wasm = await worldBindings(), models = worldRobotModels();
+  const start = [{id:'g1',archetype:'g1',x:0,y:0,yaw:0}];
+  const w = new WorldFleet(wasm,models), control = new WorldFleet(wasm,models);
+  try {
+    for (const world of [w,control]) {
+      world.sync(start,[]);
+      world.command('g1',.2,0,.03);
+      for (let j=0;j<24;j++) world.step(.032);
+    }
+    const hazards = [];
+    for (const [i,id] of ['hazard-speedrack-aisle','hazard-walkin-door','hazard-combi-door','hazard-spill-material'].entries()) {
+      const before = w.read('g1');
+      hazards.unshift({id,min_m:[5+i,1,0] as const,max_m:[5.5+i,1.4,id.endsWith('material') ? 0 : 1.8] as const});
+      w.sync(start,hazards);
+      w.sync(start,hazards);
+      expect(w.builds).toBe(1);
+      expect(w.timeS).toBe(control.timeS);
+      expect(w.read('g1')).toEqual(before);
+      w.step(.032);
+      control.step(.032);
+      expect(w.read('g1')).toEqual(control.read('g1'));
+    }
+    // Removing a fixture still needs a rebuild. The old material must leave the world.
+    w.sync(start,hazards.slice(1));
+    expect(w.builds).toBe(2);
+  } finally { w.dispose(); control.dispose(); }
+});
+
+test('a rack added ahead of a walking G1 actually takes a contact in the same world', async () => {
+  const w = new WorldFleet(await worldBindings(),worldRobotModels());
+  const start = [{id:'g1',archetype:'g1',x:0,y:0,yaw:0}];
+  try {
+    w.sync(start,[]);
+    w.command('g1',.32,0,0);
+    for (let i=0;i<20;i++) w.step(.032);
+    const x = w.read('g1')!.t[0] + .36;
+    w.sync(start,[{id:'hazard-speedrack-aisle',min_m:[x,-.35,0],max_m:[x+.7,.35,1.8]}]);
+    let peak = 0;
+    for (let i=0;i<90;i++) {
+      w.step(.032);
+      const body = w.read('g1')!;
+      expect(body.t[0]).toBeLessThan(x);
+      if (body.bumper.with === 'static') peak = Math.max(peak,body.bumper.forceN);
+      if (peak >= 20) break;
+    }
+    expect(w.builds).toBe(1);
+    expect(peak).toBeGreaterThanOrEqual(20);
+  } finally { w.dispose(); }
+});
+
+test('an ordinary spill acts on G1 soles, clearing it before departure restores the dry trace', async () => {
+  const wasm = await worldBindings();
   const models = worldRobotModels();
   const [x,y] = PATROL_FAMILY.wet.centerM;
   function run(mode: 'dry'|'wet'|'cleared') {

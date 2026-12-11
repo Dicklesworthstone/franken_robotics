@@ -229,6 +229,17 @@ interface Member {
   linkNames: string[];
 }
 
+function addFixture(w: KitchenWorldHandle, b: WorldBox) {
+  if (b.id === "hazard-spill-material") {
+    w.set_floor_spill(b.min_m[0], b.min_m[1], b.max_m[0], b.max_m[1], PATROL_FAMILY.wet.friction);
+    return;
+  }
+  if (b.max_m[2] <= 0.002) return;
+  const half = [0, 1, 2].map((k) => Math.max(0.001, (b.max_m[k]! - b.min_m[k]!) / 2));
+  const c = [0, 1, 2].map((k) => (b.max_m[k]! + b.min_m[k]!) / 2);
+  w.add_static_box(half[0]!, half[1]!, half[2]!, c[0]!, c[1]!, c[2]!, 1, 0, 0, 0, FIXTURE_MU);
+}
+
 export class WorldFleet implements WorldPhysics {
   private world: KitchenWorldHandle | null = null;
   private members = new Map<string, Member>();
@@ -284,16 +295,28 @@ export class WorldFleet implements WorldPhysics {
   }
 
   /**
-   * Make the world hold exactly these robots among these fixtures. A change of roster or fixtures rebuilds it: the
-   * robots are placed at their present floor poses and settle onto their feet under control for `WORLD_SETTLE_S`.
+   * Insert a new hazard into the running world. Removal, replacement or a change of roster still requires
+   * rebuilding and settling the robots at their present floor poses for `WORLD_SETTLE_S`.
    */
   sync(robots: readonly WorldRobotSpawn[], given: readonly WorldBox[]) {
     // With the twins, a fixture's bounding box is not also a solid: only the room's walls and hazard zones stay.
     const boxes = this.twinBoxes ? given.filter((b) => b.id.startsWith("wall-") || b.id.startsWith("hazard-")) : given;
     const legged = robots.filter((r) => WORLD_ARCHETYPES.has(r.archetype) && this.models[r.archetype]);
-    const key = legged.map((r) => `${r.id}:${r.archetype}`).join("|") + "#" +
-      boxes.map((b) => `${b.id}:${b.min_m.join(",")}:${b.max_m.join(",")}`).join("|");
+    const roster = legged.map((r) => `${r.id}:${r.archetype}`).join("|") + "#";
+    const fixtures = boxes.map((b) => `${b.id}:${b.min_m.join(",")}:${b.max_m.join(",")}`);
+    const key = roster + fixtures.join("|");
     if (key === this.key) return;
+    // Rebuilding here would erase momentum, gait phase and the entire sensor history in the hazard arm.
+    // The native static grid can accept a new collider without changing any articulated state.
+    if (this.world) {
+      const added = boxes.find((b, i) => b.id.startsWith("hazard-") &&
+        roster + fixtures.filter((_, j) => j !== i).join("|") === this.key);
+      if (added) {
+        addFixture(this.world, added);
+        this.key = key;
+        return;
+      }
+    }
     const previous = new Map([...this.members.keys()].map((id) => [id, this.read(id)]));
     this.world?.free();
     this.members.clear();
@@ -304,15 +327,8 @@ export class WorldFleet implements WorldPhysics {
     }
     const w = new this.bindings.KitchenWorld(WORLD_SUBSTEP_S, 0, 0, -GRAVITY);
     w.add_floor(0, FLOOR_MU);
-    const spill = boxes.find(b => b.id === "hazard-spill-material");
-    if (spill) w.set_floor_spill(spill.min_m[0], spill.min_m[1], spill.max_m[0], spill.max_m[1], PATROL_FAMILY.wet.friction);
     if (this.twinBoxes && this.twinGroups) w.add_static_boxes(this.twinBoxes, this.twinGroups, FIXTURE_MU);
-    for (const b of boxes) {
-      if (b.max_m[2] <= 0.002) continue;
-      const half = [0, 1, 2].map((k) => Math.max(0.001, (b.max_m[k]! - b.min_m[k]!) / 2));
-      const c = [0, 1, 2].map((k) => (b.max_m[k]! + b.min_m[k]!) / 2);
-      w.add_static_box(half[0]!, half[1]!, half[2]!, c[0]!, c[1]!, c[2]!, 1, 0, 0, 0, FIXTURE_MU);
-    }
+    for (const b of boxes) addFixture(w, b);
     for (const r of legged) {
       const m = this.models[r.archetype]!, was = previous.get(r.id);
       const x = was?.t[0] ?? r.x, y = was?.t[1] ?? r.y, yaw = was?.yaw ?? r.yaw;

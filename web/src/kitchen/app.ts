@@ -320,8 +320,12 @@ async function sendCommand(payload: Record<string, unknown>) {
     if (!meal?.running) throw new Error('Start a meal service before returning a robot to the crew');
     meal.returnToService(String(payload.robot_id));
   } else if (payload.cmd === 'toggle_hazard') {
-    controller.toggleHazard(payload.hazard as HazardKey, Boolean(payload.active));
-    clearFpv(true);
+    const hazard = payload.hazard as HazardKey, active = Boolean(payload.active);
+    const removing = controller.hazards[hazard] && !active;
+    controller.toggleHazard(hazard, active);
+    // An obstacle appearing in the image belongs in the robot's continuous history. Removing a collider
+    // still rebuilds the articulated world, so a clip must not straddle that discontinuity.
+    if (removing) clearFpv(true);
   } else if (payload.cmd === 'set_scenario') {
     meal?.stop();
     activeScenario = payload.scenario as typeof activeScenario;
@@ -1029,7 +1033,12 @@ let safetyHistory: EyeSafetyHistory<RecordedEye> | undefined;
 const previousStaffPositions = new Map<string, [number, number, number]>();
 
 function exposureRecorder() {
-  type Recorder = ((sample: RecordedEye) => void) & {calibrated?: boolean; worldSafetyRobot?: string};
+  type Recorder = ((sample: RecordedEye) => void) & {
+    calibrated?: boolean;
+    worldSafetyRobot?: string;
+    onWorldTick?: (id: string, generation: number, tick: number, build: number,
+      sample: NonNullable<ReturnType<typeof eyeWorldSample>>) => void;
+  };
   return (window as Window & {__KITCHEN_RGB_EXPOSURE__?: Recorder}).__KITCHEN_RGB_EXPOSURE__;
 }
 
@@ -1046,7 +1055,7 @@ function sampleRecordedWorld(packet: FleetPacket, dt: number) {
       odometers.set(camera, meter);
     }
   }
-  const recorder = exposureRecorder(), id = recorder?.worldSafetyRobot;
+  const recorder = exposureRecorder(), id = recorder?.worldSafetyRobot ?? (recorder?.onWorldTick && focal);
   if (!recorder || !id) return;
   if (!(world instanceof WorldFleet) || !world.has(id) || Math.abs(dt - OPTICAL_STEP_S) > 1e-9) {
     safetyHistory?.reset();
@@ -1061,6 +1070,10 @@ function sampleRecordedWorld(packet: FleetPacket, dt: number) {
   if (!sample) { safetyHistory.reset(); return; }
   const camera = crewCameras.streams.get(id)?.camera;
   if (camera?.robot !== id) { safetyHistory.reset(); return; }
+  // The counterfactual recorder scores every mechanical tick, even between exposures. The policy has
+  // already run and receives neither this observation nor the future contact labels.
+  recorder.onWorldTick?.(id, camera.generation, packet.tick, world.builds, sample);
+  if (!recorder.worldSafetyRobot) return;
   safetyHistory.observe(packet.tick, packet.sim_time_s, camera.generation, world.builds, sample,
     (frame, label) => recorder({...frame, world_safety: {...label, fixture_geometry: world.twinned ? 'cad-twins' : 'fixture-boxes'}}));
 }

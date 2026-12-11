@@ -39,7 +39,7 @@ assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && inter
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
 assert(isMealCrew(values.mode));
 const mixed = mealCrews[values.mode].fleet !== "none";
-const stockRobots = mixed && mealCrews[values.mode].fleet !== "valves";
+const stockRobots = mixed && mealCrews[values.mode].fleet !== "valves" && mealCrews[values.mode].fleet !== "mobile";
 const optimusOnShift = mealCrews[values.mode].fleet === "all" || mealCrews[values.mode].fleet === "pair";
 assert(values.clock === "service" || values.clock === "camera");
 assert(values.opening === "storage" || values.opening === "pass");
@@ -258,7 +258,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     const job = [...batch.assignments.values()].find(a => a.id === control.job);
     return job ? [{control, job, prior:job.progress, water:batch.pastaKettle.waterKg, drawn:batch.pastaFill?.drawnKg ?? 0,
       received:batch.pastaFill?.receivedKg ?? 0,
-      touch:control.job === "water" && cadFleet.workToolKind(job.worker) === "palm-support"
+      touch:control.job === "water" && cadFleet.visuals.has(job.worker)
         ? props.pastaFiller.robotTouch(job.worker, cadFleet, contacts.grasp.pastaPalmContact(job.worker))
         : contacts.grasp.staffControlContact(job.worker, control.prop)}] : [];
   });
@@ -351,7 +351,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       control.waterKg += entered;
     }
     if (!touch) {
-      assert.equal(worked, 0, control.prop + " must remain idle while no right finger is on the knob");
+      assert.equal(worked, 0, control.prop + " must remain idle without contact from the working pad");
       if (control.job === "water") assert(!batch.fillingWater, "The pot filler opened without physical finger contact");
       if (control.job === "wash") assert(!batch.rinseValveOpen, "The sprayer opened without contact on its paddle");
       control.clearTicks++;
@@ -982,7 +982,7 @@ if (checkSteamPan) {
     "The original frozen pan must travel from the open freezer in its carrier's accepted grip");
   assert(final.history.some(h => h.id === "broccoli-stock" && h.worker === panTrip.carrier), "The carrying worker must place the pan");
   assert(panTrip.sealedHeatJ > 0, "The released broccoli must receive heat behind the sealed combi door");
-  if (values.mode === "one-cook-g1" || isSupplyCrew(values.mode)) {
+  if (values.mode === "one-cook-g1" || values.mode === "one-cook-mobile" || isSupplyCrew(values.mode)) {
     if (hasPrepHandoff(values.mode)) assert(["chef-line", "chef-prep"].includes(panTrip.carrier));
     else assert.equal(panTrip.carrier, "chef-prep");
   }
@@ -1074,6 +1074,12 @@ if (values.job === "broccoli-finish" || values.complete && values.opening === "s
 }
 if (values.complete) {
   assert(final.finished, "The accepted physical service did not finish before the time limit");
+  if (values.mode === "one-cook-mobile" && values.opening === "storage" && values.menu === "minestrone") {
+    const mobile = final.history.filter(job => job.worker === "mobile-manip-01");
+    assert.deepEqual(mobile.map(job => job.id), ["water"]);
+    assert(final.history.every(job => job.worker === "chef-prep" || job.worker === "mobile-manip-01"));
+    assert(Math.abs(final.robotOnShiftS - final.elapsedS) < 1e-5 && Math.abs(final.humanOnShiftS - final.elapsedS) < 1e-5);
+  }
   if (values.mode === "one-cook-supply-g1" && values.opening === "storage" && values.menu === "minestrone") {
     const jobsFor = (worker: string) => final.history.filter(entry => entry.worker === worker).map(entry => entry.id);
     const valves = jobsFor("g1-01");

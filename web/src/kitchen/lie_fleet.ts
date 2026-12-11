@@ -810,8 +810,10 @@ function legSample(r: InternalRobot): LegSample | undefined {
     brace: r.joints.impact_brace ?? Math.min(0.28, r.mechanics.contact.bumper_force_n / 650), angles: r.joints.leg_angles_rad};
 }
 
-function loadedSpec(robot: InternalRobot): ArchetypePhysicsSpec {
-  const base = ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!;
+function loadedSpec(robot: InternalRobot, articulatedGuard = false): ArchetypePhysicsSpec {
+  const spec = ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!;
+  const chassis = articulatedGuard && spec.chassisHull;
+  const base = chassis ? {...spec, height_m: chassis.height, hull_half_len_m: chassis.halfLen, hull_half_wid_m: chassis.halfWid} : spec;
   const load = robot.payload;
   if (!load) return base;
   const [x, y, z] = load.offset_body_m;
@@ -1224,6 +1226,7 @@ export class CommissaryFleetController {
   private readonly enclosedMap: CommissaryManifest;
   private readonly serviceMap: CommissaryManifest;
   private sceneHandlesColdDoors = false;
+  private sceneSweepsArticulatedRobots = false;
   tick = 0;
   sim_time_s = 0;
   focal_robot = "ackermann-tug-01";
@@ -1414,7 +1417,7 @@ export class CommissaryFleetController {
   }
 
   /** Spawn an additional landing-page archetype into a clear corridor cell (up to 8 active). */
-  addRobot(archetypeId: string, idOverride?: string): string {
+  addRobot(archetypeId: string, idOverride?: string, staging?: {position: Vec3; yaw: number}): string {
     if (this.shiftMode === "human") throw new Error("Start a mixed crew to add a robot");
     const spec = ARCHETYPE_CATALOG[archetypeId];
     if (!spec) throw new Error(`unknown archetype ${archetypeId}`);
@@ -1434,8 +1437,9 @@ export class CommissaryFleetController {
       [9.6, 17.0, 0],
       ...this.map.waypoints.map(wp => wp.pos_m),
     ];
-    const yaw = Math.PI / 2;
-    const spot = spawnSpots.find(pos => this.placementClear(rosterBounds(spec, pos, yaw)));
+    const atStaging = staging && this.placementClear(rosterBounds(spec, staging.position, staging.yaw));
+    const yaw = atStaging ? staging.yaw : Math.PI / 2;
+    const spot = atStaging ? staging.position : spawnSpots.find(pos => this.placementClear(rosterBounds(spec, pos, yaw)));
     if (!spot) throw new Error(`No clear corridor placement for ${spec.name}`);
     const routes = [
       ["blast_chiller_dock", "carrier_packout_apron", "walkin_cooler_apron", "spine_mid_junction"],
@@ -1612,10 +1616,11 @@ export class CommissaryFleetController {
   /** The scene may limit each proposed body motion to its continuous, collision-free fraction. */
   setMotionAcceptance(
     acceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null,
-    scene?: { coldRoomDoors: boolean },
+    scene?: { coldRoomDoors: boolean; articulatedRobots?: boolean },
   ): void {
     this.motionAcceptance = acceptance;
     this.sceneHandlesColdDoors = Boolean(acceptance && scene?.coldRoomDoors);
+    this.sceneSweepsArticulatedRobots = Boolean(acceptance && scene?.articulatedRobots);
   }
 
   activeObstacles(): KitchenAabb[] {
@@ -1642,7 +1647,7 @@ export class CommissaryFleetController {
     const peers = clearancePeers(this.robots);
     const nextTime = this.sim_time_s + dt;
     for (const robot of this.robots) {
-      const spec = loadedSpec(robot);
+      const spec = loadedSpec(robot, this.sceneSweepsArticulatedRobots);
       const curPos = robot.pose.t;
       const subgoal = robot.active_path[robot.active_path_idx] ?? robot.goal_pos_m;
       const distSub = Math.hypot(subgoal[0] - curPos[0], subgoal[1] - curPos[1]);
@@ -1801,6 +1806,16 @@ export class CommissaryFleetController {
         shieldActive = true;
       }
 
+      if (precisionDock && spec.chassisHull && this.sceneSweepsArticulatedRobots && !nearestPeer && wmRisk < .35 && minClear > .025 &&
+          !robot.task!.holding && subDist < .60) {
+        // Creep toward the checked floor waypoint on the actual drive wheels.
+        // Keep the working side toward the valve while backing out of the range.
+        const backwards = gE.t[0] < 0, direction = backwards ? -1 : 1;
+        const bearing = Math.atan2(direction*gE.t[1], direction*gE.t[0]);
+        cmdVx = direction * Math.min(.13, 1.4*subDist) * Math.max(0, Math.cos(bearing));
+        cmdVy = 0;
+        cmdWz = Math.max(-turnMax, Math.min(turnMax, 2.5*bearing));
+      }
       if (precisionDock && canSidestep && !robot.task!.holding) {
         // gE.t is the station displacement in the actual body frame. In the final
         // approach, the authored hand/fixture stance is the control target.
@@ -1897,7 +1912,7 @@ export class CommissaryFleetController {
       this.activeBackend = "rust-wasm-delassus-frob-lie";
       if (start) this.wasmPhysics.save_suspensions();
       const bodyHeights = this.robots.map(
-        (robot) => (ARCHETYPE_CATALOG[robot.archetype_id] ?? ARCHETYPE_CATALOG.ackermann!).height_m,
+        (robot) => loadedSpec(robot, this.sceneSweepsArticulatedRobots).height_m,
       );
       const rosterKey = this.robots.map((r, i) => `${r.id}:${r.archetype_id}:${bodyHeights[i]}`).join("|");
       const obsKey = rosterKey + "|" + obstacles.map(

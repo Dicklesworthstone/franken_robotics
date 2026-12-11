@@ -101,6 +101,7 @@ export const mealCrews = {
   human: {cooks: 2, fleet: "none"},
   "one-cook": {cooks: 1, fleet: "none"},
   "one-cook-g1": {cooks: 1, fleet: "valves"},
+  "one-cook-mobile": {cooks: 1, fleet: "mobile"},
   "one-cook-supply": {cooks: 1, fleet: "pair"},
   "one-cook-supply-g1": {cooks: 1, fleet: "all"},
   "one-cook-dog": {cooks: 1, fleet: "dog"},
@@ -122,13 +123,13 @@ export function mealCrew(value: string | null): MealCrew {
 }
 type CabinetHeat = { steamOn: boolean; holdingOn: boolean };
 export type MealStart = "storage" | "pass";
-export type MealRole = "cook" | "humanoid" | "arm-dog";
+export type MealRole = "cook" | "humanoid" | "arm-dog" | "mobile-arm";
 export type FloorPoint = [number, number];
 export interface MealWorker {
   id: string;
   role: MealRole;
   /** Physical end effector of the installed body. Legacy crew records omit this field. */
-  tool?: import("./work_grip").WorkToolKind | null;
+  tool?: import("./work_grip").WorkToolKind | "button-pad" | null;
   archetype?: string;
   /** A worker retracting a hand from the last task still occupies its station. */
   available?: boolean;
@@ -791,6 +792,10 @@ export class KitchenMealService {
     const filler = job.id === "soup-water" || job.id === "water";
     if (worker.role !== "cook") {
       if (mealCrews[this.mode].fleet === "none") return false;
+      if (worker.role === "mobile-arm" || worker.archetype === "mobile-manipulator") {
+        return worker.archetype === "mobile-manipulator" && worker.tool === "button-pad" &&
+          job.id === "water" && !isSupplyCrew(this.mode);
+      }
       const specialist = this.mode === "one-cook-supply-g1" &&
         (worker.archetype === "g1" && filler || worker.archetype === "optimus" && job.id === "pasta-pass");
       if (isSupplyCrew(this.mode) && !specialist && job.from !== "cooler" && job.from !== "pantry" && job.from !== "sink") return false;

@@ -82,7 +82,7 @@ function upright(pos: Vector3, rotation: Quaternion) {
 
 /** Archetypes whose grasps are held by bounded pad-on-handle contact; the rest keep the audited exemption. */
 export const SERVICE_GRASP: GraspOptions = {
-  enforce: (kind, _worker, prop) => kind === "quad-arm" || kind === "g1" && prop === "pasta-filler" ||
+  enforce: (kind, _worker, prop) => kind === "quad-arm" || (kind === "g1" || kind === "mobile-manipulator") && prop === "pasta-filler" ||
     kind === "optimus" && (prop === "produce" || prop === "pasta-pan" || prop === "side-lemons" || prop === "rinse-sprayer") ||
     kind === "staff" && (isFixedStaffControl(prop) || isCookPinchTray(prop)),
 };

@@ -1,6 +1,7 @@
 import { Matrix4, type Object3D, Vector3 } from "three";
 import type { Link } from "../figures/bodies";
 import { QUAD_ARM } from "../figures/quad-arm";
+import { MOBILE_JAWS } from "../figures/mobile-arm";
 import { hotPanFlangeNames } from "./meal_hot_carry";
 import { handModel } from "./staff_hand_contacts";
 import {
@@ -214,6 +215,9 @@ export class GraspContacts {
     }
     // work_grip orders the hands right, then left.
     const side = fleet.saveWorkGrip(worker)?.hand === 1 ? "left" : "right";
+    if (kind === "mobile-manipulator") {
+      return {kind, selectors: prop === "pasta-filler" ? pad(links.get(MOBILE_JAWS[0].finger), "rubber") : [], legacy: []};
+    }
     if (kind === "g1") return { kind, side, selectors: pad(links.get(side + ".hand"), "rubber"), legacy };
     if (kind === "optimus") {
       const digits = [...links.values()].filter((l) => l.name.startsWith(side + ".hand."))
@@ -247,7 +251,8 @@ export class GraspContacts {
         keep.add(key);
         if (!this.rules.has(key)) {
           const bar = { agent: prop, shape: handles };
-          const rules = hand.selectors.map(s => this.world.allowCompliantContact(s, bar, this.give));
+          const give = hand.kind === "mobile-manipulator" ? Math.min(.001, this.give) : this.give;
+          const rules = hand.selectors.map(s => this.world.allowCompliantContact(s, bar, give));
           if (hand.kind === "optimus" && (prop === "produce" || prop === "pasta-pan" || prop === "side-lemons")) {
             for (const finger of ["index.pip", "thumb.ip"]) {
               rules.push(this.world.allowSurfaceContact({agent: worker, link: hand.side + ".hand." + finger}, bar));
@@ -256,7 +261,7 @@ export class GraspContacts {
           this.rules.set(key, rules);
         }
         if (held) sweep.add(worker);
-      } else if (!(requested && (hand.kind === "g1" && prop === "pasta-filler" ||
+      } else if (!(requested && ((hand.kind === "g1" || hand.kind === "mobile-manipulator") && prop === "pasta-filler" ||
         hand.kind === "staff" && (isFixedStaffControl(prop) || isCookPinchTray(prop))))) {
         for (const link of hand.legacy) {
           const key = ["exempt", worker, prop, link].join("|");
@@ -306,12 +311,13 @@ export class GraspContacts {
     return touch;
   }
 
-  /** The pasta valve is approached with the G1's right rubber hand. The other hand, wrist and valve bracket stay rigid. */
+  /** The G1 uses its right hand and the mobile manipulator uses its left rubber jaw. */
   pastaPalmContact(worker: string): ContactPoint | undefined {
     let touch: ContactPoint | undefined;
     for (const sample of this.last) {
       if (sample.worker !== worker || sample.prop !== "pasta-filler" || !sample.enforced) continue;
-      if (sample.kind !== "pad-on-handle" || sample.contact.a.link !== "right.hand") return;
+      if (sample.kind !== "pad-on-handle" || (sample.contact.a.link !== "right.hand" &&
+          sample.contact.a.link !== MOBILE_JAWS[0].finger)) return;
       if (!touch || sample.contact.gap_m < touch.gap_m) touch = sample.contact;
     }
     return touch;

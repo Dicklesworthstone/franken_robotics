@@ -111,6 +111,8 @@ export interface ArchetypePhysicsSpec {
   height_m: number;
   hull_half_len_m: number;
   hull_half_wid_m: number;
+  /** Actual low chassis and wheels when a separate articulated 3-D sweep checks the moving arm. */
+  chassisHull?: {height: number; halfLen: number; halfWid: number};
   nominal_speed_mps: number;
   gait_period_s?: number;
   max_speed_mps: number;
@@ -349,6 +351,9 @@ function buildSpec(a: Archetype & { of?: string }): ArchetypePhysicsSpec {
   const env = envelope(body);
   const motionClass = inferMotionClass(archClass);
   const cadHull = measureSweptCadHull(body, motionClass);
+  const chassisHull = a.id === 'mobile-manipulator' ? measureSweptCadHull({
+    ...body, links: body.links.filter(link => ["base", "left.wheel", "right.wheel", "caster"].includes(link.name)),
+  }, motionClass) : undefined;
 
   // Extract optical eye/lens mount directly from the landing-page Body definition.
   let eyeLinkName = body.links[0]?.name ?? 'base';
@@ -475,6 +480,7 @@ function buildSpec(a: Archetype & { of?: string }): ArchetypePhysicsSpec {
     wheel_radius_m: wheelR,
     height_m: a.id === 'optimus' ? optimusCard.heightM : a.id === 'g1' ? g1Card.heightM : cadHull.height,
     hull_half_len_m: cadHull.halfLen,
+    chassisHull,
     hull_half_wid_m: cadHull.halfWid,
     nominal_speed_mps: nominal,
     gait_period_s: a.id === 'quad-arm' ? TROT.period : body.cycle,

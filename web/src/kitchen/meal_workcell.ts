@@ -336,6 +336,13 @@ export class MealWorkcell {
     this.options.controller.setMotionAcceptance(null);
     const crew = mealCrews[mode];
     this.options.controller.startServiceShift(crew.fleet === "none" ? "human" : "hybrid");
+    if (crew.fleet === "mobile") {
+      const {approach: [x, y], yaw} = this.stations.pasta;
+      const position: Vec3 = [x - .90 * Math.cos(yaw) - .06 * Math.sin(yaw), y - .90 * Math.sin(yaw) + .06 * Math.cos(yaw), 0];
+      this.options.controller.removeRobot("g1-01");
+      const id = this.options.controller.addRobot("mobile-manipulator", "mobile-manip-01", {position, yaw});
+      for (const r of [...this.options.controller.robots]) if (r.id !== id) this.options.controller.removeRobot(r.id);
+    }
     if (crew.fleet === "pair" || crew.fleet === "dog") this.options.controller.removeRobot("g1-01");
     if (crew.fleet === "dog") this.options.controller.removeRobot("optimus-01");
     if (crew.fleet === "valves") {
@@ -384,10 +391,12 @@ export class MealWorkcell {
     this.yieldBays.clear();
     for (const r of this.options.controller.robots) {
       // Park beside speed rack 7, clear of the tray carrier's turn onto the hot line.
-      const bay: FloorPoint = [11.60, 8.48];
+      const ovenBay = r.archetype_id === "mobile-manipulator" &&
+        this.options.controller.map.waypoints.find(w => w.node === "combi_staging_north_entry");
+      const bay: FloorPoint = ovenBay ? [ovenBay.pos_m[0], ovenBay.pos_m[1]] : [11.60, 8.48];
       this.waiting.set(
         r.id,
-        r.archetype_id === "g1" && this.walkMap.clear(bay, bay) ? bay : [r.pose.t[0], r.pose.t[1]],
+        (r.archetype_id === "g1" || r.archetype_id === "mobile-manipulator") && this.walkMap.clear(bay, bay) ? bay : [r.pose.t[0], r.pose.t[1]],
       );
     }
     const lineOnly = hasPrepHandoff(mode) && this.batch.startAt === "pass";
@@ -405,7 +414,7 @@ export class MealWorkcell {
     this.people = this.crew.frames();
     this.props.root.visible = true;
     if (this.staff) this.staff.group.visible = true;
-    this.options.controller.setMotionAcceptance((a, b) => this.accept(a, b), { coldRoomDoors: true });
+    this.options.controller.setMotionAcceptance((a, b) => this.accept(a, b), { coldRoomDoors: true, articulatedRobots: true });
     const map = this.options.controller.map;
     this.walkMap = new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, 0.30, 1.85);
     this.traffic = new MealTraffic(this.walkMap, map.room_width_m, map.room_depth_m, {
@@ -430,7 +439,7 @@ export class MealWorkcell {
       1.85,
       true,
     );
-    for (const [role, radius] of [["cook", 0.43], ["humanoid", 0.55], ["arm-dog", 0.62]] as const) {
+    for (const [role, radius] of [["cook", 0.43], ["humanoid", 0.55], ["arm-dog", 0.62], ["mobile-arm", .46]] as const) {
       this.transitMaps.set(
         role,
         new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, radius, 1.85),
@@ -447,7 +456,7 @@ export class MealWorkcell {
     this.cuttingWorker = undefined;
     for (const r of this.options.controller.robots) {
       this.options.controller.setPayload(r.id, 0);
-      if (r.archetype_id === "quad-arm") this.options.controller.setWorkArmCommand(r.id, undefined);
+      if (r.archetype_id === "quad-arm" || r.archetype_id === "mobile-manipulator") this.options.controller.setWorkArmCommand(r.id, undefined);
       this.options.cadFleet.setWorkTarget(r.id, null);
     }
     this.batch = null;
@@ -497,6 +506,8 @@ export class MealWorkcell {
       if (!includeDispatched && this.manualDispatches.has(robot.id)) continue;
       const role = robot.archetype_id === "quad-arm"
         ? "arm-dog"
+        : robot.archetype_id === "mobile-manipulator"
+        ? "mobile-arm"
         : ["optimus", "g1", "humanoid"].includes(robot.archetype_id)
         ? "humanoid"
         : null;
@@ -507,7 +518,7 @@ export class MealWorkcell {
           role,
           archetype: robot.archetype_id,
           available: !this.releasing.has(robot.id),
-          tool: workToolForArchetype(robot.archetype_id),
+          tool: role === "mobile-arm" ? "button-pad" : workToolForArchetype(robot.archetype_id),
           supportedDelivery: release && this.ready.get(robot.id) && release.object === this.batch?.cargo(release.job)
             ? release.job : undefined,
           position: [robot.pose_blender_m.x, robot.pose_blender_m.y],
@@ -1456,6 +1467,15 @@ export class MealWorkcell {
   }
   private direct(worker: MealWorker, assignment: MealAssignment | undefined) {
     const b = this.batch!, ctrl = this.options.controller;
+    if (worker.archetype === "mobile-manipulator" && assignment?.id === "water") {
+      const mobile = ctrl.robots.find(r => r.id === worker.id)!;
+      const filler = this.props.pastaFiller, plan = filler.mobilePlan(worker.id, this.stations.pasta);
+      const docked = Math.hypot(worker.position[0] - plan.stand[0], worker.position[1] - plan.stand[1]) < .004 &&
+        Math.cos(mobile.yaw_rad - plan.yaw) > Math.cos(.012);
+      const q = mobile.joints.arm_joints_rad;
+      if (q?.length === 7) ctrl.setWorkArmCommand(worker.id,
+        filler.commandMobile(q, this.stepSeconds, docked, minestroneIngredients.pastaWaterKg));
+    }
     if (this.releasingHandle(worker, assignment)) return;
     if (this.withdrawing(worker, assignment)) return;
     const localParking = this.boardParkingTurns.get(worker.id);
@@ -1559,7 +1579,8 @@ export class MealWorkcell {
     const transitPinch = ovenLift ?? (sinkCargo && assignment ? this.target(assignment).y + .03 : undefined);
     const holdingLift = cook && assignment?.id === "broccoli-hold" && assignment.phase === "deliver"
       ? this.target(assignment).y + warmerTransitClearanceM : undefined;
-    const valve = worker.archetype === "g1" && assignment
+    const valve = worker.archetype === "mobile-manipulator" && assignment?.id === "water"
+      ? this.props.pastaFiller.mobilePlan(worker.id, this.stations.pasta) : worker.archetype === "g1" && assignment
       ? this.g1ValvePlan(assignment, this.options.cadFleet) : undefined;
     const dockYaw = assignment &&
       (valve?.yaw ?? this.withdrawals.get(worker.id)?.deliveryYaw ?? this.stations[assignment.station].yaw);
@@ -1852,6 +1873,10 @@ export class MealWorkcell {
         // Keep both arms under the soup and the planted heel clear of the opposite prep table's lower rail.
         : assignment.id === "soup-pass" && assignment.phase === "deliver"
         ? [point[0] + 0.12 * Math.sin(yaw) - 0.31 * Math.cos(yaw), point[1] - 0.12 * Math.cos(yaw) - 0.31 * Math.sin(yaw)]
+        // Bring the pasta carton past the holding cabinet before facing the range.
+        // The carton projects ahead of the cook while walking up this aisle.
+        : assignment.id === "dry" && assignment.phase === "deliver" && assignment.station === "pasta"
+        ? [point[0] - .47*Math.cos(yaw) + .34*Math.sin(yaw), point[1] - .47*Math.sin(yaw) - .34*Math.cos(yaw)]
         : alignPan
         ? combiPanApron(point, yaw)
         : ovenCargo === "side-dressing"
@@ -2339,8 +2364,8 @@ export class MealWorkcell {
           assignment && yaw !== undefined
             ? {
               yaw,
-              faceDockOnApproach: squareAtApron || passApproach?.length ? "at-apron" : faceOven,
-              toleranceM: valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
+              faceDockOnApproach: squareAtApron || passApproach?.length || valve && worker.role === "mobile-arm" ? "at-apron" : faceOven,
+              toleranceM: valve && worker.role === "mobile-arm" ? .002 : valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
                   this.coldPickup(assignment) || (worker.archetype === "optimus" && assignment.id === "pasta-pass") ||
                   (worker.role === "humanoid" && assignment.phase === "deliver")
                 ? 0.008
@@ -3117,6 +3142,16 @@ export class MealWorkcell {
         via = this.intermediate.get(w.id),
         stage = this.handStages.get(w.id);
       const a = this.batch.assignments.get(w.id);
+      if (a?.id === "water" && w.archetype_id === "mobile-manipulator") {
+        const filler = this.props.pastaFiller, read = filler.snapshot();
+        const clear = read.receivedKg >= minestroneIngredients.pastaWaterKg - 1e-8 && !read.valveTravelM &&
+          !read.airborneKg && filler.mobileClear(w.joints.arm_joints_rad ?? []) &&
+          !this.contacts.world.gapsBetween({agent:w.id},{agent:"pasta-filler"}, .015).length;
+        const wet = read.drawnKg - read.spilledKg < minestroneIngredients.pastaWaterKg - 1e-8 &&
+          filler.robotTouch(w.id, cad, this.contacts.grasp.pastaPalmContact(w.id));
+        this.ready.set(w.id, Boolean(clear || wet));
+        continue;
+      }
       if (a?.id === "water" && w.archetype_id === "g1") {
         const filler = this.props.pastaFiller, dose = minestroneIngredients.pastaWaterKg;
         filler.observeApproach(w.id, this.stations.pasta, cad, dose);
@@ -3495,7 +3530,7 @@ export class MealWorkcell {
     const ctrl = this.options.controller;
     const id = ctrl.addRobot(archetype);
     ctrl.setTaskPath(id, [], "Service staging");
-    if (workToolForArchetype(archetype)) {
+    if (archetype === "mobile-manipulator" || workToolForArchetype(archetype)) {
       const spawn = ctrl.robots.find(r => r.id === id)!.pose.t;
       this.waiting.set(id, [spawn[0], spawn[1]]);
     }
@@ -3521,13 +3556,14 @@ export class MealWorkcell {
         goal[1] < 0.45 || goal[1] > ctrl.map.room_depth_m - 0.45) {
       throw new Error("Choose a destination inside the kitchen floor");
     }
-    const route = worker ? this.path(worker.position, goal, worker) :
+    const walkingWorker = worker && worker.role !== "mobile-arm" ? worker : undefined;
+    const route = walkingWorker ? this.path(walkingWorker.position, goal, walkingWorker) :
       observationStationRoute(ctrl.map, ARCHETYPE_CATALOG[robot.archetype_id]!,
         [robot.pose.t[0], robot.pose.t[1]], robot.yaw_rad, goal);
     if (!route.length) throw new Error("No service aisle reaches this destination");
     const label = typeof destination === "string" ? destination : `(${goal.map(n => n.toFixed(2)).join(", ")})`;
     ctrl.setTaskPath(id, route.map(([x, y]): Vec3 => [x, y, 0]), `Manual dispatch · ${label}`,
-      worker ? undefined : {toleranceM: 0.04});
+      walkingWorker ? undefined : {toleranceM: 0.04});
     this.bodyChanged(id);
     this.manualDispatches.add(id);
     // The next observation keeps its physical footprint but drops its old station reservation.

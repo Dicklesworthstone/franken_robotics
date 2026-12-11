@@ -1,8 +1,9 @@
 import { Box3, Euler, Matrix4, Mesh, Object3D, Plane, Quaternion, Raycaster, Triangle, Vector3 } from "three";
 import { solid } from "../figures/three-kit";
+import { MOBILE_ARM_REST, MOBILE_JAWS } from "../figures/mobile-arm";
 import type { KitchenCadFleet } from "./body_mesh";
 import type { MealDock } from "./meal_service";
-import type { ContactPoint } from "./spatial_contacts";
+import { bodyLinkShapeIndices, type ContactPoint } from "./spatial_contacts";
 
 // Rated single-temperature outlet on the T&S B-0592-LF20. The kitchen uses the same
 // flow disc at the soup and pasta stations. The short metering cartridge in the
@@ -11,6 +12,10 @@ import type { ContactPoint } from "./spatial_contacts";
 const ratedKgS = 2.2 * 3.785411784 / 60, nozzleR = 0.0045, density = 1000;
 const maxStroke = 0.0006, seatDiameter = 0.016, supplyPa = 345000, discharge = 0.64;
 const skinSpring = 15000, returnSpring = 9000, supplyC = 18, gravity = 9.80665;
+// Elbow folded toward the aisle, opposed fingers above the range. The second
+// configuration advances the fitted left rubber face 33.5 mm along the valve.
+const mobileReady = [-.042815, -.007796, -.009649, -1.027027, .000087, 1.034823, .931260];
+const mobilePress = [-.041754, -.090020, -.006687, -.939491, .000701, 1.029509, .926893];
 export type InletPassage = { blocked?: Uint8Array; blockedCount?: number };
 type Parcel = InletPassage & { p: Vector3; v: Vector3; kg: number };
 // Equal-area samples across the bore resolve partial overlap with a facet or the lid.
@@ -324,6 +329,8 @@ export class PastaPotFiller {
   private readonly capRadius: number;
   private readonly capInteriorR: number;
   private approach = 0;
+  private mobileStage: "raise" | "dock" | "press" | "release" | "back" | "fold" = "raise";
+  private mobileOperator?: string;
   private operator?: Object3D;
   private readonly tubeEnd: Vector3;
   private readonly fillAxis = new Vector3();
@@ -382,6 +389,8 @@ export class PastaPotFiller {
     this.chargeEndKg = 0;
     this.wasPressed = false;
     this.approach = 0;
+    this.mobileStage = "raise";
+    this.mobileOperator = undefined;
     this.operator = undefined;
     this.knob.position.x = this.capX;
     this.knob.scale.x = 1;
@@ -392,6 +401,47 @@ export class PastaPotFiller {
   }
   get active() {
     return this.parcels.length > 0 || this.state.valveTravelM > 0;
+  }
+
+  mobilePlan(worker: string, dock: MealDock) {
+    if (worker !== this.mobileOperator) {
+      this.mobileOperator = worker;
+      this.mobileStage = "raise";
+    }
+    const cap = this.knob.parent!.localToWorld(new Vector3(this.capX, this.knob.position.y, this.knob.position.z));
+    const yaw = dock.yaw, c = Math.cos(yaw), s = Math.sin(yaw);
+    const aisle = this.mobileStage === "raise" || this.mobileStage === "back" || this.mobileStage === "fold";
+    const setback = .506 + (aisle ? .50 : 0);
+    const stand: [number, number] = [cap.x - setback * c - .100 * s, -cap.z - setback * s + .100 * c];
+    return {key: "mobile-filler/" + this.mobileStage, stand, yaw, target: cap};
+  }
+
+  /** Rate-limit actual joint commands; advance only from the accepted encoders and metered valve. */
+  commandMobile(q: readonly number[], dt: number, docked: boolean, dose: number) {
+    const stage = this.mobileStage;
+    let target: readonly number[] = mobileReady, speed = .42;
+    if ((stage === "raise" && !docked) || stage === "fold") target = MOBILE_ARM_REST;
+    if (stage === "press") {
+      const delivered = this.state.drawnKg - this.state.spilledKg >= dose - 1e-8;
+      if (delivered) this.mobileStage = "release";
+      else {
+        target = this.state.valveTravelM >= .00026 ? q :
+          mobilePress.map((v, i) => v + .7 * (v - mobileReady[i]!));
+        speed = .070;
+      }
+    }
+    const error = Math.max(...q.map((v, i) => Math.abs(target[i]! - v)));
+    if (stage === "raise" && docked && error < .0001) this.mobileStage = "dock";
+    if (stage === "dock" && docked) this.mobileStage = "press";
+    if (stage === "release" && error < .0001 && this.state.valveTravelM === 0) this.mobileStage = "back";
+    if (stage === "back" && docked) this.mobileStage = "fold";
+    const fraction = error ? Math.min(1, speed * dt / error) : 1;
+    return {angles: q.map((v, i) => v + (target[i]! - v) * fraction), opening: 1};
+  }
+
+  mobileClear(q: readonly number[]) {
+    return this.mobileStage === "fold" && q.length === MOBILE_ARM_REST.length &&
+      q.every((v, i) => Math.abs(v - MOBILE_ARM_REST[i]!) < .001);
   }
 
   /** Raise the hand on the aisle side, close the last step with the arm level, and unload along the cap axis. */
@@ -443,13 +493,19 @@ export class PastaPotFiller {
 
   /** Confirm that the accepted OEM rubber surface really enters the button. Its convex contact solid spans gaps between fingers. */
   robotTouch(worker: string, cad: KitchenCadFleet, touch: ContactPoint | undefined) {
-    if (!touch || touch.a.link !== "right.hand" || touch.gap_m >= 0) return;
-    const vis = cad.visuals.get(worker), hand = vis?.posed.find(({link}) => link.name === "right.hand");
+    if (!touch || touch.gap_m >= 0) return;
+    const vis = cad.visuals.get(worker), mobile = vis?.archetypeId === "mobile-manipulator";
+    const padLink = mobile ? MOBILE_JAWS[0].finger : "right.hand";
+    if (touch.a.link !== padLink) return;
+    const hand = vis?.posed.find(({link}) => link.name === padLink);
     const part = hand?.link.parts.find(p => p.m === "rubber");
-    if (vis?.archetypeId !== "g1" || !vis.meshReadySnapshot || !hand || !part || cad.saveWorkGrip(worker)?.hand !== 0) return;
+    if (!hand || !part || !mobile && (vis?.archetypeId !== "g1" || !vis.meshReadySnapshot || cad.saveWorkGrip(worker)?.hand !== 0)) return;
     this.knob.parent!.updateWorldMatrix(true, false);
     const front = new Vector3(-1, 0, 0).transformDirection(this.knob.parent!.matrixWorld);
     if (new Vector3(touch.normal[0], touch.normal[2], -touch.normal[1]).dot(front) < .5) return;
+    // The mobile pad is one box identical to the rigid mesh. No missing space
+    // between separate digits can produce a false convex-hull hit on this jaw.
+    if (mobile) return bodyLinkShapeIndices(hand.link, p => p.m === "rubber").includes(touch.a.shape) ? touch : undefined;
     hand.node.updateWorldMatrix(true, false);
     const rotation = part.r ? new Quaternion().setFromEuler(new Euler(...part.r)) : new Quaternion();
     const frame = new Matrix4().compose(new Vector3(...part.p), rotation, new Vector3(1, 1, 1)).premultiply(hand.node.matrixWorld);

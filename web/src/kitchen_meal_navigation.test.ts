@@ -14,7 +14,7 @@ import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
 import { MealProps } from "./kitchen/meal_props";
 import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } from "./kitchen/meal_service";
-import { measureKitchenLab } from "./kitchen/meal_thermal";
+import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { hullDistance, SEPARATION_DOCK_M, solidsFootprint } from "./kitchen/meal_traffic";
 import { articulatedRobotDef, SpatialContactWorld, bodyLinkShapes, interpolatePose, kitchenLocalPoseFromThreeMatrix, poseFromThreeMatrix, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
@@ -1486,3 +1486,128 @@ test.each([30, 32] as const)("an unloaded Optimus pulls its struck free right fi
   cad.setWorkTarget(id, leftShoulder.clone().add(new Vector3(0.25, -0.25, 0)), .055, dt);
   expect(cad.saveWorkGrip(id)!.hand).toBe(1);
 }, 30_000);
+
+test.each([30, 32] as const)("P50 carries the diced 3.25 kg produce tray past a fourth arm-dog with mid-carry hold and tilts it into the soup pot at %i Hz (frob-f1u93)", async (hz) => {
+  await MeshoptDecoder.ready;
+  addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  await initKitchenWasm();
+  const dir = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  const read = (name: string) => Bun.file(new URL(name, dir));
+  const { createKitchenMovers, addRichKitchenProps } = await import(new URL("kitchen_scene.mjs", dir).href);
+  const kitchen = await fittedKitchen();
+  const scene = new Scene();
+  scene.add(kitchen);
+  const movers = createKitchenMovers(kitchen, model);
+  scene.add(movers.rack);
+  const shell = model.room_shell;
+  const equipment = addRichKitchenProps(scene, shell.width_m, shell.depth_m, shell.ceiling_height_m);
+  const contacts = new ServiceContacts(kitchen, movers, equipment, model.fixtures);
+  const cadFleet = new KitchenCadFleet();
+  scene.add(cadFleet.group);
+  const controller = new CommissaryFleetController(room, "service");
+  thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+  const twin = await import(new URL("twin/frob_kitchen_twin.js", dir).href);
+  twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
+  const cold = await import(new URL("twin/frob_kitchen_cold.js", dir).href);
+  cold.initSync({ module: await read("twin/frob_kitchen_cold_bg.wasm").arrayBuffer() });
+  const lab = withColdChain(withRangeBurners(measureKitchenLab(thermal), twin), cold), stations = mealStations(model.fixtures);
+  const props = await MealProps.load(stations, async name =>
+    (await loader.parseAsync(await read("meal/" + name + ".glb").arrayBuffer(), "")).scene);
+  const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
+  const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest: model }, stations, rigs, lab, props);
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  for (const done of ["board-setup", "base", "water", "produce", "beans", "dry", "wash", "board", "soup-water", "knife", "pasta-in"] as const) {
+    batch.completed.add(done);
+  }
+  batch.history.push({ id: "knife", worker: "chef-prep", atS: 100 });
+  Object.assign(batch.lots.produce, { at: "board", kg: 0.8646604553125, holder: null });
+  Object.assign(batch.lots.beans, { at: "soup", kg: 0.97097116703125, holder: null });
+  Object.assign(batch.lots["dry-pasta"], { at: "pasta", kg: 0.708738078125, holder: null });
+  Object.assign(batch.lots.base, { at: "soup", kg: 3.1636470745, holder: null });
+  cell.start("hybrid", "minestrone", batch);
+
+  // Add fourth arm-dog via the normal addRobot catalog path and place it along chef-prep's prep-bench aisle.
+  const extraId = controller.addRobot("quad-arm");
+  expect(extraId).toBe("quad-arm-02");
+  const dog2 = controller.robots.find(r => r.id === extraId)!;
+  dog2.pose = { t: [11.72, 10.6, 0], q: quatFromRpy(0, 0, Math.PI / 2) };
+  dog2.yaw_rad = Math.PI / 2;
+
+  const crew = (cell as unknown as { crew: KitchenStaffCrew; people: ReturnType<KitchenStaffCrew["frames"]>; commandSeq: number; traffic?: { current: (id: string) => unknown } });
+  crew.crew.release("chef-prep");
+  crew.crew.dispatch({ staff_id: "chef-prep", seq: 10, preset: "p50", at: { x: 1.52, y: 13.048, yaw: Math.PI / 2 }, goal: { x: 1.52, y: 13.048, yaw: Math.PI / 2 }, activity: "walk" });
+  crew.people = crew.crew.frames();
+  crew.commandSeq = 10;
+
+  const dt = 1 / hz;
+  const input = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 } as const;
+  let packet = controller.snapshot();
+  let lvHeld = 0, lvOpposed = 0, transitZero = 0, thumbStops = 0, overlapTicks = 0, nearDogTicks = 0;
+  let holdResumeDone = false, maxCarryingKg = 0, minTransitKg = Infinity, verifiedNonRelaxedContact = false;
+
+  for (let step = 0; step < Math.ceil(90 / dt); step++) {
+    cell.beforeStep(dt, packet);
+    const prepNow = crew.people.find(p => p.staff_id === "chef-prep");
+    if (!holdResumeDone && batch.lots.produce.holder === "chef-prep" && prepNow && prepNow.root.x > 11.2 && prepNow.root.y < 12.2) {
+      // Hold chef-prep through the organic traffic interface for 2 s mid-carry to stress walking -> standing -> walking.
+      const traffic = crew.traffic!;
+      const origCurrent = traffic.current.bind(traffic);
+      traffic.current = (wid: string) => wid === "chef-prep"
+        ? { id: wid, state: "hold", waitFor: extraId, reason: "aisle-yield", revision: 99, debt: 0, position: [prepNow.root.x, prepNow.root.y] }
+        : origCurrent(wid);
+      for (let h = 0; h < 2 * hz; h++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, input);
+        cell.afterStep(packet);
+        lvHeld++;
+        if (contacts.grasp.opposedPinch("chef-prep", "produce", cadFleet)) lvOpposed++;
+      }
+      traffic.current = origCurrent;
+      holdResumeDone = true;
+      // Non-relaxed contact control: verify thumb_03_R vs produce solid separation is genuinely tracked in contacts.world.
+      const gaps = contacts.world.gapsBetween({ agent: "chef-prep", link: "thumb_03_R" }, { agent: "produce" }, 0.05);
+      expect(gaps.length).toBeGreaterThan(0);
+      expect(Math.min(...gaps.map(g => g.gap_m))).toBeGreaterThanOrEqual(-0.002);
+      verifiedNonRelaxedContact = true;
+      continue;
+    }
+    packet = controller.step(dt, input);
+    cell.afterStep(packet);
+    if (batch.assignments.get("chef-prep")?.id === "load-veg" && batch.lots.produce.holder === "chef-prep") {
+      lvHeld++;
+      if (contacts.grasp.opposedPinch("chef-prep", "produce", cadFleet)) lvOpposed++;
+      const kg = props.loadFor(batch, "chef-prep")?.kg ?? 0;
+      const prep = crew.people.find(p => p.staff_id === "chef-prep");
+      if (kg > 0) {
+        maxCarryingKg = Math.max(maxCarryingKg, kg);
+        if (prep?.phase !== "working") minTransitKg = Math.min(minTransitKg, kg);
+      }
+      const dogPos = packet.robots.find(r => r.id === extraId)!.pose_blender_m;
+      if (prep && Math.hypot(prep.root.x - dogPos.x, prep.root.y - dogPos.y) < 1.8) nearDogTicks++;
+      const cp = contacts.last?.agents.get("chef-prep");
+      for (const c of cp?.contacts ?? []) if (c.gap_m < 0 && !c.compliant) overlapTicks++;
+      if (cp && cp.fraction < 0.02 && prep?.phase !== "working") {
+        transitZero++;
+        if (cp.contacts.some(c => (c.a.link === "thumb_03_R" || c.b.link === "thumb_03_R") && (c.a.agent === "produce" || c.b.agent === "produce"))) thumbStops++;
+      }
+    }
+    if (batch.completed.has("load-veg")) break;
+  }
+
+  expect(batch.completed.has("load-veg")).toBe(true);
+  expect(holdResumeDone).toBe(true);
+  expect(verifiedNonRelaxedContact).toBe(true);
+  expect(nearDogTicks).toBeGreaterThan(0);
+  expect(lvHeld).toBeGreaterThan(500);
+  expect(lvOpposed).toBe(lvHeld);
+  expect(maxCarryingKg).toBeGreaterThan(3.24);
+  expect(minTransitKg).toBeGreaterThan(3.24);
+  expect(transitZero).toBe(0);
+  expect(thumbStops).toBe(0);
+  expect(overlapTicks).toBe(0);
+  const veg = cell.snapshot()!.vegetableTransfer!;
+  expect(veg.complete).toBe(true);
+  expect(veg.receivedKg).toBeGreaterThan(0.86);
+  expect(veg.spilledTotalKg).toBe(0);
+  cell.dispose();
+}, 60_000);

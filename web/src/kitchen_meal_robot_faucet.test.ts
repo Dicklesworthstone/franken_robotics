@@ -182,8 +182,9 @@ test("G1 draws the first kettle charge during a native mixed shift from storage"
     .toBe(0);
 }, 270000);
 
-for (const condition of ["open", "guarded", "covered", "off-axis"] as const) {
-  const name = "G1 meters the real soup valve with the kettle " + condition;
+for (const condition of ["open", "guarded", "covered", "off-axis", "diagonal"] as const) {
+  const name = condition === "diagonal" ? "G1 meters a diagonal soup-valve approach when its rubber reaches the face" :
+    "G1 meters the real soup valve with the kettle " + condition;
   test(name, async () => {
     // The same process also tests the product's response to an absent OEM CAD
     // pack. Keep the decoded geometry local to this fixture.
@@ -268,16 +269,18 @@ for (const condition of ["open", "guarded", "covered", "off-axis"] as const) {
       if (!lid) throw new Error("Missing stockpot lid");
       lid.visible = true;
     }
-    const open = condition === "open" || condition === "off-axis";
+    const open = condition === "open" || condition === "off-axis" || condition === "diagonal";
     const across = new Vector3(Math.sin(stations.soup.yaw), 0, Math.cos(stations.soup.yaw));
     let guardBlocks = 0, pressedFrames = 0, heldAfterDose = 0, firstBoundsTouch = false;
     let dryTicks = 0, dryShapes: [number, number] | undefined, retreated = false, clearedAcross = false;
-    let meteringTicks = 0;
+    let meteringTicks = 0, atOffset = false;
     for (let i = 0; i < 1800 && !report.complete; i++) {
       const next = adds.robotValvePlan(batch, assignment, cad)!;
       const target = next.target.clone();
-      if (condition === "off-axis") {
+      if (condition === "off-axis" || condition === "diagonal") {
         if (next.key.endsWith("/retract")) {
+          expect(condition).toBe("off-axis");
+          expect(atOffset).toBe(true);
           expect(dryTicks).toBeGreaterThanOrEqual(9);
           retreated = true;
         }
@@ -292,12 +295,16 @@ for (const condition of ["open", "guarded", "covered", "off-axis"] as const) {
           expect(report.peakFlowKgS + report.airborne.waterKg + report.received.waterKg).toBe(0);
           clearedAcross = true;
         }
-        // Approach 26 mm across the real 28 mm button until the independent
-        // face sensor orders a retry. Preserve the production step length.
+        // A diagonal approach can touch the 28 mm button before the wrist finishes its
+        // transverse travel. For the actual miss, establish the 26 mm offset first.
         if (!retreated && report.phase === "valve" && next.key.endsWith("/g1/4")) {
           expect(cad.readToolFrame(robot.id, palm, rotation)).toBe(true);
           const lead = palm.distanceTo(target);
-          target.copy(next.goal).addScaledVector(across, -0.026).sub(palm).clampLength(0, lead).add(palm);
+          target.copy(next.goal).addScaledVector(across, -0.026).sub(palm);
+          const remainingAcross = target.dot(across);
+          if (Math.abs(remainingAcross) < 0.001) atOffset = true;
+          if (condition === "off-axis" && !atOffset) target.copy(across).multiplyScalar(remainingAcross);
+          target.clampLength(0, lead).add(palm);
         }
       }
       const from = robot.pose_blender_m;
@@ -370,6 +377,11 @@ for (const condition of ["open", "guarded", "covered", "off-axis"] as const) {
         expect(usable.some((c) => c.gap_m < 0)).toBe(true);
         expect(report.valveTravelM).toBeLessThanOrEqual(0.015);
         if (condition === "off-axis") expect(clearedAcross).toBe(true);
+        if (condition === "diagonal" && previous.peakValveTravelM === 0) {
+          const acrossAtContact = palm.clone().sub(next.goal).dot(across);
+          expect(acrossAtContact).toBeLessThan(-0.014);
+          expect(acrossAtContact).toBeGreaterThan(-0.025);
+        }
         if (report.flowKgS > 0 && report.valveTravelM >= 0.0015 && report.valveTravelM <= 0.0017) {
           meteringTicks++;
         }

@@ -139,26 +139,32 @@ struct StaticGeom {
     group: usize,
 }
 
-/// Fixed geometry binned by its footprint on a square grid, so a moving geom meets only the statics around it (a
-/// kitchen's fixtures are some twenty thousand boxes).
+/// Fixed geometry binned by its box on a grid of cubes, so a moving geom meets only the statics around it (a kitchen's
+/// fixtures are some twenty thousand boxes, and a shelving unit's column holds hundreds of them, shelf over shelf).
 #[derive(Clone, Debug, Default)]
 struct StaticGrid {
-    x0: f64,
-    y0: f64,
-    nx: usize,
-    ny: usize,
-    cells: Vec<Vec<u32>>,
+    origin: [f64; 3],
+    /// Cells along x, y and z.
+    n: [usize; 3],
+    /// Cell `(i, j, k)`, numbered `(k·ny + j)·nx + i`, holds `entries[start[cell]..start[cell + 1]]`, in static order.
+    start: Vec<u32>,
+    /// A static's index, and the first cell along each axis that its box is in.
+    entries: Vec<(u32, [u16; 3])>,
+    /// Each static's box (`StaticGeom::aabb`), by index: what the narrow phase reads of the statics it meets, close
+    /// together.
+    aabb: Vec<[f64; 6]>,
 }
 
-/// The grid's cell [m]: about a hand's reach of shelving.
-const STATIC_CELL: f64 = 0.5;
+/// The grid's cell [m]: about a hand's width, a shelf's height.
+const STATIC_CELL: f64 = 0.25;
+/// Most cells along x and y (100 m), and along z (4 m); farther statics share the edge cells.
+const STATIC_CELLS_XY: usize = 400;
+const STATIC_CELLS_Z: usize = 16;
 
 impl StaticGrid {
-    fn ix(&self, x: f64) -> usize {
-        (((x - self.x0) / STATIC_CELL).floor().max(0.0) as usize).min(self.nx.saturating_sub(1))
-    }
-    fn iy(&self, y: f64) -> usize {
-        (((y - self.y0) / STATIC_CELL).floor().max(0.0) as usize).min(self.ny.saturating_sub(1))
+    /// The cell along `axis` of a coordinate: it never decreases as the coordinate grows.
+    fn cell(&self, axis: usize, x: f64) -> usize {
+        (((x - self.origin[axis]) / STATIC_CELL).floor().max(0.0) as usize).min(self.n[axis].saturating_sub(1))
     }
 }
 
@@ -289,6 +295,8 @@ struct Compiled {
     witness: BTreeMap<usize, ([f64; 3], [f64; 3])>,
     /// Each geom's shape radius about its pose origin.
     shape_rad: Vec<f64>,
+    /// Each geom's shape inside a box in its own frame, as the box's centre and half extents (see `World::shape_box`).
+    shape_box: Vec<([f64; 3], [f64; 3])>,
     /// Each geom's pose in its link, as a row-major rotation matrix and an offset (constant).
     geom_local: Vec<([f64; 9], [f64; 3])>,
     geoms: Vec<(usize, GeomDef)>,
@@ -436,10 +444,8 @@ pub struct World {
     statics: Vec<StaticGeom>,
     /// The next fixture group a static is given.
     static_groups: usize,
-    /// `statics` binned (rebuilt after a static is added), a visit stamp per static, and a reused candidate list.
+    /// `statics` binned (rebuilt after a static is added), and a reused candidate list.
     static_grid: Option<StaticGrid>,
-    static_stamp: Vec<u32>,
-    stamp: u32,
     static_cand: Vec<u32>,
     hulls: Vec<ConvexHull>,
     hull_radius: Vec<f64>,
@@ -454,6 +460,10 @@ pub struct World {
     /// Moving-pair narrow-phase tests: contact queries run, separations proven by GJK, pairs skipped on a standing
     /// proof, and pairs whose shapes' own bounding spheres are apart.
     narrow_counts: [usize; 4],
+    /// Moving-against-static narrow-phase tests, as `narrow_counts` counts the moving pairs': contact queries against
+    /// statics run, statics met within a geom's reach that miss its own box, floor contact queries run, and floor tests
+    /// a geom's own box settled (see `World::substep_once`).
+    static_counts: [usize; 4],
     last_narrowphase_error: Option<String>,
     contacts: Vec<ContactRecord>,
     contact_mu: Vec<f64>,
@@ -616,8 +626,6 @@ impl World {
             statics: Vec::new(),
             static_groups: 0,
             static_grid: None,
-            static_stamp: Vec::new(),
-            stamp: 0,
             static_cand: Vec::new(),
             hulls: Vec::new(),
             hull_radius: Vec::new(),
@@ -631,6 +639,7 @@ impl World {
             contact_buf: vec![ContactPoint::ZERO; 8],
             narrowphase_errors: 0,
             narrow_counts: [0; 4],
+            static_counts: [0; 4],
             last_narrowphase_error: None,
             contacts: Vec::new(),
             contact_mu: Vec::new(),
@@ -671,6 +680,30 @@ impl World {
         match shape {
             Shape::Prim(s) => shape_radius(s),
             Shape::Hull(i) => self.hull_radius[i],
+        }
+    }
+
+    /// A box holding the shape in its own frame, as its centre and half extents: a primitive's own extent (FrankenSim's
+    /// capsule and cylinder stand along z), a hull's vertices' bounds (FrankenSim's support of a hull is one of its
+    /// vertices). The plane's is as large as a float allows (not infinite: turned by a pose, `0 · ∞` would be NaN).
+    fn shape_box(&self, shape: Shape) -> ([f64; 3], [f64; 3]) {
+        match shape {
+            Shape::Prim(ColliderShape::Plane) => ([0.0; 3], [f64::MAX; 3]),
+            Shape::Prim(ColliderShape::Sphere { radius }) => ([0.0; 3], [radius; 3]),
+            Shape::Prim(ColliderShape::Capsule { radius, half_length }) => ([0.0; 3], [radius, radius, half_length + radius]),
+            Shape::Prim(ColliderShape::Ellipsoid { radii }) => ([0.0; 3], radii),
+            Shape::Prim(ColliderShape::Cylinder { radius, half_length }) => ([0.0; 3], [radius, radius, half_length]),
+            Shape::Prim(ColliderShape::Box { half_extents }) => ([0.0; 3], half_extents),
+            Shape::Hull(i) => {
+                let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+                for v in self.hulls[i].vertices() {
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(v[k]);
+                        hi[k] = hi[k].max(v[k]);
+                    }
+                }
+                ([0, 1, 2].map(|k| 0.5 * (lo[k] + hi[k])), [0, 1, 2].map(|k| 0.5 * (hi[k] - lo[k])))
+            }
         }
     }
 
@@ -740,31 +773,51 @@ impl World {
     fn build_static_grid(&mut self) {
         let mut g = StaticGrid::default();
         if !self.statics.is_empty() {
-            let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
             for s in &self.statics {
-                x0 = x0.min(s.aabb[0]);
-                y0 = y0.min(s.aabb[1]);
-                x1 = x1.max(s.aabb[3]);
-                y1 = y1.max(s.aabb[4]);
+                for k in 0..3 {
+                    lo[k] = lo[k].min(s.aabb[k]);
+                    hi[k] = hi[k].max(s.aabb[k + 3]);
+                }
             }
-            // Cap the grid at 400 x 400 cells (200 m); farther statics share the edge cells.
-            g.x0 = x0;
-            g.y0 = y0;
-            g.nx = (((x1 - x0) / STATIC_CELL).floor() as usize + 1).min(400);
-            g.ny = (((y1 - y0) / STATIC_CELL).floor() as usize + 1).min(400);
-            g.cells = vec![Vec::new(); g.nx * g.ny];
-            for (i, s) in self.statics.iter().enumerate() {
-                let (ia, ib) = (g.ix(s.aabb[0]), g.ix(s.aabb[3]));
-                let (ja, jb) = (g.iy(s.aabb[1]), g.iy(s.aabb[4]));
-                for j in ja..=jb {
-                    for ii in ia..=ib {
-                        g.cells[j * g.nx + ii].push(i as u32);
+            g.origin = lo;
+            let cap = [STATIC_CELLS_XY, STATIC_CELLS_XY, STATIC_CELLS_Z];
+            g.n = [0, 1, 2].map(|k| (((hi[k] - lo[k]) / STATIC_CELL).floor() as usize).saturating_add(1).min(cap[k]));
+            g.aabb = self.statics.iter().map(|s| s.aabb).collect();
+            // Each static's cells along each axis, then the cells' entries counted, laid out and filled in static order.
+            let span: Vec<[usize; 6]> = g.aabb.iter().map(|b| core::array::from_fn(|k| g.cell(k % 3, b[k]))).collect();
+            let [nx, ny, nz] = g.n;
+            let mut start = vec![0u32; nx * ny * nz + 1];
+            for s in &span {
+                for k in s[2]..=s[5] {
+                    for j in s[1]..=s[4] {
+                        for i in s[0]..=s[3] {
+                            start[(k * ny + j) * nx + i + 1] += 1;
+                        }
                     }
                 }
             }
+            let mut sum = 0;
+            for s in &mut start {
+                sum += *s;
+                *s = sum;
+            }
+            let mut fill = start.clone();
+            g.entries = vec![(0, [0; 3]); start[start.len() - 1] as usize];
+            for (si, s) in span.iter().enumerate() {
+                let first = [s[0], s[1], s[2]].map(|c| c as u16);
+                for k in s[2]..=s[5] {
+                    for j in s[1]..=s[4] {
+                        for i in s[0]..=s[3] {
+                            let cell = (k * ny + j) * nx + i;
+                            g.entries[fill[cell] as usize] = (si as u32, first);
+                            fill[cell] += 1;
+                        }
+                    }
+                }
+            }
+            g.start = start;
         }
-        self.static_stamp = vec![0; self.statics.len()];
-        self.stamp = 0;
         self.static_grid = Some(g);
     }
 
@@ -1122,6 +1175,7 @@ impl World {
         // Three row accumulators (a contact's three rows are built at once); a single row uses the first.
         self.acc = vec![0.0; 3 * nv];
         let shape_rad: Vec<f64> = geoms.iter().map(|(_, g)| self.radius(g.shape)).collect();
+        let shape_box = geoms.iter().map(|(_, g)| self.shape_box(g.shape)).collect();
         let geom_local = geoms.iter().map(|(_, g)| (g.local.rotation().matrix().m, v3(g.local.translation()))).collect();
         let self_pairs = self
             .owners
@@ -1168,6 +1222,7 @@ impl World {
             rprev: vec![None; geoms.len()],
             witness: BTreeMap::new(),
             shape_rad,
+            shape_box,
             geom_local,
             geoms,
             self_pairs,
@@ -1779,9 +1834,37 @@ impl World {
             }
             let (gp, gc, speed) = geom_pose[gi];
             let margin = (MARGIN_MIN + 1.5 * h * speed).min(MARGIN_MAX);
+            // The floor if the geom's bounding sphere reaches it, and the statics if there are any: without either,
+            // nothing here is tested.
+            let near_floor = self.floor.filter(|&(height, _)| gc[2] - g.radius <= height + margin);
+            if near_floor.is_none() && self.static_grid.as_ref().is_none_or(|grid| grid.start.is_empty()) {
+                continue;
+            }
             let cg = posed(g.shape, gp);
-            if let Some((height, mu)) = self.floor {
-                if gc[2] - g.radius <= height + margin {
+            // The geom's own box: its shape's box (`shape_box`) turned by its pose onto the world axes and grown by the
+            // margin and `SEP_SLACK` (far above the rounding of this bound). The floor or a static box that misses it is
+            // apart from the shape by more than the margin along a world axis, which is the floor's normal or one of
+            // the static's face normals, and `collide_convex` reports no contact there: the floor's distances are its
+            // support points' heights, the distances of the general route bound the shapes' distance from above, and
+            // the analytic box-box route refuses the pair on that axis of its separating-axis test (sphere and capsule
+            // against a box measure the distance itself). A geom's bounding sphere about its link can be several times
+            // its own box, and nearly every static it meets is one no contact comes of.
+            let (lc, lh) = c.shape_box[gi];
+            let grow = margin + SEP_SLACK;
+            let (mut lo, mut hi) = ([0.0; 3], [0.0; 3]);
+            for k in 0..3 {
+                let rk = gp.rotation[k];
+                let ck = gp.position[k] + rk[0] * lc[0] + rk[1] * lc[1] + rk[2] * lc[2];
+                let ek = rk[0].abs() * lh[0] + rk[1].abs() * lh[1] + rk[2].abs() * lh[2] + grow;
+                lo[k] = ck - ek;
+                hi[k] = ck + ek;
+            }
+            if let Some((height, mu)) = near_floor {
+                if lo[2] > height {
+                    // Its own box clears the floor: no query.
+                    self.static_counts[3] += 1;
+                } else {
+                    self.static_counts[2] += 1;
                     let floor = PosedConvexCollider::from_shape(ColliderShape::Plane, ColliderPose::from_translation([0.0, 0.0, height]));
                     let res = collide_convex(&floor, &cg, &ContactQuery::new(margin), &config, &mut self.scratch, None,
                         &mut self.contact_buf);
@@ -1802,29 +1885,40 @@ impl World {
                     }
                 }
             }
-            // The statics whose footprints share a grid cell with this geom's reach and whose boxes meet its reach, in
-            // index order (as a scan of all of them would meet them). The box test does not depend on the cell, so it
-            // runs once per static, as each is first met, and only statics within reach are kept and sorted (a cell of
-            // shelving holds every shelf of its column, at every height).
+            // The statics whose boxes meet both this geom's reach (its bounding sphere grown by the margin, as a cube) and
+            // its own box `lo..hi` (see above), in index order (as a scan of all of them would meet them). Each such
+            // static is in a cell the geom's own box shares (the cell of a coordinate never decreases with it), and of
+            // those cells it is taken in the first along each axis, `max(its first cell, the box's first cell)`, which
+            // is one of its cells: once each, whichever cells it spans, and only statics within reach are kept and
+            // sorted (a cell of shelving holds every shelf of its column at its height).
             let mut cand = std::mem::take(&mut self.static_cand);
             cand.clear();
-            if let Some(grid) = self.static_grid.as_ref().filter(|grid| !grid.cells.is_empty()) {
+            if let Some(grid) = self.static_grid.as_ref().filter(|grid| !grid.start.is_empty()) {
                 let r = g.radius + margin;
-                self.stamp = self.stamp.wrapping_add(1);
-                if self.stamp == 0 {
-                    self.static_stamp.fill(0);
-                    self.stamp = 1;
-                }
-                for j in grid.iy(gc[1] - r)..=grid.iy(gc[1] + r) {
-                    for i in grid.ix(gc[0] - r)..=grid.ix(gc[0] + r) {
-                        for &si in &grid.cells[j * grid.nx + i] {
-                            if self.static_stamp[si as usize] != self.stamp {
-                                self.static_stamp[si as usize] = self.stamp;
-                                let b = self.statics[si as usize].aabb;
+                let [nx, ny, _] = grid.n;
+                let [i0, j0, k0] = [0, 1, 2].map(|k| grid.cell(k, lo[k]));
+                let [i1, j1, k1] = [0, 1, 2].map(|k| grid.cell(k, hi[k]));
+                for k in k0..=k1 {
+                    for j in j0..=j1 {
+                        for i in i0..=i1 {
+                            let cell = (k * ny + j) * nx + i;
+                            for &(si, first) in &grid.entries[grid.start[cell] as usize..grid.start[cell + 1] as usize] {
+                                if usize::from(first[0]).max(i0) != i || usize::from(first[1]).max(j0) != j
+                                    || usize::from(first[2]).max(k0) != k
+                                {
+                                    continue;
+                                }
+                                let b = grid.aabb[si as usize];
                                 let apart = gc[0] + r < b[0] || gc[0] - r > b[3] || gc[1] + r < b[1] || gc[1] - r > b[4]
                                     || gc[2] + r < b[2] || gc[2] - r > b[5];
                                 if !apart {
-                                    cand.push(si);
+                                    let missed = hi[0] < b[0] || lo[0] > b[3] || hi[1] < b[1] || lo[1] > b[4] || hi[2] < b[2]
+                                        || lo[2] > b[5];
+                                    if missed {
+                                        self.static_counts[1] += 1;
+                                    } else {
+                                        cand.push(si);
+                                    }
                                 }
                             }
                         }
@@ -1834,6 +1928,7 @@ impl World {
             }
             for &si in &cand {
                 let s = &self.statics[si as usize];
+                self.static_counts[0] += 1;
                 let cs = posed(s.shape, s.pose);
                 let res = match collide_convex(&cs, &cg, &ContactQuery::new(margin), &config, &mut self.scratch, None,
                     &mut self.contact_buf) {
@@ -2394,6 +2489,13 @@ impl World {
     #[must_use]
     pub fn narrow_counts(&self) -> [usize; 4] {
         self.narrow_counts
+    }
+
+    /// Moving-against-static narrow-phase tests so far: contact queries against statics run, statics met within a geom's
+    /// reach that miss its own box, floor contact queries run, and floor tests a geom's own box settled.
+    #[must_use]
+    pub fn static_counts(&self) -> [usize; 4] {
+        self.static_counts
     }
 
     /// How many narrowphase queries FrankenSim has refused since the world was made, and the last refusal.

@@ -744,6 +744,136 @@ fn three_controlled_robots_cost() {
     );
 }
 
+/// The kitchen's fixture twins as the page's world fleet hands them to the world (`world_fleet.ts`): every fixture's
+/// boxes `[min x, y, z, max x, y, z]` from `web/static/kitchen/world/fixture_twins.json`, each numbered with its
+/// fixture's place in the file as its group.
+fn fixture_twins() -> (Vec<[f64; 6]>, Vec<u32>) {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let json = std::fs::read_to_string(format!("{dir}/../../web/static/kitchen/world/fixture_twins.json"))
+        .expect("fixture twins");
+    let (mut boxes, mut groups) = (Vec::new(), Vec::new());
+    for (g, part) in json.split("\"boxes\":[").skip(1).enumerate() {
+        let list = &part[..part.find(']').expect("boxes end")];
+        let v: Vec<f64> =
+            list.split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().parse().expect("number")).collect();
+        let (sextets, rest) = v.as_chunks::<6>();
+        assert!(rest.is_empty(), "fixture {g}: {} box values", v.len());
+        boxes.extend_from_slice(sextets);
+        groups.extend(std::iter::repeat_n(u32::try_from(g).expect("group"), sextets.len()));
+    }
+    (boxes, groups)
+}
+
+/// The page's world shift in its kitchen (`world_fleet.ts` `sync`, `lie_fleet.ts` `stepWorld`): the floor, the 93
+/// fixtures' 21,505 twin boxes and the room's four walls, with the page's friction; G1 along the first prep table (at
+/// its right hand), Optimus along the speed racks (at its left), the arm-dog along the packing shelves (at its right).
+/// They settle under control for 0.5 s and walk forward and back along their fixtures for `secs`, stepped as
+/// `step_controlled` steps them; returns the world, the controllers' and the world's wall time [s], and a digest of every
+/// period's contacts (FNV-1a over their bits, as `golden` takes them).
+fn kitchen_shift(h: f64, secs: f64) -> (World, f64, f64, u64) {
+    const FLOOR_MU: f64 = 0.78;
+    const FIXTURE_MU: f64 = 0.5;
+    let mut w = World::new(h, [0.0, 0.0, -G]);
+    w.add_floor(0.0, FLOOR_MU);
+    let (boxes, groups) = fixture_twins();
+    assert_eq!(w.add_static_boxes(&boxes, &groups, FIXTURE_MU).unwrap(), 21_505);
+    let (width, depth, t, height) = (15.24, 19.507, 0.2, 2.4);
+    for (lo, hi) in [
+        ([-t, -t, 0.0], [width + t, 0.0, height]),
+        ([-t, depth, 0.0], [width + t, depth + t, height]),
+        ([-t, 0.0, 0.0], [0.0, depth, height]),
+        ([width, 0.0, 0.0], [width + t, depth, height]),
+    ] {
+        let half = [0, 1, 2].map(|k| f64::max(0.001, (hi[k] - lo[k]) / 2.0));
+        let c = [0, 1, 2].map(|k| (hi[k] + lo[k]) / 2.0);
+        w.add_static_box(half, c, UP, FIXTURE_MU).unwrap();
+    }
+    let robots = [("g1", 1.6, 12.72, 0.0), ("optimus", 9.02, 3.0, std::f64::consts::FRAC_PI_2), ("quad-arm", 11.3, 3.33, 0.0)];
+    let dir = env!("CARGO_MANIFEST_DIR");
+    for &(name, x, y, yaw) in &robots {
+        let xml = std::fs::read_to_string(format!("{dir}/tests/fixtures/{name}.urdf")).expect("urdf");
+        let json = std::fs::read_to_string(format!("{dir}/tests/fixtures/{name}.hulls.json")).expect("hulls");
+        w.add_robot_urdf(name, &xml, &hulls(&json), [x, y, 1.5], [(yaw / 2.0).cos(), 0.0, 0.0, (yaw / 2.0).sin()], FLOOR_MU)
+            .expect("import");
+        // A hand's palm and fingers do not collide with one another (`world_fleet.ts` `handLinks`).
+        let links: Vec<&str> = xml.split("<link name=\"").skip(1).filter_map(|s| s.split('"').next()).collect();
+        for side in ["left", "right"] {
+            let (wrist, hand_prefix) = (format!("{side}.wrist.yaw"), format!("{side}.hand."));
+            let hand: Vec<&str> = links.iter().copied().filter(|n| *n == wrist || n.starts_with(&hand_prefix)).collect();
+            if hand.len() > 1 {
+                w.exclude_self_contacts(name, &hand).unwrap();
+            }
+        }
+        w.place_on(name, 0.0, 0.001).expect("place");
+    }
+    let mut cs: Vec<Controller> = robots.iter().map(|r| Controller::new(&mut w, r.0).unwrap()).collect();
+    step_controlled(&mut w, &mut cs, 0.5).unwrap();
+    let (mut ctl, mut phys) = (0.0, 0.0);
+    let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+    // Forward and back along its fixture, turning every 4 s (1000 periods), at the speed the controllers follow backwards
+    // too: each robot stays beside its fixture however long the shift runs.
+    let periods = (secs / CONTROL_DT).round() as usize;
+    for k in 0..periods {
+        if k % 1000 == 0 {
+            let v = if (k / 1000) % 2 == 0 { 0.15 } else { -0.15 };
+            for c in cs.iter_mut() {
+                c.set_base_command(v, 0.0, 0.0);
+            }
+        }
+        let t0 = Instant::now();
+        for c in cs.iter_mut() {
+            c.update(&mut w, CONTROL_DT).unwrap();
+        }
+        let t1 = Instant::now();
+        w.step(CONTROL_DT).unwrap();
+        ctl += (t1 - t0).as_secs_f64();
+        phys += t1.elapsed().as_secs_f64();
+        for c in w.contacts() {
+            for x in c.point.iter().chain(&c.normal).chain(&c.force).chain(std::iter::once(&c.distance)) {
+                for b in x.to_bits().to_le_bytes() {
+                    digest = (digest ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+        }
+    }
+    (w, ctl, phys, digest)
+}
+
+/// Profiling only (`--ignored`): the page's world shift in its kitchen (`kitchen_shift`) for `BENCH_S` seconds (default
+/// 20) at the page's substep (`BENCH_H`, default 4 ms), timed in the controllers' and the world's parts. The kitchen's
+/// twenty thousand fixture boxes are the static narrow phase the bare-floor bench never meets.
+#[test]
+#[ignore]
+fn bench_three_robots_in_the_kitchen() {
+    let h: f64 = std::env::var("BENCH_H").ok().and_then(|s| s.parse().ok()).unwrap_or(0.004);
+    let secs: f64 = std::env::var("BENCH_S").ok().and_then(|s| s.parse().ok()).unwrap_or(20.0);
+    let (mut w, ctl, phys, contacts) = kitchen_shift(h, secs);
+    let at: Vec<String> = ["g1", "optimus", "quad-arm"]
+        .into_iter()
+        .map(|id| {
+            let (p, yaw, tilt) = base(&mut w, id);
+            format!("{id} [{:.2} {:.2} {:.2}] yaw {:.0}° tilt {:.0}°", p[0], p[1], p[2], yaw.to_degrees(), tilt.to_degrees())
+        })
+        .collect();
+    // Contacts with a fixture rather than the floor: the static side (-1), not the floor's normal at the floor.
+    let fixture = w.contacts().iter().filter(|c| c.link_a < 0 && (c.normal != [0.0, 0.0, 1.0] || c.point[2] > 0.1)).count();
+    println!("kitchen bench: {secs} s (substep {h}) of three robots walking along fixtures: controllers {:.4} s/s, world {:.4} s/s, contacts now {} ({fixture} with fixtures), narrow {:?}, static {:?}, errors {:?}; {}",
+        ctl / secs, phys / secs, w.contacts().len(), w.narrow_counts(), w.static_counts(), w.narrowphase_errors().0, at.join(", "));
+    golden(&mut w, &format!("kitchen bench {secs} s"));
+    println!("golden kitchen bench {secs} s, every period's contacts: {contacts:016x}");
+}
+
+/// The static narrow phase on the kitchen's own fixtures, for the goldens: eight seconds of the page's world shift in
+/// its kitchen (`kitchen_shift`), robots walking along fixtures (from about 6.6 s the arm-dog's right legs come within
+/// the contact margin of the packing shelves' front).
+#[test]
+fn three_robots_walk_along_the_kitchen_fixtures() {
+    let (mut w, _, _, contacts) = kitchen_shift(0.004, 8.0);
+    println!("kitchen: narrow {:?}, static {:?}", w.narrow_counts(), w.static_counts());
+    golden(&mut w, "three robots along the kitchen fixtures");
+    println!("golden three robots along the kitchen fixtures, every period's contacts: {contacts:016x}");
+}
+
 /// Diagnostic: 1.2 s of standing, period by period (`cargo test --test control -- --ignored dbg_g1_trace`).
 #[test]
 #[ignore]

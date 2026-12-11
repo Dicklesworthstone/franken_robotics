@@ -9,6 +9,7 @@ import {
   type PastaDrainMass,
 } from "./kitchen/meal_service";
 import { measureKitchenLab, Stockpot } from "./kitchen/meal_thermal";
+import { FamilyBowl, familyBowl, familyBowlProfile, hotHoldC, latheSolidM3, roomC } from "./kitchen/family_bowl";
 import type { ServingLadleReading } from "./kitchen/serving_ladle";
 import { KitchenWalkMap } from "./kitchen/meal_navigation";
 import { manifestFromKitchenFiles } from "./kitchen/lie_fleet";
@@ -711,10 +712,109 @@ test("a moving soup portion carries its measured solids, water and heat until it
   expect(batch.receiveServingLadle("line", reading)).toBe(true);
   expect(batch.receiveServingLadle("line", reading)).toBe(true);
   expect(batch.portionsServed("soup")).toBe(1);
+  // The portion is credited on the holding pan's control point: the food left the hotel at the pan's temperature.
+  expect(temperature).toBeGreaterThanOrEqual(hotHoldC);
   expect(batch.familySoup[0]!.temperatureC).toBeCloseTo(temperature, 10);
+  // The room-temperature porcelain takes its share of that heat, so the dish reports a lower landing temperature.
+  const dish = batch.familyBowls[0]!, food = batch.familySoup[0]!;
+  const foodJK = food.foodKg * 3600 + food.waterKg * 4184;
+  const landedC = (dish.wallJK * roomC + foodJK * temperature) / (dish.wallJK + foodJK);
+  expect(dish.temperatureC).toBeCloseTo(landedC, 10);
+  expect(landedC).toBeLessThan(hotHoldC);
+  expect(batch.portionTemperatures).toHaveLength(1);
+  const [record] = batch.portionTemperatures;
+  expect([record!.component, record!.ordinal, record!.bowl]).toEqual(["soup", 0, 0]);
+  expect(record!.drawnC).toBeCloseTo(temperature, 10);
+  expect(record!.landingC).toBeCloseTo(landedC, 10);
+  expect(record!.afterDelayC).toBeLessThan(record!.landingC);
+  expect(record!.afterDelayC).toBeGreaterThan(roomC);
+  expect(batch.portionsLandedBelow()).toBe(1);
   expect(batch.soup.foodKg + batch.familySoup[0]!.foodKg).toBeCloseTo(initialFoodKg, 12);
   expect(batch.soup.waterKg + batch.familySoup[0]!.waterKg).toBeCloseTo(initialWaterKg, 12);
   expect(batch.soup.contentsKg + batch.familySoup[0]!.contentsKg).toBeCloseTo(initialKg, 12);
+});
+
+test("the family bowl is the rendered porcelain dish, and a landing conserves its heat with the food's", () => {
+  const spec = familyBowl();
+  expect(spec.ceramicKg).toBeCloseTo(latheSolidM3(familyBowlProfile) * 2300, 12);
+  expect(spec.ceramicKg).toBeGreaterThan(0.7);
+  expect(spec.ceramicKg).toBeLessThan(0.8);
+  expect(spec.startC).toBe(roomC);
+  expect(() => familyBowl(Number.NaN)).toThrow();
+  const dish = new FamilyBowl(spec);
+  expect(dish.wallJK).toBeCloseTo(spec.ceramicKg * 1085, 12);
+  // An empty dish waits at its declared temperature (room air, or a warmer's).
+  const warm = new FamilyBowl(familyBowl(70));
+  warm.advance(600);
+  expect(warm.temperatureC).toBe(70);
+  const before = dish.wallJK * dish.temperatureC;
+  const food = 0.05, water = 0.17, foodC = 65;
+  const landed = dish.receive(food, water, foodC);
+  expect(dish.heatCapacityJK * landed).toBeCloseTo(before + (food * 3600 + water * 4184) * foodC, 9);
+  // The moved food's heat is the Stockpot's own: the same specific heats.
+  const pot = new Stockpot(measured, 0);
+  pot.add(food, water, foodC);
+  expect(pot.transferMixedKg(null, food + water)).toBeCloseTo((food * 3600 + water * 4184) * foodC, 9);
+  // Served, it cools toward the room; the delayed reading is that cooling with no more food.
+  expect(dish.after(0)).toBe(landed);
+  const projected = dish.after(dish.spec.delayS);
+  expect(projected).toBeLessThan(landed);
+  expect(projected).toBeGreaterThan(roomC);
+  for (let s = 0; s < dish.spec.delayS; s++) dish.advance(1);
+  expect(dish.temperatureC).toBeCloseTo(projected, 9);
+  expect(() => dish.receive(-1, 0, 60)).toThrow();
+});
+
+function serveFromThePass(batch: KitchenMealService) {
+  const line: MealWorker = { id: "line", role: "cook", position: stations.pass.approach };
+  for (let t = 0; t < 600 && !batch.finished; t++) batch.advance(1, [line]);
+  return batch;
+}
+
+test("a cold family bowl reports each sub-60 °C landing while the hot pans still serve all 25 guests", () => {
+  const batch = serveFromThePass(new KitchenMealService(stations, measured, "human", "minestrone", "pass"));
+  expect(batch.finished).toBe(true);
+  const temps = batch.portionTemperatures;
+  expect(temps).toHaveLength(50);
+  expect(temps.filter((p) => p.component === "soup").map((p) => p.ordinal)).toEqual([...Array(25).keys()]);
+  expect(temps.every((p) => p.drawnC >= hotHoldC)).toBe(true);
+  const first = temps.find((p) => p.component === "soup" && p.ordinal === 0)!;
+  expect(first.landingC).toBeLessThan(hotHoldC);
+  expect(first.landingC).toBeGreaterThan(roomC);
+  expect(temps.every((p) => p.afterDelayC < p.landingC && p.landingC < p.drawnC)).toBe(true);
+  const cold = temps.filter((p) => p.landingC < hotHoldC).length;
+  expect(batch.portionsLandedBelow()).toBe(cold);
+  expect(cold).toBeGreaterThan(0);
+  console.info(JSON.stringify({ bowl: "room temperature", landedBelow60C: cold,
+    firstSoupLandingC: first.landingC, coldestLandingC: Math.min(...temps.map((p) => p.landingC)) }));
+});
+
+test("bowls declared pre-warmed to 70 °C land every portion at or above 60 °C", () => {
+  const batch = serveFromThePass(
+    new KitchenMealService(stations, measured, "human", "minestrone", "pass", familyBowl(70)));
+  expect(batch.finished).toBe(true);
+  expect(batch.portionTemperatures).toHaveLength(50);
+  expect(batch.portionsLandedBelow()).toBe(0);
+  expect(Math.min(...batch.portionTemperatures.map((p) => p.landingC))).toBeGreaterThanOrEqual(hotHoldC);
+});
+
+test("a cold bowl neither stalls measured pasta service nor hides its landing temperature", () => {
+  const batch = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  batch.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });
+  const request = batch.pastaScoopKg(0), hotC = batch.pasta.temperatureC;
+  expect(request).toBeGreaterThan(0);
+  expect(hotC).toBeGreaterThanOrEqual(hotHoldC);
+  const scoop = { ordinal: 0, withdrawnKg: request, heldKg: request, airborneKg: 0, spilledKg: 0,
+    settledKgByBowl: [0, 0, 0, 0, 0] };
+  expect(batch.receiveServingPasta("line", scoop)).toBe(true);
+  expect(batch.receiveServingPasta("line", { ...scoop, heldKg: 0, settledKgByBowl: [request, 0, 0, 0, 0] })).toBe(true);
+  expect(batch.portionsServed("pasta")).toBe(1);
+  expect(batch.pastaScoopKg(1)).toBeGreaterThan(0);
+  const [record] = batch.portionTemperatures;
+  expect(record!.component).toBe("pasta");
+  expect(record!.drawnC).toBeCloseTo(hotC, 10);
+  expect(record!.landingC).toBeLessThan(hotHoldC);
+  expect(batch.familyPasta[0]!.temperatureC).toBeCloseTo(hotC, 10);
 });
 
 test("spills, returns and the neighbouring family's bowl cannot serve the assigned guest", () => {
@@ -958,6 +1058,16 @@ for (const mode of ["human", "hybrid"] as const) {
         8,
       );
       expect(batch.dishes[0]!.soupKg).toBeGreaterThan(0.9);
+      // The holding-pan gate lets the default shift finish with room-temperature bowls; every portion's landing in
+      // the porcelain is reported.
+      expect(batch.portionTemperatures).toHaveLength(50);
+      expect(batch.portionTemperatures.every((p) => p.drawnC >= hotHoldC && p.landingC > roomC)).toBe(true);
+      const c2 = (x: number) => Math.round(100 * x) / 100;
+      console.info(JSON.stringify({
+        shift: `${mode}/${menu}`, elapsedS: batch.elapsedS, landedBelow60C: batch.portionsLandedBelow(),
+        portions: batch.portionTemperatures.map((p) =>
+          [p.component, p.ordinal, p.bowl, c2(p.drawnC), c2(p.landingC), c2(p.afterDelayC)]),
+      }));
       expect(batch.pastaDwellS).toBeGreaterThanOrEqual(8 * 60);
       expect(batch.history.find((j) => j.id === "knife")?.worker).toMatch(/^chef/);
       expect(batch.robotWorkS > 0).toBe(mode === "hybrid");

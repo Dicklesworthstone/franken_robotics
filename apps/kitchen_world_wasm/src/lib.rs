@@ -13,7 +13,7 @@ pub mod world;
 mod web;
 
 pub use control::{CONTROL_DT, Controller, HandTarget, Kind, Telemetry, step_controlled};
-pub use world::{ContactRecord, Shape, World, WorldError, pose, quat_of};
+pub use world::{Bumper, ContactRecord, Shape, World, WorldError, pose, quat_of};
 
 /// Inertia `[ixx, ixy, ixz, iyy, iyz, izz]` of a solid box of mass `m` and half extents `h`, about its centre.
 #[must_use]

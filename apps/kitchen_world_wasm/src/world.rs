@@ -184,6 +184,56 @@ pub struct ContactRecord {
     pub tangent2: [f64; 3],
 }
 
+/// What one owner's contacts did over every substep since it was last read ([`World::take_bumper`]): the strongest
+/// total contact force between it and any one other body, and the contact impulse.
+///
+/// A body pair is one of the owner's links and one other thing: a link of another owner, another link of its own, or one
+/// fixture of the static world. The pair's force in a substep is the magnitude of the sum of its contact forces over all
+/// of its points: a box pressed flat on a wall by 50 N reads 50 N, not the 12.5 N on each of its four corners. What the
+/// owner stands on is never counted: the floor plane, and a fixture's upward face (|n_z| > 0.7) under a foot link
+/// (`ankle`, `toe`, `foot`, `shank` or `sole` in its name) or touched within 5 cm of the floor (the rule the page's
+/// bumper has always used, `web/src/kitchen/world_fleet.ts`).
+///
+/// Every substep counts, halved ones too (the accumulator is filled at the end of each substep that succeeds): an impact
+/// that lasts one substep of a 1/30 s tick is in the tick's reading whichever substep it falls in. Contact rows stop a
+/// closing velocity within one substep, so an impact's peak force scales as 1/h while its impulse converges:
+/// `substep_s` is the substep the peak was read in, and `impulse_ns` is the measure that does not depend on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bumper {
+    /// The strongest pair force with anything but the owner itself [N], the owner's link in that pair (a global link
+    /// index, −1 when there was none), the other side (a global link index, or −1 for the static world), the pair's
+    /// point (its points weighted by their normal forces), and the length of the substep it was read in [s].
+    pub peak_n: f64,
+    pub link: i64,
+    pub other: i64,
+    pub point: [f64; 3],
+    pub substep_s: f64,
+    /// The strongest pair force with anything but the owner itself in the last substep of the reading [N]: the force at
+    /// the reading's instant.
+    pub last_n: f64,
+    /// Σ h·|F| over every substep and every pair with anything but the owner itself [N·s].
+    pub impulse_ns: f64,
+    /// The strongest pair force between two of the owner's own links [N], and those two links (−1 when none).
+    pub self_peak_n: f64,
+    pub self_link: i64,
+    pub self_other: i64,
+    /// Simulated time [s] and substeps the reading covers, and the shortest of those substeps [s] (0 when none).
+    pub span_s: f64,
+    pub substeps: usize,
+    pub min_substep_s: f64,
+}
+
+impl Bumper {
+    /// A reading of no substeps.
+    pub const EMPTY: Self = Self {
+        peak_n: 0.0, link: -1, other: -1, point: [0.0; 3], substep_s: 0.0, last_n: 0.0, impulse_ns: 0.0, self_peak_n: 0.0,
+        self_link: -1, self_other: -1, span_s: 0.0, substeps: 0, min_substep_s: 0.0,
+    };
+}
+
+/// How close to the floor a fixture's upward face counts as ground for [`Bumper`] [m].
+const BUMPER_GROUND_M: f64 = 0.05;
+
 /// A load an owner's link carries that is not a body of the world (a pot the kitchen's task layer has in a robot's
 /// hands): its weight acts at a point of the link, as generalized forces Jᵀ·m·g each substep.
 #[derive(Clone, Debug)]
@@ -258,6 +308,10 @@ struct SubstepScratch {
     index_of_row: Vec<usize>,
     cull_order: Vec<usize>,
     cull_keep: Vec<bool>,
+    /// The substep's contacts that count for [`Bumper`]: their pair key and index, sorted to group each pair.
+    bump_items: Vec<((usize, usize), usize)>,
+    /// Per owner, its strongest non-self pair force this substep.
+    bump_sub: Vec<f64>,
 }
 
 /// The compiled forest and its state.
@@ -270,6 +324,8 @@ struct Compiled {
     /// links never collide with each other. Built once per compile: the broad phase used to look each pair up in the
     /// `BTreeSet`, and that lookup was the largest single cost in the substep's own code.
     self_pairs: Vec<Option<(usize, Vec<bool>)>>,
+    /// Per link: a foot link by its name (see [`Bumper`]).
+    foot_link: Vec<bool>,
     /// Separation proofs of moving pairs. Each geom's odometer `odo` sums, substep by substep, the most any of its
     /// points moved (`|Δp| + r·2·sin(θ/2)`, r its shape's radius about its pose origin, θ the rotation between poses
     /// `prev`). A pair proven apart by GJK's lower bound `lb` stores `budget = lb + odo[a] + odo[b]` (index `a·n + b`,
@@ -492,6 +548,8 @@ pub struct World {
     prev_normals: Vec<(i64, i64, [f64; 3], f64)>,
     split_substeps: usize,
     bufs: SubstepScratch,
+    /// Per owner, its [`Bumper`] since it was last taken (kept through recompiles: it is a reading, not state).
+    bumpers: Vec<Bumper>,
 }
 
 /// Servo targets and feedforward for one owner, in its local coordinates.
@@ -665,6 +723,7 @@ impl World {
             prev_normals: Vec::new(),
             split_substeps: 0,
             bufs: SubstepScratch::default(),
+            bumpers: Vec::new(),
         }
     }
 
@@ -1212,6 +1271,12 @@ impl World {
                 })
             })
             .collect();
+        let foot_link = self
+            .owners
+            .iter()
+            .flat_map(|o| o.links.iter())
+            .map(|l| ["ankle", "toe", "foot", "shank", "sole"].iter().any(|s| l.name().contains(s)))
+            .collect();
         self.compiled = Some(Compiled {
             q_des: q.clone(),
             qn: vec![0.0; nq],
@@ -1252,6 +1317,7 @@ impl World {
             geom_local,
             geoms,
             self_pairs,
+            foot_link,
         });
         // Re-apply latched commands in the new numbering.
         let cmds: Vec<(usize, Command)> = self.commands.iter().map(|(k, v)| (*k, v.clone())).collect();
@@ -1633,7 +1699,7 @@ impl World {
 
         let SubstepScratch {
             geom_pose, order, keys, sweep, candidates, normal_force, disp_passive, disp_act, applied, load_touched,
-            index_of_row, cull_order, cull_keep,
+            index_of_row, cull_order, cull_keep, bump_items, bump_sub,
         } = &mut self.bufs;
         // Posed colliders of every moving geom: link pose times the geom's local pose, as matrices (a validated SE(3)
         // compose per geom per substep was the world step's largest single cost).
@@ -2243,6 +2309,10 @@ impl World {
                 }
             }
         }
+        // The substep's forces are final: each owner's bumper reads them (and nothing reads the bumpers back).
+        self.bumpers.resize(self.owners.len(), Bumper::EMPTY);
+        Self::accumulate_bumpers(&self.contacts, &self.contact_key, &c.link_owner, &c.foot_link,
+            self.floor.map_or(0.0, |(height, _)| height), h, bump_items, bump_sub, &mut self.bumpers);
         for (oi, owner) in self.owners.iter_mut().enumerate() {
             if owner.kind != OwnerKind::Prop || owner.asleep {
                 continue;
@@ -2281,6 +2351,98 @@ impl World {
         }
         self.time += h;
         Ok(())
+    }
+
+    /// Add one substep of length `h` to every owner's [`Bumper`] from its final contacts (`keys` are the contacts' pair
+    /// keys, as `cull_contacts` groups them; `ground` is the floor's height). Reads the contacts only.
+    #[allow(clippy::too_many_arguments)]
+    fn accumulate_bumpers(contacts: &[ContactRecord], keys: &[(usize, usize)], link_owner: &[usize], foot_link: &[bool],
+        ground: f64, h: f64, items: &mut Vec<((usize, usize), usize)>, sub: &mut Vec<f64>, bumpers: &mut [Bumper]) {
+        let nl = link_owner.len();
+        for b in bumpers.iter_mut() {
+            b.substeps += 1;
+            b.span_s += h;
+            b.min_substep_s = if b.substeps == 1 { h } else { b.min_substep_s.min(h) };
+        }
+        sub.clear();
+        sub.resize(bumpers.len(), 0.0);
+        items.clear();
+        for (ci, (rec, &key)) in contacts.iter().zip(keys).enumerate() {
+            // The floor's key is `(usize::MAX, link)`, a fixture's `(usize::MAX - 1 - group, link)`: both above every link.
+            let standing = key.0 == usize::MAX
+                || (key.0 >= nl && rec.normal[2].abs() > 0.7 && (foot_link[key.1] || rec.point[2] < ground + BUMPER_GROUND_M));
+            if !standing {
+                items.push((key, ci));
+            }
+        }
+        if items.is_empty() {
+            bumpers.iter_mut().for_each(|b| b.last_n = 0.0);
+            return;
+        }
+        items.sort_unstable();
+        let credit = |b: &mut Bumper, best: &mut f64, f: f64, link: usize, other: i64, point: [f64; 3]| {
+            b.impulse_ns += h * f;
+            if f > b.peak_n {
+                b.peak_n = f;
+                b.link = link as i64;
+                b.other = other;
+                b.point = point;
+                b.substep_s = h;
+            }
+            *best = best.max(f);
+        };
+        let mut start = 0;
+        while start < items.len() {
+            let key = items[start].0;
+            let (mut f, mut p, mut w) = ([0.0; 3], [0.0; 3], 0.0);
+            let mut end = start;
+            while end < items.len() && items[end].0 == key {
+                let rec = &contacts[items[end].1];
+                // The force on the pair's second link (`force` acts on side b, the opposite on side a): two geoms of the
+                // same two links can meet with their sides either way round.
+                let s = if rec.link_b == key.1 as i64 { 1.0 } else { -1.0 };
+                for k in 0..3 {
+                    f[k] += s * (rec.force[0] * rec.normal[k] + rec.force[1] * rec.tangent1[k] + rec.force[2] * rec.tangent2[k]);
+                    p[k] += rec.force[0].max(0.0) * rec.point[k];
+                }
+                w += rec.force[0].max(0.0);
+                end += 1;
+            }
+            let point = if w > 0.0 { p.map(|x| x / w) } else { contacts[items[start].1].point };
+            let mag = norm(f);
+            if key.0 >= nl {
+                let o = link_owner[key.1];
+                credit(&mut bumpers[o], &mut sub[o], mag, key.1, -1, point);
+            } else {
+                let (la, lb) = key;
+                let (oa, ob) = (link_owner[la], link_owner[lb]);
+                if oa == ob {
+                    let b = &mut bumpers[oa];
+                    if mag > b.self_peak_n {
+                        b.self_peak_n = mag;
+                        b.self_link = la as i64;
+                        b.self_other = lb as i64;
+                    }
+                } else {
+                    credit(&mut bumpers[oa], &mut sub[oa], mag, la, lb as i64, point);
+                    credit(&mut bumpers[ob], &mut sub[ob], mag, lb, la as i64, point);
+                }
+            }
+            start = end;
+        }
+        for (b, &s) in bumpers.iter_mut().zip(sub.iter()) {
+            b.last_n = s;
+        }
+    }
+
+    /// An owner's [`Bumper`] over the substeps since it was last taken, and a fresh one started. Reading it changes
+    /// nothing in the world's motion.
+    pub fn take_bumper(&mut self, id: &str) -> R<Bumper> {
+        let oi = self.owner_index(id)?;
+        if self.bumpers.len() < self.owners.len() {
+            self.bumpers.resize(self.owners.len(), Bumper::EMPTY);
+        }
+        Ok(std::mem::replace(&mut self.bumpers[oi], Bumper::EMPTY))
     }
 
     /// World pose `[x, y, z, qw, qx, qy, qz]` of every link, in the world's link order.

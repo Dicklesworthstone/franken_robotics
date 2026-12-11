@@ -31,6 +31,9 @@ pub const CONTACT_FIELDS: usize = 18;
 /// Values in [`KitchenWorld::controller_state`] before the per-foot block.
 pub const CONTROLLER_FIELDS: usize = 16;
 
+/// Values in [`KitchenWorld::take_bumper`].
+pub const BUMPER_FIELDS: usize = 15;
+
 /// The kitchen's FrankenSim world.
 #[wasm_bindgen]
 pub struct KitchenWorld {
@@ -404,6 +407,23 @@ impl KitchenWorld {
     #[must_use]
     pub fn last_narrowphase_error(&self) -> String {
         self.world.narrowphase_errors().1.unwrap_or_default().to_owned()
+    }
+
+    /// A body's bumper over every substep since it was last taken, and a fresh one started (`world::Bumper`), as
+    /// [`BUMPER_FIELDS`] values: the strongest total force between it and any one other body [N] (the floor and what it
+    /// stands on excluded), its link and the other side (world link indices, `-1` for none or the static world), that
+    /// pair's point x, y, z, the substep it was read in [s], the strongest such force in the last substep [N], the
+    /// contact impulse Σ F·h [N·s], the strongest force between two of its own links [N] and those links, then the time
+    /// [s] and substeps covered and the shortest substep [s].
+    pub fn take_bumper(&mut self, id: &str) -> Result<Vec<f64>, JsError> {
+        let b = self.world.take_bumper(id).map_err(js)?;
+        let out = vec![
+            b.peak_n, b.link as f64, b.other as f64, b.point[0], b.point[1], b.point[2], b.substep_s, b.last_n,
+            b.impulse_ns, b.self_peak_n, b.self_link as f64, b.self_other as f64, b.span_s, b.substeps as f64,
+            b.min_substep_s,
+        ];
+        debug_assert_eq!(out.len(), BUMPER_FIELDS);
+        Ok(out)
     }
 
     /// Total contact force [N] per link, flat `[fx, fy, fz, …]`.

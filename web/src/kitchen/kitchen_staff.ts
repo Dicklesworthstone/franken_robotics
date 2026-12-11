@@ -101,6 +101,8 @@ const HAND_TARGET_SPEED_M_S = 2.5;
 const TOUCH_BRAKE_M_S2 = 6;
 const TORSO_RATE_RAD_S = 1.5;
 const NECK_RATE_RAD_S = 4.0;
+const MAX_RIGHT_ELBOW_SWIVEL_RAD = 2.65;
+const ELBOW_SWIVEL_RATE_RAD_S = 2.4;
 const PELVIS_SHIFT_RATE_M_S = 0.5;
 const STRIDE_LEAD_RATE_M_S = 2.0;
 /** Touchdown lead as a fraction of the step (correction 1). */
@@ -901,6 +903,8 @@ export interface StaffDispatch {
   preserve_work_grip?: boolean;
   /** Uncurl the right glove while retracting after an accepted set-down. */
   open_pinch?: boolean;
+  /** Outward/upward swivel of the right elbow about the shoulder-to-hand axis [rad], clamped to [0, 2.65]. */
+  right_elbow_swivel_rad?: number;
   max_walk_speed_m_s?: number;
   /**
    * Hold this facing (kitchen yaw [rad]) while walking the via points and goal, instead of turning to the direction
@@ -1053,6 +1057,7 @@ interface SmoothState {
   shiftY: number;
   neckYaw: number;
   neckPitch: number;
+  elbowSwivelR: number;
   /** Toe bend relative to the foot [rad] (positive lifts the toe), and its value at the last lift-off. */
   toe: {L: number; R: number};
   toeLift: {L: number; R: number};
@@ -1680,6 +1685,8 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const arms: Record<'L' | 'R', ArmSolution | null> = {L: null, R: null};
   let gazeYaw = sm.neckYaw;
   let gazePitch = sm.neckPitch;
+  const wantSwivelR = clamp(d.right_elbow_swivel_rad ?? 0, 0, MAX_RIGHT_ELBOW_SWIVEL_RAD);
+  const elbowSwivelR = snap ? wantSwivelR : approach(sm.elbowSwivelR, wantSwivelR, ELBOW_SWIVEL_RATE_RAD_S * dt);
   for (let i = 0; i < n; i++) {
     const b = bones[i]!;
     const name = b.name;
@@ -1735,7 +1742,19 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       const dTarget = norm(toTarget);
       const dSoft = full - soft;
       const reachTo = dTarget > dSoft ? add(shoulderLocal, scale(toTarget, (dSoft + soft * (1 - Math.exp(-(dTarget - dSoft) / soft))) / dTarget)) : target;
-      const elbowLocal = solveLeg(shoulderLocal, reachTo, l1, l2, sub(sol.elbow, shoulderLocal));
+      let pole = sub(sol.elbow, shoulderLocal);
+      const dReach = norm(sub(reachTo, shoulderLocal));
+      if (side === 'R' && elbowSwivelR > 1e-6 && dReach > 1e-6) {
+        const u = scale(sub(reachTo, shoulderLocal), 1 / dReach);
+        const perp = sub(pole, scale(u, dot(pole, u)));
+        if (norm(perp) > 1e-6) {
+          const e1 = unit(perp);
+          const e2 = unit(cross(e1, u));
+          // Rotate the elbow swivel outward (+X right in cook frame) and upward about the shoulder->hand axis.
+          pole = add(scale(e1, Math.cos(elbowSwivelR)), scale(e2, Math.sin(elbowSwivelR)));
+        }
+      }
+      const elbowLocal = solveLeg(shoulderLocal, reachTo, l1, l2, pole);
       const handLocal = add(elbowLocal, scale(unit(sub(reachTo, elbowLocal)), l2));
       arms[side] = {elbow: cookLocalToWorld(root, elbowLocal), hand: cookLocalToWorld(root, handLocal)};
       const fore = bones[bone(rig, `forearm_${side}`)]!;
@@ -1777,6 +1796,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   }
   sm.neckYaw = gazeYaw;
   sm.neckPitch = gazePitch;
+  sm.elbowSwivelR = elbowSwivelR;
   sm.init = true;
 
   const posed = (i: number, rest: Vec3): Vec3 => add(P[i]!, qRotate(Q[i]!, sub(rest, bones[i]!.head)));
@@ -2151,6 +2171,12 @@ export class KitchenStaffCrew {
         throw new Error(`staff dispatch: keep_grip with carry_hand ${cmd.carry_hand ?? 'both'} needs ${cmd.carry_hand === 'right' ? 'the right hand' : 'both hands'} holding when dispatched`);
       }
     }
+    if (cmd.right_elbow_swivel_rad !== undefined) {
+      checkFinite('right_elbow_swivel_rad', cmd.right_elbow_swivel_rad);
+      if (cmd.right_elbow_swivel_rad < 0 || cmd.right_elbow_swivel_rad > MAX_RIGHT_ELBOW_SWIVEL_RAD) {
+        throw new Error(`staff dispatch: right_elbow_swivel_rad must be in [0, ${MAX_RIGHT_ELBOW_SWIVEL_RAD}]`);
+      }
+    }
     if (cmd.walk_facing_rad !== undefined) {
       checkFinite('walk_facing_rad', cmd.walk_facing_rad);
       const from = existing?.state.root ?? cmd.at ?? cmd.goal;
@@ -2190,7 +2216,7 @@ export class KitchenStaffCrew {
       root,
       time: 0,
       gait: newGait(root, rig.profile),
-      smooth: {init: false, handL: null, handR: null, tf: 0, ty: 0, shiftY: 0, neckYaw: 0, neckPitch: 0, toe: {L: 0, R: 0}, toeLift: {L: 0, R: 0}, wasSwinging: {L: false, R: false}, footPitch: {L: 0, R: 0}, liftPitch: {L: 0, R: 0}, pelvisZ: null, handTask: {L: false, R: false}, handFrom: {L: null, R: null}, handT: {L: HAND_TRANSITION_S, R: HAND_TRANSITION_S}, handSocket: {L: 'grip_L', R: 'grip_R'}, handMode: 'free', prevSockets: null, wrist: {L: 0, R: 0}, tuck: null, handTucked: {L: false, R: false}, tuckMove: {L: 0, R: 0}},
+      smooth: {init: false, handL: null, handR: null, tf: 0, ty: 0, shiftY: 0, neckYaw: 0, neckPitch: 0, elbowSwivelR: 0, toe: {L: 0, R: 0}, toeLift: {L: 0, R: 0}, wasSwinging: {L: false, R: false}, footPitch: {L: 0, R: 0}, liftPitch: {L: 0, R: 0}, pelvisZ: null, handTask: {L: false, R: false}, handFrom: {L: null, R: null}, handT: {L: HAND_TRANSITION_S, R: HAND_TRANSITION_S}, handSocket: {L: 'grip_L', R: 'grip_R'}, handMode: 'free', prevSockets: null, wrist: {L: 0, R: 0}, tuck: null, handTucked: {L: false, R: false}, tuckMove: {L: 0, R: 0}},
       prevLocal: null,
       prevAnkles: null,
     };

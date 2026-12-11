@@ -544,6 +544,7 @@ export class SoupPanTransfer {
     held: boolean;
     toolId: string;
     preserveGripDuringWalk?: boolean;
+    rightElbowSwivelRad?: number;
   } | null {
     if (!this.ownership(b, a)) return null;
     const h = this.active!;

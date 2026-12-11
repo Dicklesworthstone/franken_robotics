@@ -1228,4 +1228,65 @@ describe('cook segment mass moments and bipedal support balance (FD-KITCHEN-COM)
       expect(sawOutOfSupport).toBe(true);
     }
   });
+
+  test('right_elbow_swivel_rad validates bounds, elevates forearm_R cleanly with hand socket fixed, and honors commitFraction', () => {
+    const dt = 1 / 30;
+    const at = {x: 14.1, y: 6.9, yaw: 0};
+    for (const bad of [-0.01, 2.7, Number.NaN]) {
+      const check = new KitchenStaffCrew(manifest);
+      expect(() =>
+        check.dispatch({
+          staff_id: 'cook',
+          seq: 1,
+          preset: 'p50',
+          at,
+          goal: at,
+          activity: 'prep',
+          gesture: 'touch',
+          work_point: {x: 14.62, y: 6.9, z: 1.52},
+          right_elbow_swivel_rad: bad,
+        }),
+      ).toThrow(/right_elbow_swivel_rad/);
+    }
+    for (const preset of ['p50', 'p95'] as const) {
+      const base = new KitchenStaffCrew(manifest);
+      const lifted = new KitchenStaffCrew(manifest);
+      const common = {
+        staff_id: 'cook',
+        seq: 1,
+        preset,
+        at,
+        goal: at,
+        activity: 'prep' as const,
+        gesture: 'touch' as const,
+        work_point: {x: 14.62, y: 6.92, z: 1.56},
+        left_work_point: {x: 14.62, y: 7.12, z: 1.32},
+      };
+      base.dispatch(common);
+      lifted.dispatch({...common, right_elbow_swivel_rad: 2.2});
+      let fBase = base.frames()[0]!;
+      let fLift = lifted.frames()[0]!;
+      for (let k = 0; k < 45; k++) {
+        fBase = base.step(dt)[0]!;
+        fLift = lifted.step(dt)[0]!;
+        expect(fLift.audit.rom_violations).toEqual([]);
+        expect(fLift.audit.com_inside_support).toBe(true);
+      }
+      const handErr = Math.hypot(
+        fLift.sockets.pinch_grip_R[0] - common.work_point.x,
+        fLift.sockets.pinch_grip_R[1] - common.work_point.y,
+        fLift.sockets.pinch_grip_R[2] - common.work_point.z,
+      );
+      expect(handErr).toBeLessThan(0.003);
+      const baseFore = fBase.volumes.find(v => v.capsule_id === 'forearm_R')!;
+      const liftFore = fLift.volumes.find(v => v.capsule_id === 'forearm_R')!;
+      expect(liftFore.p0[2] - baseFore.p0[2]).toBeGreaterThan(0.08);
+      // commitFraction(0) must roll back elbow swivel cleanly with zero drift.
+      lifted.dispatch({...common, seq: 2, right_elbow_swivel_rad: 0});
+      lifted.propose(dt);
+      lifted.commitFraction('cook', 0);
+      const afterZero = lifted.frames()[0]!.volumes.find(v => v.capsule_id === 'forearm_R')!;
+      expect(afterZero.p0[2]).toBeCloseTo(liftFore.p0[2], 9);
+    }
+  });
 });

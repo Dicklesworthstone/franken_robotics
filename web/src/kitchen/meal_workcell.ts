@@ -2370,6 +2370,9 @@ export class MealWorkcell {
         work_point: aim ? { x: aim.x, y: -aim.z, z: aim.y } : undefined,
         left_work_point: left ? { x: left.x, y: -left.z, z: left.y } : undefined,
         preserve_work_grip: keepWorkingGrip,
+        right_elbow_swivel_rad: tool && "rightElbowSwivelRad" in tool && typeof tool.rightElbowSwivelRad === "number"
+          ? tool.rightElbowSwivelRad
+          : undefined,
         load: measuredLoad ??
           (holding && !placing
             ? { id: cargo, mass_kg: heldKg, size_m: [0.30, 0.22, 0.10] }

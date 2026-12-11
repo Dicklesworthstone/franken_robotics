@@ -535,8 +535,12 @@ export class KettleFinishAction {
     const k = this.kettle, lip = this.pan.getWorldPosition(new Vector3());
     // Pour near the centre of the GN opening so the attached kettle hardware
     // clears the deep ladle on its griddle stand while both wrists roll.
+    // Once rolled past 0.65 rad (well clear of the parked ladle below), ease the
+    // pouring lip slightly closer to the hotel pan so a P50 cook keeps elbow bend
+    // headroom above the pot wall instead of locking straight overhead.
+    const highPour = Math.max(0, Math.min(1, (this.roll - .65) / (this.maxRoll - .65)));
     lip.x += .029;
-    lip.y += .56;
+    lip.y += .56 - .13 * highPour;
     lip.z += .035;
     if (this.task === "lift-kettle" || this.task === "back-kettle") {
       return k.translated(new Vector3(0, .19, 0));
@@ -645,6 +649,10 @@ export class KettleFinishAction {
         leftTarget.add(new Vector3(-.030, -.011, 0));
       }
     }
+    const pouring = ["align-hotel", "tilt-kettle", "drain-kettle", "right-kettle"].includes(this.task);
+    const rightElbowSwivelRad = pouring
+      ? Math.min(2.55, 0.95 + 1.60 * (this.roll / this.maxRoll))
+      : undefined;
     return {
       key: "soup-kettle/" + this.task + "/" + this.roll.toFixed(3),
       target,
@@ -653,6 +661,7 @@ export class KettleFinishAction {
       gesture: "touch" as const,
       held: this.carriesTray() || this.carriesPot(),
       preserveGripDuringWalk: this.carriesTray() || this.carriesPot(),
+      rightElbowSwivelRad,
       toolId: this.trayStage() ? "produce" : this.kettle.id,
     };
   }

@@ -266,11 +266,16 @@ test("the cook's torso arrests an inward sweep of the deep stockpot ladle and le
 
 for (
   const [preset, displaced, hz = 30] of [["p50", null], ["p95", null], ["p50", null, 32], ["p95", null, 32], ["p50", "ladle"], ["p50", "kettle"],
-    ["p50", "parked lid"], ["p50", "airborne lid"], ["p95", "low left hand", 32], ["p50", "turn with ladle"]] as const
+    ["p50", "parked lid"], ["p50", "airborne lid"], ["p95", "low left hand", 32], ["p50", "turn with ladle"],
+    ["p50", "drooping right elbow", 30], ["p95", "drooping right elbow", 30], ["p50", "obstructed pour", 30]] as const
 ) {
   const slidePan = displaced === "ladle" || displaced === "kettle";
   const title = displaced === "turn with ladle"
     ? "the cook turns with a full ladle and returns it clear of both forearms after serving the soup"
+    : displaced === "drooping right elbow"
+    ? preset + " stops stockpot-soup against forearm_R under full carrier sweep when right elbow swivel is omitted"
+    : displaced === "obstructed pour"
+    ? "an obstacle placed in the kettle pouring arc refuses tilt-kettle without tipping soup"
     : displaced === "low left hand"
     ? "the P95 cannot reach the kettle through the parked bean knob at its former glove height"
     : displaced === "parked lid"
@@ -361,10 +366,11 @@ for (
     let slide = 0, moveReceiver = false, firstStrokeKg = 0, maxCarriedKg = 0;
     let kettleBlocked = 0, shelfUp = false, torsoStops = 0;
     let nearTraySamples = 0, closestTrayGapM = .10;
-    let lowHandStops = 0;
+    let lowHandStops = 0, forearmStops = 0, pourBarUp = false, pourBarStops = 0;
     const checkedLinks = ["torso_upper", "torso_lower"];
     if (displaced === "turn with ladle") checkedLinks.push("forearm_L", "forearm_R");
-    let heldKettleTicks = 0;
+    const kettleCheckedLinks = ["torso_upper", "torso_lower", "upper_arm_L", "upper_arm_R", "forearm_L", "forearm_R", "head_neck"];
+    let heldKettleTicks = 0, closestKettleGapM = Infinity, closestKettlePair = "";
     let ladleHeldTicks = 0, ladleLoadedTicks = 0, closestLadleBodyM = Infinity, loadedTurnRad = 0;
     let previous = transfer.snapshot();
     for (let tick = 0; tick < 26000; tick++) {
@@ -431,6 +437,7 @@ for (
           activity: "prep",
           carry_hand: plan.held && !plan.leftTarget ? "right" : "both",
           preserve_work_grip: plan.preserveGripDuringWalk,
+          right_elbow_swivel_rad: displaced === "drooping right elbow" ? undefined : plan.rightElbowSwivelRad,
           load: loaded?.size_m
             ? {
               id: plan.toolId,
@@ -466,11 +473,31 @@ for (
       if (carried) props.accept(plan.toolId, carried);
       crew.commitFraction(worker.id, result.fraction);
       const frame = crew.frames()[0]!, hand = frame.sockets.pinch_grip_R;
+      if (displaced === "obstructed pour" && !pourBarUp && plan.key.startsWith("soup-kettle/tilt-kettle/")) {
+        const panPos = hotel.getWorldPosition(new Vector3());
+        contacts.world.addFixture("soup-test-pour-bar", [{
+          shape: {
+            kind: "box",
+            half: [0.22, 0.22, 0.02],
+            c: [panPos.x + 0.03, -(panPos.z + 0.035), panPos.y + 0.62],
+          },
+        }]);
+        pourBarUp = true;
+      }
       if (!displaced && result.carried["stockpot-soup"]) {
         heldKettleTicks++;
-        for (const link of checkedLinks) {
-          const hits = contacts.world.gapsBetween({agent: worker.id, link}, {agent: "stockpot-soup"}, 0);
-          expect(hits.filter(hit => hit.gap_m < -1e-6)).toHaveLength(0);
+        expect(frame.audit.rom_violations).toEqual([]);
+        expect(frame.audit.com_inside_support).toBe(true);
+        for (const link of kettleCheckedLinks) {
+          const gaps = contacts.world.gapsBetween({agent: worker.id, link}, {agent: "stockpot-soup"}, 1.5);
+          expect(gaps.length).toBeGreaterThan(0);
+          for (const g of gaps) {
+            if (g.gap_m < closestKettleGapM) {
+              closestKettleGapM = g.gap_m;
+              closestKettlePair = `${link}/shape${g.a.shape}<->stockpot-soup/body/shape${g.b.shape}@${plan.key}`;
+            }
+            expect(g.gap_m).toBeGreaterThan(-1e-6);
+          }
         }
       }
       if (result.carried["deep-stockpot-ladle"]) {
@@ -493,6 +520,23 @@ for (
       const realHand = new Vector3(hand[0], hand[2], -hand[1]);
       if (stage < 2 && realHand.distanceTo(aim) < 0.065) stage++;
       const r = transfer.observe(b, a, frame, dt)!;
+      if (displaced === "drooping right elbow" && plan.key.startsWith("soup-kettle/tilt-kettle/")) {
+        const hit = result.contacts.find(c =>
+          c.a.agent === "stockpot-soup" && c.b.agent === worker.id && c.b.link === "forearm_R");
+        if (hit && result.fraction < .001) {
+          expect(hit.gap_m).toBeGreaterThan(-1e-6);
+          expect(hit.gap_m).toBeLessThan(contacts.world.skin);
+          if (++forearmStops === 16) break;
+        } else forearmStops = 0;
+      }
+      if (displaced === "obstructed pour" && pourBarUp && plan.key.startsWith("soup-kettle/tilt-kettle/")) {
+        const hit = result.contacts.find(c => c.a.agent === "stockpot-soup" && c.b.fixture === "soup-test-pour-bar");
+        if (hit && result.fraction < .001) {
+          expect(r.tippedKg).toBe(0);
+          expect(r.complete).toBe(false);
+          if (++pourBarStops === 16) break;
+        } else pourBarStops = 0;
+      }
       if (displaced === "low left hand" && plan.key.startsWith("soup-kettle/align-handles/")) {
         const knob = contacts.grasp.handleOf("beans", "staff");
         const strike = result.contacts.find(c => (c.a.link === "pinky_01_L" || c.a.link === "pinky_02_L") &&
@@ -603,6 +647,19 @@ for (
         expect(r.spilledKg).toBe(0);
       }
     }
+    if (displaced === "drooping right elbow") {
+      expect(forearmStops).toBe(16);
+      expect(r.peakKettleTiltRad).toBeLessThan(0.85);
+      expect(r.tippedKg).toBe(0);
+      expect(r.complete).toBe(false);
+      return;
+    }
+    if (displaced === "obstructed pour") {
+      expect(pourBarStops).toBe(16);
+      expect(r.tippedKg).toBe(0);
+      expect(r.complete).toBe(false);
+      return;
+    }
     if (displaced === "low left hand") {
       expect(lowHandStops).toBe(16);
       expect(r.depositedKg).toBeGreaterThan(1.6);
@@ -637,6 +694,8 @@ for (
       if (!displaced) {
         expect(nearTraySamples).toBeGreaterThan(0);
         expect(closestTrayGapM).toBeGreaterThan(.005);
+        expect(closestKettleGapM).toBeGreaterThan(.008);
+        expect(closestKettlePair).toContain("stockpot-soup");
       }
       expect(firstStrokeKg).toBeGreaterThan(.20);
       expect(firstStrokeKg).toBeLessThan(.237);

@@ -80,6 +80,41 @@ function upright(pos: Vector3, rotation: Quaternion) {
   return planarPose(pos.x, -pos.z, Math.atan2(-v.z, v.x), pos.y);
 }
 
+/** `Object3D.updateMatrixWorld(true)` on one node, leaving its children as they are. */
+function refreshOwnMatrix(node: Object3D) {
+  if (node.matrixAutoUpdate) node.updateMatrix();
+  if (node.matrixWorldAutoUpdate) {
+    if (node.parent === null) node.matrixWorld.copy(node.matrix);
+    else node.matrixWorld.multiplyMatrices(node.parent.matrixWorld, node.matrix);
+  }
+  node.matrixWorldNeedsUpdate = false;
+}
+
+/**
+ * `cad.group.updateMatrixWorld(true)` straight after `KitchenCadFleet.sync`, without walking the robots' link trees a
+ * second time. `sync` ends each robot's posing with `rigidInstances.update()`, whose `updateWorldMatrix(true, true)` on
+ * the model root has just recomputed every matrix below it (and its container, the group and the scene above it) from
+ * the transforms `sync` wrote, and the rest of `sync` writes nothing below a model root: a second walk gives the same
+ * bits. The guides `sync` moves afterwards (rings, arrow, ribbons and triad beside each model), and the whole of a
+ * robot without batched parts (whose update returns early), still need the walk.
+ */
+export function refreshSyncedFleet(cad: KitchenCadFleet) {
+  const current = new Map<Object3D, Object3D>();
+  for (const vis of cad.visuals.values()) {
+    if (vis.rigidInstances.groups.length || vis.rigidInstances.articulated.length) current.set(vis.container, vis.modelRoot);
+  }
+  refreshOwnMatrix(cad.group);
+  for (const child of cad.group.children) {
+    const model = current.get(child);
+    if (!model) {
+      child.updateMatrixWorld(true);
+      continue;
+    }
+    refreshOwnMatrix(child);
+    for (const guide of child.children) if (guide !== model) guide.updateMatrixWorld(true);
+  }
+}
+
 /** Archetypes whose grasps are held by bounded pad-on-handle contact; the rest keep the audited exemption. */
 export const SERVICE_GRASP: GraspOptions = {
   enforce: (kind, _worker, prop) => kind === "quad-arm" || (kind === "g1" || kind === "mobile-manipulator") && prop === "pasta-filler" ||
@@ -272,8 +307,9 @@ export class ServiceContacts {
       });
     };
   }
-  private robots(cad: KitchenCadFleet, packet: FleetPacket, intent: ReadonlyMap<string, string>) {
-    cad.group.updateMatrixWorld(true);
+  /** `current`: every matrix under `cad.group` already stands for the transforms it holds now. */
+  private robots(cad: KitchenCadFleet, packet: FleetPacket, intent: ReadonlyMap<string, string>, current = false) {
+    if (!current) cad.group.updateMatrixWorld(true);
     const result = new Map<string, PosedBody>();
     for (const r of packet.robots) {
       const v = cad.visuals.get(r.id);
@@ -431,7 +467,8 @@ export class ServiceContacts {
     from: FleetPacket,
     to: FleetPacket,
     staff: StaffMotionProposal[],
-    pose: (p: FleetPacket, advance: boolean) => void,
+    /** Returns true when it leaves every matrix under `cad.group` up to date (the workcell's pose does). */
+    pose: (p: FleetPacket, advance: boolean) => boolean | void,
     physical: PhysicalProp[],
     intent: Map<string, string>,
     dt: number,
@@ -446,11 +483,13 @@ export class ServiceContacts {
     },
   ) {
     this.worldCarriers = new Set(from.robots.filter((r) => r.joints.physics === "frankensim-world").map((r) => r.id));
-    pose(from, false);
-    const previous = this.robots(cad, from, intent);
+    // A forced update of an unchanged tree recomputes the same bits. When the pose has already brought the whole
+    // CAD group up to date, its links are read as they stand.
+    const fromCurrent = pose(from, false) === true;
+    const previous = this.robots(cad, from, intent, fromCurrent);
     const beforeWork = refit?.priorWork ?? new Map(from.robots.map(r => [r.id, cad.saveWorkGrip(r.id)]));
-    pose(to, true);
-    const next = this.robots(cad, to, intent);
+    const toCurrent = pose(to, true) === true;
+    const next = this.robots(cad, to, intent, toCurrent);
     this.nextGrips.clear();
     const proposeRobot = (id: string, b: PosedBody): AgentProposal => {
       const a = previous.get(id)!;
@@ -570,7 +609,8 @@ export class ServiceContacts {
           // captureGait reapplies only the working hand. Its inactive counterpart and
           // every parked joint must use the same packet the browser will redraw.
           cad.sync(projected.robots, projected.focal_robot, null, false);
-          const fitted = this.robots(cad, projected, intent);
+          refreshSyncedFleet(cad);
+          const fitted = this.robots(cad, projected, intent, true);
           for (const [i, id] of robotIds.entries()) proposals[i] = proposeRobot(id, fitted.get(id)!);
         }
         this.props(refit ? refit.physical(people) : physical, proposals, intent, cad, supportedMotion, scale);

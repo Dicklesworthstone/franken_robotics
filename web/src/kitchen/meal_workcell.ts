@@ -51,7 +51,7 @@ import {
   trafficBlockers,
   trafficDispatch,
 } from "./meal_traffic";
-import { fittedStaffRetreatClear, ServiceContacts } from "./meal_contacts";
+import { fittedStaffRetreatClear, refreshSyncedFleet, ServiceContacts } from "./meal_contacts";
 import { handModel } from "./staff_hand_contacts";
 import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M, isCookPinchTray } from "./meal_grasp_contacts";
 import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix, type AgentResolution, type SpatialContactWorld } from "./spatial_contacts";
@@ -2609,11 +2609,12 @@ export class MealWorkcell {
     this.lastPanel = members;
     this.pending = this.crew.propose(dt).map(step => this.prepareStaffStep(step, b));
   }
+  /** Leaves every matrix under the CAD group up to date, and says so (true) to `ServiceContacts.resolve`. */
   private pose(packet: FleetPacket, advance: boolean) {
     const cad = this.options.cadFleet;
     cad.sync(packet.robots, packet.focal_robot, null, false);
-    cad.group.updateMatrixWorld(true);
-    if (!advance) return;
+    refreshSyncedFleet(cad);
+    if (!advance) return true;
     for (const r of packet.robots) {
       const a = this.batch?.assignments.get(r.id);
       const dock = a && this.docks.get(r.id);
@@ -2981,6 +2982,13 @@ export class MealWorkcell {
           positionToleranceM: seatPinch || lowBoard ? this.contacts.grasp.give / 64 : undefined,
           returnToGait: r.archetype_id === "g1" || r.archetype_id === "optimus" });
     }
+    // The loop above writes the CAD tree only through `setWorkTarget` and `levelWorkLoad`, and each ends with the
+    // robot's `rigidInstances.update()`, which recomputes its whole link tree. That update returns early on a robot
+    // without batched parts: bring such a robot's tree up to date here.
+    for (const vis of cad.visuals.values()) {
+      if (!vis.rigidInstances.groups.length && !vis.rigidInstances.articulated.length) vis.container.updateMatrixWorld(true);
+    }
+    return true;
   }
   private g1ValvePlan(a: MealAssignment, cad: KitchenCadFleet) {
     return a.id === "water"
@@ -3057,8 +3065,10 @@ export class MealWorkcell {
       b,
       this.pending,
       (p, advance) => {
-        this.pose(p, advance);
+        const current = this.pose(p, advance);
+        // Saving a grip only reads its joint angles: the CAD matrices stay current.
         if (!advance && p === a) { for (const r of a.robots) prior.set(r.id, cad.saveWorkGrip(r.id)); }
+        return current;
       },
       this.props.physical(this.batch!, this.pending),
       intent,

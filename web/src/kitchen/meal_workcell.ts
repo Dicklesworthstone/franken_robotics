@@ -458,6 +458,7 @@ export class MealWorkcell {
     for (const r of this.options.controller.robots) {
       this.options.controller.setPayload(r.id, 0);
       if (r.archetype_id === "quad-arm" || r.archetype_id === "mobile-manipulator") this.options.controller.setWorkArmCommand(r.id, undefined);
+      if (r.archetype_id === "quad-arm") this.options.controller.setLegContactRelief(r.id, undefined);
       this.options.cadFleet.setWorkTarget(r.id, null);
     }
     this.batch = null;
@@ -2644,6 +2645,36 @@ export class MealWorkcell {
       } else this.options.controller.setPayload(r.id, 0);
     }
     for (const w of members) this.direct(w, b.assignments.get(w.id));
+    for (const r of packet.robots) {
+      if (r.archetype_id !== "quad-arm") continue;
+      const plan = this.traffic?.current(r.id);
+      const last = this.contacts.last?.agents.get(r.id);
+      let relief: { leg: string; normal: readonly [number, number, number] } | undefined;
+      if (plan && plan.facing !== undefined && (plan.state === "yield" || plan.state === "make-way") &&
+          plan.waitFor && last && last.fraction < 0.98) {
+        const selfVessel = b.assignments.get(r.id)?.id ? `vessel:${b.assignments.get(r.id)!.id}` : undefined;
+        let bestRank = Infinity, bestToi = Infinity, bestGap = Infinity;
+        for (const c of last.contacts) {
+          if (c.compliant || c.toi > last.fraction + 1e-6) continue;
+          const selfA = c.a.agent === r.id, selfB = c.b.agent === r.id;
+          if (!selfA && !selfB) continue;
+          const link = selfA ? c.a.link : c.b.link;
+          const otherSide = selfA ? c.b : c.a;
+          const peer = otherSide.agent ?? otherSide.fixture;
+          if (!link || !peer || peer === r.id || peer === selfVessel) continue;
+          const match = /^((?:fore|hind)\.(?:left|right))\.(?:hip|thigh|shank)$/.exec(link);
+          if (!match) continue;
+          const rank = peer === plan.waitFor ? 0 : otherSide.agent ? 1 : 2;
+          if (rank > bestRank || (rank === bestRank && (c.toi > bestToi || (c.toi === bestToi && c.gap_m >= bestGap)))) continue;
+          bestRank = rank;
+          bestToi = c.toi;
+          bestGap = c.gap_m;
+          const s = selfA ? 1 : -1;
+          relief = { leg: match[1]!, normal: [s * c.normal[0], s * c.normal[1], s * c.normal[2]] };
+        }
+      }
+      this.options.controller.setLegContactRelief(r.id, relief);
+    }
     this.lastPanel = members;
     this.pending = this.crew.propose(dt).map(step => this.prepareStaffStep(step, b));
   }

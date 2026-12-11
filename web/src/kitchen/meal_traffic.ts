@@ -913,11 +913,21 @@ export class MealTraffic {
       const away = blocked?.away?.[other.agent.id];
       const into = Boolean(away && this.headsInto(t, away));
       if (pinned && away && (!this.moving(other) || otherPinned) &&
-          (into || (t.agent.kind === "robot" && t.plan!.facing === undefined))) {
-        const back = this.stepBack(t, other, away, true);
-        const facing = back ? this.holdStepFacing(t, back, away) : undefined;
+          (into || ((t.agent.kind === "robot" || !(t.agent.carrying_kg ?? 0)) && t.plan!.facing === undefined))) {
+        const fitted = Boolean(this.options.admitStaffRetreat) && t.agent.kind === "person" && !(t.agent.carrying_kg ?? 0);
+        const back = this.stepBackWithArm(t, other, away, true, fitted);
+        const facing = back ? this.holdStepFacing(t, back.route, away) : undefined;
         if (back && (into || facing !== undefined)) {
-          this.setPlan(t, "yield", back, other.agent.id, `step back from ${other.agent.id}`, facing);
+          this.setPlan(t, "yield", back.route, other.agent.id, `step back from ${other.agent.id}`, facing, back.braceArm);
+        } else if (fitted && !back && !isProtected(other.agent) && (otherPinned || !this.moving(other))) {
+          const otherAway = otherBlocked?.away?.[t.agent.id] ?? ([-away[0], -away[1]] as FloorPoint);
+          const otherBack = this.stepBack(other, t, otherAway, true);
+          const otherFacing = otherBack ? this.holdStepFacing(other, otherBack, otherAway) : undefined;
+          if (otherBack && otherFacing !== undefined) {
+            handled.add(other.agent.id);
+            this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} stepping clear`);
+            this.setPlan(other, "make-way", otherBack, t.agent.id, `separate from ${t.agent.id}`, otherFacing);
+          }
         }
       }
       return;
@@ -928,12 +938,24 @@ export class MealTraffic {
         const otherAway = otherBlocked && otherBlocked.fraction < 0.98 && otherBlocked.agents.includes(t.agent.id)
           ? otherBlocked.away?.[t.agent.id]
           : undefined;
-        if (otherAway && other.agent.kind === "robot" && other.plan!.facing === undefined) {
-          const back = this.stepBack(other, t, otherAway, true);
-          const facing = back ? this.holdStepFacing(other, back, otherAway) : undefined;
+        if (otherAway && (other.agent.kind === "robot" || !(other.agent.carrying_kg ?? 0)) && other.plan!.facing === undefined) {
+          const fitted = Boolean(this.options.admitStaffRetreat) && other.agent.kind === "person" && !(other.agent.carrying_kg ?? 0);
+          const back = this.stepBackWithArm(other, t, otherAway, true, fitted);
+          const facing = back ? this.holdStepFacing(other, back.route, otherAway) : undefined;
           if (back && facing !== undefined) {
             handled.add(other.agent.id);
-            this.setPlan(other, "yield", back, t.agent.id, `step back from ${t.agent.id}`, facing);
+            this.setPlan(other, "yield", back.route, t.agent.id, `step back from ${t.agent.id}`, facing, back.braceArm);
+          } else if (fitted && !back && pinned) {
+            // The yielding cook has no 3D-clear escape off the measured contact: let this agent step back while the cook holds.
+            const away = blocked?.away?.[other.agent.id];
+            const selfBack = away ? this.stepBack(t, other, away, true) : null;
+            const selfFacing = selfBack ? this.holdStepFacing(t, selfBack, away) : undefined;
+            if (selfBack && selfFacing !== undefined) {
+              handled.add(other.agent.id);
+              this.setPlan(other, "hold", [other.agent.position], t.agent.id, `${t.agent.id} stepping clear`);
+              this.setPlan(t, "make-way", selfBack, other.agent.id, `separate from ${other.agent.id}`, selfFacing);
+              return;
+            }
           }
         }
         // Do not interrupt an active facing-held fixture step-off while a peer yields.
@@ -1056,11 +1078,23 @@ export class MealTraffic {
       ? loserBlocked.away?.[winner.agent.id]
       : undefined;
     if (loserAway && (loser.plan?.facing === undefined || !this.givingWayTo(loser, winner))) {
-      const back = this.stepBack(loser, winner, loserAway, true);
-      const facing = back ? this.holdStepFacing(loser, back, loserAway) : undefined;
+      const fitted = Boolean(this.options.admitStaffRetreat) && loser.agent.kind === "person" && !(loser.agent.carrying_kg ?? 0);
+      const back = this.stepBackWithArm(loser, winner, loserAway, true, fitted);
+      const facing = back ? this.holdStepFacing(loser, back.route, loserAway) : undefined;
       if (back && facing !== undefined) {
-        this.setPlan(loser, "yield", back, winner.agent.id, `step back from ${winner.agent.id}`, facing);
+        this.setPlan(loser, "yield", back.route, winner.agent.id, `step back from ${winner.agent.id}`, facing, back.braceArm);
         return;
+      }
+      if (fitted && !back && !isProtected(winner.agent)) {
+        const winnerBlocked = blockers.get(winner.agent.id);
+        const winnerAway = winnerBlocked?.away?.[loser.agent.id] ?? ([-loserAway[0], -loserAway[1]] as FloorPoint);
+        const winnerBack = this.stepBack(winner, loser, winnerAway, true);
+        const winnerFacing = winnerBack ? this.holdStepFacing(winner, winnerBack, winnerAway) : undefined;
+        if (winnerBack && winnerFacing !== undefined) {
+          this.setPlan(loser, "hold", [loser.agent.position], winner.agent.id, `${winner.agent.id} stepping clear`);
+          this.setPlan(winner, "make-way", winnerBack, loser.agent.id, `separate from ${loser.agent.id}`, winnerFacing);
+          return;
+        }
       }
     }
     if (this.giveWay(loser, winner, "yield", `oncoming ${winner.agent.id}`)) return;
@@ -1276,9 +1310,15 @@ export class MealTraffic {
     const others = this.zonesFor(t, other.agent.id).concat(parked);
     const checkRetreat = fitted && short && t.agent.kind === "person" && !(t.agent.carrying_kg ?? 0)
       ? this.options.admitStaffRetreat : undefined;
-    const admit = (q: FloorPoint, braceArm?: "L" | "R") =>
-      this.walk.clear(p, q) && this.footprintClear(t, q, others) &&
-      (!checkRetreat || checkRetreat(t.agent.id, other.agent.id, q, t.agent.yaw, braceArm));
+    const fromInsideMargin = Boolean(checkRetreat) && !this.walk.clear(p, p);
+    const admit = (q: FloorPoint, dx: number, dy: number, braceArm?: "L" | "R") => {
+      const arrivedFloor: FloorPoint = [q[0] - dx * SEPARATION_DOCK_M, q[1] - dy * SEPARATION_DOCK_M];
+      const floorClear = this.walk.clear(p, q) ||
+        (fromInsideMargin && this.walk.clear(q, q) && this.walk.clear(arrivedFloor, q) &&
+          this.walk.clear(p, q, {halfX: 0.05, halfY: 0.05}));
+      return floorClear && this.footprintClear(t, q, others) &&
+        (!checkRetreat || checkRetreat(t.agent.id, other.agent.id, q, t.agent.yaw, braceArm));
+    };
     if (away) {
       const now = hullDistance(p, other.agent.footprint);
       // A robot counts as there within its stop radius: aim that much further, so it really covers the distance.
@@ -1294,6 +1334,10 @@ export class MealTraffic {
              Math.PI / 3, -Math.PI / 3, 5 * Math.PI / 12, -5 * Math.PI / 12]
           : [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3])
         : [0];
+      const wideAngles = checkRetreat
+        ? [Math.PI / 2, -Math.PI / 2, 7 * Math.PI / 12, -7 * Math.PI / 12, 2 * Math.PI / 3, -2 * Math.PI / 3,
+           3 * Math.PI / 4, -3 * Math.PI / 4, 5 * Math.PI / 6, -5 * Math.PI / 6, Math.PI]
+        : [];
       const normal = Math.atan2(away[1], away[0]);
       const distances: number[] = [];
       for (let distance = d; distance >= minimum; distance /= 2) distances.push(distance);
@@ -1313,7 +1357,19 @@ export class MealTraffic {
           for (const distance of distances) {
             if (distance * c < minimum) continue;
             const q: FloorPoint = [p[0] + dx * distance, p[1] + dy * distance];
-            if (admit(q, braceArm)) return braceArm ? { route: [q], braceArm } : { route: [q] };
+            if (admit(q, dx, dy, braceArm)) return braceArm ? { route: [q], braceArm } : { route: [q] };
+          }
+        }
+      }
+      // When the normal cone is blocked by a range or fixture, try wider escape directions
+      // strictly gated by the full 3D swept retreat check.
+      for (const braceArm of armModes) {
+        for (const angle of wideAngles) {
+          const dx = Math.cos(normal + angle), dy = Math.sin(normal + angle);
+          for (const distance of distances) {
+            if (distance < minimum) continue;
+            const q: FloorPoint = [p[0] + dx * distance, p[1] + dy * distance];
+            if (admit(q, dx, dy, braceArm)) return braceArm ? { route: [q], braceArm } : { route: [q] };
           }
         }
       }
@@ -1337,8 +1393,9 @@ export class MealTraffic {
   private separateWaitingPeer(t: Track, peer: Track, away: FloorPoint) {
     const checkFitted = Boolean(this.options.admitStaffRetreat) &&
       peer.agent.kind === "person" && !(peer.agent.carrying_kg ?? 0);
-    const back = (checkFitted ? this.stepBackWithArm(peer, t, [-away[0], -away[1]], true, true) : null)
-      ?? this.stepBackWithArm(peer, t, [-away[0], -away[1]], true);
+    const back = checkFitted
+      ? this.stepBackWithArm(peer, t, [-away[0], -away[1]], true, true)
+      : this.stepBackWithArm(peer, t, [-away[0], -away[1]], true);
     if (!back) return false;
     this.setPlan(peer, "make-way", back.route, t.agent.id, `separate from ${t.agent.id}`, peer.agent.yaw, back.braceArm);
     return true;
@@ -1399,9 +1456,10 @@ export class MealTraffic {
   /** Keep the carrier stationary until its neighbour has completed the short, facing-held step away. */
   waitingForSeparation(id: string): boolean {
     const carrier = this.tracks.get(id);
-    if (!carrier || carrier.agent.activity !== "withdrawing" && !workingCook(carrier.agent) && carrier.plan?.state !== "hold") return false;
+    if (!carrier || carrier.agent.activity !== "withdrawing" && !workingCook(carrier.agent) &&
+        carrier.plan?.state !== "hold" && !(carrier.agent.kind === "person" && !this.moving(carrier))) return false;
     for (const peer of this.tracks.values()) {
-      if (peer.plan?.state === "make-way" && peer.plan.waitFor === id &&
+      if ((peer.plan?.state === "make-way" || peer.plan?.state === "yield") && peer.plan.waitFor === id &&
           peer.plan.facing !== undefined && this.moving(peer)) return true;
     }
     return false;

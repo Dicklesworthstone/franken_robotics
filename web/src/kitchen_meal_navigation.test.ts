@@ -1611,3 +1611,279 @@ test.each([30, 32] as const)("P50 carries the diced 3.25 kg produce tray past a 
   expect(veg.spilledTotalKg).toBe(0);
   cell.dispose();
 }, 60_000);
+
+test.each([30, 32] as const)("laden arm-dog and P50 cook separate from fitted shank/foot and thigh/thigh contacts and deliver dry macaroni with a blocked-exit negative at %i Hz (frob-pk0ho)", async (hz) => {
+  await MeshoptDecoder.ready;
+  addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  await initKitchenWasm();
+  const dir = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  const read = (name: string) => Bun.file(new URL(name, dir));
+  const loadGltf = async (name: string) => (await loader.parseAsync(await read(name).arrayBuffer(), "")).scene;
+  const { installEquipmentContacts } = await import(new URL("equipment.mjs", dir).href);
+  const { createKitchenMovers, addRichKitchenProps } = await import(new URL("kitchen_scene.mjs", dir).href);
+  const [baseKitchen, baseEquip] = await Promise.all([
+    loadGltf("assets/commissary_catering_3200.glb"),
+    loadGltf("fixtures/equipment_contacts.glb"),
+  ]);
+  thermal.initSync({ module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer() });
+  const twin = await import(new URL("twin/frob_kitchen_twin.js", dir).href);
+  twin.initSync({ module: await read("twin/frob_kitchen_twin_bg.wasm").arrayBuffer() });
+  const cold = await import(new URL("twin/frob_kitchen_cold.js", dir).href);
+  cold.initSync({ module: await read("twin/frob_kitchen_cold_bg.wasm").arrayBuffer() });
+  const lab = withColdChain(withRangeBurners(measureKitchenLab(thermal), twin), cold), stations = mealStations(model.fixtures);
+  const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
+  const dt = 1 / hz;
+  const input = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 } as const;
+
+  const buildAtDryAisle = async () => {
+    const kitchen = baseKitchen.clone(true);
+    installEquipmentContacts(kitchen, model, baseEquip.clone(true));
+    const scene = new Scene();
+    scene.add(kitchen);
+    const movers = createKitchenMovers(kitchen, model);
+    scene.add(movers.rack);
+    const shell = model.room_shell;
+    const equipment = addRichKitchenProps(scene, shell.width_m, shell.depth_m, shell.ceiling_height_m);
+    const contacts = new ServiceContacts(kitchen, movers, equipment, model.fixtures);
+    const cadFleet = new KitchenCadFleet();
+    scene.add(cadFleet.group);
+    const controller = new CommissaryFleetController(room, "service");
+    const props = await MealProps.load(stations, async name => loadGltf("meal/" + name + ".glb"));
+    const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest: model }, stations, rigs, lab, props);
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+    for (const done of ["board-setup", "base", "water", "produce", "beans", "wash", "board", "soup-water", "knife", "load-veg", "return-veg-tray"] as const) {
+      batch.completed.add(done);
+    }
+    batch.lots.base.at = "soup";
+    batch.lots.beans.at = "soup";
+    batch.lots.produce.at = "soup";
+    cell.start("hybrid", "minestrone", batch);
+    const internal = cell as unknown as {
+      crew: KitchenStaffCrew;
+      people: ReturnType<KitchenStaffCrew["frames"]>;
+      waiting: Map<string, FloorPoint>;
+      routes: Map<string, unknown>;
+      traffic: {
+        current: (id: string) => { state: string; waitFor: string | null; facing?: number } | undefined;
+        tracks: Map<string, { goal: FloorPoint | null; goalYaw?: number }>;
+      };
+    };
+    let packet = controller.snapshot();
+    for (let tick = 0; tick < Math.ceil(65 / dt); tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, input);
+      cell.afterStep(packet);
+      const a = batch.assignments.get("quad-arm-01");
+      const dog = controller.robots.find(r => r.id === "quad-arm-01")!;
+      if (a?.id === "dry" && a.phase === "deliver" && batch.lots["dry-pasta"].holder === "quad-arm-01" &&
+          dog.pose.t[1] > 7.35 && Math.abs(dog.yaw_rad - Math.PI / 2) < 0.25) {
+        // Move chef-line clear of the pasta range dock after dry pickup so delivery completes organically.
+        const moveLine = new KitchenStaffCrew(rigs);
+        moveLine.dispatch({ staff_id: "chef-line", seq: 1, preset: "p95", at: { x: 4.0, y: 12.0, yaw: 0 }, goal: { x: 4.0, y: 12.0, yaw: 0 }, activity: "walk" });
+        const lp = moveLine.propose(dt)[0]!;
+        const lsp = staffProposal({ staff_id: "chef-line", from: lp.from, to: lp.from, volumes_from: lp.volumes_from, volumes_to: lp.volumes_from });
+        if (lp.hands) for (const [k, v] of Object.entries(lp.hands.from)) lsp.links[k] = { from: v, to: v };
+        contacts.world.setAgentPose("chef-line", lsp.root.from, Object.fromEntries(Object.entries(lsp.links).map(([k, v]) => [k, v.from])));
+        (internal.crew as unknown as { members: Map<string, unknown> }).members.set(
+          "chef-line", (moveLine as unknown as { members: Map<string, unknown> }).members.get("chef-line")!);
+        internal.waiting.set("chef-line", [4.0, 12.0]);
+        internal.people = internal.crew.frames();
+        return { cell, batch, contacts, controller, cadFleet, internal, packet };
+      }
+    }
+    throw new Error("quad-arm-01 did not reach dry delivery aisle");
+  };
+
+  const minPawFloorGap = (cadFleet: KitchenCadFleet) => {
+    const rig = cadFleet.visuals.get("quad-arm-01")!;
+    let minGap = Infinity;
+    for (const p of rig.posed) {
+      if (!p.link.name.endsWith(".shank")) continue;
+      const paw = p.link.parts.find(part => part.s === "ball" && part.m === "rubber")!;
+      const c = p.node.localToWorld(new Vector3(...paw.p));
+      minGap = Math.min(minGap, c.y - paw.d[0]);
+    }
+    return minGap;
+  };
+
+  const runScenario = async (cfg: {
+    sxOff: number; syOff: number; yaw: number; goalDx: number; goalDy: number; walkFacing: boolean;
+    driveDogNorth?: boolean; expectedDogLink: string; expectedCookLink: string;
+    blockExitWall?: boolean;
+  }) => {
+    const { cell, batch, contacts, controller, cadFleet, internal, packet: startPacket } = await buildAtDryAisle();
+    let packet = startPacket;
+    const world = contacts.world;
+    const dogPose = world.committedPose("quad-arm-01")!;
+    const sx = dogPose.root.p[0] + cfg.sxOff, sy = dogPose.root.p[1] + cfg.syOff;
+    const probe = new KitchenStaffCrew(rigs);
+    probe.dispatch({
+      staff_id: "chef-prep", seq: 1, preset: "p50",
+      at: { x: sx, y: sy, yaw: cfg.yaw },
+      goal: { x: sx + cfg.goalDx, y: sy + cfg.goalDy, yaw: cfg.yaw },
+      walk_facing_rad: cfg.walkFacing ? cfg.yaw : undefined,
+      activity: "walk",
+    });
+    const seedP = probe.propose(dt)[0]!;
+    const seedSp = staffProposal({ staff_id: "chef-prep", from: seedP.from, to: seedP.from, volumes_from: seedP.volumes_from, volumes_to: seedP.volumes_from });
+    if (seedP.hands) for (const [k, v] of Object.entries(seedP.hands.from)) seedSp.links[k] = { from: v, to: v };
+    world.setAgentPose("chef-prep", seedSp.root.from, Object.fromEntries(Object.entries(seedSp.links).map(([k, v]) => [k, v.from])));
+
+    let sawExpectedContact = false;
+    if (!cfg.driveDogNorth) {
+      for (let s = 0; s < Math.ceil(2 / dt); s++) {
+        const p = probe.propose(dt)[0]!;
+        const sp = staffProposal(p);
+        if (p.hands) for (const [k, v] of Object.entries(p.hands.to)) sp.links[k] = { from: p.hands.from[k] ?? v, to: v };
+        const res = world.resolve([sp]).agents.get("chef-prep")!;
+        if (res.fraction < 1 && res.contacts.some(c =>
+          (c.a.link === cfg.expectedCookLink && c.b.link === cfg.expectedDogLink) ||
+          (c.b.link === cfg.expectedCookLink && c.a.link === cfg.expectedDogLink))) {
+          // Stop cleanly on the positive-clearance side of the contact and sync world to crew's exact from-pose.
+          probe.commitFraction("chef-prep", res.fraction * 0.5);
+          const syncP = probe.propose(0)[0]!;
+          const syncSp = staffProposal({ staff_id: "chef-prep", from: syncP.from, to: syncP.from, volumes_from: syncP.volumes_from, volumes_to: syncP.volumes_from });
+          if (syncP.hands) for (const [k, v] of Object.entries(syncP.hands.from)) syncSp.links[k] = { from: v, to: v };
+          world.setAgentPose("chef-prep", syncSp.root.from, Object.fromEntries(Object.entries(syncSp.links).map(([k, v]) => [k, v.from])));
+          sawExpectedContact = true;
+          break;
+        }
+        probe.commitFraction("chef-prep", res.fraction);
+      }
+    }
+    const hitFrame = probe.frames()[0]!;
+    (internal.crew as unknown as { members: Map<string, unknown> }).members.set(
+      "chef-prep", (probe as unknown as { members: Map<string, unknown> }).members.get("chef-prep")!);
+    internal.people = internal.crew.frames();
+    internal.waiting.set("chef-prep", [hitFrame.root.x, hitFrame.root.y]);
+    if (!cfg.driveDogNorth) {
+      const tCook = internal.traffic.tracks.get("chef-prep");
+      if (tCook) { tCook.goal = [hitFrame.root.x, hitFrame.root.y]; tCook.goalYaw = undefined; }
+    }
+
+    let wallNorthFace = -Infinity, wallInstalled = false, sawWallStop = false, minDogY = Infinity;
+    let sawAcceptedSeparation = false, sawPeerHeldDuringSep = false;
+    let overlapTicks = 0, minPawGap = Infinity, minFullStepPawGap = Infinity, carryTicks = 0, opposedTicks = 0;
+    const maxTicks = Math.ceil((cfg.blockExitWall ? 10 : 35) / dt);
+    for (let tick = 0; tick < maxTicks; tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, input);
+      cell.afterStep(packet);
+      const dogRes = contacts.last?.agents.get("quad-arm-01");
+      const cookRes = contacts.last?.agents.get("chef-prep");
+      for (const res of [dogRes, cookRes]) {
+        for (const c of res?.contacts ?? []) {
+          if (!c.compliant && c.gap_m < -1e-4) overlapTicks++;
+          if ((c.a.agent === "quad-arm-01" && c.a.link === cfg.expectedDogLink && c.b.agent === "chef-prep" && c.b.link === cfg.expectedCookLink) ||
+              (c.b.agent === "quad-arm-01" && c.b.link === cfg.expectedDogLink && c.a.agent === "chef-prep" && c.a.link === cfg.expectedCookLink)) {
+            sawExpectedContact = true;
+          }
+          if (wallInstalled && ((c.a.agent === "quad-arm-01" && c.b.fixture === "fx_blocked_exit") ||
+              (c.b.agent === "quad-arm-01" && c.a.fixture === "fx_blocked_exit"))) {
+            if (dogRes && dogRes.fraction < 1) sawWallStop = true;
+          }
+        }
+      }
+      if (cfg.blockExitWall && sawExpectedContact && !wallInstalled) {
+        const dp = controller.robots.find(r => r.id === "quad-arm-01")!.pose.t;
+        const wallCenterY = dp[1] - 0.56, wallHalfY = 0.05;
+        wallNorthFace = wallCenterY + wallHalfY;
+        world.addFixture("fx_blocked_exit", [{ shape: { kind: "box", c: [dp[0], wallCenterY, 0.45], half: [0.9, wallHalfY, 0.45] } }]);
+        wallInstalled = true;
+      }
+      const dogPos = controller.robots.find(r => r.id === "quad-arm-01")!.pose.t;
+      if (wallInstalled) minDogY = Math.min(minDogY, dogPos[1]);
+      const pawGap = minPawFloorGap(cadFleet);
+      minPawGap = Math.min(minPawGap, pawGap);
+      if (dogRes && dogRes.fraction === 1) minFullStepPawGap = Math.min(minFullStepPawGap, pawGap);
+
+      const dogPlan = internal.traffic.current("quad-arm-01");
+      const cookPlan = internal.traffic.current("chef-prep");
+      if (sawExpectedContact) {
+        if (dogPlan && (dogPlan.state === "make-way" || dogPlan.state === "yield") && dogPlan.waitFor === "chef-prep" &&
+            dogPlan.facing !== undefined && dogRes && dogRes.fraction === 1) {
+          sawAcceptedSeparation = true;
+          if (cookPlan?.state === "hold" || (cookRes && cookRes.fraction === 1)) sawPeerHeldDuringSep = true;
+        }
+        if (cookPlan && (cookPlan.state === "make-way" || cookPlan.state === "yield") && cookPlan.waitFor === "quad-arm-01" &&
+            cookPlan.facing !== undefined && cookRes && cookRes.fraction === 1) {
+          sawAcceptedSeparation = true;
+          if (dogPlan?.state === "hold") sawPeerHeldDuringSep = true;
+        }
+      }
+      if (batch.lots["dry-pasta"].holder === "quad-arm-01") {
+        carryTicks++;
+        if (contacts.grasp.opposedPinch("quad-arm-01", "dry-pasta", cadFleet)) opposedTicks++;
+      }
+      if (batch.completed.has("dry")) break;
+    }
+    const result = {
+      sawExpectedContact, sawAcceptedSeparation, sawPeerHeldDuringSep, overlapTicks, minPawGap, minFullStepPawGap,
+      carryTicks, opposedTicks, delivered: batch.completed.has("dry"),
+      at: batch.lots["dry-pasta"].at, kg: batch.lots["dry-pasta"].kg,
+      wallInstalled, sawWallStop, minDogY, wallNorthFace,
+    };
+    cell.dispose();
+    return result;
+  };
+
+  // Pair 1 (robot steps clear while cook holds): fore.right.shank vs foot_R at recorded heading -2.575 rad.
+  const shankFootR = await runScenario({
+    sxOff: 0.36, syOff: 0.55, yaw: -2.575, goalDx: -0.05, goalDy: -0.05, walkFacing: true,
+    driveDogNorth: true, expectedDogLink: "fore.right.shank", expectedCookLink: "foot_R",
+  });
+  expect(shankFootR.sawExpectedContact).toBe(true);
+  expect(shankFootR.sawAcceptedSeparation).toBe(true);
+  expect(shankFootR.sawPeerHeldDuringSep).toBe(true);
+  expect(shankFootR.overlapTicks).toBe(0);
+  expect(shankFootR.minPawGap).toBeGreaterThanOrEqual(-0.001);
+  expect(shankFootR.minFullStepPawGap).toBeGreaterThanOrEqual(-1e-5);
+  expect(shankFootR.delivered).toBe(true);
+  expect(shankFootR.at).toBe("pasta");
+  expect(shankFootR.kg).toBeCloseTo(0.762738078125, 6);
+  expect(shankFootR.opposedTicks).toBe(shankFootR.carryTicks);
+
+  // Pair 2: fore.right.thigh vs thigh_R at recorded heading -2.575 rad.
+  const thighThighR = await runScenario({
+    sxOff: 0.55, syOff: 0.24, yaw: -2.575, goalDx: -0.60, goalDy: 0.0, walkFacing: true,
+    expectedDogLink: "fore.right.thigh", expectedCookLink: "thigh_R",
+  });
+  expect(thighThighR.sawExpectedContact).toBe(true);
+  expect(thighThighR.sawAcceptedSeparation).toBe(true);
+  expect(thighThighR.sawPeerHeldDuringSep).toBe(true);
+  expect(thighThighR.overlapTicks).toBe(0);
+  expect(thighThighR.minPawGap).toBeGreaterThanOrEqual(-0.001);
+  expect(thighThighR.minFullStepPawGap).toBeGreaterThanOrEqual(-1e-5);
+  expect(thighThighR.delivered).toBe(true);
+  expect(thighThighR.at).toBe("pasta");
+  expect(thighThighR.kg).toBeCloseTo(0.762738078125, 6);
+  expect(thighThighR.opposedTicks).toBe(thighThighR.carryTicks);
+
+  // Cook-moves side near east range margin: fore.right.shank vs foot_L (inside east-range 0.30 m clearance margin).
+  const rangeMarginCook = await runScenario({
+    sxOff: 0.85, syOff: 0.25, yaw: -2.575, goalDx: -0.75, goalDy: 0.0, walkFacing: false,
+    expectedDogLink: "fore.right.shank", expectedCookLink: "foot_L",
+  });
+  expect(rangeMarginCook.sawExpectedContact).toBe(true);
+  expect(rangeMarginCook.sawAcceptedSeparation).toBe(true);
+  expect(rangeMarginCook.sawPeerHeldDuringSep).toBe(true);
+  expect(rangeMarginCook.overlapTicks).toBe(0);
+  expect(rangeMarginCook.minPawGap).toBeGreaterThanOrEqual(-0.001);
+  expect(rangeMarginCook.minFullStepPawGap).toBeGreaterThanOrEqual(-1e-5);
+  expect(rangeMarginCook.delivered).toBe(true);
+  expect(rangeMarginCook.at).toBe("pasta");
+  expect(rangeMarginCook.kg).toBeCloseTo(0.762738078125, 6);
+
+  // Blocked-exit negative: real solid wall behind the arm-dog refuses the south retreat with zero bypass.
+  const blockedExit = await runScenario({
+    sxOff: 0.36, syOff: 0.55, yaw: -2.575, goalDx: -0.05, goalDy: -0.05, walkFacing: true,
+    driveDogNorth: true, expectedDogLink: "fore.right.shank", expectedCookLink: "foot_R",
+    blockExitWall: true,
+  });
+  expect(blockedExit.wallInstalled).toBe(true);
+  expect(blockedExit.sawWallStop).toBe(true);
+  expect(blockedExit.overlapTicks).toBe(0);
+  expect(blockedExit.minDogY).toBeGreaterThan(blockedExit.wallNorthFace);
+  expect(blockedExit.minPawGap).toBeGreaterThanOrEqual(-0.001);
+  expect(blockedExit.minFullStepPawGap).toBeGreaterThanOrEqual(-1e-5);
+}, 120_000);

@@ -1091,7 +1091,7 @@ export class MealTraffic {
       }
     }
     const wall = blocked?.cargoFixture;
-    if (!by && wall && t.agent.kind === "robot" && t.agent.activity === "crossing" && (t.agent.carrying_kg ?? 0) > 0 &&
+    if (!by && wall && t.agent.activity === "crossing" && (t.agent.carrying_kg ?? 0) > 0 &&
         t.plan?.waitFor !== wall.id && this.backLoadOffFixture(t, wall)) return;
     if (by) {
       // A cook or robot backing out can be pinned between a colleague and a fixture.
@@ -1152,14 +1152,14 @@ export class MealTraffic {
     const from = t.agent.position, hard = this.zonesFor(t).concat(this.yieldZones());
     const extent = Math.min(BACKSTEP_M, turnRadius(t.agent)), normal = Math.atan2(wall.away[1], wall.away[0]);
     const fromInsideMargin = t.agent.kind === "person" && !this.walk.clear(from, from);
-    const admit = t.agent.kind === "person" ? this.options.admitStaffRetreat : undefined;
+    const admit = t.agent.kind === "person" && !(t.agent.carrying_kg ?? 0) ? this.options.admitStaffRetreat : undefined;
     const clearanceOf = (p: FloorPoint) => {
       let best = Infinity;
       for (const pt of this.movedFootprint(t, p)) best = Math.min(best, minClearance(pt, hard, 0));
       return best;
     };
     const startClearance = clearanceOf(from);
-    const tryCandidate = (dx: number, dy: number, distance: number, allowOpeningPeer: boolean) => {
+    const tryCandidate = (dx: number, dy: number, distance: number, allowOpeningPeer: boolean, requireAdmit: boolean) => {
       const q: FloorPoint = [from[0] + dx * distance, from[1] + dy * distance];
       const arrivedFloor: FloorPoint = [q[0] - dx * SEPARATION_DOCK_M, q[1] - dy * SEPARATION_DOCK_M];
       const floorClear = this.walk.clear(from, q) ||
@@ -1169,7 +1169,7 @@ export class MealTraffic {
       const peerClear = this.footprintClear(t, q, hard) ||
         (allowOpeningPeer && startClearance < 0 && clearanceOf(q) >= startClearance + 0.02);
       if (!peerClear) return false;
-      if (admit && !admit(t.agent.id, wall.id, q, t.agent.yaw, wall.arm)) return false;
+      if (requireAdmit && (!admit || !admit(t.agent.id, wall.id, q, t.agent.yaw, wall.arm))) return false;
       this.setPlan(t, "yield", [q], wall.id, reason, t.agent.yaw, wall.arm);
       return true;
     };
@@ -1182,7 +1182,7 @@ export class MealTraffic {
       for (const scale of [1, .75, .5, .35, .25]) {
         const distance = extent * scale;
         if (distance * Math.cos(angle) < 2 * SEPARATION_DOCK_M) break;
-        if (tryCandidate(dx, dy, distance, false)) return true;
+        if (tryCandidate(dx, dy, distance, false, Boolean(admit && wall.arm))) return true;
       }
     }
     // A protruding knob or corner can report a tangential normal pointing into the fixture
@@ -1193,7 +1193,7 @@ export class MealTraffic {
         for (const scale of [1, .75, .5, .35, .25]) {
           const distance = extent * scale;
           if (distance < 2 * SEPARATION_DOCK_M) break;
-          if (tryCandidate(dx, dy, distance, false)) return true;
+          if (tryCandidate(dx, dy, distance, false, true)) return true;
         }
       }
       if (startClearance < 0) {
@@ -1202,7 +1202,7 @@ export class MealTraffic {
           for (const scale of [1, .75, .5, .35, .25]) {
             const distance = extent * scale;
             if (distance < 2 * SEPARATION_DOCK_M) break;
-            if (tryCandidate(dx, dy, distance, true)) return true;
+            if (tryCandidate(dx, dy, distance, true, true)) return true;
           }
         }
       }

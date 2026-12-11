@@ -233,7 +233,7 @@ export class MealWorkcell {
   private claimedTarget = new Map<string, Vector3>();
   private handStages = new Map<
     string,
-    { key: string; step: number; implement?: string; closing?: boolean; leftApproach?: Vector3 }
+    { key: string; step: number; implement?: string; closing?: boolean; leftApproach?: Vector3; shellRolls?: number }
   >();
   private staffAprons = new Map<string, {
     task: string; at: FloorPoint; facing: number; aligned: boolean; emptyHandExit?: {x: number; y: number; yaw: number};
@@ -1329,7 +1329,7 @@ export class MealWorkcell {
       if (this.props.rinse.flowFraction > 0 || ["rinse-sprayer", "rinse-supply"].some(agent =>
         this.contacts.world.gapsBetween(all, { agent }, openWidth).length)) return true;
     } else if (this.at.distanceTo(release.target) > 0.03) {
-      const tray = release.object === "pasta-pan" && release.station === "pass" ? "pasta-pan" :
+      const tray = release.object === "pasta-pan" && (release.station === "pass" || release.station === "pasta") ? "pasta-pan" :
         release.object === "produce" && (release.station === "sink" || release.station === "board") ? "produce" : undefined;
       if (worker.archetype !== "optimus" || !tray) return true;
       const handle = this.props.cargoGripWorld(tray, new Vector3(), worker.role);
@@ -1863,6 +1863,7 @@ export class MealWorkcell {
     if (
       cook && assignment && yaw !== undefined && (
         (assignment.station === "pantry" && assignment.phase === "collect") ||
+        (assignment.id === "pasta-pass" && assignment.phase === "collect") ||
         rangeTool || boardKnife || emptyTrayPickup || transitPinch !== undefined || liftServiceLadle ||
         (assignment.id === "broccoli-pass" && assignment.phase === "deliver") || (assignment.phase === "deliver" &&
           (assignment.station === "soup" || assignment.station === "pasta" || assignment.station === "board" ||
@@ -1877,9 +1878,11 @@ export class MealWorkcell {
       const nominal: FloorPoint = liftServiceLadle
         ? [point[0] + forearm * Math.sin(yaw) - .39 * Math.cos(yaw),
           point[1] - forearm * Math.cos(yaw) - .39 * Math.sin(yaw)]
-        // Keep both arms under the soup and the planted heel clear of the opposite prep table's lower rail.
-        : assignment.id === "soup-pass" && assignment.phase === "deliver"
+        // Keep both arms under the hotel and the planted heel clear of the opposite prep table's lower rail and processor.
+        : (assignment.id === "soup-pass" || detouredHotel) && assignment.phase === "deliver"
         ? [point[0] + 0.12 * Math.sin(yaw) - 0.31 * Math.cos(yaw), point[1] - 0.12 * Math.cos(yaw) - 0.31 * Math.sin(yaw)]
+        : assignment.id === "pasta-pass" && assignment.phase === "collect"
+        ? [point[0] - 0.35 * Math.cos(yaw), point[1] - 0.35 * Math.sin(yaw)]
         // Bring the pasta carton past the holding cabinet before facing the range.
         // The carton projects ahead of the cook while walking up this aisle.
         : assignment.id === "dry" && assignment.phase === "deliver" && assignment.station === "pasta"
@@ -2433,7 +2436,8 @@ export class MealWorkcell {
         Math.hypot(pose.x - prior.base[0], pose.y - prior.base[1]) < .01;
       const strike = resolved.contacts.find(c => {
           if (c.a.agent !== id || c.compliant) return false;
-          if (c.b.fixture) return c.b.fixture !== "vessel:" + cargo &&
+          if (c.b.fixture) return (c.b.fixture !== "vessel:" + cargo ||
+            (atFinalReach && !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet))) &&
             /hand|finger|index|middle|thumb|jaw|gripper|wrist/i.test(c.a.link ?? "");
           return c.b.agent === id && target && (this.options.controller.isTaskDocked(id) || atFinalReach) &&
             [c.a.link, c.b.link].some(link =>
@@ -2956,6 +2960,10 @@ export class MealWorkcell {
           // When the compression covers the opposing air gap, roll the wrist with the
           // existing aperture. Pickup still requires both linings to touch the same bar.
           seatPinch = cargo === "side-lemons" ? netGapM < 0 : loose.gap_m <= this.contacts.world.skin && netGapM < -2 * preloadM;
+          const lastStep = this.contacts.last?.agents.get(r.id);
+          const hardShell = lastStep && lastStep.fraction < 0.05
+            ? lastStep.contacts.find(c => !c.compliant && c.a.agent === r.id && c.b.fixture === "vessel:" + cargo)
+            : undefined;
           if (seatPinch && loose.gap_m <= GRASP_SURFACE_TOLERANCE_M) {
             // Both linings already bear on the same bar. Hold that grasp through the pickup dwell.
             requested = this.at.clone();
@@ -2963,16 +2971,31 @@ export class MealWorkcell {
             const n = loose.normal;
             const close = Math.max(0, loose.gap_m + preloadM);
             requested = this.at.clone().addScaledVector(new Vector3(n[0], n[2], -n[1]), -close);
+            const firm = loose === thumb ? index : thumb;
             const shell = this.contacts.world.gapsBetween({agent: r.id, link: loose.a.link},
-              {agent: cargo, shape: loose.b.shape}, preloadM).find(c => c.a.shape !== loose.a.shape);
+              {agent: cargo, shape: loose.b.shape}, preloadM).find(c => c.a.shape !== loose.a.shape) ??
+              (hardShell && (hardShell.a.link === loose.a.link || hardShell.a.link === firm.a.link) ? hardShell : undefined);
             if (shell) {
               // Only a wrist rotation can seat the curved lining once the adjacent rigid
               // finger shell reaches the bar. Keep the opposite pad pressed while it rolls.
-              const firm = loose === thumb ? index : thumb;
               seatContacts = [{contact: shell, travelM: Math.max(0, preloadM / 4 - shell.gap_m)},
                 {contact: firm, travelM: Math.min(preloadM / 4, Math.max(0, -firm.gap_m - preloadM))},
                 {contact: loose, travelM: -close}];
             }
+          } else if (hardShell && hardShell.a.link?.includes(".hand.") &&
+              (stage.shellRolls ?? 0) < 8) {
+            // A rigid finger shell stopped on the steel bar before opposing linings compressed.
+            // Roll the accepted wrist about the bar using the measured 3D contact Jacobian so the
+            // hard shell separates while its curved lining turns toward the bar.
+            const same = hardShell.a.link.includes(".thumb.") ? thumb : index;
+            const other = same === index ? thumb : index;
+            stage.shellRolls = (stage.shellRolls ?? 0) + 1;
+            seatContacts = [
+              {contact: hardShell, travelM: Math.max(0, 0.002 - hardShell.gap_m)},
+              {contact: other, travelM: Math.min(preloadM / 4, Math.max(-0.0005, -(other.gap_m + preloadM)))},
+              {contact: same, travelM: -Math.min(0.002, Math.max(0.0005, same.gap_m))},
+            ];
+            requested = this.at.clone();
           } else {
             const across = new Vector3(index.normal[0] - thumb.normal[0], index.normal[2] - thumb.normal[2],
               thumb.normal[1] - index.normal[1]);

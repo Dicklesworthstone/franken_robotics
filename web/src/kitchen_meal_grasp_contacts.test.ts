@@ -1319,6 +1319,218 @@ test("the docked Optimus seizes the drained pasta hotel with opposing fingertips
   cell.dispose();
 }, 65_000);
 
+test("blocked Optimus hotel pickup recovers from rigid index PIP shell stop and seats pan on pass at 30 and 32 Hz (72v2s)", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const recordedDocked = {
+    pose: {
+      t: [13.881284210037666, 8.639447724043613, 2.180871468114196e-8] as Vec3,
+      q: [0.000006653896347725106, -0.000006692757809442253, -4.4196841508425675e-7, 0.9999999999553688] as [number, number, number, number],
+    },
+    roll: 0.000013307798612416377, pitch: -0.000013385509737062762, yaw: -8.840258960418623e-7,
+    mastPitch: 0.017427999999999985, mechClock: 120.51586585852557, gaitPhase: 757.2235176443127, gaitBlend: 0,
+    holding: true,
+    legs: {
+      "left.hip.yaw": 0.8998940847718713, "left.hip.roll": 0.14400548346141087, "left.hip.pitch": 0.4217700645457322,
+      "left.knee": -0.48052193479986177, "left.ankle.pitch": 0.05873666607430178, "left.ankle.roll": -0.14401093222684583,
+      "right.hip.yaw": -0.02324971087929715, "right.hip.roll": -0.0673321511052607, "right.hip.pitch": 0.43771930207898624,
+      "right.knee": -0.5832516604556653, "right.ankle.pitch": 0.14553303475934895, "right.ankle.roll": 0.06733246567128036,
+    },
+  };
+  const recordedApproach = {
+    pose: {
+      t: [13.878558722796042, 8.643052580661752, -0.00002405820393939911] as Vec3,
+      q: [-0.0002581331039434645, 0.00025891137089790014, -7.943252953232478e-7, 0.9999999331657836] as [number, number, number, number],
+    },
+    roll: -0.0005162666768517772, pitch: 0.0005178223202456905, yaw: -0.0000017223179070145127,
+    mastPitch: 0.006711999999999996, mechClock: 120.50990373073684, gaitPhase: 757.1860564905909, gaitBlend: 0.01,
+    holding: false,
+    legs: {
+      "left.hip.yaw": 0.9, "left.hip.roll": 0.145, "left.hip.pitch": 0.42269985785418634,
+      "left.knee": -0.4864011288960488, "left.ankle.pitch": 0.06430877036294079, "left.ankle.roll": -0.1447897481511505,
+      "right.hip.yaw": -0.023248241542832677, "right.hip.roll": -0.07217210599438856, "right.hip.pitch": 0.43888310203115294,
+      "right.knee": -0.5799908904556653, "right.ankle.pitch": 0.1410962533266931, "right.ankle.roll": 0.07215992850676631,
+    },
+  };
+
+  for (const [hz, rec, deliver] of [
+    [30, recordedDocked, true],
+    [32, recordedApproach, false],
+  ] as const) {
+    const dt = 1 / hz;
+    const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
+    cell.start("hybrid", "minestrone", batch);
+    const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+    controller.robots = [robot];
+    robot.pose = {t: [...rec.pose.t], q: [...rec.pose.q]};
+    robot.roll_rad = rec.roll; robot.pitch_rad = rec.pitch; robot.yaw_rad = rec.yaw;
+    robot.joints.mech_clock_s = rec.mechClock;
+    robot.joints.gait_phase = rec.gaitPhase;
+    robot.joints.gait_blend = rec.gaitBlend;
+    robot.joints.mast_pitch_rad = rec.mastPitch;
+    robot.joints.leg_angles_rad = {...rec.legs};
+    controller.setTaskPath(robot.id, [[13.885539443026424, 8.633000000100596, 0]], "Collect pasta pan", {yaw: 0, toleranceM: .008});
+    if (rec.holding) robot.task!.holding = true;
+    finishRecordedDrain(batch);
+    batch.assignments.set(robot.id, {id: "pasta-pass", worker: robot.id, station: "pasta", phase: "collect", progress: 0});
+    let packet = controller.snapshot();
+    cadFleet.sync(packet.robots, robot.id, null, false);
+    localProps.update(batch);
+    const pan = localProps.cargo.get("pasta-pan")!, startY = pan.getWorldPosition(new Vector3()).y;
+    const gripTarget = pan.getObjectByName("meal_grip")!.getWorldPosition(new Vector3());
+
+    let sawHardStop = false, checkedNaiveRefusal = false, opposedS = 0;
+    let compressedBoth = false, sameBarShape: number | undefined;
+    const maxSteps = deliver ? Math.ceil(60 * hz) : Math.ceil(14 * hz);
+    for (let i = 0; i < maxSteps; i++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleCamera);
+      cell.afterStep(packet);
+      const step = contacts.last!.agents.get(robot.id)!;
+      const rigidHit = step.fraction < 0.05 && step.contacts.find(c =>
+        !c.compliant && c.a.agent === robot.id && c.a.link === "left.hand.index.pip" &&
+        c.a.shape === 0 && c.b.fixture === "vessel:pasta-pan" && c.b.shape === 9);
+      if (rigidHit) {
+        sawHardStop = true;
+        if (!checkedNaiveRefusal) {
+          // Matched negative control: re-sending the unrolled closing command at this exact
+          // blocked pose still stops on rigid left.hand.index.pip shape 0 vs handle shape 9.
+          checkedNaiveRefusal = true;
+          const saved = cadFleet.saveWorkGrip(robot.id)!;
+          const savedLast = contacts.last;
+          const naive = contacts.resolve(cadFleet, packet, packet, [], (_p, advance) => {
+            cadFleet.sync(packet.robots, robot.id, null, false);
+            if (advance) cadFleet.setWorkTarget(robot.id, gripTarget, 0.024, dt, undefined, {precision: "approach"});
+            return true;
+          }, localProps.physical(batch), new Map([[robot.id, "pasta-pan"]]), dt, []);
+          const naiveStep = contacts.last!.agents.get(robot.id)!;
+          expect(naive.get(robot.id)).toBeLessThan(0.02);
+          expect(naiveStep.contacts.some(c =>
+            !c.compliant && c.a.link === "left.hand.index.pip" && c.a.shape === 0 &&
+            c.b.fixture === "vessel:pasta-pan" && c.b.shape === 9)).toBe(true);
+          expect(contacts.grasp.opposedPinch(robot.id, "pasta-pan", cadFleet)).toBe(false);
+          cadFleet.restoreWorkGrip(robot.id, saved);
+          contacts.last = savedLast;
+        }
+      }
+      if (!batch.lots["pasta-pan"].holder && !batch.completed.has("pasta-pass")) {
+        expect(contacts.supportsResting("pasta-pan", stations.pasta.fixture)).toBe(true);
+      }
+      if (contacts.grasp.opposedPinch(robot.id, "pasta-pan", cadFleet)) {
+        opposedS += dt;
+        const pads = contacts.grasp.pinchWitnesses(robot.id, "pasta-pan", cadFleet, GRASP_SURFACE_TOLERANCE_M);
+        if (pads && pads.index.gap_m < 0 && pads.thumb.gap_m < 0 && pads.index.b.shape === pads.thumb.b.shape) {
+          compressedBoth = true;
+          sameBarShape = pads.index.b.shape;
+        }
+      }
+      if (deliver && batch.completed.has("pasta-pass")) break;
+      if (!deliver && batch.assignments.get(robot.id)?.phase === "deliver" &&
+          pan.getWorldPosition(new Vector3()).y > startY + 0.005) break;
+    }
+    expect(sawHardStop).toBe(true);
+    expect(checkedNaiveRefusal).toBe(true);
+    expect(compressedBoth).toBe(true);
+    expect(sameBarShape).toBe(9);
+    expect(opposedS).toBeGreaterThanOrEqual(7);
+    expect(batch.pickupHandoffs).toHaveLength(0);
+    if (deliver) {
+      expect(batch.completed.has("pasta-pass")).toBe(true);
+      expect(batch.lots["pasta-pan"]).toMatchObject({at: "pass", holder: null});
+      expect(batch.lots["pasta-pan"].kg).toBeCloseTo(1.790408291, 7);
+      expect(contacts.supportsResting("pasta-pan", stations.pass.fixture)).toBe(true);
+    } else {
+      expect(batch.lots["pasta-pan"].holder).toBe(robot.id);
+      expect(batch.assignments.get(robot.id)?.phase).toBe("deliver");
+      expect(pan.getWorldPosition(new Vector3()).y).toBeGreaterThan(startY + 0.005);
+    }
+    cell.dispose();
+  }
+}, 120_000);
+
+test("externally obstructed and unrecoverable rigid-shell hotel pickups keep food supported and hand off distinctly to the cook (72v2s)", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const setupJammed = async (externalCollar: boolean) => {
+    const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
+    if (externalCollar) {
+      contacts.world.addFixture("test-bar-collar", [{shape: {kind: "sphere", c: [14.374, 8.823, 0.976], r: 0.018}}]);
+    }
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
+    cell.start("hybrid", "minestrone", batch);
+    const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+    controller.robots = [robot];
+    robot.pose = {
+      t: [13.881284210037666, 8.639447724043613, 2.180871468114196e-8],
+      q: [0.000006653896347725106, -0.000006692757809442253, -4.4196841508425675e-7, 0.9999999999553688],
+    };
+    robot.roll_rad = 0.000013307798612416377; robot.pitch_rad = -0.000013385509737062762; robot.yaw_rad = -8.840258960418623e-7;
+    robot.joints.mech_clock_s = 120.51586585852557;
+    robot.joints.gait_phase = 757.2235176443127;
+    robot.joints.gait_blend = 0;
+    robot.joints.mast_pitch_rad = 0.017427999999999985;
+    robot.joints.leg_angles_rad = {
+      "left.hip.yaw": 0.8998940847718713, "left.hip.roll": 0.14400548346141087, "left.hip.pitch": 0.4217700645457322,
+      "left.knee": -0.48052193479986177, "left.ankle.pitch": 0.05873666607430178, "left.ankle.roll": -0.14401093222684583,
+      "right.hip.yaw": -0.02324971087929715, "right.hip.roll": -0.0673321511052607, "right.hip.pitch": 0.43771930207898624,
+      "right.knee": -0.5832516604556653, "right.ankle.pitch": 0.14553303475934895, "right.ankle.roll": 0.06733246567128036,
+    };
+    controller.setTaskPath(robot.id, [[13.885539443026424, 8.633000000100596, 0]], "Collect pasta pan", {yaw: 0, toleranceM: .008});
+    robot.task!.holding = true;
+    finishRecordedDrain(batch);
+    for (const done of ["return-veg-tray", "broth", "beans-in", "probe", "soup-pass"] as const) batch.completed.add(done);
+    batch.assignments.set(robot.id, {id: "pasta-pass", worker: robot.id, station: "pasta", phase: "collect", progress: 0});
+    let packet = controller.snapshot();
+    cadFleet.sync(packet.robots, robot.id, null, false);
+    localProps.update(batch);
+    return {stations, controller, cadFleet, contacts, cell, batch, localProps, robot, packet};
+  };
+
+  // A: Deliberately obstructed external collar stops pickup, keeps hot pan supported, and reports the distinct external fixture.
+  {
+    const {stations, controller, cadFleet, contacts, cell, batch, localProps, robot, packet: p0} = await setupJammed(true);
+    let packet = p0;
+    const startY = localProps.cargo.get("pasta-pan")!.getWorldPosition(new Vector3()).y;
+    for (let i = 0; i < 360 && batch.pickupHandoffs.length === 0; i++) {
+      cell.beforeStep(STEP_S, packet);
+      packet = controller.step(STEP_S, idleCamera);
+      cell.afterStep(packet);
+      expect(contacts.grasp.opposedPinch(robot.id, "pasta-pan", cadFleet)).toBe(false);
+    }
+    expect(batch.pickupHandoffs).toEqual([expect.objectContaining({job: "pasta-pass", worker: robot.id, fixture: "test-bar-collar"})]);
+    expect(batch.lots["pasta-pan"]).toMatchObject({at: "pasta", holder: null});
+    expect(batch.lots["pasta-pan"].kg).toBeCloseTo(1.790408291, 7);
+    expect(localProps.cargo.get("pasta-pan")!.getWorldPosition(new Vector3()).y).toBeCloseTo(startY, 5);
+    expect(contacts.supportsResting("pasta-pan", stations.pasta.fixture)).toBe(true);
+    cell.dispose();
+  }
+
+  // B: Unrecoverable rigid-shell contact on vessel:pasta-pan hands off distinctly, withdraws Optimus, and the cook physically seats the pan on the pass.
+  {
+    const {stations, controller, cadFleet, contacts, cell, batch, robot, packet: p0} = await setupJammed(false);
+    let packet = p0, cookPickedUp = false;
+    for (let i = 0; i < 2400 && !batch.completed.has("pasta-pass"); i++) {
+      const stage = cell["handStages"].get(robot.id);
+      if (stage && stage.step >= 2) stage.shellRolls = 8;
+      cell.beforeStep(STEP_S, packet);
+      packet = controller.step(STEP_S, idleCamera);
+      cell.afterStep(packet);
+      if (!batch.pickupHandoffs.length) {
+        expect(contacts.grasp.opposedPinch(robot.id, "pasta-pan", cadFleet)).toBe(false);
+        expect(batch.lots["pasta-pan"].holder).toBeNull();
+        expect(contacts.supportsResting("pasta-pan", stations.pasta.fixture)).toBe(true);
+      }
+      if (batch.lots["pasta-pan"].holder === "chef-line") cookPickedUp = true;
+    }
+    expect(batch.pickupHandoffs).toEqual([expect.objectContaining({job: "pasta-pass", worker: robot.id, fixture: "vessel:pasta-pan"})]);
+    expect(cookPickedUp).toBe(true);
+    expect(batch.completed.has("pasta-pass")).toBe(true);
+    expect(batch.lots["pasta-pan"]).toMatchObject({at: "pass", holder: null});
+    expect(batch.lots["pasta-pan"].kg).toBeCloseTo(1.790408291, 7);
+    expect(contacts.supportsResting("pasta-pan", stations.pass.fixture)).toBe(true);
+    cell.dispose();
+  }
+}, 120_000);
+
 test("the loaded Optimus steps off the stockpot and sets its pasta on the steel pass", async () => {
   const {cell, batch, controller, cadFleet, contacts, robot, pan, lot, localProps} = await pickUpSupportedPasta(true);
   const id = robot.id, cargo = "pasta-pan", table = "fx_preptable_prep_4";

@@ -1,0 +1,146 @@
+{
+  "class_filter": {
+    "classification": "Type II",
+    "fuel": "Electric",
+    "input_kw": [
+      37.0,
+      38.5
+    ],
+    "product_type": "Combination",
+    "steam_pans": 20
+  },
+  "class_members": [
+    4609914,
+    4609954,
+    3436299,
+    3436300,
+    3436301,
+    3436302,
+    3436303,
+    3436304,
+    3436309,
+    3436310,
+    3436297,
+    3436298,
+    3436295,
+    3436296,
+    3436305,
+    3436306,
+    3436307,
+    3436308,
+    4481068,
+    4514284,
+    2407121,
+    2406797,
+    2406809,
+    2406811
+  ],
+  "notes": [
+    "The dataset lists convection preheat energy in whole kWh, so that row is compared to +/- 0.5 kWh.",
+    "The twin's cavity is the commissary roll-in's 640 x 700 x 1680 mm; the dataset lists no cavity.",
+    "Parity only: published test conditions are loose, and one listed model is not a calibration."
+  ],
+  "prediction": {
+    "file": "tools/kitchen_demo/combi_energystar_prediction.json",
+    "frozen_at": "2026-12-11T21:03:29.778Z",
+    "frozen_commit": "f18fdc5896363e755ff13951ef9795b1201a9978",
+    "sha256": "3c9a203998d6d54ab42f55915bcb90745da1dfa790d8888218544df1eff83471",
+    "twin_wasm_sha256": "c5e1db75d5d2d8cdd0fcc2711e98b7b63a4fdbaed7160af65207e954f60f78a7"
+  },
+  "quantities": {
+    "convection_idle_kw": {
+      "class": {
+        "distinct_values": 6,
+        "max": 1.98,
+        "min": 1.59,
+        "models": 24
+      },
+      "class_position": "within",
+      "gap": 0.007527611973571657,
+      "measured": 1.97,
+      "predicted": 1.9775276119735716,
+      "ratio": 1.0038211228292242
+    },
+    "convection_preheat_kwh": {
+      "class": {
+        "distinct_values": 3,
+        "max": 3.0,
+        "min": 1.0,
+        "models": 24
+      },
+      "class_position": "below",
+      "gap": -1.215164190959166,
+      "measured": 2.0,
+      "predicted": 0.7848358090408342,
+      "ratio": 0.3924179045204171
+    },
+    "convection_preheat_min": {
+      "class": {
+        "distinct_values": 5,
+        "max": 4.33,
+        "min": 2.9,
+        "models": 24
+      },
+      "class_position": "below",
+      "gap": -2.687251932309239,
+      "measured": 4.0,
+      "predicted": 1.312748067690761,
+      "ratio": 0.32818701692269026
+    },
+    "steam_idle_kw": {
+      "class": {
+        "distinct_values": 8,
+        "max": 3.06,
+        "min": 0.93,
+        "models": 24
+      },
+      "class_position": "within",
+      "gap": -0.9497845590674281,
+      "measured": 2.6,
+      "predicted": 1.650215440932572,
+      "ratio": 0.6346982465125277
+    },
+    "steam_preheat_min": {
+      "class": {
+        "distinct_values": 8,
+        "max": 11.41,
+        "min": 1.57,
+        "models": 24
+      },
+      "class_position": "below",
+      "gap": -4.346666666666667,
+      "measured": 5.83,
+      "predicted": 1.4833333333333334,
+      "ratio": 0.25443110348770726
+    }
+  },
+  "reality": "published-anchor",
+  "row": {
+    "brand": "Lainox",
+    "classification": "Type II - Floor and roll-in units",
+    "flags": [],
+    "fuel": "Electric",
+    "input_kw": 37.2,
+    "model": "NAE201BS",
+    "pans": 20.0,
+    "pd_id": 4481068,
+    "product_type": "Combination",
+    "row_id": "row-629j_niy9-jmig",
+    "values": {
+      "convection_idle_kw": 1.97,
+      "convection_preheat_kwh": 2.0,
+      "convection_preheat_min": 4.0,
+      "steam_idle_kw": 2.6,
+      "steam_preheat_min": 5.83
+    }
+  },
+  "schema": "frob-parity-row-v1",
+  "source": {
+    "dataset": "c8av-ccf7",
+    "fetched_at": "2026-12-11T21:04:10Z",
+    "rows_sha256": "d6d5f785caa283deae3f0f0cb59cd70a6c4c6ae9f0b4d1a8d08eb203deeef83a",
+    "url": "https://data.energystar.gov/resource/c8av-ccf7.json"
+  },
+  "status": "Parity",
+  "subject": "combi twin (FrankenSim Oven fitted to ASTM F2861 report 501322027.00-R0, scaled) behind the kitchen meal panel's combi kW and kWh"
+}

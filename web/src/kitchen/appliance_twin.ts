@@ -15,6 +15,12 @@
  * twelve-pan electric combi. The commissary's 37.2 kW 20-pan roll-ins ({@link addPlacedCombi}) are scaled from it,
  * with the estimated parts named. The fit sizes the cavity from the record's mean preheat power, so at full element
  * power the measured oven preheats in about 70 s where the lab measured 310 s.
+ *
+ * ENERGY STAR Parity (published-anchor) for the combi kW and kWh on the meal panel: tools/kitchen_demo/
+ * combi_energystar_parity.json. Run through F2861 at the listed 37.2 kW, 20-pan Lainox NAE201BS (dataset c8av-ccf7,
+ * row-629j_niy9-jmig) with its prediction frozen first, the twin idles at 1.98 kW in convection (listed 1.97 kW) but
+ * preheats in 1.31 min (listed 4.00 min; 2.90-4.33 min across the 24 listed 37-38.5 kW, 20-pan electric roll-ins).
+ * Its steam preheat is 1.48 min (listed 5.83 min), and its steam idle is 1.65 kW (listed 2.60 kW).
  */
 
 /** The wasm-bindgen class `apps/kitchen_twin_wasm` exports (its `src/web.rs`). */

@@ -243,8 +243,6 @@ struct SweepGeom {
 /// alone grew through a dozen reallocations every substep).
 #[derive(Default)]
 struct SubstepScratch {
-    link_rot: Vec<[f64; 9]>,
-    link_pos: Vec<[f64; 3]>,
     /// Each moving geom's posed collider, its position, and its link's speed bound times `1 + radius`.
     geom_pose: Vec<(ColliderPose, [f64; 3], f64)>,
     order: Vec<usize>,
@@ -321,6 +319,11 @@ struct Compiled {
     /// (`World::owner_dynamics_into`), and then the substep uses it as it is. A substep moving the state clears the
     /// flags; anything else that sets the state rebuilds this whole struct.
     poses: Vec<Se3>,
+    /// Each link's pose as `link_rot` (row-major rotation matrix) and `link_pos` (origin), lowered from `poses` with
+    /// them: every contact Jacobian walks a chain of these, and lowering a pose (its translation is a motor product)
+    /// once per state serves them all.
+    link_rot: Vec<[f64; 9]>,
+    link_pos: Vec<[f64; 3]>,
     twists: Vec<Twist>,
     speeds: Vec<f64>,
     bias: Vec<f64>,
@@ -334,13 +337,18 @@ struct Compiled {
 }
 
 impl Compiled {
-    /// The forward kinematics of the present state into `poses` and `twists`, unless they hold it already.
+    /// The forward kinematics of the present state into `poses` (and `link_rot`, `link_pos`) and `twists`, unless they
+    /// hold it already.
     fn ensure_kinematics(&mut self) -> R<()> {
         if !self.kinematics_ready {
             let kin = forward_kinematics_into(&self.model, BaseState::stationary(Se3::identity()), &self.q, &self.v,
                 &mut self.art).map_err(err("FK"))?;
             self.poses.copy_from_slice(kin.world_from_link);
             self.twists.copy_from_slice(kin.body_twist);
+            for ((rot, pos), p) in self.link_rot.iter_mut().zip(&mut self.link_pos).zip(&self.poses) {
+                *rot = p.rotation().matrix().m;
+                *pos = v3(p.translation());
+            }
             self.kinematics_ready = true;
         }
         Ok(())
@@ -385,9 +393,8 @@ impl Compiled {
         while let Some(a) = cursor {
             let l = &self.model.links()[a];
             if let Some(d) = self.model.dof_adr(a) {
-                let o = v3(self.poses[a].translation());
-                let r = sub(p, o);
-                let m = self.poses[a].rotation().matrix().m;
+                let r = sub(p, self.link_pos[a]);
+                let m = self.link_rot[a];
                 let col = |c: usize| [m[c], m[3 + c], m[6 + c]];
                 match l.joint().kind() {
                     JointKind::Free => {
@@ -1203,6 +1210,8 @@ impl World {
             art,
             dm,
             poses: vec![Se3::identity(); nl],
+            link_rot: vec![[0.0; 9]; nl],
+            link_pos: vec![[0.0; 3]; nl],
             twists: vec![Twist::zero(); nl],
             speeds: vec![0.0; nl],
             bias: vec![0.0; nv],
@@ -1606,18 +1615,14 @@ impl World {
         }
 
         let SubstepScratch {
-            link_rot, link_pos, geom_pose, order, keys, sweep, candidates, normal_force, disp_passive, disp_act, applied,
-            load_touched, index_of_row, cull_order, cull_keep,
+            geom_pose, order, keys, sweep, candidates, normal_force, disp_passive, disp_act, applied, load_touched,
+            index_of_row, cull_order, cull_keep,
         } = &mut self.bufs;
         // Posed colliders of every moving geom: link pose times the geom's local pose, as matrices (a validated SE(3)
         // compose per geom per substep was the world step's largest single cost).
-        link_rot.clear();
-        link_rot.extend(c.poses.iter().map(|p| p.rotation().matrix().m));
-        link_pos.clear();
-        link_pos.extend(c.poses.iter().map(|p| v3(p.translation())));
         geom_pose.clear();
         geom_pose.extend(c.geoms.iter().zip(&c.geom_local).map(|((_, g), (lr, lt))| {
-            let (r, t) = (&link_rot[g.link], link_pos[g.link]);
+            let (r, t) = (&c.link_rot[g.link], c.link_pos[g.link]);
             let mut rot = [[0.0; 3]; 3];
             for i in 0..3 {
                 for j in 0..3 {
@@ -1636,11 +1641,26 @@ impl World {
         self.contact_links.clear();
         self.contact_key.clear();
         let config = GeneralContactConfig::default();
-        order.clear();
-        order.extend(0..c.geoms.len());
         keys.clear();
         keys.extend((0..c.geoms.len()).map(|i| geom_pose[i].1[0] - c.geoms[i].1.radius - MARGIN_MAX));
-        order.sort_by(|&a, &b| keys[a].total_cmp(&keys[b]));
+        // The sweep order: the geoms by key, ties by index (what a stable sort of `0..n` by key gives), by insertion
+        // from the last substep's order. Geoms move little in a substep, so that order is all but this one, and the
+        // sort does a few hundred comparisons where sorting `0..n` afresh did thousands. Keys by `total_cmp`, then
+        // indices, are a total order: from any order of the indices, the sort ends in this one.
+        if order.len() != c.geoms.len() {
+            order.clear();
+            order.extend(0..c.geoms.len());
+        }
+        let before = |a: usize, b: usize| keys[a].total_cmp(&keys[b]).then(a.cmp(&b)).is_lt();
+        for i in 1..order.len() {
+            let x = order[i];
+            let mut j = i;
+            while j > 0 && before(x, order[j - 1]) {
+                order[j] = order[j - 1];
+                j -= 1;
+            }
+            order[j] = x;
+        }
         // A pair's margin is at most `half_margin(a) + half_margin(b)`, so once `b`'s sweep key passes `a`'s reach plus
         // the largest half margin, no later `b` can pass the sphere test: the sweep stops there instead of `MARGIN_MAX`
         // further on, and visits the same candidates in the same order.
@@ -1721,7 +1741,7 @@ impl World {
             let oi = c.geoms[i].0;
             if c.self_pairs[oi].is_some() {
                 let root = c.owner_link0[oi];
-                let (rr, d) = (&link_rot[root], sub(now.position, link_pos[root]));
+                let (rr, d) = (&c.link_rot[root], sub(now.position, c.link_pos[root]));
                 let rot: [f64; 9] = core::array::from_fn(|k| {
                     let (r, j) = (k / 3, k % 3);
                     rr[r] * now.rotation[0][j] + rr[3 + r] * now.rotation[1][j] + rr[6 + r] * now.rotation[2][j]
@@ -2083,8 +2103,7 @@ impl World {
             touched.clear();
             for load in &self.loads {
                 let g = c.owner_link0[load.owner] + load.link;
-                let m = c.poses[g].rotation().matrix().m;
-                let o = v3(c.poses[g].translation());
+                let (m, o) = (c.link_rot[g], c.link_pos[g]);
                 let pt = load.point;
                 let p = [
                     o[0] + m[0] * pt[0] + m[1] * pt[1] + m[2] * pt[2],
@@ -2291,9 +2310,10 @@ impl World {
     /// model of the robot, the same links in the same order: forward kinematics, Newton–Euler and the composite-rigid-
     /// body algorithm treat each tree of the forest on its own (a link's results depend on its own joint, its ancestors'
     /// and, for the mass and the bias, its descendants', summed in link order), so its part here is bit for bit what it
-    /// would compute itself.
-    pub(crate) fn owner_dynamics_into(&mut self, id: &str, kin: &mut Kinematics, bias: &mut Vec<f64>,
-        mass: &mut Vec<f64>) -> R<()> {
+    /// would compute itself. `frames` gets its links' poses lowered to a rotation matrix and an origin
+    /// (`Compiled::link_rot`, `Compiled::link_pos`), as the controller would lower them from `kin`.
+    pub(crate) fn owner_dynamics_into(&mut self, id: &str, kin: &mut Kinematics, frames: &mut Vec<([f64; 9], [f64; 3])>,
+        bias: &mut Vec<f64>, mass: &mut Vec<f64>) -> R<()> {
         self.compile()?;
         let oi = self.owner_index(id)?;
         let gravity = Vec3::new(self.gravity[0], self.gravity[1], self.gravity[2]);
@@ -2307,6 +2327,8 @@ impl World {
         let nv: usize = links.clone().map(|g| c.model.links()[g].joint().dof_count()).sum();
         kin.world_from_link.clear();
         kin.world_from_link.extend_from_slice(&c.poses[links.clone()]);
+        frames.clear();
+        frames.extend(c.link_rot[links.clone()].iter().copied().zip(c.link_pos[links.clone()].iter().copied()));
         kin.body_twist.clear();
         kin.body_twist.extend_from_slice(&c.twists[links]);
         bias.clear();

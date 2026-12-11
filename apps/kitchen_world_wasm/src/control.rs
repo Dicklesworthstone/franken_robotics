@@ -1397,12 +1397,15 @@ impl Controller {
         // world's next substep computes for the whole forest anyway, bit for bit what this controller's model of the
         // robot gives (`World::owner_dynamics_into`). Should the world refuse them (a state its next substep refuses
         // too), the controller computes them itself, and fails or not as it always did.
-        if world.owner_dynamics_into(&self.id, &mut sc.receipts.kin, &mut sc.h, &mut sc.m).is_err() {
+        // The world gives the link frames too, lowered from the same poses (`rot_of`, `pos_of` would give the same).
+        if world.owner_dynamics_into(&self.id, &mut sc.receipts.kin, &mut sc.frames, &mut sc.h, &mut sc.m).is_err() {
             {
                 let kin = forward_kinematics_into(&self.model, base_state(), q, v, &mut self.ws).map_err(err("FK"))?;
                 copy_into(&mut sc.receipts.kin.world_from_link, kin.world_from_link);
                 copy_into(&mut sc.receipts.kin.body_twist, kin.body_twist);
             }
+            sc.frames.clear();
+            sc.frames.extend(sc.receipts.kin.world_from_link.iter().map(|p| (rot_of(p), pos_of(p))));
             crba_into(&self.model, q, &mut self.ws, &mut self.mass_sparse).map_err(err("CRBA"))?;
             let m = refill(&mut sc.m, 0.0, nv * nv);
             let vals = self.mass_sparse.values();
@@ -1418,8 +1421,6 @@ impl Controller {
                 .map_err(err("RNEA"))?;
             copy_into(&mut sc.h, id.generalized_force);
         }
-        sc.frames.clear();
-        sc.frames.extend(sc.receipts.kin.world_from_link.iter().map(|p| (rot_of(p), pos_of(p))));
         let frames = &sc.frames;
         let m = &sc.m;
         let h = &mut sc.h;

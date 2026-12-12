@@ -123,6 +123,9 @@ export class DelayedWorldPhysics implements WorldPhysics {
 /** Per robot and figure joint, accumulated across every world build in this shift. */
 export type ShiftTorques = Record<string, NonNullable<WorldRobotReading["torque"]>>;
 
+/** Save the measured robots' model identity with the run. IDs alone need not name an archetype. */
+export type TorqueModels = Record<string, { archetype: string; massKg?: number }>;
+
 /** The floor zones a shift ran with, and what each world robot's feet did on the floor over all of it. */
 export interface ShiftFloor {
   zones: readonly FloorZone[];
@@ -439,7 +442,7 @@ export class WorldShiftRecorder {
     return [...this.lying.keys()];
   }
 
-  report(torques?: ShiftTorques, floor?: ShiftFloor) {
+  report(torques?: ShiftTorques, floor?: ShiftFloor, torqueModels?: TorqueModels) {
     const qpFailures: Record<string, { count: number; firstTick: number | null; firstJob: string | null; lastTick: number | null }> = {};
     let qpTotal = 0;
     for (const [id, q] of [...this.qp].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -457,6 +460,7 @@ export class WorldShiftRecorder {
       builds: this.world.builds,
       coverage: this.coverage,
       ...(torques && { torques }),
+      ...(torques && torqueModels && { torqueModels }),
       ...(floor && { floor }),
       suspendedChecks: this.suspendedChecks,
     };

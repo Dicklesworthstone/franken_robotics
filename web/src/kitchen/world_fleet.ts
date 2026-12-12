@@ -74,6 +74,8 @@ export interface FixtureTwinAsset {
 /** A robot's description for the world: its URDF with convex hulls, and its figure's standing root height. */
 export interface WorldRobotModel {
   urdf: string;
+  /** Unloaded mass from this URDF's link inertials, when supplied by the model builder. */
+  massKg?: number;
   hullNames: string[];
   hullCounts: number[];
   /** Hull points, flat, in the order of `hullNames`. */

@@ -4,12 +4,18 @@ import { mkdtempSync } from "node:fs";
 import { shiftReportMarkdown, summarizeShift } from "./kitchen/shift_report";
 import { figureJointName } from "./kitchen/world_fleet";
 
+const script = new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname;
+
+function result(stdout: string, stderr: string, status: number | null) {
+  const lines = stdout.split("\n").filter((l) => l.startsWith("{"));
+  return { status, stdout, stderr, lines, final: JSON.parse(lines.at(-1) ?? "{}") };
+}
+
 /** Run the headless shift runner; its JSON lines and exit status. */
 function runner(...args: string[]) {
-  const run = spawnSync(process.execPath, [new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname, ...args],
+  const run = spawnSync(process.execPath, [script, ...args],
     { encoding: "utf8", timeout: 400_000, maxBuffer: 1 << 28 });
-  const lines = run.stdout.split("\n").filter((l) => l.startsWith("{"));
-  return { status: run.status, stdout: run.stdout, stderr: run.stderr, lines, final: JSON.parse(lines.at(-1) ?? "{}") };
+  return result(run.stdout, run.stderr, run.status);
 }
 
 /** The runner's output without the contact solver's wall-clock `ms`, the one value it prints that no run repeats. */
@@ -17,7 +23,6 @@ const exact = (stdout: string) => stdout.replace(/,"ms":[0-9.e+-]+/g, "");
 
 test("a camera-clock shift emits whole JSON lines through a shared stdout and stderr pipe", () => {
   // A real shell pipe matters here. The two independent streams from spawnSync do not exercise 2>&1.
-  const script = new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname;
   const run = spawnSync("bash", ["-o", "pipefail", "-c", '"$@" 2>&1 | cat', "shift", process.execPath,
     "--smol", script, "--menu", "minestrone", "--clock", "camera", "--seconds", "2", "--interval", "1", "--record"],
     { encoding: "utf8", timeout: 60_000 });
@@ -63,20 +68,34 @@ test("world physics runs the shift deterministically, records it, and a reading 
 test("a delayed shift reports physical joint peaks and energy matching the raw duty traces without changing motion", async () => {
   const args = ["--physics", "world", "--read-delay", "3", "--seconds", "2"];
   const dir = mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/frob-duty-`);
-  const plain = runner(...args), measured = runner(...args, "--torque-readback"), logged = runner(...args, "--duty-log-dir", dir);
+  // Independent worlds can start together. Only the third writes traces. Drain both pipes while they run.
+  async function shift(...flags: string[]) {
+    const child = Bun.spawn([process.execPath, script, ...args, ...flags],
+      { stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(290_000) });
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return result(out, err, code);
+  }
+  const [plain, measured, logged] = await Promise.all([shift(), shift("--torque-readback"), shift("--duty-log-dir", dir)]);
   for (const run of [plain, measured, logged]) expect(run.status, run.stderr).toBe(0);
   expect(plain.final.world.torques).toBeUndefined();
+  expect(plain.final.world.torqueModels).toBeUndefined();
   for (const run of [measured, logged]) {
     expect(run.final.digest).toBe(plain.final.digest);
     expect(run.final.safety).toEqual(plain.final.safety);
-    const { torques: _, ...rest } = run.final.world;
+    const { torques: _, torqueModels, ...rest } = run.final.world;
+    expect(torqueModels["g1-01"].archetype).toBe("g1");
+    expect(torqueModels["g1-01"].massKg).toBeCloseTo(33.34, 2);
     expect(rest).toEqual(plain.final.world);
   }
   const summary = summarizeShift(logged.stdout), md = shiftReportMarkdown("delayed", summary);
   expect(summary.torques).toEqual(measured.final.world.torques);
+  expect(summary.torqueModels).toEqual(measured.final.world.torqueModels);
   const partial = summarizeShift(logged.lines[0]! + '\n{"unfinished":');
   expect(partial).toMatchObject({ outcome: "wall", physics: "world", ticks: 1, readDelayTicks: 3 });
   expect(partial.torques?.["g1-01"]?.["left.knee"]?.peakAt?.tick).toBe(0);
+  expect(partial.torqueModels).toEqual(summary.torqueModels);
+  expect(md).toContain("Unloaded model mass 33.34 kg");
+  expect(md).toContain("left.knee peak");
   expect(summarizeShift(plain.stdout).torques).toBeUndefined();
   expect(md).toContain("| left.knee | 139.00 |");
   for (const [id, count] of [["g1-01", 29], ["optimus-01", 54], ["quad-arm-01", 19]] as const) {

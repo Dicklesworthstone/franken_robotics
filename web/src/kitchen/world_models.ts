@@ -51,6 +51,7 @@ export function worldRobotModels(): Record<string, WorldRobotModel> {
     const hullNames = Object.keys(r.hulls);
     out[archetype] = {
       urdf: r.urdf,
+      massKg: r.massKg,
       hullNames,
       hullCounts: hullNames.map((n) => r.hulls[n]!.length),
       hullPoints: hullNames.flatMap((n) => r.hulls[n]!.flat()),

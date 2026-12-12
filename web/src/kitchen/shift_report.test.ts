@@ -63,6 +63,26 @@ test("a run stopped by the wall limit is summarized from its periodic reports an
   expect(md).toContain("| 3876 | 129.2 | optimus-01 | produce |");
 });
 
+test("the G1 comparison uses the recorded model and each knee, even below the modeled effort", () => {
+  const knee = (peakNm: number) => ({ peakNm, effortNm: 139, peakRatio: peakNm / 139, overS: 0, energyJ: 1 });
+  const legs = { "left.knee": knee(90), "right.knee": knee(119) };
+  const torques = { porter: legs, "g1-01": { "left.knee": knee(130) } };
+  const torqueModels = { porter: { archetype: "g1", massKg: 33.8 }, "g1-01": { archetype: "optimus", massKg: 70 } };
+  const render = (model = {}) => shiftReportMarkdown("shift", summarizeShift(log({ ...final, world: { ...world, torques, ...model } })));
+  expect(render()).not.toContain("published-anchor");
+  const md = render({ torqueModels });
+  expect(md).toContain("https://www.unitree.com/g1/");
+  expect(md).toContain("Unloaded model mass 33.80 kg");
+  expect(md).toContain("left.knee peak 90.000 N·m · reaches or exceeds G1 maximum 90 N·m · below G1 EDU maximum 120 N·m");
+  expect(md).toContain("right.knee peak 119.000 N·m");
+  expect(md).not.toContain("peak 130.000");
+  legs["left.knee"] = knee(88);
+  legs["right.knee"] = knee(120);
+  const next = render({ torqueModels });
+  expect(next).toContain("left.knee peak 88.000 N·m · below G1 maximum");
+  expect(next).toContain("right.knee peak 120.000 N·m · reaches or exceeds G1 maximum 90 N·m · reaches or exceeds G1 EDU maximum");
+});
+
 test("the last whole reading survives a wall limit and a later terminal record wins without adding snapshots", () => {
   const joint = { effortNm: 48, peakNm: 54, peakRatio: 1.125, overS: .012, energyJ: 12,
     firstOver: { tick: 5, job: null, phase: null }, peakAt: { tick: 9, job: "dry", phase: "deliver" } };

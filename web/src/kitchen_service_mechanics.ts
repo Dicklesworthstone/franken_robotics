@@ -25,7 +25,7 @@ import { addStance, noSlip, parseFloorZones } from "./kitchen/floor_zones";
 import { openDutyLog } from "./kitchen/actuator_duty";
 import { worldRobotModels } from "./kitchen/world_models";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
-import { DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder, type ShiftFloor, type ShiftTorques } from "./kitchen/shift_record";
+import { DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder, type ShiftFloor, type ShiftTorques, type TorqueModels } from "./kitchen/shift_record";
 import type { FloorBox, FloorDisc } from "./kitchen/safety_labels";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { bodyModels, committedBody, floorBoxes } from "./kitchen/posed_clearance";
@@ -173,6 +173,7 @@ scene.add(cadFleet.group);
 const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
 let worldFleet: WorldFleet | undefined;
 const torques: ShiftTorques | undefined = readTorques ? {} : undefined;
+const torqueModels: TorqueModels | undefined = readTorques ? {} : undefined;
 const floor: ShiftFloor | undefined = readSlip ? { zones: floorZones, slip: {} } : undefined;
 const duty = values["duty-log-dir"] ? openDutyLog(values["duty-log-dir"]) : undefined;
 if (values.physics === "world") {
@@ -180,7 +181,9 @@ if (values.physics === "world") {
   bindings.initSync({ module: await read("world/frob_kitchen_world_bg.wasm").arrayBuffer() });
   const fixtures: FixtureTwinAsset = await read("world/fixture_twins.json").json();
   // Accumulate on the physical step so rebuilds retain earlier effort and delayed steering never replays a sample.
-  const onTorque: TorqueSink | undefined = torques && ((world, id, archetype, spanS, joints) => {
+  const models = worldRobotModels();
+  const onTorque: TorqueSink | undefined = torques && torqueModels && ((world, id, archetype, spanS, joints) => {
+    torqueModels[id] ??= { archetype, massKg: models[archetype]?.massKg };
     const job = batch.assignments.get(id);
     addJointTorques(torques[id] ??= {}, archetype, joints,
       { tick: ticksRun, job: job?.id ?? null, phase: job?.phase ?? null });
@@ -190,7 +193,7 @@ if (values.physics === "world") {
     addStance(floor.slip[id] ??= noSlip(), stance);
     if (values["stance-log"]) appendFileSync(values["stance-log"], JSON.stringify({ tick: ticksRun, id, archetype, ...stance }) + "\n");
   });
-  worldFleet = new WorldFleet(bindings as KitchenWorldBindings, worldRobotModels(), fixtures, { floorZones }, onTorque, onStance);
+  worldFleet = new WorldFleet(bindings as KitchenWorldBindings, models, fixtures, { floorZones }, onTorque, onStance);
   controller.useWorldPhysics(readDelay ? new DelayedWorldPhysics(worldFleet, readDelay) : worldFleet);
   controller.armPosture = (id) => cadFleet.workArmAngles(id);
 }
@@ -469,7 +472,7 @@ function endFloor() {
 }
 function shiftRecord() {
   return { physics: values.physics, readDelayTicks: readDelay, ticks: ticksRun, digest: digest!.hex(), stall,
-    safety: safety.report(), world: recorder?.report(torques, endFloor()),
+    safety: safety.report(), world: recorder?.report(torques, endFloor(), torqueModels),
     ...(values["stop-at-fall"] && { stoppedAtFall: recorder!.falls.length > 0 }),
     ...(severity && { severity: { cookPolicy: values["cook-policy"], ...severity.report() } }) };
 }
@@ -1088,7 +1091,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
           ms: witness.contactStats?.ms,
           // A wall limit can interrupt the shift before the final receipt. Only finished stances
           // are in this snapshot. Closing a live stance here would change the slip measurement.
-          ...(torques || floor ? { worldReadback: { ticks: ticksRun, readDelayTicks: readDelay, torques, floor } } : {}),
+          ...(torques || floor ? { worldReadback: { ticks: ticksRun, readDelayTicks: readDelay, torques, torqueModels, floor } } : {}),
           ...(digest ? { digest: digest.hex(), falls: recorder?.falls.length, fallen: recorder?.fallen } : {}),
         }),
       );

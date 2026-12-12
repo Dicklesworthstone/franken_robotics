@@ -3,7 +3,7 @@
  * a summary: how the run ended, its digest, every fall, the world's failures, coverage, per-job completion times,
  * portions and temperatures; and writes it as a Markdown report (`kitchen_shift_report.ts`).
  */
-import { fallSignsNote, type CounterRecord, type CoverageTally, type FallRecord, type ShiftFloor, type ShiftTorques } from "./shift_record";
+import { fallSignsNote, type CounterRecord, type CoverageTally, type FallRecord, type ShiftFloor, type ShiftTorques, type TorqueModels } from "./shift_record";
 import { SLIP_M } from "./floor_zones";
 import type { TorqueTick } from "./world_fleet";
 
@@ -35,6 +35,7 @@ export interface ShiftSummary {
   narrowphaseErrors: CounterRecord | null;
   coverage: CoverageTally | null;
   torques?: ShiftTorques;
+  torqueModels?: TorqueModels;
   floor?: ShiftFloor;
   portions: Record<string, number> | null;
   temperaturesC: Record<string, number> | null;
@@ -60,7 +61,7 @@ function sumSpilled(final: Line): number {
   return kg;
 }
 
-/** Parse a shift log (the runner's stdout). Throws when it holds neither a final receipt nor an abort record. */
+/** Parse a shift log, falling back to the last whole periodic report if the run was interrupted. */
 export function summarizeShift(text: string): ShiftSummary {
   const raw = text.split("\n");
   const last = raw.findLastIndex((l) => l.trim() !== "");
@@ -83,13 +84,14 @@ export function summarizeShift(text: string): ShiftSummary {
   if (!record) {
     // Stopped from outside (the envelope's wall limit): what the periodic reports and fall lines recorded.
     if (!periodic) throw new Error("the log holds no final receipt, abort record or periodic report");
-    const measured = periodic.worldReadback as { ticks: number; readDelayTicks: number; torques?: ShiftTorques; floor?: ShiftFloor } | undefined;
+    const measured = periodic.worldReadback as Pick<ShiftSummary, "ticks" | "readDelayTicks" | "torques" | "torqueModels" | "floor"> | undefined;
     return {
       physics: measured || lines.some((l) => "fall" in l) ? "world" : "unknown",
       readDelayTicks: measured?.readDelayTicks ?? Number.NaN, mode: "", menu: "",
       outcome: "wall", elapsedS: Number(periodic.t), ticks: measured?.ticks ?? Number.NaN, digest: String(periodic.digest ?? ""),
       jobs: history,
       ...(measured?.torques && { torques: measured.torques }),
+      ...(measured?.torqueModels && { torqueModels: measured.torqueModels }),
       ...(measured?.floor && { floor: measured.floor }),
       falls: lines.filter((l) => "fall" in l).map((l) => l.fall as FallRecord), stall: null, aborted: null,
       qpFailures: null, splitSubsteps: null, contactsCulled: null, narrowphaseErrors: null, coverage: null,
@@ -100,7 +102,7 @@ export function summarizeShift(text: string): ShiftSummary {
   }
   const world = record.world as { falls: FallRecord[]; qpFailures: { total: number }; splitSubsteps: CounterRecord;
     contactsCulled: CounterRecord; narrowphaseErrors: CounterRecord; coverage: CoverageTally;
-    torques?: ShiftTorques; floor?: ShiftFloor } | undefined;
+    torques?: ShiftTorques; torqueModels?: TorqueModels; floor?: ShiftFloor } | undefined;
   const falls = world?.falls ?? lines.filter((l) => "fall" in l).map((l) => l.fall as FallRecord);
   const aborted = (abortLine?.aborted ?? null) as ShiftSummary["aborted"];
   const stall = (record.stall ?? null) as ShiftSummary["stall"];
@@ -127,6 +129,7 @@ export function summarizeShift(text: string): ShiftSummary {
     narrowphaseErrors: world?.narrowphaseErrors ?? null,
     coverage: world?.coverage ?? null,
     ...(world?.torques && { torques: world.torques }),
+    ...(world?.torqueModels && { torqueModels: world.torqueModels }),
     ...(world?.floor && { floor: world.floor }),
     portions: (final?.portions ?? null) as Record<string, number> | null,
     temperaturesC: (periodic?.temperaturesC ?? null) as Record<string, number> | null,
@@ -181,7 +184,21 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
       for (const [robot, joints] of Object.entries(s.torques)) {
         const rows = Object.entries(joints).sort((a, b) => b[1].peakRatio - a[1].peakRatio);
         const over = rows.filter(([, j]) => j.overS > 0).length;
-        out.push("", `**${robot}** · ${over}/${rows.length} joints exceeded their modeled effort limit`, "",
+        out.push("", `**${robot}** · ${over}/${rows.length} joints exceeded their modeled effort limit`);
+        const model = s.torqueModels?.[robot];
+        if (model?.archetype === "g1") {
+          // The same anchors as apps/kitchen_world_wasm/tests/torque_readback.rs. Compare the actual
+          // knee peaks before rounding, independently of the URDF effort used for the table below.
+          out.push("", "published-anchor · [Unitree G1 specifications](https://www.unitree.com/g1/) (2026-12-12)");
+          if (model.massKg !== undefined) out.push(`- Unloaded model mass ${f(model.massKg, 2)} kg · G1 with battery approximately 35 kg`);
+          for (const knee of ["left.knee", "right.knee"]) {
+            const j = joints[knee];
+            if (!j) continue;
+            const compare = (limit: number) => j.peakNm >= limit ? "reaches or exceeds" : "below";
+            out.push(`- ${knee} peak ${f(j.peakNm, 3)} N·m · ${compare(90)} G1 maximum 90 N·m · ${compare(120)} G1 EDU maximum 120 N·m`);
+          }
+        }
+        out.push("",
           "| joint | rated N·m | peak N·m | peak / rated | above limit s | energy J | first over (tick · job) | peak (tick · job) |",
           "|---|---:|---:|---:|---:|---:|---|---|");
         for (const [name, j] of rows) {

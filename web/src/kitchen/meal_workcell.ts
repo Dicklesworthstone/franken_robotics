@@ -85,6 +85,8 @@ interface WorkcellOptions {
   controller: CommissaryFleetController;
   cadFleet: KitchenCadFleet;
   clockHeld?: () => boolean;
+  /** Cooks keep their path past robots (`MealTrafficOptions.cooksKeepPath`). */
+  cooksKeepPath?: boolean;
   onRosterChange?: (crew: MealCrew) => void;
   onShowPass?: (dock: MealStations["pass"]) => void;
   onShowStation?: (dock: MealStations["pass"]) => void;
@@ -447,6 +449,7 @@ export class MealWorkcell {
     const map = this.options.controller.map;
     this.walkMap = new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, 0.30, 1.85);
     this.traffic = new MealTraffic(this.walkMap, map.room_width_m, map.room_depth_m, {
+      cooksKeepPath: this.options.cooksKeepPath,
       yieldObstacles: () => {
         // Fixed range tipping rest, stationed upright produce tray, and open walk-in doors
         // overhang the aisle; publish their accepted solids so yielding crew steer clear.
@@ -916,9 +919,10 @@ export class MealWorkcell {
     const add = (id: string, x: number, y: number, dx: number, dy: number) => {
       if (id !== worker.id) blocks.push({ id, min_m: [x - dx, y - dy, 0], max_m: [x + dx, y + dy, 2] });
     };
+    const keepsPath = worker.role === "cook" && this.options.cooksKeepPath;
     for (const actor of this.options.controller.robots) {
       const spec = ARCHETYPE_CATALOG[actor.archetype_id];
-      if (!spec || actor.id === worker.id) continue;
+      if (!spec || actor.id === worker.id || keepsPath) continue;
       const {halfX, halfY} = trafficChassisFootprint(actor.yaw_rad, spec);
       add(actor.id, actor.pose.t[0], actor.pose.t[1], halfX, halfY);
       const park = this.waiting.get(actor.id);
@@ -2248,10 +2252,11 @@ export class MealWorkcell {
     let approachFacing: number | undefined = cook && assignment?.id === "broccoli-hold" &&
       loadMotion?.warmerApproach?.steps.length === 0 ? dockYaw : undefined;
     const liftServiceLadle = tool?.key.startsWith("service-ladle/pickup/");
-    // A detour can bring the pasta hotel side-on to the serving bowls. Turn on the free floor
-    // and hold that facing through placement; the ordinary straight-in route clears the bowls.
-    const detouredHotel = assignment?.id === "pasta-pass" && assignment.phase === "deliver" &&
-      (apron?.task === approachKey || this.traffic?.current(worker.id)?.state === "detour");
+    // The pasta hotel turns on the same free floor as the soup hotel and keeps that facing through placement.
+    // Walked to the point 0.65 m behind the dock instead, the cook faces the opposite prep table and the hotel
+    // reaches into its food processor. Backed off that, the cook stood at the dock and turned the hotel into a
+    // serving bowl, where every later step was refused and the shift stalled.
+    const cookHotel = assignment?.id === "pasta-pass" && assignment.phase === "deliver";
     if (
       cook && assignment && yaw !== undefined && (
         (assignment.station === "pantry" && assignment.phase === "collect") ||
@@ -2259,7 +2264,7 @@ export class MealWorkcell {
         rangeTool || boardKnife || emptyTrayPickup || transitPinch !== undefined || liftServiceLadle ||
         (assignment.id === "broccoli-pass" && assignment.phase === "deliver") || (assignment.phase === "deliver" &&
           (assignment.station === "soup" || assignment.station === "pasta" || assignment.station === "board" ||
-            assignment.id === "soup-pass" || detouredHotel || assignment.station === "dish-return"))
+            assignment.id === "soup-pass" || cookHotel || assignment.station === "dish-return"))
       )
     ) {
       // Turn on the free floor before the last step. A cook turning at the dock
@@ -2271,7 +2276,7 @@ export class MealWorkcell {
         ? [point[0] + forearm * Math.sin(yaw) - .39 * Math.cos(yaw),
           point[1] - forearm * Math.cos(yaw) - .39 * Math.sin(yaw)]
         // Keep both arms under the hotel and the planted heel clear of the opposite prep table's lower rail and processor.
-        : (assignment.id === "soup-pass" || detouredHotel) && assignment.phase === "deliver"
+        : (assignment.id === "soup-pass" || cookHotel) && assignment.phase === "deliver"
         ? [point[0] + 0.12 * Math.sin(yaw) - 0.31 * Math.cos(yaw), point[1] - 0.12 * Math.cos(yaw) - 0.31 * Math.sin(yaw)]
         : assignment.id === "pasta-pass" && assignment.phase === "collect"
         ? [point[0] - 0.35 * Math.cos(yaw), point[1] - 0.35 * Math.sin(yaw)]

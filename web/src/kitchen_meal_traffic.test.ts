@@ -861,6 +861,38 @@ describe('meal traffic decisions with a robot', () => {
     expect(traffic.current('quad-arm-01')!.route.at(-1)).toEqual(goal);
   });
 
+  test('a cook who keeps their path walks straight at a robot, which steps aside; by default the cook gives way (14lrs)', () => {
+    const start: FloorPoint = [11.7, 9.3], goal: FloorPoint = [11.7, 11.3];
+    const crew = new KitchenStaffCrew(rigs);
+    crew.dispatch({staff_id: 'chef-prep', seq: 1, preset: 'p50', at: {x: start[0], y: start[1], yaw: Math.PI / 2},
+      goal: {x: start[0], y: start[1], yaw: Math.PI / 2}, activity: 'walk'});
+    const cook = staffTrafficAgent(crew.frames()[0]!, 'crossing');
+    // A loaded Optimus comes the other way down the same aisle. A load outranks an empty-handed cook.
+    const oncoming: TrafficAgent = {...robotAgent('optimus-01', 'optimus', 11.7, 11.0, -Math.PI / 2, 'crossing'), carrying_kg: 4};
+    // An idle G1 stands in it.
+    const parked = robotAgent('g1-01', 'g1', 11.7, 10.4, -Math.PI / 2, 'idle');
+    const meet = (cooksKeepPath: boolean | undefined, robot: TrafficAgent, to: FloorPoint) => {
+      const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m, {cooksKeepPath});
+      traffic.observe(0, [cook, robot]);
+      traffic.plan('chef-prep', start, goal, Math.PI / 2);
+      traffic.plan(robot.id, robot.position, to);
+      for (let i = 0; i < 3; i++) traffic.observe(0.16, [cook, robot]);
+      return {cook: traffic.current('chef-prep')!, robot: traffic.current(robot.id)!, events: traffic.events};
+    };
+    const polite = meet(undefined, oncoming, [11.7, 8.9]);
+    expect(polite.cook.waitFor).toBe('optimus-01');
+    expect(polite.events).toEqual(meet(false, oncoming, [11.7, 8.9]).events);
+    for (const [robot, to] of [[oncoming, [11.7, 8.9]], [parked, parked.position]] as [TrafficAgent, FloorPoint][]) {
+      const {cook: kept, robot: gave, events} = meet(true, robot, to);
+      expect(kept).toMatchObject({state: 'go', waitFor: null, revision: 1});
+      expect(kept.route.at(-1)).toEqual(goal);
+      for (const [x] of kept.route) expect(Math.abs(x - start[0])).toBeLessThan(0.15);
+      expect(gave.waitFor).toBe('chef-prep');
+      expect(['yield', 'make-way', 'detour']).toContain(gave.state);
+      expect(events.filter(e => e.id === 'chef-prep')).toHaveLength(1);
+    }
+  });
+
   test('a cook progressing down the dispatched northern aisle keeps the knife route and still yields to an occupied leg', () => {
     const id = 'chef-line';
     const at = {x: 8.942319679480772, y: 14.475267032744263, yaw: 1.6053367935975744};

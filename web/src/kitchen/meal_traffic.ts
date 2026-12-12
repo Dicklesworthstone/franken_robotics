@@ -519,6 +519,9 @@ function turnRadius(a: TrafficAgent) {
 export interface MealTrafficOptions {
   /** Grid cell [m] (default 0.1). */
   cell_m?: number;
+  /** Cooks keep their path: they neither plan around robots nor give way to them. The robots still give way, and the
+   * contact layer still keeps bodies apart. For measuring how often, and how fast, robots and cooks meet. */
+  cooksKeepPath?: boolean;
   /** Accepted floor footprints of stationed equipment that projects into a worker's way out. */
   yieldObstacles?: () => Array<{id: string; footprint: FloorPoint[]}>;
   /** Verify a facing-held unladen cook retreat sweeps clear of the stationary peer and room solids. */
@@ -732,6 +735,7 @@ export class MealTraffic {
       if (!t.plan || handled.has(t.agent.id)) continue;
       this.progress(t);
       const blocked = blockers.get(t.agent.id);
+      if (this.options.cooksKeepPath && t.agent.kind === "person" && this.moving(t)) this.sendRobotAside(t, blocked, handled);
       const fixturePinned = Boolean(
         !isProtected(t.agent) && (t.agent.kind === "person" || t.agent.activity === "crossing") && !(t.agent.carrying_kg ?? 0) &&
         blocked && blocked.fraction < .02 && !blocked.agents.length && blocked.bodyFixture &&
@@ -832,6 +836,8 @@ export class MealTraffic {
    * the one that has given way more often; then the smaller id.
    */
   private outranks(a: Track, b: Track) {
+    if (this.keepsPath(a, b)) return true;
+    if (this.keepsPath(b, a)) return false;
     const key = (t: Track) => [
       Number(isProtected(t.agent)),
       Number(this.moving(t) && this.isNarrow(t.agent.position)),
@@ -844,6 +850,25 @@ export class MealTraffic {
     return a.agent.id < b.agent.id;
   }
 
+  /** Is `t` a cook who keeps their path past the robot `o` (`cooksKeepPath`)? */
+  private keepsPath(t: Track, o: Track | undefined) {
+    return Boolean(this.options.cooksKeepPath) && t.agent.kind === "person" && o?.agent.kind === "robot";
+  }
+
+  /** The nearest robot in the way of a cook who keeps their path steps aside, off the measured contact if they touch.
+   * One with nowhere to go is asked again after MAKE_WAY_RETRY_S. */
+  private sendRobotAside(cook: Track, blocked: TrafficBlocker | undefined, handled: Set<string>) {
+    const robot = this.conflict(cook, blocked, o => this.keepsPath(cook, o));
+    if (!robot || handled.has(robot.agent.id) || isProtected(robot.agent) || this.time < robot.fixedUntil) return;
+    if (this.givingWayTo(robot, cook) && (this.moving(robot) || this.time - robot.since < RECHECK_S)) return;
+    handled.add(robot.agent.id);
+    const away = blocked && blocked.fraction < 0.98 ? blocked.away?.[robot.agent.id] : undefined;
+    if (away && this.separateWaitingPeer(cook, robot, away)) return;
+    if (!this.giveWay(robot, cook, this.moving(robot) ? "yield" : "make-way", `clear ${cook.agent.id}'s way`)) {
+      robot.fixedUntil = this.time + MAKE_WAY_RETRY_S;
+    }
+  }
+
   /** Someone else's footprint, or its reach when at a task, as a zone. */
   private bodyZones(o: Track): Zone[] {
     const out = [zone(o.agent.id, TRAFFIC_MARGIN_M, o.agent.footprint)];
@@ -854,7 +879,8 @@ export class MealTraffic {
   }
 
   /** The nearest agent in this one's way: in its footprint's sweep ahead, or reported stopping it by the contacts layer. */
-  private conflict(t: Track, blocked: TrafficBlocker | undefined): Track | null {
+  private conflict(t: Track, blocked: TrafficBlocker | undefined,
+    counts: (o: Track) => boolean = o => !this.keepsPath(t, o)): Track | null {
     const a = t.agent;
     const path = this.ahead(t);
     // Sweep LOOKAHEAD_M beyond the front, and through to the end of any single-file stretch starting within NARROW_SCAN_M.
@@ -872,7 +898,7 @@ export class MealTraffic {
     let bestS = Infinity;
     const sweep = samples(path, this.cell, limit);
     for (const o of this.tracks.values()) {
-      if (o === t || !o.agent.footprint.length) continue;
+      if (o === t || !o.agent.footprint.length || !counts(o)) continue;
       const zones = this.bodyZones(o);
       for (const {p, s, dir} of sweep) {
         if (s >= bestS) break;
@@ -889,7 +915,7 @@ export class MealTraffic {
     if (!best && blocked && blocked.fraction < 0.98) {
       for (const id of blocked.agents) {
         const o = this.tracks.get(id);
-        if (o) return o;
+        if (o && counts(o)) return o;
       }
     }
     return best;
@@ -1113,7 +1139,7 @@ export class MealTraffic {
   ) {
     t.progressAt = this.time;
     t.progressLeft = pathLength(this.ahead(t));
-    const by = blocked?.agents.map(id => this.tracks.get(id)).find((o): o is Track => Boolean(o));
+    const by = blocked?.agents.map(id => this.tracks.get(id)).find((o): o is Track => Boolean(o) && !this.keepsPath(t, o));
     // The floor drive can come to rest before either hull contacts its peer. Use the
     // actual limiting body when the empty carrier has stopped making progress.
     const peer = t.agent.shieldPeer && this.tracks.get(t.agent.shieldPeer);
@@ -1312,6 +1338,7 @@ export class MealTraffic {
     short = false,
     fitted = false,
   ): { route: FloorPoint[]; braceArm?: "L" | "R" } | null {
+    if (this.keepsPath(t, other)) return null;
     const p = t.agent.position;
     const need = turnRadius(t.agent) + TRAFFIC_MARGIN_M;
     const limit = t.agent.kind === "person" || short ? BACKSTEP_M : ESCAPE_SEARCH_M;
@@ -1502,7 +1529,7 @@ export class MealTraffic {
 
   /** `t` gives way to `w`: detour to its goal off `w`'s corridor, or step off it (and any `extra` zone) and wait. */
   private giveWay(t: Track, w: Track, state: "yield" | "make-way", reason: string, extra: Zone[] = []): boolean {
-    if (isProtected(t.agent)) return false;
+    if (isProtected(t.agent) || this.keepsPath(t, w)) return false;
     const corridor = this.corridorOf(w);
     // Already giving way to someone else: stay off their corridor too, and no detour home yet.
     const first = this.givingWay(t) && t.plan!.waitFor !== w.agent.id ? this.tracks.get(t.plan!.waitFor!) : undefined;
@@ -1582,6 +1609,8 @@ export class MealTraffic {
   }
 
   private setPlan(t: Track, state: TrafficState, route: FloorPoint[], waitFor: string | null, reason: string, facing?: number, braceArm?: "L" | "R") {
+    // A cook who keeps their path never holds, queues or yields for a robot.
+    if (waitFor && this.keepsPath(t, this.tracks.get(waitFor))) return;
     const prev = t.plan;
     // Standing in place is the same plan however the body sways.
     const tolerance = state === "hold" || state === "blocked" ? 0.05 : 1e-9;
@@ -1622,7 +1651,7 @@ export class MealTraffic {
   private routeZones(t: Track, except?: string): {firm: Zone[]; movable: Zone[]} {
     const firm: Zone[] = [], movable: Zone[] = [];
     for (const o of this.tracks.values()) {
-      if (o === t || o.agent.id === except || !o.agent.footprint.length || this.moving(o)) continue;
+      if (o === t || o.agent.id === except || !o.agent.footprint.length || this.moving(o) || this.keepsPath(t, o)) continue;
       if (this.movable(o)) for (const z of this.bodyZones(o)) movable.push({...z, cost: MOVABLE_COST});
       else firm.push(...this.bodyZones(o));
     }

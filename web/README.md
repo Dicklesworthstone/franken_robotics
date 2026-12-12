@@ -114,6 +114,16 @@ node tools/kitchen_demo/evaluate_camera_policy.mjs \
   --url 'http://127.0.0.1:18795/kitchen/' --robot optimus --windows 8 --hazard wet_floor
 ```
 
+The paired study in `tools/kitchen_demo/paired_study_plan.json` was registered before it ran: seeds 1 to 16 for each of three hazards, on planar physics with ground-truth speed. Four seeds start with a robot obstructed and are excluded by the plan's rule, which leaves 12 pairs per hazard. Differences are applied minus observed, with 95% bootstrap intervals.
+
+| Hazard | Least clearance, observed | Least clearance, applied | Difference (m) | Goal progress difference (m) |
+| --- | --- | --- | --- | --- |
+| none | 0.077 m | 0.200 m | +0.122 [+0.051, +0.207] | -0.83 [-1.50, -0.33] |
+| wet_floor | 0.008 m | 0.191 m | +0.183 [+0.106, +0.266] | -0.80 [-1.16, -0.46] |
+| speedrack_aisle | 0.107 m | 0.162 m | +0.055 [+0.018, +0.106] | -0.25 [-0.41, -0.12] |
+
+Applying the controls keeps more clearance over the same 16 seconds, and the robot gets less far. The study does not show that it avoids obstacles better over the same ground: a check added after the results changes sign depending on whether the two runs are matched by path driven or by goal progress. No effect on contact was detectable, and no robot fell. The negative control, which sends zero risk and full speed on the same schedule, had no detectable effect on least clearance. The three hazards reuse the same seeds, so they are not independent replications. These are simulation results and make no claim about a real robot.
+
 Open `/kitchen/?seed=3&robot=optimus&hazard=wet_floor` for a repeatable patrol. A seed selects
 the robot starts, waypoint order, dispatch delays, rack and grease locations, and which fitted
 door opens when you choose `hazard=door`. The hazard switch is independent of the seed, so

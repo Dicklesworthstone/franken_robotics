@@ -74,6 +74,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
+let paintState = 0;
+function paintRandom() {
+  paintState = paintState + 0x6d2b79f5 | 0;
+  let t = Math.imul(paintState ^ paintState >>> 15, 1 | paintState);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+}
 
 // frankensim:hotline
 import * as THREE5 from "three";
@@ -2425,8 +2432,8 @@ function printMat() {
     x.arc(ox, oy, 127, 0, Math.PI * 2);
     x.fill();
     for (let i = 0; i < 900; i++) {
-      const yy = oy - 127 + Math.random() * 254;
-      x.fillStyle = `rgba(255,255,255,${(Math.random() * 0.08).toFixed(3)})`;
+      const yy = oy - 127 + paintRandom() * 254;
+      x.fillStyle = `rgba(255,255,255,${(paintRandom() * 0.08).toFixed(3)})`;
       x.fillRect(ox - 127, yy, 254, 1);
     }
     x.strokeStyle = "#141414";
@@ -2481,8 +2488,8 @@ function printMat() {
     x.fillStyle = "#d4d6d8";
     x.fillRect(ox, oy, 512, 256);
     for (let i = 0; i < 400; i++) {
-      x.fillStyle = `rgba(255,255,255,${(Math.random() * 0.1).toFixed(3)})`;
-      x.fillRect(ox, oy + Math.random() * 256, 512, 1);
+      x.fillStyle = `rgba(255,255,255,${(paintRandom() * 0.1).toFixed(3)})`;
+      x.fillRect(ox, oy + paintRandom() * 256, 512, 1);
     }
     x.strokeStyle = "#1a1a1a";
     x.lineWidth = 4;

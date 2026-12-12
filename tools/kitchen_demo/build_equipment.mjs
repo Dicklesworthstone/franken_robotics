@@ -45,7 +45,17 @@ const result = await esbuild.build({
     contents: "import './hotline'; import './cooking'; import './ovens'; import './cold'; import './support'; export {buildFixture} from './index';",
     sourcefile: 'commissary-equipment.ts',
   },
-  banner: {js: `// Generated from FrankenSim kitchen-web models tree ${tree} by tools/kitchen_demo/build_equipment.mjs\n/*\n${license.trim()}\n*/`},
+  // The donor brushes its control dials and rating labels with Math.random. The robots' cameras see them, so every page
+  // load must paint them alike or a seeded evaluation cannot repeat (frob-kitchen-closed-loop-paired-study-m4hun).
+  define: {'Math.random': 'paintRandom'},
+  banner: {js: `// Generated from FrankenSim kitchen-web models tree ${tree} by tools/kitchen_demo/build_equipment.mjs\n/*\n${license.trim()}\n*/
+let paintState = 0;
+function paintRandom() {
+  paintState = paintState + 0x6d2b79f5 | 0;
+  let t = Math.imul(paintState ^ paintState >>> 15, 1 | paintState);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+}`},
   bundle: true,
   write: false,
   format: 'esm',

@@ -177,6 +177,36 @@ test('the controller ignores risk for the negative control only, so it drives at
   expect(travel('negative-control', 0)).toEqual(control);
 });
 
+test('two loads of the page paint the same equipment, so a seeded camera can repeat its images', async () => {
+  // Each stroke, with the fill it was drawn in, on every canvas a griddle paints while it is built.
+  async function paint(load: string) {
+    const strokes: string[] = [], host = globalThis as {document?: unknown}, before = host.document;
+    const context = () => {
+      const state: Record<string, unknown> = {};
+      const gradient = {addColorStop() {}};
+      return new Proxy(state, {
+        get: (_, k) => k in state ? state[k as string] : (...args: unknown[]) => {
+          if (k === 'fillRect') strokes.push(`${args.join(',')} ${state.fillStyle}`);
+          return k === 'getImageData' || k === 'createImageData' ? {data: new Uint8ClampedArray(4 * Number(args.at(-2)) * Number(args.at(-1)))}
+            : k === 'measureText' ? {width: 10} : gradient;
+        },
+        set: (_, k, v) => { state[k as string] = v; return true; },
+      });
+    };
+    host.document = {createElement: () => { const c = context(); return {width: 0, height: 0, getContext: () => c}; }};
+    try {
+      const fixtures = await import(`../static/kitchen/fixtures/kitchen_web_models.mjs?load=${load}`);
+      fixtures.buildFixture('NSF-GRIDDLE-48', {w: 1.22, d: .8, h: .4}, 2);
+    } finally { host.document = before; }
+    return strokes;
+  }
+  const first = await paint('1'), second = await paint('2');
+  // The brushing of the control dials: 900 translucent strokes on each of six.
+  expect(first.filter(s => /,254,1 rgba\(255,255,255,/.test(s)).length).toBe(5400);
+  expect(new Set(first).size).toBeGreaterThan(5000);
+  expect(second).toEqual(first);
+});
+
 test('a wet streak the cameras see is laid and fades on the simulated clock, however often the page draws', () => {
   const packet = new CommissaryFleetController(map, 'patrol', undefined, false, 'fixed-map', patrolWorld(1)).snapshot();
   const robots = structuredClone(packet.robots), slipping = robots[0]!;

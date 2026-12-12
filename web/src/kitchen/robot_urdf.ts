@@ -4,7 +4,7 @@
  * articulated dynamics and contact.
  *
  * - G1: Unitree's own URDF values, as `figures/g1_model.ts` bakes them (joint frames, axes, limits, efforts,
- *   velocities, link masses, centres of mass and inertia tensors). Collision: one box per baked mesh, its bounds.
+ *   velocities, link masses, centres of mass and inertia tensors). Collision: one enclosing hull per original STL.
  * - Optimus and the quad-arm: the figures' link trees (frames, joint axes), with the same collision solids the
  *   kitchen's contact layer uses (`bodyLinkShapes`). Masses and inertias are estimates, named below.
  *
@@ -14,7 +14,7 @@
  * Axes: the figures use x forward, y up, z right; URDF x forward, y left, z up. A figure vector v is C·v in URDF.
  */
 import { makers, type Body, type Link } from "../figures/bodies";
-import { G1_JOINTS, G1_LINKS } from "../figures/g1_model";
+import { G1_HULLS, G1_JOINTS, G1_LINKS } from "../figures/g1_model";
 import { optimusCard } from "../figures/optimus";
 import { QUAD_ARM } from "../figures/quad-arm";
 import { bodyLinkShapes, type SolidShape } from "./spatial_contacts";
@@ -83,15 +83,22 @@ interface Inertial { mass: number; com: V3; inertia: [number, number, number, nu
 const inertialXml = (i: Inertial) =>
   `<inertial>${origin(i.com)}<mass value="${f(i.mass)}"/><inertia ixx="${f(i.inertia[0])}" ixy="${f(i.inertia[1])}" ixz="${f(i.inertia[2])}" iyy="${f(i.inertia[3])}" iyz="${f(i.inertia[4])}" izz="${f(i.inertia[5])}"/></inertial>`;
 
+/** One link-local collision mesh. The origin is already included in the points. */
+function hullXml(robot: string, hulls: RobotUrdf["hulls"], vertices: V3[]): string {
+  const name = `hull:${robot}:${Object.keys(hulls).length}`;
+  hulls[name] = vertices;
+  return `<collision>${origin([0, 0, 0])}<geometry><mesh filename="${name}"/></geometry></collision>`;
+}
+
 /** G1 from Unitree's URDF values. */
 export function g1Urdf(): RobotUrdf {
   const parts: string[] = [];
+  const hulls: RobotUrdf["hulls"] = {};
   for (const link of Object.values(G1_LINKS)) {
-    const collisions = link.meshes.map((m, n) => {
-      // Baked boxes are in figure axes; their sizes swap y and z like any vector does.
-      const c = toUrdf(m.centre as V3);
-      const s: V3 = [m.size[0], m.size[2], m.size[1]];
-      return `<collision name="${link.name}_box${n}">${origin(c)}<geometry><box size="${vs(s)}"/></geometry></collision>`;
+    const collisions = link.meshes.map(({ file }) => {
+      const hull = G1_HULLS[file];
+      if (!hull) throw new Error(`No G1 collision hull for ${file}`);
+      return hullXml("g1", hulls, hull);
     });
     parts.push(`<link name="${link.name}">${inertialXml({ mass: link.mass, com: link.com as V3, inertia: link.inertia })}${collisions.join("")}</link>`);
   }
@@ -101,10 +108,9 @@ export function g1Urdf(): RobotUrdf {
     parts.push(`<joint name="${j.name}" type="${j.type}"><parent link="${j.parent}"/><child link="${j.child}"/>${origin(j.xyz as V3, j.rpy as V3)}${axis}${limit}</joint>`);
   }
   const massKg = Object.values(G1_LINKS).reduce((m, l) => m + l.mass, 0);
-  return { id: "g1", urdf: `<robot name="g1">${parts.join("")}</robot>`, hulls: {}, massKg };
+  return { id: "g1", urdf: `<robot name="g1">${parts.join("")}</robot>`, hulls, massKg };
 }
 
-/** Collision elements and their points, in the link's URDF frame. */
 /** 26 directions: the axes, the edge diagonals and the corner diagonals of a cube. */
 const SUPPORT_DIRS: V3[] = (() => {
   const d: V3[] = [];
@@ -129,10 +135,8 @@ const reduceHull = (pts: V3[]): V3[] => {
 function shapeXml(robot: string, shape: SolidShape, hulls: Record<string, V3[]>, points: V3[]): string[] {
   const mesh = (all: V3[]) => {
     const pts = reduceHull(all);
-    const name = `hull:${robot}:${Object.keys(hulls).length}`;
-    hulls[name] = pts.map(toUrdf);
     points.push(...pts);
-    return `<collision>${origin([0, 0, 0])}<geometry><mesh filename="${name}"/></geometry></collision>`;
+    return hullXml(robot, hulls, pts.map(toUrdf));
   };
   // A shape's own axes (its half extents, a cylinder's length along its local z) are R's columns in the figure link
   // frame, so in the URDF link frame they are C·R's. (C·R·Cᵀ, right for a joint between two figure frames, turned

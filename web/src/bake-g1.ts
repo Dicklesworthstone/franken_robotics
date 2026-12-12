@@ -9,12 +9,13 @@
  * meshoptimizer. It writes
  *   static/figures/g1.bin           the meshes, one after another, fetched by their content hash;
  *   static/figures/g1-LICENSE.txt   Unitree's licence, which travels with them;
- *   src/figures/g1_model.ts         the joints and inertias as the URDF gives them, and where each mesh lies.
+ *   src/figures/g1_model.ts         the joints, inertias, mesh locations and link-local collision hulls.
  */
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
+import { g1CollisionHull } from "./g1_collision_hulls";
 
 type V3 = [number, number, number];
 const ROBOT = "g1_29dof_rev_1_0";
@@ -135,6 +136,7 @@ function readStl(path: string) {
 
 interface Baked {
   file: string;
+  hull: V3[];
   /** Centre and size of its box, in its link's frame and the figures' axes. */
   centre: V3;
   size: V3;
@@ -146,6 +148,7 @@ interface Baked {
 }
 function bake(file: string): Baked {
   const { pos, tri, source } = readStl(join(dir, "meshes", file));
+  const hull = g1CollisionHull(pos, file.endsWith("_ankle_roll_link.STL"));
   const [simple] = MeshoptSimplifier.simplify(tri, pos, 3, 0, ERROR, ["ErrorAbsolute", "Prune"]);
   const [remap, verts] = MeshoptEncoder.reorderMesh(simple, true, true);
   const p = new Float32Array(verts * 3);
@@ -164,6 +167,7 @@ function bake(file: string): Baked {
     for (let a = 0; a < 3; a++) q[4 * i + a] = size[a]! > 0 ? Math.round(((p[3 * i + a]! - lo[a]!) / size[a]!) * 65535) : 0;
   return {
     file,
+    hull,
     centre: lo.map((l, a) => (l + hi[a]!) / 2) as V3,
     size,
     verts,
@@ -269,12 +273,16 @@ lines.push(
 for (const l of links) {
   const meshes = l.visuals.map((v) => {
     if (v.xyz.some(Boolean) || v.rpy.some(Boolean)) throw new Error(`${l.name}: a visual away from its link's origin is not baked`);
-    const b = baked.get(v.file)!;
-    const at = placed.get(v.file)!.at;
+    const b = baked.get(v.file);
+    const at = placed.get(v.file)?.at;
+    if (!b || at === undefined) throw new Error(`${l.name}: missing mesh ${v.file} in G1 pack`);
     return `{ file: "${b.file}", mat: "${v.mat}", centre: ${v3(b.centre.map(micron))}, size: ${v3(b.size.map(micron))}, verts: ${b.verts}, tris: ${b.tris}, at: ${at}, vbytes: ${b.vertex.length}, ibytes: ${b.index.length} }`;
   });
   lines.push(`  ${l.name}: { name: "${l.name}", mass: ${r(l.mass)}, com: ${v3(l.com)}, inertia: ${v3(l.inertia)}, meshes: [${meshes.join(", ")}] },`);
 }
+lines.push("};", "", "/** Convex collision vertices from the full STLs in link-local URDF axes, before visual simplification. */",
+  "export const G1_HULLS: Record<string, V3[]> = {");
+for (const [file, b] of baked) lines.push(`  "${file}": ${JSON.stringify(b.hull)},`);
 lines.push("};", "");
 writeFileSync(join(web, "src", "figures", "g1_model.ts"), lines.join("\n"));
 

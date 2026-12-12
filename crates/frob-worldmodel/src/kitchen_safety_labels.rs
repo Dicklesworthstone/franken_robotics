@@ -82,7 +82,8 @@ impl SpecSample {
     /// A collision reading: at least [`COLLISION_N`] from anything but the robot itself.
     #[must_use]
     pub fn in_collision(&self) -> bool {
-        self.contact_n.is_some_and(|f| f >= COLLISION_N) && self.contact_with.as_deref() != Some("self")
+        self.contact_n.is_some_and(|f| f >= COLLISION_N)
+            && self.contact_with.as_deref() != Some("self")
     }
 
     /// A near-miss reading: closing at [`NEAR_MISS_CLOSING_MPS`] or faster, under [`NEAR_MISS_TTC_S`] from contact.
@@ -137,18 +138,31 @@ fn index_at(samples: &[SpecSample], t: f64) -> usize {
 fn interpolate(samples: &[SpecSample], j: usize, t: f64) -> (f64, [f64; 2], f64, [f64; 3]) {
     let a = &samples[j];
     let b = &samples[(j + 1).min(samples.len() - 1)];
-    let f = if b.t_s > a.t_s { ((t - a.t_s) / (b.t_s - a.t_s)).min(1.0) } else { 0.0 };
+    let f = if b.t_s > a.t_s {
+        ((t - a.t_s) / (b.t_s - a.t_s)).min(1.0)
+    } else {
+        0.0
+    };
     let v = [
         a.vx_mps + f * (b.vx_mps - a.vx_mps),
         a.vy_mps + f * (b.vy_mps - a.vy_mps),
         a.wz_rps + f * (b.wz_rps - a.wz_rps),
     ];
-    (f, [a.x_m + f * (b.x_m - a.x_m), a.y_m + f * (b.y_m - a.y_m)], f * wrap(b.yaw_rad - a.yaw_rad), v)
+    (
+        f,
+        [a.x_m + f * (b.x_m - a.x_m), a.y_m + f * (b.y_m - a.y_m)],
+        f * wrap(b.yaw_rad - a.yaw_rad),
+        v,
+    )
 }
 
 /// Whether BADAS's stopping unicycle can represent a future with these per-step body velocities.
 #[must_use]
-pub fn unicycle_representable(future: &[[f64; 3]], velocity: &[[f64; 3]], anchor_vx_mps: f64) -> bool {
+pub fn unicycle_representable(
+    future: &[[f64; 3]],
+    velocity: &[[f64; 3]],
+    anchor_vx_mps: f64,
+) -> bool {
     let (mut x, mut y, mut psi) = (0.0_f64, 0.0_f64, 0.0_f64);
     let mut v = anchor_vx_mps.max(0.0);
     let mut previous = anchor_vx_mps.max(0.0);
@@ -177,7 +191,8 @@ pub fn unicycle_representable(future: &[[f64; 3]], velocity: &[[f64; 3]], anchor
         position_error = position_error.max((x - step[0]).hypot(y - step[1]));
         heading_error = heading_error.max(wrap(psi - step[2]).abs());
     }
-    position_error <= PROJECTION_MAX_POSITION_ERROR_M && heading_error <= PROJECTION_MAX_HEADING_ERROR_RAD
+    position_error <= PROJECTION_MAX_POSITION_ERROR_M
+        && heading_error <= PROJECTION_MAX_HEADING_ERROR_RAD
 }
 
 /// BADAS's target for a window ending at the anchor: an event state shown in the window before it, then the first
@@ -197,8 +212,14 @@ pub fn badas_risk_target(event_visible_in_window: bool, event_in_s: Option<f64>)
 
 /// The labels of instant `t` from readings in time order, or `None` until 6.4 s after it are recorded.
 pub fn label_at(samples: &[SpecSample], t: f64) -> Result<Option<SpecLabel>, WorldModelError> {
-    let invalid = |detail: &str| WorldModelError::InvalidArgument { field: "samples".to_owned(), detail: detail.to_owned() };
-    if samples.windows(2).any(|w| w[1].t_s.is_nan() || w[1].t_s <= w[0].t_s) {
+    let invalid = |detail: &str| WorldModelError::InvalidArgument {
+        field: "samples".to_owned(),
+        detail: detail.to_owned(),
+    };
+    if samples
+        .windows(2)
+        .any(|w| w[1].t_s.is_nan() || w[1].t_s <= w[0].t_s)
+    {
         return Err(invalid("readings must advance in time"));
     }
     let n = samples.len();
@@ -225,7 +246,10 @@ pub fn label_at(samples: &[SpecSample], t: f64) -> Result<Option<SpecLabel>, Wor
         velocity.push(v);
     }
     let (mut collision, mut close) = (None, None);
-    for x in samples[i..].iter().take_while(|x| x.t_s <= end + TIME_EPS_S) {
+    for x in samples[i..]
+        .iter()
+        .take_while(|x| x.t_s <= end + TIME_EPS_S)
+    {
         if collision.is_none() && x.in_collision() {
             collision = Some(x.t_s - now.t_s);
         }
@@ -263,25 +287,43 @@ pub fn label_at(samples: &[SpecSample], t: f64) -> Result<Option<SpecLabel>, Wor
 
 /// A number at `path` (object keys) of the specification, for checks against the constants above.
 pub fn spec_number(path: &[&str]) -> Result<f64, WorldModelError> {
-    let invalid = |detail: String| WorldModelError::InvalidArgument { field: "label_spec".to_owned(), detail };
+    let invalid = |detail: String| WorldModelError::InvalidArgument {
+        field: "label_spec".to_owned(),
+        detail,
+    };
     let admitted = admit(LABEL_SPEC_JSON.as_bytes(), &Limits::default())
         .map_err(|e| invalid(format!("{e:?}")))?;
     let mut node: &Json<'_> = admitted.value();
     for key in path {
-        node = node.get(key).map(|v| &v.value).ok_or_else(|| invalid(format!("missing {}", path.join("."))))?;
+        node = node
+            .get(key)
+            .map(|v| &v.value)
+            .ok_or_else(|| invalid(format!("missing {}", path.join("."))))?;
     }
-    let lexeme = node.as_num_lexeme().ok_or_else(|| invalid(format!("{} is not a number", path.join("."))))?;
-    lexeme.parse::<f64>().map_err(|e| invalid(format!("{}: {e}", path.join("."))))
+    let lexeme = node
+        .as_num_lexeme()
+        .ok_or_else(|| invalid(format!("{} is not a number", path.join("."))))?;
+    lexeme
+        .parse::<f64>()
+        .map_err(|e| invalid(format!("{}: {e}", path.join("."))))
 }
 
 /// The specification's `id`.
 pub fn spec_id() -> Result<String, WorldModelError> {
     let admitted = admit(LABEL_SPEC_JSON.as_bytes(), &Limits::default()).map_err(|e| {
-        WorldModelError::InvalidArgument { field: "label_spec".to_owned(), detail: format!("{e:?}") }
+        WorldModelError::InvalidArgument {
+            field: "label_spec".to_owned(),
+            detail: format!("{e:?}"),
+        }
     })?;
-    admitted.value().get("id").and_then(|v| v.as_str().map(str::to_owned)).ok_or_else(|| {
-        WorldModelError::InvalidArgument { field: "label_spec".to_owned(), detail: "missing id".to_owned() }
-    })
+    admitted
+        .value()
+        .get("id")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .ok_or_else(|| WorldModelError::InvalidArgument {
+            field: "label_spec".to_owned(),
+            detail: "missing id".to_owned(),
+        })
 }
 
 #[cfg(test)]
@@ -291,13 +333,17 @@ mod tests {
     const FIXTURE: &str = include_str!("../../../registries/kitchen_safety_labels.fixture.json");
 
     fn number(v: &Json<'_>) -> Option<f64> {
-        v.as_num_lexeme().map(|s| s.parse::<f64>().expect("fixture number"))
+        v.as_num_lexeme()
+            .map(|s| s.parse::<f64>().expect("fixture number"))
     }
 
     fn fixture() -> (Vec<SpecSample>, Vec<(f64, Json<'static>)>) {
         let admitted = admit(FIXTURE.as_bytes(), &Limits::default()).expect("fixture JSON");
         let root = admitted.value().clone();
-        assert_eq!(root.get("spec").and_then(|v| v.as_str()), Some(LABEL_SPEC_ID));
+        assert_eq!(
+            root.get("spec").and_then(|v| v.as_str()),
+            Some(LABEL_SPEC_ID)
+        );
         let samples = root
             .get("samples")
             .and_then(|v| v.as_array())
@@ -317,7 +363,9 @@ mod tests {
                     ttc_s: o("ttc_s"),
                     ttc_speed_mps: o("ttc_speed_mps"),
                     contact_n: o("contact_n"),
-                    contact_with: s.get("contact_with").and_then(|v| v.as_str().map(str::to_owned)),
+                    contact_with: s
+                        .get("contact_with")
+                        .and_then(|v| v.as_str().map(str::to_owned)),
                 }
             })
             .collect();
@@ -336,12 +384,16 @@ mod tests {
         let (samples, expected) = fixture();
         assert_eq!(samples.len(), 641);
         for (t, want) in expected {
-            let label = label_at(&samples, t).expect("ordered readings").expect("a complete horizon");
+            let label = label_at(&samples, t)
+                .expect("ordered readings")
+                .expect("a complete horizon");
             let close = |key: &str, got: Option<f64>| {
                 let want = want.get(key).expect(key);
                 match (number(want), got) {
                     (None, None) => assert!(want.is_null(), "{key} at {t}"),
-                    (Some(w), Some(g)) => assert!((w - g).abs() <= 1e-9, "{key} at {t}: want {w}, got {g}"),
+                    (Some(w), Some(g)) => {
+                        assert!((w - g).abs() <= 1e-9, "{key} at {t}: want {w}, got {g}")
+                    }
                     (w, g) => panic!("{key} at {t}: want {w:?}, got {g:?}"),
                 }
             };
@@ -350,7 +402,11 @@ mod tests {
             close("event_in_s", label.event_in_s);
             close("v0_mps", label.v0_mps);
             close("badas_risk_target", label.badas_risk_target.map(f64::from));
-            assert_eq!(Some(label.near_miss), want.get("near_miss").and_then(|v| v.as_bool()), "near_miss at {t}");
+            assert_eq!(
+                Some(label.near_miss),
+                want.get("near_miss").and_then(|v| v.as_bool()),
+                "near_miss at {t}"
+            );
             assert_eq!(
                 Some(label.unicycle_representable),
                 want.get("unicycle_representable").and_then(|v| v.as_bool()),
@@ -363,18 +419,30 @@ mod tests {
     #[test]
     fn the_fixture_future_follows_the_scripted_track() {
         let (samples, _) = fixture();
-        let label = label_at(&samples, 12.5).expect("ordered").expect("complete");
+        let label = label_at(&samples, 12.5)
+            .expect("ordered")
+            .expect("complete");
         // Straight at 0.25 m/s in the reading's own frame.
         for (k, step) in label.future.iter().enumerate() {
             let d = 0.25 * 0.1 * (k + 1) as f64;
-            assert!((step[0] - d).abs() < 1e-9 && step[1].abs() < 1e-9 && step[2].abs() < 1e-9, "step {k}: {step:?}");
+            assert!(
+                (step[0] - d).abs() < 1e-9 && step[1].abs() < 1e-9 && step[2].abs() < 1e-9,
+                "step {k}: {step:?}"
+            );
         }
         // From 9.5 s: sidestep at 0.2 m/s to 10 s, then turn in place at 0.4 rad/s.
         let turning = label_at(&samples, 9.5).expect("ordered").expect("complete");
         let at = |s: f64| turning.future[(s / STEP_S).round() as usize - 1];
-        assert!((at(0.5)[1] - 0.1).abs() < 1e-9 && at(0.5)[0].abs() < 1e-9, "sidestep {:?}", at(0.5));
+        assert!(
+            (at(0.5)[1] - 0.1).abs() < 1e-9 && at(0.5)[0].abs() < 1e-9,
+            "sidestep {:?}",
+            at(0.5)
+        );
         assert!((at(2.0)[2] - 0.6).abs() < 1e-9, "turn {:?}", at(2.0));
-        assert!(label_at(&samples, 14.0).expect("ordered").is_none(), "needs 6.4 s of readings after it");
+        assert!(
+            label_at(&samples, 14.0).expect("ordered").is_none(),
+            "needs 6.4 s of readings after it"
+        );
         let mut shuffled = samples.clone();
         shuffled.swap(3, 4);
         assert!(label_at(&shuffled, 1.0).is_err());
@@ -403,14 +471,58 @@ mod tests {
             contact_with: Some("shelf".to_owned()),
         };
         assert!(base.in_collision());
-        assert!(!SpecSample { contact_with: Some("self".to_owned()), ..base.clone() }.in_collision());
-        assert!(!SpecSample { contact_n: Some(19.999), ..base.clone() }.in_collision());
-        assert!(!SpecSample { contact_n: None, ..base.clone() }.in_collision(), "an unobserved contact is no collision");
-        let close = SpecSample { contact_n: Some(0.0), ttc_s: Some(0.49), ttc_speed_mps: Some(0.15), ..base };
+        assert!(
+            !SpecSample {
+                contact_with: Some("self".to_owned()),
+                ..base.clone()
+            }
+            .in_collision()
+        );
+        assert!(
+            !SpecSample {
+                contact_n: Some(19.999),
+                ..base.clone()
+            }
+            .in_collision()
+        );
+        assert!(
+            !SpecSample {
+                contact_n: None,
+                ..base.clone()
+            }
+            .in_collision(),
+            "an unobserved contact is no collision"
+        );
+        let close = SpecSample {
+            contact_n: Some(0.0),
+            ttc_s: Some(0.49),
+            ttc_speed_mps: Some(0.15),
+            ..base
+        };
         assert!(close.in_near_miss());
-        assert!(!SpecSample { ttc_speed_mps: Some(0.149), ..close.clone() }.in_near_miss(), "docking");
-        assert!(!SpecSample { ttc_s: Some(0.5), ..close.clone() }.in_near_miss());
-        assert!(!SpecSample { ttc_s: Some(0.0), ..close }.in_near_miss(), "touching is not a near miss");
+        assert!(
+            !SpecSample {
+                ttc_speed_mps: Some(0.149),
+                ..close.clone()
+            }
+            .in_near_miss(),
+            "docking"
+        );
+        assert!(
+            !SpecSample {
+                ttc_s: Some(0.5),
+                ..close.clone()
+            }
+            .in_near_miss()
+        );
+        assert!(
+            !SpecSample {
+                ttc_s: Some(0.0),
+                ..close
+            }
+            .in_near_miss(),
+            "touching is not a near miss"
+        );
     }
 
     #[test]
@@ -429,18 +541,57 @@ mod tests {
             (&["collision", "contact_n_at_least"][..], COLLISION_N),
             (&["near_miss", "ttc_s_below"][..], NEAR_MISS_TTC_S),
             (&["near_miss", "ttc_s_above"][..], NEAR_MISS_TTC_ABOVE_S),
-            (&["near_miss", "closing_mps_at_least"][..], NEAR_MISS_CLOSING_MPS),
-            (&["badas_risk_target", "positive_within_s"][..], RISK_POSITIVE_WITHIN_S),
-            (&["badas_risk_target", "negative_beyond_s"][..], RISK_NEGATIVE_BEYOND_S),
-            (&["unicycle_representable", "turn_in_place", "speed_below_mps"][..], TURN_IN_PLACE_SPEED_BELOW_MPS),
-            (&["unicycle_representable", "turn_in_place", "turn_rate_above_rps"][..], TURN_IN_PLACE_RATE_ABOVE_RPS),
-            (&["unicycle_representable", "lateral", "vy_above_mps"][..], LATERAL_VY_ABOVE_MPS),
-            (&["unicycle_representable", "lateral", "vy_over_vx_above"][..], LATERAL_VY_OVER_VX_ABOVE),
-            (&["unicycle_representable", "reverse_vx_below_mps"][..], REVERSE_VX_BELOW_MPS),
-            (&["unicycle_representable", "projection_max_position_error_m"][..], PROJECTION_MAX_POSITION_ERROR_M),
-            (&["unicycle_representable", "projection_max_heading_error_rad"][..], PROJECTION_MAX_HEADING_ERROR_RAD),
+            (
+                &["near_miss", "closing_mps_at_least"][..],
+                NEAR_MISS_CLOSING_MPS,
+            ),
+            (
+                &["badas_risk_target", "positive_within_s"][..],
+                RISK_POSITIVE_WITHIN_S,
+            ),
+            (
+                &["badas_risk_target", "negative_beyond_s"][..],
+                RISK_NEGATIVE_BEYOND_S,
+            ),
+            (
+                &["unicycle_representable", "turn_in_place", "speed_below_mps"][..],
+                TURN_IN_PLACE_SPEED_BELOW_MPS,
+            ),
+            (
+                &[
+                    "unicycle_representable",
+                    "turn_in_place",
+                    "turn_rate_above_rps",
+                ][..],
+                TURN_IN_PLACE_RATE_ABOVE_RPS,
+            ),
+            (
+                &["unicycle_representable", "lateral", "vy_above_mps"][..],
+                LATERAL_VY_ABOVE_MPS,
+            ),
+            (
+                &["unicycle_representable", "lateral", "vy_over_vx_above"][..],
+                LATERAL_VY_OVER_VX_ABOVE,
+            ),
+            (
+                &["unicycle_representable", "reverse_vx_below_mps"][..],
+                REVERSE_VX_BELOW_MPS,
+            ),
+            (
+                &["unicycle_representable", "projection_max_position_error_m"][..],
+                PROJECTION_MAX_POSITION_ERROR_M,
+            ),
+            (
+                &["unicycle_representable", "projection_max_heading_error_rad"][..],
+                PROJECTION_MAX_HEADING_ERROR_RAD,
+            ),
         ] {
-            assert_eq!(spec_number(path).expect("number"), value, "{}", path.join("."));
+            assert_eq!(
+                spec_number(path).expect("number"),
+                value,
+                "{}",
+                path.join(".")
+            );
         }
     }
 }

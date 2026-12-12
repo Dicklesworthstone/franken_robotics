@@ -243,19 +243,22 @@ export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to:
     if (aTravel + bTravel >= 0) continue;
     // Near touching rubber, a safe end pose may still cross the neighbour
     // at the beginning of the motor sweep. Let the leg moving apart lead.
-    let heldAny = false;
+    let remainingTravel = aTravel + bTravel;
+    const held = new Set<typeof a>();
     for (const [foot, travel] of [[a, aTravel], [b, bTravel]] as const) {
       const clearance = foot.leg.radius + SOLE_FLOOR_MARGIN_M;
       if (travel >= 0 || foot.paw.p.y <= clearance || pawFrame(foot.leg, to, foot.q).p.y <= clearance) continue;
       foot.leg.joints.forEach((joint, k) => { result[joint.name] = foot.q[k]!; });
-      heldAny = true;
+      held.add(foot);
+      remainingTravel -= travel;
     }
-    // If both paws are grounded and still closing (e.g. fore/aft pitch unwinding faster
+    // If grounded paw motion still closes the gap (e.g. fore/aft pitch unwinding faster
     // than lateral hip roll after a sidestep), hold only the closing joint axes while
     // allowing separating axes such as hip abduction to open the gap.
-    if (!heldAny) {
+    if (remainingTravel < 0) {
       const opp = normal.clone().negate();
       for (const [foot, dir] of [[a, normal], [b, opp]] as const) {
+        if (held.has(foot)) continue;
         const terms = pawJointMotionAlong(foot.leg, from, foot.q, result, foot.paw.p, dir);
         const q = foot.leg.joints.map((joint, k) => (terms[k]! < 0 ? foot.q[k]! : result[joint.name]!));
         const maxStep = foot.leg.rate * Math.max(dt, next.time - previous.time);

@@ -1857,5 +1857,44 @@ describe('meal traffic decisions with a robot', () => {
       for (let t = 0; t < TRAFFIC_STALL_S + 0.4; t += 0.2) guarded.observe(0.2, [variant], blockers);
       expect(guarded.current(id)!.waitFor).not.toBe('fx_speedrack_8');
     }
+
+    // 4. Recorded freezer threshold bevel contact (horizontal normal 0.098 >= 0.08 at fraction 0):
+    // Optimus stepping onto the 10.2 cm insulated freezer sill extracts an east backstep instead of stalling.
+    const sillPose: FloorPoint = [4.6535315175, 7.0152330848];
+    const sillYaw = 3.1026032606;
+    const sillGoal: FloorPoint = [4.6164, 6.8645];
+    const sillRes: FrameResolution = {
+      ...toeRes,
+      agents: new Map([[id, {
+        id, fraction: 0, root: planarPose(sillPose[0], sillPose[1], sillYaw), links: {}, carried: {},
+        slide: [0, 0, 0], slid: false,
+        contacts: [{
+          a: {agent: id, link: 'right.toe', shape: 0},
+          b: {fixture: 'fx_walkin_freezer_10x14', node: 'asset_nsf_walkin_freezer_10x14_mesh', shape: 1},
+          toi: 0, pass: 0,
+          point: [4.1920207906, 7.1907776286, 0.102212289],
+          normal: [0.0980573315, 1.31736843e-8, 0.9951807674],
+          gap_m: 0.0004266379,
+        }],
+        touches: [],
+      }]]),
+    };
+    const sillBlockers = trafficBlockers(sillRes);
+    expect(sillBlockers.get(id)?.bodyFixture?.id).toBe('fx_walkin_freezer_10x14');
+    expect(sillBlockers.get(id)?.bodyFixture?.away[0]).toBeCloseTo(1, 5);
+    expect(sillBlockers.get(id)?.bodyFixture?.away[1]).toBeCloseTo(0, 5);
+    const sillTraffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+    const sillRobot: TrafficAgent = {
+      id, kind: 'robot', position: sillPose, yaw: sillYaw, activity: 'crossing', carrying_kg: 0,
+      footprint: [[sillPose[0] - 0.30, sillPose[1] - 0.28], [sillPose[0] + 0.30, sillPose[1] - 0.28],
+        [sillPose[0] + 0.30, sillPose[1] + 0.28], [sillPose[0] - 0.30, sillPose[1] + 0.28]],
+    };
+    sillTraffic.observe(0, [sillRobot]);
+    sillTraffic.plan(id, sillPose, sillGoal);
+    for (let t = 0; t < TRAFFIC_STALL_S + 0.4; t += 0.2) sillTraffic.observe(0.2, [sillRobot], sillBlockers);
+    const sillPlan = sillTraffic.current(id)!;
+    expect(sillPlan.state).toBe('yield');
+    expect(sillPlan.waitFor).toBe('fx_walkin_freezer_10x14');
+    expect(sillPlan.route[0]![0]).toBeGreaterThan(sillPose[0] + 0.15);
   });
 });

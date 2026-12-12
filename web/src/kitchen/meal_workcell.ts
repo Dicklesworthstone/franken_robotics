@@ -877,7 +877,9 @@ export class MealWorkcell {
           goal: { x: cook.root.x, y: cook.root.y, yaw: cook.root.yaw },
           walk_facing_rad: cook.root.yaw,
           activity: cook.carried ? "carry" : "walk",
-          carry_hand: cook.carried ? "right" : undefined,
+          carry_hand: cook.carried
+            ? (cook.carried.mass_kg >= HEAVY_DUAL_HAND_THRESHOLD_KG || cook.carried.id === "soup-pan" ? "both" : "right")
+            : undefined,
           keep_grip: Boolean(cook.carried),
         });
       }
@@ -2875,8 +2877,7 @@ export class MealWorkcell {
             (atFinalReach && !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet))) &&
             /hand|finger|index|middle|thumb|jaw|gripper|wrist/i.test(c.a.link ?? "");
           return c.b.agent === id && target && (this.options.controller.isTaskDocked(id) || atFinalReach) &&
-            [c.a.link, c.b.link].some(link =>
-              /shoulder|upper[._]arm|elbow|forearm|wrist|hand|finger|gripper|jaw/i.test(link ?? ""));
+            [c.a.link, c.b.link].some(link => isArmLink(link));
       });
       let contact = strike;
       let selfStop: string | undefined;

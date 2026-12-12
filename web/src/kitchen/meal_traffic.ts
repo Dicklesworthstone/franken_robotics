@@ -294,16 +294,18 @@ export function trafficBlockers(resolution: FrameResolution | null | undefined, 
       if (fixed && fixed.startsWith("fx_") && load && contactOwner(load) === self && !carriers.has(load) &&
           !c.compliant && r.fraction < .98 && c.toi < firstBodyFixtureToi) {
         const sign = fixedB ? 1 : -1, length = Math.hypot(c.normal[0], c.normal[1]);
-        // Side contacts (< 0.7 vertical) and slanted lower-frame/caster contacts (horizontal >= 0.25)
-        // both provide a clear horizontal escape direction away from the fixture.
-        if (length >= 0.25) {
-          const link = fixedB ? c.a.link : c.b.link;
+        // Side contacts (< 0.7 vertical), slanted lower-frame/caster contacts (horizontal >= 0.25),
+        // and stalled toe bevel stops against walk-in thresholds (horizontal >= 0.08, fraction < 0.02)
+        // all provide a clear horizontal escape direction away from the fixture while rejecting flat tops.
+        const link = fixedB ? c.a.link : c.b.link;
+        const isToe = link === "left.toe" || link === "right.toe";
+        if (length >= (isToe && r.fraction < .02 ? 0.08 : 0.25)) {
           const isArmOrHand = Boolean(link && !/^(foot|shin|thigh|toe)_/.test(link));
           const arm: "L" | "R" | undefined = isArmOrHand
             ? (link!.endsWith("_L") ? "L" : link!.endsWith("_R") ? "R" : undefined)
             : undefined;
           bodyFixture = {id: fixed, away: [sign * c.normal[0] / length, sign * c.normal[1] / length], ...(arm ? {arm} : {}),
-            ...(link === "left.toe" || link === "right.toe" ? {toe: [c.point[0], c.point[1]] as FloorPoint} : {})};
+            ...(isToe ? {toe: [c.point[0], c.point[1]] as FloorPoint} : {})};
           firstBodyFixtureToi = c.toi;
         }
       }

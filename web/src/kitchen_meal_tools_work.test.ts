@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { Box3, InstancedMesh, Matrix4, Mesh, Quaternion, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
@@ -317,6 +319,40 @@ test("each actual half-cup of broccoli changes the family bowl mesh; the last su
     {kind:"sphere",c:[centre.x,-centre.z,centre.y],r:0.022},null).gap));
   expect(gap).toBeGreaterThan(0.009);
 });
+
+for (const [clock, hz] of [["service", 30], ["camera", 32]] as const) {
+  test(`loaded Optimus clears the cooler and carries the tray beyond the knee strike at ${hz} Hz`, async () => {
+    // In the original shift the knee hit the floor at 62.77 s. An upright robot
+    // still stuck at the shelf is also a failure, so follow the accepted tray.
+    const {stdout, stderr} = await promisify(execFile)(process.execPath, [
+      new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname,
+      "--mode", "hybrid", "--opening", "storage", "--menu", "minestrone",
+      "--physics", "world", "--read-delay", "0", "--clock", clock, "--record",
+      "--seconds", "66", "--interval", "4",
+    ], {timeout: 300000, maxBuffer: 8 * 1024 * 1024});
+    if (stderr) console.error(stderr);
+    const rows = stdout.trimEnd().split("\n").map(line => JSON.parse(line));
+    expect(rows.filter(r => r.fall)).toHaveLength(0);
+    const shift = rows.find(r => r.mechanicsStepS !== undefined);
+    expect(shift?.mechanicsStepS).toBeCloseTo(1 / hz, 10);
+    expect(shift?.elapsed).toBeCloseTo(66, 6);
+    const samples = rows.filter(r => Array.isArray(r.assign));
+    const produce = (r: typeof samples[number]) =>
+      r.assign.find((job: MealAssignment) => job.worker === "optimus-01" && job.id === "produce");
+    expect(samples.some(r => produce(r)?.phase === "collect" && produce(r)?.station === "cooler")).toBe(true);
+    const last = samples.at(-1);
+    expect(last.t).toBeGreaterThan(62.77);
+    expect(last.falls).toBe(0);
+    expect(last.fallen).toEqual([]);
+    const delivery = produce(last);
+    expect(delivery).toMatchObject({phase:"deliver", station:"sink", withdraw:1});
+    const [x,y,z] = delivery.cargoMotion.from.p;
+    const [sx,sy] = stations.cooler.work;
+    expect(Math.hypot(x-sx,y-sy)).toBeGreaterThan(2);
+    expect(z).toBeGreaterThan(.7);
+    console.info({hz, t:last.t, tray:[x,y,z], falls:last.falls});
+  }, 320000);
+}
 
 test("both cooler parcels clear the surveyed open portal and remain supported; the ladle stays inside the pass table",async()=>{
   const b=new KitchenMealService(stations,lab,"hybrid","soup-and-broccoli"),p=await props();p.update(b);

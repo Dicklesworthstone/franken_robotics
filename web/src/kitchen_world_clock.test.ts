@@ -25,6 +25,50 @@ test('whole solver periods follow accumulated time through rate changes and tiny
   expect(worldElapsed(0, 1)).toBe(1);
 });
 
+test('a loaded lift preserves the pickup footholds without swallowing a new dock or a tighter tolerance', async () => {
+  const pkg = new URL('../static/kitchen/world/', import.meta.url);
+  const b = await import(new URL('frob_kitchen_world.js', pkg).href);
+  b.initSync({module:new WebAssembly.Module(readFileSync(new URL('frob_kitchen_world_bg.wasm', pkg)))});
+  await initKitchenWasm();
+  class MeasuredWorld extends WorldFleet {
+    target: readonly [number, number, number] | null = null;
+    override stance(id: string, target: readonly [number, number, number] | null) {
+      super.stance(id, target);
+      this.target = target;
+    }
+  }
+  for (const hz of [30, 32]) {
+    const f = new CommissaryFleetController({...BUILTIN_COMMISSARY,static_aabbs:[]},'patrol',undefined,true,'fixed-map');
+    expect(f.initializeNativeMechanics()).toBe(true);
+    const x = 5.296, y = 2.9135, yaw = -Math.PI + 1e-6;
+    const id = f.addRobot('optimus','loaded-lift',{position:[x,y,0],yaw});
+    for (const r of [...f.robots]) if (r.id !== id) f.removeRobot(r.id);
+    const world = new MeasuredWorld(b,worldRobotModels());
+    f.useWorldPhysics(world);
+    const request = (dx: number, dy: number, heading: number, toleranceM = .035) => {
+      f.setTaskPath(id, [[x+dx,y+dy,0]], 'Load the tray', {yaw:heading,toleranceM});
+      f.step(1/hz,{source:'idle',frame_seq:0,speed_mps:0,accel_mps2:0,steering_rad:0,collision_risk:0,latency_ms:0});
+      return world.target;
+    };
+    try {
+      expect(request(0,0,yaw)).toEqual([x,y,yaw]);
+      f.setPayload(id,2.1655181649468638,[.66,.18,1.07]);
+      // Measured cooler offset. The same heading also straddles the angle wrap.
+      expect(request(.002002,-.001815,-yaw)).toEqual([x,y,yaw]);
+      expect(request(.005,0,yaw)).toEqual([x,y,yaw]);
+      // Compare each request with the retained station so a sequence of small moves cannot drift.
+      expect(request(.008,0,yaw)).toEqual([x+.008,y,yaw]);
+      expect(request(.01,0,yaw,.001)).toEqual([x+.01,y,yaw]);
+      expect(request(.01,0,yaw+.04)).toEqual([x+.01,y,yaw+.04]);
+      f.setPayload(id,0);
+      expect(request(.012,0,yaw+.04)).toEqual([x+.012,y,yaw+.04]);
+      expect(request(.56,0,yaw)).toBeNull();
+      expect(world.builds).toBe(1);
+      expect(world.timeS!-WORLD_SETTLE_S).toBeCloseTo(worldElapsed(0,8/hz),9);
+    } finally { world.dispose(); }
+  }
+}, 45000);
+
 test('the 32 Hz G1 and staff clocks keep complete native horizons and reject a skipped physics period', async () => {
   const pkg = new URL('../static/kitchen/world/', import.meta.url);
   const b = await import(new URL('frob_kitchen_world.js', pkg).href);

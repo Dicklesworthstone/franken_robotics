@@ -842,6 +842,12 @@ export class MealWorkcell {
       const yaw = this.stations[lot.at].yaw;
       const lift = this.at.clone();
       lift.y += 0.072;
+      if (worker.archetype === "optimus" && cargo === "produce" && lot.at === "cooler" &&
+        this.options.controller.worldPhysics?.has(id)) {
+        // The loaded left forearm passes beside the waist. Lift one handle width
+        // to the outside of the torso before backing out of the cooler.
+        lift.addScaledVector(new Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), 0.024);
+      }
       if (worker.role === "arm-dog" && lot.at === "freezer") {
         // Raise the frozen hotel along its shelf opening while bending the loaded elbow.
         lift.addScaledVector(new Vector3(-Math.cos(yaw), 0, Math.sin(yaw)), .07);

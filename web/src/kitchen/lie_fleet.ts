@@ -1271,8 +1271,8 @@ export class CommissaryFleetController {
   private motionAcceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null = null;
   private activeBackend: "rust-wasm-delassus-frob-lie" | "ts-delassus-se3-fallback" = "ts-delassus-se3-fallback";
   private worldFleet: WorldPhysics | null = null;
-  /** Robots in the world stepping onto a precise dock's place to stand (given it, rather than a walking command). */
-  private worldDocking = new Set<string>();
+  /** The actual stance target sent to each docked robot, in world metres and radians. */
+  private worldDocking = new Map<string, Vec3>();
   /** How long each empty arm-dog has stood folding its arm before setting off [s] (0 when not). */
   private worldFolding = new Map<string, number>();
   /** The arm angles a task holds on a humanoid (figure link names), from the posed work grip; null when no task
@@ -1539,6 +1539,7 @@ export class CommissaryFleetController {
     const idx = this.robots.findIndex((r) => r.id === robotId);
     if (idx < 0) throw new Error(`unknown robot ${robotId}`);
     this.robots.splice(idx, 1);
+    this.worldDocking.delete(robotId);
     this.refreshPatrolClearances();
     if (this.focal_robot === robotId) this.focal_robot = this.robots[0]!.id;
   }
@@ -2678,18 +2679,30 @@ export class CommissaryFleetController {
       const away = Math.hypot(robot.goal_pos_m[0] - robot.pose.t[0], robot.goal_pos_m[1] - robot.pose.t[1]);
       const finalLeg = !!robot.task?.precision && robot.active_path_idx >= robot.active_path.length - 1;
       const humanoid = robot.archetype_id === "g1" || robot.archetype_id === "optimus";
-      const wasDocking = this.worldDocking.has(robot.id);
+      const priorStance = this.worldDocking.get(robot.id);
+      const wasDocking = priorStance !== undefined;
       const dock = finalLeg && (robot.archetype_id === "quad-arm"
         ? away < QUAD_STANCE_REACH_M &&
           (wasDocking || Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < QUAD_STANCE_YAW_RAD)
         : humanoid && (wasDocking ? away < BIPED_STANCE_KEEP_M
           : away < BIPED_STANCE_REACH_M && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < BIPED_STANCE_YAW_RAD));
-      if (dock) this.worldDocking.add(robot.id);
-      else this.worldDocking.delete(robot.id);
+      let stance: Vec3 | null = null;
+      if (dock) {
+        const [x, y] = robot.goal_pos_m, {dockYaw, toleranceM} = robot.task!;
+        // A lift starts at the measured station, a few mm from the commanded pickup pose.
+        // Sending that noise as a new target resets the biped's foot placement sequence
+        // under load. Keep the original reference within the controller's 6 mm / 0.03 rad
+        // resolution. The task still checks the actual pose against its own tolerance.
+        stance = priorStance && humanoid && (robot.payload?.mass_kg ?? 0) > 0 &&
+          Math.hypot(x - priorStance[0], y - priorStance[1]) <= Math.min(toleranceM, 0.006) &&
+          Math.abs(wrapAngle(dockYaw - priorStance[2])) <= 0.03
+          ? priorStance : [x, y, dockYaw];
+        this.worldDocking.set(robot.id, stance);
+      } else this.worldDocking.delete(robot.id);
       const turnToDock = robot.archetype_id === "quad-arm" && finalLeg && !dock
         ? quadTurnToDock(away, wrapAngle(robot.task!.dockYaw - robot.yaw_rad), [cmd?.cmdVx ?? 0, cmd?.cmdVy ?? 0, cmd?.cmdWz ?? 0])
         : null;
-      fleet.stance(robot.id, dock ? [robot.goal_pos_m[0], robot.goal_pos_m[1], robot.task!.dockYaw] : null);
+      fleet.stance(robot.id, stance);
       // An empty arm-dog sets off with its arm folded over its body: asked to walk with it out (just released its load,
       // the task layer moving the arm on to its next work), it stands and folds it first (at most 3 s). Trotting off
       // with it out and folding it on the way, backing from the work surface, its body lurched 5 to 8 cm at a time and

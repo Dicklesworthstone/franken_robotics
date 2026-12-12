@@ -65,12 +65,31 @@ interface Plan {
   jobs: ShiftJob[];
 }
 
+function checkRuns(plan: Plan) {
+  if (plan.kind !== "morris" && plan.kind !== "world" &&
+      (!plan.mixed || !plan.control || plan.mixed === plan.control)) {
+    throw new Error("pairs: --mixed and --control must name distinct crews");
+  }
+  // Each name resolves to exactly one receipt on disk. Reading it twice would
+  // inflate both the sample size of a range and the evidence for a sign.
+  const seen = new Set<string>();
+  for (const job of plan.jobs) {
+    if (seen.has(job.name)) throw new Error(`duplicate run ${job.name}`);
+    seen.add(job.name);
+  }
+}
+
 function write(plan: Plan, factorSha256: string) {
+  checkRuns(plan);
   plan.jobs = plan.jobs.map(job => ({ ...job, factorSha256 }));
   writeFileSync(values.out!, JSON.stringify(plan.jobs, null, 1) + "\n");
   writeFileSync(join(dirname(values.out!), "plan.json"), JSON.stringify(plan) + "\n");
   console.log(`${plan.kind}: ${plan.jobs.length} runs written to ${values.out}`);
 }
+
+const saved: Plan | undefined = positionals[0] === "analyze" && values.runs
+  ? JSON.parse(readFileSync(join(values.runs, "plan.json"), "utf8")) : undefined;
+if (saved) checkRuns(saved);
 
 if (positionals[0] === "morris" && values.out) {
   const { file, factorSha256 } = studyFactors(factorsPath);
@@ -127,8 +146,8 @@ if (positionals[0] === "morris" && values.out) {
       "--stall-s", String(seconds + 1), "--stop-at-fall", ...clock] });
   }
   write({ kind: "world", menu: values.menu!, mode: values.mode!, seed: first, seconds, jobs }, factorSha256);
-} else if (positionals[0] === "analyze" && values.runs && JSON.parse(readFileSync(join(values.runs, "plan.json"), "utf8")).kind === "world") {
-  const dir = values.runs, plan: Plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
+} else if (values.runs && saved?.kind === "world") {
+  const dir = values.runs, plan = saved;
   type Member = { name: string; seed: number; exit: number | null; wallS: number; outcome: string; reachedS: number; ticks: number;
     mechanicsStepS?: number; readDelayTicks?: number;
     digest: string; exposed: boolean; falls: ReturnType<typeof summarizeShift>["falls"]; values: Record<string, number>; qpFailures: number | null };
@@ -180,8 +199,8 @@ if (positionals[0] === "morris" && values.out) {
   writeFileSync(join(dir, "analysis.json"), JSON.stringify({ plan: { ...plan, jobs: plan.jobs.length }, bound, firstFalls: first,
     members: members.map(({ falls, ...m }) => ({ ...m, falls: falls.map(({ before: _b, ...f }) => f) })) }, null, 1) + "\n");
   console.log(md.join("\n"));
-} else if (positionals[0] === "analyze" && values.runs) {
-  const dir = values.runs, plan: Plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
+} else if (values.runs && saved) {
+  const dir = values.runs, plan = saved;
   type Out = RunOutputs & { spilledKg: number; contactPoints: number; collisionEvents: number; falls: number };
   const outputs = new Map<string, Out | null>(), notes = new Map<string, string>(), drawn = new Map<string, Record<string, number>>();
   const unserved: ({ name: string } & UnservedRun)[] = [];
@@ -243,7 +262,8 @@ if (positionals[0] === "morris" && values.out) {
   if (plan.kind === "morris") {
     const d = plan.design!, factors = plan.factors!;
     md.push(`Morris screening: ${plan.menu}, ${plan.mode} crew, k = ${factors.length}, r = ${plan.r}, ${plan.levels} levels, delta ${d.delta.toFixed(3)}, seed ${plan.seed}.`,
-      "Effects are per full bracket (output change over a step, divided by the step's share of the bracket). The share is mu*² normalised over the factors.", "");
+      "Effects are per full bracket (output change over a step, divided by the step's share of the bracket). The share is mu*² normalised over the factors. Shares require a measured effect for every factor.", "");
+    const format = (x: number, digits: number) => Number.isFinite(x) ? x.toFixed(digits) : "–";
     const result: Record<string, unknown> = {};
     for (const [key, label] of metrics) {
       const ys = d.trajectories.map((tr, t) => tr.points.map((_, j) => outputs.get(`morris-t${t}-p${j}`)?.[key] as number | undefined ?? null));
@@ -251,7 +271,7 @@ if (positionals[0] === "morris" && values.out) {
       result[key] = { effects, shares, insensitive: inert };
       md.push(`## ${label}`, "", "| factor | mu | mu* | sigma | n | share % | insensitive (< 2 % per step) |", "|---|---|---|---|---|---|---|");
       for (const e of effects.toSorted((a, b) => (b.muStar || 0) - (a.muStar || 0))) {
-        md.push(`| ${e.id} | ${e.mu.toFixed(3)} | ${e.muStar.toFixed(3)} | ${e.sigma.toFixed(3)} | ${e.n} | ${(100 * shares[e.id]!).toFixed(1)} | ${inert.includes(e.id) ? "yes" : ""} |`);
+        md.push(`| ${e.id} | ${format(e.mu, 3)} | ${format(e.muStar, 3)} | ${format(e.sigma, 3)} | ${e.n} | ${format(100 * shares[e.id]!, 1)} | ${inert.includes(e.id) ? "yes" : ""} |`);
       }
       md.push("");
     }
@@ -318,10 +338,13 @@ if (positionals[0] === "morris" && values.out) {
     if (plan.kind === "curve") {
       const points = rows.map((r) => ({ x: Number(/labour([0-9.]+)/.exec(r.stem)![1]), y: r.breakEven }));
       const flip = zeroCrossing(points);
+      const measured = points.filter(p => Number.isFinite(p.y)).length;
       json.curve = { points, flip };
       md.push(`Break-even over the labour multiple: ${points.map((p) => `${p.x}: ${Number.isFinite(p.y) ? p.y.toFixed(3) : "–"} %`).join(", ")}.`,
-        points.filter(p => Number.isFinite(p.y)).length < 2 ? "Too few completed pairs to check for a sign change." :
-          flip === null ? "The break-even does not change sign between the measured multiples." : `The break-even changes sign at a labour multiple of ${flip.toFixed(3)}.`, "");
+        flip !== null ? `The break-even reaches zero at a labour multiple of ${flip.toFixed(3)}.` :
+          measured < 2 ? "Too few completed pairs to check for a sign change." :
+          measured < points.length ? "The curve is incomplete. No adjacent measured pair brackets zero." :
+          "The break-even does not change sign between the measured multiples.", "");
     }
     if (plan.kind === "sign") {
       const measuredSign = (values: number[]) => values.some(Number.isFinite) ? signTest(values) : null;

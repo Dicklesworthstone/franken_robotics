@@ -82,6 +82,24 @@ test("a missing Morris observation can neither poison a measured effect nor esta
   expect(insensitiveFactors(d, f, [[100, 100], [100, 101]])).toEqual(["labour"]);
 });
 
+test("an unmeasured Morris factor cannot give its neighbour a 100% share", () => {
+  const factors = ["labour", "burner-power"].map(id => ({ id, low: 0, high: 1 }));
+  const design = { levels: 2, delta: 1, trajectories: [{ points: [[0, 0], [1, 0], [1, 1]], moved: [0, 1] }] };
+  const partial = morrisEffects(design, factors, [[10, 20, null]]);
+  expect(partial.map(e => e.n)).toEqual([1, 0]);
+  const shares = screeningShares(partial);
+  expect(shares.labour).toBeNaN();
+  expect(shares["burner-power"]).toBeNaN();
+  expect(screeningShares(morrisEffects(design, factors, [[10, 20, 20]]))).toEqual({ labour: 1, "burner-power": 0 });
+});
+
+test("a missing labour multiple interrupts interpolation but leaves later measured crossings intact", () => {
+  const points = [{ x: 0.75, y: -2 }, { x: 1, y: Number.NaN }, { x: 1.25, y: 1 }];
+  expect(zeroCrossing(points)).toBeNull();
+  expect(zeroCrossing([...points, { x: 1.5, y: -1 }])).toBeCloseTo(1.375, 12);
+  expect(zeroCrossing([...points, { x: 1.5, y: 0 }])).toBe(1.5);
+});
+
 test("the sign test keeps a large, nearly even split and drops missing observations", () => {
   const balanced = [...Array(550).fill(1), ...Array(550).fill(-1), Number.NaN];
   const result = signTest(balanced);

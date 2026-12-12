@@ -102,8 +102,10 @@ export function morrisEffects(design: MorrisDesign, factors: readonly MorrisFact
 
 /** Each factor's screening share of an output: mu*² normalised over the factors (a ranking, not a Sobol index). */
 export function screeningShares(effects: readonly MorrisEffects[]): Record<string, number> {
-  const total = effects.reduce((s, e) => s + (Number.isFinite(e.muStar) ? e.muStar ** 2 : 0), 0);
-  return Object.fromEntries(effects.map((e) => [e.id, total > 0 && Number.isFinite(e.muStar) ? e.muStar ** 2 / total : 0]));
+  // A missing effect leaves the denominator unknown for every factor.
+  // Preserve measured zero effects, including a fully observed constant output.
+  const total = effects.reduce((s, e) => s + e.muStar ** 2, 0);
+  return Object.fromEntries(effects.map(e => [e.id, total === 0 ? 0 : e.muStar ** 2 / total]));
 }
 
 /* ---------- Bands, the break-even curve and the sign test ---------- */
@@ -146,11 +148,13 @@ export function bandNeedsRange(b: Band, boundaries: readonly number[] = []): boo
  * does not within the points (the labour multiple that flips the break-even's sign).
  */
 export function zeroCrossing(points: readonly { x: number; y: number }[]): number | null {
-  const ps = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)).toSorted((a, b) => a.x - b.x);
+  // Keep failed pairs at their planned abscissae. Dropping one joins two
+  // nonadjacent measurements across a region where service may be impossible.
+  const ps = points.filter(p => Number.isFinite(p.x)).toSorted((a, b) => a.x - b.x);
   for (let i = 0; i < ps.length; i++) {
-    if (ps[i]!.y === 0) return ps[i]!.x;
-    if (i + 1 < ps.length && Math.sign(ps[i]!.y) !== Math.sign(ps[i + 1]!.y) && ps[i + 1]!.y !== 0) {
-      const a = ps[i]!, b = ps[i + 1]!;
+    const a = ps[i]!, b = ps[i + 1];
+    if (a.y === 0) return a.x;
+    if (b && Number.isFinite(a.y) && Number.isFinite(b.y) && b.y !== 0 && Math.sign(a.y) !== Math.sign(b.y)) {
       return a.x + (0 - a.y) * (b.x - a.x) / (b.y - a.y);
     }
   }

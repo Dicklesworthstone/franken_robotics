@@ -122,6 +122,43 @@ test("a labour curve requires four runnable labour pins and does not count faile
   expect(run.stdout).toContain("Too few completed pairs");
 }, 300_000);
 
+test("the curve report never bridges a missing pair or declares its interval clear", () => {
+  const dir = scratch(), out = join(dir, "jobs.json");
+  const plan = screen("pairs", "--kind", "curve", "--out", out);
+  expect(plan.status, plan.stderr).toBe(0);
+  const jobs: ShiftJob[] = read(out);
+  // Synthetic receipts. The two measured pairs have opposite signs, but the
+  // intermediate 1.0 multiple has no completed mixed shift.
+  for (const [i, job] of jobs.entries()) {
+    if (i === 2 || i >= 6) continue;
+    const log = join(dir, job.name);
+    writeFileSync(log + ".meta.json", JSON.stringify({ ...job, run: job.name, exit: 0, wallS: 100 }));
+    writeFileSync(log + ".jsonl", JSON.stringify({ elapsed: 90, history: [], jobs: ["serve"],
+      portions: { soup: 25, pasta: 25 }, staffedHours: { cooks: i % 2 ? 2 : i === 0 ? 1 : 3, robots: 2 },
+      workHours: { cooks: 1, robots: 1 } }));
+  }
+  const run = screen("analyze", "--runs", dir);
+  expect(run.status, run.stderr).toBe(0);
+  const curve = read(join(dir, "analysis.json")).curve;
+  expect(curve.points.map((p: { y: number | null }) => p.y)).toEqual([50, null, -50, null]);
+  expect(curve.flip).toBeNull();
+  expect(run.stdout).toContain("incomplete");
+  expect(run.stdout).not.toContain("does not change sign");
+}, 180_000);
+
+test("crew comparisons reject a self-pair and repeated observations in a saved plan", () => {
+  const dir = scratch(), out = join(dir, "jobs.json");
+  const pairs = (...args: string[]) => screen("pairs", "--kind", "sign", "--n", "1", "--out", out, ...args);
+  expect(pairs("--mixed", "human", "--control", "human").stderr).toContain("distinct crews");
+  expect(pairs().status).toBe(0);
+  const path = join(dir, "plan.json"), plan = read(path);
+  plan.jobs.push(...plan.jobs);
+  writeFileSync(path, JSON.stringify(plan));
+  const run = screen("analyze", "--runs", dir);
+  expect(run.status).not.toBe(0);
+  expect(run.stderr).toContain("duplicate run");
+}, 240_000);
+
 test("a bracket milestone printed just before a failed check supplies no comparison", () => {
   const dir = scratch(), out = join(dir, "jobs.json");
   const brackets = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dir, "shift_brackets.ts"), ...args],

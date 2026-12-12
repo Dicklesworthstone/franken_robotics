@@ -12,7 +12,7 @@ export interface FixtureMotion {
   /** At the accepted velocity, how many more steps to the mechanical travel limit. */
   remaining: number;
   /** Local centre and half extents for each connected piece of steel, in metres. */
-  parts: readonly [number, number, number, number, number, number][];
+  parts: readonly (readonly [number, number, number, number, number, number])[];
 }
 
 export function fixtureMotion(id: FixtureMotion["id"], parts: FixtureMotion["parts"], a: RigidPose, b: RigidPose,
@@ -44,6 +44,24 @@ export function movingBoxRows(moving: readonly FixtureMotion[]): Float64Array {
   return rows;
 }
 
+// The CAD resolver shares one immutable set of local boxes across poses. Even during a
+// full turn every corner stays within this distance of the pivot.
+const radii = new WeakMap<FixtureMotion["parts"], number>();
+function pivotRadius(parts: FixtureMotion["parts"]) {
+  const cached = radii.get(parts);
+  if (cached !== undefined) return cached;
+  let r = 0;
+  for (const [x, y, , hx, hy] of parts) r = Math.max(r, Math.hypot(Math.abs(x) + hx, Math.abs(y) + hy));
+  radii.set(parts, r);
+  return r;
+}
+
+function closestApproach(x: number, y: number, vx: number, vy: number, duration: number) {
+  const vv = vx*vx + vy*vy;
+  const t = vv > 0 ? Math.min(duration, Math.max(0, -(x*vx + y*vy) / vv)) : 0;
+  return Math.hypot(x + vx*t, y + vy*t);
+}
+
 /** Add the accepted moving surfaces to a sample with the static room and peer clearances already measured.
  * Extrapolate measured velocity only as far as the physical travel limit, then hold the fixture there. */
 export function includeMovingFixtures<T extends SafetySample>(sample: T, radius: number, height: number,
@@ -58,6 +76,16 @@ export function includeMovingFixtures<T extends SafetySample>(sample: T, radius:
     const ux = (x - m.from[0]) / dt, uy = (y - m.from[1]) / dt, omega = (yaw - m.from[3]) / dt;
     const dx = sample.x - x, dy = sample.y - y;
     const speed = Math.hypot(vx - ux, vy - uy), distance = Math.hypot(dx, dy);
+    // Avoid thousands of part tests only when neither the current nearest surface
+    // nor the earliest impact can change. After the stop only the robot travels.
+    const reach = pivotRadius(m.parts) + radius + 1e-6;
+    if (distance > reach + Math.max(0, out.clearance_m)) {
+      const until = out.ttc_s ?? BADAS_STEP_S * BADAS_STEPS;
+      const travel = Math.min(until, m.remaining * dt);
+      if (closestApproach(dx, dy, vx - ux, vy - uy, travel) > reach &&
+          (travel === until || closestApproach(dx + (vx - ux)*travel, dy + (vy - uy)*travel,
+            vx, vy, until - travel) > reach)) continue;
+    }
     const local = (t: number) => {
       const a = yaw + omega * t, ca = Math.cos(a), sa = Math.sin(a);
       const px = dx + (vx - ux) * t, py = dy + (vy - uy) * t;

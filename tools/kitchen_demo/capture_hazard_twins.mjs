@@ -20,11 +20,13 @@ const inputFrames = 16, futureFrames = 8, count = inputFrames + futureFrames;
 const endTick = (count - 1) * 4;
 const safetyScope = 'Clearance and 6.4 s projected TTC use plan-view discs and active obstacle boxes. ' +
   'The native world inserts the rack destination or swept door box at activation. Moving CAD contacts are checked separately.';
-function fixtureScope(arm) {
-  if (arm.movingBoxSupport === undefined) return safetyScope;
-  return 'Patrol TTC projects accepted rack and hinge velocities up to their travel limits. ' +
-    (arm.movingBoxSupport ? 'Native contacts follow the same moving CAD boxes.' :
+function safetyScopeFor(support,readings) {
+  const fixtures = support === undefined ? safetyScope :
+    'Patrol TTC projects accepted rack and hinge velocities up to their travel limits. ' +
+    (support ? 'Native contacts follow the same moving CAD boxes.' :
       'Legacy native contacts still use the destination or swept box.');
+  return fixtures + ' Non-self bumper >=20 N using ' +
+    ('contact_peak_n' in readings[0] ? 'the tick peak.' : 'the outer sample.');
 }
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const rgbHash = frame => hash(Buffer.from(frame.rgb_base64,'base64'));
@@ -35,6 +37,14 @@ async function rollout(context, {url, robot, seed, toggle}, treatment) {
     cameraPolicy:'apply', robot, seed, renderer:'webgl', physics:'world', worldThread:'page'})) site.searchParams.set(key,value);
   site.searchParams.delete('hazard');
   const page = await context.newPage(), errors = [], sent = [];
+  // Read the response used by this page. Fetching the same URL a second time can
+  // pick up a newer deployment, and a cached module can predate the current site.
+  const worlds = [];
+  page.on('response', response => {
+    if (new URL(response.url()).pathname === '/kitchen/world/frob_kitchen_world_bg.wasm' && response.ok()) {
+      worlds.push(response.body().then(hash).catch(e => { errors.push(e.message); }));
+    }
+  });
   let reply;
   try {
     page.on('pageerror', e => errors.push(e.message));
@@ -43,12 +53,12 @@ async function rollout(context, {url, robot, seed, toggle}, treatment) {
       received(packet) { if (packet.prediction.frame_seq === inputFrames) reply = packet; },
     });
     await page.addInitScript(({count,endTick,toggle,treatment}) => {
-      window.__twins = {frames:[],readings:[]};
-      const record = window.__KITCHEN_RGB_EXPOSURE__ = sample => {
-        const trace = window.__twins, {frames} = trace;
+      const trace = globalThis.__twins = {frames:[],readings:[]};
+      const record = globalThis.__KITCHEN_RGB_EXPOSURE__ = sample => {
+        const {frames} = trace;
         if (frames.length >= count) return;
         frames.push(sample);
-        const demo = window.__KITCHEN_DEMO__;
+        const demo = globalThis.__KITCHEN_DEMO__;
         if (sample.exposure_tick === toggle && treatment) {
           const key = treatment === 'door' ? sample.source.patrol_world.door : treatment;
           // In the page, before another mechanics tick. Never race the clock with a Playwright round trip.
@@ -64,18 +74,21 @@ async function rollout(context, {url, robot, seed, toggle}, treatment) {
         }
       };
       record.onWorldTick = (robot_id,generation,tick,build,sample) => {
-        if (tick <= endTick) window.__twins.readings.push({robot_id,generation,tick,build,...sample});
+        if (tick <= endTick) trace.readings.push({robot_id,generation,tick,build,...sample});
       };
     }, {count,endTick,toggle,treatment});
     await page.goto(site.href,{waitUntil:'domcontentloaded',timeout:45000});
     await page.waitForFunction(n => {
-      const stats = window.__KITCHEN_DEMO__?.getStats();
-      const error = stats?.error || stats?.checkpointError || window.__twins.error;
+      const stats = globalThis.__KITCHEN_DEMO__?.getStats();
+      const error = stats?.error || stats?.checkpointError || globalThis.__twins.error;
       if (error) throw Error(error);
-      return window.__twins.frames.length === n;
+      return globalThis.__twins.frames.length === n;
     },count,{timeout:180000});
-    const raw = await page.evaluate(() => window.__twins);
+    const raw = await page.evaluate(() => globalThis.__twins);
+    const binaries = await Promise.all(worlds);
     assert.deepEqual(errors,[]);
+    assert.equal(binaries.length,1,'Expected one native kitchen world response');
+    assert.equal(typeof raw.movingBoxSupport,'boolean','Missing world fixture capability');
     assert.equal(sent.length,inputFrames);
     assert.equal(raw.frames[0].robot_id,robot+'-01');
     for (const [i,frame] of sent.entries()) {
@@ -85,7 +98,7 @@ async function rollout(context, {url, robot, seed, toggle}, treatment) {
       assert.equal(frame.frame_seq,i+1);
     }
     assert(reply,'No trained result');
-    return {...raw,reply};
+    return {...raw,reply,world_sha256:binaries[0]};
   } finally { await page.close(); }
 }
 
@@ -156,9 +169,16 @@ function differences(a,b,paths) {
     risk:b.risk-a.risk, trajectory_mean_m:lengths.reduce((s,x) => s+x,0)/lengths.length,trajectory_final_m:lengths.at(-1)}};
 }
 
-function pairId(member,robot,key,toggle,source,checkpoint) {
-  return ['cf',member.family_sha256,member.seed,robot,key,'t'+toggle,source.speed_source ?? 'ground-truth',
-    source.speed_noise_std_mps ?? 0,checkpoint].join(':');
+function pairId(member,robot,key,toggle,source,checkpoint,world,support) {
+  const fields = ['cf',member.family_sha256,member.seed,robot,key,'t'+toggle,source.speed_source ?? 'ground-truth',
+    source.speed_noise_std_mps ?? 0,checkpoint];
+  // Earlier eye-trajectory.v1 recordings did not retain the native binary identity.
+  if (world !== undefined) {
+    assert.match(world,/^[0-9a-f]{64}$/,'Invalid native world digest');
+    assert.equal(typeof support,'boolean','Missing world fixture capability');
+    fields.push(world,support ? 'moving' : 'fixed');
+  }
+  return fields.join(':');
 }
 
 export function makePair(clean, hazard, {seed,toggle}, treatment) {
@@ -170,6 +190,7 @@ export function makePair(clean, hazard, {seed,toggle}, treatment) {
   validate(clean,seed,toggle,[]);
   validate(hazard,seed,toggle,[key]);
   assert.equal(clean.checkpoint,hazard.checkpoint);
+  assert.equal(clean.world_sha256,hazard.world_sha256,'Different native world binaries');
   assert.equal(clean.movingBoxSupport,hazard.movingBoxSupport,'Different native moving fixture support');
   assert.deepEqual(clean.readings.slice(0,toggle),hazard.readings.slice(0,toggle),'Different physical prefix');
   const prefix = toggle/4+1;
@@ -190,7 +211,7 @@ export function makePair(clean, hazard, {seed,toggle}, treatment) {
     assert.deepEqual(left,right,'Different camera state before intervention at tick '+i*4);
   }
   const index = ids[0].findIndex((id,i) => id !== ids[1][i]);
-  const pair_id = pairId(member,robot_id,key,toggle,source,clean.checkpoint);
+  const pair_id = pairId(member,robot_id,key,toggle,source,clean.checkpoint,clean.world_sha256,clean.movingBoxSupport);
   const [a,b] = [clean,hazard].map(arm => {
     const p = arm.reply.prediction;
     return {...safety(arm.readings,toggle),risk:p.collision_risk,mode:p.trajectory_best_mode,clip_blake3:p.clip_blake3};
@@ -198,6 +219,7 @@ export function makePair(clean, hazard, {seed,toggle}, treatment) {
   const paths = [clean,hazard].map(arm => arm.reply.prediction.trajectory_xy[arm.reply.prediction.trajectory_best_mode]);
   const {shifts,delta} = differences(a,b,paths);
   const report = {pair_id,seed,hazard:key,effect:'physical',toggle_after_tick:toggle,
+    ...(clean.world_sha256 !== undefined && {world_sha256:clean.world_sha256,moving_box_support:clean.movingBoxSupport}),
     first_divergence_tick:index < 0 ? null : index*4,
     prefix_sha256:hash(ids[0].slice(0,prefix).join('')), clean:a,hazard_arm:b,delta};
   const records = [clean,hazard].map((arm,i) => {
@@ -210,8 +232,7 @@ export function makePair(clean, hazard, {seed,toggle}, treatment) {
     assert(clip,'No complete trajectory');
     return {...clip,pair_id,counterfactual:{...report,arm:i ? 'hazard' : 'clean',checkpoint_sha256:clean.checkpoint,
       intervention:'after exposure and before next physics tick',rgb_sha256:ids[i],geometry:arm.geometry,
-      safety_scope:fixtureScope(arm) + ' Non-self bumper >=20 N using ' +
-        ('contact_peak_n' in arm.readings[0] ? 'the tick peak.' : 'the outer sample.'),
+      safety_scope:safetyScopeFor(arm.movingBoxSupport,arm.readings),
       readings:arm.readings, trajectory_frame:'Selected mode, each eye origin, metres at 0.1 s, hazard minus clean',
       selected_xy_m:paths[i], delta_xy_m:shifts}};
   });
@@ -273,7 +294,12 @@ export function compareExecution(clean,hazard) {
     assert.equal(row.schema,'frankenrobotics.kitchen.eye-trajectory.v1');
     assert.equal(frames.length,inputFrames);
     assert.equal(arm.rgb_sha256.length,count);
-    assert.equal(arm.pair_id,pairId(row.source.patrol_world,row.robot_id,arm.hazard,arm.toggle_after_tick,row.source,arm.checkpoint_sha256));
+    assert.equal(arm.pair_id,pairId(row.source.patrol_world,row.robot_id,arm.hazard,arm.toggle_after_tick,row.source,
+      arm.checkpoint_sha256,arm.world_sha256,arm.moving_box_support));
+    if (arm.world_sha256 !== undefined) {
+      assert.equal(arm.safety_scope,safetyScopeFor(arm.moving_box_support,arm.readings),
+        'Fixture semantics disagree with native world');
+    } else assert.equal(arm.moving_box_support,undefined,'Missing native world digest');
     assert.equal(row.source.patrol_world.seed,arm.seed);
     assert.deepEqual(row.source.patrol_world.active_hazards,arm.arm === 'clean' ? [] : [arm.hazard]);
     checkReadings(arm.readings,row.robot_id,row.generation);
@@ -314,6 +340,7 @@ export function compareExecution(clean,hazard) {
   const interval = (start,end) => ({first_tick:start+1,last_tick:end,seconds:(end-start)/32,
     clean:safety(a.readings.slice(0,end),start),hazard:safety(b.readings.slice(0,end),start)});
   return {pair_id:a.pair_id,seed:a.seed,hazard:a.hazard,first_divergence_tick:a.first_divergence_tick,
+    world_sha256:a.world_sha256 ?? null,moving_box_support:a.moving_box_support ?? null,
     safety_scope:a.safety_scope ?? safetyScope,bumper:'contact_peak_n' in a.readings[0] ? 'peak across substeps' : 'outer tick sample',
     before_prediction:interval(a.toggle_after_tick,lastInput),after_prediction:interval(lastInput,endTick),
     changed_input_rgb:changed >= 0 && changed < inputFrames,same_sensor_speeds:sameSpeed,same_motion_through_input:sameBody,

@@ -24,6 +24,21 @@ function probe(x: number, y: number, vx = 0): SafetySample {
     contact_with: null, contact_link: null, contact_impulse_ns: 0, substep_s: .004 };
 }
 
+// Fitted GLB face measurements in the moving frame, independent of the box packer.
+// A 10 mm radius probe just touches the rack post, bottom combi rail or walk-in panel.
+// Advance by a fraction of the measured tick at its accepted velocity.
+function touch(m: FixtureMotion, dt: number, fraction: number) {
+  const rack = m.id === "hazard-speedrack-aisle";
+  const [x, y, z] = rack ? [-.2357 - .01, -.32855, 1] as const :
+    m.id === "hazard-combi-door" ? [.395625, -.042 - .01, -.812] as const : [.37, -.045 - .01, .3] as const;
+  const at = (i: number) => m.from[i]! + fraction * (m.to[i]! - m.from[i]!);
+  const c = Math.cos(at(3)), s = Math.sin(at(3));
+  const omega = (m.from[3] - m.to[3]) / dt;
+  const normalSpeed = rack ? (m.from[0] - m.to[0]) / dt : x * omega;
+  const surfaceSpeed = Math.hypot(normalSpeed, (y + .01) * omega);
+  return { x: at(0) + c*x - s*y, y: at(1) + s*x + c*y, z: at(2) + z, surfaceSpeed };
+}
+
 // Decode the actual native rows in Three's axes. Compare to every drawn vertex independently
 // of the CAD resolver's local bounds, including the hinge lift and the undercarriage.
 function nativeBounds(m: FixtureMotion) {
@@ -77,6 +92,7 @@ for (const fitted of [false,true]) for (const hz of [30, 32]) for (const blocked
     expect(planner.filter(b => groups.includes(b.id))).toHaveLength(3);
     expect(physicalFixtures(planner, false)).toBe(planner);
     let worst = 0;
+    const probed = new Set<string>();
     const clipped = new Set<string>(), previous = new Map<string, FixtureMotion>();
     for (let i = 1; i <= 2*hz + 2; i++) {
       if (i === hz + 1) {
@@ -95,6 +111,21 @@ for (const fitted of [false,true]) for (const hz of [30, 32]) for (const blocked
         expect(Math.abs(m.to[3] - m.from[3])).toBeLessThan(.4);
         previous.set(m.id, m);
         const fraction = contacts.last!.agents.get(node.name)!.fraction;
+        if (fitted && !probed.has(m.id) && (blocked ? fraction > 0 && fraction < 1 : i === 2)) {
+          // Project a stationary probe 0.61 ticks beyond this accepted pose. A clipped
+          // stroke ends here, so even a near miss must have no future intersection.
+          const dt = worldElapsed((15+i)/hz, (16+i)/hz);
+          const p = touch(m, dt, 1.61);
+          const sample = includeMovingFixtures(probe(p.x, p.y), .01, p.z + .01, [m], dt);
+          expect(sample.clearance_m).toBeGreaterThan(0);
+          if (blocked) expect(sample.ttc_s).toBeNull();
+          else {
+            expect(sample.ttc_s).toBeCloseTo(.61 * dt, 7);
+            expect(sample.ttc_with).toBe(m.id);
+            expect(sample.ttc_speed_mps).toBeCloseTo(p.surfaceSpeed, 5);
+          }
+          probed.add(m.id);
+        }
         if (fraction < 1) {
           if (fraction > 0) clipped.add(m.id);
           expect(m.remaining).toBe(0);
@@ -126,6 +157,7 @@ for (const fitted of [false,true]) for (const hz of [30, 32]) for (const blocked
       }
     }
     expect([...clipped].sort()).toEqual(blocked ? [...groups].sort() : []);
+    if (fitted) expect([...probed].sort()).toEqual([...groups].sort());
     expect(movers.rack.visible).toBe(false);
     expect(packet.moving_fixtures!.some(m => m.id === groups[0])).toBe(false);
     expect(packet.moving_fixtures!.every(m => m.to[3] > m.from[3])).toBe(true);
@@ -178,6 +210,27 @@ test("translation ends at the stop, then only the approaching robot can close th
   expect(read(0,.5).ttc_speed_mps).toBeCloseTo(.5, 10);
   expect(read(1.5,-1).ttc_s).toBeNull();
   expect(includeMovingFixtures(probe(1.5,0), .1, 1, [{...rack, remaining:0}], .1).ttc_s).toBeNull();
+});
+
+test("a nearer obstacle does not mask a fixture crossing mid-stroke or after the stop", () => {
+  const rack: FixtureMotion = {id:"hazard-speedrack-aisle", from:[-2.1,0,0,0], to:[-2,0,0,0],
+    parts:[[0,0,.5,.2,.3,.5]], remaining:40};
+  const read = (x: number, vx: number, m = rack) => includeMovingFixtures({
+    ...probe(x,0,vx), clearance_m:.05, nearest:"counter", ttc_s:6, ttc_with:"peer",
+  }, .1, 1, [m], .1);
+  // Neither endpoint overlaps. The rack crosses the stationary probe in between.
+  const crossing = read(0,0);
+  expect(crossing.nearest).toBe("counter");
+  expect(crossing.ttc_s).toBeCloseTo(1.7, 10);
+  expect(crossing.ttc_with).toBe(rack.id);
+  // The rack and probe are equally fast until the rack parks. Then the probe catches up.
+  expect(read(-3,1).ttc_s).toBeCloseTo(4.7, 10);
+  expect(read(-3,0).ttc_with).toBe("peer");
+  const hinge: FixtureMotion = {id:"hazard-combi-door", from:[0,0,0,-.1], to:[0,0,0,0],
+    parts:[[.8,0,.5,.2,.02,.5]], remaining:32};
+  const tip = includeMovingFixtures({...probe(0,1.09), clearance_m:.05}, .1, 1, [hinge], .1);
+  expect(tip.ttc_with).toBe(hinge.id);
+  expect(tip.ttc_s).toBeLessThan(Math.PI/2);
 });
 
 test("a swinging leaf reaches the rim at the analytic angle, with signed rotation and local surface speed", () => {

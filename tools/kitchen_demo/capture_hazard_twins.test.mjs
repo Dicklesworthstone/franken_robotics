@@ -73,6 +73,37 @@ test('the pair records which module handled moving contacts and refuses mixed ev
   }
 });
 
+test('the actual native world distinguishes pairs and replay checks both arms against that identity', () => {
+  const clean = trace(), hazard = trace('speedrack_aisle');
+  const pair = () => makePair(clean,hazard,options,'speedrack_aisle');
+  const old = pair();
+  assert.equal(compareExecution(...old.records).world_sha256,null);
+  clean.world_sha256 = 'a'.repeat(64);
+  hazard.world_sha256 = 'b'.repeat(64);
+  assert.throws(pair,/Different native world binaries/);
+  hazard.world_sha256 = clean.world_sha256;
+  assert.throws(pair,/Missing world fixture/);
+  clean.movingBoxSupport = hazard.movingBoxSupport = false;
+  const fixed = pair();
+  assert.notEqual(fixed.report.pair_id,old.report.pair_id);
+  clean.world_sha256 = hazard.world_sha256 = 'b'.repeat(64);
+  assert.notEqual(fixed.report.pair_id,pair().report.pair_id);
+  clean.movingBoxSupport = hazard.movingBoxSupport = true;
+  const {records} = pair();
+  const result = compareExecution(...records);
+  assert.equal(result.world_sha256,clean.world_sha256);
+  assert.equal(result.moving_box_support,true);
+  for (const corrupt of [
+    ([a]) => a.counterfactual.world_sha256 = 'a'.repeat(64),
+    ([,b]) => b.counterfactual.moving_box_support = false,
+    rows => rows.forEach(r => r.counterfactual.safety_scope = fixed.records[0].counterfactual.safety_scope),
+  ]) {
+    const copy = structuredClone(records);
+    corrupt(copy);
+    assert.throws(() => compareExecution(...copy),String(corrupt));
+  }
+});
+
 test('a physically enabled but unseen door is retained, missing TTC stays null', () => {
   const clean = trace(), hazard = trace('walkin_door');
   clean.readings[68].ttc_s = .4;

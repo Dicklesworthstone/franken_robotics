@@ -140,24 +140,29 @@ frames, including tick zero. Each arm runs the trained checkpoint and applies it
 The recorder checks the images sent to the worker against the recorded bytes and rejects changes
 to the physical or camera history through the switch.
 
-Two adjacent `eye-trajectory.v1` lines share a `pair_id`. Keep a seed together when splitting the
+Two adjacent `eye-trajectory.v1` lines share a `pair_id`. New pairs include the SHA-256 of the
+world WASM loaded by the browser and its moving-contact capability in that ID. The recorder
+rejects different world binaries across the two runs. Keep a seed together when splitting the
 dataset. The origin's active hazards appear in `source.patrol_world`. The `counterfactual` object
 records the switch, the first differing RGB tick (null if none), both risks, the selected 64-point
 predictions in each robot's own frame and the hazard-minus-clean differences. The executed future
 covers one second. Clearance and projected time to collision use floor footprints. A null TTC
 means no projected intersection in 6.4 seconds, so the difference is null if either estimate is
-absent. Collision counts use the simulator's 20 N non-self contact threshold at outer physics
-ticks. These labels stay out of the model inputs. A risk change alone does not establish that
+absent. Collision counts use the simulator's 20 N non-self contact threshold. These labels
+stay out of the model inputs. A risk change alone does not establish that
 the controller improved.
 
 Run `node tools/kitchen_demo/capture_hazard_twins.mjs --analyze twins.jsonl` to recheck
 the recorded images and read the executed motion beside each prediction difference.
 For the default switch the post-intervention metrics cover ticks 17–92. The analysis also
 splits this into ticks 17–60 before prediction and 61–92 with the first prediction available.
-The 6.4 s TTC projection extends past the one second of observed response. The articulated
-world inserts the rack destination box or swept door box as soon as the hazard is activated.
-Clearance and projected TTC use these boxes while the visible rack or door is still moving.
-The scene checks contacts with moving meshes separately. The bumper field identifies
+The 6.4 s TTC projection extends past the one second of observed response. Patrol clearance
+uses the accepted rack and door poses. TTC projects their measured motion to the travel
+limit and holds a blocked fixture at its stop. Route planning reserves the full swept area.
+With `moving_box_support: true` native contacts follow the moving fixtures. With `false`
+the legacy module inserts the destination or swept box immediately. Older recordings
+without a captured binary report `null` for `world_sha256` and `moving_box_support` on replay.
+Read `safety_scope` for the assumptions of each recording. The bumper field identifies
 whether contact detection used an outer tick sample or the peak over substeps.
 `model_samples` counts future camera samples using prediction 16 in the clean and hazard
 runs respectively, out of eight each. The final offset measures the difference between

@@ -213,10 +213,11 @@ const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = ne
 const produceTrip = { carrier: "", opposedAtPickup: false, opposedTicks: 0, heldTicks: 0, maxTiltRad: 0, travelM: 0,
   peakGravityMomentNm: 0, peakContactMomentNm: 0, peakPinchTwistNm: 0, loadedKg: 0,
   maxIndexGapM: -Infinity, maxThumbGapM: -Infinity,
-  armFrames: 0, minArmChestGapM: Infinity,
+  armFrames: 0, minArmChestGapM: Infinity, minSinkGapM: Infinity,
   waitedBesideTray: false, departureGapM: 0,
   clearRetreatM: 0, sinkSupport: undefined as {node?: string; normalZ: number; gapM: number} | undefined };
 let produceSetdown: {x: number; y: number} | undefined;
+const sinkFixture = "fx_" + stations.sink.fixture.replaceAll("-", "_");
 // Read the CAD nodes after the service has committed FK. A dropped self-contact event must not
 // make an intersecting arm pass this check. The white chest and upper-arm casings are shape 0.
 function armChestClearance(id: string) {
@@ -622,7 +623,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         !contacts.world.gapsBetween({agent:emptyReturn.worker}, {agent:"produce"}, .012).length);
     }
   }
-  if (checkProduce && !produceTrip.departureGapM) {
+  if (checkProduce && !produceTrip.sinkSupport) {
     const carrier = packet.robots.find(r => r.archetype_id === "optimus");
     // Lying fallen in world physics, Optimus is posed by the world, not its task: its rendered arm is not checked
     // (the fall itself is recorded; the run goes on to record any later fall or a stall).
@@ -802,6 +803,23 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       }
     }
   }
+  if (checkProduce && !produceTrip.sinkSupport && (produceTrip.carrier || contacts.cargoMotion("produce"))) {
+    // A stance correction can move the wrist even after a rejected arm
+    // command. Check the committed tray through withdrawal. The faucet
+    // and its moving paddle are separate solids from the drainboard.
+    for (const c of contacts.world.gapsBetween({agent: "produce"}, {fixture: sinkFixture}, .02)) {
+      produceTrip.minSinkGapM = Math.min(produceTrip.minSinkGapM, c.gap_m);
+      assert(c.gap_m >= -GRASP_SURFACE_TOLERANCE_M,
+        `Loaded tray entered sink steel at tick ${packet.tick}, gap ${c.gap_m} m, shapes ${c.a.shape}/${c.b.shape}`);
+    }
+    for (const agent of ["rinse-supply", "rinse-sprayer"]) {
+      assert(contacts.world.hasAgent(agent), `Missing sink solid ${agent}`);
+      for (const c of contacts.world.gapsBetween({agent: "produce"}, {agent}, .002)) {
+        assert(c.gap_m >= -GRASP_SURFACE_TOLERANCE_M,
+          `Tray entered ${agent} at tick ${packet.tick}, gap ${c.gap_m} m, shapes ${c.a.shape}/${c.b.shape}`);
+      }
+    }
+  }
   if (checkProduce && !witness.completed.includes("produce") && contacts.cargoMotion("produce")) {
     const holder = packet.robots.find(r => r.archetype_id === "optimus" && contacts.last?.agents.get(r.id)?.carried.produce);
     if (holder) {
@@ -886,8 +904,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         !witness.releases.some(r => r.id === produceTrip.carrier && r.object === "produce")) {
       const worker = packet.robots.find(r => r.id === produceTrip.carrier)!;
       const retreat = Math.hypot(worker.pose_blender_m.x - produceSetdown.x, worker.pose_blender_m.y - produceSetdown.y);
-      const sink = "fx_" + stations.sink.fixture.replaceAll("-", "_");
-      const support = contacts.world.restingSupport("produce", null, sink, 0.002, 0.88);
+      const support = contacts.world.restingSupport("produce", null, sinkFixture, 0.002, 0.88);
       if (retreat > 0.20 && support && !contacts.world.gapsBetween({agent: worker.id}, {agent: "produce"}, 0.012).length) {
         produceTrip.clearRetreatM = retreat;
         produceTrip.sinkSupport = {node: support.b.node, normalZ: support.normal[2], gapM: support.gap_m};
@@ -1137,6 +1154,7 @@ if (checkProduce) {
   assert(produceTrip.maxIndexGapM <= GRASP_SURFACE_TOLERANCE_M && produceTrip.maxThumbGapM <= GRASP_SURFACE_TOLERANCE_M,
     "A finger suspended inside the navigation margin cannot support the tray");
   assert(produceTrip.maxTiltRad < Math.PI / 36, "Raw vegetables must travel within five degrees of level");
+  assert(produceTrip.minSinkGapM <= .002, "The held tray must reach the sink before its release");
   assert(produceTrip.clearRetreatM > 0.20 && produceTrip.sinkSupport,
     "The opened hand and chassis must clear the tray while the actual sink steel supports it");
   assert(produceTrip.waitedBesideTray && produceTrip.departureGapM > 0,

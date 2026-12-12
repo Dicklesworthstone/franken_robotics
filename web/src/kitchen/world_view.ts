@@ -9,6 +9,7 @@ import type { KitchenMealService } from "./meal_service";
 import { COLLISION_N, NEAR_MISS_MPS, NEAR_MISS_TTC_S, sampleFromWorld, type FloorBox, type SafetySample } from "./safety_labels";
 import { WORLD_ARCHETYPES, type WorldPhysics, type WorldRobotReading } from "./world_fleet";
 import { WorldWorkerFleet } from "./world_worker_fleet";
+import { includeMovingFixtures, physicalFixtures } from "./moving_fixtures";
 
 type ShiftSetup = Pick<KitchenMealService, "mode" | "menu" | "startAt">;
 const worldTitle = "FrankenSim simulates the feet, contacts and carried loads of Optimus, G1 and the arm-dog. Click to restart with planar physics.";
@@ -166,12 +167,15 @@ export function updateWorldView(controller: CommissaryFleetController, focal: st
   if (mode) mode.textContent = error ? "world unavailable" : waiting ? "world starting" : "world physics";
   const step = document.getElementById("physics-step");
   if (step) step.textContent = readings.size ? ` · ${world.lastStepMs.toFixed(0)} ms` : "";
-  const boxes: FloorBox[] = controller.activeObstacles().filter((o) => o.min_m[2] < 1)
+  const moving = controller.movingFixtures;
+  const boxes: FloorBox[] = physicalFixtures(controller.activeObstacles(), moving !== undefined).filter((o) => o.min_m[2] < 1)
     .map((o) => ({ id: o.id, min: [o.min_m[0], o.min_m[1]], max: [o.max_m[0], o.max_m[1]] }));
   const radius = (id: string) => ARCHETYPE_CATALOG[archetype.get(id) ?? ""]?.collision_radius_m ?? 0.3;
   let shown: SafetySample | null = null;
   for (const id of readings.keys()) {
-    const s = sampleFromWorld(controller.sim_time_s, id, readings, radius, boxes);
+    const body = ARCHETYPE_CATALOG[archetype.get(id) ?? ""];
+    const s = includeMovingFixtures(sampleFromWorld(controller.sim_time_s, id, readings, radius, boxes),
+      radius(id), body?.height_m ?? 1, moving, controller.fixtureStepS);
     tallies.set(id, tally(tallies.get(id), s));
     if (id === focal) shown = s;
   }

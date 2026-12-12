@@ -325,6 +325,30 @@ test("the loaded Optimus waist levels its captured grip through an aisle turn at
   }
 });
 
+test("a loaded step raises the bar on opposed pitch hinges without opening either hand", () => {
+  for (const side of ["left", "right"] as const) {
+    const {id, robot, cad, sync, position, rotation, shoulderTarget, reach} = fixture("optimus");
+    robot.pose_blender_m.pitch = robot.pose_blender_m.roll = 0;
+    sync();
+    reach(shoulderTarget(side, .38, -.19), .024);
+    const up = new Vector3(0, 1, 0).applyQuaternion(rotation.clone().invert());
+    const before = cad.saveWorkGrip(id)!, y = position.y;
+    const arm = before.angles[before.hand]!;
+    cad.levelWorkLoad(id, up, 1/32, NaN);
+    expect(cad.saveWorkGrip(id)!.angles).toEqual(before.angles);
+    cad.levelWorkLoad(id, up, 1/32, .05);
+    const after = cad.saveWorkGrip(id)!.angles[before.hand]!;
+    const bend = after[0]! - arm[0]!;
+    expect(bend).toBeGreaterThan(0);
+    expect(bend).toBeLessThanOrEqual(.35 / 32 + 1e-12);
+    expect(arm[3]! - after[3]!).toBeCloseTo(bend, 12);
+    expect(after.slice(4)).toEqual(arm.slice(4));
+    cad.readToolFrame(id, position, rotation);
+    expect(position.y).toBeGreaterThan(y);
+    expect(up.clone().applyQuaternion(rotation).angleTo(new Vector3(0, 1, 0))).toBeLessThan(.01);
+  }
+});
+
 test("Optimus carries a rigid pinch at its accepted finger angles and can align its wrist to a cabinet", () => {
   const { id, cad, shoulderTarget, position, rotation, sync } = fixture("optimus");
   const bar = shoulderTarget("left", 0.33, -0.18);

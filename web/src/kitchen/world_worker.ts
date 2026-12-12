@@ -17,6 +17,7 @@ export type WorldWorkerRequest =
     roster: WorldRobotSpawn[];
     /** The fixtures, when they changed since the last tick that carried them. */
     boxes?: WorldBox[];
+    moving?: Float64Array;
     commands: [string, number, number, number][];
     postures: [string, Record<string, number> | null][];
     payloads: [string, number, number][];
@@ -24,7 +25,7 @@ export type WorldWorkerRequest =
   };
 
 export type WorldWorkerReply =
-  | { type: "ready" }
+  | { type: "ready"; movingBoxSupport: boolean }
   | {
     type: "state";
     generation: number;
@@ -55,7 +56,7 @@ scope.onmessage = async (e: MessageEvent<WorldWorkerRequest>) => {
       const b = await import(/* @vite-ignore */ m.url);
       await b.default();
       fleet = new WorldFleet(b as KitchenWorldBindings, m.models, m.fixtures ?? null, m.options ?? {});
-      scope.postMessage({ type: "ready" } satisfies WorldWorkerReply);
+      scope.postMessage({ type: "ready", movingBoxSupport: fleet.movingBoxSupport } satisfies WorldWorkerReply);
       return;
     }
     if (m.type === "reset") {
@@ -73,7 +74,7 @@ scope.onmessage = async (e: MessageEvent<WorldWorkerRequest>) => {
     for (const [id, angles] of m.postures) fleet.posture(id, angles);
     for (const [id, kg, left] of m.payloads) fleet.payload(id, kg, left);
     for (const [id, target] of m.stances) fleet.stance(id, target);
-    fleet.step(m.dt);
+    fleet.step(m.dt, m.moving);
     worldT += m.dt;
     if (fleet.lastStepMs > worst.ms) worst = { ms: fleet.lastStepMs, dt: m.dt, diag: fleet.diagnostics() };
     const readings: Record<string, WorldRobotReading> = {}, joints: Record<string, string[]> = {};

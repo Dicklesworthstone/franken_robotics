@@ -443,8 +443,29 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     pinchConfiguration() {
       return {link: hand.arm.at(-1)!.posed.link.name, angles: hand.pinchDrives.map(d => motorAngle(d))};
     },
-    levelLoad(upInWrist: Vector3, dt: number) {
+    levelLoad(upInWrist: Vector3, dt: number, liftM = 0) {
       if (!trunk || !activeMask || !(Math.abs(upInWrist.lengthSq() - 1) < 1e-6) || !Number.isFinite(dt) || dt <= 0) return;
+      // Bend the two pitch hinges in opposition to raise a walking load.
+      // Use their measured vertical Jacobian at the grip. Moving the pair
+      // together leaves the finger and wrist motors out of the lift.
+      if (Number.isFinite(liftM) && liftM > 0 && held(hands.indexOf(hand))) {
+        const shoulder = hand.arm[0]!, elbow = hand.arm[3]!;
+        hand.contact.frame(end);
+        const rise = (drive: Drive) => {
+          drive.posed.node.getWorldPosition(origin);
+          axis.copy(drive.axis).applyQuaternion(drive.posed.node.getWorldQuaternion(rotation));
+          return cross.crossVectors(axis, aim.subVectors(end, origin)).y;
+        };
+        const gain = rise(shoulder) - rise(elbow);
+        if (gain > .01) {
+          const bend = Math.min(liftM / gain, Math.min(.35, shoulder.speed, elbow.speed) * Math.min(dt, .15),
+            shoulder.high - shoulder.angle, elbow.angle - elbow.low);
+          if (bend > 0) {
+            slew(shoulder, shoulder.angle + bend, dt);
+            slew(elbow, elbow.angle - bend, dt);
+          }
+        }
+      }
       hand.contact.frame(end, toolOrientation);
       axis.copy(trunk.axis).applyQuaternion(trunk.posed.node.getWorldQuaternion(rotation));
       toEnd.copy(upInWrist).applyQuaternion(toolOrientation).projectOnPlane(axis);

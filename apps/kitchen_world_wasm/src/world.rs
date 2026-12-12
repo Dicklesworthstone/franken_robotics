@@ -1,11 +1,13 @@
 //! The kitchen's physical world on FrankenSim.
 //!
-//! Everything that moves (robots, props, door leaves) lives in one `fs_mbd` articulated forest and is advanced by
+//! Dynamic bodies (robots, props, door leaves) live in one `fs_mbd` articulated forest and are advanced by
 //! `step_discrete_metric_into` with [`ArticulatedIntegrator::DiscreteMetric`]: RNEA bias, CRBA, the implicit
 //! `M + hD + h²K` metric with the robots' PD servos inside it, and compliant constraint rows solved in that metric.
 //! Contacts come from `fs_contact::multiccd::collide_convex` (GJK/EPA with up to four-point face patches, analytic
 //! kernels where they exist) between posed colliders. This module adds what FrankenSim leaves to its caller: the
 //! world's bookkeeping, the broad phase, and turning contacts, joint limits and grasps into constraint rows.
+//! Patrol fixtures follow the accepted motion of the scene's rack and hinges. Like a fixed wall, a prescribed
+//! surface has no unknown dofs, but its point velocity enters all three contact rows.
 //!
 //! - Contact normal rows follow FrankenSim's robotics referee (workload H): impedance 0.9, time constant 20 ms,
 //!   `aref = -B·vn - K·d·dist`.
@@ -137,6 +139,53 @@ struct StaticGeom {
     mu: f64,
     /// The fixture it belongs to: a link's contacts with one fixture are culled together, however many boxes make it.
     group: usize,
+}
+
+/// A rigid assembly of boxes in one moving pivot frame, shared by all of a fixture's contacts.
+/// The broad phase transforms a candidate into this frame once, even for a rack with hundreds of parts.
+struct MovingFixture {
+    id: usize,
+    mu: f64,
+    from: [f64; 4],
+    to: [f64; 4],
+    start: f64,
+    duration: f64,
+    boxes: Vec<([f64; 3], [f64; 3])>,
+    lo: [f64; 3],
+    hi: [f64; 3],
+    radius: f64,
+    pivot: ColliderPose,
+    velocity: [f64; 3],
+    yaw_rate: f64,
+    speed_bound: f64,
+}
+
+impl MovingFixture {
+    /// Evaluate from the accepted clock, never by incrementing a previous attempt. If the solver retries with
+    /// two half-steps the first starts at the original pose and the second at the halfway pose.
+    fn sample(&mut self, time: f64, h: f64) {
+        let t = ((time - self.start) / self.duration).clamp(0.0, 1.0);
+        let rate = (1.0 / self.duration).min((1.0 - t) / h);
+        let delta = [0, 1, 2, 3].map(|k| self.to[k] - self.from[k]);
+        self.velocity = [0, 1, 2].map(|k| rate * delta[k]);
+        self.yaw_rate = rate * delta[3];
+        self.speed_bound = norm(self.velocity) + self.yaw_rate.abs() * self.radius;
+        let (s, c) = (self.from[3] + t * delta[3]).sin_cos();
+        self.pivot = ColliderPose {
+            position: [0, 1, 2].map(|k| self.from[k] + t * delta[k]),
+            rotation: [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]],
+        };
+    }
+
+    fn point_velocity(&self, point: [f64; 3]) -> [f64; 3] {
+        let [x, y, _] = sub(point, self.pivot.position);
+        let [vx, vy, vz] = self.velocity;
+        [vx - self.yaw_rate * y, vy + self.yaw_rate * x, vz]
+    }
+
+    fn near(&self, centre: [f64; 3], reach: f64) -> bool {
+        (0..3).all(|k| centre[k] + reach >= self.lo[k] && centre[k] - reach <= self.hi[k])
+    }
 }
 
 /// Fixed geometry binned by its box on a grid of cubes, so a moving geom meets only the statics around it (a kitchen's
@@ -548,6 +597,7 @@ pub struct World {
     floor_spill: Option<([f64; 4], f64)>,
     owners: Vec<Owner>,
     statics: Vec<StaticGeom>,
+    moving: Vec<MovingFixture>,
     /// The next fixture group a static is given.
     static_groups: usize,
     /// `statics` binned (rebuilt after a static is added), and a reused candidate list.
@@ -737,6 +787,7 @@ impl World {
             floor_spill: None,
             owners: Vec::new(),
             statics: Vec::new(),
+            moving: Vec::new(),
             static_groups: 0,
             static_grid: None,
             static_cand: Vec::new(),
@@ -839,6 +890,53 @@ impl World {
             return Err(WorldError("invalid floor spill bounds or friction".into()));
         }
         self.floor_spill = Some((bounds, mu));
+        Ok(())
+    }
+
+    /// Replace only the prescribed fixtures for the next `duration` seconds, then hold their endpoints.
+    /// Rows are `[group, half_xyz, local_centre_xyz, from_pivot_xyz, from_yaw, to_pivot_xyz, to_yaw]`
+    /// in metres and unwrapped radians about +z. Groups 0, 1 and 2 are the rack, walk-in and combi.
+    /// All pieces of a group use the same rigid motion. Empty input removes all three without rebuilding.
+    pub fn set_moving_boxes(&mut self, rows: &[f64], duration: f64, mu: f64) -> R<()> {
+        if rows.is_empty() {
+            self.moving.clear();
+            return Ok(());
+        }
+        if !rows.len().is_multiple_of(15) || !duration.is_finite() || duration <= 0.0 || !mu.is_finite() || mu < 0.0 {
+            return Err(WorldError("invalid moving box rows, duration or friction".into()));
+        }
+        let mut moving: Vec<MovingFixture> = Vec::new();
+        for (i, row) in rows.chunks_exact(15).enumerate() {
+            let half = [row[1], row[2], row[3]];
+            let centre = [row[4], row[5], row[6]];
+            let from = [row[7], row[8], row[9], row[10]];
+            let to = [row[11], row[12], row[13], row[14]];
+            if !row.iter().all(|v| v.is_finite()) || ![0.0, 1.0, 2.0].contains(&row[0])
+                || half.iter().any(|&v| v <= 0.0)
+            {
+                return Err(WorldError(format!("invalid moving box row {i}")));
+            }
+            let id = row[0] as usize;
+            let index = moving.iter().position(|m| m.id == id).unwrap_or_else(|| {
+                moving.push(MovingFixture {
+                    id, from, to, start: self.time, duration, mu, boxes: Vec::new(),
+                    lo: [f64::INFINITY; 3], hi: [f64::NEG_INFINITY; 3], radius: 0.0,
+                    pivot: ColliderPose::from_translation([0.0; 3]), velocity: [0.0; 3], yaw_rate: 0.0, speed_bound: 0.0,
+                });
+                moving.len() - 1
+            });
+            let m = &mut moving[index];
+            if m.from != from || m.to != to {
+                return Err(WorldError(format!("inconsistent pivots for moving fixture {id}")));
+            }
+            for k in 0..3 {
+                m.lo[k] = m.lo[k].min(centre[k] - half[k]);
+                m.hi[k] = m.hi[k].max(centre[k] + half[k]);
+            }
+            m.radius = m.radius.max((centre[0].abs() + half[0]).hypot(centre[1].abs() + half[1]));
+            m.boxes.push((centre, half));
+        }
+        self.moving = moving;
         Ok(())
     }
 
@@ -1772,6 +1870,24 @@ impl World {
         }));
         let geom_pose: &[(ColliderPose, [f64; 3], f64)] = geom_pose;
 
+        // Keys directly below the fixed fixtures keep all pieces of a moving body in one bumper pair.
+        let moving_base = usize::MAX - 1 - self.static_groups;
+        for m in &mut self.moving {
+            m.sample(self.time, h);
+            for (gi, (owner, g)) in c.geoms.iter().enumerate() {
+                if !self.owners[*owner].asleep {
+                    continue;
+                }
+                let reach = g.radius + MARGIN_MIN + 1.5 * h * m.speed_bound;
+                if m.near(local_point(&m.pivot, geom_pose[gi].1), reach) {
+                    self.owners[*owner].asleep = false;
+                    self.owners[*owner].still = 0;
+                    let vg = c.model.dof_adr(c.owner_link0[*owner]).expect("free root");
+                    c.tau[vg..vg + 3].fill(0.0);
+                }
+            }
+        }
+
         // Broad phase: moving geoms by their bounding spheres, swept along x; statics by their boxes.
         self.contacts.clear();
         self.contact_mu.clear();
@@ -1994,7 +2110,9 @@ impl World {
             // The floor if the geom's bounding sphere reaches it, and the statics if there are any: without either,
             // nothing here is tested.
             let near_floor = self.floor.filter(|&(height, _)| gc[2] - g.radius <= height + margin);
-            if near_floor.is_none() && self.static_grid.as_ref().is_none_or(|grid| grid.start.is_empty()) {
+            if near_floor.is_none() && self.moving.is_empty()
+                && self.static_grid.as_ref().is_none_or(|grid| grid.start.is_empty())
+            {
                 continue;
             }
             let cg = posed(g.shape, gp);
@@ -2093,16 +2211,34 @@ impl World {
                 }
                 cand.sort_unstable();
             }
-            for &si in &cand {
+            let fixed = cand.iter().map(|&si| {
                 let s = &self.statics[si as usize];
+                (s.shape, s.pose, s.mu, usize::MAX - 1 - s.group, margin)
+            });
+            let moving = self.moving.iter().enumerate().filter_map(|(index, m)| {
+                let margin = (MARGIN_MIN + 1.5 * h * (speed + m.speed_bound)).min(MARGIN_MAX);
+                let centre = local_point(&m.pivot, gc);
+                let reach = g.radius + margin + SEP_SLACK;
+                m.near(centre, reach).then_some((index, m, centre, reach, margin))
+            }).flat_map(|(index, m, centre, reach, margin)| {
+                m.boxes.iter().filter_map(move |&(local, half)| {
+                    if (0..3).any(|k| (centre[k] - local[k]).abs() > reach + half[k]) {
+                        return None;
+                    }
+                    let pose = ColliderPose { position: posed_point(&m.pivot, local), rotation: m.pivot.rotation };
+                    let shape = Shape::Prim(ColliderShape::Box { half_extents: half });
+                    Some((shape, pose, m.mu, moving_base - index, margin))
+                })
+            });
+            for (shape, pose, mu, key, margin) in fixed.chain(moving) {
                 self.static_counts[0] += 1;
-                let cs = posed(s.shape, s.pose);
+                let cs = posed(shape, pose);
                 let res = match collide_convex(&cs, &cg, &ContactQuery::new(margin), &config, &mut self.scratch, None,
                     &mut self.contact_buf) {
                     Ok(r) => r,
                     Err(e) => {
                         self.narrowphase_errors += 1;
-                        self.last_narrowphase_error = Some(format!("static {:?} vs {:?}: {e:?}", s.shape, g.shape));
+                        self.last_narrowphase_error = Some(format!("fixture {shape:?} vs {:?}: {e:?}", g.shape));
                         continue;
                     }
                 };
@@ -2111,9 +2247,9 @@ impl World {
                         link_a: -1, link_b: g.link as i64, point: cp.position, normal: cp.normal,
                         distance: cp.distance, force: [0.0; 3], tangent1: cp.tangent1, tangent2: cp.tangent2,
                     });
-                    self.contact_mu.push(s.mu.max(g.mu));
+                    self.contact_mu.push(mu.max(g.mu));
                     self.contact_links.push((None, Some(g.link)));
-                    self.contact_key.push((usize::MAX - 1 - s.group, g.link));
+                    self.contact_key.push((key, g.link));
                 }
             }
             self.static_cand = cand;
@@ -2134,6 +2270,11 @@ impl World {
         for (ci, rec) in self.contacts.iter().enumerate() {
             let (la, lb) = self.contact_links[ci];
             let dirs = [rec.normal, rec.tangent1, rec.tangent2];
+            // J·v contains only the dynamic links. Subtract the prescribed velocity of side a at this
+            // particular contact, including the hinge's angular contribution to normal and slip speeds.
+            let prescribed = moving_base.checked_sub(self.contact_key[ci].0)
+                .and_then(|index| self.moving.get(index))
+                .map(|m| m.point_velocity(rec.point));
             if let Some(lb) = lb {
                 c.point_jacobian3(lb, rec.point, dirs, 1.0, acc, touched);
             }
@@ -2146,6 +2287,7 @@ impl World {
                 let acc = &mut acc[axis * nv..(axis + 1) * nv];
                 let (start, len, vel) = Self::flush_sorted(acc, touched, dofs, vals, &c.v);
                 if len > 0 {
+                    let vel = prescribed.map_or(vel, |v| vel - dot(v, dirs[axis]));
                     let kind = if axis == 0 {
                         RowKind::Normal { contact: ci, gap: rec.distance }
                     } else {

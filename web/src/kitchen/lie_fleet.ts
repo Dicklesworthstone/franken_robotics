@@ -31,6 +31,7 @@ import { coldRoomWalls } from "./cold_room_walls";
 import { quadArmLinkAngle } from "../figures/quad-arm";
 import type { WorldPhysics } from "./world_fleet";
 import { worldElapsed } from "./world_clock";
+import { physicalFixtures, type FixtureMotion } from "./moving_fixtures";
 import { dockedChassisFootprint } from "./meal_navigation";
 import {floorRectGap, type FloorRect} from "./patrol_footprint";
 import {PATROL_FAMILY, patrolRobot, type PatrolWorld} from "./patrol_world_family";
@@ -316,7 +317,9 @@ export interface FleetPacket {
   engine_backend?: "rust-wasm-delassus-frob-lie" | "ts-delassus-se3-fallback";
   hazards: HazardState;
   waypoints: KitchenWaypoint[];
+  /** Conservative route-planning boxes. A scene patrol supplies the physical movers separately. */
   obstacles_active: KitchenAabb[];
+  moving_fixtures?: FixtureMotion[];
   robots: RobotPacket[];
 }
 
@@ -1256,6 +1259,7 @@ export class CommissaryFleetController {
   private readonly serviceMap: CommissaryManifest;
   private sceneHandlesColdDoors = false;
   private sceneSweepsArticulatedRobots = false;
+  private sceneSweepsFixtures = false;
   tick = 0;
   sim_time_s = 0;
   focal_robot = "ackermann-tug-01";
@@ -1271,6 +1275,8 @@ export class CommissaryFleetController {
   private motionAcceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null = null;
   private activeBackend: "rust-wasm-delassus-frob-lie" | "ts-delassus-se3-fallback" = "ts-delassus-se3-fallback";
   private worldFleet: WorldPhysics | null = null;
+  movingFixtures?: FixtureMotion[];
+  fixtureStepS = 0;
   /** The actual stance target sent to each docked robot, in world metres and radians. */
   private worldDocking = new Map<string, Vec3>();
   /** How long each empty arm-dog has stood folding its arm before setting off [s] (0 when not). */
@@ -1354,6 +1360,7 @@ export class CommissaryFleetController {
 
   reset() {
     this.worldFleet?.reset();
+    this.movingFixtures = undefined;
     this.clearWorldHistory();
     this.tick = 0;
     this.sim_time_s = 0;
@@ -1710,10 +1717,12 @@ export class CommissaryFleetController {
   /** The scene may limit each proposed body motion to its continuous, collision-free fraction. */
   setMotionAcceptance(
     acceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null,
-    scene?: { coldRoomDoors: boolean; articulatedRobots?: boolean },
+    scene?: { coldRoomDoors: boolean; articulatedRobots?: boolean; movingFixtures?: boolean },
   ): void {
     this.motionAcceptance = acceptance;
+    this.movingFixtures = undefined;
     this.sceneHandlesColdDoors = Boolean(acceptance && scene?.coldRoomDoors);
+    this.sceneSweepsFixtures = Boolean(acceptance && scene?.movingFixtures);
     const articulatedGuard = Boolean(acceptance && scene?.articulatedRobots);
     if (articulatedGuard !== this.sceneSweepsArticulatedRobots) {
       this.sceneSweepsArticulatedRobots = articulatedGuard;
@@ -1740,8 +1749,14 @@ export class CommissaryFleetController {
 
   /** A camera entry controls its named robot. Only the focal robot inherits the default when absent. */
   step(dtS: number, focalDefault: WmStepInput, perRobot?: ReadonlyMap<string, WmStepInput>): FleetPacket {
+    // Hold the entire tick under worker backpressure. Two successive hinge arcs cannot be
+    // represented by sending just the final arc with the time of both.
+    if (this.sceneSweepsFixtures && this.worldFleet?.movingBoxSupport && !this.worldFleet.room()) return this.snapshot();
     const dt = Math.max(1e-4, Math.min(0.1, Number.isFinite(dtS) ? dtS : 1 / 30));
     const obstacles = this.activeObstacles();
+    // Route avoidance below still uses the conservative envelope. Only the scene contact
+    // resolver may replace a planning box in the drive, including the first tick after a toggle.
+    const driveBoxes = physicalFixtures(obstacles, this.sceneSweepsFixtures);
     const start = this.motionAcceptance ? this.snapshot(obstacles) : null;
     const oldLegs = this.robots.map(legSample);
     const lostTraction = new Set<string>();
@@ -2060,14 +2075,14 @@ export class CommissaryFleetController {
         (robot) => loadedSpec(robot, this.sceneSweepsArticulatedRobots).height_m,
       );
       const rosterKey = this.robots.map((r, i) => `${r.id}:${r.archetype_id}:${bodyHeights[i]}`).join("|");
-      const obsKey = rosterKey + "|" + obstacles.map(
+      const obsKey = rosterKey + "|" + driveBoxes.map(
         (o) => `${o.id}:${o.min_m.join(",")},${o.max_m.join(",")}`,
       ).join("|");
       if (obsKey !== this.lastObsKey) {
-        const obsArr = new Float64Array(obstacles.length * 6);
-        const obstacleBases = new Float64Array(obstacles.length);
-        for (let i = 0; i < obstacles.length; i++) {
-          const o = obstacles[i]!;
+        const obsArr = new Float64Array(driveBoxes.length * 6);
+        const obstacleBases = new Float64Array(driveBoxes.length);
+        for (let i = 0; i < driveBoxes.length; i++) {
+          const o = driveBoxes[i]!;
           obstacleBases[i] = o.min_m[2];
           obsArr[i * 6 + 0] = i + 1;
           obsArr[i * 6 + 1] = o.min_m[0];
@@ -2458,7 +2473,7 @@ export class CommissaryFleetController {
       // Resolve coupled robot<->robot and robot<->fixture PGS impulses + non-penetration projection
       const pgs = solveFleetMulticontactPgs(
         rigidBodies,
-        obstacles,
+        driveBoxes,
         this.map.room_width_m,
         this.map.room_depth_m,
         subDt,
@@ -2581,7 +2596,10 @@ export class CommissaryFleetController {
     let fractions: ReadonlyMap<string, number>;
     let failed: { cause: unknown } | undefined;
     try {
+      // The resolver fills in only the new, accepted fixture poses, after clipping their sweeps.
+      delete proposed.moving_fixtures;
       fractions = this.motionAcceptance(start, proposed);
+      this.movingFixtures = proposed.moving_fixtures;
     } catch (cause) {
       failed = { cause };
       this.wasmPhysics?.restore_suspensions();
@@ -2660,7 +2678,9 @@ export class CommissaryFleetController {
       { id: "wall-west", min_m: [-t, 0, 0], max_m: [0, d, h] },
       { id: "wall-east", min_m: [w, 0, 0], max_m: [w + t, d, h] },
     ];
-    const boxes = [...obstacles, ...walls];
+    const moving = fleet.movingBoxSupport ? this.movingFixtures : undefined;
+    this.fixtureStepS = worldElapsed(this.sim_time_s - dt, this.sim_time_s);
+    const boxes = [...physicalFixtures(obstacles, moving !== undefined), ...walls];
     if (this.hazards.wet_floor) {
       const floor = (!this.shiftMode && this.patrolWorld?.wetCenterM) || PATROL_FAMILY.wet.centerM;
       const [width, depth] = PATROL_FAMILY.wet.sizeM;
@@ -2726,7 +2746,7 @@ export class CommissaryFleetController {
     }
     // Send the same whole control periods to the page and worker. Rounding
     // each camera tick in isolation gained 24 ms per second at 32 Hz.
-    fleet.step(worldElapsed(this.sim_time_s - dt, this.sim_time_s));
+    fleet.step(this.fixtureStepS, moving);
     const moved = new Set<string>();
     for (const robot of this.robots) {
       const r = fleet.read(robot.id);
@@ -2832,6 +2852,7 @@ export class CommissaryFleetController {
       ...(!this.shiftMode && this.patrolWorld && {patrol_world: this.patrolWorld}),
       waypoints: this.map.waypoints,
       obstacles_active: obstacles,
+      ...(this.movingFixtures && { moving_fixtures: this.movingFixtures }),
       robots: this.robots.map((r) => {
         const spec = loadedSpec(r);
         const gq = quatFromRpy(0, 0, r.goal_yaw_rad);

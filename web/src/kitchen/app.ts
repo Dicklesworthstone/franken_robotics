@@ -8,6 +8,7 @@ import {GUIDE_LAYER, INTERIOR_LAYER, loadKitchen} from '/kitchen/kitchen_scene.m
 import {KitchenCadFleet} from './body_mesh';
 import {measureEyeCalibration} from './eye_calibration';
 import {EyeSafetyHistory, eyeWorldSample, type EyeSafetyLabel} from './eye_safety';
+import {includeMovingFixtures, physicalFixtures} from './moving_fixtures';
 import {kitchenRobotBody} from './contact_footprints';
 import {meshesFor} from '../figures/three-kit';
 import {ARCHETYPE_CATALOG, ARCHETYPE_LIST} from './frankensim_physics';
@@ -323,9 +324,12 @@ async function sendCommand(payload: Record<string, unknown>) {
     const hazard = payload.hazard as HazardKey, active = Boolean(payload.active);
     const removing = controller.hazards[hazard] && !active;
     controller.toggleHazard(hazard, active);
-    // An obstacle appearing in the image belongs in the robot's continuous history. Removing a collider
-    // still rebuilds the articulated world, so a clip must not straddle that discontinuity.
-    if (removing) clearFpv(true);
+    // A rolling or swinging fixture withdraws over subsequent ticks. Its whole return stroke
+    // belongs in the same clip. Fixed hazards still rebuild the articulated world on removal.
+    const world = controller.worldPhysics;
+    const continuous = hazard !== 'wet_floor' && controller.movingFixtures !== undefined &&
+      (!world || world.movingBoxSupport);
+    if (removing && !continuous) clearFpv(true);
   } else if (payload.cmd === 'set_scenario') {
     meal?.stop();
     activeScenario = payload.scenario as typeof activeScenario;
@@ -488,6 +492,7 @@ function getStats() {
     rendererBackend: view?.backend ?? null,
     physicsBackend: physicsBackend(),
     worldPhysics: controller?.worldPhysics ? {builds: controller.worldPhysics.builds, stepMs: controller.worldPhysics.lastStepMs,
+      movingBoxSupport: controller.worldPhysics.movingBoxSupport === true,
       ...(controller.worldPhysics instanceof WorldWorkerFleet ? {worst: controller.worldPhysics.worst, firstFall: controller.worldPhysics.firstFall,
         mergedS: controller.worldPhysics.mergedS, droppedS: controller.worldPhysics.droppedS} : {}),
       ...(controller.worldPhysics instanceof WorldFleet ? {pairs: controller.worldPhysics.diagnostics().pairs ?? []} : {}),
@@ -1068,8 +1073,12 @@ function sampleRecordedWorld(packet: FleetPacket, dt: number) {
     safetyHistory = new EyeSafetyHistory(id);
     previousStaffPositions.clear();
   }
-  const sample = eyeWorldSample(packet, world, id, controller!.map, meal?.acceptedStaff ?? [], previousStaffPositions);
-  if (!sample) { safetyHistory.reset(); return; }
+  const moving = packet.moving_fixtures;
+  const room = moving ? {...packet, obstacles_active: physicalFixtures(packet.obstacles_active, true)} : packet;
+  const stationary = eyeWorldSample(room, world, id, controller!.map, meal?.acceptedStaff ?? [], previousStaffPositions);
+  if (!stationary) { safetyHistory.reset(); return; }
+  const body = ARCHETYPE_CATALOG[packet.robots.find(r => r.id === id)!.archetype_id]!;
+  const sample = includeMovingFixtures(stationary, body.collision_radius_m, body.height_m, moving, controller!.fixtureStepS);
   const camera = crewCameras.streams.get(id)?.camera;
   if (camera?.robot !== id) { safetyHistory.reset(); return; }
   // The counterfactual recorder scores every mechanical tick, even between exposures. The policy has
@@ -2157,7 +2166,7 @@ async function start() {
     patrolContacts = serviceContacts;
     setupPatrol(controller);
     controller.setMotionAcceptance((a, b) => serviceContacts.patrol(cadFleet!, a, b),
-      { coldRoomDoors: false, articulatedRobots: true });
+      { coldRoomDoors: false, articulatedRobots: true, movingFixtures: true });
     state = controller.snapshot();
     kitchen.updateHazards(state, 0);
     focal = controller.focal_robot;

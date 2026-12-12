@@ -1442,6 +1442,11 @@ export class KitchenMealService {
       if (
         lot && (a.phase === "collect" ? lot.at !== job.from || lot.holder !== null : lot.holder !== worker.id)
       ) continue;
+      // A measured robot delivery has no timer fallback. Otherwise a ready
+      // hand could lose custody in mid-air when the recipe dwell expires.
+      const robotPlacement = portions === "measured" && worker.role !== "cook" && a.phase === "deliver" &&
+        (a.id === "produce" || a.id === "pasta-pass");
+      if (robotPlacement && (!worker.atDock || !worker.handReady || worker.supportedDelivery !== a.id)) continue;
       const measuredWater = a.id === "water" && portions === "measured";
       let active = measuredWater ? (this.fillingWater ? dt : 0) : Math.min(dt, this.remainingWorkS(a));
       if (a.id === "water" && portions === "recipe") {
@@ -1465,7 +1470,7 @@ export class KitchenMealService {
         (a.id === "soup-water" && this.firstWater.complete || a.id === "drain" && this.drained?.complete ||
           a.id === "probe" && this.ladled?.complete ||
           a.id === "broccoli-finish" && this.side.finishComplete ||
-          (a.id === "produce" || a.id === "pasta-pass") && a.phase === "deliver" && worker.supportedDelivery === a.id);
+          robotPlacement);
       if (a.progress < job.seconds / (transfer ? 2 : 1) && !transferred) continue;
       if (portions === "measured") {
         if (a.id === "water" && (this.pastaFill?.receivedKg ?? 0) < ingredients.pastaWaterKg - 1e-8) continue;

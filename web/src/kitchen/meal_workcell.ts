@@ -105,8 +105,14 @@ interface Withdrawal {
   deliveryYaw?: number;
   warmerApproach?: WarmerApproach;
   placingOnPass?: boolean;
+  drainboardStance?: { height: number; stableS: number };
   cleared: boolean;
 }
+// The biped begins rising 0.4 s after the last step. A pause at walking
+// height is shorter than this window even at the coarser service clock.
+const drainboardSettleS = .45;
+// control.rs dock_off holds planted feet within 20 mm while an arm works.
+const loadedStanceToleranceM = .020;
 const gestures: Record<string, StaffGesture> = {
   knife: "chop",
   wash: "touch",
@@ -1357,6 +1363,9 @@ export class MealWorkcell {
           const axial = tip.clone().sub(centre);
           release.clearFinger = tip.clone().addScaledVector(axial.normalize(), 0.050);
           release.target.add(tip.sub(centre));
+          // Once off the end of the bar, raise the wrist housing over the
+          // raised sink rim as the open hand returns toward the aisle.
+          if (release.job === "produce" && release.station === "sink") release.target.y += .080;
         }
         if (worker.archetype === "optimus" && release.job === "wash") {
           // Unload the underside before the return spring brings the lever down.
@@ -1843,6 +1852,8 @@ export class MealWorkcell {
     let point: FloorPoint = leaving || this.waiting.get(worker.id) || worker.position,
       yaw: number | undefined,
       target: Vector3 | undefined;
+    const loadedSinkStance = worker.archetype === "optimus" && assignment?.id === "produce" &&
+      assignment.phase === "deliver" && assignment.station === "sink" && ctrl.worldPhysics?.has(worker.id);
     if (valve) {
       point = valve.stand;
       yaw = valve.yaw;
@@ -1882,7 +1893,10 @@ export class MealWorkcell {
         : worker.archetype === "optimus" && (assignment.id === "produce" || assignment.id === "lemon-wash") && cold ? 0.14 : retrieve
         ? 0.14
         : worker.archetype === "optimus" && assignment.id === "produce" && assignment.station === "sink"
-        ? (hand === 1 ? .19 : -.19)
+        // Keep the cooler's carry offset until both feet are planted. Aligning
+        // the shoulder instead sweeps the far end of the bar into the supply
+        // pipe as the biped transfers its weight onto the right foot.
+        ? loadedSinkStance ? (hand === 1 ? .14 : -.14) : (hand === 1 ? .19 : -.19)
         : delivery
         ? (hand === 1 ? 0.14 : -0.14)
         : cook && ovenCargo === "broccoli-stock"
@@ -1918,7 +1932,7 @@ export class MealWorkcell {
         : cold
         ? (citrusBody ? 0.60 : worker.archetype === "optimus" && assignment.id === "produce" ? 0.59 : 0.52)
         : 0.39;
-      // The dock admits 8 mm of translation and 0.035 rad of yaw. Keep the full CAD hull
+      // Allow for the dock's translation and 0.035 rad of yaw. Keep the full CAD hull
       // clear throughout that window while the accepted hand, caddy and shoes move independently.
       const c = Math.cos(.035), s = Math.sin(.035);
       const dockingBody = citrusBody && (assignment.station === "sink" || assignment.station === "combi")
@@ -1931,7 +1945,8 @@ export class MealWorkcell {
         if (fixture) {
           const face = (n[0] >= 0 ? fixture.min_m[0] : fixture.max_m[0]) * n[0] +
             (n[1] >= 0 ? fixture.min_m[1] : fixture.max_m[1]) * n[1];
-          const forward = dockingBody.hull_half_len_m * c + dockingBody.hull_half_wid_m * s + .008;
+          const forward = dockingBody.hull_half_len_m * c + dockingBody.hull_half_wid_m * s +
+            (loadedSinkStance ? loadedStanceToleranceM : .008);
           distance = Math.max(distance, seat.x * n[0] - seat.z * n[1] - face + forward);
         }
       }
@@ -2512,6 +2527,8 @@ export class MealWorkcell {
         Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) < 0.045 &&
         ctrl.isTaskDocked(worker.id);
       if (!atSameDock) {
+        // Close any residual with the hand. Release still requires measured
+        // support within 2 mm of the steel and an upward surface normal.
         ctrl.setTaskPath(
           worker.id,
           route.map(([x, y]): Vec3 => [x, y, 0]),
@@ -2520,7 +2537,8 @@ export class MealWorkcell {
             ? {
               yaw,
               faceDockOnApproach: squareAtApron || passApproach?.length || valve && worker.role === "mobile-arm" ? "at-apron" : faceOven,
-              toleranceM: valve && worker.role === "mobile-arm" ? .002 : valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
+              toleranceM: loadedSinkStance ? loadedStanceToleranceM :
+                valve && worker.role === "mobile-arm" ? .002 : valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
                   this.coldPickup(assignment) || (worker.archetype === "optimus" && assignment.id === "pasta-pass") ||
                   (worker.role === "humanoid" && assignment.phase === "deliver")
                 ? 0.008
@@ -2815,6 +2833,22 @@ export class MealWorkcell {
       const target = this.intermediate.get(r.id) ?? this.claimedTarget.get(r.id);
       const carry = this.carryLocal.get(r.id), vis = cad.visuals.get(r.id);
       const withdraw = this.withdrawals.get(r.id);
+      // A biped can have both soles planted while it is still at walking
+      // height. The stand controller starts its rise after 0.4 s at rest.
+      // Keep the load level until the pelvis has stopped lifting the hand.
+      if (withdraw?.cleared && a?.id === "produce" && a.phase === "deliver" &&
+          r.archetype_id === "optimus" && r.joints.world_root) {
+        const height = r.joints.world_root[2], last = withdraw.drainboardStance;
+        const docked = this.options.controller.isTaskDocked(r.id);
+        if (!docked) withdraw.drainboardStance = undefined;
+        else if (!last || last.stableS < drainboardSettleS) {
+          const stableS = last && Math.abs(height - last.height) <= .005 * this.stepSeconds
+            ? last.stableS + this.stepSeconds : 0;
+          withdraw.drainboardStance = {height, stableS};
+          if (withdraw.loadUpInWrist) cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds);
+          continue;
+        }
+      }
       const releasing = this.releasing.get(r.id);
       // The range valve faces the G1's right side. Keep the released palm above
       // the broth tote while sidestepping off the range before restoring the gait.
@@ -2837,16 +2871,33 @@ export class MealWorkcell {
           (a.id === "pasta-pass" || (a.id === "produce" || a.id === "lemon-wash") && withdraw.source === "cooler" ||
             a.id === "board" && withdraw.source === "sink" ||
             a.id === "lemon-dressing" && withdraw.source === "sink" && separation >= 0.70) && !this.options.controller.isTaskDocked(r.id)) {
-        if (withdraw.loadUpInWrist) cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds);
+        // The walking pelvis is lower than it was at pickup. Clear the
+        // drainboard before the leading edge reaches it, without stretching
+        // the loaded shoulder forward during the final turn.
+        if (withdraw.loadUpInWrist) {
+          const seat = a.id === "produce" && a.station === "sink" && r.joints.world_root && separation < .55
+            ? this.props.seatDelta(this.batch!, a, new Vector3()) : null;
+          cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, seat ? Math.max(0, seat.y + .025) : 0);
+        }
         continue;
       }
-      if (releasing?.exit && (releasing.blockedByOwnArm || releasing.unheld || releasing.job === "wash" || releasing.job === "produce" && releasing.station === "sink" ||
+      // A walking biped lowers its pelvis to start a step. Track the open
+      // hand relative to the foot station through that drop, or the knuckles
+      // sweep back through the seated tray even at fixed joint angles.
+      const steppingFromSink = releasing?.job === "produce" && releasing.station === "sink" &&
+        r.archetype_id === "optimus" && r.joints.world_root && releasing.retreatLocal;
+      if (releasing?.exit && (releasing.blockedByOwnArm || releasing.unheld || releasing.job === "wash" ||
+          releasing.job === "produce" && releasing.station === "sink" && !steppingFromSink ||
           r.archetype_id === "optimus" && releasing.object === "pasta-pan" ||
           r.archetype_id === "optimus" && releasing.object === "side-dressing" && releasing.station === "combi" ||
           r.archetype_id === "optimus" && releasing.job === "board" && releasing.station === "board")) continue;
       const release = releasing?.retreatLocal && vis
         ? vis.container.localToWorld(releasing.retreatLocal.clone())
         : releasing?.target;
+      // Leave an extra half jaw above the rim as the knees flex. The
+      // position servo runs at the camera cadence and the wrist may have
+      // to yield to its own forearm while tracking that first step.
+      if (release && steppingFromSink && releasing?.exit && vis) release.y += .055 / 2;
       if (release && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
         if ((releasing?.object === "pasta-pan" || releasing?.object === "produce" || releasing?.object === "side-dressing") && r.archetype_id === "optimus") {
           // Retain the wrist attitude that placed the vessel on the shelf while the
@@ -2897,7 +2948,7 @@ export class MealWorkcell {
         );
         // Lift a knuckle touching the drainboard with the accepted grip before opening its fingers.
         const leavingPaddle = r.archetype_id === "optimus" && releasing?.job === "wash";
-        const opening = releasing?.object === "produce" && releasing.clearFinger ? 0.036 :
+        const opening = releasing?.object === "produce" && releasing.clearFinger && !sinkRelease ? 0.036 :
           leavingPaddle || (releasing?.unheld && !releasing.unopposedPad) ? 0.048 : releasing?.job === "lemon-wash" && releasing.clearFinger
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
         if ((releasing?.blockedByOwnArm || releasing?.unopposedPad) &&
@@ -2945,7 +2996,8 @@ export class MealWorkcell {
           delta.clampLength(0, .28 * this.stepSeconds);
         }
         cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch,
-          releasing?.wristAtRelease ? { precision: pad ? "carry" : "approach", attitude: releasing.wristAtRelease, selfContacts } :
+          releasing?.wristAtRelease ? { precision: pad ? "carry" : "approach",
+            attitude: sinkRelease && cad.workContactReached(r.id, this.at, opening) ? undefined : releasing.wristAtRelease, selfContacts } :
             leavingPaddle || r.archetype_id === "optimus" && releasing?.object === "produce" ? { precision: "approach" } : undefined);
         continue;
       }
@@ -3183,6 +3235,7 @@ export class MealWorkcell {
           this.props.cargo.get("produce")!.getWorldQuaternion(new Quaternion()).multiply(returning.attitude) : undefined));
       const closingOnBar = precisionTray && a.phase === "collect" && stage?.closing;
       let seatPinch = false;
+      let gripStep = this.stepSeconds;
       let seatContacts: WorkGripOptions["seatContacts"];
       if (closingOnBar && requested) {
         const cargo = this.batch!.cargo(a.id)!;
@@ -3199,7 +3252,11 @@ export class MealWorkcell {
           // On the 18 mm caddy bail one pad can bottom out before the other seats.
           // When the compression covers the opposing air gap, roll the wrist with the
           // existing aperture. Pickup still requires both linings to touch the same bar.
-          seatPinch = cargo === "side-lemons" || cargo === "side-dressing" ? netGapM < 0 : loose.gap_m <= this.contacts.world.skin && netGapM < -2 * preloadM;
+          seatPinch = cargo === "side-lemons" || cargo === "side-dressing" || (atShelf && cargo === "produce")
+            ? netGapM < 0 : loose.gap_m <= this.contacts.world.skin && netGapM < -2 * preloadM;
+          // Slow the last few millimetres of closure. A full-speed finger step
+          // can use all the lining travel before the wrist can centre the bar.
+          if (atShelf && cargo === "produce" && !seatPinch) gripStep *= .1;
           const lastStep = this.contacts.last?.agents.get(r.id);
           const hardShell = lastStep && lastStep.fraction < 0.05
             ? lastStep.contacts.find(c => !c.compliant && c.a.agent === r.id && c.b.fixture === "vessel:" + cargo)
@@ -3218,7 +3275,7 @@ export class MealWorkcell {
             requested = this.at.clone();
           } else if (seatPinch) {
             const n = loose.normal;
-            const close = Math.max(0, loose.gap_m + preloadM);
+            const close = Math.max(0, loose.gap_m + (atShelf && cargo === "produce" ? preloadM / 4 : preloadM));
             requested = this.at.clone().addScaledVector(new Vector3(n[0], n[2], -n[1]), -close);
             const shell = this.contacts.world.gapsBetween({agent: r.id, link: loose.a.link},
               {agent: cargo, shape: loose.b.shape}, preloadM).find(c => c.a.shape !== loose.a.shape) ??
@@ -3251,7 +3308,7 @@ export class MealWorkcell {
           }
         }
       }
-      cad.setWorkTarget(r.id, requested, opening, this.stepSeconds, pitch,
+      cad.setWorkTarget(r.id, requested, opening, gripStep, pitch,
         { attitude: liftAttitude, precision: seatPinch ? "carry" : precision, seatContacts,
           positionToleranceM: seatPinch || lowBoard ? this.contacts.grasp.give / 64 : undefined,
           returnToGait: r.archetype_id === "g1" || r.archetype_id === "optimus" });
@@ -3521,7 +3578,8 @@ export class MealWorkcell {
       }
       this.ready.set(
         w.id,
-        a?.phase === "deliver" ? setDown(w.id) : Boolean(
+        a?.phase === "deliver" ? (a.id !== "produce" || w.archetype_id !== "optimus" || !w.joints.world_root ||
+          (this.withdrawals.get(w.id)?.drainboardStance?.stableS ?? 0) >= drainboardSettleS) && setDown(w.id) : Boolean(
           !via && target && (a?.id === "wash" && w.archetype_id === "optimus"
             ? this.options.controller.isTaskDocked(w.id) && this.contacts.grasp.robotRinseContact(w.id)
             : cad.workContactReached(w.id, target, takesRaisedCaddyBail(w.archetype_id, a) ? raisedBailDiameterM : .024,

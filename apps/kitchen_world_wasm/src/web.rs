@@ -185,6 +185,11 @@ impl KitchenWorld {
         self.world.set_floor_spill([x0, y0, x1, y1], mu).map_err(js)
     }
 
+    /// Accepted rack and door motion as flat rows of 15 values (see `World::set_moving_boxes`).
+    pub fn set_moving_boxes(&mut self, rows: Vec<f64>, duration: f64, mu: f64) -> Result<(), JsError> {
+        self.world.set_moving_boxes(&rows, duration, mu).map_err(js)
+    }
+
     /// A fixed box; pose as position and quaternion `[w, x, y, z]`.
     #[allow(clippy::too_many_arguments)]
     pub fn add_static_box(&mut self, hx: f64, hy: f64, hz: f64, px: f64, py: f64, pz: f64, qw: f64, qx: f64, qy: f64,

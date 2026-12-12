@@ -59,6 +59,20 @@ test('paired camera windows preserve the prefix and score intervening contacts, 
   console.log('test switch',report.toggle_after_tick,'first RGB divergence',report.first_divergence_tick);
 });
 
+test('the pair records which module handled moving contacts and refuses mixed evidence', () => {
+  const clean = trace(), hazard = trace('speedrack_aisle');
+  clean.movingBoxSupport = false;
+  hazard.movingBoxSupport = true;
+  assert.throws(() => makePair(clean,hazard,options,'speedrack_aisle'), /Different native/);
+  for (const support of [false,true]) {
+    clean.movingBoxSupport = hazard.movingBoxSupport = support;
+    const {records:[a,b]} = makePair(clean,hazard,options,'speedrack_aisle');
+    assert.match(compareExecution(a,b).safety_scope,support ? /same moving CAD/ : /Legacy native/);
+    b.counterfactual.safety_scope = 'unknown';
+    assert.throws(() => compareExecution(a,b), /Different fixture/);
+  }
+});
+
 test('a physically enabled but unseen door is retained, missing TTC stays null', () => {
   const clean = trace(), hazard = trace('walkin_door');
   clean.readings[68].ttc_s = .4;
@@ -116,6 +130,16 @@ test('model inputs, command uptake and actual movement can differ independently'
   assert.throws(() => compareExecution(b,a));
   b.input.frames[2].rgb_base64 = rgb[1];
   assert.throws(() => compareExecution(a,b),/Corrupt recorded input/);
+});
+
+test('one changed pixel rejects the pair and identifies the two pre-intervention captures', () => {
+  const clean = trace(), hazard = trace('walkin_door');
+  const before = Buffer.from(hazard.frames[0].rgb_base64,'base64');
+  before[30] = 2;
+  before[32] = 3;
+  hazard.frames[0].rgb_base64 = before.toString('base64');
+  assert.throws(() => makePair(clean,hazard,options,'door'),
+    /tick 0, 1 changed pixel, peak channel delta 3, clean [a-f0-9]{64}, walkin_door [a-f0-9]{64}/);
 });
 
 test('reject changed prefixes, wrong treatment, rebuilds, stale inference and missing observations', () => {

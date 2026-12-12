@@ -16,6 +16,7 @@
  * axes, and three.js is Cᵀ of the kitchen, so a link's three.js orientation is Cᵀ·R·C.
  */
 import { G1_JOINTS } from "../figures/g1_model";
+import { movingBoxRows, type FixtureMotion } from "./moving_fixtures";
 import { PATROL_FAMILY } from "./patrol_world_family";
 import { readBumper, readControllerState, readTorques, type ControllerState, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
 
@@ -155,6 +156,8 @@ export interface WorldDiagnostics {
 
 /** What the fleet controller needs of the world, in the page or behind a worker (`world_worker.ts`). */
 export interface WorldPhysics {
+  /** Older packaged modules only know fixed fixture boxes. */
+  readonly movingBoxSupport?: boolean;
   readonly builds: number;
   readonly lastStepMs: number;
   has(id: string): boolean;
@@ -166,7 +169,7 @@ export interface WorldPhysics {
   payload(id: string, kg: number, left?: number): void;
   /** A place to stand: the middle of the feet and a heading, for a quadruped's final dock; null clears it. */
   stance(id: string, target: readonly [number, number, number] | null): void;
-  step(dt: number): void;
+  step(dt: number, moving?: readonly FixtureMotion[]): void;
   /** How many more kitchen ticks the world can take now without merging them or losing their time (unbounded for a
    * world stepped in place). The page ticks no more than this, so a world slower than the clock slows the clock. */
   room(): number;
@@ -305,6 +308,10 @@ export class WorldFleet implements WorldPhysics {
     return this.twinBoxes !== null;
   }
 
+  get movingBoxSupport(): boolean {
+    return typeof this.bindings.KitchenWorld.prototype.set_moving_boxes === "function";
+  }
+
   /** Native time includes settling and any rounding to whole control periods. */
   get timeS(): number | null { return this.world?.time() ?? null; }
 
@@ -342,6 +349,7 @@ export class WorldFleet implements WorldPhysics {
     }
     const previous = new Map([...this.members.keys()].map((id) => [id, this.read(id)]));
     this.world?.free();
+    this.hadMovers = false;
     this.members.clear();
     this.key = key;
     if (!legged.length) {
@@ -449,10 +457,17 @@ export class WorldFleet implements WorldPhysics {
     this.world!.set_stance_target(id, target?.[0] ?? 0, target?.[1] ?? 0, target?.[2] ?? 0, target !== null);
   }
 
-  /** Advance every robot `dt` seconds under its controller. */
-  step(dt: number) {
+  private hadMovers = false;
+
+  /** Advance the fixtures over the exact same control periods as the robots. */
+  step(dt: number, moving: readonly FixtureMotion[] | Float64Array = []) {
     if (!this.world || dt <= 0) return;
     const start = performance.now();
+    if (moving.length || this.hadMovers) {
+      if (!this.world.set_moving_boxes) throw new Error("The loaded kitchen world cannot step moving fixtures");
+      this.world.set_moving_boxes(moving instanceof Float64Array ? moving : movingBoxRows(moving), dt, FIXTURE_MU);
+      this.hadMovers = moving.length > 0;
+    }
     this.world.step_controlled(dt);
     this.lastStepMs = performance.now() - start;
     this.takeBumpers();

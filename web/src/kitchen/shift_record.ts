@@ -10,6 +10,7 @@
 import { clearanceAndTtc, COLLISION_N, NEAR_MISS_MPS, NEAR_MISS_TTC_S, type FloorBox, type FloorDisc, type SafetySample } from "./safety_labels";
 import type { ContactPoint } from "./spatial_contacts";
 import type { WorldBox, WorldDiagnostics, WorldPhysics, WorldRobotReading, WorldRobotSpawn } from "./world_fleet";
+import type { FixtureMotion } from "./moving_fixtures";
 
 /**
  * A 64-bit digest in two 32-bit lanes (FNV-1a and a multiply-xorshift lane) over the bit patterns of the numbers and
@@ -78,8 +79,8 @@ export class DelayedWorldPhysics implements WorldPhysics {
   stance(id: string, target: readonly [number, number, number] | null) { this.inner.stance(id, target); }
   room() { return this.inner.room(); }
 
-  step(dt: number) {
-    this.inner.step(dt);
+  step(dt: number, moving?: readonly FixtureMotion[]) {
+    this.inner.step(dt, moving);
     for (const [id, h] of this.history) {
       if (!this.inner.has(id)) {
         this.history.delete(id);
@@ -89,6 +90,8 @@ export class DelayedWorldPhysics implements WorldPhysics {
       if (h.length > this.delay + 1) h.shift();
     }
   }
+
+  get movingBoxSupport() { return this.inner.movingBoxSupport ?? false; }
 
   read(id: string): WorldRobotReading | null {
     if (!this.inner.has(id)) return null;

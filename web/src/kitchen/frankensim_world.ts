@@ -78,6 +78,8 @@ export interface KitchenWorldHandle {
   hand_link(robot: string, side: number): string;
   /** Advance with every controller acting each 4 ms control period. */
   step_controlled(dt: number): void;
+  /** Replace all kinematic boxes for this step, preserving the articulated world. */
+  set_moving_boxes?(rows: Float64Array, duration: number, mu: number): void;
   controller_state(robot: string): Float64Array;
   /** Narrowphase queries FrankenSim refused so far; a refused pair has no contact that substep. */
   narrowphase_error_count(): number;

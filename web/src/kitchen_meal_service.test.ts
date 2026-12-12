@@ -950,9 +950,11 @@ test("only a ready carrier with its own measured support can leave the hot pasta
   pan.at = "pasta";
   pan.holder = carrier.id;
   for (const worker of [carrier, { ...carrier, supportedDelivery: "soup-pass" as const },
+    { ...carrier, supportedDelivery: "pasta-pass" as const, atDock: undefined },
+    { ...carrier, supportedDelivery: "pasta-pass" as const, handReady: undefined },
     { ...carrier, supportedDelivery: "pasta-pass" as const, handReady: () => false },
     { ...carrier, supportedDelivery: "pasta-pass" as const, atDock: () => false }]) {
-    batch.advance(1 / 30, [worker], "measured");
+    for (let i = 0; i < 5 * 30; i++) batch.advance(1 / 30, [worker], "measured");
     expect(pan.holder).toBe(carrier.id);
     expect(batch.completed.has("pasta-pass")).toBe(false);
   }
@@ -1001,16 +1003,20 @@ test("only a measured, supported produce delivery releases the tray as soon as i
     for (const worker of [
       { ...robot, supportedDelivery: undefined },
       { ...robot, supportedDelivery: "pasta-pass" as const },
+      { ...robot, handReady: undefined },
       { ...robot, handReady: () => false },
+      { ...robot, atDock: undefined },
       { ...robot, atDock: () => false },
     ]) {
-      batch.advance(1 / hz, [worker], "measured");
+      // Outwait the entire recipe dwell. The clock alone must never
+      // detach a measured load from the hand of its carrier.
+      for (let i = 0; i < 5 * hz; i++) batch.advance(1 / hz, [worker], "measured");
       expect(lot.holder).toBe(robot.id);
       expect(batch.completed.has("produce")).toBe(false);
     }
     batch.advance(1 / hz, [robot], "recipe");
     expect(lot.holder).toBe(robot.id);
-    expect(batch.assignments.get(robot.id)?.progress).toBeCloseTo(3 / hz, 10);
+    expect(batch.assignments.get(robot.id)?.progress).toBeCloseTo(1 / hz, 10);
     batch.advance(1 / hz, [robot], "measured");
     expect(lot).toMatchObject({ at: "sink", holder: null });
     expect(batch.history.filter(x => x.id === "produce")).toEqual([

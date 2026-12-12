@@ -20,6 +20,12 @@ const inputFrames = 16, futureFrames = 8, count = inputFrames + futureFrames;
 const endTick = (count - 1) * 4;
 const safetyScope = 'Clearance and 6.4 s projected TTC use plan-view discs and active obstacle boxes. ' +
   'The native world inserts the rack destination or swept door box at activation. Moving CAD contacts are checked separately.';
+function fixtureScope(arm) {
+  if (arm.movingBoxSupport === undefined) return safetyScope;
+  return 'Patrol TTC projects accepted rack and hinge velocities up to their travel limits. ' +
+    (arm.movingBoxSupport ? 'Native contacts follow the same moving CAD boxes.' :
+      'Legacy native contacts still use the destination or swept box.');
+}
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const rgbHash = frame => hash(Buffer.from(frame.rgb_base64,'base64'));
 
@@ -52,6 +58,7 @@ async function rollout(context, {url, robot, seed, toggle}, treatment) {
           const s = demo.getStats();
           trace.checkpoint = s.checkpointSha256;
           trace.geometry = s.patrolGeometry;
+          trace.movingBoxSupport = s.worldPhysics?.movingBoxSupport;
           trace.lockstep = s.evaluationLockstep && s.cameraPolicy === 'apply';
           trace.accepted = demo.getLatestWm()?.clip_blake3;
         }
@@ -163,12 +170,23 @@ export function makePair(clean, hazard, {seed,toggle}, treatment) {
   validate(clean,seed,toggle,[]);
   validate(hazard,seed,toggle,[key]);
   assert.equal(clean.checkpoint,hazard.checkpoint);
+  assert.equal(clean.movingBoxSupport,hazard.movingBoxSupport,'Different native moving fixture support');
   assert.deepEqual(clean.readings.slice(0,toggle),hazard.readings.slice(0,toggle),'Different physical prefix');
   const prefix = toggle/4+1;
   const ids = [clean,hazard].map(arm => arm.frames.map(rgbHash));
   for (let i=0;i<prefix;i++) {
     const {rgb_base64:a,...left} = clean.frames[i], {rgb_base64:b,...right} = hazard.frames[i];
-    assert(a === b,'Different RGB before intervention at tick '+i*4);
+    if (a !== b) {
+      const lhs = Buffer.from(a,'base64'), rhs = Buffer.from(b,'base64');
+      let pixels = 0, peak = 0;
+      for (let j=0;j<lhs.length;j+=3) {
+        const change = Math.max(Math.abs(lhs[j]-rhs[j]),Math.abs(lhs[j+1]-rhs[j+1]),Math.abs(lhs[j+2]-rhs[j+2]));
+        if (change > 0) pixels++;
+        peak = Math.max(peak,change);
+      }
+      assert.fail(`Different RGB before intervention at tick ${i*4}, ${pixels} changed pixel${pixels === 1 ? '' : 's'}, peak channel delta ${peak}, ` +
+        `clean ${ids[0][i]}, ${key} ${ids[1][i]}`);
+    }
     assert.deepEqual(left,right,'Different camera state before intervention at tick '+i*4);
   }
   const index = ids[0].findIndex((id,i) => id !== ids[1][i]);
@@ -192,7 +210,7 @@ export function makePair(clean, hazard, {seed,toggle}, treatment) {
     assert(clip,'No complete trajectory');
     return {...clip,pair_id,counterfactual:{...report,arm:i ? 'hazard' : 'clean',checkpoint_sha256:clean.checkpoint,
       intervention:'after exposure and before next physics tick',rgb_sha256:ids[i],geometry:arm.geometry,
-      safety_scope:safetyScope + ' Non-self bumper >=20 N using ' +
+      safety_scope:fixtureScope(arm) + ' Non-self bumper >=20 N using ' +
         ('contact_peak_n' in arm.readings[0] ? 'the tick peak.' : 'the outer sample.'),
       readings:arm.readings, trajectory_frame:'Selected mode, each eye origin, metres at 0.1 s, hazard minus clean',
       selected_xy_m:paths[i], delta_xy_m:shifts}};
@@ -245,6 +263,7 @@ export function compareExecution(clean,hazard) {
     a.toggle_after_tick === b.toggle_after_tick,'Unmatched pair');
   assert.deepEqual(a.clean,b.clean);
   assert.deepEqual(a.hazard_arm,b.hazard_arm);
+  assert.equal(a.safety_scope,b.safety_scope,'Different fixture semantics');
   assert.deepEqual(hazard.source,{...clean.source,patrol_world:{...clean.source.patrol_world,active_hazards:[a.hazard]}});
   const prefix = a.toggle_after_tick/4+1;
   assert(Number.isInteger(prefix) && prefix > 1 && prefix < inputFrames);
@@ -295,7 +314,7 @@ export function compareExecution(clean,hazard) {
   const interval = (start,end) => ({first_tick:start+1,last_tick:end,seconds:(end-start)/32,
     clean:safety(a.readings.slice(0,end),start),hazard:safety(b.readings.slice(0,end),start)});
   return {pair_id:a.pair_id,seed:a.seed,hazard:a.hazard,first_divergence_tick:a.first_divergence_tick,
-    safety_scope:safetyScope,bumper:'contact_peak_n' in a.readings[0] ? 'peak across substeps' : 'outer tick sample',
+    safety_scope:a.safety_scope ?? safetyScope,bumper:'contact_peak_n' in a.readings[0] ? 'peak across substeps' : 'outer tick sample',
     before_prediction:interval(a.toggle_after_tick,lastInput),after_prediction:interval(lastInput,endTick),
     changed_input_rgb:changed >= 0 && changed < inputFrames,same_sensor_speeds:sameSpeed,same_motion_through_input:sameBody,
     model_samples:[uses(clean),uses(hazard)],delta:a.delta,

@@ -1,5 +1,8 @@
 import { Matrix4, Mesh, Object3D, Quaternion, Vector3 } from "three";
 import { KitchenCadFleet } from "./body_mesh";
+import { fixtureMotion, type FixtureMotion } from "./moving_fixtures";
+import { convexHull } from "./meal_traffic";
+import { buildFixtureTwins } from "./world_fixture_twins";
 import { projectFleetMotion, projectRobotMotion, type FleetPacket } from "./lie_fleet";
 import type { KitchenStaffCrew, StaffMotionProposal, StaffPreset } from "./kitchen_staff";
 import type { FloorPoint } from "./meal_service";
@@ -44,7 +47,7 @@ interface Door {
   hazard: string;
   door: Object3D;
   angle: number;
-  joint: { angle_min_rad: number };
+  joint: { angle_min_rad: number; angle_max_rad?: number };
 }
 export interface MovingFixtures {
   doors: Door[];
@@ -75,6 +78,68 @@ export function visibleSolids(root: Object3D, separateLid?: Object3D) {
   });
   return shapes;
 }
+/** Fit the same local CAD pieces once for the native mover and the floor projection. */
+function fixtureParts(shapes: readonly SolidShape[], rotates: boolean): FixtureMotion["parts"] {
+  const parts: [number, number, number, number, number, number][] = [];
+  const sheets: Vec3[][] = [];
+  for (const shape of shapes) {
+    if (shape.kind !== "hull") throw new Error("Expected CAD hulls for the moving kitchen fixture");
+    if (shape.points.length === 3) { sheets.push(shape.points); continue; }
+    const lo = [0,1,2].map(k => Math.min(...shape.points.map(p => p[k]!))) as Vec3;
+    const hi = [0,1,2].map(k => Math.max(...shape.points.map(p => p[k]!))) as Vec3;
+    // Preserve a caster's rim in the rolling plane. The door hardware and bevels swing in xy.
+    const wheel = shape.points.length >= 16 && hi[1]-lo[1] < hi[0]-lo[0] &&
+      Math.abs((hi[0]-lo[0]) - (hi[2]-lo[2])) < 1e-6;
+    const axis = wheel ? 2 : 1, other = wheel ? 1 : 2;
+    const hull = convexHull(shape.points.map(p => [p[0],p[axis]]));
+    const depth = (lo[other]+hi[other])/2, half = Math.max(.00025, (hi[other]-lo[other])/2);
+    // Project the convex part into each x interval. Keep a broad flat face as one box and
+    // bisect only where a corner would project more than half a millimetre past an edge.
+    const band = (left: number, right: number): void => {
+      let bottom = Infinity, top = -Infinity;
+      for (let i = 0; i < hull.length; i++) {
+        const [x,y] = hull[i]!, [u,v] = hull[(i+1)%hull.length]!;
+        if (x >= left && x <= right) { bottom = Math.min(bottom,y); top = Math.max(top,y); }
+        for (const edge of [left,right]) if ((x < edge && edge < u) || (u < edge && edge < x)) {
+          const at = y + (v-y)*(edge-x)/(u-x);
+          bottom = Math.min(bottom,at);
+          top = Math.max(top,at);
+        }
+      }
+      const mid = (left + right)/2;
+      if (right-left > .0007 && hull.length > 2) {
+        for (let i = 0; i < hull.length; i++) {
+          const [x,y] = hull[i]!, [u,v] = hull[(i+1)%hull.length]!;
+          const dx = u-x, dy = v-y;
+          const excess = dy*((dy > 0 ? right : left)-x) - dx*((dx > 0 ? bottom : top)-y);
+          if (excess > .0005*Math.hypot(dx,dy)) {
+            band(left,mid);
+            band(mid,right);
+            return;
+          }
+        }
+      }
+      const centre = (bottom+top)/2, hx = Math.max(.00025,(right-left)/2), side = Math.max(.00025,(top-bottom)/2);
+      parts.push(wheel ? [mid,depth,centre,hx,half,side] : [mid,centre,depth,hx,side,half]);
+    };
+    band(lo[0], hi[0]);
+  }
+  // Thousands of loose triangles in the production hardware describe connected sheets.
+  // Reuse the world's surface fit to avoid duplicate contact rows for adjacent triangles.
+  if (sheets.length) {
+    // The rack translates along x. The fitted pulls sweep across both axes, so their rounded
+    // faces need finer cells to bound the error when viewed obliquely.
+    const [twin] = buildFixtureTwins(new Map([["moving", sheets]]),
+      {voxelM:rotates ? .001 : .003, minThicknessM:.0005, maxZ:Infinity});
+    const boxes = twin!.boxes;
+    for (let i = 0; i < boxes.length; i += 6) {
+      const [x,y,z,u,v,w] = boxes.slice(i,i+6) as [number,number,number,number,number,number];
+      parts.push([(x+u)/2,(y+v)/2,(z+w)/2,(u-x)/2,(v-y)/2,(w-z)/2]);
+    }
+  }
+  return parts;
+}
+
 function upright(pos: Vector3, rotation: Quaternion) {
   const v = new Vector3(1, 0, 0).applyQuaternion(rotation);
   return planarPose(pos.x, -pos.z, Math.atan2(-v.z, v.x), pos.y);
@@ -275,12 +340,17 @@ export class ServiceContacts {
     });
     return ok;
   }
+  private readonly moverGeometry = new WeakMap<Object3D, { shapes: SolidShape[]; parts?: FixtureMotion["parts"] }>();
   private fixtureAgent(node: Object3D) {
+    const shapes = visibleSolids(node);
+    // Keep the solids already measured for the scene. Only a patrol with an active mover
+    // needs the native fit, and each mover keeps that local geometry through reactivation.
+    if (!this.moverGeometry.has(node)) this.moverGeometry.set(node, { shapes });
     this.world.registerAgent({
       id: node.name,
       kind: "kinematic",
       authority: "yield",
-      links: [{ id: "body", shapes: visibleSolids(node) }],
+      links: [{ id: "body", shapes }],
     });
   }
   reset() {
@@ -298,12 +368,17 @@ export class ServiceContacts {
   private fixtures(state: FleetPacket, dt: number, openDoors: string[], proposals: AgentProposal[]) {
     const moving = this.moving;
     if (!moving) return () => {};
+    // Start the first sweep at the parked rack, not one frame down the aisle or at the scene origin.
+    if (!moving.rack.visible && state.hazards.speedrack_aisle) {
+      moving.updateHazards(state, 0, openDoors);
+    }
     const nodes = [
       ...moving.doors.map((h) => h.door),
       moving.rack,
       ...moving.wetSpill ? [moving.wetSpill] : [],
     ];
     const deployment = moving.rack.userData.deployment ?? 0;
+    for (const node of nodes) node.updateWorldMatrix(true, false);
     const before = nodes.map((n) => ({
       pos: n.position.clone(),
       q: n.quaternion.clone(),
@@ -337,6 +412,29 @@ export class ServiceContacts {
         }
         node.updateWorldMatrix(true, true);
       });
+      if (state.moving_fixtures) {
+        // Only publish what the CCD solver actually allowed. Withdrawal continues after the toggle goes off.
+        for (const [i, node] of nodes.entries()) {
+          const hinge = moving.doors[i];
+          const rack = node === moving.rack;
+          if (!node.visible || (!rack && hinge?.hazard !== "walkin_door" && hinge?.hazard !== "combi_door")) continue;
+          const previous = rack ? deployment : angles[i]!;
+          const current = rack ? node.userData.deployment : hinge!.angle;
+          const active = rack ? state.hazards.speedrack_aisle :
+            hinge!.hazard === "walkin_door" ? state.hazards.walkin_door : state.hazards.combi_door;
+          const closed = rack ? 0 : hinge!.joint.angle_min_rad;
+          if (!active && !rack && Math.abs(current - closed) < 1e-9 && Math.abs(previous - closed) < 1e-9) continue;
+          // Keep the accepted sweep for this tick but never forecast past a known obstruction.
+          const stopped = (this.last?.agents.get(node.name)?.fraction ?? 1) < 1;
+          const goal = stopped ? current : active ? (rack ? 1 : hinge!.joint.angle_max_rad ?? current) : closed;
+          const id = rack ? "hazard-speedrack-aisle" :
+            hinge!.hazard === "walkin_door" ? "hazard-walkin-door" : "hazard-combi-door";
+          const end = kitchenLocalPoseFromThreeMatrix(node.matrixWorld);
+          const geometry = this.moverGeometry.get(node)!;
+          geometry.parts ??= fixtureParts(geometry.shapes, !rack);
+          state.moving_fixtures.push(fixtureMotion(id, geometry.parts, before[i]!.pose, end, previous, current, goal));
+        }
+      }
     };
   }
   /** `current`: every matrix under `cad.group` already stands for the transforms it holds now. */
@@ -491,6 +589,7 @@ export class ServiceContacts {
   }
   /** Patrol and manual waypoints use the same posed links and moving fixture contacts as food service. */
   patrol(cad: KitchenCadFleet, from: FleetPacket, to: FleetPacket) {
+    if (this.moving) to.moving_fixtures = [];
     return this.resolve(cad, from, to, [], p => cad.sync(p.robots, p.focal_robot, null, false),
       [], new Map(), to.sim_time_s - from.sim_time_s, []);
   }

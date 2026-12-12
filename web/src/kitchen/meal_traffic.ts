@@ -481,6 +481,8 @@ interface Track {
   checked: number;
   progressAt: number;
   progressLeft: number;
+  /** Closest measured approach on this plan when the drive uses a wider aisle. */
+  bestGoalDistance?: number;
   /** Where the robot actually stood when this cook first held for its measured separation. */
   blockedYield?: { peer: string; at: FloorPoint; since: number };
   /** Failed to get clear when giving way: not asked to make way again before this time. */
@@ -828,6 +830,17 @@ export class MealTraffic {
     if (left < t.progressLeft - STALL_PROGRESS_M || !this.moving(t)) {
       t.progressLeft = left;
       t.progressAt = this.time;
+    }
+    // The empty chassis can pass well outside the traffic map's next corner.
+    // Credit a new best distance to its dock, never distance walked back and
+    // forth. Keep the route minimum independent so neither can reset the other.
+    if (t.agent.kind === "robot" && t.agent.activity === "crossing" && !t.agent.carrying_kg &&
+        t.plan!.state === "go" && !t.dispatchedRoute && t.goal) {
+      const distance = Math.hypot(p[0] - t.goal[0], p[1] - t.goal[1]);
+      if (distance < (t.bestGoalDistance ?? Infinity) - STALL_PROGRESS_M) {
+        t.bestGoalDistance = distance;
+        t.progressAt = this.time;
+      }
     }
   }
 
@@ -1622,6 +1635,7 @@ export class MealTraffic {
     t.checked = this.time;
     t.progressAt = this.time;
     t.progressLeft = Infinity;
+    t.bestGoalDistance = undefined;
     t.cursor = 0;
     t.dispatchedRoute = undefined;
     t.plan = {id: t.agent.id, state, route: route.map(p => [p[0], p[1]] as FloorPoint), goal: t.goal ?? t.agent.position,

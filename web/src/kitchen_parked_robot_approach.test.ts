@@ -39,6 +39,58 @@ function approach() {
   return {fleet,packet,sendToStove};
 }
 
+function observed(fleet: CommissaryFleetController, workingDog = false): TrafficAgent[] {
+  return fleet.robots.map(robot => {
+    const [x, y] = robot.pose.t, yaw = robot.yaw_rad, body = ARCHETYPE_CATALOG[robot.archetype_id]!;
+    const c = Math.cos(yaw), s = Math.sin(yaw), corners: FloorPoint[] = [];
+    for (const forward of [-body.hull_half_len_m, body.hull_half_len_m]) {
+      for (const left of [-body.hull_half_wid_m, body.hull_half_wid_m]) {
+        corners.push([x + forward*c - left*s, y + forward*s + left*c]);
+      }
+    }
+    return {
+      id: robot.id, kind: "robot", position: [x, y], yaw, footprint: convexHull(corners),
+      activity: robot.id === pickup ? "crossing" : robot.id === parked && workingDog ? "working" : "idle",
+      shieldPeer: robot.wm_fusion.shield_peer,
+    };
+  });
+}
+
+test("the wide stove approach makes progress past a parked G1, but pacing on it still stalls", () => {
+  const {fleet,packet} = approach();
+  const opt = fleet.robots.find(r => r.id === pickup)!;
+  const start: FloorPoint = [9.5,3.7], goal = route.at(-1)!;
+  opt.yaw_rad = .73;
+  opt.pose = {t:[...start,0], q:quatFromRpy(0,0,opt.yaw_rad)};
+  // MealWorkcell routes the chassis east of the traffic map's first corner.
+  const aisle: FloorPoint[] = [[13.5,5.3], [13.6,7.1], ...route.slice(-2)];
+  fleet.setTaskPath(pickup, aisle.map(([x,y]) => [x,y,0]), "Collect drained pasta",
+    {yaw:0,toleranceM:.008,faceDockOnApproach:"at-apron"});
+  const floor = new KitchenWalkMap(fleet.map.room_width_m,fleet.map.room_depth_m,fleet.map.static_aabbs,.30,1.85);
+  const traffic = new MealTraffic(floor,fleet.map.room_width_m,fleet.map.room_depth_m);
+  const seen = observed(fleet);
+  traffic.observe(0,seen);
+  for (const a of seen) traffic.plan(a.id,a.position,a.id === pickup ? goal : a.position);
+  const first = traffic.current(pickup)!;
+  expect(first.state).toBe("go");
+  expect(first.route[0]![0]).toBeLessThan(aisle[0]![0]);
+  const samples: TrafficAgent[][] = [];
+  for (let tick=1;tick<=180;tick++) {
+    packet();
+    if (tick%5 === 0) {
+      const frame = observed(fleet);
+      traffic.observe(1/6,frame);
+      samples.push(frame);
+    }
+  }
+  expect(opt.pose.t[1]).toBeGreaterThan(6);
+  expect(traffic.revision(pickup)).toBe(first.revision);
+  // Repeatedly covering the same ground must not buy another stall interval.
+  for (let i=0;i<12*TRAFFIC_STALL_S;i++) traffic.observe(1/6,samples.at(i%2 ? -1 : -3)!);
+  expect(traffic.current(pickup)!.reason).toBe("stalled");
+  expect(traffic.current(pickup)!.goal).toEqual(goal);
+});
+
 test.each(["idle","working","leaving","pinned"] as const)("an empty kitchen robot respects the %s quadruped at the south stove approach", activity => {
   const {fleet,packet,sendToStove} = approach();
   const opt = fleet.robots.find(r => r.id === pickup)!, dog = fleet.robots.find(r => r.id === parked)!;
@@ -52,20 +104,7 @@ test.each(["idle","working","leaving","pinned"] as const)("an empty kitchen robo
   expect(travel(pickup)).toBeLessThan(1e-7);
   expect(opt.mechanics.contact.bumper_force_n).toBe(0);
   expect(opt.wm_fusion.min_clearance_m).toBeCloseTo(.1085964937,7);
-  const seen: TrafficAgent[] = fleet.robots.map(robot => {
-    const [x, y] = robot.pose.t, yaw = robot.yaw_rad, body = ARCHETYPE_CATALOG[robot.archetype_id]!;
-    const c = Math.cos(yaw), s = Math.sin(yaw), corners: FloorPoint[] = [];
-    for (const forward of [-body.hull_half_len_m, body.hull_half_len_m]) {
-      for (const left of [-body.hull_half_wid_m, body.hull_half_wid_m]) {
-        corners.push([x + forward*c - left*s, y + forward*s + left*c]);
-      }
-    }
-    return {
-      id: robot.id, kind: "robot", position: [x, y], yaw, footprint: convexHull(corners),
-      activity: robot.id === pickup ? "crossing" : robot.id === parked && activity === "working" ? "working" : "idle",
-      shieldPeer: robot.wm_fusion.shield_peer,
-    };
-  });
+  const seen = observed(fleet,activity === "working");
   traffic.observe(0,seen);
   for (const a of seen) {
     const goal:FloorPoint = a.id===pickup?route.at(-1)!:a.id===parked?[activity==="leaving"?5.8:6.95,1.55]:a.position;

@@ -122,6 +122,10 @@ const walkInLeaves = {
 const walkIns = ["cooler", "freezer"] as const;
 const armLinkPattern = /shoulder|upper[._]arm|elbow|forearm|wrist|hand|finger|index|middle|ring|pinky|thumb|gripper|jaw/i;
 const isArmLink = (link?: string) => Boolean(link && armLinkPattern.test(link));
+const legLinkPattern = /(?:^|[._])(?:hip|thigh|knee|shin|shank|ankle|foot|toe)(?:[._]|$)/i;
+const isArmLegPair = (a?: string, b?: string) =>
+  (isArmLink(a) && Boolean(b && legLinkPattern.test(b))) ||
+  (isArmLink(b) && Boolean(a && legLinkPattern.test(a)));
 interface SinkStance { height: number; stableS: number; recenter?: boolean }
 function observeSinkStance(previous: SinkStance | undefined, height: number, dt: number): SinkStance {
   const stableS = previous && Math.abs(height - previous.height) <= .005 * dt ? previous.stableS + dt : 0;
@@ -525,7 +529,7 @@ export class MealWorkcell {
       const cargo = this.batch?.cargo(a.id);
       if (a.phase === "collect" && isCookPinchTray(cargo) && this.people.some(p=>p.staff_id===id) &&
           !this.contacts.grasp.opposedPinch(id,cargo,this.options.cadFleet)) return false;
-      if (a.phase === "collect" && (cargo === "produce" || cargo === "pasta-pan" || cargo === "side-lemons" || cargo === "side-dressing") && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
+      if (a.phase === "collect" && (cargo === "produce" || cargo === "pasta-pan" || cargo === "broccoli-stock" || cargo === "side-lemons" || cargo === "side-dressing") && this.options.cadFleet.visuals.get(id)?.archetypeId === "optimus" &&
           !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet)) return false;
       return a.phase !== "collect" || !cargo ||
         this.contacts.canCollect(a.station, this.props.cargo.get(cargo));
@@ -1645,9 +1649,9 @@ export class MealWorkcell {
       if (release.armBodyClear) {
         const cleared = this.at.clone().sub(release.armBodyClear.origin).dot(release.armBodyClear.normal);
         const last = this.contacts.last?.agents.get(worker.id);
-        const touchingBody = Boolean(last && last.fraction < 0.95 && last.contacts.some(c =>
-          c.a.agent === worker.id && c.b.agent === worker.id && isArmLink(c.a.link) !== isArmLink(c.b.link)));
-        if ((cleared < 0.05 || touchingBody) && this.batch!.elapsedS < release.armBodyClear.deadlineS) return true;
+        const touchingLeg = Boolean(last && last.fraction < 0.95 && last.contacts.some(c =>
+          c.a.agent === worker.id && c.b.agent === worker.id && isArmLegPair(c.a.link, c.b.link)));
+        if ((cleared < 0.05 || touchingLeg) && this.batch!.elapsedS < release.armBodyClear.deadlineS) return true;
       }
     } else if (unheldClear) {
       // Every solid already clears the unheld vessel; step straight back out of the bay.
@@ -2446,7 +2450,17 @@ export class MealWorkcell {
       ];
       if (robot) turnPoint = robotDockApron(entry, point, yaw, ARCHETYPE_CATALOG[robot.archetype_id]!, this.walkMap);
       if (cold && !turnPoint && this.walkMap.clear(entry, point)) coldEntry = entry;
-      if (!inColdDoorway && !turnPoint && this.walkMap.clear(entry, point)) {
+      if (inColdDoorway && !turnPoint) {
+        const openDoors = this.openWalkInDoors();
+        const doorCheck = openDoors.length
+          ? new KitchenWalkMap(ctrl.map.room_width_m, ctrl.map.room_depth_m, openDoors, worker.role === "cook" ? 0.22 : 0.32, 1.85)
+          : undefined;
+        if (doorCheck && !this.routeClearOfDoors(worker.position, [point], doorCheck)) {
+          this.holdBlockedRoute(worker);
+          return;
+        }
+        route = [point];
+      } else if (!inColdDoorway && !turnPoint && this.walkMap.clear(entry, point)) {
         const openDoors = cold ? this.openWalkInDoors() : [];
         const doorCheck = openDoors.length
           ? new KitchenWalkMap(ctrl.map.room_width_m, ctrl.map.room_depth_m, openDoors, worker.role === "cook" ? 0.22 : 0.32, 1.85)
@@ -2943,11 +2957,12 @@ export class MealWorkcell {
       const normal = new Vector3(nx, nz, -ny);
       const offset = new Vector3(-0.12 * Math.cos(pose.yaw), 0.025, 0.12 * Math.sin(pose.yaw));
       // Fixture normals point off the external surface. When an arm link contacts a
-      // leg/hip/torso link, separate the hand outward from the body before walking back.
+      // leg/hip link, separate the hand outward from the leg before walking back so
+      // the swinging hip does not lock against the held fingers.
       let armBodyClear: { origin: Vector3; normal: Vector3; deadlineS: number } | undefined;
       if (contact.b.fixture) {
         offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
-      } else if (isArmLink(contact.a.link) !== isArmLink(contact.b.link)) {
+      } else if (isArmLegPair(contact.a.link, contact.b.link)) {
         const armNormal = isArmLink(contact.a.link) ? normal.clone() : normal.clone().negate();
         offset.addScaledVector(armNormal, Math.max(0, 0.12 - offset.dot(armNormal)));
         offset.y = Math.max(offset.y, 0.08);
@@ -3238,7 +3253,7 @@ export class MealWorkcell {
           r.archetype_id === "optimus" && releasing.job === "board" && releasing.station === "board")) {
         const move = (releasing.blockedByOwnArm || releasing.unheld) ? this.contacts.last?.agents.get(r.id) : undefined;
         const bodyHit = move && move.fraction < 0.05
-          ? move.contacts.find(c => c.a.agent === r.id && c.b.agent === r.id && isArmLink(c.a.link) !== isArmLink(c.b.link))
+          ? move.contacts.find(c => c.a.agent === r.id && c.b.agent === r.id && isArmLegPair(c.a.link, c.b.link))
           : undefined;
         if (move && bodyHit && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
           const [nx, ny, nz] = bodyHit.normal;

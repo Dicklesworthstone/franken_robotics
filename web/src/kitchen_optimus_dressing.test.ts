@@ -9,7 +9,7 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
-import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
+import { type MovingFixtures, SERVICE_GRASP, ServiceContacts } from "./kitchen/meal_contacts";
 import { MealProps } from "./kitchen/meal_props";
 import { KitchenMealService, mealStations } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
@@ -756,6 +756,51 @@ for (const hz of [30, 32]) {
       }
       expect(b.pickupHandoffs.some(h => h.job === "broccoli-stock" && h.worker === id && h.fixture.includes("left.hip.pitch"))).toBe(true);
       expect((cell as unknown as { releasing: Map<string, unknown> }).releasing.has(id)).toBe(false);
+      expect(reassigned).toBe(true);
+    } finally {
+      cell.dispose();
+    }
+  }, 180_000);
+
+  test(`Optimus aligned on a mid-swing freezer doorway enters straight and enforces broccoli-stock grasp at ${hz} Hz`, async () => {
+    expect(SERVICE_GRASP.enforce!("optimus", "optimus-01", "broccoli-stock")).toBe(true);
+    const { b, cell, controller, props, id } = await setupDressingAssay({ withCrew: false });
+    try {
+      b.completed.delete("broccoli-stock");
+      b.side.completed.delete("broccoli-stock");
+      b.lots["broccoli-stock"].at = "freezer";
+      b.lots["broccoli-stock"].holder = null as string | null;
+      b.assignments.clear();
+      const r = controller.robots.find(x => x.id === id)!;
+      const dog = controller.robots.find(x => x.id === "quad-arm-01")!;
+      r.pose.t = [6.22, 6.8612, 0];
+      r.yaw_rad = 3.14135;
+      r.pose.q = [0, 0, Math.sin(3.14135 / 2), Math.cos(3.14135 / 2)];
+      dog.pose.t = [6.79, 0.66, 0];
+      dog.yaw_rad = 3.103;
+      dog.pose.q = [0, 0, Math.sin(1.5515), Math.cos(1.5515)];
+      b.assignments.set(id, { worker: id, id: "broccoli-stock", station: "freezer", phase: "collect", progress: 0 });
+      props.update(b);
+      const dt = 1 / hz;
+      let packet = controller.snapshot();
+      let maxApproachLateralM = 0;
+      let everHeldByOptimus = false;
+      let reassigned = false;
+      for (let tick = 0; tick < hz * 25; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+        if (b.assignments.get(id)?.id === "broccoli-stock") {
+          maxApproachLateralM = Math.max(maxApproachLateralM, Math.abs(r.pose.t[1] - 6.8645));
+        }
+        if (b.lots["broccoli-stock"].holder === id) everHeldByOptimus = true;
+        if (b.assignments.get("quad-arm-01")?.id === "broccoli-stock") {
+          reassigned = true;
+          break;
+        }
+      }
+      expect(maxApproachLateralM).toBeLessThan(0.12);
+      expect(everHeldByOptimus).toBe(false);
       expect(reassigned).toBe(true);
     } finally {
       cell.dispose();

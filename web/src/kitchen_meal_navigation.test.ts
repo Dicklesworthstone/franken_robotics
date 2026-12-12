@@ -17,7 +17,7 @@ import { type FloorPoint, KitchenMealService, mealStations, type MealWorker } fr
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { hullDistance, SEPARATION_DOCK_M, solidsFootprint } from "./kitchen/meal_traffic";
-import { articulatedRobotDef, SpatialContactWorld, bodyLinkShapes, interpolatePose, kitchenLocalPoseFromThreeMatrix, poseFromThreeMatrix, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
+import { articulatedRobotDef, SpatialContactWorld, bodyLinkShapes, composePose, interpolatePose, invertPose, kitchenLocalPoseFromThreeMatrix, planarPose, poseFromThreeMatrix, solidGap, staffAgentDef, staffProposal, type RigidPose, vesselAgentDef } from "./kitchen/spatial_contacts";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 const assets = "../static/kitchen/assets/commissary_catering_3200.";
@@ -1292,6 +1292,63 @@ test("the loaded Optimus turns between the prep tables before docking at the pas
   expect(turned.robot.mechanics.contact.bumper_force_n).toBe(0);
   expect(Math.hypot(turned.robot.pose.t[0] - dock[0], turned.robot.pose.t[1] - dock[1])).toBeLessThan(.008);
 });
+
+test("a cook brings the pasta hotel to the pass without swinging it into the processor or a serving bowl (pasta-pass stall)", async () => {
+  // A cooks-only shift (factor seed 2) stalled here: the cook walked on to the point 0.65 m behind the dock, the
+  // hotel met the food processor on the opposite prep table, and after backing off it the cook stood at the dock and
+  // turned the hotel into a serving bowl, where every step was refused. Root and hotel pose recorded at 1556.8 s.
+  const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", directory)).arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures);
+  const rigs = parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json", directory)).json());
+  const kitchen = await fittedKitchen();
+  const root = {x: 6.5026, y: 13.0505, yaw: 3.0923};
+  const hotel: RigidPose = {p: [5.882062687, 13.212285871, .983889286], q: [0, 0, .999696302, .024643541]};
+  const grip = composePose(invertPose(planarPose(root.x, root.y, root.yaw)), hotel);
+  for (const [preset, hz] of [["p50", 30], ["p95", 32]] as const) {
+    const batch = new KitchenMealService(stations, lab, "human", "minestrone", "storage");
+    const props = await MealProps.load(stations, async id => (await loader.parseAsync(
+      await Bun.file(new URL("meal/" + id + ".glb", directory)).arrayBuffer(), "")).scene);
+    props.update(batch);
+    const contacts = new ServiceContacts(kitchen), world = contacts.world;
+    const cell = new MealWorkcell({scene: kitchen, manifest: model, controller: new CommissaryFleetController(room, "service"),
+      cadFleet: new KitchenCadFleet(), contacts}, stations, rigs, lab, props);
+    cell.start("human", "minestrone", batch);
+    const bowls = props.physical(batch).filter(p => p.id.startsWith("service-bowl-"));
+    expect(bowls.length).toBeGreaterThan(1);
+    for (const bowl of bowls) {
+      world.registerAgent(vesselAgentDef(bowl.id, [0, 0, 0], visibleSolids(bowl.mesh)));
+      world.detachVessel(bowl.id, kitchenLocalPoseFromThreeMatrix(bowl.mesh.matrixWorld));
+    }
+    const id = "chef-prep", crew = cell["crew"], job = {id: "pasta-pass", phase: "deliver", worker: id, station: "pass", progress: 0} as const;
+    for (const staff of crew.frames()) crew.release(staff.staff_id);
+    const load = {id: "pasta-pan", mass_kg: 2.6104, size_m: [.33, .53, .15] as [number, number, number]};
+    crew.dispatch({staff_id: id, seq: 1, preset, at: root, goal: root, activity: "carry", carry_hand: "both", load});
+    cell["commandSeq"] = 1;
+    cell["people"] = crew.frames();
+    batch.assignments.clear();
+    batch.assignments.set(id, job);
+    Object.assign(batch.lots["pasta-pan"], {at: "pasta", kg: 1.790408291, holder: id});
+    world.registerAgent(staffAgentDef(id, crew.frames()[0]!.volumes));
+    world.registerAgent(vesselAgentDef("pasta-pan", [0, 0, 0], visibleSolids(props.cargo.get("pasta-pan")!)));
+    const dock = {x: 5.591, y: 13.3615, yaw: stations.pass.yaw}, dt = 1 / hz;
+    let refused = 0, arrived = false;
+    for (let i = 0; i < 14 * hz && !arrived; i++) {
+      const at = crew.frames()[0]!.root;
+      cell["direct"]({id, role: "cook", position: [at.x, at.y]}, job);
+      const next = crew.propose(dt)[0]!, held = (r: StaffRoot) => composePose(planarPose(r.x, r.y, r.yaw), grip);
+      const accepted = world.resolve([{...staffProposal(next),
+        carried: {"pasta-pan": {from: held(next.from), to: held(next.to)}}}]).agents.get(id)!;
+      if (accepted.fraction < .98) refused++;
+      crew.commitFraction(id, accepted.fraction);
+      cell["people"] = crew.frames();
+      const now = crew.frames()[0]!.root;
+      arrived = Math.hypot(now.x - dock.x, now.y - dock.y) < .1 && Math.cos(now.yaw - dock.yaw) > Math.cos(.05);
+    }
+    expect([preset, refused]).toEqual([preset, 0]);
+    expect(arrived).toBe(true);
+  }
+}, 60_000);
 
 test("the loaded Optimus recovers its turning room after yielding beside the prep board", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();

@@ -824,6 +824,43 @@ describe('meal traffic decisions with a robot', () => {
     expect(closed.contacts.some(c => c.b.fixture === 'blocked-exit')).toBe(true);
   });
 
+  test('a cook whose give-way detour ended on the dog\'s dock makes way for the dog queued behind it (walk 0.95 deadlock)', () => {
+    // Morris run t1p0 of the planar factor screen (cook walk 0.95 m/s, robot speed cap 0.8, start offset 29 ticks),
+    // frozen 753e9d6c: chef-line detoured to its own bay for the oncoming arm dog and stopped there, on the dog's
+    // pasta dock. A worker giving way is firm, so the dog queued for it; an arrived detour is never looked at again,
+    // so both waited from about 117 s until the 300 s stall limit ended the shift. Recorded roots at 540 s.
+    const goal: FloorPoint = [13.547, 9.533];
+    const dog: TrafficAgent = {...robotAgent('quad-arm-01', 'quad-arm', 13.176819, 8.713926, Math.PI / 2, 'crossing'), carrying_kg: 1.16};
+    const cookAt = (x: number, y: number, yaw: number) => {
+      const crew = new KitchenStaffCrew(rigs);
+      crew.dispatch({staff_id: 'chef-line', seq: 1, preset: 'p95', at: {x, y, yaw}, goal: {x, y, yaw}, activity: 'walk'});
+      return staffTrafficAgent(crew.frames()[0]!, 'idle');
+    };
+    const cook = cookAt(13.807117, 9.759685, 1.005644);
+    const traffic = new MealTraffic(walkMap(), room.room_width_m, room.room_depth_m);
+    traffic.observe(0, [cook, dog]);
+    traffic.plan('chef-line', cook.position, cook.position, cook.yaw);
+    // The recorded plans: the cook still giving way on a detour it has finished at its bay, the dog queued for it.
+    const tracks = (traffic as unknown as {tracks: Map<string, unknown>}).tracks;
+    (traffic as unknown as {setPlan: (...a: unknown[]) => void}).setPlan(
+      tracks.get('chef-line'), 'detour', [cook.position], 'quad-arm-01', 'oncoming quad-arm-01: detour');
+    traffic.plan('quad-arm-01', dog.position, goal);
+    expect(traffic.current('quad-arm-01')).toMatchObject({state: 'queue', waitFor: 'chef-line'});
+    for (let i = 0; i < 6; i++) traffic.observe(0.16, [cook, dog]);
+    const asked = traffic.current('chef-line')!;
+    expect(asked).toMatchObject({state: 'make-way', waitFor: 'quad-arm-01'});
+    // Where it is sent, the cook clears the dog's stand on the dock.
+    const end = asked.route.at(-1)!;
+    const moved = cookAt(end[0], end[1], cook.yaw);
+    const dx = goal[0] - dog.position[0], dy = goal[1] - dog.position[1];
+    const stand = convexHull(dog.footprint.map(([x, y]) => [x + dx, y + dy] as FloorPoint));
+    expect(Math.min(...moved.footprint.map(q => hullDistance(q, stand)))).toBeGreaterThan(0);
+    // With the cook there, the dog's queue clears and it drives to the dock.
+    for (let i = 0; i < 6; i++) traffic.observe(0.16, [moved, dog]);
+    expect(traffic.current('quad-arm-01')).toMatchObject({state: 'go', waitFor: null});
+    expect(traffic.current('quad-arm-01')!.route.at(-1)).toEqual(goal);
+  });
+
   test('a cook progressing down the dispatched northern aisle keeps the knife route and still yields to an occupied leg', () => {
     const id = 'chef-line';
     const at = {x: 8.942319679480772, y: 14.475267032744263, yaw: 1.6053367935975744};

@@ -1284,6 +1284,13 @@ export class MealTraffic {
     if (plan.state === "hold" && !expired && w &&
         (this.waitingForSeparation(w.agent.id) ||
           ((this.givingWayTo(w, t) || (w.plan?.facing !== undefined && this.givingWay(w))) && this.moving(w)))) return;
+    // Queueing behind someone who gave way to this agent and then stopped on its goal (a detour that ended at their
+    // own bay beside our stand): a giver counts as firm, so waiting longer cannot clear the goal. It makes way.
+    if (plan.state === "queue" && w && t.goal && this.givingWayTo(w, t) && !this.moving(w) &&
+        this.occupant(t, t.goal, this.routeZones(t).firm) === w.agent.id) {
+      const stand = zone(t.agent.id, TRAFFIC_MARGIN_M, convexHull(this.movedFootprint(t, t.goal)));
+      if (this.giveWay(w, t, "make-way", `clear ${t.agent.id}'s goal`, [stand])) return;
+    }
     // Queueing: until the goal is clear to stand on.
     if (plan.state === "queue" && !expired && t.goal && !this.standable(t, t.goal, this.routeZones(t).firm)) return;
     this.replan(t, plan.state === "queue" ? "station free" : "way clear", true);

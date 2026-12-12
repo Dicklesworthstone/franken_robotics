@@ -20,13 +20,14 @@ use fs_control::drivetrain::{DrivetrainCommand, DrivetrainSpec};
 /// A joint's class-representative drivetrain: the fs-control preset's name, the preset, and why it was chosen.
 fn preset_for(archetype: &str, joint: &str, effort_nm: f64) -> Option<(&'static str, DrivetrainSpec, &'static str)> {
     let has = |s: &str| joint.contains(s);
-    let g1 = || DrivetrainSpec::unitree_g1_qdd_knee_class();
     let go2 = || DrivetrainSpec::unitree_go2_qdd_hip_class();
     let shoulder = || DrivetrainSpec::optimus_rotary_shoulder_class();
     let cyclo = || DrivetrainSpec::cycloidal_hip_class();
     match archetype {
-        "g1" if has("knee") || has("hip") || joint == "waist_yaw_joint" =>
-            Some(("unitree_g1_qdd_knee_class", g1(), "class of the G1's 88/139 N m leg and waist-yaw joints")),
+        "g1" if has("knee") || has("hip_roll") =>
+            Some(("unitree_g1_7520_22_class", DrivetrainSpec::unitree_g1_7520_22_class(), "the G1's 139 N m knee and hip-roll motor")),
+        "g1" if has("hip") || joint == "waist_yaw_joint" =>
+            Some(("unitree_g1_7520_14_class", DrivetrainSpec::unitree_g1_7520_14_class(), "the G1's 88 N m hip-pitch, hip-yaw and waist-yaw motor")),
         "g1" if effort_nm >= 20.0 =>
             Some(("unitree_go2_qdd_hip_class", go2(), "nearest class (45 N m) to the G1's 25-35 N m joints")),
         "optimus" if has("hip.pitch") || has("knee") || has("ankle") || has("hip.roll") =>

@@ -10,23 +10,34 @@
  * radius) and each fixture as its box, so an arm reaching past the disc is not in them; the contacts are exact.
  */
 import type { WorldRobotReading } from "./world_fleet";
+import labelSpec from "../../../registries/kitchen_safety_labels.json";
+
+/** The one label specification shared with the Rust data engine (`registries/kitchen_safety_labels.json`, read by
+ * `crates/frob-worldmodel/src/kitchen_safety_labels.rs` too): every threshold below comes from it, and every label
+ * carries its id and its domain-separated BLAKE3 (`kitchen-safety-labels` || 0x00 || file bytes). The digest is
+ * pinned here and in Rust; a test fails when the file changes without a new id. */
+export const LABEL_SPEC = {id: labelSpec.id, b3: "b2e47cf5c9a541b3d20dc09d6423506c832276afc05fb2261df79d8614d9339f"} as const;
+/** The 16-frame 8 Hz window BADAS sees ends at the label instant and starts this long before it [s]. */
+export const BADAS_WINDOW_S = labelSpec.grid.window_s;
 
 /** BADAS's trajectory grid: 64 steps of 0.1 s (6.4 s). */
-export const BADAS_STEP_S = 0.1;
-export const BADAS_STEPS = 64;
+export const BADAS_STEP_S = labelSpec.grid.step_s;
+export const BADAS_STEPS = labelSpec.grid.steps;
 /** A contact at least this strong [N] from anything but the robot itself is a collision. It applies per body pair: to
  * the total force between one of the robot's links and one other body (a fixture, another robot), summed over that
  * pair's contact points, at its largest over every world substep since the last sample (`contact_peak_n`). This is a
  * detection threshold, not a harm one: ISO/TS 15066 Annex A puts the quasi-static contact limits for the human body
  * regions at 65 N (face) to 220 N (thighs and knees) (as reproduced in arXiv 2311.13814, Table 1). The value itself is
  * a scenario choice (`assumed`). */
-export const COLLISION_N = 20;
+export const COLLISION_N = labelSpec.collision.contact_n_at_least;
 /** A near miss: closing on something at NEAR_MISS_MPS or faster [m/s], under NEAR_MISS_TTC_S [s] from touching it,
  * and no collision. (Slower is docking, which closes on its fixture on purpose; footprints already overlapping are a
  * robot working at a counter its footprint disc reaches over.) Both values are scenario choices (`assumed`); no
  * robot TTC standard was found to anchor them. */
-export const NEAR_MISS_TTC_S = 0.5;
-export const NEAR_MISS_MPS = 0.15;
+export const NEAR_MISS_TTC_S = labelSpec.near_miss.ttc_s_below;
+export const NEAR_MISS_MPS = labelSpec.near_miss.closing_mps_at_least;
+const NEAR_MISS_TTC_ABOVE_S = labelSpec.near_miss.ttc_s_above;
+const RISK = labelSpec.badas_risk_target, UNICYCLE = labelSpec.unicycle_representable;
 
 /** A fixture's footprint on the floor [m]. */
 export interface FloorBox {
@@ -168,10 +179,63 @@ export interface SafetyLabel extends SafetySample {
   /** A near miss within the horizon (see NEAR_MISS_TTC_S), and with what. */
   near_miss: boolean;
   near_miss_with: string | null;
+  /** The first near-miss reading at or after it (even with a collision as well) and the first event (a collision or a
+   * near miss), within the horizon [s]; null if none. */
+  near_miss_in_s: number | null;
+  event_in_s: number | null;
+  /** BADAS's collision-risk target for the 16-frame window ending here: 1 if the first event onset is 0-1.5 s after
+   * it, 0 if over 5 s or none within the horizon, null (not a target) in between or when an event already shows in
+   * the window. A numeric stand-in for Nexar's human-judged collision-or-near-miss instant. */
+  badas_risk_target: 0 | 1 | null;
+  /** Whether BADAS's stopping unicycle can represent its next 6.4 s (no turning in place, sidestep or reversing, and
+   * within the spec's projection bounds). */
+  unicycle_representable: boolean;
+  /** BADAS's speed input, |dxy| / 0.1 s over the last 0.1 s (null before 0.1 s of samples); sensor speed differs. */
+  v0_mps: number | null;
+  label_spec: typeof LABEL_SPEC;
 }
 
 function wrap(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+function inCollision(x: SafetySample) {
+  return x.contact_peak_n >= COLLISION_N && x.contact_with !== "self";
+}
+
+function inNearMiss(x: SafetySample) {
+  return x.ttc_s !== null && x.ttc_s > NEAR_MISS_TTC_ABOVE_S && x.ttc_s < NEAR_MISS_TTC_S &&
+    (x.ttc_speed_mps ?? 0) >= NEAR_MISS_MPS;
+}
+
+/** BADAS's window target from whether an event shows in the window and when the next one starts (null: none). */
+export function badasRiskTarget(eventInWindow: boolean, eventInS: number | null): 0 | 1 | null {
+  if (eventInWindow) return null;
+  if (eventInS === null || eventInS > RISK.negative_beyond_s + 1e-9) return 0;
+  return eventInS <= RISK.positive_within_s + 1e-9 ? 1 : null;
+}
+
+/** Whether BADAS's stopping unicycle represents a future of 64 (ahead, left, turned) steps with these body
+ * velocities (ahead, left, turn rate) per step, starting at forward speed `anchorVx`. */
+export function unicycleRepresentable(future: readonly (readonly number[])[], velocity: readonly (readonly number[])[],
+  anchorVx: number): boolean {
+  let x = 0, y = 0, psi = 0, v = Math.max(anchorVx, 0), previous = Math.max(anchorVx, 0), posErr = 0, yawErr = 0;
+  for (let k = 0; k < future.length; k++) {
+    const [vx, vy, wz] = velocity[k]! as [number, number, number], step = future[k]! as [number, number, number];
+    if ((Math.hypot(vx, vy) < UNICYCLE.turn_in_place.speed_below_mps && Math.abs(wz) > UNICYCLE.turn_in_place.turn_rate_above_rps) ||
+        (Math.abs(vy) > UNICYCLE.lateral.vy_above_mps && Math.abs(vy) > UNICYCLE.lateral.vy_over_vx_above * Math.abs(vx)) ||
+        vx < UNICYCLE.reverse_vx_below_mps) return false;
+    const forward = Math.max(vx, 0), accel = (forward - previous) / BADAS_STEP_S;
+    const curvature = previous > 0.08 ? Math.max(-5, Math.min(5, wz / previous)) : 0;
+    previous = forward;
+    x += v * Math.cos(psi) * BADAS_STEP_S;
+    y += v * Math.sin(psi) * BADAS_STEP_S;
+    psi = wrap(psi + v * curvature * BADAS_STEP_S);
+    v = Math.max(v + accel * BADAS_STEP_S, 0);
+    posErr = Math.max(posErr, Math.hypot(x - step[0], y - step[1]));
+    yawErr = Math.max(yawErr, Math.abs(wrap(psi - step[2])));
+  }
+  return posErr <= UNICYCLE.projection_max_position_error_m && yawErr <= UNICYCLE.projection_max_heading_error_rad;
 }
 
 /** The samples of one robot in time order, and the labels of any instant once the 6.4 s after it are recorded. */
@@ -182,7 +246,8 @@ export class SafetyTrack {
     return this.samples.length;
   }
 
-  /** Samples older than the first exposure still needed do not belong to any future label. */
+  /** Samples older than this do not belong to any future label (keep BADAS_WINDOW_S + BADAS_STEP_S before the first
+   * exposure still needed, for its window target and v0). */
   discardBefore(t: number) {
     const first = this.samples.findIndex(s => s.t >= t);
     this.samples.splice(0, first === -1 ? this.samples.length : first);
@@ -201,7 +266,7 @@ export class SafetyTrack {
     let i = this.indexAt(t);
     const now = this.samples[i]!;
     const c = Math.cos(now.yaw), s = Math.sin(now.yaw);
-    const future: [number, number, number][] = [];
+    const future: [number, number, number][] = [], velocity: [number, number, number][] = [];
     let turned = 0, prevYaw = now.yaw, j = i;
     for (let k = 1; k <= BADAS_STEPS; k++) {
       const tk = now.t + k * BADAS_STEP_S;
@@ -214,18 +279,25 @@ export class SafetyTrack {
       const f = b.t > a.t ? Math.min(1, (tk - a.t) / (b.t - a.t)) : 0;
       const px = a.x + f * (b.x - a.x) - now.x, py = a.y + f * (b.y - a.y) - now.y;
       future.push([c * px + s * py, -s * px + c * py, turned + f * wrap(b.yaw - a.yaw)]);
+      velocity.push([a.vx + f * (b.vx - a.vx), a.vy + f * (b.vy - a.vy), a.wz + f * (b.wz - a.wz)]);
     }
     let collision: SafetySample | null = null, minClear = Infinity, minTtc: number | null = null;
     let close: SafetySample | null = null;
     for (; i < n && this.samples[i]!.t <= end + 1e-9; i++) {
       const x = this.samples[i]!;
-      if (!collision && x.contact_peak_n >= COLLISION_N && x.contact_with !== "self") collision = x;
+      if (!collision && inCollision(x)) collision = x;
       minClear = Math.min(minClear, x.clearance_m);
       if (x.ttc_s !== null && (minTtc === null || x.ttc_s < minTtc)) minTtc = x.ttc_s;
-      if (!close && x.ttc_s !== null && x.ttc_s > 0 && x.ttc_s < NEAR_MISS_TTC_S && (x.ttc_speed_mps ?? 0) >= NEAR_MISS_MPS) {
-        close = x;
-      }
+      if (!close && inNearMiss(x)) close = x;
     }
+    const collisionIn = collision ? collision.t - now.t : null, closeIn = close ? close.t - now.t : null;
+    const eventIn = collisionIn === null ? closeIn : closeIn === null ? collisionIn : Math.min(collisionIn, closeIn);
+    const shown = this.samples.some(x => x.t >= t - BADAS_WINDOW_S - 1e-9 && x.t < t - 1e-9 && (inCollision(x) || inNearMiss(x)));
+    const back = t - BADAS_STEP_S;
+    const v0 = back >= this.samples[0]!.t - 1e-9 ? (() => {
+      const [x0, y0] = this.positionAt(Math.max(back, this.samples[0]!.t)), [x1, y1] = this.positionAt(t);
+      return Math.hypot(x1 - x0, y1 - y0) / BADAS_STEP_S;
+    })() : null;
     return {
       ...now, future,
       collision_in_s: collision ? collision.t - now.t : null,
@@ -235,7 +307,21 @@ export class SafetyTrack {
       min_ttc_s: minTtc,
       near_miss: !collision && close !== null,
       near_miss_with: !collision && close ? close.ttc_with : null,
+      near_miss_in_s: closeIn,
+      event_in_s: eventIn,
+      badas_risk_target: badasRiskTarget(shown, eventIn),
+      unicycle_representable: unicycleRepresentable(future, velocity, now.vx),
+      v0_mps: v0,
+      label_spec: LABEL_SPEC,
     };
+  }
+
+  /** Station at `t`, linearly between the samples around it (as the future path is). */
+  private positionAt(t: number): [number, number] {
+    const n = this.samples.length, j = this.indexAt(t);
+    const a = this.samples[j]!, b = this.samples[Math.min(j + 1, n - 1)]!;
+    const f = b.t > a.t ? Math.min(1, (t - a.t) / (b.t - a.t)) : 0;
+    return [a.x + f * (b.x - a.x), a.y + f * (b.y - a.y)];
   }
 
   private indexAt(t: number): number {

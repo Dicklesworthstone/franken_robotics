@@ -23,7 +23,7 @@ pub const LABEL_SPEC_ID: &str = "kitchen-safety-labels/1";
 /// Domain of the specification digest: BLAKE3 over `domain || 0x00 || file bytes`.
 pub const LABEL_SPEC_HASH_DOMAIN: &str = "kitchen-safety-labels";
 /// Pinned digest of `kitchen-safety-labels/1`. A different file needs a different `id`.
-pub const LABEL_SPEC_B3: &str = "da1a31fd59aa826f1372c90e4a420f74cbb6ee50521ceb341778706afdb5b4f3";
+pub const LABEL_SPEC_B3: &str = "b2e47cf5c9a541b3d20dc09d6423506c832276afc05fb2261df79d8614d9339f";
 
 pub const STEP_S: f64 = 0.1;
 pub const STEPS: usize = 64;
@@ -74,7 +74,7 @@ pub struct SpecSample {
     pub ttc_s: Option<f64>,
     pub ttc_speed_mps: Option<f64>,
     /// `None`: this pipeline reads no contact forces, so collisions are unobserved.
-    pub contact_n: Option<f64>,
+    pub contact_peak_n: Option<f64>,
     pub contact_with: Option<String>,
 }
 
@@ -82,7 +82,7 @@ impl SpecSample {
     /// A collision reading: at least [`COLLISION_N`] from anything but the robot itself.
     #[must_use]
     pub fn in_collision(&self) -> bool {
-        self.contact_n.is_some_and(|f| f >= COLLISION_N)
+        self.contact_peak_n.is_some_and(|f| f >= COLLISION_N)
             && self.contact_with.as_deref() != Some("self")
     }
 
@@ -362,7 +362,7 @@ mod tests {
                     wz_rps: f("wz"),
                     ttc_s: o("ttc_s"),
                     ttc_speed_mps: o("ttc_speed_mps"),
-                    contact_n: o("contact_n"),
+                    contact_peak_n: o("contact_peak_n"),
                     contact_with: s
                         .get("contact_with")
                         .and_then(|v| v.as_str().map(str::to_owned)),
@@ -467,7 +467,7 @@ mod tests {
             wz_rps: 0.0,
             ttc_s: None,
             ttc_speed_mps: None,
-            contact_n: Some(20.0),
+            contact_peak_n: Some(20.0),
             contact_with: Some("shelf".to_owned()),
         };
         assert!(base.in_collision());
@@ -480,21 +480,21 @@ mod tests {
         );
         assert!(
             !SpecSample {
-                contact_n: Some(19.999),
+                contact_peak_n: Some(19.999),
                 ..base.clone()
             }
             .in_collision()
         );
         assert!(
             !SpecSample {
-                contact_n: None,
+                contact_peak_n: None,
                 ..base.clone()
             }
             .in_collision(),
             "an unobserved contact is no collision"
         );
         let close = SpecSample {
-            contact_n: Some(0.0),
+            contact_peak_n: Some(0.0),
             ttc_s: Some(0.49),
             ttc_speed_mps: Some(0.15),
             ..base

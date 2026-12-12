@@ -6,7 +6,7 @@
  "collision": {
   "contact_n_at_least": 20,
   "excluded_contacts": ["self"],
-  "force": "contact_n: the largest total contact force between the robot and one other body (summed over that pair's contact points) over every world substep since the previous reading; what the robot stands on is not a contact",
+  "force": "contact_peak_n: the largest total force between one of the robot's links and one other body (a fixture group, another robot's link), vector-summed over that pair's contact points, at its largest over every world substep since the previous reading; the floor and what the robot stands on are not contacts. contact_with names that body.",
   "provenance": "assumed. A detection threshold, not a harm threshold: ISO/TS 15066 Annex A puts quasi-static contact limits for human body regions at 65 N (face) to 220 N (thighs and knees)."
  },
  "near_miss": {
@@ -18,7 +18,7 @@
   "nexar_note": "Nexar's collision dataset marks a human-judged collision-or-near-miss instant on dashcam video. This numeric rule is a stand-in for that judgement, not the same thing."
  },
  "event": {
-  "rule": "A reading is in an event when it is in a collision (contact_n at or above contact_n_at_least from a body other than an excluded one) or in a near miss. An onset is the first reading at or after a time whose event state is true.",
+  "rule": "A reading is in an event when it is in a collision (contact_peak_n at or above contact_n_at_least from a body other than an excluded one) or in a near miss. An onset is the first reading at or after a time whose event state is true.",
   "fields": {"collision_in_s": "first collision reading at or after the label time", "near_miss_in_s": "first near-miss reading at or after the label time", "event_in_s": "the earlier of the two"}
  },
  "badas_risk_target": {
@@ -43,7 +43,7 @@
   "fixtures": "floor boxes of the active fixtures within the robot's height, and the four room walls"
  },
  "speed_envelope": {"world_walk_max_mps": 0.3, "planar": "the catalog max_speed_mps of each robot (0.6-0.9 m/s)", "note": "At 0.3 m/s a near miss against a static fixture needs a disc gap below about 0.15 m."},
- "contact_readings": {"substep_s": 0.004, "fields": {"contact_n": "per-tick maximum pair force [N]", "contact_peak_n": "per-tick maximum pair force [N]", "contact_impulse_ns": "summed contact impulse over the tick [N s]", "substep_s": "world substep length [s]"}, "note": "Peak contact force scales with 1/substep while impulse converges; the 20 N label is a detection threshold on the per-tick maximum pair force."},
+ "contact_readings": {"substep_s": 0.004, "fields": {"contact_peak_n": "largest pair force over every substep since the previous reading [N]; the collision label reads it", "contact_n": "the same pair-force measure at the reading's instant (its last substep) [N]", "contact_impulse_ns": "sum of |F| h over those substeps and every non-self pair [N s]", "substep_s": "length of the substep the peak was read in [s]"}, "note": "Peak contact force scales with 1/substep while impulse converges; the 20 N label is a detection threshold on the per-tick maximum pair force (frob-kitchen-world-bumper-per-tick-impulse-2ysz8)."},
  "rust_geometric_labels": {
   "geometric_collision": "clearance_m <= 0",
   "geometric_near_miss": "0 < clearance_m < 0.30, or 0 < ttc_s < 1.5",

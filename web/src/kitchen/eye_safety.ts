@@ -1,7 +1,7 @@
 import {ARCHETYPE_CATALOG} from './frankensim_physics';
 import type {FleetPacket} from './lie_fleet';
 import type {StaffFrame} from './kitchen_staff';
-import {BADAS_STEPS, BADAS_STEP_S, SafetyTrack, sampleFromWorld, type FloorBox, type FloorDisc, type SafetyLabel, type SafetySample} from './safety_labels';
+import {BADAS_STEPS, BADAS_STEP_S, BADAS_WINDOW_S, SafetyTrack, sampleFromWorld, type FloorBox, type FloorDisc, type SafetyLabel, type SafetySample} from './safety_labels';
 import {FRAME_PERIOD_S, OPTICAL_STEP_S} from './weighted_camera';
 import {WORLD_SUBSTEP_S, type WorldFleet, type WorldRobotReading} from './world_fleet';
 import {WORLD_CLOCK, worldElapsed} from './world_clock';
@@ -61,7 +61,8 @@ export class EyeSafetyHistory<F extends Exposure> {
         capture_time_s: frame.capture_time_s, exposure_tick: frame.exposure_tick, world_build: build,
         through_tick: tick, through_s: cameraS, through_world_s: sample.t, reading_dt_s: worldDt!});
     }
-    this.track.discardBefore(this.pending[0]?.worldS ?? sample.t);
+    // Keep BADAS's window and the 0.1 s before it for the oldest exposure still waiting (its risk target and v0).
+    this.track.discardBefore((this.pending[0]?.worldS ?? sample.t) - BADAS_WINDOW_S - BADAS_STEP_S);
   }
 }
 

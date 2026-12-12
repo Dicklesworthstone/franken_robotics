@@ -12,6 +12,28 @@ function runner(...args: string[]) {
 /** The runner's output without the contact solver's wall-clock `ms`, the one value it prints that no run repeats. */
 const exact = (stdout: string) => stdout.replace(/,"ms":[0-9.e+-]+/g, "");
 
+test("a camera-clock shift emits whole JSON lines through a shared stdout and stderr pipe", () => {
+  // A real shell pipe matters here. The two independent streams from spawnSync do not exercise 2>&1.
+  const script = new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname;
+  const run = spawnSync("bash", ["-o", "pipefail", "-c", '"$@" 2>&1 | cat', "shift", process.execPath,
+    "--smol", script, "--menu", "minestrone", "--clock", "camera", "--seconds", "2", "--interval", "1", "--record"],
+    { encoding: "utf8", timeout: 60_000 });
+  expect(run.status, run.stderr + run.stdout.slice(-500)).toBe(0);
+  expect(run.stdout.endsWith("\n")).toBe(true);
+  const rows = run.stdout.trimEnd().split("\n").map((line, i) => {
+    try {
+      return JSON.parse(line);
+    } catch (cause) {
+      throw new Error(`Invalid shift record ${i + 1} (${line.length} characters)`, { cause });
+    }
+  });
+  expect(rows).toHaveLength(4);
+  expect(rows[0]).toMatchObject({ t: 1 / 32, jobs: [] });
+  expect(rows[1]).toMatchObject({ t: 1 + 1 / 32 });
+  expect(rows[2]).toMatchObject({ mode: "hybrid", menu: "minestrone", opening: "storage", mechanicsStepS: 1 / 32 });
+  expect(rows[3]).toMatchObject({ ticks: 64, wallS: expect.any(Number) });
+}, 90_000);
+
 test("world physics runs the shift deterministically, records it, and a reading delay changes it", () => {
   const args = ["--physics", "world", "--seconds", "6", "--interval", "3"];
   const a = runner(...args), b = runner(...args), late = runner(...args, "--read-delay", "2");

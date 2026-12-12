@@ -29,6 +29,15 @@ import { factorValue, labourMultiples, parseFactorFile, parsePins, resolveFactor
 import { setScenarioWalkSpeed } from "./kitchen/kitchen_staff";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
+// The shift can run for minutes without yielding. With stderr sharing the stdout pipe, Bun's
+// console.log can leave just the first 512 bytes of a long record. Finish writing before resuming
+// the solver or printing a diagnostic to the same pipe.
+function report(line: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    process.stdout.write(line + "\n", (error) => error ? reject(error) : resolve());
+  });
+}
+
 const { values } = parseArgs({
   options: {
     seconds: { type: "string" },
@@ -370,7 +379,7 @@ function recordTick(tick: number) {
   }));
   if (!recorder || !worldFleet) return;
   for (const fall of recorder.observe(tick, batch.elapsedS, packet.robots, (id) => batch.assignments.get(id)?.id ?? null, d)) {
-    console.log(JSON.stringify({ fall }));
+    process.stdout.write(JSON.stringify({ fall }) + "\n");
   }
   if (!fresh) return;
   const holders = new Map<string, string>(), staff = new Set(cell.acceptedStaff.map((f) => f.staff_id));
@@ -393,10 +402,13 @@ if (recording) {
   // A failed physical check ends the shift; report where, with everything recorded up to it.
   process.on("uncaughtException", (error) => {
     // After the final receipt, a failure is one of the end-of-shift checks.
-    console.log(JSON.stringify({ aborted: { tick: ticksRun, t: batch.elapsedS, finalChecks: shiftReported,
-      error: String((error as Error)?.message ?? error) }, ...shiftRecord() }));
-    console.error(error);
     process.exitCode = 1;
+    const receipt = JSON.stringify({ aborted: { tick: ticksRun, t: batch.elapsedS, finalChecks: shiftReported,
+      error: String((error as Error)?.message ?? error) }, ...shiftRecord() });
+    process.stdout.write(receipt + "\n", (writeError) => {
+      if (writeError) console.error(writeError);
+      console.error(error);
+    });
   });
 }
 for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
@@ -913,7 +925,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       panTrip.sealedHeatJ = Math.max(panTrip.sealedHeatJ, witness.side.steamHeatJ);
     }
     if (witness.elapsedS >= reportAt || witness.history.length > reportedJobs || witness.finished) {
-      console.log(
+      await report(
         JSON.stringify({
           t: witness.elapsedS,
           jobs: witness.completed,
@@ -983,7 +995,7 @@ if (values.complete && final.finished && hasPrepHandoff(values.mode) && values.o
   assert(Math.hypot(out.position[0] - exit.pos_m[0], out.position[1] - exit.pos_m[1]) <= .05);
 }
 const g1ValveDrawS = g1Fill && Number.isFinite(g1Fill.lastWetS) ? g1Fill.lastWetS - g1Fill.firstWetS : undefined;
-console.log(
+await report(
   JSON.stringify({
     mode: final.mode,
     opening: final.startAt,

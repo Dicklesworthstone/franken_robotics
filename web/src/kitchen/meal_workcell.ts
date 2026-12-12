@@ -113,6 +113,11 @@ interface Withdrawal {
 const drainboardSettleS = .45;
 // control.rs dock_off holds planted feet within 20 mm while an arm works.
 const sinkStanceToleranceM = .020;
+const walkInLeaves = {
+  cooler: "fx_walkin_cooler_14x16_cam_door",
+  freezer: "fx_walkin_freezer_10x14_cam_door",
+} as const;
+const walkIns = ["cooler", "freezer"] as const;
 interface SinkStance { height: number; stableS: number; recenter?: boolean }
 function observeSinkStance(previous: SinkStance | undefined, height: number, dt: number): SinkStance {
   const stableS = previous && Math.abs(height - previous.height) <= .005 * dt ? previous.stableS + dt : 0;
@@ -443,10 +448,8 @@ export class MealWorkcell {
           if (solids.length) out.push({id, footprint: solidsFootprint(solids.map(s => ({shape: s.solid, pose: null})))});
         }
         const doors = this.contacts.applianceDoors();
-        for (const [key, id] of [
-          ["cooler", "fx_walkin_cooler_14x16_cam_door"],
-          ["freezer", "fx_walkin_freezer_10x14_cam_door"],
-        ] as const) {
+        for (const key of walkIns) {
+          const id = walkInLeaves[key];
           if ((doors[key] ?? 0) <= 0.1) continue;
           const pose = this.contacts.world.committedPose(id);
           const solids = pose ? this.contacts.world.agentSolids(id) : [];
@@ -753,14 +756,25 @@ export class MealWorkcell {
       side_grip: sideGrip,
     };
   }
-  /** Dispatch knows the shared crew poses and parking spaces. Leave other bodies room to finish their steps. */
+  /** Only the hinge side needs a square turn outside the swinging leaf.
+   * The pivot stays fixed even while the door is still closed at dispatch. */
+  private walkInCorner(key: keyof typeof walkInLeaves, from: FloorPoint, entry: FloorPoint, yaw: number): FloorPoint | undefined {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const dx = from[0] - entry[0], dy = from[1] - entry[1];
+    const across = dx * s - dy * c;
+    if (dx * c + dy * s <= .15 || Math.abs(across) < .25) return;
+    const hinge = this.options.scene.getObjectByName(walkInLeaves[key])?.getWorldPosition(new Vector3());
+    // The floor's second coordinate is minus renderer Z. Compare the
+    // signed offsets from the same approach line, even after a crew detour.
+    if (hinge && across * ((hinge.x - entry[0]) * s + (hinge.z + entry[1]) * c) < 0) return;
+    const corner: FloorPoint = [entry[0] + across * s, entry[1] - across * c];
+    if (this.walkMap.clear(from, corner) && this.walkMap.clear(corner, entry)) return corner;
+  }
   private openWalkInDoors(): KitchenAabb[] {
     const out: KitchenAabb[] = [];
     const doors = this.contacts.applianceDoors();
-    for (const [key, id] of [
-      ["cooler", "fx_walkin_cooler_14x16_cam_door"],
-      ["freezer", "fx_walkin_freezer_10x14_cam_door"],
-    ] as const) {
+    for (const key of walkIns) {
+      const id = walkInLeaves[key];
       if ((doors[key] ?? 0) <= 0.1) continue;
       const leaf = this.options.scene.getObjectByName(id);
       if (!leaf) continue;
@@ -790,6 +804,7 @@ export class MealWorkcell {
     const around = this.aislePath(from, to, narrow, wide, true, true);
     return around.length ? around : route;
   }
+  /** Dispatch knows the shared crew poses and parking spaces. Leave other bodies room to finish their steps. */
   private routeAroundCrew(worker: MealWorker, route: FloorPoint[], detourToGoal = false) {
     const blocks: KitchenAabb[] = [];
     const add = (id: string, x: number, y: number, dx: number, dy: number) => {
@@ -2264,14 +2279,14 @@ export class MealWorkcell {
     const passTurn = loadedPass ? this.passAisles?.backFromRack(point) : undefined;
     let turnPoint: FloorPoint | undefined;
     let coldEntry: FloorPoint | undefined;
-    const coldStation = assignment?.station === "cooler" || assignment?.station === "freezer";
+    const coldStation = assignment?.station === "cooler" || assignment?.station === "freezer" ? assignment.station : undefined;
     const coldOffAxis = coldStation && yaw !== undefined &&
       Math.abs((worker.position[0] - point[0]) * Math.sin(yaw) - (worker.position[1] - point[1]) * Math.cos(yaw)) >= 0.25;
     if (
       !passStep && !(boardKnife && cook && this.staffAprons.has(worker.id)) && assignment && yaw !== undefined &&
       (turnAtApron || coldOffAxis || Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) > 0.90)
     ) {
-      const cold = coldStation;
+      const cold = coldStation !== undefined;
       // The open walk-in leaf projects more than a metre into the aisle. Line up any
       // approaching stride with the doorway while the leading edge is still beyond the leaf.
       const apron = cold ? 1.65 : 0.65;
@@ -2293,9 +2308,8 @@ export class MealWorkcell {
       if (robot) turnPoint = robotDockApron(entry, point, yaw, ARCHETYPE_CATALOG[robot.archetype_id]!, this.walkMap);
       if (cold && !turnPoint && this.walkMap.clear(entry, point)) coldEntry = entry;
       if (!inColdDoorway && !turnPoint && this.walkMap.clear(entry, point)) {
-        const align: FloorPoint | undefined = cold && behind < apron - 0.15 && Math.abs(fromSide) >= 0.25
-          ? [entry[0], worker.position[1]] : undefined;
-        const toEntry = align && this.walkMap.clear(worker.position, align) && this.walkMap.clear(align, entry)
+        const align = coldStation && this.walkInCorner(coldStation, worker.position, entry, yaw);
+        const toEntry = align
           ? [align, entry]
           : cold ? this.pathClearOfWalkInDoors(worker.position, entry, worker)
           : this.path(worker.position, entry, worker);
@@ -2389,10 +2403,10 @@ export class MealWorkcell {
           : Infinity;
         const detourInColdDoorway = detourBehind > 0 && detourAcross < 0.25 &&
           this.walkMap.clear(detourEnd, point);
-        const detourAlign: FloorPoint | undefined = coldEntry && !detourInColdDoorway &&
-          detourBehind < 1.50 && detourAcross >= 0.25 ? [coldEntry[0], detourEnd[1]] : undefined;
+        const detourAlign = coldStation && coldEntry && !detourInColdDoorway && yaw !== undefined
+          ? this.walkInCorner(coldStation, detourEnd, coldEntry, yaw) : undefined;
         const approachCold = coldEntry && !detourInColdDoorway
-          ? (detourAlign && this.walkMap.clear(detourEnd, detourAlign) && this.walkMap.clear(detourAlign, coldEntry)
+          ? (detourAlign
             ? [detourAlign, coldEntry]
             : this.pathClearOfWalkInDoors(detourEnd, coldEntry, worker))
           : undefined;

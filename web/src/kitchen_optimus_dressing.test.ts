@@ -424,6 +424,26 @@ test("exhausted unilateral compliant pad travel on side-dressing fails closed an
 }, 240_000);
 
 for (const hz of [30, 32]) {
+  test(`Optimus approaches the cooler apron directly from the latch side at ${hz} Hz`, async () => {
+    const {cell, controller, id} = await setupDressingAssay({withCrew: true});
+    try {
+      cell.start("hybrid", "minestrone", "storage");
+      const robot = controller.robots.find(r => r.id === id)!;
+      cell.beforeStep(1 / hz, controller.snapshot());
+      expect(robot.goal_waypoint).toBe("Collect chilled vegetables");
+      const path = robot.active_path;
+      // From the staging bay the open leaf is on the far side of the dock.
+      // A spurious sideways waypoint changes the loaded stance at the sink.
+      expect(path).toHaveLength(2);
+      const [apron, dock] = path;
+      expect(robot.pose.t[1]).toBeGreaterThan(dock![1]);
+      expect(apron![1]).toBeCloseTo(dock![1], 5);
+      expect(apron![0] - dock![0]).toBeCloseTo(1.65, 5);
+    } finally {
+      cell.dispose();
+    }
+  });
+
   test(`Optimus approaching the open walk-in cooler from the south clears the 110-deg door leaf at ${hz} Hz`, async () => {
     const { b, cell, controller, props, cadFleet, contacts, id } = await setupDressingAssay({ withCrew: false });
     // Restore side-lemons to the cooler shelf and start Optimus southeast of the swinging cooler leaf

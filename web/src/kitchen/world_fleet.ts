@@ -30,7 +30,10 @@ export const WORLD_SUBSTEP_S = 0.004;
 /** Standing settle after a robot is placed and given its controller [s]. */
 export const WORLD_SETTLE_S = 0.5;
 const GRAVITY = 9.80665;
-/** Dry quarry tile against shoe rubber, as the planar mechanics use (`frankensim_physics.DRY_FLOOR_MU`). */
+/** Dry quarry tile against shoe rubber, as the planar mechanics use (`frankensim_physics.DRY_FLOOR_MU`, where the
+ * sources are). Chang et al. 2004 (Applied Ergonomics 35:401-408) measured fast-food quarry tile with a slipmeter at
+ * 0.90-0.91 in dry areas and 0.71-0.79 in greasy ones, so 0.78 is a greasy-area reading. A slipmeter's Neolite pad is
+ * not a robot's sole. */
 const FLOOR_MU = 0.78;
 /** Stainless and laminate fixtures against shoes, shells and grippers. */
 const FIXTURE_MU = 0.5;

@@ -389,7 +389,9 @@ export class FpvWorldModel {
     this.latentHistory.push(Number(latentDelta.toFixed(4)));
     if (this.latentHistory.length > 24) this.latentHistory.shift();
 
-    // Evaluate 6 BADAS (a, kappa) counterfactual modes using closed-form stopping & KA-266 friction check
+    // Evaluate 6 BADAS (a, kappa) counterfactual modes with closed-form stopping. `ka266Lawful` combines two checks:
+    // the steering limit from KA-266, the plan's Ackermann known answer (turning radius L / tan δ, so
+    // |κ| <= tan δ_max / L), and a separate friction-circle check, |(a, v²κ)| <= μ g. KA-266 is not a friction check.
     const rawArcs: Array<{
       accel: number;
       kappa: number;

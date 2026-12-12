@@ -8,9 +8,19 @@ use frob_lie::{
 };
 
 pub const STANDARD_GRAVITY_MPS2: f64 = 9.80665;
+// Floor friction provenance (values unchanged; the web copy in web/src/kitchen/frankensim_physics.ts carries the same
+// notes). Chang WR, Li KW, Huang YH, Filiaggi A, Courtney TK, Applied Ergonomics 35 (2004) 401-408
+// (https://stacks.cdc.gov/view/cdc/217035): Brungraber Mark II slipmeters with Neolite pads on quarry tile in 10
+// fast-food kitchens; mean COF 0.90-0.91 in dry areas, 0.71-0.79 in greasy areas, 0.28 (SD 0.21) at the wet sink.
+// Verma SK et al., Occup Environ Med 68 (2011) 279-285 (doi:10.1136/oem.2010.056218): slipping fell 21% (95% CI 5-34%)
+// per +0.1 of mean kitchen COF. A slipmeter COF is not tire or robot-sole friction.
+/// Quarry tile; within Chang 2004's greasy-area range (0.71-0.79), below its dry-area means.
 pub const DRY_QUARRY_MU: f64 = 0.78;
+/// Below every greasy-area mean in Chang 2004 (lowest 0.71); supported only as a sink or water-wet value.
 pub const GREASE_CORE_MU: f64 = 0.14;
+/// Within one SD of Chang 2004's wet sink mean (0.28, SD 0.21).
 pub const DISH_WET_MU: f64 = 0.24;
+/// Assumed: no field measurement of frosted walk-in thresholds behind it.
 pub const FREEZER_FROST_MU: f64 = 0.32;
 
 #[derive(Clone, Copy, Debug, Default)]

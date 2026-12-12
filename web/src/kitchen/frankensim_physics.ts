@@ -17,7 +17,22 @@ import { QUAD_ARM } from '../figures/quad-arm';
 import { solid } from '../figures/three-kit';
 
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
+// Floor friction provenance. The values below are unchanged; the field data they can be read against:
+// - Chang WR, Li KW, Huang YH, Filiaggi A, Courtney TK. Assessing floor slipperiness in fast-food restaurants in
+//   Taiwan using objective and subjective measures. Applied Ergonomics 35 (2004) 401-408,
+//   https://stacks.cdc.gov/view/cdc/217035. Two Brungraber Mark II slipmeters with Neolite pads, on the quarry tile of
+//   seven areas in 10 fast-food kitchens. Mean COF by area: dry areas (beverage, walk-through, front counter)
+//   0.91/0.90/0.90; greasy areas measured as found (fryer, oven, back vat) 0.79/0.72/0.71; the sink 0.28 (SD 0.21),
+//   measured wet with water added.
+// - Verma SK, Chang WR, Courtney TK, et al. A prospective study of floor surface, shoes, floor cleaning and slipping in
+//   US limited-service restaurant workers. Occup Environ Med 68 (2011) 279-285, doi:10.1136/oem.2010.056218. The rate
+//   of slipping fell 21% (95% CI 5-34%) for each 0.1 increase in a restaurant's mean kitchen COF.
+// A slipmeter COF is a standardized reading with a Neolite test pad. It is not the friction of a robot's sole (or a
+// tire) on this floor, so these numbers bound the floor and do not calibrate the contact.
+/** Quarry tile under shoes. 0.78 lies in Chang 2004's greasy-area range (0.71-0.79), below its dry-area means. */
 export const DRY_FLOOR_MU = 0.78;
+/** The grease-spill core. 0.14 is below every greasy-area mean in Chang 2004 (lowest 0.71); the data support it
+ * only as a sink or water-wet value (sink 0.28, SD 0.21). */
 export const WET_FLOOR_MU = 0.14;
 const FLOOR_COULOMB_V_REG_MPS = 0.015;
 const BUMPER_STIFFNESS_N_M = 2800.0;
@@ -56,7 +71,9 @@ function aabbSignedDist2D(x: number, y: number, minX: number, minY: number, maxX
   return -Math.min(x - minX, maxX - x, y - minY, maxY - y);
 }
 
-/** Match `apps/kitchen_wasm/src/vehicle_dyn.rs` surface_friction_at(x, y, wet_floor). */
+/** Match `apps/kitchen_wasm/src/vehicle_dyn.rs` surface_friction_at(x, y, wet_floor). Provenance is at DRY_FLOOR_MU:
+ * the dish-pit apron's 0.24 is within one SD of Chang 2004's wet sink mean (0.28, SD 0.21); the freezer-frost 0.32
+ * has no field measurement behind it and is assumed. */
 export function surfaceFrictionAt(x: number, y: number, wetFloor: boolean, spillCenter?: readonly [number, number]): number {
   let mu = DRY_FLOOR_MU;
   const dFrost = aabbSignedDist2D(x, y, 4.1, 5.2, 4.75, 8.2);

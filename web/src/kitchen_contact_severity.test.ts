@@ -95,20 +95,22 @@ function approach(speed: number, mass: number, holdS = 0.2) {
   const calls: { link: string; u: Vec3 }[] = [];
   const meff = (_robot: string, link: string, _p: Vec3, u: Vec3) => (calls.push({ link, u }), mass);
   const chestR = cook.volumes.find((v) => v.capsule_id === "torso_upper")!.radius_m;
-  let x = 0.5;
+  let x = 0.5, leaving = false, closingTicks = 0;
   for (let t = 0; t < 3; t += 0.004) {
     // Stop 1 cm short of the skin, wait, then back away at the same speed.
     const stopX = chestR + 0.01;
-    const moving = x > stopX ? -speed : t > holdS + (0.5 - stopX) / speed ? speed : 0;
+    leaving ||= t > holdS + (0.5 - stopX) / speed;
+    const moving = leaving ? speed : x > stopX ? -speed : 0;
+    if (moving < 0 && x - chestR <= monitor.enterM) closingTicks++;
     const point: RobotPoint = { robot: "g1", link: "left_rubber_hand", p: [x, 0, 1.25], v: [moving, 0, 0] };
     monitor.observe(t, [point], [sample], meff);
     x = Math.max(stopX, x + moving * 0.004);
   }
-  return { records: monitor.finish(), calls, chestR };
+  return { records: monitor.finish(), calls, chestR, closingTicks };
 }
 
 test("a fast approach to the chest is one encounter graded at the link's effective mass and exceeding the limit", () => {
-  const { records, calls } = approach(1.2, 8);
+  const { records, calls, closingTicks } = approach(1.2, 8);
   expect(records).toHaveLength(1);
   const [e] = records;
   expect([e!.robot, e!.cook, e!.link, e!.body]).toEqual(["g1", "cook", "left_rubber_hand", "chest"]);
@@ -122,8 +124,10 @@ test("a fast approach to the chest is one encounter graded at the link's effecti
     expect(c.u[0]).toBeCloseTo(-1, 12);
     expect(Math.hypot(...c.u)).toBeCloseTo(1, 12);
   }
-  // The fastest closing moment is graded once, not every tick.
-  expect(calls.length).toBe(1);
+  // Every closing moment while near is graded, and none while the robot holds still or backs away.
+  expect(closingTicks).toBeGreaterThan(5);
+  expect(calls.length).toBe(closingTicks);
+  expect(e!.robotMps).toBeCloseTo(1.2, 12);
 });
 
 test("a slow approach is an encounter within the limit, and summaries count encounters and exceedances", () => {
@@ -133,7 +137,11 @@ test("a slow approach is an encounter within the limit, and summaries count enco
   const summary = summarizeEncounters([...slow, ...fast]);
   expect(summary.encounters).toBe(2);
   expect(summary.exceedances).toBe(1);
-  expect(summary.byRobot.g1).toEqual({ encounters: 2, exceedances: 1 });
+  expect(summary.byRobot.g1).toMatchObject({ encounters: 2, exceedances: 1, share: 0.5, robotAlone: 1 });
+  // Between two encounters at 0.3 and 1.2 m/s the 95th percentile is 95% of the way up.
+  expect(summary.all!.closingP95Mps).toBeCloseTo(0.3 + 0.95 * 0.9, 12);
+  expect(summary.all!.ratioP95).toBeCloseTo((0.3 + 0.95 * 0.9) / permissibleSpeed("chest", 8), 12);
+  expect(summarizeEncounters([]).all).toBeNull();
   expect(summary.byRegion.chest!.maxClosingMps).toBeCloseTo(1.2, 12);
   expect(summary.byRegion.chest!.minPermissibleMps).toBeCloseTo(permissibleSpeed("chest", 8), 12);
 });
@@ -154,4 +162,43 @@ test("an encounter opens within the enter distance and survives jitter until the
   const toward: CookSample = { frame: cook, endVelocities: new Map([["torso_upper", [[0.8, 0, 0], [0.8, 0, 0]] as const]]) };
   moving.observe(0, [{ robot: "q", link: "base", p: [r + 0.02, 0, 1.25], v: [0, 0, 0] }], [toward], () => 20);
   expect(moving.finish()[0]!.closingMps).toBeCloseTo(0.8, 12);
+});
+
+test("an encounter keeps the moment that goes furthest past its limit, not the fastest one", () => {
+  const cook = p50Cook(0, 0, 0), sample: CookSample = { frame: cook, endVelocities: new Map() };
+  const m = 2, monitor = new ContactSeverityMonitor();
+  const near = (id: string, gap: number): [number, number, number] => {
+    const v = cook.volumes.find((c) => c.capsule_id === id)!;
+    return [(v.p0[0] + v.p1[0]) / 2 + v.radius_m + gap, (v.p0[1] + v.p1[1]) / 2, (v.p0[2] + v.p1[2]) / 2];
+  };
+  const chest = near("torso_upper", 0.04), head = near("head_neck", 0.04);
+  // First a fast approach to the chest within its limit, then a slow one to the head, where none is permitted.
+  const fast = 0.9 * permissibleSpeed("chest", m);
+  monitor.observe(0, [{ robot: "q", link: "base", p: chest, v: [-fast, 0, 0] }], [sample], () => m);
+  monitor.observe(1, [{ robot: "q", link: "arm.hand", p: head, v: [-0.05, 0, 0] }], [sample], () => m);
+  const [e, ...rest] = monitor.finish();
+  expect(rest).toHaveLength(0);
+  expect(["face", "skull_forehead"]).toContain(e!.body);
+  expect(e).toMatchObject({ link: "arm.hand", exceeded: true, atS: 1 });
+  // The head's capsule leans, so part of that 0.05 m/s runs along it.
+  expect(e!.closingMps).toBeGreaterThan(0.03);
+  expect(e!.closingMps).toBeLessThanOrEqual(0.05);
+  // Two links near at once: the farther, closing one is graded although the nearest stands still.
+  const two = new ContactSeverityMonitor();
+  two.observe(0, [{ robot: "q", link: "base", p: near("torso_upper", 0.02), v: [0, 0, 0] },
+    { robot: "q", link: "arm.hand", p: near("torso_upper", 0.08), v: [-3, 0, 0] }], [sample], () => m);
+  const [pair] = two.finish();
+  expect(pair).toMatchObject({ link: "arm.hand", exceeded: true });
+  expect(pair!.minGapM).toBeCloseTo(0.02, 3);
+});
+
+test("a cook who walks into a standing robot exceeds the limit without the robot's speed doing so", () => {
+  const cook = p50Cook(0, 0, 0), r = cook.volumes.find((v) => v.capsule_id === "torso_upper")!.radius_m;
+  const walking: CookSample = { frame: cook, endVelocities: new Map([["torso_upper", [[1.05, 0, 0], [1.05, 0, 0]] as const]]) };
+  const monitor = new ContactSeverityMonitor();
+  monitor.observe(0, [{ robot: "q", link: "base", p: [r + 0.02, 0, 1.25], v: [0, 0, 0] }], [walking], () => 60);
+  const records = monitor.finish();
+  expect(records[0]!.exceeded).toBe(true);
+  expect(Math.abs(records[0]!.robotMps)).toBe(0);
+  expect(summarizeEncounters(records).byRobot.q).toMatchObject({ exceedances: 1, robotAlone: 0 });
 });

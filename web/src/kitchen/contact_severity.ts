@@ -137,12 +137,16 @@ export interface Encounter {
   endS: number;
   /** The smallest robot-to-skin gap during the encounter [m] (negative: overlapping). */
   minGapM: number;
-  /** The moment of the fastest closing speed while near. */
+  /** The graded moment: the one whose closing speed goes furthest past what its body region and link permit. */
   atS: number;
+  /** The gap between that robot point and the cook at that moment [m]. */
+  gapM: number;
   link: string;
   body: BodyRegion;
   /** The relative speed along the approach, positive when closing [m/s]. */
   closingMps: number;
+  /** The robot point's own share of it: its speed toward the cook [m/s]. The rest is the cook's. */
+  robotMps: number;
   effectiveMassKg: number;
   permissibleMps: number;
   exceeded: boolean;
@@ -157,9 +161,11 @@ interface Open {
 
 /**
  * Near-contact encounters between robots and cooks. An encounter opens when a robot collider point comes within
- * `enterM` of a cook's capsule surface, and closes once every point is beyond `exitM`. For each encounter it keeps the
- * moment of the fastest closing speed, and grades that moment with the ISO/TS 15066 transient model at the robot
- * link's effective mass along the approach.
+ * `enterM` of a cook's capsule surface, and closes once every point is beyond `exitM`. While it is open, every point
+ * within `exitM` that closes on the cook is graded with the ISO/TS 15066 transient model at its link's effective mass
+ * along the approach, and the encounter keeps the moment that goes furthest past its permissible speed. The fastest
+ * moment alone is not enough: a slower approach to the face or by a heavier link can exceed where a faster one to the
+ * thigh does not.
  */
 export class ContactSeverityMonitor {
   private open = new Map<string, Open>();
@@ -171,37 +177,51 @@ export class ContactSeverityMonitor {
   observe(t: number, points: readonly RobotPoint[], cooks: readonly CookSample[], effectiveMass: EffectiveMass) {
     const robots = new Map<string, RobotPoint[]>();
     for (const p of points) (robots.get(p.robot) ?? robots.set(p.robot, []).get(p.robot)!).push(p);
-    for (const [robot, pts] of robots) for (const cook of cooks) {
-      const key = `${robot}\u0000${cook.frame.staff_id}`;
-      let gap = Infinity, closest: { rp: RobotPoint; skin: Vec3; vc: Vec3; n: Vec3 } | null = null;
-      for (const rp of pts) for (const vol of cook.frame.volumes) {
+    for (const [robot, pts] of robots) for (const cook of cooks) this.observePair(t, robot, pts, cook, effectiveMass);
+  }
+
+  /** One moment of one robot and one cook. Give it every tick the pair is followed: with no point near, an open
+   * encounter closes. */
+  observePair(t: number, robot: string, pts: readonly RobotPoint[], cook: CookSample, effectiveMass: EffectiveMass) {
+    const key = `${robot}\u0000${cook.frame.staff_id}`;
+    const near: { rp: RobotPoint; skin: Vec3; vc: Vec3; n: Vec3; gap: number }[] = [];
+    let gap = Infinity;
+    for (const rp of pts) {
+      let best = Infinity, at: (typeof near)[number] | null = null;
+      for (const vol of cook.frame.volumes) {
         const s = nearestOnSegment(rp.p, vol.p0, vol.p1), axis = lerp(vol.p0, vol.p1, s);
         const toCook = sub(axis, rp.p), d = Math.hypot(...toCook), g = d - vol.radius_m;
-        if (g >= gap || d === 0) continue;
+        if (g >= best || d === 0) continue;
         const n: Vec3 = [toCook[0] / d, toCook[1] / d, toCook[2] / d];
         const [v0, v1] = cook.endVelocities.get(vol.capsule_id) ?? [STILL, STILL];
-        gap = g;
+        best = g;
         // The skin point faces the robot: the capsule's axis point moved back along the approach by its radius.
-        closest = { rp, skin: [axis[0] - n[0] * vol.radius_m, axis[1] - n[1] * vol.radius_m,
-          axis[2] - n[2] * vol.radius_m], vc: lerp(v0, v1, s), n };
+        at = { rp, skin: [axis[0] - n[0] * vol.radius_m, axis[1] - n[1] * vol.radius_m,
+          axis[2] - n[2] * vol.radius_m], vc: lerp(v0, v1, s), n, gap: g };
       }
-      const open = this.open.get(key);
-      if (!closest || gap > (open ? this.exitM : this.enterM)) {
-        if (open) this.close(robot, cook.frame.staff_id, open);
-        continue;
-      }
-      const o = open ?? { startS: t, endS: t, minGapM: gap, worst: null };
-      this.open.set(key, o);
-      o.endS = t;
-      o.minGapM = Math.min(o.minGapM, gap);
-      const { rp, skin, vc, n } = closest;
-      const closing = dot(sub(rp.v, vc), n);
-      if (o.worst && closing <= o.worst.closingMps) continue;
+      if (at && best <= this.exitM) near.push(at);
+      gap = Math.min(gap, best);
+    }
+    const open = this.open.get(key);
+    if (!near.length || gap > (open ? this.exitM : this.enterM)) {
+      if (open) this.close(robot, cook.frame.staff_id, open);
+      return;
+    }
+    const o = open ?? { startS: t, endS: t, minGapM: gap, worst: null };
+    this.open.set(key, o);
+    o.endS = t;
+    o.minGapM = Math.min(o.minGapM, gap);
+    for (const { rp, skin, vc, n, gap: gapM } of near) {
+      const robotMps = dot(rp.v, n), closing = robotMps - dot(vc, n);
+      // A parting point exceeds nothing. Keep one only until a closing moment comes.
+      if (closing <= 0 && o.worst && (o.worst.closingMps > 0 || closing <= o.worst.closingMps)) continue;
       const body = bodyRegionAt(cook.frame, skin);
       const m = effectiveMass(robot, rp.link, rp.p, n);
       const vmax = permissibleSpeed(body, m);
-      o.worst = { atS: t, link: rp.link, body, closingMps: closing, effectiveMassKg: m, permissibleMps: vmax,
-        exceeded: closing > vmax };
+      if (o.worst && (closing <= 0 || o.worst.closingMps > 0) &&
+          closing - vmax <= o.worst.closingMps - o.worst.permissibleMps) continue;
+      o.worst = { atS: t, gapM, link: rp.link, body, closingMps: closing, robotMps, effectiveMassKg: m,
+        permissibleMps: vmax, exceeded: closing > vmax };
     }
   }
 
@@ -220,21 +240,55 @@ export class ContactSeverityMonitor {
   }
 }
 
-/** Per-run summary: encounter and exceedance counts per robot, and per region the speeds met and permitted. */
+/** The `q` quantile of a sample by linear interpolation between order statistics; null for an empty sample. */
+function quantile(values: readonly number[], q: number): number | null {
+  if (!values.length) return null;
+  const v = [...values].sort((a, b) => a - b), k = q * (v.length - 1), i = Math.floor(k);
+  return v[i]! + (k - i) * ((v[i + 1] ?? v[i]!) - v[i]!);
+}
+
+export interface SeverityGroup {
+  encounters: number;
+  exceedances: number;
+  /** Share of the encounters that exceed their permissible speed. */
+  share: number;
+  /** Encounters that would exceed on the robot's own speed, with the cook standing still. */
+  robotAlone: number;
+  /** 95th percentile over the encounters of the closing speed [m/s], the effective mass [kg], and the closing speed as
+   * a multiple of the permissible one (head and neck, where nothing is permitted, are left out of the last). */
+  closingP95Mps: number;
+  massP95Kg: number;
+  ratioP95: number | null;
+  minGapM: number;
+}
+
+function group(list: readonly Encounter[]): SeverityGroup {
+  const exceedances = list.filter((e) => e.exceeded).length;
+  return {
+    encounters: list.length, exceedances, share: exceedances / list.length,
+    robotAlone: list.filter((e) => e.robotMps > e.permissibleMps).length,
+    closingP95Mps: quantile(list.map((e) => e.closingMps), .95)!, massP95Kg: quantile(list.map((e) => e.effectiveMassKg), .95)!,
+    ratioP95: quantile(list.filter((e) => e.permissibleMps > 0).map((e) => e.closingMps / e.permissibleMps), .95),
+    minGapM: Math.min(...list.map((e) => e.minGapM)),
+  };
+}
+
+/** Per-run summary: counts, share over the limit and 95th percentiles for all encounters and per robot, and per body
+ * region the speeds met and permitted. */
 export function summarizeEncounters(encounters: readonly Encounter[]) {
-  const byRobot: Record<string, { encounters: number; exceedances: number }> = {};
-  const byRegion: Partial<Record<BodyRegion, { encounters: number; maxClosingMps: number; minPermissibleMps: number;
-    maxPermissibleMps: number }>> = {};
+  const robots = new Map<string, Encounter[]>(), regions = new Map<BodyRegion, Encounter[]>();
   for (const e of encounters) {
-    const r = byRobot[e.robot] ??= { encounters: 0, exceedances: 0 };
-    r.encounters++;
-    if (e.exceeded) r.exceedances++;
-    const b = byRegion[e.body] ??= { encounters: 0, maxClosingMps: -Infinity, minPermissibleMps: Infinity,
-      maxPermissibleMps: -Infinity };
-    b.encounters++;
-    b.maxClosingMps = Math.max(b.maxClosingMps, e.closingMps);
-    b.minPermissibleMps = Math.min(b.minPermissibleMps, e.permissibleMps);
-    b.maxPermissibleMps = Math.max(b.maxPermissibleMps, e.permissibleMps);
+    (robots.get(e.robot) ?? robots.set(e.robot, []).get(e.robot)!).push(e);
+    (regions.get(e.body) ?? regions.set(e.body, []).get(e.body)!).push(e);
   }
-  return { encounters: encounters.length, exceedances: encounters.filter((e) => e.exceeded).length, byRobot, byRegion };
+  const byRegion: Partial<Record<BodyRegion, SeverityGroup & { maxClosingMps: number; minPermissibleMps: number;
+    maxPermissibleMps: number }>> = {};
+  for (const [body, list] of regions) {
+    const permitted = list.map((e) => e.permissibleMps);
+    byRegion[body] = { ...group(list), maxClosingMps: Math.max(...list.map((e) => e.closingMps)),
+      minPermissibleMps: Math.min(...permitted), maxPermissibleMps: Math.max(...permitted) };
+  }
+  return { encounters: encounters.length, exceedances: encounters.filter((e) => e.exceeded).length,
+    all: encounters.length ? group(encounters) : null,
+    byRobot: Object.fromEntries([...robots].map(([id, list]) => [id, group(list)])), byRegion };
 }

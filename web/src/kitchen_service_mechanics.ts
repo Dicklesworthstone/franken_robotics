@@ -32,6 +32,7 @@ import { bodyModels, committedBody, floorBoxes } from "./kitchen/posed_clearance
 import { appendFileSync } from "node:fs";
 import { factorValue, labourMultiples, parseFactorFile, parsePins, resolveFactors, scaleRobotSpeedCaps, startJitter } from "./kitchen/shift_factors";
 import { setScenarioWalkSpeed } from "./kitchen/kitchen_staff";
+import { SeverityCollector } from "./kitchen/severity_collector";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 // The shift can run for minutes without yielding. With stderr sharing the stdout pipe, Bun's
@@ -78,6 +79,10 @@ const { values } = parseArgs({
     // Write each robot's clearance and time to contact as its catalog disc and as its posed solids, at every camera
     // frame (8 Hz), to this JSONL file (`kitchen/posed_clearance.ts`, frob-kitchen-safety-capsule-clearance-gate-7n1w2).
     "body-models": { type: "string" },
+    // Grade every robot-cook near miss with the ISO/TS 15066 transient contact model (`kitchen/severity_collector.ts`).
+    severity: { type: "boolean", default: false },
+    // Who gives way when a cook and a robot meet: both, by the aisle rules, or always the robot.
+    "cook-policy": { type: "string", default: "yield" },
   },
 });
 const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interval = Number(values.interval);
@@ -85,6 +90,8 @@ assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && inter
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
 assert(values.physics === "planar" || values.physics === "world", "--physics is planar or world");
 assert(values["duty-log-dir"] !== "", "--duty-log-dir needs a directory");
+assert(values["cook-policy"] === "yield" || values["cook-policy"] === "keep-path", "--cook-policy is yield or keep-path");
+assert(!values.severity || values.physics === "world", "--severity needs world physics: the effective masses are the world's");
 const readTorques = values["torque-readback"] || values["duty-log-dir"] !== undefined;
 assert(!readTorques || values.physics === "world", "--torque-readback and --duty-log-dir require world physics");
 const floorZones = values["floor-zones"] === undefined ? [] : parseFloorZones(values["floor-zones"]);
@@ -187,7 +194,7 @@ const props = await MealProps.load(
 );
 const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
 const cell = new MealWorkcell(
-  { scene, controller, cadFleet, contacts, manifest },
+  { scene, controller, cadFleet, contacts, manifest, ...(values["cook-policy"] === "keep-path" && { cooksKeepPath: true }) },
   stations,
   rigs,
   lab,
@@ -378,6 +385,7 @@ const staffBalance = new Map<string, StaffBalanceAudit>();
 // every fall, the world's failures and how often bodies outside the world cut a world robot's motion short.
 const digest = recording ? new ShiftDigest() : undefined;
 const recorder = worldFleet ? new WorldShiftRecorder(worldFleet) : undefined;
+const severity = values.severity ? new SeverityCollector(contacts.world, (id, link, p, u) => worldFleet!.effectiveMass(id, link, p, u)) : undefined;
 const safety = new SafetyTally();
 /** A cook's floor footprint for the robots' clearance and time to contact [m]. */
 const STAFF_DISC_M = 0.25;
@@ -417,6 +425,8 @@ function recordTick(tick: number) {
     process.stdout.write(JSON.stringify({ fall }) + "\n");
   }
   if (!fresh) return;
+  severity?.observe(batch.elapsedS, dt, packet.robots.filter((r) => worldFleet!.has(r.id)).map((r) => ({ id: r.id, archetype: r.archetype_id })),
+    cell.acceptedStaff);
   const holders = new Map<string, string>(), staff = new Set(cell.acceptedStaff.map((f) => f.staff_id));
   for (const [id, a] of resolution.agents) for (const prop of Object.keys(a.carried)) holders.set(prop, id);
   const outside = (agent: string) => {
@@ -453,7 +463,8 @@ function endFloor() {
 }
 function shiftRecord() {
   return { physics: values.physics, readDelayTicks: readDelay, ticks: ticksRun, digest: digest!.hex(), stall,
-    safety: safety.report(), world: recorder?.report(torques, endFloor()) };
+    safety: safety.report(), world: recorder?.report(torques, endFloor()),
+    ...(severity && { severity: { cookPolicy: values["cook-policy"], ...severity.report() } }) };
 }
 const shiftStart = performance.now();
 if (recording) {

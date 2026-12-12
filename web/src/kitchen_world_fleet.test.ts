@@ -1076,3 +1076,40 @@ test("the page's address turns the world's readbacks and floor zones on", () => 
   expect(zones.slipReadback).toBe(true);
   expect(zones.floorZones!.map((z) => [z.id, z.mu])).toEqual([["sink", 0.14]]);
 });
+
+test("a point of a robot's figure link weighs what the world's own link weighs there", async () => {
+  const b = await bindings();
+  let native!: KitchenWorldHandle;
+  const watched = { KitchenWorld: class extends b.KitchenWorld {
+    constructor(...args: ConstructorParameters<typeof b.KitchenWorld>) { super(...args); native = this; }
+  } };
+  for (const archetype of ["g1", "optimus", "quad-arm"]) {
+    const fleet = new WorldFleet(watched, worldRobotModels());
+    fleet.sync([{ id: "r", archetype, x: 1, y: 2, yaw: 0.7 }], []);
+    for (let k = 0; k < 30; k++) fleet.step(1 / 30);
+    expect(fleet.effectiveMass("r", "no such link", [1, 2, 1], [1, 0, 0])).toBeNull();
+    expect(fleet.effectiveMass("nobody", "base", [1, 2, 1], [1, 0, 0])).toBeNull();
+    if (!native.point_effective_mass) {
+      // A module built before the export: the reading is refused, never guessed.
+      expect(() => fleet.effectiveMass("r", "base", [1, 2, 1], [1, 0, 0])).toThrow("no point_effective_mass");
+      fleet.dispose();
+      continue;
+    }
+    const masses = new Map<string, number>();
+    for (const [link, pose] of fleet.linkPoses("r")) {
+      const figure = figureLinkOf(archetype, link);
+      if (!figure) continue;
+      const [x, y, z] = [pose[0]!, pose[1]!, pose[2]!];
+      const kg = fleet.effectiveMass("r", figure, [x, y, z], [1, 0, 0])!;
+      expect(kg, `${archetype} ${figure}`).toBe(native.point_effective_mass("r", link, x, y, z, 1, 0, 0));
+      expect(kg > 0 && Number.isFinite(kg), `${archetype} ${figure}: ${kg} kg`).toBe(true);
+      masses.set(figure, kg);
+    }
+    expect(masses.size).toBeGreaterThan(10);
+    const ordered = [...masses].sort((p, q) => p[1] - q[1]), light = ordered[0]!, heavy = ordered.at(-1)!;
+    console.log(`${archetype}: ${masses.size} links, ${light[0]} ${light[1].toFixed(3)} kg to ${heavy[0]} ${heavy[1].toFixed(2)} kg`);
+    // Different links weigh differently: a mapping that sent every name to one link would not.
+    expect(heavy[1]).toBeGreaterThan(5 * light[1]);
+    fleet.dispose();
+  }
+}, 60_000);

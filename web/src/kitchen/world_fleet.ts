@@ -296,6 +296,8 @@ interface Member {
   standHeight: number;
   linkRange: [number, number];
   linkNames: string[];
+  /** World link name by the figure link that moves with it. */
+  linkOfFigure: Map<string, string>;
   /** Its bumper over the last step (taken from the world once per step: a reading takes it and starts a new one). */
   bump: BumperTick;
   contactHistory: ContactHistory;
@@ -457,10 +459,11 @@ export class WorldFleet implements WorldPhysics {
       const joints = w.body_q_names(r.id);
       const byFigure = new Map(joints.map((j) => [figureJointName(r.archetype, j), j]));
       const range = w.link_range(r.id);
+      const linkNames = names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1));
       this.members.set(r.id, {
         id: r.id, archetype: r.archetype, spawnSeq: r.spawnSeq, joints, byFigure, held: new Set(), payloadKg: 0, payloadLeft: 0,
         standHeight: this.models[r.archetype]!.standHeight, linkRange: [range[0]!, range[1]!],
-        linkNames: names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1)),
+        linkNames, linkOfFigure: new Map(w.joint_names(r.id).map((j, k) => [k ? figureJointName(r.archetype, j) : "base", linkNames[k]!])),
         bump: NO_BUMP, stances: [],
         contactHistory: previous.get(r.id)?.bumper.sinceSpawn ?? { ticks: 0, contacts: 0, peakN: 0, impulseNs: 0, touching: false },
       });
@@ -683,6 +686,18 @@ export class WorldFleet implements WorldPhysics {
     const p = this.world.link_poses();
     for (let k = m.linkRange[0]; k < m.linkRange[1]; k++) out.set(m.linkNames[k - m.linkRange[0]]!, Array.from(p.subarray(7 * k, 7 * k + 7)));
     return out;
+  }
+
+  /**
+   * The mass [kg] a contact at kitchen point `p` of a robot's figure link would meet along the unit direction `u`, from
+   * the world's own mass matrix at the last step. Null for a robot the world does not hold or a link it does not have;
+   * it throws on a world package built before the export.
+   */
+  effectiveMass(id: string, figureLink: string, p: readonly [number, number, number], u: readonly [number, number, number]): number | null {
+    const link = this.members.get(id)?.linkOfFigure.get(figureLink);
+    if (!this.world || link === undefined) return null;
+    if (!this.world.point_effective_mass) throw new Error("this world package has no point_effective_mass");
+    return this.world.point_effective_mass(id, link, p[0], p[1], p[2], u[0], u[1], u[2]);
   }
 
   narrowphaseErrors(): number {

@@ -48,6 +48,9 @@ export interface KitchenWorldHandle {
   joint_names(id: string): string[];
   /** The joint behind each configuration coordinate after the root, in `body_q` order. */
   body_q_names(id: string): string[];
+  /** The effective mass [kg] a contact at world point `(px, py, pz)` of a body's link meets along `(ux, uy, uz)`,
+   * 1 / (J M⁻¹ Jᵀ) at the present state. Read-only; absent in packages built before it. */
+  point_effective_mass?(id: string, link: string, px: number, py: number, pz: number, ux: number, uy: number, uz: number): number;
   contacts(): Float64Array;
   link_contact_forces(): Float64Array;
   /** A body's bumper over every substep since it was last taken, and a fresh one started (`BUMPER_FIELDS` values, see

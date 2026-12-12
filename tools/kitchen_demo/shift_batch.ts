@@ -6,8 +6,11 @@
  * part way resumes where it stopped.
  *
  *   bun tools/kitchen_demo/shift_batch.ts --jobs jobs.json --out DIR [--parallel 3] [--wall-s 3600] [--cores 2] [--mem-gib 5]
+ *     [--approval ROW]
  *
- * `jobs.json`: `[{ "name": "labour-low-hybrid", "args": ["--mode", "hybrid", ...] }, ...]`. Never deletes files.
+ * `jobs.json`: `[{ "name": "labour-low-hybrid", "args": ["--mode", "hybrid", ...] }, ...]`. A wall limit above the E0 hour
+ * needs `--approval`, an approved row of registries/compute_envelope.toml (e.g. R-E0-LONG-KITCHEN-2026-12-11), which
+ * envelope.sh checks. Never deletes files.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,15 +25,16 @@ const { values } = parseArgs({
     "wall-s": { type: "string", default: "3600" },
     cores: { type: "string", default: "2" },
     "mem-gib": { type: "string", default: "5" },
+    approval: { type: "string" },
   },
 });
 if (!values.jobs || !values.out) {
-  console.error("usage: bun tools/kitchen_demo/shift_batch.ts --jobs jobs.json --out DIR [--parallel N] [--wall-s S] [--cores C] [--mem-gib G]");
+  console.error("usage: bun tools/kitchen_demo/shift_batch.ts --jobs jobs.json --out DIR [--parallel N] [--wall-s S] [--cores C] [--mem-gib G] [--approval ROW]");
   process.exit(2);
 }
 const parallel = Number(values.parallel), wallS = Number(values["wall-s"]);
 if (!(Number.isInteger(parallel) && parallel >= 1 && parallel <= 4)) throw new Error("--parallel is 1 to 4");
-if (!(wallS > 0 && wallS <= 3600)) throw new Error("--wall-s is at most the E0 hour");
+if (!(wallS > 0 && (wallS <= 3600 || values.approval))) throw new Error("--wall-s above the E0 hour needs --approval");
 const repo = resolve(import.meta.dir, "../..");
 const jobs: { name: string; args: string[] }[] = await Bun.file(values.jobs).json();
 const names = new Set<string>();
@@ -54,13 +58,14 @@ function run(job: { name: string; args: string[] }): Promise<void> {
     const log = openSync(join(out, job.name + ".jsonl"), "w"), err = openSync(join(out, job.name + ".stderr.log"), "w");
     const started = new Date(), t0 = performance.now();
     const child = spawn("sh", [join(repo, "scripts/lib/envelope.sh"), "run", "--class", "E0", "--cores", values.cores!,
-      "--mem-gib", values["mem-gib"]!, "--wall-s", String(wallS), "--", "bun", join(repo, "web/src/kitchen_service_mechanics.ts"),
+      "--mem-gib", values["mem-gib"]!, "--wall-s", String(wallS), ...(values.approval ? ["--approval", values.approval] : []),
+      "--", "bun", join(repo, "web/src/kitchen_service_mechanics.ts"),
       ...job.args], { stdio: ["ignore", log, err] });
     child.on("close", (code, signal) => {
       closeSync(log);
       closeSync(err);
       const meta = { run: job.name, args: job.args, started: started.toISOString(), ended: new Date().toISOString(),
-        wallS: (performance.now() - t0) / 1000, exit: code, signal, commit, runnerBlob: blob };
+        wallS: (performance.now() - t0) / 1000, exit: code, signal, commit, runnerBlob: blob, approval: values.approval ?? null };
       writeFileSync(join(out, job.name + ".meta.json"), JSON.stringify(meta) + "\n");
       console.log(`${meta.ended} ${job.name}: exit ${code}${signal ? " " + signal : ""} after ${meta.wallS.toFixed(0)} s`);
       done();

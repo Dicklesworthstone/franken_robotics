@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseFactorFile } from "./shift_factors";
-import { bracketJobs, bracketMarkdown, bracketRows, breakEvenPercent, runOutputs, type BracketPlan, type RunOutputs } from "./shift_stats";
+import { binomialCdf, bracketJobs, bracketMarkdown, bracketRows, breakEvenPercent, clopperPearson, runOutputs, type BracketPlan, type RunOutputs } from "./shift_stats";
 import shipped from "./shift_factors.json";
 
 const file = parseFactorFile(shipped);
@@ -58,4 +58,30 @@ test("the bracket table reports each end's change from nominal and its break-eve
   expect(rows.find((r) => r.factor === "tare" && r.end === "low")!.note).toContain("not run");
   const md = bracketMarkdown(rows, plan);
   expect(md).toContain("| labour | high | 1.500 | assumed | 990.0 | 10.00 | 1000.0 | 1980.0 | 2000.0 | 0.67 |");
+});
+
+test("Clopper-Pearson bounds on a fall probability match the exact beta quantiles", () => {
+  // Reference values: scipy.stats.beta.ppf(alpha/2, k, n-k+1) and beta.ppf(1-alpha/2, k+1, n-k) (R binom.test agrees).
+  const cases: [number, number, number, number, number][] = [
+    [3, 10, 0.06673951117773447, 0.6524528500599973, 0.6066242161054123],
+    [5, 20, 0.08657146910143461, 0.49104587170795744, 0.4555824040017489],
+    [0, 10, 0, 0.3084971078187608, 0.2588655508930522],
+    [3, 8, 0.08523341413725354, 0.7551367836334484, 0.7107591834981906],
+  ];
+  for (const [k, n, lower, upper, oneSided] of cases) {
+    const b = clopperPearson(k, n);
+    expect(b.lower).toBeCloseTo(lower, 9);
+    expect(b.upper).toBeCloseTo(upper, 9);
+    expect(b.upperOneSided).toBeCloseTo(oneSided, 9);
+  }
+  // Every trial fell: the lower bound is (alpha/2)^(1/n) and the upper bound is 1.
+  expect(clopperPearson(10, 10)).toMatchObject({ upper: 1, upperOneSided: 1 });
+  expect(clopperPearson(17, 17).lower).toBeCloseTo(0.8049356770309067, 9);
+  // No fall in 59 trials is the least that bounds the probability below 5 % (one-sided, 95 %); 58 is not enough.
+  expect(clopperPearson(0, 59).upperOneSided).toBeCloseTo(1 - 0.05 ** (1 / 59), 9);
+  expect(clopperPearson(0, 59).upperOneSided).toBeLessThan(0.05);
+  expect(clopperPearson(0, 58).upperOneSided).toBeGreaterThan(0.05);
+  expect(binomialCdf(2, 4, 0.5)).toBeCloseTo(11 / 16, 12);
+  expect(() => clopperPearson(3, 2)).toThrow();
+  expect(() => clopperPearson(1, 2, 1)).toThrow();
 });

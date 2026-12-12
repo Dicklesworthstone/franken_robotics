@@ -5,11 +5,15 @@
  *
  *   bun tools/kitchen_demo/shift_screen.ts morris --out DIR/jobs.json [--r 6] [--levels 4] [--seed 1] [--mode hybrid] [--menu minestrone]
  *   bun tools/kitchen_demo/shift_screen.ts pairs  --out DIR/jobs.json --kind ensemble|curve|sign [--n 10] [--top a,b] [--mixed hybrid] [--control human]
+ *   bun tools/kitchen_demo/shift_screen.ts world  --out DIR/jobs.json [--n 8] [--first-seed 1] [--seconds 1500] [--mode hybrid] [--menu minestrone]
  *   bun tools/kitchen_demo/shift_screen.ts analyze --runs DIR [--boundaries breakEven=0]
  *
- * Every run is a complete planar service (`--complete`) with the factor file (`--factors`), each factor pinned or
- * drawn from the stream keyed by (seed, factor); `analyze` reads the receipts and the plan, and writes
- * `analysis.md` and `analysis.json` into DIR.
+ * Every screening run is a complete planar service (`--complete`) with the factor file (`--factors`), each factor
+ * pinned or drawn from the stream keyed by (seed, factor). `world` is the fall-rate ensemble
+ * (frob-kitchen-world-fall-rate-ensemble-xkzkj): one world-physics segment of `--seconds` per seed, every factor drawn
+ * but the step rate (the world steps at 1/30 s), no stall stop before the horizon. `analyze` reads the receipts and the
+ * plan, and writes `analysis.md` and `analysis.json` into DIR; for `world` it lists every fall with the member's seed
+ * and factor values, and bounds the per-segment fall probability (Clopper-Pearson).
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -19,7 +23,7 @@ import {
   band, bandNeedsRange, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signTest,
   zeroCrossing, type MorrisDesign, type MorrisFactor,
 } from "../../web/src/kitchen/shift_screening";
-import { breakEvenPercent, runOutputs, type BatchJob, type RunOutputs } from "../../web/src/kitchen/shift_stats";
+import { breakEvenPercent, clopperPearson, runOutputs, type BatchJob, type RunOutputs } from "../../web/src/kitchen/shift_stats";
 import { summarizeShift } from "../../web/src/kitchen/shift_report";
 
 const { values, positionals } = parseArgs({
@@ -27,7 +31,8 @@ const { values, positionals } = parseArgs({
   options: {
     out: { type: "string" }, runs: { type: "string" }, kind: { type: "string" }, "bands-out": { type: "string" },
     r: { type: "string", default: "6" }, levels: { type: "string", default: "4" }, seed: { type: "string", default: "1" },
-    n: { type: "string", default: "10" }, top: { type: "string" },
+    n: { type: "string", default: "10" }, top: { type: "string" }, "first-seed": { type: "string", default: "1" },
+    seconds: { type: "string", default: "1500" },
     mode: { type: "string", default: "hybrid" }, mixed: { type: "string", default: "hybrid" }, control: { type: "string", default: "human" },
     menu: { type: "string", default: "minestrone" },
     factors: { type: "string", default: resolve(import.meta.dir, "../../web/src/kitchen/shift_factors.json") },
@@ -44,7 +49,7 @@ const base = (menu: string, mode: string, seed: number) =>
 const pin = (id: string, v: number | "nominal") => ["--at", `${id}=${v}`];
 
 interface Plan {
-  kind: "morris" | "ensemble" | "curve" | "sign";
+  kind: "morris" | "ensemble" | "curve" | "sign" | "world";
   menu: string;
   mixed?: string;
   control?: string;
@@ -53,6 +58,8 @@ interface Plan {
   r?: number;
   levels?: number;
   top?: string[];
+  /** world: the segment length [s]. */
+  seconds?: number;
   design?: MorrisDesign;
   factors?: MorrisFactor[];
   jobs: BatchJob[];
@@ -95,6 +102,64 @@ if (positionals[0] === "morris" && values.out) {
     }
   }
   write({ kind, menu: values.menu!, mixed: values.mixed!, control: values.control!, top, jobs });
+} else if (positionals[0] === "world" && values.out) {
+  const n = Number(values.n), first = Number(values["first-seed"]), seconds = Number(values.seconds);
+  if (!(Number.isInteger(n) && n >= 1 && Number.isInteger(first) && first >= 0 && seconds > 0)) throw new Error("world: --n, --first-seed, --seconds");
+  const jobs: BatchJob[] = [];
+  for (let seed = first; seed < first + n; seed++) {
+    // Each member draws every factor from (seed, factor) but the step rate; the stall limit lies past the horizon so
+    // every member is exposed for the whole segment unless it ends otherwise.
+    jobs.push({ name: `world-s${seed}`, args: ["--menu", values.menu!, "--mode", values.mode!, "--physics", "world",
+      "--seconds", String(seconds), "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "60",
+      "--stall-s", String(seconds + 1), ...pin("step-rate", "nominal")] });
+  }
+  write({ kind: "world", menu: values.menu!, mode: values.mode!, seed: first, seconds, jobs });
+} else if (positionals[0] === "analyze" && values.runs && JSON.parse(readFileSync(join(values.runs, "plan.json"), "utf8")).kind === "world") {
+  const dir = values.runs, plan: Plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
+  const horizon = Math.round(plan.seconds! * 30);
+  type Member = { name: string; seed: number; exit: number | null; wallS: number; outcome: string; reachedS: number; ticks: number;
+    digest: string; exposed: boolean; falls: ReturnType<typeof summarizeShift>["falls"]; values: Record<string, number>; qpFailures: number | null };
+  const members: Member[] = [];
+  for (const job of plan.jobs) {
+    const metaPath = join(dir, job.name + ".meta.json"), seed = Number(job.args[job.args.indexOf("--seed") + 1]);
+    if (!existsSync(metaPath)) continue;
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")), text = readFileSync(join(dir, job.name + ".jsonl"), "utf8");
+    let s: ReturnType<typeof summarizeShift> | null = null;
+    try { s = summarizeShift(text); } catch { /* no receipt at all: counted as not run */ }
+    const final = text.split("\n").filter((l) => l.startsWith("{") && l.includes('"factors"')).flatMap((l) => {
+      try { return [JSON.parse(l)]; } catch { return []; }
+    }).at(-1);
+    if (!s) { members.push({ name: job.name, seed, exit: meta.exit, wallS: meta.wallS, outcome: "no receipt", reachedS: 0, ticks: 0, digest: "",
+      exposed: false, falls: [], values: {}, qpFailures: null }); continue; }
+    // A member counts when it was exposed for the whole segment, or fell before it ended (a fall is an event however
+    // the run then ended). One that ended early without a fall (a stall, a check, the wall) is censored.
+    const exposed = s.ticks >= horizon || s.falls.length > 0;
+    members.push({ name: job.name, seed, exit: meta.exit, wallS: meta.wallS, outcome: s.outcome, reachedS: s.elapsedS, ticks: s.ticks,
+      digest: s.digest, exposed, falls: s.falls, values: final?.factors?.values ?? {}, qpFailures: s.qpFailures });
+  }
+  const counted = members.filter((m) => m.exposed), fell = counted.filter((m) => m.falls.length > 0);
+  const bound = counted.length ? clopperPearson(fell.length, counted.length) : null;
+  const md: string[] = [`# World-physics fall-rate ensemble: ${plan.menu}, ${plan.mode} crew, ${plan.seconds} s segments`, "",
+    `${members.length} of ${plan.jobs.length} members run; N = ${counted.length} counted (whole segment, or a fall before the end); ` +
+    `${fell.length} with at least one fall; ${counted.reduce((a, m) => a + m.falls.length, 0)} falls in all.`, ""];
+  if (bound) {
+    md.push(`Per-segment probability of at least one fall (Clopper-Pearson, 95 %): ${(100 * fell.length / counted.length).toFixed(1)} % observed, ` +
+      `two-sided interval ${(100 * bound.lower).toFixed(1)}-${(100 * bound.upper).toFixed(1)} %, one-sided upper bound ${(100 * bound.upperOneSided).toFixed(1)} %.`, "");
+  }
+  md.push("| member | seed | outcome | reached s | exit | wall s | digest | falls | QP failures | factor values |", "|---|---|---|---|---|---|---|---|---|---|");
+  for (const m of members) {
+    md.push(`| ${m.name} | ${m.seed} | ${m.outcome}${m.exposed ? "" : " (censored)"} | ${m.reachedS.toFixed(1)} | ${m.exit} | ${Math.round(m.wallS)} | ` +
+      `${m.digest} | ${m.falls.length} | ${m.qpFailures ?? "–"} | ${JSON.stringify(Object.fromEntries(Object.entries(m.values).map(([k, v]) => [k, Number(v.toFixed(4))])))} |`);
+  }
+  md.push("", "## Every fall", "", "| member | tick | t s | robot | job | leg | link (z m) | bumper | tilt ° | stood again |", "|---|---|---|---|---|---|---|---|---|---|");
+  for (const m of members) for (const f of m.falls) {
+    md.push(`| ${m.name} | ${f.tick} | ${f.t.toFixed(1)} | ${f.robot} | ${f.job ?? "–"} | ${f.leg} | ${f.link ?? "–"} (${f.linkZ?.toFixed(3) ?? "–"}) | ` +
+      `${Math.round(f.bumper.forceN)} N ${f.bumper.link ?? ""} ${f.bumper.with ?? ""} | ${f.tiltDeg.toFixed(1)} | ${f.recoveredTick ?? "no"} |`);
+  }
+  writeFileSync(join(dir, "analysis.md"), md.join("\n") + "\n");
+  writeFileSync(join(dir, "analysis.json"), JSON.stringify({ plan: { ...plan, jobs: plan.jobs.length }, bound,
+    members: members.map(({ falls, ...m }) => ({ ...m, falls: falls.map(({ before: _b, ...f }) => f) })) }, null, 1) + "\n");
+  console.log(md.join("\n"));
 } else if (positionals[0] === "analyze" && values.runs) {
   const dir = values.runs, plan: Plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
   type Out = RunOutputs & { spilledKg: number; contactPoints: number; collisionEvents: number; falls: number };
@@ -209,6 +274,6 @@ if (positionals[0] === "morris" && values.out) {
   writeFileSync(join(dir, "analysis.json"), JSON.stringify(json, null, 1) + "\n");
   console.log(md.join("\n"));
 } else {
-  console.error("usage: shift_screen.ts morris --out DIR/jobs.json | pairs --out DIR/jobs.json --kind ensemble|curve|sign | analyze --runs DIR");
+  console.error("usage: shift_screen.ts morris --out DIR/jobs.json | pairs --out DIR/jobs.json --kind ensemble|curve|sign | world --out DIR/jobs.json | analyze --runs DIR");
   process.exit(2);
 }

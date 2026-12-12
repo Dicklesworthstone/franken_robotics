@@ -42,6 +42,58 @@ export interface BatchJob {
   args: string[];
 }
 
+/** ln C(n, k). */
+function logChoose(n: number, k: number): number {
+  let s = 0;
+  for (let i = 1; i <= k; i++) s += Math.log(n - k + i) - Math.log(i);
+  return s;
+}
+
+/** P(X <= k) for X ~ Binomial(n, p), by exact terms. */
+export function binomialCdf(k: number, n: number, p: number): number {
+  if (k < 0) return 0;
+  if (k >= n || p <= 0) return 1;
+  if (p >= 1) return 0;
+  const lp = Math.log(p), lq = Math.log1p(-p);
+  let sum = 0;
+  for (let i = 0; i <= k; i++) sum += Math.exp(logChoose(n, i) + i * lp + (n - i) * lq);
+  return Math.min(1, sum);
+}
+
+/** The p in [0, 1] where a function decreasing in p meets `target`, by bisection to double precision. */
+function solveDecreasing(f: (p: number) => number, target: number): number {
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 80; i++) {
+    const mid = (lo + hi) / 2;
+    if (f(mid) > target) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** The exact binomial (Clopper-Pearson) bounds on an event probability from `k` events in `n` independent trials. */
+export interface ClopperPearson {
+  k: number;
+  n: number;
+  confidence: number;
+  /** The two-sided interval at `confidence`. */
+  lower: number;
+  upper: number;
+  /** The one-sided upper bound at `confidence`: with no event, 1 - (1 - confidence)^(1/n). */
+  upperOneSided: number;
+}
+
+export function clopperPearson(k: number, n: number, confidence = 0.95): ClopperPearson {
+  if (!(Number.isInteger(n) && n >= 1 && Number.isInteger(k) && k >= 0 && k <= n)) throw new Error(`clopperPearson: k ${k} of n ${n}`);
+  if (!(confidence > 0 && confidence < 1)) throw new Error(`clopperPearson: confidence ${confidence}`);
+  const alpha = 1 - confidence;
+  // P(X <= k; p) falls as p grows: the upper bound is where it reaches the tail; the lower bound is where P(X >= k; p)
+  // reaches the tail, that is P(X <= k - 1; p) = 1 - alpha / 2.
+  const upperAt = (tail: number) => (k === n ? 1 : solveDecreasing((p) => binomialCdf(k, n, p), tail));
+  const lower = k === 0 ? 0 : solveDecreasing((p) => binomialCdf(k - 1, n, p), 1 - alpha / 2);
+  return { k, n, confidence, lower, upper: upperAt(alpha / 2), upperOneSided: upperAt(alpha) };
+}
+
 export interface BracketPlan {
   menu: string;
   mixed: string;

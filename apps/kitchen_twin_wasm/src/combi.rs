@@ -3,7 +3,8 @@
 use fs_scenario::kitchen::{JsonValue, barometric_pressure_pa, parse_canonical_json};
 
 use crate::kitchen_appliance::{
-    ApplianceResult, INCH_M, Oven, OvenMode, OvenSpec, OvenStep, SteamGenerator, f_to_k,
+    ApplianceResult, INCH_M, Oven, OvenMode, OvenSpec, OvenStep, SteamGenerator,
+    calibrate_combi_oven, f_to_k,
 };
 
 /// FrankenSim's ASTM F2861 reference: a 22.4 kW electric combination oven holding twelve full-size
@@ -36,15 +37,16 @@ fn rec_num(record: &JsonValue, path: &str) -> Result<f64, String> {
     }
 }
 
-/// The oven of an ASTM F1496 or F2861 `record`, fitted as FrankenSim's cook-yield does
-/// (`fs-cli/src/kitchen_cook_yield.rs`, `calibrate_oven`, which is private there; its arithmetic is
-/// repeated here line for line):
+/// The combination oven of an ASTM F2861 `record`, fitted as FrankenSim's cook-yield fits one
+/// (`fs-cli/src/kitchen_cook_yield.rs`, `calibrate_oven`, which is private there):
 /// - wall conductance from the convection idle: its rate over the cavity's rise above the room;
-/// - cavity heat capacity from the convection preheat: a lumped node driven at the preheat's mean
-///   power reaches its final temperature at the measured time;
-/// - for a combination oven, the steam generator at the maker's rating scaled as the measured
-///   convection input is to the rated one, and the steam leak that makes the model's steady steam
-///   idle draw the record's rate.
+/// - from the convection preheat, the fastest the cavity warms (its rise over the measured time) and
+///   the cavity's heat capacity (what makes a preheat at that rate take the measured energy), by
+///   FrankenSim's `calibrate_combi_oven`. Its documentation says what the record leaves open: a
+///   controller that ramps the cavity and elements held at a share of their input preheat alike, and
+///   no reading divides the capacity between the air and the liner and racks;
+/// - the steam generator at the maker's rating scaled as the measured convection input is to the
+///   rated one, and the steam leak that makes the model's steady steam idle draw the record's rate.
 ///
 /// # Errors
 /// The record lacks a field, or its numbers cannot be fitted.
@@ -64,27 +66,24 @@ pub fn calibrate_oven(
         },
         _ => return Err("the record's appliance.cavity_in is not an array".to_owned()),
     };
-    let idle_room_k = f_to_k(n("idle.convection.ambient_f")?);
-    let ua_w_k = n("idle.convection.energy_rate_kw")? * 1e3
-        / (f_to_k(n("idle.convection.cavity_f")?) - idle_room_k);
-    let duration_s = n("preheat.convection.duration_min")? * 60.0;
-    let power_w = n("preheat.convection.energy_kwh")? * 3.6e6 / duration_s;
-    let rise_k = f_to_k(n("preheat.convection.final_f")?) - f_to_k(n("preheat.convection.ambient_f")?);
-    if !(ua_w_k > 0.0 && rise_k > 0.0 && ua_w_k * rise_k < power_w) {
-        return Err(
-            "the convection preheat's mean power cannot hold its final temperature against the idle's \
-             wall loss"
-                .to_owned(),
-        );
-    }
-    let cavity_j_k = -duration_s * ua_w_k / (1.0 - ua_w_k * rise_k / power_w).ln();
     let element_w = n("appliance.measured_input_kw")? * 1e3;
+    let (ua_w_k, cavity_j_k, heat_up_k_s) = calibrate_combi_oven(
+        n("idle.convection.energy_rate_kw")? * 1e3,
+        f_to_k(n("idle.convection.cavity_f")?),
+        f_to_k(n("idle.convection.ambient_f")?),
+        n("preheat.convection.energy_kwh")? * 3.6e6,
+        n("preheat.convection.duration_min")? * 60.0,
+        f_to_k(n("preheat.convection.final_f")?),
+        f_to_k(n("preheat.convection.ambient_f")?),
+        element_w,
+    )?;
     let mut spec = OvenSpec {
         cavity_m,
         element_w,
         differential_k,
         cavity_j_k,
         ua_w_k,
+        heat_up_k_s: Some(heat_up_k_s),
         food_h_w_m2_k,
         steam: None,
     };
@@ -144,7 +143,11 @@ fn cavity_area_m2(c: [f64; 3]) -> f64 {
 ///   convection rating (18/21.6 kW);
 /// - estimated: the wall conductance and the cavity's heat capacity (liner, racks, fan) scale with the
 ///   cavity's inner surface area; the steam leak (drain and door seal) with the door's perimeter;
-/// - unchanged: the thermostat differential and the food film.
+/// - unchanged: the thermostat differential, the food film and the fastest the cavity warms, so the
+///   empty oven takes the measured oven's 310 s to preheat whatever its size. The F2861 record does not
+///   say that its controller ramps the cavity. Were the measured oven's share of its input (24 %) what
+///   a bigger oven kept instead, the commissary's roll-in would take 360 s. ENERGY STAR lists 174-260 s
+///   for 24 roll-ins of its class, which are not fitted to (tools/kitchen_demo/energystar_combi.py).
 ///
 /// # Errors
 /// The record does not fit, or the rating or cavity is not positive.
@@ -169,6 +172,7 @@ pub fn placed_combi_spec(rated_w: f64, cavity_m: [f64; 3], water_in_k: f64) -> R
         differential_k: reference.differential_k,
         cavity_j_k: reference.cavity_j_k * area,
         ua_w_k: reference.ua_w_k * area,
+        heat_up_k_s: reference.heat_up_k_s,
         food_h_w_m2_k: reference.food_h_w_m2_k,
         steam,
     };
@@ -294,41 +298,71 @@ mod tests {
         assert!(spec.steam.is_some(), "a combination oven has a generator");
     }
 
-    /// The fit's defining property: a lumped cavity driven at the convection preheat's mean measured
-    /// power rises from the preheat's ambient to its final temperature in the measured time.
-    #[test]
-    fn fit_reproduces_the_measured_preheat_at_its_mean_power() {
-        let r = record();
-        let n = |p: &str| rec_num(&r, p).expect(p);
-        let spec = measured_combi_spec(288.15).expect("spec");
-        let measured_s = n("preheat.convection.duration_min") * 60.0;
-        let power_w = n("preheat.convection.energy_kwh") * 3.6e6 / measured_s;
-        let rise_k = f_to_k(n("preheat.convection.final_f")) - f_to_k(n("preheat.convection.ambient_f"));
-        let model_rise_k = power_w / spec.ua_w_k * (1.0 - (-spec.ua_w_k * measured_s / spec.cavity_j_k).exp());
-        assert!((model_rise_k - rise_k).abs() < 1e-9, "{model_rise_k} K against {rise_k} K");
+    /// Switch `spec` on cold and preheat it to `target_k` on its own thermostat and elements: the time
+    /// [s], to the 1 s step, and the electricity [kWh].
+    fn preheat(spec: &OvenSpec, room_k: f64, p_pa: f64, target_k: f64) -> (f64, f64) {
+        let mut combi = Combi::new(spec, room_k, p_pa).expect("combi");
+        let (mut t, mut joules) = (0.0, 0.0);
+        while combi.cavity_k() < target_k {
+            assert!(t < 3_600.0, "{} K after an hour", combi.cavity_k());
+            let s = combi.step(false, 1.0, target_k, room_k, 0.0, 0.0, 0.0, 0.0, false).expect("step");
+            joules += s.oven.electric_j;
+            t += 1.0;
+        }
+        (t, joules / 3.6e6)
     }
 
-    /// Stepped from cold at full element power, as the thermostat fires it, the fitted oven preheats much
-    /// faster than the record's 310 s: the record's convection preheat drew a mean 5.2 kW (0.45 kWh in
-    /// 5.17 min) where the elements are rated 21.6 kW, and FrankenSim's fit sizes the cavity's heat
-    /// capacity from that mean. This pins the model's own behaviour so a change upstream is noticed.
+    /// Mean draw [W] of `spec` holding `setpoint_k` by convection for an hour after the first.
+    fn convection_idle_w(spec: &OvenSpec, room_k: f64, p_pa: f64, setpoint_k: f64) -> f64 {
+        let mut combi = Combi::new(spec, room_k, p_pa).expect("combi");
+        let mut joules = 0.0;
+        for s in 0..7_200 {
+            let out = combi.step(false, 1.0, setpoint_k, room_k, 0.0, 0.0, 0.0, 0.0, false).expect("step");
+            if s >= 3_600 {
+                joules += out.oven.electric_j;
+            }
+        }
+        joules / 3_600.0
+    }
+
+    /// One parameter set reproduces the record's convection preheat time and energy and its idle, stepped
+    /// from cold on the oven's own thermostat and elements.
+    ///
+    /// Until frob-fd-combi-preheat-fit-adqvp this test was `full_power_preheat_is_faster_than_measured`:
+    /// FrankenSim sized the cavity from the preheat's mean 5.2 kW and then ran the elements at their full
+    /// 21.6 kW, so the same oven took 70 s where the laboratory measured 310 s. The fit now also takes
+    /// from the record how fast the cavity warms; without that limit the old 70 s comes back.
     #[test]
-    fn full_power_preheat_is_faster_than_measured() {
+    fn the_fitted_oven_reproduces_the_records_preheat_time_energy_and_idle() {
         let r = record();
         let n = |p: &str| rec_num(&r, p).expect(p);
         let room_k = f_to_k(n("preheat.convection.ambient_f"));
         let p_pa = barometric_pressure_pa(n("site.elevation_m")).expect("pressure");
         let target_k = f_to_k(n("preheat.convection.final_f"));
-        let measured_s = n("preheat.convection.duration_min") * 60.0;
+        let (measured_s, measured_kwh) =
+            (n("preheat.convection.duration_min") * 60.0, n("preheat.convection.energy_kwh"));
         let spec = measured_combi_spec(288.15).expect("spec");
-        let mut combi = Combi::new(&spec, room_k, p_pa).expect("combi");
-        let mut t = 0.0;
-        while combi.cavity_k() < target_k - 0.5 && t < 3_600.0 {
-            combi.step(false, 1.0, target_k, room_k, 0.0, 0.0, 0.0, 0.0, false).expect("step");
-            t += 1.0;
-        }
-        println!("full-power convection preheat: {t} s (measured {measured_s} s)");
-        assert!(t > 40.0 && t < 0.5 * measured_s, "{t} s against the measured {measured_s} s");
+        let (t, kwh) = preheat(&spec, room_k, p_pa, target_k);
+        // The thermostat saws below its set point, so the idle's mean cavity sits half a differential
+        // under it.
+        let idle_w = convection_idle_w(
+            &spec,
+            f_to_k(n("idle.convection.ambient_f")),
+            p_pa,
+            f_to_k(n("idle.convection.cavity_f")) + 0.5 * DIFFERENTIAL_K,
+        );
+        let measured_idle_w = n("idle.convection.energy_rate_kw") * 1e3;
+        let (free_s, free_kwh) =
+            preheat(&OvenSpec { heat_up_k_s: None, ..spec.clone() }, room_k, p_pa, target_k);
+        println!(
+            "F2861 oven: preheat {t} s, {kwh:.4} kWh (measured {measured_s:.1} s, {measured_kwh} kWh); \
+             convection idle {idle_w:.1} W (measured {measured_idle_w:.0} W); without the heat-up limit \
+             {free_s} s, {free_kwh:.4} kWh"
+        );
+        assert!((t - measured_s).abs() <= 1.0, "{t} s against the measured {measured_s} s");
+        assert!((kwh / measured_kwh - 1.0).abs() < 2e-3, "{kwh} kWh against {measured_kwh} kWh");
+        assert!((idle_w / measured_idle_w - 1.0).abs() < 0.01, "{idle_w} W against {measured_idle_w} W");
+        assert!(free_s < measured_s / 3.0, "{free_s} s without the limit");
     }
 
     /// The commissary's installed 37.2 kW, 20-pan roll-in: its rating drives the elements, and the wall
@@ -342,6 +376,13 @@ mod tests {
         assert!(area > 1.5, "a 20-pan roll-in has more liner than a 12-pan oven: {area}");
         assert!((placed.ua_w_k / reference.ua_w_k - area).abs() < 1e-12);
         assert!((placed.cavity_j_k / reference.cavity_j_k - area).abs() < 1e-12);
+        // The scaled oven keeps the measured one's rate of rise, so F2861's preheat from 75 F to 350 F
+        // takes it the same 310 s: longer than the 174-260 s ENERGY STAR lists for the 24 roll-ins of its
+        // class, where the old fit's 79 s was shorter than all of them.
+        assert_eq!(placed.heat_up_k_s, reference.heat_up_k_s);
+        let (t, kwh) = preheat(&placed, f_to_k(75.0), 101_325.0, f_to_k(350.0));
+        println!("37.2 kW roll-in: convection preheat {t} s, {kwh:.3} kWh");
+        assert!((t - 310.0).abs() <= 1.0, "{t} s");
         let (g0, g1) = (reference.steam.expect("generator"), placed.steam.expect("generator"));
         assert!((g1.element_w / placed.element_w - g0.element_w / reference.element_w).abs() < 1e-12);
         assert!(placed_combi_spec(0.0, [0.64, 0.70, 1.68], 288.15).is_err());

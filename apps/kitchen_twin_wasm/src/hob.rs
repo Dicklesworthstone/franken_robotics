@@ -278,6 +278,8 @@ mod tests {
             setpoints: vec![],
             settings: vec![(0.0, setting)],
             loads: vec![],
+            door_openings: vec![],
+            steam: vec![],
         };
         let trace = with_cx(7, |cx| {
             run_day(

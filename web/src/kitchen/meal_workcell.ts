@@ -845,6 +845,25 @@ export class MealWorkcell {
       return clear;
     });
   }
+  /** Recheck the robot's current leg against the actual leaves before each
+   * step. The controller can advance one waypoint on that step, so include
+   * the following leg within one body radius of the turn. */
+  private walkInBlocksStep(worker: MealWorker) {
+    const robot = this.options.controller.robots.find(r => r.id === worker.id);
+    if (!robot?.task) return false;
+    const i = robot.active_path_idx, next = robot.active_path[i];
+    if (!next) return false;
+    const doors = this.openWalkInDoors();
+    if (!doors.length) return false;
+    const {room_width_m, room_depth_m} = this.options.controller.map;
+    const radius = .32;
+    const check = new KitchenWalkMap(room_width_m, room_depth_m, doors, radius, 1.85);
+    const point: FloorPoint = [next[0], next[1]];
+    if (!check.clear(worker.position, point)) return true;
+    const after = robot.active_path[i+1];
+    if (!after || Math.hypot(point[0]-worker.position[0], point[1]-worker.position[1]) > radius) return false;
+    return !check.clear(worker.position, [after[0], after[1]]);
+  }
   private holdBlockedRoute(worker: MealWorker) {
     if (this.routes.get(worker.id) === "hold/walkin-door") return;
     this.routes.set(worker.id, "hold/walkin-door");
@@ -2033,17 +2052,19 @@ export class MealWorkcell {
       const stand: FloorPoint = [cook.root.x - back * Math.cos(cook.root.yaw), cook.root.y - back * Math.sin(cook.root.yaw)];
       if (this.walkMap.clear(worker.position, stand)) stage.ladleStance = stand;
     }
-    const openDoorState = walkIns.map(k => {
+    // A cook receives the entire route in one dispatch. A robot can keep
+    // taking clear steps while a leaf swings across a later part of its path.
+    const openDoorState = cook ? walkIns.map(k => {
       const angle = this.contacts.applianceDoors()[k] ?? 0;
       return angle > 1.0 ? 2 : angle > 0.1 ? 1 : 0;
-    }).join("");
+    }).join("") : "00";
     const routeKey = [taskKey, placing || loadMotion?.placingOnPass ? "place" : "route", stage.step].join("/") +
       (trafficApron ? "/apron" : "") + (openDoorState !== "00" ? "/doors:" + openDoorState : "");
     const key = routeKey + "/" + (this.traffic?.revision(worker.id) ?? 0) + (stage.ladleStance ? "/ladle-clear" : "");
     // Keep the accepted intermediate foot target until the cook has reached it.
     if (this.routes.get(worker.id) === key + "/side-step" && priorDock &&
       Math.hypot(worker.position[0] - priorDock[0], worker.position[1] - priorDock[1]) > .04) return;
-    if (this.routes.get(worker.id) === key) {
+    if (this.routes.get(worker.id) === key && (cook || !this.walkInBlocksStep(worker))) {
       const control = assignment && fixedControlFor(assignment.id);
       const stand = this.docks.get(worker.id);
       if (cook?.phase === "working" && control && stand && stage.step >= 2) {

@@ -434,7 +434,7 @@ test("exhausted unilateral compliant pad travel on side-dressing fails closed an
 
 for (const hz of [30, 32]) {
   test(`Optimus approaches the cooler apron directly from the latch side at ${hz} Hz`, async () => {
-    const {cell, controller, id} = await setupDressingAssay({withCrew: true});
+    const {cell, controller, contacts, id} = await setupDressingAssay({withCrew: true});
     try {
       cell.start("hybrid", "minestrone", "storage");
       const robot = controller.robots.find(r => r.id === id)!;
@@ -448,6 +448,19 @@ for (const hz of [30, 32]) {
       expect(robot.pose.t[1]).toBeGreaterThan(dock![1]);
       expect(apron![1]).toBeCloseTo(dock![1], 5);
       expect(apron![0] - dock![0]).toBeCloseTo(1.65, 5);
+      // The opening leaf briefly crosses the *second* leg, but the first
+      // leg to the apron is clear. Don't cancel a planted step to that apron.
+      let swung = false;
+      for (let i = 0; i < Math.ceil(hz / 2); i++) {
+        const packet = controller.step(1 / hz, idleInput);
+        cell.afterStep(packet);
+        cell.beforeStep(1 / hz, packet);
+        const angle = contacts.applianceDoors().cooler ?? 0;
+        if (angle > .1 && angle < 1) swung = true;
+        expect(robot.goal_waypoint).toBe("Collect chilled vegetables");
+        expect(robot.active_path).toEqual(path);
+      }
+      expect(swung).toBe(true);
     } finally {
       cell.dispose();
     }

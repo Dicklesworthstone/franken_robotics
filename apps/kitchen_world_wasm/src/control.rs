@@ -322,6 +322,11 @@ struct BStep {
     /// A step onto a place to stand: its foothold is the place's, moved by the DCM step adjustment only past a 2 cm
     /// deadband, and it touches down only on its foothold or at the end of its swing.
     dock: bool,
+    /// A docking step with an arm on: where the robot's centre of mass stands from the middle of its feet, beyond its
+    /// rest offset (what its arms and their load carry it by). The step's DCM plan is then drawn as the standing balance
+    /// before and after it holds the DCM: about the feet moved by this, and ending at rest between the two of them, for a
+    /// stand follows. `None` (every other step): about the feet, with two more steps to come.
+    stand_off: Option<[f64; 2]>,
 }
 
 #[derive(Clone, Debug)]
@@ -346,6 +351,9 @@ struct Biped {
     dock_for: Option<[f64; 3]>,
     /// A foot was off its place to stand last period (a docking step is due, so the robot keeps walking height).
     dock_wanted: bool,
+    /// The last place whose footholds both feet stood on, within the docking tolerance (6 mm, 0.03 rad), if they have
+    /// not left it since: only then does an arm's work widen what counts as on a foothold (see `tol_d`).
+    dock_reached: Option<[f64; 3]>,
 }
 
 #[derive(Clone, Debug)]
@@ -1114,6 +1122,7 @@ impl Controller {
                     dock_steps: 0,
                     dock_for: None,
                     dock_wanted: false,
+                    dock_reached: None,
                 })
             }
             Kind::Quadruped => {
@@ -1854,6 +1863,15 @@ impl Controller {
                     g.dock_for = self.stance_target;
                     g.dock_steps = 0;
                 }
+                // A walk takes the feet off the place they reached, and so does a place given more than the docking
+                // tolerance away from it. (A place within it is the same one, to this resolution: the meal moves a
+                // working robot's place by a few millimetres as it measures it. It is compared with the place the feet
+                // reached, not with the last one given, so small moves do not add up.)
+                g.dock_reached = g.dock_reached.filter(|r| {
+                    !moving && self.stance_target.is_some_and(|t| {
+                        (r[0] - t[0]).hypot(r[1] - t[1]) <= 0.006 && wrap(r[2] - t[2]).abs() <= 0.03
+                    })
+                });
                 let dock: Option<[[f64; 3]; 2]> = if moving || g.dock_steps >= 6 {
                     None
                 } else {
@@ -1871,19 +1889,30 @@ impl Controller {
                 if let (Some(_), Some([_, _, yaw])) = (dock, self.stance_target) {
                     self.yaw_ref = wrap(self.yaw_ref + wrap(yaw - self.yaw_ref).clamp(-0.4 * dt, 0.4 * dt));
                 }
-                // While an arm works on the place, a foot is off its foothold only past 2 cm or 0.15 rad: a reaching arm
-                // creeps a planted foot a few millimetres and twists it a few degrees (Optimus's swinging out to the cold
-                // shelf, 0.06 rad), and re-docking for it sank Optimus to walking height and stepped it about with its
-                // hand at the shelf's bar.
-                let arm_on = self.posture_cmd.iter().any(Option::is_some);
-                let (tol_d, tol_yaw) = if arm_on { (0.02, 0.15) } else { (0.006, 0.03) };
-                let dock_off = |i: usize| -> f64 {
-                    dock.map_or(0.0, |f| {
-                        let m = measured(i);
-                        let d = (m[0] - f[i][0]).hypot(m[1] - f[i][1]);
-                        if d > tol_d || wrap(m[2] - f[i][2]).abs() > tol_yaw { d.max(1e-3) } else { 0.0 }
-                    })
+                // Once the feet have reached the place, and while an arm works on it, a foot is off its foothold only past
+                // 2 cm or 0.15 rad: a reaching arm creeps a planted foot a few millimetres and twists it a few degrees
+                // (Optimus's swinging out to the cold shelf, 0.06 rad), and re-docking for it sank Optimus to walking
+                // height and stepped it about with its hand at the shelf's bar. Until then, and again once a foot has gone
+                // that far off, the place is docked to 6 mm and 0.03 rad whatever the arms do: accepted within 2 cm while
+                // carrying the produce tray, Optimus stood wherever its first two docking steps landed, 2.7 mm from its
+                // place in one step order and 10.9 mm in another (a slightly different planted-foot slip during the
+                // tray's settle was enough to swap them).
+                let off_by = |i: usize, f: &[[f64; 3]; 2], tol_d: f64, tol_yaw: f64| -> f64 {
+                    let m = measured(i);
+                    let d = (m[0] - f[i][0]).hypot(m[1] - f[i][1]);
+                    if d > tol_d || wrap(m[2] - f[i][2]).abs() > tol_yaw { d.max(1e-3) } else { 0.0 }
                 };
+                let arm_on = self.posture_cmd.iter().any(Option::is_some);
+                if let (Some(f), None) = (&dock, &g.step) {
+                    let within = |d: f64, yaw: f64| off_by(0, f, d, yaw) == 0.0 && off_by(1, f, d, yaw) == 0.0;
+                    if within(0.006, 0.03) {
+                        g.dock_reached = self.stance_target;
+                    } else if !(arm_on && within(0.02, 0.15)) {
+                        g.dock_reached = None;
+                    }
+                }
+                let (tol_d, tol_yaw) = if arm_on && g.dock_reached.is_some() { (0.02, 0.15) } else { (0.006, 0.03) };
+                let dock_off = |i: usize| -> f64 { dock.map_or(0.0, |f| off_by(i, &f, tol_d, tol_yaw)) };
                 // Support polygon of the planned stance points (into `hull`, from `pts`).
                 let support = |stance: [bool; 2], pts: &mut Vec<[f64; 2]>, hull: &mut Vec<[f64; 2]>| {
                     pts.clear();
@@ -1956,8 +1985,24 @@ impl Controller {
                         // threw onto it, and unloading it first would let the DCM run away twice as fast.
                         let swing = if push {
                             if lat > 0.0 { 1 } else { 0 }
-                        } else if docking {
-                            if dock_off(0) >= dock_off(1) { 0 } else { 1 }
+                        } else if let (true, Some(f)) = (docking, dock) {
+                            // Both feet off: first the one whose foothold lies farther out from the other foot as it
+                            // stands, so the stance opens and then closes. The farther one off is the same foot by
+                            // geometry and the other by a few millimetres of slip: closing first to a place 10 cm aside,
+                            // Optimus stood on feet 12 cm apart, overbalanced and fell. (Within 1 cm, or with one foot
+                            // off, the farther one off.)
+                            let out = |i: usize| {
+                                let o = measured(1 - i);
+                                side_of(i) * mv(&tr(&heading), [f[i][0] - o[0], f[i][1] - o[1], 0.0])[1]
+                            };
+                            let opens = out(0) - out(1);
+                            if dock_off(0) > 0.0 && dock_off(1) > 0.0 && opens.abs() > 0.01 {
+                                if opens > 0.0 { 0 } else { 1 }
+                            } else if dock_off(0) >= dock_off(1) {
+                                0
+                            } else {
+                                1
+                            }
                         } else if cmd[1] > 0.05 || cmd[2] > 0.05 {
                             0
                         } else {
@@ -1990,6 +2035,12 @@ impl Controller {
                             catch_step: push,
                             uncross: false,
                             dock: docking,
+                            // A docking step starts from a settled stand, its DCM at `at_rest`. Planned about the bare
+                            // feet, Optimus's produce tray (the centre of mass 5 cm ahead of its feet) read as a 14 cm
+                            // DCM error predicted at touchdown, and each re-docking foothold moved 2-3 cm ahead. (With no
+                            // arm posture commanded that offset is the body's own sway of a millimetre or two, and the
+                            // plan stays on the feet.)
+                            stand_off: (docking && arm_on).then(|| [at_rest[0] - mid_feet[0], at_rest[1] - mid_feet[1]]),
                         });
                     }
                 }
@@ -2006,11 +2057,18 @@ impl Controller {
                     let s = 1 - st.swing;
                     let stance_pose = measured(s);
                     let r0 = [stance_pose[0], stance_pose[1]];
+                    // The DCM plan's points: the feet, moved by where the arms carry the centre of mass (`stand_off`, a
+                    // docking step's only). `rv` is the stance foot's, and `onto` where the VRP goes through the double
+                    // support that follows a landing at a given point: onto the foot that landed or, for a stand, to the
+                    // middle of the two.
+                    let stand_off = st.stand_off;
+                    let rv = stand_off.map_or(r0, |o| [r0[0] + o[0], r0[1] + o[1]]);
+                    let onto = move |p: [f64; 2]| stand_off.map_or(p, |o| core::array::from_fn(|a| (r0[a] + p[a]) * 0.5 + o[a]));
                     // The foot lifts only once the DCM has crossed at least 1 cm inside the stance foot (toward the
                     // swing side): from the outer side it would diverge outward, past what the sole's VRP can catch.
                     // The weight shift holds up to 0.15 s longer for that. A catch step after a push never waits.
                     if st.prep > 0.0 && st.t >= 0.0 && st.t < dt && st.hold < 0.15 {
-                        let lateral = mv(&rz(-stance_pose[2]), [xi[0] - r0[0], xi[1] - r0[1], 0.0])[1];
+                        let lateral = mv(&rz(-stance_pose[2]), [xi[0] - rv[0], xi[1] - rv[1], 0.0])[1];
                         if side_of(st.swing) * lateral < 0.01 {
                             st.t = -dt * 0.5;
                             st.hold += dt;
@@ -2022,7 +2080,13 @@ impl Controller {
                     // Walking or stopping, the plan has the same shape (two more steps, the stopping ones placed
                     // beside the last, then rest between the last two feet), so a new command moves footholds but
                     // never makes the reference jump: a jump at the stop command was what tipped Optimus over.
+                    // (Not so for a docking step with an arm on, which a stand follows: it ends at rest between its two
+                    // feet. Planned with more steps to come, it handed the standing balance a DCM 9 cm past its place,
+                    // and Optimus, yanked back off its toes, slid a foot 24 mm and fell in the step after.)
                     let plan_dcm = |r1: [f64; 3]| -> ([f64; 2], [f64; 2]) {
+                        if stand_off.is_some() {
+                            return dcm_plan(&[rv, onto([r1[0], r1[1]])], t_ss, t_ds, omega);
+                        }
                         // The stance foot, `r1`, the two steps after it, and rest between those two.
                         let mut r = [r0, [r1[0], r1[1]], [0.0; 2], [0.0; 2], [0.0; 2]];
                         let mut prev = r1;
@@ -2048,7 +2112,7 @@ impl Controller {
                     if !st.catch_step && st.t >= 0.0 && st.t < 0.6 * t_ss && !st.touched {
                         let (ss_end_nom, _) = plan_dcm(st.nominal);
                         let kk = (omega * (t_ss - st.t)).exp();
-                        let meas = [r0[0] + kk * (xi[0] - r0[0]), r0[1] + kk * (xi[1] - r0[1])];
+                        let meas = [rv[0] + kk * (xi[0] - rv[0]), rv[1] + kk * (xi[1] - rv[1])];
                         // Only the part of the predicted error the VRP cannot take back by moving within the sole for
                         // the rest of the swing moves the foothold: all of it along the step, beyond 1 cm across it
                         // (an early lateral error, amplified by the remaining time, otherwise pulls the foot inward).
@@ -2097,11 +2161,14 @@ impl Controller {
                     let (xi_ref, vrp_nom) = if st.t < 0.0 {
                         let (ss_end, _) = plan_dcm(st.nominal);
                         let e = (-omega * t_ss).exp();
-                        let ini = [r0[0] + e * (ss_end[0] - r0[0]), r0[1] + e * (ss_end[1] - r0[1])];
+                        let ini = [rv[0] + e * (ss_end[0] - rv[0]), rv[1] + e * (ss_end[1] - rv[1])];
                         let ep = (omega * st.prep).exp();
                         let p = [(ep * st.mid[0] - ini[0]) / (ep - 1.0), (ep * st.mid[1] - ini[1]) / (ep - 1.0)];
                         let k = (omega * (st.t + st.prep)).exp();
-                        ([p[0] + k * (st.mid[0] - p[0]), p[1] + k * (st.mid[1] - p[1])], p)
+                        let at = [p[0] + k * (st.mid[0] - p[0]), p[1] + k * (st.mid[1] - p[1])];
+                        // A held lift-off holds the DCM too: the shift's own VRP, 15 cm the other side of it, went on
+                        // driving it out over the stance foot while the reference waited.
+                        (at, if st.hold > 0.0 { at } else { p })
                     } else if !st.touched && st.catch_step {
                         // Catching: the stance sole pushes back as hard as it can, at its point nearest the DCM.
                         let fs = &self.feet[s];
@@ -2112,15 +2179,15 @@ impl Controller {
                     } else if !st.touched {
                         let (ss_end, _) = plan_dcm(st.nominal);
                         let k = (omega * (st.t - t_ss)).exp();
-                        ([r0[0] + k * (ss_end[0] - r0[0]), r0[1] + k * (ss_end[1] - r0[1])], r0)
+                        ([rv[0] + k * (ss_end[0] - rv[0]), rv[1] + k * (ss_end[1] - rv[1])], rv)
                     } else {
                         let landed = feet_centers[st.swing];
-                        let b = [landed[0], landed[1]];
-                        let (_, ds_end) = plan_dcm([b[0], b[1], st.target[2]]);
+                        let (_, ds_end) = plan_dcm([landed[0], landed[1], st.target[2]]);
+                        let b = onto([landed[0], landed[1]]);
                         let tau = (st.t - st.landed_at).clamp(0.0, t_ds);
-                        let sl = [(b[0] - r0[0]) / (omega * t_ds), (b[1] - r0[1]) / (omega * t_ds)];
+                        let sl = [(b[0] - rv[0]) / (omega * t_ds), (b[1] - rv[1]) / (omega * t_ds)];
                         let e = (omega * (tau - t_ds)).exp();
-                        let vrp: [f64; 2] = core::array::from_fn(|a| r0[a] + (b[a] - r0[a]) * tau / t_ds);
+                        let vrp: [f64; 2] = core::array::from_fn(|a| rv[a] + (b[a] - rv[a]) * tau / t_ds);
                         (core::array::from_fn(|a| vrp[a] + sl[a] + (ds_end[a] - b[a] - sl[a]) * e), vrp)
                     };
                     let mut stance = [true, true];
@@ -2305,6 +2372,7 @@ impl Controller {
                             catch_step: catch_again,
                             uncross: st.catch_step,
                             dock: false,
+                            stand_off: None,
                         });
                     }
                 }

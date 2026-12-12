@@ -1573,6 +1573,66 @@ fn optimus_docks_with_the_produce_tray() {
     assert!(worst.2 < 0.008, "{name} stood {:.1} mm off its place", worst.2 * 1e3);
 }
 
+/// The same tray, its place moved by less than an arm's working tolerance (a foot counts as on its foothold within
+/// 2 cm while an arm works, so a planted foot's creep under a reaching arm does not re-dock it): Optimus, its feet on
+/// a place (docked without the arm, to 6 mm), takes the tray, and its place moves 10-12 mm. The new place is still
+/// docked to within 8 mm: until the feet first stand on a place's footholds, they are docked to 6 mm whatever the
+/// arms do. And each docking step lands on its foothold: planned about the bare feet, the tray's centre of mass (5 cm
+/// ahead of them) read as a 14 cm DCM error at touchdown and moved each re-docking foothold 2-3 cm ahead of the place,
+/// where the feet never settled. The last case gives the 12 mm in three moves of 4 mm, a second apart, each within the
+/// docking tolerance of the one before: small moves add up, and are docked as the large one is.
+#[test]
+fn optimus_with_the_tray_docks_a_place_moved_inside_its_arm_tolerance() {
+    let name = "optimus";
+    let arm = ["waist.pitch", "left.shoulder.pitch", "left.shoulder.roll", "left.shoulder.yaw", "left.elbow", "left.forearm.roll",
+        "left.wrist.pitch", "left.wrist.yaw"];
+    let pose = [-0.050, 0.847, -0.070, -0.144, 0.695, 0.651, -0.691, 0.571];
+    let mut worst = (0.0f64, 0usize, 0.0f64);
+    for &(ahead, left, moves) in &[(0.012, 0.0, 1), (0.0, -0.012, 1), (-0.010, 0.008, 1), (0.012, 0.0, 3)] {
+        let (mut w, mut c) = settled(name);
+        let (_, yaw0, _) = base(&mut w, name);
+        let st0 = c.telemetry.station;
+        c.set_stance_target(Some([st0[0], st0[1], yaw0]));
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 3.0).unwrap();
+        assert!(c.is_standing(), "{name} still stepping onto its first place");
+        c.set_joint_posture(&arm, &pose).expect("posture");
+        hold(&mut w, &mut c, 0, 2.13);
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
+        let (p0, _, _) = base(&mut w, name);
+        let place = |k: usize| {
+            let (a, l) = (ahead * k as f64 / moves as f64, left * k as f64 / moves as f64);
+            [st0[0] + a * yaw0.cos() - l * yaw0.sin(), st0[1] + a * yaw0.sin() + l * yaw0.cos(), yaw0]
+        };
+        let target = place(moves);
+        let names = w.link_names().unwrap();
+        for period in 0..120 + 20 * (moves - 1) {
+            if period % 20 == 0 && period / 20 < moves {
+                c.set_stance_target(Some(place(period / 20 + 1)));
+            }
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 0.05).unwrap();
+            let t = 0.05 * (period + 1) as f64;
+            let (_, _, tilt) = base(&mut w, name);
+            worst.0 = worst.0.max(tilt);
+            for (a, b, n) in legs_meeting(&w, &names) {
+                worst.1 += 1;
+                println!("  ({ahead}, {left}) at {t:.2} s: {a} meets {b}, {n:.1} N");
+            }
+            assert!(upright(&mut w, name, p0[2]), "{name} fell docking with the tray to ({ahead}, {left}), {t:.2} s in");
+        }
+        let st = c.telemetry.station;
+        let off = (st[0] - target[0]).hypot(st[1] - target[1]);
+        worst.2 = worst.2.max(off);
+        println!("{name} with the tray to its place moved ({ahead}, {left}) in {moves}: {:.1} mm off, standing {}, steps {}",
+            off * 1e3, c.is_standing(), c.telemetry.steps_taken);
+        assert!(c.is_standing(), "{name} still stepping at ({ahead}, {left})");
+    }
+    println!("{name} with the tray, places moved inside its arm tolerance: worst tilt {:.1}°, leg contacts {}, worst {:.1} mm off",
+        worst.0.to_degrees(), worst.1, worst.2 * 1e3);
+    assert!(worst.0 < 0.2, "{name} tilted {:.1}°", worst.0.to_degrees());
+    assert_eq!(worst.1, 0, "{name}'s legs met");
+    assert!(worst.2 < 0.008, "{name} stood {:.1} mm off its place", worst.2 * 1e3);
+}
+
 /// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).
 /// Given the place, each foot steps onto its own foothold beside it, and once there the robot rises from its walking
 /// crouch toward its figure's height (the meal's reaches are fitted at that height).

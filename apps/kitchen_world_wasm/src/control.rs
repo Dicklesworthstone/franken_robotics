@@ -150,10 +150,20 @@ fn dcm_plan(r: &[[f64; 2]], t_ss: f64, t_ds: f64, omega: f64) -> ([f64; 2], [f64
     (ss_end0, ds_end0)
 }
 
+/// Below this speed [m/s] a trot told to stop stands at its next touchdown, its four feet under it. Trotting on the spot
+/// the arm-dog sways at 0.06 to 0.13 m/s: held to 0.05, it was still trotting 8 s after 26 of 32 walks; at 0.12 it stood
+/// within 1.7 s of every one (`the_arm_dog_stands_soon_after_a_walk`). Under the 0.15 m/s that sets it trotting again.
+const TROT_STOP_M_S: f64 = 0.12;
+
 /// Swing-height bump `16 s²(1−s)²` (1 at mid-swing, zero height and velocity at lift-off and touchdown) and its first
-/// two derivatives in s.
+/// two derivatives in s. From s = 1 on it is over, its second derivative too: held at its end value of 32, it pushed a
+/// foot that had not met the floor by then back up as it was told to reach down, and every trot step of the arm-dog ran
+/// out of time with two feet 6 cm in the air, to stand on them there and slam them down at up to seven times its weight.
 fn bump(s: f64) -> (f64, f64, f64) {
-    let s = s.clamp(0.0, 1.0);
+    if s >= 1.0 {
+        return (0.0, 0.0, 0.0);
+    }
+    let s = s.max(0.0);
     let u = s * (1.0 - s);
     (16.0 * u * u, 32.0 * u * (1.0 - 2.0 * s), 32.0 * ((1.0 - 2.0 * s) * (1.0 - 2.0 * s) - 2.0 * u))
 }
@@ -2527,7 +2537,10 @@ impl Controller {
                 // walk) with a crawl foot in the air, that foot is first set down where it was going: taken for standing,
                 // the arm-dog stood on it in the air as the trot lifted the other pair, and fell carrying the stock base.
                 let landing = footholds.is_none() && g.crawl.as_ref().is_some_and(|c| !c.shifting);
-                let crawling = landing || (footholds.is_some() && (resettle || g.crawl.is_some()));
+                // Given its place with a trot pair in the air, that pair lands first: counted as planted there, two feet
+                // held nothing up, the body dropped 12 cm onto one that came down 30 cm out, and the arm-dog fell.
+                let airborne = g.step.as_ref().is_some_and(|st| st.t >= 0.0);
+                let crawling = landing || (footholds.is_some() && (g.crawl.is_some() || (resettle && !airborne)));
                 if crawling {
                     g.step = None;
                 }
@@ -2640,7 +2653,11 @@ impl Controller {
                         swing_tasks.push((j, p, pd, pdd, f64::NAN, 0.0));
                         plan_out.push([st.target[j][0], st.target[j][1], f64::NAN]);
                     }
-                    let landed = st.t > 0.6 * tsw && swing.iter().all(|&j| foot_fz[j] > 0.08 * mg);
+                    // Past the end of its swing a pair that touches has landed, however lightly: it is given no load
+                    // until it counts as planted. Waiting 0.1 s more for that load, the body ran ahead of the two feet
+                    // still carrying it, at up to 1.7 m/s on a 0.3 m/s command, and the arm-dog fell.
+                    let landed = st.t > 0.6 * tsw && swing.iter().all(|&j| foot_fz[j] > 0.08 * mg)
+                        || st.t >= tsw && swing.iter().all(|&j| foot_fz[j] > 0.0);
                     if landed || st.t >= tsw + 0.1 {
                         finished = true;
                     }
@@ -2649,7 +2666,7 @@ impl Controller {
                     let st = g.step.as_mut().expect("step");
                     steps_taken += 2;
                     let speed = (com_vel[0] * com_vel[0] + com_vel[1] * com_vel[1]).sqrt();
-                    if !moving && speed < 0.05 {
+                    if !moving && speed < TROT_STOP_M_S {
                         g.step = None;
                         g.hold = [com[0], com[1]];
                         swing_tasks.clear();

@@ -1279,6 +1279,129 @@ fn the_arm_dog_trots_off_from_any_moment_of_a_crawl() {
     assert!(worst.0 < 0.25, "{name} tilted {:.1}°", worst.0.to_degrees());
 }
 
+/// The meal ends the arm-dog's walk by giving it a place to stand, which may come at any moment of its trot, a diagonal
+/// pair in the air: that pair must land before the crawl onto the place begins. Counted as planted up to 61 mm off the
+/// floor, the pair held nothing up; in the meal shift (2026-12-12, seed 108) the body dropped 12 cm, one foot came down
+/// 30 cm outside its own place with its leg stretched straight, and when that foot was lifted at last the robot sprang off
+/// the floor and fell. Here it walks and turns as the meal's last leg to a dock does.
+#[test]
+fn the_arm_dog_crawls_onto_a_place_given_at_any_moment_of_its_trot() {
+    let name = "quad-arm";
+    let (mut hover, mut drop, mut knee) = ((0.0f64, 0.0f64), (0.0f64, 0.0f64), (-9.0f64, 0.0f64));
+    let mut fell = Vec::new();
+    for k in 0..24 {
+        let cut = 1.5 + 0.025 * f64::from(k);
+        let (mut w, mut c) = settled(name);
+        let (p0, _, _) = base(&mut w, name);
+        let sole = c.telemetry.feet_pos.iter().map(|p| p[2]).fold(f64::MAX, f64::min);
+        c.set_base_command(0.14, -0.1, 0.45);
+        step_controlled(&mut w, std::slice::from_mut(&mut c), cut).unwrap();
+        let (_, yaw, _) = base(&mut w, name);
+        let st = c.telemetry.station;
+        let (s, co) = yaw.sin_cos();
+        // 20 cm off, ahead and to the right, 15° round: the meal's, in seed 108.
+        c.set_base_command(0.0, 0.0, 0.0);
+        c.set_stance_target(Some([st[0] + 0.164 * co + 0.121 * s, st[1] + 0.164 * s - 0.121 * co, yaw + 0.27]));
+        let mut up = true;
+        for n in 0..1750 {
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 0.004).unwrap();
+            let tl = &c.telemetry;
+            for (i, p) in tl.feet_pos.iter().enumerate() {
+                if tl.stance.get(i).copied().unwrap_or(false) && p[2] - sole > hover.0 {
+                    hover = (p[2] - sole, cut);
+                }
+            }
+            if n % 25 == 24 {
+                let (p, _, tilt) = base(&mut w, name);
+                if p0[2] - p[2] > drop.0 {
+                    drop = (p0[2] - p[2], cut);
+                }
+                for (joint, q) in joint_angles(&mut w, name) {
+                    if joint.ends_with("shank") && q > knee.0 {
+                        knee = (q, cut);
+                    }
+                }
+                if up && !upright(&mut w, name, p0[2]) {
+                    up = false;
+                    fell.push(format!("cut at {cut:.3} s: {:.2} s later, tilt {:.0}°", 0.004 * f64::from(n + 1), tilt.to_degrees()));
+                }
+            }
+        }
+    }
+    println!("{name} given a place mid-trot, 24 moments: a planted foot up to {:.0} mm off the floor (cut {:.3} s), body down {:.0} mm \
+        (cut {:.3} s), straightest knee {:.2} rad (cut {:.3} s), fell {}: {fell:?}",
+        hover.0 * 1e3, hover.1, drop.0 * 1e3, drop.1, knee.0, knee.1, fell.len());
+    assert!(fell.is_empty(), "{name} fell crawling onto its place: {fell:?}");
+    assert!(hover.0 < 0.015, "{name} stood on a foot {:.0} mm off the floor (cut at {:.3} s)", hover.0 * 1e3, hover.1);
+    assert!(knee.0 < -0.2, "{name} stretched a leg straight, knee at {:.2} rad (cut at {:.3} s)", knee.0, knee.1);
+}
+
+/// Walking, a foot is counted as planted only once it is down. The swing's height still pushed up after its time was up, so
+/// every trot step of the arm-dog timed out with two feet 6 cm in the air, counted as planted there, and they slammed down.
+#[test]
+fn a_walking_robot_stands_only_on_feet_that_are_down() {
+    let mut bad = Vec::new();
+    for name in ["g1", "optimus", "quad-arm"] {
+        for cmd in [[0.3, 0.0, 0.0], [-0.2, 0.0, 0.0], [0.14, -0.1, 0.45]] {
+            let (mut w, mut c) = settled(name);
+            let (p0, _, _) = base(&mut w, name);
+            let sole = c.telemetry.feet_pos.iter().map(|p| p[2]).fold(f64::MAX, f64::min);
+            c.set_base_command(cmd[0], cmd[1], cmd[2]);
+            let (mut hover, mut slam) = (0.0f64, 0.0f64);
+            for _ in 0..1250 {
+                step_controlled(&mut w, std::slice::from_mut(&mut c), 0.004).unwrap();
+                let tl = &c.telemetry;
+                for (i, p) in tl.feet_pos.iter().enumerate() {
+                    if tl.stance.get(i).copied().unwrap_or(false) {
+                        hover = hover.max(p[2] - sole);
+                    }
+                    slam = slam.max(tl.foot_fz[i]);
+                }
+            }
+            println!("{name} walking {cmd:?}: a planted foot up to {:.0} mm off the floor, hardest footfall {:.2} of its weight, \
+                steps {}, QP failures {}", hover * 1e3, slam / (c.mass * G), c.telemetry.steps_taken, c.telemetry.qp_failures);
+            if !upright(&mut w, name, p0[2]) {
+                bad.push(format!("{name} fell walking {cmd:?}"));
+            } else if hover >= 0.02 {
+                bad.push(format!("{name} stood on a foot {:.0} mm off the floor, walking {cmd:?}", hover * 1e3));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Told to stop, the arm-dog stands within 3 s, from any walk and part of a step, and stays standing. On the spot its trot
+/// sways faster than the 0.05 m/s it once had to slow to, and it trotted on and on, drifting half a metre.
+#[test]
+fn the_arm_dog_stands_soon_after_a_walk() {
+    let name = "quad-arm";
+    let (mut worst, mut far) = (0.0f64, 0.0f64);
+    for cmd in [[0.3, 0.0, 0.0], [-0.2, 0.0, 0.0], [0.14, -0.1, 0.45], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0], [0.0, 0.0, 0.6],
+        [0.3, 0.0, -0.4], [0.2, -0.1, 0.0]]
+    {
+        for k in 0..4 {
+            let (mut w, mut c) = settled(name);
+            let (p0, _, _) = base(&mut w, name);
+            c.set_base_command(cmd[0], cmd[1], cmd[2]);
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 3.0 + 0.14 * f64::from(k)).unwrap();
+            c.set_base_command(0.0, 0.0, 0.0);
+            let (a, _, _) = base(&mut w, name);
+            let mut t = 0.0;
+            while t < 3.0 && !(c.is_standing() && t > 0.5) {
+                step_controlled(&mut w, std::slice::from_mut(&mut c), 0.02).unwrap();
+                t += 0.02;
+            }
+            let (b, _, _) = base(&mut w, name);
+            assert!(c.is_standing(), "{name} still trotting {t:.2} s after walking {cmd:?}");
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
+            assert!(c.is_standing() && upright(&mut w, name, p0[2]), "{name} did not stay standing after walking {cmd:?}");
+            worst = worst.max(t);
+            far = far.max((b[0] - a[0]).hypot(b[1] - a[1]));
+        }
+    }
+    println!("{name} told to stop after 32 walks: standing within {worst:.2} s, {far:.2} m on at most");
+}
+
 /// Carrying the stock base in its folded arm, the arm-dog is driven anywhere in its envelope, all of it at once (the
 /// meal asked 0.4 m/s ahead, 0.25 aside and 0.93 rad/s together, saturated to its envelope), and stopped and
 /// started again as the meal's contact gate refuses and accepts its steps: it must stay on its feet throughout.

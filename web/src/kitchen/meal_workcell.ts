@@ -433,14 +433,29 @@ export class MealWorkcell {
     this.walkMap = new KitchenWalkMap(map.room_width_m, map.room_depth_m, map.static_aabbs, 0.30, 1.85);
     this.traffic = new MealTraffic(this.walkMap, map.room_width_m, map.room_depth_m, {
       yieldObstacles: () => {
-        // Fixed range tipping rest and stationed upright produce tray both overhang the range front
-        // at shoulder height; publish their accepted steel solids so yielding crew steer clear.
+        // Fixed range tipping rest, stationed upright produce tray, and open walk-in doors
+        // overhang the aisle; publish their accepted solids so yielding crew steer clear.
         const out: {id: string; footprint: FloorPoint[]}[] = [];
         for (const id of this.props.vegetablePour.stationed
           ? ["vessel:soup-tipping-rest", "vessel:produce"]
           : ["vessel:soup-tipping-rest"]) {
           const solids = this.contacts.world.fixtureSolids(id);
           if (solids.length) out.push({id, footprint: solidsFootprint(solids.map(s => ({shape: s.solid, pose: null})))});
+        }
+        const doors = this.contacts.applianceDoors();
+        for (const [key, id] of [
+          ["cooler", "fx_walkin_cooler_14x16_cam_door"],
+          ["freezer", "fx_walkin_freezer_10x14_cam_door"],
+        ] as const) {
+          if ((doors[key] ?? 0) <= 0.1) continue;
+          const pose = this.contacts.world.committedPose(id);
+          const solids = pose ? this.contacts.world.agentSolids(id) : [];
+          if (solids.length && pose) {
+            out.push({
+              id,
+              footprint: solidsFootprint(solids.map(s => ({shape: s.solid, pose: pose.links[s.link] ?? pose.root}))),
+            });
+          }
         }
         return out;
       },
@@ -739,6 +754,42 @@ export class MealWorkcell {
     };
   }
   /** Dispatch knows the shared crew poses and parking spaces. Leave other bodies room to finish their steps. */
+  private openWalkInDoors(): KitchenAabb[] {
+    const out: KitchenAabb[] = [];
+    const doors = this.contacts.applianceDoors();
+    for (const [key, id] of [
+      ["cooler", "fx_walkin_cooler_14x16_cam_door"],
+      ["freezer", "fx_walkin_freezer_10x14_cam_door"],
+    ] as const) {
+      if ((doors[key] ?? 0) <= 0.1) continue;
+      const leaf = this.options.scene.getObjectByName(id);
+      if (!leaf) continue;
+      const box = new Box3().setFromObject(leaf, true);
+      if (!box.isEmpty()) {
+        out.push({ id, min_m: [box.min.x, -box.max.z, box.min.y], max_m: [box.max.x, -box.min.z, box.max.y] });
+      }
+    }
+    return out;
+  }
+  private pathClearOfWalkInDoors(from: FloorPoint, to: FloorPoint, worker: MealWorker): FloorPoint[] {
+    const route = this.path(from, to, worker);
+    const openDoors = this.openWalkInDoors();
+    if (!route.length || !openDoors.length) return route;
+    const { room_width_m: width, room_depth_m: depth, static_aabbs } = this.options.controller.map;
+    const doorCheck = new KitchenWalkMap(width, depth, openDoors, 0.32, 1.85);
+    let cursor = from;
+    const hitsDoor = route.some(next => {
+      const blocked = !doorCheck.clear(cursor, next);
+      cursor = next;
+      return blocked;
+    });
+    if (!hitsDoor) return route;
+    const obstacles = [...static_aabbs, ...(this.loadedAisles.get(worker.id)?.cookware ?? []), ...openDoors];
+    const narrow = new KitchenWalkMap(width, depth, obstacles, 0.30, 1.85);
+    const wide = new KitchenWalkMap(width, depth, obstacles, worker.role === "arm-dog" ? 0.62 : 0.50, 1.85);
+    const around = this.aislePath(from, to, narrow, wide, true, true);
+    return around.length ? around : route;
+  }
   private routeAroundCrew(worker: MealWorker, route: FloorPoint[], detourToGoal = false) {
     const blocks: KitchenAabb[] = [];
     const add = (id: string, x: number, y: number, dx: number, dy: number) => {
@@ -771,16 +822,18 @@ export class MealWorkcell {
       }
     }
     const { room_width_m: width, room_depth_m: depth, static_aabbs } = this.options.controller.map;
+    const openDoors = this.openWalkInDoors();
     const peers = new KitchenWalkMap(width, depth, blocks, 0.30, 1.85);
+    const doorCheck = openDoors.length ? new KitchenWalkMap(width, depth, openDoors, 0.32, 1.85) : undefined;
     let start = worker.position;
     if (
       route.every((next) => {
-        const clear = peers.clear(start, next);
+        const clear = peers.clear(start, next) && (!doorCheck || doorCheck.clear(start, next));
         start = next;
         return clear;
       })
     ) return route;
-    const obstacles = [...static_aabbs, ...(this.loadedAisles.get(worker.id)?.cookware ?? []), ...blocks];
+    const obstacles = [...static_aabbs, ...(this.loadedAisles.get(worker.id)?.cookware ?? []), ...openDoors, ...blocks];
     const stride = worker.role === "arm-dog"
       ? 0.62
       : worker.role === "humanoid"
@@ -2240,7 +2293,12 @@ export class MealWorkcell {
       if (robot) turnPoint = robotDockApron(entry, point, yaw, ARCHETYPE_CATALOG[robot.archetype_id]!, this.walkMap);
       if (cold && !turnPoint && this.walkMap.clear(entry, point)) coldEntry = entry;
       if (!inColdDoorway && !turnPoint && this.walkMap.clear(entry, point)) {
-        const toEntry = this.path(worker.position, entry, worker);
+        const align: FloorPoint | undefined = cold && behind < apron - 0.15 && Math.abs(fromSide) >= 0.25
+          ? [entry[0], worker.position[1]] : undefined;
+        const toEntry = align && this.walkMap.clear(worker.position, align) && this.walkMap.clear(align, entry)
+          ? [align, entry]
+          : cold ? this.pathClearOfWalkInDoors(worker.position, entry, worker)
+          : this.path(worker.position, entry, worker);
         if (toEntry.length) route = [...toEntry, point];
       }
     }
@@ -2331,8 +2389,12 @@ export class MealWorkcell {
           : Infinity;
         const detourInColdDoorway = detourBehind > 0 && detourAcross < 0.25 &&
           this.walkMap.clear(detourEnd, point);
+        const detourAlign: FloorPoint | undefined = coldEntry && !detourInColdDoorway &&
+          detourBehind < 1.50 && detourAcross >= 0.25 ? [coldEntry[0], detourEnd[1]] : undefined;
         const approachCold = coldEntry && !detourInColdDoorway
-          ? this.path(detourEnd, coldEntry, worker)
+          ? (detourAlign && this.walkMap.clear(detourEnd, detourAlign) && this.walkMap.clear(detourAlign, coldEntry)
+            ? [detourAlign, coldEntry]
+            : this.pathClearOfWalkInDoors(detourEnd, coldEntry, worker))
           : undefined;
         route = approachCold?.length ? [...trafficVia, ...approachCold, point] : [...trafficVia, point];
       }

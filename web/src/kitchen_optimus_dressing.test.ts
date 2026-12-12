@@ -474,4 +474,40 @@ for (const hz of [30, 32]) {
     expect(unopposed).toBe(0);
     cell.dispose();
   }, 180_000);
+
+  test(`Optimus approaching the open walk-in freezer from the southwest clears the 110-deg door leaf at ${hz} Hz`, async () => {
+    const { b, cell, controller, props, contacts, id } = await setupDressingAssay({ withCrew: false });
+    b.completed.delete("broccoli-stock");
+    b.side.completed.delete("broccoli-stock");
+    b.lots["broccoli-stock"].at = "freezer";
+    b.lots["broccoli-stock"].holder = null as string | null;
+    b.assignments.clear();
+    const r = controller.robots.find(x => x.id === id)!;
+    // Start southwest of the freezer apron so a straight diagonal to [6.27, 6.86] would cross
+    // fx_walkin_freezer_10x14_cam_door (the geometry hit during the unseeded cold hybrid shift).
+    r.pose.t = [5.35, 4.50, 0];
+    r.yaw_rad = Math.PI / 2;
+    r.pose.q = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
+    b.assignments.set(id, { worker: id, id: "broccoli-stock", station: "freezer", phase: "collect", progress: 0 });
+    props.update(b);
+    const dt = 1 / hz;
+    let packet = controller.snapshot();
+    let doorHits = 0, reachedDock = false;
+    for (let tick = 0; tick < hz * 25 && !reachedDock; tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleInput);
+      cell.afterStep(packet);
+      const res = contacts.last?.agents.get(id);
+      if (res && res.fraction < 0.02 &&
+        res.contacts.some(c =>
+          (c.a.agent ?? c.a.fixture) === "fx_walkin_freezer_10x14_cam_door" ||
+          (c.b.agent ?? c.b.fixture) === "fx_walkin_freezer_10x14_cam_door")) {
+        doorHits++;
+      }
+      if (Math.hypot(r.pose.t[0] - 4.62, r.pose.t[1] - 6.86) < 0.12) reachedDock = true;
+    }
+    expect(doorHits).toBe(0);
+    expect(reachedDock).toBe(true);
+    cell.dispose();
+  }, 180_000);
 }

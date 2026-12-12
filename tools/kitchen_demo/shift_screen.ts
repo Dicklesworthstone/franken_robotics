@@ -11,9 +11,10 @@
  * Every screening run is a complete planar service (`--complete`) with the factor file (`--factors`), each factor
  * pinned or drawn from the stream keyed by (seed, factor). `world` is the fall-rate ensemble
  * (frob-kitchen-world-fall-rate-ensemble-xkzkj): one world-physics segment of `--seconds` per seed, every factor drawn
- * but the step rate (the world steps at 1/30 s), no stall stop before the horizon. `analyze` reads the receipts and the
- * plan, and writes `analysis.md` and `analysis.json` into DIR; for `world` it lists every fall with the member's seed
- * and factor values, and bounds the per-segment fall probability (Clopper-Pearson).
+ * but the step rate (the world steps at 1/30 s), no stall stop before the horizon, each member ended at its first fall.
+ * `analyze` reads the receipts and the plan, and writes `analysis.md` and `analysis.json` into DIR; for `world` it lists
+ * every fall with the member's seed and factor values, counts the first falls by robot, job and first sign, and bounds
+ * the per-segment probability of a fall (Clopper-Pearson).
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -23,7 +24,8 @@ import {
   band, bandNeedsRange, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signTest,
   zeroCrossing, type MorrisDesign, type MorrisFactor,
 } from "../../web/src/kitchen/shift_screening";
-import { breakEvenPercent, clopperPearson, runOutputs, unservedNote, unservedRun, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
+import { breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
+import { fallSignsNote } from "../../web/src/kitchen/shift_record";
 import { summarizeShift } from "../../web/src/kitchen/shift_report";
 
 const { values, positionals } = parseArgs({
@@ -108,10 +110,11 @@ if (positionals[0] === "morris" && values.out) {
   const jobs: BatchJob[] = [];
   for (let seed = first; seed < first + n; seed++) {
     // Each member draws every factor from (seed, factor) but the step rate; the stall limit lies past the horizon so
-    // every member is exposed for the whole segment unless it ends otherwise.
+    // every member is exposed for the whole segment unless it ends otherwise. The bound counts members that fell, so a
+    // member ends at its first fall: ticks with a robot lying on the floor take many times longer.
     jobs.push({ name: `world-s${seed}`, args: ["--menu", values.menu!, "--mode", values.mode!, "--physics", "world",
       "--seconds", String(seconds), "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "60",
-      "--stall-s", String(seconds + 1), ...pin("step-rate", "nominal")] });
+      "--stall-s", String(seconds + 1), "--stop-at-fall", ...pin("step-rate", "nominal")] });
   }
   write({ kind: "world", menu: values.menu!, mode: values.mode!, seed: first, seconds, jobs });
 } else if (positionals[0] === "analyze" && values.runs && JSON.parse(readFileSync(join(values.runs, "plan.json"), "utf8")).kind === "world") {
@@ -139,6 +142,7 @@ if (positionals[0] === "morris" && values.out) {
   }
   const counted = members.filter((m) => m.exposed), fell = counted.filter((m) => m.falls.length > 0);
   const bound = counted.length ? clopperPearson(fell.length, counted.length) : null;
+  const first = tallyFirstFalls(fell.map((m) => m.falls[0]!));
   const md: string[] = [`# World-physics fall-rate ensemble: ${plan.menu}, ${plan.mode} crew, ${plan.seconds} s segments`, "",
     `${members.length} of ${plan.jobs.length} members run; N = ${counted.length} counted (whole segment, or a fall before the end); ` +
     `${fell.length} with at least one fall; ${counted.reduce((a, m) => a + m.falls.length, 0)} falls in all.`, ""];
@@ -146,18 +150,22 @@ if (positionals[0] === "morris" && values.out) {
     md.push(`Per-segment probability of at least one fall (Clopper-Pearson, 95 %): ${(100 * fell.length / counted.length).toFixed(1)} % observed, ` +
       `two-sided interval ${(100 * bound.lower).toFixed(1)}-${(100 * bound.upper).toFixed(1)} %, one-sided upper bound ${(100 * bound.upperOneSided).toFixed(1)} %.`, "");
   }
+  if (fell.length) {
+    const line = (by: Record<string, number>) => Object.entries(by).map(([k, n]) => `${k} ${n}`).join(", ");
+    md.push(`First falls by robot: ${line(first.robot)}.`, "", `By job: ${line(first.job)}.`, "", `By first sign before the fall: ${line(first.firstSign)}.`, "");
+  }
   md.push("| member | seed | outcome | reached s | exit | wall s | digest | falls | QP failures | factor values |", "|---|---|---|---|---|---|---|---|---|---|");
   for (const m of members) {
     md.push(`| ${m.name} | ${m.seed} | ${m.outcome}${m.exposed ? "" : " (censored)"} | ${m.reachedS.toFixed(1)} | ${m.exit} | ${Math.round(m.wallS)} | ` +
       `${m.digest} | ${m.falls.length} | ${m.qpFailures ?? "–"} | ${JSON.stringify(Object.fromEntries(Object.entries(m.values).map(([k, v]) => [k, Number(v.toFixed(4))])))} |`);
   }
-  md.push("", "## Every fall", "", "| member | tick | t s | robot | job | leg | link (z m) | bumper | tilt ° | stood again |", "|---|---|---|---|---|---|---|---|---|---|");
+  md.push("", "## Every fall", "", "| member | tick | t s | robot | job | leg | link (z m) | bumper | tilt ° | stood again | signs before |", "|---|---|---|---|---|---|---|---|---|---|---|");
   for (const m of members) for (const f of m.falls) {
     md.push(`| ${m.name} | ${f.tick} | ${f.t.toFixed(1)} | ${f.robot} | ${f.job ?? "–"} | ${f.leg} | ${f.link ?? "–"} (${f.linkZ?.toFixed(3) ?? "–"}) | ` +
-      `${Math.round(f.bumper.forceN)} N ${f.bumper.link ?? ""} ${f.bumper.with ?? ""} | ${f.tiltDeg.toFixed(1)} | ${f.recoveredTick ?? "no"} |`);
+      `${Math.round(f.bumper.forceN)} N ${f.bumper.link ?? ""} ${f.bumper.with ?? ""} | ${f.tiltDeg.toFixed(1)} | ${f.recoveredTick ?? "no"} | ${fallSignsNote(f)} |`);
   }
   writeFileSync(join(dir, "analysis.md"), md.join("\n") + "\n");
-  writeFileSync(join(dir, "analysis.json"), JSON.stringify({ plan: { ...plan, jobs: plan.jobs.length }, bound,
+  writeFileSync(join(dir, "analysis.json"), JSON.stringify({ plan: { ...plan, jobs: plan.jobs.length }, bound, firstFalls: first,
     members: members.map(({ falls, ...m }) => ({ ...m, falls: falls.map(({ before: _b, ...f }) => f) })) }, null, 1) + "\n");
   console.log(md.join("\n"));
 } else if (positionals[0] === "analyze" && values.runs) {

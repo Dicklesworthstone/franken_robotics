@@ -3,7 +3,7 @@ import { shiftReportMarkdown, summarizeShift } from "./shift_report";
 
 const fall = { tick: 3876, t: 129.2, robot: "optimus-01", archetype: "optimus", job: "produce", leg: "Collect chilled vegetables",
   link: "right.knee", linkZ: 0.27, bumper: { forceN: 0, link: null, with: null }, baseZ: 0.58, tiltDeg: 36.7, payloadKg: 2.2,
-  recoveredTick: null, before: [] };
+  recoveredTick: null, signs: [{ kind: "straight leg" as const, tick: 3816, at: "left.knee", worst: 0.02 }], before: [] };
 const counter = { total: 0, firstTick: null, lastTick: null };
 const world = { falls: [fall], fallenAtEnd: ["optimus-01"], qpFailures: { total: 2, byRobot: {} }, splitSubsteps: counter,
   contactsCulled: { total: 7, firstTick: 10, lastTick: 90 }, narrowphaseErrors: counter, builds: 1,
@@ -26,6 +26,7 @@ test("a world run's log becomes its summary: outcome, digest, falls, failures, c
   const md = shiftReportMarkdown("run", s);
   expect(md).toContain("outcome: **limit**");
   expect(md).toContain("| 3876 | 129.2 | optimus-01 | produce |");
+  expect(md).toContain("straight leg 2.0 s before (left.knee, 0.02 rad)");
   expect(md).toContain("3 of 300 world-robot ticks (1.00%)");
 });
 
@@ -39,6 +40,8 @@ test("a stall, an abort, a served menu and a run cut off mid-line are each told 
     physics: "world", readDelayTicks: 0, ticks: 4000, digest: "ff", stall: null, world }));
   expect(aborted).toMatchObject({ outcome: "aborted", elapsedS: 133, ticks: 4000, digest: "ff" });
   expect(aborted.jobs).toEqual([{ id: "board-setup", atS: 25.4, worker: "chef-prep" }]);
+  expect(summarizeShift(log({ ...final, stoppedAtFall: true })).outcome).toBe("fell");
+  expect(summarizeShift(log({ ...final, stoppedAtFall: false })).outcome).toBe("limit");
   const served = summarizeShift(log({ ...final, jobs: ["serve"], portions: { soup: 25, pasta: 25, broccoli: 0 } },
     { aborted: { tick: 9000, t: 1500, finalChecks: true, error: "late check" }, physics: "world", readDelayTicks: 2,
       ticks: 9000, digest: "0123456789abcdef", stall: null, world }));

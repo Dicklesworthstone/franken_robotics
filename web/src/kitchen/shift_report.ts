@@ -3,7 +3,7 @@
  * a summary: how the run ended, its digest, every fall, the world's failures, coverage, per-job completion times,
  * portions and temperatures; and writes it as a Markdown report (`kitchen_shift_report.ts`).
  */
-import type { CounterRecord, CoverageTally, FallRecord, ShiftTorques } from "./shift_record";
+import { fallSignsNote, type CounterRecord, type CoverageTally, type FallRecord, type ShiftTorques } from "./shift_record";
 
 export interface JobTime {
   id: string;
@@ -17,9 +17,9 @@ export interface ShiftSummary {
   mode: string;
   menu: string;
   /** finished: the menu was served; stalled: the runner's stall report; aborted: a physical check failed before the
-   * final receipt; limit: the time limit came first; wall: the run was stopped from outside (the envelope's wall
-   * limit) and only its periodic reports and fall lines remain. */
-  outcome: "finished" | "stalled" | "aborted" | "limit" | "wall";
+   * final receipt; fell: `--stop-at-fall` ended it at its first fall; limit: the time limit came first; wall: the run
+   * was stopped from outside (the envelope's wall limit) and only its periodic reports and fall lines remain. */
+  outcome: "finished" | "stalled" | "aborted" | "fell" | "limit" | "wall";
   elapsedS: number;
   ticks: number;
   digest: string;
@@ -98,7 +98,7 @@ export function summarizeShift(text: string): ShiftSummary {
   const history = ((final?.history ?? periodic?.newlyCompleted ?? []) as JobTime[]).map(({ id, atS, worker }) => ({ id, atS, worker }));
   const finished = Boolean(final && (final.portions as Record<string, number> | undefined)?.soup === 25 &&
     (final.portions as Record<string, number>).pasta === 25 && (final.jobs as string[]).includes("serve"));
-  const outcome: ShiftSummary["outcome"] = aborted && !aborted.finalChecks ? "aborted" : stall ? "stalled" : finished ? "finished" : "limit";
+  const outcome: ShiftSummary["outcome"] = aborted && !aborted.finalChecks ? "aborted" : stall ? "stalled" : finished ? "finished" : record.stoppedAtFall ? "fell" : "limit";
   const staffed = final?.staffedHours as { cooks: number } | undefined, work = final?.workHours as { cooks: number; robots: number } | undefined;
   return {
     physics: String(record.physics ?? "planar"),
@@ -168,9 +168,9 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
       }
     }
     if (s.falls.length) {
-      out.push("", "| tick | t s | robot | job | leg | link (z m) | bumper | base z m | tilt ° | stood again |", "|---|---|---|---|---|---|---|---|---|---|");
+      out.push("", "| tick | t s | robot | job | leg | link (z m) | bumper | base z m | tilt ° | stood again | signs before |", "|---|---|---|---|---|---|---|---|---|---|---|");
       for (const x of s.falls) {
-        out.push(`| ${x.tick} | ${f(x.t)} | ${x.robot} | ${x.job ?? "–"} | ${x.leg} | ${x.link ?? "–"} (${f(x.linkZ, 3)}) | ${f(x.bumper.forceN, 0)} N ${x.bumper.link ?? ""} ${x.bumper.with ?? ""} | ${f(x.baseZ, 3)} | ${f(x.tiltDeg)} | ${x.recoveredTick ?? "no"} |`);
+        out.push(`| ${x.tick} | ${f(x.t)} | ${x.robot} | ${x.job ?? "–"} | ${x.leg} | ${x.link ?? "–"} (${f(x.linkZ, 3)}) | ${f(x.bumper.forceN, 0)} N ${x.bumper.link ?? ""} ${x.bumper.with ?? ""} | ${f(x.baseZ, 3)} | ${f(x.tiltDeg)} | ${x.recoveredTick ?? "no"} | ${fallSignsNote(x)} |`);
       }
     }
   }

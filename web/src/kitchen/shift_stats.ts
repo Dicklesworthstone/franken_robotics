@@ -77,6 +77,22 @@ export function breakEvenPercent(mixed: RunOutputs, control: RunOutputs): number
   return mixed.robotOnShiftS > 0 ? 100 * (control.staffedCookS - mixed.staffedCookS) / mixed.robotOnShiftS : Number.NaN;
 }
 
+/** Who fell first in each ensemble member that had a fall, doing what, and what went wrong first: counts by robot, by
+ * the job it held, and by the first sign before the fall (`none` for a plain loss of balance). */
+export function tallyFirstFalls(falls: readonly { robot: string; job: string | null; leg: string; signs?: readonly { kind: string }[] }[]) {
+  const count = (key: (f: (typeof falls)[number]) => string) => {
+    const by = new Map<string, number>();
+    for (const f of falls) by.set(key(f), (by.get(key(f)) ?? 0) + 1);
+    return Object.fromEntries([...by].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
+  };
+  return {
+    robot: count((f) => f.robot),
+    // Between jobs a robot still has a leg to walk or a pose to hold; name that instead.
+    job: count((f) => f.job ?? `no job (${f.leg})`),
+    firstSign: count((f) => (f.signs ? f.signs[0]?.kind ?? "none" : "not recorded")),
+  };
+}
+
 export interface BatchJob {
   name: string;
   args: string[];

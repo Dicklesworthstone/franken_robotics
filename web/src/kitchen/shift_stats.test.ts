@@ -1,11 +1,27 @@
 import { expect, test } from "bun:test";
 import { parseFactorFile } from "./shift_factors";
-import { binomialCdf, bracketJobs, bracketMarkdown, bracketRows, breakEvenPercent, clopperPearson, runOutputs, unservedNote, unservedRun, type BracketPlan, type RunOutputs } from "./shift_stats";
+import { binomialCdf, bracketJobs, bracketMarkdown, bracketRows, breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, type BracketPlan, type RunOutputs } from "./shift_stats";
 import shipped from "./shift_factors.json";
 
 const file = parseFactorFile(shipped);
 const plan: BracketPlan = { menu: "minestrone", mixed: "hybrid", control: "human", job: "pasta-in", worldJob: "dry", limitS: 3000, worldLimitS: 900, seed: 1,
   factorsPath: "/f.json" };
+
+test("first falls are counted by robot, job and first sign, the commonest first", () => {
+  const plant = { kind: "unloaded plant" }, straight = { kind: "straight leg" }, contact = { kind: "contact" };
+  expect(tallyFirstFalls([
+    { robot: "quad-arm-01", job: "base", leg: "Stage tomato", signs: [plant, straight] },
+    { robot: "optimus-01", job: null, leg: "Clear the work surface", signs: [contact] },
+    { robot: "quad-arm-01", job: "dry", leg: "Stage macaroni", signs: [] },
+    { robot: "quad-arm-01", job: "base", leg: "Stage tomato", signs: [plant] },
+    { robot: "g1-01", job: "water", leg: "Fill", signs: undefined },
+  ])).toEqual({
+    robot: { "quad-arm-01": 3, "g1-01": 1, "optimus-01": 1 },
+    job: { base: 2, dry: 1, "no job (Clear the work surface)": 1, water: 1 },
+    firstSign: { "unloaded plant": 2, contact: 1, none: 1, "not recorded": 1 },
+  });
+  expect(Object.keys(tallyFirstFalls([]).robot)).toEqual([]);
+});
 
 test("a final receipt gives the study outputs, and break-even is the panel's saved staffed time per robot hour", () => {
   const out = runOutputs({ elapsed: 5830.8667, staffedHours: { cooks: 11661.7333 / 3600, robots: 17492.6 / 3600 },

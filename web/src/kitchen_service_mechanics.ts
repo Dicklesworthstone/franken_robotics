@@ -71,6 +71,9 @@ const { values } = parseArgs({
     record: { type: "boolean", default: false },
     // End the shift with a stall report when the meal has made no progress for this many seconds.
     "stall-s": { type: "string" },
+    // End a world shift within a second of its first fall: an ensemble counts members that fell, and a robot lying on
+    // the floor makes every later tick many times slower.
+    "stop-at-fall": { type: "boolean", default: false },
     // Factor brackets (`kitchen/shift_factors.ts`): each factor nominal, pinned by `--at id=low|high|nominal|<v>`,
     // or drawn within its bracket from the stream keyed by (--seed, factor).
     factors: { type: "string" },
@@ -120,6 +123,7 @@ if (factors) {
   if (Object.hasOwn(factors.values, "cook-walk-speed")) setScenarioWalkSpeed(factors.values["cook-walk-speed"]);
 }
 assert(stallS > 0, "--stall-s must be positive");
+assert(!values["stop-at-fall"] || values.physics === "world", "--stop-at-fall needs world physics");
 const recording = values.physics === "world" || values.record || values["stall-s"] !== undefined;
 assert(isMealCrew(values.mode));
 const mixed = mealCrews[values.mode].fleet !== "none";
@@ -464,6 +468,7 @@ function endFloor() {
 function shiftRecord() {
   return { physics: values.physics, readDelayTicks: readDelay, ticks: ticksRun, digest: digest!.hex(), stall,
     safety: safety.report(), world: recorder?.report(torques, endFloor()),
+    ...(values["stop-at-fall"] && { stoppedAtFall: recorder!.falls.length > 0 }),
     ...(severity && { severity: { cookPolicy: values["cook-policy"], ...severity.report() } }) };
 }
 const shiftStart = performance.now();
@@ -1097,7 +1102,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       (values.job !== "soup-pass" || !witness.releases.some(release => release.object === "soup-pan")) &&
       (values.job !== "pasta-pass" || !witness.releases.some(release => release.object === "pasta-pan")) &&
       (values.job !== "broccoli-stock" || !checkSteamPan || panTrip.sealedHeatJ > 0));
-    if (stall || witnessed || witness.finished || witness.elapsedS >= limit) break;
+    if (stall || witnessed || witness.finished || witness.elapsedS >= limit || (values["stop-at-fall"] && recorder?.falls.length)) break;
   }
 }
 await duty?.finish();

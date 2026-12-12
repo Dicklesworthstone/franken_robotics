@@ -150,6 +150,22 @@ export interface TrailSample {
   payloadKg: number;
 }
 
+/** What went wrong in the ten seconds before a fall, up to one second before it: from then on the legs take part in the
+ * topple whatever caused it. The first sign tells a controller's own fault from a push and from a plain loss of
+ * balance, which shows none. */
+export interface FallSign {
+  /** `unloaded plant`: a foot the controller counts as planted carries no load, longer than any gait leaves one.
+   * `straight leg`: a knee is straight, so the leg can no longer hold the body up. `contact`: something other than the
+   * floor and the robot itself pushes on it. */
+  kind: "unloaded plant" | "straight leg" | "contact";
+  /** The tick it was first seen. */
+  tick: number;
+  /** The foot (in the controller's order), the knee joint, or the link touched and what touched it. */
+  at: string;
+  /** Its extreme: the longest stretch [ticks], the least bend [rad], the strongest force [N]. */
+  worst: number;
+}
+
 export interface FallRecord {
   tick: number;
   /** Meal time at the fall [s]. */
@@ -169,6 +185,8 @@ export interface FallRecord {
   payloadKg: number;
   /** The tick the robot stood again (a world rebuild stands its robots up), or null while it lies. */
   recoveredTick: number | null;
+  /** What went wrong in the seconds before, first sign first; empty for a fall with none. */
+  signs: FallSign[];
   /** The robot's last two seconds before the fall, one sample a tick. */
   before: TrailSample[];
 }
@@ -218,6 +236,58 @@ export function outsideScalers(
 /** Foot, ankle, toe, sole and shin links: those that stand on the floor (or brush it in a step) and are no fall. */
 const STANDING_LINK = /ankle|toe|foot|sole|shank|shin/;
 const TRAIL_TICKS = 60;
+/** The signs of a fall are read over this many ticks before it, leaving out the last ones (the topple itself). */
+const SIGN_TICKS = 300, TOPPLE_TICKS = 30;
+/** A planted foot with less than this under it [N] carries nothing. In 600 s of clean world shifts the arm-dog's trot left
+ * one so for up to UNLOADED_TICKS_MAX ticks, between touching down in the plan and on the floor, a humanoid for 2. */
+const UNLOADED_N = 5, UNLOADED_TICKS_MAX = 6;
+/** A knee bent less than this [rad] is straight. The same clean shifts never bent one less than 0.33 rad. */
+const STRAIGHT_RAD = 0.1;
+/** The figure joint that bends each leg: a humanoid's knee, the arm-dog's shank. */
+const KNEE_JOINT = /\.(knee|shank)$/;
+
+/** One robot's legs and contact on one tick, as far as a fall's signs need them. */
+export interface LegSample {
+  tick: number;
+  /** Per foot: whether its controller counts it as planted, and the vertical floor force under it [N]. */
+  feet: readonly (readonly [boolean, number])[];
+  /** Per knee joint, its bend from a straight leg [rad]. */
+  knees: Readonly<Record<string, number>>;
+  bumper: readonly [number, string | null, string | null];
+}
+
+/** The signs before a fall at `fallTick` in a robot's leg history (see `FallSign`), first sign first. */
+export function fallSigns(history: readonly LegSample[], fallTick: number): FallSign[] {
+  const signs = new Map<FallSign["kind"], FallSign>();
+  const note = (kind: FallSign["kind"], tick: number, at: string, value: number, worse: (a: number, b: number) => boolean) => {
+    const seen = signs.get(kind);
+    if (!seen) signs.set(kind, { kind, tick, at, worst: value });
+    else if (worse(value, seen.worst)) signs.set(kind, { ...seen, at, worst: value });
+  };
+  const more = (a: number, b: number) => a > b, less = (a: number, b: number) => a < b;
+  const unloaded: number[] = [];
+  for (const s of history) {
+    if (s.tick < fallTick - SIGN_TICKS || s.tick > fallTick - TOPPLE_TICKS) continue;
+    s.feet.forEach(([planted, fz], foot) => {
+      unloaded[foot] = planted && fz < UNLOADED_N ? (unloaded[foot] ?? 0) + 1 : 0;
+      if (unloaded[foot] > UNLOADED_TICKS_MAX) note("unloaded plant", s.tick - unloaded[foot] + 1, `foot ${foot}`, unloaded[foot], more);
+    });
+    for (const [joint, bend] of Object.entries(s.knees)) {
+      if (Math.abs(bend) < STRAIGHT_RAD) note("straight leg", s.tick, joint, Math.abs(bend), less);
+    }
+    const [force, link, other] = s.bumper;
+    if (bumperContact(force, other)) note("contact", s.tick, `${link} on ${other}`, force, more);
+  }
+  return [...signs.values()].sort((a, b) => a.tick - b.tick);
+}
+
+/** A fall's signs for a table, first sign first. A receipt from before they were recorded says so. */
+export function fallSignsNote(fall: { tick: number; signs?: readonly FallSign[] }): string {
+  if (!fall.signs) return "not recorded";
+  const unit = { "unloaded plant": "ticks", "straight leg": "rad", contact: "N" }, digits = { "unloaded plant": 0, "straight leg": 2, contact: 0 };
+  return fall.signs.map((s) => `${s.kind} ${((fall.tick - s.tick) / 30).toFixed(1)} s before ` +
+    `(${s.at}, ${s.worst.toFixed(digits[s.kind])} ${unit[s.kind]})`).join("; ") || "none";
+}
 
 function tiltDeg(q: readonly [number, number, number, number]) {
   const [x, y] = q;
@@ -229,6 +299,7 @@ export class WorldShiftRecorder {
   readonly falls: FallRecord[] = [];
   private readonly lying = new Map<string, FallRecord>();
   private readonly trails = new Map<string, TrailSample[]>();
+  private readonly legs = new Map<string, LegSample[]>();
   /** Per robot: QP failures in worlds already rebuilt, the last count read in the present world, totals and ticks. */
   private readonly qp = new Map<string, { base: number; last: number; firstTick: number | null; firstJob: string | null; lastTick: number | null }>();
   private worldBase = { splits: 0, culled: 0, narrowphaseErrors: 0 };
@@ -286,6 +357,13 @@ export class WorldShiftRecorder {
       trail.push(sample);
       if (trail.length > TRAIL_TICKS) trail.shift();
       this.trails.set(robot.id, trail);
+      const legs = this.legs.get(robot.id) ?? [];
+      legs.push({
+        tick, feet: r.controller.feet.map((f) => [f.stance, f.fz] as const), bumper: sample.bumper,
+        knees: Object.fromEntries(Object.entries(r.angles).filter(([joint]) => KNEE_JOINT.test(joint))),
+      });
+      if (legs.length > SIGN_TICKS + 1) legs.shift();
+      this.legs.set(robot.id, legs);
       const lying = this.lying.get(robot.id);
       if (r.fallen && !lying) {
         let link: string | null = null, linkZ: number | null = null;
@@ -299,7 +377,8 @@ export class WorldShiftRecorder {
         const fall: FallRecord = {
           tick, t, robot: robot.id, archetype: robot.archetype_id, job: jobOf(robot.id), leg: robot.mission_leg,
           link, linkZ, bumper: { forceN: r.bumper.forceN, link: r.bumper.link, with: r.bumper.with },
-          baseZ: r.t[2], tiltDeg: tiltDeg(r.q), payloadKg: robot.payload?.mass_kg ?? 0, recoveredTick: null, before: [...trail],
+          baseZ: r.t[2], tiltDeg: tiltDeg(r.q), payloadKg: robot.payload?.mass_kg ?? 0, recoveredTick: null,
+          signs: fallSigns(legs, tick), before: [...trail],
         };
         this.falls.push(fall);
         this.lying.set(robot.id, fall);

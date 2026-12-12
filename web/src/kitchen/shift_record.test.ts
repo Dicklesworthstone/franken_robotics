@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import {
-  DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder, type PacketRobot,
-  type RecordedWorld,
+  DelayedWorldPhysics, fallSigns, fallSignsNote, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest,
+  WorldShiftRecorder, type LegSample, type PacketRobot, type RecordedWorld,
 } from "./shift_record";
+import recordedFall from "./testdata/recorded-armdog-fall.json";
 import type { ContactPoint } from "./spatial_contacts";
 import type { WorldDiagnostics, WorldPhysics, WorldRobotReading } from "./world_fleet";
 
@@ -130,6 +131,47 @@ test("every fall is recorded with its tick, job, robot and link, and a robot sta
   rec.suspendCheck("optimus-arm-chest");
   rec.suspendCheck("optimus-arm-chest");
   expect(rec.report().suspendedChecks).toEqual({ "optimus-arm-chest": 2 });
+});
+
+/** The arm-dog's ten seconds before a recorded fall, as the recorder keeps them. */
+const armdog: LegSample[] = recordedFall.rows.map((row) => ({
+  tick: row[0]!, bumper: [0, null, null],
+  feet: [0, 1, 2, 3].map((k) => [row[1 + 2 * k] === 1, row[2 + 2 * k]!] as const),
+  knees: Object.fromEntries(recordedFall.knees.map((joint, k) => [joint, row[9 + k]!])),
+}));
+
+test("a recorded fall shows the foot that was planted in the air first, then the leg that went straight under it", () => {
+  const signs = fallSigns(armdog, recordedFall.fallTick);
+  // Mid-trot at tick 553 the controller counted all four feet as planted; the right hind one hung unloaded for 8 ticks.
+  expect(signs.map((s) => [s.kind, s.tick, s.at])).toEqual([["unloaded plant", 553, "foot 3"], ["straight leg", 558, "hind.right.shank"]]);
+  expect(signs[0]!.worst).toBe(8);
+  expect(signs[1]!.worst).toBeLessThan(0.01);
+  expect(fallSignsNote({ tick: recordedFall.fallTick, signs })).toBe(
+    "unloaded plant 5.0 s before (foot 3, 8 ticks); straight leg 4.8 s before (hind.right.shank, 0.00 rad)");
+  // The same trot up to that tick has no sign: a fall there would be a plain loss of balance.
+  const before = armdog.filter((s) => s.tick < 553);
+  expect(before.length).toBe(150);
+  expect(fallSigns(before, 553 + 29)).toEqual([]);
+  expect(fallSignsNote({ tick: 582, signs: [] })).toBe("none");
+  expect(fallSignsNote({ tick: 582 })).toBe("not recorded");
+});
+
+test("a push in the seconds before a fall is its sign; one during the topple, the floor's or the robot's own is not", () => {
+  const world = new ScriptedWorld(), rec = new WorldShiftRecorder(world);
+  const touch = (forceN: number, other: string | null) => reading(0.75, { bumper: { ...reading(0).bumper, forceN, link: "left.hand.little.mcp", with: other } });
+  const fallAfter = (from: number, at: (tick: number) => WorldRobotReading) => {
+    for (let tick = from; tick < from + 100; tick++) {
+      world.readings.set("g1-01", at(tick - from));
+      rec.observe(tick, tick / 30, robots, () => null);
+    }
+    world.readings.set("g1-01", reading(0.2, { fallen: true }));
+    return rec.observe(from + 100, 0, robots, () => null)[0]!.signs;
+  };
+  // 230 N on a fixed edge for 10 ticks, 60 ticks before the fall.
+  expect(fallAfter(0, (k) => (k >= 40 && k < 50 ? touch(k === 44 ? 230 : 120, "static") : reading(0.75))))
+    .toEqual([{ kind: "contact", tick: 40, at: "left.hand.little.mcp on static", worst: 230 }]);
+  expect(fallAfter(1000, (k) => (k > 75 ? touch(900, "static") : k === 20 ? touch(60, "self") : k === 30 ? touch(19, "static") : reading(0.75))))
+    .toEqual([]);
 });
 
 test("QP failures and the world's counters accumulate across world rebuilds", () => {

@@ -1,0 +1,240 @@
+/**
+ * ISO/TS 15066 contact severity for robot-cook encounters.
+ *
+ * Peak contact forces in the kitchen are 1/h artefacts of the integrator, so this does not grade contact by force.
+ * It uses the technical specification's power-and-force-limiting transient-contact model instead. A contact between
+ * a body region (effective mass m_H, effective spring constant k) and a robot (effective mass m_R along the approach)
+ * stays within the region's transient force F_T when the relative speed is at most
+ *   v_max = F_T / sqrt(μ k),   μ = (1/m_H + 1/m_R)⁻¹.
+ * m_R is the effective mass of the robot's closest link point along the approach, 1 / (J M⁻¹ Jᵀ), from the world's mass
+ * matrix (`KitchenWorld.point_effective_mass`).
+ *
+ * Provenance. The region values (quasi-static force F, spring constant k, effective mass m_H) are ISO/TS 15066's, as
+ * reproduced in Ghanbarzadeh A, Najafi E, "Safe Physical Human-Robot Interaction through Variable Impedance Control
+ * based on ISO/TS 15066", arXiv:2311.13814 (2023), Table 1, which also states the model above (its Eqs. 1-2). They are
+ * labelled `published-anchor`. They were not transcribed from a licensed copy of the specification. The transient
+ * force is twice the quasi-static force: Kirschner RJ, Mansfeld N, Abdolshah S, Haddadin S, "ISO/TS 15066: How
+ * Different Interpretations Affect Risk Assessment", arXiv:2203.02706 (2022), cite 280 N for a hand (2 × 140 N), so
+ * the factor is a published anchor for hands and `assumed` for the other regions. Transient contact with the head and
+ * neck is treated as never permissible (`assumed`). This is a severity screen for the simulation. It makes no
+ * conformity claim.
+ */
+import type { StaffFrame, Vec3 } from "./kitchen_staff";
+
+export type BodyRegion =
+  | "skull_forehead" | "face" | "neck" | "back_shoulders" | "chest" | "abdomen" | "pelvis"
+  | "upper_arm_elbow" | "lower_arm_wrist" | "hand_fingers" | "thigh_knee" | "lower_leg";
+
+export type Provenance = "published-anchor" | "assumed";
+
+export interface RegionLimit {
+  /** Maximum permissible quasi-static force [N]. */
+  quasiStaticN: number;
+  /** Effective spring constant of the region [N/mm]. */
+  springNPerMm: number;
+  /** Effective mass of the region [kg]. */
+  massKg: number;
+  /** Transient force as a multiple of the quasi-static force; 0 where no transient contact is permissible. */
+  transientFactor: number;
+  values: Provenance;
+  transient: Provenance;
+}
+
+const region = (quasiStaticN: number, springNPerMm: number, massKg: number, transientFactor: number,
+  transient: Provenance): RegionLimit =>
+  ({ quasiStaticN, springNPerMm, massKg, transientFactor, values: "published-anchor", transient });
+
+/** ISO/TS 15066 body-region values as reproduced in arXiv:2311.13814 Table 1 (see the module comment). */
+export const ISO_TS_15066_REGIONS: Readonly<Record<BodyRegion, RegionLimit>> = {
+  skull_forehead: region(130, 150, 4.4, 0, "assumed"),
+  face: region(65, 75, 4.4, 0, "assumed"),
+  neck: region(150, 50, 1.2, 0, "assumed"),
+  back_shoulders: region(210, 35, 40, 2, "assumed"),
+  chest: region(140, 25, 40, 2, "assumed"),
+  abdomen: region(110, 10, 40, 2, "assumed"),
+  pelvis: region(180, 25, 40, 2, "assumed"),
+  upper_arm_elbow: region(150, 30, 3, 2, "assumed"),
+  lower_arm_wrist: region(160, 40, 2, 2, "assumed"),
+  hand_fingers: region(140, 75, 0.6, 2, "published-anchor"),
+  thigh_knee: region(220, 50, 75, 2, "assumed"),
+  lower_leg: region(130, 60, 75, 2, "assumed"),
+};
+
+/** The largest relative speed [m/s] at which a transient contact with `body` keeps within its transient force. */
+export function permissibleSpeed(body: BodyRegion, robotMassKg: number): number {
+  const r = ISO_TS_15066_REGIONS[body];
+  if (!(robotMassKg > 0) || !Number.isFinite(robotMassKg)) throw new RangeError(`robot effective mass ${robotMassKg}`);
+  if (r.transientFactor === 0) return 0;
+  const mu = 1 / (1 / r.massKg + 1 / robotMassKg);
+  return r.transientFactor * r.quasiStaticN / Math.sqrt(mu * r.springNPerMm * 1000);
+}
+
+const STILL: Vec3 = [0, 0, 0];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const lerp = (a: Vec3, b: Vec3, s: number): Vec3 => [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s,
+  a[2] + (b[2] - a[2]) * s];
+
+/** The parameter in [0, 1] of the point of segment a-b nearest to p. */
+function nearestOnSegment(p: Vec3, a: Vec3, b: Vec3) {
+  const ab = sub(b, a), len2 = dot(ab, ab);
+  return len2 > 0 ? Math.min(1, Math.max(0, dot(sub(p, a), ab) / len2)) : 0;
+}
+
+/** The cook's bone each ISO region is read from. Front and back split the trunk and the head. */
+const BONE_REGION: Record<string, BodyRegion | "trunk" | "head"> = {
+  pelvis: "pelvis", spine_01: "abdomen", spine_02: "trunk", spine_03: "trunk",
+  clavicle_L: "back_shoulders", clavicle_R: "back_shoulders", neck: "neck", head: "head",
+  upper_arm_L: "upper_arm_elbow", upper_arm_R: "upper_arm_elbow", forearm_L: "lower_arm_wrist",
+  forearm_R: "lower_arm_wrist", hand_L: "hand_fingers", hand_R: "hand_fingers", thigh_L: "thigh_knee",
+  thigh_R: "thigh_knee", shin_L: "lower_leg", shin_R: "lower_leg", foot_L: "lower_leg", foot_R: "lower_leg",
+  toe_L: "lower_leg", toe_R: "lower_leg",
+};
+
+/**
+ * The ISO body region of a point on or near a cook: the region of the posed bone nearest to it. Points in front of
+ * the cook (along its root's facing) on the upper trunk are chest, and those behind are back and shoulders. On the
+ * head, points in front and below the eyes are face, and the rest is skull and forehead. Feet count as lower legs,
+ * which is `assumed`: the reproduced table has no foot row.
+ */
+export function bodyRegionAt(frame: Pick<StaffFrame, "bones" | "root" | "gaze_target">, p: Vec3): BodyRegion {
+  let best: { name: string; d: number; at: Vec3 } | null = null;
+  for (const [name, bone] of Object.entries(frame.bones)) {
+    if (!(name in BONE_REGION)) continue;
+    const at = lerp(bone.head, bone.tail, nearestOnSegment(p, bone.head, bone.tail)), d = Math.hypot(...sub(p, at));
+    if (!best || d < best.d) best = { name, d, at };
+  }
+  if (!best) throw new RangeError("cook frame has no body bones");
+  const r = BONE_REGION[best.name]!;
+  const forward: Vec3 = [Math.cos(frame.root.yaw), Math.sin(frame.root.yaw), 0];
+  const front = dot(sub(p, best.at), forward) > 0;
+  if (r === "trunk") return front ? "chest" : "back_shoulders";
+  if (r === "head") return front && p[2] <= frame.gaze_target[2] ? "face" : "skull_forehead";
+  return r;
+}
+
+/** A collider point of a robot link in the kitchen frame, with its velocity [m/s]. */
+export interface RobotPoint {
+  robot: string;
+  link: string;
+  p: Vec3;
+  v: Vec3;
+}
+
+/** A cook's capsules now, with each capsule end's velocity (`[v0, v1]` by capsule id) over the last step. */
+export interface CookSample {
+  frame: Pick<StaffFrame, "staff_id" | "bones" | "root" | "gaze_target" | "volumes">;
+  endVelocities: ReadonlyMap<string, readonly [Vec3, Vec3]>;
+}
+
+/** m_eff [kg] of a robot link's material point `p` along unit direction `u` (the world's `point_effective_mass`). */
+export type EffectiveMass = (robot: string, link: string, p: Vec3, u: Vec3) => number;
+
+export interface Encounter {
+  robot: string;
+  cook: string;
+  startS: number;
+  endS: number;
+  /** The smallest robot-to-skin gap during the encounter [m] (negative: overlapping). */
+  minGapM: number;
+  /** The moment of the fastest closing speed while near. */
+  atS: number;
+  link: string;
+  body: BodyRegion;
+  /** The relative speed along the approach, positive when closing [m/s]. */
+  closingMps: number;
+  effectiveMassKg: number;
+  permissibleMps: number;
+  exceeded: boolean;
+}
+
+interface Open {
+  startS: number;
+  endS: number;
+  minGapM: number;
+  worst: Omit<Encounter, "robot" | "cook" | "startS" | "endS" | "minGapM"> | null;
+}
+
+/**
+ * Near-contact encounters between robots and cooks. An encounter opens when a robot collider point comes within
+ * `enterM` of a cook's capsule surface, and closes once every point is beyond `exitM`. For each encounter it keeps the
+ * moment of the fastest closing speed, and grades that moment with the ISO/TS 15066 transient model at the robot
+ * link's effective mass along the approach.
+ */
+export class ContactSeverityMonitor {
+  private open = new Map<string, Open>();
+  readonly encounters: Encounter[] = [];
+  constructor(readonly enterM = 0.05, readonly exitM = 0.10) {
+    if (!(enterM < exitM)) throw new RangeError("enter distance must be below exit distance");
+  }
+
+  observe(t: number, points: readonly RobotPoint[], cooks: readonly CookSample[], effectiveMass: EffectiveMass) {
+    const robots = new Map<string, RobotPoint[]>();
+    for (const p of points) (robots.get(p.robot) ?? robots.set(p.robot, []).get(p.robot)!).push(p);
+    for (const [robot, pts] of robots) for (const cook of cooks) {
+      const key = `${robot}\u0000${cook.frame.staff_id}`;
+      let gap = Infinity, closest: { rp: RobotPoint; skin: Vec3; vc: Vec3; n: Vec3 } | null = null;
+      for (const rp of pts) for (const vol of cook.frame.volumes) {
+        const s = nearestOnSegment(rp.p, vol.p0, vol.p1), axis = lerp(vol.p0, vol.p1, s);
+        const toCook = sub(axis, rp.p), d = Math.hypot(...toCook), g = d - vol.radius_m;
+        if (g >= gap || d === 0) continue;
+        const n: Vec3 = [toCook[0] / d, toCook[1] / d, toCook[2] / d];
+        const [v0, v1] = cook.endVelocities.get(vol.capsule_id) ?? [STILL, STILL];
+        gap = g;
+        // The skin point faces the robot: the capsule's axis point moved back along the approach by its radius.
+        closest = { rp, skin: [axis[0] - n[0] * vol.radius_m, axis[1] - n[1] * vol.radius_m,
+          axis[2] - n[2] * vol.radius_m], vc: lerp(v0, v1, s), n };
+      }
+      const open = this.open.get(key);
+      if (!closest || gap > (open ? this.exitM : this.enterM)) {
+        if (open) this.close(robot, cook.frame.staff_id, open);
+        continue;
+      }
+      const o = open ?? { startS: t, endS: t, minGapM: gap, worst: null };
+      this.open.set(key, o);
+      o.endS = t;
+      o.minGapM = Math.min(o.minGapM, gap);
+      const { rp, skin, vc, n } = closest;
+      const closing = dot(sub(rp.v, vc), n);
+      if (o.worst && closing <= o.worst.closingMps) continue;
+      const body = bodyRegionAt(cook.frame, skin);
+      const m = effectiveMass(robot, rp.link, rp.p, n);
+      const vmax = permissibleSpeed(body, m);
+      o.worst = { atS: t, link: rp.link, body, closingMps: closing, effectiveMassKg: m, permissibleMps: vmax,
+        exceeded: closing > vmax };
+    }
+  }
+
+  /** Close every encounter still open (end of the run). */
+  finish() {
+    for (const [key, o] of this.open) {
+      const [robot, cook] = key.split("\u0000") as [string, string];
+      this.close(robot, cook, o);
+    }
+    return this.encounters;
+  }
+
+  private close(robot: string, cook: string, o: Open) {
+    this.open.delete(`${robot}\u0000${cook}`);
+    if (o.worst) this.encounters.push({ robot, cook, startS: o.startS, endS: o.endS, minGapM: o.minGapM, ...o.worst });
+  }
+}
+
+/** Per-run summary: encounter and exceedance counts per robot, and per region the speeds met and permitted. */
+export function summarizeEncounters(encounters: readonly Encounter[]) {
+  const byRobot: Record<string, { encounters: number; exceedances: number }> = {};
+  const byRegion: Partial<Record<BodyRegion, { encounters: number; maxClosingMps: number; minPermissibleMps: number;
+    maxPermissibleMps: number }>> = {};
+  for (const e of encounters) {
+    const r = byRobot[e.robot] ??= { encounters: 0, exceedances: 0 };
+    r.encounters++;
+    if (e.exceeded) r.exceedances++;
+    const b = byRegion[e.body] ??= { encounters: 0, maxClosingMps: -Infinity, minPermissibleMps: Infinity,
+      maxPermissibleMps: -Infinity };
+    b.encounters++;
+    b.maxClosingMps = Math.max(b.maxClosingMps, e.closingMps);
+    b.minPermissibleMps = Math.min(b.minPermissibleMps, e.permissibleMps);
+    b.maxPermissibleMps = Math.max(b.maxPermissibleMps, e.permissibleMps);
+  }
+  return { encounters: encounters.length, exceedances: encounters.filter((e) => e.exceeded).length, byRobot, byRegion };
+}

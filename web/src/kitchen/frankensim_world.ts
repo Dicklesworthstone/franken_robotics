@@ -51,6 +51,11 @@ export interface KitchenWorldHandle {
   /** A body's bumper over every substep since it was last taken, and a fresh one started (`BUMPER_FIELDS` values, see
    * `readBumper`). */
   take_bumper(id: string): Float64Array;
+  /** Read back, from the next substep on, the torque every robot joint delivers (feedforward plus the world's servo);
+   * `false` stops it. It only reads. */
+  set_torque_readback(on: boolean): void;
+  /** A robot's joint torques since they were last taken (see `readTorques`); empty while the readback is off. */
+  take_torques(id: string): Float64Array;
   /** Whole-body control (the crate's `src/control.rs`). */
   add_controller(robot: string): void;
   /** Forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s]. */
@@ -176,6 +181,33 @@ export function readBumper(world: KitchenWorldHandle, id: string): WorldBumper {
     peakN: v[0]!, link: v[1]!, other: v[2]!, point: [v[3]!, v[4]!, v[5]!], substepS: v[6]!, lastN: v[7]!, impulseNs: v[8]!,
     selfPeakN: v[9]!, selfLink: v[10]!, selfOther: v[11]!, spanS: v[12]!, substeps: v[13]!, minSubstepS: v[14]!,
   };
+}
+
+/** What one joint delivered over the substeps a torque readback covers (the crate's `world::TorqueReadback`). */
+export interface JointTorque {
+  /** Rated effort [N·m] (its URDF limit), the last substep's torque and the largest |torque| [N·m], its ratio to the
+   * effort, the time above the effort [s], the mechanical energy Σ|τ·v|·h [J] and the largest mechanical power [W]. */
+  effortNm: number;
+  lastNm: number;
+  peakNm: number;
+  peakRatio: number;
+  overS: number;
+  energyJ: number;
+  peakPowerW: number;
+}
+
+/** A robot's joint torques since they were last taken, by world joint name (`body_q_names` order), and the time they
+ * cover [s]; null while the readback is off. */
+export function readTorques(world: KitchenWorldHandle, id: string, joints: readonly string[]): { spanS: number; joints: Map<string, JointTorque> } | null {
+  const v = world.take_torques(id);
+  if (!v.length) return null;
+  const n = v[0]!, out = new Map<string, JointTorque>();
+  for (let k = 0; k < n && k < joints.length; k++) {
+    const o = 3 + 7 * k;
+    out.set(joints[k]!, { effortNm: v[o]!, lastNm: v[o + 1]!, peakNm: v[o + 2]!, peakRatio: v[o + 3]!, overS: v[o + 4]!,
+      energyJ: v[o + 5]!, peakPowerW: v[o + 6]! });
+  }
+  return { spanS: v[1]!, joints: out };
 }
 
 /** World pose of every link, keyed by `<body>/<link>`. */

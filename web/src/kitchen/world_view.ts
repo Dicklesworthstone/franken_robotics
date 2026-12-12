@@ -106,6 +106,18 @@ export function worldContactStats(world: Pick<WorldPhysics, "has" | "read">, ids
   return out;
 }
 
+/** Each world robot's joint torques since the world was built, for `getStats`, when the page reads them back
+ * (`?torques=1`): per joint (figure names), its rated effort, largest delivered |torque| and their ratio [N·m], time
+ * above the effort [s] and energy [J]. Robots without a readback are left out. */
+export function worldTorqueStats(world: Pick<WorldPhysics, "has" | "read">, ids: readonly string[]) {
+  const out: Record<string, NonNullable<WorldRobotReading["torque"]>> = {};
+  for (const id of ids) {
+    const t = world.has(id) ? world.read(id)?.torque : undefined;
+    if (t) out[id] = t;
+  }
+  return out;
+}
+
 /** The contact KPI for a sample: its value, its tooltip, and its tone. The force is the strongest total force from one
  * other body over the tick's substeps (what the collision label reads); the tooltip adds the tick's contact impulse and
  * the substep the force was read in. */

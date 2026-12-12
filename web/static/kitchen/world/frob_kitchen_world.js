@@ -736,6 +736,14 @@ export class KitchenWorld {
         }
     }
     /**
+     * Read back, from the next substep on, the torque every robot joint delivers (`world::TorqueReadback`); `false`
+     * stops it. It only reads.
+     * @param {boolean} on
+     */
+    set_torque_readback(on) {
+        wasm.kitchenworld_set_torque_readback(this.__wbg_ptr, on);
+    }
+    /**
      * Substeps redone as two halves because the contact solve did not converge at its tolerance, so far.
      * @returns {number}
      */
@@ -776,6 +784,25 @@ export class KitchenWorld {
         const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.kitchenworld_take_bumper(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v2;
+    }
+    /**
+     * A robot's joint torques since they were last taken, and a fresh readback started: `[joints n, time s, substeps]`,
+     * then per joint (in [`Self::body_q_names`] order) [`TORQUE_FIELDS`] values: rated effort [N·m], the last
+     * substep's torque [N·m], the largest |torque| [N·m] and its ratio to the effort, time above the effort [s],
+     * mechanical energy [J] and the largest mechanical power [W]. Empty while the readback is off.
+     * @param {string} id
+     * @returns {Float64Array}
+     */
+    take_torques(id) {
+        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_take_torques(this.__wbg_ptr, ptr0, len0);
         if (ret[3]) {
             throw takeFromExternrefTable0(ret[2]);
         }

@@ -9,7 +9,7 @@ import { BUILTIN_COMMISSARY, CommissaryFleetController, quadArmFolded, quadTurnT
 import { figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "./kitchen/safety_labels";
-import { contactKpi, worldContactStats } from "./kitchen/world_view";
+import { contactKpi, worldContactStats, worldTorqueStats } from "./kitchen/world_view";
 import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
 import { worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -729,5 +729,33 @@ test("a robot walking into a wall: the bumper reads every substep of each tick, 
   expect(worldContactStats(fleet, ["g1", "nobody"])).toEqual({ g1: { contact_peak_n: s.contact_peak_n,
     contact_n: s.contact_n, contact_with: "static", contact_link: s.contact_link,
     contact_impulse_ns: s.contact_impulse_ns, substep_s: WORLD_SUBSTEP_S } });
+  fleet.dispose();
+}, 300_000);
+
+test("with the torque readback on, each robot's joints report what they delivered, and getStats carries it", async () => {
+  const b = await bindings();
+  const plain = new WorldFleet(b, worldRobotModels());
+  const fleet = new WorldFleet(b, worldRobotModels(), null, { torqueReadback: true });
+  for (const f of [plain, fleet]) {
+    f.sync([{ id: "g1", archetype: "g1", x: 0, y: 0, yaw: 0 }], []);
+    f.command("g1", 0.3, 0, 0);
+    for (let k = 0; k < 60; k++) f.step(1 / 30);
+  }
+  // The readback only reads: the same motion either way.
+  expect(fleet.read("g1")!.t).toEqual(plain.read("g1")!.t);
+  expect(plain.read("g1")!.torque).toBeUndefined();
+  const t = fleet.read("g1")!.torque!;
+  const knee = t["left.knee"]!, ankle = t["left.ankle.pitch"]!;
+  console.log(`G1 walking 2 s, delivered: left knee peak ${knee.peakNm.toFixed(1)} N·m (${(100 * knee.peakRatio).toFixed(1)} % ` +
+    `of ${knee.effortNm} N·m, ${knee.energyJ.toFixed(1)} J), left ankle pitch peak ${ankle.peakNm.toFixed(1)} N·m ` +
+    `(${(100 * ankle.peakRatio).toFixed(1)} % of ${ankle.effortNm} N·m)`);
+  expect(knee.effortNm).toBe(139);
+  expect(knee.peakNm).toBeGreaterThan(10);
+  expect(knee.peakRatio).toBeCloseTo(knee.peakNm / 139, 12);
+  expect(knee.energyJ).toBeGreaterThan(0);
+  expect(Object.keys(t)).toHaveLength(29);
+  expect(worldTorqueStats(fleet, ["g1"])).toEqual({ g1: t });
+  expect(worldTorqueStats(plain, ["g1"])).toEqual({});
+  plain.dispose();
   fleet.dispose();
 }, 300_000);

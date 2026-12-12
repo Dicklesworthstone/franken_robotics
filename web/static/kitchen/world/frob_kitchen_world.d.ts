@@ -181,6 +181,11 @@ export class KitchenWorld {
      */
     set_stance_target(robot: string, x: number, y: number, yaw: number, on: boolean): void;
     /**
+     * Read back, from the next substep on, the torque every robot joint delivers (`world::TorqueReadback`); `false`
+     * stops it. It only reads.
+     */
+    set_torque_readback(on: boolean): void;
+    /**
      * Substeps redone as two halves because the contact solve did not converge at its tolerance, so far.
      */
     split_substeps(): number;
@@ -198,6 +203,13 @@ export class KitchenWorld {
      * [s] and substeps covered and the shortest substep [s].
      */
     take_bumper(id: string): Float64Array;
+    /**
+     * A robot's joint torques since they were last taken, and a fresh readback started: `[joints n, time s, substeps]`,
+     * then per joint (in [`Self::body_q_names`] order) [`TORQUE_FIELDS`] values: rated effort [N·m], the last
+     * substep's torque [N·m], the largest |torque| [N·m] and its ratio to the effort, time above the effort [s],
+     * mechanical energy [J] and the largest mechanical power [W]. Empty while the readback is off.
+     */
+    take_torques(id: string): Float64Array;
     time(): number;
 }
 
@@ -249,10 +261,12 @@ export interface InitOutput {
     readonly kitchenworld_set_link_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly kitchenworld_set_payload: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_stance_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly kitchenworld_set_torque_readback: (a: number, b: number) => void;
     readonly kitchenworld_split_substeps: (a: number) => number;
     readonly kitchenworld_step: (a: number, b: number) => [number, number];
     readonly kitchenworld_step_controlled: (a: number, b: number) => [number, number];
     readonly kitchenworld_take_bumper: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly kitchenworld_take_torques: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_time: (a: number) => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

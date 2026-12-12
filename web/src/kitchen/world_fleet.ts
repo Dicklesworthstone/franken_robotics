@@ -17,7 +17,7 @@
  */
 import { G1_JOINTS } from "../figures/g1_model";
 import { PATROL_FAMILY } from "./patrol_world_family";
-import { readBumper, readControllerState, type ControllerState, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
+import { readBumper, readControllerState, readTorques, type ControllerState, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
 
 /** Archetypes with a URDF and a whole-body controller. */
 export const WORLD_ARCHETYPES: ReadonlySet<string> = new Set(["g1", "optimus", "quad-arm"]);
@@ -127,6 +127,18 @@ export interface WorldRobotReading {
    * [s]: an impact's peak force scales as 1/substep, its impulse does not. */
   bumper: { forceN: number; point: [number, number] | null; link: string | null; with: string | null; lastN: number;
     impulseNs: number; substepS: number };
+  /** With the torque readback on (`WorldFleetOptions.torqueReadback`): what each joint (by figure name) has delivered
+   * since the world was built, its rated effort, largest |torque| and their ratio [N·m], time above the effort [s] and
+   * mechanical energy [J]. The world adds its servo to the controller's clamped feedforward, so a joint can deliver more
+   * than its effort. */
+  torque?: Record<string, { effortNm: number; peakNm: number; peakRatio: number; overS: number; energyJ: number }>;
+}
+
+/** How a `WorldFleet` reads its world beyond the robots' motion. */
+export interface WorldFleetOptions {
+  /** Read back the torque each robot joint delivers (`WorldRobotReading.torque`). Off by default: it costs a little per
+   * substep and changes nothing in the motion. */
+  torqueReadback?: boolean;
 }
 
 export interface WorldDiagnostics {
@@ -234,6 +246,8 @@ interface Member {
   linkNames: string[];
   /** Its bumper over the last step (taken from the world once per step: a reading takes it and starts a new one). */
   bump: WorldRobotReading["bumper"];
+  /** With the torque readback on: each joint's delivered torque since the build, by figure name. */
+  torque?: NonNullable<WorldRobotReading["torque"]>;
 }
 
 function addFixture(w: KitchenWorldHandle, b: WorldBox) {
@@ -267,7 +281,7 @@ export class WorldFleet implements WorldPhysics {
    * bounding boxes `sync` is passed (only the room's walls and the floor-level hazard zones are kept from those).
    */
   constructor(private readonly bindings: KitchenWorldBindings, private readonly models: Readonly<Record<string, WorldRobotModel>>,
-    fixtures: FixtureTwinAsset | null = null) {
+    fixtures: FixtureTwinAsset | null = null, private readonly options: WorldFleetOptions = {}) {
     if (fixtures?.fixtures.length) {
       const bad = fixtures.fixtures.find((f) => f.boxes.length % 6 !== 0);
       if (bad) throw new Error(`fixture twin ${bad.id}: ${bad.boxes.length} box values, not whole sextets`);
@@ -336,6 +350,7 @@ export class WorldFleet implements WorldPhysics {
     }
     const w = new this.bindings.KitchenWorld(WORLD_SUBSTEP_S, 0, 0, -GRAVITY);
     w.add_floor(0, FLOOR_MU);
+    if (this.options.torqueReadback) w.set_torque_readback(true);
     if (this.twinBoxes && this.twinGroups) w.add_static_boxes(this.twinBoxes, this.twinGroups, FIXTURE_MU);
     for (const b of boxes) addFixture(w, b);
     for (const r of legged) {
@@ -375,6 +390,8 @@ export class WorldFleet implements WorldPhysics {
     w.step_controlled(WORLD_SETTLE_S);
     this.world = w;
     this.takeBumpers();
+    // The settle's torques are the placement's, not the shift's.
+    if (this.options.torqueReadback) for (const m of this.members.values()) { w.take_torques(m.id); m.torque = {}; }
     this.builds++;
   }
 
@@ -439,6 +456,21 @@ export class WorldFleet implements WorldPhysics {
     this.world.step_controlled(dt);
     this.lastStepMs = performance.now() - start;
     this.takeBumpers();
+    if (this.options.torqueReadback) this.takeTorques();
+  }
+
+  /** Each robot's joint torques over the step just taken, added to what it has delivered since the build. */
+  private takeTorques() {
+    for (const m of this.members.values()) {
+      const t = readTorques(this.world!, m.id, m.joints);
+      if (!t || !m.torque) continue;
+      for (const [joint, j] of t.joints) {
+        const fig = figureJointName(m.archetype, joint), was = m.torque[fig];
+        m.torque[fig] = { effortNm: j.effortNm, peakNm: Math.max(was?.peakNm ?? 0, j.peakNm),
+          peakRatio: Math.max(was?.peakRatio ?? 0, j.peakRatio), overS: (was?.overS ?? 0) + j.overS,
+          energyJ: (was?.energyJ ?? 0) + j.energyJ };
+      }
+    }
   }
 
   room(): number {
@@ -482,6 +514,7 @@ export class WorldFleet implements WorldPhysics {
       // Tilt: the angle of the base's up axis (URDF z) from vertical.
       fallen: tz < 0.6 * m.standHeight || Math.acos(Math.max(-1, Math.min(1, rot[8]!))) > 0.7,
       bumper: m.bump,
+      ...(m.torque && { torque: structuredClone(m.torque) }),
     };
   }
 

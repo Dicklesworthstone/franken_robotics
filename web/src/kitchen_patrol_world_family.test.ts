@@ -127,7 +127,10 @@ test('an unseeded patrol preserves 128 physical ticks of both the drive and the 
     drive.update(JSON.stringify(state));
   }
   expect(drive.digest('hex')).toBe('e6afc9d977fcabba11916544f37c6647c1f9049a79cc529de033aa2e7746b720');
-  const native = new WorldFleet(await worldBindings(), worldRobotModels());
+  // Replay the exact pre-hull collider input that produced the archived physical trace.
+  const urdf = await Bun.file(new URL('../../apps/kitchen_world_wasm/tests/fixtures/g1-boxes.urdf',import.meta.url)).text();
+  expect(createHash('sha256').update(urdf).digest('hex')).toBe('7fc370339a8b7d74735961c8f54d5bf5156ff3166c3b7d2325ff069b4022170f');
+  const native = new WorldFleet(await worldBindings(), {g1:{...worldRobotModels().g1!,urdf,hullNames:[],hullCounts:[],hullPoints:[]}});
   try {
     native.sync([{id:'g1-01',archetype:'g1',x:7.32,y:3.2,yaw:.6}],[]);
     native.command('g1-01',.22,0,.05);
@@ -140,6 +143,30 @@ test('an unseeded patrol preserves 128 physical ticks of both the drive and the 
     }
   } finally { native.dispose(); }
   expect(world.digest('hex')).toBe('a8083d3a748a2ebac640c08e73af22aa1c2298e64f888085429b95b4461dfd5d');
+});
+test('the current patrol G1 matches the native hull fixture at every one of 128 physical ticks', async () => {
+  const fixtures = new URL('../../apps/kitchen_world_wasm/tests/fixtures/',import.meta.url);
+  const urdf = await Bun.file(new URL('g1.urdf',fixtures)).text();
+  const hulls: Record<string,number[][]> = await Bun.file(new URL('g1.hulls.json',fixtures)).json();
+  const hullNames = Object.keys(hulls);
+  expect(hullNames.length).toBeGreaterThan(0);
+  const bindings = await worldBindings();
+  const reference = new WorldFleet(bindings, {g1:{...worldRobotModels().g1!,urdf,hullNames,
+    hullCounts:hullNames.map(n => hulls[n]!.length),hullPoints:hullNames.flatMap(n => hulls[n]!.flat())}});
+  const live = new WorldFleet(bindings,worldRobotModels());
+  try {
+    for (const fleet of [reference,live]) {
+      fleet.sync([{id:'g1-01',archetype:'g1',x:7.32,y:3.2,yaw:.6}],[]);
+      fleet.command('g1-01',.22,0,.05);
+    }
+    for (let tick=0;tick<128;tick++) {
+      reference.step(1/32);
+      live.step(1/32);
+      expect(reference.read('g1-01')).toBeDefined();
+      expect(live.read('g1-01')).toEqual(reference.read('g1-01'));
+      expect(live.timeS).toBe(reference.timeS);
+    }
+  } finally { reference.dispose(); live.dispose(); }
 });
 test('the same sideways load slides a grippy body on seeded grease, while an adjacent dry contact holds', async () => {
   const bindings = await worldBindings();

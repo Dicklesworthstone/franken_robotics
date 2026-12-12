@@ -549,6 +549,48 @@ test("traffic and the cook use the packed pasta carrier's gross weight on both s
   cell.dispose();
 }, 45_000);
 
+test.each([30, 32] as const)("the P95 carries dry macaroni around the pantry turn without pinning the carton against the torso at %i Hz", async (hz) => {
+  const dir = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  const read = (name: string) => Bun.file(new URL(name, dir));
+  thermal.initSync({module: await read("thermal/fs_kitchen_engine_bg.wasm").arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures);
+  const props = await MealProps.load(stations, async name =>
+    (await loader.parseAsync(await read("meal/" + name + ".glb").arrayBuffer(), "")).scene);
+  const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
+  const controller = new CommissaryFleetController(room, "service"), contacts = new ServiceContacts(await fittedKitchen());
+  const cell = new MealWorkcell({scene: new Scene(), controller, cadFleet: new KitchenCadFleet(), contacts, manifest: model},
+    stations, rigs, lab, props);
+  const batch = new KitchenMealService(stations, lab, "human", "minestrone", "storage");
+  cell.start("human", "minestrone", batch);
+  // The storage shift's pantry stance, before the pickup. Reach for the actual shelf load.
+  const id = "chef-line", at = {x: 10.904551949, y: 1.818232286, yaw: Math.PI / 2};
+  const crew = cell["crew"];
+  for (const worker of crew.ids()) crew.release(worker);
+  crew.dispatch({staff_id: id, preset: "p95", seq: 1, at, goal: at, activity: "walk"});
+  cell["people"] = crew.frames();
+  batch.assignments.set(id, {id: "dry", worker: id, phase: "collect", station: "pantry", progress: 0});
+  const input = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0} as const;
+  let packet = controller.snapshot(), carried = 0, closest = Infinity;
+  for (let tick = 0; tick < 35 * hz && !batch.completed.has("dry"); tick++) {
+    cell.beforeStep(1 / hz, packet);
+    packet = controller.step(1 / hz, input);
+    cell.afterStep(packet);
+    if (!contacts.last?.agents.get(id)?.carried["dry-pasta"]) continue;
+    carried++;
+    for (const gap of contacts.world.gapsBetween({agent: id, link: "torso_lower"}, {agent: "dry-pasta"}, .5)) {
+      closest = Math.min(closest, gap.gap_m);
+    }
+  }
+  expect(carried).toBeGreaterThan(hz);
+  expect(closest).toBeLessThan(.5);
+  expect(closest).toBeGreaterThan(contacts.world.skin);
+  expect(batch.completed.has("dry")).toBe(true);
+  expect(batch.lots["dry-pasta"]).toMatchObject({at: "pasta", holder: null});
+  const range = "fx_" + stations.pasta.fixture.replaceAll("-", "_");
+  expect(contacts.world.restingSupport("dry-pasta", null, range, .002, .88)).toBeTruthy();
+  cell.dispose();
+}, 90_000);
+
 test("a released traffic reservation resumes the loaded aisle and a cook still occupying it stops the hotel", async () => {
   const assets = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
   thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", assets)).arrayBuffer()});
@@ -1664,7 +1706,7 @@ test.each([30, 32] as const)("laden arm-dog and P50 cook separate from fitted sh
     const cadFleet = new KitchenCadFleet();
     scene.add(cadFleet.group);
     const controller = new CommissaryFleetController(room, "service");
-    const props = await MealProps.load(stations, async name => loadGltf("meal/" + name + ".glb"));
+    const props = await MealProps.load(stations, name => loadGltf("meal/" + name + ".glb"));
     const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest: model }, stations, rigs, lab, props);
     const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
     for (const done of ["board-setup", "base", "water", "produce", "beans", "wash", "board", "soup-water", "knife", "load-veg", "return-veg-tray"] as const) {

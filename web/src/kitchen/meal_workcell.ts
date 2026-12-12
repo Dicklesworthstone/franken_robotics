@@ -338,6 +338,7 @@ export class MealWorkcell {
         () => this.props.soupAdditions.snapshot().firstWater,
         () => this.contacts.applianceHeat(),
         id => this.trayGripFor(id),
+        () => this.vegetableTransfer?.wrench,
       );
     }
     options.scene.add(props.root);
@@ -1070,6 +1071,10 @@ export class MealWorkcell {
       // The pan must clear the sprayer before the cook draws it sideways into a carrying grip.
       const reach = worker.role === "arm-dog" || (worker.role === "cook" && lot.at === "sink")
         ? 0.34
+        // The cook keeps this grip through the aisle turn. Leave the loaded
+        // macaroni carton forward of the lower torso as the pelvis rolls.
+        : worker.role === "cook" && lot.at === "pantry" && cargo === "dry-pasta"
+        ? 0.12
         : worker.role === "cook"
         ? 0.16
         : 0.20;

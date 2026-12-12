@@ -10,6 +10,7 @@ import {
   type Station,
 } from "./meal_service";
 import type { GraspOverlap } from "./meal_grasp_contacts";
+import type { VegetableWrenchAudit } from "./meal_pour";
 import type { MealWorkcell } from "./meal_workcell";
 import type { SoupAdditionReceipt } from "./meal_soup_additions";
 import shiftBands from "./shift_bands.json";
@@ -17,6 +18,29 @@ import shiftBands from "./shift_bands.json";
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
 type RecipeRun = Pick<KitchenMealService, "menu" | "mode" | "startAt" | "history">;
 type ShiftTotals = Pick<KitchenMealService, "elapsedS" | "humanWorkS" | "humanOnShiftS" | "robotOnShiftS">;
+
+/** The last checked support and peak load over accepted steps of this pour. */
+export function vegetableGripReading(audit?: VegetableWrenchAudit): string | undefined {
+  if (!audit?.evaluatedSteps) return;
+  const limit = audit.capacity.calibration;
+  if (audit.slippedSteps) return `Grip slipped · ${limit} limits`;
+  if (!audit.feasible) {
+    const reason = {
+      "separated-pads": "fingers apart",
+      "past-give": "pad compression",
+      "no-roller": "roller contact lost",
+      "pinch-exceeded": "pinch force",
+      "wrist-torque-exceeded": "wrist torque",
+      "hand-force-exceeded": "hand force",
+      "friction-slip": "friction",
+      unbalanced: "unbalanced load",
+      ok: "checking support",
+    }[audit.reason];
+    return `Lift paused · ${reason} (${limit})`;
+  }
+  const support = {"two-hand": "Two hands", "single-hand": "One hand", "rack-only": "On rack", unsupported: "Unsupported"};
+  return `${support[audit.mode]} · peak ${(100 * audit.maxSaturation).toFixed(1)}% of ${limit} limit`;
+}
 
 function cookOnlyCrew(mode: MealCrew) {
   if (hasPrepHandoff(mode)) return "prep-relief";
@@ -151,6 +175,7 @@ export class ServicePanel {
     private readonly readFiller: () => SoupAdditionReceipt,
     private readonly readCabinets: () => { steamOn: boolean; holdingOn: boolean },
     private readonly readTrayGrip: MealWorkcell["trayGripFor"],
+    private readonly readVegetableGrip: () => VegetableWrenchAudit | undefined,
   ) {
     this.start.disabled = false;
     this.start.onclick = () =>
@@ -326,6 +351,8 @@ export class ServicePanel {
         "Vegetables in stockpot",
         `${batch.vegetablesInSoupKg.toFixed(3)} / ${batch.vegetableLoadKg.toFixed(3)} kg`,
       );
+      const grip = vegetableGripReading(this.readVegetableGrip());
+      if (grip) metric("Vegetable tray grip", grip);
       if (batch.spilledVegetablesKg > 0) {
         metric("Spilled vegetables", `${batch.spilledVegetablesKg.toFixed(3)} kg`);
       }

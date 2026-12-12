@@ -2,6 +2,7 @@ import {expect,test} from "bun:test";
 import {Box3,BoxGeometry,CylinderGeometry,Group,InstancedMesh,Matrix4,Mesh,Quaternion,Raycaster,Vector3} from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {MealProps} from "./kitchen/meal_props";
+import {vegetableGripReading} from "./kitchen/meal_panel";
 import {VEGETABLE_POUR_COOK_STANCE,type PourWrenchContext} from "./kitchen/meal_pour";
 import {DEFAULT_P50_GRASP_CAPACITY,solveGraspWrench,solveMinimumFreeCouple,type GraspCapacityLimits,type WrenchPadContact} from "./kitchen/pour_wrench";
 import {stockpotOpening} from "./kitchen/meal_pot_filler";
@@ -665,7 +666,7 @@ test.each([30,32] as const)("P50 warm-start two-hand wrench-gated pour conserves
   fleet.startServiceShift("human");const packet=fleet.snapshot();
   const contacts=new ServiceContacts(await read("assets/commissary_catering_3200.glb"));
   batch.completed.add("knife");props.update(batch);
-  const pour=props.vegetablePour,dt=1/hz,originalKg=batch.lots.produce.kg,tray=props.cargo.get("produce")!;
+  const pour=props.vegetablePour,dt=1/hz,originalKg=batch.lots.produce.kg;
   // Verify full vs empty diced mass, bare tray mass, COM shift, and positive-definite inertia tensor.
   const fullDyn=props.produceDynamicsLocal(originalKg,true);
   const emptyDicedDyn=props.produceDynamicsLocal(0,true);
@@ -726,6 +727,7 @@ test.each([30,32] as const)("P50 warm-start two-hand wrench-gated pour conserves
   expect(audit!.warmStart).toBe(true);
   expect(audit!.feasible).toBe(true);
   expect(audit!.mode).toBe("two-hand");
+  expect(vegetableGripReading(audit)).toBe(`Two hands · peak ${(100*audit!.maxSaturation).toFixed(1)}% of modeled limit`);
   expect(audit!.refusedSteps).toBe(1);
   expect(audit!.slippedSteps).toBe(0);
   expect(audit!.twoHandSteps).toBeGreaterThan(50);
@@ -833,12 +835,20 @@ test.each([
   if(mode==="mid-pour-grip-loss-slips"){
     expect(faultTriggered).toBe(true);
     expect(audit!.slippedSteps).toBeGreaterThan(0);
+    expect(vegetableGripReading(audit)).toContain("Grip slipped");
     expect(angleAfterFault).toBeLessThan(peakAngle-0.05);
   }else{
     // Under reduced friction (mu=0.05), spherical-knob normal closure cannot sustain the pour past early tilt.
     expect(peakAngle).toBeLessThan(mode==="reduced-friction"?0.50:0.05);
     expect(audit!.feasible).toBe(false);
-    if(mode==="reduced-friction")expect(reasons.has("friction-slip")||reasons.has("pinch-exceeded")).toBe(true);
+    if(mode==="reduced-friction"){
+      expect(reasons.has("friction-slip")||reasons.has("pinch-exceeded")).toBe(true);
+      expect(audit!.slippedSteps).toBeGreaterThan(0);
+      expect(vegetableGripReading(audit)).toContain("Grip slipped");
+    }else{
+      expect(audit!.slippedSteps).toBe(0);
+      expect(vegetableGripReading(audit)).toContain("Lift paused");
+    }
     if(mode==="reduced-pinch"||mode==="removed-left-contact")expect(audit!.reason).toBe("pinch-exceeded");
     if(mode==="reduced-wrist-torque")expect(audit!.reason).toBe("wrist-torque-exceeded");
     if(mode==="separated-pads")expect(audit!.reason).toBe("separated-pads");

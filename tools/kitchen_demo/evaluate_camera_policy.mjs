@@ -1,36 +1,95 @@
-/** Compare the same physical patrol with observation and application of native BADAS controls.
- * Against a running pretrained web kitchen: node tools/kitchen_demo/evaluate_camera_policy.mjs --windows 8
+/** Compare the same physical patrol under observation, application and a negative control of native BADAS controls.
+ * Against a running pretrained web kitchen (a built site served on 127.0.0.1):
+ *   One pair:  node tools/kitchen_demo/evaluate_camera_policy.mjs --seed 0 --hazard speedrack_aisle --windows 2
+ *   The pre-registered paired study (pair i uses patrol seed S+i in every arm):
+ *     node tools/kitchen_demo/evaluate_camera_policy.mjs --plan tools/kitchen_demo/paired_study_plan.json \
+ *       --hazard none --seed 1 --pairs 10 --out report.json --log pairs.jsonl
+ *   Rerun one pair of a report and require every arm to repeat bit for bit:
+ *     node tools/kitchen_demo/evaluate_camera_policy.mjs --rerun report.json --hazard none --seed 3
  * The JSON report contains fixed-clock exposure samples. Wall rates include on-device inference.
  */
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {appendFileSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {parseArgs} from 'node:util';
 import {observeCheckpointWorker} from './observe_checkpoint_worker.mjs';
+import {episodeDigest, episodeMetrics, falsifier, pairRow, physicsSection, PLANAR_ENGINE, planSha256, REPORT_SCHEMA,
+  speedProvenance, summarize, validatePlan, validateReport} from './paired_study.mjs';
 
 const {chromium} = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
 const {values} = parseArgs({options: {
   url: {type: 'string', default: 'http://127.0.0.1:18795/kitchen/'},
   robot: {type: 'string', default: 'optimus'},
-  hazard: {type: 'string', default: 'none'},
+  hazard: {type: 'string'},
   seed: {type: 'string'},
-  windows: {type: 'string', default: '4'},
+  windows: {type: 'string'},
+  physics: {type: 'string'},
+  plan: {type: 'string'},
+  pairs: {type: 'string'},
+  out: {type: 'string'},
+  log: {type: 'string'},
+  rerun: {type: 'string'},
+  /** Extra page query parameters, e.g. --param speed_noise_std_mps=0.05 (a sweep factor level). */
+  param: {type: 'string', multiple: true, default: []},
+  concurrency: {type: 'string', default: '1'},
+  profile: {type: 'string'},
+  episodes: {type: 'string'},
 }});
-const windows = Number(values.windows), framesPerWindow = 16, target = windows * framesPerWindow + 1;
-assert(Number.isInteger(windows) && windows >= 2 && windows <= 60, 'Choose 2 through 60 inference windows');
-assert(['none', 'wet_floor', 'speedrack_aisle', 'door'].includes(values.hazard), 'Choose none, wet_floor, speedrack_aisle or door');
+const framesPerWindow = 16;
+const EXCLUDED = /Excluded patrol seed \d+: \S+ obstructed at tick zero/;
+const pageParams = Object.fromEntries(values.param.map(kv => {
+  const at = kv.indexOf('=');
+  assert(at > 0, 'A page parameter is key=value');
+  return [kv.slice(0, at), kv.slice(at + 1)];
+}));
+for (const key of ['scenario', 'seed', 'hazard', 'cameras', 'evaluation', 'cameraPolicy', 'robot', 'renderer', 'physics',
+  'worldAcceptance']) assert(!(key in pageParams), 'The study sets ' + key + ' itself');
 
-async function episode(browser, policy) {
+function logLine(record) {
+  const line = JSON.stringify({at: new Date().toISOString(), ...record});
+  if (values.log) appendFileSync(values.log, line + '\n');
+  console.error(line);
+}
+
+/** Truncated-horizon average displacement of the selected BADAS mode against the robot's own later path, in its
+ * forward-left frame at the exposure; steps after the episode's last exposure are not scored. */
+function trajectoryAde(prediction, exposures) {
+  const path = prediction.trajectory_xy?.[prediction.trajectory_best_mode];
+  const origin = exposures.find(e => e.timeS === prediction.capture_time_s);
+  if (!Array.isArray(path) || !origin) return null;
+  const end = exposures.at(-1).timeS, c = Math.cos(origin.yawRad), s = Math.sin(origin.yawRad);
+  let sum = 0, n = 0;
+  for (const [j, [forward, left]] of path.entries()) {
+    const t = origin.timeS + 0.1 * (j + 1);
+    if (t > end + 1e-9) break;
+    const k = Math.min(exposures.length - 2, Math.floor((t - exposures[0].timeS) * 8 + 1e-9));
+    const a = exposures[k], b = exposures[k + 1], w = (t - a.timeS) * 8;
+    const x = a.xM + w * (b.xM - a.xM) - origin.xM, y = a.yM + w * (b.yM - a.yM) - origin.yM;
+    sum += Math.hypot(c * x + s * y - forward, -s * x + c * y - left);
+    n++;
+  }
+  return n ? sum / n : null;
+}
+
+class ExcludedSeed extends Error {}
+
+async function episode(context, {policy, hazard, seed, windows, physics, params, fromFrame = framesPerWindow}) {
+  const target = windows * framesPerWindow + 1;
   const url = new URL(values.url);
-  if (values.seed !== undefined) url.searchParams.set('seed', values.seed);
-  if (values.hazard === 'door') assert(url.searchParams.has('seed'), 'The patrol family chooses a fitted door by seed');
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  if (seed !== undefined) url.searchParams.set('seed', String(seed));
+  if (hazard === 'door') assert(url.searchParams.has('seed'), 'The patrol family chooses a fitted door by seed');
   for (const [key, value] of Object.entries({scenario: 'patrol', cameras: 'selected', evaluation: 'lockstep',
     cameraPolicy: policy, robot: values.robot, renderer: 'webgl'})) url.searchParams.set(key, value);
-  if (values.hazard === 'none') url.searchParams.delete('hazard');
-  else url.searchParams.set('hazard', values.hazard);
-  const context = await browser.newContext({viewport: {width: 1280, height: 800}});
+  if (physics) url.searchParams.set('physics', physics);
+  // The world arm: the focal world robot moves only by its feet; the scene no longer cuts its motion.
+  if (physics === 'world') url.searchParams.set('worldAcceptance', 'off');
+  if (hazard === 'none') url.searchParams.delete('hazard');
+  else url.searchParams.set('hazard', hazard);
+  const page = await context.newPage(), opened = performance.now();
   try {
-    const page = await context.newPage(), wire = new Map(), predictions = [], errors = [];
+    const wire = new Map(), predictions = [], errors = [];
     let clip = createHash('sha256'), seq = 0;
     page.on('pageerror', error => errors.push(error.message));
     await observeCheckpointWorker(page, {
@@ -51,13 +110,15 @@ async function episode(browser, policy) {
         predictions.push({robot: packet.robot_id, generation: packet.generation, frame: r.frame_seq,
           model: r.model_source, speedSource: r.speed_source, speed: r.speed_mps, captureS: r.capture_time_s,
           mode: r.trajectory_best_mode, controlSteps: r.control_plan?.length, dtS: r.control_dt_s,
-          latencyMs: r.latency_ms, risk: r.collision_risk});
+          latencyMs: r.latency_ms, risk: r.collision_risk, riskLogit: r.risk_logit,
+          path: r.trajectory_xy?.[r.trajectory_best_mode], raw: {trajectory_xy: r.trajectory_xy,
+            trajectory_best_mode: r.trajectory_best_mode, capture_time_s: r.capture_time_s}});
       },
     });
-    await page.addInitScript(limit => {
-      const rows = [];
-      window.__policyEvaluationRows = rows;
-      window.__KITCHEN_RGB_EXPOSURE__ = sample => {
+    await page.addInitScript(({limit, robot}) => {
+      const rows = [], ticks = [], worldTicks = [];
+      Object.assign(window, {__policyEvaluationRows: rows, __policyEvaluationTicks: ticks, __policyEvaluationWorldTicks: worldTicks});
+      const recorder = sample => {
         const demo = window.__KITCHEN_DEMO__;
         if (!demo || rows.length === limit) return;
         const stats = demo.getStats(), frame = stats.submittedFrames;
@@ -66,24 +127,72 @@ async function episode(browser, policy) {
         const {rgb_base64, ...bodySample} = sample;
         rows.push({...bodySample, frame, wallMs: performance.now(), archetype: body.archetype_id,
           goal: body.goal_waypoint, goalXY: body.goal_pos_m.slice(0, 2), engine: stats.physicsBackend,
-          renderer: stats.rendererBackend, rendererRoute: stats.rendererRoute,
-          roster: stats.robotIds, hazards: stats.hazards, patrolWorld: stats.patrolWorld, policy: stats.cameraPolicy, lockstep: stats.evaluationLockstep,
-          latestModelFrame: demo.getLatestWm()?.frame_seq ?? 0});
+          renderer: stats.rendererBackend, rendererRoute: stats.rendererRoute, worldBuilds: stats.worldPhysics?.builds ?? null,
+          roster: stats.robotIds, hazards: stats.hazards, patrolWorld: stats.patrolWorld, policy: stats.cameraPolicy,
+          lockstep: stats.evaluationLockstep, worldAcceptance: stats.worldAcceptance, latestModelFrame: demo.getLatestWm()?.frame_seq ?? 0});
       };
-    }, target);
+      // Every mechanics tick of the focal body: its contact force before acceptance (planar) ...
+      recorder.onTick = (packet, dt) => {
+        if (rows.length === limit) return;
+        const bodies = packet.robots.filter(r => r.archetype_id === robot);
+        if (bodies.length !== 1) return;
+        const b = bodies[0], force = b.mechanics.contact.bumper_force_n;
+        ticks.push({tick: packet.tick, id: b.id, dtS: dt, peakN: force, impulseNs: force * dt,
+          with: null, link: null, point: b.contact_point_world_m ?? null, physics: b.joints.physics ?? 'planar'});
+      };
+      // ... and, standing in FrankenSim's world, the world's own per-tick peak pair force and impulse.
+      recorder.onWorldTick = (id, generation, tick, build, s) => {
+        if (rows.length === limit) return;
+        worldTicks.push({tick, id, generation, build, peakN: s.contact_peak_n, impulseNs: s.contact_impulse_ns,
+          with: s.contact_with, link: s.contact_link, substepS: s.substep_s, clearanceM: s.clearance_m});
+      };
+      // Both body models with each exposure (frob-kitchen-safety-capsule-clearance-gate-7n1w2); descriptive only.
+      recorder.bodyModels = true;
+      window.__KITCHEN_RGB_EXPOSURE__ = recorder;
+    }, {limit: target, robot: values.robot});
     await page.goto(url.href, {waitUntil: 'domcontentloaded', timeout: 45000});
-    const ready = await page.waitForFunction(() => {
-      const stats = window.__KITCHEN_DEMO__?.getStats();
-      if (stats?.error || stats?.checkpointError) throw new Error(stats.error || stats.checkpointError);
-      return stats?.renderReady && stats.wmMode === 'webgpu' && {
-        mode: stats.wmMode, policy: stats.cameraPolicy, lockstep: stats.evaluationLockstep, preset: stats.fleetPreset,
-      };
-    }, undefined, {timeout: 900000});
+    // The first page of a fresh profile downloads and verifies the 4.1 GB checkpoint; report its progress each minute.
+    let ready;
+    for (const loadDeadline = performance.now() + 2_400_000; !ready;) {
+      try {
+        ready = await page.waitForFunction(() => {
+          const stats = window.__KITCHEN_DEMO__?.getStats();
+          if (stats?.error || stats?.checkpointError) throw new Error(stats.error || stats.checkpointError);
+          return stats?.renderReady && stats.wmMode === 'webgpu' && {
+            mode: stats.wmMode, policy: stats.cameraPolicy, lockstep: stats.evaluationLockstep, preset: stats.fleetPreset,
+          };
+        }, undefined, {timeout: 60_000});
+      } catch (error) {
+        const excluded = String(error.message).match(EXCLUDED);
+        if (excluded) throw new ExcludedSeed(excluded[0]);
+        if (error?.name !== 'TimeoutError' || performance.now() > loadDeadline) throw error;
+        logLine({event: 'episode-loading', policy, hazard, seed, wallS: (performance.now() - opened) / 1000,
+          ...await page.evaluate(() => {
+            const s = window.__KITCHEN_DEMO__?.getStats();
+            return s ? {status: s.checkpointStatus, bytes: s.checkpointBytes, total: s.checkpointTotal, render: s.renderReady,
+              mode: s.wmMode} : {status: 'page script not started'};
+          }).catch(e => ({status: 'unreadable: ' + e.message}))});
+      }
+    }
+    const loadS = (performance.now() - opened) / 1000;
     assert.deepEqual(await ready.jsonValue(), {mode: 'webgpu', policy, lockstep: true, preset: 'patrol'},
       'The evaluation requires a live pretrained worker and policy-aware, lockstep patrol build');
-    await page.waitForFunction(n => window.__policyEvaluationRows.length >= n ||
-      Boolean(window.__KITCHEN_DEMO__?.getStats().error), target, {timeout: 120_000 + windows * 25_000});
-    const rows = await page.evaluate(() => window.__policyEvaluationRows);
+    logLine({event: 'episode-ready', policy, hazard, seed, loadS});
+    // Progress every 60 s of wall time; the horizon must finish within its budget.
+    const deadline = performance.now() + 600_000 + windows * 300_000;
+    for (;;) {
+      const done = await page.waitForFunction(n => window.__policyEvaluationRows.length >= n ||
+        Boolean(window.__KITCHEN_DEMO__?.getStats().error), target, {timeout: 60_000}).then(() => true, () => false);
+      if (done) break;
+      const rowsSoFar = await page.evaluate(() => window.__policyEvaluationRows.length);
+      logLine({event: 'episode-progress', policy, hazard, seed, rows: rowsSoFar, of: target,
+        wallS: (performance.now() - opened) / 1000});
+      assert(performance.now() < deadline, 'The requested physical exposure horizon must complete in its wall budget');
+    }
+    const {rows, ticks: planarTicks, worldTicks, fall} = await page.evaluate(() => ({
+      rows: window.__policyEvaluationRows, ticks: window.__policyEvaluationTicks,
+      worldTicks: window.__policyEvaluationWorldTicks,
+      fall: window.__KITCHEN_DEMO__.getStats().worldPhysics?.fleetFall ?? null}));
     assert.deepEqual(errors, []);
     assert.equal(rows.length, target, 'The requested physical exposure horizon must complete');
     const first = rows[0], end = rows.at(-1);
@@ -96,9 +205,15 @@ async function episode(browser, policy) {
       assert.deepEqual(row.patrolWorld, first.patrolWorld, 'The patrol family must remain fixed across all exposures');
       assert.equal(row.policy, policy); assert.equal(row.lockstep, true);
       const activeHazards = Object.keys(row.hazards).filter(key => row.hazards[key]);
-      assert.deepEqual(activeHazards, values.hazard === 'none' ? [] : [values.hazard === 'door' ? row.patrolWorld.door : values.hazard],
+      assert.deepEqual(activeHazards, hazard === 'none' ? [] : [hazard === 'door' ? row.patrolWorld.door : hazard],
         'The requested hazard must be the only active hazard throughout the episode');
-      if (row.exposure_tick > 0) assert.equal(row.engine, 'rust-wasm-delassus-frob-lie');
+      if (row.exposure_tick > 0) assert.equal(row.engine, PLANAR_ENGINE);
+      if (physics === 'planar') assert.equal(row.worldBuilds, null, 'The planar arm must not stand any robot in the world');
+      if (physics === 'world') {
+        // The world builds its robots at the first step after the tick-zero exposure.
+        if (row.exposure_tick > 0) assert(row.worldBuilds > 0, 'The world arm must stand the focal robot in FrankenSim\'s world');
+        assert.equal(row.worldAcceptance, 'off', 'The world arm must not cut the focal robot\'s motion');
+      }
       assert.equal(row.rendererRoute, 'webgl');
       assert.equal(row.renderer, 'WebGPU-backed');
       assert.equal(row.robot_id, first.robot_id); assert.equal(row.generation, first.generation);
@@ -128,48 +243,212 @@ async function episode(browser, policy) {
       r.exposureTick = source.tick;
     }
     const applied = [...new Set(rows.map(row => row.applied_frame_seq).filter(Boolean))];
-    assert.deepEqual(applied, policy === 'apply' ? predictions.map(r => r.frame) : []);
-    const gap = (row, goal) => Math.hypot(row.x_m - goal[0], row.y_m - goal[1]);
-    let pathM = 0, progressM = 0, goalTransitions = 0;
-    for (let i = 1; i < rows.length; i++) {
-      const before = rows[i - 1], after = rows[i];
-      pathM += Math.hypot(after.x_m - before.x_m, after.y_m - before.y_m);
-      progressM += gap(before, before.goalXY) - gap(after, before.goalXY);
-      if (before.goal !== after.goal) goalTransitions++;
-    }
-    const simS = end.capture_time_s - first.capture_time_s, wallS = (end.wallMs - first.wallMs) / 1000;
+    assert.deepEqual(applied, policy === 'observe' ? [] : predictions.map(r => r.frame),
+      'Apply and the control act on each trained reply in turn; observe never does');
     assert.equal(first.patrolWorld?.seed, url.searchParams.has('seed') ? Number(url.searchParams.get('seed')) : null);
     assert.match(first.patrolWorld.family_sha256, /^[a-f0-9]{64}$/);
-    return {policy, hazard: values.hazard, robot: first.robot_id, archetype: first.archetype, generation: first.generation,
-      physicsBackend: end.engine, renderer: end.renderer, rendererRoute: end.rendererRoute,
+    const exposures = rows.map(r => ({frame: r.frame, tick: r.exposure_tick, timeS: r.capture_time_s,
+      xM: r.x_m, yM: r.y_m, yawRad: r.yaw_rad, speedMps: r.sensor_speed_mps, goal: r.goal, goalXY: r.goalXY,
+      remainingM: Math.hypot(r.x_m - r.goalXY[0], r.y_m - r.goalXY[1]), clearanceM: r.clearance_m, shield: r.shield_active,
+      bumperN: r.bumper_force_n, modelFrame: r.latestModelFrame, appliedFrame: r.applied_frame_seq, wallMs: r.wallMs,
+      bodyModels: r.body_models ?? null}));
+    // The horizon's mechanics ticks: after the first exposure, through the last.
+    const inHorizon = t => t.tick > first.exposure_tick && t.tick <= end.exposure_tick;
+    const world = physics === 'world';
+    const ticks = (world ? worldTicks : planarTicks).filter(inHorizon).map(({point, physics: _, ...t}) => t);
+    const expected = end.exposure_tick - first.exposure_tick;
+    assert.deepEqual(ticks.map(t => t.tick), Array.from({length: expected}, (_, i) => first.exposure_tick + i + 1),
+      'Every mechanics tick of the horizon must be read once');
+    assert(ticks.every(t => t.id === first.robot_id && Number.isFinite(t.peakN) && t.peakN >= 0 &&
+      Number.isFinite(t.impulseNs) && t.impulseNs >= 0), 'Contact readings belong to the focal robot and are finite');
+    const scored = predictions.map(({raw, path, ...p}) => ({...p, trajectoryAdeM: trajectoryAde(raw, exposures)}));
+    let fallRecord = null;
+    if (fall) {
+      const at = worldTicks.find(t => t.tick >= fall.tick && t.id === fall.id);
+      fallRecord = {tick: fall.tick, id: fall.id, leg: fall.leg, contact_link: at?.link ?? null, contact_with: at?.with ?? null,
+        in_horizon: fall.tick <= end.exposure_tick};
+    }
+    const result = {policy, hazard, seed, physics: physics ?? 'default', params, robot: first.robot_id,
+      archetype: first.archetype, generation: first.generation,
+      physicsBackend: end.engine, worldStanding: world, renderer: end.renderer, rendererRoute: end.rendererRoute,
       initial: {tick: first.exposure_tick, timeS: first.capture_time_s, x: first.x_m, y: first.y_m, yaw: first.yaw_rad,
         goal: first.goal, goalXY: first.goalXY, engine: first.engine, hazards: first.hazards, roster: first.roster,
         ...(first.patrolWorld && {patrol_world: first.patrolWorld})},
-      samples: rows.length, simS, wallS, sampledPathM: pathM, goalProgressM: progressM, goalTransitions,
-      final: {x: end.x_m, y: end.y_m, yaw: end.yaw_rad, goal: end.goal, remainingM: gap(end, end.goalXY)},
-      minClearanceM: Math.min(...rows.map(r => r.clearance_m)), shieldSamples: rows.filter(r => r.shield_active).length,
-      bumperSamples: rows.filter(r => r.bumper_force_n > 0).length, peakBumperN: Math.max(...rows.map(r => r.bumper_force_n)),
-      wallInferencesPerS: predictions.length / wallS, simInferencesPerS: predictions.length / simS, applied, predictions,
-      exposures: rows.map(r => ({frame: r.frame, tick: r.exposure_tick, timeS: r.capture_time_s,
-        xM: r.x_m, yM: r.y_m, yawRad: r.yaw_rad, speedMps: r.sensor_speed_mps, goal: r.goal,
-        remainingM: gap(r, r.goalXY), clearanceM: r.clearance_m, shield: r.shield_active,
-        bumperN: r.bumper_force_n, modelFrame: r.latestModelFrame, appliedFrame: r.applied_frame_seq}))};
-  } finally { await context.close(); }
+      samples: rows.length, simS: end.capture_time_s - first.capture_time_s, wallS: (end.wallMs - first.wallMs) / 1000, loadS,
+      firstClipSha256: predictions[0].clipSha256, applied, fall: fallRecord,
+      predictions: scored, exposures, ticks};
+    result.metrics = episodeMetrics({exposures, ticks, predictions: scored, fromFrame,
+      contactSource: world ? 'world-bumper-per-tick' : 'planar-pgs-pre-acceptance'});
+    result.digest = episodeDigest(result);
+    return result;
+  } finally { await page.close(); }
 }
 
-const browser = await chromium.launch({channel: 'chrome', headless: true,
+/** The two (or three) arms of one seed. Throws ExcludedSeed when the family refuses the start. */
+async function pair(context, {hazard, seed, windows, physics, params, arms, fromFrame}) {
+  const out = {};
+  for (const policy of arms) {
+    let result;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        result = await episode(context, {policy, hazard, seed, windows, physics, params, fromFrame});
+        // The whole episode (every exposure, tick and reply) as a capture, when asked.
+        if (values.episodes) writeJson(`${values.episodes}/${hazard}-s${seed}-${policy}.json`, result);
+        break;
+      } catch (error) {
+        if (error instanceof ExcludedSeed) throw error;
+        // A technical failure is retried once from scratch; the episode is deterministic, so this selects nothing.
+        logLine({event: 'technical-failure', hazard, seed, policy, attempt, error: String(error.message).slice(0, 400)});
+        if (attempt === 2) throw error;
+      }
+    }
+    out[policy] = result;
+  }
+  const [base, ...others] = arms.map(a => out[a]);
+  for (const other of others) {
+    assert.deepEqual(other.initial, base.initial, 'Every arm must start at the same pose, goal, hazards and clock');
+    assert.equal(other.robot, base.robot);
+    assert.equal(other.simS, base.simS);
+    assert.equal(other.firstClipSha256, base.firstClipSha256, 'Every arm must see the same RGB before its controls diverge');
+    assert.equal(other.predictions[0].mode, base.predictions[0].mode);
+    assert.equal(other.predictions[0].risk, base.predictions[0].risk);
+  }
+  return out;
+}
+
+function armSummary(e) {
+  return {seed: e.seed, policy: e.policy, firstClipSha256: e.firstClipSha256, digest: e.digest, metrics: e.metrics,
+    samples: e.samples, simS: e.simS, wallS: e.wallS, loadS: e.loadS, applied: e.applied, fall: e.fall,
+    initial: e.initial, predictions: e.predictions.map(({latencyMs, ...p}) => p)};
+}
+
+function writeJson(path, value) {
+  writeFileSync(path + '.partial', JSON.stringify(value, null, 1) + '\n');
+  renameSync(path + '.partial', path);
+}
+
+async function study(context, plan, planPath) {
+  const hash = planSha256(plan);
+  const hazards = values.hazard ? values.hazard.split(',') : plan.hazards;
+  assert(hazards.every(h => plan.hazards.includes(h)), 'Run only hazards the plan registers');
+  const first = values.seed !== undefined ? Number(values.seed) : plan.seeds.first;
+  const pairs = values.pairs !== undefined ? Number(values.pairs) : plan.seeds.pairs;
+  assert(Number.isInteger(first) && first >= 0 && Number.isInteger(pairs) && pairs >= 1, 'Choose a seed and a pair count');
+  assert(!values.windows || Number(values.windows) === plan.horizon.windows, 'The plan fixes the horizon');
+  assert(!values.physics || values.physics === plan.physics, 'The plan fixes the physics');
+  assert(values.out, 'A study writes its report with --out');
+  // A sweep plan pre-registers its factor levels: run only those, and name the one this run is.
+  let factor = null;
+  if (plan.factors) {
+    for (const [name, spec] of Object.entries(plan.factors)) {
+      for (const [level, params] of Object.entries(spec.levels)) {
+        if (JSON.stringify(Object.entries(params).sort()) === JSON.stringify(Object.entries(pageParams).sort())) {
+          factor = factor ?? {name, level, params};
+        }
+      }
+    }
+    assert(factor, 'The page parameters must be one of the sweep plan\'s declared factor levels');
+  } else assert.deepEqual(pageParams, {}, 'A study without declared factors runs the page as authored');
+  logLine({event: 'plan', path: planPath, sha256: hash, hazards, first_seed: first, pairs, params: pageParams, factor});
+  const started = new Date().toISOString(), rows = [], exclusions = [];
+  const report = () => {
+    const summary = summarize(rows, plan);
+    return {schema: REPORT_SCHEMA, reality: 'no-claim', speed: speedProvenance(pageParams),
+      physics: physicsSection(plan.physics, values.robot), plan: {path: planPath, sha256: hash, plan},
+      runner: {url: values.url, robot: values.robot, params: pageParams, factor, started, finished: new Date().toISOString(),
+        hazards, first_seed: first, pairs},
+      pairs: rows, exclusions, summary, falsifier: falsifier(summary, plan)};
+  };
+  // Pairs run `--concurrency` at a time (each in its own page, arms in order); lockstep episodes do not depend on it.
+  const queue = hazards.flatMap(hazard => Array.from({length: pairs}, (_, index) => ({hazard, index, seed: first + index})));
+  const order = new Map(queue.map((q, i) => [q.hazard + '/' + q.seed, i]));
+  const sortRows = () => rows.sort((a, b) => order.get(a.hazard + '/' + a.seed) - order.get(b.hazard + '/' + b.seed));
+  async function worker() {
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      const {hazard, index, seed} = job, t0 = performance.now();
+      let arms;
+      try {
+        arms = await pair(context, {hazard, seed, windows: plan.horizon.windows, physics: plan.physics, params: pageParams,
+          arms: plan.arms, fromFrame: plan.policy_window.from_frame});
+      } catch (error) {
+        if (!(error instanceof ExcludedSeed)) throw error;
+        const reason = error.message;
+        rows.push({hazard, seed, index, status: 'excluded', reason});
+        exclusions.push({hazard, seed, reason});
+        logLine({event: 'excluded', hazard, seed, reason});
+        sortRows();
+        writeJson(values.out, report());
+        continue;
+      }
+      const row = pairRow({hazard, seed, index, arms: Object.fromEntries(Object.entries(arms).map(([k, e]) => [k, armSummary(e)]))}, plan);
+      rows.push(row);
+      logLine({event: 'pair', hazard, seed, index, wallS: (performance.now() - t0) / 1000,
+        firstClipSha256: Object.fromEntries(Object.entries(arms).map(([k, e]) => [k, e.firstClipSha256])),
+        digest: Object.fromEntries(Object.entries(arms).map(([k, e]) => [k, e.digest])),
+        falls: Object.fromEntries(Object.entries(arms).map(([k, e]) => [k, e.fall])),
+        metrics: Object.fromEntries(Object.entries(arms).map(([k, e]) => [k, e.metrics])), differences: row.differences});
+      sortRows();
+      writeJson(values.out, report());
+    }
+  }
+  const concurrency = Number(values.concurrency);
+  assert(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 4, 'Choose 1 to 4 concurrent pairs');
+  await Promise.all(Array.from({length: concurrency}, worker));
+  exclusions.sort((a, b) => order.get(a.hazard + '/' + a.seed) - order.get(b.hazard + '/' + b.seed));
+  const final = validateReport(report());
+  writeJson(values.out, final);
+  logLine({event: 'summary', out: values.out, falsifier: final.falsifier, included: rows.filter(r => r.status === 'included').length,
+    excluded: exclusions.length});
+  return final;
+}
+
+async function rerun(context) {
+  const report = validateReport(JSON.parse(readFileSync(values.rerun, 'utf8')));
+  const plan = report.plan.plan, seed = Number(values.seed), hazard = values.hazard;
+  const row = report.pairs.find(r => r.seed === seed && r.hazard === hazard);
+  assert(row && row.status === 'included', 'Rerun an included pair of the report');
+  const arms = await pair(context, {hazard, seed, windows: plan.horizon.windows, physics: plan.physics,
+    params: report.runner.params, arms: plan.arms, fromFrame: plan.policy_window.from_frame});
+  const result = {event: 'rerun', report: values.rerun, plan_sha256: report.plan.sha256, hazard, seed,
+    arms: Object.fromEntries(plan.arms.map(a => [a, {reported: row.arms[a].digest, rerun: arms[a].digest,
+      identical: row.arms[a].digest === arms[a].digest}]))};
+  logLine(result);
+  console.log(JSON.stringify(result));
+  assert(Object.values(result.arms).every(a => a.identical), 'A rerun of the pair must repeat every arm bit for bit');
+}
+
+const launch = {channel: 'chrome', headless: true,
   args: ['--use-gl=angle', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
-    '--enable-gpu', '--ignore-gpu-blocklist']});
+    '--enable-gpu', '--ignore-gpu-blocklist']};
+// One context: pages share only the verified checkpoint cache (the worker re-hashes every read). `--profile DIR`
+// keeps that cache between runs, so a later run does not download the 4.1 GB checkpoint again.
+const browser = values.profile ? null : await chromium.launch(launch);
+const context = values.profile
+  ? await chromium.launchPersistentContext(values.profile, {...launch, viewport: {width: 1280, height: 800}})
+  : await browser.newContext({viewport: {width: 1280, height: 800}});
 try {
-  const observed = await episode(browser, 'observe'), applied = await episode(browser, 'apply');
-  assert.deepEqual(observed.initial, applied.initial, 'Both policies must start at the same pose, goal, hazards and clock');
-  assert.equal(observed.robot, applied.robot);
-  assert.equal(observed.simS, applied.simS);
-  assert.equal(observed.predictions[0].clipSha256, applied.predictions[0].clipSha256,
-    'Both policies must see the same RGB before their controls diverge');
-  assert.equal(observed.predictions[0].mode, applied.predictions[0].mode);
-  assert.equal(observed.predictions[0].risk, applied.predictions[0].risk);
-  console.log(JSON.stringify({observed, applied, difference: {goalProgressM: applied.goalProgressM - observed.goalProgressM,
-    minClearanceM: applied.minClearanceM - observed.minClearanceM, shieldSamples: applied.shieldSamples - observed.shieldSamples,
-    bumperSamples: applied.bumperSamples - observed.bumperSamples}}));
-} finally { await browser.close(); }
+  if (values.rerun) await rerun(context);
+  else if (values.plan) {
+    const plan = validatePlan(JSON.parse(readFileSync(values.plan, 'utf8')));
+    const report = await study(context, plan, values.plan);
+    console.log(JSON.stringify({out: values.out, plan_sha256: report.plan.sha256, falsifier: report.falsifier,
+      summary: Object.fromEntries(Object.entries(report.summary).map(([h, s]) => [h, {included: s.included, excluded: s.excluded,
+        contrasts: Object.fromEntries(Object.entries(s.contrasts).map(([c, m]) => [c, Object.fromEntries(Object.entries(m)
+          .map(([k, v]) => [k, {n: v.n, mean: v.mean, ci: v.ci, sign_p: v.sign.p}]))]))}]))}));
+  } else {
+    const windows = Number(values.windows ?? 4), hazard = values.hazard ?? 'none';
+    assert(Number.isInteger(windows) && windows >= 2 && windows <= 60, 'Choose 2 through 60 inference windows');
+    assert(['none', 'wet_floor', 'speedrack_aisle', 'door'].includes(hazard), 'Choose none, wet_floor, speedrack_aisle or door');
+    const seed = values.seed === undefined ? undefined : Number(values.seed);
+    const {observe: observed, apply: applied} = await pair(context, {hazard, seed, windows, physics: values.physics,
+      params: pageParams, arms: ['observe', 'apply']});
+    const legacy = e => ({...e, goalProgressM: e.metrics.goal_progress_m, minClearanceM: e.metrics.min_clearance_m,
+      shieldSamples: e.exposures.filter(x => x.shield).length, bumperSamples: e.metrics.bumper_samples,
+      peakBumperN: Math.max(...e.exposures.map(x => x.bumperN))});
+    const o = legacy(observed), a = legacy(applied);
+    console.log(JSON.stringify({observed: o, applied: a, speed: speedProvenance(pageParams), reality: 'no-claim',
+      difference: {goalProgressM: a.goalProgressM - o.goalProgressM, minClearanceM: a.minClearanceM - o.minClearanceM,
+        shieldSamples: a.shieldSamples - o.shieldSamples, bumperSamples: a.bumperSamples - o.bumperSamples,
+        contactImpulseNs: a.metrics.contact_impulse_ns - o.metrics.contact_impulse_ns}}));
+  }
+} finally { await context.close(); await browser?.close(); }

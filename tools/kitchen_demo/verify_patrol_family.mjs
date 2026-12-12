@@ -13,7 +13,7 @@ const browser = await chromium.launch({channel: 'chrome', headless: true, args: 
 try {
   const context = await browser.newContext({viewport:{width:1280,height:800}});
   const records = new Map();
-  for (const [seed,hazard] of [[2,'none'],[1,'door'],[3,'wet_floor'],[0,'speedrack_aisle'],[7,'speedrack_aisle'],[8,'door'],[0,'speedrack_aisle']]) {
+  for (const [seed,hazard] of [[6,'none'],[1,'door'],[3,'wet_floor'],[0,'speedrack_aisle'],[7,'speedrack_aisle'],[8,'door'],[0,'speedrack_aisle']]) {
     const url = new URL(values.url);
     for (const [key,value] of Object.entries({seed:String(seed),robot:'optimus',hazard,
       cameras:'selected',evaluation:'lockstep',renderer:'webgl'})) url.searchParams.set(key,value);
@@ -41,8 +41,8 @@ try {
         };
       });
       await page.goto(url.href,{waitUntil:'domcontentloaded'});
-      if (seed === 2) {
-        await page.waitForFunction(() => window.__KITCHEN_DEMO__?.getStats().error?.includes('Excluded patrol seed 2'));
+      if (seed === 6) {
+        await page.waitForFunction(() => window.__KITCHEN_DEMO__?.getStats().error?.includes('Excluded patrol seed 6'));
         assert.equal(frames,0);
         console.log(JSON.stringify({seed,excluded:true,frames})); continue;
       }

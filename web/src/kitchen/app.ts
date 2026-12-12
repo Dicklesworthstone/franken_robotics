@@ -37,6 +37,7 @@ import {encoderKind, noisySpeed, SpeedOdometry, speedSettings} from './odometry'
 import {parsePatrolSeed, patrolRecord, patrolWorld, type PatrolWorld} from './patrol_world_family';
 import {appearanceSettings, applySceneAppearance, applyViewAppearance, type Appearance} from './appearance';
 import {uncutFocalWorldRobot} from './study_arms';
+import {bodyModels, committedBody, floorBoxes, STAFF_DISC_M} from './posed_clearance';
 /** The world worker's bundle path, defined by src/build.ts. */
 declare const __KITCHEN_WORLD_WORKER__: string | undefined;
 import {hasCadSoles, SOLE_FLOOR_MARGIN_M} from './sole_contact';
@@ -115,6 +116,8 @@ const crewCameras = new CrewCameras();
 let opticalStream = emptyCamera;
 let controller: CommissaryFleetController | null = null;
 let patrolContacts: ServiceContacts | null = null;
+/** The scene's contact world in either scenario (posed robot solids for a recorder that asks for both body models). */
+let sceneContacts: ServiceContacts | null = null;
 const bodyChoices = new WeakMap<object, symbol>();
 let meal: MealWorkcell | null = null;
 let state: FleetPacket | {robots: RobotPacket[]; hazards: Record<string, boolean>; tick?: number} = {
@@ -1027,6 +1030,7 @@ function showOnboardImage(robotId: string, capturedAtMs: number) {
 interface EvaluationLabels {
   x_m: number; y_m: number; yaw_rad: number;
   shield_active: boolean; clearance_m: number; bumper_force_n: number; applied_frame_seq: number;
+  body_models?: ReturnType<typeof bodyModels>;
 }
 interface EyeSource {
   generation: number; scene: string; renderer: string; physics: string | null; camera_mode: string; camera_model: string | null;
@@ -1053,6 +1057,8 @@ const previousStaffPositions = new Map<string, [number, number, number]>();
 function exposureRecorder() {
   type Recorder = ((sample: RecordedEye) => void) & {
     calibrated?: boolean;
+    /** Record both body models' clearance and time to contact with each exposure (`posed_clearance.ts`). */
+    bodyModels?: boolean;
     worldSafetyRobot?: string;
     onWorldTick?: (id: string, generation: number, tick: number, build: number,
       sample: NonNullable<ReturnType<typeof eyeWorldSample>>) => void;
@@ -1098,6 +1104,17 @@ function sampleRecordedWorld(packet: FleetPacket, dt: number) {
   if (!recorder.worldSafetyRobot) return;
   safetyHistory.observe(packet.tick, packet.sim_time_s, camera.generation, world.builds, sample,
     (frame, label) => recorder({...frame, world_safety: {...label, fixture_geometry: world.twinned ? 'cad-twins' : 'fixture-boxes'}}));
+}
+
+/** The exposed robot's clearance and time to contact as its catalog disc and as its posed solids (with anything it
+ * carries), against the same fixture boxes, robot discs and staff discs. */
+function exposureBodyModels(body: RobotPacket) {
+  const spec = ARCHETYPE_CATALOG[body.archetype_id]!, packet = state as FleetPacket;
+  const carried = Object.keys(sceneContacts?.last?.agents.get(body.id)?.carried ?? {});
+  const solids = sceneContacts ? committedBody(sceneContacts.world, body.id, carried) : [];
+  const boxes = floorBoxes(packet.obstacles_active ?? [], controller!.map, spec.height_m, packet.moving_fixtures !== undefined);
+  const people = (meal?.acceptedStaff ?? []).map(f => ({id: f.staff_id, x: f.root.x, y: f.root.y, r: STAFF_DISC_M, vx: 0, vy: 0}));
+  return bodyModels(body, state.robots, boxes, people, solids);
 }
 
 function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, exposure: BodyExposure, stream: CrewCamera) {
@@ -1180,7 +1197,8 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
     labels: {x_m: pose.x, y_m: pose.y, yaw_rad: pose.yaw, shield_active: body.wm_fusion.shield_active,
       clearance_m: clearance,
       bumper_force_n: body.mechanics.contact.bumper_force_n,
-      applied_frame_seq: body.wm_fusion.used_wm ? body.wm_fusion.frame_seq : 0}};
+      applied_frame_seq: body.wm_fusion.used_wm ? body.wm_fusion.frame_seq : 0,
+      ...(recorder?.bodyModels && {body_models: exposureBodyModels(body)})}};
   const {readback} = await activeView.renderFpv(onboard, exposure.tick, stream.camera);
   const pending = (readback as Promise<Uint8Array>)
     .then((pixels) => {
@@ -2129,6 +2147,7 @@ async function start() {
   kitchen.updateHazards(null,0);
   const props = kitchen.scene.getObjectByName('commissary_rich_props');
   const serviceContacts = new ServiceContacts(kitchen.model,kitchen,props,kitchen.manifest.fixtures);
+  sceneContacts = serviceContacts;
   kitchen.equipment?.prepareContacts();
   if (kitchen.equipment) shareEquipmentChassisBuffers(kitchen.equipment.fixtures.values());
   batchStaticMeshes(kitchen.model, kitchen.doors.map(({door}: {door: THREE.Object3D}) => door));
@@ -2137,8 +2156,8 @@ async function start() {
   prepareFixtureMaterials = fixtureMaterialSetup([kitchen.scene]);
   if (!await initKitchenWasm()) throw new Error('FrankenSim dynamics could not be loaded.');
   controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest), practical ? 'service' : 'patrol',
-    ({min_m, max_m}, replacedId) => serviceContacts.world.placementClear(min_m, max_m,
-      new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id))), true, 'fixed-map', member,
+    ({min_m, max_m, oriented}, replacedId) => serviceContacts.world.placementClear(min_m, max_m,
+      new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id)), oriented), true, 'fixed-map', member,
     speedInput.source === 'odometry');
   if (!controller.initializeNativeMechanics()) throw new Error('FrankenSim could not initialize its native mechanics solver.');
   focal = controller.focal_robot;

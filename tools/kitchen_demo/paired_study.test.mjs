@@ -151,3 +151,20 @@ test('reports state each arm\'s physics backend and the speed BADAS received', (
   assert.equal(speedProvenance({speed_source: 'odometry', speed_bias: '0.1'}),
     'odometry estimate with seeded readout noise sigma=0 m/s and bias +10%');
 });
+
+test('metrics are scored over the policy window, where the arms can first differ', () => {
+  // The least clearance falls before frame 16, while every arm is still the same episode.
+  const exposures = Array.from({length: 33}, (_, i) => exposure(i, {clearanceM: i < 15 ? 0.1 : 0.5 + 0.01 * i, shield: i >= 15}));
+  const ticks = Array.from({length: 128}, (_, i) => ({tick: i + 1, peakN: i < 60 ? 30 : 0, impulseNs: i < 60 ? 1 : 0, with: 'wall'}));
+  const whole = episodeMetrics({exposures, ticks, predictions: [], contactSource: 'planar-pgs-pre-acceptance'});
+  const window = episodeMetrics({exposures, ticks, predictions: [], contactSource: 'planar-pgs-pre-acceptance', fromFrame: 16});
+  assert.equal(whole.min_clearance_m, 0.1);
+  assert(Math.abs(window.min_clearance_m - 0.65) < 1e-12);
+  assert.equal(window.exposures, 18);
+  assert.equal(window.shield_share, 1);
+  // Frame 16 is exposed at tick 60: its window holds ticks 61-128, none of them in contact.
+  assert.deepEqual([window.ticks, window.contact_impulse_ns, window.collision_ticks], [68, 0, 0]);
+  assert.deepEqual([whole.ticks, whole.collision_ticks], [128, 60]);
+  assert.throws(() => episodeMetrics({exposures, ticks, predictions: [], contactSource: 'x', fromFrame: 40}), /policy window/);
+  assert.equal(plan.policy_window.from_frame, 16);
+});

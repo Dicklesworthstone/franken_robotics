@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {CommissaryFleetController, manifestFromKitchenFiles} from './kitchen/lie_fleet';
 import {parsePatrolSeed, PATROL_FAMILY, PATROL_FAMILY_SHA256, patrolDraw, patrolRecord, patrolRobot, patrolWorld} from './kitchen/patrol_world_family';
 import {ARCHETYPE_CATALOG, surfaceFrictionAt} from './kitchen/frankensim_physics';
+import {dockedChassisFootprint} from './kitchen/meal_navigation';
 import {initKitchenWasm} from './kitchen/badas_edge';
 import type {KitchenWorldBindings} from './kitchen/frankensim_world';
 import {WorldFleet} from './kitchen/world_fleet';
@@ -42,7 +43,56 @@ test('the original physical patrol digest survives, the seeded members differ, a
   expect(digest(fleet())).toBe('88275e00838f12a5a5220c4b7ad1e29540491695cd980b89b87272a44bfdb341');
   expect(digest(fleet(0))).toBe(digest(fleet(0)));
   expect(new Set([0,1,3,7,8].map(s => digest(fleet(s)))).size).toBe(5);
-  expect(() => fleet(2)).toThrow('Excluded patrol seed 2: mobile-manip-01 obstructed at tick zero');
+  expect(() => fleet(6)).toThrow('Excluded patrol seed 6: mobile-manip-01 obstructed at tick zero');
+});
+test('a seeded start is refused when its turned chassis overlaps, not when only its axis-aligned bounds do', () => {
+  // An independent separating-axis test of each seeded robot's turned chassis rectangle (with the 8 mm placement
+  // margin) against every surveyed fixture box it shares height with, and against each peer's chassis.
+  const rect = (archetype: string, x: number, y: number, yaw: number) => {
+    const spec = ARCHETYPE_CATALOG[archetype]!, m = .008;
+    const hl = Math.max(.16, spec.hull_half_len_m, .48 * spec.wheelbase_m) + m, hw = Math.max(.14, spec.hull_half_wid_m, .52 * spec.track_width_m) + m;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    return {height: spec.height_m + .04, axes: [[c, s], [-s, c]] as [number, number][],
+      corners: [[hl, hw], [hl, -hw], [-hl, hw], [-hl, -hw]].map(([u, v]) => [x + u! * c - v! * s, y + u! * s + v! * c] as [number, number])};
+  };
+  const apart = (a: [number, number][], b: [number, number][], axes: [number, number][]) => axes.some(([nx, ny]) => {
+    const pa = a.map(([x, y]) => x * nx + y * ny), pb = b.map(([x, y]) => x * nx + y * ny);
+    return Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa);
+  });
+  const base = fleet();
+  let refused = 0, onlyBounds = 0;
+  for (let seed = 0; seed <= 60; seed++) {
+    const bodies = base.robots.map(r => {
+      const m = patrolRobot(seed, r.id, r.pose.t, r.yaw_rad, r.patrol_route);
+      return {id: r.id, archetype: r.archetype_id, x: m.position[0], y: m.position[1], yaw: m.yaw,
+        ...rect(r.archetype_id, m.position[0], m.position[1], m.yaw)};
+    });
+    let blocked = false, boundsBlocked = false;
+    for (const b of bodies) {
+      for (const box of map.static_aabbs) {
+        if (box.min_m[2] >= b.height) continue;
+        const corners: [number, number][] = [[box.min_m[0], box.min_m[1]], [box.max_m[0], box.min_m[1]],
+          [box.min_m[0], box.max_m[1]], [box.max_m[0], box.max_m[1]]];
+        if (!apart(b.corners, corners, [...b.axes, [1, 0], [0, 1]])) blocked = true;
+        // The rule as it was: the docked footprint's axis-aligned bounds (turning and placement margins included).
+        const {halfX, halfY} = dockedChassisFootprint(b.yaw, ARCHETYPE_CATALOG[b.archetype]!);
+        if (!(b.x + halfX < box.min_m[0] || b.x - halfX > box.max_m[0] ||
+          b.y + halfY < box.min_m[1] || b.y - halfY > box.max_m[1])) boundsBlocked = true;
+      }
+      if (b.corners.some(([x, y]) => x < 0 || y < 0 || x > map.room_width_m || y > map.room_depth_m)) blocked = true;
+      for (const o of bodies) if (o.id !== b.id && !apart(b.corners, o.corners, [...b.axes, ...o.axes])) blocked = true;
+    }
+    let threw = false;
+    try { fleet(seed); } catch (e) { threw = true; expect(String(e)).toMatch(new RegExp(`Excluded patrol seed ${seed}: \\S+ obstructed at tick zero`)); }
+    expect(threw).toBe(blocked);
+    if (blocked) refused++;
+    if (boundsBlocked && !blocked) onlyBounds++;
+  }
+  // Seeds 0-60: a chassis overlaps something in 13; the old axis-aligned bounds also refused 13 more whose chassis
+  // touched nothing (26 refusals in all, every one mobile-manip-01 between prep tables 2 and 4).
+  expect({refused, onlyBounds}).toEqual({refused: 13, onlyBounds: 13});
+  // Seed 2, the old refused control: its bounds reach prep table 2, its chassis does not.
+  expect(() => fleet(2)).not.toThrow();
 });
 test('seed moves the actual rack collider and grease traction while leaving freezer frost in its surveyed position', () => {
   const f = fleet(8), m = f.patrolWorld!;

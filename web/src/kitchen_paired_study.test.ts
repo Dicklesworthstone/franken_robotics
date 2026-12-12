@@ -153,3 +153,25 @@ test('a scene appearance level scales every light and material once, and the vie
   applyViewAppearance(scene, {toneMappingExposure: .82}, level);
   expect(scene.environmentIntensity).toBeCloseTo(1.1, 12);
 });
+
+test('the controller ignores risk for the negative control only, so it drives at the maximum allowed speed', () => {
+  function travel(source: string, risk: number) {
+    const fleet = new CommissaryFleetController(map, 'patrol', undefined, false, 'fixed-map', patrolWorld(7));
+    const id = fleet.addRobot('optimus');
+    const start = fleet.snapshot().robots.find(r => r.id === id)!.pose_blender_m;
+    const input = {collision_risk: risk, steering_rad: 0, accel_mps2: 0, speed_mps: NEGATIVE_CONTROL_SPEED_MPS, source,
+      frame_seq: 16, latency_ms: 0};
+    let peak = 0;
+    for (let i = 0; i < 64; i++) {
+      const body = fleet.step(1 / 32, IDLE, new Map([[id, input]])).robots.find(r => r.id === id)!;
+      peak = Math.max(peak, body.velocity.speed_mps);
+    }
+    const end = fleet.snapshot().robots.find(r => r.id === id)!.pose_blender_m;
+    return {moved: Math.hypot(end.x - start.x, end.y - start.y), peak};
+  }
+  const control = travel('negative-control', .9), cautious = travel('synthetic-camera', .9), calm = travel('synthetic-camera', 0);
+  // A high risk slows any other camera input; the negative control is not slowed by it.
+  expect(control.moved).toBeGreaterThan(cautious.moved * 1.5);
+  expect(control.moved).toBeGreaterThanOrEqual(calm.moved - 1e-9);
+  expect(travel('negative-control', 0)).toEqual(control);
+});

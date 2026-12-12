@@ -57,6 +57,8 @@ export function validatePlan(plan) {
     Number.isInteger(statistics.bootstrap.seed) && finite(statistics.tie_tolerance) && statistics.tie_tolerance >= 0,
     'statistics.bootstrap {resamples>=1000, level, seed} and tie_tolerance');
   need(physics === 'planar' || physics === 'world', 'physics planar or world');
+  need(Number.isInteger(plan.policy_window?.from_frame) && plan.policy_window.from_frame >= 1 &&
+    plan.policy_window.from_frame <= horizon.windows * horizon.frames_per_window, 'policy_window.from_frame');
   need(plan.reality === 'no-claim', 'reality must be no-claim');
   return plan;
 }
@@ -140,9 +142,13 @@ export function pairedStats(diffs, statistics, ...keys) {
     sign: signTest(diffs, statistics.tie_tolerance)};
 }
 
-/** Pre-registered metrics of one episode from its camera exposures, its per-tick contact record and its predictions. */
-export function episodeMetrics({exposures, ticks, predictions, contactSource}) {
-  if (!exposures.length) throw new Error('An episode needs at least one exposure');
+/** Pre-registered metrics of one episode from its camera exposures, its per-tick contact record and its predictions.
+ * Exposures and ticks are scored over the policy window only: from the exposure of frame `fromFrame` (the first
+ * trained reply, before which every arm is the same episode) to the end of the horizon. */
+export function episodeMetrics({exposures: all, ticks: allTicks, predictions, contactSource, fromFrame = 1}) {
+  const start = all.find(e => e.frame === fromFrame);
+  if (!start) throw new Error('An episode needs the exposure that opens its policy window');
+  const exposures = all.filter(e => e.frame >= fromFrame), ticks = allTicks.filter(t => t.tick > start.tick);
   const gap = (e, goal) => Math.hypot(e.xM - goal[0], e.yM - goal[1]);
   let progress = 0, path = 0;
   for (let i = 1; i < exposures.length; i++) {
@@ -170,6 +176,7 @@ export function episodeMetrics({exposures, ticks, predictions, contactSource}) {
     peak_contact_n: peak,
     contact_ticks: ticks.filter(t => t.peakN > 0).length,
     ticks: ticks.length,
+    exposures: exposures.length,
     bumper_samples: exposures.filter(e => e.bumperN > 0).length,
     sampled_path_m: path,
     contact_source: contactSource,

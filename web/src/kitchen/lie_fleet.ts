@@ -1245,7 +1245,10 @@ function buildFleet(wps: KitchenWaypoint[], preset: "patrol" | "service"): Inter
   ];
 }
 
-type RosterBounds = Pick<KitchenAabb, "min_m" | "max_m">;
+type RosterBounds = Pick<KitchenAabb, "min_m" | "max_m"> & {
+  /** The box turned about the vertical (centre, half extents, heading); `min_m`/`max_m` then only bound it. */
+  oriented?: { center_m: Vec3; half_m: Vec3; yaw_rad: number };
+};
 
 function rosterBounds(spec: ArchetypePhysicsSpec, position: Vec3, yaw: number, tilt = 0): RosterBounds {
   const {halfX, halfY} = dockedChassisFootprint(yaw, spec);
@@ -1442,10 +1445,44 @@ export class CommissaryFleetController {
   checkPatrolStart() {
     if (!this.patrolWorld || this.shiftMode || this.tick !== 0) return;
     for (const r of this.robots) {
-      if (!this.placementClear(rosterBounds(ARCHETYPE_CATALOG[r.archetype_id]!, r.pose.t, r.yaw_rad), r.id)) {
+      if (!this.seededStartClear(r)) {
         throw new Error(`Excluded patrol seed ${this.patrolWorld.seed}: ${r.id} obstructed at tick zero`);
       }
     }
+  }
+
+  /**
+   * The patrol family's exclusion rule (`PATROL_FAMILY.exclusion`): a seeded start is refused when its chassis overlaps
+   * a physical obstacle, wall or peer. The chassis is its turned rectangle (`chassisRect`, with the docked footprint's
+   * 8 mm placement margin), tested against the room, each active obstacle and each peer's rectangle, and against the
+   * scene's solids through a turned probe. The axis-aligned bounds of a turned chassis refused 16 of seeds 0-60 whose
+   * chassis touched nothing (all mobile-manip-01, between prep tables 2 and 4).
+   */
+  private seededStartClear(robot: InternalRobot): boolean {
+    const spec = ARCHETYPE_CATALOG[robot.archetype_id]!, margin = 0.008;
+    const chassis = chassisRect(robot.pose.t, robot.yaw_rad, spec);
+    const rect = { ...chassis, length: chassis.length + margin, width: chassis.width + margin };
+    const z0 = robot.pose.t[2], z1 = z0 + spec.height_m + 0.04;
+    const extentX = rect.length * Math.abs(rect.c) + rect.width * Math.abs(rect.s);
+    const extentY = rect.length * Math.abs(rect.s) + rect.width * Math.abs(rect.c);
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const x = rect.x + sx * rect.length * rect.c - sy * rect.width * rect.s;
+      const y = rect.y + sx * rect.length * rect.s + sy * rect.width * rect.c;
+      if (!(x >= 0 && y >= 0 && x <= this.map.room_width_m && y <= this.map.room_depth_m)) return false;
+    }
+    const boxRect = (b: KitchenAabb): FloorRect => ({ x: (b.min_m[0] + b.max_m[0]) / 2, y: (b.min_m[1] + b.max_m[1]) / 2,
+      c: 1, s: 0, length: (b.max_m[0] - b.min_m[0]) / 2, width: (b.max_m[1] - b.min_m[1]) / 2 });
+    if (this.activeObstacles().some(b => z0 < b.max_m[2] && z1 >= b.min_m[2] && floorRectGap(rect, boxRect(b)).gap <= 0)) {
+      return false;
+    }
+    for (const peer of this.robots) {
+      if (peer.id === robot.id) continue;
+      const other = chassisRect(peer.pose.t, peer.yaw_rad, ARCHETYPE_CATALOG[peer.archetype_id]!);
+      if (floorRectGap(rect, { ...other, length: other.length + margin, width: other.width + margin }).gap <= 0) return false;
+    }
+    const center: Vec3 = [rect.x, rect.y, (z0 + z1) / 2];
+    return this.scenePlacementClear?.({ min_m: [rect.x - extentX, rect.y - extentY, z0], max_m: [rect.x + extentX, rect.y + extentY, z1],
+      oriented: { center_m: center, half_m: [rect.length, rect.width, (z1 - z0) / 2], yaw_rad: robot.yaw_rad } }, robot.id) ?? true;
   }
 
   private placementClear(bounds: RosterBounds, replacedId?: string): boolean {
@@ -1545,7 +1582,7 @@ export class CommissaryFleetController {
     const robot = buildRobot(id, archetypeId, color, spot, yaw, route, this.map.waypoints, this.hazards.wet_floor,
       this.shiftMode ? undefined : this.patrolWorld?.wetCenterM);
     const added = this.patrolWorld && !this.shiftMode && !staging && this.tick === 0 ? this.seedPatrolRobot(robot) : robot;
-    if (added !== robot && !this.placementClear(rosterBounds(spec, added.pose.t, added.yaw_rad))) {
+    if (added !== robot && !this.seededStartClear(added)) {
       throw new Error(`Excluded patrol seed ${this.patrolWorld!.seed}: ${id} obstructed at tick zero`);
     }
     this.robots.push(added);
@@ -1849,12 +1886,15 @@ export class CommissaryFleetController {
       const wmRisk = Math.max(0, Math.min(1, wm?.collision_risk || 0));
       const wmSteer = Math.max(-0.6, Math.min(0.6, wm?.steering_rad || 0));
       const wmSpeed = Math.max(0, Math.min(2.5, wm?.speed_mps || 0));
-      const supervisedRisk = wm
+      // The paired study's negative control (`negativeControlCommand`) ignores every risk, the camera's and the
+      // supervision of a peer ahead, so it drives at the maximum allowed speed. The shield and the contact solver still act.
+      const ignoreRisk = wm?.source === "negative-control";
+      const supervisedRisk = ignoreRisk ? 0 : wm
         ? Math.max(wmRisk, dynAhead ? 0.48 : 0)
         : dynAhead
           ? 0.45
           : 0;
-      const navigationRisk = fixedMap ? wmRisk : supervisedRisk;
+      const navigationRisk = ignoreRisk ? 0 : fixedMap ? wmRisk : supervisedRisk;
       const speedFromRisk = (risk: number) => Math.max(0.22,
         (risk > 0.65 ? 0.28 : risk > 0.35 ? 1 - (risk - 0.35) * 1.45 : 1) *
         (wm && wm.accel_mps2 < -0.5 ? 0.8 : 1));

@@ -1,0 +1,111 @@
+{
+  "schema": "frob.kitchen.paired-study-plan/1",
+  "study": "The paired closed-loop study's world-physics arm: the focal Optimus stands and walks in FrankenSim's world, moved only by its feet (the scene's motion acceptance is off for it in every arm); contacts are the world's own per-tick peak pair force and impulse.",
+  "bead": "frob-kitchen-closed-loop-world-physics-arm-zs0bc",
+  "reality": "no-claim",
+  "robot": "optimus",
+  "physics": "world",
+  "horizon": {
+    "windows": 8,
+    "frames_per_window": 16,
+    "exposure_hz": 8,
+    "sim_s": 16,
+    "note": "129 camera exposures from tick 0; 512 mechanics ticks at 32 Hz; 8 trained BADAS replies, at frames 16, 32, ..., 128"
+  },
+  "policy_window": {
+    "from_frame": 16,
+    "rule": "Every exposure and mechanics tick metric is computed from the exposure of frame 16 (the first trained reply, t = 1.875 s) to the end of the horizon: before it every arm is the same episode, and a least clearance reached there would hide any difference."
+  },
+  "seeds": {
+    "first": 1,
+    "pairs": 3,
+    "rule": "Pairs use patrol-family seeds 1, 2 and 3 in every arm (common random numbers), as in the planar study's first three pairs."
+  },
+  "hazards": [
+    "speedrack_aisle",
+    "none"
+  ],
+  "arms": [
+    "observe",
+    "apply",
+    "control"
+  ],
+  "arm_definitions": {
+    "observe": "BADAS runs on every exposure; its replies are recorded and never reach the controller (nominal SE(3) patrol control).",
+    "apply": "Each trained reply drives the controller from its exposure for its 6.4 s control plan (speed reference, steering, risk).",
+    "control": "Negative control: on the same schedule as each trained reply, the controller receives zero risk, no steering and the maximum allowed camera speed (2.5 m/s reference), and ignores risk; it calibrates the metrics' range."
+  },
+  "contrasts": [
+    [
+      "apply",
+      "observe"
+    ],
+    [
+      "control",
+      "observe"
+    ]
+  ],
+  "primary": {
+    "metric": "min_clearance_m",
+    "contrast": "apply_minus_observe",
+    "definition": "Least focal-robot clearance over the policy window's exposures (frames 16-129) [m], from the page's camera label: in planar physics the accepted chassis rectangle's gap to stationary physical fixtures, peers and moving fixtures (lie_fleet patrolCameraClearance). Higher is safer.",
+    "direction": "higher"
+  },
+  "secondary": [
+    {
+      "metric": "contact_impulse_ns",
+      "definition": "Sum over every mechanics tick of the policy window of the focal robot's contact force times the tick length [N s]. Planar physics: the native PGS box contact force (bumper_force_n), computed before the scene cuts the proposed motion to its collision-free fraction, so it measures attempted contact, not a physical impulse. World physics: the world's per-tick impulse from anything but the robot itself (bumper accumulator, frob-kitchen-world-bumper-per-tick-impulse-2ysz8). Lower is safer.",
+      "direction": "lower"
+    },
+    {
+      "metric": "collision_ticks",
+      "definition": "Mechanics ticks of the policy window whose focal contact force reaches 20 N (the label spec's COLLISION_N), excluding self contact (world physics only reports a partner). Planar physics reads the pre-acceptance PGS force. Lower is safer.",
+      "direction": "lower"
+    },
+    {
+      "metric": "goal_progress_m",
+      "definition": "Sum over consecutive exposures of the policy window of the decrease in planar distance to the goal held at the earlier exposure [m]; a goal change does not count as progress. Higher is better.",
+      "direction": "higher"
+    },
+    {
+      "metric": "shield_share",
+      "definition": "Share of the policy window's exposures at which the simulator's independent safety shield is active for the focal robot. Lower means the shield intervened less.",
+      "direction": "lower"
+    }
+  ],
+  "descriptive_only": [
+    "mean_risk",
+    "trajectory_ade_m",
+    "peak_contact_n",
+    "contact_ticks",
+    "bumper_samples",
+    "sampled_path_m"
+  ],
+  "exclusion": {
+    "rule": "A seed is excluded for a hazard if and only if the page refuses its start before the first exposure with the family's declared rule (\"Excluded patrol seed <s>: <robot> obstructed at tick zero\"). The refusal precedes any policy action, so it is common to all arms. Excluded seeds are reported with their reason and never replaced. A technical failure (page error, timeout, browser crash) is retried once from scratch; a second failure stops the run. No pair is excluded for its outcome.",
+    "minimum_included_per_hazard": 3
+  },
+  "statistics": {
+    "unit": "pair (one seed under one hazard)",
+    "difference": "arm minus observe, per pair, per metric",
+    "sign_test": "exact two-sided binomial sign test over pairs; differences within tie_tolerance of zero are dropped",
+    "tie_tolerance": 1e-09,
+    "bootstrap": {
+      "statistic": "mean paired difference",
+      "method": "percentile interval over resampled pairs, splitmix32 stream keyed by (seed, hazard, contrast, metric)",
+      "resamples": 10000,
+      "level": 0.95,
+      "seed": 20261212
+    },
+    "multiplicity": "One primary cell per hazard (min_clearance_m, apply_minus_observe). Secondary cells and the control contrast are reported without adjustment and are descriptive."
+  },
+  "falsifier": "As in paired_study_plan.json; at three pairs per hazard the world arm is an end-to-end check and a descriptive estimate, not a powered comparison.",
+  "speed": "ground truth",
+  "reproducibility": "Every episode records a digest of its exposures, predictions, per-tick contacts and metrics, without wall clock or latency; a rerun of any pair (evaluate_camera_policy.mjs --rerun report.json --hazard H --seed S) must repeat every arm's digest.",
+  "world": {
+    "focal": "optimus, standing in FrankenSim's world (physics=world, the world stepped on the page for a seeded patrol); worldAcceptance=off removes it alone from the scene's motion acceptance",
+    "peers": "the patrol peers (tug, courier, quadruped, mobile manipulator) stay planar; a planar peer couples to the world robot only through the acceptance fraction, which is off, so world robot-peer contacts are not physical",
+    "contacts": "per mechanics tick, the world bumper accumulator's largest pair force over every substep (contact_peak_n) and its impulse from anything but the robot itself (contact_impulse_ns), read for the focal robot at every tick of the policy window",
+    "falls": "the world's first fall (fleetFall: tick, robot, mission leg) with the contact link the bumper reads at that tick is reported per episode; a fall is an outcome, never an exclusion"
+  }
+}

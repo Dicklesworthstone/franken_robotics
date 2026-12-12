@@ -1287,10 +1287,16 @@ export class SpatialContactWorld {
 
   /** Test an unoccupied roster volume against the fixture mesh and every committed actor link.
    * The caller can name the retained robots so an old mesh from a removal or replacement within
-   * this frame cannot block the newly chosen body. Crew, carried items, and placed vessels still count. */
-  placementClear(min: Vec3, max: Vec3, retainedRobots?: ReadonlySet<string>): boolean {
+   * this frame cannot block the newly chosen body. Crew, carried items, and placed vessels still count.
+   * `oriented` tests that box turned about the vertical instead (its centre, half extents and heading); `min` and
+   * `max` then only bound it. */
+  placementClear(min: Vec3, max: Vec3, retainedRobots?: ReadonlySet<string>,
+    oriented?: {center_m: Vec3; half_m: Vec3; yaw_rad: number}): boolean {
     const half: Vec3 = [(max[0] - min[0]) / 2, (max[1] - min[1]) / 2, (max[2] - min[2]) / 2];
-    const probe = compileShape({kind: 'box', c: [min[0] + half[0], min[1] + half[1], min[2] + half[2]], half});
+    const probe = compileShape(oriented
+      ? {kind: 'box', c: oriented.center_m, half: oriented.half_m,
+        q: [0, 0, Math.sin(oriented.yaw_rad / 2), Math.cos(oriented.yaw_rad / 2)]}
+      : {kind: 'box', c: [min[0] + half[0], min[1] + half[1], min[2] + half[2]], half});
     const box = new Float64Array(6), linkBox = new Float64Array(6);
     solidAabb(probe, null, box, this.skin);
     const g: GapResult = {gap: 0, coresOverlap: false, n: [0, 0, 1], pa: [0, 0, 0], pb: [0, 0, 0]};

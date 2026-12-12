@@ -224,3 +224,19 @@ test('reject changed prefixes, wrong treatment, rebuilds, stale inference and mi
     assert.throws(() => makePair(trace(),bad,options,'speedrack_aisle'),String(corrupt));
   }
 });
+
+test('a posed-solids label is compared with the camera through its disc clearance', () => {
+  const posed = arm => {
+    for (const r of arm.readings) Object.assign(r,{body_model:'posed-solids',disc_clearance_m:r.clearance_m,disc_ttc_s:r.ttc_s,clearance_m:.4});
+    return arm;
+  };
+  const {report,records} = makePair(posed(trace()),posed(trace('speedrack_aisle')),options,'speedrack_aisle');
+  assert.equal(report.delta.min_clearance_m,0);
+  assert.equal(records[1].counterfactual.readings[20].clearance_m,.4);
+  const wrong = posed(trace('speedrack_aisle'));
+  wrong.readings[91].disc_clearance_m = .75;
+  assert.throws(() => makePair(posed(trace()),wrong,options,'speedrack_aisle'),/Eye and body clearance disagree at tick 92/);
+  const mixed = posed(trace('speedrack_aisle'));
+  mixed.readings[50].body_model = 'catalog-disc';
+  assert.throws(() => makePair(posed(trace()),mixed,options,'speedrack_aisle'),/body model changed/);
+});

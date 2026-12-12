@@ -1,4 +1,4 @@
-//! The shared kitchen safety-label specification `kitchen-safety-labels/1` and its labeller.
+//! The shared kitchen safety-label specification `kitchen-safety-labels/2` and its labeller.
 //!
 //! One JSON file, `registries/kitchen_safety_labels.json`, declares the thresholds, the event rule, BADAS's
 //! risk-target rule, the unicycle-representability rule, BADAS's `v0`, the body model, the speed envelope, the
@@ -19,11 +19,11 @@ use crate::WorldModelError;
 
 /// The specification file, as both data engines read it.
 pub const LABEL_SPEC_JSON: &str = include_str!("../../../registries/kitchen_safety_labels.json");
-pub const LABEL_SPEC_ID: &str = "kitchen-safety-labels/1";
+pub const LABEL_SPEC_ID: &str = "kitchen-safety-labels/2";
 /// Domain of the specification digest: BLAKE3 over `domain || 0x00 || file bytes`.
 pub const LABEL_SPEC_HASH_DOMAIN: &str = "kitchen-safety-labels";
-/// Pinned digest of `kitchen-safety-labels/1`. A different file needs a different `id`.
-pub const LABEL_SPEC_B3: &str = "b2e47cf5c9a541b3d20dc09d6423506c832276afc05fb2261df79d8614d9339f";
+/// Pinned digest of `kitchen-safety-labels/2`. A different file needs a different `id`.
+pub const LABEL_SPEC_B3: &str = "db0f97b38271abd435df5941e8d94cb9104595db055b1f9c2b171b94c80950d2";
 
 pub const STEP_S: f64 = 0.1;
 pub const STEPS: usize = 64;
@@ -98,7 +98,7 @@ impl SpecSample {
     }
 }
 
-/// The labels of one instant under `kitchen-safety-labels/1`.
+/// The labels of one instant under `kitchen-safety-labels/2`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpecLabel {
     /// Time of the reading at or before the requested instant.

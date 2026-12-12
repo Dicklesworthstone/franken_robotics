@@ -1,5 +1,5 @@
 {
- "id": "kitchen-safety-labels/1",
+ "id": "kitchen-safety-labels/2",
  "reality": "no-claim",
  "scope": "Ground-truth safety and motion labels for kitchen robot camera windows, shared by the web data engine (web/src/kitchen/safety_labels.ts) and the Rust data engine (crates/frob-worldmodel/src/kitchen_safety_labels.rs). Simulator labels: they claim nothing about a physical robot.",
  "grid": {"step_s": 0.1, "steps": 64, "horizon_s": 6.4, "window_frames": 16, "window_hz": 8, "window_s": 1.875},
@@ -38,9 +38,14 @@
  },
  "v0": {"rule": "|xy(t) - xy(t - 0.1 s)| / 0.1 s, BADAS's speed input computed from the last two 10 Hz poses", "label_field": "v0_mps", "note": "sensor_speed_mps is the instantaneous body speed instead"},
  "body_model": {
-  "robots": "a floor disc of the catalog collision radius at the robot's station (Optimus 0.28 m, G1 0.24 m); an arm or carried load reaching past it is not in clearance or time to contact",
+  "robots": "the labelled robot's posed contact solids (each link's collision shapes, at the pose the scene committed, carried to the station and heading of the reading) and those of anything it carries, projected on the floor",
+  "other_robots": "a floor disc of the catalog collision radius at the robot's station (Optimus 0.28 m, G1 0.24 m)",
+  "without_posed_links": "a sample whose body_model is catalog-disc, and every label of the Rust clearance-only engine, takes the labelled robot as that disc too: an arm or carried load reaching past it is not in clearance or time to contact",
+  "disc_beside": "a posed-solids sample keeps the disc's values as disc_clearance_m and disc_ttc_s",
+  "motion": "time to contact holds the robot's floor velocity; an arm's own swing is not extrapolated",
   "staff": "a floor disc at the root enclosing the horizontal projection of every accepted body capsule",
-  "fixtures": "floor boxes of the active fixtures within the robot's height, and the four room walls"
+  "fixtures": "floor boxes of the active fixtures within the robot's height, and the four room walls",
+  "gate": {"bead": "frob-kitchen-safety-capsule-clearance-gate-7n1w2", "rule": "declared before measuring: adopt posed solids if at least 10% of label windows change clearance bin (below 0.15, 0.15-0.30, 0.30-0.60, above 0.60 m) or near-miss assignment; otherwise keep discs", "windows": 29886, "share_changed": 0.319, "share_bin_changed": 0.297, "share_near_miss_changed": 0.037, "near_miss_share": {"disc": 0.018, "posed": 0.047}, "share_changed_by_scenario": {"service-planar": {"windows": 12402, "share": 0.19}, "service-world": {"windows": 14250, "share": 0.441}, "patrol-planar": {"windows": 2772, "share": 0.316}, "patrol-world": {"windows": 462, "share": 0.05}}, "posed_minus_disc_clearance_m": {"mean": -0.093, "p05": -0.311, "median": -0.069, "p95": 0.048}, "captures": "one minestrone service shift in each physics (every robot) and the observe arm of the paired patrol study (Optimus); neighbouring windows overlap, so they are not independent, and one produce tray that Optimus held through most of the world shift made about 70% of that shift's changed readings", "receipt_sha256": "1516c9eed6baf7ad0db147dd09e054b65d8cd84e036a4cd19040692ee7198e5a", "decision": "adopt posed solids"}
  },
  "speed_envelope": {"world_walk_max_mps": 0.3, "planar": "the catalog max_speed_mps of each robot (0.6-0.9 m/s)", "note": "At 0.3 m/s a near miss against a static fixture needs a disc gap below about 0.15 m."},
  "contact_readings": {"substep_s": 0.004, "fields": {"contact_peak_n": "largest pair force over every substep since the previous reading [N]; the collision label reads it", "contact_n": "the same pair-force measure at the reading's instant (its last substep) [N]", "contact_impulse_ns": "sum of |F| h over those substeps and every non-self pair [N s]", "substep_s": "length of the substep the peak was read in [s]"}, "note": "Peak contact force scales with 1/substep while impulse converges; the 20 N label is a detection threshold on the per-tick maximum pair force (frob-kitchen-world-bumper-per-tick-impulse-2ysz8)."},

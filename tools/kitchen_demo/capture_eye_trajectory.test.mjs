@@ -239,15 +239,17 @@ test('world training accepts only a matching original RGB sample with a complete
     {substep_s: 0}, {substep_s: .1}, {moving_box_support: 1}, {moving_box_support: true}]) {
     assert.throws(() => win.add(world(17, {...peak, ...bad}), fixed), /bumper|moving fixture/);
   }
-  for (const change of ['module', 'support', 'peak']) {
+  for (const change of ['module', 'support', 'peak', 'body']) {
     const buffer = new EyeTrajectoryWindows(1, false, true);
     const next = {generation: 1, world_physics: {...fixed.world_physics}};
     if (change === 'module') next.world_physics.world_sha256 = 'b'.repeat(64);
     if (change === 'support') next.world_physics.moving_box_support = true;
     for (let i = 0; i < 8; ++i) {
-      assert.equal(change === 'peak' ? buffer.add(world(i)) : buffer.add(world(i, peak), fixed), undefined);
+      assert.equal(change === 'peak' ? buffer.add(world(i)) : buffer.add(world(i, {...peak,
+        ...(change === 'body' && {body_model: 'catalog-disc'})}), fixed), undefined);
     }
-    const updated = change === 'peak' ? {contact_peak_n: 25} : {...peak, moving_box_support: next.world_physics.moving_box_support};
+    const updated = change === 'peak' ? {contact_peak_n: 25} : {...peak, moving_box_support: next.world_physics.moving_box_support,
+      ...(change === 'body' && {body_model: 'posed-solids', disc_clearance_m: .2, disc_ttc_s: null})};
     const metadata = change === 'peak' ? undefined : next;
     for (let i = 8; i < 24; ++i) assert.equal(buffer.add(world(i, updated), metadata), undefined);
     const result = buffer.add(world(24, updated), metadata);
@@ -257,6 +259,9 @@ test('world training accepts only a matching original RGB sample with a complete
     assert.match(result.world_safety.contacts, /peak non-self/);
     assert.equal(result.world_safety.frames[0].contact_peak_n, 25);
     assert.equal(result.world_safety.frames[0].contact_n, 2);
+    // A clip keeps one body model, and says which.
+    assert.equal(result.world_safety.body_model, change === 'body' ? 'posed-solids' : undefined);
+    assert.match(result.world_safety.geometry, change === 'body' ? /posed links and carried load/ : /^Robot and staff discs/);
   }
   assert.throws(() => win.add({...world(17), sensor_speed_mps: 0}), /world-safety/);
   const stance = {generation:1, speed_source:'odometry', speed_estimator:'stance-foot', speed_noise_std_mps:0,

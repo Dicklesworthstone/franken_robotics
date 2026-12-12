@@ -4,6 +4,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { eyeWorldSample, patrolWorldClearance } from "./kitchen/eye_safety";
+import { committedBody, type PosedSolid } from "./kitchen/posed_clearance";
 import { readBumper, type KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { CommissaryFleetController, manifestFromKitchenFiles, type FleetPacket } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
@@ -271,6 +272,7 @@ test("the native drive leaves the future aisle clear until the real rolling rack
 
 test("the G1 camera and mechanical tick see the same fitted rack during insertion and withdrawal", async () => {
   await initKitchenWasm();
+  const posedMs: number[] = [];
   for (const hz of [30,32]) {
     const room = (await new GLTFLoader().parseAsync(await file("glb").arrayBuffer(), "")).scene;
     installEquipmentContacts(room, manifest, (await new GLTFLoader().parseAsync(hardware, "")).scene);
@@ -297,6 +299,23 @@ test("the G1 camera and mechanical tick see the same fitted rack during insertio
         const packet = step(), robot = packet.robots[0]!;
         const sample = eyeWorldSample(packet, world, id, fleet.map, [], new Map(), fleet.fixtureStepS)!;
         expect(sample.moving_box_support).toBe(true);
+        expect(sample.body_model).toBe("catalog-disc");
+        // The label's own body model: the posed links at the same station, beside the disc's values.
+        const began = performance.now();
+        let body: PosedSolid[] = [];
+        const label = eyeWorldSample(packet, world, id, fleet.map, [], new Map(), fleet.fixtureStepS,
+          at => body = committedBody(contacts.world, id, [], at))!;
+        posedMs.push(performance.now() - began);
+        expect(label.body_model).toBe("posed-solids");
+        expect([label.disc_clearance_m, label.disc_ttc_s]).toEqual([sample.clearance_m, sample.ttc_s]);
+        expect([label.t, label.x, label.y, label.yaw, label.contact_peak_n]).toEqual([sample.t, sample.x, sample.y, sample.yaw, sample.contact_peak_n]);
+        expect(body.length).toBeGreaterThan(15);
+        // The body stands where the world says it does: its base link is over the station.
+        const base = body.find(s => s.link === "base")!.pose!;
+        expect(Math.hypot(base.p[0] - sample.x, base.p[1] - sample.y)).toBeLessThan(.1);
+        expect(body.some(s => s.link === label.clearance_link)).toBe(true);
+        expect(label.nearest).toBe("hazard-speedrack-aisle");
+        expect(Math.abs(label.clearance_m - sample.clearance_m)).toBeLessThan(.5);
         expect(world.builds).toBe(builds);
         expect(sample.t - start).toBeCloseTo(worldElapsed(16/hz, (17+i)/hz), 9);
         expect(sample.nearest).toBe("hazard-speedrack-aisle");
@@ -312,6 +331,8 @@ test("the G1 camera and mechanical tick see the same fitted rack during insertio
       }
     } finally { world.dispose(); }
   }
+  posedMs.sort((a, b) => a - b);
+  console.log("posed label sample ms", {median: posedMs[posedMs.length >> 1], max: posedMs.at(-1), samples: posedMs.length});
 }, 45000);
 
 test("camera clearance respects nearer steel, low chassis and an already overlapping panel", () => {

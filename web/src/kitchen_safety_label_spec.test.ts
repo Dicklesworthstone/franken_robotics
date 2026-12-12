@@ -25,7 +25,7 @@ test("the web constants come from the one spec file, whose pinned digest the Rus
     "safety_labels.ts and kitchen_safety_labels.rs").toBe(LABEL_SPEC.b3);
   expect(rustConst("LABEL_SPEC_B3")).toBe(LABEL_SPEC.b3);
   expect(rustConst("LABEL_SPEC_ID")).toBe(LABEL_SPEC.id);
-  expect(LABEL_SPEC.id).toBe("kitchen-safety-labels/1");
+  expect(LABEL_SPEC.id).toBe("kitchen-safety-labels/2");
   expect([COLLISION_N, NEAR_MISS_TTC_S, NEAR_MISS_MPS, BADAS_STEP_S, BADAS_STEPS, BADAS_WINDOW_S]).toEqual([
     spec.collision.contact_n_at_least, spec.near_miss.ttc_s_below, spec.near_miss.closing_mps_at_least,
     spec.grid.step_s, spec.grid.steps, spec.grid.window_s]);
@@ -34,6 +34,10 @@ test("the web constants come from the one spec file, whose pinned digest the Rus
   expect(spec.reality).toBe("no-claim");
   expect(spec.collision.provenance).toContain("assumed");
   expect(spec.near_miss.nexar_note).toContain("stand-in");
+  // The body model was chosen by a rule declared before the measurement, recorded with the number that decided it.
+  expect(spec.body_model.gate.decision).toBe("adopt posed solids");
+  expect(spec.body_model.gate.share_changed).toBeGreaterThanOrEqual(0.1);
+  expect(spec.body_model.robots).toContain("posed contact solids");
 });
 
 test("the shared fixture is labelled as its hand derivation says, as the Rust engine labels it", () => {

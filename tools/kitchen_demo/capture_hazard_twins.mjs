@@ -19,6 +19,8 @@ const {blake3} = await import(pathToFileURL(web.resolve('@noble/hashes/blake3.js
 const inputFrames = 16, futureFrames = 8, count = inputFrames + futureFrames;
 const endTick = (count - 1) * 4;
 const clearanceToleranceM = 1e-9;
+// The camera's clearance reading is the catalog disc's. A posed-solids label carries that value beside its own.
+const discClearance = r => r.disc_clearance_m ?? r.clearance_m;
 const safetyScope = 'Clearance and 6.4 s projected TTC use plan-view discs and active obstacle boxes. ' +
   'The native world inserts the rack destination or swept door box at activation. Moving CAD contacts are checked separately.';
 function safetyScopeFor(support,readings) {
@@ -122,6 +124,8 @@ function checkReadings(readings,robot_id,generation) {
       r.tick === i+1 && r.world_clock === 'rounded-4ms','Discontinuous world');
     assert(Math.abs(r.t - readings[0].t - (elapsed(r.tick) - elapsed(1))) < 1e-7,'Lost physics period');
     assert([r.x,r.y,r.yaw,r.vx,r.vy,r.wz,r.clearance_m,r.contact_n].every(Number.isFinite) && r.contact_n >= 0);
+    assert(r.body_model === readings[0].body_model,'The body model changed within a recording');
+    assert(r.body_model !== 'posed-solids' || Number.isFinite(r.disc_clearance_m));
     assert(('contact_peak_n' in r) === ('contact_peak_n' in readings[0]));
     if ('contact_peak_n' in r) assert(Number.isFinite(r.contact_peak_n) && r.contact_peak_n >= 0);
     assert(r.ttc_s === null || (Number.isFinite(r.ttc_s) && r.ttc_s >= 0 && r.ttc_s <= 6.4));
@@ -157,8 +161,8 @@ function validate(arm, seed, toggle, hazards) {
     if (i) {
       const r = readings[f.exposure_tick-1];
       assert(f.x_m === r.x && f.y_m === r.y && Math.abs(f.yaw_rad-r.yaw) < 1e-9,'Eye and body pose disagree');
-      assert(Number.isFinite(f.clearance_m) && Math.abs(f.clearance_m-r.clearance_m) < clearanceToleranceM,
-        `Eye and body clearance disagree at tick ${f.exposure_tick} (${f.clearance_m} vs ${r.clearance_m} m)`);
+      assert(Number.isFinite(f.clearance_m) && Math.abs(f.clearance_m-discClearance(r)) < clearanceToleranceM,
+        `Eye and body clearance disagree at tick ${f.exposure_tick} (${f.clearance_m} vs ${discClearance(r)} m)`);
     }
   }
 }
@@ -284,7 +288,7 @@ function cameraClearance(row) {
   let max_error_m = 0;
   for (const {exposure_tick:tick,sampled_safety} of samples) {
     assert(Number.isFinite(sampled_safety?.clearance_m),`Invalid camera clearance at tick ${tick}`);
-    const error = Math.abs(sampled_safety.clearance_m-row.counterfactual.readings[tick-1].clearance_m);
+    const error = Math.abs(sampled_safety.clearance_m-discClearance(row.counterfactual.readings[tick-1]));
     if (error >= clearanceToleranceM) mismatch_ticks.push(tick);
     max_error_m = Math.max(max_error_m,error);
   }

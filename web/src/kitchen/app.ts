@@ -1095,7 +1095,7 @@ function sampleRecordedWorld(packet: FleetPacket, dt: number) {
     previousStaffPositions.clear();
   }
   const sample = eyeWorldSample(packet, world, id, controller!.map, meal?.acceptedStaff ?? [],
-    previousStaffPositions, controller!.fixtureStepS);
+    previousStaffPositions, controller!.fixtureStepS, at => committedSolids(id, at));
   if (!sample) { safetyHistory.reset(); return; }
   const camera = crewCameras.streams.get(id)?.camera;
   if (camera?.robot !== id) { safetyHistory.reset(); return; }
@@ -1107,12 +1107,17 @@ function sampleRecordedWorld(packet: FleetPacket, dt: number) {
     (frame, label) => recorder({...frame, world_safety: {...label, fixture_geometry: world.twinned ? 'cad-twins' : 'fixture-boxes'}}));
 }
 
+/** A robot's link solids, and those of anything it carries, as the scene committed them (moved to `at` if given). */
+function committedSolids(id: string, at?: {x: number; y: number; yaw: number}) {
+  if (!sceneContacts) return [];
+  return committedBody(sceneContacts.world, id, Object.keys(sceneContacts.last?.agents.get(id)?.carried ?? {}), at);
+}
+
 /** The exposed robot's clearance and time to contact as its catalog disc and as its posed solids (with anything it
  * carries), against the same fixture boxes, robot discs and staff discs. */
 function exposureBodyModels(body: RobotPacket) {
   const spec = ARCHETYPE_CATALOG[body.archetype_id]!, packet = state as FleetPacket;
-  const carried = Object.keys(sceneContacts?.last?.agents.get(body.id)?.carried ?? {});
-  const solids = sceneContacts ? committedBody(sceneContacts.world, body.id, carried) : [];
+  const solids = committedSolids(body.id);
   const boxes = floorBoxes(packet.obstacles_active ?? [], controller!.map, spec.height_m, packet.moving_fixtures !== undefined);
   const people = (meal?.acceptedStaff ?? []).map(f => ({id: f.staff_id, x: f.root.x, y: f.root.y, r: STAFF_DISC_M, vx: 0, vy: 0}));
   return bodyModels(body, state.robots, boxes, people, solids);

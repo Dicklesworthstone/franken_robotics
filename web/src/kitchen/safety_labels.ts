@@ -6,8 +6,10 @@
  *
  * In FrankenSim's world a touch is a contact the physics found (`WorldRobotReading.bumper`: the strongest total force
  * between the robot and any one other body over every substep since the last sample, and what it is from), not a
- * footprint overlap. Clearance and time to contact take each body as a disc on the floor (its collision
- * radius) and each fixture as its box, so an arm reaching past the disc is not in them; the contacts are exact.
+ * footprint overlap. Clearance and time to contact of a camera-window label take the robot as its posed link solids and
+ * anything it carries, projected on the floor (`posed_clearance.ts`); other robots and people are floor discs and each
+ * fixture is its box. `sampleFromWorld` alone knows only the robot's catalog disc, which an arm can reach past: such a
+ * sample says so in `body_model`. The contacts are exact.
  */
 import type { BumperTick, WorldRobotReading } from "./world_fleet";
 import labelSpec from "../../../registries/kitchen_safety_labels.json";
@@ -16,7 +18,7 @@ import labelSpec from "../../../registries/kitchen_safety_labels.json";
  * `crates/frob-worldmodel/src/kitchen_safety_labels.rs` too): every threshold below comes from it, and every label
  * carries its id and its domain-separated BLAKE3 (`kitchen-safety-labels` || 0x00 || file bytes). The digest is
  * pinned here and in Rust; a test fails when the file changes without a new id. */
-export const LABEL_SPEC = {id: labelSpec.id, b3: "b2e47cf5c9a541b3d20dc09d6423506c832276afc05fb2261df79d8614d9339f"} as const;
+export const LABEL_SPEC = {id: labelSpec.id, b3: "db0f97b38271abd435df5941e8d94cb9104595db055b1f9c2b171b94c80950d2"} as const;
 /** The 16-frame 8 Hz window BADAS sees ends at the label instant and starts this long before it [s]. */
 export const BADAS_WINDOW_S = labelSpec.grid.window_s;
 
@@ -141,6 +143,14 @@ export interface SafetySample {
   vx: number;
   vy: number;
   wz: number;
+  /** What the clearance and time to contact below took as the robot's body (the label spec's `body_model.robots`):
+   * its posed link solids, or its catalog disc where the scene has no posed body (absent: the disc). */
+  body_model?: "posed-solids" | "catalog-disc";
+  /** With posed solids: the link (or `load:` and the carried vessel) that is nearest, and the catalog disc's own
+   * clearance [m] and time to contact [s] at the same instant, which the camera's clearance reading matches. */
+  clearance_link?: string | null;
+  disc_clearance_m?: number;
+  disc_ttc_s?: number | null;
   /** Footprint clearance to the nearest fixture, robot or person [m], and which it is. */
   clearance_m: number;
   nearest: string | null;
@@ -346,6 +356,19 @@ export function worldContactSample(b: BumperTick) {
     contact_link: b.link, contact_impulse_ns: b.impulseNs, substep_s: b.substepS };
 }
 
+/** The people, and every other robot in the world as a disc of `radius(theirId)` moving as its reading says. */
+export function peerDiscs(id: string, readings: ReadonlyMap<string, WorldRobotReading>, radius: (id: string) => number,
+  people: readonly FloorDisc[]): FloorDisc[] {
+  const discs = [...people];
+  for (const [other, q] of readings) {
+    if (other === id) continue;
+    const c = Math.cos(q.yaw), s = Math.sin(q.yaw);
+    discs.push({ id: other, x: q.station[0], y: q.station[1], r: radius(other),
+      vx: c * q.vxBody - s * q.vyBody, vy: s * q.vxBody + c * q.vyBody });
+  }
+  return discs;
+}
+
 /**
  * A sample of robot `id` from FrankenSim's world readings: its station, heading and own-frame velocity, its contacts,
  * and its clearance and time to contact among `boxes` (the fixtures), the other robots (discs of `radius(theirId)` at
@@ -360,12 +383,7 @@ export function sampleFromWorld(t: number, id: string, readings: ReadonlyMap<str
     return [c * q.vxBody - s * q.vyBody, s * q.vxBody + c * q.vyBody];
   };
   const [vx, vy] = world(r);
-  const discs: FloorDisc[] = [...people];
-  for (const [other, q] of readings) {
-    if (other === id) continue;
-    const [ovx, ovy] = world(q);
-    discs.push({ id: other, x: q.station[0], y: q.station[1], r: radius(other), vx: ovx, vy: ovy });
-  }
+  const discs = peerDiscs(id, readings, radius, people);
   const near = clearanceAndTtc(r.station[0], r.station[1], radius(id), vx, vy, boxes, discs);
   return {
     t, x: r.station[0], y: r.station[1], yaw: r.yaw, vx: r.vxBody, vy: r.vyBody, wz: r.yawRate,

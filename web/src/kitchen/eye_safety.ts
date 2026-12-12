@@ -2,7 +2,8 @@ import {ARCHETYPE_CATALOG} from './frankensim_physics';
 import type {FleetPacket, RobotPacket} from './lie_fleet';
 import type {StaffFrame} from './kitchen_staff';
 import {includeMovingFixtures, movingClearance, physicalFixtures} from './moving_fixtures';
-import {BADAS_STEPS, BADAS_STEP_S, BADAS_WINDOW_S, SafetyTrack, gapToBox, sampleFromWorld, type FloorBox, type FloorDisc, type SafetyLabel, type SafetySample} from './safety_labels';
+import {posedClearanceAndTtc, type PosedSolid} from './posed_clearance';
+import {BADAS_STEPS, BADAS_STEP_S, BADAS_WINDOW_S, SafetyTrack, gapToBox, peerDiscs, sampleFromWorld, type FloorBox, type FloorDisc, type SafetyLabel, type SafetySample} from './safety_labels';
 import {FRAME_PERIOD_S, OPTICAL_STEP_S} from './weighted_camera';
 import {WORLD_SUBSTEP_S, type WorldFleet, type WorldRobotReading} from './world_fleet';
 import {WORLD_CLOCK, worldElapsed} from './world_clock';
@@ -50,6 +51,7 @@ export class EyeSafetyHistory<F extends Exposure> {
         Math.abs(cameraS - last.cameraS - OPTICAL_STEP_S) > 1e-9 ||
         last.sample.world_clock !== sample.world_clock ||
         last.sample.moving_box_support !== sample.moving_box_support ||
+        last.sample.body_model !== sample.body_model ||
         (sample.world_clock === WORLD_CLOCK
           ? Math.abs(worldDt! - worldElapsed(last.cameraS, cameraS)) > 1e-9
           : Math.abs(worldDt! - OPTICAL_STEP_S) > WORLD_SUBSTEP_S / 2 + 1e-9 ||
@@ -96,10 +98,13 @@ export function patrolWorldClearance(packet: FleetPacket, robot: RobotPacket, ro
   return movingClearance({x, y, r}, height, packet.moving_fixtures, gap);
 }
 
-/** The world reports foot station, signed body velocity and its largest non-floor bumper reading at this tick. */
+/** The world reports foot station, signed body velocity and its largest non-floor bumper reading at this tick.
+ * `posedBody` gives the selected robot's link solids (and anything it carries) at its station and heading: clearance and
+ * time to contact are then the label spec's, with the catalog disc's beside them. Without it they are the disc's. */
 export function eyeWorldSample(packet: FleetPacket, world: WorldFleet, selected: string,
   room: Room, staff: readonly StaffFrame[], previousStaff: Map<string, [number, number, number]>,
-  stepS = worldElapsed(packet.sim_time_s - OPTICAL_STEP_S, packet.sim_time_s)) {
+  stepS = worldElapsed(packet.sim_time_s - OPTICAL_STEP_S, packet.sim_time_s),
+  posedBody?: (at: {x: number; y: number; yaw: number}) => readonly PosedSolid[]) {
   const worldS = world.timeS;
   if (worldS === null) return null;
   const readings = new Map<string, WorldRobotReading>(), radii = new Map<string, number>(), discs: FloorDisc[] = [];
@@ -132,7 +137,15 @@ export function eyeWorldSample(packet: FleetPacket, world: WorldFleet, selected:
   const robot = packet.robots.find(r => r.id === selected)!;
   const spec = ARCHETYPE_CATALOG[robot.archetype_id]!;
   const boxes = roomBoxes(packet, room, spec.height_m);
-  const sample = sampleFromWorld(worldS, selected, readings, id => radii.get(id)!, boxes, discs);
-  return {...includeMovingFixtures(sample, spec.collision_radius_m, spec.height_m, packet.moving_fixtures, stepS),
-    world_clock: WORLD_CLOCK, moving_box_support: world.movingBoxSupport};
+  const radius = (id: string) => radii.get(id)!;
+  const disc = includeMovingFixtures(sampleFromWorld(worldS, selected, readings, radius, boxes, discs),
+    spec.collision_radius_m, spec.height_m, packet.moving_fixtures, stepS);
+  const support = {world_clock: WORLD_CLOCK, moving_box_support: world.movingBoxSupport} as const;
+  const body = posedBody?.({x: disc.x, y: disc.y, yaw: disc.yaw});
+  if (!body?.length) return {...disc, body_model: 'catalog-disc' as const, ...support};
+  const c = Math.cos(disc.yaw), s = Math.sin(disc.yaw), vx = c * disc.vx - s * disc.vy, vy = s * disc.vx + c * disc.vy;
+  const {link, ...near} = posedClearanceAndTtc(body, vx, vy, boxes, peerDiscs(selected, readings, radius, discs), horizon,
+    {fixtures: packet.moving_fixtures, heightM: spec.height_m, dt: stepS});
+  return {...disc, ...near, body_model: 'posed-solids' as const, clearance_link: link,
+    disc_clearance_m: disc.clearance_m, disc_ttc_s: disc.ttc_s, ...support};
 }

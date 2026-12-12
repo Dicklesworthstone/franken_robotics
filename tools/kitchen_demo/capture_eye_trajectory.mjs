@@ -172,6 +172,7 @@ export class EyeTrajectoryWindows {
       const now = f.world_safety, last = stream.world;
       if (!last || now.world_build !== last.world_build || now.fixture_geometry !== last.fixture_geometry ||
           now.moving_box_support !== last.moving_box_support || ('contact_peak_n' in now) !== ('contact_peak_n' in last) ||
+          now.body_model !== last.body_model ||
           !isDeepStrictEqual(source?.world_physics, old?.world_physics) ||
           !consecutiveWorldClock(last, now)) stream.frames = [];
       stream.world = now;
@@ -199,7 +200,11 @@ export class EyeTrajectoryWindows {
         horizon_s: 6.4, trajectory_dt_s: .1, camera_tick_dt_s: 1 / 32,
         clock: 'Path, contacts and t use native world seconds. capture_time_s and through_s use the kitchen camera clock.',
         ...('moving_box_support' in origin.world_safety && {moving_box_support: origin.world_safety.moving_box_support}),
-        geometry: 'Robot and staff discs against fixture boxes and room boundaries in plan view.' +
+        ...(origin.world_safety.body_model && {body_model: origin.world_safety.body_model}),
+        geometry: (origin.world_safety.body_model === 'posed-solids'
+          ? 'The robot’s posed links and carried load against fixture boxes, room boundaries, staff discs and the other ' +
+            'robots’ discs in plan view. disc_clearance_m and disc_ttc_s are the catalog disc’s.'
+          : 'Robot and staff discs against fixture boxes and room boundaries in plan view.') +
           (!('moving_box_support' in origin.world_safety) ? '' :
             ' Patrol clearance and TTC use accepted rack and door motion. ' + (origin.world_safety.moving_box_support
               ? 'The native solver supports the same moving boxes.'

@@ -30,7 +30,7 @@ import type { FloorBox, FloorDisc } from "./kitchen/safety_labels";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { bodyModels, committedBody, floorBoxes } from "./kitchen/posed_clearance";
 import { appendFileSync } from "node:fs";
-import { factorValue, labourMultiples, parseFactorFile, parsePins, resolveFactors, scaleRobotSpeedCaps, startJitter } from "./kitchen/shift_factors";
+import { factorValue, labourMultiples, parseFactorFile, parsePins, resolveFactors, scaleRobotSpeedCaps, shiftTiming, startJitter } from "./kitchen/shift_factors";
 import { setScenarioWalkSpeed } from "./kitchen/kitchen_staff";
 import { SeverityCollector } from "./kitchen/severity_collector";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -106,18 +106,11 @@ assert(seed === null || (Number.isSafeInteger(seed) && seed >= 0), "--seed is a 
 const factors = values.factors
   ? resolveFactors(parseFactorFile(await Bun.file(values.factors).json()), seed, parsePins(values.at ?? []))
   : undefined;
-// Factors with no effect on this run (a reading delay in planar physics).
-const inactiveFactors = factors && values.physics !== "world" && factorValue(factors, "read-delay", 0) !== 0 ? ["read-delay"] : [];
-assert(!(factors && Object.hasOwn(factors.values, "read-delay") && values["read-delay"] !== "0"),
-  "Give the reading delay by --read-delay or by the factor file, not both");
-const readDelay = factors && values.physics === "world" ? factorValue(factors, "read-delay", 0) : Number(values["read-delay"]);
+// A rendered camera interval is integrated in equal steps of at most 1/30 s.
+const { readDelay, dt, startOffset, inactive } = shiftTiming(factors, values.physics === "world", values["read-delay"],
+  values.clock === "camera" ? FRAME_PERIOD_S / Math.ceil(FRAME_PERIOD_S * 30) : undefined);
+const runFactors = factors && { ...factors, inactive };
 const stallS = values["stall-s"] === undefined ? Infinity : Number(values["stall-s"]);
-assert(Number.isInteger(readDelay) && readDelay >= 0 && readDelay <= 8, "--read-delay is a whole number of ticks, 0 to 8");
-assert(values.physics === "world" || readDelay === 0, "--read-delay applies to world physics");
-const stepRate = factors ? factorValue(factors, "step-rate", 30) : 30;
-const startOffset = factors ? factorValue(factors, "start-offset", 0) : 0;
-assert(stepRate === 30 || values.clock === "service", "A step-rate factor needs the service clock");
-assert(startOffset < stepRate, "The start offset must be under one second of ticks");
 if (factors) {
   scaleRobotSpeedCaps(factorValue(factors, "robot-speed-cap", 1));
   if (Object.hasOwn(factors.values, "cook-walk-speed")) setScenarioWalkSpeed(factors.values["cook-walk-speed"]);
@@ -226,18 +219,17 @@ if (factors) {
     if (dx || dy) robot.pose = { ...robot.pose, t: [robot.pose.t[0] + dx, robot.pose.t[1] + dy, robot.pose.t[2]] };
   }
 }
-// A rendered camera interval is integrated in equal steps of at most 1/30 s.
 // Reproduce this clock without supplying an inferred steering command.
-const dt = values.clock === "camera" ? FRAME_PERIOD_S / Math.ceil(FRAME_PERIOD_S * 30) : 1 / stepRate,
-  input = {
-    source: "idle",
-    frame_seq: 0,
-    latency_ms: 0,
-    collision_risk: 0,
-    steering_rad: 0,
-    accel_mps2: 0,
-    speed_mps: 0,
-  };
+const input = {
+  source: "idle",
+  frame_seq: 0,
+  latency_ms: 0,
+  collision_risk: 0,
+  steering_rad: 0,
+  accel_mps2: 0,
+  speed_mps: 0,
+};
+const scenario = runFactors && { menu: values.menu, mode: values.mode, mechanicsStepS: dt, factors: runFactors };
 let packet = controller.snapshot(),
   reportAt = 0,
   reportedJobs = 0,
@@ -484,7 +476,7 @@ if (recording) {
     process.exitCode = 1;
     void duty?.finish().catch(e => console.error(e));
     const receipt = JSON.stringify({ aborted: { tick: ticksRun, t: batch.elapsedS, finalChecks: shiftReported,
-      error: String((error as Error)?.message ?? error) }, ...shiftRecord() });
+      error: String((error as Error)?.message ?? error) }, ...scenario, ...shiftRecord() });
     process.stdout.write(receipt + "\n", (writeError) => {
       if (writeError) console.error(writeError);
       console.error(error);
@@ -1091,7 +1083,9 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
           ms: witness.contactStats?.ms,
           // A wall limit can interrupt the shift before the final receipt. Only finished stances
           // are in this snapshot. Closing a live stance here would change the slip measurement.
-          ...(torques || floor ? { worldReadback: { ticks: ticksRun, readDelayTicks: readDelay, torques, torqueModels, floor } } : {}),
+          ...(worldFleet && (torques || floor || scenario) ? {
+            worldReadback: { ticks: ticksRun, readDelayTicks: readDelay, ...scenario, torques, torqueModels, floor },
+          } : {}),
           ...(digest ? { digest: digest.hex(), falls: recorder?.falls.length, fallen: recorder?.fallen } : {}),
         }),
       );
@@ -1171,7 +1165,7 @@ await report(
     broccoliFinish: final.broccoliFinish,
     stoveTools: final.stoveTools,
     staffBalance: Object.fromEntries(staffBalance),
-    ...(factors ? { factors: { ...factors, inactive: inactiveFactors } } : {}),
+    ...(runFactors ? { factors: runFactors } : {}),
     ...(digest ? shiftRecord() : {}),
   }),
 );

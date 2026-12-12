@@ -1,12 +1,36 @@
 import { expect, test } from "bun:test";
 import { ARCHETYPE_CATALOG } from "./frankensim_physics";
 import {
-  factorKind, keyedUniform, labourMultiples, parseFactorFile, parsePins, resolveFactors, scaleRobotSpeedCaps, startJitter,
+  factorKind, keyedUniform, labourMultiples, parseFactorFile, parsePins, resolveFactors, scaleRobotSpeedCaps, shiftTiming, startJitter,
   type FactorFile,
 } from "./shift_factors";
 import shipped from "./shift_factors.json";
 
 const file = parseFactorFile(shipped);
+
+test("partial brackets keep the runner delay, and conflicting or invalid delays fail before a shift", () => {
+  const labour = resolveFactors({ ...file, factors: file.factors.filter(f => f.id === "labour") }, 3);
+  expect(shiftTiming(labour, true, "3")).toEqual(shiftTiming(undefined, true, "3"));
+  expect(shiftTiming(labour, true, "8").readDelay).toBe(8);
+  for (const delay of ["", " ", "-1", "1.5", "9", "bad"]) {
+    expect(() => shiftTiming(labour, true, delay)).toThrow(/--read-delay/);
+  }
+  expect(() => shiftTiming(labour, false, "3")).toThrow(/world physics/);
+  const pinned = resolveFactors(file, null, { "read-delay": "high" });
+  expect(() => shiftTiming(pinned, true, "2")).toThrow(/not both/);
+  expect(shiftTiming(pinned, true, "0")).toMatchObject({ readDelay: 3, dt: 1 / 30, inactive: [] });
+  expect(shiftTiming(pinned, false, "0")).toMatchObject({ readDelay: 0, inactive: ["read-delay"] });
+});
+
+test("the clock controls cadence offsets and identifies an inactive camera step-rate factor", () => {
+  const at30 = resolveFactors(file, null);
+  const at32 = resolveFactors(file, null, { "step-rate": 32 });
+  expect(shiftTiming(at30, true, "0", 1 / 32)).toMatchObject({ dt: 1 / 32, inactive: ["step-rate"] });
+  expect(shiftTiming(at32, true, "0", 1 / 32)).toMatchObject({ dt: 1 / 32, inactive: [] });
+  const late = { ...at30, values: { "start-offset": 31 } };
+  expect(shiftTiming(late, true, "0", 1 / 32).startOffset).toBe(31);
+  expect(() => shiftTiming(late, true, "0")).toThrow(/offset/);
+});
 
 test("the shipped factor file names the ten factors with a bracket, a nominal value and a provenance each", () => {
   expect(file.factors.map((f) => f.id)).toEqual(["labour", "tare", "cook-walk-speed", "robot-speed-cap", "read-delay",

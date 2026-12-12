@@ -6,6 +6,7 @@
 import { fallSignsNote, type CounterRecord, type CoverageTally, type FallRecord, type ShiftFloor, type ShiftTorques, type TorqueModels } from "./shift_record";
 import { SLIP_M } from "./floor_zones";
 import type { TorqueTick } from "./world_fleet";
+import type { ResolvedFactors } from "./shift_factors";
 
 export interface JobTime {
   id: string;
@@ -16,6 +17,8 @@ export interface JobTime {
 export interface ShiftSummary {
   physics: string;
   readDelayTicks: number;
+  mechanicsStepS?: number;
+  factors?: ResolvedFactors & { inactive: string[] };
   mode: string;
   menu: string;
   /** finished: the menu was served; stalled: the runner's stall report; aborted: a physical check failed before the
@@ -49,6 +52,8 @@ export interface ShiftSummary {
 }
 
 type Line = Record<string, unknown>;
+type WorldReadback = Partial<Pick<ShiftSummary, "menu" | "mode" | "ticks" | "readDelayTicks" | "mechanicsStepS" |
+  "factors" | "torques" | "torqueModels" | "floor">>;
 
 function sumSpilled(final: Line): number {
   let kg = 0;
@@ -83,20 +88,22 @@ export function summarizeShift(text: string): ShiftSummary {
     .map(({ id, atS, worker }) => ({ id, atS, worker }));
   if (!record) {
     // Stopped from outside (the envelope's wall limit): what the periodic reports and fall lines recorded.
-    if (!periodic) throw new Error("the log holds no final receipt, abort record or periodic report");
-    const measured = periodic.worldReadback as Pick<ShiftSummary, "ticks" | "readDelayTicks" | "torques" | "torqueModels" | "floor"> | undefined;
+    const falls = lines.filter(l => "fall" in l).map(l => l.fall as FallRecord);
+    if (!periodic && !falls.length) throw new Error("the log holds no final receipt, abort record or periodic report");
+    const measured = periodic?.worldReadback as WorldReadback | undefined;
     return {
-      physics: measured || lines.some((l) => "fall" in l) ? "world" : "unknown",
-      readDelayTicks: measured?.readDelayTicks ?? Number.NaN, mode: "", menu: "",
-      outcome: "wall", elapsedS: Number(periodic.t), ticks: measured?.ticks ?? Number.NaN, digest: String(periodic.digest ?? ""),
+      physics: measured || falls.length ? "world" : "unknown",
+      readDelayTicks: measured?.readDelayTicks ?? Number.NaN, mode: measured?.mode ?? "", menu: measured?.menu ?? "",
+      mechanicsStepS: measured?.mechanicsStepS, factors: measured?.factors,
+      outcome: "wall", elapsedS: Number(periodic?.t ?? falls.at(-1)?.t), ticks: measured?.ticks ?? Number.NaN, digest: String(periodic?.digest ?? ""),
       jobs: history,
       ...(measured?.torques && { torques: measured.torques }),
       ...(measured?.torqueModels && { torqueModels: measured.torqueModels }),
       ...(measured?.floor && { floor: measured.floor }),
-      falls: lines.filter((l) => "fall" in l).map((l) => l.fall as FallRecord), stall: null, aborted: null,
+      falls, stall: null, aborted: null,
       qpFailures: null, splitSubsteps: null, contactsCulled: null, narrowphaseErrors: null, coverage: null,
-      portions: (periodic.portions ?? null) as Record<string, number> | null,
-      temperaturesC: periodic.temperaturesC as Record<string, number>, probeC: null, sideC: null,
+      portions: (periodic?.portions ?? null) as Record<string, number> | null,
+      temperaturesC: (periodic?.temperaturesC ?? null) as Record<string, number> | null, probeC: null, sideC: null,
       staffedCookS: null, cookWorkS: null, robotWorkS: null, spilledKg: null,
     };
   }
@@ -113,8 +120,10 @@ export function summarizeShift(text: string): ShiftSummary {
   return {
     physics: String(record.physics ?? "planar"),
     readDelayTicks: Number(record.readDelayTicks ?? 0),
-    mode: String(final?.mode ?? ""),
-    menu: String(final?.menu ?? ""),
+    mechanicsStepS: (record.mechanicsStepS ?? final?.mechanicsStepS) as number | undefined,
+    factors: (record.factors ?? final?.factors) as ShiftSummary["factors"],
+    mode: String(record.mode ?? final?.mode ?? ""),
+    menu: String(record.menu ?? final?.menu ?? ""),
     outcome,
     elapsedS: Number(final?.elapsed ?? aborted?.t ?? NaN),
     ticks: Number(record.ticks ?? 0),
@@ -149,9 +158,15 @@ const at = (step?: TorqueTick) => step ? `${step.tick} · ${step.job ?? "unassig
 export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
   const out: string[] = [];
   out.push(`## ${name}`, "");
-  out.push(s.outcome === "wall"
-    ? `- ${s.physics} physics; menu, crew and reading delay are in the run's meta (no final receipt)`
-    : `- ${s.menu}, ${s.mode} crew, ${s.physics} physics${s.physics === "world" ? `, reading delay ${s.readDelayTicks} ticks` : ""}`);
+  const crew = s.menu && s.mode ? `${s.menu}, ${s.mode} crew, ` : "";
+  const delay = s.physics === "world" && Number.isFinite(s.readDelayTicks) ? `, reading delay ${s.readDelayTicks} ticks` : "";
+  out.push(`- ${crew}${s.physics} physics${delay}`);
+  if (s.factors) {
+    const rate = s.mechanicsStepS ? ` · ${f(1 / s.mechanicsStepS, 0)} Hz` : "";
+    const { values, inactive, seed } = s.factors;
+    const draws = Object.entries(values).map(([id, v]) => `${id}=${v}${inactive.includes(id) ? " (inactive)" : ""}`);
+    out.push(`- ${seed === null ? "No seed" : "Seed " + seed}${rate} · ${draws.join(", ")}`);
+  }
   out.push(s.outcome === "wall"
     ? `- outcome: **wall** (stopped from outside, no final receipt); last report at ${f(s.elapsedS)} s of meal time, digest there \`${s.digest}\``
     : `- outcome: **${s.outcome}** at ${f(s.elapsedS)} s of meal time, ${s.ticks} ticks; digest \`${s.digest}\``);

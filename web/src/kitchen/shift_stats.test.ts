@@ -1,9 +1,20 @@
 import { expect, test } from "bun:test";
 import { parseFactorFile } from "./shift_factors";
-import { binomialCdf, bracketJobs, bracketMarkdown, bracketRows, breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, type BracketPlan, type RunOutputs } from "./shift_stats";
+import { binomialCdf, bracketJobs, bracketMarkdown, bracketRows, breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, worldSegmentObserved, type BracketPlan, type RunOutputs } from "./shift_stats";
 import shipped from "./shift_factors.json";
 
 const file = parseFactorFile(shipped);
+
+test("a fall-free segment needs every physical tick at the recorded rate, including a fractional last tick", () => {
+  const run = { ticks: 30, mechanicsStepS: 1 / 32, falls: [] };
+  expect(worldSegmentObserved(run, 1)).toBe(false);
+  expect(worldSegmentObserved({ ...run, ticks: 32 }, 1)).toBe(true);
+  expect(worldSegmentObserved({ ...run, mechanicsStepS: 1 / 30 }, 1)).toBe(true);
+  expect(worldSegmentObserved({ ...run, mechanicsStepS: 1 / 30 }, 1.001)).toBe(false);
+  expect(worldSegmentObserved({ ...run, ticks: 20, mechanicsStepS: 1 / 20 }, 1)).toBe(true);
+  expect(worldSegmentObserved({ ticks: 1000, falls: [] }, 1)).toBe(false);
+  expect(worldSegmentObserved({ ...run, mechanicsStepS: Infinity }, 1)).toBe(false);
+});
 const plan: BracketPlan = { menu: "minestrone", mixed: "hybrid", control: "human", job: "pasta-in", worldJob: "dry", limitS: 3000, worldLimitS: 900, seed: 1,
   factorsPath: "/f.json" };
 

@@ -203,6 +203,29 @@ export function factorValue(r: ResolvedFactors, id: string, identity: number): n
   return Object.hasOwn(r.values, id) ? r.values[id]! : identity;
 }
 
+/** Resolve the clock actually used by the runner. A partial factor file leaves unrelated options alone. */
+export function shiftTiming(factors: ResolvedFactors | undefined, world: boolean, delay: string, cameraStepS?: number) {
+  const requested = Number(delay);
+  if (!delay.trim() || !Number.isInteger(requested) || requested < 0 || requested > 8) {
+    throw new Error("--read-delay is a whole number of ticks, 0 to 8");
+  }
+  if (!world && requested) throw new Error("--read-delay applies to world physics");
+  const drawnDelay = factors?.values["read-delay"];
+  if (drawnDelay !== undefined && requested) throw new Error("Give the reading delay by --read-delay or by the factor file, not both");
+  const readDelay = world ? drawnDelay ?? requested : 0;
+  const rate = factors?.values["step-rate"];
+  const dt = cameraStepS ?? 1 / (rate ?? 30);
+  const startOffset = factors?.values["start-offset"] ?? 0;
+  if (startOffset >= Math.round(1 / dt)) throw new Error("The start offset must be under one second of ticks");
+  const inactive: string[] = [];
+  if (!world && drawnDelay) inactive.push("read-delay");
+  if (cameraStepS && rate !== undefined && rate !== Math.round(1 / dt)) {
+    if (rate !== 30) throw new Error("A step-rate factor needs the service clock");
+    inactive.push("step-rate");
+  }
+  return { readDelay, dt, startOffset, inactive };
+}
+
 /** Per-job labour multiples: the global `labour` factor times each `labour:<job>` factor. */
 export function labourMultiples(r: ResolvedFactors): { all: number; perJob: Record<string, number> } {
   const perJob: Record<string, number> = {};

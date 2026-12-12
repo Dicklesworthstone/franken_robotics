@@ -5,7 +5,7 @@
 #
 # usage: tools/kitchen_demo/world_shift.sh OUT_DIR MENU MODE PHYSICS DELAY SECONDS [runner args...]
 #   PHYSICS   world | planar
-#   DELAY     world reading delay in ticks (0 for planar)
+#   DELAY     world reading delay in ticks (0 for planar or when the factor file sets read-delay)
 #   SECONDS   meal seconds to run, or "complete" for the whole service
 # With world physics, --torque-readback reports each joint's peak, time above its modeled effort limit,
 # energy, and the zero-based tick and job of the first exceedance and peak. The report compares G1
@@ -18,7 +18,7 @@
 #      before the runner ends the shift with a stall report), RUNNER (the runner file; default
 #      web/src/kitchen_service_mechanics.ts, e.g. a copy of a committed revision), APPROVAL (an approved row of
 #      registries/compute_envelope.toml, e.g. R-E0-LONG-KITCHEN-2026-12-11; needed for WALL_S above 3600).
-# Prints the run's report (tools: web/src/kitchen_shift_report.ts) and exits with the runner's status.
+# Prints the run's report (web/src/kitchen/shift_report.ts) and exits with the runner's status.
 # Never deletes files.
 set -eu
 
@@ -68,10 +68,19 @@ sh "$repo/scripts/lib/envelope.sh" run --class E0 --cores "$cores" --mem-gib "$m
   --read-delay "$delay" --record --stall-s "$stall" --interval 60 $span "$@" >"$log" 2>"$err" || status=$?
 ended="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 t1="$(date +%s)"
-# The commit, and the blob of the runner as run (it may differ from the commit's in a working tree).
-printf '{"run":"%s","menu":"%s","mode":"%s","physics":"%s","readDelay":%s,"span":"%s","started":"%s","ended":"%s","wallS":%s,"exit":%s,"commit":"%s","runner":"%s","runnerBlob":"%s","approval":"%s"}\n' \
-  "$name" "$menu" "$mode" "$physics" "$delay" "$seconds" "$started" "$ended" "$((t1 - t0))" "$status" \
-  "$commit" "$runner" "$blob" "$approval" >"$meta"
 printf 'run %s: ended %s after %s s, exit %s\n' "$name" "$ended" "$((t1 - t0))" "$status"
-bun "$repo/web/src/kitchen_shift_report.ts" "$log" || true
+# The filename retains the requested delay. A factor can set a different effective delay.
+# Read the recorded value so a failed or interrupted run never gets a guessed setting.
+bun -e '
+  const [modulePath, log, meta, run, menu, mode, physics, delay, span, started, ended, wall, status, commit, runner, runnerBlob, approval] = process.argv.slice(1);
+  const { summarizeShift, shiftReportMarkdown } = await import(modulePath);
+  let shift;
+  try { shift = summarizeShift(await Bun.file(log).text()); }
+  catch (error) { console.error("No timing available for " + run, error); }
+  await Bun.write(meta, JSON.stringify({ run, menu, mode, physics, requestedReadDelay: Number(delay),
+    readDelay: shift?.readDelayTicks ?? null, mechanicsStepS: shift?.mechanicsStepS ?? null,
+    factors: shift?.factors, span, started, ended, wallS: Number(wall), exit: Number(status), commit, runner, runnerBlob, approval }) + "\n");
+  if (shift) console.log(shiftReportMarkdown(run, shift));
+' "$repo/web/src/kitchen/shift_report.ts" "$log" "$meta" "$name" "$menu" "$mode" "$physics" "$delay" "$seconds" \
+  "$started" "$ended" "$((t1 - t0))" "$status" "$commit" "$runner" "$blob" "$approval"
 exit "$status"

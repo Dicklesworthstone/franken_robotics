@@ -11,7 +11,7 @@
  * Every screening run is a complete planar service (`--complete`) with the factor file (`--factors`), each factor
  * pinned or drawn from the stream keyed by (seed, factor). `world` is the fall-rate ensemble
  * (frob-kitchen-world-fall-rate-ensemble-xkzkj): one world-physics segment of `--seconds` per seed, every factor drawn
- * but the step rate (the world steps at 1/30 s), no stall stop before the horizon, each member ended at its first fall.
+ * but the step rate (held at its nominal value, default 30 Hz), no stall stop before the horizon, each member ended at its first fall.
  * `analyze` reads the receipts and the plan, and writes `analysis.md` and `analysis.json` into DIR; for `world` it lists
  * every fall with the member's seed and factor values, counts the first falls by robot, job and first sign, and bounds
  * the per-segment probability of a fall (Clopper-Pearson).
@@ -24,7 +24,7 @@ import {
   band, bandNeedsRange, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signTest,
   zeroCrossing, type MorrisDesign, type MorrisFactor,
 } from "../../web/src/kitchen/shift_screening";
-import { breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
+import { breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, worldSegmentObserved, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
 import { fallSignsNote } from "../../web/src/kitchen/shift_record";
 import { summarizeShift } from "../../web/src/kitchen/shift_report";
 
@@ -41,9 +41,8 @@ const { values, positionals } = parseArgs({
   },
 });
 const factorsPath = resolve(values.factors!);
-const file: FactorFile = parseFactorFile(JSON.parse(readFileSync(factorsPath, "utf8")));
-/** Planar runs: a reading delay has no effect there, so the screen leaves it out. */
-const PLANAR_ONLY_SKIP = ["read-delay"];
+// Analysis uses the recorded draws, even if the factor file has since changed or moved.
+const loadFactors = (): FactorFile => parseFactorFile(JSON.parse(readFileSync(factorsPath, "utf8")));
 const base = (menu: string, mode: string, seed: number) =>
   // A shift that makes no progress for 900 s of meal time ends with a stall report instead of running to its limit.
   ["--menu", menu, "--mode", mode, "--complete", "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "900",
@@ -74,16 +73,19 @@ function write(plan: Plan) {
 }
 
 if (positionals[0] === "morris" && values.out) {
+  const file = loadFactors();
+  const skip = file.factors.some(f => f.id === "read-delay") ? ["read-delay"] : [];
   const seed = Number(values.seed), r = Number(values.r), levels = Number(values.levels);
-  const factors = morrisFactors(file, PLANAR_ONLY_SKIP);
+  const factors = morrisFactors(file, skip);
   const design = morrisDesign(factors.length, r, levels, (t, key) => keyedUniform(seed, `morris:${t}:${key}`));
   const jobs = morrisRuns(design, factors).map(({ t, j, values: v }) => ({
     name: `morris-t${t}-p${j}`,
     args: [...base(values.menu!, values.mode!, seed), ...Object.entries(v).flatMap(([id, x]) => pin(id, x)),
-      ...PLANAR_ONLY_SKIP.flatMap((id) => pin(id, "nominal"))],
+      ...skip.flatMap((id) => pin(id, "nominal"))],
   }));
   write({ kind: "morris", menu: values.menu!, mode: values.mode!, seed, r, levels, design, factors, jobs });
 } else if (positionals[0] === "pairs" && values.out && ["ensemble", "curve", "sign"].includes(values.kind ?? "")) {
+  const file = loadFactors();
   const kind = values.kind as "ensemble" | "curve" | "sign", n = Number(values.n);
   const top = kind === "ensemble" ? (values.top ?? "").split(",").filter(Boolean)
     : kind === "sign" ? ["step-rate", "start-offset", "start-jitter"] : [];
@@ -105,8 +107,11 @@ if (positionals[0] === "morris" && values.out) {
   }
   write({ kind, menu: values.menu!, mixed: values.mixed!, control: values.control!, top, jobs });
 } else if (positionals[0] === "world" && values.out) {
+  const file = loadFactors();
   const n = Number(values.n), first = Number(values["first-seed"]), seconds = Number(values.seconds);
-  if (!(Number.isInteger(n) && n >= 1 && Number.isInteger(first) && first >= 0 && seconds > 0)) throw new Error("world: --n, --first-seed, --seconds");
+  if (!(Number.isSafeInteger(n) && n >= 1 && Number.isSafeInteger(first) && first >= 0 &&
+    Number.isSafeInteger(first + (n - 1)) && Number.isFinite(seconds) && seconds > 0)) throw new Error("world: --n, --first-seed, --seconds");
+  const clock = file.factors.some(f => f.id === "step-rate") ? pin("step-rate", "nominal") : [];
   const jobs: BatchJob[] = [];
   for (let seed = first; seed < first + n; seed++) {
     // Each member draws every factor from (seed, factor) but the step rate; the stall limit lies past the horizon so
@@ -114,13 +119,13 @@ if (positionals[0] === "morris" && values.out) {
     // member ends at its first fall: ticks with a robot lying on the floor take many times longer.
     jobs.push({ name: `world-s${seed}`, args: ["--menu", values.menu!, "--mode", values.mode!, "--physics", "world",
       "--seconds", String(seconds), "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "60",
-      "--stall-s", String(seconds + 1), "--stop-at-fall", ...pin("step-rate", "nominal")] });
+      "--stall-s", String(seconds + 1), "--stop-at-fall", ...clock] });
   }
   write({ kind: "world", menu: values.menu!, mode: values.mode!, seed: first, seconds, jobs });
 } else if (positionals[0] === "analyze" && values.runs && JSON.parse(readFileSync(join(values.runs, "plan.json"), "utf8")).kind === "world") {
   const dir = values.runs, plan: Plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
-  const horizon = Math.round(plan.seconds! * 30);
   type Member = { name: string; seed: number; exit: number | null; wallS: number; outcome: string; reachedS: number; ticks: number;
+    mechanicsStepS?: number; readDelayTicks?: number;
     digest: string; exposed: boolean; falls: ReturnType<typeof summarizeShift>["falls"]; values: Record<string, number>; qpFailures: number | null };
   const members: Member[] = [];
   for (const job of plan.jobs) {
@@ -129,16 +134,16 @@ if (positionals[0] === "morris" && values.out) {
     const meta = JSON.parse(readFileSync(metaPath, "utf8")), text = readFileSync(join(dir, job.name + ".jsonl"), "utf8");
     let s: ReturnType<typeof summarizeShift> | null = null;
     try { s = summarizeShift(text); } catch { /* no receipt at all: counted as not run */ }
-    const final = text.split("\n").filter((l) => l.startsWith("{") && l.includes('"factors"')).flatMap((l) => {
-      try { return [JSON.parse(l)]; } catch { return []; }
-    }).at(-1);
     if (!s) { members.push({ name: job.name, seed, exit: meta.exit, wallS: meta.wallS, outcome: "no receipt", reachedS: 0, ticks: 0, digest: "",
       exposed: false, falls: [], values: {}, qpFailures: null }); continue; }
-    // A member counts when it was exposed for the whole segment, or fell before it ended (a fall is an event however
-    // the run then ended). One that ended early without a fall (a stall, a check, the wall) is censored.
-    const exposed = s.ticks >= horizon || s.falls.length > 0;
+    if (s.factors && s.factors.seed !== seed) throw new Error(`${job.name}: recorded seed ${s.factors.seed} differs from planned seed ${seed}`);
+    if (s.physics === "planar" || (s.mode && s.mode !== plan.mode) || (s.menu && s.menu !== plan.menu)) {
+      throw new Error(`${job.name}: recorded physics, crew or menu differs from the world plan`);
+    }
+    const exposed = worldSegmentObserved(s, plan.seconds!);
     members.push({ name: job.name, seed, exit: meta.exit, wallS: meta.wallS, outcome: s.outcome, reachedS: s.elapsedS, ticks: s.ticks,
-      digest: s.digest, exposed, falls: s.falls, values: final?.factors?.values ?? {}, qpFailures: s.qpFailures });
+      mechanicsStepS: s.mechanicsStepS, readDelayTicks: s.readDelayTicks,
+      digest: s.digest, exposed, falls: s.falls, values: s.factors?.values ?? {}, qpFailures: s.qpFailures });
   }
   const counted = members.filter((m) => m.exposed), fell = counted.filter((m) => m.falls.length > 0);
   const bound = counted.length ? clopperPearson(fell.length, counted.length) : null;
@@ -177,7 +182,7 @@ if (positionals[0] === "morris" && values.out) {
     const log = join(dir, job.name + ".jsonl");
     if (!existsSync(join(dir, job.name + ".meta.json"))) { outputs.set(job.name, null); notes.set(job.name, "not run"); continue; }
     const text = readFileSync(log, "utf8");
-    const receipts: Record<string, any>[] = text.split("\n").filter((l) => l.startsWith("{")).flatMap((l) => {
+    const receipts: Record<string, unknown>[] = text.split("\n").filter((l) => l.startsWith("{")).flatMap((l) => {
       try { return [JSON.parse(l)]; } catch { return []; }
     });
     const final = receipts.findLast((r) => r.history !== undefined);
@@ -195,7 +200,7 @@ if (positionals[0] === "morris" && values.out) {
       collisionEvents: safety ? Object.values(safety.byRobot).reduce((a, r) => a + r.collisionEvents, 0) : Number.NaN,
       falls: s.falls.length } : null);
     notes.set(job.name, `exit ${meta.exit}, ${Math.round(meta.wallS)} s wall${o.finished ? "" : `, ${unservedNote(unserved.at(-1)!)}`}`);
-    drawn.set(job.name, final.factors?.values ?? {});
+    drawn.set(job.name, s.factors?.values ?? {});
   }
   const metrics: [keyof Out, string][] = [["durationS", "shift duration [s]"], ["staffedCookS", "staffed cook time [s]"],
     ["cookWorkS", "cook work [s]"], ["spilledKg", "spilled mass [kg]"], ["contactPoints", "scene contact points"],

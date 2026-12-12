@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { shiftReportMarkdown, summarizeShift } from "./shift_report";
 import { noSlip, parseFloorZones } from "./floor_zones";
+import { worldSegmentObserved } from "./shift_stats";
 
 const fall = { tick: 3876, t: 129.2, robot: "optimus-01", archetype: "optimus", job: "produce", leg: "Collect chilled vegetables",
   link: "right.knee", linkZ: 0.27, bumper: { forceN: 0, link: null, with: null }, baseZ: 0.58, tiltDeg: 36.7, payloadKg: 2.2,
@@ -61,6 +62,25 @@ test("a run stopped by the wall limit is summarized from its periodic reports an
   const md = shiftReportMarkdown("w", s);
   expect(md).toContain("outcome: **wall** (stopped from outside, no final receipt); last report at 1066.0 s");
   expect(md).toContain("| 3876 | 129.2 | optimus-01 | produce |");
+});
+
+test("the recorded clock and factors survive an early fall, a failed check and a truncated report", () => {
+  const factors = { seed: 5, values: { "read-delay": 3 }, inactive: [], how: { "read-delay": "drawn" },
+    provenance: { "read-delay": "generic" } };
+  const settings = { ticks: 3877, readDelayTicks: 3, mechanicsStepS: 1 / 30, mode: "hybrid", menu: "minestrone", factors };
+  const frame = { ...periodic, worldReadback: settings };
+  const aborted = { ...settings, physics: "world", world, aborted: { tick: 3877, t: 129.23, finalChecks: false, error: "contact" } };
+  const wall = summarizeShift(log(frame, { fall }) + '{"history":');
+  expect(wall).toMatchObject({ ...settings, outcome: "wall" });
+  expect(shiftReportMarkdown("partial", wall)).toContain("minestrone, hybrid crew, world physics, reading delay 3 ticks");
+  expect(worldSegmentObserved(wall, 1500)).toBe(true);
+  const onlyFall = summarizeShift(log({ fall }) + '{"t":');
+  expect(onlyFall).toMatchObject({ physics: "world", outcome: "wall", elapsedS: fall.t, falls: [fall] });
+  expect(worldSegmentObserved(onlyFall, 1500)).toBe(true);
+  expect(worldSegmentObserved(summarizeShift(log(frame)), 1500)).toBe(false);
+  expect(summarizeShift(log(aborted))).toMatchObject({ ...settings, outcome: "aborted" });
+  const terminal = { ...final, ...settings, mechanicsStepS: 1 / 32 };
+  expect(summarizeShift(log(frame, terminal))).toMatchObject({ mechanicsStepS: 1 / 32, factors });
 });
 
 test("the G1 comparison uses the recorded model and each knee, even below the modeled effort", () => {

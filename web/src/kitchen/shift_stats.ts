@@ -4,6 +4,16 @@
  * break-even curve over labour multiples, and the crew-difference sign test. Pure arithmetic over run receipts.
  */
 import type { FactorFile, Pin } from "./shift_factors";
+import type { ShiftSummary } from "./shift_report";
+
+/** Count a witnessed fall even if the run broke off. A negative result needs the whole physical
+ * segment at this run's clock. Meal time can advance during heating without a single world tick. */
+export function worldSegmentObserved(s: Pick<ShiftSummary, "ticks" | "mechanicsStepS" | "falls">, seconds: number): boolean {
+  if (s.falls.length) return true;
+  const dt = s.mechanicsStepS;
+  return Number.isSafeInteger(s.ticks) && dt !== undefined && Number.isFinite(dt) && dt > 0 &&
+    s.ticks >= Math.ceil(seconds / dt);
+}
 
 /** What one run reports for the studies, read from its final receipt. */
 export interface RunOutputs {

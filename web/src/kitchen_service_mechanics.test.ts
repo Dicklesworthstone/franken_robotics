@@ -155,6 +155,28 @@ test("recording a planar shift leaves its receipt unchanged and repeats its dige
 
 const factorFile = new URL("./kitchen/shift_factors.json", import.meta.url).pathname;
 
+test("a labour-only world run preserves the requested delay and the motion of the plain delayed run", async () => {
+  const dir = mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/frob-partial-`);
+  const { schema, factors } = await Bun.file(factorFile).json();
+  const file = `${dir}/labour.json`;
+  await Bun.write(file, JSON.stringify({ schema, factors: factors.filter((f: { id: string }) => f.id === "labour") }));
+  const args = ["--physics", "world", "--menu", "minestrone", "--seconds", "0.5", "--read-delay", "3"];
+  const plain = runner(...args);
+  const measured = runner(...args, "--factors", file, "--seed", "0", "--at", "labour=nominal");
+  for (const run of [plain, measured]) {
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.final).toMatchObject({ ticks: 15, readDelayTicks: 3 });
+  }
+  expect(measured.final.digest).toBe(plain.final.digest);
+  expect(measured.final.safety).toEqual(plain.final.safety);
+  expect(measured.final.world).toEqual(plain.final.world);
+  const wall = summarizeShift(measured.lines[0]! + '\n{"unfinished":');
+  expect(wall).toMatchObject({ outcome: "wall", physics: "world", readDelayTicks: 3, mechanicsStepS: 1 / 30,
+    ticks: 1, factors: { seed: 0, values: { labour: 1 } } });
+  expect(wall.factors).toEqual(measured.final.factors);
+  expect(shiftReportMarkdown("partial", wall)).toContain("Seed 0 · 30 Hz · labour=1");
+}, 300_000);
+
 test("factor brackets: nominal factors leave the receipt unchanged, a seed repeats exactly, and seeds differ", () => {
   const args = ["--seconds", "5", "--interval", "5", "--record"];
   const plain = runner(...args), nominal = runner(...args, "--factors", factorFile);

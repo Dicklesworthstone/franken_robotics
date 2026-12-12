@@ -6,6 +6,7 @@
  */
 import { WORLD_ARCHETYPES, type FixtureTwinAsset, type WorldBox, type WorldDiagnostics, type WorldFleetOptions, type WorldPhysics, type WorldRobotModel, type WorldRobotReading, type WorldRobotSpawn } from "./world_fleet";
 import type { WorldWorkerReply, WorldWorkerRequest } from "./world_worker";
+import { movingBoxRows, type FixtureMotion } from "./moving_fixtures";
 
 /** Ticks the worker may have in hand before the page merges further ones into one step. */
 const MAX_IN_FLIGHT = 3;
@@ -27,6 +28,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   firstFall: { t: number; id: string; commands: [string, number, number, number][]; diag: WorldDiagnostics } | null = null;
   private readonly worker: Worker;
   private ready = false;
+  movingBoxSupport = false;
   private generation = 0;
   private seq = 0;
   private acked = 0;
@@ -49,7 +51,10 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.worker.onmessage = (e: MessageEvent<WorldWorkerReply>) => {
       const m = e.data;
       if (m.type !== "ready" && m.generation !== undefined && m.generation !== this.generation) return;
-      if (m.type === "ready") this.ready = true;
+      if (m.type === "ready") {
+        this.movingBoxSupport = m.movingBoxSupport;
+        this.ready = true;
+      }
       else if (m.type === "error") {
         if (m.generation === undefined) this.workerError = m.message;
         else this.stepError = m.message;
@@ -110,7 +115,7 @@ export class WorldWorkerFleet implements WorldPhysics {
     return this.ready ? Math.max(0, MAX_IN_FLIGHT - (this.seq - this.acked)) : Infinity;
   }
 
-  step(dt: number) {
+  step(dt: number, moving?: readonly FixtureMotion[]) {
     // Until the world is loaded the robots stay on the planar mechanics; its clock starts with the first tick sent.
     if (!(dt > 0) || !this.ready) return;
     if (this.seq - this.acked >= MAX_IN_FLIGHT) {
@@ -125,6 +130,7 @@ export class WorldWorkerFleet implements WorldPhysics {
     this.pendingDt += dt;
     const message: WorldWorkerRequest = {
       type: "tick", generation: this.generation, seq: ++this.seq, dt: this.pendingDt, roster: this.roster,
+      moving: moving?.length ? movingBoxRows(moving) : undefined,
       commands: [...this.commands].map(([id, c]) => [id, ...c] as [string, number, number, number]),
       postures: [...this.postures],
       payloads: [...this.payloads].map(([id, [kg, left]]) => [id, kg, left] as [string, number, number]),
@@ -135,7 +141,8 @@ export class WorldWorkerFleet implements WorldPhysics {
       this.sentBoxesKey = this.boxesKey;
     }
     this.pendingDt = 0;
-    this.worker.postMessage(message);
+    // Transfer the single native buffer. The fitted rack alone has thousands of CAD boxes.
+    this.worker.postMessage(message, message.moving ? [message.moving.buffer] : []);
   }
 
   /** The last state the worker sent for this robot, or null before its first. */

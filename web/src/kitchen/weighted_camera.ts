@@ -100,10 +100,14 @@ export function badasControlAt(p: WmPrediction, nowS: number) {
   return sample && {...sample, index};
 }
 
-export function cameraCommand(p: WmPrediction | null, nowS: number): WmStepInput {
+export function cameraCommand(p: (WmPrediction & {mode_probabilities?: number[]}) | null, nowS: number): WmStepInput {
   const sample = p && badasControlAt(p, nowS);
   if (p && isTrainedBadasSource(p.model_source) && !sample) p = null;
+  const mode = p?.candidate_trajectories.findIndex(arc => arc.chosen) ?? -1;
+  const weight = p?.mode_probabilities?.[mode];
   return {
+    ...(sample && p?.speed_source === 'sensor' && {sensor_speed_mps: p.speed_mps}),
+    ...(sample && weight !== undefined && {selected_mode_probability: weight}),
     collision_risk: p?.collision_risk ?? 0, steering_rad: sample?.steering_rad ?? p?.steering_rad ?? 0,
     accel_mps2: sample?.accel_mps2 ?? p?.accel_mps2 ?? 0,
     speed_mps: sample?.target_speed_mps ?? p?.speed_mps ?? 0,
@@ -237,7 +241,8 @@ export class WeightedCamera {
           !p.control_plan.every(control) || p.control_plan[0]?.accel_mps2 !== accel_mps2 ||
           p.control_plan[0]?.steering_rad !== steering_rad ||
           !vector(probs, 6) || probs.some(v => v < 0 || v > 1) || Math.abs(probs.reduce((a, b) => a + b, 0) - 1) > 1e-4 ||
-          !finite(best) || !Number.isInteger(best) || best < 0 || best >= paths.length) {
+          !finite(best) || !Number.isInteger(best) || best < 0 || best >= paths.length ||
+          probs[best] !== Math.max(...probs)) {
         throw new Error('Invalid BADAS trajectory heads');
       }
       riskLogit = p.risk_logit;

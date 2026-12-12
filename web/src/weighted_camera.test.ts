@@ -157,6 +157,8 @@ test('measured stop belongs to the final exposure and elapsed forecast interval 
     expect(() => camera.accept({...packet,prediction:{...prediction,...change}}, 'nexar-hf')).toThrow();
   }
   const p = camera.accept({...packet, prediction:{...prediction, model_source:'badas3-webgpu'}}, 'webgpu');
+  expect(cameraCommand(p, anchor)).toMatchObject({sensor_speed_mps: 0, selected_mode_probability: .5});
+  expect(cameraCommand(p, anchor + 6.4).selected_mode_probability).toBeUndefined();
   expect(cameraCommand(p, anchor).speed_mps).toBe(0.2);
   expect(cameraCommand(p, anchor + 0.1)).toMatchObject({accel_mps2:-1, steering_rad:-0.01, speed_mps:0.1});
   expect(cameraCommand(p, anchor + 0.2).speed_mps).toBe(0);
@@ -248,6 +250,8 @@ test('streaming continues during inference and older windows cannot replace curr
   const result = camera.accept(current, 'nexar-hf')!;
   expect(result.candidate_trajectories.filter(arc => arc.chosen).map(arc => arc.id)).toEqual(['mode_5']);
   expect(result.mode_probabilities).toEqual(current.prediction.trajectory_mode_probs);
+  // A video estimate cannot establish that the feet have started walking.
+  expect(cameraCommand(result, result.capture_time_s).sensor_speed_mps).toBeUndefined();
   expect(result.patch_risk_16x16).toEqual([]);
   expect(result.latent_channels).toBe(1408);
   expect(camera.waiting).toBe(false);
@@ -269,6 +273,7 @@ test('checkpoint identity, measured channels and multi-mode geometry are validat
   for (const change of [
     {model_source: 'synthetic'}, {capture_time_s: 2}, {latent_norm: NaN}, {latent_summary: {tap: 'pool', count: 16}},
     {trajectory_best_mode: 6}, {trajectory_mode_probs: Array(6).fill(0.9)}, {trajectory_xy: [[[0, 1]]]},
+    {trajectory_best_mode: 0},
   ]) {
     expect(() => camera.accept({...packet, prediction: {...packet.prediction, ...change}}, 'nexar-hf')).toThrow();
     expect(camera.latest).toBeNull();

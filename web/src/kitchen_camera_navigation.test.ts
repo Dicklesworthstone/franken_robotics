@@ -1,4 +1,7 @@
 import {beforeAll, expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import {WorldFleet} from './kitchen/world_fleet';
+import {worldRobotModels} from './kitchen/world_models';
 import {initKitchenWasm} from './kitchen/badas_edge';
 import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type WmStepInput} from './kitchen/lie_fleet';
 
@@ -85,6 +88,52 @@ test('positive selected forward speed constrains the moving body even when the r
   expect(slow.velocity.speed_mps).toBeLessThan(.2);
   expect(fast.pose_blender_m.x).toBeGreaterThan(slow.pose_blender_m.x + .2);
 });
+
+test('a moving world walker tracks a low-risk camera slowdown without freezing or ignoring the model', async () => {
+  const pkg = new URL('../static/kitchen/world/', import.meta.url);
+  const b = await import(new URL('frob_kitchen_world.js', pkg).href);
+  b.initSync({module: new WebAssembly.Module(readFileSync(new URL('frob_kitchen_world_bg.wasm', pkg)))});
+  const models = worldRobotModels();
+  const idle = {...input, source:'idle', frame_seq:0};
+  const stop = {...input, source:'badas3-webgpu', steering_rad:0, accel_mps2:-.22, speed_mps:0,
+    collision_risk:.025, sensor_speed_mps:.28, selected_mode_probability:.27};
+  function walk(sample: WmStepInput, steps: number) {
+    const f = new CommissaryFleetController({...BUILTIN_COMMISSARY,static_aabbs:[]},'patrol',undefined,true,'fixed-map');
+    expect(f.initializeNativeMechanics()).toBe(true);
+    const id = f.addRobot('optimus','walker',{position:[7.35,5,0],yaw:Math.PI/2});
+    for (const r of [...f.robots]) if (r.id !== id) f.removeRobot(r.id);
+    f.setGoalPosition(id,[7.35,11,0]);
+    const world = new WorldFleet(b,models);
+    f.useWorldPhysics(world);
+    const tick = (cmd: WmStepInput) => f.step(1/32, idle, new Map([[id,cmd]])).robots[0]!;
+    try {
+      let r = tick(idle);
+      for (let i=1;i<60;i++) r = tick(idle);
+      const from = r.pose_blender_m.y;
+      r = tick(sample);
+      const first = r;
+      for (let i=1;i<steps;i++) r = tick(sample);
+      expect(first.joints.physics).toBe('frankensim-world');
+      return {travel:r.pose_blender_m.y-from, fusion:first.wm_fusion};
+    } finally { world.dispose(); }
+  }
+  const baseline = walk(idle,64), cautious = walk(stop,64);
+  const halted = walk({...stop,collision_risk:.65},64);
+  expect(cautious.travel).toBeGreaterThan(halted.travel + .12);
+  expect(cautious.travel).toBeLessThan(baseline.travel - .02);
+  expect(cautious.fusion.proposal?.speed_mps).toBe(0);
+  expect(cautious.fusion.selected_forward_limit_mps).toBeGreaterThan(.04);
+  expect(cautious.fusion.walk_speed_weight).toBeGreaterThan(.27);
+  expect(halted.fusion.selected_forward_limit_mps).toBe(0);
+  expect(halted.fusion.walk_speed_weight).toBeUndefined();
+  for (const change of [{collision_risk:.35}, {accel_mps2:-.5}, {selected_mode_probability:1}]) {
+    expect(walk({...stop,...change},1).fusion.selected_forward_limit_mps).toBe(0);
+  }
+  const rest = walk({...stop,sensor_speed_mps:0},1);
+  expect(rest.fusion.startup_creep_limit_mps).toBe(.04);
+  expect(rest.fusion.walk_speed_weight).toBeUndefined();
+  expect(patrol(2,5,stop).wm_fusion.startup_creep_limit_mps).toBe(.04);
+}, 45000);
 
 test.each([.35, .5, .65])('a selected stop at risk %f cannot re-enable route acceleration', collision_risk => {
   const zero = {...input, source: 'badas3-webgpu', speed_mps: 0, steering_rad: 0, accel_mps2: -.6, collision_risk};

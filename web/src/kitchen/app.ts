@@ -1282,16 +1282,17 @@ function updateHud(now: number) {
   const model = opticalStream.latest;
   const mode = model?.candidate_trajectories.findIndex(arc => arc.chosen) ?? -1;
   const choice = model?.mode_probabilities[mode];
+  const interval = controller && model ? badasControlAt(model, controller.sim_time_s - OPTICAL_STEP_S) : undefined;
   $('wm-mode-detail').hidden = choice === undefined;
   if (choice !== undefined && model) {
-    const interval = controller && badasControlAt(model, controller.sim_time_s - OPTICAL_STEP_S);
     const controls = interval ? ` · a ${interval.accel_mps2.toFixed(2)} m/s² · κ ${interval.curvature_inv_m.toFixed(3)} m⁻¹` : '';
     const source = model.speed_source !== 'sensor' ? 'Video-estimated' :
       speedInput.source === 'odometry' ? 'Odometry' : 'Ground-truth';
     text('wm-mode-detail', `Mode ${mode + 1} · ${(choice * 100).toFixed(1)}% · ${source} speed ${model.speed_mps.toFixed(2)} m/s${controls}`);
   }
   text('wm-risk-pct', wm ? `${(wm.collision_risk * 100).toFixed(0)}%` : '—');
-  text('wm-steer-bias', wm ? `${wm.steering_rad >= 0 ? '+' : ''}${(wm.steering_rad * 180 / Math.PI).toFixed(2)}°` : '—');
+  const steer = wm?.control_plan ? interval?.steering_rad : wm?.steering_rad;
+  text('wm-steer-bias', steer === undefined ? '—' : `${steer >= 0 ? '+' : ''}${(steer * 180 / Math.PI).toFixed(2)}°`);
   text('wm-latent-norm', wm ? `${wm.latent_norm.toFixed(2)} / ${wm.latent_delta.toFixed(2)}` : '—');
   const fusion = robot?.wm_fusion;
   const targetShift = fusion?.used_wm ? fusion.evasion_offset_m * 1000 : null;
@@ -1303,7 +1304,11 @@ function updateHud(now: number) {
     `Δy ${targetShift >= 0 ? '+' : ''}${targetShift.toFixed(1)} mm`;
   const reference = !robot ? '—' : held ? 'Station pose held' : displacement;
   text('pipe-steer-tag', targetShift === null ? 'Δy · v* → SE(3)' : reference);
-  text('target-shift', targetShift === null || !fusion ? reference : `${reference} · v ×${fusion.speed_scale.toFixed(2)}`);
+  const speedLimit = fusion?.selected_forward_limit_mps ?? fusion?.startup_creep_limit_mps;
+  const speedDetail = speedLimit === undefined ? `v ×${(fusion?.speed_scale ?? 1).toFixed(2)}` :
+    `limit ${speedLimit.toFixed(2)} m/s` + (fusion?.walk_speed_weight === undefined ? '' :
+      ` · ${(100 * fusion.walk_speed_weight).toFixed(0)}% slowdown weight`);
+  text('target-shift', targetShift === null || !fusion ? reference : `${reference} · ${speedDetail}`);
 
   // Update Vision spec box + Dedicated Causal Transform Bridge Card + 4-Corner Split-Mu loads
   text('vision-window-tag', `Clip ${opticalStream.windowFill}/${CLIP_FRAMES}`);

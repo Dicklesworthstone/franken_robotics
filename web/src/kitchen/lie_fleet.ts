@@ -147,6 +147,9 @@ export interface WmStepInput {
   accel_mps2: number;
   /** Forward control reference. For trained BADAS this is the speed after applying the selected acceleration. */
   speed_mps: number;
+  /** Measured at the last exposure, before integrating the selected acceleration. */
+  sensor_speed_mps?: number;
+  selected_mode_probability?: number;
   source: string;
   frame_seq: number;
   latency_ms: number;
@@ -293,8 +296,10 @@ export interface RobotPacket {
     shield_speed_cap?: number;
     /** Non-accelerating selected speed while the checkpoint forecasts high collision risk [m/s]. */
     visual_braking_limit_mps?: number;
-    /** Positive forward reference applied to a travelling robot before the simulator shield [m/s]. */
+    /** Effective forward limit on the route servo, before short-range repulsion [m/s]. */
     selected_forward_limit_mps?: number;
+    /** How much of a slower camera speed the walking controller takes, in [0, 1]. */
+    walk_speed_weight?: number;
     startup_creep_limit_mps?: number;
     collision_risk: number;
     speed_scale: number;
@@ -1852,9 +1857,17 @@ export class CommissaryFleetController {
       const visualBrake = wm && trained && wmRisk > 0.65 && wm.accel_mps2 <= 0 && !robot.task?.holding
         ? wmSpeed : undefined;
       const followSpeed = trained && !precisionDock && !robot.task?.holding;
-      const startCreep = followSpeed && wmSpeed === 0 && wmRisk < 0.35;
-      // A zero target is still a forward limit. Only a clear start permits creep.
-      const forwardLimit = followSpeed && !startCreep ? wmSpeed : undefined;
+      // BADAS forecasts a vehicle. On a moving walker even a clear aisle can
+      // integrate to a standstill well before the next camera window. Take
+      // the selected mode's share of a slowdown, rising to full authority
+      // at the existing caution threshold. Never infer motion from video.
+      const probability = wm?.selected_mode_probability;
+      const walking = inWorld && spec.motionClass === "legged" && followSpeed &&
+        Number.isFinite(wm?.sensor_speed_mps) && (wm?.sensor_speed_mps ?? 0) >= CAMERA_START_CREEP_MPS;
+      const walkWeight = walking && wm && wmRisk < .35 && wm.accel_mps2 > -.5 &&
+        probability !== undefined && probability > 0 && probability <= 1
+        ? probability + (1 - probability) * (wmRisk / .35) : undefined;
+      const startCreep = followSpeed && !walking && wmSpeed === 0 && wmRisk < .35;
 
       const evasionLat = Math.max(-0.38, Math.min(0.38, wmSteer * 0.55));
       const nxLat = -Math.sin(robot.yaw_rad);
@@ -1924,6 +1937,10 @@ export class CommissaryFleetController {
 
       // The vehicle head specifies a forward speed. Reverse travel, sideways motion and precision
       // docking still use the robot's own policy. A clear stationary clip permits departure.
+      // Only reduce the already bounded route command. Never add speed to
+      // a turn, accelerate in reverse, or undo the simulator's speed cap.
+      const forwardLimit = followSpeed && !startCreep
+        ? wmSpeed + (1 - (walkWeight ?? 1)) * Math.max(0, cmdVx - wmSpeed) : undefined;
       if (forwardLimit !== undefined) cmdVx = Math.min(cmdVx, forwardLimit);
       if (startCreep) cmdVx = Math.min(cmdVx, CAMERA_START_CREEP_MPS);
       // At high visual risk the selected braking speed bounds the route servo as well as feedforward.
@@ -2038,6 +2055,7 @@ export class CommissaryFleetController {
           ...(speedScale < navigationScale && {shield_speed_cap: speedScale}),
           ...(visualBrake !== undefined && {visual_braking_limit_mps: visualBrake}),
           ...(forwardLimit !== undefined && {selected_forward_limit_mps: forwardLimit}),
+          ...(walkWeight !== undefined && {walk_speed_weight: walkWeight}),
           ...(startCreep && {startup_creep_limit_mps: CAMERA_START_CREEP_MPS}),
           collision_risk: navigationRisk,
           speed_scale: navigationScale,

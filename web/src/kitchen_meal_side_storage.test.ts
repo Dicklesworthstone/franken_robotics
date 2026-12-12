@@ -203,8 +203,9 @@ test("the loaded Optimus takes the north end of the scale before turning toward 
   expect(north).toBeGreaterThanOrEqual(0);
   expect(route[north + 1]![0]).toBeCloseTo(passage, 8);
   expect(route[north + 1]![1]).toBeLessThan(rack.min_m[1]);
-  expect(route.at(-2)![0]).toBeCloseTo(goal[0], 8);
-  expect(box("combi-rollin-1").min_m[1] - route.at(-2)![1]).toBeGreaterThan(radius);
+  expect(route.at(-2)![0]).toBeGreaterThan(box("holding-cab-1").max_m[0] + 0.20);
+  expect(box("combi-rollin-1").min_m[0] - route.at(-2)![0]).toBeGreaterThan(radius);
+  expect(box("holding-cab-1").min_m[1] - route.at(-2)![1]).toBeGreaterThanOrEqual(0.39);
   expect(combiDeliveryRoute(walls, route.at(-2)!, goal, radius, (a, b) => walk.route(a, b),
     undefined, "side-dressing", true)).toEqual([goal]);
 });

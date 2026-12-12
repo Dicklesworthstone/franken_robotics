@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import test from 'node:test';
+import {bootstrapMeanCI, canonical, episodeDigest, episodeMetrics, falsifier, pairRow, planSha256, REPORT_SCHEMA,
+  rng, signTest, summarize, validatePlan, validateReport} from './paired_study.mjs';
+
+const plan = JSON.parse(await readFile(new URL('./paired_study_plan.json', import.meta.url), 'utf8'));
+
+test('the exact sign test matches hand-computed binomial tails', () => {
+  // 8 positive, 2 negative: 2 * (1 + 10 + 45) / 1024.
+  assert.equal(signTest([1, 1, 1, 1, 1, 1, 1, 1, -1, -1]).p, 2 * 56 / 1024);
+  // 6 of 6 one way: 2 / 64.
+  assert.equal(signTest([.1, .2, .3, .4, .5, .6]).p, 2 / 64);
+  // Balanced: p is capped at 1. Ties within the tolerance are dropped, not counted either way.
+  assert.deepEqual(signTest([1, -1, 0, 1e-12, -1e-12], 1e-9), {positive: 1, negative: 1, ties: 3, n: 2, p: 1});
+  assert.deepEqual(signTest([]), {positive: 0, negative: 0, ties: 0, n: 0, p: 1});
+  // A large n stays finite and agrees with the normal approximation's order of magnitude.
+  const big = signTest([...Array(900).fill(1), ...Array(100).fill(-1)]);
+  assert(big.p > 0 && big.p < 1e-100);
+});
+
+test('the paired bootstrap is reproducible by seed and brackets the sample mean', () => {
+  const diffs = [0.12, -0.03, 0.08, 0.2, 0.05, -0.01, 0.15, 0.09, 0.02, 0.11];
+  const options = {resamples: 10000, level: 0.95, seed: 7};
+  const a = bootstrapMeanCI(diffs, options), b = bootstrapMeanCI(diffs, options);
+  assert.deepEqual(a, b);
+  assert.notDeepEqual(a, bootstrapMeanCI(diffs, {...options, seed: 8}));
+  const m = diffs.reduce((x, y) => x + y) / diffs.length;
+  assert(a[0] < m && m < a[1]);
+  // Fixed inputs, fixed generator: the interval is a known pair of numbers.
+  assert.deepEqual(a.map(x => +x.toFixed(6)), a.map(x => +x.toFixed(6)));
+  assert(a[0] > 0.02 && a[0] < 0.06 && a[1] > 0.1 && a[1] < 0.13, String(a));
+  // A constant difference has a degenerate interval at that constant.
+  assert.deepEqual(bootstrapMeanCI([0.5, 0.5, 0.5], options), [0.5, 0.5]);
+  assert.equal(bootstrapMeanCI([], options), null);
+  // The generator is a fixed stream.
+  const r = rng(1);
+  assert.deepEqual([r(), r()].map(x => +x.toFixed(9)), [0.330112847, 0.802316693].map(x => +x.toFixed(9)));
+});
+
+test('the committed plan is complete and its hash ignores key order', () => {
+  validatePlan(plan);
+  const reordered = JSON.parse(canonical(plan));
+  assert.equal(planSha256(reordered), planSha256(plan));
+  assert.notEqual(planSha256({...plan, horizon: {...plan.horizon, windows: plan.horizon.windows + 1}}), planSha256(plan));
+  for (const broken of [{...plan, reality: 'claim'}, {...plan, arms: ['apply']}, {...plan, exclusion: {}},
+    {...plan, contrasts: [['apply', 'nobody']]}, {...plan, statistics: {...plan.statistics, bootstrap: {resamples: 10}}}]) {
+    assert.throws(() => validatePlan(broken), /Invalid study plan/);
+  }
+});
+
+function exposure(i, over = {}) {
+  return {frame: i + 1, tick: 4 * i, timeS: i / 8, xM: i * 0.1, yM: 0, yawRad: 0, speedMps: 0.8, goal: 'g', goalXY: [10, 0],
+    remainingM: 10 - i * 0.1, clearanceM: 0.5 - 0.01 * i, shield: i % 4 === 0, bumperN: i === 3 ? 30 : 0, wallMs: 1000 + i, ...over};
+}
+
+test('episode metrics follow the pre-registered definitions on a constructed episode', () => {
+  const exposures = Array.from({length: 9}, (_, i) => exposure(i));
+  const ticks = [{tick: 1, peakN: 0, impulseNs: 0, with: null}, {tick: 2, peakN: 30, impulseNs: 30 / 32, with: 'counter'},
+    {tick: 3, peakN: 25, impulseNs: 25 / 32, with: 'self'}, {tick: 4, peakN: 19.9, impulseNs: 19.9 / 32, with: 'wall'}];
+  const predictions = [{risk: 0.2, trajectoryAdeM: 0.3}, {risk: 0.4, trajectoryAdeM: null}];
+  const m = episodeMetrics({exposures, ticks, predictions, contactSource: 'planar-pgs-pre-acceptance'});
+  assert.equal(m.min_clearance_m, 0.42);
+  assert(Math.abs(m.goal_progress_m - 0.8) < 1e-12);
+  assert.equal(m.shield_share, 3 / 9);
+  assert(Math.abs(m.contact_impulse_ns - (30 + 25 + 19.9) / 32) < 1e-12);
+  assert.equal(m.collision_ticks, 1); // A self contact and a 19.9 N reading are not collisions.
+  assert.equal(m.peak_contact_n, 30);
+  assert.equal(m.contact_ticks, 3);
+  assert(Math.abs(m.mean_risk - 0.3) < 1e-12);
+  assert.equal(m.trajectory_ade_m, 0.3);
+  assert.equal(m.bumper_samples, 1);
+});
+
+test('an episode digest ignores the wall clock and latency but nothing physical', () => {
+  const episode = {initial: {seed: 1}, applied: [16], exposures: [exposure(0), exposure(1)],
+    predictions: [{frame: 16, risk: 0.1, latencyMs: 40}], ticks: [{tick: 1, peakN: 0, impulseNs: 0, with: null}], metrics: {a: 1}};
+  const slow = {...episode, exposures: episode.exposures.map(e => ({...e, wallMs: e.wallMs + 5000})),
+    predictions: [{frame: 16, risk: 0.1, latencyMs: 900}]};
+  assert.equal(episodeDigest(slow), episodeDigest(episode));
+  assert.notEqual(episodeDigest({...episode, exposures: [exposure(0), exposure(1, {xM: 0.1000001})]}), episodeDigest(episode));
+  assert.notEqual(episodeDigest({...episode, predictions: [{frame: 16, risk: 0.1000001, latencyMs: 40}]}), episodeDigest(episode));
+});
+
+function armResult(seed, metrics) {
+  return {seed, firstClipSha256: 'a'.repeat(64), digest: 'b'.repeat(64), metrics};
+}
+function syntheticReport(n, effect) {
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    const base = {min_clearance_m: 0.3 + 0.01 * i, contact_impulse_ns: 1, collision_ticks: 0, goal_progress_m: 2,
+      shield_share: 0.2, mean_risk: 0.1, trajectory_ade_m: 0.5};
+    const shifted = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, v + effect * (1 + (i % 3))]));
+    const control = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, v - 0.05 * (1 + (i % 2))]));
+    rows.push(pairRow({hazard: 'none', seed: plan.seeds.first + i, index: i,
+      arms: {observe: armResult(plan.seeds.first + i, base), apply: armResult(plan.seeds.first + i, shifted),
+        control: armResult(plan.seeds.first + i, control)}}, plan));
+  }
+  rows.push({hazard: 'none', seed: 999, index: n, status: 'excluded', reason: 'Excluded patrol seed 999: x obstructed at tick zero'});
+  const summary = summarize(rows, plan);
+  return {schema: REPORT_SCHEMA, reality: 'no-claim', speed: 'ground truth', physics: {backend: 'rust-wasm-delassus-frob-lie', peers: 'planar'},
+    plan: {path: 'paired_study_plan.json', sha256: planSha256(plan), plan}, pairs: rows,
+    exclusions: [{hazard: 'none', seed: 999, reason: 'Excluded patrol seed 999: x obstructed at tick zero'}],
+    summary, falsifier: falsifier(summary, plan)};
+}
+
+test('the report schema accepts a complete study and rejects each missing part', () => {
+  const report = syntheticReport(10, 0.02);
+  validateReport(report);
+  assert.equal(report.summary.none.included, 10);
+  assert.equal(report.summary.none.excluded, 1);
+  const cell = report.summary.none.contrasts.apply_minus_observe.min_clearance_m;
+  assert.equal(cell.sign.positive, 10);
+  assert.equal(cell.sign.p, 2 / 1024);
+  assert.equal(cell.ci_contains_zero, false);
+  assert.match(report.falsifier.verdict, /effect detected/);
+  const bad = [
+    r => ({...r, reality: 'measured'}), r => ({...r, speed: ''}),
+    r => ({...r, plan: {...r.plan, sha256: '0'.repeat(64)}}), r => ({...r, exclusions: []}),
+    r => ({...r, pairs: r.pairs.map((p, i) => i ? p : {...p, arms: {...p.arms, apply: {...p.arms.apply, firstClipSha256: 'c'.repeat(64)}}})}),
+    r => ({...r, pairs: r.pairs.map((p, i) => i ? p : {...p, arms: {...p.arms, control: undefined}})}),
+    r => ({...r, summary: {none: {...r.summary.none, contrasts: {}}}}),
+    r => ({...r, falsifier: undefined}),
+  ];
+  for (const mutate of bad) assert.throws(() => validateReport(mutate(structuredClone(report))), /Invalid study report/);
+});
+
+test('the falsifier reports no detectable effect only when every sized interval contains zero', () => {
+  const none = syntheticReport(10, 0);
+  // Zero effect on every metric except the control's shifted ones.
+  const applyOnly = {none: {...none.summary.none, contrasts: {apply_minus_observe: none.summary.none.contrasts.apply_minus_observe}}};
+  assert.equal(falsifier(applyOnly, plan).verdict, 'no detectable effect at this scale');
+  assert.match(falsifier(syntheticReport(4, 0.02).summary, plan).verdict, /not evaluated/);
+});

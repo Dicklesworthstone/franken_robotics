@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseFactorFile } from "./shift_factors";
-import { binomialCdf, bracketJobs, bracketMarkdown, bracketRows, breakEvenPercent, clopperPearson, runOutputs, type BracketPlan, type RunOutputs } from "./shift_stats";
+import { binomialCdf, bracketJobs, bracketMarkdown, bracketRows, breakEvenPercent, clopperPearson, runOutputs, unservedNote, unservedRun, type BracketPlan, type RunOutputs } from "./shift_stats";
 import shipped from "./shift_factors.json";
 
 const file = parseFactorFile(shipped);
@@ -84,4 +84,22 @@ test("Clopper-Pearson bounds on a fall probability match the exact beta quantile
   expect(binomialCdf(2, 4, 0.5)).toBeCloseTo(11 / 16, 12);
   expect(() => clopperPearson(3, 2)).toThrow();
   expect(() => clopperPearson(1, 2, 1)).toThrow();
+});
+
+test("a run that did not serve says what stopped it: the stalled job and the refused contact, or the failed check", () => {
+  // The last receipt of mixed factor seed 6 on 264aa378, with its stall and contact as recorded.
+  const stalled = unservedRun([{ t: 1534.03, history: [], contacts: [] }, { t: 2582.03, history: [],
+    stall: { tick: 52470, t: 2582.0333333324, sinceS: 1681.0333333332194, fallen: [],
+      assignments: [{ worker: "optimus-01", job: "pasta-pass", phase: "collect", progress: 0, fallen: false }] },
+    contacts: [{ a: { agent: "optimus-01", link: "left.knee", shape: 0 }, b: { agent: "optimus-01", link: "right.knee", shape: 0 } },
+      { a: { agent: "pasta-pan", link: "body", shape: 4 }, b: { fixture: "vessel:service-bowl-1", node: "body", shape: 18 } }] }]);
+  expect(stalled.kind).toBe("stalled");
+  expect(stalled.sinceS).toBeCloseTo(1681.03, 2);
+  expect(stalled.jobs).toEqual([{ worker: "optimus-01", job: "pasta-pass", phase: "collect" }]);
+  expect(unservedNote(stalled)).toBe("stalled since 1681 s: optimus-01 pasta-pass/collect; optimus-01 left.knee against optimus-01 right.knee; " +
+    "pasta-pan body against vessel:service-bowl-1 body");
+  const aborted = unservedRun([{ t: 900, history: [] }, { aborted: { tick: 3, t: 901.2, finalChecks: false, error: "The lid must stay on" } }]);
+  expect(unservedNote(aborted)).toBe("aborted at 901 s: The lid must stay on");
+  expect(unservedNote(unservedRun([{ t: 14400, history: [] }]))).toBe("ended at 14400 s unserved");
+  expect(unservedRun([]).atS).toBeNull();
 });

@@ -23,7 +23,7 @@ import {
   band, bandNeedsRange, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signTest,
   zeroCrossing, type MorrisDesign, type MorrisFactor,
 } from "../../web/src/kitchen/shift_screening";
-import { breakEvenPercent, clopperPearson, runOutputs, type BatchJob, type RunOutputs } from "../../web/src/kitchen/shift_stats";
+import { breakEvenPercent, clopperPearson, runOutputs, unservedNote, unservedRun, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
 import { summarizeShift } from "../../web/src/kitchen/shift_report";
 
 const { values, positionals } = parseArgs({
@@ -164,22 +164,29 @@ if (positionals[0] === "morris" && values.out) {
   const dir = values.runs, plan: Plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
   type Out = RunOutputs & { spilledKg: number; contactPoints: number; collisionEvents: number; falls: number };
   const outputs = new Map<string, Out | null>(), notes = new Map<string, string>(), drawn = new Map<string, Record<string, number>>();
+  const unserved: ({ name: string } & UnservedRun)[] = [];
   for (const job of plan.jobs) {
     const log = join(dir, job.name + ".jsonl");
     if (!existsSync(join(dir, job.name + ".meta.json"))) { outputs.set(job.name, null); notes.set(job.name, "not run"); continue; }
     const text = readFileSync(log, "utf8");
-    const final = text.split("\n").filter((l) => l.startsWith("{") && l.includes('"history"')).flatMap((l) => {
+    const receipts: Record<string, any>[] = text.split("\n").filter((l) => l.startsWith("{")).flatMap((l) => {
       try { return [JSON.parse(l)]; } catch { return []; }
-    }).at(-1);
+    });
+    const final = receipts.findLast((r) => r.history !== undefined);
+    if (!final || !runOutputs(final).finished) unserved.push({ name: job.name, ...unservedRun(receipts) });
     const meta = JSON.parse(readFileSync(join(dir, job.name + ".meta.json"), "utf8"));
-    if (!final) { outputs.set(job.name, null); notes.set(job.name, `exit ${meta.exit}, no final receipt`); continue; }
+    if (!final) {
+      outputs.set(job.name, null);
+      notes.set(job.name, `exit ${meta.exit}, no final receipt, ${unservedNote(unserved.at(-1)!)}`);
+      continue;
+    }
     const s = summarizeShift(text), o = runOutputs(final);
     // A receipt without the safety record (a runner older than it) leaves those outputs unmeasured.
     const safety = final.safety as { contactPoints: number; byRobot: Record<string, { collisionEvents: number }> } | undefined;
     outputs.set(job.name, o.finished ? { ...o, spilledKg: s.spilledKg ?? Number.NaN, contactPoints: safety?.contactPoints ?? Number.NaN,
       collisionEvents: safety ? Object.values(safety.byRobot).reduce((a, r) => a + r.collisionEvents, 0) : Number.NaN,
       falls: s.falls.length } : null);
-    notes.set(job.name, `exit ${meta.exit}, ${Math.round(meta.wallS)} s wall${o.finished ? "" : ", not served"}`);
+    notes.set(job.name, `exit ${meta.exit}, ${Math.round(meta.wallS)} s wall${o.finished ? "" : `, ${unservedNote(unserved.at(-1)!)}`}`);
     drawn.set(job.name, final.factors?.values ?? {});
   }
   const metrics: [keyof Out, string][] = [["durationS", "shift duration [s]"], ["staffedCookS", "staffed cook time [s]"],
@@ -188,6 +195,12 @@ if (positionals[0] === "morris" && values.out) {
   const md: string[] = [], json: Record<string, unknown> = { plan: { ...plan, jobs: plan.jobs.length } };
   const done = [...outputs.values()].filter(Boolean).length;
   md.push(`# ${plan.kind} batch: ${done} of ${plan.jobs.length} runs served the menu`, "");
+  // A run that did not serve has no completed-shift outputs. It is an outcome of the batch, so say what stopped it.
+  json.unserved = unserved;
+  if (unserved.length) {
+    md.push("Runs that did not serve, left out of every band, effect and test below:", "",
+      ...unserved.map((u) => `- ${u.name}: ${unservedNote(u)}`), "");
+  }
   if (plan.kind === "morris") {
     const d = plan.design!, factors = plan.factors!;
     md.push(`Morris screening: ${plan.menu}, ${plan.mode} crew, k = ${factors.length}, r = ${plan.r}, ${plan.levels} levels, delta ${d.delta.toFixed(3)}, seed ${plan.seed}.`,

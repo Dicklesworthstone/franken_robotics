@@ -45,5 +45,16 @@ test("a stall, an abort, a served menu and a run cut off mid-line are each told 
   expect(served.outcome).toBe("finished");
   expect(summarizeShift(log(periodic, final) + '{"t": 1').digest).toBe("0123456789abcdef");
   expect(() => summarizeShift('{"t": 1\n' + log(final))).toThrow(/line 1 is not JSON/);
-  expect(() => summarizeShift(log(periodic))).toThrow(/no final receipt/);
+  expect(() => summarizeShift(log({ schema: "frob.e2elog/1" }))).toThrow(/no final receipt/);
+});
+
+test("a run stopped by the wall limit is summarized from its periodic reports and fall lines", () => {
+  const later = { ...periodic, t: 1066, digest: "abcd", newlyCompleted: [{ id: "base", atS: 124.2, worker: "quad-arm-01" }] };
+  const s = summarizeShift(log(periodic, { fall }, later) + '{"t": 1067, "jobs"');
+  expect(s).toMatchObject({ outcome: "wall", physics: "world", elapsedS: 1066, digest: "abcd", stall: null, aborted: null });
+  expect(s.jobs.map((j) => j.id)).toEqual(["board-setup", "base"]);
+  expect(s.falls).toEqual([fall]);
+  const md = shiftReportMarkdown("w", s);
+  expect(md).toContain("outcome: **wall** (stopped from outside, no final receipt); last report at 1066.0 s");
+  expect(md).toContain("| 3876 | 129.2 | optimus-01 | produce |");
 });

@@ -17,8 +17,9 @@ export interface ShiftSummary {
   mode: string;
   menu: string;
   /** finished: the menu was served; stalled: the runner's stall report; aborted: a physical check failed before the
-   * final receipt; limit: the time limit came first. */
-  outcome: "finished" | "stalled" | "aborted" | "limit";
+   * final receipt; limit: the time limit came first; wall: the run was stopped from outside (the envelope's wall
+   * limit) and only its periodic reports and fall lines remain. */
+  outcome: "finished" | "stalled" | "aborted" | "limit" | "wall";
   elapsedS: number;
   ticks: number;
   digest: string;
@@ -73,7 +74,21 @@ export function summarizeShift(text: string): ShiftSummary {
   const abortLine = [...lines].reverse().find((l) => "aborted" in l);
   const periodic = [...lines].reverse().find((l) => "temperaturesC" in l && "t" in l);
   const record = (abortLine ?? final) as Line | undefined;
-  if (!record) throw new Error("the log holds no final receipt or abort record");
+  if (!record) {
+    // Stopped from outside (the envelope's wall limit): what the periodic reports and fall lines recorded.
+    if (!periodic) throw new Error("the log holds no final receipt, abort record or periodic report");
+    const reports = lines.filter((l) => "temperaturesC" in l && "t" in l);
+    return {
+      physics: lines.some((l) => "fall" in l) ? "world" : "unknown", readDelayTicks: Number.NaN, mode: "", menu: "",
+      outcome: "wall", elapsedS: Number(periodic.t), ticks: Number.NaN, digest: String(periodic.digest ?? ""),
+      jobs: reports.flatMap((l) => (l.newlyCompleted ?? []) as JobTime[]).map(({ id, atS, worker }) => ({ id, atS, worker })),
+      falls: lines.filter((l) => "fall" in l).map((l) => l.fall as FallRecord), stall: null, aborted: null,
+      qpFailures: null, splitSubsteps: null, contactsCulled: null, narrowphaseErrors: null, coverage: null,
+      portions: (periodic.portions ?? null) as Record<string, number> | null,
+      temperaturesC: periodic.temperaturesC as Record<string, number>, probeC: null, sideC: null,
+      staffedCookS: null, cookWorkS: null, robotWorkS: null, spilledKg: null,
+    };
+  }
   const world = record.world as { falls: FallRecord[]; qpFailures: { total: number }; splitSubsteps: CounterRecord;
     contactsCulled: CounterRecord; narrowphaseErrors: CounterRecord; coverage: CoverageTally } | undefined;
   const falls = world?.falls ?? lines.filter((l) => "fall" in l).map((l) => l.fall as FallRecord);
@@ -119,8 +134,13 @@ const f = (x: number | null | undefined, d = 1) => (x === null || x === undefine
 export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
   const out: string[] = [];
   out.push(`## ${name}`, "");
-  out.push(`- ${s.menu}, ${s.mode} crew, ${s.physics} physics${s.physics === "world" ? `, reading delay ${s.readDelayTicks} ticks` : ""}`);
-  out.push(`- outcome: **${s.outcome}** at ${f(s.elapsedS)} s of meal time, ${s.ticks} ticks; digest \`${s.digest}\``);
+  out.push(s.outcome === "wall"
+    ? `- ${s.physics} physics; menu, crew and reading delay are in the run's meta (no final receipt)`
+    : `- ${s.menu}, ${s.mode} crew, ${s.physics} physics${s.physics === "world" ? `, reading delay ${s.readDelayTicks} ticks` : ""}`);
+  out.push(s.outcome === "wall"
+    ? `- outcome: **wall** (stopped from outside, no final receipt); last report at ${f(s.elapsedS)} s of meal time, digest there \`${s.digest}\``
+    : `- outcome: **${s.outcome}** at ${f(s.elapsedS)} s of meal time, ${s.ticks} ticks; digest \`${s.digest}\``);
+  if (s.outcome === "wall") out.push(`- falls recorded: ${s.falls.length}`);
   if (s.stall) {
     out.push(`- stall at tick ${s.stall.tick} (${f(s.stall.t)} s), no progress since ${f(s.stall.sinceS)} s; fallen: ${s.stall.fallen.join(", ") || "none"}`);
     for (const a of s.stall.assignments) out.push(`  - blocking: ${a.job} (${a.phase}) held by ${a.worker}${a.fallen ? " (fallen)" : ""}, progress ${f(a.progress, 2)}`);

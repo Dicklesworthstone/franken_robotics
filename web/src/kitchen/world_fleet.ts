@@ -89,6 +89,8 @@ export interface WorldBox {
 export interface WorldRobotSpawn {
   id: string;
   archetype: string;
+  /** First worker tick for this body. An ID can leave and return between two ticks. */
+  spawnSeq?: number;
   x: number;
   y: number;
   yaw: number;
@@ -235,6 +237,7 @@ export function figureEuler(q: readonly [number, number, number, number]) {
 interface Member {
   id: string;
   archetype: string;
+  spawnSeq?: number;
   /** World joint names in body_q order (after the 7 root coordinates). */
   joints: string[];
   /** Figure name → world joint name. */
@@ -332,7 +335,7 @@ export class WorldFleet implements WorldPhysics {
     // With the twins, a fixture's bounding box is not also a solid: only the room's walls and hazard zones stay.
     const boxes = this.twinBoxes ? given.filter((b) => b.id.startsWith("wall-") || b.id.startsWith("hazard-")) : given;
     const legged = robots.filter((r) => WORLD_ARCHETYPES.has(r.archetype) && this.models[r.archetype]);
-    const roster = legged.map((r) => `${r.id}:${r.archetype}`).join("|") + "#";
+    const roster = legged.map((r) => `${r.id}:${r.archetype}:${r.spawnSeq ?? ""}`).join("|") + "#";
     const fixtures = boxes.map((b) => `${b.id}:${b.min_m.join(",")}:${b.max_m.join(",")}`);
     const key = roster + fixtures.join("|");
     if (key === this.key) return;
@@ -347,7 +350,12 @@ export class WorldFleet implements WorldPhysics {
         return;
       }
     }
-    const previous = new Map([...this.members.keys()].map((id) => [id, this.read(id)]));
+    // Only reinstall a continuing body at its previous pose. A replacement has its own admitted spawn.
+    const previous = new Map<string, WorldRobotReading | null>();
+    for (const r of legged) {
+      const old = this.members.get(r.id);
+      if (old?.archetype === r.archetype && old.spawnSeq === r.spawnSeq) previous.set(r.id, this.read(r.id));
+    }
     this.world?.free();
     this.hadMovers = false;
     this.members.clear();
@@ -389,7 +397,7 @@ export class WorldFleet implements WorldPhysics {
       const byFigure = new Map(joints.map((j) => [figureJointName(r.archetype, j), j]));
       const range = w.link_range(r.id);
       this.members.set(r.id, {
-        id: r.id, archetype: r.archetype, joints, byFigure, held: new Set(), payloadKg: 0, payloadLeft: 0,
+        id: r.id, archetype: r.archetype, spawnSeq: r.spawnSeq, joints, byFigure, held: new Set(), payloadKg: 0, payloadLeft: 0,
         standHeight: this.models[r.archetype]!.standHeight, linkRange: [range[0]!, range[1]!],
         linkNames: names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1)),
         bump: NO_BUMP,

@@ -39,7 +39,7 @@ export type WorldWorkerReply =
     /** The first time (world seconds) a robot was seen fallen, which, and the commands it had. */
     firstFall: { t: number; id: string; commands: [string, number, number, number][]; diag: WorldDiagnostics } | null;
   }
-  | { type: "error"; message: string; generation?: number };
+  | { type: "error"; message: string; generation?: number; seq?: number; droppedS?: number };
 
 let fleet: WorldFleet | null = null;
 const emptyWorst = { ms: 0, dt: 0, diag: { contacts: 0, splits: 0, culled: 0, narrowphaseErrors: 0 } satisfies WorldDiagnostics };
@@ -51,6 +51,7 @@ const scope = self as unknown as DedicatedWorkerGlobalScope;
 
 scope.onmessage = async (e: MessageEvent<WorldWorkerRequest>) => {
   const m = e.data;
+  let stepped = false;
   try {
     if (m.type === "init") {
       const b = await import(/* @vite-ignore */ m.url);
@@ -75,6 +76,7 @@ scope.onmessage = async (e: MessageEvent<WorldWorkerRequest>) => {
     for (const [id, kg, left] of m.payloads) fleet.payload(id, kg, left);
     for (const [id, target] of m.stances) fleet.stance(id, target);
     fleet.step(m.dt, m.moving);
+    stepped = true;
     worldT += m.dt;
     if (fleet.lastStepMs > worst.ms) worst = { ms: fleet.lastStepMs, dt: m.dt, diag: fleet.diagnostics() };
     const readings: Record<string, WorldRobotReading> = {}, joints: Record<string, string[]> = {};
@@ -87,7 +89,9 @@ scope.onmessage = async (e: MessageEvent<WorldWorkerRequest>) => {
     }
     scope.postMessage({ type: "state", generation: m.generation, seq: m.seq, readings, joints, stepMs: fleet.lastStepMs, builds: fleet.builds, worst, firstFall } satisfies WorldWorkerReply);
   } catch (err) {
+    // A rejected request still retires its slot. A failed readback after a step loses no world time.
     scope.postMessage({ type: "error", generation: m.type === "init" ? undefined : m.generation,
+      ...(m.type === "tick" && { seq: m.seq, droppedS: stepped ? 0 : m.dt }),
       message: err instanceof Error ? `${err.message}\n${err.stack ?? ""}` : String(err) } satisfies WorldWorkerReply);
   }
 };

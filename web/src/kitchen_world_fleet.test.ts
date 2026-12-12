@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { makers, type Body } from "./figures/bodies";
 import { G1_JOINTS } from "./figures/g1_model";
@@ -32,7 +33,7 @@ function figurePositions(body: Body, r: WorldRobotReading): Map<string, Vector3>
   const out = new Map<string, Vector3>();
   const container = new Matrix4().compose(new Vector3(r.t[0], r.heave, -r.t[1]),
     new Quaternion().setFromAxisAngle(AXIS.y, r.yaw), new Vector3(1, 1, 1));
-  for (const [i, link] of body.links.entries()) {
+  for (const link of body.links) {
     let m: Matrix4;
     if (link.parent < 0) {
       m = container.clone().multiply(new Matrix4().compose(new Vector3(0, body.height, 0),
@@ -133,6 +134,112 @@ test("an arm posture the task layer names (figure joints) is reached by the robo
 }, 120_000);
 
 const IDLE = { collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, source: "idle", frame_seq: 0, latency_ms: 0 };
+
+// Run the page's worker with the shipped world. Only the browser's fetch of the WASM changes to a file read.
+async function withWorldWorker(run: (world: WorldWorkerFleet, drain: () => Promise<void>) => Promise<void>) {
+  const pkg = new URL("../static/kitchen/world/", import.meta.url);
+  const url = URL.createObjectURL(new Blob([`
+    import { initSync } from "${pkg}frob_kitchen_world.js";
+    export { KitchenWorld } from "${pkg}frob_kitchen_world.js";
+    export default async () => initSync({ module: await Bun.file(new URL("${pkg}frob_kitchen_world_bg.wasm")).arrayBuffer() });
+  `], { type: "text/javascript" }));
+  const path = fileURLToPath(new URL("./kitchen/world_worker.ts", import.meta.url));
+  const world = new WorldWorkerFleet(path, url, worldRobotModels());
+  const drain = async () => {
+    const deadline = performance.now() + 3000;
+    while (world.room() !== 3 && performance.now() < deadline) await Bun.sleep(1);
+    expect(world.room(), world.error ?? "world ticks in flight").toBe(3);
+  };
+  try {
+    await drain();
+    await run(world, drain);
+  } finally {
+    world.dispose();
+    URL.revokeObjectURL(url);
+  }
+}
+
+test("a worker reply in flight across a body swap can still update the unchanged robot", () =>
+  withWorldWorker(async (world, drain) => {
+    const old = { id: "swap", archetype: "g1", x: 1, y: 1, yaw: 0 };
+    const kept = { ...old, id: "kept", x: 4 };
+    const replacement = { ...old, archetype: "optimus", y: 2, yaw: .7 };
+    world.sync([old, kept], []);
+    world.command(old.id, 0.3, 0, 0);
+    world.payload(old.id, 2);
+    world.posture(old.id, { "right.shoulder.roll": -.4 });
+    world.stance(old.id, [1.05, 1, .05]);
+    world.step(.032);
+    await drain();
+    const before = world.read(kept.id);
+    const oldJoints = world.figureJoints(old.id);
+    expect(before).not.toBeNull();
+    expect(oldJoints.length).toBeGreaterThan(0);
+    world.step(.032);
+    // No yield until the new roster is in place. The next reply still describes two G1s.
+    world.sync([replacement, kept], []);
+    expect(world.read(old.id)).toBeNull();
+    expect(world.figureJoints(old.id)).toEqual([]);
+    expect(world.read(kept.id)).toBe(before);
+    await drain();
+    expect(world.read(kept.id)).not.toBe(before);
+    expect(world.read(kept.id)).not.toBeNull();
+    expect(world.read(old.id)).toBeNull();
+    expect(world.figureJoints(old.id)).toEqual([]);
+    world.step(.032);
+    await drain();
+    expect(world.read(old.id)).not.toBeNull();
+    expect(world.figureJoints(old.id).length).toBeGreaterThan(0);
+    expect(world.figureJoints(old.id)).not.toEqual(oldJoints);
+    // The replacement starts at its admitted position, without the outgoing body's load or commands.
+    const control = new WorldFleet(await bindings(), worldRobotModels());
+    try {
+      control.sync([replacement, kept], []);
+      control.step(.032);
+      const fresh = control.read(old.id)!;
+      const actual = world.read(old.id)!;
+      expect(actual.t[1]).toBeCloseTo(fresh.t[1], 8);
+      expect(actual.yaw).toBeCloseTo(fresh.yaw, 8);
+      expect(actual.angles).toEqual(fresh.angles);
+    } finally { control.dispose(); }
+    world.step(.032);
+    world.sync([kept], []);
+    world.sync([{ ...replacement, y: 5 }, kept], []);
+    await drain();
+    expect(world.read(old.id)).toBeNull();
+    expect(world.figureJoints(old.id)).toEqual([]);
+    world.step(.032);
+    await drain();
+    expect(world.read(old.id)!.station[1]).toBeCloseTo(5, 1);
+    expect(world.builds).toBe(3);
+  }));
+
+test("three rejected fixture ticks release worker capacity and the next valid tick advances exactly once", () =>
+  withWorldWorker(async (world, drain) => {
+    const robot = { id: "g1", archetype: "g1", x: 1, y: 1, yaw: 0 };
+    world.sync([robot], []);
+    for (const dt of [.032, .028, .032]) {
+      // The legacy module rejects all movers. The moving-box module must reject the negative half extent.
+      world.step(dt, [{ id: "hazard-combi-door", from: [0,0,0,0], to: [0,0,0,.1],
+        remaining: 1, parts: [[0,0,0,-1,1,1]] }]);
+    }
+    expect(world.room()).toBe(0);
+    await drain();
+    expect(world.error).toContain(world.movingBoxSupport ? "invalid moving box" : "cannot step moving fixtures");
+    expect(world.read(robot.id)).toBeNull();
+    expect(world.droppedS).toBeCloseTo(.092, 12);
+    world.step(.032);
+    await drain();
+    expect(world.error).toBeNull();
+    expect(world.mergedS).toBe(0);
+    expect(world.droppedS).toBeCloseTo(.092, 12);
+    const control = new WorldFleet(await bindings(), worldRobotModels());
+    try {
+      control.sync([robot], []);
+      control.step(.032);
+      expect(world.read(robot.id)).toEqual(control.read(robot.id)!);
+    } finally { control.dispose(); }
+  }));
 
 test("a delayed prior-shift worker reply cannot restore retired readings or joints", async () => {
   // Exercise the real page-side mailbox with two ordered messages: an outstanding old tick, then the new tick.

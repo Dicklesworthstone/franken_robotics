@@ -18,7 +18,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   lastStepMs = 0;
   /** Seconds of world time merged into later steps because the worker was behind. */
   mergedS = 0;
-  /** Seconds of kitchen time the world never stepped because the worker could not keep up. */
+  /** Seconds of kitchen time the worker dropped under load or rejected before stepping. */
   droppedS = 0;
   private workerError: string | null = null;
   private stepError: string | null = null;
@@ -33,7 +33,7 @@ export class WorldWorkerFleet implements WorldPhysics {
   private seq = 0;
   private acked = 0;
   private pendingDt = 0;
-  private roster: WorldRobotSpawn[] = [];
+  private roster: (WorldRobotSpawn & { spawnSeq: number })[] = [];
   private boxes: readonly WorldBox[] = [];
   private boxesKey = "";
   private sentBoxesKey = "";
@@ -56,26 +56,35 @@ export class WorldWorkerFleet implements WorldPhysics {
         this.ready = true;
       }
       else if (m.type === "error") {
+        if (m.seq !== undefined) {
+          if (m.seq <= this.acked) return;
+          this.acked = m.seq;
+          this.droppedS += m.droppedS ?? 0;
+        }
         if (m.generation === undefined) this.workerError = m.message;
         else this.stepError = m.message;
       }
       else {
+        if (m.seq <= this.acked) return;
         this.workerError = null;
         this.stepError = null;
-        this.acked = Math.max(this.acked, m.seq);
+        this.acked = m.seq;
         this.lastStepMs = m.stepMs;
         this.worst = m.worst;
         this.firstFall = m.firstFall;
         this.builds = m.builds;
-        for (const [id, r] of Object.entries(m.readings)) if (this.has(id)) this.readings.set(id, r);
-        for (const [id, j] of Object.entries(m.joints)) if (this.has(id)) this.joints.set(id, j);
+        for (const { id, spawnSeq } of this.roster) {
+          if (m.seq < spawnSeq) continue;
+          if (Object.hasOwn(m.readings, id)) this.readings.set(id, m.readings[id]!);
+          if (Object.hasOwn(m.joints, id)) this.joints.set(id, m.joints[id]!);
+        }
       }
     };
     this.worker.postMessage({ type: "init", url: worldUrl, models, fixtures, options } satisfies WorldWorkerRequest);
   }
 
   has(id: string): boolean {
-    return this.roster.some((r) => r.id === id && WORLD_ARCHETYPES.has(r.archetype));
+    return this.roster.some(r => r.id === id);
   }
 
   figureJoints(id: string): string[] {
@@ -83,9 +92,14 @@ export class WorldWorkerFleet implements WorldPhysics {
   }
 
   sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) {
-    this.roster = robots.filter((r) => WORLD_ARCHETYPES.has(r.archetype)).map((r) => ({ ...r }));
+    const continuing = new Set<string>();
+    this.roster = robots.filter(r => WORLD_ARCHETYPES.has(r.archetype)).map(r => {
+      const old = this.roster.find(p => p.id === r.id && p.archetype === r.archetype);
+      if (old) continuing.add(r.id);
+      return { ...r, spawnSeq: old?.spawnSeq ?? this.seq + 1 };
+    });
     for (const map of [this.readings, this.joints, this.commands, this.postures, this.payloads, this.stances] as const) {
-      for (const id of [...map.keys()]) if (!this.has(id)) map.delete(id);
+      for (const id of map.keys()) if (!continuing.has(id)) map.delete(id);
     }
     const key = boxes.map((b) => `${b.id}:${b.min_m.join(",")}:${b.max_m.join(",")}`).join("|");
     if (key !== this.boxesKey) {

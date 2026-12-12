@@ -340,6 +340,14 @@ impl KitchenWorld {
         Ok(self.world.owner_state(id).map_err(js)?.1)
     }
 
+    /// The effective mass [kg] a contact at world point `(px, py, pz)` of a body's link meets along `(ux, uy, uz)`:
+    /// 1 / (J M⁻¹ Jᵀ) at the present state ([`World::point_effective_mass`]). Read-only.
+    #[allow(clippy::too_many_arguments)]
+    pub fn point_effective_mass(&mut self, id: &str, link: &str, px: f64, py: f64, pz: f64, ux: f64, uy: f64,
+        uz: f64) -> Result<f64, JsError> {
+        self.world.point_effective_mass(id, link, [px, py, pz], [ux, uy, uz]).map_err(js)
+    }
+
     /// The joint behind each configuration coordinate after the root, in [`Self::body_q`] order.
     pub fn body_q_names(&mut self, id: &str) -> Result<Vec<String>, JsError> {
         self.world.owner_q_names(id).map_err(js)

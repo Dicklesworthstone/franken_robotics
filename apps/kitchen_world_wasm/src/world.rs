@@ -2833,6 +2833,66 @@ impl World {
         Ok(())
     }
 
+    /// The effective mass [kg] that a contact at material point `p` (world frame) of an owner's link meets along
+    /// direction `u` (normalised here): m_eff = 1 / (j · M⁻¹ · jᵀ). Here j = u·J(link, p) is the [`World::point_jacobian`]
+    /// row at the present poses, and M is the owner's mass matrix ([`Self::owner_dynamics_into`]). M includes a free
+    /// root, so a robot that is not braced recoils as a whole, and the joint servos do not stiffen it. This is the
+    /// robot-side mass of ISO/TS 15066's transient-contact model. It is read-only: it fills only the per-state caches
+    /// that `owner_dynamics_into` fills and the next substep would compute anyway.
+    pub fn point_effective_mass(&mut self, id: &str, link_name: &str, p: [f64; 3], u: [f64; 3]) -> R<f64> {
+        let len = dot(u, u).sqrt();
+        if !(len.is_finite() && len > 0.0) || !p.iter().all(|x| x.is_finite()) {
+            return Err(WorldError("effective mass needs a finite point and a finite, nonzero direction".into()));
+        }
+        let u = [u[0] / len, u[1] / len, u[2] / len];
+        let oi = self.owner_index(id)?;
+        let link = self.owners[oi].links.iter().position(|l| l.name() == link_name)
+            .ok_or_else(|| WorldError(format!("{id} has no link {link_name}")))?;
+        let mut kin = Kinematics { world_from_link: Vec::new(), body_twist: Vec::new() };
+        let (mut frames, mut bias, mut mass) = (Vec::new(), Vec::new(), Vec::new());
+        self.owner_dynamics_into(id, &mut kin, &mut frames, &mut bias, &mut mass)?;
+        let nv = bias.len();
+        let c = self.compiled.as_ref().expect("compiled");
+        let links = c.owner_link0[oi]..c.owner_link0[oi] + self.owners[oi].links.len();
+        let first = links.clone().find_map(|g| c.model.dof_adr(g)).ok_or_else(|| WorldError(format!("{id} has no dofs")))?;
+        let mut acc = vec![0.0; c.model.dof_count()];
+        let mut touched = Vec::new();
+        Self::point_jacobian(&c.model, &c.poses, links.start + link, p, u, 1.0, &mut acc, &mut touched);
+        let j = &acc[first..first + nv];
+        // M = L·Lᵀ in place (lower triangle), then j·M⁻¹·jᵀ = |L⁻¹·jᵀ|².
+        for k in 0..nv {
+            let mut d = mass[k * nv + k];
+            for s in 0..k {
+                d -= mass[k * nv + s] * mass[k * nv + s];
+            }
+            if !(d.is_finite() && d > 0.0) {
+                return Err(WorldError(format!("{id}'s mass matrix is not positive definite at dof {k}")));
+            }
+            let d = d.sqrt();
+            mass[k * nv + k] = d;
+            for i in k + 1..nv {
+                let mut x = mass[i * nv + k];
+                for s in 0..k {
+                    x -= mass[i * nv + s] * mass[k * nv + s];
+                }
+                mass[i * nv + k] = x / d;
+            }
+        }
+        let mut y = j.to_vec();
+        let mut inverse = 0.0;
+        for i in 0..nv {
+            for s in 0..i {
+                y[i] -= mass[i * nv + s] * y[s];
+            }
+            y[i] /= mass[i * nv + i];
+            inverse += y[i] * y[i];
+        }
+        if !(inverse.is_finite() && inverse > 0.0) {
+            return Err(WorldError(format!("{id}'s link {link_name} cannot move along that direction at that point")));
+        }
+        Ok(1.0 / inverse)
+    }
+
     /// Set an owner's local velocity (root free joint first: world linear, body angular).
     pub fn set_owner_velocity(&mut self, id: &str, v: &[f64]) -> R<()> {
         self.compile()?;

@@ -19,7 +19,8 @@ import { G1_JOINTS } from "../figures/g1_model";
 import { movingBoxRows, type FixtureMotion } from "./moving_fixtures";
 import { PATROL_FAMILY } from "./patrol_world_family";
 import { bumperContact } from "./safety_labels";
-import { readBumper, readControllerState, readTorques, type ControllerState, type JointTorque, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
+import { addStance, floorZoneRows, noSlip, type FloorZone, type SlipTotals } from "./floor_zones";
+import { readBumper, readControllerState, readStances, readTorques, type ControllerState, type JointTorque, type KitchenWorldBindings, type KitchenWorldHandle, type StanceReading } from "./frankensim_world";
 
 /** Archetypes with a URDF and a whole-body controller. */
 export const WORLD_ARCHETYPES: ReadonlySet<string> = new Set(["g1", "optimus", "quad-arm"]);
@@ -149,6 +150,9 @@ export interface WorldRobotReading {
    * mechanical energy [J]. The world adds its servo to the controller's clamped feedforward, so a joint can deliver more
    * than its effort. */
   torque?: Record<string, { effortNm: number; peakNm: number; peakRatio: number; overS: number; energyJ: number }>;
+  /** With the slip readback on (`WorldFleetOptions.slipReadback`): what its feet have done on the floor since the world
+   * was built, the stances they are in now included. */
+  slip?: SlipTotals;
 }
 
 /** How a `WorldFleet` reads its world beyond the robots' motion. */
@@ -156,7 +160,15 @@ export interface WorldFleetOptions {
   /** Read back the torque each robot joint delivers (`WorldRobotReading.torque`). Off by default: it costs a little per
    * substep and changes nothing in the motion. */
   torqueReadback?: boolean;
+  /** Wet and greasy patches of the floor (`floor_zones.ts`). None by default. The controllers are not told of them. */
+  floorZones?: readonly FloorZone[];
+  /** Read back how far each planted foot slips (`WorldRobotReading.slip`). Off by default; it changes nothing in the
+   * motion. */
+  slipReadback?: boolean;
 }
+
+/** A direct consumer of every stance as it ends, and of the ones a rebuild or the end of a run cuts short. */
+export type StanceSink = (id: string, archetype: string, stance: StanceReading) => void;
 
 /** A direct consumer of the same physical step, before any controller reading delay. The callback stays
  * on the thread owning the world, separate from the options passed across a worker boundary. */
@@ -289,6 +301,9 @@ interface Member {
   contactHistory: ContactHistory;
   /** With the torque readback on: each joint's delivered torque since the build, by figure name. */
   torque?: NonNullable<WorldRobotReading["torque"]>;
+  /** With the slip readback on: its ended stances since the build, and the ones its feet are in now. */
+  slip?: SlipTotals;
+  stances: StanceReading[];
 }
 
 function addFixture(w: KitchenWorldHandle, b: WorldBox) {
@@ -323,7 +338,10 @@ export class WorldFleet implements WorldPhysics {
    */
   constructor(private readonly bindings: KitchenWorldBindings, private readonly models: Readonly<Record<string, WorldRobotModel>>,
     fixtures: FixtureTwinAsset | null = null, private readonly options: WorldFleetOptions = {},
-    private readonly torqueSink?: TorqueSink) {
+    private readonly torqueSink?: TorqueSink, private readonly stanceSink?: StanceSink) {
+    const world = bindings.KitchenWorld.prototype as Partial<KitchenWorldHandle> | undefined;
+    if (options.floorZones?.length && !world?.set_floor_zones) throw new Error("This kitchen world has no floor zones");
+    if ((options.slipReadback || stanceSink) && !world?.take_stances) throw new Error("This kitchen world does not report its feet's slip");
     if (fixtures?.fixtures.length) {
       const bad = fixtures.fixtures.find((f) => f.boxes.length % 6 !== 0);
       if (bad) throw new Error(`fixture twin ${bad.id}: ${bad.boxes.length} box values, not whole sextets`);
@@ -397,6 +415,7 @@ export class WorldFleet implements WorldPhysics {
       const old = this.members.get(r.id);
       if (old?.archetype === r.archetype && old.spawnSeq === r.spawnSeq) previous.set(r.id, this.read(r.id));
     }
+    this.endStances();
     this.world?.free();
     this.hadMovers = false;
     this.members.clear();
@@ -407,6 +426,7 @@ export class WorldFleet implements WorldPhysics {
     }
     const w = new this.bindings.KitchenWorld(WORLD_SUBSTEP_S, 0, 0, -GRAVITY);
     w.add_floor(0, FLOOR_MU);
+    if (this.options.floorZones?.length) w.set_floor_zones!(floorZoneRows(this.options.floorZones));
     if (this.options.torqueReadback || this.torqueSink) w.set_torque_readback(true);
     if (this.twinBoxes && this.twinGroups) w.add_static_boxes(this.twinBoxes, this.twinGroups, FIXTURE_MU);
     for (const b of boxes) addFixture(w, b);
@@ -441,7 +461,7 @@ export class WorldFleet implements WorldPhysics {
         id: r.id, archetype: r.archetype, spawnSeq: r.spawnSeq, joints, byFigure, held: new Set(), payloadKg: 0, payloadLeft: 0,
         standHeight: this.models[r.archetype]!.standHeight, linkRange: [range[0]!, range[1]!],
         linkNames: names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1)),
-        bump: NO_BUMP,
+        bump: NO_BUMP, stances: [],
         contactHistory: previous.get(r.id)?.bumper.sinceSpawn ?? { ticks: 0, contacts: 0, peakN: 0, impulseNs: 0, touching: false },
       });
     }
@@ -454,7 +474,24 @@ export class WorldFleet implements WorldPhysics {
       w.take_torques(m.id);
       if (this.options.torqueReadback) m.torque = {};
     }
+    // Likewise its feet's: the readback starts with the shift.
+    if (this.readsSlip) {
+      w.set_slip_readback!(true);
+      for (const m of this.members.values()) m.slip = noSlip();
+    }
     this.builds++;
+  }
+
+  private get readsSlip(): boolean {
+    return Boolean(this.options.slipReadback || this.stanceSink);
+  }
+
+  /** Give the sink the stances the feet are in now, as a rebuild or the end of a run cuts them short. */
+  endStances() {
+    for (const m of this.members.values()) {
+      for (const s of m.stances) this.stanceSink?.(m.id, m.archetype, s);
+      m.stances = [];
+    }
   }
 
   /** Base twist command in the robot's heading frame: forward and lateral [m/s], yaw rate [rad/s]. */
@@ -538,6 +575,22 @@ export class WorldFleet implements WorldPhysics {
       }
     }
     if (this.options.torqueReadback || this.torqueSink) this.takeTorques();
+    if (this.readsSlip) this.takeStances();
+  }
+
+  /** Each robot's stances that ended in the step just taken, added to its totals, and the ones it is in now. */
+  private takeStances() {
+    for (const m of this.members.values()) {
+      m.stances = [];
+      for (const s of readStances(this.world!, m.id)) {
+        if (!s.ended) {
+          m.stances.push(s);
+          continue;
+        }
+        addStance(m.slip!, s);
+        this.stanceSink?.(m.id, m.archetype, s);
+      }
+    }
   }
 
   /** Each robot's joint torques over the step just taken, added to what it has delivered since the build. */
@@ -593,6 +646,7 @@ export class WorldFleet implements WorldPhysics {
       fallen: tz < 0.6 * m.standHeight || Math.acos(Math.max(-1, Math.min(1, rot[8]!))) > 0.7,
       bumper: { ...m.bump, sinceSpawn: { ...m.contactHistory } },
       ...(m.torque && { torque: structuredClone(m.torque) }),
+      ...(this.options.slipReadback && m.slip && { slip: m.stances.reduce(addStance, { ...m.slip }) }),
     };
   }
 

@@ -11,6 +11,7 @@ import { bumperContact, clearanceAndTtc, NEAR_MISS_MPS, NEAR_MISS_TTC_S, worldCo
 import type { ContactPoint } from "./spatial_contacts";
 import type { BumperTick, WorldBox, WorldDiagnostics, WorldPhysics, WorldRobotReading, WorldRobotSpawn } from "./world_fleet";
 import type { FixtureMotion } from "./moving_fixtures";
+import type { FloorZone, SlipTotals } from "./floor_zones";
 
 /**
  * A 64-bit digest in two 32-bit lanes (FNV-1a and a multiply-xorshift lane) over the bit patterns of the numbers and
@@ -121,6 +122,12 @@ export class DelayedWorldPhysics implements WorldPhysics {
 
 /** Per robot and figure joint, accumulated across every world build in this shift. */
 export type ShiftTorques = Record<string, NonNullable<WorldRobotReading["torque"]>>;
+
+/** The floor zones a shift ran with, and what each world robot's feet did on the floor over all of it. */
+export interface ShiftFloor {
+  zones: readonly FloorZone[];
+  slip: Record<string, SlipTotals>;
+}
 
 /** The world as the recorder reads it: the true (undelayed) readings and the world's own counters. */
 export interface RecordedWorld {
@@ -353,7 +360,7 @@ export class WorldShiftRecorder {
     return [...this.lying.keys()];
   }
 
-  report(torques?: ShiftTorques) {
+  report(torques?: ShiftTorques, floor?: ShiftFloor) {
     const qpFailures: Record<string, { count: number; firstTick: number | null; firstJob: string | null; lastTick: number | null }> = {};
     let qpTotal = 0;
     for (const [id, q] of [...this.qp].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -371,6 +378,7 @@ export class WorldShiftRecorder {
       builds: this.world.builds,
       coverage: this.coverage,
       ...(torques && { torques }),
+      ...(floor && { floor }),
       suspendedChecks: this.suspendedChecks,
     };
   }

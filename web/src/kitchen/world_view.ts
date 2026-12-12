@@ -7,7 +7,8 @@ import { ARCHETYPE_CATALOG } from "./frankensim_physics";
 import type { CommissaryFleetController } from "./lie_fleet";
 import type { KitchenMealService } from "./meal_service";
 import { bumperContact, COLLISION_N, NEAR_MISS_MPS, NEAR_MISS_TTC_S, sampleFromWorld, worldContactSample, type FloorBox, type SafetySample } from "./safety_labels";
-import { WORLD_ARCHETYPES, type ContactHistory, type WorldPhysics, type WorldRobotReading } from "./world_fleet";
+import { parseFloorZones } from "./floor_zones";
+import { WORLD_ARCHETYPES, type ContactHistory, type WorldFleetOptions, type WorldPhysics, type WorldRobotReading } from "./world_fleet";
 import { WorldWorkerFleet } from "./world_worker_fleet";
 import { includeMovingFixtures, physicalFixtures } from "./moving_fixtures";
 
@@ -114,6 +115,25 @@ export function worldTorqueStats(world: Pick<WorldPhysics, "has" | "read">, ids:
   const out: Record<string, NonNullable<WorldRobotReading["torque"]>> = {};
   for (const id of ids) {
     const t = world.has(id) ? world.read(id)?.torque : undefined;
+    if (t) out[id] = t;
+  }
+  return out;
+}
+
+/** The world options a page's address asks for: `?torques=1`, `?slip=1`, and `?floorzones=shift` or zones at given
+ * frictions (`parseFloorZones`), which read the slip back too. */
+export function worldOptionsFrom(query: URLSearchParams): WorldFleetOptions {
+  const zones = query.get("floorzones"), floorZones = zones ? parseFloorZones(zones) : [];
+  return { torqueReadback: query.get("torques") === "1", floorZones, slipReadback: floorZones.length > 0 || query.get("slip") === "1" };
+}
+
+/** What each world robot's feet have done on the floor since the world was built, for `getStats`, when the page reads it
+ * back (`?floorzones=` or `?slip=1`): stances, slips past 3 cm, the farthest slip and the path slid [m], the largest
+ * friction utilisation and the lowest friction stood on. Robots without a readback are left out. */
+export function worldSlipStats(world: Pick<WorldPhysics, "has" | "read">, ids: readonly string[]) {
+  const out: Record<string, NonNullable<WorldRobotReading["slip"]>> = {};
+  for (const id of ids) {
+    const t = world.has(id) ? world.read(id)?.slip : undefined;
     if (t) out[id] = t;
   }
   return out;

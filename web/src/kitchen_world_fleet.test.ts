@@ -10,7 +10,8 @@ import { BUILTIN_COMMISSARY, CommissaryFleetController, quadArmFolded, quadTurnT
 import { addJointTorques, figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "./kitchen/safety_labels";
-import { contactKpi, worldContactStats, worldTorqueStats } from "./kitchen/world_view";
+import { contactKpi, worldContactStats, worldOptionsFrom, worldSlipStats, worldTorqueStats } from "./kitchen/world_view";
+import { addStance, noSlip, SLIP_M, type FloorZone, type SlipTotals } from "./kitchen/floor_zones";
 import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
 import { DelayedWorldPhysics, packetSafetySample, SafetyTally } from "./kitchen/shift_record";
 import { worldRobotModels } from "./kitchen/world_models";
@@ -1020,3 +1021,58 @@ test("with the torque readback on, each robot's joints report what they delivere
   plain.dispose();
   fleet.dispose();
 }, 300_000);
+
+test("a G1 slips crossing a wet patch of the world's floor and not the dry floor, and getStats carries it", async () => {
+  const b = await bindings(), models = worldRobotModels();
+  const patch: FloorZone = { id: "patch", bounds: [0.6, -1, 1.8, 1], mu: 0.14, outer: 0.05, width: 0.1, smooth: false };
+  if (!("take_stances" in b.KitchenWorld.prototype)) {
+    // A module built before the crate had floor zones: asking it for them is refused, never quietly a dry floor.
+    expect(() => new WorldFleet(b, models, null, { floorZones: [patch] })).toThrow("no floor zones");
+    expect(() => new WorldFleet(b, models, null, { slipReadback: true })).toThrow("slip");
+    return;
+  }
+  const sunk = { dry: noSlip(), wet: noSlip() };
+  const fleets = {
+    plain: new WorldFleet(b, models),
+    dry: new WorldFleet(b, models, null, { slipReadback: true }, undefined, (_id, _archetype, s) => addStance(sunk.dry, s)),
+    wet: new WorldFleet(b, models, null, { floorZones: [patch], slipReadback: true }, undefined,
+      (_id, _archetype, s) => addStance(sunk.wet, s)),
+  };
+  for (const f of Object.values(fleets)) {
+    f.sync([{ id: "g1", archetype: "g1", x: 0, y: 0, yaw: 0 }], []);
+    f.command("g1", 0.5, 0, 0);
+    for (let k = 0; k < 150; k++) f.step(1 / 30);
+  }
+  const dry = fleets.dry.read("g1")!.slip!, wet = fleets.wet.read("g1")!.slip!;
+  const line = (name: string, t: SlipTotals) => console.log(`G1 at 0.5 m/s for 5 s, ${name}: ${t.stances} stances, ${t.slips} slips ` +
+    `past ${SLIP_M * 1e3} mm, farthest ${(t.maxSlipM * 1e3).toFixed(1)} mm, slid ${(t.slideM * 1e3).toFixed(1)} mm, friction use ` +
+    `to ${t.peakUse.toFixed(2)}, lowest friction ${t.minMu}`);
+  line("dry floor", dry);
+  line("wet patch", wet);
+  // The readback only reads: the dry floor's walk is the plain world's.
+  expect(fleets.dry.read("g1")!.t).toEqual(fleets.plain.read("g1")!.t);
+  expect(fleets.plain.read("g1")!.slip).toBeUndefined();
+  expect(dry.stances).toBeGreaterThan(5);
+  expect(dry.slips).toBe(0);
+  expect(dry.minMu).toBeCloseTo(0.78, 12);
+  expect(wet.slips).toBeGreaterThan(0);
+  expect(wet.maxSlipM).toBeGreaterThan(SLIP_M);
+  expect(wet.minMu).toBeCloseTo(0.14, 12);
+  expect(worldSlipStats(fleets.wet, ["g1", "nobody"])).toEqual({ g1: wet });
+  expect(worldSlipStats(fleets.plain, ["g1"])).toEqual({});
+  // The sink has each stance once it ends, the present ones when the run does: the same totals.
+  fleets.dry.endStances();
+  fleets.wet.endStances();
+  expect(sunk.dry).toEqual(dry);
+  expect(sunk.wet).toEqual(wet);
+  for (const f of Object.values(fleets)) f.dispose();
+}, 300_000);
+
+test("the page's address turns the world's readbacks and floor zones on", () => {
+  const from = (q: string) => worldOptionsFrom(new URLSearchParams(q));
+  expect(from("")).toEqual({ torqueReadback: false, floorZones: [], slipReadback: false });
+  expect(from("torques=1&slip=1")).toEqual({ torqueReadback: true, floorZones: [], slipReadback: true });
+  const zones = from("floorzones=sink=0.14");
+  expect(zones.slipReadback).toBe(true);
+  expect(zones.floorZones!.map((z) => [z.id, z.mu])).toEqual([["sink", 0.14]]);
+});

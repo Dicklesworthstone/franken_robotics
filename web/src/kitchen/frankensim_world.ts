@@ -13,6 +13,8 @@ import type { RobotUrdf } from "./robot_urdf";
 export interface KitchenWorldHandle {
   add_floor(height: number, mu: number): void;
   set_floor_spill(x0: number, y0: number, x1: number, y1: number, mu: number): void;
+  /** Replace the floor's friction zones (`floor_zones.ts` `floorZoneRows`); none removes them. A spill is kept. */
+  set_floor_zones?(rows: Float64Array): void;
   add_static_box(hx: number, hy: number, hz: number, px: number, py: number, pz: number, qw: number, qx: number, qy: number, qz: number, mu: number): number;
   /** Axis-aligned boxes, flat min/max sextets, each with its fixture's number. */
   add_static_boxes(boxes: Float64Array, groups: Uint32Array, mu: number): number;
@@ -56,6 +58,10 @@ export interface KitchenWorldHandle {
   set_torque_readback(on: boolean): void;
   /** A robot's joint torques since they were last taken (see `readTorques`); empty while the readback is off. */
   take_torques(id: string): Float64Array;
+  /** Read back, from the next substep on, what the robots' feet do on the floor; `false` stops it. It only reads. */
+  set_slip_readback?(on: boolean): void;
+  /** A controlled robot's stances since they were last taken (see `readStances`). */
+  take_stances?(robot: string): Float64Array;
   /** Whole-body control (the crate's `src/control.rs`). */
   add_controller(robot: string): void;
   /** Forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s]. */
@@ -254,4 +260,37 @@ export function readControllerState(world: KitchenWorldHandle, robot: string): C
     vrp: [v[10]!, v[11]!], standing: v[12] === 1, stepsTaken: v[13]!, qpFailures: v[14]!, feet,
     station: [v[s]!, v[s + 1]!],
   };
+}
+
+/** One foot's time on the floor, from the step that planted it to the one that lifted it (the crate's `control::Stance`). */
+export interface StanceReading {
+  foot: number;
+  /** Whether it is over; the last reading of a foot on the floor now is of the stance so far. */
+  ended: boolean;
+  /** World time it was first and last planted [s], and where (x, y) [m]. */
+  fromS: number;
+  toS: number;
+  at: [number, number];
+  /** The farthest the sole got from there [m], and the path its contact points slid on the floor [m] and for how long [s]. */
+  slipM: number;
+  slideM: number;
+  slideS: number;
+  /** Time the foot was loaded [s], its largest friction utilisation |f_t|/(μ·f_n) in a substep, and the lowest friction
+   * under it (null when it was never loaded). */
+  loadedS: number;
+  peakUse: number;
+  mu: number | null;
+}
+
+/** A robot's stances since they were last taken: those that ended, then each planted foot's present one. */
+export function readStances(world: KitchenWorldHandle, robot: string): StanceReading[] {
+  if (!world.take_stances) throw new Error("This kitchen world does not report its feet's slip");
+  const v = world.take_stances(robot), n = v[1]!, out: StanceReading[] = [];
+  if (v.length !== 2 + 12 * n) throw new Error(`${robot}: ${v.length} stance values for ${n} stances`);
+  for (let k = 0; k < n; k++) {
+    const s = v.subarray(2 + 12 * k, 14 + 12 * k);
+    out.push({ foot: s[0]!, ended: s[1] === 1, fromS: s[2]!, toS: s[3]!, at: [s[4]!, s[5]!], slipM: s[6]!, peakUse: s[7]!,
+      mu: Number.isNaN(s[8]!) ? null : s[8]!, slideM: s[9]!, slideS: s[10]!, loadedS: s[11]! });
+  }
+  return out;
 }

@@ -20,11 +20,12 @@ import { bodyLinkShapes, poseFromThreeMatrix, solidGap, type ContactPoint, type 
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
 import type { MovingFixtures } from "./kitchen/meal_contacts";
-import { addJointTorques, WorldFleet, type FixtureTwinAsset, type TorqueSink } from "./kitchen/world_fleet";
+import { addJointTorques, WorldFleet, type FixtureTwinAsset, type StanceSink, type TorqueSink } from "./kitchen/world_fleet";
+import { addStance, noSlip, parseFloorZones } from "./kitchen/floor_zones";
 import { openDutyLog } from "./kitchen/actuator_duty";
 import { worldRobotModels } from "./kitchen/world_models";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
-import { DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder, type ShiftTorques } from "./kitchen/shift_record";
+import { DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder, type ShiftFloor, type ShiftTorques } from "./kitchen/shift_record";
 import type { FloorBox, FloorDisc } from "./kitchen/safety_labels";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { bodyModels, committedBody, floorBoxes } from "./kitchen/posed_clearance";
@@ -58,6 +59,11 @@ const { values } = parseArgs({
     // Report per-joint effort, peak, time above rating and energy. Optionally stream the raw actuator traces too.
     "torque-readback": { type: "boolean", default: false },
     "duty-log-dir": { type: "string" },
+    // Wet and greasy floor in world physics: `shift`, or zones at given frictions, `sink=0.14,dish=0.14`
+    // (`kitchen/floor_zones.ts`). The report then carries each robot's slip.
+    "floor-zones": { type: "string" },
+    // Report each robot's slip, and write every stance as it ends to this JSONL file.
+    "stance-log": { type: "string" },
     // World physics read this many ticks late, as through the page's world worker (`shift_record.ts`).
     "read-delay": { type: "string", default: "0" },
     // Add the per-tick state digest and the shift record to the output (always on with world physics).
@@ -81,6 +87,9 @@ assert(values.physics === "planar" || values.physics === "world", "--physics is 
 assert(values["duty-log-dir"] !== "", "--duty-log-dir needs a directory");
 const readTorques = values["torque-readback"] || values["duty-log-dir"] !== undefined;
 assert(!readTorques || values.physics === "world", "--torque-readback and --duty-log-dir require world physics");
+const floorZones = values["floor-zones"] === undefined ? [] : parseFloorZones(values["floor-zones"]);
+const readSlip = floorZones.length > 0 || values["stance-log"] !== undefined;
+assert(!readSlip || values.physics === "world", "--floor-zones and --stance-log require world physics");
 assert(values.factors || (values.seed === undefined && !values.at?.length), "--seed and --at need a --factors file");
 const seed = values.seed === undefined ? null : Number(values.seed);
 assert(seed === null || (Number.isSafeInteger(seed) && seed >= 0), "--seed is a whole number from 0");
@@ -153,6 +162,7 @@ scene.add(cadFleet.group);
 const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
 let worldFleet: WorldFleet | undefined;
 const torques: ShiftTorques | undefined = readTorques ? {} : undefined;
+const floor: ShiftFloor | undefined = readSlip ? { zones: floorZones, slip: {} } : undefined;
 const duty = values["duty-log-dir"] ? openDutyLog(values["duty-log-dir"]) : undefined;
 if (values.physics === "world") {
   const bindings = await import(new URL("../static/kitchen/world/frob_kitchen_world.js", import.meta.url).href);
@@ -163,7 +173,11 @@ if (values.physics === "world") {
     addJointTorques(torques[id] ??= {}, archetype, joints);
     duty?.write(world, id, archetype, spanS, joints);
   });
-  worldFleet = new WorldFleet(bindings as KitchenWorldBindings, worldRobotModels(), fixtures, {}, onTorque);
+  const onStance: StanceSink | undefined = floor && ((id, archetype, stance) => {
+    addStance(floor.slip[id] ??= noSlip(), stance);
+    if (values["stance-log"]) appendFileSync(values["stance-log"], JSON.stringify({ tick: ticksRun, id, archetype, ...stance }) + "\n");
+  });
+  worldFleet = new WorldFleet(bindings as KitchenWorldBindings, worldRobotModels(), fixtures, { floorZones }, onTorque, onStance);
   controller.useWorldPhysics(readDelay ? new DelayedWorldPhysics(worldFleet, readDelay) : worldFleet);
   controller.armPosture = (id) => cadFleet.workArmAngles(id);
 }
@@ -432,9 +446,14 @@ function logBodyModels(tick: number) {
   }
   appendFileSync(values["body-models"]!, lines.join("\n") + "\n");
 }
+/** The floor's report at the end of the shift, the stances it cut short included. */
+function endFloor() {
+  worldFleet?.endStances();
+  return floor;
+}
 function shiftRecord() {
   return { physics: values.physics, readDelayTicks: readDelay, ticks: ticksRun, digest: digest!.hex(), stall,
-    safety: safety.report(), world: recorder?.report(torques) };
+    safety: safety.report(), world: recorder?.report(torques, endFloor()) };
 }
 const shiftStart = performance.now();
 if (recording) {

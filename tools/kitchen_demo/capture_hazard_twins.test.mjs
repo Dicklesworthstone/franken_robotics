@@ -148,6 +148,18 @@ test('replay verifies the actual worker clip, the labels and both copies of the 
   }
 });
 
+test('a matching footprint overlap survives capture and replay without inventing a bumper hit', () => {
+  const hazard = trace('speedrack_aisle');
+  hazard.frames.at(-1).clearance_m = -.03;
+  Object.assign(hazard.readings.at(-1),{clearance_m:-.03,ttc_s:0});
+  const {records} = makePair(trace(),hazard,options,'speedrack_aisle');
+  const result = compareExecution(...records);
+  assert.equal(records[1].label.future.at(-1).sampled_safety.clearance_m,-.03);
+  assert.deepEqual(result.camera_clearance.hazard,{samples:9,mismatch_ticks:[],max_error_m:0});
+  assert.equal(result.after_prediction.hazard.min_clearance_m,-.03);
+  assert.equal(result.after_prediction.hazard.collision,false);
+});
+
 test('replay locates stale origin and future clearances without rewriting archived observations', () => {
   const {records:[a,b]} = makePair(trace(),trace('speedrack_aisle'),options,'speedrack_aisle');
   a.label.origin.sampled_safety.clearance_m = .75;

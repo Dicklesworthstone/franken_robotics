@@ -159,6 +159,13 @@ splits this into ticks 17–60 before prediction and 61–92 with the first pred
 The 6.4 s TTC projection extends past the one second of observed response. Patrol clearance
 uses the accepted rack and door poses. TTC projects their measured motion to the travel
 limit and holds a blocked fixture at its stop. Route planning reserves the full swept area.
+The dashboard's **Shield gap** includes that reserved space. Each new pair checks camera
+clearance against the world reading at every exposure after tick zero. Negative values
+mean that the footprints overlap. Only a mismatch or invalid reading fails this check.
+On replay, `camera_clearance` compares the nine saved labels per arm (the clip
+origin and eight future frames) with those readings. Older images can carry the shield's
+earlier estimate. Check `mismatch_ticks` and `max_error_m` before using their labels.
+Replay leaves the recording intact and computes safety metrics from the mechanical ticks.
 With `moving_box_support: true` native contacts follow the moving fixtures. With `false`
 the legacy module inserts the destination or swept box immediately. Older recordings
 without a captured binary report `null` for `world_sha256` and `moving_box_support` on replay.

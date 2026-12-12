@@ -1032,7 +1032,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
             <dl class="kpi-grid">
               <div class="kpi-card"><dt>Speed</dt><dd id="speed">—</dd></div>
               <div class="kpi-card" title="Collision shield force or % requested traction clipped by Coulomb saturation"><dt>Shield / Traction</dt><dd id="risk">—</dd></div>
-              <div class="kpi-card"><dt>Clearance</dt><dd id="clearance">—</dd></div>
+              <div class="kpi-card" title="Clearance used by the safety shield before each step. It includes space reserved for moving racks and doors."><dt>Shield gap</dt><dd id="clearance">—</dd></div>
               <div class="kpi-card"><dt>||log(gₑ)||</dt><dd id="pose-error">—</dd></div>
             </dl>
             <dl class="kpi-grid world-kpis" id="world-kpis" hidden aria-label="This robot in FrankenSim's world">

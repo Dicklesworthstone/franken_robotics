@@ -163,13 +163,14 @@ class ReportTests(unittest.TestCase):
         def row(anchor, presentation, risk, heading_badas, heading_twist):
             score = dict(selected_mean_displacement_error_m=1., selected_final_displacement_error_m=2.,
                          constant_body_twist_mean_displacement_error_m=.5, constant_body_twist_final_displacement_error_m=1.,
-                         speed_head_mps=4., sensor_speed_mps=.25, collision_risk=risk)
+                         speed_head_mps=4., sensor_speed_mps=.25, collision_risk=risk,
+                         actual_endpoint_forward_left_m=[3., 4.], predicted_endpoint_forward_left_m=[.1, 0.])
             heading = dict(selected_mean_displacement_error_m=heading_badas, selected_final_displacement_error_m=heading_badas,
                            constant_body_twist_mean_displacement_error_m=heading_twist,
                            constant_body_twist_final_displacement_error_m=heading_twist)
             return dict(plan_sha256="d", presentation=presentation, episode_index=0, anchor_s=anchor,
                         motion_stratum="turning", translation=score, heading=heading, torso_heading=heading,
-                        collision_risk=risk)
+                        collision_risk=risk, measured_final_turn_rad=-.25, predicted_final_heading_rad=.01)
 
         rows = [row(2., "generic", .1, .3, .2), row(10.5, "generic", .7, .1, .2), row(2., "pinhole-60deg", .4, .5, .2)]
         out = g.report(plan, "d", rows, [dict(collision_risk=.5), dict(collision_risk=.2)])
@@ -180,6 +181,13 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(generic["b_translation_vs_command"]["final"]["losses"], 2)
         self.assertEqual(generic["c_risk"]["auc_real_above_sim"], .5)
         self.assertEqual(out["presentations"]["pinhole-60deg"]["windows"], 1)
+        still = generic["exploratory_no_motion"]
+        self.assertIn("not pre-registered", still["note"])
+        # BADAS's 2 m final error against 5 m for standing still: 2 wins; headings .3 and .1 rad against .25 rad.
+        self.assertEqual((still["translation_final_vs_no_motion"]["wins"], still["translation_final_vs_no_motion"]["losses"]), (2, 0))
+        self.assertEqual((still["heading_final_vs_no_turn"]["wins"], still["heading_final_vs_no_turn"]["losses"]), (1, 1))
+        self.assertAlmostEqual(still["badas_endpoint_m"]["q50"], .1)
+        self.assertAlmostEqual(still["measured_final_turn_abs_rad"]["q50"], .25)
         self.assertNotIn("pinhole-70deg", out["presentations"])
         with self.assertRaises(ValueError):
             g.report(plan, "d", [row(19., "generic", .1, .1, .1)], [])

@@ -358,8 +358,28 @@ def report(plan, digest, rows, sim_rows):
             c_risk=dict(real=quantiles(risk), sim=quantiles(sim_risk) if sim_risk else None,
                         auc_real_above_sim=auc(risk, sim_risk) if sim_risk else None),
             speed_head_mps=quantiles([r["translation"]["speed_head_mps"] for r in group]),
-            commanded_speed_mps=quantiles([r["translation"]["sensor_speed_mps"] for r in group]))
+            commanded_speed_mps=quantiles([r["translation"]["sensor_speed_mps"] for r in group]),
+            exploratory_no_motion=no_motion_reference(group))
     return out
+
+
+def no_motion_reference(group):
+    """Exploratory, not pre-registered: BADAS against forecasting no motion and no turn, and the size of its forecast.
+
+    Constant twist extrapolates a teleop command that changes every few tenths of a second; a forecast of standing
+    still shows whether beating it says anything about BADAS."""
+    # Only the final-error comparison is reported: the endpoint of standing still is the origin.
+    translation = [{**r["translation"], "constant_body_twist_final_displacement_error_m":
+                    math.hypot(*r["translation"]["actual_endpoint_forward_left_m"])} for r in group]
+    heading = [{**r["heading"], "constant_body_twist_final_displacement_error_m": abs(r["measured_final_turn_rad"])}
+               for r in group]
+    final_t = eye.summarize(translation)["final"]
+    final_h = eye.summarize(heading)["final"]
+    return dict(note="exploratory, not pre-registered: the baseline here is 'no motion' (endpoint at the origin, no turn)",
+                translation_final_vs_no_motion=final_t, heading_final_vs_no_turn=final_h,
+                badas_endpoint_m=quantiles([math.hypot(*r["translation"]["predicted_endpoint_forward_left_m"]) for r in group]),
+                badas_final_heading_abs_rad=quantiles([abs(r["predicted_final_heading_rad"]) for r in group]),
+                measured_final_turn_abs_rad=quantiles([abs(r["measured_final_turn_rad"]) for r in group]))
 
 
 def main():

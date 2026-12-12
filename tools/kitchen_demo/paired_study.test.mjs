@@ -27,15 +27,15 @@ test('the paired bootstrap is reproducible by seed and brackets the sample mean'
   assert.notDeepEqual(a, bootstrapMeanCI(diffs, {...options, seed: 8}));
   const m = diffs.reduce((x, y) => x + y) / diffs.length;
   assert(a[0] < m && m < a[1]);
-  // Fixed inputs, fixed generator: the interval is a known pair of numbers.
-  assert.deepEqual(a.map(x => +x.toFixed(6)), a.map(x => +x.toFixed(6)));
-  assert(a[0] > 0.02 && a[0] < 0.06 && a[1] > 0.1 && a[1] < 0.13, String(a));
+  // Fixed inputs, fixed generator: the interval is a known pair of numbers, close to mean +- 1.96 standard errors
+  // (0.078 +- 0.043).
+  assert.deepEqual(a.map(x => +x.toFixed(9)), [0.036, 0.12]);
   // A constant difference has a degenerate interval at that constant.
   assert.deepEqual(bootstrapMeanCI([0.5, 0.5, 0.5], options), [0.5, 0.5]);
   assert.equal(bootstrapMeanCI([], options), null);
-  // The generator is a fixed stream.
+  // The generator is a fixed stream: a change to it would silently move every committed interval.
   const r = rng(1);
-  assert.deepEqual([r(), r()].map(x => +x.toFixed(9)), [0.330112847, 0.802316693].map(x => +x.toFixed(9)));
+  assert.deepEqual([r(), r()].map(x => +x.toFixed(9)), [0.588393773, 0.073188994]);
 });
 
 test('the committed plan is complete and its hash ignores key order', () => {

@@ -85,13 +85,25 @@ export function signTest(diffs, tie = 0) {
     else negative++;
   }
   const n = positive + negative, k = Math.min(positive, negative);
-  // log-space binomial terms keep n in the thousands finite.
-  let logC = 0, tail = 0;
+  if (n === 0) return {positive, negative, ties, n, p: 1};
+  let tail = 0;
+  if (n <= 1000) {
+    // Exact: 2 * sum_{i<=k} C(n, i) / 2^n in integers, one rounding at the end.
+    let c = 1n, sum = 0n;
+    for (let i = 0; i <= k; i++) {
+      if (i > 0) c = c * BigInt(n - i + 1) / BigInt(i);
+      sum += c;
+    }
+    tail = Number(sum * 2n) / 2 ** n;
+    return {positive, negative, ties, n, p: Math.min(1, tail)};
+  }
+  // Log-space terms keep larger n finite.
+  let logC = 0;
   for (let i = 0; i <= k; i++) {
     if (i > 0) logC += Math.log(n - i + 1) - Math.log(i);
     tail += Math.exp(logC - n * Math.LN2);
   }
-  return {positive, negative, ties, n, p: n === 0 ? 1 : Math.min(1, 2 * tail)};
+  return {positive, negative, ties, n, p: Math.min(1, 2 * tail)};
 }
 
 /** Percentile interval of the mean paired difference over `resamples` seeded resamples of the pairs. */

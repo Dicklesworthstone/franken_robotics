@@ -103,7 +103,7 @@ def fit(table: np.ndarray, rows: np.ndarray | None = None) -> tuple[float, float
     return float(DELAYS[i]), float(TAUS[j])
 
 
-def sensitivity_correlation(episodes, delay: float, tau: float) -> float:
+def sensitivity_correlation(episodes, delay: float, tau: float, joint=None) -> float:
     """Correlation of the model's sensitivities to delay and to tau over the commands' own spectra: near +-1 means the
     data move both parameters the same way, so only a combination of them is resolvable."""
     gd, gt = [], []
@@ -114,7 +114,10 @@ def sensitivity_correlation(episodes, delay: float, tau: float) -> float:
         gd.append(-w * h * U)
         gt.append(-w / (1.0 + w * tau) * h * U)
     a, b = np.concatenate(gd), np.concatenate(gt)
-    return float(np.real(np.vdot(a, b)) / math.sqrt(np.real(np.vdot(a, a)) * np.real(np.vdot(b, b))))
+    norm = math.sqrt(np.vdot(a, a).real) * math.sqrt(np.vdot(b, b).real)
+    if not 0 < norm < math.inf:
+        raise LagError(joint, "zero or nonfinite sensitivity to delay or time constant")
+    return float(np.vdot(a, b).real / norm)
 
 
 class LagError(ValueError):
@@ -133,13 +136,14 @@ def power_quantiles(episodes, joint=None) -> dict:
         freqs.append(f)
         power.append(np.abs(U) ** 2)
     f, p = np.concatenate(freqs), np.concatenate(power)
-    if not np.isfinite(p).all() or not 0 < p.sum() < math.inf:
-        raise LagError(joint, "no usable detrended command power")
     order = np.argsort(f)
     f, p = f[order], p[order]
-    c = np.cumsum(p) / p.sum()
+    total = p.sum()
+    if not 0 < total < math.inf:
+        raise LagError(joint, "no usable detrended command power")
+    c = np.cumsum(p) / total
     q = {f"f{int(100 * x)}_hz": float(f[np.searchsorted(c, x)]) for x in (0.5, 0.9, 0.99)}
-    q["share_above_5hz"] = float(p[f > 5.0].sum() / p.sum())
+    q["share_above_5hz"] = float(p[f > 5.0].sum() / total)
     return q
 
 
@@ -250,7 +254,7 @@ def identify(work: Path, boot: int = 200, seed: int = 20261211) -> dict:
             "tau_profile_rel": {
                 f"{t:.4g}": float(p / prof.min()) if prof.min() else None for t, p in zip(TAUS[::10], prof[::10])
             },
-            "sensitivity_corr_delay_tau": sensitivity_correlation(pairs, d, max(tau, 1e-3)),
+            "sensitivity_corr_delay_tau": sensitivity_correlation(pairs, d, tau, name),
             "command_power": power,
             "state_minus_command_rad": {"mean": float(offset.mean()), "rms": float(np.sqrt((offset**2).mean()))},
         }
@@ -346,7 +350,7 @@ def lag_verdict(ident: dict, fps: float = FPS) -> dict:
 
     def compare_frame(seconds):
         # Report equality separately. Neither inclusivity nor a decision statistic is assumed.
-        return "below" if seconds < 1 / fps else "above" if seconds > 1 / fps else "equal"
+        return "below" if seconds < DT else "above" if seconds > DT else "equal"
 
     if not isinstance(ident, dict):
         raise LagError(None, "missing calibration")
@@ -418,7 +422,7 @@ def lag_verdict(ident: dict, fps: float = FPS) -> dict:
         "scope": "Calibration-only effective lag d + tau. Delay and servo bandwidth remain unidentified.",
         "fallback": "No Unitree MuJoCo actuator parameter comparison performed.",
         "fps": fps,
-        "frame_s": 1 / fps,
+        "frame_s": DT,
         "fit_episodes": episodes,
         "requested_draws": budget,
         "seed": seed,

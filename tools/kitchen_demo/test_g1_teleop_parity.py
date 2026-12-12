@@ -6,6 +6,7 @@ to a relocated copy containing the manifest, both predictors and the three sourc
 
 import copy
 import io
+import math
 import os
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from tools.kitchen_demo import g1_teleop_data as data
 from tools.kitchen_demo import g1_teleop_parity as par
 
 FPS = 30.0
+FRAME_S = 1 / FPS
 NATIVE_HEADER = "# simulated G1 arm joint positions (rad) at 30 fps: kitchen servo law, base welded\n"
 
 
@@ -80,6 +82,93 @@ class DelayEstimation(unittest.TestCase):
         self.assertLessEqual(q["f99_hz"], 2.0 + 1e-9)
         self.assertLess(q["share_above_5hz"], 1e-6)
         self.assertLess(q["f50_hz"], q["f90_hz"])
+
+
+class LagVerdict(unittest.TestCase):
+    @staticmethod
+    def historical():
+        path = Path(par.__file__).with_name("g1_teleop_frozen.json")
+        return data.parse_json(par.checked_bytes(path, par.V1_SHA256))["identify"]
+
+    def test_recorded_width_and_endpoint_distance_disagree(self):
+        ident = self.historical()
+        result = par.lag_verdict(ident)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIsNone(result["decision_rule"])
+        self.assertEqual(result["widest_joint"], "kLeftWristYaw")
+        self.assertAlmostEqual(result["joints"]["kLeftWristYaw"]["width_frames"], 1.0413212573754713)
+        self.assertLess(max(j["max_distance_frames"] for j in result["joints"].values()), 1)
+        self.assertTrue(all(j["valid_draws"] is None for j in result["joints"].values()))
+        ident["joints"] = dict(reversed(list(ident["joints"].items())))
+        self.assertEqual(result, par.lag_verdict(ident))
+
+    def test_one_frame_boundary_and_one_wide_joint(self):
+        # Test-only functional: require every full width <= one frame. No production rule is selected.
+        ident = self.historical()
+        for row in ident["joints"].values():
+            row.update(delay_s=0.0, tau_s=0.01, lag_s=0.01, lag_ci95_s=[0.009, 0.011])
+        name = data.ARM_JOINTS[-1]
+        frame = FRAME_S
+        for end, relation in (
+            (math.nextafter(frame, 0), "below"),
+            (frame, "equal"),
+            (math.nextafter(frame, 1), "above"),
+        ):
+            ident["joints"][name]["lag_ci95_s"] = [0, end]
+            result = par.lag_verdict(ident)
+            self.assertEqual(all(j["width_s"] <= frame for j in result["joints"].values()), relation != "above")
+            self.assertEqual(result["joints"][name]["width_vs_frame"], relation)
+            self.assertEqual(result["joints"][name]["width_s"], end)
+            self.assertEqual(result["status"], "unresolved")
+        ident["joints"][name]["lag_ci95_s"] = [0, 0.2]
+        v = par.lag_verdict(ident)
+        self.assertEqual(v["widest_joint"], name)
+        self.assertEqual(v["joints"][name]["width_frames"], 6)
+        self.assertEqual(v["joints"][name]["max_distance_frames"], 0.19 * FPS)
+        self.assertIn(par.lag_summary(v), par.identifiability_note(ident))
+
+    def test_bad_clock_fit_bounds_and_draws_cannot_earn_a_verdict(self):
+        original = self.historical()
+        for fps in (0, -1, 60, math.nan, math.inf):
+            with self.assertRaises(par.LagError):
+                par.lag_verdict(original, fps)
+        for budget in (0, 1, 1.5, True):
+            with self.assertRaises(par.LagError):
+                par.lag_verdict(dict(original, bootstrap=budget))
+        name = data.ARM_JOINTS[2]
+        for change in (
+            None,
+            {"lag_ci95_s": [math.nan, 1]},
+            {"lag_ci95_s": [0, math.inf]},
+            {"lag_ci95_s": [0.1, 0.01]},
+            {"lag_ci95_s": [70, 110]},
+            {"tau_s": -1},
+            {"lag_s": 42},
+            {"command_power": {"f90_hz": 0}},
+            {"valid_draws": 199, "failed_draws": []},
+            {"valid_draws": 198, "failed_draws": [0, 0]},
+        ):
+            fit = copy.deepcopy(original)
+            if change is None:
+                del fit["joints"][name]
+            else:
+                fit["joints"][name].update(change)
+            with self.subTest(change=change), self.assertRaises(par.LagError) as error:
+                par.lag_verdict(fit)
+            self.assertEqual(error.exception.joint, name)
+
+    def test_anticorrelated_draws_keep_paired_sums_and_count_ties(self):
+        # Draw fits alternate between (100 ms, 1 ms) and (0 ms, 100 ms).
+        table = np.ones((2, len(par.DELAYS), len(par.TAUS)))
+        table[0, 30, 0] = table[1, 0, 80] = 0
+        weights = np.array([[2, 0], [0, 2], [1, 1]])
+        result = par.bootstrap_intervals(table, weights, "wrist")
+        self.assertEqual(result["failed_draws"], [2])
+        self.assertEqual(result["valid_draws"], 2)
+        self.assertLess(np.ptp(result["lag_ci95_s"]), FRAME_S)
+        self.assertGreater(np.ptp(result["delay_ci95_s"]) + np.ptp(result["tau_ci95_s"]), FRAME_S)
+        with self.assertRaisesRegex(par.LagError, "failed draws"):
+            par.bootstrap_intervals(np.ones_like(table), weights, "wrist")
 
 
 class Metrics(unittest.TestCase):
@@ -291,7 +380,7 @@ class InputIntegrity(unittest.TestCase):
         self.assertEqual(row["conformal"]["heldout_coverage"], 0.5)
 
 
-def miniature(band_shift=0.0, test_shift=0.0):
+def miniature(band_shift=0.0, test_shift=0.0, flat_joint=None):
     """Keep the real role counts and axes. Use short generated signals, never recorded proof."""
     w = scratch()
     band, test = list(data.REPLAY_CALIBRATION), list(data.HELDOUT)
@@ -301,6 +390,8 @@ def miniature(band_shift=0.0, test_shift=0.0):
         n = 20 + e % 3
         frames[str(e)] = n
         signal = rng.normal(size=(n, 14))
+        if flat_joint is not None and e in data.FIT:
+            signal[:, flat_joint] = 1.0
         episodes[e] = {"action": signal}
         state = np.roll(signal, 1, axis=0) * 0.8
         if e in test:
@@ -331,7 +422,7 @@ def miniature(band_shift=0.0, test_shift=0.0):
 
 
 def exercise(w):
-    cli("identify", w, "--bootstrap", "5", "--out", w / "fit.json")
+    identification = cli("identify", w, "--bootstrap", "5", "--out", w / "fit.json")
     # A synthetic predictor that follows commands exactly, in the native predictor format.
     kitchen = w / "kitchen_predictions.txt"
     kitchen.write_bytes(NATIVE_HEADER.encode() + (w / "replay_commands.txt").read_bytes().split(b"\n", 1)[1])
@@ -349,11 +440,79 @@ def exercise(w):
             w / "freeze.json",
         )
     )
-    cli("score", w, *score_args(w / "freeze.json", pins, w / "score.json"))
-    return pins, data.parse_json((w / "score.json").read_bytes())
+    scoring = cli("score", w, *score_args(w / "freeze.json", pins, w / "score.json"))
+    fit, frozen, result = (
+        data.parse_json((w / name).read_bytes()) for name in ("fit.json", "freeze.json", "score.json")
+    )
+    check = unittest.TestCase()
+    verdict = result["lag_verdict"]
+    check.assertEqual(verdict, fit["lag_verdict"])
+    check.assertEqual(verdict, frozen["lag_verdict"])
+    check.assertEqual(verdict["status"], "unresolved")
+    check.assertTrue(all(j["valid_draws"] == 5 for j in verdict["joints"].values()))
+    check.assertLess(max(j["width_s"] for j in verdict["joints"].values()), FRAME_S)
+    check.assertEqual(pins["lag_summary"], par.lag_summary(verdict))
+    for text in (identification, scoring, frozen["identifiability_note"]):
+        check.assertIn(pins["lag_summary"], text)
+    return pins, result
 
 
 class RoleIsolation(unittest.TestCase):
+    def test_flat_joint_stops_identification_before_normalization(self):
+        w = miniature(flat_joint=3)
+        out = w / "fit.json"
+        with np.errstate(all="raise"), self.assertRaisesRegex(par.LagError, "command power"):
+            par.power_quantiles([(np.ones(30), np.zeros(30))])
+        with np.errstate(all="raise"), self.assertRaisesRegex(par.LagError, "sensitivity"):
+            par.sensitivity_correlation([(np.ones(30), np.zeros(30))], 0.01, 0.1)
+        failure = subprocess.run(
+            [sys.executable, "-I", "-B", par.__file__, "identify", "--work", w, "--out", out, "--bootstrap", "5"],
+            capture_output=True,
+            text=True,
+            timeout=100,
+            check=False,
+        )
+        print("flat command", failure.returncode, failure.stdout, failure.stderr)
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertFalse(out.exists())
+        error = data.parse_json(failure.stderr)
+        self.assertEqual((error["stage"], error["joint"], error["status"]), ("identify", data.ARM_JOINTS[3], "invalid"))
+        self.assertIn("command power", error["reason"])
+
+    def test_freeze_and_score_recheck_the_calibration_verdict(self):
+        w = miniature()
+        pins, _ = exercise(w)
+        record = data.parse_json((w / "freeze.json").read_bytes())
+        changed = w / "changed-fit.json"
+        forged_fit = copy.deepcopy(record["identify"])
+        forged_fit["lag_verdict"]["status"] = "resolved"
+        missing = copy.deepcopy(record["identify"])
+        joint = missing["joints"][data.ARM_JOINTS[0]]
+        del joint["valid_draws"], joint["failed_draws"]
+        for fit, diagnostic in ((forged_fit, "lag verdict disagrees"), (missing, "require bootstrap draw counts")):
+            changed.write_bytes(par.encode(fit))
+            cli(
+                "freeze",
+                w,
+                "--identify",
+                changed,
+                "--kitchen",
+                w / "kitchen_predictions.txt",
+                "--record",
+                w / "invalid-freeze.json",
+                "--out",
+                w / "invalid.npz",
+                error=diagnostic,
+            )
+            self.assertFalse((w / "invalid-freeze.json").exists() or (w / "invalid.npz").exists())
+        record["lag_verdict"]["status"] = "resolved"
+        forged = w / "changed.json"
+        forged.write_bytes(par.encode(record))
+        pins["record_sha256"] = data.sha256(forged)
+        out = w / "invalid-score.json"
+        cli("score", w, *score_args(forged, pins, out), error="lag verdict disagrees")
+        self.assertFalse(out.exists())
+
     def test_fit_freeze_and_score_on_independently_changed_roles(self):
         original = miniature()
         base, result = exercise(original)
@@ -391,6 +550,8 @@ def recorded_clocks(source, kitchen, check):
     cli("score", source, *score_args(record, pins, good / "score.json"))
     result = data.parse_json((good / "score.json").read_bytes())
     check.assertEqual((result["cohort"]["heldout_frames"], len(result["joints"])), (31203, 14))
+    check.assertEqual(result["lag_verdict"], data.parse_json(fit.read_bytes())["lag_verdict"])
+    check.assertEqual(result["lag_verdict"]["status"], "unresolved")
     for commands in (False, True):
         w = scratch()
         bad = data.parse_json(record.read_bytes())
@@ -477,6 +638,9 @@ def recorded_replay():
         check.assertEqual(result["replay_calibration_episodes"], list(data.REPLAY_CALIBRATION))
         check.assertEqual(result["cohort"]["heldout_frames"], 31203)
         check.assertEqual(result["cohort"]["fit_band_overlap"], 42)
+        check.assertEqual(result["lag_verdict"], par.lag_verdict(f["identify"]))
+        check.assertEqual(result["lag_verdict"]["status"], "unresolved")
+        check.assertEqual(result["reality"], "no-claim")
         expected = data.parse_json(baseline.read_bytes())["joints"]
         check.assertEqual(set(result["joints"]), set(data.ARM_JOINTS))
         for joint, rows in expected.items():

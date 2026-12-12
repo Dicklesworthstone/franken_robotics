@@ -21,6 +21,7 @@ from tools.kitchen_demo import g1_teleop_data as data
 from tools.kitchen_demo import g1_teleop_parity as par
 
 FPS = 30.0
+NATIVE_HEADER = "# simulated G1 arm joint positions (rad) at 30 fps: kitchen servo law, base welded\n"
 
 
 def smooth_signal(n, cutoff_hz, seed):
@@ -207,12 +208,35 @@ def score_args(record, pins, out):
 
 
 class InputIntegrity(unittest.TestCase):
+    def test_series_requires_one_matching_clock_and_producer(self):
+        commands = "# G1 arm commands (rad) at 30 fps; joints: " + " ".join(data.URDF_JOINTS) + "\n"
+        body = "episode 1 2\n" + (" ".join(["1"] * 14) + "\n") * 2
+
+        def read(header, is_command):
+            return par.read_series(Path("series.txt"), raw=(header + body).encode(), commands=is_command)
+
+        for expected, other in ((commands, NATIVE_HEADER), (NATIVE_HEADER, commands)):
+            self.assertEqual(read(expected, expected == commands)[1].shape, (2, 14))
+            for bad in (
+                "",
+                other,
+                expected.replace("30 fps", "60 fps"),
+                expected.replace("(rad)", "(deg)"),
+                expected + expected,
+                expected + other.replace("30 fps", "60 fps"),
+            ):
+                with self.subTest(expected=expected, bad=bad), self.assertRaisesRegex(ValueError, "header"):
+                    read(bad, expected == commands)
+
+        with self.assertRaisesRegex(ValueError, "command header"):
+            read(commands.replace(data.URDF_JOINTS[0], data.URDF_JOINTS[1]), True)
+
     def test_series_membership_and_shape_before_conversion(self):
         row = " ".join(["1"] * 14)
         header = "episode 1 2"
         valid = f"{header}\n{row}\n{row}\n"
         path = Path("series.txt")
-        self.assertEqual(par.read_series(path, raw=valid.encode())[1].shape, (2, 14))
+        self.assertEqual(par.read_series(path, raw=(NATIVE_HEADER + valid).encode())[1].shape, (2, 14))
         for bad in (
             "",
             row,
@@ -224,7 +248,7 @@ class InputIntegrity(unittest.TestCase):
             valid.replace(row, "nan " + row[2:]),
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                par.read_series(path, raw=bad.encode())
+                par.read_series(path, raw=(NATIVE_HEADER + bad).encode())
 
     def test_duplicate_members_and_nonfinite_model_refused(self):
         with self.assertRaisesRegex(ValueError, "duplicate JSON"):
@@ -308,7 +332,9 @@ def miniature(band_shift=0.0, test_shift=0.0):
 
 def exercise(w):
     cli("identify", w, "--bootstrap", "5", "--out", w / "fit.json")
-    # This synthetic kitchen predictor follows the commands exactly.
+    # A synthetic predictor that follows commands exactly, in the native predictor format.
+    kitchen = w / "kitchen_predictions.txt"
+    kitchen.write_bytes(NATIVE_HEADER.encode() + (w / "replay_commands.txt").read_bytes().split(b"\n", 1)[1])
     pins = data.parse_json(
         cli(
             "freeze",
@@ -316,7 +342,7 @@ def exercise(w):
             "--identify",
             w / "fit.json",
             "--kitchen",
-            w / "replay_commands.txt",
+            kitchen,
             "--out",
             w / "identified.npz",
             "--record",
@@ -348,6 +374,51 @@ class RoleIsolation(unittest.TestCase):
                     role == "test",
                 )
                 self.assertEqual(before["rms_error_rad"] == after["rms_error_rad"], role == "band")
+
+
+def recorded_clocks(source, kitchen, check):
+    """Re-pin a wrong declaration so neither the CLI freeze nor score can rely on a stale digest to refuse it."""
+    good = scratch()
+    fit, record, model = good / "fit.json", good / "freeze.json", good / "model.npz"
+    cli("identify", source, "--bootstrap", "5", "--out", fit)
+
+    def freeze(work, native, out, manifest, error=None):
+        return cli(
+            "freeze", work, "--identify", fit, "--kitchen", native, "--out", out, "--record", manifest, error=error
+        )
+
+    pins = data.parse_json(freeze(source, kitchen, model, record))
+    cli("score", source, *score_args(record, pins, good / "score.json"))
+    result = data.parse_json((good / "score.json").read_bytes())
+    check.assertEqual((result["cohort"]["heldout_frames"], len(result["joints"])), (31203, 14))
+    for commands in (False, True):
+        w = scratch()
+        bad = data.parse_json(record.read_bytes())
+        command_file = source / "replay_commands.txt"
+        original = command_file if commands else kitchen
+        changed = w / original.name
+        header, body = original.read_bytes().split(b"\n", 1)
+        check.assertEqual(header.count(b"30 fps"), 1)
+        changed.write_bytes(header.replace(b"30 fps", b"60 fps") + b"\n" + body)
+        for name in bad["split"]["sha256"]:
+            if name != changed.name:
+                (w / name).symlink_to((source / name).resolve())
+        if commands:
+            bad["split"]["sha256"][changed.name] = data.sha256(changed)
+        else:
+            bad["kitchen_predictions"] = str(changed.resolve())
+            bad["kitchen_sha256"] = data.sha256(changed)
+        (w / "split.json").write_bytes(par.encode(bad["split"]))
+        error = "wrong command header" if commands else "wrong native prediction header"
+        print("attempt", changed.name, "60 fps with fresh pins", flush=True)
+        freeze(w, bad["kitchen_predictions"], w / "model.npz", w / "freeze.json", error)
+        check.assertFalse((w / "model.npz").exists() or (w / "freeze.json").exists())
+        # A previously accepted v2 record must also be refused, before opening the held-out states.
+        invalid = w / "invalid.json"
+        invalid.write_bytes(par.encode(bad))
+        repinned = dict(pins, record_sha256=data.sha256(invalid), kitchen_sha256=bad["kitchen_sha256"])
+        cli("score", w, *score_args(invalid, repinned, w / "score.json"), error=error)
+        check.assertFalse((w / "score.json").exists())
 
 
 def recorded_replay():
@@ -434,6 +505,7 @@ def recorded_replay():
         attempt("live rehash", "split.sha256", corrupt="replay_commands.txt", replace_pins=True)
         attempt("swapped caller", "prediction pin")
         attempt("replaced freeze", "record SHA-256", corrupt="replay_commands.txt", replace_pins=True)
+        recorded_clocks(source, paths[Path(f["kitchen_predictions"]).name], check)
     finally:
         check.assertEqual(before, [data.sha256(p) for p in inputs])
     print("recorded replay and controls passed, source hashes unchanged")

@@ -238,17 +238,27 @@ def identify(work: Path, boot: int = 200, seed: int = 20261211) -> dict:
     }
 
 
-def read_series(path: Path, *, raw: bytes | None = None, split: dict | None = None) -> dict[int, np.ndarray]:
-    """The replay's text format: `episode <id> <frames>` headers, then one row of 14 joint values per frame."""
+def read_series(
+    path: Path, *, raw: bytes | None = None, split: dict | None = None, commands: bool = False
+) -> dict[int, np.ndarray]:
+    """Check the producer's declaration before reading 14 arm positions per frame."""
+    # g1_teleop_data.write_commands names the axes. The Rust g1_arm_teleop replay fixes their order.
+    expected = (
+        f"# G1 arm commands (rad) at {FPS:g} fps; joints: " + " ".join(data.URDF_JOINTS)
+        if commands
+        else f"# simulated G1 arm joint positions (rad) at {FPS:g} fps: kitchen servo law, base welded"
+    )
+    lines = iter((path.read_bytes() if raw is None else raw).decode().splitlines())
+    if next(lines, None) != expected:
+        role = "command" if commands else "native prediction"
+        raise ValueError(f"{path.name}:1: wrong {role} header (expected radians, {FPS:g} fps and fixed joint order)")
     out: dict[int, list] = {}
     current, count = None, 0
-    for number, line in enumerate((path.read_bytes() if raw is None else raw).decode().splitlines(), 1):
+    for number, line in enumerate(lines, 2):
         line = line.strip()
-        if line.startswith("# G1 arm commands") and line != "# G1 arm commands (rad) at 30 fps; joints: " + " ".join(
-            data.URDF_JOINTS
-        ):
-            raise ValueError(f"{path.name}: wrong command axes or sampling rate")
-        if not line or line.startswith("#"):
+        if line.startswith("#"):
+            raise ValueError(f"{path.name}:{number}: unexpected additional replay header")
+        if not line:
             continue
         parts = line.split()
         if parts[0] == "episode":
@@ -401,7 +411,7 @@ def rms(x: np.ndarray) -> float:
 
 def replay_commands(work: Path, split: dict) -> dict:
     path = work / "replay_commands.txt"
-    return read_series(path, raw=checked_bytes(path, split["sha256"][path.name]), split=split)
+    return read_series(path, raw=checked_bytes(path, split["sha256"][path.name]), split=split, commands=True)
 
 
 def encode(obj: dict) -> bytes:

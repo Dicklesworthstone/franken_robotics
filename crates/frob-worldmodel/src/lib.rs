@@ -13,6 +13,7 @@ pub mod closed_loop_eval;
 pub mod controller;
 pub mod domain_gap;
 pub mod export;
+pub mod kitchen_safety_labels;
 #[path = "../fuzz_targets/mod.rs"]
 pub mod fuzz_targets;
 pub mod license;

@@ -831,6 +831,7 @@ where
             omega_body_rps: omega_body,
             clearance_m: finite_clearance,
             ttc_s: hit.ttc_s,
+            ttc_closing_mps: hit.ttc_closing_mps,
             nearest_hazard_id: if wall_is_nearest {
                 Some("room-wall".to_owned())
             } else {

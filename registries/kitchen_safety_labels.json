@@ -1,0 +1,52 @@
+{
+ "id": "kitchen-safety-labels/1",
+ "reality": "no-claim",
+ "scope": "Ground-truth safety and motion labels for kitchen robot camera windows, shared by the web data engine (web/src/kitchen/safety_labels.ts) and the Rust data engine (crates/frob-worldmodel/src/kitchen_safety_labels.rs). Simulator labels: they claim nothing about a physical robot.",
+ "grid": {"step_s": 0.1, "steps": 64, "horizon_s": 6.4, "window_frames": 16, "window_hz": 8, "window_s": 1.875},
+ "collision": {
+  "contact_n_at_least": 20,
+  "excluded_contacts": ["self"],
+  "force": "contact_n: the largest total contact force between the robot and one other body (summed over that pair's contact points) over every world substep since the previous reading; what the robot stands on is not a contact",
+  "provenance": "assumed. A detection threshold, not a harm threshold: ISO/TS 15066 Annex A puts quasi-static contact limits for human body regions at 65 N (face) to 220 N (thighs and knees)."
+ },
+ "near_miss": {
+  "ttc_s_below": 0.5,
+  "ttc_s_above": 0,
+  "closing_mps_at_least": 0.15,
+  "rule": "A reading is in a near miss when its time to contact holding its velocity is above ttc_s_above and below ttc_s_below while closing on that body at closing_mps_at_least or faster. A label's near_miss is true when such a reading falls within its horizon and no collision does.",
+  "provenance": "assumed. No robot time-to-contact standard was found to anchor these values. Slower closing is docking, which approaches its fixture on purpose.",
+  "nexar_note": "Nexar's collision dataset marks a human-judged collision-or-near-miss instant on dashcam video. This numeric rule is a stand-in for that judgement, not the same thing."
+ },
+ "event": {
+  "rule": "A reading is in an event when it is in a collision (contact_n at or above contact_n_at_least from a body other than an excluded one) or in a near miss. An onset is the first reading at or after a time whose event state is true.",
+  "fields": {"collision_in_s": "first collision reading at or after the label time", "near_miss_in_s": "first near-miss reading at or after the label time", "event_in_s": "the earlier of the two"}
+ },
+ "badas_risk_target": {
+  "anchor": "the label time: the last of the window's 16 frames (BADAS windows are end-anchored)",
+  "positive_within_s": 1.5,
+  "negative_beyond_s": 5.0,
+  "rule": "1 when the first event onset is 0 to positive_within_s after the anchor (inclusive); 0 when it is more than negative_beyond_s after the anchor or there is none within the horizon; null (not a training target) when it is in between, or when any reading in the window_s before the anchor is in an event (the event is already visible).",
+  "source": "badas3 badas3/training/data/nexar_collision.py label_window(anchor_s, event_s, horizon_s=1.5, negative_gap_s=5.0); 1.5 s is the longest time-to-accident the Nexar challenge test scores"
+ },
+ "unicycle_representable": {
+  "turn_in_place": {"speed_below_mps": 0.08, "turn_rate_above_rps": 0.2},
+  "lateral": {"vy_above_mps": 0.08, "vy_over_vx_above": 0.35},
+  "reverse_vx_below_mps": -0.05,
+  "projection_max_position_error_m": 0.15,
+  "projection_max_heading_error_rad": 0.25,
+  "rule": "False when any of the 64 steps turns in place, moves sideways or reverses (body velocity at the step), or when the future projected onto BADAS's stopping unicycle (acceleration from the change in forward speed, curvature = turn rate / previous forward speed above 0.08 m/s clamped to 5 per metre) leaves the path by more than the position or heading bound. BADAS's trajectory head can only represent forward motion along a curve."
+ },
+ "v0": {"rule": "|xy(t) - xy(t - 0.1 s)| / 0.1 s, BADAS's speed input computed from the last two 10 Hz poses", "label_field": "v0_mps", "note": "sensor_speed_mps is the instantaneous body speed instead"},
+ "body_model": {
+  "robots": "a floor disc of the catalog collision radius at the robot's station (Optimus 0.28 m, G1 0.24 m); an arm or carried load reaching past it is not in clearance or time to contact",
+  "staff": "a floor disc at the root enclosing the horizontal projection of every accepted body capsule",
+  "fixtures": "floor boxes of the active fixtures within the robot's height, and the four room walls"
+ },
+ "speed_envelope": {"world_walk_max_mps": 0.3, "planar": "the catalog max_speed_mps of each robot (0.6-0.9 m/s)", "note": "At 0.3 m/s a near miss against a static fixture needs a disc gap below about 0.15 m."},
+ "contact_readings": {"substep_s": 0.004, "fields": {"contact_n": "per-tick maximum pair force [N]", "contact_peak_n": "per-tick maximum pair force [N]", "contact_impulse_ns": "summed contact impulse over the tick [N s]", "substep_s": "world substep length [s]"}, "note": "Peak contact force scales with 1/substep while impulse converges; the 20 N label is a detection threshold on the per-tick maximum pair force."},
+ "rust_geometric_labels": {
+  "geometric_collision": "clearance_m <= 0",
+  "geometric_near_miss": "0 < clearance_m < 0.30, or 0 < ttc_s < 1.5",
+  "note": "frob-worldmodel's clearance-only data engine keeps these beside the spec labels, under these names; it reads no contact forces, so its spec collisions are unobserved (null)."
+ }
+}

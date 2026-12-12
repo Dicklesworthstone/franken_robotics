@@ -1,4 +1,11 @@
-//! Labeled robotics training data-engine for BADAS-style video world models (`frob.wm.robotics-dataset/1`).
+//! Labeled robotics training data-engine for BADAS-style video world models (`frob.wm.robotics-dataset/2`).
+//!
+//! Safety labels: every window names the shared label specification it follows (`label_spec_id`, `label_spec_b3`,
+//! see [`crate::kitchen_safety_labels`]). This clearance-only engine reads no contact forces, so it keeps its own
+//! geometric labels under the spec's `rust_geometric_labels` names (`geometric_collision`: clearance <= 0;
+//! `geometric_near_miss`: 0 < clearance < 0.30 m or 0 < TTC < 1.5 s) and adds the spec's near miss
+//! (`spec_near_miss`: TTC under 0.5 s while closing at 0.15 m/s or faster). Its maneuver taxonomy uses the spec's
+//! unicycle-representability bounds, and `v0_mps` is BADAS's speed input from the last two 10 Hz poses.
 //!
 //! Produces deterministic (D0), zero-`unsafe` training windows directly compatible with BADAS 3.0's
 //! 16-frame 8 Hz RGB input + `(20, 7)` anchor ego-frame `past_pose` contract, extended for
@@ -19,21 +26,27 @@ use frob_core::canon::CanonWriter;
 use frob_weights::domain_hash_hex;
 
 use crate::WorldModelError;
+use crate::kitchen_safety_labels::{
+    self as spec, LATERAL_VY_ABOVE_MPS, LATERAL_VY_OVER_VX_ABOVE, PROJECTION_MAX_HEADING_ERROR_RAD,
+    PROJECTION_MAX_POSITION_ERROR_M, REVERSE_VX_BELOW_MPS, TURN_IN_PLACE_RATE_ABOVE_RPS, TURN_IN_PLACE_SPEED_BELOW_MPS,
+};
 use crate::npy::{NpyArray, NpyDtype};
 
 #[cfg(feature = "kitchen-demo")]
 use crate::lie_control::{CommissaryFleetController, CommissaryMap, RobotKind, WmStepInput};
 
-pub const ROBOTICS_DATASET_SCHEMA: &str = "frob.wm.robotics-dataset/1";
+pub const ROBOTICS_DATASET_SCHEMA: &str = "frob.wm.robotics-dataset/2";
 pub const COUNTERFACTUAL_PAIR_SCHEMA: &str = "frob.wm.counterfactual-pair/1";
 pub const BADAS_CLIP_FRAMES: usize = 16;
 pub const BADAS_PAST_POSE_STEPS: usize = 20;
 pub const BADAS_FUTURE_HORIZON_STEPS: usize = 64;
 pub const BADAS_TRAJECTORY_DT_S: f64 = 0.1;
+/// Geometric near miss of this clearance-only engine (exported as `geometric_near_miss`), not the shared spec's.
 pub const NEAR_MISS_CLEARANCE_M: f64 = 0.30;
+/// Geometric near miss of this clearance-only engine (exported as `geometric_near_miss`), not the shared spec's.
 pub const NEAR_MISS_TTC_S: f64 = 1.50;
 
-/// A separated body can be close in space or approaching contact in time.
+/// The geometric near miss: a separated body can be close in space or approaching contact in time.
 pub(crate) fn sample_is_near_miss(clearance_m: f64, ttc_s: Option<f64>) -> bool {
     clearance_m > 0.0
         && (clearance_m < NEAR_MISS_CLEARANCE_M
@@ -212,6 +225,8 @@ pub struct ClosestHazardHit {
     pub nearest_kind: String,
     pub ttc_hazard_id: Option<String>,
     pub ttc_hazard_kind: String,
+    /// Closing speed on the TTC hazard [m/s]: the ego speed for a fixture, the relative speed for a peer.
+    pub ttc_closing_mps: Option<f64>,
 }
 
 fn ray_vs_aabb_t_entry(
@@ -296,6 +311,7 @@ pub fn compute_analytical_ttc(
             nearest_kind: "none".to_owned(),
             ttc_hazard_id: None,
             ttc_hazard_kind: "none".to_owned(),
+            ttc_closing_mps: None,
         };
     }
     let r = ego_radius_m.max(0.0);
@@ -307,14 +323,17 @@ pub fn compute_analytical_ttc(
     let mut min_ttc: Option<f64> = None;
     let mut ttc_id: Option<String> = None;
     let mut ttc_kind = "none".to_owned();
+    let mut ttc_closing: Option<f64> = None;
+    let ego_speed = ego_speed_sq.sqrt();
 
-    let mut consider_ttc = |cand: Option<f64>, id: &str, kind: &str| {
+    let mut consider_ttc = |cand: Option<f64>, id: &str, kind: &str, closing: f64| {
         if let Some(t) = cand
             && min_ttc.is_none_or(|cur| t < cur)
         {
             min_ttc = Some(t);
             ttc_id = Some(id.to_owned());
             ttc_kind = kind.to_owned();
+            ttc_closing = Some(closing);
         }
     };
 
@@ -346,7 +365,7 @@ pub fn compute_analytical_ttc(
             nearest_kind = obs.kind.clone();
         }
         if clear <= 0.0 {
-            consider_ttc(Some(0.0), &obs.id, &obs.kind);
+            consider_ttc(Some(0.0), &obs.id, &obs.kind, ego_speed);
             continue;
         }
         if ego_speed_sq <= 1e-18 {
@@ -381,7 +400,7 @@ pub fn compute_analytical_ttc(
             let dp = [ego_pos_xy[0] - corner[0], ego_pos_xy[1] - corner[1]];
             take_min(ray_vs_disc_t_entry(dp, ego_vel_xy, r));
         }
-        consider_ttc(obs_ttc, &obs.id, &obs.kind);
+        consider_ttc(obs_ttc, &obs.id, &obs.kind, ego_speed);
     }
 
     for peer in peers {
@@ -409,7 +428,7 @@ pub fn compute_analytical_ttc(
             nearest_kind = peer.kind.clone();
         }
         let ttc = ray_vs_disc_t_entry(dp, dv, combined);
-        consider_ttc(ttc, &peer.id, &peer.kind);
+        consider_ttc(ttc, &peer.id, &peer.kind, dv[0].hypot(dv[1]));
     }
 
     ClosestHazardHit {
@@ -419,6 +438,7 @@ pub fn compute_analytical_ttc(
         nearest_kind,
         ttc_hazard_id: ttc_id,
         ttc_hazard_kind: ttc_kind,
+        ttc_closing_mps: ttc_closing,
     }
 }
 
@@ -432,6 +452,8 @@ pub struct TrajectorySampleWorld {
     pub omega_body_rps: [f64; 3],
     pub clearance_m: f64,
     pub ttc_s: Option<f64>,
+    /// Closing speed on the TTC hazard [m/s], for the spec's near miss; `None` when unknown.
+    pub ttc_closing_mps: Option<f64>,
     pub nearest_hazard_id: Option<String>,
     pub nearest_hazard_kind: String,
 }
@@ -455,8 +477,13 @@ pub struct FutureSe2StepLabel {
     pub unicycle_valid: bool,
     pub clearance_m: f64,
     pub ttc_s: Option<f64>,
+    pub ttc_closing_mps: Option<f64>,
+    /// Geometric collision (clearance <= 0), exported as `geometric_collision`.
     pub collision: bool,
+    /// Geometric near miss, exported as `geometric_near_miss`.
     pub near_miss: bool,
+    /// The shared spec's near miss (TTC under 0.5 s, closing at 0.15 m/s or faster).
+    pub spec_near_miss: bool,
 }
 
 /// Maneuver classification & exact unicycle-head representation mismatch over the 6.4 s horizon.
@@ -480,9 +507,12 @@ pub struct ManeuverTaxonomy {
 pub struct SafetyHorizonLabels {
     pub min_clearance_m: f64,
     pub min_ttc_s: Option<f64>,
+    /// Geometric (exported with the `geometric_` prefix, like the two fields after it).
     pub collision_occurred: bool,
     pub time_to_first_collision_s: Option<f64>,
     pub near_miss_occurred: bool,
+    /// A spec near miss within the horizon and no geometric collision.
+    pub spec_near_miss_occurred: bool,
     pub nearest_hazard_id: Option<String>,
     pub nearest_hazard_kind: String,
 }
@@ -498,6 +528,11 @@ pub struct RoboticsTrainingWindow {
     pub anchor_time_s: f64,
     /// Ground-truth proprioceptive speed at `anchor_time_s` (for `speed_source="sensor"`).
     pub sensor_speed_mps: f64,
+    /// BADAS's speed input: |dxy| / dt over the last sample before the anchor (`None` at the first sample).
+    pub v0_mps: Option<f64>,
+    /// The shared label specification these labels follow, and its digest.
+    pub label_spec_id: String,
+    pub label_spec_b3: String,
     /// `(20, 7)` anchor ego-frame history `[x, y, z, roll, pitch, sin_dyaw, cos_dyaw]` for `BADAS3Model.forward(past_pose=...)`.
     pub past_pose_20x7: Vec<[f64; 7]>,
     /// `(64,)` future robotics-native SE(2) + safety labels at `dt = 0.1 s`.
@@ -671,6 +706,7 @@ pub fn build_robotics_training_window(
     let mut collision_occurred = false;
     let mut first_collision_t: Option<f64> = None;
     let mut near_miss_occurred = false;
+    let mut spec_near_miss_seen = false;
     let mut nearest_id: Option<String> = None;
     let mut nearest_kind = "none".to_owned();
 
@@ -708,9 +744,9 @@ pub fn build_robotics_training_window(
         }
 
         let v_planar = vx.hypot(vy);
-        let turn_in_place = v_planar < 0.08 && omega.abs() > 0.20;
-        let lateral_strafe = vy.abs() > 0.08 && vy.abs() > 0.35 * vx.abs();
-        let reverse = vx < -0.05;
+        let turn_in_place = v_planar < TURN_IN_PLACE_SPEED_BELOW_MPS && omega.abs() > TURN_IN_PLACE_RATE_ABOVE_RPS;
+        let lateral_strafe = vy.abs() > LATERAL_VY_ABOVE_MPS && vy.abs() > LATERAL_VY_OVER_VX_ABOVE * vx.abs();
+        let reverse = vx < REVERSE_VX_BELOW_MPS;
         has_turn_in_place |= turn_in_place;
         has_lateral_strafe |= lateral_strafe;
         has_reverse |= reverse;
@@ -741,6 +777,8 @@ pub fn build_robotics_training_window(
 
         let collision = s.clearance_m <= 0.0;
         let near_miss = sample_is_near_miss(s.clearance_m, s.ttc_s);
+        let spec_near_miss = spec::is_near_miss(s.ttc_s, s.ttc_closing_mps);
+        spec_near_miss_seen |= spec_near_miss;
 
         if s.clearance_m < min_clearance {
             min_clearance = s.clearance_m;
@@ -775,16 +813,22 @@ pub fn build_robotics_training_window(
             unicycle_valid,
             clearance_m: s.clearance_m,
             ttc_s: s.ttc_s,
+            ttc_closing_mps: s.ttc_closing_mps,
             collision,
             near_miss,
+            spec_near_miss,
         });
     }
 
     let unicycle_representable = !has_turn_in_place
         && !has_lateral_strafe
         && !has_reverse
-        && max_uni_pos_err <= 0.15
-        && max_uni_yaw_err <= 0.25;
+        && max_uni_pos_err <= PROJECTION_MAX_POSITION_ERROR_M
+        && max_uni_yaw_err <= PROJECTION_MAX_HEADING_ERROR_RAD;
+    let v0_mps = anchor_idx.checked_sub(1).map(|i| {
+        let before = &trajectory[i];
+        (anchor.pos_m[0] - before.pos_m[0]).hypot(anchor.pos_m[1] - before.pos_m[1]) / dt_s
+    });
 
     let mut sorted_hazards = active_hazards;
     sorted_hazards.sort();
@@ -798,6 +842,9 @@ pub fn build_robotics_training_window(
         rig,
         anchor_time_s: anchor.t_s,
         sensor_speed_mps,
+        v0_mps,
+        label_spec_id: spec::LABEL_SPEC_ID.to_owned(),
+        label_spec_b3: spec::LABEL_SPEC_B3.to_owned(),
         past_pose_20x7,
         future_se2,
         maneuver_taxonomy: ManeuverTaxonomy {
@@ -816,6 +863,7 @@ pub fn build_robotics_training_window(
             collision_occurred,
             time_to_first_collision_s: first_collision_t,
             near_miss_occurred,
+            spec_near_miss_occurred: spec_near_miss_seen && !collision_occurred,
             nearest_hazard_id: nearest_id,
             nearest_hazard_kind: nearest_kind,
         },
@@ -876,12 +924,17 @@ impl RoboticsTrainingWindow {
                         for step in &self.future_se2 {
                             a.push_object(|so| {
                                 so.f64_shortest("clearance_m", clean_zero(step.clearance_m))?;
-                                so.bool("collision", step.collision)?;
                                 so.f64_shortest("cos_dyaw", clean_zero(step.cos_dyaw))?;
-                                so.bool("near_miss", step.near_miss)?;
+                                so.bool("geometric_collision", step.collision)?;
+                                so.bool("geometric_near_miss", step.near_miss)?;
                                 so.f64_shortest("omega_z_rps", clean_zero(step.omega_z_rps))?;
                                 so.f64_shortest("sin_dyaw", clean_zero(step.sin_dyaw))?;
+                                so.bool("spec_near_miss", step.spec_near_miss)?;
                                 so.f64_shortest("t_rel_s", clean_zero(step.t_rel_s))?;
+                                match step.ttc_closing_mps {
+                                    Some(v) if v.is_finite() => so.f64_shortest("ttc_closing_mps", clean_zero(v))?,
+                                    _ => so.null("ttc_closing_mps")?,
+                                }
                                 match step.ttc_s {
                                     Some(t) if t.is_finite() => {
                                         so.f64_shortest("ttc_s", clean_zero(t))?;
@@ -906,6 +959,8 @@ impl RoboticsTrainingWindow {
                         }
                         Ok(())
                     })?;
+                    o.str("label_spec_b3", &self.label_spec_b3)?;
+                    o.str("label_spec_id", &self.label_spec_id)?;
                     o.object("maneuver_taxonomy", |mo| {
                         mo.bool(
                             "has_lateral_strafe",
@@ -974,7 +1029,14 @@ impl RoboticsTrainingWindow {
                         Ok(())
                     })?;
                     o.object("safety_horizon", |so| {
-                        so.bool("collision_occurred", self.safety_horizon.collision_occurred)?;
+                        so.bool("geometric_collision_occurred", self.safety_horizon.collision_occurred)?;
+                        so.bool("geometric_near_miss_occurred", self.safety_horizon.near_miss_occurred)?;
+                        match self.safety_horizon.time_to_first_collision_s {
+                            Some(t) if t.is_finite() => {
+                                so.f64_shortest("geometric_time_to_first_collision_s", clean_zero(t))?;
+                            }
+                            _ => so.null("geometric_time_to_first_collision_s")?,
+                        }
                         so.f64_shortest(
                             "min_clearance_m",
                             clean_zero(self.safety_horizon.min_clearance_m),
@@ -985,7 +1047,6 @@ impl RoboticsTrainingWindow {
                             }
                             _ => so.null("min_ttc_s")?,
                         }
-                        so.bool("near_miss_occurred", self.safety_horizon.near_miss_occurred)?;
                         match &self.safety_horizon.nearest_hazard_id {
                             Some(id) => so.str("nearest_hazard_id", id)?,
                             None => so.null("nearest_hazard_id")?,
@@ -994,16 +1055,15 @@ impl RoboticsTrainingWindow {
                             "nearest_hazard_kind",
                             &self.safety_horizon.nearest_hazard_kind,
                         )?;
-                        match self.safety_horizon.time_to_first_collision_s {
-                            Some(t) if t.is_finite() => {
-                                so.f64_shortest("time_to_first_collision_s", clean_zero(t))?;
-                            }
-                            _ => so.null("time_to_first_collision_s")?,
-                        }
+                        so.bool("spec_near_miss_occurred", self.safety_horizon.spec_near_miss_occurred)?;
                         Ok(())
                     })?;
                     o.str("schema", &self.schema)?;
                     o.f64_shortest("sensor_speed_mps", clean_zero(self.sensor_speed_mps))?;
+                    match self.v0_mps {
+                        Some(v) if v.is_finite() => o.f64_shortest("v0_mps", clean_zero(v))?,
+                        _ => o.null("v0_mps")?,
+                    }
                     Ok(())
                 })
             })
@@ -1125,6 +1185,7 @@ pub fn generate_counterfactual_hazard_pair(
                 omega_body_rps: ego.angular_vel_rps,
                 clearance_m: hit.clearance_m,
                 ttc_s: hit.ttc_s,
+                ttc_closing_mps: hit.ttc_closing_mps,
                 nearest_hazard_id: hit.ttc_hazard_id.or(hit.nearest_id),
                 nearest_hazard_kind: if hit.ttc_s.is_some() {
                     hit.ttc_hazard_kind
@@ -1198,6 +1259,7 @@ mod tests {
                 omega_body_rps: [0.0; 3],
                 clearance_m: if i == 29 { -0.01 } else { 1.0 },
                 ttc_s: None,
+                ttc_closing_mps: None,
                 nearest_hazard_id: None,
                 nearest_hazard_kind: "none".to_owned(),
             })
@@ -1252,6 +1314,7 @@ mod tests {
             omega_body_rps: [0.0, 0.0, vel_omega[2]],
             clearance_m,
             ttc_s,
+            ttc_closing_mps: ttc_s.map(|_| vel_omega[0].hypot(vel_omega[1])),
             nearest_hazard_id: Some("obs-1".to_owned()),
             nearest_hazard_kind: "static_fixture".to_owned(),
         }
@@ -1314,10 +1377,11 @@ mod tests {
             assert_eq!(window.safety_horizon.collision_occurred, collisions > 0);
             assert_eq!(window.safety_horizon.near_miss_occurred, near_misses > 0);
             let export = window.canonical_json().expect("canonical training window");
-            assert_eq!(export.matches("\"collision\":true").count(), collisions);
-            assert_eq!(export.matches("\"near_miss\":true").count(), near_misses);
-            assert!(export.contains(&format!("\"collision_occurred\":{}", collisions > 0)));
-            assert!(export.contains(&format!("\"near_miss_occurred\":{}", near_misses > 0)));
+            assert_eq!(export.matches("\"geometric_collision\":true").count(), collisions);
+            assert_eq!(export.matches("\"geometric_near_miss\":true").count(), near_misses);
+            assert!(export.contains(&format!("\"geometric_collision_occurred\":{}", collisions > 0)));
+            assert!(export.contains(&format!("\"geometric_near_miss_occurred\":{}", near_misses > 0)));
+            assert!(!export.contains("\"collision\":") && !export.contains("\"near_miss\":"));
         }
     }
 
@@ -1626,5 +1690,79 @@ mod tests {
         );
         assert!(pair.clearance_delta_m < 0.0);
         assert_ne!(pair.clean.digest_b3, pair.hazard.digest_b3);
+    }
+
+    #[test]
+    fn windows_carry_the_label_spec_and_both_near_miss_labels() {
+        let rig =
+            CameraRigExtrinsics::default_rigs_for_archetype("cart", RobotArchetype::DiffDriveCart)
+                [0]
+            .clone();
+        // Moving ahead at 0.4 m/s. Steps alternate: TTC 0.4 s closing 0.4 m/s (both near misses), TTC 1.2 s (geometric
+        // only), and TTC 0.4 s at 0.1 m/s closing (geometric only: docking for the spec).
+        let trajectory = (0..=BADAS_FUTURE_HORIZON_STEPS + 1)
+            .map(|i| {
+                let t = i as f64 * BADAS_TRAJECTORY_DT_S;
+                let (ttc, closing) = match i % 3 {
+                    0 => (Some(0.4), Some(0.4)),
+                    1 => (Some(1.2), Some(0.4)),
+                    _ => (Some(0.4), Some(0.1)),
+                };
+                TrajectorySampleWorld {
+                    ttc_closing_mps: closing,
+                    ..sample_world(t, [0.4 * t, 0.0, 0.0], 0.0, [0.4, 0.0, 0.0], 0.5, ttc)
+                }
+            })
+            .collect::<Vec<_>>();
+        let window = build_robotics_training_window(
+            "spec",
+            "pair",
+            "standalone",
+            rig,
+            &trajectory,
+            1,
+            BADAS_TRAJECTORY_DT_S,
+            vec![],
+        )
+        .expect("window");
+        for (k, step) in window.future_se2.iter().enumerate() {
+            let i = k + 2;
+            assert!(step.near_miss, "every step is a geometric near miss (TTC < 1.5 s)");
+            assert_eq!(step.spec_near_miss, i % 3 == 0, "step {k}");
+        }
+        assert!(window.safety_horizon.spec_near_miss_occurred && window.safety_horizon.near_miss_occurred);
+        assert!((window.v0_mps.expect("a sample before the anchor") - 0.4).abs() < 1e-12);
+        assert_eq!(window.schema, "frob.wm.robotics-dataset/2");
+        let export = window.canonical_json().expect("canonical");
+        assert!(export.contains(&format!("\"label_spec_id\":\"{}\"", spec::LABEL_SPEC_ID)));
+        assert!(export.contains(&format!("\"label_spec_b3\":\"{}\"", spec::LABEL_SPEC_B3)));
+        assert_eq!(export.matches("\"spec_near_miss\":true").count(), 21); // samples 3, 6, ..., 63
+        assert!(export.contains("\"spec_near_miss_occurred\":true") && export.contains("\"v0_mps\":0.4"));
+        let first = build_robotics_training_window(
+            "spec", "pair", "standalone", window.rig.clone(), &trajectory, 0, BADAS_TRAJECTORY_DT_S, vec![],
+        )
+        .expect("window at the first sample");
+        assert_eq!(first.v0_mps, None);
+        assert!(first.canonical_json().expect("canonical").contains("\"v0_mps\":null"));
+    }
+
+    #[test]
+    fn ttc_hits_carry_the_closing_speed() {
+        let wall = Aabb2d { id: "wall".to_owned(), kind: "static_fixture".to_owned(), min_xy: [2.0, -1.0], max_xy: [3.0, 1.0] };
+        let hit = compute_analytical_ttc([0.0, 0.0], [0.5, 0.0], 0.25, std::slice::from_ref(&wall), &[]);
+        assert!((hit.ttc_s.expect("ahead") - 3.5).abs() < 1e-12);
+        assert_eq!(hit.ttc_hazard_id.as_deref(), Some("wall"));
+        assert!((hit.ttc_closing_mps.expect("closing") - 0.5).abs() < 1e-12, "a fixture closes at the ego speed");
+        let peer = MovingDisc2d {
+            id: "peer".to_owned(),
+            kind: "peer_robot".to_owned(),
+            pos_xy: [1.0, 0.0],
+            vel_xy: [-0.2, 0.0],
+            radius_m: 0.2,
+        };
+        let hit = compute_analytical_ttc([0.0, 0.0], [0.3, 0.0], 0.25, &[], std::slice::from_ref(&peer));
+        assert_eq!(hit.ttc_hazard_id.as_deref(), Some("peer"));
+        assert!((hit.ttc_closing_mps.expect("closing") - 0.5).abs() < 1e-12, "a peer closes at the relative speed");
+        assert_eq!(compute_analytical_ttc([0.0, 0.0], [0.0, 0.3], 0.25, &[wall], &[]).ttc_closing_mps, None);
     }
 }

@@ -53,7 +53,11 @@ const idleInput = {
 };
 
 let g1Loaded = false;
-async function setupDressingAssay(options: { withCrew: boolean; obstructCombiShelf?: boolean }) {
+async function setupDressingAssay(options: {
+  withCrew: boolean;
+  obstructCombiShelf?: boolean;
+  extraStaticAabbs?: Array<{ id: string; min_m: [number, number, number]; max_m: [number, number, number] }>;
+}) {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   if (!g1Loaded) {
     await MeshoptDecoder.ready;
@@ -70,7 +74,12 @@ async function setupDressingAssay(options: { withCrew: boolean; obstructCombiShe
   const contacts = new ServiceContacts(room, moving, rich, manifest.fixtures);
   const cadFleet = new KitchenCadFleet();
   scene.add(room, moving.rack, cadFleet.group);
-  const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+  const map = manifestFromKitchenFiles(metadata, manifest);
+  if (options.extraStaticAabbs?.length) {
+    map.static_aabbs.push(...options.extraStaticAabbs);
+    map.service_static_aabbs?.push(...options.extraStaticAabbs);
+  }
+  const controller = new CommissaryFleetController(map, "service");
   const props = await MealProps.load(stations, id => glb(`meal/${id}.glb`));
   const cell = new MealWorkcell({ scene, controller, cadFleet, contacts, manifest }, stations, staff, lab, props);
   const b = new KitchenMealService(stations, lab, "hybrid", "soup-and-broccoli", "storage");
@@ -529,5 +538,214 @@ for (const hz of [30, 32]) {
     expect(doorHits).toBe(0);
     expect(reachedDock).toBe(true);
     cell.dispose();
+  }, 180_000);
+
+  test(`Optimus boxed behind the open 110-deg freezer door leaf holds without obstructed waypoints and replans once clear at ${hz} Hz`, async () => {
+    // Case 1: Single-worker room (blocks.length === 0). A parked rack seals the east gap between
+    // walkin-cooler-14x16 (y<=4.77) and the open 110-deg freezer leaf (y>=5.81), boxing Optimus
+    // inside [4.27..5.15, 4.77..5.81]. Once the leaf opens, both pathClearOfWalkInDoors and
+    // routeAroundCrew must hold cleanly without issuing any waypoint through the leaf, then replan
+    // and walk out as soon as the freezer door closes.
+    const single = await setupDressingAssay({
+      withCrew: false,
+      extraStaticAabbs: [{ id: "parked-freezer-pocket-rack", min_m: [5.15, 4.77, 0], max_m: [5.85, 5.85, 1.9] }],
+    });
+    try {
+      const { b, cell, controller, props, contacts, id } = single;
+      b.completed.delete("broccoli-stock");
+      b.side.completed.delete("broccoli-stock");
+      b.lots["broccoli-stock"].at = "freezer";
+      b.lots["broccoli-stock"].holder = null as string | null;
+      b.assignments.clear();
+      const r = controller.robots.find(x => x.id === id)!;
+      const dog = controller.robots.find(x => x.id === "quad-arm-01")!;
+      r.pose.t = [4.72, 5.28, 0];
+      r.yaw_rad = Math.PI / 2;
+      r.pose.q = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
+      dog.pose.t = [15.0, 17.0, 0];
+      const waiting = (cell as unknown as { waiting: Map<string, [number, number]> }).waiting;
+      waiting.set(id, [4.72, 5.28]);
+      // Mirror the static rack in the contact world as a real rigid obstacle.
+      contacts.world.addFixture("parked-freezer-pocket-rack", [{
+        shape: { kind: "box", c: [5.50, 5.31, 0.95], half: [0.35, 0.54, 0.95] },
+      }]);
+      // Open the freezer cam door to 110 deg while Optimus stands still in the pocket.
+      b.assignments.set("quad-arm-01", { worker: "quad-arm-01", id: "broccoli-stock", station: "freezer", phase: "collect", progress: 0 });
+      props.update(b);
+      const dt = 1 / hz;
+      let packet = controller.snapshot();
+      for (let tick = 0; tick < hz * 4 && (contacts.applianceDoors().freezer ?? 0) < 1.8; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+      }
+      expect(contacts.applianceDoors().freezer).toBeGreaterThan(1.8);
+
+      // Now leave Optimus as the sole worker in the room (blocks.length === 0) and dispatch it to the freezer.
+      controller.robots.splice(0, controller.robots.length, r);
+      b.assignments.clear();
+      b.assignments.set(id, { worker: id, id: "broccoli-stock", station: "freezer", phase: "collect", progress: 0 });
+      (cell as unknown as { routes: Map<string, string> }).routes.clear();
+      packet = controller.snapshot();
+      let doorHits = 0, heldWhileOpen = false;
+      for (let tick = 0; tick < hz * 3; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+        const res = contacts.last?.agents.get(id);
+        if (res && res.fraction < 0.02 &&
+          res.contacts.some(c =>
+            (c.a.agent ?? c.a.fixture) === "fx_walkin_freezer_10x14_cam_door" ||
+            (c.b.agent ?? c.b.fixture) === "fx_walkin_freezer_10x14_cam_door")) {
+          doorHits++;
+        }
+        if ((contacts.applianceDoors().freezer ?? 0) > 1.8 && r.goal_waypoint === "Hold for open walk-in door") {
+          heldWhileOpen = true;
+        }
+      }
+      expect(contacts.applianceDoors().freezer).toBeGreaterThan(1.8);
+      expect(doorHits).toBe(0);
+      expect(heldWhileOpen, `wp=${r.goal_waypoint} pos=${JSON.stringify(r.pose.t.slice(0,2))} path=${JSON.stringify(r.active_path)} route=${(cell as unknown as { routes: Map<string, string> }).routes.get(id)}`).toBe(true);
+      expect(r.goal_waypoint).toBe("Hold for open walk-in door");
+      expect(Math.hypot(r.pose.t[0] - 4.72, r.pose.t[1] - 5.28)).toBeLessThan(0.06);
+
+      // Reassign Optimus to a non-freezer job so the freezer door closes; once clear it must replan and exit north.
+      b.assignments.set(id, { worker: id, id: "board", station: "board", phase: "collect", progress: 0 });
+      let replanned = false;
+      for (let tick = 0; tick < hz * 8; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+        if ((contacts.applianceDoors().freezer ?? 0) <= 0.1 && r.goal_waypoint !== "Hold for open walk-in door" && r.pose.t[1] > 5.85) {
+          replanned = true;
+          break;
+        }
+      }
+      expect(replanned).toBe(true);
+    } finally {
+      single.cell.dispose();
+    }
+
+    // Case 2: Multi-worker room where g1 physically seals the east gap beside the open 110-deg leaf;
+    // Optimus holds cleanly while boxed in, then replans and walks out around the leaf once g1 walks clear.
+    const multi = await setupDressingAssay({ withCrew: false });
+    try {
+      const { b, cell, controller, props, contacts, id } = multi;
+      b.completed.delete("broccoli-stock");
+      b.side.completed.delete("broccoli-stock");
+      b.lots["broccoli-stock"].at = "freezer";
+      b.lots["broccoli-stock"].holder = null as string | null;
+      b.assignments.clear();
+      const r = controller.robots.find(x => x.id === id)!;
+      const g1 = controller.robots.find(x => x.id === "g1-01")!;
+      const dog = controller.robots.find(x => x.id === "quad-arm-01")!;
+      r.pose.t = [4.75, 5.25, 0];
+      r.yaw_rad = 0;
+      r.pose.q = [0, 0, 0, 1];
+      g1.pose.t = [5.80, 5.25, 0];
+      g1.yaw_rad = 0;
+      g1.pose.q = [0, 0, 0, 1];
+      dog.pose.t = [15.0, 17.0, 0];
+      const waiting = (cell as unknown as { waiting: Map<string, [number, number]> }).waiting;
+      waiting.set(id, [4.75, 5.25]);
+      waiting.set("g1-01", [5.80, 5.25]);
+      // Open the freezer door to 110 deg while Optimus waits in the pocket, then dispatch Optimus to board.
+      b.assignments.set("quad-arm-01", { worker: "quad-arm-01", id: "broccoli-stock", station: "freezer", phase: "collect", progress: 0 });
+      props.update(b);
+      const dt = 1 / hz;
+      let packet = controller.snapshot();
+      for (let tick = 0; tick < hz * 4 && (contacts.applianceDoors().freezer ?? 0) < 1.8; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+      }
+      expect(contacts.applianceDoors().freezer).toBeGreaterThan(1.8);
+      b.assignments.set(id, { worker: id, id: "board", station: "board", phase: "collect", progress: 0 });
+      (cell as unknown as { routes: Map<string, string> }).routes.clear();
+      let doorHits = 0, heldWhileBoxed = false;
+      for (let tick = 0; tick < hz * 3; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+        const res = contacts.last?.agents.get(id);
+        if (res && res.fraction < 0.02 &&
+          res.contacts.some(c =>
+            (c.a.agent ?? c.a.fixture) === "fx_walkin_freezer_10x14_cam_door" ||
+            (c.b.agent ?? c.b.fixture) === "fx_walkin_freezer_10x14_cam_door")) {
+          doorHits++;
+        }
+        if ((contacts.applianceDoors().freezer ?? 0) > 1.8 && r.goal_waypoint === "Hold for open walk-in door") {
+          heldWhileBoxed = true;
+        }
+      }
+      expect(contacts.applianceDoors().freezer).toBeGreaterThan(1.8);
+      expect(doorHits).toBe(0);
+      expect(heldWhileBoxed).toBe(true);
+      expect(r.goal_waypoint).toBe("Hold for open walk-in door");
+
+      // Walk g1 east out of the gap; Optimus must replan around the still-open 110-deg leaf and exit east.
+      waiting.set("g1-01", [9.0, 5.30]);
+      (cell as unknown as { routes: Map<string, string> }).routes.delete("g1-01");
+      let resumed = false;
+      for (let tick = 0; tick < hz * 12; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+        const res = contacts.last?.agents.get(id);
+        if (res && res.fraction < 0.02 &&
+          res.contacts.some(c =>
+            (c.a.agent ?? c.a.fixture) === "fx_walkin_freezer_10x14_cam_door" ||
+            (c.b.agent ?? c.b.fixture) === "fx_walkin_freezer_10x14_cam_door")) {
+          doorHits++;
+        }
+        if (r.goal_waypoint !== "Hold for open walk-in door" && r.pose.t[0] > 5.35) {
+          resumed = true;
+          break;
+        }
+      }
+      const diag2 = `wp=${r.goal_waypoint} pos=${JSON.stringify(r.pose.t.slice(0,2))} g1=${JSON.stringify(g1.pose.t.slice(0,2))} path=${JSON.stringify(r.active_path)} hits=${doorHits}`;
+      expect(doorHits, diag2).toBe(0);
+      expect(resumed, diag2).toBe(true);
+    } finally {
+      multi.cell.dispose();
+    }
+  }, 180_000);
+
+  test(`Optimus hands off broccoli-stock after hip-finger self-contact and clears the freezer for quad-arm-01 at ${hz} Hz`, async () => {
+    const { b, cell, controller, props, id } = await setupDressingAssay({ withCrew: false });
+    try {
+      b.completed.delete("broccoli-stock");
+      b.side.completed.delete("broccoli-stock");
+      b.lots["broccoli-stock"].at = "freezer";
+      b.lots["broccoli-stock"].holder = null as string | null;
+      b.assignments.clear();
+      const r = controller.robots.find(x => x.id === id)!;
+      const dog = controller.robots.find(x => x.id === "quad-arm-01")!;
+      r.pose.t = [6.22, 3.75, 0];
+      r.yaw_rad = -1.888;
+      r.pose.q = [0, 0, Math.sin(-0.944), Math.cos(-0.944)];
+      dog.pose.t = [6.79, 0.66, 0];
+      dog.yaw_rad = 3.103;
+      dog.pose.q = [0, 0, Math.sin(1.5515), Math.cos(1.5515)];
+      b.assignments.set(id, { worker: id, id: "broccoli-stock", station: "freezer", phase: "collect", progress: 0 });
+      props.update(b);
+      const dt = 1 / hz;
+      let packet = controller.snapshot();
+      let reassigned = false;
+      for (let tick = 0; tick < hz * 35; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+        if (b.assignments.get("quad-arm-01")?.id === "broccoli-stock" && r.pose.t[0] > 5.8) {
+          reassigned = true;
+          break;
+        }
+      }
+      expect(b.pickupHandoffs.some(h => h.job === "broccoli-stock" && h.worker === id && h.fixture.includes("left.hip.pitch"))).toBe(true);
+      expect((cell as unknown as { releasing: Map<string, unknown> }).releasing.has(id)).toBe(false);
+      expect(reassigned).toBe(true);
+    } finally {
+      cell.dispose();
+    }
   }, 180_000);
 }

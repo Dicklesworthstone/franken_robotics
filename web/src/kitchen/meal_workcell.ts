@@ -1,4 +1,4 @@
-import { Box3, Object3D, Quaternion, Vector3 } from "three";
+import { Box3, Matrix4, Object3D, Quaternion, Vector3 } from "three";
 import {
   CARRY_CHEST_CLEARANCE_M,
   CHEST_CARRY_RIGHT_M,
@@ -118,6 +118,8 @@ const walkInLeaves = {
   freezer: "fx_walkin_freezer_10x14_cam_door",
 } as const;
 const walkIns = ["cooler", "freezer"] as const;
+const armLinkPattern = /shoulder|upper[._]arm|elbow|forearm|wrist|hand|finger|index|middle|ring|pinky|thumb|gripper|jaw/i;
+const isArmLink = (link?: string) => Boolean(link && armLinkPattern.test(link));
 interface SinkStance { height: number; stableS: number; recenter?: boolean }
 function observeSinkStance(previous: SinkStance | undefined, height: number, dt: number): SinkStance {
   const stableS = previous && Math.abs(height - previous.height) <= .005 * dt ? previous.stableS + dt : 0;
@@ -299,6 +301,7 @@ export class MealWorkcell {
       rackPassage?: [FloorPoint, FloorPoint];
       clearOfStation?: boolean;
       blockedByOwnArm?: boolean;
+      armBodyClear?: { origin: Vector3; normal: Vector3; deadlineS: number };
       unopposedPad?: boolean;
       clearFinger?: Vector3;
       leftTarget?: Vector3;
@@ -770,39 +773,114 @@ export class MealWorkcell {
     const corner: FloorPoint = [entry[0] + across * s, entry[1] - across * c];
     if (this.walkMap.clear(from, corner) && this.walkMap.clear(corner, entry)) return corner;
   }
+  private walkInLeafBoxes = new Map<string, Box3>();
+  private walkInLeafLocalBox(id: string, leaf: Object3D): Box3 | undefined {
+    const cached = this.walkInLeafBoxes.get(id);
+    if (cached) return cached;
+    leaf.updateWorldMatrix(true, true);
+    const inv = leaf.matrixWorld.clone().invert();
+    const local = new Box3();
+    const rel = new Matrix4();
+    leaf.traverse((node: Object3D & { isMesh?: boolean; geometry?: { boundingBox: Box3 | null; computeBoundingBox(): void } }) => {
+      if (!node.isMesh || !node.geometry) return;
+      if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
+      if (!node.geometry.boundingBox) return;
+      rel.multiplyMatrices(inv, node.matrixWorld);
+      local.union(node.geometry.boundingBox.clone().applyMatrix4(rel));
+    });
+    if (local.isEmpty()) return;
+    this.walkInLeafBoxes.set(id, local);
+    return local;
+  }
   private openWalkInDoors(): KitchenAabb[] {
     const out: KitchenAabb[] = [];
     const doors = this.contacts.applianceDoors();
+    const corner = new Vector3();
     for (const key of walkIns) {
       const id = walkInLeaves[key];
       if ((doors[key] ?? 0) <= 0.1) continue;
       const leaf = this.options.scene.getObjectByName(id);
       if (!leaf) continue;
-      const box = new Box3().setFromObject(leaf, true);
-      if (!box.isEmpty()) {
-        out.push({ id, min_m: [box.min.x, -box.max.z, box.min.y], max_m: [box.max.x, -box.min.z, box.max.y] });
+      const local = this.walkInLeafLocalBox(id, leaf);
+      if (!local) {
+        const box = new Box3().setFromObject(leaf, true);
+        if (!box.isEmpty()) {
+          out.push({ id, min_m: [box.min.x, -box.max.z, box.min.y], max_m: [box.max.x, -box.min.z, box.max.y] });
+        }
+        continue;
+      }
+      // Slice the angled 110-deg slab along its length so its world AABB stays tight to the
+      // physical panel without projecting phantom air into the adjacent doorway.
+      leaf.updateWorldMatrix(true, false);
+      const sx = local.max.x - local.min.x, sz = local.max.z - local.min.z;
+      const sliceX = sx >= sz;
+      const slices = 6;
+      for (let i = 0; i < slices; i++) {
+        const t0 = i / slices, t1 = (i + 1) / slices;
+        const x0 = sliceX ? local.min.x + sx * t0 : local.min.x;
+        const x1 = sliceX ? local.min.x + sx * t1 : local.max.x;
+        const z0 = sliceX ? local.min.z : local.min.z + sz * t0;
+        const z1 = sliceX ? local.max.z : local.min.z + sz * t1;
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        for (const lx of [x0, x1]) for (const ly of [local.min.y, local.max.y]) for (const lz of [z0, z1]) {
+          corner.set(lx, ly, lz).applyMatrix4(leaf.matrixWorld);
+          if (corner.x < minX) minX = corner.x;
+          if (corner.x > maxX) maxX = corner.x;
+          if (corner.y < minY) minY = corner.y;
+          if (corner.y > maxY) maxY = corner.y;
+          if (corner.z < minZ) minZ = corner.z;
+          if (corner.z > maxZ) maxZ = corner.z;
+        }
+        out.push({ id, min_m: [minX, -maxZ, minY], max_m: [maxX, -minZ, maxY] });
       }
     }
     return out;
+  }
+  private routeClearOfDoors(from: FloorPoint, route: FloorPoint[], doorCheck: KitchenWalkMap) {
+    let cursor = from;
+    return route.every(next => {
+      const clear = doorCheck.clear(cursor, next);
+      cursor = next;
+      return clear;
+    });
+  }
+  private holdBlockedRoute(worker: MealWorker) {
+    if (this.routes.get(worker.id) === "hold/walkin-door") return;
+    this.routes.set(worker.id, "hold/walkin-door");
+    this.ready.delete(worker.id);
+    if (worker.role === "cook") {
+      const cook = this.people.find(p => p.staff_id === worker.id);
+      if (cook) {
+        this.crew.dispatch({
+          staff_id: worker.id,
+          seq: ++this.commandSeq,
+          goal: { x: cook.root.x, y: cook.root.y, yaw: cook.root.yaw },
+          walk_facing_rad: cook.root.yaw,
+          activity: cook.carried ? "carry" : "walk",
+          carry_hand: cook.carried ? "right" : undefined,
+          keep_grip: Boolean(cook.carried),
+        });
+      }
+      return;
+    }
+    const robot = this.options.controller.robots.find(r => r.id === worker.id);
+    this.options.controller.setTaskPath(worker.id, [[worker.position[0], worker.position[1], 0]],
+      "Hold for open walk-in door", { yaw: robot?.yaw_rad ?? 0, toleranceM: 0.035, faceDockOnApproach: true });
   }
   private pathClearOfWalkInDoors(from: FloorPoint, to: FloorPoint, worker: MealWorker): FloorPoint[] {
     const route = this.path(from, to, worker);
     const openDoors = this.openWalkInDoors();
     if (!route.length || !openDoors.length) return route;
     const { room_width_m: width, room_depth_m: depth, static_aabbs } = this.options.controller.map;
-    const doorCheck = new KitchenWalkMap(width, depth, openDoors, 0.32, 1.85);
-    let cursor = from;
-    const hitsDoor = route.some(next => {
-      const blocked = !doorCheck.clear(cursor, next);
-      cursor = next;
-      return blocked;
-    });
-    if (!hitsDoor) return route;
+    const doorRadius = worker.role === "cook" ? 0.22 : 0.32;
+    const doorCheck = new KitchenWalkMap(width, depth, openDoors, doorRadius, 1.85);
+    if (this.routeClearOfDoors(from, route, doorCheck)) return route;
     const obstacles = [...static_aabbs, ...(this.loadedAisles.get(worker.id)?.cookware ?? []), ...openDoors];
-    const narrow = new KitchenWalkMap(width, depth, obstacles, 0.30, 1.85);
+    const narrow = new KitchenWalkMap(width, depth, obstacles, worker.role === "cook" ? 0.22 : 0.30, 1.85);
     const wide = new KitchenWalkMap(width, depth, obstacles, worker.role === "arm-dog" ? 0.62 : 0.50, 1.85);
-    const around = this.aislePath(from, to, narrow, wide, true, true);
-    return around.length ? around : route;
+    // Return empty when boxed in so the caller holds/replans rather than repeating an obstructed waypoint.
+    return this.aislePath(from, to, narrow, wide, true, true);
   }
   /** Dispatch knows the shared crew poses and parking spaces. Leave other bodies room to finish their steps. */
   private routeAroundCrew(worker: MealWorker, route: FloorPoint[], detourToGoal = false) {
@@ -826,7 +904,8 @@ export class MealWorkcell {
       const { min_m: [x0, y0], max_m: [x1, y1] } = staffFootprint(cook);
       add(cook.staff_id, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 + 0.1, (y1 - y0) / 2 + 0.1);
     }
-    if (!blocks.length || !route.length) return route;
+    const openDoors = this.openWalkInDoors();
+    if ((!blocks.length && !openDoors.length) || !route.length) return route;
     // The narrow fixture apron still uses the measured contact shapes. Reserve extra swing
     // space around peers so a boot or trailing shank clears before the bases pass.
     const margin = worker.role === "arm-dog" ? 0.50 : COOK_SWING_CLEARANCE_M;
@@ -837,13 +916,13 @@ export class MealWorkcell {
       }
     }
     const { room_width_m: width, room_depth_m: depth, static_aabbs } = this.options.controller.map;
-    const openDoors = this.openWalkInDoors();
-    const peers = new KitchenWalkMap(width, depth, blocks, 0.30, 1.85);
-    const doorCheck = openDoors.length ? new KitchenWalkMap(width, depth, openDoors, 0.32, 1.85) : undefined;
+    const peers = blocks.length ? new KitchenWalkMap(width, depth, blocks, 0.30, 1.85) : undefined;
+    const doorRadius = worker.role === "cook" ? 0.22 : 0.32;
+    const doorCheck = openDoors.length ? new KitchenWalkMap(width, depth, openDoors, doorRadius, 1.85) : undefined;
     let start = worker.position;
     if (
       route.every((next) => {
-        const clear = peers.clear(start, next) && (!doorCheck || doorCheck.clear(start, next));
+        const clear = (!peers || peers.clear(start, next)) && (!doorCheck || doorCheck.clear(start, next));
         start = next;
         return clear;
       })
@@ -858,7 +937,7 @@ export class MealWorkcell {
       : 0.50;
     // The fallback fits narrow fixture aprons. A cook still takes full strides
     // around the room perimeter while detouring past a colleague.
-    const aisles = new KitchenWalkMap(width, depth, obstacles, .30, 1.85, false,
+    const aisles = new KitchenWalkMap(width, depth, obstacles, worker.role === "cook" && openDoors.length ? .22 : .30, 1.85, false,
       worker.role === "cook" ? stride : 0);
     const loadedRadius = this.loadedAisles.get(worker.id)?.radius;
     const wide = new KitchenWalkMap(
@@ -874,7 +953,9 @@ export class MealWorkcell {
     // docking apron for the whole detour. The donor fingertips extend
     // beyond the 30 cm apron during an ordinary walking turn.
     const tallWalker = stride === .66;
+    const doorWalker = openDoors.length > 0 && worker.role !== "cook" && !tallWalker && !loadedRadius;
     let cookDetour: KitchenWalkMap | undefined;
+    let doorDetour: KitchenWalkMap | undefined;
     let loadedMaps: KitchenWalkMap[] | undefined;
     start = worker.position;
     const result: FloorPoint[] = [];
@@ -884,11 +965,15 @@ export class MealWorkcell {
     // not stops. After a peer forces a detour, returning to a superseded cell can
     // turn the full pan back into the packing shelf in a straight, narrow aisle.
     const stops = detourToGoal ? [route[route.length - 1]!] :
-      route.filter((next, i) => i === route.length - 1 || peers.clear(next, next));
+      route.filter((next, i) => i === route.length - 1 || !peers || peers.clear(next, next));
     for (const next of stops) {
       if (wide.clear(start, next)) result.push(next);
       else {
-        let detour = this.aislePath(start, next, aisles, wide, true, !tallWalker && !loadedRadius);
+        let detour = this.aislePath(start, next, aisles, wide, true, !tallWalker && !loadedRadius && !doorWalker);
+        if (!detour.length && doorWalker) {
+          doorDetour ??= new KitchenWalkMap(width, depth, obstacles, .42, 1.85, true);
+          detour = this.aislePath(start, next, aisles, doorDetour, true);
+        }
         if (!detour.length && loadedRadius) {
           for (let i = 0, r = Math.max(stride, loadedRadius) - 0.06; r > 0.52; i++, r -= 0.06) {
             const map = (loadedMaps ??= [])[i] ??= new KitchenWalkMap(width, depth, obstacles, r, 1.85);
@@ -901,7 +986,15 @@ export class MealWorkcell {
           cookDetour ??= new KitchenWalkMap(width, depth, obstacles, .50, 1.85, true);
           detour = this.aislePath(start, next, aisles, cookDetour, true);
         }
-        if (!detour.length) return route;
+        if (!detour.length) {
+          if (doorCheck && !this.routeClearOfDoors(worker.position, route, doorCheck)) {
+            if (peers && !peers.clear(next, next)) {
+              return this.pathClearOfWalkInDoors(worker.position, route[route.length - 1]!, worker);
+            }
+            return [];
+          }
+          return route;
+        }
         result.push(...detour);
       }
       start = next;
@@ -1517,6 +1610,13 @@ export class MealWorkcell {
       const world = this.contacts.world;
       if (!world.committedPose(release.object) ||
         world.gapsBetween({agent: worker.id}, {agent: release.object}, openWidth).length) return true;
+      if (release.armBodyClear) {
+        const cleared = this.at.clone().sub(release.armBodyClear.origin).dot(release.armBodyClear.normal);
+        const last = this.contacts.last?.agents.get(worker.id);
+        const touchingBody = Boolean(last && last.fraction < 0.95 && last.contacts.some(c =>
+          c.a.agent === worker.id && c.b.agent === worker.id && isArmLink(c.a.link) !== isArmLink(c.b.link)));
+        if ((cleared < 0.05 || touchingBody) && this.batch!.elapsedS < release.armBodyClear.deadlineS) return true;
+      }
     } else if (unheldClear) {
       // Every solid already clears the unheld vessel; step straight back out of the bay.
     } else if (paddle) {
@@ -1933,7 +2033,12 @@ export class MealWorkcell {
       const stand: FloorPoint = [cook.root.x - back * Math.cos(cook.root.yaw), cook.root.y - back * Math.sin(cook.root.yaw)];
       if (this.walkMap.clear(worker.position, stand)) stage.ladleStance = stand;
     }
-    const routeKey = [taskKey, placing || loadMotion?.placingOnPass ? "place" : "route", stage.step].join("/") + (trafficApron ? "/apron" : "");
+    const openDoorState = walkIns.map(k => {
+      const angle = this.contacts.applianceDoors()[k] ?? 0;
+      return angle > 1.0 ? 2 : angle > 0.1 ? 1 : 0;
+    }).join("");
+    const routeKey = [taskKey, placing || loadMotion?.placingOnPass ? "place" : "route", stage.step].join("/") +
+      (trafficApron ? "/apron" : "") + (openDoorState !== "00" ? "/doors:" + openDoorState : "");
     const key = routeKey + "/" + (this.traffic?.revision(worker.id) ?? 0) + (stage.ladleStance ? "/ladle-clear" : "");
     // Keep the accepted intermediate foot target until the cook has reached it.
     if (this.routes.get(worker.id) === key + "/side-step" && priorDock &&
@@ -2308,12 +2413,20 @@ export class MealWorkcell {
       if (robot) turnPoint = robotDockApron(entry, point, yaw, ARCHETYPE_CATALOG[robot.archetype_id]!, this.walkMap);
       if (cold && !turnPoint && this.walkMap.clear(entry, point)) coldEntry = entry;
       if (!inColdDoorway && !turnPoint && this.walkMap.clear(entry, point)) {
+        const openDoors = cold ? this.openWalkInDoors() : [];
+        const doorCheck = openDoors.length
+          ? new KitchenWalkMap(ctrl.map.room_width_m, ctrl.map.room_depth_m, openDoors, worker.role === "cook" ? 0.22 : 0.32, 1.85)
+          : undefined;
         const align = coldStation && this.walkInCorner(coldStation, worker.position, entry, yaw);
-        const toEntry = align
+        const toEntry = align && (!doorCheck || this.routeClearOfDoors(worker.position, [align, entry], doorCheck))
           ? [align, entry]
           : cold ? this.pathClearOfWalkInDoors(worker.position, entry, worker)
           : this.path(worker.position, entry, worker);
         if (toEntry.length) route = [...toEntry, point];
+        else if (cold) {
+          this.holdBlockedRoute(worker);
+          return;
+        }
       }
     }
     const trafficVia = decision?.toGoal ? decision.via : [];
@@ -2362,8 +2475,13 @@ export class MealWorkcell {
       const [cx, cy] = parkRoute.corner;
       const onNorthLane = Math.abs(worker.position[0] - cx) < .08 && worker.position[1] > cy + .08;
       route = onNorthLane ? [point] : [parkRoute.corner, point];
-    } else if (toLadle) route = this.routeAroundCrew(worker, toLadle);
-    else if (alignPan && this.staffAprons.get(worker.id)?.aligned && yaw !== undefined) {
+    } else if (toLadle) {
+      route = this.routeAroundCrew(worker, toLadle);
+      if (!route.length) {
+        this.holdBlockedRoute(worker);
+        return;
+      }
+    } else if (alignPan && this.staffAprons.get(worker.id)?.aligned && yaw !== undefined) {
       const entry = combiPanEntry(point, yaw);
       const dx = worker.position[0] - entry[0], dy = worker.position[1] - entry[1];
       // Square the full GN pan to the open rail before advancing past the control fascia.
@@ -2378,6 +2496,10 @@ export class MealWorkcell {
       if (!approach.length) return;
       const via = decision?.toGoal || this.loadedAisles.has(worker.id) ? approach
         : this.routeAroundCrew({ ...worker, position: from }, approach);
+      if (!via.length) {
+        this.holdBlockedRoute(worker);
+        return;
+      }
       route = [...trafficVia, ...via, point];
     } else if (departure) {
       if (!departure.length) return;
@@ -2403,17 +2525,29 @@ export class MealWorkcell {
           : Infinity;
         const detourInColdDoorway = detourBehind > 0 && detourAcross < 0.25 &&
           this.walkMap.clear(detourEnd, point);
+        const openDoors = coldEntry && !detourInColdDoorway ? this.openWalkInDoors() : [];
+        const doorCheck = openDoors.length
+          ? new KitchenWalkMap(ctrl.map.room_width_m, ctrl.map.room_depth_m, openDoors, worker.role === "cook" ? 0.22 : 0.32, 1.85)
+          : undefined;
         const detourAlign = coldStation && coldEntry && !detourInColdDoorway && yaw !== undefined
           ? this.walkInCorner(coldStation, detourEnd, coldEntry, yaw) : undefined;
         const approachCold = coldEntry && !detourInColdDoorway
-          ? (detourAlign
+          ? (detourAlign && (!doorCheck || this.routeClearOfDoors(detourEnd, [detourAlign, coldEntry], doorCheck))
             ? [detourAlign, coldEntry]
             : this.pathClearOfWalkInDoors(detourEnd, coldEntry, worker))
           : undefined;
+        if (coldEntry && !detourInColdDoorway && !approachCold?.length) {
+          this.holdBlockedRoute(worker);
+          return;
+        }
         route = approachCold?.length ? [...trafficVia, ...approachCold, point] : [...trafficVia, point];
       }
       else if (traffic?.state !== "go" || !this.loadedAisles.has(worker.id)) {
         route = this.routeAroundCrew(worker, route);
+        if (!route.length) {
+          this.holdBlockedRoute(worker);
+          return;
+        }
       }
     }
     this.routes.set(worker.id, sideStep ? dispatchKey + "/side-step" : dispatchKey);
@@ -2775,9 +2909,17 @@ export class MealWorkcell {
       const [nx, ny, nz] = contact.normal;
       const normal = new Vector3(nx, nz, -ny);
       const offset = new Vector3(-0.12 * Math.cos(pose.yaw), 0.025, 0.12 * Math.sin(pose.yaw));
-      // Fixture normals point off the external surface. A self-contact normal is
-      // internal to this robot; the empty hand should back away from the shelf.
-      if (contact.b.fixture) offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
+      // Fixture normals point off the external surface. When an arm link contacts a
+      // leg/hip/torso link, separate the hand outward from the body before walking back.
+      let armBodyClear: { origin: Vector3; normal: Vector3; deadlineS: number } | undefined;
+      if (contact.b.fixture) {
+        offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
+      } else if (isArmLink(contact.a.link) !== isArmLink(contact.b.link)) {
+        const armNormal = isArmLink(contact.a.link) ? normal.clone() : normal.clone().negate();
+        offset.addScaledVector(armNormal, Math.max(0, 0.12 - offset.dot(armNormal)));
+        offset.y = Math.max(offset.y, 0.08);
+        armBodyClear = { origin: this.at.clone(), normal: armNormal, deadlineS: batch.elapsedS + 1.0 };
+      }
       const station = this.stations[a.station];
       const fixtureBox = this.options.controller.map.static_aabbs.find(box => box.id === station.fixture);
       const operator = {halfX: COOK_SWING_CLEARANCE_M, halfY: COOK_SWING_CLEARANCE_M};
@@ -2801,6 +2943,7 @@ export class MealWorkcell {
         object: cargo,
         unheld: true,
         blockedByOwnArm: Boolean(selfStop),
+        armBodyClear,
         unopposedPad,
         waistPitch: this.options.cadFleet.saveWorkGrip(id)?.waistPitch,
         clearOfStation: clearOfPickupStation(this.contacts.world, resolved, station, fixtureBox,
@@ -3033,7 +3176,23 @@ export class MealWorkcell {
           releasing.job === "produce" && releasing.station === "sink" && !steppingFromSink ||
           r.archetype_id === "optimus" && releasing.object === "pasta-pan" ||
           r.archetype_id === "optimus" && releasing.object === "side-dressing" && releasing.station === "combi" ||
-          r.archetype_id === "optimus" && releasing.job === "board" && releasing.station === "board")) continue;
+          r.archetype_id === "optimus" && releasing.job === "board" && releasing.station === "board")) {
+        const move = (releasing.blockedByOwnArm || releasing.unheld) ? this.contacts.last?.agents.get(r.id) : undefined;
+        const bodyHit = move && move.fraction < 0.05
+          ? move.contacts.find(c => c.a.agent === r.id && c.b.agent === r.id && isArmLink(c.a.link) !== isArmLink(c.b.link))
+          : undefined;
+        if (move && bodyHit && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+          const [nx, ny, nz] = bodyHit.normal;
+          const out = new Vector3(nx, nz, -ny);
+          if (!isArmLink(bodyHit.a.link)) out.negate();
+          const selfContacts = move.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
+          const shift = out.multiplyScalar(0.06);
+          shift.y += 0.025;
+          cad.setWorkTarget(r.id, this.at.clone().add(shift), 0.048, this.stepSeconds,
+            releasing.waistPitch, { precision: "carry", selfContacts });
+        }
+        continue;
+      }
       const release = releasing?.retreatLocal && vis
         ? vis.container.localToWorld(releasing.retreatLocal.clone())
         : releasing?.target;
@@ -3094,6 +3253,12 @@ export class MealWorkcell {
         const opening = releasing?.object === "produce" && releasing.clearFinger && !sinkRelease ? 0.036 :
           leavingPaddle || (releasing?.unheld && !releasing.unopposedPad) ? 0.048 : releasing?.job === "lemon-wash" && releasing.clearFinger
           ? r.archetype_id === "optimus" ? raisedBailDiameterM : .024 : .055;
+        if (releasing?.blockedByOwnArm && releasing.armBodyClear && !releasing.exit) {
+          const selfContacts = this.contacts.last?.agents.get(r.id)?.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
+          cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds,
+            releasing.waistPitch, { precision: "carry", selfContacts });
+          continue;
+        }
         if ((releasing?.blockedByOwnArm || releasing?.unopposedPad) &&
             this.contacts.world.gapsBetween({agent:r.id}, {agent:releasing.object}, opening).length) {
           if (releasing.unopposedPad) {

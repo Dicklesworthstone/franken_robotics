@@ -26,6 +26,8 @@ import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
 import { DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder } from "./kitchen/shift_record";
 import type { FloorBox, FloorDisc } from "./kitchen/safety_labels";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
+import { bodyModels, committedBody, floorBoxes } from "./kitchen/posed_clearance";
+import { appendFileSync } from "node:fs";
 import { factorValue, labourMultiples, parseFactorFile, parsePins, resolveFactors, scaleRobotSpeedCaps, startJitter } from "./kitchen/shift_factors";
 import { setScenarioWalkSpeed } from "./kitchen/kitchen_staff";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -63,6 +65,9 @@ const { values } = parseArgs({
     factors: { type: "string" },
     seed: { type: "string" },
     at: { type: "string", multiple: true },
+    // Write each robot's clearance and time to contact as its catalog disc and as its posed solids, at every camera
+    // frame (8 Hz), to this JSONL file (`kitchen/posed_clearance.ts`, frob-kitchen-safety-capsule-clearance-gate-7n1w2).
+    "body-models": { type: "string" },
   },
 });
 const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interval = Number(values.interval);
@@ -396,6 +401,24 @@ function recordTick(tick: number) {
     if (a) recorder.tallyAcceptance(r.id, a.fraction, outsideScalers(r.id, a.fraction, a.contacts, outside));
   }
 }
+let bodyModelFrame = -1;
+/** Both body models of every robot at each camera frame instant of the meal clock. */
+function logBodyModels(tick: number) {
+  const frame = Math.floor(batch.elapsedS / FRAME_PERIOD_S + 1e-9);
+  if (frame === bodyModelFrame) return;
+  bodyModelFrame = frame;
+  const resolution = contacts.last, room = controller.map;
+  const people = cell.acceptedStaff.map((f) => ({ id: f.staff_id, x: f.root.x, y: f.root.y, r: STAFF_DISC_M, vx: 0, vy: 0 }));
+  const lines: string[] = [];
+  for (const r of packet.robots) {
+    const spec = ARCHETYPE_CATALOG[r.archetype_id]!, carried = Object.keys(resolution?.agents.get(r.id)?.carried ?? {});
+    const boxes = floorBoxes(packet.obstacles_active, room, spec.height_m, packet.moving_fixtures !== undefined);
+    lines.push(JSON.stringify({ scenario: "service", physics: values.physics, menu: values.menu, mode: values.mode, tick,
+      t: batch.elapsedS, frame, id: r.id, archetype: r.archetype_id, job: batch.assignments.get(r.id)?.id ?? null,
+      carried, ...bodyModels(r, packet.robots, boxes, people, committedBody(contacts.world, r.id, carried)) }));
+  }
+  appendFileSync(values["body-models"]!, lines.join("\n") + "\n");
+}
 function shiftRecord() {
   return { physics: values.physics, readDelayTicks: readDelay, ticks: ticksRun, digest: digest!.hex(), stall,
     safety: safety.report(), world: recorder?.report() };
@@ -533,6 +556,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   packet = controller.step(dt, input);
   cell.afterStep(packet);
   if (digest) recordTick(tick);
+  if (values["body-models"]) logBodyModels(tick);
   for (const f of cell.acceptedStaff) {
     let rec = staffBalance.get(f.staff_id);
     if (!rec) {

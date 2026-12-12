@@ -871,6 +871,50 @@ for (const capture of [
   rig.dispose();
 });
 
+// Mixed shift, factor seed 6, ticks 21967 to 21972: Optimus turns out of the aisle with empty hands at 0.72 m/s while its
+// path adds a 0.13 m/s sidestep. Both end poses clear by centimetres; the motion between them does not.
+const aisleTurn = {
+  approach: {x: 12.39510003173, y: 12.99672964635, z: -0.0005580534765759, yaw: -3.026779252934, roll: 0.01460912747314, pitch: -0.005971680410561, time: 163.100183205,
+    angles: {
+      "left.hip.yaw": 0.1477801541924, "left.hip.roll": 0.05297057310955, "left.hip.pitch": 0.2577034232158,
+      "left.knee": -0.510824457355, "left.ankle.pitch": 0.2511730913109, "left.ankle.roll": -0.05383060710556,
+      "right.hip.yaw": 0.7933276280363, "right.hip.roll": 0.08311597855822, "right.hip.pitch": 0.3216885559601,
+      "right.knee": -0.9248596086734, "right.ankle.pitch": 0.5103263754846, "right.ankle.roll": -0.01410541599861}},
+  next: {x: 12.36656617, y: 12.99833798, z: -0.0005927176744, yaw: -3.057826638, roll: 0.01593546265, pitch: -0.007409474483, time: 163.1894953},
+  held: {x: 12.39313414715, y: 12.99684047045, z: -0.0005604405405004, yaw: -3.028921655228, roll: 0.01470048765065, pitch: -0.006071106790115, time: 163.106341612,
+    angles: {
+      "left.hip.yaw": 0.1477801541924, "left.hip.roll": 0.05303553258814, "left.hip.pitch": 0.2539892396215,
+      "left.knee": -0.5124334531525, "left.ankle.pitch": 0.2564962707028, "left.ankle.roll": -0.05389556658414,
+      "right.hip.yaw": 0.7933276280363, "right.hip.roll": 0.08031852707824, "right.hip.pitch": 0.3232991231064,
+      "right.knee": -0.9243124619174, "right.ankle.pitch": 0.5016889690449, "right.ankle.roll": -0.01441846142554}},
+};
+for (const [when, side] of [["as it comes up to the other knee", "approach"], ["from the knee contact it stopped at", "held"]] as const) {
+  test(`the empty Optimus swings its knee past the supporting one ${when} in the aisle turn`, () => {
+    const rig = humanoidRig("optimus"), dt = 1 / 30, spec = ARCHETYPE_CATALOG.optimus!;
+    const previous: LegSample = {...aisleTurn[side], blend:1, brace:0};
+    // From rest the controller asks for a slow start along the same turn.
+    const yaw = previous.yaw - .25 * dt;
+    const next: LegSample = side === "approach" ? {...aisleTurn.next, blend:1, brace:0} : {...previous,
+      x:previous.x + dt * .1 * Math.cos(yaw), y:previous.y + dt * .1 * Math.sin(yaw), yaw:previous.yaw - .5 * dt,
+      time:previous.time + dt * gaitGroundRate(spec, .1, -.5) / spec.nominal_speed_mps};
+    const before = rig.pose(previous, 1), angles = driveStance("optimus", previous, next, dt, false);
+    const after = rig.pose({...next, angles}, 2);
+    expect(rig.sweep(before, after).fraction).toBe(1);
+    expect(after.gap("left.knee",0,"right.knee",0)).toBeGreaterThan(.0015);
+    expect(after.soles.left.nearFloor).toBe(true);
+    expect(after.soles.right.floorGapM).toBeGreaterThan(.02);
+    const swing = "right.hip.pitch", moved = angles[swing]! - previous.angles![swing]!;
+    expect(Math.abs(moved)).toBeLessThanOrEqual(6 * dt + 1e-9);
+    // The untrimmed pitch ends just as clear and still strikes the other knee on the way.
+    const through = rig.pose({...next, angles:{...angles, [swing]:previous.angles![swing]! + (side === "approach" ? 6 * dt : .1)}}, 3);
+    expect(through.gap("left.knee",0,"right.knee",0)).toBeGreaterThan(.02);
+    const refused = rig.sweep(before, through);
+    expect(refused.fraction).toBeLessThan(.05);
+    expect(refused.contacts.some(c => [c.a, c.b].every(hit => hit.link?.endsWith(".knee")))).toBe(true);
+    rig.dispose();
+  });
+}
+
 test("the Optimus knee bearings clear each other through left and right aisle turns", () => {
   const spec = ARCHETYPE_CATALOG.optimus!, gap = optimusKneeGap();
   const approaches = [

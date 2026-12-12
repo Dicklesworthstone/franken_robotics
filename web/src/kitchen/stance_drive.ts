@@ -5,7 +5,7 @@ import {G1_GAIT, g1Legs, solve6} from "../figures/g1";
 import {OPTIMUS_GAIT, OPTIMUS_LATERAL_STANCE_M} from "../figures/optimus";
 import {meshesReady, solid} from "../figures/three-kit";
 import {SOLE_FLOOR_MARGIN_M} from "./sole_contact";
-import {bodyLinkShapes, rigidLinkClearance, solidGap, type RigidPose, type SolidShape} from "./spatial_contacts";
+import {bodyLinkShapes, interpolatePose, quatAngle, rigidLinkClearance, solidGap, transformPoint, type LinkMotion, type RigidPose, type SolidShape} from "./spatial_contacts";
 import {drivePaws, nominalPawAngles, quadStanceRig, type LegContactRelief} from "./quad_stance";
 export type {LegContactRelief} from "./quad_stance";
 
@@ -372,6 +372,59 @@ function reach(chain: Leg, pelvis: Frame, goal: Frame, old: number[], seed: numb
   return q;
 }
 
+/** The fitted kitchen's running clearance [m]. */
+const RUNNING_CLEARANCE_M = .0015;
+
+/** A ball around a link's solid, in the link's frame, and the farthest the ball reaches from the link's origin. */
+function solidBall(s: SolidShape) {
+  const ball = (c: readonly number[], r: number) => ({c: [c[0]!, c[1]!, c[2]!] as [number, number, number], r, reach: Math.hypot(...c) + r});
+  switch (s.kind) {
+    case "sphere": return ball(s.c, s.r);
+    case "capsule": return ball(s.a.map((v, i) => (v + s.b[i]!) / 2), Math.hypot(...s.a.map((v, i) => v - s.b[i]!)) / 2 + s.r);
+    case "box": return ball(s.c, Math.hypot(...s.half) + (s.r ?? 0));
+    case "cylinder": return ball(s.c, Math.hypot(s.halfHeight, Math.max(s.rTop, s.rBottom)));
+    case "ellipsoid": return ball(s.c, Math.max(...s.half));
+    case "hull": {
+      const c = [0, 1, 2].map(i => s.points.reduce((sum, v) => sum + v[i]!, 0) / s.points.length);
+      return ball(c, Math.max(...s.points.map(v => Math.hypot(...v.map((x, i) => x - c[i]!)))) + (s.r ?? 0));
+    }
+  }
+}
+
+/** Do two links keep the running clearance throughout a step, each moving as the scene sweeps it? Solids already closer
+ * than that may only part. The gap cannot close faster than the links' relative travel plus the arc of each one's turn at
+ * the solid's reach, so each stride covers as much of the step as the present gap allows. */
+function sweptClearance(a: readonly SolidShape[], b: readonly SolidShape[]) {
+  const balls = (shapes: readonly SolidShape[]) => shapes.map(shape => ({shape, ...solidBall(shape)}));
+  const first = balls(a), second = balls(b);
+  return (mine: LinkMotion, other: LinkMotion): boolean => {
+    const slide = Math.hypot(...[0, 1, 2].map(i =>
+      mine.to.p[i]! - mine.from.p[i]! - other.to.p[i]! + other.from.p[i]!));
+    const turnA = quatAngle(mine.from.q, mine.to.q), turnB = quatAngle(other.from.q, other.to.q);
+    const there = second.map(y => transformPoint(other.from, y.c));
+    for (const x of first) {
+      const here = transformPoint(mine.from, x.c);
+      for (const [n, y] of second.entries()) {
+        const travel = slide + turnA * x.reach + turnB * y.reach, at = there[n]!;
+        // Balls this far apart cannot meet within the step.
+        if (Math.hypot(here[0] - at[0], here[1] - at[1], here[2] - at[2]) - x.r - y.r - travel > RUNNING_CLEARANCE_M) continue;
+        const gapAt = (t: number) => solidGap(x.shape, interpolatePose(mine, t), y.shape, interpolatePose(other, t)).gap;
+        let t = 0, gap = gapAt(0);
+        for (let stride = 0; t < 1 && gap - RUNNING_CLEARANCE_M <= travel * (1 - t); stride++) {
+          // Solids that slide along each other all step long do not count as clear.
+          if (stride === 400) return false;
+          // Inside the clearance, look again after a quarter of the gap.
+          t = Math.min(1, t + Math.max(gap - RUNNING_CLEARANCE_M, gap / 4, 1e-5) / travel);
+          const next = gapAt(t);
+          if (next < RUNNING_CLEARANCE_M && next < gap - 1e-7) return false;
+          gap = next;
+        }
+      }
+    }
+    return true;
+  };
+}
+
 function kneeHousings(chains: Leg[]) {
   const legs = chains.map(leg => {
     const knee = leg.findIndex(j => j.link.name.endsWith(".knee"));
@@ -379,12 +432,15 @@ function kneeHousings(chains: Leg[]) {
       shapes: bodyLinkShapes(leg[knee]!.link)};
   });
   // Use the fitted kitchen's 1.5 mm running clearance on every solid of the hinge and shin.
-  return {legs, clear: rigidLinkClearance(legs[0]!.shapes, legs[1]!.shapes, .0015)};
+  return {legs, clear: rigidLinkClearance(legs[0]!.shapes, legs[1]!.shapes, RUNNING_CLEARANCE_M),
+    swept: sweptClearance(legs[0]!.shapes, legs[1]!.shapes)};
 }
 type KneeHousings = ReturnType<typeof kneeHousings>;
 
 /** A swing knee can run into the supporting shin while the yawed pelvis passes over the stance foot.
- * Trim the swing hip's pitch within its actual motor travel and leave the load-bearing leg commanded as before. */
+ * Trim the swing hip's pitch within its actual motor travel and leave the load-bearing leg commanded as before.
+ * The motion from the accepted pose to the next one counts as well as its end: in a fast turn the swing knee can start
+ * on one clear side of the supporting knee and end on the other, and the scene refuses the step that passes through it. */
 function clearSwingKnee(knees: KneeHousings, soles: SoleSurface[][], gait: Step, previous: LegSample, next: LegSample,
   from: Frame, to: Frame, dt: number, motors: Record<string, number>) {
   const u = next.time / gait.period, leftPhase = u - Math.floor(u), rightPhase = (u + .5) % 1;
@@ -402,15 +458,24 @@ function clearSwingKnee(knees: KneeHousings, soles: SoleSurface[][], gait: Step,
     const moving = pose(forward(swing.chain, pelvisFrame, target, frame()));
     return side === 0 ? knees.clear(moving, stancePose) : knees.clear(stancePose, moving);
   };
+  const swingFrom = pose(forward(swing.chain, from, angles(swing.chain, previous), frame()));
+  const stood = {from: pose(forward(stance.chain, from, angles(stance.chain, previous), frame())),
+    to: pose(forward(stance.chain, to, stance.chain.map(j => motors[j.link.name]!), frame()))};
+  const touching = !(side === 0 ? knees.clear(swingFrom, stood.from) : knees.clear(stood.from, swingFrom));
+  const passes = (angle: number) => {
+    target[index] = angle;
+    const swung = {from: swingFrom, to: pose(forward(swing.chain, to, target, frame()))};
+    return side === 0 ? knees.swept(swung, stood) : knees.swept(stood, swung);
+  };
   const desired = target[index]!;
-  if (kneeClear(desired)) return;
+  if (kneeClear(desired) && passes(desired)) return;
   // A scheduled swing still belongs to the floor until its actual heel and toe have lifted.
   const shoe = soles[side]!, ankle = frame();
   const before = forward(swing.leg, from, angles(swing.leg, previous), ankle);
   if (shoeSupport(shoe, before, previous, up, -1).y <= 0) return;
   const legTarget = swing.leg.map(j => motors[j.link.name]!);
   const safe = (angle: number) => {
-    if (!kneeClear(angle)) return false;
+    if (!kneeClear(angle) || !passes(angle)) return false;
     legTarget[index] = angle;
     return shoeSupport(shoe, forward(swing.leg, to, legTarget, ankle), next, up, -1).y >= 0;
   };
@@ -420,7 +485,9 @@ function clearSwingKnee(knees: KneeHousings, soles: SoleSurface[][], gait: Step,
   for (const limit of alternatives) {
     if (!safe(limit)) continue;
     let open = limit, closed = desired;
-    for (let i = 0; i < 9; i++) {
+    // Knees that touch already part as fast as the hip can. The nearest pitch that still parts them would leave along the
+    // contact, where rounding decides whether the scene takes the step.
+    for (let i = touching ? 9 : 0; i < 9; i++) {
       const mid = (open + closed) / 2;
       if (safe(mid)) open = mid;
       else closed = mid;

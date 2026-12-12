@@ -806,4 +806,73 @@ for (const hz of [30, 32]) {
       cell.dispose();
     }
   }, 180_000);
+
+  test(`Optimus clears a standing P95 cook south of the holding cabinet after combi dressing placement at ${hz} Hz`, async () => {
+    const { b, cell, controller, props, contacts, id } = await setupDressingAssay({ withCrew: true });
+    try {
+      const rOpt = controller.robots.find(r => r.id === id)!;
+      rOpt.pose.t = [2.28055, 18.2472, 0];
+      rOpt.yaw_rad = 1.57244;
+      rOpt.pose.q = [0, 0, Math.sin(rOpt.yaw_rad / 2), Math.cos(rOpt.yaw_rad / 2)];
+      const rG1 = controller.robots.find(r => r.id === "g1-01")!;
+      rG1.pose.t = [11.6357, 7.1908, 0];
+      rG1.yaw_rad = -1.6992;
+      rG1.pose.q = [0, 0, Math.sin(rG1.yaw_rad / 2), Math.cos(rG1.yaw_rad / 2)];
+      const rDog = controller.robots.find(r => r.id === "quad-arm-01")!;
+      rDog.pose.t = [7.0008, 0.7644, 0];
+      rDog.yaw_rad = -2.7811;
+      rDog.pose.q = [0, 0, Math.sin(rDog.yaw_rad / 2), Math.cos(rDog.yaw_rad / 2)];
+      const priv = cell as unknown as {
+        crew: Record<string, unknown> & { frames: () => unknown[] };
+        people: unknown[];
+        waiting: Map<string, [number, number]>;
+        releasing: Map<string, { exit?: [number, number]; clearOfStation?: boolean }>;
+      };
+      for (const value of Object.values(priv.crew)) {
+        if (value instanceof Map && value.has("chef-line")) {
+          const cl = value.get("chef-line") as { root?: { x: number; y: number; yaw: number }; pose?: { x: number; y: number; yaw: number } };
+          const clRoot = cl.root ?? cl.pose;
+          if (clRoot) { clRoot.x = 12.48155; clRoot.y = 9.55202; clRoot.yaw = 1.64782; }
+          const cp = value.get("chef-prep") as { root?: { x: number; y: number; yaw: number }; pose?: { x: number; y: number; yaw: number } };
+          const cpRoot = cp?.root ?? cp?.pose;
+          if (cpRoot) { cpRoot.x = 10.0219; cpRoot.y = 17.9382; cpRoot.yaw = 2.181; }
+        }
+      }
+      priv.people = priv.crew.frames();
+      priv.waiting.set("optimus-01", [13.3894, 7.3462]);
+      priv.waiting.set("chef-line", [12.48155, 9.55202]);
+      priv.waiting.set("chef-prep", [10.0219, 17.9382]);
+      priv.waiting.set("g1-01", [11.6357, 7.1908]);
+      priv.waiting.set("quad-arm-01", [7.0008, 0.7644]);
+      props.update(b);
+
+      const dt = 1 / hz;
+      let packet = controller.snapshot();
+      let maxPeerBlockedTicks = 0;
+      let peerBlockedRun = 0;
+      let released = false;
+      for (let tick = 0; tick < hz * 110; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+        if (tick % hz === 0) cell.advanceCooking();
+        if (b.completed.has("lemon-dressing")) {
+          const res = contacts.last?.agents.get(id);
+          const peerBlocked = Boolean(res && res.fraction < 0.02 && res.contacts.some(c =>
+            (c.a.agent === id && c.b.agent === "chef-line") || (c.b.agent === id && c.a.agent === "chef-line")));
+          peerBlockedRun = peerBlocked ? peerBlockedRun + 1 : 0;
+          maxPeerBlockedTicks = Math.max(maxPeerBlockedTicks, peerBlockedRun);
+          if (!priv.releasing.has(id)) released = true;
+          if (released && contacts.applianceHeat().steamOn && b.side.steamHeatJ > 0) break;
+        }
+      }
+      expect(b.completed.has("lemon-dressing")).toBe(true);
+      expect(released).toBe(true);
+      expect(maxPeerBlockedTicks).toBeLessThan(hz);
+      expect(contacts.applianceHeat().steamOn).toBe(true);
+      expect(b.side.steamHeatJ).toBeGreaterThan(0);
+    } finally {
+      cell.dispose();
+    }
+  }, 180_000);
 }

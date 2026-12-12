@@ -1446,19 +1446,69 @@ export class MealWorkcell {
     if (release.exit) {
       if (release.station === "combi" && !release.clearOfStation && worker.role !== "cook") {
         const oven = this.options.controller.map.static_aabbs.find(b => b.id === this.stations.combi.fixture);
-        const vis = this.options.cadFleet.visuals.get(worker.id);
-        if (oven && vis) {
+        const pose = this.contacts.world.committedPose(worker.id);
+        if (oven && pose) {
           const leaf = this.options.scene.getObjectByName("fx_combi_rollin_1_cavity_door");
           const swept = leaf ? new Box3().setFromObject(leaf, true) : null;
           const southEdge = Math.min(oven.min_m[1], swept && !swept.isEmpty() ? -swept.max.z : oven.min_m[1]);
-          const robotNorthY = -new Box3().setFromObject(vis.container, true).min.z;
-          if (robotNorthY <= southEdge - .10) release.clearOfStation = true;
+          const doorRadius = oven.max_m[1] - oven.min_m[1];
+          const westEdge = Math.min(oven.min_m[0] - doorRadius, swept && !swept.isEmpty() ? swept.min.x : oven.min_m[0] - doorRadius);
+          const footprint = solidsFootprint(this.contacts.world.agentSolids(worker.id)
+            .map(s => ({ shape: s.solid, pose: pose.links[s.link] ?? pose.root })));
+          if (footprint.length) {
+            const robotNorthY = Math.max(...footprint.map(([, y]) => y));
+            const robotEastX = Math.max(...footprint.map(([x]) => x));
+            if (robotNorthY <= southEdge - .10 || robotEastX <= westEdge - .10) release.clearOfStation = true;
+          }
         }
       }
       // Reach the aisle centre before the far hand can swing back toward the soup rim.
       const tolerance = release.job === "soup-pass" ? 0.03 : 0.065;
       if (Math.hypot(worker.position[0] - release.exit[0], worker.position[1] - release.exit[1]) > tolerance) {
         const stopped = this.contacts.last?.agents.get(worker.id);
+        if (worker.role !== "cook" && release.clearOfStation && stopped && stopped.fraction < .02 &&
+            this.batch!.elapsedS >= (release.cookwareCheckAt ?? 0)) {
+          const robot = this.options.controller.robots.find(r => r.id === worker.id);
+          const legGoal = robot?.active_path[robot.active_path_idx];
+          const dx = (legGoal?.[0] ?? release.exit[0]) - worker.position[0];
+          const dy = (legGoal?.[1] ?? release.exit[1]) - worker.position[1];
+          const hit = stopped.contacts.find(c => {
+            if (c.compliant || c.a.fixture || c.b.fixture) return false;
+            const selfA = c.a.agent === worker.id, selfB = c.b.agent === worker.id;
+            const peer = selfA ? c.b.agent : selfB ? c.a.agent : undefined;
+            if (!peer || peer === worker.id || this.contacts.doorIds.has(peer)) return false;
+            const sign = selfA ? 1 : -1;
+            return dx * sign * c.normal[0] + dy * sign * c.normal[1] < -this.contacts.world.skin;
+          });
+          if (hit) {
+            const retried = release.cookwareCheckAt !== undefined;
+            release.cookwareCheckAt = this.batch!.elapsedS + 0.5;
+            const sign = hit.a.agent === worker.id ? 1 : -1;
+            const nx = sign * hit.normal[0], ny = sign * hit.normal[1];
+            const nLen = Math.hypot(nx, ny);
+            let detoured = false;
+            if (!retried && nLen > 1e-6) {
+              const ux = nx / nLen, uy = ny / nLen;
+              const sideY = Math.abs(uy) > 0.25 ? Math.sign(uy) * 0.42 : 0;
+              const via: FloorPoint = sideY !== 0
+                ? [worker.position[0] + Math.max(0, ux) * 0.12, worker.position[1] + sideY]
+                : [worker.position[0] + ux * 0.35, worker.position[1] + uy * 0.35];
+              const shiftedExit: FloorPoint = sideY !== 0 ? [release.exit[0], via[1]] : release.exit;
+              if (this.walkMap.clear(worker.position, via) && this.walkMap.clear(via, shiftedExit)) {
+                release.exit = shiftedExit;
+                this.options.controller.setTaskPath(worker.id, [[via[0], via[1], 0], [shiftedExit[0], shiftedExit[1], 0]],
+                  "Clear peer on release exit", { yaw: release.yaw, toleranceM: 0.035, faceDockOnApproach: true });
+                detoured = true;
+              }
+            }
+            if (!detoured) {
+              // Already physically clear of the station; hand off to traffic separation and relax the arm.
+              this.releasing.delete(worker.id);
+              this.routes.delete(worker.id);
+              return false;
+            }
+          }
+        }
         if (worker.role === "cook" && release.object.startsWith("stove-ladle-") && stopped && stopped.fraction < .02 &&
             this.batch!.elapsedS >= (release.cookwareCheckAt ?? 0)) {
           const dx = release.exit[0] - worker.position[0], dy = release.exit[1] - worker.position[1];
@@ -1696,11 +1746,36 @@ export class MealWorkcell {
       release.object === "side-dressing" && release.station === "combi";
     const body = ARCHETYPE_CATALOG[broadsidePan ? "quad-arm" : "optimus"]!;
     const c = Math.abs(Math.cos(release.yaw)), s = Math.abs(Math.sin(release.yaw));
+    let exitHalfX = c * body.hull_half_len_m + s * body.hull_half_wid_m;
+    let exitHalfY = s * body.hull_half_len_m + c * body.hull_half_wid_m;
+    if (clearsOven && !broadsidePan) {
+      // Include the raised arm's actual committed CAD footprint when choosing the
+      // westbound exit lane so the held shoulder/elbow clears any cook standing south of the warmer.
+      const pose = this.contacts.world.committedPose(worker.id);
+      if (pose) {
+        for (const [fx, fy] of solidsFootprint(this.contacts.world.agentSolids(worker.id)
+          .map(solid => ({ shape: solid.solid, pose: pose.links[solid.link] ?? pose.root })))) {
+          exitHalfX = Math.max(exitHalfX, Math.abs(fx - worker.position[0]));
+          exitHalfY = Math.max(exitHalfY, Math.abs(fy - worker.position[1]));
+        }
+      }
+    }
+    const exitCrew = this.people.map(person => {
+      const box = staffFootprint(person);
+      if (broadsidePan) return box;
+      // Leave room for a standing cook's turning arm sweep while the humanoid crosses with its arm raised.
+      const pad = 0.22;
+      return {
+        ...box,
+        min_m: [box.min_m[0] - pad, box.min_m[1] - pad, box.min_m[2]] as Vec3,
+        max_m: [box.max_m[0] + pad, box.max_m[1] + pad, box.max_m[2]] as Vec3,
+      };
+    });
     const corridor = clearsOven && combiServiceExit(this.options.controller.map.static_aabbs, release.stance, {
-      halfX: c * body.hull_half_len_m + s * body.hull_half_wid_m,
-      halfY: s * body.hull_half_len_m + c * body.hull_half_wid_m,
+      halfX: exitHalfX,
+      halfY: exitHalfY,
       broadside: broadsidePan,
-    }, this.people.map(staffFootprint));
+    }, exitCrew);
     const bayExit: [FloorPoint, FloorPoint] | undefined =
       corridor && !broadsidePan && worker.archetype === "optimus" && release.object === "side-dressing"
         ? [[release.stance[0] - 0.14 * Math.cos(ovenYaw), corridor[0][1]], corridor[1]]
@@ -2484,7 +2559,15 @@ export class MealWorkcell {
         }
       }
     }
-    const trafficVia = decision?.toGoal ? decision.via : [];
+    let trafficVia = decision?.toGoal ? decision.via : [];
+    // When a hand stage advances mid-approach (changing routeKey without a new traffic revision),
+    // drop detour waypoints the robot already passed on its active path instead of turning back to idx 0.
+    const activeRobot = worker.role !== "cook" ? ctrl.robots.find(r => r.id === worker.id) : undefined;
+    if (activeRobot && trafficVia.length && activeRobot.active_path_idx > 0 &&
+        activeRobot.active_path.length >= trafficVia.length &&
+        trafficVia.every((wp, i) => Math.hypot(activeRobot.active_path[i]![0] - wp[0], activeRobot.active_path[i]![1] - wp[1]) < 1e-5)) {
+      trafficVia = trafficVia.slice(Math.min(trafficVia.length, activeRobot.active_path_idx));
+    }
     let passApproach: FloorPoint[] | undefined;
     if (passTurn) {
       // Turn between the two table rows before advancing toward the pass. Allow the apron
@@ -3452,7 +3535,7 @@ export class MealWorkcell {
         if (vis && prevTool && Number.isFinite(acrossErr) && separation < 0.70 && !this.options.controller.isTaskDocked(r.id)) {
           // Keep the carried caddy in the left arm's reachable envelope while locking its
           // hull centreline onto the bay's geometric centre.
-          const wantAcross = prevTool.dot(across) + Math.max(-0.08, Math.min(0.08, 2.5 * acrossErr));
+          const wantAcross = prevTool.dot(across) + Math.max(-0.08, Math.min(0.08, 0.85 * acrossErr));
           const shifted = carriedGrip.clone().addScaledVector(across, wantAcross - carriedGrip.dot(across));
           const local = vis.container.worldToLocal(shifted);
           local.z = Math.max(-0.43, Math.min(-0.20, local.z));
@@ -3558,6 +3641,23 @@ export class MealWorkcell {
               // Pulling all the way back to the mouth on each crossing repeatedly retracts the caddy.
               const clearDepth = Math.max(0, at.clone().sub(this.at).dot(normal));
               delta.addScaledVector(normal, Math.min(0, clearDepth - delta.dot(normal)));
+            }
+          }
+          if (caddyEntry) {
+            // If chassis stride sway brushes the caddy against a lateral combi bay wall,
+            // pause forward feed and shift off that measured wall normal back toward bay centre.
+            const move = this.contacts.last?.agents.get(r.id);
+            const combiFixture = "fx_" + this.stations.combi.fixture.replaceAll("-", "_");
+            const sideWall = move && move.fraction < 0.05
+              ? move.contacts.find(c => !c.compliant && c.a.agent === "side-dressing" &&
+                  c.b.fixture === combiFixture && Math.abs(c.normal[2]) < 0.5)
+              : undefined;
+            if (sideWall) {
+              const wallNormal = new Vector3(sideWall.normal[0], sideWall.normal[2], -sideWall.normal[1]).normalize();
+              if (Math.abs(wallNormal.dot(caddyEntry.across)) > 0.7) {
+                delta.addScaledVector(wallNormal, Math.max(0, 0.012 - delta.dot(wallNormal)));
+                delta.addScaledVector(caddyEntry.normal, Math.min(0, -delta.dot(caddyEntry.normal)));
+              }
             }
           }
           // Braking the loaded arm limits its swing across the shower.

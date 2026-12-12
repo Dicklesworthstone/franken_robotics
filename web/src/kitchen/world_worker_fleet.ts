@@ -87,6 +87,10 @@ export class WorldWorkerFleet implements WorldPhysics {
     return this.roster.some(r => r.id === id);
   }
 
+  retire(id: string) {
+    if (this.has(id)) this.sync(this.roster.filter(r => r.id !== id), this.boxes);
+  }
+
   figureJoints(id: string): string[] {
     return this.joints.get(id) ?? [];
   }

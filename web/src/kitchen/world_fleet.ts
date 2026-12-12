@@ -163,6 +163,8 @@ export interface WorldPhysics {
   readonly builds: number;
   readonly lastStepMs: number;
   has(id: string): boolean;
+  /** Stop publishing a removed body's readings immediately, before the next roster sync. */
+  retire(id: string): void;
   figureJoints(id: string): string[];
   sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]): void;
   command(id: string, vx: number, vy: number, wz: number): void;
@@ -320,6 +322,11 @@ export class WorldFleet implements WorldPhysics {
 
   has(id: string): boolean {
     return this.members.has(id);
+  }
+
+  retire(id: string) {
+    // The next sync must rebuild even if the same ID and model return before a tick.
+    if (this.members.delete(id)) this.key = "";
   }
 
   /** A robot's joints, by figure link name. */

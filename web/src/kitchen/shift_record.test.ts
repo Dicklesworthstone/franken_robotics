@@ -23,6 +23,7 @@ class CountingWorld implements WorldPhysics {
   steps = 0;
   present = true;
   has(id: string) { return this.present && id === "g1-01"; }
+  retire(id: string) { if (this.has(id)) this.present = false; }
   figureJoints() { return []; }
   sync() {}
   command() {}
@@ -74,6 +75,10 @@ test("a delayed world is read the given number of steps late, and delay 0 is the
   late.step(1 / 30);
   late.step(1 / 30);
   expect(late.read("g1-01")!.t[2]).toBe(3);
+  late.retire("g1-01");
+  expect(late.read("g1-01")).toBeNull();
+  world.present = true;
+  expect(late.read("g1-01")?.t[2]).toBe(5);
   expect(() => new DelayedWorldPhysics(world, 1.5)).toThrow(/whole number/);
   expect(() => new DelayedWorldPhysics(world, -1)).toThrow(/whole number/);
 });

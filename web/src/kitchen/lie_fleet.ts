@@ -1301,12 +1301,9 @@ export class CommissaryFleetController {
       // A new world (or none) starts the robots' travel afresh: kept, a world attached again later read the jump from
       // where its robots last stood as travel. So does who it holds on a place to stand.
       this.clearWorldHistory();
+      for (const robot of this.robots) this.clearWorldPose(robot);
     }
     this.worldFleet = fleet;
-    if (!fleet) for (const robot of this.robots) {
-      if (robot.joints.physics) robot.joints.physics = undefined;
-      robot.joints.world_settled = undefined;
-    }
   }
 
   get worldPhysics(): WorldPhysics | null {
@@ -1350,17 +1347,24 @@ export class CommissaryFleetController {
     }
   }
 
-  private clearWorldHistory() {
-    this.worldStill.clear();
-    this.worldTravel.clear();
-    this.worldTravelAt.clear();
-    this.worldTravelVel.clear();
-    this.worldDocking.clear();
-    this.worldFolding.clear();
-    this.worldAngles.clear();
-    this.worldPoses.clear();
-    this.worldTrail.length = 0;
-    this.worldFall = null;
+  private clearWorldPose(robot: InternalRobot) {
+    if (!robot.joints.physics) return;
+    robot.joints.physics = undefined;
+    robot.joints.world_root = undefined;
+    robot.joints.world_settled = undefined;
+    robot.joints.leg_angles_rad = undefined;
+  }
+
+  private clearWorldHistory(id?: string) {
+    for (const map of [this.worldStill, this.worldTravel, this.worldTravelAt, this.worldTravelVel,
+      this.worldDocking, this.worldFolding, this.worldAngles, this.worldPoses]) {
+      if (id === undefined) map.clear();
+      else map.delete(id);
+    }
+    if (id === undefined) {
+      this.worldTrail.length = 0;
+      this.worldFall = null;
+    } else this.worldFleet?.retire(id);
   }
 
   reset() {
@@ -1473,6 +1477,8 @@ export class CommissaryFleetController {
     }
     const bounds = rosterBounds(spec, robot.pose.t, robot.yaw_rad, Math.hypot(robot.roll_rad, robot.pitch_rad));
     if (!this.placementClear(bounds, robotId)) throw new Error(`No room for ${spec.name} at ${robotId}'s current pose`);
+    this.clearWorldHistory(robotId);
+    this.clearWorldPose(robot);
     robot.nativeBodyId = undefined;
     robot.archetype_id = spec.id;
     robot.kind = spec.id;
@@ -1554,7 +1560,7 @@ export class CommissaryFleetController {
     const idx = this.robots.findIndex((r) => r.id === robotId);
     if (idx < 0) throw new Error(`unknown robot ${robotId}`);
     this.robots.splice(idx, 1);
-    this.worldDocking.delete(robotId);
+    this.clearWorldHistory(robotId);
     this.refreshPatrolClearances();
     if (this.focal_robot === robotId) this.focal_robot = this.robots[0]!.id;
   }

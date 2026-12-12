@@ -71,6 +71,10 @@ export class DelayedWorldPhysics implements WorldPhysics {
   get builds() { return this.inner.builds; }
   get lastStepMs() { return this.inner.lastStepMs; }
   has(id: string) { return this.inner.has(id); }
+  retire(id: string) {
+    this.history.delete(id);
+    this.inner.retire(id);
+  }
   figureJoints(id: string) { return this.inner.figureJoints(id); }
   sync(robots: readonly WorldRobotSpawn[], boxes: readonly WorldBox[]) { this.inner.sync(robots, boxes); }
   command(id: string, vx: number, vy: number, wz: number) { this.inner.command(id, vx, vy, wz); }

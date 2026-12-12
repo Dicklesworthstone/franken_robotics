@@ -12,6 +12,7 @@ import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "./kitchen/safety_labels";
 import { contactKpi, worldContactStats, worldTorqueStats } from "./kitchen/world_view";
 import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
+import { DelayedWorldPhysics } from "./kitchen/shift_record";
 import { worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 
@@ -210,8 +211,15 @@ test("a worker reply in flight across a body swap can still update the unchanged
     expect(world.figureJoints(old.id)).toEqual([]);
     world.step(.032);
     await drain();
-    expect(world.read(old.id)!.station[1]).toBeCloseTo(5, 1);
+    expect(world.read(old.id)?.station[1]).toBeCloseTo(5, 1);
     expect(world.builds).toBe(3);
+    world.step(.032);
+    world.retire(old.id);
+    expect(world.has(old.id)).toBe(false);
+    expect(world.read(old.id)).toBeNull();
+    await drain();
+    expect(world.figureJoints(old.id)).toEqual([]);
+    expect(world.read(kept.id)).not.toBeNull();
   }));
 
 test("three rejected fixture ticks release worker capacity and the next valid tick advances exactly once", () =>
@@ -321,6 +329,47 @@ test("a same-generation worker reply for a removed robot cannot resurrect its re
     world.dispose();
     URL.revokeObjectURL(url);
   }
+});
+
+test("a paused body swap retires its world pose before the next camera exposure and delayed read", async () => {
+  const world = new WorldFleet(await bindings(), worldRobotModels());
+  const late = new DelayedWorldPhysics(world, 2);
+  const fleet = new CommissaryFleetController(undefined, "service");
+  const id = "optimus-01", peer = "g1-01";
+  fleet.useWorldPhysics(late);
+  try {
+    const step = () => fleet.step(1 / 30, IDLE).robots.find(r => r.id === id)!;
+    const current = () => fleet.snapshot().robots.find(r => r.id === id)!;
+    const opening = step();
+    expect(opening.joints.physics).toBe("frankensim-world");
+    expect(opening.joints.world_root).toBeDefined();
+    const other = late.read(peer);
+    expect(other).not.toBeNull();
+    fleet.setRobotArchetype(id, "optimus");
+    expect(current().joints).toEqual(opening.joints);
+    fleet.setRobotArchetype(id, "g1");
+    const waiting = current();
+    expect(waiting.joints.physics).toBeUndefined();
+    expect(waiting.joints.world_root).toBeUndefined();
+    expect(waiting.joints.world_settled).toBeUndefined();
+    expect(waiting.joints.leg_angles_rad).toBeUndefined();
+    expect(late.read(id)).toBeNull();
+    expect(world.read(id)).toBeNull();
+    expect(late.read(peer)).toBe(other);
+    const fresh = step();
+    expect(fresh.joints.physics).toBe("frankensim-world");
+    expect(fresh.joints.leg_angles_rad).toEqual(world.read(id)?.angles);
+    expect(fresh.joints.world_root?.[2]).toEqual(world.read(id)?.t[2]);
+    expect(fresh.joints.world_root?.[2]).not.toEqual(opening.joints.world_root?.[2]);
+    fleet.removeRobot(id);
+    expect(late.has(id)).toBe(false);
+    expect(late.read(id)).toBeNull();
+    expect(late.read(peer)).not.toBeNull();
+    fleet.useWorldPhysics(null);
+    const planar = fleet.snapshot().robots.find(r => r.id === peer)!;
+    expect(planar.joints.physics).toBeUndefined();
+    expect(planar.joints.world_root).toBeUndefined();
+  } finally { late.dispose(); }
 });
 
 test("restarting the same crew rebuilds its cold native state after walking with a load", async () => {

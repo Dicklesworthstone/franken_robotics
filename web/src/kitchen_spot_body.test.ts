@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { BD_SPOT_PUBLISHED, MENAGERIE_SPOT_ARM_LINKS, SPOT_HOME, spotEffort, spotMassModel, spotUrdf } from "./kitchen/spot_body";
+import { BD_SPOT_PUBLISHED, MENAGERIE_SPOT_ARM_LINKS, SPOT_HOME, SPOT_KNEE_ZERO, spotEffort, spotMassModel, spotUrdf, spotWorldAngle } from "./kitchen/spot_body";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { quadArmUrdf } from "./kitchen/robot_urdf";
 
@@ -84,4 +84,27 @@ test("the world's Spot fixture is this module's URDF", async () => {
   expect(fixture.match(/<sphere radius="0.036"\/>/g)).toHaveLength(4);
   expect(fixture.match(/type="revolute"/g)).toHaveLength(19);
   expect(fixture.match(/type="fixed"/g)).toHaveLength(1);
+});
+
+test("each knee is re-zeroed at Menagerie's home bend without moving the leg", () => {
+  const urdf = spotUrdf();
+  for (const leg of ["fl", "fr", "hl", "hr"]) {
+    const kn = link(`${leg}_lleg`).joint!;
+    const xml = urdf.match(new RegExp(`<joint name="${leg}_kn".*?</joint>`))![0];
+    const pitch = Number(xml.match(/rpy="0 (\S+) 0"/)![1]), lower = Number(xml.match(/lower="(\S+)"/)![1]);
+    const upper = Number(xml.match(/upper="(\S+)"/)![1]);
+    expect(pitch).toBe(SPOT_KNEE_ZERO);
+    // The world imports at zero, which must lie in the range; Menagerie's own range excludes it.
+    expect(kn.lower < 0 && kn.upper < 0).toBe(true);
+    expect(lower < 0 && upper > 0).toBe(true);
+    // Same axis (y): the frame pitch plus the world angle is Menagerie's angle, at every angle in the range.
+    for (const q of [kn.lower, -1.8, -1.0, kn.upper]) {
+      const world = spotWorldAngle(`${leg}_kn`, q);
+      expect(pitch + world).toBeCloseTo(q, 12);
+      expect(world >= lower - 1e-9 && world <= upper + 1e-9).toBe(true);
+    }
+  }
+  // Every other joint keeps Menagerie's frame and range.
+  expect(urdf.match(/rpy="0 -1\.8 0"/g)).toHaveLength(4);
+  expect(spotWorldAngle("fl_hy", 1.04)).toBe(1.04);
 });

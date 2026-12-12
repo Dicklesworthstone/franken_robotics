@@ -59,6 +59,20 @@ export const SPOT_HOME: Readonly<Record<string, number>> = {
 };
 
 /**
+ * The world's zero for each knee, in Menagerie's angle [rad]: its home bend. The world imports a body at zero joint
+ * angles and refuses one outside a joint's range, and Spot's knee range (-2.7929 to about -0.25) excludes 0. The URDF
+ * therefore turns each knee's joint frame by this pitch about the knee axis and shifts the range by the same amount.
+ * Both rotations are about y, so R_y(zero) · R_y(q - zero) = R_y(q) and the geometry is Menagerie's exactly.
+ */
+export const SPOT_KNEE_ZERO = -1.8;
+const isKnee = (joint: string) => /_kn$/.test(joint);
+
+/** A Menagerie joint angle in the world's convention (`SPOT_KNEE_ZERO`). */
+export function spotWorldAngle(joint: string, q: number): number {
+  return isKnee(joint) ? q - SPOT_KNEE_ZERO : q;
+}
+
+/**
  * Joint efforts [N m]. The arm's and wrist's are the Spot Arm URDF's effort limits, as Menagerie's forceranges carry
  * them (published-anchor). Boston Dynamics publishes no leg torques, and Menagerie's ±1000 is a placeholder. The legs
  * keep the arm-dog's 48 N m estimate (assumed), so the swap changes only the body. The gripper's 30 N m is Menagerie's
@@ -116,7 +130,7 @@ export function spotMassModel() {
 
 const f = (n: number) => (Math.abs(n) < 1e-12 ? "0" : Number(n.toPrecision(9)).toString());
 const vs = (v: readonly number[]) => v.map(f).join(" ");
-const origin = (xyz: readonly number[]) => `<origin xyz="${vs(xyz)}" rpy="0 0 0"/>`;
+const origin = (xyz: readonly number[], pitch = 0) => `<origin xyz="${vs(xyz)}" rpy="0 ${f(pitch)} 0"/>`;
 
 /** The URDF the world imports: reconciled masses, Menagerie frames and ranges, box and foot-sphere colliders. */
 export function spotUrdf(): string {
@@ -134,10 +148,11 @@ export function spotUrdf(): string {
   }
   for (const l of links) {
     if (!l.parent) continue;
-    const j = l.joint;
+    const j = l.joint, zero = j && isKnee(j.name) ? SPOT_KNEE_ZERO : 0;
     out.push(j
-      ? `<joint name="${j.name}" type="revolute"><parent link="${l.parent}"/><child link="${l.name}"/>${origin(l.xyz)}` +
-        `<axis xyz="${vs(j.axis)}"/><limit lower="${f(j.lower)}" upper="${f(j.upper)}" effort="${spotEffort(j.name)}" velocity="12"/></joint>`
+      ? `<joint name="${j.name}" type="revolute"><parent link="${l.parent}"/><child link="${l.name}"/>${origin(l.xyz, zero)}` +
+        `<axis xyz="${vs(j.axis)}"/><limit lower="${f(spotWorldAngle(j.name, j.lower))}" upper="${f(spotWorldAngle(j.name, j.upper))}" ` +
+        `effort="${spotEffort(j.name)}" velocity="12"/></joint>`
       : `<joint name="${l.name}_fixed" type="fixed"><parent link="${l.parent}"/><child link="${l.name}"/>${origin(l.xyz)}</joint>`);
   }
   out.push("</robot>");

@@ -705,6 +705,20 @@ export class KitchenWorld {
         }
     }
     /**
+     * Accepted rack and door motion as flat rows of 15 values (see `World::set_moving_boxes`).
+     * @param {Float64Array} rows
+     * @param {number} duration
+     * @param {number} mu
+     */
+    set_moving_boxes(rows, duration, mu) {
+        const ptr0 = passArrayF64ToWasm0(rows, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_moving_boxes(this.__wbg_ptr, ptr0, len0, duration, mu);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * A load held in a hand [kg], for the controller's dynamics (pair it with [`Self::grasp`]).
      * @param {string} robot
      * @param {number} side

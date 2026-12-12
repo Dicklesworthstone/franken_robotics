@@ -172,6 +172,10 @@ export class KitchenWorld {
      */
     set_link_load(id: string, link: string, px: number, py: number, pz: number, mass: number): void;
     /**
+     * Accepted rack and door motion as flat rows of 15 values (see `World::set_moving_boxes`).
+     */
+    set_moving_boxes(rows: Float64Array, duration: number, mu: number): void;
+    /**
      * A load held in a hand [kg], for the controller's dynamics (pair it with [`Self::grasp`]).
      */
     set_payload(robot: string, side: number, mass: number): void;
@@ -259,6 +263,7 @@ export interface InitOutput {
     readonly kitchenworld_set_joint_posture: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly kitchenworld_set_joint_targets: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly kitchenworld_set_link_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
+    readonly kitchenworld_set_moving_boxes: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_payload: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_stance_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly kitchenworld_set_torque_readback: (a: number, b: number) => void;

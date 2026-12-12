@@ -2008,17 +2008,19 @@ impl Controller {
                         let swing = if push {
                             if lat > 0.0 { 1 } else { 0 }
                         } else if let (true, Some(f)) = (docking, dock) {
-                            // Both feet off: first the one whose foothold lies farther out from the other foot as it
-                            // stands, so the stance opens and then closes. The farther one off is the same foot by
-                            // geometry and the other by a few millimetres of slip: closing first to a place 10 cm aside,
-                            // Optimus stood on feet 12 cm apart, overbalanced and fell. (Within 1 cm, or with one foot
-                            // off, the farther one off.)
+                            // The first step onto a place, both feet off: the one whose foothold lies farther out from
+                            // the other foot as it stands, so the stance opens and then closes. The farther one off is
+                            // the same foot by geometry and the other by a few millimetres of slip: closing first to a
+                            // place 10 cm aside, Optimus stood on feet 12 cm apart, overbalanced and fell. (Within 1 cm,
+                            // or with one foot off, the farther one off.) After it, the farther one off: a first step
+                            // that lands 8 mm short leaves both feet off still, and opening again and again, the G1
+                            // stepped that foot all six times with its other 19 cm from its foothold.
                             let out = |i: usize| {
                                 let o = measured(1 - i);
                                 side_of(i) * mv(&tr(&heading), [f[i][0] - o[0], f[i][1] - o[1], 0.0])[1]
                             };
                             let opens = out(0) - out(1);
-                            if dock_off(0) > 0.0 && dock_off(1) > 0.0 && opens.abs() > 0.01 {
+                            if g.dock_steps == 0 && dock_off(0) > 0.0 && dock_off(1) > 0.0 && opens.abs() > 0.01 {
                                 if opens > 0.0 { 0 } else { 1 }
                             } else if dock_off(0) >= dock_off(1) {
                                 0

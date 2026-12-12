@@ -1633,6 +1633,77 @@ fn optimus_with_the_tray_docks_a_place_moved_inside_its_arm_tolerance() {
     assert!(worst.2 < 0.008, "{name} stood {:.1} mm off its place", worst.2 * 1e3);
 }
 
+/// Docked off a walk, as at the end of a route: `name` walks 0.25 m/s for 2 to 2.5 s, is told to stop, and is given a
+/// place 5 to 13 cm from where it stands, in any direction and turned by up to 0.25 rad (drawn from `case`). Returns how
+/// far off the place it stands 12 s later [m], whether it is standing, and the steps that took; panics if it falls.
+fn dock_off_a_walk(name: &str, tray: bool, case: u64) -> (f64, bool, usize) {
+    // SplitMix64: the same draws for a case whatever robot or controller runs it.
+    let draw = |k: u64| {
+        let mut x = (case + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (k + 1).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((x ^ (x >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (mut w, mut c) = settled(name);
+    if tray {
+        c.set_joint_posture(&["waist.pitch", "left.shoulder.pitch", "left.shoulder.roll", "left.shoulder.yaw", "left.elbow",
+            "left.forearm.roll", "left.wrist.pitch", "left.wrist.yaw"], &[-0.050, 0.847, -0.070, -0.144, 0.695, 0.651, -0.691, 0.571])
+            .expect("posture");
+        hold(&mut w, &mut c, 0, 2.13);
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
+    }
+    let (p0, _, _) = base(&mut w, name);
+    c.set_base_command(0.25, 0.0, 0.0);
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 2.0 + 0.5 * draw(0)).unwrap();
+    let ((_, yaw, _), at) = (base(&mut w, name), c.telemetry.station);
+    let (d, a) = (0.05 + 0.08 * draw(1), std::f64::consts::TAU * draw(2));
+    let target = [at[0] + d * a.cos(), at[1] + d * a.sin(), yaw + 0.5 * (draw(3) - 0.5)];
+    c.set_base_command(0.0, 0.0, 0.0);
+    c.set_stance_target(Some(target));
+    let steps = c.telemetry.steps_taken;
+    for k in 0..240 {
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.05).unwrap();
+        assert!(upright(&mut w, name, p0[2]), "{name} (tray {tray}) case {case} fell {:.2} s into its dock", 0.05 * (k + 1) as f64);
+    }
+    let st = c.telemetry.station;
+    ((st[0] - target[0]).hypot(st[1] - target[1]), c.is_standing(), c.telemetry.steps_taken - steps)
+}
+
+/// Every one of `cases` docks within the meal's 8 mm.
+fn docks_off_a_walk(name: &str, tray: bool, cases: u64) {
+    let mut missed = Vec::new();
+    let mut worst = 0.0f64;
+    for case in 0..cases {
+        let (off, standing, steps) = dock_off_a_walk(name, tray, case);
+        println!("{name} (tray {tray}) docked off a walk, case {case}: {:.1} mm off, standing {standing}, steps {steps}", off * 1e3);
+        worst = worst.max(off);
+        if off > 0.008 || !standing {
+            missed.push((case, (off * 1e4).round() / 10.0));
+        }
+    }
+    println!("{name} (tray {tray}) docked off a walk: {} of {cases} missed, worst {:.1} mm off", missed.len(), worst * 1e3);
+    assert!(missed.is_empty(), "{name} (tray {tray}) missed its place, (case, mm): {missed:?}");
+}
+
+/// The G1 with empty hands. Its first docking step lands up to 8 mm short, and for a while the step after it was the same
+/// foot's again, six times over, with the other foot left 19 cm from its foothold: 4 of these 12 stood 33 to 66 mm off.
+#[test]
+fn the_g1_docks_off_a_walk() {
+    docks_off_a_walk("g1", false, 12);
+}
+
+/// Optimus with empty hands.
+#[test]
+fn optimus_docks_off_a_walk() {
+    docks_off_a_walk("optimus", false, 12);
+}
+
+/// Optimus with the produce tray.
+#[test]
+fn optimus_docks_off_a_walk_with_the_produce_tray() {
+    docks_off_a_walk("optimus", true, 12);
+}
+
 /// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).
 /// Given the place, each foot steps onto its own foothold beside it, and once there the robot rises from its walking
 /// crouch toward its figure's height (the meal's reaches are fitted at that height).

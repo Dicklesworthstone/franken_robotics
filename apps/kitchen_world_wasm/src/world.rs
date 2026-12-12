@@ -12,8 +12,13 @@
 //! - Contact normal rows follow FrankenSim's robotics referee (workload H): impedance 0.9, time constant 20 ms,
 //!   `aref = -B·vn - K·d·dist`.
 //! - Friction: each substep is solved twice. The first solve has normal, limit and grasp rows; its normal forces
-//!   bound the two friction rows of the second, final solve at `μ·f_n` (a box approximation of the Coulomb cone,
-//!   with the normal force taken from the frictionless solve of the same step).
+//!   bound the two friction rows of the second, final solve at `μ·f_n` each, with the normal force taken from the
+//!   frictionless solve of the same step. A contact sliding faster than [`SLIP_ALIGN_MPS`] (relative to the surface
+//!   it slides on, a moving fixture's own motion taken out) has its two rows turned in its tangent plane so that the
+//!   first lies along its slip: sliding friction then opposes the slip at `μ·f_n` whatever its direction (the
+//!   isotropic Coulomb cone), where two rows bounded on a fixed basis gave up to `√2·μ·f_n` at 45° and bent a sliding
+//!   path toward the basis axes. A contact at rest keeps FrankenSim's basis (for the floor, the world's x and y axes),
+//!   whose box of `μ·f_n` per axis is its static capacity (μ along an axis, up to `√2·μ` between them).
 //! - Speculative contacts (continuous collision): each pair is queried with a margin that grows with the pair's
 //!   closing speed over the substep. A separated contact gets a row that forbids closing faster than its gap allows
 //!   within the substep (`J·v_next ≥ -gap/h`), so thin plates and doors are not tunnelled through.
@@ -71,6 +76,9 @@ const ROW_RESERVE: usize = 256;
 const CONTACTS_PER_PAIR: usize = 8;
 /// A joint-limit row engages this far inside the limit [rad or m].
 const LIMIT_ENGAGE: f64 = 0.02;
+/// A contact slipping faster than this [m/s] at the start of a substep has its friction rows aligned with its slip.
+/// Slower, its rows keep FrankenSim's basis: a 1 m/s slide spends its last 15 µm there, a planted foot all of its stance.
+const SLIP_ALIGN_MPS: f64 = 0.01;
 
 /// A world-frame result failed.
 #[derive(Debug)]
@@ -2267,9 +2275,9 @@ impl World {
         // A contact's normal and friction rows, all three from one walk up each side's chain (`point_jacobian3`, into
         // the three thirds of `acc`), then stored in that order from the dofs they share.
         let nv = c.model.dof_count();
-        for (ci, rec) in self.contacts.iter().enumerate() {
+        for (ci, rec) in self.contacts.iter_mut().enumerate() {
             let (la, lb) = self.contact_links[ci];
-            let dirs = [rec.normal, rec.tangent1, rec.tangent2];
+            let mut dirs = [rec.normal, rec.tangent1, rec.tangent2];
             // J·v contains only the dynamic links. Subtract the prescribed velocity of side a at this
             // particular contact, including the hinge's angular contribution to normal and slip speeds.
             let prescribed = moving_base.checked_sub(self.contact_key[ci].0)
@@ -2283,6 +2291,27 @@ impl World {
             }
             touched.sort_unstable();
             touched.dedup();
+            // Sliding: turn the two friction rows (and the contact's tangents) in the tangent plane, the first onto the
+            // slip, from the rows' own velocities less the surface's (a rotation of the rows is the same rotation of
+            // their directions, and of the prescribed velocity's components along them).
+            let (mut s1, mut s2) = touched.iter().fold((0.0, 0.0), |(a, b), &d| (a + acc[nv + d] * c.v[d], b + acc[2 * nv + d] * c.v[d]));
+            if let Some(v) = prescribed {
+                s1 -= dot(v, dirs[1]);
+                s2 -= dot(v, dirs[2]);
+            }
+            let slip = s1.hypot(s2);
+            if slip > SLIP_ALIGN_MPS {
+                let (cs, sn) = (s1 / slip, s2 / slip);
+                for &d in touched.iter() {
+                    let (a1, a2) = (acc[nv + d], acc[2 * nv + d]);
+                    acc[nv + d] = cs * a1 + sn * a2;
+                    acc[2 * nv + d] = cs * a2 - sn * a1;
+                }
+                let (t1, t2) = (rec.tangent1, rec.tangent2);
+                rec.tangent1 = [0, 1, 2].map(|k| cs * t1[k] + sn * t2[k]);
+                rec.tangent2 = [0, 1, 2].map(|k| cs * t2[k] - sn * t1[k]);
+                dirs = [rec.normal, rec.tangent1, rec.tangent2];
+            }
             for axis in 0..3 {
                 let acc = &mut acc[axis * nv..(axis + 1) * nv];
                 let (start, len, vel) = Self::flush_sorted(acc, touched, dofs, vals, &c.v);

@@ -47,8 +47,11 @@ fn err<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> WorldError + '_ {
 
 /// Control period [s].
 pub const CONTROL_DT: f64 = 0.004;
-/// Friction coefficient the controller plans with (below the floor's, a margin against slip).
-const MU_PLAN: f64 = 0.6;
+/// Friction the controller plans with, on each world axis: its friction pyramid at a contact point is the box
+/// |f_x|, |f_y| ≤ MU_PLAN·f_z. The box's corners (MU_PLAN·√2 = 0.778) stay inside the cone of the kitchen's dry floor
+/// (μ 0.78), which bounds the world's sliding friction in every direction (`world.rs`). It was 0.6, whose corners (0.85)
+/// asked a floor of 0.78 for more than it can give a sliding foot.
+const MU_PLAN: f64 = 0.55;
 /// Joints weaker than this [N·m] (fingers, toes) are held by their servos, outside the QP.
 const QP_MIN_EFFORT: f64 = 3.0;
 

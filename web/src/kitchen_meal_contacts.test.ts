@@ -42,6 +42,13 @@ test("the bean carrier keeps its full wrist rotation when the working fingers ho
   }
 });
 
+async function loadContactProps() {
+  const asset = (s: string) => Bun.file(new URL("../static/kitchen/" + s, import.meta.url));
+  const spec = await asset("assets/commissary_catering_3200.scene3d.v1.json").json();
+  return MealProps.load(mealStations(spec.fixtures), async id =>
+    (await new GLTFLoader().parseAsync(await asset("meal/" + id + ".glb").arrayBuffer(), "")).scene);
+}
+
 test("a native stance change sweeps the loaded wrist from the last committed tray to the rinse lever", async () => {
   // Measured on either side of the 30 Hz stance update between ticks 4566 and 4567.
   const prior: RigidPose = {
@@ -53,10 +60,7 @@ test("a native stance change sweeps the loaded wrist from the last committed tra
     q: [.003090915231929115, .002302879865925617, .6543899102676044, .7561474646702909],
   };
   const paddle = planarPose(2.387, 18.907, Math.PI / 2, 1.059);
-  const asset = (s: string) => Bun.file(new URL("../static/kitchen/" + s, import.meta.url));
-  const spec = await asset("assets/commissary_catering_3200.scene3d.v1.json").json();
-  const props = await MealProps.load(mealStations(spec.fixtures), async id =>
-    (await new GLTFLoader().parseAsync(await asset("meal/" + id + ".glb").arrayBuffer(), "")).scene);
+  const props = await loadContactProps();
   function place(obj: Object3D, {p, q}: RigidPose) {
     obj.position.set(p[0], p[2], -p[1]);
     obj.quaternion.set(q[0], q[2], -q[1], q[3]);
@@ -85,16 +89,75 @@ test("a native stance change sweeps the loaded wrist from the last committed tra
     const accepted = () => contacts.world.committedPose("produce")!.root;
     expect(tick(true)).toBe(1);
     expect(gap(accepted())).toBeCloseTo(gap(prior), 8);
+    const carrier = () => contacts.world.committedPose(id)!.root;
+    const inCarrier = () => composePose(invertPose(carrier()), accepted());
+    const pickup = inCarrier();
     place(cad.group, composePose(measured, invertPose(prior)));
     for (let i = 0; i < 2; i++) {
       const start = accepted();
-      expect(tick(true)).toBeLessThan(1);
+      const body = carrier();
+      // This correction comes entirely from stance, so shortening the
+      // commanded step alone cannot clear it. Both must stay at rest.
+      expect(tick(true)).toBe(0);
+      expect(carrier()).toEqual(body);
+      // Rigid attachments compose the wrist transform and its inverse.
+      start.p.forEach((x, j) => expect(accepted().p[j]).toBeCloseTo(x, 12));
+      start.q.forEach((x, j) => expect(accepted().q[j]).toBeCloseTo(x, 12));
       expect(gap(contacts.cargoMotion("produce")!.from)).toBeCloseTo(gap(start), 8);
       expect(gap(accepted())).toBeGreaterThanOrEqual(-1e-9);
     }
     expect(tick(false)).toBe(1);
     expect(gap(accepted())).toBeCloseTo(gap(measured), 8);
+    const after = inCarrier();
+    pickup.p.forEach((x, i) => expect(after.p[i]).toBeCloseTo(x, 8));
+    pickup.q.forEach((x, i) => expect(after.q[i]).toBeCloseTo(x, 8));
   }
+});
+
+test("an unloaded reaching hand sweeps native stance corrections against a hinged paddle", async () => {
+  const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;
+  controller.setRobotArchetype(id, "optimus");
+  const packet = controller.snapshot();
+  packet.robots = packet.robots.filter(r => r.id === id);
+  packet.robots[0]!.joints.physics = "frankensim-world";
+  const cad = new KitchenCadFleet(), contacts = new ServiceContacts(new Group());
+  const pose = () => cad.sync(packet.robots, id, null, false);
+  pose();
+  const rig = cad.visuals.get(id)!;
+  const finger = rig.posed.find(p => p.link.name === "left.hand.index.pip")!;
+  const shoulder = rig.posed.find(p => p.link.name === "left.shoulder.pitch")!;
+  const target = shoulder.node.getWorldPosition(new Vector3())
+    .add(new Vector3(.30, -.16, -.06).applyQuaternion(rig.container.quaternion));
+  const dt = 1 / 32;
+  for (let i = 0; i < 80 && !cad.setWorkTarget(id, target, .048, dt); i++) pose();
+  expect(cad.workContactReached(id, target, .048)).toBe(true);
+
+  const { rinse } = await loadContactProps(), prop = "rinse-sprayer";
+  const step = new Vector3(.12, 0, 0).applyQuaternion(rig.container.quaternion);
+  // Position the complete assembly so the unchecked step would put the
+  // index joint at the centre of the lever. Keep its bearing and pad rules.
+  rinse.equipment.removeFromParent();
+  rinse.equipment.quaternion.copy(rig.container.quaternion);
+  const end = finger.node.getWorldPosition(new Vector3()).add(step);
+  const offset = rinse.lever.getWorldPosition(new Vector3());
+  rinse.equipment.position.add(end.clone().sub(offset));
+  rinse.equipment.updateMatrixWorld(true);
+  expect(rinse.lever.getWorldPosition(new Vector3()).distanceTo(end)).toBeLessThan(1e-12);
+  const tick = () => contacts.resolve(cad, packet, packet, [], pose,
+    [{id: "rinse-supply", mesh: rinse.plumbing, holder: null},
+      {id: prop, mesh: rinse.trigger, holder: null, rinsePaddle: rinse}], new Map([[id, prop]]), dt, []).get(id)!;
+  expect(tick()).toBe(1);
+  const start = contacts.world.committedPose(id)!.root;
+  expect(contacts.world.hasCarriedVessel(id)).toBe(false);
+  expect(contacts.grasp.handleOf(prop).length).toBeGreaterThan(0);
+  cad.group.position.copy(step);
+  expect(tick()).toBe(0);
+  expect(contacts.world.committedPose(id)!.root).toEqual(start);
+  expect(contacts.last!.contacts.some(c => c.a.link?.includes(".hand.") && c.b.agent === prop)).toBe(true);
+  expect(contacts.world.gapsBetween({agent: id}, {agent: prop}, 0)).toHaveLength(0);
+  cad.group.position.negate();
+  expect(tick()).toBe(1);
+  expect(contacts.world.committedPose(id)!.root.p).not.toEqual(start.p);
 });
 
 test("the physical spare cookware rests on GLB shelves and leaves both worktops clear", async () => {

@@ -618,7 +618,12 @@ export class ServiceContacts {
     // steel cross that correction together and a rejected step moves neither.
     for (const robot of from.robots) {
       const body = previous.get(robot.id);
-      if (!body || robot.joints.physics !== "frankensim-world" || !this.world.hasCarriedVessel(robot.id)) continue;
+      if (!body || robot.joints.physics !== "frankensim-world") continue;
+      // A moving control or lid has its own trajectory in the solver. Sweep
+      // the reaching fingers from the same instant, including after release.
+      const target = intent.get(robot.id);
+      if (!this.world.hasCarriedVessel(robot.id) &&
+          !(target && physical.some(p => p.id === target && (p.rinsePaddle || p.movableLid)))) continue;
       const accepted = this.world.committedPose(robot.id);
       if (!accepted) continue;
       body.root = accepted.root;

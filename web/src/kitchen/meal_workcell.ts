@@ -96,6 +96,8 @@ interface Withdrawal {
   yaw: number;
   liftAttitude?: Quaternion;
   loadUpInWrist?: Vector3;
+  liftGrip?: WorkGripSnapshot;
+  liftHeight?: number;
   steps: Vector3[];
   index: number;
   exit?: FloorPoint;
@@ -1116,6 +1118,10 @@ export class MealWorkcell {
           if (this.options.cadFleet.readToolFrame(id, this.at, wrist)) {
             motion.loadUpInWrist = new Vector3(0, 1, 0).applyQuaternion(tray.getWorldQuaternion(new Quaternion()))
               .applyQuaternion(wrist.invert());
+            if (this.options.controller.worldPhysics?.has(id)) {
+              motion.liftGrip = this.options.cadFleet.saveWorkGrip(id);
+              motion.liftHeight = this.at.y;
+            }
           }
         }
         // Plan for the far corner of extended pans, trays and the quadruped arm through turns.
@@ -3167,15 +3173,14 @@ export class MealWorkcell {
       if (!a && !releasing &&
           ((!atWork && this.traffic?.current(r.id)?.facing !== undefined) ||
             this.traffic?.waitingForSeparation(r.id))) continue;
-      // The pelvis drops as the first walking step bends the knees. Raise the
-      // load with opposing shoulder and elbow motion while it is still over
-      // its support. Keep the grip closed instead of reaching for a new point.
+      // Counter the first knee bend with the loaded arm while over the
+      // shelf. Holding only the joint angles lowers the tray into its support.
       if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) {
-        if (r.joints.world_root && withdraw.loadUpInWrist && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
-          const height = withdraw.steps[withdraw.index - 1]!.y;
+        if (withdraw.liftHeight !== undefined && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+          const height = withdraw.liftHeight;
           const target = this.at.clone();
           target.y += Math.min(.24 * this.stepSeconds, Math.max(0, height - target.y));
-          cad.setWorkTarget(r.id, target, .024, this.stepSeconds, undefined,
+          cad.setWorkTarget(r.id, target, .024, this.stepSeconds, withdraw.liftGrip?.waistPitch,
             { attitude: withdraw.liftAttitude, precision: "carry" });
         }
         continue;
@@ -3186,16 +3191,33 @@ export class MealWorkcell {
           (a.id === "pasta-pass" || (a.id === "produce" || a.id === "lemon-wash") && withdraw.source === "cooler" ||
             a.id === "board" && withdraw.source === "sink" ||
             a.id === "lemon-dressing" && withdraw.source === "sink" && separation >= 0.70) && !this.options.controller.isTaskDocked(r.id)) {
-        // Bring the tray into the space above the drainboard and below
-        // the spray head before the leading rim reaches the sink. The
-        // first step off the shelf can leave the wrist high as well as low.
         if (withdraw.loadUpInWrist) {
+          // Once clear, undo the knee compensation without opening the hand.
+          // Limit the whole move by its largest joint change at the loaded
+          // lift rate. Each increment still goes through the contact sweep.
+          const lift = withdraw.liftGrip;
+          if (lift) {
+            const now = cad.saveWorkGrip(r.id);
+            if (now && now.rig === lift.rig && now.hand === lift.hand) {
+              let angle = Math.abs((now.waistPitch ?? 0) - (lift.waistPitch ?? 0));
+              for (const [i, value] of now.angles[now.hand]!.entries()) {
+                angle = Math.max(angle, Math.abs(value - lift.angles[now.hand]![i]!));
+              }
+              if (angle > 1e-8) {
+                const angles = now.angles.map((v, i) => i === now.hand ? lift.angles[i]! : v);
+                const target = { ...now, angles, waistPitch: lift.waistPitch };
+                if (cad.restoreWorkGrip(r.id, now, Math.min(1, .35 * this.stepSeconds / angle), target)) continue;
+              }
+            }
+            withdraw.liftGrip = undefined;
+          }
+          // Raise the leading edge above the drainboard before the final turn.
           const seat = a.id === "produce" && a.station === "sink" && r.joints.world_root && separation < 1.25
             ? this.props.seatDelta(this.batch!, a, new Vector3()) : null;
           const yaw = this.stations.sink.yaw;
           const leftM = seat && separation < .20 && Math.cos(r.pose_blender_m.yaw - yaw) > .98
             ? Math.max(0, -seat.x * Math.sin(yaw) - seat.z * Math.cos(yaw) - .090) : 0;
-          cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, seat ? seat.y + .025 : 0, leftM);
+          cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, seat ? Math.max(0, seat.y + .025) : 0, leftM);
         }
         continue;
       }
@@ -3332,7 +3354,9 @@ export class MealWorkcell {
         if (pad) {
           const [nx, ny, nz] = pad.normal, normal = new Vector3(nx, nz, -ny);
           const relief = Math.min(.18 * this.stepSeconds, 2 * this.contacts.world.skin - pad.gap_m);
-          delta.addScaledVector(normal, Math.max(0, relief - delta.dot(normal)));
+          if (stopped && stopped.fraction === 0 && pad.b.fixture === "vessel:produce") {
+            delta.copy(normal).multiplyScalar(.18 * this.stepSeconds);
+          } else delta.addScaledVector(normal, Math.max(0, relief - delta.dot(normal)));
           delta.clampLength(0, .28 * this.stepSeconds);
         }
         cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch,
@@ -3578,7 +3602,11 @@ export class MealWorkcell {
         this.options.controller.isTaskDocked(r.id);
       // Keep the same shallow lean from the shelf to the drainboard. Bowing over the
       // caddy during set-down folds the loaded elbow against its shoulder cover.
-      const pitch = lowBoard ? -.38 : dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : loweringToSink ? -.22 : returning?.pitch;
+      // Share the approach speed between the arm and the waist. A rapid
+      // change in lean can drive a planted biped back onto a stepping foot.
+      const lean = loweringToSink && r.joints.world_root ? cad.saveWorkGrip(r.id)?.waistPitch : undefined;
+      const sinkPitch = lean === undefined ? -.22 : lean + Math.max(-.15 * this.stepSeconds, Math.min(.15 * this.stepSeconds, -.22 - lean));
+      const pitch = lowBoard ? -.38 : dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : loweringToSink ? sinkPitch : returning?.pitch;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
       const savedPinch = this.producePinch;

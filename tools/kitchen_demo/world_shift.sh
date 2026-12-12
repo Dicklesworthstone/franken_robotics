@@ -7,9 +7,12 @@
 #   PHYSICS   world | planar
 #   DELAY     world reading delay in ticks (0 for planar)
 #   SECONDS   meal seconds to run, or "complete" for the whole service
-# With world physics, append --torque-readback for each joint's peak, time above its modeled effort
-# limit and energy in the report and the final JSON line (world.torques). Use --duty-log-dir DIR
-# to also save the raw per-step traces for actuator_duty.rs. Choose fresh output directories per run.
+# With world physics, --torque-readback reports each joint's peak, time above its modeled effort limit,
+# energy, and the zero-based tick and job of the first exceedance and peak. --duty-log-dir DIR also
+# saves the raw traces for actuator_duty.rs. Choose fresh output directories per run.
+# With a world module supporting slip, --floor-zones shift or --floor-zones sink=0.14 enables wet zones.
+# --stance-log FILE also measures slip on a dry floor. Periodic worldReadback snapshots preserve
+# torque totals and ended stances if interrupted. The final record includes ongoing stances as well.
 # Env: WALL_S (default 3600, the E0 limit), CORES (2), MEM_GIB (6), STALL_S (900; meal seconds without progress
 #      before the runner ends the shift with a stall report), RUNNER (the runner file; default
 #      web/src/kitchen_service_mechanics.ts, e.g. a copy of a committed revision), APPROVAL (an approved row of

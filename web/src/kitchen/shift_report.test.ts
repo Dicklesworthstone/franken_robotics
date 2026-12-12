@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { shiftReportMarkdown, summarizeShift } from "./shift_report";
+import { noSlip, parseFloorZones } from "./floor_zones";
 
 const fall = { tick: 3876, t: 129.2, robot: "optimus-01", archetype: "optimus", job: "produce", leg: "Collect chilled vegetables",
   link: "right.knee", linkZ: 0.27, bumper: { forceN: 0, link: null, with: null }, baseZ: 0.58, tiltDeg: 36.7, payloadKg: 2.2,
@@ -60,4 +61,33 @@ test("a run stopped by the wall limit is summarized from its periodic reports an
   const md = shiftReportMarkdown("w", s);
   expect(md).toContain("outcome: **wall** (stopped from outside, no final receipt); last report at 1066.0 s");
   expect(md).toContain("| 3876 | 129.2 | optimus-01 | produce |");
+});
+
+test("the last whole reading survives a wall limit and a later terminal record wins without adding snapshots", () => {
+  const joint = { effortNm: 48, peakNm: 54, peakRatio: 1.125, overS: .012, energyJ: 12,
+    firstOver: { tick: 5, job: null, phase: null }, peakAt: { tick: 9, job: "dry", phase: "deliver" } };
+  const torques = { dog: { thigh: joint } };
+  const floor = { zones: parseFloorZones("sink=0.14"), slip: { dog: { ...noSlip(), stances: 5, slips: 1,
+    maxSlipM: .041, slipM: .062, slideM: .113, slideS: .025, loadedS: 3.5, peakUse: .982, minMu: .14 } } };
+  const last = { ...periodic, t: 130, digest: "ef", newlyCompleted: [{ id: "base", atS: 121, worker: "dog" }],
+    worldReadback: { ticks: 3900, readDelayTicks: 3, torques, floor } };
+  const wall = summarizeShift(log(periodic, last) + '{"t":132,"worldReadback":');
+  expect(wall).toMatchObject({ outcome: "wall", ticks: 3900, physics: "world", readDelayTicks: 3, torques, floor });
+  const text = shiftReportMarkdown("interrupted", wall);
+  expect(text).toContain("5 · unassigned | 9 · dry / deliver");
+  expect(text).toContain("sink μ=0.14");
+  expect(text).toContain("ended stances only");
+  expect(text).toContain("| dog | 1 / 5 | 41.0 | 0.062 | 0.113 | 0.025 | 3.500 | 0.982 | 0.140 |");
+  const terminal = { ...world, floor: { zones: [], slip: { dog: noSlip() } },
+    torques: { dog: { thigh: { ...joint, energyJ: 20 } } } };
+  const done = summarizeShift(log(last, { ...final, world: terminal }));
+  expect(done.torques).toEqual(terminal.torques);
+  expect(done.floor).toEqual(terminal.floor);
+  expect(shiftReportMarkdown("done", done)).toContain("no floor zones");
+  const aborted = summarizeShift(log(periodic, last, { physics: "world", aborted: { tick: 3901, t: 131,
+    finalChecks: false, error: "stopped" }, world: terminal }));
+  expect(aborted.jobs.map(j => j.id)).toEqual(["board-setup", "base"]);
+  expect(aborted.torques).toEqual(terminal.torques);
+  expect(aborted.floor).toEqual(terminal.floor);
+  expect(summarizeShift(log(periodic, final)).floor).toBeUndefined();
 });

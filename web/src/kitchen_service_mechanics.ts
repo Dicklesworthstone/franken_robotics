@@ -181,7 +181,9 @@ if (values.physics === "world") {
   const fixtures: FixtureTwinAsset = await read("world/fixture_twins.json").json();
   // Accumulate on the physical step so rebuilds retain earlier effort and delayed steering never replays a sample.
   const onTorque: TorqueSink | undefined = torques && ((world, id, archetype, spanS, joints) => {
-    addJointTorques(torques[id] ??= {}, archetype, joints);
+    const job = batch.assignments.get(id);
+    addJointTorques(torques[id] ??= {}, archetype, joints,
+      { tick: ticksRun, job: job?.id ?? null, phase: job?.phase ?? null });
     duty?.write(world, id, archetype, spanS, joints);
   });
   const onStance: StanceSink | undefined = floor && ((id, archetype, stance) => {
@@ -1084,6 +1086,9 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
             reason,
           })),
           ms: witness.contactStats?.ms,
+          // A wall limit can interrupt the shift before the final receipt. Only finished stances
+          // are in this snapshot. Closing a live stance here would change the slip measurement.
+          ...(torques || floor ? { worldReadback: { ticks: ticksRun, readDelayTicks: readDelay, torques, floor } } : {}),
           ...(digest ? { digest: digest.hex(), falls: recorder?.falls.length, fallen: recorder?.fallen } : {}),
         }),
       );

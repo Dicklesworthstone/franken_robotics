@@ -5,7 +5,28 @@ import {
 } from "./shift_record";
 import recordedFall from "./testdata/recorded-armdog-fall.json";
 import type { ContactPoint } from "./spatial_contacts";
-import type { WorldDiagnostics, WorldPhysics, WorldRobotReading } from "./world_fleet";
+import { addJointTorques, type WorldDiagnostics, type WorldPhysics, type WorldRobotReading } from "./world_fleet";
+
+test("a joint keeps the first overloaded job and the first tick of the highest peak across job changes", () => {
+  const totals: NonNullable<WorldRobotReading["torque"]> = {};
+  function step(tick: number, job: string | null, peakNm: number, overS: number) {
+    const sample = { effortNm: 48, peakNm, lastNm: 0, peakRatio: peakNm / 48, overS, energyJ: 1, peakPowerW: 25 };
+    addJointTorques(totals, "quad-arm", new Map([["hind.left.thigh", sample]]),
+      { tick, job, phase: job ? "deliver" : null });
+    return totals["hind.left.thigh"]!;
+  }
+  expect(step(0, null, 0, 0).peakAt).toEqual({ tick: 0, job: null, phase: null });
+  expect(step(1, null, 48, 0).firstOver).toBeUndefined();
+  step(2, "base", 49, .004);
+  step(3, "dry", 54, .008);
+  step(4, null, 54, .004);
+  const last = step(5, "wash", 3, 0);
+  expect(last.firstOver).toEqual({ tick: 2, job: "base", phase: "deliver" });
+  expect(last.peakAt).toEqual({ tick: 3, job: "dry", phase: "deliver" });
+  expect(last.peakNm).toBe(54);
+  expect(last.overS).toBeCloseTo(.016, 12);
+  expect(last.energyJ).toBe(6);
+});
 
 function reading(z: number, opts: Partial<WorldRobotReading> = {}): WorldRobotReading {
   return {

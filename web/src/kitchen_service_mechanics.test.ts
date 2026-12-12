@@ -74,6 +74,10 @@ test("a delayed shift reports physical joint peaks and energy matching the raw d
   }
   const summary = summarizeShift(logged.stdout), md = shiftReportMarkdown("delayed", summary);
   expect(summary.torques).toEqual(measured.final.world.torques);
+  const partial = summarizeShift(logged.lines[0]! + '\n{"unfinished":');
+  expect(partial).toMatchObject({ outcome: "wall", physics: "world", ticks: 1, readDelayTicks: 3 });
+  expect(partial.torques?.["g1-01"]?.["left.knee"]?.peakAt?.tick).toBe(0);
+  expect(summarizeShift(plain.stdout).torques).toBeUndefined();
   expect(md).toContain("| left.knee | 139.00 |");
   for (const [id, count] of [["g1-01", 29], ["optimus-01", 54], ["quad-arm-01", 19]] as const) {
     const totals = summary.torques?.[id];
@@ -96,6 +100,9 @@ test("a delayed shift reports physical joint peaks and energy matching the raw d
       }
       expect(j.effortNm).toBe(meta.effortNm[k]);
       expect(peak).toBe(Math.fround(j.peakNm));
+      if (!j.peakAt) throw Error(`No peak tick for ${id}/${name}`);
+      expect(rows[j.peakAt.tick * stride + 2 + 5 * k + 3]).toBe(peak);
+      expect(Boolean(j.firstOver)).toBe(j.overS > 0);
       expect(Math.abs(energy - j.energyJ)).toBeLessThanOrEqual(1e-7 * j.energyJ);
       expect(j.overS > 0).toBe(j.peakRatio > 1);
     }

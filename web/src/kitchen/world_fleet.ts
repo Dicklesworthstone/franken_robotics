@@ -111,6 +111,13 @@ export interface ContactHistory {
   touching: boolean;
 }
 
+/** The job being commanded during a physical step, before the scene advances to the next assignment. */
+export interface TorqueTick {
+  tick: number;
+  job: string | null;
+  phase: string | null;
+}
+
 export interface WorldRobotReading {
   /** Base link position and orientation `[x, y, z, w]` in the kitchen frame. */
   t: [number, number, number];
@@ -149,7 +156,8 @@ export interface WorldRobotReading {
    * since the world was built, its rated effort, largest |torque| and their ratio [N·m], time above the effort [s] and
    * mechanical energy [J]. The world adds its servo to the controller's clamped feedforward, so a joint can deliver more
    * than its effort. */
-  torque?: Record<string, { effortNm: number; peakNm: number; peakRatio: number; overS: number; energyJ: number }>;
+  torque?: Record<string, { effortNm: number; peakNm: number; peakRatio: number; overS: number; energyJ: number;
+    peakAt?: TorqueTick; firstOver?: TorqueTick }>;
   /** With the slip readback on (`WorldFleetOptions.slipReadback`): what its feet have done on the floor since the world
    * was built, the stances they are in now included. */
   slip?: SlipTotals;
@@ -177,12 +185,18 @@ export type TorqueSink = (world: KitchenWorldHandle, id: string, archetype: stri
 
 /** Add one step to a robot's totals, for either a world build or an entire shift. */
 export function addJointTorques(totals: NonNullable<WorldRobotReading["torque"]>, archetype: string,
-  joints: ReadonlyMap<string, JointTorque>) {
+  joints: ReadonlyMap<string, JointTorque>, at?: TorqueTick) {
   for (const [joint, j] of joints) {
     const fig = figureJointName(archetype, joint), was = totals[fig];
-    totals[fig] = { effortNm: j.effortNm, peakNm: Math.max(was?.peakNm ?? 0, j.peakNm),
+    const row: typeof totals[string] = { effortNm: j.effortNm, peakNm: Math.max(was?.peakNm ?? 0, j.peakNm),
       peakRatio: Math.max(was?.peakRatio ?? 0, j.peakRatio), overS: (was?.overS ?? 0) + j.overS,
       energyJ: (was?.energyJ ?? 0) + j.energyJ };
+    if (at) {
+      // Keep the first tick of a tie. Only the integrated native duration establishes an exceedance.
+      row.peakAt = !was || j.peakNm > was.peakNm ? at : was.peakAt;
+      if (was?.firstOver || j.overS > 0) row.firstOver = was?.firstOver ?? at;
+    }
+    totals[fig] = row;
   }
 }
 

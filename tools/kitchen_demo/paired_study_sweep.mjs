@@ -50,7 +50,8 @@ export function sweep(base, defaults, levels) {
   const identity = defaults.map(d => ({factor: d.runner.factor.name, level: d.runner.factor.level, ...matchesBase(base, d)}));
   const out = levels.map(l => {
     const factor = l.runner.factor;
-    const d = byFactor.get(factor.name);
+    // Every default level sets no page parameter, so one default run is the default of every factor.
+    const d = byFactor.get(factor.name) ?? defaults.find(x => Object.keys(x.runner.factor.params).length === 0);
     assert(d, 'Each level needs its factor\'s default level');
     assert.equal(Object.keys(d.runner.factor.params).length, 0, 'A default level sets no page parameter');
     return {factor: factor.name, level: factor.level, params: factor.params, effect: factorEffect(d, l)};

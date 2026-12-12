@@ -67,5 +67,8 @@ test('a factor level is scored seed by seed against its default, and the default
   const same = report(plan, [7, 8, 9], plan.arms, 0, {name: 'appearance', level: 'dim-warm', params: plan.factors.appearance.levels['dim-warm']});
   const authored = report(plan, [7, 8, 9], plan.arms, 0, {name: 'appearance', level: 'authored', params: {}});
   assert.equal(sweep(baseReport, [authored], [same]).falsifier.verdict, 'these idealisations do not matter at this scale');
-  assert.throws(() => sweep(baseReport, [off], [same]), /default level/);
+  // The speed factor's default run (no page parameter) is the appearance factor's default too.
+  assert.equal(sweep(baseReport, [off], [same]).levels[0].effect.pairs, 3);
+  const noisyDefault = {...off, runner: {...off.runner, factor: {...off.runner.factor, params: {speed_bias: '0.1'}}}};
+  assert.throws(() => sweep(baseReport, [noisyDefault], [same]), /default level/);
 });

@@ -1,0 +1,28 @@
+# Compute envelope approvals (AGENTS.md rules 4-5). Read by scripts/lib/envelope.sh (frob_envelope_run --approval ROW-ID).
+# The default envelope E0 needs no row. A run above it needs an approved [[request]] row carrying the owner's
+# written approval, given before the run starts.
+schema = "frob.compute_envelope/1"
+in_force = "E0"
+
+[class.E0]
+scope = "default"
+limits = { mem_gib = 16, cores = 8, wall_s_per_run = 3600, devices = 1 }
+state = "approved"
+reference = "AGENTS.md rule 4; plan E0"
+
+[[request]]
+id = "R-E0-LONG-KITCHEN-2026-12-11"
+parent = ""
+packages = ["kitchen-realism"]
+scope = "single kitchen-simulation runs longer than one hour (whole-shift world runs, factor screening, fall-rate ensembles) on the E0 per-run memory, core and device limits"
+admits = ["label:kitchen-realism"]
+class = "E0"
+limits = { mem_gib = 16, cores = 8, wall_s_per_run = 43200, devices = 1 }
+not_approved_fallback = "run E0 (3600 s)"
+open_question = ""
+status = "approved"
+approved_by = "owner"
+date = "2026-12-11"
+decision = "Owner, in the session that asked for the kitchen-realism Beads to be implemented: \"You can certainly do jobs longer than 1 hour.\""
+token = "owner-2026-12-11-long-runs"
+expires = "2027-03-31"

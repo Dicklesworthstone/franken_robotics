@@ -6,6 +6,8 @@
  *       --hazard none --seed 1 --pairs 10 --out report.json --log pairs.jsonl
  *   Rerun one pair of a report and require every arm to repeat bit for bit:
  *     node tools/kitchen_demo/evaluate_camera_policy.mjs --rerun report.json --hazard none --seed 3
+ *   One report from batches of a study, e.g. one run per hazard (no browser; the statistics are computed again):
+ *     node tools/kitchen_demo/evaluate_camera_policy.mjs --merge none.json --merge wet_floor.json --out study.json
  * The JSON report contains fixed-clock exposure samples. Wall rates include on-device inference.
  */
 import assert from 'node:assert/strict';
@@ -14,7 +16,7 @@ import {appendFileSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {parseArgs} from 'node:util';
 import {observeCheckpointWorker} from './observe_checkpoint_worker.mjs';
-import {episodeDigest, episodeMetrics, falsifier, pairRow, physicsSection, PLANAR_ENGINE, planSha256, REPORT_SCHEMA,
+import {episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, physicsSection, PLANAR_ENGINE, planSha256, REPORT_SCHEMA,
   speedProvenance, summarize, validatePlan, validateReport} from './paired_study.mjs';
 
 const {chromium} = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
@@ -30,6 +32,7 @@ const {values} = parseArgs({options: {
   out: {type: 'string'},
   log: {type: 'string'},
   rerun: {type: 'string'},
+  merge: {type: 'string', multiple: true, default: []},
   /** Extra page query parameters, e.g. --param speed_noise_std_mps=0.05 (a sweep factor level). */
   param: {type: 'string', multiple: true, default: []},
   concurrency: {type: 'string', default: '1'},
@@ -349,13 +352,18 @@ async function study(context, plan, planPath) {
     }
     assert(factor, 'The page parameters must be one of the sweep plan\'s declared factor levels');
   } else assert.deepEqual(pageParams, {}, 'A study without declared factors runs the page as authored');
-  logLine({event: 'plan', path: planPath, sha256: hash, hazards, first_seed: first, pairs, params: pageParams, factor});
+  // The page names its content-hashed scripts, so its hash identifies the build every episode ran on.
+  const index = await fetch(values.url);
+  assert(index.ok, 'The kitchen page must be served');
+  const pageSha256 = createHash('sha256').update(Buffer.from(await index.arrayBuffer())).digest('hex');
+  logLine({event: 'plan', path: planPath, sha256: hash, hazards, first_seed: first, pairs, params: pageParams, factor,
+    page_sha256: pageSha256});
   const started = new Date().toISOString(), rows = [], exclusions = [];
   const report = () => {
     const summary = summarize(rows, plan);
     return {schema: REPORT_SCHEMA, reality: 'no-claim', speed: speedProvenance(pageParams),
       physics: physicsSection(plan.physics, values.robot), plan: {path: planPath, sha256: hash, plan},
-      runner: {url: values.url, robot: values.robot, params: pageParams, factor, started, finished: new Date().toISOString(),
+      runner: {url: values.url, page_sha256: pageSha256, robot: values.robot, params: pageParams, factor, started, finished: new Date().toISOString(),
         hazards, first_seed: first, pairs},
       pairs: rows, exclusions, summary, falsifier: falsifier(summary, plan)};
   };
@@ -417,6 +425,21 @@ async function rerun(context) {
   assert(Object.values(result.arms).every(a => a.identical), 'A rerun of the pair must repeat every arm bit for bit');
 }
 
+function printReport(report) {
+  console.log(JSON.stringify({out: values.out, plan_sha256: report.plan.sha256, falsifier: report.falsifier,
+    summary: Object.fromEntries(Object.entries(report.summary).map(([h, s]) => [h, {included: s.included, excluded: s.excluded,
+      contrasts: Object.fromEntries(Object.entries(s.contrasts).map(([c, m]) => [c, Object.fromEntries(Object.entries(m)
+        .map(([k, v]) => [k, {n: v.n, mean: v.mean, ci: v.ci, sign_p: v.sign.p}]))]))}]))}));
+}
+
+if (values.merge.length) {
+  assert(values.out, 'Write the merged report with --out');
+  const merged = mergeReports(values.merge.map(path => JSON.parse(readFileSync(path, 'utf8'))));
+  writeJson(values.out, merged);
+  printReport(merged);
+  process.exit(0);
+}
+
 const launch = {channel: 'chrome', headless: true,
   args: ['--use-gl=angle', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
     '--enable-gpu', '--ignore-gpu-blocklist']};
@@ -430,11 +453,7 @@ try {
   if (values.rerun) await rerun(context);
   else if (values.plan) {
     const plan = validatePlan(JSON.parse(readFileSync(values.plan, 'utf8')));
-    const report = await study(context, plan, values.plan);
-    console.log(JSON.stringify({out: values.out, plan_sha256: report.plan.sha256, falsifier: report.falsifier,
-      summary: Object.fromEntries(Object.entries(report.summary).map(([h, s]) => [h, {included: s.included, excluded: s.excluded,
-        contrasts: Object.fromEntries(Object.entries(s.contrasts).map(([c, m]) => [c, Object.fromEntries(Object.entries(m)
-          .map(([k, v]) => [k, {n: v.n, mean: v.mean, ci: v.ci, sign_p: v.sign.p}]))]))}]))}));
+    printReport(await study(context, plan, values.plan));
   } else {
     const windows = Number(values.windows ?? 4), hazard = values.hazard ?? 'none';
     assert(Number.isInteger(windows) && windows >= 2 && windows <= 60, 'Choose 2 through 60 inference windows');

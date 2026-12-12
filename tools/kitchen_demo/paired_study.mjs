@@ -230,19 +230,24 @@ export function summarize(rows, plan, key = r => r.hazard) {
   return out;
 }
 
-/** The plan's falsifier: no planned contrast has an interval excluding zero at the declared size. */
+/** The plan's falsifier: at the declared size, no hazard and metric of the primary contrast (apply minus observe) has
+ * an interval excluding zero. The other contrast is the negative control: it calibrates the metrics' range, so its
+ * cells are listed under `calibration` and never count as an effect of applying BADAS. */
 export function falsifier(summary, plan, minimumN = 10) {
+  const primary = plan.primary.contrast ?? plan.contrasts[0].join('_minus_');
   const cells = [];
   for (const [group, s] of Object.entries(summary)) {
     for (const [contrast, metrics] of Object.entries(s.contrasts)) {
       for (const [metric, st] of Object.entries(metrics)) cells.push({group, contrast, metric, ...st});
     }
   }
-  const sized = cells.filter(c => c.n >= minimumN);
-  const detected = sized.filter(c => c.ci_contains_zero === false)
+  const excludesZero = cells.filter(c => c.n >= minimumN && c.ci_contains_zero === false)
     .map(({group, contrast, metric, mean, ci}) => ({group, contrast, metric, mean, ci}));
+  const sized = cells.filter(c => c.n >= minimumN && c.contrast === primary);
+  const detected = excludesZero.filter(c => c.contrast === primary);
   const allSized = Object.values(summary).every(s => s.included >= minimumN);
-  return {minimum_n: minimumN, every_group_sized: allSized, detected,
+  return {minimum_n: minimumN, contrast: primary, every_group_sized: allSized, detected,
+    calibration: excludesZero.filter(c => c.contrast !== primary),
     verdict: !allSized ? 'not evaluated: fewer than ' + minimumN + ' included pairs in a group'
       : detected.length ? 'effect detected in ' + detected.length + ' of ' + sized.length + ' cells'
         : 'no detectable effect at this scale'};
@@ -267,6 +272,35 @@ export function speedProvenance(params) {
   const base = (params.speed_source ?? 'ground-truth') === 'odometry' ? 'odometry estimate' : 'ground truth';
   return sigma || bias
     ? `${base} with seeded readout noise sigma=${sigma} m/s and bias ${bias >= 0 ? '+' : ''}${+(bias * 100).toFixed(6)}%` : base;
+}
+
+/** One report from batches of one study, such as one run per hazard or a run continued after an interruption. The
+ * batches must share the plan, the page build, the page parameters and the robot, and no pair may appear twice. The
+ * statistics and the falsifier are computed again over every pair. */
+export function mergeReports(reports) {
+  check(Array.isArray(reports) && reports.length > 0, 'batches to merge');
+  const [first] = reports, plan = first.plan.plan, seen = new Set(), pairs = [], exclusions = [];
+  for (const r of reports) {
+    validateReport(r);
+    check(r.plan.sha256 === first.plan.sha256, 'batches share one plan');
+    check(canonical(r.runner.params) === canonical(first.runner.params) && r.runner.robot === first.runner.robot &&
+      r.runner.page_sha256 === first.runner.page_sha256, 'batches share the page build, its parameters and the robot');
+    for (const p of r.pairs) {
+      const key = p.hazard + '/' + p.seed;
+      check(!seen.has(key), 'pair ' + key + ' appears in two batches');
+      seen.add(key);
+      pairs.push(p);
+    }
+    exclusions.push(...r.exclusions);
+  }
+  const order = p => plan.hazards.indexOf(p.hazard) * 1e6 + p.seed;
+  pairs.sort((a, b) => order(a) - order(b));
+  exclusions.sort((a, b) => order(a) - order(b));
+  const summary = summarize(pairs, plan), starts = reports.map(r => r.runner.started), ends = reports.map(r => r.runner.finished);
+  return validateReport({...first, runner: {...first.runner, started: starts.sort()[0], finished: ends.sort().at(-1),
+    hazards: plan.hazards.filter(h => pairs.some(p => p.hazard === h)), first_seed: Math.min(...pairs.map(p => p.seed)),
+    pairs: new Set(pairs.map(p => p.seed)).size, batches: reports.map(r => r.runner)},
+  pairs, exclusions, summary, falsifier: falsifier(summary, plan)});
 }
 
 /** A factor level against the default level of the same plan, seed by seed and arm by arm: the level's metric minus

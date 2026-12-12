@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {bootstrapMeanCI, canonical, physicsSection, speedProvenance, episodeDigest, episodeMetrics, falsifier, pairRow, planSha256, REPORT_SCHEMA,
+import {bootstrapMeanCI, canonical, physicsSection, speedProvenance, episodeDigest, episodeMetrics, falsifier, mergeReports, pairRow, planSha256, REPORT_SCHEMA,
   rng, signTest, summarize, validatePlan, validateReport} from './paired_study.mjs';
 
 const plan = JSON.parse(await readFile(new URL('./paired_study_plan.json', import.meta.url), 'utf8'));
@@ -127,10 +127,39 @@ test('the report schema accepts a complete study and rejects each missing part',
 
 test('the falsifier reports no detectable effect only when every sized interval contains zero', () => {
   const none = syntheticReport(10, 0);
-  // Zero effect on every metric except the control's shifted ones.
-  const applyOnly = {none: {...none.summary.none, contrasts: {apply_minus_observe: none.summary.none.contrasts.apply_minus_observe}}};
-  assert.equal(falsifier(applyOnly, plan).verdict, 'no detectable effect at this scale');
+  // Applying BADAS changes nothing while the negative control moves every metric: that is no effect of BADAS.
+  const f = falsifier(none.summary, plan);
+  assert.equal(f.contrast, 'apply_minus_observe');
+  assert.equal(f.verdict, 'no detectable effect at this scale');
+  assert.deepEqual(f.detected, []);
+  assert.equal(f.calibration.length, 1 + plan.secondary.length);
+  assert(f.calibration.every(c => c.contrast === 'control_minus_observe'));
+  // With an effect, only the apply contrast's cells are counted.
+  const effect = falsifier(syntheticReport(10, 0.02).summary, plan);
+  assert.equal(effect.verdict, 'effect detected in 5 of 5 cells');
+  assert(effect.detected.every(c => c.contrast === 'apply_minus_observe'));
   assert.match(falsifier(syntheticReport(4, 0.02).summary, plan).verdict, /not evaluated/);
+});
+
+test('batches of one study merge into the report a single run would give', () => {
+  const whole = syntheticReport(10, 0.02), runner = {url: 'u', page_sha256: 'p', robot: 'optimus', params: {}, factor: null,
+    started: '2026-01-02T00:00:00Z', finished: '2026-01-02T01:00:00Z', hazards: ['none'], first_seed: 1, pairs: 11};
+  const batch = (pairs, exclusions, over = {}) => {
+    const summary = summarize(pairs, plan);
+    return {...structuredClone(whole), runner: {...runner, ...over}, pairs, exclusions, summary, falsifier: falsifier(summary, plan)};
+  };
+  const a = batch(whole.pairs.slice(0, 4), []), b = batch(whole.pairs.slice(4), whole.exclusions, {started: '2026-01-01T00:00:00Z'});
+  const merged = mergeReports([b, a]);
+  assert.deepEqual(merged.pairs.map(p => p.seed), whole.pairs.map(p => p.seed));
+  assert.deepEqual(merged.summary, whole.summary);
+  assert.deepEqual(merged.falsifier, whole.falsifier);
+  assert.deepEqual(merged.exclusions, whole.exclusions);
+  assert.equal(merged.runner.started, '2026-01-01T00:00:00Z');
+  assert.equal(merged.runner.batches.length, 2);
+  assert.throws(() => mergeReports([a, a]), /appears in two batches/);
+  for (const over of [{page_sha256: 'q'}, {params: {speed_bias: '0.1'}}, {robot: 'unitree-g1'}]) {
+    assert.throws(() => mergeReports([a, batch(whole.pairs.slice(4), whole.exclusions, over)]), /share the page build/);
+  }
 });
 
 test('reports state each arm\'s physics backend and the speed BADAS received', () => {

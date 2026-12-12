@@ -1,13 +1,14 @@
 /** Run a fixed-clock catering shift with the production fleet, staff rigs, cookware and contact solver. */
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
-import { Box3, Mesh, Quaternion, Raycaster, Scene, Vector3 } from "three";
+import { Box3, Quaternion, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
 import { MealProps } from "./kitchen/meal_props";
+import { rawIngredient } from "./kitchen/produce_load";
 import { KitchenMealService, hasPrepHandoff, isMealCrew, isSupplyCrew, mealCrews, mealStations, minestroneIngredients } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
@@ -203,7 +204,8 @@ const checkDressing = values.menu === "soup-and-broccoli" && values.opening === 
   (values.job === "lemon-dressing" || values.complete);
 const caddyTrip = { carrier: "", heldTicks: 0, travelM: 0, ovenSupport: null as RestingSupport | null };
 let sinkPickup: Vec3 | undefined;
-const checkProduce = optimusOnShift && values.opening === "storage" && (values.job === "produce" || values.complete);
+const checkProduce = optimusOnShift && values.opening === "storage" &&
+  (values.job === "produce" || values.job === "wash" || values.complete);
 const produce = props.cargo.get("produce")!;
 const checkBoard = values.opening === "storage" && (values.job === "board" || values.complete && values.mode === "one-cook-dog");
 const checkRinse = values.opening === "storage" && (values.job === "wash" || checkBoard || values.complete);
@@ -214,7 +216,7 @@ const produceTrip = { carrier: "", opposedAtPickup: false, opposedTicks: 0, held
   peakGravityMomentNm: 0, peakContactMomentNm: 0, peakPinchTwistNm: 0, loadedKg: 0,
   maxIndexGapM: -Infinity, maxThumbGapM: -Infinity,
   armFrames: 0, minArmChestGapM: Infinity, minSinkGapM: Infinity,
-  waitedBesideTray: false, departureGapM: 0,
+  waitedBesideTray: false, departureGapM: 0, minRetreatGapM: Infinity,
   clearRetreatM: 0, sinkSupport: undefined as {node?: string; normalZ: number; gapM: number} | undefined };
 let produceSetdown: {x: number; y: number} | undefined;
 const sinkFixture = "fx_" + stations.sink.fixture.replaceAll("-", "_");
@@ -467,10 +469,9 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       washed.wetTicks++;washed.exposureS+=work;
       washed.peakCompressionM=Math.max(washed.peakCompressionM,-applied.gap_m);
       washed.peakAngleRad=Math.max(washed.peakAngleRad,props.rinse.angle);
+      assert(!batch.lots.produce.holder && batch.lots.produce.at==="sink");
+      assert(contacts.world.restingSupport("produce",null,sinkFixture,.002,.88),"The steel drainboard must support the food being rinsed");
       if (!washed.supported) {
-        assert(!batch.lots.produce.holder && batch.lots.produce.at==="sink");
-        const sink="fx_"+stations.sink.fixture.replaceAll("-","_");
-        assert(contacts.world.restingSupport("produce",null,sink,.002,.88),"The steel drainboard must support the food being rinsed");
         const raw=produce.getObjectByName("carrot-on-board")!.parent!,streams=props.rinse.spray.children.slice(0,7);
         assert.equal(streams.length,7);
         for (const jet of streams) {
@@ -481,7 +482,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
           const face=hit.object;
           if (face.name==="prep-board-insert") washed.boardRays++;
           else {
-            assert(face instanceof Mesh && (face.userData.cutRow || ["SphereGeometry","CapsuleGeometry"].includes(face.geometry.type)));
+            assert(rawIngredient(face), `Jet struck ${face.name || "unlabelled tray steel"} instead of produce or the insert`);
             washed.foodRays++;
           }
         }
@@ -623,7 +624,18 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
         !contacts.world.gapsBetween({agent:emptyReturn.worker}, {agent:"produce"}, .012).length);
     }
   }
-  if (checkProduce && !produceTrip.sinkSupport) {
+  if (washed.worker && !washed.returned && cadFleet.visuals.has(washed.worker)) {
+    // The articulated base can move a hand after a rejected arm proposal.
+    // Check the accepted pose through approach, pressure and withdrawal.
+    const hand = {agent: washed.worker};
+    for (const solid of [{fixture: sinkFixture}, {agent: "produce"}, {agent: "rinse-supply"}]) {
+      for (const c of contacts.world.gapsBetween(hand, solid, 0)) {
+        assert(c.gap_m >= -GRASP_SURFACE_TOLERANCE_M,
+          `Rinse collision at tick ${packet.tick}, ${c.a.link} with ${c.b.fixture ?? c.b.agent}, gap ${c.gap_m} m`);
+      }
+    }
+  }
+  if (checkProduce && (!produceTrip.sinkSupport || values.job === "wash" && !washed.returned)) {
     const carrier = packet.robots.find(r => r.archetype_id === "optimus");
     // Lying fallen in world physics, Optimus is posed by the world, not its task: its rendered arm is not checked
     // (the fall itself is recorded; the run goes on to record any later fall or a stall).
@@ -867,6 +879,22 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       } else if (nearby.length) produceTrip.waitedBesideTray = true;
     }
   }
+  if (produceTrip.departureGapM && !produceTrip.sinkSupport) {
+    // The wrist can roll back into the seated load several steps after
+    // clearing it. Follow every accepted step until the robot has left.
+    const hand = {agent: produceTrip.carrier};
+    for (const c of contacts.world.gapsBetween(hand, {agent: "produce"}, .25)) {
+      produceTrip.minRetreatGapM = Math.min(produceTrip.minRetreatGapM, c.gap_m);
+      assert(c.gap_m >= -GRASP_SURFACE_TOLERANCE_M,
+        `Retreat crossed tray at tick ${packet.tick}, ${c.a.link}, gap ${c.gap_m} m`);
+    }
+    for (const solid of [{fixture: sinkFixture}, {agent: "rinse-supply"}, {agent: "rinse-sprayer"}]) {
+      for (const c of contacts.world.gapsBetween(hand, solid, 0)) {
+        assert(c.gap_m >= -GRASP_SURFACE_TOLERANCE_M,
+          `Retreat crossed sink at tick ${packet.tick}, ${c.a.link} with ${c.b.fixture ?? c.b.agent}, gap ${c.gap_m} m`);
+      }
+    }
+  }
   if ((tick + startOffset) % Math.round(1 / dt) === 0) {
     const heatedS = cell.advanceCooking();
     witness = cell.snapshot()!;
@@ -1012,6 +1040,7 @@ if (values.complete && final.finished && hasPrepHandoff(values.mode) && values.o
   assert(Math.hypot(out.position[0] - exit.pos_m[0], out.position[1] - exit.pos_m[1]) <= .05);
 }
 const g1ValveDrawS = g1Fill && Number.isFinite(g1Fill.lastWetS) ? g1Fill.lastWetS - g1Fill.firstWetS : undefined;
+const paddle = checkRinse ? final.graspContacts.find(p => p.worker === washed.worker && p.prop === "rinse-sprayer") : undefined;
 await report(
   JSON.stringify({
     mode: final.mode,
@@ -1023,7 +1052,7 @@ await report(
     heatOnly: final.heatOnlyS,
     steamPanTrip: checkSteamPan ? panTrip : undefined,
     dressingTrip: checkDressing ? caddyTrip : undefined,
-    rinse: checkRinse ? washed : undefined,
+    rinse: checkRinse ? { ...washed, grasp: paddle } : undefined,
     beanTrayTrip: stockTrips.find(trip => trip.job === "beans"),
     dryPastaTrayTrip: stockTrips.find(trip => trip.job === "dry"),
     humanProduceTrip: humanProduce,
@@ -1090,6 +1119,9 @@ if (checkBoard) {
   assert(audit?.enforced && audit.overlapTicks.forbidden === 0 && audit.overlapTicks["past-give"] === 0);
 }
 if (checkRinse) {
+  assert(paddle?.enforced && paddle.overlapTicks["pad-on-handle"] > 0, "Missing compliant rinse paddle contact");
+  assert.equal(paddle.overlapTicks.forbidden, 0, "Rigid hand or off-handle contact at the rinse paddle");
+  assert.equal(paddle.overlapTicks["past-give"], 0, "Rinse paddle compressed the lining beyond its travel");
   assert(washed.returned && washed.supported && washed.idleTicks>0 && washed.wetTicks>0);
   assert(washed.foodRays>0 && washed.foodRays+washed.boardRays===7);
   assert(Math.abs(washed.exposureS-washS)<1e-7 && washed.peakAngleRad>0 && washed.peakAngleRad<=.15);

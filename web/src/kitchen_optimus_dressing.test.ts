@@ -211,8 +211,11 @@ for (const [hz, obstructed] of [[30, false], [32, false], [30, true], [32, true]
                 (c.b.link?.includes("hand") && c.a.link?.includes("hip")))) {
               hipHits++;
             }
+            const hitA = c.a.fixture ?? c.a.agent;
+            const hitB = c.b.fixture ?? c.b.agent;
             if (b.lots["side-dressing"].holder === id &&
-              (c.b.fixture === "fx_sink_3comp_1" || c.b.fixture === "rinse-sprayer" || c.b.fixture === "rinse-supply") &&
+              (hitA === "fx_sink_3comp_1" || hitA === "rinse-sprayer" || hitA === "rinse-supply" ||
+                hitB === "fx_sink_3comp_1" || hitB === "rinse-sprayer" || hitB === "rinse-supply") &&
               !c.compliant && c.gap_m < -1e-6) {
               sinkViolations++;
             }
@@ -419,3 +422,56 @@ test("exhausted unilateral compliant pad travel on side-dressing fails closed an
   expect(contacts.grasp.opposedPinch(id, "side-dressing", cadFleet)).toBe(false);
   cell.dispose();
 }, 240_000);
+
+for (const hz of [30, 32]) {
+  test(`Optimus approaching the open walk-in cooler from the south clears the 110-deg door leaf at ${hz} Hz`, async () => {
+    const { b, cell, controller, props, cadFleet, contacts, id } = await setupDressingAssay({ withCrew: false });
+    // Restore side-lemons to the cooler shelf and start Optimus southeast of the swinging cooler leaf
+    // (the geometry where a 0.65 m apron routed into fx_walkin_cooler_14x16_cam_door).
+    b.completed.delete("lemon-wash");
+    b.side.completed.delete("lemon-wash");
+    b.lots["side-lemons"].at = "cooler";
+    b.lots["side-lemons"].holder = null as string | null;
+    b.lots["side-lemons"].kg = 1.68;
+    b.assignments.clear();
+    const r = controller.robots.find(x => x.id === id)!;
+    r.pose.t = [6.30, 1.50, 0];
+    r.yaw_rad = 2.2;
+    r.pose.q = [0, 0, Math.sin(1.1), Math.cos(1.1)];
+    const dog = controller.robots.find(x => x.id === "quad-arm-01");
+    if (dog) {
+      dog.pose.t = [13.71, 10.32, 0];
+      dog.yaw_rad = -Math.PI / 2;
+      dog.pose.q = [0, 0, -Math.SQRT1_2, Math.SQRT1_2];
+      (cell as unknown as { waiting: Map<string, [number, number]> }).waiting.set("quad-arm-01", [13.71, 10.32]);
+    }
+    b.assignments.set(id, { worker: id, id: "lemon-wash", station: "cooler", phase: "collect", progress: 0 });
+    props.update(b);
+    const dt = 1 / hz;
+    let packet = controller.snapshot();
+    let doorHits = 0, heldTicks = 0, unopposed = 0;
+    let holder: string | null = null;
+    for (let tick = 0; tick < hz * 35 && holder !== id; tick++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idleInput);
+      cell.afterStep(packet);
+      const res = contacts.last?.agents.get(id);
+      if (res && res.fraction < 0.02 &&
+        res.contacts.some(c =>
+          (c.a.agent ?? c.a.fixture) === "fx_walkin_cooler_14x16_cam_door" ||
+          (c.b.agent ?? c.b.fixture) === "fx_walkin_cooler_14x16_cam_door")) {
+        doorHits++;
+      }
+      holder = b.lots["side-lemons"].holder;
+      if (holder === id) {
+        heldTicks++;
+        if (!contacts.grasp.opposedPinch(id, "side-lemons", cadFleet)) unopposed++;
+      }
+    }
+    expect(doorHits).toBe(0);
+    expect(holder).toBe(id);
+    expect(heldTicks).toBeGreaterThan(0);
+    expect(unopposed).toBe(0);
+    cell.dispose();
+  }, 180_000);
+}

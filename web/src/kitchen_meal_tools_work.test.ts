@@ -321,14 +321,14 @@ test("each actual half-cup of broccoli changes the family bowl mesh; the last su
 });
 
 for (const [clock, hz] of [["service", 30], ["camera", 32]] as const) {
-  test(`loaded Optimus clears the cooler and carries the tray beyond the knee strike to the sink at ${hz} Hz`, async () => {
+  test(`loaded Optimus clears the cooler, seats the tray and releases the rinse paddle after washing at ${hz} Hz`, async () => {
     // In the original shift the knee hit the floor at 62.77 s. An upright robot
     // still stuck at the shelf is also a failure, so follow the accepted tray.
     const {stdout, stderr} = await promisify(execFile)(process.execPath, [
       new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname,
       "--mode", "hybrid", "--opening", "storage", "--menu", "minestrone",
       "--physics", "world", "--read-delay", "0", "--clock", clock, "--record",
-      "--job", "produce", "--seconds", "220", "--interval", "4",
+      "--job", "wash", "--seconds", "315", "--interval", "4",
     ], {timeout: 720000, maxBuffer: 16 * 1024 * 1024});
     if (stderr) console.error(stderr);
     const rows = stdout.trimEnd().split("\n").map(line => JSON.parse(line));
@@ -369,14 +369,28 @@ for (const [clock, hz] of [["service", 30], ["camera", 32]] as const) {
     expect(trip.minSinkGapM).toBeLessThanOrEqual(.002);
     expect(trip.waitedBesideTray).toBe(true);
     expect(trip.departureGapM).toBeGreaterThanOrEqual(.055 / 2);
+    expect(trip.minRetreatGapM).toBeGreaterThanOrEqual(-1e-6);
+    expect(trip.minRetreatGapM).toBeLessThanOrEqual(trip.departureGapM);
     expect(trip.clearRetreatM).toBeGreaterThan(.20);
     expect(trip.sinkSupport.normalZ).toBeGreaterThanOrEqual(.88);
     expect(Math.abs(trip.sinkSupport.gapM)).toBeLessThanOrEqual(.002);
     expect(shift.history.filter((job: MealAssignment) => job.id === "produce")).toEqual([
       expect.objectContaining({worker: trip.carrier}),
     ]);
+    const rinse = shift.rinse;
+    expect(rinse.worker).toBe(trip.carrier);
+    expect(rinse.grasp.enforced).toBe(true);
+    expect(rinse.grasp.overlapTicks).toMatchObject({forbidden: 0, "past-give": 0});
+    expect(rinse.grasp.overlapTicks["pad-on-handle"]).toBeGreaterThan(0);
+    expect(rinse.supported && rinse.returned).toBe(true);
+    expect(rinse.foodRays).toBeGreaterThan(0);
+    expect(rinse.foodRays + rinse.boardRays).toBe(7);
+    expect(rinse.peakCompressionM).toBeGreaterThan(0);
+    expect(rinse.peakAngleRad).toBeGreaterThan(0);
+    expect(rinse.wetTicks).toBeGreaterThanOrEqual(90 * hz);
+    expect(rinse.exposureS).toBeCloseTo(90, 7);
     console.info({hz, t:shift.elapsed, heldTicks:trip.heldTicks, support:trip.sinkSupport,
-      armGapM:trip.minArmChestGapM, sinkGapM:trip.minSinkGapM, retreatM:trip.clearRetreatM});
+      armGapM:trip.minArmChestGapM, sinkGapM:trip.minSinkGapM, retreatM:trip.clearRetreatM, rinse});
   }, 740000);
 }
 
@@ -508,7 +522,46 @@ test("a tray that rests on steel may settle in yaw; its actual height, tilt or a
   p.accept("produce",{p:[x,y,z],q:[Math.sin(0.09),0,0,Math.cos(0.09)]});expect(p.nearSeat(b,assignment)).toBe(false);
 });
 
-test("a cook actuates the actual clear rinse lever; spray follows the loaded tray to its outlet, the drainboard and the sink",async()=>{
+test("measured washing needs a docked pressing hand, a released tray, indicated flow and exposure together", () => {
+  const {b, a} = atJob("wash");
+  const worker: MealWorker = {id: a.worker, role: "cook", position: stations.sink.approach,
+    atDock: () => true, handReady: () => true};
+  const advance = (flow?: number, hand = worker, coverage?: () => number) =>
+    b.advance(.5, [hand], "measured", [], undefined, coverage, flow);
+  const full = () => 1;
+  expect(a.progress).toBe(0);
+  advance(undefined, worker, full);
+  expect(b.rinseValveOpen).toBe(false);
+  expect(b.washingProduce).toBe(false);
+  expect(a.progress).toBe(0);
+  advance(0, worker, full);
+  advance(1);
+  advance(1, worker, () => 0);
+  advance(1, {...worker, handReady: undefined}, full);
+  advance(1, {...worker, handReady: () => false}, full);
+  advance(1, {...worker, atDock: undefined}, full);
+  advance(1, {...worker, atDock: () => false}, full);
+  expect(a.progress).toBe(0);
+  const tray = b.lots.produce;
+  tray.holder = a.worker;
+  advance(1, worker, full);
+  tray.holder = null;
+  tray.at = "cooler";
+  advance(1, worker, full);
+  tray.at = "sink";
+  expect(a.progress).toBe(0);
+  advance(.5, worker, () => .25);
+  expect(a.progress).toBeCloseTo(.5 * .5 * .25, 10);
+  expect(b.washingProduce).toBe(true);
+  advance(undefined, worker, full);
+  expect(a.progress).toBeCloseTo(.0625, 10);
+  expect(b.rinseValveOpen).toBe(false);
+  expect(b.washingProduce).toBe(false);
+  b.advance(.5, [worker], "recipe");
+  expect(a.progress).toBeCloseTo(.5625, 10);
+});
+
+test("with the cook at the lever, metered spray follows the tray to its outlet, the drainboard and the sink",async()=>{
   const {b,a}=atJob("wash"),p=await props();p.update(b);
   const load=async(path:string)=>(await new GLTFLoader().parseAsync(await Bun.file(new URL(path,dir)).arrayBuffer(),"")).scene;
   const model=await load("assets/commissary_catering_3200.glb");
@@ -539,16 +592,23 @@ test("a cook actuates the actual clear rinse lever; spray follows the loaded tra
   function press(){
     crew.propose(1/30);crew.commitFraction(a.worker,1);
     const f=crew.frames()[0]!,hand=f.sockets.pinch_grip_R;
+    const reached = f.phase === "working" && new Vector3(hand[0],hand[2],-hand[1]).distanceTo(target)<0.022;
     b.advance(1/30,[{id:a.worker,role:"cook",position:[f.root.x,f.root.y],atDock:()=>f.phase==="working",
-      handReady:()=>new Vector3(hand[0],hand[2],-hand[1]).distanceTo(target)<0.022}],
-      "measured",[],undefined,()=>p.rinseCoverage());
+      handReady:()=>reached}], "measured",[],undefined,()=>p.rinseCoverage(),reached ? 1 : 0);
     p.update(b);
   }
   for(let i=0;i<120&&!spray.visible;i++)press();
   expect(b.washingProduce).toBe(true);expect(spray.visible).toBe(true);expect(spray.children).toHaveLength(10);
   expect(p.rinseCoverage()).toBe(1);
   const seated=kitchenLocalPoseFromThreeMatrix(tray.matrixWorld);
+  // At this longitudinal offset only the metal end of the pan is wet.
   p.accept("produce",{p:[seated.p[0]+.128,seated.p[1],seated.p[2]],q:seated.q});p.update(b);
+  const dry = a.progress;
+  expect(p.rinseCoverage()).toBe(0);
+  press();
+  expect(a.progress).toBe(dry);
+  // Moving the tray across the jets leaves part of the insert exposed.
+  p.accept("produce",{p:[seated.p[0],seated.p[1]+.065,seated.p[2]],q:seated.q});p.update(b);
   const fraction=p.rinseCoverage(),before=a.progress;
   expect(fraction).toBeGreaterThan(0);expect(fraction).toBeLessThan(1);
   press();expect(a.progress-before).toBeCloseTo(fraction/30,8);
@@ -628,7 +688,7 @@ test("each rinse stream stops at the first drawn solid when the yoke crosses the
     head.updateWorldMatrix(true, false);
     p.rinse.fitSink(sink);
     p.rinse.update(true, rawTray, 1, hardware);
-    let caught = 0, obscured = 0, struckFood = 0;
+    let caught = 0, obscured = 0, struckFood = 0, rimHits = 0;
     for (const jet of p.rinse.spray.children.slice(0, 7)) {
       const start = jet.localToWorld(new Vector3(0, -.5, 0));
       const end = jet.localToWorld(new Vector3(0, .5, 0));
@@ -638,6 +698,10 @@ test("each rinse stream stops at the first drawn solid when the yoke crosses the
       const first = hits[0]!;
       expect(end.distanceTo(first.point)).toBeLessThan(1e-6);
       if (rawTray.getObjectById(first.object.id)) {
+        if ((first.object as Mesh).geometry.type === "BoxGeometry" && first.object.name !== "prep-board-insert") {
+          rimHits++;
+          continue;
+        }
         caught++;
         if (first.object.name !== "prep-board-insert") struckFood++;
       } else if (hardware.includes(first.object as Mesh) && hits.some(hit => rawTray.getObjectById(hit.object.id))) {
@@ -650,7 +714,24 @@ test("each rinse stream stops at the first drawn solid when the yoke crosses the
       expect(struckFood).toBeGreaterThan(2);
     } else {
       expect(obscured).toBeGreaterThan(0);
+      expect(rimHits).toBe(1);
       expect(caught).toBeLessThan(7);
     }
   }
+  // Accepted 32 Hz delivery. Two streams clear the tray, one strikes
+  // the steel rim, and the other four land on food or the insert.
+  tray.position.set(2.123764556824314, .92756575395018, -18.949588058178463);
+  tray.quaternion.set(.0002095180146305941, .7070300516231796, .00022990128348576716, .707183434017883);
+  tray.updateWorldMatrix(true, true);
+  const exposure = p.rinse.exposure(rawTray, hardware);
+  const jet = p.rinse.spray.children[3]!;
+  const start = jet.localToWorld(new Vector3(0, -.5, 0));
+  const end = jet.localToWorld(new Vector3(0, .5, 0));
+  const ray = new Raycaster(start, end.clone().sub(start).normalize(), 0, 1);
+  ray.layers.enableAll();
+  const rim = ray.intersectObjects([rawTray, ...hardware, sink], true)[0]!;
+  expect(rim.object.parent).toBe(rawTray);
+  expect(rim.object.position.x).toBeCloseTo(-.084, 6);
+  expect(end.distanceTo(rim.point)).toBeLessThan(1e-6);
+  expect(exposure).toBe(4 / 7);
 });

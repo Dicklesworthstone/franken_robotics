@@ -148,6 +148,20 @@ test('replay verifies the actual worker clip, the labels and both copies of the 
   }
 });
 
+test('replay locates stale origin and future clearances without rewriting archived observations', () => {
+  const {records:[a,b]} = makePair(trace(),trace('speedrack_aisle'),options,'speedrack_aisle');
+  a.label.origin.sampled_safety.clearance_m = .75;
+  b.label.future[0].sampled_safety.clearance_m = .5;
+  b.label.future[7].sampled_safety.clearance_m = -.25;
+  const result = compareExecution(a,b);
+  assert.deepEqual(result.camera_clearance.clean,{samples:9,mismatch_ticks:[60],max_error_m:.25});
+  assert.deepEqual(result.camera_clearance.hazard,{samples:9,mismatch_ticks:[64,92],max_error_m:1.25});
+  assert.equal(b.label.future[7].sampled_safety.clearance_m,-.25);
+  assert.equal(result.after_prediction.hazard.min_clearance_m,1);
+  b.label.future[0].sampled_safety.clearance_m = null;
+  assert.throws(() => compareExecution(a,b), /Invalid camera clearance/);
+});
+
 test('model inputs, command uptake and actual movement can differ independently', () => {
   const hazard = trace('speedrack_aisle');
   hazard.frames.at(-1).x_m = .031;
@@ -178,6 +192,8 @@ test('reject changed prefixes, wrong treatment, rebuilds, stale inference and mi
     a => a.frames[4].rgb_base64 = rgb[1],
     a => a.frames[4].sensor_speed_mps = .1,
     a => a.readings[15].yaw = .01,
+    a => a.frames[5].clearance_m = -.2,
+    a => a.readings[91].clearance_m = .75,
     a => a.frames[5].source.patrol_world.active_hazards = [],
     a => a.frames[23].generation++,
     a => a.readings[16].build++,

@@ -1,5 +1,6 @@
 import {CylinderGeometry,Group,Matrix4,Mesh,MeshBasicMaterial,MeshStandardMaterial,Object3D,Quaternion,Raycaster,SphereGeometry,Vector3} from "three";
 import {kitchenFromThree,kitchenLocalPoseFromThreeMatrix,type ContactPoint} from "./spatial_contacts";
+import {rawIngredient} from "./produce_load";
 
 const steel=new MeshStandardMaterial({color:0xb9c8cd,metalness:0.78,roughness:0.30});
 const rubber=new MeshStandardMaterial({color:0x313638,roughness:0.68});
@@ -136,17 +137,17 @@ export class MealRinse {
       jet.stop=this.ray.intersectObject(sink,true)[0]?.point;
     }
   }
-  /** Fraction of the seven fixed shower streams intercepted by the actual food and tray. */
+  /** Steel stops a jet but only food and the draining insert count toward the wash. */
   exposure(tray:Object3D,obstructions:Object3D[] = []) {
     let caught=0;
     for(const jet of this.jets) {
       if(!jet.stop){jet.water.visible=false;continue;}
       this.aim(jet.offset);
       this.ray.far=this.from.distanceTo(jet.stop);
-      const food=tray.visible ? this.ray.intersectObject(tray,true)[0] : undefined;
+      const load=tray.visible ? this.ray.intersectObject(tray,true)[0] : undefined;
       const steel=tray.visible ? this.ray.intersectObjects(obstructions,true)[0] : undefined;
-      const hit=steel&&(!food||steel.distance<=food.distance)?steel:food;
-      if(food&&hit===food)caught++;
+      const hit=steel&&(!load||steel.distance<=load.distance)?steel:load;
+      if(load && hit === load && (load.object.name === "prep-board-insert" || rawIngredient(load.object))) caught++;
       jet.water.visible=true;
       connect(jet.water,this.spray.worldToLocal(this.from),this.spray.worldToLocal(this.endpoint.copy(hit?.point??jet.stop)));
     }

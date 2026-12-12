@@ -1,7 +1,8 @@
 import {ARCHETYPE_CATALOG} from './frankensim_physics';
-import type {FleetPacket} from './lie_fleet';
+import type {FleetPacket, RobotPacket} from './lie_fleet';
 import type {StaffFrame} from './kitchen_staff';
-import {BADAS_STEPS, BADAS_STEP_S, BADAS_WINDOW_S, SafetyTrack, sampleFromWorld, type FloorBox, type FloorDisc, type SafetyLabel, type SafetySample} from './safety_labels';
+import {includeMovingFixtures, movingClearance, physicalFixtures} from './moving_fixtures';
+import {BADAS_STEPS, BADAS_STEP_S, BADAS_WINDOW_S, SafetyTrack, gapToBox, sampleFromWorld, type FloorBox, type FloorDisc, type SafetyLabel, type SafetySample} from './safety_labels';
 import {FRAME_PERIOD_S, OPTICAL_STEP_S} from './weighted_camera';
 import {WORLD_SUBSTEP_S, type WorldFleet, type WorldRobotReading} from './world_fleet';
 import {WORLD_CLOCK, worldElapsed} from './world_clock';
@@ -66,9 +67,38 @@ export class EyeSafetyHistory<F extends Exposure> {
   }
 }
 
+type Room = {room_width_m: number; room_depth_m: number};
+
+function roomBoxes(packet: FleetPacket, room: Room, height: number) {
+  const w = room.room_width_m, d = room.room_depth_m;
+  const stationary = physicalFixtures(packet.obstacles_active, packet.moving_fixtures !== undefined);
+  const boxes: FloorBox[] = stationary.filter(b => b.max_m[2] > .002 && b.min_m[2] < height).map(b => ({
+    id: b.id, min: [b.min_m[0], b.min_m[1]], max: [b.max_m[0], b.max_m[1]],
+  }));
+  boxes.push({id: 'wall-south', min: [0, 0], max: [w, 0]}, {id: 'wall-north', min: [0, d], max: [w, d]},
+    {id: 'wall-west', min: [0, 0], max: [0, d]}, {id: 'wall-east', min: [w, 0], max: [w, d]});
+  return boxes;
+}
+
+/** The rendered patrol packet already contains the accepted foot stations. Do not read ahead
+ * from the worker or require a full mechanical history just to label a single image. */
+export function patrolWorldClearance(packet: FleetPacket, robot: RobotPacket, room: Room) {
+  const {x, y} = robot.pose_blender_m;
+  const {collision_radius_m: r, height_m: height} = ARCHETYPE_CATALOG[robot.archetype_id]!;
+  let gap = Infinity;
+  for (const b of roomBoxes(packet, room, height)) gap = Math.min(gap, gapToBox(x, y, r, b));
+  for (const peer of packet.robots) {
+    if (peer.id === robot.id) continue;
+    const p = peer.pose_blender_m;
+    gap = Math.min(gap, Math.hypot(x - p.x, y - p.y) - r - ARCHETYPE_CATALOG[peer.archetype_id]!.collision_radius_m);
+  }
+  return movingClearance({x, y, r}, height, packet.moving_fixtures, gap);
+}
+
 /** The world reports foot station, signed body velocity and its largest non-floor bumper reading at this tick. */
 export function eyeWorldSample(packet: FleetPacket, world: WorldFleet, selected: string,
-  room: {room_width_m: number; room_depth_m: number}, staff: readonly StaffFrame[], previousStaff: Map<string, [number, number, number]>) {
+  room: Room, staff: readonly StaffFrame[], previousStaff: Map<string, [number, number, number]>,
+  stepS = worldElapsed(packet.sim_time_s - OPTICAL_STEP_S, packet.sim_time_s)) {
   const worldS = world.timeS;
   if (worldS === null) return null;
   const readings = new Map<string, WorldRobotReading>(), radii = new Map<string, number>(), discs: FloorDisc[] = [];
@@ -87,8 +117,7 @@ export function eyeWorldSample(packet: FleetPacket, world: WorldFleet, selected:
   for (const person of staff) {
     const {x, y} = person.root, old = previousStaff.get(person.staff_id);
     previousStaff.set(person.staff_id, [x, y, worldS]);
-    const expected = worldElapsed(packet.sim_time_s - OPTICAL_STEP_S, packet.sim_time_s);
-    if (!old || Math.abs(worldS - old[2] - expected) > 1e-9) { staffReady = false; continue; }
+    if (!old || Math.abs(worldS - old[2] - stepS) > 1e-9) { staffReady = false; continue; }
     // Enclose the horizontal projection of the accepted human capsules in a disc at the root.
     let r = 0;
     for (const volume of person.volumes) for (const p of [volume.p0, volume.p1]) {
@@ -99,13 +128,10 @@ export function eyeWorldSample(packet: FleetPacket, world: WorldFleet, selected:
   }
   for (const id of previousStaff.keys()) if (!staff.some(person => person.staff_id === id)) previousStaff.delete(id);
   if (!readings.has(selected) || !staffReady) return null;
-  const w = room.room_width_m, d = room.room_depth_m;
   const robot = packet.robots.find(r => r.id === selected)!;
-  const height = ARCHETYPE_CATALOG[robot.archetype_id]!.height_m;
-  const boxes: FloorBox[] = packet.obstacles_active.filter(b => b.max_m[2] > .002 && b.min_m[2] < height).map(b => ({
-    id: b.id, min: [b.min_m[0], b.min_m[1]], max: [b.max_m[0], b.max_m[1]],
-  }));
-  boxes.push({id: 'wall-south', min: [0, 0], max: [w, 0]}, {id: 'wall-north', min: [0, d], max: [w, d]},
-    {id: 'wall-west', min: [0, 0], max: [0, d]}, {id: 'wall-east', min: [w, 0], max: [w, d]});
-  return {...sampleFromWorld(worldS, selected, readings, id => radii.get(id)!, boxes, discs), world_clock: WORLD_CLOCK};
+  const spec = ARCHETYPE_CATALOG[robot.archetype_id]!;
+  const boxes = roomBoxes(packet, room, spec.height_m);
+  const sample = sampleFromWorld(worldS, selected, readings, id => radii.get(id)!, boxes, discs);
+  return {...includeMovingFixtures(sample, spec.collision_radius_m, spec.height_m, packet.moving_fixtures, stepS),
+    world_clock: WORLD_CLOCK};
 }

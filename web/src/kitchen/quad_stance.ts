@@ -61,20 +61,25 @@ function pawFrame(leg: PawLeg, base: Frame, joints: number[]): Frame {
   return {p, q};
 }
 
-/** Initial paw displacement along a separating direction from the three
+/** Initial paw displacement along a separating direction from each of the three
  * proposed motor increments. Common chassis motion cancels between paws. */
-function pawMotionAlong(leg: PawLeg, base: Frame, old: number[], goal: MotorAngles, tip: Vector3, normal: Vector3) {
+function pawJointMotionAlong(leg: PawLeg, base: Frame, old: number[], goal: MotorAngles, tip: Vector3, normal: Vector3) {
   const pivot = leg.hip.clone().applyQuaternion(base.q).add(base.p), rotation = base.q.clone();
   const axis = new Vector3(), radius = new Vector3();
-  let along = 0;
+  const terms = [0, 0, 0];
   for (const [i, segment] of [leg.thigh, leg.shank, leg.paw].entries()) {
     const jointAxis = i === 0 ? axisX : axisZ;
     axis.copy(jointAxis).applyQuaternion(rotation);
-    along += (goal[leg.joints[i]!.name]! - old[i]!) * axis.cross(radius.subVectors(tip, pivot)).dot(normal);
+    terms[i] = (goal[leg.joints[i]!.name]! - old[i]!) * axis.cross(radius.subVectors(tip, pivot)).dot(normal);
     rotation.multiply(jointRotation.setFromAxisAngle(jointAxis, old[i]!));
     pivot.add(lever.copy(segment).applyQuaternion(rotation));
   }
-  return along;
+  return terms;
+}
+
+function pawMotionAlong(leg: PawLeg, base: Frame, old: number[], goal: MotorAngles, tip: Vector3, normal: Vector3) {
+  const [t0, t1, t2] = pawJointMotionAlong(leg, base, old, goal, tip, normal);
+  return t0! + t1! + t2!;
 }
 
 function solvePaw(leg: PawLeg, base: Frame, target: Vector3, old: number[], maxStep: number) {
@@ -228,21 +233,34 @@ export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to:
     obeyFloor(leg, to, q, old, maxStep);
     leg.joints.forEach((joint, i) => { result[joint.name] = q[i]!; });
   }
-  if (lostTraction || legContact) {
-    const normal = new Vector3();
-    for (let i = 0; i < feet.length; i++) for (let j = i + 1; j < feet.length; j++) {
-      const a = feet[i]!, b = feet[j]!;
-      normal.subVectors(a.paw.p, b.paw.p);
-      if (normal.lengthSq() > (a.leg.radius + b.leg.radius + SOLE_FLOOR_MARGIN_M) ** 2) continue;
-      const aTravel = pawMotionAlong(a.leg, from, a.q, result, a.paw.p, normal);
-      const bTravel = -pawMotionAlong(b.leg, from, b.q, result, b.paw.p, normal);
-      if (aTravel + bTravel >= 0) continue;
-      // Near touching rubber, a safe end pose may still cross the neighbour
-      // at the beginning of the motor sweep. Let the leg moving apart lead.
-      for (const [foot, travel] of [[a, aTravel], [b, bTravel]] as const) {
-        const clearance = foot.leg.radius + SOLE_FLOOR_MARGIN_M;
-        if (travel >= 0 || foot.paw.p.y <= clearance || pawFrame(foot.leg, to, foot.q).p.y <= clearance) continue;
-        foot.leg.joints.forEach((joint, j) => { result[joint.name] = foot.q[j]!; });
+  const normal = new Vector3();
+  for (let i = 0; i < feet.length; i++) for (let j = i + 1; j < feet.length; j++) {
+    const a = feet[i]!, b = feet[j]!;
+    normal.subVectors(a.paw.p, b.paw.p);
+    if (normal.lengthSq() > (a.leg.radius + b.leg.radius + SOLE_FLOOR_MARGIN_M) ** 2) continue;
+    const aTravel = pawMotionAlong(a.leg, from, a.q, result, a.paw.p, normal);
+    const bTravel = -pawMotionAlong(b.leg, from, b.q, result, b.paw.p, normal);
+    if (aTravel + bTravel >= 0) continue;
+    // Near touching rubber, a safe end pose may still cross the neighbour
+    // at the beginning of the motor sweep. Let the leg moving apart lead.
+    let heldAny = false;
+    for (const [foot, travel] of [[a, aTravel], [b, bTravel]] as const) {
+      const clearance = foot.leg.radius + SOLE_FLOOR_MARGIN_M;
+      if (travel >= 0 || foot.paw.p.y <= clearance || pawFrame(foot.leg, to, foot.q).p.y <= clearance) continue;
+      foot.leg.joints.forEach((joint, k) => { result[joint.name] = foot.q[k]!; });
+      heldAny = true;
+    }
+    // If both paws are grounded and still closing (e.g. fore/aft pitch unwinding faster
+    // than lateral hip roll after a sidestep), hold only the closing joint axes while
+    // allowing separating axes such as hip abduction to open the gap.
+    if (!heldAny) {
+      const opp = normal.clone().negate();
+      for (const [foot, dir] of [[a, normal], [b, opp]] as const) {
+        const terms = pawJointMotionAlong(foot.leg, from, foot.q, result, foot.paw.p, dir);
+        const q = foot.leg.joints.map((joint, k) => (terms[k]! < 0 ? foot.q[k]! : result[joint.name]!));
+        const maxStep = foot.leg.rate * Math.max(dt, next.time - previous.time);
+        obeyFloor(foot.leg, to, q, foot.q, maxStep);
+        foot.leg.joints.forEach((joint, k) => { result[joint.name] = q[k]!; });
       }
     }
   }

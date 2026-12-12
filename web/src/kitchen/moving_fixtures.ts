@@ -1,4 +1,5 @@
 import type { RigidPose } from "./spatial_contacts";
+import { floorRectGap, type FloorRect } from "./patrol_footprint";
 import { BADAS_STEPS, BADAS_STEP_S, gapToBox, timeToBox, type FloorBox, type SafetySample } from "./safety_labels";
 
 /** This order is the native moving-box group number. The planner still owns the full swept envelopes. */
@@ -54,6 +55,32 @@ function pivotRadius(parts: FixtureMotion["parts"]) {
   for (const [x, y, , hx, hy] of parts) r = Math.max(r, Math.hypot(Math.abs(x) + hx, Math.abs(y) + hy));
   radii.set(parts, r);
   return r;
+}
+
+/** Instantaneous image label. World stations use discs and planar drives use oriented chassis.
+ * Transform the probe once per assembly so a swinging panel never becomes its swept box. */
+export function movingClearance(probe: FloorRect | {x: number; y: number; r: number}, height: number,
+  moving: readonly FixtureMotion[] | undefined, nearest: number): number {
+  if (!moving?.length) return nearest;
+  const reach = "r" in probe ? probe.r : Math.hypot(probe.length, probe.width);
+  for (const m of moving) {
+    const [x, y, z, yaw] = m.to;
+    const dx = probe.x - x, dy = probe.y - y;
+    if (Math.hypot(dx, dy) > pivotRadius(m.parts) + reach + Math.max(0, nearest)) continue;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const px = c * dx + s * dy, py = c * dy - s * dx;
+    const rect = "r" in probe ? null : {...probe, x: px, y: py,
+      c: c * probe.c + s * probe.s, s: c * probe.s - s * probe.c};
+    for (const [bx, by, bz, hx, hy, hz] of m.parts) {
+      if (z + bz - hz >= height || z + bz + hz <= .002) continue;
+      const limit = reach + Math.max(0, nearest);
+      if (Math.abs(px - bx) > limit + hx || Math.abs(py - by) > limit + hy) continue;
+      const gap = rect ? floorRectGap(rect, {x: bx, y: by, c: 1, s: 0, length: hx, width: hy}).gap
+        : gapToBox(px, py, reach, {id: m.id, min: [bx - hx, by - hy], max: [bx + hx, by + hy]});
+      nearest = Math.min(nearest, gap);
+    }
+  }
+  return nearest;
 }
 
 function closestApproach(x: number, y: number, vx: number, vy: number, duration: number) {

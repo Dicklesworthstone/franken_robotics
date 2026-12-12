@@ -18,6 +18,7 @@ const web = createRequire(new URL('../../web/package.json',import.meta.url));
 const {blake3} = await import(pathToFileURL(web.resolve('@noble/hashes/blake3.js')).href);
 const inputFrames = 16, futureFrames = 8, count = inputFrames + futureFrames;
 const endTick = (count - 1) * 4;
+const clearanceToleranceM = 1e-9;
 const safetyScope = 'Clearance and 6.4 s projected TTC use plan-view discs and active obstacle boxes. ' +
   'The native world inserts the rack destination or swept door box at activation. Moving CAD contacts are checked separately.';
 function safetyScopeFor(support,readings) {
@@ -156,6 +157,8 @@ function validate(arm, seed, toggle, hazards) {
     if (i) {
       const r = readings[f.exposure_tick-1];
       assert(f.x_m === r.x && f.y_m === r.y && Math.abs(f.yaw_rad-r.yaw) < 1e-9,'Eye and body pose disagree');
+      assert(Number.isFinite(f.clearance_m) && Math.abs(f.clearance_m-r.clearance_m) < clearanceToleranceM,
+        `Eye and body clearance disagree at tick ${f.exposure_tick} (${f.clearance_m} vs ${r.clearance_m} m)`);
     }
   }
 }
@@ -274,6 +277,20 @@ function checkMotion(row) {
   }
 }
 
+// Old captures can pair the shield's earlier clearance with an accepted camera pose.
+// Preserve those observations and score safety from the mechanical ticks as before.
+function cameraClearance(row) {
+  const samples = [row.label.origin,...row.label.future], mismatch_ticks = [];
+  let max_error_m = 0;
+  for (const {exposure_tick:tick,sampled_safety} of samples) {
+    assert(Number.isFinite(sampled_safety?.clearance_m),`Invalid camera clearance at tick ${tick}`);
+    const error = Math.abs(sampled_safety.clearance_m-row.counterfactual.readings[tick-1].clearance_m);
+    if (error >= clearanceToleranceM) mismatch_ticks.push(tick);
+    max_error_m = Math.max(max_error_m,error);
+  }
+  return {samples:samples.length,mismatch_ticks,max_error_m};
+}
+
 /** The model sees sixteen exposures. Measure how far apart the two robots actually move in the
  * next second, separately from the predicted paths. A changed scene can also affect the shield. */
 export function compareExecution(clean,hazard) {
@@ -341,6 +358,7 @@ export function compareExecution(clean,hazard) {
     clean:safety(a.readings.slice(0,end),start),hazard:safety(b.readings.slice(0,end),start)});
   return {pair_id:a.pair_id,seed:a.seed,hazard:a.hazard,first_divergence_tick:a.first_divergence_tick,
     world_sha256:a.world_sha256 ?? null,moving_box_support:a.moving_box_support ?? null,
+    camera_clearance:{clean:cameraClearance(clean),hazard:cameraClearance(hazard)},
     safety_scope:a.safety_scope ?? safetyScope,bumper:'contact_peak_n' in a.readings[0] ? 'peak across substeps' : 'outer tick sample',
     before_prediction:interval(a.toggle_after_tick,lastInput),after_prediction:interval(lastInput,endTick),
     changed_input_rgb:changed >= 0 && changed < inputFrames,same_sensor_speeds:sameSpeed,same_motion_through_input:sameBody,

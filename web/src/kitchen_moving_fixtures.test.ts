@@ -3,12 +3,16 @@ import { Box3, type Group, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { initKitchenWasm } from "./kitchen/badas_edge";
+import { eyeWorldSample, patrolWorldClearance } from "./kitchen/eye_safety";
 import { CommissaryFleetController, manifestFromKitchenFiles, type FleetPacket } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
-import { type FixtureMotion, includeMovingFixtures, movingBoxRows, physicalFixtures } from "./kitchen/moving_fixtures";
+import { type FixtureMotion, includeMovingFixtures, movingBoxRows, movingClearance, physicalFixtures } from "./kitchen/moving_fixtures";
+import { floorRectGap } from "./kitchen/patrol_footprint";
 import { patrolWorld } from "./kitchen/patrol_world_family";
 import { type SafetySample } from "./kitchen/safety_labels";
 import { worldElapsed } from "./kitchen/world_clock";
+import { WorldFleet } from "./kitchen/world_fleet";
+import { worldRobotModels } from "./kitchen/world_models";
 
 const file = (suffix: string) => Bun.file(new URL("../static/kitchen/assets/commissary_catering_3200." + suffix, import.meta.url));
 const manifest = await file("scene3d.v1.json").json();
@@ -130,6 +134,22 @@ for (const fitted of [false,true]) for (const hz of [30, 32]) for (const blocked
           if (fraction > 0) clipped.add(m.id);
           expect(m.remaining).toBe(0);
         }
+        if (fitted && i % 4 === 0) {
+          // Independent forward transform into the room. Check both camera footprints on
+          // each side of contact, including the stationary ticks of an obstructed stroke.
+          const p = touch(m, 1/hz, 1), height = p.z + .01;
+          const c = Math.cos(m.to[3]), s = Math.sin(m.to[3]);
+          const rect = {x: p.x, y: p.y, c: .6, s: .8, length: .04, width: .02};
+          let expected = Infinity;
+          for (const [x,y,z,hx,hy,hz] of m.parts) {
+            if (m.to[2] + z - hz >= height || m.to[2] + z + hz <= .002) continue;
+            expected = Math.min(expected, floorRectGap(rect, {x: m.to[0] + c*x - s*y,
+              y: m.to[1] + s*x + c*y, c, s, length: hx, width: hy}).gap);
+          }
+          expect(movingClearance(rect, height, [m], 10)).toBeCloseTo(expected, 9);
+          expect(movingClearance({x: p.x, y: p.y, r: .005}, height, [m], 10)).toBeCloseTo(.005, 6);
+          expect(movingClearance({x: p.x, y: p.y, r: .015}, height, [m], 10)).toBeCloseTo(-.005, 6);
+        }
         const packed = nativeBounds(m), drawn = new Box3().setFromObject(node, true);
         worst = Math.max(worst, packed.min.distanceTo(drawn.min), packed.max.distanceTo(drawn.max));
         expect(worst).toBeLessThan(.001);
@@ -186,6 +206,7 @@ test("the native drive leaves the future aisle clear until the real rolling rack
     expect(first.engine_backend).toBe("rust-wasm-delassus-frob-lie");
     expect(first.obstacles_active.find(o => o.id === groups[0])!.min_m[0]).toBeLessThan(7.1);
     expect(first.moving_fixtures![0]!.to[0]).toBeGreaterThan(7.78);
+    expect(fleet.patrolCameraClearance(id)).toBeGreaterThan(0);
     expect(robot.mechanics.contact.bumper_force_n).toBe(0);
     expect(Math.abs(robot.pose_blender_m.x - 7.1)).toBeLessThan(.002);
     expect(contacts.last!.agents.get(movers.rack.name)!.fraction).toBe(1);
@@ -195,10 +216,68 @@ test("the native drive leaves the future aisle clear until the real rolling rack
     expect(held.remaining).toBe(0);
     expect(held.to[0]).toBeLessThan(first.moving_fixtures![0]!.to[0]);
     expect(held.to[0]).toBeGreaterThan(7.5);
+    const gap = fleet.patrolCameraClearance(id)!;
     fleet.toggleHazard("speedrack_aisle", false);
-    expect(step().moving_fixtures![0]!.to[0]).toBeGreaterThan(held.to[0]);
+    const withdrawing = step();
+    expect(withdrawing.moving_fixtures![0]!.to[0]).toBeGreaterThan(held.to[0]);
+    expect(withdrawing.obstacles_active.some(b => b.id === groups[0])).toBe(false);
+    expect(fleet.patrolCameraClearance(id)!).toBeGreaterThan(gap);
+    expect(fleet.patrolCameraClearance(id)!).toBeLessThan(gap + .1);
   }
 }, 30000);
+
+test("the G1 camera and mechanical tick see the same fitted rack during insertion and withdrawal", async () => {
+  const pkg = new URL("../static/kitchen/world/", import.meta.url);
+  const bindings = await import(new URL("frob_kitchen_world.js", pkg).href);
+  bindings.initSync({module: new WebAssembly.Module(await Bun.file(new URL("frob_kitchen_world_bg.wasm", pkg)).arrayBuffer())});
+  await initKitchenWasm();
+  for (const hz of [30,32]) {
+    const room = (await new GLTFLoader().parseAsync(await file("glb").arrayBuffer(), "")).scene;
+    installEquipmentContacts(room, manifest, (await new GLTFLoader().parseAsync(hardware, "")).scene);
+    const movers = createKitchenMovers(room, manifest), scene = new Scene();
+    scene.add(room, movers.rack);
+    scene.updateMatrixWorld(true);
+    const contacts = new ServiceContacts(room, movers), cad = new KitchenCadFleet();
+    const fleet = new CommissaryFleetController(map, "patrol", undefined, true, "fixed-map", patrolWorld(3));
+    const id = fleet.addRobot("g1", "probe", {position: [6.66,7.33145,0], yaw: 0});
+    for (const r of [...fleet.robots]) if (r.id !== id) fleet.removeRobot(r.id);
+    expect(fleet.initializeNativeMechanics()).toBe(true);
+    fleet.setMotionAcceptance((a,b) => contacts.patrol(cad,a,b),
+      {coldRoomDoors: false, articulatedRobots: true, movingFixtures: true});
+    const world = new WorldFleet(bindings, worldRobotModels());
+    fleet.useWorldPhysics(world);
+    const step = () => fleet.step(1/hz, {collision_risk:0, steering_rad:0, accel_mps2:0, speed_mps:0,
+      source:"neutral", frame_seq:0, latency_ms:0});
+    try {
+      for (let i = 0; i < 16; ++i) step();
+      for (let i = 0; i < 24; ++i) {
+        if (i === 0 || i === 15) fleet.toggleHazard("speedrack_aisle", i === 0);
+        const packet = step(), robot = packet.robots[0]!;
+        const sample = eyeWorldSample(packet, world, id, fleet.map, [], new Map(), fleet.fixtureStepS)!;
+        expect(sample.nearest).toBe("hazard-speedrack-aisle");
+        const gap = patrolWorldClearance(packet, robot, fleet.map);
+        expect(gap).toBeCloseTo(sample.clearance_m, 10);
+        if (i === 0 || i === 15) {
+          const boxes = {...packet, moving_fixtures: undefined};
+          const planned = patrolWorldClearance(boxes, robot, fleet.map);
+          expect(planned).toBeCloseTo(eyeWorldSample(boxes, world, id, fleet.map, [], new Map())!.clearance_m, 10);
+          if (i === 0) expect(gap).toBeGreaterThan(planned + .35);
+          else expect(gap).toBeLessThan(planned - .5);
+        }
+      }
+    } finally { world.dispose(); }
+  }
+}, 45000);
+
+test("camera clearance respects nearer steel, low chassis and an already overlapping panel", () => {
+  const hinge: FixtureMotion = {id: "hazard-combi-door", from: [0,0,1,0], to: [0,0,1,Math.PI/2],
+    parts: [[.5,0,0,.5,.05,.1]], remaining: 0};
+  const body = {x: .2, y: .5, c: 1, s: 0, length: .1, width: .2};
+  expect(movingClearance(body, .8, [hinge], .3)).toBe(.3);
+  expect(movingClearance(body, 1, [hinge], .03)).toBe(.03);
+  expect(movingClearance(body, 1, [hinge], .3)).toBeCloseTo(.05, 10);
+  expect(movingClearance({...body, x: .1}, 1, [hinge], -.02)).toBeCloseTo(-.05, 10);
+});
 
 test("translation ends at the stop, then only the approaching robot can close the gap", () => {
   const rack: FixtureMotion = {id: "hazard-speedrack-aisle", from: [2.1,0,0,0], to: [2,0,0,0],

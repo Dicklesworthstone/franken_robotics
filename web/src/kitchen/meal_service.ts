@@ -1453,8 +1453,12 @@ export class KitchenMealService {
         this.pasta.add(0, ingredients.pastaWaterKg * active / job.seconds, 18);
         this.fillingWater = true;
       }
-      if (a.id === "wash" && sinkKg !== undefined) {
-        this.rinseFlowFraction = rinseFlow ?? (active > 0 ? 1 : 0);
+      if (a.id === "wash") {
+        // A lever can stay open while a hand withdraws or the tray moves.
+        // Only the recipe clock infers flow from time spent at the sink.
+        if (sinkKg === undefined || !(sinkKg > 0)) continue;
+        if (portions === "measured" && (!worker.atDock || !worker.handReady)) continue;
+        this.rinseFlowFraction = rinseFlow ?? (portions === "recipe" && active > 0 ? 1 : 0);
         this.rinseValveOpen = this.rinseFlowFraction > 0;
         const fraction = portions === "recipe" ? 1 : rinseCoverage?.() ?? 0;
         if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) throw new RangeError("Invalid rinse exposure");

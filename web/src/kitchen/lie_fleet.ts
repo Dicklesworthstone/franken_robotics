@@ -31,7 +31,7 @@ import { coldRoomWalls } from "./cold_room_walls";
 import { quadArmLinkAngle } from "../figures/quad-arm";
 import type { WorldPhysics } from "./world_fleet";
 import { worldElapsed } from "./world_clock";
-import { physicalFixtures, type FixtureMotion } from "./moving_fixtures";
+import { movingClearance, physicalFixtures, type FixtureMotion } from "./moving_fixtures";
 import { dockedChassisFootprint } from "./meal_navigation";
 import {floorRectGap, type FloorRect} from "./patrol_footprint";
 import {PATROL_FAMILY, patrolRobot, type PatrolWorld} from "./patrol_world_family";
@@ -1401,8 +1401,11 @@ export class CommissaryFleetController {
   patrolCameraClearance(robotId: string): number | undefined {
     const robot = this.robots.find(r => r.id === robotId);
     if (!robot || !this.usesPatrolFootprint(robot)) return undefined;
-    return computeClearanceAndRepulsion(robot.pose.t, robot.yaw_rad, loadedSpec(robot, this.sceneSweepsArticulatedRobots),
-      robotId, this.activeObstacles(), clearancePeers(this.robots, this.sceneSweepsArticulatedRobots), this.map, true).minClear;
+    const spec = loadedSpec(robot, this.sceneSweepsArticulatedRobots);
+    const stationary = physicalFixtures(this.activeObstacles(), this.movingFixtures !== undefined);
+    const gap = computeClearanceAndRepulsion(robot.pose.t, robot.yaw_rad, spec, robotId, stationary,
+      clearancePeers(this.robots, this.sceneSweepsArticulatedRobots), this.map, true).minClear;
+    return movingClearance(chassisRect(robot.pose.t, robot.yaw_rad, spec), spec.height_m + .04, this.movingFixtures, gap);
   }
 
   get serviceMode(): "hybrid" | "human" | null {

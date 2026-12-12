@@ -7,8 +7,7 @@ import {createKitchenRenderer, FPV_SIZE} from '/kitchen/f3d_renderer.mjs';
 import {GUIDE_LAYER, INTERIOR_LAYER, loadKitchen} from '/kitchen/kitchen_scene.mjs';
 import {KitchenCadFleet} from './body_mesh';
 import {measureEyeCalibration} from './eye_calibration';
-import {EyeSafetyHistory, eyeWorldSample, type EyeSafetyLabel} from './eye_safety';
-import {includeMovingFixtures, physicalFixtures} from './moving_fixtures';
+import {EyeSafetyHistory, eyeWorldSample, patrolWorldClearance, type EyeSafetyLabel} from './eye_safety';
 import {kitchenRobotBody} from './contact_footprints';
 import {meshesFor} from '../figures/three-kit';
 import {ARCHETYPE_CATALOG, ARCHETYPE_LIST} from './frankensim_physics';
@@ -1073,12 +1072,9 @@ function sampleRecordedWorld(packet: FleetPacket, dt: number) {
     safetyHistory = new EyeSafetyHistory(id);
     previousStaffPositions.clear();
   }
-  const moving = packet.moving_fixtures;
-  const room = moving ? {...packet, obstacles_active: physicalFixtures(packet.obstacles_active, true)} : packet;
-  const stationary = eyeWorldSample(room, world, id, controller!.map, meal?.acceptedStaff ?? [], previousStaffPositions);
-  if (!stationary) { safetyHistory.reset(); return; }
-  const body = ARCHETYPE_CATALOG[packet.robots.find(r => r.id === id)!.archetype_id]!;
-  const sample = includeMovingFixtures(stationary, body.collision_radius_m, body.height_m, moving, controller!.fixtureStepS);
+  const sample = eyeWorldSample(packet, world, id, controller!.map, meal?.acceptedStaff ?? [],
+    previousStaffPositions, controller!.fixtureStepS);
+  if (!sample) { safetyHistory.reset(); return; }
   const camera = crewCameras.streams.get(id)?.camera;
   if (camera?.robot !== id) { safetyHistory.reset(); return; }
   // The counterfactual recorder scores every mechanical tick, even between exposures. The policy has
@@ -1146,6 +1142,12 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
     return;
   }
   const speedMps = odometry ? noisySpeed(measured, speedInput.sigma, seed, controller.tick, robotId) : body.velocity.speed_mps;
+  let clearance = body.wm_fusion.min_clearance_m;
+  if (recorder && !controller.serviceMode) {
+    clearance = body.joints.physics === 'frankensim-world' && 'obstacles_active' in state
+      ? patrolWorldClearance(state, body, controller.map)
+      : controller.patrolCameraClearance(robotId) ?? clearance;
+  }
   const exposure: BodyExposure = {tick: controller.tick, timeS: controller.sim_time_s, generation, speedMps,
     source: recorder ? {generation, scene: kitchen.manifest.scene_id, renderer: activeView.label, physics: physicsBackend(),
       ...(odometry && estimator !== 'unsupported' && {speed_source: 'odometry', speed_estimator: estimator,
@@ -1156,7 +1158,7 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
     calibration: recorder?.calibrated ? measureEyeCalibration(onboard, pose, FPV_SIZE, FPV_SIZE,
       body.joints.physics === 'frankensim-world' ? body.joints.world_root : undefined) : undefined,
     labels: {x_m: pose.x, y_m: pose.y, yaw_rad: pose.yaw, shield_active: body.wm_fusion.shield_active,
-      clearance_m: controller.patrolCameraClearance(robotId) ?? body.wm_fusion.min_clearance_m,
+      clearance_m: clearance,
       bumper_force_n: body.mechanics.contact.bumper_force_n,
       applied_frame_seq: body.wm_fusion.used_wm ? body.wm_fusion.frame_seq : 0}};
   const {readback} = await activeView.renderFpv(onboard, exposure.tick, stream.camera);

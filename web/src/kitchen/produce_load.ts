@@ -5,6 +5,12 @@ const steelDensity = 7900, boardDensity = 950; // kg/m³, 304 stainless and food
 const panGaugeM = .0004, tubeWallM = .001;
 const ingredients = ["onion", "carrot", "cabbage", "celery", "spinach", "zucchini"] as const;
 type Ingredient = typeof ingredients[number];
+/** Match a raw object to the ingredient whose mass it carries on the tray. */
+export function rawIngredient(node: Object3D): Ingredient | undefined {
+  return node instanceof Mesh
+    ? ingredients.find(key => node.name === key || node.name.startsWith(key + "-"))
+    : undefined;
+}
 type MassProperties = {kg: number; moment: Vector3};
 /** Symmetric 3x3 inertia tensor in tray-local kitchen axes [ixx, iyy, izz, ixy, ixz, iyz] (kg·m^2). */
 export type SymInertia3 = [number, number, number, number, number, number];
@@ -87,7 +93,7 @@ export function produceMassProperties(carrier: Object3D, whole: Group, diced: Gr
   const lots = new Map<Ingredient, ReturnType<typeof solidVolume>[]>();
   for (const node of whole.children) {
     if (!(node instanceof Mesh)) continue;
-    const ingredient = ingredients.find(key => node.name === key || node.name.startsWith(key+"-"));
+    const ingredient = rawIngredient(node);
     if (ingredient) {
       const samples = lots.get(ingredient) ?? [];
       samples.push(solidVolume(node, carrier));

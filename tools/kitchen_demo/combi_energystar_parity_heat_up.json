@@ -1,0 +1,149 @@
+{
+  "class_filter": {
+    "classification": "Type II",
+    "fuel": "Electric",
+    "input_kw": [
+      37.0,
+      38.5
+    ],
+    "product_type": "Combination",
+    "steam_pans": 20
+  },
+  "class_members": [
+    4609914,
+    4609954,
+    3436299,
+    3436300,
+    3436301,
+    3436302,
+    3436303,
+    3436304,
+    3436309,
+    3436310,
+    3436297,
+    3436298,
+    3436295,
+    3436296,
+    3436305,
+    3436306,
+    3436307,
+    3436308,
+    4481068,
+    4514284,
+    2407121,
+    2406797,
+    2406809,
+    2406811
+  ],
+  "notes": [
+    "The dataset lists convection preheat energy in whole kWh, so that row is compared to +/- 0.5 kWh.",
+    "The twin's cavity is the commissary roll-in's 640 x 700 x 1680 mm; the dataset lists no cavity.",
+    "Parity only: published test conditions are loose, and one listed model is not a calibration.",
+    "These rows had been read before this prediction was frozen. The twin's parameters are fitted to its F2861 reference record alone, and no listed model is fitting data."
+  ],
+  "prediction": {
+    "file": "tools/kitchen_demo/combi_energystar_prediction_heat_up.json",
+    "frozen_at": "2026-12-12T19:03:08.439Z",
+    "frozen_commit": "f245f425a0fbe8e2e84722a4d7df06c43119e44c",
+    "rows_known_at_freeze": true,
+    "sha256": "cfc0ff53e46719c57376ca7ee400b8126c795ea8b0e534136770d70a1da47ac7",
+    "twin_source": "frankensim 472fde6211d854e4d2c56ba8c234ccd973d9b19a, franken_robotics 06d7beb4f38fe20957cbb3999682a5ad1b9eda17, asupersync 48af8f9ca3b7da32841d5606b4847377984ebae4",
+    "twin_wasm_sha256": "9a1ef8211af308c2ecaf263e111a9a425ec6f727e08bbd4796e64407503d2c11"
+  },
+  "quantities": {
+    "convection_idle_kw": {
+      "class": {
+        "distinct_values": 6,
+        "max": 1.98,
+        "min": 1.59,
+        "models": 24
+      },
+      "class_position": "above",
+      "gap": 0.01243465110990849,
+      "measured": 1.97,
+      "predicted": 1.9824346511099085,
+      "ratio": 1.0063120056395474
+    },
+    "convection_preheat_kwh": {
+      "class": {
+        "distinct_values": 3,
+        "max": 3.0,
+        "min": 1.0,
+        "models": 24
+      },
+      "class_position": "below",
+      "gap": -1.1481785901357129,
+      "measured": 2.0,
+      "predicted": 0.851821409864287,
+      "ratio": 0.4259107049321435
+    },
+    "convection_preheat_min": {
+      "class": {
+        "distinct_values": 5,
+        "max": 4.33,
+        "min": 2.9,
+        "models": 24
+      },
+      "class_position": "above",
+      "gap": 1.1663298513517493,
+      "measured": 4.0,
+      "predicted": 5.166329851351749,
+      "ratio": 1.2915824628379373
+    },
+    "steam_idle_kw": {
+      "class": {
+        "distinct_values": 8,
+        "max": 3.06,
+        "min": 0.93,
+        "models": 24
+      },
+      "class_position": "within",
+      "gap": -0.9497311633652084,
+      "measured": 2.6,
+      "predicted": 1.6502688366347917,
+      "ratio": 0.6347187833210737
+    },
+    "steam_preheat_min": {
+      "class": {
+        "distinct_values": 8,
+        "max": 11.41,
+        "min": 1.57,
+        "models": 24
+      },
+      "class_position": "below",
+      "gap": -4.33,
+      "measured": 5.83,
+      "predicted": 1.5,
+      "ratio": 0.25728987993138935
+    }
+  },
+  "reality": "published-anchor",
+  "row": {
+    "brand": "Lainox",
+    "classification": "Type II - Floor and roll-in units",
+    "flags": [],
+    "fuel": "Electric",
+    "input_kw": 37.2,
+    "model": "NAE201BS",
+    "pans": 20.0,
+    "pd_id": 4481068,
+    "product_type": "Combination",
+    "row_id": "row-629j_niy9-jmig",
+    "values": {
+      "convection_idle_kw": 1.97,
+      "convection_preheat_kwh": 2.0,
+      "convection_preheat_min": 4.0,
+      "steam_idle_kw": 2.6,
+      "steam_preheat_min": 5.83
+    }
+  },
+  "schema": "frob-parity-row-v1",
+  "source": {
+    "dataset": "c8av-ccf7",
+    "fetched_at": "2026-12-11T21:04:10Z",
+    "rows_sha256": "d6d5f785caa283deae3f0f0cb59cd70a6c4c6ae9f0b4d1a8d08eb203deeef83a",
+    "url": "https://data.energystar.gov/resource/c8av-ccf7.json"
+  },
+  "status": "Parity",
+  "subject": "combi twin (FrankenSim Oven fitted to ASTM F2861 report 501322027.00-R0, scaled) behind the kitchen meal panel's combi kW and kWh"
+}

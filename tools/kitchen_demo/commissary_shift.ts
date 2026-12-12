@@ -1,8 +1,10 @@
 /**
  * bun tools/kitchen_demo/commissary_shift.ts
+ * bun tools/kitchen_demo/commissary_shift.ts --supply arm-dog,arm-dog
  * A recipe-clock study. Each line has its own cooks, fixtures and heat chain. The
  * lines meet at receiving. Only the supply robots can move between lines.
  */
+import { parseArgs } from "node:util";
 import * as lab from "../../web/static/kitchen/thermal/fs_kitchen_engine.js";
 import { manifestFromKitchenFiles } from "../../web/src/kitchen/lie_fleet";
 import { KitchenWalkMap } from "../../web/src/kitchen/meal_navigation";
@@ -67,7 +69,26 @@ export function schedule(lines: Line[], robots: MealWorker[], returnStep: (robot
   throw new Error(`Shift stalled at ${limit}s, unfinished starts ${lines.filter(l => !l.finished).map(l => l.startS)}, deployed ${[...busy.keys()].map(r => r.id)}`);
 }
 
-export async function loadCommissary() {
+const defaultSupply = "optimus,arm-dog";
+
+/** Repeated types are separate workers. Preserve the original IDs for the first of each. */
+export function supplyRoster(supply: string) {
+  let dogs = 0, humanoids = 0;
+  return supply.split(",").map(name => {
+    const type = name.trim();
+    if (type !== "optimus" && type !== "arm-dog") {
+      throw new Error("Use a nonempty comma-separated list of optimus and arm-dog for --supply");
+    }
+    const dog = type === "arm-dog", n = dog ? ++dogs : ++humanoids;
+    return {
+      id: (dog ? "dog" : "optimus") + (n > 1 ? String(n) : ""),
+      role: dog ? "arm-dog" : "humanoid",
+    } satisfies Pick<MealWorker, "id" | "role">;
+  });
+}
+
+export async function loadCommissary(supply = defaultSupply) {
+  const roster = supplyRoster(supply);
   const root = new URL("../../web/static/kitchen/", import.meta.url);
   lab.initSync({ module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", root)).arrayBuffer() });
   const measured = measureKitchenLab(lab);
@@ -102,10 +123,8 @@ export async function loadCommissary() {
       return !route.path.length;
     }
 
-    const robots: MealWorker[] = mode === "prep-relief" ? [] : [
-      { id: "optimus", role: "humanoid", position: hub },
-      { id: "dog", role: "arm-dog", position: hub },
-    ];
+    const robots: MealWorker[] = mode === "prep-relief" ? [] :
+      roster.map(worker => ({ ...worker, position: hub }));
     const lines = [0, 90, 180].map(startS => {
       const batch = new KitchenMealService(stations, measured, mode, "minestrone");
       batch.scaleLabour(labour);
@@ -174,6 +193,20 @@ interface Pair {
   mixed: RunOutputs;
 }
 
+/** Take paired differences before aggregating. Negative savings mean more time was needed. */
+export function timeSavings(pairs: Pair[]) {
+  if (pairs.length < 2 || pairs.some(({control, mixed}) => !control.finished || !mixed.finished)) {
+    throw new Error("Need at least two completed pairs to compare time");
+  }
+  const saved = (field: "durationS" | "staffedCookS" | "cookWorkS") => {
+    const values = pairs.map(({control, mixed}) => control[field] - mixed[field]);
+    const {n, p10, p50, p90} = band(values);
+    if (n !== pairs.length) throw new Error("Non-finite time in a paired shift");
+    return {n, p10, p50, p90, improved: values.filter(v => v > 0).length};
+  };
+  return {serviceS: saved("durationS"), staffedCookS: saved("staffedCookS"), assignedCookS: saved("cookWorkS")};
+}
+
 export function breakEvenBands(pairs: Pair[]) {
   if (pairs.length < 2) throw new Error("A single pair cannot establish a break-even band");
   const staffed: number[] = [], active: number[] = [];
@@ -204,7 +237,18 @@ export function breakEvenBands(pairs: Pair[]) {
 }
 
 if (import.meta.main) {
-  const shift = await loadCommissary();
+  const {values} = parseArgs({options: {
+    supply: {type: "string", default: defaultSupply},
+    help: {type: "boolean", short: "h"},
+  }});
+  if (values.help) {
+    console.log("bun tools/kitchen_demo/commissary_shift.ts [--supply optimus,arm-dog]\n" +
+      "Repeat a type for multiple robots, for example --supply arm-dog,arm-dog.\n" +
+      "Each 75-cover simulation compares the chosen pool with cooks alone. Positive timeSaved values are seconds saved. " +
+      "The recipe clock models travel and cooking without worker collisions.");
+    process.exit(0);
+  }
+  const shift = await loadCommissary(values.supply);
   const file = parseFactorFile(factors);
   const labour = file.factors.find(f => f.id === "labour");
   if (!labour) throw new Error("The shift study requires a labour bracket");
@@ -227,9 +271,10 @@ if (import.meta.main) {
   }
   console.log(JSON.stringify({
     model: "Recipe clock, three 25-cover minestrone lines at 90 s spacing, common receiving door, 0.6 m/s routes. No inter-worker contacts.",
+    supply: supplyRoster(values.supply), timeSaved: timeSavings(pairs),
     labour, ensemble: "10 paired seeded labour draws plus low, nominal and high. Empirical bands over all 13 pairs.",
     releasedAtReceiving: breakEvenBands(pairs),
     continuouslyDeployed: breakEvenBands(continuous),
-    comparison: "Same dispatch and return trips. The continuous counterfactual also pays both robots between jobs and through final service.",
+    comparison: "Same dispatch and return trips. The continuous counterfactual pays the entire pool between jobs and through final service.",
   }));
 }

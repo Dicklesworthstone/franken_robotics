@@ -1,6 +1,16 @@
 import { expect, test } from "bun:test";
 import type { MealWorker } from "../../web/src/kitchen/meal_service";
-import { breakEvenBands, loadCommissary, schedule } from "./commissary_shift";
+import { breakEvenBands, loadCommissary, schedule, supplyRoster, timeSavings } from "./commissary_shift";
+
+test("each supply carrier has its own identity and an unknown robot cannot enter as a humanoid", () => {
+  expect(supplyRoster("optimus, arm-dog,arm-dog,optimus")).toEqual([
+    {id: "optimus", role: "humanoid"}, {id: "dog", role: "arm-dog"},
+    {id: "dog2", role: "arm-dog"}, {id: "optimus2", role: "humanoid"},
+  ]);
+  for (const input of ["", "arm-dog,", "g1", "optimus,,optimus"]) {
+    expect(() => supplyRoster(input)).toThrow("--supply");
+  }
+});
 
 test("two staggered soups share a carrier, paying for its return but releasing it during simmer", () => {
   const carrier: MealWorker = { id: "dog", role: "arm-dog", position: [0, 0] };
@@ -51,6 +61,39 @@ function pair(paidSaving: number, activeSaving: number) {
   const mixed = { ...control, staffedCookS: 400 - paidSaving, cookWorkS: 200 - activeSaving, robotOnShiftS: 200 };
   return { control, mixed };
 }
+
+test("the paired time comparison keeps ties, delays and labour savings distinct", () => {
+  const a = pair(-8, 20), b = pair(5, 9), c = pair(7, 11);
+  a.mixed.durationS += 10;
+  c.mixed.durationS -= 4;
+  const result = timeSavings([a,b,c]);
+  expect(result.serviceS).toMatchObject({n: 3, p50: 0, improved: 1});
+  expect(result.serviceS.p10).toBeLessThan(0);
+  expect(result.staffedCookS).toMatchObject({p50: 5, improved: 2});
+  expect(result.assignedCookS).toMatchObject({p50: 11, improved: 3});
+  expect(() => timeSavings([a])).toThrow("completed pairs");
+  b.mixed.finished = false;
+  expect(() => timeSavings([a,b])).toThrow("completed pairs");
+  b.mixed.finished = true;
+  b.mixed.durationS = NaN;
+  expect(() => timeSavings([a,b])).toThrow("Non-finite");
+});
+
+test("two arm-dogs share 75 covers and charge each return without taking the sink regrasp", async () => {
+  const shift = await loadCommissary("arm-dog,arm-dog");
+  const mixed = shift("prep-relief-supply", 1);
+  expect(mixed.continuousRobotS).toBe(2 * mixed.durationS);
+  expect(new Set(mixed.deployments.map(d => d.robot))).toEqual(new Set(["dog","dog2"]));
+  expect(mixed.robotOnShiftS).toBe(mixed.deployments.reduce((total,d) => total+d.releaseS-d.startS,0));
+  for (const batch of mixed.batches) {
+    expect([batch.soup, batch.pasta]).toEqual([25,25]);
+    expect(batch.history.find(job => job.id === "board")?.worker).toStartWith("chef-");
+  }
+  const control = shift("prep-relief", 1);
+  expect(control.deployments).toHaveLength(0);
+  expect(control.robotOnShiftS).toBe(0);
+  expect(shift("prep-relief-supply", 1)).toEqual(mixed);
+}, 30000);
 
 test("both bases charge deployment, keep losses and apply the strict 5% test even in the tails", () => {
   const samples = [pair(-4, 6), pair(8, 2)];

@@ -8,7 +8,7 @@ import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { CommissaryFleetController, type KitchenAabb, manifestFromKitchenFiles, quatFromRpy } from "./kitchen/lie_fleet";
-import { KitchenStaffCrew, parseStaffManifest, STAFF_FACING_WALK_MAX_M, type StaffRoot } from "./kitchen/kitchen_staff";
+import { KitchenStaffCrew, parseStaffManifest, setScenarioWalkSpeed, STAFF_FACING_WALK_MAX_M, type StaffRoot } from "./kitchen/kitchen_staff";
 import { combiDepartureRoute } from "./kitchen/meal_combi";
 import { ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { clearLadleExit, COOK_SWING_CLEARANCE_M, dockedChassisFootprint, KitchenWalkMap, loadedRangeExit, rangeTurnApron, robotDockApron, servingPassAisles, trafficChassisFootprint } from "./kitchen/meal_navigation";
@@ -1348,6 +1348,63 @@ test("a cook brings the pasta hotel to the pass without swinging it into the pro
     expect([preset, refused]).toEqual([preset, 0]);
     expect(arrived).toBe(true);
   }
+}, 60_000);
+
+test("the P95 cook brings the ladle from its rack to the hotels without a shoe under the opposite prep table (serve stall)", async () => {
+  // A mixed shift (factor seed 8) stalled here: the cook walked on to the point 0.65 m behind the stance, a shoe landed
+  // under the opposite prep table, and lifting it met the table's rail on every later step. The root, the raised
+  // ladle and the stroke over the pasta hotel are the ones recorded at 5228.6 to 5228.8 s.
+  const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", directory)).arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures);
+  const rigs = parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json", directory)).json());
+  const props = await MealProps.load(stations, async id => (await loader.parseAsync(
+    await Bun.file(new URL("meal/" + id + ".glb", directory)).arrayBuffer(), "")).scene);
+  const kitchen = await fittedKitchen(), hz = 30;
+  // Where the shoe lands depends on the walking speed, here that shift's, and on the gait phase at the turn. The
+  // recorded place comes first, then two more 40 mm apart along the rack.
+  setScenarioWalkSpeed(.9788283468585773);
+  try { for (const along of [0, .04, .08]) {
+    const root = {x: 4.2964 - along, y: 13.4115, yaw: Math.PI / 2};
+    const batch = new KitchenMealService(stations, lab, "human", "minestrone", "storage");
+    props.update(batch);
+    const contacts = new ServiceContacts(kitchen), world = contacts.world;
+    const cell = new MealWorkcell({scene: kitchen, manifest: model, controller: new CommissaryFleetController(room, "service"),
+      cadFleet: new KitchenCadFleet(), contacts}, stations, rigs, lab, props);
+    cell.start("human", "minestrone", batch);
+    const id = "chef-line", crew = cell["crew"], dt = 1 / hz;
+    const job = {id: "serve", phase: "collect", worker: id, station: "pass", progress: 0} as const;
+    for (const staff of crew.frames()) crew.release(staff.staff_id);
+    crew.dispatch({staff_id: id, seq: 1, preset: "p95", at: root, goal: root, activity: "prep", gesture: "touch", carry_hand: "right",
+      work_point: {x: 4.281, y: 13.9906, z: 1.251}});
+    for (let i = 0; i < 2 * hz; i++) crew.step(dt);
+    cell["commandSeq"] = 1;
+    cell["people"] = crew.frames();
+    batch.assignments.clear();
+    batch.assignments.set(id, job);
+    const ladle = props.tools["slots"]["service-ladle"];
+    ladle.hold = {worker: id, job: "serve", step: "over-pan", component: "pasta", ordinal: 0, contactAt: -Infinity,
+      command: {phase: "service-ladle/over-pan/pasta/0", gesture: "touch", revision: 0, at: 0,
+        target: new Vector3(5.7509, 1.251, -13.7306), stancePoint: new Vector3(5.6509, .915, -14.0617)}};
+    world.registerAgent(staffAgentDef(id, crew.frames()[0]!.volumes));
+    let refused = 0, travelled = 0, stance: StaffRoot | undefined, at: StaffRoot = root;
+    for (let i = 0; i < 14 * hz; i++) {
+      ladle.hold!.frame = crew.frames()[0]!;
+      cell["direct"]({id, role: "cook", position: [at.x, at.y]}, job);
+      stance = crew["members"].get(id)!.dispatch.goal as StaffRoot;
+      const next = crew.propose(dt)[0]!, accepted = world.resolve([staffProposal(next)]).agents.get(id)!;
+      if (accepted.fraction < .98) refused++;
+      crew.commitFraction(id, accepted.fraction);
+      cell["people"] = crew.frames();
+      const now = crew.frames()[0]!.root;
+      travelled += Math.hypot(now.x - at.x, now.y - at.y);
+      at = now;
+      if (travelled > 1 && Math.hypot(at.x - stance.x, at.y - stance.y) < .05 && Math.cos(at.yaw - stance.yaw) > Math.cos(.05)) break;
+    }
+    expect([along, refused]).toEqual([along, 0]);
+    expect(Math.hypot(at.x - stance!.x, at.y - stance!.y)).toBeLessThan(.05);
+    expect(at.x).toBeGreaterThan(5.3);
+  } } finally { setScenarioWalkSpeed(); }
 }, 60_000);
 
 test("the loaded Optimus recovers its turning room after yielding beside the prep board", async () => {

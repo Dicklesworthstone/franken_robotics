@@ -38,7 +38,7 @@ use fs_mbd::articulated::{
 use fs_control::history::{HistoryBuffer, HistoryChannelSpec, HistoryInterp};
 use fs_solver::qp::{QpProblem, QpStart, QpStatus, QpWorkspace, solve_qp};
 
-use crate::world::{World, WorldError};
+use crate::world::{FootFloor, World, WorldError};
 
 type R<T> = Result<T, WorldError>;
 fn err<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> WorldError + '_ {
@@ -580,6 +580,10 @@ pub struct Telemetry {
     pub qp_solves: usize,
     /// Largest horizontal slip of a planted foot since it landed [m], over all stances.
     pub max_slip: f64,
+    /// While the world reads the feet's floor contacts back (`World::set_slip_readback`; empty otherwise): the stances
+    /// that have ended since the caller last emptied this list, and each foot's present one.
+    pub stances: Vec<Stance>,
+    pub stance_now: Vec<Option<Stance>>,
     pub steps_taken: usize,
     /// Docking: each foot's distance off its foothold when it counts as off (0 when on it), whether an arm is held, and
     /// whether a docking step is wanted.
@@ -618,6 +622,21 @@ pub struct Telemetry {
     pub tau_real_over: Vec<usize>,
     /// The centre of mass's velocity-product acceleration `J̇_com v` the QP planned with, last period.
     pub com_jdot_v: [f64; 3],
+}
+
+/// One foot's time on the floor: from the period it was first planted (planned in stance, and carrying over 5 % of the
+/// robot's weight) to the last it was before the gait planned it off the floor again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stance {
+    pub foot: usize,
+    /// World time of its first and last periods [s].
+    pub from: f64,
+    pub to: f64,
+    /// Where its sole's centre was first planted (world x, y) [m], and the farthest the centre got from there.
+    pub at: [f64; 2],
+    pub slip_m: f64,
+    /// What its floor contacts did: friction utilisation, the friction met, the path slid.
+    pub floor: FootFloor,
 }
 
 /// A whole-body controller for one robot of the world.
@@ -3272,6 +3291,8 @@ impl Controller {
         world.set_controls(&self.id, tau, q_des, kp, kd)?;
 
         // Telemetry: slip of planted feet.
+        let readback = world.slip_readback();
+        self.telemetry.stance_now.resize(if readback { self.feet.len() } else { 0 }, None);
         for (i, f) in self.feet.iter().enumerate() {
             let planted = stance_out.get(i).copied().unwrap_or(false) && foot_fz[i] > 0.05 * mg;
             let c = world_point(f.link, f.center);
@@ -3282,6 +3303,22 @@ impl Controller {
                     self.telemetry.max_slip = self.telemetry.max_slip.max(s);
                 }
                 (false, _) => self.slip_ref[i] = None,
+            }
+            if readback {
+                // Taken every period: what a swinging foot brushed the floor with is no stance's.
+                let floor = world.take_foot_floor(range.start + f.link);
+                if planted {
+                    let time = world.time();
+                    let st = self.telemetry.stance_now[i].get_or_insert(Stance {
+                        foot: i, from: time, to: time, at: [c[0], c[1]], slip_m: 0.0, floor: FootFloor::EMPTY,
+                    });
+                    st.to = time;
+                    st.slip_m = st.slip_m.max((c[0] - st.at[0]).hypot(c[1] - st.at[1]));
+                    st.floor.add(&floor);
+                } else if !stance_out.get(i).copied().unwrap_or(false) {
+                    // (A landing foot that bounces, unloaded for a period or two, is still in the same stance.)
+                    self.telemetry.stances.extend(self.telemetry.stance_now[i].take());
+                }
             }
         }
         self.telemetry.com = com;

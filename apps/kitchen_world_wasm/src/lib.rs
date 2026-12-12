@@ -12,8 +12,8 @@ pub mod world;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-pub use control::{CONTROL_DT, Controller, HandTarget, Kind, Sensing, Telemetry, step_controlled};
-pub use world::{Bumper, ContactRecord, Shape, TorqueReadback, World, WorldError, pose, quat_of};
+pub use control::{CONTROL_DT, Controller, HandTarget, Kind, Sensing, Stance, Telemetry, step_controlled};
+pub use world::{Bumper, ContactRecord, FloorZone, FootFloor, Shape, TorqueReadback, World, WorldError, pose, quat_of};
 
 /// Inertia `[ixx, ixy, ixz, iyy, iyz, izz]` of a solid box of mass `m` and half extents `h`, about its centre.
 #[must_use]

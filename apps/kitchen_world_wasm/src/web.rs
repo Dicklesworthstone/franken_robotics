@@ -6,7 +6,7 @@ use fs_contact::multiccd::ColliderShape;
 use wasm_bindgen::prelude::*;
 
 use crate::control::{Controller, HandTarget, step_controlled};
-use crate::world::{Shape, World, WorldError, pose};
+use crate::world::{FloorZone, Shape, World, WorldError, pose};
 use crate::{box_inertia, cylinder_inertia};
 
 fn js(e: WorldError) -> JsError {
@@ -36,6 +36,12 @@ pub const BUMPER_FIELDS: usize = 15;
 
 /// Values per joint in [`KitchenWorld::take_torques`], after its three-value head.
 pub const TORQUE_FIELDS: usize = 7;
+
+/// Values per zone in [`KitchenWorld::set_floor_zones`].
+pub const ZONE_FIELDS: usize = 8;
+
+/// Values per stance in [`KitchenWorld::take_stances`], after its two-value head.
+pub const STANCE_FIELDS: usize = 12;
 
 /// The kitchen's FrankenSim world.
 #[wasm_bindgen]
@@ -439,6 +445,46 @@ impl KitchenWorld {
             b.min_substep_s,
         ];
         debug_assert_eq!(out.len(), BUMPER_FIELDS);
+        Ok(out)
+    }
+
+    /// Replace the floor's friction zones (`world::FloorZone`), [`ZONE_FIELDS`] values each: the rectangle's x0, y0, x1,
+    /// y1 [m], its friction, how far outside it its edge begins and how wide the edge is [m], and 1 for a smoothstep
+    /// edge (0 for a straight one). Empty removes them. The spill of [`Self::set_floor_spill`] is kept.
+    pub fn set_floor_zones(&mut self, rows: &[f64]) -> Result<(), JsError> {
+        if rows.len() % ZONE_FIELDS != 0 {
+            return Err(JsError::new(&format!("{} floor zone values, not whole rows of {ZONE_FIELDS}", rows.len())));
+        }
+        let zones: Vec<FloorZone> = rows
+            .chunks_exact(ZONE_FIELDS)
+            .map(|z| FloorZone { bounds: [z[0], z[1], z[2], z[3]], mu: z[4], outer: z[5], width: z[6], smooth: z[7] != 0.0 })
+            .collect();
+        self.world.set_floor_zones(&zones).map_err(js)
+    }
+
+    /// Read back, from the next substep on, what the feet's contacts with the floor do (`world::FootFloor`); `false`
+    /// stops it. It only reads.
+    pub fn set_slip_readback(&mut self, on: bool) {
+        self.world.set_slip_readback(on);
+    }
+
+    /// A controlled robot's stances: `[largest slip of any stance so far m, rows]`, then [`STANCE_FIELDS`] values for
+    /// each stance that ended since this was last called, and for each foot's present one: foot, 1 if it has ended,
+    /// first and last time planted [s], where its sole's centre was first planted (x, y) and the farthest the centre got
+    /// from there [m], the largest friction utilisation |f_t|/(μ·f_n), the lowest friction met (NaN when its contacts
+    /// were never read), the path its contact points slid [m], the time they did [s], and the time it was loaded [s].
+    /// Without the readback only the head is there.
+    pub fn take_stances(&mut self, robot: &str) -> Result<Vec<f64>, JsError> {
+        let t = &mut self.controller(robot)?.telemetry;
+        let ended = std::mem::take(&mut t.stances);
+        let rows = ended.iter().map(|s| (s, 1.0)).chain(t.stance_now.iter().flatten().map(|s| (s, 0.0)));
+        let mut out = vec![t.max_slip, 0.0];
+        for (s, over) in rows {
+            let mu = if s.floor.mu_min.is_finite() { s.floor.mu_min } else { f64::NAN };
+            out.extend_from_slice(&[s.foot as f64, over, s.from, s.to, s.at[0], s.at[1], s.slip_m, s.floor.peak_use, mu,
+                s.floor.slide_m, s.floor.slide_s, s.floor.loaded_s]);
+        }
+        out[1] = ((out.len() - 2) / STANCE_FIELDS) as f64;
         Ok(out)
     }
 

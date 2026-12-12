@@ -291,6 +291,85 @@ impl Bumper {
 /// How close to the floor a fixture's upward face counts as ground for [`Bumper`] [m].
 const BUMPER_GROUND_M: f64 = 0.05;
 
+/// A patch of the floor with a friction of its own: wet, greasy or frosted. Inside the rectangle `bounds` a contact with
+/// the floor plane has the zone's `mu`, whatever the friction of what touches it; the pair rule used everywhere else
+/// (the larger of the two frictions) cannot be lowered by a slippery floor, and a film between the two decides for both.
+/// Near the edge the friction runs from the pair's dry value to the zone's over a band `width` wide that begins `outer`
+/// outside the rectangle, straight, or along a smoothstep (`smooth`). Where zones overlap the lowest friction holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloorZone {
+    /// `[x0, y0, x1, y1]` in the world [m].
+    pub bounds: [f64; 4],
+    pub mu: f64,
+    pub outer: f64,
+    pub width: f64,
+    pub smooth: bool,
+}
+
+impl FloorZone {
+    /// The friction at floor point `(x, y)` of a pair whose dry friction is `dry`.
+    #[must_use]
+    pub fn mu_at(&self, x: f64, y: f64, dry: f64) -> f64 {
+        let [x0, y0, x1, y1] = self.bounds;
+        let dx = (x0 - x).max(x - x1);
+        let dy = (y0 - y).max(y - y1);
+        let distance = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0);
+        let t = ((self.outer - distance) / self.width).clamp(0.0, 1.0);
+        if self.smooth { dry + (self.mu - dry) * t * t * (3.0 - 2.0 * t) } else { dry + (self.mu - dry) * t }
+    }
+
+    fn check(self) -> R<Self> {
+        let Self { bounds: b, mu, outer, width, .. } = self;
+        if b.iter().any(|x| !x.is_finite()) || b[2] <= b[0] || b[3] <= b[1] || !mu.is_finite() || mu < 0.0
+            || !outer.is_finite() || outer < 0.0 || !width.is_finite() || width <= 0.0
+        {
+            return Err(WorldError("invalid floor zone bounds, friction or edge".into()));
+        }
+        Ok(self)
+    }
+}
+
+/// A foot counts as loaded, and its friction is read, above this share of its robot's weight (the controller's own
+/// threshold for a planted foot).
+const FOOT_LOADED: f64 = 0.05;
+
+/// What one link's contacts with the floor plane did over the substeps since it was last read
+/// ([`World::take_foot_floor`], while [`World::set_slip_readback`] is on), counting only the substeps in which the floor
+/// carried at least 5 % of the robot's weight on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FootFloor {
+    /// Simulated time loaded [s], and the normal impulse taken over it [N·s].
+    pub loaded_s: f64,
+    pub normal_ns: f64,
+    /// The largest friction utilisation of a substep: |Σ f_t| / Σ μ·f_n over the link's floor contacts. A sliding foot
+    /// is at 1. It reads over 1 in a substep whose normal force came out smaller than the friction was bounded by (the
+    /// bound is `μ·f_n` of the substep's first, frictionless solve): up to 2, read under a G1 falling on a floor of 0.14.
+    pub peak_use: f64,
+    /// The lowest friction met under the link (infinite when it was never loaded).
+    pub mu_min: f64,
+    /// How far the link's contact points slid on the floor [m], and for how long [s]: the mean speed of its points
+    /// across the floor, weighted by their normal forces, over the substeps it exceeded [`SLIP_ALIGN_MPS`] (slower is
+    /// the creep of a compliant contact at rest).
+    pub slide_m: f64,
+    pub slide_s: f64,
+}
+
+impl FootFloor {
+    /// A reading of no substeps.
+    pub const EMPTY: Self =
+        Self { loaded_s: 0.0, normal_ns: 0.0, peak_use: 0.0, mu_min: f64::INFINITY, slide_m: 0.0, slide_s: 0.0 };
+
+    /// This reading and then `next`, as one.
+    pub fn add(&mut self, next: &Self) {
+        self.loaded_s += next.loaded_s;
+        self.normal_ns += next.normal_ns;
+        self.peak_use = self.peak_use.max(next.peak_use);
+        self.mu_min = self.mu_min.min(next.mu_min);
+        self.slide_m += next.slide_m;
+        self.slide_s += next.slide_s;
+    }
+}
+
 /// What a robot's joints delivered over the substeps since its readback was last taken ([`World::take_torques`], while
 /// [`World::set_torque_readback`] is on): one entry per scalar joint, in [`World::owner_q_names`] order.
 ///
@@ -601,8 +680,12 @@ pub struct World {
     gravity: [f64; 3],
     time: f64,
     floor: Option<(f64, f64)>,
-    /// Contact-pair friction of a grease patch on the floor, with its surveyed edge collar.
-    floor_spill: Option<([f64; 4], f64)>,
+    /// Patches of the floor with their own friction, and the patrol's grease spill (one more of them, set by itself).
+    floor_zones: Vec<FloorZone>,
+    floor_spill: Option<FloorZone>,
+    /// Each global link's floor contacts since they were last taken, while the slip readback is on.
+    slip_readback: bool,
+    foot_floor: Vec<FootFloor>,
     owners: Vec<Owner>,
     statics: Vec<StaticGeom>,
     moving: Vec<MovingFixture>,
@@ -792,7 +875,10 @@ impl World {
             gravity,
             time: 0.0,
             floor: None,
+            floor_zones: Vec::new(),
             floor_spill: None,
+            slip_readback: false,
+            foot_floor: Vec::new(),
             owners: Vec::new(),
             statics: Vec::new(),
             moving: Vec::new(),
@@ -887,18 +973,40 @@ impl World {
         self.floor = Some((height, mu));
     }
 
-    /// Set the central grease spill at its world bounds. It affects contacts with the floor plane only.
+    /// Set the central grease spill at its world bounds. It affects contacts with the floor plane only. It is a
+    /// [`FloorZone`] with the planar drive's edge for the same spill: a smoothstep from 0.45 m outside to 0.25 m inside.
     pub fn set_floor_spill(&mut self, bounds: [f64; 4], mu: f64) -> R<()> {
-        if bounds.iter().any(|x| !x.is_finite())
-            || bounds[2] <= bounds[0]
-            || bounds[3] <= bounds[1]
-            || !mu.is_finite()
-            || mu < 0.0
-        {
-            return Err(WorldError("invalid floor spill bounds or friction".into()));
-        }
-        self.floor_spill = Some((bounds, mu));
+        self.floor_spill = Some(FloorZone { bounds, mu, outer: 0.45, width: 0.70, smooth: true }.check()?);
         Ok(())
+    }
+
+    /// Replace the floor's friction zones (none: the floor is one friction everywhere but at the spill). They affect
+    /// contacts with the floor plane only, from the next substep on, and can be set while the world runs.
+    pub fn set_floor_zones(&mut self, zones: &[FloorZone]) -> R<()> {
+        self.floor_zones = zones.iter().map(|z| z.check()).collect::<R<_>>()?;
+        Ok(())
+    }
+
+    /// The friction of a contact between the floor plane and something whose dry friction with it is `dry`, at `(x, y)`.
+    fn floor_mu(zones: &[FloorZone], spill: &Option<FloorZone>, x: f64, y: f64, dry: f64) -> f64 {
+        zones.iter().chain(spill).fold(dry, |mu, z| mu.min(z.mu_at(x, y, dry)))
+    }
+
+    /// Read back, from the next substep on, what every foot's contacts with the floor do ([`FootFloor`]); `false` stops
+    /// it. It only reads.
+    pub fn set_slip_readback(&mut self, on: bool) {
+        self.slip_readback = on;
+        self.foot_floor.clear();
+    }
+
+    #[must_use]
+    pub fn slip_readback(&self) -> bool {
+        self.slip_readback
+    }
+
+    /// A global link's floor contacts since they were last taken, and a fresh reading started.
+    pub fn take_foot_floor(&mut self, link: usize) -> FootFloor {
+        self.foot_floor.get_mut(link).map_or(FootFloor::EMPTY, |f| std::mem::replace(f, FootFloor::EMPTY))
     }
 
     /// Replace only the prescribed fixtures for the next `duration` seconds, then hold their endpoints.
@@ -2162,16 +2270,8 @@ impl World {
                                 distance: cp.distance, force: [0.0; 3], tangent1: cp.tangent1, tangent2: cp.tangent2,
                             });
                             let dry = mu.max(g.mu);
-                            let friction = self.floor_spill.map_or(dry, |([x0, y0, x1, y1], wet)| {
-                                let [x, y, _] = cp.position;
-                                let dx = (x0 - x).max(x - x1);
-                                let dy = (y0 - y).max(y - y1);
-                                let distance = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0);
-                                // Same 0.45 m outer collar and 0.25 m inner transition as the planar drive.
-                                let t = ((0.45 - distance) / 0.70).clamp(0.0, 1.0);
-                                dry + (wet - dry) * t * t * (3.0 - 2.0 * t)
-                            });
-                            self.contact_mu.push(friction);
+                            self.contact_mu.push(Self::floor_mu(&self.floor_zones, &self.floor_spill, cp.position[0],
+                                cp.position[1], dry));
                             self.contact_links.push((None, Some(g.link)));
                             self.contact_key.push((usize::MAX, g.link));
                         }
@@ -2538,6 +2638,49 @@ impl World {
         self.bumpers.resize(self.owners.len(), Bumper::EMPTY);
         Self::accumulate_bumpers(&self.contacts, &self.contact_key, &c.link_owner, &c.foot_link,
             self.floor.map_or(0.0, |(height, _)| height), h, bump_items, bump_sub, &mut self.bumpers);
+        if self.slip_readback {
+            let nl = c.link_owner.len();
+            self.foot_floor.resize(nl, FootFloor::EMPTY);
+            let mut slip = vec![0.0f64; self.contacts.len()];
+            for m in &self.rows {
+                if let RowKind::Friction { contact, .. } = m.kind {
+                    slip[contact] = slip[contact].hypot(m.vel);
+                }
+            }
+            // Per link, this substep's floor contacts: Σ f_n, Σ μ·f_n, Σ f_t, Σ f_n·(slip speed), and the lowest μ.
+            let mut sums: BTreeMap<usize, (f64, f64, [f64; 3], f64, f64)> = BTreeMap::new();
+            for (ci, rec) in self.contacts.iter().enumerate() {
+                let key = self.contact_key[ci];
+                if key.0 != usize::MAX || rec.force[0] <= 0.0 {
+                    continue;
+                }
+                let s = sums.entry(key.1).or_insert((0.0, 0.0, [0.0; 3], 0.0, f64::INFINITY));
+                s.0 += rec.force[0];
+                s.1 += self.contact_mu[ci] * rec.force[0];
+                for k in 0..3 {
+                    s.2[k] += rec.force[1] * rec.tangent1[k] + rec.force[2] * rec.tangent2[k];
+                }
+                s.3 += rec.force[0] * slip[ci];
+                s.4 = s.4.min(self.contact_mu[ci]);
+            }
+            let g = norm(self.gravity);
+            for (link, (load, cap, ft, v, mu)) in sums {
+                let weight: f64 = g * self.owners[c.link_owner[link]].links.iter().map(|l| l.inertia().mass()).sum::<f64>();
+                if load < FOOT_LOADED * weight {
+                    continue;
+                }
+                let speed = v / load;
+                let sliding = speed > SLIP_ALIGN_MPS;
+                self.foot_floor[link].add(&FootFloor {
+                    loaded_s: h,
+                    normal_ns: h * load,
+                    peak_use: if cap > 0.0 { norm(ft) / cap } else { 0.0 },
+                    mu_min: mu,
+                    slide_m: if sliding { h * speed } else { 0.0 },
+                    slide_s: if sliding { h } else { 0.0 },
+                });
+            }
+        }
         if self.torque_readback {
             self.torques.resize(self.owners.len(), None);
             for (oi, owner) in self.owners.iter().enumerate() {

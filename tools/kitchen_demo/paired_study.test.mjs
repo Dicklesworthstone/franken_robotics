@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {bootstrapMeanCI, canonical, episodeDigest, episodeMetrics, falsifier, pairRow, planSha256, REPORT_SCHEMA,
+import {bootstrapMeanCI, canonical, physicsSection, speedProvenance, episodeDigest, episodeMetrics, falsifier, pairRow, planSha256, REPORT_SCHEMA,
   rng, signTest, summarize, validatePlan, validateReport} from './paired_study.mjs';
 
 const plan = JSON.parse(await readFile(new URL('./paired_study_plan.json', import.meta.url), 'utf8'));
@@ -98,7 +98,7 @@ function syntheticReport(n, effect) {
   }
   rows.push({hazard: 'none', seed: 999, index: n, status: 'excluded', reason: 'Excluded patrol seed 999: x obstructed at tick zero'});
   const summary = summarize(rows, plan);
-  return {schema: REPORT_SCHEMA, reality: 'no-claim', speed: 'ground truth', physics: {backend: 'rust-wasm-delassus-frob-lie', peers: 'planar'},
+  return {schema: REPORT_SCHEMA, reality: 'no-claim', speed: 'ground truth', physics: physicsSection('planar', 'optimus'),
     plan: {path: 'paired_study_plan.json', sha256: planSha256(plan), plan}, pairs: rows,
     exclusions: [{hazard: 'none', seed: 999, reason: 'Excluded patrol seed 999: x obstructed at tick zero'}],
     summary, falsifier: falsifier(summary, plan)};
@@ -131,4 +131,23 @@ test('the falsifier reports no detectable effect only when every sized interval 
   const applyOnly = {none: {...none.summary.none, contrasts: {apply_minus_observe: none.summary.none.contrasts.apply_minus_observe}}};
   assert.equal(falsifier(applyOnly, plan).verdict, 'no detectable effect at this scale');
   assert.match(falsifier(syntheticReport(4, 0.02).summary, plan).verdict, /not evaluated/);
+});
+
+test('reports state each arm\'s physics backend and the speed BADAS received', () => {
+  const planar = physicsSection('planar', 'optimus'), world = physicsSection('world', 'optimus');
+  assert.equal(planar.backend, 'rust-wasm-delassus-frob-lie');
+  assert.match(world.backend, /^frankensim-world \(focal robot\) \+ rust-wasm-delassus-frob-lie \(peers\)$/);
+  assert.match(world.focal_acceptance, /off for the focal world robot/);
+  assert.match(world.peers, /not physical/);
+  // A world-physics report must say so: the schema refuses a planar section under a world plan.
+  const report = {...structuredClone(syntheticReport(10, 0.02))};
+  report.plan = {...report.plan, plan: {...report.plan.plan, physics: 'world'}};
+  report.plan.sha256 = planSha256(report.plan.plan);
+  assert.throws(() => validateReport(report), /physics backend/);
+  validateReport({...report, physics: world});
+  assert.equal(speedProvenance({}), 'ground truth');
+  assert.equal(speedProvenance({speed_noise_std_mps: '0.05', speed_bias: '-0.1'}),
+    'ground truth with seeded readout noise sigma=0.05 m/s and bias -10%');
+  assert.equal(speedProvenance({speed_source: 'odometry', speed_bias: '0.1'}),
+    'odometry estimate with seeded readout noise sigma=0 m/s and bias +10%');
 });

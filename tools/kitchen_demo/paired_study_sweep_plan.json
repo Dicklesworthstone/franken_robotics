@@ -1,0 +1,77 @@
+{
+  "schema": "frob.kitchen.paired-study-plan/1",
+  "study": "Sensitivity of BADAS risk, trajectory error and the paired study's closed-loop metrics to two idealised inputs: the speed BADAS is fed, and the kitchen's render appearance.",
+  "bead": "frob-kitchen-closed-loop-speed-appearance-sweeps-m3m5u",
+  "base_plan": "paired_study_plan.json",
+  "reality": "no-claim",
+  "robot": "optimus",
+  "physics": "planar",
+  "horizon": {
+    "windows": 8,
+    "frames_per_window": 16,
+    "exposure_hz": 8,
+    "sim_s": 16,
+    "note": "The base study's horizon, so the default level of each factor is the base study's episode."
+  },
+  "seeds": {
+    "first": 7,
+    "pairs": 3,
+    "rule": "Seeds 7, 8 and 9 of the patrol family, all inside the base study's seed range; every factor level runs the same seeds (common random numbers)."
+  },
+  "hazards": ["none"],
+  "arms": ["observe", "apply"],
+  "arm_definitions": {
+    "observe": "Open loop: the robot's motion does not depend on BADAS, so each level sees the same states and only BADAS's inputs differ.",
+    "apply": "Closed loop: BADAS's replies drive the controller, so an input change can also change the states."
+  },
+  "contrasts": [["apply", "observe"]],
+  "primary": {
+    "metric": "min_clearance_m",
+    "definition": "As in paired_study_plan.json.",
+    "direction": "higher"
+  },
+  "secondary": [
+    {"metric": "mean_risk", "definition": "Mean BADAS collision risk over the episode's 8 trained replies.", "direction": "lower"},
+    {"metric": "trajectory_ade_m", "definition": "Mean over replies of the selected mode's average displacement [m] from the robot's own later path in its forward-left frame at the exposure, 0.1 s steps, scored up to the episode's last exposure (truncated horizon).", "direction": "lower"},
+    {"metric": "contact_impulse_ns", "definition": "As in paired_study_plan.json.", "direction": "lower"},
+    {"metric": "collision_ticks", "definition": "As in paired_study_plan.json.", "direction": "lower"},
+    {"metric": "goal_progress_m", "definition": "As in paired_study_plan.json.", "direction": "higher"},
+    {"metric": "shield_share", "definition": "As in paired_study_plan.json.", "direction": "lower"}
+  ],
+  "factors": {
+    "speed": {
+      "mechanism": "Readout noise and bias on the speed sent to BADAS, keyed by (patrol seed, mechanics tick, robot) through the patrol family's counter-addressed draw (odometry.ts noisySpeed); applied to ground truth, or to the odometry estimate when speed_source=odometry. The controller's own state is untouched.",
+      "declared_grid": {"speed_noise_std_mps": [0, 0.02, 0.05, 0.1], "speed_bias": [-0.1, 0, 0.1]},
+      "levels": {
+        "off": {},
+        "noise-0.1-bias+10pct": {"speed_noise_std_mps": "0.1", "speed_bias": "0.1"},
+        "noise-0.05": {"speed_noise_std_mps": "0.05"},
+        "bias-10pct": {"speed_bias": "-0.1"}
+      }
+    },
+    "appearance": {
+      "mechanism": "Kitchen render appearance (appearance.ts): every light's intensity and the image-based lighting, the lights' colour temperature, the tone mapper's exposure and every material's base colour. The robots' physics is untouched.",
+      "declared_ranges": {"appearance_light_scale": [0.25, 4], "appearance_kelvin": [2700, 10000], "appearance_exposure_ev": [-2, 2], "appearance_albedo_scale": [0.5, 1.25]},
+      "levels": {
+        "authored": {},
+        "dim-warm": {"appearance_light_scale": "0.5", "appearance_kelvin": "3200", "appearance_exposure_ev": "-0.5", "appearance_albedo_scale": "0.8"},
+        "bright-cool": {"appearance_light_scale": "1.6", "appearance_kelvin": "9000", "appearance_exposure_ev": "0.5", "appearance_albedo_scale": "1.15"}
+      }
+    }
+  },
+  "e2e": "Two levels by three pairs per factor: speed off against noise-0.1-bias+10pct, appearance authored against dim-warm. The default levels must repeat the base study's observe and apply episodes for the same seeds bit for bit.",
+  "exclusion": {
+    "rule": "As in paired_study_plan.json: a seed is excluded only when the page refuses its start before the first exposure with the family's tick-zero rule, in every level alike; technical failures are retried once; no outcome-based exclusion.",
+    "minimum_included_per_hazard": 3
+  },
+  "statistics": {
+    "unit": "seed under one factor level",
+    "difference": "level minus the factor's default level, per seed, per arm, per metric",
+    "sign_test": "exact two-sided binomial sign test over seeds",
+    "tie_tolerance": 1e-9,
+    "bootstrap": {"statistic": "mean paired difference", "method": "percentile", "resamples": 10000, "level": 0.95, "seed": 20261212}
+  },
+  "falsifier": "If every non-default level changes every metric by less than its paired interval's width, record that these idealisations do not matter at this scale.",
+  "speed": "per level: ground truth with the level's readout noise and bias",
+  "reproducibility": "Each level is fixed by its declared parameters and the patrol seed; a rerun repeats it bit for bit."
+}

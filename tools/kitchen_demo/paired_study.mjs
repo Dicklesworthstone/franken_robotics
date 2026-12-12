@@ -241,6 +241,57 @@ export function falsifier(summary, plan, minimumN = 10) {
         : 'no detectable effect at this scale'};
 }
 
+export const PLANAR_ENGINE = 'rust-wasm-delassus-frob-lie';
+
+/** The report's statement of the physics every arm ran in. */
+export function physicsSection(physics, robot) {
+  return physics === 'world'
+    ? {name: 'world', backend: 'frankensim-world (focal robot) + ' + PLANAR_ENGINE + ' (peers)', focal: robot,
+      focal_acceptance: 'planar motion acceptance off for the focal world robot (worldAcceptance=off); it moves only by its feet',
+      peers: 'planar; a planar peer couples to the world robot only through the acceptance fraction, which is off, so world robot-peer contacts are not physical'}
+    : {name: 'planar', backend: PLANAR_ENGINE, focal: robot,
+      focal_acceptance: 'the scene cuts each proposed motion to its collision-free fraction',
+      peers: 'planar (' + PLANAR_ENGINE + ')'};
+}
+
+/** The speed BADAS received, as the page parameters set it. */
+export function speedProvenance(params) {
+  const sigma = Number(params.speed_noise_std_mps ?? 0), bias = Number(params.speed_bias ?? 0);
+  const base = (params.speed_source ?? 'ground-truth') === 'odometry' ? 'odometry estimate' : 'ground truth';
+  return sigma || bias
+    ? `${base} with seeded readout noise sigma=${sigma} m/s and bias ${bias >= 0 ? '+' : ''}${+(bias * 100).toFixed(6)}%` : base;
+}
+
+/** A factor level against the default level of the same plan, seed by seed and arm by arm: the level's metric minus
+ * the default's, with the plan's paired statistics. Reports must share the plan, hazard and seeds; a seed excluded in
+ * either is left out. `identical` lists the arms whose episodes repeated bit for bit (expected only at the default). */
+export function factorEffect(defaultReport, levelReport, metrics = Object.keys(METRICS)) {
+  if (defaultReport.plan.sha256 !== levelReport.plan.sha256) throw new Error('A factor level must run the same plan');
+  const plan = defaultReport.plan.plan, cells = {};
+  const included = r => new Map(r.pairs.filter(p => p.status === 'included').map(p => [p.hazard + '/' + p.seed, p]));
+  const base = included(defaultReport), level = included(levelReport);
+  const keys = [...base.keys()].filter(k => level.has(k)).sort();
+  const rows = keys.map(k => {
+    const a = base.get(k), b = level.get(k);
+    return {hazard: a.hazard, seed: a.seed, arms: Object.fromEntries(plan.arms.map(arm => [arm, {
+      default_digest: a.arms[arm].digest, level_digest: b.arms[arm].digest,
+      identical: a.arms[arm].digest === b.arms[arm].digest,
+      differences: Object.fromEntries(metrics.map(m => {
+        const x = b.arms[arm].metrics[m], y = a.arms[arm].metrics[m];
+        return [m, finite(x) && finite(y) ? x - y : null];
+      }))}]))};
+  });
+  for (const arm of plan.arms) {
+    cells[arm] = {};
+    for (const m of metrics) {
+      const diffs = rows.map(r => r.arms[arm].differences[m]).filter(finite);
+      cells[arm][m] = pairedStats(diffs, plan.statistics, 'factor', JSON.stringify(levelReport.runner?.params ?? {}), arm, m);
+    }
+  }
+  return {params: levelReport.runner?.params ?? {}, pairs: rows.length, rows, effects: cells,
+    identical_arms: plan.arms.filter(arm => rows.length > 0 && rows.every(r => r.arms[arm].identical))};
+}
+
 function check(condition, message) { if (!condition) throw new Error('Invalid study report: ' + message); }
 /** The report schema. The study refuses to write a report this rejects. */
 export function validateReport(report) {
@@ -249,7 +300,8 @@ export function validateReport(report) {
   check(typeof report.speed === 'string' && report.speed.length > 0, 'speed provenance');
   check(/^[a-f0-9]{64}$/.test(report.plan?.sha256) && report.plan.sha256 === planSha256(report.plan.plan), 'plan hash');
   validatePlan(report.plan.plan);
-  check(typeof report.physics?.backend === 'string' && typeof report.physics.peers === 'string', 'physics backend');
+  check(typeof report.physics?.backend === 'string' && typeof report.physics.peers === 'string' &&
+    report.physics.name === report.plan.plan.physics, 'physics backend, as the plan names it');
   check(Array.isArray(report.pairs) && Array.isArray(report.exclusions), 'pairs and exclusions');
   const metrics = planMetrics(report.plan.plan);
   for (const row of report.pairs) {

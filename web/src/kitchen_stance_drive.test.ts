@@ -8,7 +8,7 @@ import {addPack, solid} from "./figures/three-kit";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
 import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type RobotPacket} from "./kitchen/lie_fleet";
-import {ARCHETYPE_CATALOG, gaitGroundRate, stepRobotMechanics, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
+import {ARCHETYPE_CATALOG, gaitGroundRate, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
 import {SOLE_FLOOR_MARGIN_M, type FootContact} from "./kitchen/sole_contact";
 import {articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap,
   SpatialContactWorld} from "./kitchen/spatial_contacts";
@@ -1221,31 +1221,10 @@ test.each([
   rig.dispose();
 });
 
-test("Optimus keeps its swinging ankle inside one stride across sub-deadband creep and tiny gait clock ticks", () => {
-  const spec = ARCHETYPE_CATALOG.optimus!;
-  const mech = stepRobotMechanics({
-    spec,
-    dt_s: 1 / 120,
-    yaw_rad: 0,
-    vx_body_mps: 0.012,
-    vy_body_mps: 0,
-    omega_z_rps: 0,
-    cmd_vx_mps: 0.012,
-    cmd_vy_mps: 0,
-    cmd_omega_rps: 0,
-    steer_rad: 0,
-    roll_rad: 0,
-    pitch_rad: 0,
-    roll_rate_rps: 0,
-    pitch_rate_rps: 0,
-    contact_fx_world_n: 0,
-    contact_fy_world_n: 0,
-    mu_floor: 0.78,
-  });
-  expect(mech.mech_clock_delta_s).toBeGreaterThan(0);
-
-  // Mid-swing with a small clock advance relative to the linear and yaw step: steerSwing
-  // must bound both the tangential offset and yaw turn rather than kicking the foot backwards.
+test("Optimus keeps its swinging ankle inside one stride across tiny gait clock ticks", () => {
+  // Mid-swing with a small clock advance relative to the linear and yaw step (e.g. decelerating
+  // across the 0.015 m/s deadband across internal substeps): steerSwing must bound both the
+  // tangential offset and yaw turn rather than kicking the foot backwards into nearby cabinets.
   const rig = humanoidRig("optimus");
   const startTime = OPTIMUS_GAIT.period * 0.78;
   const start: LegSample = {

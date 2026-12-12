@@ -18,6 +18,7 @@
 import { G1_JOINTS } from "../figures/g1_model";
 import { movingBoxRows, type FixtureMotion } from "./moving_fixtures";
 import { PATROL_FAMILY } from "./patrol_world_family";
+import { bumperContact } from "./safety_labels";
 import { readBumper, readControllerState, readTorques, type ControllerState, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
 
 /** Archetypes with a URDF and a whole-body controller. */
@@ -99,6 +100,16 @@ export interface WorldRobotSpawn {
   yaw: number;
 }
 
+/** Physical ticks since this body joined the shift. Contacts count onsets. Peak and impulse include
+ * even light touches, excluding the floor, self contacts and settling on placement. */
+export interface ContactHistory {
+  ticks: number;
+  contacts: number;
+  peakN: number;
+  impulseNs: number;
+  touching: boolean;
+}
+
 export interface WorldRobotReading {
   /** Base link position and orientation `[x, y, z, w]` in the kitchen frame. */
   t: [number, number, number];
@@ -132,7 +143,7 @@ export interface WorldRobotReading {
    * tick's contact impulse with anything but itself [N·s], and `substepS` the substep the largest force was read in
    * [s]: an impact's peak force scales as 1/substep, its impulse does not. */
   bumper: { forceN: number; point: [number, number] | null; link: string | null; with: string | null; lastN: number;
-    impulseNs: number; substepS: number };
+    impulseNs: number; substepS: number; sinceSpawn: ContactHistory };
   /** With the torque readback on (`WorldFleetOptions.torqueReadback`): what each joint (by figure name) has delivered
    * since the world was built, its rated effort, largest |torque| and their ratio [N·m], time above the effort [s] and
    * mechanical energy [J]. The world adds its servo to the controller's clamped feedforward, so a joint can deliver more
@@ -239,6 +250,8 @@ export function figureEuler(q: readonly [number, number, number, number]) {
   return { yaw: Math.atan2(-m(2, 0), m(0, 0)), roll, pitch: 0 };
 }
 
+export type BumperTick = Omit<WorldRobotReading["bumper"], "sinceSpawn">;
+
 interface Member {
   id: string;
   archetype: string;
@@ -256,7 +269,8 @@ interface Member {
   linkRange: [number, number];
   linkNames: string[];
   /** Its bumper over the last step (taken from the world once per step: a reading takes it and starts a new one). */
-  bump: WorldRobotReading["bumper"];
+  bump: BumperTick;
+  contactHistory: ContactHistory;
   /** With the torque readback on: each joint's delivered torque since the build, by figure name. */
   torque?: NonNullable<WorldRobotReading["torque"]>;
 }
@@ -272,7 +286,7 @@ function addFixture(w: KitchenWorldHandle, b: WorldBox) {
   w.add_static_box(half[0]!, half[1]!, half[2]!, c[0]!, c[1]!, c[2]!, 1, 0, 0, 0, FIXTURE_MU);
 }
 
-const NO_BUMP: WorldRobotReading["bumper"] = { forceN: 0, point: null, link: null, with: null, lastN: 0, impulseNs: 0, substepS: 0 };
+const NO_BUMP: BumperTick = { forceN: 0, point: null, link: null, with: null, lastN: 0, impulseNs: 0, substepS: 0 };
 
 export class WorldFleet implements WorldPhysics {
   private world: KitchenWorldHandle | null = null;
@@ -411,11 +425,13 @@ export class WorldFleet implements WorldPhysics {
         standHeight: this.models[r.archetype]!.standHeight, linkRange: [range[0]!, range[1]!],
         linkNames: names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1)),
         bump: NO_BUMP,
+        contactHistory: previous.get(r.id)?.bumper.sinceSpawn ?? { ticks: 0, contacts: 0, peakN: 0, impulseNs: 0, touching: false },
       });
     }
     w.step_controlled(WORLD_SETTLE_S);
     this.world = w;
-    this.takeBumpers();
+    // Drain the settle without counting it as a shift tick or breaking a continuing contact.
+    for (const m of this.members.values()) m.bump = this.bumperOf(m);
     // The settle's torques are the placement's, not the shift's.
     if (this.options.torqueReadback) for (const m of this.members.values()) { w.take_torques(m.id); m.torque = {}; }
     this.builds++;
@@ -488,7 +504,19 @@ export class WorldFleet implements WorldPhysics {
     }
     this.world.step_controlled(dt);
     this.lastStepMs = performance.now() - start;
-    this.takeBumpers();
+    // Several ticks can finish between draws or before a worker reading reaches the controller.
+    for (const m of this.members.values()) {
+      const b = this.bumperOf(m), h = m.contactHistory;
+      m.bump = b;
+      const touching = bumperContact(b.forceN, b.with);
+      if (touching && !h.touching) h.contacts++;
+      h.touching = touching;
+      h.ticks++;
+      if (b.with !== "self") {
+        h.peakN = Math.max(h.peakN, b.forceN);
+        h.impulseNs += b.impulseNs;
+      }
+    }
     if (this.options.torqueReadback) this.takeTorques();
   }
 
@@ -546,14 +574,9 @@ export class WorldFleet implements WorldPhysics {
       angles, station, controller,
       // Tilt: the angle of the base's up axis (URDF z) from vertical.
       fallen: tz < 0.6 * m.standHeight || Math.acos(Math.max(-1, Math.min(1, rot[8]!))) > 0.7,
-      bumper: m.bump,
+      bumper: { ...m.bump, sinceSpawn: { ...m.contactHistory } },
       ...(m.torque && { torque: structuredClone(m.torque) }),
     };
-  }
-
-  /** Each robot's bumper over the step just taken, from the world (which then starts a new one). */
-  private takeBumpers() {
-    for (const m of this.members.values()) m.bump = this.bumperOf(m);
   }
 
   /**
@@ -562,7 +585,7 @@ export class WorldFleet implements WorldPhysics {
    * on what they stand on, and any link on the floor itself: the G1's shins brush it as it walks, 55 to 114 N a step,
    * and were read as bumps against something). A fall is the reading's `fallen`.
    */
-  private bumperOf(m: Member): WorldRobotReading["bumper"] {
+  private bumperOf(m: Member): BumperTick {
     const b = readBumper(this.world!, m.id), lo = m.linkRange[0];
     const name = (k: number) => m.linkNames[k - lo] ?? null;
     const at = { lastN: b.lastN, impulseNs: b.impulseNs, substepS: b.peakN > 0 ? b.substepS : b.minSubstepS };

@@ -374,16 +374,15 @@ function recordTick(tick: number) {
   const fresh = resolution !== undefined && resolution !== null && resolution !== lastResolution;
   lastResolution = resolution;
   if (fresh) safety.observeContacts(resolution.contacts.length);
-  // Safety labels from the packets, alike in both physics; a world robot's contact names what it is from.
+  // Use the undelayed world bumper even when the robot steers on older readings.
   const boxes: FloorBox[] = packet.obstacles_active.filter((o) => o.min_m[2] < 1.0)
     .map((o) => ({ id: o.id, min: [o.min_m[0], o.min_m[1]], max: [o.max_m[0], o.max_m[1]] }));
   const people: FloorDisc[] = cell.acceptedStaff.map((f) => ({ id: f.staff_id, x: f.root.x, y: f.root.y, r: STAFF_DISC_M, vx: 0, vy: 0 }));
   const archetype = new Map(packet.robots.map((r) => [r.id, r.archetype_id]));
   const radius = (id: string) => ARCHETYPE_CATALOG[archetype.get(id)!]?.collision_radius_m ?? 0.3;
   safety.observe(dt, packet.robots.map((r) => {
-    const sample = packetSafetySample(batch.elapsedS, r, packet.robots, radius, boxes, people);
     const bumper = worldFleet?.has(r.id) ? worldFleet.read(r.id)?.bumper : undefined;
-    return { id: r.id, ...sample, ...(bumper ? { contact_with: bumper.with, contact_link: bumper.link } : {}) };
+    return { id: r.id, ...packetSafetySample(batch.elapsedS, r, packet.robots, radius, boxes, people, bumper) };
   }));
   if (!recorder || !worldFleet) return;
   for (const fall of recorder.observe(tick, batch.elapsedS, packet.robots, (id) => batch.assignments.get(id)?.id ?? null, d)) {

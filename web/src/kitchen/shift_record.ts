@@ -7,9 +7,9 @@
  *
  * Plain data and arithmetic: no clock, no randomness. Two runs of the same shift give the same record and digest.
  */
-import { clearanceAndTtc, COLLISION_N, NEAR_MISS_MPS, NEAR_MISS_TTC_S, type FloorBox, type FloorDisc, type SafetySample } from "./safety_labels";
+import { bumperContact, clearanceAndTtc, NEAR_MISS_MPS, NEAR_MISS_TTC_S, worldContactSample, type FloorBox, type FloorDisc, type SafetySample } from "./safety_labels";
 import type { ContactPoint } from "./spatial_contacts";
-import type { WorldBox, WorldDiagnostics, WorldPhysics, WorldRobotReading, WorldRobotSpawn } from "./world_fleet";
+import type { BumperTick, WorldBox, WorldDiagnostics, WorldPhysics, WorldRobotReading, WorldRobotSpawn } from "./world_fleet";
 import type { FixtureMotion } from "./moving_fixtures";
 
 /**
@@ -386,7 +386,7 @@ export interface PacketRobot {
  * say) and the cooks (`people`), and its strongest non-floor contact force.
  */
 export function packetSafetySample(t: number, robot: PacketRobot, robots: readonly PacketRobot[], radius: (id: string) => number,
-  boxes: readonly FloorBox[], people: readonly FloorDisc[]): SafetySample {
+  boxes: readonly FloorBox[], people: readonly FloorDisc[], bumper?: BumperTick): SafetySample {
   const world = (r: PacketRobot): [number, number] => {
     const c = Math.cos(r.pose_blender_m.yaw), s = Math.sin(r.pose_blender_m.yaw), [vx = 0, vy = 0] = r.velocity.linear_mps;
     return [c * vx - s * vy, s * vx + c * vy];
@@ -402,10 +402,12 @@ export function packetSafetySample(t: number, robot: PacketRobot, robots: readon
   return {
     t, x: robot.pose_blender_m.x, y: robot.pose_blender_m.y, yaw: robot.pose_blender_m.yaw,
     vx: robot.velocity.linear_mps[0] ?? 0, vy: robot.velocity.linear_mps[1] ?? 0, wz: robot.velocity.angular_rps[2] ?? 0,
-    // The packet carries one bumper force: in world physics the tick's strongest total force from one other body
-    // (`WorldRobotReading.bumper`), and neither its instant value, impulse nor substep.
-    ...near, contact_n: robot.mechanics.contact.bumper_force_n, contact_peak_n: robot.mechanics.contact.bumper_force_n,
-    contact_with: null, contact_link: null, contact_impulse_ns: 0, substep_s: 0,
+    ...near,
+    // Only planar bodies need a one-force estimate. A delayed controller packet may describe an older impact.
+    ...(bumper ? worldContactSample(bumper) : {
+      contact_n: robot.mechanics.contact.bumper_force_n, contact_peak_n: robot.mechanics.contact.bumper_force_n,
+      contact_with: null, contact_link: null, contact_impulse_ns: 0, substep_s: 0,
+    }),
   };
 }
 
@@ -433,10 +435,11 @@ export class SafetyTally {
     for (const s of samples) {
       const row = this.byRobot[s.id] ??= { ticks: 0, collisionEvents: 0, contactImpulseNs: 0, nearMissTicks: 0, ttcUnder1sTicks: 0, minClearanceM: Infinity };
       row.ticks++;
-      const touching = s.contact_peak_n >= COLLISION_N && s.contact_with !== "self";
+      const touching = bumperContact(s.contact_peak_n, s.contact_with);
       if (touching && !this.touching.get(s.id)) row.collisionEvents++;
       this.touching.set(s.id, touching);
-      if (s.contact_with !== "self") row.contactImpulseNs += s.contact_n * dt;
+      // Native impulses already integrate the actual (possibly split) substeps. Zero is a valid integral.
+      if (s.contact_with !== "self") row.contactImpulseNs += s.substep_s > 0 ? s.contact_impulse_ns : s.contact_n * dt;
       if (s.ttc_s !== null && s.ttc_s > 0 && s.ttc_s < NEAR_MISS_TTC_S && (s.ttc_speed_mps ?? 0) >= NEAR_MISS_MPS) row.nearMissTicks++;
       if (s.ttc_s !== null && s.ttc_s > 0 && s.ttc_s < 1) row.ttcUnder1sTicks++;
       row.minClearanceM = Math.min(row.minClearanceM, s.clearance_m);

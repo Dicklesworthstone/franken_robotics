@@ -12,7 +12,8 @@ function reading(z: number, opts: Partial<WorldRobotReading> = {}): WorldRobotRe
     rollRate: 0, pitchRate: 0, angles: { "left.knee": z }, station: [1, 2],
     controller: { com: [0, 0, 0], comVel: [0, 0, 0], dcm: [0, 0], dcmRef: [0, 0], vrp: [0, 0], standing: true,
       stepsTaken: 0, qpFailures: 0, feet: [], station: [1, 2] },
-    fallen: false, bumper: { forceN: 0, point: null, link: null, with: null, lastN: 0, impulseNs: 0, substepS: 0.004 }, ...opts,
+    fallen: false, bumper: { forceN: 0, point: null, link: null, with: null, lastN: 0, impulseNs: 0, substepS: 0.004,
+      sinceSpawn: { ticks: 0, contacts: 0, peakN: 0, impulseNs: 0, touching: false } }, ...opts,
   };
 }
 
@@ -107,7 +108,8 @@ test("every fall is recorded with its tick, job, robot and link, and a robot sta
   world.readings.set("g1-01", reading(0.75));
   expect(rec.observe(0, 0, robots, job)).toEqual([]);
   world.readings.set("g1-01", reading(0.2, { fallen: true, q: [0.5, 0, 0, Math.sqrt(0.75)],
-    bumper: { forceN: 140, point: [1, 2], link: "right.elbow", with: "static", lastN: 90, impulseNs: 0.5, substepS: 0.004 } }));
+    bumper: { forceN: 140, point: [1, 2], link: "right.elbow", with: "static", lastN: 90, impulseNs: 0.5, substepS: 0.004,
+      sinceSpawn: { ticks: 1, contacts: 1, peakN: 140, impulseNs: .5, touching: true } } }));
   const [fall] = rec.observe(1, 0.5, robots, job);
   expect(fall).toMatchObject({ tick: 1, t: 0.5, robot: "g1-01", archetype: "g1", job: "soup-water", leg: "walk to range",
     link: "torso", linkZ: 0.18, bumper: { forceN: 140, link: "right.elbow", with: "static" }, baseZ: 0.2, payloadKg: 2,
@@ -202,6 +204,26 @@ test("packet safety samples and their tally: clearance, time to contact, collisi
   expect(r.byRobot["g1-01"]!.contactImpulseNs).toBeCloseTo((30 + 40 + 25) * dt, 12);
   expect(r.byRobot["g1-01"]!.minClearanceM).toBeCloseTo(1.0, 12);
   expect(r).toMatchObject({ contactPoints: 3, contactTicks: 1 });
+});
+
+test("world shift uses integrated impulse even at zero, below threshold and with a stale steering packet", () => {
+  const robot = { id: "g1", pose_blender_m: { x: 0, y: 0, yaw: 0 },
+    velocity: { linear_mps: [0, 0], angular_rps: [0, 0, 0] }, mechanics: { contact: { bumper_force_n: 600 } } };
+  const tally = new SafetyTally();
+  const tick = (forceN: number, lastN: number, impulseNs: number, other: string) => {
+    const b = { forceN, lastN, impulseNs, with: other, link: "shin", point: null, substepS: .002 };
+    const s = packetSafetySample(0, robot, [robot], () => .2, [], [], b);
+    tally.observe(1 / 30, [{ id: robot.id, ...s }]);
+  };
+  tick(20, 0, .04, "static");
+  tick(120, 7, .31, "static");
+  tick(9, 9, .018, "static");
+  tick(200, 0, 0, "self");
+  tick(25, 0, .05, "optimus");
+  const row = tally.byRobot.g1;
+  if (!row) throw Error("missing G1 safety tally");
+  expect(row.collisionEvents).toBe(2);
+  expect(row.contactImpulseNs).toBeCloseTo(.04 + .31 + .018 + .05, 12);
 });
 
 test("the progress key changes with jobs done, holders, phases and work, not with map order", () => {

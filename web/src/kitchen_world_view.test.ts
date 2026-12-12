@@ -51,3 +51,15 @@ test("a contact and a close call each count once, when they begin; its own links
   expect(t.contacts).toBe(2);
   expect(t.close).toBe(1);
 });
+
+test("a clear redraw retains strikes between frames and a held contact never counts twice", () => {
+  const history = { contacts: 3, ticks: 9, touching: false, peakN: 80, impulseNs: .42 };
+  const clear = tally(undefined, sample({}), history);
+  expect(clear.contacts).toBe(3);
+  const hit = sample({ contact_peak_n: 20, contact_with: "static" });
+  const current = { ...history, contacts: 4, ticks: 10, touching: true };
+  const first = tally(clear, hit, current);
+  expect(tally(first, hit, current)).toEqual(first);
+  expect(first.contacts).toBe(4);
+  expect(tally(first, sample({}), { ...history, contacts: 0, ticks: 1 }).contacts).toBe(0);
+});

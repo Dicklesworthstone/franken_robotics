@@ -12,7 +12,7 @@ import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "./kitchen/safety_labels";
 import { contactKpi, worldContactStats, worldTorqueStats } from "./kitchen/world_view";
 import { WorldWorkerFleet } from "./kitchen/world_worker_fleet";
-import { DelayedWorldPhysics } from "./kitchen/shift_record";
+import { DelayedWorldPhysics, packetSafetySample, SafetyTally } from "./kitchen/shift_record";
 import { worldRobotModels } from "./kitchen/world_models";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 
@@ -846,6 +846,73 @@ test("an Optimus hand closing in the world makes no contacts among its own finge
   fleet.dispose();
 }, 120_000);
 
+test("contact counts and impulse survive three ticks per draw, delayed controls and a world rebuild", () =>
+  withWorldWorker(async (worker, drain) => {
+    const fleet = new WorldFleet(await bindings(), worldRobotModels());
+    const g1 = { id: "g1", archetype: "g1", x: 0, y: 0, yaw: 0 };
+    const wall = { id: "wall-test", min_m: [.7, -1, 0] as const, max_m: [.8, 1, 2] as const };
+    const dt = 1 / 30, shift = new SafetyTally();
+    const lag = new DelayedWorldPhysics(fleet, 3);
+    let events = 0, peak = 0, impulse = 0, touching = false, sparse = 0, seen = false, stale = 0;
+    try {
+      for (const world of [lag, worker]) {
+        world.sync([g1], [wall]);
+        world.command("g1", .3, 0, 0);
+      }
+      const opening = fleet.read(g1.id);
+      if (!opening) throw Error("missing G1 at placement");
+      for (let tick = 1; tick <= 144; ++tick) {
+        worker.step(dt);
+        lag.step(dt);
+        const reading = fleet.read(g1.id), delayed = lag.read(g1.id);
+        if (!reading || !delayed) throw Error(`missing G1 reading at tick ${tick}`);
+        const b = reading.bumper;
+        if (delayed.bumper.forceN !== b.forceN) stale++;
+        const active = b.with !== "self" && b.forceN >= COLLISION_N;
+        if (active && !touching) events++;
+        touching = active;
+        if (b.with !== "self") {
+          peak = Math.max(peak, b.forceN);
+          impulse += b.impulseNs;
+        }
+        // A three-tick-old packet steers the robot. Only the current solver tick measures impact.
+        const robot = { id: g1.id, pose_blender_m: { x: reading.t[0], y: reading.t[1], yaw: reading.yaw },
+          velocity: { linear_mps: [reading.vxBody, reading.vyBody], angular_rps: [0, 0, reading.yawRate] },
+          mechanics: { contact: { bumper_force_n: delayed.bumper.forceN } } };
+        const sample = packetSafetySample(tick * dt, robot, [robot], () => .2, [], [], b);
+        expect([sample.contact_n, sample.contact_peak_n, sample.contact_link, sample.contact_with,
+          sample.contact_impulse_ns, sample.substep_s]).toEqual([b.lastN, b.forceN, b.link, b.with, b.impulseNs, b.substepS]);
+        shift.observe(dt, [{ id: g1.id, ...sample }]);
+        if (tick % 3 !== 0) continue;
+        if (active && !seen) sparse++;
+        seen = active;
+        await drain();
+        const stats = worldContactStats(worker, [g1.id]);
+        expect(stats).toEqual(worldContactStats(fleet, [g1.id]));
+        expect(stats.g1?.since_spawn).toEqual({ ticks: tick, contacts: events, peak_n: peak, impulse_ns: impulse });
+      }
+      expect(stale).toBeGreaterThan(0);
+      expect(events).toBeGreaterThan(sparse);
+      expect(impulse).toBeGreaterThan(0);
+      expect(shift.report().byRobot.g1).toMatchObject({ collisionEvents: events, contactImpulseNs: impulse });
+      expect(opening.bumper.sinceSpawn.ticks).toBe(0);
+      const before = fleet.read(g1.id)?.bumper.sinceSpawn;
+      expect(before).toMatchObject({ ticks: 144, contacts: events, peakN: peak, impulseNs: impulse });
+      fleet.sync([g1], []);
+      expect(fleet.builds).toBe(2);
+      expect(fleet.read(g1.id)?.bumper.sinceSpawn).toEqual(before);
+      fleet.retire(g1.id);
+      fleet.sync([g1], []);
+      expect(fleet.read(g1.id)?.bumper.sinceSpawn).toEqual(opening.bumper.sinceSpawn);
+      worker.reset();
+      worker.sync([g1], []);
+      worker.step(dt);
+      await drain();
+      expect(worldContactStats(worker, [g1.id]).g1?.since_spawn)
+        .toEqual({ ticks: 1, contacts: 0, peak_n: 0, impulse_ns: 0 });
+    } finally { lag.dispose(); }
+  }), 60_000);
+
 test("a robot walking into a wall: the bumper reads every substep of each tick, with the tick's impulse and substep", async () => {
   const fleet = new WorldFleet(await bindings(), worldRobotModels());
   // A wall 0.7 m ahead of the G1, walked into at 0.3 m/s.
@@ -884,7 +951,8 @@ test("a robot walking into a wall: the bumper reads every substep of each tick, 
   // getStats carries the same per robot.
   expect(worldContactStats(fleet, ["g1", "nobody"])).toEqual({ g1: { contact_peak_n: s.contact_peak_n,
     contact_n: s.contact_n, contact_with: "static", contact_link: s.contact_link,
-    contact_impulse_ns: s.contact_impulse_ns, substep_s: WORLD_SUBSTEP_S } });
+    contact_impulse_ns: s.contact_impulse_ns, substep_s: WORLD_SUBSTEP_S,
+    since_spawn: { ticks: k, contacts: 1, peak_n: s.contact_peak_n, impulse_ns: impulse } } });
   fleet.dispose();
 }, 300_000);
 

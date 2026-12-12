@@ -1,13 +1,13 @@
 /**
  * The physics switch restarts the chosen kitchen shift using planar kinematics or FrankenSim's world.
  * The panel shows the focal robot's bumper force and footprint estimates against low fixture boxes and
- * world-tracked robots. It tallies events observed at HUD updates.
+ * world-tracked robots. Contacts come from every physics tick. Footprint approaches are sampled on redraw.
  */
 import { ARCHETYPE_CATALOG } from "./frankensim_physics";
 import type { CommissaryFleetController } from "./lie_fleet";
 import type { KitchenMealService } from "./meal_service";
-import { COLLISION_N, NEAR_MISS_MPS, NEAR_MISS_TTC_S, sampleFromWorld, type FloorBox, type SafetySample } from "./safety_labels";
-import { WORLD_ARCHETYPES, type WorldPhysics, type WorldRobotReading } from "./world_fleet";
+import { bumperContact, COLLISION_N, NEAR_MISS_MPS, NEAR_MISS_TTC_S, sampleFromWorld, worldContactSample, type FloorBox, type SafetySample } from "./safety_labels";
+import { WORLD_ARCHETYPES, type ContactHistory, type WorldPhysics, type WorldRobotReading } from "./world_fleet";
 import { WorldWorkerFleet } from "./world_worker_fleet";
 import { includeMovingFixtures, physicalFixtures } from "./moving_fixtures";
 
@@ -64,15 +64,14 @@ export interface Tally {
   closing: boolean;
 }
 
-const tallies = new Map<string, Tally>();
-/** The simulation time last shown: a reset takes it back, and the shift's tallies start again. */
-let lastSimS = -Infinity;
+// A new shift or a new robot can reuse an ID. Keep sampled approaches on the actual roster entry.
+const tallies = new WeakMap<CommissaryFleetController["robots"][number], { world: WorldPhysics; archetype: string; tally: Tally }>();
 
 /** The tally after one more sample: a contact or a close call counts once, when it begins. */
-export function tally(t: Tally | undefined, s: SafetySample): Tally {
+export function tally(t: Tally | undefined, s: SafetySample, history?: ContactHistory): Tally {
   const e = sampleEvents(s), was = t ?? { contacts: 0, close: 0, touching: false, closing: false };
   return {
-    contacts: was.contacts + (e.contact && !was.touching ? 1 : 0),
+    contacts: history?.contacts ?? (was.contacts + (e.contact && !was.touching ? 1 : 0)),
     close: was.close + (e.close && !was.closing ? 1 : 0),
     touching: e.contact,
     closing: e.close,
@@ -82,7 +81,7 @@ export function tally(t: Tally | undefined, s: SafetySample): Tally {
 /** Whether a sample is a contact (as the labels count a collision) or a close call (a near miss as it happens). */
 export function sampleEvents(s: SafetySample): { contact: boolean; close: boolean } {
   return {
-    contact: s.contact_peak_n >= COLLISION_N && s.contact_with !== "self",
+    contact: bumperContact(s.contact_peak_n, s.contact_with),
     close: s.ttc_s !== null && s.ttc_s > 0 && s.ttc_s < NEAR_MISS_TTC_S && (s.ttc_speed_mps ?? 0) >= NEAR_MISS_MPS,
   };
 }
@@ -95,14 +94,15 @@ function what(id: string | null): string {
  * total force from one other body over the tick's substeps (what the collision label reads) and at its end [N], what
  * it was from and on which link, the tick's contact impulse [N·s], and the substep the peak was read in [s]. */
 export function worldContactStats(world: Pick<WorldPhysics, "has" | "read">, ids: readonly string[]) {
-  const out: Record<string, { contact_peak_n: number; contact_n: number; contact_with: string | null;
-    contact_link: string | null; contact_impulse_ns: number; substep_s: number }> = {};
+  const out: Record<string, ReturnType<typeof worldContactSample> & {
+    since_spawn: { ticks: number; contacts: number; peak_n: number; impulse_ns: number };
+  }> = {};
   for (const id of ids) {
     const r = world.has(id) ? world.read(id) : null;
     if (!r) continue;
-    const b = r.bumper;
-    out[id] = { contact_peak_n: b.forceN, contact_n: b.lastN, contact_with: b.with, contact_link: b.link,
-      contact_impulse_ns: b.impulseNs, substep_s: b.substepS };
+    const h = r.bumper.sinceSpawn;
+    out[id] = { ...worldContactSample(r.bumper),
+      since_spawn: { ticks: h.ticks, contacts: h.contacts, peak_n: h.peakN, impulse_ns: h.impulseNs } };
   }
   return out;
 }
@@ -153,8 +153,6 @@ export function updateWorldView(controller: CommissaryFleetController, focal: st
   const error = world instanceof WorldWorkerFleet ? world.error : null;
   const button = document.getElementById("physics-mode"), mode = document.getElementById("world-physics-status");
   if (button) button.title = error ? `FrankenSim world unavailable (${error.split("\n")[0]}). Click to restart with planar physics.` : worldTitle;
-  if (controller.sim_time_s < lastSimS) tallies.clear();
-  lastSimS = controller.sim_time_s;
   const readings = new Map<string, WorldRobotReading>();
   const archetype = new Map<string, string>();
   for (const r of controller.robots) {
@@ -171,27 +169,33 @@ export function updateWorldView(controller: CommissaryFleetController, focal: st
   const boxes: FloorBox[] = physicalFixtures(controller.activeObstacles(), moving !== undefined).filter((o) => o.min_m[2] < 1)
     .map((o) => ({ id: o.id, min: [o.min_m[0], o.min_m[1]], max: [o.max_m[0], o.max_m[1]] }));
   const radius = (id: string) => ARCHETYPE_CATALOG[archetype.get(id) ?? ""]?.collision_radius_m ?? 0.3;
-  let shown: SafetySample | null = null;
-  for (const id of readings.keys()) {
-    const body = ARCHETYPE_CATALOG[archetype.get(id) ?? ""];
+  let shown: { sample: SafetySample; counts: Tally; reading: WorldRobotReading } | undefined;
+  for (const robot of controller.robots) {
+    const id = robot.id, reading = readings.get(id);
+    if (!reading) continue;
+    const body = ARCHETYPE_CATALOG[robot.archetype_id];
     const s = includeMovingFixtures(sampleFromWorld(controller.sim_time_s, id, readings, radius, boxes),
       radius(id), body?.height_m ?? 1, moving, controller.fixtureStepS);
-    tallies.set(id, tally(tallies.get(id), s));
-    if (id === focal) shown = s;
+    const prev = tallies.get(robot);
+    const same = prev?.world === world && prev.archetype === robot.archetype_id;
+    const counts = tally(same ? prev.tally : undefined, s, reading.bumper.sinceSpawn);
+    tallies.set(robot, { world, archetype: robot.archetype_id, tally: counts });
+    if (id === focal) shown = { sample: s, counts, reading };
   }
   if (row) row.hidden = !shown;
-  if (!shown || !focal) {
+  if (!shown) {
     for (const id of ["world-contact", "world-ttc", "world-gap", "world-tally"]) set(id, "—", "");
     return;
   }
-  const s: SafetySample = shown, e = sampleEvents(s), t = tallies.get(focal)!;
-  const kpi = contactKpi(s, readings.get(focal)!.fallen);
+  const { sample: s, counts: t, reading } = shown;
+  const e = sampleEvents(s), kpi = contactKpi(s, reading.fallen);
   set("world-contact", kpi.text, kpi.title, kpi.tone);
   set("world-ttc", s.ttc_s === null ? "> 6.4 s" : `${s.ttc_s.toFixed(1)} s`,
     s.ttc_s === null ? `6.4 s projection at the current velocity. ${footprintScope}` : `To ${what(s.ttc_with)}, closing at ${(s.ttc_speed_mps ?? 0).toFixed(2)} m/s. ${footprintScope}`,
     e.close ? "warn" : undefined);
   set("world-gap", `${Math.max(0, s.clearance_m).toFixed(2)} m`, `Footprint to ${what(s.nearest)}. ${footprintScope}`);
-  set("world-tally", `${t.contacts} · ${t.close}`, "Events observed at HUD updates during this shift. Contacts require at least 20 N. A footprint approach requires less than 0.5 s to contact and a closing speed of at least 0.15 m/s.",
+  const h = reading.bumper.sinceSpawn;
+  set("world-tally", `${t.contacts} · ${t.close}`, `Contacts start at ${COLLISION_N} N. In ${h.ticks} physics ticks since this robot joined, peak force was ${h.peakN.toFixed(0)} N and total impulse was ${h.impulseNs.toFixed(2)} N·s. Footprint approaches are sampled on redraw, under ${NEAR_MISS_TTC_S} s and closing at least ${NEAR_MISS_MPS} m/s.`,
     t.contacts ? "warn" : undefined);
   if (e.contact) set("risk", `HIT ${s.contact_peak_n.toFixed(0)}N`, undefined, "hit");
 }

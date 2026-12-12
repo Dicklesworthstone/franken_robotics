@@ -9,7 +9,7 @@
  * footprint overlap. Clearance and time to contact take each body as a disc on the floor (its collision
  * radius) and each fixture as its box, so an arm reaching past the disc is not in them; the contacts are exact.
  */
-import type { WorldRobotReading } from "./world_fleet";
+import type { BumperTick, WorldRobotReading } from "./world_fleet";
 import labelSpec from "../../../registries/kitchen_safety_labels.json";
 
 /** The one label specification shared with the Rust data engine (`registries/kitchen_safety_labels.json`, read by
@@ -199,8 +199,13 @@ function wrap(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a));
 }
 
+/** Apply the same detection rule at the physics tick, in recorded labels and on the display. */
+export function bumperContact(peakN: number, other: string | null) {
+  return peakN >= COLLISION_N && other !== "self";
+}
+
 function inCollision(x: SafetySample) {
-  return x.contact_peak_n >= COLLISION_N && x.contact_with !== "self";
+  return bumperContact(x.contact_peak_n, x.contact_with);
 }
 
 function inNearMiss(x: SafetySample) {
@@ -335,6 +340,12 @@ export class SafetyTrack {
   }
 }
 
+/** Keep the end force, peak and integral together, all from the same physical tick. */
+export function worldContactSample(b: BumperTick) {
+  return { contact_n: b.lastN, contact_peak_n: b.forceN, contact_with: b.with,
+    contact_link: b.link, contact_impulse_ns: b.impulseNs, substep_s: b.substepS };
+}
+
 /**
  * A sample of robot `id` from FrankenSim's world readings: its station, heading and own-frame velocity, its contacts,
  * and its clearance and time to contact among `boxes` (the fixtures), the other robots (discs of `radius(theirId)` at
@@ -358,7 +369,6 @@ export function sampleFromWorld(t: number, id: string, readings: ReadonlyMap<str
   const near = clearanceAndTtc(r.station[0], r.station[1], radius(id), vx, vy, boxes, discs);
   return {
     t, x: r.station[0], y: r.station[1], yaw: r.yaw, vx: r.vxBody, vy: r.vyBody, wz: r.yawRate,
-    ...near, contact_n: r.bumper.lastN, contact_peak_n: r.bumper.forceN, contact_with: r.bumper.with,
-    contact_link: r.bumper.link, contact_impulse_ns: r.bumper.impulseNs, substep_s: r.bumper.substepS,
+    ...near, ...worldContactSample(r.bumper),
   };
 }

@@ -1941,9 +1941,10 @@ async function renderFrame(now: number) {
         state = controller.step(tickS, idle, crewInputs);
         meal?.afterStep(state);
         sampleRecordedWorld(state, tickS);
-        if (cadFleet && n + 1 < substeps && state.robots.some(r => hasCadSoles(r.archetype_id))) {
-          // The workcell has already restored the accepted rig. Patrol normally poses just once per draw.
-          if (!meal?.running) cadFleet.sync(state.robots, focal, wm, showGuides, viewMode === 'eye');
+        if (cadFleet && n + 1 < substeps && (evaluateLockstep || state.robots.some(r => hasCadSoles(r.archetype_id)))) {
+          // The workcell has already restored the accepted rig. Patrol normally poses just once per draw; an evaluation
+          // poses every tick, so what its cameras see cannot depend on how many ticks a draw spans.
+          if (!meal?.running) cadFleet.sync(state.robots, focal, wm, showGuides, viewMode === 'eye', controller.sim_time_s);
           cadFleet.sampleAcceptedSoles(state.tick);
         }
         for (const [id, sample] of crewInputs) {
@@ -1961,7 +1962,7 @@ async function renderFrame(now: number) {
     }
 
     const posed = state;
-    cadFleet?.sync(posed.robots, focal, wm, showGuides, viewMode === 'eye');
+    cadFleet?.sync(posed.robots, focal, wm, showGuides, viewMode === 'eye', controller?.sim_time_s);
     meal?.syncVisuals();
     if (state.tick !== undefined) cadFleet?.sampleAcceptedSoles(state.tick);
     kitchen.equipment?.update(meal?.equipmentState() ?? null, simDt);

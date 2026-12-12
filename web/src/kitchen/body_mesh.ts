@@ -246,13 +246,16 @@ interface BuiltRobotVisual {
 }
 
 const SKID_POOL_CAP = 96;
+/** A wet streak's length fades at this rate [1/s of simulated time], gone after 3.6 s. */
+const SKID_FADE_PER_S = 0.27;
 const IMPACT_POOL_CAP = 24;
 
 interface SkidMark {
   x: number;
   z: number;
   yaw: number;
-  life: number;
+  /** When it was laid [simulated s]; -Infinity for an unused slot. */
+  bornS: number;
 }
 
 interface ImpactPulse {
@@ -275,6 +278,7 @@ export class KitchenCadFleet {
   private readonly skids: SkidMark[] = [];
   private readonly impacts: ImpactPulse[] = [];
   private skidCursor = 0;
+  private skidClockS = -Infinity;
   private impactCursor = 0;
   private lastSkidPos = new Map<string, [number, number]>();
   private lastImpactAt = new Map<string, number>();
@@ -305,7 +309,7 @@ export class KitchenCadFleet {
     const hidden = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
     hidden.setPosition(0, -10, 0);
     for (let i = 0; i < SKID_POOL_CAP; i++) {
-      this.skids.push({ x: 0, z: -10, yaw: 0, life: 0 });
+      this.skids.push({ x: 0, z: -10, yaw: 0, bornS: -Infinity });
       this.skidMesh.setMatrixAt(i, hidden);
     }
     for (let i = 0; i < IMPACT_POOL_CAP; i++) {
@@ -576,7 +580,19 @@ export class KitchenCadFleet {
     }
   }
 
-  sync(robots: RobotPacket[], focalId: string, wm: WmPrediction | null, showGuides: boolean, suppressFocalFrustum = false) {
+  /** Pose every robot as the packet has it. `simTimeS` is the accepted packet's clock: wet streaks are laid and faded on
+   * it, never by how often the page draws, because the robots' cameras see them. Without it (a collision trial at a
+   * proposed pose) the streaks stay as they are. */
+  sync(robots: RobotPacket[], focalId: string, wm: WmPrediction | null, showGuides: boolean, suppressFocalFrustum = false,
+    simTimeS?: number) {
+    if (simTimeS !== undefined) {
+      // A reset takes the clock back: the old shift's streaks go with it.
+      if (simTimeS < this.skidClockS) {
+        for (const s of this.skids) s.bornS = -Infinity;
+        this.lastSkidPos.clear();
+      }
+      this.skidClockS = simTimeS;
+    }
     const activeIds = new Set(robots.map((r) => r.id));
     for (const [id, vis] of this.visuals.entries()) {
       if (!activeIds.has(id)) {
@@ -789,7 +805,8 @@ export class KitchenCadFleet {
       const bumperForce = r.mechanics?.contact?.bumper_force_n ?? 0;
       const latSlip = Math.abs(r.velocity.linear_mps[1] ?? 0);
       const speedNow = r.velocity.speed_mps ?? 0;
-      if ((slipRatio > 0.03 || (r.mechanics?.contact?.mu_floor < 0.3 && latSlip > 0.14)) && speedNow > 0.08) {
+      if (simTimeS !== undefined && speedNow > 0.08 &&
+        (slipRatio > 0.03 || (r.mechanics?.contact?.mu_floor < 0.3 && latSlip > 0.14))) {
         const last = this.lastSkidPos.get(r.id);
         if (!last || Math.hypot(p.x - last[0], p.y - last[1]) > 0.14) {
           const trackOffset = arch === 'snake-crawler' ? 0 : 0.14;
@@ -801,7 +818,7 @@ export class KitchenCadFleet {
             slot.x = p.x + side * nx;
             slot.z = -(p.y + side * ny);
             slot.yaw = p.yaw;
-            slot.life = 1.0;
+            slot.bornS = simTimeS;
           }
           this.lastSkidPos.set(r.id, [p.x, p.y]);
         }
@@ -884,12 +901,11 @@ export class KitchenCadFleet {
 
     // Update instanced wet skid streaks and PGS contact shock rings
     for (let i = 0; i < SKID_POOL_CAP; i++) {
-      const s = this.skids[i]!;
-      if (s.life > 0.02) {
-        s.life = Math.max(0, s.life - 0.0045);
+      const s = this.skids[i]!, life = 1 - SKID_FADE_PER_S * (this.skidClockS - s.bornS);
+      if (life > 0.02) {
         this._fxPos.set(s.x, 0.017, s.z);
         this._fxQuat.setFromAxisAngle(AXIS.y, s.yaw);
-        this._fxScale.set(1, 1, s.life);
+        this._fxScale.set(1, 1, life);
       } else {
         this._fxPos.set(0, -10, 0);
         this._fxQuat.identity();

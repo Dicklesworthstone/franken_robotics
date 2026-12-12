@@ -742,7 +742,8 @@ export function stepRobotMechanics(inp: MechanicsStepInput): MechanicsStepOutput
   // Advance `bodies.ts` phase clock so grounded feet & belts match true ground stride speed (1.0x for legged)
   const effGroundRate = gaitGroundRate(spec, nextSpeed, nextW, nextVy);
   const gaitScale = spec.motionClass === 'legged' ? 1.0 : spec.motionClass === 'snake' ? 1.15 : 1.0;
-  const mechClockDelta = effGroundRate > 0.015 ? (effGroundRate * gaitScale * dt_s) / Math.max(0.15, spec.nominal_speed_mps) : 0;
+  const minGroundRate = spec.motionClass === 'legged' ? 1e-6 : 0.015;
+  const mechClockDelta = effGroundRate > minGroundRate ? (effGroundRate * gaitScale * dt_s) / Math.max(0.15, spec.nominal_speed_mps) : 0;
 
   // Per-actuator telemetry breakdown matching morphology
   const mechPowerW = Math.abs(tauL * omegaLeftEst) + Math.abs(tauR * omegaRightEst) + Math.abs(tzTraction * nextW);

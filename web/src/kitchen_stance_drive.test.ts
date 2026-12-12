@@ -8,7 +8,7 @@ import {addPack, solid} from "./figures/three-kit";
 import {initKitchenWasm} from "./kitchen/badas_edge";
 import {KitchenCadFleet} from "./kitchen/body_mesh";
 import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type RobotPacket} from "./kitchen/lie_fleet";
-import {ARCHETYPE_CATALOG, gaitGroundRate, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
+import {ARCHETYPE_CATALOG, gaitGroundRate, stepRobotMechanics, WET_FLOOR_MU} from "./kitchen/frankensim_physics";
 import {SOLE_FLOOR_MARGIN_M, type FootContact} from "./kitchen/sole_contact";
 import {articulatedRobotDef, bodyLinkShapeIndices, bodyLinkShapes, poseFromThreeMatrix, solidGap,
   SpatialContactWorld} from "./kitchen/spatial_contacts";
@@ -1218,5 +1218,54 @@ test.each([
   expect(stopped.fraction).toBe(0);
   expect(stopped.contacts.some(c => c.toi === 0 && [c.a,c.b].some(s => s.link === "left.toe" && s.shape === 0)
     && [c.a,c.b].some(s => s.link === "right.ankle.roll" && s.shape === 0))).toBe(true);
+  rig.dispose();
+});
+
+test("Optimus keeps its swinging ankle inside one stride across sub-deadband creep and tiny gait clock ticks", () => {
+  const spec = ARCHETYPE_CATALOG.optimus!;
+  const mech = stepRobotMechanics({
+    spec,
+    dt_s: 1 / 120,
+    yaw_rad: 0,
+    vx_body_mps: 0.012,
+    vy_body_mps: 0,
+    omega_z_rps: 0,
+    cmd_vx_mps: 0.012,
+    cmd_vy_mps: 0,
+    cmd_omega_rps: 0,
+    steer_rad: 0,
+    roll_rad: 0,
+    pitch_rad: 0,
+    roll_rate_rps: 0,
+    pitch_rate_rps: 0,
+    contact_fx_world_n: 0,
+    contact_fy_world_n: 0,
+    mu_floor: 0.78,
+  });
+  expect(mech.mech_clock_delta_s).toBeGreaterThan(0);
+
+  // Mid-swing with a small clock advance relative to the linear and yaw step: steerSwing
+  // must bound both the tangential offset and yaw turn rather than kicking the foot backwards.
+  const rig = humanoidRig("optimus");
+  const startTime = OPTIMUS_GAIT.period * 0.78;
+  const start: LegSample = {
+    x: 13.86, y: 9.545, z: 0, yaw: 0.002, roll: 0, pitch: 0,
+    time: startTime, blend: 0.8, brace: 0,
+  };
+  start.angles = nominalLegAngles("optimus", start);
+  const next: LegSample = {
+    ...start,
+    x: start.x + 0.004,
+    y: start.y - 0.002,
+    yaw: start.yaw - 0.008,
+    time: startTime + 1e-4,
+    angles: undefined,
+  };
+  const motor = driveStance("optimus", start, next, 1 / 30, false);
+  const posed = rig.pose({...next, angles: motor}, 1);
+  const ankle = posed.links["left.ankle.roll"]!.p;
+  expect(Math.hypot(ankle[0] - next.x, ankle[1] - next.y)).toBeLessThan(0.35);
+  expect(ankle[2]).toBeLessThan(0.25);
+  expect(motor["left.hip.pitch"]!).toBeGreaterThan(-0.6);
   rig.dispose();
 });

@@ -515,7 +515,9 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
   // including the different radii of the inside and outside feet.
   const steerSwing = (target: Vector3, stride: number, along = stride) => {
     if (clock <= 1e-8) return 0;
-    const ticksAhead = along / (body.speed * clock), turn = da * ticksAhead;
+    const denom = Math.max(body.speed * clock, Math.hypot(fwd, left));
+    if (denom <= 1e-8) return 0;
+    const ticksAhead = along / denom, turn = bounded(da * ticksAhead, -Math.PI / 2, Math.PI / 2);
     const half = turn / 2, extent = ticksAhead * sinc(half);
     const offsetX = extent * (fwd * Math.cos(half) - left * Math.sin(half));
     const offsetLeft = extent * (fwd * Math.sin(half) + left * Math.cos(half));

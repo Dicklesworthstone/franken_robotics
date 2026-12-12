@@ -9,7 +9,8 @@
 #   SECONDS   meal seconds to run, or "complete" for the whole service
 # Env: WALL_S (default 3600, the E0 limit), CORES (2), MEM_GIB (6), STALL_S (900; meal seconds without progress
 #      before the runner ends the shift with a stall report), RUNNER (the runner file; default
-#      web/src/kitchen_service_mechanics.ts, e.g. a copy of a committed revision).
+#      web/src/kitchen_service_mechanics.ts, e.g. a copy of a committed revision), APPROVAL (an approved row of
+#      registries/compute_envelope.toml, e.g. R-E0-LONG-KITCHEN-2026-12-11; needed for WALL_S above 3600).
 # Prints the run's report (tools: web/src/kitchen_shift_report.ts) and exits with the runner's status.
 # Never deletes files.
 set -eu
@@ -21,7 +22,7 @@ fi
 out="$1" menu="$2" mode="$3" physics="$4" delay="$5" seconds="$6"
 shift 6
 repo="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)"
-wall="${WALL_S:-3600}" cores="${CORES:-2}" mem="${MEM_GIB:-6}" stall="${STALL_S:-900}"
+wall="${WALL_S:-3600}" cores="${CORES:-2}" mem="${MEM_GIB:-6}" stall="${STALL_S:-900}" approval="${APPROVAL:-}"
 runner="${RUNNER:-$repo/web/src/kitchen_service_mechanics.ts}"
 case "$physics" in world|planar) ;; *) printf 'PHYSICS must be world or planar, not %s\n' "$physics" >&2; exit 2 ;; esac
 mkdir -p "$out"
@@ -43,16 +44,20 @@ if [ -f "$repo/FROZEN_COMMIT" ]; then commit="$(cat "$repo/FROZEN_COMMIT")"; els
 t0="$(date +%s)"
 printf 'run %s: started %s (wall limit %s s, %s cores, %s GiB)\n' "$name" "$started" "$wall" "$cores" "$mem"
 status=0
+# A run longer than the E0 hour names the owner's approval row (a row id has no spaces); envelope.sh refuses it
+# otherwise.
+approve=""
+[ -n "$approval" ] && approve="--approval $approval"
 # shellcheck disable=SC2086
-sh "$repo/scripts/lib/envelope.sh" run --class E0 --cores "$cores" --mem-gib "$mem" --wall-s "$wall" -- \
+sh "$repo/scripts/lib/envelope.sh" run --class E0 --cores "$cores" --mem-gib "$mem" --wall-s "$wall" $approve -- \
   bun "$runner" --menu "$menu" --mode "$mode" --physics "$physics" \
   --read-delay "$delay" --record --stall-s "$stall" --interval 60 $span "$@" >"$log" 2>"$err" || status=$?
 ended="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 t1="$(date +%s)"
 # The commit, and the blob of the runner as run (it may differ from the commit's in a working tree).
-printf '{"run":"%s","menu":"%s","mode":"%s","physics":"%s","readDelay":%s,"span":"%s","started":"%s","ended":"%s","wallS":%s,"exit":%s,"commit":"%s","runner":"%s","runnerBlob":"%s"}\n' \
+printf '{"run":"%s","menu":"%s","mode":"%s","physics":"%s","readDelay":%s,"span":"%s","started":"%s","ended":"%s","wallS":%s,"exit":%s,"commit":"%s","runner":"%s","runnerBlob":"%s","approval":"%s"}\n' \
   "$name" "$menu" "$mode" "$physics" "$delay" "$seconds" "$started" "$ended" "$((t1 - t0))" "$status" \
-  "$commit" "$runner" "$blob" >"$meta"
+  "$commit" "$runner" "$blob" "$approval" >"$meta"
 printf 'run %s: ended %s after %s s, exit %s\n' "$name" "$ended" "$((t1 - t0))" "$status"
 bun "$repo/web/src/kitchen_shift_report.ts" "$log" || true
 exit "$status"

@@ -1015,10 +1015,10 @@ export class KitchenCadFleet {
     return out;
   }
 
-  levelWorkLoad(robotId: string, upInWrist: THREE.Vector3, dt: number, liftM = 0) {
+  levelWorkLoad(robotId: string, upInWrist: THREE.Vector3, dt: number, liftM = 0, leftM = 0) {
     const vis = this.visuals.get(robotId);
     if (!vis?.workGrip) return;
-    vis.workGrip.levelLoad(upInWrist, dt, liftM);
+    vis.workGrip.levelLoad(upInWrist, dt, liftM, leftM);
     vis.rigidInstances.update();
   }
 

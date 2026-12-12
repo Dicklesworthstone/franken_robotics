@@ -336,6 +336,11 @@ for (const [clock, hz] of [["service", 30], ["camera", 32]] as const) {
     const shift = rows.find(r => r.mechanicsStepS !== undefined);
     expect(shift?.mechanicsStepS).toBeCloseTo(1 / hz, 10);
     expect(shift?.elapsed).toBeGreaterThanOrEqual(66);
+    expect(shift.physics).toBe("world");
+    expect(shift.readDelayTicks).toBe(0);
+    expect(shift.world.falls).toEqual([]);
+    expect(shift.world.fallenAtEnd).toEqual([]);
+    expect(shift.world.suspendedChecks).toEqual({});
     const samples = rows.filter(r => Array.isArray(r.assign));
     const produce = (r: typeof samples[number]) =>
       r.assign.find((job: MealAssignment) => job.worker === "optimus-01" && job.id === "produce");
@@ -354,7 +359,16 @@ for (const [clock, hz] of [["service", 30], ["camera", 32]] as const) {
     // the opened hand has withdrawn and the drainboard alone supports the load.
     const trip = shift.produceTrip;
     expect(trip.carrier).toBe("optimus-01");
+    expect(trip.heldTicks).toBeGreaterThan(30);
     expect(trip.opposedTicks).toBe(trip.heldTicks);
+    expect(trip.grasp.enforced).toBe(true);
+    expect(trip.grasp.overlapTicks).toMatchObject({forbidden: 0, "past-give": 0});
+    expect(trip.armFrames).toBe(shift.ticks);
+    expect(trip.minArmChestGapM).toBeGreaterThanOrEqual(0);
+    expect(trip.minSinkGapM).toBeGreaterThanOrEqual(-1e-6);
+    expect(trip.minSinkGapM).toBeLessThanOrEqual(.002);
+    expect(trip.waitedBesideTray).toBe(true);
+    expect(trip.departureGapM).toBeGreaterThanOrEqual(.055 / 2);
     expect(trip.clearRetreatM).toBeGreaterThan(.20);
     expect(trip.sinkSupport.normalZ).toBeGreaterThanOrEqual(.88);
     expect(Math.abs(trip.sinkSupport.gapM)).toBeLessThanOrEqual(.002);
@@ -362,7 +376,7 @@ for (const [clock, hz] of [["service", 30], ["camera", 32]] as const) {
       expect.objectContaining({worker: trip.carrier}),
     ]);
     console.info({hz, t:shift.elapsed, heldTicks:trip.heldTicks, support:trip.sinkSupport,
-      armGapM:trip.minArmChestGapM, retreatM:trip.clearRetreatM});
+      armGapM:trip.minArmChestGapM, sinkGapM:trip.minSinkGapM, retreatM:trip.clearRetreatM});
   }, 740000);
 }
 

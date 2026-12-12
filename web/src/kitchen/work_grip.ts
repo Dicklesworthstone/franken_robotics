@@ -443,13 +443,14 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     pinchConfiguration() {
       return {link: hand.arm.at(-1)!.posed.link.name, angles: hand.pinchDrives.map(d => motorAngle(d))};
     },
-    levelLoad(upInWrist: Vector3, dt: number, liftM = 0) {
+    levelLoad(upInWrist: Vector3, dt: number, liftM = 0, leftM = 0) {
       if (!trunk || !activeMask || !(Math.abs(upInWrist.lengthSq() - 1) < 1e-6) || !Number.isFinite(dt) || dt <= 0) return;
-      // Bend the two pitch hinges in opposition to raise a walking load.
+      const carrying = held(hands.indexOf(hand)), stepS = Math.min(dt, .15);
+      const shoulder = hand.arm[0]!, elbow = hand.arm[3]!, startPitch = shoulder.angle;
+      // Bend the two pitch hinges in opposition to raise or lower a walking load.
       // Use their measured vertical Jacobian at the grip. Moving the pair
       // together leaves the finger and wrist motors out of the lift.
-      if (Number.isFinite(liftM) && liftM > 0 && held(hands.indexOf(hand))) {
-        const shoulder = hand.arm[0]!, elbow = hand.arm[3]!;
+      if (carrying && Number.isFinite(liftM) && liftM !== 0) {
         hand.contact.frame(end);
         const rise = (drive: Drive) => {
           drive.posed.node.getWorldPosition(origin);
@@ -458,12 +459,39 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         };
         const gain = rise(shoulder) - rise(elbow);
         if (gain > .01) {
-          const bend = Math.min(liftM / gain, Math.min(.35, shoulder.speed, elbow.speed) * Math.min(dt, .15),
-            shoulder.high - shoulder.angle, elbow.angle - elbow.low);
-          if (bend > 0) {
+          const step = Math.min(.35, shoulder.speed, elbow.speed) * stepS;
+          const bend = MathUtils.clamp(liftM / gain,
+            -Math.min(step, shoulder.angle - shoulder.low, elbow.high - elbow.angle),
+            Math.min(step, shoulder.high - shoulder.angle, elbow.angle - elbow.low));
+          if (bend * liftM > 0) {
             slew(shoulder, shoulder.angle + bend, dt);
             slew(elbow, elbow.angle - bend, dt);
           }
+        }
+      }
+      // Swing the load about world up to keep the outboard yoke off the
+      // supply pipe. Resolve that rotation in the three live shoulder axes.
+      // A single scale at the nearest motor limit preserves their ratio.
+      if (carrying && Number.isFinite(leftM) && leftM > 0) {
+        const joints = hand.arm.slice(0, 3);
+        const worldAxis = (d: Drive) => d.axis.clone().applyQuaternion(d.posed.node.getWorldQuaternion(rotation));
+        const a = worldAxis(shoulder), b = worldAxis(joints[1]!), c = worldAxis(joints[2]!);
+        const det = a.dot(cross.crossVectors(b, c));
+        hand.contact.frame(end);
+        shoulder.posed.node.getWorldPosition(origin);
+        const reach = Math.hypot(end.x - origin.x, end.z - origin.z);
+        if (Math.abs(det) > .1 && reach > .1) {
+          const ratio = [cross.crossVectors(b, c).y / det, cross.crossVectors(c, a).y / det, cross.crossVectors(a, b).y / det];
+          let yaw = Math.min(leftM / reach, .45 * stepS);
+          for (const [i, d] of joints.entries()) {
+            const rate = ratio[i]!;
+            if (!rate) continue;
+            // The vertical correction already used some of this motor's travel.
+            const remaining = stepS * d.speed - (d === shoulder ? Math.abs(d.angle - startPitch) : 0);
+            const room = rate > 0 ? d.high - d.angle : d.angle - d.low;
+            yaw = Math.min(yaw, Math.min(remaining, room) / Math.abs(rate));
+          }
+          if (yaw > 0) for (const [i, d] of joints.entries()) slew(d, d.angle + yaw * ratio[i]!, dt);
         }
       }
       hand.contact.frame(end, toolOrientation);
@@ -471,7 +499,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       toEnd.copy(upInWrist).applyQuaternion(toolOrientation).projectOnPlane(axis);
       aim.copy(axes.y).projectOnPlane(axis);
       const delta = Math.atan2(axis.dot(cross.crossVectors(toEnd, aim)), toEnd.dot(aim));
-      slew(trunk, MathUtils.clamp(trunk.angle + delta, trunk.low, trunk.high), Math.min(dt, .15));
+      slew(trunk, MathUtils.clamp(trunk.angle + delta, trunk.low, trunk.high), stepS);
     },
     set(target: Vector3 | null, openingM: number, dt: number, waistPitch = neutralPitch, options?: WorkGripOptions) {
       if (!target) {

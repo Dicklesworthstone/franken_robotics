@@ -1893,10 +1893,8 @@ export class MealWorkcell {
         : worker.archetype === "optimus" && (assignment.id === "produce" || assignment.id === "lemon-wash") && cold ? 0.14 : retrieve
         ? 0.14
         : worker.archetype === "optimus" && assignment.id === "produce" && assignment.station === "sink"
-        // Keep the cooler's carry offset until both feet are planted. Aligning
-        // the shoulder instead sweeps the far end of the bar into the supply
-        // pipe as the biped transfers its weight onto the right foot.
-        ? loadedSinkStance ? (hand === 1 ? .14 : -.14) : (hand === 1 ? .19 : -.19)
+        // Align the pitch and roll axes above the central bar.
+        ? (hand === 1 ? .19 : -.19)
         : delivery
         ? (hand === 1 ? 0.14 : -0.14)
         : cook && ovenCargo === "broccoli-stock"
@@ -2173,9 +2171,11 @@ export class MealWorkcell {
       (turnAtApron || Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) > 0.90)
     ) {
       const cold = assignment.station === "cooler" || assignment.station === "freezer";
-      // The open walk-in leaf projects more than a metre into the aisle. Line up the
-      // cook's stride with the doorway while the leading foot is still beyond the free edge.
-      const apron = cold && worker.role === "cook" ? 1.65 : 0.65;
+      // The open walk-in leaf projects more than a metre into the aisle.
+      // Line up before crossing its free edge, including the approach for
+      // the loaded return trip with the long vegetable tray.
+      const trayPickup = worker.archetype === "optimus" && assignment.id === "produce" && assignment.phase === "collect";
+      const apron = cold && (worker.role === "cook" || trayPickup) ? 1.65 : 0.65;
       const forward: FloorPoint = [Math.cos(yaw), Math.sin(yaw)];
       const side: FloorPoint = [forward[1], -forward[0]];
       const loadedRange = worker.role === "arm-dog" && assignment.phase === "deliver" &&
@@ -2845,7 +2845,12 @@ export class MealWorkcell {
           const stableS = last && Math.abs(height - last.height) <= .005 * this.stepSeconds
             ? last.stableS + this.stepSeconds : 0;
           withdraw.drainboardStance = {height, stableS};
-          if (withdraw.loadUpInWrist) cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds);
+          if (withdraw.loadUpInWrist) {
+            // Lower the arm as the knees straighten, staying above the
+            // drainboard but below the overhead spray head.
+            const seat = this.props.seatDelta(this.batch!, a, new Vector3());
+            cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, seat ? Math.min(0, seat.y + .080) : 0);
+          }
           continue;
         }
       }
@@ -2877,7 +2882,10 @@ export class MealWorkcell {
         if (withdraw.loadUpInWrist) {
           const seat = a.id === "produce" && a.station === "sink" && r.joints.world_root && separation < .55
             ? this.props.seatDelta(this.batch!, a, new Vector3()) : null;
-          cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, seat ? Math.max(0, seat.y + .025) : 0);
+          const yaw = this.stations.sink.yaw;
+          const leftM = seat && separation < .20 && Math.cos(r.pose_blender_m.yaw - yaw) > .98
+            ? Math.max(0, -seat.x * Math.sin(yaw) - seat.z * Math.cos(yaw) - .090) : 0;
+          cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, seat ? Math.max(0, seat.y + .025) : 0, leftM);
         }
         continue;
       }

@@ -325,6 +325,32 @@ test("the loaded Optimus waist levels its captured grip through an aisle turn at
   }
 });
 
+test("a loaded shoulder can swing away from the tap without rolling the bar or changing the pinch", () => {
+  for (const side of ["right", "left"]) {
+    const {id, cad, posed, position, rotation, shoulderTarget, reach} = fixture("optimus");
+    reach(shoulderTarget(side, .38, -.19), .024);
+    const vertical = new Vector3(0, 1, 0);
+    const up = vertical.clone().applyQuaternion(rotation.clone().invert());
+    const origin = posed(side + ".shoulder.pitch").node.getWorldPosition(new Vector3());
+    const left = vertical.clone().cross(position.clone().sub(origin)).normalize();
+    const start = position.clone(), before = cad.saveWorkGrip(id)!;
+    cad.levelWorkLoad(id, up, 1/32, 0, NaN);
+    expect(cad.saveWorkGrip(id)!.angles).toEqual(before.angles);
+    cad.levelWorkLoad(id, up, 1/32, 0, .05);
+    const after = cad.saveWorkGrip(id)!;
+    expect(after.angles[before.hand]!.slice(3)).toEqual(before.angles[before.hand]!.slice(3));
+    expect(cad.readToolFrame(id, position, rotation)).toBe(true);
+    const travel = position.clone().sub(start);
+    expect(travel.dot(left)).toBeGreaterThan(.004);
+    expect(travel.length()).toBeLessThan(.006);
+    expect(Math.abs(travel.y)).toBeLessThan(.0001);
+    expect(up.applyQuaternion(rotation).angleTo(vertical)).toBeLessThan(.001);
+    expect(cad.restoreWorkGrip(id, before, 0, after)).toBe(true);
+    expect(cad.readToolFrame(id, position, rotation)).toBe(true);
+    expect(position.distanceTo(start)).toBeLessThan(1e-8);
+  }
+});
+
 test("a loaded step raises the bar on opposed pitch hinges without opening either hand", () => {
   for (const side of ["left", "right"] as const) {
     const {id, robot, cad, sync, position, rotation, shoulderTarget, reach} = fixture("optimus");
@@ -346,6 +372,14 @@ test("a loaded step raises the bar on opposed pitch hinges without opening eithe
     cad.readToolFrame(id, position, rotation);
     expect(position.y).toBeGreaterThan(y);
     expect(up.clone().applyQuaternion(rotation).angleTo(new Vector3(0, 1, 0))).toBeLessThan(.01);
+    const raisedY = position.y;
+    cad.levelWorkLoad(id, up, 1/32, -.05);
+    expect(cad.readToolFrame(id, position, rotation)).toBe(true);
+    expect(position.y).toBeLessThan(raisedY);
+    const lowered = cad.saveWorkGrip(id)!.angles[before.hand]!;
+    expect(lowered[0]!).toBeCloseTo(arm[0]!, 12);
+    expect(lowered[3]!).toBeCloseTo(arm[3]!, 12);
+    expect(lowered.slice(4)).toEqual(arm.slice(4));
   }
 });
 

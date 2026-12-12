@@ -115,6 +115,19 @@ export function cameraCommand(p: (WmPrediction & {mode_probabilities?: number[]}
   };
 }
 
+/** The controller's ceiling on a camera speed reference [m/s] (lie_fleet clamps the camera's speed to it). */
+export const NEGATIVE_CONTROL_SPEED_MPS = 2.5;
+
+/** The paired study's negative control: whenever a trained reply would steer the robot, it instead commands the
+ * maximum allowed speed with no risk and no steering. It acts on the reply's schedule, so every arm sees the same
+ * first clip, and the controller ignores risk for this source (see `lie_fleet.ts`). */
+export function negativeControlCommand(p: (WmPrediction & {mode_probabilities?: number[]}) | null, nowS: number): WmStepInput {
+  const replaced = cameraCommand(p, nowS);
+  if (replaced.source === 'idle') return replaced;
+  return {collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: NEGATIVE_CONTROL_SPEED_MPS,
+    source: 'negative-control', frame_seq: replaced.frame_seq, latency_ms: replaced.latency_ms};
+}
+
 export interface CameraPrediction extends WmPrediction {
   robot_id: string;
   generation: number;

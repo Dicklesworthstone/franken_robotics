@@ -21,7 +21,7 @@ import {
   type WmStepInput,
 } from './lie_fleet';
 import {initKitchenWasm, type WmPrediction} from './badas_edge';
-import {BADAS_BROWSER_MANIFEST_SHA256, BADAS_CHECKPOINT_SHA256, CLIP_FRAMES, FRAME_PERIOD_S, OPTICAL_STEP_S, CrewCameras, WeightedCamera, badasControlAt, cameraCommand, encodeCameraRgb, fixedMechanicsSteps, requireKitchenCheckpoint, restoreCameraImage, type AppliedPrediction, type CameraExposure, type CrewCamera} from './weighted_camera';
+import {BADAS_BROWSER_MANIFEST_SHA256, BADAS_CHECKPOINT_SHA256, CLIP_FRAMES, FRAME_PERIOD_S, OPTICAL_STEP_S, CrewCameras, WeightedCamera, badasControlAt, cameraCommand, negativeControlCommand, encodeCameraRgb, fixedMechanicsSteps, requireKitchenCheckpoint, restoreCameraImage, type AppliedPrediction, type CameraExposure, type CrewCamera} from './weighted_camera';
 import {batchStaticMeshes, shareEquipmentChassisBuffers} from './static_meshes';
 import {fixtureMaterialSetup} from './fixture_materials';
 import {rendererBadge} from './renderer_badge';
@@ -29,12 +29,14 @@ import {createMealWorkcell, type MealWorkcell} from './meal_workcell';
 import {mealCrew} from './meal_service';
 import {ServiceContacts} from './meal_contacts';
 import {loadKitchenWorld} from './frankensim_world';
-import {WorldFleet, type FixtureTwinAsset} from './world_fleet';
+import {WORLD_ARCHETYPES, WorldFleet, type FixtureTwinAsset} from './world_fleet';
 import {worldRobotModels} from './world_models';
 import {initPhysicsSwitch, updateWorldView, useWorldPhysics, worldContactStats, worldTorqueStats} from './world_view';
 import {WorldWorkerFleet} from './world_worker_fleet';
 import {encoderKind, noisySpeed, SpeedOdometry, speedSettings} from './odometry';
 import {parsePatrolSeed, patrolRecord, patrolWorld, type PatrolWorld} from './patrol_world_family';
+import {appearanceSettings, applySceneAppearance, applyViewAppearance, type Appearance} from './appearance';
+import {uncutFocalWorldRobot} from './study_arms';
 /** The world worker's bundle path, defined by src/build.ts. */
 declare const __KITCHEN_WORLD_WORKER__: string | undefined;
 import {hasCadSoles, SOLE_FLOOR_MARGIN_M} from './sole_contact';
@@ -83,7 +85,9 @@ const frictionConeCtx = frictionConeCanvas.getContext('2d')!;
 const rgb = new Uint8Array(FPV_SIZE * FPV_SIZE * 3);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const query = new URLSearchParams(location.search);
-let speedInput: ReturnType<typeof speedSettings> = {source: 'ground-truth', sigma: 0};
+let speedInput: ReturnType<typeof speedSettings> = {source: 'ground-truth', sigma: 0, bias: 0};
+/** A paired-study appearance factor level (`appearance_*`); null renders the kitchen as authored. */
+let appearance: Appearance | null = null;
 const odometers = new WeakMap<WeightedCamera, SpeedOdometry>();
 const requestedRobot = query.get('robot');
 const launchRobot = ARCHETYPE_LIST.find(spec => spec.id === requestedRobot);
@@ -96,6 +100,12 @@ function selectedMealMenu(value: string | null = menuSelect.value) {
 const rendererOption = query.get('renderer');
 const evaluateLockstep = query.get('evaluation') === 'lockstep';
 const observeCamera = evaluateLockstep && query.get('cameraPolicy') === 'observe';
+/** The paired study's negative control arm: ignore risk and drive at the maximum allowed speed on each reply. */
+const controlCamera = evaluateLockstep && query.get('cameraPolicy') === 'control';
+const cameraPolicy = observeCamera ? 'observe' : controlCamera ? 'control' : 'apply';
+/** `worldAcceptance=off` (paired study world arm): the focal robot standing in FrankenSim's world moves only by its
+ * feet; the scene no longer cuts its predicted motion to the collision-free fraction. Peers keep their acceptance. */
+const worldAcceptanceOff = query.get('worldAcceptance') === 'off';
 const selectedEvaluation = evaluateLockstep && query.get('cameras') === 'selected';
 const rendererRequest =
   rendererOption && ['webgpu', 'webgl', 'webgl2'].includes(rendererOption) ? rendererOption : 'webgl';
@@ -529,8 +539,9 @@ function getStats() {
     wmMode: workerMode ?? (modelError ? 'unavailable' : 'loading'),
     checkpointStatus: workerStatus, checkpointError: modelError, checkpointBytes, checkpointTotal,
     checkpointSha256: workerMode ? BADAS_CHECKPOINT_SHA256 : null,
-    cameraPolicy: observeCamera ? 'observe' : 'apply', evaluationLockstep: evaluateLockstep,
-    speedInput: speedInput.source, speedNoiseStdMps: speedInput.sigma,
+    cameraPolicy, evaluationLockstep: evaluateLockstep,
+    worldAcceptance: worldAcceptanceOff ? 'off' : 'scene',
+    speedInput: speedInput.source, speedNoiseStdMps: speedInput.sigma, speedBias: speedInput.bias, appearance,
     serviceCameraHold: serviceCameraHold(),
     wmSource: wm?.model_source ?? null,
     wmWindowFill: opticalStream.windowFill,
@@ -1024,6 +1035,7 @@ interface EyeSource {
   speed_estimator?: 'wheel' | 'stance-foot';
   speed_noise_std_mps?: number;
   speed_noise_seed?: number;
+  speed_bias?: number;
 }
 type BodyExposure = CameraExposure & {
   generation: number; speedMps: number; labels: EvaluationLabels; calibration?: ReturnType<typeof measureEyeCalibration>;
@@ -1044,6 +1056,8 @@ function exposureRecorder() {
     worldSafetyRobot?: string;
     onWorldTick?: (id: string, generation: number, tick: number, build: number,
       sample: NonNullable<ReturnType<typeof eyeWorldSample>>) => void;
+    /** Every accepted mechanics tick (planar or world), for a closed-loop evaluation's per-tick contact record. */
+    onTick?: (packet: FleetPacket, dt: number) => void;
   };
   return (window as Window & {__KITCHEN_RGB_EXPOSURE__?: Recorder}).__KITCHEN_RGB_EXPOSURE__;
 }
@@ -1062,6 +1076,7 @@ function sampleRecordedWorld(packet: FleetPacket, dt: number) {
     }
   }
   const recorder = exposureRecorder(), id = recorder?.worldSafetyRobot ?? (recorder?.onWorldTick && focal);
+  recorder?.onTick?.(packet, dt);
   if (!recorder || !id) return;
   if (!(world instanceof WorldFleet) || !world.has(id) || Math.abs(dt - OPTICAL_STEP_S) > 1e-9) {
     safetyHistory?.reset();
@@ -1141,7 +1156,10 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
     fatal(new Error('Odometry ' + (estimator === 'unsupported' ? 'unsupported for ' : 'lost foot support for ') + robotId));
     return;
   }
-  const speedMps = odometry ? noisySpeed(measured, speedInput.sigma, seed, controller.tick, robotId) : body.velocity.speed_mps;
+  // Off (no noise, no bias), the reading is exactly the source's speed.
+  const speedMps = noisySpeed(odometry ? measured : body.velocity.speed_mps, speedInput.sigma, seed, controller.tick, robotId,
+    speedInput.bias);
+  const readout = speedInput.sigma > 0 || speedInput.bias !== 0;
   let clearance = body.wm_fusion.min_clearance_m;
   if (recorder && !controller.serviceMode) {
     clearance = body.joints.physics === 'frankensim-world' && 'obstacles_active' in state
@@ -1152,6 +1170,8 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
     source: recorder ? {generation, scene: kitchen.manifest.scene_id, renderer: activeView.label, physics: physicsBackend(),
       ...(odometry && estimator !== 'unsupported' && {speed_source: 'odometry', speed_estimator: estimator,
         speed_noise_std_mps: speedInput.sigma, speed_noise_seed: seed}),
+      ...(readout && {speed_noise_std_mps: speedInput.sigma, speed_noise_seed: seed}),
+      ...(speedInput.bias !== 0 && {speed_bias: speedInput.bias}),
       camera_mode: workerMode ?? 'disconnected',
       camera_model: stream.camera.latest?.model_source ?? null,
       ...(!controller.serviceMode && {patrol_world: patrolRecord(controller.patrolWorld, controller.hazards)})} : undefined,
@@ -1271,7 +1291,7 @@ function updateHud(now: number) {
     : workerMode ? `BADAS reads ${crewCameras.streams.size} independent robot cameras on this device. This view shows the selected robot’s 16-frame clip.`
     : 'Camera capture starts when the trained checkpoint is ready.');
   text('control-source-title', observeCamera ? '3. Camera observation · nominal SE(3)' :
-    '3. BADAS → SE(3) control');
+    controlCamera ? '3. Negative control · full speed, risk ignored' : '3. BADAS → SE(3) control');
   text('model-title', workerMode ? '2. BADAS 3.0 · on-device WebGPU' : '2. BADAS 3.0');
   text('checkpoint-status', workerStatus);
   $('checkpoint-status').hidden = !!workerMode;
@@ -1819,6 +1839,7 @@ function configureView() {
     }
   }
 
+  if (appearance) applyViewAppearance(kitchen.scene, view.renderer, appearance);
   bindViewportSelection(view.renderer.domElement as HTMLElement);
   text('renderer-badge', `${view.label} · ${view.backend}`);
   $('renderer-badge').title = view.attempts.join('\n') || `Three.js r${THREE.REVISION}`;
@@ -1893,7 +1914,8 @@ async function renderFrame(now: number) {
       }
       for (let n = 0; n < substeps; n++) {
         for (const [id, {camera}] of crewCameras.streams) {
-          const sample = cameraCommand(observeCamera ? null : camera.controlPrediction, controller.sim_time_s);
+          const sample = controlCamera ? negativeControlCommand(camera.controlPrediction, controller.sim_time_s)
+            : cameraCommand(observeCamera ? null : camera.controlPrediction, controller.sim_time_s);
           if (sample.source !== 'idle') crewInputs.set(id, sample);
           else crewInputs.delete(id);
         }
@@ -2095,11 +2117,15 @@ async function start() {
   if (shuttingDown) return;
   const seed = parsePatrolSeed(query.get('seed'));
   speedInput = speedSettings(query);
+  appearance = appearanceSettings(query);
   const practical = query.get('scenario') !== 'patrol' && seed === undefined;
   if (seed !== undefined && query.has('scenario') && query.get('scenario') !== 'patrol') {
     throw new Error('A seed selects a patrol. Remove the conflicting scenario or seed.');
   }
   const member = seed === undefined ? undefined : patrolWorld(seed);
+  if (worldAcceptanceOff && (practical || !useWorldPhysics(query))) {
+    throw new Error('worldAcceptance=off needs a patrol in world physics');
+  }
   kitchen.updateHazards(null,0);
   const props = kitchen.scene.getObjectByName('commissary_rich_props');
   const serviceContacts = new ServiceContacts(kitchen.model,kitchen,props,kitchen.manifest.fixtures);
@@ -2172,7 +2198,10 @@ async function start() {
   } else {
     patrolContacts = serviceContacts;
     setupPatrol(controller);
-    controller.setMotionAcceptance((a, b) => serviceContacts.patrol(cadFleet!, a, b),
+    const accept = (a: FleetPacket, b: FleetPacket) => serviceContacts.patrol(cadFleet!, a, b);
+    controller.setMotionAcceptance(worldAcceptanceOff
+      ? uncutFocalWorldRobot(accept, () => focal, id => !!controller?.worldPhysics &&
+        WORLD_ARCHETYPES.has(controller.robots.find(r => r.id === id)?.archetype_id ?? '')) : accept,
       { coldRoomDoors: false, articulatedRobots: true, movingFixtures: true });
     state = controller.snapshot();
     kitchen.updateHazards(state, 0);
@@ -2206,6 +2235,8 @@ async function start() {
     cadFleet.sync(state.robots, focal, wm, showGuides, false);
     enterFollowPreset('inspect');
   }
+  // Every body of the episode now has its materials; scale them and the lights once, before the first exposure.
+  if (appearance) applySceneAppearance(kitchen.scene, appearance);
   resizeWatch = new ResizeObserver(() => {
     needsResize = true;
   });

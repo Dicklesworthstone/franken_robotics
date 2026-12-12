@@ -98,21 +98,30 @@ export class SpeedOdometry {
   }
 }
 
+/** The speed sent to BADAS: ground truth or the odometry estimate, with optional seeded readout noise (standard
+ * deviation [m/s]) and a multiplicative bias (a fraction: +0.1 reads 10 % fast). Both default to off. */
 export function speedSettings(query: URLSearchParams) {
   const source = query.get('speed_source') ?? 'ground-truth';
   if (source !== 'ground-truth' && source !== 'odometry') throw Error('Unknown kitchen speed source');
   const raw = query.get('speed_noise_std_mps') ?? '0', sigma = Number(raw);
-  if (!raw.trim() || !Number.isFinite(sigma) || sigma < 0 || (sigma > 0 && source !== 'odometry')) {
-    throw Error('Speed noise needs odometry and a nonnegative standard deviation in m/s');
+  if (!raw.trim() || !Number.isFinite(sigma) || sigma < 0 || sigma > 1) {
+    throw Error('Speed noise needs a standard deviation from 0 to 1 m/s');
   }
-  return {source, sigma} as const;
+  const rawBias = query.get('speed_bias') ?? '0', bias = Number(rawBias);
+  if (!rawBias.trim() || !Number.isFinite(bias) || bias < -.5 || bias > .5) {
+    throw Error('Speed bias is a fraction from -0.5 to 0.5');
+  }
+  return {source, sigma, bias} as const;
 }
 
-/** Counter-addressed Gaussian readout noise. Camera order cannot change a draw. */
-export function noisySpeed(speed: number, sigma: number, seed: number, tick: number, id: string) {
-  if (!sigma) return speed;
+/** Counter-addressed Gaussian readout noise on a biased reading. Camera order cannot change a draw, and with neither
+ * noise nor bias the reading is the speed itself. */
+export function noisySpeed(speed: number, sigma: number, seed: number, tick: number, id: string, bias = 0) {
+  if (!sigma && !bias) return speed;
+  const biased = speed * (1 + bias);
+  if (!sigma) return Math.max(0, biased);
   const key = 'speed/' + id + '/' + tick;
   const z = Math.sqrt(-2 * Math.log(1 - patrolDraw(seed, key + '/u'))) *
     Math.cos(2 * Math.PI * patrolDraw(seed, key + '/v'));
-  return Math.max(0, speed + sigma * z);
+  return Math.max(0, biased + sigma * z);
 }

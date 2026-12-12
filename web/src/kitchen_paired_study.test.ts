@@ -1,0 +1,155 @@
+import {expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import * as THREE from 'three';
+import {NEGATIVE_CONTROL_SPEED_MPS, cameraCommand, negativeControlCommand} from './kitchen/weighted_camera';
+import {APPEARANCE_RANGES, appearanceSettings, applySceneAppearance, applyViewAppearance, kelvinTint} from './kitchen/appearance';
+import {CommissaryFleetController, manifestFromKitchenFiles, type FleetPacket} from './kitchen/lie_fleet';
+import {patrolWorld} from './kitchen/patrol_world_family';
+import {uncutFocalWorldRobot} from './kitchen/study_arms';
+import {WORLD_ARCHETYPES, WorldFleet} from './kitchen/world_fleet';
+import {worldRobotModels} from './kitchen/world_models';
+import type {KitchenWorldBindings} from './kitchen/frankensim_world';
+
+const asset = '../static/kitchen/assets/commissary_catering_3200';
+const map = manifestFromKitchenFiles(await Bun.file(new URL(asset + '.site_metadata.json', import.meta.url)).json(),
+  await Bun.file(new URL(asset + '.scene3d.v1.json', import.meta.url)).json());
+async function bindings(): Promise<KitchenWorldBindings> {
+  const pkg = new URL('../static/kitchen/world/', import.meta.url);
+  const b = await import(new URL('frob_kitchen_world.js', pkg).href);
+  b.initSync({module: new WebAssembly.Module(readFileSync(new URL('frob_kitchen_world_bg.wasm', pkg)))});
+  return b as KitchenWorldBindings;
+}
+const IDLE = {collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0, source: 'idle', frame_seq: 0, latency_ms: 0};
+
+test('the world arm leaves only the focal world robot uncut by the scene; planar robots keep their cut', async () => {
+  // A scene that refuses every proposed motion.
+  const refuse = (a: FleetPacket) => new Map(a.robots.map(r => [r.id, 0]));
+  async function run(arm: 'scene' | 'world-arm') {
+    const fleet = new CommissaryFleetController(map, 'patrol', undefined, false, 'fixed-map', patrolWorld(7));
+    const focal = fleet.addRobot('optimus');
+    const world = new WorldFleet(await bindings(), worldRobotModels());
+    fleet.useWorldPhysics(world);
+    const seen: ReadonlyMap<string, number>[] = [];
+    const accept = (a: FleetPacket, b: FleetPacket) => refuse(a);
+    // Decided by the body, not by the world's roster: the world adds a robot at its first step, after acceptance.
+    const wrapped = uncutFocalWorldRobot(accept, () => fleet.focal_robot,
+      id => WORLD_ARCHETYPES.has(fleet.robots.find(r => r.id === id)!.archetype_id));
+    fleet.setMotionAcceptance(arm === 'scene' ? accept : (a, b) => { const f = wrapped(a, b); seen.push(f); return f; },
+      {coldRoomDoors: false, articulatedRobots: true, movingFixtures: false});
+    const start = new Map(fleet.snapshot().robots.map(r => [r.id, [r.pose_blender_m.x, r.pose_blender_m.y]]));
+    try {
+      for (let i = 0; i < 96; i++) fleet.step(1 / 32, IDLE);
+    } finally { world.dispose(); }
+    const end = fleet.snapshot().robots;
+    const moved = new Map(end.map(r => [r.id, Math.hypot(r.pose_blender_m.x - start.get(r.id)![0]!, r.pose_blender_m.y - start.get(r.id)![1]!)]));
+    return {focal, moved, seen, standing: end.find(r => r.id === focal)!.joints.physics, peers: end.filter(r => r.id !== focal)};
+  }
+  const cut = await run('scene'), uncut = await run('world-arm');
+  expect(cut.focal).toBe('optimus-01');
+  expect(cut.standing).toBe('frankensim-world');
+  expect(uncut.standing).toBe('frankensim-world');
+  // The focal world robot: held in place by the scene's cut, walking its patrol with the cut removed.
+  expect(cut.moved.get(cut.focal)!).toBeLessThan(.05);
+  expect(uncut.moved.get(uncut.focal)!).toBeGreaterThan(.15);
+  // The planar peers are cut alike in both arms: none moves, and the wrapper passed each its scene fraction.
+  for (const peer of uncut.peers) {
+    expect(peer.joints.physics).toBeUndefined();
+    expect(uncut.moved.get(peer.id)!).toBe(0);
+    expect(cut.moved.get(peer.id)!).toBe(0);
+  }
+  expect(uncut.seen.length).toBeGreaterThan(0);
+  for (const fractions of uncut.seen) {
+    expect(fractions.has(uncut.focal)).toBe(false);
+    expect([...fractions.values()].every(f => f === 0)).toBe(true);
+    expect(fractions.size).toBe(uncut.peers.length);
+  }
+});
+
+test('the world arm wrapper keeps the cut of a focal robot not standing in the world', () => {
+  const fractions = new Map([['optimus-01', .25], ['g1-01', .5]]);
+  const wrapped = uncutFocalWorldRobot(() => fractions, () => 'optimus-01', () => false);
+  expect(wrapped({} as FleetPacket, {} as FleetPacket)).toBe(fractions);
+  const inWorld = uncutFocalWorldRobot(() => fractions, () => 'optimus-01', id => id === 'optimus-01');
+  expect([...inWorld({} as FleetPacket, {} as FleetPacket)]).toEqual([['g1-01', .5]]);
+  expect(fractions.get('optimus-01')).toBe(.25);
+});
+
+/** A trained reply whose 64-step plan brakes hard, with a high clip risk and a swerve. */
+function trainedReply(captureS: number, frame = 16) {
+  const plan = Array.from({length: 64}, (_, i) => ({accel_mps2: -1.5, curvature_inv_m: .4, steering_rad: .3,
+    target_speed_mps: Math.max(0, .4 - .15 * i)}));
+  return {frame_seq: frame, collision_risk: .9, risk_logit: 2.2, steering_rad: .3, accel_mps2: -1.5, speed_mps: .4,
+    speed_source: 'sensor', control_plan: plan, capture_time_s: captureS, latency_ms: 30, model_source: 'badas3-webgpu',
+    window_fill: 16, window_capacity: 16, latent_norm: 1, latent_delta: 0, latent_summary: [], latent_history: [],
+    patch_risk_16x16: [], candidate_trajectories: [], mode_probabilities: [1, 0, 0, 0, 0, 0]} as any;
+}
+
+test('the negative control replaces each trained reply on its own schedule with full speed and no risk', () => {
+  expect(negativeControlCommand(null, 3)).toEqual(cameraCommand(null, 3));
+  const reply = trainedReply(1.875);
+  // Before the exposure and after the plan's 6.4 s it is idle, exactly when the applied reply would be.
+  for (const t of [1.8, 1.875 + 6.4]) {
+    expect(cameraCommand(reply, t).source).toBe('idle');
+    expect(negativeControlCommand(reply, t)).toEqual(cameraCommand(reply, t));
+  }
+  for (const t of [1.875, 2.5, 8.2]) {
+    const applied = cameraCommand(reply, t), control = negativeControlCommand(reply, t);
+    expect(applied.source).toBe('badas3-webgpu');
+    expect(control).toEqual({collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: NEGATIVE_CONTROL_SPEED_MPS,
+      source: 'negative-control', frame_seq: applied.frame_seq, latency_ms: applied.latency_ms});
+  }
+});
+
+test('appearance is off unless asked for, and refused outside its declared ranges', () => {
+  expect(appearanceSettings(new URLSearchParams())).toBeNull();
+  expect(appearanceSettings(new URLSearchParams('appearance_light_scale=1&appearance_kelvin=6500'))).toBeNull();
+  expect(appearanceSettings(new URLSearchParams('appearance_kelvin=3200&appearance_exposure_ev=-.5')))
+    .toEqual({light_scale: 1, kelvin: 3200, exposure_ev: -.5, albedo_scale: 1});
+  for (const [key, [lo, hi]] of Object.entries(APPEARANCE_RANGES)) {
+    for (const bad of [String(lo - 1e-3), String(hi + 1e-3), '', 'x']) {
+      expect(() => appearanceSettings(new URLSearchParams(`appearance_${key}=${bad}`))).toThrow(`appearance_${key}`);
+    }
+  }
+});
+
+test('colour temperature tints lights warm or cool and leaves the reference white alone', () => {
+  expect(kelvinTint(6500)).toEqual([1, 1, 1]);
+  const warm = kelvinTint(3200), cool = kelvinTint(9000);
+  expect(warm[0]).toBe(1);
+  expect(warm[2]).toBeLessThan(.7);
+  expect(cool[2]).toBe(1);
+  expect(cool[0]).toBeLessThan(.95);
+});
+
+test('a scene appearance level scales every light and material once, and the view keeps one scale', () => {
+  const scene = new THREE.Scene();
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x808080, .5), key = new THREE.DirectionalLight(0xffffff, 1.2);
+  const shared = new THREE.MeshStandardMaterial({color: new THREE.Color(.5, .6, .9)});
+  const own = new THREE.MeshStandardMaterial({color: new THREE.Color(.2, .2, .2)});
+  const box = new THREE.BoxGeometry();
+  scene.add(hemi, key, new THREE.Mesh(box, shared), new THREE.Mesh(box, shared), new THREE.Mesh(box, [own, shared]));
+  const level = {light_scale: 2, kelvin: 3200, exposure_ev: -1, albedo_scale: 1.2};
+  expect(applySceneAppearance(scene, level)).toEqual({lights: 2, materials: 2});
+  const [r, g, b] = kelvinTint(3200);
+  expect(key.intensity).toBeCloseTo(2.4, 12);
+  expect(hemi.intensity).toBeCloseTo(1, 12);
+  expect(key.color.toArray()).toEqual([r, g, b]);
+  expect(hemi.groundColor.b).toBeCloseTo(new THREE.Color(0x808080).b * b, 12);
+  // Scaled once although three meshes share it; a channel is capped at white.
+  expect(shared.color.toArray().map(v => +v.toFixed(12))).toEqual([.6, .72, 1]);
+  expect(own.color.r).toBeCloseTo(.24, 12);
+  scene.environmentIntensity = .55;
+  const renderer = {toneMappingExposure: .82};
+  applyViewAppearance(scene, renderer, level);
+  expect(scene.environmentIntensity).toBeCloseTo(1.1, 12);
+  expect(renderer.toneMappingExposure).toBeCloseTo(.41, 12);
+  // A fallback renderer that kept the scene's environment does not scale it again; a new renderer gets its exposure.
+  const fallback = {toneMappingExposure: .82};
+  applyViewAppearance(scene, fallback, level);
+  expect(scene.environmentIntensity).toBeCloseTo(1.1, 12);
+  expect(fallback.toneMappingExposure).toBeCloseTo(.41, 12);
+  // A fallback that reset the environment to its authored value is scaled from that value.
+  scene.environmentIntensity = .55;
+  applyViewAppearance(scene, {toneMappingExposure: .82}, level);
+  expect(scene.environmentIntensity).toBeCloseTo(1.1, 12);
+});

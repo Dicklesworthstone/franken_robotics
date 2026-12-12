@@ -99,13 +99,34 @@ test('holonomic lateral encoders are opt-in outside mecanum', async () => {
 });
 
 test('noise is opt-in and reproducible per run, robot and tick', () => {
-  expect(speedSettings(new URLSearchParams())).toEqual({source:'ground-truth',sigma:0});
-  expect(speedSettings(new URLSearchParams('speed_source=odometry&speed_noise_std_mps=.1'))).toEqual({source:'odometry',sigma:.1});
-  for (const q of ['speed_source=unknown','speed_noise_std_mps=1','speed_source=odometry&speed_noise_std_mps=-1']) {
+  expect(speedSettings(new URLSearchParams())).toEqual({source:'ground-truth',sigma:0,bias:0});
+  expect(speedSettings(new URLSearchParams('speed_source=odometry&speed_noise_std_mps=.1'))).toEqual({source:'odometry',sigma:.1,bias:0});
+  for (const q of ['speed_source=unknown','speed_source=odometry&speed_noise_std_mps=-1','speed_noise_std_mps=',
+    'speed_noise_std_mps=1.5','speed_bias=-0.6','speed_bias=x','speed_bias=']) {
     expect(() => speedSettings(new URLSearchParams(q))).toThrow();
   }
   expect(noisySpeed(1,0,1,2,'a')).toBe(1);
   const sample = noisySpeed(1,.1,1,2,'a');
   expect(sample).toBe(noisySpeed(1,.1,1,2,'a'));
   expect(new Set([sample,noisySpeed(1,.1,1,2,'b'),noisySpeed(1,.1,2,2,'a'),noisySpeed(1,.1,1,3,'a')]).size).toBe(4);
+});
+
+test('the paired-study sweep reads ground truth with seeded noise and bias, and off is the speed itself', () => {
+  // The sweep's ground-truth factor levels (frob-kitchen-closed-loop-speed-appearance-sweeps-m3m5u).
+  expect(speedSettings(new URLSearchParams('speed_noise_std_mps=0.05&speed_bias=-0.1')))
+    .toEqual({source:'ground-truth',sigma:.05,bias:-.1});
+  for (const speed of [0, .123456789, 1.7]) expect(noisySpeed(speed,0,9,40,'optimus-01',0)).toBe(speed);
+  // Bias alone scales exactly; it never reads a negative speed.
+  expect(noisySpeed(.8,0,9,40,'optimus-01',.1)).toBe(.8 * 1.1);
+  expect(noisySpeed(.8,0,9,40,'optimus-01',-.1)).toBe(.8 * .9);
+  // Noise on a biased reading: the same standard normal draw as unbiased noise, added to the biased speed.
+  const z = (noisySpeed(5,.1,9,40,'optimus-01') - 5) / .1;
+  expect(noisySpeed(5,.1,9,40,'optimus-01',.1)).toBeCloseTo(5.5 + .1 * z, 12);
+  // Over many ticks the readout is unbiased at bias 0 with the declared spread (seeded, so exact on every run).
+  const draws = Array.from({length: 4000}, (_, tick) => noisySpeed(2,.05,9,tick,'optimus-01') - 2);
+  const mean = draws.reduce((a, b) => a + b) / draws.length;
+  const sd = Math.sqrt(draws.reduce((a, b) => a + (b - mean) ** 2, 0) / (draws.length - 1));
+  expect(Math.abs(mean)).toBeLessThan(.003);
+  expect(Math.abs(sd - .05)).toBeLessThan(.003);
+  expect(noisySpeed(.01,.1,9,40,'optimus-01')).toBeGreaterThanOrEqual(0);
 });

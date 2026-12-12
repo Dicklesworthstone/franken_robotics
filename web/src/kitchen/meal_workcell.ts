@@ -1383,10 +1383,14 @@ export class MealWorkcell {
           work_point: { x: aim.x, y: -aim.z, z: aim.y },
           left_work_point: other && { x: other.x, y: -other.z, z: other.y },
         });
-      } else {this.options.controller.setTaskPath(worker.id, [[x, y, 0]], "Release and retract", {
+      } else if (!(release.job === "produce" && worker.archetype === "optimus" &&
+                   this.options.controller.isTaskDocked(worker.id))) {
+        // Keep both planted feet at the same reference while the hand unloads.
+        this.options.controller.setTaskPath(worker.id, [[x, y, 0]], "Release and retract", {
           yaw: release.yaw,
           toleranceM: 0.035,
-        });}
+        });
+      }
     }
     const paddle = worker.archetype === "optimus" && release.job === "wash";
     const openWidth = paddle || (release.unheld && !release.unopposedPad) ? 0.048 : 0.055;
@@ -2849,7 +2853,10 @@ export class MealWorkcell {
           // fingers open and the arm withdraws over the rolled transport bar.
           releasing.wristAtRelease ??= this.toolAttitude.clone();
         }
-        if (releasing?.object === "produce" && releasing.clearFinger && this.at.distanceTo(releasing.clearFinger) < 0.009) {
+        const sinkRelease = releasing?.job === "produce" && releasing.station === "sink" && r.archetype_id === "optimus";
+        if (releasing?.object === "produce" && releasing.clearFinger && (this.at.distanceTo(releasing.clearFinger) < 0.009 ||
+            sinkRelease && this.contacts.world.committedPose("produce") &&
+            !this.contacts.world.gapsBetween({agent: r.id}, {agent: "produce"}, .055 / 2).length)) {
           if (releasing.job === "produce" && releasing.station === "sink") {
             const tray = this.props.cargo.get("produce")!;
             this.produceExit = {worker:r.id,cap:tray.worldToLocal(this.at.clone()),pitch:releasing.waistPitch,
@@ -2923,8 +2930,22 @@ export class MealWorkcell {
             releasing.waistPitch, {precision:"carry"});
           continue;
         }
+        // A planted biped can shift its wrist relative to the seated bar as the load
+        // comes off. Relieve a trapped pad before following the bar to its free end.
+        // Use the accepted arm contacts to keep the wrist off its own forearm.
+        const stopped = sinkRelease && this.contacts.last?.agents.get(r.id);
+        const contacts = stopped && stopped.fraction < .95 ? stopped.contacts : undefined;
+        const selfContacts = contacts?.filter(c => c.a.agent === r.id && c.b.agent === r.id);
+        const pad = contacts?.find(c => c.a.agent === r.id && c.b.fixture &&
+          (c.a.link?.includes(".hand.") || c.a.link?.includes(".wrist.")) && c.gap_m <= this.contacts.world.skin + 1e-6);
+        if (pad) {
+          const [nx, ny, nz] = pad.normal, normal = new Vector3(nx, nz, -ny);
+          const relief = Math.min(.18 * this.stepSeconds, 2 * this.contacts.world.skin - pad.gap_m);
+          delta.addScaledVector(normal, Math.max(0, relief - delta.dot(normal)));
+          delta.clampLength(0, .28 * this.stepSeconds);
+        }
         cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch,
-          releasing?.wristAtRelease ? { precision: "approach", attitude: releasing.wristAtRelease } :
+          releasing?.wristAtRelease ? { precision: pad ? "carry" : "approach", attitude: releasing.wristAtRelease, selfContacts } :
             leavingPaddle || r.archetype_id === "optimus" && releasing?.object === "produce" ? { precision: "approach" } : undefined);
         continue;
       }

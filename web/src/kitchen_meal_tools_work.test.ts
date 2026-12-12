@@ -321,37 +321,49 @@ test("each actual half-cup of broccoli changes the family bowl mesh; the last su
 });
 
 for (const [clock, hz] of [["service", 30], ["camera", 32]] as const) {
-  test(`loaded Optimus clears the cooler and carries the tray beyond the knee strike at ${hz} Hz`, async () => {
+  test(`loaded Optimus clears the cooler and carries the tray beyond the knee strike to the sink at ${hz} Hz`, async () => {
     // In the original shift the knee hit the floor at 62.77 s. An upright robot
     // still stuck at the shelf is also a failure, so follow the accepted tray.
     const {stdout, stderr} = await promisify(execFile)(process.execPath, [
       new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname,
       "--mode", "hybrid", "--opening", "storage", "--menu", "minestrone",
       "--physics", "world", "--read-delay", "0", "--clock", clock, "--record",
-      "--seconds", "66", "--interval", "4",
-    ], {timeout: 300000, maxBuffer: 8 * 1024 * 1024});
+      "--job", "produce", "--seconds", "220", "--interval", "4",
+    ], {timeout: 720000, maxBuffer: 16 * 1024 * 1024});
     if (stderr) console.error(stderr);
     const rows = stdout.trimEnd().split("\n").map(line => JSON.parse(line));
     expect(rows.filter(r => r.fall)).toHaveLength(0);
     const shift = rows.find(r => r.mechanicsStepS !== undefined);
     expect(shift?.mechanicsStepS).toBeCloseTo(1 / hz, 10);
-    expect(shift?.elapsed).toBeCloseTo(66, 6);
+    expect(shift?.elapsed).toBeGreaterThanOrEqual(66);
     const samples = rows.filter(r => Array.isArray(r.assign));
     const produce = (r: typeof samples[number]) =>
       r.assign.find((job: MealAssignment) => job.worker === "optimus-01" && job.id === "produce");
     expect(samples.some(r => produce(r)?.phase === "collect" && produce(r)?.station === "cooler")).toBe(true);
-    const last = samples.at(-1);
-    expect(last.t).toBeGreaterThan(62.77);
-    expect(last.falls).toBe(0);
-    expect(last.fallen).toEqual([]);
-    const delivery = produce(last);
+    const crossing = samples.find(r => r.t > 62.77);
+    expect(crossing.t).toBeLessThanOrEqual(68);
+    expect(samples.at(-1).falls).toBe(0);
+    expect(samples.at(-1).fallen).toEqual([]);
+    const delivery = produce(crossing);
     expect(delivery).toMatchObject({phase:"deliver", station:"sink", withdraw:1});
     const [x,y,z] = delivery.cargoMotion.from.p;
     const [sx,sy] = stations.cooler.work;
     expect(Math.hypot(x-sx,y-sy)).toBeGreaterThan(2);
     expect(z).toBeGreaterThan(.7);
-    console.info({hz, t:last.t, tray:[x,y,z], falls:last.falls});
-  }, 320000);
+    // A contact while lowering is insufficient. The runner follows the tray until
+    // the opened hand has withdrawn and the drainboard alone supports the load.
+    const trip = shift.produceTrip;
+    expect(trip.carrier).toBe("optimus-01");
+    expect(trip.opposedTicks).toBe(trip.heldTicks);
+    expect(trip.clearRetreatM).toBeGreaterThan(.20);
+    expect(trip.sinkSupport.normalZ).toBeGreaterThanOrEqual(.88);
+    expect(Math.abs(trip.sinkSupport.gapM)).toBeLessThanOrEqual(.002);
+    expect(shift.history.filter((job: MealAssignment) => job.id === "produce")).toEqual([
+      expect.objectContaining({worker: trip.carrier}),
+    ]);
+    console.info({hz, t:shift.elapsed, heldTicks:trip.heldTicks, support:trip.sinkSupport,
+      armGapM:trip.minArmChestGapM, retreatM:trip.clearRetreatM});
+  }, 740000);
 }
 
 test("both cooler parcels clear the surveyed open portal and remain supported; the ladle stays inside the pass table",async()=>{

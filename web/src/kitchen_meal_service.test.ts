@@ -983,6 +983,43 @@ test("a lifted hotel receives no stove power on the pass and chilled steel canno
   expect(b.assignments.get(worker.id)!.progress).toBe(0);
 });
 
+test("only a measured, supported produce delivery releases the tray as soon as it lands", () => {
+  for (const hz of [30, 32]) {
+    const batch = new KitchenMealService(stations, measured, "hybrid", "minestrone");
+    const robot: MealWorker = {
+      id: "optimus-01", role: "humanoid", archetype: "optimus", position: stations.cooler.approach,
+      atDock: () => true, handReady: () => true, supportedDelivery: "produce",
+    };
+    const lot = batch.lots.produce;
+    // Even a matching stale delivery reading cannot abbreviate the pickup.
+    for (let i = 0; i < 3; i++) batch.advance(1, [robot], "measured");
+    expect(batch.assignments.get(robot.id)).toMatchObject({ id: "produce", phase: "collect", progress: 3 });
+    expect(lot.holder).toBeNull();
+    batch.advance(1, [robot], "measured");
+    expect(lot.holder).toBe(robot.id);
+    robot.position = stations.sink.approach;
+    for (const worker of [
+      { ...robot, supportedDelivery: undefined },
+      { ...robot, supportedDelivery: "pasta-pass" as const },
+      { ...robot, handReady: () => false },
+      { ...robot, atDock: () => false },
+    ]) {
+      batch.advance(1 / hz, [worker], "measured");
+      expect(lot.holder).toBe(robot.id);
+      expect(batch.completed.has("produce")).toBe(false);
+    }
+    batch.advance(1 / hz, [robot], "recipe");
+    expect(lot.holder).toBe(robot.id);
+    expect(batch.assignments.get(robot.id)?.progress).toBeCloseTo(3 / hz, 10);
+    batch.advance(1 / hz, [robot], "measured");
+    expect(lot).toMatchObject({ at: "sink", holder: null });
+    expect(batch.history.filter(x => x.id === "produce")).toEqual([
+      { id: "produce", worker: robot.id, atS: batch.elapsedS },
+    ]);
+    expect(batch.completed.has("wash")).toBe(false);
+  }
+});
+
 test("a worker at the cold-store dock has to secure the handle before taking custody", () => {
   const batch = new KitchenMealService(stations, measured, "hybrid");
   let secured = false;

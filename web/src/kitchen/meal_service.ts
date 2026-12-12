@@ -1458,13 +1458,14 @@ export class KitchenMealService {
         this.washingProduce = active > 0;
       }
       a.progress += active;
-      // A measured maneuver already charged the cook throughout the actual
-      // pickup, flow, setdown and withdrawal. Its final receipt ends the job.
+      // A measured maneuver already charges the worker through approach and placement.
+      // Transfer custody on the supported seat. Holding the tray through a second,
+      // timed dwell lets the balancing robot lift it back off the drainboard.
       const transferred = portions === "measured" &&
         (a.id === "soup-water" && this.firstWater.complete || a.id === "drain" && this.drained?.complete ||
           a.id === "probe" && this.ladled?.complete ||
           a.id === "broccoli-finish" && this.side.finishComplete ||
-          a.id === "pasta-pass" && a.phase === "deliver" && worker.supportedDelivery === a.id);
+          (a.id === "produce" || a.id === "pasta-pass") && a.phase === "deliver" && worker.supportedDelivery === a.id);
       if (a.progress < job.seconds / (transfer ? 2 : 1) && !transferred) continue;
       if (portions === "measured") {
         if (a.id === "water" && (this.pastaFill?.receivedKg ?? 0) < ingredients.pastaWaterKg - 1e-8) continue;

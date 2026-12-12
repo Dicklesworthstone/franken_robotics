@@ -119,6 +119,9 @@ export class DelayedWorldPhysics implements WorldPhysics {
   }
 }
 
+/** Per robot and figure joint, accumulated across every world build in this shift. */
+export type ShiftTorques = Record<string, NonNullable<WorldRobotReading["torque"]>>;
+
 /** The world as the recorder reads it: the true (undelayed) readings and the world's own counters. */
 export interface RecordedWorld {
   readonly builds: number;
@@ -350,7 +353,7 @@ export class WorldShiftRecorder {
     return [...this.lying.keys()];
   }
 
-  report() {
+  report(torques?: ShiftTorques) {
     const qpFailures: Record<string, { count: number; firstTick: number | null; firstJob: string | null; lastTick: number | null }> = {};
     let qpTotal = 0;
     for (const [id, q] of [...this.qp].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -367,6 +370,7 @@ export class WorldShiftRecorder {
       narrowphaseErrors: this.narrowphaseErrors,
       builds: this.world.builds,
       coverage: this.coverage,
+      ...(torques && { torques }),
       suspendedChecks: this.suspendedChecks,
     };
   }

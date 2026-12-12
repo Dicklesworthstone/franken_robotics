@@ -20,10 +20,11 @@ import { bodyLinkShapes, poseFromThreeMatrix, solidGap, type ContactPoint, type 
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { addPack } from "./figures/three-kit";
 import type { MovingFixtures } from "./kitchen/meal_contacts";
-import { WorldFleet, type FixtureTwinAsset } from "./kitchen/world_fleet";
+import { addJointTorques, WorldFleet, type FixtureTwinAsset, type TorqueSink } from "./kitchen/world_fleet";
+import { openDutyLog } from "./kitchen/actuator_duty";
 import { worldRobotModels } from "./kitchen/world_models";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
-import { DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder } from "./kitchen/shift_record";
+import { DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder, type ShiftTorques } from "./kitchen/shift_record";
 import type { FloorBox, FloorDisc } from "./kitchen/safety_labels";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { bodyModels, committedBody, floorBoxes } from "./kitchen/posed_clearance";
@@ -54,6 +55,9 @@ const { values } = parseArgs({
     interval: { type: "string", default: "10" },
     // `world`: the G1, Optimus and arm-dog stand and walk in FrankenSim's world (`world_fleet.ts`), as `?physics=world`.
     physics: { type: "string", default: "planar" },
+    // Report per-joint effort, peak, time above rating and energy. Optionally stream the raw actuator traces too.
+    "torque-readback": { type: "boolean", default: false },
+    "duty-log-dir": { type: "string" },
     // World physics read this many ticks late, as through the page's world worker (`shift_record.ts`).
     "read-delay": { type: "string", default: "0" },
     // Add the per-tick state digest and the shift record to the output (always on with world physics).
@@ -74,6 +78,9 @@ const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interva
 assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && interval > 0);
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
 assert(values.physics === "planar" || values.physics === "world", "--physics is planar or world");
+assert(values["duty-log-dir"] !== "", "--duty-log-dir needs a directory");
+const readTorques = values["torque-readback"] || values["duty-log-dir"] !== undefined;
+assert(!readTorques || values.physics === "world", "--torque-readback and --duty-log-dir require world physics");
 assert(values.factors || (values.seed === undefined && !values.at?.length), "--seed and --at need a --factors file");
 const seed = values.seed === undefined ? null : Number(values.seed);
 assert(seed === null || (Number.isSafeInteger(seed) && seed >= 0), "--seed is a whole number from 0");
@@ -145,11 +152,18 @@ const cadFleet = new KitchenCadFleet();
 scene.add(cadFleet.group);
 const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
 let worldFleet: WorldFleet | undefined;
+const torques: ShiftTorques | undefined = readTorques ? {} : undefined;
+const duty = values["duty-log-dir"] ? openDutyLog(values["duty-log-dir"]) : undefined;
 if (values.physics === "world") {
   const bindings = await import(new URL("../static/kitchen/world/frob_kitchen_world.js", import.meta.url).href);
   bindings.initSync({ module: await read("world/frob_kitchen_world_bg.wasm").arrayBuffer() });
   const fixtures: FixtureTwinAsset = await read("world/fixture_twins.json").json();
-  worldFleet = new WorldFleet(bindings as KitchenWorldBindings, worldRobotModels(), fixtures);
+  // Accumulate on the physical step so rebuilds retain earlier effort and delayed steering never replays a sample.
+  const onTorque: TorqueSink | undefined = torques && ((world, id, archetype, spanS, joints) => {
+    addJointTorques(torques[id] ??= {}, archetype, joints);
+    duty?.write(world, id, archetype, spanS, joints);
+  });
+  worldFleet = new WorldFleet(bindings as KitchenWorldBindings, worldRobotModels(), fixtures, {}, onTorque);
   controller.useWorldPhysics(readDelay ? new DelayedWorldPhysics(worldFleet, readDelay) : worldFleet);
   controller.armPosture = (id) => cadFleet.workArmAngles(id);
 }
@@ -420,7 +434,7 @@ function logBodyModels(tick: number) {
 }
 function shiftRecord() {
   return { physics: values.physics, readDelayTicks: readDelay, ticks: ticksRun, digest: digest!.hex(), stall,
-    safety: safety.report(), world: recorder?.report() };
+    safety: safety.report(), world: recorder?.report(torques) };
 }
 const shiftStart = performance.now();
 if (recording) {
@@ -428,6 +442,7 @@ if (recording) {
   process.on("uncaughtException", (error) => {
     // After the final receipt, a failure is one of the end-of-shift checks.
     process.exitCode = 1;
+    void duty?.finish().catch(e => console.error(e));
     const receipt = JSON.stringify({ aborted: { tick: ticksRun, t: batch.elapsedS, finalChecks: shiftReported,
       error: String((error as Error)?.message ?? error) }, ...shiftRecord() });
     process.stdout.write(receipt + "\n", (writeError) => {
@@ -1055,6 +1070,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     if (stall || witnessed || witness.finished || witness.elapsedS >= limit) break;
   }
 }
+await duty?.finish();
 const final = cell.snapshot()!;
 if (values.complete && final.finished && hasPrepHandoff(values.mode) && values.opening === "storage") {
   const exit = controller.map.waypoints.find(w => w.node === "receiving_dock_entry")!;

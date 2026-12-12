@@ -7,7 +7,7 @@ import { G1_JOINTS } from "./figures/g1_model";
 import type { KitchenWorldBindings, KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { BUILTIN_COMMISSARY, CommissaryFleetController, quadArmFolded, quadTurnToDock } from "./kitchen/lie_fleet";
-import { figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
+import { addJointTorques, figureJointName, loadShares, WORLD_SUBSTEP_S, WorldFleet, type WorldRobotReading } from "./kitchen/world_fleet";
 import { ARCHETYPE_CATALOG } from "./kitchen/frankensim_physics";
 import { COLLISION_N, sampleFromWorld, type FloorBox, type SafetySample } from "./kitchen/safety_labels";
 import { contactKpi, worldContactStats, worldTorqueStats } from "./kitchen/world_view";
@@ -955,6 +955,43 @@ test("a robot walking into a wall: the bumper reads every substep of each tick, 
     since_spawn: { ticks: k, contacts: 1, peak_n: s.contact_peak_n, impulse_ns: impulse } } });
   fleet.dispose();
 }, 300_000);
+
+test("a torque sink shares the physical read with getStats and retains the first build across a rebuild", async () => {
+  const shift: NonNullable<WorldRobotReading["torque"]> = {};
+  let steps = 0;
+  const fleet = new WorldFleet(await bindings(), worldRobotModels(), null, { torqueReadback: true },
+    (_world, id, archetype, span, joints) => {
+      expect(id).toBe("g1");
+      expect(span).toBeGreaterThan(0);
+      expect(span).toBeLessThan(.04);
+      addJointTorques(shift, archetype, joints);
+      steps++;
+    });
+  try {
+    const robot = { id: "g1", archetype: "g1", x: 0, y: 0, yaw: 0 };
+    fleet.sync([robot], []);
+    expect(steps).toBe(0);
+    fleet.command("g1", .3, 0, 0);
+    for (let k = 0; k < 30; k++) fleet.step(1 / 30);
+    const first = fleet.read("g1")!.torque!;
+    expect(shift).toEqual(first);
+    expect(first["left.knee"]!.energyJ).toBeGreaterThan(0);
+    fleet.sync([robot], [{ id: "wall-test", min_m: [3, -1, 0], max_m: [3.1, 1, 2] }]);
+    expect(fleet.builds).toBe(2);
+    expect(fleet.read("g1")!.torque).toEqual({});
+    expect(steps).toBe(30);
+    fleet.step(1 / 30);
+    const second = fleet.read("g1")!.torque!;
+    expect(steps).toBe(31);
+    for (const [name, a] of Object.entries(first)) {
+      const b = second[name]!;
+      expect(shift[name]).toEqual({ effortNm: a.effortNm, peakNm: Math.max(a.peakNm, b.peakNm),
+        peakRatio: Math.max(a.peakRatio, b.peakRatio), overS: a.overS + b.overS, energyJ: a.energyJ + b.energyJ });
+    }
+  } finally {
+    fleet.dispose();
+  }
+}, 30_000);
 
 test("with the torque readback on, each robot's joints report what they delivered, and getStats carries it", async () => {
   const b = await bindings();

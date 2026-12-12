@@ -204,7 +204,10 @@ export function readTorques(world: KitchenWorldHandle, id: string, joints: reado
   const v = world.take_torques(id);
   if (!v.length) return null;
   const n = v[0]!, out = new Map<string, JointTorque>();
-  for (let k = 0; k < n && k < joints.length; k++) {
+  if (n !== joints.length || v.length !== 3 + 7 * n) {
+    throw new Error(`${id}: ${n} torque joints, ${joints.length} named, ${v.length} readback values`);
+  }
+  for (let k = 0; k < n; k++) {
     const o = 3 + 7 * k;
     out.set(joints[k]!, { effortNm: v[o]!, lastNm: v[o + 1]!, peakNm: v[o + 2]!, peakRatio: v[o + 3]!, overS: v[o + 4]!,
       energyJ: v[o + 5]!, peakPowerW: v[o + 6]! });

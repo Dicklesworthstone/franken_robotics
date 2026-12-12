@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { shiftReportMarkdown, summarizeShift } from "./kitchen/shift_report";
+import { figureJointName } from "./kitchen/world_fleet";
 
 /** Run the headless shift runner; its JSON lines and exit status. */
 function runner(...args: string[]) {
@@ -56,6 +59,49 @@ test("world physics runs the shift deterministically, records it, and a reading 
   const periodic = a.lines.map((l) => JSON.parse(l)).filter((l) => "t" in l && "digest" in l);
   expect(periodic.length).toBeGreaterThanOrEqual(2);
 }, 900_000);
+
+test("a delayed shift reports physical joint peaks and energy matching the raw duty traces without changing motion", async () => {
+  const args = ["--physics", "world", "--read-delay", "3", "--seconds", "2"];
+  const dir = mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/frob-duty-`);
+  const plain = runner(...args), measured = runner(...args, "--torque-readback"), logged = runner(...args, "--duty-log-dir", dir);
+  for (const run of [plain, measured, logged]) expect(run.status, run.stderr).toBe(0);
+  expect(plain.final.world.torques).toBeUndefined();
+  for (const run of [measured, logged]) {
+    expect(run.final.digest).toBe(plain.final.digest);
+    expect(run.final.safety).toEqual(plain.final.safety);
+    const { torques: _, ...rest } = run.final.world;
+    expect(rest).toEqual(plain.final.world);
+  }
+  const summary = summarizeShift(logged.stdout), md = shiftReportMarkdown("delayed", summary);
+  expect(summary.torques).toEqual(measured.final.world.torques);
+  expect(md).toContain("| left.knee | 139.00 |");
+  for (const [id, count] of [["g1-01", 29], ["optimus-01", 54], ["quad-arm-01", 19]] as const) {
+    const totals = summary.torques?.[id];
+    if (!totals) throw Error(`No torque summary for ${id}`);
+    expect(Object.keys(totals)).toHaveLength(count);
+    const base = `${dir}/${id}.1`;
+    const meta = await Bun.file(base + ".json").json();
+    const rows = new Float32Array(await Bun.file(base + ".f32").arrayBuffer());
+    const stride = 2 + 5 * count;
+    expect(meta.rows).toBe(60);
+    expect(rows.length).toBe(meta.rows * stride);
+    for (let k = 0; k < count; ++k) {
+      const name = figureJointName(meta.archetype, meta.joints[k]), j = totals[name];
+      if (!j) throw Error(`No torque summary for ${id}/${name}`);
+      let peak = 0, energy = 0;
+      for (let i = 0; i < meta.rows; ++i) {
+        const offset = i * stride + 2 + 5 * k;
+        peak = Math.max(peak, rows[offset + 3]!);
+        energy += rows[offset + 4]!;
+      }
+      expect(j.effortNm).toBe(meta.effortNm[k]);
+      expect(peak).toBe(Math.fround(j.peakNm));
+      expect(Math.abs(energy - j.energyJ)).toBeLessThanOrEqual(1e-7 * j.energyJ);
+      expect(j.overS > 0).toBe(j.peakRatio > 1);
+    }
+  }
+  expect(summary.torques?.["g1-01"]?.["left.knee"]?.energyJ).toBeGreaterThan(0);
+}, 300_000);
 
 test("recording a planar shift leaves its receipt unchanged and repeats its digest", () => {
   const args = ["--seconds", "5", "--interval", "5"];
@@ -138,9 +184,9 @@ test("the runner refuses malformed factor files and factor flags without a file"
 
 test("the runner refuses physics and delay flags it cannot honour", () => {
   for (const args of [["--physics", "rigid"], ["--read-delay", "2"], ["--physics", "world", "--read-delay", "1.5"],
-    ["--physics", "world", "--read-delay", "-1"], ["--stall-s", "0"]]) {
+    ["--physics", "world", "--read-delay", "-1"], ["--stall-s", "0"], ["--torque-readback"], ["--duty-log-dir", ""]]) {
     const run = runner(...args, "--seconds", "1");
     expect(run.status).not.toBe(0);
-    expect(run.stderr).toMatch(/--physics|--read-delay|--stall-s/);
+    expect(run.stderr).toContain(args.includes("--read-delay") ? "--read-delay" : args[0]!);
   }
 }, 120_000);

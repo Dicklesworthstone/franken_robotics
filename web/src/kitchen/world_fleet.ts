@@ -19,7 +19,7 @@ import { G1_JOINTS } from "../figures/g1_model";
 import { movingBoxRows, type FixtureMotion } from "./moving_fixtures";
 import { PATROL_FAMILY } from "./patrol_world_family";
 import { bumperContact } from "./safety_labels";
-import { readBumper, readControllerState, readTorques, type ControllerState, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
+import { readBumper, readControllerState, readTorques, type ControllerState, type JointTorque, type KitchenWorldBindings, type KitchenWorldHandle } from "./frankensim_world";
 
 /** Archetypes with a URDF and a whole-body controller. */
 export const WORLD_ARCHETYPES: ReadonlySet<string> = new Set(["g1", "optimus", "quad-arm"]);
@@ -156,6 +156,22 @@ export interface WorldFleetOptions {
   /** Read back the torque each robot joint delivers (`WorldRobotReading.torque`). Off by default: it costs a little per
    * substep and changes nothing in the motion. */
   torqueReadback?: boolean;
+}
+
+/** A direct consumer of the same physical step, before any controller reading delay. The callback stays
+ * on the thread owning the world, separate from the options passed across a worker boundary. */
+export type TorqueSink = (world: KitchenWorldHandle, id: string, archetype: string, spanS: number,
+  joints: ReadonlyMap<string, JointTorque>) => void;
+
+/** Add one step to a robot's totals, for either a world build or an entire shift. */
+export function addJointTorques(totals: NonNullable<WorldRobotReading["torque"]>, archetype: string,
+  joints: ReadonlyMap<string, JointTorque>) {
+  for (const [joint, j] of joints) {
+    const fig = figureJointName(archetype, joint), was = totals[fig];
+    totals[fig] = { effortNm: j.effortNm, peakNm: Math.max(was?.peakNm ?? 0, j.peakNm),
+      peakRatio: Math.max(was?.peakRatio ?? 0, j.peakRatio), overS: (was?.overS ?? 0) + j.overS,
+      energyJ: (was?.energyJ ?? 0) + j.energyJ };
+  }
 }
 
 export interface WorldDiagnostics {
@@ -306,7 +322,8 @@ export class WorldFleet implements WorldPhysics {
    * bounding boxes `sync` is passed (only the room's walls and the floor-level hazard zones are kept from those).
    */
   constructor(private readonly bindings: KitchenWorldBindings, private readonly models: Readonly<Record<string, WorldRobotModel>>,
-    fixtures: FixtureTwinAsset | null = null, private readonly options: WorldFleetOptions = {}) {
+    fixtures: FixtureTwinAsset | null = null, private readonly options: WorldFleetOptions = {},
+    private readonly torqueSink?: TorqueSink) {
     if (fixtures?.fixtures.length) {
       const bad = fixtures.fixtures.find((f) => f.boxes.length % 6 !== 0);
       if (bad) throw new Error(`fixture twin ${bad.id}: ${bad.boxes.length} box values, not whole sextets`);
@@ -390,7 +407,7 @@ export class WorldFleet implements WorldPhysics {
     }
     const w = new this.bindings.KitchenWorld(WORLD_SUBSTEP_S, 0, 0, -GRAVITY);
     w.add_floor(0, FLOOR_MU);
-    if (this.options.torqueReadback) w.set_torque_readback(true);
+    if (this.options.torqueReadback || this.torqueSink) w.set_torque_readback(true);
     if (this.twinBoxes && this.twinGroups) w.add_static_boxes(this.twinBoxes, this.twinGroups, FIXTURE_MU);
     for (const b of boxes) addFixture(w, b);
     for (const r of legged) {
@@ -433,7 +450,10 @@ export class WorldFleet implements WorldPhysics {
     // Drain the settle without counting it as a shift tick or breaking a continuing contact.
     for (const m of this.members.values()) m.bump = this.bumperOf(m);
     // The settle's torques are the placement's, not the shift's.
-    if (this.options.torqueReadback) for (const m of this.members.values()) { w.take_torques(m.id); m.torque = {}; }
+    if (this.options.torqueReadback || this.torqueSink) for (const m of this.members.values()) {
+      w.take_torques(m.id);
+      if (this.options.torqueReadback) m.torque = {};
+    }
     this.builds++;
   }
 
@@ -517,20 +537,17 @@ export class WorldFleet implements WorldPhysics {
         h.impulseNs += b.impulseNs;
       }
     }
-    if (this.options.torqueReadback) this.takeTorques();
+    if (this.options.torqueReadback || this.torqueSink) this.takeTorques();
   }
 
   /** Each robot's joint torques over the step just taken, added to what it has delivered since the build. */
   private takeTorques() {
+    const world = this.world!;
     for (const m of this.members.values()) {
-      const t = readTorques(this.world!, m.id, m.joints);
-      if (!t || !m.torque) continue;
-      for (const [joint, j] of t.joints) {
-        const fig = figureJointName(m.archetype, joint), was = m.torque[fig];
-        m.torque[fig] = { effortNm: j.effortNm, peakNm: Math.max(was?.peakNm ?? 0, j.peakNm),
-          peakRatio: Math.max(was?.peakRatio ?? 0, j.peakRatio), overS: (was?.overS ?? 0) + j.overS,
-          energyJ: (was?.energyJ ?? 0) + j.energyJ };
-      }
+      const t = readTorques(world, m.id, m.joints);
+      if (!t) throw new Error(`${m.id}: enabled torque readback returned no data`);
+      if (m.torque) addJointTorques(m.torque, m.archetype, t.joints);
+      this.torqueSink?.(world, m.id, m.archetype, t.spanS, t.joints);
     }
   }
 

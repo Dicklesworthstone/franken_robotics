@@ -7,6 +7,9 @@
 #   PHYSICS   world | planar
 #   DELAY     world reading delay in ticks (0 for planar)
 #   SECONDS   meal seconds to run, or "complete" for the whole service
+# With world physics, append --torque-readback for each joint's peak, time above its modeled effort
+# limit and energy in the report and the final JSON line (world.torques). Use --duty-log-dir DIR
+# to also save the raw per-step traces for actuator_duty.rs. Choose fresh output directories per run.
 # Env: WALL_S (default 3600, the E0 limit), CORES (2), MEM_GIB (6), STALL_S (900; meal seconds without progress
 #      before the runner ends the shift with a stall report), RUNNER (the runner file; default
 #      web/src/kitchen_service_mechanics.ts, e.g. a copy of a committed revision), APPROVAL (an approved row of
@@ -15,8 +18,15 @@
 # Never deletes files.
 set -eu
 
+usage() {
+  sed -n '1d; /^#/!q; s/^# \{0,1\}//p' "$0"
+}
+if [ "${1:-}" = "--help" ]; then
+  usage
+  exit 0
+fi
 if [ "$#" -lt 6 ]; then
-  sed -n '2,13p' "$0" >&2
+  usage >&2
   exit 2
 fi
 out="$1" menu="$2" mode="$3" physics="$4" delay="$5" seconds="$6"

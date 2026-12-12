@@ -3,7 +3,7 @@
  * a summary: how the run ended, its digest, every fall, the world's failures, coverage, per-job completion times,
  * portions and temperatures; and writes it as a Markdown report (`kitchen_shift_report.ts`).
  */
-import type { CounterRecord, CoverageTally, FallRecord } from "./shift_record";
+import type { CounterRecord, CoverageTally, FallRecord, ShiftTorques } from "./shift_record";
 
 export interface JobTime {
   id: string;
@@ -32,6 +32,7 @@ export interface ShiftSummary {
   contactsCulled: CounterRecord | null;
   narrowphaseErrors: CounterRecord | null;
   coverage: CoverageTally | null;
+  torques?: ShiftTorques;
   portions: Record<string, number> | null;
   temperaturesC: Record<string, number> | null;
   probeC: number | null;
@@ -90,7 +91,7 @@ export function summarizeShift(text: string): ShiftSummary {
     };
   }
   const world = record.world as { falls: FallRecord[]; qpFailures: { total: number }; splitSubsteps: CounterRecord;
-    contactsCulled: CounterRecord; narrowphaseErrors: CounterRecord; coverage: CoverageTally } | undefined;
+    contactsCulled: CounterRecord; narrowphaseErrors: CounterRecord; coverage: CoverageTally; torques?: ShiftTorques } | undefined;
   const falls = world?.falls ?? lines.filter((l) => "fall" in l).map((l) => l.fall as FallRecord);
   const aborted = (abortLine?.aborted ?? null) as ShiftSummary["aborted"];
   const stall = (record.stall ?? null) as ShiftSummary["stall"];
@@ -117,6 +118,7 @@ export function summarizeShift(text: string): ShiftSummary {
     contactsCulled: world?.contactsCulled ?? null,
     narrowphaseErrors: world?.narrowphaseErrors ?? null,
     coverage: world?.coverage ?? null,
+    ...(world?.torques && { torques: world.torques }),
     portions: (final?.portions ?? null) as Record<string, number> | null,
     temperaturesC: (periodic?.temperaturesC ?? null) as Record<string, number> | null,
     probeC: ((final?.soupTransfer as { probeC?: number | null } | undefined)?.probeC ?? null),
@@ -153,6 +155,17 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
     if (s.coverage) {
       const c = s.coverage;
       out.push(`- coverage: ${c.scaledByNonWorldTicks} of ${c.worldRobotTicks} world-robot ticks (${f(100 * c.fraction, 2)}%) had their accepted motion scaled below 1 by bodies outside the world ${JSON.stringify(c.byBody)}; ${c.scaledTicks} scaled by anything`);
+    }
+    if (s.torques) {
+      for (const [robot, joints] of Object.entries(s.torques)) {
+        const rows = Object.entries(joints).sort((a, b) => b[1].peakRatio - a[1].peakRatio);
+        const over = rows.filter(([, j]) => j.overS > 0).length;
+        out.push("", `**${robot}** · ${over}/${rows.length} joints exceeded their modeled effort limit`, "",
+          "| joint | rated N·m | peak N·m | peak / rated | above limit s | energy J |", "|---|---:|---:|---:|---:|---:|");
+        for (const [name, j] of rows) {
+          out.push(`| ${name} | ${f(j.effortNm, 2)} | ${f(j.peakNm, 2)} | ${f(j.peakRatio, 4)} | ${f(j.overS, 4)} | ${f(j.energyJ, 3)} |`);
+        }
+      }
     }
     if (s.falls.length) {
       out.push("", "| tick | t s | robot | job | leg | link (z m) | bumper | base z m | tilt ° | stood again |", "|---|---|---|---|---|---|---|---|---|---|");

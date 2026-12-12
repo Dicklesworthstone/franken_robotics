@@ -23,6 +23,7 @@ import {combiSeat} from "./meal_combi";
 import {warmerPanSeat} from "./meal_warmer";
 import {HotPanCarry} from "./meal_hot_carry";
 import {produceMassProperties, shiftInertiaToCom, type SymInertia3} from "./produce_load";
+import {familyBowlProfile} from "./family_bowl";
 
 const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,roughness:metalness ? 0.34 : 0.72,metalness});
 const bowlSteel=material(0xb9c9d0,0.72), tomatoRed=material(0xa94124), green=material(0x588940);
@@ -434,12 +435,13 @@ export class MealProps {
     this.place(heater,stations.pass,-0.024,-0.106);heater.position.y=stations.pass.work[2];
     // The surveyed static prep table already provides the flush top's collision surface at this height.
     this.root.add(heater);
-    const ceramic=new LatheGeometry([[0,0],[0.061,0],[0.070,0.007],[0.085,0.045],[0.098,0.086],
-      [0.098,0.089],[0.094,0.089],[0.081,0.047],[0.066,0.010],[0,0.007]].map(([r,h])=>new Vector2(r,h)),32);
+    // The same porcelain profile whose mass and surfaces family_bowl.ts uses for each landed portion's heat.
+    const ceramic=new LatheGeometry(familyBowlProfile.map(([r,h])=>new Vector2(r,h)),32);
+    const [foot]=familyBowlProfile[1]!,[lipR,lipH]=familyBowlProfile[5]!;
     for(let i=0;i<5;i++){
       const dish=new Group();
       part(dish,ceramic,ivory,0,0,0);
-      dish.userData.contactShapes=bowlShellContacts(0.061,0.098,0.089);
+      dish.userData.contactShapes=bowlShellContacts(foot,lipR,lipH);
       const liquid=part(dish,new CylinderGeometry(1,1,0.003,28),tomatoRed,0,0.009,0);
       liquid.name="soup-in-bowl";liquid.userData.liquid=true;
       const servedPasta=new InstancedMesh(elbows.geometry,yellow,25);

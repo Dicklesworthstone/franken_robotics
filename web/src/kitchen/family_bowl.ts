@@ -46,6 +46,38 @@ const porcelainHeatJkgK = 1085;
 // The specific heats of the Stockpot inventories in meal_thermal.ts.
 const foodHeatJkgK = 3600;
 const waterHeatJkgK = 4184;
+const contentsJK = (foodKg: number, waterKg: number) => foodKg * foodHeatJkgK + waterKg * waterHeatJkgK;
+
+/**
+ * The holding-pan temperature of one guest's share: every withdrawal since the previous credited portion, weighted by
+ * the heat capacity it carried (as a Stockpot mixes). The receiving bowl's food is a different quantity: it mixes every
+ * share that landed in the bowl. Food left in a carrier from an earlier draw keeps that draw's temperature.
+ */
+export class PortionDraw {
+  private joules = 0;
+  private joulesPerK = 0;
+  private lastC = Number.NaN;
+  /** Book food and water that left the pan carrying `joules` (the return value of Stockpot.transferMixedKg). */
+  book(foodKg: number, waterKg: number, joules: number) {
+    if (![foodKg, waterKg, joules].every(Number.isFinite) || foodKg < 0 || waterKg < 0) {
+      throw new RangeError("Invalid drawn food");
+    }
+    const joulesPerK = contentsJK(foodKg, waterKg);
+    if (joulesPerK <= 0) return;
+    this.joules += joules;
+    this.joulesPerK += joulesPerK;
+    this.lastC = joules / joulesPerK;
+  }
+  /** NaN before the first withdrawal, so a share with no drawn food never passes the hot-holding gate. */
+  get temperatureC() {
+    return this.joulesPerK > 0 ? this.joules / this.joulesPerK : this.lastC;
+  }
+  /** The share was credited: later withdrawals belong to the next guest. */
+  close() {
+    this.joules = 0;
+    this.joulesPerK = 0;
+  }
+}
 
 export interface FamilyBowlSpec {
   ceramicKg: number;
@@ -106,7 +138,7 @@ export class FamilyBowl {
     if (![foodKg, waterKg, temperatureC].every(Number.isFinite) || foodKg < 0 || waterKg < 0) {
       throw new RangeError("Invalid landed food");
     }
-    const joulesPerK = foodKg * foodHeatJkgK + waterKg * waterHeatJkgK;
+    const joulesPerK = contentsJK(foodKg, waterKg);
     if (joulesPerK > 0) {
       this.temperatureC = (this.heatCapacityJK * this.temperatureC + joulesPerK * temperatureC) /
         (this.heatCapacityJK + joulesPerK);

@@ -817,6 +817,93 @@ test("a cold bowl neither stalls measured pasta service nor hides its landing te
   expect(batch.familyPasta[0]!.temperatureC).toBeCloseTo(hotC, 10);
 });
 
+/** Let a measured hotel cool, off its shelf, until it has lost `dropC`. */
+function coolHotel(pan: Stockpot, dropC: number) {
+  const startC = pan.temperatureC;
+  for (let i = 0; i < 2400 && pan.temperatureC > startC - dropC; i++) pan.advance(0.25, "off");
+  expect(pan.temperatureC).toBeLessThanOrEqual(startC - dropC);
+  expect(pan.temperatureC).toBeGreaterThan(hotHoldC);
+}
+
+test("each measured pasta share records its own hotel temperature, not the bowl's mixed food", () => {
+  // CobaltOriole's case: a 65 °C share, the hotel cooled to about 62 °C, then the next share into the same bowl.
+  const batch = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  batch.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });
+  let withdrawn = 0;
+  const draws: number[] = [];
+  for (const ordinal of [0, 1]) {
+    if (ordinal === 1) coolHotel(batch.pasta, 3);
+    const request = batch.pastaScoopKg(ordinal);
+    draws.push(batch.pasta.temperatureC);
+    expect(request).toBeGreaterThan(0);
+    const scoop = { ordinal, withdrawnKg: withdrawn + request, heldKg: request, airborneKg: 0, spilledKg: 0,
+      settledKgByBowl: [withdrawn, 0, 0, 0, 0] };
+    expect(batch.receiveServingPasta("line", scoop)).toBe(true);
+    withdrawn += request;
+    const dish = batch.familyBowls[0]!, before = dish.temperatureC;
+    expect(batch.receiveServingPasta("line", { ...scoop, heldKg: 0, settledKgByBowl: [withdrawn, 0, 0, 0, 0] }))
+      .toBe(true);
+    expect(batch.portionsServed("pasta")).toBe(ordinal + 1);
+    const record = batch.portionTemperatures.at(-1)!;
+    expect([record.component, record.ordinal, record.bowl]).toEqual(["pasta", ordinal, 0]);
+    expect(record.drawnC).toBeCloseTo(draws[ordinal]!, 9);
+    // The dish values stay the porcelain's: the landing mixes with the dish's own heat, then cools for the delay.
+    expect(record.landingC).toBe(dish.temperatureC);
+    expect(record.landingC).not.toBe(before);
+    expect(record.afterDelayC).toBeCloseTo(dish.after(dish.spec.delayS), 12);
+  }
+  expect(draws[0]! - draws[1]!).toBeGreaterThanOrEqual(3);
+  // The bowl's elbows mix both shares: the second share's draw is not that mixture.
+  const bowlFoodC = batch.familyPasta[0]!.temperatureC;
+  expect(bowlFoodC).toBeGreaterThan(draws[1]! + 1);
+  expect(bowlFoodC).toBeLessThan(draws[0]!);
+  console.info(JSON.stringify({ pasta: "two shares, one bowl", drawsC: draws, bowlFoodC,
+    recorded: batch.portionTemperatures.map((p) => [p.ordinal, p.drawnC, p.landingC, p.afterDelayC]) }));
+});
+
+test("each measured soup share records its own hotel temperature, not the bowl's mixed soup", () => {
+  const batch = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  batch.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });
+  const target = batch.servingTargetKg("soup", 0), draws: number[] = [];
+  for (const ordinal of [0, 1]) {
+    if (ordinal === 1) coolHotel(batch.soup, 3);
+    draws.push(batch.soup.temperatureC);
+    const reading: ServingLadleReading = {
+      component: "soup", ordinal, withdrawnKg: (ordinal + 1) * target, returnedKg: 0, heldKg: target, airborneKg: 0,
+      landedKg: ordinal * target, spilledKg: 0, settledKgByBowl: [ordinal * target, 0, 0, 0, 0],
+    };
+    expect(batch.receiveServingLadle("line", reading)).toBe(true);
+    expect(batch.receiveServingLadle("line", { ...reading, heldKg: 0, landedKg: (ordinal + 1) * target,
+      settledKgByBowl: [(ordinal + 1) * target, 0, 0, 0, 0] })).toBe(true);
+    expect(batch.portionsServed("soup")).toBe(ordinal + 1);
+    const record = batch.portionTemperatures.at(-1)!;
+    expect([record.component, record.ordinal, record.bowl]).toEqual(["soup", ordinal, 0]);
+    expect(record.drawnC).toBeCloseTo(draws[ordinal]!, 9);
+    expect(record.landingC).toBe(batch.familyBowls[0]!.temperatureC);
+  }
+  expect(batch.familySoup[0]!.temperatureC).toBeGreaterThan(draws[1]! + 1);
+});
+
+test("a share drawn in two scoops records the heat-weighted temperature both left the hotel at", () => {
+  const batch = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
+  batch.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });
+  const request = batch.pastaScoopKg(0), firstC = batch.pasta.temperatureC;
+  const scoop = { ordinal: 0, withdrawnKg: request / 2, heldKg: request / 2, airborneKg: 0, spilledKg: 0,
+    settledKgByBowl: [0, 0, 0, 0, 0] };
+  expect(batch.receiveServingPasta("line", scoop)).toBe(true);
+  coolHotel(batch.pasta, 2);
+  const secondC = batch.pasta.temperatureC;
+  expect(batch.receiveServingPasta("line", { ...scoop, withdrawnKg: request, heldKg: request })).toBe(true);
+  // The ladle mixes the two scoops as a Stockpot does: the record must agree with that mixture.
+  const mixedC = batch.pastaInLadle.temperatureC;
+  expect(mixedC).toBeLessThan(firstC);
+  expect(mixedC).toBeGreaterThan(secondC);
+  expect(batch.receiveServingPasta("line", { ...scoop, withdrawnKg: request, heldKg: 0,
+    settledKgByBowl: [request, 0, 0, 0, 0] })).toBe(true);
+  expect(batch.portionsServed("pasta")).toBe(1);
+  expect(batch.portionTemperatures[0]!.drawnC).toBeCloseTo(mixedC, 9);
+});
+
 test("spills, returns and the neighbouring family's bowl cannot serve the assigned guest", () => {
   const batch = new KitchenMealService(stations, measured, "human", "minestrone", "pass");
   batch.assignments.set("line", { id: "serve", worker: "line", station: "pass", phase: "collect", progress: 0 });

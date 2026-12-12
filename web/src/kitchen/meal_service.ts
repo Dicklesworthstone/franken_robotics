@@ -1,5 +1,5 @@
 import { type KitchenMeasurements, Stockpot } from "./meal_thermal";
-import { FamilyBowl, familyBowl, type FamilyBowlSpec, hotHoldC, type PortionTemperature } from "./family_bowl";
+import { FamilyBowl, familyBowl, type FamilyBowlSpec, hotHoldC, PortionDraw, type PortionTemperature } from "./family_bowl";
 import type { KitchenAppliances } from "./appliances";
 import type { PotFillReading } from "./meal_pot_filler";
 import type { ServingLadleReading } from "./serving_ladle";
@@ -458,6 +458,9 @@ export class KitchenMealService {
   readonly familyBowls: FamilyBowl[];
   /** Each credited portion: its holding-pan temperature, the dish right after it landed, and after the declared delay. */
   readonly portionTemperatures: PortionTemperature[] = [];
+  /** The hotel temperature of the measured share now being served, booked at each withdrawal. */
+  private readonly soupDraw = new PortionDraw();
+  private readonly pastaDraw = new PortionDraw();
   private servingPastaKg = 0;
   private pastaReading?: ServingPastaReading;
   servingPastaSpilledHeatJ = 0;
@@ -688,6 +691,11 @@ export class KitchenMealService {
     from.transferMixedKg(to, kg);
     this.familyBowls[i]!.receive(to.foodKg - foodKg, to.waterKg - waterKg, temperatureC);
   }
+  /** Withdraw `kg` from a holding pan into a carrier, booking the temperature it left the pan at on the guest's share. */
+  private draw(pan: Stockpot, carrier: Stockpot, kg: number, share: PortionDraw) {
+    const foodKg = carrier.foodKg, waterKg = carrier.waterKg, joules = pan.transferMixedKg(carrier, kg);
+    share.book(carrier.foodKg - foodKg, carrier.waterKg - waterKg, joules);
+  }
   /** The recipe's control point is the holding pan ("Hold for hot service at 140 °F or higher"). The dish is reported. */
   private recordPortion(component: "soup" | "pasta", ordinal: number, bowl: number, drawnC: number) {
     const dish = this.familyBowls[bowl]!;
@@ -744,8 +752,8 @@ export class KitchenMealService {
     }
     const lot = this.lots["soup-pan"], target = this.servingTargetKg("soup", ordinal);
     if (lot.at !== "pass" || lot.holder || target <= 0 || taken - tipped > epsilon && this.soup.temperatureC < 60) return false;
-    this.soup.transferMixedKg(this.servingStream, tipped);
-    this.soup.transferMixedKg(this.servingLadle, Math.max(0, taken - tipped));
+    this.draw(this.soup, this.servingStream, tipped, this.soupDraw);
+    this.draw(this.soup, this.servingLadle, Math.max(0, taken - tipped), this.soupDraw);
     this.servingLadle.transferMixedKg(this.servingStream, Math.max(0, launched - tipped));
     this.servingStream.transferMixedKg(this.soup, back);
     this.servingSpilledHeatJ += this.servingStream.transferMixedKg(null, spilled);
@@ -759,11 +767,13 @@ export class KitchenMealService {
     this.servingReading = { ...reading, settledKgByBowl: [...bowls] };
     const bowl = Math.floor(ordinal / 5);
     this.servingGuestLandedKg += caught[bowl]!;
-    // The gate is the food's own temperature as it left the hotel, not the dish's.
+    // The gate is this share's own temperature as it left the hotel, not the dish's and not the bowl's earlier food.
+    const drawnC = this.soupDraw.temperatureC;
     if ((reading.heldKg <= epsilon && reading.airborneKg <= epsilon || (reading.tippedKg ?? 0) > 0 && caught[bowl]! > 0) &&
-      this.familySoup[bowl]!.contentsKg + epsilon >= (1 + ordinal % 5) * target && this.familySoup[bowl]!.temperatureC >= hotHoldC &&
+      this.familySoup[bowl]!.contentsKg + epsilon >= (1 + ordinal % 5) * target && drawnC >= hotHoldC &&
       this.servingGuestLandedKg > 0) {
-      this.recordPortion("soup", ordinal, bowl, this.familySoup[bowl]!.temperatureC);
+      this.recordPortion("soup", ordinal, bowl, drawnC);
+      this.soupDraw.close();
       this.portionCount.soup++;
       this.servingGuestLandedKg = 0;
     }
@@ -798,7 +808,7 @@ export class KitchenMealService {
       take === 0 && lost === 0 && landed === 0 && Math.abs(launch) <= eps;
     const request = this.pastaScoopKg(r.ordinal);
     if (take > request + eps) return false;
-    this.pasta.transferMixedKg(this.pastaInLadle, Math.max(0, take));
+    this.draw(this.pasta, this.pastaInLadle, Math.max(0, take), this.pastaDraw);
     this.pastaInLadle.transferMixedKg(this.pastaInFlight, Math.max(0, launch));
     this.servingPastaSpilledHeatJ += this.pastaInFlight.transferMixedKg(null, Math.max(0, lost));
     caught.forEach((kg, i) => {
@@ -808,11 +818,12 @@ export class KitchenMealService {
     });
     this.lots["pasta-pan"].kg = this.pasta.contentsKg;
     this.pastaReading = {...r, settledKgByBowl: [...bowls]};
-    const family = Math.floor(r.ordinal / 5), dish = this.familyPasta[family]!;
-    // As for soup, the gate is the elbows' own temperature as they left the hotel, not the dish's.
+    const family = Math.floor(r.ordinal / 5), dish = this.familyPasta[family]!, drawnC = this.pastaDraw.temperatureC;
+    // As for soup, the gate is this share's elbows as they left the hotel, not the dish or the bowl's earlier elbows.
     if (landed > 0 && r.heldKg <= eps && r.airborneKg <= eps && this.servingPastaKg > 0 &&
-      dish.contentsKg + eps >= (r.ordinal % 5 + 1) * this.servingPastaKg / 25 && dish.temperatureC >= hotHoldC) {
-      this.recordPortion("pasta", r.ordinal, family, dish.temperatureC);
+      dish.contentsKg + eps >= (r.ordinal % 5 + 1) * this.servingPastaKg / 25 && drawnC >= hotHoldC) {
+      this.recordPortion("pasta", r.ordinal, family, drawnC);
+      this.pastaDraw.close();
       this.portionCount.pasta++;
     }
     return true;

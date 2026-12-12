@@ -140,3 +140,57 @@ test("a bracket milestone printed just before a failed check supplies no compari
     mixed: { durationS: 10 }, control: null, breakEvenPct: null, note: expect.stringContaining("exit 1"),
   });
 }, 180_000);
+
+test("panel ranges use at least five matching, checked pairs and exclude unpaired extremes", () => {
+  const dir = scratch(), out = join(dir, "jobs.json"), panel = join(dir, "bands.json");
+  expect(screen("pairs", "--kind", "ensemble", "--top", "labour", "--n", "7", "--out", out).status).toBe(0);
+  const jobs: ShiftJob[] = read(out);
+  const add = (seed: number, mode: "human" | "hybrid", elapsed: number, observedSeed = seed, labour = 1) => {
+    const job = jobs.find(j => j.name === `ensemble-s${seed}-${mode}`)!;
+    const log = join(dir, job.name);
+    writeFileSync(log + ".meta.json", JSON.stringify({ ...job, run: job.name, exit: 0, wallS: 50 }));
+    writeFileSync(log + ".jsonl", JSON.stringify({
+      elapsed, history: [], jobs: ["serve"], portions: { soup: 25, pasta: 25 },
+      factors: { seed: observedSeed, values: { labour } }, mode, menu: "minestrone", physics: "planar",
+      staffedHours: { cooks: elapsed / 1800, robots: mode === "human" ? 0 : elapsed / 1200 },
+      workHours: { cooks: 0.01, robots: 0 },
+    }));
+  };
+  const analyze = () => screen("analyze", "--runs", dir, "--bands-out", panel);
+  for (let i = 1; i <= 4; i++) {
+    add(i, "hybrid", 97 + i);
+    add(i, "human", 100);
+  }
+  // Both crews have five observations, only four matched seeds.
+  add(6, "hybrid", 900);
+  add(7, "human", 600);
+  expect(analyze().status).toBe(0);
+  expect(read(panel).bands).toEqual([]);
+  add(5, "hybrid", 102);
+  add(5, "human", 100);
+  const run = analyze();
+  expect(run.status, run.stderr).toBe(0);
+  const exported = read(panel);
+  expect(exported.bands).toContainEqual(expect.objectContaining({
+    metric: "duration", crew: "mixed", n: 5, p10: 98.4, p50: 100, p90: 101.6, boundary: 100,
+  }));
+  expect(exported.bands).toContainEqual(expect.objectContaining({ metric: "breakEven", n: 5, boundary: 0 }));
+  expect(exported.bands.every((b: { n: number }) => b.n === 5)).toBe(true);
+  expect(read(join(dir, "analysis.json")).bands["mixed:durationS"].n).toBe(6);
+  expect(run.stdout).toContain("5 of 7 matching pairs");
+  add(5, "human", 100, 2);
+  expect(analyze().stderr).toContain("recorded seed 2 differs from planned seed 5");
+  add(5, "human", 100, 5, 1.25);
+  expect(analyze().stderr).toContain("factor values differ");
+  expect(read(panel)).toEqual(exported);
+}, 420_000);
+
+test("no sign verdict without a matched result, even when the planner produced jobs", () => {
+  const dir = scratch(), out = join(dir, "jobs.json");
+  expect(screen("pairs", "--kind", "sign", "--n", "2", "--out", out).status).toBe(0);
+  const run = screen("analyze", "--runs", dir);
+  expect(run.status, run.stderr).toBe(0);
+  expect(run.stdout).toContain("No completed pairs");
+  expect(run.stdout).not.toContain("inside the spread");
+  expect(read(join(dir, "analysis.json")).signTest).toMatchObject({ duration: null, staffed: null });
+}, 180_000);

@@ -22,7 +22,7 @@ import { parseArgs } from "node:util";
 import { keyedUniform, resolveFactors } from "../../web/src/kitchen/shift_factors";
 import { checkInputs, studyFactors, type ShiftJob } from "./shift_inputs";
 import {
-  band, bandNeedsRange, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signTest,
+  band, bandNeedsRange, insensitiveFactors, MIN_PANEL_PAIRS, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signTest,
   zeroCrossing, type MorrisDesign, type MorrisFactor,
 } from "../../web/src/kitchen/shift_screening";
 import { breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, worldSegmentObserved, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
@@ -203,6 +203,11 @@ if (positionals[0] === "morris" && values.out) {
       continue;
     }
     const s = summarizeShift(text), o = runOutputs(final);
+    const seed = Number(job.args[job.args.indexOf("--seed") + 1]);
+    if (s.factors && s.factors.seed !== seed) throw new Error(`${job.name}: recorded seed ${s.factors.seed} differs from planned seed ${seed}`);
+    if (s.physics !== "planar" || (s.menu && s.menu !== plan.menu) || (s.mode && s.mode !== job.args[job.args.indexOf("--mode") + 1])) {
+      throw new Error(`${job.name}: recorded physics, crew or menu differs from the planar plan`);
+    }
     // The runner writes its final receipt before checking the physical evidence for the meal.
     if (o.finished && (meta.exit !== 0 || s.aborted)) {
       const reason = `exit ${meta.exit}, ${s.aborted?.error ?? "run failed after the final receipt"}`;
@@ -254,7 +259,13 @@ if (positionals[0] === "morris" && values.out) {
   } else {
     const pairs = plan.jobs.filter((j) => j.name.endsWith(`-${plan.mixed}`)).map((j) => {
       const stem = j.name.slice(0, -plan.mixed!.length - 1);
-      return { stem, mixed: outputs.get(j.name) ?? null, control: outputs.get(`${stem}-${plan.control}`) ?? null };
+      const other = `${stem}-${plan.control}`;
+      const mixed = outputs.get(j.name) ?? null, control = outputs.get(other) ?? null;
+      const a = drawn.get(j.name) ?? {}, b = drawn.get(other) ?? {};
+      if (mixed && control && (Object.keys(a).length !== Object.keys(b).length || Object.keys(a).some(id => a[id] !== b[id]))) {
+        throw new Error(`${stem}: mixed and control factor values differ`);
+      }
+      return { stem, mixed, control };
     });
     const rows = pairs.map((p) => ({ ...p, breakEven: p.mixed && p.control ? breakEvenPercent(p.mixed, p.control) : Number.NaN,
       durationDiff: p.mixed && p.control ? p.mixed.durationS - p.control.durationS : Number.NaN,
@@ -268,32 +279,37 @@ if (positionals[0] === "morris" && values.out) {
     md.push("");
     if (plan.kind === "ensemble") {
       const bands: Record<string, unknown> = {};
-      md.push("| output | crew | p10 | p50 | p90 | n | width / p50 | shown as a range |", "|---|---|---|---|---|---|---|---|");
+      md.push("All completed shifts for each crew, including shifts whose partner failed. Break-even uses matched pairs.", "",
+        "| output | crew | p10 | p50 | p90 | n | width / p50 |", "|---|---|---|---|---|---|---|");
       for (const [key, label] of metrics) for (const crew of ["mixed", "control"] as const) {
         const b = band(rows.map((r) => (r[crew]?.[key] as number | undefined) ?? Number.NaN));
         bands[`${crew}:${key}`] = b;
-        md.push(`| ${label} | ${crew} | ${b.p10.toFixed(3)} | ${b.p50.toFixed(3)} | ${b.p90.toFixed(3)} | ${b.n} | ${b.relativeWidth.toFixed(3)} | ${bandNeedsRange(b) ? "yes" : ""} |`);
+        md.push(`| ${label} | ${crew} | ${b.p10.toFixed(3)} | ${b.p50.toFixed(3)} | ${b.p90.toFixed(3)} | ${b.n} | ${b.relativeWidth.toFixed(3)} |`);
       }
       const be = band(rows.map((r) => r.breakEven));
       bands.breakEven = be;
-      md.push(`| break-even % | pair | ${be.p10.toFixed(3)} | ${be.p50.toFixed(3)} | ${be.p90.toFixed(3)} | ${be.n} | ${be.relativeWidth.toFixed(3)} | ${bandNeedsRange(be, [0]) ? "yes" : ""} |`, "");
+      md.push(`| break-even % | pair | ${be.p10.toFixed(3)} | ${be.p50.toFixed(3)} | ${be.p90.toFixed(3)} | ${be.n} | ${be.relativeWidth.toFixed(3)} |`, "");
       json.bands = bands;
-      // The bands the meal panel shows as ranges (web/src/kitchen/shift_bands.json): those crossing a decision
-      // boundary (zero break-even; the other crew's median for a crew output) or wider than 20 % of their median.
+      // Compare the two crews over the same seeds. The marginal samples above can differ after stalls.
+      const matched = rows.filter(r => r.mixed && r.control);
+      const shown: Record<string, unknown>[] = [];
+      const show = (metric: string, crew: string, b: ReturnType<typeof band>, boundary: number) => {
+        if (b.n < MIN_PANEL_PAIRS || !bandNeedsRange(b, [boundary])) return;
+        shown.push({ menu: plan.menu, mixed: plan.mixed, control: plan.control, metric, crew, p10: b.p10, p50: b.p50,
+          p90: b.p90, n: b.n, ...(b.p10 < boundary && boundary < b.p90 ? { boundary } : {}) });
+        md.push(`- ${metric} (${crew}): ${b.p10.toFixed(3)}–${b.p90.toFixed(3)}, n = ${b.n}`);
+      };
+      md.push(`Meal panel: ${matched.length} of ${rows.length} matching pairs. Ranges need at least ${MIN_PANEL_PAIRS} pairs.`, "");
+      for (const [key, metric] of [["durationS", "duration"], ["cookWorkS", "cookWork"], ["staffedCookS", "staffedCook"]] as const) {
+        const samples = matched.filter(r => Number.isFinite(r.mixed![key]) && Number.isFinite(r.control![key]));
+        const mixed = band(samples.map(r => r.mixed![key])), control = band(samples.map(r => r.control![key]));
+        show(metric, "mixed", mixed, control.p50);
+        show(metric, "control", control, mixed.p50);
+      }
+      show("breakEven", "pair", be, 0);
+      json.panelBands = shown;
+      json.matchedPairs = matched.map(r => r.stem);
       if (values["bands-out"]) {
-        const shown: Record<string, unknown>[] = [];
-        const metricOf: Partial<Record<keyof Out, string>> = { durationS: "duration", cookWorkS: "cookWork", staffedCookS: "staffedCook" };
-        for (const [key, metric] of Object.entries(metricOf) as [keyof Out, string][]) for (const crew of ["mixed", "control"] as const) {
-          const b = bands[`${crew}:${key}`] as ReturnType<typeof band>, other = bands[`${crew === "mixed" ? "control" : "mixed"}:${key}`] as ReturnType<typeof band>;
-          if (bandNeedsRange(b, [other.p50])) {
-            shown.push({ menu: plan.menu, mixed: plan.mixed, control: plan.control, metric, crew, p10: b.p10, p50: b.p50, p90: b.p90, n: b.n,
-              ...(b.p10 < other.p50 && other.p50 < b.p90 ? { boundary: other.p50 } : {}) });
-          }
-        }
-        if (bandNeedsRange(be, [0])) {
-          shown.push({ menu: plan.menu, mixed: plan.mixed, control: plan.control, metric: "breakEven", crew: "pair", p10: be.p10, p50: be.p50,
-            p90: be.p90, n: be.n, ...(be.p10 < 0 && 0 < be.p90 ? { boundary: 0 } : {}) });
-        }
         writeFileSync(values["bands-out"], JSON.stringify({ schema: "frob.shift-bands/1",
           source: `tools/kitchen_demo/shift_screen.ts ensemble over ${plan.top?.join(", ")}, ${be.n} seeded pairs`, bands: shown }, null, 1) + "\n");
         md.push(`${shown.length} band(s) written for the meal panel to ${values["bands-out"]}.`, "");
@@ -308,12 +324,15 @@ if (positionals[0] === "morris" && values.out) {
           flip === null ? "The break-even does not change sign between the measured multiples." : `The break-even changes sign at a labour multiple of ${flip.toFixed(3)}.`, "");
     }
     if (plan.kind === "sign") {
-      const duration = signTest(rows.map((r) => r.durationDiff).filter(Number.isFinite));
-      const staffed = signTest(rows.map((r) => r.staffedDiff).filter(Number.isFinite));
+      const measuredSign = (values: number[]) => values.some(Number.isFinite) ? signTest(values) : null;
+      const duration = measuredSign(rows.map((r) => r.durationDiff));
+      const staffed = measuredSign(rows.map((r) => r.staffedDiff));
       json.signTest = { duration, staffed, differences: rows.map((r) => ({ stem: r.stem, durationDiff: r.durationDiff, staffedDiff: r.staffedDiff })) };
       md.push(`Crew-difference sign test (mixed minus control, across seeds, step rates, start offsets and start jitter):`,
-        `- shift duration: ${duration.positive} longer, ${duration.negative} shorter, ${duration.ties} equal; p = ${duration.p.toFixed(4)}: ${duration.verdict}`,
-        `- staffed cook time: ${staffed.positive} more, ${staffed.negative} less, ${staffed.ties} equal; p = ${staffed.p.toFixed(4)}: ${staffed.verdict}`, "");
+        duration ? `- shift duration: ${duration.positive} longer, ${duration.negative} shorter, ${duration.ties} equal; p = ${duration.p.toFixed(4)}: ${duration.verdict}` :
+          "- shift duration: No completed pairs",
+        staffed ? `- staffed cook time: ${staffed.positive} more, ${staffed.negative} less, ${staffed.ties} equal; p = ${staffed.p.toFixed(4)}: ${staffed.verdict}` :
+          "- staffed cook time: No completed pairs", "");
     }
   }
   md.push("## Runs", "");

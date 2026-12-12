@@ -14,6 +14,7 @@ import type { VegetableWrenchAudit } from "./meal_pour";
 import type { MealWorkcell } from "./meal_workcell";
 import type { SoupAdditionReceipt } from "./meal_soup_additions";
 import shiftBands from "./shift_bands.json";
+import { MIN_PANEL_PAIRS } from "./shift_screening";
 
 const elapsed = (s: number) => `${Math.floor(s / 60)}m ${Math.floor(s % 60).toString().padStart(2, "0")}s`;
 type RecipeRun = Pick<KitchenMealService, "menu" | "mode" | "startAt" | "history">;
@@ -71,7 +72,9 @@ export interface MeasuredBand {
 
 export function measuredBand(bands: readonly MeasuredBand[], menu: string, mixed: string, control: string,
   metric: MeasuredBand["metric"], crew: MeasuredBand["crew"]): MeasuredBand | undefined {
-  return bands.find((b) => b.menu === menu && b.mixed === mixed && b.control === control && b.metric === metric && b.crew === crew);
+  return bands.find((b) => b.menu === menu && b.mixed === mixed && b.control === control && b.metric === metric && b.crew === crew &&
+    Number.isSafeInteger(b.n) && b.n >= MIN_PANEL_PAIRS && [b.p10, b.p50, b.p90].every(Number.isFinite) &&
+    b.p10 <= b.p50 && b.p50 <= b.p90);
 }
 
 /** A share in percent with enough places to tell small values apart. */

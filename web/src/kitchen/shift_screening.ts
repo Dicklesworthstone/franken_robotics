@@ -5,6 +5,7 @@
  */
 
 import { FACTOR_KINDS, factorKind, type FactorFile } from "./shift_factors";
+import { binomialCdf } from "./shift_stats";
 
 /* ---------- Morris elementary-effects screening ---------- */
 
@@ -84,7 +85,7 @@ export function morrisEffects(design: MorrisDesign, factors: readonly MorrisFact
     tr.moved.forEach((i, step) => {
       const a = ys[t]?.[step], b = ys[t]?.[step + 1];
       const f = factors[i]!, from = tr.points[step]![i]!, to = tr.points[step + 1]![i]!;
-      if (a === null || b === null || a === undefined || b === undefined) return;
+      if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) return;
       // A discrete factor whose value did not change has no effect to measure.
       if (factorAt(f, from) === factorAt(f, to)) return;
       effects[i]!.push((b - a) / (to - from));
@@ -123,6 +124,9 @@ export interface Band {
   /** (p90 - p10) / |p50|. */
   relativeWidth: number;
 }
+
+/** The minimum measured sample in the meal panel's shift-bands file. */
+export const MIN_PANEL_PAIRS = 5;
 
 export function band(sample: readonly number[]): Band {
   const p10 = quantile(sample, 0.1), p50 = quantile(sample, 0.5), p90 = quantile(sample, 0.9);
@@ -164,16 +168,11 @@ export interface SignTest {
 
 /** The two-sided exact sign test of paired differences, at level `alpha`. */
 export function signTest(differences: readonly number[], alpha = 0.05): SignTest {
-  const positive = differences.filter((d) => d > 0).length, negative = differences.filter((d) => d < 0).length;
-  const ties = differences.length - positive - negative, n = positive + negative, k = Math.min(positive, negative);
-  let tail = 0;
-  // P(X <= k) for X ~ Binomial(n, 1/2), by exact terms.
-  let term = 0.5 ** n;
-  for (let i = 0; i <= k; i++) {
-    tail += term;
-    term = term * (n - i) / (i + 1);
-  }
-  const p = n ? Math.min(1, 2 * tail) : 1;
+  const sample = differences.filter(Number.isFinite);
+  const positive = sample.filter((d) => d > 0).length, negative = sample.filter((d) => d < 0).length;
+  const ties = sample.length - positive - negative, n = positive + negative, k = Math.min(positive, negative);
+  // Starting at 2^-n underflows for n >= 1075, even for an even split.
+  const p = Math.min(1, 2 * binomialCdf(k, n, 0.5));
   return { positive, negative, ties, p, verdict: p < alpha ? (positive > negative ? "positive" : "negative") : "inside the spread" };
 }
 
@@ -196,16 +195,19 @@ export function morrisRuns(design: MorrisDesign, factors: readonly MorrisFactor[
 
 /**
  * Which factors leave an output insensitive: every step of the screen that moved the factor changed the output by
- * less than `threshold` of its value before the step (a factor never measured is not called insensitive).
+ * less than `threshold` of its value before the step. A missing endpoint leaves that factor undecided.
  */
 export function insensitiveFactors(design: MorrisDesign, factors: readonly MorrisFactor[], ys: readonly (readonly (number | null)[])[],
   threshold = 0.02): string[] {
   const largest = factors.map(() => -Infinity);
   design.trajectories.forEach((tr, t) => tr.moved.forEach((i, step) => {
     const a = ys[t]?.[step], b = ys[t]?.[step + 1];
-    if (a === null || b === null || a === undefined || b === undefined) return;
     const f = factors[i]!;
     if (factorAt(f, tr.points[step]![i]!) === factorAt(f, tr.points[step + 1]![i]!)) return;
+    if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) {
+      largest[i] = Infinity;
+      return;
+    }
     largest[i] = Math.max(largest[i]!, a === 0 ? (b === 0 ? 0 : Infinity) : Math.abs(b - a) / Math.abs(a));
   }));
   return factors.filter((_, i) => largest[i]! >= 0 && largest[i]! < threshold).map((f) => f.id);

@@ -71,6 +71,24 @@ test("discrete and whole-number factors map the unit interval onto their values"
   expect(morrisEffects(d, [{ id: "s", low: 30, high: 32, values: [30, 32] }], [[1, 2]])[0]!.n).toBe(0);
 });
 
+test("a missing Morris observation can neither poison a measured effect nor establish insensitivity", () => {
+  const f = [{ id: "labour", low: 0.75, high: 1.5 }];
+  const d = morrisDesign(1, 2, 2, draws(5));
+  for (const missing of [null, Number.NaN]) {
+    const ys = [[100, 101], [missing, 110]];
+    expect(morrisEffects(d, f, ys)[0]).toMatchObject({ n: 1, muStar: 1 });
+    expect(insensitiveFactors(d, f, ys)).toEqual([]);
+  }
+  expect(insensitiveFactors(d, f, [[100, 100], [100, 101]])).toEqual(["labour"]);
+});
+
+test("the sign test keeps a large, nearly even split and drops missing observations", () => {
+  const balanced = [...Array(550).fill(1), ...Array(550).fill(-1), Number.NaN];
+  const result = signTest(balanced);
+  expect(result).toMatchObject({ positive: 550, negative: 550, ties: 0, verdict: "inside the spread" });
+  expect(result.p).toBeCloseTo(1, 10);
+});
+
 test("a Morris plan over the factor file pins every varied factor at each point, and finds the inert ones", () => {
   const file = parseFactorFile(shipped);
   const factors = morrisFactors(file, ["read-delay"]);

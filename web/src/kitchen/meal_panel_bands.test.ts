@@ -8,6 +8,10 @@ test("the panel finds a measured band by menu, crew pair, output and crew", () =
     { menu: "minestrone", mixed: "hybrid", control: "human", metric: "duration", crew: "mixed", p10: 5800, p50: 5830, p90: 5870, n: 8 },
   ];
   expect(measuredBand(bands, "minestrone", "hybrid", "human", "breakEven", "pair")?.p90).toBe(0.2);
+  const pair = bands[0]!;
+  for (const invalid of [{ n: 4 }, { p50: 2 }, { p90: Infinity }, { p10: Number.NaN }]) {
+    expect(measuredBand([{ ...pair, ...invalid }], "minestrone", "hybrid", "human", "breakEven", "pair")).toBeUndefined();
+  }
   expect(measuredBand(bands, "minestrone", "hybrid", "human", "duration", "control")).toBeUndefined();
   expect(measuredBand(bands, "soup-and-broccoli", "hybrid", "human", "breakEven", "pair")).toBeUndefined();
   expect(measuredBand(bands, "minestrone", "prep-relief-supply", "prep-relief", "breakEven", "pair")).toBeUndefined();

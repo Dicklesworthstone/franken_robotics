@@ -865,7 +865,6 @@ for (const obstructed of [false, true]) test(obstructed
   }
   b.assignments.set(id, { id: cargo, phase: "collect", worker: id, station: "freezer", progress: 0 });
   b.assignments.set("optimus-01", { id: "lemon-wash", phase: "collect", worker: "optimus-01", station: "cooler", progress: 0 });
-  if (obstructed) contacts.world.addFixture(rail, [{ shape: { kind: "box", c: [11.1, 9.28, 1.23], half: [.02, .36, .10] } }]);
   const pan = props.cargo.get(cargo)!;
   const origin = pan.getWorldPosition(new Vector3()), at = new Vector3();
   let packet = controller.snapshot(), openAtPickup = false, travelM = 0, heldTicks = 0, stoppedTicks = 0;
@@ -877,7 +876,14 @@ for (const obstructed of [false, true]) test(obstructed
     packet = controller.step(1 / 30, idleColdInput);
     cell.afterStep(packet);
     if (b.lots[cargo].holder === id) {
-      if (heldTicks === 0) openAtPickup = contacts.canCollect("freezer", pan);
+      if (heldTicks === 0) {
+        openAtPickup = contacts.canCollect("freezer", pan);
+        // Rolled across the last leg to the oven once the cook has the pan: with it the cook comes down the aisle at
+        // x = 11.7 m and turns east there. Standing there earlier it would stop the cook on the way to the freezer.
+        if (obstructed) {
+          contacts.world.addFixture(rail, [{ shape: { kind: "box", c: [12.9, 9.1, 1.23], half: [.02, .36, .10] } }]);
+        }
+      }
       heldTicks++;
       travelM = Math.max(travelM, origin.distanceTo(pan.getWorldPosition(at)));
       const accepted = contacts.last!.agents.get(id)!;

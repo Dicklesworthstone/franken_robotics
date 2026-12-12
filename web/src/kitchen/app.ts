@@ -31,7 +31,7 @@ import {ServiceContacts} from './meal_contacts';
 import {loadKitchenWorld} from './frankensim_world';
 import {WORLD_ARCHETYPES, WorldFleet, type FixtureTwinAsset} from './world_fleet';
 import {worldRobotModels} from './world_models';
-import {initPhysicsSwitch, updateWorldView, useWorldPhysics, worldContactStats, worldTorqueStats} from './world_view';
+import {initPhysicsSwitch, updateWorldView, useWorldPhysics, worldContactStats, worldOptionsFrom, worldSlipStats, worldTorqueStats} from './world_view';
 import {WorldWorkerFleet} from './world_worker_fleet';
 import {encoderKind, noisySpeed, SpeedOdometry, speedSettings} from './odometry';
 import {parsePatrolSeed, patrolRecord, patrolWorld, type PatrolWorld} from './patrol_world_family';
@@ -510,6 +510,7 @@ function getStats() {
       ...(controller.worldPhysics instanceof WorldFleet ? {pairs: controller.worldPhysics.diagnostics().pairs ?? []} : {}),
       contacts: worldContactStats(controller.worldPhysics, controller.robots.map(r => r.id)),
       torques: worldTorqueStats(controller.worldPhysics, controller.robots.map(r => r.id)),
+      slip: worldSlipStats(controller.worldPhysics, controller.robots.map(r => r.id)),
       fleetFall: controller.worldFall} : null,
     selfContacts: [...(cadFleet?.visuals ?? [])].flatMap(([robot, rig]) =>
       (rig.selfContacts ?? []).map(c => ({
@@ -2184,8 +2185,9 @@ async function start() {
     const fixtures = query.get('worldFixtures') === 'boxes' ? null
       : await fetch('/kitchen/world/fixture_twins.json').then(r => r.ok ? r.json() as Promise<FixtureTwinAsset> : null).catch(() => null);
     if (shuttingDown) return;
-    // `torques=1` reads back the torque each robot joint delivers (getStats().worldPhysics.torques).
-    const worldOptions = {torqueReadback: query.get('torques') === '1'};
+    // `torques=1` reads back the torque each robot joint delivers (getStats().worldPhysics.torques), `slip=1` how far its
+    // feet slip (.slip), and `floorzones=shift` wets the floor at the sink and the dish table.
+    const worldOptions = worldOptionsFrom(query);
     // Stepping on the page makes seeded RGB histories independent of worker completion order.
     if (!member && speedInput.source !== 'odometry' && typeof __KITCHEN_WORLD_WORKER__ === 'string' && query.get('worldThread') !== 'page') {
       controller.useWorldPhysics(new WorldWorkerFleet(__KITCHEN_WORLD_WORKER__, '/kitchen/world/frob_kitchen_world.js', models, fixtures, worldOptions));

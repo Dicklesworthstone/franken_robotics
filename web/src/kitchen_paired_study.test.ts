@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {NEGATIVE_CONTROL_SPEED_MPS, cameraCommand, negativeControlCommand} from './kitchen/weighted_camera';
 import {APPEARANCE_RANGES, appearanceSettings, applySceneAppearance, applyViewAppearance, kelvinTint} from './kitchen/appearance';
+import {KitchenCadFleet} from './kitchen/body_mesh';
 import {CommissaryFleetController, manifestFromKitchenFiles, type FleetPacket} from './kitchen/lie_fleet';
 import {patrolWorld} from './kitchen/patrol_world_family';
 import {uncutFocalWorldRobot} from './kitchen/study_arms';
@@ -174,4 +175,45 @@ test('the controller ignores risk for the negative control only, so it drives at
   expect(control.moved).toBeGreaterThan(cautious.moved * 1.5);
   expect(control.moved).toBeGreaterThanOrEqual(calm.moved - 1e-9);
   expect(travel('negative-control', 0)).toEqual(control);
+});
+
+test('a wet streak the cameras see is laid and fades on the simulated clock, however often the page draws', () => {
+  const packet = new CommissaryFleetController(map, 'patrol', undefined, false, 'fixed-map', patrolWorld(1)).snapshot();
+  const robots = structuredClone(packet.robots), slipping = robots[0]!;
+  slipping.mechanics.contact.slip_ratio = .2;
+  slipping.velocity.speed_mps = .5;
+  // Each streak's length (the instance's third axis), for the slots in use.
+  const lengths = (cad: KitchenCadFleet) => {
+    const mesh = cad.group.children.find((o): o is THREE.InstancedMesh => o instanceof THREE.InstancedMesh && o.count === 96)!;
+    const m = new THREE.Matrix4(), out: number[] = [];
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      const z = new THREE.Vector3().setFromMatrixColumn(m, 2).length();
+      if (z > .01) out.push(+z.toFixed(6)); // The instance matrices are 32-bit.
+    }
+    return out;
+  };
+  /** Pose at t = 1 s, then every 1/32 s to 2 s, with `draws` redraws of each pose. */
+  function run(draws: number) {
+    const cad = new KitchenCadFleet(), at: number[][] = [];
+    for (let k = 32; k <= 64; k++) {
+      // A collision trial at a proposed pose carries no clock: it lays nothing and fades nothing.
+      cad.sync(robots, slipping.id, null, false);
+      for (let d = 0; d < draws; d++) cad.sync(robots, slipping.id, null, false, false, k / 32);
+      at.push(lengths(cad));
+    }
+    return {cad, at};
+  }
+  const once = run(1), often = run(7);
+  expect(once.at[0]).toEqual([1, 1]);
+  expect(often.at).toEqual(once.at);
+  // One simulated second later the standing robot's two streaks have faded by the same 0.27.
+  expect(once.at.at(-1)).toEqual([.73, .73]);
+  // A reset takes the clock back: the old streaks go, and the slip lays new ones at once.
+  once.cad.sync(robots, slipping.id, null, false, false, 0);
+  expect(lengths(once.cad)).toEqual([1, 1]);
+  const dry = structuredClone(robots);
+  dry[0]!.mechanics.contact.slip_ratio = 0;
+  once.cad.sync(dry, slipping.id, null, false, false, 5);
+  expect(lengths(once.cad)).toEqual([]);
 });

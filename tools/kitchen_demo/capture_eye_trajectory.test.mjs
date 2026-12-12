@@ -230,6 +230,34 @@ test('world training accepts only a matching original RGB sample with a complete
   assert.equal(clip.world_safety.frames[15].exposure_tick, clip.input.frames[15].exposure_tick);
   assert.deepEqual(clip.world_safety.frames[0].future[63], [-1.28,.64,0]);
   assert(!('world_safety' in clip.input.frames[0]));
+  assert.match(clip.world_safety.contacts, /outer bumper sample/);
+  assert(!('moving_box_support' in clip.world_safety));
+  const peak = {contact_peak_n: 25, contact_impulse_ns: .1, substep_s: .004, moving_box_support: false};
+  const fixed = {generation: 1, world_physics: {moving_box_support: false, world_sha256: 'a'.repeat(64)}};
+  assert.throws(() => win.add(world(17, peak), {generation: 1, world_physics: {moving_box_support: false}}), /WASM digest/);
+  for (const bad of [{contact_n: -1}, {contact_peak_n: 1}, {contact_peak_n: NaN}, {contact_impulse_ns: -1},
+    {substep_s: 0}, {substep_s: .1}, {moving_box_support: 1}, {moving_box_support: true}]) {
+    assert.throws(() => win.add(world(17, {...peak, ...bad}), fixed), /bumper|moving fixture/);
+  }
+  for (const change of ['module', 'support', 'peak']) {
+    const buffer = new EyeTrajectoryWindows(1, false, true);
+    const next = {generation: 1, world_physics: {...fixed.world_physics}};
+    if (change === 'module') next.world_physics.world_sha256 = 'b'.repeat(64);
+    if (change === 'support') next.world_physics.moving_box_support = true;
+    for (let i = 0; i < 8; ++i) {
+      assert.equal(change === 'peak' ? buffer.add(world(i)) : buffer.add(world(i, peak), fixed), undefined);
+    }
+    const updated = change === 'peak' ? {contact_peak_n: 25} : {...peak, moving_box_support: next.world_physics.moving_box_support};
+    const metadata = change === 'peak' ? undefined : next;
+    for (let i = 8; i < 24; ++i) assert.equal(buffer.add(world(i, updated), metadata), undefined);
+    const result = buffer.add(world(24, updated), metadata);
+    assert.equal(result.input.frames[0].exposure_tick, 32);
+    assert.equal(result.world_safety.moving_box_support, metadata?.world_physics.moving_box_support);
+    if (metadata) assert.match(result.world_safety.geometry, change === 'support' ? /supports the same moving boxes/ : /Legacy native/);
+    assert.match(result.world_safety.contacts, /peak non-self/);
+    assert.equal(result.world_safety.frames[0].contact_peak_n, 25);
+    assert.equal(result.world_safety.frames[0].contact_n, 2);
+  }
   assert.throws(() => win.add({...world(17), sensor_speed_mps: 0}), /world-safety/);
   const stance = {generation:1, speed_source:'odometry', speed_estimator:'stance-foot', speed_noise_std_mps:0,
     patrol_world:{seed:3}, speed_noise_seed:3};

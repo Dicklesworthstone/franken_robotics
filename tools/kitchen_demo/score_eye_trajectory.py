@@ -84,11 +84,21 @@ def load_clip(row):
             "expected 16 matched RGB and world exposures")
     pixels = np.empty((16, 256, 256, 3), dtype=np.uint8)
     physics = source.get("world_physics")
-    if physics is not None or "fixture_geometry" in world or "world_thread" in world:
+    motion_known = "moving_box_support" in world
+    if physics is not None or "fixture_geometry" in world or "world_thread" in world or motion_known:
         require(isinstance(physics, dict) and physics.get("solver") == "frankensim-world" and
                 physics.get("thread") == world.get("world_thread") == "page" and
                 physics.get("fixture_geometry") == world.get("fixture_geometry") in ("cad-twins", "fixture-boxes"),
                 "camera and world physics provenance differ")
+        require(("moving_box_support" in physics) == motion_known, "incomplete moving fixture support")
+        if motion_known:
+            support = world["moving_box_support"]
+            require(isinstance(support, bool) and physics["moving_box_support"] is support,
+                    "inconsistent moving fixture support")
+        if motion_known or "world_sha256" in physics:
+            digest = physics.get("world_sha256")
+            require(isinstance(digest, str) and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest),
+                    "invalid world WASM digest")
     # Historical recordings carry the simulator's accepted speed implicitly.
     speed_source = source.get("speed_source", "ground-truth")
     speed_keys = ("speed_estimator", "speed_noise_std_mps", "speed_noise_seed")
@@ -104,6 +114,9 @@ def load_clip(row):
                 "invalid ground-truth speed provenance")
     readings = []
     require(all(isinstance(label, dict) for label in labels), "expected world readings")
+    peak = "contact_peak_n" in labels[0]
+    sampled = "contact_n" in labels[0]
+    require((not motion_known or peak) and (not peak or sampled), "incomplete bumper readings")
     clock = labels[0].get("world_clock", "fixed")
     require(clock == "rounded-4ms" or "world_clock" not in labels[0], "unsupported world clock")
     previous = None
@@ -116,6 +129,17 @@ def load_clip(row):
                 build > 0 and time >= 0 and native_time >= 0, "mismatched robot, generation, tick, time or world")
         if physics is not None:
             require(label.get("fixture_geometry") == world["fixture_geometry"], "fixture geometry changed")
+        require(("moving_box_support" in label) == motion_known and
+                (not motion_known or label["moving_box_support"] is world["moving_box_support"]),
+                "moving fixture support changed during clip")
+        require(("contact_peak_n" in label) == peak and ("contact_n" in label) == sampled,
+                "bumper sampling changed during clip")
+        if sampled:
+            last = scalar(label["contact_n"])
+            require(last >= 0 and (not peak or scalar(label["contact_peak_n"]) >= last), "invalid bumper force")
+        if motion_known:
+            require(scalar(label.get("contact_impulse_ns")) >= 0 and 0 < scalar(label.get("substep_s")) <= native_step,
+                    "invalid bumper impulse or substep")
         require(("world_clock" not in label if clock == "fixed" else label.get("world_clock") == clock),
                 "world clock changed during clip")
         through = scalar(label["through_s"])
@@ -163,6 +187,11 @@ def load_clip(row):
                     speed_mae_mps=math.fsum(abs(r["error_mps"])/len(readings) for r in readings))
     if speed_source == "odometry":
         identity.update({key: source[key] for key in speed_keys})
+    if physics is not None:
+        identity.update({key: physics[key] for key in ("fixture_geometry", "world_sha256", "moving_box_support")
+                         if key in physics})
+    if sampled:
+        identity["bumper"] = "substep-peak" if peak else "outer-sample"
     member = source.get("patrol_world")
     if member is not None:
         require(isinstance(member, dict) and (member.get("seed") is None or integer(member["seed"]) <= 2**32 - 1) and

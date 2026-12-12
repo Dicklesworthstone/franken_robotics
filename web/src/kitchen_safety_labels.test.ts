@@ -34,7 +34,7 @@ test('one original camera exposure receives its signed 64-point path and observe
   const history = new EyeSafetyHistory<Frame>('g1'), done: [Frame, EyeSafetyLabel][] = [];
   for (let tick = 0; tick <= 204; tick++) {
     const r = record(tick);
-    history.observe(tick, r.capture, 1, 1, r.sample, (frame, label) => done.push([frame, label]));
+    history.observe(tick, r.capture, 1, 1, {...r.sample, moving_box_support: false}, (frame, label) => done.push([frame, label]));
     if (tick === 4) {
       history.expose({...r.frame, x_m: 5});
       history.expose({...r.frame, robot_id: 'optimus'});
@@ -51,6 +51,7 @@ test('one original camera exposure receives its signed 64-point path and observe
   expect(label.exposure_tick).toBe(4);
   expect(label.capture_time_s).toBe(.125);
   expect(label.t).toBeCloseTo(.628, 12);
+  expect(label.moving_box_support).toBe(false);
   expect(label.through_world_s - label.t).toBeCloseTo(6.4, 12);
   expect(label.through_s - label.capture_time_s).toBe(6.25);
   expect(label.reading_dt_s).toBeCloseTo(.032, 12);
@@ -64,7 +65,7 @@ test('one original camera exposure receives its signed 64-point path and observe
 });
 
 test('a dropped outer tick, new body generation, world rebuild or native-clock jump retires waiting RGB', () => {
-  for (const reason of ['gap', 'generation', 'rebuild', 'world time', 'camera time', 'reset']) {
+  for (const reason of ['gap', 'generation', 'rebuild', 'world time', 'camera time', 'reset', 'fixture support']) {
     const history = new EyeSafetyHistory<ReturnType<typeof record>['frame']>('g1');
     let emitted = 0;
     for (let i = 0; i < 215; i++) {
@@ -73,7 +74,8 @@ test('a dropped outer tick, new body generation, world rebuild or native-clock j
       const r = record(i, reason === 'generation' && i >= 16 ? 2 : 1, reason === 'rebuild' && i >= 16 ? 2 : 1);
       if (reason === 'world time' && i >= 16) r.sample.t += .08;
       if (reason === 'camera time' && i >= 16) r.capture += .08;
-      history.observe(i, r.capture, r.generation, r.build, r.sample, () => emitted++);
+      const sample = reason === 'fixture support' ? {...r.sample, moving_box_support: i === 16} : r.sample;
+      history.observe(i, r.capture, r.generation, r.build, sample, () => emitted++);
       if (i === 4) history.expose(r.frame);
     }
     expect(emitted).toBe(0);

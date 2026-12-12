@@ -37,6 +37,49 @@ def model(paths, mode):
 
 
 class EyeTrajectoryTests(unittest.TestCase):
+    def test_native_fixture_and_bumper_provenance_survive_scoring(self):
+        row = recording()
+        old = eye.load_clip(row)
+        self.assertNotIn("moving_box_support", old.identity)
+        self.assertNotIn("bumper", old.identity)
+        world = row["world_safety"]
+        physics = {"solver": "frankensim-world", "thread": "page", "fixture_geometry": "cad-twins",
+                   "world_sha256": "a" * 64, "moving_box_support": False}
+        row["source"]["world_physics"] = physics
+        world.update(world_thread="page", fixture_geometry="cad-twins", moving_box_support=False)
+        for frame in world["frames"]:
+            frame.update(fixture_geometry="cad-twins", moving_box_support=False, contact_n=0.,
+                         contact_peak_n=25., contact_impulse_ns=.1, substep_s=.004)
+        measured = eye.load_clip(row)
+        self.assertIs(measured.identity["moving_box_support"], False)
+        self.assertEqual(measured.identity["world_sha256"], "a" * 64)
+        self.assertEqual(measured.identity["fixture_geometry"], "cad-twins")
+        self.assertEqual(measured.identity["bumper"], "substep-peak")
+        np.testing.assert_array_equal(measured.pixels, old.pixels)
+        np.testing.assert_array_equal(measured.actual_xy, old.actual_xy)
+        self.assertEqual(measured.speed, old.speed)
+        missing = copy.deepcopy(row)
+        del missing["source"]["world_physics"]["world_sha256"]
+        with self.assertRaisesRegex(ValueError, "world WASM digest"):
+            eye.load_clip(missing)
+        for field, value in [("world_sha256", "wrong"), ("moving_box_support", True), ("moving_box_support", 0)]:
+            with self.subTest(field=field, value=value):
+                bad = copy.deepcopy(row)
+                bad["source"]["world_physics"][field] = value
+                with self.assertRaises(ValueError):
+                    eye.load_clip(bad)
+        for field, value in [("moving_box_support", True), ("moving_box_support", 0), ("contact_n", 26.),
+                             ("contact_peak_n", None), ("substep_s", -.1), ("contact_impulse_ns", -1.)]:
+            with self.subTest(field=field, value=value):
+                bad = copy.deepcopy(row)
+                target = bad["world_safety"]["frames"][7]
+                if value is None:
+                    del target[field]
+                else:
+                    target[field] = value
+                with self.assertRaises(ValueError):
+                    eye.load_clip(bad)
+
     def test_hindsight_cannot_select_the_forecast_and_lateral_drift_is_scored(self):
         _, speed, truth, twist, identity, motion = eye.load_clip(recording())
         self.assertEqual(motion["motion_stratum"], "lateral")

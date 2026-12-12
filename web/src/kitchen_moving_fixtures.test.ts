@@ -254,6 +254,7 @@ test("the G1 camera and mechanical tick see the same fitted rack during insertio
         if (i === 0 || i === 15) fleet.toggleHazard("speedrack_aisle", i === 0);
         const packet = step(), robot = packet.robots[0]!;
         const sample = eyeWorldSample(packet, world, id, fleet.map, [], new Map(), fleet.fixtureStepS)!;
+        expect(sample.moving_box_support).toBe(typeof bindings.KitchenWorld.prototype.set_moving_boxes === "function");
         expect(sample.nearest).toBe("hazard-speedrack-aisle");
         const gap = patrolWorldClearance(packet, robot, fleet.map);
         expect(gap).toBeCloseTo(sample.clearance_m, 10);

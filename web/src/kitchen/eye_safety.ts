@@ -11,9 +11,9 @@ interface Exposure {
   robot_id: string; generation: number; exposure_tick: number; capture_time_s: number;
   x_m: number; y_m: number; yaw_rad: number;
 }
-type Clock = {world_clock?: typeof WORLD_CLOCK};
-type EyeSample = SafetySample & Clock;
-export type EyeSafetyLabel = SafetyLabel & Clock & {
+type WorldSource = {world_clock?: typeof WORLD_CLOCK; moving_box_support?: boolean};
+type EyeSample = SafetySample & WorldSource;
+export type EyeSafetyLabel = SafetyLabel & WorldSource & {
   robot_id: string; generation: number; exposure_tick: number; world_build: number;
   capture_time_s: number; through_tick: number; through_s: number; through_world_s: number; reading_dt_s: number;
 };
@@ -49,6 +49,7 @@ export class EyeSafetyHistory<F extends Exposure> {
     if (last && (generation !== last.generation || build !== last.build || tick !== last.tick + 1 ||
         Math.abs(cameraS - last.cameraS - OPTICAL_STEP_S) > 1e-9 ||
         last.sample.world_clock !== sample.world_clock ||
+        last.sample.moving_box_support !== sample.moving_box_support ||
         (sample.world_clock === WORLD_CLOCK
           ? Math.abs(worldDt! - worldElapsed(last.cameraS, cameraS)) > 1e-9
           : Math.abs(worldDt! - OPTICAL_STEP_S) > WORLD_SUBSTEP_S / 2 + 1e-9 ||
@@ -133,5 +134,5 @@ export function eyeWorldSample(packet: FleetPacket, world: WorldFleet, selected:
   const boxes = roomBoxes(packet, room, spec.height_m);
   const sample = sampleFromWorld(worldS, selected, readings, id => radii.get(id)!, boxes, discs);
   return {...includeMovingFixtures(sample, spec.collision_radius_m, spec.height_m, packet.moving_fixtures, stepS),
-    world_clock: WORLD_CLOCK};
+    world_clock: WORLD_CLOCK, moving_box_support: world.movingBoxSupport};
 }

@@ -39,6 +39,17 @@ function sampledSafety(frame) {
   return { shield_active, clearance_m, bumper_force_n, applied_frame_seq };
 }
 
+// Older sites expose just the last solver sample. Never mix it with substep peaks in one input window.
+function checkBumper(s) {
+  const hasPeak = 'contact_peak_n' in s;
+  if (s.contact_n < 0 || (hasPeak && (!Number.isFinite(s.contact_peak_n) || s.contact_peak_n < s.contact_n)) ||
+      ('moving_box_support' in s && (typeof s.moving_box_support !== 'boolean' || !hasPeak ||
+        !Number.isFinite(s.contact_impulse_ns) || s.contact_impulse_ns < 0 ||
+        !Number.isFinite(s.substep_s) || s.substep_s <= 0 || s.substep_s > s.reading_dt_s))) {
+    throw new Error('Invalid world-safety bumper or moving fixture metadata');
+  }
+}
+
 function futureTrajectory(origin, frames) {
   const cos = Math.cos(origin.yaw_rad), sin = Math.sin(origin.yaw_rad);
   let previous = origin.yaw_rad, turn = 0;
@@ -130,6 +141,15 @@ export class EyeTrajectoryWindows {
           !Array.isArray(s.future) || s.future.length !== 64 || !s.future.every(p => finiteVector(p, 3))) {
         throw new Error('--world-safety requires a supported synchronous world robot and a complete matching 6.4-second safety horizon');
       }
+      checkBumper(s);
+      if (source?.world_physics?.moving_box_support !== s.moving_box_support) {
+        throw new Error('World source and exposure disagree about moving fixture support');
+      }
+      const digest = source?.world_physics?.world_sha256;
+      if (('moving_box_support' in s || digest !== undefined) &&
+          (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest))) {
+        throw new Error('Missing or invalid world WASM digest');
+      }
     }
     if (source && source.generation !== f.generation) throw new Error('Camera source generation differs from its exposure');
     let stream = this.cameras.get(f.robot_id);
@@ -151,6 +171,8 @@ export class EyeTrajectoryWindows {
     if (this.worldSafety) {
       const now = f.world_safety, last = stream.world;
       if (!last || now.world_build !== last.world_build || now.fixture_geometry !== last.fixture_geometry ||
+          now.moving_box_support !== last.moving_box_support || ('contact_peak_n' in now) !== ('contact_peak_n' in last) ||
+          !isDeepStrictEqual(source?.world_physics, old?.world_physics) ||
           !consecutiveWorldClock(last, now)) stream.frames = [];
       stream.world = now;
     }
@@ -176,8 +198,15 @@ export class EyeTrajectoryWindows {
         frame: 'forward-left-yaw at each input exposure',
         horizon_s: 6.4, trajectory_dt_s: .1, camera_tick_dt_s: 1 / 32,
         clock: 'Path, contacts and t use native world seconds. capture_time_s and through_s use the kitchen camera clock.',
-        geometry: 'Robot and enclosing staff discs against active fixture bounding boxes and room boundaries, projected onto the floor.',
-        contacts: 'Largest non-floor bumper force at each outer mechanics reading. Internal solver-substep impulses between readings are unobserved.',
+        ...('moving_box_support' in origin.world_safety && {moving_box_support: origin.world_safety.moving_box_support}),
+        geometry: 'Robot and staff discs against fixture boxes and room boundaries in plan view.' +
+          (!('moving_box_support' in origin.world_safety) ? '' :
+            ' Patrol clearance and TTC use accepted rack and door motion. ' + (origin.world_safety.moving_box_support
+              ? 'The native solver supports the same moving boxes.'
+              : 'Legacy native contacts use the rack destination or swept door box.')),
+        contacts: 'contact_peak_n' in origin.world_safety
+          ? 'Collision labels use the peak non-self pair force across the tick’s substeps. contact_n is the final substep.'
+          : 'Only the outer bumper sample is available. Intervening contacts are unobserved.',
         frames: sequence.slice(0, clipLength).map(row => row.world_safety),
       }}),
       input: {
@@ -361,11 +390,26 @@ async function main() {
       rejectDone = no;
     });
     done.catch(() => {}); // A startup error can reach the callback before navigation returns.
-    await page.exposeFunction('recordKitchenExposure', (sample, source) => {
+    // Hash the response this page loaded. A second fetch could observe a newer deployment.
+    const worlds = [];
+    if (values['world-safety']) page.on('response', response => {
+      if (new URL(response.url()).pathname === '/kitchen/world/frob_kitchen_world_bg.wasm' && response.ok()) {
+        worlds.push(response.body().then(bytes => createHash('sha256').update(bytes).digest('hex')).catch(rejectDone));
+      }
+    });
+    await page.exposeFunction('recordKitchenExposure', async (sample, source) => {
       if (!accepting || written >= count || values['robot-id'] && sample.robot_id !== values['robot-id']) return;
       try {
         if ((source?.speed_source ?? 'ground-truth') !== speedSource || (source?.speed_noise_std_mps ?? 0) !== Number(noise)) {
           throw Error('Requested speed source or noise did not reach the recorded camera');
+        }
+        if (values['world-safety'] && sample.world_safety) {
+          if (worlds.length !== 1) throw Error('Expected one loaded kitchen world WASM response');
+          const world_sha256 = await worlds[0];
+          if (!world_sha256 || !accepting || written >= count) return;
+          const {fixture_geometry, moving_box_support} = sample.world_safety;
+          source = {...source, world_physics: {solver: 'frankensim-world', thread: 'page', fixture_geometry, world_sha256,
+            ...(moving_box_support !== undefined && {moving_box_support})}};
         }
         const record = windows.add(sample, source);
         if (!record) return;
@@ -403,9 +447,7 @@ async function main() {
             timing: 'delivery',
           };
         } else source = {...source, timing: 'exposure'};
-        void window.recordKitchenExposure(sample, sample.world_safety ? {...source, world_physics: {
-          solver: 'frankensim-world', thread: 'page', fixture_geometry: sample.world_safety.fixture_geometry,
-        }} : source);
+        void window.recordKitchenExposure(sample, source);
       };
       window.__KITCHEN_RGB_EXPOSURE__.calibrated = calibrated;
       window.__KITCHEN_RGB_EXPOSURE__.worldSafetyRobot = worldSafetyRobot;

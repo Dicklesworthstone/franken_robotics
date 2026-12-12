@@ -145,7 +145,8 @@ class SeededFamilyTests(unittest.TestCase):
         rows = [dict(scored("optimus-01", 64, 1.1, .7), patrol_seed=3, patrol_family_sha256="a" * 64),
                 dict(scored("optimus-01", 64, .5, .7), patrol_seed=5, patrol_family_sha256="a" * 64)]
         excluded = [dict(arm="observe", robot_id="g1-01", seed=3, stem="observe.g1-01.s3", reason="Excluded patrol seed 3")]
-        report = batch.build_report(p, "f" * 64, "observe", rows, excluded)
+        other_plan = dict(arm="observe", robot_id="g1-01", seed=4, stem="observe.g1-01.s4", reason="Excluded patrol seed 4")
+        report = batch.build_report(p, "f" * 64, "observe", rows, excluded + [other_plan])
         self.assertEqual((report["windows"], report["planned_kitchens"], report["planned_windows"]), (2, 4, 8))
         self.assertEqual(report["excluded_kitchens"], excluded)
         self.assertEqual(report["patrol_family_sha256"], "a" * 64)

@@ -188,7 +188,8 @@ def build_report(plan, digest, arm_name, rows, exclusions=()):
     families = {r.get("patrol_family_sha256") for r in rows if r.get("patrol_seed") is not None}
     require(len(families) <= 1, "scored windows come from two patrol family definitions")
     spec, summary = arm(plan, arm_name), eye.summarize(rows)
-    excluded = [e for e in exclusions if e["arm"] == arm_name]
+    # The exclusion log is shared by plans that reuse a run directory: report this plan's kitchens only.
+    excluded = [e for e in exclusions if e["arm"] == arm_name and e["seed"] in (seeds or [None])]
     kitchens = len(planned) * len(seeds or [None])
     per_robot = {robot: eye.summarize([r for r in rows if r["robot_id"] == robot]) for robot in planned
                  if any(r["robot_id"] == robot for r in rows)}

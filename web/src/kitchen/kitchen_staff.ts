@@ -38,6 +38,9 @@
  *  9. Prep gestures beyond fs-mbd's chop. Each gesture names the socket it controls (pinch_grip_R for a grasp,
  *     stir, ladle or wash; grip_R for the default chop) and the arm solve places that socket, not the palm, on its
  *     target, with the wrist angle the gesture asks for.
+ * 10. The balance shift and the torso hinge answer only a centre of mass ahead of or behind the feet. They move it
+ *     fore and aft only. On a turning step it can leave the feet sideways instead, and upstream's fallback then
+ *     slides the pelvis up to 0.12 m towards the feet's midpoint: forward, into a pan held in both hands.
  * Bone lengths are the GLB's; every reported joint angle, foot skate, gaze error and blade clearance is measured
  * from the posed bones, not copied from the commanded value.
  *
@@ -814,6 +817,14 @@ export function cookProjectedComLocalY(
   return (bodyMoment + loadM * loadY) / totalM;
 }
 
+/** Whether the projected centre of mass lies between the rear heel and the front toe along the cook's facing,
+ * whatever its sideways position: the part of the support test a pelvis shift or a torso hinge can change. */
+export function inForwardSupport(com: [number, number], left: Vec3, right: Vec3, yaw: number, p: Pick<Profile, 'shoeLength'>) {
+  const along = (x: number, y: number) => x * Math.cos(yaw) + y * Math.sin(yaw);
+  const l = along(left[0], left[1]), r = along(right[0], right[1]), c = along(com[0], com[1]);
+  return c >= Math.min(l, r) - 0.32 * p.shoeLength - 1e-4 && c <= Math.max(l, r) + 0.78 * p.shoeLength + 1e-4;
+}
+
 /** fs-mbd `point_in_bipedal_support_polygon`. */
 export function inSupportPolygon(com: [number, number], left: Vec3, right: Vec3, yaw: number, p: Pick<Profile, 'shoeLength' | 'shoeWidth'>) {
   const fwd: [number, number] = [Math.cos(yaw), Math.sin(yaw)];
@@ -1522,11 +1533,11 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   };
   const lf = g.left.pos;
   const rf = g.right.pos;
-  for (let k = 0; k < 8 && !inSupportPolygon(comXY(tfDeg, shiftY), lf, rf, root.yaw, p); k++) {
+  for (let k = 0; k < 8 && !inForwardSupport(comXY(tfDeg, shiftY), lf, rf, root.yaw, p); k++) {
     shiftY = Math.max(shiftY - 0.022, -0.14 * p.scale);
     tfDeg *= 0.82;
   }
-  if (!inSupportPolygon(comXY(tfDeg, shiftY), lf, rf, root.yaw, p)) {
+  if (!inForwardSupport(comXY(tfDeg, shiftY), lf, rf, root.yaw, p)) {
     const mid = worldToCookLocal(root, [0.5 * (lf[0] + rf[0]), 0.5 * (lf[1] + rf[1]), 0]);
     shiftY = clamp(mid[1], -0.12 * p.scale, 0.12 * p.scale);
     tfDeg = clamp(tfDeg, -10, 18);

@@ -1147,6 +1147,43 @@ describe('cook segment mass moments and bipedal support balance (FD-KITCHEN-COM)
     });
   }
 
+  test('a turn that leaves the feet sideways does not push the hips forward into a pan held in both hands (soup-pass stall)', () => {
+    // The soup hotel's walk from the pasta station to the pass, with the grip points and the turn at (11.73, 9.46)
+    // recorded from stalled planar shifts (cooks only, 1/32 s steps). On some gait phases the first step after the
+    // turn puts both feet to one side of the centre of mass. The fore-aft fallback then slid the pelvis up to 0.08 m
+    // forward, the lower torso met the pan, and every later step was refused until the shift stalled.
+    const at = {x: 14.096, y: 7.18, yaw: 0};
+    const point = ([x, y, z]: Vec3) => ({x, y, z});
+    let sideways = 0;
+    const hz = 32, dt = 1 / hz;
+    for (const preset of STAFF_PRESETS) for (const k of [3, 4, 5]) {
+      const crew = new KitchenStaffCrew(manifest);
+      const left = cookLocalToWorld(at, [-0.124, 0.547, 1.052]), right = cookLocalToWorld(at, [0.125, 0.357, 1.052]);
+      const pan = (root: {x: number; y: number; yaw: number}) =>
+        ({id: 'soup-pan', mass_kg: 9.5, size_m: [0.33, 0.53, 0.15] as Vec3, center_m: cookLocalToWorld(root, [0, 0.452, 0.99])});
+      const cook = {staff_id: 'line', preset} as const;
+      const reach = {activity: 'prep', gesture: 'touch', work_point: point(right), left_work_point: point(left)} as const;
+      crew.dispatch({...cook, ...reach, seq: 1, at, goal: at, load: pan(at)});
+      for (let i = 0; i < 2 * hz; i++) crew.step(dt);
+      // Back out of the range, ending at three places 50 mm apart so the turn meets three gait phases.
+      crew.dispatch({...cook, seq: 2, goal: {x: 13.32 + 0.05 * k, y: 7.18, yaw: 0}, walk_facing_rad: 0, activity: 'carry', carry_hand: 'both',
+        keep_grip: true, load: pan(crew.frames()[0]!.root)});
+      for (let i = 0; i < 3 * hz; i++) crew.step(dt);
+      crew.dispatch({...cook, ...reach, seq: 3, goal: {x: 5.299, y: 13.113, yaw: Math.PI / 2}, preserve_work_grip: true,
+        via: [{x: 13.32, y: 7.25}, {x: 11.73, y: 9.46}, {x: 11.7, y: 11.3}, {x: 9.9, y: 12.9}], load: pan(crew.frames()[0]!.root)});
+      let ahead = -Infinity;
+      for (let i = 0; i < 11 * hz; i++) {
+        const f = crew.step(dt)[0]!;
+        const torso = f.volumes.find(v => v.capsule_id === 'torso_lower')!;
+        ahead = Math.max(ahead, worldToCookLocal(f.root, torso.p0)[1], worldToCookLocal(f.root, torso.p1)[1]);
+        if (!f.audit.com_inside_support) sideways++;
+      }
+      expect(ahead).toBeLessThan(0.005);
+    }
+    // The route does produce the sideways miss, and the audit still reports it.
+    expect(sideways).toBeGreaterThan(0);
+  }, 30_000);
+
   test('upright and forward reaches keep P05/P50/P95 vessel clearance, while an impossible forward load stays visibly out of support', () => {
     const dt = 1 / 30;
     const at = {x: 2, y: 2, yaw: 0};

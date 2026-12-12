@@ -198,8 +198,6 @@ export class ServiceContacts {
   private placed = new Map<string, PlacedProp>();
   private restingCache = new Map<string, { pose: RigidPose; variant?: string; rev: number; ok: boolean }>();
   private nextGrips = new Map<string, LinkMotion & {rigidLink?: string}>();
-  /** Robots standing in FrankenSim's world this step (`joints.physics`): their bodies move as the world moves them. */
-  private worldCarriers = new Set<string>();
   /** Which hand solids may hold which handle solids, and how deep; an audit of every hand-prop overlap. */
   readonly grasp: GraspContacts;
   private foodPair: FoodCutContact | null = null;
@@ -555,13 +553,10 @@ export class ServiceContacts {
         ? interpolatePose({from: placed.pose, to: p.motion.to}, fraction)
         : p.motion?.to;
       const commanded = driven ?? supportedMotion?.(p.id, p.holder, grip, fraction)?.to;
-      // A robot in FrankenSim's world holds its load in its hand (the world carries it there, as its payload), and its
-      // body goes where the world takes it, not only as far as the scene accepted: so the load starts each step where
-      // that hand holds it. Left where an earlier, shortened step stopped it on its swept chord, the stock base lay up to
-      // 33 cm off the arm-dog's trotting wrist; each step then swept it back through the wrist, every step was refused,
-      // and the arm-dog stood with it for the rest of the shift.
-      if (!commanded && this.worldCarriers.has(p.holder)) placed.pose = composePose(grip.from, placed.offset);
-      const motion = { from: placed.pose, to: commanded ?? composePose(grip.to, placed.offset) };
+      // The wrist may have moved in the native solver since the last scene
+      // sweep. Include that displacement in the load's sweep, even on refits.
+      const frozen = fraction === 0 && cad.visuals.has(p.holder);
+      const motion = { from: placed.pose, to: frozen ? placed.pose : commanded ?? composePose(grip.to, placed.offset) };
       if (!commanded && placed.knob && hand) {
         // The cook keeps the food level while the wrist rotates around the round knob.
         // Its measured centre must travel with the pads throughout the swept step.
@@ -613,11 +608,22 @@ export class ServiceContacts {
       priorWork?: ReadonlyMap<string, WorkGripSnapshot | undefined>;
     },
   ) {
-    this.worldCarriers = new Set(from.robots.filter((r) => r.joints.physics === "frankensim-world").map((r) => r.id));
     // A forced update of an unchanged tree recomputes the same bits. When the pose has already brought the whole
     // CAD group up to date, its links are read as they stand.
     const fromCurrent = pose(from, false) === true;
     const previous = this.robots(cad, from, intent, fromCurrent);
+    // A held vessel and its carrier must start on the same clock. A world
+    // step can translate and rotate the wrist *after* the scene clipped it.
+    // Reuse the accepted link poses for every retry, so the fingers and the
+    // steel cross that correction together and a rejected step moves neither.
+    for (const robot of from.robots) {
+      const body = previous.get(robot.id);
+      if (!body || robot.joints.physics !== "frankensim-world" || !this.world.hasCarriedVessel(robot.id)) continue;
+      const accepted = this.world.committedPose(robot.id);
+      if (!accepted) continue;
+      body.root = accepted.root;
+      body.links = accepted.links;
+    }
     const beforeWork = refit?.priorWork ?? new Map(from.robots.map(r => [r.id, cad.saveWorkGrip(r.id)]));
     const toCurrent = pose(to, true) === true;
     const next = this.robots(cad, to, intent, toCurrent);

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, BoxGeometry, Group, Mesh, Quaternion, Raycaster, Scene, Vector3 } from "three";
+import { Box3, BoxGeometry, Group, Mesh, type Object3D, Quaternion, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController, manifestFromKitchenFiles } from "./kitchen/lie_fleet";
@@ -10,7 +10,7 @@ import { stockpotOpening } from "./kitchen/meal_pot_filler";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
-import { kitchenLocalPoseFromThreeMatrix, planarPose, solidGap, vesselAgentDef, type RigidPose } from "./kitchen/spatial_contacts";
+import { composePose, invertPose, kitchenLocalPoseFromThreeMatrix, planarPose, solidGap, vesselAgentDef, type RigidPose } from "./kitchen/spatial_contacts";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
 
 test("the bean carrier keeps its full wrist rotation when the working fingers hold still", () => {
@@ -39,6 +39,61 @@ test("the bean carrier keeps its full wrist rotation when the working fingers ho
   for (const frame of [grip.from, grip.to]) {
     expect(frame.p).toEqual([position.x, -position.z, position.y]);
     expect(new Quaternion(...frame.q).angleTo(kitchenOrientation)).toBeLessThan(1e-7);
+  }
+});
+
+test("a native stance change sweeps the loaded wrist from the last committed tray to the rinse lever", async () => {
+  // Measured on either side of the 30 Hz stance update between ticks 4566 and 4567.
+  const prior: RigidPose = {
+    p: [2.277675575898793, 18.782712688070003, .9890701104047995],
+    q: [.003221292024883832, .0023375088722080166, .6591678431190082, .7519853149681831],
+  };
+  const measured: RigidPose = {
+    p: [2.285190078733119, 18.78819630541236, .9886008459580341],
+    q: [.003090915231929115, .002302879865925617, .6543899102676044, .7561474646702909],
+  };
+  const paddle = planarPose(2.387, 18.907, Math.PI / 2, 1.059);
+  const asset = (s: string) => Bun.file(new URL("../static/kitchen/" + s, import.meta.url));
+  const spec = await asset("assets/commissary_catering_3200.scene3d.v1.json").json();
+  const props = await MealProps.load(mealStations(spec.fixtures), async id =>
+    (await new GLTFLoader().parseAsync(await asset("meal/" + id + ".glb").arrayBuffer(), "")).scene);
+  function place(obj: Object3D, {p, q}: RigidPose) {
+    obj.position.set(p[0], p[2], -p[1]);
+    obj.quaternion.set(q[0], q[2], -q[1], q[3]);
+    obj.updateMatrixWorld(true);
+  }
+  for (const archetype of ["optimus", "quad-arm"] as const) {
+    const ctrl = new CommissaryFleetController(), id = ctrl.robots[0]!.id;
+    ctrl.setRobotArchetype(id, archetype);
+    const packet = ctrl.snapshot();
+    packet.robots = packet.robots.filter(r => r.id === id);
+    packet.robots[0]!.joints.physics = "frankensim-world";
+    const cad = new KitchenCadFleet(), contacts = new ServiceContacts(new Group());
+    const tray = props.cargo.get("produce")!.clone(true), lever = props.rinse.trigger.clone(true);
+    place(tray, prior);
+    place(lever, paddle);
+    const shapes = visibleSolids(tray), paddleShapes = visibleSolids(lever);
+    const gap = (p: RigidPose) => solidGap(shapes[6]!, p, paddleShapes[1]!, paddle).gap;
+    expect(gap(prior)).toBeCloseTo(.000596809, 8);
+    expect(gap(measured)).toBeCloseTo(-.000751033, 8);
+    const tick = (blocked: boolean) => {
+      const held: PhysicalProp[] = [{id: "produce", mesh: tray, holder: id}];
+      if (blocked) held.push({id: "rinse-sprayer", mesh: lever, holder: null});
+      return contacts.resolve(cad, packet, packet, [], () => cad.sync(packet.robots, id, null, false),
+        held, new Map([[id, "produce"]]), 1 / 30, []).get(id)!;
+    };
+    const accepted = () => contacts.world.committedPose("produce")!.root;
+    expect(tick(true)).toBe(1);
+    expect(gap(accepted())).toBeCloseTo(gap(prior), 8);
+    place(cad.group, composePose(measured, invertPose(prior)));
+    for (let i = 0; i < 2; i++) {
+      const start = accepted();
+      expect(tick(true)).toBeLessThan(1);
+      expect(gap(contacts.cargoMotion("produce")!.from)).toBeCloseTo(gap(start), 8);
+      expect(gap(accepted())).toBeGreaterThanOrEqual(-1e-9);
+    }
+    expect(tick(false)).toBe(1);
+    expect(gap(accepted())).toBeCloseTo(gap(measured), 8);
   }
 });
 

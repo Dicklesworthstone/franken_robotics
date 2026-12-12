@@ -4,6 +4,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { eyeWorldSample, patrolWorldClearance } from "./kitchen/eye_safety";
+import { readBumper, type KitchenWorldHandle } from "./kitchen/frankensim_world";
 import { CommissaryFleetController, manifestFromKitchenFiles, type FleetPacket } from "./kitchen/lie_fleet";
 import { type MovingFixtures, ServiceContacts } from "./kitchen/meal_contacts";
 import { type FixtureMotion, includeMovingFixtures, movingBoxRows, movingClearance, physicalFixtures } from "./kitchen/moving_fixtures";
@@ -21,6 +22,10 @@ const { createKitchenMovers }: { createKitchenMovers: (model: Group, manifest: u
   await import(new URL("../static/kitchen/kitchen_scene.mjs", import.meta.url).href);
 const { installEquipmentContacts } = await import(new URL("../static/kitchen/equipment.mjs", import.meta.url).href);
 const hardware = await Bun.file(new URL("../static/kitchen/fixtures/equipment_contacts.glb", import.meta.url)).arrayBuffer();
+const pkg = new URL("../static/kitchen/world/", import.meta.url);
+const bindings = await import(new URL("frob_kitchen_world.js", pkg).href);
+bindings.initSync({module: new WebAssembly.Module(await Bun.file(new URL("frob_kitchen_world_bg.wasm", pkg)).arrayBuffer())});
+
 const groups = ["hazard-speedrack-aisle", "hazard-walkin-door", "hazard-combi-door"];
 function probe(x: number, y: number, vx = 0): SafetySample {
   return { t: 0, x, y, vx, vy: 0, yaw: 0, wz: 0, clearance_m: Infinity, nearest: null,
@@ -40,7 +45,44 @@ function touch(m: FixtureMotion, dt: number, fraction: number) {
   const omega = (m.from[3] - m.to[3]) / dt;
   const normalSpeed = rack ? (m.from[0] - m.to[0]) / dt : x * omega;
   const surfaceSpeed = Math.hypot(normalSpeed, (y + .01) * omega);
-  return { x: at(0) + c*x - s*y, y: at(1) + s*x + c*y, z: at(2) + z, surfaceSpeed };
+  return { x: at(0) + c*x - s*y, y: at(1) + s*x + c*y, z: at(2) + z, surfaceSpeed, normalSpeed };
+}
+
+// Match the native moving-fixture experiment with the fitted kitchen's entire assembly. A free 2 kg
+// sphere, no gravity or friction, acquires the face's normal speed. A future swept box would hit early.
+function checkImpact(m: FixtureMotion, dt: number) {
+  const sphere = `<robot name="probe"><link name="ball">
+    <inertial><mass value="2"/><inertia ixx=".00008" iyy=".00008" izz=".00008" ixy="0" ixz="0" iyz="0"/></inertial>
+    <collision><geometry><sphere radius=".01"/></geometry></collision>
+  </link></robot>`;
+  const h = .001;
+  for (const phase of [1.61, .61]) {
+    const p = touch(m, dt, phase);
+    const w: KitchenWorldHandle = new bindings.KitchenWorld(h, 0, 0, 0);
+    try {
+      w.add_robot_urdf("probe", sphere, "", new Uint32Array(), new Float64Array(), p.x, p.y, p.z, 1, 0, 0, 0, 0);
+      if (!w.set_moving_boxes) throw Error("Installed world lacks KitchenWorld.set_moving_boxes");
+      w.set_moving_boxes(movingBoxRows([m]), dt, 0);
+      let first = Infinity, impulse = 0;
+      for (let j = 0; j < Math.round(dt/h); ++j) {
+        w.step(h);
+        const b = readBumper(w, "probe");
+        if (b.peakN > 1e-4) first = Math.min(first, j*h);
+        impulse += b.impulseNs;
+      }
+      expect(w.time()).toBeCloseTo(dt, 10);
+      if (phase > 1) {
+        expect(impulse).toBe(0);
+        w.step(2*dt);
+        expect(readBumper(w, "probe").impulseNs).toBe(0);
+      } else {
+        expect(Math.abs(first - phase*dt)).toBeLessThanOrEqual(h + 1e-9);
+        expect(Math.abs(impulse / (2*p.normalSpeed) - 1)).toBeLessThan(.03);
+        expect(Math.abs(Math.hypot(...w.body_v("probe").slice(0,3)) / p.normalSpeed - 1)).toBeLessThan(.03);
+      }
+      expect(w.narrowphase_error_count()).toBe(0);
+    } finally { w.free(); }
+  }
 }
 
 // Decode the actual native rows in Three's axes. Compare to every drawn vertex independently
@@ -119,6 +161,7 @@ for (const fitted of [false,true]) for (const hz of [30, 32]) for (const blocked
           // Project a stationary probe 0.61 ticks beyond this accepted pose. A clipped
           // stroke ends here, so even a near miss must have no future intersection.
           const dt = worldElapsed((15+i)/hz, (16+i)/hz);
+          checkImpact(m, dt);
           const p = touch(m, dt, 1.61);
           const sample = includeMovingFixtures(probe(p.x, p.y), .01, p.z + .01, [m], dt);
           expect(sample.clearance_m).toBeGreaterThan(0);
@@ -181,7 +224,7 @@ for (const fitted of [false,true]) for (const hz of [30, 32]) for (const blocked
     expect(movers.rack.visible).toBe(false);
     expect(packet.moving_fixtures!.some(m => m.id === groups[0])).toBe(false);
     expect(packet.moving_fixtures!.every(m => m.to[3] > m.from[3])).toBe(true);
-    console.log({ hz, fitted, blocked, worst_mm: worst*1000 });
+    console.log({ hz, fitted, blocked, worst_mm: worst*1000, native_impacts: probed.size });
   }, 60000);
 }
 
@@ -227,9 +270,6 @@ test("the native drive leaves the future aisle clear until the real rolling rack
 }, 30000);
 
 test("the G1 camera and mechanical tick see the same fitted rack during insertion and withdrawal", async () => {
-  const pkg = new URL("../static/kitchen/world/", import.meta.url);
-  const bindings = await import(new URL("frob_kitchen_world.js", pkg).href);
-  bindings.initSync({module: new WebAssembly.Module(await Bun.file(new URL("frob_kitchen_world_bg.wasm", pkg)).arrayBuffer())});
   await initKitchenWasm();
   for (const hz of [30,32]) {
     const room = (await new GLTFLoader().parseAsync(await file("glb").arrayBuffer(), "")).scene;
@@ -250,11 +290,15 @@ test("the G1 camera and mechanical tick see the same fitted rack during insertio
       source:"neutral", frame_seq:0, latency_ms:0});
     try {
       for (let i = 0; i < 16; ++i) step();
+      const start = world.timeS, builds = world.builds;
+      if (start === null) throw Error("G1 has no native clock after 16 ticks");
       for (let i = 0; i < 24; ++i) {
         if (i === 0 || i === 15) fleet.toggleHazard("speedrack_aisle", i === 0);
         const packet = step(), robot = packet.robots[0]!;
         const sample = eyeWorldSample(packet, world, id, fleet.map, [], new Map(), fleet.fixtureStepS)!;
-        expect(sample.moving_box_support).toBe(typeof bindings.KitchenWorld.prototype.set_moving_boxes === "function");
+        expect(sample.moving_box_support).toBe(true);
+        expect(world.builds).toBe(builds);
+        expect(sample.t - start).toBeCloseTo(worldElapsed(16/hz, (17+i)/hz), 9);
         expect(sample.nearest).toBe("hazard-speedrack-aisle");
         const gap = patrolWorldClearance(packet, robot, fleet.map);
         expect(gap).toBeCloseTo(sample.clearance_m, 10);

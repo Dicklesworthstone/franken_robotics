@@ -3166,25 +3166,35 @@ export class MealWorkcell {
       if (!a && !releasing &&
           ((!atWork && this.traffic?.current(r.id)?.facing !== undefined) ||
             this.traffic?.waitingForSeparation(r.id))) continue;
-      // Hold the accepted joint configuration while backing away with the pan.
-      // Resolving the same grip again can rotate the vessel into the faucet.
-      if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) continue;
+      // The pelvis drops as the first walking step bends the knees. Raise the
+      // load with opposing shoulder and elbow motion while it is still over
+      // its support. Keep the grip closed instead of reaching for a new point.
+      if (withdraw && !withdraw.cleared && withdraw.index === withdraw.steps.length && carry) {
+        if (r.joints.world_root && withdraw.loadUpInWrist && cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+          const height = withdraw.steps[withdraw.index - 1]!.y;
+          const target = this.at.clone();
+          target.y += Math.min(.24 * this.stepSeconds, Math.max(0, height - target.y));
+          cad.setWorkTarget(r.id, target, .024, this.stepSeconds, undefined,
+            { attitude: withdraw.liftAttitude, precision: "carry" });
+        }
+        continue;
+      }
       // Keep the settled pinch through the final chassis turn. Reaching for the pass
       // while still sideways can fold the loaded shoulder into the waist housing.
       if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
           (a.id === "pasta-pass" || (a.id === "produce" || a.id === "lemon-wash") && withdraw.source === "cooler" ||
             a.id === "board" && withdraw.source === "sink" ||
             a.id === "lemon-dressing" && withdraw.source === "sink" && separation >= 0.70) && !this.options.controller.isTaskDocked(r.id)) {
-        // The walking pelvis is lower than it was at pickup. Clear the
-        // drainboard before the leading edge reaches it, without stretching
-        // the loaded shoulder forward during the final turn.
+        // Bring the tray into the space above the drainboard and below
+        // the spray head before the leading rim reaches the sink. The
+        // first step off the shelf can leave the wrist high as well as low.
         if (withdraw.loadUpInWrist) {
-          const seat = a.id === "produce" && a.station === "sink" && r.joints.world_root && separation < .55
+          const seat = a.id === "produce" && a.station === "sink" && r.joints.world_root && separation < 1.25
             ? this.props.seatDelta(this.batch!, a, new Vector3()) : null;
           const yaw = this.stations.sink.yaw;
           const leftM = seat && separation < .20 && Math.cos(r.pose_blender_m.yaw - yaw) > .98
             ? Math.max(0, -seat.x * Math.sin(yaw) - seat.z * Math.cos(yaw) - .090) : 0;
-          cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, seat ? Math.max(0, seat.y + .025) : 0, leftM);
+          cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, seat ? seat.y + .025 : 0, leftM);
         }
         continue;
       }

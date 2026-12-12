@@ -12,7 +12,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { parseFactorFile } from "../../web/src/kitchen/shift_factors";
+import { checkInputs, studyFactors } from "./shift_inputs";
 import { bracketJobs, bracketMarkdown, bracketRows, runOutputs, type BracketPlan, type RunOutputs } from "../../web/src/kitchen/shift_stats";
 
 const { values, positionals } = parseArgs({
@@ -29,18 +29,19 @@ const { values, positionals } = parseArgs({
 const plan: BracketPlan = { menu: values.menu!, mixed: values.mixed!, control: values.control!, job: values.job!,
   worldJob: values["world-job"]!, limitS: Number(values["limit-s"]), worldLimitS: Number(values["world-limit-s"]),
   seed: Number(values.seed), factorsPath: resolve(values.factors!) };
-const file = parseFactorFile(JSON.parse(readFileSync(plan.factorsPath, "utf8")));
+const { file, factorSha256 } = studyFactors(plan.factorsPath);
+const jobs = bracketJobs(file, plan).map(job => ({ ...job, factorSha256 }));
 
 if (positionals[0] === "jobs" && values.out) {
-  const jobs = bracketJobs(file, plan);
   writeFileSync(values.out, JSON.stringify(jobs, null, 1) + "\n");
   console.log(`${jobs.length} runs written to ${values.out}`);
 } else if (positionals[0] === "table" && values.runs) {
   const runs = new Map<string, { outputs: RunOutputs | null; note: string; values: Record<string, number> }>();
-  for (const job of bracketJobs(file, plan)) {
+  for (const job of jobs) {
     const log = join(values.runs, job.name + ".jsonl"), metaPath = join(values.runs, job.name + ".meta.json");
     if (!existsSync(metaPath)) continue;
     const meta = JSON.parse(readFileSync(metaPath, "utf8"));
+    checkInputs(job, meta);
     const lines = readFileSync(log, "utf8").split("\n").filter((l) => l.startsWith("{")).flatMap((l) => {
       try { return [JSON.parse(l)]; } catch { return []; }
     });
@@ -51,7 +52,8 @@ if (positionals[0] === "jobs" && values.out) {
     if (final?.world?.falls?.length) notes.push(`${final.world.falls.length} falls`);
     const reached = final && (final.jobs as string[]).includes(job.args[job.args.indexOf("--job") + 1]!);
     if (final && !reached) notes.push("milestone not reached");
-    runs.set(job.name, { outputs: final && reached ? runOutputs(final) : null, note: notes.join("; "), values: final?.factors?.values ?? {} });
+    runs.set(job.name, { outputs: reached && meta.exit === 0 && !aborted ? runOutputs(final) : null,
+      note: notes.join("; "), values: final?.factors?.values ?? {} });
   }
   const rows = bracketRows(file, plan, runs);
   const md = bracketMarkdown(rows, plan);

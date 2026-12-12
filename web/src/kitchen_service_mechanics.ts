@@ -1,5 +1,6 @@
 /** Run a fixed-clock catering shift with the production fleet, staff rigs, cookware and contact solver. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
 import { Box3, Quaternion, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -77,6 +78,8 @@ const { values } = parseArgs({
     // Factor brackets (`kitchen/shift_factors.ts`): each factor nominal, pinned by `--at id=low|high|nominal|<v>`,
     // or drawn within its bracket from the stream keyed by (--seed, factor).
     factors: { type: "string" },
+    // A batch pins the bytes it planned, including while a worker waits to start.
+    "factor-sha256": { type: "string" },
     seed: { type: "string" },
     at: { type: "string", multiple: true },
     // Write each robot's clearance and time to contact as its catalog disc and as its posed solids, at every camera
@@ -103,8 +106,13 @@ assert(!readSlip || values.physics === "world", "--floor-zones and --stance-log 
 assert(values.factors || (values.seed === undefined && !values.at?.length), "--seed and --at need a --factors file");
 const seed = values.seed === undefined ? null : Number(values.seed);
 assert(seed === null || (Number.isSafeInteger(seed) && seed >= 0), "--seed is a whole number from 0");
-const factors = values.factors
-  ? resolveFactors(parseFactorFile(await Bun.file(values.factors).json()), seed, parsePins(values.at ?? []))
+const factorBytes = values.factors ? await Bun.file(values.factors).bytes() : undefined;
+if (values["factor-sha256"] !== undefined) {
+  assert(factorBytes, "--factor-sha256 needs a --factors file");
+  assert.equal(createHash("sha256").update(factorBytes).digest("hex"), values["factor-sha256"], "factor file changed since planning");
+}
+const factors = factorBytes
+  ? resolveFactors(parseFactorFile(JSON.parse(new TextDecoder().decode(factorBytes))), seed, parsePins(values.at ?? []))
   : undefined;
 // A rendered camera interval is integrated in equal steps of at most 1/30 s.
 const { readDelay, dt, startOffset, inactive } = shiftTiming(factors, values.physics === "world", values["read-delay"],

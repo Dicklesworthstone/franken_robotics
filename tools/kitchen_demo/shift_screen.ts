@@ -19,7 +19,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { keyedUniform, parseFactorFile, type FactorFile } from "../../web/src/kitchen/shift_factors";
+import { keyedUniform, resolveFactors } from "../../web/src/kitchen/shift_factors";
+import { checkInputs, studyFactors, type ShiftJob } from "./shift_inputs";
 import {
   band, bandNeedsRange, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signTest,
   zeroCrossing, type MorrisDesign, type MorrisFactor,
@@ -41,8 +42,6 @@ const { values, positionals } = parseArgs({
   },
 });
 const factorsPath = resolve(values.factors!);
-// Analysis uses the recorded draws, even if the factor file has since changed or moved.
-const loadFactors = (): FactorFile => parseFactorFile(JSON.parse(readFileSync(factorsPath, "utf8")));
 const base = (menu: string, mode: string, seed: number) =>
   // A shift that makes no progress for 900 s of meal time ends with a stall report instead of running to its limit.
   ["--menu", menu, "--mode", mode, "--complete", "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "900",
@@ -63,17 +62,18 @@ interface Plan {
   seconds?: number;
   design?: MorrisDesign;
   factors?: MorrisFactor[];
-  jobs: BatchJob[];
+  jobs: ShiftJob[];
 }
 
-function write(plan: Plan) {
+function write(plan: Plan, factorSha256: string) {
+  plan.jobs = plan.jobs.map(job => ({ ...job, factorSha256 }));
   writeFileSync(values.out!, JSON.stringify(plan.jobs, null, 1) + "\n");
   writeFileSync(join(dirname(values.out!), "plan.json"), JSON.stringify(plan) + "\n");
   console.log(`${plan.kind}: ${plan.jobs.length} runs written to ${values.out}`);
 }
 
 if (positionals[0] === "morris" && values.out) {
-  const file = loadFactors();
+  const { file, factorSha256 } = studyFactors(factorsPath);
   const skip = file.factors.some(f => f.id === "read-delay") ? ["read-delay"] : [];
   const seed = Number(values.seed), r = Number(values.r), levels = Number(values.levels);
   const factors = morrisFactors(file, skip);
@@ -83,9 +83,9 @@ if (positionals[0] === "morris" && values.out) {
     args: [...base(values.menu!, values.mode!, seed), ...Object.entries(v).flatMap(([id, x]) => pin(id, x)),
       ...skip.flatMap((id) => pin(id, "nominal"))],
   }));
-  write({ kind: "morris", menu: values.menu!, mode: values.mode!, seed, r, levels, design, factors, jobs });
+  write({ kind: "morris", menu: values.menu!, mode: values.mode!, seed, r, levels, design, factors, jobs }, factorSha256);
 } else if (positionals[0] === "pairs" && values.out && ["ensemble", "curve", "sign"].includes(values.kind ?? "")) {
-  const file = loadFactors();
+  const { file, factorSha256 } = studyFactors(factorsPath);
   const kind = values.kind as "ensemble" | "curve" | "sign", n = Number(values.n);
   const top = kind === "ensemble" ? (values.top ?? "").split(",").filter(Boolean)
     : kind === "sign" ? ["step-rate", "start-offset", "start-jitter"] : [];
@@ -94,20 +94,25 @@ if (positionals[0] === "morris" && values.out) {
   const jobs: BatchJob[] = [];
   const crews = [values.mixed!, values.control!];
   if (kind === "curve") {
-    for (const m of [0.75, 1, 1.25, 1.5]) for (const crew of crews) {
-      jobs.push({ name: `curve-labour${m}-${crew}`, args: [...base(values.menu!, crew, 1),
-        ...file.factors.flatMap((f) => pin(f.id, f.id === "labour" ? m : "nominal"))] });
+    for (const m of [0.75, 1, 1.25, 1.5]) {
+      // The reported abscissa must be an actual, runnable labour pin, even for a partial factor file.
+      resolveFactors(file, null, { labour: m });
+      for (const crew of crews) {
+        jobs.push({ name: `curve-labour${m}-${crew}`, args: [...base(values.menu!, crew, 1),
+          ...file.factors.flatMap((f) => pin(f.id, f.id === "labour" ? m : "nominal"))] });
+      }
     }
   } else {
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error("pairs: --n needs a positive whole number");
     for (let seed = 1; seed <= n; seed++) for (const crew of crews) {
       // The drawn factors come from (seed, factor); the rest stay nominal.
       jobs.push({ name: `${kind}-s${seed}-${crew}`, args: [...base(values.menu!, crew, seed),
         ...file.factors.filter((f) => !top.includes(f.id)).flatMap((f) => pin(f.id, "nominal"))] });
     }
   }
-  write({ kind, menu: values.menu!, mixed: values.mixed!, control: values.control!, top, jobs });
+  write({ kind, menu: values.menu!, mixed: values.mixed!, control: values.control!, top, jobs }, factorSha256);
 } else if (positionals[0] === "world" && values.out) {
-  const file = loadFactors();
+  const { file, factorSha256 } = studyFactors(factorsPath);
   const n = Number(values.n), first = Number(values["first-seed"]), seconds = Number(values.seconds);
   if (!(Number.isSafeInteger(n) && n >= 1 && Number.isSafeInteger(first) && first >= 0 &&
     Number.isSafeInteger(first + (n - 1)) && Number.isFinite(seconds) && seconds > 0)) throw new Error("world: --n, --first-seed, --seconds");
@@ -121,7 +126,7 @@ if (positionals[0] === "morris" && values.out) {
       "--seconds", String(seconds), "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "60",
       "--stall-s", String(seconds + 1), "--stop-at-fall", ...clock] });
   }
-  write({ kind: "world", menu: values.menu!, mode: values.mode!, seed: first, seconds, jobs });
+  write({ kind: "world", menu: values.menu!, mode: values.mode!, seed: first, seconds, jobs }, factorSha256);
 } else if (positionals[0] === "analyze" && values.runs && JSON.parse(readFileSync(join(values.runs, "plan.json"), "utf8")).kind === "world") {
   const dir = values.runs, plan: Plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8"));
   type Member = { name: string; seed: number; exit: number | null; wallS: number; outcome: string; reachedS: number; ticks: number;
@@ -131,7 +136,9 @@ if (positionals[0] === "morris" && values.out) {
   for (const job of plan.jobs) {
     const metaPath = join(dir, job.name + ".meta.json"), seed = Number(job.args[job.args.indexOf("--seed") + 1]);
     if (!existsSync(metaPath)) continue;
-    const meta = JSON.parse(readFileSync(metaPath, "utf8")), text = readFileSync(join(dir, job.name + ".jsonl"), "utf8");
+    const meta = JSON.parse(readFileSync(metaPath, "utf8"));
+    checkInputs(job, meta);
+    const text = readFileSync(join(dir, job.name + ".jsonl"), "utf8");
     let s: ReturnType<typeof summarizeShift> | null = null;
     try { s = summarizeShift(text); } catch { /* no receipt at all: counted as not run */ }
     if (!s) { members.push({ name: job.name, seed, exit: meta.exit, wallS: meta.wallS, outcome: "no receipt", reachedS: 0, ticks: 0, digest: "",
@@ -178,22 +185,32 @@ if (positionals[0] === "morris" && values.out) {
   type Out = RunOutputs & { spilledKg: number; contactPoints: number; collisionEvents: number; falls: number };
   const outputs = new Map<string, Out | null>(), notes = new Map<string, string>(), drawn = new Map<string, Record<string, number>>();
   const unserved: ({ name: string } & UnservedRun)[] = [];
+  const failedChecks: { name: string; reason: string }[] = [];
   for (const job of plan.jobs) {
     const log = join(dir, job.name + ".jsonl");
     if (!existsSync(join(dir, job.name + ".meta.json"))) { outputs.set(job.name, null); notes.set(job.name, "not run"); continue; }
+    const meta = JSON.parse(readFileSync(join(dir, job.name + ".meta.json"), "utf8"));
+    checkInputs(job, meta);
     const text = readFileSync(log, "utf8");
     const receipts: Record<string, unknown>[] = text.split("\n").filter((l) => l.startsWith("{")).flatMap((l) => {
       try { return [JSON.parse(l)]; } catch { return []; }
     });
     const final = receipts.findLast((r) => r.history !== undefined);
     if (!final || !runOutputs(final).finished) unserved.push({ name: job.name, ...unservedRun(receipts) });
-    const meta = JSON.parse(readFileSync(join(dir, job.name + ".meta.json"), "utf8"));
     if (!final) {
       outputs.set(job.name, null);
       notes.set(job.name, `exit ${meta.exit}, no final receipt, ${unservedNote(unserved.at(-1)!)}`);
       continue;
     }
     const s = summarizeShift(text), o = runOutputs(final);
+    // The runner writes its final receipt before checking the physical evidence for the meal.
+    if (o.finished && (meta.exit !== 0 || s.aborted)) {
+      const reason = `exit ${meta.exit}, ${s.aborted?.error ?? "run failed after the final receipt"}`;
+      failedChecks.push({ name: job.name, reason });
+      outputs.set(job.name, null);
+      notes.set(job.name, reason);
+      continue;
+    }
     // A receipt without the safety record (a runner older than it) leaves those outputs unmeasured.
     const safety = final.safety as { contactPoints: number; byRobot: Record<string, { collisionEvents: number }> } | undefined;
     outputs.set(job.name, o.finished ? { ...o, spilledKg: s.spilledKg ?? Number.NaN, contactPoints: safety?.contactPoints ?? Number.NaN,
@@ -207,7 +224,11 @@ if (positionals[0] === "morris" && values.out) {
     ["collisionEvents", "robot collision events"], ["falls", "falls"]];
   const md: string[] = [], json: Record<string, unknown> = { plan: { ...plan, jobs: plan.jobs.length } };
   const done = [...outputs.values()].filter(Boolean).length;
-  md.push(`# ${plan.kind} batch: ${done} of ${plan.jobs.length} runs served the menu`, "");
+  md.push(`# ${plan.kind} batch: ${done} of ${plan.jobs.length} runs served the menu and passed checks`, "");
+  json.failedChecks = failedChecks;
+  if (failedChecks.length) {
+    md.push("Runs excluded after the final receipt:", "", ...failedChecks.map(r => `- ${r.name}: ${r.reason}`), "");
+  }
   // A run that did not serve has no completed-shift outputs. It is an outcome of the batch, so say what stopped it.
   json.unserved = unserved;
   if (unserved.length) {
@@ -283,7 +304,8 @@ if (positionals[0] === "morris" && values.out) {
       const flip = zeroCrossing(points);
       json.curve = { points, flip };
       md.push(`Break-even over the labour multiple: ${points.map((p) => `${p.x}: ${Number.isFinite(p.y) ? p.y.toFixed(3) : "–"} %`).join(", ")}.`,
-        flip === null ? "The break-even does not change sign between the multiples run." : `The break-even changes sign at a labour multiple of ${flip.toFixed(3)}.`, "");
+        points.filter(p => Number.isFinite(p.y)).length < 2 ? "Too few completed pairs to check for a sign change." :
+          flip === null ? "The break-even does not change sign between the measured multiples." : `The break-even changes sign at a labour multiple of ${flip.toFixed(3)}.`, "");
     }
     if (plan.kind === "sign") {
       const duration = signTest(rows.map((r) => r.durationDiff).filter(Number.isFinite));

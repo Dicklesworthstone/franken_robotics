@@ -12,6 +12,8 @@ unit ids, firmware or attempt denominators.
 
 Retain the three freeze hashes independently before opening held-out states. New fits omit the 42 band
 episodes. Use --prediction-dir DIR to relocate prediction files without editing the frozen record.
+The lag verdict reports full interval width and maximum distance from the effective lag to either
+endpoint. A numerical score remains descriptive until the one-frame criterion is specified prospectively.
 """
 
 from __future__ import annotations
@@ -115,7 +117,15 @@ def sensitivity_correlation(episodes, delay: float, tau: float) -> float:
     return float(np.real(np.vdot(a, b)) / math.sqrt(np.real(np.vdot(a, a)) * np.real(np.vdot(b, b))))
 
 
-def power_quantiles(episodes) -> dict:
+class LagError(ValueError):
+    """A calibration failure with enough context to locate the unusable signal."""
+
+    def __init__(self, joint: str | None, reason: str):
+        self.joint = joint
+        super().__init__(reason)
+
+
+def power_quantiles(episodes, joint=None) -> dict:
     """Frequencies below which 50, 90 and 99 % of the commands' (detrended) power lies, and the share above 5 Hz."""
     freqs, power = [], []
     for u, _ in episodes:
@@ -123,12 +133,34 @@ def power_quantiles(episodes) -> dict:
         freqs.append(f)
         power.append(np.abs(U) ** 2)
     f, p = np.concatenate(freqs), np.concatenate(power)
+    if not np.isfinite(p).all() or not 0 < p.sum() < math.inf:
+        raise LagError(joint, "no usable detrended command power")
     order = np.argsort(f)
     f, p = f[order], p[order]
     c = np.cumsum(p) / p.sum()
     q = {f"f{int(100 * x)}_hz": float(f[np.searchsorted(c, x)]) for x in (0.5, 0.9, 0.99)}
     q["share_above_5hz"] = float(p[f > 5.0].sum() / p.sum())
     return q
+
+
+def bootstrap_intervals(table: np.ndarray, weights: np.ndarray, joint: str) -> dict:
+    """Each row of weights is the same episode draw for every joint. A tied minimum is not a fit."""
+    costs = weights @ table.reshape(len(table), -1)
+    valid = np.isfinite(costs).all(axis=1) & ((costs == costs.min(axis=1, keepdims=True)).sum(axis=1) == 1)
+    failed = np.flatnonzero(~valid).tolist()
+    if valid.sum() < 2:
+        raise LagError(joint, f"insufficient unique bootstrap fits, failed draws {failed}")
+    best = costs[valid].argmin(axis=1)
+    di, ti = np.unravel_index(best, table.shape[1:])
+    d, tau = DELAYS[di], TAUS[ti]
+    # Preserve delay/tau covariance. Adding the endpoints of marginal intervals loses it.
+    return {
+        "valid_draws": len(best),
+        "failed_draws": failed,
+        "delay_ci95_s": np.quantile(d, [0.025, 0.975]).tolist(),
+        "tau_ci95_s": np.quantile(tau, [0.025, 0.975]).tolist(),
+        "lag_ci95_s": np.quantile(d + tau, [0.025, 0.975]).tolist(),
+    }
 
 
 def checked_bytes(path: Path, expected: str) -> bytes:
@@ -185,43 +217,44 @@ def identify(work: Path, boot: int = 200, seed: int = 20261211) -> dict:
     split = data.read_split(work)
     cal = calibration(work, split)
     ids = data.FIT
+    if type(boot) is not int or boot < 2:
+        raise LagError(None, "bootstrap intervals require at least two draws")
+    if type(seed) is not int or seed < 0:
+        raise LagError(None, "invalid bootstrap seed")
     rng = np.random.default_rng(seed)
-    if boot < 1:
-        raise ValueError("bootstrap count must be positive")
     resamples = rng.integers(0, len(ids), size=(boot, len(ids)))
     weights = np.stack([np.bincount(r, minlength=len(ids)) for r in resamples])
     joints = {}
     for j, name in enumerate(split["arm_joints"]):
         pairs = [(cal[f"action_{e}"][:, j], cal[f"state_{e}"][:, j]) for e in ids]
+        power = power_quantiles(pairs, name)
         table = sse_table(pairs)
+        costs = table.sum(axis=0)
+        if not np.isfinite(costs).all() or np.count_nonzero(costs == costs.min()) != 1:
+            raise LagError(name, "nonfinite or tied calibration fit")
         d, tau = fit(table)
-        # One row per paired episode draw. Reuse the same draws across all joints.
-        best = np.argmin(weights @ table.reshape(len(ids), -1), axis=1)
-        di, ti = np.unravel_index(best, table.shape[1:])
-        bd, bt = DELAYS[di], TAUS[ti]
-        lag = bd + bt
         xc = np.array([xcorr_delay(u, y) for u, y in pairs]) * DT
         offset = np.concatenate([y - u for u, y in pairs])
         # Profile over tau (best delay at each tau): how much worse the fit gets as the lag grows.
-        prof = table.sum(axis=0).min(axis=0)
+        prof = costs.min(axis=0)
         joints[name] = {
             "delay_s": d,
             "tau_s": tau,
             "lag_s": d + tau,
-            "delay_ci95_s": [float(np.quantile(bd, 0.025)), float(np.quantile(bd, 0.975))],
-            "tau_ci95_s": [float(np.quantile(bt, 0.025)), float(np.quantile(bt, 0.975))],
-            "lag_ci95_s": [float(np.quantile(lag, 0.025)), float(np.quantile(lag, 0.975))],
+            **bootstrap_intervals(table, weights, name),
             "xcorr_delay_s": {
                 "median": float(np.median(xc)),
                 "q10": float(np.quantile(xc, 0.1)),
                 "q90": float(np.quantile(xc, 0.9)),
             },
-            "tau_profile_rel": {f"{t:.4g}": float(p / prof.min()) for t, p in zip(TAUS[::10], prof[::10])},
+            "tau_profile_rel": {
+                f"{t:.4g}": float(p / prof.min()) if prof.min() else None for t, p in zip(TAUS[::10], prof[::10])
+            },
             "sensitivity_corr_delay_tau": sensitivity_correlation(pairs, d, max(tau, 1e-3)),
-            "command_power": power_quantiles(pairs),
+            "command_power": power,
             "state_minus_command_rad": {"mean": float(offset.mean()), "rms": float(np.sqrt((offset**2).mean()))},
         }
-    return {
+    result = {
         "fit_ids": ids,
         "fit_sha256": fit_digest(cal, ids),
         "calibration_episodes": len(ids),
@@ -236,6 +269,8 @@ def identify(work: Path, boot: int = 200, seed: int = 20261211) -> dict:
         },
         "joints": joints,
     }
+    result["lag_verdict"] = lag_verdict(result)
+    return result
 
 
 def read_series(
@@ -299,6 +334,115 @@ def lag_model(u: np.ndarray, delay: float, tau: float, offset: float) -> np.ndar
     return y + offset
 
 
+def lag_verdict(ident: dict, fps: float = FPS) -> dict:
+    """Measure both readings of 'within one frame'. No prospective rule has been approved.
+
+    Use the calibration report alone. In particular, neither the fitted model's held-out
+    error nor the text of an earlier note can settle the interpretation of the interval.
+    """
+
+    def finite(x):
+        return type(x) in (float, int) and math.isfinite(x)
+
+    def compare_frame(seconds):
+        # Report equality separately. Neither inclusivity nor a decision statistic is assumed.
+        return "below" if seconds < 1 / fps else "above" if seconds > 1 / fps else "equal"
+
+    if not isinstance(ident, dict):
+        raise LagError(None, "missing calibration")
+    if not finite(fps) or fps <= 0 or fps != FPS or ident.get("nyquist_hz") != fps / 2:
+        raise LagError(None, "invalid G1 sampling clock")
+    budget, seed = ident.get("bootstrap"), ident.get("seed")
+    if type(budget) is not int or budget < 2 or type(seed) is not int or seed < 0:
+        raise LagError(None, "invalid bootstrap budget or seed")
+    episodes = len(data.FIT) if "fit_ids" in ident else len(data.CALIBRATION)
+    if ident.get("calibration_episodes") != episodes or ("fit_ids" in ident and ident["fit_ids"] != data.FIT):
+        raise LagError(None, "wrong fit cohort")
+    rows = ident.get("joints")
+    if not isinstance(rows, dict) or set(rows) != set(data.ARM_JOINTS):
+        missing = next((j for j in data.ARM_JOINTS if not isinstance(rows, dict) or j not in rows), None)
+        raise LagError(missing, "expected the fourteen G1 arm joints")
+    observed = {}
+    for name in data.ARM_JOINTS:
+        row = rows[name]
+        if not isinstance(row, dict):
+            raise LagError(name, "missing joint calibration")
+        d, tau, lag = (row.get(k) for k in ("delay_s", "tau_s", "lag_s"))
+        if not (
+            all(map(finite, (d, tau, lag)))
+            and 0 <= d <= DELAYS[-1]
+            and TAUS[0] <= tau <= TAUS[-1]
+            and math.isclose(d + tau, lag, rel_tol=1e-12)
+        ):
+            raise LagError(name, "invalid effective lag fit in seconds")
+        bounds = row.get("lag_ci95_s")
+        if not (
+            isinstance(bounds, list)
+            and len(bounds) == 2
+            and all(map(finite, bounds))
+            and 0 <= bounds[0] <= bounds[1] <= DELAYS[-1] + TAUS[-1]
+        ):
+            raise LagError(name, "invalid lag_ci95_s bounds")
+        power = row.get("command_power")
+        if not isinstance(power, dict) or not finite(power.get("f90_hz")) or not 0 < power["f90_hz"] <= fps / 2:
+            raise LagError(name, "no usable command spectrum")
+        valid, failed = row.get("valid_draws"), row.get("failed_draws")
+        # Historical fits did not retain the actual draw counts. Never impute the requested budget.
+        if ("valid_draws" in row or "failed_draws" in row) and not (
+            type(valid) is int
+            and 2 <= valid <= budget
+            and isinstance(failed, list)
+            and len(failed) == budget - valid
+            and all(type(i) is int and 0 <= i < budget for i in failed)
+            and len(set(failed)) == len(failed)
+        ):
+            raise LagError(name, "invalid bootstrap draw accounting")
+        lo, hi = bounds
+        width, distance = hi - lo, max(abs(lag - lo), abs(hi - lag))
+        observed[name] = {
+            "estimate_s": lag,
+            "interval_s": bounds,
+            "valid_draws": valid,
+            "failed_draws": failed,
+            "width_s": width,
+            "width_frames": width * fps,
+            "width_vs_frame": compare_frame(width),
+            "max_distance_s": distance,
+            "max_distance_frames": distance * fps,
+            "max_distance_vs_frame": compare_frame(distance),
+        }
+    return {
+        "status": "unresolved",
+        "reason": "No predeclared one-frame decision rule",
+        "decision_rule": None,
+        "scope": "Calibration-only effective lag d + tau. Delay and servo bandwidth remain unidentified.",
+        "fallback": "No Unitree MuJoCo actuator parameter comparison performed.",
+        "fps": fps,
+        "frame_s": 1 / fps,
+        "fit_episodes": episodes,
+        "requested_draws": budget,
+        "seed": seed,
+        "widest_joint": max(observed, key=lambda j: observed[j]["width_s"]),
+        "farthest_joint": max(observed, key=lambda j: observed[j]["max_distance_s"]),
+        "joints": observed,
+    }
+
+
+def lag_summary(verdict: dict) -> str:
+    w, e = verdict["widest_joint"], verdict["farthest_joint"]
+    rows = verdict["joints"]
+    counts = [j["valid_draws"] for j in rows.values()]
+    valid = "unknown" if None in counts else str(min(counts))
+    return (
+        f"Effective lag {verdict['status']}. {verdict['reason']}. "
+        f"Largest interval width {w} {rows[w]['width_frames']} frames, "
+        f"largest endpoint distance {e} {rows[e]['max_distance_frames']} frames. "
+        f"One frame is {verdict['frame_s']:.9g} s at {verdict['fps']:g} fps. "
+        f"Bootstrap seed {verdict['seed']}, minimum valid draws {valid} of {verdict['requested_draws']}. "
+        f"{verdict['scope']} {verdict['fallback']}"
+    )
+
+
 def freeze(work: Path, identify_json: Path, kitchen: Path, out: Path) -> dict:
     """Write the identified model's held-out predictions next to the kitchen replay's, and hash both. Reads commands
     and the calibration fit only: the sealed held-out states stay closed."""
@@ -311,6 +455,12 @@ def freeze(work: Path, identify_json: Path, kitchen: Path, out: Path) -> dict:
         or ident.get("fit_sha256") != fit_digest(calibration(work, split), data.FIT)
     ):
         raise ValueError("identification does not match the independent fit cohort")
+    verdict = lag_verdict(ident, split["fps"])
+    for joint, stats in verdict["joints"].items():
+        if stats["valid_draws"] is None:
+            raise LagError(joint, "new freezes require bootstrap draw counts")
+    if ident.get("lag_verdict", verdict) != verdict:
+        raise LagError(None, "lag verdict disagrees with calibration")
     commands = replay_commands(work, split)
     raw_kitchen = kitchen.read_bytes()
     read_series(kitchen, raw=raw_kitchen, split=split)
@@ -345,12 +495,14 @@ def freeze(work: Path, identify_json: Path, kitchen: Path, out: Path) -> dict:
         "heldout_states_sha256": split["sha256"]["heldout_states.npz"],
         "split": split,
         "identifiability_note": note,
+        "lag_verdict": verdict,
         "identify": ident,
     }
 
 
 def identifiability_note(ident: dict) -> list[str]:
     """ADR-GROUND-04's question for this dataset, answered from the calibration split's own numbers."""
+    verdict = lag_verdict(ident)
     j = ident["joints"].values()
     f90 = [r["command_power"]["f90_hz"] for r in j]
     f99 = [r["command_power"]["f99_hz"] for r in j]
@@ -377,11 +529,14 @@ def identifiability_note(ident: dict) -> list[str]:
         (
             f"Effective lag d + tau ranges from {min(lag):.2f} to {max(lag):.2f} ms. "
             f"Episode-bootstrap 95 % interval widths range from {min(width):.2f} to {max(width):.2f} ms. "
-            f"One frame lasts {1e3 * DT:.3f} ms. These measurements alone do not adjudicate the stop rule."
+            f"One frame lasts {1e3 * DT:.3f} ms."
         ),
+        lag_summary(verdict),
         (
             f"A pure-delay model (tau -> 0) fits {100 * (min(pure) - 1):.0f}-{100 * (max(pure) - 1):.0f} % worse in "
             "squared error than the best delay-and-lag pair."
+            if None not in pure
+            else "A zero residual makes the relative error profile undefined."
         ),
         f"Static offset (state - command) is at most {off:.4f} rad per joint on average.",
         (
@@ -457,10 +612,16 @@ def score(
     fit_ids = split["calibration"] if legacy else data.FIT
     if not legacy and fit_digest(cal, fit_ids) != frozen["identify"]["fit_sha256"]:
         raise ValueError("fit input digest differs from record")
+    verdict = lag_verdict(frozen["identify"], split["fps"])
+    for source in (frozen["identify"], frozen):
+        if source.get("lag_verdict", verdict) != verdict:
+            raise LagError(None, "frozen lag verdict disagrees with calibration")
     held = archive(
         checked_bytes(work / "heldout_states.npz", frozen["heldout_states_sha256"]), split, split["heldout"], ("state",)
     )
-    return metrics(split, commands, kitchen, ident, held, cal, fit_ids, frozen_sha, record_sha256)
+    result = metrics(split, commands, kitchen, ident, held, cal, fit_ids, frozen_sha, record_sha256)
+    result["lag_verdict"] = verdict
+    return result
 
 
 def metrics(split, commands, kitchen, ident, held, cal, fit_ids, frozen_sha, record_sha256):
@@ -576,6 +737,7 @@ def main(argv: list[str]) -> int:
                     "record_sha256": data.sha256(a.record),
                     "kitchen_sha256": record["kitchen_sha256"],
                     "identified_sha256": record["identified_sha256"],
+                    "lag_summary": lag_summary(record["lag_verdict"]),
                 }
             )
         )
@@ -595,6 +757,7 @@ def main(argv: list[str]) -> int:
             f"record {result['record_sha256']}  held-out {len(result['heldout_episodes'])} episodes "
             f"{result['cohort']['heldout_frames']} frames  fit/band overlap {result['cohort']['fit_band_overlap']}"
         )
+        print(lag_summary(result["lag_verdict"]))
         for name, r in result["joints"].items():
             k, m = r["kitchen_servo_law"], r["identified_delay_lag"]
             print(
@@ -610,6 +773,7 @@ def main(argv: list[str]) -> int:
         payload = encode(result)
         with a.out.open("xb") as stream:
             stream.write(payload)
+        print(lag_summary(result["lag_verdict"]))
         for name, r in result["joints"].items():
             print(
                 f"{name:22s} delay {1e3 * r['delay_s']:6.1f} ms [{1e3 * r['delay_ci95_s'][0]:.1f},"
@@ -624,5 +788,7 @@ def main(argv: list[str]) -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
+    except LagError as exc:
+        sys.exit(json.dumps({"status": "invalid", "stage": sys.argv[1], "joint": exc.joint, "reason": str(exc)}))
     except (ValueError, TypeError, OSError, KeyError, EOFError, zipfile.BadZipFile) as exc:
         sys.exit(f"G1 teleoperation: {exc}")

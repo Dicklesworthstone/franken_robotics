@@ -11,6 +11,9 @@ preheat times of 60 min (the length of a test period, not a preheat).
 
 The result is a Parity row with status published-anchor: a simulated quantity compared with a figure published for
 the same class of oven. It issues no band, and it is never a Reality claim.
+
+A prediction frozen after the rows were fetched (a refit of the twin scored again on the same rows) is marked so: its
+freeze shows the prediction was not edited after scoring, not that the rows were unknown when the model was refitted.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import hashlib
 import json
 import math
 import sys
+from datetime import datetime
 from pathlib import Path
 
 DATASET = "c8av-ccf7"
@@ -127,6 +131,12 @@ def predicted(prediction: dict) -> dict:
     }
 
 
+def rows_known_at_freeze(frozen_at: str, fetched_at: str) -> bool:
+    """Whether the rows were fetched before the prediction was frozen (both ISO 8601 times)."""
+    frozen, fetched = (datetime.fromisoformat(t.replace("Z", "+00:00")) for t in (frozen_at, fetched_at))
+    return fetched < frozen
+
+
 def compare(prediction: dict, rows: list[dict], kw_low: float, kw_high: float) -> dict:
     """The Parity row: the frozen prediction beside the chosen model's measured row and its class's range."""
     pd_id, pans = prediction["energyStarPdId"], prediction["pans"]
@@ -172,6 +182,7 @@ def main(argv: list[str]) -> int:
     rows_bytes = a.rows.read_bytes()
     prediction = json.loads(frozen)
     result = compare(prediction, json.loads(rows_bytes), a.kw_low, a.kw_high)
+    rows_known = rows_known_at_freeze(prediction["frozenAt"], a.fetched_at)
     record = {
         "schema": "frob-parity-row-v1",
         "reality": "published-anchor",
@@ -181,7 +192,9 @@ def main(argv: list[str]) -> int:
         "source": {"dataset": DATASET, "url": DATASET_URL, "fetched_at": a.fetched_at,
                    "rows_sha256": hashlib.sha256(rows_bytes).hexdigest()},
         "prediction": {"file": str(a.prediction), "sha256": digest, "frozen_commit": a.frozen_commit,
-                       "frozen_at": prediction["frozenAt"], "twin_wasm_sha256": prediction["twin"]["wasmSha256"]},
+                       "frozen_at": prediction["frozenAt"], "twin_wasm_sha256": prediction["twin"]["wasmSha256"],
+                       **({"twin_source": prediction["twin"]["source"]} if "source" in prediction["twin"] else {}),
+                       **({"rows_known_at_freeze": True} if rows_known else {})},
         "class_filter": {"product_type": "Combination", "classification": "Type II", "fuel": "Electric",
                          "input_kw": [a.kw_low, a.kw_high], "steam_pans": prediction["pans"]},
         **result,
@@ -189,6 +202,8 @@ def main(argv: list[str]) -> int:
             "The dataset lists convection preheat energy in whole kWh, so that row is compared to +/- 0.5 kWh.",
             "The twin's cavity is the commissary roll-in's 640 x 700 x 1680 mm; the dataset lists no cavity.",
             "Parity only: published test conditions are loose, and one listed model is not a calibration.",
+            *(["These rows had been read before this prediction was frozen. The twin's parameters are fitted to its "
+               "F2861 reference record alone, and no listed model is fitting data."] if rows_known else []),
         ],
     }
     a.out.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")

@@ -9,11 +9,16 @@
  *   bun tools/kitchen_demo/combi_twin_f2861.ts --model "<brand> <model>" --pd-id <ENERGY STAR id> \
  *     --rated-w 37200 --pans 20 --cavity-mm 640,700,1680 --out <prediction.json>
  *
+ * To score a twin package before it ships, name its directory and what it was built from:
+ * `--twin <package dir> --twin-source "frankensim <sha>, franken_robotics <sha>"`.
+ *
  * The prediction is written as canonical JSON and its SHA-256 is printed, so it can be frozen (committed) before the
- * model's measured row is read.
+ * model's measured row is read. An existing file is never overwritten: a new model gets a new prediction file.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { addPlacedCombi, combiSpec, type KitchenTwinBindings, stepCombi } from "../../web/src/kitchen/appliance_twin";
 
 const kelvin = 273.15;
@@ -42,18 +47,19 @@ function preheat(
   mode: "convection" | "steam",
   setpointC: number,
   run: F2861Run,
-  elementW: number | undefined,
   done: (cavityC: number, saturationC: number) => boolean,
 ) {
   let joules = 0;
+  let lastW = 0;
   for (let s = 0; s < 3_600; s++) {
     const out = stepCombi(twin, i, mode, 1, setpointC, run.roomC, none);
     joules += out.electricW;
     // In convection the thermostat opens inside the step at the moment the cavity reaches its target, so the
-    // step's mean electric power over the element's rating is the heated fraction of that second.
+    // step's mean electric power over the previous step's is the heated fraction of that second.
     if (done(out.cavityC, out.saturationC)) {
-      return { seconds: s + (elementW ? Math.min(1, out.electricW / elementW) : 1), joules };
+      return { seconds: s + (mode === "convection" && lastW > 0 ? Math.min(1, out.electricW / lastW) : 1), joules };
     }
+    lastW = out.electricW;
   }
   throw new Error(`The twin did not finish its ${mode} preheat within an hour`);
 }
@@ -82,12 +88,12 @@ export function predictF2861(bindings: KitchenTwinBindings, run: F2861Run): F286
   try {
     const dry = addPlacedCombi(twin, fixture, run.waterInC, run.roomC, run.pressurePa);
     const elementW = combiSpec(twin, dry).elementW;
-    const heat = preheat(twin, dry, "convection", convectionC, run, elementW, (c) => c >= convectionC - 1e-9);
+    const heat = preheat(twin, dry, "convection", convectionC, run, (c) => c >= convectionC - 1e-9);
     const idleW = idle(twin, dry, "convection", convectionC, run);
     // A second cold oven for steam mode. The generator's rating is the measured oven's share of the elements.
     const wet = addPlacedCombi(twin, fixture, run.waterInC, run.roomC, run.pressurePa);
     let saturationC = NaN;
-    const steam = preheat(twin, wet, "steam", 100, run, undefined, (c, sat) => {
+    const steam = preheat(twin, wet, "steam", 100, run, (c, sat) => {
       saturationC = sat;
       return c >= sat - 0.1;
     });
@@ -114,8 +120,9 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-export function loadShippedTwin() {
-  const pkg = new URL("../../web/static/kitchen/twin/", import.meta.url);
+/** The shipped twin package, or the one in `dir` (the same file names). */
+export function loadTwin(dir?: string) {
+  const pkg = dir ? pathToFileURL(resolve(dir) + "/") : new URL("../../web/static/kitchen/twin/", import.meta.url);
   const wasm = readFileSync(new URL("frob_kitchen_twin_bg.wasm", pkg));
   return import(new URL("frob_kitchen_twin.js", pkg).href).then((bindings) => {
     bindings.initSync({ module: wasm });
@@ -139,19 +146,22 @@ if (import.meta.main) {
     pressurePa: 101_325,
     waterInC: 18,
   };
-  const { bindings, wasmSha256 } = await loadShippedTwin();
+  const given = Bun.argv.includes("--twin") ? arg("twin") : undefined;
+  const { bindings, wasmSha256 } = await loadTwin(given);
   const prediction = predictF2861(bindings, run);
   const record = {
     schema: "frob-combi-f2861-prediction-v1",
     model: arg("model"),
     energyStarPdId: Number(arg("pd-id")),
     pans: Number(arg("pans")),
-    twin: { wasm: "web/static/kitchen/twin/frob_kitchen_twin_bg.wasm", wasmSha256 },
+    twin: given
+      ? { wasm: "not shipped: frob_kitchen_twin_bg.wasm", wasmSha256, source: arg("twin-source") }
+      : { wasm: "web/static/kitchen/twin/frob_kitchen_twin_bg.wasm", wasmSha256 },
     run,
     prediction,
     frozenAt: new Date().toISOString(),
   };
   const text = canonicalJson(record) + "\n";
-  writeFileSync(arg("out"), text);
+  writeFileSync(arg("out"), text, { flag: "wx" });
   console.log(JSON.stringify({ out: arg("out"), sha256: createHash("sha256").update(text).digest("hex"), prediction }));
 }

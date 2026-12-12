@@ -106,6 +106,20 @@ class Comparison(unittest.TestCase):
         with self.assertRaises(ValueError):
             es.compare(self.prediction(), [row(21, 37.2)], 37.0, 38.5)
 
+    def test_a_prediction_frozen_after_the_rows_were_read_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = {name: Path(d) / f"{name}.json" for name in ("rows", "prediction", "out")}
+            files["rows"].write_text(json.dumps([row(20, 37.2)]))
+            files["prediction"].write_text(json.dumps(self.prediction()))
+            sha = hashlib.sha256(files["prediction"].read_bytes()).hexdigest()
+            for fetched_at, known in (("2026-12-11T00:00:01Z", False), ("2026-12-10T23:59:59Z", True)):
+                self.assertEqual(es.main(["--rows", str(files["rows"]), "--prediction", str(files["prediction"]),
+                                          "--prediction-sha256", sha, "--frozen-commit", "x",
+                                          "--fetched-at", fetched_at, "--out", str(files["out"])]), 0)
+                record = json.loads(files["out"].read_text())
+                self.assertEqual(record["prediction"].get("rows_known_at_freeze", False), known)
+                self.assertEqual(any("had been read before" in note for note in record["notes"]), known)
+
     def test_the_comparison_refuses_a_prediction_other_than_the_frozen_one(self):
         self.assertEqual(hashlib.sha256(FROZEN.read_bytes()).hexdigest(), FROZEN_SHA256)
         with tempfile.TemporaryDirectory() as d:

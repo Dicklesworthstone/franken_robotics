@@ -1,7 +1,8 @@
 /**
  * The kitchen floor's wet and greasy zones as FrankenSim's world holds them (`apps/kitchen_world_wasm`, `FloorZone`),
- * and what the robots' feet did on the floor. Off unless asked for: the world's floor is otherwise `DRY_FLOOR_MU`
- * everywhere but under the patrol's grease spill.
+ * and what the robots' feet did on the floor. Off unless a run asks for them (`?floorzones=`) or the page's wet_floor
+ * hazard is on (`hazardFloorBoxes`): the world's floor is otherwise `DRY_FLOOR_MU` everywhere but under the patrol's
+ * grease spill.
  *
  * The robots' controllers are not told of a zone: they plan with one friction whatever the floor is.
  */
@@ -49,6 +50,21 @@ export function parseFloorZones(spec: string): FloorZone[] {
     seen.add(zone.id);
     return { ...zone, mu };
   });
+}
+
+/** The wet_floor hazard's zones in world physics: one floor-level box per zone above, `hazard-floor-<zone>` at its
+ * bounds, which the world fleet puts on its floor at the zone's friction (`hazardFloorZone`). The friction sweep's
+ * KILL-FILM rule put them there (`tools/kitchen_demo/friction_sweep_results.json`): at the sink-area mean, 48.5 % of 600
+ * crossings ended otherwise than on the dry floor, against a 10 % threshold. The planar drive's hazard floor has only
+ * the dish-pit apron among them (`surfaceFrictionAt`). */
+export function hazardFloorBoxes(): { id: string; min_m: [number, number, number]; max_m: [number, number, number] }[] {
+  return SHIFT_FLOOR_ZONES.map((z) => ({ id: `hazard-floor-${z.id}`, min_m: [z.bounds[0], z.bounds[1], 0], max_m: [z.bounds[2], z.bounds[3], 0] }));
+}
+
+/** The zone a `hazard-floor-<zone>` box stands for, at the box's bounds; undefined for any other box. */
+export function hazardFloorZone(box: { id: string; min_m: readonly number[]; max_m: readonly number[] }): FloorZone | undefined {
+  const zone = SHIFT_FLOOR_ZONES.find((z) => box.id === `hazard-floor-${z.id}`);
+  return zone && { ...zone, bounds: [box.min_m[0]!, box.min_m[1]!, box.max_m[0]!, box.max_m[1]!] };
 }
 
 /** Zones as `KitchenWorldHandle.set_floor_zones` takes them, eight values each. */

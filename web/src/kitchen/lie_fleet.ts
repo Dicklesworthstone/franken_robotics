@@ -30,6 +30,7 @@ import { driveStance, nominalLegAngles, type LegAngles, type LegContactRelief, t
 import { coldRoomWalls } from "./cold_room_walls";
 import { quadArmLinkAngle } from "../figures/quad-arm";
 import type { WorldPhysics } from "./world_fleet";
+import { hazardFloorBoxes } from "./floor_zones";
 import { worldElapsed } from "./world_clock";
 import { movingClearance, physicalFixtures, type FixtureMotion } from "./moving_fixtures";
 import { dockedChassisFootprint } from "./meal_navigation";
@@ -2753,6 +2754,8 @@ export class CommissaryFleetController {
       const [width, depth] = PATROL_FAMILY.wet.sizeM;
       boxes.push({id: "hazard-spill-material", min_m: [floor[0]-width/2, floor[1]-depth/2, 0],
         max_m: [floor[0]+width/2, floor[1]+depth/2, 0]});
+      // The cited wet zones of a working kitchen's floor are part of the hazard in the world (`hazardFloorBoxes`).
+      boxes.push(...hazardFloorBoxes());
     }
     fleet.sync(this.robots.map((r) => ({ id: r.id, archetype: r.archetype_id, x: r.pose.t[0], y: r.pose.t[1], yaw: r.yaw_rad })), boxes);
     for (const robot of this.robots) {

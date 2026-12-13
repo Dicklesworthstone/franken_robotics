@@ -19,7 +19,7 @@ import { G1_JOINTS } from "../figures/g1_model";
 import { movingBoxRows, type FixtureMotion } from "./moving_fixtures";
 import { PATROL_FAMILY } from "./patrol_world_family";
 import { bumperContact } from "./safety_labels";
-import { addStance, floorZoneRows, noSlip, type FloorZone, type SlipTotals } from "./floor_zones";
+import { addStance, floorZoneRows, hazardFloorZone, noSlip, type FloorZone, type SlipTotals } from "./floor_zones";
 import { readBumper, readControllerState, readStances, readTorques, type ControllerState, type JointTorque, type KitchenWorldBindings, type KitchenWorldHandle, type StanceReading } from "./frankensim_world";
 
 /** Archetypes with a URDF and a whole-body controller. */
@@ -341,6 +341,10 @@ export class WorldFleet implements WorldPhysics {
   private world: KitchenWorldHandle | null = null;
   private members = new Map<string, Member>();
   private key = "";
+  /** The fixtures of `key`, one entry per box. */
+  private fixtureKeys: string[] = [];
+  /** The floor zones the wet_floor hazard's boxes have put in this world (`hazardFloorBoxes`). */
+  private hazardZones: FloorZone[] = [];
   /** Wall-clock milliseconds spent in the last `step`. */
   lastStepMs = 0;
   /** Rebuilds of the world (roster or fixture changes), including the first. */
@@ -418,12 +422,14 @@ export class WorldFleet implements WorldPhysics {
     if (key === this.key) return;
     // Rebuilding here would erase momentum, gait phase and the entire sensor history in the hazard arm.
     // The native static grid can accept a new collider without changing any articulated state.
+    // A hazard turned on can add several boxes at once (the wet floor's spill and zones).
     if (this.world) {
-      const added = boxes.find((b, i) => b.id.startsWith("hazard-") &&
-        roster + fixtures.filter((_, j) => j !== i).join("|") === this.key);
-      if (added) {
-        addFixture(this.world, added);
+      const before = new Set(this.fixtureKeys);
+      const fresh = boxes.map((b, i) => b.id.startsWith("hazard-") && !before.has(fixtures[i]!));
+      if (fresh.some(Boolean) && roster + fixtures.filter((_, i) => !fresh[i]).join("|") === this.key) {
+        for (const [i, b] of boxes.entries()) if (fresh[i]) this.addBox(this.world, b);
         this.key = key;
+        this.fixtureKeys = fixtures;
         return;
       }
     }
@@ -438,6 +444,8 @@ export class WorldFleet implements WorldPhysics {
     this.hadMovers = false;
     this.members.clear();
     this.key = key;
+    this.fixtureKeys = fixtures;
+    this.hazardZones = [];
     if (!legged.length) {
       this.world = null;
       return;
@@ -447,7 +455,7 @@ export class WorldFleet implements WorldPhysics {
     if (this.options.floorZones?.length) w.set_floor_zones!(floorZoneRows(this.options.floorZones));
     if (this.options.torqueReadback || this.torqueSink) w.set_torque_readback(true);
     if (this.twinBoxes && this.twinGroups) w.add_static_boxes(this.twinBoxes, this.twinGroups, FIXTURE_MU);
-    for (const b of boxes) addFixture(w, b);
+    for (const b of boxes) this.addBox(w, b);
     for (const r of legged) {
       const m = this.models[r.archetype]!, was = previous.get(r.id);
       const x = was?.t[0] ?? r.x, y = was?.t[1] ?? r.y, yaw = was?.yaw ?? r.yaw;
@@ -746,6 +754,20 @@ export class WorldFleet implements WorldPhysics {
         return [id, Math.round(r.t[2] * 1000) / 1000, Math.round(tilt * 10) / 10, r.fallen] as [string, number, number, boolean];
       }),
     };
+  }
+
+  /** A fixture box, or a wet zone of the floor for a `hazard-floor-<zone>` box: the zones this fleet was given keep
+   * their frictions, and the hazard adds the others. */
+  private addBox(w: KitchenWorldHandle, b: WorldBox) {
+    const zone = hazardFloorZone(b);
+    if (!zone) {
+      addFixture(w, b);
+      return;
+    }
+    if (!w.set_floor_zones) throw new Error("This kitchen world has no floor zones");
+    this.hazardZones.push(zone);
+    const given = this.options.floorZones ?? [];
+    w.set_floor_zones(floorZoneRows([...given, ...this.hazardZones.filter((z) => !given.some((g) => g.id === z.id))]));
   }
 
   reset() {

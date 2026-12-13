@@ -4,6 +4,7 @@ import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy} from './kitc
 import {PATROL_FAMILY} from './kitchen/patrol_world_family';
 import {WorldFleet} from './kitchen/world_fleet';
 import {worldRobotModels} from './kitchen/world_models';
+import {hazardFloorBoxes, parseFloorZones, SHIFT_FLOOR_ZONES} from './kitchen/floor_zones';
 
 const idle = {source:'idle',frame_seq:0,speed_mps:0,accel_mps2:0,steering_rad:0,collision_risk:0,latency_ms:0};
 const map = {...BUILTIN_COMMISSARY,static_aabbs:[]};
@@ -160,3 +161,69 @@ test('wet-floor labels distinguish an unobstructed aisle from a real shield inte
   expect(limited.wm_fusion.shield_speed_cap).toBeLessThan(limited.wm_fusion.speed_scale);
   expect(limited.wm_fusion.shield_active).toBe(true);
 });
+
+const zoneCentre = (id: string) => {
+  const [x0,y0,x1,y1] = SHIFT_FLOOR_ZONES.find(z => z.id === id)!.bounds;
+  return [(x0+x1)/2,(y0+y1)/2] as const;
+};
+
+test('the wet floor puts each cited zone under a G1 standing in it without a rebuild, and a run keeps its own zone', async () => {
+  const wasm = await worldBindings(), models = worldRobotModels();
+  const ids = SHIFT_FLOOR_ZONES.map(z => z.id);
+  const start = ids.map(id => ({id:`g1-${id}`,archetype:'g1',x:zoneCentre(id)[0],y:zoneCentre(id)[1],yaw:0}));
+  const hazard = new WorldFleet(wasm,models,null,{slipReadback:true});
+  const given = new WorldFleet(wasm,models,null,{slipReadback:true,floorZones:parseFloorZones('sink=0.5')});
+  const lowest = (w: WorldFleet) => Object.fromEntries(ids.map(id => [id,w.read(`g1-${id}`)!.slip!.minMu]));
+  try {
+    for (const w of [hazard,given]) {
+      w.sync(start,[]);
+      for (let j=0;j<24;j++) w.step(.032);
+    }
+    expect(lowest(hazard)).toEqual({sink:.78,dish:.78,range:.78});
+    expect(lowest(given)).toEqual({sink:.5,dish:.78,range:.78});
+    const boxes = hazardFloorBoxes();
+    expect(boxes.map(b => b.id)).toEqual(['hazard-floor-sink','hazard-floor-dish','hazard-floor-range']);
+    for (const w of [hazard,given]) {
+      const before = start.map(r => w.read(r.id));
+      w.sync(start,boxes);
+      w.sync(start,boxes);
+      expect(w.builds).toBe(1);
+      expect(start.map(r => w.read(r.id))).toEqual(before);
+      for (let j=0;j<24;j++) w.step(.032);
+    }
+    // Each robot stands on its zone's own friction. The run's sink keeps the friction the run gave it, though the
+    // hazard's is lower and the floor takes the lowest of its zones.
+    expect(lowest(hazard)).toEqual({sink:.28,dish:.24,range:.71});
+    expect(lowest(given)).toEqual({sink:.5,dish:.24,range:.71});
+    // Clearing the hazard rebuilds a dry world (its readback starts again).
+    hazard.sync(start,[]);
+    expect(hazard.builds).toBe(2);
+    for (let j=0;j<24;j++) hazard.step(.032);
+    expect(lowest(hazard)).toEqual({sink:.78,dish:.78,range:.78});
+  } finally { hazard.dispose(); given.dispose(); }
+}, 120000);
+
+test('the page wet_floor hazard puts the cited zones on the world floor, and clearing it takes them off', async () => {
+  const wasm = await worldBindings(), models = worldRobotModels();
+  const [x,y] = zoneCentre('sink');
+  const fleet = new CommissaryFleetController(map,'patrol',undefined,true,'fixed-map');
+  expect(fleet.initializeNativeMechanics()).toBe(true);
+  const id = fleet.addRobot('g1','test-g1',{position:[x,y,0],yaw:0});
+  for (const peer of [...fleet.robots]) if (peer.id !== id) fleet.removeRobot(peer.id);
+  fleet.setGoalPosition(id,[x,y,0]);
+  const world = new WorldFleet(wasm,models,null,{slipReadback:true});
+  fleet.useWorldPhysics(world);
+  const lowest = () => world.read(id)!.slip!.minMu;
+  try {
+    for (let t=0;t<24;t++) fleet.step(1/32,idle);
+    expect(lowest()).toBe(.78);
+    fleet.toggleHazard('wet_floor',true);
+    for (let t=0;t<24;t++) fleet.step(1/32,idle);
+    expect(world.builds).toBe(1);
+    expect(lowest()).toBe(.28);
+    fleet.toggleHazard('wet_floor',false);
+    for (let t=0;t<24;t++) fleet.step(1/32,idle);
+    expect(world.builds).toBe(2);
+    expect(lowest()).toBe(.78);
+  } finally { world.dispose(); }
+}, 120000);

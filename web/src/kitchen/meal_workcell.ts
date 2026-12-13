@@ -2100,7 +2100,10 @@ export class MealWorkcell {
     // change would turn the cook's hand into the oven door before that retreat.
     const approachKey = assignment &&
       [assignment.id, assignment.station, rangeTool && assignment.id !== "drain" ? tool?.toolId : ""].join("/");
-    if (boardKnife && cook && !cook.carried && !tool?.held && apron && apron.task === approachKey &&
+    // A detour around a carrier can put a swinging shoe against the pantry
+    // wall just as the cook turns back towards the shelf.
+    const pantryPickup = assignment?.station === "pantry" && assignment.phase === "collect";
+    if ((boardKnife || pantryPickup) && cook && !cook.carried && !tool?.held && apron && apron.task === approachKey &&
         !this.traffic?.current(worker.id)?.waitFor) {
       const planting = approachKey + "/plant-feet";
       if (this.routes.get(worker.id) === planting) {

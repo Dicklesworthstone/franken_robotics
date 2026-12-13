@@ -812,6 +812,62 @@ async function storageWorkcell() {
   return {cell, batch, props, fleet, cad, kitchen};
 }
 
+for (const hz of [30, 32]) test(`the P95 cook plants a blocked shoe and finishes the pantry approach at ${hz} Hz`, async () => {
+  const {cell, batch, fleet, cad} = await storageWorkcell();
+  cell.start("hybrid", "minestrone", batch);
+  fleet.robots = [];
+  const id = "chef-line", crew = cell["crew"], contacts = cell["contacts"], dt = 1 / hz;
+  const packet = fleet.snapshot();
+  // Seed 102 after yielding to the pasta carrier. The detour turns toward
+  // the shelf before the left shoe can finish its step along the south wall.
+  const at = {x: 12.443203139, y: 1.598539163, yaw: -2.444608697};
+  const goal = {x: 11.2495, y: 1.115, yaw: Math.PI / 2};
+  const job = {id: "beans", phase: "collect", station: "pantry", worker: id, progress: 0} as const;
+  setScenarioWalkSpeed(1.0716337085591399);
+  try {
+    for (const who of crew.ids()) crew.release(who);
+    batch.assignments.set(id, job);
+    crew.dispatch({staff_id: id, seq: ++cell["commandSeq"], preset: "p95", at, goal: at, activity: "walk"});
+    cell["people"] = crew.frames();
+    const direct = () => cell["direct"](cell["workers"](packet)[0]!, job);
+    direct();
+    expect(cell["staffAprons"].get(id)?.at[1]).toBeCloseTo(goal.y, 6);
+    crew.dispatch({staff_id: id, seq: ++cell["commandSeq"], goal,
+      via: [{x: 11.3995, y: .724807615}, {x: goal.x, y: .465}], activity: "prep", gesture: "touch"});
+    const step = () => {
+      contacts.resolve(cad, packet, packet, crew.propose(dt), () => {}, [], new Map(), dt, [], undefined,
+        {pose: (who, f) => crew.previewFraction(who, f), physical: () => []});
+      const result = contacts.last!.agents.get(id)!;
+      crew.commitFraction(id, result.fraction);
+      cell["people"] = crew.frames();
+      return result;
+    };
+    let hit = step();
+    for (let i = 0; i < 3 * hz && hit.fraction === 1; i++) hit = step();
+    expect(hit.fraction).toBeLessThan(1);
+    expect(hit.contacts.some(c => c.a.link === "foot_L" && c.b.fixture === "arch_walls_frp_and_ss" && c.gap_m >= 0)).toBe(true);
+    const stopped = cell["people"][0]!.root;
+    let planted = false;
+    for (let i = 0; i < 6 * hz; i++) {
+      direct();
+      expect(step().fraction).toBe(1);
+      const cook = cell["people"][0]!;
+      if (!planted) {
+        expect(cook.root).toEqual(stopped);
+        planted = cook.phase === "standing";
+      }
+      if (Math.hypot(cook.root.x - goal.x, cook.root.y - (goal.y + .65)) < .026) break;
+    }
+    const end = cell["people"][0]!.root;
+    expect(planted).toBe(true);
+    expect(Math.hypot(end.x - goal.x, end.y - (goal.y + .65))).toBeLessThan(.026);
+    expect(Math.abs(end.yaw - goal.yaw)).toBeLessThan(.05);
+  } finally {
+    setScenarioWalkSpeed();
+    cell.dispose();
+  }
+}, 45_000);
+
 test("a traffic stop on the way to the griddle keeps both kettle grips and the measured load", async () => {
   const {cell, batch, props, fleet, cad} = await storageWorkcell();
   cell.start("hybrid", "minestrone", batch);

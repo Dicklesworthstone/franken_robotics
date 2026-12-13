@@ -2284,12 +2284,14 @@ async function start() {
     location.replace('/kitchen/patrol/');
     return;
   }
-  // The native solver and surveyed scene have no dependency on one another.
-  const [scene, dynamics] = await Promise.all([loadKitchen({
+  // The surveyed fixture solids, scene and solver can all load independently.
+  const [scene, dynamics, fixtures] = await Promise.all([loadKitchen({
     shadowMapSize: deviceProfile.shadowMapSize,
     maxAnisotropy: deviceProfile.maxAnisotropy,
     useEquipmentTwin: deviceProfile.useEquipmentTwin,
-  }), initKitchenWasm()]);
+  }), initKitchenWasm(), useWorldPhysics(query) && query.get('worldFixtures') !== 'boxes'
+    ? fetch('/kitchen/world/fixture_twins.json').then(r => r.ok ? r.json() as Promise<FixtureTwinAsset> : null).catch(() => null)
+    : null]);
   if (shuttingDown) return;
   if (!dynamics) throw new Error('FrankenSim dynamics could not be loaded.');
   kitchen = scene;
@@ -2338,11 +2340,6 @@ async function start() {
   initPhysicsSwitch(query, () => meal?.snapshot());
   if (useWorldPhysics(query)) {
     const models = worldRobotModels();
-    // The kitchen's fixtures as the world holds them: boxes built from the scene's own contact solids (every counter,
-    // shelf and appliance body). `worldFixtures=boxes` keeps one bounding box per fixture instead.
-    const fixtures = query.get('worldFixtures') === 'boxes' ? null
-      : await fetch('/kitchen/world/fixture_twins.json').then(r => r.ok ? r.json() as Promise<FixtureTwinAsset> : null).catch(() => null);
-    if (shuttingDown) return;
     // `torques=1` reads back the torque each robot joint delivers (getStats().worldPhysics.torques), `slip=1` how far its
     // feet slip (.slip), and `floorzones=shift` wets the floor at the sink and the dish table.
     const worldOptions = worldOptionsFrom(query);
@@ -2361,6 +2358,7 @@ async function start() {
     if (shuttingDown) return;
   }
   if (practical) {
+    text('stage-status', 'Loading the crew, cookware and appliances…');
     meal = await createMealWorkcell({scene:kitchen.scene, manifest:kitchen.manifest, contacts:serviceContacts, controller, cadFleet,
       detailedStaff: deviceProfile.useDetailedStaff,
       clockHeld:()=>serviceCameraHold() !== null,

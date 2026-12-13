@@ -128,9 +128,13 @@ export function measureKitchenLab(lab: typeof KitchenLab, pressurePa = 101325): 
 
 export async function loadKitchenMeasurements() {
   const url = "/kitchen/thermal/fs_kitchen_engine.js";
-  const [bindings, twin, cold]: [typeof KitchenLab, KitchenTwinBindings, ColdTwinBindings] =
-    await Promise.all([import(url), loadKitchenTwin(), loadColdTwin()]);
-  await bindings.default();
+  // Importing the glue alone doesn't fetch the thermal engine. Start its
+  // WASM download as soon as the glue arrives, alongside both twins.
+  const lab = import(url).then(async (bindings: typeof KitchenLab) => {
+    await bindings.default();
+    return bindings;
+  });
+  const [bindings, twin, cold] = await Promise.all([lab, loadKitchenTwin(), loadColdTwin()]);
   return withColdChain(withRangeBurners(measureKitchenLab(bindings), twin), cold);
 }
 

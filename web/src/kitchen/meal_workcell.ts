@@ -228,23 +228,30 @@ export function clearOfPickupStation(world: SpatialContactWorld, accepted: Agent
   return false;
 }
 
-export async function createMealWorkcell(options: WorkcellOptions) {
-  const stations = mealStations(options.manifest.fixtures);
-  const [rigs, measurements, props, { KitchenStaffView }, physics] = await Promise.all([
+async function loadMealStaff(options: WorkcellOptions) {
+  const [rigs, { KitchenStaffView }] = await Promise.all([
     fetch("/kitchen/staff/staff_rig_manifest.json").then(async (r) => {
       if (!r.ok) throw new Error("Kitchen staff rig manifest unavailable");
       return parseStaffManifest(await r.json());
     }),
-    loadKitchenMeasurements(),
-    MealProps.load(stations),
     import("./staff_rig"),
-    initKitchenWasm(),
   ]);
-  if (!physics?.kitchen_door_exchange) throw new Error("FrankenSim appliance doorway solver is unavailable");
   const presets = chefRoster(options.prepPreset).map((c) => c.preset);
   const view = options.detailedStaff === false
     ? await KitchenStaffView.loadLight(rigs, presets)
     : await KitchenStaffView.load(rigs, presets);
+  return {rigs, view};
+}
+
+export async function createMealWorkcell(options: WorkcellOptions) {
+  const stations = mealStations(options.manifest.fixtures);
+  const [{rigs, view}, measurements, props, physics] = await Promise.all([
+    loadMealStaff(options),
+    loadKitchenMeasurements(),
+    MealProps.load(stations),
+    initKitchenWasm(),
+  ]);
+  if (!physics?.kitchen_door_exchange) throw new Error("FrankenSim appliance doorway solver is unavailable");
   return new MealWorkcell(options, stations, rigs, measurements, props, view);
 }
 

@@ -17,14 +17,33 @@ type KitchenWindow = typeof globalThis & {
   } };
 };
 
-export async function checkPhoneKitchen(phone: Page) {
+export async function checkPhoneKitchen(phone: Page, delay?: "scene" | "cold") {
   const heavy: string[] = [];
   phone.on("request", request => {
     const path = new URL(request.url()).pathname;
     if (/^\/kitchen\/(badas\/|f3d\/|equipment\.mjs|staff\/p\d+\.glb)/.test(path)) heavy.push(path);
   });
   const fits = () => phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
-  await phone.goto("/kitchen/");
+  if (delay) {
+    // Hold one real download until the independent ones have started.
+    // A serial dependency would leave a cold phone waiting on this request.
+    const [slow, ...independent] = delay === "scene"
+      ? ["**/assets/commissary_catering_3200.glb", "**/world/fixture_twins.json"] as const
+      : ["**/twin/frob_kitchen_cold_bg.wasm", "**/thermal/fs_kitchen_engine_bg.wasm", "**/staff/chef_rig_p50.glb"] as const;
+    const release = Promise.withResolvers<void>();
+    await phone.route(slow, async route => {
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await Promise.all([
+        ...[slow, ...independent].map(path => phone.waitForRequest(path)),
+        phone.goto("/kitchen/", {waitUntil: "domcontentloaded"}),
+      ]);
+    } finally {
+      release.resolve();
+    }
+  } else await phone.goto("/kitchen/");
   assert(await fits(), "Kitchen overflows the phone");
   // The app exports getStats before its first fetch. Require real work from
   // the world, renderer and robot camera before testing the touch controls.
@@ -76,7 +95,7 @@ if (import.meta.main) {
     for (const desktopSite of [false, true]) {
       const primary = await openPhone(desktopSite);
       primary.on("pageerror", error => errors.push(error.message));
-      await checkPhoneKitchen(primary);
+      await checkPhoneKitchen(primary, desktopSite ? "scene" : "cold");
       await primary.close();
     }
     console.log("WebKit 3D service, world, camera and touch controls passed in phone and desktop-site modes");

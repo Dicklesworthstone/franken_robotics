@@ -15,7 +15,10 @@ import { KitchenMealService, minestroneIngredients } from "./kitchen/meal_servic
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { mealStations } from "./kitchen/meal_service";
+import { DelayedWorldPhysics } from "./kitchen/shift_record";
 import { HANDLE_TOLERANCE_M } from "./kitchen/work_grip";
+import { WorldFleet } from "./kitchen/world_fleet";
+import { worldRobotModels } from "./kitchen/world_models";
 import { handModel } from "./kitchen/staff_hand_contacts";
 import {
   type AgentProposal,
@@ -529,6 +532,67 @@ test("a single pad on the cooler bar yields to the cook after a sustained hard s
   expect(contacts.world.restingSupport("produce", null, "fx_" + sinkFixture.replaceAll("-", "_"), .002, .88)).toBeTruthy();
   cell.dispose();
 }, 120_000);
+
+for (const hz of [30, 32]) {
+  test(`Optimus returns under the lost rinse paddle and finishes washing at ${hz} Hz`, async () => {
+    expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+    const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+    bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+    const fixtures = await asset("world/fixture_twins.json").json();
+    const {lab, stations, controller, cadFleet, contacts, cell} = await fittedWorkcell("cold-start");
+    controller.useWorldPhysics(new DelayedWorldPhysics(new WorldFleet(bindings, worldRobotModels(), fixtures), 3));
+    controller.armPosture = worker => cadFleet.workArmAngles(worker);
+
+    // ens-a-new/world-s101 at 279.1 s. Rebuild the dock and interrupted wash
+    // with the arm down. The log has the palm position but no joint velocities.
+    const dt = 1 / hz, id = "optimus-01", yaw = 1.5707943349018312;
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+    batch.scaleLabour(1.3927617263512717);
+    for (const job of ["board-setup", "water", "base", "produce", "beans"] as const) batch.completed.add(job);
+    batch.lots.produce.at = "sink";
+    batch.assignments.set(id, {id: "wash", worker: id, phase: "collect", station: "sink", progress: 107.03201508963575});
+    const wash = batch.assignments.get(id)!;
+    cell.start("hybrid", "minestrone", batch);
+    for (const peer of [...controller.robots]) if (peer.id !== id) controller.removeRobot(peer.id);
+    const robot = controller.robots[0]!;
+    robot.pose.t = [2.586743041101895, 18.275535988650038, 0];
+    robot.pose.q = [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)];
+    robot.yaw_rad = yaw;
+    cell["handStages"].set(id, {key: "wash/collect/sink/", step: 2});
+    cell["releasing"].set(id, {object: "rinse-sprayer", job: "wash", station: "sink", stance: [2.587, 18.278], yaw});
+
+    let packet = controller.snapshot(), reentered = false, slidUnder = false;
+    for (let tick = 0; tick < 40 * hz && !batch.completed.has("wash"); tick++) {
+      const pressed = contacts.grasp.robotRinseContact(id), prior = wash.progress;
+      cell.beforeStep(dt, packet);
+      if (wash.progress > prior) {
+        expect(pressed).toBeTruthy();
+        expect(slidUnder).toBe(true);
+        expect(wash.progress - prior).toBeLessThanOrEqual(dt + 1e-10);
+      }
+      packet = controller.step(dt, idleCamera);
+      cell.afterStep(packet);
+      if (slidUnder) continue;
+      const task = cell.snapshot()!.assignments.find(a => a.worker === id)!;
+      if (tick === 0) {
+        expect(task.approachStage).toBe(2);
+        expect(task.target).toEqual([2.387, 1.055, -18.865]);
+        expect(task.gripErrorM).toBeGreaterThan(.5);
+      }
+      if (task.approachStage === 0 && task.via) {
+        expect(task.handReady).toBe(false);
+        reentered = true;
+      }
+      if (reentered && task.approachStage === 1 && task.via) slidUnder = true;
+    }
+    expect(reentered).toBe(true);
+    expect(wash.progress).toBeCloseTo(batch.jobSeconds("wash"), 7);
+    expect(batch.history).toContainEqual(expect.objectContaining({id: "wash", worker: id}));
+    expect(controller.worldFall).toBeNull();
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }, 120000);
+}
 
 test("the wet Optimus hand releases the sink while a distant arm-dog takes a fast stride", async () => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();

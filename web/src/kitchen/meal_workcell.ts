@@ -3762,6 +3762,12 @@ export class MealWorkcell {
               ? Math.max(-limit, Math.min(limit, .35 * (touch.gap_m + this.contacts.grasp.give / 4)))
               : Math.max(-limit, Math.min(limit, 2.5 * (touch.gap_m + 0.0012)));
             requested.addScaledVector(n, -travel);
+          } else if (pad && !touch && r.joints.world_root) {
+            // After re-docking the index can be outside the lever's entire
+            // feedback range. Raise it on the aisle side again before sliding
+            // under the paddle. The spring and measured contact still gate flow.
+            stage.step = 0;
+            stage.rinseStance = undefined;
           }
         }
       }

@@ -452,7 +452,7 @@ type KneeHousings = ReturnType<typeof kneeHousings>;
 
 // On a slip the gait clock can enter double support while the heel is still
 // passing the other shin. Check both paths even in that part of the step.
-function clearSlippingShin(knees: KneeHousings, soles: SoleSurface[][], previous: LegSample, next: LegSample,
+function clearSlippingShin(body: Body, knees: KneeHousings, soles: SoleSurface[][], previous: LegSample, next: LegSample,
   from: Frame, to: Frame, dt: number, motors: Record<string, number>) {
   const pose = (f: Frame): RigidPose => ({p: f.p.toArray(), q: f.q.toArray()});
   const motion = ({leg, chain, pitchIndex, pitchChain, toe}: KneeHousings["legs"][number]) => {
@@ -479,13 +479,35 @@ function clearSlippingShin(knees: KneeHousings, soles: SoleSurface[][], previous
   for (const joint of ["pitchIndex", "kneeIndex"] as const) for (const moving of order) {
     const {leg, old, q, ankle} = moving;
     const sole = soles[moving === left ? 0 : 1]!;
-    if (shoeSupport(sole, ankle, previous, up, -1).y <= 0) continue;
+    const startGap = shoeSupport(sole, ankle, previous, up, -1).y;
+    // A clipped step can leave the fitted sole below the slab. Only
+    // continue an already requested lift out of that penetration.
+    const lifting = touching && startGap < -floorSolveToleranceM &&
+      shoeSupport(sole, forward(leg, to, q, frame()), next, up, -1).y > SOLE_FLOOR_MARGIN_M;
+    if (startGap <= 0 && !lifting) continue;
     const index = moving[joint], motor = leg[index]!, [lo, hi, rate] = motor.band;
     const desired = q[index]!, start = old[index]!;
+    const pitch = leg.length - 2, ankleTarget = q[pitch]!;
     const safe = (angle: number) => {
       q[index] = angle;
+      if (lifting) {
+        // Counter the pitch correction at the ankle. An otherwise clear
+        // knee sweep can drive the toe farther into the floor on the way up.
+        const [low, high, speed] = leg[pitch]!.band;
+        q[pitch] = bounded(ankleTarget + desired - angle,
+          Math.max(low, old[pitch]! - speed * dt), Math.min(high, old[pitch]! + speed * dt));
+        for (let i = 1; i < 16; ++i) {
+          const u = i / 16, sample = {...previous};
+          // Translation along the floor and heading cannot change sole height.
+          for (const key of ["z", "roll", "pitch", "time", "blend", "brace"] as const) {
+            sample[key] = MathUtils.lerp(previous[key], next[key], u);
+          }
+          const part = forward(leg, pelvis(body, sample), old.map((x, k) => MathUtils.lerp(x, q[k]!, u)), frame());
+          if (shoeSupport(sole, part, sample, up, -1).y < startGap) return false;
+        }
+      }
       const foot = forward(leg, to, q, frame());
-      if (shoeSupport(sole, foot, next, up, -1).y < 0) return false;
+      if (shoeSupport(sole, foot, next, up, -1).y < (lifting ? SOLE_FLOOR_MARGIN_M : 0)) return false;
       const adjusted = moving.path(foot);
       const a = moving === left ? adjusted : left, b = moving === right ? adjusted : right;
       return knees.pairs.every(pair => pair.swept(a[pair.a], b[pair.b]));
@@ -502,9 +524,11 @@ function clearSlippingShin(knees: KneeHousings, soles: SoleSurface[][], previous
         else closed = mid;
       }
       motors[motor.link.name] = open;
+      if (lifting) motors[leg[pitch]!.link.name] = q[pitch]!;
       return;
     }
     q[index] = desired;
+    q[pitch] = ankleTarget;
   }
 }
 
@@ -804,6 +828,6 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
     clearClosingShoes(chains, surfaces, gait, from, to, previous, next, dt, result, tractionLost);
   if (knees && surfaces && clock > 1e-8) clearSwingKnee(knees, surfaces, gait, previous, next, from, to, dt, result);
   if (knees && surfaces && tractionLost && clock > 1e-8)
-    clearSlippingShin(knees, surfaces, previous, next, from, to, dt, result);
+    clearSlippingShin(body, knees, surfaces, previous, next, from, to, dt, result);
   return result;
 }

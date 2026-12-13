@@ -2,6 +2,7 @@ import {MathUtils, Quaternion, Vector3} from "three";
 import {foot, makers, reach, TROT, type MotorAngles} from "../figures/bodies";
 import type {LegSample} from "./stance_drive";
 import {SOLE_FLOOR_MARGIN_M} from "./sole_contact";
+import {bodyLinkShapes, solidGap} from "./spatial_contacts";
 
 type Frame = {p: Vector3; q: Quaternion};
 const axisX = new Vector3(1, 0, 0), axisZ = new Vector3(0, 0, 1), down = new Vector3(0, -1, 0);
@@ -14,6 +15,12 @@ function makeRig() {
     const thigh = body.links.find(link => link.name === legName + ".thigh")!;
     const shank = body.links.find(link => link.name === legName + ".shank")!;
     const paw = shank.parts.find(p => p.s === "ball" && p.m === "rubber")!;
+    const collar = bodyLinkShapes({...shank, parts: shank.parts.filter(p => p.s === "ring")})[0];
+    if (collar?.kind !== "cylinder") throw new Error(`${legName}: missing ankle collar`);
+    // Express the fitted ring in the paw frame, whose origin is the rubber centre.
+    const offset = new Vector3(...collar.c).sub(new Vector3(...paw.p));
+    collar.c = offset.toArray();
+    const reachM = offset.length() + Math.hypot(collar.halfHeight, Math.max(collar.rTop, collar.rBottom));
     const joints = [hip, thigh, shank];
     const dt = TROT.period / 256;
     let kneeMin = Infinity, kneeMax = -Infinity;
@@ -28,7 +35,7 @@ function makeRig() {
     }
     return {joints, hip: new Vector3(...hip.at), thigh: new Vector3(...thigh.at),
       shank: new Vector3(...shank.at), paw: new Vector3(...paw.p), radius: paw.d[0], kneeMin, kneeMax,
-      rate: Math.max(...jointRates), jointRates,
+      collar, reachM, rate: Math.max(...jointRates), jointRates,
       // The chassis builder places diagonally opposite legs in the same support phase.
       phase: (hip.at[0] < 0) !== (hip.at[2] > 0) ? 0.5 : 0};
   });
@@ -237,9 +244,25 @@ export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to:
   for (let i = 0; i < feet.length; i++) for (let j = i + 1; j < feet.length; j++) {
     const a = feet[i]!, b = feet[j]!;
     normal.subVectors(a.paw.p, b.paw.p);
-    if (normal.lengthSq() > (a.leg.radius + b.leg.radius + SOLE_FLOOR_MARGIN_M) ** 2) continue;
-    const aTravel = pawMotionAlong(a.leg, from, a.q, result, a.paw.p, normal);
-    const bTravel = -pawMotionAlong(b.leg, from, b.q, result, b.paw.p, normal);
+    const reach = Math.max(a.leg.reachM + b.leg.radius, b.leg.reachM + a.leg.radius);
+    if (normal.lengthSq() > (reach + SOLE_FLOOR_MARGIN_M) ** 2) continue;
+    let gap = normal.length() - a.leg.radius - b.leg.radius;
+    let pointA = a.paw.p, pointB = b.paw.p;
+    // A tucked paw can hit the opposite steel collar before the rubber
+    // spheres meet. Use the actual witness point for the collar's lever.
+    for (const [ankle, foot] of [[a, b], [b, a]] as const) {
+      const {p, q} = ankle.paw, centre = foot.paw.p;
+      const hit = solidGap(ankle.leg.collar, {p: p.toArray(), q: q.toArray()},
+        {kind: "sphere", c: centre.toArray(), r: foot.leg.radius}, null);
+      if (hit.gap >= gap) continue;
+      gap = hit.gap;
+      normal.fromArray(hit.n).multiplyScalar(ankle === a ? 1 : -1);
+      pointA = ankle === a ? new Vector3(...hit.pa) : a.paw.p;
+      pointB = ankle === b ? new Vector3(...hit.pa) : b.paw.p;
+    }
+    if (gap > SOLE_FLOOR_MARGIN_M) continue;
+    const aTravel = pawMotionAlong(a.leg, from, a.q, result, pointA, normal);
+    const bTravel = -pawMotionAlong(b.leg, from, b.q, result, pointB, normal);
     if (aTravel + bTravel >= 0) continue;
     // Near touching rubber, a safe end pose may still cross the neighbour
     // at the beginning of the motor sweep. Let the leg moving apart lead.
@@ -257,9 +280,9 @@ export function drivePaws(previous: LegSample, next: LegSample, from: Frame, to:
     // allowing separating axes such as hip abduction to open the gap.
     if (remainingTravel < 0) {
       const opp = normal.clone().negate();
-      for (const [foot, dir] of [[a, normal], [b, opp]] as const) {
+      for (const [foot, dir, point] of [[a, normal, pointA], [b, opp, pointB]] as const) {
         if (held.has(foot)) continue;
-        const terms = pawJointMotionAlong(foot.leg, from, foot.q, result, foot.paw.p, dir);
+        const terms = pawJointMotionAlong(foot.leg, from, foot.q, result, point, dir);
         const q = foot.leg.joints.map((joint, k) => (terms[k]! < 0 ? foot.q[k]! : result[joint.name]!));
         const maxStep = foot.leg.rate * Math.max(dt, next.time - previous.time);
         obeyFloor(foot.leg, to, q, foot.q, maxStep);

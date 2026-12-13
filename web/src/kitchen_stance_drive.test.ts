@@ -1053,6 +1053,55 @@ for (const sample of [
   rig.dispose();
 });
 
+test("Optimus clears the opposing knee on the slipping approach to collect the pasta pan", () => {
+  // Seed 1 at 32 Hz. The unloaded turn reached both sagittal motor limits.
+  const dt = 1 / 32, rig = humanoidRig("optimus");
+  const previous = {x: 9.962610648186564, y: 8.683942719015471, z: -.006107213643096301,
+    yaw: .8826929194037625, roll: -.007319394143289415, pitch: -.01230795344207003, time: 350.47451035195326,
+    blend: 1, brace: 0, angles: {
+      "left.hip.yaw": -.7785085897557558, "left.hip.roll": .05836535345608205, "left.hip.pitch": .40702733469627145,
+      "left.knee": -.7048833727822205, "left.ankle.pitch": .26624637532141815, "left.ankle.roll": -.05188851704704154,
+      "right.hip.yaw": -.06461458692393698, "right.hip.roll": -.028609625218053027, "right.hip.pitch": .39340438350915624,
+      "right.knee": -.6882030897404466, "right.ankle.pitch": .2974833257368194, "right.ankle.roll": .028801677117231105,
+    }};
+  const next = {x: 9.96049954431515, y: 8.68820917534135, z: -.0058426147222961035,
+    yaw: .9414264192105414, roll: -.00969221428997863, pitch: -.013140086654590754, time: 350.643113977753, blend: 1, brace: 0};
+  const rejected = {...previous.angles,
+    "left.hip.roll": .07381403456171837, "left.hip.pitch": .5945273346962714, "left.knee": -.9548833727822205,
+    "left.ankle.pitch": .2915182739506057, "left.ankle.roll": -.06733719815267786,
+    "right.hip.roll": -.015081197428094259, "right.hip.pitch": .23793980081675847, "right.knee": -.6295923804002943,
+    "right.ankle.pitch": .3943371990890649, "right.ankle.roll": .015273249327272337};
+  const before = rig.pose(previous, 0), inward = rig.pose({...next, angles: rejected}, 1);
+  const stop = rig.sweep(before, inward);
+  expect(stop.fraction).toBeLessThan(.001);
+  expect(stop.contacts.some(c => c.a.link === "left.knee" && c.b.link === "right.knee")).toBe(true);
+  const angles = driveStance("optimus", previous, next, dt, true);
+  const clear = rig.pose({...next, angles}, 2);
+  expect(before.soles.left.floorGapM).toBeLessThan(-.003);
+  expect(before.soles.right.floorGapM).toBeLessThan(-.0009);
+  expect(rig.sweep(before, clear).fraction).toBe(1);
+  expect(clear.gap("left.knee", 0, "right.knee", 0)).toBeGreaterThan(.00149);
+  for (const side of ["left", "right"] as const) {
+    expect(clear.soles[side].floorGapM).toBeGreaterThan(.003);
+    for (const [name, speed] of [["hip.roll", 4.5], ["hip.pitch", 6], ["knee", 8], ["ankle.pitch", 6]] as const) {
+      const key = `${side}.${name}` as const;
+      expect(Math.abs(angles[key]! - previous.angles[key])).toBeLessThanOrEqual(speed * dt + 1e-9);
+    }
+  }
+  for (let i = 1; i < 16; i++) {
+    const u = i / 16, partial = {...next, angles: Object.fromEntries(Object.entries(previous.angles)
+      .map(([name, start]) => [name, start + (angles[name]! - start) * u]))};
+    for (const key of ["x", "y", "z", "yaw", "roll", "pitch", "time"] as const) {
+      partial[key] = previous[key] + (next[key] - previous[key]) * u;
+    }
+    const step = rig.pose(partial, 2 + i);
+    for (const side of ["left", "right"] as const) {
+      expect(step.soles[side].floorGapM).toBeGreaterThan(before.soles[side].floorGapM);
+    }
+  }
+  rig.dispose();
+});
+
 test("the Optimus knee bearings clear each other through left and right aisle turns", () => {
   const spec = ARCHETYPE_CATALOG.optimus!, gap = optimusKneeGap();
   const approaches = [
@@ -1393,10 +1442,16 @@ test.each([
   for (const joint of ["left.hip.yaw", "right.hip.yaw"] as const) {
     expect(motor[joint]! - start.angles[joint]).toBeCloseTo(nextGait[joint]! - beforeGait[joint]!, 10);
   }
-  // An inward roll is within the same motor's rate limit and still hits those two solids at time zero.
+  // Rounded encoder readings can leave a nanometre-scale gap. Resolve the
+  // approach, then demand exactly zero inward travel from actual contact.
   const inward = rig.pose({...start, angles: {...start.angles, "left.hip.roll": start.angles["left.hip.roll"] - .01}}, 2);
-  const stopped = rig.sweep(from, inward);
   expect(gap(inward)).toBeLessThan(-.001);
+  const touch = rig.sweep(from, inward);
+  expect(touch.fraction * .01).toBeLessThan(1e-9);
+  expect(touch.contacts.some(c => c.gap_m >= 0 && c.gap_m <= gap(from) + 1e-12 &&
+    [c.a,c.b].some(s => s.link === "left.toe" && s.shape === 0) &&
+    [c.a,c.b].some(s => s.link === "right.ankle.roll" && s.shape === 0))).toBe(true);
+  const stopped = rig.sweep({...from, root: touch.root, links: touch.links}, inward);
   expect(stopped.fraction).toBe(0);
   expect(stopped.contacts.some(c => c.toi === 0 && [c.a,c.b].some(s => s.link === "left.toe" && s.shape === 0)
     && [c.a,c.b].some(s => s.link === "right.ankle.roll" && s.shape === 0))).toBe(true);

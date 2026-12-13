@@ -260,6 +260,66 @@ test("a settled parked arm-dog retains all four admitted material contacts", () 
   expect(r.pinError).toBeLessThan(2e-7);
 });
 
+function pawSweep(initial: Record<string, number>, arm: readonly number[], aperture: number) {
+  const body = makers["quad-arm"]!(false), motors = {...initial};
+  for (const link of body.links) {
+    const position = quadArmLinkAngle(link.name, arm, aperture);
+    if (position !== undefined) motors[link.name] = position;
+  }
+  const model = frames({...body, links: body.links.map(l => l.name in motors ? {...l, turn: () => motors[l.name]!} : l)});
+  const pose = (q: Record<string, number>) => {
+    Object.assign(motors, q);
+    const matrices = model.pose(0, new Matrix4());
+    return Object.fromEntries(body.links.map((l, i) => [l.name, poseFromThreeMatrix(matrices[i]!)]));
+  };
+  const id = "quad-arm-01", root = planarPose(0, 0, 0), from = pose(initial);
+  const world = new SpatialContactWorld();
+  world.registerAgent(articulatedRobotDef(id, body.links));
+  const sweep = (q: Record<string, number>) => {
+    world.setAgentPose(id, root, from);
+    const to = pose(q), links = Object.fromEntries(body.links.map(l => [l.name, {from: from[l.name]!, to: to[l.name]!}]));
+    return world.resolve([{id, root: {from: root, to: root}, links}]).agents.get(id)!;
+  };
+  const shapes = (name: string) => bodyLinkShapes(body.links.find(l => l.name === name)!);
+  return {body, pose, sweep, from, shapes};
+}
+
+test("the loaded arm-dog parts its front paw from the opposite ankle collar on the dry delivery turn", () => {
+  // Seed 9, 32 Hz. The rubber centres still clear one another at the rejected step.
+  const dt = 1 / 32, initial: Record<string, number> = {
+    "fore.left.hip": -.230293340127266, "fore.left.thigh": .632102309317785, "fore.left.shank": -1.326214227743208,
+    "fore.right.hip": .563278243237922, "fore.right.thigh": .687981566407483, "fore.right.shank": -1.177807869042244,
+    "hind.left.hip": .239714944760613, "hind.left.thigh": -.699448833678425, "hind.left.shank": 1.166807372818667,
+    "hind.right.hip": -.180805263006447, "hind.right.thigh": -.576696970724895, "hind.right.shank": 1.164474971945907,
+  };
+  const read = {x: 13.46481310324, y: 9.10242571889, z: -.00013104544, yaw: .00586646688,
+    roll: -.00565894411, pitch: -.00257931885, time: 60.81740357069, blend: 1, brace: 0, angles: initial};
+  const next = {x: 13.46646889160, y: 9.10642880920, z: -.00013135033, yaw: .00580262034,
+    roll: -.00786036409, pitch: -.00346065025, time: 60.82547728125, blend: 1, brace: 0};
+  const rejected = {"fore.left.hip": -.226990386074, "fore.left.thigh": .635875502640,
+    "fore.left.shank": -1.317819837307, "fore.right.hip": .559478311080,
+    "fore.right.thigh": .601931864066, "fore.right.shank": -1.207502729555,
+    "hind.left.hip": .235915012602, "hind.left.thigh": -.794443779429, "hind.left.shank": 1.198383447587,
+    "hind.right.hip": -.177005330848, "hind.right.thigh": -.560921968628, "hind.right.shank": 1.173214981393};
+  const {pose, sweep, from, shapes} = pawSweep(initial, [-.00081857, 2.01119032, -1.84352607, 0, -.16766426, 0], .14373086);
+  const left = shapes("fore.left.shank"), rubber = shapes("fore.right.shank")[2]!;
+  const gap = (p: ReturnType<typeof pose>, shape: number) =>
+    solidGap(left[shape]!, p["fore.left.shank"]!, rubber, p["fore.right.shank"]!).gap;
+  expect(gap(from, 2)).toBeGreaterThan(SOLE_FLOOR_MARGIN_M);
+  expect(gap(from, 3)).toBeCloseTo(0, 8);
+  const stopped = sweep(rejected);
+  expect(stopped.fraction).toBeLessThan(.001);
+  expect(stopped.contacts.some(c => c.a.link === "fore.left.shank" && c.a.shape === 3 &&
+    c.b.link === "fore.right.shank" && c.b.shape === 2)).toBe(true);
+  const corrected = driveStance("quad-arm", read, next, dt, true);
+  expect(sweep(corrected).fraction).toBe(1);
+  expect(gap(pose(corrected), 3)).toBeGreaterThan(.0001);
+  for (const leg of quadStanceRig().legs) leg.joints.forEach((joint, i) => {
+    const delta = corrected[joint.name]! - initial[joint.name]!;
+    expect(Math.abs(delta)).toBeLessThanOrEqual(leg.jointRates[i]! * dt + 1e-8);
+  });
+});
+
 // Accepted encoders and the corresponding rejected motor requests after unloading
 // dry pasta. The first contact was the steel collar at 132.40625 s. At 200.125 s
 // the two rubber spheres were touching and the body stayed there beyond 594 s.
@@ -298,27 +358,8 @@ for (const sample of [{
     }
   }
   const previous: LegSample = {...sample.read, angles: initial};
-  const body = makers["quad-arm"]!(false), motors = {...initial};
-  for (const link of body.links) {
-    const position = quadArmLinkAngle(link.name, sample.arm, sample.aperture);
-    if (position !== undefined) motors[link.name] = position;
-  }
-  const model = frames({...body, links: body.links.map(l => l.name in motors ? {...l, turn: () => motors[l.name]!} : l)});
-  const pose = (q: Record<string, number>) => {
-    Object.assign(motors, q);
-    const matrices = model.pose(0, new Matrix4());
-    return Object.fromEntries(body.links.map((l, i) => [l.name, poseFromThreeMatrix(matrices[i]!)]));
-  };
-  const id = "quad-arm-01", root = planarPose(0, 0, 0), from = pose(initial);
-  const world = new SpatialContactWorld();
-  world.registerAgent(articulatedRobotDef(id, body.links));
-  const sweep = (q: Record<string, number>) => {
-    world.setAgentPose(id, root, from);
-    const to = pose(q), links = Object.fromEntries(body.links.map(l => [l.name, {from: from[l.name]!, to: to[l.name]!}]));
-    return world.resolve([{id, root: {from: root, to: root}, links}]).agents.get(id)!;
-  };
+  const {body, pose, sweep, from, shapes} = pawSweep(initial, sample.arm, sample.aperture);
   const hind = "hind.left.shank", fore = "fore.left.shank";
-  const shapes = (name: string) => bodyLinkShapes(body.links.find(l => l.name === name)!);
   const rearPaw = shapes(hind)[2]!, frontPaw = shapes(fore)[2]!, collar = shapes(fore)[3]!;
   if (rearPaw.kind !== "sphere" || frontPaw.kind !== "sphere" || collar.kind !== "cylinder") throw Error("missing ankle solids");
   const contacted = sample.shape === 3 ? collar : frontPaw;

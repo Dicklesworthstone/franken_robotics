@@ -2729,9 +2729,15 @@ impl Controller {
                     let side_ok = (rel[1] - side_of(s) * w0).abs() < 0.03 && rel[0].abs() < 0.03;
                     support([true, true], &mut sc.pts, &mut sc.hull);
                     let (_, out) = clamp_to_polygon(xi, &sc.hull, 0.0);
-                    if dock.is_some() && !moving && out <= 0.0 {
-                        // Docking: stand; the next docking step, if a foot is still off its foothold, starts with its
-                        // own weight shift.
+                    if out <= 0.0 && ((dock.is_some() && !moving) || (st.dock && moving)) {
+                        // Stand. Docking, the next docking step, if a foot is still off its foothold, starts with its
+                        // own weight shift. A walk commanded while a docking step swung starts from this stand too, as
+                        // any walk does: with its own weight shift, its first foot the one the command leads with.
+                        // Chained on at once, the next step swung the docking step's stance foot 0.13 s after the
+                        // landing, the DCM still over that foot and 10.7 cm off a reference the walk had moved to the
+                        // other side: Optimus, re-centring after the wash and sent on to the washed tray mid-step, ran
+                        // off sideways over its swinging foot and fell (world shift seeds 112 and 123, and the dry
+                        // floor's meal segment seed 5).
                     } else if moving || !side_ok || out > 0.0 {
                         // The foot that was stance swings next. Standing, if the DCM is still outside both feet, that
                         // next step is another catch (after a catch, its swing is staged across first, uncrossing).

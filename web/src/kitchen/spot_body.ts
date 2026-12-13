@@ -13,7 +13,7 @@
  *   frames, axes and ranges, link masses, centres of mass, inertias and collision meshes (reduced here to each link's
  *   bounding box), and the 0.036 m foot spheres. Its arm armature and every position gain are heuristic (its README),
  *   and the ±1000 N m leg force range is a placeholder; none of those is used.
- * - `assumed`: the mass reconciliation below, and the leg efforts.
+ * - `assumed`: the mass reconciliation below.
  *
  * The URDF's masses contradict Boston Dynamics' figures. Its body link alone is 32.86 kg, about the whole robot's
  * published net weight, and its legs add 4 × 4.37 kg on top: 50.34 kg against 32.5 kg. Its arm links sum to 6.011 kg
@@ -67,19 +67,182 @@ export const SPOT_HOME: Readonly<Record<string, number>> = {
 export const SPOT_KNEE_ZERO = -1.8;
 const isKnee = (joint: string) => /_kn$/.test(joint);
 
-/** A Menagerie joint angle in the world's convention (`SPOT_KNEE_ZERO`). */
+/**
+ * Menagerie's link names and the arm-dog's (`quadArmUrdf`). The world's controller, the grips and the fleet find legs,
+ * arm joints and the jaw by the arm-dog's names, so the URDF carries those; each joint takes its child link's name.
+ */
+export const SPOT_WORLD_LINK: Readonly<Record<string, string>> = {
+  body: "base",
+  ...Object.fromEntries(([["fl", "fore.left"], ["fr", "fore.right"], ["hl", "hind.left"], ["hr", "hind.right"]] as const)
+    .flatMap(([m, w]) => ([["hip", "hip"], ["uleg", "thigh"], ["lleg", "shank"]] as const).map(([a, b]) => [`${m}_${a}`, `${w}.${b}`]))),
+  arm_link_sh0: "arm.shoulder.yaw", arm_link_sh1: "arm.shoulder.pitch", arm_link_hr0: "arm.upper",
+  arm_link_el0: "arm.elbow.pitch", arm_link_el1: "arm.elbow.roll", arm_link_wr0: "arm.wrist.pitch",
+  arm_link_wr1: "arm.wrist.roll", arm_link_fngr: "arm.jaw",
+};
+
+const jointLink = (joint: string) => MENAGERIE_SPOT_ARM_LINKS.find((l) => l.joint?.name === joint)!;
+
+/** The world's name of a Menagerie joint: its child link's. */
+export const spotWorldJoint = (joint: string): string => SPOT_WORLD_LINK[jointLink(joint).name]!;
+
+/** The arm-dog's pitch joints turn about -y, Menagerie's about +y: the URDF takes the arm-dog's sense. */
+const isPitch = (j: SpotJoint) => j.axis[1] === 1;
+
+/** A Menagerie joint angle in the world's convention: the knees from `SPOT_KNEE_ZERO`, every pitch joint reversed. */
 export function spotWorldAngle(joint: string, q: number): number {
-  return isKnee(joint) ? q - SPOT_KNEE_ZERO : q;
+  const turned = isKnee(joint) ? q - SPOT_KNEE_ZERO : q;
+  return isPitch(jointLink(joint).joint!) && turned !== 0 ? -turned : turned;
 }
 
 /**
- * Joint efforts [N m]. The arm's and wrist's are the Spot Arm URDF's effort limits, as Menagerie's forceranges carry
- * them (published-anchor). Boston Dynamics publishes no leg torques, and Menagerie's ±1000 is a placeholder. The legs
- * keep the arm-dog's 48 N m estimate (assumed), so the swap changes only the body. The gripper's 30 N m is Menagerie's
- * class value (assumed).
+ * Boston Dynamics' published motor limits for Spot (Spot SDK 5.2.0, Joint Control, Supplemental Data,
+ * https://dev.bostondynamics.com/docs/concepts/joint_control/supplemental_data): per joint, its gear ratio and its motor's
+ * largest torque [N m at the motor; the table gives no unit, and the knee table below confirms it: 1.50 x its ratio is its
+ * printed output torque]. A joint's limit is their product. SH1 and EL0 share two motors through a coupling, so each is
+ * given the ratio of one; together they can hold less than both limits at once.
+ */
+export const BD_SPOT_MOTORS: Readonly<Record<string, { ratio: number; motorNm: number }>> = {
+  hx: { ratio: 51, motorNm: 0.88 }, hy: { ratio: 51, motorNm: 0.88 }, kn: { ratio: NaN, motorNm: 1.50 },
+  arm_sh0: { ratio: 101, motorNm: 0.89 }, arm_sh1: { ratio: 101, motorNm: 0.89 }, arm_el0: { ratio: 101, motorNm: 0.89 },
+  arm_el1: { ratio: 101, motorNm: 0.23 }, arm_wr0: { ratio: 101, motorNm: 0.23 }, arm_wr1: { ratio: 101, motorNm: 0.23 },
+  arm_f1x: { ratio: 56.55, motorNm: 0.20 },
+};
+
+/**
+ * The knee's ball-screw and push-rod give it a ratio that varies with its angle, so its torque limit does too: Boston
+ * Dynamics' table (https://dev.bostondynamics.com/docs/concepts/joint_control/knee_torque_limits), as printed: knee angle
+ * [rad, Menagerie's convention], transmission ratio (in/out), largest output torque [N m]. 101 rows, -2.7929 to -0.2471.
+ */
+export const BD_SPOT_KNEE_TABLE: readonly (readonly [number, number, number])[] = [
+  [-2.792900, -24.776718, 37.165077],
+  [-2.767442, -26.290108, 39.435162],
+  [-2.741984, -27.793369, 41.690054],
+  [-2.716526, -29.285997, 43.928996],
+  [-2.691068, -30.767536, 46.151304],
+  [-2.665610, -32.237423, 48.356134],
+  [-2.640152, -33.695168, 50.542751],
+  [-2.614694, -35.140221, 52.710331],
+  [-2.589236, -36.572052, 54.858078],
+  [-2.563778, -37.990086, 56.985128],
+  [-2.538320, -39.393730, 59.090595],
+  [-2.512862, -40.782406, 61.173609],
+  [-2.487404, -42.155487, 63.233231],
+  [-2.461946, -43.512371, 65.268557],
+  [-2.436488, -44.852371, 67.278557],
+  [-2.411030, -46.174873, 69.262310],
+  [-2.385572, -47.479156, 71.218735],
+  [-2.360114, -48.764549, 73.146824],
+  [-2.334656, -50.030334, 75.045502],
+  [-2.309198, -51.275761, 76.913641],
+  [-2.283740, -52.500103, 78.750154],
+  [-2.258282, -53.702587, 80.553881],
+  [-2.232824, -54.882442, 82.323664],
+  [-2.207366, -56.038860, 84.058290],
+  [-2.181908, -57.171028, 85.756542],
+  [-2.156450, -58.278133, 87.417200],
+  [-2.130992, -59.359314, 89.038971],
+  [-2.105534, -60.413738, 90.620607],
+  [-2.080076, -61.440529, 92.160793],
+  [-2.054618, -62.438812, 93.658218],
+  [-2.029160, -63.407692, 95.111538],
+  [-2.003702, -64.346268, 96.519402],
+  [-1.978244, -65.253670, 97.880505],
+  [-1.952786, -66.128944, 99.193417],
+  [-1.927328, -66.971176, 100.456764],
+  [-1.901870, -67.779457, 101.669186],
+  [-1.876412, -68.552864, 102.829296],
+  [-1.850954, -69.290451, 103.935677],
+  [-1.825496, -69.991325, 104.986988],
+  [-1.800038, -70.654541, 105.981812],
+  [-1.774580, -71.279190, 106.918785],
+  [-1.749122, -71.864319, 107.796478],
+  [-1.723664, -72.409088, 108.613632],
+  [-1.698206, -72.912567, 109.368851],
+  [-1.672748, -73.373871, 110.060806],
+  [-1.647290, -73.792130, 110.688194],
+  [-1.621832, -74.166512, 111.249767],
+  [-1.596374, -74.496147, 111.744221],
+  [-1.570916, -74.780251, 112.170376],
+  [-1.545458, -75.017998, 112.526997],
+  [-1.520000, -75.208656, 112.812984],
+  [-1.494542, -75.351448, 113.027172],
+  [-1.469084, -75.445686, 113.168530],
+  [-1.443626, -75.490677, 113.236015],
+  [-1.418168, -75.485771, 113.228657],
+  [-1.392710, -75.430344, 113.145515],
+  [-1.367252, -75.323830, 112.985744],
+  [-1.341794, -75.165688, 112.748531],
+  [-1.316336, -74.955406, 112.433109],
+  [-1.290878, -74.692551, 112.038826],
+  [-1.265420, -74.376694, 111.565041],
+  [-1.239962, -74.007477, 111.011215],
+  [-1.214504, -73.584579, 110.376869],
+  [-1.189046, -73.107742, 109.661613],
+  [-1.163588, -72.576752, 108.865128],
+  [-1.138130, -71.991455, 107.987183],
+  [-1.112672, -71.351707, 107.027561],
+  [-1.087214, -70.657486, 105.986229],
+  [-1.061756, -69.908813, 104.863220],
+  [-1.036298, -69.105721, 103.658581],
+  [-1.010840, -68.248337, 102.372505],
+  [-0.985382, -67.336861, 101.005291],
+  [-0.959924, -66.371513, 99.557270],
+  [-0.934466, -65.352615, 98.028923],
+  [-0.909008, -64.280533, 96.420799],
+  [-0.883550, -63.155693, 94.733540],
+  [-0.858092, -61.978588, 92.967882],
+  [-0.832634, -60.749775, 91.124662],
+  [-0.807176, -59.469845, 89.204767],
+  [-0.781718, -58.139503, 87.209255],
+  [-0.756260, -56.759487, 85.139231],
+  [-0.730802, -55.330616, 82.995924],
+  [-0.705344, -53.853729, 80.780594],
+  [-0.679886, -52.329796, 78.494694],
+  [-0.654428, -50.759762, 76.139643],
+  [-0.628970, -49.144699, 73.717049],
+  [-0.603512, -47.485737, 71.228605],
+  [-0.578054, -45.784004, 68.676006],
+  [-0.552596, -44.040764, 66.061146],
+  [-0.527138, -42.257267, 63.385900],
+  [-0.501680, -40.434883, 60.652325],
+  [-0.476222, -38.574947, 57.862421],
+  [-0.450764, -36.678982, 55.018473],
+  [-0.425306, -34.748432, 52.122648],
+  [-0.399848, -32.784836, 49.177254],
+  [-0.374390, -30.789810, 46.184715],
+  [-0.348932, -28.764952, 43.147428],
+  [-0.323474, -26.711969, 40.067954],
+  [-0.298016, -24.632576, 36.948864],
+  [-0.272558, -22.528547, 33.792821],
+  [-0.247100, -20.401667, 30.602500],
+];
+
+/** The knee's largest torque at Menagerie angle `q` [N m], interpolated in Boston Dynamics' table (its ends outside it). */
+export function spotKneeLimitNm(q: number): number {
+  const t = BD_SPOT_KNEE_TABLE;
+  if (q <= t[0]![0]) return t[0]![2];
+  for (let i = 1; i < t.length; i++) {
+    if (q <= t[i]![0]) {
+      const [q0, , y0] = t[i - 1]!, [q1, , y1] = t[i]!;
+      return y0 + (y1 - y0) * (q - q0) / (q1 - q0);
+    }
+  }
+  return t[t.length - 1]![2];
+}
+
+/**
+ * Joint efforts [N m]. The legs take Boston Dynamics' published limits (`BD_SPOT_MOTORS`): 44.88 at each hip. The world
+ * takes one effort per joint, so the knee carries its limit at Menagerie's home bend (-1.8 rad, 106.0 N m); over the
+ * bends a trot uses it is 90 to 113 N m, and it falls to 31 N m at the straight end and 37 at the folded end. The arm's
+ * and wrist's are the Spot Arm URDF's effort limits, as Menagerie's forceranges carry them (published-anchor); the
+ * supplemental table gives less for the forearm roll and wrist (23.2 N m) and the gripper (11.3 N m against Menagerie's
+ * class value of 30, assumed), a disagreement between the two published sources that is recorded, not settled, here.
  */
 export function spotEffort(joint: string): number {
-  if (/^(fl|fr|hl|hr)_(hx|hy|kn)$/.test(joint)) return 48;
+  const leg = joint.match(/^(?:fl|fr|hl|hr)_(hx|hy|kn)$/);
+  if (leg?.[1] === "kn") return spotKneeLimitNm(SPOT_KNEE_ZERO);
+  const motor = leg ? BD_SPOT_MOTORS[leg[1]!] : undefined;
+  if (motor) return motor.ratio * motor.motorNm;
   if (/^arm_(sh0|sh1|el0|el1)$/.test(joint)) return 90;
   return 30;
 }
@@ -132,13 +295,16 @@ const f = (n: number) => (Math.abs(n) < 1e-12 ? "0" : Number(n.toPrecision(9)).t
 const vs = (v: readonly number[]) => v.map(f).join(" ");
 const origin = (xyz: readonly number[], pitch = 0) => `<origin xyz="${vs(xyz)}" rpy="0 ${f(pitch)} 0"/>`;
 
-/** The URDF the world imports: reconciled masses, Menagerie frames and ranges, box and foot-sphere colliders. */
+/**
+ * The URDF the world imports: reconciled masses, Menagerie frames and ranges, box and foot-sphere colliders, in the
+ * arm-dog's names and joint senses (`SPOT_WORLD_LINK`, `spotWorldAngle`).
+ */
 export function spotUrdf(): string {
   const { links } = spotMassModel();
   const out = ['<robot name="spot">'];
   for (const l of links) {
     const i = l.inertia;
-    let xml = `<link name="${l.name}"><inertial>${origin(l.com)}<mass value="${f(l.mass)}"/><inertia ixx="${f(i[0])}" ` +
+    let xml = `<link name="${SPOT_WORLD_LINK[l.name]}"><inertial>${origin(l.com)}<mass value="${f(l.mass)}"/><inertia ixx="${f(i[0])}" ` +
       `ixy="${f(i[1])}" ixz="${f(i[2])}" iyy="${f(i[3])}" iyz="${f(i[4])}" izz="${f(i[5])}"/></inertial>`;
     for (const b of l.boxes) {
       xml += `<collision>${origin(b.center)}<geometry><box size="${vs(b.half.map((h) => 2 * h))}"/></geometry></collision>`;
@@ -148,12 +314,15 @@ export function spotUrdf(): string {
   }
   for (const l of links) {
     if (!l.parent) continue;
-    const j = l.joint, zero = j && isKnee(j.name) ? SPOT_KNEE_ZERO : 0;
-    out.push(j
-      ? `<joint name="${j.name}" type="revolute"><parent link="${l.parent}"/><child link="${l.name}"/>${origin(l.xyz, zero)}` +
-        `<axis xyz="${vs(j.axis)}"/><limit lower="${f(spotWorldAngle(j.name, j.lower))}" upper="${f(spotWorldAngle(j.name, j.upper))}" ` +
-        `effort="${spotEffort(j.name)}" velocity="12"/></joint>`
-      : `<joint name="${l.name}_fixed" type="fixed"><parent link="${l.parent}"/><child link="${l.name}"/>${origin(l.xyz)}</joint>`);
+    const j = l.joint, zero = j && isKnee(j.name) ? SPOT_KNEE_ZERO : 0, name = SPOT_WORLD_LINK[l.name]!;
+    const ends = `<parent link="${SPOT_WORLD_LINK[l.parent]}"/><child link="${name}"/>${origin(l.xyz, zero)}`;
+    if (!j) {
+      out.push(`<joint name="${name}" type="fixed">${ends}</joint>`);
+      continue;
+    }
+    const [lower, upper] = [spotWorldAngle(j.name, j.lower), spotWorldAngle(j.name, j.upper)].sort((x, y) => x - y);
+    out.push(`<joint name="${name}" type="revolute">${ends}<axis xyz="${vs(isPitch(j) ? j.axis.map((x) => -x) : j.axis)}"/>` +
+      `<limit lower="${f(lower!)}" upper="${f(upper!)}" effort="${f(spotEffort(j.name))}" velocity="12"/></joint>`);
   }
   out.push("</robot>");
   return out.join("");

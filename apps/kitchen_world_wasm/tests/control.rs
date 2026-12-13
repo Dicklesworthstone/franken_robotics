@@ -37,9 +37,37 @@ fn hulls(json: &str) -> BTreeMap<String, Vec<[f64; 3]>> {
 fn add_robot(w: &mut World, id: &str, name: &str, x: f64, y: f64) {
     let dir = env!("CARGO_MANIFEST_DIR");
     let xml = std::fs::read_to_string(format!("{dir}/tests/fixtures/{name}.urdf")).expect("urdf");
-    let json = std::fs::read_to_string(format!("{dir}/tests/fixtures/{name}.hulls.json")).expect("hulls");
+    // Spot's colliders are boxes and foot spheres: it has no hulls.
+    let json = if name == "spot" {
+        String::new()
+    } else {
+        std::fs::read_to_string(format!("{dir}/tests/fixtures/{name}.hulls.json")).expect("hulls")
+    };
     w.add_robot_urdf(id, &xml, &hulls(&json), [x, y, 1.5], UP, 0.9).expect("import");
+    if name == "spot" {
+        spot_home(w, id);
+    }
     w.place_on(id, 0.0, 0.001).expect("place");
+}
+
+/// Menagerie's `home` pose, legs bent and arm stowed (`SPOT_HOME` in web/src/kitchen/spot_body.ts, in the world's angles:
+/// its knees are at their zero), and its `<exclude>`s: the body never collides with an upper leg.
+#[allow(clippy::approx_constant)]
+fn spot_home(w: &mut World, id: &str) {
+    for leg in ["fore.left", "fore.right", "hind.left", "hind.right"] {
+        w.exclude_self_contacts(id, &["base", &format!("{leg}.thigh")]).expect("exclude");
+    }
+    let names = w.owner_q_names(id).expect("names");
+    let (mut q, _) = w.owner_state(id).expect("state");
+    for (k, name) in names.iter().enumerate() {
+        q[7 + k] = match name.as_str() {
+            n if n.ends_with(".thigh") => -1.04,
+            "arm.shoulder.pitch" => 3.14,
+            "arm.elbow.pitch" => -3.06,
+            _ => 0.0,
+        };
+    }
+    w.set_owner_configuration(id, &q).expect("home pose");
 }
 
 fn world() -> World {
@@ -431,6 +459,9 @@ fn walk_curve(name: &str) {
     let mut t = 0.0_f64;
     let mut last = p0;
     let mut travelled = 0.0;
+    // Once the gait is under way (after 2 s), the base's progress along its own heading against the forward speed it
+    // followed: the path's length alone counts a robot that covers it backwards or crabwise.
+    let (mut ahead, mut asked) = (0.0, 0.0);
     while t < 10.0 {
         if (t - 5.0).abs() < 1e-9 {
             c.set_base_command(1.2, 0.0, 1.95);
@@ -443,14 +474,19 @@ fn walk_curve(name: &str) {
             trace(&mut w, &c, t);
             panic!("{name} fell walking the curve at t = {t:.2} s");
         }
-        let (p, _, _) = base(&mut w, name);
+        let (p, yaw, _) = base(&mut w, name);
         travelled += ((p[0] - last[0]).powi(2) + (p[1] - last[1]).powi(2)).sqrt();
+        if t > 2.0 {
+            ahead += (p[0] - last[0]) * yaw.cos() + (p[1] - last[1]) * yaw.sin();
+            asked += followed[0] * 0.25;
+        }
         last = p;
     }
     let (_, yaw1, _) = base(&mut w, name);
-    println!("{name} walked a curve: {travelled:.2} m in 10 s, net turn {:.1}°, steps {}, QP failures {}/{}, slip {:.1} mm",
+    println!("{name} walked a curve: {travelled:.2} m in 10 s, {ahead:.2} m ahead of {asked:.2} m followed, net turn {:.1}°, steps {}, QP failures {}/{}, slip {:.1} mm",
         (yaw1 - yaw0).to_degrees(), c.telemetry.steps_taken, c.telemetry.qp_failures, c.telemetry.qp_solves, c.telemetry.max_slip * 1e3);
     assert!(travelled > 1.0, "{name} walked only {travelled:.2} m");
+    assert!(ahead > 0.5 * asked, "{name} went {ahead:.2} m ahead where it followed {asked:.2} m");
     assert_eq!(c.telemetry.qp_failures, 0, "{name}: QP failures on the curve");
 }
 
@@ -458,16 +494,40 @@ fn walk_curve(name: &str) {
 /// and steps its feet onto footholds about it.
 #[test]
 fn the_quad_arm_steps_onto_a_place_to_stand() {
+    steps_onto_places("quad-arm");
+}
+
+#[test]
+fn spot_steps_onto_a_place_to_stand() {
+    steps_onto_places("spot");
+}
+
+#[test]
+fn spot_stands_balanced_under_whole_body_control() {
+    stand("spot");
+}
+
+#[test]
+fn spot_trots_three_metres_and_turns() {
+    walk_course("spot", 0.3, 0.6, 30.0);
+}
+
+#[test]
+fn spot_backs_away_while_turning() {
+    back_and_turn("spot");
+}
+
+fn steps_onto_places(name: &str) {
     // The last is the meal's clearing of a shelf: 27 cm straight back carrying the stock base (0.6 kg) in the folded arm.
     for (dx, dy, dyaw) in [(0.05, 0.03, 0.1), (-0.12, 0.08, -0.25), (0.2, -0.1, 0.0), (-0.27, 0.0, 0.0)] {
-        let (mut w, mut c) = settled("quad-arm");
+        let (mut w, mut c) = settled(name);
         if dx < -0.2 {
             c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"],
                 &[-0.015, 2.09, -2.08, -0.004]).expect("posture");
             hold(&mut w, &mut c, 0, 0.6);
             step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
         }
-        let (p0, yaw0, z0) = base(&mut w, "quad-arm");
+        let (p0, yaw0, z0) = base(&mut w, name);
         // Nose to tail (fore left to hind left foot), as it stands before it moves.
         let span = |p: &[[f64; 3]]| ((p[0][0] - p[2][0]).powi(2) + (p[0][1] - p[2][1]).powi(2)).sqrt();
         let span0 = span(&c.telemetry.feet_pos);
@@ -487,21 +547,21 @@ fn the_quad_arm_steps_onto_a_place_to_stand() {
                     c.telemetry.feet_pos.iter().map(|p| [(p[0] * 1e3).round() / 1e3, (p[1] * 1e3).round() / 1e3]).collect::<Vec<_>>(),
                     c.telemetry.plan);
             }
-            if !upright(&mut w, "quad-arm", p0[2]) {
+            if !upright(&mut w, name, p0[2]) {
                 trace(&mut w, &c, t);
-                panic!("quad-arm fell stepping to ({dx}, {dy}, {dyaw}) at t = {t:.2} s");
+                panic!("{name} fell stepping to ({dx}, {dy}, {dyaw}) at t = {t:.2} s");
             }
         }
         let st = c.telemetry.station;
-        let (_, yaw, tilt) = base(&mut w, "quad-arm");
+        let (_, yaw, tilt) = base(&mut w, name);
         let off = ((st[0] - target[0]).powi(2) + (st[1] - target[1]).powi(2)).sqrt();
         // And it stands on its own stance, not stretched: nose to tail as when it began.
         let stretch = (span(&c.telemetry.feet_pos) - span0).abs();
-        println!("quad-arm to ({dx}, {dy}, {dyaw}): stance {:.1} mm off its own length", stretch * 1e3);
+        println!("{name} to ({dx}, {dy}, {dyaw}): stance {:.1} mm off its own length", stretch * 1e3);
         assert!(stretch < 0.03, "stance stretched {:.1} mm", stretch * 1e3);
-        println!("quad-arm to ({dx}, {dy}, {dyaw}): standing {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
+        println!("{name} to ({dx}, {dy}, {dyaw}): standing {:.1} mm off, heading {:.1} mrad off, tilt {:.1}°, standing {}, steps {}, QP failures {}",
             off * 1e3, (yaw - target[2]) * 1e3, tilt.to_degrees(), c.is_standing(), c.telemetry.steps_taken, c.telemetry.qp_failures);
-        golden(&mut w, &format!("quad-arm to ({dx}, {dy}, {dyaw})"));
+        golden(&mut w, &format!("{name} to ({dx}, {dy}, {dyaw})"));
         let _ = z0;
         assert!(off < 0.01, "standing {:.1} mm from the place", off * 1e3);
         assert!((yaw - target[2]).abs() < 0.05, "heading {:.3} rad off", yaw - target[2]);

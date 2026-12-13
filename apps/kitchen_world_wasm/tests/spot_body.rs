@@ -9,15 +9,15 @@ use frob_kitchen_world::World;
 const G: f64 = 9.80665;
 const H: f64 = 0.002;
 
-/// Menagerie's `home` keyframe (`SPOT_HOME` in spot_body.ts) in the world's angles: its -1.8 rad knee bend is the
-/// world's knee zero (`SPOT_KNEE_ZERO`), so the knees are at 0. The arm's -3.14 is the keyframe's literal value.
+/// Menagerie's `home` keyframe (`SPOT_HOME` in spot_body.ts) in the world's names and angles (`spotWorldAngle`): its
+/// -1.8 rad knee bend is the world's knee zero, so the knees are at 0, and pitch joints turn the other way. The arm's
+/// 3.14 is the keyframe's literal value.
 #[allow(clippy::approx_constant)]
 fn home(joint: &str) -> f64 {
     match joint {
-        j if j.ends_with("_hy") => 1.04,
-        j if j.ends_with("_kn") => 0.0,
-        "arm_sh1" => -3.14,
-        "arm_el0" => 3.06,
+        j if j.ends_with(".thigh") => -1.04,
+        "arm.shoulder.pitch" => 3.14,
+        "arm.elbow.pitch" => -3.06,
         _ => 0.0,
     }
 }
@@ -29,8 +29,8 @@ fn spot_stands_on_four_feet_at_its_home_pose() {
     w.add_floor(0.0, 0.8);
     w.add_robot_urdf("spot", &xml, &BTreeMap::new(), [0.0, 0.0, 0.8], [1.0, 0.0, 0.0, 0.0], 0.9).expect("import");
     // Menagerie's `<exclude>`s: the body never collides with an upper leg.
-    for leg in ["fl", "fr", "hl", "hr"] {
-        w.exclude_self_contacts("spot", &["body", &format!("{leg}_uleg")]).expect("exclude");
+    for leg in ["fore.left", "fore.right", "hind.left", "hind.right"] {
+        w.exclude_self_contacts("spot", &["base", &format!("{leg}.thigh")]).expect("exclude");
     }
     let mass = w.owner_mass("spot").expect("mass");
     assert!((mass - 40.5).abs() < 1e-9, "Spot weighs {mass} kg, not the reconciled 40.5");
@@ -44,8 +44,8 @@ fn spot_stands_on_four_feet_at_its_home_pose() {
     w.place_on("spot", 0.0, 0.001).expect("place");
     // Hold the home pose: kp = effort / 0.08 rad, critically damped for 0.3 kg m² (as tests/world.rs holds its robots).
     let (q, v) = w.owner_state("spot").expect("state");
-    let effort = |name: &str| if name.starts_with("arm_sh") || name.starts_with("arm_el") { 90.0 }
-        else if name.starts_with("arm_") { 30.0 } else { 48.0 };
+    let effort = |name: &str| if name.starts_with("arm.shoulder") || name.starts_with("arm.elbow") { 90.0 }
+        else if name.starts_with("arm.") { 30.0 } else { 48.0 };
     let kp: Vec<f64> = (0..v.len()).map(|i| if i < 6 { 0.0 } else { effort(&names[i - 6]) / 0.08 }).collect();
     let kd: Vec<f64> = kp.iter().map(|k| 2.0 * (k * 0.3).sqrt()).collect();
     w.set_joint_targets("spot", &q, &kp, &kd).expect("targets");

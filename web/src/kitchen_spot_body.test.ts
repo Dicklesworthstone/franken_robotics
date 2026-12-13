@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { BD_SPOT_PUBLISHED, MENAGERIE_SPOT_ARM_LINKS, SPOT_HOME, SPOT_KNEE_ZERO, spotEffort, spotMassModel, spotUrdf, spotWorldAngle } from "./kitchen/spot_body";
+import {
+  BD_SPOT_KNEE_TABLE, BD_SPOT_PUBLISHED, MENAGERIE_SPOT_ARM_LINKS, SPOT_HOME, SPOT_KNEE_ZERO, spotEffort, spotKneeLimitNm,
+  spotMassModel, spotUrdf, spotWorldAngle, spotWorldJoint,
+} from "./kitchen/spot_body";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { quadArmUrdf } from "./kitchen/robot_urdf";
 
@@ -90,21 +93,61 @@ test("each knee is re-zeroed at Menagerie's home bend without moving the leg", (
   const urdf = spotUrdf();
   for (const leg of ["fl", "fr", "hl", "hr"]) {
     const kn = link(`${leg}_lleg`).joint!;
-    const xml = urdf.match(new RegExp(`<joint name="${leg}_kn".*?</joint>`))![0];
+    const xml = urdf.match(new RegExp(`<joint name="${spotWorldJoint(`${leg}_kn`).replaceAll(".", "\\.")}".*?</joint>`))![0];
     const pitch = Number(xml.match(/rpy="0 (\S+) 0"/)![1]), lower = Number(xml.match(/lower="(\S+)"/)![1]);
     const upper = Number(xml.match(/upper="(\S+)"/)![1]);
     expect(pitch).toBe(SPOT_KNEE_ZERO);
     // The world imports at zero, which must lie in the range; Menagerie's own range excludes it.
     expect(kn.lower < 0 && kn.upper < 0).toBe(true);
     expect(lower < 0 && upper > 0).toBe(true);
-    // Same axis (y): the frame pitch plus the world angle is Menagerie's angle, at every angle in the range.
+    // The world's knee turns about -y (the arm-dog's sense), the frame's pitch about +y: R_y(pitch) R_-y(world) is
+    // R_y(pitch - world), Menagerie's angle, at every angle in the range.
+    expect(xml).toContain('<axis xyz="0 -1 0"/>');
     for (const q of [kn.lower, -1.8, -1.0, kn.upper]) {
       const world = spotWorldAngle(`${leg}_kn`, q);
-      expect(pitch + world).toBeCloseTo(q, 12);
+      expect(pitch - world).toBeCloseTo(q, 12);
       expect(world >= lower - 1e-9 && world <= upper + 1e-9).toBe(true);
     }
   }
   // Every other joint keeps Menagerie's frame and range.
   expect(urdf.match(/rpy="0 -1\.8 0"/g)).toHaveLength(4);
-  expect(spotWorldAngle("fl_hy", 1.04)).toBe(1.04);
+  expect(spotWorldAngle("fl_hy", 1.04)).toBe(-1.04);
+  expect(spotWorldAngle("fl_hx", 0.5)).toBe(0.5);
+});
+
+test("Spot carries the arm-dog's joint names and senses, so the world's controller and grips drive it as they drive the arm-dog", () => {
+  const joints = (urdf: string) => [...urdf.matchAll(/<joint name="([^"]+)" type="revolute">.*?<axis xyz="([^"]+)"\/>.*?<\/joint>/g)]
+    .map((m) => `${m[1]} ${m[2]}`).sort();
+  const spot = joints(spotUrdf()), armDog = joints(quadArmUrdf().urdf);
+  expect(spot).toHaveLength(19);
+  expect(spot).toEqual(armDog);
+  // Each Menagerie pitch joint keeps its range, turned to the arm-dog's sense; the jaw closes over the same 0 to 90°.
+  const jaw = spotUrdf().match(/<joint name="arm\.jaw".*?<\/joint>/)![0];
+  expect(jaw).toContain('lower="0" upper="1.57"');
+  expect(spotWorldJoint("arm_f1x")).toBe("arm.jaw");
+  expect(spotWorldJoint("fl_kn")).toBe("fore.left.shank");
+});
+
+test("Spot's leg efforts are Boston Dynamics' published motor limits, the knee's at its home bend", () => {
+  for (const leg of ["fl", "fr", "hl", "hr"]) {
+    expect(spotEffort(`${leg}_hx`)).toBeCloseTo(51 * 0.88, 9);
+    expect(spotEffort(`${leg}_hy`)).toBeCloseTo(51 * 0.88, 9);
+    expect(spotEffort(`${leg}_kn`)).toBeCloseTo(spotKneeLimitNm(SPOT_KNEE_ZERO), 12);
+  }
+  // Each row's output torque is the knee's 1.50 N m motor times its ratio, to the printed precision.
+  expect(BD_SPOT_KNEE_TABLE).toHaveLength(101);
+  for (const [, ratio, torque] of BD_SPOT_KNEE_TABLE) expect(Math.abs(1.5 * Math.abs(ratio) - torque)).toBeLessThan(2e-6);
+  // It spans Menagerie's knee range from the folded end; the peak is 113.2 N m near -1.44 rad.
+  expect(BD_SPOT_KNEE_TABLE[0]?.[0]).toBe(link("fl_lleg").joint?.lower);
+  expect(spotKneeLimitNm(-1.443626)).toBeCloseTo(113.236015, 6);
+  expect(spotKneeLimitNm(-1.8)).toBeGreaterThan(105.98);
+  expect(spotKneeLimitNm(-1.8)).toBeLessThan(105.99);
+  expect(spotKneeLimitNm(-3)).toBe(37.165077);
+  // The URDF carries them; the arm keeps the Spot Arm URDF's.
+  const urdf = spotUrdf();
+  expect(urdf).toMatch(/<joint name="fore\.left\.shank"[^>]*>.*?effort="105\.98\d*"/);
+  expect(urdf).toMatch(/<joint name="fore\.left\.hip"[^>]*>.*?effort="44\.88"/);
+  expect(spotEffort("arm_sh0")).toBe(90);
+  console.info(JSON.stringify({ spotEfforts: { hip: spotEffort("fl_hx"), knee: spotEffort("fl_kn"),
+    kneeTrotRange: [spotKneeLimitNm(-2.1), spotKneeLimitNm(-1.44)] } }));
 });

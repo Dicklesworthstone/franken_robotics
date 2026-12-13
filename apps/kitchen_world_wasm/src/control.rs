@@ -1107,8 +1107,25 @@ impl Controller {
         // 4 % (knees still bent) on a place to stand, near the height its figure stands at: crouched, Optimus stood
         // 10.8 cm below its figure, and its reach into a cold shelf, fitted at the figure's height, ran its elbow into
         // its shoulder.
-        // The quadruped's imported pose has straight legs too; it stands and walks 15 % lower, knees well bent.
-        let crouch = if kind == Kind::Biped { 0.12 * (com[2] - ground) } else { 0.15 * (com[2] - ground) };
+        // The arm-dog's imported pose has straight legs too; it stands and walks 15 % lower, knees well bent. A quadruped
+        // handed over with its knees already bent (Spot, at its home pose) stands and walks as it is.
+        let knees_bent = kind == Kind::Quadruped
+            && feet.iter().all(|f| {
+                let (knee, foot) = (pos_of(&poses[f.link]), world_point(f.link, f.center));
+                model.links()[f.link].parent().is_some_and(|thigh| {
+                    let (a, b) = (sub(knee, pos_of(&poses[thigh])), sub(foot, knee));
+                    let len = |x: [f64; 3]| (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
+                    let cos = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (len(a) * len(b)).max(1e-9);
+                    cos.clamp(-1.0, 1.0).acos() > 0.5
+                })
+            });
+        let crouch = if kind == Kind::Biped {
+            0.12 * (com[2] - ground)
+        } else if knees_bent {
+            0.0
+        } else {
+            0.15 * (com[2] - ground)
+        };
         let zc_walk = com[2] - ground - crouch;
         let zc_stand = if kind == Kind::Biped { com[2] - ground - 0.04 * (com[2] - ground) } else { zc_walk };
         let zc = zc_walk;
@@ -1194,7 +1211,7 @@ impl Controller {
             for (li, l) in model.links().iter().enumerate() {
                 let is_knee = match kind {
                     Kind::Biped => names[li].contains("knee"),
-                    Kind::Quadruped => names[li].contains("shank"),
+                    Kind::Quadruped => names[li].contains("shank") && !knees_bent,
                 };
                 if let (true, Some(lim), Some(qa)) = (is_knee, l.joint().limits(), model.qpos_adr(li)) {
                     let f = match kind {

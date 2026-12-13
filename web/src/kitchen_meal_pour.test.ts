@@ -3,7 +3,7 @@ import {Box3,BoxGeometry,CylinderGeometry,Group,InstancedMesh,Matrix4,Mesh,Quate
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {MealProps} from "./kitchen/meal_props";
 import {vegetableGripReading} from "./kitchen/meal_panel";
-import {VEGETABLE_POUR_COOK_STANCE,type PourWrenchContext} from "./kitchen/meal_pour";
+import {VEGETABLE_POUR_COOK_STANCE,vegetablePourStance,type PourWrenchContext} from "./kitchen/meal_pour";
 import {DEFAULT_P50_GRASP_CAPACITY,solveGraspWrench,solveMinimumFreeCouple,type GraspCapacityLimits,type WrenchPadContact} from "./kitchen/pour_wrench";
 import {stockpotOpening} from "./kitchen/meal_pot_filler";
 import {KitchenMealService,mealStations,type MealRole} from "./kitchen/meal_service";
@@ -659,7 +659,14 @@ test("P50 tick-8 frictionless benchmark, 48-ray squeeze bounds, and finite soft-
   expect(pastGive.reason).toBe("past-give");
 });
 
-test.each([30,32] as const)("P50 warm-start two-hand wrench-gated pour conserves mass with zero faults at %i Hz (frob-de1sr)",async hz=>{
+test.each([30,32] as const)("P50 warm-start two-hand wrench-gated pour conserves mass with zero faults at %i Hz (frob-de1sr)",
+  hz=>checkCookPour("p50",hz),25000);
+test.each([30,32] as const)("P05 warm-start two-hand wrench-gated pour conserves mass with zero faults at %i Hz",
+  hz=>checkCookPour("p05",hz),25000);
+test("the P05 thumb stops the tray at the original P50 approach",
+  ()=>checkCookPour("p05",30,true),25000);
+
+async function checkCookPour(preset:"p05"|"p50",hz:number,originalApproach=false){
   const props=await ready(),batch=new KitchenMealService(stations,lab,"human"),role="cook",worker="chef-prep";
   const rig=parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json",directory)).json());
   const crew=new KitchenStaffCrew(rig),cad=new KitchenCadFleet(),fleet=new CommissaryFleetController(undefined,"service");
@@ -679,8 +686,11 @@ test.each([30,32] as const)("P50 warm-start two-hand wrench-gated pour conserves
 
   const parked=pour.parkedPose();props.accept("produce",parked);
   const seat=pour.plan(role).stancePoint;
-  const goal={x:seat.x-VEGETABLE_POUR_COOK_STANCE.reachM,y:-seat.z-VEGETABLE_POUR_COOK_STANCE.shoulderM,yaw:stations.soup.yaw};
-  crew.dispatch({staff_id:worker,preset:"p50",seq:1,at:goal,goal,activity:"prep",gesture:"touch",free_hand:"tuck",
+  // The storage run stops walking just inside the 25 mm dock tolerance.
+  const stance=originalApproach?VEGETABLE_POUR_COOK_STANCE:vegetablePourStance(preset);
+  const goal={x:seat.x-stance.reachM,y:-seat.z-stance.shoulderM,yaw:stations.soup.yaw};
+  const at=originalApproach?{...goal,x:goal.x-.0249}:goal;
+  crew.dispatch({staff_id:worker,preset,seq:1,at,goal,activity:"prep",gesture:"touch",free_hand:"tuck",
     work_point:{x:seat.x-0.14,y:-seat.z,z:seat.y+0.075}});
   for(let i=0;i<2*hz;i++)crew.step(dt);
   const initial=crew.frames()[0]!.sockets.pinch_grip_R,rawGrip=props.cargoGripWorld("produce",new Vector3(),role)!;
@@ -694,23 +704,25 @@ test.each([30,32] as const)("P50 warm-start two-hand wrench-gated pour conserves
       wrists:{R:f.bones.hand_R?.head,L:f.bones.hand_L?.head},warmStart:true,leftPinchWorld:new Vector3(lp[0],lp[2],-lp[1])};
   };
   let last="",seq=1,entered=0,spilled=0,complete=false,penetrationCount=0,audit:ReturnType<typeof pour.observe>["wrench"];
+  let thumbStopped=false;
   for(let i=0;i<15*hz;i++){
     const plan=pour.plan(role),k=plan.key,point=plan.target;
     if(last!==k){
-      crew.dispatch({staff_id:worker,preset:"p50",seq:++seq,goal,activity:"prep",gesture:"touch",
+      crew.dispatch({staff_id:worker,preset,seq:++seq,goal,activity:"prep",gesture:"touch",
         free_hand:plan.leftTarget?undefined:"tuck",
         work_point:{x:point.x,y:-point.z,z:point.y},
         left_work_point:plan.leftTarget?{x:plan.leftTarget.x,y:-plan.leftTarget.z,z:plan.leftTarget.y}:undefined,
         left_pinch:plan.leftPinch});
       last=k;
     }
-    const staff=crew.propose(dt),physical=props.physical(batch,staff),cargo=physical.find(item=>item.id==="produce")!;
-    const from=staff[0]!.sockets_from.pinch_grip_R,to=staff[0]!.sockets_to.pinch_grip_R;
+    const staff=crew.propose(dt);
     const contact={world:contacts.world,carrier:"produce",holder:worker,baseShape:props.produceBaseShape,wrench:makeWrench()};
-    cargo.motion=pour.motion({from:planarPose(from[0],from[1],0,from[2]),to:planarPose(to[0],to[1],0,to[2])},role,dt,worker,contact)??undefined;
-    contacts.resolve(cad,packet,packet,staff,()=>{},physical,new Map([[worker,"produce"]]),dt,[]);
+    contacts.resolve(cad,packet,packet,staff,()=>{},props.physical(batch,staff),new Map([[worker,"produce"]]),dt,[],
+      (id,holder,grip,fraction)=>id==="produce"?pour.motion(grip,role,dt*fraction,holder,contact):null,
+      {pose:(id,fraction)=>crew.previewFraction(id,fraction),physical:people=>props.physical(batch,people)});
     const a=contacts.last!.agents.get(worker)!;
     for(const c of a.contacts)if(c.gap_m<0&&!c.compliant)penetrationCount++;
+    if(a.fraction===0&&a.contacts.some(c=>c.a.agent==="produce"&&c.b.link==="thumb_03_R"))thumbStopped=true;
     if(a.carried.produce)props.accept("produce",a.carried.produce);
     crew.commitFraction(worker,a.fraction);
     const raw=crew.frames()[0]!.sockets.pinch_grip_R,pinch=new Vector3(raw[0],raw[2],-raw[1]);
@@ -718,11 +730,18 @@ test.each([30,32] as const)("P50 warm-start two-hand wrench-gated pour conserves
     entered+=r.enteredKg;spilled+=r.spilledKg;audit=r.wrench;
     if(r.complete){complete=true;break;}
   }
-  expect(complete).toBe(true);
-  expect(entered).toBeCloseTo(originalKg,9);
-  expect(spilled).toBe(0);
   expect(penetrationCount).toBe(0);
   expect(contacts.grasp.faults()).toHaveLength(0);
+  expect(spilled).toBe(0);
+  if(originalApproach){
+    expect(thumbStopped).toBe(true);
+    expect(pour.plan(role).phase).toBe("approach");
+    expect(complete).toBe(false);
+    expect(entered).toBe(0);
+    return;
+  }
+  expect(complete).toBe(true);
+  expect(entered).toBeCloseTo(originalKg,9);
   expect(audit).toBeDefined();
   expect(audit!.warmStart).toBe(true);
   expect(audit!.feasible).toBe(true);
@@ -741,7 +760,7 @@ test.each([30,32] as const)("P50 warm-start two-hand wrench-gated pour conserves
   expect(audit!.peakForceResidualN).toBeLessThan(1e-9);
   expect(audit!.peakMomentResidualNm).toBeLessThan(1e-9);
   expect(audit!.maxSaturation).toBeLessThan(1);
-},25000);
+}
 
 test.each([
   "reduced-friction",
@@ -811,7 +830,11 @@ test.each([
     const from=staff[0]!.sockets_from.pinch_grip_R,to=staff[0]!.sockets_to.pinch_grip_R;
     const contact={world:contacts.world,carrier:"produce",holder:worker,baseShape:props.produceBaseShape,wrench:makeWrench(i)};
     cargo.motion=pour.motion({from:planarPose(from[0],from[1],0,from[2]),to:planarPose(to[0],to[1],0,to[2])},role,dt,worker,contact)??undefined;
-    contacts.resolve(cad,packet,packet,staff,()=>{},physical,new Map([[worker,"produce"]]),dt,[]);
+    // Refit the articulated hand against a stationary knob on a shortened
+    // sweep. The chord alone can admit excess thumb compression after a refusal.
+    const stopped=cargo.motion && cargo.motion.from===cargo.motion.to;
+    contacts.resolve(cad,packet,packet,staff,()=>{},physical,new Map([[worker,"produce"]]),dt,[],undefined,
+      stopped?{pose:(id,fraction)=>crew.previewFraction(id,fraction),physical:()=>physical}:undefined);
     const a=contacts.last!.agents.get(worker)!;
     if(a.carried.produce)props.accept("produce",a.carried.produce);
     crew.commitFraction(worker,a.fraction);

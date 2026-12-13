@@ -14,6 +14,7 @@ import {
   type WrenchSupportContact,
 } from "./pour_wrench";
 import type { SymInertia3 } from "./produce_load";
+import type { StaffPreset } from "./kitchen_staff";
 
 type Phase = "approach" | "seat" | "acquire-left" | "tilt" | "drain" | "lower" | "release-left" | "parked";
 type Piece = {kind:number; matrix:Matrix4; flightMatrix:Matrix4;start:Vector3; position:Vector3; velocity:Vector3; speed:number;
@@ -72,6 +73,12 @@ const guideStart=0.057,entryHalfWidth=0.150,lipHalfWidth=0.094,guideRadius=0.004
 // Keep both feet in the same reachable position while the seated load turns.
 // Stepping up to the rear pads brings the unused left hand down on the bracket.
 export const VEGETABLE_POUR_COOK_STANCE={reachM:0.60, shoulderM:-0.16} as const;
+// The low shoulder on the P05 rig needs room for the knob to swing forward
+// over the roller. Keep the incoming tray behind the bracket until it rises.
+const shortCookStance={reachM:0.47, shoulderM:-0.12} as const;
+export function vegetablePourStance(preset:StaffPreset){
+  return preset==="p05"?shortCookStance:VEGETABLE_POUR_COOK_STANCE;
+}
 const maxPitch=1.21, maxPitchRate=1.35, gravity=9.80665;
 // Assumptions for damp chopped vegetables sliding on the board and stainless lip.
 const staticFriction=0.38,slidingFriction=0.27;
@@ -448,9 +455,11 @@ export class VegetablePour {
           leftPinch=true;
         }
         key=`acquire-left/${this.leftAcquireStage}`;
-      }else if(this.phase==="release-left"){
-        target=this.raised(0);
-        const knob=this.raisedLeft(0);
+      }else if(this.phase==="release-left"||this.phase==="parked"){
+        // The rear pads arrest the tray slightly above zero pitch. Keep the
+        // right pinch on the actual knob while the left hand withdraws.
+        target=grip.getWorldPosition(new Vector3());
+        const knob=this.phase==="release-left"?this.raisedLeft(angle):undefined;
         if(knob){
           leftTarget=knob.clone().add(this.leftOutboardOffset());
           leftPinch=true;
@@ -461,12 +470,12 @@ export class VegetablePour {
         // the bearing's per-step angular travel so the hand stays seated on the grip.
         const increment=role==="cook"&&this.observedStep>0 ? Math.min(.105,.5*maxPitchRate*this.observedStep) : .105;
         const advance=Math.min(.026,increment*.25);
-        const next=this.lastSlipped||this.phase==="lower"||this.phase==="parked"
+        const next=this.lastSlipped||this.phase==="lower"
           ?Math.max(0,Math.floor((angle-advance)/increment)*increment)
           :this.phase==="drain"?angle
             :Math.min(maxPitch,Math.ceil((angle+advance)/increment)*increment);
         target=this.raised(next);
-        if(this.twoHandActive&&this.phase!=="parked"){
+        if(this.twoHandActive){
           leftTarget=this.raisedLeft(next);
           leftPinch=Boolean(leftTarget);
         }

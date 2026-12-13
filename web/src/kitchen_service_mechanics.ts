@@ -310,6 +310,9 @@ const boardTrip = {worker: "", opposedAtSink: false, carriedTicks: 0, opposedTic
   support: null as RestingSupport | null};
 let sinkSource: Vector3 | undefined;
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
+const dicedTrip = { worker: "", heldTicks: 0, opposedTicks: 0, peakPadCompressionM: 0,
+  firstMiss: null as { atS: number; phase: string } | null,
+  support: null as RestingSupport | null };
 const checkEmptyReturn = values.opening === "storage" && (values.job === "return-veg-tray" || values.complete);
 const emptyReturn = { worker: "", heldTicks: 0, travelM: 0, pathLengthM: 0, maxStepM: 0, kg: 0, minBodyGapM: .20,
   origin: undefined as Vector3 | undefined, rack: null as RestingSupport | null,
@@ -531,6 +534,8 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     ? controller.isTaskDocked(wash.worker) && packet.robots.some(r=>r.id===wash.worker && r.archetype_id==="optimus")
     : cell.snapshot()?.people.some(p=>p.id===wash.worker && p.phase==="working")));
   cell.beforeStep(dt, packet);
+  const trayHolder = checkTrayRelease && batch.lots.produce.holder;
+  if (trayHolder && batch.assignments.get(trayHolder)?.id === "load-veg") dicedTrip.worker = trayHolder;
   if (checkBoard && !sinkSource && batch.completed.has("wash") && batch.lots.produce.holder) {
     const worker = batch.lots.produce.holder;
     assert.equal(batch.assignments.get(worker)?.id, "board", "The first carry after washing must take the tray to the board");
@@ -628,6 +633,20 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   }
   packet = controller.step(dt, input);
   cell.afterStep(packet);
+  if (dicedTrip.worker && !dicedTrip.support) {
+    if (contacts.last?.agents.get(dicedTrip.worker)?.carried.produce) {
+      dicedTrip.heldTicks++;
+      const pads = contacts.grasp.pinchWitnesses(dicedTrip.worker, "produce", cadFleet, GRASP_SURFACE_TOLERANCE_M);
+      if (pads) {
+        dicedTrip.opposedTicks++;
+        dicedTrip.peakPadCompressionM = Math.max(dicedTrip.peakPadCompressionM, -pads.index.gap_m, -pads.thumb.gap_m);
+      } else if (!dicedTrip.firstMiss) {
+        dicedTrip.firstMiss = { atS: batch.elapsedS, phase: props.vegetablePour.plan("cook").phase };
+      }
+    } else if (batch.completed.has("load-veg") && !batch.lots.produce.holder) {
+      dicedTrip.support = contacts.world.restingSupport("produce", null, "vessel:soup-tipping-rest", .002, .88);
+    }
+  }
   if (digest) recordTick(tick);
   if (values["body-models"]) logBodyModels(tick);
   for (const f of cell.acceptedStaff) {
@@ -1189,6 +1208,7 @@ await report(
     servingSoup: final.servingSoup,
     carrotCuts: final.carrotCuts,
     vegetableTransfer: final.vegetableTransfer,
+    dicedTrip: checkTrayRelease ? dicedTrip : undefined,
     trayReleaseM,
     emptyTrayReturn: checkEmptyReturn ? emptyReturn : undefined,
     minSoupFreeboardKg,

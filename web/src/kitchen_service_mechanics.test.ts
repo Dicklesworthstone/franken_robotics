@@ -84,6 +84,34 @@ for (const clock of ["service", "camera"]) {
     expect(fill.receivedKg).toBeCloseTo(fill.drawnKg, 8);
     expect(fill).toMatchObject({ spilledKg: 0, airborneKg: 0, valveTravelM: 0, flowKgS: 0 });
   }, 400_000);
+
+  test(`the P05 cook tips the diced tray and clears the rack on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "load-veg", "--seconds", "1050",
+      "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
+    expect(run.status, run.stderr).toBe(0);
+    const { jobs, dicedTrip: trip, vegetableTransfer: pour, trayReleaseM } = run.final;
+    expect(jobs.slice(-3)).toEqual(["knife", "soup-water", "load-veg"]);
+    expect(trip.worker).toBe("chef-prep");
+    expect(trip.heldTicks).toBeGreaterThan(30);
+    expect(trip.opposedTicks).toBe(trip.heldTicks);
+    expect(trip.peakPadCompressionM).toBeGreaterThan(0);
+    expect(trip.peakPadCompressionM).toBeLessThanOrEqual(PAD_GIVE_M + GRASP_SURFACE_TOLERANCE_M);
+    expect(trip.support.b.fixture).toBe("vessel:soup-tipping-rest");
+    expect(trip.support.normal[2]).toBeGreaterThan(.88);
+    expect(Math.abs(trip.support.gap_m)).toBeLessThanOrEqual(.002);
+    expect(trayReleaseM).toBeGreaterThan(.20);
+    const { onionKg, carrotKg, cabbageKg, celeryKg, spinachKg, zucchiniKg } = minestroneIngredients;
+    expect(pour.receivedKg).toBeCloseTo(onionKg + carrotKg + cabbageKg + celeryKg + spinachKg + zucchiniKg, 9);
+    expect(pour.complete).toBe(true);
+    expect(pour.spilledTotalKg).toBe(0);
+    expect(pour.remainingKg).toBeLessThan(1e-9);
+    expect(pour.wrench).toMatchObject({ mode: "two-hand", feasible: true, slippedSteps: 0 });
+    expect(pour.wrench.twoHandSteps).toBeGreaterThan(50);
+    expect(pour.wrench.maxSaturation).toBeLessThan(1);
+    expect(pour.wrench.peakForceResidualN).toBeLessThan(1e-9);
+    expect(pour.wrench.peakMomentResidualNm).toBeLessThan(1e-9);
+  }, 600_000);
 }
 
 for (const clock of ["service", "camera"]) {

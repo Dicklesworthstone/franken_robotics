@@ -56,7 +56,7 @@ import { handModel } from "./staff_hand_contacts";
 import { fixedControlFor, GRASP_SURFACE_TOLERANCE_M, isCookPinchTray } from "./meal_grasp_contacts";
 import { kitchenFromThree, kitchenLocalPoseFromThreeMatrix, type AgentResolution, type SpatialContactWorld } from "./spatial_contacts";
 import { coldPickupStance } from "./cold_room_walls";
-import { VEGETABLE_POUR_COOK_STANCE, type PourWrenchContext, type VegetableTransfer } from "./meal_pour";
+import { vegetablePourStance, type PourWrenchContext, type VegetableTransfer } from "./meal_pour";
 import { MealProps } from "./meal_props";
 import { raisedBailDiameterM } from "./meal_side_finish";
 import {
@@ -2030,8 +2030,12 @@ export class MealWorkcell {
     const ovenLift = cook && (ovenCargo === "broccoli-stock" || ovenCargo === "side-dressing")
       ? combiTransitPinchM(ovenCargo, this.stations.combi)
       : undefined;
-    // Keep each container above the drainboard seat while sliding it beneath the sprayer.
-    const transitPinch = ovenLift ?? (sinkCargo && assignment ? this.target(assignment).y + .03 : undefined);
+    const pour = atSoupPot(assignment) ? this.props.vegetablePour.plan(worker.role) : undefined;
+    // At the shorter cook's dock the front lip already overlaps the rear
+    // bracket in plan. Raise the tray in the aisle before the final stride.
+    const liftTray = cook?.preset === "p05" && pour?.phase === "approach";
+    const transitPinch = liftTray ? Math.min(pour.stancePoint.y, this.crew.rig(cook.preset).profile.eye)
+      : ovenLift ?? (sinkCargo && assignment ? this.target(assignment).y + .03 : undefined);
     const holdingLift = cook && assignment?.id === "broccoli-hold" && assignment.phase === "deliver"
       ? this.target(assignment).y + warmerTransitClearanceM : undefined;
     const valve = worker.archetype === "mobile-manipulator" && assignment?.id === "water"
@@ -2045,8 +2049,8 @@ export class MealWorkcell {
       tool && (assignment?.station === "pasta" || assignment?.station === "soup" ||
         assignment?.id === "broccoli-finish"),
     );
-    const pour = atSoupPot(assignment) ? this.props.vegetablePour.plan(worker.role) : undefined;
     const emptyTrayPickup = cook && assignment?.id === "return-veg-tray" && assignment.phase === "collect";
+    const trayStance = cook && (pour || emptyTrayPickup) ? vegetablePourStance(cook.preset) : undefined;
     const onFulcrum = pour && pour.phase !== "approach" && pour.phase !== "seat";
     const apron = this.staffAprons.get(worker.id);
     // The drain sequence backs away from the basket, steps along the aisle,
@@ -2110,7 +2114,7 @@ export class MealWorkcell {
       Math.hypot(cook.root.x - apron.at[0], cook.root.y - apron.at[1]) < 0.055 &&
       Math.cos(cook.root.yaw - apron.facing) > Math.cos(0.045);
     if (atApron) {
-      const transitCargo = ovenCargo ?? sinkCargo;
+      const transitCargo = liftTray ? "produce" : ovenCargo ?? sinkCargo;
       if (transitPinch !== undefined && transitCargo && Math.abs(cook.sockets.pinch_grip_R[2] - transitPinch) > 0.012) {
         // Set the held load's height on the free floor before crossing the appliance face.
         const liftKey = approachKey + "/lift";
@@ -2254,9 +2258,9 @@ export class MealWorkcell {
         // Keep the right shoulder behind the knob so the forearm stays beside the paddle.
         : washedPanPickup
         ? -this.crew.rig(cook.preset).profile.breadth / 2
-        : emptyTrayPickup ? VEGETABLE_POUR_COOK_STANCE.shoulderM
+        : trayStance ? trayStance.shoulderM
         : worker.role === "cook" && assignment.phase === "deliver"
-        ? pour ? VEGETABLE_POUR_COOK_STANCE.shoulderM : -0.16
+        ? -0.16
         : 0;
       let distance = rinse
         ? 0.587
@@ -2273,8 +2277,8 @@ export class MealWorkcell {
         : worker.role === "cook"
         ? (ovenCargo === "side-dressing"
           ? 0.54
-          : pour || emptyTrayPickup
-          ? VEGETABLE_POUR_COOK_STANCE.reachM
+          : trayStance
+          ? trayStance.reachM
           : cold || assignment.station === "pantry" ||
               (assignment.phase === "deliver" && (assignment.station === "sink" || assignment.station === "dish-return"))
           ? 0.50
@@ -2849,7 +2853,7 @@ export class MealWorkcell {
         const frontal = assignment?.id === "water" || barAhead;
         aim = target.clone();
         const soupSetdown = assignment?.id === "soup-pass" && assignment.phase === "deliver";
-        aim.y = transitPinch ?? holdingLift ?? aim.y + (barAhead || lowFiller ? 0 : frontal ? 0.015 : pour ? 0.012 : soupSetdown ? 0.085 : 0.14);
+        aim.y = pour ? aim.y + .012 : transitPinch ?? holdingLift ?? aim.y + (barAhead || lowFiller ? 0 : frontal ? 0.015 : soupSetdown ? 0.085 : 0.14);
         // Keep the loaded macaroni carrier or hot side pan over its seat.
         // Bringing either bail back to the empty-hand staging point pulls the steel into the chest.
         const seatFromAbove = cook && assignment?.phase === "deliver" &&

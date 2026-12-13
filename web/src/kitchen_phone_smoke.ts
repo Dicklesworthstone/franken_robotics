@@ -52,20 +52,53 @@ export async function checkPhoneKitchen(phone: Page) {
   assert.deepEqual(heavy, []);
 }
 
+async function movingPatrol(phone: Page) {
+  await phone.waitForURL("**/kitchen/patrol/");
+  const robot = phone.locator("#floor g[transform]").first();
+  await robot.waitFor();
+  await phone.waitForFunction(before =>
+    document.querySelector("#floor g[transform]")?.getAttribute("transform") !== before,
+    await robot.getAttribute("transform"));
+  return robot;
+}
+
 if (import.meta.main) {
   const browser = await webkit.launch();
   try {
-    const openPhone = () => browser.newPage({
+    const openPhone = (desktopSite = false) => browser.newPage({
       baseURL: new URL(process.argv[2] ?? "http://localhost:8787").origin,
       viewport: { width: 440, height: 956 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
-      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 Version/27.0 Mobile/15E148 Safari/604.1",
+      userAgent: desktopSite
+        ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/27.0 Safari/605.1.15"
+        : "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 Version/27.0 Mobile/15E148 Safari/604.1",
     });
     const errors: string[] = [];
-    const primary = await openPhone();
-    primary.on("pageerror", error => errors.push(error.message));
-    await checkPhoneKitchen(primary);
-    await primary.close();
-    console.log("WebKit 3D service, world, camera and touch controls passed");
+    for (const desktopSite of [false, true]) {
+      const primary = await openPhone(desktopSite);
+      primary.on("pageerror", error => errors.push(error.message));
+      await checkPhoneKitchen(primary);
+      await primary.close();
+    }
+    console.log("WebKit 3D service, world, camera and touch controls passed in phone and desktop-site modes");
+    // The WebGL2 API can exist even when the graphics process refuses a
+    // fresh context. Let Three.js handle the refusal during real startup.
+    const refused = await openPhone();
+    refused.on("pageerror", error => errors.push(error.message));
+    await refused.addInitScript(() => {
+      HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
+        apply(getContext, canvas, args) {
+          if (args[0] === "webgl2") return null;
+          return Reflect.apply(getContext, canvas, args);
+        },
+      });
+    });
+    await refused.goto("/kitchen/?renderer=webgl2");
+    await refused.locator("#stage-status", {hasText: /Error creating WebGL context/i}).waitFor();
+    assert.equal(new URL(refused.url()).search, "?renderer=webgl2");
+    await refused.goto("/kitchen/");
+    await movingPatrol(refused);
+    await refused.close();
+    console.log("Refused WebGL2 context preserved the explicit renderer error and recovered a default visit");
     // A fresh context is essential here. WebKit can satisfy a modulepreload
     // from its memory cache without ever reaching the intercepted request.
     const phone = await openPhone();
@@ -78,11 +111,7 @@ if (import.meta.main) {
       Object.defineProperty(globalThis, "WebGL2RenderingContext", { value: undefined });
     });
     await phone.getByRole("link", { name: "Open live 2D patrol" }).tap();
-    const robot = phone.locator("#floor g[transform]").first();
-    await robot.waitFor();
-    await phone.waitForFunction(before =>
-      document.querySelector("#floor g[transform]")?.getAttribute("transform") !== before,
-      await robot.getAttribute("transform"));
+    const robot = await movingPatrol(phone);
     await phone.locator("#pause").tap();
     const position = await robot.getAttribute("transform");
     const fixtures = phone.locator("#floor rect");
@@ -93,8 +122,7 @@ if (import.meta.main) {
     assert.equal(await robot.getAttribute("transform"), position);
     await phone.unroute("**/kitchen/app-*.js");
     await phone.goto("/kitchen/");
-    await phone.waitForURL("**/kitchen/patrol/");
-    await robot.waitFor();
+    await movingPatrol(phone);
     assert.deepEqual(errors, []);
     console.log("Module failure recovery and live 2D patrol without WebGL or WebAssembly passed");
   } finally {

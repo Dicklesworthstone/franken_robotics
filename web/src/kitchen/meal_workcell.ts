@@ -2804,10 +2804,12 @@ export class MealWorkcell {
         // descent drives a finger into the steel before the thumb can seat.
         const id = b.cargo(assignment.id)!;
         const tray = this.props.cargo.get(id)!;
-        // The sink paddle sits on the far side of the fitted knob. Feed it
-        // between the thumb and index from the aisle, rising 15 degrees.
+        // The P95 thumb bottoms out on the rising path. Enter level and
+        // slightly away from the rinse paddle so the ring finger clears it
+        // before both pads close on the same knob.
         const out = id === "beans" ? beanHandleOut.clone() : washedPanPickup
-          ? new Vector3(-1, -Math.tan(Math.PI / 12), 0) : new Vector3(-.22,.28,.94);
+          ? cook.preset === "p95" ? new Vector3(-1, 0, -.08) : new Vector3(-1, -Math.tan(Math.PI / 12), 0)
+          : new Vector3(-.22,.28,.94);
         out.normalize().applyQuaternion(tray.getWorldQuaternion(new Quaternion()));
         if (stage.step === 0) {
           // Raise the empty hand in the aisle first, before reaching over the board or rack.

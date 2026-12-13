@@ -6,7 +6,7 @@ import { QUAD_ARM } from "./figures/quad-arm";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { CommissaryFleetController, manifestFromKitchenFiles, projectFleetMotion } from "./kitchen/lie_fleet";
-import { parseStaffManifest } from "./kitchen/kitchen_staff";
+import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { clearOfPickupStation, MealWorkcell } from "./kitchen/meal_workcell";
 import { type MovingFixtures, SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { GraspContacts, GRASP_SURFACE_TOLERANCE_M, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
@@ -151,6 +151,58 @@ test("turning the P95 wrist on the pantry withdrawal retains both pads on the be
   const pads = contacts.grasp.pinchWitnesses(worker, id, fleet, 0)!;
   for (const pad of [pads.thumb, pads.index]) {
     expect(pad.b.shape).toBe(knob);
+    expect(pad.gap_m).toBeLessThan(0);
+    expect(pad.gap_m).toBeGreaterThan(-PAD_GIVE_M);
+  }
+});
+
+test("the P95 sink approach seats both pads and blocks thumb overtravel on the rising stroke", async () => {
+  const worker = "chef-prep", id = "produce", fleet = new KitchenCadFleet();
+  const manifest = parseStaffManifest(await asset("staff/staff_rig_manifest.json").json());
+  const tray = props.cargo.get(id)!.clone(true);
+  props["seat"](tray, id, "sink", "cook");
+  const knob = tray.getObjectByName("meal_grip_cook")!.getWorldPosition(new Vector3());
+  const rig = handModel("p95").bones.filter(b => b.name.endsWith("_R"));
+  const sweep = (direction: Vector3) => {
+    const crew = new KitchenStaffCrew(manifest);
+    const goal = { x: knob.x - crew.rig("p95").profile.breadth / 2, y: -knob.z - .51, yaw: Math.PI / 2 };
+    const root = planarPose(goal.x, goal.y, goal.yaw);
+    const contacts = new ServiceContacts(new Group()), world = contacts.world;
+    world.registerAgent({ id: worker, kind: "human", links: rig.map(b => ({
+      id: b.name, shapes: [{ kind: "hull", points: b.vertices }],
+    })) });
+    contacts["staffPresets"].set(worker, "p95");
+    contacts["props"]([{ id, mesh: tray, holder: null }], [], new Map([[worker, id]]), fleet);
+    const out = direction.normalize().applyQuaternion(tray.getWorldQuaternion(new Quaternion()));
+    // Advance the real glove from the last 32 mm waypoint in 1 mm steps.
+    for (let mm = 32; mm >= 0; --mm) {
+      const point = knob.clone().addScaledVector(out, mm / 1000);
+      crew.dispatch({ staff_id: worker, preset: "p95", seq: 33 - mm, at: goal, goal, activity: "prep",
+        gesture: "touch", work_point: { x: point.x, y: -point.z, z: point.y } });
+      if (mm === 32) {
+        for (let tick = 0; tick < 60; ++tick) crew.step(STEP_S);
+      }
+      const motion = crew.propose(STEP_S)[0]!;
+      const hand = motion.hands!;
+      if (mm === 32) world.setAgentPose(worker, root, hand.from);
+      const links = Object.fromEntries(rig.map(({ name }) => [name, { from: hand.from[name]!, to: hand.to[name]! }]));
+      const accepted = world.resolve([{ id: worker, root: { from: root, to: root }, links }]).agents.get(worker)!;
+      crew.commit(worker, motion.to, accepted.fraction);
+      if (accepted.fraction < 1) return { contacts, stop: accepted };
+    }
+    return { contacts, stop: undefined };
+  };
+  const rising = sweep(new Vector3(-1, -Math.tan(Math.PI / 12), 0));
+  const strike = rising.stop?.contacts.find(c => c.a.link === "thumb_03_R");
+  expect(strike, JSON.stringify(rising.stop?.contacts)).toMatchObject({ compliant: true });
+  expect(strike!.gap_m).toBeGreaterThanOrEqual(-PAD_GIVE_M - GRASP_SURFACE_TOLERANCE_M);
+  expect(strike!.gap_m).toBeLessThan(-.001);
+  expect(rising.contacts.grasp.opposedPinch(worker, id, fleet)).toBe(false);
+  const level = sweep(new Vector3(-1, 0, -.08));
+  expect(level.stop).toBeUndefined();
+  const pads = level.contacts.grasp.pinchWitnesses(worker, id, fleet, 0);
+  expect(pads).not.toBeNull();
+  for (const pad of [pads!.thumb, pads!.index]) {
     expect(pad.gap_m).toBeLessThan(0);
     expect(pad.gap_m).toBeGreaterThan(-PAD_GIVE_M);
   }

@@ -43,7 +43,7 @@ async function loadJson(url) {
   return response.json();
 }
 
-function addLighting(scene, width, depth, ceiling) {
+function addLighting(scene, width, depth, ceiling, shadowMapSize = 2048) {
   scene.add(new THREE.HemisphereLight(0xdaf0ff, 0x26333d, 0.58));
   const key = new THREE.DirectionalLight(0xfff1dc, 1.32);
   key.target.position.set(width / 2, 0, -depth / 2);
@@ -52,7 +52,7 @@ function addLighting(scene, width, depth, ceiling) {
   const radius = Math.hypot(width, depth) * 0.56;
   Object.assign(key.shadow.camera, {left: -radius, right: radius, top: radius, bottom: -radius, near: 0.4, far: 44});
   key.shadow.camera.updateProjectionMatrix();
-  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   key.shadow.normalBias = 0.018;
   key.shadow.bias = -0.0002;
   scene.add(key, key.target);
@@ -137,7 +137,7 @@ function makeStudioEnvironmentTexture() {
 }
 
 /** Generate directional brushed stainless steel color + roughness textures. */
-function makeStainlessTextures() {
+function makeStainlessTextures(maxAnisotropy = 8) {
   const size = 128;
   const col = new Uint8Array(size * size * 4);
   const rgh = new Uint8Array(size * size * 4);
@@ -158,7 +158,7 @@ function makeStainlessTextures() {
   map.generateMipmaps = true;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
-  map.anisotropy = 8;
+  map.anisotropy = maxAnisotropy;
   map.needsUpdate = true;
 
   const roughnessMap = new THREE.DataTexture(rgh, size, size);
@@ -166,13 +166,13 @@ function makeStainlessTextures() {
   roughnessMap.generateMipmaps = true;
   roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
   roughnessMap.magFilter = THREE.LinearFilter;
-  roughnessMap.anisotropy = 8;
+  roughnessMap.anisotropy = maxAnisotropy;
   roughnessMap.needsUpdate = true;
   return {map, roughnessMap};
 }
 
 /** Architectural insulated cooler & wall panel texture with vertical seams. */
-function makePanelTextures() {
+function makePanelTextures(maxAnisotropy = 8) {
   const size = 128;
   const col = new Uint8Array(size * size * 4);
   const rgh = new Uint8Array(size * size * 4);
@@ -193,7 +193,7 @@ function makePanelTextures() {
   map.generateMipmaps = true;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
-  map.anisotropy = 8;
+  map.anisotropy = maxAnisotropy;
   map.needsUpdate = true;
 
   const roughnessMap = new THREE.DataTexture(rgh, size, size);
@@ -201,7 +201,7 @@ function makePanelTextures() {
   roughnessMap.generateMipmaps = true;
   roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
   roughnessMap.magFilter = THREE.LinearFilter;
-  roughnessMap.anisotropy = 8;
+  roughnessMap.anisotropy = maxAnisotropy;
   roughnessMap.needsUpdate = true;
   return {map, roughnessMap};
 }
@@ -234,9 +234,9 @@ function ensureBoxUvs(mesh, scale = 1.6) {
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 
-export function finishPbrMaterials(model) {
-  const stainless = makeStainlessTextures();
-  const panel = makePanelTextures();
+export function finishPbrMaterials(model, maxAnisotropy = 8) {
+  const stainless = makeStainlessTextures(maxAnisotropy);
+  const panel = makePanelTextures(maxAnisotropy);
   const seen = new Set();
   model.traverse(obj => {
     if (obj.isMesh && obj.geometry && obj.name !== 'arch_floor_quarry_tile') {
@@ -275,7 +275,7 @@ export function finishPbrMaterials(model) {
   });
 }
 
-function finishFloor(model) {
+function finishFloor(model, maxAnisotropy = 8) {
   model.getObjectByName('arch_floor_quarry_tile')?.traverse(mesh => {
     if (mesh.material?.name !== 'quarry_tile_floor' || mesh.material.map) return;
     const position = mesh.geometry.attributes.position;
@@ -315,7 +315,7 @@ function finishFloor(model) {
     tile.generateMipmaps = true;
     tile.minFilter = THREE.LinearMipmapLinearFilter;
     tile.magFilter = THREE.LinearFilter;
-    tile.anisotropy = 8;
+    tile.anisotropy = maxAnisotropy;
     tile.needsUpdate = true;
 
     const roughMap = new THREE.DataTexture(rough, size, size);
@@ -323,7 +323,7 @@ function finishFloor(model) {
     roughMap.generateMipmaps = true;
     roughMap.minFilter = THREE.LinearMipmapLinearFilter;
     roughMap.magFilter = THREE.LinearFilter;
-    roughMap.anisotropy = 8;
+    roughMap.anisotropy = maxAnisotropy;
     roughMap.needsUpdate = true;
 
     const normalMap = new THREE.DataTexture(norm, size, size);
@@ -331,7 +331,7 @@ function finishFloor(model) {
     normalMap.generateMipmaps = true;
     normalMap.minFilter = THREE.LinearMipmapLinearFilter;
     normalMap.magFilter = THREE.LinearFilter;
-    normalMap.anisotropy = 8;
+    normalMap.anisotropy = maxAnisotropy;
     normalMap.needsUpdate = true;
 
     mesh.material.map = tile;
@@ -750,7 +750,9 @@ export function createKitchenMovers(model, manifest, doors = findDoors(model, ma
   return {doors, rack, updateHazards};
 }
 
-export async function loadKitchen() {
+export async function loadKitchen(options = {}) {
+  const shadowMapSize = options.shadowMapSize ?? 2048;
+  const maxAnisotropy = options.maxAnisotropy ?? 8;
   const [gltf, manifest, metadata] = await Promise.all([
     new GLTFLoader().loadAsync(`${ASSET}.glb`),
     loadJson(`${ASSET}.scene3d.v1.json`),
@@ -770,13 +772,13 @@ export async function loadKitchen() {
     object.receiveShadow = true;
   });
   model.getObjectByName('arch_ceiling_slab')?.traverse(object => { object.layers.set(INTERIOR_LAYER); });
-  finishPbrMaterials(model);
-  finishFloor(model);
+  finishPbrMaterials(model, maxAnisotropy);
+  finishFloor(model, maxAnisotropy);
   finishGlazing(model);
   finishSidedness(model);
   box(scene, matte(0x2e3942), [width + 0.72, 0.28, depth + 0.72], [width / 2, -0.27, -depth / 2]).receiveShadow = true;
   box(scene, matte(0x1b252d), [140, 0.1, 140], [width / 2, -0.46, -depth / 2]).receiveShadow = true;
-  addLighting(scene, width, depth, ceiling);
+  addLighting(scene, width, depth, ceiling, shadowMapSize);
   addRichKitchenProps(scene, width, depth, ceiling);
   const wayfinding = makeWayfinding(metadata);
   scene.add(wayfinding.group);

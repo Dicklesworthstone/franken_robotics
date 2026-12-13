@@ -169,7 +169,18 @@ async function loadModel(message, post) {
   ort.env.wasm.wasmPaths = runtime.href;
   ort.env.wasm.wasmBinary = await loadRuntimeWasm();
   ort.env.wasm.numThreads = 1;
-  const cache = await caches.open('frob-badas-webgpu-v1');
+  if (typeof caches === 'undefined') {
+    throw Error('Browser Cache Storage is unavailable in this context — BADAS 3.0 needs persistent site storage.');
+  }
+  let cache;
+  try {
+    cache = await caches.open('frob-badas-webgpu-v1');
+  } catch (error) {
+    throw Error(
+      `Browser Cache Storage could not be opened: ${error && typeof error === 'object' && 'message' in error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
   const cacheKey = (g) => new URL('./.badas-graphs/' + g.sha256, self.location.href).href;
   const total = GRAPH_NAMES.reduce((n, k) => n + graphs[k].bytes, 0);
   let completed = 0;
@@ -186,7 +197,16 @@ async function loadModel(message, post) {
       const graph = await downloadGraph(g, name, url, (offset) =>
         post({ type: 'loading', graph: name, loaded_bytes: completed + offset, total_bytes: total }),
       );
-      await cache.put(key, new Response(graph));
+      try {
+        await cache.put(key, new Response(graph));
+      } catch (error) {
+        const isQuota = Boolean(error && typeof error === 'object' && error.name === 'QuotaExceededError');
+        const detail = error && typeof error === 'object' && 'message' in error ? error.message : String(error);
+        const message = isQuota
+          ? 'Browser storage is full — BADAS 3.0 needs 4.11 GB of free site storage. Continue with nominal SE(3) control or open on desktop.'
+          : `Could not cache ${name} in browser storage: ${detail}`;
+        throw Error(message, { cause: error });
+      }
     }
     completed += g.bytes;
     post({ type: 'loading', graph: name, loaded_bytes: completed, total_bytes: total });

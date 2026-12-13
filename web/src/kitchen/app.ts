@@ -38,6 +38,7 @@ import {parsePatrolSeed, patrolRecord, patrolWorld, type PatrolWorld} from './pa
 import {appearanceSettings, applySceneAppearance, applyViewAppearance, type Appearance} from './appearance';
 import {uncutFocalWorldRobot} from './study_arms';
 import {bodyModels, committedBody, floorBoxes, STAFF_DISC_M} from './posed_clearance';
+import {detectKitchenDevice, resolveKitchenProfile} from './device_profile';
 /** The world worker's bundle path, defined by src/build.ts. */
 declare const __KITCHEN_WORLD_WORKER__: string | undefined;
 import {hasCadSoles, SOLE_FLOOR_MARGIN_M} from './sole_contact';
@@ -98,7 +99,6 @@ const openingSelect = $('meal-opening') as HTMLSelectElement;
 function selectedMealMenu(value: string | null = menuSelect.value) {
   return value === 'soup-and-broccoli' ? 'soup-and-broccoli' : 'minestrone';
 }
-const rendererOption = query.get('renderer');
 const evaluateLockstep = query.get('evaluation') === 'lockstep';
 const observeCamera = evaluateLockstep && query.get('cameraPolicy') === 'observe';
 /** The paired study's negative control arm: ignore risk and drive at the maximum allowed speed on each reply. */
@@ -108,8 +108,13 @@ const cameraPolicy = observeCamera ? 'observe' : controlCamera ? 'control' : 'ap
  * feet; the scene no longer cuts its predicted motion to the collision-free fraction. Peers keep their acceptance. */
 const worldAcceptanceOff = query.get('worldAcceptance') === 'off';
 const selectedEvaluation = evaluateLockstep && query.get('cameras') === 'selected';
-const rendererRequest =
-  rendererOption && ['webgpu', 'webgl', 'webgl2'].includes(rendererOption) ? rendererOption : 'webgl';
+const deviceProfile = resolveKitchenProfile(detectKitchenDevice(), query);
+const rendererRequest = deviceProfile.rendererRequest;
+let badasDeferred = deviceProfile.deferBadas;
+const MOBILE_FPV_PREVIEW_INTERVAL_MS = 250;
+let nextPreviewAt = 0;
+let fpvPreviewFailed = false;
+let webglContextLost = false;
 
 const emptyCamera = new WeightedCamera();
 const crewCameras = new CrewCameras();
@@ -126,7 +131,11 @@ let state: FleetPacket | {robots: RobotPacket[]; hazards: Record<string, boolean
 };
 let wm: WmPrediction | null = null;
 let workerMode: 'webgpu' | null = null;
-let workerStatus = 'Loading BADAS on this device';
+let workerStatus = badasDeferred
+  ? (deviceProfile.isMobile
+    ? 'On-device BADAS (4.11 GB) is paused on mobile to stay within phone memory and storage limits. The kitchen runs live with FrankenSim physics and SE(3) control.'
+    : 'BADAS is paused. The kitchen runs live with FrankenSim physics and SE(3) control.')
+  : 'Loading BADAS on this device';
 let modelError: string | null = null;
 let checkpointBytes = 0;
 let checkpointTotal = 0;
@@ -144,6 +153,7 @@ let view: any;
 let controls: OrbitControls | null = null;
 let envPmrem: THREE.PMREMGenerator | null = null;
 let envTarget: THREE.WebGLRenderTarget | null = null;
+let envRenderer: unknown = null;
 let failure: string | null = null;
 type CameraView = 'overview' | 'top' | 'track' | 'inspect' | 'eye' | 'pass' | 'station';
 let viewMode: CameraView = 'overview';
@@ -240,7 +250,8 @@ function syncFleetRoster() {
       press(btn, r.id === focal);
       btn.disabled = false;
       const spd = btn.querySelector('.robot-speed');
-      if (spd) spd.textContent = fmt(r.velocity?.speed_mps, 2);
+      const nextSpd = fmt(r.velocity?.speed_mps, 2);
+      if (spd && spd.textContent !== nextSpd) spd.textContent = nextSpd;
     }
     return;
   }
@@ -470,6 +481,7 @@ function physicsBackend(): string | null {
 
 function serviceCameraHold() {
   if (!controller?.robots.length) return null;
+  if (badasDeferred) return null;
   if (!workerMode || !checkpointWorker) return 'connection';
   if ([...crewCameras.streams.values()].some(({camera}) => camera.waiting && (evaluateLockstep || !camera.latest)))
     return 'inference';
@@ -540,7 +552,8 @@ function getStats() {
     wetFloorVisible: kitchen?.wetSpill?.visible ?? false,
     stateTransport,
     stateLive: Boolean(controller && view && !failure && !serviceCameraHold() && !simPaused),
-    wmMode: workerMode ?? (modelError ? 'unavailable' : 'loading'),
+    mobileOptimized: deviceProfile.isMobile,
+    wmMode: workerMode ?? (badasDeferred ? 'paused' : modelError ? 'unavailable' : 'loading'),
     checkpointStatus: workerStatus, checkpointError: modelError, checkpointBytes, checkpointTotal,
     checkpointSha256: workerMode ? BADAS_CHECKPOINT_SHA256 : null,
     cameraPolicy, evaluationLockstep: evaluateLockstep,
@@ -612,13 +625,28 @@ function checkpointFailed(message: string) {
     text('checkpoint-status', workerStatus);
     $('checkpoint-status').hidden = false;
     $('checkpoint-retry').hidden = true;
+    $('checkpoint-continue').hidden = true;
     return;
   }
   updateHud(performance.now());
 }
 
+function continueWithoutBadas() {
+  checkpointWorker?.terminate();
+  checkpointWorker = null;
+  workerMode = null;
+  modelError = null;
+  badasDeferred = true;
+  nextPreviewAt = 0;
+  workerStatus = 'BADAS paused · kitchen running live with FrankenSim physics and SE(3) control.';
+  crewCameras.roster([], 0);
+  clearFpv();
+  updateHud(performance.now());
+}
+
 function startCheckpoint() {
   if (shuttingDown || failure || checkpointWorker) return;
+  badasDeferred = false;
   modelError = null;
   checkpointBytes = checkpointTotal = 0;
   workerStatus = 'Loading BADAS on this device';
@@ -664,6 +692,7 @@ function startCheckpoint() {
     });
     worker.postMessage({type: 'init', manifest_url: `/kitchen/badas/${BADAS_BROWSER_MANIFEST_SHA256}/manifest.json`,
       manifest_sha256: BADAS_BROWSER_MANIFEST_SHA256});
+    updateHud(performance.now());
   } catch (error) {
     checkpointFailed(error instanceof Error ? error.message : 'The on-device BADAS worker could not start');
   }
@@ -707,6 +736,7 @@ function clearFpv(renew: true | string | false = false) {
     fpvRobot = null;
     fpvTransport = null;
     fpvSentAt = -Infinity;
+    nextPreviewAt = 0;
     text('fpv-robot', 'No camera');
   }
 }
@@ -1206,9 +1236,9 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
       applied_frame_seq: body.wm_fusion.used_wm ? body.wm_fusion.frame_seq : 0,
       ...(recorder?.bodyModels && {body_models: exposureBodyModels(body)})}};
   const {readback} = await activeView.renderFpv(onboard, exposure.tick, stream.camera);
-  const pending = (readback as Promise<Uint8Array>)
+  const pending = (readback as Promise<Uint8Array | null>)
     .then((pixels) => {
-      if (!shuttingDown && view === activeView && crewCameras.streams.get(robotId) === stream) {
+      if (pixels && !shuttingDown && view === activeView && crewCameras.streams.get(robotId) === stream) {
         publishOnboard(pixels, activeView.fpvBottomUp, robotId, exposure, stream);
       }
     })
@@ -1219,6 +1249,45 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
       if (fpvReadPending === pending) fpvReadPending = null;
     });
   fpvReadPending = pending;
+}
+
+const previewSensor = {};
+
+async function captureFocalPreview() {
+  if (!controller || !view || !cadFleet?.readEyeCamera(focal, onboard.position, onboard.quaternion)) return;
+  const activeView = view;
+  const robotId = focal;
+  try {
+    const {readback} = await activeView.renderFpv(onboard, undefined, previewSensor);
+    const pending = (readback as Promise<Uint8Array | null>)
+      .then((pixels) => {
+        if (!pixels || shuttingDown || view !== activeView || !badasDeferred || workerMode) return;
+        for (let y = 0; y < FPV_SIZE; y++) {
+          const srcRow = activeView.fpvBottomUp ? FPV_SIZE - 1 - y : y;
+          for (let x = 0; x < FPV_SIZE; x++) {
+            const i = (y * FPV_SIZE + x) * 4;
+            const src = (srcRow * FPV_SIZE + x) * 4;
+            fpvImage.data[i] = pixels[src]!;
+            fpvImage.data[i + 1] = pixels[src + 1]!;
+            fpvImage.data[i + 2] = pixels[src + 2]!;
+            fpvImage.data[i + 3] = 255;
+          }
+        }
+        fpvFrames++;
+        showOnboardImage(robotId, performance.now());
+        fpvTransport = 'Live robot camera';
+      })
+      .catch(() => {
+        // Mobile preview readback is best-effort; never interrupt the main 3D view.
+        fpvPreviewFailed = true;
+      })
+      .finally(() => {
+        if (fpvReadPending === pending) fpvReadPending = null;
+      });
+    fpvReadPending = pending;
+  } catch {
+    fpvPreviewFailed = true;
+  }
 }
 
 async function captureCrew(captureS: number) {
@@ -1313,13 +1382,19 @@ function updateHud(now: number) {
 
   text('vision-feed-description', !robot ? 'Awaiting a robot camera.'
     : workerMode ? `BADAS reads ${crewCameras.streams.size} independent robot cameras on this device. This view shows the selected robot’s 16-frame clip.`
+    : badasDeferred ? 'Live 256 × 256 camera on the selected robot. Load BADAS below for on-device trajectory inference.'
     : 'Camera capture starts when the trained checkpoint is ready.');
   text('control-source-title', observeCamera ? '3. Camera observation · nominal SE(3)' :
     controlCamera ? '3. Negative control · full speed, risk ignored' : '3. BADAS → SE(3) control');
-  text('model-title', workerMode ? '2. BADAS 3.0 · on-device WebGPU' : '2. BADAS 3.0');
+  text('model-title', workerMode ? '2. BADAS 3.0 · on-device WebGPU'
+    : badasDeferred ? (deviceProfile.isMobile ? '2. BADAS 3.0 · paused on mobile' : '2. BADAS 3.0 · paused')
+    : '2. BADAS 3.0');
   text('checkpoint-status', workerStatus);
   $('checkpoint-status').hidden = !!workerMode;
-  $('checkpoint-retry').hidden = !modelError;
+  const retryBtn = $('checkpoint-retry') as HTMLButtonElement;
+  retryBtn.hidden = Boolean(workerMode) || (!modelError && !badasDeferred);
+  text('checkpoint-retry', badasDeferred ? 'Load BADAS 3.0 (4.11 GB)' : 'Retry model loading');
+  $('checkpoint-continue').hidden = Boolean(workerMode) || badasDeferred || !modelError || evaluateLockstep;
   text('wm-ring-fill', `Clip ${opticalStream.windowFill}/${CLIP_FRAMES}`);
   const arcs = wm?.candidate_trajectories ?? [];
   text('wm-trajectory-label', wm ? `${arcs.length} trajectory modes` : 'Awaiting trajectory');
@@ -1487,7 +1562,7 @@ function updateHud(now: number) {
     }
   }
 
-  text('world-model', wm?.model_source ?? (workerMode ? 'Collecting frames' : workerStatus));
+  text('world-model', wm?.model_source ?? (workerMode ? 'Collecting frames' : badasDeferred ? (deviceProfile.isMobile ? 'Paused (mobile)' : 'Paused') : workerStatus));
   const engine = physicsBackend();
   text('physics-engine', engine === 'rust-wasm-delassus-frob-lie' ? 'Rust / WASM' :
     engine === 'ts-delassus-se3-fallback' ? 'TypeScript' : 'Browser');
@@ -1765,9 +1840,10 @@ function placePins() {
     chip.dataset.focal = String(isFocal);
     const hit = r.mechanics.contact.bumper_force_n > 6;
     const slip = peakStepSlip(r.mechanics.contact) > 0.03;
-    chip.textContent = isFocal
+    const pinLabel = isFocal
       ? `${r.short} · ${r.label}${hit ? ' [HIT]' : slip ? ' [SLIP]' : ''}`
       : `${r.short} ${r.velocity.speed_mps.toFixed(2)}`;
+    if (chip.textContent !== pinLabel) chip.textContent = pinLabel;
   }
 }
 
@@ -1810,6 +1886,7 @@ function bindViewportSelection(canvas: HTMLElement) {
     pointerDownXY = [e.clientX, e.clientY];
   });
   canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
     const hovered = raycastRobotAt(e.clientX, e.clientY);
     canvas.style.cursor = hovered ? 'pointer' : 'grab';
   });
@@ -1833,6 +1910,45 @@ function bindViewportSelection(canvas: HTMLElement) {
   });
 }
 
+function installEnvironmentMap(renderer: unknown, route: string) {
+  if (route === 'webgpu' || !(renderer instanceof THREE.WebGLRenderer)) return;
+  try {
+    envTarget?.dispose();
+    envPmrem?.dispose();
+    envPmrem = new THREE.PMREMGenerator(renderer);
+    envTarget = envPmrem.fromScene(new RoomEnvironment(), 0.04);
+    envRenderer = renderer;
+    kitchen.scene.environment = envTarget.texture;
+    kitchen.scene.environmentIntensity = 0.55;
+  } catch {
+    // Keep rendering cleanly without PMREM if restricted
+  }
+}
+
+function rendererOptions() {
+  return {
+    maxPixelRatio: deviceProfile.maxPixelRatio,
+    onBeforeFirstRender: (renderer: unknown, route: string) => {
+      installEnvironmentMap(renderer, route);
+    },
+    onContextLost: () => {
+      webglContextLost = true;
+      text('stage-message', 'Graphics context paused — restoring kitchen view…');
+      $('stage-message').hidden = false;
+    },
+    onContextRestored: (renderer: unknown, route: string) => {
+      webglContextLost = false;
+      envRenderer = null;
+      installEnvironmentMap(renderer, route);
+      if (appearance) {
+        kitchen.scene.environmentIntensity = 0.55 * appearance.light_scale;
+      }
+      needsResize = true;
+      $('stage-message').hidden = true;
+    },
+  };
+}
+
 function configureView() {
   controls?.dispose();
   controls = new OrbitControls(camera, view.renderer.domElement);
@@ -1850,17 +1966,8 @@ function configureView() {
   controls.addEventListener('end', () => { userOrbiting = false; });
   controls.update();
 
-  if (view.route !== 'webgpu' && view.renderer instanceof THREE.WebGLRenderer) {
-    try {
-      envTarget?.dispose();
-      envPmrem?.dispose();
-      envPmrem = new THREE.PMREMGenerator(view.renderer);
-      envTarget = envPmrem.fromScene(new RoomEnvironment(), 0.04);
-      kitchen.scene.environment = envTarget.texture;
-      kitchen.scene.environmentIntensity = 0.55;
-    } catch {
-      // Keep rendering cleanly without PMREM if restricted
-    }
+  if (envRenderer !== view.renderer) {
+    installEnvironmentMap(view.renderer, view.route);
   }
 
   if (appearance) applyViewAppearance(kitchen.scene, view.renderer, appearance);
@@ -1891,6 +1998,14 @@ async function renderFrame(now: number) {
   const dt = Math.min(elapsed / 1000, 0.5);
 
   try {
+    if (webglContextLost) {
+      if (now >= nextHud) {
+        nextHud = now + 200;
+        updateHud(now);
+      }
+      if (!shuttingDown) animation = requestAnimationFrame(renderFrame);
+      return;
+    }
     if (fpvReadError) {
       const error = fpvReadError;
       fpvReadError = null;
@@ -1992,7 +2107,13 @@ async function renderFrame(now: number) {
     placePins();
     // A catalog command or shift reset can land while the main draw is on the GPU.
     // Expose only the snapshot whose CAD was actually posed for this draw.
-    if (posed === state && !fpvReadPending && sampleDue && workerMode && controller) await captureCrew(controller.sim_time_s);
+    if (posed === state && !fpvReadPending && !webglContextLost) {
+      if (sampleDue && workerMode && controller) await captureCrew(controller.sim_time_s);
+      else if (badasDeferred && !workerMode && !fpvPreviewFailed && controller && now >= nextPreviewAt) {
+        nextPreviewAt = now + MOBILE_FPV_PREVIEW_INTERVAL_MS;
+        await captureFocalPreview();
+      }
+    }
     if (now >= nextHud) {
       nextHud = now + 90;
       updateHud(now);
@@ -2007,7 +2128,7 @@ async function renderFrame(now: number) {
     const nextRoute = view.route === 'webgpu' ? 'webgl' : 'webgl2';
     view.dispose();
     try {
-      view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, nextRoute, attempts, prepareFixtureMaterials);
+      view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, nextRoute, attempts, prepareFixtureMaterials, rendererOptions());
       setViewMode('overview');
       configureView();
       showOverview();
@@ -2129,6 +2250,7 @@ function stop() {
   controls?.dispose();
   envTarget?.dispose();
   envPmrem?.dispose();
+  envRenderer = null;
   view?.dispose();
   for (const {reject} of pixelRequests.splice(0)) reject(new Error('The viewer closed'));
 }
@@ -2138,8 +2260,12 @@ window.addEventListener('pagehide', (event) => {
 });
 
 async function start() {
-  kitchen = await loadKitchen();
+  kitchen = await loadKitchen({
+    shadowMapSize: deviceProfile.shadowMapSize,
+    maxAnisotropy: deviceProfile.maxAnisotropy,
+  });
   if (shuttingDown) return;
+  text('stage-message', 'Starting FrankenSim physics…');
   const seed = parsePatrolSeed(query.get('seed'));
   speedInput = speedSettings(query);
   appearance = appearanceSettings(query);
@@ -2252,7 +2378,7 @@ async function start() {
   await Promise.all(controller.robots.map(robot => meshesFor(kitchenRobotBody(robot.archetype_id))));
   if (shuttingDown) return;
   cadFleet.sync(state.robots, focal, wm, showGuides, false);
-  view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, rendererRequest, [], prepareFixtureMaterials);
+  view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, rendererRequest, [], prepareFixtureMaterials, rendererOptions());
   if (shuttingDown) {
     view.dispose();
     return;
@@ -2271,7 +2397,9 @@ async function start() {
   resizeWatch.observe($('pipeline-dock'));
   $('stage-message').hidden = true;
   $('checkpoint-retry').addEventListener('click', startCheckpoint);
-  startCheckpoint();
+  $('checkpoint-continue').addEventListener('click', continueWithoutBadas);
+  if (badasDeferred) updateHud(performance.now());
+  else startCheckpoint();
   animation = requestAnimationFrame(renderFrame);
 }
 

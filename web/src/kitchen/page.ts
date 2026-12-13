@@ -112,6 +112,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       padding: 8px 16px;
       border-bottom: 1px solid var(--line);
       background: #0d151be8;
+      -webkit-backdrop-filter: blur(10px);
       backdrop-filter: blur(10px);
     }
     .identity { display: flex; gap: 12px; align-items: center; min-width: 0; }
@@ -277,6 +278,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       font: 500 10.5px var(--mono);
       background: rgba(14, 23, 29, 0.9);
       border-color: #364b54;
+      -webkit-backdrop-filter: blur(8px);
       backdrop-filter: blur(8px);
     }
     .view-controls button[aria-pressed="true"] { color: var(--warm); border-color: #93764d; background: #26221ae6; }
@@ -285,6 +287,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       padding: 7px 11px;
       border-radius: 7px;
       border: 1px solid var(--line);
+      -webkit-backdrop-filter: blur(8px);
       backdrop-filter: blur(8px);
     }
     .view-info strong { font-size: 11.5px; }
@@ -298,6 +301,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       border-radius: 6px;
       border: 1px solid var(--line);
       background: rgba(13, 21, 27, 0.86);
+      -webkit-backdrop-filter: blur(8px);
       backdrop-filter: blur(8px);
       font: 10px var(--mono);
       color: var(--muted);
@@ -445,10 +449,11 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     #fpv-status { display: flex; align-items: center; gap: 5px; }
 
     /* 2. Large BADAS World Model Module */
-    .wm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .wm-box { display: grid; gap: 5px; }
+    .wm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .wm-box { display: grid; gap: 5px; min-width: 0; }
     .wm-box canvas {
       width: 100%;
+      max-width: 100%;
       aspect-ratio: 1;
       border: 1px solid #2b3f48;
       border-radius: 7px;
@@ -500,6 +505,11 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     .wm-stat-box span { color: var(--dim); display: block; font-size: 9.5px; }
     .wm-stat-box b { color: var(--ink); font-weight: 680; font-size: 13px; margin-top: 2px; display: block; }
     #wm-mode-detail { margin: 7px 0 0; color: var(--mint); font: 10.5px/1.4 var(--mono); }
+    #checkpoint-status { margin: 0 0 8px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+    .checkpoint-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .checkpoint-actions:not(:has(button:not([hidden]))) { display: none; }
+    .checkpoint-actions button { padding: 0 11px; font: 600 11px var(--mono); }
+    #checkpoint-retry { background: #18342f; border-color: #3d8774; color: #bbf9e4; }
 
     /* Dedicated Causal Bridge Card: World Model -> SE(3) Control Transform */
     .bridge-card {
@@ -522,18 +532,19 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     .bridge-step span { display: block; color: var(--dim); font-size: 9px; text-transform: uppercase; letter-spacing: .06em; }
     .bridge-step strong { display: block; color: var(--warm); font-size: 11.5px; margin-top: 2px; }
     .bridge-step[data-active="true"] strong { color: var(--mint); }
-    .bridge-formula { margin: 7px 0 0; color: var(--muted); font: 10px/1.35 var(--mono); }
+    .bridge-formula { margin: 7px 0 0; color: var(--muted); font: 10px/1.35 var(--mono); overflow-wrap: anywhere; }
 
     /* 3 & 4. Large SE(3) Lie Group Control + FrankenSim Contact Mechanics */
     .dual-canvas-row {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px;
       margin-bottom: 10px;
     }
-    .lie-diagram-wrap { display: grid; gap: 5px; }
+    .lie-diagram-wrap { display: grid; gap: 5px; min-width: 0; }
     #lie-diagram-canvas, #friction-cone-canvas {
       width: 100%;
+      max-width: 100%;
       aspect-ratio: 1.18;
       border: 1px solid #2b3f48;
       border-radius: 7px;
@@ -557,7 +568,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
     .meter-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .meter-track { height: 7px; background: #19262d; border-radius: 4px; overflow: hidden; }
     .meter-fill { height: 100%; background: var(--mint); transition: width .08s linear; }
-    .meter-val { text-align: right; color: var(--ink); white-space: nowrap; }
+    .meter-val { text-align: right; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .corner-strip {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -680,7 +691,13 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
 
     /* Purpose-Built Mobile Layout (<= 860px): Live 3D Top + Segmented 44px Tabbed Bottom Deck */
     @media (max-width: 860px) {
-      .top { min-height: 50px; padding: 6px 12px; gap: 8px; }
+      html { scroll-padding-top: calc(56px + env(safe-area-inset-top, 0px)); }
+      .top {
+        position: relative;
+        min-height: 50px;
+        padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+        gap: 8px;
+      }
       .mark { width: 32px; height: 32px; font-size: 12px; }
       .site-links { display: none; }
       h1 { font-size: 16px; }
@@ -723,12 +740,12 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         grid-row: 2;
         grid-column: 1;
         position: sticky;
-        top: 50px;
+        top: 0;
         z-index: 15;
         display: grid;
         grid-template-columns: repeat(4, 1fr);
         gap: 4px;
-        padding: 4px 8px;
+        padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
         background: #0e161c;
         border-top: 1px solid var(--line);
         border-bottom: 1px solid var(--line);
@@ -753,7 +770,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         grid-column: 1;
         border: 0;
         overflow: visible;
-        padding: 10px 10px 24px;
+        padding: 10px max(10px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left));
       }
 
       /* Strictly show ONLY the selected mobile tab section */
@@ -782,11 +799,13 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       .wm-modes-list { grid-template-columns: repeat(2, 1fr); }
       .bridge-chain { grid-template-columns: 1fr; }
       .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-      .meter-row { grid-template-columns: 88px minmax(0, 1fr) 92px; }
+      .meter-row { grid-template-columns: 82px minmax(0, 1fr) minmax(0, 132px); }
+      .meter-val { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+      .telemetry-head { flex-wrap: wrap; }
       .corner-strip { grid-template-columns: repeat(2, 1fr); }
       .actuators-grid { grid-template-columns: 1fr; }
       .fleet { grid-template-columns: 1fr; }
-      .robot, .robot-remove, .catalog select, .btn-row button, .goals select, .goals button, .hazards button, .scenario-grid button {
+      .robot, .robot-remove, .catalog select, .btn-row button, .goals select, .goals button, .hazards button, .scenario-grid button, .checkpoint-actions button {
         min-height: 44px;
       }
     }
@@ -968,7 +987,10 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <span class="flow-tag" id="wm-ring-fill">Clip 0/16</span>
         </div>
         <p id="checkpoint-status" role="status">Loading the 4.11 GB trained checkpoint on this device. Returning visits reuse verified weights.</p>
-        <button type="button" id="checkpoint-retry" hidden>Retry model loading</button>
+        <div class="checkpoint-actions">
+          <button type="button" id="checkpoint-retry" hidden>Retry model loading</button>
+          <button type="button" id="checkpoint-continue" hidden>Continue without BADAS</button>
+        </div>
         <div class="wm-bento-row">
           <div class="wm-grid">
             <div class="wm-box">

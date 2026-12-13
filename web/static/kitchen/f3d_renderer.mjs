@@ -89,8 +89,17 @@ function prepareKitchenShadows(three, renderer, scene) {
   };
 }
 
-export async function createKitchenRenderer(host, scene, camera, requested, previousAttempts = [], prepareFixtureMaterials) {
+export async function createKitchenRenderer(
+  host,
+  scene,
+  camera,
+  requested,
+  previousAttempts = [],
+  prepareFixtureMaterials,
+  options = {},
+) {
   const attempts = [...previousAttempts];
+  const maxPixelRatio = options.maxPixelRatio ?? 1.5;
   // Stock three.js draws the kitchen first. FrankenThreeD's renderers capture
   // and translate the whole scene again on every frame: on an M-series Mac in
   // Chrome they draw this kitchen at 2 to 4 frames a second where three.js
@@ -135,6 +144,8 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
     let target;
     let restoreFixtureMaterials;
     let shadows;
+    let handleContextLost;
+    let handleContextRestored;
     try {
       const config = {alpha: false, antialias: true, reversedDepthBuffer: true};
       const gpu = {requestAdapter: async () => adapter};
@@ -180,12 +191,29 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
       const resize = () => {
         const width = Math.max(1, host.clientWidth);
         const height = Math.max(1, host.clientHeight);
-        const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
         if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
         renderer.setSize(width, height, false);
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
       };
+      // Let the caller attach its final scene environment (e.g., PMREM RoomEnvironment) before Frame 0
+      // so WebGL2 compiles every material program once instead of recompiling the whole scene on rAF #1.
+      options.onBeforeFirstRender?.(renderer, route);
+      let contextLost = false;
+      handleContextLost = event => {
+        event.preventDefault();
+        contextLost = true;
+        options.onContextLost?.();
+      };
+      handleContextRestored = () => {
+        contextLost = false;
+        options.onContextRestored?.(renderer, route);
+      };
+      if (route === 'webgl2') {
+        renderer.domElement.addEventListener('webglcontextlost', handleContextLost, false);
+        renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored, false);
+      }
       if (route === 'webgpu') shadows = prepareKitchenShadows(gpuThree, renderer, scene);
       let previousEye;
       const renderScene = (view, reuseShadow) => shadows ? shadows.render(view, reuseShadow) : renderer.isF3DRenderer
@@ -281,6 +309,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         return shareable && lights.length ? {tick, mask, type: renderer.shadowMap.type, lights} : undefined;
       }
       const render = async (view = camera, nextExposure) => {
+        if (contextLost) return;
         previousEye = undefined;
         await draw(view);
         const map = renderer.shadowMap;
@@ -298,6 +327,7 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         : new THREE.WebGLRenderTarget(FPV_SIZE, FPV_SIZE, targetOptions);
       const eyeBuffers = new WeakMap();
       async function renderFpv(view, exposureTick, sensor = view) {
+        if (contextLost) return {readback: Promise.resolve(null)};
         const map = renderer.shadowMap, mask = view.layers.mask;
         const samePose = Number.isSafeInteger(exposureTick) && exposureTick >= 0 && map.enabled &&
           (route === 'webgpu' || route === 'webgl' && map.autoUpdate);
@@ -339,6 +369,10 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         renderer, route, backend, label, attempts, render, resize, renderFpv,
         fpvBottomUp: route !== 'webgpu',
         dispose() {
+          if (route === 'webgl2') {
+            renderer.domElement.removeEventListener('webglcontextlost', handleContextLost, false);
+            renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored, false);
+          }
           restoreFixtureMaterials?.();
           shadows?.dispose();
           target.dispose();
@@ -346,6 +380,10 @@ export async function createKitchenRenderer(host, scene, camera, requested, prev
         },
       };
     } catch (error) {
+      if (route === 'webgl2' && renderer?.domElement && handleContextLost && handleContextRestored) {
+        renderer.domElement.removeEventListener('webglcontextlost', handleContextLost, false);
+        renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored, false);
+      }
       restoreFixtureMaterials?.();
       shadows?.dispose();
       target?.dispose();

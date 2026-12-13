@@ -1,0 +1,126 @@
+import { describe, expect, test } from 'bun:test';
+import { resolveKitchenProfile, type KitchenDeviceInput } from './kitchen/device_profile';
+
+const CHROME_DESKTOP: KitchenDeviceInput = {
+  userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
+  platform: 'MacIntel',
+  maxTouchPoints: 0,
+  coarsePointer: false,
+  viewportWidth: 1440,
+  viewportHeight: 900,
+};
+
+const IPHONE_SAFARI: KitchenDeviceInput = {
+  userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1',
+  platform: 'iPhone',
+  maxTouchPoints: 5,
+  coarsePointer: true,
+  viewportWidth: 440,
+  viewportHeight: 956,
+};
+
+const IPHONE_DESKTOP_MODE: KitchenDeviceInput = {
+  userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+  platform: 'MacIntel',
+  maxTouchPoints: 5,
+  coarsePointer: true,
+  viewportWidth: 980,
+  viewportHeight: 1700,
+};
+
+const IPHONE_CHROME: KitchenDeviceInput = {
+  userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/145.0.0.0 Mobile/15E148 Safari/604.1',
+  platform: 'iPhone',
+  maxTouchPoints: 5,
+  coarsePointer: true,
+  viewportWidth: 440,
+  viewportHeight: 956,
+};
+
+const MACOS_SAFARI: KitchenDeviceInput = {
+  userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+  platform: 'MacIntel',
+  maxTouchPoints: 0,
+  coarsePointer: false,
+  viewportWidth: 1440,
+  viewportHeight: 900,
+};
+
+const ANDROID_CHROME: KitchenDeviceInput = {
+  userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 10 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36',
+  platform: 'Linux armv8l',
+  maxTouchPoints: 5,
+  coarsePointer: true,
+  viewportWidth: 412,
+  viewportHeight: 915,
+};
+
+const PLAYWRIGHT_PHONE: KitchenDeviceInput = {
+  userAgent: CHROME_DESKTOP.userAgent,
+  platform: 'MacIntel',
+  maxTouchPoints: 1,
+  coarsePointer: true,
+  viewportWidth: 390,
+  viewportHeight: 844,
+};
+
+describe('kitchen device runtime profile', () => {
+  test('preserves desktop Chromium FrankenThreeD and auto-BADAS defaults', () => {
+    const profile = resolveKitchenProfile(CHROME_DESKTOP, new URLSearchParams());
+    expect(profile).toEqual({
+      isMobile: false,
+      isWebKit: false,
+      rendererRequest: 'webgl',
+      deferBadas: false,
+      shadowMapSize: 2048,
+      maxPixelRatio: 1.5,
+      maxAnisotropy: 8,
+    });
+  });
+
+  test('routes iPhone Safari, iPhone Request Desktop Website, Chrome iOS, Android, and Playwright phone to WebGL2 with deferred BADAS', () => {
+    for (const device of [IPHONE_SAFARI, IPHONE_DESKTOP_MODE, IPHONE_CHROME, ANDROID_CHROME, PLAYWRIGHT_PHONE]) {
+      const profile = resolveKitchenProfile(device, new URLSearchParams());
+      expect(profile.isMobile).toBe(true);
+      expect(profile.rendererRequest).toBe('webgl2');
+      expect(profile.deferBadas).toBe(true);
+      expect(profile.shadowMapSize).toBe(1024);
+      expect(profile.maxAnisotropy).toBe(4);
+    }
+    expect(resolveKitchenProfile(IPHONE_SAFARI, new URLSearchParams()).isWebKit).toBe(true);
+    expect(resolveKitchenProfile(IPHONE_DESKTOP_MODE, new URLSearchParams()).isWebKit).toBe(true);
+    expect(resolveKitchenProfile(IPHONE_CHROME, new URLSearchParams()).isWebKit).toBe(true);
+    expect(resolveKitchenProfile(ANDROID_CHROME, new URLSearchParams()).isWebKit).toBe(false);
+  });
+
+  test('routes desktop macOS Safari to WebGL2 without marking it mobile', () => {
+    const profile = resolveKitchenProfile(MACOS_SAFARI, new URLSearchParams());
+    expect(profile.isMobile).toBe(false);
+    expect(profile.isWebKit).toBe(true);
+    expect(profile.rendererRequest).toBe('webgl2');
+    expect(profile.deferBadas).toBe(false);
+    expect(profile.shadowMapSize).toBe(2048);
+  });
+
+  test('honors explicit renderer, badas, and evaluation query overrides', () => {
+    const forced = resolveKitchenProfile(
+      IPHONE_SAFARI,
+      new URLSearchParams('renderer=webgpu&badas=webgpu'),
+    );
+    expect(forced.rendererRequest).toBe('webgpu');
+    expect(forced.deferBadas).toBe(false);
+
+    const lockstep = resolveKitchenProfile(
+      IPHONE_SAFARI,
+      new URLSearchParams('evaluation=lockstep'),
+    );
+    expect(lockstep.deferBadas).toBe(false);
+
+    const desktopPaused = resolveKitchenProfile(
+      CHROME_DESKTOP,
+      new URLSearchParams('badas=off&renderer=webgl2'),
+    );
+    expect(desktopPaused.rendererRequest).toBe('webgl2');
+    expect(desktopPaused.deferBadas).toBe(true);
+  });
+});

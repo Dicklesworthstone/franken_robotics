@@ -578,7 +578,7 @@ export class MealProps {
     obj.quaternion.set(pose.q[0],pose.q[2],-pose.q[1],pose.q[3]);
     obj.updateMatrixWorld(true);
   }
-  private seat(node:Object3D,id:CargoId,at:Station){
+  private seat(node:Object3D,id:CargoId,at:Station,carrier?:MealRole){
     if(at==="dish-return"){
       // The 762 mm deep table leaves the wash crew a free receiving edge beside the conveyor.
       this.place(node,this.stations[at],0,-0.21);
@@ -590,9 +590,11 @@ export class MealProps {
       return;
     }
     if(at==="sink"){
-      // All seven rinse jets reach the food only while the tray is within a 13 mm band along the counter
-      // (-14 to -1 mm here). Seat it in the middle of that band, not 2 mm from one edge.
-      this.place(node,this.stations.sink,id==="produce"?-0.0075:0,id==="produce"?-0.035:0);
+      // All seven jets reach the tray from -14 to -1 mm along the counter. Keep the robot's
+      // target centred. The cook grips the side bail and needs 4.5 mm more knuckle clearance
+      // from the paddle during the descent. Both targets stay inside the spray.
+      const along=carrier==="cook"?-0.012:-0.0075;
+      this.place(node,this.stations.sink,id==="produce"?along:0,id==="produce"?-0.035:0);
       seatOnPrepDrainboard(node);return;
     }
     if(at==="combi"){combiSeat(node,this.stations.combi,id==="side-dressing");return;}
@@ -793,7 +795,7 @@ export class MealProps {
       const grip=raisedBail?obj.getObjectByName("meal_grip_cook"):cargoHandle(obj,role);
       if(!grip)throw new Error("Missing cooking vessel handle on "+id);
       if(a.phase==="collect")grip.getWorldPosition(out);
-      else {this.seat(this.seatProbe,id,a.station);this.seatProbe.localToWorld(out.copy(grip.position));}
+      else {this.seat(this.seatProbe,id,a.station,role);this.seatProbe.localToWorld(out.copy(grip.position));}
       return out;
     }
     const [x,y,z]=dock.work,near=a.station==="board"?0.075:0.12;

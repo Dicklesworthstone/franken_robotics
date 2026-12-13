@@ -601,6 +601,36 @@ test("the wet Optimus wrist withdraws past the deposited produce tray before bac
   cell.dispose();
 });
 
+test("the line cook sets the loaded produce tray down past the rinse paddle", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const {lab, stations, controller, cell, contacts} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "human", "minestrone");
+  cell.start(batch.mode, batch.menu, batch);
+  const tray = batch.lots.produce;
+  let packet = controller.snapshot(), carried = false, longestStop = 0, stopped = 0;
+  try {
+    for (let tick = 0; tick < 90 / STEP_S && !batch.completed.has("produce"); tick++) {
+      cell.beforeStep(STEP_S, packet);
+      packet = controller.step(STEP_S, idleCamera);
+      cell.afterStep(packet);
+      if (tray.holder !== "chef-line") continue;
+      carried = true;
+      const motion = contacts.last?.agents.get("chef-line");
+      const blocked = motion && motion.fraction === 0 && motion.contacts.some(c =>
+        c.a.link === "hand_R" && c.b.agent === "rinse-sprayer" && !c.compliant);
+      stopped = blocked ? stopped + 1 : 0;
+      longestStop = Math.max(longestStop, stopped);
+    }
+    expect(carried).toBe(true);
+    expect(longestStop).toBeLessThan(1 / STEP_S);
+    expect(batch.completed.has("produce")).toBe(true);
+    expect(tray.at).toBe("sink");
+    expect(tray.holder).toBeNull();
+  } finally {
+    cell.dispose();
+  }
+}, 180_000);
+
 test("the produce tray's seat at the sink lies in the middle of the band where every rinse jet reaches the food", async () => {
   // Along the counter all seven jets reach the food over only 13 mm. The seat lay 2 mm from one edge of that band: in
   // world physics a set-down 12 mm along the counter from it left two jets striking the pan, and the wash run stopped.
@@ -1503,7 +1533,7 @@ test("externally obstructed and unrecoverable rigid-shell hotel pickups keep foo
     finishRecordedDrain(batch);
     for (const done of ["return-veg-tray", "broth", "beans-in", "probe", "soup-pass"] as const) batch.completed.add(done);
     batch.assignments.set(robot.id, {id: "pasta-pass", worker: robot.id, station: "pasta", phase: "collect", progress: 0});
-    let packet = controller.snapshot();
+    const packet = controller.snapshot();
     cadFleet.sync(packet.robots, robot.id, null, false);
     localProps.update(batch);
     return {stations, controller, cadFleet, contacts, cell, batch, localProps, robot, packet};

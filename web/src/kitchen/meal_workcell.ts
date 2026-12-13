@@ -2561,12 +2561,21 @@ export class MealWorkcell {
     }
     let trafficVia = decision?.toGoal ? decision.via : [];
     // When a hand stage advances mid-approach (changing routeKey without a new traffic revision),
-    // drop detour waypoints the robot already passed on its active path instead of turning back to idx 0.
+    // retain only the unpassed suffix of detour waypoints on the active path instead of turning back to idx 0.
     const activeRobot = worker.role !== "cook" ? ctrl.robots.find(r => r.id === worker.id) : undefined;
-    if (activeRobot && trafficVia.length && activeRobot.active_path_idx > 0 &&
-        activeRobot.active_path.length >= trafficVia.length &&
-        trafficVia.every((wp, i) => Math.hypot(activeRobot.active_path[i]![0] - wp[0], activeRobot.active_path[i]![1] - wp[1]) < 1e-5)) {
-      trafficVia = trafficVia.slice(Math.min(trafficVia.length, activeRobot.active_path_idx));
+    if (activeRobot && trafficVia.length &&
+        Math.hypot(activeRobot.goal_pos_m[0] - point[0], activeRobot.goal_pos_m[1] - point[1]) < 1e-4 &&
+        this.routes.get(worker.id)?.endsWith("/" + (traffic?.revision ?? 0))) {
+      const remaining = activeRobot.active_path.slice(activeRobot.active_path_idx);
+      const matchStart = remaining.length
+        ? trafficVia.findIndex(wp => Math.hypot(remaining[0]![0] - wp[0], remaining[0]![1] - wp[1]) < 1e-5)
+        : -1;
+      if (matchStart >= 0 && trafficVia.slice(matchStart).every((wp, i) =>
+          i < remaining.length && Math.hypot(remaining[i]![0] - wp[0], remaining[i]![1] - wp[1]) < 1e-5)) {
+        trafficVia = trafficVia.slice(matchStart);
+      } else if (activeRobot.active_path_idx > 0 || remaining.length <= 2) {
+        trafficVia = [];
+      }
     }
     let passApproach: FloorPoint[] | undefined;
     if (passTurn) {

@@ -201,6 +201,21 @@ pub fn check_mutation_guard(
     //    and collect the complete workspace-wide mutation feature set before auditing product binaries.
     for manifest in &manifests {
         let default_closure = local_feature_closure(&manifest.features, "default");
+        for feature in manifest.features.keys() {
+            let rule = if feature.starts_with("mut-") {
+                "obsolete-mutation-feature"
+            } else if feature.starts_with("nc-") && default_closure.contains(feature) {
+                "mutation-in-default"
+            } else {
+                continue;
+            };
+            violations.push(GuardViolation {
+                crate_name: manifest.name.clone(),
+                feature: feature.clone(),
+                rule: rule.to_owned(),
+                detail: format!("{}: {rule} {feature}", manifest.name),
+            });
+        }
         if manifest.features.contains_key("conformance") {
             if default_closure.contains("conformance") {
                 violations.push(GuardViolation {
@@ -227,7 +242,7 @@ pub fn check_mutation_guard(
             for mf in &implying_conformance {
                 conformance_mutation_features.insert((manifest.name.clone(), (*mf).clone()));
                 all_mutation_features.insert((*mf).clone());
-                if default_closure.contains(mf.as_str()) {
+                if !mf.starts_with("nc-") && default_closure.contains(mf.as_str()) {
                     violations.push(GuardViolation {
                         crate_name: manifest.name.clone(),
                         feature: (*mf).clone(),

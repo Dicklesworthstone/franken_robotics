@@ -133,6 +133,10 @@ path = "pilots/coupling_budget/tests.rs"
 
 [features]
 default = []
+# Isolated G3 examples. These must be explicitly paired with the umbrella.
+nc-9997 = []
+nc-9998 = []
+nc-9999 = []
 # Umbrella for workspace crate conformance facilities (BD-025 / ADR-GAUNT-03).
 # Forbidden in release builds (enforced by compile_error!).
 # Never lists per-control mutation features (`cx-*`, `nc-*`).

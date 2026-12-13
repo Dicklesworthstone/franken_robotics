@@ -20,9 +20,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use frob_core::testkit::registry::Control;
+use frob_core::testkit::registry::{Control, Relations};
 
-use super::{ControlEval, detect_annex_workspace};
+use super::{ControlEval, ControlLine, ControlStatus, detect_annex_workspace};
+use crate::relations;
+use crate::tiers::{GauntletReceipt, Tier, read_and_verify_receipt};
 
 /// Set only on the Cargo invocation that reruns a tier's entries under a mutant.
 pub(crate) const MUTATION_CHILD: &str = "FROB_MUTATION_CHILD";
@@ -173,6 +175,27 @@ pub fn resolve_mutation_route(
     }
 
     let (crate_name, feature) = resolve_crate_and_feature(control)?;
+
+    if gate_id == relations::GATE {
+        let (rows, _) = Relations::load(workspace_root).map_err(|e| e.to_string())?;
+        let mut parents = rows.all().iter().filter(|r| {
+            r.mutations
+                .iter()
+                .any(|m| m.control == control.id && m.feature == feature)
+        });
+        let row = parents
+            .next()
+            .ok_or_else(|| format!("reason=control-without-relation {}", control.id))?;
+        if parents.next().is_some() {
+            return Err(format!("ambiguous G3 plant {}", control.id));
+        }
+        return Ok(MutationRoute::WorkspaceTier {
+            crate_name,
+            feature,
+            tier_target: "g3_metamorphic".to_owned(),
+            gate_filter: format!("mutant:{}", row.id),
+        });
+    }
 
     if let Some(law) = parse_law_suite_target(&control.target) {
         return Ok(MutationRoute::LawSuite {
@@ -436,6 +459,32 @@ pub fn run_mutation_control(
         };
     }
 
+    if let MutationRoute::WorkspaceTier { gate_filter, .. } = &route
+        && let Some(id) = gate_filter.strip_prefix("mutant:")
+    {
+        let Some(filename) = stdout
+            .lines()
+            .rev()
+            .find_map(|s| s.strip_prefix("receipt: "))
+            .and_then(|s| Path::new(s).file_name())
+        else {
+            return ControlEval::Stale {
+                detail: format!("reason=mutation-stale {id} missing G3 receipt"),
+            };
+        };
+        // Resolve only the content address beneath the child's configured
+        // receipt directory. Never follow a directory printed by a test.
+        let directory = env::var_os("FROB_GAUNTLET_RECEIPTS_DIR")
+            .filter(|d| !d.is_empty())
+            .map_or_else(|| PathBuf::from("target/gauntlet/receipts"), PathBuf::from);
+        return match read_and_verify_receipt(&workspace_root.join(directory).join(filename)) {
+            Ok((receipt, _)) => relation_verdict(control, id, &receipt),
+            Err(e) => ControlEval::Stale {
+                detail: format!("reason=mutation-stale {id} {e}"),
+            },
+        };
+    }
+
     // Keep runtime panic output from harness=false tiers, excluding build
     // warnings and Cargo's own rerun command from the observable.
     let runtime = stderr
@@ -447,6 +496,70 @@ pub fn run_mutation_control(
         .unwrap_or_default();
     ControlEval::Failed {
         observed: format!("{stdout}\n{runtime}").trim().to_owned(),
+    }
+}
+
+/// Classify a verified G3 child receipt. A case number or seed in compiler
+/// output can match a generic expectation without the plant ever executing.
+#[must_use]
+pub fn relation_verdict(control: &Control, id: &str, receipt: &GauntletReceipt) -> ControlEval {
+    let stale = || ControlEval::Stale {
+        detail: format!("reason=mutation-stale {id} {}", control.id),
+    };
+    let Some(feature) = control.feature.as_deref() else {
+        return stale();
+    };
+    if receipt.tier != Tier::G3Metamorphic
+        || receipt.filter != format!("mutant:{id}")
+        || !receipt.controls.is_empty()
+    {
+        return stale();
+    }
+    let mut caught = None;
+    let expected_site = control
+        .expect
+        .strip_prefix(&format!("{id} reports at least one violation on "));
+    for entry in &receipt.entries {
+        let site = entry.site.as_str();
+        if entry.id != format!("mr:{id}@{site}")
+            || entry.synthetic
+            || entry.outcome != "fail"
+            || !entry.measured.as_ref().is_some_and(|m| {
+                m.name == "relation_scenarios"
+                    && m.value
+                        .parse::<u64>()
+                        .is_ok_and(|n| n <= relations::MUTATION_LIMIT)
+            })
+        {
+            return stale();
+        }
+        let Some(diff) = entry.first_diff.as_deref() else {
+            return stale();
+        };
+        if diff.starts_with(&format!("reason=mutation-survived {id} feature={feature} ")) {
+            return ControlEval::DidNotFail {
+                detail: diff.to_owned(),
+            };
+        }
+        if diff.starts_with(&format!(
+            "{id} reports at least one violation feature={feature} "
+        )) {
+            if expected_site.is_none_or(|s| s == site) {
+                caught = Some(diff);
+            }
+        } else {
+            return stale();
+        }
+    }
+    match caught {
+        Some(diff) => ControlEval::DriverLine(ControlLine::new(
+            control,
+            relations::GATE,
+            ControlStatus::Caught,
+            diff,
+            "registered G3 violation",
+        )),
+        None => stale(),
     }
 }
 

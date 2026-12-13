@@ -430,6 +430,16 @@ pub(super) fn format_text_summary_with_controls(
         if let Some(red) = e.reduced {
             out.push_str(&format!(" (reduced: {} of {})", red.count, red.target));
         }
+        if let Some(m) = &e.measured
+            && m.name == "relation_scenarios"
+        {
+            let violations = u8::from(
+                e.first_diff
+                    .as_deref()
+                    .is_some_and(|s| s.contains(" reports at least one violation ")),
+            );
+            out.push_str(&format!(" scenarios={} violations={violations}", m.value));
+        }
         if let Some(ref diff) = e.first_diff {
             out.push_str(&format!(" diff={diff}"));
         }
@@ -442,6 +452,15 @@ pub(super) fn format_text_summary_with_controls(
             c.gate,
             c.outcome.as_str()
         ));
+        if c.gate == crate::relations::GATE {
+            match c.outcome {
+                ControlRunOutcome::Stale | ControlRunOutcome::Obligation => {
+                    out.push_str(" reason=mutation-stale")
+                }
+                ControlRunOutcome::Missed => out.push_str(" reason=mutation-survived"),
+                _ => {}
+            }
+        }
         if c.outcome == ControlRunOutcome::NotYetDue
             && let Some(due) = controls.get(&c.id).and_then(|ctrl| ctrl.due.as_deref())
         {

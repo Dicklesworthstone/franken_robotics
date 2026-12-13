@@ -70,6 +70,12 @@
 //! - `utility_bracket`: exact-rational utility-bracket pilot on the 576-pair synthetic
 //!   ramp-and-carrier family with complete/incomplete relaxations and DP truth (`N25e-13`).
 
+#[cfg(all(
+    any(feature = "nc-9997", feature = "nc-9998", feature = "nc-9999"),
+    any(not(feature = "gauntlet-mutations"), not(debug_assertions))
+))]
+compile_error!("G3 mutation requires gauntlet-mutations in a debug build");
+
 #[cfg(all(feature = "conformance", not(debug_assertions)))]
 compile_error!(
     "frob-conformance: feature `conformance` (and its negative-control mutation features) \
@@ -106,6 +112,7 @@ pub mod pilots;
 pub mod reasons;
 pub mod register;
 pub mod register_agreement;
+pub mod relations;
 pub mod review_log;
 pub mod session_record;
 pub mod sibling_facts;

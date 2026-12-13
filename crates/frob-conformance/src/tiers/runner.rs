@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use frob_core::id::hash_blob;
 use frob_core::registry::toml::{self, Value as TomlValue};
 use frob_core::stack::{BUILD_IDENTITY_MODE, BUILT_UNDER};
-use frob_core::testkit::registry::Controls;
+use frob_core::testkit::registry::{Controls, Relations};
 use frob_core::testkit::{GateOutcome, GateReport, Threshold};
 
 use crate::control_runner::mutation::MUTATION_CHILD;
@@ -23,6 +23,7 @@ use crate::control_runner::{ControlRunnerConfig, evaluate_control_default, run_c
 use crate::controls::CONTROLS_PATH;
 use crate::gates_v0::{GATES_PATH, GateRegistry};
 use crate::reasons::{HarnessReason, workspace_root as default_workspace_root};
+use crate::relations;
 
 use super::receipt::{
     GAUNTLET_RECEIPT_SCHEMA, GauntletReceipt, ReceiptControl, ReceiptCounts, ReceiptEntry,
@@ -156,7 +157,23 @@ impl TierRunOutput {
 /// Execute `table` under `opts`, write the canonical hash-named receipt, and
 /// return the structured result.
 pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, RunError> {
-    let selected = select_entries(table, opts).map_err(RunError::Selection)?;
+    let g3 = table.tier() == super::Tier::G3Metamorphic;
+    let mut selection = opts.clone();
+    let mut mutant = None;
+    if g3 && let Some(raw) = opts.filter.as_deref() {
+        mutant = raw.strip_prefix("mutant:");
+        let row = mutant.unwrap_or(raw);
+        if row.starts_with("MR-") {
+            selection.filter = Some(format!("mr:{row}"));
+        }
+        if mutant.is_some() {
+            selection.count_override = Some(
+                opts.count_override
+                    .unwrap_or(relations::MUTATION_LIMIT)
+                    .min(relations::MUTATION_LIMIT),
+            );
+        }
+    }
     let started_ms = now_utc_ms();
     let started = format_utc_rfc3339_ms(started_ms);
     let timer = Instant::now();
@@ -173,10 +190,28 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
 
     let (controls, has_registry) = Controls::load(&opts.workspace_root)
         .map_err(|e| RunError::Registry(format!("{CONTROLS_PATH}: {e}")))?;
+    let mut rows = Relations::default();
+    if g3 {
+        (rows, _) =
+            Relations::load(&opts.workspace_root).map_err(|e| RunError::Registry(e.to_string()))?;
+        relations::validate(&rows, &controls).map_err(RunError::Registry)?;
+        relations::check_bindings(&rows, table, opts.milestone).map_err(RunError::Registry)?;
+        if let Some(id) = mutant
+            && rows.get(id).is_none()
+        {
+            return Err(RunError::Registry(format!("reason=mutation-stale {id}")));
+        }
+    }
+    let mut selected = select_entries(table, &selection).map_err(RunError::Selection)?;
+    if selection.filter != opts.filter
+        && let Some(raw) = &opts.filter
+    {
+        selected.filter_label.clone_from(raw);
+    }
     let mut config = ControlRunnerConfig::new(opts.workspace_root.clone(), opts.milestone);
     config.tier_target = table.tier().target_name().to_owned();
-    let mutation_child =
-        cfg!(feature = "gauntlet-mutations") && env::var_os(MUTATION_CHILD).is_some();
+    let mutation_child = mutant.is_some()
+        || (cfg!(feature = "gauntlet-mutations") && env::var_os(MUTATION_CHILD).is_some());
 
     let mut receipt_entries: Vec<ReceiptEntry> = Vec::with_capacity(selected.entries.len());
     let mut counts = ReceiptCounts::default();
@@ -196,19 +231,29 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
     let mut per_gate: BTreeMap<String, GateEntryAcc> = BTreeMap::new();
 
     for entry in &selected.entries {
+        let relation = rows.get(super::select::row_stem(entry.id));
         let mut ctx = Ctx {
             seed: opts.seed,
             tier: table.tier(),
             site: entry.site,
             milestone: opts.milestone,
             workspace_root: opts.workspace_root.clone(),
-            requested_count: selected.count_override,
+            requested_count: selected.count_override.or_else(|| {
+                (relation.is_some() && entry.site == super::Site::Referee)
+                    .then_some(relations::REFEREE_COUNT)
+            }),
             target_count: entry.target_count,
         };
         let reduced = ctx.reduced();
 
         let outcome = match entry.site.check_available(&opts.devices) {
-            Ok(()) => (entry.run)(&mut ctx),
+            Ok(()) => {
+                let result = (entry.run)(&mut ctx);
+                match relation {
+                    Some(row) => relations::check_outcome(row, &ctx, mutant.is_some(), result),
+                    None => result,
+                }
+            }
             Err(why) => Outcome::Skipped { why },
         };
 
@@ -391,6 +436,14 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
             .and_then(|reg| reg.get(gate_id))
             .map(|row| row.controls.iter().map(String::as_str).collect());
         let start = receipt_controls.len();
+        if gate_id == relations::GATE
+            && !rows.all().is_empty()
+            && allowed.as_ref().is_some_and(BTreeSet::is_empty)
+        {
+            return Err(RunError::Registry(format!(
+                "{gate_id} has relations but no controls in {GATES_PATH}"
+            )));
+        }
         // A mutant reruns the entries only. It cannot plant another mutant or
         // earn a passing gate line without independent control observations.
         if !mutation_child && !allowed.as_ref().is_some_and(BTreeSet::is_empty) {
@@ -440,6 +493,16 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
             }
         }
         let gate_ctrl_results = &receipt_controls[start..];
+        if gate_id == relations::GATE
+            && gate_ctrl_results.iter().any(|c| {
+                matches!(
+                    c.outcome,
+                    ControlRunOutcome::Stale | ControlRunOutcome::Obligation
+                )
+            })
+        {
+            has_failure = true;
+        }
 
         // Build the sealed `GateLine` strictly through `frob_core::testkit::GateReport`.
         let mut report = GateReport::new(gate_id);

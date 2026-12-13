@@ -278,7 +278,7 @@ def cli(stage, work, *args, error=None):
         result.check_returncode()
     elif result.returncode == 0 or error not in result.stderr:
         raise AssertionError(f"expected refusal containing {error}")
-    return result.stdout
+    return result.stdout if error is None else result.stderr
 
 
 def score_args(record, pins, out):
@@ -512,6 +512,39 @@ class RoleIsolation(unittest.TestCase):
         out = w / "invalid-score.json"
         cli("score", w, *score_args(forged, pins, out), error="lag verdict disagrees")
         self.assertFalse(out.exists())
+
+    def test_score_checks_v2_lag_evidence_before_opening_heldout_states(self):
+        w = miniature()
+        pins, _ = exercise(w)
+        original = data.parse_json((w / "freeze.json").read_bytes())
+        sealed = scratch()
+        for name in ("split.json", "replay_commands.txt", "calibration.npz"):
+            (sealed / name).symlink_to((w / name).resolve())
+        # No heldout_states.npz here. A premature read fails with a different error.
+        joint = data.ARM_JOINTS[0]
+        missing_counts = copy.deepcopy(original)
+        fit = missing_counts["identify"]
+        del fit["joints"][joint]["valid_draws"], fit["joints"][joint]["failed_draws"]
+        # Matching summaries must not turn a new fit into a historical one.
+        for source in (fit, missing_counts):
+            source["lag_verdict"]["joints"][joint].update(valid_draws=None, failed_draws=None)
+        missing_summary = copy.deepcopy(original)
+        del missing_summary["lag_verdict"]
+        missing_fit_summary = copy.deepcopy(original)
+        del missing_fit_summary["identify"]["lag_verdict"]
+        for case, record, reason, affected in (
+            ("counts", missing_counts, "require bootstrap draw counts", joint),
+            ("frozen-summary", missing_summary, "lag verdict", None),
+            ("fit-summary", missing_fit_summary, "lag verdict", None),
+            ("calibration", dict(original, identify=None), "missing calibration", None),
+        ):
+            with self.subTest(case=case):
+                path, out = sealed / f"{case}.json", sealed / f"{case}-score.json"
+                path.write_bytes(par.encode(record))
+                fresh = dict(pins, record_sha256=data.sha256(path))
+                error = data.parse_json(cli("score", sealed, *score_args(path, fresh, out), error=reason))
+                self.assertEqual((error["stage"], error["status"], error["joint"]), ("score", "invalid", affected))
+                self.assertFalse(out.exists())
 
     def test_fit_freeze_and_score_on_independently_changed_roles(self):
         original = miniature()

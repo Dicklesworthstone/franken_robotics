@@ -392,6 +392,8 @@ def lag_verdict(ident: dict, fps: float = FPS) -> dict:
             raise LagError(name, "no usable command spectrum")
         valid, failed = row.get("valid_draws"), row.get("failed_draws")
         # Historical fits did not retain the actual draw counts. Never impute the requested budget.
+        if "fit_ids" in ident and ("valid_draws" not in row or "failed_draws" not in row):
+            raise LagError(name, "independent fits require bootstrap draw counts")
         if ("valid_draws" in row or "failed_draws" in row) and not (
             type(valid) is int
             and 2 <= valid <= budget
@@ -447,24 +449,23 @@ def lag_summary(verdict: dict) -> str:
     )
 
 
+def checked_fit_verdict(ident: dict, split: dict, cal: dict) -> dict:
+    """Require the same independent fit and draw evidence at freeze and at score."""
+    verdict = lag_verdict(ident, split["fps"])
+    if ident.get("fit_ids") != data.FIT or ident.get("fit_sha256") != fit_digest(cal, data.FIT):
+        raise LagError(None, "identification does not match the independent fit cohort")
+    if ident.get("lag_verdict") != verdict:
+        raise LagError(None, "lag verdict disagrees with calibration")
+    return verdict
+
+
 def freeze(work: Path, identify_json: Path, kitchen: Path, out: Path) -> dict:
     """Write the identified model's held-out predictions next to the kitchen replay's, and hash both. Reads commands
     and the calibration fit only: the sealed held-out states stay closed."""
     split = data.read_split(work)
     raw_ident = identify_json.read_bytes()
     ident = data.parse_json(raw_ident)
-    if (
-        ident.get("fit_ids") != data.FIT
-        or ident.get("calibration_episodes") != len(data.FIT)
-        or ident.get("fit_sha256") != fit_digest(calibration(work, split), data.FIT)
-    ):
-        raise ValueError("identification does not match the independent fit cohort")
-    verdict = lag_verdict(ident, split["fps"])
-    for joint, stats in verdict["joints"].items():
-        if stats["valid_draws"] is None:
-            raise LagError(joint, "new freezes require bootstrap draw counts")
-    if ident.get("lag_verdict", verdict) != verdict:
-        raise LagError(None, "lag verdict disagrees with calibration")
+    verdict = checked_fit_verdict(ident, split, calibration(work, split))
     commands = replay_commands(work, split)
     raw_kitchen = kitchen.read_bytes()
     read_series(kitchen, raw=raw_kitchen, split=split)
@@ -592,7 +593,7 @@ def score(
     frozen = data.parse_json(raw)
     legacy = record_sha256 == V1_SHA256
     split = data.read_split(work)
-    if not legacy and (frozen.get("version") != 2 or frozen["identify"].get("fit_ids") != data.FIT):
+    if not legacy and frozen.get("version") != 2:
         raise ValueError("expected version 2 with independent fit IDs")
     if not legacy and set(frozen["split"]) != set(split):
         raise ValueError("frozen split fields differ")
@@ -614,11 +615,12 @@ def score(
     ident = archive(predictions["identified"], split, list(commands), ("model",))
     cal = calibration(work, split)
     fit_ids = split["calibration"] if legacy else data.FIT
-    if not legacy and fit_digest(cal, fit_ids) != frozen["identify"]["fit_sha256"]:
-        raise ValueError("fit input digest differs from record")
-    verdict = lag_verdict(frozen["identify"], split["fps"])
-    for source in (frozen["identify"], frozen):
-        if source.get("lag_verdict", verdict) != verdict:
+    if legacy:
+        # Only the pinned historical record predates draw counts and stored verdicts.
+        verdict = lag_verdict(frozen["identify"], split["fps"])
+    else:
+        verdict = checked_fit_verdict(frozen.get("identify"), split, cal)
+        if frozen.get("lag_verdict") != verdict:
             raise LagError(None, "frozen lag verdict disagrees with calibration")
     held = archive(
         checked_bytes(work / "heldout_states.npz", frozen["heldout_states_sha256"]), split, split["heldout"], ("state",)

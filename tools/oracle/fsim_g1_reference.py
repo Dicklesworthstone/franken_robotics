@@ -398,23 +398,53 @@ def eligible_workers(channel, workers, requested=""):
     return ",".join(ids)
 
 
-def cancel_own_job(root, mode):
-    listing = subprocess.check_output(["rch", "status", "--jobs", "--json"], timeout=20)
-    jobs = parse_json(listing, "RCH status")["data"]["daemon"]["active_builds"]
-    # Match both the fresh project and a per-invocation argument. A shared
-    # worker or another agent's invocation of this script is never sufficient.
-    ids = [
-        job["id_text"]
-        for job in jobs
-        if job["project_id"].startswith(root.name + "-")
-        and job["command"].endswith(f"bash run.sh {mode} {root.name}")
+def cancellation_command(listing, pid, root):
+    # RCH validates the wrapper's process birth time. Retained leases can
+    # share a PID, and queued jobs do not yet have a remote build ID.
+    leases = [
+        job["lease"]
+        for job in listing["jobs"]
+        if job["wrapper_alive"] is True
+        and job["owner_presence"] == "live"
+        and job["lease"]["wrapper_pid"] == pid
     ]
-    if len(ids) == 1:
-        subprocess.run(
-            ["rch", "cancel", ids[0]], stdout=sys.stderr, timeout=30, check=True
-        )
-    else:
-        print(f"no unique active job for {root.name}", file=sys.stderr)
+    if len(leases) != 1:
+        return None
+    lease = leases[0]
+    recovery = lease.get("recovery")
+    if recovery is not None and recovery.get("project_root") != str(root):
+        return None
+    return ["rch", "jobs", "cancel", lease["identity"]["local_wrapper_id"]]
+
+
+def cancel_own_job(root, proc):
+    # Leave time in the 1750 s envelope for both a large fleet history
+    # and cooperative cleanup after the capture's 1600 s deadline.
+    listing = subprocess.check_output(["rch", "jobs", "--json"], timeout=80)
+    command = cancellation_command(parse_json(listing, "RCH jobs"), proc.pid, root)
+    if proc.poll() is not None:
+        return
+    if command is None:
+        raise RuntimeError(f"no unique live RCH wrapper for {root.name} pid {proc.pid}")
+    wrapper = command[-1]
+    print(f"Stopping {root.name} via {wrapper}", file=sys.stderr, flush=True)
+    try:
+        subprocess.run(command, stdout=sys.stderr, timeout=15, check=True)
+    except subprocess.SubprocessError as error:
+        # Cancellation can reach the worker even when the acknowledgement
+        # is lost. Reconcile only this lease once its original owner exits.
+        print(f"Unconfirmed cancellation: {error}", file=sys.stderr)
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        proc.wait(timeout=5)
+    subprocess.run(
+        ["rch", "jobs", "recover", wrapper, "--timeout-secs", "25"],
+        stdout=sys.stderr,
+        timeout=30,
+        check=True,
+    )
 
 
 def remote(root, mode, eligible, deadline):
@@ -460,13 +490,15 @@ def remote(root, mode, eligible, deadline):
             proc.wait(timeout=deadline - time.monotonic())
         except (subprocess.TimeoutExpired, KeyboardInterrupt):
             try:
-                cancel_own_job(root, mode)
+                cancel_own_job(root, proc)
             finally:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
             raise
     print(
         f"RCH exit {proc.returncode}, full output {root / 'rch.log'}", file=sys.stderr

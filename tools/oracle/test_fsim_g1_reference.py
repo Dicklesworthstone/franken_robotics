@@ -220,6 +220,54 @@ class ProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no RCH worker"):
             ref.eligible_workers(channel, workers, "missing")
 
+    def test_timeout_cancels_only_the_live_rch_child(self):
+        root = self.scratch
+        wrapper = "rchw-49b15197-d38c-4e80-919d-1ad275cf4626"
+
+        def job(pid, name, live=True):
+            return {
+                "owner_presence": "live" if live else "absent",
+                "wrapper_alive": live,
+                "lease": {
+                    "wrapper_pid": pid,
+                    "identity": {"local_wrapper_id": name, "remote_build_id": 123},
+                    "recovery": {"project_root": str(root)},
+                },
+            }
+
+        # A PID can recur in retained records, and peer jobs can use this worker.
+        own = job(17, wrapper)
+        peers = [job(17, "stale", False), job(18, "other")]
+        listing = {"jobs": [*peers, own]}
+        self.assertEqual(
+            ref.cancellation_command(listing, 17, root),
+            ["rch", "jobs", "cancel", wrapper],
+        )
+        self.assertIsNone(ref.cancellation_command(listing, 18, root.parent))
+        self.assertIsNone(ref.cancellation_command({"jobs": peers}, 17, root))
+        listing["jobs"].append(job(17, "ambiguous"))
+        self.assertIsNone(ref.cancellation_command(listing, 17, root))
+
+    def test_timeout_can_cancel_before_worker_admission(self):
+        # A queued wrapper has neither a build ID nor a recovery journal.
+        wrapper = "rchw-a5dba755-3320-4fee-a16c-f1696039d4a8"
+        entry = {
+            "wrapper_alive": True,
+            "owner_presence": "live",
+            "lease": {
+                "wrapper_pid": 19,
+                "identity": {"local_wrapper_id": wrapper, "remote_build_id": None},
+                "recovery": None,
+            },
+        }
+        listing = {"jobs": [entry]}
+        self.assertEqual(
+            ref.cancellation_command(listing, 19, self.scratch),
+            ["rch", "jobs", "cancel", wrapper],
+        )
+        entry["owner_presence"] = "unknown"
+        self.assertIsNone(ref.cancellation_command(listing, 19, self.scratch))
+
     def test_refuses_fixture_directory_as_scratch(self):
         before = ref.protected_files()
         previous = os.environ.get("BIG_SCRATCH")

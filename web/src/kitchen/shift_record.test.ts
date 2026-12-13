@@ -297,9 +297,26 @@ test("world shift uses integrated impulse even at zero, below threshold and with
 test("the progress key changes with jobs done, holders, phases and work, not with map order", () => {
   const a = { id: "wash", worker: "optimus-01", phase: "deliver", progress: 3 };
   const b = { id: "knife", worker: "chef-prep", phase: "collect", progress: 0 };
-  expect(progressKey(4, [a, b])).toBe(progressKey(4, [b, a]));
-  expect(progressKey(5, [a, b])).not.toBe(progressKey(4, [a, b]));
-  expect(progressKey(4, [{ ...a, progress: 3.1 }, b])).not.toBe(progressKey(4, [a, b]));
-  expect(progressKey(4, [{ ...a, phase: "collect" }, b])).not.toBe(progressKey(4, [a, b]));
-  expect(progressKey(4, [a])).not.toBe(progressKey(4, [a, b]));
+  const empty = { soup: 0, pasta: 0, broccoli: 0 };
+  const key = progressKey(4, [a, b], empty);
+  expect(progressKey(4, [b, a], empty)).toBe(key);
+  expect(progressKey(5, [a, b], empty)).not.toBe(key);
+  expect(progressKey(4, [{ ...a, progress: 3.1 }, b], empty)).not.toBe(key);
+  expect(progressKey(4, [{ ...a, phase: "collect" }, b], empty)).not.toBe(key);
+  expect(progressKey(4, [a], empty)).not.toBe(key);
+});
+
+test("the pass credits landed portions while the serving labour clock stays fixed", () => {
+  // One cook at the pass. From 135 s to 435 s the cook served 16 bowls
+  // of soup after the timed part of the job reached 84.733 s.
+  const serving = [{ id: "serve", worker: "chef-prep", phase: "collect", progress: 84.73333333333109 }];
+  const start = { soup: 0, pasta: 25, broccoli: 0 };
+  const before = progressKey(0, serving, start);
+  expect(progressKey(0, serving, { ...start, soup: 16 })).not.toBe(before);
+  expect(progressKey(0, serving, { ...start, pasta: 24 })).not.toBe(before);
+  expect(progressKey(0, serving, { ...start })).toBe(before);
+  const side = [{ ...serving[0]!, id: "broccoli-serve" }];
+  const last = { ...start, soup: 25, broccoli: 24 };
+  expect(progressKey(1, side, { ...last, broccoli: 25 })).not.toBe(progressKey(1, side, last));
+  expect(progressKey(1, side, { ...last })).toBe(progressKey(1, side, last));
 });

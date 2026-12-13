@@ -26,16 +26,24 @@ export interface RunOutputs {
   finished: boolean;
 }
 
+/** The soup and side serving jobs can finish in either order. A milestone
+ * receipt can include all the soup and pasta while the side is still waiting. */
+export function menuServed(final: Record<string, unknown>): boolean {
+  const portions = final.portions as Record<string, number> | undefined;
+  const jobs = final.jobs;
+  if (!Array.isArray(jobs) || !jobs.includes("serve") || portions?.soup !== 25 || portions.pasta !== 25) return false;
+  return final.menu !== "soup-and-broccoli" || (jobs.includes("broccoli-serve") && portions.broccoli === 25);
+}
+
 /** The outputs of one run's final receipt (`kitchen_service_mechanics.ts` last JSON line with a history). */
 export function runOutputs(final: Record<string, unknown>): RunOutputs {
   const staffed = final.staffedHours as { cooks: number; robots: number }, work = final.workHours as { cooks: number };
-  const portions = final.portions as Record<string, number> | undefined;
   return {
     durationS: final.elapsed as number,
     staffedCookS: staffed.cooks * 3600,
     robotOnShiftS: staffed.robots * 3600,
     cookWorkS: work.cooks * 3600,
-    finished: (final.jobs as string[]).includes("serve") && portions?.soup === 25 && portions.pasta === 25,
+    finished: menuServed(final),
   };
 }
 

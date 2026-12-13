@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { shiftReportMarkdown, summarizeShift } from "./shift_report";
 import { noSlip, parseFloorZones } from "./floor_zones";
-import { worldSegmentObserved } from "./shift_stats";
+import { runOutputs, worldSegmentObserved } from "./shift_stats";
 
 const fall = { tick: 3876, t: 129.2, robot: "optimus-01", archetype: "optimus", job: "produce", leg: "Collect chilled vegetables",
   link: "right.knee", linkZ: 0.27, bumper: { forceN: 0, link: null, with: null }, baseZ: 0.58, tiltDeg: 36.7, payloadKg: 2.2,
@@ -16,6 +16,23 @@ const final = { mode: "hybrid", menu: "minestrone", elapsed: 1500, jobs: ["board
   carriedSoupSpilledKg: 0.25, soupTransfer: { spilledKg: 0.5, probeC: null }, pastaTransfer: { spilledTotalKg: 1, spilledHeatJ: 9 },
   physics: "world", readDelayTicks: 2, ticks: 9000, digest: "0123456789abcdef", stall: null, world };
 const log = (...lines: unknown[]) => lines.map((l) => JSON.stringify(l)).join("\n") + "\n";
+
+test("a soup milestone only finishes the broccoli menu once both serving jobs and all portions are recorded", () => {
+  const receipt = { ...final, menu: "soup-and-broccoli", physics: "planar", world: undefined,
+    jobs: ["serve"], portions: { soup: 25, pasta: 25, broccoli: 0 } };
+  const both = ["serve", "broccoli-serve"], full = { ...receipt.portions, broccoli: 25 };
+  const check = (row: Record<string, unknown>, served: boolean) => {
+    expect(runOutputs(row).finished).toBe(served);
+    expect(summarizeShift(log(row)).outcome).toBe(served ? "finished" : "limit");
+  };
+  check(receipt, false);
+  check({ ...receipt, portions: full }, false);
+  check({ ...receipt, jobs: both, portions: { ...full, broccoli: 24 } }, false);
+  check({ ...receipt, jobs: ["broccoli-serve"], portions: full }, false);
+  check({ ...receipt, jobs: both, portions: full }, true);
+  check({ ...receipt, jobs: ["broccoli-serve", "serve"], portions: full }, true);
+  check({ ...receipt, menu: "minestrone" }, true);
+});
 
 test("a world run's log becomes its summary: outcome, digest, falls, failures, coverage, jobs and outputs", () => {
   const s = summarizeShift(log(periodic, { fall }, final));

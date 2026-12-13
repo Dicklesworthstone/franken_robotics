@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { divergenceInputs, divergenceMarkdown, divergenceRow, divergenceTable, type DivergenceInputs } from "./shift_divergence";
+import { comparisonBands, divergenceInputs, divergenceMarkdown, divergenceRow, divergenceTable, type DivergenceInputs } from "./shift_divergence";
 
 const robot = (impulse: number, events: number, clearance: number) =>
   ({ contactImpulseNs: impulse, collisionEvents: events, nearMissTicks: 0, ttcUnder1sTicks: 2, minClearanceM: clearance });
@@ -64,4 +64,40 @@ test("a run's inputs are read from its log and need the safety record", () => {
   expect(inputs.staffedCookS).toBeCloseTo(3000, 9);
   const { safety: _s, ...bare } = final;
   expect(() => divergenceInputs(JSON.stringify(bare) + "\n")).toThrow(/--record/);
+});
+
+test("incomplete shifts use measured job times without borrowing whole-shift totals", () => {
+  const scenario = { menu: "minestrone", mode: "hybrid", opening: "storage" };
+  const p = { ...planar, ...scenario, physics: "planar", finished: true };
+  const w = { ...world, ...scenario, physics: "world" };
+  const sample = { p10: 30, p90: 40, n: 8 };
+  const report = { plan: { kind: "ensemble", menu: p.menu, mixed: p.mode, control: "human" },
+    bands: { "mixed:job:base": sample, "mixed:job:dry": { p10: null, p90: null, n: 0 },
+      "mixed:contactPoints": sample, "mixed:durationS": sample, "control:job:base": { ...sample, p90: 90 } } };
+  const bands = comparisonBands(p, w, report);
+  expect(bands).toEqual({ "job:base": sample });
+  expect(divergenceTable(p, w, bands).find(row => row.output === "scene contact points")?.basis).toBe("5%");
+  expect(comparisonBands(p, { ...w, finished: true }, report)).toMatchObject({ duration: sample, contactPoints: sample });
+  expect(comparisonBands(p, w, { "job:base": sample })).toEqual({ "job:base": sample });
+  expect(() => comparisonBands(w, p, report)).toThrow(/planar/);
+  expect(() => comparisonBands(p, { ...w, mode: "human" }, report)).toThrow(/crew/);
+  expect(() => comparisonBands(p, { ...w, opening: "pass" }, report)).toThrow(/opening/);
+  expect(() => comparisonBands(p, w, { ...report, plan: { ...report.plan, menu: "soup-and-broccoli" } })).toThrow(/menu/);
+  expect(() => comparisonBands(p, w, { duration: { p10: 20, p90: 10 } })).toThrow(/duration/);
+  expect(() => comparisonBands(p, w, { ...report, bands: { "mixed:job:base": { p10: 30, p90: 40 } } })).toThrow(/sample/);
+  expect(() => comparisonBands(p, w, { ...report, bands: [] })).toThrow(/bands/);
+});
+
+test("the physics comparison holds the clock and draw fixed, allowing world read delay", () => {
+  const run = (physics: string, labour = 1, seed = 1, rate = 32) => divergenceInputs(JSON.stringify({
+    mode: "hybrid", menu: "minestrone", opening: "storage", physics, elapsed: 1500,
+    history: planar.jobs, jobs: ["board-setup"], mechanicsStepS: 1 / rate,
+    factors: { seed, values: { labour, "read-delay": physics === "world" ? 2 : 0 } },
+    safety: { contactPoints: 400, contactTicks: 120, byRobot: planar.robots },
+  }));
+  const p = run("planar");
+  expect(comparisonBands(p, run("world"))).toEqual({});
+  expect(() => comparisonBands(p, run("world", 1, 1, 30))).toThrow(/clock/);
+  expect(() => comparisonBands(p, run("world", 1, 2))).toThrow(/seed/);
+  expect(() => comparisonBands(p, run("world", 1.2))).toThrow(/labour/);
 });

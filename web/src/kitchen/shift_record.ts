@@ -560,12 +560,14 @@ export class SafetyTally {
   }
 }
 
-/** The meal's progress for stall detection: the jobs done, who holds which job in which phase, and its progress. */
+/** The timed work can finish before the last ladle lands. Count credited
+ * portions too, so motion without a delivery still times out. */
 export function progressKey(
   historyLength: number,
   assignments: Iterable<{ id: string; worker: string; phase: string; progress: number }>,
+  portions: { soup: number; pasta: number; broccoli: number },
 ): string {
   const parts: string[] = [];
   for (const a of assignments) parts.push(`${a.worker}:${a.id}:${a.phase}:${a.progress}`);
-  return historyLength + "#" + parts.sort().join("|");
+  return `${historyLength}#${portions.soup}:${portions.pasta}:${portions.broccoli}#${parts.sort().join("|")}`;
 }

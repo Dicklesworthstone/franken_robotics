@@ -6,6 +6,7 @@
  * that output (the p10-p90 width over seeds) or, where no band exists yet, 5 % of the planar value.
  */
 import { summarizeShift, type JobTime } from "./shift_report";
+import type { ResolvedFactors } from "./shift_factors";
 
 /** An ensemble band of one output over seeds (`shift_screening.ts` `band`): its 10th and 90th percentiles. */
 export interface Band {
@@ -28,6 +29,68 @@ export interface DivergenceInputs {
   /** Per robot: contact impulse [N s], collision events, near-miss ticks, ticks with time to contact under 1 s,
    * least clearance [m]. */
   robots: Readonly<Record<string, { contactImpulseNs: number; collisionEvents: number; nearMissTicks: number; ttcUnder1sTicks: number; minClearanceM: number }>>;
+}
+
+export const robotOutputs = [
+  ["contactImpulseNs", "contact impulse [N s]"], ["collisionEvents", "collision events"],
+  ["nearMissTicks", "near-miss ticks"], ["ttcUnder1sTicks", "ticks with time to contact < 1 s"],
+  ["minClearanceM", "least clearance [m]"],
+] as const;
+
+interface RecordedRun extends DivergenceInputs {
+  physics: string;
+  menu: string;
+  mode: string;
+  opening?: string;
+  mechanicsStepS?: number;
+  factors?: ResolvedFactors;
+}
+
+/** Select one crew's measured widths from shift_screen's analysis.json.
+ * Job completion times remain comparable at shorter horizons. A whole
+ * shift's contact count or cook time cannot calibrate a partial run. */
+export function comparisonBands(planar: RecordedRun, world: RecordedRun, file: Record<string, unknown> = {}) {
+  if (planar.physics !== "planar" || world.physics !== "world") throw new Error("expected planar then world physics");
+  if (planar.menu !== world.menu || planar.mode !== world.mode || planar.opening !== world.opening) {
+    throw new Error("the logs must use the same menu, crew and opening");
+  }
+  if (planar.mechanicsStepS !== world.mechanicsStepS) throw new Error("the logs use different mechanics clocks");
+  if (planar.factors?.seed !== world.factors?.seed) throw new Error("the logs use different seeds");
+  // Reading delay has no effect in planar physics. All other settings
+  // must match, including any factor present in just one of the runs.
+  const a = planar.factors?.values ?? {}, b = world.factors?.values ?? {};
+  for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (id !== "read-delay" && a[id] !== b[id]) throw new Error(`the logs use different ${id} settings`);
+  }
+  const selected: Record<string, Band> = {};
+  const add = (key: string, b: Band) => {
+    if (!Number.isFinite(b?.p10) || !Number.isFinite(b?.p90) || b.p90 < b.p10) throw new Error(`invalid band for ${key}`);
+    selected[key] = b;
+  };
+  if (!("plan" in file)) {
+    // Legacy flat files contain only widths supplied for this particular comparison.
+    if ("bands" in file) throw new Error("use the full analysis.json for --bands, not the filtered meal panel");
+    for (const [key, b] of Object.entries(file)) add(key, b as Band);
+    return selected;
+  }
+  const plan = file.plan as { kind: string; menu: string; mixed: string; control: string };
+  if (!file.bands || typeof file.bands !== "object" || Array.isArray(file.bands) ||
+      (plan?.kind !== "ensemble" && plan?.kind !== "sign")) throw new Error("expected ensemble or sign analysis bands");
+  const crew = planar.mode === plan.mixed ? "mixed" : planar.mode === plan.control ? "control" : undefined;
+  if (!crew || plan.menu !== planar.menu || planar.opening !== "storage") {
+    throw new Error("screen bands need the recorded crew, menu and storage opening");
+  }
+  const aliases: Record<string, string> = { durationS: "duration", staffedCookS: "staffedCook", cookWorkS: "cookWork",
+    robotWorkS: "robotWork", spilledKg: "spill" };
+  for (const [name, b] of Object.entries(file.bands as Record<string, Band & { n: number }>)) {
+    if (!name.startsWith(crew + ":")) continue;
+    if (!Number.isSafeInteger(b?.n) || b.n < 0) throw new Error(`invalid sample size for ${name}`);
+    if (b.n < 2) continue;
+    const key = name.slice(crew.length + 1);
+    if (!key.startsWith("job:") && !(planar.finished && world.finished)) continue;
+    add(aliases[key] ?? key, b);
+  }
+  return selected;
 }
 
 export interface DivergenceRow {
@@ -82,8 +145,7 @@ export function divergenceTable(planar: DivergenceInputs, world: DivergenceInput
   const ids = [...new Set([...Object.keys(planar.robots), ...Object.keys(world.robots)])].sort();
   for (const id of ids) {
     const p = planar.robots[id], w = world.robots[id];
-    for (const [key, label] of [["contactImpulseNs", "contact impulse [N s]"], ["collisionEvents", "collision events"],
-      ["nearMissTicks", "near-miss ticks"], ["ttcUnder1sTicks", "ticks with time to contact < 1 s"], ["minClearanceM", "least clearance [m]"]] as const) {
+    for (const [key, label] of robotOutputs) {
       rows.push(divergenceRow(`${id} ${label}`, p ? p[key] : null, w ? w[key] : null, bands[`${id}:${key}`]));
     }
   }
@@ -91,12 +153,14 @@ export function divergenceTable(planar: DivergenceInputs, world: DivergenceInput
 }
 
 /** A run's divergence inputs from its log (`kitchen_service_mechanics.ts --record`, or with world physics). */
-export function divergenceInputs(text: string): DivergenceInputs {
+export function divergenceInputs(text: string): RecordedRun {
   const s = summarizeShift(text);
   const final = text.split("\n").filter((l) => l.startsWith("{") && l.includes('"history"')).map((l) => JSON.parse(l) as Record<string, unknown>).at(-1);
   const safety = final?.safety as { contactPoints: number; contactTicks: number; byRobot: DivergenceInputs["robots"] } | undefined;
   if (!safety) throw new Error("the log has no safety record: run the shift with --record");
   return {
+    physics: s.physics, menu: s.menu, mode: s.mode, opening: final?.opening as string | undefined,
+    mechanicsStepS: s.mechanicsStepS, factors: s.factors,
     digest: s.digest, elapsedS: s.elapsedS, finished: s.outcome === "finished", jobs: s.jobs,
     staffedCookS: s.staffedCookS ?? Number.NaN, cookWorkS: s.cookWorkS ?? Number.NaN, robotWorkS: s.robotWorkS ?? Number.NaN,
     spilledKg: s.spilledKg ?? Number.NaN, contactPoints: safety.contactPoints, contactTicks: safety.contactTicks, robots: safety.byRobot,

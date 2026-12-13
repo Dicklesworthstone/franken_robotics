@@ -5,6 +5,7 @@ import { join } from "node:path";
 import shipped from "../../web/src/kitchen/shift_factors.json";
 import { parseFactorFile, parsePins, resolveFactors } from "../../web/src/kitchen/shift_factors";
 import { checkInputs, currentInputs, shiftPaths, shiftWorkerDefaults, type ShiftJob } from "./shift_inputs";
+import { comparisonBands, divergenceInputs, divergenceTable } from "../../web/src/kitchen/shift_divergence";
 
 const scratch = () => mkdtempSync(join(process.env.BIG_SCRATCH ?? process.env.TMPDIR ?? "/tmp", "frob-screen-"));
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -418,7 +419,8 @@ test("panel ranges use at least five matching, checked pairs and exclude unpaire
     const log = join(dir, job.name);
     writeFileSync(log + ".meta.json", JSON.stringify({ ...job, run: job.name, exit: 0, wallS: 50 }));
     writeFileSync(log + ".jsonl", JSON.stringify({
-      elapsed, history: [], jobs: ["serve"], portions: { soup: 25, pasta: 25 },
+      elapsed, history: [{ id: "base", atS: mode === "hybrid" ? seed * 2 : 12, worker: "chef-prep" }],
+      jobs: ["base", "serve"], portions: { soup: 25, pasta: 25 },
       factors: { seed: observedSeed, values: { labour, "step-rate": seed > 5 ? 32 : 30 } }, mechanicsStepS: 1 / clock,
       mode, menu: "minestrone", physics: "planar", opening: "storage",
       safety: mode === "human" ? { contactPoints: 30, byRobot: {} } :
@@ -460,6 +462,21 @@ test("panel ranges use at least five matching, checked pairs and exclude unpaire
   expect(exported.bands.every((b: { n: number }) => b.n === 5)).toBe(true);
   const report = read(join(dir, "analysis.json"));
   expect(report.bands["mixed:durationS"].n).toBe(6);
+  // The physics comparison needs absolute job times from each crew, even
+  // when a run's partner is absent. It must not pool the two crews.
+  const log = read(join(dir, "ensemble-s1-hybrid.jsonl"));
+  const planar = divergenceInputs(JSON.stringify(log));
+  const world = divergenceInputs(JSON.stringify({ ...log, physics: "world", history: [{ ...log.history[0], atS: 8 }] }));
+  const bands = comparisonBands(planar, world, report);
+  const rows = divergenceTable(planar, world, bands);
+  expect(rows.find(r => r.output === "job base done at [s]")).toMatchObject({
+    gap: 6, basis: "band", threshold: 8, flagged: false,
+  });
+  expect(rows.find(r => r.output === "dog collision events")).toMatchObject({ basis: "band", threshold: 4 });
+  expect(bands.duration).toEqual(report.bands["mixed:durationS"]);
+  expect(bands.contactPoints).toEqual(report.bands["mixed:contactPoints"]);
+  expect(comparisonBands({ ...planar, mode: "human" }, { ...world, mode: "human" }, report)["job:base"])
+    .toMatchObject({ p10: 12, p90: 12 });
   expect(report.matchedFactors).toEqual({
     labour: { distinct: 5, min: 0.85, max: 1.25 }, "step-rate": { distinct: 1, min: 30, max: 30 },
   });
@@ -621,13 +638,15 @@ test("a measured Morris screen drives runnable pairs for the requested output wi
     parsePins(job.args.flatMap((arg, i) => arg === "--at" ? [job.args[i + 1]!] : [])));
   // Fixed response surface. The full labour bracket moves duration by 12 s, the clock by 10 s.
   // Only the clock moves staffed time. Work is constant. No live service is implied.
-  const record = (job: ShiftJob, fault?: "tare" | "clock") => {
+  const record = (job: ShiftJob, fault?: "tare" | "clock" | "side") => {
     const paths = shiftPaths(dir, job.name), factors = settings(job), v = factors.values;
     const rate = Number(v["step-rate"]), elapsed = 100 + 16 * (Number(v.labour) - 0.75) + 5 * (rate - 30);
     if (fault === "tare") v.tare = 99;
     writeFileSync(paths.meta, JSON.stringify({ ...job, run: job.name, exit: 0, wallS: 5 }));
     writeFileSync(paths.log, JSON.stringify({ menu: "soup-and-broccoli", mode: "hybrid", physics: "planar",
-      jobs: ["serve"], history: [], portions: { soup: 25, pasta: 25 }, elapsed, factors, mechanicsStepS: 1 / (fault === "clock" ? 31 : rate),
+      jobs: fault === "side" ? ["serve"] : ["serve", "broccoli-serve"], history: [],
+      portions: { soup: 25, pasta: 25, broccoli: fault === "side" ? 0 : 25 }, elapsed, factors,
+      mechanicsStepS: 1 / (fault === "clock" ? 31 : rate),
       staffedHours: { cooks: (400 + 10 * (rate - 30)) / 3600, robots: 1 }, workHours: { cooks: 0.02 } }));
   };
   const next = (output: string, target: string) => screen("analyze", "--runs", dir, "--factors", path,
@@ -640,6 +659,8 @@ test("a measured Morris screen drives runnable pairs for the requested output wi
   expect(next("durationS", target).stderr).toContain("tare");
   record(first, "clock");
   expect(next("durationS", target).stderr).toContain("recorded clock");
+  record(first, "side");
+  expect(next("durationS", target).stderr).toContain("incomplete");
   expect(existsSync(followOn)).toBe(false);
   record(first);
   const duration = next("durationS", target);

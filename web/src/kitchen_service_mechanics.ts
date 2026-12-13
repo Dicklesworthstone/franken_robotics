@@ -985,7 +985,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     const heatedS = cell.advanceCooking();
     witness = cell.snapshot()!;
     if (recording) {
-      const key = progressKey(batch.history.length, batch.assignments.values());
+      const key = progressKey(batch.history.length, batch.assignments.values(), witness.portions);
       if (key !== progressSeen || heatedS > 0) {
         progressSeen = key;
         progressAt = batch.elapsedS;

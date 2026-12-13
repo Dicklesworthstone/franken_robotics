@@ -7,6 +7,7 @@ import { fallSignsNote, type CounterRecord, type CoverageTally, type FallRecord,
 import { SLIP_M } from "./floor_zones";
 import type { TorqueTick } from "./world_fleet";
 import type { ResolvedFactors } from "./shift_factors";
+import { menuServed } from "./shift_stats";
 
 export interface JobTime {
   id: string;
@@ -126,8 +127,7 @@ export function summarizeShift(text: string): ShiftSummary {
   const falls = world?.falls ?? lines.filter((l) => "fall" in l).map((l) => l.fall as FallRecord);
   const aborted = (abortLine?.aborted ?? null) as ShiftSummary["aborted"];
   const stall = (record.stall ?? null) as ShiftSummary["stall"];
-  const finished = Boolean(final && (final.portions as Record<string, number> | undefined)?.soup === 25 &&
-    (final.portions as Record<string, number>).pasta === 25 && (final.jobs as string[]).includes("serve"));
+  const finished = final && menuServed(final);
   const outcome: ShiftSummary["outcome"] = aborted && !aborted.finalChecks ? "aborted" : stall ? "stalled" : finished ? "finished" : record.stoppedAtFall ? "fell" : "limit";
   const staffed = final?.staffedHours as { cooks: number } | undefined, work = final?.workHours as { cooks: number; robots: number } | undefined;
   return {

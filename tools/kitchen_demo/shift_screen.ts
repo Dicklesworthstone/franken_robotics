@@ -37,6 +37,7 @@ import {
 import { breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, worldSegmentObserved, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
 import { fallSignsNote } from "../../web/src/kitchen/shift_record";
 import { summarizeShift } from "../../web/src/kitchen/shift_report";
+import { robotOutputs, type DivergenceInputs } from "../../web/src/kitchen/shift_divergence";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -246,6 +247,8 @@ if (positionals[0] === "morris" && values.out) {
   const dir = values.runs, plan = saved;
   type Out = RunOutputs & { spilledKg: number; contactPoints: number; collisionEvents: number; falls: number };
   const outputs = new Map<string, Out | null>(), notes = new Map<string, string>(), drawn = new Map<string, Record<string, number>>();
+  // Additional outputs used by kitchen_shift_divergence.ts --bands DIR/analysis.json.
+  const measurements = new Map<string, number[]>();
   const unserved: ({ name: string } & UnservedRun)[] = [];
   const failedChecks: { name: string; reason: string }[] = [];
   for (const job of plan.jobs) {
@@ -313,7 +316,30 @@ if (positionals[0] === "morris" && values.out) {
       }
     }
     // A receipt without the safety record (a runner older than it) leaves those outputs unmeasured.
-    const safety = final.safety as { contactPoints?: number; byRobot?: Record<string, { collisionEvents?: number }> } | undefined;
+    const safety = final.safety as { contactPoints?: number; contactTicks?: number; byRobot?: DivergenceInputs["robots"] } | undefined;
+    if (o.finished && (plan.kind === "ensemble" || plan.kind === "sign")) {
+      if (final.opening !== undefined && final.opening !== "storage") throw new Error(`${job.name}: expected storage opening`);
+      const crew = s.mode === plan.mixed ? "mixed" : s.mode === plan.control ? "control" : undefined;
+      const measure = (key: string, x: number | null | undefined) => {
+        if (!crew || typeof x !== "number" || !Number.isFinite(x)) return;
+        const name = `${crew}:${key}`;
+        const samples = measurements.get(name) ?? [];
+        samples.push(x);
+        measurements.set(name, samples);
+      };
+      // Use the first completion, as the comparison does. A repeated
+      // history entry must never give a shift extra weight.
+      const seen = new Set<string>();
+      for (const job of s.jobs) if (!seen.has(job.id)) {
+        measure(`job:${job.id}`, job.atS);
+        seen.add(job.id);
+      }
+      measure("robotWorkS", s.robotWorkS);
+      measure("contactTicks", safety?.contactTicks);
+      for (const [id, row] of Object.entries(safety?.byRobot ?? {})) {
+        for (const [key] of robotOutputs) measure(`${id}:${key}`, row[key]);
+      }
+    }
     outputs.set(job.name, o.finished ? { ...o, spilledKg: s.spilledKg ?? Number.NaN, contactPoints: safety?.contactPoints ?? Number.NaN,
       collisionEvents: safety?.byRobot
         ? Object.values(safety.byRobot).reduce((a, r) => a + (r.collisionEvents ?? Number.NaN), 0) : Number.NaN,
@@ -451,6 +477,7 @@ if (positionals[0] === "morris" && values.out) {
       }
       const be = band(rows.map((r) => r.breakEven));
       bands.breakEven = be;
+      for (const [key, samples] of measurements) bands[key] = band(samples);
       md.push(`| break-even % | pair | ${be.p10.toFixed(3)} | ${be.p50.toFixed(3)} | ${be.p90.toFixed(3)} | ${be.n} | ${be.relativeWidth.toFixed(3)} |`, "");
       json.bands = bands;
       // Compare the two crews over the same seeds. The marginal samples above can differ after stalls.

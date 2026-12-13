@@ -306,6 +306,27 @@ test("the progress key changes with jobs done, holders, phases and work, not wit
   expect(progressKey(4, [a], empty)).not.toBe(key);
 });
 
+test("the probe credits soup landed in the pan while motion and airborne soup still time out", () => {
+  const probing = [{ id: "probe", worker: "chef-prep", phase: "collect", progress: 0 }];
+  const portions = { soup: 0, pasta: 0, broccoli: 0 };
+  const transfer = { depositedKg: 0, strokes: 0, airborneKg: 0, spilledKg: 0 };
+  const key = () => progressKey(17, probing, portions, transfer);
+  const start = key();
+  transfer.strokes++;
+  transfer.airborneKg = .22;
+  expect(key()).toBe(start);
+  transfer.airborneKg = 0;
+  transfer.spilledKg = .22;
+  expect(key()).toBe(start);
+  transfer.strokes++;
+  transfer.depositedKg = .22;
+  const ladled = key();
+  expect(ladled).not.toBe(start);
+  // The two-handed pour adds mass without another ladle stroke.
+  transfer.depositedKg += 3.68;
+  expect(key()).not.toBe(ladled);
+});
+
 test("the pass credits landed portions while the serving labour clock stays fixed", () => {
   // One cook at the pass. From 135 s to 435 s the cook served 16 bowls
   // of soup after the timed part of the job reached 84.733 s.

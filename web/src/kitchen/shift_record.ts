@@ -560,14 +560,17 @@ export class SafetyTally {
   }
 }
 
-/** The timed work can finish before the last ladle lands. Count credited
- * portions too, so motion without a delivery still times out. */
+/** The probe's labour clock stays at zero while the cook fills the hotel
+ * pan. At the pass the clock can finish before the last ladle lands.
+ * Count deliveries at both stations so motion alone still times out. */
 export function progressKey(
   historyLength: number,
   assignments: Iterable<{ id: string; worker: string; phase: string; progress: number }>,
   portions: { soup: number; pasta: number; broccoli: number },
+  transfer?: { depositedKg: number },
 ): string {
   const parts: string[] = [];
   for (const a of assignments) parts.push(`${a.worker}:${a.id}:${a.phase}:${a.progress}`);
-  return `${historyLength}#${portions.soup}:${portions.pasta}:${portions.broccoli}#${parts.sort().join("|")}`;
+  const delivered = `${portions.soup}:${portions.pasta}:${portions.broccoli}:${transfer?.depositedKg ?? 0}`;
+  return `${historyLength}#${delivered}#${parts.sort().join("|")}`;
 }

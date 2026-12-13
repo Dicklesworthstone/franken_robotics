@@ -547,7 +547,9 @@ export class KettleFinishAction {
       // Aim 60 mm farther along the opening, away from the parked ladle.
       // Lower the lip as the right loop rises, then bring it in only once
       // the clamped rests have rolled clear. Retrace this arc on righting.
-      lip.z -= .025;
+      // Once clear of the ladle, move upstream of the fast stream so its
+      // horizontal travel ends inside the hotel pan even at full tilt.
+      lip.z += -.025 + .045 * this.rollProgress(.80, .40);
       lip.y += .56 - .31 * this.rollProgress(.15) - .06 * this.rollProgress(.60, .45);
       lip.x += .029 - .04 * this.rollProgress(.65, .40);
     } else {

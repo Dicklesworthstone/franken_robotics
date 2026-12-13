@@ -90,6 +90,7 @@ const kettleSteps: readonly Step[] = [
   "out",
   "turn-out",
 ];
+const reachesAcrossRim = (step: Step) => kettleSteps.includes(step) || step === "level" || step === "unlevel";
 const atPan = (step: Step) =>
   ["cross", "pan-apron", "over-pan", "pour", "right", "fold-from-pan", "back-pan"].includes(step);
 const steel = new MeshStandardMaterial({ color: 0xb3b5ae, metalness: 0.70, roughness: 0.34 });
@@ -426,7 +427,9 @@ export class SoupPanTransfer {
   }
   private target(step: Step, remaining: number) {
     const park = grip(this.ladle.park), mouth = this.opening.mouth;
-    const high = Math.max(park.y + 0.130, mouth.y + 0.512);
+    // The short cook turns the empty cup lower. The bowl's measured low
+    // point still sets the minimum clearance as it crosses the rim.
+    const high = Math.max(park.y + 0.130, mouth.y + 0.512) - (this.active?.preset === "p05" ? 0.070 : 0);
     if (parking(step)) {
       const p = grip(step === "take-stirrer" || step === "lift-stirrer" ? this.donor.park : this.parkingPose);
       if (step === "lift-stirrer" || step === "shift-stirrer" || step === "leave-stirrer") p.y += 0.13;
@@ -500,6 +503,10 @@ export class SoupPanTransfer {
   private stance(step: Step) {
     const at = this.opening.mouth.clone().addScaledVector(this.forward, -0.10)
       .addScaledVector(this.along, this.active?.preset === "p50" ? 0.32 : 0.42);
+    // Wait until the cup clears the tipping rest before stepping in.
+    if (this.active?.preset === "p05" && reachesAcrossRim(step)) {
+      at.addScaledVector(this.along, -0.10).addScaledVector(this.forward, 0.070);
+    }
     if (atPan(step)) {
       const pan = this.pan.getWorldPosition(new Vector3());
       at.addScaledVector(this.along, pan.sub(at).dot(this.along) + 0.23);
@@ -545,6 +552,7 @@ export class SoupPanTransfer {
     held: boolean;
     toolId: string;
     preserveGripDuringWalk?: boolean;
+    torsoYawRad?: number;
     rightElbowSwivelRad?: number;
   } | null {
     if (!this.ownership(b, a)) return null;
@@ -563,6 +571,7 @@ export class SoupPanTransfer {
       stancePoint: this.stance(h.step),
       gesture: "touch" as const,
       held: held(h.step),
+      torsoYawRad: h.preset === "p05" && reachesAcrossRim(h.step) ? -35 * Math.PI / 180 : undefined,
       preserveGripDuringWalk: held(h.step) && !parking(h.step),
       toolId: parking(h.step) ? "stove-ladle-soup" : id,
     };

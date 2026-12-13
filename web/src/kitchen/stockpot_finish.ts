@@ -537,17 +537,25 @@ export class KettleFinishAction {
       : parked;
     return pose(xyz, rotation(start));
   }
+  private rollProgress(start: number, span = this.maxRoll - start) {
+    return Math.min(1, Math.max(0, (this.roll - start) / span));
+  }
   private potGoal() {
     const k = this.kettle, lip = this.pan.getWorldPosition(new Vector3());
-    // Pour near the centre of the GN opening so the attached kettle hardware
-    // clears the deep ladle on its griddle stand while both wrists roll.
-    // Once rolled past 0.65 rad (well clear of the parked ladle below), ease the
-    // pouring lip slightly closer to the hotel pan so a P50 cook keeps elbow bend
-    // headroom above the pot wall instead of locking straight overhead.
-    const highPour = Math.max(0, Math.min(1, (this.roll - .65) / (this.maxRoll - .65)));
-    lip.x += .029;
-    lip.y += .56 - .13 * highPour;
-    lip.z += .035;
+    const short = this.preset === "p05";
+    if (short) {
+      // Aim 60 mm farther along the opening, away from the parked ladle.
+      // Lower the lip as the right loop rises, then bring it in only once
+      // the clamped rests have rolled clear. Retrace this arc on righting.
+      lip.z -= .025;
+      lip.y += .56 - .31 * this.rollProgress(.15) - .06 * this.rollProgress(.60, .45);
+      lip.x += .029 - .04 * this.rollProgress(.65, .40);
+    } else {
+      // Above the ladle stand, ease the lip down to keep elbow bend at full tilt.
+      lip.x += .029;
+      lip.y += .56 - .13 * this.rollProgress(.65);
+      lip.z += .035;
+    }
     if (this.task === "lift-kettle" || this.task === "back-kettle") {
       return k.translated(new Vector3(0, .19, 0));
     }
@@ -565,10 +573,13 @@ export class KettleFinishAction {
     }
     if (["over-plate", "leave-plate", "above-valve", "above-plate"].includes(this.task)) {
       const upright = k.over(lip, 0, -1);
+      const raised = this.task === "above-valve" || this.task === "above-plate";
+      // Keep both loops within reach while clearing the filler valve.
+      const lift = short ? .44 : .49;
       return k.translated(
         new Vector3(
-          upright.p[0] - k.initial.p[0],
-          this.task === "above-valve" || this.task === "above-plate" ? .49 : .31,
+          upright.p[0] - k.initial.p[0] - (short ? .045 : 0),
+          raised ? lift : .31,
           1.02,
         ),
       );
@@ -582,6 +593,7 @@ export class KettleFinishAction {
   plan(preset?: StaffFrame["preset"]) {
     if (preset) this.preset = preset;
     this.prepare();
+    const pouring = ["align-hotel", "tilt-kettle", "drain-kettle", "right-kettle"].includes(this.task);
     let target: Vector3, leftTarget: Vector3 | undefined, stancePoint: Vector3;
     if (this.trayStage()) {
       const goal = this.trayGoal();
@@ -607,7 +619,10 @@ export class KettleFinishAction {
       ({ target, leftTarget } = this.kettle.hands(goal));
       if (this.task === "release-kettle" || this.task === "done") {
         target.add(new Vector3(-.09, .10, .025));
-        leftTarget.add(new Vector3(-.09, .10, -.025));
+        // Withdraw the shorter forearm above the parked bean tray's knob.
+        leftTarget.add(this.preset === "p05"
+          ? new Vector3(-.04, .14, .035)
+          : new Vector3(-.09, .10, -.025));
       }
       const inAisle = [
         "pull-kettle",
@@ -619,26 +634,22 @@ export class KettleFinishAction {
         "return-clear",
         "return-range",
       ].includes(this.task);
-      const plate = [
-        "align-hotel",
-        "tilt-kettle",
-        "drain-kettle",
-        "right-kettle",
-        "over-plate",
-        "leave-plate",
-        "above-plate",
-        "above-valve",
-      ].includes(this.task);
+      const plate = pouring || ["over-plate", "leave-plate", "above-plate", "above-valve"].includes(this.task);
       const towardPan = this.kettle.initial.p[1] - goal.p[1] + .023;
       const frontReach = this.preset === "p95" ? -.23 : -.135;
       stancePoint = this.source().clone().add(
         // Leave room for the rim-mounted tipping rests as both hands pull the pot into the aisle.
         new Vector3(inAisle ? -.710 : plate ? -.015 : frontReach, 0, towardPan),
       );
-      if (["align-hotel", "tilt-kettle", "drain-kettle", "right-kettle"].includes(this.task)) {
+      if (pouring) {
         // Approach from the open end of the griddle and keep the rear elbow on
         // the aisle side of the fixed pot-filler valve as the wrists roll.
+        if (this.preset === "p05") stancePoint.x += .030;
         stancePoint.z = (target.z + leftTarget.z) / 2 + .13;
+      } else if (plate && this.preset === "p05") {
+        // Stand farther under the left loop so the forearm clears the
+        // upright kettle when lowering it past the valve.
+        stancePoint.z -= .025;
       }
       if (this.task === "front-kettle" || this.task === "align-handles") {
         target.x = this.source().x - (this.task === "front-kettle" ? .486 : .286);
@@ -655,7 +666,6 @@ export class KettleFinishAction {
         leftTarget.add(new Vector3(-.030, -.011, 0));
       }
     }
-    const pouring = ["align-hotel", "tilt-kettle", "drain-kettle", "right-kettle"].includes(this.task);
     const rightElbowSwivelRad = pouring
       ? Math.min(2.55, 0.95 + 1.60 * (this.roll / this.maxRoll))
       : undefined;

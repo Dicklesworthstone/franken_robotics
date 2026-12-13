@@ -266,6 +266,7 @@ test("the cook's torso arrests an inward sweep of the deep stockpot ladle and le
 
 for (
   const [preset, displaced, hz = 30] of [["p50", null], ["p95", null], ["p50", null, 32], ["p95", null, 32], ["p50", "ladle"], ["p50", "kettle"],
+    ["p05", null, 30], ["p05", null, 32],
     ["p50", "parked lid"], ["p50", "airborne lid"], ["p95", "low left hand", 32], ["p50", "turn with ladle"],
     ["p50", "drooping right elbow", 30], ["p95", "drooping right elbow", 30], ["p50", "obstructed pour", 30]] as const
 ) {
@@ -288,7 +289,7 @@ for (
   test(title, async () => {
     const b = new KitchenMealService(st, lab, "human");
     const worker: MealWorker = {
-      id: preset === "p50" ? "chef-prep" : "chef-line",
+      id: preset === "p95" ? "chef-line" : "chef-prep",
       role: "cook",
       position: [0, 0],
       atDock: () => true,
@@ -438,6 +439,7 @@ for (
           activity: "prep",
           carry_hand: plan.held && !plan.leftTarget ? "right" : "both",
           preserve_work_grip: plan.preserveGripDuringWalk,
+          torso_yaw_rad: plan.torsoYawRad,
           right_elbow_swivel_rad: displaced === "drooping right elbow" ? undefined : plan.rightElbowSwivelRad,
           load: loaded?.size_m
             ? {
@@ -716,7 +718,7 @@ for (
       if (!displaced) {
         expect(nearTraySamples).toBeGreaterThan(0);
         expect(closestTrayGapM).toBeGreaterThan(.005);
-        expect(closestKettleGapM).toBeGreaterThan(.008);
+        expect(closestKettleGapM, closestKettlePair).toBeGreaterThan(.008);
         expect(closestKettlePair).toContain("stockpot-soup");
       }
       expect(firstStrokeKg).toBeGreaterThan(.20);

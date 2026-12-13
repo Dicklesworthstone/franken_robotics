@@ -45,9 +45,18 @@ test("cold shifts use the requested prep rig in the workcell and balance audit",
   expect(lineOnly.lines).toHaveLength(0);
 }, 120_000);
 
+function expectPrepTorsoClearance(run: ReturnType<typeof runner>, ...props: string[]) {
+  const held = run.final.staffBalance["chef-prep"].heldProps;
+  for (const id of props) {
+    expect(held[id].heldTicks).toBeGreaterThan(0);
+    expect(held[id].overlappingTicks).toBe(0);
+    expect(held[id].closest.gapM).toBeGreaterThan(0);
+  }
+}
+
 function expectSupportedPourAndStir(run: ReturnType<typeof runner>, dose: "broth" | "beans") {
   expect(run.status, run.stderr).toBe(0);
-  const { soupAdditions, stoveTools, staffBalance } = run.final;
+  const { soupAdditions, stoveTools } = run.final;
   const pour = soupAdditions[dose];
   const zero = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
   expect(pour).toMatchObject({
@@ -61,12 +70,7 @@ function expectSupportedPourAndStir(run: ReturnType<typeof runner>, dose: "broth
   expect(stoveTools.soup).toMatchObject({ worker: "chef-prep", step: "done" });
   expect(stoveTools.soup.turns).toBeGreaterThanOrEqual(1);
   const vessel = dose === "broth" ? "soup-addition-base" : "soup-addition-beans";
-  for (const id of [vessel, "stove-ladle-soup"]) {
-    const carried = staffBalance["chef-prep"].heldProps[id];
-    expect(carried.heldTicks).toBeGreaterThan(0);
-    expect(carried.overlappingTicks).toBe(0);
-    expect(carried.closest.gapM).toBeGreaterThan(0);
-  }
+  expectPrepTorsoClearance(run, vessel, "stove-ladle-soup");
 }
 
 for (const clock of ["service", "camera"]) {
@@ -261,6 +265,31 @@ for (const clock of ["service", "camera"]) {
     expect(jobs.slice(-2)).toEqual(["broth", "beans-in"]);
     expect(beans.received.beansKg).toBeCloseTo(minestroneIngredients.beansDrainedKg, 9);
     expect(beans.received.waterKg + beans.received.pasteKg + beans.received.seasoningKg).toBe(0);
+  }, 600_000);
+
+  test(`the P05 cook probes the soup and returns the stockpot to its grate on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "probe", "--seconds", "6200",
+      "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
+    expect(run.status, run.stderr).toBe(0);
+    const { jobs, soupTransfer: soup } = run.final;
+    expect(jobs.slice(-2)).toEqual(["beans-in", "probe"]);
+    expectPrepTorsoClearance(run, "deep-stockpot-ladle", "stockpot-soup");
+    expect(soup).toMatchObject({
+      complete: true, phase: "done", kettleOnRing: true, spilledKg: 0, tippedSpilledKg: 0,
+    });
+    expect(soup.probeC).toBeGreaterThanOrEqual((165 - 32) * 5 / 9);
+    expect(soup.strokes).toBeGreaterThanOrEqual(7);
+    expect(soup.kettleGripSamples).toBeGreaterThan(100);
+    expect(soup.peakKettleGripErrorM).toBeLessThan(0.022);
+    expect(soup.peakKettleTiltRad).toBeGreaterThan(1.53);
+    expect(soup.tippedDepositedKg).toBeGreaterThan(3.5);
+    expect(soup.depositedKg).toBeCloseTo(soup.scoopedKg, 8);
+    expect(soup.tippedDepositedKg).toBeCloseTo(soup.tippedKg, 8);
+    expect(soup.airborneKg + soup.carriedKg + soup.returnedKg).toBeLessThan(1e-8);
+    expect(soup.remainingKg).toBeGreaterThan(0);
+    expect(soup.remainingKg).toBeLessThan(0.060);
+    expect(soup.heelBottomClearanceM).toBeLessThan(0.012);
   }, 600_000);
 }
 

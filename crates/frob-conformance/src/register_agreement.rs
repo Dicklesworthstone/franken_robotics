@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use frob_core::canon::{CanonError, Canonical, CanonicalBytes, Value as CanonValue, to_canonical};
@@ -27,10 +28,14 @@ use frob_core::proof::num::Ratio;
 use frob_core::registry::toml::{self, Table, Value as TomlValue};
 
 use crate::identifiers::SubsystemsRegistry;
+use crate::reasons::workspace_root;
 use crate::register::kill::KillMode as RegKillMode;
 use crate::register::milestones::MilestoneId;
 use crate::register::row::Claim as RegClaim;
-use crate::register::validate::{GateRow, Register};
+use crate::register::validate::{GateRow, Register, parse_register_bytes};
+
+/// Attached exit-review check identifier (`N40-05` §5a, M1 exit runner step 5).
+pub const ATTACHED_CHECK_ID: &str = "register-agreement";
 
 /// Repository-relative path to the 25 recorded discrepancy resolutions (`N40-KA` R-21).
 pub const RESOLVED_DISCREPANCIES_PATH: &str =
@@ -71,6 +76,8 @@ pub const REASON_OWNER_FALLBACK_DIFFERS: &str = "owner-fallback-differs";
 pub const REASON_UNKNOWN_GATE_DECL: &str = "unknown-gate-decl";
 /// Reason slug when a milestone epic acceptance list names a gate not due at that exit in the register.
 pub const REASON_EPIC_NOT_IN_REGISTER: &str = "epic-id-not-in-register";
+/// Reason slug when `declarations_read` differs from the raw `[[gate]]` block count across `contract.toml` files.
+pub const REASON_RAW_GATE_COUNT_MISMATCH: &str = "raw-gate-count-mismatch";
 
 /// One of the five recorded-discrepancy groups (`N40-KA` R-21).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -537,6 +544,193 @@ impl AgreementReport {
         to_canonical(self)
     }
 
+    /// Record a raw `[[gate]]` block count mismatch as a blocking finding (used when
+    /// `--check-raw-count` detects skipped/uncounted declarations in attached-check mode).
+    pub fn record_raw_gate_count_mismatch(&mut self, raw_count: usize) {
+        self.findings.push(AgreementFinding {
+            reason: REASON_RAW_GATE_COUNT_MISMATCH.to_owned(),
+            gate_id: "<raw-gate-count>".to_owned(),
+            crate_name: "<workspace>".to_owned(),
+            contract_path: "crates/*/contract.toml".to_owned(),
+            field: "declarations_read".to_owned(),
+            declared: self.declarations_read.to_string(),
+            register: format!("{raw_count} raw [[gate]] blocks"),
+            criterion: None,
+            line: None,
+        });
+        self.findings.sort();
+        self.findings.dedup();
+    }
+
+    /// Render the Markdown section carried by an `N40-05` §5a exit record for `milestone`.
+    #[must_use]
+    pub fn render_exit_section(
+        &self,
+        milestone: MilestoneId,
+        raw_gate_blocks: Option<usize>,
+    ) -> String {
+        let mut s = String::new();
+        s.push_str(&format!(
+            "## Register Agreement ({})\n\n",
+            milestone.as_str()
+        ));
+        let verdict = if self.findings.is_empty() {
+            "clear".to_owned()
+        } else {
+            format!("blocked ({} findings)", self.findings.len())
+        };
+        s.push_str(&format!("- Verdict: `{verdict}`\n"));
+        s.push_str(&format!(
+            "- Counts: rows_compared={}, declarations_read={} (owners={}, consumers={}, kill_blocks={}), pending={}, resolved={}, findings={}",
+            self.rows_compared,
+            self.declarations_read,
+            self.owners_read,
+            self.consumers_read,
+            self.kill_blocks_read,
+            self.pending.len(),
+            self.resolved.len(),
+            self.findings.len(),
+        ));
+        if let Some(raw) = raw_gate_blocks {
+            s.push_str(&format!(", raw_gate_blocks={raw}"));
+        }
+        s.push_str("\n\n");
+
+        s.push_str("### Blocking findings\n\n");
+        if self.findings.is_empty() {
+            s.push_str("*None.*\n\n");
+        } else {
+            s.push_str("| Gate | Reason | Crate | Field | Declared | Register | Criterion |\n");
+            s.push_str("|---|---|---|---|---|---|---|\n");
+            for f in &self.findings {
+                let crit = f
+                    .criterion
+                    .as_deref()
+                    .map(escape_md_cell)
+                    .unwrap_or_else(|| "—".to_owned());
+                s.push_str(&format!(
+                    "| {} | {} | {} | {} | {} | {} | {} |\n",
+                    escape_md_cell(&f.gate_id),
+                    escape_md_cell(&f.reason),
+                    escape_md_cell(&f.crate_name),
+                    escape_md_cell(&f.field),
+                    escape_md_cell(&f.declared),
+                    escape_md_cell(&f.register),
+                    crit,
+                ));
+            }
+            s.push('\n');
+        }
+
+        let milestone_additions: Vec<&RegisterGovernsAddition> = self
+            .epic_additions
+            .iter()
+            .filter(|a| a.exit == milestone)
+            .collect();
+        s.push_str(&format!(
+            "### Register-governs additions ({})\n\n",
+            milestone.as_str()
+        ));
+        if milestone_additions.is_empty() {
+            s.push_str("*None.*\n\n");
+        } else {
+            for add in milestone_additions {
+                s.push_str(&format!("- `{}`: {}\n", add.gate_id, add.note));
+            }
+            s.push('\n');
+        }
+
+        s.push_str("### Pending rows\n\n");
+        if self.pending.is_empty() {
+            s.push_str("*None.*\n\n");
+        } else {
+            for p in &self.pending {
+                s.push_str(&format!(
+                    "- pending: {} ({}, first_milestone={})\n",
+                    p.expected_crate, p.gate_id, p.first_milestone
+                ));
+            }
+            s.push('\n');
+        }
+
+        s.push_str(&format!(
+            "### Recorded resolved discrepancies ({})\n\n",
+            self.resolved.len()
+        ));
+        if self.resolved.is_empty() {
+            s.push_str("*None.*\n");
+        } else {
+            s.push_str("| ID | Group | Gates | Resolution |\n");
+            s.push_str("|---|---|---|---|\n");
+            for rec in &self.resolved {
+                s.push_str(&format!(
+                    "| {} | {} | {} | {} |\n",
+                    escape_md_cell(&rec.id),
+                    rec.group,
+                    escape_md_cell(&rec.gates.join(", ")),
+                    escape_md_cell(&rec.resolution),
+                ));
+            }
+        }
+        s
+    }
+
+    /// Build the `N40-05` §5a attached-check JSON report (`{check, milestone, section, blocks, warnings}`)
+    /// for `milestone`.
+    #[must_use]
+    pub fn to_exit_check(
+        &self,
+        milestone: MilestoneId,
+        raw_gate_blocks: Option<usize>,
+    ) -> ExitCheckReport {
+        let blocks = self
+            .findings
+            .iter()
+            .map(|f| {
+                let mut detail = format!(
+                    "{} ({}{}): field `{}` declared={:?} register={:?}",
+                    f.crate_name,
+                    f.contract_path,
+                    f.line.map_or_else(String::new, |ln| format!(":{ln}")),
+                    f.field,
+                    f.declared,
+                    f.register,
+                );
+                if let Some(crit) = &f.criterion {
+                    detail.push_str(&format!(" | criterion={crit:?}"));
+                }
+                ExitCheckBlock {
+                    id: f.gate_id.clone(),
+                    reason: f.reason.clone(),
+                    detail,
+                }
+            })
+            .collect();
+
+        let section = self.render_exit_section(milestone, raw_gate_blocks);
+        ExitCheckReport {
+            check: ATTACHED_CHECK_ID.to_owned(),
+            milestone,
+            section,
+            blocks,
+            warnings: Vec::new(),
+            rows_compared: self.rows_compared,
+            declarations_read: self.declarations_read,
+            owners_read: self.owners_read,
+            consumers_read: self.consumers_read,
+            kill_blocks_read: self.kill_blocks_read,
+            pending_count: self.pending.len(),
+            resolved_count: self.resolved.len(),
+            findings_count: self.findings.len(),
+            raw_gate_blocks,
+            resolved_groups: self
+                .resolved_group_counts()
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect(),
+        }
+    }
+
     /// Render a concise human-readable report printing every resolved discrepancy,
     /// pending row count, and finding.
     #[must_use]
@@ -674,6 +868,478 @@ impl Canonical for AgreementReport {
             Ok(())
         })
     }
+}
+
+/// One blocking finding emitted inside `ExitCheckReport::blocks` (`N40-05` §5a `{id, reason}` plus `detail`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitCheckBlock {
+    pub id: String,
+    pub reason: String,
+    pub detail: String,
+}
+
+impl Canonical for ExitCheckBlock {
+    fn write(&self, w: CanonValue<'_>) -> Result<(), CanonError> {
+        w.object(|o| {
+            o.str("detail", &self.detail)?;
+            o.str("id", &self.id)?;
+            o.str("reason", &self.reason)?;
+            Ok(())
+        })
+    }
+}
+
+/// One non-blocking warning emitted inside `ExitCheckReport::warnings` (`N40-05` §5a `{id, text}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitCheckWarning {
+    pub id: String,
+    pub text: String,
+}
+
+impl Canonical for ExitCheckWarning {
+    fn write(&self, w: CanonValue<'_>) -> Result<(), CanonError> {
+        w.object(|o| {
+            o.str("id", &self.id)?;
+            o.str("text", &self.text)?;
+            Ok(())
+        })
+    }
+}
+
+/// Attached exit-review check payload conforming to `N40-05` §5a
+/// (`{check, milestone, section, blocks: [{id, reason, detail}], warnings: [{id, text}]}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitCheckReport {
+    pub check: String,
+    pub milestone: MilestoneId,
+    pub section: String,
+    pub blocks: Vec<ExitCheckBlock>,
+    pub warnings: Vec<ExitCheckWarning>,
+    pub rows_compared: usize,
+    pub declarations_read: usize,
+    pub owners_read: usize,
+    pub consumers_read: usize,
+    pub kill_blocks_read: usize,
+    pub pending_count: usize,
+    pub resolved_count: usize,
+    pub findings_count: usize,
+    pub raw_gate_blocks: Option<usize>,
+    pub resolved_groups: BTreeMap<String, usize>,
+}
+
+impl ExitCheckReport {
+    /// True iff one or more agreement findings block the reviewed exit.
+    #[must_use]
+    pub fn is_blocked(&self) -> bool {
+        !self.blocks.is_empty()
+    }
+
+    /// Render deterministic canonical JSON for `N40-05` §5a exit-runner consumption.
+    pub fn to_canonical_json(&self) -> Result<CanonicalBytes, CanonError> {
+        to_canonical(self)
+    }
+}
+
+impl Canonical for ExitCheckReport {
+    fn write(&self, w: CanonValue<'_>) -> Result<(), CanonError> {
+        w.object(|o| {
+            o.bool("blocked", self.is_blocked())?;
+            o.array("blocks", |a| {
+                for b in &self.blocks {
+                    a.push_term(b)?;
+                }
+                Ok(())
+            })?;
+            o.str("check", &self.check)?;
+            o.object("counts", |c| {
+                c.int53("consumers_read", self.consumers_read as i64)?;
+                c.int53("declarations_read", self.declarations_read as i64)?;
+                c.int53("findings", self.findings_count as i64)?;
+                c.int53("kill_blocks_read", self.kill_blocks_read as i64)?;
+                c.int53("owners_read", self.owners_read as i64)?;
+                c.int53("pending", self.pending_count as i64)?;
+                if let Some(raw) = self.raw_gate_blocks {
+                    c.int53("raw_gate_blocks", raw as i64)?;
+                }
+                c.int53("resolved", self.resolved_count as i64)?;
+                c.int53("rows_compared", self.rows_compared as i64)?;
+                Ok(())
+            })?;
+            o.str("milestone", self.milestone.as_str())?;
+            o.object("resolved_groups", |go| {
+                for (k, v) in &self.resolved_groups {
+                    go.int53(k, *v as i64)?;
+                }
+                Ok(())
+            })?;
+            o.str("section", &self.section)?;
+            o.array("warnings", |a| {
+                for warn in &self.warnings {
+                    a.push_term(warn)?;
+                }
+                Ok(())
+            })?;
+            Ok(())
+        })
+    }
+}
+
+fn escape_md_cell(s: &str) -> String {
+    s.replace('|', "\\|").replace('\r', "").replace('\n', " ")
+}
+
+const CLI_USAGE: &str = "\
+usage:
+  register_agreement [--root <dir>] [--gates <path>] [--subsystems <path>] [--resolved <path>] \\
+                     [--exit <M0..M8>] [--epic-listings <path>] [--check-raw-count] [--json]
+  register_agreement [exit-check] <M0..M8> [--root <dir>] [--gates <path>] [--subsystems <path>] \\
+                     [--resolved <path>] [--epic-listings <path>] [--check-raw-count] [--json]";
+
+/// CLI entry point for `--example register_agreement` and `scripts/exit/register-agreement.sh`.
+///
+/// Supports two modes without breaking standalone callers:
+/// - **Standalone lint** (no `exit-check` subcommand and no positional `<Mn>`): emits
+///   `frob.register.agreement/1` JSON (`findings`/`ok`) or human report; exits `0` on pass,
+///   `2` on agreement findings (or raw-count mismatch), and `3` on usage/I/O/parse error.
+/// - **Attached exit-review check** (`N40-05` §5a, invoked via `exit-check <Mn> ...` or
+///   positional `<Mn> ...`): emits `{check, milestone, section, blocks, warnings}` canonical
+///   JSON with `--json` (or Markdown `section` without `--json`) and exits `0` whenever the
+///   check ran (findings are reported in `blocks[]`; non-zero means usage/I/O/parse error).
+///
+/// Writes only to caller-supplied streams (rule L-7).
+pub fn run_cli<W1: Write, W2: Write>(
+    args: &[String],
+    stdout: &mut W1,
+    stderr: &mut W2,
+) -> Result<(), u8> {
+    let mut root: Option<PathBuf> = None;
+    let mut gates_path: Option<PathBuf> = None;
+    let mut subsystems_path: Option<PathBuf> = None;
+    let mut resolved_path: Option<PathBuf> = None;
+    let mut epic_path: Option<PathBuf> = None;
+    let mut reviewed_exit: Option<MilestoneId> = None;
+    let mut check_raw_count = false;
+    let mut json_mode = false;
+    let mut attached_mode = false;
+    let mut explicit_exit_check = false;
+
+    let mut i = 0usize;
+    if let Some(first) = args.first() {
+        if first == "exit-check" {
+            attached_mode = true;
+            explicit_exit_check = true;
+            i = 1;
+        } else if first == "-h" || first == "--help" {
+            let _ = writeln!(stdout, "{CLI_USAGE}");
+            return Ok(());
+        }
+    }
+    let usage_exit: u8 = if explicit_exit_check { 2 } else { 3 };
+
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                let _ = writeln!(stdout, "{CLI_USAGE}");
+                return Ok(());
+            }
+            "--root" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(stderr, "register_agreement: --root requires a path");
+                    return Err(usage_exit);
+                };
+                root = Some(PathBuf::from(v));
+            }
+            "--gates" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(stderr, "register_agreement: --gates requires a path");
+                    return Err(usage_exit);
+                };
+                gates_path = Some(PathBuf::from(v));
+            }
+            "--subsystems" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(stderr, "register_agreement: --subsystems requires a path");
+                    return Err(usage_exit);
+                };
+                subsystems_path = Some(PathBuf::from(v));
+            }
+            "--resolved" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(stderr, "register_agreement: --resolved requires a path");
+                    return Err(usage_exit);
+                };
+                resolved_path = Some(PathBuf::from(v));
+            }
+            "--epic-listings" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(
+                        stderr,
+                        "register_agreement: --epic-listings requires a path"
+                    );
+                    return Err(usage_exit);
+                };
+                epic_path = Some(PathBuf::from(v));
+            }
+            "--exit" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    let _ = writeln!(
+                        stderr,
+                        "register_agreement: --exit requires a milestone M0..M8"
+                    );
+                    return Err(usage_exit);
+                };
+                if reviewed_exit.is_some() {
+                    let _ = writeln!(
+                        stderr,
+                        "register_agreement: milestone specified more than once (`{v}`)"
+                    );
+                    return Err(usage_exit);
+                }
+                match MilestoneId::parse(v) {
+                    Some(ms) => reviewed_exit = Some(ms),
+                    None => {
+                        let _ = writeln!(
+                            stderr,
+                            "register_agreement: unknown milestone `{v}` (expected M0..M8)"
+                        );
+                        return Err(usage_exit);
+                    }
+                }
+            }
+            "--check-raw-count" => check_raw_count = true,
+            "--json" => json_mode = true,
+            tok if !tok.starts_with('-') => {
+                if reviewed_exit.is_some() {
+                    let _ = writeln!(
+                        stderr,
+                        "register_agreement: unexpected positional argument `{tok}` (milestone already specified)"
+                    );
+                    return Err(usage_exit);
+                }
+                match MilestoneId::parse(tok) {
+                    Some(ms) => {
+                        reviewed_exit = Some(ms);
+                        attached_mode = true;
+                    }
+                    None => {
+                        let _ = writeln!(
+                            stderr,
+                            "register_agreement: unknown argument `{tok}` (expected milestone M0..M8)"
+                        );
+                        return Err(usage_exit);
+                    }
+                }
+            }
+            other => {
+                let _ = writeln!(stderr, "register_agreement: unknown argument `{other}`");
+                return Err(usage_exit);
+            }
+        }
+        i += 1;
+    }
+
+    if attached_mode && reviewed_exit.is_none() {
+        let _ = writeln!(
+            stderr,
+            "register_agreement exit-check: missing required milestone <M0..M8>\n{CLI_USAGE}"
+        );
+        return Err(2);
+    }
+
+    let repo_root = root.unwrap_or_else(workspace_root);
+    let gates_file = gates_path.unwrap_or_else(|| repo_root.join("registries/gates.toml"));
+    let sub_file = subsystems_path.unwrap_or_else(|| repo_root.join("registries/subsystems.toml"));
+    let res_file = resolved_path.unwrap_or_else(|| repo_root.join(RESOLVED_DISCREPANCIES_PATH));
+
+    let gates_bytes = match fs::read(&gates_file) {
+        Ok(b) => b,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "register_agreement: read {}: {err}",
+                gates_file.display()
+            );
+            return Err(3);
+        }
+    };
+    let register = match parse_register_bytes(&gates_bytes, &gates_file.display().to_string()) {
+        Ok(r) => r,
+        Err(errs) => {
+            let _ = writeln!(
+                stderr,
+                "register_agreement: parse {}: {errs:?}",
+                gates_file.display()
+            );
+            return Err(3);
+        }
+    };
+    let sub_bytes = match fs::read(&sub_file) {
+        Ok(b) => b,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "register_agreement: read {}: {err}",
+                sub_file.display()
+            );
+            return Err(3);
+        }
+    };
+    let subsystems = match SubsystemsRegistry::from_bytes(&sub_bytes) {
+        Ok(s) => s,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "register_agreement: load {}: {err}",
+                sub_file.display()
+            );
+            return Err(3);
+        }
+    };
+    let resolved = match ResolvedRegistry::load(&res_file) {
+        Ok(r) => r,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "register_agreement: load {}: {err}",
+                res_file.display()
+            );
+            return Err(3);
+        }
+    };
+    let collected = match collect_crate_gate_decls(&repo_root) {
+        Ok(c) => c,
+        Err(err) => {
+            let _ = writeln!(stderr, "register_agreement: collect decls: {err}");
+            return Err(3);
+        }
+    };
+
+    let epic_listings = match epic_path {
+        Some(path) => match fs::read_to_string(&path).and_then(|txt| {
+            parse_exit_listings(&txt).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        }) {
+            Ok(map) => Some(map),
+            Err(err) => {
+                let _ = writeln!(
+                    stderr,
+                    "register_agreement: load epic listings {}: {err}",
+                    path.display()
+                );
+                return Err(3);
+            }
+        },
+        None => {
+            let default_epic =
+                repo_root.join("crates/frob-conformance/tests/fixtures/register/exit_listings.txt");
+            if default_epic.is_file() {
+                match fs::read_to_string(&default_epic).and_then(|txt| {
+                    parse_exit_listings(&txt)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+                }) {
+                    Ok(map) => Some(map),
+                    Err(err) => {
+                        let _ = writeln!(
+                            stderr,
+                            "register_agreement: load {}: {err}",
+                            default_epic.display()
+                        );
+                        return Err(3);
+                    }
+                }
+            } else {
+                None
+            }
+        }
+    };
+
+    let raw_gate_blocks = if check_raw_count {
+        match count_raw_gate_blocks(&repo_root) {
+            Ok(n) => Some(n),
+            Err(err) => {
+                let _ = writeln!(stderr, "register_agreement: count raw blocks: {err}");
+                return Err(3);
+            }
+        }
+    } else {
+        None
+    };
+
+    if !attached_mode
+        && let Some(raw_count) = raw_gate_blocks
+        && collected.parse_findings.is_empty()
+        && raw_count != collected.decls.len()
+    {
+        let _ = writeln!(
+            stderr,
+            "register_agreement: declarations_read ({}) != raw [[gate]] count ({raw_count})",
+            collected.decls.len()
+        );
+        return Err(2);
+    }
+
+    let options = AgreementOptions {
+        reviewed_exit,
+        epic_listings,
+    };
+    let mut report = check_agreement(&register, &subsystems, &resolved, &collected, &options);
+
+    if attached_mode {
+        if let Some(raw_count) = raw_gate_blocks
+            && collected.parse_findings.is_empty()
+            && raw_count != report.declarations_read
+        {
+            report.record_raw_gate_count_mismatch(raw_count);
+        }
+        let Some(milestone) = reviewed_exit else {
+            let _ = writeln!(
+                stderr,
+                "register_agreement exit-check: missing required milestone <M0..M8>\n{CLI_USAGE}"
+            );
+            return Err(2);
+        };
+        let exit_check = report.to_exit_check(milestone, raw_gate_blocks);
+        if json_mode {
+            match exit_check.to_canonical_json() {
+                Ok(bytes) => {
+                    if writeln!(stdout, "{}", bytes.as_str()).is_err() {
+                        return Err(3);
+                    }
+                }
+                Err(err) => {
+                    let _ = writeln!(stderr, "register_agreement: canonical json error: {err}");
+                    return Err(3);
+                }
+            }
+        } else if write!(stdout, "{}", exit_check.section).is_err() {
+            return Err(3);
+        }
+        // Attached-check contract (N40-05 §5a): exit 0 whenever the check ran.
+        return Ok(());
+    }
+
+    if json_mode {
+        match report.to_canonical_json() {
+            Ok(bytes) => {
+                if writeln!(stdout, "{}", bytes.as_str()).is_err() {
+                    return Err(3);
+                }
+            }
+            Err(err) => {
+                let _ = writeln!(stderr, "register_agreement: canonical json error: {err}");
+                return Err(3);
+            }
+        }
+    } else if writeln!(stdout, "{}", report.render_human()).is_err() {
+        return Err(3);
+    }
+
+    if report.ok() { Ok(()) } else { Err(2) }
 }
 
 // ---------------------------------------------------------------------------

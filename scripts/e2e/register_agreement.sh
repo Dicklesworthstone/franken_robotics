@@ -167,28 +167,35 @@ e2e_step "clean_tree_agreement" "Run register_agreement on the live clean tree a
 
 RUN_ROOT="${E2E_REPO_ROOT}"
 EXTRA_ARGS=()
+ACTIVE_PLANT=""
 if e2e_plant "wrong-claim"; then
+  ACTIVE_PLANT="wrong-claim"
   RUN_ROOT="$(_make_scratch_root "active_rc28")"
   _plant_rc28_wrong_claim "${RUN_ROOT}"
 elif e2e_plant "wrong-milestone"; then
+  ACTIVE_PLANT="wrong-milestone"
   RUN_ROOT="$(_make_scratch_root "active_rc29")"
   _plant_rc29_wrong_milestone "${RUN_ROOT}"
 elif e2e_plant "changed-trigger"; then
+  ACTIVE_PLANT="changed-trigger"
   RUN_ROOT="$(_make_scratch_root "active_rc30")"
   _plant_rc30_changed_trigger "${RUN_ROOT}"
 elif e2e_plant "missing-owner"; then
+  ACTIVE_PLANT="missing-owner"
   RUN_ROOT="$(_make_scratch_root "active_rc31")"
   _plant_rc31_missing_owner "${RUN_ROOT}"
   EXTRA_ARGS=(--exit M1)
 elif e2e_plant "diagnostic-as-trigger"; then
+  ACTIVE_PLANT="diagnostic-as-trigger"
   RUN_ROOT="$(_make_scratch_root "active_rc32")"
   _plant_rc32_diag_as_trigger "${RUN_ROOT}"
 fi
+PLANT_SUFFIX="${ACTIVE_PLANT:+_${ACTIVE_PLANT}}"
 
 e2e_cmd --name "live_register_agreement" --expect-exit "0,2" -- \
   "${LINT_BIN}" --root "${RUN_ROOT}" --check-raw-count --json ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
-e2e_assert_eq "live_register_agreement_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
-e2e_assert_json "live_agreement_ok" "/ok" "true" --gate "GATE-GAUNT-10"
+e2e_assert_eq "live_register_agreement_exit${PLANT_SUFFIX}" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
+e2e_assert_json "live_agreement_ok${PLANT_SUFFIX}" "/ok" "true" --gate "GATE-GAUNT-10"
 e2e_assert_json "live_resolved_total" "/resolved_count" "25" --gate "GATE-GAUNT-10"
 e2e_assert_json "live_resolved_kill_two_chapters" "/resolved_groups/kill-two-chapters" "6" --gate "GATE-GAUNT-10"
 e2e_assert_json "live_resolved_admission_twice" "/resolved_groups/admission-twice" "4" --gate "GATE-GAUNT-10"
@@ -223,7 +230,7 @@ print(total)
 PY
 )"
 
-e2e_assert_eq "declarations_read_matches_raw_blocks" "${DECLS_READ}" "${RAW_GATE_COUNT}" --gate "GATE-GAUNT-10"
+e2e_assert_eq "declarations_read_matches_raw_blocks${PLANT_SUFFIX}" "${DECLS_READ}" "${RAW_GATE_COUNT}" --gate "GATE-GAUNT-10"
 e2e_metric "rows_compared" "${ROWS_COMPARED}" "rows" ">=" "1" --gate "GATE-GAUNT-10"
 e2e_metric "declarations_read" "${DECLS_READ}" "blocks" "==" "${RAW_GATE_COUNT}" --gate "GATE-GAUNT-10"
 e2e_metric "pending_rows" "${PENDING_COUNT}" "rows" --observe
@@ -282,3 +289,90 @@ _check_plant "plant_rc31_missing_owner" "RC-31" "${WS_RC31}" "GATE-TETHER-02" "r
 WS_RC32="$(_make_scratch_root "neg_rc32")"
 _plant_rc32_diag_as_trigger "${WS_RC32}"
 _check_plant "plant_rc32_diagnostic_as_trigger" "RC-32" "${WS_RC32}" "KILL-DR" "consumer-diagnostic-as-trigger"
+
+# ---------------------------------------------------------------------------
+# Step 4: N40-05 §5a attached exit-review check (`scripts/exit/register-agreement.sh M1 --root DIR --json`)
+# ---------------------------------------------------------------------------
+e2e_step "attached_exit_check" "Verify scripts/exit/register-agreement.sh obeys the N40-05 §5a runner contract"
+
+EXIT_CHECK_SCRIPT="${E2E_REPO_ROOT}/scripts/exit/register-agreement.sh"
+e2e_assert_file "exit_register_agreement_script_exists" "${EXIT_CHECK_SCRIPT}" --gate "GATE-GAUNT-10"
+
+# 4a. Clean agreeing M1 scratch root -> exit 0, check/milestone/section/blocks/warnings valid, blocks=[].
+WS_EXIT_CLEAN="$(_make_scratch_root "exit_clean_m1")"
+_plant_rc31_missing_owner "${WS_EXIT_CLEAN}"
+_write_synthetic_crate "${WS_EXIT_CLEAN}" "frob-verbs" '[[gate]]
+id = "GATE-TETHER-02"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = []'
+
+e2e_cmd --name "exit_check_clean_m1" -- \
+  env "FROB_REGISTER_AGREEMENT_BIN=${LINT_BIN}" \
+  "${EXIT_CHECK_SCRIPT}" M1 --root "${WS_EXIT_CLEAN}" --json
+e2e_assert_eq "exit_check_clean_m1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
+e2e_assert_json "exit_check_clean_check_id" "/check" "register-agreement" --gate "GATE-GAUNT-10"
+e2e_assert_json "exit_check_clean_milestone" "/milestone" "M1" --gate "GATE-GAUNT-10"
+e2e_assert_json "exit_check_clean_blocked" "/blocked" "false" --gate "GATE-GAUNT-10"
+e2e_assert_json "exit_check_clean_resolved" "/counts/resolved" "25" --gate "GATE-GAUNT-10"
+
+EXIT_CLEAN_OK="$(python3 - "${E2E_LAST_STDOUT}" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    doc = json.load(fh)
+ok = (
+    doc.get("check") == "register-agreement"
+    and doc.get("milestone") == "M1"
+    and isinstance(doc.get("section"), str)
+    and "## Register Agreement (M1)" in doc["section"]
+    and doc.get("blocks") == []
+    and doc.get("warnings") == []
+)
+print("1" if ok else "0")
+PY
+)"
+e2e_assert_eq "exit_check_clean_schema" "${EXIT_CLEAN_OK}" "1" --gate "GATE-GAUNT-10"
+
+# 4b. Planted RC-31 (missing owner at M1) -> MUST exit 0 (check ran) and report block in blocks[].
+e2e_cmd --name "exit_check_rc31_m1" -- \
+  env "FROB_REGISTER_AGREEMENT_BIN=${LINT_BIN}" \
+  "${EXIT_CHECK_SCRIPT}" M1 --root "${WS_RC31}" --json
+e2e_assert_eq "exit_check_rc31_m1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10" --cx "RC-31"
+e2e_assert_json "exit_check_rc31_blocked" "/blocked" "true" --gate "GATE-GAUNT-10" --cx "RC-31"
+
+EXIT_RC31_OK="$(python3 - "${E2E_LAST_STDOUT}" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    doc = json.load(fh)
+blocks = doc.get("blocks", [])
+ok = (
+    doc.get("check") == "register-agreement"
+    and doc.get("milestone") == "M1"
+    and isinstance(doc.get("section"), str)
+    and any(b.get("id") == "GATE-TETHER-02" and b.get("reason") == "row-without-owner" for b in blocks)
+    and isinstance(doc.get("warnings"), list)
+)
+print("1" if ok else "0")
+PY
+)"
+e2e_assert_eq "exit_check_rc31_blocks" "${EXIT_RC31_OK}" "1" --gate "GATE-GAUNT-10" --cx "RC-31"
+
+# 4c. Live repository root via `M1 --root <repo> --json` -> exit 0 with valid N40-05 §5a payload.
+e2e_cmd --name "exit_check_live_m1" -- \
+  env "FROB_REGISTER_AGREEMENT_BIN=${LINT_BIN}" \
+  "${EXIT_CHECK_SCRIPT}" M1 --root "${E2E_REPO_ROOT}" --json
+e2e_assert_eq "exit_check_live_m1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
+e2e_assert_json "exit_check_live_check_id" "/check" "register-agreement" --gate "GATE-GAUNT-10"
+e2e_assert_json "exit_check_live_milestone" "/milestone" "M1" --gate "GATE-GAUNT-10"
+e2e_assert_json "exit_check_live_resolved" "/counts/resolved" "25" --gate "GATE-GAUNT-10"
+
+# 4d. Invalid milestone (`M9`) -> non-zero exit (check could not run).
+e2e_cmd --name "exit_check_invalid_milestone" --expect-exit "1,2,3" -- \
+  env "FROB_REGISTER_AGREEMENT_BIN=${LINT_BIN}" \
+  "${EXIT_CHECK_SCRIPT}" M9 --root "${WS_EXIT_CLEAN}" --json
+EXIT_BAD_MS_NONZERO="0"
+if [ "${E2E_LAST_EXIT}" != "0" ]; then
+  EXIT_BAD_MS_NONZERO="1"
+fi
+e2e_assert_eq "exit_check_invalid_milestone_nonzero" "${EXIT_BAD_MS_NONZERO}" "1" --gate "GATE-GAUNT-10"

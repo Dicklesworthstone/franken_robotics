@@ -24,14 +24,15 @@ use frob_conformance::reasons::workspace_root;
 use frob_conformance::register::milestones::MilestoneId;
 use frob_conformance::register::validate::{Register, parse_register_bytes};
 use frob_conformance::register_agreement::{
-    AgreementOptions, CollectedDecls, CrateGateDecl, EXPECTED_GROUP_COUNTS,
+    ATTACHED_CHECK_ID, AgreementOptions, CollectedDecls, CrateGateDecl, EXPECTED_GROUP_COUNTS,
     EXPECTED_RESOLVED_TOTAL, REASON_CONSUMER_DIAGNOSTIC_AS_TRIGGER, REASON_CONSUMER_DIVERGES,
     REASON_DUPLICATE_OWNER, REASON_EPIC_NOT_IN_REGISTER, REASON_OWNER_CLAIM_METHOD,
-    REASON_OWNER_MILESTONE_DIFFERS, REASON_OWNER_TRIGGER_DIFFERS, REASON_ROW_WITHOUT_OWNER,
-    RESOLVED_DISCREPANCIES_PATH, ResolvedGroup, ResolvedRegistry, check_agreement,
-    collect_crate_gate_decls, count_raw_gate_blocks, parse_exit_listings,
+    REASON_OWNER_MILESTONE_DIFFERS, REASON_OWNER_TRIGGER_DIFFERS, REASON_RAW_GATE_COUNT_MISMATCH,
+    REASON_ROW_WITHOUT_OWNER, RESOLVED_DISCREPANCIES_PATH, ResolvedGroup, ResolvedRegistry,
+    check_agreement, collect_crate_gate_decls, count_raw_gate_blocks, parse_exit_listings, run_cli,
 };
 use frob_core::contract::{GateDecl, read_gate_decls_str};
+use frob_core::json::{Limits, admit};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -1210,5 +1211,543 @@ threshold_numbers = ["0.5", "200"]
             .any(|f| f.reason == REASON_CONSUMER_DIVERGES && f.field == "threshold_numbers"),
         "divergent consumer threshold_numbers must fail consumer-diverges, got {:?}",
         rep_num.findings
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 11. attached_exit_check_contract_and_cli_modes (N40-05 §5a M1 runner step 5)
+// ---------------------------------------------------------------------------
+
+fn copy_common_registries(dst: &Path) {
+    let root = workspace_root();
+    write_file(
+        &dst.join("registries/subsystems.toml"),
+        &fs::read_to_string(root.join("registries/subsystems.toml"))
+            .expect("read registries/subsystems.toml"),
+    );
+    write_file(
+        &dst.join(RESOLVED_DISCREPANCIES_PATH),
+        &fs::read_to_string(root.join(RESOLVED_DISCREPANCIES_PATH))
+            .expect("read resolved_discrepancies.toml"),
+    );
+}
+
+fn write_mini_m1_and_m5_register(dst: &Path) {
+    write_file(
+        &dst.join("registries/gates.toml"),
+        r#"schema = "frob.gates/1"
+
+[[gate]]
+id = "GATE-TETHER-02"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-TETHER-02"
+section = "32.21"
+threshold = "CLI and MCP surfaces are generated from the registry."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+
+[[gate]]
+id = "GATE-FOUNDRY-01"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-FOUNDRY-01"
+section = "31.19"
+threshold = "Stress field agrees with beam closed form."
+milestone = "M5"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M5"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+"#,
+    );
+    write_file(
+        &dst.join("crates/frob-conformance/tests/fixtures/register/exit_listings.txt"),
+        "[M1]\nGATE-TETHER-02\n\n[M5]\nGATE-FOUNDRY-01\n",
+    );
+}
+
+fn write_synthetic_crate_on_disk(dst: &Path, crate_name: &str, gate_blocks: &str) {
+    write_file(
+        &dst.join(format!("crates/{crate_name}/Cargo.toml")),
+        &format!("[package]\nname = \"{crate_name}\"\nversion = \"0.0.1\"\nedition = \"2024\"\n"),
+    );
+    write_file(
+        &dst.join(format!("crates/{crate_name}/contract.toml")),
+        &format!(
+            "[crate]\nname = \"{crate_name}\"\nlayer = 4\nrank = 1\nplane = \"compute\"\n\
+             determinism = \"D0\"\nevidence = \"Tested\"\ngates = []\nrefusals = []\n\n\
+             [budgets]\nwall_ms = 50\nmemory_mib = 64\n\n\
+             [safe_mode]\non_budget = \"reference-path\"\non_calibration = \"reference-path\"\n\n\
+             {gate_blocks}\n"
+        ),
+    );
+}
+
+fn run_cli_capture(args: &[&str]) -> (Result<(), u8>, String, String) {
+    let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let res = run_cli(&owned, &mut out, &mut err);
+    (
+        res,
+        String::from_utf8(out).expect("utf8 stdout"),
+        String::from_utf8(err).expect("utf8 stderr"),
+    )
+}
+
+#[test]
+fn attached_exit_check_contract_and_cli_modes() {
+    // 1. Clean agreeing M1 scratch workspace (with one future M5 row pending).
+    let clean_ws = make_scratch_dir("attached-clean-m1");
+    copy_common_registries(&clean_ws);
+    write_mini_m1_and_m5_register(&clean_ws);
+    write_synthetic_crate_on_disk(
+        &clean_ws,
+        "frob-verbs",
+        r#"[[gate]]
+id = "GATE-TETHER-02"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M1: whole"]
+threshold_numbers = []"#,
+    );
+    let clean_root = clean_ws.display().to_string();
+
+    // (a) Positional `M1 --root DIR --json` (N40-05 §5a runner interface).
+    let (res_pos, stdout_pos, stderr_pos) =
+        run_cli_capture(&["M1", "--root", &clean_root, "--json"]);
+    assert_eq!(res_pos, Ok(()), "positional M1 failed: {stderr_pos}");
+    assert!(stderr_pos.is_empty(), "unexpected stderr: {stderr_pos}");
+    let doc_pos = admit(stdout_pos.trim().as_bytes(), &Limits::default())
+        .expect("positional attached-check output must be valid JSON");
+    let obj_pos = doc_pos.root();
+    assert_eq!(
+        obj_pos.get("check").and_then(|v| v.as_str()),
+        Some(ATTACHED_CHECK_ID)
+    );
+    assert_eq!(
+        obj_pos.get("milestone").and_then(|v| v.as_str()),
+        Some("M1")
+    );
+    assert_eq!(
+        obj_pos.get("blocked").and_then(|v| v.as_bool()),
+        Some(false)
+    );
+    assert_eq!(
+        obj_pos
+            .get("blocks")
+            .and_then(|v| v.as_array())
+            .map(<[_]>::len),
+        Some(0)
+    );
+    assert_eq!(
+        obj_pos
+            .get("warnings")
+            .and_then(|v| v.as_array())
+            .map(<[_]>::len),
+        Some(0)
+    );
+    let section = obj_pos
+        .get("section")
+        .and_then(|v| v.as_str())
+        .expect("section string");
+    assert!(section.contains("## Register Agreement (M1)"));
+    assert!(section.contains("Verdict: `clear`"));
+    assert!(section.contains("pending: frob-foundry (GATE-FOUNDRY-01"));
+    assert!(section.contains("Recorded resolved discrepancies (25)"));
+
+    // (b) Explicit `exit-check --check-raw-count M1 --root DIR --json` (wrapper interface)
+    //     and D0 determinism check.
+    let (res_sub1, stdout_sub1, stderr_sub1) = run_cli_capture(&[
+        "exit-check",
+        "--check-raw-count",
+        "M1",
+        "--root",
+        &clean_root,
+        "--json",
+    ]);
+    let (res_sub2, stdout_sub2, _) = run_cli_capture(&[
+        "exit-check",
+        "--check-raw-count",
+        "M1",
+        "--root",
+        &clean_root,
+        "--json",
+    ]);
+    assert_eq!(res_sub1, Ok(()), "exit-check failed: {stderr_sub1}");
+    assert_eq!(res_sub2, Ok(()));
+    assert_eq!(
+        stdout_sub1, stdout_sub2,
+        "attached-check JSON must be D0 deterministic"
+    );
+    let doc_sub = admit(stdout_sub1.trim().as_bytes(), &Limits::default())
+        .expect("exit-check output must be valid JSON");
+    let counts = doc_sub.root().get("counts").expect("counts object");
+    assert_eq!(
+        counts
+            .get("declarations_read")
+            .and_then(|v| v.as_int53().ok()),
+        Some(1)
+    );
+    assert_eq!(
+        counts
+            .get("raw_gate_blocks")
+            .and_then(|v| v.as_int53().ok()),
+        Some(1)
+    );
+    assert_eq!(
+        counts.get("resolved").and_then(|v| v.as_int53().ok()),
+        Some(25)
+    );
+    assert_eq!(
+        counts.get("pending").and_then(|v| v.as_int53().ok()),
+        Some(1)
+    );
+    assert_eq!(
+        counts.get("findings").and_then(|v| v.as_int53().ok()),
+        Some(0)
+    );
+
+    // (c) Non-JSON attached-check output prints Markdown section and exits 0.
+    let (res_md, stdout_md, stderr_md) =
+        run_cli_capture(&["exit-check", "M1", "--root", &clean_root]);
+    assert_eq!(res_md, Ok(()), "markdown mode failed: {stderr_md}");
+    assert!(stdout_md.starts_with("## Register Agreement (M1)"));
+
+    // (d) Standalone lint interface preserved (`--exit M1 --json` emits findings/ok schema).
+    let (res_sa, stdout_sa, stderr_sa) = run_cli_capture(&[
+        "--root",
+        &clean_root,
+        "--exit",
+        "M1",
+        "--check-raw-count",
+        "--json",
+    ]);
+    assert_eq!(res_sa, Ok(()), "standalone clean failed: {stderr_sa}");
+    let doc_sa = admit(stdout_sa.trim().as_bytes(), &Limits::default())
+        .expect("standalone json must be valid");
+    let obj_sa = doc_sa.root();
+    assert_eq!(
+        obj_sa.get("schema").and_then(|v| v.as_str()),
+        Some("frob.register.agreement/1")
+    );
+    assert_eq!(obj_sa.get("ok").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(
+        obj_sa
+            .get("findings")
+            .and_then(|v| v.as_array())
+            .map(<[_]>::len),
+        Some(0)
+    );
+
+    // 2. Planted RC-31 (missing owner at M1):
+    //    - Attached-check exits 0 (check ran!) with `blocks` containing GATE-TETHER-02 / row-without-owner.
+    //    - Standalone lint exits 2 with `ok: false`.
+    let rc31_ws = make_scratch_dir("attached-rc31-m1");
+    copy_common_registries(&rc31_ws);
+    write_mini_m1_and_m5_register(&rc31_ws);
+    write_synthetic_crate_on_disk(&rc31_ws, "frob-verbs", "");
+    let rc31_root = rc31_ws.display().to_string();
+
+    let (res_rc31_att, stdout_rc31_att, stderr_rc31_att) = run_cli_capture(&[
+        "exit-check",
+        "--check-raw-count",
+        "M1",
+        "--root",
+        &rc31_root,
+        "--json",
+    ]);
+    assert_eq!(
+        res_rc31_att,
+        Ok(()),
+        "N40-05 §5a attached check must exit 0 even when blocks are present; stderr={stderr_rc31_att}"
+    );
+    let doc_rc31 = admit(stdout_rc31_att.trim().as_bytes(), &Limits::default())
+        .expect("RC-31 attached JSON valid");
+    let obj_rc31 = doc_rc31.root();
+    assert_eq!(
+        obj_rc31.get("check").and_then(|v| v.as_str()),
+        Some(ATTACHED_CHECK_ID)
+    );
+    assert_eq!(
+        obj_rc31.get("milestone").and_then(|v| v.as_str()),
+        Some("M1")
+    );
+    assert_eq!(
+        obj_rc31.get("blocked").and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    let blocks_rc31 = obj_rc31
+        .get("blocks")
+        .and_then(|v| v.as_array())
+        .expect("blocks array");
+    assert_eq!(blocks_rc31.len(), 1);
+    let b0 = &blocks_rc31[0];
+    assert_eq!(
+        b0.get("id").and_then(|v| v.as_str()),
+        Some("GATE-TETHER-02")
+    );
+    assert_eq!(
+        b0.get("reason").and_then(|v| v.as_str()),
+        Some(REASON_ROW_WITHOUT_OWNER)
+    );
+    assert!(
+        b0.get("detail")
+            .and_then(|v| v.as_str())
+            .is_some_and(|d| d.contains("frob-verbs"))
+    );
+
+    let (res_rc31_sa, stdout_rc31_sa, _) =
+        run_cli_capture(&["--root", &rc31_root, "--exit", "M1", "--json"]);
+    assert_eq!(
+        res_rc31_sa,
+        Err(2),
+        "standalone lint must still exit 2 on RC-31"
+    );
+    assert!(stdout_rc31_sa.contains("\"ok\":false"));
+    assert!(stdout_rc31_sa.contains(REASON_ROW_WITHOUT_OWNER));
+
+    // 3. Planted RC-28 (wrong claim = "method") in attached-check mode exits 0 with block.
+    let rc28_ws = make_scratch_dir("attached-rc28-m1");
+    copy_common_registries(&rc28_ws);
+    write_mini_m1_and_m5_register(&rc28_ws);
+    write_synthetic_crate_on_disk(
+        &rc28_ws,
+        "frob-verbs",
+        r#"[[gate]]
+id = "GATE-TETHER-02"
+role = "owner"
+claim = "method"
+milestone_parts = ["M1: whole"]
+threshold_numbers = []"#,
+    );
+    let rc28_root = rc28_ws.display().to_string();
+    let (res_rc28, stdout_rc28, _) =
+        run_cli_capture(&["M1", "--root", &rc28_root, "--check-raw-count", "--json"]);
+    assert_eq!(res_rc28, Ok(()), "attached RC-28 must exit 0");
+    let doc_rc28 = admit(stdout_rc28.trim().as_bytes(), &Limits::default()).expect("RC-28 JSON");
+    let blocks_rc28 = doc_rc28
+        .root()
+        .get("blocks")
+        .and_then(|v| v.as_array())
+        .expect("RC-28 blocks");
+    assert!(
+        blocks_rc28.iter().any(|bo| {
+            bo.get("id").and_then(|v| v.as_str()) == Some("GATE-TETHER-02")
+                && bo.get("reason").and_then(|v| v.as_str()) == Some(REASON_OWNER_CLAIM_METHOD)
+        }),
+        "expected RC-28 owner-claim-method block, got {stdout_rc28}"
+    );
+
+    // 3b. Planted RC-29 (wrong milestone GATE-HAB-11 at M3), RC-30 (changed trigger on
+    //     KILL-SPECIALIZE), and RC-32 (KILL-DR diagnostic-as-trigger) in attached-check mode
+    //     all exit 0 and surface exact `{id, reason}` blocks.
+    let rc_multi_ws = make_scratch_dir("attached-rc29-30-32-m1");
+    copy_common_registries(&rc_multi_ws);
+    write_file(
+        &rc_multi_ws.join("registries/gates.toml"),
+        &fs::read_to_string(workspace_root().join("registries/gates.toml"))
+            .expect("read registries/gates.toml"),
+    );
+    write_synthetic_crate_on_disk(
+        &rc_multi_ws,
+        "frob-scene",
+        r#"[[gate]]
+id = "GATE-HAB-11"
+role = "owner"
+claim = "known-answer"
+milestone_parts = ["M3: whole"]
+threshold_numbers = []"#,
+    );
+    write_synthetic_crate_on_disk(
+        &rc_multi_ws,
+        "frob-kernels",
+        r#"[[gate]]
+id = "KILL-SPECIALIZE"
+role = "owner"
+trigger = "The specialized kernel below 1.9 on the whole step in the pilot, or a compile above 90 s"
+fallback = "Generic kernels only"
+decided = "M4"
+mode = "pilot-before-funding"
+reads = ["GATE-SPARK-14"]"#,
+    );
+    write_synthetic_crate_on_disk(
+        &rc_multi_ws,
+        "frob-dyn",
+        r#"[[gate]]
+id = "KILL-DR"
+role = "consumer"
+trigger = "rho below 0.7 on 200 battery addresses, or effective sample size below 30% of the audited count in more than a tenth of promotions""#,
+    );
+    let rc_multi_root = rc_multi_ws.display().to_string();
+    let (res_multi, stdout_multi, stderr_multi) = run_cli_capture(&[
+        "exit-check",
+        "--check-raw-count",
+        "M1",
+        "--root",
+        &rc_multi_root,
+        "--json",
+    ]);
+    assert_eq!(
+        res_multi,
+        Ok(()),
+        "attached RC-29/30/32 must exit 0: {stderr_multi}"
+    );
+    let doc_multi = admit(stdout_multi.trim().as_bytes(), &Limits::default()).expect("multi JSON");
+    let blocks_multi = doc_multi
+        .root()
+        .get("blocks")
+        .and_then(|v| v.as_array())
+        .expect("multi blocks");
+    for (gate_id, reason) in [
+        ("GATE-HAB-11", REASON_OWNER_MILESTONE_DIFFERS),
+        ("KILL-SPECIALIZE", REASON_OWNER_TRIGGER_DIFFERS),
+        ("KILL-DR", REASON_CONSUMER_DIAGNOSTIC_AS_TRIGGER),
+    ] {
+        assert!(
+            blocks_multi.iter().any(|bo| {
+                bo.get("id").and_then(|v| v.as_str()) == Some(gate_id)
+                    && bo.get("reason").and_then(|v| v.as_str()) == Some(reason)
+            }),
+            "expected ({gate_id}, {reason}) in attached blocks, got {stdout_multi}"
+        );
+    }
+
+    // 4. Raw gate-count mismatch in attached-check mode emits a structured block.
+    let mut rep_mismatch = check_agreement(
+        &mini_register(
+            r#"[[gate]]
+id = "GATE-TETHER-02"
+kind = "convergence"
+claim = "known-answer"
+claim_id = "GATE-TETHER-02"
+section = "32.21"
+threshold = "CLI and MCP surfaces are generated from the registry."
+milestone = "M1"
+tier = ["unassigned"]
+controls = []
+
+[[gate.part]]
+milestone = "M1"
+status = "not-run"
+measured = ""
+evidence = []
+recorded = { date = "", session = "", implemented_by = "" }
+"#,
+        ),
+        &load_live_subsystems(),
+        &load_live_resolved(),
+        &CollectedDecls {
+            decls: vec![parse_single_decl(
+                "frob-verbs",
+                "[[gate]]\nid = \"GATE-TETHER-02\"\nrole = \"owner\"\nclaim = \"known-answer\"\nmilestone_parts = [\"M1: whole\"]\nthreshold_numbers = []\n",
+            )],
+            existing_crates: ["frob-verbs".to_owned()].into_iter().collect(),
+            parse_findings: Vec::new(),
+            contract_files_scanned: 1,
+        },
+        &AgreementOptions {
+            reviewed_exit: Some(MilestoneId::M1),
+            epic_listings: None,
+        },
+    );
+    assert!(rep_mismatch.ok());
+    rep_mismatch.record_raw_gate_count_mismatch(2);
+    let ec_mismatch = rep_mismatch.to_exit_check(MilestoneId::M1, Some(2));
+    assert!(ec_mismatch.is_blocked());
+    assert!(
+        ec_mismatch
+            .blocks
+            .iter()
+            .any(|b| b.reason == REASON_RAW_GATE_COUNT_MISMATCH)
+    );
+
+    // 5. Could-not-run invocations MUST exit non-zero (missing/invalid/duplicate milestone, missing root).
+    let (res_missing_ms, _, _) = run_cli_capture(&["exit-check", "--root", &clean_root, "--json"]);
+    assert!(
+        res_missing_ms.is_err(),
+        "missing milestone in exit-check must fail"
+    );
+
+    let (res_bad_ms, _, _) =
+        run_cli_capture(&["exit-check", "M9", "--root", &clean_root, "--json"]);
+    assert!(res_bad_ms.is_err(), "invalid milestone M9 must fail");
+
+    let (res_bad_pos, _, _) = run_cli_capture(&["M9", "--root", &clean_root, "--json"]);
+    assert!(res_bad_pos.is_err(), "invalid positional M9 must fail");
+
+    let (res_dup_ms, _, _) =
+        run_cli_capture(&["M1", "--exit", "M2", "--root", &clean_root, "--json"]);
+    assert!(res_dup_ms.is_err(), "conflicting milestone flags must fail");
+
+    let (res_no_root, _, _) = run_cli_capture(&[
+        "exit-check",
+        "M1",
+        "--root",
+        "/nonexistent/frob-n40-09-missing-root",
+        "--json",
+    ]);
+    assert_eq!(res_no_root, Err(3), "missing root must exit 3");
+
+    // 6. Live repository attached-check run (`M1 --root <workspace> --json`) completes in < 5 s
+    //    and satisfies the N40-05 §5a JSON schema.
+    let live_root = workspace_root().display().to_string();
+    let t0 = Instant::now();
+    let (res_live, stdout_live, stderr_live) = run_cli_capture(&[
+        "exit-check",
+        "--check-raw-count",
+        "M1",
+        "--root",
+        &live_root,
+        "--json",
+    ]);
+    let elapsed = t0.elapsed();
+    assert_eq!(
+        res_live,
+        Ok(()),
+        "live attached-check failed: {stderr_live}"
+    );
+    assert!(
+        elapsed.as_secs_f64() < 5.0,
+        "attached-check must run in < 5 s, took {:.3} s",
+        elapsed.as_secs_f64()
+    );
+    let doc_live = admit(stdout_live.trim().as_bytes(), &Limits::default())
+        .expect("live attached-check JSON valid");
+    let obj_live = doc_live.root();
+    assert_eq!(
+        obj_live.get("check").and_then(|v| v.as_str()),
+        Some(ATTACHED_CHECK_ID)
+    );
+    assert_eq!(
+        obj_live.get("milestone").and_then(|v| v.as_str()),
+        Some("M1")
+    );
+    let live_counts = obj_live.get("counts").expect("live counts");
+    assert_eq!(
+        live_counts
+            .get("declarations_read")
+            .and_then(|v| v.as_int53().ok()),
+        live_counts
+            .get("raw_gate_blocks")
+            .and_then(|v| v.as_int53().ok())
+    );
+    assert_eq!(
+        live_counts.get("resolved").and_then(|v| v.as_int53().ok()),
+        Some(25)
     );
 }

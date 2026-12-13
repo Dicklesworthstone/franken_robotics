@@ -3,12 +3,23 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import shipped from "../../web/src/kitchen/shift_factors.json";
-import { checkInputs, currentInputs, type ShiftJob } from "./shift_inputs";
+import { parseFactorFile, parsePins, resolveFactors } from "../../web/src/kitchen/shift_factors";
+import { checkInputs, currentInputs, shiftPaths, type ShiftJob } from "./shift_inputs";
 
 const scratch = () => mkdtempSync(join(process.env.BIG_SCRATCH ?? process.env.TMPDIR ?? "/tmp", "frob-screen-"));
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const screen = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dir, "shift_screen.ts"), ...args],
   { encoding: "utf8", timeout: 60_000 });
+const brackets = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dir, "shift_brackets.ts"), ...args],
+  { encoding: "utf8", timeout: 60_000 });
+
+test("workers and analysis use the same local receipt names", () => {
+  expect(shiftPaths("runs", "curve-labour1.5-human")).toEqual({
+    meta: join("runs", "curve-labour1.5-human.meta.json"), log: join("runs", "curve-labour1.5-human.jsonl"),
+    err: join("runs", "curve-labour1.5-human.stderr.log"),
+  });
+  for (const name of ["", "../other", "subdir/shift"]) expect(() => shiftPaths("runs", name)).toThrow("bad job name");
+});
 
 test("partial factor files produce runnable world and planar jobs without pins for absent factors", () => {
   const dir = scratch(), path = join(dir, "labour.json");
@@ -92,6 +103,60 @@ test("resume checks the plan, including a factor file edited at the same path, b
   expect(() => checkInputs({ name: job.name, args: job.args }, legacy)).not.toThrow();
 }, 660_000);
 
+test("a historical batch can be analyzed together but never mixed with a different runner or commit", () => {
+  const dir = scratch(), out = join(dir, "jobs.json");
+  expect(screen("pairs", "--kind", "sign", "--n", "1", "--out", out).status).toBe(0);
+  const jobs: ShiftJob[] = read(out);
+  const old = { commit: "1".repeat(40), runnerBlob: "2".repeat(40) };
+  const record = (job: ShiftJob, source = old) => {
+    writeFileSync(join(dir, job.name + ".meta.json"), JSON.stringify({ ...job, run: job.name, ...source, exit: 124, wallS: 60 }));
+    writeFileSync(join(dir, job.name + ".jsonl"), '{"t":0.5,"temperaturesC":{}}\n');
+  };
+  const analyze = () => screen("analyze", "--runs", dir);
+  for (const job of jobs) record(job);
+  const archived = analyze();
+  expect(archived.status, archived.stderr).toBe(0);
+  const resume = spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", out, "--out", dir],
+    { encoding: "utf8", timeout: 60_000 });
+  expect(resume.status).not.toBe(0);
+  expect(resume.stderr).toContain("recorded commit differs");
+  record(jobs[1]!, { ...old, runnerBlob: "3".repeat(40) });
+  expect(analyze().stderr).toContain("recorded runnerBlob differs");
+  record(jobs[1]!, { ...old, commit: "4".repeat(40) });
+  expect(analyze().stderr).toContain("recorded commit differs");
+  expect(read(join(dir, "analysis.json")).source).toEqual(old);
+}, 360_000);
+
+test("resuming beside a running or interrupted worker preserves both streams", () => {
+  const dir = scratch(), jobs = join(dir, "jobs.json"), log = join(dir, "started.jsonl"), err = join(dir, "started.stderr.log");
+  writeFileSync(jobs, JSON.stringify([{ name: "started", args: ["--seconds", "1"] }]));
+  const partial = '{"t":0.5,"temperaturesC":{}}\n{"t":0.';
+  writeFileSync(log, partial);
+  writeFileSync(err, "running\n");
+  const resume = spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", jobs, "--out", dir],
+    { encoding: "utf8", timeout: 60_000 });
+  expect(resume.status).not.toBe(0);
+  expect(resume.stderr).toContain("shift log without final metadata");
+  expect(readFileSync(log, "utf8")).toBe(partial);
+  expect(readFileSync(err, "utf8")).toBe("running\n");
+}, 90_000);
+
+test("a failed worker makes the batch fail after the remaining jobs run and keep their receipts", () => {
+  const dir = scratch(), jobs = join(dir, "jobs.json");
+  const names = ["first", "second"];
+  // Reject before loading the scene. Exercise the real child, envelope and exit handling.
+  writeFileSync(jobs, JSON.stringify(names.map(name => ({ name, args: ["--seed", "1"] }))));
+  const run = spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", jobs, "--out", dir,
+    "--parallel", "1", "--cores", "1", "--mem-gib", "2", "--wall-s", "90"], { encoding: "utf8", timeout: 240_000 });
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain("2 of 2 new runs failed");
+  expect(run.stdout).not.toContain("batch done");
+  for (const name of names) {
+    expect(read(join(dir, name + ".meta.json"))).toMatchObject({ run: name, exit: 1 });
+    expect(readFileSync(join(dir, name + ".stderr.log"), "utf8")).toContain("--seed and --at need a --factors file");
+  }
+}, 270_000);
+
 test("a labour curve requires four runnable labour pins and does not count failed final checks", () => {
   const dir = scratch(), path = join(dir, "factors.json"), out = join(dir, "jobs.json");
   const plan = () => screen("pairs", "--kind", "curve", "--factors", path, "--out", out);
@@ -159,10 +224,36 @@ test("crew comparisons reject a self-pair and repeated observations in a saved p
   expect(run.stderr).toContain("duplicate run");
 }, 240_000);
 
+test("the bracket table compares distinct crews from one build and preserves the last valid table", () => {
+  const dir = scratch(), out = join(dir, "jobs.json"), table = join(dir, "bracket-table.json");
+  expect(brackets("jobs", "--out", out).status).toBe(0);
+  const jobs: ShiftJob[] = read(out);
+  const source = { commit: "1".repeat(40), runnerBlob: "2".repeat(40) };
+  const record = (job: ShiftJob, commit: string) => {
+    const paths = shiftPaths(dir, job.name);
+    writeFileSync(paths.meta, JSON.stringify({ ...job, ...source, commit, run: job.name, exit: 0, wallS: 3 }));
+    writeFileSync(paths.log, JSON.stringify({ elapsed: 10, history: [], jobs: ["pasta-in"],
+      staffedHours: { cooks: 1, robots: 2 }, workHours: { cooks: 1 } }));
+  };
+  for (const job of jobs.slice(0, 2)) record(job, source.commit);
+  const run = brackets("table", "--runs", dir);
+  expect(run.status, run.stderr).toBe(0);
+  const original = read(table), markdown = join(dir, "bracket-table.md"), originalText = readFileSync(markdown, "utf8");
+  expect(original.rows[0]).toMatchObject({ mixed: { durationS: 10 }, control: { durationS: 10 } });
+  record(jobs[1]!, "3".repeat(40));
+  const mixed = brackets("table", "--runs", dir);
+  expect(mixed.status).not.toBe(0);
+  expect(mixed.stderr).toContain("recorded commit differs");
+  const same = brackets("table", "--runs", dir, "--control", "hybrid");
+  expect(same.status).not.toBe(0);
+  expect(same.stderr).toContain("distinct crews");
+  expect(read(table)).toEqual(original);
+  expect(readFileSync(markdown, "utf8")).toBe(originalText);
+  expect(original.source).toEqual(source);
+}, 300_000);
+
 test("a bracket milestone printed just before a failed check supplies no comparison", () => {
   const dir = scratch(), out = join(dir, "jobs.json");
-  const brackets = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dir, "shift_brackets.ts"), ...args],
-    { encoding: "utf8", timeout: 60_000 });
   expect(brackets("jobs", "--out", out).status).toBe(0);
   const jobs: ShiftJob[] = read(out);
   for (const [i, job] of jobs.slice(0, 2).entries()) {
@@ -221,6 +312,71 @@ test("panel ranges use at least five matching, checked pairs and exclude unpaire
   expect(analyze().stderr).toContain("factor values differ");
   expect(read(panel)).toEqual(exported);
 }, 420_000);
+
+function signSettings(job: ShiftJob) {
+  const seed = Number(job.args[job.args.indexOf("--seed") + 1]);
+  const pins = parsePins(job.args.flatMap((arg, i) => arg === "--at" ? [job.args[i + 1]!] : []));
+  return resolveFactors(parseFactorFile(shipped), seed, pins);
+}
+
+test("the default sign budget covers both clocks and a chunk reproduces the same pairs", () => {
+  const dir = scratch(), out = join(dir, "jobs.json");
+  const plan = (...args: string[]) => screen("pairs", "--kind", "sign", "--out", out, ...args);
+  expect(plan().status).toBe(0);
+  const jobs: ShiftJob[] = read(out);
+  expect(jobs).toHaveLength(20);
+  const rates: number[] = [];
+  for (let i = 0; i < jobs.length; i += 2) {
+    const mixed = signSettings(jobs[i]!);
+    expect(mixed).toEqual(signSettings(jobs[i + 1]!));
+    expect(mixed.how["start-offset"]).toBe("drawn");
+    expect(mixed.how["start-jitter"]).toBe("drawn");
+    rates.push(mixed.values["step-rate"]!);
+  }
+  expect(rates.filter(rate => rate === 30)).toHaveLength(5);
+  expect(rates.filter(rate => rate === 32)).toHaveLength(5);
+  expect(plan("--first-seed", "4", "--n", "3").status).toBe(0);
+  expect(read(out)).toEqual(jobs.slice(6, 12));
+}, 180_000);
+
+test("six wins at one clock cannot stand in for missing shifts at the other clock", () => {
+  const dir = scratch(), out = join(dir, "jobs.json");
+  expect(screen("pairs", "--kind", "sign", "--n", "12", "--out", out).status).toBe(0);
+  const jobs: ShiftJob[] = read(out);
+  const analyze = () => screen("analyze", "--runs", dir);
+  const result = () => read(join(dir, "analysis.json")).signTest;
+  // Synthetic completed receipts deliberately reverse the difference at 32 Hz.
+  const add = (job: ShiftJob, wrongClock = false) => {
+    const mode = job.args[job.args.indexOf("--mode") + 1];
+    const factors = signSettings(job);
+    const rate = factors.values["step-rate"]!;
+    const elapsed = mode === "human" ? 100 : rate === 30 ? 95 : 105;
+    const log = join(dir, job.name);
+    writeFileSync(log + ".meta.json", JSON.stringify({ ...job, run: job.name, exit: 0, wallS: 50 }));
+    writeFileSync(log + ".jsonl", JSON.stringify({
+      elapsed, history: [], jobs: ["serve"], portions: { soup: 25, pasta: 25 },
+      factors, mode, menu: "minestrone", physics: "planar", mechanicsStepS: 1 / (wrongClock ? 31 : rate),
+      staffedHours: { cooks: elapsed / 1800, robots: mode === "human" ? 0 : elapsed / 1200 },
+      workHours: { cooks: 0.01, robots: 0 },
+    }));
+  };
+  const missing = jobs.filter(j => j.args.includes("step-rate=32") && j.name.endsWith("-human"));
+  for (const job of jobs) if (!missing.includes(job)) add(job);
+  const partial = analyze();
+  expect(partial.status, partial.stderr).toBe(0);
+  expect(result()).toMatchObject({ duration: null, staffed: null, missingRates: [32] });
+  expect(result().byRate[0]).toMatchObject({ rate: 30, planned: 6, completed: 6, duration: { verdict: "negative" } });
+  expect(result().byRate[1]).toMatchObject({ rate: 32, planned: 6, completed: 0, duration: null });
+  expect(partial.stdout).toContain("32 Hz");
+  for (const job of missing) add(job);
+  const full = analyze();
+  expect(full.status, full.stderr).toBe(0);
+  expect(result().byRate[1].staffed.verdict).toBe("positive");
+  expect(result().duration).toMatchObject({ positive: 6, negative: 6, p: 1 });
+  expect(result().differences[0]).toMatchObject({ seed: 1, rate: 30, offset: 11 });
+  add(jobs[0]!, true);
+  expect(analyze().stderr).toContain("recorded clock");
+}, 300_000);
 
 test("no sign verdict without a matched result, even when the planner produced jobs", () => {
   const dir = scratch(), out = join(dir, "jobs.json");

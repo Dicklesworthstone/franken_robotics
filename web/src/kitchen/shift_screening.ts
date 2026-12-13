@@ -4,7 +4,7 @@
  * multiple that flips the break-even's sign, and the exact sign test of the crew difference. Pure arithmetic.
  */
 
-import { FACTOR_KINDS, factorKind, type FactorFile } from "./shift_factors";
+import { FACTOR_KINDS, factorKind, resolveFactors, shiftTiming, type FactorFile } from "./shift_factors";
 import { binomialCdf } from "./shift_stats";
 
 /* ---------- Morris elementary-effects screening ---------- */
@@ -181,6 +181,52 @@ export function signTest(differences: readonly number[], alpha = 0.05): SignTest
 }
 
 /* ---------- Plans over a factor file ---------- */
+
+/** Allocate one pair per seed. Index by the absolute seed so splitting a batch
+ * cannot change its clock or either crew's offset and pose draws. */
+export function signSchedule(file: FactorFile, first: number, count: number) {
+  const clock = file.factors.find(f => f.id === "step-rate");
+  if (!clock) throw new Error("sign: missing step-rate factor");
+  const rates = clock.values?.toSorted((a, b) => a - b) ??
+    Array.from({ length: clock.high - clock.low + 1 }, (_, i) => clock.low + i);
+  const samples: Record<number, { rate: number; offset: number; jitter: number }> = {};
+  for (let i = 0; i < count; i++) {
+    const seed = first + i, rate = rates.at((seed - 1) % rates.length)!;
+    const factors = resolveFactors(file, seed, { "step-rate": rate });
+    const { startOffset } = shiftTiming(factors, false, "0");
+    samples[seed] = { rate, offset: startOffset, jitter: factors.values["start-jitter"]! };
+  }
+  return { rates, samples };
+}
+
+export interface CrewDifference {
+  stem: string;
+  seed: number;
+  rate?: number;
+  offset?: number;
+  durationDiff: number;
+  staffedDiff: number;
+}
+
+/** Keep the per-clock results visible when a whole clock lost its controls.
+ * Archived studies with no schedule describe only the pairs they measured. */
+export function crewSigns(differences: CrewDifference[], rates?: number[]) {
+  const complete = differences.filter(d => Number.isFinite(d.durationDiff) && Number.isFinite(d.staffedDiff));
+  const tests = (pairs: CrewDifference[]) => ({
+    duration: pairs.length ? signTest(pairs.map(p => p.durationDiff)) : null,
+    staffed: pairs.length ? signTest(pairs.map(p => p.staffedDiff)) : null,
+  });
+  const measured = complete.flatMap(d => d.rate === undefined ? [] : [d.rate]);
+  const byRate = (rates ?? [...new Set(measured)].sort((a, b) => a - b)).map(rate => {
+    const matched = complete.filter(d => d.rate === rate);
+    return { rate, planned: rates ? differences.filter(d => d.rate === rate).length : null,
+      completed: matched.length, ...tests(matched) };
+  });
+  const missingRates = byRate.filter(r => !r.completed).map(r => r.rate);
+  const offsets = [...new Set(complete.flatMap(d => d.offset === undefined ? [] : [d.offset]))].sort((a, b) => a - b);
+  const covered = !rates || (!missingRates.length && offsets.length > 1);
+  return { ...tests(covered ? complete : []), byRate, missingRates, offsets, differences };
+}
 
 /** The factors a Morris screen varies, from a factor file (all but those named in `skip`). */
 export function morrisFactors(file: FactorFile, skip: readonly string[] = []): MorrisFactor[] {

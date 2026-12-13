@@ -1,12 +1,40 @@
 import { expect, test } from "bun:test";
 import { keyedUniform, parseFactorFile } from "./shift_factors";
 import {
-  band, bandNeedsRange, factorAt, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, quantile, screeningShares,
-  signTest, zeroCrossing, type MorrisFactor,
+  band, bandNeedsRange, crewSigns, factorAt, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, quantile, screeningShares,
+  signSchedule, signTest, zeroCrossing, type MorrisFactor,
 } from "./shift_screening";
 import shipped from "./shift_factors.json";
 
 const draws = (seed: number) => (t: number, key: string) => keyedUniform(seed, `morris:${t}:${key}`);
+
+test("sign clocks follow the factor file and stay balanced across seed zero, odd chunks and integer brackets", () => {
+  const file = parseFactorFile(shipped);
+  const clock = file.factors.find(f => f.id === "step-rate")!;
+  clock.values = [32, 30, 31];
+  const study = signSchedule(file, 0, 7);
+  expect(study.rates).toEqual([30, 31, 32]);
+  expect(Object.values(study.samples).map(s => s.rate)).toEqual([32, 30, 31, 32, 30, 31, 32]);
+  expect(signSchedule(file, 4, 1).samples[4]).toEqual(study.samples[4]);
+  clock.values = undefined;
+  expect(signSchedule(file, 0, 7)).toEqual(study);
+  const offset = file.factors.find(f => f.id === "start-offset")!;
+  offset.low = 30;
+  offset.high = 31;
+  offset.nominal = 30;
+  expect(() => signSchedule(file, 1, 1)).toThrow(/start offset/);
+});
+
+test("one offset cannot establish a cross-offset result, and archived observations keep their original scope", () => {
+  const rows = [30, 32].map((rate, seed) => ({
+    stem: `s${seed}`, seed, rate, offset: 9, durationDiff: -1, staffedDiff: -2,
+  }));
+  expect(crewSigns(rows, [30, 32])).toMatchObject({ offsets: [9], duration: null, staffed: null });
+  const archived = crewSigns(rows);
+  expect(archived.duration?.negative).toBe(2);
+  expect(archived.byRate.map(row => row.planned)).toEqual([null, null]);
+  expect(crewSigns([{ ...rows[0]!, offset: 2 }, rows[1]!], [30, 32]).duration?.negative).toBe(2);
+});
 
 test("Morris trajectories move one factor at a time by delta, stay on the grid, and repeat from their seed", () => {
   const d = morrisDesign(5, 12, 4, draws(3));

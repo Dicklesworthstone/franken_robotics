@@ -774,6 +774,67 @@ test.each(["first", "repeat"])("Optimus uses the elbow only for a stalled lift o
   cell.dispose();
 }, 30000);
 
+test.each([30, 32])("an open middle finger leaves the free end of the sink bar at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start("hybrid", batch.menu, batch);
+  batch.completed.add("produce");
+  batch.lots.produce.at = "sink";
+
+  // World seed 102, tick 4755. The open hand has slid past the planned
+  // withdrawal point. Its middle pad is still just above the end of the bar.
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, x = 2.283758525788, y = 18.23854691109, yaw = 1.570633383464;
+  controller.robots = [robot];
+  robot.pose.t = [x, y, 0];
+  robot.yaw_rad = yaw;
+  robot.roll_rad = -.0000866496063;
+  robot.pitch_rad = .0000635702375;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [-.00001876204676, .00000005360866, .967701636823];
+  robot.joints.leg_angles_rad = {"waist.yaw": -.0292089571661};
+  const packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const left = [1.231653660095, .031726661985, .202161072478, .03, .543493426595, .061867333996,
+    .570440399129, -.33480224609375, -.3850225830078125, -.9, -1.035, -.9, -1.035, -.9, -1.035,
+    -.4119091796875, -.242364501953125, -.29083740234375];
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, waistPitch: -.22,
+    angles: [prior.angles[0]!, left], carryAttitude: [-.263778538171, .358871767584, -.300999914092, .843226534775]})).toBe(true);
+  const hand = new Vector3();
+  expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+  expect(hand.distanceTo(new Vector3(1.98422204, 1.047503896, -18.895943866))).toBeLessThan(.00001);
+  expect(cadFleet.workContactReached(id, hand, .055)).toBe(true);
+  const trayPose = new Matrix4().fromArray([
+    -.000811494512, -.000203378885, -.999999650057, 0, .000409195618, .999999895530, -.000203710995, 0,
+    .999999587018, -.000409360785, -.000811411205, 0, 2.095040439741, .926725307872, -18.905416409742, 1,
+  ]);
+  localProps["deposited"].set("produce", {at: "sink", pose: kitchenLocalPoseFromThreeMatrix(trayPose)});
+  localProps.update(batch);
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), 1 / hz, []);
+  cell["stepSeconds"] = 1 / hz;
+  cell["releasing"].set(id, {job: "produce", station: "sink", object: "produce", stance: [x, y], yaw,
+    waistPitch: -.22, target: new Vector3(2.0486610276, 1.1559479206, -18.71429390772),
+    clearFinger: new Vector3(1.99909449321, 1.05876459272, -18.90536540412),
+    wristAtRelease: new Quaternion(-.38500551616, .71835032174, -.21030302879, .53992240541).normalize()});
+  const gap = () => contacts.world.gapsBetween({agent: id, link: "left.hand.middle.pip", shape: 2},
+    {agent: "produce", shape: 20}, .1)[0]?.gap_m ?? .1;
+  expect(gap()).toBeCloseTo(.00029371, 6);
+  const worker = cell["workers"](packet).find(w => w.id === id)!;
+  let closest = gap();
+  for (let tick = 0; tick < 2 * hz; tick++) {
+    cell["accept"](packet, packet);
+    closest = Math.min(closest, gap());
+    expect(contacts.grasp.refusedDepth(id, "produce", cadFleet)).toBeGreaterThanOrEqual(-GRASP_SURFACE_TOLERANCE_M);
+  }
+  expect(closest).toBeLessThan(0);
+  expect(closest).toBeGreaterThanOrEqual(-PAD_GIVE_M - GRASP_SURFACE_TOLERANCE_M);
+  expect(gap()).toBeGreaterThan(.055 / 2);
+  cell["releasingHandle"](worker);
+  expect(cell["releasing"].get(id)?.exit).toBeDefined();
+  cell.dispose();
+});
+
 test.each([30, 32])("Optimus lifts the empty wrist off its own forearm during the recorded sink release at %i Hz", async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");

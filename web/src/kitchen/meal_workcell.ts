@@ -332,6 +332,7 @@ export class MealWorkcell {
       leftTarget?: Vector3;
       wristAtRelease?: Quaternion;
       liftingOffCuff?: boolean;
+      liftingPastEnd?: boolean;
       cuffHeight?: number;
       waistPitch?: number;
     }
@@ -3482,6 +3483,16 @@ export class MealWorkcell {
           releasing.wristAtRelease ??= this.toolAttitude.clone();
         }
         const sinkRelease = releasing?.job === "produce" && releasing.station === "sink" && r.archetype_id === "optimus";
+        if (sinkRelease && r.joints.world_root && !releasing.unheld && releasing.clearFinger) {
+          // A yielding finger can slide farther along the bar than its
+          // planned exit. Keep that clearance while aligning above the rim.
+          const tray = this.props.cargo.get("produce")!;
+          const tip = tray.getObjectByName("free grip end")!.getWorldPosition(new Vector3());
+          const axial = tip.sub(tray.getObjectByName("meal_grip")!.getWorldPosition(new Vector3())).normalize();
+          const extra = this.at.clone().sub(releasing.clearFinger).dot(axial);
+          if (extra > .009) releasing.liftingPastEnd = true;
+          if (releasing.liftingPastEnd && extra > 0) releasing.clearFinger.addScaledVector(axial, extra);
+        }
         if (releasing?.object === "produce" && releasing.clearFinger && (this.at.distanceTo(releasing.clearFinger) < 0.009 ||
             sinkRelease && this.contacts.world.committedPose("produce") &&
             !this.contacts.world.gapsBetween({agent: r.id}, {agent: "produce"}, .055 / 2).length)) {
@@ -3523,6 +3534,10 @@ export class MealWorkcell {
           0,
           0.28 * this.stepSeconds,
         );
+        // Clear the cuff vertically before sweeping back across the end of the bar.
+        if (sinkRelease && releasing.liftingPastEnd && !releasing.clearFinger && !releasing.exit && this.at.y < release.y - .055 / 2) {
+          delta.set(0, Math.min(.28 * this.stepSeconds, release.y - this.at.y), 0);
+        }
         // Lift a knuckle touching the drainboard with the accepted grip before opening its fingers.
         const leavingPaddle = r.archetype_id === "optimus" && releasing?.job === "wash";
         const opening = releasing?.object === "produce" && releasing.clearFinger && !sinkRelease ? 0.036 :

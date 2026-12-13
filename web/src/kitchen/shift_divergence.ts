@@ -155,6 +155,9 @@ export function divergenceTable(planar: DivergenceInputs, world: DivergenceInput
 /** A run's divergence inputs from its log (`kitchen_service_mechanics.ts --record`, or with world physics). */
 export function divergenceInputs(text: string): RecordedRun {
   const s = summarizeShift(text);
+  // A late failure leaves the recorded job history available for diagnosis,
+  // but the shift cannot be used as a measured physics comparison.
+  if (s.aborted) throw new Error(`shift failed at tick ${s.aborted.tick}: ${s.aborted.error}`);
   const final = text.split("\n").filter((l) => l.startsWith("{") && l.includes('"history"')).map((l) => JSON.parse(l) as Record<string, unknown>).at(-1);
   const safety = final?.safety as { contactPoints: number; contactTicks: number; byRobot: DivergenceInputs["robots"] } | undefined;
   if (!safety) throw new Error("the log has no safety record: run the shift with --record");

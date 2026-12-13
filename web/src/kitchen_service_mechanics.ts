@@ -263,8 +263,10 @@ let sinkPickup: Vec3 | undefined;
 const checkProduce = optimusOnShift && values.opening === "storage" &&
   (values.job === "produce" || values.job === "wash" || values.complete);
 const produce = props.cargo.get("produce")!;
-const checkBoard = values.opening === "storage" && (values.job === "board" || values.complete && values.mode === "one-cook-dog");
-const checkRinse = values.opening === "storage" && (values.job === "wash" || checkBoard || values.complete);
+// Every cold service carries the rinsed tray. Its next trip to the kettle
+// cannot establish that both pads held it from the sink to the board.
+const checkBoard = values.opening === "storage" && (values.job === "board" || values.complete);
+const checkRinse = checkBoard || (values.opening === "storage" && values.job === "wash");
 const washed = {worker:"",idleTicks:0,wetTicks:0,exposureS:0,peakCompressionM:0,peakAngleRad:0,
   foodRays:0,boardRays:0,supported:false,returned:false};
 const produceOrigin = produce.getWorldPosition(new Vector3()), trayPosition = new Vector3(), trayRotation = new Quaternion();
@@ -530,8 +532,15 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   cell.beforeStep(dt, packet);
   if (checkBoard && !sinkSource && batch.completed.has("wash") && batch.lots.produce.holder) {
     const worker = batch.lots.produce.holder;
-    if (!optimusOnShift) assert(cell.snapshot()?.people.some(p => p.id === worker && p.preset === (prepPreset ?? "p50")));
-    else assert(packet.robots.some(r => r.id === worker && r.archetype_id === "optimus"));
+    assert.equal(batch.assignments.get(worker)?.id, "board", "The first carry after washing must take the tray to the board");
+    // The board milestone exercises Optimus when present. In a complete
+    // service the scheduler can hand an unheld pickup to an available cook.
+    const cook = cell.snapshot()?.people.find(p => p.id === worker);
+    if (!optimusOnShift || (values.complete && cook)) {
+      assert(cook && cook.preset === (worker === "chef-line" ? "p95" : prepPreset ?? "p50"));
+    } else {
+      assert(packet.robots.some(r => r.id === worker && r.archetype_id === "optimus"));
+    }
     assert(contacts.world.restingSupport("produce", null, "fx_" + stations.sink.fixture.replaceAll("-", "_"), .002, .88));
     boardTrip.worker = worker;
     boardTrip.opposedAtSink = contacts.grasp.opposedPinch(worker, "produce", cadFleet);
@@ -1133,6 +1142,7 @@ if (values.complete && final.finished && hasPrepHandoff(values.mode) && values.o
 }
 const g1ValveDrawS = g1Fill && Number.isFinite(g1Fill.lastWetS) ? g1Fill.lastWetS - g1Fill.firstWetS : undefined;
 const paddle = checkRinse ? final.graspContacts.find(p => p.worker === washed.worker && p.prop === "rinse-sprayer") : undefined;
+const boardGrasp = checkBoard ? final.graspContacts.find(a => a.worker === boardTrip.worker && a.prop === "produce") : undefined;
 await report(
   JSON.stringify({
     mode: final.mode,
@@ -1151,7 +1161,7 @@ await report(
     produceTrip: checkProduce ? { ...produceTrip, grasp: final.graspContacts.find(
       a => a.worker === produceTrip.carrier && a.prop === "produce") } : undefined,
     jobs: final.completed,
-    boardTrip: checkBoard ? boardTrip : undefined,
+    boardTrip: checkBoard ? { ...boardTrip, grasp: boardGrasp } : undefined,
     assignments: final.assignments,
     history: final.history,
     pickupHandoffs: final.pickupHandoffs,
@@ -1207,8 +1217,7 @@ if (checkBoard) {
   assert.equal(boardTrip.opposedTicks, boardTrip.carriedTicks, "Both pads must oppose the same original bar throughout the carry");
   for (const gap of [boardTrip.minKnifeGapM, boardTrip.minKnifeStandGapM])
     assert(Number.isFinite(gap) && gap > .0015, "The loaded tray must clear the knife and its steel stand at the board");
-  const audit = final.graspContacts.find(a => a.worker === boardTrip.worker && a.prop === "produce");
-  assert(audit?.enforced && audit.overlapTicks.forbidden === 0 && audit.overlapTicks["past-give"] === 0);
+  assert(boardGrasp?.enforced && boardGrasp.overlapTicks.forbidden === 0 && boardGrasp.overlapTicks["past-give"] === 0);
 }
 if (checkRinse) {
   assert(paddle?.enforced && paddle.overlapTicks["pad-on-handle"] > 0, "Missing compliant rinse paddle contact");

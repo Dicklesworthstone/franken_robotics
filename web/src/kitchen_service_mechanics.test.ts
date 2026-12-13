@@ -85,6 +85,32 @@ for (const clock of ["service", "camera"]) {
   }, 400_000);
 }
 
+test("a cold hybrid shift records the opposed carry from the sink through release at the board", () => {
+  const args = ["--mode", "hybrid", "--menu", "minestrone", "--record", "--interval", "300"];
+  const run = runner(...args, "--job", "board", "--seconds", "300");
+  expect(run.status, run.stderr).toBe(0);
+  const trip = run.final.boardTrip;
+  expect(trip).toMatchObject({ worker: "optimus-01", opposedAtSink: true,
+    grasp: { enforced: true, overlapTicks: { forbidden: 0, "past-give": 0 } } });
+  expect(trip.carriedTicks).toBeGreaterThan(30);
+  expect(trip.opposedTicks).toBe(trip.carriedTicks);
+  expect(trip.travelM).toBeGreaterThan(2);
+  expect(trip.support.normal[2]).toBeGreaterThan(.88);
+  expect(trip.departureGapM).toBeGreaterThanOrEqual(.055 / 2);
+  const md = shiftReportMarkdown("hybrid", summarizeShift(run.stdout));
+  expect(md).toContain(`board gap ${(1000 * trip.support.gap_m).toFixed(1)} mm`);
+  expect(md).toContain(`opposed grip on ${trip.carriedTicks}/${trip.carriedTicks} ticks`);
+}, 420_000);
+
+test("a complete cold service tracks the tray from startup without claiming an unobserved carry", () => {
+  const run = runner("--mode", "human", "--menu", "minestrone", "--complete", "--record", "--seconds", "0.1");
+  expect(run.status).toBe(1);
+  const summary = summarizeShift(run.stdout);
+  expect(summary.aborted?.finalChecks).toBe(true);
+  expect(summary.boardTrip).toMatchObject({ carriedTicks: 0, opposedTicks: 0, support: null });
+  expect(shiftReportMarkdown("short", summary)).not.toContain("carried the washed tray");
+}, 60_000);
+
 test("a camera-clock shift emits whole JSON lines through a shared stdout and stderr pipe", () => {
   // A real shell pipe matters here. The two independent streams from spawnSync do not exercise 2>&1.
   const run = spawnSync("bash", ["-o", "pipefail", "-c", '"$@" 2>&1 | cat', "shift", process.execPath,

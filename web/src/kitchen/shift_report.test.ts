@@ -49,6 +49,35 @@ test("a world run's log becomes its summary: outcome, digest, falls, failures, c
   expect(md).toContain("3 of 300 world-robot ticks (1.00%)");
 });
 
+test("the washed tray reports measured grip coverage, support and knife clearance only when observed", () => {
+  const report = (trip?: object) => shiftReportMarkdown("tray", summarizeShift(log({ ...final, boardTrip: trip })));
+  const trip = { worker: "optimus-01", carriedTicks: 128, opposedTicks: 127, travelM: 3.25,
+    support: { normal: [0, 0, 1], gap_m: .0005 }, minKnifeGapM: .007, minKnifeStandGapM: .004 };
+  const md = report(trip);
+  expect(md).toContain("optimus-01 carried the washed tray 3.25 m");
+  expect(md).toContain("opposed grip on 127/128 ticks");
+  expect(md).toContain("board gap 0.5 mm");
+  expect(md).toContain("knife clearance 7.0 mm, stand clearance 4.0 mm");
+  const partial = report({ ...trip, support: null, minKnifeGapM: null });
+  expect(partial).not.toContain("board gap 0");
+  expect(partial).not.toContain("knife clearance 0");
+  expect(report({ ...trip, carriedTicks: 0, worker: "" })).not.toContain("carried the washed tray");
+  expect(report()).not.toContain("carried the washed tray");
+});
+
+test("an unfinished shift reports the latest physical approach without carrying old readings forward", () => {
+  const pickup = { id: "board", worker: "optimus-01", phase: "collect", station: "sink",
+    approachStage: 3, goalDistanceM: .00833247, gripErrorM: .65936957, accepted: 1, blocking: null };
+  const frame = { ...periodic, assign: [{ ...pickup, approachStage: 2 }] };
+  const report = (...rows: object[]) => shiftReportMarkdown("sink", summarizeShift(log(...rows)));
+  expect(report(frame)).toContain("optimus-01 board/collect at sink, stage 2");
+  const end = report(frame, { ...final, assignments: [pickup] });
+  expect(end).toContain("optimus-01 board/collect at sink, stage 3");
+  expect(end).toContain("8.33 mm from goal");
+  expect(end).not.toContain("stage 2");
+  expect(report(frame, { ...final, assignments: [] })).not.toContain("board/collect");
+});
+
 test("the shift counts each transfer once even when its receipt also reports the last step or components", () => {
   const transfer = {
     ...final, carriedSoupSpilledKg: 0,

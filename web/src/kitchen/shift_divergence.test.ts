@@ -62,6 +62,11 @@ test("a run's inputs are read from its log and need the safety record", () => {
   const inputs = divergenceInputs(JSON.stringify(final) + "\n");
   expect(inputs).toMatchObject({ digest: "aaaa", elapsedS: 1500, finished: false, contactPoints: 400, robots: planar.robots });
   expect(inputs.staffedCookS).toBeCloseTo(3000, 9);
+  // The runner prints the full receipt before it checks every physical carry.
+  const served = { ...final, jobs: ["serve"], portions: { soup: 25, pasta: 25, broccoli: 0 } };
+  expect(divergenceInputs(JSON.stringify(served)).finished).toBe(true);
+  const failure = { aborted: { t: 1500, tick: 45000, finalChecks: true, error: "lost tray grip" } };
+  expect(() => divergenceInputs([served, failure].map(row => JSON.stringify(row)).join("\n"))).toThrow(/lost tray grip/);
   const { safety: _s, ...bare } = final;
   expect(() => divergenceInputs(JSON.stringify(bare) + "\n")).toThrow(/--record/);
 });

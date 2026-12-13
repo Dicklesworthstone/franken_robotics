@@ -131,6 +131,39 @@ test("a run that did not serve says what stopped it: the stalled job and the ref
   expect(unservedRun([]).atS).toBeNull();
 });
 
+test("a timed segment uses the final assignments, including a reach with no refused motion", () => {
+  const earlier = { t: 1445, assign: [{ id: "wash", worker: "optimus-01", phase: "collect" }],
+    contacts: [{ a: { agent: "optimus-01" }, b: { fixture: "paddle" } }] };
+  const pickup = { id: "board", worker: "optimus-01", phase: "collect", station: "sink",
+    approachStage: 3, goalDistanceM: .00833247, gripErrorM: .65936957, accepted: 1, blocking: null };
+  const end = { elapsed: 1500, history: [], assignments: [pickup] };
+  const result = unservedRun([earlier, end]);
+  expect(result).toMatchObject({ kind: "ended", atS: 1500, contacts: [],
+    jobs: [{ job: "board", worker: pickup.worker, phase: "collect", approachStage: 3 }] });
+  const note = unservedNote(result);
+  expect(note).toContain("optimus-01 board/collect at sink");
+  expect(note).toContain("stage 3");
+  expect(note).toContain("8.33 mm from goal");
+  expect(note).toContain("grip error 659.37 mm");
+  expect(note).toContain("100% motion accepted");
+  expect(note).not.toContain("paddle");
+  expect(unservedRun([earlier, { ...end, assignments: [] }]).jobs).toEqual([]);
+  const stall = { t: 1500, sinceS: 600, fallen: [], assignments: [{ worker: pickup.worker, job: pickup.id, phase: "collect" }] };
+  const atStop = { ...earlier, t: 1500 };
+  const stalled = unservedRun([atStop, { ...end, stall }]);
+  expect(stalled.contacts).toEqual(["optimus-01 against paddle"]);
+  expect(unservedNote(stalled)).toContain("grip error 659.37 mm");
+  const different = unservedRun([earlier, { ...end, stall, assignments: [{ ...pickup, phase: "deliver" }] }]);
+  expect(different.contacts).toEqual([]);
+  expect(unservedNote(different)).not.toContain("grip error");
+  const stop = { ...pickup, approachStage: 0, gripErrorM: null, accepted: 0, blocking: ["wrist", "sink", "rim"] };
+  const wall = unservedNote(unservedRun([{ t: 5, assign: [stop] }], 124));
+  expect(wall).toContain("stage 0");
+  expect(wall).toContain("0% motion accepted");
+  expect(wall).toContain("wrist against sink rim");
+  expect(wall).not.toContain("grip error");
+});
+
 test("a wall timeout keeps the last observed task without inventing a stall or an end time", () => {
   // Reduced from the 0.75 labour run on 8e6f1651. No final receipt was written.
   const frame = { t: 1446.0333333326755,

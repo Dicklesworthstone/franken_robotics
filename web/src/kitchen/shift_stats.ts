@@ -47,6 +47,40 @@ export function runOutputs(final: Record<string, unknown>): RunOutputs {
   };
 }
 
+/** One assignment as measured by the workcell, without its full pose and cargo trace. */
+export interface ActiveJob {
+  worker: string;
+  job: string;
+  phase: string;
+  station?: string;
+  approachStage?: number;
+  goalDistanceM?: number | null;
+  gripErrorM?: number | null;
+  accepted?: number;
+  blocking?: (string | null)[] | null;
+}
+
+export function activeJobs(rows: unknown): ActiveJob[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.filter(a => a && typeof a.id === "string" && typeof a.worker === "string" && typeof a.phase === "string")
+    .map(({ id, worker, phase, station, approachStage, goalDistanceM, gripErrorM, accepted, blocking }) =>
+    ({ job: id, worker, phase, station, approachStage, goalDistanceM, gripErrorM, accepted, blocking }));
+}
+
+export function activeJobNote(a: ActiveJob): string {
+  const details = [`${a.worker} ${a.job}/${a.phase}${a.station ? " at " + a.station : ""}`];
+  const distance = (m: number) => m >= 1 ? `${m.toFixed(2)} m` : `${(1000 * m).toFixed(2)} mm`;
+  if (Number.isInteger(a.approachStage)) details.push(`stage ${a.approachStage}`);
+  if (typeof a.goalDistanceM === "number") details.push(`${distance(a.goalDistanceM)} from goal`);
+  if (typeof a.gripErrorM === "number") details.push(`grip error ${distance(a.gripErrorM)}`);
+  if (typeof a.accepted === "number") details.push(`${Number((100 * a.accepted).toFixed(2))}% motion accepted`);
+  if (Array.isArray(a.blocking) && a.blocking[0]) {
+    const other = [...new Set(a.blocking.slice(1).filter(Boolean))].join(" ");
+    if (other) details.push(`${a.blocking[0]} against ${other}`);
+  }
+  return details.join(", ");
+}
+
 /** Why a run did not serve its menu. */
 export interface UnservedRun {
   /** Only a final receipt, stall or abort establishes a simulated end time. */
@@ -56,8 +90,8 @@ export interface UnservedRun {
   atS: number | null;
   /** Last complete periodic sample before an interruption, in simulated seconds. */
   lastSampleS?: number | null;
-  /** Active jobs at the stall or in the last sample. */
-  jobs: { worker: string; job: string; phase: string }[];
+  /** Active jobs at the stall, final receipt or last sample. */
+  jobs: ActiveJob[];
   /** What the last refused steps met, as "solid against solid". */
   contacts: string[];
   fallen: string[];
@@ -80,32 +114,39 @@ export function unservedRun(receipts: readonly Record<string, unknown>[], exit?:
   if (!final && !stall && !aborted) {
     // Don't splice a previous contact into a newer sample or treat a wall cutoff as a physical stall.
     const sample = receipts.findLast(r => Number.isFinite(r.t));
-    const assigned = sample?.assign as { id: string; worker: string; phase: string }[] | undefined;
     return {
       kind: exit === 124 ? "timeout" : "interrupted", sinceS: null, atS: null,
       lastSampleS: typeof sample?.t === "number" ? sample.t : null,
-      jobs: (assigned ?? []).map(({ worker, id, phase }) => ({ worker, job: id, phase })),
+      jobs: activeJobs(sample?.assign),
       contacts: describe((sample?.contacts as Contact[] | undefined) ?? []), fallen: [], error: null,
     };
   }
+  const atS = stall?.t ?? aborted?.t ?? last<number>("elapsed") ?? last<number>("t") ?? null;
+  // A stall names the workers at that tick. Only enrich them with readings
+  // from that same assignment, never the previous job or a periodic sample.
+  const active = activeJobs(final?.assignments);
+  const jobs = stall?.assignments?.map(({ worker, job, phase }) =>
+    active.find(a => a.worker === worker && a.job === job && a.phase === phase) ?? { worker, job, phase }) ?? active;
+  const sample = atS == null ? undefined : receipts.findLast(r => r.t === atS);
   return {
     kind: stall ? "stalled" : aborted ? "aborted" : "ended",
-    sinceS: stall?.sinceS ?? null, atS: stall?.t ?? aborted?.t ?? last<number>("elapsed") ?? last<number>("t") ?? null,
-    jobs: (stall?.assignments ?? []).map(({ worker, job, phase }) => ({ worker, job, phase })),
-    contacts: describe(last<Contact[]>("contacts") ?? []), fallen: stall?.fallen ?? [], error: aborted?.error ?? null,
+    sinceS: stall?.sinceS ?? null, atS, jobs,
+    contacts: describe(((final?.contacts ?? sample?.contacts) as Contact[] | undefined) ?? []),
+    fallen: stall?.fallen ?? [], error: aborted?.error ?? null,
   };
 }
 
 /** One line of `unservedRun` for a table. */
 export function unservedNote(u: UnservedRun): string {
-  if (u.kind === "aborted") return `aborted at ${u.atS?.toFixed(0)} s: ${u.error}`;
-  if (u.kind === "ended") return `ended at ${u.atS?.toFixed(0) ?? "?"} s unserved`;
-  const jobs = u.jobs.map((j) => `${j.worker} ${j.job}/${j.phase}`).join(", ");
+  const jobs = u.jobs.map(activeJobNote).join(", ");
+  const active = jobs ? `, ${jobs}` : "";
+  if (u.kind === "aborted") return `aborted at ${u.atS?.toFixed(0)} s: ${u.error}${active}`;
+  if (u.kind === "ended") return `ended at ${u.atS?.toFixed(0) ?? "?"} s unserved${active}`;
   const contacts = u.contacts.length ? `; ${u.contacts.slice(0, 2).join("; ")}` : "";
   if (u.kind === "timeout" || u.kind === "interrupted") {
     const reason = u.kind === "timeout" ? "wall timeout" : "interrupted";
     if (u.lastSampleS == null) return `${reason}, no sample`;
-    return `${reason}, last sample at ${u.lastSampleS.toFixed(0)} s${jobs ? `, ${jobs}` : ""}${contacts}`;
+    return `${reason}, last sample at ${u.lastSampleS.toFixed(0)} s${active}${contacts}`;
   }
   return `stalled since ${u.sinceS?.toFixed(0)} s: ${jobs || "no job under way"}${contacts}` +
     (u.fallen.length ? `; fallen: ${u.fallen.join(", ")}` : "");

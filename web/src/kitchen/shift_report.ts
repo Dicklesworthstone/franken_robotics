@@ -7,7 +7,8 @@ import { fallSignsNote, type CounterRecord, type CoverageTally, type FallRecord,
 import { SLIP_M } from "./floor_zones";
 import type { TorqueTick } from "./world_fleet";
 import type { ResolvedFactors } from "./shift_factors";
-import { menuServed } from "./shift_stats";
+import type { RestingSupport } from "./spatial_contacts";
+import { activeJobNote, activeJobs, menuServed, type ActiveJob } from "./shift_stats";
 
 export interface JobTime {
   id: string;
@@ -30,6 +31,7 @@ export interface ShiftSummary {
   ticks: number;
   digest: string;
   jobs: JobTime[];
+  active?: ActiveJob[];
   falls: FallRecord[];
   stall: { tick: number; t: number; sinceS: number; fallen: string[]; assignments: { worker: string; job: string; phase: string; progress: number; fallen: boolean }[] } | null;
   aborted: { tick: number; t: number; finalChecks: boolean; error: string } | null;
@@ -45,6 +47,15 @@ export interface ShiftSummary {
   temperaturesC: Record<string, number> | null;
   probeC: number | null;
   sideC: number | null;
+  boardTrip?: {
+    worker: string;
+    carriedTicks: number;
+    opposedTicks: number;
+    travelM: number;
+    support: Pick<RestingSupport, "gap_m"> | null;
+    minKnifeGapM: number | null;
+    minKnifeStandGapM: number | null;
+  };
   /** Labour and spill outputs, for comparing runs. */
   staffedCookS: number | null;
   cookWorkS: number | null;
@@ -111,6 +122,7 @@ export function summarizeShift(text: string): ShiftSummary {
       mechanicsStepS: measured?.mechanicsStepS, factors: measured?.factors,
       outcome: "wall", elapsedS: Number(periodic?.t ?? falls.at(-1)?.t), ticks: measured?.ticks ?? Number.NaN, digest: String(periodic?.digest ?? ""),
       jobs: history,
+      active: activeJobs(periodic?.assign),
       ...(measured?.torques && { torques: measured.torques }),
       ...(measured?.torqueModels && { torqueModels: measured.torqueModels }),
       ...(measured?.floor && { floor: measured.floor }),
@@ -142,9 +154,11 @@ export function summarizeShift(text: string): ShiftSummary {
     ticks: Number(record.ticks ?? 0),
     digest: String(record.digest ?? ""),
     jobs: history,
+    active: activeJobs(final?.assignments),
     falls,
     stall,
     aborted,
+    boardTrip: final?.boardTrip as ShiftSummary["boardTrip"],
     qpFailures: world ? world.qpFailures.total : null,
     splitSubsteps: world?.splitSubsteps ?? null,
     contactsCulled: world?.contactsCulled ?? null,
@@ -189,6 +203,14 @@ export function shiftReportMarkdown(name: string, s: ShiftSummary): string {
     for (const a of s.stall.assignments) out.push(`  - blocking: ${a.job} (${a.phase}) held by ${a.worker}${a.fallen ? " (fallen)" : ""}, progress ${f(a.progress, 2)}`);
   }
   if (s.aborted) out.push(`- ${s.aborted.finalChecks ? "end-of-shift check failed" : "aborted"} at tick ${s.aborted.tick} (${f(s.aborted.t)} s): ${s.aborted.error}`);
+  const active = s.active?.map(job => `  - ${activeJobNote(job)}`).join("\n");
+  if (active) out.push(`- In progress at ${f(s.elapsedS)} s`, active);
+  const trip = s.boardTrip;
+  if (trip && trip.carriedTicks > 0) {
+    const mm = (m?: number | null) => m == null ? "–" : f(1000 * m);
+    out.push(`- ${trip.worker} carried the washed tray ${f(trip.travelM, 2)} m with opposed grip on ${trip.opposedTicks}/${trip.carriedTicks} ticks, ` +
+      `board gap ${mm(trip.support?.gap_m)} mm, knife clearance ${mm(trip.minKnifeGapM)} mm, stand clearance ${mm(trip.minKnifeStandGapM)} mm`);
+  }
   if (s.portions) out.push(`- portions ${JSON.stringify(s.portions)}; soup probe ${f(s.probeC)} °C; side ${f(s.sideC)} °C; last temperatures ${JSON.stringify(s.temperaturesC && Object.fromEntries(Object.entries(s.temperaturesC).map(([k, v]) => [k, Math.round(v * 10) / 10])))}`);
   if (s.staffedCookS !== null) out.push(`- staffed cook time ${f(s.staffedCookS)} s, cook work ${f(s.cookWorkS)} s, robot work ${f(s.robotWorkS)} s, spilled ${f(s.spilledKg, 4)} kg`);
   if (s.physics === "world") {

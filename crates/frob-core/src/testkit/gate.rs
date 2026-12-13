@@ -138,10 +138,17 @@ impl fmt::Display for GateLine {
 }
 
 #[derive(Debug, Clone)]
+struct GateControl {
+    id: String,
+    outcome: ControlOutcome,
+    evidence_emitted: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct GateReport {
     gate: String,
     measurements: Vec<Measurement>,
-    controls: Vec<(String, ControlOutcome)>,
+    controls: Vec<GateControl>,
     no_claim: Option<String>,
     evidence_dir: Option<PathBuf>,
 }
@@ -186,7 +193,23 @@ impl GateReport {
 
     #[must_use]
     pub fn control(mut self, id: impl Into<String>, outcome: ControlOutcome) -> Self {
-        self.controls.push((id.into(), outcome));
+        self.controls.push(GateControl {
+            id: id.into(),
+            outcome,
+            evidence_emitted: false,
+        });
+        self
+    }
+
+    /// Include a control for which the runner has already emitted a detailed
+    /// `nc` record. Its outcome still participates in the same gate decision.
+    #[must_use]
+    pub fn recorded_control(mut self, id: impl Into<String>, outcome: ControlOutcome) -> Self {
+        self.controls.push(GateControl {
+            id: id.into(),
+            outcome,
+            evidence_emitted: true,
+        });
         self
     }
 
@@ -211,19 +234,19 @@ impl GateReport {
             || self
                 .controls
                 .iter()
-                .any(|(_, o)| *o == ControlOutcome::Missed)
+                .any(|c| c.outcome == ControlOutcome::Missed)
         {
             GateOutcome::Fail
         } else if let Some(id) = self
             .controls
             .iter()
-            .find_map(|(id, o)| (*o == ControlOutcome::Stale).then(|| id.clone()))
+            .find_map(|c| (c.outcome == ControlOutcome::Stale).then(|| c.id.clone()))
         {
             GateOutcome::NotEligible(NotEligibleReason::StaleControl(id))
         } else if !self
             .controls
             .iter()
-            .any(|(_, o)| *o == ControlOutcome::Caught)
+            .any(|c| c.outcome == ControlOutcome::Caught)
         {
             GateOutcome::NotEligible(NotEligibleReason::NoControl)
         } else {
@@ -247,14 +270,17 @@ impl GateReport {
                 _sealed: (),
             };
         }
-        for (cid, co) in &self.controls {
-            let st = match co {
+        for control in &self.controls {
+            if control.evidence_emitted {
+                continue;
+            }
+            let st = match control.outcome {
                 ControlOutcome::Caught => EvidenceStatus::Caught,
                 ControlOutcome::Missed => EvidenceStatus::Missed,
                 ControlOutcome::Stale => EvidenceStatus::Stale,
                 ControlOutcome::Obligation => EvidenceStatus::Obligation,
             };
-            let mut rec = EvidenceRecord::new(EvidenceKind::Nc, cid, st);
+            let mut rec = EvidenceRecord::new(EvidenceKind::Nc, &control.id, st);
             rec.expected = Some(self.gate.clone());
             emit(&rec);
         }

@@ -12,6 +12,12 @@ description = "Sinew actuator, transmission, power-bus, battery, and thermal dyn
 layer = 2
 rank = 1
 
+[features]
+default = []
+conformance = []
+# NC-0412 changes only the sampled wheel-loop update order.
+cx-262 = ["conformance"]
+
 [dependencies]
 frob-core = { path = "../frob-core" }
 

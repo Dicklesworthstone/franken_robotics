@@ -21,9 +21,13 @@ use frob_core::evidence::{
     TierMeet,
 };
 use frob_core::id::hash_blob;
+use frob_core::qty::Resistance;
 
 use crate::compendium::d1::cayley_so3;
 use crate::compendium::rat::{Rat, r, vec3};
+use crate::control_runner::examples::{
+    WHEEL_KI, WHEEL_R, evaluate_wheel_loop_host_row, wheel_loop_stage_radius,
+};
 use crate::controls::{ControlReason, check_registry, validate as validate_controls};
 use crate::gates_v0::{GATES_PATH, GateRegistry};
 
@@ -172,6 +176,40 @@ pub fn run_docking_grid_host(_ctx: &mut Ctx) -> Outcome {
         Outcome::fail(format!(
             "docking grid counts ({admitted}, {excluded}, {boundary}) != (344, 217, 9)"
         ))
+    }
+}
+
+/// KA-610 host row. Check the stable case first so NC-0412 must produce its
+/// registered observable even when both feedforward conventions are affected.
+pub fn run_wheel_loop_host(_ctx: &mut Ctx) -> Outcome {
+    let evaluate = || {
+        let measured = wheel_loop_stage_radius(Resistance::new(WHEEL_KI))?;
+        evaluate_wheel_loop_host_row(measured)?;
+        let target = wheel_loop_stage_radius(Resistance::new(WHEEL_KI + WHEEL_R))?;
+        if format!("{measured:.4}") != "0.9207" || format!("{target:.4}") != "1.4820" {
+            return Err(format!(
+                "wheel-loop radii {measured:.6}/{target:.6} differ from KA-610"
+            ));
+        }
+        Ok(Measured::exact(
+            "wheel_loop_radii_measured_and_target",
+            format!("{measured:.4}/{target:.4}"),
+            "ratio",
+            "== 0.9207/1.4820 at four decimals",
+        ))
+    };
+    match evaluate() {
+        Ok(measurement) => Outcome::Pass {
+            measured: Some(measurement),
+            determinism: Some(DetClass::D3Tolerance),
+            synthetic: true,
+        },
+        Err(first_diff) => Outcome::Fail {
+            first_diff,
+            measured: None,
+            determinism: Some(DetClass::D3Tolerance),
+            synthetic: true,
+        },
     }
 }
 
@@ -638,17 +676,30 @@ pub fn g0_table() -> Result<TierTable, super::TableError> {
 
 /// Build the validated static table for Tier G1 (`g1_known_answers`).
 pub fn g1_table() -> Result<TierTable, super::TableError> {
-    const ENTRIES: &[Entry] = &[Entry {
-        id: "ka:KA-501@host",
-        tier: Tier::G1KnownAnswers,
-        site: Site::Host,
-        gates: &["GATE-GAUNT-01"],
-        controls: &["NC-0001"],
-        milestone: Milestone::M0,
-        budget: Budget::DEFAULT,
-        target_count: None,
-        run: run_docking_grid_host,
-    }];
+    const ENTRIES: &[Entry] = &[
+        Entry {
+            id: "ka:KA-501@host",
+            tier: Tier::G1KnownAnswers,
+            site: Site::Host,
+            gates: &["GATE-GAUNT-01"],
+            controls: &["NC-0001"],
+            milestone: Milestone::M0,
+            budget: Budget::DEFAULT,
+            target_count: None,
+            run: run_docking_grid_host,
+        },
+        Entry {
+            id: "ka:KA-610@host",
+            tier: Tier::G1KnownAnswers,
+            site: Site::Host,
+            gates: &["GATE-ARENA-04"],
+            controls: &["NC-0412"],
+            milestone: Milestone::M1,
+            budget: Budget::DEFAULT,
+            target_count: None,
+            run: run_wheel_loop_host,
+        },
+    ];
     const CONTROLS: &[ControlSpec] = &[ControlSpec {
         id: "NC-0001",
         gate: "GATE-GAUNT-01",

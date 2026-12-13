@@ -19,12 +19,16 @@
 //! - [`transmission`]: four-quadrant loss laws, coupling, and screw mechanics (`BD-074`).
 //! - [`bus`]: power bus node and battery models (`BD-075`, `OPEN-SINEW-4`).
 //! - [`reference`]: host reference arithmetic for batched tiers (`N15a-07`).
+//! - [`stage`]: sampled current-loop and shaft dynamics (`KA-610`).
 //!
 //! Standing rules: zero `unsafe`, zero stdout/stderr printing (L-7), no bare `f64` physical
 //! quantities in public signatures (L-6), and no actuator physical constants in code
 //! (`ADR-SINEW-01`).
 
 #![forbid(unsafe_code)]
+
+#[cfg(all(feature = "conformance", not(debug_assertions)))]
+compile_error!("frob-actuate conformance and mutation features are forbidden in release builds");
 
 pub mod balance;
 pub mod bus;
@@ -36,6 +40,7 @@ pub mod phs;
 pub mod port;
 pub mod reference;
 pub mod rows;
+pub mod stage;
 pub mod thermal;
 pub mod transmission;
 

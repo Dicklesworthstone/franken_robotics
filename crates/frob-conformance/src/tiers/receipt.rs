@@ -24,6 +24,7 @@ use frob_core::id::hash_blob;
 use frob_core::json::{self, Json, Limits};
 use frob_core::stack::StackReceiptHash;
 use frob_core::stack::build_identity::BuildIdentityMode;
+use frob_core::testkit::registry::Controls;
 
 use super::{ControlRunOutcome, ReducedCount, Site, Tier};
 
@@ -400,6 +401,15 @@ pub fn read_and_verify_receipt(path: &Path) -> Result<(GauntletReceipt, String),
 /// `reduced: <count> of <target>` whenever an entry ran at a reduced count.
 #[must_use]
 pub fn format_text_summary(receipt: &GauntletReceipt) -> String {
+    format_text_summary_with_controls(receipt, &Controls::default())
+}
+
+/// Use the registry snapshot from the run to annotate deferred controls without
+/// changing the canonical receipt schema or consulting a later registry.
+pub(super) fn format_text_summary_with_controls(
+    receipt: &GauntletReceipt,
+    controls: &Controls,
+) -> String {
     let mut out = String::new();
     out.push_str(&format!(
         "tier={} filter={} seed={} stack_receipt={} stack_dev={} build_identity={}\n",
@@ -427,11 +437,18 @@ pub fn format_text_summary(receipt: &GauntletReceipt) -> String {
     }
     for c in &receipt.controls {
         out.push_str(&format!(
-            "  control {} ({}): {}\n",
+            "  control {} ({}): {}",
             c.id,
             c.gate,
             c.outcome.as_str()
         ));
+        if c.outcome == ControlRunOutcome::NotYetDue
+            && let Some(due) = controls.get(&c.id).and_then(|ctrl| ctrl.due.as_deref())
+        {
+            out.push_str(" due=");
+            out.push_str(due);
+        }
+        out.push('\n');
     }
     for g in &receipt.gates {
         out.push_str(&format!("  gate {}: {}", g.id, g.line));

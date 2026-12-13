@@ -22,8 +22,8 @@ use frob_conformance::control_runner::{
     SuspectCause, admit_fixed_n_study, append_history_entry, build_suspect_report,
     check_mutation_guard, classify_cart_design, docking_three_gains_min_worst_error,
     docking_two_gains_admitted, enumerate_fixed_n_rule, evaluate_aa_campaign,
-    evaluate_wheel_loop_host_row, inspect_cargo_args, paired_lower_bound_95, parse_history_ndjson,
-    resolve_mutation_route, resolve_review_milestone, run_controls_for_gate,
+    evaluate_wheel_loop_host_row, expect_matches, inspect_cargo_args, paired_lower_bound_95,
+    parse_history_ndjson, resolve_mutation_route, resolve_review_milestone, run_controls_for_gate,
     run_controls_for_gate_default, verify_release_build_fails,
     verify_transported_docking_certificate, wheel_loop_spectral_radius_active,
     wheel_loop_spectral_radius_euler_mutant, wheel_loop_spectral_radius_exact,
@@ -62,7 +62,7 @@ fn isolated_target_dir(label: &str) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(env::temp_dir);
     let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = base.join(format!("frob-n38b-04-{label}-{seq}"));
+    let dir = base.join(format!("frob-n38b-04-{label}-{}-{seq}", std::process::id()));
     fs::create_dir_all(&dir).expect("create target dir");
     dir
 }
@@ -186,21 +186,29 @@ fn mutation_caught_wheel_loop() {
         .expect_err("Euler-order mutant (1.497) must fail wheel-loop row");
     assert!(mutant_err.contains("1.497"), "got: {mutant_err}");
 
-    // Run NC-0412 from the real workspace registry at M1 via M0 host stand-in.
+    // The actuator now owns the mutation. Require the real G1 executable and
+    // its KA-610 host row, independently of the M0 analytic stand-in above.
     let root = workspace_root();
     let (controls, _) = Controls::load(&root).expect("load real controls.toml");
     let mut cfg = ControlRunnerConfig::new(root, Milestone::M1);
-    cfg.allow_m0_host_standin = true;
+    cfg.allow_m0_host_standin = false;
+    cfg.cargo_target_dir = Some(isolated_target_dir("wheel-loop"));
     let verdict = run_controls_for_gate_default("GATE-ARENA-04", true, &controls, &cfg);
     assert_eq!(verdict.lines.len(), 1);
     assert_eq!(verdict.lines[0].id, "NC-0412");
     assert_eq!(
         verdict.lines[0].status,
         ControlStatus::Caught,
-        "NC-0412 must be caught via host stand-in at M0: {:?}",
+        "NC-0412 must be caught by the actuator-backed G1 row: {:?}",
         verdict.lines[0]
     );
-    assert!(verdict.lines[0].observed.contains("1.497"));
+    let observed = &verdict.lines[0].observed;
+    assert!(observed.contains("ka:KA-610@host"), "{observed}");
+    assert!(observed.contains("spectral radius 1.497"), "{observed}");
+    assert!(
+        !observed.contains("control NC-0412"),
+        "recursive control: {observed}"
+    );
     assert_eq!(*verdict.gate_line.outcome(), GateOutcome::Pass);
 }
 
@@ -439,6 +447,8 @@ pub fn value() -> f64 {
         args.iter().any(|a| a == "GATE-DEMO-01"),
         "expected gate filter GATE-DEMO-01, got {args:?}"
     );
+    assert_eq!(std::env::var("FROB_MUTATION_CHILD").as_deref(), Ok("1"));
+    assert_eq!(std::env::var_os("CARGO_BUILD_BUILD_DIR"), std::env::var_os("CARGO_TARGET_DIR"));
     assert!((frob_noop_mut::value() - 0.9207).abs() < 1e-4);
 }
 "#,
@@ -455,6 +465,72 @@ pub fn value() -> f64 {
     assert_eq!(verdict.lines.len(), 1);
     assert_eq!(verdict.lines[0].status, ControlStatus::Missed);
     assert_eq!(*verdict.gate_line.outcome(), GateOutcome::Fail);
+}
+
+#[test]
+fn observables_are_complete_codes_terms_and_values() {
+    for (expected, observed) in [
+        ("FROB-REF-53", "refused with FROB-REF-532"),
+        ("FROB-REF-532", "FROB-REF-532-extra"),
+        ("FROB-REF-532 and FROB-REF-17", "FROB-REF-532"),
+        ("radius 1.497", "radius 1.4975"),
+        ("radius 1.497", "radius 11.497"),
+        ("radius 1.497", "radius -1.497"),
+        ("error 1/65", "error 1/650"),
+        ("fixture-missing", "fixture-missing-other"),
+    ] {
+        assert!(
+            !expect_matches(expected, observed),
+            "{expected} vs {observed}"
+        );
+    }
+    assert!(expect_matches("FROB-REF-532", "(frob-ref-532): refused"));
+    assert!(expect_matches("error 1/65", "reject: error = 1/65."));
+    assert!(expect_matches(
+        "radius 1.497",
+        "radius = 1.497; expected 0.9207"
+    ));
+}
+
+#[test]
+fn compile_error_quoting_expected_value_is_stale() {
+    let registry = r#"schema = "frob.gauntlet.controls/1"
+[[control]]
+id = "NC-0503"
+seed = "CX-262"
+gate = ["GATE-DEMO-03"]
+kind = "mutation"
+target = "frob-broken-mut::compute"
+defect = "the feature cannot compile"
+expect = "wheel-loop row reports 1.497"
+feature = "cx-broken"
+due = "M0"
+"#;
+    let root = create_scratch_mutation_workspace(
+        "compile-error",
+        "frob-broken-mut",
+        "default = []\nconformance = []\ncx-broken = [\"conformance\"]\n",
+        r#"#[cfg(feature = "cx-broken")]
+compile_error!("cannot compile wheel-loop row reports 1.497");
+pub fn compute() -> i32 { 1 }
+"#,
+        "fn main() { assert_eq!(frob_broken_mut::compute(), 1); }",
+        registry,
+    );
+    let mut cfg = ControlRunnerConfig::new(root, Milestone::M0);
+    cfg.cargo_target_dir = Some(isolated_target_dir("compile-error"));
+    let verdict =
+        run_controls_for_gate_default("GATE-DEMO-03", true, &parse_controls(registry), &cfg);
+    assert_eq!(verdict.lines[0].status, ControlStatus::Stale);
+    assert!(
+        verdict.lines[0]
+            .observed
+            .contains("cannot compile wheel-loop row reports 1.497")
+    );
+    assert!(matches!(
+        verdict.gate_line.outcome(),
+        GateOutcome::NotEligible(NotEligibleReason::StaleControl(id)) if id == "NC-0503"
+    ));
 }
 
 #[test]
@@ -944,7 +1020,9 @@ due = "M2"
     );
 
     // 1. At M0: NC-0701 caught, NC-0702 is not-yet-due -> GATE-WS-07 is Pass!
-    let cfg_m0 = ControlRunnerConfig::new(ws.clone(), Milestone::M0);
+    let mut cfg_m0 = ControlRunnerConfig::new(ws.clone(), Milestone::M0);
+    let evidence = ws.join("evidence-m0");
+    cfg_m0.evidence_dir = Some(evidence.clone());
     let v_m0 = run_controls_for_gate("GATE-WS-07", true, &ctrls, &cfg_m0, |ctrl, _| {
         assert_eq!(ctrl.id, "NC-0701");
         ControlEval::Failed {
@@ -954,6 +1032,18 @@ due = "M2"
     assert_eq!(v_m0.lines.len(), 2);
     assert_eq!(v_m0.lines[0].status, ControlStatus::Caught);
     assert_eq!(v_m0.lines[1].status, ControlStatus::NotYetDue);
+    let stream = fs::read_dir(evidence)
+        .expect("evidence directory")
+        .map(|f| fs::read_to_string(f.expect("evidence file").path()).expect("read evidence"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(stream.matches(r#""kind":"nc""#).count(), 2, "{stream}");
+    assert_eq!(stream.matches(r#""kind":"gate""#).count(), 1, "{stream}");
+    for line in &v_m0.lines {
+        assert_eq!(stream.matches(&format!(r#""id":"{}""#, line.id)).count(), 1);
+        assert!(stream.contains(&line.expected));
+        assert!(stream.contains(&line.observed));
+    }
     assert_eq!(v_m0.lines[1].due.as_deref(), Some("M2"));
     assert_eq!(*v_m0.gate_line.outcome(), GateOutcome::Pass);
 

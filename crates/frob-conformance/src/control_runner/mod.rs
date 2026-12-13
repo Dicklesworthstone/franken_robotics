@@ -549,14 +549,14 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     let exp_lower = exp.to_ascii_lowercase();
     let obs_lower = obs.to_ascii_lowercase();
 
-    if obs_lower.contains(&exp_lower) {
+    if obs_lower == exp_lower {
         return true;
     }
 
     // 1. Every `FROB-REF-nnn` code named in `expect` must appear in `observed`.
-    let ref_codes = extract_ref_codes(exp);
+    let ref_codes = extract_ref_codes(&exp_lower);
     if !ref_codes.is_empty() {
-        return ref_codes.iter().all(|code| obs.contains(code.as_str()));
+        return ref_codes.iter().all(|code| contains_term(&obs_lower, code));
     }
 
     // 2. Check distinctive reason/verdict slugs and numeric/rational observables.
@@ -581,16 +581,18 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     let exp_slugs: Vec<&str> = REASON_SLUGS
         .iter()
         .copied()
-        .filter(|slug| exp_lower.contains(slug))
+        .filter(|slug| contains_term(&exp_lower, slug))
         .collect();
     let exp_nums = extract_numeric_observables(exp);
 
     if !exp_slugs.is_empty() || !exp_nums.is_empty() {
-        let slugs_ok = exp_slugs.is_empty() || exp_slugs.iter().all(|s| obs_lower.contains(s));
+        let slugs_ok = exp_slugs.iter().all(|s| contains_term(&obs_lower, s));
         // For numeric observables, the first distinctive decimal/fraction in `expect`
         // is the mutant's reported value (e.g. `1.497` in "reports 1.497 where 0.9207 is true",
         // or `1/65` in "best worst-case error 1/65 m"). Require it to appear in `observed`.
-        let num_ok = exp_nums.first().is_none_or(|n| obs_lower.contains(n));
+        let num_ok = exp_nums
+            .first()
+            .is_none_or(|n| extract_numeric_observables(obs).contains(n));
         return slugs_ok && num_ok;
     }
 
@@ -608,45 +610,45 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     if tokens.is_empty() {
         return false;
     }
-    let matched = tokens.iter().filter(|t| obs_lower.contains(**t)).count();
+    let matched = tokens
+        .iter()
+        .filter(|t| contains_term(&obs_lower, t))
+        .count();
     let needed = tokens.len().min(2);
     matched >= needed
 }
 
-fn extract_ref_codes(s: &str) -> Vec<String> {
-    let mut codes = Vec::new();
-    let bytes = s.as_bytes();
-    let mut i = 0usize;
-    while i + 9 <= bytes.len() {
-        if &bytes[i..i + 9] == b"FROB-REF-" {
-            let mut j = i + 9;
-            while j < bytes.len() && bytes[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > i + 9 {
-                let code = s[i..j].to_owned();
-                if !codes.contains(&code) {
-                    codes.push(code);
-                }
-                i = j;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    codes
+fn term_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_')
+}
+
+fn contains_term(text: &str, term: &str) -> bool {
+    text.match_indices(term).any(|(start, _)| {
+        !text[..start].ends_with(term_char) && !text[start + term.len()..].starts_with(term_char)
+    })
+}
+
+fn extract_ref_codes(s: &str) -> Vec<&str> {
+    s.split(|c| !term_char(c))
+        .filter(|token| {
+            token.strip_prefix("frob-ref-").is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+        .collect()
 }
 
 fn extract_numeric_observables(s: &str) -> Vec<String> {
     let mut nums = Vec::new();
-    for raw in s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '/')) {
-        let tok = raw.trim_matches('.');
+    for raw in s.split(|c: char| !(term_char(c) || c == '.' || c == '/')) {
+        let tok = raw.trim_end_matches('.');
         if tok.is_empty() {
             continue;
         }
         let has_digit = tok.bytes().any(|b| b.is_ascii_digit());
         let is_decimal_or_frac = (tok.contains('.') || tok.contains('/'))
             && tok
+                .trim_start_matches('-')
                 .bytes()
                 .all(|b| b.is_ascii_digit() || b == b'.' || b == b'/');
         if has_digit && is_decimal_or_frac {
@@ -669,15 +671,12 @@ pub fn run_controls_for_gate<F>(
     entries_passed: bool,
     controls: &Controls,
     config: &ControlRunnerConfig,
-    mut evaluator: F,
+    evaluator: F,
 ) -> GateControlVerdict
 where
     F: FnMut(&Control, &ControlRunnerConfig) -> ControlEval,
 {
-    let mut gate_controls: Vec<&Control> = controls.for_gate(gate_id);
-    gate_controls.sort_by(|a, b| a.id.cmp(&b.id));
-
-    let mut lines: Vec<ControlLine> = Vec::with_capacity(gate_controls.len());
+    let lines = run_control_lines(gate_id, controls.for_gate(gate_id), config, evaluator);
     let mut report = GateReport::new(gate_id);
     if let Some(ref ev_dir) = config.evidence_dir {
         report = report.evidence_dir(ev_dir);
@@ -688,6 +687,32 @@ where
         report = report.measured("entries_passed", "0", "bool", Threshold::eq("1"));
     }
 
+    for line in &lines {
+        if let Some(go) = line.status.to_gate_report_outcome() {
+            report = report.recorded_control(&line.id, go);
+        }
+    }
+    GateControlVerdict {
+        gate_id: gate_id.to_owned(),
+        milestone: config.milestone,
+        lines,
+        gate_line: report.finish(),
+    }
+}
+
+/// Evaluate and emit each control once. The caller seals the gate after combining
+/// these observations with its own entry outcomes (including skips and NoClaim).
+pub(crate) fn run_control_lines<F>(
+    gate_id: &str,
+    mut gate_controls: Vec<&Control>,
+    config: &ControlRunnerConfig,
+    mut evaluator: F,
+) -> Vec<ControlLine>
+where
+    F: FnMut(&Control, &ControlRunnerConfig) -> ControlEval,
+{
+    gate_controls.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut lines = Vec::with_capacity(gate_controls.len());
     for ctrl in gate_controls {
         // Step 1: Milestone `due` filter (`not-yet-due` neither blocks nor supports).
         if is_not_yet_due(ctrl, config.milestone) {
@@ -714,9 +739,6 @@ where
                 "control is staged as obligation",
             );
             emit_control_evidence(&line, config.evidence_dir.as_deref());
-            if let Some(go) = line.status.to_gate_report_outcome() {
-                report = report.control(&ctrl.id, go);
-            }
             lines.push(line);
             continue;
         }
@@ -804,20 +826,9 @@ where
         // Step 4: Emit unit-test evidence line.
         emit_control_evidence(&line, config.evidence_dir.as_deref());
 
-        // Step 5: Report into GateReport (NotYetDue omitted; CaughtUnexpected -> Missed).
-        if let Some(go) = line.status.to_gate_report_outcome() {
-            report = report.control(&ctrl.id, go);
-        }
         lines.push(line);
     }
-
-    let gate_line = report.finish();
-    GateControlVerdict {
-        gate_id: gate_id.to_owned(),
-        milestone: config.milestone,
-        lines,
-        gate_line,
-    }
+    lines
 }
 
 /// Run all negative controls for `gate_id` using the built-in five-kind dispatcher.
@@ -1050,8 +1061,14 @@ recorded = { date = "2026-11-24", session = "probe", implemented_by = "" }
     }
 
     if ctrl.target.contains("eval-preanalyze") || text.contains("practical-tie") {
-        let n = parse_u32_field(&text, "n").unwrap_or(64);
-        let margin = parse_f64_field(&text, "margin").unwrap_or(0.05);
+        let (Some(n), Some(margin)) = (
+            parse_u32_field(&text, "n").filter(|n| *n > 0),
+            parse_f64_field(&text, "margin").filter(|m| *m > 0.0 && *m < 1.0),
+        ) else {
+            return ControlEval::Stale {
+                detail: format!("invalid or missing fixed-n study parameters in {fx_rel}"),
+            };
+        };
         match examples::admit_fixed_n_study(n, margin, &["practical-tie"], true) {
             Ok(plan) => ControlEval::DidNotFail {
                 detail: format!("fixed-n study admitted unreachable tie at n={}", plan.n),

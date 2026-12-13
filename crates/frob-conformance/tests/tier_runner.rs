@@ -677,6 +677,109 @@ controls = ["NC-0001"]
     assert!(!out_pass.has_failure);
 }
 
+#[test]
+fn tier_runs_every_due_registry_control_once_in_id_order() {
+    let table = sample_table(); // Only NC-0001 has a callback for this gate.
+    let ws = scratch_dir("registry-controls");
+    write_scratch_gates(
+        &ws,
+        r#"schema = "frob.gates/1"
+[[gate]]
+id = "GATE-GAUNT-01"
+claim = "known-answer"
+claim_id = "INV-GAUNT-02"
+section = "38.15"
+threshold = "control required"
+milestone = "M0"
+tier = ["G0:host"]
+controls = ["NC-0002", "NC-0001"]
+"#,
+    );
+    let mut opts = RunOptions::for_scratch(ws.clone(), ws.join("receipts"));
+    opts.filter = Some("GATE-GAUNT-01".to_owned());
+    let run = |opts: &RunOptions, gate: &str, first, second| {
+        let out = run_tier(&table, opts).expect("tier run");
+        let (receipt, hash) = read_and_verify_receipt(&out.receipt_path).expect("verify receipt");
+        assert_eq!(hash, out.receipt_hash);
+        assert_eq!(receipt.gates.len(), 1);
+        assert_eq!(receipt.gates[0].line, gate);
+        assert_eq!(out.has_failure, gate == "fail");
+        assert_eq!(receipt.controls.len(), 2);
+        for (row, (id, outcome)) in receipt
+            .controls
+            .iter()
+            .zip([("NC-0001", first), ("NC-0002", second)])
+        {
+            assert_eq!(row.id, id);
+            assert_eq!(row.gate, "GATE-GAUNT-01");
+            assert_eq!(row.outcome, outcome);
+        }
+        out.text_summary
+    };
+    use ControlRunOutcome::{Caught, Missed, NotYetDue, Stale};
+    // Without a file, the missing second callback still blocks a pass.
+    run(&opts, "not-eligible", Caught, Stale);
+
+    let registry = ws.join(frob_conformance::controls::CONTROLS_PATH);
+    let controls = r#"schema = "frob.gauntlet.controls/1"
+[[control]]
+id = "NC-0001"
+seed = "KA-612"
+gate = ["GATE-GAUNT-01"]
+kind = "planted-input"
+target = "N24b-01:eval-preanalyze-unreachable-tie"
+defect = "unreachable tie"
+expect = "FROB-REF-532"
+fixture = "fixtures/first.toml"
+due = "M1"
+
+[[control]]
+id = "NC-0002"
+seed = "KA-612"
+gate = ["GATE-GAUNT-01"]
+kind = "planted-input"
+target = "N24b-01:eval-preanalyze-unreachable-tie"
+defect = "unreachable tie"
+expect = "FROB-REF-532"
+fixture = "fixtures/second.toml"
+due = "M2"
+"#;
+    write_file(&registry, controls);
+    let tie = "# synthetic\nn = 64\nmargin = 0.05\n";
+    write_file(&ws.join("fixtures/first.toml"), tie);
+    // The hardcoded caught callback cannot override the M1 due date.
+    let summary = run(&opts, "not-eligible", NotYetDue, NotYetDue);
+    assert!(summary.contains("due=M1") && summary.contains("due=M2"));
+    opts.milestone = Milestone::M1;
+    run(&opts, "pass", Caught, NotYetDue);
+    opts.milestone = Milestone::M2;
+    run(&opts, "not-eligible", Caught, Stale);
+    let second = ws.join("fixtures/second.toml");
+    write_file(&second, "# synthetic\nn = invalid\nmargin = 0.05\n");
+    run(&opts, "not-eligible", Caught, Stale);
+    write_file(&second, "# synthetic\nn = 86\nmargin = 0.05\n");
+    run(&opts, "fail", Caught, Missed);
+    write_file(&second, tie);
+    run(&opts, "pass", Caught, Caught);
+    write_file(&registry, &controls.replace("FROB-REF-532", "FROB-REF-53"));
+    run(&opts, "fail", Missed, Missed);
+
+    // Neither a broken back-link nor a corrupt registry may fall back to callbacks.
+    write_file(
+        &registry,
+        &controls.replace("GATE-GAUNT-01", "GATE-GAUNT-05"),
+    );
+    assert!(matches!(
+        run_tier(&table, &opts),
+        Err(RunError::Registry(_))
+    ));
+    write_file(&registry, "invalid [[");
+    assert!(matches!(
+        run_tier(&table, &opts),
+        Err(RunError::Registry(_))
+    ));
+}
+
 // ============================================================================
 // 6. skip_counted_not_passed
 // ============================================================================
@@ -990,6 +1093,25 @@ fn receipt_path_last_line() {
         b1, b2,
         "two G0 runs with same seed/filter/commit must produce byte-identical receipts modulo started/wall_ms/session"
     );
+}
+
+#[test]
+fn g1_wheel_loop_measures_the_actuator_before_the_mutation_is_due() {
+    let table = frob_conformance::tiers::builtins::g1_table().expect("G1");
+    let mut opts = RunOptions::for_scratch(workspace_root(), scratch_dir("wheel-loop"));
+    opts.filter = Some("GATE-ARENA-04".to_owned());
+    let out = run_tier(&table, &opts).expect("wheel-loop host run");
+    let (receipt, _) = read_and_verify_receipt(&out.receipt_path).expect("verify wheel receipt");
+    assert!(!out.has_failure, "{}", out.text_summary);
+    assert_eq!(receipt.entries.len(), 1);
+    let row = &receipt.entries[0];
+    assert_eq!(row.id, "ka:KA-610@host");
+    assert_eq!(row.outcome, "pass");
+    assert_eq!(row.measured.as_ref().expect("radii").value, "0.9207/1.4820");
+    assert_eq!(receipt.controls.len(), 1);
+    assert_eq!(receipt.controls[0].id, "NC-0412");
+    assert_eq!(receipt.controls[0].outcome, ControlRunOutcome::NotYetDue);
+    assert_eq!(receipt.gates[0].line, "not-eligible");
 }
 
 #[test]

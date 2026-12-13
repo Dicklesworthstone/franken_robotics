@@ -15,14 +15,18 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use frob_core::id::hash_blob;
 use frob_core::registry::toml::{self, Value as TomlValue};
 use frob_core::stack::{BUILD_IDENTITY_MODE, BUILT_UNDER};
+use frob_core::testkit::registry::Controls;
 use frob_core::testkit::{GateOutcome, GateReport, Threshold};
 
+use crate::control_runner::mutation::MUTATION_CHILD;
+use crate::control_runner::{ControlRunnerConfig, evaluate_control_default, run_control_lines};
+use crate::controls::CONTROLS_PATH;
 use crate::gates_v0::{GATES_PATH, GateRegistry};
 use crate::reasons::{HarnessReason, workspace_root as default_workspace_root};
 
 use super::receipt::{
     GAUNTLET_RECEIPT_SCHEMA, GauntletReceipt, ReceiptControl, ReceiptCounts, ReceiptEntry,
-    ReceiptError, ReceiptGate, ReceiptMeasured, format_text_summary, write_receipt,
+    ReceiptError, ReceiptGate, ReceiptMeasured, format_text_summary_with_controls, write_receipt,
 };
 use super::select::{SelectError, select_entries};
 use super::{ControlRunOutcome, Ctx, DeviceAvailability, Milestone, Outcome, TierTable};
@@ -114,7 +118,7 @@ impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Selection(e) => write!(f, "{e}"),
-            Self::Registry(e) => write!(f, "failed to load `{GATES_PATH}`: {e}"),
+            Self::Registry(e) => write!(f, "failed to load tier registry: {e}"),
             Self::NoClaimOnNonReality {
                 entry_id,
                 gate_id,
@@ -161,11 +165,18 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
     let gate_reg = if opts.workspace_root.join(GATES_PATH).exists() {
         Some(
             GateRegistry::load(&opts.workspace_root)
-                .map_err(|e| RunError::Registry(e.to_string()))?,
+                .map_err(|e| RunError::Registry(format!("{GATES_PATH}: {e}")))?,
         )
     } else {
         None
     };
+
+    let (controls, has_registry) = Controls::load(&opts.workspace_root)
+        .map_err(|e| RunError::Registry(format!("{CONTROLS_PATH}: {e}")))?;
+    let mut config = ControlRunnerConfig::new(opts.workspace_root.clone(), opts.milestone);
+    config.tier_target = table.tier().target_name().to_owned();
+    let mutation_child =
+        cfg!(feature = "gauntlet-mutations") && env::var_os(MUTATION_CHILD).is_some();
 
     let mut receipt_entries: Vec<ReceiptEntry> = Vec::with_capacity(selected.entries.len());
     let mut counts = ReceiptCounts::default();
@@ -181,7 +192,6 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
         any_non_no_claim: bool,
         reduced: bool,
         measurements: Vec<(String, String, String, String, bool)>,
-        declared_controls: BTreeSet<String>,
     }
     let mut per_gate: BTreeMap<String, GateEntryAcc> = BTreeMap::new();
 
@@ -312,9 +322,6 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
             if reduced.is_some() {
                 acc.reduced = true;
             }
-            for &cid in entry.controls {
-                acc.declared_controls.insert(cid.to_owned());
-            }
             match &outcome {
                 Outcome::Pass { measured, .. } => {
                     acc.passed = true;
@@ -379,45 +386,60 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
             continue;
         }
 
-        // Determine eligible controls for this gate:
-        // If `gate_id` is in `registries/gates.toml`, only controls listed in
-        // `gate_row.controls` are eligible (so emptying `controls = []` in a
-        // scratch registry makes the gate `not-eligible`).
-        let registry_allowed_controls: Option<BTreeSet<&str>> = gate_reg
+        let allowed: Option<BTreeSet<&str>> = gate_reg
             .as_ref()
             .and_then(|reg| reg.get(gate_id))
             .map(|row| row.controls.iter().map(String::as_str).collect());
-
-        let mut gate_ctrl_results: Vec<(String, ControlRunOutcome)> = Vec::new();
-        for ctrl in table.controls() {
-            if ctrl.gate != gate_id {
-                continue;
+        let start = receipt_controls.len();
+        // A mutant reruns the entries only. It cannot plant another mutant or
+        // earn a passing gate line without independent control observations.
+        if !mutation_child && !allowed.as_ref().is_some_and(BTreeSet::is_empty) {
+            if has_registry {
+                let rows = controls.for_gate(gate_id);
+                if let Some(ids) = &allowed
+                    && let Some(id) = ids
+                        .symmetric_difference(&rows.iter().map(|c| c.id.as_str()).collect())
+                        .next()
+                {
+                    return Err(RunError::Registry(format!(
+                        "{gate_id} and {id} must name each other in {GATES_PATH} and {CONTROLS_PATH}"
+                    )));
+                }
+                let lines = run_control_lines(gate_id, rows, &config, |ctrl, cfg| {
+                    evaluate_control_default(ctrl, gate_id, cfg)
+                });
+                receipt_controls.extend(lines.iter().map(|line| line.to_receipt_control()));
+            } else {
+                // Standalone tier tables without controls.toml supply their own
+                // callbacks. A missing callback cannot be covered by a peer.
+                let callbacks: BTreeMap<_, _> = table
+                    .controls()
+                    .iter()
+                    .filter(|ctrl| ctrl.gate == gate_id)
+                    .map(|ctrl| (ctrl.id, ctrl.run))
+                    .collect();
+                let ids = allowed.unwrap_or_else(|| callbacks.keys().copied().collect());
+                for id in ids {
+                    let outcome = callbacks.get(id).map_or(ControlRunOutcome::Stale, |run| {
+                        run(&mut Ctx {
+                            seed: opts.seed,
+                            tier: table.tier(),
+                            site: super::Site::Host,
+                            milestone: opts.milestone,
+                            workspace_root: opts.workspace_root.clone(),
+                            requested_count: selected.count_override,
+                            target_count: None,
+                        })
+                    });
+                    receipt_controls.push(ReceiptControl {
+                        id: id.to_owned(),
+                        gate: gate_id.clone(),
+                        outcome,
+                    });
+                }
             }
-            if let Some(ref allowed) = registry_allowed_controls
-                && !allowed.contains(ctrl.id)
-            {
-                continue;
-            }
-            let mut ctrl_ctx = Ctx {
-                seed: opts.seed,
-                tier: table.tier(),
-                site: super::Site::Host,
-                milestone: opts.milestone,
-                workspace_root: opts.workspace_root.clone(),
-                requested_count: selected.count_override,
-                target_count: None,
-            };
-            let ctrl_outcome = (ctrl.run)(&mut ctrl_ctx);
-            if ctrl_outcome == ControlRunOutcome::Missed {
-                has_failure = true;
-            }
-            receipt_controls.push(ReceiptControl {
-                id: ctrl.id.to_owned(),
-                gate: gate_id.clone(),
-                outcome: ctrl_outcome,
-            });
-            gate_ctrl_results.push((ctrl.id.to_owned(), ctrl_outcome));
         }
+        let gate_ctrl_results = &receipt_controls[start..];
 
         // Build the sealed `GateLine` strictly through `frob_core::testkit::GateReport`.
         let mut report = GateReport::new(gate_id);
@@ -427,22 +449,23 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
             report = report.measured("entry_status", "1", "pass", Threshold::eq("1"));
         }
 
-        if (acc.skipped_or_obligation || acc.no_claim_reason.is_some()) && !acc.failed {
-            // A skipped site, obligation, or partial NoClaim is never eligible for `pass`.
-            // Feed only missed/stale controls (so a missed control still yields `fail`), and
-            // withhold caught controls so `GateReport` emits `not-eligible`.
-            for (cid, co) in &gate_ctrl_results {
-                if matches!(co, ControlRunOutcome::Missed | ControlRunOutcome::Stale)
-                    && let Some(go) = co.to_gate_report_outcome()
-                {
-                    report = report.control(cid, go);
-                }
+        // A skipped site, obligation or partial NoClaim cannot earn a pass.
+        let partial = (acc.skipped_or_obligation || acc.no_claim_reason.is_some()) && !acc.failed;
+        for ctrl in gate_ctrl_results {
+            if partial
+                && !matches!(
+                    ctrl.outcome,
+                    ControlRunOutcome::Missed | ControlRunOutcome::Stale
+                )
+            {
+                continue;
             }
-        } else {
-            for (cid, co) in &gate_ctrl_results {
-                if let Some(go) = co.to_gate_report_outcome() {
-                    report = report.control(cid, go);
-                }
+            if let Some(go) = ctrl.outcome.to_gate_report_outcome() {
+                report = if has_registry {
+                    report.recorded_control(&ctrl.id, go)
+                } else {
+                    report.control(&ctrl.id, go)
+                };
             }
         }
 
@@ -492,7 +515,7 @@ pub fn run_tier(table: &TierTable, opts: &RunOptions) -> Result<TierRunOutput, R
 
     let (receipt_path, receipt_hash) =
         write_receipt(&opts.receipts_dir, &receipt).map_err(RunError::Receipt)?;
-    let text_summary = format_text_summary(&receipt);
+    let text_summary = format_text_summary_with_controls(&receipt, &controls);
 
     Ok(TierRunOutput {
         receipt,

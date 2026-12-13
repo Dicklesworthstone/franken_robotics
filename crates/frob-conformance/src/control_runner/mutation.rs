@@ -24,6 +24,9 @@ use frob_core::testkit::registry::Control;
 
 use super::{ControlEval, detect_annex_workspace};
 
+/// Set only on the Cargo invocation that reruns a tier's entries under a mutant.
+pub(crate) const MUTATION_CHILD: &str = "FROB_MUTATION_CHILD";
+
 /// Resolved execution route for one `mutation` control.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MutationRoute {
@@ -323,9 +326,16 @@ pub fn build_cargo_command(
             .or_else(|| env::var_os("TMPDIR"))
             .map(PathBuf::from)
             .unwrap_or_else(env::temp_dir);
-        base.join("frob-control-runner")
+        base.join(format!("frob-control-runner-{}", std::process::id()))
     });
-    cmd.env("CARGO_TARGET_DIR", isolated_target);
+    // E2E lanes set both directories. Inheriting the parent's build directory
+    // can block the child on a lock held by the Cargo process waiting for it.
+    cmd.env("CARGO_TARGET_DIR", &isolated_target)
+        .env("CARGO_BUILD_BUILD_DIR", &isolated_target)
+        .env("CARGO_TERM_COLOR", "never");
+    if matches!(route, MutationRoute::WorkspaceTier { .. }) {
+        cmd.env(MUTATION_CHILD, "1");
+    }
     cmd
 }
 
@@ -389,13 +399,11 @@ pub fn run_mutation_control(
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let combined = format!("{stdout}\n{stderr}");
-
     if output.status.success() {
         // A libtest binary whose filter matched zero tests exits 0 with
         // `running 0 tests`; never mistake an empty filter match for a
         // mutant that passed every entry.
-        if stdout.contains("running 0 tests") {
+        if stdout.lines().any(|line| line.trim() == "running 0 tests") {
             return ControlEval::Stale {
                 detail: format!(
                     "mutant build `{}` matched 0 tests under route {route:?} (empty test filter match)",
@@ -411,18 +419,34 @@ pub fn run_mutation_control(
         };
     }
 
-    // Distinguish missing/uncompilable feature (stale) from test failure (caught / caught-unexpected).
-    if stderr.contains("does not have feature")
-        || stderr.contains("does not have these features")
-        || stderr.contains("none of the selected packages contains these features")
-    {
+    // An unsuccessful build can quote the expected value in a compiler
+    // diagnostic. Only a failing test executable can catch the mutation.
+    let test_failed = stderr
+        .lines()
+        .any(|line| line.starts_with("error: test failed"))
+        || stdout
+            .lines()
+            .any(|line| line.starts_with("test result: FAILED."));
+    if !test_failed || stderr.contains("empty selection for filter") {
         return ControlEval::Stale {
-            detail: stderr.trim().to_owned(),
+            detail: format!(
+                "mutant {} did not run its test: {stdout}\n{stderr}",
+                control.id
+            ),
         };
     }
 
+    // Keep runtime panic output from harness=false tiers, excluding build
+    // warnings and Cargo's own rerun command from the observable.
+    let runtime = stderr
+        .rsplit_once("Running ")
+        .and_then(|(_, invocation)| invocation.split_once('\n'))
+        .map_or(stderr.as_ref(), |(_, rest)| rest)
+        .split("error: test failed")
+        .next()
+        .unwrap_or_default();
     ControlEval::Failed {
-        observed: combined.trim().to_owned(),
+        observed: format!("{stdout}\n{runtime}").trim().to_owned(),
     }
 }
 

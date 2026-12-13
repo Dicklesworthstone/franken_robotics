@@ -15,6 +15,11 @@
 //! 5. `a-a` — One-sided 95% paired lower bound on ten equal arms (`GATE-GAUNT-09` / `PO-GAUNT-01`,
 //!    Plan §38.12): exact `1.0`, does not clear `1.02`.
 
+use frob_actuate::stage::{CurrentLoop, integrate};
+use frob_core::qty::{
+    AngularDamping, AngularVelocity, Current, Inductance, MomentOfInertia, Resistance, Time,
+    TorqueConstant,
+};
 use frob_core::registry::toml::{self, Value as TomlValue};
 
 use crate::compendium::rat::{Rat, r};
@@ -88,6 +93,32 @@ pub fn wheel_loop_spectral_radius_exact() -> f64 {
 #[must_use]
 pub fn wheel_loop_spectral_radius_r_iref() -> f64 {
     exact_wheel_loop_spectral_radius_for_gain(WHEEL_KI + WHEEL_R)
+}
+
+/// Measure the implemented one-tick map independently of the analytic oracle.
+/// Each column starts from one basis vector and holds its sampled target for
+/// the whole 10 ms, even as the shaft speed changes during the 20 substeps.
+pub fn wheel_loop_stage_radius(gain: Resistance) -> Result<f64, String> {
+    let model = CurrentLoop {
+        gain,
+        inductance: Inductance::new(WHEEL_L),
+        inertia: MomentOfInertia::new(WHEEL_J),
+        damping: AngularDamping::new(WHEEL_B),
+        torque_constant: TorqueConstant::new(WHEEL_KT),
+    };
+    let mut map = [[0.0; 2]; 2];
+    for (col, (w0, i0)) in [(1.0, 0.0), (0.0, 1.0)].into_iter().enumerate() {
+        let target = Current::new(-WHEEL_KW * w0);
+        let mut w = AngularVelocity::new(w0);
+        let mut i = Current::new(i0);
+        for tick in 0..WHEEL_SUBSTEPS {
+            (w, i) = integrate(&model, w, i, target, Time::new(WHEEL_SUBSTEP_S))
+                .ok_or_else(|| format!("invalid wheel-loop stage at column {col}, step {tick}"))?;
+        }
+        map[0][col] = w.value();
+        map[1][col] = i.value();
+    }
+    Ok(spectral_radius_2x2(map))
 }
 
 /// Mutant one-tick spectral radius (`CX-262` / `NC-0412`): explicit Euler updating

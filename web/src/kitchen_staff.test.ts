@@ -1266,6 +1266,39 @@ describe('cook segment mass moments and bipedal support balance (FD-KITCHEN-COM)
     }
   });
 
+  test('a planted torso turn advances the short cook’s shoulder within the rig limits and respects a blocked step', () => {
+    const crew = new KitchenStaffCrew(manifest);
+    const at = {x: 14.042, y: 7.958, yaw: 0};
+    const cmd = {
+      staff_id: 'cook', seq: 1, preset: 'p05', at, goal: at, activity: 'prep', gesture: 'touch',
+      free_hand: 'tuck', work_point: {x: 14.57, y: 7.9, z: 1.677},
+    } as const;
+    for (const angle of [NaN, -Math.PI / 4, Math.PI / 4]) {
+      expect(() => crew.dispatch({...cmd, torso_yaw_rad: angle})).toThrow(/torso_yaw_rad/);
+    }
+    crew.dispatch(cmd);
+    const dt = 1 / 30;
+    for (let i = 0; i < 45; i++) crew.step(dt);
+    const before = crew.frames()[0]!;
+    expect(before.sockets.pinch_grip_R[0]).toBeLessThan(cmd.work_point.x - 0.02);
+    crew.dispatch({...cmd, seq: 2, torso_yaw_rad: -35 * Math.PI / 180});
+    crew.propose(dt);
+    crew.commitFraction('cook', 0);
+    expect(crew.frames()[0]!.audit.joint_angles_deg.torso_yaw).toBe(before.audit.joint_angles_deg.torso_yaw);
+    let last = before;
+    for (let i = 0; i < 45; i++) {
+      const next = crew.step(dt)[0]!;
+      expect(Math.abs(next.audit.joint_angles_deg.torso_yaw - last.audit.joint_angles_deg.torso_yaw))
+        .toBeLessThanOrEqual(1.5 * dt * 180 / Math.PI + 1e-8);
+      expect(next.audit.com_inside_support).toBe(true);
+      last = next;
+    }
+    expect(last.audit.joint_angles_deg.torso_yaw).toBeCloseTo(-35, 7);
+    expect(last.root).toEqual(at);
+    const hand = last.sockets.pinch_grip_R, target = cmd.work_point;
+    expect(Math.hypot(hand[0] - target.x, hand[1] - target.y, hand[2] - target.z)).toBeLessThan(0.005);
+  });
+
   test('right_elbow_swivel_rad validates bounds, elevates forearm_R cleanly with hand socket fixed, and honors commitFraction', () => {
     const dt = 1 / 30;
     const at = {x: 14.1, y: 6.9, yaw: 0};

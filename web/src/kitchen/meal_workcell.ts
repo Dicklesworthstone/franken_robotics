@@ -3039,6 +3039,8 @@ export class MealWorkcell {
         left_work_point: left ? { x: left.x, y: -left.z, z: left.y } : undefined,
         left_pinch: Boolean(pour?.leftPinch && left),
         preserve_work_grip: keepWorkingGrip,
+        torso_yaw_rad: tool && "torsoYawRad" in tool && typeof tool.torsoYawRad === "number"
+          ? tool.torsoYawRad : undefined,
         right_elbow_swivel_rad: tool && "rightElbowSwivelRad" in tool && typeof tool.rightElbowSwivelRad === "number"
           ? tool.rightElbowSwivelRad
           // The raised oil-bottle grip is under the pouring forearm.

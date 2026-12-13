@@ -925,6 +925,8 @@ export interface StaffDispatch {
   open_pinch?: boolean;
   /** Outward/upward swivel of the right elbow about the shoulder-to-hand axis [rad], clamped to [0, 2.65]. */
   right_elbow_swivel_rad?: number;
+  /** Optional spine twist for a reach with planted feet [rad]. Negative brings the right shoulder forward. */
+  torso_yaw_rad?: number;
   max_walk_speed_m_s?: number;
   /**
    * Hold this facing (kitchen yaw [rad]) while walking the via points and goal, instead of turning to the direction
@@ -1487,7 +1489,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   if (explicit.length) meanRight /= explicit.length;
   const comfort = 0.78 * (p.upperArm + p.forearm);
   let tfDeg = clamp(Math.atan2(Math.max(maxForward - comfort, 0), 0.45 * p.H) * DEG, rom.torso_flex[0], rom.torso_flex[1]);
-  const tyDeg = clamp(Math.atan2(meanRight, 0.65) * DEG * 0.25, rom.torso_yaw[0], rom.torso_yaw[1]);
+  const tyDeg = clamp((d.torso_yaw_rad ?? Math.atan2(meanRight, 0.65) * 0.25) * DEG, rom.torso_yaw[0], rom.torso_yaw[1]);
   const spineLen = p.shoulder - p.hip;
   // Correction 8: the smallest further hinge that brings every task target within the arm's reach, with the
   // shoulders placed by the skeleton's own spine chain.
@@ -2172,6 +2174,13 @@ export class KitchenStaffCrew {
       throw new Error(`staff dispatch: a one-handed carry holds less than ${HEAVY_DUAL_HAND_THRESHOLD_KG} kg, not ${cmd.load.mass_kg} kg`);
     }
     const existing = this.members.get(cmd.staff_id);
+    if (cmd.torso_yaw_rad !== undefined) {
+      checkFinite('torso_yaw_rad', cmd.torso_yaw_rad);
+      const [lo, hi] = (existing?.rig ?? this.rig(cmd.preset ?? 'p50')).rom.torso_yaw;
+      if (cmd.torso_yaw_rad < lo * RAD || cmd.torso_yaw_rad > hi * RAD) {
+        throw new Error('staff dispatch: torso_yaw_rad exceeds the rig’s spine range');
+      }
+    }
     if (cmd.carry_pinch_height_m !== undefined) {
       const height = cmd.carry_pinch_height_m;
       checkFinite('carry_pinch_height_m', height);

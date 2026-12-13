@@ -111,17 +111,21 @@ fi
 e2e_assert_file "validate_register_bin_exists" "${VALIDATE_BIN}" --gate "GATE-GAUNT-10"
 
 ACTIVE_GATES="${GATES_SRC}"
+PLANT_TAG=""
 if e2e_plant "deleted-gate-hab-16"; then
   ACTIVE_GATES="${PLANT_DELETED_16}"
+  PLANT_TAG="deleted-gate-hab-16:"
 elif e2e_plant "copied-threshold-pass"; then
   ACTIVE_GATES="${PLANT_COPIED_PASS}"
+  PLANT_TAG="copied-threshold-pass:"
 elif e2e_plant "decided-kill-no-adr"; then
   ACTIVE_GATES="${PLANT_NO_ADR}"
+  PLANT_TAG="decided-kill-no-adr:"
 fi
 
-e2e_cmd --name "validate_register_live" --expect-exit "0,2" -- \
+e2e_cmd --name "validate_register_live" --expect-exit "0,2,3" -- \
   "${VALIDATE_BIN}" --file "${ACTIVE_GATES}"
-e2e_assert_eq "validate_register_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
+e2e_assert_eq "${PLANT_TAG}validate_register_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
 
 # ---------------------------------------------------------------------------
 # Step 2: Run habitat_gates_consistent --nocapture and full habitat_gates suite
@@ -130,7 +134,7 @@ e2e_step "habitat_gates_consistent" "Run habitat_gates_consistent --nocapture an
 e2e_cmd --name "cargo_test_habitat_consistent" --expect-exit "0,101" -- \
   env "CARGO_TARGET_DIR=${CARGO_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_DIR}" "FROB_GATES_FILE=${ACTIVE_GATES}" \
   cargo test --manifest-path "${MANIFEST}" --offline -j 1 -p frob-conformance --test habitat_gates -- habitat_gates_consistent --nocapture --test-threads=1
-e2e_assert_eq "habitat_gates_consistent_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
+e2e_assert_eq "${PLANT_TAG}habitat_gates_consistent_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-10"
 
 CONSISTENT_OUT="${E2E_LAST_STDOUT}"
 for row_id in \
@@ -143,7 +147,7 @@ for row_id in \
   if grep -F "${row_id} |" "${CONSISTENT_OUT}" >/dev/null 2>&1; then
     present="1"
   fi
-  e2e_assert_eq "habitat_row_${row_id}_printed" "${present}" "1" --gate "GATE-GAUNT-10"
+  e2e_assert_eq "${PLANT_TAG}habitat_row_${row_id}_printed" "${present}" "1" --gate "GATE-GAUNT-10"
 done
 
 e2e_step "habitat_gates_unit_suite" "Run all 8 habitat_gates unit tests"

@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use xtask::e2e_json::{JsonValue, parse_strict};
 use xtask::e2e_runner::run_script;
 
-static PINNED_TOOL: OnceLock<PathBuf> = OnceLock::new();
+static PINNED_TOOL: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
 
 #[test]
 #[ignore = "pinned e2e: the orchestrator runs it with --ignored"]
@@ -25,13 +25,11 @@ fn habitat_gates_status_verify_plants() {
 }
 
 fn run_lane(tag: &str, flags: &[&str], check_plain_asserts: bool) {
-    let (root, work, tool) = prepare_lane(tag);
+    let (root, work, tool, target_shared) = prepare_lane(tag);
     let logs = work.join("logs");
     let scratch = work.join("scratch");
-    let target_base = work.join("rch-target");
     fs::create_dir_all(&logs).expect("create lane logs dir");
     fs::create_dir_all(&scratch).expect("create lane scratch dir");
-    fs::create_dir_all(&target_base).expect("create lane target base");
     assert!(
         !work.starts_with(&root),
         "lane scratch must live outside checkout: {work:?}"
@@ -39,11 +37,13 @@ fn run_lane(tag: &str, flags: &[&str], check_plain_asserts: bool) {
 
     let vars = [
         ("CARGO_BUILD_JOBS", "1"),
+        ("CARGO_INCREMENTAL", "0"),
+        ("CARGO_PROFILE_DEV_DEBUG", "0"),
         ("CARGO_NET_OFFLINE", "true"),
         ("E2E_LOGS_ROOT", logs.to_str().unwrap()),
         ("E2E_SCRATCH_ROOT", scratch.to_str().unwrap()),
-        ("RCH_TARGET_BASE", target_base.to_str().unwrap()),
-        ("FROB_E2E_CARGO_TARGET_DIR", target_base.to_str().unwrap()),
+        ("RCH_TARGET_BASE", target_shared.to_str().unwrap()),
+        ("FROB_E2E_CARGO_TARGET_DIR", target_shared.to_str().unwrap()),
         ("FROB_E2E_TOOL", tool.to_str().unwrap()),
         ("E2E_DRY_RUN", "0"),
     ];
@@ -100,10 +100,25 @@ fn run_lane(tag: &str, flags: &[&str], check_plain_asserts: bool) {
                 "missing passed assert `{req}` in {passed:?}"
             );
         }
+    } else {
+        for plant in [
+            "deleted-gate-hab-16",
+            "copied-threshold-pass",
+            "decided-kill-no-adr",
+        ] {
+            let needle = format!("plant={plant}");
+            assert!(
+                stdout
+                    .lines()
+                    .any(|line| line.starts_with("PASS  habitat_gates_status ")
+                        && line.contains(&needle)),
+                "missing caught plant `{plant}` in stdout:\n{stdout}"
+            );
+        }
     }
 }
 
-fn prepare_lane(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+fn prepare_lane(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -116,13 +131,13 @@ fn prepare_lane(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
         .join(format!("{tag}-{}-{stamp}", std::process::id()));
     fs::create_dir_all(&work).expect("create private lane directory");
     let work = work.canonicalize().expect("resolve lane directory");
-    let tool = PINNED_TOOL
+    let (tool, target_shared) = PINNED_TOOL
         .get_or_init(|| build_pinned_e2e_tool(&root))
         .clone();
-    (root, work, tool)
+    (root, work, tool, target_shared)
 }
 
-fn build_pinned_e2e_tool(root: &Path) -> PathBuf {
+fn build_pinned_e2e_tool(root: &Path) -> (PathBuf, PathBuf) {
     let manifest = root.join("Cargo.toml");
     let target = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("n19c-29-frob-e2e-tool-{}", std::process::id()));
@@ -147,6 +162,8 @@ fn build_pinned_e2e_tool(root: &Path) -> PathBuf {
         .current_dir(root)
         .env("CARGO_TARGET_DIR", &target)
         .env("CARGO_BUILD_BUILD_DIR", &target)
+        .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .env("CARGO_NET_OFFLINE", "true")
         .status()
         .expect("launch pinned frob-e2e build");
@@ -154,5 +171,5 @@ fn build_pinned_e2e_tool(root: &Path) -> PathBuf {
 
     let tool = target.join("debug/frob-e2e");
     assert!(tool.is_file(), "pinned frob-e2e missing: {tool:?}");
-    tool
+    (tool, target)
 }

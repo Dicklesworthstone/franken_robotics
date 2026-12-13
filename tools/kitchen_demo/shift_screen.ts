@@ -25,7 +25,7 @@
  * every fall with the member's seed and factor values, counts the first falls by robot, job and first sign, and bounds
  * the per-segment probability of a fall (Clopper-Pearson).
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { keyedUniform, resolveFactors, type FactorFile } from "../../web/src/kitchen/shift_factors";
@@ -106,6 +106,7 @@ function write(plan: Plan, factorSha256: string, out = values.out!) {
   // A follow-on ensemble must not replace the screen or another batch awaiting analysis.
   if (plan.screen && (existsSync(path) || existsSync(out))) throw new Error("--ensemble-out needs a separate, unused destination");
   const flag = plan.screen ? "wx" : "w";
+  mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(plan.jobs, null, 1) + "\n", { flag });
   writeFileSync(path, JSON.stringify(plan) + "\n", { flag });
   console.log(`${plan.kind}: ${plan.jobs.length} runs written to ${out}`);
@@ -299,9 +300,17 @@ if (positionals[0] === "morris" && values.out) {
         throw new Error(`${job.name}: recorded clock, offset or start jitter differs from the sign schedule`);
       }
     }
-    if (o.finished && plan.kind === "morris") {
+    if (o.finished && plan.kind === "ensemble") {
+      // Agreement between crews alone cannot detect a missing draw in both runs.
+      for (const id of plan.top ?? []) {
+        if (!Number.isFinite(s.factors?.values[id])) throw new Error(`${job.name}: missing measured ${id} for ensemble`);
+      }
+    }
+    if (o.finished && !plan.schedule) {
       const rate = s.factors?.values["step-rate"];
-      if (rate !== undefined && s.mechanicsStepS !== 1 / rate) throw new Error(`${job.name}: recorded clock differs from step-rate`);
+      if (rate !== undefined && (!Number.isFinite(rate) || rate <= 0 || s.mechanicsStepS !== 1 / rate)) {
+        throw new Error(`${job.name}: recorded clock differs from step-rate`);
+      }
     }
     // A receipt without the safety record (a runner older than it) leaves those outputs unmeasured.
     const safety = final.safety as { contactPoints: number; byRobot: Record<string, { collisionEvents: number }> } | undefined;
@@ -389,7 +398,7 @@ if (positionals[0] === "morris" && values.out) {
     const rows = pairs.map((p) => ({ ...p, breakEven: p.mixed && p.control ? breakEvenPercent(p.mixed, p.control) : Number.NaN,
       durationDiff: p.mixed && p.control ? p.mixed.durationS - p.control.durationS : Number.NaN,
       staffedDiff: p.mixed && p.control ? p.mixed.staffedCookS - p.control.staffedCookS : Number.NaN }));
-    md.push(`${plan.kind}: ${plan.menu}, ${plan.mixed} against ${plan.control}${plan.top?.length ? `, varying ${plan.top.join(", ")}` : ""}.`, "",
+    md.push(`${plan.kind}: ${plan.menu}, ${plan.mixed} against ${plan.control}${plan.top?.length ? `, studying ${plan.top.join(", ")}` : ""}.`, "",
       "| run | mixed duration s | control duration s | mixed staffed cook s | control staffed cook s | break-even % | values |", "|---|---|---|---|---|---|---|");
     for (const r of rows) {
       md.push(`| ${r.stem} | ${r.mixed?.durationS.toFixed(1) ?? "–"} | ${r.control?.durationS.toFixed(1) ?? "–"} | ${r.mixed?.staffedCookS.toFixed(1) ?? "–"} | ` +
@@ -399,6 +408,19 @@ if (positionals[0] === "morris" && values.out) {
     const sign = plan.kind === "sign" ? crewSigns(rows.map(({ stem, seed, rate, offset, durationDiff, staffedDiff }) =>
       ({ stem, seed, rate, offset, durationDiff, staffedDiff })), plan.schedule?.rates) : undefined;
     const matched = rows.filter(r => r.mixed && r.control);
+    // A short seeded ensemble can draw the same clock every time. Count only
+    // inputs that reached both crews, just as we do for the paired break-even.
+    if (plan.kind === "ensemble" && matched.length) {
+      md.push(`Inputs across ${matched.length} matched pairs`, "");
+      json.matchedFactors = Object.fromEntries((plan.top ?? []).map(id => {
+        const values = matched.map(r => drawn.get(`${r.stem}-${plan.mixed}`)![id]!);
+        const levels = [...new Set(values)].sort((a, b) => a - b);
+        const min = levels[0]!, max = levels[levels.length - 1]!;
+        md.push(levels.length === 1 ? `- ${id} stayed at ${min}` : `- ${id} ranged from ${min} to ${max} (${levels.length} values)`);
+        return [id, { distinct: levels.length, min, max }];
+      }));
+      md.push("");
+    }
     // A partial clock schedule can bias both endpoints. Keep reporting its individual
     // signs, but never replace the panel's recorded ranges with that partial sample.
     const completeSign = sign?.duration && plan.schedule && matched.length >= MIN_PANEL_PAIRS &&
@@ -442,10 +464,13 @@ if (positionals[0] === "morris" && values.out) {
       json.panelBands = shown;
       json.matchedPairs = matched.map(r => r.stem);
       if (values["bands-out"]) {
+        const clocks = matched.map(r => r.rate);
+        const rates = clocks.length && clocks.every((hz): hz is number => Number.isFinite(hz))
+          ? [...new Set(clocks)].sort((a, b) => a - b) : undefined;
         writeFileSync(values["bands-out"], JSON.stringify({ schema: "frob.shift-bands/1",
           source: `tools/kitchen_demo/shift_screen.ts ${plan.kind} over ${plan.top?.join(", ")}, ${matched.length} seeded pairs`,
           study: { kind: plan.kind, ...source, factorSha256,
-            seeds: matched.map(r => r.seed), rates: plan.schedule?.rates }, bands: shown }, null, 1) + "\n");
+            seeds: matched.map(r => r.seed), rates }, bands: shown }, null, 1) + "\n");
         md.push(`${shown.length} band(s) written for the meal panel to ${values["bands-out"]}.`, "");
       }
     }

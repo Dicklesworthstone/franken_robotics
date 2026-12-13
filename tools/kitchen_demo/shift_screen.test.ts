@@ -410,15 +410,17 @@ test("a bracket milestone printed just before a failed check supplies no compari
 
 test("panel ranges use at least five matching, checked pairs and exclude unpaired extremes", () => {
   const dir = scratch(), out = join(dir, "jobs.json"), panel = join(dir, "bands.json");
-  expect(screen("pairs", "--kind", "ensemble", "--top", "labour", "--n", "7", "--out", out).status).toBe(0);
+  expect(screen("pairs", "--kind", "ensemble", "--top", "labour,step-rate", "--n", "7", "--out", out).status).toBe(0);
   const jobs: ShiftJob[] = read(out);
-  const add = (seed: number, mode: "human" | "hybrid", elapsed: number, observedSeed = seed, labour = 1) => {
+  const add = (seed: number, mode: "human" | "hybrid", elapsed: number, observedSeed = seed,
+    labour: number | null = 0.75 + seed / 10, clock = seed > 5 ? 32 : 30) => {
     const job = jobs.find(j => j.name === `ensemble-s${seed}-${mode}`)!;
     const log = join(dir, job.name);
     writeFileSync(log + ".meta.json", JSON.stringify({ ...job, run: job.name, exit: 0, wallS: 50 }));
     writeFileSync(log + ".jsonl", JSON.stringify({
       elapsed, history: [], jobs: ["serve"], portions: { soup: 25, pasta: 25 },
-      factors: { seed: observedSeed, values: { labour } }, mode, menu: "minestrone", physics: "planar", opening: "storage",
+      factors: { seed: observedSeed, values: { labour, "step-rate": seed > 5 ? 32 : 30 } }, mechanicsStepS: 1 / clock,
+      mode, menu: "minestrone", physics: "planar", opening: "storage",
       staffedHours: { cooks: elapsed / 1800, robots: mode === "human" ? 0 : elapsed / 1200 },
       workHours: { cooks: 0.01, robots: 0 },
     }));
@@ -443,12 +445,23 @@ test("panel ranges use at least five matching, checked pairs and exclude unpaire
   }));
   expect(exported.bands).toContainEqual(expect.objectContaining({ metric: "breakEven", n: 5, boundary: 0 }));
   expect(exported.bands.every((b: { n: number }) => b.n === 5)).toBe(true);
-  expect(read(join(dir, "analysis.json")).bands["mixed:durationS"].n).toBe(6);
+  const report = read(join(dir, "analysis.json"));
+  expect(report.bands["mixed:durationS"].n).toBe(6);
+  expect(report.matchedFactors).toEqual({
+    labour: { distinct: 5, min: 0.85, max: 1.25 }, "step-rate": { distinct: 1, min: 30, max: 30 },
+  });
+  expect(run.stdout).toContain("step-rate stayed at 30");
+  expect(exported.study.rates).toEqual([30]);
   expect(run.stdout).toContain("5 of 7 matching pairs");
   add(5, "human", 100, 2);
   expect(analyze().stderr).toContain("recorded seed 2 differs from planned seed 5");
-  add(5, "human", 100, 5, 1.25);
+  add(5, "human", 100, 5, 1.5);
   expect(analyze().stderr).toContain("factor values differ");
+  // Two agreeing receipts can still omit the input under study or use the wrong clock.
+  for (const mode of ["hybrid", "human"] as const) add(5, mode, 100, 5, 1, 32);
+  expect(analyze().stderr).toContain("recorded clock");
+  for (const mode of ["hybrid", "human"] as const) add(5, mode, 100, 5, null);
+  expect(analyze().stderr).toContain("labour");
   expect(read(panel)).toEqual(exported);
 }, 420_000);
 
@@ -597,7 +610,7 @@ test("a measured Morris screen drives runnable pairs for the requested output wi
   };
   const next = (output: string, target: string) => screen("analyze", "--runs", dir, "--factors", path,
     "--ensemble-out", target, "--rank-by", output, "--take", "1", "--first-seed", "9", "--n", "2");
-  const target = join(scratch(), "jobs.json");
+  const followOn = join(dir, "paired", "duration"), target = join(followOn, "jobs.json");
   for (const job of jobs.slice(1)) record(job);
   expect(next("durationS", target).stderr).toContain("incomplete");
   const first = jobs[0]!;
@@ -605,6 +618,7 @@ test("a measured Morris screen drives runnable pairs for the requested output wi
   expect(next("durationS", target).stderr).toContain("tare");
   record(first, "clock");
   expect(next("durationS", target).stderr).toContain("recorded clock");
+  expect(existsSync(followOn)).toBe(false);
   record(first);
   const duration = next("durationS", target);
   expect(duration.status, duration.stderr).toBe(0);
@@ -612,6 +626,7 @@ test("a measured Morris screen drives runnable pairs for the requested output wi
   expect(analysis.morris.durationS.shares.labour).toBeCloseTo(144 / 244, 10);
   expect(analysis.morris.durationS.insensitive).toEqual(["tare"]);
   const pairs: ShiftJob[] = read(target);
+  expect(read(join(followOn, "plan.json")).jobs).toEqual(pairs);
   expect(pairs.map(j => j.name)).toEqual(["ensemble-s9-hybrid", "ensemble-s9-human", "ensemble-s10-hybrid", "ensemble-s10-human"]);
   expect(settings(pairs[0]!)).toEqual(settings(pairs[1]!));
   for (const job of pairs) {

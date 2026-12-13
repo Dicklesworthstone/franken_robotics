@@ -59,7 +59,7 @@ export interface MeasuredBand {
   menu: string;
   mixed: string;
   control: string;
-  metric: "duration" | "cookWork" | "staffedCook" | "breakEven";
+  metric: (typeof crewRanges)[number][0] | "breakEven";
   crew: "mixed" | "control" | "pair";
   p10: number;
   p50: number;
@@ -79,6 +79,19 @@ export function measuredBand(bands: readonly MeasuredBand[], menu: string, mixed
 
 /** A share in percent with enough places to tell small values apart. */
 const percent = (x: number) => (Math.abs(x) < 1 ? x.toFixed(2) : x.toFixed(1));
+
+// Interpolated percentiles can be fractional even for event counts.
+const quantity = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 7 });
+const grams = (kg: number) => quantity.format(kg * 1000);
+const crewRanges = [
+  ["duration", "Shift duration", elapsed, ""],
+  ["cookWork", "Cook time on jobs", elapsed, ""],
+  ["staffedCook", "Staffed cook time", elapsed, ""],
+  ["spilledKg", "Spilled mass", grams, " g"],
+  ["contactPoints", "Scene contact points", quantity.format, ""],
+  ["collisionEvents", "Robot collision events", quantity.format, ""],
+  ["falls", "Falls", quantity.format, ""],
+] as const;
 
 interface RecordedShifts {
   study?: { rates?: readonly number[] };
@@ -133,16 +146,15 @@ export class CrewJobComparison {
       if (b) sizes.add(b.n);
       return b;
     };
-    for (const [metric, name] of [["duration", "Shift duration"], ["cookWork", "Cook time on jobs"],
-      ["staffedCook", "Staffed cook time"]] as const) {
-      const times: string[] = [];
+    for (const [metric, name, format, unit] of crewRanges) {
+      const ranges: string[] = [];
       for (const crew of ["mixed", "control"] as const) {
         const b = find(metric, crew);
         if (!b) continue;
         const label = crew === "mixed" ? this.mixedLabel(batch) : cookOnlyLabel(batch.mode);
-        times.push(`${label} ${elapsed(b.p10)}–${elapsed(b.p90)}`);
+        ranges.push(`${label} ${format(b.p10)}–${format(b.p90)}${unit}`);
       }
-      if (times.length) rows.push([name, times.join(" · ")]);
+      if (ranges.length) rows.push([name, ranges.join(" · ")]);
     }
     const cost = find("breakEven", "pair");
     if (cost) rows.push(["Break-even robot rate", `${percent(cost.p10)} to ${percent(cost.p90)}% of one cook’s hourly cost`]);

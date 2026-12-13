@@ -313,16 +313,24 @@ if (positionals[0] === "morris" && values.out) {
       }
     }
     // A receipt without the safety record (a runner older than it) leaves those outputs unmeasured.
-    const safety = final.safety as { contactPoints: number; byRobot: Record<string, { collisionEvents: number }> } | undefined;
+    const safety = final.safety as { contactPoints?: number; byRobot?: Record<string, { collisionEvents?: number }> } | undefined;
     outputs.set(job.name, o.finished ? { ...o, spilledKg: s.spilledKg ?? Number.NaN, contactPoints: safety?.contactPoints ?? Number.NaN,
-      collisionEvents: safety ? Object.values(safety.byRobot).reduce((a, r) => a + r.collisionEvents, 0) : Number.NaN,
+      collisionEvents: safety?.byRobot
+        ? Object.values(safety.byRobot).reduce((a, r) => a + (r.collisionEvents ?? Number.NaN), 0) : Number.NaN,
       falls: s.falls.length } : null);
     notes.set(job.name, `exit ${meta.exit}, ${Math.round(meta.wallS)} s wall${o.finished ? "" : `, ${unservedNote(unserved.at(-1)!)}`}`);
     drawn.set(job.name, s.factors?.values ?? {});
   }
-  const metrics: [keyof Out, string][] = [["durationS", "shift duration [s]"], ["staffedCookS", "staffed cook time [s]"],
-    ["cookWorkS", "cook work [s]"], ["spilledKg", "spilled mass [kg]"], ["contactPoints", "scene contact points"],
-    ["collisionEvents", "robot collision events"], ["falls", "falls"]];
+  // Use the same outputs for the report and the matched-pair panel.
+  const metrics = [
+    ["durationS", "shift duration [s]", "duration"],
+    ["staffedCookS", "staffed cook time [s]", "staffedCook"],
+    ["cookWorkS", "cook work [s]", "cookWork"],
+    ["spilledKg", "spilled mass [kg]", "spilledKg"],
+    ["contactPoints", "scene contact points", "contactPoints"],
+    ["collisionEvents", "robot collision events", "collisionEvents"],
+    ["falls", "falls", "falls"],
+  ] as const;
   const md: string[] = [], json: Record<string, unknown> = { plan: { ...plan, jobs: plan.jobs.length }, source };
   const done = [...outputs.values()].filter(Boolean).length;
   md.push(`# ${plan.kind} batch: ${done} of ${plan.jobs.length} runs served the menu and passed checks`, "");
@@ -454,7 +462,7 @@ if (positionals[0] === "morris" && values.out) {
         md.push(`- ${metric} (${crew}): ${b.p10.toFixed(3)}–${b.p90.toFixed(3)}, n = ${b.n}`);
       };
       md.push(`Meal panel: ${matched.length} of ${rows.length} matching pairs. Ranges need at least ${MIN_PANEL_PAIRS} pairs.`, "");
-      for (const [key, metric] of [["durationS", "duration"], ["cookWorkS", "cookWork"], ["staffedCookS", "staffedCook"]] as const) {
+      for (const [key, , metric] of metrics) {
         const samples = matched.filter(r => Number.isFinite(r.mixed![key]) && Number.isFinite(r.control![key]));
         const mixed = band(samples.map(r => r.mixed![key])), control = band(samples.map(r => r.control![key]));
         show(metric, "mixed", mixed, control.p50);

@@ -26,12 +26,16 @@ test("recorded ranges are available during a storage shift without replacing liv
   const batch = { mode: "hybrid", menu: "minestrone", startAt: "storage" } as const;
   const data = { study: { rates: [30, 32] }, bands: [
     { ...batch, mixed: "hybrid", control: "human", metric: "duration", crew: "mixed", p10: 97, p50: 100, p90: 103, n: 6 },
+    { ...batch, mixed: "hybrid", control: "human", metric: "spilledKg", crew: "control", p10: 0, p50: 0.001, p90: 0.0025, n: 6 },
+    { ...batch, mixed: "hybrid", control: "human", metric: "falls", crew: "mixed", p10: 0, p50: 0, p90: 2, n: 6 },
     { ...batch, mixed: "hybrid", control: "human", metric: "breakEven", crew: "pair", p10: -0.12, p50: 0, p90: 0.74, n: 6 },
   ] as MeasuredBand[] };
   const rows = crews.recordedRanges(batch, data);
   expect(rows).toEqual([
     ["Recorded planar shifts", "6 pairs · 30 & 32 Hz · p10–p90"],
     ["Shift duration", "Cooks and robots 1m 37s–1m 43s"],
+    ["Spilled mass", "Cooks only 0–2.5 g"],
+    ["Falls", "Cooks and robots 0–2"],
     ["Break-even robot rate", "-0.12 to 0.74% of one cook’s hourly cost"],
   ]);
   expect(crews.recordedRanges({ ...batch, mode: "human" }, data)).toEqual(rows);
@@ -60,6 +64,9 @@ test("the default kitchen opens with the measured minestrone comparison", () => 
   expect(factorSha256).toMatch(/^[0-9a-f]{64}$/);
   expect(rows[0]).toEqual(["Recorded planar shifts", `${seeds.length} pairs · ${rates.join(" & ")} Hz · p10–p90`]);
   expect(rows.some(([name]) => name === "Break-even robot rate")).toBe(true);
+  expect(rows).toContainEqual(["Scene contact points", "Cooks and robots 1,799.5–2,573.9 · Cooks only 2,122.9–2,302"]);
+  expect(rows).toContainEqual(["Robot collision events", "Cooks and robots 5.9–10.5"]);
+  expect(rows.some(([name]) => name === "Spilled mass" || name === "Falls")).toBe(false);
   expect(crews.recordedRanges({ ...batch, mode: "human" })).toEqual(rows);
   expect(crews.recordedRanges({ ...batch, startAt: "pass" })).toEqual([]);
   expect(crews.recordedRanges({ ...batch, menu: "soup-and-broccoli" })).toEqual([]);

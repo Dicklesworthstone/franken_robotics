@@ -421,6 +421,9 @@ test("panel ranges use at least five matching, checked pairs and exclude unpaire
       elapsed, history: [], jobs: ["serve"], portions: { soup: 25, pasta: 25 },
       factors: { seed: observedSeed, values: { labour, "step-rate": seed > 5 ? 32 : 30 } }, mechanicsStepS: 1 / clock,
       mode, menu: "minestrone", physics: "planar", opening: "storage",
+      safety: mode === "human" ? { contactPoints: 30, byRobot: {} } :
+        { contactPoints: seed * 10, byRobot: { dog: { collisionEvents: seed }, arm: { collisionEvents: 2 } } },
+      carriedSoupSpilledKg: mode === "human" ? seed / 1000 : 0,
       staffedHours: { cooks: elapsed / 1800, robots: mode === "human" ? 0 : elapsed / 1200 },
       workHours: { cooks: 0.01, robots: 0 },
     }));
@@ -444,6 +447,16 @@ test("panel ranges use at least five matching, checked pairs and exclude unpaire
     metric: "duration", crew: "mixed", n: 5, p10: 98.4, p50: 100, p90: 101.6, boundary: 100,
   }));
   expect(exported.bands).toContainEqual(expect.objectContaining({ metric: "breakEven", n: 5, boundary: 0 }));
+  expect(exported.bands).toContainEqual(expect.objectContaining({
+    metric: "contactPoints", crew: "mixed", n: 5, p10: 14, p50: 30, p90: 46, boundary: 30,
+  }));
+  expect(exported.bands).toContainEqual(expect.objectContaining({
+    metric: "collisionEvents", crew: "mixed", n: 5, p50: 5,
+  }));
+  expect(exported.bands).toContainEqual(expect.objectContaining({
+    metric: "spilledKg", crew: "control", n: 5, p50: 0.003,
+  }));
+  expect(exported.bands.some((b: { metric: string }) => b.metric === "falls")).toBe(false);
   expect(exported.bands.every((b: { n: number }) => b.n === 5)).toBe(true);
   const report = read(join(dir, "analysis.json"));
   expect(report.bands["mixed:durationS"].n).toBe(6);
@@ -453,6 +466,15 @@ test("panel ranges use at least five matching, checked pairs and exclude unpaire
   expect(run.stdout).toContain("step-rate stayed at 30");
   expect(exported.study.rates).toEqual([30]);
   expect(run.stdout).toContain("5 of 7 matching pairs");
+  // A partial safety receipt cannot turn an unknown collision count into zero.
+  const partial = join(dir, "ensemble-s5-hybrid.jsonl");
+  const receipt = read(partial);
+  receipt.safety.byRobot.arm.collisionEvents = null;
+  writeFileSync(partial, JSON.stringify(receipt));
+  expect(analyze().status).toBe(0);
+  expect(read(panel).bands).toEqual(exported.bands.filter((b: { metric: string }) => b.metric !== "collisionEvents"));
+  add(5, "hybrid", 102);
+  expect(analyze().status).toBe(0);
   add(5, "human", 100, 2);
   expect(analyze().stderr).toContain("recorded seed 2 differs from planned seed 5");
   add(5, "human", 100, 5, 1.5);

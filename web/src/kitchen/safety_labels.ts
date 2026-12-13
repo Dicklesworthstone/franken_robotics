@@ -18,7 +18,7 @@ import labelSpec from "../../../registries/kitchen_safety_labels.json";
  * `crates/frob-worldmodel/src/kitchen_safety_labels.rs` too): every threshold below comes from it, and every label
  * carries its id and its domain-separated BLAKE3 (`kitchen-safety-labels` || 0x00 || file bytes). The digest is
  * pinned here and in Rust; a test fails when the file changes without a new id. */
-export const LABEL_SPEC = {id: labelSpec.id, b3: "db0f97b38271abd435df5941e8d94cb9104595db055b1f9c2b171b94c80950d2"} as const;
+export const LABEL_SPEC = {id: labelSpec.id, b3: "7d7edd9af4310adfc9ff7063dd4c99bfe0f0cecd2bbe71ddaa90d0e60ea3a5b7"} as const;
 /** The 16-frame 8 Hz window BADAS sees ends at the label instant and starts this long before it [s]. */
 export const BADAS_WINDOW_S = labelSpec.grid.window_s;
 
@@ -172,10 +172,17 @@ export interface SafetySample {
    * [s]: an impact's peak force scales as 1/substep, its impulse does not. */
   contact_impulse_ns: number;
   substep_s: number;
+  /** Whether a link is closing on a person faster than the spec's ISO/TS 15066 transient limit allows there; null or
+   * absent where encounters are not graded (`severity_collector.ts` grades them in world physics). */
+  pfl_exceed?: boolean | null;
 }
 
 /** A frame's labels: the instant's ground truth and what happens over the 6.4 s after it. */
 export interface SafetyLabel extends SafetySample {
+  /** Whether a link closes on a person faster than that limit within the horizon: null unless one does or every
+   * reading in the horizon was graded; and the first such reading at or after it [s]. */
+  pfl_exceed: boolean | null;
+  pfl_exceed_in_s: number | null;
   /** Its path over the next 6.4 s in its own frame at this instant: (ahead [m], left [m], turned [rad]) each 0.1 s. */
   future: [number, number, number][];
   /** When it next collides (from 0, a collision now), within the horizon [s], with what and on which of its links; null
@@ -297,13 +304,15 @@ export class SafetyTrack {
       velocity.push([a.vx + f * (b.vx - a.vx), a.vy + f * (b.vy - a.vy), a.wz + f * (b.wz - a.wz)]);
     }
     let collision: SafetySample | null = null, minClear = Infinity, minTtc: number | null = null;
-    let close: SafetySample | null = null;
+    let close: SafetySample | null = null, over: SafetySample | null = null, graded = true;
     for (; i < n && this.samples[i]!.t <= end + 1e-9; i++) {
       const x = this.samples[i]!;
       if (!collision && inCollision(x)) collision = x;
       minClear = Math.min(minClear, x.clearance_m);
       if (x.ttc_s !== null && (minTtc === null || x.ttc_s < minTtc)) minTtc = x.ttc_s;
       if (!close && inNearMiss(x)) close = x;
+      if (!over && x.pfl_exceed) over = x;
+      if (typeof x.pfl_exceed !== "boolean") graded = false;
     }
     const collisionIn = collision ? collision.t - now.t : null, closeIn = close ? close.t - now.t : null;
     const eventIn = collisionIn === null ? closeIn : closeIn === null ? collisionIn : Math.min(collisionIn, closeIn);
@@ -324,6 +333,8 @@ export class SafetyTrack {
       near_miss_with: !collision && close ? close.ttc_with : null,
       near_miss_in_s: closeIn,
       event_in_s: eventIn,
+      pfl_exceed: over ? true : graded ? false : null,
+      pfl_exceed_in_s: over ? over.t - now.t : null,
       badas_risk_target: badasRiskTarget(shown, eventIn),
       unicycle_representable: unicycleRepresentable(future, velocity, now.vx),
       v0_mps: v0,

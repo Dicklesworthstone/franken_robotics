@@ -181,8 +181,8 @@ export class ContactSeverityMonitor {
   }
 
   /** One moment of one robot and one cook. Give it every tick the pair is followed: with no point near, an open
-   * encounter closes. */
-  observePair(t: number, robot: string, pts: readonly RobotPoint[], cook: CookSample, effectiveMass: EffectiveMass) {
+   * encounter closes. True when, in an open encounter, some point is closing faster than it may at this moment. */
+  observePair(t: number, robot: string, pts: readonly RobotPoint[], cook: CookSample, effectiveMass: EffectiveMass): boolean {
     const key = `${robot}\u0000${cook.frame.staff_id}`;
     const near: { rp: RobotPoint; skin: Vec3; vc: Vec3; n: Vec3; gap: number }[] = [];
     let gap = Infinity;
@@ -205,12 +205,13 @@ export class ContactSeverityMonitor {
     const open = this.open.get(key);
     if (!near.length || gap > (open ? this.exitM : this.enterM)) {
       if (open) this.close(robot, cook.frame.staff_id, open);
-      return;
+      return false;
     }
     const o = open ?? { startS: t, endS: t, minGapM: gap, worst: null };
     this.open.set(key, o);
     o.endS = t;
     o.minGapM = Math.min(o.minGapM, gap);
+    let over = false;
     for (const { rp, skin, vc, n, gap: gapM } of near) {
       const robotMps = dot(rp.v, n), closing = robotMps - dot(vc, n);
       // A parting point exceeds nothing. Keep one only until a closing moment comes.
@@ -218,11 +219,13 @@ export class ContactSeverityMonitor {
       const body = bodyRegionAt(cook.frame, skin);
       const m = effectiveMass(robot, rp.link, rp.p, n);
       const vmax = permissibleSpeed(body, m);
+      if (closing > vmax) over = true;
       if (o.worst && (closing <= 0 || o.worst.closingMps > 0) &&
           closing - vmax <= o.worst.closingMps - o.worst.permissibleMps) continue;
       o.worst = { atS: t, gapM, link: rp.link, body, closingMps: closing, robotMps, effectiveMassKg: m,
         permissibleMps: vmax, exceeded: closing > vmax };
     }
+    return over;
   }
 
   /** Close every encounter still open (end of the run). */

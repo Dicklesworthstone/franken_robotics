@@ -43,8 +43,12 @@ export class SeverityCollector {
   constructor(private readonly scene: Pick<SpatialContactWorld, "gapsBetween" | "committedPose" | "hasAgent">,
     private readonly massOf: FigureMass) {}
 
-  /** One accepted tick of `dt` seconds ending at `t`. `robots` are the ones whose mass the world holds. */
-  observe(t: number, dt: number, robots: readonly { id: string; archetype: string }[], cooks: readonly StaffFrame[]) {
+  /** One accepted tick of `dt` seconds ending at `t`. `robots` are the ones whose mass the world holds. Returns which
+   * of them closed on a cook faster than permitted in it (the `pfl_exceed` label); a robot seen for the first time
+   * has no velocity yet and is left out. */
+  observe(t: number, dt: number, robots: readonly { id: string; archetype: string }[],
+    cooks: readonly StaffFrame[]): ReadonlyMap<string, boolean> {
+    const over = new Map<string, boolean>();
     const samples: CookSample[] = cooks.map((frame) => {
       const was = this.cookWas.get(frame.staff_id);
       const per = (now: Vec3, then: Vec3): Vec3 => [(now[0] - then[0]) / dt, (now[1] - then[1]) / dt, (now[2] - then[2]) / dt];
@@ -61,6 +65,7 @@ export class SeverityCollector {
       if (!links) continue;
       this.robotWas.set(robot.id, links);
       if (!before) continue;
+      over.set(robot.id, false);
       const moving = movingLinks(robot.archetype);
       const mass: EffectiveMass = (id, link, p, u) => {
         const m = this.massOf(id, moving.get(link) ?? link, p, u);
@@ -82,9 +87,10 @@ export class SeverityCollector {
         }
         // With no point near, the monitor still has to see the pair part.
         if (points.length) this.ticks.near++;
-        this.monitor.observePair(t, robot.id, points, cook, mass);
+        if (this.monitor.observePair(t, robot.id, points, cook, mass)) over.set(robot.id, true);
       }
     }
+    return over;
   }
 
   report() {

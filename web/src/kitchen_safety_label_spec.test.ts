@@ -5,6 +5,7 @@ import {
   BADAS_STEPS, BADAS_STEP_S, BADAS_WINDOW_S, COLLISION_N, LABEL_SPEC, NEAR_MISS_MPS, NEAR_MISS_TTC_S, SafetyTrack,
   badasRiskTarget, unicycleRepresentable, type SafetySample,
 } from "./kitchen/safety_labels";
+import {ContactSeverityMonitor, ISO_TS_15066_REGIONS} from "./kitchen/contact_severity";
 
 const registry = new URL("../../registries/", import.meta.url);
 const specBytes = new Uint8Array(await Bun.file(new URL("kitchen_safety_labels.json", registry)).arrayBuffer());
@@ -25,7 +26,7 @@ test("the web constants come from the one spec file, whose pinned digest the Rus
     "safety_labels.ts and kitchen_safety_labels.rs").toBe(LABEL_SPEC.b3);
   expect(rustConst("LABEL_SPEC_B3")).toBe(LABEL_SPEC.b3);
   expect(rustConst("LABEL_SPEC_ID")).toBe(LABEL_SPEC.id);
-  expect(LABEL_SPEC.id).toBe("kitchen-safety-labels/2");
+  expect(LABEL_SPEC.id).toBe("kitchen-safety-labels/3");
   expect([COLLISION_N, NEAR_MISS_TTC_S, NEAR_MISS_MPS, BADAS_STEP_S, BADAS_STEPS, BADAS_WINDOW_S]).toEqual([
     spec.collision.contact_n_at_least, spec.near_miss.ttc_s_below, spec.near_miss.closing_mps_at_least,
     spec.grid.step_s, spec.grid.steps, spec.grid.window_s]);
@@ -48,12 +49,12 @@ test("the shared fixture is labelled as its hand derivation says, as the Rust en
   for (const want of fixture.expected) {
     const label = track.label(want.t)!;
     expect(label, `label at ${want.t}`).not.toBeNull();
-    for (const key of ["collision_in_s", "near_miss_in_s", "event_in_s", "v0_mps"] as const) {
+    for (const key of ["collision_in_s", "near_miss_in_s", "event_in_s", "pfl_exceed_in_s", "v0_mps"] as const) {
       if (want[key] === null) expect(label[key], `${key} at ${want.t}`).toBeNull();
       else expect(Math.abs(label[key]! - want[key]), `${key} at ${want.t}`).toBeLessThanOrEqual(fixture.tolerance);
     }
-    expect([label.badas_risk_target, label.near_miss, label.unicycle_representable], `at ${want.t}`)
-      .toEqual([want.badas_risk_target, want.near_miss, want.unicycle_representable]);
+    expect([label.badas_risk_target, label.near_miss, label.pfl_exceed, label.unicycle_representable], `at ${want.t}`)
+      .toEqual([want.badas_risk_target, want.near_miss, want.pfl_exceed, want.unicycle_representable]);
     expect(label.label_spec).toEqual({id: LABEL_SPEC.id, b3: LABEL_SPEC.b3});
   }
   const straight = track.label(12.5)!;
@@ -61,6 +62,17 @@ test("the shared fixture is labelled as its hand derivation says, as the Rust en
     expect(Math.abs(ahead - 0.025 * (k + 1)) + Math.abs(left) + Math.abs(turned)).toBeLessThan(1e-9);
   });
   expect(track.label(14)).toBeNull();
+});
+
+test("the pfl_exceed tier carries the limits and gaps the grading code uses", () => {
+  const tier = spec.pfl_exceed, monitor = new ContactSeverityMonitor();
+  expect([monitor.enterM, monitor.exitM]).toEqual([tier.enter_gap_m, tier.exit_gap_m]);
+  expect(Object.keys(tier.regions)).toEqual(Object.keys(ISO_TS_15066_REGIONS));
+  for (const [name, r] of Object.entries(ISO_TS_15066_REGIONS)) {
+    expect(tier.regions[name], name).toEqual({quasi_static_n: r.quasiStaticN, spring_n_per_mm: r.springNPerMm,
+      mass_kg: r.massKg, transient_factor: r.transientFactor, transient_provenance: r.transient});
+  }
+  expect(tier.note).toContain("no claim of conformity");
 });
 
 test("BADAS's window rule: inclusive positive bound, ambiguous band, negatives and an event already in view", () => {

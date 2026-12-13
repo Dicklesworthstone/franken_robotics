@@ -425,17 +425,18 @@ function recordTick(tick: number) {
   const people: FloorDisc[] = cell.acceptedStaff.map((f) => ({ id: f.staff_id, x: f.root.x, y: f.root.y, r: STAFF_DISC_M, vx: 0, vy: 0 }));
   const archetype = new Map(packet.robots.map((r) => [r.id, r.archetype_id]));
   const radius = (id: string) => ARCHETYPE_CATALOG[archetype.get(id)!]?.collision_radius_m ?? 0.3;
+  const over = fresh ? severity?.observe(batch.elapsedS, dt, packet.robots.filter((r) => worldFleet!.has(r.id))
+    .map((r) => ({ id: r.id, archetype: r.archetype_id })), cell.acceptedStaff) : undefined;
   safety.observe(dt, packet.robots.map((r) => {
     const bumper = worldFleet?.has(r.id) ? worldFleet.read(r.id)?.bumper : undefined;
-    return { id: r.id, ...packetSafetySample(batch.elapsedS, r, packet.robots, radius, boxes, people, bumper) };
+    return { id: r.id, ...packetSafetySample(batch.elapsedS, r, packet.robots, radius, boxes, people, bumper),
+      ...(over?.has(r.id) && { pfl_exceed: over.get(r.id)! }) };
   }));
   if (!recorder || !worldFleet) return;
   for (const fall of recorder.observe(tick, batch.elapsedS, packet.robots, (id) => batch.assignments.get(id)?.id ?? null, d)) {
     process.stdout.write(JSON.stringify({ fall }) + "\n");
   }
   if (!fresh) return;
-  severity?.observe(batch.elapsedS, dt, packet.robots.filter((r) => worldFleet!.has(r.id)).map((r) => ({ id: r.id, archetype: r.archetype_id })),
-    cell.acceptedStaff);
   const holders = new Map<string, string>(), staff = new Set(cell.acceptedStaff.map((f) => f.staff_id));
   for (const [id, a] of resolution.agents) for (const prop of Object.keys(a.carried)) holders.set(prop, id);
   const outside = (agent: string) => {

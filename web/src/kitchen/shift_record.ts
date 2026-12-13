@@ -516,6 +516,9 @@ export interface SafetyRow {
   nearMissTicks: number;
   ttcUnder1sTicks: number;
   minClearanceM: number;
+  /** With encounters graded: the ticks graded, and those in which a link closed on a cook faster than permitted. */
+  pflGradedTicks?: number;
+  pflExceedTicks?: number;
 }
 
 /** The shift's safety labels summed per robot, and the scene's contact counts. */
@@ -537,6 +540,11 @@ export class SafetyTally {
       if (s.contact_with !== "self") row.contactImpulseNs += s.substep_s > 0 ? s.contact_impulse_ns : s.contact_n * dt;
       if (s.ttc_s !== null && s.ttc_s > 0 && s.ttc_s < NEAR_MISS_TTC_S && (s.ttc_speed_mps ?? 0) >= NEAR_MISS_MPS) row.nearMissTicks++;
       if (s.ttc_s !== null && s.ttc_s > 0 && s.ttc_s < 1) row.ttcUnder1sTicks++;
+      // Counted only where encounters are graded, so that other receipts keep their shape.
+      if (typeof s.pfl_exceed === "boolean") {
+        row.pflGradedTicks = (row.pflGradedTicks ?? 0) + 1;
+        row.pflExceedTicks = (row.pflExceedTicks ?? 0) + Number(s.pfl_exceed);
+      }
       row.minClearanceM = Math.min(row.minClearanceM, s.clearance_m);
     }
   }

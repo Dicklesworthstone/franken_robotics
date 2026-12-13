@@ -1,4 +1,4 @@
-//! The shared kitchen safety-label specification `kitchen-safety-labels/2` and its labeller.
+//! The shared kitchen safety-label specification `kitchen-safety-labels/3` and its labeller.
 //!
 //! One JSON file, `registries/kitchen_safety_labels.json`, declares the thresholds, the event rule, BADAS's
 //! risk-target rule, the unicycle-representability rule, BADAS's `v0`, the body model, the speed envelope, the
@@ -19,11 +19,11 @@ use crate::WorldModelError;
 
 /// The specification file, as both data engines read it.
 pub const LABEL_SPEC_JSON: &str = include_str!("../../../registries/kitchen_safety_labels.json");
-pub const LABEL_SPEC_ID: &str = "kitchen-safety-labels/2";
+pub const LABEL_SPEC_ID: &str = "kitchen-safety-labels/3";
 /// Domain of the specification digest: BLAKE3 over `domain || 0x00 || file bytes`.
 pub const LABEL_SPEC_HASH_DOMAIN: &str = "kitchen-safety-labels";
-/// Pinned digest of `kitchen-safety-labels/2`. A different file needs a different `id`.
-pub const LABEL_SPEC_B3: &str = "db0f97b38271abd435df5941e8d94cb9104595db055b1f9c2b171b94c80950d2";
+/// Pinned digest of `kitchen-safety-labels/3`. A different file needs a different `id`.
+pub const LABEL_SPEC_B3: &str = "7d7edd9af4310adfc9ff7063dd4c99bfe0f0cecd2bbe71ddaa90d0e60ea3a5b7";
 
 pub const STEP_S: f64 = 0.1;
 pub const STEPS: usize = 64;
@@ -76,6 +76,8 @@ pub struct SpecSample {
     /// `None`: this pipeline reads no contact forces, so collisions are unobserved.
     pub contact_peak_n: Option<f64>,
     pub contact_with: Option<String>,
+    /// Whether a link is closing on a person faster than the spec's `pfl_exceed` limit; `None`: not graded.
+    pub pfl_exceed: Option<bool>,
 }
 
 impl SpecSample {
@@ -98,7 +100,7 @@ impl SpecSample {
     }
 }
 
-/// The labels of one instant under `kitchen-safety-labels/2`.
+/// The labels of one instant under `kitchen-safety-labels/3`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpecLabel {
     /// Time of the reading at or before the requested instant.
@@ -110,6 +112,9 @@ pub struct SpecLabel {
     pub near_miss: bool,
     pub near_miss_in_s: Option<f64>,
     pub event_in_s: Option<f64>,
+    /// A `pfl_exceed` reading within the horizon; `None` when there is none and some reading was not graded.
+    pub pfl_exceed: Option<bool>,
+    pub pfl_exceed_in_s: Option<f64>,
     /// BADAS's target for the 16-frame window ending here: `Some(1)`, `Some(0)` or `None` (not a target).
     pub badas_risk_target: Option<u8>,
     pub unicycle_representable: bool,
@@ -246,6 +251,7 @@ pub fn label_at(samples: &[SpecSample], t: f64) -> Result<Option<SpecLabel>, Wor
         velocity.push(v);
     }
     let (mut collision, mut close) = (None, None);
+    let (mut over, mut graded) = (None, true);
     for x in samples[i..]
         .iter()
         .take_while(|x| x.t_s <= end + TIME_EPS_S)
@@ -256,6 +262,10 @@ pub fn label_at(samples: &[SpecSample], t: f64) -> Result<Option<SpecLabel>, Wor
         if close.is_none() && x.in_near_miss() {
             close = Some(x.t_s - now.t_s);
         }
+        if over.is_none() && x.pfl_exceed == Some(true) {
+            over = Some(x.t_s - now.t_s);
+        }
+        graded &= x.pfl_exceed.is_some();
     }
     let event_in_s = match (collision, close) {
         (Some(a), Some(b)) => Some(a.min(b)),
@@ -280,6 +290,12 @@ pub fn label_at(samples: &[SpecSample], t: f64) -> Result<Option<SpecLabel>, Wor
         near_miss: collision.is_none() && close.is_some(),
         near_miss_in_s: close,
         event_in_s,
+        pfl_exceed: if over.is_some() {
+            Some(true)
+        } else {
+            graded.then_some(false)
+        },
+        pfl_exceed_in_s: over,
         badas_risk_target: badas_risk_target(visible, event_in_s),
         v0_mps,
     }))
@@ -366,6 +382,7 @@ mod tests {
                     contact_with: s
                         .get("contact_with")
                         .and_then(|v| v.as_str().map(str::to_owned)),
+                    pfl_exceed: s.get("pfl_exceed").and_then(|v| v.as_bool()),
                 }
             })
             .collect();
@@ -400,7 +417,13 @@ mod tests {
             close("collision_in_s", label.collision_in_s);
             close("near_miss_in_s", label.near_miss_in_s);
             close("event_in_s", label.event_in_s);
+            close("pfl_exceed_in_s", label.pfl_exceed_in_s);
             close("v0_mps", label.v0_mps);
+            assert_eq!(
+                label.pfl_exceed,
+                want.get("pfl_exceed").and_then(|v| v.as_bool()),
+                "pfl_exceed at {t}"
+            );
             close("badas_risk_target", label.badas_risk_target.map(f64::from));
             assert_eq!(
                 Some(label.near_miss),
@@ -469,6 +492,7 @@ mod tests {
             ttc_speed_mps: None,
             contact_peak_n: Some(20.0),
             contact_with: Some("shelf".to_owned()),
+            pfl_exceed: None,
         };
         assert!(base.in_collision());
         assert!(

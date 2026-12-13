@@ -263,6 +263,11 @@ test("packet safety samples and their tally: clearance, time to contact, collisi
   tally.observeContacts(3);
   tally.observeContacts(0);
   const r = tally.report();
+  // Nobody graded its encounters: the receipt has no such counts. Graded, it counts the ticks and the exceedances.
+  expect("pflGradedTicks" in r.byRobot["g1-01"]!).toBe(false);
+  const graded = new SafetyTally();
+  for (const pfl_exceed of [null, false, true, true]) graded.observe(dt, [{ ...sample(0, null, null), pfl_exceed }]);
+  expect(graded.byRobot["g1-01"]).toMatchObject({ ticks: 4, pflGradedTicks: 3, pflExceedTicks: 2, collisionEvents: 0 });
   expect(r.byRobot["g1-01"]).toMatchObject({ ticks: 6, collisionEvents: 2, nearMissTicks: 2, ttcUnder1sTicks: 3 });
   expect(r.byRobot["g1-01"]!.contactImpulseNs).toBeCloseTo((30 + 40 + 25) * dt, 12);
   expect(r.byRobot["g1-01"]!.minClearanceM).toBeCloseTo(1.0, 12);

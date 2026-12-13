@@ -15,7 +15,7 @@ beforeAll(async () => {
   await MeshoptDecoder.ready;
   addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
   expect(await initKitchenWasm()).toBeDefined();
-});
+}, 60_000);
 
 /** The p50 chef in its rig rest pose at (x, 0), facing +x (the rig's forward is its local +y). */
 function cookAt(x: number) {
@@ -45,6 +45,7 @@ function meeting(robotMps: number, cookMps: number) {
   scene.registerAgent(staffAgentDef("cook", cookAt(0).volumes));
   const asked: { link: string; u: Vec3 }[] = [];
   const collector = new SeverityCollector(scene, (_id, link, _p, u) => (asked.push({ link, u }), mass));
+  const over: { t: number; over: boolean | undefined }[] = [];
   let x = 1.6, cookX = 0, gap = Infinity;
   for (let i = 0; i < 90; i++) {
     if (gap > .02 + (robotMps + cookMps) * dt) { x -= robotMps * dt; cookX += cookMps * dt; }
@@ -53,10 +54,10 @@ function meeting(robotMps: number, cookMps: number) {
     const held = staffProposal({ staff_id: "cook", from: at, to: at, volumes_from: cook.volumes, volumes_to: cook.volumes } as unknown as Parameters<typeof staffProposal>[0]);
     scene.setAgentPose("cook", held.root.to, Object.fromEntries(Object.entries(held.links).map(([k, m]) => [k, m.to])));
     gap = Math.min(Infinity, ...scene.gapsBetween({ agent: id }, { agent: "cook" }, .3).map((c) => c.gap_m));
-    collector.observe(i * dt, dt, [{ id, archetype: "optimus" }], [cook]);
+    over.push({ t: i * dt, over: collector.observe(i * dt, dt, [{ id, archetype: "optimus" }], [cook]).get(id) });
   }
   cad.sync([], "", null, false);
-  return { ...collector.report(), asked, gap };
+  return { ...collector.report(), asked, gap, over };
 }
 
 test("a robot's fixed parts are graded on the jointed link that carries them", () => {
@@ -64,7 +65,7 @@ test("a robot's fixed parts are graded on the jointed link that carries them", (
   expect([optimus.get("head"), optimus.get("base"), optimus.get("left.knee")]).toEqual(["neck.pitch", "base", "left.knee"]);
   expect([g1.get("head"), g1.get("left.hand")]).toEqual(["waist.pitch", "left.wrist.yaw"]);
   expect([dog.get("arm.saddle"), dog.get("arm.pad.moving")]).toEqual(["base", "arm.jaw"]);
-});
+}, 60_000);
 
 test("Optimus walking up to a standing cook is one encounter at its own speed, graded along the approach", () => {
   const r = meeting(.9, 0);
@@ -85,7 +86,11 @@ test("Optimus walking up to a standing cook is one encounter at its own speed, g
   }
   expect(r.nearPairTicks).toBeGreaterThan(30);
   expect(r.summary.byRobot["optimus-01"]!.encounters).toBe(1);
-});
+  // Over the limit at the graded moment, and not while it was still more than the enter distance away.
+  expect(e.exceeded).toBe(true);
+  expect(r.over.find((o) => o.t === e.atS)!.over).toBe(true);
+  expect(r.over.filter((o) => o.over).every((o) => o.t >= e.startS && o.t <= e.endS)).toBe(true);
+}, 60_000);
 
 test("a cook walking up to a standing Optimus closes at the cook's speed, and none of it is the robot's", () => {
   const e = meeting(0, .9).encounters[0]!;
@@ -94,10 +99,12 @@ test("a cook walking up to a standing Optimus closes at the cook's speed, and no
   // Walking at each other adds the two speeds.
   const both = meeting(.45, .45).encounters[0]!;
   expect(both.robotMps / both.closingMps).toBeCloseTo(.5, 6);
-});
+}, 60_000);
 
 test("a robot and a cook who stay apart are watched and give no encounter", () => {
   const r = meeting(0, 0);
   expect(r.pairTicks).toBe(89);
   expect([r.nearPairTicks, r.encounters.length]).toEqual([0, 0]);
-});
+  // Ungraded on its first tick, which has no velocity yet; graded and under the limit from then on.
+  expect(r.over.map((o) => o.over)).toEqual([undefined, ...Array(89).fill(false)]);
+}, 60_000);

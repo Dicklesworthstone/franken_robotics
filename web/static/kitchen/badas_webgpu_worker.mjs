@@ -201,6 +201,17 @@ async function loadModel(message, post) {
     return new Uint8Array(bytes);
   }
 
+  return createBatchPredictor(ort, graphBytes, blake3);
+}
+
+/** Run a shared graph pass while retaining ownership of every camera activation. */
+export function createBatchPredictor(ort, graphBytes, blake3) {
+  function releaseTokens(job) {
+    const tokens = job.tokens;
+    job.tokens = undefined;
+    tokens?.dispose();
+  }
+
   // A graph is much larger than its activations. Read and verify each set of
   // weights once, then run every ready camera through that session separately.
   async function runLayer(bytes, name, jobs) {
@@ -210,30 +221,41 @@ async function loadModel(message, post) {
     });
     try {
       for (const job of jobs) {
-        if (!job.current()) continue;
-        const inputs = job.tokens
-          ? { tokens: job.tokens }
-          : { rgb: new ort.Tensor('float32', normalize(job.frames), [1, 3, 16, 256, 256]) };
-        if (name === 'heads.onnx') {
-          inputs.sensor_speed = new ort.Tensor('float32', Float32Array.of(job.speed), [1]);
+        if (!job.current()) {
+          releaseTokens(job);
+          continue;
         }
+        const inputs = {};
         let values;
         try {
+          if (job.tokens) {
+            inputs.tokens = job.tokens;
+            job.tokens = undefined;
+          } else {
+            inputs.rgb = new ort.Tensor('float32', normalize(job.frames), [1, 3, 16, 256, 256]);
+          }
+          if (name === 'heads.onnx') {
+            inputs.sensor_speed = new ort.Tensor('float32', Float32Array.of(job.speed), [1]);
+          }
           values = await session.run(inputs);
+          if (!job.current()) continue;
           if (name === 'heads.onnx') {
             const heads = {};
             for (const [key, tensor] of Object.entries(values)) heads[key] = (await tensor.getData()).slice();
-            job.result = {
-              clipHash: clipBlake3(job.frames, blake3),
-              ...decodeHeads(heads, job.speed, job.previous),
-            };
+            if (job.current()) {
+              job.result = {
+                clipHash: clipBlake3(job.frames, blake3),
+                ...decodeHeads(heads, job.speed, job.previous),
+              };
+            }
           } else {
             const tokens = values.tokens ?? values.next;
-            job.tokens = new ort.Tensor(tokens.type, (await tokens.getData()).slice(), tokens.dims);
+            const data = await tokens.getData();
+            if (job.current()) job.tokens = new ort.Tensor(tokens.type, data.slice(), tokens.dims);
           }
         } finally {
-          for (const tensor of Object.values(inputs)) tensor.dispose();
-          for (const tensor of Object.values(values ?? {})) tensor.dispose();
+          for (const tensor of new Set([...Object.values(inputs), ...Object.values(values ?? {})]))
+            tensor.dispose();
         }
       }
     } finally {
@@ -243,14 +265,28 @@ async function loadModel(message, post) {
 
   return async (clips) => {
     const jobs = clips.map((clip) => ({ ...clip, speed: Math.fround(clip.frames.at(-1).speed) }));
-    let bytes = await graphBytes(GRAPH_NAMES[0]);
-    for (const [i, name] of GRAPH_NAMES.entries()) {
-      if (!jobs.some((job) => job.current())) break;
-      const next = GRAPH_NAMES[i + 1];
-      const [, following] = await Promise.all([runLayer(bytes, name, jobs), next && graphBytes(next)]);
-      bytes = following;
+    try {
+      if (!jobs.some((job) => job.current())) return jobs.map(() => undefined);
+      let bytes = await graphBytes(GRAPH_NAMES[0]);
+      for (const [i, name] of GRAPH_NAMES.entries()) {
+        if (!jobs.some((job) => job.current())) break;
+        const next = GRAPH_NAMES[i + 1];
+        // A failed prefetch must not return control to the scheduler while the
+        // current session still owns GPU work or input/output tensors.
+        const [ran, loaded] = await Promise.allSettled([
+          runLayer(bytes, name, jobs),
+          next ? Promise.resolve().then(() => graphBytes(next)) : undefined,
+        ]);
+        if (ran.status === 'rejected') throw ran.reason;
+        if (loaded.status === 'rejected') throw loaded.reason;
+        bytes = loaded.value;
+      }
+      return jobs.map((job) => job.result);
+    } finally {
+      // Cancellation between layers, failed session creation and failed
+      // prefetches can all leave an unconsumed activation on a camera.
+      for (const job of jobs) releaseTokens(job);
     }
-    return jobs.map((job) => job.result);
   };
 }
 

@@ -214,6 +214,35 @@ for (const clock of ["service", "camera"]) {
     expect(trip.support.normalZ).toBeGreaterThan(0.88);
     expect(Math.abs(trip.support.gapM)).toBeLessThanOrEqual(0.002);
   }, 600_000);
+
+  test(`the P05 cook meters and tips the broth, stirs and returns the ladle on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "broth", "--seconds", "2400",
+      "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
+    expect(run.status, run.stderr).toBe(0);
+    const { jobs, soupAdditions: { broth }, stoveTools, staffBalance } = run.final;
+    expect(jobs.slice(-2)).toEqual(["pasta-pass", "broth"]);
+    const zero = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
+    expect(broth).toMatchObject({
+      complete: true, phase: "done", spilled: zero, airborne: zero, remainingDose: zero, flowKgS: 0,
+    });
+    expect(broth.received.waterKg).toBeCloseTo(minestroneIngredients.brothWaterKg, 9);
+    expect(broth.received.pasteKg).toBeCloseTo(minestroneIngredients.tomatoPasteKg, 9);
+    expect(broth.received.seasoningKg).toBeCloseTo(minestroneIngredients.beefBaseAndSeasoningKg, 9);
+    expect(broth.received.beansKg).toBe(0);
+    expect(broth.bearingContacts).toBeGreaterThan(0);
+    expect(broth.peakStaticBearingVerticalN).toBeGreaterThan(0);
+    expect(broth.peakLinerCompressionM).toBeGreaterThan(0);
+    expect(broth.peakLinerCompressionM).toBeLessThanOrEqual(0.000451);
+    expect(stoveTools.soup).toMatchObject({ worker: "chef-prep", step: "done" });
+    expect(stoveTools.soup.turns).toBeGreaterThanOrEqual(1);
+    for (const id of ["soup-addition-base", "stove-ladle-soup"]) {
+      const carried = staffBalance["chef-prep"].heldProps[id];
+      expect(carried.heldTicks).toBeGreaterThan(0);
+      expect(carried.overlappingTicks).toBe(0);
+      expect(carried.closest.gapM).toBeGreaterThan(0);
+    }
+  }, 600_000);
 }
 
 for (const clock of ["service", "camera"]) {

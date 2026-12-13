@@ -72,14 +72,15 @@ test("the soiled table supports both totes and leaves room for the returning veg
 
 async function transfer(
   job: "soup-water" | "broth" | "beans-in",
-  preset: "p50" | "p95",
+  preset: "p05" | "p50" | "p95",
   fault?: "lid" | "parked-lid" | "no-rest" | "lost-rest" | "tray-on-rack",
   sameRoom?: { props?: MealProps; batch?: KitchenMealService },
+  hz = 30,
 ) {
   const covered = fault === "lid", first = job === "soup-water";
   const b = sameRoom?.batch ?? new KitchenMealService(st, lab, "human");
   const worker: MealWorker = {
-    id: preset === "p50" ? "chef-prep" : "chef-line",
+    id: preset === "p95" ? "chef-line" : "chef-prep",
     role: "cook",
     position: [0, 0],
     atDock: () => true,
@@ -131,7 +132,7 @@ async function transfer(
     crew = new KitchenStaffCrew(rig);
   fleet.startServiceShift("human");
   const packet = fleet.snapshot(), d = st.soup, dx = Math.cos(d.yaw), dy = Math.sin(d.yaw);
-  const dt = 1 / 30, phases = new Set<string>();
+  const dt = 1 / hz, phases = new Set<string>();
   const activeKey = job === "beans-in" ? "beansKg" : "waterKg";
   const keyForJob = first ? "firstWater" : job === "broth" ? "broth" : "beans";
   const dose = adds.snapshot()[keyForJob].remainingDose;
@@ -178,6 +179,8 @@ async function transfer(
         carry_hand: plan.held ? "right" : "both",
         free_hand: "tuck",
         gesture: plan.gesture,
+        torso_yaw_rad: plan.torsoYawRad,
+        right_elbow_swivel_rad: plan.rightElbowSwivelRad,
         work_point: { x: aim.x, y: -aim.z, z: aim.y },
       });
       if (last.split("/").slice(0, 2).join("/") !== plan.key.split("/").slice(0, 2).join("/")) stuck = 0;
@@ -434,6 +437,10 @@ async function transfer(
   );
 }
 
+for (const hz of [30, 32]) {
+  test(`p05 physically delivers and returns the broth sources at ${hz} Hz`, () =>
+    transfer("broth", "p05", undefined, undefined, hz), 120_000);
+}
 for (const job of ["broth", "beans-in"] as const) {
   for (const preset of ["p50", "p95"] as const) {
     test(

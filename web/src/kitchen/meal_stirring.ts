@@ -36,13 +36,19 @@ function palmAt(p: RigidPose) {
   const offset = upperGrip(p);
   return toThree([p.p[0] + offset.x, p.p[1] + offset.y, p.p[2] + offset.z]);
 }
+function shortSoupReach(s: Slot) {
+  return s.active?.preset === "p05" && potFor(s.active.job) === "soup";
+}
 function stirringPose(s: Slot, sockets: StaffFrame["sockets"]) {
   // Sweep across the width of the burner so the right hand stays to the
   // side of the hot rim and the removable vegetable tray on its front.
-  const pose = s.tool.heldPose({ root: { yaw: s.workingYaw }, sockets }, "stir");
+  // Angle the soup handle toward the shorter cook. The bowl still follows
+  // the same centre and depth, with the hand on the near side of the pot.
+  const short = shortSoupReach(s);
+  const pose = s.tool.heldPose({ root: { yaw: short ? s.yaw + 0.65 : s.workingYaw }, sockets }, "stir");
   // A steep working attitude keeps the palm over the opening of the deep stockpot.
   const rotation = q(pose).multiply(
-    new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), s.dipOffset),
+    new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), short ? 0.15 : s.dipOffset),
   );
   pose.q = [rotation.x, rotation.y, rotation.z, rotation.w];
   return pose;
@@ -66,7 +72,7 @@ type Slot = {
   yaw: number;
   active?: {
     worker: string;
-    job: string;
+    job: MealAssignment["id"];
     step: Step;
     frame?: StaffFrame;
     preset?: StaffFrame["preset"];
@@ -199,6 +205,9 @@ export class StoveStirring {
     // The pasta rack is already above the pot. Give the shorter cook
     // clearance over the rack without reaching beyond the arm's span.
     const highRack = pot === "pasta" && h.preset === "p05";
+    const shortSoup = shortSoupReach(s);
+    const acrossPot = shortSoup && ["alongside", "center", "lower", "stir", "withdraw", "outside"].includes(h.step);
+    const atRack = shortSoup && ["pickup", "reseat", "clear"].includes(h.step);
     const travelY = highRack
       ? Math.max(s.rimY + 0.512, palmAt(s.park).y + 0.075)
       : Math.max(s.rimY + (pot === "pasta" ? 0.632 : 0.512), palmAt(s.park).y + 0.13);
@@ -241,14 +250,14 @@ export class StoveStirring {
             s.tool.lowestPointFromRim(s.accepted, new Vector3()).y;
           const liftOverRim = palmAt(s.accepted).y - lowAtTarget;
           const lowPass = highRack && (h.step === "center" || h.step === "withdraw") ||
-            overOpening && h.frame!.preset === "p50";
+            overOpening && h.frame!.preset === "p50" || acrossPot;
           target.y = lowPass ? s.rimY + 0.045 + liftOverRim : travelY;
         }
       }
       h.target = target;
     }
     const stancePoint = s.stance.clone();
-    if (pot === "soup" && (h.preset ?? h.frame?.preset) === "p50") {
+    if (shortSoup || pot === "soup" && (h.preset ?? h.frame?.preset) === "p50") {
       // The shorter reach needs 100 mm more access between the staged broth
       // carrier and the parked produce tray.
       stancePoint.addScaledVector(new Vector3(Math.sin(s.yaw), 0, Math.cos(s.yaw)), -0.100);
@@ -265,8 +274,11 @@ export class StoveStirring {
       gesture: h.step === "stir" ? "stir" as const : "touch" as const,
       held: held(h.step),
       approachLiftM: highRack ? 0.075 : undefined,
-      // Lift the elbow over the oil bottle throughout the stirring arc.
-      rightElbowSwivelRad: highRack && ["center", "lower", "stir", "withdraw"].includes(h.step)
+      // Keep the arm above the stock handle at both ends of the sweep,
+      // including the last few millimetres of reseating in the rack.
+      torsoYawRad: acrossPot ? -35 * Math.PI / 180 : undefined,
+      rightElbowSwivelRad: acrossPot || atRack ? 1
+        : highRack && ["center", "lower", "stir", "withdraw"].includes(h.step)
         ? Math.PI / 3
         : undefined,
       toolId: s.id,

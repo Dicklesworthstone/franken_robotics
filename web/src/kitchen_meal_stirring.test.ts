@@ -35,10 +35,11 @@ const { createKitchenMovers, addRichKitchenProps }: {
 } = await import(new URL("kitchen_scene.mjs", dir).href);
 
 for (
-  const [name, preset] of [["pasta-in", "p95"], ["broth", "p50"], ["broth", "p95"], ["beans-in", "p50"], [
-    "beans-in",
-    "p95",
-  ]] as const
+  const [name, preset] of [
+    ["pasta-in", "p95"],
+    ["broth", "p05"], ["broth", "p50"], ["broth", "p95"],
+    ["beans-in", "p05"], ["beans-in", "p50"], ["beans-in", "p95"],
+  ] as const
 ) {
   test(
     preset + " " + name +
@@ -47,7 +48,7 @@ for (
       const b = new KitchenMealService(st, lab, "human");
       const empty = new KitchenMealService(st, lab, "human");
       const worker: MealWorker = {
-        id: preset === "p50" ? "chef-prep" : "chef-line",
+        id: preset === "p95" ? "chef-line" : "chef-prep",
         role: "cook",
         position: [0, 0],
         atDock: () => true,
@@ -158,6 +159,8 @@ for (
             carry_hand: plan.held ? "right" : "both",
             free_hand: "tuck",
             gesture: plan.gesture,
+            torso_yaw_rad: plan.torsoYawRad,
+            right_elbow_swivel_rad: plan.rightElbowSwivelRad,
             work_point: { x: aim.x, y: -aim.z, z: aim.y },
           });
           same = 0;

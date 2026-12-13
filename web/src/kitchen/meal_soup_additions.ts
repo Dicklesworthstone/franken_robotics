@@ -732,8 +732,11 @@ export class SoupStockAdditions {
     const w = v.w!, p = w.phase, hinge = w.hinge;
     if (waterStep(p)) return this.valveTarget(p);
     const at = v.grip.clone().applyQuaternion(v.level).add(v.pin);
-    const high = Math.max(w.parkGrip.y + 0.14, at.y + 0.11), point = w.parkGrip.clone();
     const base = v === this.vessels.base;
+    // The short cook can clear the saddle without hoisting the handle 110 mm
+    // above the journal. Follow the same path back with the empty measure.
+    const clearance = base && w.preset === "p05" ? 0.020 : 0.11;
+    const high = Math.max(w.parkGrip.y + 0.14, at.y + clearance), point = w.parkGrip.clone();
     const side = new Vector3(Math.sin(this.dock.yaw), 0, Math.cos(this.dock.yaw));
     if (p === "lift" || p === "return") point.y = base ? w.parkGrip.y + 0.122 : high;
     if (p === "unshelve" || p === "raise" || p === "back-raise" || p === "reshelve") {
@@ -783,6 +786,11 @@ export class SoupStockAdditions {
     const fwd = new Vector3(Math.cos(this.dock.yaw), 0, -Math.sin(this.dock.yaw));
     const side = new Vector3(Math.sin(this.dock.yaw), 0, Math.cos(this.dock.yaw));
     const shorterBeanReach = id === "beans" && preset === "p50";
+    // Line up the right shoulder with the stock grip before opening the tap.
+    // Changing stance between the tap and pickup catches the carrier bail.
+    if (id === "base" && preset === "p05") {
+      return this.pot.mouth.clone().addScaledVector(fwd, -0.19).addScaledVector(side, 0.23);
+    }
     // The shorter cook tips the stock measure from the stirring ladle's working
     // line. This keeps the elbow past its parked handle during the high pour
     // and lets the hand reach the ladle after the empty measure is set down.
@@ -834,10 +842,16 @@ export class SoupStockAdditions {
     if (w.phase === "pickup" && v.can.parent === v.tray) this.root.attach(v.can);
     if (preset) w.preset = preset;
     const { point, key } = this.target(v), valve = waterStep(w.phase);
+    // Once clear of the bail, advance the right shoulder over the saddle
+    // and keep the elbow above the parked ladle until the return swing.
+    const reach = id === "base" && w.preset === "p05" &&
+      ["alongside", "over", "seat", "tip", "empty", "level", "unseat", "back-alongside"].includes(w.phase);
     return {
       key,
       target: point,
       stancePoint: this.stance(id, w.preset),
+      torsoYawRad: reach ? -35 * Math.PI / 180 : undefined,
+      rightElbowSwivelRad: reach ? 1 : undefined,
       gesture: "touch" as const,
       held: held(w.phase),
       toolId: valve ? tapId : v.id,

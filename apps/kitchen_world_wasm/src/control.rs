@@ -62,8 +62,21 @@ const MU_PLAN: f64 = 0.55;
 /// loaded sole spun at up to 4 rad/s while it used 0.1-0.2 of the friction for shear, and it fell in 12 of 12
 /// crossings. Held to 0.1 it crossed all 12. So did 0.05 and 0.15, but at 0.05 the crossings took a fifth longer, and
 /// at 0.15 the loaded feet slid in half of their substeps on the wet floor, against a fifth at 0.1. Turning in place,
-/// docking and working with the hands keep the feet's whole friction.
+/// docking and working with the hands keep the feet's whole friction, and so does a humanoid whose caller turns the box
+/// off ([`Controller::set_twist_box`]).
 const TWIST_MU: f64 = 0.1;
+/// How far [rad] a humanoid's free arm (no joint of it at a commanded posture, no hand target) may swing from its
+/// posture while the humanoid holds another joint at a commanded posture (the other arm at work, the waist): its posture
+/// task is light, and the QP spends it on a step's balance. Docking a step with its left arm out over the sink, Optimus
+/// swung its free right arm 0.46 rad forward and 0.37 rad across in 0.23 s, and its upper arm, a link the world does not
+/// collide with the torso it hangs from, entered its chest. A free arm joint swings no further than this, or than it was
+/// when its arm was freed (an edge that closes in as it comes home): headed past its edge (where it will be
+/// [`FREE_ARM_LOOKAHEAD`] on) it is slowed to stop there, and beyond it, it is brought back. (As a bound on its
+/// acceleration, the QP had no solution while Optimus raised its other arm; damped stiffly, 80/s, the arm's stop threw
+/// Optimus over. Either way it fell.)
+const FREE_ARM_SWING: f64 = 0.25;
+/// How far ahead [s] a free arm joint's swing is judged.
+const FREE_ARM_LOOKAHEAD: f64 = 0.1;
 /// Joints weaker than this [N·m] (fingers, toes) are held by their servos, outside the QP.
 const QP_MIN_EFFORT: f64 = 3.0;
 /// How quickly a planted sole is turned flat and brought down onto the edge it stands on [1/s²]. At 30, the left sole of
@@ -752,6 +765,9 @@ pub struct Controller {
     /// Where each commanded joint's reference has got to: it moves toward the command at the joint's posture rate,
     /// so a far target is reached at a speed the motor can hold instead of saturating it and overshooting.
     posture_ref: Vec<Option<f64>>,
+    /// How far each joint of a humanoid's free arm may swing from its posture ([`FREE_ARM_SWING`], or as far as it was
+    /// when its arm was freed, closing in as it comes home), by qpos address; `None` while the joint is not free.
+    free_swing: Vec<Option<f64>>,
     /// Joint name to (qpos address, dof address, lower, upper limit, posture rate rad/s), for
     /// [`Self::set_joint_posture`]. The rate is half the joint's speed limit, at most 2 rad/s.
     joint_index: Vec<(String, usize, usize, f64, f64, f64)>,
@@ -825,6 +841,8 @@ pub struct Controller {
     /// Each foot's centre of pressure as last planned, from its sole's centre (world x, y): where the twist box is
     /// taken.
     foot_cop: Vec<Option<[f64; 2]>>,
+    /// Whether a humanoid walking forward keeps its feet in the twist box ([`Self::set_twist_box`]).
+    twist_box: bool,
 }
 
 /// The shear probe's memory: a QP workspace of the size it was last used at, its own arena and gate, and the linear
@@ -1547,6 +1565,7 @@ impl Controller {
         }
         let posture_cmd = vec![None; q.len()];
         let posture_ref = vec![None; q.len()];
+        let free_swing = vec![None; q.len()];
         let posture_class = names.iter().map(|name| PostureClass::of(name, kind)).collect();
         Ok(Self {
             id: id.to_owned(),
@@ -1569,6 +1588,7 @@ impl Controller {
             q_nom,
             posture_cmd,
             posture_ref,
+            free_swing,
             joint_index,
             posture_class,
             mass,
@@ -1608,7 +1628,17 @@ impl Controller {
             sensor: None,
             probe: None,
             foot_cop: Vec::new(),
+            twist_box: true,
         })
+    }
+
+    /// Keep a humanoid's feet in the twist box while it walks forward (`true`, the default), or let them twist with
+    /// their whole friction (`false`). The box is for a robot whose swing leg turns its loaded sole (`TWIST_MU`: the
+    /// G1, which fell in 12 of 12 crossings onto a floor of 0.28 without it). Optimus's loaded feet planned 0.09 of
+    /// their twist friction on average and 0.20 at the 95th percentile, within even that floor's, and it crosses that
+    /// floor without the box (`tests/foot_shear.rs`); the kitchen page turns the box off for Optimus.
+    pub fn set_twist_box(&mut self, on: bool) {
+        self.twist_box = on;
     }
 
     /// Measure which tasks ask the feet for their shear (`true`), or stop (`false`, the default). Each period the QP is
@@ -3452,6 +3482,19 @@ impl Controller {
         }
         // Posture: every joint toward its nominal angle (weaker on the legs, which the tasks above move).
         let arm_walking = self.kind == Kind::Quadruped && (moving || stepping);
+        let at_work = self.kind == Kind::Biped && self.posture_cmd.iter().any(Option::is_some);
+        // Which arms (left, right) have a joint at a commanded posture: those are at work, not free.
+        let mut arm_at_work = [false; 2];
+        for (li, l) in self.model.links().iter().enumerate() {
+            let (Some(qa), true) = (self.model.qpos_adr(li), l.joint().is_scalar()) else {
+                continue;
+            };
+            let c = self.posture_class[li];
+            if at_work && c.arm && self.posture_cmd[qa].is_some() {
+                arm_at_work[0] |= c.left;
+                arm_at_work[1] |= c.right;
+            }
+        }
         for (li, l) in self.model.links().iter().enumerate() {
             let (Some(d), Some(qa), true) = (self.model.dof_adr(li), self.model.qpos_adr(li), l.joint().is_scalar()) else { continue };
             if self.col[d].is_none() {
@@ -3488,6 +3531,45 @@ impl Controller {
                 continue;
             }
             self.posture_ref[qa] = None;
+            let free_arm = at_work
+                && arm
+                && !arm_driven
+                && !(left && arm_at_work[0])
+                && !(right && arm_at_work[1]);
+            if free_arm {
+                let off = q[qa] - self.q_nom[qa];
+                let swing = self.free_swing[qa]
+                    .map_or(off.abs(), |s| s.min(off.abs()))
+                    .max(FREE_ARM_SWING);
+                self.free_swing[qa] = Some(swing);
+                let headed = off + v[d] * FREE_ARM_LOOKAHEAD;
+                if off.abs() > swing {
+                    // A free arm past its edge (an overshoot): brought back to it.
+                    let edge = self.q_nom[qa] + swing.copysign(off);
+                    tasks.push(
+                        row,
+                        400.0 * (edge - q[qa]) - 40.0 * v[d],
+                        20.0,
+                        Support::Dof(d),
+                        (TaskKind::UpperBody, 0.0),
+                    );
+                    continue;
+                }
+                if headed.abs() > swing && v[d] * headed > 0.0 {
+                    // A free arm headed past its edge: slowed to stop there.
+                    let gap = (swing - off * headed.signum()).max(0.01);
+                    tasks.push(
+                        row,
+                        -v[d] * v[d].abs() / (2.0 * gap),
+                        20.0,
+                        Support::Dof(d),
+                        (TaskKind::UpperBody, 0.0),
+                    );
+                    continue;
+                }
+            } else {
+                self.free_swing[qa] = None;
+            }
             let w = if arm_driven { 0.05 } else if knee { 0.5 } else if leg { 0.02 } else { 2.0 };
             let kind = if leg || knee {
                 TaskKind::Legs
@@ -3514,8 +3596,11 @@ impl Controller {
         let n_eq = eq_rows.len();
         // A humanoid walking forward, its hands free, keeps each foot's twist within the twist box (`twist_box`):
         // turning in place, docking and working with its hands it has its feet's whole friction.
-        let twist_on =
-            self.kind == Kind::Biped && moving && self.cmd[0].abs() > 0.05 && self.hand.iter().all(Option::is_none);
+        let twist_on = self.twist_box
+            && self.kind == Kind::Biped
+            && moving
+            && self.cmd[0].abs() > 0.05
+            && self.hand.iter().all(Option::is_none);
         let n_twist = if twist_on {
             2 * self
                 .feet

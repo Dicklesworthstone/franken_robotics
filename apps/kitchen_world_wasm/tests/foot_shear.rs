@@ -188,8 +188,22 @@ struct Run {
 /// [`crossing`], with a wet zone of friction `wet` (when given) over the last 1.2 m to the dock and the turn, its edge
 /// the kitchen zones' (`floor_zones.ts`: from the dry floor 0.35 m outside it to `wet` 0.2 m inside).
 fn crossing_on(name: &str, speed: f64, yaw0: f64, across: f64, probe: bool, wet: Option<f64>) -> Run {
+    crossing_with(name, speed, yaw0, across, probe, wet, true)
+}
+
+/// [`crossing_on`], with the twist box on or off ([`Controller::set_twist_box`]).
+fn crossing_with(
+    name: &str,
+    speed: f64,
+    yaw0: f64,
+    across: f64,
+    probe: bool,
+    wet: Option<f64>,
+    twist_box: bool,
+) -> Run {
     let (mut w, mut c) = robot(name, yaw0);
     c.set_shear_probe(probe);
+    c.set_twist_box(twist_box);
     let zone = wet.map(|mu| FloorZone {
         bounds: [TO_DOCK_M - 1.4, -1.5, TO_DOCK_M + 1.5, 1.5],
         mu,
@@ -471,10 +485,15 @@ fn wet_cases() -> Vec<(f64, f64, f64)> {
 /// The crossings on a wet floor of `mu`: how many falls, in which phase, and how the feet in the wet zone used its
 /// friction (by load bin: the share of substeps a foot was at the floor's limit, 0.95 μ or more).
 fn wet_crossings(name: &str, mu: f64) -> usize {
+    wet_crossings_with(name, mu, true)
+}
+
+/// [`wet_crossings`], with the twist box on or off.
+fn wet_crossings_with(name: &str, mu: f64, twist_box: bool) -> usize {
     let mut fell = 0;
     let mut wet: Vec<Sample> = Vec::new();
     for (speed, yaw0, across) in wet_cases() {
-        let r = crossing_on(name, speed, yaw0, across, false, Some(mu));
+        let r = crossing_with(name, speed, yaw0, across, false, Some(mu), twist_box);
         println!(
             "{name} on {mu}: {speed:.3} m/s, set off {yaw0:+.3} rad, {across:+.3} m: {} at {:.2} s ({:?})",
             if r.up { "up" } else { "FELL" },
@@ -524,6 +543,16 @@ fn g1_crossings_onto_a_wet_floor_of_0_28() {
 #[test]
 fn optimus_crossings_onto_a_wet_floor_of_0_28() {
     assert_eq!(wet_crossings("optimus", WET), 0, "Optimus fell on the wet floor");
+}
+
+/// Optimus without the twist box, as the kitchen page runs it: its feet need no bound on their twist to cross.
+#[test]
+fn optimus_crossings_onto_a_wet_floor_of_0_28_without_the_twist_box() {
+    assert_eq!(
+        wet_crossings_with("optimus", WET, false),
+        0,
+        "Optimus fell on the wet floor"
+    );
 }
 
 /// A trace of one G1 crossing onto the wet floor, every period from 0.5 m before the zone to the fall: the step, each

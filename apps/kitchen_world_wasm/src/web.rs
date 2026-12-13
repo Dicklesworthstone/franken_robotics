@@ -78,6 +78,13 @@ impl KitchenWorld {
         Ok(())
     }
 
+    /// Keep a humanoid's feet in the twist box while it walks forward (`true`, the default for every controller), or
+    /// let them twist with their whole friction (`false`): `Controller::set_twist_box`.
+    pub fn set_twist_box(&mut self, robot: &str, on: bool) -> Result<(), JsError> {
+        self.controller(robot)?.set_twist_box(on);
+        Ok(())
+    }
+
     /// Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
     pub fn set_base_command(&mut self, robot: &str, vx: f64, vy: f64, wz: f64) -> Result<(), JsError> {
         self.controller(robot)?.set_base_command(vx, vy, wz);

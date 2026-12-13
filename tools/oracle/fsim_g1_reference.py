@@ -36,7 +36,7 @@ def schedule(seed=BD038_SEED):
         z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
         z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
         z ^= z >> 31
-        block.extend(struct.pack("<d", ((z >> 48) - 32768) * 2**-20))
+        block.extend(struct.pack("<d", ((z >> 48) - 32768) * 2**-28))
     return bytes(block)
 
 

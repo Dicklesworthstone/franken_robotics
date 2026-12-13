@@ -51,7 +51,7 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(len(self.controls), 2000 * 29 * 8)
         self.assertEqual(
             struct.unpack_from("<dd", ref.schedule(0)),
-            ((0xE220 - 32768) / 1048576, (0x6E78 - 32768) / 1048576),
+            ((0xE220 - 32768) / 2**28, (0x6E78 - 32768) / 2**28),
         )
         self.assertNotEqual(self.controls, ref.schedule(1))
         for seed in (-1, True, 2**64):
@@ -63,8 +63,25 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(ref.BD038_SEED, 38)
         self.assertEqual(
             ref.sha(self.controls),
+            "4103524a2de87c701ce34ea3339ce6303c59e0dae8fb20c76d49499529bcb5c7",
+        )
+
+    def test_rejected_wrist_schedule_differs_only_in_scale(self):
+        # The former scale reached the right wrist yaw limit at tick 301.
+        # Reverse the exact power-of-two change across all 58,000 torques.
+        old = b"".join(
+            struct.pack("<d", torque * 256)
+            for (torque,) in struct.iter_unpack("<d", self.controls)
+        )
+        self.assertEqual(
+            ref.sha(old),
             "3a236919a3f1c30d8d95c8ba010dfd812d55e3f15a8025c6d7f9d4cb73c0c3ad",
         )
+        stale = {**self.header, "control_sha256": ref.sha(old)}
+        with self.assertRaisesRegex(
+            ValueError, "right: input mismatch at control_sha256"
+        ):
+            self.compare(ref.canonical(stale))
 
     def test_equal_all_windows(self):
         self.assertEqual(

@@ -37,11 +37,17 @@ the original 960 steps at 1/480 s and checks both frozen digests.
 BD-038 uses the 464,000 bytes returned by `fsim_g1_reference.schedule()`.
 Starting at the owner-approved seed 38, advance SplitMix64 once per joint in
 `payload.layout.joint_names` order, then advance to the next tick. Each torque
-is (high 16 bits − 32768) × 2⁻²⁰ N·m, stored as little-endian binary64 in
+is (high 16 bits − 32768) × 2⁻²⁸ N·m, stored as little-endian binary64 in
 `controls.f64le`. The 2,000 rows of 29 torques have SHA-256
-`3a236919a3f1c30d8d95c8ba010dfd812d55e3f15a8025c6d7f9d4cb73c0c3ad`.
+`4103524a2de87c701ce34ea3339ce6303c59e0dae8fb20c76d49499529bcb5c7`.
 Capture and comparison reject other seeds. The initial pose is identity
 with zero joint coordinates and velocities. Gravity is −9.80665 m/s² on z.
+
+The original 2⁻²⁰ scale exceeded the right wrist yaw limit at tick 301
+on FrankenSim `08e9195c` (−1.6161849144547444 rad, lower limit −1.614429558).
+The owner approved dividing every torque by 256. The regression test
+reconstructs the original bytes and checks that comparison rejects their
+hash before reading state samples.
 
 To compare a second trace against a capture, use the FD-FSIM revision from
 `franken-stack.lock` and the same seed as the capture.

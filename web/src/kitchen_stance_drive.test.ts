@@ -915,6 +915,144 @@ for (const [when, side] of [["as it comes up to the other knee", "approach"], ["
   });
 }
 
+// Morris t0-p6 and p7. The right swing crosses into double support on the
+// slippery pasta approach while both soles are still clear of the floor.
+for (const sample of [
+  {
+    when: "before contact",
+    link: "right.ankle.roll",
+    previous: {
+      x: 9.946946618018833, y: 8.11688315602944, z: -.0012305571151679335, yaw: 1.3773516614253247,
+      roll: -.020376517157892467, pitch: -.023258229455596892, time: 180.84379744624323,
+      angles: {
+        "left.hip.yaw": .051809741425488554, "left.hip.roll": .041832107515034564, "left.hip.pitch": -.06975528784415197,
+        "left.knee": -.6554129612653294, "left.ankle.pitch": .7885103549883319, "left.ankle.roll": -.04260312746902313,
+        "right.hip.yaw": -.7598680144862967, "right.hip.roll": -.145, "right.hip.pitch": .28565396238046814,
+        "right.knee": -1.364252148138956, "right.ankle.pitch": .614518882650765, "right.ankle.roll": .09467306829993727,
+      },
+    },
+    next: {x: 9.941315045007407, y: 8.145028395574789, z: -.001145881933994338, yaw: 1.417895466685766,
+      roll: -.02097938123287161, pitch: -.022495291704609205, time: 181.02000221328015},
+    blocked: {"left.hip.pitch": -.19971552910281234, "right.hip.pitch": .16358172055630582},
+  },
+  {
+    when: "from the stopped pose",
+    link: "right.ankle.roll",
+    previous: {
+      x: 9.943860391538339, y: 8.13230700714802, z: -.001184152090158032, yaw: 1.399573936019296,
+      roll: -.02070696408312145, pitch: -.022840373394085844, time: 180.94036610763038,
+      angles: {
+        "left.hip.yaw": .051809741425488554, "left.hip.roll": .05317112304969769, "left.hip.pitch": -.1409830954143613,
+        "left.knee": -.6571948547778677, "left.ankle.pitch": .8615200560710794, "left.ankle.roll": -.05394214300368626,
+        "right.hip.yaw": -.7598680144862967, "right.hip.roll": -.13790647806366108, "right.hip.pitch": .21876034684886933,
+        "right.knee": -1.2855966311201488, "right.ankle.pitch": .5428776512731089, "right.ankle.roll": .0836142926488803,
+      },
+    },
+    next: {x: 9.942178611229348, y: 8.137482792028724, z: -.0011485756518313333, yaw: 1.4417535693538945,
+      roll: -.021458336899977785, pitch: -.024847447647718568, time: 181.0335898228829},
+    blocked: {"left.hip.pitch": -.2397353258753317, "right.hip.pitch": .22395338122003264},
+  },
+  {
+    // The heel cleared the first step. The pitch bearing then caught the
+    // shin midway through the next step despite the positive endpoint gap.
+    when: "through the following ankle rotation",
+    link: "right.ankle.pitch",
+    previous: {
+      x: 9.941315045007407, y: 8.145028395574789, z: -.001145881933994338, yaw: 1.417895466685766,
+      roll: -.02097938123287161, pitch: -.022495291704609205, time: 181.02000221328015,
+      angles: {
+        "left.hip.yaw": .051809741425488554, "left.hip.roll": .0625216246552587, "left.hip.pitch": -.19971552910281234,
+        "left.knee": -.6586769038632426, "left.ankle.pitch": .9217345388449054, "left.ankle.roll": -.06329264460924727,
+        "right.hip.yaw": -.7598680144862967, "right.hip.roll": -.13205789895027673, "right.hip.pitch": .21138931895205293,
+        "right.knee": -1.2206882126391874, "right.ankle.pitch": .4837575914155131, "right.ankle.roll": .07449495234257092,
+      },
+    },
+    next: {x: 9.934720395552908, y: 8.174358321656637, z: -.0010738495446279686, yaw: 1.4541192251690396,
+      roll: -.021026374743066328, pitch: -.0217660094333587, time: 181.19153127675185},
+    blocked: {
+      "left.hip.yaw": .051809741425488554, "left.hip.roll": .13823189753130605, "left.hip.pitch": -.12060015529823898,
+      "left.knee": -.7674449951137581, "left.ankle.pitch": .9169690378299403, "left.ankle.roll": -.08146642996994471,
+      "right.hip.yaw": -.7598680144862967, "right.hip.roll": -.11367262025887429, "right.hip.pitch": .07851000016875065,
+      "right.knee": -1.2110428441042957, "right.ankle.pitch": .6069915416639239, "right.ankle.roll": .05610967365116848,
+    },
+  },
+  {
+    when: "from contact with the ankle bearing",
+    link: "right.ankle.pitch",
+    previous: {
+      x: 9.937955427853264, y: 8.159970382294615, z: -.0011091852199174074, yaw: 1.4363497625264152,
+      roll: -.021003327837505026, pitch: -.02212378186272801, time: 181.1073873504391,
+      angles: {
+        "left.hip.yaw": .051809741425488554, "left.hip.roll": .1010918096559343, "left.hip.pitch": -.15940938261166274,
+        "left.knee": -.7140904629592488, "left.ankle.pitch": .9193069390116827, "left.ankle.roll": -.07255123850215962,
+        "right.hip.yaw": -.7598680144862967, "right.hip.roll": -.12269157116434565, "right.hip.pitch": .1436940646082046,
+        "right.knee": -1.2157741023745219, "right.ankle.pitch": .5465387354946959, "right.ankle.roll": .06512862455663984,
+      },
+    },
+    next: {x: 9.936183075760436, y: 8.165140910845427, z: -.001077579055150481, yaw: 1.4743948799162507,
+      roll: -.02168890517755407, pitch: -.024191259784167606, time: 181.19399066987245},
+    blocked: {"left.hip.pitch": -.043185337279590764, "right.hip.pitch": .059416835180099326},
+  },
+  {
+    when: "as the heel crosses the other ankle",
+    lower: "left.ankle.pitch", link: "right.ankle.roll",
+    previous: {
+      x: 9.934720395552908, y: 8.174358321656637, z: -.0010738495446279686, yaw: 1.4541192251690396,
+      roll: -.021026374743066328, pitch: -.0217660094333587, time: 181.19153127675185,
+      angles: {
+        "left.hip.yaw": .051809741425488554, "left.hip.roll": .13823189753130605, "left.hip.pitch": -.12060015529823898,
+        "left.knee": -.7674449951137581, "left.ankle.pitch": .9169690378299403, "left.ankle.roll": -.08146642996994471,
+        "right.hip.yaw": -.7598680144862967, "right.hip.roll": -.11367262025887429, "right.hip.pitch": .08826232396122488,
+        "right.knee": -1.2110428441042957, "right.ankle.pitch": .6069915416639239, "right.ankle.roll": .05610967365116848,
+      },
+    },
+    next: {x: 9.932693334999135, y: 8.20211659200421, z: -.0010306089617053656, yaw: 1.46916511415517,
+      roll: -.017265406397134853, pitch: -.019841506017399292, time: 181.25984151343184},
+    blocked: {"left.hip.pitch": .07939984470157913, "right.hip.pitch": .026663367211677808},
+  },
+  {
+    when: "from ankle-to-heel contact at the hip roll stop",
+    lower: "left.ankle.pitch", link: "right.ankle.roll",
+    previous: {
+      x: 9.934524368037344, y: 8.177041115698389, z: -.0010695495096092944, yaw: 1.455653648530589,
+      roll: -.02066725798671243, pitch: -.021598765557014232, time: 181.19827947159948,
+      angles: {
+        "left.hip.yaw": .051809741425488554, "left.hip.roll": .13857793218287848, "left.hip.pitch": -.10062232517555458,
+        "left.knee": -.7894165468177231, "left.ankle.pitch": .9188559035948567, "left.ankle.roll": -.08181246462151719,
+        "right.hip.yaw": -.7598680144862967, "right.hip.roll": -.11341191067044659, "right.hip.pitch": .08216866337208709,
+        "right.knee": -1.208840695272089, "right.ankle.pitch": .6108830534208546, "right.ankle.roll": .05584896406274077,
+      },
+    },
+    next: {x: 9.934075700469162, y: 8.18292699225743, z: -.0010411567814049621, yaw: 1.4716030431477127,
+      roll: -.02056575413291033, pitch: -.024173965237449812, time: 181.23599643849712},
+    blocked: {"left.knee": -.9253305083703675, "right.knee": -1.1940852493085718},
+  },
+]) test(`Optimus clears the opposite leg with its slipping shoe ${sample.when}`, () => {
+  const rig = humanoidRig("optimus"), dt = 1 / 30;
+  const previous = {...sample.previous, blend: 1, brace: 0}, next = {...sample.next, blend: 1, brace: 0};
+  const before = rig.pose(previous, 0);
+  const angles = driveStance("optimus", previous, next, dt, true);
+  const crossedAngles = {...angles};
+  Object.assign(crossedAngles, sample.blocked);
+  const crossed = rig.pose({...next, angles: crossedAngles}, 1);
+  const hit = rig.sweep(before, crossed);
+  const lower = sample.lower ?? "left.knee";
+  expect(hit.fraction).toBeLessThan(.56);
+  expect(hit.contacts.some(({a, b}) =>
+    (a.link === lower && b.link === sample.link) || (b.link === lower && a.link === sample.link))).toBe(true);
+  const clear = rig.pose({...next, angles}, 2);
+  expect(rig.sweep(before, clear).fraction).toBe(1);
+  expect(clear.gap(lower, lower === "left.knee" ? 3 : 0, sample.link, 0)).toBeGreaterThanOrEqual(.00149);
+  for (const side of ["left", "right"] as const) {
+    const hip = `${side}.hip.pitch` as const;
+    expect(Math.abs(angles[hip]! - previous.angles[hip])).toBeLessThanOrEqual(6 * dt + 1e-9);
+    const knee = `${side}.knee` as const;
+    expect(Math.abs(angles[knee]! - previous.angles[knee])).toBeLessThanOrEqual(8 * dt + 1e-9);
+    expect(clear.soles[side].floorGapM).toBeGreaterThan(0);
+  }
+  rig.dispose();
+});
+
 test("the Optimus knee bearings clear each other through left and right aisle turns", () => {
   const spec = ARCHETYPE_CATALOG.optimus!, gap = optimusKneeGap();
   const approaches = [

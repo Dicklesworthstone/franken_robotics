@@ -425,17 +425,88 @@ function sweptClearance(a: readonly SolidShape[], b: readonly SolidShape[]) {
   };
 }
 
-function kneeHousings(chains: Leg[]) {
-  const legs = chains.map(leg => {
+function kneeHousings(chains: Leg[], soles: SoleSurface[][]) {
+  const parts = (leg: Leg, sole: SoleSurface[]) => {
     const knee = leg.findIndex(j => j.link.name.endsWith(".knee"));
+    const hinge = leg[knee]!, bearing = leg.at(-2)!, shoe = leg.at(-1)!;
+    const toe = sole.find(surface => surface.toe)?.toe;
     return {leg, chain: leg.slice(0, knee + 1), pitchIndex: leg.findIndex(j => j.link.name.endsWith(".hip.pitch")),
-      shapes: bodyLinkShapes(leg[knee]!.link)};
-  });
-  // Use the fitted kitchen's 1.5 mm running clearance on every solid of the hinge and shin.
-  return {legs, clear: rigidLinkClearance(legs[0]!.shapes, legs[1]!.shapes, RUNNING_CLEARANCE_M),
-    swept: sweptClearance(legs[0]!.shapes, legs[1]!.shapes)};
+      pitchChain: leg.slice(0, -1), toe, shapes: {
+        shin: bodyLinkShapes(hinge.link), bearing: bodyLinkShapes(bearing.link),
+        heel: bodyLinkShapes(shoe.link), toe: toe ? bodyLinkShapes(toe) : [],
+      }};
+  };
+  const left = parts(chains[0]!, soles[0]!), right = parts(chains[1]!, soles[1]!);
+  // The heel and pitch bearing share a pivot but rotate on different axes.
+  // Cache the same cross-leg solid pairs the scene can hit through the turn.
+  const links = ["shin", "bearing", "heel", "toe"] as const;
+  const pairs = links.flatMap((a, i) => links.map((b, j) => ({
+    a, b, rightFirst: j > i,
+    clear: rigidLinkClearance(left.shapes[a], right.shapes[b], RUNNING_CLEARANCE_M),
+    swept: sweptClearance(left.shapes[a], right.shapes[b]),
+  })));
+  const knees = pairs[0]!;
+  return {legs: [left, right] as const, clear: knees.clear, swept: knees.swept, pairs};
 }
 type KneeHousings = ReturnType<typeof kneeHousings>;
+
+// On a slip the gait clock can enter double support while the heel is still
+// passing the other shin. Check both paths even in that part of the step.
+function clearSlippingShin(knees: KneeHousings, soles: SoleSurface[][], previous: LegSample, next: LegSample,
+  from: Frame, to: Frame, dt: number, motors: Record<string, number>) {
+  const pose = (f: Frame): RigidPose => ({p: f.p.toArray(), q: f.q.toArray()});
+  const motion = ({leg, chain, pitchIndex, pitchChain, toe}: KneeHousings["legs"][number]) => {
+    const old = angles(leg, previous), q = leg.map(j => motors[j.link.name]!);
+    const ankle = forward(leg, from, old, frame());
+    const start = (segment: Leg) => pose(forward(segment, from, old, frame()));
+    const shin = start(chain), bearing = start(pitchChain), heel = pose(ankle);
+    const toeStart = pose(surfaceFrame(ankle, previous, toe));
+    const path = (foot: Frame) => ({
+      shin: {from: shin, to: pose(forward(chain, to, q, frame()))},
+      bearing: {from: bearing, to: pose(forward(pitchChain, to, q, frame()))},
+      heel: {from: heel, to: pose(foot)},
+      toe: {from: toeStart, to: pose(surfaceFrame(foot, next, toe))},
+    });
+    return {leg, pitchIndex, kneeIndex: chain.length - 1, old, q, ankle, path, ...path(forward(leg, to, q, frame()))};
+  };
+  const left = motion(knees.legs[0]), right = motion(knees.legs[1]);
+  const blocked = knees.pairs.find(({a, b, swept}) => !swept(left[a], right[b]));
+  if (!blocked) return;
+  const touching = !blocked.clear(left[blocked.a].from, right[blocked.b].from);
+  // Try hip pitch first. When the ankles already touch near a roll stop,
+  // bending the knee can still separate them without moving a planted foot.
+  const order = blocked.rightFirst ? [right, left] : [left, right];
+  for (const joint of ["pitchIndex", "kneeIndex"] as const) for (const moving of order) {
+    const {leg, old, q, ankle} = moving;
+    const sole = soles[moving === left ? 0 : 1]!;
+    if (shoeSupport(sole, ankle, previous, up, -1).y <= 0) continue;
+    const index = moving[joint], motor = leg[index]!, [lo, hi, rate] = motor.band;
+    const desired = q[index]!, start = old[index]!;
+    const safe = (angle: number) => {
+      q[index] = angle;
+      const foot = forward(leg, to, q, frame());
+      if (shoeSupport(sole, foot, next, up, -1).y < 0) return false;
+      const adjusted = moving.path(foot);
+      const a = moving === left ? adjusted : left, b = moving === right ? adjusted : right;
+      return knees.pairs.every(pair => pair.swept(a[pair.a], b[pair.b]));
+    };
+    const limits = [Math.max(lo, start - dt * rate), Math.min(hi, start + dt * rate)];
+    for (const limit of limits.sort((a, b) => Math.abs(a - desired) - Math.abs(b - desired))) {
+      if (!safe(limit)) continue;
+      let open = limit, closed = desired;
+      // Depart an existing contact at the available rate. A grazing step
+      // there can be indistinguishable from closing under the scene sweep.
+      for (let n = 0; !touching && n < 9; n++) {
+        const mid = (open + closed) / 2;
+        if (safe(mid)) open = mid;
+        else closed = mid;
+      }
+      motors[motor.link.name] = open;
+      return;
+    }
+    q[index] = desired;
+  }
+}
 
 /** A swing knee can run into the supporting shin while the yawed pelvis passes over the stance foot.
  * Trim the swing hip's pitch within its actual motor travel and leave the load-bearing leg commanded as before.
@@ -445,8 +516,8 @@ function clearSwingKnee(knees: KneeHousings, soles: SoleSurface[][], gait: Step,
   from: Frame, to: Frame, dt: number, motors: Record<string, number>) {
   const u = next.time / gait.period, leftPhase = u - Math.floor(u), rightPhase = (u + .5) % 1;
   const side = leftPhase >= gait.duty ? 0 : rightPhase >= gait.duty ? 1 : -1;
-  if (side < 0) return;
-  const swing = knees.legs[side]!, stance = knees.legs[1 - side]!;
+  if (side === -1) return;
+  const swing = knees.legs[side], stance = knees.legs[1 - side]!;
   const pose = (f: Frame): RigidPose => ({p: f.p.toArray(), q: f.q.toArray()});
   // Relative housing clearance is independent of the translation and turn of their shared pelvis.
   const pelvisFrame = frame();
@@ -548,7 +619,7 @@ function rig(kind: string) {
   }
   if (!r.surfaces && meshesReady(r.body)) {
     r.surfaces = [soleSurfaces(r.body, "left"), soleSurfaces(r.body, "right")];
-    if (kind === "optimus") r.knees = kneeHousings(r.chains);
+    if (kind === "optimus") r.knees = kneeHousings(r.chains, r.surfaces);
     if (kind === "g1") r.hips = hipHousings(r.body, r.chains);
   }
   return r;
@@ -732,5 +803,7 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
   if (kind === "optimus" && surfaces && clock > 1e-8)
     clearClosingShoes(chains, surfaces, gait, from, to, previous, next, dt, result, tractionLost);
   if (knees && surfaces && clock > 1e-8) clearSwingKnee(knees, surfaces, gait, previous, next, from, to, dt, result);
+  if (knees && surfaces && tractionLost && clock > 1e-8)
+    clearSlippingShin(knees, surfaces, previous, next, from, to, dt, result);
   return result;
 }

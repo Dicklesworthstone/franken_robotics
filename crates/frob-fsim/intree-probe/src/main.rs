@@ -65,11 +65,11 @@ fn project(
     if model.dof_count() != JOINTS || controls.len() != WINDOWS * STEPS * JOINTS * 8 {
         return Err(io::Error::other("invalid G1 schedule dimensions"));
     }
-    let mut block = vec![0_u8; STEPS * COLUMNS * 8];
+    let mut block = vec![[0_u8; 8]; STEPS * COLUMNS];
     let mut tau = [0_f64; JOINTS];
     for (tick, input) in controls.chunks_exact(JOINTS * 8).enumerate() {
-        for (force, bytes) in tau.iter_mut().zip(input.chunks_exact(8)) {
-            *force = f64::from_le_bytes(bytes.try_into().expect("eight-byte control"));
+        for (force, bytes) in tau.iter_mut().zip(input.as_chunks::<8>().0) {
+            *force = f64::from_le_bytes(*bytes);
             if !force.is_finite() {
                 return Err(io::Error::other(format!("nonfinite torque at tick {tick}")));
             }
@@ -87,18 +87,21 @@ fn project(
         if q.len() != 36 || v.len() != 35 {
             return Err(io::Error::other("invalid G1 state dimensions"));
         }
-        for (col, x) in q.into_iter().chain(v).enumerate() {
+        for (col, (column, x)) in block
+            .chunks_exact_mut(STEPS)
+            .zip(q.into_iter().chain(v))
+            .enumerate()
+        {
             if !x.is_finite() {
                 return Err(io::Error::other(format!("nonfinite tick {tick} col {col}")));
             }
-            let offset = (col * STEPS + row) * 8;
-            block[offset..offset + 8].copy_from_slice(&x.to_le_bytes());
+            column[row] = x.to_le_bytes();
         }
         if row + 1 == STEPS {
             for value in [tick / STEPS, tick - row, STEPS] {
                 out.write_all(&(value as u64).to_le_bytes())?;
             }
-            out.write_all(&block)?;
+            out.write_all(block.as_flattened())?;
         }
     }
     out.flush()
@@ -115,7 +118,7 @@ fn main() -> io::Result<()> {
         }
     };
     let model = catalog.model();
-    let links = u32::try_from(model.link_count()).expect("link_count fits u32");
+    let links = u32::try_from(model.link_count()).map_err(io::Error::other)?;
     let dof = model.dof_count();
     let nq = 7 + dof;
     let nv = 6 + dof;
@@ -126,19 +129,30 @@ fn main() -> io::Result<()> {
     for link in model.links() {
         mass_kg += link.inertia().mass();
         link_names.push(link.name());
+        // The archive predates multi-DoF joints. Only scalar joints can supply
+        // one position, velocity and control per catalog entry on either API.
         let kind = link.joint().kind();
-        if kind != JointKind::Fixed {
-            joint_kinds.push(match kind {
-                JointKind::Revolute => "revolute",
-                JointKind::Prismatic => "prismatic",
-                JointKind::Helical => "helical",
-                JointKind::Ball => "ball",
-                JointKind::Free => "free",
-                JointKind::Fixed => "fixed",
-            });
+        if kind == JointKind::Fixed {
+            continue;
         }
+        joint_kinds.push(match kind {
+            JointKind::Revolute => "revolute",
+            JointKind::Prismatic => "prismatic",
+            JointKind::Helical => "helical",
+            other => {
+                return Err(io::Error::other(format!(
+                    "unsupported G1 joint {other:?} on {}",
+                    link.name()
+                )));
+            }
+        });
     }
     let joint_names: Vec<&str> = catalog.joints().iter().map(|j| j.name).collect();
+    if joint_kinds.len() != dof || joint_names.len() != dof {
+        return Err(io::Error::other(
+            "G1 catalog and scalar joint counts differ",
+        ));
+    }
 
     let base_ref = FreeFloatingBaseState::stationary(Se3::identity());
     let q_zero = vec![0.0_f64; dof];

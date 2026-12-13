@@ -14,24 +14,28 @@ from pathlib import Path
 from tools.oracle import fsim_g1_reference as ref
 
 
+def synthetic_projection():
+    """Offline protocol example shared with the shell self-test."""
+    fixture = tomllib.loads((ref.FIXTURES / "g1_fd_digest.toml").read_text())
+    revisions, payload = ref.inputs(fixture["pin"])
+    controls = ref.schedule()
+    header = ref.projection(fixture["pin"], payload["layout"], ref.BD038_SEED, controls)
+    header["asupersync_pin"] = revisions["asupersync"]
+    frames = b"".join(
+        struct.pack("<QQQ", i, i * 250, 250) + bytes(71 * 250 * 8) for i in range(8)
+    )
+    return payload, controls, header, frames
+
+
 class ProjectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        fixture = tomllib.loads((ref.FIXTURES / "g1_fd_digest.toml").read_text())
-        revisions, cls.payload = ref.inputs(fixture["pin"])
-        cls.controls = ref.schedule()
-        cls.header = ref.projection(
-            fixture["pin"], fixture["payload"]["layout"], ref.BD038_SEED, cls.controls
-        )
-        cls.header["asupersync_pin"] = revisions["asupersync"]
+        cls.payload, cls.controls, cls.header, cls.frames = synthetic_projection()
         cls.scratch = Path(
             tempfile.mkdtemp(prefix="g1-protocol-", dir=ref.scratch_base())
         )
         cls.prefix = ref.canonical(cls.header)
         cls.width = 71 * 250 * 8 + 24
-        cls.frames = b"".join(
-            struct.pack("<QQQ", i, i * 250, 250) + bytes(71 * 250 * 8) for i in range(8)
-        )
         cls.trace = cls.prefix + cls.frames
 
     def compare(self, other):
@@ -140,6 +144,15 @@ class ProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pin mismatch"):
             ref.inputs("0" * 40)
 
+    def test_fixture_hash_binds_column_labels_before_capture(self):
+        raw = (ref.FIXTURES / "g1_fd_digest.toml").read_bytes()
+        self.assertEqual(ref.read_fixture(raw)["payload"], self.payload)
+        # Neither probe digest covers the text used to name a disagreement.
+        mislabeled = raw.replace(b"0:base_x:", b"0:base_z:", 1)
+        self.assertNotEqual(mislabeled, raw)
+        with self.assertRaisesRegex(ValueError, "fixture hash mismatch"):
+            ref.read_fixture(mislabeled)
+
     def test_refuses_missing_worker_and_wrong_platform(self):
         channel = self.payload["toolchain"]
         mac = {
@@ -241,38 +254,85 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(diff["left_bits"], "0000000000000000")
         self.assertEqual(diff["right_bits"], "0000000000000001")
 
-    def test_probe_checks_actual_input_bytes_joint_order_and_legacy_digest(self):
-        controls = self.scratch / "controls.f64le"
+    def probe_files(self):
+        results = self.scratch / self._testMethodName
+        results.mkdir()
+        controls = results / "controls.f64le"
         controls.write_bytes(self.controls)
-        legacy = self.scratch / "legacy.txt"
-        keys = (
-            "fd_digest",
-            "rollout_2s_digest",
-            "rollout_steps",
-            "nq",
-            "nv",
-            "actuators",
-        )
-        legacy.write_text("".join(f"{key}={self.payload[key]}\n" for key in keys))
-        inputs = self.scratch / "inputs.txt"
+        # Replay the archived stdout verbatim. Never generate the expected
+        # probe output from the same fields that the validator consults.
+        log = (ref.ROOT / self.payload["capture_log"]).read_text()
+        raw = log.split("--- probe stdout ---\n", 1)[1].split(
+            "--- full remote build", 1
+        )[0]
+        (results / "legacy.txt").write_text(raw)
+        inputs = results / "inputs.txt"
         names = ",".join(self.payload["layout"]["joint_names"])
         inputs.write_text(
             f"control_blake3={ref.blake3(controls)}\njoint_names={names}\n"
         )
-        ref.validate_probe(self.scratch, self.payload, controls)
+        return results, controls
+
+    def test_probe_checks_actual_input_bytes_joint_order_and_legacy_digest(self):
+        results, controls = self.probe_files()
+        inputs = results / "inputs.txt"
+        legacy = results / "legacy.txt"
+        names = ",".join(self.payload["layout"]["joint_names"])
+        ref.validate_probe(results, self.payload, controls)
         controls.write_bytes(ref.schedule(1))
         with self.assertRaisesRegex(ValueError, "different control bytes"):
-            ref.validate_probe(self.scratch, self.payload, controls)
+            ref.validate_probe(results, self.payload, controls)
         inputs.write_text(
             f"control_blake3={ref.blake3(controls)}\njoint_names={names[::-1]}\n"
         )
         with self.assertRaisesRegex(ValueError, "joint order"):
-            ref.validate_probe(self.scratch, self.payload, controls)
+            ref.validate_probe(results, self.payload, controls)
         legacy.write_text(
             legacy.read_text().replace(self.payload["fd_digest"], "0" * 64)
         )
         with self.assertRaisesRegex(ValueError, "960-step regression: fd_digest"):
-            ref.validate_probe(self.scratch, self.payload, controls)
+            ref.validate_probe(results, self.payload, controls)
+
+    def test_legacy_metadata_is_bound_even_when_digests_match(self):
+        results, controls = self.probe_files()
+        path = results / "legacy.txt"
+        original = path.read_text()
+        for key, value in (
+            ("rollout_h", "1/1000"),
+            ("gravity_world_m_s2", "0,0,0"),
+            ("target_arch", "aarch64"),
+            ("target_os", "other"),
+            ("mass_kg", "0"),
+            ("links", "31"),
+            ("orientation_parameterization", "xyzw"),
+            ("link_names", "wrong"),
+            ("joint_names", "wrong"),
+            ("joint_kinds", "free"),
+        ):
+            with self.subTest(key=key):
+                lines = original.splitlines()
+                index = next(
+                    i for i, line in enumerate(lines) if line.startswith(key + "=")
+                )
+                lines[index] = f"{key}={value}"
+                path.write_text("\n".join(lines) + "\n")
+                with self.assertRaisesRegex(ValueError, f"960-step regression: {key}"):
+                    ref.validate_probe(results, self.payload, controls)
+
+    def test_probe_rejects_duplicate_and_missing_fields(self):
+        results, controls = self.probe_files()
+        for name in ("legacy.txt", "inputs.txt"):
+            with self.subTest(name=name):
+                path = results / name
+                original = path.read_text()
+                first, rest = original.split("\n", 1)
+                path.write_text(f"{first}\n{original}")
+                with self.assertRaisesRegex(ValueError, "duplicate"):
+                    ref.validate_probe(results, self.payload, controls)
+                path.write_text(rest)
+                with self.assertRaises(ValueError):
+                    ref.validate_probe(results, self.payload, controls)
+                path.write_text(original)
 
 
 if __name__ == "__main__":

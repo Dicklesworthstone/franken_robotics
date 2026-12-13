@@ -167,6 +167,18 @@ def snapshot(repo):
     )
 
 
+def read_fixture(raw):
+    # fsim_g1_digest.sh hashes the exact bytes with only this field zeroed.
+    # The coordinate labels come from the fixture, not the probe stdout.
+    fixture = tomllib.loads(raw.decode())
+    digest = fixture["bytes_sha256"]
+    field = f'bytes_sha256 = "{digest}"'.encode()
+    masked = b'bytes_sha256 = "' + b"0" * 64 + b'"'
+    if raw.count(field) != 1 or sha(raw.replace(field, masked, 1)) != digest:
+        raise ValueError("original G1 fixture hash mismatch")
+    return fixture
+
+
 def inputs(pin):
     lock = tomllib.loads((ROOT / "franken-stack.lock").read_text())
     foundations = {item["id"]: item for item in lock["foundation"]}
@@ -174,7 +186,7 @@ def inputs(pin):
         name: foundations[key]["git_rev"]
         for name, key in (("frankensim", "FD-FSIM"), ("asupersync", "FD-ASUP"))
     }
-    fixture = tomllib.loads((FIXTURES / "g1_fd_digest.toml").read_text())
+    fixture = read_fixture((FIXTURES / "g1_fd_digest.toml").read_bytes())
     recorded = dict(
         line.split(": ", 1) for line in (FIXTURES / "PIN.txt").read_text().splitlines()
     )
@@ -502,28 +514,50 @@ def run_remote(mode, revisions, payload, controls=None):
     return root, info
 
 
+def probe_fields(path):
+    fields = {}
+    for line in path.read_text().splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or not key or not value or key in fields:
+            raise ValueError(f"{path.name}: malformed or duplicate field {key!r}")
+        fields[key] = value
+    return fields
+
+
 def validate_probe(results, payload, control_path):
-    legacy = dict(
-        line.split("=", 1) for line in (results / "legacy.txt").read_text().splitlines()
-    )
-    for key in (
-        "fd_digest",
-        "rollout_2s_digest",
-        "rollout_steps",
-        "nq",
-        "nv",
-        "actuators",
-    ):
-        if legacy[key] != str(payload[key]):
+    # Both outputs come from the same compiled model. A matching digest alone
+    # cannot detect mislabeled columns, joint order, timebase or platform.
+    legacy = probe_fields(results / "legacy.txt")
+    layout = payload["layout"]
+    expected = {
+        key: str(payload[key])
+        for key in (
+            "fd_digest",
+            "rollout_2s_digest",
+            "rollout_steps",
+            "links",
+            "nq",
+            "nv",
+            "actuators",
+            "mass_kg",
+            "orientation_parameterization",
+            "target_arch",
+            "target_os",
+        )
+    }
+    expected["rollout_h"] = "/".join(map(str, payload["rollout_h"]))
+    expected["gravity_world_m_s2"] = ",".join(payload["gravity_world_m_s2"])
+    for key in ("link_names", "joint_names", "joint_kinds"):
+        expected[key] = ",".join(layout[key])
+    for key, value in expected.items():
+        if legacy.get(key) != value:
             raise ValueError(
                 f"960-step regression: {key} differs from the frozen fixture"
             )
-    identity = dict(
-        line.split("=", 1) for line in (results / "inputs.txt").read_text().splitlines()
-    )
-    if identity["joint_names"].split(",") != payload["layout"]["joint_names"]:
+    identity = probe_fields(results / "inputs.txt")
+    if identity.get("joint_names") != expected["joint_names"]:
         raise ValueError("upstream joint order changed")
-    if identity["control_blake3"] != blake3(control_path):
+    if identity.get("control_blake3") != blake3(control_path):
         raise ValueError("upstream consumed different control bytes")
 
 

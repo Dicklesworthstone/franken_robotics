@@ -1,0 +1,18 @@
+[package]
+name = "foundry_packet_pilot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Standalone pilot writer and sibling harness for PILOT-FOUNDRY-02 (N31b-09): two-part build packet export across STL/3MF/GLB/STEP via frankensim fs-io, fs-rep-mesh, and fs-fab."
+
+[dependencies]
+fs-alloc = { path = "../../../../frankensim/crates/fs-alloc" }
+fs-blake3 = { path = "../../../../frankensim/crates/fs-blake3" }
+fs-evidence = { path = "../../../../frankensim/crates/fs-evidence" }
+fs-exec = { path = "../../../../frankensim/crates/fs-exec" }
+fs-fab = { path = "../../../../frankensim/crates/fs-fab" }
+fs-geom = { path = "../../../../frankensim/crates/fs-geom" }
+fs-io = { path = "../../../../frankensim/crates/fs-io" }
+fs-rep-mesh = { path = "../../../../frankensim/crates/fs-rep-mesh" }
+
+[workspace]

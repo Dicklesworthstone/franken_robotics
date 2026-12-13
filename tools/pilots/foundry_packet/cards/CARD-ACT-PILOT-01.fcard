@@ -1,0 +1,17 @@
+{
+  "schema": "frob.card/1",
+  "id": "CARD-ACT-PILOT-01",
+  "kind": "actuator",
+  "provenance": "PILOT-FOUNDRY-02 (N31b-09) frozen actuator fixture; synthetic card pending BD-069 registries/cards catalog",
+  "parameters": {
+    "model_family": "pilot-rotary-qdd-12nm",
+    "mass_kg": 0.42,
+    "rated_torque_nm": 12.0,
+    "peak_torque_nm": 36.0,
+    "no_load_speed_rad_s": 24.0,
+    "bus_voltage_v": 48.0,
+    "peak_current_a": 18.0,
+    "electrical_port": "power-48v-dc-2pin",
+    "mechanical_interface": "flange-4xM4-pcd36mm"
+  }
+}

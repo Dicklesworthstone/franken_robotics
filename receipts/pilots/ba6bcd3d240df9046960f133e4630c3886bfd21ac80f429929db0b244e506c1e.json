@@ -1,0 +1,335 @@
+{
+  "bead": "N31b-09",
+  "controls": {
+    "edited_protocol_refused": true,
+    "fabrication_released_true_rejected": true,
+    "flipped_bit_reason": "vertex 1 bit mismatch: expected [3f947ae147ae147b, 0000000000000000, 0000000000000000] ([0.02, 0.0, 0.0]) vs actual [3f947ae147ae147a, 0000000000000000, 0000000000000000] ([0.019999999999999997, 0.0, 0.0])",
+    "flipped_bit_replay_refused": true,
+    "mm_stl_rejected": true,
+    "mm_stl_volume_ratio": 1000000014.7356126,
+    "open_shell_step1_reason": "mesh quality failed: invalid_triangles=0 boundary_edges=3 nonmanifold_edges=0 orientation_conflicts=0 outward=false",
+    "open_shell_step1_refused": true,
+    "open_shell_step3_reason": "import_faceted_brep refused: STEP tessellation integrity refused: 3 boundary, 0 non-manifold, 0 orientation conflicts, outward=false; 7 localized diagnostics",
+    "open_shell_step3_refused": true,
+    "tetrahedron_instances": 18,
+    "tetrahedron_replay_bit_exact": true
+  },
+  "fab": {
+    "checks": [
+      {
+        "limit_mm": 1.0,
+        "margin_mm": 1.0,
+        "name": "additive-min-feature",
+        "satisfied": true,
+        "value_mm": 2.0
+      },
+      {
+        "limit_mm": 3.0,
+        "margin_mm": 10.0,
+        "name": "cnc-tool-reachability",
+        "satisfied": true,
+        "value_mm": 13.0
+      }
+    ],
+    "feasible": true
+  },
+  "files": [
+    {
+      "blake3": "d6951a0da9716d1229f07d1e74ba02e765716f16983ba2afcc6f71fb0df19529",
+      "bytes": 102484,
+      "com_abs_diff_m": 1.4117931874385044e-17,
+      "com_m": [
+        1.2294433885385434e-19,
+        2.5619016426754982e-18,
+        -7.276737442282313e-18
+      ],
+      "com_rel_diff": 7.058965937192522e-17,
+      "format": "stl",
+      "inertia_kgm2": [
+        0.0003259965535630376,
+        0.0003259965535630376,
+        1.8711589630056437e-05,
+        -2.0263845570203015e-21,
+        -8.498324305454362e-38,
+        4.4779531512687916e-23
+      ],
+      "inertia_rel_diff": 3.6675488434797694e-08,
+      "mass_kg": 0.09499222479341451,
+      "mass_rel_diff": 7.634407385874076e-09,
+      "max_rel_diff": 3.6675488434797694e-08,
+      "path": "geometry/tube-256.stl",
+      "replay_bit_exact": null,
+      "step_instances": null,
+      "triangles": 2048,
+      "vertices": 1024,
+      "volume_m3": 3.5182305479042415e-05
+    },
+    {
+      "blake3": "9ca4fd2b3dcec0bf7263f5c218b3f295eaad3992ff8752681bb8a277bc9893b5",
+      "bytes": 143407,
+      "com_abs_diff_m": 7.236949849409924e-18,
+      "com_m": [
+        1.0310670727614788e-18,
+        2.2191438025724065e-18,
+        -1.2931197492115459e-19
+      ],
+      "com_rel_diff": 3.6184749247049613e-17,
+      "format": "3mf",
+      "inertia_kgm2": [
+        0.0003259965416069555,
+        0.0003259965416069555,
+        1.8711589425858993e-05,
+        -3.333433991384702e-21,
+        1.7884549572191438e-22,
+        2.0246891371628005e-21
+      ],
+      "inertia_rel_diff": 9.977426451898035e-16,
+      "mass_kg": 0.09499222406820529,
+      "mass_rel_diff": 1.1687514799400924e-15,
+      "max_rel_diff": 1.1687514799400924e-15,
+      "path": "geometry/tube-256.3mf",
+      "replay_bit_exact": null,
+      "step_instances": null,
+      "triangles": 2048,
+      "vertices": 1024,
+      "volume_m3": 3.5182305210446404e-05
+    },
+    {
+      "blake3": "2b8482688b6ca07d2100f2a37d958b89171fcfa71ceca1009ad244345390a448",
+      "bytes": 37440,
+      "com_abs_diff_m": 1.4117931874385044e-17,
+      "com_m": [
+        1.2294433885385434e-19,
+        2.5619016426754982e-18,
+        -7.276737442282313e-18
+      ],
+      "com_rel_diff": 7.058965937192522e-17,
+      "format": "glb",
+      "inertia_kgm2": [
+        0.0003259965535630376,
+        0.0003259965535630376,
+        1.8711589630056437e-05,
+        -2.0263845570203015e-21,
+        -8.498324305454362e-38,
+        4.4779531512687916e-23
+      ],
+      "inertia_rel_diff": 3.6675488434797694e-08,
+      "mass_kg": 0.09499222479341451,
+      "mass_rel_diff": 7.634407385874076e-09,
+      "max_rel_diff": 3.6675488434797694e-08,
+      "path": "geometry/tube-256.glb",
+      "replay_bit_exact": null,
+      "step_instances": null,
+      "triangles": 2048,
+      "vertices": 1024,
+      "volume_m3": 3.5182305479042415e-05
+    },
+    {
+      "blake3": "e9014492f5776563fde2634fa9ef29ed23546724fed322a3e18f6c1307d6a2d3",
+      "bytes": 294135,
+      "com_abs_diff_m": 0.0,
+      "com_m": [
+        1.764814566821669e-18,
+        -1.103261666714561e-18,
+        6.257915877244974e-18
+      ],
+      "com_rel_diff": 0.0,
+      "format": "step",
+      "inertia_kgm2": [
+        0.0003259965416069552,
+        0.00032599654160695525,
+        1.8711589425858996e-05,
+        -2.0592705904371555e-21,
+        2.8833383578581818e-21,
+        3.612897117845745e-21
+      ],
+      "inertia_rel_diff": 0.0,
+      "mass_kg": 0.09499222406820518,
+      "mass_rel_diff": 0.0,
+      "max_rel_diff": 0.0,
+      "path": "geometry/tube-256.step",
+      "replay_bit_exact": true,
+      "step_instances": 7170,
+      "triangles": 2048,
+      "vertices": 1024,
+      "volume_m3": 3.518230521044636e-05
+    }
+  ],
+  "independent_verification": {
+    "card_resolved": true,
+    "flags_all_false": true,
+    "formats": {
+      "3mf": {
+        "blake3": "9ca4fd2b3dcec0bf7263f5c218b3f295eaad3992ff8752681bb8a277bc9893b5",
+        "bytes": 143407,
+        "com_m": [
+          1.0310670727614788e-18,
+          2.2191438025724065e-18,
+          -1.2931197492115459e-19
+        ],
+        "inertia_kgm2": [
+          0.0003259965416069555,
+          0.0003259965416069555,
+          1.8711589425858993e-05,
+          -3.333433991384702e-21,
+          1.7884549572191438e-22,
+          2.0246891371628005e-21
+        ],
+        "mass_kg": 0.09499222406820529,
+        "max_rel_diff": 1.8700023679041105e-14,
+        "path": "geometry/tube-256.3mf",
+        "step_instances": null,
+        "triangles": 2048,
+        "unit_attr": "millimeter",
+        "vertices": 1024,
+        "volume_m3": 3.5182305210446404e-05,
+        "volume_ratio": 0.9999999999999813
+      },
+      "glb": {
+        "blake3": "2b8482688b6ca07d2100f2a37d958b89171fcfa71ceca1009ad244345390a448",
+        "bytes": 37440,
+        "com_m": [
+          1.2294433885385434e-19,
+          2.5619016426754982e-18,
+          -7.276737442282313e-18
+        ],
+        "inertia_kgm2": [
+          0.0003259965535630376,
+          0.0003259965535630376,
+          1.8711589630056437e-05,
+          -2.0263845570203015e-21,
+          -8.498324305454362e-38,
+          4.4779531512687916e-23
+        ],
+        "mass_kg": 0.09499222479341451,
+        "max_rel_diff": 3.667549492012513e-08,
+        "path": "geometry/tube-256.glb",
+        "step_instances": null,
+        "triangles": 2048,
+        "unit_attr": null,
+        "vertices": 1024,
+        "volume_m3": 3.5182305479042415e-05,
+        "volume_ratio": 1.0000000076343876
+      },
+      "step": {
+        "blake3": "e9014492f5776563fde2634fa9ef29ed23546724fed322a3e18f6c1307d6a2d3",
+        "bytes": 294135,
+        "com_m": [
+          1.764814566821669e-18,
+          -1.103261666714561e-18,
+          6.257915877244974e-18
+        ],
+        "inertia_kgm2": [
+          0.0003259965416069552,
+          0.00032599654160695525,
+          1.8711589425858996e-05,
+          -2.0592705904371555e-21,
+          2.8833383578581818e-21,
+          3.612897117845745e-21
+        ],
+        "mass_kg": 0.09499222406820518,
+        "max_rel_diff": 1.9868775158981175e-14,
+        "path": "geometry/tube-256.step",
+        "step_instances": 7170,
+        "triangles": 2048,
+        "unit_attr": null,
+        "vertices": 1024,
+        "volume_m3": 3.518230521044636e-05,
+        "volume_ratio": 0.9999999999999801
+      },
+      "stl": {
+        "blake3": "d6951a0da9716d1229f07d1e74ba02e765716f16983ba2afcc6f71fb0df19529",
+        "bytes": 102484,
+        "com_m": [
+          1.2294433885385434e-19,
+          2.5619016426754982e-18,
+          -7.276737442282313e-18
+        ],
+        "inertia_kgm2": [
+          0.0003259965535630376,
+          0.0003259965535630376,
+          1.8711589630056437e-05,
+          -2.0263845570203015e-21,
+          -8.498324305454362e-38,
+          4.4779531512687916e-23
+        ],
+        "mass_kg": 0.09499222479341451,
+        "max_rel_diff": 3.667549492012513e-08,
+        "path": "geometry/tube-256.stl",
+        "step_instances": null,
+        "triangles": 2048,
+        "unit_attr": null,
+        "vertices": 1024,
+        "volume_m3": 3.5182305479042415e-05,
+        "volume_ratio": 1.0000000076343876
+      }
+    },
+    "manifest_blake3": "77d7a04f56d338b0e63b1d19bf8bc94c20cf1741f85153f8a4b7a78ee467600a",
+    "mass_rel_diff_max": 3.667549492012513e-08,
+    "net_ends_ok": true,
+    "ok": true,
+    "schedule_card_ok": true,
+    "verified_file_count": 10
+  },
+  "kill_gate": "KILL-PACKET",
+  "mass_rel_diff_max": 3.667549492012513e-08,
+  "mass_rel_diff_threshold": 1e-06,
+  "model": {
+    "com_m": [
+      1.764814566821669e-18,
+      -1.103261666714561e-18,
+      6.257915877244974e-18
+    ],
+    "euler_characteristic": 0,
+    "inertia_kgm2": [
+      0.0003259965416069552,
+      0.00032599654160695525,
+      1.8711589425858996e-05,
+      -2.0592705904371555e-21,
+      2.8833383578581818e-21,
+      3.612897117845745e-21
+    ],
+    "mass_kg": 0.09499222406820518,
+    "outward_oriented": true,
+    "smooth_tube_ixx_kgm2": 0.00032603021302354,
+    "smooth_tube_izz_kgm2": 1.871534708337741e-05,
+    "smooth_tube_mass_kg": 0.09500176184455537,
+    "triangles": 2048,
+    "vertices": 1024,
+    "volume_m3": 3.518230521044636e-05
+  },
+  "packet_manifest_blake3": "77d7a04f56d338b0e63b1d19bf8bc94c20cf1741f85153f8a4b7a78ee467600a",
+  "pilot_id": "PILOT-FOUNDRY-02",
+  "protocol_blake3": "blake3:09318d5bbfc3e60f9dc2ec6f5c57cf1d3c64cd07dd8195f9d31f0f33020fb369",
+  "replay_bit_exact": true,
+  "schema": "frob.pilot.receipt/1",
+  "sibling_workarounds": [
+    {
+      "limitation": "export_decoded_faceted_brep accepts only DecodedFacetedBrep with no direct Soup entry point",
+      "sibling_crate": "fs-io",
+      "upstream_item": "FD-FSIM-26",
+      "workaround": "construct syntax StepDocument, write_step_with_limits, parse_step_with_limits, decode_faceted_brep_with_limits, then re-emit via export_decoded_faceted_brep_with_limits"
+    },
+    {
+      "limitation": "export_3mf hardcodes unit=millimeter in 3D/3dmodel.model without scaling metre inputs or accepting a unit parameter",
+      "sibling_crate": "fs-io",
+      "upstream_item": "FD-FSIM (fs-io 3MF unit parameter; interim posture in N31a-34)",
+      "workaround": "scale canonical metre mesh by 1000.0 before calling fs_io::export_3mf and convert back to SI metres from the declared unit attribute on read-back"
+    },
+    {
+      "limitation": "provides export_3mf and export_glb writers without read_3mf or read_glb readers",
+      "sibling_crate": "fs-io",
+      "upstream_item": "FD-FSIM (fs-io 3MF/GLB import parity; interim posture in N31a-34)",
+      "workaround": "parse STORED-ZIP/XML 3MF and binary glTF 2.0 GLB directly in the writer read-back and in the separate independent verifier"
+    },
+    {
+      "limitation": "min_feature_size is tagged Process::Additive and evaluates caller-supplied scalar mm dimensions rather than extracting features from a mesh",
+      "sibling_crate": "fs-fab",
+      "upstream_item": "FD-FSIM (fs-fab CNC wall-thickness constraint and geometry evaluators; interim posture in N31a-26..N31a-28)",
+      "workaround": "pass tube wall thickness (2.0 mm) to fs_fab::min_feature_size(1.0) and bore radius (13.0 mm) to fs_fab::cnc_tool_radius(3.0) via fs_fab::check_all"
+    }
+  ],
+  "step_instances": 7170,
+  "tool_pin": "frankensim@472fde6211d854e4d2c56ba8c234ccd973d9b19a",
+  "verdict": "falsifier-rejected"
+}

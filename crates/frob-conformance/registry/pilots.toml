@@ -1335,4 +1335,34 @@ ceiling = { statement = "no time claim; demonstrates that a two-part build packe
 fallback = { ships = "parts list, mass properties and STL only; STEP and harness deferred", tier = "S", kill_gate = "KILL-PACKET" }
 cost = { cpu_core_h = "0.1", gpu_h = "0", wall_h = "0.1", envelope = "E0" }
 tool = { name = "tools/pilots/foundry_packet", pin = "frankensim@472fde6211d854e4d2c56ba8c234ccd973d9b19a", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-13"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:09318d5bbfc3e60f9dc2ec6f5c57cf1d3c64cd07dd8195f9d31f0f33020fb369"
+site = "host"
+environment = "Linux x86_64 (vmi1227854, job j-30151427976331380); rustc nightly-2026-08-31; sibling frankensim@472fde6211d854e4d2c56ba8c234ccd973d9b19a (fs-io, fs-rep-mesh, fs-fab, fs-blake3) + separate Python 3 independent verifier verify_packet.py"
+commands = ["cargo test --offline -j 2 --manifest-path tools/pilots/foundry_packet/Cargo.toml -- --include-ignored --nocapture --test-threads=1", "PYTHONPATH=tools/pilots/foundry_packet python3 -B -m unittest discover -s tools/pilots/foundry_packet -p test_*.py -v", "scripts/pilots/foundry_packet.sh --measure-only"]
+values = [
+  { name = "model_triangles", observed = "2048", expected = "2048 (1024 vertices, Euler chi=0)", kind = "known-answer" },
+  { name = "model_mass_kg", observed = "0.094992224068", expected = "0.094992 (smooth tube 0.095002)", kind = "known-answer" },
+  { name = "stl_digest_and_triangles", observed = "blake3:d6951a0da9716d1229f07d1e74ba02e765716f16983ba2afcc6f71fb0df19529 (2048 tris, max_rel_diff=3.6675e-8)", expected = "2048 tris, <= 1e-6", kind = "falsifier-check" },
+  { name = "3mf_digest_and_triangles", observed = "blake3:9ca4fd2b3dcec0bf7263f5c218b3f295eaad3992ff8752681bb8a277bc9893b5 (2048 tris, max_rel_diff=1.8700e-14)", expected = "2048 tris, <= 1e-6", kind = "falsifier-check" },
+  { name = "glb_digest_and_triangles", observed = "blake3:2b8482688b6ca07d2100f2a37d958b89171fcfa71ceca1009ad244345390a448 (2048 tris, max_rel_diff=3.6675e-8)", expected = "2048 tris, <= 1e-6", kind = "falsifier-check" },
+  { name = "step_digest_and_triangles", observed = "blake3:e9014492f5776563fde2634fa9ef29ed23546724fed322a3e18f6c1307d6a2d3 (2048 tris, max_rel_diff=1.9869e-14)", expected = "2048 tris, <= 1e-6", kind = "falsifier-check" },
+  { name = "step_instances", observed = "7170", expected = "7170 (3*2048 + 1024 + 2)", kind = "falsifier-check" },
+  { name = "replay_bit_exact", observed = "true", expected = "true", kind = "falsifier-check" },
+  { name = "mass_rel_diff_max", observed = "3.667549e-8", expected = "<= 1e-6 (27x margin on f32 STL/GLB about centroid)", kind = "falsifier-check" },
+  { name = "packet_manifest_blake3", observed = "blake3:77d7a04f56d338b0e63b1d19bf8bc94c20cf1741f85153f8a4b7a78ee467600a", expected = "byte-identical across two runs and independently recomputed", kind = "measurement" },
+  { name = "fab_check_feasible", observed = "true", expected = "true (wall 2.0 mm >= 1.0 mm; bore radius 13.0 mm >= 3.0 mm)", kind = "measurement" },
+  { name = "control_1_tetrahedron_step", observed = "18 instances, replay_bit_exact=true", expected = "18 instances, bit-exact replay", kind = "known-answer" },
+  { name = "control_2_open_shell_refused", observed = "step1=true (boundary_edges=3), step3=true (import_faceted_brep BoundaryEdge)", expected = "refused at step 1 or 3", kind = "negative-control" },
+  { name = "control_3_flipped_bit_refused", observed = "true (1-ULP vertex 1 mismatch 3f947ae147ae147b vs 3f947ae147ae147a)", expected = "refused by bit-exact replay", kind = "negative-control" },
+  { name = "control_4_fabrication_released_true_rejected", observed = "true (flag-true rejected by verify_packet.py)", expected = "rejected by independent verifier", kind = "negative-control" },
+  { name = "control_5_mm_stl_volume_ratio", observed = "1.000000015e9 (rejected by verify_packet.py)", expected = "1e9 volume ratio reported and rejected", kind = "negative-control" }
+]
+verdict = "falsifier-rejected"
+limits = ["Four sibling workarounds recorded with upstream items: (1) fs-io export_decoded_faceted_brep lacks a direct Soup entry point, worked around via syntax StepDocument -> write_step_with_limits -> parse_step_with_limits -> decode_faceted_brep_with_limits -> export_decoded_faceted_brep_with_limits (FD-FSIM-26); (2) fs-io export_3mf hardcodes unit=millimeter in 3D/3dmodel.model without scaling metre inputs, worked around by scaling metres by 1000 before export_3mf and converting back via the XML unit attribute on read-back (FD-FSIM / N31a-34); (3) fs-io provides export_3mf and export_glb writers without read_3mf or read_glb readers, worked around with independent 3MF ZIP/XML and GLB binary parsers (FD-FSIM / N31a-34); (4) fs-fab min_feature_size is tagged Process::Additive and accepts caller-supplied scalar mm dimensions rather than mesh evaluation, worked around by passing wall thickness 2.0 mm and bore radius 13.0 mm to fs_fab::check_all (FD-FSIM / N31a-26..N31a-28).", "Exporting natural f64 geometry centered at its centroid (0,0,0) achieves 3.6675e-8 max relative difference on f32 binary STL and GLB (27x below 1e-6), supporting centroid-framed export while still justifying export-exact f32 part-frame canonicalization in product code (N31a-34) for off-centroid or high-aspect parts.", "Pilot artifact only (two parts: tube-256 and synthetic actuator card CARD-ACT-PILOT-01 pending BD-069 registries/cards catalog); harness routing beyond one net, full schedule, atomic kill-boundary testing, and frob-verify offline audit belong to downstream beads N31a-34..N31a-43 and N31b-44."]
+receipt = "blake3:ba6bcd3d240df9046960f133e4630c3886bfd21ac80f429929db0b244e506c1e"
+synthetic = true

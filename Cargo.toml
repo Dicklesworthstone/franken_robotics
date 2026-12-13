@@ -13,6 +13,7 @@ exclude = [
     "worker",
     "tools/pilots/docking_exact",
     "tools/pilots/foundry_tolerance",
+    "tools/pilots/foundry_packet",
 ]
 
 [workspace.package]

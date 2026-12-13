@@ -449,7 +449,7 @@ pub fn count_raw_gate_blocks(repo_root: &Path) -> Result<usize, String> {
             let text =
                 fs::read_to_string(&c).map_err(|err| format!("read {}: {err}", c.display()))?;
             for line in text.lines() {
-                if line.trim() == "[[gate]]" {
+                if line.split('#').next().unwrap_or("").trim() == "[[gate]]" {
                     total += 1;
                 }
             }
@@ -1270,32 +1270,20 @@ pub fn run_cli<W1: Write, W2: Write>(
         None
     };
 
-    if !attached_mode
-        && let Some(raw_count) = raw_gate_blocks
-        && collected.parse_findings.is_empty()
-        && raw_count != collected.decls.len()
-    {
-        let _ = writeln!(
-            stderr,
-            "register_agreement: declarations_read ({}) != raw [[gate]] count ({raw_count})",
-            collected.decls.len()
-        );
-        return Err(2);
-    }
-
     let options = AgreementOptions {
         reviewed_exit,
         epic_listings,
     };
     let mut report = check_agreement(&register, &subsystems, &resolved, &collected, &options);
 
+    if let Some(raw_count) = raw_gate_blocks
+        && collected.parse_findings.is_empty()
+        && raw_count != report.declarations_read
+    {
+        report.record_raw_gate_count_mismatch(raw_count);
+    }
+
     if attached_mode {
-        if let Some(raw_count) = raw_gate_blocks
-            && collected.parse_findings.is_empty()
-            && raw_count != report.declarations_read
-        {
-            report.record_raw_gate_count_mismatch(raw_count);
-        }
         let Some(milestone) = reviewed_exit else {
             let _ = writeln!(
                 stderr,

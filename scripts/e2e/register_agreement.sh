@@ -225,7 +225,7 @@ for sub in ("crates", "spark", "surface", "derive", "bindings"):
         continue
     for c in d.glob("*/contract.toml"):
         if (c.parent / "Cargo.toml").is_file():
-            total += sum(1 for ln in c.read_text(encoding="utf-8").splitlines() if ln.strip() == "[[gate]]")
+            total += sum(1 for ln in c.read_text(encoding="utf-8").splitlines() if ln.split("#", 1)[0].strip() == "[[gate]]")
 print(total)
 PY
 )"

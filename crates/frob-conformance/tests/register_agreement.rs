@@ -1667,6 +1667,16 @@ recorded = { date = "", session = "", implemented_by = "" }
     );
     assert!(rep_mismatch.ok());
     rep_mismatch.record_raw_gate_count_mismatch(2);
+    assert!(!rep_mismatch.ok());
+    let sa_mismatch_json = rep_mismatch
+        .to_canonical_json()
+        .expect("standalone mismatch json");
+    assert!(sa_mismatch_json.as_str().contains("\"ok\":false"));
+    assert!(
+        sa_mismatch_json
+            .as_str()
+            .contains(REASON_RAW_GATE_COUNT_MISMATCH)
+    );
     let ec_mismatch = rep_mismatch.to_exit_check(MilestoneId::M1, Some(2));
     assert!(ec_mismatch.is_blocked());
     assert!(
@@ -1674,6 +1684,18 @@ recorded = { date = "", session = "", implemented_by = "" }
             .blocks
             .iter()
             .any(|b| b.reason == REASON_RAW_GATE_COUNT_MISMATCH)
+    );
+
+    // 4b. Inline comments on `[[gate]]` headers are counted consistently by `count_raw_gate_blocks`.
+    let comment_ws = make_scratch_dir("attached-comment-header");
+    write_synthetic_crate_on_disk(
+        &comment_ws,
+        "frob-verbs",
+        "[[gate]] # inline comment\nid = \"GATE-TETHER-02\"\nrole = \"owner\"\nclaim = \"known-answer\"\nmilestone_parts = [\"M1: whole\"]\nthreshold_numbers = []",
+    );
+    assert_eq!(
+        count_raw_gate_blocks(&comment_ws).expect("count raw gate blocks with inline comment"),
+        1
     );
 
     // 5. Could-not-run invocations MUST exit non-zero (missing/invalid/duplicate milestone, missing root).

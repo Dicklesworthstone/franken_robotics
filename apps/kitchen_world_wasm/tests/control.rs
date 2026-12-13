@@ -1853,10 +1853,12 @@ fn dock_off_a_walk(name: &str, tray: bool, case: u64) -> (f64, bool, usize) {
 }
 
 /// Every one of `cases` docks within the meal's 8 mm.
-fn docks_off_a_walk(name: &str, tray: bool, cases: u64) {
+fn docks_off_a_walk(name: &str, tray: bool, cases: impl IntoIterator<Item = u64>) {
     let mut missed = Vec::new();
     let mut worst = 0.0f64;
-    for case in 0..cases {
+    let mut n = 0;
+    for case in cases {
+        n += 1;
         let (off, standing, steps) = dock_off_a_walk(name, tray, case);
         println!("{name} (tray {tray}) docked off a walk, case {case}: {:.1} mm off, standing {standing}, steps {steps}", off * 1e3);
         worst = worst.max(off);
@@ -1864,7 +1866,7 @@ fn docks_off_a_walk(name: &str, tray: bool, cases: u64) {
             missed.push((case, (off * 1e4).round() / 10.0));
         }
     }
-    println!("{name} (tray {tray}) docked off a walk: {} of {cases} missed, worst {:.1} mm off", missed.len(), worst * 1e3);
+    println!("{name} (tray {tray}) docked off a walk: {} of {n} missed, worst {:.1} mm off", missed.len(), worst * 1e3);
     assert!(missed.is_empty(), "{name} (tray {tray}) missed its place, (case, mm): {missed:?}");
 }
 
@@ -1872,19 +1874,73 @@ fn docks_off_a_walk(name: &str, tray: bool, cases: u64) {
 /// foot's again, six times over, with the other foot left 19 cm from its foothold: 4 of these 12 stood 33 to 66 mm off.
 #[test]
 fn the_g1_docks_off_a_walk() {
-    docks_off_a_walk("g1", false, 12);
+    docks_off_a_walk("g1", false, 0..12);
 }
 
 /// Optimus with empty hands.
 #[test]
 fn optimus_docks_off_a_walk() {
-    docks_off_a_walk("optimus", false, 12);
+    docks_off_a_walk("optimus", false, 0..12);
 }
 
-/// Optimus with the produce tray.
+/// Optimus with the produce tray. In cases 16 and 24 its walk stopped with the left sole rolled onto its heel and the
+/// right on one front corner, and that foot turned 36° about the corner; leaning back for a docking step, Optimus fell.
 #[test]
 fn optimus_docks_off_a_walk_with_the_produce_tray() {
-    docks_off_a_walk("optimus", true, 12);
+    docks_off_a_walk("optimus", true, (0..12).chain([16, 24]));
+}
+
+/// Optimus with its left arm straight out in front, empty, as it backs off from the sink it has just put a tray in: its
+/// centre of mass is 9 to 10 cm ahead of its pelvis, near its toes. The two arm poses are the ones in which it fell in the
+/// meal (world shifts 103 and 116), given its next place 12 cm behind it. Docked as it stood, on one sole at a time, it fell
+/// here in 5 of these 8 and ended 25 cm off in another, one of them a place only 1 cm away.
+#[test]
+fn optimus_docks_with_an_arm_held_out() {
+    let names = ["waist.yaw", "waist.pitch", "left.shoulder.pitch", "left.shoulder.roll", "left.shoulder.yaw", "left.elbow",
+        "left.forearm.roll", "left.wrist.pitch", "left.wrist.yaw"];
+    let poses = [("shift 103", [-0.007, -0.219, 1.477, 0.092, 1.274, 0.106, -0.758, -0.322, 0.085]),
+        ("shift 116", [0.156, -0.220, 1.483, 0.072, 0.461, 0.079, 0.391, -0.582, 0.166])];
+    // Behind it [m], to its left [m], turned by [rad].
+    let places = [(0.12, 0.0, 0.0), (0.01, 0.0, 0.0), (0.12, 0.0, 0.15), (-0.10, 0.0, 0.0)];
+    let name = "optimus";
+    let mut missed = Vec::new();
+    for (which, pose) in poses {
+        for (back, left, turn) in places {
+            let (mut w, mut c) = settled(name);
+            let start = joint_angles(&mut w, name);
+            for k in 1..=100 {
+                let u = k as f64 / 100.0;
+                let now: Vec<f64> =
+                    names.iter().zip(pose).map(|(n, q)| start[*n] + (q - start[*n]) * u * u * (3.0 - 2.0 * u)).collect();
+                c.set_joint_posture(&names, &now).expect("posture");
+                step_controlled(&mut w, std::slice::from_mut(&mut c), 0.02).unwrap();
+            }
+            step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
+            let (p0, yaw, _) = base(&mut w, name);
+            let com = c.telemetry.com;
+            let ahead = (com[0] - p0[0]) * yaw.cos() + (com[1] - p0[1]) * yaw.sin();
+            assert!(ahead > 0.08, "{which}: the arm carries the centre of mass only {:.0} mm ahead", ahead * 1e3);
+            let at = c.telemetry.station;
+            let target = [at[0] - back * yaw.cos() - left * yaw.sin(), at[1] - back * yaw.sin() + left * yaw.cos(), yaw + turn];
+            c.set_stance_target(Some(target));
+            let mut up = true;
+            for _ in 0..240 {
+                step_controlled(&mut w, std::slice::from_mut(&mut c), 0.05).unwrap();
+                up = upright(&mut w, name, p0[2]);
+                if !up {
+                    break;
+                }
+            }
+            let st = c.telemetry.station;
+            let off = (st[0] - target[0]).hypot(st[1] - target[1]);
+            println!("{name}, arm out as in {which}, centre of mass {:.0} mm ahead, a place {back} m behind turned {turn}: {} {:.1} mm off",
+                ahead * 1e3, if up { "upright" } else { "FELL" }, off * 1e3);
+            if !up || off > 0.008 || !c.is_standing() {
+                missed.push((which, back, turn, up, (off * 1e4).round() / 10.0));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "missed its place, (pose, behind, turn, upright, mm): {missed:?}");
 }
 
 /// A meal dock wants a humanoid's feet within 8 mm of a place; walking stops wherever its last step lands (1-2 cm off).

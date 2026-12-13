@@ -54,6 +54,10 @@ pub const CONTROL_DT: f64 = 0.004;
 const MU_PLAN: f64 = 0.55;
 /// Joints weaker than this [N·m] (fingers, toes) are held by their servos, outside the QP.
 const QP_MIN_EFFORT: f64 = 3.0;
+/// How quickly a planted sole is turned flat and brought down onto the edge it stands on [1/s²]. At 30, the left sole of
+/// Optimus, rolled onto its heel as it stopped from a walk with the produce tray, came only half way down in 0.35 s, and
+/// its right foot still turned on one corner; at 100 that heel rose no more than 4 mm and was flat again within 0.1 s.
+const SOLE_LEVEL: f64 = 100.0;
 
 // ---- small 3-D helpers (row-major 3×3) ----
 type M3 = [f64; 9];
@@ -202,6 +206,10 @@ fn hull2_into(pts: &mut Vec<[f64; 2]>, hull: &mut Vec<[f64; 2]>) {
     }
     hull.pop();
 }
+
+/// How far inside the edges of one sole (fore and aft, across) a docking step with an arm on keeps the centre of mass at
+/// rest [m]. 4 cm fore and aft still let Optimus fall with its arm straight out; 5 to 8 cm did not.
+const DOCK_INSET: [f64; 2] = [0.06, 0.03];
 
 /// `p` clamped into the polygon shrunk by `margin` toward its centroid; and how far outside the unshrunk polygon it
 /// was (0 inside).
@@ -364,6 +372,9 @@ struct Biped {
     dock_for: Option<[f64; 3]>,
     /// A foot was off its place to stand last period (a docking step is due, so the robot keeps walking height).
     dock_wanted: bool,
+    /// While a docking step is due and an arm carries the centre of mass out past `DOCK_INSET`: how far the body leans
+    /// back for it [m, world].
+    dock_shift: [f64; 2],
     /// The last place whose footholds both feet stood on, within the docking tolerance (6 mm, 0.03 rad), if they have
     /// not left it since: only then does an arm's work widen what counts as on a foothold (see `tol_d`).
     dock_reached: Option<[f64; 3]>,
@@ -1171,6 +1182,7 @@ impl Controller {
                     dock_steps: 0,
                     dock_for: None,
                     dock_wanted: false,
+                    dock_shift: [0.0; 2],
                     dock_reached: None,
                 })
             }
@@ -2017,9 +2029,24 @@ impl Controller {
                     let mid_feet = [(feet_centers[0][0] + feet_centers[1][0]) * 0.5, (feet_centers[0][1] + feet_centers[1][1]) * 0.5];
                     let rest0 = mv(&rz(base_yaw), [self.com_base0[0], self.com_base0[1], 0.0]);
                     let at_rest = [mid_feet[0] + com[0] - base_pos[0] - rest0[0], mid_feet[1] + com[1] - base_pos[1] - rest0[1]];
+                    g.dock_wanted = !moving && (dock_off(0) > 0.0 || dock_off(1) > 0.0);
+                    // A docking step stands on one sole. With an arm straight out the centre of mass rests up to 10 cm
+                    // ahead of the feet, at that sole's toes: the step began with nothing left to brake with, and
+                    // Optimus, its hand just off the tray and its next place 12 cm behind it, ran forward off its toes
+                    // and fell. The body first leans back until the centre of mass is `DOCK_INSET` inside the sole.
+                    g.dock_shift = if g.dock_wanted && arm_on {
+                        let o = mv(&tr(&heading), [at_rest[0] - mid_feet[0], at_rest[1] - mid_feet[1], 0.0]);
+                        let inside = |x: f64, half: f64, inset: f64| x.clamp(-(half - inset).max(0.0), (half - inset).max(0.0));
+                        let f = &self.feet[0];
+                        let to = [inside(o[0], f.half_length, DOCK_INSET[0]), inside(o[1], f.half_width, DOCK_INSET[1])];
+                        let w = mv(&heading, [to[0] - o[0], to[1] - o[1], 0.0]);
+                        [w[0], w[1]]
+                    } else {
+                        [0.0; 2]
+                    };
+                    let at_rest = [at_rest[0] + g.dock_shift[0], at_rest[1] + g.dock_shift[1]];
                     let settled = (xi[0] - at_rest[0]).hypot(xi[1] - at_rest[1]) < 0.03
                         && com_vel[0].hypot(com_vel[1]) < 0.05;
-                    g.dock_wanted = !moving && (dock_off(0) > 0.0 || dock_off(1) > 0.0);
                     self.telemetry.dock_why = [dock_off(0), dock_off(1), f64::from(u8::from(arm_on)), f64::from(u8::from(g.dock_wanted))];
                     let docking = !moving && out <= 0.01 && settled && g.dock_wanted;
                     // A step taken on purpose waits until the robot has sunk to walking height (at most 0.4 s from
@@ -2349,15 +2376,18 @@ impl Controller {
                         let r = self.pelvis_rest.get_or_insert([rel[0], rel[1]]);
                         *r = [r[0] + k * (rel[0] - r[0]), r[1] + k * (rel[1] - r[1])];
                     }
+                    // (Leaning back by `dock_shift` while a docking step is due.)
+                    let back = g.dock_shift;
                     let pelvis_at = match (arm_working, self.pelvis_rest) {
                         (true, Some(r)) => {
                             let pr = mv(&rz(base_yaw), [r[0], r[1], 0.0]);
-                            let h = slew_hold(&mut self.hold_pt, [mid[0] + pr[0], mid[1] + pr[1], f64::NAN], base_pos, dt);
+                            let to = [mid[0] + pr[0] + back[0], mid[1] + pr[1] + back[1], f64::NAN];
+                            let h = slew_hold(&mut self.hold_pt, to, base_pos, dt);
                             [h[0], h[1]]
                         }
                         _ => {
                             self.hold_pt = None;
-                            [mid[0] - rest[0], mid[1] - rest[1]]
+                            [mid[0] - rest[0] + back[0], mid[1] - rest[1] + back[1]]
                         }
                     };
                     let want = [
@@ -2981,10 +3011,22 @@ impl Controller {
             let pw = world_point(f.link, f.center);
             let bl = bias_lin(f.link, pw);
             let ba = bias_ang(f.link);
+            // A sole tilted onto an edge comes down onto that edge as it is turned flat (below). Turned flat about its
+            // centre with the centre held at its height, its loaded edge would have had to rise off the floor, and the
+            // floor kept it tilted: Optimus, carrying the produce tray and stopping from a walk, stood 0.6 s on its left
+            // heel with the toe 2 cm up, then on one front corner of its right sole, which turned 36° about that corner.
+            // The descent is the height of the sole's centre over its lowest corner (less 1 mm: a flat sole is left be).
+            let lift = if self.kind == Kind::Biped {
+                let low = f.points.iter().map(|p| world_point(f.link, *p)[2]).fold(f64::INFINITY, f64::min);
+                (pw[2] - low - 0.001).max(0.0)
+            } else {
+                0.0
+            };
             for (k, row) in self.rows_point(&mut sc.rows, frames, f.link, pw).into_iter().enumerate() {
                 let vel = jv(&row);
                 let press = if k == 2 && unloaded { if touching { -2.0 } else { -3.0 } } else { 0.0 };
-                let b = (-10.0 * vel).clamp(-5.0, 5.0) + press - bl[k];
+                let seat = if k == 2 { (SOLE_LEVEL * lift).min(0.1 * SOLE_LEVEL) } else { 0.0 };
+                let b = (-10.0 * vel).clamp(-5.0, 5.0) + press - seat - bl[k];
                 if touching {
                     eq_rows.push((row, b));
                 } else {
@@ -3000,7 +3042,7 @@ impl Controller {
                 let tilt = rotvec(&mm(&flat, &tr(&r)));
                 for (k, row) in self.rows_angular(&mut sc.rows, frames, f.link).into_iter().enumerate() {
                     let w = jv(&row);
-                    let level = if k < 2 { (30.0 * tilt[k]).clamp(-10.0, 10.0) } else { 0.0 };
+                    let level = if k < 2 { (SOLE_LEVEL * tilt[k]).clamp(-SOLE_LEVEL / 3.0, SOLE_LEVEL / 3.0) } else { 0.0 };
                     let b = (-10.0 * w).clamp(-20.0, 20.0) + level - ba[k];
                     if touching {
                         eq_rows.push((row, b));

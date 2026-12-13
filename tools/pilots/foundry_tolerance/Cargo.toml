@@ -1,0 +1,13 @@
+[package]
+name = "foundry_tolerance_pilot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Standalone pilot runner for PILOT-FOUNDRY-01 (N31b-08): sensitivity-driven tolerance allocation via sibling fs-toleralloc on an 8-feature planar four-bar linkage."
+
+[dependencies]
+fs-blake3 = { path = "../../../../frankensim/crates/fs-blake3" }
+fs-math = { path = "../../../../frankensim/crates/fs-math" }
+fs-toleralloc = { path = "../../../../frankensim/crates/fs-toleralloc" }
+
+[workspace]

@@ -12,6 +12,7 @@ exclude = [
     "bindings",
     "worker",
     "tools/pilots/docking_exact",
+    "tools/pilots/foundry_tolerance",
 ]
 
 [workspace.package]

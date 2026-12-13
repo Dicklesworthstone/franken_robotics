@@ -854,14 +854,16 @@ struct QpParts<'a> {
     fs: f64,
 }
 
+/// Where the QP's columns are: the controller's selected dofs, each link's chain columns (column, dof), and each dof's
+/// column.
+type Columns<'a> = (&'a [usize], &'a [Vec<(usize, usize)>], &'a [Option<usize>]);
+/// The period's contact points (link, point in the link's frame) and each one's offset from its foot's sole centre
+/// (world x, y).
+type ContactArms<'a> = (&'a [(usize, [f64; 3])], &'a [[f64; 2]]);
+
 /// The QP columns where a task row with support `at` is nonzero, and its entries there (as the Hessian is summed):
-/// `support` is the controller's selected dofs, each link's chain columns, and each dof's column.
-fn row_nz(
-    a: &[f64],
-    at: Support,
-    support: (&[usize], &[Vec<(usize, usize)>], &[Option<usize>]),
-    nz: &mut Vec<(usize, f64)>,
-) {
+/// `support` is where the columns are.
+fn row_nz(a: &[f64], at: Support, support: Columns<'_>, nz: &mut Vec<(usize, f64)>) {
     let (sel, chain_cols, col) = support;
     nz.clear();
     let mut take = |c: usize, d: usize| {
@@ -891,7 +893,7 @@ fn twist_box(
     mut r: usize,
     (n, ns): (usize, usize),
     feet: &[Foot],
-    (contacts, arms): (&[(usize, [f64; 3])], &[[f64; 2]]),
+    (contacts, arms): ContactArms<'_>,
     cop: &[Option<[f64; 2]>],
 ) -> usize {
     for (i, f) in feet.iter().enumerate() {
@@ -923,12 +925,7 @@ fn twist_box(
 
 /// Each foot's planned centre of pressure, as an offset from its sole's centre (`None` for a foot the plan loads with
 /// under 1 % of the weight, and for every foot without a solution).
-fn foot_cops(
-    feet: &[Foot],
-    (contacts, arms): (&[(usize, [f64; 3])], &[[f64; 2]]),
-    x: Option<&[f64]>,
-    out: &mut Vec<Option<[f64; 2]>>,
-) {
+fn foot_cops(feet: &[Foot], (contacts, arms): ContactArms<'_>, x: Option<&[f64]>, out: &mut Vec<Option<[f64; 2]>>) {
     out.clear();
     out.resize(feet.len(), None);
     let Some(x) = x else { return };
@@ -948,13 +945,7 @@ fn foot_cops(
 /// forces `x` (three per contact point, in units of `fs`) of the points on its link, summed, and their moments at the
 /// points' offsets `arms` from the sole's centre, less the summed force's at the centre of pressure; zero for every
 /// foot without a solution.
-fn foot_forces(
-    feet: &[Foot],
-    (contacts, arms): (&[(usize, [f64; 3])], &[[f64; 2]]),
-    x: Option<&[f64]>,
-    fs: f64,
-    out: &mut Vec<[f64; 4]>,
-) {
+fn foot_forces(feet: &[Foot], (contacts, arms): ContactArms<'_>, x: Option<&[f64]>, fs: f64, out: &mut Vec<[f64; 4]>) {
     out.clear();
     out.resize(feet.len(), [0.0; 4]);
     let Some(x) = x else { return };
@@ -988,8 +979,8 @@ impl ShearProbe {
         qp: &QpParts<'_>,
         tasks: &Tasks,
         eq_b0: &[f64],
-        support: (&[usize], &[Vec<(usize, usize)>], &[Option<usize>]),
-        feet: (&[Foot], &[(usize, [f64; 3])], &[[f64; 2]]),
+        support: Columns<'_>,
+        (feet, contacts): (&[Foot], ContactArms<'_>),
         out: &mut Vec<Vec<[f64; 4]>>,
     ) -> R<()> {
         let size = (qp.lin.len(), qp.lo.len());
@@ -997,7 +988,7 @@ impl ShearProbe {
             self.qp = Some(QpWorkspace::new(size.0, size.1).map_err(err("shear probe QP workspace"))?);
             self.size = size;
         }
-        let ns = qp.lin.len() - 3 * feet.1.len();
+        let ns = qp.lin.len() - 3 * contacts.0.len();
         out.resize_with(TaskKind::ALL.len(), Vec::new);
         for (slot, kind) in out.iter_mut().zip(TaskKind::ALL) {
             copy_into(&mut self.lin, qp.lin);
@@ -1035,7 +1026,7 @@ impl ShearProbe {
                     .map(|rep| rep.solution[ns..].to_vec())
             });
             match x {
-                Some(x) => foot_forces(feet.0, (feet.1, feet.2), Some(&x), qp.fs, slot),
+                Some(x) => foot_forces(feet, contacts, Some(&x), qp.fs, slot),
                 None => slot.clear(),
             }
         }
@@ -3763,7 +3754,7 @@ impl Controller {
                 &*tasks,
                 &sc.eq_b0,
                 (&self.sel, &self.chain_cols, &self.col),
-                (&self.feet, &contact_links[..], &sc.arms),
+                (&self.feet, (&contact_links[..], &sc.arms)),
                 &mut self.telemetry.foot_force_probe,
             )?;
         } else if self.probe.is_some() {

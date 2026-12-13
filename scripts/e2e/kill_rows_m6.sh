@@ -102,17 +102,21 @@ fi
 e2e_assert_file "validate_register_bin_exists" "${VALIDATE_BIN}" --gate "KILL-RUT"
 
 ACTIVE_GATES="${GATES_SRC}"
+PLANT_TAG=""
 if e2e_plant "edit-without-amendment"; then
   ACTIVE_GATES="${PLANT_NO_AMD}"
+  PLANT_TAG="edit-without-amendment:"
 elif e2e_plant "amend-after-receipt"; then
   ACTIVE_GATES="${PLANT_AFTER_RCPT}"
+  PLANT_TAG="amend-after-receipt:"
 elif e2e_plant "measurement-field"; then
   ACTIVE_GATES="${PLANT_MEAS_FIELD}"
+  PLANT_TAG="measurement-field:"
 fi
 
-e2e_cmd --name "validate_register_live" --expect-exit "0,2" -- \
+e2e_cmd --name "validate_register_live" --expect-exit "0,2,3" -- \
   "${VALIDATE_BIN}" --file "${ACTIVE_GATES}"
-e2e_assert_eq "validate_register_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-RUT"
+e2e_assert_eq "${PLANT_TAG}validate_register_exit" "${E2E_LAST_EXIT}" "0" --gate "KILL-RUT"
 
 # ---------------------------------------------------------------------------
 # Step 2: Run kill_rows_m6 unit suite (8 tests)

@@ -18,6 +18,7 @@
 #      before the runner ends the shift with a stall report), RUNNER (the runner file; default
 #      web/src/kitchen_service_mechanics.ts, e.g. a copy of a committed revision), APPROVAL (an approved row of
 #      registries/compute_envelope.toml, e.g. R-E0-LONG-KITCHEN-2026-12-11; needed for WALL_S above 3600).
+#      BUN_JSC_useWasmFastMemory defaults to false on Linux, as in shift_batch.ts.
 # Prints the run's report (web/src/kitchen/shift_report.ts) and exits with the runner's status.
 # Never deletes files.
 set -eu
@@ -39,6 +40,11 @@ repo="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)"
 wall="${WALL_S:-3600}" cores="${CORES:-2}" mem="${MEM_GIB:-6}" stall="${STALL_S:-900}" approval="${APPROVAL:-}"
 runner="${RUNNER:-$repo/web/src/kitchen_service_mechanics.ts}"
 case "$physics" in world|planar) ;; *) printf 'PHYSICS must be world or planar, not %s\n' "$physics" >&2; exit 2 ;; esac
+# The world runner loads several Wasm modules. Their guard regions can
+# exhaust Linux's address-space limit even when resident memory is low.
+if [ "$(uname -s)" = Linux ]; then
+  export BUN_JSC_useWasmFastMemory="${BUN_JSC_useWasmFastMemory-false}"
+fi
 mkdir -p "$out"
 name="${menu}-${mode}-${physics}"
 [ "$physics" = world ] && name="${name}-d${delay}"
@@ -78,6 +84,7 @@ bun -e '
   try { shift = summarizeShift(await Bun.file(log).text()); }
   catch (error) { console.error("No timing available for " + run, error); }
   await Bun.write(meta, JSON.stringify({ run, menu, mode, physics, requestedReadDelay: Number(delay),
+    wasmFastMemory: process.env.BUN_JSC_useWasmFastMemory,
     readDelay: shift?.readDelayTicks ?? null, mechanicsStepS: shift?.mechanicsStepS ?? null,
     factors: shift?.factors, span, started, ended, wallS: Number(wall), exit: Number(status), commit, runner, runnerBlob, approval }) + "\n");
   if (shift) console.log(shiftReportMarkdown(run, shift));

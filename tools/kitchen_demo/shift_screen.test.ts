@@ -6,6 +6,7 @@ import shipped from "../../web/src/kitchen/shift_factors.json";
 import { parseFactorFile, parsePins, resolveFactors } from "../../web/src/kitchen/shift_factors";
 import { checkInputs, currentInputs, shiftPaths, shiftWorkerDefaults, type ShiftJob } from "./shift_inputs";
 import { comparisonBands, divergenceInputs, divergenceTable } from "../../web/src/kitchen/shift_divergence";
+import { summarizeShift } from "../../web/src/kitchen/shift_report";
 
 const scratch = () => mkdtempSync(join(process.env.BIG_SCRATCH ?? process.env.TMPDIR ?? "/tmp", "frob-screen-"));
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -33,6 +34,24 @@ test("Linux workers avoid large Wasm reservations within the E0 batch budget", (
   }
   for (const n of ["0", "-1", "1.5", "5", "NaN"]) expect(() => shiftWorkerDefaults("linux", n)).toThrow("--parallel");
 });
+
+test("a single world shift uses the batch memory default and records all three robots' torques", () => {
+  const dir = scratch(), name = "minestrone-hybrid-world-d3-2s";
+  const { BUN_JSC_useWasmFastMemory: _, ...env } = process.env;
+  const paths = shiftPaths(dir, name);
+  const run = spawnSync("sh", [join(import.meta.dir, "world_shift.sh"), dir, "minestrone", "hybrid",
+    "world", "3", "2", "--torque-readback"], {
+    env: { ...env, WALL_S: "180", MEM_GIB: "6", CORES: "2" }, encoding: "utf8", timeout: 210_000,
+  });
+  expect(run.status, run.stderr + (existsSync(paths.err) ? readFileSync(paths.err, "utf8") : "")).toBe(0);
+  const meta = read(paths.meta);
+  expect(meta.wasmFastMemory).toBe(shiftWorkerDefaults(process.platform).wasmFastMemory);
+  expect(meta).toMatchObject({ exit: 0, physics: "world", readDelay: 3 });
+  const shift = summarizeShift(readFileSync(paths.log, "utf8"));
+  expect(shift.ticks).toBe(60);
+  for (const [id, count] of [["g1-01", 29], ["optimus-01", 54], ["quad-arm-01", 19]] as const)
+    expect(Object.keys(shift.torques?.[id] ?? {})).toHaveLength(count);
+}, 240_000);
 
 test("partial factor files produce runnable world and planar jobs without pins for absent factors", () => {
   const dir = scratch(), path = join(dir, "labour.json");

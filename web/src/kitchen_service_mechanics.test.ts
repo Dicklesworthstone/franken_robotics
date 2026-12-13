@@ -7,6 +7,9 @@ import { shiftReportMarkdown, summarizeShift } from "./kitchen/shift_report";
 import { figureJointName } from "./kitchen/world_fleet";
 
 const script = new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname;
+// Match world_shift.sh for direct children. JavaScriptCore reads this at startup.
+const shiftEnv = process.platform === "linux" && process.env.BUN_JSC_useWasmFastMemory === undefined
+  ? { ...process.env, BUN_JSC_useWasmFastMemory: "false" } : process.env;
 
 function result(stdout: string, stderr: string, status: number | null) {
   const lines = stdout.split("\n").filter((l) => l.startsWith("{"));
@@ -16,7 +19,7 @@ function result(stdout: string, stderr: string, status: number | null) {
 /** Run the headless shift runner; its JSON lines and exit status. */
 function runner(...args: string[]) {
   const run = spawnSync(process.execPath, [script, ...args],
-    { encoding: "utf8", timeout: 400_000, maxBuffer: 1 << 28 });
+    { env: shiftEnv, encoding: "utf8", timeout: 400_000, maxBuffer: 1 << 28 });
   return result(run.stdout, run.stderr, run.status);
 }
 
@@ -173,7 +176,7 @@ test("a camera-clock shift emits whole JSON lines through a shared stdout and st
   // A real shell pipe matters here. The two independent streams from spawnSync do not exercise 2>&1.
   const run = spawnSync("bash", ["-o", "pipefail", "-c", '"$@" 2>&1 | cat', "shift", process.execPath,
     "--smol", script, "--menu", "minestrone", "--clock", "camera", "--seconds", "2", "--interval", "1", "--record"],
-    { encoding: "utf8", timeout: 60_000 });
+    { env: shiftEnv, encoding: "utf8", timeout: 60_000 });
   expect(run.status, run.stderr + run.stdout.slice(-500)).toBe(0);
   expect(run.stdout.endsWith("\n")).toBe(true);
   const rows = run.stdout.trimEnd().split("\n").map((line, i) => {
@@ -193,7 +196,7 @@ test("a camera-clock shift emits whole JSON lines through a shared stdout and st
 test("world physics runs the shift deterministically, records it, and a reading delay changes it", () => {
   const args = ["--physics", "world", "--seconds", "6", "--interval", "3"];
   const a = runner(...args), b = runner(...args), late = runner(...args, "--read-delay", "2");
-  for (const run of [a, b, late]) expect(run.status).toBe(0);
+  for (const run of [a, b, late]) expect(run.status, run.stderr).toBe(0);
   expect(a.final.digest).toMatch(/^[0-9a-f]{16}$/);
   expect(b.final.digest).toBe(a.final.digest);
   expect(exact(b.stdout)).toBe(exact(a.stdout));
@@ -219,7 +222,7 @@ test("a delayed shift reports physical joint peaks and energy matching the raw d
   // Independent worlds can start together. Only the third writes traces. Drain both pipes while they run.
   async function shift(...flags: string[]) {
     const child = Bun.spawn([process.execPath, script, ...args, ...flags],
-      { stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(290_000) });
+      { env: shiftEnv, stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(290_000) });
     const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     return result(out, err, code);
   }

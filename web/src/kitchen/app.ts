@@ -151,7 +151,6 @@ let kitchen: any;
 let cadFleet: KitchenCadFleet | null = null;
 let view: any;
 let controls: OrbitControls | null = null;
-let envPmrem: THREE.PMREMGenerator | null = null;
 let envTarget: THREE.WebGLRenderTarget | null = null;
 let envRenderer: unknown = null;
 let failure: string | null = null;
@@ -1913,21 +1912,25 @@ function bindViewportSelection(canvas: HTMLElement) {
 function installEnvironmentMap(renderer: unknown, route: string) {
   if (route === 'webgpu' || !(renderer instanceof THREE.WebGLRenderer)) return;
   try {
-    const previousEnv = kitchen?.scene?.environment;
-    if (previousEnv && previousEnv !== envTarget?.texture && typeof previousEnv.dispose === 'function') {
-      previousEnv.dispose();
-    }
-    envTarget?.dispose();
-    envPmrem?.dispose();
     const pmrem = new THREE.PMREMGenerator(renderer);
     const room = new RoomEnvironment();
-    envTarget = pmrem.fromScene(room, 0.04);
-    room.dispose();
-    pmrem.dispose();
-    envPmrem = null;
+    let nextTarget: THREE.WebGLRenderTarget;
+    try {
+      nextTarget = pmrem.fromScene(room, 0.04);
+    } finally {
+      room.dispose();
+      pmrem.dispose();
+    }
+    const previousEnv = kitchen?.scene?.environment;
+    const previousTarget = envTarget;
+    envTarget = nextTarget;
     envRenderer = renderer;
-    kitchen.scene.environment = envTarget.texture;
+    kitchen.scene.environment = nextTarget.texture;
     kitchen.scene.environmentIntensity = 0.55;
+    if (previousEnv && previousEnv !== previousTarget?.texture && previousEnv !== nextTarget.texture && typeof previousEnv.dispose === 'function') {
+      previousEnv.dispose();
+    }
+    previousTarget?.dispose();
   } catch {
     // Keep rendering cleanly without PMREM if restricted
   }
@@ -1948,6 +1951,8 @@ function rendererOptions() {
     },
     onContextRestored: (renderer: unknown, route: string) => {
       webglContextLost = false;
+      fpvPreviewFailed = false;
+      nextPreviewAt = 0;
       envRenderer = null;
       installEnvironmentMap(renderer, route);
       if (appearance) {
@@ -1986,14 +1991,16 @@ function configureView() {
   $('renderer-badge').title = view.attempts.join('\n') || `Three.js r${THREE.REVISION}`;
 }
 
-function fatal(error: Error) {
-  failure = error.message;
+function fatal(error: unknown) {
+  const message = error instanceof Error && error.message ? error.message : String(error || 'Unexpected simulation error');
+  failure = message;
   text('stage-status', failure);
   $('stage-message').hidden = false;
   text('renderer-badge', 'Renderer stopped');
   $('connection').dataset.live = 'false';
   text('connection-text', 'Simulation stopped');
-  for (const {reject} of pixelRequests.splice(0)) reject(error);
+  const err = error instanceof Error ? error : new Error(message);
+  for (const {reject} of pixelRequests.splice(0)) reject(err);
   checkpointFailed(/WebGPU/.test(failure)
     ? 'BADAS needs a working camera renderer. Reload in a WebGPU-enabled browser on a compatible device.'
     : 'BADAS stopped with the simulation. ' + failure);
@@ -2254,12 +2261,13 @@ for (const btn of mobileTabButtons) {
 function stop() {
   shuttingDown = true;
   meal?.dispose();
+  controller?.worldPhysics?.dispose();
   checkpointWorker?.terminate();
   cancelAnimationFrame(animation);
   resizeWatch?.disconnect();
   controls?.dispose();
   envTarget?.dispose();
-  envPmrem?.dispose();
+  envTarget = null;
   envRenderer = null;
   view?.dispose();
   for (const {reject} of pixelRequests.splice(0)) reject(new Error('The viewer closed'));
@@ -2423,11 +2431,12 @@ async function start() {
   animation = requestAnimationFrame(renderFrame);
 }
 
-start().catch((error: Error) => {
+start().catch((error: unknown) => {
   if (shuttingDown) return;
+  const message = error instanceof Error ? error.message : String(error ?? '');
   // A refused graphics context cannot render a single 3D frame. Give the
   // default phone visit a working simulation. Never redirect an experiment.
-  if (defaultPhoneVisit && /Error creating WebGL context/i.test(error.message)) {
+  if (defaultPhoneVisit && /Error creating WebGL context/i.test(message)) {
     location.replace('/kitchen/patrol/');
     return;
   }

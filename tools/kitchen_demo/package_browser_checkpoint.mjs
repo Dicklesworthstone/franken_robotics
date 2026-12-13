@@ -21,6 +21,18 @@ const ortNotices = {
   'ThirdPartyNotices.txt':'143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3',
 };
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+/** Retry a filesystem call that macOS external volumes may interrupt with EINTR. */
+export async function retryEintr(op, attempts = 8) {
+  for (let i = 0; ; i++) {
+    try {
+      return await op();
+    } catch (error) {
+      if (error?.code !== 'EINTR' || i >= attempts - 1) throw error;
+    }
+  }
+}
+
 const cacheRoot = () => process.env.FROB_BROWSER_CHECKPOINT_CACHE || join(process.env.BIG_SCRATCH || process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'franken-robotics', 'browser-checkpoint', manifestSha256);
 
 // The 208 pinned model files (including the manifest and licenses), plus the two
@@ -96,17 +108,17 @@ export async function checkpointPreflight({cacheDir = cacheRoot(), siteRoot, sit
 
 async function local(path, max) {
   try {
-    if ((await stat(path)).size > max) throw new Error('Oversize asset: ' + path);
-    return await readFile(path);
+    if ((await retryEintr(() => stat(path))).size > max) throw new Error('Oversize asset: ' + path);
+    return await retryEintr(() => readFile(path));
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
 }
 
 async function verified(path, bytes, digest) {
-  const entry = await stat(path).catch(e => { if (e.code !== 'ENOENT') throw e; });
+  const entry = await retryEintr(() => stat(path)).catch(e => { if (e.code !== 'ENOENT') throw e; });
   if (!entry || !entry.isFile() || entry.size > bytes) return;
-  const data = await readFile(path);
+  const data = await retryEintr(() => readFile(path));
   return sha256(data) === digest ? data : undefined;
 }
 
@@ -125,24 +137,24 @@ async function download(url, max) {
 
 async function atomicBytes(path, data) {
   const temp = path + '.' + randomUUID() + '.partial';
-  await writeFile(temp, data, {flag:'wx'});
-  await rename(temp, path);
+  await retryEintr(() => writeFile(temp, data, {flag:'wx'}));
+  await retryEintr(() => rename(temp, path));
 }
 
 async function publishFile(source, dest, beforeCopy) {
   if (resolve(source) === resolve(dest)) return 'existing';
-  const existing = await stat(dest).catch(e => { if (e.code !== 'ENOENT') throw e; });
-  const original = await stat(source);
+  const existing = await retryEintr(() => stat(dest)).catch(e => { if (e.code !== 'ENOENT') throw e; });
+  const original = await retryEintr(() => stat(source));
   if (existing && original.dev === existing.dev && original.ino === existing.ino) return 'existing';
   const temp = dest + '.' + randomUUID() + '.partial';
   let method = 'links';
-  try { await link(source, temp); } catch (e) {
+  try { await retryEintr(() => link(source, temp)); } catch (e) {
     if (!['EXDEV', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EMLINK', 'ENOSYS'].includes(e.code)) throw e;
     await beforeCopy();
-    await copyFile(source, temp, constants.COPYFILE_FICLONE);
+    await retryEintr(() => copyFile(source, temp, constants.COPYFILE_FICLONE));
     method = 'copies';
   }
-  await rename(temp, dest);
+  await retryEintr(() => rename(temp, dest));
   return method;
 }
 

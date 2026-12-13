@@ -23,7 +23,7 @@ export function patrolPage(script: string, share: { src: string; alt: string }) 
   <style>
     * { box-sizing: border-box }
     body { color-scheme: dark; background: #0c1318; color: #eff6f4; margin: 0; font: 15px system-ui, sans-serif }
-    main { max-width: 560px; margin: auto; padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)) }
+    main { max-width: 560px; margin: auto; padding: max(16px, env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom, 0px)) }
     header, footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
     h1 { font-size: 22px; margin: 0 auto 0 0 }
     a { color: #ffd595; padding-block: 10px }
@@ -101,12 +101,21 @@ export function kitchenPage(o: { appScript: string; asset: (name: string) => str
   <link rel="modulepreload" href="${escape(o.appScript)}">
   <script>
     (function () {
+      var pendingError = '';
       function showBootError(msg) {
+        if (!msg) return;
         var el = document.getElementById('stage-message');
-        if (!el || !msg) return;
-        document.getElementById('stage-status').textContent = 'Kitchen failed to start: ' + msg;
+        if (!el) {
+          pendingError = msg;
+          return;
+        }
+        var status = document.getElementById('stage-status') || el;
+        status.textContent = 'Kitchen failed to start: ' + msg;
         el.hidden = false;
       }
+      document.addEventListener('DOMContentLoaded', function () {
+        if (pendingError && !window.__KITCHEN_DEMO__) showBootError(pendingError);
+      });
       window.addEventListener('error', function (ev) {
         if (window.__KITCHEN_DEMO__) return;
         // Resource errors do not bubble. Ignore unrelated images and scripts.

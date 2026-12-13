@@ -11,7 +11,7 @@ import {basename, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import test from 'node:test';
-import {checkpointBudget, packageBytes, requireCapacity} from './package_browser_checkpoint.mjs';
+import {checkpointBudget, packageBytes, requireCapacity, retryEintr} from './package_browser_checkpoint.mjs';
 const {chromium} = createRequire(new URL('../../web/package.json', import.meta.url))('playwright-core');
 
 const site = process.env.KITCHEN_CHECKPOINT_TEST_SITE;
@@ -45,6 +45,45 @@ test('peak storage counts replacements once and rechecks remaining copies on a h
     assert.throws(() => plan(0, {siteBytes:bad}), RangeError);
   }
   assert.throws(() => plan(packageBytes + 1), RangeError);
+});
+
+test('retryEintr retries transient EINTR errors and propagates other failures immediately', async () => {
+  let calls = 0;
+  const result = await retryEintr(async () => {
+    calls++;
+    if (calls < 3) {
+      const err = new Error('interrupted');
+      err.code = 'EINTR';
+      throw err;
+    }
+    return 'ok';
+  }, 5);
+  assert.equal(result, 'ok');
+  assert.equal(calls, 3);
+
+  let nonEintrCalls = 0;
+  await assert.rejects(
+    retryEintr(async () => {
+      nonEintrCalls++;
+      const err = new Error('missing');
+      err.code = 'ENOENT';
+      throw err;
+    }, 5),
+    /missing/,
+  );
+  assert.equal(nonEintrCalls, 1);
+
+  let exhaustedCalls = 0;
+  await assert.rejects(
+    retryEintr(async () => {
+      exhaustedCalls++;
+      const err = new Error('still interrupted');
+      err.code = 'EINTR';
+      throw err;
+    }, 3),
+    /still interrupted/,
+  );
+  assert.equal(exhaustedCalls, 3);
 });
 
 const exec = promisify(execFile);

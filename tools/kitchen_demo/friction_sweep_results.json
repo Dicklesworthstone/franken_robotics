@@ -1,0 +1,1979 @@
+{
+ "predictionsSha256": "78aefc27d244298d256b66af11bc85c6a97e306250cbd4b7adf500f7226da270",
+ "module": "3991159a6b0d1896f8aa88de75bec0c3ae6d5f2cc2d68e61bb6530a52d3af0c8",
+ "repeatsEqual": true,
+ "repeats": [],
+ "killFilm": {
+  "friction": 0.28,
+  "against": 0.78,
+  "episodes": 600,
+  "changed": 291,
+  "changedShare": 0.485,
+  "changedBounds": [
+   0.4443,
+   0.5258
+  ],
+  "threshold": 0.1,
+  "wetZonesJoinTheShift": true
+ },
+ "table": [
+  {
+   "robot": "g1",
+   "zone": "sink",
+   "mu": 0.78,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.67,
+   "maxSlipMm": 3.5,
+   "slidePerEpisodeM": 0.032,
+   "peakUse": 1.13,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "g1",
+   "zone": "sink",
+   "mu": 0.71,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 99,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.68,
+   "maxSlipMm": 3.9,
+   "slidePerEpisodeM": 0.033,
+   "peakUse": 1.376,
+   "qpFailures": 1,
+   "changed": 1,
+   "changedShare": 0.01,
+   "changedBounds": [
+    0.0003,
+    0.0545
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "g1",
+   "zone": "sink",
+   "mu": 0.28,
+   "episodes": 100,
+   "fell": 100,
+   "fellShare": 1,
+   "fellBounds": [
+    0.9638,
+    1
+   ],
+   "finished": 0,
+   "slipEvents": 401,
+   "slipsPerEpisode": 4.01,
+   "meanStanceSlipMm": 30.42,
+   "maxSlipMm": 597,
+   "slidePerEpisodeM": 0.799,
+   "peakUse": 7.649,
+   "qpFailures": 1495,
+   "changed": 100,
+   "changedShare": 1,
+   "changedBounds": [
+    0.9638,
+    1
+   ],
+   "medianDelayS": null
+  },
+  {
+   "robot": "g1",
+   "zone": "sink",
+   "mu": 0.14,
+   "episodes": 100,
+   "fell": 100,
+   "fellShare": 1,
+   "fellBounds": [
+    0.9638,
+    1
+   ],
+   "finished": 0,
+   "slipEvents": 316,
+   "slipsPerEpisode": 3.16,
+   "meanStanceSlipMm": 35.07,
+   "maxSlipMm": 650.2,
+   "slidePerEpisodeM": 0.8,
+   "peakUse": 4.148,
+   "qpFailures": 1275,
+   "changed": 100,
+   "changedShare": 1,
+   "changedBounds": [
+    0.9638,
+    1
+   ],
+   "medianDelayS": null
+  },
+  {
+   "robot": "g1",
+   "zone": "dish",
+   "mu": 0.78,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.67,
+   "maxSlipMm": 3.4,
+   "slidePerEpisodeM": 0.033,
+   "peakUse": 1.118,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "g1",
+   "zone": "dish",
+   "mu": 0.71,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.69,
+   "maxSlipMm": 4,
+   "slidePerEpisodeM": 0.034,
+   "peakUse": 1.156,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "g1",
+   "zone": "dish",
+   "mu": 0.28,
+   "episodes": 100,
+   "fell": 100,
+   "fellShare": 1,
+   "fellBounds": [
+    0.9638,
+    1
+   ],
+   "finished": 0,
+   "slipEvents": 403,
+   "slipsPerEpisode": 4.03,
+   "meanStanceSlipMm": 39.95,
+   "maxSlipMm": 539.1,
+   "slidePerEpisodeM": 0.807,
+   "peakUse": 2.508,
+   "qpFailures": 1376,
+   "changed": 100,
+   "changedShare": 1,
+   "changedBounds": [
+    0.9638,
+    1
+   ],
+   "medianDelayS": null
+  },
+  {
+   "robot": "g1",
+   "zone": "dish",
+   "mu": 0.14,
+   "episodes": 100,
+   "fell": 100,
+   "fellShare": 1,
+   "fellBounds": [
+    0.9638,
+    1
+   ],
+   "finished": 0,
+   "slipEvents": 301,
+   "slipsPerEpisode": 3.01,
+   "meanStanceSlipMm": 44.7,
+   "maxSlipMm": 638.7,
+   "slidePerEpisodeM": 0.763,
+   "peakUse": 2.494,
+   "qpFailures": 1248,
+   "changed": 100,
+   "changedShare": 1,
+   "changedBounds": [
+    0.9638,
+    1
+   ],
+   "medianDelayS": null
+  },
+  {
+   "robot": "g1",
+   "zone": "both",
+   "mu": 0.78,
+   "episodes": 200,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0183
+   ],
+   "finished": 200,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.67,
+   "maxSlipMm": 3.5,
+   "slidePerEpisodeM": 0.032,
+   "peakUse": 1.13,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0183
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "g1",
+   "zone": "both",
+   "mu": 0.71,
+   "episodes": 200,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0183
+   ],
+   "finished": 199,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.68,
+   "maxSlipMm": 4,
+   "slidePerEpisodeM": 0.033,
+   "peakUse": 1.376,
+   "qpFailures": 1,
+   "changed": 1,
+   "changedShare": 0.005,
+   "changedBounds": [
+    0.0001,
+    0.0275
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "g1",
+   "zone": "both",
+   "mu": 0.28,
+   "episodes": 200,
+   "fell": 200,
+   "fellShare": 1,
+   "fellBounds": [
+    0.9817,
+    1
+   ],
+   "finished": 0,
+   "slipEvents": 804,
+   "slipsPerEpisode": 4.02,
+   "meanStanceSlipMm": 34.51,
+   "maxSlipMm": 597,
+   "slidePerEpisodeM": 0.803,
+   "peakUse": 7.649,
+   "qpFailures": 2871,
+   "changed": 200,
+   "changedShare": 1,
+   "changedBounds": [
+    0.9817,
+    1
+   ],
+   "medianDelayS": null
+  },
+  {
+   "robot": "g1",
+   "zone": "both",
+   "mu": 0.14,
+   "episodes": 200,
+   "fell": 200,
+   "fellShare": 1,
+   "fellBounds": [
+    0.9817,
+    1
+   ],
+   "finished": 0,
+   "slipEvents": 617,
+   "slipsPerEpisode": 3.08,
+   "meanStanceSlipMm": 39.12,
+   "maxSlipMm": 650.2,
+   "slidePerEpisodeM": 0.781,
+   "peakUse": 4.148,
+   "qpFailures": 2523,
+   "changed": 200,
+   "changedShare": 1,
+   "changedBounds": [
+    0.9817,
+    1
+   ],
+   "medianDelayS": null
+  },
+  {
+   "robot": "optimus",
+   "zone": "sink",
+   "mu": 0.78,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.37,
+   "maxSlipMm": 1.5,
+   "slidePerEpisodeM": 0.027,
+   "peakUse": 1.534,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "optimus",
+   "zone": "sink",
+   "mu": 0.71,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.38,
+   "maxSlipMm": 1.6,
+   "slidePerEpisodeM": 0.027,
+   "peakUse": 1.199,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "optimus",
+   "zone": "sink",
+   "mu": 0.28,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.78,
+   "maxSlipMm": 8.3,
+   "slidePerEpisodeM": 0.057,
+   "peakUse": 1.405,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "optimus",
+   "zone": "sink",
+   "mu": 0.14,
+   "episodes": 100,
+   "fell": 27,
+   "fellShare": 0.27,
+   "fellBounds": [
+    0.1861,
+    0.368
+   ],
+   "finished": 73,
+   "slipEvents": 564,
+   "slipsPerEpisode": 5.64,
+   "meanStanceSlipMm": 13.31,
+   "maxSlipMm": 908,
+   "slidePerEpisodeM": 0.905,
+   "peakUse": 4.699,
+   "qpFailures": 14,
+   "changed": 27,
+   "changedShare": 0.27,
+   "changedBounds": [
+    0.1861,
+    0.368
+   ],
+   "medianDelayS": 0.73
+  },
+  {
+   "robot": "optimus",
+   "zone": "dish",
+   "mu": 0.78,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.37,
+   "maxSlipMm": 1.6,
+   "slidePerEpisodeM": 0.026,
+   "peakUse": 1.311,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "optimus",
+   "zone": "dish",
+   "mu": 0.71,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.38,
+   "maxSlipMm": 1.6,
+   "slidePerEpisodeM": 0.026,
+   "peakUse": 1.091,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "optimus",
+   "zone": "dish",
+   "mu": 0.28,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.98,
+   "maxSlipMm": 12.5,
+   "slidePerEpisodeM": 0.067,
+   "peakUse": 1.335,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "optimus",
+   "zone": "dish",
+   "mu": 0.14,
+   "episodes": 100,
+   "fell": 90,
+   "fellShare": 0.9,
+   "fellBounds": [
+    0.8238,
+    0.951
+   ],
+   "finished": 10,
+   "slipEvents": 860,
+   "slipsPerEpisode": 8.6,
+   "meanStanceSlipMm": 69.15,
+   "maxSlipMm": 1008.8,
+   "slidePerEpisodeM": 2.283,
+   "peakUse": 9.84,
+   "qpFailures": 146,
+   "changed": 90,
+   "changedShare": 0.9,
+   "changedBounds": [
+    0.8238,
+    0.951
+   ],
+   "medianDelayS": 1.33
+  },
+  {
+   "robot": "optimus",
+   "zone": "both",
+   "mu": 0.78,
+   "episodes": 200,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0183
+   ],
+   "finished": 200,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.37,
+   "maxSlipMm": 1.6,
+   "slidePerEpisodeM": 0.026,
+   "peakUse": 1.534,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0183
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "optimus",
+   "zone": "both",
+   "mu": 0.71,
+   "episodes": 200,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0183
+   ],
+   "finished": 200,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.38,
+   "maxSlipMm": 1.6,
+   "slidePerEpisodeM": 0.027,
+   "peakUse": 1.199,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0183
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "optimus",
+   "zone": "both",
+   "mu": 0.28,
+   "episodes": 200,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0183
+   ],
+   "finished": 200,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 0.88,
+   "maxSlipMm": 12.5,
+   "slidePerEpisodeM": 0.062,
+   "peakUse": 1.405,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0183
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "optimus",
+   "zone": "both",
+   "mu": 0.14,
+   "episodes": 200,
+   "fell": 117,
+   "fellShare": 0.585,
+   "fellBounds": [
+    0.5134,
+    0.6541
+   ],
+   "finished": 83,
+   "slipEvents": 1424,
+   "slipsPerEpisode": 7.12,
+   "meanStanceSlipMm": 31.35,
+   "maxSlipMm": 1008.8,
+   "slidePerEpisodeM": 1.594,
+   "peakUse": 9.84,
+   "qpFailures": 160,
+   "changed": 117,
+   "changedShare": 0.585,
+   "changedBounds": [
+    0.5134,
+    0.6541
+   ],
+   "medianDelayS": 0.73
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "sink",
+   "mu": 0.78,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 1.15,
+   "maxSlipMm": 28.6,
+   "slidePerEpisodeM": 0.081,
+   "peakUse": 1.056,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "sink",
+   "mu": 0.71,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 15,
+   "slipsPerEpisode": 0.15,
+   "meanStanceSlipMm": 1.17,
+   "maxSlipMm": 33.8,
+   "slidePerEpisodeM": 0.085,
+   "peakUse": 1.16,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "sink",
+   "mu": 0.28,
+   "episodes": 100,
+   "fell": 85,
+   "fellShare": 0.85,
+   "fellBounds": [
+    0.7647,
+    0.9135
+   ],
+   "finished": 15,
+   "slipEvents": 498,
+   "slipsPerEpisode": 4.98,
+   "meanStanceSlipMm": 7.57,
+   "maxSlipMm": 697.4,
+   "slidePerEpisodeM": 0.966,
+   "peakUse": 6.426,
+   "qpFailures": 75,
+   "changed": 85,
+   "changedShare": 0.85,
+   "changedBounds": [
+    0.7647,
+    0.9135
+   ],
+   "medianDelayS": 5.07
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "sink",
+   "mu": 0.14,
+   "episodes": 100,
+   "fell": 100,
+   "fellShare": 1,
+   "fellBounds": [
+    0.9638,
+    1
+   ],
+   "finished": 0,
+   "slipEvents": 571,
+   "slipsPerEpisode": 5.71,
+   "meanStanceSlipMm": 13.04,
+   "maxSlipMm": 712.6,
+   "slidePerEpisodeM": 1.534,
+   "peakUse": 9.387,
+   "qpFailures": 637,
+   "changed": 100,
+   "changedShare": 1,
+   "changedBounds": [
+    0.9638,
+    1
+   ],
+   "medianDelayS": null
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "dish",
+   "mu": 0.78,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 1.07,
+   "maxSlipMm": 7.7,
+   "slidePerEpisodeM": 0.06,
+   "peakUse": 1.09,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "dish",
+   "mu": 0.71,
+   "episodes": 100,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0362
+   ],
+   "finished": 100,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 1.08,
+   "maxSlipMm": 15.4,
+   "slidePerEpisodeM": 0.064,
+   "peakUse": 1.193,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0362
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "dish",
+   "mu": 0.28,
+   "episodes": 100,
+   "fell": 6,
+   "fellShare": 0.06,
+   "fellBounds": [
+    0.0223,
+    0.126
+   ],
+   "finished": 94,
+   "slipEvents": 819,
+   "slipsPerEpisode": 8.19,
+   "meanStanceSlipMm": 6.48,
+   "maxSlipMm": 555.1,
+   "slidePerEpisodeM": 1.27,
+   "peakUse": 5.387,
+   "qpFailures": 56,
+   "changed": 6,
+   "changedShare": 0.06,
+   "changedBounds": [
+    0.0223,
+    0.126
+   ],
+   "medianDelayS": 4.53
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "dish",
+   "mu": 0.14,
+   "episodes": 100,
+   "fell": 100,
+   "fellShare": 1,
+   "fellBounds": [
+    0.9638,
+    1
+   ],
+   "finished": 0,
+   "slipEvents": 416,
+   "slipsPerEpisode": 4.16,
+   "meanStanceSlipMm": 11.02,
+   "maxSlipMm": 568.3,
+   "slidePerEpisodeM": 0.945,
+   "peakUse": 2.205,
+   "qpFailures": 264,
+   "changed": 100,
+   "changedShare": 1,
+   "changedBounds": [
+    0.9638,
+    1
+   ],
+   "medianDelayS": null
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "both",
+   "mu": 0.78,
+   "episodes": 200,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0183
+   ],
+   "finished": 200,
+   "slipEvents": 0,
+   "slipsPerEpisode": 0,
+   "meanStanceSlipMm": 1.11,
+   "maxSlipMm": 28.6,
+   "slidePerEpisodeM": 0.07,
+   "peakUse": 1.09,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0183
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "both",
+   "mu": 0.71,
+   "episodes": 200,
+   "fell": 0,
+   "fellShare": 0,
+   "fellBounds": [
+    0,
+    0.0183
+   ],
+   "finished": 200,
+   "slipEvents": 15,
+   "slipsPerEpisode": 0.07,
+   "meanStanceSlipMm": 1.13,
+   "maxSlipMm": 33.8,
+   "slidePerEpisodeM": 0.075,
+   "peakUse": 1.193,
+   "qpFailures": 0,
+   "changed": 0,
+   "changedShare": 0,
+   "changedBounds": [
+    0,
+    0.0183
+   ],
+   "medianDelayS": 0
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "both",
+   "mu": 0.28,
+   "episodes": 200,
+   "fell": 91,
+   "fellShare": 0.455,
+   "fellBounds": [
+    0.3846,
+    0.5267
+   ],
+   "finished": 109,
+   "slipEvents": 1317,
+   "slipsPerEpisode": 6.58,
+   "meanStanceSlipMm": 6.91,
+   "maxSlipMm": 697.4,
+   "slidePerEpisodeM": 1.118,
+   "peakUse": 6.426,
+   "qpFailures": 131,
+   "changed": 91,
+   "changedShare": 0.455,
+   "changedBounds": [
+    0.3846,
+    0.5267
+   ],
+   "medianDelayS": 4.53
+  },
+  {
+   "robot": "quad-arm",
+   "zone": "both",
+   "mu": 0.14,
+   "episodes": 200,
+   "fell": 200,
+   "fellShare": 1,
+   "fellBounds": [
+    0.9817,
+    1
+   ],
+   "finished": 0,
+   "slipEvents": 987,
+   "slipsPerEpisode": 4.93,
+   "meanStanceSlipMm": 12.04,
+   "maxSlipMm": 712.6,
+   "slidePerEpisodeM": 1.24,
+   "peakUse": 9.387,
+   "qpFailures": 901,
+   "changed": 200,
+   "changedShare": 1,
+   "changedBounds": [
+    0.9817,
+    1
+   ],
+   "medianDelayS": null
+  }
+ ],
+ "meal": {
+  "predicted": {
+   "note": "Of the 8 seeds at each friction: segments in which Optimus falls in or beside the sink zone, and segments in which it finishes the produce delivery by 300 s.",
+   "optimus_falls_at_the_sink": {
+    "0.78": 0,
+    "0.71": 0,
+    "0.28": 1,
+    "0.14": 6
+   },
+   "produce_delivered": {
+    "0.78": 6,
+    "0.71": 6,
+    "0.28": 5,
+    "0.14": 2
+   },
+   "g1_and_quad_arm": "unchanged to the last bit of their own motion until Optimus's changes something they meet: neither works in a wet zone in this window."
+  },
+  "definitions": "Optimus falls at the sink: a world fall of optimus-01 whose last trail sample before the fall lies within the sink zone's bounds grown by 0.9 m (the zone's outer 0.35 plus its width 0.55). Falls elsewhere, and other robots' falls, are counted apart. Produce delivered: the meal job `produce` is among the segment's completed jobs. A segment the batch lost to an infrastructure kill (no exit-zero receipt) is taken from the rerun directory and marked as rerun. A rerun stopped at its wall limit (exit 124) is censored at its last interval line: the falls it recorded and the jobs done by then stand, and a job not done by then is unknown, not failed.",
+  "rows": {
+   "0.78": {
+    "segments": 8,
+    "optimusFallsAtSink": 1,
+    "optimusFallsElsewhere": 0,
+    "otherFalls": 0,
+    "produceDelivered": 6,
+    "produceAtS": [
+     170.3,
+     156.3,
+     146.5,
+     148.1,
+     134,
+     163.4
+    ],
+    "washDone": 4,
+    "slips": {
+     "optimus-01": {
+      "stances": 2402,
+      "slips": 48,
+      "maxSlipMm": 514.6,
+      "minMu": 0.78
+     },
+     "g1-01": {
+      "stances": 245,
+      "slips": 0,
+      "maxSlipMm": 1.5,
+      "minMu": 0.78
+     },
+     "quad-arm-01": {
+      "stances": 12375,
+      "slips": 31,
+      "maxSlipMm": 106.3,
+      "minMu": 0.78
+     }
+    },
+    "qpFailures": 0,
+    "missing": [],
+    "rerun": [
+     4
+    ]
+   },
+   "0.71": {
+    "segments": 8,
+    "optimusFallsAtSink": 0,
+    "optimusFallsElsewhere": 0,
+    "otherFalls": 0,
+    "produceDelivered": 8,
+    "produceAtS": [
+     161.3,
+     171.3,
+     154.6,
+     161.2,
+     151.3,
+     147.6,
+     134,
+     162.2
+    ],
+    "washDone": 7,
+    "slips": {
+     "optimus-01": {
+      "stances": 2447,
+      "slips": 0,
+      "maxSlipMm": 19.5,
+      "minMu": 0.71
+     },
+     "g1-01": {
+      "stances": 229,
+      "slips": 0,
+      "maxSlipMm": 1.5,
+      "minMu": 0.78
+     },
+     "quad-arm-01": {
+      "stances": 12508,
+      "slips": 32,
+      "maxSlipMm": 106.3,
+      "minMu": 0.78
+     }
+    },
+    "qpFailures": 0,
+    "missing": [],
+    "rerun": []
+   },
+   "0.28": {
+    "segments": 8,
+    "optimusFallsAtSink": 6,
+    "optimusFallsElsewhere": 0,
+    "otherFalls": 0,
+    "produceDelivered": 2,
+    "produceAtS": [
+     165.2,
+     150.2
+    ],
+    "washDone": 0,
+    "slips": {
+     "optimus-01": {
+      "stances": 2056,
+      "slips": 270,
+      "maxSlipMm": 924.9,
+      "minMu": 0.28
+     },
+     "g1-01": {
+      "stances": 136,
+      "slips": 0,
+      "maxSlipMm": 6.6,
+      "minMu": 0.78
+     },
+     "quad-arm-01": {
+      "stances": 7769,
+      "slips": 20,
+      "maxSlipMm": 106.3,
+      "minMu": 0.78
+     }
+    },
+    "qpFailures": 77,
+    "missing": [],
+    "rerun": [
+     1,
+     2,
+     3,
+     4,
+     6
+    ],
+    "censored": [
+     {
+      "seed": 1,
+      "atS": 262.7
+     },
+     {
+      "seed": 2,
+      "atS": 266.4
+     },
+     {
+      "seed": 3,
+      "atS": 233.7
+     }
+    ]
+   },
+   "0.14": {
+    "segments": 8,
+    "optimusFallsAtSink": 8,
+    "optimusFallsElsewhere": 0,
+    "otherFalls": 0,
+    "produceDelivered": 0,
+    "produceAtS": [],
+    "washDone": 0,
+    "slips": {
+     "optimus-01": {
+      "stances": 3900,
+      "slips": 811,
+      "maxSlipMm": 1815.5,
+      "minMu": 0.14
+     },
+     "g1-01": {
+      "stances": 255,
+      "slips": 0,
+      "maxSlipMm": 6.1,
+      "minMu": 0.78
+     },
+     "quad-arm-01": {
+      "stances": 12497,
+      "slips": 33,
+      "maxSlipMm": 106.3,
+      "minMu": 0.78
+     }
+    },
+    "qpFailures": 546,
+    "missing": [],
+    "rerun": [
+     2,
+     5,
+     8
+    ]
+   }
+  },
+  "segments": [
+   {
+    "name": "meal-mu0.78-s1",
+    "digest": "7f60c63067a45329",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "beans",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 6302,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.78-s2",
+    "digest": "e47f6593cee745e0",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "beans",
+     "wash",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 2817,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.78-s3",
+    "digest": "887dc660eac33497",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "beans"
+    ],
+    "stall": null,
+    "wallS": 4348,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.78-s4",
+    "digest": "332b2f1349f7cd8c",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 4348,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": true
+   },
+   {
+    "name": "meal-mu0.78-s5",
+    "digest": "981511b7a34c9169",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 256.8,
+      "job": "board",
+      "xy": [
+       3.0286453020171797,
+       18.110763200993382
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "beans",
+     "wash",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 2438,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.78-s6",
+    "digest": "4378325df63a6e44",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 1273,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.78-s7",
+    "digest": "2615d35f538c298d",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "wash",
+     "beans"
+    ],
+    "stall": null,
+    "wallS": 1295,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.78-s8",
+    "digest": "20af016b04c55900",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "dry",
+     "beans",
+     "wash"
+    ],
+    "stall": null,
+    "wallS": 905,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.71-s1",
+    "digest": "bec7c4ea5d1ad4bc",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "beans",
+     "wash",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 637,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.71-s2",
+    "digest": "7e1ac3ba07478b3a",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "beans",
+     "wash",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 594,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.71-s3",
+    "digest": "42916e85a7a96d24",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "wash",
+     "dry",
+     "beans"
+    ],
+    "stall": null,
+    "wallS": 572,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.71-s4",
+    "digest": "be7e1d5cf2627540",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "beans",
+     "wash",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 545,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.71-s5",
+    "digest": "ce2ecc372a2934be",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "beans",
+     "wash",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 645,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.71-s6",
+    "digest": "53eb3aa11aee06a8",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 1033,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.71-s7",
+    "digest": "dcf3e72a0b3443c3",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "wash",
+     "beans"
+    ],
+    "stall": null,
+    "wallS": 2419,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.71-s8",
+    "digest": "3e392abd38e9a5d5",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "beans",
+     "dry",
+     "wash"
+    ],
+    "stall": null,
+    "wallS": 1229,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.28-s1",
+    "digest": null,
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 153.3,
+      "job": "produce",
+      "xy": [
+       2.163000278190396,
+       17.811657573008507
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 10809,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": true,
+    "censoredAtS": 262.7
+   },
+   {
+    "name": "meal-mu0.28-s2",
+    "digest": null,
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 162.8,
+      "job": "produce",
+      "xy": [
+       2.436515842805634,
+       18.761911877402788
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 10830,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": true,
+    "censoredAtS": 266.4
+   },
+   {
+    "name": "meal-mu0.28-s3",
+    "digest": null,
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 171.6,
+      "job": "wash",
+      "xy": [
+       2.5202029886343293,
+       17.938537344291642
+      ]
+     },
+     {
+      "robot": "optimus-01",
+      "t": 219.2,
+      "job": "wash",
+      "xy": [
+       0.7849493270733346,
+       18.542816658930434
+      ]
+     },
+     {
+      "robot": "optimus-01",
+      "t": 219.9,
+      "job": "wash",
+      "xy": [
+       1.1407301151830282,
+       17.727751380592995
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce",
+     "beans"
+    ],
+    "stall": null,
+    "wallS": 10814,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": true,
+    "censoredAtS": 233.7
+   },
+   {
+    "name": "meal-mu0.28-s4",
+    "digest": "064a41e9d598d2ea",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "dry",
+     "beans"
+    ],
+    "stall": null,
+    "wallS": 8658,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": true
+   },
+   {
+    "name": "meal-mu0.28-s5",
+    "digest": "9c726552e1446ce0",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 157.3,
+      "job": "wash",
+      "xy": [
+       2.377562685400172,
+       18.20995756351766
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "produce"
+    ],
+    "stall": null,
+    "wallS": 2032,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.28-s6",
+    "digest": "b8c3776230900de2",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 142.9,
+      "job": "produce",
+      "xy": [
+       2.1939067344331966,
+       18.06488630081143
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 4450,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": true
+   },
+   {
+    "name": "meal-mu0.28-s7",
+    "digest": "ba9e77544cfe93ca",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 129.2,
+      "job": "produce",
+      "xy": [
+       2.6325573177699373,
+       18.128288340829613
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 1290,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.28-s8",
+    "digest": "5b96b0a2c333a7d1",
+    "falls": [],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "beans",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 450,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.14-s1",
+    "digest": "8464ded626ba8550",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 149.3,
+      "job": "produce",
+      "xy": [
+       2.13142160313274,
+       17.645446790178394
+      ]
+     },
+     {
+      "robot": "optimus-01",
+      "t": 267.8,
+      "job": "produce",
+      "xy": [
+       1.9529035014737992,
+       17.860317067735842
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "beans",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 1227,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.14-s2",
+    "digest": "82406943567af577",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 158.1,
+      "job": "produce",
+      "xy": [
+       2.191338495047748,
+       17.42302703416179
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "beans",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 1026,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": true
+   },
+   {
+    "name": "meal-mu0.14-s3",
+    "digest": "a3a7721ffbb957b8",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 141.7,
+      "job": "produce",
+      "xy": [
+       2.492713469542726,
+       17.458637916133206
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "dry",
+     "beans"
+    ],
+    "stall": null,
+    "wallS": 1029,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.14-s4",
+    "digest": "4978dee87f04af0c",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 146.1,
+      "job": "produce",
+      "xy": [
+       2.4461980788763413,
+       17.33626769059383
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "beans",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 1313,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.14-s5",
+    "digest": "0ea4071b243e6b6c",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 131.2,
+      "job": "produce",
+      "xy": [
+       2.6416198659716326,
+       17.56831843305243
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "dry",
+     "beans"
+    ],
+    "stall": null,
+    "wallS": 988,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": true
+   },
+   {
+    "name": "meal-mu0.14-s6",
+    "digest": "bf2d86c7d62f6093",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 133,
+      "job": "produce",
+      "xy": [
+       2.483523371000218,
+       17.723583584402892
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 3544,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.14-s7",
+    "digest": "7788fe06f5a28881",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 118.2,
+      "job": "produce",
+      "xy": [
+       2.486491432480548,
+       17.81896515056785
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "beans",
+     "dry"
+    ],
+    "stall": null,
+    "wallS": 1444,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": false
+   },
+   {
+    "name": "meal-mu0.14-s8",
+    "digest": "beb61b5d97bef6f4",
+    "falls": [
+     {
+      "robot": "optimus-01",
+      "t": 150.9,
+      "job": "produce",
+      "xy": [
+       2.28611718908187,
+       17.370111622918216
+      ]
+     }
+    ],
+    "jobs": [
+     "board-setup",
+     "water",
+     "base",
+     "beans"
+    ],
+    "stall": null,
+    "wallS": 581,
+    "commit": "0930809a5a120f6b52fdc2278f697bbb92dab61e",
+    "rerun": true
+   }
+  ],
+  "bySeed": {
+   "1": {
+    "0.78": "--",
+    "0.71": "DW",
+    "0.28": "??F(c263)",
+    "0.14": "--F"
+   },
+   "2": {
+    "0.78": "DW",
+    "0.71": "DW",
+    "0.28": "??F(c266)",
+    "0.14": "--F"
+   },
+   "3": {
+    "0.78": "D-",
+    "0.71": "DW",
+    "0.28": "D?F(c234)",
+    "0.14": "--F"
+   },
+   "4": {
+    "0.78": "--",
+    "0.71": "DW",
+    "0.28": "--",
+    "0.14": "--F"
+   },
+   "5": {
+    "0.78": "DWF",
+    "0.71": "DW",
+    "0.28": "D-F",
+    "0.14": "--F"
+   },
+   "6": {
+    "0.78": "D-",
+    "0.71": "D-",
+    "0.28": "--F",
+    "0.14": "--F"
+   },
+   "7": {
+    "0.78": "DW",
+    "0.71": "DW",
+    "0.28": "--F",
+    "0.14": "--F"
+   },
+   "8": {
+    "0.78": "DW",
+    "0.71": "DW",
+    "0.28": "--",
+    "0.14": "--F"
+   }
+  },
+  "paired": {
+   "0.71": {
+    "pairs": 8,
+    "changed": [
+     1,
+     3,
+     4,
+     5
+    ]
+   },
+   "0.28": {
+    "pairs": 8,
+    "changed": [
+     1,
+     2,
+     3,
+     5,
+     6,
+     7,
+     8
+    ]
+   },
+   "0.14": {
+    "pairs": 8,
+    "changed": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8
+    ]
+   }
+  }
+ }
+}

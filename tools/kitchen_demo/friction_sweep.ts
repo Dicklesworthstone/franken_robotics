@@ -5,7 +5,7 @@
  *   bun tools/kitchen_demo/friction_sweep.ts crossings --out DIR [--parallel 4] [--cores 1] [--episodes N] [--package DIR]
  *   bun tools/kitchen_demo/friction_sweep.ts cell --robot g1 --zone sink --mu 0.14 --episodes 100 [--package DIR]
  *   bun tools/kitchen_demo/friction_sweep.ts meal-jobs --out DIR/jobs.json     (then shift_batch.ts --jobs ... --out DIR)
- *   bun tools/kitchen_demo/friction_sweep.ts analyze --crossings DIR --meal DIR --out results.json
+ *   bun tools/kitchen_demo/friction_sweep.ts analyze --crossings DIR [--meal DIR [--meal-rerun DIR]] --out results.json
  *
  * Two parts, both predicted in friction_sweep_predictions.json before any of it ran; every run logs that file's SHA-256
  * first and carries it in its receipt:
@@ -228,6 +228,143 @@ export function killFilm(episodes: readonly Episode[]) {
     changedBounds: all.changedBounds, threshold: KILL_SHARE, wetZonesJoinTheShift: all.changed >= KILL_SHARE * all.episodes };
 }
 
+/** How the meal segments are judged against the frozen meal predictions. Fixed at 2026-12-13T04:10Z, when only dry
+ * segments had finished, and carried into every result. */
+export const MEAL_DEFINITIONS = [
+  "Optimus falls at the sink: a world fall of optimus-01 whose last trail sample before the fall lies within the sink zone's",
+  "bounds grown by 0.9 m (the zone's outer 0.35 plus its width 0.55). Falls elsewhere, and other robots' falls, are counted apart.",
+  "Produce delivered: the meal job `produce` is among the segment's completed jobs.",
+  "A segment the batch lost to an infrastructure kill (no exit-zero receipt) is taken from the rerun directory and marked as rerun.",
+  "A rerun stopped at its wall limit (exit 124) is censored at its last interval line: the falls it recorded and the jobs done by",
+  "then stand, and a job not done by then is unknown, not failed.",
+].join(" ");
+export const MEAL_SEEDS = 8;
+/** The sink zone's bounds are grown by this much to judge a fall at the sink [m]. As fixed: it reaches 0.55 m past the
+ * zone's edge ramp, which leaves the dry floor's friction 0.35 m outside the bounds. */
+export const MEAL_SINK_MARGIN_M = 0.9;
+const SINK_BOUNDS = SHIFT_FLOOR_ZONES.find((z) => z.id === "sink")!.bounds;
+
+/** A fall as a meal segment's record writes it; where the robot was is the last sample of its trail before the fall. */
+export interface MealFall { robot: string; t: number; job: string; before?: readonly { xy: readonly [number, number] }[] }
+interface MealSlip { stances: number; slips: number; maxSlipM: number; minMu?: number | null }
+interface MealWorld { falls: readonly MealFall[]; qpFailures: { total: number }; floor: { slip?: Record<string, MealSlip> } | null }
+/** A line of a meal segment's record: an interval has `t` and `jobs`, a fall `fall`, the summary `world` and `elapsed`. */
+export interface MealLine {
+  t?: number;
+  jobs?: string[];
+  newlyCompleted?: { id: string; atS: number }[];
+  fall?: MealFall;
+  world?: MealWorld;
+  elapsed?: number;
+  stall?: unknown;
+  digest?: string;
+}
+/** A segment's receipt from `shift_batch.ts`. */
+export interface MealMeta { exit: number | null; wallS: number; commit: string }
+export interface MealRecord { meta: MealMeta; lines: readonly MealLine[] }
+export interface MealSummary { jobs: string[]; stall: unknown; digest: string | null; world: MealWorld; censoredAtS?: number }
+
+export const nearSink = ([x, y]: readonly [number, number]) => x >= SINK_BOUNDS[0] - MEAL_SINK_MARGIN_M && x <= SINK_BOUNDS[2] + MEAL_SINK_MARGIN_M &&
+  y >= SINK_BOUNDS[1] - MEAL_SINK_MARGIN_M && y <= SINK_BOUNDS[3] + MEAL_SINK_MARGIN_M;
+
+/** A segment's summary: its last summary line if it exited 0; if it was stopped at its wall limit, what its record shows
+ * by its last interval (censored); otherwise nothing. */
+export function mealSummary({ meta, lines }: MealRecord): MealSummary | null {
+  const summary = [...lines].reverse().find((l) => l.world !== undefined && l.elapsed !== undefined);
+  if (summary && meta.exit === 0) return { jobs: summary.jobs ?? [], stall: summary.stall ?? null, digest: summary.digest ?? null, world: summary.world! };
+  const last = [...lines].reverse().find((l) => l.t !== undefined && l.jobs !== undefined);
+  if (meta.exit === 124 && last) {
+    return { censoredAtS: round(last.t!, 1), jobs: last.jobs!, stall: null, digest: null,
+      world: { falls: lines.flatMap((l) => (l.fall ? [l.fall] : [])), qpFailures: { total: 0 }, floor: null } };
+  }
+  return null;
+}
+
+export interface MealRow {
+  segments: number;
+  optimusFallsAtSink: number;
+  optimusFallsElsewhere: number;
+  otherFalls: number;
+  produceDelivered: number;
+  produceAtS: number[];
+  washDone: number;
+  slips: Record<string, { stances: number; slips: number; maxSlipMm: number; minMu: number | null }>;
+  qpFailures: number;
+  missing: number[];
+  rerun: number[];
+  censored?: { seed: number; atS: number }[];
+}
+
+/**
+ * The meal segments at every friction, seed by seed (each seed the same draws at every friction). `batch` reads a
+ * segment's record from the batch, `rerun` from the rerun of the segments it lost. An outcome is D (produce delivered),
+ * W (wash done), F (Optimus fell at the sink), f (Optimus fell elsewhere), o (another robot fell), S (stall report); in a
+ * censored segment a job not done is "?", and "(cN)" says when it was cut off [s].
+ */
+export function judgeMeal(batch: (name: string) => MealRecord | null, rerun: ((name: string) => MealRecord | null) | null, seeds = MEAL_SEEDS) {
+  const rows: Record<string, MealRow> = {}, segments = [], outcome = new Map<string, string>();
+  for (const mu of FRICTIONS) {
+    const r: MealRow = rows[String(mu)] = { segments: 0, optimusFallsAtSink: 0, optimusFallsElsewhere: 0, otherFalls: 0, produceDelivered: 0,
+      produceAtS: [], washDone: 0, slips: {}, qpFailures: 0, missing: [], rerun: [] };
+    for (let seed = 1; seed <= seeds; seed++) {
+      const name = `meal-mu${mu}-s${seed}`;
+      let record = batch(name), summary = record && mealSummary(record);
+      if (!summary && rerun) {
+        record = rerun(name);
+        summary = record && mealSummary(record);
+        if (summary) r.rerun.push(seed);
+      }
+      if (!record || !summary) {
+        r.missing.push(seed);
+        continue;
+      }
+      r.segments++;
+      const w = summary.world, falls = [];
+      let atSink = 0, elsewhere = 0, other = 0;
+      for (const f of w.falls) {
+        const xy = f.before?.length ? f.before.at(-1)!.xy : null;
+        falls.push({ robot: f.robot, t: round(f.t, 1), job: f.job, xy });
+        if (f.robot !== "optimus-01") other++;
+        else if (xy && nearSink(xy)) atSink++;
+        else elsewhere++;
+      }
+      r.optimusFallsAtSink += atSink > 0 ? 1 : 0;
+      r.optimusFallsElsewhere += elsewhere > 0 ? 1 : 0;
+      r.otherFalls += other > 0 ? 1 : 0;
+      const jobs = summary.jobs, produce = jobs.includes("produce"), wash = jobs.includes("wash");
+      if (produce) {
+        r.produceDelivered++;
+        const at = record.lines.flatMap((l) => (l.newlyCompleted ?? []).filter((j) => j.id === "produce").map((j) => j.atS));
+        if (at.length) r.produceAtS.push(round(at[0]!, 1));
+      }
+      r.washDone += wash ? 1 : 0;
+      r.qpFailures += w.qpFailures.total;
+      for (const [robot, s] of Object.entries(w.floor?.slip ?? {})) {
+        const t = (r.slips[robot] ??= { stances: 0, slips: 0, maxSlipMm: 0, minMu: null });
+        t.stances += s.stances;
+        t.slips += s.slips;
+        t.maxSlipMm = round(Math.max(t.maxSlipMm, 1e3 * s.maxSlipM), 1);
+        if (s.minMu !== undefined && s.minMu !== null) t.minMu = t.minMu === null ? s.minMu : Math.min(t.minMu, s.minMu);
+      }
+      const cut = summary.censoredAtS;
+      segments.push({ name, digest: summary.digest, falls, jobs, stall: summary.stall, wallS: Math.round(record.meta.wallS), commit: record.meta.commit,
+        rerun: r.rerun.includes(seed), ...(cut === undefined ? {} : { censoredAtS: cut }) });
+      if (cut !== undefined) (r.censored ??= []).push({ seed, atS: cut });
+      const notDone = cut === undefined ? "-" : "?";
+      outcome.set(`${seed}/${mu}`, (produce ? "D" : notDone) + (wash ? "W" : notDone) + (atSink ? "F" : "") + (elsewhere ? "f" : "") + (other ? "o" : "") +
+        (summary.stall ? "S" : "") + (cut === undefined ? "" : `(c${cut.toFixed(0)})`));
+    }
+  }
+  const bySeed = Object.fromEntries(Array.from({ length: seeds }, (_, i) => [String(i + 1),
+    Object.fromEntries(FRICTIONS.map((mu) => [String(mu), outcome.get(`${i + 1}/${mu}`) ?? null]))]));
+  // Seed by seed against the dry floor: which seeds' outcomes change.
+  const paired = Object.fromEntries(FRICTIONS.filter((mu) => mu !== DRY).map((mu) => {
+    const both = Array.from({ length: seeds }, (_, i) => i + 1).filter((s) => outcome.has(`${s}/${DRY}`) && outcome.has(`${s}/${mu}`));
+    return [String(mu), { pairs: both.length, changed: both.filter((s) => outcome.get(`${s}/${DRY}`) !== outcome.get(`${s}/${mu}`)) }];
+  }));
+  return { definitions: MEAL_DEFINITIONS, rows, segments, bySeed, paired };
+}
+
 async function loadBindings(dir: string): Promise<KitchenWorldBindings> {
   const b = await import(join(dir, "frob_kitchen_world.js"));
   b.initSync({ module: new WebAssembly.Module(readFileSync(join(dir, "frob_kitchen_world_bg.wasm"))) });
@@ -242,7 +379,8 @@ async function main() {
       out: { type: "string" }, parallel: { type: "string", default: "4" }, cores: { type: "string", default: "1" }, episodes: { type: "string", default: "100" },
       robot: { type: "string" }, zone: { type: "string" }, mu: { type: "string" }, "first-seed": { type: "string", default: "1" },
       package: { type: "string", default: join(repo, "web/static/kitchen/world") }, "wall-s": { type: "string", default: "3600" },
-      crossings: { type: "string" }, meal: { type: "string" }, seeds: { type: "string", default: "8" }, seconds: { type: "string", default: "300" },
+      crossings: { type: "string" }, meal: { type: "string" }, "meal-rerun": { type: "string" }, seeds: { type: "string", default: "8" },
+      seconds: { type: "string", default: "300" },
     },
   });
   const frozen = frozenPredictions(), pkg = resolve(values.package!);
@@ -320,8 +458,16 @@ async function main() {
     const dry = episodes.filter((e) => e.mu === DRY);
     const table = ROBOTS.flatMap((robot) => [...ZONES, "both" as const].flatMap((zone) => FRICTIONS.map((mu) => ({
       robot, zone, mu, ...summarizeCell(episodes.filter((e) => e.robot === robot && e.mu === mu && (zone === "both" || e.zone === zone)), dry) }))));
+    const readMeal = (dir: string) => (name: string): MealRecord | null => {
+      const meta = join(dir, name + ".meta.json");
+      if (!existsSync(meta)) return null;
+      const lines = readFileSync(join(dir, name + ".jsonl"), "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as MealLine);
+      return { meta: JSON.parse(readFileSync(meta, "utf8")) as MealMeta, lines };
+    };
+    const meal = values.meal ? { predicted: frozen.predictions.predicted_meal,
+      ...judgeMeal(readMeal(values.meal), values["meal-rerun"] ? readMeal(values["meal-rerun"]) : null, Number(values.seeds)) } : null;
     const result = { predictionsSha256: frozen.sha256, module: [...modules][0], repeatsEqual: repeats.every((r) => r.same), repeats: repeats.filter((r) => !r.same),
-      killFilm: killFilm(episodes), table };
+      killFilm: killFilm(episodes), table, ...(meal ? { meal } : {}) };
     writeFileSync(values.out, JSON.stringify(result, null, 1) + "\n");
     console.log(`| robot | zone | mu | fell | finished | slips/ep | mean stance slip mm | max slip mm | peak use | QP failures | outcomes changed | median delay s |`);
     console.log("|---|---|---|---|---|---|---|---|---|---|---|---|");
@@ -330,6 +476,17 @@ async function main() {
         `${t.peakUse} | ${t.qpFailures} | ${(100 * t.changedShare).toFixed(1)} % | ${t.medianDelayS ?? "-"} |`);
     }
     console.log(JSON.stringify({ repeatsEqual: result.repeatsEqual, killFilm: result.killFilm }));
+    if (meal) {
+      const p = meal.predicted;
+      console.log("\n| friction | segments | Optimus falls at the sink (predicted) | Optimus falls elsewhere | other robots fell | produce delivered (predicted) | wash done | QP failures |");
+      console.log("|---|---|---|---|---|---|---|---|");
+      for (const mu of FRICTIONS) {
+        const r = meal.rows[String(mu)]!;
+        console.log(`| ${mu} | ${r.segments}/${values.seeds} | ${r.optimusFallsAtSink} (${p.optimus_falls_at_the_sink[String(mu)]}) | ${r.optimusFallsElsewhere} | ` +
+          `${r.otherFalls} | ${r.produceDelivered} (${p.produce_delivered[String(mu)]}) | ${r.washDone} | ${r.qpFailures} |`);
+      }
+      console.log(JSON.stringify({ bySeed: meal.bySeed, paired: meal.paired }));
+    }
     return;
   }
   throw new Error("friction_sweep.ts crossings | cell | meal-jobs | analyze (see the top of the file)");

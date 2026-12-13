@@ -19,12 +19,22 @@ type KitchenWindow = typeof globalThis & {
 
 export async function checkPhoneKitchen(phone: Page, delay?: "scene" | "cold") {
   const heavy: string[] = [];
+  const three = ["/kitchen/vendor/three/build/three.module.js", "/kitchen/vendor/three/build/three.core.js"];
+  const rendererRequests: string[] = [];
   phone.on("request", request => {
     const path = new URL(request.url()).pathname;
+    if (three.includes(path)) rendererRequests.push(path);
     if (/^\/kitchen\/(badas\/|f3d\/|equipment\.mjs|staff\/p\d+\.glb)/.test(path)) heavy.push(path);
   });
   const fits = () => phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   if (delay) {
+    // A fresh phone should discover both renderer modules from the HTML,
+    // even while the app bundle is still in flight.
+    const app = Promise.withResolvers<void>();
+    await phone.route("**/kitchen/app-*.js", async route => {
+      await app.promise;
+      await route.continue();
+    });
     // Hold one real download until the independent ones have started.
     // A serial dependency would leave a cold phone waiting on this request.
     const [slow, ...independent] = delay === "scene"
@@ -37,10 +47,12 @@ export async function checkPhoneKitchen(phone: Page, delay?: "scene" | "cold") {
     });
     try {
       await Promise.all([
+        Promise.all(three.map(path => phone.waitForRequest("**" + path))).finally(app.resolve),
         ...[slow, ...independent].map(path => phone.waitForRequest(path)),
         phone.goto("/kitchen/", {waitUntil: "domcontentloaded"}),
       ]);
     } finally {
+      app.resolve();
       release.resolve();
     }
   } else await phone.goto("/kitchen/");
@@ -69,6 +81,7 @@ export async function checkPhoneKitchen(phone: Page, delay?: "scene" | "cold") {
     return s.tick > tick && s.fpvFrames > frames;
   }, {tick: stats.tick, frames: stats.fpvFrames});
   assert.deepEqual(heavy, []);
+  if (delay) assert.deepEqual(rendererRequests.sort(), three.sort(), "Renderer modules should each load once");
 }
 
 async function movingPatrol(phone: Page) {

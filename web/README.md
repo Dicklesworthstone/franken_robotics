@@ -19,7 +19,9 @@ bun run dev
 
 ## Run the kitchen with BADAS
 
-Open the kitchen with a WebGPU-capable browser. The rendering, physics, and trained BADAS checkpoint run on the visitor’s device. The model downloads 4.11 GB of FP32 weights on the first visit. Each robot has an independent camera history inside the tab. [Open the kitchen](https://frankenrobotics.com/kitchen/).
+[Open the 3D kitchen](https://frankenrobotics.com/kitchen/). On phones the kitchen uses WebGL 2 and starts the simulation and robot cameras with BADAS paused. If the scene won’t load, [open the live 2D patrol](https://frankenrobotics.com/kitchen/patrol/). It runs without WebGL or WebAssembly.
+
+BADAS predictions require WebGPU. Loading the model for the first time downloads 4.11 GB of FP32 weights. On a phone, choose **Load BADAS 3.0** to start that download. Rendering, physics and predictions run on the visitor’s device. Each robot has an independent camera history inside the tab.
 
 To serve the same assets locally, install the site dependencies and run the launcher from the repository root.
 

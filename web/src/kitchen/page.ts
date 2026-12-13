@@ -99,6 +99,8 @@ export function kitchenPage(o: { appScript: string; asset: (name: string) => str
     }
   </script>
   <link rel="modulepreload" href="${escape(o.appScript)}">
+  <link rel="modulepreload" href="/kitchen/vendor/three/build/three.module.js">
+  <link rel="modulepreload" href="/kitchen/vendor/three/build/three.core.js">
   <script>
     (function () {
       var pendingError = '';

@@ -89,6 +89,7 @@ const { values } = parseArgs({
     severity: { type: "boolean", default: false },
     // Who gives way when a cook and a robot meet: both, by the aisle rules, or always the robot.
     "cook-policy": { type: "string", default: "yield" },
+    "prep-preset": { type: "string" },
   },
 });
 const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interval = Number(values.interval);
@@ -127,6 +128,12 @@ assert(stallS > 0, "--stall-s must be positive");
 assert(!values["stop-at-fall"] || values.physics === "world", "--stop-at-fall needs world physics");
 const recording = values.physics === "world" || values.record || values["stall-s"] !== undefined;
 assert(isMealCrew(values.mode));
+const prepPreset = values["prep-preset"];
+if (prepPreset !== undefined) {
+  assert(prepPreset === "p05" || prepPreset === "p50" || prepPreset === "p95", "--prep-preset is p05, p50 or p95");
+  assert(mealCrews[values.mode].cooks > 0 && !(hasPrepHandoff(values.mode) && values.opening === "pass"),
+    "--prep-preset needs a prep cook on shift");
+}
 const mixed = mealCrews[values.mode].fleet !== "none";
 const stockRobots = mixed && mealCrews[values.mode].fleet !== "valves" && mealCrews[values.mode].fleet !== "mobile";
 const optimusOnShift = mealCrews[values.mode].fleet === "all" || mealCrews[values.mode].fleet === "pair";
@@ -204,7 +211,7 @@ const props = await MealProps.load(
 );
 const rigs = parseStaffManifest(await read("staff/staff_rig_manifest.json").json());
 const cell = new MealWorkcell(
-  { scene, controller, cadFleet, contacts, manifest, ...(values["cook-policy"] === "keep-path" && { cooksKeepPath: true }) },
+  { scene, controller, cadFleet, contacts, manifest, prepPreset, ...(values["cook-policy"] === "keep-path" && { cooksKeepPath: true }) },
   stations,
   rigs,
   lab,
@@ -523,7 +530,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
   cell.beforeStep(dt, packet);
   if (checkBoard && !sinkSource && batch.completed.has("wash") && batch.lots.produce.holder) {
     const worker = batch.lots.produce.holder;
-    if (!optimusOnShift) assert(cell.snapshot()?.people.some(p => p.id === worker && p.preset === "p50"));
+    if (!optimusOnShift) assert(cell.snapshot()?.people.some(p => p.id === worker && p.preset === (prepPreset ?? "p50")));
     else assert(packet.robots.some(r => r.id === worker && r.archetype_id === "optimus"));
     assert(contacts.world.restingSupport("produce", null, "fx_" + stations.sink.fixture.replaceAll("-", "_"), .002, .88));
     boardTrip.worker = worker;

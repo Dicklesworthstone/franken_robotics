@@ -21,6 +21,25 @@ function runner(...args: string[]) {
 /** The runner's output without the contact solver's wall-clock `ms`, the one value it prints that no run repeats. */
 const exact = (stdout: string) => stdout.replace(/,"ms":[0-9.e+-]+/g, "");
 
+test("cold shifts use the requested prep rig in the workcell and balance audit", () => {
+  const args = ["--mode", "one-cook", "--opening", "storage", "--menu", "minestrone", "--seconds", "0.1"];
+  for (const preset of [undefined, "p05", "p50", "p95"]) {
+    const run = runner(...args, ...(preset ? ["--prep-preset", preset] : []));
+    expect(run.status, run.stderr).toBe(0);
+    const first = JSON.parse(run.lines[0]!);
+    expect(first.people).toMatchObject([{ id: "chef-prep", preset: preset ?? "p50" }]);
+    expect(run.final.staffBalance["chef-prep"]).toMatchObject({ preset: preset ?? "p50", samples: 3 });
+  }
+  const invalid = runner(...args, "--prep-preset", "p99");
+  expect(invalid.status).not.toBe(0);
+  expect(invalid.stderr).toContain("--prep-preset is p05, p50 or p95");
+  expect(invalid.lines).toHaveLength(0);
+  const lineOnly = runner("--mode", "prep-relief", "--opening", "pass", "--prep-preset", "p05", "--seconds", "0.1");
+  expect(lineOnly.status).not.toBe(0);
+  expect(lineOnly.stderr).toContain("--prep-preset needs a prep cook on shift");
+  expect(lineOnly.lines).toHaveLength(0);
+}, 120_000);
+
 test("a camera-clock shift emits whole JSON lines through a shared stdout and stderr pipe", () => {
   // A real shell pipe matters here. The two independent streams from spawnSync do not exercise 2>&1.
   const run = spawnSync("bash", ["-o", "pipefail", "-c", '"$@" 2>&1 | cat', "shift", process.execPath,

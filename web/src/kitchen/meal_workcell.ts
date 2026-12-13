@@ -87,6 +87,8 @@ interface WorkcellOptions {
   clockHeld?: () => boolean;
   /** Cooks keep their path past robots (`MealTrafficOptions.cooksKeepPath`). */
   cooksKeepPath?: boolean;
+  /** Body size for the prep cook. The line cook keeps the P95 rig. */
+  prepPreset?: StaffFrame["preset"];
   /** True to load detailed textured MakeHuman staff skins; false uses the lightweight manifest chef GLBs. */
   detailedStaff?: boolean;
   onRosterChange?: (crew: MealCrew) => void;
@@ -148,10 +150,12 @@ const gestures: Record<string, StaffGesture> = {
 };
 // In the bean tray's local frame, this line clears the outboard weld through the opening in the glove.
 const beanHandleOut = new Vector3(.40,.21,.89);
-const chefs = [
-  { id: "chef-prep", preset: "p50", x: 3.88, y: 13.05, yaw: 0 },
-  { id: "chef-line", preset: "p95", x: 13.82, y: 9.78, yaw: 0 },
-] as const;
+function chefRoster(prepPreset: StaffFrame["preset"] = "p50") {
+  return [
+    { id: "chef-prep", preset: prepPreset, x: 3.88, y: 13.05, yaw: 0 },
+    { id: "chef-line", preset: "p95", x: 13.82, y: 9.78, yaw: 0 },
+  ] as const;
+}
 /** The upper 18 mm bar leaves the knuckles clear of the drainboard during placement and retrieval. */
 function takesRaisedCaddyBail(archetype: string | undefined, a: MealAssignment | undefined) {
   return archetype === "optimus" && (a?.id === "lemon-wash" || a?.id === "lemon-dressing");
@@ -237,7 +241,7 @@ export async function createMealWorkcell(options: WorkcellOptions) {
     initKitchenWasm(),
   ]);
   if (!physics?.kitchen_door_exchange) throw new Error("FrankenSim appliance doorway solver is unavailable");
-  const presets = chefs.map((c) => c.preset);
+  const presets = chefRoster(options.prepPreset).map((c) => c.preset);
   const view = options.detailedStaff === false
     ? await KitchenStaffView.loadLight(rigs, presets)
     : await KitchenStaffView.load(rigs, presets);
@@ -436,6 +440,7 @@ export class MealWorkcell {
       );
     }
     const lineOnly = hasPrepHandoff(mode) && this.batch.startAt === "pass";
+    const chefs = chefRoster(this.options.prepPreset);
     for (const c of lineOnly ? chefs.slice(1) : chefs.slice(0, crew.cooks)) {
       this.waiting.set(c.id, [c.x, c.y]);
       this.crew.dispatch({

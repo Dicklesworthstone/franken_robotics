@@ -708,6 +708,22 @@ test.each([30, 32])("Optimus lifts the empty wrist off its own forearm during th
     expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
   }
   expect(hand.distanceTo(target)).toBeLessThan(.03);
+
+  // A fresh withdrawal in free space must still follow the unrestricted
+  // position solve. Holding the attitude here changed the arm posture at
+  // departure and tipped the walking robot in the seed 101 world run.
+  const raised = cadFleet.saveWorkGrip(id)!, orientation = new Quaternion();
+  expect(cadFleet.readToolFrame(id, hand, orientation)).toBe(true);
+  const free = hand.clone().add(new Vector3(0, .008, 0));
+  cadFleet.setWorkTarget(id, free, .055, 1 / hz, -.22, {precision: "approach"});
+  const expected = cadFleet.saveWorkGrip(id)!.angles[1]!;
+  expect(expected).not.toEqual(raised.angles[1]);
+  expect(cadFleet.restoreWorkGrip(id, raised)).toBe(true);
+  cell["releasing"].set(id, {job: "produce", station: "sink", object: "produce", stance: [x, y], yaw,
+    waistPitch: -.22, target: free, wristAtRelease: orientation});
+  cell["accept"](packet, packet);
+  expect(contacts.last!.agents.get(id)!.fraction).toBe(1);
+  expect(cadFleet.saveWorkGrip(id)!.angles[1]).toEqual(expected);
   cell.dispose();
 }, 30000);
 

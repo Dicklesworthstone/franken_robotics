@@ -323,6 +323,7 @@ export class MealWorkcell {
       clearFinger?: Vector3;
       leftTarget?: Vector3;
       wristAtRelease?: Quaternion;
+      liftingOffCuff?: boolean;
       waistPitch?: number;
     }
   >();
@@ -3529,14 +3530,19 @@ export class MealWorkcell {
           } else delta.addScaledVector(normal, Math.max(0, relief - delta.dot(normal)));
           delta.clampLength(0, .28 * this.stepSeconds);
         }
-        // Once the pads have opened, lift from the last accepted attitude. A
-        // position-only solve curls the wrist into the cuff, then back into
-        // the rim. Re-anchoring each tick lets the elbow share the lift and
-        // keeps the wrist free to yield to measured contact.
+        // Leave a free withdrawal unconstrained. Only a wrist pinned on its
+        // own cuff needs the elbow to share the lift. Keep re-anchoring to the
+        // accepted attitude through this release so the next free tick does
+        // not curl the wrist straight back into the cuff.
         const openAtSink = sinkRelease && cad.workContactReached(r.id, this.at, opening);
+        if (openAtSink && stopped && stopped.fraction < .05 && selfContacts?.some(({a, b}) =>
+          a.link?.includes(".wrist.") && b.link?.includes(".forearm.") ||
+          b.link?.includes(".wrist.") && a.link?.includes(".forearm."))) {
+          releasing.liftingOffCuff = true;
+        }
+        const attitude = openAtSink ? (releasing.liftingOffCuff ? this.toolAttitude : undefined) : releasing?.wristAtRelease;
         cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch,
-          releasing?.wristAtRelease ? { precision: pad ? "carry" : "approach",
-            attitude: openAtSink ? this.toolAttitude : releasing.wristAtRelease, selfContacts } :
+          releasing?.wristAtRelease ? { precision: pad ? "carry" : "approach", attitude, selfContacts } :
             leavingPaddle || r.archetype_id === "optimus" && releasing?.object === "produce" ? { precision: "approach" } : undefined);
         continue;
       }

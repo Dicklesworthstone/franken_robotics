@@ -137,6 +137,7 @@ esac
 e2e_step "controls" "Verify worked two-feature case, near-singular potency, zero-sensitivity, seed-reuse, and edited-protocol controls"
 e2e_assert_json "control_worked_case_ok" "/controls/known_answer_worked/ok" "true" --gate "KILL-TOLERANCE"
 e2e_assert_json "control_potency_failed_coverage" "/controls/potency_near_singular/failed_coverage" "true" --gate "KILL-TOLERANCE"
+e2e_assert_json "control_null_equal_arm_met_target" "/controls/null_equal_arm/met_target" "true" --gate "KILL-TOLERANCE"
 e2e_assert_json "control_zero_sensitivity_refused" "/controls/zero_sensitivity_refused" "true" --gate "KILL-TOLERANCE"
 e2e_assert_json "control_seed_reuse_refused" "/controls/seed_reuse_refused" "true" --gate "KILL-TOLERANCE"
 

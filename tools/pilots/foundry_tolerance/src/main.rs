@@ -108,6 +108,13 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(2);
     }
+    if !report.null_met_coverage {
+        eprintln!(
+            "foundry_tolerance_pilot: equal-tolerance null control did not meet coverage (coverage={:.6} vs threshold={:.6})",
+            report.coverage_equal.coverage, report.coverage_threshold
+        );
+        return ExitCode::from(2);
+    }
     if !report.zero_sensitivity_refused {
         eprintln!("foundry_tolerance_pilot: zero-sensitivity control was not refused");
         return ExitCode::from(2);

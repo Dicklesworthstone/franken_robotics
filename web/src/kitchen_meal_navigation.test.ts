@@ -442,7 +442,7 @@ for (const hz of [30, 32]) test(`the cook backs the empty hand clear of the fixe
   expect(Math.hypot(end.x-apron.at[0],end.y-apron.at[1])).toBeLessThan(.05);
 }, 45_000);
 
-test("a loaded hotel can clear the range stockpot only after its rim opens the measured contact", async () => {
+for (const height of ["recorded", "seated"]) test(`a loaded hotel can clear the range stockpot only after its rim opens the measured contact (${height})`, async () => {
   const directory = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
   thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", directory)).arrayBuffer()});
   const stations = mealStations(model.fixtures), batch = new KitchenMealService(stations, measureKitchenLab(thermal), "hybrid", "minestrone");
@@ -451,6 +451,13 @@ test("a loaded hotel can clear the range stockpot only after its rim opens the m
   props.update(batch);
   const hotel = visibleSolids(props.cargo.get("pasta-pan")!);
   const pot = props.physical(batch).find(prop => prop.id === "stockpot-pasta")!.mesh;
+  // The browser poses below predate the grate correction (9p7of).
+  // Replay them against both the original pot and today's seated steel.
+  expect(pot.position.y).toBeCloseTo(stations.pasta.work[2], 8);
+  if (height === "recorded") {
+    pot.position.y += .004;
+    pot.updateMatrixWorld(true);
+  }
   const world = new SpatialContactWorld({skin_m: .0015});
   world.registerAgent(vesselAgentDef("stockpot-pasta", [0, 0, 0], visibleSolids(pot)));
   world.detachVessel("stockpot-pasta", kitchenLocalPoseFromThreeMatrix(pot.matrixWorld));
@@ -468,7 +475,9 @@ test("a loaded hotel can clear the range stockpot only after its rim opens the m
     return world.resolve([{id: "hotel", root: motion, links: {body: motion}}]).agents.get("hotel")!;
   };
   expect(gap(from)).toBeCloseTo(.000420963, 7);
-  expect(gap(interpolatePose({from, to: up}, .1))).toBeCloseTo(-.000825950, 7);
+  const interference = gap(interpolatePose({from, to: up}, .1));
+  if (height === "recorded") expect(interference).toBeCloseTo(-.000825950, 7);
+  else expect(interference).toBeLessThan(-.0008);
   expect(gap(up)).toBeGreaterThan(.034);
   const blocked = sweep(up);
   expect(blocked.fraction).toBe(0);
@@ -867,6 +876,65 @@ for (const hz of [30, 32]) test(`the P95 cook plants a blocked shoe and finishes
     cell.dispose();
   }
 }, 45_000);
+
+for (const hz of [30, 32]) test(`the P95 cook keeps the ladle grip when Optimus blocks the way to the range at ${hz} Hz`, async () => {
+  await MeshoptDecoder.ready;
+  addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+  await initKitchenWasm();
+  const {cell, batch, props, fleet} = await storageWorkcell(), id = "chef-line", dt = 1 / hz;
+  // Open at the probe job. The approach and tool motion below use the workcell and its collision solver.
+  const worker: MealWorker = {id, role: "cook", position: [0, 0], atDock: () => true, handReady: a => a.id !== "probe"};
+  for (let s = 0; s < 16000 && batch.assignments.get(id)?.id !== "probe"; s++) batch.advance(1, [worker]);
+  expect(batch.assignments.get(id)?.id).toBe("probe");
+  cell.start("hybrid", "minestrone", batch);
+  fleet.addRobot("quad-arm");
+  fleet.removeRobot("optimus-01");
+  props.accept("base", planarPose(14.557403, 7.825395, 0, 0.914375));
+  props.accept("beans", planarPose(14.560291, 8.563998, 0, 0.914375));
+  props.accept("dry-pasta", planarPose(14.560326, 9.533988, 0, 0.914375));
+  props.update(batch);
+  const crew = cell["crew"], at = {x: 12.82820756, y: 9.52640262, yaw: 1.64782033};
+  for (const who of crew.ids()) crew.release(who);
+  crew.dispatch({staff_id: id, preset: "p95", seq: ++cell["commandSeq"], at, goal: at, activity: "walk"});
+  cell["people"] = crew.frames();
+  const input = {source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0} as const;
+  let packet = fleet.snapshot(), peer: string | undefined;
+  let heldTicks = 0, driftM = 0, closestM = Infinity;
+  let pause: Vector3 | undefined;
+  for (let i = 0; i < 55 * hz; i++) {
+    // Introduce the obstacle only once the ladle leaves its rack, at Optimus's
+    // recorded position in the four-robot shift. Let traffic decide who waits.
+    if (!peer && props.soupTransfer.snapshot().phase === "leave-rack") {
+      const position: [number, number, number] = [13.4244948334, 7.349816988, 0];
+      peer = fleet.addRobot("optimus", "optimus-01", {position, yaw: .74172254246});
+      expect(fleet.robots.find(r => r.id === peer)?.pose.t).toEqual(position);
+      packet = fleet.snapshot();
+    }
+    cell.beforeStep(dt, packet);
+    packet = fleet.step(dt, input);
+    cell.afterStep(packet);
+    if (!peer) continue;
+    const traffic = cell["traffic"]!.current(id);
+    if (traffic?.state === "hold" && traffic.waitFor === peer) {
+      const pinch = new Vector3(...cell["people"][0]!.sockets.pinch_grip_R);
+      pause ??= pinch;
+      driftM = Math.max(driftM, pinch.distanceTo(pause));
+      heldTicks++;
+    } else pause = undefined;
+    const contacts = cell["contacts"];
+    if (contacts.last?.agents.get(id)?.carried["deep-stockpot-ladle"]) {
+      const gaps = contacts.world.gapsBetween({agent: id, link: "forearm_R"}, {agent: "deep-stockpot-ladle"}, 1.5);
+      for (const gap of gaps) closestM = Math.min(closestM, gap.gap_m);
+    }
+    if (props.soupTransfer.snapshot().strokes > 0) break;
+  }
+  expect(heldTicks).toBeGreaterThan(5);
+  expect(driftM).toBeLessThan(.001);
+  expect(closestM).toBeLessThan(1.5);
+  expect(closestM).toBeGreaterThanOrEqual(-1e-6);
+  expect(props.soupTransfer.snapshot().strokes).toBeGreaterThan(0);
+  cell.dispose();
+}, 60_000);
 
 test("a traffic stop on the way to the griddle keeps both kettle grips and the measured load", async () => {
   const {cell, batch, props, fleet, cad} = await storageWorkcell();

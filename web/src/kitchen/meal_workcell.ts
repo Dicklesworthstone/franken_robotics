@@ -2544,7 +2544,10 @@ export class MealWorkcell {
         const heldKg = loaded ? hotel?.mass_kg ?? this.carriedMass(worker.id, b.lots[cargo].kg) : undefined;
         const oneHand = !pairedTool && cargo !== "soup-pan" &&
           (heldKg === undefined ? Boolean(tool?.held) : heldKg < HEAVY_DUAL_HAND_THRESHOLD_KG);
-        const shortHold = hotel && !decision.via.length &&
+        // A ladle has a measured centre but no load box. Keep its working
+        // pinch through a traffic pause just as on the walk to the range.
+        const keepGrip = hotel || (oneHand && tool?.held && "preserveGripDuringWalk" in tool && tool.preserveGripDuringWalk);
+        const shortHold = keepGrip && !decision.via.length &&
           Math.hypot(decision.stand[0] - worker.position[0], decision.stand[1] - worker.position[1]) < STAFF_FACING_WALK_MAX_M - .02;
         const facing = decision.facing ?? (shortHold ? cook?.root.yaw : undefined);
         this.crew.dispatch({
@@ -2555,7 +2558,7 @@ export class MealWorkcell {
           walk_facing_rad: facing,
           activity: loaded || tool?.held ? "carry" : "walk",
           carry_hand: oneHand ? "right" : "both",
-          keep_grip: Boolean(hotel && facing !== undefined),
+          keep_grip: Boolean(keepGrip && facing !== undefined),
           load: hotel ?? (cargo && heldKg !== undefined
             ? { id: cargo, mass_kg: heldKg, size_m: [0.30, 0.22, 0.10] }
             : undefined),

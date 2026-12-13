@@ -1388,9 +1388,11 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
     const socketChanged = sm.handSocket[side] !== socket || (modeChanged && task !== null);
     let current = side === 'L' ? sm.handL : sm.handR;
     if (!snap && current && socketChanged && sm.prevSockets) {
-      // A grasp that stays closed follows the moving cook when a traffic hold
-      // ends. Its last world position belongs to the previous body frame.
-      const heldSocket = d.load?.side_grip && side === 'R' && task && sm.handTask[side] && sm.handSocket[side] === socket;
+      // The last step into the work stance can change the gesture while both
+      // hands stay closed. The accepted sockets still belong to the previous root.
+      const heldPair = d.load && d.preserve_work_grip && d.carry_hand === 'both' && d.left_work_point;
+      const heldSocket = (heldPair || (d.load?.side_grip && side === 'R')) &&
+        task && sm.handTask[side] && sm.handSocket[side] === socket;
       current = worldToCookLocal(heldSocket ? previousRoot : root, sm.prevSockets[socket]);
       if (side === 'L') sm.handL = current;
       else sm.handR = current;

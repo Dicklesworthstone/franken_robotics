@@ -6,6 +6,43 @@ const manifest = parseStaffManifest(await Bun.file(url).json());
 const distance = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const point = ([x, y, z]: Vec3) => ({ x, y, z });
 
+test("the last step into the work stance keeps both hands on the stockpot", () => {
+  const crew = new KitchenStaffCrew(manifest);
+  // The P95 line cook sidesteps with the kettle after the seventh scoop.
+  const dt = 1 / 30, start = {x: 13.546, y: 7.840, yaw: 0}, goal = {...start, y: 7.550};
+  const left: Vec3 = [14.085, 8.050, 1.327], right: Vec3 = [14.085, 7.683, 1.331];
+  const shift = ([x, y, z]: Vec3): Vec3 => [x, y + (goal.y - start.y), z];
+  const command = {
+    staff_id: "chef-line", preset: "p95", activity: "prep", gesture: "touch", carry_hand: "both",
+    walk_facing_rad: 0,
+    load: {id: "stockpot-soup", mass_kg: 6.9006, size_m: [.380, .485, .520] as Vec3, center_m: [14.115, 7.867, 1.227] as Vec3},
+  } as const;
+  crew.dispatch({...command, seq: 1, goal: start, work_point: point(right), left_work_point: point(left)});
+  for (let i = 0; i < 60; i++) crew.step(dt);
+  let previous = crew.frames()[0]!;
+  expect(distance(previous.sockets.grip_L, left)).toBeLessThan(.001);
+  expect(distance(previous.sockets.pinch_grip_R, right)).toBeLessThan(.001);
+  crew.dispatch({...command, seq: 2, goal, preserve_work_grip: true,
+    work_point: point(shift(right)), left_work_point: point(shift(left))});
+  let crossed = false;
+  for (let i = 0; i < 110; i++) {
+    const next = crew.step(dt)[0]!;
+    if (previous.root.y - goal.y > .05 && next.root.y - goal.y <= .05) {
+      crossed = true;
+      expect(previous.root.y - next.root.y).toBeGreaterThan(.005);
+      for (const key of ["grip_L", "pinch_grip_R"] as const) {
+        const before = worldToCookLocal(previous.root, previous.sockets[key]);
+        const after = worldToCookLocal(next.root, next.sockets[key]);
+        expect(distance(before, after)).toBeLessThan(.001);
+      }
+    }
+    previous = next;
+  }
+  expect(crossed).toBe(true);
+  expect(distance(previous.sockets.grip_L, shift(left))).toBeLessThan(.001);
+  expect(distance(previous.sockets.pinch_grip_R, shift(right))).toBeLessThan(.001);
+});
+
 test("a line cook keeps both flanges level while lifting and turning a loaded hotel", () => {
   const crew = new KitchenStaffCrew(manifest);
   const command = {

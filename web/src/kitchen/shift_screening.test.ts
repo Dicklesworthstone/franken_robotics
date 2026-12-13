@@ -36,6 +36,22 @@ test("one offset cannot establish a cross-offset result, and archived observatio
   expect(crewSigns([{ ...rows[0]!, offset: 2 }, rows[1]!], [30, 32]).duration?.negative).toBe(2);
 });
 
+test("a clock with five non-ties cannot reach the two-sided 5% threshold even with a unanimous crew advantage", () => {
+  const five = signTest([1, 1, 1, 1, 1, 0, Number.NaN]);
+  expect(five).toMatchObject({ positive: 5, ties: 1, minimumNonTies: 6, verdict: "too few non-tied pairs" });
+  expect(five.p).toBeCloseTo(2 / 32, 15);
+  expect(signTest([0, 0]).verdict).toBe("too few non-tied pairs");
+  expect(signTest([1, 1, 1, 1, 1], 0.1)).toMatchObject({ minimumNonTies: 5, verdict: "positive" });
+  expect(signTest([1, 1, 1, 1, 1], 1 / 16)).toMatchObject({ minimumNonTies: 6, verdict: "too few non-tied pairs" });
+  expect(signTest([1, 1, 1, 1, 1, -1]).verdict).toBe("inside the spread");
+  const pairs = Array.from({ length: 10 }, (_, seed) => ({ seed, stem: `s${seed}`, rate: seed % 2 ? 30 : 32,
+    offset: seed, durationDiff: 1, staffedDiff: -1 }));
+  const combined = crewSigns(pairs, [30, 32]);
+  expect(combined.byRate.map(row => row.duration?.verdict)).toEqual(["too few non-tied pairs", "too few non-tied pairs"]);
+  expect(combined.duration?.verdict).toBe("positive");
+  expect(combined.staffed?.verdict).toBe("negative");
+});
+
 test("Morris trajectories move one factor at a time by delta, stay on the grid, and repeat from their seed", () => {
   const d = morrisDesign(5, 12, 4, draws(3));
   expect(d.delta).toBeCloseTo(2 / 3, 15);

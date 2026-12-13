@@ -8,6 +8,16 @@ import type { BatchJob } from "../../web/src/kitchen/shift_stats";
 export type ShiftJob = BatchJob & { factorSha256?: string };
 export type ShiftSource = { commit?: string; runnerBlob?: string };
 
+/** Linux also caps virtual address space at twice the RSS budget. JSC fast
+ * memory reserves several GiB per Wasm instance and can exhaust that space
+ * even at 2 GiB resident. Use explicit Wasm bounds checks on this platform. */
+export function shiftWorkerDefaults(platform: string, requestedParallel?: string) {
+  const linux = platform === "linux";
+  const parallel = Number(requestedParallel ?? (linux ? 1 : 3));
+  if (!Number.isInteger(parallel) || parallel < 1 || parallel > 4) throw new Error("--parallel is 1 to 4");
+  return { parallel, memGiB: Math.min(linux ? 12 : 5, Math.floor(15 / parallel)), ...(linux ? { wasmFastMemory: "false" } : {}) };
+}
+
 /** Both the worker and the analyzer resolve a job to the same three files. */
 export function shiftPaths(dir: string, name: string) {
   if (typeof name !== "string" || !/^[A-Za-z0-9._-]+$/.test(name)) throw new Error(`bad job name ${name}`);

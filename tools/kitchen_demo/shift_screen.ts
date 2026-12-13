@@ -430,7 +430,12 @@ if (positionals[0] === "morris" && values.out) {
       const result = crewSigns(differences, plan.schedule?.rates);
       json.signTest = result;
       const { duration, staffed, byRate, offsets, missingRates } = result;
-      const summary = (test: typeof duration) => test ? `${test.verdict} (p = ${test.p.toFixed(4)})` : "–";
+      const summary = (test: typeof duration) => {
+        if (!test) return "–";
+        const sample = test.verdict === "too few non-tied pairs"
+          ? `${test.positive + test.negative} of ${test.minimumNonTies} needed, ` : "";
+        return `${test.verdict} (${sample}p = ${test.p.toFixed(4)})`;
+      };
       md.push("## Crew-difference sign test (mixed minus control)", "",
         "| Clock | Matched pairs | Shift duration | Staffed cook time |", "|---|---|---|---|");
       for (const row of byRate) {

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import shipped from "../../web/src/kitchen/shift_factors.json";
 import { parseFactorFile, parsePins, resolveFactors } from "../../web/src/kitchen/shift_factors";
-import { checkInputs, currentInputs, shiftPaths, type ShiftJob } from "./shift_inputs";
+import { checkInputs, currentInputs, shiftPaths, shiftWorkerDefaults, type ShiftJob } from "./shift_inputs";
 
 const scratch = () => mkdtempSync(join(process.env.BIG_SCRATCH ?? process.env.TMPDIR ?? "/tmp", "frob-screen-"));
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -19,6 +19,18 @@ test("workers and analysis use the same local receipt names", () => {
     err: join("runs", "curve-labour1.5-human.stderr.log"),
   });
   for (const name of ["", "../other", "subdir/shift"]) expect(() => shiftPaths("runs", name)).toThrow("bad job name");
+});
+
+test("Linux workers avoid large Wasm reservations within the E0 batch budget", () => {
+  expect(shiftWorkerDefaults("linux")).toEqual({ parallel: 1, memGiB: 12, wasmFastMemory: "false" });
+  expect(shiftWorkerDefaults("linux", "2")).toEqual({ parallel: 2, memGiB: 7, wasmFastMemory: "false" });
+  expect(shiftWorkerDefaults("darwin")).toEqual({ parallel: 3, memGiB: 5 });
+  for (const n of [1, 2, 3, 4]) {
+    const limits = shiftWorkerDefaults("linux", String(n));
+    expect(limits.parallel).toBe(n);
+    expect(limits.memGiB * n).toBeLessThan(16);
+  }
+  for (const n of ["0", "-1", "1.5", "5", "NaN"]) expect(() => shiftWorkerDefaults("linux", n)).toThrow("--parallel");
 });
 
 test("partial factor files produce runnable world and planar jobs without pins for absent factors", () => {
@@ -156,6 +168,83 @@ test("a failed worker makes the batch fail after the remaining jobs run and keep
     expect(readFileSync(join(dir, name + ".stderr.log"), "utf8")).toContain("--seed and --at need a --factors file");
   }
 }, 270_000);
+
+test("bounded batches advance through the same jobs without touching deferred runs", () => {
+  const dir = scratch(), path = join(dir, "jobs.json");
+  const jobs = ["first", "second"].map(name => ({ name, args: ["--seed", "1"] }));
+  writeFileSync(path, JSON.stringify(jobs));
+  const batch = (n: string) => spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", path,
+    "--out", dir, "--max-new", n, "--cores", "1", "--wall-s", "90"], { encoding: "utf8", timeout: 120_000 });
+  const invalid = batch("0");
+  expect(invalid.status).not.toBe(0);
+  expect(invalid.stderr).toContain("--max-new needs a positive whole number");
+  expect(readdirSync(dir)).toEqual(["jobs.json"]);
+  const first = batch("1");
+  expect(first.status, first.stderr).toBe(1);
+  expect(first.stdout).toContain("1 deferred");
+  expect(first.stderr).toContain("1 of 1 new runs failed: first");
+  const meta = shiftPaths(dir, "first").meta;
+  const before = readFileSync(meta);
+  for (const file of Object.values(shiftPaths(dir, "second"))) expect(existsSync(file)).toBe(false);
+  const second = batch("1");
+  expect(second.status, second.stderr).toBe(1);
+  expect(second.stdout).toContain("1 already done");
+  expect(second.stderr).toContain("1 of 1 new runs failed: second");
+  expect(readFileSync(meta)).toEqual(before);
+  expect(read(path)).toEqual(jobs);
+  for (const job of jobs) {
+    const paths = shiftPaths(dir, job.name);
+    expect(readFileSync(paths.err, "utf8")).toContain("--seed and --at need a --factors file");
+    expect(read(paths.meta).wasmFastMemory).toBe(process.env.BUN_JSC_useWasmFastMemory ?? (process.platform === "linux" ? "false" : undefined));
+  }
+}, 360_000);
+
+test("a fresh retry copies a checked stall and relaunches only failed and missing jobs", () => {
+  const prior = scratch(), target = scratch(), jobsPath = join(prior, "jobs.json");
+  const jobs = [{ name: "stalled", args: ["--complete"] }, { name: "failed", args: ["--seed", "2"] },
+    { name: "missing", args: ["--seed", "3"] }];
+  const plan = JSON.stringify({ jobs });
+  writeFileSync(jobsPath, JSON.stringify(jobs));
+  writeFileSync(join(prior, "plan.json"), plan);
+  const repo = join(import.meta.dir, "../.."), frozen = join(repo, "FROZEN_COMMIT");
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+  const commit = existsSync(frozen) ? readFileSync(frozen, "utf8").trim() : git("rev-parse", "HEAD");
+  const runnerBlob = git("hash-object", "web/src/kitchen_service_mechanics.ts");
+  // Synthetic prior outcomes. The two bad argument lists exercise actual worker launches below.
+  const previous = (index: number, revision: string) => {
+    const job = jobs[index]!, paths = shiftPaths(prior, job.name);
+    writeFileSync(paths.meta, JSON.stringify({ run: job.name, args: job.args, exit: index, commit: revision, runnerBlob }));
+    writeFileSync(paths.log, index ? "interrupted" : '{"history":[],"stall":{"t":901}}\n');
+    writeFileSync(paths.err, "old stderr\n");
+  };
+  previous(0, commit);
+  previous(1, "different-build");
+  const retry = () => spawnSync(process.execPath, [join(import.meta.dir, "shift_batch.ts"), "--jobs", jobsPath,
+    "--out", target, "--retry-from", prior, "--parallel", "1", "--cores", "1", "--mem-gib", "2", "--wall-s", "90"],
+    { encoding: "utf8", timeout: 240_000 });
+  expect(retry().stderr).toContain("recorded commit differs");
+  expect(readdirSync(target)).toEqual([]);
+  const truncated = shiftPaths(prior, "failed").meta;
+  writeFileSync(truncated, '{"run":');
+  const corrupt = retry();
+  expect(corrupt.status).not.toBe(0);
+  expect(corrupt.stderr).toMatch(/invalid JSON in [^\n]*failed\.meta\.json/);
+  expect(readdirSync(target)).toEqual([]);
+  previous(1, commit);
+  const run = retry();
+  expect(run.status, run.stderr).toBe(1);
+  expect(run.stdout).toContain("3 runs, 1 already done, 1 at a time, 2 GiB");
+  expect(run.stderr).toContain("2 of 2 new runs failed");
+  expect(readFileSync(join(target, "plan.json"), "utf8")).toBe(plan);
+  for (const file of readdirSync(prior).filter(name => name.startsWith("stalled."))) {
+    expect(readFileSync(join(target, file))).toEqual(readFileSync(join(prior, file)));
+  }
+  for (const name of ["failed", "missing"]) {
+    expect(readFileSync(shiftPaths(target, name).err, "utf8")).toContain("--seed and --at need a --factors file");
+  }
+  expect(readFileSync(shiftPaths(prior, "failed").log, "utf8")).toBe("interrupted");
+  expect(retry().stderr).toContain("fresh output directory");
+}, 420_000);
 
 test("a labour curve requires four runnable labour pins and does not count failed final checks", () => {
   const dir = scratch(), path = join(dir, "factors.json"), out = join(dir, "jobs.json");
@@ -368,7 +457,12 @@ test("six wins at one clock cannot stand in for missing shifts at the other cloc
   expect(result().byRate[0]).toMatchObject({ rate: 30, planned: 6, completed: 6, duration: { verdict: "negative" } });
   expect(result().byRate[1]).toMatchObject({ rate: 32, planned: 6, completed: 0, duration: null });
   expect(partial.stdout).toContain("32 Hz");
-  for (const job of missing) add(job);
+  for (const job of missing.slice(0, 5)) add(job);
+  const small = analyze();
+  expect(small.status, small.stderr).toBe(0);
+  expect(small.stdout).toContain("too few non-tied pairs (5 of 6 needed");
+  expect(result().byRate[1].staffed).toMatchObject({ positive: 5, minimumNonTies: 6, verdict: "too few non-tied pairs" });
+  add(missing[5]!);
   const full = analyze();
   expect(full.status, full.stderr).toBe(0);
   expect(result().byRate[1].staffed.verdict).toBe("positive");

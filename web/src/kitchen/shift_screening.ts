@@ -172,17 +172,25 @@ export interface SignTest {
   ties: number;
   /** Exact two-sided binomial p-value of the split of signs (ties dropped). */
   p: number;
-  verdict: "positive" | "negative" | "inside the spread";
+  /** Smallest non-tied sample in which unanimous signs could give p < alpha. */
+  minimumNonTies: number;
+  verdict: "positive" | "negative" | "inside the spread" | "too few non-tied pairs";
 }
 
 /** The two-sided exact sign test of paired differences, at level `alpha`. */
 export function signTest(differences: readonly number[], alpha = 0.05): SignTest {
+  if (!(alpha > 0 && alpha < 1)) throw new RangeError("sign test needs 0 < alpha < 1");
   const sample = differences.filter(Number.isFinite);
   const positive = sample.filter((d) => d > 0).length, negative = sample.filter((d) => d < 0).length;
   const ties = sample.length - positive - negative, n = positive + negative, k = Math.min(positive, negative);
   // Starting at 2^-n underflows for n >= 1075, even for an even split.
   const p = Math.min(1, 2 * binomialCdf(k, n, 0.5));
-  return { positive, negative, ties, p, verdict: p < alpha ? (positive > negative ? "positive" : "negative") : "inside the spread" };
+  // With n non-ties the best possible two-sided p is 2^(1-n).
+  // At 5%, even five wins out of five cannot distinguish a direction.
+  const minimumNonTies = 2 + Math.floor(-Math.log2(alpha));
+  const verdict = n < minimumNonTies ? "too few non-tied pairs"
+    : p < alpha ? (positive > negative ? "positive" : "negative") : "inside the spread";
+  return { positive, negative, ties, p, minimumNonTies, verdict };
 }
 
 /* ---------- Plans over a factor file ---------- */

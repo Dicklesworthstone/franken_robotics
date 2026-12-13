@@ -1595,10 +1595,10 @@ export class MealWorkcell {
       const fromRack = release.object === "service-ladle" ? this.passAisles?.backFromRack(release.stance) : undefined;
       if (
         worker.role === "cook" &&
-        (release.job === "drain" || release.job === "probe" || fromRack)
+        (release.job === "soup-water" || release.job === "drain" || release.job === "probe" || fromRack)
       ) {
-        // Leave the tool on its support. Back away without lowering the working
-        // wrist beside the rim or swinging the free hand through the table.
+        // Back away before turning so the working wrist stays above the
+        // rim and the free hand does not swing through the table.
         const exit: FloorPoint = fromRack ?? [
           release.stance[0] - 0.38 * Math.cos(release.yaw),
           release.stance[1] - 0.38 * Math.sin(release.yaw),
@@ -4299,6 +4299,10 @@ export class MealWorkcell {
           ? this.batch.cargo(a.id)
           : fixedControl
           ? fixedControl
+          // The P50 hand clips the stock tray when it drops into the
+          // turn from the filler. The other rigs clear it without a step.
+          : a.id === "soup-water" && f.preset === "p50"
+          ? "soup-addition-water-valve"
           : a.id === "drain"
           ? "pasta-oil-bottle"
           : a.id === "probe" && scoop && scoop.tippedKg > 0
@@ -4315,7 +4319,7 @@ export class MealWorkcell {
             job: a.id,
             station: a.station,
             object: item,
-            unheld: a.id === "probe" || item === "service-ladle",
+            unheld: a.id === "soup-water" || a.id === "probe" || item === "service-ladle",
             stance: [f.root.x, f.root.y],
             yaw: f.root.yaw,
           });

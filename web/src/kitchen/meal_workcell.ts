@@ -2566,12 +2566,19 @@ export class MealWorkcell {
         // An empty legged robot can park facing the way it walked. Holding its old
         // heading through the last metre of a sideways yield can cross its ankles.
         const followRoute = yielding && !loaded && ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "legged";
-        const heading = decision.facing ?? (followRoute ? undefined : robot.yaw_rad);
+        // A loaded arm dog already facing the range can sidestep out of a
+        // cook's way. Turning towards the escape aisle then back to the dock
+        // reverses its yaw under load while the feet are still stepping.
+        const alongRange = yielding && decision.facing === undefined && loaded && robot.archetype_id === "quad-arm" &&
+          assignment?.id === "dry" && assignment.phase === "deliver" && ctrl.worldPhysics?.has(worker.id) &&
+          yaw !== undefined && Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) < .90 &&
+          Math.cos(robot.yaw_rad - yaw) > Math.cos(.25);
+        const heading = decision.facing ?? (alongRange ? yaw : followRoute ? undefined : robot.yaw_rad);
         ctrl.setTaskPath(
           worker.id,
           [...decision.via, decision.stand].map(([x, y]): Vec3 => [x, y, 0]),
           "Give way to " + traffic!.waitFor,
-          { yaw: heading, toleranceM: SEPARATION_DOCK_M, faceDockOnApproach: decision.facing !== undefined },
+          { yaw: heading, toleranceM: SEPARATION_DOCK_M, faceDockOnApproach: alongRange ? "throughout" : decision.facing !== undefined },
         );
       }
       return;

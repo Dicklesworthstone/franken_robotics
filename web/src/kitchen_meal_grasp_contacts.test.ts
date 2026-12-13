@@ -535,6 +535,59 @@ async function fittedWorkcell(cooler: boolean | "cold-start" = false) {
   return {lab, stations, controller, cadFleet, contacts, cell, localProps};
 }
 
+test.each([30, 32])("a loaded arm dog yields across the range without a quarter turn at %i Hz", async hz => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const fixtures = await asset("world/fixture_twins.json").json();
+  const {lab, stations, controller, cell} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  const robot = controller.robots.find(r => r.archetype_id === "quad-arm")!;
+  const {id} = robot;
+  controller.robots = [robot];
+  // World 124. The dog is already facing the range with the carton when
+  // the cook needs the neighbouring burner. Replay the complete escape path.
+  const yaw = -.006;
+  robot.pose = {t: [13.407049, 9.395074, 0], q: [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]};
+  robot.yaw_rad = yaw;
+  controller.useWorldPhysics(new WorldFleet(bindings, worldRobotModels(), fixtures));
+  try {
+    const job = {id: "dry", worker: id, station: "pasta", phase: "deliver", progress: 0} as const;
+    batch.assignments.set(id, job);
+    batch.lots["dry-pasta"].holder = id;
+    controller.setPayload(id, 1.1935104374, [.64, .09, 1.008]);
+    cell["withdrawals"].set(id, {job: "dry", source: "pantry", stance: [...stations.pantry.approach],
+      yaw: stations.pantry.yaw, steps: [], index: 0, cleared: true});
+    controller.setTaskPath(id, [robot.pose.t], "Wait by the range");
+    const packet = controller.step(1 / hz, idleCamera);
+    const worker = cell["workers"](packet).find(w => w.id === id)!;
+    cell["observeTraffic"](.2, packet);
+    cell["direct"](worker, job);
+    const traffic = cell["traffic"]!, track = traffic["tracks"].get(id)!;
+    const route: [number, number][] = [[13.65, 9.65], [13.65, 13.15], [13.45, 13.35]];
+    traffic["setPlan"](track, "make-way", route, "chef-line", "clear the next burner");
+    cell["direct"](worker, job);
+    expect(robot.active_path).toEqual(route.map(([x, y]) => [x, y, 0]));
+    for (let i = 0; i < 3 * hz; i++) {
+      const frame = controller.step(1 / hz, idleCamera).robots[0]!;
+      expect(frame.payload!.mass_kg).toBeCloseTo(1.19351, 5);
+      expect(frame.raw_subgoal_blender_m!.yaw).toBeCloseTo(stations.pasta.yaw, 6);
+      expect(Math.abs(frame.pose_blender_m.yaw - stations.pasta.yaw)).toBeLessThan(.045);
+    }
+    expect(robot.active_path_idx).toBeGreaterThan(0);
+    expect(robot.pose.t[1] - worker.position[1]).toBeGreaterThan(.20);
+    // An ordinary approach still follows its first leg. The apron flag
+    // alone must not make a loaded robot walk the whole route sideways.
+    controller.setTaskPath(id, [[robot.pose.t[0], robot.pose.t[1] + .7, 0], [13.65, 13.15, 0], [13.45, 13.35, 0]],
+      "Approach the range", {yaw: stations.pasta.yaw, toleranceM: .035, faceDockOnApproach: true});
+    expect(controller.step(1 / hz, idleCamera).robots[0]!.raw_subgoal_blender_m!.yaw).toBeCloseTo(Math.PI / 2, 5);
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 30_000);
+
 test.each([30, 32])("a stalled sink stance yields only the supported unheld pickup at %i Hz", async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");

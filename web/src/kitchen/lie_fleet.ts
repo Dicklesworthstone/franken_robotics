@@ -113,8 +113,8 @@ export const STANDARD_GRAVITY_MPS2 = 9.80665;
 const LOG_CUT_MARGIN_RAD = 1e-4;
 const TASK_WAYPOINT_RADIUS_M = 0.24;
 
-/** A dock can require its heading along the approach or once inside the penultimate waypoint. */
-type DockFacing = boolean | "at-apron";
+/** Hold the dock heading for the final approach, from the apron, or through every leg of a sidestep. */
+type DockFacing = boolean | "at-apron" | "throughout";
 
 export type Quat = [x: number, y: number, z: number, w: number];
 export type Vec3 = [number, number, number];
@@ -1849,8 +1849,10 @@ export class CommissaryFleetController {
       // Extended loads can need their final heading throughout the approach. An empty pickup
       // can walk forward to the apron and pivot there before reaching toward a fixture.
       const remaining = robot.active_path.length - robot.active_path_idx;
-      const faceFromM = robot.task?.faceDockOnApproach === "at-apron" ? TASK_WAYPOINT_RADIUS_M : 1.5;
-      const faceOnApproach = robot.task?.faceDockOnApproach && (remaining === 1 || remaining === 2 && subDist <= faceFromM);
+      const facing = robot.task?.faceDockOnApproach;
+      const faceFromM = facing === "at-apron" ? TASK_WAYPOINT_RADIUS_M : 1.5;
+      const faceOnApproach = facing === "throughout" ||
+        facing && (remaining === 1 || remaining === 2 && subDist <= faceFromM);
       const precisionDock = robot.task?.precision && ((lastWaypoint && subDist <= 0.9) || faceOnApproach);
       const directedDock = robot.task && (robot.task.holding || (precisionDock && canSidestep));
       const inWorld = this.worldFleet?.has(robot.id) ?? false;

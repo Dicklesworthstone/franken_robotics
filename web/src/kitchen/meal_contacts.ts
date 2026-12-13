@@ -18,6 +18,7 @@ import {
   articulatedRobotDef,
   composePose,
   type ContactPoint,
+  type ContactStats,
   type FrameResolution,
   interpolatePose,
   invertPose,
@@ -62,7 +63,14 @@ interface PlacedProp {
   knob?: {onTray: Vec3; inHand: Vec3};
   pose: RigidPose;
   motion?: LinkMotion;
+  /** A pour or a hinge moves this load, not its holder's grip. */
+  driven?: boolean;
   releaseBearing?: () => void;
+}
+/** One step's sweeps together: their work adds up, their largest turn is the step's. */
+function addStats(total: ContactStats, sweep: ContactStats) {
+  for (const k of ["staticPairs", "dynamicPairs", "gjkCalls", "events", "passes"] as const) total[k] += sweep[k];
+  total.maxLinkRotation_rad = Math.max(total.maxLinkRotation_rad, sweep.maxLinkRotation_rad);
 }
 type HeldMotion = (cargo: string, worker: string, grip: LinkMotion, timeScale: number) => LinkMotion | null;
 export function visibleSolids(root: Object3D, separateLid?: Object3D) {
@@ -553,6 +561,7 @@ export class ServiceContacts {
         ? interpolatePose({from: placed.pose, to: p.motion.to}, fraction)
         : p.motion?.to;
       const commanded = driven ?? supportedMotion?.(p.id, p.holder, grip, fraction)?.to;
+      placed.driven = Boolean(commanded);
       // The wrist may have moved in the native solver since the last scene
       // sweep. Include that displacement in the load's sweep, even on refits.
       const frozen = fraction === 0 && cad.visuals.has(p.holder);
@@ -581,6 +590,38 @@ export class ServiceContacts {
       carried[p.id] = motion;
     }
     this.grasp.update(intent, new Map(physical.map((p) => [p.id, p.holder])), cad);
+  }
+  /**
+   * A robot in FrankenSim's world has already moved from the pose this scene last accepted to the one its body is in.
+   * Each link's straight chord between the two bends the body by microns, and a shoulder resting on the waist then
+   * refuses its own pelvis's sway. Refused, the accepted pose stays behind while the body goes on, and the next chord
+   * is longer still. So sweep that move with the robot's own links exempt from each other, and its hands and load
+   * against everyone and everything else. Where it is clear, the step (its own links included) starts from the body.
+   * Where steel is in the way, the accepted pose stands.
+   */
+  private followBody(id: string, accepted: PosedBody, body: Pick<PosedBody, "root" | "links">, proposals: AgentProposal[]) {
+    const loads = [...this.placed].filter(([, p]) => p.holder === id);
+    if (loads.some(([, p]) => p.driven || !p.offset) || loads.length && !accepted.grip) return;
+    const moved = new Map(loads.map(([load, p]) => [load, composePose(accepted.grip!, p.offset!)]));
+    const still = (m: LinkMotion): LinkMotion => ({from: m.from, to: m.from});
+    const each = (motions: Record<string, LinkMotion> | undefined, f: (m: LinkMotion, name: string) => LinkMotion) =>
+      Object.fromEntries(Object.entries(motions ?? {}).map(([name, m]) => [name, f(m, name)]));
+    const own = proposals.find(p => p.id === id)!;
+    const sweep = proposals.map((p): AgentProposal => p !== own
+      ? {...p, root: still(p.root), links: each(p.links, still), carried: p.carried && each(p.carried, still)}
+      : {id, root: {from: accepted.root, to: body.root},
+        links: each(own.links, (m, link) => ({from: m.from, to: body.links[link] ?? m.from})),
+        carried: own.carried && each(own.carried, (m, load) => ({from: m.from, to: moved.get(load)!}))});
+    const undo = this.world.allowContact({agent: id}, {agent: id});
+    let clear: boolean;
+    try { clear = this.world.resolve(sweep).agents.get(id)!.fraction >= 1; }
+    finally { undo(); }
+    if (!clear) return;
+    accepted.root = body.root;
+    accepted.links = body.links;
+    own.root = {from: body.root, to: own.root.to};
+    own.links = each(own.links, (m, link) => ({from: body.links[link] ?? m.to, to: m.to}));
+    for (const [load, pose] of moved) this.placed.get(load)!.pose = pose;
   }
   /** Patrol and manual waypoints use the same posed links and moving fixture contacts as food service. */
   patrol(cad: KitchenCadFleet, from: FleetPacket, to: FleetPacket) {
@@ -616,6 +657,7 @@ export class ServiceContacts {
     // step can translate and rotate the wrist *after* the scene clipped it.
     // Reuse the accepted link poses for every retry, so the fingers and the
     // steel cross that correction together and a rejected step moves neither.
+    const measured = new Map<string, Pick<PosedBody, "root" | "links">>();
     for (const robot of from.robots) {
       const body = previous.get(robot.id);
       if (!body || robot.joints.physics !== "frankensim-world") continue;
@@ -623,9 +665,11 @@ export class ServiceContacts {
       // the reaching fingers from the same instant, including after release.
       const target = intent.get(robot.id);
       if (!this.world.hasCarriedVessel(robot.id) &&
-          !(target && physical.some(p => p.id === target && (p.rinsePaddle || p.movableLid)))) continue;
+          !(target && cad.saveWorkGrip(robot.id)?.activeMask &&
+            physical.some(p => p.id === target && (p.rinsePaddle || p.movableLid)))) continue;
       const accepted = this.world.committedPose(robot.id);
       if (!accepted) continue;
+      measured.set(robot.id, {root: body.root, links: body.links});
       body.root = accepted.root;
       body.links = accepted.links;
     }
@@ -701,6 +745,22 @@ export class ServiceContacts {
       const started = performance.now();
       const firstMs = this.last.stats.ms;
       for (let attempt = 0;; attempt++) {
+        let swept = false;
+        for (const [id, body] of measured) {
+          const stopped = this.last.agents.get(id);
+          if (!stopped || stopped.fraction >= 1 || !stopped.contacts.length ||
+              stopped.contacts.some(c => c.a.agent !== id || c.b.agent !== id)) continue;
+          measured.delete(id);
+          this.followBody(id, previous.get(id)!, body, proposals);
+          swept = true;
+        }
+        // Either way that sweep has left its own poses in the scene, and the step has yet to be taken from its start.
+        if (swept) {
+          this.props(refit ? refit.physical(people) : physical, proposals, intent, cad, supportedMotion, scale);
+          const prior = this.last.stats;
+          this.last = this.world.resolve(proposals);
+          addStats(this.last.stats, prior);
+        }
         const partial = actors.filter(id => {
           const actor = this.last!.agents.get(id);
           if (!actor || scale.get(id) === 0 || actor.fraction >= 1) return false;
@@ -774,9 +834,7 @@ export class ServiceContacts {
         this.props(refit ? refit.physical(people) : physical, proposals, intent, cad, supportedMotion, scale);
         const prior = this.last.stats;
         this.last = this.world.resolve(proposals);
-        const stats = this.last.stats;
-        for (const k of ["staticPairs", "dynamicPairs", "gjkCalls", "events", "passes"] as const) stats[k] += prior[k];
-        stats.maxLinkRotation_rad = Math.max(stats.maxLinkRotation_rad, prior.maxLinkRotation_rad);
+        addStats(this.last.stats, prior);
       }
       if (fullWork) {
         // Existing callers restore the work motors once from the original proposal.

@@ -590,7 +590,9 @@ export class MealProps {
       return;
     }
     if(at==="sink"){
-      this.place(node,this.stations.sink,id==="produce"?-0.012:0,id==="produce"?-0.035:0);
+      // All seven rinse jets reach the food only while the tray is within a 13 mm band along the counter
+      // (-14 to -1 mm here). Seat it in the middle of that band, not 2 mm from one edge.
+      this.place(node,this.stations.sink,id==="produce"?-0.0075:0,id==="produce"?-0.035:0);
       seatOnPrepDrainboard(node);return;
     }
     if(at==="combi"){combiSeat(node,this.stations.combi,id==="side-dressing");return;}

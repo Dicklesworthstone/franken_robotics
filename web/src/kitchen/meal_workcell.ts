@@ -3600,14 +3600,13 @@ export class MealWorkcell {
             delta.addScaledVector(caddyEntry.normal, squareCaddyInsertionM);
             delta.addScaledVector(caddyEntry.across, 0.00725);
           }
-          // Decide once as the knees finish rising. A long cross-counter
-          // correction swings the tray past the spray. Use a slower, flatter
-          // descent in that case. Keep the direct descent for an aligned tray.
+          // Decide once as the knees finish rising. The direct descent lowers
+          // while it still corrects, and the steel stops the tray wherever it
+          // first touches: 12 mm along the counter is enough to take food out
+          // of two of the seven jets. Unless the tray is already within 8 mm of
+          // its seat, use the slower, flatter descent that centres it first.
           const stance = withdraw.drainboardStance;
-          if (stance && stance.recenter === undefined) {
-            const yaw = this.stations.sink.yaw;
-            stance.recenter = Math.abs(delta.x * Math.sin(yaw) + delta.z * Math.cos(yaw)) > .030;
-          }
+          if (stance && stance.recenter === undefined) stance.recenter = Math.hypot(delta.x, delta.z) > .008;
           const sinkTray = stance?.recenter;
           const overhead = caddyEntry ? 0.030 : a.station === "board" || a.station === "sink" ? 0.16 : 0.085;
           if (!docked && carriedGrip) {

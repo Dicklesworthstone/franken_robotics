@@ -508,7 +508,7 @@ test("both loaded range pans use the complete CAD footprint and the food plus pa
 test("a tray that rests on steel may settle in yaw; its actual height, tilt or an 81-mm sideways miss can still refuse deposition",async()=>{
   const {b,a}=atJob("produce"),p=await props();p.update(b);
   const assignment:MealAssignment={...a,phase:"deliver",station:"sink"};
-  const [socketX,socketY,weld]=stations.sink.work,x=socketX-.012,y=socketY-.035;
+  const [socketX,socketY,weld]=stations.sink.work,x=socketX-.0075,y=socketY-.035;
   const z=weld+.00673575,q:[number,number,number,number]=[0,0,Math.sin(0.55),Math.cos(0.55)];
   p.accept("produce",{p:[x-0.041,y-0.034,z+0.000375],q});
   expect(p.nearSeat(b,assignment)).toBe(true);

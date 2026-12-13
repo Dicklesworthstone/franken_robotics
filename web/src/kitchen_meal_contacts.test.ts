@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Box3, BoxGeometry, Group, Mesh, type Object3D, Quaternion, Raycaster, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
@@ -10,8 +10,16 @@ import { stockpotOpening } from "./kitchen/meal_pot_filler";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
-import { composePose, invertPose, kitchenLocalPoseFromThreeMatrix, planarPose, solidGap, vesselAgentDef, type RigidPose } from "./kitchen/spatial_contacts";
+import { composePose, invertPose, kitchenLocalPoseFromThreeMatrix, planarPose, poseFromThreeMatrix, solidGap, vesselAgentDef, type RigidPose } from "./kitchen/spatial_contacts";
+import stanceDropJson from "./kitchen/testdata/recorded-stance-drop.json";
+import type { WorkGripSnapshot } from "./kitchen/work_grip";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
+
+const stanceDrop = stanceDropJson as unknown as {
+  grip: Omit<WorkGripSnapshot, "rig">; lift: number[]; tray: RigidPose;
+  steps: Array<{pose: {x: number; y: number; z: number; roll: number; pitch: number; yaw: number}; world_root: [number, number, number];
+    leg_angles_rad: Record<string, number>}>;
+};
 
 test("the bean carrier keeps its full wrist rotation when the working fingers hold still", () => {
   const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;
@@ -112,6 +120,85 @@ test("a native stance change sweeps the loaded wrist from the last committed tra
     pickup.p.forEach((x, i) => expect(after.p[i]).toBeCloseTo(x, 8));
     pickup.q.forEach((x, i) => expect(after.q[i]).toBeCloseTo(x, 8));
   }
+});
+
+/** Optimus with the produce tray in its hand at the start of a recorded knee bend, its shoulder resting on its waist. */
+async function stanceDropScene() {
+  const ctrl = new CommissaryFleetController(), id = ctrl.robots[0]!.id;
+  ctrl.setRobotArchetype(id, "optimus");
+  const packet = ctrl.snapshot(), robot = packet.robots.find(r => r.id === id)!;
+  robot.joints.physics = "frankensim-world";
+  const cad = new KitchenCadFleet(), contacts = new ServiceContacts(new Group());
+  const stand = ({pose, world_root, leg_angles_rad}: (typeof stanceDrop.steps)[number]) => {
+    Object.assign(robot.pose_blender_m, pose);
+    Object.assign(robot.joints, {world_root, leg_angles_rad});
+    cad.sync(packet.robots, id, null, false);
+    cad.group.updateMatrixWorld(true);
+  };
+  stand(stanceDrop.steps[0]!);
+  expect(cad.restoreWorkGrip(id, {...cad.saveWorkGrip(id)!, ...stanceDrop.grip})).toBe(true);
+  const props = await loadContactProps(), tray = props.cargo.get("produce")!.clone(true);
+  const {p, q} = stanceDrop.tray;
+  tray.position.set(p[0], p[2], -p[1]);
+  tray.quaternion.set(q[0], q[2], -q[1], q[3]);
+  tray.updateMatrixWorld(true);
+  const held: PhysicalProp[] = [{id: "produce", mesh: tray, holder: id}];
+  /** One step asking for the lift the loaded arm asked for, or for none. */
+  const tick = (lift: readonly number[], to = packet) => {
+    const now = cad.saveWorkGrip(id)!;
+    const raised = {...now, angles: [now.angles[0]!, now.angles[1]!.map((a, i) => a + (lift[i] ?? 0))]};
+    const fractions = contacts.resolve(cad, packet, to, [], (shown, advance) => {
+      cad.sync(shown.robots, id, null, false);
+      if (advance) cad.restoreWorkGrip(id, now, 1, raised);
+    }, held, new Map([[id, "produce"]]), 1 / 30, []);
+    cad.restoreWorkGrip(id, now, fractions.get(id)!);
+    return fractions;
+  };
+  return {id, packet, cad, contacts, props, tray, held, stand, tick,
+    scene: () => contacts.world.committedPose(id)!, load: () => contacts.world.committedPose("produce")!.root};
+}
+
+test("the accepted pose follows Optimus's bending knees while its shoulder rests on its waist", async () => {
+  // It had crept off its dock with the tray in its hand, and its knees bent to step. Swept on one chord with that
+  // bend, the arm's lift caught the shoulder on the waist. Each refusal left the accepted pose where it was, until it
+  // was 19 cm and a quarter turn behind the body.
+  const {id, cad, stand, tick, scene, load} = await stanceDropScene();
+  const inWrist = () => composePose(invertPose(scene().links["left.wrist.yaw"]!), load());
+  expect(tick([]).get(id)).toBe(1);
+  const carried = inWrist();
+  for (const step of stanceDrop.steps.slice(1)) {
+    stand(step);
+    expect(tick(stanceDrop.lift).get(id)).toBe(1);
+    expect(scene().root).toEqual(poseFromThreeMatrix(cad.visuals.get(id)!.modelRoot.matrixWorld));
+    inWrist().p.forEach((x, i) => expect(x).toBeCloseTo(carried.p[i]!, 6));
+  }
+});
+
+test("a lever under the tray stops Optimus's bending knees from taking its accepted pose and load along", async () => {
+  const {id, packet, contacts, props, tray, held, stand, tick, scene, load} = await stanceDropScene();
+  expect(tick([]).get(id)).toBe(1);
+  // The first bend brings the tray 6 mm down. The shoulder stops that step before the tray is 5 mm down on the lever.
+  const lever = props.rinse.trigger.clone(true), shapes = visibleSolids(tray), paddle = visibleSolids(lever), at = load();
+  const under: RigidPose = {p: [at.p[0], at.p[1], at.p[2] - .3], q: [0, 0, 0, 1]};
+  const gap = () => Math.min(...shapes.flatMap(a => paddle.map(b => solidGap(a, at, b, under).gap)));
+  for (let i = 0; i < 40; i++) under.p[2] += gap() - .005;
+  expect(gap()).toBeCloseTo(.005, 4);
+  lever.position.set(under.p[0], under.p[2], -under.p[1]);
+  lever.updateMatrixWorld(true);
+  held.push({id: "rinse-sprayer", mesh: lever, holder: null});
+  const stopped = scene();
+  stand(stanceDrop.steps[1]!);
+  // Another robot's step in the same tick is its own.
+  const to = structuredClone(packet), other = to.robots.find(r => r.id !== id)!;
+  other.pose_blender_m.x += .01;
+  const follow = spyOn(contacts as unknown as {followBody: () => void}, "followBody");
+  const fractions = tick(stanceDrop.lift, to);
+  expect(follow).toHaveBeenCalledTimes(1);
+  expect(fractions.get(id)).toBe(0);
+  expect(scene()).toEqual(stopped);
+  load().p.forEach((x, i) => expect(x).toBeCloseTo(at.p[i]!, 12));
+  expect(fractions.get(other.id)).toBe(1);
+  expect(contacts.world.committedPose(other.id)!.root.p[0]).toBeCloseTo(other.pose_blender_m.x, 6);
 });
 
 test("an unloaded reaching hand sweeps native stance corrections against a hinged paddle", async () => {

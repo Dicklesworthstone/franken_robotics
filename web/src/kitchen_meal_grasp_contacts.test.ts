@@ -601,6 +601,29 @@ test("the wet Optimus wrist withdraws past the deposited produce tray before bac
   cell.dispose();
 });
 
+test("the produce tray's seat at the sink lies in the middle of the band where every rinse jet reaches the food", async () => {
+  // Along the counter all seven jets reach the food over only 13 mm. The seat lay 2 mm from one edge of that band: in
+  // world physics a set-down 12 mm along the counter from it left two jets striking the pan, and the wash run stopped.
+  const {lab, stations, cell, localProps} = await fittedWorkcell();
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
+  Object.assign(batch.lots.produce, {at: "sink", holder: undefined});
+  batch.rinseValveOpen = true;
+  localProps.update(batch);
+  const tray = localProps.cargo.get("produce")!;
+  tray.updateWorldMatrix(true, true);
+  const seat = tray.position.clone(), {yaw} = stations.sink, c = Math.cos(yaw), s = Math.sin(yaw);
+  const coverage = (along: number, across: number) => {
+    tray.position.set(seat.x + along * s + across * c, seat.y, seat.z + along * c - across * s);
+    tray.updateWorldMatrix(true, true);
+    return localProps.rinseCoverage();
+  };
+  expect(coverage(0, 0)).toBe(1);
+  for (const along of [-.005, .005]) for (const across of [-.02, 0, .02]) expect([along, across, coverage(along, across)]).toEqual([along, across, 1]);
+  // Past the band's edges a jet strikes the pan.
+  for (const along of [-.009, .009]) expect(coverage(along, 0)).toBeLessThan(1);
+  cell.dispose();
+}, 60_000);
+
 test("the supported knife rack clears the recorded approaches of the washed produce tray", async () => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");

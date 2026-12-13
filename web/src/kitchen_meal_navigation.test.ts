@@ -1871,7 +1871,10 @@ async function rackRetreat(hz: 30 | 32, exiting: boolean) {
   cell.dispose();
 }
 
-test.each([30, 32] as const)("P50 carries the diced 3.25 kg produce tray past a fourth arm-dog with mid-carry hold and tilts it into the soup pot at %i Hz (frob-f1u93)", async (hz) => {
+test.each([
+  [30, "in the aisle"], [32, "in the aisle"],
+  [30, "away from the aisle"], [32, "away from the aisle"],
+] as const)("P50 carries and tips the diced produce tray at %i Hz with a fourth arm-dog %s (frob-f1u93)", async (hz, location) => {
   await MeshoptDecoder.ready;
   addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
   await initKitchenWasm();
@@ -1910,67 +1913,77 @@ test.each([30, 32] as const)("P50 carries the diced 3.25 kg produce tray past a 
   Object.assign(batch.lots.base, { at: "soup", kg: 3.1636470745, holder: null });
   cell.start("hybrid", "minestrone", batch);
 
-  // Add fourth arm-dog via the normal addRobot catalog path and place it along chef-prep's prep-bench aisle.
-  const extraId = controller.addRobot("quad-arm");
+  // Vary only the starting bay. Both crews must carry the same load to the same pot.
+  const inAisle = location === "in the aisle";
+  const position: [number, number, number] = inAisle ? [11.72, 10.6, 0] : [7.362, 4.2, 0];
+  const extraId = controller.addRobot("quad-arm", undefined, { position, yaw: Math.PI / 2 });
   expect(extraId).toBe("quad-arm-02");
-  const dog2 = controller.robots.find(r => r.id === extraId)!;
-  dog2.pose = { t: [11.72, 10.6, 0], q: quatFromRpy(0, 0, Math.PI / 2) };
-  dog2.yaw_rad = Math.PI / 2;
+  // addRobot falls back to another aisle if the requested staging spot is occupied.
+  expect(controller.robots.find(r => r.id === extraId)?.pose.t).toEqual(position);
 
-  const crew = (cell as unknown as { crew: KitchenStaffCrew; people: ReturnType<KitchenStaffCrew["frames"]>; commandSeq: number; traffic?: { current: (id: string) => unknown } });
-  crew.crew.release("chef-prep");
-  crew.crew.dispatch({ staff_id: "chef-prep", seq: 10, preset: "p50", at: { x: 1.52, y: 13.048, yaw: Math.PI / 2 }, goal: { x: 1.52, y: 13.048, yaw: Math.PI / 2 }, activity: "walk" });
-  crew.people = crew.crew.frames();
-  crew.commandSeq = 10;
+  const crew = cell["crew"];
+  crew.release("chef-prep");
+  crew.dispatch({ staff_id: "chef-prep", seq: 10, preset: "p50", at: { x: 1.52, y: 13.048, yaw: Math.PI / 2 }, goal: { x: 1.52, y: 13.048, yaw: Math.PI / 2 }, activity: "walk" });
+  cell["people"] = crew.frames();
+  cell["commandSeq"] = 10;
 
   const dt = 1 / hz;
   const input = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 } as const;
   let packet = controller.snapshot();
   let lvHeld = 0, lvOpposed = 0, transitZero = 0, thumbStops = 0, overlapTicks = 0, nearDogTicks = 0;
-  let holdResumeDone = false, maxCarryingKg = 0, minTransitKg = Infinity, verifiedNonRelaxedContact = false;
+  let maxCarryingKg = 0, minTransitKg = Infinity;
+  let stop: { step: number; x: number; y: number; dogX: number; dogY: number; kg: number } | undefined;
+  let walkedIn = false, holdTicks = 0, dogTravel = 0, resumed = false;
+  const tray = props.cargo.get("produce")!, rotation = new Quaternion(), normal = new Vector3();
+  let tippedKg = 0;
 
   for (let step = 0; step < Math.ceil(90 / dt); step++) {
     cell.beforeStep(dt, packet);
-    const prepNow = crew.people.find(p => p.staff_id === "chef-prep");
-    if (!holdResumeDone && batch.lots.produce.holder === "chef-prep" && prepNow && prepNow.root.x > 11.2 && prepNow.root.y < 12.2) {
-      // Hold chef-prep through the organic traffic interface for 2 s mid-carry to stress walking -> standing -> walking.
-      const traffic = crew.traffic!;
-      const origCurrent = traffic.current.bind(traffic);
-      traffic.current = (wid: string) => wid === "chef-prep"
-        ? { id: wid, state: "hold", waitFor: extraId, reason: "aisle-yield", revision: 99, debt: 0, position: [prepNow.root.x, prepNow.root.y] }
-        : origCurrent(wid);
-      for (let h = 0; h < 2 * hz; h++) {
-        cell.beforeStep(dt, packet);
-        packet = controller.step(dt, input);
-        cell.afterStep(packet);
-        lvHeld++;
-        if (contacts.grasp.opposedPinch("chef-prep", "produce", cadFleet)) lvOpposed++;
-      }
-      traffic.current = origCurrent;
-      holdResumeDone = true;
-      // Non-relaxed contact control: verify thumb_03_R vs produce solid separation is genuinely tracked in contacts.world.
-      const gaps = contacts.world.gapsBetween({ agent: "chef-prep", link: "thumb_03_R" }, { agent: "produce" }, 0.05);
-      expect(gaps.length).toBeGreaterThan(0);
-      expect(Math.min(...gaps.map(g => g.gap_m))).toBeGreaterThanOrEqual(-0.002);
-      verifiedNonRelaxedContact = true;
-      continue;
-    }
     packet = controller.step(dt, input);
     cell.afterStep(packet);
+    // Count food crossing the inlet while the accepted tray itself is tilted.
+    const transfer = cell["vegetableTransfer"];
+    if (transfer && transfer.enteredKg > 0) {
+      normal.set(0, 1, 0).applyQuaternion(tray.getWorldQuaternion(rotation));
+      if (normal.y < Math.cos(Math.PI / 4)) tippedKg += transfer.enteredKg;
+    }
+    if (stop && !resumed) expect(batch.lots.produce.holder).toBe("chef-prep");
     if (batch.assignments.get("chef-prep")?.id === "load-veg" && batch.lots.produce.holder === "chef-prep") {
       lvHeld++;
       if (contacts.grasp.opposedPinch("chef-prep", "produce", cadFleet)) lvOpposed++;
       const kg = props.loadFor(batch, "chef-prep")?.kg ?? 0;
-      const prep = crew.people.find(p => p.staff_id === "chef-prep");
-      if (kg > 0) {
-        maxCarryingKg = Math.max(maxCarryingKg, kg);
-        if (prep?.phase !== "working") minTransitKg = Math.min(minTransitKg, kg);
-      }
+      const prep = cell["people"].find(p => p.staff_id === "chef-prep")!;
+      maxCarryingKg = Math.max(maxCarryingKg, kg);
+      if (prep.phase !== "working") minTransitKg = Math.min(minTransitKg, kg);
       const dogPos = packet.robots.find(r => r.id === extraId)!.pose_blender_m;
-      if (prep && Math.hypot(prep.root.x - dogPos.x, prep.root.y - dogPos.y) < 1.8) nearDogTicks++;
+      const { x, y } = prep.root;
+      if (Math.hypot(x - dogPos.x, y - dogPos.y) < 1.8) nearDogTicks++;
+
+      // Observe the actual reservation and accepted motion. A plan alone cannot show a stop.
+      const traffic = cell["traffic"]!, plan = traffic.current("chef-prep");
+      if (!stop && prep.phase === "walking") walkedIn = true;
+      if (plan?.state === "hold" && plan.waitFor === extraId) {
+        const peer = traffic.current(extraId);
+        expect(peer?.state).toBe("make-way");
+        expect(peer?.waitFor).toBe("chef-prep");
+        stop ??= { step, x, y, dogX: dogPos.x, dogY: dogPos.y, kg };
+        expect(step).toBe(stop.step + holdTicks);
+        expect(Math.hypot(x - stop.x, y - stop.y)).toBeLessThan(.001);
+        expect(kg).toBeCloseTo(stop.kg, 9);
+        dogTravel = Math.hypot(dogPos.x - stop.dogX, dogPos.y - stop.dogY);
+        holdTicks++;
+      } else if (stop && !resumed && prep.phase === "walking" && stop.y - y > 1) {
+        expect(kg).toBeCloseTo(stop.kg, 9);
+        resumed = true;
+      }
+      if (prep.phase !== "working") {
+        const gaps = contacts.world.gapsBetween({ agent: "chef-prep", link: "thumb_03_R" }, { agent: "produce" }, .05);
+        expect(gaps.length).toBeGreaterThan(0);
+        expect(Math.min(...gaps.map(g => g.gap_m))).toBeGreaterThanOrEqual(-.002);
+      }
       const cp = contacts.last?.agents.get("chef-prep");
       for (const c of cp?.contacts ?? []) if (c.gap_m < 0 && !c.compliant) overlapTicks++;
-      if (cp && cp.fraction < 0.02 && prep?.phase !== "working") {
+      if (cp && cp.fraction < 0.02 && prep.phase !== "working") {
         transitZero++;
         if (cp.contacts.some(c => (c.a.link === "thumb_03_R" || c.b.link === "thumb_03_R") && (c.a.agent === "produce" || c.b.agent === "produce"))) thumbStops++;
       }
@@ -1979,9 +1992,16 @@ test.each([30, 32] as const)("P50 carries the diced 3.25 kg produce tray past a 
   }
 
   expect(batch.completed.has("load-veg")).toBe(true);
-  expect(holdResumeDone).toBe(true);
-  expect(verifiedNonRelaxedContact).toBe(true);
-  expect(nearDogTicks).toBeGreaterThan(0);
+  expect(walkedIn).toBe(true);
+  if (inAisle) {
+    expect(holdTicks).toBeGreaterThanOrEqual(2 * hz);
+    expect(dogTravel).toBeGreaterThan(1);
+    expect(resumed).toBe(true);
+    expect(nearDogTicks).toBeGreaterThan(0);
+  } else {
+    expect(holdTicks).toBe(0);
+    expect(nearDogTicks).toBe(0);
+  }
   expect(lvHeld).toBeGreaterThan(500);
   expect(lvOpposed).toBe(lvHeld);
   expect(maxCarryingKg).toBeGreaterThan(3.24);
@@ -1992,6 +2012,7 @@ test.each([30, 32] as const)("P50 carries the diced 3.25 kg produce tray past a 
   const veg = cell.snapshot()!.vegetableTransfer!;
   expect(veg.complete).toBe(true);
   expect(veg.receivedKg).toBeGreaterThan(0.86);
+  expect(tippedKg).toBeCloseTo(veg.receivedKg, 8);
   expect(veg.spilledTotalKg).toBe(0);
   // Cold-pickup wrench provenance & feasibility audit (frob-de1sr)
   expect(veg.wrench).toBeDefined();

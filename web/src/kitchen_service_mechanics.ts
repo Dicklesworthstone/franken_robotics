@@ -49,6 +49,8 @@ const { values } = parseArgs({
   options: {
     seconds: { type: "string" },
     mode: { type: "string", default: "hybrid" },
+    // Replay the public roster's Add Robot action before the first shift tick.
+    "extra-arm-dog": { type: "boolean", default: false },
     clock: { type: "string", default: "service" },
     opening: { type: "string", default: "storage" },
     menu: { type: "string", default: "soup-and-broccoli" },
@@ -128,6 +130,7 @@ assert(stallS > 0, "--stall-s must be positive");
 assert(!values["stop-at-fall"] || values.physics === "world", "--stop-at-fall needs world physics");
 const recording = values.physics === "world" || values.record || values["stall-s"] !== undefined;
 assert(isMealCrew(values.mode));
+assert(!values["extra-arm-dog"] || values.mode === "hybrid", "--extra-arm-dog requires --mode hybrid");
 const prepPreset = values["prep-preset"];
 if (prepPreset !== undefined) {
   assert(prepPreset === "p05" || prepPreset === "p50" || prepPreset === "p95", "--prep-preset is p05, p50 or p95");
@@ -224,6 +227,7 @@ if (factors) {
   props.tareScale = factorValue(factors, "tare", 1);
 }
 cell.start(values.mode, values.menu, batch);
+const extraArmDog = values["extra-arm-dog"] ? controller.addRobot("quad-arm") : undefined;
 // The rinse's full exposure: the wash job's labour seconds (90 s as written).
 const washS = batch.jobSeconds("wash");
 if (factors) {
@@ -1180,6 +1184,10 @@ const boardGrasp = checkBoard ? final.graspContacts.find(a => a.worker === board
 await report(
   JSON.stringify({
     mode: final.mode,
+    extraArmDog: extraArmDog && {
+      id: extraArmDog,
+      jobs: final.history.filter(job => job.worker === extraArmDog).map(job => job.id),
+    },
     opening: final.startAt,
     menu: final.menu,
     mechanicsStepS: dt,
@@ -1477,6 +1485,9 @@ if (values.job === "broccoli-finish" || values.complete && values.opening === "s
 }
 if (values.complete) {
   assert(final.finished, "The accepted physical service did not finish before the time limit");
+  if (extraArmDog) {
+    assert(Math.abs(final.robotOnShiftS - 4 * final.elapsedS) < 1e-4, "Expected four robots on shift");
+  }
   if (values.mode === "one-cook-mobile" && values.opening === "storage" && values.menu === "minestrone") {
     const mobile = final.history.filter(job => job.worker === "mobile-manip-01");
     assert.deepEqual(mobile.map(job => job.id), ["water"]);

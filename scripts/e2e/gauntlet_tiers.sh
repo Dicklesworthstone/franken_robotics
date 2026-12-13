@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: bead=N38a-02 milestone=M0 labels=gauntlet gates=GATE-GAUNT-01 plants=drop-control
+# e2e: bead=N38a-02 milestone=M0 labels=gauntlet gates=GATE-GAUNT-01 plants=drop-control timeout_s=1200
 #
 # End-to-end verification of Gauntlet conformance tiers G0-G5, execution sites,
 # test selection, and hash-named receipts (`N38a-02`, `frob.gauntlet.receipt/1`):
@@ -35,9 +35,10 @@ frob_disk_preflight "${E2E_WORK_DIR}" "1"
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_BASE="${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-n38a-02-${E2E_RUN_ID}"
 CARGO_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${TARGET_BASE}/conformance}}"
-mkdir -p "${CARGO_DIR}"
+mkdir -p "${CARGO_DIR}" "${E2E_WORK_DIR}/gauntlet_receipts"
 export CARGO_TARGET_DIR="${CARGO_DIR}"
 export CARGO_BUILD_BUILD_DIR="${CARGO_DIR}"
+export FROB_GAUNTLET_RECEIPTS_DIR="${E2E_WORK_DIR}/gauntlet_receipts"
 
 IS_PLANT_DROP="0"
 if e2e_plant "drop-control"; then
@@ -182,14 +183,14 @@ if [ "${IS_PLANT_DROP}" = "1" ]; then
   _empty_gate_controls "${WS_ENV_DROP}/registries/gates.toml" "GATE-GAUNT-01"
   FROB_REGISTRY_ROOT="${WS_ENV_DROP}" \
     FROB_CONFORMANCE_ROOT="${WS_ENV_DROP}" \
-    FROB_GAUNTLET_RECEIPTS_DIR="${E2E_REPO_ROOT}/target/gauntlet/receipts" \
+    FROB_GAUNTLET_RECEIPTS_DIR="${E2E_WORK_DIR}/gauntlet_receipts" \
     e2e_tier "g0_laws" "GATE-GAUNT-01"
   _env_rpath="$(_extract_receipt_path "${E2E_LAST_STDOUT}" || true)"
   _env_line=""
   if [ -n "${_env_rpath}" ] && [ -f "${_env_rpath}" ]; then
     _env_line="$(_inspect_receipt "${_env_rpath}" | cut -f9)"
   fi
-  e2e_assert_eq "env_drop_control_gate_line" "${_env_line}" "pass" --gate "GATE-GAUNT-01"
+  e2e_assert_eq "drop-control:gate_line" "${_env_line}" "pass" --gate "GATE-GAUNT-01"
 else
   _run_one_tier "g0_laws" "law:level-series@host"
   _run_one_tier "g1_known_answers" "KA-501"
@@ -209,7 +210,7 @@ if [ "${IS_PLANT_DROP}" = "0" ]; then
 
   FROB_REGISTRY_ROOT="${WS_DROP}" \
     FROB_CONFORMANCE_ROOT="${WS_DROP}" \
-    FROB_GAUNTLET_RECEIPTS_DIR="${E2E_REPO_ROOT}/target/gauntlet/receipts" \
+    FROB_GAUNTLET_RECEIPTS_DIR="${E2E_WORK_DIR}/gauntlet_receipts" \
     e2e_tier "g0_laws" "GATE-GAUNT-01"
   e2e_assert_eq "drop_control_g0_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 

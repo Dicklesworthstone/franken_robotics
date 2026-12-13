@@ -1215,8 +1215,18 @@ e2e_tier() {
     return 0
   fi
 
-  local receipts_dir="${E2E_REPO_ROOT}/target/gauntlet/receipts"
+  local receipts_dir="${FROB_GAUNTLET_RECEIPTS_DIR:-${E2E_REPO_ROOT}/target/gauntlet/receipts}"
   mkdir -p "$receipts_dir"
+
+  local exec_cmd=(env "FROB_TEST_SEED=${E2E_SEED}" "FROB_GAUNTLET_RECEIPTS_DIR=${receipts_dir}")
+  if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    exec_cmd=("${exec_cmd[@]}" "CARGO_TARGET_DIR=${CARGO_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${CARGO_TARGET_DIR}")
+  fi
+  exec_cmd=("${exec_cmd[@]}" cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" --offline -j 1 -p frob-conformance --test "${target}")
+  if [ "$mutations" = "1" ]; then
+    exec_cmd=("${exec_cmd[@]}" --features gauntlet-mutations)
+  fi
+  exec_cmd=("${exec_cmd[@]}" -- "${filter}")
 
   local run_args=(
     run
@@ -1244,9 +1254,9 @@ e2e_tier() {
     if [ -n "${E2E_ENVELOPE_APPROVAL:-}" ]; then
       env_args=("${env_args[@]}" --approval "${E2E_ENVELOPE_APPROVAL}")
     fi
-    kv_out="$(FROB_ENVELOPE_LOG_FILE="${env_log}" frob_envelope_run "${env_args[@]}" -- "${FROB_E2E_TOOL}" "${run_args[@]}" -- "${cmd[@]}")" || rc=$?
+    kv_out="$(FROB_ENVELOPE_LOG_FILE="${env_log}" frob_envelope_run "${env_args[@]}" -- "${FROB_E2E_TOOL}" "${run_args[@]}" -- "${exec_cmd[@]}")" || rc=$?
   else
-    kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "${cmd[@]}")" || rc=$?
+    kv_out="$("${FROB_E2E_TOOL}" "${run_args[@]}" -- "${exec_cmd[@]}")" || rc=$?
   fi
   if [ "$rc" -eq 2 ]; then
     _e2e_harness_error "frob-e2e run failed for e2e_tier ${target}"

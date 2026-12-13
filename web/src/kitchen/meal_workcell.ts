@@ -3018,6 +3018,9 @@ export class MealWorkcell {
         carry_hand: needsBothHands
           ? "both"
           : tool?.held || (holding && (assignment?.station === "soup" || assignment?.station === "pasta" ||
+              // Keep the welded bar in the short cook's right pinch. At
+              // elbow height the pan base clips the pass during the turn.
+              (cook?.preset === "p05" && cargo === "pasta-pan") ||
               assignment?.station === "board" ||
               (cargo === "side-lemons" && assignment?.station === "sink") || cargo === "produce" ||
                   cargo === "side-pan" || ovenCargo === "side-dressing" || ovenCargo === "broccoli-stock"))

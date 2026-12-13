@@ -193,6 +193,27 @@ for (const clock of ["service", "camera"]) {
     expect(drain.pastaInPanKg).toBeCloseTo(minestroneIngredients.macaroniDryKg + drain.retainedWaterKg, 8);
     expect(drain.oilInPanKg).toBeCloseTo(minestroneIngredients.oilKg, 9);
   }, 600_000);
+
+  test(`the P05 cook turns the loaded pasta pan onto the pass on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "pasta-pass", "--seconds", "2300",
+      "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
+    expect(run.status, run.stderr).toBe(0);
+    const { jobs, pastaDrain: drain, hotPanTrips, staffBalance } = run.final;
+    expect(jobs.slice(-2)).toEqual(["drain", "pasta-pass"]);
+    expect(drain).toMatchObject({ complete: true, spilledKg: 0 });
+    const [trip] = hotPanTrips;
+    expect(trip).toMatchObject({ pan: "pasta-pan", carrier: "chef-prep" });
+    expect(trip.loadedKg).toBeCloseTo(drain.pastaInPanKg + drain.oilInPanKg, 8);
+    expect(trip.heldTicks).toBeGreaterThan(30);
+    expect(trip.travelM).toBeGreaterThan(8);
+    expect(trip.maxTiltRad).toBeLessThan(8 * Math.PI / 180);
+    const carried = staffBalance["chef-prep"].heldProps["pasta-pan"];
+    expect(carried.overlappingTicks).toBe(0);
+    expect(carried.closest.gapM).toBeGreaterThan(0);
+    expect(trip.support.normalZ).toBeGreaterThan(0.88);
+    expect(Math.abs(trip.support.gapM)).toBeLessThanOrEqual(0.002);
+  }, 600_000);
 }
 
 for (const clock of ["service", "camera"]) {

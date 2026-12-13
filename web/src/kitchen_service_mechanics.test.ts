@@ -88,13 +88,17 @@ for (const clock of ["service", "camera"]) {
     expect(fill).toMatchObject({ spilledKg: 0, airborneKg: 0, valveTravelM: 0, flowKgS: 0 });
   }, 400_000);
 
-  test(`the P05 cook tips the diced tray and clears the rack on the ${clock} clock`, () => {
+  test.each(["P05", "P50"])(`the %s cook tips the diced tray and clears the rack on the ${clock} clock`, (preset) => {
     const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
-      "--prep-preset", "p05", "--clock", clock, "--job", "load-veg", "--seconds", "1050",
+      "--prep-preset", preset.toLowerCase(), "--clock", clock, "--job", "load-veg", "--seconds", "1050",
       "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
     expect(run.status, run.stderr).toBe(0);
-    const { jobs, dicedTrip: trip, vegetableTransfer: pour, trayReleaseM } = run.final;
+    const { jobs, soupAdditions, dicedTrip: trip, vegetableTransfer: pour, trayReleaseM } = run.final;
     expect(jobs.slice(-3)).toEqual(["knife", "soup-water", "load-veg"]);
+    expect(soupAdditions.firstWater).toMatchObject({
+      complete: true, valveTravelM: 0, flowKgS: 0, spilled: { waterKg: 0 }, airborne: { waterKg: 0 },
+    });
+    expect(soupAdditions.firstWater.received.waterKg).toBeCloseTo(minestroneIngredients.firstWaterKg, 9);
     expect(trip.worker).toBe("chef-prep");
     expect(trip.heldTicks).toBeGreaterThan(30);
     expect(trip.opposedTicks).toBe(trip.heldTicks);
@@ -109,8 +113,18 @@ for (const clock of ["service", "camera"]) {
     expect(pour.complete).toBe(true);
     expect(pour.spilledTotalKg).toBe(0);
     expect(pour.remainingKg).toBeLessThan(1e-9);
-    expect(pour.wrench).toMatchObject({ mode: "two-hand", feasible: true, slippedSteps: 0 });
+    expect(pour.wrench).toMatchObject({
+      warmStart: false, mode: "two-hand", feasible: true, slippedSteps: 0, capacity: { calibration: "modeled" },
+    });
     expect(pour.wrench.twoHandSteps).toBeGreaterThan(50);
+    expect(pour.wrench.minRollerNormalN).toBeGreaterThanOrEqual(0);
+    for (const side of ["R", "L"]) {
+      const pinch = pour.wrench[`peakPinch${side}N`], wrist = pour.wrench[`peakWrist${side}Nm`];
+      expect(pinch).toBeGreaterThan(0);
+      expect(pinch).toBeLessThanOrEqual(pour.wrench.capacity.maxPinchN);
+      expect(wrist).toBeGreaterThan(0);
+      expect(wrist).toBeLessThanOrEqual(pour.wrench.capacity.maxWristTorqueNm);
+    }
     expect(pour.wrench.maxSaturation).toBeLessThan(1);
     expect(pour.wrench.peakForceResidualN).toBeLessThan(1e-9);
     expect(pour.wrench.peakMomentResidualNm).toBeLessThan(1e-9);

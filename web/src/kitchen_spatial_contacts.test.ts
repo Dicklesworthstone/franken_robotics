@@ -453,6 +453,36 @@ test.each([undefined, 'chest', 'hand'])('a robot hand without joint metadata sto
   expect(move(hit.links.hand!, start).fraction).toBe(1);
 });
 
+test('a turning cuff can lift off a rounded joint but cannot cut through it between clear endpoints', () => {
+  const cuff: SolidShape = {kind: 'box', c: [0, 0, 0], half: [.1, .02, .02]};
+  const joint: SolidShape = {kind: 'sphere', c: [0, 0, 0], r: .01};
+  const root = planarPose(0, 0, 0), height = .03 + 2e-10;
+  const turn = (angle: number, lift: number, fromX: number, toX: number) => {
+    const world = new SpatialContactWorld({slideIterations: 0});
+    world.registerAgent({id: 'arm', kind: 'robot', links: [
+      {id: 'cuff', shapes: [cuff]}, {id: 'joint', shapes: [joint]},
+    ]});
+    const face = (u: number) => planarPose(0, -lift * u, angle * u);
+    const pin = (u: number) => planarPose(fromX + (toX - fromX) * u, height, 0);
+    world.setAgentPose('arm', root, {cuff: face(0), joint: pin(0)});
+    const gap = (u: number) => solidGap(cuff, face(u), joint, pin(u)).gap;
+    const result = world.resolve([{id: 'arm', root: {from: root, to: root}, links: {
+      cuff: {from: face(0), to: face(1)}, joint: {from: pin(0), to: pin(1)},
+    }}]).agents.get('arm')!;
+    expect(gap(0)).toBeCloseTo(0, 8);
+    expect(gap(1)).toBeGreaterThan(.0009);
+    expect(gap(result.fraction)).toBeGreaterThanOrEqual(-1e-9);
+    return {gap, result};
+  };
+  // The far corner crosses the original plane by almost a millimetre.
+  const clear = turn(.02, .001, 0, 0);
+  expect(clear.result.fraction).toBe(1);
+  const blocked = turn(.2, 0, .03, -.04);
+  expect(blocked.gap(.25)).toBeLessThan(-.0005);
+  expect(blocked.result.fraction).toBeLessThan(.25);
+  expect(blocked.result.contacts).toHaveLength(1);
+});
+
 test('repeated closing commands cannot ratchet the loaded Optimus elbow into its shoulder housing', () => {
   const world = new SpatialContactWorld({slideIterations: 0});
   const body = makers.optimus!(false), shoulder = 'left.shoulder.roll', elbow = 'left.elbow';

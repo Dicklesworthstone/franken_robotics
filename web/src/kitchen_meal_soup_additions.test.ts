@@ -440,6 +440,10 @@ async function transfer(
 for (const hz of [30, 32]) {
   test(`p05 physically delivers and returns the broth sources at ${hz} Hz`, () =>
     transfer("broth", "p05", undefined, undefined, hz), 120_000);
+  test(`p05 physically delivers and returns the bean tin at ${hz} Hz`, () =>
+    transfer("beans-in", "p05", undefined, undefined, hz), 120_000);
+  test(`p05 cannot keep pouring beans after losing the saddle at ${hz} Hz`, () =>
+    transfer("beans-in", "p05", "lost-rest", undefined, hz), 120_000);
 }
 for (const job of ["broth", "beans-in"] as const) {
   for (const preset of ["p50", "p95"] as const) {

@@ -733,9 +733,9 @@ export class SoupStockAdditions {
     if (waterStep(p)) return this.valveTarget(p);
     const at = v.grip.clone().applyQuaternion(v.level).add(v.pin);
     const base = v === this.vessels.base;
-    // The short cook can clear the saddle without hoisting the handle 110 mm
-    // above the journal. Follow the same path back with the empty measure.
-    const clearance = base && w.preset === "p05" ? 0.020 : 0.11;
+    // The short cook clears the stock saddle by 20 mm and the bean saddle
+    // by 40 mm. Retrace the same lift with the empty vessel.
+    const clearance = w.preset === "p05" ? (base ? 0.020 : 0.040) : 0.11;
     const high = Math.max(w.parkGrip.y + 0.14, at.y + clearance), point = w.parkGrip.clone();
     const side = new Vector3(Math.sin(this.dock.yaw), 0, Math.cos(this.dock.yaw));
     if (p === "lift" || p === "return") point.y = base ? w.parkGrip.y + 0.122 : high;
@@ -761,7 +761,13 @@ export class SoupStockAdditions {
         v.pin.clone().sub(v.can.getWorldPosition(new Vector3())),
       ).y -= 0.001;
     }
-    if (p === "clear" || p === "done") point.y += 0.115;
+    if (p === "clear" || p === "done") {
+      // A straight lift catches the short cook's fingers on the parked tin.
+      if (!base && w.preset === "p05") {
+        point.addScaledVector(this.forward, -0.115);
+        point.y += 0.040;
+      } else point.y += 0.115;
+    }
     let key = v.id + "/" + p;
     if (hinge && ["tip", "empty", "level"].includes(p)) {
       const angle = this.angle(v), inc = 0.095;
@@ -785,18 +791,21 @@ export class SoupStockAdditions {
   private stance(id: Cargo, preset?: StaffFrame["preset"]) {
     const fwd = new Vector3(Math.cos(this.dock.yaw), 0, -Math.sin(this.dock.yaw));
     const side = new Vector3(Math.sin(this.dock.yaw), 0, Math.cos(this.dock.yaw));
-    const shorterBeanReach = id === "beans" && preset === "p50";
+    const stand = this.pot.mouth.clone();
+    if (id === "beans") {
+      // Stand closer to the opposite saddle so the short cook can reach
+      // both the staged tin and the high point of its arc without stepping.
+      if (preset === "p05") return stand.addScaledVector(fwd, -0.20).addScaledVector(side, -0.55);
+      if (preset === "p50") return stand.addScaledVector(fwd, -0.271).addScaledVector(side, -0.687);
+      return stand.addScaledVector(fwd, -0.23).addScaledVector(side, -0.675);
+    }
     // Line up the right shoulder with the stock grip before opening the tap.
     // Changing stance between the tap and pickup catches the carrier bail.
-    if (id === "base" && preset === "p05") {
-      return this.pot.mouth.clone().addScaledVector(fwd, -0.19).addScaledVector(side, 0.23);
-    }
-    // The shorter cook tips the stock measure from the stirring ladle's working
+    if (preset === "p05") return stand.addScaledVector(fwd, -0.19).addScaledVector(side, 0.23);
+    // The P50 cook tips the stock measure from the stirring ladle's working
     // line. This keeps the elbow past its parked handle during the high pour
     // and lets the hand reach the ladle after the empty measure is set down.
-    const stockOffset = preset === "p50" ? 0.32 : 0.39;
-    return this.pot.mouth.clone().addScaledVector(fwd, shorterBeanReach ? -0.271 : -0.23)
-      .addScaledVector(side, id === "beans" ? (shorterBeanReach ? -0.687 : -0.675) : stockOffset);
+    return stand.addScaledVector(fwd, -0.23).addScaledVector(side, preset === "p50" ? 0.32 : 0.39);
   }
   plan(b: KitchenMealService, a: MealAssignment, preset?: StaffFrame["preset"] | "g1") {
     if (this.explicitEmpty) return null;
@@ -842,16 +851,16 @@ export class SoupStockAdditions {
     if (w.phase === "pickup" && v.can.parent === v.tray) this.root.attach(v.can);
     if (preset) w.preset = preset;
     const { point, key } = this.target(v), valve = waterStep(w.phase);
-    // Once clear of the bail, advance the right shoulder over the saddle
-    // and keep the elbow above the parked ladle until the return swing.
-    const reach = id === "base" && w.preset === "p05" &&
+    // Advance the right shoulder only over the saddle. The stock measure
+    // also needs a raised elbow to clear the parked ladle on the return.
+    const reach = w.preset === "p05" &&
       ["alongside", "over", "seat", "tip", "empty", "level", "unseat", "back-alongside"].includes(w.phase);
     return {
       key,
       target: point,
       stancePoint: this.stance(id, w.preset),
-      torsoYawRad: reach ? -35 * Math.PI / 180 : undefined,
-      rightElbowSwivelRad: reach ? 1 : undefined,
+      torsoYawRad: reach ? (id === "base" ? -35 : -25) * Math.PI / 180 : undefined,
+      rightElbowSwivelRad: reach && id === "base" ? 1 : undefined,
       gesture: "touch" as const,
       held: held(w.phase),
       toolId: valve ? tapId : v.id,

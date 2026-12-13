@@ -45,6 +45,30 @@ test("cold shifts use the requested prep rig in the workcell and balance audit",
   expect(lineOnly.lines).toHaveLength(0);
 }, 120_000);
 
+function expectSupportedPourAndStir(run: ReturnType<typeof runner>, dose: "broth" | "beans") {
+  expect(run.status, run.stderr).toBe(0);
+  const { soupAdditions, stoveTools, staffBalance } = run.final;
+  const pour = soupAdditions[dose];
+  const zero = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
+  expect(pour).toMatchObject({
+    complete: true, phase: "done", spilled: zero, airborne: zero, remainingDose: zero, flowKgS: 0,
+  });
+  expect(pour.bearingContacts).toBeGreaterThan(0);
+  expect(pour.peakStaticBearingVerticalN).toBeGreaterThan(0);
+  expect(pour.peakStaticGripTangentialN).toBeGreaterThan(0);
+  expect(pour.peakLinerCompressionM).toBeGreaterThan(0);
+  expect(pour.peakLinerCompressionM).toBeLessThanOrEqual(0.000451);
+  expect(stoveTools.soup).toMatchObject({ worker: "chef-prep", step: "done" });
+  expect(stoveTools.soup.turns).toBeGreaterThanOrEqual(1);
+  const vessel = dose === "broth" ? "soup-addition-base" : "soup-addition-beans";
+  for (const id of [vessel, "stove-ladle-soup"]) {
+    const carried = staffBalance["chef-prep"].heldProps[id];
+    expect(carried.heldTicks).toBeGreaterThan(0);
+    expect(carried.overlappingTicks).toBe(0);
+    expect(carried.closest.gapM).toBeGreaterThan(0);
+  }
+}
+
 for (const clock of ["service", "camera"]) {
   test(`the P05 cook presses and releases the board brush on the ${clock} clock`, () => {
     const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
@@ -219,29 +243,24 @@ for (const clock of ["service", "camera"]) {
     const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
       "--prep-preset", "p05", "--clock", clock, "--job", "broth", "--seconds", "2400",
       "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
-    expect(run.status, run.stderr).toBe(0);
-    const { jobs, soupAdditions: { broth }, stoveTools, staffBalance } = run.final;
+    expectSupportedPourAndStir(run, "broth");
+    const { jobs, soupAdditions: { broth } } = run.final;
     expect(jobs.slice(-2)).toEqual(["pasta-pass", "broth"]);
-    const zero = { waterKg: 0, pasteKg: 0, seasoningKg: 0, beansKg: 0 };
-    expect(broth).toMatchObject({
-      complete: true, phase: "done", spilled: zero, airborne: zero, remainingDose: zero, flowKgS: 0,
-    });
     expect(broth.received.waterKg).toBeCloseTo(minestroneIngredients.brothWaterKg, 9);
     expect(broth.received.pasteKg).toBeCloseTo(minestroneIngredients.tomatoPasteKg, 9);
     expect(broth.received.seasoningKg).toBeCloseTo(minestroneIngredients.beefBaseAndSeasoningKg, 9);
     expect(broth.received.beansKg).toBe(0);
-    expect(broth.bearingContacts).toBeGreaterThan(0);
-    expect(broth.peakStaticBearingVerticalN).toBeGreaterThan(0);
-    expect(broth.peakLinerCompressionM).toBeGreaterThan(0);
-    expect(broth.peakLinerCompressionM).toBeLessThanOrEqual(0.000451);
-    expect(stoveTools.soup).toMatchObject({ worker: "chef-prep", step: "done" });
-    expect(stoveTools.soup.turns).toBeGreaterThanOrEqual(1);
-    for (const id of ["soup-addition-base", "stove-ladle-soup"]) {
-      const carried = staffBalance["chef-prep"].heldProps[id];
-      expect(carried.heldTicks).toBeGreaterThan(0);
-      expect(carried.overlappingTicks).toBe(0);
-      expect(carried.closest.gapM).toBeGreaterThan(0);
-    }
+  }, 600_000);
+
+  test(`the P05 cook tips the beans and returns the ladle on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "beans-in", "--seconds", "4600",
+      "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
+    expectSupportedPourAndStir(run, "beans");
+    const { jobs, soupAdditions: { beans } } = run.final;
+    expect(jobs.slice(-2)).toEqual(["broth", "beans-in"]);
+    expect(beans.received.beansKg).toBeCloseTo(minestroneIngredients.beansDrainedKg, 9);
+    expect(beans.received.waterKg + beans.received.pasteKg + beans.received.seasoningKg).toBe(0);
   }, 600_000);
 }
 

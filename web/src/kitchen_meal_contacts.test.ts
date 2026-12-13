@@ -10,7 +10,8 @@ import { stockpotOpening } from "./kitchen/meal_pot_filler";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { MealWorkcell } from "./kitchen/meal_workcell";
 import { parseStaffManifest } from "./kitchen/kitchen_staff";
-import { composePose, invertPose, kitchenLocalPoseFromThreeMatrix, planarPose, poseFromThreeMatrix, solidGap, vesselAgentDef, type RigidPose } from "./kitchen/spatial_contacts";
+import { composePose, invertPose, kitchenLocalPoseFromThreeMatrix, planarPose, poseFromThreeMatrix, solidGap, threeFromKitchen,
+  transformPoint, type Vec3, vesselAgentDef, type RigidPose } from "./kitchen/spatial_contacts";
 import stanceDropJson from "./kitchen/testdata/recorded-stance-drop.json";
 import type { WorkGripSnapshot } from "./kitchen/work_grip";
 import * as engine from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -245,6 +246,76 @@ test("an unloaded reaching hand sweeps native stance corrections against a hinge
   cad.group.position.negate();
   expect(tick()).toBe(1);
   expect(contacts.world.committedPose(id)!.root.p).not.toEqual(start.p);
+});
+
+test("a closing hand's rigid thumb stays where the scene stopped it on a placed handle while the body sways on", () => {
+  // On the new world module the scene stopped Optimus's thumb shell 0.04 µm off the produce tray's bar, and its body
+  // then swayed the hand on by about 1 µm a tick. Started from the body, the thumb sank 8 µm into the steel unswept.
+  const controller = new CommissaryFleetController(), id = controller.robots[0]!.id;
+  controller.setRobotArchetype(id, "optimus");
+  const packet = controller.snapshot();
+  packet.robots = packet.robots.filter(r => r.id === id);
+  packet.robots[0]!.joints.physics = "frankensim-world";
+  const cad = new KitchenCadFleet(), contacts = new ServiceContacts(new Group()), world = contacts.world;
+  const pose = () => cad.sync(packet.robots, id, null, false);
+  pose();
+  const rig = cad.visuals.get(id)!;
+  const shoulder = rig.posed.find(p => p.link.name === "left.shoulder.pitch")!;
+  const target = shoulder.node.getWorldPosition(new Vector3())
+    .add(new Vector3(.30, -.16, -.06).applyQuaternion(rig.container.quaternion));
+  const dt = 1 / 30;
+  for (let i = 0; i < 65 && !cad.setWorkTarget(id, target, .048, dt); i++) pose();
+  expect(cad.workContactReached(id, target, .048)).toBe(true);
+  const intent = new Map([[id, "produce"]]);
+  const tick = (physical: PhysicalProp[]) =>
+    contacts.resolve(cad, packet, packet, [], pose, physical, intent, dt, []).get(id)!;
+  expect(tick([])).toBe(1);
+
+  // A steel ball for a handle, 5 µm behind the thumb's rigid shell, its lining on the other side.
+  const side = cad.saveWorkGrip(id)!.hand === 1 ? "left" : "right", thumb = side + ".hand.thumb.ip";
+  const shell = world.agentSolids(id).find(s => s.link === thumb && s.shape === 1)!.solid;
+  const at = world.committedPose(id)!.links[thumb]!, origin = transformPoint(at, [0, 0, 0]);
+  const back = transformPoint(at, [0, 0, side === "left" ? -1 : 1]).map((x, i) => x - origin[i]!) as Vec3;
+  const ball = new Group(), grip = new Group();
+  grip.name = "meal_grip";
+  ball.add(grip);
+  ball.userData.contactShapes = [{kind: "sphere", c: [0, 0, 0], r: .003}];
+  const centre = transformPoint(at, [0, -.016, 0]).map((x, i) => x + .02 * back[i]!) as Vec3;
+  const gap = (c: Vec3) => solidGap(shell, at, {kind: "sphere", c, r: .003}, null).gap;
+  for (let i = 0; i < 40; i++) {
+    const g = gap(centre) - .000005;
+    for (let k = 0; k < 3; k++) centre[k] = centre[k]! - g * back[k]!;
+  }
+  expect(gap(centre)).toBeCloseTo(.000005, 10);
+  ball.position.set(...threeFromKitchen(centre));
+  ball.updateMatrixWorld(true);
+  const tray: PhysicalProp = {id: "produce", mesh: ball, holder: null};
+  expect(tick([tray])).toBe(1);
+  expect(contacts.grasp.handleOf("produce", "optimus")).toEqual([0]);
+  const near = () => world.gapsBetween({agent: id}, {agent: "produce"}, .001);
+  expect(near().map(c => [c.a.link, c.a.shape])).toEqual([[thumb, 1]]);
+  expect(near()[0]!.gap_m).toBeCloseTo(.000005, 10);
+  const audit = () => contacts.grasp.audit.get(id + "\u0000produce")!;
+
+  // The body sways 20 µm toward the steel. That would put the shell 15 µm inside, so the accepted pose stands.
+  const start = world.committedPose(id)!;
+  cad.group.position.set(...threeFromKitchen(back.map(x => .00002 * x) as Vec3));
+  for (let i = 0; i < 3; i++) {
+    expect(tick([tray])).toBe(0);
+    expect(world.committedPose(id)).toEqual(start);
+    expect(near()[0]!.gap_m).toBeCloseTo(.000005, 10);
+    expect(contacts.last!.contacts.some(c => c.a.link === thumb && c.a.shape === 1 && c.b.fixture === "vessel:produce")).toBe(true);
+  }
+  expect(audit().deepest.forbidden).toBe(0);
+
+  // Picked up there, the hand keeps the grip the scene accepted, and the scene goes on with the body.
+  tray.holder = id;
+  expect(tick([tray])).toBe(1);
+  expect(world.committedPose(id)!.root).toEqual(poseFromThreeMatrix(rig.modelRoot.matrixWorld));
+  expect(world.hasCarriedVessel(id)).toBe(true);
+  expect(near()[0]!.gap_m).toBeCloseTo(.000005, 9);
+  expect(audit().deepest.forbidden).toBe(0);
+  expect(audit().overlapTicks.forbidden).toBe(0);
 });
 
 test("the physical spare cookware rests on GLB shelves and leaves both worktops clear", async () => {

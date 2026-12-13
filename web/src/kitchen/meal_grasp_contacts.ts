@@ -426,18 +426,7 @@ export class GraspContacts {
       const seen = new Set<GraspClass>();
       for (const contact of this.world.gapsBetween({ agent: p.worker }, { agent: p.prop }, 0)) {
         if (!(contact.gap_m < -GRASP_SURFACE_TOLERANCE_M)) continue;
-        const leftHandles = p.hand.kind === "staff" ? this.handleOfLeft(p.prop) : [];
-        const byRightHand = p.hand.selectors.some((s) => covers(s, contact.a));
-        const onRightHandle = contact.b.shape !== undefined && p.handles.includes(contact.b.shape);
-        const byLeftHand = leftHandles.length > 0 && contact.a.link !== undefined &&
-          (workingLeftThumb.some(l => l === contact.a.link) || workingLeftIndex.some(l => l === contact.a.link));
-        const onLeftHandle = contact.b.shape !== undefined && leftHandles.includes(contact.b.shape);
-        const validPair = (byRightHand && onRightHandle) || (byLeftHand && onLeftHandle);
-        const kind: GraspClass = !validPair
-          ? "forbidden"
-          : contact.gap_m >= -this.give - GRASP_SURFACE_TOLERANCE_M
-          ? "pad-on-handle"
-          : "past-give";
+        const kind = this.classify(p.hand, p.handles, p.prop, contact);
         const o: GraspOverlap = { worker: p.worker, prop: p.prop, held: p.held, enforced: p.enforced, kind, contact };
         out.push(o);
         seen.add(kind);
@@ -450,6 +439,38 @@ export class GraspContacts {
     }
     this.last = out;
     return out;
+  }
+
+  /** An overlap between a worker's solid and a prop's: a pad on its handle within the give, past it, or anything else. */
+  private classify(hand: GraspHand, handles: readonly number[], prop: string, contact: ContactPoint): GraspClass {
+    const leftHandles = hand.kind === "staff" ? this.handleOfLeft(prop) : [];
+    const byRightHand = hand.selectors.some((s) => covers(s, contact.a));
+    const onRightHandle = contact.b.shape !== undefined && handles.includes(contact.b.shape);
+    const byLeftHand = leftHandles.length > 0 && contact.a.link !== undefined &&
+      (workingLeftThumb.some(l => l === contact.a.link) || workingLeftIndex.some(l => l === contact.a.link));
+    const onLeftHandle = contact.b.shape !== undefined && leftHandles.includes(contact.b.shape);
+    const validPair = (byRightHand && onRightHandle) || (byLeftHand && onLeftHandle);
+    return !validPair
+      ? "forbidden"
+      : contact.gap_m >= -this.give - GRASP_SURFACE_TOLERANCE_M
+      ? "pad-on-handle"
+      : "past-give";
+  }
+
+  /**
+   * For an enforced grasp, how deep the worker reaches into the prop where `observe` would class it a fault, at the
+   * committed poses: the deepest rigid solid in it, or how far a pad is past its give (negative metres); 0 when none.
+   */
+  refusedDepth(worker: string, prop: string, fleet: GraspFleet): number {
+    if (!this.world.hasAgent(worker) || !this.world.hasAgent(prop)) return 0;
+    const hand = this.hand(worker, fleet, prop), handles = this.handleOf(prop, hand.kind);
+    if (!this.options.enforce?.(hand.kind, worker, prop) || !handles.length || !hand.selectors.length) return 0;
+    let depth = 0;
+    for (const contact of this.world.gapsBetween({ agent: worker }, { agent: prop }, 0)) {
+      const kind = this.classify(hand, handles, prop, contact);
+      if (kind !== "pad-on-handle") depth = Math.min(depth, kind === "forbidden" ? contact.gap_m : contact.gap_m + this.give);
+    }
+    return depth;
   }
 
   /** Grasps whose overlaps went past the give or outside the hand and handle: what a bounded grasp would refuse. */

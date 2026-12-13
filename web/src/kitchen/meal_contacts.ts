@@ -599,10 +599,11 @@ export class ServiceContacts {
    * against everyone and everything else. Where it is clear, the step (its own links included) starts from the body.
    * Where steel is in the way, the accepted pose stands.
    */
-  private followBody(id: string, accepted: PosedBody, body: Pick<PosedBody, "root" | "links">, proposals: AgentProposal[]) {
+  private followBody(id: string, accepted: PosedBody, body: Pick<PosedBody, "root" | "links" | "grip">, proposals: AgentProposal[]) {
     const loads = [...this.placed].filter(([, p]) => p.holder === id);
-    if (loads.some(([, p]) => p.driven || !p.offset) || loads.length && !accepted.grip) return;
-    const moved = new Map(loads.map(([load, p]) => [load, composePose(accepted.grip!, p.offset!)]));
+    const grip = body.grip ?? accepted.grip;
+    if (loads.some(([, p]) => p.driven || !p.offset) || loads.length && !grip) return;
+    const moved = new Map(loads.map(([load, p]) => [load, composePose(grip!, p.offset!)]));
     const still = (m: LinkMotion): LinkMotion => ({from: m.from, to: m.from});
     const each = (motions: Record<string, LinkMotion> | undefined, f: (m: LinkMotion, name: string) => LinkMotion) =>
       Object.fromEntries(Object.entries(motions ?? {}).map(([name, m]) => [name, f(m, name)]));
@@ -619,9 +620,22 @@ export class ServiceContacts {
     if (!clear) return;
     accepted.root = body.root;
     accepted.links = body.links;
+    accepted.grip = grip;
     own.root = {from: body.root, to: own.root.to};
     own.links = each(own.links, (m, link) => ({from: body.links[link] ?? m.to, to: m.to}));
     for (const [load, pose] of moved) this.placed.get(load)!.pose = pose;
+  }
+  /**
+   * Whether the body puts a solid of the robot deeper into `prop` than the accepted pose does, where its grasp
+   * refuses one: a rigid finger shell in the steel, or a pad past its give.
+   */
+  private bodyIntrudes(id: string, prop: string, body: Pick<PosedBody, "root" | "links">,
+    accepted: {root: RigidPose; links: Record<string, RigidPose>}, cad: KitchenCadFleet) {
+    if (!this.world.hasAgent(prop)) return false;
+    const before = this.grasp.refusedDepth(id, prop, cad);
+    this.world.setAgentPose(id, body.root, body.links);
+    try { return this.grasp.refusedDepth(id, prop, cad) < Math.min(0, before); }
+    finally { this.world.setAgentPose(id, accepted.root, accepted.links); }
   }
   /** Patrol and manual waypoints use the same posed links and moving fixture contacts as food service. */
   patrol(cad: KitchenCadFleet, from: FleetPacket, to: FleetPacket) {
@@ -657,19 +671,28 @@ export class ServiceContacts {
     // step can translate and rotate the wrist *after* the scene clipped it.
     // Reuse the accepted link poses for every retry, so the fingers and the
     // steel cross that correction together and a rejected step moves neither.
-    const measured = new Map<string, Pick<PosedBody, "root" | "links">>();
+    const measured = new Map<string, Pick<PosedBody, "root" | "links" | "grip">>();
     for (const robot of from.robots) {
       const body = previous.get(robot.id);
       if (!body || robot.joints.physics !== "frankensim-world") continue;
       // A moving control or lid has its own trajectory in the solver. Sweep
       // the reaching fingers from the same instant, including after release.
       const target = intent.get(robot.id);
-      if (!this.world.hasCarriedVessel(robot.id) &&
-          !(target && cad.saveWorkGrip(robot.id)?.activeMask &&
-            physical.some(p => p.id === target && (p.rinsePaddle || p.movableLid)))) continue;
+      const reaching = !this.world.hasCarriedVessel(robot.id) &&
+        !(target && cad.saveWorkGrip(robot.id)?.activeMask &&
+          physical.some(p => p.id === target && (p.rinsePaddle || p.movableLid)));
+      if (reaching && !target) continue;
       const accepted = this.world.committedPose(robot.id);
       if (!accepted) continue;
-      measured.set(robot.id, {root: body.root, links: body.links});
+      // Closing on a placed prop, the scene stops a rigid finger at the steel while the body sways on. Started from
+      // the body, that drift is never swept, and the resolver only keeps a pair that starts inside from going deeper.
+      if (reaching && !this.bodyIntrudes(robot.id, target!, body, accepted, cad)) continue;
+      measured.set(robot.id, {root: body.root, links: body.links, grip: body.grip});
+      if (reaching && body.grip && body.pinch) {
+        // The grip frame goes back with its wrist, so a pickup from here keeps the hand on the handle as accepted.
+        const wrist = body.pinch.link, b = body.links[wrist], a = accepted.links[wrist];
+        if (a && b) body.grip = composePose(composePose(a, invertPose(b)), body.grip);
+      }
       body.root = accepted.root;
       body.links = accepted.links;
     }

@@ -87,6 +87,8 @@ interface WorkcellOptions {
   clockHeld?: () => boolean;
   /** Cooks keep their path past robots (`MealTrafficOptions.cooksKeepPath`). */
   cooksKeepPath?: boolean;
+  /** True to load detailed textured MakeHuman staff skins; false uses the lightweight manifest chef GLBs. */
+  detailedStaff?: boolean;
   onRosterChange?: (crew: MealCrew) => void;
   onShowPass?: (dock: MealStations["pass"]) => void;
   onShowStation?: (dock: MealStations["pass"]) => void;
@@ -235,7 +237,10 @@ export async function createMealWorkcell(options: WorkcellOptions) {
     initKitchenWasm(),
   ]);
   if (!physics?.kitchen_door_exchange) throw new Error("FrankenSim appliance doorway solver is unavailable");
-  const view = await KitchenStaffView.load(rigs, chefs.map((c) => c.preset));
+  const presets = chefs.map((c) => c.preset);
+  const view = options.detailedStaff === false
+    ? await KitchenStaffView.loadLight(rigs, presets)
+    : await KitchenStaffView.load(rigs, presets);
   return new MealWorkcell(options, stations, rigs, measurements, props, view);
 }
 
@@ -2433,10 +2438,14 @@ export class MealWorkcell {
       const cargo = assignment && b.cargo(assignment.id);
       const loaded = cargo && b.lots[cargo].holder === worker.id;
       if (worker.role === "cook") {
-        const hotel = loaded && (cargo === "soup-pan" || cargo === "pasta-pan" || cargo === "produce")
+        // A kettle in the middle of a pour belongs to the tool action, not
+        // the delivery lot. A traffic hold must keep both accepted grips.
+        const pairedTool = tool?.held && "leftTarget" in tool && tool.leftTarget instanceof Vector3;
+        const hotel = pairedTool ? this.measuredStaffLoad(worker.id, tool.toolId)
+          : loaded && (cargo === "soup-pan" || cargo === "pasta-pan" || cargo === "produce")
           ? this.measuredStaffLoad(worker.id, cargo) : undefined;
         const heldKg = loaded ? hotel?.mass_kg ?? this.carriedMass(worker.id, b.lots[cargo].kg) : undefined;
-        const oneHand = cargo !== "soup-pan" &&
+        const oneHand = !pairedTool && cargo !== "soup-pan" &&
           (heldKg === undefined ? Boolean(tool?.held) : heldKg < HEAVY_DUAL_HAND_THRESHOLD_KG);
         const shortHold = hotel && !decision.via.length &&
           Math.hypot(decision.stand[0] - worker.position[0], decision.stand[1] - worker.position[1]) < STAFF_FACING_WALK_MAX_M - .02;
@@ -2662,7 +2671,16 @@ export class MealWorkcell {
       // Traffic already observes the carrier's posed links and all four corners of its load.
       // After a peer gives way, resume the loaded aisle instead of cutting a chassis-width
       // corner around the peer's old position and swinging the rim into the next fixture.
-      if (decision?.toGoal) {
+      if (decision?.toGoal && !traffic?.waitFor && cook && cookHotel && this.loadedAisles.has(worker.id)) {
+        // Traffic found a way past a peer for the cook's body. The inside
+        // corner can still catch the pan. Replan the loaded aisle around
+        // the crew without committing to the narrower grid's waypoints.
+        route = this.routeAroundCrew(worker, route, true);
+        if (!route.length) {
+          this.holdBlockedRoute(worker);
+          return;
+        }
+      } else if (decision?.toGoal) {
         const detourEnd = trafficVia.at(-1) ?? worker.position;
         const detourBehind = yaw !== undefined
           ? (detourEnd[0] - point[0]) * -Math.cos(yaw) + (detourEnd[1] - point[1]) * -Math.sin(yaw)
@@ -3363,6 +3381,12 @@ export class MealWorkcell {
           shift.y += 0.025;
           cad.setWorkTarget(r.id, this.at.clone().add(shift), 0.048, this.stepSeconds,
             releasing.waistPitch, { precision: "carry", selfContacts });
+        } else if (releasing.unheld && r.archetype_id === "optimus" && move && move.fraction < 1 &&
+            move.contacts.some(c => !c.compliant && c.a.agent === r.id && isArmLink(c.a.link) && c.b.fixture?.startsWith("fx_"))) {
+          // After a failed pickup both hands are empty. Freezing them on
+          // the first step back can pin the other glove to a rack. Let the
+          // arm motors withdraw along the measured fixture normal.
+          cad.setWorkTarget(r.id, null, .048, this.stepSeconds, undefined, { returnToGait: true });
         }
         continue;
       }

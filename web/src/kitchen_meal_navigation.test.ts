@@ -796,6 +796,152 @@ test("the loaded cook resumes the clear aisle after the G1 gives way without tur
   cell.dispose();
 }, 45_000);
 
+async function storageWorkcell() {
+  const assets = new URL("../static/kitchen/", import.meta.url), loader = new GLTFLoader();
+  thermal.initSync({module: await Bun.file(new URL("thermal/fs_kitchen_engine_bg.wasm", assets)).arrayBuffer()});
+  const lab = measureKitchenLab(thermal), stations = mealStations(model.fixtures);
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  const props = await MealProps.load(stations, async id =>
+    (await loader.parseAsync(await Bun.file(new URL("meal/" + id + ".glb", assets)).arrayBuffer(), "")).scene);
+  const kitchen = await fittedKitchen(), scene = new Scene(), cad = new KitchenCadFleet();
+  scene.add(kitchen, cad.group);
+  const rigs = parseStaffManifest(await Bun.file(new URL("staff/staff_rig_manifest.json", assets)).json());
+  const fleet = new CommissaryFleetController(room, "service");
+  const cell = new MealWorkcell({scene, manifest: model, controller: fleet, cadFleet: cad,
+    contacts: new ServiceContacts(kitchen)}, stations, rigs, lab, props);
+  return {cell, batch, props, fleet, cad, kitchen};
+}
+
+test("a traffic stop on the way to the griddle keeps both kettle grips and the measured load", async () => {
+  const {cell, batch, props, fleet, cad} = await storageWorkcell();
+  cell.start("hybrid", "minestrone", batch);
+  const crew = cell["crew"], id = "chef-line", dt = 1 / 30;
+  // After seven ladle strokes the cook carries the kettle and both rim rests.
+  const job = {id: "probe", phase: "collect", worker: id, station: "soup", progress: 0} as const;
+  batch.assignments.set(id, job);
+  const transfer = props.soupTransfer, finish = transfer["finish"], kettle = finish.kettle;
+  transfer["active"] = {worker: id, step: "finish", last: -Infinity, preset: "p95"};
+  transfer["referenceKg"] = 3.68;
+  finish["task"] = "over-plate";
+  kettle.mount();
+  kettle.accept(kettle.translated(new Vector3(-.49, .31, 1.02)));
+  const {target, leftTarget} = kettle.hands(kettle.pose());
+  const point = (v: Vector3) => ({x: v.x, y: -v.z, z: v.y});
+  const at = {x: 13.546, y: 7.1745, yaw: 0}, load = cell["measuredStaffLoad"](id, kettle.id);
+  expect(load?.mass_kg).toBeGreaterThan(6);
+  crew.release(id);
+  crew.dispatch({staff_id: id, preset: "p95", seq: 10, at, goal: at, activity: "prep", gesture: "touch",
+    carry_hand: "both", work_point: point(target), left_work_point: point(leftTarget), load});
+  for (let i = 0; i < 50; i++) crew.step(dt);
+  cell["people"] = crew.frames();
+  cell["commandSeq"] = 10;
+  cell["handStages"].set(id, {key: "probe/collect/soup/soup-kettle/round-valve/0.000", step: 2, implement: kettle.id});
+  // The cook has already turned to the range before lifting the kettle. Keep
+  // the same aligned approach as the preceding round-valve step.
+  cell["staffAprons"].set(id, {task: "probe/soup/" + kettle.id, at: [at.x, at.y], facing: at.yaw, aligned: true});
+  const packet = fleet.snapshot();
+  cad.sync(packet.robots, id, null, false);
+  cell["observeTraffic"](1 / 6, packet);
+  const worker: MealWorker = {id, position: [at.x, at.y], role: "cook"};
+  cell["direct"](worker, job);
+  const traffic = cell["traffic"]!, track = traffic["tracks"].get(id)!;
+  const member = crew["members"].get(id);
+  if (!member) throw new Error("missing kettle carrier");
+  expect(member.dispatch).toMatchObject({activity: "prep", preserve_work_grip: true, carry_hand: "both", load});
+  const {goal} = member.dispatch;
+  expect(goal.x).toBeCloseTo(14.116, 3);
+  const before = member.solved.sockets;
+  traffic["setPlan"](track, "hold", [worker.position], "optimus-01", "waiting at the griddle", at.yaw);
+  cell["direct"](worker, job);
+  expect(member.dispatch).toMatchObject({activity: "carry", keep_grip: true, carry_hand: "both", load});
+  for (let i = 0; i < 6; i++) {
+    crew.step(dt);
+    for (const grip of ["grip_L", "pinch_grip_R"] as const) {
+      const held = new Vector3(...member.solved.sockets[grip]);
+      expect(held.distanceTo(new Vector3(...before[grip]))).toBeLessThan(.001);
+    }
+  }
+  traffic["setPlan"](track, "go", [track.goal!], null, "way clear");
+  cell["people"] = crew.frames();
+  cell["direct"](worker, job);
+  expect(member.dispatch).toMatchObject({activity: "prep", preserve_work_grip: true, carry_hand: "both", load});
+  expect(crew.step(dt).find(f => f.staff_id === id)?.root.x).toBeGreaterThan(at.x);
+  cell.dispose();
+}, 60_000);
+
+test("the cook detouring with the pasta hotel keeps the loaded route clear of the speed rack", async () => {
+  const {cell, batch, props, fleet, cad, kitchen} = await storageWorkcell();
+  cell.start("hybrid", "minestrone", batch);
+  // The line cook has taken the pan from the range after a blocked pickup.
+  const id = "chef-line", start: FloorPoint = [12.48, 8.98], crew = cell["crew"];
+  for (const [actor, x, y, yaw] of [
+    ["optimus-01", 10.9980234, 11.2367859, -1.0808374],
+    ["g1-01", 11.5971483, 8.4364412, 2.5656015],
+    ["quad-arm-01", 7.1642098, 1.5251876, 3.0867993],
+  ] as const) {
+    const robot = fleet.robots.find(r => r.id === actor)!;
+    robot.pose = {t: [x, y, 0], q: quatFromRpy(0, 0, yaw)};
+    robot.yaw_rad = yaw;
+    cell["waiting"].set(actor, [x, y]);
+  }
+  const at = {x: start[0], y: start[1], yaw: 2.54014499};
+  crew.release(id);
+  crew.dispatch({staff_id: id, preset: "p95", seq: 10, at, goal: at, activity: "carry", carry_hand: "right",
+    load: {id: "pasta-pan", mass_kg: 2.569408291, size_m: [.325, .265, .10]}});
+  cell["people"] = crew.frames();
+  cell["commandSeq"] = 10;
+  const job = {id: "pasta-pass", phase: "deliver", worker: id, station: "pass", progress: 0} as const;
+  batch.assignments.set(id, job);
+  Object.assign(batch.lots["pasta-pan"], {at: "pasta", kg: 1.790408291, holder: id});
+  props.update(batch);
+  cell["withdrawals"].set(id, {job: job.id, source: "pasta", stance: [13.87796717, 8.63292979],
+    yaw: 0, index: 0, steps: [], cleared: true});
+  const radius = .96, maps: KitchenWalkMap[] = [];
+  for (let r = radius; r > .52; r -= .06) maps.push(new KitchenWalkMap(
+    room.room_width_m, room.room_depth_m, fleet.map.static_aabbs, r, 1.85));
+  cell["loadedAisles"].set(id, {radius, maps, cookware: []});
+  const packet = fleet.snapshot();
+  cad.sync(packet.robots, id, null, false);
+  cell["observeTraffic"](1 / 6, packet);
+  const worker: MealWorker = {id, position: start, role: "cook"};
+  cell["direct"](worker, job);
+  const traffic = cell["traffic"]!, track = traffic["tracks"].get(id)!;
+  const goal = track.goal!;
+  const detour: FloorPoint[] = [[11.65, 9.55], [10.15, 9.65], [8.85, 11.05], [7.75, 11.05], [6.95, 12.75], goal];
+  traffic["setPlan"](track, "detour", detour, null, "around optimus-01");
+  cell["direct"](worker, job);
+  const member = crew["members"].get(id);
+  if (!member) throw new Error("missing line cook");
+  const commanded = member.waypoints.map(({x, y}) => [x, y] as FloorPoint);
+  expect(traffic.current(id)?.state).toBe("detour");
+  expect(commanded.at(-1)).toEqual(goal);
+  // Sweep the first leg of each path with the measured offset of the steel in the
+  // cook's frame. The rack upright is outside the body's travel corridor.
+  const rack = "fx_speedrack_8", world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
+  world.addFixturesFromGltf(kitchen, {skip: n => n.parent === kitchen && n.name !== rack});
+  world.registerAgent(vesselAgentDef("hotel", [0, 0, 0], visibleSolids(props.cargo.get("pasta-pan")!)));
+  const sweep = (next: FloorPoint) => {
+    const yaw = Math.atan2(next[1] - start[1], next[0] - start[0]);
+    const angle = yaw - at.yaw, c = Math.cos(angle), s = Math.sin(angle);
+    const dx = 11.221297301 - 11.687988170, dy = 10.003368892 - 9.523224655;
+    const pose = ([x, y]: FloorPoint) => planarPose(x + c*dx - s*dy, y + s*dx + c*dy, yaw, 1.097033328);
+    const motion = {from: pose(start), to: pose(next)};
+    world.setAgentPose("hotel", motion.from, {body: motion.from});
+    return world.resolve([{id: "hotel", root: motion, links: {body: motion}}]).agents.get("hotel")!;
+  };
+  const blocked = sweep(detour[0]!);
+  expect(blocked.fraction).toBeLessThan(1);
+  expect(blocked.contacts.some(c => c.b.fixture === rack)).toBe(true);
+  expect(sweep(commanded[0]!).fraction).toBe(1);
+  // An explicit reservation still belongs to the peer. Preserve its route.
+  const bay: FloorPoint = [12.45, 9.32];
+  traffic["setPlan"](track, "yield", [bay], "optimus-01", "oncoming optimus-01", at.yaw);
+  cell["direct"](worker, job);
+  expect(member.waypoints.map(({x, y}) => [x, y])).toEqual([bay]);
+  expect(member.dispatch.walk_facing_rad).toBe(at.yaw);
+  cell.dispose();
+}, 60_000);
+
 test("the raw Optimus toe is stopped by the speed-rack caster and can lift clear with a different motor step", async () => {
   const scene = await fittedKitchen();
   const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
@@ -1551,11 +1697,18 @@ test("a ladle handle raised from the pasta and soup hotels clears the P95 chest 
   } finally { cell.dispose(); }
 }, 30_000);
 
-test.each([30, 32] as const)("an unloaded Optimus pulls its struck free right finger clear of fx_speedrack_7 while retracting its left hand at %i Hz (frob-o32eg)", async (hz) => {
+test.each([30, 32] as const)("an unloaded Optimus pulls its struck free right finger clear of fx_speedrack_7 while retracting its left hand at %i Hz (frob-o32eg)",
+  hz => rackRetreat(hz, false), 30_000);
+
+test.each([30, 32] as const)("the first step out of a failed pickup frees the empty glove from the rack at %i Hz",
+  hz => rackRetreat(hz, true), 30_000);
+
+async function rackRetreat(hz: 30 | 32, exiting: boolean) {
   await MeshoptDecoder.ready;
   addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
-  const kitchen = await fittedKitchen(), contacts = new ServiceContacts(kitchen), world = contacts.world;
-  const fleet = new CommissaryFleetController(room, "service"), cad = new KitchenCadFleet();
+  const {cell, fleet, cad} = await storageWorkcell();
+  const contacts = cell["contacts"], world = contacts.world;
+  // Resolve each proposed step exactly once below, including its prior grip.
   fleet.startServiceShift("hybrid");
   const id = "optimus-01", opt = fleet.robots.find(r => r.id === id)!;
   // Exact rack7-right-index-1494.json witness: left hand (hand=1, activeMask=2) retreating after unheld handoff
@@ -1581,6 +1734,7 @@ test.each([30, 32] as const)("an unloaded Optimus pulls its struck free right fi
     [-0.248298, 0.150571, -0.024256, 0.185126, -0.0034, 0.11912, -0.107953, -0.33478, -0.384998, -0.378815, -0.435637, -0.378815, -0.435637, -0.378815, -0.435637, -0.411909, -0.242365, -0.290837],
   ];
   const dt = 1 / hz;
+  cell["stepSeconds"] = dt;
   opt.pose = {t: [pose.x, pose.y, 0], q: quatFromRpy(0, 0, pose.yaw)};
   opt.yaw_rad = pose.yaw;
   opt.joints = {...opt.joints, ...joints, leg_angles_rad: {...joints.leg_angles_rad}};
@@ -1605,6 +1759,10 @@ test.each([30, 32] as const)("an unloaded Optimus pulls its struck free right fi
     const priorWork = cad.saveWorkGrip(id)!;
     const next = fleet.step(dt, {source: "idle", frame_seq: seq, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0});
     const f = contacts.resolve(cad, pkt, next, [], (p, move) => {
+      if (exiting && seq >= 2) {
+        cell["pose"](p, move);
+        return;
+      }
       cad.sync(p.robots, id, null, false);
       if (move) cad.setWorkTarget(id, relTarget, .055, dt, undefined, {precision: "approach", attitude: relAtt});
     }, [], new Map(), dt, [], undefined, {
@@ -1627,6 +1785,19 @@ test.each([30, 32] as const)("an unloaded Optimus pulls its struck free right fi
   // Negative control: clearing observed fixture contacts keeps the unsteered right finger clipped against fx_speedrack_7.
   cad.observeWorkContacts(id, []);
   expect(runStep(1)).toBeLessThan(.1);
+  if (exiting) {
+    // The vessel is still on its support. The workcell normally holds the
+    // arms fixed during a backstep, which leaves this contact unresolved.
+    const exit: FloorPoint = [pose.x - .46 * Math.cos(pose.yaw), pose.y - .46 * Math.sin(pose.yaw)];
+    cell["releasing"].set(id, {job: "pasta-pass", station: "pasta", object: "pasta-pan",
+      unheld: true, stance: [pose.x, pose.y], yaw: pose.yaw, exit, target: relTarget});
+    fleet.setTaskPath(id, [[...exit, 0]], "Withdraw", {yaw: pose.yaw, toleranceM: .035, faceDockOnApproach: true});
+    expect(runStep(2)).toBe(1);
+    const gaps = world.gapsBetween({agent: id, link: "right.hand.index.pip"}, {fixture: "fx_speedrack_7"}, .05);
+    expect(Math.min(...gaps.map(g => g.gap_m))).toBeGreaterThan(world.skin);
+    cell.dispose();
+    return;
+  }
   // Once observeWorkContacts retains the rigid rack strike, clearFreeHands separates the right digit while
   // keeping the rack 100% solid and continuing the left-hand release at fraction 1.
   for (let i = 2; i <= 9; i++) expect(runStep(i)).toBe(1);
@@ -1641,7 +1812,8 @@ test.each([30, 32] as const)("an unloaded Optimus pulls its struck free right fi
   const leftShoulder = cad.visuals.get(id)!.posed.find(p => p.link.name === "left.shoulder.pitch")!.node.getWorldPosition(new Vector3());
   cad.setWorkTarget(id, leftShoulder.clone().add(new Vector3(0.25, -0.25, 0)), .055, dt);
   expect(cad.saveWorkGrip(id)!.hand).toBe(1);
-}, 30_000);
+  cell.dispose();
+}
 
 test.each([30, 32] as const)("P50 carries the diced 3.25 kg produce tray past a fourth arm-dog with mid-carry hold and tilts it into the soup pot at %i Hz (frob-f1u93)", async (hz) => {
   await MeshoptDecoder.ready;

@@ -3529,9 +3529,14 @@ export class MealWorkcell {
           } else delta.addScaledVector(normal, Math.max(0, relief - delta.dot(normal)));
           delta.clampLength(0, .28 * this.stepSeconds);
         }
+        // Once the pads have opened, lift from the last accepted attitude. A
+        // position-only solve curls the wrist into the cuff, then back into
+        // the rim. Re-anchoring each tick lets the elbow share the lift and
+        // keeps the wrist free to yield to measured contact.
+        const openAtSink = sinkRelease && cad.workContactReached(r.id, this.at, opening);
         cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch,
           releasing?.wristAtRelease ? { precision: pad ? "carry" : "approach",
-            attitude: sinkRelease && cad.workContactReached(r.id, this.at, opening) ? undefined : releasing.wristAtRelease, selfContacts } :
+            attitude: openAtSink ? this.toolAttitude : releasing.wristAtRelease, selfContacts } :
             leavingPaddle || r.archetype_id === "optimus" && releasing?.object === "produce" ? { precision: "approach" } : undefined);
         continue;
       }

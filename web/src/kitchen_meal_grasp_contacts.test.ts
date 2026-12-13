@@ -656,7 +656,7 @@ test("the wet Optimus hand releases the sink while a distant arm-dog takes a fas
   cell.dispose();
 });
 
-test("Optimus lifts the empty wrist off its own forearm during the recorded sink release", async () => {
+test.each([30, 32])("Optimus lifts the empty wrist off its own forearm during the recorded sink release at %i Hz", async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
   cell.start("hybrid", batch.menu, batch);
@@ -689,8 +689,8 @@ test("Optimus lifts the empty wrist off its own forearm during the recorded sink
   ]);
   localProps["deposited"].set("produce", {at: "sink", pose: kitchenLocalPoseFromThreeMatrix(trayPose)});
   localProps.update(batch);
-  contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), STEP_S, []);
-  cell["stepSeconds"] = STEP_S;
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), 1 / hz, []);
+  cell["stepSeconds"] = 1 / hz;
   cell["releasing"].set(id, {job: "produce", station: "sink", object: "produce", stance: [x, y], yaw,
     waistPitch: -.22, target, wristAtRelease: new Quaternion(-.3937111, .7155337, -.1992952, .5415575).normalize()});
   const solids = contacts.world.agentSolids(id);
@@ -701,7 +701,7 @@ test("Optimus lifts the empty wrist off its own forearm during the recorded sink
     return solidGap(wrist.solid, links[wrist.link]!, forearm.solid, links[forearm.link]!).gap;
   };
   expect(gap()).toBeCloseTo(0, 7);
-  for (let tick = 0; tick < 60; tick++) {
+  for (let tick = 0; tick < 2 * hz; tick++) {
     cell["accept"](packet, packet);
     expect(gap()).toBeGreaterThanOrEqual(-1e-8);
     expect(contacts.world.gapsBetween({agent: id}, {agent: "produce"}, 0)).toHaveLength(0);

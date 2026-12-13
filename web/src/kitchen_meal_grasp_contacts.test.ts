@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Mesh, ObjectLoader, Quaternion, Scene, Vector3 } from "three";
+import { Box3, Group, Matrix4, Mesh, ObjectLoader, Quaternion, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { makers, type Link } from "./figures/bodies";
 import { QUAD_ARM } from "./figures/quad-arm";
@@ -655,6 +655,61 @@ test("the wet Optimus hand releases the sink while a distant arm-dog takes a fas
   }
   cell.dispose();
 });
+
+test("Optimus lifts the empty wrist off its own forearm during the recorded sink release", async () => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start("hybrid", batch.menu, batch);
+  batch.completed.add("produce");
+  batch.lots.produce.at = "sink";
+
+  // Shipped world, seed 101 at 300 s. Keep the feet planted and replay the
+  // accepted encoders, including the two wrist angles at the hard stop.
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, x = 2.2694897719, y = 18.2372154874, yaw = 1.5707961548;
+  controller.robots = [robot];
+  robot.pose.t = [x, y, 0];
+  robot.yaw_rad = yaw;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [0, 0, .9672913739];
+  robot.joints.leg_angles_rad = {"waist.yaw": -.0000036862};
+  const packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const left = [.8375718645011091, -.09440795918830582, .013474582548620903, .13603142302293697,
+    1.1862154206425948, .8730061534507693, -.5591784730739979, -.33480224609375, -.3850225830078125,
+    -.9, -1.035, -.9, -1.035, -.9, -1.035, -.4119091796875, -.242364501953125, -.29083740234375];
+  cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, angles: [prior.angles[0]!, left], waistPitch: -.22});
+  const hand = new Vector3(), target = new Vector3(2.040618048, 1.154787262, -18.70608665);
+  expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+  expect(hand.distanceTo(new Vector3(2.035135, 1.041053, -18.769166))).toBeLessThan(.001);
+  const trayPose = new Matrix4().fromArray([
+    -.0006232811, .0001358888, -.9999997965, 0, .000491416, .9999998701, .0001355825, 0,
+    .999999685, -.0004913314, -.0006233478, 0, 2.087052886, .926405373, -18.895890426, 1,
+  ]);
+  localProps["deposited"].set("produce", {at: "sink", pose: kitchenLocalPoseFromThreeMatrix(trayPose)});
+  localProps.update(batch);
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), STEP_S, []);
+  cell["stepSeconds"] = STEP_S;
+  cell["releasing"].set(id, {job: "produce", station: "sink", object: "produce", stance: [x, y], yaw,
+    waistPitch: -.22, target, wristAtRelease: new Quaternion(-.3937111, .7155337, -.1992952, .5415575).normalize()});
+  const solids = contacts.world.agentSolids(id);
+  const wrist = solids.find(s => s.link === "left.wrist.yaw" && s.shape === 0)!;
+  const forearm = solids.find(s => s.link === "left.forearm.roll" && s.shape === 1)!;
+  const gap = () => {
+    const links = contacts.world.committedPose(id)!.links;
+    return solidGap(wrist.solid, links[wrist.link]!, forearm.solid, links[forearm.link]!).gap;
+  };
+  expect(gap()).toBeCloseTo(0, 7);
+  for (let tick = 0; tick < 60; tick++) {
+    cell["accept"](packet, packet);
+    expect(gap()).toBeGreaterThanOrEqual(-1e-8);
+    expect(contacts.world.gapsBetween({agent: id}, {agent: "produce"}, 0)).toHaveLength(0);
+    expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+  }
+  expect(hand.distanceTo(target)).toBeLessThan(.03);
+  cell.dispose();
+}, 30000);
 
 test("the wet Optimus wrist withdraws past the deposited produce tray before backing off the sink", async () => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell();

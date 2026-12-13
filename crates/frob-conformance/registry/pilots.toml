@@ -1395,3 +1395,20 @@ verdict = "falsifier-rejected"
 limits = ["Four sibling workarounds recorded with upstream items: (1) fs-io export_decoded_faceted_brep lacks a direct Soup entry point, worked around via syntax StepDocument -> write_step_with_limits -> parse_step_with_limits -> decode_faceted_brep_with_limits -> export_decoded_faceted_brep_with_limits (FD-FSIM-26); (2) fs-io export_3mf hardcodes unit=millimeter in 3D/3dmodel.model without scaling metre inputs, worked around by scaling metres by 1000 before export_3mf and converting back via the XML unit attribute on read-back (FD-FSIM / N31a-34); (3) fs-io provides export_3mf and export_glb writers without read_3mf or read_glb readers, worked around with independent 3MF ZIP/XML and GLB binary parsers (FD-FSIM / N31a-34); (4) fs-fab min_feature_size is tagged Process::Additive and accepts caller-supplied scalar mm dimensions rather than mesh evaluation, worked around by passing wall thickness 2.0 mm and bore radius 13.0 mm to fs_fab::check_all (FD-FSIM / N31a-26..N31a-28).", "Exporting natural f64 geometry centered at its centroid (0,0,0) achieves 3.6675e-8 max relative difference on f32 binary STL and GLB (27x below 1e-6), supporting centroid-framed export while still justifying export-exact f32 part-frame canonicalization in product code (N31a-34) for off-centroid or high-aspect parts.", "Pilot artifact only (two parts: tube-256 and synthetic actuator card CARD-ACT-PILOT-01 pending BD-069 registries/cards catalog); harness routing beyond one net, full schedule, atomic kill-boundary testing, and frob-verify offline audit belong to downstream beads N31a-34..N31a-43 and N31b-44."]
 receipt = "blake3:ba6bcd3d240df9046960f133e4630c3886bfd21ac80f429929db0b244e506c1e"
 synthetic = true
+
+[[pilot]]
+id = "PILOT-FOUNDRY-03"
+mechanism = "stage-2 topology optimization"
+tier = "F"
+owner = "§31.7"
+bead = "N31b-06"
+work_package = "WP-70"
+milestone = "M4"
+gated_beads = ["N31b-07", "N31a-15", "BD-403"]
+protocol = { path = "docs/pilots/foundry-structure-stage1.md", blake3 = "blake3:8e3dbb290985cf4cbdcc4b0b56f9a2ae2e71cebf2325c66b5e56b0ba6ec86de2", frozen = "2026-12-13", ledger_seq = "0001" }
+falsifier = "stage-1 mass saving s = (m_tube - m_opt) / m_tube against the hand-sized thin-walled AA6061-T6 baseline tube (t = 1.2 mm, m_tube = 0.061561 kg, f_tube = 259.68 Hz, U_tube = 0.01095) at equal first bending frequency (f_opt >= f_tube) and equal fatigue utilization (U_opt <= U_tube) is below 5% (chapter clause, §31.19; also reported against the 7% construction/KILL-TOPOPT line)"
+ceiling = { statement = "link structure is at most 0.27 of quadruped mass and reported savings are 7% to 30%, bounding direct robot-mass saving to 0.27 * 0.30 = 8.1% (expected 2% to 8%); zero decision-time speedup is claimed", value = "none on speed", basis = "§31.2, §31.7, §31.8, and §31.19: topology optimization targets link mass at equal stiffness and fatigue margin and claims no runtime speedup" }
+fallback = { ships = "beam-rung sizing of catalogue sections supplies mass and inertia feedback; 3D topology optimization becomes an offline option or is dropped", tier = "S", kill_gate = "KILL-TOPOPT" }
+cost = { cpu_core_h = "0.5", gpu_h = "0", wall_h = "0.5", envelope = "E0" }
+tool = { name = "tools/pilots/foundry_structure_stage1", pin = "frankensim@c680e2250e1689ad392a75469b573a001c18a59b", site = "host" }
+status = "registered"

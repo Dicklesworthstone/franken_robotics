@@ -2276,6 +2276,9 @@ export class MealWorkcell {
         (assignment.id === "lemon-wash" || assignment.id === "lemon-dressing")
         ? ARCHETYPE_CATALOG.optimus : undefined;
       const alignHotel = pastaHotel && (assignment.phase === "collect" || loadMotion?.placingOnPass);
+      // The short cook needs to stand nearer the pan for the oil pour.
+      // Move sideways too, so the returning bottle clears the chest.
+      const shortOil = cook?.preset === "p05" && tool?.toolId === "pasta-oil-bottle";
       const shoulder = cook && assignment.id === "broccoli-hold" && loadMotion?.warmerApproach
         ? -seat.z - loadMotion.warmerApproach.standY
         : cook && assignment.id === "soup-pass" && assignment.phase === "deliver" ? -0.22 : rinse
@@ -2305,6 +2308,7 @@ export class MealWorkcell {
         // so the empty hand doesn't swing through the parked carton.
         : washedPanPickup || (cook?.preset === "p05" && assignment.id === "pasta-in")
         ? -this.crew.rig(cook.preset).profile.breadth / 2
+        : shortOil ? 0.22
         : trayStance ? trayStance.shoulderM
         : worker.role === "cook" && assignment.phase === "deliver"
         ? -0.16
@@ -2326,6 +2330,11 @@ export class MealWorkcell {
           ? 0.54
           : trayStance
           ? trayStance.reachM
+          // Set the feet before lifting. The far end of the basket's
+          // tipping arc reaches past the initial grip.
+          : cook?.preset === "p05" && tool?.toolId === "pasta-drain-basket"
+          ? 0.31
+          : shortOil ? 0.30
           : cold || assignment.station === "pantry" ||
               (assignment.phase === "deliver" && (assignment.station === "sink" || assignment.station === "dish-return"))
           ? 0.50

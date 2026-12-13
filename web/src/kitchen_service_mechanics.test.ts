@@ -169,6 +169,30 @@ for (const clock of ["service", "camera"]) {
     expect(stoveTools.pasta.turns).toBeGreaterThanOrEqual(1);
     expect(stoveTools.pasta.step).toBe("done");
   }, 600_000);
+
+  test(`the P05 cook empties and returns the pasta basket before oiling on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "drain", "--seconds", "2300",
+      "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
+    expect(run.status, run.stderr).toBe(0);
+    const { jobs, pastaTransfer, pastaDrain: drain, staffBalance, stoveTools } = run.final;
+    expect(jobs.slice(-2)).toEqual(["pasta-in", "drain"]);
+    expect(pastaTransfer.complete).toBe(true);
+    expect(stoveTools.pasta.step).toBe("done");
+    const held = staffBalance["chef-prep"].heldProps;
+    for (const prop of ["pasta-drain-basket", "pasta-oil-bottle"]) {
+      expect(held[prop].heldTicks).toBeGreaterThan(30);
+      expect(held[prop].closest.gapM).toBeGreaterThan(0);
+    }
+    expect(drain).toMatchObject({
+      phase: "done", complete: true, spilledKg: 0, airborneWaterKg: 0, freeWaterInBasketKg: 0, basketFoodKg: 0,
+    });
+    expect(drain.runoffKg).toBeGreaterThan(0.5);
+    expect(drain.drainedWaterKg + drain.retainedWaterKg).toBeCloseTo(drain.sourceWaterKg, 8);
+    expect(drain.retainedWaterKg).toBeCloseTo(minestroneIngredients.macaroniDryKg * 1.45, 8);
+    expect(drain.pastaInPanKg).toBeCloseTo(minestroneIngredients.macaroniDryKg + drain.retainedWaterKg, 8);
+    expect(drain.oilInPanKg).toBeCloseTo(minestroneIngredients.oilKg, 9);
+  }, 600_000);
 }
 
 for (const clock of ["service", "camera"]) {

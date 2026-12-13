@@ -75,6 +75,9 @@ describe('kitchen device runtime profile', () => {
       shadowMapSize: 2048,
       maxPixelRatio: 1.5,
       maxAnisotropy: 8,
+      useEquipmentTwin: true,
+      useDetailedStaff: true,
+      preserveDrawingBuffer: true,
     });
   });
 
@@ -85,7 +88,11 @@ describe('kitchen device runtime profile', () => {
       expect(profile.rendererRequest).toBe('webgl2');
       expect(profile.deferBadas).toBe(true);
       expect(profile.shadowMapSize).toBe(1024);
+      expect(profile.maxPixelRatio).toBe(1.25);
       expect(profile.maxAnisotropy).toBe(4);
+      expect(profile.useEquipmentTwin).toBe(false);
+      expect(profile.useDetailedStaff).toBe(false);
+      expect(profile.preserveDrawingBuffer).toBe(false);
     }
     expect(resolveKitchenProfile(IPHONE_SAFARI, new URLSearchParams()).isWebKit).toBe(true);
     expect(resolveKitchenProfile(IPHONE_DESKTOP_MODE, new URLSearchParams()).isWebKit).toBe(true);
@@ -100,15 +107,27 @@ describe('kitchen device runtime profile', () => {
     expect(profile.rendererRequest).toBe('webgl2');
     expect(profile.deferBadas).toBe(false);
     expect(profile.shadowMapSize).toBe(2048);
+    expect(profile.useEquipmentTwin).toBe(true);
+    expect(profile.useDetailedStaff).toBe(true);
+    expect(profile.preserveDrawingBuffer).toBe(true);
   });
 
-  test('honors explicit renderer, badas, and evaluation query overrides', () => {
+  test('honors explicit renderer, badas, equipment, staff, and evaluation query overrides', () => {
     const forced = resolveKitchenProfile(
       IPHONE_SAFARI,
-      new URLSearchParams('renderer=webgpu&badas=webgpu'),
+      new URLSearchParams('renderer=webgpu&badas=webgpu&equipment=full&staff=detailed'),
     );
     expect(forced.rendererRequest).toBe('webgpu');
     expect(forced.deferBadas).toBe(false);
+    expect(forced.useEquipmentTwin).toBe(true);
+    expect(forced.useDetailedStaff).toBe(true);
+
+    const desktopLite = resolveKitchenProfile(
+      CHROME_DESKTOP,
+      new URLSearchParams('equipment=lite&staff=lite'),
+    );
+    expect(desktopLite.useEquipmentTwin).toBe(false);
+    expect(desktopLite.useDetailedStaff).toBe(false);
 
     const lockstep = resolveKitchenProfile(
       IPHONE_SAFARI,

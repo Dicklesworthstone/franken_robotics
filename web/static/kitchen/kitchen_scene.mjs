@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {createEquipmentTwin} from './equipment.mjs';
 
 const ASSET = '/kitchen/assets/commissary_catering_3200';
 export const GUIDE_LAYER = 1;
@@ -753,10 +752,12 @@ export function createKitchenMovers(model, manifest, doors = findDoors(model, ma
 export async function loadKitchen(options = {}) {
   const shadowMapSize = options.shadowMapSize ?? 2048;
   const maxAnisotropy = options.maxAnisotropy ?? 8;
-  const [gltf, manifest, metadata] = await Promise.all([
+  const useEquipmentTwin = options.useEquipmentTwin ?? true;
+  const [gltf, manifest, metadata, equipmentMod] = await Promise.all([
     new GLTFLoader().loadAsync(`${ASSET}.glb`),
     loadJson(`${ASSET}.scene3d.v1.json`),
     loadJson(`${ASSET}.site_metadata.json`),
+    useEquipmentTwin ? import('./equipment.mjs') : Promise.resolve(null),
   ]);
   const {width_m: width, depth_m: depth, ceiling_height_m: ceiling} = manifest.room_shell;
   const scene = new THREE.Scene();
@@ -784,7 +785,7 @@ export async function loadKitchen(options = {}) {
   scene.add(wayfinding.group);
 
   const doors = findDoors(model, manifest);
-  const equipment = createEquipmentTwin(scene, model, manifest, doors);
+  const equipment = equipmentMod ? equipmentMod.createEquipmentTwin(scene, model, manifest, doors) : null;
   const movers = createKitchenMovers(model, manifest, doors);
   scene.add(movers.rack);
 

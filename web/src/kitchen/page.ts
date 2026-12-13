@@ -49,6 +49,25 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       }
     }
   </script>
+  <script>
+    (function () {
+      function showBootError(msg) {
+        var el = document.getElementById('stage-message');
+        if (!el || !msg) return;
+        el.textContent = 'Kitchen failed to start: ' + msg;
+        el.hidden = false;
+      }
+      window.addEventListener('error', function (ev) {
+        if (window.__KITCHEN_DEMO__) return;
+        showBootError(ev && (ev.message || (ev.error && ev.error.message)) || 'script load error');
+      });
+      window.addEventListener('unhandledrejection', function (ev) {
+        if (window.__KITCHEN_DEMO__) return;
+        var reason = ev && ev.reason;
+        showBootError(reason && reason.message ? reason.message : String(reason || 'unhandled startup error'));
+      });
+    })();
+  </script>
   <script type="module" src="${escape(o.appScript)}"></script>
   <style>
     :root {
@@ -770,7 +789,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         grid-column: 1;
         border: 0;
         overflow: visible;
-        padding: 10px max(10px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left));
+        padding: 10px max(10px, env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left));
       }
 
       /* Strictly show ONLY the selected mobile tab section */

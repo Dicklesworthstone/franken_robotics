@@ -1913,10 +1913,18 @@ function bindViewportSelection(canvas: HTMLElement) {
 function installEnvironmentMap(renderer: unknown, route: string) {
   if (route === 'webgpu' || !(renderer instanceof THREE.WebGLRenderer)) return;
   try {
+    const previousEnv = kitchen?.scene?.environment;
+    if (previousEnv && previousEnv !== envTarget?.texture && typeof previousEnv.dispose === 'function') {
+      previousEnv.dispose();
+    }
     envTarget?.dispose();
     envPmrem?.dispose();
-    envPmrem = new THREE.PMREMGenerator(renderer);
-    envTarget = envPmrem.fromScene(new RoomEnvironment(), 0.04);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const room = new RoomEnvironment();
+    envTarget = pmrem.fromScene(room, 0.04);
+    room.dispose();
+    pmrem.dispose();
+    envPmrem = null;
     envRenderer = renderer;
     kitchen.scene.environment = envTarget.texture;
     kitchen.scene.environmentIntensity = 0.55;
@@ -1927,7 +1935,9 @@ function installEnvironmentMap(renderer: unknown, route: string) {
 
 function rendererOptions() {
   return {
+    isMobile: deviceProfile.isMobile,
     maxPixelRatio: deviceProfile.maxPixelRatio,
+    preserveDrawingBuffer: deviceProfile.preserveDrawingBuffer,
     onBeforeFirstRender: (renderer: unknown, route: string) => {
       installEnvironmentMap(renderer, route);
     },
@@ -2263,6 +2273,7 @@ async function start() {
   kitchen = await loadKitchen({
     shadowMapSize: deviceProfile.shadowMapSize,
     maxAnisotropy: deviceProfile.maxAnisotropy,
+    useEquipmentTwin: deviceProfile.useEquipmentTwin,
   });
   if (shuttingDown) return;
   text('stage-message', 'Starting FrankenSim physics…');
@@ -2335,6 +2346,7 @@ async function start() {
   }
   if (practical) {
     meal = await createMealWorkcell({scene:kitchen.scene, manifest:kitchen.manifest, contacts:serviceContacts, controller, cadFleet,
+      detailedStaff: deviceProfile.useDetailedStaff,
       clockHeld:()=>serviceCameraHold() !== null,
       onShowPass:dock=>showStation(dock,true), onShowStation:showStation,
       onRosterChange:(crew)=>{

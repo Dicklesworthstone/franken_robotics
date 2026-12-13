@@ -113,6 +113,20 @@ export class KitchenStaffView {
     return new KitchenStaffView(manifest, new Map(skins.map(([preset, skin]) => [preset, {preset, scene: skin.scene, skin}])));
   }
 
+  /** Load the lightweight hash-verified manifest chef rigs (79 KB each, no 2K skin textures) for memory-bounded mobile devices. */
+  static async loadLight(manifest: StaffRigManifest, presets: readonly StaffPreset[], base = STAFF_ASSET_BASE): Promise<KitchenStaffView> {
+    const unique = [...new Set(presets)];
+    const entries = await Promise.all(unique.map(async preset => {
+      const url = base + manifest.rigs[preset].glb_filename;
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`kitchen staff: failed to fetch ${url} (HTTP ${response.status})`);
+      return [preset, await response.arrayBuffer()] as const;
+    }));
+    const glbs: Partial<Record<StaffPreset, ArrayBuffer>> = {};
+    for (const [preset, bytes] of entries) glbs[preset] = bytes;
+    return KitchenStaffView.fromGlbBytes(manifest, glbs);
+  }
+
   /** Draw the manifest's original skinned collider rigs, from hash-verified bytes in hand. */
   static async fromGlbBytes(manifest: StaffRigManifest, glbs: Partial<Record<StaffPreset, ArrayBuffer>>): Promise<KitchenStaffView> {
     const templates = new Map<StaffPreset, Template>();

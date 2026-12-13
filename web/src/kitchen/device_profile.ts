@@ -24,6 +24,12 @@ export interface KitchenRuntimeProfile {
   maxPixelRatio: number;
   /** Maximum texture anisotropy for procedural kitchen maps. */
   maxAnisotropy: number;
+  /** True to overlay FrankenSim kitchen-web high-poly fixture models; false keeps the surveyed GLB fixtures directly. */
+  useEquipmentTwin: boolean;
+  /** True to load detailed MakeHuman staff skins with WebP textures; false uses the lightweight manifest chef GLBs. */
+  useDetailedStaff: boolean;
+  /** True to retain the WebGL drawing buffer across compositor presents. */
+  preserveDrawingBuffer: boolean;
 }
 
 const VALID_RENDERERS = new Set<RendererRouteOption>(['webgpu', 'webgl', 'webgl2']);
@@ -64,14 +70,33 @@ export function resolveKitchenProfile(input: KitchenDeviceInput, query: URLSearc
   const forceBadasOff = !evaluateLockstep && (badasParam === 'off' || badasParam === 'pause' || badasParam === '0' || badasParam === 'false');
   const deferBadas = forceBadasOn ? false : forceBadasOff ? true : isMobile;
 
+  const equipmentParam = (query.get('equipment') ?? '').toLowerCase();
+  const useEquipmentTwin =
+    equipmentParam === 'full' || equipmentParam === 'twin' || equipmentParam === '1' || equipmentParam === 'true'
+      ? true
+      : equipmentParam === 'lite' || equipmentParam === 'glb' || equipmentParam === '0' || equipmentParam === 'false'
+        ? false
+        : !isMobile;
+
+  const staffParam = (query.get('staff') ?? '').toLowerCase();
+  const useDetailedStaff =
+    staffParam === 'detailed' || staffParam === 'full' || staffParam === '1' || staffParam === 'true'
+      ? true
+      : staffParam === 'lite' || staffParam === 'rig' || staffParam === '0' || staffParam === 'false'
+        ? false
+        : !isMobile;
+
   return {
     isMobile,
     isWebKit,
     rendererRequest,
     deferBadas,
     shadowMapSize: isMobile ? 1024 : 2048,
-    maxPixelRatio: 1.5,
+    maxPixelRatio: isMobile ? 1.25 : 1.5,
     maxAnisotropy: isMobile ? 4 : 8,
+    useEquipmentTwin,
+    useDetailedStaff,
+    preserveDrawingBuffer: !isMobile,
   };
 }
 

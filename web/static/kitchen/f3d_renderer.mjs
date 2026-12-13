@@ -100,6 +100,8 @@ export async function createKitchenRenderer(
 ) {
   const attempts = [...previousAttempts];
   const maxPixelRatio = options.maxPixelRatio ?? 1.5;
+  const preserveDrawingBuffer = options.preserveDrawingBuffer ?? true;
+  const powerPreference = options.isMobile ? 'default' : 'high-performance';
   // Stock three.js draws the kitchen first. FrankenThreeD's renderers capture
   // and translate the whole scene again on every frame: on an M-series Mac in
   // Chrome they draw this kitchen at 2 to 4 frames a second where three.js
@@ -178,7 +180,7 @@ export async function createKitchenRenderer(
         }, f3dOptions);
         renderer = new WebGLRenderer({...config, preserveDrawingBuffer: true});
       } else {
-        renderer = new THREE.WebGLRenderer({...config, preserveDrawingBuffer: true});
+        renderer = new THREE.WebGLRenderer({...config, preserveDrawingBuffer, powerPreference});
       }
       await renderer.init?.();
       if (route === 'webgpu') restoreFixtureMaterials = prepareFixtureMaterials?.(renderer.library);

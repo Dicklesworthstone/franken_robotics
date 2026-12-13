@@ -2941,6 +2941,20 @@ function separatingLinkTurns(
     const last = gapAlong(ca, endA, cb, b ? endB : null, normal, support).gap;
     // A chord rising this much guarantees the initial clearance for every s in [0,h].
     if (last - initial >= .5 * curvature * h * h + 1e-10) return h;
+    if (b && pb && a.agentId === b.agentId && level === 0 && initial < 1e-8) {
+      // A cuff can turn off a flat face while another corner crosses the old
+      // plane. Interpolate the two unit normals. Their chord has norm <= 1,
+      // so a positive projection still proves clearance, including round skins.
+      // For each material pair, dotting the two chords subtracts at most
+      // u(1-u) |delta normal| |delta position| from the endpoint chord.
+      // Also pay the arc error above. GJK only proposes the second direction.
+      const n = gapBetween(sharedGjk, ca, endA, cb, endB, support).n;
+      const gap = gapAlong(ca, endA, cb, endB, n, support).gap;
+      const turn = Math.hypot(n[0] - normal[0], n[1] - normal[1], n[2] - normal[2]);
+      const travel = Math.hypot(...a.dp) + Math.hypot(...b.dp) +
+        2 * (reachA * a.theta + reachB * b.theta);
+      if (gap - initial >= .5 * curvature * h * h + turn * travel * h + 1e-10) return h;
+    }
     // A recovered joint normal or a load backing off a fixture must certify an
     // opening plane. A short closing step inside the contact skin still stops.
     if (refineForWithdrawal || requireOpening) continue;

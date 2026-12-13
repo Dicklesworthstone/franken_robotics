@@ -368,7 +368,7 @@ test("panel ranges use at least five matching, checked pairs and exclude unpaire
     writeFileSync(log + ".meta.json", JSON.stringify({ ...job, run: job.name, exit: 0, wallS: 50 }));
     writeFileSync(log + ".jsonl", JSON.stringify({
       elapsed, history: [], jobs: ["serve"], portions: { soup: 25, pasta: 25 },
-      factors: { seed: observedSeed, values: { labour } }, mode, menu: "minestrone", physics: "planar",
+      factors: { seed: observedSeed, values: { labour } }, mode, menu: "minestrone", physics: "planar", opening: "storage",
       staffedHours: { cooks: elapsed / 1800, robots: mode === "human" ? 0 : elapsed / 1200 },
       workHours: { cooks: 0.01, robots: 0 },
     }));
@@ -481,6 +481,47 @@ test("no sign verdict without a matched result, even when the planner produced j
   expect(run.stdout).not.toContain("inside the spread");
   expect(read(join(dir, "analysis.json")).signTest).toMatchObject({ duration: null, staffed: null });
 }, 180_000);
+
+test("a scheduled sign study exports measured clock ranges without turning them into a crew verdict", () => {
+  const dir = scratch(), path = join(dir, "jobs.json"), panel = join(dir, "bands.json");
+  expect(screen("pairs", "--kind", "sign", "--n", "6", "--out", path).status).toBe(0);
+  const jobs: ShiftJob[] = read(path);
+  const analyze = () => screen("analyze", "--runs", dir, "--bands-out", panel);
+  // Fixed test observations. Both crews are paid for the full shift.
+  const source = { commit: "1".repeat(40), runnerBlob: "2".repeat(40) };
+  const record = (job: ShiftJob, opening = "storage", missingWork = false) => {
+    const factors = signSettings(job), mode = job.args[job.args.indexOf("--mode") + 1];
+    const elapsed = mode === "human" ? 100 : factors.values["step-rate"] === 30 ? 96 : 104;
+    const paths = shiftPaths(dir, job.name);
+    writeFileSync(paths.meta, JSON.stringify({ ...job, ...source, run: job.name, exit: 0, wallS: 2 }));
+    writeFileSync(paths.log, JSON.stringify({
+      elapsed, history: [], jobs: ["serve"], portions: { soup: 25, pasta: 25 }, opening, factors,
+      mode, menu: "minestrone", physics: "planar", mechanicsStepS: 1 / factors.values["step-rate"]!,
+      staffedHours: { cooks: elapsed / 1800, robots: mode === "human" ? 0 : elapsed / 1200 },
+      workHours: { cooks: missingWork ? null : 0.01, robots: 0 },
+    }));
+  };
+  for (const job of jobs.slice(0, -1)) record(job);
+  expect(analyze().stderr).toContain("complete sign schedule");
+  expect(existsSync(panel)).toBe(false);
+  const last = jobs.at(-1)!;
+  record(last);
+  const full = analyze();
+  expect(full.status, full.stderr).toBe(0);
+  const exported = read(panel);
+  expect(exported.study).toMatchObject({ ...source, kind: "sign", rates: [30, 32], seeds: [1, 2, 3, 4, 5, 6],
+    factorSha256: last.factorSha256 });
+  expect(exported.bands).toContainEqual(expect.objectContaining({
+    metric: "duration", crew: "mixed", n: 6, p10: 96, p50: 100, p90: 104, boundary: 100,
+  }));
+  expect(exported.bands).toContainEqual(expect.objectContaining({ metric: "breakEven", n: 6, boundary: 0 }));
+  expect(read(join(dir, "analysis.json")).signTest.duration).toMatchObject({ positive: 3, negative: 3, p: 1 });
+  record(last, "pass");
+  expect(analyze().stderr).toContain("storage");
+  record(last, "storage", true);
+  expect(analyze().stderr).toContain("measured times");
+  expect(read(panel)).toEqual(exported);
+}, 360_000);
 
 test("a measured Morris screen drives runnable pairs for the requested output without hand-picked pins", () => {
   const dir = scratch(), out = join(dir, "jobs.json"), path = join(dir, "factors.json");

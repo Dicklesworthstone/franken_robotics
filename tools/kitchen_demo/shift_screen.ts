@@ -13,6 +13,8 @@
  * output's measured mu* (durationS by default) and omit factors below 2% on every full-bracket estimate.
  * Without --take, keep all sensitive factors.
  * Use the original --factors file. --control, --first-seed and --n work as for pairs.
+ * --bands-out exports matched ranges from an ensemble or a complete scheduled sign study. The latter
+ * measures variation across clocks and starting conditions with all other inputs held nominal.
  *
  * Every screening run is a complete planar service (`--complete`) with the factor file (`--factors`), each factor
  * pinned or drawn from the stream keyed by (seed, factor). Sign pairs rotate through the factor file's step rates,
@@ -141,6 +143,9 @@ function pairedPlan(file: FactorFile, kind: "sign" | "ensemble" | "curve", menu:
 const saved: Plan | undefined = positionals[0] === "analyze" && values.runs
   ? JSON.parse(readFileSync(join(values.runs, "plan.json"), "utf8")) : undefined;
 if (saved) checkRuns(saved);
+if (values["bands-out"] && saved?.kind !== "ensemble" && saved?.kind !== "sign") {
+  throw new Error("--bands-out needs an ensemble or scheduled sign analysis");
+}
 const ensembleOut = values["ensemble-out"];
 if (ensembleOut && saved?.kind !== "morris") throw new Error("--ensemble-out needs a Morris analysis");
 if (!ensembleOut && (values["rank-by"] !== undefined || values.take !== undefined)) {
@@ -271,6 +276,16 @@ if (positionals[0] === "morris" && values.out) {
       notes.set(job.name, reason);
       continue;
     }
+    if (o.finished && values["bands-out"]) {
+      // Multiplication by 3600 converts JSON null into zero. Check the recorded hours themselves.
+      const staffed = final.staffedHours as { cooks: number; robots: number };
+      const work = final.workHours as { cooks: number };
+      if (![final.elapsed, staffed.cooks, staffed.robots, work.cooks].every(Number.isFinite) ||
+          o.durationS <= 0 || o.staffedCookS <= 0 || o.cookWorkS < 0 || o.robotOnShiftS < 0 ||
+          (s.mode === plan.mixed && o.robotOnShiftS === 0)) throw new Error(`${job.name}: panel ranges need measured times`);
+      if (final.opening !== "storage" || final.physics !== "planar" || !job.args.includes("--complete") ||
+          !s.mode || !s.menu || s.stall) throw new Error(`${job.name}: panel ranges need full shifts from storage`);
+    }
     if (o.finished && plan.schedule) {
       const expected = plan.schedule.samples[seed], actual = s.factors?.values;
       if (!expected || s.mechanicsStepS !== 1 / expected.rate || actual?.["step-rate"] !== expected.rate ||
@@ -375,7 +390,21 @@ if (positionals[0] === "morris" && values.out) {
         `${r.control?.staffedCookS.toFixed(1) ?? "–"} | ${Number.isFinite(r.breakEven) ? r.breakEven.toFixed(3) : "–"} | ${JSON.stringify(Object.fromEntries(Object.entries(drawn.get(`${r.stem}-${plan.mixed}`) ?? {}).filter(([id]) => plan.top?.includes(id) || plan.kind === "curve" && id === "labour")))} |`);
     }
     md.push("");
-    if (plan.kind === "ensemble") {
+    const sign = plan.kind === "sign" ? crewSigns(rows.map(({ stem, seed, rate, offset, durationDiff, staffedDiff }) =>
+      ({ stem, seed, rate, offset, durationDiff, staffedDiff })), plan.schedule?.rates) : undefined;
+    const matched = rows.filter(r => r.mixed && r.control);
+    // A partial clock schedule can bias both endpoints. Keep reporting its individual
+    // signs, but never replace the panel's recorded ranges with that partial sample.
+    const completeSign = sign?.duration && plan.schedule && matched.length >= MIN_PANEL_PAIRS &&
+      matched.length === Object.keys(plan.schedule.samples).length && matched.length * 2 === plan.jobs.length;
+    const factorSha256 = plan.jobs[0]?.factorSha256;
+    if (sign && values["bands-out"]) {
+      if (!completeSign) throw new Error(`panel ranges need a complete sign schedule with at least ${MIN_PANEL_PAIRS} matched pairs`);
+      if (!source?.commit || !source.runnerBlob || !factorSha256 || plan.jobs.some(j => j.factorSha256 !== factorSha256)) {
+        throw new Error("scheduled ranges need one recorded simulator and factor file");
+      }
+    }
+    if (plan.kind === "ensemble" || completeSign) {
       const bands: Record<string, unknown> = {};
       md.push("All completed shifts for each crew, including shifts whose partner failed. Break-even uses matched pairs.", "",
         "| output | crew | p10 | p50 | p90 | n | width / p50 |", "|---|---|---|---|---|---|---|");
@@ -389,7 +418,6 @@ if (positionals[0] === "morris" && values.out) {
       md.push(`| break-even % | pair | ${be.p10.toFixed(3)} | ${be.p50.toFixed(3)} | ${be.p90.toFixed(3)} | ${be.n} | ${be.relativeWidth.toFixed(3)} |`, "");
       json.bands = bands;
       // Compare the two crews over the same seeds. The marginal samples above can differ after stalls.
-      const matched = rows.filter(r => r.mixed && r.control);
       const shown: Record<string, unknown>[] = [];
       const show = (metric: string, crew: string, b: ReturnType<typeof band>, boundary: number) => {
         if (b.n < MIN_PANEL_PAIRS || !bandNeedsRange(b, [boundary])) return;
@@ -409,7 +437,9 @@ if (positionals[0] === "morris" && values.out) {
       json.matchedPairs = matched.map(r => r.stem);
       if (values["bands-out"]) {
         writeFileSync(values["bands-out"], JSON.stringify({ schema: "frob.shift-bands/1",
-          source: `tools/kitchen_demo/shift_screen.ts ensemble over ${plan.top?.join(", ")}, ${be.n} seeded pairs`, bands: shown }, null, 1) + "\n");
+          source: `tools/kitchen_demo/shift_screen.ts ${plan.kind} over ${plan.top?.join(", ")}, ${matched.length} seeded pairs`,
+          study: { kind: plan.kind, ...source, factorSha256,
+            seeds: matched.map(r => r.seed), rates: plan.schedule?.rates }, bands: shown }, null, 1) + "\n");
         md.push(`${shown.length} band(s) written for the meal panel to ${values["bands-out"]}.`, "");
       }
     }
@@ -424,12 +454,9 @@ if (positionals[0] === "morris" && values.out) {
           measured < points.length ? "The curve is incomplete. No adjacent measured pair brackets zero." :
           "The break-even does not change sign between the measured multiples.", "");
     }
-    if (plan.kind === "sign") {
-      const differences = rows.map(({ stem, seed, rate, offset, durationDiff, staffedDiff }) =>
-        ({ stem, seed, rate, offset, durationDiff, staffedDiff }));
-      const result = crewSigns(differences, plan.schedule?.rates);
-      json.signTest = result;
-      const { duration, staffed, byRate, offsets, missingRates } = result;
+    if (sign) {
+      json.signTest = sign;
+      const { duration, staffed, byRate, offsets, missingRates } = sign;
       const summary = (test: typeof duration) => {
         if (!test) return "–";
         const sample = test.verdict === "too few non-tied pairs"

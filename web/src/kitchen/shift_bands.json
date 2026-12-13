@@ -1,5 +1,40 @@
 {
-  "schema": "frob.shift-bands/1",
-  "source": "",
-  "bands": []
+ "schema": "frob.shift-bands/1",
+ "source": "tools/kitchen_demo/shift_screen.ts sign over step-rate, start-offset, start-jitter, 10 seeded pairs",
+ "study": {
+  "kind": "sign",
+  "commit": "8e6f1651dbfa37a3f4d016c1148cbf2839de66e3",
+  "runnerBlob": "d308fcc8c5d8b4e2fa3418c9af7a980205fc835e",
+  "factorSha256": "5fd7e0f4778c88f03889cf399b0b553193ef77a9bec8aaf6af057fc84bb76c44",
+  "seeds": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10
+  ],
+  "rates": [
+   30,
+   32
+  ]
+ },
+ "bands": [
+  {
+   "menu": "minestrone",
+   "mixed": "hybrid",
+   "control": "human",
+   "metric": "breakEven",
+   "crew": "pair",
+   "p10": -0.14447275330171128,
+   "p50": 0.4489417691959041,
+   "p90": 0.7431436983154486,
+   "n": 10,
+   "boundary": 0
+  }
+ ]
 }

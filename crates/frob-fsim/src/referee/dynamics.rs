@@ -307,6 +307,37 @@ fn pack_state(state: &FreeFloatingMotionState) -> RefereeState {
     RefereeState { q, v }
 }
 
+// Only moving links reach this boundary. The pinned API predates multi-DoF
+// joints, so admit scalar kinds explicitly and refuse any later additions.
+fn scalar_coordinate(
+    kind: JointKind,
+    link: &str,
+) -> Result<(CoordKind, &'static str, &'static str), RefereeRefusal> {
+    match kind {
+        JointKind::Revolute => Ok((CoordKind::RevoluteJoint, "rad", "rad/s")),
+        JointKind::Prismatic => Ok((CoordKind::PrismaticJoint, "m", "m/s")),
+        JointKind::Helical => Ok((CoordKind::HelicalJoint, "rad", "rad/s")),
+        other => Err(RefereeRefusal::new(
+            RefereeRefusalKind::Upstream,
+            format!(
+                "unsupported joint {other:?} on link `{link}` in inproc-referee-articulated-v0"
+            ),
+        )),
+    }
+}
+
+fn check_joint_counts(dof: usize, moving: usize, named: usize) -> Result<(), RefereeRefusal> {
+    if moving != dof || named != dof {
+        return Err(RefereeRefusal::new(
+            RefereeRefusalKind::Upstream,
+            format!(
+                "expected one scalar joint per DoF, got {dof} DoF, {moving} moving links and {named} catalog joints"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn build_model_facts(catalog: &CatalogRobotModel) -> Result<ModelFacts, RefereeRefusal> {
     let model = catalog.model();
     let links_usize = model.link_count();
@@ -338,15 +369,17 @@ fn build_model_facts(catalog: &CatalogRobotModel) -> Result<ModelFacts, RefereeR
 
     let mut mass_kg = 0.0_f64;
     let mut link_names = Vec::with_capacity(links_usize);
-    let mut joint_kinds = Vec::with_capacity(dof_usize);
+    let mut coordinates = Vec::with_capacity(dof_usize);
     for link in model.links() {
         mass_kg += link.inertia().mass();
         link_names.push(link.name().to_owned());
         let kind = link.joint().kind();
         if kind != JointKind::Fixed {
-            joint_kinds.push(kind);
+            coordinates.push(scalar_coordinate(kind, link.name())?);
         }
     }
+
+    check_joint_counts(dof_usize, coordinates.len(), catalog.joints().len())?;
 
     let mut position = Vec::with_capacity(nq as usize);
     for (idx, name) in ["base_x", "base_y", "base_z"].iter().enumerate() {
@@ -394,23 +427,9 @@ fn build_model_facts(catalog: &CatalogRobotModel) -> Result<ModelFacts, RefereeR
     }
 
     let mut actuator_names = Vec::with_capacity(dof_usize);
-    for (j_idx, (joint_meta, j_kind)) in catalog.joints().iter().zip(joint_kinds.iter()).enumerate()
+    for (j_idx, (joint_meta, (coord_kind, pos_unit, vel_unit))) in
+        catalog.joints().iter().zip(coordinates).enumerate()
     {
-        let (coord_kind, pos_unit, vel_unit) = match j_kind {
-            JointKind::Revolute => (CoordKind::RevoluteJoint, "rad", "rad/s"),
-            JointKind::Prismatic => (CoordKind::PrismaticJoint, "m", "m/s"),
-            JointKind::Helical => (CoordKind::HelicalJoint, "rad", "rad/s"),
-            JointKind::Fixed => continue,
-            JointKind::Ball | JointKind::Free => {
-                return Err(RefereeRefusal::new(
-                    RefereeRefusalKind::Upstream,
-                    format!(
-                        "multi-DoF joint `{}` ({j_kind:?}) is not yet supported by inproc-referee-articulated-v0",
-                        joint_meta.name
-                    ),
-                ));
-            }
-        };
         actuator_names.push(joint_meta.name.to_owned());
         position.push(CoordEntry {
             index: (BASE_Q_COORDS + j_idx) as u32,
@@ -440,4 +459,45 @@ fn build_model_facts(catalog: &CatalogRobotModel) -> Result<ModelFacts, RefereeR
         },
         mass_kg,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_joint_units_follow_motion_kind() {
+        for (kind, expected) in [
+            (
+                JointKind::Revolute,
+                (CoordKind::RevoluteJoint, "rad", "rad/s"),
+            ),
+            (
+                JointKind::Prismatic,
+                (CoordKind::PrismaticJoint, "m", "m/s"),
+            ),
+            (
+                JointKind::Helical,
+                (CoordKind::HelicalJoint, "rad", "rad/s"),
+            ),
+        ] {
+            assert_eq!(scalar_coordinate(kind, "link").unwrap(), expected);
+        }
+        // A fixed link is filtered by build_model_facts and cannot fill a
+        // scalar slot even if accidentally forwarded to this conversion.
+        let err = scalar_coordinate(JointKind::Fixed, "mount").unwrap_err();
+        assert_eq!(err.kind, RefereeRefusalKind::Upstream);
+        assert!(err.reason.contains("Fixed") && err.reason.contains("mount"));
+    }
+
+    #[test]
+    fn mismatched_catalog_cannot_truncate_the_layout() {
+        check_joint_counts(29, 29, 29).unwrap();
+        for (moving, named) in [(28, 29), (30, 29), (29, 28), (29, 30), (28, 28)] {
+            let err = check_joint_counts(29, moving, named).unwrap_err();
+            assert_eq!(err.kind, RefereeRefusalKind::Upstream);
+            assert!(err.reason.contains(&format!("{moving} moving links")));
+            assert!(err.reason.contains(&format!("{named} catalog joints")));
+        }
+    }
 }

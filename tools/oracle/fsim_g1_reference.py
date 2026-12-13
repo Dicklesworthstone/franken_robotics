@@ -258,10 +258,32 @@ def check_pins(revisions):
     return info
 
 
-def export(root, revisions):
+def verify_archive(data, rev):
+    # Git stores the commit ID in the first two tar blocks.
+    recorded = subprocess.run(
+        ["git", "get-tar-commit-id"],
+        input=data[:1024],
+        stdout=subprocess.PIPE,
+        timeout=10,
+        check=False,
+    )
+    if recorded.returncode or recorded.stdout.strip() != rev.encode():
+        raise ValueError(f"archive does not identify pinned commit {rev}")
+
+
+def export(root, revisions, info):
+    # Bracket all checkout access with the HEAD/status checks. From here on
+    # only read committed objects, with the work tree explicitly set to scratch.
+    # Peer commits during the long extraction cannot change a pinned archive.
+    objects = {}
+    for name in revisions:
+        repo = ROOT.parent / name
+        objects[name] = os.fsdecode(
+            git(repo, "rev-parse", "--absolute-git-dir")
+        ).strip()
+        if snapshot(repo) != (info[name]["head"], info[name]["status_sha256"]):
+            raise RuntimeError(f"{name} changed during export")
     for name, rev in revisions.items():
-        dest = root / name
-        dest.mkdir()
         include = ["Cargo.lock", "Cargo.toml", "LICENSE", "README.md", "assets"]
         if name == "frankensim":
             # As in BD-007, export the complete pinned tree. Transitive crates
@@ -285,21 +307,33 @@ def export(root, revisions):
                     "frankenlab",
                 ]
             )
-        with subprocess.Popen(
-            ["git", "-C", ROOT.parent / name, "archive", rev, "--", *include],
-            stdout=subprocess.PIPE,
-        ) as archive:
-            try:
-                subprocess.run(
-                    ["tar", "-xf", "-", "-C", dest],
-                    stdin=archive.stdout,
-                    check=True,
-                    timeout=300,
-                )
-            finally:
-                archive.stdout.close()
-            if archive.wait(timeout=15) != 0:
-                raise ValueError(f"archive failed for {name}")
+        dest = root / name
+        dest.mkdir()
+        data = subprocess.check_output(
+            [
+                "git",
+                "--no-optional-locks",
+                "--no-lazy-fetch",
+                f"--git-dir={objects[name]}",
+                f"--work-tree={dest}",
+                "archive",
+                rev,
+                "--",
+                *include,
+            ],
+            cwd=dest,
+            timeout=300,
+        )
+        verify_archive(data, rev)
+        subprocess.run(
+            ["tar", "-xf", "-", "-C", dest],
+            input=data,
+            check=True,
+            timeout=300,
+        )
+        del data
+        if sha((dest / "Cargo.lock").read_bytes()) != info[name]["pinned_lock_sha256"]:
+            raise ValueError(f"{name} exported lock mismatch")
     probe = root / "frankensim/apps/frob-digest-probe"
     probe.mkdir(parents=True)
     (probe / "src").mkdir()
@@ -336,7 +370,8 @@ cd frankensim/apps/frob-digest-probe
 rustc -vV | tee "$out/rustc.txt"
 cargo --version
 if [ "$1" = check ]; then
-    frob_envelope_run --cores 4 --wall-s 1350 -- cargo check -j 1 -p frob-digest-probe --all-targets
+    # Only capture shares its hour with a second independent build and replay.
+    frob_envelope_run --cores 4 --wall-s 2150 -- cargo check -j 1 -p frob-digest-probe --all-targets
 else
     frob_envelope_run --cores 4 --wall-s 1350 -- cargo build -j 1 -p frob-digest-probe
     binary="$CARGO_TARGET_DIR/debug/frob-digest-probe"
@@ -348,15 +383,18 @@ cp Cargo.lock "$out/"
 """
 
 
-def eligible_workers(channel, workers):
+def eligible_workers(channel, workers, requested=""):
     target = channel + "-x86_64-unknown-linux-gnu"
+    selected = {name.strip() for name in requested.split(",") if name.strip()}
     ids = [
         w["id"]
         for w in workers
-        if target in (w.get("capabilities") or {}).get("rustup_toolchains", [])
+        if (not selected or w["id"] in selected)
+        and target in (w.get("capabilities") or {}).get("rustup_toolchains", [])
     ]
     if not ids:
-        raise RuntimeError(f"no RCH worker with {target}")
+        scope = ",".join(sorted(selected)) or "fleet"
+        raise RuntimeError(f"no RCH worker with {target} in {scope}")
     return ",".join(ids)
 
 
@@ -404,6 +442,7 @@ def remote(root, mode, eligible, deadline):
         RCH_CANONICAL_PROJECT_ROOT=str(root.parent),
     )
     for key in (
+        "RCH_WORKER",  # Both aliases have already been filtered into RCH_WORKERS.
         "RUSTUP_TOOLCHAIN",
         "FRANKENSIM_DEPGRAPH_SALT",
         "FRANKENSIM_DEPGRAPH_RECEIPT",
@@ -463,7 +502,10 @@ def run_remote(mode, revisions, payload, controls=None):
         ["rch", "workers", "capabilities", "--json"], timeout=45
     )
     data = parse_json(capabilities, "worker capabilities")
-    eligible = eligible_workers(payload["toolchain"], data["data"]["workers"])
+    requested = ",".join(os.getenv(key, "") for key in ("RCH_WORKER", "RCH_WORKERS"))
+    eligible = eligible_workers(
+        payload["toolchain"], data["data"]["workers"], requested
+    )
     subprocess.run(
         ["/bin/bash", ENVELOPE, "disk-preflight", base, "8"],
         check=True,
@@ -471,18 +513,7 @@ def run_remote(mode, revisions, payload, controls=None):
     )
     root = Path(tempfile.mkdtemp(prefix="frob-g1-", dir=base))
     print(f"scratch: {root}", file=sys.stderr, flush=True)
-    probe = export(root, revisions)
-    for name in revisions:
-        if (
-            sha((root / name / "Cargo.lock").read_bytes())
-            != info[name]["pinned_lock_sha256"]
-        ):
-            raise ValueError(f"{name} exported lock mismatch")
-        if snapshot(ROOT.parent / name) != (
-            info[name]["head"],
-            info[name]["status_sha256"],
-        ):
-            raise RuntimeError(f"{name} changed during export")
+    probe = export(root, revisions, info)
     if controls is not None:
         (probe / "controls.f64le").write_bytes(controls)
     toolchain = tomllib.loads((root / "frankensim/rust-toolchain.toml").read_text())

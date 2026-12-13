@@ -6,6 +6,7 @@ import os
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import unittest
@@ -144,6 +145,23 @@ class ProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pin mismatch"):
             ref.inputs("0" * 40)
 
+    def test_archive_must_identify_the_requested_commit(self):
+        pin = self.header["pin"]
+        stream = io.BytesIO()
+        with tarfile.open(
+            mode="w",
+            fileobj=stream,
+            format=tarfile.PAX_FORMAT,
+            pax_headers={"comment": pin},
+        ) as archive:
+            archive.addfile(tarfile.TarInfo("Cargo.lock"))
+        data = stream.getvalue()
+        ref.verify_archive(data, pin)
+        with self.assertRaisesRegex(ValueError, "pinned commit"):
+            ref.verify_archive(data, "0" * 40)
+        with self.assertRaisesRegex(ValueError, "pinned commit"):
+            ref.verify_archive(data[1024:], pin)
+
     def test_fixture_hash_binds_column_labels_before_capture(self):
         raw = (ref.FIXTURES / "g1_fd_digest.toml").read_bytes()
         self.assertEqual(ref.read_fixture(raw)["payload"], self.payload)
@@ -169,6 +187,21 @@ class ProjectionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "no RCH worker"):
                 ref.eligible_workers(channel, workers)
         self.assertEqual(ref.eligible_workers(channel, [mac, linux]), "linux")
+
+    def test_requested_workers_must_also_have_the_pinned_toolchain(self):
+        channel = self.payload["toolchain"]
+        workers = [
+            {
+                "id": name,
+                "capabilities": {
+                    "rustup_toolchains": [channel + "-x86_64-unknown-linux-gnu"]
+                },
+            }
+            for name in ("busy", "free")
+        ]
+        self.assertEqual(ref.eligible_workers(channel, workers, "missing,free"), "free")
+        with self.assertRaisesRegex(RuntimeError, "no RCH worker"):
+            ref.eligible_workers(channel, workers, "missing")
 
     def test_refuses_fixture_directory_as_scratch(self):
         before = ref.protected_files()

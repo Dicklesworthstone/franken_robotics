@@ -221,7 +221,7 @@ test("the rigid fingertip can approach a handle inside the aisle margin but cann
 test("the working index presses the exposed knobs and both kitchen-lab hand sizes can operate the rinse paddle", () => {
   const worker = "cook", fleet = { visuals: new Map(), saveWorkGrip: () => undefined };
   const rest: RigidPose = { p: [0, 0, 0], q: [0, 0, 0, 1] };
-  for (const [prop,preset] of [["board-brush","p50"],["pasta-filler","p50"],["rinse-sprayer","p50"],["rinse-sprayer","p95"]] as const) {
+  for (const [prop,preset] of [["board-brush","p05"],["board-brush","p50"],["pasta-filler","p50"],["rinse-sprayer","p50"],["rinse-sprayer","p95"]] as const) {
     const mesh = (prop==="rinse-sprayer"?props.rinse.trigger:props.root.getObjectByName(prop)!).clone(true);
     mesh.position.set(0, 0, 0); mesh.quaternion.identity(); mesh.updateMatrixWorld(true);
     const knob = mesh.getObjectByName("control_touch")!.parent!;
@@ -271,6 +271,14 @@ test("the working index presses the exposed knobs and both kitchen-lab hand size
     const knuckle = toward("index_01_R","knob");
     expect(knuckle.touch).toBeUndefined();
     expect(knuckle.result.contacts.some(c => c.compliant)).toBe(true);
+    if (prop === "board-brush") {
+      // The P05 overhead stroke used to catch this knuckle before the index reached the knob.
+      const strike = toward("middle_01_R", "knob");
+      expect(strike.touch).toBeUndefined();
+      expect(strike.result.fraction).toBeLessThan(1);
+      expect(strike.result.contacts.some(c => strike.handles.includes(c.b.shape!))).toBe(true);
+      expect(strike.result.contacts.every(c => !c.compliant && c.gap_m >= 0)).toBe(true);
+    }
     const idle = toward("index_03_L", "knob"), palm = toward("hand_R", "knob");
     for (const blocked of [idle,palm,toward("index_03_R","steel")]) {
       expect(blocked.touch).toBeUndefined();

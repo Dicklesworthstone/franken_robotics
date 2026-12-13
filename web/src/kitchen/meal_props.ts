@@ -28,6 +28,7 @@ import {familyBowlProfile} from "./family_bowl";
 const material=(hex:number,metalness=0)=>new MeshStandardMaterial({color:hex,roughness:metalness ? 0.34 : 0.72,metalness});
 const bowlSteel=material(0xb9c9d0,0.72), tomatoRed=material(0xa94124), green=material(0x588940);
 const ivory=material(0xe9d5a8), yellow=material(0xe7be65), harvest=material(0xe67a27), celery=material(0x9abe68);
+const brushKnobRadiusM=0.025, brushPinchOffsetM=0.053;
 function part(parent: Object3D, geometry: Mesh["geometry"], mat: MeshStandardMaterial, x:number,y:number,z:number) {
   const mesh=new Mesh(geometry,mat); mesh.position.set(x,y,z); parent.add(mesh); return mesh;
 }
@@ -417,8 +418,8 @@ export class MealProps {
     for(const z of [-0.023,0.023])box(boardBrush,[0.098,0.008,0.005],bowlSteel,0,0.008,z);
     box(boardBrush,[0.092,0.024,0.060],bristles,0,0.024,0);
     part(boardBrush,new CylinderGeometry(0.014,0.018,0.090,10),material(0x9ca584),0,0.075,0);
-    this.boardHandle=part(boardBrush,new SphereGeometry(0.025,12,10),material(0x8a9a86),0,0.127,0);
-    controlTouch(this.boardHandle,0.025);
+    this.boardHandle=part(boardBrush,new SphereGeometry(brushKnobRadiusM,12,10),material(0x8a9a86),0,0.127,0);
+    controlTouch(this.boardHandle,brushKnobRadiusM);
     this.place(boardBrush,stations.board,0.70,-0.18);
     boardBrush.position.y=stations.board.work[2]-0.019; // The catalog board is 19 mm thick on this tabletop.
     this.root.add(boardBrush);this.fixed.push({id:"board-brush",mesh:boardBrush,holder:null});
@@ -779,6 +780,10 @@ export class MealProps {
     return {key:"soup-pan/"+a.phase,toolId:"soup-pan" as const,gesture:"touch" as const,held,
       preserveGripDuringWalk:held,target:grips.right,leftTarget:grips.left,stancePoint:grips.right.clone().lerp(grips.left,0.5)};
   }
+  /** Stage the pinch one knob radius back, level with the centre of the brush handle. */
+  boardBrushEntry() {
+    return this.boardHandle.localToWorld(new Vector3(-brushPinchOffsetM-brushKnobRadiusM,0,0));
+  }
   targetFor(batch:KitchenMealService,a:MealAssignment,out:Vector3,role?:MealRole,raisedBail=false) {
     const tool=this.tools.plan(batch,a)??this.soupPassPlan(batch,a);if(tool)return out.copy(tool.target);
     // The pinch marker sits behind the skin of the bent index. Approach the exposed face with the marker on the aisle side.
@@ -788,7 +793,7 @@ export class MealProps {
     // The human pinch socket sits behind and above its working index. Present that
     // fingertip to the underside, where its force can open this horizontal-axis paddle.
     if(a.id==="wash")return role==="cook" ? this.rinse.lever.localToWorld(out.set(-.047,-.013,0)) : this.rinse.lever.getWorldPosition(out);
-    if(a.id==="board-setup")return this.boardHandle.localToWorld(out.set(-0.053,0.016,0));
+    if(a.id==="board-setup")return this.boardHandle.localToWorld(out.set(-brushPinchOffsetM,0.016,0));
     const id=batch.cargo(a.id), obj=id && this.cargo.get(id);
     const dock=this.stations[a.station];
     if(id && obj){

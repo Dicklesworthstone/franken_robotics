@@ -40,6 +40,32 @@ test("cold shifts use the requested prep rig in the workcell and balance audit",
   expect(lineOnly.lines).toHaveLength(0);
 }, 120_000);
 
+for (const clock of ["service", "camera"]) {
+  test(`the P05 cook presses and releases the board brush on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "board-setup", "--seconds", "60");
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.final.jobs).toContain("board-setup");
+    const [brush] = run.final.fixedControls;
+    expect(brush).toMatchObject({ prop: "board-brush", worker: "chef-prep", released: true });
+    expect(brush.workS).toBeCloseTo(22, 6);
+    expect(brush.deepestM).toBeLessThan(0);
+    expect(brush.clearTicks).toBeGreaterThan(0);
+  }, 120_000);
+
+  test(`the P05 cook takes the cooler tray to the sink after brushing on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "produce", "--seconds", "120", "--check-torso-clearance");
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.final.jobs).toEqual(["board-setup", "produce"]);
+    const trip = run.final.humanProduceTrip;
+    expect(trip).toMatchObject({ worker: "chef-prep", coolerOpenAtPickup: true, handClear: true });
+    expect(trip.heldTicks).toBeGreaterThan(30);
+    expect(trip.opposedTicks).toBe(trip.heldTicks);
+    expect(trip.support.normalZ).toBeGreaterThan(.88);
+  }, 240_000);
+}
+
 test("a camera-clock shift emits whole JSON lines through a shared stdout and stderr pipe", () => {
   // A real shell pipe matters here. The two independent streams from spawnSync do not exercise 2>&1.
   const run = spawnSync("bash", ["-o", "pipefail", "-c", '"$@" 2>&1 | cat', "shift", process.execPath,

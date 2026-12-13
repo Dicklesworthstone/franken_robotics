@@ -1102,9 +1102,12 @@ export class MealWorkcell {
       if (cargo !== "side-pan" || lot.at !== "combi" && lot.at !== "warmer") {
         carry.y += worker.role === "arm-dog" ? 0.17 : 0.065;
       }
-      // Keep the lifted pan ahead of the body while stepping away from the sink.
+      // The P05 cook's tucked left hand sits below the cooler tray's final lift.
+      // Back out with the shelf grip, as at the sink, before bringing the tray in.
+      const shortCoolerPickup = lot.at === "cooler" && cargo === "produce" &&
+        this.people.some(p => p.staff_id === id && p.preset === "p05");
       const backWithLoad = worker.role === "cook" && ((cargo === "produce" || cargo === "side-dressing") && lot.at === "sink" ||
-          cargo === "pasta-pan" && lot.at === "pasta") ||
+          cargo === "pasta-pan" && lot.at === "pasta" || shortCoolerPickup) ||
         worker.archetype === "optimus" && ((cargo === "produce" && (lot.at === "cooler" || lot.at === "sink")) ||
           (cargo === "side-lemons" && lot.at === "cooler") ||
           (cargo === "side-dressing" && lot.at === "sink") ||
@@ -1636,7 +1639,11 @@ export class MealWorkcell {
         else if (release.station === "sink") {
           // The sprayer is on the right of the handle. Bring the unloaded hand
           // back into the aisle on the open side of the tap.
-          out.set(-.93,-.14,-.28);
+          // The P05 index seats below the outer face. Drop out beneath it
+          // without sweeping the knuckle right into the sprayer.
+          if (cargo === "produce" && this.people.some(p => p.staff_id === worker.id && p.preset === "p05"))
+            out.set(-.93, -.36, 0);
+          else out.set(-.93,-.14,-.28);
         } else out.set(-.44,.23,.866);
         out.normalize().applyQuaternion(load.getWorldQuaternion(new Quaternion()));
         release.target = this.at.clone().addScaledVector(out,.16);
@@ -2807,6 +2814,11 @@ export class MealWorkcell {
           aim = target.clone().addScaledVector(out,stage.step === 1 ? approachM : .032);
         }
         this.intermediate.set(worker.id,aim);
+      } else if (assignment?.id === "board-setup" && cook?.preset === "p05" && stage.step === 1) {
+        // The shorter forearm presents the middle knuckle first on a vertical descent.
+        // Line up the index at knob height on the aisle side before pressing in.
+        aim = this.props.boardBrushEntry();
+        this.intermediate.set(worker.id, aim);
       } else if (assignment?.id === "wash" && worker.role === "cook" && stage.step < 2) {
         // Enter below the pivot. Arriving from the overhead tool hover exposes the
         // same index skin to the top of the knob, which cannot lift the lever.
@@ -4184,7 +4196,8 @@ export class MealWorkcell {
       // The bean tray clears the neighboring hotel's rolled lip by 17.5 mm at its nominal seat.
       // The caddy has 16 mm of pocket clearance. Before lowering the full soup hotel,
       // both wrists must reach the hover together to keep stock below the low flange.
-      const tolerance = a.phase === "collect" && isCookPinchTray(this.batch.cargo(a.id)) ? .006 : a.id === "wash" ? .012 : a.phase === "deliver" &&
+      const brushEntry = a.id === "board-setup" && f.preset === "p05" && stage?.step === 1;
+      const tolerance = a.phase === "collect" && isCookPinchTray(this.batch.cargo(a.id)) ? .006 : a.id === "wash" || brushEntry ? .012 : a.phase === "deliver" &&
           (a.station === "combi" || a.station === "warmer" || a.id === "broccoli-pass" || a.id === "soup-pass" || a.id === "beans")
         ? 0.008 : 0.065;
       // Keep the container above the pitched steel until its base is over the seat.

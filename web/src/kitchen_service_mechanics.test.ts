@@ -26,6 +26,23 @@ function runner(...args: string[]) {
 /** The runner's output without the contact solver's wall-clock `ms`, the one value it prints that no run repeats. */
 const exact = (stdout: string) => stdout.replace(/,"ms":[0-9.e+-]+/g, "");
 
+test("the fourth arm-dog joins the hybrid roster before the first tick and counts toward staffed hours", () => {
+  const args = ["--opening", "storage", "--menu", "minestrone", "--seconds", "0.1"];
+  for (const extra of [false, true]) {
+    const run = runner(...args, "--mode", "hybrid", ...(extra ? ["--extra-arm-dog"] : []));
+    expect(run.status, run.stderr).toBe(0);
+    const ids = JSON.parse(run.lines[0]!).robots.map(([id]: [string, unknown]) => id);
+    expect(ids).toHaveLength(extra ? 4 : 3);
+    expect(ids.includes("quad-arm-02")).toBe(extra);
+    expect(run.final.extraArmDog).toEqual(extra ? {id: "quad-arm-02", jobs: []} : undefined);
+    expect(run.final.staffedHours.robots * 3600).toBeCloseTo(ids.length * run.final.elapsed, 8);
+  }
+  const invalid = runner(...args, "--mode", "human", "--extra-arm-dog");
+  expect(invalid.status).not.toBe(0);
+  expect(invalid.stderr).toContain("--extra-arm-dog requires --mode hybrid");
+  expect(invalid.lines).toHaveLength(0);
+}, 60_000);
+
 test("cold shifts use the requested prep rig in the workcell and balance audit", () => {
   const args = ["--mode", "one-cook", "--opening", "storage", "--menu", "minestrone", "--seconds", "0.1"];
   for (const preset of [undefined, "p05", "p50", "p95"]) {

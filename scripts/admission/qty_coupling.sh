@@ -23,7 +23,18 @@
 
 set -euo pipefail
 
-exec python3 - "$@" <<'PY'
+# Invoke Python by reading this script directly rather than piping a >16 KiB
+# heredoc (which deadlocks on macOS under Homebrew bash 5.3's 16 KiB pipe buffer).
+exec python3 -c '
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+marker = "\n: <<\x27__QTY_COUPLING_PY__\x27\n"
+body = src.split(marker, 1)[1].rsplit("\n__QTY_COUPLING_PY__", 1)[0]
+script_path = sys.argv[1]
+sys.argv = [script_path, *sys.argv[2:]]
+exec(compile(body, script_path, "exec"), {"__name__": "__main__", "__file__": script_path})
+' "$0" "$@"
+: <<'__QTY_COUPLING_PY__'
 import datetime
 import io
 import json
@@ -400,15 +411,27 @@ def explicit_manifest_paths(crate_dir: str, manifest_bytes: bytes) -> set[str]:
     return result
 
 
-def cat_file_batch_extract(repo: Path, rev: str, paths: list[str], export_dir: Path) -> None:
+def cat_file_batch_extract(
+    repo: Path,
+    rev: str,
+    paths: list[str],
+    export_dir: Path,
+    path_to_oid: dict[str, str] | None = None,
+) -> None:
     if not paths:
         return
-    query = "".join(f"{rev}:{p}\n" for p in paths).encode("utf-8")
-    proc = subprocess.run(
-        ["git", "--no-optional-locks", "-C", str(repo), "cat-file", "--batch"],
-        input=query,
-        capture_output=True,
-    )
+    if path_to_oid is not None:
+        query = "".join(f"{path_to_oid[p]}\n" for p in paths).encode("utf-8")
+    else:
+        query = "".join(f"{rev}:{p}\n" for p in paths).encode("utf-8")
+    query_file = export_dir.parent / ".cat-file-batch-query.txt"
+    query_file.write_bytes(query)
+    with query_file.open("rb") as qfh:
+        proc = subprocess.run(
+            ["git", "--no-optional-locks", "-C", str(repo), "cat-file", "--batch"],
+            stdin=qfh,
+            capture_output=True,
+        )
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace")
         raise RuntimeError(f"git cat-file --batch failed (exit {proc.returncode}): {err}")
@@ -428,36 +451,29 @@ def cat_file_batch_extract(repo: Path, rev: str, paths: list[str], export_dir: P
 
 
 def export_commit_readonly(repo: Path, rev: str, export_dir: Path) -> None:
-    ls_proc = git_capture(repo, ["ls-tree", "-r", "--name-only", rev], text=True)
+    ls_proc = git_capture(repo, ["ls-tree", "-r", "-z", rev], text=False)
     if ls_proc.returncode != 0:
         print(
-            f"qty_coupling.sh: failed to list tree at {rev}: {ls_proc.stderr.strip()}",
+            f"qty_coupling.sh: failed to list tree at {rev}: "
+            f"{ls_proc.stderr.decode('utf-8', errors='replace').strip()}",
             file=sys.stderr,
         )
         sys.exit(2)
-    all_paths = [p for p in ls_proc.stdout.splitlines() if p]
+    path_to_oid: dict[str, str] = {}
+    all_paths: list[str] = []
+    for entry in ls_proc.stdout.split(b"\x00"):
+        if not entry:
+            continue
+        meta_b, _, path_b = entry.partition(b"\t")
+        meta_parts = meta_b.decode("ascii").split()
+        if len(meta_parts) >= 3 and meta_parts[1] == "blob":
+            rel_s = path_b.decode("utf-8")
+            path_to_oid[rel_s] = meta_parts[2]
+            all_paths.append(rel_s)
     all_path_set = set(all_paths)
 
     if len(all_paths) <= SMALL_REPO_FILE_THRESHOLD:
-        p1 = subprocess.Popen(
-            ["git", "--no-optional-locks", "-C", str(repo), "archive", rev],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        p2 = subprocess.Popen(
-            ["tar", "-x", "-C", str(export_dir)],
-            stdin=p1.stdout,
-            stderr=subprocess.PIPE,
-        )
-        assert p1.stdout is not None
-        p1.stdout.close()
-        _, err2 = p2.communicate()
-        _, err1 = p1.communicate()
-        if p1.returncode != 0 or p2.returncode != 0:
-            raise RuntimeError(
-                f"git archive/tar failed: git={p1.returncode} ({err1.decode(errors='replace')}) "
-                f"tar={p2.returncode} ({err2.decode(errors='replace')})"
-            )
+        cat_file_batch_extract(repo, rev, all_paths, export_dir, path_to_oid)
     else:
         # Large workspace: extract every Cargo manifest, lockfile, .cargo config,
         # toolchain file, root metadata file, and every Cargo target entrypoint
@@ -471,7 +487,7 @@ def export_commit_readonly(repo: Path, rev: str, export_dir: Path) -> None:
             or p.startswith(".cargo/")
             or ("/" not in p and p in ("LICENSE", "README.md"))
         )
-        cat_file_batch_extract(repo, rev, stage1, export_dir)
+        cat_file_batch_extract(repo, rev, stage1, export_dir, path_to_oid)
 
         crate_dirs = set()
         explicit_needed: set[str] = set()
@@ -502,7 +518,22 @@ def export_commit_readonly(repo: Path, rev: str, export_dir: Path) -> None:
                         stage2_set.add(p)
                         break
 
-        cat_file_batch_extract(repo, rev, sorted(stage2_set), export_dir)
+        stage2_rs: list[str] = []
+        stage2_other: list[str] = []
+        for p in sorted(stage2_set):
+            if p.endswith(".rs"):
+                stage2_rs.append(p)
+            else:
+                stage2_other.append(p)
+
+        cat_file_batch_extract(repo, rev, stage2_other, export_dir, path_to_oid)
+        # `cargo metadata` only checks that Rust target entrypoints exist on disk;
+        # it never reads `.rs` contents. Creating 0-byte placeholders avoids unpacking
+        # thousands of `.rs` blobs from large sibling packfiles.
+        for rel in stage2_rs:
+            dst = export_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(b"")
 
     make_tree_readonly(export_dir)
 
@@ -983,4 +1014,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-PY
+__QTY_COUPLING_PY__

@@ -124,6 +124,8 @@ The paired study in `tools/kitchen_demo/paired_study_plan.json` was registered b
 
 Applying the controls keeps more clearance over the same 16 seconds, and the robot gets less far. The study does not show that it avoids obstacles better over the same ground: a check added after the results changes sign depending on whether the two runs are matched by path driven or by goal progress. No effect on contact was detectable, and no robot fell. The negative control, which sends zero risk and full speed on the same schedule, had no detectable effect on least clearance. The three hazards reuse the same seeds, so they are not independent replications. These are simulation results and make no claim about a real robot.
 
+A second run of the same plan, after the equipment dials were painted the same on every page load, repeated the none and wet_floor rows to the digits shown. Its speedrack_aisle batch stopped twice, at seeds 1 and 8, because the negative control's first images differed slightly from the other arms' (at seed 8, in one pixel of a distant robot's outline), and the runner refuses such a pair. The seven seeds it finished match the first run.
+
 Open `/kitchen/?seed=3&robot=optimus&hazard=wet_floor` for a repeatable patrol. A seed selects
 the robot starts, waypoint order, dispatch delays, rack and grease locations, and which fitted
 door opens when you choose `hazard=door`. The hazard switch is independent of the seed, so

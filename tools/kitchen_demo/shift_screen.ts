@@ -6,7 +6,13 @@
  *   bun tools/kitchen_demo/shift_screen.ts morris --out DIR/jobs.json [--r 6] [--levels 4] [--seed 1] [--mode hybrid] [--menu minestrone]
  *   bun tools/kitchen_demo/shift_screen.ts pairs  --out DIR/jobs.json --kind ensemble|curve|sign [--n 10] [--first-seed 1] [--top a,b] [--mixed hybrid] [--control human]
  *   bun tools/kitchen_demo/shift_screen.ts world  --out DIR/jobs.json [--n 8] [--first-seed 1] [--seconds 1500] [--mode hybrid] [--menu minestrone]
- *   bun tools/kitchen_demo/shift_screen.ts analyze --runs DIR [--boundaries breakEven=0]
+ *   bun tools/kitchen_demo/shift_screen.ts analyze --runs DIR [--bands-out FILE]
+ *   bun tools/kitchen_demo/shift_screen.ts analyze --runs MORRIS --ensemble-out NEXT/jobs.json --rank-by durationS --take 3
+ *
+ * For a complete Morris screen, --ensemble-out writes paired jobs in a separate directory. Rank by one
+ * output's measured mu* (durationS by default) and omit factors below 2% on every full-bracket estimate.
+ * Without --take, keep all sensitive factors.
+ * Use the original --factors file. --control, --first-seed and --n work as for pairs.
  *
  * Every screening run is a complete planar service (`--complete`) with the factor file (`--factors`), each factor
  * pinned or drawn from the stream keyed by (seed, factor). Sign pairs rotate through the factor file's step rates,
@@ -20,11 +26,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { keyedUniform, resolveFactors } from "../../web/src/kitchen/shift_factors";
+import { keyedUniform, resolveFactors, type FactorFile } from "../../web/src/kitchen/shift_factors";
 import { checkInputs, shiftPaths, studyFactors, type ShiftJob, type ShiftSource } from "./shift_inputs";
 import {
   band, bandNeedsRange, crewSigns, insensitiveFactors, MIN_PANEL_PAIRS, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signSchedule,
-  zeroCrossing, type MorrisDesign, type MorrisFactor,
+  zeroCrossing, type MorrisDesign, type MorrisEffects, type MorrisFactor,
 } from "../../web/src/kitchen/shift_screening";
 import { breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, worldSegmentObserved, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
 import { fallSignsNote } from "../../web/src/kitchen/shift_record";
@@ -34,6 +40,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     out: { type: "string" }, runs: { type: "string" }, kind: { type: "string" }, "bands-out": { type: "string" },
+    "ensemble-out": { type: "string" }, "rank-by": { type: "string" }, take: { type: "string" },
     r: { type: "string", default: "6" }, levels: { type: "string", default: "4" }, seed: { type: "string", default: "1" },
     n: { type: "string", default: "10" }, top: { type: "string" }, "first-seed": { type: "string", default: "1" },
     seconds: { type: "string", default: "1500" },
@@ -59,6 +66,7 @@ interface Plan {
   r?: number;
   levels?: number;
   top?: string[];
+  screen?: { metric: string; seed: number; trajectories: number; source?: ShiftSource };
   schedule?: ReturnType<typeof signSchedule>;
   /** world: the segment length [s]. */
   seconds?: number;
@@ -87,17 +95,57 @@ function checkRuns(plan: Plan) {
   }
 }
 
-function write(plan: Plan, factorSha256: string) {
+function write(plan: Plan, factorSha256: string, out = values.out!) {
   checkRuns(plan);
   plan.jobs = plan.jobs.map(job => ({ ...job, factorSha256 }));
-  writeFileSync(values.out!, JSON.stringify(plan.jobs, null, 1) + "\n");
-  writeFileSync(join(dirname(values.out!), "plan.json"), JSON.stringify(plan) + "\n");
-  console.log(`${plan.kind}: ${plan.jobs.length} runs written to ${values.out}`);
+  const path = join(dirname(out), "plan.json");
+  if (resolve(out) === resolve(path)) throw new Error("jobs and plan.json need separate paths");
+  // A follow-on ensemble must not replace the screen or another batch awaiting analysis.
+  if (plan.screen && (existsSync(path) || existsSync(out))) throw new Error("--ensemble-out needs a separate, unused destination");
+  const flag = plan.screen ? "wx" : "w";
+  writeFileSync(out, JSON.stringify(plan.jobs, null, 1) + "\n", { flag });
+  writeFileSync(path, JSON.stringify(plan) + "\n", { flag });
+  console.log(`${plan.kind}: ${plan.jobs.length} runs written to ${out}`);
+}
+
+function pairedPlan(file: FactorFile, kind: "sign" | "ensemble" | "curve", menu: string, mixed: string, top: string[]): Plan {
+  const control = values.control!, crews = [mixed, control];
+  const jobs: BatchJob[] = [];
+  let schedule: Plan["schedule"];
+  for (const id of top) if (!file.factors.some(f => f.id === id)) throw new Error(`--top ${id}: no such factor`);
+  if (kind === "ensemble" && !top.length) throw new Error("--top names the factors the ensemble draws");
+  if (kind === "curve") {
+    for (const m of [0.75, 1, 1.25, 1.5]) {
+      // The reported abscissa must be an actual, runnable labour pin, even for a partial factor file.
+      resolveFactors(file, null, { labour: m });
+      for (const crew of crews) {
+        jobs.push({ name: `curve-labour${m}-${crew}`, args: [...base(menu, crew, 1),
+          ...file.factors.flatMap(f => pin(f.id, f.id === "labour" ? m : "nominal"))] });
+      }
+    }
+  } else {
+    const first = Number(values["first-seed"]), n = Number(values.n);
+    if (!Number.isSafeInteger(n) || n < 1 || !Number.isSafeInteger(first) || first < 0 ||
+        !Number.isSafeInteger(first + (n - 1))) throw new Error("pairs: invalid --n or --first-seed");
+    if (kind === "sign") schedule = signSchedule(file, first, n);
+    const nominal = file.factors.filter(f => !top.includes(f.id)).flatMap(f => pin(f.id, "nominal"));
+    for (let i = 0; i < n; i++) for (const crew of crews) {
+      const seed = first + i, sample = schedule?.samples[seed];
+      jobs.push({ name: `${kind}-s${seed}-${crew}`, args: [...base(menu, crew, seed),
+        ...(sample ? pin("step-rate", sample.rate) : []), ...nominal] });
+    }
+  }
+  return { kind, menu, mixed, control, top, schedule, jobs };
 }
 
 const saved: Plan | undefined = positionals[0] === "analyze" && values.runs
   ? JSON.parse(readFileSync(join(values.runs, "plan.json"), "utf8")) : undefined;
 if (saved) checkRuns(saved);
+const ensembleOut = values["ensemble-out"];
+if (ensembleOut && saved?.kind !== "morris") throw new Error("--ensemble-out needs a Morris analysis");
+if (!ensembleOut && (values["rank-by"] !== undefined || values.take !== undefined)) {
+  throw new Error("--rank-by and --take require --ensemble-out");
+}
 let source: ShiftSource | undefined;
 
 if (positionals[0] === "morris" && values.out) {
@@ -114,37 +162,10 @@ if (positionals[0] === "morris" && values.out) {
   write({ kind: "morris", menu: values.menu!, mode: values.mode!, seed, r, levels, design, factors, jobs }, factorSha256);
 } else if (positionals[0] === "pairs" && values.out && ["ensemble", "curve", "sign"].includes(values.kind ?? "")) {
   const { file, factorSha256 } = studyFactors(factorsPath);
-  const kind = values.kind as "ensemble" | "curve" | "sign", n = Number(values.n);
+  const kind = values.kind as "ensemble" | "curve" | "sign";
   const top = kind === "ensemble" ? (values.top ?? "").split(",").filter(Boolean)
     : kind === "sign" ? ["step-rate", "start-offset", "start-jitter"] : [];
-  for (const id of top) if (!file.factors.some((f) => f.id === id)) throw new Error(`--top ${id}: no such factor`);
-  if (kind === "ensemble" && !top.length) throw new Error("--top names the factors the ensemble draws");
-  const jobs: BatchJob[] = [];
-  const crews = [values.mixed!, values.control!];
-  let schedule: Plan["schedule"];
-  if (kind === "curve") {
-    for (const m of [0.75, 1, 1.25, 1.5]) {
-      // The reported abscissa must be an actual, runnable labour pin, even for a partial factor file.
-      resolveFactors(file, null, { labour: m });
-      for (const crew of crews) {
-        jobs.push({ name: `curve-labour${m}-${crew}`, args: [...base(values.menu!, crew, 1),
-          ...file.factors.flatMap((f) => pin(f.id, f.id === "labour" ? m : "nominal"))] });
-      }
-    }
-  } else {
-    const first = Number(values["first-seed"]);
-    if (!Number.isSafeInteger(n) || n < 1 || !Number.isSafeInteger(first) || first < 0 ||
-        !Number.isSafeInteger(first + (n - 1))) throw new Error("pairs: invalid --n or --first-seed");
-    if (kind === "sign") schedule = signSchedule(file, first, n);
-    for (let i = 0; i < n; i++) for (const crew of crews) {
-      const seed = first + i, sample = schedule?.samples[seed];
-      // The drawn factors come from (seed, factor); the rest stay nominal.
-      jobs.push({ name: `${kind}-s${seed}-${crew}`, args: [...base(values.menu!, crew, seed),
-        ...(sample ? pin("step-rate", sample.rate) : []),
-        ...file.factors.filter((f) => !top.includes(f.id)).flatMap((f) => pin(f.id, "nominal"))] });
-    }
-  }
-  write({ kind, menu: values.menu!, mixed: values.mixed!, control: values.control!, top, schedule, jobs }, factorSha256);
+  write(pairedPlan(file, kind, values.menu!, values.mixed!, top), factorSha256);
 } else if (positionals[0] === "world" && values.out) {
   const { file, factorSha256 } = studyFactors(factorsPath);
   const n = Number(values.n), first = Number(values["first-seed"]), seconds = Number(values.seconds);
@@ -257,6 +278,10 @@ if (positionals[0] === "morris" && values.out) {
         throw new Error(`${job.name}: recorded clock, offset or start jitter differs from the sign schedule`);
       }
     }
+    if (o.finished && plan.kind === "morris") {
+      const rate = s.factors?.values["step-rate"];
+      if (rate !== undefined && s.mechanicsStepS !== 1 / rate) throw new Error(`${job.name}: recorded clock differs from step-rate`);
+    }
     // A receipt without the safety record (a runner older than it) leaves those outputs unmeasured.
     const safety = final.safety as { contactPoints: number; byRobot: Record<string, { collisionEvents: number }> } | undefined;
     outputs.set(job.name, o.finished ? { ...o, spilledKg: s.spilledKg ?? Number.NaN, contactPoints: safety?.contactPoints ?? Number.NaN,
@@ -283,21 +308,50 @@ if (positionals[0] === "morris" && values.out) {
   }
   if (plan.kind === "morris") {
     const d = plan.design!, factors = plan.factors!;
+    const points = morrisRuns(d, factors);
+    for (const point of points) {
+      const name = `morris-t${point.t}-p${point.j}`;
+      if (!outputs.get(name)) continue;
+      const actual = drawn.get(name);
+      for (const [id, value] of Object.entries(point.values)) {
+        if (actual?.[id] !== value) throw new Error(`${name}: recorded ${id} differs from the Morris point`);
+      }
+    }
     md.push(`Morris screening: ${plan.menu}, ${plan.mode} crew, k = ${factors.length}, r = ${plan.r}, ${plan.levels} levels, delta ${d.delta.toFixed(3)}, seed ${plan.seed}.`,
-      "Effects are per full bracket (output change over a step, divided by the step's share of the bracket). The share is mu*² normalised over the factors. Shares require a measured effect for every factor.", "");
+      "Effects use the actual change in each input, scaled to its full bracket. Screening shares normalise mu*² across factors. A missing factor leaves the shares unknown.",
+      "Calibration has lower priority when every measured effect is below 2% of both endpoint values and no step is missing.", "");
     const format = (x: number, digits: number) => Number.isFinite(x) ? x.toFixed(digits) : "–";
-    const result: Record<string, unknown> = {};
+    const result: Record<string, { effects: MorrisEffects[]; shares: Record<string, number>; insensitive: string[] }> = {};
     for (const [key, label] of metrics) {
       const ys = d.trajectories.map((tr, t) => tr.points.map((_, j) => outputs.get(`morris-t${t}-p${j}`)?.[key] as number | undefined ?? null));
       const effects = morrisEffects(d, factors, ys), shares = screeningShares(effects), inert = insensitiveFactors(d, factors, ys);
       result[key] = { effects, shares, insensitive: inert };
-      md.push(`## ${label}`, "", "| factor | mu | mu* | sigma | n | share % | insensitive (< 2 % per step) |", "|---|---|---|---|---|---|---|");
+      md.push(`## ${label} (\`${key}\`)`, "", "| factor | mu | mu* | sigma | n | share % | insensitive (< 2 % per bracket) |", "|---|---|---|---|---|---|---|");
       for (const e of effects.toSorted((a, b) => (b.muStar || 0) - (a.muStar || 0))) {
         md.push(`| ${e.id} | ${format(e.mu, 3)} | ${format(e.muStar, 3)} | ${format(e.sigma, 3)} | ${e.n} | ${format(100 * shares[e.id]!, 1)} | ${inert.includes(e.id) ? "yes" : ""} |`);
       }
       md.push("");
     }
     json.morris = result;
+    if (ensembleOut) {
+      const metric = values["rank-by"] ?? "durationS", take = Number(values.take ?? factors.length);
+      if (!Number.isSafeInteger(take) || take < 1) throw new Error("--take needs a positive whole number");
+      const row = result[metric];
+      if (!Object.hasOwn(result, metric) || !row) throw new Error(`--rank-by needs one of ${Object.keys(result).join(", ")}`);
+      if (done !== points.length || plan.jobs.length !== points.length ||
+          row.effects.some(e => e.n !== d.trajectories.length || !Number.isFinite(e.muStar))) {
+        throw new Error(`incomplete Morris screen for ${metric}. Every factor needs all its measured steps`);
+      }
+      const top = row.effects.filter(e => !row.insensitive.includes(e.id))
+        .sort((a, b) => b.muStar - a.muStar).slice(0, take).map(e => e.id);
+      if (!top.length) throw new Error(`no sensitive factors for ${metric}`);
+      const { file, factorSha256 } = studyFactors(factorsPath);
+      if (plan.jobs.some(job => job.factorSha256 !== factorSha256)) throw new Error("factor file differs from the Morris screen");
+      const next = pairedPlan(file, "ensemble", plan.menu, plan.mode!, top);
+      next.screen = { metric, seed: plan.seed!, trajectories: d.trajectories.length, source };
+      write(next, factorSha256, ensembleOut);
+      md.push(`Ensemble for ${metric} varies ${top.join(", ")}. All other factors stay nominal.`, "");
+    }
   } else {
     const pairs = plan.jobs.filter((j) => j.name.endsWith(`-${plan.mixed}`)).map((j) => {
       const stem = j.name.slice(0, -plan.mixed!.length - 1);

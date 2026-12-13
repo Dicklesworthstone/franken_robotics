@@ -387,3 +387,63 @@ test("no sign verdict without a matched result, even when the planner produced j
   expect(run.stdout).not.toContain("inside the spread");
   expect(read(join(dir, "analysis.json")).signTest).toMatchObject({ duration: null, staffed: null });
 }, 180_000);
+
+test("a measured Morris screen drives runnable pairs for the requested output without hand-picked pins", () => {
+  const dir = scratch(), out = join(dir, "jobs.json"), path = join(dir, "factors.json");
+  const file = parseFactorFile({ ...shipped, factors: shipped.factors.filter(f =>
+    ["labour", "tare", "step-rate", "read-delay"].includes(f.id)) });
+  writeFileSync(path, JSON.stringify(file));
+  const plan = screen("morris", "--factors", path, "--r", "2", "--seed", "5", "--menu", "soup-and-broccoli", "--out", out);
+  expect(plan.status, plan.stderr).toBe(0);
+  const jobs: ShiftJob[] = read(out), originalPlan = read(join(dir, "plan.json"));
+  expect(jobs).toHaveLength(8);
+  const settings = (job: ShiftJob) => resolveFactors(file, Number(job.args[job.args.indexOf("--seed") + 1]),
+    parsePins(job.args.flatMap((arg, i) => arg === "--at" ? [job.args[i + 1]!] : [])));
+  // Fixed response surface. The full labour bracket moves duration by 12 s, the clock by 10 s.
+  // Only the clock moves staffed time. Work is constant. No live service is implied.
+  const record = (job: ShiftJob, fault?: "tare" | "clock") => {
+    const paths = shiftPaths(dir, job.name), factors = settings(job), v = factors.values;
+    const rate = Number(v["step-rate"]), elapsed = 100 + 16 * (Number(v.labour) - 0.75) + 5 * (rate - 30);
+    if (fault === "tare") v.tare = 99;
+    writeFileSync(paths.meta, JSON.stringify({ ...job, run: job.name, exit: 0, wallS: 5 }));
+    writeFileSync(paths.log, JSON.stringify({ menu: "soup-and-broccoli", mode: "hybrid", physics: "planar",
+      jobs: ["serve"], history: [], portions: { soup: 25, pasta: 25 }, elapsed, factors, mechanicsStepS: 1 / (fault === "clock" ? 31 : rate),
+      staffedHours: { cooks: (400 + 10 * (rate - 30)) / 3600, robots: 1 }, workHours: { cooks: 0.02 } }));
+  };
+  const next = (output: string, target: string) => screen("analyze", "--runs", dir, "--factors", path,
+    "--ensemble-out", target, "--rank-by", output, "--take", "1", "--first-seed", "9", "--n", "2");
+  const target = join(scratch(), "jobs.json");
+  for (const job of jobs.slice(1)) record(job);
+  expect(next("durationS", target).stderr).toContain("incomplete");
+  const first = jobs[0]!;
+  record(first, "tare");
+  expect(next("durationS", target).stderr).toContain("tare");
+  record(first, "clock");
+  expect(next("durationS", target).stderr).toContain("recorded clock");
+  record(first);
+  const duration = next("durationS", target);
+  expect(duration.status, duration.stderr).toBe(0);
+  const analysis = read(join(dir, "analysis.json"));
+  expect(analysis.morris.durationS.shares.labour).toBeCloseTo(144 / 244, 10);
+  expect(analysis.morris.durationS.insensitive).toEqual(["tare"]);
+  const pairs: ShiftJob[] = read(target);
+  expect(pairs.map(j => j.name)).toEqual(["ensemble-s9-hybrid", "ensemble-s9-human", "ensemble-s10-hybrid", "ensemble-s10-human"]);
+  expect(settings(pairs[0]!)).toEqual(settings(pairs[1]!));
+  for (const job of pairs) {
+    expect(settings(job).how).toEqual({ labour: "drawn", tare: "pinned", "step-rate": "pinned", "read-delay": "pinned" });
+    expect(job.args).toContain("soup-and-broccoli");
+    expect(currentInputs(job).factorSha256).toBe(first.factorSha256);
+  }
+  const other = join(scratch(), "jobs.json");
+  const staffed = next("staffedCookS", other);
+  expect(staffed.status, staffed.stderr).toBe(0);
+  expect(settings(read(other)[0]).how["step-rate"]).toBe("drawn");
+  expect(next("cookWorkS", target).stderr).toContain("no sensitive factors");
+  expect(next("staffedCookS", target).stderr).toContain("unused destination");
+  expect(read(target)).toEqual(pairs);
+  expect(next("durationS", out).stderr).toContain("separate");
+  expect(read(out)).toEqual(jobs);
+  expect(read(join(dir, "plan.json"))).toEqual(originalPlan);
+  writeFileSync(path, JSON.stringify(file, null, 2));
+  expect(next("durationS", join(scratch(), "jobs.json")).stderr).toContain("factor file");
+}, 660_000);

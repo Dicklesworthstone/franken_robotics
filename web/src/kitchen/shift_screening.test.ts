@@ -99,6 +99,32 @@ test("discrete and whole-number factors map the unit interval onto their values"
   expect(morrisEffects(d, [{ id: "s", low: 30, high: 32, values: [30, 32] }], [[1, 2]])[0]!.n).toBe(0);
 });
 
+test("Morris effects scale by the actual clock and integer steps, in both directions", () => {
+  const d = { levels: 4, delta: 2 / 3, trajectories: [
+    { points: [[0, 0], [2 / 3, 0], [2 / 3, 2 / 3]], moved: [0, 1] },
+    { points: [[1, 1], [1 / 3, 1], [1 / 3, 1 / 3]], moved: [0, 1] },
+  ] };
+  const factors = [{ id: "step-rate", low: 30, high: 32, values: [30, 32] },
+    { id: "start-offset", low: 0, high: 29, integer: true }];
+  // A 2 Hz change adds 10 seconds. Each offset tick adds one second.
+  const [rate, offset] = morrisEffects(d, factors, [[100, 110, 129], [139, 129, 110]]);
+  expect(rate).toMatchObject({ n: 2, mu: 10, muStar: 10, sigma: 0 });
+  expect(offset?.mu).toBeCloseTo(29, 12);
+  expect(offset?.sigma).toBeCloseTo(0, 12);
+});
+
+test("a 2% full-bracket effect is not dismissed after a smaller step or a reversed trajectory", () => {
+  const f = [{ id: "labour", low: 0, high: 1 }];
+  const d = { levels: 4, delta: 2 / 3, trajectories: [{ points: [[0], [2 / 3]], moved: [0] }] };
+  expect(insensitiveFactors(d, f, [[100, 101.5]])).toEqual([]);
+  expect(insensitiveFactors(d, f, [[101.5, 100]])).toEqual([]);
+  expect(insensitiveFactors(d, f, [[100, 101]])).toEqual(["labour"]);
+  const full = { levels: 2, delta: 1, trajectories: [{ points: [[1], [0]], moved: [0] }] };
+  expect(insensitiveFactors(full, f, [[102, 100]])).toEqual([]);
+  expect(insensitiveFactors(full, f, [[0, 0]])).toEqual(["labour"]);
+  expect(insensitiveFactors(full, f, [[1, 0]])).toEqual([]);
+});
+
 test("a missing Morris observation can neither poison a measured effect nor establish insensitivity", () => {
   const f = [{ id: "labour", low: 0.75, high: 1.5 }];
   const d = morrisDesign(1, 2, 2, draws(5));

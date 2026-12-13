@@ -64,10 +64,16 @@ export function factorAt(f: MorrisFactor, u: number): number {
   return f.integer ? Math.round(v) : v;
 }
 
+// A grid move from 0 to 2/3 takes the 30/32 Hz clock across its *whole*
+// bracket. Use the signed change the runner received, including rounding.
+function bracketStep(f: MorrisFactor, from: number, to: number): number {
+  if (f.high === f.low) return 0;
+  return (factorAt(f, to) - factorAt(f, from)) / (f.high - f.low);
+}
+
 export interface MorrisEffects {
   id: string;
-  /** Mean, mean absolute (Campolongo's mu*) and standard deviation of the elementary effects, per unit of the
-   * factor's bracket (an effect is the output change over a full bracket's step of delta, divided by delta). */
+  /** Mean, mean absolute (Campolongo's mu*) and standard deviation of the elementary effects per full bracket. */
   mu: number;
   muStar: number;
   sigma: number;
@@ -76,8 +82,8 @@ export interface MorrisEffects {
 }
 
 /**
- * The elementary effects of each factor on one output: for each trajectory step, (y after - y before) / (signed unit
- * step). `ys[t][j]` is the output at point j of trajectory t; null outputs (failed runs) drop the effects they touch.
+ * For each trajectory step divide the output change by the fraction of the bracket actually traversed.
+ * `ys[t][j]` is the output at point j of trajectory t. Failed runs drop the effects they touch.
  */
 export function morrisEffects(design: MorrisDesign, factors: readonly MorrisFactor[], ys: readonly (readonly (number | null)[])[]): MorrisEffects[] {
   const effects = factors.map(() => [] as number[]);
@@ -86,9 +92,8 @@ export function morrisEffects(design: MorrisDesign, factors: readonly MorrisFact
       const a = ys[t]?.[step], b = ys[t]?.[step + 1];
       const f = factors[i]!, from = tr.points[step]![i]!, to = tr.points[step + 1]![i]!;
       if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) return;
-      // A discrete factor whose value did not change has no effect to measure.
-      if (factorAt(f, from) === factorAt(f, to)) return;
-      effects[i]!.push((b - a) / (to - from));
+      const dx = bracketStep(f, from, to);
+      if (dx !== 0) effects[i]!.push((b - a) / dx);
     });
   });
   return factors.map((f, i) => {
@@ -244,21 +249,24 @@ export function morrisRuns(design: MorrisDesign, factors: readonly MorrisFactor[
 }
 
 /**
- * Which factors leave an output insensitive: every step of the screen that moved the factor changed the output by
- * less than `threshold` of its value before the step. A missing endpoint leaves that factor undecided.
+ * Deprioritise a factor only when every measured full-bracket effect is smaller than
+ * `threshold` relative to both endpoints. The direction of traversal cannot change the decision.
+ * A missing endpoint leaves that factor undecided.
  */
 export function insensitiveFactors(design: MorrisDesign, factors: readonly MorrisFactor[], ys: readonly (readonly (number | null)[])[],
   threshold = 0.02): string[] {
   const largest = factors.map(() => -Infinity);
   design.trajectories.forEach((tr, t) => tr.moved.forEach((i, step) => {
     const a = ys[t]?.[step], b = ys[t]?.[step + 1];
-    const f = factors[i]!;
-    if (factorAt(f, tr.points[step]![i]!) === factorAt(f, tr.points[step + 1]![i]!)) return;
+    const dx = bracketStep(factors[i]!, tr.points[step]![i]!, tr.points[step + 1]![i]!);
+    if (dx === 0) return;
     if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) {
       largest[i] = Infinity;
       return;
     }
-    largest[i] = Math.max(largest[i]!, a === 0 ? (b === 0 ? 0 : Infinity) : Math.abs(b - a) / Math.abs(a));
+    const scale = Math.min(Math.abs(a), Math.abs(b));
+    const change = a === b ? 0 : Math.abs((b - a) / dx) / scale;
+    largest[i] = Math.max(largest[i]!, change);
   }));
   return factors.filter((_, i) => largest[i]! >= 0 && largest[i]! < threshold).map((f) => f.id);
 }

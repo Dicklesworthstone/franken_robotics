@@ -1302,3 +1302,20 @@ verdict = "falsifier-rejected"
 limits = ["Assumed walking band and one rectangular service pan. Carry 229 mm at 30 to 80 percent fill and 289 mm at 39 to 80 percent fill into N19b-14 and N19b-15, height 93 mm, integer percentages only.", "Frequency overlap alone does not establish gait instability, modal participation, damping or a change in ranking. Round pots, braking and off-axis excitation are outside this pilot."]
 receipt = "blake3:b048fa634ae8033e54065a794e9318ab45ed2fe91c36f2e40acc07441a8cb12a"
 synthetic = true
+
+[[pilot]]
+id = "PILOT-FOUNDRY-01"
+mechanism = "tolerance allocation"
+tier = "F"
+owner = "§31.11"
+bead = "N31b-08"
+work_package = "WP-71"
+milestone = "M4"
+gated_beads = ["N31a-31", "N31a-32", "N31a-33", "N31a-56", "BD-406"]
+protocol = { path = "docs/pilots/foundry-tolerance.md", blake3 = "blake3:19a7519b8f10a109ff69eb9e13fe81dadbc947fd32e067c0a7483264c9bdda54", frozen = "2026-12-13", ledger_seq = "0001" }
+falsifier = "held-out Monte Carlo coverage of the +/- 300 um specification across all 5 registered crank angles for the allocated arm falls below 0.99692 (p* = 0.9973 minus one-sided 99% binomial tolerance for 100000 draws), or band-extreme linearization check fails on more than 1/5 (2 or more of 8) features"
+ceiling = { statement = "lower cost under an assumed 1/t cost law only (19.9% cheaper on the two-feature worked case with sensitivities 1 and 4); no currency figure exists and none is claimed", value = "none on speed", basis = "§31.11 and §31.19: tolerance allocation trades tight vs loose tolerances under an assumed 1/t model and claims no runtime speedup" }
+fallback = { ships = "worst-case boxes per interface", tier = "S", kill_gate = "KILL-TOLERANCE" }
+cost = { cpu_core_h = "0.1", gpu_h = "0", wall_h = "0.1", envelope = "E0" }
+tool = { name = "tools/pilots/foundry_tolerance", pin = "frankensim@efa657c166071826221ebf8936254fd28947fca7", site = "host" }
+status = "registered"

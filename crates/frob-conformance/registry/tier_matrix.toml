@@ -1,0 +1,491 @@
+# §38.2, N38a-03. Entry IDs reserve the leading tests for their owners.
+# Narrow the family and update its milestone when registering the actual test.
+# G1 and G3 use the runner's row key. G4 uses ch:<family>:<case>@<site>.
+# N24-KA assigns KA-622 to G0. It cannot serve as the G1 campaign entry.
+schema = "frob.gauntlet.tier-matrix/1"
+
+[[cell]]
+subject = "families-of-bodies"
+tier = "G0"
+statement = "Padding is exact; map merge is commutative, associative, idempotent"
+entry = "law:families-of-bodies@host"
+gate = "GATE-PHYLUM-…"
+milestone = "M2"
+owner_section = "§17"
+
+[[cell]]
+subject = "families-of-bodies"
+tier = "G1"
+statement = "Orbit counts 86,185, 500,500 and 92; bucket bound 1/(1 − f + f/r + h)"
+entry = "ka:KA-123@host"
+gate = "GATE-PHYLUM-…"
+milestone = "M2"
+owner_section = "§17"
+
+[[cell]]
+subject = "families-of-bodies"
+tier = "G2"
+statement = "A mixed cohort against P homogeneous runs; the incumbent mixed-batch rate (0.86 of the harmonic mean of its homogeneous rates, FACT to re-read) as context only"
+entry = "par:families-of-bodies@host"
+gate = "GATE-PHYLUM-…"
+milestone = "M2"
+owner_section = "§17"
+
+[[cell]]
+subject = "families-of-bodies"
+tier = "G3"
+statement = "A world of a mixed cohort equals the same world alone; slot permutation permutes results"
+entry = "mr:MR-02@lockstep"
+gate = "GATE-PHYLUM-…"
+milestone = "M2"
+owner_section = "§17"
+
+[[cell]]
+subject = "families-of-bodies"
+tier = "G4"
+statement = "A variant row changed mid-step; a bucket overflow"
+entry = "ch:capacity:families-of-bodies@host"
+gate = "GATE-PHYLUM-…"
+milestone = "M2"
+owner_section = "§17"
+
+[[cell]]
+subject = "families-of-bodies"
+tier = "G5"
+statement = "Digests at capacities 32, 64 and 128 and in any co-tenancy"
+entry = "det:families-of-bodies@host"
+gate = "GATE-PHYLUM-…"
+milestone = "M2"
+owner_section = "§17"
+
+[[cell]]
+subject = "mission-queries"
+tier = "G0"
+statement = "Proof rules sound on their side conditions; partition coverage"
+entry = "law:mission-queries@host"
+gate = "GATE-AUGUR-…"
+milestone = "M1"
+owner_section = "§25"
+
+[[cell]]
+subject = "mission-queries"
+tier = "G1"
+statement = "The stance, pusher, docking, pad, jaw and label fixtures"
+entry = "ka:KA-624@host"
+gate = "GATE-AUGUR-…"
+milestone = "M1"
+owner_section = "§25"
+
+[[cell]]
+subject = "mission-queries"
+tier = "G2"
+statement = "A lifted robust linear program, a scenario tree and quantifier elimination return the same family answer"
+entry = "par:mission-queries@host"
+gate = "GATE-AUGUR-…"
+milestone = "M1"
+owner_section = "§25"
+
+[[cell]]
+subject = "mission-queries"
+tier = "G3"
+statement = "Cell refinement only resolves cells; revalidation polarity"
+entry = "mr:MR-10@host"
+gate = "GATE-AUGUR-…"
+milestone = "M1"
+owner_section = "§25"
+
+[[cell]]
+subject = "mission-queries"
+tier = "G4"
+statement = "A budget stop returns complete cells and the unresolved remainder"
+entry = "ch:cancellation:mission-queries@host"
+gate = "GATE-AUGUR-…"
+milestone = "M1"
+owner_section = "§25"
+
+[[cell]]
+subject = "mission-queries"
+tier = "G5"
+statement = "Identical bundle bytes on a second machine"
+entry = "det:mission-queries@host"
+gate = "GATE-AUGUR-…"
+milestone = "M1"
+owner_section = "§25"
+
+[[cell]]
+subject = "adversarial-worlds"
+tier = "G0"
+statement = "Bounded weights at most 1/ε; zero-failure arithmetic"
+entry = "law:adversarial-worlds@host"
+gate = "GATE-NEMESIS-…"
+milestone = "M3"
+owner_section = "§26"
+
+[[cell]]
+subject = "adversarial-worlds"
+tier = "G1"
+statement = "Planted traps, the random-walk level probability, the Gaussian tail"
+entry = "ka:KA-660@host"
+gate = "GATE-NEMESIS-…"
+milestone = "M3"
+owner_section = "§26"
+
+[[cell]]
+subject = "adversarial-worlds"
+tier = "G2"
+statement = "Card-uniform randomization at equal budget as the comparison arm"
+entry = "par:adversarial-worlds@host"
+gate = "GATE-NEMESIS-…"
+milestone = "M3"
+owner_section = "§26"
+
+[[cell]]
+subject = "adversarial-worlds"
+tier = "G3"
+statement = "A stored counterexample world replays to its state hash; removing any edit of a 1-minimal world removes the failure"
+entry = "mr:counterexample-replay@referee"
+gate = "GATE-NEMESIS-…"
+milestone = "M3"
+owner_section = "§26"
+
+[[cell]]
+subject = "adversarial-worlds"
+tier = "G4"
+statement = "A fork with no fresh randomness is refused"
+entry = "ch:malformed-input:adversarial-worlds@host"
+gate = "GATE-NEMESIS-…"
+milestone = "M3"
+owner_section = "§26"
+
+[[cell]]
+subject = "adversarial-worlds"
+tier = "G5"
+statement = "Replay bit for bit on the tier that found the failure"
+entry = "det:adversarial-worlds@host"
+gate = "GATE-NEMESIS-…"
+milestone = "M3"
+owner_section = "§26"
+
+[[cell]]
+subject = "counterfactual-debugging"
+tier = "G0"
+statement = "Shapley values sum to v(N) − v(∅)"
+entry = "law:counterfactual-debugging@host"
+gate = "GATE-AUTOPSY-…"
+milestone = "M2"
+owner_section = "§27"
+
+[[cell]]
+subject = "counterfactual-debugging"
+tier = "G1"
+statement = "Planted causes; the thermal re-run; first divergence at tick 1"
+entry = "ka:KA-675@referee"
+gate = "GATE-AUTOPSY-…"
+milestone = "M2"
+owner_section = "§27"
+
+[[cell]]
+subject = "counterfactual-debugging"
+tier = "G2"
+statement = "Exact Shapley over 1,024 coalitions against the budgeted summary"
+entry = "par:counterfactual-debugging@host"
+gate = "GATE-AUTOPSY-…"
+milestone = "M2"
+owner_section = "§27"
+
+[[cell]]
+subject = "counterfactual-debugging"
+tier = "G3"
+statement = "The null fork is the original; a placebo flips nothing on a non-chaotic case"
+entry = "mr:MR-08@referee"
+gate = "GATE-AUTOPSY-…"
+milestone = "M2"
+owner_section = "§27"
+
+[[cell]]
+subject = "counterfactual-debugging"
+tier = "G4"
+statement = "A checkpoint with its packet queue stripped is refused"
+entry = "ch:malformed-input:counterfactual-debugging@host"
+gate = "GATE-AUTOPSY-…"
+milestone = "M2"
+owner_section = "§27"
+
+[[cell]]
+subject = "counterfactual-debugging"
+tier = "G5"
+statement = "Attribution in double precision; the `precision-sensitive` label"
+entry = "det:counterfactual-debugging@host"
+gate = "GATE-AUTOPSY-…"
+milestone = "M2"
+owner_section = "§27"
+
+[[cell]]
+subject = "calibration-against-reality"
+tier = "G0"
+statement = "Conformal index arithmetic; 19/21 coverage"
+entry = "law:calibration-against-reality@host"
+gate = "GATE-GROUND-…"
+milestone = "M1"
+owner_section = "§30"
+
+[[cell]]
+subject = "calibration-against-reality"
+tier = "G1"
+statement = "The synthetic rehearsal (planted clock, aliases, omitted law)"
+entry = "ka:KA-721@referee"
+gate = "GATE-GROUND-…"
+milestone = "M1"
+owner_section = "§30"
+
+[[cell]]
+subject = "calibration-against-reality"
+tier = "G2"
+statement = "Published anchors, as Parity only"
+entry = "par:calibration-against-reality@host"
+gate = "GATE-GROUND-…"
+milestone = "M1"
+owner_section = "§30"
+
+[[cell]]
+subject = "calibration-against-reality"
+tier = "G3"
+statement = "Re-running the replication kit reproduces the frozen prediction"
+entry = "mr:replication-kit@referee"
+gate = "GATE-GROUND-…"
+milestone = "M1"
+owner_section = "§30"
+
+[[cell]]
+subject = "calibration-against-reality"
+tier = "G4"
+statement = "Read before freeze, refit without a version, holdout reuse: each refused"
+entry = "ch:confirmation-firewall:calibration-against-reality@host"
+gate = "GATE-GROUND-…"
+milestone = "M1"
+owner_section = "§30"
+
+[[cell]]
+subject = "calibration-against-reality"
+tier = "G5"
+statement = "The truth simulator is the referee under a pinned seed"
+entry = "det:calibration-against-reality@host"
+gate = "GATE-GROUND-…"
+milestone = "M1"
+owner_section = "§30"
+
+[[cell]]
+subject = "structure-and-manufacture"
+tier = "G0"
+statement = "Dimension typing of every structural quantity"
+entry = "law:structure-and-manufacture@host"
+gate = "GATE-FOUNDRY-…"
+milestone = "M3"
+owner_section = "§31"
+
+[[cell]]
+subject = "structure-and-manufacture"
+tier = "G1"
+statement = "Cantilever, two-bar optimum, fatigue block, rainflow sequence, tolerance split"
+entry = "ka:KA-737@host"
+gate = "GATE-FOUNDRY-…"
+milestone = "M3"
+owner_section = "§31"
+
+[[cell]]
+subject = "structure-and-manufacture"
+tier = "G2"
+statement = "The structural solver of FrankenSim through the airlock against the hand derivations"
+entry = "par:structure-and-manufacture@host"
+gate = "GATE-FOUNDRY-…"
+milestone = "M3"
+owner_section = "§31"
+
+[[cell]]
+subject = "structure-and-manufacture"
+tier = "G3"
+statement = "Rainflow in windows with carried residues equals the whole-history count"
+entry = "mr:MR-34@host"
+gate = "GATE-FOUNDRY-…"
+milestone = "M3"
+owner_section = "§31"
+
+[[cell]]
+subject = "structure-and-manufacture"
+tier = "G4"
+statement = "An open shell, an oversize part, a divergent loads–mass loop"
+entry = "ch:malformed-input:structure-and-manufacture@host"
+gate = "GATE-FOUNDRY-…"
+milestone = "M3"
+owner_section = "§31"
+
+[[cell]]
+subject = "structure-and-manufacture"
+tier = "G5"
+statement = "A STEP round trip replays bit for bit"
+entry = "det:structure-and-manufacture@host"
+gate = "GATE-FOUNDRY-…"
+milestone = "M3"
+owner_section = "§31"
+
+[[cell]]
+subject = "blinded-qualification"
+tier = "G0"
+statement = "Σ α/[i·(i + 1)] = α·m/(m + 1)"
+entry = "law:blinded-qualification@host"
+gate = "GATE-QUAL-…"
+milestone = "M3"
+owner_section = "§24.13"
+
+[[cell]]
+subject = "blinded-qualification"
+tier = "G1"
+statement = "2,000 no-signal campaigns with 500 adaptive retries"
+entry = "ka:qualification-campaigns@daemon"
+gate = "GATE-QUAL-…"
+milestone = "M3"
+owner_section = "§24.13"
+
+[[cell]]
+subject = "blinded-qualification"
+tier = "G2"
+statement = "no external oracle exists for the lane"
+entry = "—"
+gate = "GATE-QUAL-…"
+milestone = "M3"
+owner_section = "§24.13"
+
+[[cell]]
+subject = "blinded-qualification"
+tier = "G3"
+statement = "The decision of request i does not depend on requests after it"
+entry = "mr:MR-13@host"
+gate = "GATE-QUAL-…"
+milestone = "M3"
+owner_section = "§24.13"
+
+[[cell]]
+subject = "blinded-qualification"
+tier = "G4"
+statement = "10⁴ fuzzed read attempts return no sealed field"
+entry = "ch:confirmation-firewall:blinded-qualification@host"
+gate = "GATE-QUAL-…"
+milestone = "M3"
+owner_section = "§24.13"
+
+[[cell]]
+subject = "blinded-qualification"
+tier = "G5"
+statement = "The offline auditor replays levels, commitments and cluster derivation"
+entry = "det:blinded-qualification@host"
+gate = "GATE-QUAL-…"
+milestone = "M3"
+owner_section = "§24.13"
+
+[[cell]]
+subject = "clock-contract"
+tier = "G0"
+statement = "The integer schedule equals the rational schedule for all time"
+entry = "law:clock-contract@host"
+gate = "GATE-SENS-…"
+milestone = "M1"
+owner_section = "§20.4"
+
+[[cell]]
+subject = "clock-contract"
+tier = "G1"
+statement = "L = 1,200; periods 3, 12, 40; repeat 120"
+entry = "ka:KA-471@host"
+gate = "GATE-SENS-…"
+milestone = "M1"
+owner_section = "§20.4"
+
+[[cell]]
+subject = "clock-contract"
+tier = "G2"
+statement = "the contract is exact arithmetic"
+entry = "—"
+gate = "GATE-SENS-…"
+milestone = "M1"
+owner_section = "§20.4"
+
+[[cell]]
+subject = "clock-contract"
+tier = "G3"
+statement = "Re-phasing; checkpoint at any instant; independent same-instant events commute"
+entry = "mr:MR-15@host"
+gate = "GATE-SENS-…"
+milestone = "M1"
+owner_section = "§20.4"
+
+[[cell]]
+subject = "clock-contract"
+tier = "G4"
+statement = "A checkpoint just after a shutter opens, after a dropped packet, before a controller update"
+entry = "ch:transaction-faults:clock-contract@host"
+gate = "GATE-SENS-…"
+milestone = "M1"
+owner_section = "§20.4"
+
+[[cell]]
+subject = "clock-contract"
+tier = "G5"
+statement = "Packet history byte for byte across tiers"
+entry = "det:clock-contract@host"
+gate = "GATE-SENS-…"
+milestone = "M1"
+owner_section = "§20.4"
+
+[[cell]]
+subject = "transactional-step"
+tier = "G0"
+statement = "Sub-intervals sum to the base interval exactly"
+entry = "law:transactional-step@host"
+gate = "GATE-KIN-…"
+milestone = "M1"
+owner_section = "§16.5"
+
+[[cell]]
+subject = "transactional-step"
+tier = "G1"
+statement = "Ballistic impact time; tied sliders; noise refinement"
+entry = "ka:KA-338@referee"
+gate = "GATE-KIN-…"
+milestone = "M1"
+owner_section = "§16.5"
+
+[[cell]]
+subject = "transactional-step"
+tier = "G2"
+statement = "Contact-free reference robots against the pinned double-precision engine"
+entry = "par:transactional-step@host"
+gate = "GATE-KIN-…"
+milestone = "M1"
+owner_section = "§16.5"
+
+[[cell]]
+subject = "transactional-step"
+tier = "G3"
+statement = "A retry equals a clean run with the same plan"
+entry = "mr:MR-09@referee"
+gate = "GATE-KIN-…"
+milestone = "M1"
+owner_section = "§16.5"
+
+[[cell]]
+subject = "transactional-step"
+tier = "G4"
+statement = "10⁵ faults between check and commit: zero uncommitted reads"
+entry = "ch:transaction-faults:transactional-step@host"
+gate = "GATE-KIN-…"
+milestone = "M1"
+owner_section = "§16.5"
+
+[[cell]]
+subject = "transactional-step"
+tier = "G5"
+statement = "The forced-retry digest equals the clean digest"
+entry = "det:transactional-step@host"
+gate = "GATE-KIN-…"
+milestone = "M1"
+owner_section = "§16.5"

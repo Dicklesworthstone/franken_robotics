@@ -599,6 +599,49 @@ test("the arm-dog walks with its empty arm folded over its body, and works it at
   expect(walked).toBeGreaterThan(0.5);
 }, 300_000);
 
+test.each([0, 1, 2])("the empty arm-dog backs away from the pasta counter without a strike (%i ticks late)", async delay => {
+  // Seed 102's dry delivery stance. The 46 cm retreat starts outside
+  // crawl range, with the holding cabinet beside the left hind thigh.
+  const id = "quad-arm-01", x = 13.549334, y = 9.532499, goalX = x - .46;
+  const fleet = new CommissaryFleetController(undefined, "service");
+  const dog = fleet.robots.find(r => r.id === id)!;
+  fleet.robots = [dog];
+  dog.pose.t = [x, y, 0];
+  dog.yaw_rad = 0;
+  const fixtures = JSON.parse(readFileSync(new URL("../static/kitchen/world/fixture_twins.json", import.meta.url), "utf-8"));
+  const world = new WorldFleet(await bindings(), worldRobotModels(), fixtures);
+  fleet.useWorldPhysics(delay ? new DelayedWorldPhysics(world, delay) : world);
+  // Check the actual physics on every step, including contacts the delayed
+  // controller hasn't seen yet. Keep the counter work pose requested.
+  const read = () => world.read(id)!;
+  const working = [.205, 1.182, -1.253, 0, .071, 0];
+  fleet.setTaskPath(id, [[x, y, 0]], "Set down", {yaw: 0, toleranceM: .012});
+  fleet.setWorkArmCommand(id, {angles: working, opening: .33});
+  for (let k = 0; k < 4 * 30; k++) fleet.step(1 / 30, IDLE as never);
+  expect(fleet.isTaskDocked(id)).toBe(true);
+  expect(quadArmFolded(read().angles)).toBe(false);
+  const before = read().controller.stepsTaken;
+  fleet.setTaskPath(id, [[goalX, y, 0]], "Clear the work surface", {yaw: 0, toleranceM: .035});
+  let docked = 0, peakN = 0, driftM = 0, folded = false;
+  for (let k = 0; k < 20 * 30 && docked < 30; k++) {
+    fleet.step(1 / 30, IDLE as never);
+    const r = read();
+    expect(r.fallen).toBe(false);
+    folded ||= quadArmFolded(r.angles);
+    if (!folded) expect(r.controller.stepsTaken).toBe(before);
+    peakN = Math.max(peakN, r.bumper.forceN);
+    driftM = Math.max(driftM, Math.abs(r.station[1] - y));
+    docked = fleet.isTaskDocked(id) ? docked + 1 : 0;
+  }
+  expect(peakN).toBe(0);
+  expect(driftM).toBeLessThan(.035);
+  expect(folded).toBe(true);
+  expect(read().controller.stepsTaken).toBeGreaterThan(before);
+  expect(docked).toBe(30);
+  expect(Math.hypot(read().station[0] - goalX, read().station[1] - y)).toBeLessThan(.035);
+  expect(Math.abs(read().angles["arm.shoulder.pitch"]! - working[1]!)).toBeLessThan(.05);
+}, 30000);
+
 test("the arm-dog crawls onto a dock 25 cm off with its empty arm folded, and works the arm once there", async () => {
   const fleet = new CommissaryFleetController(undefined, "service");
   fleet.useWorldPhysics(new WorldFleet(await bindings(), worldRobotModels()));

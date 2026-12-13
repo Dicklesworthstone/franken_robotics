@@ -2768,8 +2768,18 @@ export class CommissaryFleetController {
       const humanoid = robot.archetype_id === "g1" || robot.archetype_id === "optimus";
       const priorStance = this.worldDocking.get(robot.id);
       const wasDocking = priorStance !== undefined;
+      // The first reverse trot pair can shift the hind thigh sideways
+      // into a cabinet. If the exit lacks a step of side clearance,
+      // fold first and crawl toward the midpoint until the dock is in reach.
+      const backing = robot.archetype_id === "quad-arm" && finalLeg && wasDocking && f === 1 &&
+        !(robot.payload?.mass_kg ?? 0) &&
+        away >= QUAD_STANCE_REACH_M && away < 2 * QUAD_STANCE_REACH_M &&
+        (cmd?.cmdVx ?? 0) < -Math.abs(cmd?.cmdVy ?? 0) &&
+        Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < QUAD_STANCE_YAW_RAD &&
+        computeClearanceAndRepulsion(robot.goal_pos_m, robot.task!.dockYaw, ARCHETYPE_CATALOG["quad-arm"]!,
+          robot.id, obstacles, [], this.map).minClear < QUAD_STANCE_REACH_M;
       const dock = finalLeg && (robot.archetype_id === "quad-arm"
-        ? away < QUAD_STANCE_REACH_M &&
+        ? (backing || away < QUAD_STANCE_REACH_M) &&
           (wasDocking || Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < QUAD_STANCE_YAW_RAD)
         : humanoid && (wasDocking ? away < BIPED_STANCE_KEEP_M
           : away < BIPED_STANCE_REACH_M && Math.abs(wrapAngle(robot.task!.dockYaw - robot.yaw_rad)) < BIPED_STANCE_YAW_RAD));
@@ -2784,22 +2794,24 @@ export class CommissaryFleetController {
           Math.hypot(x - priorStance[0], y - priorStance[1]) <= Math.min(toleranceM, 0.006) &&
           Math.abs(wrapAngle(dockYaw - priorStance[2])) <= 0.03
           ? priorStance : [x, y, dockYaw];
+        if (backing) stance = [(x + robot.pose.t[0]) / 2, (y + robot.pose.t[1]) / 2, dockYaw];
         this.worldDocking.set(robot.id, stance);
       } else this.worldDocking.delete(robot.id);
       const turnToDock = robot.archetype_id === "quad-arm" && finalLeg && !dock
         ? quadTurnToDock(away, wrapAngle(robot.task!.dockYaw - robot.yaw_rad), [cmd?.cmdVx ?? 0, cmd?.cmdVy ?? 0, cmd?.cmdWz ?? 0])
         : null;
-      fleet.stance(robot.id, stance);
       // An empty arm-dog sets off with its arm folded over its body: asked to walk with it out (just released its load,
       // the task layer moving the arm on to its next work), it stands and folds it first (at most 3 s). Trotting off
       // with it out and folding it on the way, backing from the work surface, its body lurched 5 to 8 cm at a time and
       // it fell.
       const setOff = !dock && (turnToDock !== null || Math.abs(cmd?.cmdVx ?? 0) >= WORLD_WALK_DEADBAND_MPS ||
         Math.abs(cmd?.cmdVy ?? 0) >= WORLD_WALK_DEADBAND_MPS || Math.abs(cmd?.cmdWz ?? 0) >= WORLD_TURN_DEADBAND_RAD_S);
-      const folding = setOff && robot.archetype_id === "quad-arm" && !(robot.payload?.mass_kg ?? 0) &&
+      const folding = (setOff || backing) && robot.archetype_id === "quad-arm" && !(robot.payload?.mass_kg ?? 0) &&
         !quadArmFolded(this.worldAngles.get(robot.id)) ? (this.worldFolding.get(robot.id) ?? 0) + dt : 0;
       this.worldFolding.set(robot.id, folding);
-      if (dock || (folding > 0 && folding <= QUAD_ARM_FOLD_MAX_S)) fleet.command(robot.id, 0, 0, 0);
+      const foldingInPlace = folding > 0 && folding <= QUAD_ARM_FOLD_MAX_S;
+      fleet.stance(robot.id, foldingInPlace ? null : stance);
+      if (dock || foldingInPlace) fleet.command(robot.id, 0, 0, 0);
       // Scaled, as the route's command is, by the share of its motion the scene accepted: refused (a held load already
       // against a fixture), it does not swing its arm round either.
       else if (turnToDock !== null) fleet.command(robot.id, 0, 0, turnToDock * f);

@@ -10,6 +10,7 @@
 mod digest;
 
 use std::env;
+use std::io::{self, Write};
 use std::process;
 
 use fs_ga::{Se3, Twist, Vec3, Wrench};
@@ -46,7 +47,64 @@ fn pack_state(state: &FreeFloatingMotionState) -> (Vec<f64>, Vec<f64>) {
     (q, v)
 }
 
-fn main() {
+// Diagnostic projection only. No job, energy rows or events are inferred.
+// A window is transposed in memory so consecutive values of one coordinate
+// occupy consecutive bytes, as in N33c-10. Step 0 is the first post-step state.
+fn project(
+    mut state: FreeFloatingMotionState,
+    model: &fs_mbd::articulated::ArticulatedModel,
+    external: &[Wrench],
+    gravity: Vec3,
+    controls: &[u8],
+    mut out: impl Write,
+) -> io::Result<()> {
+    const STEPS: usize = 250;
+    const WINDOWS: usize = 8;
+    const JOINTS: usize = 29;
+    const COLUMNS: usize = 7 + JOINTS + 6 + JOINTS;
+    if model.dof_count() != JOINTS || controls.len() != WINDOWS * STEPS * JOINTS * 8 {
+        return Err(io::Error::other("invalid G1 schedule dimensions"));
+    }
+    let mut block = vec![0_u8; STEPS * COLUMNS * 8];
+    let mut tau = [0_f64; JOINTS];
+    for (tick, input) in controls.chunks_exact(JOINTS * 8).enumerate() {
+        for (force, bytes) in tau.iter_mut().zip(input.chunks_exact(8)) {
+            *force = f64::from_le_bytes(bytes.try_into().expect("eight-byte control"));
+            if !force.is_finite() {
+                return Err(io::Error::other(format!("nonfinite torque at tick {tick}")));
+            }
+        }
+        let loads = FreeFloatingMotionLoads {
+            generalized_force: &tau,
+            external_body_wrench: external,
+            gravity_world: gravity,
+        };
+        state = step_free_floating(model, &state, loads, 0.001, || false)
+            .map_err(|e| io::Error::other(format!("G1 tick {tick}: {e}")))?
+            .state_after;
+        let row = tick % STEPS;
+        let (q, v) = pack_state(&state);
+        if q.len() != 36 || v.len() != 35 {
+            return Err(io::Error::other("invalid G1 state dimensions"));
+        }
+        for (col, x) in q.into_iter().chain(v).enumerate() {
+            if !x.is_finite() {
+                return Err(io::Error::other(format!("nonfinite tick {tick} col {col}")));
+            }
+            let offset = (col * STEPS + row) * 8;
+            block[offset..offset + 8].copy_from_slice(&x.to_le_bytes());
+        }
+        if row + 1 == STEPS {
+            for value in [tick / STEPS, tick - row, STEPS] {
+                out.write_all(&(value as u64).to_le_bytes())?;
+            }
+            out.write_all(&block)?;
+        }
+    }
+    out.flush()
+}
+
+fn main() -> io::Result<()> {
     let diagnostic = env::args().any(|a| a == "--diagnostic");
 
     let catalog = match unitree_g1_29dof() {
@@ -92,16 +150,17 @@ fn main() {
         joint_position: q_zero.clone(),
         joint_velocity: v_zero.clone(),
     };
+    if env::args().nth(1).as_deref() == Some("--project-g1") {
+        let controls = std::fs::read("controls.f64le")?;
+        println!("control_blake3={}", digest::blake3_hex(&controls));
+        println!("joint_names={}", joint_names.join(","));
+        let file = std::fs::File::create_new("projection.bin")?;
+        return project(init_state, model, &external, gravity, &controls, file);
+    }
     let (q0, v0) = pack_state(&init_state);
 
     let fd = match free_floating_forward_dynamics(
-        model,
-        base_ref,
-        &q_zero,
-        &v_zero,
-        &tau_zero,
-        gravity,
-        &external,
+        model, base_ref, &q_zero, &v_zero, &tau_zero, gravity, &external,
     ) {
         Ok(res) => res,
         Err(e) => {
@@ -133,9 +192,7 @@ fn main() {
         match step_free_floating(model, &cur, loads, ROLLOUT_DT, || false) {
             Ok(step) => cur = step.state_after,
             Err(e) => {
-                eprintln!(
-                    "frob-digest-probe: step_free_floating failed at step {step_idx}: {e}"
-                );
+                eprintln!("frob-digest-probe: step_free_floating failed at step {step_idx}: {e}");
                 process::exit(1);
             }
         }
@@ -171,4 +228,5 @@ fn main() {
             println!("diag.v_end[{i}]={:016x} ({x:.17e})", x.to_bits());
         }
     }
+    Ok(())
 }

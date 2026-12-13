@@ -22,6 +22,50 @@ Every capture script under `tools/oracle/`:
 | `tools/oracle/fsim_g1_digest.sh` | `frankensim-intree-g1` | `tests/fixtures/oracle/fsim/g1_fd_digest.toml` | `tools/oracle/fsim_g1_digest.sh --pin "08e9195c6faea3363377b7fdfb6d6b07f5b552f3" --out tests/fixtures/oracle/fsim/g1_fd_digest.toml` |
 | `tools/oracle/marrow_fsga_capture/src/main.rs` | `frankensim-referee` | `tests/fixtures/oracle/marrow/po_marrow_01.frobfix` | `cargo run --manifest-path tools/oracle/marrow_fsga_capture/Cargo.toml -- --out tests/fixtures/oracle/marrow/po_marrow_01.frobfix` |
 
+## Comparing G1 state traces
+
+The in-tree probe's `--project-g1` mode runs the catalog model directly in a
+pinned FrankenSim export. Use Python 3.11 or newer and `b3sum`. This diagnostic
+keeps the registered BD-007 producer and its recorded hash intact. It accepts
+no fixture output path. Each RCH job uses fresh scratch and a fresh target.
+
+Run `scripts/e2e/fsim_g1_reference.sh --self-test` for the protocol and refusal
+tests. For central verification, run the same script without `--self-test`.
+Each of two independent captures also runs
+the original 960 steps at 1/480 s and checks both frozen digests.
+
+BD-038 uses the 464,000 bytes returned by `fsim_g1_reference.schedule()`.
+Starting at the owner-approved seed 38, advance SplitMix64 once per joint in
+`payload.layout.joint_names` order, then advance to the next tick. Each torque
+is (high 16 bits − 32768) × 2⁻²⁰ N·m, stored as little-endian binary64 in
+`controls.f64le`. The 2,000 rows of 29 torques have SHA-256
+`3a236919a3f1c30d8d95c8ba010dfd812d55e3f15a8025c6d7f9d4cb73c0c3ad`.
+Capture and comparison reject other seeds. The initial pose is identity
+with zero joint coordinates and velocities. Gravity is −9.80665 m/s² on z.
+
+To compare a second trace against a capture, use the FD-FSIM revision from
+`franken-stack.lock` and the same seed as the capture.
+
+```sh
+python3 -B tools/oracle/fsim_g1_reference.py compare --pin "$pin" \
+    --seed 38 "$first" "$second"
+```
+
+Each `states.bin` starts with one compact, sorted JSON line ending in LF.
+Use the `projection` object from the capture result as the header. It binds
+the two source revisions, model, layout, columns, timestep, sample convention,
+seed and control hash. Eight windows follow. Each begins with three
+little-endian u64 values (index, first tick, count) equal to (i, 250i, 250).
+For each of the 36 q columns and then each of the 35 v columns in header order,
+write 250 consecutive little-endian binary64 values in the fixture's SI units.
+Tick 0 follows the first millisecond of integration. Tick 1999 is included.
+
+Exit 0 means equal, 2 reports the earliest different tick, column and both
+bit patterns, 3 rejects invalid inputs and 4 indicates blocked execution.
+Events, energy ledger and worker digest are unavailable. Equality establishes
+only the common state projection. BD-038 still owns the full job, event-sensitive
+digest, worker restarts, wrong-pin check and overhead measurement.
+
 ## MuJoCo reference robot captures
 
 The records in `models.toml` name each model commit and the SHA-256 of its licence. On Linux x86-64 with Python 3.12 and the registered MuJoCo 3.2.7 native library, run these commands from the repository root. The model checkout can be at a different revision as long as it contains the recorded commit. The scripts read the model and its meshes from that Git object.

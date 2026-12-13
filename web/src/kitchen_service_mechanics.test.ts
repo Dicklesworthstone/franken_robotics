@@ -147,6 +147,28 @@ for (const clock of ["service", "camera"]) {
     expect(trip.support.normalZ).toBeGreaterThan(.88);
     expect(Math.abs(trip.support.gapM)).toBeLessThanOrEqual(.002);
   }, 600_000);
+
+  test(`the P05 cook pours the macaroni past the tray handle on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "pasta-in", "--seconds", "1600",
+      "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
+    expect(run.status, run.stderr).toBe(0);
+    const { jobs, pastaTransfer: pour, staffBalance, stoveTools } = run.final;
+    expect(jobs.slice(-3)).toEqual(["return-veg-tray", "beans", "pasta-in"]);
+    const held = staffBalance["chef-prep"].heldProps;
+    for (const prop of ["dry-pasta", "beans", "macaroni-carton"]) {
+      expect(held[prop].heldTicks).toBeGreaterThan(30);
+      expect(held[prop].closest.gapM).toBeGreaterThan(0);
+    }
+    expect(pour.receivedKg).toBeCloseTo(minestroneIngredients.macaroniDryKg, 10);
+    expect(pour.spilledTotalKg).toBe(0);
+    expect(pour.onCartonKg).toBe(0);
+    expect(pour.airborneKg).toBe(0);
+    expect(pour.complete).toBe(true);
+    expect(stoveTools.pasta.worker).toBe("chef-prep");
+    expect(stoveTools.pasta.turns).toBeGreaterThanOrEqual(1);
+    expect(stoveTools.pasta.step).toBe("done");
+  }, 600_000);
 }
 
 for (const clock of ["service", "camera"]) {

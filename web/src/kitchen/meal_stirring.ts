@@ -196,11 +196,21 @@ export class StoveStirring {
     if (!work) return null;
     const { pot, s, h } = work;
     if (preset) h.preset = preset;
-    const travelY = Math.max(s.rimY + (pot === "pasta" ? 0.632 : 0.512), palmAt(s.park).y + 0.13);
+    // The pasta rack is already above the pot. Give the shorter cook
+    // clearance over the rack without reaching beyond the arm's span.
+    const highRack = pot === "pasta" && h.preset === "p05";
+    const travelY = highRack
+      ? Math.max(s.rimY + 0.512, palmAt(s.park).y + 0.075)
+      : Math.max(s.rimY + (pot === "pasta" ? 0.632 : 0.512), palmAt(s.park).y + 0.13);
     if (!h.target) {
       const target = palmAt(s.park);
       if (h.step === "lift" || h.step === "return") target.y = travelY;
-      if (h.step === "clear" || h.step === "done") target.y += 0.115;
+      if (h.step === "clear" || h.step === "done") {
+        // Pull back from the handle. Lifting vertically catches the
+        // shorter forearm on the end still projecting above the grip.
+        if (highRack) target.addScaledVector(new Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw)), -0.115);
+        else target.y += 0.115;
+      }
       if (
         ["above", "turn", "alongside", "center", "lower", "stir", "withdraw", "outside", "uncenter", "level"]
           .includes(h.step)
@@ -230,7 +240,9 @@ export class StoveStirring {
           const lowAtTarget = s.tool.socketWorld("pour_target", new Vector3()).y +
             s.tool.lowestPointFromRim(s.accepted, new Vector3()).y;
           const liftOverRim = palmAt(s.accepted).y - lowAtTarget;
-          target.y = overOpening && h.frame!.preset === "p50" ? s.rimY + 0.045 + liftOverRim : travelY;
+          const lowPass = highRack && (h.step === "center" || h.step === "withdraw") ||
+            overOpening && h.frame!.preset === "p50";
+          target.y = lowPass ? s.rimY + 0.045 + liftOverRim : travelY;
         }
       }
       h.target = target;
@@ -252,6 +264,11 @@ export class StoveStirring {
       stancePoint,
       gesture: h.step === "stir" ? "stir" as const : "touch" as const,
       held: held(h.step),
+      approachLiftM: highRack ? 0.075 : undefined,
+      // Lift the elbow over the oil bottle throughout the stirring arc.
+      rightElbowSwivelRad: highRack && ["center", "lower", "stir", "withdraw"].includes(h.step)
+        ? Math.PI / 3
+        : undefined,
       toolId: s.id,
     };
   }

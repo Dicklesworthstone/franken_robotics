@@ -2299,8 +2299,10 @@ export class MealWorkcell {
         : cook && (ovenCargo === "broccoli-stock" ||
           cook.preset === "p05" && assignment.id === "beans" && assignment.phase === "deliver")
         ? -CHEST_CARRY_RIGHT_M * this.crew.rig(cook.preset).profile.scale
-        // Keep the right shoulder behind the knob so the forearm stays beside the paddle.
-        : washedPanPickup
+        // Keep the right shoulder behind the grip to clear the paddle or
+        // the raised tray bar. Keep that stance through the ladle pickup
+        // so the empty hand doesn't swing through the parked carton.
+        : washedPanPickup || (cook?.preset === "p05" && assignment.id === "pasta-in")
         ? -this.crew.rig(cook.preset).profile.breadth / 2
         : trayStance ? trayStance.shoulderM
         : worker.role === "cook" && assignment.phase === "deliver"
@@ -2897,7 +2899,8 @@ export class MealWorkcell {
         const frontal = assignment?.id === "water" || barAhead;
         aim = target.clone();
         const soupSetdown = assignment?.id === "soup-pass" && assignment.phase === "deliver";
-        aim.y = pour ? aim.y + .012 : transitPinch ?? holdingLift ?? aim.y + (barAhead || lowFiller ? 0 : frontal ? 0.015 : soupSetdown ? 0.085 : 0.14);
+        const toolLift = tool && "approachLiftM" in tool ? tool.approachLiftM : undefined;
+        aim.y = pour ? aim.y + .012 : transitPinch ?? holdingLift ?? aim.y + (barAhead || lowFiller ? 0 : frontal ? 0.015 : soupSetdown ? 0.085 : toolLift ?? 0.14);
         // Keep the loaded macaroni carrier or hot side pan over its seat.
         // Bringing either bail back to the empty-hand staging point pulls the steel into the chest.
         const seatFromAbove = cook && assignment?.phase === "deliver" &&
@@ -3022,6 +3025,10 @@ export class MealWorkcell {
         preserve_work_grip: keepWorkingGrip,
         right_elbow_swivel_rad: tool && "rightElbowSwivelRad" in tool && typeof tool.rightElbowSwivelRad === "number"
           ? tool.rightElbowSwivelRad
+          // The raised oil-bottle grip is under the pouring forearm.
+          : cook?.preset === "p05" && tool?.toolId === "macaroni-carton" &&
+              ["tilt", "drain", "lower"].includes(this.props.pastaPour.phase)
+          ? Math.PI / 3
           : undefined,
         load: measuredLoad ??
           (holding && !placing

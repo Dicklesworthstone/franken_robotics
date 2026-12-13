@@ -11,6 +11,118 @@ use xtask::e2e_runner::run_script;
 
 #[test]
 #[ignore = "pinned e2e: the orchestrator runs it with --ignored"]
+fn studio_first_run_default_and_docs_sync() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("resolve pinned workspace");
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock after epoch")
+        .as_nanos();
+    let work = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "studio-first-run-default-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&work).expect("create private lane directory");
+    let work = work.canonicalize().expect("resolve lane directory");
+
+    let target_shared = work.join("rch-target");
+    let bin_dir = work.join("bin");
+    let logs = work.join("logs");
+    let scratch = work.join("scratch");
+    for dir in [&target_shared, &bin_dir, &logs, &scratch] {
+        fs::create_dir_all(dir).expect("create dir");
+    }
+
+    let frob_default_built = build_bin(
+        &root,
+        &target_shared,
+        &["-p", "frob-cli", "--bin", "frob"],
+        "frob",
+    );
+    let frob_default = bin_dir.join("frob-default");
+    fs::copy(&frob_default_built, &frob_default).expect("copy default frob binary");
+
+    let frob_e2e = build_bin(
+        &root,
+        &target_shared,
+        &["-p", "frob-conformance", "--bin", "frob-e2e"],
+        "frob-e2e",
+    );
+
+    // 1. Offline status inside clean-overlay (no .git directory).
+    let vars_offline = [
+        ("BIG_SCRATCH", scratch.to_str().unwrap()),
+        ("FROB_DEFAULT_BIN", frob_default.to_str().unwrap()),
+    ];
+    let offline = run_script(
+        "scripts/e2e/bridge_docs_sync.sh",
+        &["--offline-status"],
+        &vars_offline,
+    )
+    .expect("run bridge_docs_sync.sh --offline-status");
+    assert_eq!(
+        offline.status.code(),
+        Some(0),
+        "bridge_docs_sync.sh --offline-status failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&offline.stdout),
+        String::from_utf8_lossy(&offline.stderr),
+    );
+
+    // 2. Full UBR-05 bridge_docs_sync.sh (plain + --verify-plants) with default frob supplied.
+    let vars_docs = [
+        ("CARGO_BUILD_JOBS", "1"),
+        ("CARGO_INCREMENTAL", "0"),
+        ("CARGO_PROFILE_DEV_DEBUG", "0"),
+        ("CARGO_NET_OFFLINE", "true"),
+        ("BIG_SCRATCH", scratch.to_str().unwrap()),
+        ("E2E_LOGS_ROOT", logs.to_str().unwrap()),
+        ("E2E_SCRATCH_ROOT", scratch.to_str().unwrap()),
+        ("RCH_TARGET_BASE", target_shared.to_str().unwrap()),
+        ("FROB_E2E_CARGO_TARGET_DIR", target_shared.to_str().unwrap()),
+        ("FROB_E2E_TOOL", frob_e2e.to_str().unwrap()),
+        ("FROB_DEFAULT_BIN", frob_default.to_str().unwrap()),
+        ("E2E_DRY_RUN", "0"),
+    ];
+    for flags in [&[][..], &["--verify-plants"][..]] {
+        let mut args = vec!["--script", "bridge_docs_sync"];
+        args.extend_from_slice(flags);
+        let run = run_script("scripts/e2e/run-all.sh", &args, &vars_docs)
+            .expect("run bridge_docs_sync via run-all.sh");
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "bridge_docs_sync {flags:?} failed:\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        );
+        if flags.is_empty() {
+            assert_eq!(
+                stdout
+                    .lines()
+                    .filter(|line| line.starts_with("PASS  bridge_docs_sync "))
+                    .count(),
+                1,
+                "{stdout}"
+            );
+        } else {
+            for plant in ["hand-edited-gate-pass", "stale-readme-claim"] {
+                let needle = format!("plant={plant}");
+                assert!(
+                    stdout
+                        .lines()
+                        .any(|line| line.starts_with("PASS  bridge_docs_sync ")
+                            && line.contains(&needle)),
+                    "missing caught plant `{plant}` in stdout:\n{stdout}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "pinned e2e: the orchestrator runs it with --ignored"]
 fn studio_first_run_and_g1_referee() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")

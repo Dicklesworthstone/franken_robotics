@@ -13,14 +13,16 @@
  * A combination oven ({@link stepCombi}) is FrankenSim's `Oven` (fan-stirred cavity, thermostat, steam generator,
  * IF97 steam books), fitted as FrankenSim's cook-yield fits it to the ASTM F2861 record of a measured 22.4 kW
  * twelve-pan electric combi. The commissary's 37.2 kW 20-pan roll-ins ({@link addPlacedCombi}) are scaled from it,
- * with the estimated parts named. The fit sizes the cavity from the record's mean preheat power, so at full element
- * power the measured oven preheats in about 70 s where the lab measured 310 s.
+ * with the estimated parts named. The fit takes the record's convection preheat time, preheat energy and idle
+ * together: the elements warm the empty cavity no faster than the record's 0.49 K/s, so the measured oven preheats in
+ * the lab's 310 s, and a load still gets their full input.
  *
  * ENERGY STAR Parity (published-anchor) for the combi kW and kWh on the meal panel: tools/kitchen_demo/
- * combi_energystar_parity.json. Run through F2861 at the listed 37.2 kW, 20-pan Lainox NAE201BS (dataset c8av-ccf7,
- * row-629j_niy9-jmig) with its prediction frozen first, the twin idles at 1.98 kW in convection (listed 1.97 kW) but
- * preheats in 1.31 min (listed 4.00 min; 2.90-4.33 min across the 24 listed 37-38.5 kW, 20-pan electric roll-ins).
- * Its steam preheat is 1.48 min (listed 5.83 min), and its steam idle is 1.65 kW (listed 2.60 kW).
+ * combi_energystar_parity_heat_up.json. Run through F2861 at the listed 37.2 kW, 20-pan Lainox NAE201BS (dataset
+ * c8av-ccf7, row-629j_niy9-jmig) with its prediction frozen before scoring, the twin idles at 1.98 kW in convection
+ * (listed 1.97 kW) and preheats in 5.17 min (listed 4.00 min; 2.90-4.33 min across the 24 listed 37-38.5 kW, 20-pan
+ * electric roll-ins): a roll-in keeps the measured oven's rate of rise. Its steam preheat is 1.50 min (listed
+ * 5.83 min), and its steam idle is 1.65 kW (listed 2.60 kW).
  */
 
 /** The wasm-bindgen class `apps/kitchen_twin_wasm` exports (its `src/web.rs`). */

@@ -133,6 +133,8 @@ const legLinkPattern = /(?:^|[._])(?:hip|thigh|knee|shin|shank|ankle|foot|toe)(?
 const isArmLegPair = (a?: string, b?: string) =>
   (isArmLink(a) && Boolean(b && legLinkPattern.test(b))) ||
   (isArmLink(b) && Boolean(a && legLinkPattern.test(a)));
+/** Optimus's chest turn over the drainboard, toward the hand holding the produce tray [rad]. */
+const SINK_CHEST_TURN = .20;
 interface SinkStance { height: number; stableS: number; recenter?: boolean }
 function observeSinkStance(previous: SinkStance | undefined, height: number, dt: number): SinkStance {
   const stableS = previous && Math.abs(height - previous.height) <= .005 * dt ? previous.stableS + dt : 0;
@@ -689,6 +691,24 @@ export class MealWorkcell {
   }
   private coldPickup(a: MealAssignment | undefined) {
     return a?.phase === "collect" && (a.station === "cooler" || a.station === "freezer");
+  }
+  /**
+   * In the world, the next step of the chest turn that carries the shoulder of the hand holding the produce tray
+   * forward over the drainboard, and whether the chest is still turning. Optimus stands as tall as its figure at the
+   * sink: square to the pelvis at its 0.22 rad lean, its straight arm held the tray 15 mm short of the seat, and once the
+   * tray was seated from a straight arm the open hand could not draw back off the bar. Turned 0.2 rad, the elbow keeps
+   * 0.45 rad of bend. It turns at the lean's rate. Turning the loaded chest can still unsettle the planted robot, which
+   * then steps to dock again; at the grip's own 0.4 rad/s, the tray then landed 8 mm off its seat and was never let go.
+   */
+  private sinkChestTurn(id: string, inWorld: boolean) {
+    const grip = inWorld ? this.options.cadFleet.saveWorkGrip(id) : undefined;
+    if (grip?.waistYaw === undefined) return undefined;
+    // Hands are right, then left. Turning the chest to the right carries the left shoulder forward.
+    const turn = grip.hand === 1 ? -SINK_CHEST_TURN : SINK_CHEST_TURN, now = grip.waistYaw;
+    return {
+      next: now + Math.max(-.15 * this.stepSeconds, Math.min(.15 * this.stepSeconds, turn - now)),
+      turning: Math.abs(now - turn) > .01,
+    };
   }
   private path(from: FloorPoint, to: FloorPoint, worker: MealWorker) {
     const tall = this.people.some((p) => p.staff_id === worker.id && p.preset === "p95");
@@ -3818,6 +3838,10 @@ export class MealWorkcell {
             const alignment = Math.min(1, Math.max(0, sinkTray ? (radius - .008) / .060 : (radius - .035) / .10));
             const height = alignment * alignment * (3 - 2 * alignment);
             delta.y += -0.008 + ((sinkTray ? .05 : overhead) + 0.008) * height;
+            // Hold the tray's height until the chest has turned to reach its seat.
+            if (sinkTray && docked && a.id === "produce" && this.sinkChestTurn(r.id, Boolean(r.joints.world_root))?.turning) {
+              delta.y = Math.max(delta.y, 0);
+            }
             // Clear the leading ends of the rails before feeding the broadside
             // dog's pan into the oven. A diagonal from below catches the drawn steel.
             if (r.archetype_id === "quad-arm" && a.id === "broccoli-stock" &&
@@ -4036,7 +4060,8 @@ export class MealWorkcell {
         { attitude: liftAttitude, precision: seatPinch ? "carry" : precision, seatContacts,
           positionToleranceM: seatPinch || lowBoard || (wash && r.joints.world_root && stage && stage.step >= 2)
             ? this.contacts.grasp.give / 64 : undefined,
-          returnToGait: r.archetype_id === "g1" || r.archetype_id === "optimus" });
+          returnToGait: r.archetype_id === "g1" || r.archetype_id === "optimus",
+          chestTurn: loweringToSink ? this.sinkChestTurn(r.id, Boolean(r.joints.world_root))?.next : undefined });
     }
     // The loop above writes the CAD tree only through `setWorkTarget` and `levelWorkLoad`, and each ends with the
     // robot's `rigidInstances.update()`, which recomputes its whole link tree. That update returns early on a robot

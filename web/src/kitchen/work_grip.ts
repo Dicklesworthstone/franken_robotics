@@ -24,6 +24,13 @@ export interface WorkGripOptions {
   fixtureContacts?: readonly ContactPoint[];
   /** Surface-normal travel requested at the accepted shell and two linings of an unloaded pinch. */
   seatContacts?: readonly [SurfaceStep, SurfaceStep, SurfaceStep];
+  /** Hold Optimus's chest turn on its pelvis from this step until the grip has returned to the gait, at `chestTurn`
+   * or square to the pelvis. A robot standing in FrankenSim's world is held so (`KitchenCadFleet.setWorkTarget`); a
+   * drawn robot's chest is otherwise the gait's. */
+  holdChest?: boolean;
+  /** Optimus's held chest turn on its pelvis [rad], positive to its left. Without one the chest turns square to the
+   * pelvis. */
+  chestTurn?: number;
 }
 export interface WorkGripSnapshot {
   readonly rig: symbol;
@@ -31,6 +38,7 @@ export interface WorkGripSnapshot {
   readonly activeMask: number;
   readonly angles: readonly (readonly number[])[];
   readonly waistPitch?: number;
+  readonly waistYaw?: number;
   readonly carryAttitude?: readonly [number, number, number, number];
 }
 type Side = "right" | "left";
@@ -283,6 +291,12 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
   // The Gen 2 rig has a separate pitch joint above the pelvis. Keep both feet
   // planted during a low handoff; these conservative limits are scenario parameters.
   const trunk = kind === "optimus" ? driving(nodes.get("waist.pitch")!, -0.40, 0.08, 0.55) : undefined;
+  // The arm is posed from the chest, so its turn is held as well. Left to the world's soft posture row, Optimus's chest
+  // turned 0.28 rad in a quarter second as it stopped at the sink, and the produce tray it held out swung 13 cm across
+  // the counter into the rinse trigger. The travel and rate are conservative work limits, as for the arms.
+  const chest = kind === "optimus" ? driving(nodes.get("waist.yaw")!, -0.30, 0.30, 0.40) : undefined;
+  const squareChest = chest?.posed.link.turn?.(0) ?? 0;
+  let chestHeld = false;
   let neutralPitch = 0;
   const sides: Side[] = dog ? ["right"] : ["right", "left"];
   const hands = sides.map(side => {
@@ -312,6 +326,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
   };
   const redraw = () => {
     if (trunk && activeMask) apply(trunk, trunk.angle);
+    if (chest && chestHeld && activeMask) apply(chest, chest.angle);
     hands.forEach((h, i) => { if (held(i)) for (const d of h.all) apply(d, d.angle); });
   };
   const returnDrive = (d: Drive, seconds: number) => {
@@ -328,6 +343,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     let nextMask = keepMask;
     let trunkMoving = false;
     if (trunk && activeMask) trunkMoving = returnDrive(trunk, seconds);
+    if (chest && chestHeld && activeMask && returnDrive(chest, seconds)) trunkMoving = true;
     hands.forEach((h, i) => {
       if (!held(i) || (keepMask & (1 << i))) return;
       let moving = false;
@@ -336,6 +352,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     });
     if (trunkMoving && !nextMask) nextMask = activeMask;
     activeMask = nextMask;
+    if (!activeMask) chestHeld = false;
     freeClearMask = keepMask | (freeClearMask & nextMask);
     letGo = null;
     carryAttitude = undefined;
@@ -401,6 +418,11 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         if (activeMask) apply(trunk, trunk.angle);
         else trunk.angle = neutralPitch;
       }
+      if (chest) {
+        chest.gait.copy(chest.posed.node.quaternion);
+        if (chestHeld && activeMask) apply(chest, chest.angle);
+        else chest.angle = motorAngle(chest);
+      }
       for (const [i,h] of hands.entries()) for (const d of h.all) {
         d.gait.copy(d.posed.node.quaternion);
         if (held(i)) apply(d, d.angle);
@@ -412,7 +434,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     meets,
     save(): WorkGripSnapshot {
       return { rig, hand: hands.indexOf(hand), activeMask, angles: hands.map(h => h.all.map(d => d.angle)),
-        waistPitch: trunk?.angle, carryAttitude: carryAttitude?.toArray() };
+        waistPitch: trunk?.angle, waistYaw: chestHeld ? chest?.angle : undefined, carryAttitude: carryAttitude?.toArray() };
     },
     restore(prior: WorkGripSnapshot, fraction: number, proposed?: WorkGripSnapshot) {
       if (prior.rig !== rig || (proposed && proposed.rig !== rig) || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return false;
@@ -428,6 +450,22 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       if (trunk && prior.waistPitch !== undefined) {
         trunk.angle = MathUtils.lerp(prior.waistPitch, proposed?.waistPitch ?? trunk.angle, fraction);
         apply(trunk, trunk.angle);
+      }
+      if (chest) {
+        // A snapshot without a chest turn was taken with the chest the gait's: from or to it, the turn is the gait's.
+        const gaitTurn = motorAngle(chest, chest.gait);
+        const from = prior.waistYaw, to = proposed ? proposed.waistYaw : chestHeld ? chest.angle : undefined;
+        if (from === undefined && to === undefined) {
+          if (chestHeld) {
+            chest.posed.node.quaternion.copy(chest.gait);
+            chest.angle = gaitTurn;
+          }
+          chestHeld = false;
+        } else {
+          chestHeld = true;
+          chest.angle = MathUtils.lerp(from ?? gaitTurn, to ?? gaitTurn, fraction);
+          apply(chest, chest.angle);
+        }
       }
       for (const [i,h] of hands.entries()) for (const [j,d] of h.all.entries()) {
         d.angle = MathUtils.lerp(prior.angles[i]![j]!, proposed?.angles[i]?.[j] ?? d.angle, fraction);
@@ -509,7 +547,8 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         reset(options?.returnToGait ? step : Infinity, cleared);
         return false;
       }
-      if (![target.x, target.y, target.z, openingM, dt, waistPitch].every(Number.isFinite) || openingM < 0 || dt < 0) return false;
+      if (![target.x, target.y, target.z, openingM, dt, waistPitch, options?.chestTurn ?? 0].every(Number.isFinite) ||
+        openingM < 0 || dt < 0) return false;
       const precision = options?.precision, attitude = options?.attitude;
       const positionToleranceM = options?.positionToleranceM ?? 0.002;
       if (!Number.isFinite(positionToleranceM) || positionToleranceM <= 0) return false;
@@ -620,6 +659,8 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       }
       letGo = null;
       if (trunk) slew(trunk, MathUtils.clamp(waistPitch, trunk.low, trunk.high), Math.min(dt, 0.15));
+      if (options?.holdChest) chestHeld = true;
+      if (chest && chestHeld) slew(chest, MathUtils.clamp(options?.chestTurn ?? squareChest, chest.low, chest.high), Math.min(dt, 0.15));
       // The solid handle stops the digits at their accepted angles while the arm carries the load.
       const width = carrying ? hand.contact.drives.map(d => d.angle) : hand.contact.shape(openingM, Boolean(precision));
       width.forEach((a,i) => apply(hand.contact.drives[i]!, a));

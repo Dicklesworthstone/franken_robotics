@@ -617,7 +617,22 @@ test.each([0, 1, 2])("the empty arm-dog backs away from the pasta counter withou
   const working = [.205, 1.182, -1.253, 0, .071, 0];
   fleet.setTaskPath(id, [[x, y, 0]], "Set down", {yaw: 0, toleranceM: .012});
   fleet.setWorkArmCommand(id, {angles: working, opening: .33});
-  for (let k = 0; k < 4 * 30; k++) fleet.step(1 / 30, IDLE as never);
+  // Setup, measured apart from the retreat: docked on its place in the counter's work pose, never falling or touching
+  // anything, and standing still there for 0.5 s before the retreat is sent. With crate 09959477's module that took
+  // 3.6-3.7 s and two docking steps; from crate df72957a it takes 5.1-5.2 s and three.
+  let setupTicks = 0, still = 0;
+  for (; setupTicks < 6 * 30 && still < 15; setupTicks++) {
+    fleet.step(1 / 30, IDLE as never);
+    const r = read();
+    expect(r.fallen).toBe(false);
+    expect(r.bumper.forceN).toBe(0);
+    const stationary = fleet.isTaskDocked(id) && !quadArmFolded(r.angles) && Math.hypot(r.vxBody, r.vyBody) < .01 &&
+      Math.abs(r.yawRate) < .02 && Math.abs(r.angles["arm.shoulder.pitch"]! - working[1]!) < .05;
+    still = stationary ? still + 1 : 0;
+  }
+  console.log(`arm-dog set up at the pasta counter (${delay} ticks late): still on its place after ` +
+    `${(setupTicks / 30).toFixed(2)} s, ${read().controller.stepsTaken} docking steps`);
+  expect(still).toBe(15);
   expect(fleet.isTaskDocked(id)).toBe(true);
   expect(quadArmFolded(read().angles)).toBe(false);
   const before = read().controller.stepsTaken;

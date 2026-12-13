@@ -900,7 +900,8 @@ test.each([30, 32])("Optimus raises its open hand off the underside of the tray 
   const left = [1.2054953975, .025669918478, .192289178134, .055906004702, .523814038542, .10929528241,
     .566964815939, -.33480224609375, -.3850225830078125, -.9, -1.035, -.9, -1.035, -.9, -1.035,
     -.4119091796875, -.242364501953125, -.29083740234375];
-  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, waistPitch: -.22,
+  // In the world the work grip holds the chest too, so the replay restores the recorded chest turn with the arm.
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, waistPitch: -.22, waistYaw: -.072662168216,
     angles: [prior.angles[0]!, left], carryAttitude: [-.251126819287, .346543981272, -.281888885086, .858709057914]})).toBe(true);
   const hand = new Vector3();
   expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
@@ -921,9 +922,14 @@ test.each([30, 32])("Optimus raises its open hand off the underside of the tray 
   const handle = contacts.grasp.handleOf("produce", "optimus");
   const gap = () => contacts.world.gapsBetween({agent: id, link: "left.hand.middle.pip"},
     {agent: "produce", shape: handle}, .1)[0]?.gap_m ?? .1;
+  const initialYaw = cadFleet.saveWorkGrip(id)!.waistYaw!;
   cell["accept"](packet, packet);
   const strike = contacts.last!.agents.get(id)!;
-  expect(strike.fraction).toBeCloseTo(hz === 30 ? .5402771 : .5845761, 5);
+  // A controlled replay of the recorded pose. With no turn asked here, the grip slews the chest toward square at its
+  // 0.4 rad/s work limit, and the strike accepts the same fraction of that turn as of the arm's motion. (Before the grip
+  // held the chest, the strike came at .5402771 and .5845761 of the tick.)
+  expect(strike.fraction).toBeCloseTo(hz === 30 ? .5428874 : .5814300, 5);
+  expect(cadFleet.saveWorkGrip(id)!.waistYaw!).toBeCloseTo(initialYaw + .4 * strike.fraction / hz, 12);
   expect(strike.contacts.some(c => c.a.link === "left.hand.middle.pip" && c.b.fixture === "vessel:produce" &&
     handle.includes(c.b.shape) && c.normal[2] < -.9)).toBe(true);
   let slidClear = false;

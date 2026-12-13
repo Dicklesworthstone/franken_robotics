@@ -221,6 +221,8 @@ interface BuiltRobotVisual {
   body: Body;
   posed: PosedLink[];
   workGrip: ReturnType<typeof buildWorkGrip>;
+  /** Standing in FrankenSim's world at the last sync (its work grip then holds Optimus's chest). */
+  inWorld?: boolean;
   selfContacts?: ContactPoint[];
   fixtureContacts?: ContactPoint[];
   soles: ReturnType<typeof bindSoleContacts>;
@@ -625,6 +627,7 @@ export class KitchenCadFleet {
       // A robot standing in FrankenSim's world is drawn exactly as the world has it: its base pose and every joint
       // angle. Nothing (bob, brace, arm clearance) is animated on top.
       const inWorld = r.joints.physics === 'frankensim-world';
+      vis.inWorld = inWorld;
       const baseOff = inWorld ? {} : vis.body.base?.(t) ?? {};
       const baseRest = inWorld ? {} : vis.body.base?.(0) ?? {};
       const steer = r.joints.steer_rad ?? 0;
@@ -962,10 +965,13 @@ export class KitchenCadFleet {
     const vis = this.visuals.get(robotId);
     const hasFixture = Boolean(vis?.fixtureContacts?.length);
     if (!vis?.workGrip || (!target && !vis.workGrip.active() && !(hasFixture && options?.returnToGait))) return false;
+    // In the world, the arm's posture includes Optimus's chest turn: left to the controller's soft posture row, the chest
+    // turned as the robot stopped and swung what the hand held (`WorkGripOptions.holdChest`).
+    const given = vis.inWorld ? {...options, holdChest: true} : options;
     const withContacts = vis.selfContacts?.length || hasFixture
-      ? {...options, ...(vis.selfContacts?.length ? {selfContacts: vis.selfContacts} : {}),
+      ? {...given, ...(vis.selfContacts?.length ? {selfContacts: vis.selfContacts} : {}),
         ...(hasFixture ? {fixtureContacts: vis.fixtureContacts} : {})}
-      : options;
+      : given;
     const reached = vis.workGrip.set(target, openingM, dtSeconds, waistPitch, withContacts);
     vis.rigidInstances.update();
     return reached;
@@ -1006,9 +1012,9 @@ export class KitchenCadFleet {
   }
 
   /**
-   * The angles a task's work grip holds on a robot's arms (shoulder to fingertips, and Optimus's waist pitch), read from
-   * the posed figure, by link name; null when no task holds an arm. A robot standing in FrankenSim's world takes these
-   * as its arm posture, which its own torques then track.
+   * The angles a task's work grip holds on a robot's arms (shoulder to fingertips, and Optimus's waist), read from the
+   * posed figure, by link name; null when no task holds an arm. A robot standing in FrankenSim's world takes these as
+   * its arm posture, which its own torques then track.
    */
   workArmAngles(robotId: string): Record<string, number> | null {
     const vis = this.visuals.get(robotId);
@@ -1022,7 +1028,8 @@ export class KitchenCadFleet {
       if (link.joint !== 'x' && link.joint !== 'y' && link.joint !== 'z') continue;
       const name = link.name;
       const arm = held.some(s => name.startsWith(s + '.')) && /shoulder|elbow|forearm|wrist|hand/.test(name);
-      if (!arm && !(name === 'waist.pitch' && snap.waistPitch !== undefined)) continue;
+      const waist = name === 'waist.pitch' ? snap.waistPitch : name === 'waist.yaw' ? snap.waistYaw : undefined;
+      if (!arm && waist === undefined) continue;
       // The turn about the joint axis that takes the link's set rotation to its posed one.
       local.copy(set).invert().multiply(node.quaternion);
       const axis = AXIS[link.joint];

@@ -472,6 +472,9 @@ export class WorldFleet implements WorldPhysics {
     const names = w.link_names();
     for (const r of legged) {
       w.add_controller(r.id);
+      // No twist box: it slowed the G1 through corners (its 15.7 m service route went from 67.7 s to past 75 s) and
+      // added falls in the paired shift ensemble. Its feet twist with their whole friction, as Optimus's do.
+      w.set_twist_box?.(r.id, false);
       const joints = w.body_q_names(r.id);
       const byFigure = new Map(joints.map((j) => [figureJointName(r.archetype, j), j]));
       const range = w.link_range(r.id);

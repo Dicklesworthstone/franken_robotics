@@ -127,6 +127,11 @@ export class KitchenWorld {
      */
     place_on(id: string, z: number, clearance: number): void;
     /**
+     * The effective mass [kg] a contact at world point `(px, py, pz)` of a body's link meets along `(ux, uy, uz)`:
+     * 1 / (J M⁻¹ Jᵀ) at the present state ([`World::point_effective_mass`]). Read-only.
+     */
+    point_effective_mass(id: string, link: string, px: number, py: number, pz: number, ux: number, uy: number, uz: number): number;
+    /**
      * Remove a robot's controller (its servos keep their last targets).
      */
     remove_controller(robot: string): void;
@@ -147,6 +152,12 @@ export class KitchenWorld {
      * World-aligned bounds of a grease spill on the existing floor.
      */
     set_floor_spill(x0: number, y0: number, x1: number, y1: number, mu: number): void;
+    /**
+     * Replace the floor's friction zones (`world::FloorZone`), [`ZONE_FIELDS`] values each: the rectangle's x0, y0, x1,
+     * y1 [m], its friction, how far outside it its edge begins and how wide the edge is [m], and 1 for a smoothstep
+     * edge (0 for a straight one). Empty removes them. The spill of [`Self::set_floor_spill`] is kept.
+     */
+    set_floor_zones(rows: Float64Array): void;
     /**
      * Close or open a hand's fingers (or the jaw).
      */
@@ -180,6 +191,11 @@ export class KitchenWorld {
      */
     set_payload(robot: string, side: number, mass: number): void;
     /**
+     * Read back, from the next substep on, what the feet's contacts with the floor do (`world::FootFloor`); `false`
+     * stops it. It only reads.
+     */
+    set_slip_readback(on: boolean): void;
+    /**
      * A place to stand (`on`): the middle of the feet at (x, y), heading `yaw`. A quadruped steps its feet onto
      * footholds about it and stands (see `Controller::set_stance_target`); `on = false` clears it.
      */
@@ -189,6 +205,11 @@ export class KitchenWorld {
      * stops it. It only reads.
      */
     set_torque_readback(on: boolean): void;
+    /**
+     * Keep a humanoid's feet in the twist box while it walks forward (`true`, the default for every controller), or
+     * let them twist with their whole friction (`false`): `Controller::set_twist_box`.
+     */
+    set_twist_box(robot: string, on: boolean): void;
     /**
      * Substeps redone as two halves because the contact solve did not converge at its tolerance, so far.
      */
@@ -207,6 +228,15 @@ export class KitchenWorld {
      * [s] and substeps covered and the shortest substep [s].
      */
     take_bumper(id: string): Float64Array;
+    /**
+     * A controlled robot's stances: `[largest slip of any stance so far m, rows]`, then [`STANCE_FIELDS`] values for
+     * each stance that ended since this was last called, and for each foot's present one: foot, 1 if it has ended,
+     * first and last time planted [s], where its sole's centre was first planted (x, y) and the farthest the centre got
+     * from there [m], the largest friction utilisation |f_t|/(μ·f_n), the lowest friction met (NaN when its contacts
+     * were never read), the path its contact points slid [m], the time they did [s], and the time it was loaded [s].
+     * Without the readback only the head is there.
+     */
+    take_stances(robot: string): Float64Array;
     /**
      * A robot's joint torques since they were last taken, and a fresh readback started: `[joints n, time s, substeps]`,
      * then per joint (in [`Self::body_q_names`] order) [`TORQUE_FIELDS`] values: rated effort [N·m], the last
@@ -253,11 +283,13 @@ export interface InitOutput {
     readonly kitchenworld_narrowphase_error_count: (a: number) => number;
     readonly kitchenworld_new: (a: number, b: number, c: number, d: number) => number;
     readonly kitchenworld_place_on: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly kitchenworld_point_effective_mass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly kitchenworld_remove_controller: (a: number, b: number, c: number) => void;
     readonly kitchenworld_set_base_command: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly kitchenworld_set_body_q: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_feedforward: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_floor_spill: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+    readonly kitchenworld_set_floor_zones: (a: number, b: number, c: number) => [number, number];
     readonly kitchenworld_set_gripper: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_hand_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly kitchenworld_set_joint_posture: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
@@ -265,12 +297,15 @@ export interface InitOutput {
     readonly kitchenworld_set_link_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly kitchenworld_set_moving_boxes: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly kitchenworld_set_payload: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly kitchenworld_set_slip_readback: (a: number, b: number) => void;
     readonly kitchenworld_set_stance_target: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly kitchenworld_set_torque_readback: (a: number, b: number) => void;
+    readonly kitchenworld_set_twist_box: (a: number, b: number, c: number, d: number) => [number, number];
     readonly kitchenworld_split_substeps: (a: number) => number;
     readonly kitchenworld_step: (a: number, b: number) => [number, number];
     readonly kitchenworld_step_controlled: (a: number, b: number) => [number, number];
     readonly kitchenworld_take_bumper: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly kitchenworld_take_stances: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_take_torques: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kitchenworld_time: (a: number) => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;

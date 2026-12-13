@@ -166,7 +166,11 @@ async function worldBindings() {
 }
 test('an unseeded patrol preserves 128 physical ticks of both the drive and the articulated G1', async () => {
   // Reference traces measured on the original deployed a41fabf5 binaries, before either spill API existed (the G1's
-  // without its bumper, whose per-tick fields came later, on the same FrankenSim 37ec624 module).
+  // without its bumper, whose per-tick fields came later, on the same FrankenSim 37ec624 module). The world module has since
+  // moved to crate df72957a on FrankenSim b446d333: the controller's sole re-seat, docking and trot changes, and the
+  // FrankenSim speed bundle's rounding. They move this 4 s walk's last tick 0.13 mm in the plane, 5 urad in yaw and 5 um
+  // in height from the archived trace. The G1's digest is the new module's; the archived last tick, checked below with
+  // ten times that change as its bound, keeps a larger change of physics from passing as a re-pin.
   await initKitchenWasm();
   const f = new CommissaryFleetController(map,'patrol',undefined,true,'fixed-map');
   f.addRobot('optimus');
@@ -181,6 +185,7 @@ test('an unseeded patrol preserves 128 physical ticks of both the drive and the 
   const urdf = await Bun.file(new URL('../../apps/kitchen_world_wasm/tests/fixtures/g1-boxes.urdf',import.meta.url)).text();
   expect(createHash('sha256').update(urdf).digest('hex')).toBe('7fc370339a8b7d74735961c8f54d5bf5156ff3166c3b7d2325ff069b4022170f');
   const native = new WorldFleet(await worldBindings(), {g1:{...worldRobotModels().g1!,urdf,hullNames:[],hullCounts:[],hullPoints:[]}});
+  let last: Omit<NonNullable<ReturnType<typeof native.read>>,'bumper'> | undefined;
   try {
     native.sync([{id:'g1-01',archetype:'g1',x:7.32,y:3.2,yaw:.6}],[]);
     native.command('g1-01',.22,0,.05);
@@ -190,9 +195,17 @@ test('an unseeded patrol preserves 128 physical ticks of both the drive and the 
       // and per-tick maximum were added after this reference; the motion is unchanged).
       const {bumper: _, ...physical} = native.read('g1-01')!;
       world.update(JSON.stringify(physical));
+      last = physical;
     }
   } finally { native.dispose(); }
-  expect(world.digest('hex')).toBe('a8083d3a748a2ebac640c08e73af22aa1c2298e64f888085429b95b4461dfd5d');
+  expect(world.digest('hex')).toBe('26a112e725855e114f7b2389d3bb0ca239b0aa8f004dc8cdd425f6319b41c074');
+  // The archived trace's last tick, 4 s in (digest a8083d3a..., FrankenSim 37ec624).
+  const archived = {t:[7.9307201688556574,3.751591440451494,.7075738496714294],
+    yaw:.8100508321700853,roll:-.0011444628540601225,pitch:.007949394386926984,heave:-.07662833224390198};
+  expect(Math.hypot(last!.t[0]!-archived.t[0]!,last!.t[1]!-archived.t[1]!)).toBeLessThan(.0013);
+  expect(Math.abs(last!.t[2]!-archived.t[2]!)).toBeLessThan(5e-5);
+  for (const key of ['yaw','roll','pitch'] as const) expect(Math.abs(last![key]-archived[key])).toBeLessThan(5e-5);
+  expect(Math.abs(last!.heave-archived.heave)).toBeLessThan(5e-5);
 });
 test('the current patrol G1 matches the native hull fixture at every one of 128 physical ticks', async () => {
   const fixtures = new URL('../../apps/kitchen_world_wasm/tests/fixtures/',import.meta.url);

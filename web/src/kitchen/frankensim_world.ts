@@ -67,6 +67,9 @@ export interface KitchenWorldHandle {
   take_stances?(robot: string): Float64Array;
   /** Whole-body control (the crate's `src/control.rs`). */
   add_controller(robot: string): void;
+  /** Keep a humanoid's feet in the twist box while it walks forward (`true`, every controller's default), or let them
+   * twist with their whole friction (`false`). */
+  set_twist_box?(robot: string, on: boolean): void;
   /** Forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s]. */
   set_base_command(robot: string, vx: number, vy: number, wz: number): void;
   /** Hand `side` (0 = left or the only arm) to a pose; `baseFrame` puts it in the robot's heading frame at floor level. */

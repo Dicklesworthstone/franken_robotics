@@ -62,17 +62,22 @@ test('recorded world G1 trace tracks a dry walk, and the same estimator is wrong
         trace.push({time: world.timeS!, feet:r.controller.feet, com:r.controller.com, yaw:r.yaw, truth:Math.hypot(r.vxBody,r.vyBody)});
       }
     } finally { world.dispose(); }
+    // The sensor reports no speed (NaN) once no foot has borne weight for 0.125 s: a G1 dropping off its sliding
+    // feet before the world flags it as fallen. Those ticks are counted apart; every estimate it gives is scored.
     const sensor = new SpeedOdometry(), errors: number[] = [];
+    let unknown = 0;
     for (const [i,{time,feet,com,yaw,truth}] of trace.entries()) {
       const speed = sensor.stance({yaw,controller:{feet,com}},time,1);
-      if (i) errors.push(Math.abs(truth-speed));
+      if (!i) continue;
+      if (Number.isNaN(speed)) unknown++;
+      else errors.push(Math.abs(truth-speed));
     }
-    const result = {wet,samples:errors.length,mae:errors.reduce((a,v)=>a+v,0)/errors.length,peak:Math.max(...errors)};
+    const result = {wet,samples:errors.length,unknown,mae:errors.reduce((a,v)=>a+v,0)/errors.length,peak:Math.max(...errors)};
     console.log('G1 stance speed errors [m/s]',result);
     return result;
   }
   const dry = walk(false), wet = walk(true);
-  expect(dry.samples).toBe(159);
+  expect([dry.samples, dry.unknown]).toEqual([159, 0]);
   expect(dry.mae).toBeLessThan(.03);
   expect(wet.samples).toBeGreaterThan(15);
   expect(wet.peak).toBeGreaterThan(dry.peak + .1);

@@ -539,6 +539,30 @@ export class KitchenWorld {
         }
     }
     /**
+     * The effective mass [kg] a contact at world point `(px, py, pz)` of a body's link meets along `(ux, uy, uz)`:
+     * 1 / (J M⁻¹ Jᵀ) at the present state ([`World::point_effective_mass`]). Read-only.
+     * @param {string} id
+     * @param {string} link
+     * @param {number} px
+     * @param {number} py
+     * @param {number} pz
+     * @param {number} ux
+     * @param {number} uy
+     * @param {number} uz
+     * @returns {number}
+     */
+    point_effective_mass(id, link, px, py, pz, ux, uy, uz) {
+        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(link, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_point_effective_mass(this.__wbg_ptr, ptr0, len0, ptr1, len1, px, py, pz, ux, uy, uz);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0];
+    }
+    /**
      * Remove a robot's controller (its servos keep their last targets).
      * @param {string} robot
      */
@@ -603,6 +627,20 @@ export class KitchenWorld {
      */
     set_floor_spill(x0, y0, x1, y1, mu) {
         const ret = wasm.kitchenworld_set_floor_spill(this.__wbg_ptr, x0, y0, x1, y1, mu);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Replace the floor's friction zones (`world::FloorZone`), [`ZONE_FIELDS`] values each: the rectangle's x0, y0, x1,
+     * y1 [m], its friction, how far outside it its edge begins and how wide the edge is [m], and 1 for a smoothstep
+     * edge (0 for a straight one). Empty removes them. The spill of [`Self::set_floor_spill`] is kept.
+     * @param {Float64Array} rows
+     */
+    set_floor_zones(rows) {
+        const ptr0 = passArrayF64ToWasm0(rows, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_floor_zones(this.__wbg_ptr, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -733,6 +771,14 @@ export class KitchenWorld {
         }
     }
     /**
+     * Read back, from the next substep on, what the feet's contacts with the floor do (`world::FootFloor`); `false`
+     * stops it. It only reads.
+     * @param {boolean} on
+     */
+    set_slip_readback(on) {
+        wasm.kitchenworld_set_slip_readback(this.__wbg_ptr, on);
+    }
+    /**
      * A place to stand (`on`): the middle of the feet at (x, y), heading `yaw`. A quadruped steps its feet onto
      * footholds about it and stands (see `Controller::set_stance_target`); `on = false` clears it.
      * @param {string} robot
@@ -756,6 +802,20 @@ export class KitchenWorld {
      */
     set_torque_readback(on) {
         wasm.kitchenworld_set_torque_readback(this.__wbg_ptr, on);
+    }
+    /**
+     * Keep a humanoid's feet in the twist box while it walks forward (`true`, the default for every controller), or
+     * let them twist with their whole friction (`false`): `Controller::set_twist_box`.
+     * @param {string} robot
+     * @param {boolean} on
+     */
+    set_twist_box(robot, on) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_set_twist_box(this.__wbg_ptr, ptr0, len0, on);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     /**
      * Substeps redone as two halves because the contact solve did not converge at its tolerance, so far.
@@ -798,6 +858,27 @@ export class KitchenWorld {
         const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.kitchenworld_take_bumper(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v2;
+    }
+    /**
+     * A controlled robot's stances: `[largest slip of any stance so far m, rows]`, then [`STANCE_FIELDS`] values for
+     * each stance that ended since this was last called, and for each foot's present one: foot, 1 if it has ended,
+     * first and last time planted [s], where its sole's centre was first planted (x, y) and the farthest the centre got
+     * from there [m], the largest friction utilisation |f_t|/(μ·f_n), the lowest friction met (NaN when its contacts
+     * were never read), the path its contact points slid [m], the time they did [s], and the time it was loaded [s].
+     * Without the readback only the head is there.
+     * @param {string} robot
+     * @returns {Float64Array}
+     */
+    take_stances(robot) {
+        const ptr0 = passStringToWasm0(robot, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.kitchenworld_take_stances(this.__wbg_ptr, ptr0, len0);
         if (ret[3]) {
             throw takeFromExternrefTable0(ret[2]);
         }

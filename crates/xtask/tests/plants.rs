@@ -576,6 +576,46 @@ impl MiniatureEnv {
              recorded = { date = \"\", session = \"\", implemented_by = \"\" }\n",
         );
         write_file(
+            &repo.join("registries/milestones.toml"),
+            "schema = \"frob.milestones/1\"\n\n\
+             [[milestone]]\n\
+             id = \"M0\"\n\
+             name = \"Spine and airlock\"\n\
+             critical_path = true\n\
+             estimate_weeks = 2\n\
+             exit_observable = \"Synthetic miniature M0 observable\"\n\
+             demonstrates = [\"BET-04\"]\n\
+             work_packages = [\"WP-01\"]\n\
+             needs = []\n\
+             stop_rule = \"Synthetic miniature stop rule\"\n\
+             started = \"\"\n\
+             exited = \"\"\n\
+             exit_record = \"\"\n",
+        );
+        write_file(
+            &repo.join("crates/frob-conformance/registry/counterexamples.toml"),
+            "schema = \"frob.gauntlet.counterexamples/1\"\n",
+        );
+        write_file(
+            &repo.join("crates/frob-conformance/registry/controls.toml"),
+            "schema = \"frob.gauntlet.controls/1\"\n\n\
+             [[control]]\n\
+             id = \"NC-0001\"\n\
+             seed = \"GATE-SYN-01\"\n\
+             gate = [\"GATE-SYN-01\"]\n\
+             kind = \"planted-input\"\n\
+             target = \"xtask::plants::synthetic\"\n\
+             defect = \"synthetic negative control\"\n\
+             expect = \"synthetic check fails\"\n\
+             fixture = \"fixtures/gauntlet/v0_empty_controls.toml\"\n\
+             due = \"M0\"\n\
+             state = \"runnable\"\n",
+        );
+        write_file(
+            &repo.join("crates/frob-conformance/registry/control_history.ndjson"),
+            "",
+        );
+        write_file(
             &repo.join("registries/kernels.toml"),
             "schema = \"frob.kernels/1\"\n",
         );
@@ -1149,6 +1189,7 @@ fn build_real_tree_scratch_copy(label: &str) -> PathBuf {
         "docs/release/STATUS.md",
         "docs/registers/COUNTEREXAMPLES.md",
         "docs/registers/CONTROLS.md",
+        "docs/registers/HYPOTHESES.md",
         "docs/provenance/review_log.toml",
         "docs/provenance/REVIEW_LOG.md",
         "docs/GLOSSARY.md",
@@ -1170,6 +1211,7 @@ fn build_real_tree_scratch_copy(label: &str) -> PathBuf {
         "schemas",
         "receipts",
         "kernels",
+        "tools",
     ] {
         let src = real.join(dir);
         if src.is_dir() {

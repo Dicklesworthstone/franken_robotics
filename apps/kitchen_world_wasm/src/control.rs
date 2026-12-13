@@ -2483,8 +2483,36 @@ impl Controller {
                     // The foot lifts only once the DCM has crossed at least 1 cm inside the stance foot (toward the
                     // swing side): from the outer side it would diverge outward, past what the sole's VRP can catch.
                     // The weight shift holds up to 0.15 s longer for that. A catch step after a push never waits.
-                    if st.prep > 0.0 && st.t >= 0.0 && st.t < dt && st.hold < 0.15 {
-                        let lateral = mv(&rz(-stance_pose[2]), [xi[0] - rv[0], xi[1] - rv[1], 0.0])[1];
+                    // Unless the DCM is already past what the stance sole's VRP can hold (1 cm inside its edge) on the
+                    // side away from the swinging foot: no wait brings it back, and the swinging foot, kept to its own
+                    // side, cannot catch it. The step becomes a catch step before the foot moves: its foothold from the
+                    // DCM, across the stance foot if it must, and the other foot's catch after it. Lifting regardless
+                    // once the hold ran out, Optimus (its produce tray held out, docking 8 cm to its left, the world's
+                    // centre of pressure 2-5 cm inside the edge the VRP was sent to) lifted its left foot with the DCM
+                    // already past where the right sole could hold it, caught itself with the right foot only after
+                    // the left had landed, 33 cm out, and fell (world shifts, seeds 118 and 124).
+                    if st.prep > 0.0 && st.t >= 0.0 && st.t < dt && !st.catch_step {
+                        let fs = &self.feet[s];
+                        let pts: Vec<[f64; 2]> =
+                            fs.points.iter().map(|p| world_point(fs.link, *p)).map(|w| [w[0], w[1]]).collect();
+                        let (_, beyond) = clamp_to_polygon(xi, &hull2(pts), 0.01);
+                        let lateral =
+                            mv(&rz(-stance_pose[2]), [xi[0] - r0[0], xi[1] - r0[1], 0.0])[1];
+                        if beyond > 0.0 && side_of(st.swing) * lateral < 0.0 {
+                            let t_catch = 0.7 * g.t_ss;
+                            let nominal = catch_target(s, st.swing, t_catch + 0.03);
+                            st.catch_step = true;
+                            st.dock = false;
+                            st.stand_off = None;
+                            st.t_ss = t_catch;
+                            st.nominal = nominal;
+                            st.target = nominal;
+                        }
+                    }
+                    if st.prep > 0.0 && st.t >= 0.0 && st.t < dt && st.hold < 0.15 && !st.catch_step
+                    {
+                        let lateral =
+                            mv(&rz(-stance_pose[2]), [xi[0] - rv[0], xi[1] - rv[1], 0.0])[1];
                         if side_of(st.swing) * lateral < 0.01 {
                             st.t = -dt * 0.5;
                             st.hold += dt;

@@ -313,6 +313,7 @@ export class MealWorkcell {
       target?: Vector3;
       exit?: FloorPoint;
       retreatLocal?: Vector3;
+      fellOnExit?: boolean;
       cookwareCheckAt?: number;
       parking?: {corner: FloorPoint; bay: FloorPoint; turnRadius: number};
       rackPassage?: [FloorPoint, FloorPoint];
@@ -324,6 +325,7 @@ export class MealWorkcell {
       leftTarget?: Vector3;
       wristAtRelease?: Quaternion;
       liftingOffCuff?: boolean;
+      cuffHeight?: number;
       waistPitch?: number;
     }
   >();
@@ -1478,7 +1480,32 @@ export class MealWorkcell {
       }
       // Reach the aisle centre before the far hand can swing back toward the soup rim.
       const tolerance = release.job === "soup-pass" ? 0.03 : 0.065;
-      if (Math.hypot(worker.position[0] - release.exit[0], worker.position[1] - release.exit[1]) > tolerance) {
+      const dx = worker.position[0] - release.exit[0], dy = worker.position[1] - release.exit[1];
+      let atExit = Math.hypot(dx, dy) <= tolerance;
+      if (release.job === "produce" && release.station === "sink" && worker.archetype === "optimus" &&
+          !release.unheld && this.options.controller.worldPhysics) {
+        const reading = this.options.controller.worldPhysics.read(worker.id);
+        if (reading?.fallen) release.fellOnExit = true;
+        if (release.fellOnExit) {
+          // Recovery can land the feet beside the waypoint. Require the
+          // planned setback from the sink, but don't step sideways just
+          // to regain the centreline once the whole body has cleared it.
+          if (!reading || reading.fallen || reading.controller.feet.length !== 2 ||
+              !reading.controller.feet.every(f => f.stance)) return true;
+          const c = Math.cos(release.yaw), s = Math.sin(release.yaw);
+          const depth = (release.stance[0] - worker.position[0]) * c + (release.stance[1] - worker.position[1]) * s;
+          if (!atExit && (depth < .29 - tolerance || dx * c + dy * s > tolerance)) return true;
+          const world = this.contacts.world, fixture = this.stations.sink.fixture;
+          const tray = this.batch!.lots.produce;
+          if (tray.holder || tray.at !== "sink" || !world.committedPose(worker.id) ||
+              !this.contacts.supportsResting("produce", fixture) ||
+              world.gapsBetween({agent: worker.id}, {fixture: "fx_" + fixture.replaceAll("-", "_")}, .055).length ||
+              ["produce", "rinse-supply", "rinse-sprayer"].some(agent => !world.committedPose(agent) ||
+                world.gapsBetween({agent: worker.id}, {agent}, .055).length)) return true;
+          atExit = true;
+        }
+      }
+      if (!atExit) {
         const stopped = this.contacts.last?.agents.get(worker.id);
         if (worker.role !== "cook" && release.clearOfStation && stopped && stopped.fraction < .02 &&
             this.batch!.elapsedS >= (release.cookwareCheckAt ?? 0)) {
@@ -3539,15 +3566,17 @@ export class MealWorkcell {
           } else delta.addScaledVector(normal, Math.max(0, relief - delta.dot(normal)));
           delta.clampLength(0, .28 * this.stepSeconds);
         }
-        // Leave a free withdrawal unconstrained. Only a wrist pinned on its
-        // own cuff needs the elbow to share the lift. Keep re-anchoring to the
-        // accepted attitude through this release so the next free tick does
-        // not curl the wrist straight back into the cuff.
+        // A partial stop can still make progress. With delayed readings
+        // compare the height at successive cuff strikes, since free steps
+        // between strikes may lose all the height gained on the last one.
         const openAtSink = sinkRelease && cad.workContactReached(r.id, this.at, opening);
-        if (openAtSink && stopped && stopped.fraction < .05 && selfContacts?.some(({a, b}) =>
+        if (openAtSink && stopped && selfContacts?.some(({a, b}) =>
           a.link?.includes(".wrist.") && b.link?.includes(".forearm.") ||
           b.link?.includes(".wrist.") && a.link?.includes(".forearm."))) {
-          releasing.liftingOffCuff = true;
+          if (stopped.fraction < .05 || (releasing.cuffHeight !== undefined && this.at.y <= releasing.cuffHeight)) {
+            releasing.liftingOffCuff = true;
+          }
+          releasing.cuffHeight = this.at.y;
         }
         const attitude = openAtSink ? (releasing.liftingOffCuff ? this.toolAttitude : undefined) : releasing?.wristAtRelease;
         cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds, releasing?.waistPitch,

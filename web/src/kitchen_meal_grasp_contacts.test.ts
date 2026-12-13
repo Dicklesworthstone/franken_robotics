@@ -671,6 +671,109 @@ test("the wet Optimus hand releases the sink while a distant arm-dog takes a fas
   cell.dispose();
 });
 
+test("a recovered Optimus can clear the sink beside the planned exit with both feet down", async () => {
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const fixtures = await asset("world/fixture_twins.json").json();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const fleet = new WorldFleet(bindings, worldRobotModels(), fixtures);
+  controller.useWorldPhysics(fleet);
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start("hybrid", batch.menu, batch);
+  batch.completed.add("produce");
+  batch.lots.produce.at = "sink";
+  // Rebuild the seated tray and the off-centre step in seed 103. The feet
+  // were 116 mm west of the waypoint after the first recovery.
+  const tray = new Matrix4().fromArray([
+    -.0030468141, -.0026189555, -.999991929, 0, .0006392793, .9999963611, -.0026209149, 0,
+    .9999951541, -.0006472596, -.0030451288, 0, 2.0930528023, .926641577, -18.9292062311, 1,
+  ]);
+  localProps["deposited"].set("produce", {at: "sink", pose: kitchenLocalPoseFromThreeMatrix(tray)});
+  localProps.update(batch);
+  const id = "optimus-01", x = 2.1564537, y = 17.8357833, yaw = Math.PI / 2;
+  for (const peer of [...controller.robots]) if (peer.id !== id) controller.removeRobot(peer.id);
+  const robot = controller.robots[0]!;
+  robot.pose.t = [x, y, 0];
+  robot.yaw_rad = yaw;
+  robot.pose.q = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
+  fleet.sync([{id, archetype: robot.archetype_id, x, y, yaw}], []);
+  fleet.step(.5);
+  const reading = fleet.read(id)!;
+  expect(reading.fallen).toBe(false);
+  expect(reading.controller.feet.map(f => f.stance)).toEqual([true, true]);
+  const packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map(), STEP_S, []);
+  const worker = cell["workers"](packet).find(w => w.id === id)!;
+  cell["releasing"].set(id, {job: "produce", station: "sink", object: "produce", stance: [2.27176, 18.24034], yaw,
+    exit: [2.27178, 17.78034]});
+  expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+  expect(cell["releasingHandle"](worker)).toBe(true);
+  // The relaxed lateral tolerance applies only to this release after the fall at tick 4285.
+  cell["releasing"].get(id)!.fellOnExit = true;
+  expect(cell["releasingHandle"]({...worker, position: [x, y + .15]})).toBe(true);
+  batch.lots.produce.holder = id;
+  expect(cell["releasingHandle"](worker)).toBe(true);
+  batch.lots.produce.holder = null;
+  expect(cell["releasingHandle"](worker)).toBe(false);
+  expect(cell["releasing"].has(id)).toBe(false);
+  expect(batch.completed.has("wash")).toBe(false);
+  controller.useWorldPhysics(null);
+  cell.dispose();
+}, 30000);
+
+test.each(["first", "repeat"])("Optimus uses the elbow only for a stalled lift on the %s partial wrist stop", async strike => {
+  const repeat = strike === "repeat";
+  // World seed 103, two ticks of read delay. Just before tick 4100 the
+  // open wrist can move partway before touching its own forearm again.
+  const {lab, stations, controller, cadFleet, contacts, cell} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start("hybrid", batch.menu, batch);
+  batch.completed.add("produce");
+  batch.lots.produce.at = "sink";
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, x = 2.27629001, y = 18.24058014, yaw = 1.57078296;
+  controller.robots = [robot];
+  robot.pose.t = [x, y, 0];
+  robot.yaw_rad = yaw;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [-.00000125, .00000794, .96727911];
+  robot.joints.leg_angles_rad = {"waist.yaw": -.00008916};
+  const packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const left = [.8144133143, .1033221184, -.3601372221, .3132584368, .7081086927, .9465146094,
+    -.1836362818, -.33480224609375, -.3850225830078125, -.9, -1.035, -.9, -1.035, -.9, -1.035,
+    -.4119091796875, -.242364501953125, -.29083740234375];
+  cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, angles: [prior.angles[0]!, left], waistPitch: -.22});
+  const hand = new Vector3(), target = new Vector3(2.04337223, 1.15622044, -18.738571);
+  expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+  expect(hand.distanceTo(new Vector3(2.04299, 1.08766, -18.79257))).toBeLessThan(.001);
+  cell["stepSeconds"] = 1 / 30;
+  cell["releasing"].set(id, {job: "produce", station: "sink", object: "produce", stance: [x, y], yaw,
+    cuffHeight: repeat ? 1.0909900264 : undefined, // Last cuff strike at tick 4097.
+    waistPitch: -.22, target, wristAtRelease: new Quaternion(-.39048104, .71848761, -.20388884, .53826522).normalize()});
+  cell["accept"](packet, packet);
+  const clipped = contacts.last!.agents.get(id)!;
+  expect(clipped.fraction).toBeGreaterThan(.2);
+  expect(clipped.fraction).toBeLessThan(.7);
+  expect(clipped.contacts.some(c => [c.a.link, c.b.link].sort().join("/") === "left.forearm.roll/left.wrist.yaw")).toBe(true);
+  expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+  const wrist = {agent: id, link: "left.wrist.yaw"}, cuff = {agent: id, link: "left.forearm.roll"};
+  for (let tick = 0; tick < (repeat ? 30 : 1); tick++) {
+    cell["accept"](packet, packet);
+    if (!repeat) {
+      const release = cell["releasing"].get(id)!;
+      expect(release.cuffHeight).toBeCloseTo(hand.y, 5);
+      expect(release.liftingOffCuff).toBeUndefined();
+    }
+    expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+    for (const c of contacts.world.gapsBetween(wrist, cuff, 0)) expect(c.gap_m).toBeGreaterThanOrEqual(-1e-8);
+  }
+  if (repeat) expect(hand.distanceTo(target)).toBeLessThan(.03);
+  cell.dispose();
+}, 30000);
+
 test.each([30, 32])("Optimus lifts the empty wrist off its own forearm during the recorded sink release at %i Hz", async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");

@@ -1319,3 +1319,20 @@ fallback = { ships = "worst-case boxes per interface", tier = "S", kill_gate = "
 cost = { cpu_core_h = "0.1", gpu_h = "0", wall_h = "0.1", envelope = "E0" }
 tool = { name = "tools/pilots/foundry_tolerance", pin = "frankensim@efa657c166071826221ebf8936254fd28947fca7", site = "host" }
 status = "registered"
+
+[[pilot]]
+id = "PILOT-FOUNDRY-02"
+mechanism = "build packet (.fbuild)"
+tier = "F"
+owner = "§31.12"
+bead = "N31b-09"
+work_package = "WP-71"
+milestone = "M4"
+gated_beads = ["N31a-26", "N31a-27", "N31a-28", "N31a-29", "N31a-34", "N31a-35", "N31a-36", "N31a-37", "N31a-39", "N31a-40", "N31a-41", "N31a-42", "N31a-43", "BD-405", "BD-407", "BD-408"]
+protocol = { path = "docs/pilots/foundry-packet.md", blake3 = "blake3:09318d5bbfc3e60f9dc2ec6f5c57cf1d3c64cd07dd8195f9d31f0f33020fb369", frozen = "2026-12-13", ledger_seq = "0001" }
+falsifier = "any cross-export mismatch (mass, centre of mass, or inertia differing by more than 1e-6 relative among the model, mass.json, and the four geometry files; or any triangle count differing from 2048) or any failed round trip (STEP replay refuses or a mesh format fails read-back)"
+ceiling = { statement = "no time claim; demonstrates that a two-part build packet can be exported across four formats and independently verified against sibling libraries", value = "none on speed", basis = "§31.12 and §31.19: build-packet export checks geometric and manifest plumbing and claims no authoring or runtime speedup" }
+fallback = { ships = "parts list, mass properties and STL only; STEP and harness deferred", tier = "S", kill_gate = "KILL-PACKET" }
+cost = { cpu_core_h = "0.1", gpu_h = "0", wall_h = "0.1", envelope = "E0" }
+tool = { name = "tools/pilots/foundry_packet", pin = "frankensim@472fde6211d854e4d2c56ba8c234ccd973d9b19a", site = "host" }
+status = "registered"

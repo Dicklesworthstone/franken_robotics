@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { minestroneIngredients } from "./kitchen/meal_service";
+import { GRASP_SURFACE_TOLERANCE_M, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { shiftReportMarkdown, summarizeShift } from "./kitchen/shift_report";
 import { figureJointName } from "./kitchen/world_fleet";
 
@@ -85,6 +86,34 @@ for (const clock of ["service", "camera"]) {
   }, 400_000);
 }
 
+for (const clock of ["service", "camera"]) {
+  test(`the P95 cook lifts the rinsed tray and releases it at the board on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--prep-preset", "p95", "--menu", "minestrone", "--opening", "storage",
+      "--clock", clock, "--job", "board", "--seconds", "600", "--interval", "90", "--check-torso-clearance");
+    expect(run.status, run.stderr).toBe(0);
+    const { jobs, rinse, boardTrip: trip } = run.final;
+    expect(jobs).toEqual(["board-setup", "produce", "base", "dry", "water", "wash", "board"]);
+    expect(rinse).toMatchObject({ worker: "chef-prep", supported: true, returned: true });
+    expect(rinse.exposureS).toBeCloseTo(90, 6);
+    expect(trip).toMatchObject({
+      worker: "chef-prep", opposedAtSink: true, cook: { preset: "p95" },
+      grasp: { enforced: true, overlapTicks: { forbidden: 0, "past-give": 0 } },
+    });
+    expect(trip.carriedTicks).toBeGreaterThan(30);
+    expect(trip.opposedTicks).toBe(trip.carriedTicks);
+    expect(trip.peakPadCompressionM).toBeGreaterThan(0);
+    expect(trip.peakPadCompressionM).toBeLessThanOrEqual(PAD_GIVE_M + GRASP_SURFACE_TOLERANCE_M);
+    expect(trip.cook.torsoTicks).toBe(trip.carriedTicks);
+    expect(trip.cook.minTorsoGapM).toBeGreaterThan(0);
+    expect(trip.minKnifeGapM).toBeGreaterThan(.0015);
+    expect(trip.minKnifeStandGapM).toBeGreaterThan(.0015);
+    expect(trip.travelM).toBeGreaterThan(2);
+    expect(trip.support).toMatchObject({ b: { fixture: "fx_board_prep_1" } });
+    expect(trip.support.normal[2]).toBeGreaterThan(.88);
+    expect(trip.departureGapM).toBeGreaterThanOrEqual(.055 / 2);
+  }, 420_000);
+}
+
 test("a cold hybrid shift records the opposed carry from the sink through release at the board", () => {
   const args = ["--mode", "hybrid", "--menu", "minestrone", "--record", "--interval", "300"];
   const run = runner(...args, "--job", "board", "--seconds", "300");
@@ -93,6 +122,7 @@ test("a cold hybrid shift records the opposed carry from the sink through releas
   expect(trip).toMatchObject({ worker: "optimus-01", opposedAtSink: true,
     grasp: { enforced: true, overlapTicks: { forbidden: 0, "past-give": 0 } } });
   expect(trip.carriedTicks).toBeGreaterThan(30);
+  expect(trip.cook).toBeNull();
   expect(trip.opposedTicks).toBe(trip.carriedTicks);
   expect(trip.travelM).toBeGreaterThan(2);
   expect(trip.support.normal[2]).toBeGreaterThan(.88);

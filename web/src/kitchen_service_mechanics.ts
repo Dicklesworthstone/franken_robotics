@@ -305,7 +305,8 @@ function armChestClearance(id: string) {
 }
 let readArmClearance: ReturnType<typeof armChestClearance> | undefined;
 const boardTrip = {worker: "", opposedAtSink: false, carriedTicks: 0, opposedTicks: 0, travelM: 0, departureGapM: 0,
-  minKnifeGapM: Infinity, minKnifeStandGapM: Infinity,
+  minKnifeGapM: Infinity, minKnifeStandGapM: Infinity, peakPadCompressionM: 0,
+  cook: null as null | {preset: string; torsoTicks: number; minTorsoGapM: number},
   support: null as RestingSupport | null};
 let sinkSource: Vector3 | undefined;
 const checkTrayRelease = values.opening === "storage" && (values.job === "load-veg" || values.complete);
@@ -538,6 +539,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     const cook = cell.snapshot()?.people.find(p => p.id === worker);
     if (!optimusOnShift || (values.complete && cook)) {
       assert(cook && cook.preset === (worker === "chef-line" ? "p95" : prepPreset ?? "p50"));
+      boardTrip.cook = {preset: cook.preset, torsoTicks: 0, minTorsoGapM: Infinity};
     } else {
       assert(packet.robots.some(r => r.id === worker && r.archetype_id === "optimus"));
     }
@@ -667,9 +669,11 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       for (const propId of heldProps) {
         const prop = rec.heldProps[propId] ??= { heldTicks: 0, overlappingTicks: 0, closest: null };
         prop.heldTicks++;
+        let torsoGapM = Infinity;
         let overlapping = false;
         for (const link of ["torso_upper", "torso_lower"] as const) {
           for (const g of contacts.world.gapsBetween({ agent: f.staff_id, link }, { agent: propId }, 1.5)) {
+            torsoGapM = Math.min(torsoGapM, g.gap_m);
             if (!prop.closest || g.gap_m < prop.closest.gapM) {
               prop.closest = { gapM: g.gap_m, atS: batch.elapsedS, job: batch.assignments.get(f.staff_id)?.id ?? null,
                 torsoLink: link, torsoShape: g.a.shape, propLink: g.b.link ?? null, propShape: g.b.shape };
@@ -681,6 +685,13 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
           }
         }
         if (overlapping) prop.overlappingTicks++;
+        // The same cook can carry this tray three times. The earlier cooler
+        // pickup must not supply the torso reading for the washed tray.
+        if (boardTrip.cook && !boardTrip.support && f.staff_id === boardTrip.worker &&
+            propId === "produce" && Number.isFinite(torsoGapM)) {
+          boardTrip.cook.torsoTicks++;
+          boardTrip.cook.minTorsoGapM = Math.min(boardTrip.cook.minTorsoGapM, torsoGapM);
+        }
       }
     }
   }
@@ -755,7 +766,11 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     const held = contacts.last?.agents.get(boardTrip.worker)?.carried.produce;
     if (held) {
       boardTrip.carriedTicks++;
-      if (contacts.grasp.opposedPinch(boardTrip.worker, "produce", cadFleet)) boardTrip.opposedTicks++;
+      const pads = contacts.grasp.pinchWitnesses(boardTrip.worker, "produce", cadFleet, GRASP_SURFACE_TOLERANCE_M);
+      if (pads) {
+        boardTrip.opposedTicks++;
+        boardTrip.peakPadCompressionM = Math.max(boardTrip.peakPadCompressionM, -pads.index.gap_m, -pads.thumb.gap_m);
+      }
       const [x, y, z] = held.p;
       boardTrip.travelM = Math.max(boardTrip.travelM, sinkSource.distanceTo(trayPosition.set(x, z, -y)));
       for (const [id, key] of [["prep-knife", "minKnifeGapM"], ["prep-knife-rest", "minKnifeStandGapM"]] as const) {
@@ -1215,6 +1230,11 @@ if (checkBoard) {
   assert(boardTrip.opposedAtSink && boardTrip.carriedTicks > 30 && boardTrip.travelM > 2 &&
     boardTrip.support && boardTrip.departureGapM > 0);
   assert.equal(boardTrip.opposedTicks, boardTrip.carriedTicks, "Both pads must oppose the same original bar throughout the carry");
+  assert(boardTrip.peakPadCompressionM <= PAD_GIVE_M + GRASP_SURFACE_TOLERANCE_M);
+  if (boardTrip.cook) {
+    assert.equal(boardTrip.cook.torsoTicks, boardTrip.carriedTicks, "Measure torso clearance throughout the washed tray carry");
+    assert(boardTrip.cook.minTorsoGapM > 0, "The washed tray must clear the cook's torso");
+  }
   for (const gap of [boardTrip.minKnifeGapM, boardTrip.minKnifeStandGapM])
     assert(Number.isFinite(gap) && gap > .0015, "The loaded tray must clear the knife and its steel stand at the board");
   assert(boardGrasp?.enforced && boardGrasp.overlapTicks.forbidden === 0 && boardGrasp.overlapTicks["past-give"] === 0);

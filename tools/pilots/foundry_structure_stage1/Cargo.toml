@@ -1,0 +1,30 @@
+[workspace]
+
+[package]
+name = "foundry_structure_stage1_pilot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+asupersync = { path = "../../../../asupersync" }
+fs-alloc = { path = "../../../../frankensim/crates/fs-alloc" }
+fs-ascent = { path = "../../../../frankensim/crates/fs-ascent" }
+fs-blake3 = { path = "../../../../frankensim/crates/fs-blake3" }
+fs-cutfem = { path = "../../../../frankensim/crates/fs-cutfem" }
+fs-evidence = { path = "../../../../frankensim/crates/fs-evidence" }
+fs-exec = { path = "../../../../frankensim/crates/fs-exec" }
+fs-geom = { path = "../../../../frankensim/crates/fs-geom" }
+fs-ivl = { path = "../../../../frankensim/crates/fs-ivl" }
+fs-material = { path = "../../../../frankensim/crates/fs-material" }
+fs-math = { path = "../../../../frankensim/crates/fs-math" }
+fs-mesh = { path = "../../../../frankensim/crates/fs-mesh" }
+fs-modal = { path = "../../../../frankensim/crates/fs-modal" }
+fs-rep-mesh = { path = "../../../../frankensim/crates/fs-rep-mesh" }
+fs-solid = { path = "../../../../frankensim/crates/fs-solid" }
+fs-sparse = { path = "../../../../frankensim/crates/fs-sparse" }
+fs-topopt = { path = "../../../../frankensim/crates/fs-topopt", features = ["cutfem-marquee"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

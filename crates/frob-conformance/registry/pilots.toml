@@ -1318,7 +1318,36 @@ ceiling = { statement = "lower cost under an assumed 1/t cost law only (19.9% ch
 fallback = { ships = "worst-case boxes per interface", tier = "S", kill_gate = "KILL-TOLERANCE" }
 cost = { cpu_core_h = "0.1", gpu_h = "0", wall_h = "0.1", envelope = "E0" }
 tool = { name = "tools/pilots/foundry_tolerance", pin = "frankensim@efa657c166071826221ebf8936254fd28947fca7", site = "host" }
-status = "registered"
+status = "falsifier-holds"
+
+[[pilot.result]]
+date = "2026-12-13"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:19a7519b8f10a109ff69eb9e13fe81dadbc947fd32e067c0a7483264c9bdda54"
+site = "host"
+environment = "Linux x86_64 (vmi1153651, cross-verified bit-identical on hz4); rustc nightly-2026-08-31; sibling frankensim@efa657c166071826221ebf8936254fd28947fca7 (fs-toleralloc, fs-math::det, fs-blake3)"
+commands = ["cargo test --locked --offline -j 2 --manifest-path tools/pilots/foundry_tolerance/Cargo.toml -- --test-threads=1", "cargo run -q --locked --offline -j 2 --release --manifest-path tools/pilots/foundry_tolerance/Cargo.toml -- --protocol docs/pilots/foundry-tolerance.md", "scripts/pilots/foundry_tolerance.sh --measure-only"]
+values = [
+  { name = "governing_angle_deg", observed = "40.0", expected = "worst of {40,60,80,100,120} deg", kind = "measurement" },
+  { name = "tolerances_allocated_um", observed = "[1845.256071, 147.554747, 597.817680, 411.478689, 1845.256071, 413.010921, 160.308989, 443.453816]", expected = "allocated via fs_toleralloc::allocate", kind = "measurement" },
+  { name = "tolerances_equal_um", observed = "[195.430104, 195.430104, 195.430104, 195.430104, 195.430104, 195.430104, 195.430104, 195.430104]", expected = "uniform budget-matched baseline", kind = "measurement" },
+  { name = "cost_ratio", observed = "0.558887", expected = "< 1 under assumed 1/t model (22878.239417 / 40935.351457)", kind = "ratio" },
+  { name = "corner_failures_per_angle", observed = "[1, 0, 0, 0, 0]", expected = "256 corners per angle vs 0.1*M = 30 um", kind = "count" },
+  { name = "max_band_discrepancy_um", observed = "30.547378", expected = "<= 30.000000", kind = "falsifier-check" },
+  { name = "failing_feature_share", observed = "0.875000", expected = "<= 0.200000 (7/8 attributed: L1,L2,L3,L4,x_O4,y_O4,cy)", kind = "falsifier-check" },
+  { name = "coverage_allocated", observed = "0.996630", expected = ">= 0.996918 (99% Wilson CI [0.996124, 0.997070])", kind = "falsifier-check" },
+  { name = "coverage_equal", observed = "0.997040", expected = ">= 0.996918 (99% Wilson CI [0.996563, 0.997451])", kind = "negative-control" },
+  { name = "worked_case_t1_um", observed = "15.990412", expected = "15.990412", kind = "known-answer" },
+  { name = "worked_case_t2_um", observed = "6.345799", expected = "6.345799", kind = "known-answer" },
+  { name = "worked_case_cost_ratio", observed = "0.800812", expected = "0.8008", kind = "known-answer" },
+  { name = "potency_near_singular_coverage", observed = "0.982530", expected = "< 0.996918 at mu = 10.0 deg (1243 closure failures)", kind = "negative-control" },
+  { name = "zero_sensitivity_refused", observed = "true", expected = "true (ScalarIssue::NonPositive)", kind = "negative-control" },
+  { name = "seed_reuse_refused", observed = "true", expected = "true", kind = "negative-control" },
+]
+verdict = "falsifier-holds"
+limits = ["Both falsifier clauses fired honestly on the frozen non-singular 4-bar linkage while all controls passed (including equal-tolerance null arm at 0.997040 >= 0.996918): (1) single-angle first-order allocation at 40 deg loosened L1 and x_O4 9.4x to +/-1845.26 um (3.69 mm combined ground-pivot shift), producing a 30.547 um > 30.0 um cross-term discrepancy at corner mask 0b10000110 at 40 deg that attributed 7/8 features (0.875 > 0.2 KILL-TOLERANCE clause); (2) loosening cy to 443.45 um where its sensitivity rises 1.86x by 120 deg widened the joint 5-angle tail to 0.996630 < 0.996918.", "Consequence recorded per N31b-08 / KILL-TOLERANCE: WP-71 sensitivity-driven tolerance allocation stays blocked pending re-design (e.g., multi-pose envelope allocation with bounded loosen caps) or falls back to worst-case boxes per interface.", "Assumed independent Gaussian draws (sigma_i = t_i / 3) and assumed 1/t cost law only; minor prose rounding note in frozen protocol section 4 wrote 0.99691709 for p* - z_0.99*sqrt(p*(1-p*)/N) while the exact unrounded formula equals 0.99691826 (both round to 0.99692 and both give the same verdict)."]
+receipt = "blake3:8a1ed395ba899f6e093f88bb986fd811655fc3321cd0a3319748e58d2d6e466c"
+synthetic = true
 
 [[pilot]]
 id = "PILOT-FOUNDRY-02"

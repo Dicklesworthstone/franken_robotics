@@ -2734,6 +2734,10 @@ export class MealWorkcell {
     this.intermediate.delete(worker.id);
     const produceCarry = cook && b.lots.produce.holder === worker.id
       ? this.measuredStaffLoad(worker.id, "produce") : undefined;
+    // Keep the same foot dock. Set the shorter cook's approach and pressing
+    // points in the valve frame before index-gap feedback takes over.
+    const lowFiller = assignment?.id === "water" && cook?.preset === "p05";
+    if (lowFiller) target = this.props.shortCookFillerPinch();
     let aim = target;
     if (target && yaw !== undefined) {
       this.claimedTarget.set(worker.id, target);
@@ -2843,7 +2847,7 @@ export class MealWorkcell {
         const frontal = assignment?.id === "water" || barAhead;
         aim = target.clone();
         const soupSetdown = assignment?.id === "soup-pass" && assignment.phase === "deliver";
-        aim.y = transitPinch ?? holdingLift ?? aim.y + (barAhead ? 0 : frontal ? 0.015 : pour ? 0.012 : soupSetdown ? 0.085 : 0.14);
+        aim.y = transitPinch ?? holdingLift ?? aim.y + (barAhead || lowFiller ? 0 : frontal ? 0.015 : pour ? 0.012 : soupSetdown ? 0.085 : 0.14);
         // Keep the loaded macaroni carrier or hot side pan over its seat.
         // Bringing either bail back to the empty-hand staging point pulls the steel into the chest.
         const seatFromAbove = cook && assignment?.phase === "deliver" &&

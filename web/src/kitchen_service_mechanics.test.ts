@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
+import { minestroneIngredients } from "./kitchen/meal_service";
 import { shiftReportMarkdown, summarizeShift } from "./kitchen/shift_report";
 import { figureJointName } from "./kitchen/world_fleet";
 
@@ -64,6 +65,24 @@ for (const clock of ["service", "camera"]) {
     expect(trip.opposedTicks).toBe(trip.heldTicks);
     expect(trip.support.normalZ).toBeGreaterThan(.88);
   }, 240_000);
+
+  test(`the P05 cook meters the pasta water and releases the filler on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "water", "--seconds", "300", "--interval", "30");
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.final.jobs).toEqual(["board-setup", "produce", "base", "dry", "water"]);
+    const [control] = run.final.fixedControls;
+    expect(control).toMatchObject({ prop: "pasta-filler", worker: "chef-prep", released: true });
+    expect(control.deepestM).toBeLessThan(0);
+    expect(control.workTicks).toBeGreaterThan(30);
+    expect(control.clearTicks).toBeGreaterThan(0);
+    expect(control.waterKg).toBeCloseTo(minestroneIngredients.pastaWaterKg, 6);
+    const fill = run.final.pastaFill;
+    expect(fill.peakValveTravelM).toBeGreaterThan(0);
+    expect(fill.drawnKg).toBeCloseTo(minestroneIngredients.pastaWaterKg, 6);
+    expect(fill.receivedKg).toBeCloseTo(fill.drawnKg, 8);
+    expect(fill).toMatchObject({ spilledKg: 0, airborneKg: 0, valveTravelM: 0, flowKgS: 0 });
+  }, 400_000);
 }
 
 test("a camera-clock shift emits whole JSON lines through a shared stdout and stderr pipe", () => {

@@ -11,7 +11,7 @@ import { clearOfPickupStation, MealWorkcell } from "./kitchen/meal_workcell";
 import { type MovingFixtures, SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
 import { GraspContacts, GRASP_SURFACE_TOLERANCE_M, type GraspPairAudit, PAD_GIVE_M } from "./kitchen/meal_grasp_contacts";
 import { MealProps, type PhysicalProp } from "./kitchen/meal_props";
-import { KitchenMealService } from "./kitchen/meal_service";
+import { KitchenMealService, minestroneIngredients } from "./kitchen/meal_service";
 import { measureKitchenLab, withColdChain, withRangeBurners } from "./kitchen/meal_thermal";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
 import { mealStations } from "./kitchen/meal_service";
@@ -221,7 +221,7 @@ test("the rigid fingertip can approach a handle inside the aisle margin but cann
 test("the working index presses the exposed knobs and both kitchen-lab hand sizes can operate the rinse paddle", () => {
   const worker = "cook", fleet = { visuals: new Map(), saveWorkGrip: () => undefined };
   const rest: RigidPose = { p: [0, 0, 0], q: [0, 0, 0, 1] };
-  for (const [prop,preset] of [["board-brush","p05"],["board-brush","p50"],["pasta-filler","p50"],["rinse-sprayer","p50"],["rinse-sprayer","p95"]] as const) {
+  for (const [prop,preset] of [["board-brush","p05"],["board-brush","p50"],["pasta-filler","p05"],["pasta-filler","p50"],["rinse-sprayer","p50"],["rinse-sprayer","p95"]] as const) {
     const mesh = (prop==="rinse-sprayer"?props.rinse.trigger:props.root.getObjectByName(prop)!).clone(true);
     mesh.position.set(0, 0, 0); mesh.quaternion.identity(); mesh.updateMatrixWorld(true);
     const knob = mesh.getObjectByName("control_touch")!.parent!;
@@ -271,13 +271,17 @@ test("the working index presses the exposed knobs and both kitchen-lab hand size
     const knuckle = toward("index_01_R","knob");
     expect(knuckle.touch).toBeUndefined();
     expect(knuckle.result.contacts.some(c => c.compliant)).toBe(true);
-    if (prop === "board-brush") {
-      // The P05 overhead stroke used to catch this knuckle before the index reached the knob.
-      const strike = toward("middle_01_R", "knob");
+    if (prop === "board-brush" || prop === "pasta-filler") {
+      // The P05 glove used to catch the brush with the middle knuckle and the valve with the ring finger.
+      const strike = toward(prop === "board-brush" ? "middle_01_R" : "ring_02_R", "knob");
       expect(strike.touch).toBeUndefined();
       expect(strike.result.fraction).toBeLessThan(1);
       expect(strike.result.contacts.some(c => strike.handles.includes(c.b.shape!))).toBe(true);
       expect(strike.result.contacts.every(c => !c.compliant && c.gap_m >= 0)).toBe(true);
+      if (prop === "pasta-filler") {
+        props.pastaFiller.advance(STEP_S, strike.touch, minestroneIngredients.pastaWaterKg);
+        expect(props.pastaFiller.snapshot()).toMatchObject({ valveTravelM: 0, drawnKg: 0, flowKgS: 0 });
+      }
     }
     const idle = toward("index_03_L", "knob"), palm = toward("hand_R", "knob");
     for (const blocked of [idle,palm,toward("index_03_R","steel")]) {

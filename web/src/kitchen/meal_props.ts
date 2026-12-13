@@ -784,6 +784,11 @@ export class MealProps {
   boardBrushEntry() {
     return this.boardHandle.localToWorld(new Vector3(-brushPinchOffsetM-brushKnobRadiusM,0,0));
   }
+  /** P05 at the high range valve. Keep the curled ring finger below the ball
+   * while the middle pad of the index approaches its lower face. */
+  shortCookFillerPinch() {
+    return this.fillerValve.localToWorld(new Vector3(-.029, -.042, 0));
+  }
   targetFor(batch:KitchenMealService,a:MealAssignment,out:Vector3,role?:MealRole,raisedBail=false) {
     const tool=this.tools.plan(batch,a)??this.soupPassPlan(batch,a);if(tool)return out.copy(tool.target);
     // The pinch marker sits behind the skin of the bent index. Approach the exposed face with the marker on the aisle side.

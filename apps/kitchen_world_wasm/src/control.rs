@@ -52,6 +52,18 @@ pub const CONTROL_DT: f64 = 0.004;
 /// (μ 0.78), which bounds the world's sliding friction in every direction (`world.rs`). It was 0.6, whose corners (0.85)
 /// asked a floor of 0.78 for more than it can give a sliding foot.
 const MU_PLAN: f64 = 0.55;
+/// The friction a humanoid walking forward or back may plan to twist a foot with: each foot's yaw moment about its
+/// centre of pressure is kept within `TWIST_MU · Σ r·f_z` over its touching points (r their distances from that
+/// centre). The friction box above bounds each point alone, not how the points' forces turn the sole together, and the
+/// QP took the swing leg's reaction on the body's yaw from the stance foot. Walking the friction sweep's crossings on
+/// the dry floor (`tests/foot_shear.rs`), a G1 foot carrying over 60 % of the weight was planned a twist of 0.16 of
+/// Σ r·f_z on average (0.36 at the 95th percentile; the floor's was over 0.28 in 23 % of those substeps), 0.13 of it
+/// for the swing leg's tasks; Optimus's, 0.09 (0.20; never over 0.28). A floor of 0.78 gives that. On 0.28 the G1's
+/// loaded sole spun at up to 4 rad/s while it used 0.1-0.2 of the friction for shear, and it fell in 12 of 12
+/// crossings. Held to 0.1 it crossed all 12. So did 0.05 and 0.15, but at 0.05 the crossings took a fifth longer, and
+/// at 0.15 the loaded feet slid in half of their substeps on the wet floor, against a fifth at 0.1. Turning in place,
+/// docking and working with the hands keep the feet's whole friction.
+const TWIST_MU: f64 = 0.1;
 /// Joints weaker than this [N·m] (fingers, toes) are held by their servos, outside the QP.
 const QP_MIN_EFFORT: f64 = 3.0;
 /// How quickly a planted sole is turned flat and brought down onto the edge it stands on [1/s²]. At 30, the left sole of
@@ -643,6 +655,57 @@ pub struct Telemetry {
     pub tau_real_over: Vec<usize>,
     /// The centre of mass's velocity-product acceleration `J̇_com v` the QP planned with, last period.
     pub com_jdot_v: [f64; 3],
+    /// The planned contact force on each foot [N, world axes] and its free yaw moment, about the vertical through its
+    /// centre of pressure [N·m]: the QP's forces at its contact points, summed, last period (zero for a foot with none,
+    /// and for every foot when the QP failed).
+    pub foot_force_plan: Vec<[f64; 4]>,
+    /// While the shear probe is on ([`Controller::set_shear_probe`]; empty otherwise): the planned force on each foot
+    /// again, from last period's QP solved once more with one kind of task asking for no acceleration of its own, one
+    /// list per [`TaskKind::ALL`] entry (empty where that solve failed). What a kind of task adds to a foot's shear is
+    /// the difference from `foot_force_plan`.
+    pub foot_force_probe: Vec<Vec<[f64; 4]>>,
+}
+
+/// The kinds of task in the controller's QP, for the shear probe ([`Controller::set_shear_probe`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskKind {
+    /// The centre of mass's horizontal acceleration (the DCM walk, or the quadruped's velocity tracking).
+    ComXy,
+    /// Its height.
+    ComZ,
+    /// The pelvis held while an arm works.
+    PelvisHold,
+    /// The base's roll and pitch held upright.
+    BaseTilt,
+    /// The base's yaw: the heading held and the commanded yaw rate.
+    BaseYaw,
+    /// Planted feet held still (braking what velocity they still have, a touchdown's included), pressed down and
+    /// levelled: the hard rows of a touching foot and the soft rows of a hovering one.
+    Stance,
+    /// Swinging feet on their trajectories (position and yaw).
+    Swing,
+    /// Hand targets.
+    Hands,
+    /// The posture of every joint off the legs: arms (commanded or nominal), waist, torso and head.
+    UpperBody,
+    /// The legs' posture rows.
+    Legs,
+}
+
+impl TaskKind {
+    /// Every kind, in the order of [`Telemetry::foot_force_probe`].
+    pub const ALL: [Self; 10] = [
+        Self::ComXy,
+        Self::ComZ,
+        Self::PelvisHold,
+        Self::BaseTilt,
+        Self::BaseYaw,
+        Self::Stance,
+        Self::Swing,
+        Self::Hands,
+        Self::UpperBody,
+        Self::Legs,
+    ];
 }
 
 /// One foot's time on the floor: from the period it was first planted (planned in stance, and carrying over 5 % of the
@@ -756,6 +819,228 @@ pub struct Controller {
     scratch: Scratch,
     /// Noise and delay at its state reads ([`Self::set_sensing`]); `None` reads the world exactly.
     sensor: Option<Sensor>,
+    /// The shear probe's QP workspace, once on ([`Self::set_shear_probe`]): its own, so the period's solve and its warm
+    /// start are untouched.
+    probe: Option<ShearProbe>,
+    /// Each foot's centre of pressure as last planned, from its sole's centre (world x, y): where the twist box is
+    /// taken.
+    foot_cop: Vec<Option<[f64; 2]>>,
+}
+
+/// The shear probe's memory: a QP workspace of the size it was last used at, its own arena and gate, and the linear
+/// term and row bounds it varies.
+struct ShearProbe {
+    size: (usize, usize),
+    qp: Option<QpWorkspace>,
+    pool: ArenaPool,
+    gate: CancelGate,
+    lin: Vec<f64>,
+    lo: Vec<f64>,
+    hi: Vec<f64>,
+    nz: Vec<(usize, f64)>,
+}
+
+/// One period's QP as solved (`QpProblem`'s parts), for the shear probe: equality rows of the planted feet from row
+/// `eq0`, contact forces in units of `fs` [N].
+struct QpParts<'a> {
+    hess: &'a [f64],
+    lin: &'a [f64],
+    lower: &'a [f64],
+    upper: &'a [f64],
+    a_rows: &'a [f64],
+    lo: &'a [f64],
+    hi: &'a [f64],
+    eq0: usize,
+    fs: f64,
+}
+
+/// The QP columns where a task row with support `at` is nonzero, and its entries there (as the Hessian is summed):
+/// `support` is the controller's selected dofs, each link's chain columns, and each dof's column.
+fn row_nz(
+    a: &[f64],
+    at: Support,
+    support: (&[usize], &[Vec<(usize, usize)>], &[Option<usize>]),
+    nz: &mut Vec<(usize, f64)>,
+) {
+    let (sel, chain_cols, col) = support;
+    nz.clear();
+    let mut take = |c: usize, d: usize| {
+        if a[d] != 0.0 {
+            nz.push((c, a[d]));
+        }
+    };
+    match at {
+        Support::Any => sel.iter().enumerate().for_each(|(c, &d)| take(c, d)),
+        Support::Chain(link) => chain_cols[link].iter().for_each(|&(c, d)| take(c, d)),
+        Support::Dof(d) => {
+            if let Some(c) = col[d] {
+                take(c, d);
+            }
+        }
+    }
+}
+
+/// A walking humanoid's twist box: two rows per foot touching at two points or more,
+/// `±Σ (d_k − c) × f_k ≤ TWIST_MU · Σ |d_k − c|·f_z,k` over its points (d their offsets `arms` from the sole's centre,
+/// f their planned forces, the force variables from column `ns` of each n-wide row of `a_rows`), about `c`, its centre
+/// of pressure as last planned (before that, the middle of its touching points). Rows from `r`; returns the next.
+#[inline(never)]
+fn twist_box(
+    a_rows: &mut [f64],
+    hi: &mut [f64],
+    mut r: usize,
+    (n, ns): (usize, usize),
+    feet: &[Foot],
+    (contacts, arms): (&[(usize, [f64; 3])], &[[f64; 2]]),
+    cop: &[Option<[f64; 2]>],
+) -> usize {
+    for (i, f) in feet.iter().enumerate() {
+        let on = |k: &usize| contacts[*k].0 == f.link;
+        let points = (0..contacts.len()).filter(on).count();
+        if points < 2 {
+            continue;
+        }
+        let c = cop.get(i).copied().flatten().unwrap_or_else(|| {
+            let s = (0..contacts.len())
+                .filter(on)
+                .fold([0.0; 2], |s, k| [s[0] + arms[k][0], s[1] + arms[k][1]]);
+            [s[0] / points as f64, s[1] / points as f64]
+        });
+        for sgn in [1.0, -1.0] {
+            let row = &mut a_rows[r * n..(r + 1) * n];
+            for k in (0..contacts.len()).filter(on) {
+                let d = [arms[k][0] - c[0], arms[k][1] - c[1]];
+                row[ns + 3 * k] = -sgn * d[1];
+                row[ns + 3 * k + 1] = sgn * d[0];
+                row[ns + 3 * k + 2] = -TWIST_MU * d[0].hypot(d[1]);
+            }
+            hi[r] = 0.0;
+            r += 1;
+        }
+    }
+    r
+}
+
+/// Each foot's planned centre of pressure, as an offset from its sole's centre (`None` for a foot the plan loads with
+/// under 1 % of the weight, and for every foot without a solution).
+fn foot_cops(
+    feet: &[Foot],
+    (contacts, arms): (&[(usize, [f64; 3])], &[[f64; 2]]),
+    x: Option<&[f64]>,
+    out: &mut Vec<Option<[f64; 2]>>,
+) {
+    out.clear();
+    out.resize(feet.len(), None);
+    let Some(x) = x else { return };
+    for (i, f) in feet.iter().enumerate() {
+        let (mut fz, mut m) = (0.0, [0.0; 2]);
+        for k in (0..contacts.len()).filter(|&k| contacts[k].0 == f.link) {
+            fz += x[3 * k + 2];
+            m = [m[0] + x[3 * k + 2] * arms[k][0], m[1] + x[3 * k + 2] * arms[k][1]];
+        }
+        if fz > 0.01 {
+            out[i] = Some([m[0] / fz, m[1] / fz]);
+        }
+    }
+}
+
+/// Each foot's planned contact force [N] and its free yaw moment [N·m], the moment about its centre of pressure: the
+/// forces `x` (three per contact point, in units of `fs`) of the points on its link, summed, and their moments at the
+/// points' offsets `arms` from the sole's centre, less the summed force's at the centre of pressure; zero for every
+/// foot without a solution.
+fn foot_forces(
+    feet: &[Foot],
+    (contacts, arms): (&[(usize, [f64; 3])], &[[f64; 2]]),
+    x: Option<&[f64]>,
+    fs: f64,
+    out: &mut Vec<[f64; 4]>,
+) {
+    out.clear();
+    out.resize(feet.len(), [0.0; 4]);
+    let Some(x) = x else { return };
+    for (i, f) in feet.iter().enumerate() {
+        let o = &mut out[i];
+        let mut cop = [0.0; 2];
+        for k in (0..contacts.len()).filter(|&k| contacts[k].0 == f.link) {
+            for a in 0..3 {
+                o[a] += x[3 * k + a] * fs;
+            }
+            o[3] += (arms[k][0] * x[3 * k + 1] - arms[k][1] * x[3 * k]) * fs;
+            cop = [
+                cop[0] + x[3 * k + 2] * fs * arms[k][0],
+                cop[1] + x[3 * k + 2] * fs * arms[k][1],
+            ];
+        }
+        if o[2] > 0.0 {
+            o[3] -= (cop[0] * o[1] - cop[1] * o[0]) / o[2];
+        }
+    }
+}
+
+impl ShearProbe {
+    /// Solve the period's QP once for each [`TaskKind`], that kind's rows asking only for their `b0` (their linear term
+    /// moved by `w·a·(b − b0)`; a planted foot's hard rows bounded at theirs), cold, and put each solve's planned foot
+    /// forces in `out` (an empty list where it found no optimum).
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        &mut self,
+        qp: &QpParts<'_>,
+        tasks: &Tasks,
+        eq_b0: &[f64],
+        support: (&[usize], &[Vec<(usize, usize)>], &[Option<usize>]),
+        feet: (&[Foot], &[(usize, [f64; 3])], &[[f64; 2]]),
+        out: &mut Vec<Vec<[f64; 4]>>,
+    ) -> R<()> {
+        let size = (qp.lin.len(), qp.lo.len());
+        if self.size != size || self.qp.is_none() {
+            self.qp = Some(QpWorkspace::new(size.0, size.1).map_err(err("shear probe QP workspace"))?);
+            self.size = size;
+        }
+        let ns = qp.lin.len() - 3 * feet.1.len();
+        out.resize_with(TaskKind::ALL.len(), Vec::new);
+        for (slot, kind) in out.iter_mut().zip(TaskKind::ALL) {
+            copy_into(&mut self.lin, qp.lin);
+            copy_into(&mut self.lo, qp.lo);
+            copy_into(&mut self.hi, qp.hi);
+            for r in (0..tasks.a.len()).filter(|&r| tasks.kind[r] == kind) {
+                row_nz(&tasks.a[r], tasks.at[r], support, &mut self.nz);
+                let db = tasks.w[r] * (tasks.b[r] - tasks.b0[r]);
+                for &(c, a) in &self.nz {
+                    self.lin[c] += a * db;
+                }
+            }
+            if kind == TaskKind::Stance {
+                for (k, &b0) in eq_b0.iter().enumerate() {
+                    self.lo[qp.eq0 + k] = b0;
+                    self.hi[qp.eq0 + k] = b0;
+                }
+            }
+            let problem = QpProblem::new(qp.hess, &self.lin)
+                .bounds(Some(qp.lower), Some(qp.upper))
+                .constraints(qp.a_rows, Some(&self.lo), Some(&self.hi));
+            let ws = self.qp.as_mut().expect("probe workspace");
+            let key = StreamKey {
+                seed: 7,
+                kernel_id: 0x6b77_6263,
+                tile: 0,
+                iteration: 0,
+            };
+            let gate = &self.gate;
+            let x = self.pool.scope(|arena| {
+                let cx = Cx::new(gate, arena, key, Budget::INFINITE, ExecMode::Deterministic);
+                solve_qp(&problem, ws, QpStart::Cold, &cx)
+                    .ok()
+                    .filter(|rep| rep.status == QpStatus::Optimal)
+                    .map(|rep| rep.solution[ns..].to_vec())
+            });
+            match x {
+                Some(x) => foot_forces(feet.0, (feet.1, feet.2), Some(&x), qp.fs, slot),
+                None => slot.clear(),
+            }
+        }
+        Ok(())
+    }
 }
 
 fn base_state() -> BaseState {
@@ -789,20 +1074,25 @@ impl PostureClass {
     }
 }
 
-/// Dense rows of a task: `a · q̈ = b`, weight `w` per row, and where each row can be nonzero.
+/// Dense rows of a task: `a · q̈ = b`, weight `w` per row, and where each row can be nonzero. For the shear probe, each
+/// row's kind and `b0`, what it asks with no acceleration of its own (its velocity-product term alone).
 #[derive(Default)]
 struct Tasks {
     a: Vec<Vec<f64>>,
     b: Vec<f64>,
     w: Vec<f64>,
     at: Vec<Support>,
+    b0: Vec<f64>,
+    kind: Vec<TaskKind>,
 }
 impl Tasks {
-    fn push(&mut self, a: Vec<f64>, b: f64, w: f64, at: Support) {
+    fn push(&mut self, a: Vec<f64>, b: f64, w: f64, at: Support, (kind, b0): (TaskKind, f64)) {
         self.a.push(a);
         self.b.push(b);
         self.w.push(w);
         self.at.push(at);
+        self.b0.push(b0);
+        self.kind.push(kind);
     }
 }
 
@@ -852,6 +1142,10 @@ struct Scratch {
     jcom: [Vec<f64>; 3],
     tasks: Tasks,
     eq_rows: Vec<(Vec<f64>, f64)>,
+    /// Each equality row's `b0` (as [`Tasks::b0`]; they are all a planted foot's).
+    eq_b0: Vec<f64>,
+    /// Each contact point's offset (world x, y) from its foot's sole centre ([0, 0] for a point on no foot).
+    arms: Vec<[f64; 2]>,
     jc: Vec<[Vec<f64>; 3]>,
     nz: Vec<(usize, f64)>,
     /// The period's kinematics and velocity-product dynamics (their poses are the link poses); the links an arm the
@@ -886,6 +1180,9 @@ impl Scratch {
         self.tasks.b.clear();
         self.tasks.w.clear();
         self.tasks.at.clear();
+        self.tasks.b0.clear();
+        self.tasks.kind.clear();
+        self.eq_b0.clear();
         self.rows.spare.extend(self.eq_rows.drain(..).map(|(row, _)| row));
         self.rows.spare.extend(self.jc.drain(..).flatten());
     }
@@ -1318,7 +1615,27 @@ impl Controller {
             last_tau_max: 0.0,
             scratch: Scratch::default(),
             sensor: None,
+            probe: None,
+            foot_cop: Vec::new(),
         })
+    }
+
+    /// Measure which tasks ask the feet for their shear (`true`), or stop (`false`, the default). Each period the QP is
+    /// then solved once more for each [`TaskKind`], with that kind's rows asking for no acceleration of their own, in a
+    /// workspace of its own; the planned foot forces go to [`Telemetry::foot_force_probe`]. The robot's motion is the
+    /// same bit for bit either way.
+    pub fn set_shear_probe(&mut self, on: bool) {
+        self.probe = on.then(|| ShearProbe {
+            size: (0, 0),
+            qp: None,
+            pool: ArenaPool::new(ArenaConfig::default()),
+            gate: CancelGate::new_clock_free(),
+            lin: Vec::new(),
+            lo: Vec::new(),
+            hi: Vec::new(),
+            nz: Vec::new(),
+        });
+        self.telemetry.foot_force_probe.clear();
     }
 
     /// Base twist command: forward and lateral speed [m/s] in the robot's heading frame, yaw rate [rad/s].
@@ -2938,7 +3255,8 @@ impl Controller {
             for &d in commanded {
                 row[d] = 0.0;
             }
-            tasks.push(row, com_acc[k] - jdot_com[k], 100.0, Support::Any);
+            let kind = if k < 2 { TaskKind::ComXy } else { TaskKind::ComZ };
+            tasks.push(row, com_acc[k] - jdot_com[k], 100.0, Support::Any, (kind, -jdot_com[k]));
         }
         self.telemetry.com_jdot_v = jdot_com;
         // A humanoid standing on both feet while an arm works holds its pelvis (where, above). The
@@ -2954,7 +3272,13 @@ impl Controller {
             for k in (0..3).filter(|&k| hold[k].is_finite()) {
                 let mut row = sc.rows.zeroed(nv);
                 row[k] = 1.0;
-                tasks.push(row, 400.0 * (hold[k] - base_pos[k]) - 40.0 * v[k], 1000.0, Support::Dof(k));
+                tasks.push(
+                    row,
+                    400.0 * (hold[k] - base_pos[k]) - 40.0 * v[k],
+                    1000.0,
+                    Support::Dof(k),
+                    (TaskKind::PelvisHold, 0.0),
+                );
             }
         }
         // Base orientation: upright as when made, yaw following the command.
@@ -2995,7 +3319,14 @@ impl Controller {
             // A held turn (above) holds the yaw rate too: asked for the command's rate against a held heading, the body
             // settled some 0.09 rad ahead of it.
             let wdes = if k == 2 && !turn_held { self.cmd[2] } else { 0.0 };
-            tasks.push(row, kr * e_r[k] + dr * (wdes - w_base[k]) - ba[k], wr, Support::Chain(0));
+            let kind = if k < 2 { TaskKind::BaseTilt } else { TaskKind::BaseYaw };
+            tasks.push(
+                row,
+                kr * e_r[k] + dr * (wdes - w_base[k]) - ba[k],
+                wr,
+                Support::Chain(0),
+                (kind, -ba[k]),
+            );
         }
         // Stance feet held still: hard rows `J_foot q̈ = −k v_foot` (`J̇ v` neglected at walking speeds), one set per foot
         // (sole centre and rotation for a humanoid, the point for a quadruped), so no row depends on another.
@@ -3029,8 +3360,9 @@ impl Controller {
                 let b = (-10.0 * vel).clamp(-5.0, 5.0) + press - seat - bl[k];
                 if touching {
                     eq_rows.push((row, b));
+                    sc.eq_b0.push(-bl[k]);
                 } else {
-                    tasks.push(row, b, 200.0, Support::Chain(f.link));
+                    tasks.push(row, b, 200.0, Support::Chain(f.link), (TaskKind::Stance, -bl[k]));
                 }
             }
             if self.kind == Kind::Biped {
@@ -3046,8 +3378,9 @@ impl Controller {
                     let b = (-10.0 * w).clamp(-20.0, 20.0) + level - ba[k];
                     if touching {
                         eq_rows.push((row, b));
+                        sc.eq_b0.push(-ba[k]);
                     } else {
-                        tasks.push(row, b, 40.0, Support::Chain(f.link));
+                        tasks.push(row, b, 40.0, Support::Chain(f.link), (TaskKind::Stance, -ba[k]));
                     }
                 }
             }
@@ -3059,7 +3392,13 @@ impl Controller {
             let bl = bias_lin(f.link, pw);
             for (k, row) in self.rows_point(&mut sc.rows, frames, f.link, pw).into_iter().enumerate() {
                 let vel = jv(&row);
-                tasks.push(row, pdd[k] + 250.0 * (p[k] - pw[k]) + 32.0 * (pd[k] - vel) - bl[k], 100.0, Support::Chain(f.link));
+                tasks.push(
+                    row,
+                    pdd[k] + 250.0 * (p[k] - pw[k]) + 32.0 * (pd[k] - vel) - bl[k],
+                    100.0,
+                    Support::Chain(f.link),
+                    (TaskKind::Swing, -bl[k]),
+                );
             }
             if yaw.is_finite() {
                 let rd = mm(&rz(yaw - f.yaw0), &f.rot0);
@@ -3068,7 +3407,13 @@ impl Controller {
                 for (k, row) in self.rows_angular(&mut sc.rows, frames, f.link).into_iter().enumerate() {
                     let w = jv(&row);
                     let wd = if k == 2 { yawd } else { 0.0 };
-                    tasks.push(row, 150.0 * e[k] + 25.0 * (wd - w) - ba[k], 40.0, Support::Chain(f.link));
+                    tasks.push(
+                        row,
+                        150.0 * e[k] + 25.0 * (wd - w) - ba[k],
+                        40.0,
+                        Support::Chain(f.link),
+                        (TaskKind::Swing, -ba[k]),
+                    );
                 }
             }
         }
@@ -3087,13 +3432,25 @@ impl Controller {
             let bl = bias_lin(hl, pw);
             for (k, row) in self.rows_point(&mut sc.rows, frames, hl, pw).into_iter().enumerate() {
                 let vel = jv(&row);
-                tasks.push(row, 250.0 * (pt[k] - pw[k]) - 32.0 * vel - bl[k], 30.0, Support::Chain(hl));
+                tasks.push(
+                    row,
+                    250.0 * (pt[k] - pw[k]) - 32.0 * vel - bl[k],
+                    30.0,
+                    Support::Chain(hl),
+                    (TaskKind::Hands, -bl[k]),
+                );
             }
             let e = rotvec(&mm(&rt, &tr(&frames[hl].0)));
             let ba = bias_ang(hl);
             for (k, row) in self.rows_angular(&mut sc.rows, frames, hl).into_iter().enumerate() {
                 let w = jv(&row);
-                tasks.push(row, 60.0 * e[k] - 15.0 * w - ba[k], 3.0, Support::Chain(hl));
+                tasks.push(
+                    row,
+                    60.0 * e[k] - 15.0 * w - ba[k],
+                    3.0,
+                    Support::Chain(hl),
+                    (TaskKind::Hands, -ba[k]),
+                );
             }
         }
         // Posture: every joint toward its nominal angle (weaker on the legs, which the tasks above move).
@@ -3124,12 +3481,29 @@ impl Controller {
                 let step = (target - *r).clamp(-rate * dt, rate * dt);
                 *r += step;
                 let r = *r;
-                tasks.push(row, 2000.0 * (r - q[qa]) + 80.0 * (step / dt - v[d]), 20.0, Support::Dof(d));
+                tasks.push(
+                    row,
+                    2000.0 * (r - q[qa]) + 80.0 * (step / dt - v[d]),
+                    20.0,
+                    Support::Dof(d),
+                    (TaskKind::UpperBody, 0.0),
+                );
                 continue;
             }
             self.posture_ref[qa] = None;
             let w = if arm_driven { 0.05 } else if knee { 0.5 } else if leg { 0.02 } else { 2.0 };
-            tasks.push(row, 40.0 * (self.q_nom[qa] - q[qa]) - 12.0 * v[d], w, Support::Dof(d));
+            let kind = if leg || knee {
+                TaskKind::Legs
+            } else {
+                TaskKind::UpperBody
+            };
+            tasks.push(
+                row,
+                40.0 * (self.q_nom[qa] - q[qa]) - 12.0 * v[d],
+                w,
+                Support::Dof(d),
+                (kind, 0.0),
+            );
         }
 
         // ---- QP ----
@@ -3141,7 +3515,20 @@ impl Controller {
         let fs = mg;
         let n_act = self.sel.iter().filter(|&&d| d >= 6).count();
         let n_eq = eq_rows.len();
-        let rows_m = 6 + n_act + n_eq + 4 * nc;
+        // A humanoid walking forward, its hands free, keeps each foot's twist within the twist box (`twist_box`):
+        // turning in place, docking and working with its hands it has its feet's whole friction.
+        let twist_on =
+            self.kind == Kind::Biped && moving && self.cmd[0].abs() > 0.05 && self.hand.iter().all(Option::is_none);
+        let n_twist = if twist_on {
+            2 * self
+                .feet
+                .iter()
+                .filter(|f| contact_links.iter().filter(|(l, _)| *l == f.link).count() >= 2)
+                .count()
+        } else {
+            0
+        };
+        let rows_m = 6 + n_act + n_eq + 4 * nc + n_twist;
         // (Summed through slices: indexed through the buffers' `Vec`s, every element's add reloaded the buffer's
         // address and length. `w · aᵢ` is the left product of both `w · aᵢ · b` and `w · aᵢ · aⱼ`.)
         let hess: &mut [f64] = refill(&mut sc.hess, 0.0, n * n);
@@ -3184,6 +3571,19 @@ impl Controller {
         for c in ns..n {
             hess[c * n + c] += reg;
         }
+        // Each contact point's offset from its foot's sole centre, for the feet's planned yaw moments.
+        sc.arms.clear();
+        sc.arms.extend(
+            contact_links
+                .iter()
+                .map(|&(link, p)| match self.feet.iter().position(|f| f.link == link) {
+                    Some(i) => {
+                        let w = world_point(link, p);
+                        [w[0] - feet_centers[i][0], w[1] - feet_centers[i][1]]
+                    }
+                    None => [0.0; 2],
+                }),
+        );
         // Contact Jacobians (world axes), nv each.
         let jc = &mut sc.jc;
         let rows = &mut sc.rows;
@@ -3241,6 +3641,18 @@ impl Controller {
                 r += 1;
             }
         }
+        if twist_on {
+            r = twist_box(
+                a_rows,
+                hi,
+                r,
+                (n, ns),
+                &self.feet,
+                (&contact_links[..], &sc.arms),
+                &self.foot_cop,
+            );
+        }
+        debug_assert_eq!(r, rows_m);
         let lower = refill(&mut sc.lower, f64::NEG_INFINITY, n);
         let upper = refill(&mut sc.upper, f64::INFINITY, n);
         // Joint limits as acceleration bounds: no joint is planned past its stop (less a 0.02 rad margin) within the
@@ -3319,6 +3731,43 @@ impl Controller {
             for &(_, d) in torque_rows.iter() {
                 tau[d] = h[d].clamp(-self.effort[d], self.effort[d]);
             }
+        }
+        let optimal = status == QpStatus::Optimal;
+        foot_forces(
+            &self.feet,
+            (&contact_links[..], &sc.arms),
+            optimal.then(|| &x[ns..]),
+            fs,
+            &mut self.telemetry.foot_force_plan,
+        );
+        foot_cops(
+            &self.feet,
+            (&contact_links[..], &sc.arms),
+            optimal.then(|| &x[ns..]),
+            &mut self.foot_cop,
+        );
+        if let (Some(probe), true) = (self.probe.as_mut(), optimal) {
+            let parts = QpParts {
+                hess: &hess[..],
+                lin: &lin[..],
+                lower: &lower[..],
+                upper: &upper[..],
+                a_rows: &a_rows[..],
+                lo: &lo[..],
+                hi: &hi[..],
+                eq0: 6 + n_act,
+                fs,
+            };
+            probe.run(
+                &parts,
+                &*tasks,
+                &sc.eq_b0,
+                (&self.sel, &self.chain_cols, &self.col),
+                (&self.feet, &contact_links[..], &sc.arms),
+                &mut self.telemetry.foot_force_probe,
+            )?;
+        } else if self.probe.is_some() {
+            self.telemetry.foot_force_probe.clear();
         }
         // Servo targets: where this acceleration takes each joint one period ahead (low gain); weak joints held at
         // their posture or gripper angle (ordinary gain).

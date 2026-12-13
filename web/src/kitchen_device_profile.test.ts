@@ -65,6 +65,17 @@ const PLAYWRIGHT_PHONE: KitchenDeviceInput = {
 };
 
 describe('kitchen device runtime profile', () => {
+  test('keeps desktop-site iPhones on the lightweight path even with a fine primary pointer', () => {
+    for (const signals of [{maxTouchPoints: 1}, {platform: 'iPhone'}]) {
+      const profile = resolveKitchenProfile({...CHROME_DESKTOP, ...signals}, new URLSearchParams());
+      expect(profile.isMobile).toBe(true);
+      expect(profile.rendererRequest).toBe('webgl2');
+      expect(profile.deferBadas).toBe(true);
+      expect(profile.useEquipmentTwin).toBe(false);
+      expect(profile.useDetailedStaff).toBe(false);
+    }
+  });
+
   test('preserves desktop Chromium FrankenThreeD and auto-BADAS defaults', () => {
     const profile = resolveKitchenProfile(CHROME_DESKTOP, new URLSearchParams());
     expect(profile).toEqual({

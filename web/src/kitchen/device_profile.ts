@@ -48,12 +48,15 @@ const NON_SAFARI_ENGINE = /Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/i;
 export function resolveKitchenProfile(input: KitchenDeviceInput, query: URLSearchParams): KitchenRuntimeProfile {
   const ua = input.userAgent ?? '';
   const touchPoints = input.maxTouchPoints ?? 0;
-  const touchMac = (/Macintosh|Mac OS X/i.test(ua) || input.platform === 'MacIntel') && touchPoints > 1;
+  // Desktop-site mode can expose a Mac UA and only one touch point. A mouse
+  // paired with the phone can also make the primary pointer report "fine".
+  const touchMac = (/Macintosh|Mac OS X/i.test(ua) || input.platform === 'MacIntel') && touchPoints > 0;
   const minViewport = Math.min(input.viewportWidth ?? Infinity, input.viewportHeight ?? Infinity);
   const coarseCompact = Boolean(input.coarsePointer) && minViewport <= 1024;
-  const isMobile = MOBILE_UA.test(ua) || touchMac || coarseCompact;
+  const appleHandheld = IOS_UA.test(input.platform ?? '');
+  const isMobile = MOBILE_UA.test(ua) || appleHandheld || touchMac || coarseCompact;
 
-  const isIos = IOS_UA.test(ua) || touchMac;
+  const isIos = IOS_UA.test(ua) || appleHandheld || touchMac;
   const isSafariEngine = /AppleWebKit/i.test(ua) && !NON_SAFARI_ENGINE.test(ua);
   const isWebKit = isIos || isSafariEngine;
 

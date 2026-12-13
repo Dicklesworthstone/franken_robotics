@@ -1943,7 +1943,7 @@ function rendererOptions() {
     },
     onContextLost: () => {
       webglContextLost = true;
-      text('stage-message', 'Graphics context paused — restoring kitchen view…');
+      text('stage-status', 'Graphics context paused — restoring kitchen view…');
       $('stage-message').hidden = false;
     },
     onContextRestored: (renderer: unknown, route: string) => {
@@ -1988,7 +1988,7 @@ function configureView() {
 
 function fatal(error: Error) {
   failure = error.message;
-  text('stage-message', failure);
+  text('stage-status', failure);
   $('stage-message').hidden = false;
   text('renderer-badge', 'Renderer stopped');
   $('connection').dataset.live = 'false';
@@ -2269,14 +2269,23 @@ window.addEventListener('pagehide', (event) => {
   if (!event.persisted) stop();
 });
 
+const defaultPhoneVisit = deviceProfile.isMobile && !location.search;
+
 async function start() {
-  kitchen = await loadKitchen({
+  if (defaultPhoneVisit && (typeof WebGL2RenderingContext === 'undefined' || typeof WebAssembly === 'undefined')) {
+    location.replace('/kitchen/patrol/');
+    return;
+  }
+  // The native solver and surveyed scene have no dependency on one another.
+  const [scene, dynamics] = await Promise.all([loadKitchen({
     shadowMapSize: deviceProfile.shadowMapSize,
     maxAnisotropy: deviceProfile.maxAnisotropy,
     useEquipmentTwin: deviceProfile.useEquipmentTwin,
-  });
+  }), initKitchenWasm()]);
   if (shuttingDown) return;
-  text('stage-message', 'Starting FrankenSim physics…');
+  if (!dynamics) throw new Error('FrankenSim dynamics could not be loaded.');
+  kitchen = scene;
+  text('stage-status', 'Starting FrankenSim physics…');
   const seed = parsePatrolSeed(query.get('seed'));
   speedInput = speedSettings(query);
   appearance = appearanceSettings(query);
@@ -2298,7 +2307,6 @@ async function start() {
   if (props) batchStaticMeshes(props);
   // The scene also contains the shared robot CAD, cooks and cookware by renderer initialization.
   prepareFixtureMaterials = fixtureMaterialSetup([kitchen.scene]);
-  if (!await initKitchenWasm()) throw new Error('FrankenSim dynamics could not be loaded.');
   controller = new CommissaryFleetController(manifestFromKitchenFiles(kitchen.metadata, kitchen.manifest), practical ? 'service' : 'patrol',
     ({min_m, max_m, oriented}, replacedId) => serviceContacts.world.placementClear(min_m, max_m,
       new Set(controller?.robots.filter(r => r.id !== replacedId).map(r => r.id)), oriented), true, 'fixed-map', member,
@@ -2384,7 +2392,7 @@ async function start() {
   if (requestedRobot && !launchRobot) announce(`Unknown robot “${requestedRobot}”`);
   syncFleetRoster();
   showOverview();
-  text('stage-message', 'Preparing kitchen lighting and robot models…');
+  text('stage-status', 'Preparing kitchen lighting and robot models…');
   // Every eye can see another robot. Prepare every active body before the first
   // submitted exposure or motion step can observe a catalog mesh's loading box.
   await Promise.all(controller.robots.map(robot => meshesFor(kitchenRobotBody(robot.archetype_id))));
@@ -2416,5 +2424,12 @@ async function start() {
 }
 
 start().catch((error: Error) => {
-  if (!shuttingDown) fatal(error);
+  if (shuttingDown) return;
+  // A refused graphics context cannot render a single 3D frame. Give the
+  // default phone visit a working simulation. Never redirect an experiment.
+  if (defaultPhoneVisit && /Error creating WebGL context/i.test(error.message)) {
+    location.replace('/kitchen/patrol/');
+    return;
+  }
+  fatal(error);
 });

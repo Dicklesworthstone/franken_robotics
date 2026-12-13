@@ -7,7 +7,54 @@ const stationNames = {
   warmer: "Hot holding cabinet", pass: "Serving table",
 } satisfies Record<Station, string>;
 
-export function kitchenPage(o: { appScript: string; share: { src: string; wide?: string; alt: string } }) {
+export function patrolPage(script: string, share: { src: string; alt: string }) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Kitchen patrol · FrankenRobotics</title>
+  <meta name="theme-color" content="#0c1318">
+  <meta property="og:image" content="${host}${escape(share.src)}">
+  <meta property="og:image:alt" content="${escape(share.alt)}">
+  <meta name="twitter:image" content="${host}${escape(share.src)}">
+  <meta name="twitter:image:alt" content="${escape(share.alt)}">
+  <link rel="icon" href="/icon.svg">
+  <style>
+    * { box-sizing: border-box }
+    body { color-scheme: dark; background: #0c1318; color: #eff6f4; margin: 0; font: 15px system-ui, sans-serif }
+    main { max-width: 560px; margin: auto; padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)) }
+    header, footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+    h1 { font-size: 22px; margin: 0 auto 0 0 }
+    a { color: #ffd595; padding-block: 10px }
+    p { margin: 6px 0 14px; color: #b6c6cb; line-height: 1.4 }
+    svg { display: block; width: 100%; height: clamp(310px, 59svh, 650px); background: #111e26; border-radius: 12px }
+    #telemetry { display: block; color: #8be4cc; padding: 12px 0; font: 14px ui-monospace, monospace }
+    button, select { background: #1a313d; border: 1px solid #3a5664; color: inherit; border-radius: 9px; padding: 10px; font: inherit; min-height: 44px }
+    select { flex: 1 1 100%; min-width: 0 }
+    button { flex: 1 }
+    [aria-pressed=true] { background: #f2c37f; color: #111e26 }
+  </style>
+</head>
+<body>
+  <main>
+    <header><h1>Kitchen patrol</h1><a href="/kitchen/">Try 3D service</a></header>
+    <p>Live 2D fleet control on the commissary floor. Select a robot to follow its route or block the aisle with a speed rack.</p>
+    <svg id="floor" role="img" aria-label="Robot positions and planned paths on the surveyed kitchen floor"></svg>
+    <span id="telemetry">Starting patrol…</span>
+    <footer>
+      <select id="follow" aria-label="Follow robot"></select>
+      <button id="pause" type="button">Pause</button>
+      <button id="rack" type="button" aria-pressed="false">Block aisle</button>
+      <button id="reset" type="button">Reset</button>
+    </footer>
+  </main>
+  <script type="module" src="${escape(script)}" onerror="document.getElementById('telemetry').textContent='Patrol could not load. Check your connection and reload.'"></script>
+</body>
+</html>`;
+}
+
+export function kitchenPage(o: { appScript: string; asset: (name: string) => string; share: { src: string; wide?: string; alt: string } }) {
   const path = "/kitchen/";
   const full = "Commissary Kitchen · FrankenRobotics";
   const description =
@@ -41,6 +88,8 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
   <script type="importmap">
     {
       "imports": {
+        "/kitchen/kitchen_scene.mjs": "/${o.asset('kitchen/kitchen_scene.mjs')}",
+        "/kitchen/f3d_renderer.mjs": "/${o.asset('kitchen/f3d_renderer.mjs')}",
         "three": "/kitchen/vendor/three/build/three.module.js",
         "three/addons/": "/kitchen/vendor/three/examples/jsm/",
         "three/examples/jsm/": "/kitchen/vendor/three/examples/jsm/",
@@ -49,18 +98,21 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       }
     }
   </script>
+  <link rel="modulepreload" href="${escape(o.appScript)}">
   <script>
     (function () {
       function showBootError(msg) {
         var el = document.getElementById('stage-message');
         if (!el || !msg) return;
-        el.textContent = 'Kitchen failed to start: ' + msg;
+        document.getElementById('stage-status').textContent = 'Kitchen failed to start: ' + msg;
         el.hidden = false;
       }
       window.addEventListener('error', function (ev) {
         if (window.__KITCHEN_DEMO__) return;
+        // Resource errors do not bubble. Ignore unrelated images and scripts.
+        if (ev.target !== window && (!ev.target || ev.target.id !== 'kitchen-module')) return;
         showBootError(ev && (ev.message || (ev.error && ev.error.message)) || 'script load error');
-      });
+      }, true);
       window.addEventListener('unhandledrejection', function (ev) {
         if (window.__KITCHEN_DEMO__) return;
         var reason = ev && ev.reason;
@@ -68,7 +120,6 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       });
     })();
   </script>
-  <script type="module" src="${escape(o.appScript)}"></script>
   <style>
     :root {
       color-scheme: dark;
@@ -640,7 +691,8 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       top: 44%;
       left: 50%;
       transform: translate(-50%, -50%);
-      max-width: min(75%, 450px);
+      width: min(85%, 390px);
+      overflow-wrap: anywhere;
       margin: 0;
       padding: 12px 16px;
       background: #121d23f2;
@@ -651,6 +703,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       text-align: center;
       z-index: 3;
     }
+    #stage-message a { display: inline-block; color: var(--warm); padding: 12px 8px 4px; }
     #notice { margin: 8px 0 0; color: var(--warm); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
 
     /* Hi-Res Desktop Bento Workbench (>= 1360px): All 4 causal modules visible above the fold */
@@ -958,7 +1011,11 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
         <i style="color:#ff8f86">X</i><i style="color:#a6f3a8">Y</i><i style="color:#a9c9ff">Z</i>
       </div>
       <div class="overlay" id="fleet-pins"></div>
-      <p id="stage-message" role="status">Loading commissary assets…</p>
+      <div id="stage-message">
+        <span id="stage-status" role="status">Loading the 3D kitchen…</span><br>
+        <a href="/kitchen/patrol/">Open live 2D patrol</a>
+        <a href="/kitchen/">Retry 3D</a>
+      </div>
     </section>
 
     <nav class="mobile-tabs" id="mobile-tabs" role="tablist" aria-label="Kitchen views">
@@ -1005,7 +1062,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
           <strong id="model-title">2. BADAS 3.0 · awaiting checkpoint</strong>
           <span class="flow-tag" id="wm-ring-fill">Clip 0/16</span>
         </div>
-        <p id="checkpoint-status" role="status">Loading the 4.11 GB trained checkpoint on this device. Returning visits reuse verified weights.</p>
+        <p id="checkpoint-status" role="status">Starting the simulation. On phones the 4.11 GB model stays paused until you choose to load it.</p>
         <div class="checkpoint-actions">
           <button type="button" id="checkpoint-retry" hidden>Retry model loading</button>
           <button type="button" id="checkpoint-continue" hidden>Continue without BADAS</button>
@@ -1138,6 +1195,7 @@ export function kitchenPage(o: { appScript: string; share: { src: string; wide?:
       </section>
     </aside>
   </main>
+  <script type="module" id="kitchen-module" src="${escape(o.appScript)}"></script>
 </body>
 </html>
 `;

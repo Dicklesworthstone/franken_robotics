@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { home, homeNav } from "./home";
-import { kitchenPage } from "./kitchen/page";
+import { kitchenPage, patrolPage } from "./kitchen/page";
 import { origin, shell, type Shell } from "./layout";
 import { bytes, codeUnder, definitions, entries, ref, render, version, words } from "./plan";
 import { library, missing, reader, readerDock, search } from "./reader";
@@ -96,6 +96,20 @@ for (const file of kitchenBundle.outputs) {
   emit(path, new Uint8Array(await file.arrayBuffer()));
 }
 
+// A separate entry keeps the floor plan usable even when the 3D module
+// graph, WebGL or the native solver cannot start. No import map required.
+const patrol = await Bun.build({
+  entrypoints: [join(root, "src/kitchen/patrol_view.ts")],
+  target: "browser",
+  format: "esm",
+  minify: true,
+  naming: { entry: "[name]-[hash].[ext]" },
+});
+if (!patrol.success) throw new AggregateError(patrol.logs, "The kitchen patrol did not bundle");
+const patrolScript = patrol.outputs.find(file => file.kind === "entry-point")!;
+const patrolPath = `/kitchen/${patrolScript.path.replace(/^\.?\//, "")}`;
+emit(patrolPath, new Uint8Array(await patrolScript.arrayBuffer()));
+
 /* ---------- Pages ---------- */
 /** A page's share card, drawn by `bun run stills`. A page without one yet shows the home card. */
 function share(id: string, alt: string): Shell["share"] {
@@ -158,9 +172,11 @@ emit(
   "kitchen/index.html",
   kitchenPage({
     appScript: kitchenScript,
+    asset,
     share: share("kitchen", "Live 3D commissary catering kitchen simulation rendered in FrankenThreeD with closed-loop SE(3) Lie control and onboard pseudo-video."),
   }),
 );
+emit("kitchen/patrol/index.html", patrolPage(patrolPath, share("kitchen", "The commissary kitchen from above.")));
 emit("404.html", shell({ path: "/404/", share: share("home", ""), title: "Page not found", body: missing, head: js, solid: true, version: asset }));
 
 /* ---------- Files ---------- */

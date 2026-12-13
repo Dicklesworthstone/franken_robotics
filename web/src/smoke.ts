@@ -7,6 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright-core";
+import { checkPhoneKitchen } from "./kitchen_phone_smoke";
 
 const base = new URL(process.argv[2] ?? "http://localhost:8787").origin;
 const browser = await chromium.launch({
@@ -230,14 +231,7 @@ try {
     await phone.locator(".menu summary").click();
     assert(await phone.locator(".menu nav").isVisible());
   }
-  await phone.goto("/kitchen/");
-  assert((await overflow(phone)) <= 0, `/kitchen/ scrolls sideways by ${await overflow(phone)} px`);
-  await phone.waitForFunction(() => Boolean((window as any).__KITCHEN_DEMO__?.getStats?.()), undefined, { timeout: 25_000 });
-  for (const tab of ["control", "fleet", "scenarios", "vision"] as const) {
-    await phone.locator(`#mobile-tabs button[data-tab="${tab}"]`).click();
-    assert.equal(await phone.locator("#workspace").getAttribute("data-mobile-tab"), tab);
-  }
-  assert((await overflow(phone)) <= 0, `/kitchen/ mobile tabs scroll sideways by ${await overflow(phone)} px`);
+  await checkPhoneKitchen(phone);
   await phone.close();
 
   /* Interactive 3D Commissary Kitchen demo at /kitchen (and /kitchen/). */

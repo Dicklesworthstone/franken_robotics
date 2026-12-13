@@ -300,6 +300,56 @@ test("the curve report never bridges a missing pair or declares its interval cle
   expect(run.stdout).not.toContain("does not change sign");
 }, 180_000);
 
+test("the labour report lists every crossing and marks missing endpoints even with a measured flip", () => {
+  const dir = scratch(), out = join(dir, "jobs.json");
+  expect(screen("pairs", "--kind", "curve", "--out", out).status).toBe(0);
+  const jobs: ShiftJob[] = read(out);
+  const analyze = () => screen("analyze", "--runs", dir);
+  const result = () => read(join(dir, "analysis.json")).curve;
+  // Fixed observations alternate between +50% and -50% of one cook's rate.
+  function record(i: number, labour = [0.75, 1, 1.25, 1.5][Math.floor(i / 2)]) {
+    const job = jobs[i]!, paths = shiftPaths(dir, job.name);
+    writeFileSync(paths.meta, JSON.stringify({ ...job, run: job.name, exit: 0, wallS: 100 }));
+    writeFileSync(paths.log, JSON.stringify({ elapsed: 90, history: [], jobs: ["serve"],
+      portions: { soup: 25, pasta: 25 }, factors: { seed: 1, values: { labour } },
+      staffedHours: { cooks: i % 2 ? 2 : i % 4 === 0 ? 1 : 3, robots: i % 2 ? 0 : 2 },
+      workHours: { cooks: 1, robots: 0 } }));
+  }
+  for (let i = 1; i < jobs.length; i++) record(i);
+  const partial = analyze();
+  expect(partial.status, partial.stderr).toBe(0);
+  expect(partial.stdout).toContain("incomplete");
+  expect(result()).toMatchObject({ flip: 1.125, crossings: [1.125, 1.375], measured: 3 });
+  record(0);
+  const full = analyze();
+  expect(full.status, full.stderr).toBe(0);
+  expect(full.stdout).toContain("0.875, 1.125, 1.375");
+  expect(result()).toMatchObject({ flip: 0.875, crossings: [0.875, 1.125, 1.375], measured: 4 });
+  record(0, 1);
+  record(1, 1);
+  expect(analyze().stderr).toContain("recorded labour");
+  expect(result().measured).toBe(4);
+}, 300_000);
+
+test("an interrupted curve shift exposes the last pickup and stays out of the comparison", () => {
+  const dir = scratch(), out = join(dir, "jobs.json");
+  expect(screen("pairs", "--kind", "curve", "--out", out).status).toBe(0);
+  const jobs: ShiftJob[] = read(out);
+  const job = jobs[0]!, paths = shiftPaths(dir, job.name);
+  writeFileSync(paths.meta, JSON.stringify({ ...job, run: job.name, exit: 124, wallS: 1720 }));
+  writeFileSync(paths.log, JSON.stringify({ t: 1446, assign: [{ id: "load-veg", worker: "chef-prep", phase: "collect" }],
+    contacts: [{ a: { agent: "chef-prep", link: "index_01_R" }, b: { fixture: "prep-table" } }] }) + '\n{"t":');
+  const run = screen("analyze", "--runs", dir);
+  expect(run.status, run.stderr).toBe(0);
+  const result = read(join(dir, "analysis.json"));
+  expect(result.unserved).toMatchObject([{ name: job.name, kind: "timeout", lastSampleS: 1446, atS: null }]);
+  expect(result.curve.points[0].y).toBeNull();
+  expect(run.stdout).toContain("wall timeout");
+  expect(run.stdout).toContain("chef-prep load-veg/collect");
+  expect(run.stdout).toContain("index_01_R against prep-table");
+  expect(run.stdout).not.toContain("ended at 1446");
+}, 180_000);
+
 test("crew comparisons reject a self-pair and repeated observations in a saved plan", () => {
   const dir = scratch(), out = join(dir, "jobs.json");
   const pairs = (...args: string[]) => screen("pairs", "--kind", "sign", "--n", "1", "--out", out, ...args);

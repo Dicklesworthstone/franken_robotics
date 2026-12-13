@@ -41,12 +41,14 @@ export function runOutputs(final: Record<string, unknown>): RunOutputs {
 
 /** Why a run did not serve its menu. */
 export interface UnservedRun {
-  /** `stalled` by the runner's stall rule, `aborted` by one of its physical checks, or `ended` at its time limit. */
-  kind: "stalled" | "aborted" | "ended";
+  /** Only a final receipt, stall or abort establishes a simulated end time. */
+  kind: "stalled" | "aborted" | "ended" | "timeout" | "interrupted";
   /** Meal time of the last progress, for a stall, and at the end of the run [s]. */
   sinceS: number | null;
   atS: number | null;
-  /** The jobs under way at a stall. */
+  /** Last complete periodic sample before an interruption, in simulated seconds. */
+  lastSampleS?: number | null;
+  /** Active jobs at the stall or in the last sample. */
   jobs: { worker: string; job: string; phase: string }[];
   /** What the last refused steps met, as "solid against solid". */
   contacts: string[];
@@ -55,18 +57,34 @@ export interface UnservedRun {
 }
 
 /** The outcome of a run that did not serve, from all its receipts (the runner's JSON lines, in order). */
-export function unservedRun(receipts: readonly Record<string, unknown>[]): UnservedRun {
+export function unservedRun(receipts: readonly Record<string, unknown>[], exit?: number | null): UnservedRun {
   const last = <T>(key: string) => receipts.findLast((r) => r[key] !== undefined && r[key] !== null)?.[key] as T | undefined;
   const stall = last<{ t: number; sinceS: number; fallen: string[]; assignments: { worker: string; job: string; phase: string }[] }>("stall");
   const aborted = last<{ t: number; error: string }>("aborted");
   type Side = { agent?: string; link?: string; fixture?: string; node?: string };
-  const side = (s: Side) => [s.agent ?? s.fixture ?? "?", s.link ?? s.node].filter(Boolean).join(" ");
-  const contacts = (last<{ a: Side; b: Side }[]>("contacts") ?? []).map((c) => `${side(c.a)} against ${side(c.b)}`);
+  const side = (s: Side) => {
+    const body = s.agent ?? s.fixture ?? "?", link = s.link ?? s.node;
+    return link && link !== body ? `${body} ${link}` : body;
+  };
+  type Contact = { a: Side; b: Side };
+  const describe = (contacts: Contact[]) => [...new Set(contacts.map(c => `${side(c.a)} against ${side(c.b)}`))];
+  const final = receipts.findLast(r => r.history !== undefined);
+  if (!final && !stall && !aborted) {
+    // Don't splice a previous contact into a newer sample or treat a wall cutoff as a physical stall.
+    const sample = receipts.findLast(r => Number.isFinite(r.t));
+    const assigned = sample?.assign as { id: string; worker: string; phase: string }[] | undefined;
+    return {
+      kind: exit === 124 ? "timeout" : "interrupted", sinceS: null, atS: null,
+      lastSampleS: typeof sample?.t === "number" ? sample.t : null,
+      jobs: (assigned ?? []).map(({ worker, id, phase }) => ({ worker, job: id, phase })),
+      contacts: describe((sample?.contacts as Contact[] | undefined) ?? []), fallen: [], error: null,
+    };
+  }
   return {
     kind: stall ? "stalled" : aborted ? "aborted" : "ended",
-    sinceS: stall?.sinceS ?? null, atS: stall?.t ?? aborted?.t ?? last<number>("t") ?? null,
+    sinceS: stall?.sinceS ?? null, atS: stall?.t ?? aborted?.t ?? last<number>("elapsed") ?? last<number>("t") ?? null,
     jobs: (stall?.assignments ?? []).map(({ worker, job, phase }) => ({ worker, job, phase })),
-    contacts: [...new Set(contacts)], fallen: stall?.fallen ?? [], error: aborted?.error ?? null,
+    contacts: describe(last<Contact[]>("contacts") ?? []), fallen: stall?.fallen ?? [], error: aborted?.error ?? null,
   };
 }
 
@@ -74,8 +92,14 @@ export function unservedRun(receipts: readonly Record<string, unknown>[]): Unser
 export function unservedNote(u: UnservedRun): string {
   if (u.kind === "aborted") return `aborted at ${u.atS?.toFixed(0)} s: ${u.error}`;
   if (u.kind === "ended") return `ended at ${u.atS?.toFixed(0) ?? "?"} s unserved`;
-  const jobs = u.jobs.map((j) => `${j.worker} ${j.job}/${j.phase}`).join(", ") || "no job under way";
-  return `stalled since ${u.sinceS?.toFixed(0)} s: ${jobs}${u.contacts.length ? `; ${u.contacts.slice(0, 2).join("; ")}` : ""}` +
+  const jobs = u.jobs.map((j) => `${j.worker} ${j.job}/${j.phase}`).join(", ");
+  const contacts = u.contacts.length ? `; ${u.contacts.slice(0, 2).join("; ")}` : "";
+  if (u.kind === "timeout" || u.kind === "interrupted") {
+    const reason = u.kind === "timeout" ? "wall timeout" : "interrupted";
+    if (u.lastSampleS == null) return `${reason}, no sample`;
+    return `${reason}, last sample at ${u.lastSampleS.toFixed(0)} s${jobs ? `, ${jobs}` : ""}${contacts}`;
+  }
+  return `stalled since ${u.sinceS?.toFixed(0)} s: ${jobs || "no job under way"}${contacts}` +
     (u.fallen.length ? `; fallen: ${u.fallen.join(", ")}` : "");
 }
 

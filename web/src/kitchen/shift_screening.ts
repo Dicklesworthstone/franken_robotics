@@ -148,22 +148,25 @@ export function bandNeedsRange(b: Band, boundaries: readonly number[] = []): boo
   return boundaries.some((x) => b.p10 < x && x < b.p90) || b.relativeWidth > 0.2;
 }
 
-/**
- * Where a piecewise-linear curve through (x, y) points first crosses y = 0, by linear interpolation, or null if it
- * does not within the points (the labour multiple that flips the break-even's sign).
- */
-export function zeroCrossing(points: readonly { x: number; y: number }[]): number | null {
+/** Measured zeros and sign changes interpolated only between adjacent measured settings. */
+export function zeroCrossings(points: readonly { x: number; y: number }[]): number[] {
   // Keep failed pairs at their planned abscissae. Dropping one joins two
   // nonadjacent measurements across a region where service may be impossible.
   const ps = points.filter(p => Number.isFinite(p.x)).toSorted((a, b) => a.x - b.x);
+  const zeros: number[] = [];
   for (let i = 0; i < ps.length; i++) {
     const a = ps[i]!, b = ps[i + 1];
-    if (a.y === 0) return a.x;
-    if (b && Number.isFinite(a.y) && Number.isFinite(b.y) && b.y !== 0 && Math.sign(a.y) !== Math.sign(b.y)) {
-      return a.x + (0 - a.y) * (b.x - a.x) / (b.y - a.y);
+    if (a.y === 0) zeros.push(a.x);
+    else if (b && Number.isFinite(a.y) && Number.isFinite(b.y) && b.y !== 0 && Math.sign(a.y) !== Math.sign(b.y)) {
+      zeros.push(a.x + (0 - a.y) * (b.x - a.x) / (b.y - a.y));
     }
   }
-  return null;
+  return zeros;
+}
+
+/** First zero of the piecewise-linear curve, or null if the measured points do not bracket one. */
+export function zeroCrossing(points: readonly { x: number; y: number }[]): number | null {
+  return zeroCrossings(points)[0] ?? null;
 }
 
 export interface SignTest {

@@ -32,7 +32,7 @@ import { keyedUniform, resolveFactors, type FactorFile } from "../../web/src/kit
 import { checkInputs, shiftPaths, studyFactors, type ShiftJob, type ShiftSource } from "./shift_inputs";
 import {
   band, bandNeedsRange, crewSigns, insensitiveFactors, MIN_PANEL_PAIRS, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signSchedule,
-  zeroCrossing, type MorrisDesign, type MorrisEffects, type MorrisFactor,
+  zeroCrossings, type MorrisDesign, type MorrisEffects, type MorrisFactor,
 } from "../../web/src/kitchen/shift_screening";
 import { breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, worldSegmentObserved, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
 import { fallSignsNote } from "../../web/src/kitchen/shift_record";
@@ -57,6 +57,7 @@ const base = (menu: string, mode: string, seed: number) =>
   ["--menu", menu, "--mode", mode, "--complete", "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "900",
     "--stall-s", "900"];
 const pin = (id: string, v: number | "nominal") => ["--at", `${id}=${v}`];
+const labourMultipliers = [0.75, 1, 1.25, 1.5];
 
 interface Plan {
   kind: "morris" | "ensemble" | "curve" | "sign" | "world";
@@ -117,7 +118,7 @@ function pairedPlan(file: FactorFile, kind: "sign" | "ensemble" | "curve", menu:
   for (const id of top) if (!file.factors.some(f => f.id === id)) throw new Error(`--top ${id}: no such factor`);
   if (kind === "ensemble" && !top.length) throw new Error("--top names the factors the ensemble draws");
   if (kind === "curve") {
-    for (const m of [0.75, 1, 1.25, 1.5]) {
+    for (const m of labourMultipliers) {
       // The reported abscissa must be an actual, runnable labour pin, even for a partial factor file.
       resolveFactors(file, null, { labour: m });
       for (const crew of crews) {
@@ -256,7 +257,7 @@ if (positionals[0] === "morris" && values.out) {
       try { return [JSON.parse(l)]; } catch { return []; }
     });
     const final = receipts.findLast((r) => r.history !== undefined);
-    if (!final || !runOutputs(final).finished) unserved.push({ name: job.name, ...unservedRun(receipts) });
+    if (!final || !runOutputs(final).finished) unserved.push({ name: job.name, ...unservedRun(receipts, meta.exit) });
     if (!final) {
       outputs.set(job.name, null);
       notes.set(job.name, `exit ${meta.exit}, no final receipt, ${unservedNote(unserved.at(-1)!)}`);
@@ -265,6 +266,11 @@ if (positionals[0] === "morris" && values.out) {
     const s = summarizeShift(text), o = runOutputs(final);
     const seed = Number(job.args[job.args.indexOf("--seed") + 1]);
     if (s.factors && s.factors.seed !== seed) throw new Error(`${job.name}: recorded seed ${s.factors.seed} differs from planned seed ${seed}`);
+    if (plan.kind === "curve" && s.factors) {
+      const labour = s.factors.values.labour;
+      if (labour === undefined || !labourMultipliers.includes(labour) || !job.args.includes(`labour=${labour}`) ||
+          !job.name.startsWith(`curve-labour${labour}-`)) throw new Error(`${job.name}: recorded labour differs from the planned multiple`);
+    }
     if (s.physics !== "planar" || (s.menu && s.menu !== plan.menu) || (s.mode && s.mode !== job.args[job.args.indexOf("--mode") + 1])) {
       throw new Error(`${job.name}: recorded physics, crew or menu differs from the planar plan`);
     }
@@ -444,15 +450,21 @@ if (positionals[0] === "morris" && values.out) {
       }
     }
     if (plan.kind === "curve") {
-      const points = rows.map((r) => ({ x: Number(/labour([0-9.]+)/.exec(r.stem)![1]), y: r.breakEven }));
-      const flip = zeroCrossing(points);
+      // Keep holes even if the saved job list itself was split into batches.
+      const points = labourMultipliers.map(x => ({
+        x, y: rows.find(r => r.stem === `curve-labour${x}`)?.breakEven ?? Number.NaN,
+      }));
+      const crossings = zeroCrossings(points);
       const measured = points.filter(p => Number.isFinite(p.y)).length;
-      json.curve = { points, flip };
-      md.push(`Break-even over the labour multiple: ${points.map((p) => `${p.x}: ${Number.isFinite(p.y) ? p.y.toFixed(3) : "–"} %`).join(", ")}.`,
-        flip !== null ? `The break-even reaches zero at a labour multiple of ${flip.toFixed(3)}.` :
-          measured < 2 ? "Too few completed pairs to check for a sign change." :
-          measured < points.length ? "The curve is incomplete. No adjacent measured pair brackets zero." :
-          "The break-even does not change sign between the measured multiples.", "");
+      json.curve = { points, flip: crossings[0] ?? null, crossings, measured };
+      const samples = points.map(p => `${p.x}× ${Number.isFinite(p.y) ? p.y.toFixed(3) + "%" : "unmeasured"}`);
+      const zeros = crossings.map(x => x.toFixed(3)).join(", ");
+      md.push(`Break-even by labour setting (% of one cook's rate) — ${samples.join(", ")}.`);
+      if (measured < points.length) md.push(`The curve is incomplete (${measured} of ${points.length} pairs).`);
+      md.push(crossings.length ? `The piecewise-linear curve reaches zero at ${zeros} × nominal labour.` :
+        measured < 2 ? "Too few completed pairs to check for a sign change." :
+        measured < points.length ? "No adjacent measured pair brackets zero." :
+        "The break-even does not change sign between the measured multiples.", "");
     }
     if (sign) {
       json.signTest = sign;

@@ -2,11 +2,18 @@ import { expect, test } from "bun:test";
 import { keyedUniform, parseFactorFile } from "./shift_factors";
 import {
   band, bandNeedsRange, crewSigns, factorAt, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, quantile, screeningShares,
-  signSchedule, signTest, zeroCrossing, type MorrisFactor,
+  signSchedule, signTest, zeroCrossing, zeroCrossings, type MorrisFactor,
 } from "./shift_screening";
 import shipped from "./shift_factors.json";
 
 const draws = (seed: number) => (t: number, key: string) => keyedUniform(seed, `morris:${t}:${key}`);
+
+test("each measured zero appears once and interpolation stops at a failed shift", () => {
+  const points = [2, 0, -2, Number.NaN, 2, -2, 6].map((y, x) => ({ x, y })).reverse();
+  expect(zeroCrossings(points)).toEqual([1, 4.5, 5.25]);
+  expect(zeroCrossing(points)).toBe(1);
+  expect(zeroCrossings([{ x: 0, y: 1 }, { x: 1, y: Number.NaN }, { x: 2, y: -1 }])).toEqual([]);
+});
 
 test("sign clocks follow the factor file and stay balanced across seed zero, odd chunks and integer brackets", () => {
   const file = parseFactorFile(shipped);

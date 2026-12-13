@@ -130,3 +130,21 @@ test("a run that did not serve says what stopped it: the stalled job and the ref
   expect(unservedNote(unservedRun([{ t: 14400, history: [] }]))).toBe("ended at 14400 s unserved");
   expect(unservedRun([]).atS).toBeNull();
 });
+
+test("a wall timeout keeps the last observed task without inventing a stall or an end time", () => {
+  // Reduced from the 0.75 labour run on 8e6f1651. No final receipt was written.
+  const frame = { t: 1446.0333333326755,
+    assign: [{ id: "load-veg", worker: "chef-prep", phase: "collect", accepted: 0 }],
+    contacts: [{ a: { agent: "chef-prep", link: "index_01_R" },
+      b: { fixture: "fx_preptable_prep_3", node: "fx_preptable_prep_3" } }] };
+  const cut = unservedRun([frame], 124);
+  expect(cut).toMatchObject({ kind: "timeout", atS: null, sinceS: null, lastSampleS: frame.t,
+    jobs: [{ worker: "chef-prep", job: "load-veg", phase: "collect" }] });
+  expect(unservedNote(cut)).toContain("last sample at 1446 s");
+  expect(cut.contacts).toEqual(["chef-prep index_01_R against fx_preptable_prep_3"]);
+  const newer = unservedRun([frame, { t: 1500, assign: [] }], 1);
+  expect(newer).toMatchObject({ kind: "interrupted", lastSampleS: 1500, jobs: [], contacts: [] });
+  expect(unservedNote(unservedRun([], 124))).toContain("no sample");
+  expect(unservedRun([frame, { aborted: { t: 1450, error: "physical check" } }], 124).kind).toBe("aborted");
+  expect(unservedRun([frame, { history: [], elapsed: 1510 }], 0).atS).toBe(1510);
+});

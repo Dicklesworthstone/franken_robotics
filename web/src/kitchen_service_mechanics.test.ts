@@ -129,6 +129,24 @@ for (const clock of ["service", "camera"]) {
     expect(pour.wrench.peakForceResidualN).toBeLessThan(1e-9);
     expect(pour.wrench.peakMomentResidualNm).toBeLessThan(1e-9);
   }, 600_000);
+
+  test(`the P05 cook carries the beans past the pasta pan on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "beans", "--seconds", "1200",
+      "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
+    expect(run.status, run.stderr).toBe(0);
+    const { jobs, beanTrayTrip: trip } = run.final;
+    expect(jobs.slice(-2)).toEqual(["return-veg-tray", "beans"]);
+    expect(trip).toMatchObject({
+      worker: "chef-prep", prop: "beans", station: "soup", neighborContacts: 0, handClear: true,
+    });
+    expect(trip.pickupGapM).toBeLessThan(.001);
+    expect(trip.travelM).toBeGreaterThan(6);
+    expect(trip.heldTicks).toBeGreaterThan(30);
+    expect(trip.opposedTicks).toBe(trip.heldTicks);
+    expect(trip.support.normalZ).toBeGreaterThan(.88);
+    expect(Math.abs(trip.support.gapM)).toBeLessThanOrEqual(.002);
+  }, 600_000);
 }
 
 for (const clock of ["service", "camera"]) {

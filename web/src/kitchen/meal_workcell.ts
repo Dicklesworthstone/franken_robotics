@@ -2260,7 +2260,10 @@ export class MealWorkcell {
         ? (hand === 1 ? .19 : -.19)
         : delivery
         ? (hand === 1 ? 0.14 : -0.14)
-        : cook && ovenCargo === "broccoli-stock"
+        // The P05 carries the beans below the pasta pan's rolled rim. Align
+        // the loaded hand with its seat before the last stride past the pan.
+        : cook && (ovenCargo === "broccoli-stock" ||
+          cook.preset === "p05" && assignment.id === "beans" && assignment.phase === "deliver")
         ? -CHEST_CARRY_RIGHT_M * this.crew.rig(cook.preset).profile.scale
         // Keep the right shoulder behind the knob so the forearm stays beside the paddle.
         : washedPanPickup

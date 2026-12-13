@@ -701,13 +701,23 @@ test.each([30, 32])("Optimus lifts the empty wrist off its own forearm during th
     return solidGap(wrist.solid, links[wrist.link]!, forearm.solid, links[forearm.link]!).gap;
   };
   expect(gap()).toBeCloseTo(0, 7);
+  const worker = cell["workers"](packet).find(w => w.id === id)!;
+  let clearButLow = false;
   for (let tick = 0; tick < 2 * hz; tick++) {
+    if (hand.y + .055 / 2 < target.y) {
+      if (!contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .055 / 2).length) clearButLow = true;
+      cell["releasingHandle"](worker);
+      expect(cell["releasing"].get(id)?.exit).toBeUndefined();
+    }
     cell["accept"](packet, packet);
     expect(gap()).toBeGreaterThanOrEqual(-1e-8);
     expect(contacts.world.gapsBetween({agent: id}, {agent: "produce"}, 0)).toHaveLength(0);
     expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
   }
   expect(hand.distanceTo(target)).toBeLessThan(.03);
+  expect(clearButLow).toBe(true);
+  cell["releasingHandle"](worker);
+  expect(cell["releasing"].get(id)?.exit).toBeDefined();
 
   // A fresh withdrawal in free space must still follow the unrestricted
   // position solve. Holding the attitude here changed the arm posture at

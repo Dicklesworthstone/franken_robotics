@@ -1711,6 +1711,12 @@ export class MealWorkcell {
       this.contacts.world.committedPose(release.object) &&
       !this.contacts.world.gapsBetween({agent: worker.id}, {agent: release.object}, openWidth).length);
     if ((!opened && (!unheldClear || release.unopposedPad)) || release.clearFinger) return true;
+    // The pads can clear the bar while the wrist is still below the raised
+    // rim. Finish the lift before the knees bend on the first backward step.
+    // The retreat servo can make up the last half jaw of vertical travel.
+    if (worker.archetype === "optimus" && release.job === "produce" && release.station === "sink" &&
+        !release.unheld && this.at.y + openWidth / 2 < release.target.y &&
+        this.options.controller.robots.find(r => r.id === worker.id)?.joints.world_root) return true;
     // A shoulder or an external obstacle can stop an empty arm well before its pads reach the pickup.
     // Back out at the accepted joint angles when every solid of the unheld robot
     // is already clear of the registered vessel. The station stays reserved.

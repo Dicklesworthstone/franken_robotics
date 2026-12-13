@@ -32,6 +32,34 @@ test("a world run's log becomes its summary: outcome, digest, falls, failures, c
   expect(md).toContain("3 of 300 world-robot ticks (1.00%)");
 });
 
+test("the shift counts each transfer once even when its receipt also reports the last step or components", () => {
+  const transfer = {
+    ...final, carriedSoupSpilledKg: 0,
+    vegetableTransfer: { spilledKg: .01, spilledTotalKg: .12 },
+    pastaTransfer: { spilledTotalKg: .02, spilledHeatJ: 50 },
+    pastaDrain: { spilledKg: .09, waterSpilledKg: .04, pastaSpilledKg: .03, oilSpilledKg: .02 },
+    soupTransfer: { spilledKg: .07, tippedSpilledKg: .05 },
+  };
+  expect(summarizeShift(log(transfer)).spilledKg).toBeCloseTo(.30, 12);
+  expect(summarizeShift(log({...transfer, vegetableTransfer: {spilledKg: .12}})).spilledKg).toBeCloseTo(.30, 12);
+});
+
+test("soup additions count only spilled ingredient mass alongside separate serving and finishing losses", () => {
+  const transfer = {
+    ...final, carriedSoupSpilledKg: .01, pastaTransfer: null, soupTransfer: null,
+    soupAdditions: {
+      firstWater: {spilled: {waterKg: .03}, received: {waterKg: 1}},
+      broth: {spilled: {waterKg: .04, pasteKg: .05, seasoningKg: .06}, airborne: {waterKg: .5}},
+      beans: {spilled: {beansKg: .07}, remainingDose: {beansKg: .22}},
+    },
+    pastaFill: {spilledKg: .02}, broccoliFinish: {juiceSpilledKg: .08, margarineSpilledKg: .09},
+    servingSoup: {spilledKg: .10, landedKg: 2},
+  };
+  const s = summarizeShift(log(transfer));
+  expect(s.spilledKg).toBeCloseTo(.55, 12);
+  expect(shiftReportMarkdown("spill", s)).toContain("spilled 0.5500 kg");
+});
+
 test("a stall, an abort, a served menu and a run cut off mid-line are each told apart", () => {
   const stall = { tick: 50000, t: 2400, sinceS: 1500, fallen: ["optimus-01"],
     assignments: [{ worker: "optimus-01", job: "produce", phase: "deliver", progress: 0, fallen: true }] };

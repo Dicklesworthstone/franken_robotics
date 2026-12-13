@@ -56,13 +56,26 @@ type WorldReadback = Partial<Pick<ShiftSummary, "menu" | "mode" | "ticks" | "rea
   "factors" | "torques" | "torqueModels" | "floor">>;
 
 function sumSpilled(final: Line): number {
-  let kg = 0;
-  const visit = (x: unknown, key: string) => {
-    if (typeof x === "number" && /spilled/i.test(key) && !/heat/i.test(key) && /kg$/i.test(key)) kg += x;
-    else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) visit(v, k);
-  };
-  for (const key of ["carriedSoupSpilledKg", "vegetableTransfer", "pastaTransfer", "pastaFill", "pastaDrain",
-    "soupTransfer", "soupAdditions", "broccoliFinish", "servingSoup"]) visit(final[key], key);
+  const fields = (value: unknown): Line => value && typeof value === "object" ? value as Line : {};
+  let kg = typeof final.carriedSoupSpilledKg === "number" ? final.carriedSoupSpilledKg : 0;
+  for (const key of ["vegetableTransfer", "pastaTransfer", "pastaFill", "pastaDrain",
+    "soupTransfer", "broccoliFinish", "servingSoup"]) {
+    const stage = fields(final[key]);
+    // Vegetable spill also reports its last increment. Drain and kettle totals
+    // already include the individual ingredients and the tipped portion.
+    if (typeof stage.spilledTotalKg === "number") kg += stage.spilledTotalKg;
+    else if (typeof stage.spilledKg === "number") kg += stage.spilledKg;
+    else for (const [name, value] of Object.entries(stage)) {
+      if (name.endsWith("SpilledKg") && typeof value === "number") kg += value;
+    }
+  }
+  for (const dose of Object.values(fields(final.soupAdditions))) {
+    const spilled = fields(fields(dose).spilled);
+    for (const key of ["waterKg", "pasteKg", "seasoningKg", "beansKg"]) {
+      const value = spilled[key];
+      if (typeof value === "number") kg += value;
+    }
+  }
   return kg;
 }
 

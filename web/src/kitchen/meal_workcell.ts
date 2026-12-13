@@ -2827,6 +2827,7 @@ export class MealWorkcell {
     if (target && yaw !== undefined) {
       this.claimedTarget.set(worker.id, target);
       const washedTray = worker.archetype === "optimus" && assignment?.id === "board";
+      const aroundPaddle = washedPanPickup && cook?.preset === "p50" && this.produceExit?.retreat && ctrl.worldPhysics;
       const priorExit = washedTray && this.produceExit?.worker === worker.id && this.produceExit.retreat ? this.produceExit : undefined;
       if (assignment && worker.role === "humanoid" && this.sinkPickup(assignment) &&
           !takesRaisedCaddyBail(worker.archetype, assignment) &&
@@ -2884,7 +2885,8 @@ export class MealWorkcell {
           .addScaledVector(ahead, .38).addScaledVector(left, .17)
           : target.clone().addScaledVector(ahead, -.070);
         this.intermediate.set(worker.id, aim);
-      } else if (cook && assignment?.phase === "collect" && isCookPinchTray(b.cargo(assignment.id)) && stage.step < 3) {
+      } else if (cook && assignment?.phase === "collect" && isCookPinchTray(b.cargo(assignment.id)) &&
+          stage.step < (aroundPaddle ? 4 : 3)) {
         // Enter the free side of the fitted knob past its weld. A vertical
         // descent drives a finger into the steel before the thumb can seat.
         const id = b.cargo(assignment.id)!;
@@ -2892,8 +2894,10 @@ export class MealWorkcell {
         // The P95 thumb needs a level approach. When Optimus seated the tray
         // at the jets, keep the P50 rising stroke but pass the ring finger
         // about 10 mm farther from the paddle at the last 32 mm waypoint.
-        const aroundPaddle = cook.preset === "p50" && this.produceExit?.retreat && ctrl.worldPhysics;
-        const out = id === "beans" ? beanHandleOut.clone() : washedPanPickup
+        // Once past the paddle, straighten the P50 approach between the
+        // welded shaft under the thumb and the knob above the index.
+        const out = stage.step === 3 ? new Vector3(-1, 0.07, 0.1)
+          : id === "beans" ? beanHandleOut.clone() : washedPanPickup
           ? cook.preset === "p95" ? new Vector3(-1, 0, -.08) : new Vector3(-1, -Math.tan(Math.PI / 12), aroundPaddle ? -.34 : 0)
           : new Vector3(-.22,.28,.94);
         out.normalize().applyQuaternion(tray.getWorldQuaternion(new Quaternion()));
@@ -2903,7 +2907,7 @@ export class MealWorkcell {
         } else {
           // The cold shelf end panel leaves 65 mm of lateral approach for the open glove.
           const approachM = assignment.station === "cooler" ? .065 : .13;
-          aim = target.clone().addScaledVector(out,stage.step === 1 ? approachM : .032);
+          aim = target.clone().addScaledVector(out, stage.step === 1 ? approachM : stage.step === 2 ? .032 : 0.012);
         }
         this.intermediate.set(worker.id,aim);
       } else if (assignment?.id === "board-setup" && cook?.preset === "p05" && stage.step === 1) {

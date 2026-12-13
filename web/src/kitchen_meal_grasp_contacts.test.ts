@@ -159,6 +159,65 @@ test("turning the P95 wrist on the pantry withdrawal retains both pads on the be
   }
 });
 
+test.each([30, 32])("the P50 cook clears the washed tray weld and lifts with both pads at %i Hz", async hz => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const fixtures = await asset("world/fixture_twins.json").json();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  batch.scaleLabour(1.0442641247285405);
+  cell.start(batch.mode, batch.menu, batch);
+  for (const peer of [...controller.robots]) if (peer.id !== "g1-01") controller.removeRobot(peer.id);
+  controller.useWorldPhysics(new WorldFleet(bindings, worldRobotModels(), fixtures));
+
+  // World 124 after Optimus withdrew. Replay the planted cook and the settled
+  // tray. A second cook blocking elsewhere in the room can exhaust the contact
+  // refits, so even a short thumb clip on this reach matters.
+  const worker = "chef-prep", crew = new KitchenStaffCrew(cell["rigs"]);
+  const at = {x: 2.0715873087561807, y: 18.39695159932319, yaw: Math.PI / 2};
+  crew.dispatch({staff_id: worker, preset: "p50", seq: 1, at, goal: at, activity: "walk"});
+  cell["crew"] = crew;
+  cell["people"] = crew.frames();
+  for (const job of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(job);
+  batch.lots.produce.at = "sink";
+  batch.assignments.set(worker, {id: "board", worker, phase: "collect", station: "sink", progress: 0});
+  const pose = new Matrix4().fromArray([
+    -.005936600641245741, -.002843209743344982, -.9999783362309315, 0,
+    .0006331940369423417, .9999957467668745, -.0028470183477849464, 0,
+    .999982177760253, -.0006500819305220035, -.0059347750880439885, 0,
+    2.088183887719836, .9265788111255704, -18.926598339042965, 1,
+  ]);
+  localProps["deposited"].set("produce", {at: "sink", pose: kitchenLocalPoseFromThreeMatrix(pose)});
+  localProps.update(batch);
+  cell["produceExit"] = {worker: "optimus-01", attitude: new Quaternion(), retreat: new Vector3(-.06, .16, -.02)};
+  const tray = localProps.cargo.get("produce")!, origin = tray.getWorldPosition(new Vector3()), point = new Vector3();
+  let packet = controller.snapshot(), held = 0, travel = 0;
+  try {
+    for (let tick = 0; tick < 15 * hz; tick++) {
+      cell.beforeStep(1 / hz, packet);
+      packet = controller.step(1 / hz, idleCamera);
+      cell.afterStep(packet);
+      const motion = contacts.last!.agents.get(worker)!;
+      if (!tick) expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+      if (!motion.carried.produce) {
+        expect(motion.fraction).toBe(1);
+        continue;
+      }
+      expect(batch.lots.produce.holder).toBe(worker);
+      expect(contacts.grasp.opposedPinch(worker, "produce", cadFleet)).toBe(true);
+      held++;
+      travel = origin.distanceTo(tray.getWorldPosition(point));
+      if (travel > .25) break;
+    }
+    expect(held).toBeGreaterThan(0);
+    expect(travel).toBeGreaterThan(.25);
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 65_000);
+
 test("the P95 sink approach seats both pads and blocks thumb overtravel on the rising stroke", async () => {
   const worker = "chef-prep", id = "produce", fleet = new KitchenCadFleet();
   const manifest = parseStaffManifest(await asset("staff/staff_rig_manifest.json").json());

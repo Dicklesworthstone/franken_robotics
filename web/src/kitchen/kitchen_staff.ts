@@ -1079,6 +1079,7 @@ interface SmoothState {
   shiftY: number;
   neckYaw: number;
   neckPitch: number;
+  elbowSwivelL: number;
   elbowSwivelR: number;
   /** Toe bend relative to the foot [rad] (positive lifts the toe), and its value at the last lift-off. */
   toe: {L: number; R: number};
@@ -1351,6 +1352,21 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const tuckL = d.free_hand === 'tuck' && t.left === null && Boolean(t.gesture || t.carry?.hand === 'right') && sm.tuck !== null;
   const freeL = tuckL ? sm.tuck! : freeHand(-1, (still ? 0 : 0.04 * p.scale) + swing);
   const freeR = freeHand(1, 0.04 * p.scale - swing);
+  // Reach down onto a staggered pair of level grips. Bring the far
+  // shoulder forward and bend the wrist over the lip so the forearm
+  // clears the steel without lifting the elbow past its range.
+  let rimYaw: number | undefined;
+  let wantSwivelL = 0;
+  if (rig.preset === 'p05' && t.gesture === 'touch' && t.left && t.right && !d.left_pinch &&
+      d.torso_yaw_rad === undefined && d.right_elbow_swivel_rad === undefined) {
+    const l = worldToCookLocal(root, t.left), r = worldToCookLocal(root, t.right);
+    if (l[1] > p.upperArm + p.forearm - p.hand / 4 && l[1] - r[1] > p.hand / 2 &&
+        r[0] - l[0] > p.hand && Math.abs(l[2] - r[2]) < p.hand / 4) {
+      rimYaw = Math.min(Math.PI / 6, Math.atan2(l[1] - r[1], r[0] - l[0]));
+      wantSwivelL = l[1] < p.upperArm + p.forearm + p.hand / 2 ? 2.45 : 1.8;
+      t.wrist.L = Math.PI / 5;
+    }
+  }
   // Correction 9: the arm solve places the controlled socket. Its rest offset from the elbow joint (forearm head),
   // through the wrist bent `wrist` about the rest axis normal to the forearm, is the arm's second link.
   for (const side of ['L', 'R'] as const) {
@@ -1431,6 +1447,16 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   };
   const wantL = handOver('L', t.left, freeL, tuckL);
   const wantR = handOver('R', t.right, freeR);
+  if (!snap && !d.load && sm.elbowSwivelL < wantSwivelL && sm.handL && sm.handR) {
+    // Keep the loaded rim level while rotating the elbow up and in
+    // before drawing it back past the filler post.
+    if (sm.elbowSwivelL < 2.15) {
+      wantL[1] = Math.max(wantL[1], sm.handL[1]);
+      wantR[1] = Math.max(wantR[1], sm.handR[1]);
+    }
+    wantL[2] = Math.max(wantL[2], sm.handL[2]);
+    wantR[2] = Math.max(wantR[2], sm.handR[2]);
+  }
   const moveHand = (from: Vec3 | null, want: Vec3, work: Vec3 | null): Vec3 => {
     if (snap || !from) return want;
     // Brake for the destination. The smooth handover's moving waypoint has
@@ -1489,7 +1515,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   if (explicit.length) meanRight /= explicit.length;
   const comfort = 0.78 * (p.upperArm + p.forearm);
   let tfDeg = clamp(Math.atan2(Math.max(maxForward - comfort, 0), 0.45 * p.H) * DEG, rom.torso_flex[0], rom.torso_flex[1]);
-  const tyDeg = clamp((d.torso_yaw_rad ?? Math.atan2(meanRight, 0.65) * 0.25) * DEG, rom.torso_yaw[0], rom.torso_yaw[1]);
+  const tyDeg = clamp((d.torso_yaw_rad ?? rimYaw ?? Math.atan2(meanRight, 0.65) * 0.25) * DEG, rom.torso_yaw[0], rom.torso_yaw[1]);
   const spineLen = p.shoulder - p.hip;
   // Correction 8: the smallest further hinge that brings every task target within the arm's reach, with the
   // shoulders placed by the skeleton's own spine chain.
@@ -1722,7 +1748,8 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   const arms: Record<'L' | 'R', ArmSolution | null> = {L: null, R: null};
   let gazeYaw = sm.neckYaw;
   let gazePitch = sm.neckPitch;
-  const wantSwivelR = clamp(d.right_elbow_swivel_rad ?? 0, 0, MAX_RIGHT_ELBOW_SWIVEL_RAD);
+  const wantSwivelR = clamp(d.right_elbow_swivel_rad ?? (rimYaw === undefined ? 0 : Math.PI / 3), 0, MAX_RIGHT_ELBOW_SWIVEL_RAD);
+  const elbowSwivelL = snap ? wantSwivelL : approach(sm.elbowSwivelL, wantSwivelL, ELBOW_SWIVEL_RATE_RAD_S * dt);
   const elbowSwivelR = snap ? wantSwivelR : approach(sm.elbowSwivelR, wantSwivelR, ELBOW_SWIVEL_RATE_RAD_S * dt);
   for (let i = 0; i < n; i++) {
     const b = bones[i]!;
@@ -1781,14 +1808,15 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       const reachTo = dTarget > dSoft ? add(shoulderLocal, scale(toTarget, (dSoft + soft * (1 - Math.exp(-(dTarget - dSoft) / soft))) / dTarget)) : target;
       let pole = sub(sol.elbow, shoulderLocal);
       const dReach = norm(sub(reachTo, shoulderLocal));
-      if (side === 'R' && elbowSwivelR > 1e-6 && dReach > 1e-6) {
+      const swivel = side === 'R' ? elbowSwivelR : -elbowSwivelL;
+      if (Math.abs(swivel) > 1e-6 && dReach > 1e-6) {
         const u = scale(sub(reachTo, shoulderLocal), 1 / dReach);
         const perp = sub(pole, scale(u, dot(pole, u)));
         if (norm(perp) > 1e-6) {
           const e1 = unit(perp);
           const e2 = unit(cross(e1, u));
-          // Rotate the elbow swivel outward (+X right in cook frame) and upward about the shoulder->hand axis.
-          pole = add(scale(e1, Math.cos(elbowSwivelR)), scale(e2, Math.sin(elbowSwivelR)));
+          // Mirror the swivel about each shoulder-to-hand axis to raise both elbows outwards.
+          pole = add(scale(e1, Math.cos(swivel)), scale(e2, Math.sin(swivel)));
         }
       }
       const elbowLocal = solveLeg(shoulderLocal, reachTo, l1, l2, pole);
@@ -1833,6 +1861,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   }
   sm.neckYaw = gazeYaw;
   sm.neckPitch = gazePitch;
+  sm.elbowSwivelL = elbowSwivelL;
   sm.elbowSwivelR = elbowSwivelR;
   sm.init = true;
 
@@ -2265,7 +2294,7 @@ export class KitchenStaffCrew {
       root,
       time: 0,
       gait: newGait(root, rig.profile),
-      smooth: {init: false, handL: null, handR: null, tf: 0, ty: 0, shiftY: 0, neckYaw: 0, neckPitch: 0, elbowSwivelR: 0, toe: {L: 0, R: 0}, toeLift: {L: 0, R: 0}, wasSwinging: {L: false, R: false}, footPitch: {L: 0, R: 0}, liftPitch: {L: 0, R: 0}, pelvisZ: null, handTask: {L: false, R: false}, handFrom: {L: null, R: null}, handT: {L: HAND_TRANSITION_S, R: HAND_TRANSITION_S}, handSocket: {L: 'grip_L', R: 'grip_R'}, handMode: 'free', prevSockets: null, wrist: {L: 0, R: 0}, tuck: null, handTucked: {L: false, R: false}, tuckMove: {L: 0, R: 0}},
+      smooth: {init: false, handL: null, handR: null, tf: 0, ty: 0, shiftY: 0, neckYaw: 0, neckPitch: 0, elbowSwivelL: 0, elbowSwivelR: 0, toe: {L: 0, R: 0}, toeLift: {L: 0, R: 0}, wasSwinging: {L: false, R: false}, footPitch: {L: 0, R: 0}, liftPitch: {L: 0, R: 0}, pelvisZ: null, handTask: {L: false, R: false}, handFrom: {L: null, R: null}, handT: {L: HAND_TRANSITION_S, R: HAND_TRANSITION_S}, handSocket: {L: 'grip_L', R: 'grip_R'}, handMode: 'free', prevSockets: null, wrist: {L: 0, R: 0}, tuck: null, handTucked: {L: false, R: false}, tuckMove: {L: 0, R: 0}},
       prevLocal: null,
       prevAnkles: null,
     };

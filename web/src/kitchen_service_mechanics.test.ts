@@ -291,6 +291,29 @@ for (const clock of ["service", "camera"]) {
     expect(soup.remainingKg).toBeLessThan(0.060);
     expect(soup.heelBottomClearanceM).toBeLessThan(0.012);
   }, 600_000);
+
+  test(`the P05 cook carries the full soup pan by both flanges and seats it on the pass on the ${clock} clock`, () => {
+    const run = runner("--mode", "one-cook", "--opening", "storage", "--menu", "minestrone",
+      "--prep-preset", "p05", "--clock", clock, "--job", "soup-pass", "--seconds", "6200",
+      "--stall-s", "120", "--interval", "90", "--check-torso-clearance");
+    expect(run.status, run.stderr).toBe(0);
+    const { jobs, hotPanTrips, soupTransfer, maxSoupGripErrorM, minSoupFreeboardKg, carriedSoupSpilledKg } = run.final;
+    expect(jobs.slice(-2)).toEqual(["probe", "soup-pass"]);
+    expect(soupTransfer).toMatchObject({ complete: true, spilledKg: 0, kettleOnRing: true });
+    expect(soupTransfer.depositedKg).toBeGreaterThan(5);
+    const [trip] = hotPanTrips;
+    expect(trip).toMatchObject({ pan: "soup-pan", carrier: "chef-prep" });
+    expect(trip.loadedKg).toBeCloseTo(soupTransfer.depositedKg, 8);
+    expect(trip.heldTicks).toBeGreaterThan(30);
+    expect(trip.travelM).toBeGreaterThan(8);
+    expect(maxSoupGripErrorM).toBeLessThanOrEqual(0.015);
+    expect(trip.maxTiltRad).toBeLessThan(8 * Math.PI / 180);
+    expect(minSoupFreeboardKg).toBeGreaterThanOrEqual(0);
+    expect(carriedSoupSpilledKg).toBe(0);
+    expectPrepTorsoClearance(run, "soup-pan");
+    expect(trip.support.normalZ).toBeGreaterThan(0.88);
+    expect(Math.abs(trip.support.gapM)).toBeLessThanOrEqual(0.002);
+  }, 600_000);
 }
 
 for (const clock of ["service", "camera"]) {

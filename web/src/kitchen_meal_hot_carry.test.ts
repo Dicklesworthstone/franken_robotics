@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import { Box3, Group, Matrix4, Mesh, Quaternion, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { KitchenStaffCrew, parseStaffManifest, type Vec3 } from "./kitchen/kitchen_staff";
 import { HotPanCarry } from "./kitchen/meal_hot_carry";
 import { GraspContacts } from "./kitchen/meal_grasp_contacts";
 import { visibleSolids } from "./kitchen/meal_contacts";
+import { MealProps } from "./kitchen/meal_props";
+import { mealStations } from "./kitchen/meal_service";
 import { kitchenLocalPoseFromThreeMatrix, solidGap, SpatialContactWorld, vesselAgentDef } from "./kitchen/spatial_contacts";
 import { ServingPan } from "./kitchen/serving_pan";
 
@@ -61,6 +64,87 @@ test("the soup hotel stays on its support when a hand misses or tries to stretch
   });
   expect(stretched.to).toEqual(stretched.from);
 });
+
+for (const hz of [30, 32] as const) {
+  test(`the P05 cook clears the griddle pan and filler post during pickup and withdrawal at ${hz} Hz`, async () => {
+    const dt = 1 / hz;
+    const data = (path: string) => Bun.file(new URL("../static/kitchen/" + path, import.meta.url));
+    const scene = await data("assets/commissary_catering_3200.scene3d.v1.json").json();
+    const props = await MealProps.load(mealStations(scene.fixtures), async name =>
+      (await new GLTFLoader().parseAsync(await data("meal/" + name + ".glb").arrayBuffer(), "")).scene);
+    const rig = parseStaffManifest(await data("staff/staff_rig_manifest.json").json());
+    const crew = new KitchenStaffCrew(rig), id = "chef-prep";
+    // The last step in the cold shift stops 24.6 mm short of the dock.
+    const at = { x: 14.09639, y: 7.18006, yaw: 0 };
+    const pan = props.cargo.get("soup-pan")!;
+    const valve = props.soupAdditions.physical().find(p => p.id === "soup-addition-water-valve");
+    if (!valve) throw new Error("Missing range valve");
+    valve.mesh.updateWorldMatrix(true, true);
+    pan.updateWorldMatrix(true, true);
+    const filler = visibleSolids(valve.mesh), fixed = kitchenLocalPoseFromThreeMatrix(valve.mesh.matrixWorld);
+    const steel = visibleSolids(pan), pose = kitchenLocalPoseFromThreeMatrix(pan.matrixWorld);
+    expect(filler.length).toBeGreaterThan(0);
+    expect(steel.length).toBeGreaterThan(0);
+    const carry = props.hotPan, { left, right } = carry.grips();
+    const start = { grip_L: kitchen(left), pinch_grip_R: kitchen(right) };
+    const reach = (seq: number, lift: number, back = 0) => {
+      const target = (p: Vector3) => ({ x: p.x - back, y: -p.z, z: p.y + lift });
+      crew.dispatch({ staff_id: id, preset: "p05", seq, goal: at, activity: "prep", gesture: "touch",
+        carry_hand: "both", left_work_point: target(left), work_point: target(right) });
+    };
+    const hover = right.y + 0.14;
+    crew.dispatch({ staff_id: id, preset: "p05", seq: 1, goal: at, activity: "prep", gesture: "touch",
+      carry_hand: "both", left_work_point: { x: 14.321, y: -left.z, z: hover },
+      work_point: { x: 14.321, y: at.y, z: hover } });
+    for (let i = 0; i < hz; i++) crew.step(dt);
+    reach(2, 0.14);
+    const near = (v: Vec3, p: Vector3) => Math.hypot(v[0] - p.x, v[1] + p.z, v[2] - hover) < 0.065;
+    // Match the workcell's transition as soon as both hands reach the hover tolerance.
+    let hovering = false;
+    for (let i = 0; i < hz && !hovering; i++) {
+      const frame = crew.step(dt)[0]!;
+      expect(frame.audit.rom_violations).toEqual([]);
+      hovering = near(frame.sockets.grip_L, left) && near(frame.sockets.pinch_grip_R, right);
+    }
+    expect(hovering).toBe(true);
+    const before = crew.frames()[0]!;
+    expect(carry.atGrip(before)).toBe(false);
+    reach(3, 0);
+    // A refused step must leave the wrist and both elbow bearings unchanged.
+    crew.propose(dt);
+    crew.commitFraction(id, 0);
+    const after = crew.frames()[0]!;
+    expect(after.volumes).toEqual(before.volumes);
+    expect(after.sockets).toEqual(before.sockets);
+    // Stop at the workcell's grip and withdrawal thresholds. Measure the
+    // moving steel from both actual sockets, including the first lift.
+    for (const [seq, lift, back] of [[3, 0, 0], [4, 0.072, 0], [5, 0.072, 0.16], [6, 0.137, 0.16]] as const) {
+      if (seq > 3) reach(seq, lift, back);
+      let reached = false;
+      for (let i = 0; i < hz && !reached; i++) {
+        const frame = crew.step(dt)[0]!;
+        expect(frame.audit.rom_violations).toEqual([]);
+        expect(frame.audit.com_inside_support).toBe(true);
+        const { grip_L: l, pinch_grip_R: r } = frame.sockets;
+        const current = seq === 3 ? pose : carry.motion({ sockets_from: start, sockets_to: frame.sockets }).to;
+        if (seq > 3) {
+          expect(Math.hypot(l[0] - r[0], l[1] - r[1], l[2] - r[2])).toBeCloseTo(left.distanceTo(right), 5);
+          expect(l[2]).toBeCloseTo(r[2], 5);
+        }
+        for (const link of ["forearm_L", "forearm_R", "upper_arm_L", "upper_arm_R"]) {
+          const arm = frame.volumes.find(v => v.capsule_id === link)!;
+          const capsule = { kind: "capsule" as const, a: arm.p0, b: arm.p1, r: arm.radius_m };
+          const gap = Math.min(...steel.map(s => solidGap(capsule, null, s, current).gap),
+            ...filler.map(s => solidGap(capsule, null, s, fixed).gap));
+          expect(gap, `${link} at stage ${seq} step ${i}`).toBeGreaterThan(0.0005);
+        }
+        reached = seq === 3 ? carry.atGrip(frame)
+          : Math.hypot(r[0] - right.x + back, r[1] + right.z, r[2] - right.y - lift) < 0.025;
+      }
+      expect(reached, "reach stage " + seq).toBe(true);
+    }
+  });
+}
 
 test("the catalog hotel retains its measured upright capacity and the low corner drains by gravity", () => {
   const {pan}=fixture(), liquid=new ServingPan(pan), axis=new Vector3(1,0,-1).normalize();

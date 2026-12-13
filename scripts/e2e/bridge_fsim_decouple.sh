@@ -80,16 +80,184 @@ for pkg in frob-verbs frob-cli; do
 done
 
 e2e_step "stage4_sim_run_790" "sim.run in a default build answers one FROB-REF-790 envelope with exit 5"
+_py_verify_libtest="${E2E_WORK_DIR}/verify_libtest_exact.py"
+cat >"${_py_verify_libtest}" <<'PY'
+import json, re, sys
+from pathlib import Path
+
+label, target_desc, features_desc, expected_test, list_path, run_path, exit_code = sys.argv[1:8]
+rc = int(exit_code)
+list_text = Path(list_path).read_text(encoding="utf-8", errors="replace")
+run_text = Path(run_path).read_text(encoding="utf-8", errors="replace")
+
+registered = [
+    ln[:-6].strip()
+    for ln in list_text.splitlines()
+    if ln.strip().endswith(": test")
+]
+m_run = re.search(r"running (\d+) tests?", run_text)
+m_res = re.search(
+    r"test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out",
+    run_text,
+)
+exact_ok_line = f"test {expected_test} ... ok"
+summary = {
+    "label": label,
+    "target": target_desc,
+    "features": features_desc,
+    "expected_test": expected_test,
+    "cargo_exit": rc,
+    "registered_matches": registered,
+    "running_count": int(m_run.group(1)) if m_run else None,
+    "result_status": m_res.group(1) if m_res else None,
+    "passed": int(m_res.group(2)) if m_res else None,
+    "failed": int(m_res.group(3)) if m_res else None,
+    "ignored": int(m_res.group(4)) if m_res else None,
+    "exact_ok_present": exact_ok_line in run_text,
+}
+print(json.dumps(summary, sort_keys=True))
+
+errors = []
+if rc != 0:
+    errors.append(f"cargo test exited {rc}, expected 0")
+if registered != [expected_test]:
+    errors.append(f"--list selected {registered!r}, expected [{expected_test!r}]")
+if summary["running_count"] != 1:
+    errors.append(f"running count was {summary['running_count']!r}, expected 1")
+if summary["result_status"] != "ok" or summary["passed"] != 1 or summary["failed"] != 0 or summary["ignored"] != 0:
+    errors.append(
+        f"test summary was status={summary['result_status']!r} passed={summary['passed']!r} "
+        f"failed={summary['failed']!r} ignored={summary['ignored']!r}, expected ok/1/0/0"
+    )
+if not summary["exact_ok_present"]:
+    errors.append(f"missing exact pass line: {exact_ok_line!r}")
+
+if errors:
+    sys.stderr.write(f"verify_libtest_exact({label}) FAILED: " + "; ".join(errors) + "\n")
+    sys.exit(1)
+PY
+
+_py_verify_790_cli="${E2E_WORK_DIR}/verify_790_cli.py"
+cat >"${_py_verify_790_cli}" <<'PY'
+import json, sys
+from pathlib import Path
+
+bin_path, stdout_path, stderr_path, exit_code = sys.argv[1:5]
+rc = int(exit_code)
+raw_out = Path(stdout_path).read_text(encoding="utf-8", errors="replace").strip()
+raw_err = Path(stderr_path).read_text(encoding="utf-8", errors="replace")
+decoder = json.JSONDecoder()
+docs = []
+idx = 0
+while idx < len(raw_out):
+    obj, end = decoder.raw_decode(raw_out, idx)
+    docs.append(obj)
+    idx = end
+    while idx < len(raw_out) and raw_out[idx].isspace():
+        idx += 1
+
+assert rc == 5, f"expected exit 5, observed {rc}; stderr={raw_err!r}"
+assert len(docs) == 1, f"expected exactly 1 JSON envelope, observed {len(docs)}"
+env = docs[0]
+assert env.get("schema") == "frob.envelope/1", env.get("schema")
+assert env.get("ok") is False, env.get("ok")
+assert env.get("exit") == 5, env.get("exit")
+assert env.get("verb") == "sim.run", env.get("verb")
+ref = env.get("refusal") or {}
+assert ref.get("code") == "FROB-REF-790", ref
+assert ref.get("pointer") == "foundation/referee/compiled", ref
+assert ref.get("observed") == "none", ref
+assert ref.get("required") == "referee", ref
+print(json.dumps({
+    "binary": bin_path,
+    "features": "default (no referee)",
+    "exit": rc,
+    "envelope_count": len(docs),
+    "refusal_code": ref.get("code"),
+    "refusal_pointer": ref.get("pointer"),
+    "stderr_bytes": len(raw_err.encode("utf-8")),
+}, sort_keys=True))
+PY
+
+VERBS_790_FULL="handlers::sim_run::without_referee_tests::sim_run_without_referee_feature_returns_790"
+e2e_cmd --name "frob_verbs_790_unit_list" -- \
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib \
+  -- "${VERBS_790_FULL}" --exact --list
+e2e_assert_eq "frob_verbs_790_unit_list_exit" "${E2E_LAST_EXIT}" "0"
+VERBS_790_LIST_OUT="${E2E_LAST_STDOUT}"
+
 e2e_cmd --name "frob_verbs_790_unit" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
   cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib \
-  -- sim_run_without_referee_feature_returns_790 --exact
+  -- "${VERBS_790_FULL}" --exact --nocapture
 e2e_assert_eq "frob_verbs_790_unit_exit" "${E2E_LAST_EXIT}" "0"
+VERBS_790_RUN_OUT="${E2E_LAST_STDOUT}"
+VERBS_790_RUN_RC="${E2E_LAST_EXIT}"
+
+e2e_cmd --name "frob_verbs_790_unit_verify" -- \
+  python3 "${_py_verify_libtest}" "frob-verbs::lib" "frob-verbs --lib" "default (handlers; no referee)" \
+  "${VERBS_790_FULL}" "${VERBS_790_LIST_OUT}" "${VERBS_790_RUN_OUT}" "${VERBS_790_RUN_RC}"
+e2e_assert_eq "frob_verbs_790_unit_exact_count" "${E2E_LAST_EXIT}" "0"
+
+CLI_790_FULL="missing_referee_group_790"
+e2e_cmd --name "frob_cli_790_envelope_list" -- \
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cli --test cli \
+  -- "${CLI_790_FULL}" --exact --list
+e2e_assert_eq "frob_cli_790_envelope_list_exit" "${E2E_LAST_EXIT}" "0"
+CLI_790_LIST_OUT="${E2E_LAST_STDOUT}"
+
 e2e_cmd --name "frob_cli_790_envelope" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
   cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cli --test cli \
-  -- missing_referee_group_790 --exact
+  -- "${CLI_790_FULL}" --exact --nocapture
 e2e_assert_eq "frob_cli_790_envelope_exit" "${E2E_LAST_EXIT}" "0"
+CLI_790_RUN_OUT="${E2E_LAST_STDOUT}"
+CLI_790_RUN_RC="${E2E_LAST_EXIT}"
+
+e2e_cmd --name "frob_cli_790_envelope_verify" -- \
+  python3 "${_py_verify_libtest}" "frob-cli::cli" "frob-cli --test cli" "default (no referee)" \
+  "${CLI_790_FULL}" "${CLI_790_LIST_OUT}" "${CLI_790_RUN_OUT}" "${CLI_790_RUN_RC}"
+e2e_assert_eq "frob_cli_790_envelope_exact_count" "${E2E_LAST_EXIT}" "0"
+
+FROB_DEFAULT_BIN="${TARGET_DIR}/debug/frob"
+if [ ! -x "${FROB_DEFAULT_BIN}" ]; then
+  e2e_cmd --name "build_frob_default" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+    cargo build --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cli --bin frob
+  e2e_assert_eq "build_frob_default_exit" "${E2E_LAST_EXIT}" "0"
+fi
+e2e_expect_refusal "FROB-REF-790" "5" -- \
+  env -i "FROB_STORE=${E2E_WORK_DIR}/default_790_unused.db" \
+  "${FROB_DEFAULT_BIN}" sim run g1 --tier referee --seconds 2 --key ubr03-default-790 --json
+e2e_assert_eq "frob_cli_default_790_exit" "${E2E_LAST_EXIT}" "5"
+CLI_LIVE_OUT="${E2E_LAST_STDOUT}"
+CLI_LIVE_ERR="${E2E_LAST_STDERR}"
+CLI_LIVE_RC="${E2E_LAST_EXIT}"
+e2e_cmd --name "frob_cli_default_790_check" -- \
+  python3 "${_py_verify_790_cli}" "${FROB_DEFAULT_BIN}" "${CLI_LIVE_OUT}" "${CLI_LIVE_ERR}" "${CLI_LIVE_RC}"
+e2e_assert_eq "frob_cli_default_790_verified" "${E2E_LAST_EXIT}" "0"
+
+# Negative control: a misspelled / short --exact filter makes cargo test exit 0 with 0 tests;
+# the harness MUST reject that zero-test summary.
+MISSPELLED_FILTER="sim_run_without_referee_feature_returns_790"
+e2e_cmd --name "misspelled_filter_list" -- \
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib \
+  -- "${MISSPELLED_FILTER}" --exact --list
+MISSPELLED_LIST_OUT="${E2E_LAST_STDOUT}"
+e2e_cmd --name "misspelled_filter_run" -- \
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib \
+  -- "${MISSPELLED_FILTER}" --exact
+e2e_assert_eq "misspelled_filter_cargo_exit_zero" "${E2E_LAST_EXIT}" "0"
+MISSPELLED_RUN_OUT="${E2E_LAST_STDOUT}"
+MISSPELLED_RUN_RC="${E2E_LAST_EXIT}"
+e2e_expect_caught "misspelled-filter-zero-run" -- \
+  python3 "${_py_verify_libtest}" "misspelled-control" "frob-verbs --lib" "default (handlers; no referee)" \
+  "${VERBS_790_FULL}" "${MISSPELLED_LIST_OUT}" "${MISSPELLED_RUN_OUT}" "${MISSPELLED_RUN_RC}"
+e2e_assert_eq "misspelled_filter_zero_run_caught" "${E2E_LAST_EXIT}" "1"
 
 e2e_step "stage5_referee_opt_in" "frob-verbs and frob-cli still compile with --features referee"
 e2e_cmd --name "cargo_check_referee" -- \

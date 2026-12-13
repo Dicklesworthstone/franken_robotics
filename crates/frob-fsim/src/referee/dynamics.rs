@@ -401,6 +401,15 @@ fn build_model_facts(catalog: &CatalogRobotModel) -> Result<ModelFacts, RefereeR
             JointKind::Prismatic => (CoordKind::PrismaticJoint, "m", "m/s"),
             JointKind::Helical => (CoordKind::HelicalJoint, "rad", "rad/s"),
             JointKind::Fixed => continue,
+            JointKind::Ball | JointKind::Free => {
+                return Err(RefereeRefusal::new(
+                    RefereeRefusalKind::Upstream,
+                    format!(
+                        "multi-DoF joint `{}` ({j_kind:?}) is not yet supported by inproc-referee-articulated-v0",
+                        joint_meta.name
+                    ),
+                ));
+            }
         };
         actuator_names.push(joint_meta.name.to_owned());
         position.push(CoordEntry {

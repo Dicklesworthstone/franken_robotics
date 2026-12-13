@@ -132,6 +132,8 @@ fn main() -> io::Result<()> {
                 JointKind::Revolute => "revolute",
                 JointKind::Prismatic => "prismatic",
                 JointKind::Helical => "helical",
+                JointKind::Ball => "ball",
+                JointKind::Free => "free",
                 JointKind::Fixed => "fixed",
             });
         }

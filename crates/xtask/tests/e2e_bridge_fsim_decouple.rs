@@ -20,8 +20,16 @@ const REQUIRED_PASSES: &[&str] = &[
     "cargo_tree_frob-cli_exit",
     "cargo_tree_frob-cli_root_listed",
     "cargo_tree_frob-cli_airlock_edges",
+    "frob_verbs_790_unit_list_exit",
     "frob_verbs_790_unit_exit",
+    "frob_verbs_790_unit_exact_count",
+    "frob_cli_790_envelope_list_exit",
     "frob_cli_790_envelope_exit",
+    "frob_cli_790_envelope_exact_count",
+    "frob_cli_default_790_exit",
+    "frob_cli_default_790_verified",
+    "misspelled_filter_cargo_exit_zero",
+    "misspelled_filter_zero_run_caught",
     "cargo_check_referee_exit",
     "kill_fsim_ledger_ubr03_entry",
 ];
@@ -55,6 +63,8 @@ fn bridge_fsim_decouple_plain() {
 
     let vars = [
         ("CARGO_BUILD_JOBS", "1"),
+        ("CARGO_INCREMENTAL", "0"),
+        ("CARGO_PROFILE_DEV_DEBUG", "0"),
         ("CARGO_NET_OFFLINE", "true"),
         ("E2E_LOGS_ROOT", logs.to_str().unwrap()),
         ("E2E_SCRATCH_ROOT", scratch.to_str().unwrap()),
@@ -128,6 +138,8 @@ fn build_pinned_e2e_tool(root: &Path, work: &Path) -> PathBuf {
         .current_dir(root)
         .env("CARGO_TARGET_DIR", &target)
         .env("CARGO_BUILD_BUILD_DIR", &target)
+        .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .env("CARGO_NET_OFFLINE", "true")
         .status()
         .expect("launch pinned frob-e2e build");

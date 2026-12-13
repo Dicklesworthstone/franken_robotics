@@ -339,7 +339,8 @@ export class MealProps {
     for(const [id,group] of this.cargo){group.name="Meal cargo "+id;this.root.add(group);}
     for(const [pot,dock] of [[soupPot,stations.soup],[pastaPot,stations.pasta]] as const){
       this.place(pot,dock,0,0);
-      if(dock===stations.soup)pot.position.y=dock.work[2];
+      // Each stockpot's origin is its steel base. The general placement clearance would leave it above the grate.
+      pot.position.y=dock.work[2];
       this.root.add(pot);
       const soup=dock===stations.soup,id=soup?"stockpot-soup":"stockpot-pasta";
       this.fixed.push({id,mesh:pot,holder:null});

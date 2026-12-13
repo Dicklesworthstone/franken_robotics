@@ -2040,7 +2040,7 @@ test("externally obstructed and unrecoverable rigid-shell hotel pickups keep foo
   }
 }, 120_000);
 
-test("the loaded Optimus steps off the stockpot and sets its pasta on the steel pass", async () => {
+async function replayStockpotWithdrawal(grate: "recorded" | "seated") {
   const {cell, batch, controller, cadFleet, contacts, robot, pan, lot, localProps} = await pickUpSupportedPasta(true);
   const id = robot.id, cargo = "pasta-pan", table = "fx_preptable_prep_4";
   const hand = new Vector3(), wrist = new Quaternion();
@@ -2078,13 +2078,28 @@ test("the loaded Optimus steps off the stockpot and sets its pasta on the steel 
   expect(hand.distanceTo(target)).toBeLessThan(1e-5);
   expect(wrist.angleTo(attitude)).toBeLessThan(1e-4);
   expect(cadFleet.saveWorkGrip(id)!.angles[1]!.slice(7)).toEqual(pickup.angles[1]!.slice(7));
+  // Tick 41187 predates the grate fix. Replay the recorded obstacle as well
+  // as the seated one with exactly the same pan, legs, hand and command.
+  const pot = localProps.physical(batch).find(p => p.id === "stockpot-pasta")!.mesh;
+  expect(pot.position.y).toBeCloseTo(.914, 6);
+  if (grate === "recorded") {
+    pot.position.y = .918;
+    pot.updateWorldMatrix(true, true);
+  }
   contacts.reset();
   contacts.resolve(cadFleet, packet, packet, [], p => cadFleet.sync(p.robots, id, null, false),
     localProps.physical(batch), new Map([[id, cargo]]), STEP_S, []);
+  expect(contacts.supportsResting("stockpot-pasta", "range-6b-2")).toBe(grate === "seated");
   const pinch = contacts.grasp.pinchWitnesses(id, cargo, cadFleet, GRASP_SURFACE_TOLERANCE_M)!;
   expect(pinch.index.gap_m).toBeLessThan(0); expect(pinch.thumb.gap_m).toBeLessThan(0);
   const stockpot = contacts.world.fixtureSolids("vessel:stockpot-pasta").find(s => s.shape === 288)!;
-  expect(solidGap(visibleSolids(pan)[2]!, steel, stockpot.solid, null).gap).toBeCloseTo(.000748339, 8);
+  const gap = solidGap(visibleSolids(pan)[2]!, steel, stockpot.solid, null).gap;
+  if (grate === "recorded") {
+    expect(gap).toBeCloseTo(.000748339, 8);
+  } else {
+    expect(gap).toBeGreaterThan(.000748339);
+    expect(gap).toBeLessThan(.001);
+  }
   cell["carryLocal"].set(id, cadFleet.visuals.get(id)!.container.worldToLocal(hand.clone()));
   cell["withdrawals"].set(id, {job: "pasta-pass", source: "pasta", stance: [robot.pose.t[0], robot.pose.t[1]],
     yaw: 0, steps: [], index: 0, cleared: false, liftAttitude: wrist.clone(), exit: [goal[0], goal[1]]});
@@ -2098,7 +2113,7 @@ test("the loaded Optimus steps off the stockpot and sets its pasta on the steel 
       refusedAtPot ||= motion.fraction === 0 && motion.contacts.some(c => c.a.agent === cargo && c.a.shape === 2 &&
         c.b.fixture === "vessel:stockpot-pasta" && c.b.shape === 288);
       steppedOff ||= refusedAtPot && Math.abs(robot.pose.t[0] - startX) < .025 && robot.pose.t[1] < startY - .025;
-      clearedRange = steppedOff && robot.pose.t[0] < startX - .30;
+      clearedRange = (grate === "seated" || steppedOff) && robot.pose.t[0] < startX - .30;
       for (const fixture of ["vessel:stockpot-pasta", "vessel:beans"]) {
         const hits = contacts.world.gapsBetween({agent: cargo}, {fixture}, .002);
         expect(hits.every(c => c.gap_m >= -1e-8)).toBe(true);
@@ -2110,12 +2125,25 @@ test("the loaded Optimus steps off the stockpot and sets its pasta on the steel 
       landedWhileHeld ||= contacts.supportsPlacement(cargo, id, "preptable-prep-4");
     }
   }
-  expect(refusedAtPot).toBe(true); expect(steppedOff).toBe(true); expect(clearedRange).toBe(true);
+  if (grate === "recorded") {
+    expect(refusedAtPot).toBe(true);
+    expect(steppedOff).toBe(true);
+  } else {
+    // With the base on the grate the same withdrawal clears the pot directly.
+    expect(refusedAtPot).toBe(false);
+  }
+  expect(clearedRange).toBe(true);
   expect(landedWhileHeld).toBe(true); expect(lot.holder).toBeNull();
   expect(batch.completed.has("pasta-pass")).toBe(true); expect(lot.kg).toBeCloseTo(1.790408291, 7);
   expect(contacts.world.restingSupport(cargo, null, table, .002, .88)?.b.node).toBe(table);
   cell.dispose();
-}, 90_000);
+}
+
+test("the loaded Optimus steps off the stockpot and sets its pasta on the steel pass",
+  () => replayStockpotWithdrawal("recorded"), 90_000);
+
+test("the loaded Optimus clears the seated stockpot with the recorded pan pose",
+  () => replayStockpotWithdrawal("seated"), 90_000);
 
 test("the recorded loaded shoulder clears its machined seat and stops when driven into the remaining ribs", () => {
   const id = "optimus-01", waist = "waist.pitch", shoulder = "left.shoulder.roll";

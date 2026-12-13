@@ -371,6 +371,7 @@ for (
     if (displaced === "turn with ladle") checkedLinks.push("forearm_L", "forearm_R");
     const kettleCheckedLinks = ["torso_upper", "torso_lower", "upper_arm_L", "upper_arm_R", "forearm_L", "forearm_R", "head_neck"];
     let heldKettleTicks = 0, closestKettleGapM = Infinity, closestKettlePair = "";
+    let supportedReleases = 0, restingTicks = 0;
     let ladleHeldTicks = 0, ladleLoadedTicks = 0, closestLadleBodyM = Infinity, loadedTurnRad = 0;
     let previous = transfer.snapshot();
     for (let tick = 0; tick < 26000; tick++) {
@@ -521,6 +522,22 @@ for (
       if (stage < 2 && realHand.distanceTo(aim) < 0.065) stage++;
       const kettleSupported = contacts.supportsResting("stockpot-soup", st.soup.fixture);
       const r = transfer.observe(b, a, frame, dt, kettleSupported)!;
+      if (!displaced && plan.key.startsWith("soup-kettle/reseat-kettle/")) {
+        // The last loaded pose must already bear on the grate before the hands let go.
+        expect(plan.held).toBe(true);
+        expect(carried).toBeDefined();
+        if (!transfer.loadFor(worker.id)) {
+          expect(contacts.supportsPlacement("stockpot-soup", worker.id, st.soup.fixture)).toBe(true);
+          expect(r.kettleOnRing).toBe(true);
+          supportedReleases++;
+        }
+      }
+      if (!displaced && plan.key.startsWith("soup-kettle/release-kettle/")) {
+        expect(plan.held).toBe(false);
+        expect(transfer.loadFor(worker.id)).toBeNull();
+        expect(kettleSupported).toBe(true);
+        restingTicks++;
+      }
       if (displaced === "drooping right elbow" && plan.key.startsWith("soup-kettle/tilt-kettle/")) {
         const hit = result.contacts.find(c =>
           c.a.agent === "stockpot-soup" && c.b.agent === worker.id && c.b.link === "forearm_R");
@@ -634,7 +651,11 @@ for (
       ) break;
     }
     const r = transfer.snapshot();
-    if (!displaced) expect(heldKettleTicks).toBeGreaterThan(100);
+    if (!displaced) {
+      expect(heldKettleTicks).toBeGreaterThan(100);
+      expect(supportedReleases).toBe(1);
+      expect(restingTicks).toBeGreaterThan(0);
+    }
     if (!displaced || displaced === "turn with ladle") {
       expect(ladleHeldTicks).toBeGreaterThan(ladleLoadedTicks);
       expect(ladleLoadedTicks).toBeGreaterThan(0);
@@ -759,21 +780,29 @@ test("the soup stockpot seats on the physical range grate at start and refuses o
     kitchenScene.addRichKitchenProps(new Scene(), sh.width_m, sh.depth_m, sh.ceiling_height_m),
     manifest.fixtures,
   );
-  const kettleMesh = props.physical(b).find((p) => p.id === "stockpot-soup")!.mesh;
+  const cookware = props.physical(b);
+  const kettleMesh = cookware.find((p) => p.id === "stockpot-soup")!.mesh;
   const originalKettle = kitchenLocalPoseFromThreeMatrix(kettleMesh.matrixWorld);
-  expect(originalKettle.p[2]).toBeCloseTo(st.soup.work[2], 6);
+  const pastaPot = cookware.find((p) => p.id === "stockpot-pasta")!.mesh;
+  const pastaPose = kitchenLocalPoseFromThreeMatrix(pastaPot.matrixWorld);
 
   const cad = new KitchenCadFleet(), fleet = new CommissaryFleetController(room, "service");
   fleet.startServiceShift("human");
   const packet = fleet.snapshot();
-  contacts.resolve(cad, packet, packet, [], () => {}, props.physical(b), new Map(), 1 / 30, []);
+  contacts.resolve(cad, packet, packet, [], () => {}, cookware, new Map(), 1 / 30, []);
 
-  const initialSupport = contacts.world.restingSupport("stockpot-soup", originalKettle, "fx_range_6b_1", .002, .88);
-  expect(initialSupport).not.toBeNull();
-  expect(initialSupport!.b.fixture).toBe("fx_range_6b_1");
-  expect(initialSupport!.normal[2]).toBeGreaterThan(.99);
-  expect(initialSupport!.gap_m).toBeGreaterThan(-1e-6);
-  expect(initialSupport!.gap_m).toBeLessThan(.0005);
+  for (const [id, pose, dock, grate] of [
+    ["stockpot-soup", originalKettle, st.soup, "fx_range_6b_1"],
+    ["stockpot-pasta", pastaPose, st.pasta, "fx_range_6b_2"],
+  ] as const) {
+    expect(pose.p[2]).toBeCloseTo(dock.work[2], 6);
+    const support = contacts.world.restingSupport(id, pose, grate, .002, .88);
+    expect(support).not.toBeNull();
+    expect(support!.b.fixture).toBe(grate);
+    expect(support!.normal[2]).toBeGreaterThan(.99);
+    expect(support!.gap_m).toBeGreaterThan(-1e-6);
+    expect(support!.gap_m).toBeLessThan(.0005);
+  }
 
   const transfer = props.soupTransfer, kettle = transfer["finish"].kettle;
   transfer.setKettleSupport(contacts.supportsResting("stockpot-soup", st.soup.fixture));
@@ -781,6 +810,9 @@ test("the soup stockpot seats on the physical range grate at start and refuses o
 
   // Hovering at the former +4 mm dock height (0.918 m) or +2.5 mm has no upward steel support and must not count as onRing.
   for (const hoverM of [.004, .0025]) {
+    const [x, y, z] = pastaPose.p;
+    const raised: RigidPose = { ...pastaPose, p: [x, y, z + hoverM] };
+    expect(contacts.world.restingSupport("stockpot-pasta", raised, "fx_range_6b_2", .002, .88)).toBeNull();
     const hovering = kettle.translated(new Vector3(0, hoverM, 0));
     kettle.accept(hovering);
     expect(contacts.world.restingSupport("stockpot-soup", hovering, "fx_range_6b_1", .002, .88)).toBeNull();
@@ -829,6 +861,9 @@ test("the soup stockpot seats on the physical range grate at start and refuses o
   expect(contacts.supportsResting("stockpot-soup", st.soup.fixture)).toBe(true);
   contacts.world.removeFixture("fx_range_6b_1");
   expect(contacts.supportsResting("stockpot-soup", st.soup.fixture)).toBe(false);
+  expect(contacts.supportsResting("stockpot-pasta", st.pasta.fixture)).toBe(true);
+  contacts.world.removeFixture("fx_range_6b_2");
+  expect(contacts.supportsResting("stockpot-pasta", st.pasta.fixture)).toBe(false);
   transfer.setKettleSupport(contacts.supportsResting("stockpot-soup", st.soup.fixture));
   expect(kettle.onRing).toBe(false);
 });

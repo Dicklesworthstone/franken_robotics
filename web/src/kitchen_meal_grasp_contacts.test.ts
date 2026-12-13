@@ -774,6 +774,73 @@ test.each(["first", "repeat"])("Optimus uses the elbow only for a stalled lift o
   cell.dispose();
 }, 30000);
 
+test.each([30, 32])("Optimus raises its open hand off the underside of the tray handle at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start("hybrid", batch.menu, batch);
+  batch.completed.add("produce");
+  batch.lots.produce.at = "sink";
+
+  // Seed 111 at tick 4284. The middle knuckle is still under the crossbar
+  // when the open jaw reaches its lateral withdrawal point.
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  const {id} = robot, x = 2.27109969549, y = 18.24118859393, yaw = 1.57072772723;
+  controller.robots = [robot];
+  robot.pose.t = [x, y, 0];
+  robot.yaw_rad = yaw;
+  robot.roll_rad = .0000004639207;
+  robot.pitch_rad = .0000857056975;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [.000097220092, .000017683225, .96782022342];
+  robot.joints.leg_angles_rad = {"waist.yaw": -.072662168216};
+  const packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  const prior = cadFleet.saveWorkGrip(id)!;
+  const left = [1.2054953975, .025669918478, .192289178134, .055906004702, .523814038542, .10929528241,
+    .566964815939, -.33480224609375, -.3850225830078125, -.9, -1.035, -.9, -1.035, -.9, -1.035,
+    -.4119091796875, -.242364501953125, -.29083740234375];
+  expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, waistPitch: -.22,
+    angles: [prior.angles[0]!, left], carryAttitude: [-.251126819287, .346543981272, -.281888885086, .858709057914]})).toBe(true);
+  const hand = new Vector3();
+  expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+  expect(hand.distanceTo(new Vector3(1.999070409, 1.049270485, -18.90841126))).toBeLessThan(.00001);
+  const tray = new Matrix4().fromArray([
+    -.000684059385, -.000391630412, -.999999689344, 0, .000386625641, .999999848469, -.00039189495, 0,
+    .999999691292, -.000386893601, -.000683907867, 0, 2.092530189, .92678003589, -18.904013718769, 1,
+  ]);
+  localProps["deposited"].set("produce", {at: "sink", pose: kitchenLocalPoseFromThreeMatrix(tray)});
+  localProps.update(batch);
+  contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), 1 / hz, []);
+  cell["stepSeconds"] = 1 / hz;
+  cell["releasing"].set(id, {job: "produce", station: "sink", object: "produce", stance: [x, y], yaw,
+    waistPitch: -.22, target: new Vector3(2.04572874768, 1.15557217442, -18.71330220397),
+    clearFinger: new Vector3(1.99658125322, 1.05881715767, -18.90399979375),
+    wristAtRelease: new Quaternion(-.38823051495, .71725802387, -.20533057903, .54097813983).normalize()});
+  const worker = cell["workers"](packet).find(w => w.id === id)!;
+  const handle = contacts.grasp.handleOf("produce", "optimus");
+  const gap = () => contacts.world.gapsBetween({agent: id, link: "left.hand.middle.pip"},
+    {agent: "produce", shape: handle}, .1)[0]?.gap_m ?? .1;
+  cell["accept"](packet, packet);
+  const strike = contacts.last!.agents.get(id)!;
+  expect(strike.fraction).toBeCloseTo(hz === 30 ? .5402771 : .5845761, 5);
+  expect(strike.contacts.some(c => c.a.link === "left.hand.middle.pip" && c.b.fixture === "vessel:produce" &&
+    handle.includes(c.b.shape) && c.normal[2] < -.9)).toBe(true);
+  let slidClear = false;
+  for (let tick = 1; tick < 4 * hz; tick++) {
+    cell["accept"](packet, packet);
+    expect(cadFleet.readToolFrame(id, hand, new Quaternion())).toBe(true);
+    expect(contacts.grasp.refusedDepth(id, "produce", cadFleet)).toBeGreaterThanOrEqual(-GRASP_SURFACE_TOLERANCE_M);
+    if (hand.x < 1.99658 - .009 && hand.y < 1.07) slidClear = true;
+    cell["releasingHandle"](worker);
+    if (cell["releasing"].get(id)?.exit) break;
+  }
+  expect(slidClear).toBe(true);
+  expect(hand.y).toBeGreaterThan(1.15557 - .055 / 2);
+  expect(gap()).toBeGreaterThan(.055 / 2);
+  expect(cell["releasing"].get(id)?.exit).toBeDefined();
+  cell.dispose();
+});
+
 test.each([30, 32])("an open middle finger leaves the free end of the sink bar at %i Hz", async hz => {
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
   const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");

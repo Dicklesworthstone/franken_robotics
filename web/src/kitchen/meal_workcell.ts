@@ -3509,11 +3509,24 @@ export class MealWorkcell {
           const extra = this.at.clone().sub(releasing.clearFinger).dot(axial);
           if (extra > .009) releasing.liftingPastEnd = true;
           if (releasing.liftingPastEnd && extra > 0) releasing.clearFinger.addScaledVector(axial, extra);
+          // The open jaw can reach its waypoint with a knuckle still under
+          // the handle. Slide one arrival window clear of it before lifting.
+          const move = this.contacts.last?.agents.get(r.id);
+          if (!releasing.liftingPastEnd && this.at.distanceTo(releasing.clearFinger) < .009 &&
+              move && move.fraction < .95 && move.contacts.some(c =>
+                c.a.agent === r.id && c.a.link?.includes(".hand.") && c.normal[2] < 0 &&
+                c.b.fixture === "vessel:produce" && this.contacts.grasp.handleOf("produce", "optimus").includes(c.b.shape))) {
+            releasing.clearFinger.addScaledVector(axial, 2 * .009);
+            releasing.liftingPastEnd = true;
+          }
         }
         if (releasing?.object === "produce" && releasing.clearFinger && (this.at.distanceTo(releasing.clearFinger) < 0.009 ||
             sinkRelease && this.contacts.world.committedPose("produce") &&
             !this.contacts.world.gapsBetween({agent: r.id}, {agent: "produce"}, .055 / 2).length)) {
           if (releasing.job === "produce" && releasing.station === "sink") {
+            // Begin the lift at the end of the slide. A wrist already
+            // withdrawing from its cuff must keep its accepted approach.
+            if (sinkRelease && r.joints.world_root && !releasing.unheld) releasing.liftingPastEnd = true;
             const tray = this.props.cargo.get("produce")!;
             this.produceExit = {worker:r.id,cap:tray.worldToLocal(this.at.clone()),pitch:releasing.waistPitch,
               attitude:tray.getWorldQuaternion(new Quaternion()).invert().multiply(this.toolAttitude)};
@@ -3551,8 +3564,10 @@ export class MealWorkcell {
           0,
           0.28 * this.stepSeconds,
         );
-        // Clear the cuff vertically before sweeping back across the end of the bar.
-        if (sinkRelease && releasing.liftingPastEnd && !releasing.clearFinger && !releasing.exit && this.at.y < release.y - .055 / 2) {
+        // Even without bar contact, knee motion can lower the wrist into
+        // the rim. Lift before sweeping back across the end of the bar.
+        if (sinkRelease && releasing.liftingPastEnd &&
+            !releasing.clearFinger && !releasing.exit && this.at.y < release.y - .055 / 2) {
           delta.set(0, Math.min(.28 * this.stepSeconds, release.y - this.at.y), 0);
         }
         // Lift a knuckle touching the drainboard with the accepted grip before opening its fingers.

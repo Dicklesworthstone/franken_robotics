@@ -435,6 +435,16 @@ function supportCore(cv: Convex, dx: number, dy: number, dz: number, out: number
     }
     case K_HULL: {
       const pts = cv.pts!;
+      // Concave fixtures contribute individual triangles. Preserve the first
+      // vertex on a tie, just as in the general support scan below.
+      if (pts.length === 9) {
+        const a = pts[0]! * dx + pts[1]! * dy + pts[2]! * dz;
+        const b = pts[3]! * dx + pts[4]! * dy + pts[5]! * dz;
+        const c = pts[6]! * dx + pts[7]! * dy + pts[8]! * dz;
+        const i = b > a ? (c > b ? 6 : 3) : (c > a ? 6 : 0);
+        out[o] = pts[i]!; out[o + 1] = pts[i + 1]!; out[o + 2] = pts[i + 2]!;
+        return;
+      }
       let best = -Infinity, bi = 0;
       if (cv.hullEdges) {
         // For a convex polytope a linear support function attains a global
@@ -637,7 +647,9 @@ class Gjk {
     const acx = cx - ax, acy = cy - ay, acz = cz - az;
     const pt = (u: number, v: number, x: number): number => {
       const px = u * ax + v * bx + x * cx, py = u * ay + v * by + x * cy, pz = u * az + v * bz + x * cz;
-      weights.fill(0);
+      // A face overwrites three weights. Only the opposite vertex can
+      // retain a weight from a previous simplex (indices sum to six).
+      weights[6 - i - j - k] = 0;
       weights[i] = u; weights[j] = v; weights[k] = x;
       return px * px + py * py + pz * pz;
     };
@@ -690,7 +702,7 @@ class Gjk {
     t = Math.min(1, Math.max(0, t));
     const px = ax + t * dx, py = ay + t * dy, pz = az + t * dz;
     const d = px * px + py * py + pz * pz;
-    weights.fill(0);
+    if (this.n > 2) weights.fill(0);
     weights[i] = 1 - t; weights[j] = t;
     return d;
   }
@@ -714,16 +726,16 @@ class Gjk {
     const w = this.w;
     let best = Infinity;
     let outside = false;
-    for (const [i, j, k, l] of SIMPLEX_FACES) {
+    for (const face of SIMPLEX_FACES) {
+      const i = face[0], j = face[1], k = face[2], l = face[3];
       const ax = w[3 * i]!, ay = w[3 * i + 1]!, az = w[3 * i + 2]!;
       const ux = w[3 * j]! - ax, uy = w[3 * j + 1]! - ay, uz = w[3 * j + 2]! - az;
       const vx = w[3 * k]! - ax, vy = w[3 * k + 1]! - ay, vz = w[3 * k + 2]! - az;
       const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
       const sOrigin = -(nx * ax + ny * ay + nz * az);
       const sOther = nx * (w[3 * l]! - ax) + ny * (w[3 * l + 1]! - ay) + nz * (w[3 * l + 2]! - az);
-      const nn = Math.hypot(nx, ny, nz);
       // A face whose plane separates the origin from the fourth vertex (or a flat tetrahedron) is a candidate.
-      if (sOrigin * sOther < 0 || Math.abs(sOther) <= 1e-14 * Math.max(nn, 1e-300)) {
+      if (sOrigin * sOther < 0 || Math.abs(sOther) <= 1e-14 * Math.max(Math.hypot(nx, ny, nz), 1e-300)) {
         const candidate = this.triangle(i, j, k, this.faceWeights);
         if (!outside || candidate < best) {
           best = candidate;
@@ -1155,6 +1167,7 @@ interface Body {
   from: RigidPose;
   to: RigidPose;
   dp: Vec3;
+  translation: number;
   theta: number;
   reach: number;
   aabb: Float64Array;
@@ -1250,6 +1263,7 @@ export class SpatialContactWorld {
   private readonly freeStaticSlots: number[] = [];
   private readonly grid = new Map<number, number[]>();
   private readonly heightBands = new WeakMap<number[], Map<number, number[]>>();
+  private seenSlots = new Uint32Array(0);
   private readonly fixtures = new Map<string, number[]>();
   private readonly agents = new Map<string, AgentState>();
   private readonly gjk = new Gjk();
@@ -2058,7 +2072,8 @@ export class SpatialContactWorld {
       const m = motions.get(id)!;
       const joints = t > 0 && t < 1 ? arcs.get(id)?.at(t) : undefined;
       const sample = (lm: LinkMotion) => t === 0 ? lm.from : t === 1 ? lm.to : interpolatePose(lm, t);
-      const links = new Map([...m.links].map(([k, lm]) => [k, joints?.get(k) ?? sample(lm)]));
+      const links = new Map<string, RigidPose>();
+      m.links.forEach((lm, k) => links.set(k, joints?.get(k) ?? sample(lm)));
       const carried = new Map<string, RigidPose>();
       for (const [vid, lm] of m.carried) {
         const v = this.mustAgent(vid);
@@ -2231,7 +2246,6 @@ export class SpatialContactWorld {
       if (!carrier.staffTorso && !this.sweepsCarried(carrier.agentId)) return;
     }
     const V = bodies[vi]!, L = bodies[li]!;
-    if (!overlaps(V.aabb, L.aabb)) return;
     const r0 = V.displacement ??= composePose(V.to, invertPose(V.from));
     const r1 = L.displacement ??= composePose(L.to, invertPose(L.from));
     const still = Math.hypot(r1.p[0] - r0.p[0], r1.p[1] - r0.p[1], r1.p[2] - r0.p[2]) < 1e-9 && quatAngle(r0.q, r1.q) < 1e-9;
@@ -2286,7 +2300,8 @@ export class SpatialContactWorld {
       const addBody = (agentId: string, linkId: string, shapes: ShapeRec[], lm: LinkMotion, reach: number) => {
         const dp: Vec3 = [lm.to.p[0] - lm.from.p[0], lm.to.p[1] - lm.from.p[1], lm.to.p[2] - lm.from.p[2]];
         const theta = quatAngle(lm.from.q, lm.to.q);
-        const moving = movers.has(id) && (Math.hypot(...dp) > 1e-12 || theta > 1e-12);
+        const translation = Math.hypot(dp[0], dp[1], dp[2]);
+        const moving = movers.has(id) && (translation > 1e-12 || theta > 1e-12);
         if (moving) g.moving = true;
         stats.maxLinkRotation_rad = Math.max(stats.maxLinkRotation_rad, theta);
         const shapeAabbs = shapes.map((s) => {
@@ -2294,11 +2309,16 @@ export class SpatialContactWorld {
           sweptAabb(s, lm, theta, this.skin + CONTACT_TOLERANCE, box, endBounds);
           return box;
         });
-        const aabb = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
-        for (const box of shapeAabbs) {
-          for (let i = 0; i < 3; i++) {
-            aabb[i] = Math.min(aabb[i]!, box[i]!);
-            aabb[i + 3] = Math.max(aabb[i + 3]!, box[i + 3]!);
+        // A single-solid link already has its exact swept bounds. Only a
+        // compound link needs a separate union during each joint-arc probe.
+        const aabb = shapeAabbs.length === 1 ? shapeAabbs[0]! :
+          new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+        if (shapeAabbs.length !== 1) {
+          for (const box of shapeAabbs) {
+            for (let i = 0; i < 3; i++) {
+              aabb[i] = Math.min(aabb[i]!, box[i]!);
+              aabb[i + 3] = Math.max(aabb[i + 3]!, box[i + 3]!);
+            }
           }
         }
         // The slerp turns about one world axis: the vector part of to·from⁻¹.
@@ -2308,7 +2328,7 @@ export class SpatialContactWorld {
         const axis: Vec3 = theta > 0 && tl > 1e-15 ? [sign * turn[0] / tl, sign * turn[1] / tl, sign * turn[2] / tl] : [0, 0, 0];
         g.bodies.push(bodies.length);
         const agent = this.agents.get(agentId)!, parent = agent.frameParents.get(linkId);
-        bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, theta, reach, aabb, shapeAabbs, axis,
+        bodies.push({group: groups.length, shapes, from: lm.from, to: lm.to, dp, translation, theta, reach, aabb, shapeAabbs, axis,
           linkId, agentId, rigidBody: agent.rigidBodies.get(linkId),
           staffTorso: agent.def.kind === 'human' && (linkId === 'torso_upper' || linkId === 'torso_lower'),
           parentMotion: fullHierarchy && parent && agentId === id ? m.links.get(parent) : undefined});
@@ -2334,8 +2354,11 @@ export class SpatialContactWorld {
     const groups = ids.map(id => ({id, s: 1, contacts: [] as ContactPoint[]}));
     const found: ContactPoint[] = [];
     const settledPairs = new Set<number>();
-    const slice = (a: Map<string, RigidPose>, b: Map<string, RigidPose>) =>
-      new Map([...a].map(([key, from]) => [key, {from, to: b.get(key)!}]));
+    const slice = (a: Map<string, RigidPose>, b: Map<string, RigidPose>) => {
+      const links = new Map<string, LinkMotion>();
+      a.forEach((from, key) => links.set(key, {from, to: b.get(key)!}));
+      return links;
+    };
     // A clipped group stays at its first contact while other groups finish the tick.
     // Keep its FK, per-solid indices and bounds across probes of this sweep only.
     const poses = groups.map(() => new Map<number, GroupPose>());
@@ -2435,7 +2458,11 @@ export class SpatialContactWorld {
     stats.passes++;
     const staticPairs: ShapePair[][] = groups.map(() => []);
     const dynamicPairs = new Map<number, ShapePair[]>();
-    const seen = new Set<number>();
+    // Fixture slots can be sparse after removal. Stamp them with the
+    // one-based body index so a multi-cell solid is visited once per body.
+    if (this.seenSlots.length < this.statics.length) this.seenSlots = new Uint32Array(this.statics.length);
+    else this.seenSlots.fill(0);
+    const seen = this.seenSlots;
     const candidates: number[] = [];
 
     // Broad phase against the fixtures: moving yielding groups only (kinematic ones pass through fixtures).
@@ -2443,15 +2470,14 @@ export class SpatialContactWorld {
       const body = bodies[bi]!;
       const g = groups[body.group]!;
       if (!g.moving || g.kinematic) continue;
-      seen.clear();
       candidates.length = 0;
       const box = body.aabb;
       for (const key of this.cellsOf(box)) {
         const column = this.grid.get(key);
         if (!column) continue;
         for (const si of this.atHeight(column, box)) {
-          if (seen.has(si)) continue;
-          seen.add(si);
+          if (seen[si] === bi + 1) continue;
+          seen[si] = bi + 1;
           const s = this.statics[si]!;
           if (overlaps(box, s.aabb)) candidates.push(si);
         }
@@ -2482,6 +2508,7 @@ export class SpatialContactWorld {
         const bj = order[l]!;
         const B = bodies[bj]!;
         if (B.aabb[0]! > A.aabb[3]!) break;
+        if (!overlaps(A.aabb, B.aabb)) continue;
         if (A.group === B.group) {
           if (A.agentId === B.agentId ? A.rigidBody !== undefined && B.rigidBody !== undefined :
               A.staffTorso || B.staffTorso || this.carrierContact || this.sweptCarriers.size) {
@@ -2492,7 +2519,6 @@ export class SpatialContactWorld {
         const ga = groups[A.group]!, gb = groups[B.group]!;
         if (!ga.moving && !gb.moving) continue;
         if (ga.kinematic && gb.kinematic) continue;
-        if (!overlaps(A.aabb, B.aabb)) continue;
         const key = pairKey(A.group, B.group, groups.length);
         if (firstExcept?.has(key)) continue;
         const list = dynamicPairs.get(key) ?? [];
@@ -2694,7 +2720,7 @@ export class SpatialContactWorld {
       // Before any GJK: bounding spheres that cannot close to the skin over the whole pass never touch. Points of a
       // solid move at most the link's translation plus its rotation angle times the solid's reach.
       const sa = transformPoint(A.from, ca.bc), sb = B ? transformPoint(B.from, cb.bc) : cb.bc;
-      const travel = Math.hypot(...A.dp) + A.theta * reachA + (B ? Math.hypot(...B.dp) + B.theta * reachB : 0);
+      const travel = A.translation + A.theta * reachA + (B ? B.translation + B.theta * reachB : 0);
       if (Math.hypot(sa[0] - sb[0], sa[1] - sb[1], sa[2] - sb[2]) - ca.br - cb.br - travel > this.skin + CONTACT_TOLERANCE) {
         pair.apart = true;
         return null;

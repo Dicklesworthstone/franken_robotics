@@ -3365,6 +3365,40 @@ test('two chefs with trays and three full CAD robots resolve each step within bu
     world.removeAgent(c.tray);
   }
 });
+test('two rollers each sweep a multi-cell triangle once, including after replacing it in a sparse grid', () => {
+  const world = new SpatialContactWorld({cell_m: .2, slideIterations: 0});
+  world.addFixture('spare', [{shape: {kind: 'sphere', c: [4, 4, 4], r: .1}}]);
+  const panel = (x: number) => world.addFixture('panel', [
+    {shape: {kind: 'hull', points: [[x, -2, -1], [x, 3, -1], [x, .5, 3]]}},
+  ]);
+  panel(0);
+  world.removeFixture('spare');
+  const proposals = ['left', 'right'].map((id, index) => {
+    const y = index === 0 ? -.2 : .8;
+    const motion = {from: planarPose(-.6, y, 0, .5), to: planarPose(.6, y, 0, .5)};
+    world.registerAgent({id, kind: 'vessel', planar: false, links: [{id: 'wheel', shapes: [
+      {kind: 'cylinder', c: [0, 0, 0], halfHeight: .08, rTop: .05, rBottom: .05},
+    ]}]});
+    return {id, root: motion, links: {wheel: motion}};
+  });
+  function crossing(x: number) {
+    const frame = world.resolve(proposals);
+    expect(frame.stats.staticPairs).toBe(2);
+    for (const {id} of proposals) {
+      const accepted = frame.agents.get(id)!;
+      expect(accepted.contacts.map(c => c.b.fixture)).toEqual(['panel']);
+      expect(accepted.root.p[0]).toBeCloseTo(x - .05 - world.skin, 5);
+    }
+  }
+  crossing(0);
+  panel(.25);
+  crossing(.25);
+  world.removeFixture('panel');
+  const clear = world.resolve(proposals);
+  expect(clear.stats.staticPairs).toBe(0);
+  for (const {id} of proposals) expect(clear.agents.get(id)!.fraction).toBe(1);
+});
+
 test('a dense column admits motion below the extraction hood and sees every replacement and elevated crossing', () => {
   const world = new SpatialContactWorld({skin_m: .0015, slideIterations: 0});
   const overhead = Array.from({length: 96}, (_, i) => ({

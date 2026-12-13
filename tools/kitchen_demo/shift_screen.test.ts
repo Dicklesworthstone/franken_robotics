@@ -70,6 +70,23 @@ test("partial factor files produce runnable world and planar jobs without pins f
   }
 }, 150_000);
 
+test("world plans put every member on the shift's wet floor unless asked for a dry one", () => {
+  const dir = scratch();
+  const args = (name: string, ...extra: string[]) => {
+    const out = join(dir, name + ".json"), run = screen("world", "--n", "2", "--seconds", "1", "--out", out, ...extra);
+    expect(run.status, run.stderr).toBe(0);
+    return read(out).map((job: ShiftJob) => job.args.slice(job.args.indexOf("--stop-at-fall") + 1));
+  };
+  const tail = (zones?: string) => ["--at", "step-rate=nominal", ...(zones ? ["--floor-zones", zones] : [])];
+  expect(args("default")).toEqual([tail("shift"), tail("shift")]);
+  expect(args("dry", "--floor-zones", "none")).toEqual([tail(), tail()]);
+  expect(args("sink", "--floor-zones", "sink=0.14,dish=0.24")).toEqual([tail("sink=0.14,dish=0.24"), tail("sink=0.14,dish=0.24")]);
+  const bad = screen("world", "--n", "1", "--out", join(dir, "bad.json"), "--floor-zones", "hall=0.2");
+  expect(bad.status).not.toBe(0);
+  expect(bad.stderr).toContain("Floor zones are");
+  expect(existsSync(join(dir, "bad.json"))).toBe(false);
+}, 150_000);
+
 test("world analysis distinguishes a cut-short 32 Hz run from a full segment and rejects a different seed", () => {
   const dir = scratch(), out = join(dir, "jobs.json");
   const plan = screen("world", "--n", "2", "--seconds", "1", "--out", out);

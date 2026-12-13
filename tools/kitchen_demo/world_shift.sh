@@ -11,7 +11,8 @@
 # energy, and the zero-based tick and job of the first exceedance and peak. The report compares G1
 # mass and knee peaks with Unitree's published specifications. --duty-log-dir DIR also
 # saves the raw traces for actuator_duty.rs. Choose fresh output directories per run.
-# With a world module supporting slip, --floor-zones shift or --floor-zones sink=0.14 enables wet zones.
+# With a world module supporting slip, --floor-zones shift or --floor-zones sink=0.14 enables wet zones. This script
+# passes the runner's arguments as given (a dry floor without them); shift_screen.ts world plans add --floor-zones shift.
 # --stance-log FILE also measures slip on a dry floor. Periodic worldReadback snapshots preserve
 # torque totals and ended stances if interrupted. The final record includes ongoing stances as well.
 # Env: WALL_S (default 3600, the E0 limit), CORES (2), MEM_GIB (6), STALL_S (900; meal seconds without progress

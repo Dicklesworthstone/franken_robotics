@@ -6,6 +6,7 @@
  *   bun tools/kitchen_demo/shift_screen.ts morris --out DIR/jobs.json [--r 6] [--levels 4] [--seed 1] [--mode hybrid] [--menu minestrone]
  *   bun tools/kitchen_demo/shift_screen.ts pairs  --out DIR/jobs.json --kind ensemble|curve|sign [--n 10] [--first-seed 1] [--top a,b] [--mixed hybrid] [--control human]
  *   bun tools/kitchen_demo/shift_screen.ts world  --out DIR/jobs.json [--n 8] [--first-seed 1] [--seconds 1500] [--mode hybrid] [--menu minestrone]
+ *                                                  [--floor-zones shift|none|ZONES]
  *   bun tools/kitchen_demo/shift_screen.ts analyze --runs DIR [--bands-out FILE]
  *   bun tools/kitchen_demo/shift_screen.ts analyze --runs MORRIS --ensemble-out NEXT/jobs.json --rank-by durationS --take 3
  *
@@ -21,6 +22,10 @@
  * with both crews on the same clock and the same offset and jitter draws. `world` is the fall-rate ensemble
  * (frob-kitchen-world-fall-rate-ensemble-xkzkj): one world-physics segment of `--seconds` per seed, every factor drawn
  * but the step rate (held at its nominal value, default 30 Hz), no stall stop before the horizon, each member ended at its first fall.
+ * Members stand on the shift's wet floor by default (`--floor-zones shift`: the sink, the dish table and the range of
+ * web/src/kitchen/floor_zones.ts). At the sink's friction, the friction sweep changed 48.5 % of crossing outcomes
+ * (frob-kitchen-world-friction-sweep-killfilm-4vu1v). `--floor-zones none` keeps the floor dry, and any other value
+ * is a zone list as the runner takes it (`sink=0.14,dish=0.24`).
  * `analyze` reads the receipts and the plan, and writes `analysis.md` and `analysis.json` into DIR; for `world` it lists
  * every fall with the member's seed and factor values, counts the first falls by robot, job and first sign, and bounds
  * the per-segment probability of a fall (Clopper-Pearson).
@@ -37,6 +42,7 @@ import {
 import { breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, worldSegmentObserved, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
 import { fallSignsNote } from "../../web/src/kitchen/shift_record";
 import { summarizeShift } from "../../web/src/kitchen/shift_report";
+import { parseFloorZones } from "../../web/src/kitchen/floor_zones";
 import { robotOutputs, type DivergenceInputs } from "../../web/src/kitchen/shift_divergence";
 
 const { values, positionals } = parseArgs({
@@ -46,7 +52,7 @@ const { values, positionals } = parseArgs({
     "ensemble-out": { type: "string" }, "rank-by": { type: "string" }, take: { type: "string" },
     r: { type: "string", default: "6" }, levels: { type: "string", default: "4" }, seed: { type: "string", default: "1" },
     n: { type: "string", default: "10" }, top: { type: "string" }, "first-seed": { type: "string", default: "1" },
-    seconds: { type: "string", default: "1500" },
+    seconds: { type: "string", default: "1500" }, "floor-zones": { type: "string", default: "shift" },
     mode: { type: "string", default: "hybrid" }, mixed: { type: "string", default: "hybrid" }, control: { type: "string", default: "human" },
     menu: { type: "string", default: "minestrone" },
     factors: { type: "string", default: resolve(import.meta.dir, "../../web/src/kitchen/shift_factors.json") },
@@ -180,6 +186,8 @@ if (positionals[0] === "morris" && values.out) {
   if (!(Number.isSafeInteger(n) && n >= 1 && Number.isSafeInteger(first) && first >= 0 &&
     Number.isSafeInteger(first + (n - 1)) && Number.isFinite(seconds) && seconds > 0)) throw new Error("world: --n, --first-seed, --seconds");
   const clock = file.factors.some(f => f.id === "step-rate") ? pin("step-rate", "nominal") : [];
+  // A zone list the runner would refuse fails here, before any member starts.
+  const zones = values["floor-zones"]!, wet = zones === "none" ? [] : (parseFloorZones(zones), ["--floor-zones", zones]);
   const jobs: BatchJob[] = [];
   for (let seed = first; seed < first + n; seed++) {
     // Each member draws every factor from (seed, factor) but the step rate; the stall limit lies past the horizon so
@@ -187,7 +195,7 @@ if (positionals[0] === "morris" && values.out) {
     // member ends at its first fall: ticks with a robot lying on the floor take many times longer.
     jobs.push({ name: `world-s${seed}`, args: ["--menu", values.menu!, "--mode", values.mode!, "--physics", "world",
       "--seconds", String(seconds), "--factors", factorsPath, "--seed", String(seed), "--record", "--interval", "60",
-      "--stall-s", String(seconds + 1), "--stop-at-fall", ...clock] });
+      "--stall-s", String(seconds + 1), "--stop-at-fall", ...clock, ...wet] });
   }
   write({ kind: "world", menu: values.menu!, mode: values.mode!, seed: first, seconds, jobs }, factorSha256);
 } else if (values.runs && saved?.kind === "world") {
@@ -218,7 +226,10 @@ if (positionals[0] === "morris" && values.out) {
   const counted = members.filter((m) => m.exposed), fell = counted.filter((m) => m.falls.length > 0);
   const bound = counted.length ? clopperPearson(fell.length, counted.length) : null;
   const first = tallyFirstFalls(fell.map((m) => m.falls[0]!));
-  const md: string[] = [`# World-physics fall-rate ensemble: ${plan.menu}, ${plan.mode} crew, ${plan.seconds} s segments`, "",
+  // Plans written before wet floors were the default carry no --floor-zones: their members stood on a dry floor.
+  const zoneArg = plan.jobs[0]?.args.indexOf("--floor-zones") ?? -1;
+  const floor = zoneArg < 0 ? "dry floor" : `floor zones ${plan.jobs[0]!.args[zoneArg + 1]}`;
+  const md: string[] = [`# World-physics fall-rate ensemble: ${plan.menu}, ${plan.mode} crew, ${plan.seconds} s segments, ${floor}`, "",
     `${members.length} of ${plan.jobs.length} members run; N = ${counted.length} counted (whole segment, or a fall before the end); ` +
     `${fell.length} with at least one fall; ${counted.reduce((a, m) => a + m.falls.length, 0)} falls in all.`, ""];
   if (bound) {

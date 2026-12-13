@@ -270,7 +270,7 @@ export class MealWorkcell {
   private handStages = new Map<
     string,
     { key: string; step: number; implement?: string; closing?: boolean; leftApproach?: Vector3; shellRolls?: number;
-      ladleStance?: FloorPoint; rinseStance?: SinkStance }
+      ladleStance?: FloorPoint; rinseStance?: SinkStance; rinseAnchor?: Vector3 }
   >();
   private staffAprons = new Map<string, {
     task: string; at: FloorPoint; facing: number; aligned: boolean; emptyHandExit?: {x: number; y: number; yaw: number};
@@ -3779,12 +3779,21 @@ export class MealWorkcell {
               ? Math.max(-limit, Math.min(limit, .35 * (touch.gap_m + this.contacts.grasp.give / 4)))
               : Math.max(-limit, Math.min(limit, 2.5 * (touch.gap_m + 0.0012)));
             requested.addScaledVector(n, -travel);
+            if (r.joints.world_root && touch.gap_m < 0) {
+              // A planted biped still drifts. Hold the position where pressure
+              // began along the paddle, leaving normal travel to the spring.
+              stage.rinseAnchor ??= this.at.clone();
+              const correction = stage.rinseAnchor.clone().sub(this.at).setY(0).projectOnPlane(n);
+              correction.multiplyScalar(.35).clampLength(0, limit - Math.abs(travel));
+              requested.add(correction);
+            }
           } else if (pad && !touch && r.joints.world_root) {
             // After re-docking the index can be outside the lever's entire
             // feedback range. Raise it on the aisle side again before sliding
             // under the paddle. The spring and measured contact still gate flow.
             stage.step = 0;
             stage.rinseStance = undefined;
+            stage.rinseAnchor = undefined;
           }
         }
       }

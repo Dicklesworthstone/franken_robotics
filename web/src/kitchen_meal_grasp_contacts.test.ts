@@ -562,8 +562,19 @@ for (const hz of [30, 32]) {
     cell["releasing"].set(id, {object: "rinse-sprayer", job: "wash", station: "sink", stance: [2.587, 18.278], yaw});
 
     let packet = controller.snapshot(), reentered = false, slidUnder = false;
+    const steel = {fixture: "fx_" + stations.sink.fixture.replaceAll("-", "_")};
+    const hand = new Vector3(), rotation = new Quaternion();
+    let contactAt: Vector3 | undefined, driftM = 0;
     for (let tick = 0; tick < 40 * hz && !batch.completed.has("wash"); tick++) {
       const pressed = contacts.grasp.robotRinseContact(id), prior = wash.progress;
+      // The index can still be pushing while the little finger drifts into
+      // the sink. Read the pose that produced this contact, before the next
+      // step can start withdrawing the hand.
+      if (pressed) {
+        expect(cadFleet.readToolFrame(id, hand, rotation)).toBe(true);
+        contactAt ??= hand.clone();
+        driftM = Math.max(driftM, Math.hypot(hand.x - contactAt.x, hand.z - contactAt.z));
+      } else contactAt = undefined;
       cell.beforeStep(dt, packet);
       if (wash.progress > prior) {
         expect(pressed).toBeTruthy();
@@ -572,6 +583,9 @@ for (const hz of [30, 32]) {
       }
       packet = controller.step(dt, idleCamera);
       cell.afterStep(packet);
+      for (const c of contacts.world.gapsBetween({agent: id}, steel, 0)) {
+        expect(c.gap_m).toBeGreaterThanOrEqual(-GRASP_SURFACE_TOLERANCE_M);
+      }
       if (slidUnder) continue;
       const task = cell.snapshot()!.assignments.find(a => a.worker === id)!;
       if (tick === 0) {
@@ -586,6 +600,7 @@ for (const hz of [30, 32]) {
       if (reentered && task.approachStage === 1 && task.via) slidUnder = true;
     }
     expect(reentered).toBe(true);
+    expect(driftM).toBeLessThan(PAD_GIVE_M);
     expect(wash.progress).toBeCloseTo(batch.jobSeconds("wash"), 7);
     expect(batch.history).toContainEqual(expect.objectContaining({id: "wash", worker: id}));
     expect(controller.worldFall).toBeNull();

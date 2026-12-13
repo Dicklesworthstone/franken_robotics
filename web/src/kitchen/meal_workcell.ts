@@ -121,6 +121,7 @@ interface Withdrawal {
 const drainboardSettleS = .45;
 // control.rs dock_off holds planted feet within 20 mm while an arm works.
 const sinkStanceToleranceM = .020;
+const precisionDockM = .008;
 const walkInLeaves = {
   cooler: "fx_walkin_cooler_14x16_cam_door",
   freezer: "fx_walkin_freezer_10x14_cam_door",
@@ -272,6 +273,7 @@ export class MealWorkcell {
   private ready = new Map<string, boolean>();
   private blockedPickups = new Map<string, {
     job: string; fixture: string; seconds: number; padSeconds?: number; hand: Vector3; base: FloorPoint; selfStop?: string; unopposedPad?: boolean;
+    missedDock?: boolean;
   }>();
   private claimedTarget = new Map<string, Vector3>();
   private handStages = new Map<
@@ -2867,11 +2869,12 @@ export class MealWorkcell {
         // descent drives a finger into the steel before the thumb can seat.
         const id = b.cargo(assignment.id)!;
         const tray = this.props.cargo.get(id)!;
-        // The P95 thumb bottoms out on the rising path. Enter level and
-        // slightly away from the rinse paddle so the ring finger clears it
-        // before both pads close on the same knob.
+        // The P95 thumb needs a level approach. When Optimus seated the tray
+        // at the jets, keep the P50 rising stroke but pass the ring finger
+        // about 10 mm farther from the paddle at the last 32 mm waypoint.
+        const aroundPaddle = cook.preset === "p50" && this.produceExit?.retreat && ctrl.worldPhysics;
         const out = id === "beans" ? beanHandleOut.clone() : washedPanPickup
-          ? cook.preset === "p95" ? new Vector3(-1, 0, -.08) : new Vector3(-1, -Math.tan(Math.PI / 12), 0)
+          ? cook.preset === "p95" ? new Vector3(-1, 0, -.08) : new Vector3(-1, -Math.tan(Math.PI / 12), aroundPaddle ? -.34 : 0)
           : new Vector3(-.22,.28,.94);
         out.normalize().applyQuaternion(tray.getWorldQuaternion(new Quaternion()));
         if (stage.step === 0) {
@@ -3073,7 +3076,7 @@ export class MealWorkcell {
                 valve && worker.role === "mobile-arm" ? .002 : valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
                   this.coldPickup(assignment) || (worker.archetype === "optimus" && assignment.id === "pasta-pass") ||
                   (worker.role === "humanoid" && assignment.phase === "deliver")
-                ? 0.008
+                ? precisionDockM
                 : worker.role === "arm-dog"
                 ? 0.012
                 : 0.035,
@@ -3092,8 +3095,10 @@ export class MealWorkcell {
     for (const robot of packet.robots) {
       const id = robot.id, a = batch.assignments.get(id), cargo = a && batch.cargo(a.id);
       const resolved = this.contacts.last?.agents.get(id);
+      const freeHand = resolved?.fraction === 1 && a?.id === "board" && a.station === "sink" &&
+        robot.archetype_id === "optimus" && robot.joints.world_root && robot.joints.world_settled === true;
       if (a?.phase !== "collect" || !cargo || batch.lots[cargo].holder || this.ready.get(id) ||
-          !resolved || resolved.fraction >= .02 || Object.keys(resolved.carried).length ||
+          !resolved || (!freeHand && resolved.fraction >= .02) || Object.keys(resolved.carried).length ||
           this.props.loadFor(batch, id) || !this.palm(id, this.at)) {
         this.blockedPickups.delete(id);
         continue;
@@ -3102,14 +3107,17 @@ export class MealWorkcell {
       const target = this.claimedTarget.get(id), pose = robot.pose_blender_m;
       // A hard shoulder stop can prevent the last few centimetres of docking.
       // The actual wrist must already be reaching for this station's commanded pickup.
-      const atFinalReach = dock && stage && stage.step >= 2 && target &&
+      const distance = dock ? Math.hypot(pose.x - dock[0], pose.y - dock[1]) : Infinity;
+      const stoppedAtGoal = dock && stage && stage.step >= 2 && target &&
         Math.hypot(robot.goal_pos_m[0] - dock[0], robot.goal_pos_m[1] - dock[1]) < 1e-5 &&
-        Math.hypot(pose.x - dock[0], pose.y - dock[1]) < .11 && robot.velocity.speed_mps < .025 &&
-        Math.abs(robot.velocity.angular_rps[2]) < .055 && this.at.distanceTo(target) < .24;
-      const prior = this.blockedPickups.get(id);
+        distance < .11 && robot.velocity.speed_mps < .025 && Math.abs(robot.velocity.angular_rps[2]) < .055;
+      const atFinalReach = stoppedAtGoal && this.at.distanceTo(target) < .24;
+      const last = this.blockedPickups.get(id);
+      // Time with a retracted hand is never evidence of sustained contact.
+      const prior = Boolean(last?.missedDock) === Boolean(freeHand) ? last : undefined;
       const stationary = prior?.job === a.id && prior.hand.distanceTo(this.at) < .01 &&
         Math.hypot(pose.x - prior.base[0], pose.y - prior.base[1]) < .01;
-      const strike = resolved.contacts.find(c => {
+      const strike = freeHand ? undefined : resolved.contacts.find(c => {
           if (c.a.agent !== id || c.compliant) return false;
           if (c.b.fixture) return (c.b.fixture !== "vessel:" + cargo ||
             (atFinalReach && !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet))) &&
@@ -3120,7 +3128,24 @@ export class MealWorkcell {
       let contact = strike;
       let selfStop: string | undefined;
       let unopposedPad = false;
-      if (!strike) {
+      if (freeHand) {
+        // The biped can settle inside its stance band but outside the tighter
+        // pickup dock. Its reach then retracts without striking the tray.
+        const sink = this.stations.sink.fixture;
+        if (!stoppedAtGoal || atFinalReach || distance <= precisionDockM || distance > sinkStanceToleranceM ||
+            this.options.controller.isTaskDocked(id) || !this.contacts.supportsResting(cargo, sink)) {
+          this.blockedPickups.delete(id);
+          continue;
+        }
+        const fixture = "stance:" + sink;
+        const seconds = stationary ? prior.seconds + dt : dt;
+        this.blockedPickups.set(id, {
+          job: a.id, fixture, seconds, missedDock: true,
+          hand: stationary ? prior.hand : this.at.clone(),
+          base: stationary ? prior.base : [pose.x, pose.y],
+        });
+        if (seconds < 8 || !batch.passBlockedPickup(id, fixture, members)) continue;
+      } else if (!strike) {
         // The first contact can alternate between a stopped joint and its loaded
         // pad. Preserve accumulated hard-stop time through those stationary
         // ticks without counting compliant time toward the hard-stop clock, and
@@ -3163,19 +3188,20 @@ export class MealWorkcell {
         });
         if (seconds < 8 || !batch.passBlockedPickup(id, selfStop ?? fixture, members)) continue;
       }
-      if (!contact) continue;
       // Open the unloaded hand along the measured normal. A strike out in the aisle
       // reserves the withdrawing robot, but a clear source is available to its replacement.
-      const [nx, ny, nz] = contact.normal;
-      const normal = new Vector3(nx, nz, -ny);
       const offset = new Vector3(-0.12 * Math.cos(pose.yaw), 0.025, 0.12 * Math.sin(pose.yaw));
       // Fixture normals point off the external surface. When an arm link contacts a
       // leg/hip link, separate the hand outward from the leg before walking back so
       // the swinging hip does not lock against the held fingers.
       let armBodyClear: { origin: Vector3; normal: Vector3; deadlineS: number } | undefined;
-      if (contact.b.fixture) {
+      if (contact?.b.fixture) {
+        const [nx, ny, nz] = contact.normal;
+        const normal = new Vector3(nx, nz, -ny);
         offset.addScaledVector(normal, Math.max(0, 0.08 - offset.dot(normal)));
-      } else if (isArmLegPair(contact.a.link, contact.b.link)) {
+      } else if (contact && isArmLegPair(contact.a.link, contact.b.link)) {
+        const [nx, ny, nz] = contact.normal;
+        const normal = new Vector3(nx, nz, -ny);
         const armNormal = isArmLink(contact.a.link) ? normal.clone() : normal.clone().negate();
         offset.addScaledVector(armNormal, Math.max(0, 0.12 - offset.dot(armNormal)));
         offset.y = Math.max(offset.y, 0.08);

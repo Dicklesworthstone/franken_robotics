@@ -476,6 +476,107 @@ async function fittedWorkcell(cooler: boolean | "cold-start" = false) {
   return {lab, stations, controller, cadFleet, contacts, cell, localProps};
 }
 
+test.each([30, 32])("a stalled sink stance yields only the supported unheld pickup at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  for (const step of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(step);
+  batch.lots.produce.at = "sink";
+  const robot = controller.robots.find(r => r.archetype_id === "optimus")!;
+  controller.robots = [robot];
+  // World shift 102. The empty arm has returned to rest at stage three.
+  const {id} = robot, yaw = 1.57078797018, goal: [number, number] = [2.235094454, 18.254539443];
+  robot.pose.t = [2.227667614, 18.248012603, 0];
+  robot.yaw_rad = yaw;
+  robot.joints.physics = "frankensim-world";
+  robot.joints.world_root = [0, 0, .96782];
+  robot.joints.world_settled = true;
+  controller.setTaskPath(id, [[...goal, 0]], "Collect washed tray", {yaw, toleranceM: .008});
+  const packet = controller.snapshot();
+  cadFleet.sync(packet.robots, id, null, false);
+  const job = {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"} as const;
+  batch.assignments.set(id, job);
+  // Restore the supported drainboard pose from the seed 111 release replay.
+  const tray = new Matrix4().fromArray([
+    -.000684059385, -.000391630412, -.999999689344, 0, .000386625641, .999999848469, -.00039189495, 0,
+    .999999691292, -.000386893601, -.000683907867, 0, 2.092530189, .92678003589, -18.904013718769, 1,
+  ]);
+  const place = (matrix: Matrix4) => {
+    localProps["deposited"].set("produce", {at: "sink", pose: kitchenLocalPoseFromThreeMatrix(matrix)});
+    localProps.update(batch);
+    contacts.resolve(cadFleet, packet, packet, [], () => {}, localProps.physical(batch), new Map([[id, "produce"]]), 1 / hz, []);
+    expect(contacts.last!.agents.get(id)!.fraction).toBe(1);
+    cell["claimedTarget"].set(id, cell["target"](job));
+  };
+  const crew = cell["workers"](packet);
+  const cook = crew.find(w => w.id === "chef-prep")!;
+  const stage = {key: "board/collect/sink/", step: 3};
+  cell["handStages"].set(id, stage);
+  cell["docks"].set(id, goal);
+  const observe = (ticks: number) => {
+    for (let i = 0; i < ticks; i++) cell["clearBlockedPickups"](batch, crew, packet, 1 / hz);
+  };
+  // The inventory alone cannot establish that the drainboard bears the load.
+  place(tray.clone().premultiply(new Matrix4().makeTranslation(0, .015, 0)));
+  expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(false);
+  observe(9 * hz);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  place(tray);
+  expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+  const reading = packet.robots[0]!;
+  reading.joints.world_settled = false;
+  observe(9 * hz);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  reading.joints.world_settled = true;
+  reading.velocity.speed_mps = .04;
+  observe(9 * hz);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  reading.velocity.speed_mps = 0;
+  observe(7 * hz);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  // Coming back inside tolerance resets the observation.
+  const pose = reading.pose_blender_m, x = pose.x, y = pose.y;
+  pose.x = goal[0];
+  pose.y = goal[1];
+  observe(9 * hz);
+  pose.x = x;
+  pose.y = y;
+  observe(2 * hz);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  // Waiting in the aisle is not a missed dock, even at the last waypoint.
+  pose.x = goal[0] + .035;
+  observe(9 * hz);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  pose.x = x;
+  stage.step = 0;
+  observe(9 * hz);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  stage.step = 3;
+  batch.lots.produce.holder = id;
+  observe(9 * hz);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  batch.lots.produce.holder = null;
+  for (const w of crew) if (w.id !== id) w.available = false;
+  // A free G1 cannot take this handle with its support palm.
+  crew.push({id: "g1-01", role: "humanoid", tool: "palm-support", position: goal, available: true});
+  observe(9 * hz);
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  cook.available = true;
+  observe(1);
+  expect(batch.pickupHandoffs).toEqual([expect.objectContaining({
+    job: "board", worker: id, fixture: "stance:" + stations.sink.fixture,
+  })]);
+  expect(batch.completed.has("board")).toBe(false);
+  expect(batch.lots.produce).toMatchObject({at: "sink", holder: null});
+  expect(cell["releasing"].get(id)).toMatchObject({unheld: true, clearOfStation: false});
+  expect(contacts.supportsResting("produce", stations.sink.fixture)).toBe(true);
+  batch.advance(1 / hz, crew, "measured", ["sink"]);
+  expect(batch.assignments.has(cook.id)).toBe(false);
+  batch.advance(1 / hz, crew, "measured");
+  expect(batch.assignments.get(cook.id)).toMatchObject({id: "board", phase: "collect", progress: 0});
+  cell.dispose();
+});
+
 test("a single pad on the cooler bar yields to the cook after a sustained hard shoulder stop", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
   const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");

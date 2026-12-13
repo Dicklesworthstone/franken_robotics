@@ -218,6 +218,32 @@ class FirstRun(unittest.TestCase):
         for field in ("fd_digest", "rollout_2s_digest"):
             self.assertRegex(oracle["payload"][field], "^[0-9a-f]{64}$")
 
+    def test_checkout_revision_without_git_uses_rch_build_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("RCH_BUILD_SOURCE")
+            os.environ["RCH_BUILD_SOURCE"] = "deadbeef-overlay-test"
+            try:
+                self.assertEqual(checkout_revision(Path(tmp)), "deadbeef-overlay-test")
+                os.environ.pop("RCH_BUILD_SOURCE", None)
+                self.assertEqual(checkout_revision(Path(tmp)), "no-git-checkout")
+            finally:
+                if old is None:
+                    os.environ.pop("RCH_BUILD_SOURCE", None)
+                else:
+                    os.environ["RCH_BUILD_SOURCE"] = old
+
+
+def checkout_revision(root=ROOT):
+    """Return git HEAD when `.git` is present, else RCH_BUILD_SOURCE for clean-overlay checkouts."""
+    if (root / ".git").exists():
+        try:
+            return subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, text=True, timeout=10, stderr=subprocess.DEVNULL
+            ).strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return os.getenv("RCH_BUILD_SOURCE", "").strip() or "no-git-checkout"
+
 
 def examples(binary, features):
     """Exercise a specified central build in an empty ledger. No local or PATH fallback."""
@@ -296,7 +322,7 @@ def examples(binary, features):
 
 
 if __name__ == "__main__":
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=10).strip()
+    revision = checkout_revision(ROOT)
     readme_digest = hashlib.sha256((ROOT / "README.md").read_bytes()).hexdigest()
     print(f"checkout={revision} README.sha256={readme_digest}", flush=True)
     if sys.argv[1:] == ["--first-run"]:

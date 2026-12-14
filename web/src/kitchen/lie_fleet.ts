@@ -523,7 +523,11 @@ function so3LogExact(qIn: Quat): Vec3 {
   return [q[0] * scale, q[1] * scale, q[2] * scale];
 }
 
-function se3LogWithChartFallback(g: Se3Pose): { twist: Twist; chart: string } {
+export type TranslationLaw = "log" | "body" | "half-angle";
+
+/** Compare position feedback at fixed angular control. Keep the actual SE(3)
+ * log for telemetry even when the experiment uses a cheaper planar command. */
+export function trackingError(g: Se3Pose, law: TranslationLaw = "log"): { twist: Twist; chart: string; position: Vec3 } {
   const omega = so3LogExact(g.q);
   const theta = Math.hypot(omega[0], omega[1], omega[2]);
   let chart = "Identity";
@@ -536,15 +540,9 @@ function se3LogWithChartFallback(g: Se3Pose): { twist: Twist; chart: string } {
     v = [...g.t];
   } else {
     const a = (0.5 * theta) / Math.tan(0.5 * theta);
-    const wDotT = dot3(omega, g.t);
     const coeff = (1 - a) / (theta * theta);
     const c = cross3(omega, g.t);
-    v = [
-      g.t[0] - 0.5 * c[0] + coeff * (omega[0] * wDotT - theta * theta * g.t[0] + 0),
-      g.t[1] - 0.5 * c[1] + coeff * (omega[1] * wDotT - theta * theta * g.t[1] + 0),
-      g.t[2] - 0.5 * c[2] + coeff * (omega[2] * wDotT - theta * theta * g.t[2] + 0),
-    ];
-    // Re-evaluate exact V^-1(omega) * t = t - 0.5*(w x t) + ((1 - (theta/2)/tan(theta/2))/theta^2) * (w x (w x t))
+    // V^-1(omega) t = t - (omega × t)/2 + coeff (omega × (omega × t)).
     const wxwxt = cross3(omega, c);
     v = [
       g.t[0] - 0.5 * c[0] + coeff * wxwxt[0],
@@ -552,7 +550,16 @@ function se3LogWithChartFallback(g: Se3Pose): { twist: Twist; chart: string } {
       g.t[2] - 0.5 * c[2] + coeff * wxwxt[2],
     ];
   }
-  return { twist: { angular: omega, linear: v }, chart };
+  let position = v;
+  if (law === "body") position = g.t;
+  if (law === "half-angle") {
+    // Drop the planar log's scale correction. Use the same angular error
+    // component as yaw control, including when suspension tilts the body.
+    const c = Math.cos(omega[2] / 2), s = Math.sin(omega[2] / 2);
+    const [x, y, z] = g.t;
+    position = [c * x + s * y, c * y - s * x, z];
+  }
+  return { twist: { angular: omega, linear: v }, chart, position };
 }
 
 function adjointTwist(g: Se3Pose, xi: Twist): Twist {
@@ -1824,7 +1831,8 @@ export class CommissaryFleetController {
   }
 
   /** A camera entry controls its named robot. Only the focal robot inherits the default when absent. */
-  step(dtS: number, focalDefault: WmStepInput, perRobot?: ReadonlyMap<string, WmStepInput>): FleetPacket {
+  step(dtS: number, focalDefault: WmStepInput, perRobot?: ReadonlyMap<string, WmStepInput>,
+    translationLaw: TranslationLaw = "log"): FleetPacket {
     // Hold the entire tick under worker backpressure. Two successive hinge arcs cannot be
     // represented by sending just the final arc with the time of both.
     if (this.sceneSweepsFixtures && this.worldFleet?.movingBoxSupport && !this.worldFleet.room()) return this.snapshot();
@@ -1963,7 +1971,7 @@ export class CommissaryFleetController {
 
       const gInv = se3Inverse(robot.pose);
       const gE = se3Compose(gInv, gDes);
-      const { twist: xiE, chart } = se3LogWithChartFallback(gE);
+      const { twist: xiE, chart, position: linE } = trackingError(gE, translationLaw);
 
       const ffBase = spec.max_speed_mps * speedScale * Math.max(0.25, Math.min(1, subDist / 0.8));
       // A stationary forecast removes forward feedforward. Position feedback still tracks the route.
@@ -1972,9 +1980,8 @@ export class CommissaryFleetController {
       // along a goal turned left therefore contributes positive body y.
       const xiFf = adjointTwist(gE, { angular: [0, 0, 0], linear: [reverse ? -ffSpeed : ffSpeed, 0, 0] });
 
-      const linE = xiE.linear;
       const angE = xiE.angular;
-      const posErr = Math.hypot(linE[0], linE[1], linE[2]);
+      const posErr = Math.hypot(...xiE.linear);
       const rotErr = Math.hypot(angE[0], angE[1], angE[2]);
       const logErrNorm = Math.hypot(posErr, rotErr);
 
@@ -2147,7 +2154,7 @@ export class CommissaryFleetController {
         posErr,
         rotErr,
         angE,
-        linE,
+        linE: xiE.linear,
         omegaH: 0,
         substeps: 1,
         admitted: true,

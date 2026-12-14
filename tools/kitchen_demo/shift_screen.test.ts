@@ -400,6 +400,19 @@ test("crew comparisons reject a self-pair and repeated observations in a saved p
   expect(run.stderr).toContain("duplicate run");
 }, 240_000);
 
+test("a renamed pair cannot turn four independent ensemble seeds into five panel observations", () => {
+  const dir = scratch(), out = join(dir, "jobs.json"), path = join(dir, "plan.json"), panel = join(dir, "bands.json");
+  expect(screen("pairs", "--kind", "ensemble", "--top", "labour", "--n", "4", "--out", out).status).toBe(0);
+  const plan = read(path);
+  // Even when both new file names and their metadata agree, these are still the draws for seed 1.
+  for (const job of plan.jobs.slice(0, 2)) plan.jobs.push({ ...job, name: job.name.replace("-s1-", "-s5-") });
+  writeFileSync(path, JSON.stringify(plan));
+  const result = screen("analyze", "--runs", dir, "--bands-out", panel);
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("ensemble-s5-hybrid: inconsistent seed or crew");
+  expect(existsSync(panel)).toBe(false);
+}, 120_000);
+
 test("the bracket table compares distinct crews from one build and preserves the last valid table", () => {
   const dir = scratch(), out = join(dir, "jobs.json"), table = join(dir, "bracket-table.json");
   expect(brackets("jobs", "--out", out).status).toBe(0);

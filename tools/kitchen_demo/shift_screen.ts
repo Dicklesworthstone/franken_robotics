@@ -102,15 +102,20 @@ function checkRuns(plan: Plan) {
   for (const job of plan.jobs) {
     if (seen.has(job.name)) throw new Error(`duplicate run ${job.name}`);
     seen.add(job.name);
-    if (plan.schedule || plan.balancedRates) {
+    if (plan.kind === "ensemble" || plan.kind === "sign" || plan.schedule || plan.balancedRates) {
       const seed = Number(job.args[job.args.indexOf("--seed") + 1]);
       const crew = job.args[job.args.indexOf("--mode") + 1];
+      // Pairs are joined by name. Bind that name to the actual draw even
+      // without a clock schedule so a renamed copy cannot count twice.
+      if (!Number.isSafeInteger(seed) || seed < 0 || (crew !== plan.mixed && crew !== plan.control) ||
+          job.name !== `${plan.kind}-s${seed}-${crew}`) {
+        throw new Error(`${job.name}: inconsistent seed or crew`);
+      }
+      if (!plan.schedule && !plan.balancedRates) continue;
       const rate = plan.balancedRates ? clockAtSeed(plan.balancedRates, seed) : plan.schedule?.samples[seed]?.rate;
       const validKind = plan.balancedRates ? plan.kind === "ensemble" && !plan.schedule && plan.top?.includes("step-rate")
         : plan.kind === "sign";
-      if (!validKind || !Number.isSafeInteger(seed) || seed < 0 || !Number.isFinite(rate) ||
-          job.name !== `${plan.kind}-s${seed}-${crew}` || (crew !== plan.mixed && crew !== plan.control) ||
-          !job.args.includes(`step-rate=${rate}`)) {
+      if (!validKind || !Number.isFinite(rate) || !job.args.includes(`step-rate=${rate}`)) {
         throw new Error(`${job.name}: inconsistent ${plan.balancedRates ? "balanced clock" : "sign schedule"}`);
       }
     }

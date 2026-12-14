@@ -18,10 +18,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use frob_conformance::constructions::{
-    CANONICAL_CONSTRUCTIONS, CONSTRUCTIONS_PATH, CONTRACT_TEMPLATE_PATH, CheckOptions, D2Context,
-    D2Finding, D2Reason, EXIT_TEMPLATE_PATH, check_register, check_tree, lint_root,
-    load_constructions, parse_constructions_bytes, validate_contract_reading_rules,
-    validate_contract_shape, validate_exit_template, validate_register_identity, write_d2_receipt,
+    CANONICAL_CONSTRUCTIONS, CONSTRUCTIONS_PATH, CONTRACT_TEMPLATE_PATH, CheckOptions,
+    ConstructionStatus, D2Context, D2Finding, D2Reason, EXIT_TEMPLATE_PATH, check_register,
+    check_tree, lint_root, load_constructions, parse_constructions_bytes,
+    validate_contract_reading_rules, validate_contract_shape, validate_exit_template,
+    validate_register_identity, write_d2_receipt,
 };
 use frob_conformance::gates_v0::{GATES_PATH, GateRegistry};
 use frob_conformance::tiers::{Tier, read_and_verify_receipt};
@@ -30,6 +31,25 @@ use frob_core::testkit::registry::{self, Controls, KnownAnswers};
 // Compile-time `use <rust_type> as _;` checks generated from the committed
 // `crates/frob-conformance/registry/constructions.toml` by `build.rs` (`N10a-01` §7 step 2).
 include!(concat!(env!("OUT_DIR"), "/d2_rust_type_checks.rs"));
+
+#[test]
+fn d2_generated_imports_cover_active_rows() {
+    // Keep the negative control separate from the live count, including at M0.
+    assert_eq!(D2_NC_0449_TYPES, &["frob_core::id::Blake3"]);
+    let reg = load_constructions(&real_workspace_root()).expect("committed register");
+    let expected: Vec<_> = reg
+        .rows
+        .iter()
+        .filter(|row| row.status == ConstructionStatus::Active)
+        .map(|row| row.rust_type.trim())
+        .filter(|path| !path.is_empty())
+        .collect();
+    assert_eq!(
+        D2_CHECKED_TYPES,
+        expected.as_slice(),
+        "each populated active row needs a compiled D-2 import"
+    );
+}
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -238,6 +258,60 @@ fn d2_register_identity() {
 // ============================================================================
 
 #[test]
+fn d2_source_paths_respect_modules_and_attributes() {
+    use frob_core::testkit::l6_l7::{SourceItem, declares_item};
+
+    let dir = scratch_dir("source-paths");
+    let lib = dir.join("lib.rs");
+    fs::write(
+        &lib,
+        r##"
+#![deny(unsafe_code)]
+// pub struct Comment;
+const TEXT: &str = r#"#[test] fn string() {}"#;
+mod hidden { pub struct Internal; }
+pub use hidden::{Internal as Visible};
+#[cfg(test)] pub struct TestOnly;
+pub mod algebra;
+#[cfg(test)]
+mod tests {
+    /* #[test] fn commented() {} */
+    #[test] #[ignore] fn skipped() {}
+    fn helper() { #[test] fn local() {} }
+    #[test]
+    #[should_panic]
+    fn rejects
+        () { panic!() }
+}
+"##,
+    )
+    .expect("source root");
+    fs::write(
+        dir.join("algebra.rs"),
+        "pub(crate) struct Hidden; pub struct Law;",
+    )
+    .expect("module");
+    let public = |path: &[&str]| declares_item(&lib, path, SourceItem::Public);
+    assert!(public(&["Visible"]));
+    assert!(public(&["algebra", "Law"]));
+    assert!(!public(&["algebra", "Hidden"]));
+    assert!(!public(&["hidden", "Internal"]));
+    for name in ["Internal", "Comment", "Law", "Vis", "TestOnly"] {
+        assert!(!public(&[name]), "{name}");
+    }
+    assert!(declares_item(&lib, &["tests", "rejects"], SourceItem::Test));
+    for name in ["commented", "skipped", "helper", "local", "reject"] {
+        assert!(
+            !declares_item(&lib, &["tests", name], SourceItem::Test),
+            "{name}"
+        );
+    }
+    for name in ["string", "rejects"] {
+        assert!(!declares_item(&lib, &[name], SourceItem::Test), "{name}");
+    }
+}
+
+#[test]
 fn d2_four_obligations() {
     let root = real_workspace_root();
     let gates = sample_gates("M0");
@@ -272,6 +346,60 @@ fn d2_four_obligations() {
         rep_ok.format_summary()
     );
     assert_eq!(rep_ok.active_discharged, 1);
+
+    // Check the same names with rustc and with the scratch-tree walker. These
+    // include a pilot, a dependency re-export and both Rust module layouts.
+    #[allow(unused_imports)]
+    use {
+        docking_exact::Rat as _, frob_kir::ir::Program as _, frob_lie::So3 as _,
+        frob_scene::brick::BrickRecord as _,
+    };
+    for path in [
+        "docking_exact::Rat",
+        "frob_kir::ir::Program",
+        "frob_lie::So3",
+        "frob_scene::brick::BrickRecord",
+    ] {
+        let mut alternate = good_reg.clone();
+        alternate.rows[0].rust_type = path.to_owned();
+        let report = check_register(&root, &alternate, &ctx_ok, &opts);
+        assert!(report.is_ok(), "{path}: {:?}", report.findings);
+        assert_eq!(report.active_discharged, 1);
+    }
+
+    for path in [
+        "frob_core::absent::Blake3",
+        "frob_core::id::Blake",
+        "frob_core::Blake3",
+    ] {
+        let mut wrong = good_reg.clone();
+        wrong.rows[0].rust_type = path.to_owned();
+        let report = check_register(&root, &wrong, &ctx_ok, &opts);
+        assert_eq!(report.active_discharged, 0, "{path}");
+        assert_eq!(report.findings.len(), 1, "{path}: {:?}", report.findings);
+        assert_eq!(
+            report.findings[0].reason,
+            D2Reason::UnresolvedRustType,
+            "{path}"
+        );
+    }
+    for path in [
+        "frob-conformance::absent::d2_register_identity",
+        "frob-conformance::g0_doctrine::scratch_dir",
+        "frob-conformance::g0_doctrine::real_workspace_root",
+        "frob-conformance::g0_doctrine::other::d2_register_identity",
+    ] {
+        let mut wrong = good_reg.clone();
+        wrong.rows[0].failing_test.test = path.to_owned();
+        let report = check_register(&root, &wrong, &ctx_ok, &opts);
+        assert_eq!(report.active_discharged, 0, "{path}");
+        assert_eq!(report.findings.len(), 1, "{path}: {:?}", report.findings);
+        assert_eq!(
+            report.findings[0].reason,
+            D2Reason::UnresolvedFailingTest,
+            "{path}"
+        );
+    }
 
     // Variant 1: blank rust_type -> fails naming rust_type.
     let no_type = synthetic_valid_row_toml(
@@ -685,6 +813,7 @@ retired_when = ""
         theorems: None,
     };
     let rep_good = check_register(&root, &reg, &ctx_good, &opts);
+    assert_eq!(rep_good.active_discharged, 1);
     assert!(
         rep_good.is_ok(),
         "KA naming C-01 in section must pass:\n{}",
@@ -701,6 +830,7 @@ retired_when = ""
         theorems: None,
     };
     let rep_wrong = check_register(&root, &reg, &ctx_wrong, &opts);
+    assert_eq!(rep_wrong.active_discharged, 0);
     assert!(
         has_reason(&rep_wrong.findings, D2Reason::KnownAnswerWrongConstruction),
         "KA listed under wrong construction must fail: {:?}",
@@ -717,6 +847,7 @@ retired_when = ""
         theorems: None,
     };
     let rep_missing = check_register(&root, &reg, &ctx_empty, &opts);
+    assert_eq!(rep_missing.active_discharged, 0);
     assert!(
         has_reason(&rep_missing.findings, D2Reason::UnknownKnownAnswer),
         "absent KA must fail: {:?}",

@@ -1076,6 +1076,145 @@ fn inspect_attr(inner: &[Tok], attrs: &mut ItemAttrs) {
     }
 }
 
+/// Source declarations that can be checked without building a scratch tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceItem {
+    /// An exported declaration or named re-export, through public modules.
+    Public,
+    /// A non-ignored `#[test]` function in the specified target and module.
+    Test,
+}
+
+/// Look up an exact module path relative to a crate or integration-test root.
+/// This is a source check for literal declarations. It neither expands macros
+/// nor substitutes for compiler resolution of imports in the real tree.
+#[must_use]
+pub fn declares_item(file: &Path, path: &[&str], kind: SourceItem) -> bool {
+    let Some(dir) = file.parent() else {
+        return false;
+    };
+    if path.iter().any(|part| {
+        part.is_empty() || !part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    }) {
+        return false;
+    }
+    fs::read_to_string(file).is_ok_and(|src| module_declares(&lex_rust(&src), dir, path, kind))
+}
+
+fn module_declares(toks: &[Tok], dir: &Path, path: &[&str], kind: SourceItem) -> bool {
+    let Some((&name, rest)) = path.split_first() else {
+        return false;
+    };
+    let end = toks.len();
+    let mut i = 0;
+    while i < end {
+        let mut test = false;
+        let mut ignored = false;
+        let mut test_only = false;
+        let mut attrs = ItemAttrs::default();
+        while i < end && toks[i].is_punct('#') {
+            let inner = toks.get(i + 1).is_some_and(|t| t.is_punct('!'));
+            let open = i + 1 + usize::from(inner);
+            if open >= end || !toks[open].is_punct('[') {
+                return false;
+            }
+            let close = find_matching(toks, open, end, '[', ']');
+            if !inner {
+                let attr = &toks[open + 1..close];
+                test |= matches!(attr, [t] if t.is_ident("test"));
+                ignored |= attr.first().is_some_and(|t| t.is_ident("ignore"));
+                test_only |= matches!(attr, [cfg, open, arg, close] if cfg.is_ident("cfg")
+                    && open.is_punct('(') && arg.is_ident("test") && close.is_punct(')'));
+                inspect_attr(attr, &mut attrs);
+            }
+            i = (close + 1).min(end);
+        }
+        let (public, pos) = parse_visibility(toks, i, end);
+        let j = skip_fn_qualifiers(toks, pos, end);
+        if j >= end {
+            break;
+        }
+        i = skip_item(toks, j, end);
+        if kind == SourceItem::Public && (!public || test_only) {
+            continue;
+        }
+        let item = &toks[j..i];
+        // In a grouped use, only terminal names count. "A as B" exposes B.
+        if rest.is_empty() && kind == SourceItem::Public && item[0].is_ident("use") {
+            if item[1..].windows(2).any(|pair| {
+                pair[0].is_ident(name) && matches!(pair[1].kind, TokKind::Punct(',' | '}' | ';'))
+            }) {
+                return true;
+            }
+            continue;
+        }
+        if !item.get(1).is_some_and(|t| t.is_ident(name)) {
+            continue;
+        }
+        if rest.is_empty() {
+            let matches_kind = match kind {
+                SourceItem::Public => matches!(
+                    item[0].as_ident(),
+                    Some(
+                        "struct"
+                            | "enum"
+                            | "trait"
+                            | "type"
+                            | "fn"
+                            | "mod"
+                            | "union"
+                            | "const"
+                            | "static"
+                    )
+                ),
+                SourceItem::Test => {
+                    test && !ignored
+                        && item[0].is_ident("fn")
+                        && item.get(2).is_some_and(|t| t.is_punct('('))
+                        && item.get(3).is_some_and(|t| t.is_punct(')'))
+                        && item.last().is_some_and(|t| t.is_punct('}'))
+                }
+            };
+            if matches_kind {
+                return true;
+            }
+            continue;
+        }
+        if !item[0].is_ident("mod") || item.len() < 3 {
+            continue;
+        }
+        let child = dir.join(name);
+        if item[2].is_punct('{') && item.last().is_some_and(|t| t.is_punct('}')) {
+            if module_declares(&item[3..item.len() - 1], &child, rest, kind) {
+                return true;
+            }
+        } else if item[2].is_punct(';') {
+            let file = if let Some(custom) = attrs.path_override {
+                if Path::new(&custom)
+                    .components()
+                    .any(|c| !matches!(c, std::path::Component::Normal(_)))
+                {
+                    continue;
+                }
+                dir.join(custom)
+            } else {
+                let direct = child.with_extension("rs");
+                if direct.is_file() {
+                    direct
+                } else {
+                    child.join("mod.rs")
+                }
+            };
+            if fs::read_to_string(file)
+                .is_ok_and(|src| module_declares(&lex_rust(&src), &child, rest, kind))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Parse Rust visibility starting at `pos`.
 /// Returns `(is_unrestricted_pub, next_index)`.
 fn parse_visibility(toks: &[Tok], pos: usize, end: usize) -> (bool, usize) {

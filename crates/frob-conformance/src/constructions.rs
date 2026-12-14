@@ -19,6 +19,7 @@ use frob_core::evidence::DetClass;
 use frob_core::id::hash_blob;
 use frob_core::registry::toml::{self, Fields, Spanned, Table, Value};
 use frob_core::stack::{BUILD_IDENTITY_MODE, BUILT_UNDER};
+use frob_core::testkit::l6_l7::{SourceItem, declares_item};
 use frob_core::testkit::registry::{
     ControlState, Controls, KNOWN_ANSWERS_PATH, KnownAnswers, root as default_workspace_root,
 };
@@ -1858,25 +1859,12 @@ fn is_valid_test_path(path: &str) -> bool {
     crate_ok && rest_ok
 }
 
-fn dir_contains_rust_decl(dir: &Path, patterns: &[String]) -> bool {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return false;
-    };
-    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
-            if dir_contains_rust_decl(&path, patterns) {
-                return true;
-            }
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
-            && let Ok(src) = fs::read_to_string(&path)
-            && patterns.iter().any(|p| src.contains(p.as_str()))
-        {
-            return true;
-        }
+fn source_crate(root: &Path, name: &str) -> PathBuf {
+    if name == "docking_exact" {
+        root.join("tools/pilots/docking_exact")
+    } else {
+        root.join("crates").join(name.replace('_', "-"))
     }
-    false
 }
 
 fn check_rust_type_in_tree(root: &Path, rust_type: &str) -> Result<(), String> {
@@ -1886,55 +1874,13 @@ fn check_rust_type_in_tree(root: &Path, rust_type: &str) -> Result<(), String> {
         ));
     }
     let parts: Vec<&str> = rust_type.split("::").collect();
-    let crate_dir_name = parts[0].replace('_', "-");
-    let leaf = parts[parts.len() - 1];
-    let crate_src = root.join("crates").join(&crate_dir_name).join("src");
-    if !crate_src.is_dir() {
-        return Err(format!(
-            "crate source directory `crates/{crate_dir_name}/src` for `{rust_type}` does not exist"
-        ));
-    }
-    let patterns = [
-        format!("pub struct {leaf}"),
-        format!("pub enum {leaf}"),
-        format!("pub trait {leaf}"),
-        format!("pub type {leaf}"),
-        format!("pub fn {leaf}"),
-        format!("pub mod {leaf}"),
-    ];
-    if dir_contains_rust_decl(&crate_src, &patterns) {
-        return Ok(());
-    }
-    if dir_contains_pub_use_leaf(&crate_src, leaf) {
+    let lib = source_crate(root, parts[0]).join("src/lib.rs");
+    if declares_item(&lib, &parts[1..], SourceItem::Public) {
         return Ok(());
     }
     Err(format!(
-        "public item `{leaf}` for `{rust_type}` not found under `crates/{crate_dir_name}/src`"
+        "public item `{rust_type}` not found from the crate root"
     ))
-}
-
-fn dir_contains_pub_use_leaf(dir: &Path, leaf: &str) -> bool {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return false;
-    };
-    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
-            if dir_contains_pub_use_leaf(&path, leaf) {
-                return true;
-            }
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
-            && let Ok(src) = fs::read_to_string(&path)
-        {
-            for line in src.lines() {
-                if line.contains("pub use ") && contains_word_exact(line, leaf) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 fn check_test_exists_in_tree(root: &Path, test_path: &str) -> Result<(), String> {
@@ -1944,22 +1890,27 @@ fn check_test_exists_in_tree(root: &Path, test_path: &str) -> Result<(), String>
         ));
     }
     let parts: Vec<&str> = test_path.split("::").collect();
-    let crate_dir_name = parts[0].replace('_', "-");
-    let fn_name = parts[parts.len() - 1];
-    let crate_root = root.join("crates").join(&crate_dir_name);
-    if !crate_root.is_dir() {
-        return Err(format!(
-            "owning test crate directory `crates/{crate_dir_name}` for `{test_path}` does not exist"
-        ));
+    let crate_root = source_crate(root, parts[0]);
+    // An integration target is rooted at tests/<target>.rs or tests/<target>/main.rs.
+    // Unit tests instead start at the library root, with the full module path.
+    if parts.len() >= 3 {
+        let target = crate_root.join("tests").join(parts[1]);
+        if [target.with_extension("rs"), target.join("main.rs")]
+            .iter()
+            .any(|file| declares_item(file, &parts[2..], SourceItem::Test))
+        {
+            return Ok(());
+        }
     }
-    let fn_pattern = vec![format!("fn {fn_name}("), format!("fn {fn_name} (")];
-    if dir_contains_rust_decl(&crate_root.join("tests"), &fn_pattern)
-        || dir_contains_rust_decl(&crate_root.join("src"), &fn_pattern)
-    {
+    if declares_item(
+        &crate_root.join("src/lib.rs"),
+        &parts[1..],
+        SourceItem::Test,
+    ) {
         return Ok(());
     }
     Err(format!(
-        "test function `{fn_name}` for `{test_path}` not found under `crates/{crate_dir_name}/tests` or `src`"
+        "no matching #[test] function `{test_path}` in the named target or module"
     ))
 }
 
@@ -2111,7 +2062,6 @@ pub fn check_register(
         let is_due = first_ms.is_some_and(|m| opts.current_milestone >= m);
 
         let mut missing_obligations: Vec<String> = Vec::new();
-        let row_findings_before = findings.len();
 
         // Obligation 1: rust_type
         if row.rust_type.trim().is_empty() {
@@ -2342,7 +2292,9 @@ pub fn check_register(
                 first_milestone: first_ms.map(|m| format!("M{m}")),
                 missing_fields: missing_obligations,
             });
-        } else if findings.len() == row_findings_before {
+        } else if !findings.iter().any(|finding| finding.subject == row.id) {
+            // Identity, gate and known-answer checks run before the obligations.
+            // A row that failed any of them cannot also count as discharged.
             active_discharged += 1;
         }
     }

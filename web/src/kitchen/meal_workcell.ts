@@ -330,6 +330,7 @@ export class MealWorkcell {
       rackPassage?: [FloorPoint, FloorPoint];
       clearOfStation?: boolean;
       blockedByOwnArm?: boolean;
+      blockedOnVessel?: boolean;
       armBodyClear?: { origin: Vector3; normal: Vector3; deadlineS: number };
       unopposedPad?: boolean;
       clearFinger?: Vector3;
@@ -3142,10 +3143,12 @@ export class MealWorkcell {
       // A hard shoulder stop can prevent the last few centimetres of docking.
       // The actual wrist must already be reaching for this station's commanded pickup.
       const distance = dock ? Math.hypot(pose.x - dock[0], pose.y - dock[1]) : Infinity;
-      const stoppedAtGoal = dock && stage && stage.step >= 2 && target &&
+      const stoppedAtDock = dock && target &&
         Math.hypot(robot.goal_pos_m[0] - dock[0], robot.goal_pos_m[1] - dock[1]) < 1e-5 &&
         distance < .11 && robot.velocity.speed_mps < .025 && Math.abs(robot.velocity.angular_rps[2]) < .055;
-      const atFinalReach = stoppedAtGoal && this.at.distanceTo(target) < .24;
+      const stoppedAtGoal = Boolean(stoppedAtDock && stage && stage.step >= 2);
+      const atVesselReach = Boolean(stoppedAtDock && this.at.distanceTo(target) < .24);
+      const atFinalReach = stoppedAtGoal && atVesselReach;
       const last = this.blockedPickups.get(id);
       // Time with a retracted hand is never evidence of sustained contact.
       const prior = Boolean(last?.missedDock) === Boolean(freeHand) ? last : undefined;
@@ -3154,7 +3157,7 @@ export class MealWorkcell {
       const strike = freeHand ? undefined : resolved.contacts.find(c => {
           if (c.a.agent !== id || c.compliant) return false;
           if (c.b.fixture) return (c.b.fixture !== "vessel:" + cargo ||
-            (atFinalReach && !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet))) &&
+            (atVesselReach && !this.contacts.grasp.opposedPinch(id, cargo, this.options.cadFleet))) &&
             /hand|finger|index|middle|thumb|jaw|gripper|wrist/i.test(c.a.link ?? "");
           return c.b.agent === id && target && (this.options.controller.isTaskDocked(id) || atFinalReach) &&
             [c.a.link, c.b.link].some(link => isArmLink(link));
@@ -3211,7 +3214,8 @@ export class MealWorkcell {
         const fixture = strike.b.fixture ?? `self:${strike.a.link}/${strike.a.shape}:${strike.b.link}/${strike.b.shape}`;
         // The earliest hard contact can alternate across successive sweeps. Count the
         // same failed reach only while both the accepted hand and chassis stay put.
-        const continues = prior?.job === a.id && prior.seconds > 0 && (atFinalReach ? stationary : prior.fixture === fixture);
+        const continues = prior?.job === a.id && prior.seconds > 0 &&
+          (atFinalReach || (atVesselReach && strike.b.fixture === "vessel:" + cargo) ? stationary : prior.fixture === fixture);
         const seconds = continues ? prior.seconds + dt : dt;
         selfStop = !strike.b.fixture ? fixture : continues && stationary ? prior.selfStop : undefined;
         unopposedPad = Boolean(continues && prior.unopposedPad);
@@ -3264,6 +3268,7 @@ export class MealWorkcell {
         object: cargo,
         unheld: true,
         blockedByOwnArm: Boolean(selfStop),
+        blockedOnVessel: Boolean(contact && !contact.compliant && contact.b.fixture === "vessel:" + cargo),
         armBodyClear,
         unopposedPad,
         waistPitch: this.options.cadFleet.saveWorkGrip(id)?.waistPitch,
@@ -3648,7 +3653,7 @@ export class MealWorkcell {
             releasing.waistPitch, { precision: "carry", selfContacts });
           continue;
         }
-        if ((releasing?.blockedByOwnArm || releasing?.unopposedPad) &&
+        if ((releasing?.blockedByOwnArm || releasing?.blockedOnVessel || releasing?.unopposedPad) &&
             this.contacts.world.gapsBetween({agent:r.id}, {agent:releasing.object}, opening).length) {
           if (releasing.unopposedPad) {
             // While the opposite jaw is in air, unload the pad along the steel

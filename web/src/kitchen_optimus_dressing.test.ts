@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Box3, Group, Quaternion, Scene, Vector3 } from "three";
+import { Box3, Group, Scene, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import * as thermal from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -806,6 +806,142 @@ for (const hz of [30, 32]) {
       cell.dispose();
     }
   }, 180_000);
+
+  test(`Optimus hands off broccoli-stock after a stage-1 rigid knuckle stop, retracts with held fingers, and clears the freezer for quad-arm-01 at ${hz} Hz`, async () => {
+    const { b, cell, controller, props, cadFleet, contacts, id } = await setupDressingAssay({ withCrew: false });
+    try {
+      b.completed.delete("broccoli-stock");
+      b.side.completed.delete("broccoli-stock");
+      b.lots["broccoli-stock"].at = "freezer";
+      b.lots["broccoli-stock"].holder = null as string | null;
+      b.assignments.clear();
+      const r = controller.robots.find(x => x.id === id)!;
+      const dog = controller.robots.find(x => x.id === "quad-arm-01")!;
+      r.pose.t = [7.00, 6.8612, 0];
+      r.yaw_rad = 3.14135;
+      r.pose.q = [0, 0, Math.sin(3.14135 / 2), Math.cos(3.14135 / 2)];
+      dog.pose.t = [6.6806, 0.6677, 0];
+      dog.yaw_rad = 3.103;
+      dog.pose.q = [0, 0, Math.sin(dog.yaw_rad / 2), Math.cos(dog.yaw_rad / 2)];
+      (cell as unknown as { waiting: Map<string, [number, number]> }).waiting.set(id, [9.116, 5.759]);
+      b.assignments.set(id, { worker: id, id: "broccoli-stock", station: "freezer", phase: "collect", progress: 0 });
+      props.update(b);
+      const dt = 1 / hz;
+      let packet = controller.snapshot();
+      let maxStage = -1;
+      let firstStage1VesselHitS: number | undefined;
+      let everHeldByOptimus = false;
+      let dogHeld = false;
+      let dogOpposedPinch = false;
+      let optClearedX = 0;
+      let doorHits = 0;
+      let minRigidGapM = Infinity;
+      for (let tick = 0; tick < hz * 60; tick++) {
+        cell.beforeStep(dt, packet);
+        packet = controller.step(dt, idleInput);
+        cell.afterStep(packet);
+        const snap = cell.snapshot()!;
+        const assign = snap.assignments.find(x => x.id === "broccoli-stock");
+        const res = contacts.last?.agents.get(id);
+        if (res) {
+          for (const c of res.contacts) {
+            if (!c.compliant && c.gap_m < minRigidGapM) minRigidGapM = c.gap_m;
+          }
+          if (res.fraction < 0.02 && res.contacts.some(c =>
+            (c.a.agent ?? c.a.fixture) === "fx_walkin_freezer_10x14_cam_door" ||
+            (c.b.agent ?? c.b.fixture) === "fx_walkin_freezer_10x14_cam_door")) {
+            doorHits++;
+          }
+        }
+        if (assign?.worker === id) {
+          if ((assign.approachStage ?? -1) > maxStage) maxStage = assign.approachStage!;
+          if (assign.approachStage === 1 && res && res.fraction < 0.02 &&
+            res.contacts.some(c => !c.compliant && c.a.agent === id && c.b.fixture === "vessel:broccoli-stock")) {
+            firstStage1VesselHitS ??= b.elapsedS;
+          }
+        }
+        if (b.pickupHandoffs.length) optClearedX = Math.max(optClearedX, r.pose.t[0]!);
+        if (b.lots["broccoli-stock"].holder === id) everHeldByOptimus = true;
+        if (b.lots["broccoli-stock"].holder === "quad-arm-01") {
+          dogHeld = true;
+          dogOpposedPinch = contacts.grasp.opposedPinch("quad-arm-01", "broccoli-stock", cadFleet);
+          break;
+        }
+      }
+      const handoff = b.pickupHandoffs.find(h => h.job === "broccoli-stock" && h.worker === id);
+      const diag = JSON.stringify({
+        hz, maxStage, firstStage1VesselHitS, handoff, everHeldByOptimus, dogHeld, dogOpposedPinch,
+        optClearedX: +optClearedX.toFixed(3), doorHits, minRigidGapM: +minRigidGapM.toFixed(6),
+        releasing: (cell as unknown as { releasing: Map<string, unknown> }).releasing.has(id),
+      });
+      expect(maxStage, diag).toBe(1);
+      expect(firstStage1VesselHitS, diag).toBeDefined();
+      expect(handoff, diag).toEqual(expect.objectContaining({
+        job: "broccoli-stock",
+        worker: id,
+        fixture: "vessel:broccoli-stock",
+      }));
+      expect((handoff?.atS ?? 0) - (firstStage1VesselHitS ?? 0), diag).toBeGreaterThanOrEqual(7.95);
+      expect(everHeldByOptimus, diag).toBe(false);
+      expect((cell as unknown as { releasing: Map<string, unknown> }).releasing.has(id), diag).toBe(false);
+      expect(doorHits, diag).toBe(0);
+      expect(optClearedX, diag).toBeGreaterThan(5.8);
+      expect(minRigidGapM, diag).toBeGreaterThanOrEqual(-1e-6);
+      expect(dogHeld, diag).toBe(true);
+      expect(dogOpposedPinch, diag).toBe(true);
+    } finally {
+      cell.dispose();
+    }
+  }, 180_000);
+
+  if (hz === 30) {
+    test("a stage-1 rigid knuckle stop on broccoli-stock fails closed when no replacement carrier is free", async () => {
+      const { b, cell, controller, props, contacts, id } = await setupDressingAssay({ withCrew: false });
+      try {
+        b.completed.delete("broccoli-stock");
+        b.side.completed.delete("broccoli-stock");
+        b.lots["broccoli-stock"].at = "freezer";
+        b.lots["broccoli-stock"].holder = null as string | null;
+        b.assignments.clear();
+        const r = controller.robots.find(x => x.id === id)!;
+        controller.robots.splice(0, controller.robots.length, r);
+        r.pose.t = [7.00, 6.8612, 0];
+        r.yaw_rad = 3.14135;
+        r.pose.q = [0, 0, Math.sin(3.14135 / 2), Math.cos(3.14135 / 2)];
+        b.assignments.set(id, { worker: id, id: "broccoli-stock", station: "freezer", phase: "collect", progress: 0 });
+        props.update(b);
+        const dt = 1 / 30;
+        let packet = controller.snapshot();
+        let firstStage1VesselHitS: number | undefined;
+        let minRigidGapM = Infinity;
+        for (let tick = 0; tick < 30 * 20; tick++) {
+          cell.beforeStep(dt, packet);
+          packet = controller.step(dt, idleInput);
+          cell.afterStep(packet);
+          const snap = cell.snapshot()!;
+          const assign = snap.assignments.find(x => x.id === "broccoli-stock");
+          const res = contacts.last?.agents.get(id);
+          if (res) {
+            for (const c of res.contacts) {
+              if (!c.compliant && c.gap_m < minRigidGapM) minRigidGapM = c.gap_m;
+            }
+            if (assign?.worker === id && assign.approachStage === 1 && res.fraction < 0.02 &&
+              res.contacts.some(c => !c.compliant && c.a.agent === id && c.b.fixture === "vessel:broccoli-stock")) {
+              firstStage1VesselHitS ??= b.elapsedS;
+            }
+          }
+        }
+        expect(firstStage1VesselHitS).toBeDefined();
+        expect(b.elapsedS - (firstStage1VesselHitS ?? Infinity)).toBeGreaterThanOrEqual(9);
+        expect(b.pickupHandoffs).toHaveLength(0);
+        expect(b.lots["broccoli-stock"].holder).toBeNull();
+        expect(b.assignments.get(id)?.id).toBe("broccoli-stock");
+        expect(minRigidGapM).toBeGreaterThanOrEqual(-1e-6);
+      } finally {
+        cell.dispose();
+      }
+    }, 180_000);
+  }
 
   test(`Optimus clears a standing P95 cook south of the holding cabinet after combi dressing placement at ${hz} Hz`, async () => {
     const { b, cell, controller, props, contacts, id } = await setupDressingAssay({ withCrew: true });

@@ -43,6 +43,9 @@ severity-tally-printed-rows-only = { tier = "S" }
 cuda = { tier = "S" }
 metal = { tier = "S" }
 oracle-fsci = { tier = "S" }
+nc-9997 = { tier = "S" }
+nc-9998 = { tier = "S" }
+nc-9999 = { tier = "S" }
 
 [[gate]]
 id = "GATE-GAUNT-01"

@@ -9,7 +9,7 @@ This document is the gate-status half of the release rubric. For the full releas
 
 | Gate | Claim | Status | Measured | Controls | Fallback |
 |---|---|---|---|---|---|
-| GATE-GAUNT-01 | known-answer | open |  | 0 of 1 caught | — |
+| GATE-GAUNT-01 | known-answer | open |  | 0 of 6 caught | — |
 | GATE-GAUNT-02 | known-answer | open |  | **none registered** | — |
 | GATE-GAUNT-05 | known-answer | open |  | 0 of 1 caught | — |
 | GATE-GAUNT-08 | known-answer | open |  | 0 of 1 caught | — |

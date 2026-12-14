@@ -575,6 +575,8 @@ elif cmd == "inspect_edit":
     delta = header["delta.head.weight"]
     if delta != {"dtype": "F64", "shape": [3, 4], "data_offsets": [0, 96]} or len(raw) != end + 96:
         raise SystemExit("missing or malformed measured head delta")
+    if binding["anchor_limit"] != 0.01 or binding["max_anchor_leakage"] != 0:
+        raise SystemExit("saved edit lost the original bound or measured leakage")
     print("|".join([binding["patch_id"], binding["anchor_bank_digest"], plain_b3(raw)]))
 elif cmd == "setup_durable":
     setup_durable_inputs(Path(sys.argv[3]))
@@ -704,6 +706,40 @@ e2e_expect_refusal FROB-REF-503 3 -- \
 e2e_assert_json "edit_crossed_pointer" "/refusal/pointer" "/weight_id/expect_patch"
 e2e_assert_json "edit_crossed_observed" "/refusal/observed" "${EDIT_HASH_A}"
 e2e_assert_eq "edit_crossed_no_write" "$([ ! -e "${WORK}/crossed.safetensors" ] && echo absent || echo present)" absent
+
+# A and B both change only the last coefficient. Their saved deltas
+# overlap, and even a permitted stack must use the original bank.
+e2e_step "saved_edits" "Compose and bisect measured files in fresh processes without the source specs"
+EDIT_FILES="${EDIT_A},${EDIT_B}"
+EDIT_PINS="${EDIT_HASH_A},${EDIT_HASH_B}"
+e2e_expect_refusal FROB-REF-503 3 -- \
+  "${FROB_BIN}" weights compose "${BASE_CKPT}" --anchor-bank "${ANCHOR_BANK}" \
+  --patches "${EDIT_FILES}" --patch-digests "${EDIT_HASH_B},${EDIT_HASH_A}" \
+  --key wsp04-saved-swap --json
+e2e_assert_json "saved_cross_pointer" "/refusal/pointer" "/weight_id/patch_blake3"
+e2e_expect_refusal FROB-REF-506 3 -- \
+  "${FROB_BIN}" weights compose "${BASE_CKPT}" --anchor-bank "${ANCHOR_BANK}" \
+  --patches "${EDIT_FILES}" --patch-digests "${EDIT_PINS}" --key wsp04-saved-cosine --json
+e2e_cmd --name "compose_saved_edits" -- \
+  "${FROB_BIN}" weights compose "${BASE_CKPT}" --anchor-bank "${ANCHOR_BANK}" \
+  --patches "${EDIT_FILES}" --patch-digests "${EDIT_PINS}" --max-cosine 1 \
+  --out-patch "${WORK}/ab.fwpatch" --key wsp04-saved-pair --json
+e2e_assert_eq "saved_pair_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "saved_first" "/result/patch_ids/0" "${PATCH_ID_A}"
+e2e_assert_json "saved_second" "/result/patch_ids/1" "${PATCH_ID_B}"
+e2e_assert_json "saved_pair_bank" "/result/anchor_bank_digest" "${SEED_DIGEST}"
+EDIT_AB_ID="$(e2e_get "/result/patch_id")"
+EDIT_AB_HASH="$(e2e_get "/result/patch_blake3")"
+e2e_assert_eq "saved_pair_binding" "$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_edit "${WORK}/ab.fwpatch")" \
+  "${EDIT_AB_ID}|${SEED_DIGEST}|${EDIT_AB_HASH}"
+printf '%s\n' '{"probe_tensor":"head.weight","max_abs_threshold":0.75}' > "${WORK}/predicate.json"
+e2e_cmd --name "bisect_saved_edits" -- \
+  "${FROB_BIN}" weights bisect "${BASE_CKPT}" --stack "${WORK}/predicate.json" \
+  --anchor-bank "${ANCHOR_BANK}" --patches "${EDIT_FILES}" --patch-digests "${EDIT_PINS}" \
+  --key wsp04-saved-bisect --json
+e2e_assert_eq "saved_probe_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "saved_probe_offender" "/result/offending_index" "1"
+e2e_assert_json "saved_probe_excised" "/result/excision_restores_pass" "true"
 
 e2e_cmd --name "weights_diff_head_a" -- \
   "${FROB_BIN}" weights diff "${BASE_CKPT}" "${PATCHED_A}" --json

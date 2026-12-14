@@ -6,7 +6,9 @@
   "required": ["weight", "stack"],
   "properties": {
     "weight": {"type": "string", "minLength": 1, "description": "Base SafeTensors checkpoint path."},
-    "stack": {"type": "string", "minLength": 1, "description": "JSON file listing ordered patch stack and probe predicate. The stack or individual specs can pin anchor_bank_digest."},
+    "stack": {"type": "string", "minLength": 1, "description": "JSON file with probe_tensor and max_abs_threshold. Include an inline patches array of specs or supply saved edits separately. The stack or individual specs can pin anchor_bank_digest."},
+    "patches": {"type": "string", "minLength": 1, "description": "Comma-separated measured .fwpatch paths for a stack without inline patches. Requires patch_digests and anchor_bank."},
+    "patch_digests": {"type": "string", "minLength": 1, "description": "Comma-separated patch_blake3 values in file order. Verify every saved edit against the parent and ordered bank before probing, up to 1024 files and 256 MiB total."},
     "anchor_bank": {"type": "string", "minLength": 1, "description": "Shared weights.patch bank JSON. Required for a pinned stack. Reprojects edits and measures each probed composition on these samples."}
   },
   "additionalProperties": false,

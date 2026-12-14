@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use frob_core::id::hash_blob;
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
-    EditTargetScope, PatchContext, SurgicalOperator, apply_surgical_patch,
+    EditTargetScope, PatchContext, SurgicalOperator, WeightPatch, apply_surgical_patch,
     bisect_patches_with_bank, checkpoint_anchor_leakage, compose_patches,
     compose_patches_with_bank, max_pairwise_cosine_overlap,
 };
@@ -66,6 +66,17 @@ fn rank_one(row: &[f64]) -> SurgicalOperator {
     }
 }
 
+fn reopen(base: &SafeTensorsArchive, bank: &AnchorBank, patch: &WeightPatch) -> WeightPatch {
+    let bytes = patch.to_safetensors_bytes().unwrap();
+    let reopened =
+        WeightPatch::read_measured(&bytes, &hash_blob(&bytes).to_hex(), base, bank).unwrap();
+    assert_eq!(reopened.to_safetensors_bytes().unwrap(), bytes);
+    assert_eq!(reopened.patch_id, patch.patch_id);
+    assert_eq!(reopened.patched_weight_id, patch.patched_weight_id);
+    assert_eq!(reopened.max_anchor_leakage, patch.max_anchor_leakage);
+    reopened
+}
+
 #[test]
 fn equal_gram_patch_binds_checked_samples_through_serialization() {
     let a = rebuild([1.0, 8.0]);
@@ -121,6 +132,16 @@ fn equal_gram_patch_binds_checked_samples_through_serialization() {
             .unwrap()
     );
     assert_ne!(bytes, pb.to_safetensors_bytes().unwrap());
+    let pin = hash_blob(&bytes).to_hex();
+    assert_eq!(reopen(&base, &a, &pa), pa);
+    let wrong = parent(&[1.0], TensorDtype::F64);
+    for rejected in [
+        WeightPatch::read_measured(&bytes, &pin, &base, &b),
+        WeightPatch::read_measured(&bytes, &pin, &wrong, &a),
+        WeightPatch::read_measured(&pb.to_safetensors_bytes().unwrap(), &pin, &base, &b),
+    ] {
+        assert_eq!(rejected.unwrap_err().refusal_code(), "FROB-REF-503");
+    }
     let decoded = SafeTensorsArchive::decode_and_verify(&bytes).unwrap();
     let meta = &decoded.metadata["frob.weightpatch/1"];
     assert!(meta.contains(&format!(
@@ -128,6 +149,47 @@ fn equal_gram_patch_binds_checked_samples_through_serialization() {
         reference([1.0, 8.0])
     )));
     assert!(meta.contains(pa.patch_id.as_str()));
+    // A recomputed outer hash cannot make edited counters, a summary from
+    // before limits were retained, or a different checkpoint valid.
+    let historical = format!(
+        r#"{{"anchor_bank_digest":"{}","operator_kind":"RankKCausalEdit","params_modified":1,"params_total":1,"parent_weight_id":"{}","patch_id":"{}","patched_weight_id":"{}"}}"#,
+        a.digest_hex(),
+        pa.parent_weight_id,
+        pa.patch_id,
+        pa.patched_weight_id
+    );
+    for changed in [
+        historical,
+        meta.replace(r#""params_modified":1"#, r#""params_modified":0"#),
+        meta.replace(pa.patched_weight_id.as_str(), pa.parent_weight_id.as_str()),
+        meta.replace(pa.patch_id.as_str(), pb.patch_id.as_str()),
+    ] {
+        assert_ne!(&changed, meta);
+        let mut altered = decoded.clone();
+        altered
+            .metadata
+            .insert("frob.weightpatch/1".to_owned(), changed);
+        let file = altered.encode_canonical().unwrap();
+        SafeTensorsArchive::decode_and_verify(&file).unwrap();
+        assert_eq!(
+            WeightPatch::read_measured(&file, &hash_blob(&file).to_hex(), &base, &a)
+                .unwrap_err()
+                .refusal_code(),
+            "FROB-REF-503"
+        );
+    }
+    let mut changed = decoded.clone();
+    changed.tensors.insert(
+        "delta.w".into(),
+        TensorData::from_f64(vec![1, 1], &[1.0 / 2048.0], TensorDtype::F64).unwrap(),
+    );
+    let file = changed.encode_canonical().unwrap();
+    assert_eq!(
+        WeightPatch::read_measured(&file, &hash_blob(&file).to_hex(), &base, &a)
+            .unwrap_err()
+            .refusal_code(),
+        "FROB-REF-503"
+    );
     let mut crossed = pa.clone();
     crossed.anchor_bank_digest = pb.anchor_bank_digest;
     assert!(crossed.verify_anchor_bank(&b).is_err());
@@ -369,15 +431,31 @@ fn protected_stack_checks_joint_action_and_excision() {
     assert_eq!(out, same);
     assert_ne!(combined.patch_id, reversed.patch_id);
     let strict = [make([3.0, 0.0], limit.next_down()), patches[1].clone()];
+    assert_eq!(strict[0].patch_id, patches[0].patch_id);
+    assert_ne!(
+        strict[0].to_safetensors_bytes().unwrap(),
+        patches[0].to_safetensors_bytes().unwrap()
+    );
+    let loaded = patches.each_ref().map(|p| reopen(&base, &bank, p));
+    assert_eq!(compose(&loaded).unwrap(), (out.clone(), combined.clone()));
+    let loaded_strict = strict.each_ref().map(|p| reopen(&base, &bank, p));
+    assert_eq!(
+        compose(&loaded_strict).unwrap_err().refusal_code(),
+        "FROB-REF-506"
+    );
+    let aggregate = reopen(&base, &bank, &combined);
+    assert_eq!(compose(&[aggregate]).unwrap().0, out);
     let conflict = compose(&strict).unwrap_err();
     assert!(
         matches!(conflict, WeightsError::AnchorConflict { index: 1, observed, required }
         if observed == limit && required == limit.next_down())
     );
-    let res = bisect_patches_with_bank(&base, &patches, Some(&bank), |cand| {
-        cand.tensors["w"].to_f64_vec().unwrap()[1] == 0.0
-    })
-    .unwrap();
+    let probe = |cand: &SafeTensorsArchive| cand.tensors["w"].to_f64_vec().unwrap()[1] == 0.0;
+    let res = bisect_patches_with_bank(&base, &patches, Some(&bank), probe).unwrap();
+    assert_eq!(
+        bisect_patches_with_bank(&base, &loaded, Some(&bank), probe).unwrap(),
+        res
+    );
     assert_eq!(res.offending_index, Some(1));
     assert!(res.excision_restores_pass);
     writeln!(
@@ -424,6 +502,12 @@ fn protected_stack_measures_stored_slots_and_rounded_sum() {
     }
     let (_, cancel) = compose(&[slot("a", ulp), slot("b", -ulp)]).unwrap();
     assert_eq!(cancel.max_anchor_leakage, 0.0);
+    let loaded = [
+        reopen(&base, &bank, &slot("a", ulp)),
+        reopen(&base, &bank, &slot("b", -ulp)),
+    ];
+    assert_eq!(compose(&loaded).unwrap().1.patch_id, cancel.patch_id);
+    reopen(&base, &bank, &cancel);
 }
 
 #[test]
@@ -442,6 +526,13 @@ fn measured_delta_roundtrips_without_a_second_rounding() {
             ..context(&bank, ulp)
         };
         let (checked, patch) = apply_surgical_patch(&base, &rank_one(&[2.0 * d]), &ctx).unwrap();
+        let loaded = reopen(&base, &bank, &patch);
+        assert_eq!(
+            compose_patches_with_bank(&base, &[loaded], 1.0, Some(&bank))
+                .unwrap()
+                .0,
+            checked
+        );
         assert_eq!(checked.tensors["w"].to_f64_vec().unwrap(), [1.0 + ulp]);
         let encoded =
             SafeTensorsArchive::decode_and_verify(&patch.to_safetensors_bytes().unwrap()).unwrap();

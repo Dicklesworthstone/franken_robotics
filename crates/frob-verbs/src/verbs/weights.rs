@@ -21,8 +21,8 @@ use frob_weights::gauntlet::{
 };
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
-    AnalyticalModuleKind, EditTargetScope, PatchContext, SurgicalOperator, WeightPatch,
-    apply_surgical_patch, bisect_patches_with_bank, compose_patches_with_bank,
+    AnalyticalModuleKind, EditTargetScope, MAX_PATCH_MEMBERS, PatchContext, SurgicalOperator,
+    WeightPatch, apply_surgical_patch, bisect_patches_with_bank, compose_patches_with_bank,
     max_pairwise_cosine_overlap,
 };
 use frob_weights::project::{
@@ -1310,6 +1310,45 @@ fn patch_result(wp: &WeightPatch) -> Result<Vec<(String, Tree)>, HandlerFault> {
     ])
 }
 
+// Digest order is significant. Validate the complete list, including
+// members beyond a bisection failure, before evaluating a single prefix.
+fn load_measured_stack(
+    archive: &SafeTensorsArchive,
+    bank: Option<&AnchorBank>,
+    paths: &str,
+    digests: &str,
+) -> Result<Vec<WeightPatch>, HandlerFault> {
+    let bank =
+        bank.ok_or_else(|| bad_arg("anchor_bank", "saved edits require their measured bank"))?;
+    let files = paths.split(',').map(str::trim);
+    let pins = digests.split(',').map(str::trim);
+    let count = files.clone().count();
+    if count > MAX_PATCH_MEMBERS || files.clone().any(str::is_empty) {
+        return Err(bad_arg("patches", "expected 1 to 1024 nonempty file paths"));
+    }
+    if pins.clone().count() != count
+        || pins.clone().any(|pin| {
+            pin.len() != 64
+                || !pin
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    {
+        return Err(bad_arg(
+            "patch_digests",
+            "expected one lowercase BLAKE3 hex digest per file",
+        ));
+    }
+    let mut remaining = MAX_IN_MEMORY_ARCHIVE_BYTES;
+    let mut edits = Vec::with_capacity(count);
+    for (path, pin) in files.zip(pins) {
+        let bytes = read_bounded_regular(path, remaining, "patches")?;
+        remaining -= bytes.len();
+        edits.push(WeightPatch::read_measured(&bytes, pin, archive, bank).map_err(weights_fault)?);
+    }
+    Ok(edits)
+}
+
 fn compose(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -1341,16 +1380,21 @@ fn compose(
 
     let archive = load_archive(weight_path, "weight")?;
     let bank = request_bank(req)?;
-    let mut patch_objs = Vec::new();
     let specs = patches_csv
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    for p_path in specs.clone() {
-        let spec = load_json_tree(p_path, "patches")?;
-        let (_, wp) = apply_spec(&archive, &spec, bank.as_ref(), None, None, None)?;
-        patch_objs.push(wp);
-    }
+    let patch_objs = if let Some(pins) = req.args.get("patch_digests").and_then(Tree::as_str) {
+        load_measured_stack(&archive, bank.as_ref(), patches_csv, pins)?
+    } else {
+        let mut patches = Vec::new();
+        for path in specs.clone() {
+            let spec = load_json_tree(path, "patches")?;
+            let (_, wp) = apply_spec(&archive, &spec, bank.as_ref(), None, None, None)?;
+            patches.push(wp);
+        }
+        patches
+    };
     if patch_objs.is_empty() {
         return Err(bad_arg(
             "patches",
@@ -1438,21 +1482,37 @@ fn bisect(
         .and_then(Tree::as_f64)
         .filter(|v| v.is_finite() && *v >= 0.0)
         .ok_or_else(|| bad_arg("stack", "missing finite `max_abs_threshold`"))?;
-    let patch_arr = stack
-        .get("patches")
-        .and_then(Tree::as_array)
-        .ok_or_else(|| bad_arg("stack", "missing `patches` array"))?;
-
     let bank = request_bank(req)?;
     verify_bank_pin(&stack, bank.as_ref())?;
     if !archive.tensors.contains_key(&probe_tensor) {
         return Err(bad_arg("stack", "probe_tensor missing from parent"));
     }
-    let mut patches = Vec::with_capacity(patch_arr.len());
-    for (index, item) in patch_arr.iter().enumerate() {
-        let (_, wp) = apply_spec(&archive, item, bank.as_ref(), None, None, Some(index))?;
-        patches.push(wp);
-    }
+    let patches = match (
+        stack.get("patches"),
+        req.args.get("patches").and_then(Tree::as_str),
+        req.args.get("patch_digests").and_then(Tree::as_str),
+    ) {
+        (None, Some(paths), Some(pins)) => {
+            load_measured_stack(&archive, bank.as_ref(), paths, pins)?
+        }
+        (Some(inline), None, None) => {
+            let items = inline
+                .as_array()
+                .ok_or_else(|| bad_arg("stack", "expected `patches` array"))?;
+            let mut edits = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let (_, wp) = apply_spec(&archive, item, bank.as_ref(), None, None, Some(index))?;
+                edits.push(wp);
+            }
+            edits
+        }
+        _ => {
+            return Err(bad_arg(
+                "stack",
+                "supply either inline patches or both --patches and --patch-digests",
+            ));
+        }
+    };
     let res = bisect_patches_with_bank(&archive, &patches, bank.as_ref(), |cand| {
         cand.tensors
             .get(&probe_tensor)

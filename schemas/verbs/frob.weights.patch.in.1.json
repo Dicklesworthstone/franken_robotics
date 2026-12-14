@@ -9,7 +9,7 @@
     "spec": {"type": "string", "minLength": 1, "description": "JSON patch specification describing the surgical operator and guards. Set anchor_bank_digest to require the exact ordered bank recorded by a previous patch or promotion."},
     "out": {"type": "string", "minLength": 1, "description": "Optional output path for patched SafeTensors checkpoint."},
     "out_patch": {"type": "string", "minLength": 1, "description": "Create a new canonical .fwpatch for an edit measured on anchor_bank. Use a fresh path distinct from out. The edit is saved first and remains available if the checkpoint write fails."},
-    "expect_patch": {"type": "string", "minLength": 1, "description": "Rebuild from the spec and anchor_bank and require an exact match to this saved .fwpatch before writing either output. A mismatch returns FROB-REF-503."},
+    "expect_patch": {"type": "string", "minLength": 1, "description": "Require an exact match to the rebuilt measured edit, including its original leakage limit. Old files lacking the limit cannot establish this match. A mismatch returns FROB-REF-503 before either output is written."},
     "anchor_bank": {"type": "string", "minLength": 1, "description": "Bank JSON with nonempty samples (rows) and optional dim. By default all rows form the initial batch. To replay a promoted bank, include batches in order, each with label and count covering a consecutive slice of samples. Use initial for the original rows and each promoting patch_id for its repaired rows."},
     "symmetry_mode": {"enum": ["none", "exact-group", "empirical-procrustes", "output-reynolds"]},
     "dormancy_receipt": {"type": "string", "minLength": 1, "description": "Optional signed dormancy receipt digest."}

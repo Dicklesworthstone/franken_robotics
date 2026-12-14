@@ -6,11 +6,12 @@
   "required": ["weight", "patches"],
   "properties": {
     "weight": {"type": "string", "minLength": 1, "description": "Parent SafeTensors checkpoint path."},
-    "patches": {"type": "string", "minLength": 1, "description": "Comma-separated list of JSON surgical patch spec paths."},
+    "patches": {"type": "string", "minLength": 1, "description": "Comma-separated JSON surgical patch spec paths, or measured .fwpatch paths when patch_digests is supplied."},
+    "patch_digests": {"type": "string", "minLength": 1, "description": "Comma-separated patch_blake3 values in file order. Reuse up to 1024 saved head or residual edits (256 MiB total) with their parent, ordered anchor_bank and original leakage limits. Files without limits require regeneration from specs."},
     "anchor_bank": {"type": "string", "minLength": 1, "description": "Shared weights.patch bank JSON. Required for any spec with anchor_bank_digest. Checks the combined effect of one action head and additive residual slots against the tightest max_anchor_leakage."},
     "out": {"type": "string", "minLength": 1, "description": "Optional output path for composed SafeTensors checkpoint."},
     "out_patch": {"type": "string", "minLength": 1, "description": "Create a new canonical .fwpatch for an edit measured on anchor_bank. Use a fresh path distinct from out. The edit is saved first and remains available if the checkpoint write fails."},
-    "expect_patch": {"type": "string", "minLength": 1, "description": "Rebuild from the ordered specs and anchor_bank and require an exact match to this saved .fwpatch before writing either output. A mismatch returns FROB-REF-503."},
+    "expect_patch": {"type": "string", "minLength": 1, "description": "Require an exact match to the rebuilt composition, including its tightest leakage limit. A mismatch returns FROB-REF-503 before either output is written."},
     "max_cosine": {"type": "string", "minLength": 1, "description": "Maximum allowed trigger cosine overlap before FROB-REF-506."}
   },
   "additionalProperties": false,

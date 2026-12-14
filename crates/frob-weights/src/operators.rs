@@ -5,7 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use frob_core::id::Blake3;
+use frob_core::id::{Blake3, hash_blob};
+use frob_core::json::{Limits, admit};
 
 use crate::domain_hash_hex;
 use crate::linalg::Matrix;
@@ -566,6 +567,11 @@ pub enum SurgicalOperator {
     },
 }
 
+type TensorDeltas = BTreeMap<String, (Vec<usize>, TensorDtype, Vec<f64>)>;
+
+/// Maximum ordered lineage in a measured edit file (UWSP-01).
+pub const MAX_PATCH_MEMBERS: usize = 1024;
+
 /// Content-addressed `.fwpatch` delta object (`frob.weightpatch/1`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WeightPatch {
@@ -575,7 +581,7 @@ pub struct WeightPatch {
     pub operator_kind: String,
     pub target_scope: EditTargetScope,
     /// Dense additive deltas per tensor name (`f64` canonical deltas), or newly appended `f32` slot tensors.
-    pub tensor_deltas: BTreeMap<String, (Vec<usize>, TensorDtype, Vec<f64>)>,
+    pub tensor_deltas: TensorDeltas,
     /// Newly appended residual slot tensors (for `SafeResidualSlot` and `AnalyticalWeightCompile`).
     pub appended_tensors: BTreeMap<String, TensorData>,
     pub params_modified: u64,
@@ -781,6 +787,14 @@ fn joint_leakage(
     Ok(stored)
 }
 
+fn invalid_patch(detail: &str) -> WeightsError {
+    WeightsError::DigestMismatch {
+        context: "frob.weightpatch/1".to_owned(),
+        expected: "canonical measured edit for this parent and bank".to_owned(),
+        observed: detail.to_owned(),
+    }
+}
+
 impl WeightPatch {
     fn combined_leakage(
         &self,
@@ -859,10 +873,154 @@ impl WeightPatch {
         }
     }
 
+    /// Reopen a measured edit using the full-file BLAKE3 returned by the
+    /// writer. The tensor digest alone does not cover the original limit.
+    /// Replay the final deltas without projecting them a second time.
+    pub fn read_measured(
+        bytes: &[u8],
+        expected_blake3: &str,
+        parent: &SafeTensorsArchive,
+        bank: &AnchorBank,
+    ) -> Result<Self, WeightsError> {
+        let observed = hash_blob(bytes).to_hex();
+        if observed != expected_blake3 {
+            return Err(WeightsError::DigestMismatch {
+                context: "patch_blake3".into(),
+                expected: expected_blake3.to_owned(),
+                observed,
+            });
+        }
+        let archive = SafeTensorsArchive::decode_and_verify(bytes)?;
+        let header = archive
+            .metadata
+            .get("frob.weightpatch/1")
+            .ok_or_else(|| invalid_patch("missing patch metadata"))?;
+        let admitted = admit(header.as_bytes(), &Limits::default())
+            .map_err(|_| invalid_patch("invalid patch metadata"))?;
+        let meta = admitted.value();
+        let field = |key: &str| {
+            meta.get(key)
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| invalid_patch(key))
+        };
+        let number = |key: &str| {
+            meta.get(key)
+                .and_then(|v| v.as_f64_lexeme().ok())
+                .map(|(_, value)| value)
+                .filter(|v| *v >= 0.0)
+                .ok_or_else(|| invalid_patch(key))
+        };
+        let parent_id = parent.compute_weight_id();
+        if field("parent_weight_id")? != parent_id.as_str() {
+            return Err(invalid_patch("parent_weight_id"));
+        }
+        bank.verify_digest(field("anchor_bank_digest")?)?;
+        let limit = number("anchor_limit")?;
+        let recorded = number("max_anchor_leakage")?;
+        let symmetry_defect = number("symmetry_defect")?;
+        let scope = match field("target_scope")? {
+            "ActionHead" => EditTargetScope::ActionHead,
+            "ResidualSubHead" => EditTargetScope::ResidualSubHead,
+            // A file cannot supply a live backbone guard.
+            _ => return Err(invalid_patch("target_scope")),
+        };
+        let mut deltas = TensorDeltas::new();
+        let mut appends = BTreeMap::new();
+        for (key, tensor) in archive.tensors {
+            if let Some(name) = key.strip_prefix("delta.") {
+                let base = parent
+                    .tensors
+                    .get(name)
+                    .ok_or_else(|| invalid_patch("delta target"))?;
+                if tensor.dtype != TensorDtype::F64 || tensor.shape != base.shape {
+                    return Err(invalid_patch("delta dtype or shape"));
+                }
+                let values = tensor.to_f64_vec()?;
+                deltas.insert(name.to_owned(), (tensor.shape, base.dtype, values));
+            } else if let Some(name) = key.strip_prefix("append.") {
+                appends.insert(name.to_owned(), tensor);
+            } else {
+                return Err(invalid_patch("unknown edit tensor"));
+            }
+        }
+        let kind = field("operator_kind")?;
+        let members = match kind {
+            "RankKCausalEdit" | "NeuronSteerClamp" if deltas.len() == 1 && appends.is_empty() => {
+                None
+            }
+            "SafeResidualSlot" if deltas.is_empty() && appends.len() == 3 => None,
+            "Composed" if !deltas.is_empty() || !appends.is_empty() => {
+                let ids = meta
+                    .get("constituent_patch_ids")
+                    .and_then(|v| v.as_array())
+                    .filter(|a| (1..=MAX_PATCH_MEMBERS).contains(&a.len()))
+                    .ok_or_else(|| invalid_patch("constituent_patch_ids"))?;
+                Some(
+                    ids.iter()
+                        .map(|id| {
+                            let hex = id
+                                .as_str()
+                                .and_then(|s| s.strip_prefix("wp:"))
+                                .ok_or_else(|| invalid_patch("constituent patch ID"))?;
+                            PatchId::from_hex_str(hex)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                )
+            }
+            _ => return Err(invalid_patch("operator or tensor layout")),
+        };
+        let applied = apply_deltas(parent, &deltas, &appends)?;
+        let child = applied.checkpoint.compute_weight_id();
+        let anchor = Some(bank.sample_digest());
+        let id = match &members {
+            Some(ids) => composition_id(&parent_id, &child, ids, anchor)?,
+            None => edit_id(&parent_id, &child, kind, applied.modified, anchor)?,
+        };
+        let patch = Self {
+            patch_id: id,
+            parent_weight_id: parent_id,
+            patched_weight_id: child,
+            operator_kind: kind.to_owned(),
+            target_scope: scope,
+            tensor_deltas: deltas,
+            appended_tensors: appends,
+            params_modified: applied.modified,
+            params_total: applied.checkpoint.total_params(),
+            frobenius_norm_delta: applied.norm,
+            ulp_reports: applied.ulp,
+            anchor_bank_digest: anchor,
+            anchor_limit: Some(limit),
+            constituents: members,
+            max_anchor_leakage: recorded,
+            symmetry_defect,
+        };
+        // Slots are stored in f32. Their original pre-rounding effect may
+        // exceed the measured stored effect, never the other way round.
+        let measured = patch.combined_leakage(parent, &applied.checkpoint, bank, limit)?;
+        drop(applied.checkpoint);
+        if measured > recorded || (kind != "SafeResidualSlot" && measured != recorded) {
+            return Err(invalid_patch("max_anchor_leakage"));
+        }
+        // This also checks counts, constituent order, both weight IDs,
+        // the edit ID, and required digest and no-authorization metadata.
+        if patch.to_safetensors_bytes()? != bytes {
+            return Err(invalid_patch("reconstructed edit differs"));
+        }
+        Ok(patch)
+    }
+
     /// Encode this patch as a canonical SafeTensors `.fwpatch` binary carrying `frob.weightpatch/1`,
     /// `frob.digests/1`, and constant-`false` `frob.authorization/1`.
     pub fn to_safetensors_bytes(&self) -> Result<Vec<u8>, WeightsError> {
         self.verify_edit_id()?;
+        if self.anchor_bank_digest.is_some()
+            && self
+                .constituents
+                .as_ref()
+                .is_some_and(|ids| ids.len() > MAX_PATCH_MEMBERS)
+        {
+            return Err(invalid_patch("too many constituent IDs"));
+        }
         let mut tensors = BTreeMap::new();
         for (name, (shape, dtype, delta)) in &self.tensor_deltas {
             // Projection checked round(parent + delta). Rounding the delta
@@ -881,9 +1039,37 @@ impl WeightPatch {
             tensors.insert(format!("append.{name}"), data.clone());
         }
         let mut metadata = BTreeMap::new();
-        let anchor = self.anchor_bank_digest.map_or_else(String::new, |id| {
-            format!(r#""anchor_bank_digest":"{}","#, id.to_hex())
-        });
+        // The measured maximum is not the caller's limit. Equal deltas can
+        // have different admissible compositions. Keep both in the pinned
+        // file without changing historical tensor IDs or edit IDs.
+        let (anchor, measurement, scope) = match (self.anchor_bank_digest, self.anchor_limit) {
+            (None, None) => (String::new(), String::new(), String::new()),
+            (Some(id), Some(limit))
+                if limit.is_finite()
+                    && limit >= 0.0
+                    && (0.0..=limit).contains(&self.max_anchor_leakage)
+                    && self.symmetry_defect.is_finite()
+                    && self.symmetry_defect >= 0.0 =>
+            {
+                let target = match self.target_scope {
+                    EditTargetScope::ActionHead => "ActionHead",
+                    EditTargetScope::ResidualSubHead => "ResidualSubHead",
+                    EditTargetScope::Backbone => "Backbone",
+                };
+                (
+                    format!(
+                        r#""anchor_bank_digest":"{}","anchor_limit":{limit:e},"#,
+                        id.to_hex()
+                    ),
+                    format!(r#""max_anchor_leakage":{:e},"#, self.max_anchor_leakage),
+                    format!(
+                        r#","symmetry_defect":{:e},"target_scope":"{target}""#,
+                        self.symmetry_defect
+                    ),
+                )
+            }
+            _ => return Err(invalid_patch("inconsistent measured bounds")),
+        };
         let members = self.constituents.as_ref().map_or_else(String::new, |ids| {
             let list = ids
                 .iter()
@@ -894,7 +1080,7 @@ impl WeightPatch {
         metadata.insert(
             "frob.weightpatch/1".to_owned(),
             format!(
-                r#"{{{anchor}{members}"operator_kind":"{}","params_modified":{},"params_total":{},"parent_weight_id":"{}","patch_id":"{}","patched_weight_id":"{}"}}"#,
+                r#"{{{anchor}{members}{measurement}"operator_kind":"{}","params_modified":{},"params_total":{},"parent_weight_id":"{}","patch_id":"{}","patched_weight_id":"{}"{scope}}}"#,
                 self.operator_kind,
                 self.params_modified,
                 self.params_total,
@@ -1630,12 +1816,8 @@ pub fn compose_patches_with_bank(
     verify_stack(&parent_id, patches, anchor_bank_digest)?;
     check_pairwise_overlap(patches, max_cosine_overlap)?;
 
-    let mut composed = parent.clone();
-    let mut combined_deltas: BTreeMap<String, (Vec<usize>, TensorDtype, Vec<f64>)> =
-        BTreeMap::new();
+    let mut combined_deltas = TensorDeltas::new();
     let mut combined_appends: BTreeMap<String, TensorData> = BTreeMap::new();
-    let mut ulp_reports = Vec::new();
-    let mut params_modified = 0u64;
 
     for p in patches {
         for (name, (shape, dtype, delta)) in &p.tensor_deltas {
@@ -1666,8 +1848,72 @@ pub fn compose_patches_with_bank(
         }
     }
 
+    let members = patches
+        .iter()
+        .map(|p| p.patch_id.clone())
+        .collect::<Vec<_>>();
+    let anchor_limit = patches
+        .iter()
+        .filter_map(|p| p.anchor_limit)
+        .reduce(f64::min);
+    let applied = apply_deltas(parent, &combined_deltas, &combined_appends)?;
+    let composed = applied.checkpoint;
+    let patched_id = composed.compute_weight_id();
+    let patch_id = composition_id(&parent_id, &patched_id, &members, anchor_bank_digest)?;
+    let mut summary = WeightPatch {
+        patch_id,
+        parent_weight_id: parent_id,
+        patched_weight_id: patched_id,
+        operator_kind: "Composed".to_owned(),
+        target_scope: EditTargetScope::ActionHead,
+        tensor_deltas: combined_deltas,
+        appended_tensors: combined_appends,
+        params_modified: applied.modified,
+        params_total: composed.total_params(),
+        frobenius_norm_delta: applied.norm,
+        ulp_reports: applied.ulp,
+        anchor_bank_digest,
+        anchor_limit,
+        constituents: Some(members),
+        max_anchor_leakage: 0.0,
+        symmetry_defect: 0.0,
+    };
+    if let (Some(bank), Some(limit)) = (bank, anchor_limit) {
+        summary.max_anchor_leakage = summary
+            .combined_leakage(parent, &composed, bank, limit)
+            .map_err(|err| match err {
+                WeightsError::AnchorLeakageExceeded { observed, required } => {
+                    WeightsError::AnchorConflict {
+                        index: patches.len() - 1,
+                        observed,
+                        required,
+                    }
+                }
+                other => other,
+            })?;
+    }
+    Ok((composed, summary))
+}
+
+struct AppliedPatch {
+    checkpoint: SafeTensorsArchive,
+    modified: u64,
+    norm: f64,
+    ulp: Vec<UlpFidelityReport>,
+}
+
+// File replay and in-memory composition must round parent + delta exactly
+// once, in the parent dtype, and recount the actual stored tensors.
+fn apply_deltas(
+    parent: &SafeTensorsArchive,
+    deltas: &TensorDeltas,
+    appends: &BTreeMap<String, TensorData>,
+) -> Result<AppliedPatch, WeightsError> {
+    let mut composed = parent.clone();
+    let mut ulp_reports = Vec::new();
+    let mut params_modified = 0u64;
     let mut frobenius_norm_delta = 0.0_f64;
-    for (name, (shape, dtype, delta)) in &combined_deltas {
+    for (name, (shape, dtype, delta)) in deltas {
         let t = parent
             .tensors
             .get(name)
@@ -1694,55 +1940,27 @@ pub fn compose_patches_with_bank(
             TensorData::from_f64(shape.clone(), &new_vals, *dtype)?,
         );
     }
-    for (name, td) in &combined_appends {
+    for (name, td) in appends {
+        if parent.tensors.contains_key(name) {
+            return Err(invalid_patch("append would replace a parent tensor"));
+        }
+        // Include stored residual matrices in the replayed norm, like the
+        // single-slot operator. Its trigger bias is not a weight matrix.
+        if name.starts_with("residual_slot.") && !name.ends_with(".trigger_bias") {
+            frobenius_norm_delta = td
+                .to_f64_vec()?
+                .into_iter()
+                .fold(frobenius_norm_delta, f64::hypot);
+        }
         params_modified += td.numel() as u64;
         composed.tensors.insert(name.clone(), td.clone());
     }
-
-    let patched_id = composed.compute_weight_id();
-    let members = patches
-        .iter()
-        .map(|p| p.patch_id.clone())
-        .collect::<Vec<_>>();
-    let patch_id = composition_id(&parent_id, &patched_id, &members, anchor_bank_digest)?;
-    let anchor_limit = patches
-        .iter()
-        .filter_map(|p| p.anchor_limit)
-        .reduce(f64::min);
-
-    let mut summary = WeightPatch {
-        patch_id,
-        parent_weight_id: parent_id,
-        patched_weight_id: patched_id,
-        operator_kind: "Composed".to_owned(),
-        target_scope: EditTargetScope::ActionHead,
-        tensor_deltas: combined_deltas,
-        appended_tensors: combined_appends,
-        params_modified,
-        params_total: composed.total_params(),
-        frobenius_norm_delta,
-        ulp_reports,
-        anchor_bank_digest,
-        anchor_limit,
-        constituents: Some(members),
-        max_anchor_leakage: 0.0,
-        symmetry_defect: 0.0,
-    };
-    if let (Some(bank), Some(limit)) = (bank, anchor_limit) {
-        summary.max_anchor_leakage = summary
-            .combined_leakage(parent, &composed, bank, limit)
-            .map_err(|err| match err {
-                WeightsError::AnchorLeakageExceeded { observed, required } => {
-                    WeightsError::AnchorConflict {
-                        index: patches.len() - 1,
-                        observed,
-                        required,
-                    }
-                }
-                other => other,
-            })?;
-    }
-    Ok((composed, summary))
+    Ok(AppliedPatch {
+        checkpoint: composed,
+        modified: params_modified,
+        norm: frobenius_norm_delta,
+        ulp: ulp_reports,
+    })
 }
 
 /// Outcome of `O(log N)` binary search over a composed patch stack (`weights.bisect`).

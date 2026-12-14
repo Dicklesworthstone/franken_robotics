@@ -1637,6 +1637,175 @@ fn weights_saved_patch_replay_requires_exact_bank_and_artifact() {
 
 #[cfg(feature = "handlers")]
 #[test]
+fn weights_saved_members_keep_joint_limits_and_bisect_without_specs() {
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+    use std::fs;
+    use std::path::Path;
+
+    let tmp = bank_test_dir("saved_members");
+    let base = tmp.join("base.safetensors");
+    let bank = tmp.join("bank.json");
+    let spec = tmp.join("source.json");
+    let stack = tmp.join("predicate.json");
+    let loose = tmp.join("loose.fwpatch");
+    let tight = tmp.join("tight.fwpatch");
+    let second = tmp.join("second.fwpatch");
+    let out = tmp.join("out.safetensors");
+    let parent = SafeTensorsArchive {
+        tensors: [(
+            "w".into(),
+            TensorData::from_f64(vec![2, 1], &[0.0, 0.0], TensorDtype::F64).unwrap(),
+        )]
+        .into(),
+        metadata: BTreeMap::new(),
+    };
+    fs::write(&base, parent.encode_canonical().unwrap()).unwrap();
+    fs::write(&bank, r#"{"samples":[[4],[7]]}"#).unwrap();
+    let run = bank_runner();
+    let save = |key: &str, path: &Path, u: &str, bound: f64| {
+        fs::write(&spec, format!(
+            r#"{{"operator":"RankKCausalEdit","tensor":"w","u":{u},"v":[[1]],"sigma":[0.00048828125],"tikhonov_lambda":32.5,"max_anchor_leakage":{bound}}}"#
+        )).unwrap();
+        let reply = run(
+            "weights.patch",
+            key,
+            &[
+                ("weight", &base),
+                ("anchor_bank", &bank),
+                ("spec", &spec),
+                ("out_patch", path),
+            ],
+        );
+        assert_eq!(reply.exit().code(), 0, "{}", reply.as_str());
+        let result = reply.tree().get("result").unwrap();
+        let get = |key| result.get(key).and_then(Tree::as_str).unwrap().to_owned();
+        (get("patch_id"), get("patch_blake3"))
+    };
+    let limit = 35.0 / 4096.0;
+    let (id, a) = save("loose", &loose, "[[4],[0]]", limit);
+    let (same_id, strict) = save("tight", &tight, "[[4],[0]]", 15.0 / 2048.0);
+    assert_eq!(same_id, id);
+    assert_ne!(strict, a);
+    let cross = run(
+        "weights.patch",
+        "wrong-limit",
+        &[
+            ("weight", &base),
+            ("anchor_bank", &bank),
+            ("spec", &spec),
+            ("expect_patch", &loose),
+            ("out", &out),
+        ],
+    );
+    assert_eq!(cross.refusal_code(), Some("FROB-REF-503"));
+    assert!(!out.exists());
+    let (_, b) = save("second", &second, "[[0],[3]]", limit);
+    fs::write(&spec, b"source specs are no longer available").unwrap();
+    let pair = |first: &Path| format!("{},{}", first.display(), second.display());
+    let pins = format!("{a},{b}");
+    let compose = |key: &str, first: &Path, digests: &str, dest: &Path| {
+        run(
+            "weights.compose",
+            key,
+            &[
+                ("weight", &base),
+                ("anchor_bank", &bank),
+                ("patches", Path::new(&pair(first))),
+                ("patch_digests", Path::new(digests)),
+                ("out", dest),
+            ],
+        )
+    };
+    assert_eq!(
+        compose("pin-count", &loose, &a, &out).refusal_code(),
+        Some("FROB-REF-802")
+    );
+    assert_eq!(
+        compose("cross", &tight, &pins, &out).refusal_code(),
+        Some("FROB-REF-503")
+    );
+    let denied = compose("joint", &tight, &format!("{strict},{b}"), &out);
+    assert_eq!(
+        denied.refusal_code(),
+        Some("FROB-REF-506"),
+        "{}",
+        denied.as_str()
+    );
+    assert!(!out.exists());
+    assert_eq!(
+        compose("alias", &loose, &pins, &second).refusal_code(),
+        Some("FROB-REF-802")
+    );
+    let pass = compose("replay", &loose, &pins, &out);
+    assert_eq!(pass.exit().code(), 0, "{}", pass.as_str());
+    let result = pass.tree().get("result").unwrap();
+    assert_eq!(
+        result.get("max_anchor_leakage").and_then(Tree::as_f64),
+        Some(limit)
+    );
+    let checkpoint = fs::read(&out).unwrap();
+    assert_eq!(
+        SafeTensorsArchive::decode_and_verify(&checkpoint)
+            .unwrap()
+            .tensors["w"]
+            .to_f64_vec()
+            .unwrap(),
+        [4.0 / 4096.0, 3.0 / 4096.0]
+    );
+    let bisect = |key: &str, digests: &str| {
+        run(
+            "weights.bisect",
+            key,
+            &[
+                ("weight", &base),
+                ("anchor_bank", &bank),
+                ("stack", &stack),
+                ("patches", Path::new(&pair(&loose))),
+                ("patch_digests", Path::new(digests)),
+            ],
+        )
+    };
+    fs::write(
+        &stack,
+        r#"{"probe_tensor":"w","max_abs_threshold":0.000732421875}"#,
+    )
+    .unwrap();
+    let probe = bisect("isolate", &pins);
+    assert_eq!(probe.exit().code(), 0, "{}", probe.as_str());
+    let found = probe.tree().get("result").unwrap();
+    assert_eq!(
+        found.get("offending_index").and_then(Tree::as_int53),
+        Some(0)
+    );
+    assert_eq!(found.get("excision_restores_pass"), Some(&Tree::Bool(true)));
+    assert_eq!(
+        found.get("anchor_bank_digest"),
+        result.get("anchor_bank_digest")
+    );
+    assert_eq!(
+        bisect("swapped-tail", &format!("{a},{strict}")).refusal_code(),
+        Some("FROB-REF-503")
+    );
+    fs::write(
+        &stack,
+        r#"{"probe_tensor":"w","max_abs_threshold":1,"patches":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        bisect("ambiguous", &pins).refusal_code(),
+        Some("FROB-REF-802")
+    );
+    fs::write(&bank, r#"{"samples":[[1],[8]]}"#).unwrap();
+    assert_eq!(
+        compose("swap-bank", &loose, &pins, &out).refusal_code(),
+        Some("FROB-REF-503")
+    );
+    assert_eq!(fs::read(&out).unwrap(), checkpoint);
+}
+
+#[cfg(feature = "handlers")]
+#[test]
 fn weights_compose_carries_steered_sample_identity_into_promotion() {
     use frob_verbs::weights_harness::{INTERIM_GAUNTLET_VALUE, with_weights_gauntlet_env_override};
     use frob_weights::TensorDtype;

@@ -427,6 +427,38 @@ struct Grasp {
     prop_link: usize,
     /// Prop pose in the holding link's frame at the moment of grasp.
     link_from_prop: Se3,
+    #[cfg(not(target_arch = "wasm32"))]
+    last: Option<GraspSample>,
+}
+
+/// Final solve of a weld over [start_s, end_s]. Poses and body twists are
+/// sampled where the solver formed its Jacobians, at the start of the substep.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug)]
+pub struct GraspSample {
+    pub start_s: f64,
+    pub end_s: f64,
+    pub world_from_wrist: Se3,
+    pub world_from_prop: Se3,
+    pub wrist_twist: Twist,
+    pub prop_twist: Twist,
+    /// Action on the prop, in world axes about the prop origin [N m, N].
+    pub on_prop: Wrench,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl GraspSample {
+    /// Same action, expressed about the wrist origin in wrist axes. The
+    /// reaction on the hand has the opposite sign.
+    pub fn in_wrist(&self) -> R<Wrench> {
+        let from_point = Se3::from_parts(So3::identity(), self.world_from_prop.translation()).map_err(err("point"))?;
+        let wrist_from_point = self
+            .world_from_wrist
+            .inverse()
+            .and_then(|inv| inv.compose(from_point))
+            .map_err(err("wrist frame"))?;
+        Ok(self.on_prop.transform_by(&wrist_from_point))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1712,9 +1744,27 @@ impl World {
                 .map_err(err("inverse"))?
                 .compose(kin.world_from_link[prop_link])
                 .map_err(err("compose"))?;
-            self.grasps.push(Grasp { owner_link, prop_link, link_from_prop });
+            self.grasps.push(Grasp {
+                owner_link,
+                prop_link,
+                link_from_prop,
+                #[cfg(not(target_arch = "wasm32"))]
+                last: None,
+            });
         }
         Ok(())
+    }
+
+    /// Match both global link indices and the exact simulation clock from
+    /// `time()`. Releasing or replacing a grasp invalidates its sample.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn last_grasp(&self, wrist: usize, prop: usize, end_s: f64) -> Option<GraspSample> {
+        self.grasps
+            .iter()
+            .find(|g| g.owner_link == wrist && g.prop_link == prop)?
+            .last
+            .filter(|s| s.end_s == end_s && end_s == self.time && s.start_s < end_s)
     }
 
     /// Gravity (world frame) [m/s²].
@@ -2470,7 +2520,10 @@ impl World {
                 }));
             }
         }
-        // Grasp welds.
+        // Grasp welds. Keep the six rows of each weld together, in
+        // (linear, angular) pairs for world x, y, z.
+        #[cfg(not(target_arch = "wasm32"))]
+        let weld_start = metas.len();
         for g in &self.grasps {
             let want = c.poses[g.owner_link].compose(g.link_from_prop).map_err(err("weld"))?;
             let have = c.poses[g.prop_link];
@@ -2644,6 +2697,30 @@ impl World {
                     RowKind::Friction { contact, axis } => self.contacts[contact].force[axis] = forces[k],
                     _ => {}
                 }
+            }
+        }
+        // Only the final pass includes friction. Some earlier friction
+        // rows can be omitted, so use the solver's row map for the welds.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.grasps.is_empty() {
+            let forces = c.dm.constraint_forces(index_of_row.len());
+            let first = index_of_row.partition_point(|&ri| ri < weld_start);
+            for (i, g) in self.grasps.iter_mut().enumerate() {
+                let k = first + 6 * i;
+                let start = weld_start + 6 * i;
+                if !index_of_row.iter().skip(k).take(6).copied().eq(start..start + 6) {
+                    return Err(WorldError("missing grasp constraint rows".into()));
+                }
+                let axis = |j: usize| Vec3::new(forces[j], forces[j + 2], forces[j + 4]);
+                g.last = Some(GraspSample {
+                    start_s: self.time,
+                    end_s: self.time + h,
+                    world_from_wrist: c.poses[g.owner_link],
+                    world_from_prop: c.poses[g.prop_link],
+                    wrist_twist: c.twists[g.owner_link],
+                    prop_twist: c.twists[g.prop_link],
+                    on_prop: Wrench::new(axis(k + 1), axis(k)),
+                });
             }
         }
         // The substep's forces are final: each owner's bumper reads them (and nothing reads the bumpers back).

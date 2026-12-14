@@ -7,6 +7,10 @@ use std::time::Instant;
 use fs_contact::multiccd::ColliderShape;
 use frob_kitchen_world::{CONTROL_DT, Controller, HandTarget, Shape, World, box_inertia, step_controlled};
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "control/load_transport.rs"]
+mod load_transport;
+
 const G: f64 = 9.80665;
 const H: f64 = 0.002;
 const UP: [f64; 4] = [1.0, 0.0, 0.0, 0.0];

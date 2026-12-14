@@ -724,8 +724,32 @@ impl FrameRingBuffer {
     pub fn extract_aligned_window(&self) -> Result<ExtractedWindow, WorldModelError> {
         let req = self.spec.num_frames;
         let stride = self.frame_stride;
-        let mut picked: Vec<&FrameSample> =
-            self.frames.iter().rev().step_by(stride).take(req).collect();
+        // Stride is measured in source frames. A lost off-stride packet must
+        // not change the phase, and RepeatFirst only fills the leading prefix.
+        let mut picked: Vec<&FrameSample> = Vec::with_capacity(req);
+        for sample in self.frames.iter().rev() {
+            if let Some(newer) = picked.last() {
+                let Some(target) = newer.source_seq.checked_sub(stride as u64) else {
+                    break;
+                };
+                if sample.source_seq > target {
+                    continue;
+                }
+                if sample.source_seq < target {
+                    return Err(WorldModelError::FrameWindowShort {
+                        observed: picked.len(),
+                        required: req,
+                        detail: format!(
+                            "missing interior source frame {target} at stride {stride}"
+                        ),
+                    });
+                }
+            }
+            picked.push(sample);
+            if picked.len() == req {
+                break;
+            }
+        }
         picked.reverse();
 
         let padded = if picked.len() < req {
@@ -2026,9 +2050,14 @@ impl WorldModelController {
                 });
             }
         }
-        for obs in incoming_frames {
-            self.ring.push_observation(obs.clone())?;
-            self.last_observed_source_index = Some(obs.source_seq);
+        if !incoming_frames.is_empty() {
+            // The gym schedules reads in episode-relative clock slots. Keep
+            // the camera's actual (possibly nonzero-based) sequence in the ring.
+            let slot = self.clock.latest_causal_source_index(tick_idx)?;
+            for obs in incoming_frames {
+                self.ring.push_observation(obs.clone())?;
+                self.last_observed_source_index = Some(slot);
+            }
         }
 
         let epoch = self.clock.inference_epoch(tick_idx)?;
@@ -4685,6 +4714,7 @@ while True:
         width: u32,
         height: u32,
         next_seq: u64,
+        packet_clock: Option<(u64, u64)>,
         last_rgb: Option<Vec<u8>>,
         last_pid: Option<String>,
         source: FrameSourceIdentity,
@@ -4713,6 +4743,7 @@ while True:
                 width,
                 height,
                 next_seq: 0,
+                packet_clock: None,
                 last_rgb: None,
                 last_pid: None,
                 source: FrameSourceIdentity::Fixture {
@@ -4729,7 +4760,7 @@ while True:
         }
 
         fn observe(&mut self, feat_dim: usize) -> Result<Vec<f64>, WorldModelError> {
-            let seq = self.next_seq;
+            let seq = self.next_seq + self.packet_clock.map_or(0, |(origin, _)| origin);
             self.next_seq += 1;
             let rgb = make_numbered_rgb(seq, self.width, self.height);
             self.last_rgb = Some(rgb.pixels);
@@ -4767,6 +4798,12 @@ while True:
 
         fn last_packet_id(&self) -> Option<String> {
             self.last_pid.clone()
+        }
+
+        fn last_frame_metadata(&self) -> Option<(u64, u64, String)> {
+            let (origin, period_ns) = self.packet_clock?;
+            let index = self.next_seq.checked_sub(1)?;
+            Some((origin + index, index * period_ns, self.last_pid.clone()?))
         }
     }
 
@@ -4839,6 +4876,101 @@ while True:
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn strided_history_uses_source_numbers_and_never_pads_an_interior_hole() {
+        for pad_policy in [PadPolicy::RepeatFirst, PadPolicy::RefuseShort] {
+            let spec = FrameWindowSpec {
+                num_frames: 3,
+                fps_num: 8,
+                fps_den: 1,
+                width: 8,
+                height: 6,
+                pad_policy,
+            };
+            let clock = RationalClock::from_spec_1to1(&spec, 2).unwrap();
+            for missing in [1, 2, 3] {
+                let mut ring = FrameRingBuffer::new(spec.clone(), 2).unwrap();
+                for k in (0..=4).filter(|&k| k != missing) {
+                    ring.push_observation(make_numbered_observation(k, &clock, 8, 6, 4))
+                        .unwrap();
+                }
+                let restored = FrameRingBuffer::load_state(&ring.save_state()).unwrap();
+                for history in [&ring, &restored] {
+                    let result = history.extract_aligned_window();
+                    if missing == 2 {
+                        assert_eq!(result.unwrap_err().refusal_code(), "FROB-REF-515");
+                        continue;
+                    }
+                    let window = result.unwrap();
+                    assert!(!window.padded);
+                    assert_eq!(window.source_seqs, [0, 2, 4]);
+                    for (i, seq) in [0, 2, 4].into_iter().enumerate() {
+                        let obs = make_numbered_observation(seq, &clock, 8, 6, 4);
+                        assert_eq!(window.features[i], obs.features);
+                        assert_eq!(window.timestamps_ns[i], obs.timestamp_ns);
+                        assert_eq!(window.packet_ids[i], obs.packet_id);
+                        assert_eq!(window.rgb_frames.as_ref().unwrap()[i], obs.rgb.unwrap());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gym_packet_origin_does_not_change_sampling_after_mid_slot_restore() {
+        let spec = FrameWindowSpec {
+            num_frames: 3,
+            fps_num: 8,
+            fps_den: 1,
+            width: 8,
+            height: 6,
+            pad_policy: PadPolicy::RepeatFirst,
+        };
+        let mut gym = NumberedRgbGym::new(8, 6, "offset-clock");
+        gym.packet_clock = Some((100, 125_000_000));
+        let source = gym.frame_source_identity();
+        let kin = VehicleKinematics::zoo_ackermann();
+        let new_controller = || {
+            WorldModelController::new(
+                "wm:offset".to_owned(),
+                "head:offset".to_owned(),
+                spec.clone(),
+                2,
+                make_nonzero_head(6),
+                ShieldLimits::default(),
+            )
+            .unwrap()
+            .with_frame_source(source.clone())
+            .unwrap()
+            .with_control_clock(100, 1)
+            .unwrap()
+        };
+        let mut ctrl = new_controller();
+        ctrl.run_gym_rollout(&mut gym, &kin, 0.85, 14, 0.01)
+            .unwrap();
+        assert_eq!(gym.next_seq, 2);
+        let mut restored = new_controller();
+        restored.load_state(&ctrl.save_state()).unwrap();
+        restored
+            .run_gym_rollout(&mut gym, &kin, 0.85, 37, 0.01)
+            .unwrap();
+        assert_eq!(gym.next_seq, 5);
+        assert_eq!(restored.inference_count, 3);
+        let window = restored.ring.extract_aligned_window().unwrap();
+        assert_eq!(window.source_seqs, [100, 102, 104]);
+        assert_eq!(window.timestamps_ns, [0, 250_000_000, 500_000_000]);
+        assert_eq!(
+            window.packet_ids,
+            ["gym-pkt:0100", "gym-pkt:0102", "gym-pkt:0104"]
+        );
+        for (i, seq) in [100, 102, 104].into_iter().enumerate() {
+            assert_eq!(
+                window.rgb_frames.as_ref().unwrap()[i],
+                make_numbered_rgb(seq, 8, 6)
+            );
         }
     }
 

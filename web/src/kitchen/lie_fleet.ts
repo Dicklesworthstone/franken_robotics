@@ -2,7 +2,7 @@
  * Closed-loop SE(3) / SO(3) Lie-group multi-robot controller for `commissary_catering_3200`,
  * combining `frob-lie` geometric control with `frankensim` rigid-body, actuator & contact mechanics:
  *   - Left-invariant error g_e = g^-1 * g_des with four-chart logarithm covering (`FROB-REF-213`)
- *   - Adjoint twist feedforward Ad_{g_e^-1} xi_des
+ *   - Desired-frame twist expressed in the current body by Ad_{g_e} xi_des
  *   - DC motor speed-torque curve & Coulomb friction circle (`frankensim_physics`)
  *   - Bounded Cayley integration (`CAYLEY_BOUND_SQUARED = 0.04`) with automatic 2^k subdivision (`FROB-REF-212`)
  */
@@ -1965,11 +1965,12 @@ export class CommissaryFleetController {
       const gE = se3Compose(gInv, gDes);
       const { twist: xiE, chart } = se3LogWithChartFallback(gE);
 
-      const gEInv = se3Inverse(gE);
       const ffBase = spec.max_speed_mps * speedScale * Math.max(0.25, Math.min(1, subDist / 0.8));
       // A stationary forecast removes forward feedforward. Position feedback still tracks the route.
       const ffSpeed = wm ? Math.min(ffBase, trained ? wmSpeed : wmSpeed * 1.15) : ffBase;
-      const xiFf = adjointTwist(gEInv, { angular: [0, 0, 0], linear: [reverse ? -ffSpeed : ffSpeed, 0, 0] });
+      // gE maps the desired axes into the current body. A forward reference
+      // along a goal turned left therefore contributes positive body y.
+      const xiFf = adjointTwist(gE, { angular: [0, 0, 0], linear: [reverse ? -ffSpeed : ffSpeed, 0, 0] });
 
       const linE = xiE.linear;
       const angE = xiE.angular;

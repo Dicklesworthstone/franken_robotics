@@ -14,6 +14,48 @@ const input: WmStepInput = {
   accel_mps2: 0.08, collision_risk: 0.07, latency_ms: 260,
 };
 
+// The position servo can mask a reversed feedforward term. Hold the target
+// fixed and vary only the requested speed, observing the actual native input.
+function lateralDrive(yaw: number, turn: number, speed: number) {
+  const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []});
+  for (const peer of fleet.robots.slice(1)) fleet.removeRobot(peer.id);
+  const robot = fleet.robots[0]!;
+  fleet.setRobotArchetype(robot.id, 'mecanum');
+  robot.pose = {t: [5, 5, 0], q: quatFromRpy(0, 0, yaw)};
+  robot.yaw_rad = yaw;
+  const goal = yaw + turn;
+  fleet.setTaskPath(robot.id, [[5 + .55 * Math.cos(goal), 5 + .55 * Math.sin(goal), 0]], 'Free approach');
+  expect(fleet.initializeNativeMechanics()).toBe(true);
+  const physics = fleet['wasmPhysics']!;
+  const step = physics.step_fleet.bind(physics);
+  let vy: number | undefined;
+  physics.step_fleet = (...args) => {
+    vy ??= args[4][18]; // cmd_vy_body, before traction limits and contact
+    return step(...args);
+  };
+  try {
+    const frame = fleet.step(1 / 30, {...input, speed_mps: speed, steering_rad: 0, collision_risk: 0});
+    expect(frame.engine_backend).toBe('rust-wasm-delassus-frob-lie');
+    const body = frame.robots[0]!;
+    expect(body.wm_fusion.shield_active).toBe(false);
+    const {x, y} = body.pose_blender_m;
+    expect((x - 5) * Math.cos(goal) + (y - 5) * Math.sin(goal)).toBeGreaterThan(0);
+    expect(Number.isFinite(vy)).toBe(true);
+    return vy!;
+  } finally {
+    physics.free?.();
+  }
+}
+
+for (const yaw of [0, .73]) {
+  test.each([-30, 0, 30])(`desired forward speed projects into body y at %i° from yaw ${yaw}`, degrees => {
+    const turn = degrees * Math.PI / 180;
+    const slow = lateralDrive(yaw, turn, .10);
+    const fast = lateralDrive(yaw, turn, .18);
+    expect((fast - slow) / .08).toBeCloseTo(.25 * Math.sin(turn), 10);
+  });
+}
+
 function patrol(peerX: number, peerY: number, camera: WmStepInput, ticks = 1, startSpeed = 0, hold = false, fixedMap = false) {
   const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, static_aabbs: []}, 'patrol', undefined, true,
     fixedMap ? 'fixed-map' : 'scene');

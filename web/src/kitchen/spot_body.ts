@@ -23,6 +23,9 @@
  * with its mass). The result is 32.5 kg plus the 8 kg arm.
  */
 
+import { Maker, ball, box as cadBox, cyl, taper, trunk, type Body, type V3 as FigV3 } from "../figures/bodies";
+import { QUAD_ARM, SPOT_ARM_SHOULDER, quadArm } from "../figures/quad-arm";
+
 type V3 = [number, number, number];
 export interface SpotJoint {
   name: string;
@@ -326,4 +329,73 @@ export function spotUrdf(): string {
   }
   out.push("</robot>");
   return out.join("");
+}
+
+/**
+ * CAD body matching Menagerie Spot (`MENAGERIE_SPOT_ARM_LINKS`) with the Spot Arm mounted at `SPOT_ARM_SHOULDER`
+ * (`[0.292, 0.188, 0]` in figure x-forward, y-up, z-right). Uses Spot's real 0.32/0.3365 m backward-bending legs and
+ * 0.892 x 0.256 x 0.205 m chassis so the scene's CAD contact and grasp checks match the world's `spotUrdf()` without
+ * forcing Spot's 1.8 rad knee bend onto the authored 0.25 m forward-bending figure.
+ */
+export function spotBody(idle = false): Body {
+  const mk = new Maker();
+  const bodyBox = MENAGERIE_SPOT_ARM_LINKS[0]!.boxes[0]!;
+  const toFig = (v: V3): FigV3 => [v[0], v[2], -v[1]];
+  mk.add(trunk([
+    cadBox([2 * bodyBox.half[0], 2 * bodyBox.half[2], 2 * bodyBox.half[1]], toFig(bodyBox.center), "amber"),
+  ]));
+  const legSpecs = [
+    ["fore.left", "fl_hip", "fl_uleg", "fl_lleg"],
+    ["fore.right", "fr_hip", "fr_uleg", "fr_lleg"],
+    ["hind.left", "hl_hip", "hl_uleg", "hl_lleg"],
+    ["hind.right", "hr_hip", "hr_uleg", "hr_lleg"],
+  ] as const;
+  const byName = new Map(MENAGERIE_SPOT_ARM_LINKS.map((l) => [l.name, l]));
+  const restThigh = spotWorldAngle("fl_hy", SPOT_HOME.fl_hy!);
+  const restShank = -SPOT_KNEE_ZERO;
+  for (const [prefix, hipName, thighName, shankName] of legSpecs) {
+    const hipLink = byName.get(hipName)!, thighLink = byName.get(thighName)!, shankLink = byName.get(shankName)!;
+    const footSphere = shankLink.spheres[0]!;
+    const hip = mk.add({
+      name: `${prefix}.hip`,
+      parent: 0,
+      at: toFig(hipLink.xyz),
+      joint: "x",
+      turn: () => 0,
+      parts: [],
+    });
+    const thigh = mk.add({
+      name: `${prefix}.thigh`,
+      parent: hip,
+      at: toFig(thighLink.xyz),
+      joint: "z",
+      turn: () => restThigh,
+      // Slender Spot upper leg (0.046 m wide at y = ±0.1658 m -> 14.6 mm clear of the 0.256 m chassis; stops 60 mm above
+      // the knee pivot so the shank clears past Spot's 2.79 rad flexion limit).
+      parts: [
+        cyl(0.044, 0.046, [0, 0, 0], "dark", "z"),
+        cadBox([0.070, 0.230, 0.046], [0, -0.145, 0], "amber"),
+      ],
+    });
+    mk.add({
+      name: `${prefix}.shank`,
+      parent: thigh,
+      at: toFig(shankLink.xyz),
+      joint: "z",
+      turn: () => restShank,
+      parts: [
+        cyl(0.030, 0.040, [0, 0, 0], "steel", "z"),
+        taper([0, -0.025, 0], [0, -0.305, 0], 0.022, 0.015, "dark"),
+        ball(footSphere.radius, toFig(footSphere.center), "rubber"),
+      ],
+    });
+  }
+  const base: Body = {
+    links: mk.links,
+    height: 0.46,
+    speed: 0,
+    cycle: QUAD_ARM.cycle,
+    size: BD_SPOT_PUBLISHED.lengthM,
+  };
+  return quadArm(base, idle, SPOT_ARM_SHOULDER);
 }

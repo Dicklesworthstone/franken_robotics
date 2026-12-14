@@ -20,6 +20,8 @@ export const QUAD_ARM = {
 } as const;
 
 const shoulder: V3 = [0.018, 0.198, 0];
+/** Spot Arm shoulder origin in figure coordinates (x forward, y up, z right), from Menagerie `arm_link_sh0` [0.292, 0, 0.188]. */
+export const SPOT_ARM_SHOULDER: V3 = [0.292, 0.188, 0];
 const elbowCrankM = 0.080;
 const contactX = QUAD_ARM.fingerM - 0.020;
 const jawPivotY = 0.019;
@@ -70,11 +72,12 @@ const rotate = (axis: Axis, angle: number, point: V3) =>
   rot(axis === "x" ? [angle, 0, 0] : axis === "y" ? [0, angle, 0] : [0, 0, angle], point);
 
 /** Midpoint of the two inner grip faces in the chassis link's forward/up/right coordinates, in metres. */
-export function quadArmGripLocal(angles: readonly number[], opening: number): V3 {
+export function quadArmGripLocal(angles: readonly number[], opening: number, shoulderPos: V3 = shoulder): V3 {
   let p = mid(fixedContact, add(jawPivot, rotate("z", jawAngle(opening), movingContact)));
   for (let i = QUAD_ARM_JOINTS.length - 1; i >= 0; i--) {
     const j = QUAD_ARM_JOINTS[i]!;
-    p = add(j.at, rotate(j.axis, angles[i]!, p));
+    const at = i === 0 ? shoulderPos : j.at;
+    p = add(at, rotate(j.axis, angles[i]!, p));
   }
   return p;
 }
@@ -83,13 +86,13 @@ export function quadArmGripLocal(angles: readonly number[], opening: number): V3
  * Place the grip centre on a chassis-local handle with the lower jaw horizontal. Elbow-up branch keeps the
  * forearm clear of the deck. An unreachable target has no joint command; the base must move closer first.
  */
-export function quadArmReach(target: V3, opening: number) {
-  const dx = target[0] - shoulder[0];
-  const dz = target[2] - shoulder[2];
+export function quadArmReach(target: V3, opening: number, shoulderPos: V3 = shoulder) {
+  const dx = target[0] - shoulderPos[0];
+  const dz = target[2] - shoulderPos[2];
   const yaw = Math.atan2(-dz, dx);
   const contact = mid(fixedContact, add(jawPivot, rotate("z", jawAngle(opening), movingContact)));
   const x = Math.hypot(dx, dz) - QUAD_ARM.wristM - contact[0];
-  const y = target[1] - shoulder[1] - contact[1];
+  const y = target[1] - shoulderPos[1] - contact[1];
   const fore = Math.hypot(QUAD_ARM.foreM, QUAD_ARM.elbowOffsetM);
   const cosElbow = (x * x + y * y - QUAD_ARM.upperM ** 2 - fore ** 2) / (2 * QUAD_ARM.upperM * fore);
   if (Math.abs(cosElbow) > 1 || !Number.isFinite(cosElbow)) return null;
@@ -125,12 +128,12 @@ function cowl(length: number, radius: number): Part[] {
   ];
 }
 
-/** Boston Dynamics' arm proportions on the shared four-legged chassis. All 19 motors own actual link frames. */
-export function quadArm(base: Body, idle = false): Body {
+/** Boston Dynamics' arm proportions on a four-legged chassis. All 19 motors own actual link frames. */
+export function quadArm(base: Body, idle = false, shoulderPos: V3 = shoulder): Body {
   const mk = new Maker();
   mk.links.push(...base.links);
   const makeFixed = (name: string, parent: number, at: V3, parts: Part[]) => mk.add({ name, parent, at, joint: "fixed", parts });
-  makeFixed("arm.saddle", 0, [shoulder[0], 0.103, 0], [
+  makeFixed("arm.saddle", 0, [shoulderPos[0], shoulderPos[1] - 0.095, shoulderPos[2]], [
     { s: "panel", d: [0.220, 0.023, 0.145], p: [0, 0.011, 0], m: "graphite" },
     cyl(0.062, 0.044, [0, 0.044, 0], "satin"), ring(0.059, 0.003, [0, 0.060, 0], "steel"),
     ...[-1, 1].flatMap((x) => [-1, 1].map((z) => bolts(0, 0.004, 1, [x * 0.085, 0.024, z * 0.052], "y"))),
@@ -155,7 +158,7 @@ export function quadArm(base: Body, idle = false): Body {
   ];
   let parent = 0;
   for (const [i, j] of QUAD_ARM_JOINTS.entries()) {
-    parent = mk.add({ name: j.name, parent, at: j.at, joint: j.axis,
+    parent = mk.add({ name: j.name, parent, at: i === 0 ? shoulderPos : j.at, joint: j.axis,
       turn: (t) => quadArmCommand(idle ? 0 : t).angles[i]!, parts: parts[i]! });
   }
   const jaw = mk.add({ name: jawLink, parent, at: jawPivot, joint: "z", turn: (t) => jawAngle(quadArmCommand(idle ? 0 : t).opening),

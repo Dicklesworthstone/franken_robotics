@@ -189,7 +189,7 @@ scene.add(movers.rack);
 const room = manifest.room_shell;
 const equipment = addRichKitchenProps(scene, room.width_m, room.depth_m, room.ceiling_height_m);
 const contacts = new ServiceContacts(model, movers, equipment, manifest.fixtures);
-const cadFleet = new KitchenCadFleet();
+const cadFleet = new KitchenCadFleet({ armDogBody });
 scene.add(cadFleet.group);
 const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
 let worldFleet: WorldFleet | undefined;

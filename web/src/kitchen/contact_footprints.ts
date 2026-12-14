@@ -1,5 +1,6 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { makers, type Body } from "../figures/bodies";
+import { spotBody } from "./spot_body";
 import { ownPlace, placed } from "../figures/envelope";
 import { solid } from "../figures/three-kit";
 import type {LegAngles} from "./stance_drive";
@@ -24,7 +25,8 @@ export const waistTurn = (yawRate: number) => yawRate * 0.08;
 
 let optimusBody: Body | undefined;
 /** Free arms need clearance from the moving hip castings while a cook or a table constrains foot placement. */
-export function kitchenRobotBody(kind: string): Body {
+export function kitchenRobotBody(kind: string, options?: { armDogBody?: "authored" | "spot" }): Body {
+  if (kind === "quad-arm" && options?.armDogBody === "spot") return spotBody(false);
   const body = (makers[kind] ?? makers.ackermann!)(false);
   if (kind === 'optimus' || kind === 'g1') {
     const roll = kind === 'g1' ? .22 : .13;

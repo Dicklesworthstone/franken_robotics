@@ -288,6 +288,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
   if (kind === "g1" && !meshesReady(body)) return undefined;
   const nodes = new Map(posed.map(p => [p.link.name, p]));
   const dog = kind === "quad-arm";
+  const dogShoulder = dog ? nodes.get("arm.shoulder.yaw")?.link.at : undefined;
   // The Gen 2 rig has a separate pitch joint above the pelvis. Keep both feet
   // planted during a low handoff; these conservative limits are scenario parameters.
   const trunk = kind === "optimus" ? driving(nodes.get("waist.pitch")!, -0.40, 0.08, 0.55) : undefined;
@@ -650,7 +651,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
           hand.contact.frame(end);
           centre.subVectors(letGo.centre, end).projectOnVector(letGo.across).add(end);
           const hold = dog
-            ? quadArmReach(root.worldToLocal(aim.copy(centre)).toArray(), hand.contact.drives[0]!.angle * 2 / Math.PI)?.angles
+            ? quadArmReach(root.worldToLocal(aim.copy(centre)).toArray(), hand.contact.drives[0]!.angle * 2 / Math.PI, dogShoulder)?.angles
             : solveArm(hand.arm, hand.contact, centre, 0.0005, attitude);
           if (hold) driveArm(hold);
           else for (const d of hand.arm) apply(d, d.angle);
@@ -666,7 +667,7 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       width.forEach((a,i) => apply(hand.contact.drives[i]!, a));
       let desired: number[] | undefined;
       if (dog) {
-        desired = quadArmReach(root.worldToLocal(aim.copy(target)).toArray(), quadArmOpeningForHandle(openingM))?.angles;
+        desired = quadArmReach(root.worldToLocal(aim.copy(target)).toArray(), quadArmOpeningForHandle(openingM), dogShoulder)?.angles;
       } else desired = solveArm(hand.arm, hand.contact, target, positionToleranceM, attitude ?? (carrying ? targetAttitude : undefined), held);
       if (!desired) {
         for (const d of hand.all) apply(d, d.angle);

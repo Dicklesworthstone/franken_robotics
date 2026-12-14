@@ -15,6 +15,7 @@ import {
 } from "./kitchen_staff";
 import type { KitchenStaffView } from "./staff_rig";
 import { KitchenCadFleet } from "./body_mesh";
+import { SPOT_ARM_SHOULDER } from "../figures/quad-arm";
 import { CommissaryFleetController, type FleetPacket, type KitchenAabb, type Vec3 } from "./lie_fleet";
 import { ARCHETYPE_CATALOG } from "./frankensim_physics";
 import { KitchenAppliances } from "./appliances";
@@ -1287,9 +1288,10 @@ export class MealWorkcell {
           motion.exit = this.retreatFromStation(worker, motion.stance, motion.yaw);
         }
         const sweep = this.loadedAisles.get(id);
-        const backsteps = sweep?.cookware.length
+        const dogBackOffset = this.armDogShoulderDelta(worker);
+        const backsteps = (sweep?.cookware.length
           ? [Math.min(STAFF_FACING_WALK_MAX_M - 0.08, sweep.radius), 0.56, 0.46, 0.36, 0.25]
-          : [0.56, 0.46, 0.36, 0.25];
+          : [0.56, 0.46, 0.36, 0.25]).map((d) => Math.max(0.25, d - dogBackOffset));
         if (worker.role === "cook" && sweep) {
           let cabinet: KitchenAabb | undefined;
           if (motion.source === "warmer" && cargo === "side-pan") {
@@ -1964,6 +1966,12 @@ export class MealWorkcell {
     }
     return true;
   }
+  /** Forward offset of the active arm-dog's shoulder mount relative to the authored quad-arm chassis [m]. */
+  private armDogShoulderDelta(worker: MealWorker): number {
+    return worker.role === "arm-dog" && this.options.cadFleet.armDogBody === "spot"
+      ? SPOT_ARM_SHOULDER[0] - 0.018
+      : 0;
+  }
   private direct(worker: MealWorker, assignment: MealAssignment | undefined) {
     const b = this.batch!, ctrl = this.options.controller;
     if (worker.archetype === "mobile-manipulator" && assignment?.id === "water") {
@@ -2339,6 +2347,7 @@ export class MealWorkcell {
         : worker.role === "cook" && assignment.phase === "deliver"
         ? -0.16
         : 0;
+      const armDogShoulderDelta = this.armDogShoulderDelta(worker);
       let distance = rinse
         ? 0.587
         : delivery && assignment.station === "board"
@@ -2350,7 +2359,7 @@ export class MealWorkcell {
         : retrieve || delivery && !alignHotel
         ? 0.50
         : worker.role === "arm-dog"
-        ? (hotLine && assignment.phase === "deliver" ? 0.84 : hotLine ? 0.65 : 0.81)
+        ? (hotLine && assignment.phase === "deliver" ? 0.84 : hotLine ? 0.65 : 0.81) + armDogShoulderDelta
         : worker.role === "cook"
         ? (ovenCargo === "side-dressing"
           ? 0.54
@@ -2394,7 +2403,7 @@ export class MealWorkcell {
       const profile = scooping ? this.crew.rig(cook.preset).profile : undefined;
       const clearsLadle = (stand: FloorPoint) => !profile ||
         (target!.x - stand[0]) * n[0] + (-target!.z - stand[1]) * n[1] >= profile.torsoRadius + profile.hand / 2;
-      for (let reach = distance; reach < 1.05; reach += 0.025) {
+      for (let reach = distance; reach < 1.05 + armDogShoulderDelta; reach += 0.025) {
         const candidate: FloorPoint = [
           seat.x - reach * n[0] + shoulder * n[1],
           -seat.z - reach * n[1] - shoulder * n[0],
@@ -2968,7 +2977,7 @@ export class MealWorkcell {
             : undefined;
           // The soup hotel also needs its leading rim to stay ahead of the chest.
           const apronReach = soupSetdown && cook ? Math.max(0.20, worldToCookLocal(cook.root, cook.sockets.pinch_grip_R)[1])
-            : carton ? 0.055 : worker.role === "arm-dog" ? 0.44 : 0.20;
+            : carton ? 0.055 : worker.role === "arm-dog" ? 0.44 + this.armDogShoulderDelta(worker) : 0.20;
           aim.copy(pointWorld).addScaledVector(n, loadedReach ?? apronReach);
           const applianceDelivery = worker.role === "cook" && assignment?.phase === "deliver" &&
             (assignment.station === "soup" || assignment.station === "pasta" ||

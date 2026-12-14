@@ -295,7 +295,7 @@ export class KitchenCadFleet {
   private readonly _fxScale = new THREE.Vector3();
   private readonly _fxMat = new THREE.Matrix4();
 
-  constructor() {
+  constructor(private readonly options?: { armDogBody?: 'authored' | 'spot' }) {
     const skidGeo = new THREE.BoxGeometry(0.18, 0.004, 0.07);
     const skidMat = new THREE.MeshBasicMaterial({ color: 0x0b1620, transparent: true, opacity: 0.48, depthWrite: false });
     this.skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, SKID_POOL_CAP);
@@ -323,6 +323,11 @@ export class KitchenCadFleet {
     this.group.add(this.skidMesh, this.impactMesh);
   }
 
+  /** Configured arm-dog body variant (`authored` default, or `spot`). */
+  get armDogBody(): 'authored' | 'spot' {
+    return this.options?.armDogBody ?? 'authored';
+  }
+
   private markSelectable(root: THREE.Object3D, robotId: string) {
     root.traverse((obj) => {
       obj.userData.robotId = robotId;
@@ -330,7 +335,7 @@ export class KitchenCadFleet {
   }
 
   private buildVisual(id: string, archetypeId: string, accentHex: string): BuiltRobotVisual {
-    const body = kitchenRobotBody(archetypeId);
+    const body = kitchenRobotBody(archetypeId, this.options);
     const loader = threeKit as unknown as ThreeKitMeshLoader;
     const meshReadySnapshot = typeof loader.meshesReady === 'function' ? loader.meshesReady(body) : true;
     if (!meshReadySnapshot && typeof loader.meshesFor === 'function') {

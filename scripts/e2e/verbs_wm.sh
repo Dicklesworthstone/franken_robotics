@@ -359,7 +359,8 @@ assert nc_obs_d != nc_res_d, f"obstacle-avoid task matched lane-keep task: {nc_o
 PY
 e2e_step "wm_rollout_nonconst_summary" "requested=wm:0000 source=diagnostic-token backend=diagnostic-pooled-none residual_digest=${NC_RES_DIGEST} baseline_digest=${NC_BASE_DIGEST} obstacle_task_digest=${NC_OBS_DIGEST} exit=0 ticks=8 auth=false/false/false reality=no-claim"
 
-if command -v node >/dev/null 2>&1 && node -e "import { launch } from '${E2E_REPO_ROOT}/viewer/build/browser.mjs'; const s = await launch('chromium', { runnerMode: 'off' }); await s.close();" >/dev/null 2>&1; then
+BROWSER_PROBE_LOG="${E2E_WORK_DIR}/browser_probe.log"
+if command -v node >/dev/null 2>&1 && node --input-type=module -e "import { launch } from '${E2E_REPO_ROOT}/viewer/build/browser.mjs'; const s = await launch('chromium', { runnerMode: 'off' }); await s.close();" >"${BROWSER_PROBE_LOG}" 2>&1; then
   e2e_cmd --name "wm_webgl2_gym_loop_synthetic" -- \
     node "${E2E_REPO_ROOT}/tools/wm_render/gym_loop.mjs" --mode synthetic --ticks 3
   e2e_assert_eq "wm_webgl2_gym_loop_exit" "${E2E_LAST_EXIT}" "0"

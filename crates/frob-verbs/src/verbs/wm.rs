@@ -5130,18 +5130,30 @@ fn rollout(
         .get("render_browser")
         .and_then(Tree::as_str)
         .unwrap_or("chromium");
-    let render_width = req
-        .args
-        .get("render_width")
-        .and_then(Tree::as_int53)
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(160);
-    let render_height = req
-        .args
-        .get("render_height")
-        .and_then(Tree::as_int53)
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(120);
+    let explicit_render_width = match req.args.get("render_width") {
+        None => None,
+        Some(node) => {
+            let v = node
+                .as_int53()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&w| w > 0)
+                .ok_or_else(|| bad_arg("render_width", "expected positive integer render_width"))?;
+            Some(v)
+        }
+    };
+    let explicit_render_height = match req.args.get("render_height") {
+        None => None,
+        Some(node) => {
+            let v = node
+                .as_int53()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&h| h > 0)
+                .ok_or_else(|| {
+                    bad_arg("render_height", "expected positive integer render_height")
+                })?;
+            Some(v)
+        }
+    };
 
     // Validate the head checkpoint BEFORE capability refusal so registered FROB-REF-802
     // argument-validation precedence holds even when UWM-10 is unavailable.
@@ -5270,8 +5282,16 @@ fn rollout(
         num_frames: 4,
         fps_num: 10,
         fps_den: 1,
-        width: 64,
-        height: 64,
+        width: if use_visual_renderer {
+            explicit_render_width.unwrap_or(160)
+        } else {
+            64
+        },
+        height: if use_visual_renderer {
+            explicit_render_height.unwrap_or(120)
+        } else {
+            64
+        },
         pad_policy: PadPolicy::RepeatFirst,
     };
 
@@ -5436,6 +5456,8 @@ fn rollout(
         },
     };
 
+    let eff_render_width = explicit_render_width.unwrap_or(spec.width);
+    let eff_render_height = explicit_render_height.unwrap_or(spec.height);
     let mut ctrl = WorldModelController::new(
         model_id,
         head_weight_id,
@@ -5529,8 +5551,8 @@ fn rollout(
         let cfg = VisualRendererConfig::for_capture_mjs(
             capture_script,
             render_browser,
-            render_width,
-            render_height,
+            eff_render_width,
+            eff_render_height,
         )
         .with_capture_rgb(has_attached_backend);
         let mut visual_env = SubprocessVisualGym::spawn(plant, &cfg).map_err(wm_fault)?;

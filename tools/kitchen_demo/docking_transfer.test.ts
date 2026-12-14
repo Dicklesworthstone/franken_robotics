@@ -1,4 +1,6 @@
 import {expect, test} from 'bun:test';
+import {initKitchenWasm} from '../../web/src/kitchen/badas_edge';
+import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy, type Vec3} from '../../web/src/kitchen/lie_fleet';
 import {manifest, summarize, sweep, type Delivery} from './docking_transfer';
 
 // Constructed times isolate denominator and veto logic from the E2E run below.
@@ -90,4 +92,66 @@ test('native fleet exercises each transfer condition at both clocks and keeps al
   expect(rows.some(r => r.contacts > 0)).toBe(true);
   expect(rows.some(r => r.law !== 'log' && r.ticks !== rows.find(b => b.seed === r.seed && b.route === r.route &&
     b.body === r.body && b.hz === r.hz && b.law === 'log')!.ticks)).toBe(true);
+  const reverse = await sweep(true);
+  expect(reverse).toHaveLength(rows.length);
+  let exits = 0;
+  for (const [i, original] of rows.entries()) {
+    const backed = reverse[i]!;
+    if (original.route !== 'egress' || !['ackermann', 'mobile-manipulator'].includes(original.body)) {
+      expect(backed).toEqual(original);
+      continue;
+    }
+    exits++;
+    expect(backed.settled_s).not.toBeNull();
+    expect(backed.reverse_m).toBeGreaterThan(1.9);
+    expect(backed.contacts).toBe(0);
+    expect(backed.min_clearance_m).toBeGreaterThan(0);
+  }
+  expect(exits).toBe(72);
 }, 60_000);
+
+test('explicit reverse mirrors steering, backs to new rear goals and resets on a forward path', async () => {
+  if (!(await initKitchenWasm())?.WasmKitchenPhysics) throw new Error('Native mechanics required');
+  const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, room_width_m: 24, room_depth_m: 24, static_aabbs: []});
+  if (!fleet.initializeNativeMechanics()) throw new Error('Native ABI unavailable');
+  const idle = {source: 'idle', frame_seq: 0, latency_ms: 0, speed_mps: 0, steering_rad: 0, accel_mps2: 0, collision_risk: 0};
+  try {
+    const omni = fleet.robots.find(r => r.archetype_id === 'mecanum')!;
+    const oldPath = omni.active_path;
+    expect(() => fleet.setTaskPath(omni.id, [[8, 8, 0]], 'Unsupported', {reverseApproach: true, toleranceM: .05}))
+      .toThrow('reverse approach requires');
+    expect(omni.active_path).toBe(oldPath);
+    for (const body of ['mobile-manipulator', 'ackermann']) {
+      const steer: number[] = [];
+      for (const sign of [-1, 1]) {
+        fleet.reset();
+        const robot = fleet.robots.find(r => r.archetype_id === body)!;
+        for (const peer of [...fleet.robots]) if (peer !== robot) fleet.removeRobot(peer.id);
+        robot.pose = {t: [12, 12, 0], q: quatFromRpy(0, 0, 0)};
+        robot.yaw_rad = 0;
+        const goal: Vec3 = [10.45, 12 + sign * .12, 0];
+        fleet.setTaskPath(robot.id, [[13, 12, 0], goal], 'Forward then back', {reverseApproach: true, toleranceM: .04});
+        expect(robot.task?.reverseWaypoint).toBe(1);
+        fleet.setTaskPath(robot.id, [goal], 'Rear mark', {reverseApproach: true, toleranceM: .04});
+        let reverse = 0;
+        for (let i = 0; i < 600 && !fleet.isTaskDocked(robot.id); i++) {
+          const frame = fleet.step(1 / 30, idle);
+          expect(frame.engine_backend).toBe('rust-wasm-delassus-frob-lie');
+          expect(frame.robots[0]!.mechanics.contact.bumper_force_n).toBe(0);
+          reverse += Math.max(0, -robot.linear_vel_mps[0]) / 30;
+          if (i === 12) steer.push(robot.angular_vel_rps[2]);
+        }
+        expect(fleet.isTaskDocked(robot.id)).toBe(true);
+        expect(reverse).toBeGreaterThan(1.45);
+        fleet.setTaskPath(robot.id, [[12, 12, 0]], 'Return', {toleranceM: .04});
+        for (let i = 0; i < 15; i++) fleet.step(1 / 30, idle);
+        expect(robot.linear_vel_mps[0]).toBeGreaterThan(0);
+      }
+      expect(steer).toHaveLength(2);
+      expect(steer[0]!).toBeGreaterThan(0);
+      expect(steer[1]!).toBeCloseTo(-steer[0]!, 8);
+    }
+  } finally {
+    fleet['wasmPhysics']?.free?.();
+  }
+});

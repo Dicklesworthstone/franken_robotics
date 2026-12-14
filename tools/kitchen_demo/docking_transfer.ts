@@ -1,4 +1,4 @@
-/** bun tools/kitchen_demo/docking_transfer.ts
+/** bun tools/kitchen_demo/docking_transfer.ts [--reverse-egress]
  * Keep the straight 2 m calibration in docking_geometry.ts separate. The second
  * layout, seeds, horizon and comparison rules are fixed before running either. */
 import {execFileSync} from 'node:child_process';
@@ -83,7 +83,7 @@ export interface Delivery extends Key {
   positive_drive_j: number;
 }
 
-function drive(fleet: CommissaryFleetController, c: Course, body: string, hz: number, law: TranslationLaw): Delivery {
+function drive(fleet: CommissaryFleetController, c: Course, body: string, hz: number, law: TranslationLaw, reverseEgress: boolean): Delivery {
   fleet.reset();
   const robot = fleet.robots.find(r => r.archetype_id === body);
   if (!robot) throw new Error('Missing robot ' + body);
@@ -93,6 +93,7 @@ function drive(fleet: CommissaryFleetController, c: Course, body: string, hz: nu
   if (c.load) fleet.setPayload(robot.id, c.load.kg, c.load.offset);
   if (c.route === 'wet') fleet.toggleHazard('wet_floor', true);
   fleet.setTaskPath(robot.id, c.path, c.route, {yaw: c.yaw, toleranceM,
+    reverseApproach: reverseEgress && c.route === 'egress' && (body === 'ackermann' || body === 'mobile-manipulator'),
     faceDockOnApproach: c.route === 'egress' ? 'throughout' : false});
   const spec = ARCHETYPE_CATALOG[body]!;
   const length = Math.max(spec.hull_half_len_m, .48 * spec.wheelbase_m);
@@ -143,14 +144,14 @@ function drive(fleet: CommissaryFleetController, c: Course, body: string, hz: nu
   return row;
 }
 
-export async function sweep(): Promise<Delivery[]> {
+export async function sweep(reverseEgress = false): Promise<Delivery[]> {
   if (!(await initKitchenWasm())?.WasmKitchenPhysics) throw new Error('Native kitchen WASM required');
   const rows: Delivery[] = [];
   for (const c of manifest) {
     const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, room_width_m: side, room_depth_m: side, static_aabbs: c.fixtures});
     if (!fleet.initializeNativeMechanics()) throw new Error('Native kitchen ABI unavailable');
     try {
-      for (const body of bodies) for (const hz of clocks) for (const law of laws) rows.push(drive(fleet, c, body, hz, law));
+      for (const body of bodies) for (const hz of clocks) for (const law of laws) rows.push(drive(fleet, c, body, hz, law, reverseEgress));
     } finally {
       fleet['wasmPhysics']?.free?.();
     }
@@ -232,9 +233,10 @@ if (import.meta.main) {
   const revision = git('rev-parse', 'HEAD');
   const changes = git('status', '--porcelain', '--', 'docking_transfer.ts', '../../web/src/kitchen',
     '../../web/src/figures', '../../web/static/kitchen/pkg');
-  const rows = await sweep();
+  const reverseEgress = process.argv.includes('--reverse-egress');
+  const rows = await sweep(reverseEgress);
   const groups = summarize(rows);
-  console.log(JSON.stringify({kind: 'setup', revision, changes, backend, side, horizon, clocks, toleranceM, manifest,
+  console.log(JSON.stringify({kind: 'setup', revision, changes, backend, side, horizon, clocks, toleranceM, manifest, reverseEgress,
     clearance: 'minimum sampled hull gap (m)', energy: 'positive actuator work including failed attempts (J)'}));
   for (const row of rows) console.log(JSON.stringify({kind: 'delivery', ...row}));
   for (const group of groups) console.log(JSON.stringify({kind: 'comparison', ...group}));

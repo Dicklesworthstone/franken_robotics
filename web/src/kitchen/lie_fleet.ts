@@ -1728,8 +1728,11 @@ export class CommissaryFleetController {
     robot.mission_leg = `custom (${clamped[0].toFixed(2)}, ${clamped[1].toFixed(2)})`;
   }
 
-  /** Follow the floor route and hold its final segment's heading unless docking specifies one. */
-  setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: { yaw?: number; toleranceM: number; faceDockOnApproach?: DockFacing }): void {
+  /** Follow the floor route. Differential and Ackermann drives can explicitly
+   * back along the final segment, keeping the front toward the bay. */
+  setTaskPath(robotId: string, waypoints: Vec3[], label: string, docking?: {
+    yaw?: number; toleranceM: number; faceDockOnApproach?: DockFacing; reverseApproach?: boolean;
+  }): void {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) throw new Error(`unknown robot ${robotId}`);
     if (docking && ((docking.yaw !== undefined && !Number.isFinite(docking.yaw)) ||
@@ -1742,11 +1745,17 @@ export class CommissaryFleetController {
     });
     if (!path.length) path.push([robot.pose.t[0], robot.pose.t[1], 0]);
     const goal = path[path.length - 1]!;
+    const motion = ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass;
+    const backOut = docking?.reverseApproach === true;
+    if (backOut && motion !== "ackermann" && motion !== "diff") {
+      throw new Error("reverse approach requires an Ackermann or differential drive");
+    }
     let dockYaw = robot.yaw_rad;
     for (let i = path.length - 2; i >= -1; i--) {
       const from = i < 0 ? robot.pose.t : path[i]!;
       if (Math.hypot(goal[0] - from[0], goal[1] - from[1]) > 1e-6) {
         dockYaw = Math.atan2(goal[1] - from[1], goal[0] - from[0]);
+        if (backOut) dockYaw = wrapAngle(dockYaw + Math.PI);
         break;
       }
     }
@@ -1755,9 +1764,9 @@ export class CommissaryFleetController {
     robot.goal_pos_m = [...goal];
     robot.goal_waypoint = label;
     robot.mission_leg = label;
-    const motion = ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass;
     robot.task = { dockYaw: docking?.yaw ?? dockYaw, toleranceM: docking?.toleranceM ?? TASK_WAYPOINT_RADIUS_M,
       precision: !!docking, holding: false,
+      ...(backOut ? {reverseWaypoint: path.length - 1} : {}),
       faceDockOnApproach: (motion === "legged" || motion === "holonomic") && (docking?.faceDockOnApproach ?? false) };
   }
 
@@ -1917,18 +1926,21 @@ export class CommissaryFleetController {
       const { roomToTurn } = route;
       // A robot in FrankenSim's world stops within a few centimetres of a point, not on it: inside its station radius
       // it keeps the heading it had, rather than turning after the bearing to a point it is standing over.
-      const bearing = subDist > (inWorld ? WORLD_STATION_RADIUS_M : 0.05) ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
+      const hasBearing = subDist > (inWorld ? WORLD_STATION_RADIUS_M : 0.05);
+      const bearing = hasBearing ? Math.atan2(dy, dx) : robot.goal_yaw_rad;
       if (robot.task && !directedDock && spec.motionClass === "legged" &&
         Math.cos(bearing - robot.yaw_rad) < -0.25 && !roomToTurn) {
         // A legged carrier can back out of an aisle too narrow for its corners to pivot.
         robot.task.reverseWaypoint = robot.active_path_idx;
       }
       const reverse = !directedDock && robot.task?.reverseWaypoint === robot.active_path_idx;
+      // Near the goal, the retained heading is already the chassis heading.
+      const backingDrive = reverse && (spec.motionClass === "ackermann" || spec.motionClass === "diff");
       // Slide past the fixture end before swinging toward the dock when a full pivot would jam.
       const holdYaw = precisionDock && !faceOnApproach && spec.motionClass === "legged" && !robot.task!.holding &&
         !roomToTurn && Math.cos(robot.task!.dockYaw - robot.yaw_rad) < 0.9;
       const desYaw = holdYaw ? robot.yaw_rad : directedDock ? robot.task!.dockYaw :
-        reverse ? wrapAngle(bearing + Math.PI) : bearing;
+        reverse && (!backingDrive || hasBearing) ? wrapAngle(bearing + Math.PI) : bearing;
       robot.goal_yaw_rad = desYaw;
 
       const wmRisk = Math.max(0, Math.min(1, wm?.collision_risk || 0));
@@ -2004,14 +2016,18 @@ export class CommissaryFleetController {
       const walkMax = inWorld ? Math.min(spec.max_speed_mps, WORLD_WALK_MAX_MPS) : spec.max_speed_mps;
       const turnMax = inWorld ? Math.min(spec.max_omega_rps, WORLD_TURN_MAX_RPS) : spec.max_omega_rps;
       let cmdVx = 0, cmdVy = 0, cmdWz = 0;
+      // The travel frame for backing is a half-turn about body z. Angular
+      // error is unchanged, both planar components change sign. The steering
+      // law produces curvature per metre travelled, including in reverse.
+      const travelSign = backingDrive ? -1 : 1;
       if (spec.motionClass === "ackermann") {
-        const bearingErr = wrapAngle(Math.atan2(linE[1], Math.max(0.15, linE[0])));
+        const bearingErr = wrapAngle(Math.atan2(travelSign * linE[1], Math.max(0.15, travelSign * linE[0])));
         const yawBlend = wrapAngle(0.65 * angE[2] + 0.85 * bearingErr);
         cmdVx = Math.max(-0.25, Math.min(spec.max_speed_mps * speedScale, xiFf.linear[0] * 0.45 + 1.35 * linE[0]));
         const vAbs = Math.max(0.25, Math.abs(cmdVx));
         const kappaMax = Math.tan(KA266_MAX_STEER_RAD) / Math.max(0.3, spec.wheelbase_m);
         const clampedKappa = Math.max(-kappaMax, Math.min(kappaMax, (yawBlend / 0.45) / vAbs));
-        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, cmdVx * clampedKappa));
+        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, travelSign * cmdVx * clampedKappa));
       } else if (spec.motionClass === "holonomic") {
         cmdVx = Math.max(-spec.max_speed_mps * speedScale, Math.min(spec.max_speed_mps * speedScale, xiFf.linear[0] * 0.35 + 1.8 * linE[0]));
         cmdVy = Math.max(-0.65 * spec.max_speed_mps, Math.min(0.65 * spec.max_speed_mps, xiFf.linear[1] * 0.25 + 1.8 * linE[1]));
@@ -2026,7 +2042,7 @@ export class CommissaryFleetController {
         // diff / tracked / balancer: turn cleanly toward desired direction, forward drive along aligned arc
         const headingAlign = Math.max(0.15, Math.cos(Math.min(Math.PI / 2, Math.abs(angE[2]))));
         cmdVx = Math.max(-0.25 * spec.max_speed_mps, Math.min(spec.max_speed_mps * speedScale * headingAlign, xiFf.linear[0] * 0.35 + 1.55 * linE[0]));
-        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.3 * angE[2] + 0.5 * linE[1]));
+        cmdWz = Math.max(-spec.max_omega_rps, Math.min(spec.max_omega_rps, 2.3 * angE[2] + 0.5 * travelSign * linE[1]));
       }
 
       // The vehicle head specifies a forward speed. Reverse travel, sideways motion and precision

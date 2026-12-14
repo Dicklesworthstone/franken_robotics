@@ -114,6 +114,8 @@ interface Withdrawal {
   deliveryYaw?: number;
   warmerApproach?: WarmerApproach;
   placingOnPass?: boolean;
+  dryLifted?: boolean;
+  dryAligned?: boolean;
   drainboardStance?: SinkStance;
   cleared: boolean;
 }
@@ -1683,8 +1685,9 @@ export class MealWorkcell {
       }
       // Clear the handling bar along its approach before raising the unloaded wrist.
       // The quadruped's roll housing passes just below the tray's horizontal rim.
-      const retreat = worker.role === "cook" || worker.role === "arm-dog" && release.job === "broccoli-stock" ? 0.34 : 0.19;
-      const lift = worker.role === "cook" ? 0.125 : worker.role === "arm-dog" ? -0.008 : 0.018;
+      const dryOptimusRelease = worker.archetype === "optimus" && release.object === "dry-pasta";
+      const retreat = worker.role === "cook" || worker.role === "arm-dog" && release.job === "broccoli-stock" ? 0.34 : dryOptimusRelease ? 0.16 : 0.19;
+      const lift = worker.role === "cook" ? 0.125 : worker.role === "arm-dog" ? -0.008 : dryOptimusRelease ? 0.13 : 0.018;
       const out = new Vector3(-Math.cos(release.yaw), 0, Math.sin(release.yaw));
       const cargo = this.batch!.cargo(release.job);
       const load = cargo && this.props.cargo.get(cargo);
@@ -2070,10 +2073,28 @@ export class MealWorkcell {
       loadMotion.placingOnPass = true;
     }
     if (dryDeliver && loadMotion?.cleared && !loadMotion.placingOnPass &&
-      Math.hypot(worker.position[0] - this.stations.pasta.approach[0], worker.position[1] - this.stations.pasta.approach[1]) < 1.2 &&
-      ctrl.robots.some(r => r.id === worker.id && Math.cos(r.yaw_rad - this.stations.pasta.yaw) >= Math.cos(0.10))) {
-      // Once turned toward the pasta range in the open aisle, stay on the facing alignment/placement stage.
+      ctrl.isTaskDocked(worker.id) &&
+      ctrl.robots.some(r => r.id === worker.id &&
+        Math.hypot(worker.position[0] - r.goal_pos_m[0], worker.position[1] - r.goal_pos_m[1]) < 0.08 &&
+        Math.hypot(worker.position[0] - this.stations.pasta.approach[0], worker.position[1] - this.stations.pasta.approach[1]) < 1.2 &&
+        Math.cos(r.yaw_rad - this.stations.pasta.yaw) >= Math.cos(0.08) &&
+        (!r.joints.world_root || r.joints.world_settled === true))) {
+      // Once settled and facing east on the open aisle apron, raise the waist and tray in place before stepping in.
       loadMotion.placingOnPass = true;
+    }
+    if (dryDeliver && loadMotion?.cleared && loadMotion.placingOnPass && !loadMotion.dryLifted &&
+      this.palm(worker.id, this.at) &&
+      ctrl.robots.some(r => r.id === worker.id &&
+        this.at.y >= this.stations.pasta.work[2] + (r.joints.world_root ? 0.195 : 0.115) &&
+        (this.options.cadFleet.saveWorkGrip(worker.id)?.waistPitch ?? 0) >= (r.joints.world_root ? 0.02 : -0.02) &&
+        (!r.joints.world_root || r.joints.world_settled === true))) {
+      loadMotion.dryLifted = true;
+    }
+    if (dryDeliver && loadMotion?.cleared && loadMotion.dryLifted && priorDock) {
+      const offAxis = Math.abs((worker.position[0] - priorDock[0]) * Math.sin(this.stations.pasta.yaw) -
+        (worker.position[1] - priorDock[1]) * Math.cos(this.stations.pasta.yaw));
+      if (!loadMotion.dryAligned && offAxis <= 0.020) loadMotion.dryAligned = true;
+      else if (loadMotion.dryAligned && offAxis > 0.060) loadMotion.dryAligned = false;
     }
     if (cook && assignment?.id === "broccoli-hold" && assignment.phase === "deliver" && loadMotion?.cleared &&
       this.approachHoldingRack(worker, cook, assignment, loadMotion)) return;
@@ -2264,14 +2285,12 @@ export class MealWorkcell {
       const angle = this.contacts.applianceDoors()[k] ?? 0;
       return angle > 1.0 ? 2 : angle > 0.1 ? 1 : 0;
     }).join("") : "00";
-    const dryReadyToStepIn = worker.archetype === "optimus" && assignment?.id === "dry" && assignment.phase === "deliver" &&
-      Boolean(loadMotion?.placingOnPass) && this.palm(worker.id, this.at) &&
-      this.at.y >= this.stations.pasta.work[2] + 0.115;
-    const dryAlignCheck = worker.archetype === "optimus" && assignment?.id === "dry" && assignment.phase === "deliver" &&
-      Boolean(loadMotion?.placingOnPass) &&
-      (Math.abs(worker.position[1] - (this.docks.get(worker.id)?.[1] ?? worker.position[1])) > 0.015 || !dryReadyToStepIn);
+    const dryLiftingInPlace = worker.archetype === "optimus" && assignment?.id === "dry" && assignment.phase === "deliver" &&
+      Boolean(loadMotion?.placingOnPass && !loadMotion.dryLifted);
+    const dryAligningInAisle = worker.archetype === "optimus" && assignment?.id === "dry" && assignment.phase === "deliver" &&
+      Boolean(loadMotion?.dryLifted && !loadMotion.dryAligned);
     const routeKey = [taskKey, placing || loadMotion?.placingOnPass ? "place" : "route", stage.step].join("/") +
-      (dryAlignCheck ? "/dry-align" : "") +
+      (dryLiftingInPlace ? "/dry-lift" : dryAligningInAisle ? "/dry-align" : "") +
       (trafficApron ? "/apron" : "") + (openDoorState !== "00" ? "/doors:" + openDoorState : "");
     const key = routeKey + "/" + (this.traffic?.revision(worker.id) ?? 0) + (stage.ladleStance ? "/ladle-clear" : "");
     // Keep the accepted intermediate foot target until the cook has reached it.
@@ -2306,6 +2325,8 @@ export class MealWorkcell {
       target: Vector3 | undefined;
     const articulatedSink = worker.archetype === "optimus" && assignment?.station === "sink" && ctrl.worldPhysics?.has(worker.id);
     const loadedSinkStance = articulatedSink && assignment?.id === "produce" && assignment.phase === "deliver";
+    const loadedDryStance = worker.archetype === "optimus" && assignment?.id === "dry" && assignment.phase === "deliver" &&
+      Boolean(ctrl.worldPhysics?.has(worker.id));
     if (valve) {
       point = valve.stand;
       yaw = valve.yaw;
@@ -2416,7 +2437,7 @@ export class MealWorkcell {
           const face = (n[0] >= 0 ? fixture.min_m[0] : fixture.max_m[0]) * n[0] +
             (n[1] >= 0 ? fixture.min_m[1] : fixture.max_m[1]) * n[1];
           const forward = dockingBody.hull_half_len_m * c + dockingBody.hull_half_wid_m * s +
-            (loadedSinkStance ? sinkStanceToleranceM : .008);
+            (loadedSinkStance || loadedDryStance ? sinkStanceToleranceM : .008);
           distance = Math.max(distance, seat.x * n[0] - seat.z * n[1] - face + forward);
         }
       }
@@ -2604,10 +2625,11 @@ export class MealWorkcell {
         // An empty legged robot can park facing the way it walked. Holding its old
         // heading through the last metre of a sideways yield can cross its ankles.
         const followRoute = yielding && !loaded && ARCHETYPE_CATALOG[robot.archetype_id]?.motionClass === "legged";
-        // A loaded arm dog already facing the range can sidestep out of a
-        // cook's way. Turning towards the escape aisle then back to the dock
-        // reverses its yaw under load while the feet are still stepping.
-        const alongRange = yielding && decision.facing === undefined && loaded && robot.archetype_id === "quad-arm" &&
+        // A loaded carrier already facing the range can sidestep out of a
+        // cook's way. Turning towards the escape aisle swings a forward-held
+        // tray into the holding cabinet back or reverses yaw under load.
+        const alongRange = yielding && decision.facing === undefined && loaded &&
+          (robot.archetype_id === "quad-arm" || robot.archetype_id === "optimus") &&
           assignment?.id === "dry" && assignment.phase === "deliver" && ctrl.worldPhysics?.has(worker.id) &&
           yaw !== undefined && Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) < .90 &&
           Math.cos(robot.yaw_rad - yaw) > Math.cos(.25);
@@ -2648,15 +2670,15 @@ export class MealWorkcell {
     const uprightTray = worker.archetype === "optimus" && assignment?.phase === "deliver" && b.cargo(assignment.id) === "produce";
     const dryDelivery = worker.archetype === "optimus" && assignment?.id === "dry" && assignment.phase === "deliver";
     const dryTurnPhase = Boolean(dryDelivery && loadMotion?.cleared && !loadMotion.placingOnPass);
-    const squareAtApron = panPickup || uprightTray || dryTurnPhase;
-    const robot = squareAtApron && ctrl.robots.find(r => r.id === worker.id);
-    const dryAlignPoint: FloorPoint | undefined = dryDelivery && loadMotion?.placingOnPass && yaw !== undefined
+    const dryLiftPhase = Boolean(dryDelivery && loadMotion?.cleared && loadMotion.placingOnPass && !loadMotion.dryLifted);
+    const dryAlignPoint: FloorPoint | undefined = dryDelivery && loadMotion?.dryLifted && !loadMotion.dryAligned && yaw !== undefined
       ? [point[0] - 0.42 * Math.cos(yaw), point[1] - 0.42 * Math.sin(yaw)]
       : undefined;
     const dryNeedsAlign = Boolean(dryAlignPoint &&
-      (Math.abs((worker.position[0] - point[0]) * Math.sin(yaw!) - (worker.position[1] - point[1]) * Math.cos(yaw!)) > 0.015 || !dryReadyToStepIn) &&
       this.walkMap.clear(worker.position, dryAlignPoint) && this.walkMap.clear(dryAlignPoint, point));
-    const turnAtApron = robot && yaw !== undefined && (dryTurnPhase || Math.cos(robot.yaw_rad - yaw) < Math.cos(.08));
+    const squareAtApron = panPickup || uprightTray || dryTurnPhase || dryLiftPhase;
+    const robot = squareAtApron && ctrl.robots.find(r => r.id === worker.id);
+    const turnAtApron = robot && yaw !== undefined && (dryTurnPhase || dryLiftPhase || Math.cos(robot.yaw_rad - yaw) < Math.cos(.08));
     const loadedPass = pastaHotel && assignment?.phase === "deliver" && assignment.station === "pass" && !loadMotion?.placingOnPass;
     const passTurn = loadedPass ? this.passAisles?.backFromRack(point) : undefined;
     let turnPoint: FloorPoint | undefined;
@@ -2684,7 +2706,7 @@ export class MealWorkcell {
         this.walkMap.clear(worker.position, point);
       const dogExtra = this.armDogShoulderDelta(worker);
       const inset = loadedRange ? Math.max(0.08, 0.32 - dogExtra) : dryDelivery ? 0.42 : apron;
-      const along = loadedRange ? (0.48 + dogExtra) * Math.sign(fromSide) : dryDelivery ? 0.34 : 0;
+      const along = loadedRange ? (0.48 + dogExtra) * Math.sign(fromSide) : dryDelivery ? 0.14 : 0;
       // 0.65 m behind a stance at the pass, a cook's trailing shoe lands under the opposite prep table and lifting it
       // meets the table's rail. Turn on the centreline between the two tables instead.
       const entry: FloorPoint = (cook && this.passAisles?.backFromRack(point)) || [
@@ -2798,6 +2820,8 @@ export class MealWorkcell {
       route = inLine ? [point] : [entry, point];
     } else if (passApproach?.length) {
       route = [...trafficVia, ...passApproach, point];
+    } else if (dryLiftPhase && turnPoint) {
+      route = [...trafficVia, turnPoint];
     } else if (dryNeedsAlign && dryAlignPoint) {
       route = [...trafficVia, dryAlignPoint];
     } else if (turnPoint) {
@@ -3145,9 +3169,13 @@ export class MealWorkcell {
       });
       if (dispatched) this.traffic?.dispatchedWalk(worker.id, route);
     } else {
-      const atSameDock = priorDock && priorDock[0] === point[0] && priorDock[1] === point[1] &&
-        Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) < 0.045 &&
-        ctrl.isTaskDocked(worker.id);
+      const lastGoal = route.at(-1);
+      const atSameDock = ctrl.isTaskDocked(worker.id) && (
+        (priorDock && priorDock[0] === point[0] && priorDock[1] === point[1] &&
+          Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) < 0.045) ||
+        (dryLiftPhase && lastGoal !== undefined && ctrl.robots.some(r => r.id === worker.id &&
+          Math.hypot(r.goal_pos_m[0] - lastGoal[0], r.goal_pos_m[1] - lastGoal[1]) < 1e-4))
+      );
       if (!atSameDock) {
         // Close any residual with the hand. Release still requires measured
         // support within 2 mm of the steel and an upward surface normal.
@@ -3163,7 +3191,7 @@ export class MealWorkcell {
                 : !dryTurnPhase && (squareAtApron || passApproach?.length || valve && worker.role === "mobile-arm")
                 ? "at-apron"
                 : faceOven,
-              toleranceM: loadedSinkStance || (articulatedSink && assignment.id === "wash") ? sinkStanceToleranceM :
+              toleranceM: loadedSinkStance || loadedDryStance || (articulatedSink && assignment.id === "wash") ? sinkStanceToleranceM :
                 valve && worker.role === "mobile-arm" ? .002 : valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
                   this.coldPickup(assignment) || (worker.archetype === "optimus" && (assignment.id === "pasta-pass" || assignment.id === "dry")) ||
                   (worker.role === "humanoid" && assignment.phase === "deliver")
@@ -3537,18 +3565,19 @@ export class MealWorkcell {
       // A biped can have both soles planted while it is still at walking
       // height. The stand controller starts its rise after 0.4 s at rest.
       // Keep the load level until the pelvis has stopped lifting the hand.
-      if (withdraw?.cleared && a?.id === "produce" && a.phase === "deliver" &&
+      if (withdraw?.cleared && (a?.id === "produce" || (a?.id === "dry" && withdraw.dryLifted)) && a.phase === "deliver" &&
           r.archetype_id === "optimus" && r.joints.world_root) {
         const height = r.joints.world_root[2], last = withdraw.drainboardStance;
-        const docked = this.options.controller.isTaskDocked(r.id);
+        const docked = this.options.controller.isTaskDocked(r.id) && (a.id !== "dry" || separation < 0.15);
         if (!docked) withdraw.drainboardStance = undefined;
         else if (!last || last.stableS < drainboardSettleS) {
           withdraw.drainboardStance = observeSinkStance(last, height, this.stepSeconds);
           if (withdraw.loadUpInWrist) {
             // Lower the arm as the knees straighten, staying above the
-            // drainboard but below the overhead spray head.
+            // drainboard (or pasta range) while the biped settles.
             const seat = this.props.seatDelta(this.batch!, a, new Vector3());
-            cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, seat ? Math.min(0, seat.y + .080) : 0);
+            cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds,
+              seat ? (a.id === "dry" ? Math.max(0, seat.y + .075) : Math.min(0, seat.y + .080)) : 0);
           }
           continue;
         }
@@ -3582,7 +3611,7 @@ export class MealWorkcell {
       // while still sideways can fold the loaded shoulder into the waist housing.
       if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
           (a.id === "pasta-pass" || (a.id === "produce" || a.id === "lemon-wash") && withdraw.source === "cooler" ||
-            a.id === "dry" && withdraw.source === "pantry" && !withdraw.placingOnPass ||
+            a.id === "dry" && withdraw.source === "pantry" && (!withdraw.placingOnPass || withdraw.dryLifted) ||
             a.id === "board" && withdraw.source === "sink" ||
             a.id === "lemon-dressing" && withdraw.source === "sink" && separation >= 0.70) &&
           !(this.options.controller.isTaskDocked(r.id) && (a.id !== "dry" || separation < 0.15))) {
@@ -3614,7 +3643,7 @@ export class MealWorkcell {
           const leftM = seat && a.id === "produce" && separation < .20 && Math.cos(r.pose_blender_m.yaw - yaw) > .98
             ? Math.max(0, -seat.x * Math.sin(yaw) - seat.z * Math.cos(yaw) - .090) : 0;
           cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds,
-            seat ? Math.max(0, seat.y + (a.id === "dry" ? .065 : .025)) : 0, leftM);
+            seat ? Math.max(0, seat.y + (a.id === "dry" ? (r.joints.world_root ? .10 : .075) : .025)) : 0, leftM);
         }
         continue;
       }
@@ -3803,7 +3832,7 @@ export class MealWorkcell {
         if (pad) {
           const [nx, ny, nz] = pad.normal, normal = new Vector3(nx, nz, -ny);
           const relief = Math.min(.18 * this.stepSeconds, 2 * this.contacts.world.skin - pad.gap_m);
-          if (stopped && stopped.fraction === 0 && pad.b.fixture === "vessel:produce") {
+          if (stopped && stopped.fraction === 0 && (pad.b.fixture === "vessel:produce" || pad.b.fixture === "vessel:dry-pasta")) {
             delta.copy(normal).multiplyScalar(.18 * this.stepSeconds);
           } else if (stopped && stopped.fraction < .5 && pad.b.fixture === "vessel:dry-pasta") {
             delta.addScaledVector(normal, Math.max(0, .18 * this.stepSeconds - delta.dot(normal)));
@@ -3813,7 +3842,8 @@ export class MealWorkcell {
         // A partial stop can still make progress. With delayed readings
         // compare the height at successive cuff strikes, since free steps
         // between strikes may lose all the height gained on the last one.
-        const openAtSink = sinkRelease && cad.workContactReached(r.id, this.at, opening);
+        const openAtSink = (sinkRelease || releasing?.object === "dry-pasta" && r.archetype_id === "optimus") &&
+          cad.workContactReached(r.id, this.at, opening);
         if (openAtSink && stopped && selfContacts?.some(({a, b}) =>
           a.link?.includes(".wrist.") && b.link?.includes(".forearm.") ||
           b.link?.includes(".wrist.") && a.link?.includes(".forearm."))) {
@@ -3953,7 +3983,10 @@ export class MealWorkcell {
           const stance = withdraw.drainboardStance;
           if (stance && stance.recenter === undefined) stance.recenter = Math.hypot(delta.x, delta.z) > .008;
           const sinkTray = stance?.recenter;
-          const overhead = caddyEntry ? 0.030 : a.station === "board" || a.station === "sink" ? 0.16 : r.archetype_id === "optimus" && a.id === "dry" && a.station === "pasta" ? 0.060 : 0.085;
+          const overhead = caddyEntry ? 0.030 : a.station === "board" || a.station === "sink" ? 0.16 :
+            r.archetype_id === "optimus" && a.id === "dry" && a.station === "pasta"
+              ? (!withdraw?.dryLifted && r.joints.world_root ? 0.145 : 0.060)
+              : 0.085;
           if (!docked && carriedGrip) {
             const alignDrainboard = r.archetype_id === "optimus" && a.id === "produce" &&
               a.station === "sink" && separation < .55;
@@ -3962,7 +3995,7 @@ export class MealWorkcell {
             const crossError = delta.dot(across), depthError = delta.dot(inward);
             if (r.archetype_id === "optimus" && a.id === "dry" && a.station === "pasta" && vis) {
               const local = vis.container.worldToLocal(carriedGrip.clone());
-              local.x = Math.max(local.x, 0.52);
+              local.x = Math.min(Math.max(local.x, 0.48), 0.52);
               local.z = Math.min(local.z, -0.23);
               carriedGrip.copy(vis.container.localToWorld(local));
             }
@@ -4116,7 +4149,12 @@ export class MealWorkcell {
         this.options.controller.isTaskDocked(r.id);
       const dryRange = r.archetype_id === "optimus" && a?.id === "dry" && a.phase === "deliver" &&
         Boolean(withdraw?.cleared && withdraw.placingOnPass);
-      const pitch = lowBoard ? -.38 : dryPantry ? -.25 : dryRange ? -.05 : dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : loweringToSink ? sinkPitch : returning?.pitch;
+      const dryLean = dryRange && r.joints.world_root ? cad.saveWorkGrip(r.id)?.waistPitch : undefined;
+      const dryPitchTarget = dryRange && withdraw?.dryLifted && this.options.controller.isTaskDocked(r.id) && separation < 0.15
+        ? -.05
+        : (!withdraw?.dryLifted && r.joints.world_root ? .06 : .02);
+      const dryPitch = dryLean === undefined ? dryPitchTarget : dryLean + Math.max(-.15 * this.stepSeconds, Math.min(.15 * this.stepSeconds, dryPitchTarget - dryLean));
+      const pitch = lowBoard ? -.38 : dryPantry ? -.25 : dryRange ? dryPitch : dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : loweringToSink ? sinkPitch : returning?.pitch;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
       const savedPinch = this.producePinch;
@@ -4494,7 +4532,7 @@ export class MealWorkcell {
       }
       this.ready.set(
         w.id,
-        a?.phase === "deliver" ? (a.id !== "produce" || w.archetype_id !== "optimus" || !w.joints.world_root ||
+        a?.phase === "deliver" ? ((a.id !== "produce" && a.id !== "dry") || w.archetype_id !== "optimus" || !w.joints.world_root ||
           (this.withdrawals.get(w.id)?.drainboardStance?.stableS ?? 0) >= drainboardSettleS) && setDown(w.id) : Boolean(
           !via && target && (a?.id === "wash" && w.archetype_id === "optimus"
             ? this.options.controller.isTaskDocked(w.id) && this.contacts.grasp.robotRinseContact(w.id)

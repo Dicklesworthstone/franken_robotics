@@ -722,8 +722,10 @@ export class MealTraffic {
         if (crossing && leaving && peer.agent.kind === "person" && peerBlock && peerBlock.fraction < .98 &&
             peerBlock.agents.includes(carrier.agent.id) && this.time - peer.progressAt > TRAFFIC_STALL_S) {
           // A new fingertip or rim can put the original escape waypoint on the wrong side of the contact.
+          // If the waypoint is already on the separating side (or cannot be re-aimed), let stalled()
+          // swap their roles so the waiting carrier steps off the contact.
           const at = peer.agent.position, next = peer.plan!.route[peer.cursor]!;
-          if ((next[0]-at[0])*away[0] + (next[1]-at[1])*away[1] >= 0 &&
+          if ((next[0]-at[0])*away[0] + (next[1]-at[1])*away[1] < 0 ||
               !this.separateWaitingPeer(carrier, peer, away)) continue;
         }
         if (!leaving && !this.separateWaitingPeer(carrier, peer, away)) continue;

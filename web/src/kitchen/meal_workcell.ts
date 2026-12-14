@@ -114,6 +114,7 @@ interface Withdrawal {
   deliveryYaw?: number;
   warmerApproach?: WarmerApproach;
   placingOnPass?: boolean;
+  dryWaistUp?: boolean;
   dryLifted?: boolean;
   dryAligned?: boolean;
   drainboardStance?: SinkStance;
@@ -2085,8 +2086,8 @@ export class MealWorkcell {
     if (dryDeliver && loadMotion?.cleared && loadMotion.placingOnPass && !loadMotion.dryLifted &&
       this.palm(worker.id, this.at) &&
       ctrl.robots.some(r => r.id === worker.id &&
-        this.at.y >= this.stations.pasta.work[2] + (r.joints.world_root ? 0.195 : 0.115) &&
-        (this.options.cadFleet.saveWorkGrip(worker.id)?.waistPitch ?? 0) >= (r.joints.world_root ? 0.02 : -0.02) &&
+        this.at.y >= this.stations.pasta.work[2] + (r.joints.world_root ? 0.205 : 0.115) &&
+        (this.options.cadFleet.saveWorkGrip(worker.id)?.waistPitch ?? 0) >= -0.02 &&
         (!r.joints.world_root || r.joints.world_settled === true))) {
       loadMotion.dryLifted = true;
     }
@@ -2628,7 +2629,8 @@ export class MealWorkcell {
         // A loaded carrier already facing the range can sidestep out of a
         // cook's way. Turning towards the escape aisle swings a forward-held
         // tray into the holding cabinet back or reverses yaw under load.
-        const alongRange = yielding && decision.facing === undefined && loaded &&
+        const alongRange = (yielding || (traffic!.state === "queue" && robot.archetype_id === "optimus")) &&
+          decision.facing === undefined && loaded &&
           (robot.archetype_id === "quad-arm" || robot.archetype_id === "optimus") &&
           assignment?.id === "dry" && assignment.phase === "deliver" && ctrl.worldPhysics?.has(worker.id) &&
           yaw !== undefined && Math.hypot(worker.position[0] - point[0], worker.position[1] - point[1]) < .90 &&
@@ -2706,7 +2708,7 @@ export class MealWorkcell {
         this.walkMap.clear(worker.position, point);
       const dogExtra = this.armDogShoulderDelta(worker);
       const inset = loadedRange ? Math.max(0.08, 0.32 - dogExtra) : dryDelivery ? 0.42 : apron;
-      const along = loadedRange ? (0.48 + dogExtra) * Math.sign(fromSide) : dryDelivery ? 0.14 : 0;
+      const along = loadedRange ? (0.48 + dogExtra) * Math.sign(fromSide) : dryDelivery ? 0.34 : 0;
       // 0.65 m behind a stance at the pass, a cook's trailing shoe lands under the opposite prep table and lifting it
       // meets the table's rail. Turn on the centreline between the two tables instead.
       const entry: FloorPoint = (cook && this.passAisles?.backFromRack(point)) || [
@@ -3059,7 +3061,10 @@ export class MealWorkcell {
             sideways.addScaledVector(n, -sideways.dot(n));
             aim.add(sideways);
           }
-        } else if (frontal) aim.addScaledVector(n, -0.10);
+        } else if (frontal) {
+          aim.addScaledVector(n, -0.10);
+          if (precisionPickup && assignment?.id === "dry") aim.y -= 0.008;
+        }
         this.intermediate.set(worker.id, aim);
       }
     }
@@ -3588,7 +3593,12 @@ export class MealWorkcell {
       if (releasing?.job === "soup-water" && r.archetype_id === "g1") continue;
       // Keep the accepted load rigid relative to the chassis while backing out of a
       // pedestrian contact. Raising it toward the shelf here can pin the cook in place.
-      if (!atWork && carry && withdraw?.cleared && a?.phase === "deliver") continue;
+      // Pull any non-working free arm off a peer contact so mutual shoulder pins can open.
+      if (!atWork && carry && withdraw?.cleared && a?.phase === "deliver") {
+        const move = this.contacts.last?.agents.get(r.id);
+        cad.clearFreeHandContacts(r.id, move && move.fraction < 0.95 ? move.contacts : undefined, this.stepSeconds);
+        continue;
+      }
       // Hold an unassigned robot's accepted arm joints while executing a facing-held
       // contact step-back or waiting for a separating peer; relaxing toward gait
       // here sweeps an outstretched hand back into the person it is clearing.
@@ -3606,6 +3616,21 @@ export class MealWorkcell {
             { attitude: withdraw.liftAttitude, precision: "carry" });
         }
         continue;
+      }
+      // Once the waist has straightened and the hand has centered onto the pasta seat lane,
+      // lift the tray via shoulder-elbow opposition so wrist pitch/yaw stay off the forearm cuff.
+      if (r.archetype_id === "optimus" && a?.id === "dry" && a.phase === "deliver" &&
+          withdraw?.cleared && withdraw.placingOnPass && !withdraw.dryLifted && withdraw.loadUpInWrist && vis &&
+          cad.readToolFrame(r.id, this.at, new Quaternion())) {
+        if (!withdraw.dryWaistUp && (cad.saveWorkGrip(r.id)?.waistPitch ?? -1) >= 0.01 &&
+            vis.container.worldToLocal(this.at.clone()).z <= -0.23) {
+          withdraw.dryWaistUp = true;
+        }
+        if (withdraw.dryWaistUp) {
+          const wantY = this.stations.pasta.work[2] + (r.joints.world_root ? 0.22 : 0.13);
+          cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, Math.max(0, wantY - this.at.y));
+          continue;
+        }
       }
       // Keep the settled pinch through the final chassis turn. Reaching for the pass
       // while still sideways can fold the loaded shoulder into the waist housing.
@@ -3637,7 +3662,7 @@ export class MealWorkcell {
           }
           // Raise the leading edge above the drainboard or pasta range before the final turn.
           const seat = ((a.id === "produce" && a.station === "sink" && r.joints.world_root) ||
-            (a.id === "dry" && a.station === "pasta")) && separation < 1.25
+            (a.id === "dry" && a.station === "pasta" && withdraw.dryLifted)) && separation < 1.25
             ? this.props.seatDelta(this.batch!, a, new Vector3()) : null;
           const yaw = this.stations.sink.yaw;
           const leftM = seat && a.id === "produce" && separation < .20 && Math.cos(r.pose_blender_m.yaw - yaw) > .98
@@ -3645,6 +3670,8 @@ export class MealWorkcell {
           cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds,
             seat ? Math.max(0, seat.y + (a.id === "dry" ? (r.joints.world_root ? .10 : .075) : .025)) : 0, leftM);
         }
+        const move = this.contacts.last?.agents.get(r.id);
+        cad.clearFreeHandContacts(r.id, move && move.fraction < 0.95 ? move.contacts : undefined, this.stepSeconds);
         continue;
       }
       // A walking biped lowers its pelvis to start a step. Track the open
@@ -3985,7 +4012,7 @@ export class MealWorkcell {
           const sinkTray = stance?.recenter;
           const overhead = caddyEntry ? 0.030 : a.station === "board" || a.station === "sink" ? 0.16 :
             r.archetype_id === "optimus" && a.id === "dry" && a.station === "pasta"
-              ? (!withdraw?.dryLifted && r.joints.world_root ? 0.145 : 0.060)
+              ? (!withdraw?.dryLifted && r.joints.world_root ? 0.16 : 0.060)
               : 0.085;
           if (!docked && carriedGrip) {
             const alignDrainboard = r.archetype_id === "optimus" && a.id === "produce" &&
@@ -3995,8 +4022,15 @@ export class MealWorkcell {
             const crossError = delta.dot(across), depthError = delta.dot(inward);
             if (r.archetype_id === "optimus" && a.id === "dry" && a.station === "pasta" && vis) {
               const local = vis.container.worldToLocal(carriedGrip.clone());
-              local.x = Math.min(Math.max(local.x, 0.48), 0.52);
-              local.z = Math.min(local.z, -0.23);
+              if (!withdraw?.dryLifted) {
+                // Keep horizontal reach free while raising waist toward upright, but shift
+                // laterally to the pasta seat lane (-0.24 m) so the tray clears stockpot-pasta.
+                local.x = vis.container.worldToLocal(this.at.clone()).x;
+                local.z = Math.min(local.z, -0.24);
+              } else {
+                local.x = Math.min(Math.max(local.x, 0.46), 0.56);
+                local.z = Math.min(local.z, -0.24);
+              }
               carriedGrip.copy(vis.container.localToWorld(local));
             }
             delta.x = carriedGrip.x - this.at.x;
@@ -4126,7 +4160,9 @@ export class MealWorkcell {
           this.at.distanceTo(target) < (precisionTray ? 0.002 : 0.010)
         ) stage.closing = true;
         if (!stage.closing) opening = retrieve && a?.id === "board" && this.produceExit?.retreat
-          ? (stage.step <= 3 ? .055 : stage.step===4 ? .036 : .048) : precisionTray ? 0.048 : 0.065;
+          ? (stage.step <= 3 ? .055 : stage.step===4 ? .036 : .048)
+          : r.archetype_id === "optimus" && a?.id === "dry" && a.phase === "collect" ? 0.055
+          : precisionTray ? 0.048 : 0.065;
       }
       const lemonDock = r.archetype_id === "optimus" && a?.id === "lemon-wash" &&
         this.options.controller.isTaskDocked(r.id);
@@ -4154,7 +4190,7 @@ export class MealWorkcell {
         ? -.05
         : (!withdraw?.dryLifted && r.joints.world_root ? .06 : .02);
       const dryPitch = dryLean === undefined ? dryPitchTarget : dryLean + Math.max(-.15 * this.stepSeconds, Math.min(.15 * this.stepSeconds, dryPitchTarget - dryLean));
-      const pitch = lowBoard ? -.38 : dryPantry ? -.25 : dryRange ? dryPitch : dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : loweringToSink ? sinkPitch : returning?.pitch;
+      const pitch = lowBoard ? -.38 : dryPantry ? -.30 : dryRange ? dryPitch : dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : loweringToSink ? sinkPitch : returning?.pitch;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
       const savedPinch = this.producePinch;
@@ -4165,6 +4201,14 @@ export class MealWorkcell {
         // across the open jaw span before closing against the fixed bar.
         ? trayFrame.multiply(new Quaternion().setFromAxisAngle(new Vector3(1,0,0),Math.atan2(this.contacts.grasp.give,.055)))
           .multiply(savedPinch.inTray) : undefined;
+      // Approach the low pantry bar with a 9 deg flatter wrist pitch around the horizontal bar axis
+      // (zero roll, natural 20 deg left-shoulder yaw, -68.8 deg pitch) so both pads clear the 24 mm bar
+      // cleanly while preserving +6 cm of upward level-carry clearance above the pasta range.
+      const dryPantryAttitude = dryPantry && a.phase === "collect"
+        ? new Quaternion()
+          .setFromAxisAngle(new Vector3(0, 1, 0), this.stations.pantry.yaw + 0.35)
+          .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -1.20))
+        : undefined;
       const liftAttitude = caddyEntry?.wrist ?? (withdraw && !withdraw.cleared ? withdraw.liftAttitude :
         regrip ?? (returning && (stage?.step ?? 0)>=4 ?
           this.props.cargo.get("produce")!.getWorldQuaternion(new Quaternion()).multiply(returning.attitude) : undefined));
@@ -4187,17 +4231,18 @@ export class MealWorkcell {
           // On the 18 mm caddy bail one pad can bottom out before the other seats.
           // When the compression covers the opposing air gap, roll the wrist with the
           // existing aperture. Pickup still requires both linings to touch the same bar.
-          seatPinch = cargo === "side-lemons" || cargo === "side-dressing" || (atShelf && cargo === "produce")
+          seatPinch = cargo === "side-lemons" || cargo === "side-dressing" || (atShelf && cargo === "produce") || (dryPantry && cargo === "dry-pasta")
             ? netGapM < 0 : loose.gap_m <= this.contacts.world.skin && netGapM < -2 * preloadM;
           // Slow the last few millimetres of closure. A full-speed finger step
           // can use all the lining travel before the wrist can centre the bar.
-          if (atShelf && cargo === "produce" && !seatPinch) gripStep *= .1;
+          if ((atShelf && cargo === "produce" || dryPantry && cargo === "dry-pasta") && !seatPinch) gripStep *= .1;
           const lastStep = this.contacts.last?.agents.get(r.id);
           const hardShell = lastStep && lastStep.fraction < 0.05
             ? lastStep.contacts.find(c => !c.compliant && c.a.agent === r.id && c.b.fixture === "vessel:" + cargo)
             : undefined;
-          if (cargo === "side-lemons" && !seatPinch && firm.gap_m < -this.contacts.grasp.give + preloadM &&
-              loose.gap_m <= this.contacts.grasp.give + preloadM) {
+          if ((cargo === "side-lemons" || (dryPantry && cargo === "dry-pasta")) && !seatPinch &&
+              firm.gap_m < -this.contacts.grasp.give + preloadM &&
+              loose.gap_m <= (cargo === "dry-pasta" ? 3 * this.contacts.grasp.give : this.contacts.grasp.give + preloadM)) {
             // One lining has used its travel before the other reaches the bail.
             // Hold the jaw aperture while shifting the wrist halfway between the
             // measured gaps. The finger motors can close once the lining unloads.
@@ -4247,12 +4292,13 @@ export class MealWorkcell {
           }
         }
       }
-      const dryMove = dryRange ? this.contacts.last?.agents.get(r.id) : undefined;
-      const carrySelfContacts = dryMove && dryMove.fraction < 0.05
+      const dryMove = (dryPantry || dryRange) ? this.contacts.last?.agents.get(r.id) : undefined;
+      const carrySelfContacts = dryMove && dryMove.fraction < 0.95
         ? dryMove.contacts.filter(c => !c.compliant && c.a.agent === r.id && c.b.agent === r.id)
         : undefined;
       cad.setWorkTarget(r.id, requested, opening, gripStep, pitch,
-        { attitude: liftAttitude, precision: seatPinch ? "carry" : precision, seatContacts,
+        { attitude: liftAttitude ?? (!seatPinch ? dryPantryAttitude : undefined),
+          precision: seatPinch ? "carry" : precision, seatContacts,
           selfContacts: carrySelfContacts?.length ? carrySelfContacts : undefined,
           positionToleranceM: seatPinch && atShelf && a?.id === "produce" ? GRASP_SURFACE_TOLERANCE_M :
             seatPinch || lowBoard || (wash && r.joints.world_root && stage && stage.step >= 2)
@@ -4525,8 +4571,10 @@ export class MealWorkcell {
         a.phase === "collect" && !via ? new Vector3(0, 0, 1).applyQuaternion(
           this.props.cargo.get("produce")!.getWorldQuaternion(new Quaternion())) : undefined;
       if (via && stage && atPickup && cad.readToolFrame(w.id, this.at, new Quaternion())) {
-        if ((this.sinkPickup(a) || a?.id === "wash" || a?.id === "produce" && this.coldPickup(a) && stage.step > 0) && w.archetype_id === "optimus") {
-          if (this.at.distanceTo(via) < 0.012) stage.step++;
+        if ((this.sinkPickup(a) || a?.id === "wash" ||
+            ((a?.id === "produce" && this.coldPickup(a)) || (a?.id === "dry" && a.phase === "collect")) && stage.step > 0) &&
+            w.archetype_id === "optimus") {
+          if (this.at.distanceTo(via) < (a?.id === "dry" ? 0.020 : 0.012)) stage.step++;
         } else if (target && this.at.distanceTo(target) < 0.04) stage.step = 2;
         else if (this.at.distanceTo(via) < 0.055) stage.step++;
       }

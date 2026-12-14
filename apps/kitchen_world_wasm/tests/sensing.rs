@@ -110,7 +110,8 @@ fn exact_sensing_moves_bit_for_bit_as_no_sensing() {
 /// different one from exact sensing.
 #[test]
 fn noisy_sensing_is_the_same_on_every_run() {
-    let noisy = Sensing { seed: 11, sigma_v: 0.05, sigma_w: 0.05, sigma_q: 0.002, sigma_qd: 0.05, sigma_f: 5.0, delay_s: 0.03 };
+    let noisy =
+        Sensing { seed: 11, sigma_v: 0.05, sigma_w: 0.05, sigma_q: 0.002, sigma_qd: 0.05, sigma_f: 5.0, delay_s: 0.03 };
     let (a, b) = (walk_digest(Some(noisy)), walk_digest(Some(noisy)));
     let other = walk_digest(Some(Sensing { seed: 12, ..noisy }));
     println!("g1 walking 2 s with noise and 30 ms delay: digest {a:016x} and {b:016x}; seed 12 {other:016x}");
@@ -119,14 +120,104 @@ fn noisy_sensing_is_the_same_on_every_run() {
     assert_ne!(a, other);
 }
 
+// 250 ms is 62.5 control periods. Round cumulative boundaries, not each observation.
+fn periods_at(quarter: usize) -> usize {
+    (quarter as f64 * 0.25 / CONTROL_DT).round() as usize
+}
+
+#[derive(Default)]
 struct Cell {
     fell: Option<f64>,
     error: Option<String>,
     qp_failures: usize,
-    speed_rms: f64,
+    sensed_sq: f64,
+    actual_sq: f64,
+    samples: usize,
     covered: f64,
-    us_per_period: f64,
-    world_us_per_period: f64,
+    quarter: usize,
+    periods: usize,
+    substeps: usize,
+    control_s: f64,
+    world_s: f64,
+}
+
+impl Cell {
+    fn advance(&mut self, w: &mut World, c: &mut Controller) -> bool {
+        let count = periods_at(self.quarter + 1) - self.periods;
+        let (start, splits) = (w.time(), w.split_substeps());
+        let result = run(w, c, count as f64 * CONTROL_DT);
+        self.qp_failures = c.telemetry.qp_failures;
+        match result {
+            Ok((control, world)) => {
+                assert!((w.time() - start - count as f64 * CONTROL_DT).abs() < 1e-9);
+                self.control_s += control;
+                self.world_s += world;
+                self.quarter += 1;
+                self.periods += count;
+                // Each accepted binary split replaces one substep with two.
+                self.substeps += count * (CONTROL_DT / H).ceil() as usize + (w.split_substeps() - splits);
+                true
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    fn track(&mut self, sensed: f64, actual: f64, target: f64) {
+        assert!(sensed.is_finite() && actual.is_finite());
+        self.sensed_sq += (sensed - target).powi(2);
+        self.actual_sq += (actual - target).powi(2);
+        self.samples += 1;
+    }
+
+    fn report(&self) -> String {
+        let rms = |sum: f64| {
+            if self.samples == 0 { "n/a".to_owned() } else { format!("{:.4}", (sum / self.samples as f64).sqrt()) }
+        };
+        let mut text = format!(
+            "fall_s={:?} error={:?} qp={} rms_com={} rms_base={} n={} travel_m={:.3}",
+            self.fell,
+            self.error,
+            self.qp_failures,
+            rms(self.sensed_sq),
+            rms(self.actual_sq),
+            self.samples,
+            self.covered
+        );
+        if self.periods > 0 {
+            text += &format!(
+                " periods={} ctrl_us/period={:.2} world_us/period={:.2} substeps={} world_us/substep={:.2} total_us/substep={:.2}",
+                self.periods,
+                1e6 * self.control_s / self.periods as f64,
+                1e6 * self.world_s / self.periods as f64,
+                self.substeps,
+                1e6 * self.world_s / self.substeps as f64,
+                1e6 * (self.world_s + self.control_s) / self.substeps as f64
+            );
+        }
+        text
+    }
+}
+
+#[test]
+fn sampling_counts_actual_world_substeps_and_keeps_errors_distinct_from_falls() {
+    let (mut w, mut c) = settled("g1", None);
+    let (start, splits) = (w.time(), w.split_substeps());
+    let mut cell = Cell::default();
+    for _ in 0..2 {
+        assert!(cell.advance(&mut w, &mut c), "{:?}", cell.error);
+    }
+    assert!((w.time() - start - 0.5).abs() < 1e-9);
+    assert_eq!(cell.periods, 125);
+    assert_eq!(cell.substeps, 250 + w.split_substeps() - splits);
+    assert_eq!(periods_at(16), 1000);
+    assert!(cell.report().contains("rms_base=n/a"));
+    cell.track(0.25, 0.5, 0.5);
+    assert!(cell.report().contains("rms_com=0.2500 rms_base=0.0000"));
+    cell.error = Some("incomplete".to_owned());
+    assert!(cell.report().contains("fall_s=None error=Some"));
 }
 
 /// Walk forward at 0.3 m/s until 3 m are covered (at most 15 s), turn ninety degrees at 0.5 rad/s, stop for 3 s,
@@ -138,109 +229,102 @@ fn course(name: &str, sensing: Option<Sensing>) -> Cell {
     let (mut w, mut c) = settled(name, sensing);
     let (z0, _) = height_tilt(&mut w, name);
     let (q0, _) = w.owner_state(name).expect("state");
-    let mut cell = Cell {
-        fell: None, error: None, qp_failures: 0, speed_rms: 0.0, covered: 0.0, us_per_period: 0.0, world_us_per_period: 0.0,
-    };
-    let (mut spent, mut world, mut periods, mut t, mut errs) = (0.0, 0.0, 0usize, 0.0f64, Vec::new());
-    let mut legs: Vec<(f64, f64, f64, f64)> = vec![(0.3, 0.0, 15.0, 3.0), (0.0, 0.5, std::f64::consts::PI, 0.0), (0.0, 0.0, 3.0, 0.0)];
-    for (leg, (vx, wz, secs, metres)) in legs.drain(..).enumerate() {
+    let mut cell = Cell::default();
+    let legs = [(0.3, 0.0, 15.0, 3.0), (0.0, 0.5, std::f64::consts::PI, 0.0), (0.0, 0.0, 3.0, 0.0)];
+    for (leg, (vx, wz, secs, metres)) in legs.into_iter().enumerate() {
         c.set_base_command(vx, 0.0, wz);
         let mut lt = 0.0;
         while lt < secs - 1e-9 {
-            match run(&mut w, &mut c, 0.25) {
-                Ok((s, ws)) => {
-                    spent += s;
-                    world += ws;
-                }
-                Err(e) => {
-                    cell.error = Some(e);
-                    cell.fell.get_or_insert(t);
-                    break;
-                }
+            if !cell.advance(&mut w, &mut c) {
+                return cell;
             }
-            periods += (0.25 / CONTROL_DT).round() as usize;
             lt += 0.25;
-            t += 0.25;
             let (z, tilt) = height_tilt(&mut w, name);
             if cell.fell.is_none() && (z < 0.75 * z0 || tilt > 0.45) {
-                cell.fell = Some(t);
+                cell.fell = Some(cell.periods as f64 * CONTROL_DT);
             }
+            let (q, v) = w.owner_state(name).expect("state");
+            cell.covered = q[0] - q0[0];
             if leg == 0 && lt > 2.0 {
-                errs.push(c.telemetry.com_vel[0] - vx);
+                cell.track(c.telemetry.com_vel[0], v[0], vx);
             }
-            let (q, _) = w.owner_state(name).expect("state");
-            if leg == 0 && q[0] - q0[0] >= metres {
+            if leg == 0 && cell.covered >= metres {
                 break;
             }
         }
-        if cell.error.is_some() {
-            break;
-        }
     }
-    let (q1, _) = w.owner_state(name).expect("state");
-    cell.covered = q1[0] - q0[0];
-    cell.qp_failures = c.telemetry.qp_failures;
-    cell.speed_rms = (errs.iter().map(|e| e * e).sum::<f64>() / errs.len().max(1) as f64).sqrt();
-    cell.us_per_period = 1e6 * spent / periods.max(1) as f64;
-    cell.world_us_per_period = 1e6 * world / periods.max(1) as f64;
     cell
 }
 
 /// A sideways impulse on a G1 that has stood 2 s, then 4 s to recover: whether it stays up.
-fn push(impulse: f64, sensing: Option<Sensing>) -> (bool, usize) {
+fn push(impulse: f64, sensing: Option<Sensing>) -> Cell {
     let (mut w, mut c) = settled("g1", sensing);
     run(&mut w, &mut c, 2.0).expect("stand");
     let (z0, _) = height_tilt(&mut w, "g1");
-    let (_, mut v) = w.owner_state("g1").expect("state");
+    let (q0, mut v) = w.owner_state("g1").expect("state");
     v[1] += impulse / c.mass;
     w.set_owner_velocity("g1", &v).expect("push");
-    let mut up = true;
+    let mut cell = Cell::default();
     for _ in 0..16 {
-        if run(&mut w, &mut c, 0.25).is_err() {
-            up = false;
+        if !cell.advance(&mut w, &mut c) {
             break;
         }
         let (z, tilt) = height_tilt(&mut w, "g1");
-        up &= z > 0.75 * z0 && tilt < 0.45;
+        if cell.fell.is_none() && (z <= 0.75 * z0 || tilt >= 0.45) {
+            cell.fell = Some(cell.periods as f64 * CONTROL_DT);
+        }
+        let (q, v) = w.owner_state("g1").expect("state");
+        cell.covered = q[1] - q0[1];
+        cell.track(c.telemetry.com_vel[1], v[1], 0.0);
     }
-    (up, c.telemetry.qp_failures)
+    cell
 }
 
 /// The sweep: base-velocity noise σ_v ∈ {0.02, 0.05, 0.1} m/s (and none) × delay τ ∈ {0, 10, 30} ms, every other
 /// channel exact, over the walking course for the three robots and the G1's 10 and 20 N·s lateral pushes. Prints a
-/// row per cell: falls, QP failures, speed tracking RMS, the controller's time per period. Noise levels `assumed`.
+/// row per walk or push with falls, solver errors, QP failures, sensed and actual speed RMS, and timings per
+/// control period and per accepted integration substep. Noise levels are assumed.
 #[test]
 fn sensing_noise_and_delay_sweep() {
-    println!("sensing sweep (sigma_v m/s, delay ms): robot course fell / QP failures / forward-speed RMS m/s / covered m / \
-              controller + world us per period; g1 pushes 10 and 20 N s upright");
-    let mut baseline = BTreeMap::new();
+    println!(
+        "assumed noise, sigma_v m/s, delay ms, RMS m/s (sensed CoM and actual base): forward on course, lateral after push"
+    );
+    let mut incomplete = Vec::new();
+    let mut log = |label: String, cell: Cell| {
+        println!("{label} {}", cell.report());
+        if cell.error.is_some() || cell.samples == 0 {
+            incomplete.push(label);
+        }
+    };
     for name in ["g1", "optimus", "quad-arm"] {
         let off = course(name, None);
-        println!("  {name:9} sensing off: fell {:?} err {:?} qp {} rms {:.3} covered {:.2} | {:.0} + {:.0} us", off.fell,
-            off.error, off.qp_failures, off.speed_rms, off.covered, off.us_per_period, off.world_us_per_period);
-        baseline.insert(name, off);
+        log(format!("off {name}"), off);
     }
-    let pushes_off = (push(10.0, None), push(20.0, None));
-    println!("  g1 pushes sensing off: 10 N s {:?}, 20 N s {:?}", pushes_off.0, pushes_off.1);
+    for impulse in [10.0, 20.0] {
+        log(format!("off g1 push {impulse} N s"), push(impulse, None));
+    }
     let mut rows = 0;
     for sigma_v in [0.0, 0.02, 0.05, 0.1] {
         for delay_ms in [0.0, 10.0, 30.0] {
             let s = Sensing { seed: 2026, sigma_v, delay_s: delay_ms / 1000.0, ..Sensing::EXACT };
-            let mut line = format!("  sigma_v {sigma_v:.2} delay {delay_ms:2.0}:");
+            let label = format!("sigma_v {sigma_v:.2} delay {delay_ms:2.0}");
             for name in ["g1", "optimus", "quad-arm"] {
                 let cell = course(name, Some(s));
-                line += &format!(" {name} {}/{}/{:.3}/{:.2}/{:.0}+{:.0}us",
-                    cell.fell.map_or("-".into(), |t| format!("fell@{t:.2}s")), cell.qp_failures, cell.speed_rms, cell.covered,
-                    cell.us_per_period, cell.world_us_per_period);
                 if sigma_v == 0.0 && delay_ms == 0.0 {
-                    assert!(cell.fell.is_none() && cell.error.is_none(), "{name} fell on the course with exact sensing");
+                    assert!(
+                        cell.fell.is_none() && cell.error.is_none(),
+                        "{name} failed with exact sensing: {}",
+                        cell.report()
+                    );
                 }
+                log(format!("{label} {name}"), cell);
             }
-            let (p10, p20) = (push(10.0, Some(s)), push(20.0, Some(s)));
-            line += &format!(" | pushes 10 {} 20 {}", if p10.0 { "up" } else { "FELL" }, if p20.0 { "up" } else { "FELL" });
-            println!("{line}");
+            for impulse in [10.0, 20.0] {
+                log(format!("{label} g1 push {impulse} N s"), push(impulse, Some(s)));
+            }
             rows += 1;
         }
     }
     assert_eq!(rows, 12);
+    assert!(incomplete.is_empty(), "incomplete sweep cells: {incomplete:?}");
 }

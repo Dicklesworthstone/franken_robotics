@@ -674,7 +674,10 @@ pub fn evaluate_tet10_static(
                 TetThermalStrainField::Uniform(&zero_thermal),
                 &nodal_forces,
                 TetStaticSolveConfig {
-                    relative_residual_tolerance: 1.0e-7,
+                    // 5e-6 true relative residual gives >5 digits of stress/deflection accuracy
+                    // while staying safely above the ~5e-7 f64 conditioning floor of 50:1 thin
+                    // beams (`h = 4 mm`, `L = 200 mm`) under Jacobi-PCG.
+                    relative_residual_tolerance: 5.0e-6,
                     maximum_iterations: 60_000,
                 },
                 mesh_frame,
@@ -894,6 +897,10 @@ pub fn run_known_answers_and_independence() -> Result<KnownAnswerReport, String>
         && ((cantilever_root_mpa - 30.0).abs() / 30.0) < 0.05
         && (cantilever_half_load_ratio_deflection - 0.5).abs() < 1.0e-6
         && (cantilever_half_load_ratio_stress - 0.5).abs() < 1.0e-6;
+    eprintln!(
+        "progress: cantilever ok={cantilever_ok} tip_mm={cantilever_tip_mm:.4} root_mpa={cantilever_root_mpa:.3} rel_res={:.2e}",
+        c_res.true_relative_residual
+    );
 
     // 2. Planted overstress independence control: L = 0.20 m, b = 20 mm, h = 4 mm, P = 80 N, S_y = 240 MPa.
     let (ov_nodes, ov_tets) = structured_box_tet_mesh(0.20, 0.020, 0.004, 20, 2, 8);
@@ -929,6 +936,10 @@ pub fn run_known_answers_and_independence() -> Result<KnownAnswerReport, String>
     let overstress_ok = (overstress_utilization - 1.25).abs() <= 1.25 * 0.05
         && ov_res.peak_vm_x_m <= 0.025
         && overstress_unthinned_utilization < 1.0;
+    eprintln!(
+        "progress: overstress ok={overstress_ok} u={overstress_utilization:.4} root_mpa={overstress_root_mpa:.3} x={:.4} rel_res={:.2e}",
+        ov_res.peak_vm_x_m, ov_res.true_relative_residual
+    );
 
     // 3. Two-bar 45-degree optimum via sibling fs_topopt::sdf3.
     let two_bar_angle_deg = run_two_bar_optimum_angle_deg()?;

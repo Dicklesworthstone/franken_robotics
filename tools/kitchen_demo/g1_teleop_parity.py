@@ -193,7 +193,14 @@ def archive(raw: bytes, split: dict, ids: list[int], fields: tuple[str, ...]) ->
                     if stream.read(1):
                         raise ValueError(f"extra data in {name}")
                 shape = (n,) if key == "t" else (n, len(data.ARM_JOINTS))
-                if a.dtype.kind != "f" or a.shape != shape or not np.isfinite(a).all():
+                if a.dtype.kind != "f" or a.shape != shape:
+                    raise ValueError(f"{name}: expected finite float array {shape}")
+                finite = np.isfinite(a)
+                if not finite.all():
+                    if "t" in fields and key in ("action", "state"):
+                        # Report the first bad frame, then joint, in recording order.
+                        frame, joint = divmod(int(finite.argmin()), len(data.ARM_JOINTS))
+                        raise LagError(data.ARM_JOINTS[joint], f"{name}: nonfinite sample at frame {frame}")
                     raise ValueError(f"{name}: expected finite float array {shape}")
                 arrays[name] = a
             if "t" in fields:
@@ -202,8 +209,14 @@ def archive(raw: bytes, split: dict, ids: list[int], fields: tuple[str, ...]) ->
 
 
 def calibration(work: Path, split: dict) -> dict:
-    raw = checked_bytes(work / "calibration.npz", split["sha256"]["calibration.npz"])
-    return archive(raw, split, split["calibration"], ("t", "action", "state"))
+    try:
+        raw = checked_bytes(work / "calibration.npz", split["sha256"]["calibration.npz"])
+        return archive(raw, split, split["calibration"], ("t", "action", "state"))
+    except LagError:
+        raise
+    except (ValueError, TypeError, OSError, KeyError, EOFError, zipfile.BadZipFile) as exc:
+        # Shared clock, archive and pin errors apply to the whole fit.
+        raise LagError(None, str(exc)) from exc
 
 
 def fit_digest(cal: dict, ids: list[int]) -> str:
@@ -346,7 +359,8 @@ def lag_verdict(ident: dict, fps: float = FPS) -> dict:
     """
 
     def finite(x):
-        return type(x) in (float, int) and math.isfinite(x)
+        # JSON integers may exceed the range convertible to a float.
+        return type(x) in (float, int) and -sys.float_info.max <= x <= sys.float_info.max
 
     def compare_frame(seconds):
         # Report equality separately. Neither inclusivity nor a decision statistic is assumed.

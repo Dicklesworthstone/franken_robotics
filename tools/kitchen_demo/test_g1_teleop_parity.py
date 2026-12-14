@@ -140,6 +140,8 @@ class LagVerdict(unittest.TestCase):
             None,
             {"lag_ci95_s": [math.nan, 1]},
             {"lag_ci95_s": [0, math.inf]},
+            {"lag_ci95_s": [0, 10**310]},
+            {"lag_s": 10**310},
             {"lag_ci95_s": [0.1, 0.01]},
             {"lag_ci95_s": [70, 110]},
             {"tau_s": -1},
@@ -458,6 +460,32 @@ def exercise(w):
 
 
 class RoleIsolation(unittest.TestCase):
+    def test_bad_calibration_reports_the_joint_or_shared_clock_before_fitting(self):
+        source = miniature()
+        split = data.read_split(source)
+        cal = par.calibration(source, split)
+        e = data.FIT[0]
+        for field, index, value, joint, reason in (
+            ("state", (2, 3), np.nan, data.ARM_JOINTS[3], "state_"),
+            ("action", (1, 9), np.inf, data.ARM_JOINTS[9], "action_"),
+            ("t", 2, cal[f"t_{e}"][1], None, "timestamps"),
+        ):
+            with self.subTest(field=field):
+                w = scratch()
+                key = f"{field}_{e}"
+                bad = cal[key].copy()
+                bad[index] = value
+                np.savez(w / "calibration.npz", **{**cal, key: bad})
+                split["sha256"]["calibration.npz"] = data.sha256(w / "calibration.npz")
+                (w / "split.json").write_bytes(par.encode(split))
+                with self.assertRaisesRegex(par.LagError, reason) as err:
+                    par.identify(w, boot=2)
+                self.assertEqual(err.exception.joint, joint)
+                out = w / "fit.json"
+                error = data.parse_json(cli("identify", w, "--bootstrap", "2", "--out", out, error=reason))
+                self.assertEqual((error["stage"], error["joint"], error["status"]), ("identify", joint, "invalid"))
+                self.assertFalse(out.exists())
+
     def test_flat_joint_stops_identification_before_normalization(self):
         w = miniature(flat_joint=3)
         out = w / "fit.json"
@@ -489,9 +517,15 @@ class RoleIsolation(unittest.TestCase):
         missing = copy.deepcopy(record["identify"])
         joint = missing["joints"][data.ARM_JOINTS[0]]
         del joint["valid_draws"], joint["failed_draws"]
-        for fit, diagnostic in ((forged_fit, "lag verdict disagrees"), (missing, "require bootstrap draw counts")):
+        huge = copy.deepcopy(record["identify"])
+        huge["joints"][data.ARM_JOINTS[3]]["lag_ci95_s"] = [0, 10**310]
+        for fit, diagnostic in (
+            (forged_fit, "lag verdict disagrees"),
+            (missing, "require bootstrap draw counts"),
+            (huge, "invalid lag_ci95_s bounds"),
+        ):
             changed.write_bytes(par.encode(fit))
-            cli(
+            error = cli(
                 "freeze",
                 w,
                 "--identify",
@@ -504,6 +538,10 @@ class RoleIsolation(unittest.TestCase):
                 w / "invalid.npz",
                 error=diagnostic,
             )
+            refusal = data.parse_json(error)
+            self.assertEqual((refusal["stage"], refusal["status"]), ("freeze", "invalid"))
+            if fit is huge:
+                self.assertEqual(refusal["joint"], data.ARM_JOINTS[3])
             self.assertFalse((w / "invalid-freeze.json").exists() or (w / "invalid.npz").exists())
         record["lag_verdict"]["status"] = "resolved"
         forged = w / "changed.json"

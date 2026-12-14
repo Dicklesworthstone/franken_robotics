@@ -113,6 +113,26 @@ pub fn run_level_series_host(_ctx: &mut Ctx) -> Outcome {
     }
 }
 
+/// Check the real register at the requested milestone, including its grace rule.
+fn run_construction_register(ctx: &mut Ctx) -> Outcome {
+    let mut opts = crate::constructions::CheckOptions::for_tree(&ctx.workspace_root);
+    opts.current_milestone = u32::from(ctx.milestone.number());
+    match crate::constructions::check_tree(&ctx.workspace_root, &opts) {
+        Ok(report) if report.is_ok() => Outcome::pass(Measured::exact(
+            "constructions_register_blake3",
+            report.register_blake3,
+            "blake3",
+            format!(
+                "rows={} pending={} failing=0",
+                report.total_rows,
+                report.pending.len()
+            ),
+        )),
+        Ok(report) => Outcome::fail(report.format_summary()),
+        Err(error) => Outcome::fail(error),
+    }
+}
+
 /// G0 law entry: weakest-input-wins `ClaimProduct` meet law (`BD-005`).
 pub fn run_claim_product_meet_host(_ctx: &mut Ctx) -> Outcome {
     let ref_a = InputRef::new(hash_blob(b"g0-law-a"), "/a");
@@ -643,6 +663,17 @@ fn resolve_g4_family(
 /// Build the validated static table for Tier G0 (`g0_laws`).
 pub fn g0_table() -> Result<TierTable, super::TableError> {
     const ENTRIES: &[Entry] = &[
+        Entry {
+            id: "doctrine:d2@host",
+            tier: Tier::G0Laws,
+            site: Site::Host,
+            gates: &["GATE-GAUNT-01"],
+            controls: &["NC-0449", "NC-0450", "NC-0451", "NC-0452", "NC-0453"],
+            milestone: Milestone::M0,
+            budget: Budget::DEFAULT,
+            target_count: None,
+            run: run_construction_register,
+        },
         Entry {
             id: "law:level-series@host",
             tier: Tier::G0Laws,

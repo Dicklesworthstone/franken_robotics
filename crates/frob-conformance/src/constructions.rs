@@ -2365,19 +2365,30 @@ pub fn check_register(
 /// Load every registry from `root` and run the full D-2 check.
 pub fn check_tree(root: &Path, opts: &CheckOptions) -> Result<D2Report, String> {
     let reg = load_constructions(root).map_err(|e| e.to_string())?;
-    let gates = GateRegistry::load(root).map_err(|e| e.to_string())?;
     let (controls, _) = Controls::load(root).map_err(|e| e.to_string())?;
+    check_in_tree(root, &reg, &controls, opts)
+}
+
+/// Check an in-memory register and control history against the same dependencies
+/// as the full tree. Negative controls never modify the registries of record.
+pub(crate) fn check_in_tree(
+    root: &Path,
+    reg: &ConstructionRegister,
+    controls: &Controls,
+    opts: &CheckOptions,
+) -> Result<D2Report, String> {
+    let gates = GateRegistry::load(root).map_err(|e| e.to_string())?;
     let (known_answers, _) = KnownAnswers::load(root).map_err(|e| e.to_string())?;
     let verbs = load_verb_names(root)?;
     let theorems = load_theorem_cards(root)?;
     let ctx = D2Context {
         gates: &gates,
-        controls: &controls,
+        controls,
         known_answers: &known_answers,
         verbs: &verbs,
         theorems: theorems.as_ref(),
     };
-    Ok(check_register(root, &reg, &ctx, opts))
+    Ok(check_register(root, reg, &ctx, opts))
 }
 
 fn git_commit_and_dirty_ro(root: &Path) -> (String, bool) {

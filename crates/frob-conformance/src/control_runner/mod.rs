@@ -36,6 +36,7 @@ use frob_core::testkit::evidence::{
 use frob_core::testkit::registry::{Control, ControlKind, ControlOutcome, ControlState, Controls};
 use frob_core::testkit::{GateLine, GateReport, Threshold};
 
+use crate::constructions::{self, CheckOptions, D2Finding};
 use crate::controls::{ControlReason, check_registry, validate};
 use crate::gates_v0::{GATES_PATH, GateRegistry, parse_milestone_num};
 use crate::reasons::HarnessReason;
@@ -549,6 +550,29 @@ pub fn expect_matches(expect: &str, observed: &str) -> bool {
     let exp_lower = exp.to_ascii_lowercase();
     let obs_lower = obs.to_ascii_lowercase();
 
+    // The two reading-rule plants share their entire prefix. Match the actual
+    // D2Finding header on one line, never words in the diagnostic or file name.
+    if exp.starts_with("g0_doctrine ") {
+        let Some((_, reason)) = exp.split_once(" fails with ") else {
+            return false;
+        };
+        let (slug, subject) = reason.split_once(" naming ").unwrap_or((reason, ""));
+        let prefix = format!("[{slug}] ");
+        return obs
+            .lines()
+            .filter_map(|line| line.strip_prefix(&prefix))
+            .any(|rest| {
+                if subject.is_empty() {
+                    return true;
+                }
+                if let Some((id, field)) = subject.split_once(" and ") {
+                    let field = field.strip_suffix(" obligation").unwrap_or(field);
+                    return rest.starts_with(&format!("{id} ({field}):"));
+                }
+                rest.contains(&format!("proof class `{subject}`"))
+            });
+    }
+
     if obs_lower == exp_lower {
         return true;
     }
@@ -951,6 +975,36 @@ pub fn evaluate_control_default(
     }
 }
 
+fn planted_construction(
+    ctrl: &Control,
+    config: &ControlRunnerConfig,
+    fixture: &str,
+    text: &str,
+) -> Result<Vec<D2Finding>, String> {
+    let reg = constructions::parse_constructions_bytes(text.as_bytes(), fixture)
+        .map_err(|e| e.to_string())?;
+    let [row] = reg.rows.as_slice() else {
+        return Err(format!("{fixture}: expected one synthetic construction"));
+    };
+    let root = &config.workspace_root;
+    let (controls, _) = Controls::load(root).map_err(|e| e.to_string())?;
+    // NC-0450 must still plant an unseen control after the live NC-0001
+    // acquires history. Clear only the cited control in an isolated copy.
+    let controls = if ctrl.id == "NC-0450" {
+        let mut cited = controls
+            .get(&row.failing_test.control)
+            .cloned()
+            .ok_or_else(|| format!("{fixture}: unknown control {}", row.failing_test.control))?;
+        cited.last_seen = None;
+        Controls::parse_str(&crate::controls::serialize_controls_file(&[cited]), fixture)
+            .map_err(|e| e.to_string())?
+    } else {
+        controls
+    };
+    let opts = CheckOptions::synthetic(u32::from(config.milestone.number()));
+    Ok(constructions::check_in_tree(root, &reg, &controls, &opts)?.findings)
+}
+
 fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> ControlEval {
     let Some(fx_rel) = ctrl.fixture.as_deref() else {
         return ControlEval::Stale {
@@ -971,6 +1025,41 @@ fn evaluate_planted_input(ctrl: &Control, config: &ControlRunnerConfig) -> Contr
     };
 
     // Route by target / fixture content.
+    if let Some(target) = ctrl
+        .target
+        .strip_prefix("frob-conformance::constructions::")
+    {
+        let findings = match target {
+            "check_register" => match planted_construction(ctrl, config, fx_rel, &text) {
+                Ok(findings) => findings,
+                Err(detail) => return ControlEval::Stale { detail },
+            },
+            "validate_contract_shape" => {
+                constructions::validate_contract_shape(fx_rel, &text, &[]).1
+            }
+            "validate_contract_reading_rules" => {
+                constructions::validate_contract_reading_rules(fx_rel, &text)
+            }
+            _ => {
+                return ControlEval::Stale {
+                    detail: format!("unknown construction target {target}"),
+                };
+            }
+        };
+        return if findings.is_empty() {
+            ControlEval::DidNotFail {
+                detail: format!("{target} accepted {fx_rel}"),
+            }
+        } else {
+            ControlEval::Failed {
+                observed: findings
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            }
+        };
+    }
     if ctrl.target.contains("check_registry") {
         let gates = match GateRegistry::parse_str(&text, GATES_PATH) {
             Ok(g) => g,

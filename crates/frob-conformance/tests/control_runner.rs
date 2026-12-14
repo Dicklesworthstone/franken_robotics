@@ -1578,5 +1578,43 @@ fn runner_verdict_deterministic_twice() {
     assert_eq!(v1.lines, v2.lines);
     assert_eq!(v1.gate_line, v2.gate_line);
     assert_eq!(*v1.gate_line.outcome(), GateOutcome::Pass);
-    assert_eq!(v1.caught_count(), 1);
+    let expected = [
+        ("NC-0001", "no-control"),
+        ("NC-0449", "[missing-verb] C-01 (verb)"),
+        ("NC-0450", "[uncaught-control] C-01 (failing_test.control)"),
+        ("NC-0451", "[forbidden-verified-word]"),
+        ("NC-0452", "[unlabeled-threshold]"),
+        ("NC-0453", "[foundation-missing-pin]"),
+    ];
+    assert_eq!(v1.caught_count(), expected.len(), "{:?}", v1.lines);
+    for (id, reason) in expected {
+        let line = v1.lines.iter().find(|line| line.id == id).expect(id);
+        assert_eq!(line.status, ControlStatus::Caught, "{line:?}");
+        assert!(line.observed.contains(reason), "{line:?}");
+    }
+}
+
+#[test]
+fn construction_controls_reject_crossed_absent_and_clean_plants() {
+    let root = workspace_root();
+    let (controls, _) = Controls::load(&root).unwrap();
+    let cfg = ControlRunnerConfig::new(root, Milestone::M0);
+    let run = |ctrl: &Control| {
+        let raw = frob_conformance::controls::serialize_controls_file(std::slice::from_ref(ctrl));
+        let one = Controls::parse_str(&raw, "crossed.toml").unwrap();
+        let verdict = run_controls_for_gate_default("GATE-GAUNT-01", true, &one, &cfg);
+        assert_ne!(*verdict.gate_line.outcome(), GateOutcome::Pass);
+        assert_eq!(verdict.lines.len(), 1);
+        verdict.lines[0].status
+    };
+    let mut threshold = controls.get("NC-0452").unwrap().clone();
+    threshold.fixture = controls.get("NC-0453").unwrap().fixture.clone();
+    assert_eq!(run(&threshold), ControlStatus::CaughtUnexpected);
+    threshold.fixture = Some("fixtures/gauntlet/nonexistent-d2-plant.md".to_owned());
+    assert_eq!(run(&threshold), ControlStatus::Stale);
+
+    // The foundation defect is a reading-rule error in an otherwise valid shape.
+    let mut shape = controls.get("NC-0451").unwrap().clone();
+    shape.fixture = controls.get("NC-0453").unwrap().fixture.clone();
+    assert_eq!(run(&shape), ControlStatus::Missed);
 }

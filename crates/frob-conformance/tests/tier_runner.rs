@@ -1096,6 +1096,35 @@ fn receipt_path_last_line() {
 }
 
 #[test]
+fn g0_construction_register_and_its_plants_share_a_receipt() {
+    let table = frob_conformance::tiers::builtins::g0_table().expect("G0");
+    let root = workspace_root();
+    let bytes = fs::read(root.join("crates/frob-conformance/registry/constructions.toml")).unwrap();
+    let mut opts = RunOptions::for_scratch(root, scratch_dir("d2-register"));
+    opts.milestone = Milestone::M0;
+    opts.filter = Some("doctrine:d2@host".to_owned());
+    let out = run_tier(&table, &opts).expect("D-2 register run");
+    let (receipt, _) = read_and_verify_receipt(&out.receipt_path).expect("D-2 receipt");
+    assert!(!out.has_failure, "{}", out.text_summary);
+    assert_eq!(receipt.entries.len(), 1);
+    let entry = &receipt.entries[0];
+    assert_eq!(entry.id, "doctrine:d2@host");
+    assert_eq!(entry.outcome, "pass");
+    let measured = entry.measured.as_ref().expect("register hash");
+    assert_eq!(measured.value, hash_blob(&bytes).to_hex());
+    assert!(measured.threshold.starts_with("rows=40 pending="));
+    assert_eq!(receipt.gates.len(), 1);
+    assert_eq!(receipt.gates[0].id, "GATE-GAUNT-01");
+    assert_eq!(receipt.gates[0].line, "pass");
+    for id in [
+        "NC-0001", "NC-0449", "NC-0450", "NC-0451", "NC-0452", "NC-0453",
+    ] {
+        let line = receipt.controls.iter().find(|c| c.id == id).expect(id);
+        assert_eq!(line.outcome, ControlRunOutcome::Caught, "{id}");
+    }
+}
+
+#[test]
 fn g1_wheel_loop_measures_the_actuator_before_the_mutation_is_due() {
     let table = frob_conformance::tiers::builtins::g1_table().expect("G1");
     let mut opts = RunOptions::for_scratch(workspace_root(), scratch_dir("wheel-loop"));

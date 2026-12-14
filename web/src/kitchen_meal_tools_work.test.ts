@@ -85,7 +85,10 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
       if(liftingEdge&&plan.key.includes("/reseat/"))
         expect(p.knife.mesh.getWorldQuaternion(new Quaternion()).angleTo(parkedRotation)).toBeLessThan(0.021);
       const d=stations[a.station], n=[Math.cos(d.yaw),Math.sin(d.yaw)];
-      const centre=plan.leftTarget?plan.target.clone().lerp(plan.leftTarget,0.5):plan.target;
+      // The wrist sweeps across the bowl as each macaroni share leaves
+      // the cup. Use the planned stance at the pass, as MealWorkcell does,
+      // so each revision of that stroke doesn't move the cook's feet.
+      const centre=a.id==="serve"?plan.stancePoint:plan.target;
       const goal={x:centre.x-0.36*n[0]!,y:-centre.z-0.36*n[1]!,yaw:d.yaw};
       actor.dispatch({staff_id:a.worker,seq:++seq,preset:"p50",...(last?{}:{at:goal}),goal,activity:"prep",
         gesture:plan.gesture,work_point:{x:plan.target.x,y:-plan.target.z,z:plan.target.y},
@@ -175,7 +178,7 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
     if(i===limit-1)receipt=JSON.stringify({key:plan.key,phase:f.phase,hand:f.sockets.pinch_grip_R,target:plan.target.toArray(),
       left:f.sockets.grip_L,leftTarget:plan.leftTarget?.toArray(),acceptedPosition:prop.mesh.getWorldPosition(new Vector3()).toArray(),
       rim:prop.mesh.getObjectByName("pour_target")?.getWorldPosition(new Vector3()).toArray(),temperatures:[b.soup.temperatureC,b.pasta.temperatureC,b.side.temperatureC],
-      portions:[b.portionsServed("soup"),b.portionsServed("pasta"),b.portionsServed("broccoli")],soupAtPass:b.soupAtPass,
+      portions:[b.portionsServed("soup"),b.portionsServed("pasta"),b.portionsServed("broccoli")],soupAtPass:b.soupAtPass,pastaAtPass:b.pastaAtPass,
       serving:b.familySoup.map(d=>d.contentsKg),remainingSoupKg:b.soup.contentsKg,recent:[...keys].slice(-5)});
     const after=b.portionsServed("soup")+b.portionsServed("pasta")+b.portionsServed("broccoli");
     if(after>before){
@@ -197,8 +200,9 @@ function perform(b:KitchenMealService,a:MealAssignment,p:MealProps,limit:number,
     }else if(ready&&released&&p.tools.plan(b,a)?.key.includes("/done/"))break;
   }
   const supported=a.id==="serve"&&supports("soup-pan",a.worker,stations.pass.fixture);
+  const onRack=supports(id,a.worker,"vessel:"+rackId);
   p.root.removeFromParent();
-  return {keys:[...keys],anyContact,released,heldOnce,blockedChecked,frozenCutChecked,flangesCleared,hoverChecked,rackHoverChecked,supported,poses,receipt,peakW,minPourC,elapsed:b.elapsedS-start};
+  return {keys:[...keys],anyContact,released,heldOnce,blockedChecked,frozenCutChecked,flangesCleared,hoverChecked,rackHoverChecked,onRack,supported,poses,receipt,peakW,minPourC,elapsed:b.elapsedS-start};
 }
 
 test("real knife must be picked up from the board, meet the actual carrot and return to support before hand contact clears",async()=>{
@@ -243,10 +247,13 @@ test("one cook visibly portions all 25 guests from the actual soup and pasta pan
   expect(result.flangesCleared,result.receipt).toBe(true);
   expect(result.hoverChecked,result.receipt).toBe(true);
   expect(result.rackHoverChecked,result.receipt).toBe(true);
+  expect(result.onRack,result.receipt).toBe(true);
+  expect(p.physical(b).find(v=>v.id==="service-ladle")!.holder).toBeNull();
   expect(b.portionsServed("soup")).toBe(25);expect(b.portionsServed("pasta")).toBe(25);
   expect(b.dishes).toHaveLength(5);
   expect(b.soup.contentsKg).toBeLessThan(1e-8);
   expect(b.soupAtPass.spilledKg).toBe(0);
+  expect(b.pastaAtPass?.spilledKg).toBe(0);
   for(const bowl of b.familySoup)expect(bowl.contentsKg).toBeCloseTo(5*b.soupAtPass.kgPerGuest,7);
   expect(result.minPourC).toBeGreaterThanOrEqual(60);expect(result.peakW).toBeGreaterThan(0);
   expect(result.peakW).toBeLessThanOrEqual(servingShelf.ratedW*servingShelf.transferEfficiency+1e-6);
@@ -321,6 +328,49 @@ test("each actual half-cup of broccoli changes the family bowl mesh; the last su
 });
 
 for (const [clock, hz] of [["service", 30], ["camera", 32]] as const) {
+  test(`the P05 cook serves all five bowls from cold storage and returns the ladle at ${hz} Hz`, async () => {
+    const {stdout, stderr} = await promisify(execFile)(process.execPath, [
+      "--smol", new URL("./kitchen_service_mechanics.ts", import.meta.url).pathname,
+      "--mode", "one-cook", "--prep-preset", "p05", "--opening", "storage", "--menu", "minestrone",
+      "--clock", clock, "--record", "--check-torso-clearance", "--complete",
+      "--seconds", "6500", "--stall-s", "120", "--interval", "8",
+    ], {timeout: 900000, maxBuffer: 16 * 1024 * 1024});
+    if (stderr) console.error(stderr);
+    const rows = stdout.trimEnd().split("\n").map(line => JSON.parse(line));
+    const shift = rows.at(-1);
+    const cook = shift.staffBalance["chef-prep"];
+    expect(cook.preset).toBe("p05");
+    expect(shift.mechanicsStepS).toBeCloseTo(1 / hz, 10);
+    expect(shift.jobs).toHaveLength(20);
+    expect(new Set(shift.jobs).size).toBe(20);
+    expect(shift.jobs.slice(-2)).toEqual(["soup-pass", "serve"]);
+    // The first pasta stroke used to stop on the soup pan. Both steel
+    // pans stay at the pass until the ladle is seated back on its rest
+    // and the cook can use two hands to tip the last soup into the bowls.
+    expect(rows.some(r => r.portions?.pasta > 0 && r.portions.soup === 0)).toBe(true);
+    const tipping = rows.find(r => r.servingHotel?.held);
+    expect(tipping?.portions.pasta).toBe(25);
+    expect(tipping.releases).toContainEqual(expect.objectContaining({id: "chef-prep", object: "service-ladle"}));
+    expect(shift.portions).toEqual({pasta: 25, soup: 25, broccoli: 0});
+    expect(shift.served).toHaveLength(5);
+    const soup = shift.servingSoup;
+    for (const bowl of shift.served) {
+      expect(bowl.pastaKg).toBeGreaterThan(0);
+      expect(Math.abs(bowl.soupKg - 5 * soup.kgPerGuest)).toBeLessThanOrEqual(1e-8);
+    }
+    expect(soup.tippedKg).toBeGreaterThan(0);
+    expect(soup.landedKg).toBeCloseTo(shift.soupTransfer.depositedKg, 7);
+    expect(soup.heldKg + soup.airborneKg).toBeLessThan(1e-8);
+    expect(soup.spilledKg).toBe(0);
+    expect(shift.carriedSoupSpilledKg).toBe(0);
+    for (const id of ["soup-pan", "service-ladle"]) {
+      const held = cook.heldProps[id];
+      expect(held.heldTicks).toBeGreaterThan(0);
+      expect(held.overlappingTicks).toBe(0);
+      expect(held.closest.gapM).toBeGreaterThan(0);
+    }
+  }, 930000);
+
   test(`loaded Optimus clears the cooler, seats the tray and releases the rinse paddle after washing at ${hz} Hz`, async () => {
     // In the original shift the knee hit the floor at 62.77 s. An upright robot
     // still stuck at the shelf is also a failure, so follow the accepted tray.

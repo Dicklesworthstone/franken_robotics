@@ -10,7 +10,12 @@ import { pastaPourRoll, ServingPasta } from "./serving_pasta";
 type Part="soup"|"pasta"|"broccoli";
 type Step="pickup"|"lift"|"over-board"|"work"|"lift-cut"|"over-pan"|"scoop"|"lift-scoop"|"over-bowl"|"pour"|"lift-pour"|"return"|"reseat"|"clear"|"pan"|"done";
 export type WorkToolId="prep-knife"|"service-ladle";
-export interface ToolPlan { key:string; target:Vector3; leftTarget?:Vector3; stancePoint:Vector3; held:boolean; gesture:StaffGesture; preserveGripDuringWalk?:boolean; toolId:WorkToolId|"soup-pan" }
+export interface ToolPlan {
+  key:string; target:Vector3; leftTarget?:Vector3; stancePoint:Vector3;
+  held:boolean; gesture:StaffGesture; preserveGripDuringWalk?:boolean;
+  rightElbowSwivelRad?:number;
+  toolId:WorkToolId|"soup-pan";
+}
 export interface ToolFixture {tool:MealUtensil; park:RigidPose}
 export interface ToolWorkGeometry {
   boardY():number;
@@ -79,6 +84,15 @@ export class MealToolsWork {
   }
   plan(b:KitchenMealService,a:MealAssignment):ToolPlan|null {
     const s=this.state(b,a);if(!s)return null;
+    const plan=this.toolPlan(b,a,s);
+    // The short cook reaches across both pans, first with the ladle
+    // and then with both hands on the soup pan. Lift the right elbow
+    // over the adjacent steel without moving either grip target.
+    if(a.id==="serve"&&s.hold.frame?.preset==="p05"&&plan.held)
+      return {...plan,rightElbowSwivelRad:Math.PI/3};
+    return plan;
+  }
+  private toolPlan(b:KitchenMealService,a:MealAssignment,s:Slot&{hold:Hold}):ToolPlan {
     const h=s.hold;
     if(h.step==="done"&&h.finishedAt)return h.finishedAt;
     if(h.step==="pan"&&this.pan)return this.pan.plan(b.portionsServed("soup"));
@@ -355,7 +369,10 @@ export class MealToolsWork {
         const angle=soup?servingOrientation(proposal.to.yaw,dipping?h.scoopPitch??0.37:0,dipping?h.scoopRoll:h.step==="pour"||h.step==="lift-pour"?2.0:0):
           s.id==="service-ladle"&&h.component==="pasta"&&h.step==="pour"?servingOrientation(proposal.to.yaw,0,pastaPourRoll):undefined;
         const rot=level?kq(s.park):angle?kq(orientedPose(to,angle)):straight?kq(s.accepted):kq(to);
-        const turn=kq(s.accepted).rotateTowards(rot,3.4*proposal.dt_s);
+        // Match the P05 wrist's 3 rad/s slew while releasing macaroni.
+        // The last piece inherits the moving rim's velocity on exit.
+        const rollPasta=h.frame?.preset==="p05"&&h.component==="pasta"&&h.step==="pour";
+        const turn=kq(s.accepted).rotateTowards(rot,(rollPasta?3:3.4)*proposal.dt_s);
         to.q=[turn.x,turn.y,turn.z,turn.w];motion={from:s.accepted,to};
       }
       return {id:s.id,mesh:s.tool.mesh,holder,motion};

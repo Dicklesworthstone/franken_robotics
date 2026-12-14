@@ -1517,6 +1517,7 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
   let tfDeg = clamp(Math.atan2(Math.max(maxForward - comfort, 0), 0.45 * p.H) * DEG, rom.torso_flex[0], rom.torso_flex[1]);
   const tyDeg = clamp((d.torso_yaw_rad ?? rimYaw ?? Math.atan2(meanRight, 0.65) * 0.25) * DEG, rom.torso_yaw[0], rom.torso_yaw[1]);
   const spineLen = p.shoulder - p.hip;
+  let forwardShift = 0;
   // Correction 8: the smallest further hinge that brings every task target within the arm's reach, with the
   // shoulders placed by the skeleton's own spine chain.
   {
@@ -1554,8 +1555,21 @@ function solvePose(staffId: string, d: StaffDispatch, rig: StaffRig, st: SimStat
       }
       tfDeg = best;
     }
+    // With one elbow raised over the steel the short cook has to reach
+    // both the high grip while tipping and the far grip on the level
+    // return. Ease the counter-lean just enough to reach both wrists,
+    // subject to the same foot support, speed and contact limits below.
+    if (rig.preset === 'p05' && d.load && t.gesture === 'touch' && t.left && t.right &&
+        d.right_elbow_swivel_rad !== undefined) {
+      for (const [side, target] of tasks) {
+        const [x, y, z] = sub(target, shoulderAt(side, tfDeg * RAD, tyDeg * RAD));
+        const forward = Math.sqrt(Math.max(0, armReach(side) ** 2 - x * x - z * z));
+        forwardShift = Math.max(forwardShift, y - forward);
+      }
+    }
   }
   let shiftY = -0.2 * Math.sin(tfDeg * RAD) * p.scale;
+  if (forwardShift > 0) shiftY = Math.min(0, shiftY + forwardShift);
   const comXY = (tf: number, shift: number): [number, number] => {
     const localY = cookProjectedComLocalY(tf, shift, spineLen, p.mass, t.carriedMass, t.carryAhead);
     const w = cookLocalToWorld(root, [0, localY, 0]);

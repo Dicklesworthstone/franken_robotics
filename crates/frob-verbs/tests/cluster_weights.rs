@@ -326,7 +326,16 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
     );
     assert!(env_diff.as_str().contains("ackermann_cap"));
 
-    // 4. Live UWSP-04 weights.eval (Stages 1..4) and weights.promote (Stage 5 + frob.cert/1 bundle).
+    // 4. Live UWSP-04 production unavailability (FROB-REF-724 per VERBS-weights) + explicit interim
+    //    harness weights.eval (Stages 1..4) and weights.promote (Stage 5 + frob.cert/1 bundle).
+    let patch_id = env_patch
+        .tree()
+        .get("result")
+        .and_then(|r| r.get("patch_id"))
+        .and_then(Tree::as_str)
+        .expect("patch_id from weights.patch")
+        .to_owned();
+    let sealed_digest = "d".repeat(64);
     let suite_path = tmp.join("gauntlet_suite.json");
     fs::write(
         &suite_path,
@@ -335,6 +344,8 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
                 "suite": "split-mu-ackermann",
                 "parent_weight": "{}",
                 "patched_weight": "{}",
+                "patch_id": "{}",
+                "sealed_held_out_digest": "{}",
                 "params_total": 256,
                 "params_modified": 4,
                 "edit_dof": 4,
@@ -372,79 +383,199 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
                 "repaired_mcw_activations": [[0.5, -0.2, 0.1]]
             }}"#,
             base_path.display(),
-            patched_path.display()
+            patched_path.display(),
+            patch_id,
+            sealed_digest
         ),
     )
     .unwrap();
 
-    let env_eval = exec(
-        "weights.eval",
-        Tree::Obj(vec![
-            (
-                "weight".into(),
-                Tree::Str(patched_path.to_string_lossy().into_owned()),
-            ),
-            (
-                "suite".into(),
-                Tree::Str(suite_path.to_string_lossy().into_owned()),
-            ),
-            ("idempotency_key".into(), Tree::Str("we-test-1".into())),
-        ]),
-    );
-    assert_eq!(
-        env_eval.exit().code(),
-        0,
-        "weights.eval failed: {}",
-        env_eval.as_str()
-    );
-    assert_eq!(
-        env_eval
-            .tree()
-            .get("result")
-            .and_then(|r| r.get("passed"))
-            .and_then(Tree::as_bool),
-        Some(true)
-    );
-    assert_eq!(
-        env_eval
-            .tree()
-            .get("result")
-            .and_then(|r| r.get("interim"))
-            .and_then(Tree::as_bool),
-        Some(true)
-    );
-
     let bank_path = tmp.join("anchor_bank.json");
+    let receipt_path = tmp.join("eval_receipt.json");
     let cert_path = tmp.join("patch_audit.frobcert");
     fs::write(&bank_path, r#"{"dim":3,"samples":[[1.0,0.0,0.0]]}"#).unwrap();
-    let env_promo = exec(
-        "weights.promote",
-        Tree::Obj(vec![
-            (
-                "patch".into(),
-                Tree::Str(suite_path.to_string_lossy().into_owned()),
-            ),
-            (
-                "anchor_bank".into(),
-                Tree::Str(bank_path.to_string_lossy().into_owned()),
-            ),
-            (
-                "out_cert".into(),
-                Tree::Str(cert_path.to_string_lossy().into_owned()),
-            ),
-            ("idempotency_key".into(), Tree::Str("wp-promo-1".into())),
-        ]),
+
+    // 4a. Default production posture keeps weights.eval and weights.promote unavailable (FROB-REF-724).
+    frob_verbs::weights_harness::with_weights_gauntlet_env_override(Some(None), || {
+        let cap_eval =
+            frob_verbs::operator::capabilities_report(&handler_table(), Some("weights.eval"));
+        assert_eq!(
+            cap_eval
+                .get("capabilities")
+                .and_then(Tree::as_array)
+                .and_then(|a| a.first())
+                .and_then(|r| r.get("linked"))
+                .and_then(Tree::as_bool),
+            Some(false)
+        );
+        let prod_runner = InProcess::new(
+            Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
+            handler_table(),
+        );
+        let mut s_eval = prod_runner
+            .submit(
+                &cx,
+                &Request::new(
+                    "weights.eval",
+                    Tree::Obj(vec![
+                        (
+                            "weight".into(),
+                            Tree::Str(patched_path.to_string_lossy().into_owned()),
+                        ),
+                        (
+                            "suite".into(),
+                            Tree::Str(suite_path.to_string_lossy().into_owned()),
+                        ),
+                        ("idempotency_key".into(), Tree::Str("we-prod-724".into())),
+                    ]),
+                ),
+            )
+            .unwrap();
+        let Frame::Envelope(env_unavail) = s_eval.next_frame(&cx).unwrap().unwrap() else {
+            panic!("expected envelope");
+        };
+        assert_eq!(env_unavail.exit().code(), 5);
+        assert_eq!(env_unavail.refusal_code(), Some("FROB-REF-724"));
+    });
+
+    // 4b. Misspelled interim harness env var must refuse with FROB-REF-802.
+    frob_verbs::weights_harness::with_weights_gauntlet_env_override(
+        Some(Some("interim-typo")),
+        || {
+            let typo_runner = InProcess::new(
+                Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
+                handler_table(),
+            );
+            let mut s_typo = typo_runner
+                .submit(
+                    &cx,
+                    &Request::new(
+                        "weights.eval",
+                        Tree::Obj(vec![
+                            (
+                                "weight".into(),
+                                Tree::Str(patched_path.to_string_lossy().into_owned()),
+                            ),
+                            (
+                                "suite".into(),
+                                Tree::Str(suite_path.to_string_lossy().into_owned()),
+                            ),
+                            ("idempotency_key".into(), Tree::Str("we-typo-802".into())),
+                        ]),
+                    ),
+                )
+                .unwrap();
+            let Frame::Envelope(env_typo) = s_typo.next_frame(&cx).unwrap().unwrap() else {
+                panic!("expected envelope");
+            };
+            assert_eq!(env_typo.exit().code(), 3);
+            assert_eq!(env_typo.refusal_code(), Some("FROB-REF-802"));
+        },
     );
-    assert_eq!(
-        env_promo.exit().code(),
-        0,
-        "weights.promote failed: {}",
-        env_promo.as_str()
+
+    // 4c. Explicit interim harness exercises weights.eval -> bound eval_receipt -> weights.promote.
+    frob_verbs::weights_harness::with_weights_gauntlet_env_override(
+        Some(Some(frob_verbs::weights_harness::INTERIM_GAUNTLET_VALUE)),
+        || {
+            let interim_runner = InProcess::new(
+                Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
+                handler_table(),
+            );
+            let exec_i = |verb: &str, args: Tree| {
+                let mut stream = interim_runner
+                    .submit(&cx, &Request::new(verb, args))
+                    .unwrap();
+                match stream.next_frame(&cx).unwrap().unwrap() {
+                    Frame::Envelope(env) => env,
+                    Frame::Progress(_) => panic!("unexpected progress frame"),
+                }
+            };
+            let env_eval = exec_i(
+                "weights.eval",
+                Tree::Obj(vec![
+                    (
+                        "weight".into(),
+                        Tree::Str(patched_path.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "suite".into(),
+                        Tree::Str(suite_path.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "out_receipt".into(),
+                        Tree::Str(receipt_path.to_string_lossy().into_owned()),
+                    ),
+                    ("idempotency_key".into(), Tree::Str("we-test-1".into())),
+                ]),
+            );
+            assert_eq!(
+                env_eval.exit().code(),
+                0,
+                "weights.eval failed: {}",
+                env_eval.as_str()
+            );
+            let eval_out_schema = Schema::compile(
+                Tree::parse(lookup_schema("frob.weights.eval.out/1").unwrap().as_bytes()).unwrap(),
+            )
+            .unwrap();
+            let eval_res = env_eval.tree().get("result").expect("eval result");
+            eval_out_schema
+                .validate(eval_res)
+                .expect("weights.eval output must validate against frob.weights.eval.out/1");
+            assert_eq!(eval_res.get("passed").and_then(Tree::as_bool), Some(true));
+            assert_eq!(eval_res.get("interim").and_then(Tree::as_bool), Some(true));
+            assert_eq!(
+                eval_res.get("replay_measured").and_then(Tree::as_bool),
+                Some(true)
+            );
+
+            let env_promo = exec_i(
+                "weights.promote",
+                Tree::Obj(vec![
+                    (
+                        "patch".into(),
+                        Tree::Str(suite_path.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "anchor_bank".into(),
+                        Tree::Str(bank_path.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "eval_receipt".into(),
+                        Tree::Str(receipt_path.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "out_cert".into(),
+                        Tree::Str(cert_path.to_string_lossy().into_owned()),
+                    ),
+                    ("idempotency_key".into(), Tree::Str("wp-promo-1".into())),
+                ]),
+            );
+            assert_eq!(
+                env_promo.exit().code(),
+                0,
+                "weights.promote failed: {}",
+                env_promo.as_str()
+            );
+            let promo_out_schema = Schema::compile(
+                Tree::parse(
+                    lookup_schema("frob.weights.promote.out/1")
+                        .unwrap()
+                        .as_bytes(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let promo_res = env_promo.tree().get("result").expect("promote result");
+            promo_out_schema
+                .validate(promo_res)
+                .expect("weights.promote output must validate against frob.weights.promote.out/1");
+            let cert_bytes = fs::read_to_string(&cert_path).expect("cert bundle written");
+            assert!(cert_bytes.contains("\"kind\":\"weight-patch-audit\""));
+            assert!(cert_bytes.contains("\"claim_carries_interim\":true"));
+            assert!(cert_bytes.contains("\"execution_authorized\":false"));
+        },
     );
-    let cert_bytes = fs::read_to_string(&cert_path).expect("cert bundle written");
-    assert!(cert_bytes.contains("\"kind\":\"weight-patch-audit\""));
-    assert!(cert_bytes.contains("\"claim_carries_interim\":true"));
-    assert!(cert_bytes.contains("\"execution_authorized\":false"));
 }
 
 #[cfg(feature = "handlers")]
@@ -711,10 +842,11 @@ fn live_weights_patch_wires_dormant_507_cosmetic_508_and_eval_accepts_weight_id_
     assert_eq!(env_508.exit().code(), 3, "got: {}", env_508.as_str());
     assert_eq!(env_508.refusal_code(), Some("FROB-REF-508"));
 
-    // 3. weights.eval --weight w:<64hex> succeeds when suite omits patched_weight_id.
-    let suite_no_id = tmp.join("suite_no_patched_id.json");
+    // 3. weights.eval --weight w:<64hex> refuses missing identities (no synthesis) and marks
+    //    absent replay_layer as unmeasured/failing rather than zero drift.
+    let suite_missing_ids = tmp.join("suite_missing_ids.json");
     fs::write(
-        &suite_no_id,
+        &suite_missing_ids,
         r#"{
             "suite":"id-override-check",
             "paired_outcomes":[{"baseline_error":0.8,"patched_error":0.1}],
@@ -722,30 +854,84 @@ fn live_weights_patch_wires_dormant_507_cosmetic_508_and_eval_accepts_weight_id_
         }"#,
     )
     .unwrap();
-    let env_eval = exec(
-        "weights.eval",
-        Tree::Obj(vec![
-            ("weight".into(), Tree::Str(wid.as_str().to_owned())),
-            (
-                "suite".into(),
-                Tree::Str(suite_no_id.to_string_lossy().into_owned()),
-            ),
-            ("idempotency_key".into(), Tree::Str("we-wid-1".into())),
-        ]),
-    );
-    assert_eq!(
-        env_eval.exit().code(),
-        0,
-        "weights.eval with w:<hex> failed: {}",
-        env_eval.as_str()
-    );
-    assert_eq!(
-        env_eval
-            .tree()
-            .get("result")
-            .and_then(|r| r.get("weight_id"))
-            .and_then(Tree::as_str),
-        Some(wid.as_str())
+    let suite_explicit_ids = tmp.join("suite_explicit_ids.json");
+    fs::write(
+        &suite_explicit_ids,
+        format!(
+            r#"{{
+                "suite":"id-override-check",
+                "parent_weight_id":"w:{}",
+                "patch_id":"wp:{}",
+                "sealed_held_out_digest":"{}",
+                "paired_outcomes":[{{"baseline_error":0.8,"patched_error":0.1}}],
+                "held_out_outcomes":[{{"baseline_error":0.5,"patched_error":0.2}}],
+                "cosmetic_twin_margins":[0.9],
+                "physical_safe_margins":[-0.4]
+            }}"#,
+            "1".repeat(64),
+            "2".repeat(64),
+            "3".repeat(64)
+        ),
+    )
+    .unwrap();
+    frob_verbs::weights_harness::with_weights_gauntlet_env_override(
+        Some(Some(frob_verbs::weights_harness::INTERIM_GAUNTLET_VALUE)),
+        || {
+            let interim_runner = InProcess::new(
+                Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
+                handler_table(),
+            );
+            let exec_i = |verb: &str, args: Tree| {
+                let mut stream = interim_runner
+                    .submit(&cx, &Request::new(verb, args))
+                    .unwrap();
+                match stream.next_frame(&cx).unwrap().unwrap() {
+                    Frame::Envelope(env) => env,
+                    Frame::Progress(_) => panic!("unexpected progress frame"),
+                }
+            };
+            let env_missing = exec_i(
+                "weights.eval",
+                Tree::Obj(vec![
+                    ("weight".into(), Tree::Str(wid.as_str().to_owned())),
+                    (
+                        "suite".into(),
+                        Tree::Str(suite_missing_ids.to_string_lossy().into_owned()),
+                    ),
+                    ("idempotency_key".into(), Tree::Str("we-wid-miss".into())),
+                ]),
+            );
+            assert_eq!(env_missing.exit().code(), 3);
+            assert_eq!(env_missing.refusal_code(), Some("FROB-REF-802"));
+
+            let env_eval = exec_i(
+                "weights.eval",
+                Tree::Obj(vec![
+                    ("weight".into(), Tree::Str(wid.as_str().to_owned())),
+                    (
+                        "suite".into(),
+                        Tree::Str(suite_explicit_ids.to_string_lossy().into_owned()),
+                    ),
+                    ("idempotency_key".into(), Tree::Str("we-wid-1".into())),
+                ]),
+            );
+            assert_eq!(
+                env_eval.exit().code(),
+                0,
+                "weights.eval with w:<hex> failed: {}",
+                env_eval.as_str()
+            );
+            let res = env_eval.tree().get("result").expect("result");
+            assert_eq!(
+                res.get("weight_id").and_then(Tree::as_str),
+                Some(wid.as_str())
+            );
+            assert_eq!(
+                res.get("replay_measured").and_then(Tree::as_bool),
+                Some(false)
+            );
+            assert_eq!(res.get("passed").and_then(Tree::as_bool), Some(false));
+        },
     );
 }
 
@@ -980,6 +1166,532 @@ fn weights_compose_enforces_kill_wsp_brick_and_symlink_out_and_inspect_dir_refus
         ]),
     );
     assert_eq!(env_bisect_kill.refusal_code(), Some("FROB-REF-510"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missing_replay() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_verbs::weights_harness::{INTERIM_GAUNTLET_VALUE, with_weights_gauntlet_env_override};
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+
+    let tmp = std::env::temp_dir().join(format!("frob_verbs_weights_2f3tl_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    let write_ckpt = |name: &str, vals: &[f64]| {
+        let path = tmp.join(name);
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "head.weight".to_owned(),
+            TensorData::from_f64(vec![2, 2], vals, TensorDtype::F64).unwrap(),
+        );
+        tensors.insert(
+            "head.bias".to_owned(),
+            TensorData::from_f64(vec![2], &[0.05, -0.05], TensorDtype::F64).unwrap(),
+        );
+        fs::write(
+            &path,
+            SafeTensorsArchive {
+                tensors,
+                metadata: BTreeMap::new(),
+            }
+            .encode_canonical()
+            .unwrap(),
+        )
+        .unwrap();
+        path
+    };
+
+    let parent_a = write_ckpt("parent_a.safetensors", &[1.0, 0.0, 0.0, 1.0]);
+    let patched_a = write_ckpt("patched_a.safetensors", &[1.0, 0.0, 0.0, 1.25]);
+    let parent_b = write_ckpt("parent_b.safetensors", &[0.9, 0.1, -0.1, 0.9]);
+    let patched_b = write_ckpt("patched_b.safetensors", &[0.9, 0.1, -0.1, 1.15]);
+
+    let patch_id_a = format!("wp:{}", "a".repeat(64));
+    let patch_id_b = format!("wp:{}", "b".repeat(64));
+    let sealed_a = "c".repeat(64);
+    let sealed_b = "d".repeat(64);
+
+    let paired_12 = (0..12)
+        .map(|_| r#"{"baseline_error":0.85,"patched_error":0.10}"#)
+        .collect::<Vec<_>>()
+        .join(",");
+    let holdout_a = (0..6)
+        .map(|_| r#"{"baseline_error":0.50,"patched_error":0.20}"#)
+        .collect::<Vec<_>>()
+        .join(",");
+    let holdout_b = (0..6)
+        .map(|_| r#"{"baseline_error":0.48,"patched_error":0.18}"#)
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let suite_json = |parent: &std::path::Path,
+                      patched: Option<&std::path::Path>,
+                      patched_id_only: Option<&str>,
+                      patch_id: &str,
+                      sealed: &str,
+                      holdout: &str,
+                      probe: &str| {
+        let patched_field = match (patched, patched_id_only) {
+            (Some(p), _) => format!(r#""patched_weight":"{}""#, p.display()),
+            (None, Some(id)) => format!(r#""patched_weight_id":"{id}""#),
+            (None, None) => unreachable!(),
+        };
+        format!(
+            r#"{{
+                "suite":"split-mu-ackermann",
+                "parent_weight":"{}",
+                {patched_field},
+                "patch_id":"{patch_id}",
+                "sealed_held_out_digest":"{sealed}",
+                "params_total":256,
+                "params_modified":4,
+                "edit_dof":4,
+                "params_appended":0,
+                "ulp_fidelity_ratio":0.99,
+                "anchor_leakage":0.0001,
+                "eps_leak":0.01,
+                "symmetry_defect":0.0001,
+                "eps_sym":0.01,
+                "alpha_den":20,
+                "max_regression":0.005,
+                "paired_outcomes":[{paired_12}],
+                "held_out_outcomes":[{holdout}],
+                "cosmetic_twin_margins":[0.92,0.88],
+                "physical_safe_margins":[-0.45,-0.50],
+                "trigger_threshold":0.5,
+                "replay_probe":{probe},
+                "repaired_mcw_activations":[[0.0,1.0]]
+            }}"#,
+            parent.display()
+        )
+    };
+
+    let suite_a_path = tmp.join("suite_a.json");
+    let suite_b_path = tmp.join("suite_b.json");
+    fs::write(
+        &suite_a_path,
+        suite_json(
+            &parent_a,
+            Some(&patched_a),
+            None,
+            &patch_id_a,
+            &sealed_a,
+            &holdout_a,
+            "[0.5,-0.25]",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &suite_b_path,
+        suite_json(
+            &parent_b,
+            Some(&patched_b),
+            None,
+            &patch_id_b,
+            &sealed_b,
+            &holdout_b,
+            "[0.25,0.75]",
+        ),
+    )
+    .unwrap();
+
+    let bank_path = tmp.join("anchor_bank.json");
+    fs::write(&bank_path, r#"{"dim":2,"samples":[[1.0,0.0]]}"#).unwrap();
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    for name in ["weights.eval", "weights.promote"] {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        schemas.insert(
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        );
+    }
+    let cx = DispatchCx::new();
+
+    with_weights_gauntlet_env_override(Some(Some(INTERIM_GAUNTLET_VALUE)), || {
+        let runner = InProcess::new(
+            Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
+            handler_table(),
+        );
+        let exec = |verb: &str, args: Tree| {
+            let mut stream = runner.submit(&cx, &Request::new(verb, args)).unwrap();
+            match stream.next_frame(&cx).unwrap().unwrap() {
+                Frame::Envelope(env) => env,
+                Frame::Progress(_) => panic!("unexpected progress frame"),
+            }
+        };
+
+        // Run independent evaluations A and B and persist their bound canonical receipts.
+        let rec_a_path = tmp.join("receipt_a.json");
+        let rec_b_path = tmp.join("receipt_b.json");
+        let eval_a = exec(
+            "weights.eval",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(patched_a.to_string_lossy().into_owned()),
+                ),
+                (
+                    "suite".into(),
+                    Tree::Str(suite_a_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out_receipt".into(),
+                    Tree::Str(rec_a_path.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("eval-a".into())),
+            ]),
+        );
+        assert_eq!(eval_a.exit().code(), 0, "eval A: {}", eval_a.as_str());
+        assert_eq!(
+            eval_a
+                .tree()
+                .get("result")
+                .and_then(|r| r.get("passed"))
+                .and_then(Tree::as_bool),
+            Some(true)
+        );
+        let patched_a_wid = eval_a
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("weight_id"))
+            .and_then(Tree::as_str)
+            .unwrap()
+            .to_owned();
+
+        let eval_b = exec(
+            "weights.eval",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(patched_b.to_string_lossy().into_owned()),
+                ),
+                (
+                    "suite".into(),
+                    Tree::Str(suite_b_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out_receipt".into(),
+                    Tree::Str(rec_b_path.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("eval-b".into())),
+            ]),
+        );
+        assert_eq!(eval_b.exit().code(), 0, "eval B: {}", eval_b.as_str());
+        assert_eq!(
+            eval_b
+                .tree()
+                .get("result")
+                .and_then(|r| r.get("passed"))
+                .and_then(Tree::as_bool),
+            Some(true)
+        );
+
+        // Conflicting --parent-weight override must be refused before deriving identities.
+        let eval_conflict = exec(
+            "weights.eval",
+            Tree::Obj(vec![
+                (
+                    "weight".into(),
+                    Tree::Str(patched_a.to_string_lossy().into_owned()),
+                ),
+                (
+                    "suite".into(),
+                    Tree::Str(suite_a_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "parent_weight".into(),
+                    Tree::Str(parent_b.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("eval-conflict".into())),
+            ]),
+        );
+        assert_eq!(eval_conflict.exit().code(), 3);
+        assert_eq!(eval_conflict.refusal_code(), Some("FROB-REF-503"));
+
+        // 1. Promote without eval_receipt must refuse FROB-REF-802 (never silently re-evaluate).
+        let no_rec_cert = tmp.join("should_not_exist_norec.frobcert");
+        let promo_norec = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_a_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out_cert".into(),
+                    Tree::Str(no_rec_cert.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("promo-norec".into())),
+            ]),
+        );
+        assert_eq!(promo_norec.exit().code(), 3);
+        assert_eq!(promo_norec.refusal_code(), Some("FROB-REF-802"));
+        assert!(!no_rec_cert.exists(), "refused promote must write no cert");
+
+        // 2. Cross full reports: A's manifest with B's receipt -> FROB-REF-503.
+        let cross_cert = tmp.join("should_not_exist_cross.frobcert");
+        let promo_cross = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_a_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "eval_receipt".into(),
+                    Tree::Str(rec_b_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out_cert".into(),
+                    Tree::Str(cross_cert.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("promo-cross".into())),
+            ]),
+        );
+        assert_eq!(promo_cross.refusal_code(), Some("FROB-REF-503"));
+        assert!(!cross_cert.exists());
+
+        // 3. Cross one stage (Stage 2 from B spliced into A's receipt) -> FROB-REF-503.
+        let mut tree_a = Tree::parse(&fs::read(&rec_a_path).unwrap()).unwrap();
+        let tree_b = Tree::parse(&fs::read(&rec_b_path).unwrap()).unwrap();
+        let stage2_b = tree_b.get("stages").and_then(Tree::as_array).unwrap()[1].clone();
+        if let Tree::Obj(entries) = &mut tree_a {
+            for (k, v) in entries.iter_mut() {
+                if k == "stages"
+                    && let Tree::Arr(arr) = v
+                {
+                    arr[1] = stage2_b.clone();
+                }
+            }
+        }
+        let rec_mixed_stage = tmp.join("receipt_mixed_stage.json");
+        fs::write(&rec_mixed_stage, tree_a.to_canonical().unwrap()).unwrap();
+        let promo_stage = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_a_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "eval_receipt".into(),
+                    Tree::Str(rec_mixed_stage.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("promo-stage".into())),
+            ]),
+        );
+        assert_eq!(promo_stage.refusal_code(), Some("FROB-REF-503"));
+
+        // 4. Cross patch_id, sealed content, holdout, replay_probe, and absent replay_layer at fixed suite name.
+        let bad_cases = [
+            (
+                "swapped_patch",
+                suite_json(
+                    &parent_a,
+                    Some(&patched_a),
+                    None,
+                    &patch_id_b,
+                    &sealed_a,
+                    &holdout_a,
+                    "[0.5,-0.25]",
+                ),
+            ),
+            (
+                "swapped_sealed",
+                suite_json(
+                    &parent_a,
+                    Some(&patched_a),
+                    None,
+                    &patch_id_a,
+                    &sealed_b,
+                    &holdout_a,
+                    "[0.5,-0.25]",
+                ),
+            ),
+            (
+                "swapped_holdout",
+                suite_json(
+                    &parent_a,
+                    Some(&patched_a),
+                    None,
+                    &patch_id_a,
+                    &sealed_a,
+                    &holdout_b,
+                    "[0.5,-0.25]",
+                ),
+            ),
+            (
+                "changed_probe",
+                suite_json(
+                    &parent_a,
+                    Some(&patched_a),
+                    None,
+                    &patch_id_a,
+                    &sealed_a,
+                    &holdout_a,
+                    "[-0.5,0.25]",
+                ),
+            ),
+            (
+                "absent_replay_layer",
+                suite_json(
+                    &parent_a,
+                    None,
+                    Some(&patched_a_wid),
+                    &patch_id_a,
+                    &sealed_a,
+                    &holdout_a,
+                    "[0.5,-0.25]",
+                ),
+            ),
+        ];
+        for (name, body) in bad_cases {
+            let p = tmp.join(format!("suite_{name}.json"));
+            fs::write(&p, body).unwrap();
+            let env = exec(
+                "weights.promote",
+                Tree::Obj(vec![
+                    ("patch".into(), Tree::Str(p.to_string_lossy().into_owned())),
+                    (
+                        "anchor_bank".into(),
+                        Tree::Str(bank_path.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "eval_receipt".into(),
+                        Tree::Str(rec_a_path.to_string_lossy().into_owned()),
+                    ),
+                    ("idempotency_key".into(), Tree::Str(format!("promo-{name}"))),
+                ]),
+            );
+            assert_eq!(
+                env.refusal_code(),
+                Some("FROB-REF-503"),
+                "case {name} must refuse FROB-REF-503, got: {}",
+                env.as_str()
+            );
+        }
+
+        // 5. Authorization flag tampered to true in eval_receipt -> FROB-REF-816.
+        let mut auth_tree = Tree::parse(&fs::read(&rec_a_path).unwrap()).unwrap();
+        if let Tree::Obj(entries) = &mut auth_tree {
+            for (k, v) in entries.iter_mut() {
+                if k == "execution_authorized" {
+                    *v = Tree::Bool(true);
+                }
+            }
+        }
+        let rec_auth_bad = tmp.join("receipt_auth_bad.json");
+        fs::write(&rec_auth_bad, auth_tree.to_canonical().unwrap()).unwrap();
+        let promo_auth = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_a_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "eval_receipt".into(),
+                    Tree::Str(rec_auth_bad.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("promo-auth-816".into())),
+            ]),
+        );
+        assert_eq!(promo_auth.refusal_code(), Some("FROB-REF-816"));
+
+        // 6. Matching A and matching B both succeed cleanly and yield distinct certs.
+        let cert_a = tmp.join("cert_a.frobcert");
+        let cert_b = tmp.join("cert_b.frobcert");
+        let promo_a = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_a_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "eval_receipt".into(),
+                    Tree::Str(rec_a_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out_cert".into(),
+                    Tree::Str(cert_a.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("promo-ok-a".into())),
+            ]),
+        );
+        assert_eq!(promo_a.exit().code(), 0, "promo A: {}", promo_a.as_str());
+
+        let promo_b = exec(
+            "weights.promote",
+            Tree::Obj(vec![
+                (
+                    "patch".into(),
+                    Tree::Str(suite_b_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "eval_receipt".into(),
+                    Tree::Str(rec_b_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "out_cert".into(),
+                    Tree::Str(cert_b.to_string_lossy().into_owned()),
+                ),
+                ("idempotency_key".into(), Tree::Str("promo-ok-b".into())),
+            ]),
+        );
+        assert_eq!(promo_b.exit().code(), 0, "promo B: {}", promo_b.as_str());
+        assert_ne!(
+            promo_a
+                .tree()
+                .get("result")
+                .and_then(|r| r.get("cert_blake3"))
+                .and_then(Tree::as_str),
+            promo_b
+                .tree()
+                .get("result")
+                .and_then(|r| r.get("cert_blake3"))
+                .and_then(Tree::as_str)
+        );
+    });
 
     let _ = fs::remove_dir_all(&tmp);
 }

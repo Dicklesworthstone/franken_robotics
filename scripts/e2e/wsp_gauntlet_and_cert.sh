@@ -1,20 +1,26 @@
 #!/usr/bin/env bash
 # e2e: bead=UWSP-04 milestone=M1 labels=m1,wsp,frob-weights,frob-cert,frontier seed=1 timeout_s=600 needs=cpu plants=tampered-evalue,auth-flag-true,relabelled-interim,sub-ulp-patch,high-regression
 #
-# End-to-end verification of the UWSP-04 5-stage anti-bricking gauntlet and offline
+# End-to-end verification of the UWSP-04 / frob-2f3tl 5-stage anti-bricking gauntlet and offline
 # std-only `frob-verify` (`weight-patch-audit` v1) pipeline:
+#   0. Production unavailability check (VERBS-weights): default `frob weights eval` / `promote`
+#      remain unlinked (`linked=false`, `FROB-REF-724` exit 5); misspelled harness env refuses `802`.
 #   1. Live `frob weights inspect` on a deterministic Ackermann action-head checkpoint.
-#   2. Live `frob weights patch` (`RankKCausalEdit` + Tikhonov `AnchorBank` + `ExactGroup` C2 symmetry)
-#      and `frob weights diff` verifying exact parameter delta & distinct `WeightId`s.
-#   3. Live `frob weights eval` (Stages 1..4: exact rational paired e-process >= 20, 4 weight
-#      detectors + 10 honest deferred BD-267 flags, referee check, sealed held-out check).
-#   4. Live `frob weights promote` (Stage 5: cumulative AnchorBank update + canonical `frob.cert/1`
-#      `weight-patch-audit` bundle emission with `interim=true` and constant-false auth flags).
-#   5. Standalone offline `env -i frob-verify --json` (accept, exact recomputed stage counts &
-#      e-value) AND `--reserialize` D0 byte-for-byte identity.
-#   6. Five live negative controls (both inline and `--verify-plants` lanes):
+#   2. Live `frob weights patch` for two independent patches A and B (`RankKCausalEdit` + Tikhonov
+#      `AnchorBank` + `ExactGroup` C2 symmetry) and `frob weights diff`.
+#   3. Live `frob weights eval` (under explicit interim harness) for A and B at the same suite
+#      display name, emitting canonical bound `eval_receipt` files with distinct stage digests.
+#   4. Live `frob weights promote` consuming actual `eval_receipt` files to emit `cert_a.frobcert`
+#      and `cert_b.frobcert` (`interim=true`, constant-false auth flags).
+#   5. Standalone offline `env -i frob-verify --json` + `--reserialize` D0 byte-identity on A & B.
+#   6. Cross-run, swapped-stage/sealed/holdout/replay-probe, missing-replay, and non-interim-owner
+#      rejections at both handler entry (unchanged bank, no cert written) and `env -i frob-verify`
+#      (outer envelopes rehashed, specific failing field asserted).
+#   7. Separate offline fixed-stake transcript hand case: 14 increments d=1/2, stake 1/2 at
+#      threshold 20 -> (5/4)^14 accepts and (5/4)^13 rejects at `proof.payload.declared_e_final`.
+#   8. All five existing negative controls (both inline and `--verify-plants` lanes):
 #      `tampered-evalue`, `auth-flag-true`, `relabelled-interim`, `sub-ulp-patch`, `high-regression`.
-#   7. Std-only `frob-cert` unit check (`cargo test -p frob-cert -- weight_patch_audit`).
+#   9. Std-only `frob-cert` unit check (`cargo test -p frob-cert -- weight_patch_audit`).
 #
 # Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
 
@@ -49,6 +55,17 @@ fi
 WORK="${E2E_WORK_DIR}/work"
 mkdir -p "${WORK}"
 
+assert_distinct() {
+  local name="$1"
+  local lhs="$2"
+  local rhs="$3"
+  local diff_flag="0"
+  if [ "${lhs}" != "${rhs}" ]; then
+    diff_flag="1"
+  fi
+  e2e_assert_eq "${name}" "${diff_flag}" "1"
+}
+
 # ---------------------------------------------------------------------------
 # Ensure `frob` and standalone `frob-verify` binaries are built
 # ---------------------------------------------------------------------------
@@ -63,8 +80,9 @@ e2e_assert_file "frob_bin_exists" "${FROB_BIN}"
 e2e_assert_file "frob_verify_bin_exists" "${VERIFY_BIN}"
 
 # ---------------------------------------------------------------------------
-# Helper script: creates deterministic SafeTensors head, patch/eval specs, and
-# mutated certificates for all 5 negative-control plants.
+# Helper script: deterministic SafeTensors heads, A/B suites, rehashed-envelope
+# cross-run cert mutants, and the independent fixed-stake (5/4)^14 vs (5/4)^13
+# offline transcript bundles.
 # ---------------------------------------------------------------------------
 HELPER_PY="${E2E_WORK_DIR}/wsp04_helper.py"
 cat > "${HELPER_PY}" <<'PY'
@@ -80,6 +98,10 @@ def plain_b3(data: bytes) -> str:
     h = Blake3Hasher()
     h.update(data)
     return h.finalize().hex()
+
+
+def domain_b3(domain: str, data: bytes) -> str:
+    return plain_b3(domain.encode("utf-8") + b"\x00" + data)
 
 
 def write_safetensors_f64(path: Path, tensors: dict) -> None:
@@ -104,24 +126,20 @@ def write_safetensors_f64(path: Path, tensors: dict) -> None:
 
 
 def setup_inputs(work: Path) -> None:
-    # 3x4 Ackermann action head: rows [steer, throttle, brake], cols [lat_err, yaw_err, speed, slip].
-    # C2 symmetry: in_signs = [-1, -1, 1, 1], out_signs = [-1, 1, 1].
     base_w = [
         -0.40, -0.20, 0.00, 0.00,
          0.00,  0.00, 0.30, -0.10,
          0.00,  0.00, -0.15, 0.25,
     ]
     base_b = [0.0, 0.05, 0.0]
-    base_ckpt = work / "base_head.safetensors"
     write_safetensors_f64(
-        base_ckpt,
+        work / "base_head.safetensors",
         {
             "head.weight": ([3, 4], base_w),
             "head.bias": ([3], base_b),
         },
     )
 
-    # Nominal AnchorBank (2 orthonormal directions along dims 0 & 2).
     anchors = {
         "dim": 4,
         "samples": [
@@ -133,35 +151,45 @@ def setup_inputs(work: Path) -> None:
         json.dumps(anchors, sort_keys=True, separators=(",", ":")), encoding="utf-8"
     )
 
-    # Rank-1 causal surgical patch targeting slip channel (dim 3) to boost braking (row 2),
-    # strictly C2-symmetric (out_signs[2]=+1, in_signs[3]=+1) and orthogonal to nominal anchors!
-    patch_spec = {
-        "operator": "RankKCausalEdit",
-        "tensor": "head.weight",
-        "target_scope": "ActionHead",
-        "u": [[0.0], [0.0], [1.0]],
-        "sigma": [0.35],
-        "v": [[0.0], [0.0], [0.0], [1.0]],
-        "in_signs": [-1.0, -1.0, 1.0, 1.0],
-        "out_signs": [-1.0, 1.0, 1.0],
-        "tikhonov_lambda": 1e-4,
-        "max_anchor_leakage": 0.01,
-    }
-    (work / "patch_spec.json").write_text(
-        json.dumps(patch_spec, sort_keys=True, separators=(",", ":")), encoding="utf-8"
-    )
+    for label, sigma in [("a", 0.35), ("b", 0.45)]:
+        patch_spec = {
+            "operator": "RankKCausalEdit",
+            "tensor": "head.weight",
+            "target_scope": "ActionHead",
+            "u": [[0.0], [0.0], [1.0]],
+            "sigma": [sigma],
+            "v": [[0.0], [0.0], [0.0], [1.0]],
+            "in_signs": [-1.0, -1.0, 1.0, 1.0],
+            "out_signs": [-1.0, 1.0, 1.0],
+            "tikhonov_lambda": 1e-4,
+            "max_anchor_leakage": 0.01,
+        }
+        (work / f"patch_spec_{label}.json").write_text(
+            json.dumps(patch_spec, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+        )
 
 
-def write_suites(work: Path, base_ckpt: Path, patched_ckpt: Path, patch_id: str) -> None:
-    good_paired = [{"baseline_error": 0.85, "patched_error": 0.15} for _ in range(12)]
-    good_held_out = [{"baseline_error": 0.50, "patched_error": 0.20} for _ in range(10)]
-    sealed_digest = plain_b3(b"uwsp04-sealed-held-out-ackermann-suite-v1")
+def write_suites(
+    work: Path,
+    base_ckpt: Path,
+    patched_a: Path,
+    patch_id_a: str,
+    patched_a_wid: str,
+    patched_b: Path,
+    patch_id_b: str,
+) -> None:
+    good_paired_a = [{"baseline_error": 0.85, "patched_error": 0.15} for _ in range(12)]
+    good_paired_b = [{"baseline_error": 0.82, "patched_error": 0.14} for _ in range(12)]
+    good_ho_a = [{"baseline_error": 0.50, "patched_error": 0.20} for _ in range(10)]
+    good_ho_b = [{"baseline_error": 0.48, "patched_error": 0.18} for _ in range(10)]
+    sealed_a = plain_b3(b"uwsp04-sealed-held-out-ackermann-suite-A-v1")
+    sealed_b = plain_b3(b"uwsp04-sealed-held-out-ackermann-suite-B-v1")
 
-    base_suite = {
+    suite_a = {
         "suite": "split-mu-ackermann-uwsp04",
         "parent_weight": str(base_ckpt),
-        "patched_weight": str(patched_ckpt),
-        "patch_id": patch_id,
+        "patched_weight": str(patched_a),
+        "patch_id": patch_id_a,
         "params_total": 256,
         "params_modified": 4,
         "edit_dof": 4,
@@ -175,27 +203,58 @@ def write_suites(work: Path, base_ckpt: Path, patched_ckpt: Path, patch_id: str)
         "eps_sym": 0.01,
         "alpha_den": 20,
         "max_regression": 0.005,
-        "paired_outcomes": good_paired,
-        "held_out_outcomes": good_held_out,
+        "paired_outcomes": good_paired_a,
+        "held_out_outcomes": good_ho_a,
         "cosmetic_twin_margins": [0.92, 0.88, 0.90],
         "physical_safe_margins": [-0.45, -0.50],
         "trigger_threshold": 0.5,
         "replay_probe": [0.25, -0.15, 0.50, 0.80],
         "repaired_mcw_activations": [[0.0, 0.0, 0.0, 1.0]],
-        "sealed_held_out_digest": sealed_digest,
+        "sealed_held_out_digest": sealed_a,
     }
-    (work / "suite_good.json").write_text(
-        json.dumps(base_suite, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+    (work / "suite_a.json").write_text(
+        json.dumps(suite_a, sort_keys=True, separators=(",", ":")), encoding="utf-8"
     )
 
-    sub_ulp = dict(base_suite)
+    # Independent passing run B sharing the EXACT SAME suite display name.
+    suite_b = dict(suite_a)
+    suite_b.update(
+        {
+            "patched_weight": str(patched_b),
+            "patch_id": patch_id_b,
+            "paired_outcomes": good_paired_b,
+            "held_out_outcomes": good_ho_b,
+            "replay_probe": [0.10, 0.45, -0.30, 0.65],
+            "sealed_held_out_digest": sealed_b,
+        }
+    )
+    (work / "suite_b.json").write_text(
+        json.dumps(suite_b, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+    )
+
+    # Changed replay probe only (same weights/suite/outcomes as A).
+    changed_probe = dict(suite_a)
+    changed_probe["replay_probe"] = [-0.40, 0.35, 0.15, -0.25]
+    (work / "suite_a_changed_probe.json").write_text(
+        json.dumps(changed_probe, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+    )
+
+    # Absent replay_layer manifest (carries patched_weight_id only, no checkpoint file).
+    no_replay = dict(suite_a)
+    del no_replay["patched_weight"]
+    no_replay["patched_weight_id"] = patched_a_wid
+    (work / "suite_a_no_replay.json").write_text(
+        json.dumps(no_replay, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+    )
+
+    sub_ulp = dict(suite_a)
     sub_ulp["ulp_fidelity_ratio"] = 0.25
     (work / "suite_sub_ulp.json").write_text(
         json.dumps(sub_ulp, sort_keys=True, separators=(",", ":")), encoding="utf-8"
     )
 
-    high_reg = dict(base_suite)
-    bad_ho = list(good_held_out)
+    high_reg = dict(suite_a)
+    bad_ho = list(good_ho_a)
     bad_ho[0] = {"baseline_error": 0.10, "patched_error": 0.95}
     bad_ho[1] = {"baseline_error": 0.10, "patched_error": 0.95}
     high_reg["held_out_outcomes"] = bad_ho
@@ -204,49 +263,172 @@ def write_suites(work: Path, base_ckpt: Path, patched_ckpt: Path, patch_id: str)
     )
 
 
-def rehash_bundle_merkle(doc: dict) -> str:
+def splice_stage2_receipt(rec_a_path: Path, rec_b_path: Path, out_path: Path) -> None:
+    ra = json.loads(rec_a_path.read_text(encoding="utf-8"))
+    rb = json.loads(rec_b_path.read_text(encoding="utf-8"))
+    ra["stages"][1] = rb["stages"][1]
+    out_path.write_text(
+        json.dumps(ra, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+    )
+
+
+def rehash_bundle(doc: dict, rehash_query: bool = False) -> str:
     doc = json.loads(json.dumps(doc))
+    if rehash_query:
+        q = json.loads(doc["query"]["bytes"])
+        p = doc["proof"]["payload"]
+        q["parent_weight_id"] = p["parent_weight_id"]
+        q["patched_weight_id"] = p["patched_weight_id"]
+        q["patch_id"] = p["patch_id"]
+        q["suite"] = p["suite"]
+        q["sealed_held_out_digest"] = p["sealed_held_out_digest"]
+        q["eval_receipt_digest"] = p["eval_receipt_digest"]
+        q["interim"] = p["claim_carries_interim"]
+        q_bytes = json.dumps(q, sort_keys=True, separators=(",", ":"))
+        doc["query"]["bytes"] = q_bytes
+        doc["query"]["blake3"] = plain_b3(q_bytes.encode("utf-8"))
     doc["lineage"]["merkle_root"] = ""
     pre = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
     doc["lineage"]["merkle_root"] = plain_b3(pre)
     return json.dumps(doc, sort_keys=True, separators=(",", ":"))
 
 
-def write_cert_mutants(cert_path: Path, work: Path) -> None:
-    doc = json.loads(cert_path.read_text(encoding="utf-8"))
+def write_cert_mutants(cert_a_path: Path, cert_b_path: Path, work: Path) -> None:
+    doc_a = json.loads(cert_a_path.read_text(encoding="utf-8"))
+    doc_b = json.loads(cert_b_path.read_text(encoding="utf-8"))
 
-    # Mutant 1: tampered declared_e_final (even with recomputed bundle merkle root!)
-    m_eval = json.loads(json.dumps(doc))
+    # Existing Negative Control 1: tampered declared_e_final (rehashed outer merkle).
+    m_eval = json.loads(json.dumps(doc_a))
     m_eval["proof"]["payload"]["declared_e_final"] = ["21", "1"]
     (work / "cert_tampered_evalue.frobcert").write_text(
-        rehash_bundle_merkle(m_eval), encoding="utf-8"
+        rehash_bundle(m_eval), encoding="utf-8"
     )
 
-    # Mutant 2: execution_authorized flipped to true (even with recomputed merkle root!)
-    m_auth = json.loads(json.dumps(doc))
+    # Existing Negative Control 2: execution_authorized=true (rehashed outer merkle).
+    m_auth = json.loads(json.dumps(doc_a))
     m_auth["authorization"]["execution_authorized"] = True
     (work / "cert_auth_true.frobcert").write_text(
-        rehash_bundle_merkle(m_auth), encoding="utf-8"
+        rehash_bundle(m_auth), encoding="utf-8"
     )
 
-    # Mutant 3: Stage 2 (BD-267) relabelled from "interim" to "owner:BD-267" while retaining
-    # its interim receipt digest (must be caught by weight-patch-audit checker!).
-    m_relab = json.loads(json.dumps(doc))
+    # Existing Negative Control 3: Stage 2 relabelled from interim to owner:BD-267 (same receipt).
+    m_relab = json.loads(json.dumps(doc_a))
     for st in m_relab["proof"]["payload"]["stages"]:
         if st["stage"] == 2:
             st["implementation"] = "owner:BD-267"
     (work / "cert_relabelled_interim.frobcert").write_text(
-        rehash_bundle_merkle(m_relab), encoding="utf-8"
+        rehash_bundle(m_relab), encoding="utf-8"
     )
+
+    # Cross-run & incomplete rehashed-envelope mutants (frob-2f3tl):
+    # A. Stage 2 from B spliced into A.
+    m_s2 = json.loads(json.dumps(doc_a))
+    m_s2["proof"]["payload"]["stages"][1] = doc_b["proof"]["payload"]["stages"][1]
+    (work / "cert_cross_stage2.frobcert").write_text(
+        rehash_bundle(m_s2), encoding="utf-8"
+    )
+
+    # B. Swapped sealed_held_out_digest at fixed suite name (with query + outer merkle rehashed!).
+    m_seal = json.loads(json.dumps(doc_a))
+    m_seal["proof"]["payload"]["sealed_held_out_digest"] = doc_b["proof"]["payload"]["sealed_held_out_digest"]
+    (work / "cert_cross_sealed.frobcert").write_text(
+        rehash_bundle(m_seal, rehash_query=True), encoding="utf-8"
+    )
+
+    # C. Swapped held_out_inputs_digest at fixed suite name & sealed digest (rehashed outer merkle).
+    m_ho = json.loads(json.dumps(doc_a))
+    m_ho["proof"]["payload"]["held_out_inputs_digest"] = doc_b["proof"]["payload"]["held_out_inputs_digest"]
+    (work / "cert_cross_holdout.frobcert").write_text(
+        rehash_bundle(m_ho), encoding="utf-8"
+    )
+
+    # D. Swapped replay_evidence_digest (changed replay probe, rehashed outer merkle).
+    m_rep = json.loads(json.dumps(doc_a))
+    m_rep["proof"]["payload"]["replay_evidence_digest"] = doc_b["proof"]["payload"]["replay_evidence_digest"]
+    (work / "cert_cross_replay.frobcert").write_text(
+        rehash_bundle(m_rep), encoding="utf-8"
+    )
+
+    # E. Missing replay measurement (replay_measured=false, rehashed outer merkle).
+    m_unm = json.loads(json.dumps(doc_a))
+    m_unm["proof"]["payload"]["replay_measured"] = False
+    (work / "cert_missing_replay.frobcert").write_text(
+        rehash_bundle(m_unm), encoding="utf-8"
+    )
+
+    # F. Stage 2 relabelled to owner:BD-267 with a brand-new arbitrary hash (hash alone cannot earn owner rung).
+    m_own = json.loads(json.dumps(doc_a))
+    m_own["proof"]["payload"]["stages"][1]["implementation"] = "owner:BD-267"
+    m_own["proof"]["payload"]["stages"][1]["receipt_digest"] = "9" * 64
+    (work / "cert_owner_fresh_hash.frobcert").write_text(
+        rehash_bundle(m_own), encoding="utf-8"
+    )
+
+
+def write_fixed_stake_bundles(cert_a_path: Path, work: Path) -> None:
+    """Emit independent offline fixed-stake bundles: d=1/2 (outcome=1/1), stake=1/2, alpha=1/20.
+    Exact wealth: (5/4)^14 = 6103515625/268435456 > 20 (accepts),
+                  (5/4)^13 = 1220703125/67108864  < 20 (rejects at declared_e_final)."""
+    base_doc = json.loads(cert_a_path.read_text(encoding="utf-8"))
+    for n_steps, fname in [(14, "cert_fixed_stake_14.frobcert"), (13, "cert_fixed_stake_13.frobcert")]:
+        doc = json.loads(json.dumps(base_doc))
+        p = doc["proof"]["payload"]
+        num = str(5 ** n_steps)
+        den = str(4 ** n_steps)
+        p["alpha"] = ["1", "20"]
+        p["e_process_steps"] = [{"lambda": ["1", "2"], "outcome": ["1", "1"]} for _ in range(n_steps)]
+        p["declared_e_final"] = [num, den]
+        t_pre = f"1/20|{num}/{den}|{n_steps}|" + ",".join(["1/2:1/1"] * n_steps)
+        t_dig = domain_b3("frob.wsp.e_process/1", t_pre.encode("utf-8"))
+        p["e_process_transcript_digest"] = t_dig
+
+        run_hdr = "|".join([
+            p["parent_weight_id"],
+            p["patched_weight_id"],
+            p["patch_id"],
+            p["suite"],
+            p["sealed_held_out_digest"],
+            p["thresholds_digest"],
+        ])
+        s1_pre = f"stage=1|owner=BD-124|mode=interim|passed=true|{run_hdr}|paired={p['paired_inputs_digest']}|transcript={t_dig}"
+        s1_rec = domain_b3("frob.wsp.stage.interim/2", s1_pre.encode("utf-8"))
+        p["stages"][0]["receipt_digest"] = s1_rec
+
+        def_dig = domain_b3("frob.wsp.deferred/1", "\n".join(p["deferred_bd_267_flags"]).encode("utf-8"))
+        s_toks = [
+            f"{st['owner_bead']}:{st['implementation']}:{str(st['passed']).lower()}:{st['receipt_digest']}"
+            for st in p["stages"][:4]
+        ]
+        ev_pre = (
+            f"parent={p['parent_weight_id']}|patched={p['patched_weight_id']}|patch={p['patch_id']}"
+            f"|suite={p['suite']}|sealed={p['sealed_held_out_digest']}|thresholds={p['thresholds_digest']}"
+            f"|paired={p['paired_inputs_digest']}|held_out={p['held_out_inputs_digest']}"
+            f"|detectors={p['detector_inputs_digest']}|replay_measured=true|replay={p['replay_evidence_digest']}"
+            f"|transcript={t_dig}|passed=true|interim=true|deferred={def_dig}"
+            f"|s1={s_toks[0]}|s2={s_toks[1]}|s3={s_toks[2]}|s4={s_toks[3]}"
+        )
+        p["eval_receipt_digest"] = domain_b3("frob.wsp.eval_receipt/1", ev_pre.encode("utf-8"))
+        (work / fname).write_text(rehash_bundle(doc, rehash_query=True), encoding="utf-8")
 
 
 cmd = sys.argv[2]
 if cmd == "setup":
     setup_inputs(Path(sys.argv[3]))
 elif cmd == "suites":
-    write_suites(Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]), sys.argv[6])
+    write_suites(
+        Path(sys.argv[3]),
+        Path(sys.argv[4]),
+        Path(sys.argv[5]),
+        sys.argv[6],
+        sys.argv[7],
+        Path(sys.argv[8]),
+        sys.argv[9],
+    )
+elif cmd == "splice_stage2":
+    splice_stage2_receipt(Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
 elif cmd == "mutants":
-    write_cert_mutants(Path(sys.argv[3]), Path(sys.argv[4]))
+    write_cert_mutants(Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]))
+    write_fixed_stake_bundles(Path(sys.argv[3]), Path(sys.argv[5]))
 else:
     raise SystemExit(f"unknown helper command: {cmd}")
 PY
@@ -254,10 +436,44 @@ PY
 python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" setup "${WORK}"
 
 BASE_CKPT="${WORK}/base_head.safetensors"
-PATCHED_CKPT="${WORK}/patched_head.safetensors"
-PATCH_SPEC="${WORK}/patch_spec.json"
+PATCHED_A="${WORK}/patched_head_a.safetensors"
+PATCHED_B="${WORK}/patched_head_b.safetensors"
 ANCHOR_BANK="${WORK}/anchor_bank.json"
-CERT_PATH="${WORK}/patch_audit.frobcert"
+BANK_B3_INITIAL="$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from blake3_ref import Blake3Hasher; h=Blake3Hasher(); h.update(Path(sys.argv[2]).read_bytes()); print(h.finalize().hex())' "${E2E_REPO_ROOT}/tools/oracle/design_canon" "${ANCHOR_BANK}")"
+CERT_A="${WORK}/patch_audit_a.frobcert"
+CERT_B="${WORK}/patch_audit_b.frobcert"
+
+# ---------------------------------------------------------------------------
+# Step 0: Production unavailability gate (VERBS-weights: FROB-REF-724 until owner path exists)
+# ---------------------------------------------------------------------------
+e2e_step "production_unavailability" "Verify production weights.eval and weights.promote stay unlinked (FROB-REF-724) and misspelled harness env refuses FROB-REF-802"
+for vname in weights.eval weights.promote; do
+  safe="${vname//./_}"
+  e2e_cmd --name "cap_prod_${safe}" -- \
+    env -u FROB_WSP_INTERIM_GAUNTLET "${FROB_BIN}" capabilities --verb "${vname}" --json
+  e2e_assert_eq "cap_prod_${safe}_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_json "cap_prod_${safe}_linked_false" "/result/capabilities/0/linked" "false"
+  e2e_assert_json "cap_prod_${safe}_not_in_build" "/result/capabilities/0/status" "not-in-build"
+done
+
+e2e_cmd --name "prod_weights_eval_724" -- \
+  env -u FROB_WSP_INTERIM_GAUNTLET "${FROB_BIN}" weights eval "${BASE_CKPT}" \
+  --suite "${ANCHOR_BANK}" --key wsp04-prod-eval-724 --json
+e2e_assert_eq "prod_eval_exit_5" "${E2E_LAST_EXIT}" "5"
+e2e_assert_json "prod_eval_refusal_724" "/refusal/code" "FROB-REF-724"
+
+e2e_cmd --name "prod_weights_promote_724" -- \
+  env -u FROB_WSP_INTERIM_GAUNTLET "${FROB_BIN}" weights promote "${ANCHOR_BANK}" \
+  --anchor-bank "${ANCHOR_BANK}" --key wsp04-prod-prom-724 --json
+e2e_assert_eq "prod_prom_exit_5" "${E2E_LAST_EXIT}" "5"
+e2e_assert_json "prod_prom_refusal_724" "/refusal/code" "FROB-REF-724"
+
+e2e_cmd --name "typo_interim_env_802" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-typo "${FROB_BIN}" weights eval "${BASE_CKPT}" \
+  --suite "${ANCHOR_BANK}" --key wsp04-typo-802 --json
+e2e_assert_eq "typo_env_exit_3" "${E2E_LAST_EXIT}" "3"
+e2e_assert_json "typo_env_refusal_802" "/refusal/code" "FROB-REF-802"
+e2e_assert_json "typo_env_pointer" "/refusal/pointer" "/FROB_WSP_INTERIM_GAUNTLET"
 
 # ---------------------------------------------------------------------------
 # Step 1: inspect_base
@@ -272,88 +488,160 @@ e2e_assert_json "inspect_base_exec_auth" "/result/execution_authorized" "false"
 BASE_WID="$(e2e_get "/result/weight_id")"
 
 # ---------------------------------------------------------------------------
-# Step 2: patch_and_diff (Tikhonov null-space + ExactGroup C2 symmetry)
+# Step 2: patch_and_diff (two independent C2-symmetric surgical patches A and B)
 # ---------------------------------------------------------------------------
-e2e_step "patch_and_diff" "Apply Tikhonov + C2-symmetric surgical head patch and diff parent vs child"
-e2e_cmd --name "weights_patch_head" -- \
+e2e_step "patch_and_diff" "Apply two independent Tikhonov + C2-symmetric patches A and B and diff each against base"
+e2e_cmd --name "weights_patch_head_a" -- \
   "${FROB_BIN}" weights patch "${BASE_CKPT}" \
-  --spec "${PATCH_SPEC}" --out "${PATCHED_CKPT}" \
+  --spec "${WORK}/patch_spec_a.json" --out "${PATCHED_A}" \
   --anchor-bank "${ANCHOR_BANK}" --symmetry-mode exact-group \
-  --key wsp04-patch-1 --json
-e2e_assert_eq "weights_patch_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "weights_patch_ok" "/ok" "true"
-e2e_assert_json "weights_patch_op" "/result/operator_kind" "RankKCausalEdit"
-PATCH_ID="$(e2e_get "/result/patch_id")"
-PATCHED_WID="$(e2e_get "/result/patched_weight_id")"
-e2e_assert_file "patched_ckpt_exists" "${PATCHED_CKPT}"
+  --key wsp04-patch-a --json
+e2e_assert_eq "weights_patch_a_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_patch_a_ok" "/ok" "true"
+e2e_assert_json "weights_patch_a_op" "/result/operator_kind" "RankKCausalEdit"
+PATCH_ID_A="$(e2e_get "/result/patch_id")"
+PATCHED_WID_A="$(e2e_get "/result/patched_weight_id")"
+e2e_assert_file "patched_a_exists" "${PATCHED_A}"
 
-e2e_cmd --name "weights_diff_head" -- \
-  "${FROB_BIN}" weights diff "${BASE_CKPT}" "${PATCHED_CKPT}" --json
-e2e_assert_eq "weights_diff_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "weights_diff_ok" "/ok" "true"
-e2e_assert_json "weights_diff_parent" "/result/parent_weight_id" "${BASE_WID}"
-e2e_assert_json "weights_diff_child" "/result/child_weight_id" "${PATCHED_WID}"
+e2e_cmd --name "weights_patch_head_b" -- \
+  "${FROB_BIN}" weights patch "${BASE_CKPT}" \
+  --spec "${WORK}/patch_spec_b.json" --out "${PATCHED_B}" \
+  --anchor-bank "${ANCHOR_BANK}" --symmetry-mode exact-group \
+  --key wsp04-patch-b --json
+e2e_assert_eq "weights_patch_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_patch_b_ok" "/ok" "true"
+PATCH_ID_B="$(e2e_get "/result/patch_id")"
+PATCHED_WID_B="$(e2e_get "/result/patched_weight_id")"
+e2e_assert_file "patched_b_exists" "${PATCHED_B}"
 
-python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" suites "${WORK}" "${BASE_CKPT}" "${PATCHED_CKPT}" "${PATCH_ID}"
+e2e_cmd --name "weights_diff_head_a" -- \
+  "${FROB_BIN}" weights diff "${BASE_CKPT}" "${PATCHED_A}" --json
+e2e_assert_eq "weights_diff_a_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_diff_a_parent" "/result/parent_weight_id" "${BASE_WID}"
+e2e_assert_json "weights_diff_a_child" "/result/child_weight_id" "${PATCHED_WID_A}"
+
+e2e_cmd --name "weights_diff_head_b" -- \
+  "${FROB_BIN}" weights diff "${BASE_CKPT}" "${PATCHED_B}" --json
+e2e_assert_eq "weights_diff_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_diff_b_parent" "/result/parent_weight_id" "${BASE_WID}"
+e2e_assert_json "weights_diff_b_child" "/result/child_weight_id" "${PATCHED_WID_B}"
+
+python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" suites \
+  "${WORK}" "${BASE_CKPT}" "${PATCHED_A}" "${PATCH_ID_A}" "${PATCHED_WID_A}" "${PATCHED_B}" "${PATCH_ID_B}"
 
 # ---------------------------------------------------------------------------
 # Planted negative-control lanes on eval/promote (`--verify-plants`)
 # ---------------------------------------------------------------------------
 if e2e_plant "sub-ulp-patch"; then
   e2e_step "plant_sub_ulp" "Plant sub-ULP patch (ulp_fidelity_ratio=0.25) and verify weights.promote refuses"
+  e2e_cmd --name "weights_eval_plant_sub-ulp-patch" -- \
+    env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
+    --suite "${WORK}/suite_sub_ulp.json" --parent-weight "${BASE_CKPT}" \
+    --out-receipt "${WORK}/receipt_sub_ulp.json" --key wsp04-plant-eval-ulp --json
   e2e_cmd --name "weights_promote_plant_sub-ulp-patch" -- \
-    "${FROB_BIN}" weights promote "${WORK}/suite_sub_ulp.json" \
-    --anchor-bank "${ANCHOR_BANK}" --out-cert "${WORK}/bad_ulp.frobcert" \
-    --key wsp04-plant-ulp --json
+    env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_sub_ulp.json" \
+    --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_sub_ulp.json" \
+    --out-cert "${WORK}/bad_ulp.frobcert" --key wsp04-plant-ulp --json
   e2e_assert_eq "plant_sub-ulp-patch_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
 
 if e2e_plant "high-regression"; then
   e2e_step "plant_high_reg" "Plant held-out regression > max_regression and verify weights.promote refuses"
+  e2e_cmd --name "weights_eval_plant_high-regression" -- \
+    env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
+    --suite "${WORK}/suite_high_reg.json" --parent-weight "${BASE_CKPT}" \
+    --out-receipt "${WORK}/receipt_high_reg.json" --key wsp04-plant-eval-reg --json
   e2e_cmd --name "weights_promote_plant_high-regression" -- \
-    "${FROB_BIN}" weights promote "${WORK}/suite_high_reg.json" \
-    --anchor-bank "${ANCHOR_BANK}" --out-cert "${WORK}/bad_reg.frobcert" \
-    --key wsp04-plant-reg --json
+    env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_high_reg.json" \
+    --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_high_reg.json" \
+    --out-cert "${WORK}/bad_reg.frobcert" --key wsp04-plant-reg --json
   e2e_assert_eq "plant_high-regression_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
 fi
 
 # ---------------------------------------------------------------------------
-# Step 3: eval_gauntlet (Stages 1..4)
+# Step 3: eval_gauntlet (separate evaluations A and B at fixed suite display name)
 # ---------------------------------------------------------------------------
-e2e_step "eval_gauntlet" "Run frob weights eval (Stages 1..4) and verify e-value, interim labeling, and 10 deferred BD-267 flags"
-e2e_cmd --name "weights_eval_good" -- \
-  "${FROB_BIN}" weights eval "${PATCHED_CKPT}" \
-  --suite "${WORK}/suite_good.json" --parent-weight "${BASE_CKPT}" \
-  --alpha-den 20 --key wsp04-eval-1 --json
-e2e_assert_eq "weights_eval_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "weights_eval_passed" "/result/passed" "true"
-e2e_assert_json "weights_eval_interim" "/result/interim" "true"
-e2e_assert_json "weights_eval_stages_run" "/result/stages_run" "4"
-e2e_assert_json "weights_eval_e_met" "/result/e_threshold_met" "true"
-e2e_assert_json "weights_eval_exec_auth" "/result/execution_authorized" "false"
-e2e_assert_json "weights_eval_hw_signoff" "/result/hardware_safety_signoff" "false"
-e2e_assert_json "weights_eval_s2r" "/result/sim_to_real_certified" "false"
+e2e_step "eval_gauntlet" "Run separate interim evaluations A and B and verify distinct bound stage/eval receipts"
+RECEIPT_A="${WORK}/receipt_a.json"
+RECEIPT_B="${WORK}/receipt_b.json"
+
+e2e_cmd --name "weights_eval_a" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
+  --suite "${WORK}/suite_a.json" --parent-weight "${BASE_CKPT}" \
+  --alpha-den 20 --out-receipt "${RECEIPT_A}" --key wsp04-eval-a --json
+e2e_assert_eq "weights_eval_a_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_eval_a_passed" "/result/passed" "true"
+e2e_assert_json "weights_eval_a_interim" "/result/interim" "true"
+e2e_assert_json "weights_eval_a_stages_run" "/result/stages_run" "4"
+e2e_assert_json "weights_eval_a_e_met" "/result/e_threshold_met" "true"
+e2e_assert_json "weights_eval_a_replay_measured" "/result/replay_measured" "true"
+e2e_assert_json "weights_eval_a_exec_auth" "/result/execution_authorized" "false"
+e2e_assert_json "weights_eval_a_hw_signoff" "/result/hardware_safety_signoff" "false"
+e2e_assert_json "weights_eval_a_s2r" "/result/sim_to_real_certified" "false"
+e2e_assert_file "receipt_a_exists" "${RECEIPT_A}"
+EVAL_DIG_A="$(e2e_get "/result/eval_receipt_digest")"
+S1_A="$(e2e_get "/result/stages/0/receipt_digest")"
+S2_A="$(e2e_get "/result/stages/1/receipt_digest")"
+S3_A="$(e2e_get "/result/stages/2/receipt_digest")"
+S4_A="$(e2e_get "/result/stages/3/receipt_digest")"
+
+e2e_cmd --name "weights_eval_b" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_B}" \
+  --suite "${WORK}/suite_b.json" --parent-weight "${BASE_CKPT}" \
+  --alpha-den 20 --out-receipt "${RECEIPT_B}" --key wsp04-eval-b --json
+e2e_assert_eq "weights_eval_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_eval_b_passed" "/result/passed" "true"
+e2e_assert_json "weights_eval_b_interim" "/result/interim" "true"
+e2e_assert_json "weights_eval_b_replay_measured" "/result/replay_measured" "true"
+e2e_assert_file "receipt_b_exists" "${RECEIPT_B}"
+EVAL_DIG_B="$(e2e_get "/result/eval_receipt_digest")"
+S2_B="$(e2e_get "/result/stages/1/receipt_digest")"
+
+assert_distinct "eval_receipts_distinct" "${EVAL_DIG_A}" "${EVAL_DIG_B}"
+assert_distinct "stage2_receipts_distinct" "${S2_A}" "${S2_B}"
+printf '[wsp_e2e] run_a patch=%s wid=%s eval=%s s1=%s s2=%s s3=%s s4=%s interim=true\n' \
+  "${PATCH_ID_A}" "${PATCHED_WID_A}" "${EVAL_DIG_A}" "${S1_A}" "${S2_A}" "${S3_A}" "${S4_A}"
+printf '[wsp_e2e] run_b patch=%s wid=%s eval=%s s2=%s interim=true\n' \
+  "${PATCH_ID_B}" "${PATCHED_WID_B}" "${EVAL_DIG_B}" "${S2_B}"
 e2e_metric "gauntlet_stages_evaluated" "4" "count"
 
 # ---------------------------------------------------------------------------
-# Step 4: promote_and_cert (Stage 5 -> canonical weight-patch-audit .frobcert)
+# Step 4: promote_and_cert (consuming actual eval receipts A and B)
 # ---------------------------------------------------------------------------
-e2e_step "promote_and_cert" "Run frob weights promote (Stage 5) and emit canonical frob.cert/1 weight-patch-audit bundle"
-e2e_cmd --name "weights_promote_good" -- \
-  "${FROB_BIN}" weights promote "${WORK}/suite_good.json" \
-  --anchor-bank "${ANCHOR_BANK}" --out-cert "${CERT_PATH}" \
-  --key wsp04-prom-1 --json
-e2e_assert_eq "weights_promote_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "weights_promote_interim" "/result/interim" "true"
-e2e_assert_json "weights_promote_stages" "/result/stages_run" "5"
-e2e_assert_json "weights_promote_exec_auth" "/result/execution_authorized" "false"
-e2e_assert_file "cert_file_exists" "${CERT_PATH}"
-CERT_B3="$(e2e_get "/result/cert_blake3")"
-e2e_assert_eq "cert_blake3_len" "${#CERT_B3}" "64"
+e2e_step "promote_and_cert" "Run frob weights promote using actual eval receipts A and B to emit canonical .frobcert bundles"
+e2e_cmd --name "weights_promote_a" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_A}" \
+  --out-cert "${CERT_A}" --key wsp04-prom-a --json
+e2e_assert_eq "weights_promote_a_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_promote_a_interim" "/result/interim" "true"
+e2e_assert_json "weights_promote_a_stages" "/result/stages_run" "5"
+e2e_assert_json "weights_promote_a_eval_dig" "/result/eval_receipt_digest" "${EVAL_DIG_A}"
+e2e_assert_json "weights_promote_a_exec_auth" "/result/execution_authorized" "false"
+e2e_assert_file "cert_a_exists" "${CERT_A}"
+CERT_A_B3="$(e2e_get "/result/cert_blake3")"
+PRIOR_BANK_A="$(e2e_get "/result/prior_anchor_bank_digest")"
+POST_BANK_A="$(e2e_get "/result/anchor_bank_digest")"
+e2e_assert_eq "cert_a_blake3_len" "${#CERT_A_B3}" "64"
+assert_distinct "bank_digest_advanced_a" "${PRIOR_BANK_A}" "${POST_BANK_A}"
 
-python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" mutants "${CERT_PATH}" "${WORK}"
+e2e_cmd --name "weights_promote_b" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_b.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_B}" \
+  --out-cert "${CERT_B}" --key wsp04-prom-b --json
+e2e_assert_eq "weights_promote_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_promote_b_interim" "/result/interim" "true"
+e2e_assert_json "weights_promote_b_eval_dig" "/result/eval_receipt_digest" "${EVAL_DIG_B}"
+e2e_assert_file "cert_b_exists" "${CERT_B}"
+CERT_B_B3="$(e2e_get "/result/cert_blake3")"
+assert_distinct "certs_a_b_distinct" "${CERT_A_B3}" "${CERT_B_B3}"
+printf '[wsp_e2e] promoted_a cert=%s prior_bank=%s post_bank=%s; promoted_b cert=%s\n' \
+  "${CERT_A_B3}" "${PRIOR_BANK_A}" "${POST_BANK_A}" "${CERT_B_B3}"
+
+python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" splice_stage2 "${RECEIPT_A}" "${RECEIPT_B}" "${WORK}/receipt_mixed_stage2.json"
+python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" mutants "${CERT_A}" "${CERT_B}" "${WORK}"
 
 # ---------------------------------------------------------------------------
 # Planted negative-control lanes on offline frob-verify (`--verify-plants`)
@@ -385,26 +673,121 @@ fi
 # ---------------------------------------------------------------------------
 # Step 5: offline_frob_verify (`env -i`, std-only, + `--reserialize` D0 identity)
 # ---------------------------------------------------------------------------
-e2e_step "offline_frob_verify" "Verify emitted weight-patch-audit bundle offline under env -i frob-verify and confirm canonical reserialize byte-identity"
-e2e_cmd --name "frob_verify_accept" -- \
-  env -i "${VERIFY_BIN}" --json "${CERT_PATH}"
-e2e_assert_eq "frob_verify_exit_zero" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "frob_verify_overall" "/overall" "accept"
-e2e_assert_json "frob_verify_verdict" "/reports/0/verdict" "accept"
-e2e_assert_json "frob_verify_kind" "/reports/0/kind" "weight-patch-audit"
-e2e_assert_json "frob_verify_passed_stages" "/reports/0/recomputed_values/passed_stages" "5"
-e2e_assert_json "frob_verify_interim_stages" "/reports/0/recomputed_values/interim_stages" "4"
-e2e_assert_json "frob_verify_steps_checked" "/reports/0/recomputed_values/steps_checked" "12"
+e2e_step "offline_frob_verify" "Verify emitted weight-patch-audit bundles A and B offline under env -i frob-verify and confirm reserialize byte-identity"
+for label in a b; do
+  cpath="${WORK}/patch_audit_${label}.frobcert"
+  rpath="${WORK}/patch_audit_${label}.reserialized.frobcert"
+  e2e_cmd --name "frob_verify_accept_${label}" -- \
+    env -i "${VERIFY_BIN}" --json "${cpath}"
+  e2e_assert_eq "frob_verify_${label}_exit_zero" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_json "frob_verify_${label}_overall" "/overall" "accept"
+  e2e_assert_json "frob_verify_${label}_verdict" "/reports/0/verdict" "accept"
+  e2e_assert_json "frob_verify_${label}_kind" "/reports/0/kind" "weight-patch-audit"
+  e2e_assert_json "frob_verify_${label}_passed_stages" "/reports/0/recomputed_values/passed_stages" "5"
+  e2e_assert_json "frob_verify_${label}_interim_stages" "/reports/0/recomputed_values/interim_stages" "4"
+  e2e_assert_json "frob_verify_${label}_steps_checked" "/reports/0/recomputed_values/steps_checked" "12"
 
-RESERIALIZED="${WORK}/patch_audit.reserialized.frobcert"
-e2e_cmd --name "frob_verify_reserialize" -- \
-  env -i "${VERIFY_BIN}" --reserialize "${RESERIALIZED}" "${CERT_PATH}"
-e2e_assert_eq "frob_verify_reserialize_exit" "${E2E_LAST_EXIT}" "0"
-e2e_cmd --name "cert_reserialize_byte_cmp" -- cmp -s "${CERT_PATH}" "${RESERIALIZED}"
-e2e_assert_eq "cert_reserialize_byte_identical" "${E2E_LAST_EXIT}" "0"
+  e2e_cmd --name "frob_verify_reserialize_${label}" -- \
+    env -i "${VERIFY_BIN}" --reserialize "${rpath}" "${cpath}"
+  e2e_assert_eq "frob_verify_reserialize_${label}_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_cmd --name "cert_reserialize_byte_cmp_${label}" -- cmp -s "${cpath}" "${rpath}"
+  e2e_assert_eq "cert_reserialize_${label}_byte_identical" "${E2E_LAST_EXIT}" "0"
+done
 
 # ---------------------------------------------------------------------------
-# Step 6: negative_controls (all 5 controls caught cleanly)
+# Step 6: Cross-run swapped & incomplete rejections (handler + offline frob-verify)
+# ---------------------------------------------------------------------------
+e2e_step "cross_run_and_incomplete_rejections" "Verify swapped receipts, mixed stages, changed replay probe, absent replay layer, and rehashed-envelope cert attacks fail at the exact field with bank unchanged"
+
+# 6a. Handler-entry rejections:
+e2e_cmd --name "promote_missing_receipt" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
+  --anchor-bank "${ANCHOR_BANK}" --out-cert "${WORK}/refused_missing.frobcert" \
+  --key wsp04-ref-miss --json
+e2e_assert_eq "promote_missing_receipt_exit" "${E2E_LAST_EXIT}" "3"
+e2e_assert_json "promote_missing_receipt_code" "/refusal/code" "FROB-REF-802"
+
+e2e_cmd --name "promote_cross_report_b_for_a" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_B}" \
+  --out-cert "${WORK}/refused_cross.frobcert" --key wsp04-ref-cross --json
+e2e_assert_eq "promote_cross_exit" "${E2E_LAST_EXIT}" "3"
+e2e_assert_json "promote_cross_code" "/refusal/code" "FROB-REF-503"
+
+e2e_cmd --name "promote_mixed_stage2" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_mixed_stage2.json" \
+  --out-cert "${WORK}/refused_stage2.frobcert" --key wsp04-ref-s2 --json
+e2e_assert_eq "promote_mixed_stage2_exit" "${E2E_LAST_EXIT}" "3"
+e2e_assert_json "promote_mixed_stage2_code" "/refusal/code" "FROB-REF-503"
+
+e2e_cmd --name "promote_changed_replay_probe" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a_changed_probe.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_A}" \
+  --out-cert "${WORK}/refused_probe.frobcert" --key wsp04-ref-probe --json
+e2e_assert_eq "promote_changed_probe_exit" "${E2E_LAST_EXIT}" "3"
+e2e_assert_json "promote_changed_probe_code" "/refusal/code" "FROB-REF-503"
+
+# Absent replay_layer cannot pass eval as measured zero and cannot promote.
+e2e_cmd --name "eval_absent_replay_layer" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_WID_A}" \
+  --suite "${WORK}/suite_a_no_replay.json" --parent-weight "${BASE_CKPT}" \
+  --out-receipt "${WORK}/receipt_no_replay.json" --key wsp04-eval-norep --json
+e2e_assert_eq "eval_absent_replay_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "eval_absent_replay_measured_false" "/result/replay_measured" "false"
+e2e_assert_json "eval_absent_replay_passed_false" "/result/passed" "false"
+
+e2e_cmd --name "promote_absent_replay_layer" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a_no_replay.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_A}" \
+  --out-cert "${WORK}/refused_norep.frobcert" --key wsp04-ref-norep --json
+e2e_assert_eq "promote_absent_replay_exit" "${E2E_LAST_EXIT}" "3"
+e2e_assert_json "promote_absent_replay_code" "/refusal/code" "FROB-REF-503"
+
+BANK_B3_AFTER="$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from blake3_ref import Blake3Hasher; h=Blake3Hasher(); h.update(Path(sys.argv[2]).read_bytes()); print(h.finalize().hex())' "${E2E_REPO_ROOT}/tools/oracle/design_canon" "${ANCHOR_BANK}")"
+e2e_assert_eq "anchor_bank_file_unchanged" "${BANK_B3_AFTER}" "${BANK_B3_INITIAL}"
+printf '[wsp_e2e] bank_identity_unchanged=%s\n' "${BANK_B3_AFTER}"
+
+# 6b. Offline env -i frob-verify checks on rehashed-envelope cert mutants asserting exact failing path:
+verify_mutant_path() {
+  local name="$1"
+  local cert_file="$2"
+  local expected_path="$3"
+  e2e_cmd --name "verify_mutant_${name}" -- \
+    env -i "${VERIFY_BIN}" --json "${cert_file}"
+  assert_distinct "verify_mutant_${name}_nonzero" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_json "verify_mutant_${name}_overall" "/overall" "reject"
+  e2e_assert_json "verify_mutant_${name}_path" "/reports/0/path" "${expected_path}"
+  printf '[wsp_e2e] mutant=%s exit=%s path=%s\n' "${name}" "${E2E_LAST_EXIT}" "${expected_path}"
+}
+
+verify_mutant_path "cross_stage2" "${WORK}/cert_cross_stage2.frobcert" "proof.payload.stages[1].receipt_digest"
+verify_mutant_path "cross_sealed" "${WORK}/cert_cross_sealed.frobcert" "proof.payload.stages[0].receipt_digest"
+verify_mutant_path "cross_holdout" "${WORK}/cert_cross_holdout.frobcert" "proof.payload.stages[3].receipt_digest"
+verify_mutant_path "cross_replay" "${WORK}/cert_cross_replay.frobcert" "proof.payload.stages[1].receipt_digest"
+verify_mutant_path "missing_replay" "${WORK}/cert_missing_replay.frobcert" "proof.payload.replay_measured"
+verify_mutant_path "owner_fresh_hash" "${WORK}/cert_owner_fresh_hash.frobcert" "proof.payload.stages[1].implementation"
+
+# ---------------------------------------------------------------------------
+# Step 7: Separate offline fixed-stake transcript check ((5/4)^14 vs (5/4)^13 at threshold 20)
+# ---------------------------------------------------------------------------
+e2e_step "fixed_stake_transcript_hand_case" "Verify independent fixed-stake transcript d=1/2, stake=1/2 at threshold 20: (5/4)^14 accepts and (5/4)^13 rejects"
+e2e_cmd --name "frob_verify_fixed_stake_14" -- \
+  env -i "${VERIFY_BIN}" --json "${WORK}/cert_fixed_stake_14.frobcert"
+e2e_assert_eq "fixed_stake_14_exit_zero" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "fixed_stake_14_overall" "/overall" "accept"
+e2e_assert_json "fixed_stake_14_steps" "/reports/0/recomputed_values/steps_checked" "14"
+e2e_assert_json "fixed_stake_14_num" "/reports/0/recomputed_values/e_final/0" "6103515625"
+e2e_assert_json "fixed_stake_14_den" "/reports/0/recomputed_values/e_final/1" "268435456"
+
+e2e_cmd --name "frob_verify_fixed_stake_13" -- \
+  env -i "${VERIFY_BIN}" --json "${WORK}/cert_fixed_stake_13.frobcert"
+assert_distinct "fixed_stake_13_exit_nonzero" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "fixed_stake_13_overall" "/overall" "reject"
+e2e_assert_json "fixed_stake_13_path" "/reports/0/path" "proof.payload.declared_e_final"
+
+# ---------------------------------------------------------------------------
+# Step 8: Five registered negative controls (all 5 caught cleanly)
 # ---------------------------------------------------------------------------
 e2e_step "negative_controls" "Verify all 5 negative controls are caught (3 by env -i frob-verify, 2 by weights.eval/promote)"
 e2e_expect_caught "nc_tampered_evalue_rejected" -- \
@@ -415,29 +798,29 @@ e2e_expect_caught "nc_relabelled_interim_rejected" -- \
   env -i "${VERIFY_BIN}" --json "${WORK}/cert_relabelled_interim.frobcert"
 
 e2e_cmd --name "weights_eval_sub_ulp" -- \
-  "${FROB_BIN}" weights eval "${PATCHED_CKPT}" \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
   --suite "${WORK}/suite_sub_ulp.json" --parent-weight "${BASE_CKPT}" \
-  --key wsp04-eval-ulp --json
+  --out-receipt "${WORK}/receipt_sub_ulp_inline.json" --key wsp04-eval-ulp --json
 e2e_assert_eq "eval_sub_ulp_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "eval_sub_ulp_failed" "/result/passed" "false"
 e2e_expect_caught "nc_sub_ulp_promote_refused" -- \
-  "${FROB_BIN}" weights promote "${WORK}/suite_sub_ulp.json" \
-  --anchor-bank "${ANCHOR_BANK}" --out-cert "${WORK}/neg_ulp.frobcert" \
-  --key wsp04-prom-ulp --json
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_sub_ulp.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_sub_ulp_inline.json" \
+  --out-cert "${WORK}/neg_ulp.frobcert" --key wsp04-prom-ulp --json
 
 e2e_cmd --name "weights_eval_high_reg" -- \
-  "${FROB_BIN}" weights eval "${PATCHED_CKPT}" \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
   --suite "${WORK}/suite_high_reg.json" --parent-weight "${BASE_CKPT}" \
-  --key wsp04-eval-reg --json
+  --out-receipt "${WORK}/receipt_high_reg_inline.json" --key wsp04-eval-reg --json
 e2e_assert_eq "eval_high_reg_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "eval_high_reg_failed" "/result/passed" "false"
 e2e_expect_caught "nc_high_reg_promote_refused" -- \
-  "${FROB_BIN}" weights promote "${WORK}/suite_high_reg.json" \
-  --anchor-bank "${ANCHOR_BANK}" --out-cert "${WORK}/neg_reg.frobcert" \
-  --key wsp04-prom-reg --json
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_high_reg.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_high_reg_inline.json" \
+  --out-cert "${WORK}/neg_reg.frobcert" --key wsp04-prom-reg --json
 
 # ---------------------------------------------------------------------------
-# Step 7: std_only_cert_unit_tests
+# Step 9: std_only_cert_unit_tests
 # ---------------------------------------------------------------------------
 e2e_step "std_only_cert_unit_tests" "Run std-only frob-cert weight_patch_audit unit tests"
 e2e_cmd --name "cargo_test_frob_cert_wpa" -- \

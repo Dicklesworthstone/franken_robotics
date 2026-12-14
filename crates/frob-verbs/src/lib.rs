@@ -42,3 +42,5 @@ pub use dispatch::rpc;
 pub mod handlers;
 #[cfg(feature = "handlers")]
 pub mod operator;
+#[cfg(feature = "handlers")]
+pub mod weights_harness;

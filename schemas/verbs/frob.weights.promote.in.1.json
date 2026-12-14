@@ -7,6 +7,7 @@
   "properties": {
     "patch": {"type": "string", "minLength": 1, "description": "Gauntlet-passing PatchId, promotion manifest JSON, or .fwpatch path."},
     "anchor_bank": {"type": "string", "minLength": 1, "description": "Active protected-anchor bank JSON path."},
+    "eval_receipt": {"type": "string", "minLength": 1, "description": "Path to a canonical gauntlet evaluation receipt JSON emitted by weights.eval (or embedded in the promotion manifest)."},
     "out_cert": {"type": "string", "minLength": 1, "description": "Optional output path for the emitted frob.cert/1 weight-patch-audit bundle."}
   },
   "additionalProperties": false,

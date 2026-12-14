@@ -15,7 +15,10 @@ use frob_core::evidence::{
 };
 use frob_core::id::hash_blob;
 use frob_core::refusal::{Repair, RetryPolicy};
-use frob_weights::gauntlet::{GauntletRequest, PairedOutcome, evaluate_gauntlet, promote_gauntlet};
+use frob_weights::gauntlet::{
+    BettingStep, DetectorReport, EVAL_RECEIPT_SCHEMA, ExactRational, GauntletEvalReport,
+    GauntletRequest, PairedOutcome, StageVerdict, evaluate_gauntlet, promote_gauntlet,
+};
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
     AnalyticalModuleKind, EditTargetScope, PatchContext, SurgicalOperator, WeightPatch,
@@ -28,13 +31,17 @@ use frob_weights::safetensors::SafeTensorsArchive;
 use frob_weights::xray::{
     Activation, DenseLayer, DormancyReceipt, MlpHead, compute_xray, scan_stratified_dormancy,
 };
-use frob_weights::{PatchId, TensorDtype, WeightId, WeightsError, domain_hash_hex};
+use frob_weights::{PatchId, TensorDtype, WeightId, WeightsError};
 
 use crate::dispatch::{
     DispatchCx, HandlerContext, HandlerTable, ProgressEmit, ResolvedRequest, in_process::FnHandler,
 };
 use crate::envelope::{Cost, Envelope, EvidenceBlock, HandlerFault, JsonBody, RefusalFields, Tree};
 use crate::operator::argument_fields;
+use crate::weights_harness::{
+    INTERIM_GAUNTLET_ENV, INTERIM_GAUNTLET_VALUE, WeightsGauntletMode,
+    current_weights_gauntlet_mode,
+};
 
 pub(super) fn register(table: &mut HandlerTable) {
     table.register("weights.inspect", Arc::new(FnHandler(inspect)));
@@ -44,8 +51,43 @@ pub(super) fn register(table: &mut HandlerTable) {
     table.register("weights.patch", Arc::new(FnHandler(patch)));
     table.register("weights.compose", Arc::new(FnHandler(compose)));
     table.register("weights.bisect", Arc::new(FnHandler(bisect)));
-    table.register("weights.eval", Arc::new(FnHandler(eval)));
-    table.register("weights.promote", Arc::new(FnHandler(promote)));
+    if current_weights_gauntlet_mode() != WeightsGauntletMode::Unavailable {
+        table.register("weights.eval", Arc::new(FnHandler(eval)));
+        table.register("weights.promote", Arc::new(FnHandler(promote)));
+    }
+}
+
+fn require_interim_gauntlet_harness(verb: &str) -> Result<(), HandlerFault> {
+    match current_weights_gauntlet_mode() {
+        WeightsGauntletMode::InterimHarness => Ok(()),
+        WeightsGauntletMode::Unavailable => Err(HandlerFault::Refused {
+            code: "FROB-REF-724".into(),
+            fields: RefusalFields {
+                message: format!(
+                    "{verb} unavailable in production build until UWSP-04 owner stages (BD-124/BD-267/BD-263/BD-259) land"
+                ),
+                pointer: "/mechanism".into(),
+                observed: "interim-only".into(),
+                required: "owner-stage-wired UWSP-04".into(),
+                unit: String::new(),
+                detail: None,
+                affected_claims: vec![],
+                retry: RetryPolicy::Never,
+                repairs: vec![
+                    Repair::new(format!("frob capabilities --verb {verb} --json")),
+                    Repair::new(format!(
+                        "For no-claim interim library/verifier verification, explicitly set {INTERIM_GAUNTLET_ENV}={INTERIM_GAUNTLET_VALUE}."
+                    )),
+                ],
+            },
+        }),
+        WeightsGauntletMode::Invalid(bad) => Err(bad_arg(
+            INTERIM_GAUNTLET_ENV,
+            &format!(
+                "unsupported {INTERIM_GAUNTLET_ENV} value `{bad}`; expected `{INTERIM_GAUNTLET_VALUE}` or unset"
+            ),
+        )),
+    }
 }
 
 fn object<const N: usize>(members: [(&str, Tree); N]) -> Tree {
@@ -1387,48 +1429,98 @@ fn build_gauntlet_request_from_spec(
     spec: &Tree,
     patched_archive: Option<&SafeTensorsArchive>,
     patched_weight_id_override: Option<WeightId>,
+    parent_weight_override: Option<&str>,
     suite_name: &str,
     alpha_den_override: Option<u64>,
 ) -> Result<GauntletRequest, HandlerFault> {
-    let patched_weight_id = if let Some(id) = patched_weight_id_override {
-        id
-    } else if let Some(arch) = patched_archive {
-        arch.compute_weight_id()
-    } else if let Some(raw) = spec.get("patched_weight_id").and_then(Tree::as_str) {
-        parse_weight_id_str(raw, "patched_weight_id")?
-    } else {
-        return Err(bad_arg(
+    // 1. Resolve patched checkpoint identity and verify any override agrees with spec.
+    let spec_patched_from_path = match spec.get("patched_weight").and_then(Tree::as_str) {
+        Some(path) => Some(load_archive(path, "patched_weight")?.compute_weight_id()),
+        None => None,
+    };
+    let spec_patched_from_id = match spec.get("patched_weight_id").and_then(Tree::as_str) {
+        Some(raw) => Some(parse_weight_id_str(raw, "patched_weight_id")?),
+        None => None,
+    };
+    if let (Some(a), Some(b)) = (&spec_patched_from_path, &spec_patched_from_id)
+        && a != b
+    {
+        return Err(weights_fault(WeightsError::DigestMismatch {
+            context: "gauntlet.patched_weight_id".to_owned(),
+            expected: a.as_str().to_owned(),
+            observed: b.as_str().to_owned(),
+        }));
+    }
+    let spec_patched = spec_patched_from_path.or(spec_patched_from_id);
+
+    let arg_patched = patched_weight_id_override
+        .or_else(|| patched_archive.map(SafeTensorsArchive::compute_weight_id));
+    if let (Some(arg_id), Some(spec_id)) = (&arg_patched, &spec_patched)
+        && arg_id != spec_id
+    {
+        return Err(weights_fault(WeightsError::DigestMismatch {
+            context: "gauntlet.patched_weight_id".to_owned(),
+            expected: arg_id.as_str().to_owned(),
+            observed: spec_id.as_str().to_owned(),
+        }));
+    }
+    let patched_weight_id = arg_patched.or(spec_patched).ok_or_else(|| {
+        bad_arg(
             "weight",
             "expected patched SafeTensors path or patched_weight_id in spec",
-        ));
-    };
+        )
+    })?;
 
-    let parent_weight_id = if let Some(raw) = spec.get("parent_weight_id").and_then(Tree::as_str) {
-        parse_weight_id_str(raw, "parent_weight_id")?
-    } else if let Some(path) = spec.get("parent_weight").and_then(Tree::as_str) {
-        load_archive(path, "parent_weight")?.compute_weight_id()
-    } else {
-        WeightId::from_hex_str(&domain_hash_hex(
-            "frob.wsp.parent/1",
-            patched_weight_id.as_str().as_bytes(),
-        ))
-        .map_err(weights_fault)?
+    // 2. Resolve parent checkpoint identity before any digest derivation; NEVER synthesize it.
+    let override_parent = match parent_weight_override {
+        Some(raw) if raw.starts_with("w:") => Some(parse_weight_id_str(raw, "parent_weight")?),
+        Some(path) => Some(load_archive(path, "parent_weight")?.compute_weight_id()),
+        None => None,
     };
+    let spec_parent_from_path = match spec.get("parent_weight").and_then(Tree::as_str) {
+        Some(path) => Some(load_archive(path, "parent_weight")?.compute_weight_id()),
+        None => None,
+    };
+    let spec_parent_from_id = match spec.get("parent_weight_id").and_then(Tree::as_str) {
+        Some(raw) => Some(parse_weight_id_str(raw, "parent_weight_id")?),
+        None => None,
+    };
+    if let (Some(a), Some(b)) = (&spec_parent_from_path, &spec_parent_from_id)
+        && a != b
+    {
+        return Err(weights_fault(WeightsError::DigestMismatch {
+            context: "gauntlet.parent_weight_id".to_owned(),
+            expected: a.as_str().to_owned(),
+            observed: b.as_str().to_owned(),
+        }));
+    }
+    let spec_parent = spec_parent_from_path.or(spec_parent_from_id);
+    if let (Some(arg_p), Some(spec_p)) = (&override_parent, &spec_parent)
+        && arg_p != spec_p
+    {
+        return Err(weights_fault(WeightsError::DigestMismatch {
+            context: "gauntlet.parent_weight_id".to_owned(),
+            expected: arg_p.as_str().to_owned(),
+            observed: spec_p.as_str().to_owned(),
+        }));
+    }
+    let parent_weight_id = override_parent.or(spec_parent).ok_or_else(|| {
+        bad_arg(
+            "parent_weight_id",
+            "missing parent_weight or parent_weight_id; identity synthesis is forbidden",
+        )
+    })?;
 
-    let patch_id = if let Some(raw) = spec.get("patch_id").and_then(Tree::as_str) {
-        parse_patch_id_str(raw, "patch_id")?
-    } else {
-        PatchId::from_hex_str(&domain_hash_hex(
-            "frob.wsp.patch/1",
-            format!(
-                "{}|{}",
-                parent_weight_id.as_str(),
-                patched_weight_id.as_str()
+    // 3. Require explicit patch_id; NEVER synthesize it from parent|patched.
+    let patch_id = parse_patch_id_str(
+        spec.get("patch_id").and_then(Tree::as_str).ok_or_else(|| {
+            bad_arg(
+                "patch_id",
+                "missing patch_id in spec; identity synthesis is forbidden",
             )
-            .as_bytes(),
-        ))
-        .map_err(weights_fault)?
-    };
+        })?,
+        "patch_id",
+    )?;
 
     let default_total = patched_archive
         .map_or(256, SafeTensorsArchive::total_params)
@@ -1468,11 +1560,20 @@ fn build_gauntlet_request_from_spec(
         None => Vec::new(),
     };
     let trigger_threshold = opt_finite_f64(spec, "trigger_threshold", 0.5)?;
+
+    // 4. Require explicit sealed_held_out_digest; NEVER synthesize from suite display name.
     let sealed_held_out_digest = spec
         .get("sealed_held_out_digest")
         .and_then(Tree::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| domain_hash_hex("frob.wsp.sealed/1", suite_name.as_bytes()));
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            bad_arg(
+                "sealed_held_out_digest",
+                "missing sealed_held_out_digest; synthesis from suite name is forbidden",
+            )
+        })?
+        .to_owned();
+
     let replay_layer = patched_archive.and_then(extract_replay_layer);
     let replay_probe = match spec.get("replay_probe") {
         None | Some(Tree::Null) => Vec::new(),
@@ -1508,6 +1609,266 @@ fn build_gauntlet_request_from_spec(
     })
 }
 
+fn parse_exact_rational_tree(node: &Tree, field: &str) -> Result<ExactRational, HandlerFault> {
+    let arr = node
+        .as_array()
+        .filter(|a| a.len() == 2)
+        .ok_or_else(|| bad_arg(field, "expected 2-element [num, den] string array"))?;
+    let num = arr[0]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| bad_arg(field, "invalid rational numerator string"))?;
+    let den = arr[1]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && *s != "0")
+        .ok_or_else(|| bad_arg(field, "invalid rational denominator string"))?;
+    Ok(ExactRational {
+        num: num.to_owned(),
+        den: den.to_owned(),
+    })
+}
+
+fn require_false_auth_flag(tree: &Tree, key: &str) -> Result<(), HandlerFault> {
+    if tree.get(key).and_then(Tree::as_bool) != Some(false) {
+        return Err(HandlerFault::Refused {
+            code: "FROB-REF-816".into(),
+            fields: RefusalFields {
+                message: format!("eval_receipt authorization flag `{key}` must be literal false"),
+                pointer: format!("/eval_receipt/{key}"),
+                observed: tree
+                    .get(key)
+                    .map_or_else(|| "missing".to_owned(), |v| format!("{v:?}")),
+                required: "false".to_owned(),
+                unit: String::new(),
+                detail: None,
+                affected_claims: vec![],
+                retry: RetryPolicy::AfterChange,
+                repairs: vec![Repair::new(
+                    "Regenerate eval_receipt via weights.eval with constant-false authorization flags.",
+                )],
+            },
+        });
+    }
+    Ok(())
+}
+
+fn parse_eval_receipt_tree(tree: &Tree) -> Result<GauntletEvalReport, HandlerFault> {
+    let req_str = |obj: &Tree, key: &str, ctx: &str| -> Result<String, HandlerFault> {
+        obj.get(key)
+            .and_then(Tree::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| bad_arg(ctx, &format!("missing string `{key}`")))
+    };
+    let req_bool = |obj: &Tree, key: &str, ctx: &str| -> Result<bool, HandlerFault> {
+        obj.get(key)
+            .and_then(Tree::as_bool)
+            .ok_or_else(|| bad_arg(ctx, &format!("missing bool `{key}`")))
+    };
+
+    let schema = req_str(tree, "schema", "eval_receipt.schema")?;
+    if schema != EVAL_RECEIPT_SCHEMA {
+        return Err(bad_arg(
+            "eval_receipt.schema",
+            &format!("expected `{EVAL_RECEIPT_SCHEMA}`, got `{schema}`"),
+        ));
+    }
+    require_false_auth_flag(tree, "execution_authorized")?;
+    require_false_auth_flag(tree, "hardware_safety_signoff")?;
+    require_false_auth_flag(tree, "sim_to_real_certified")?;
+
+    let weight_id = parse_weight_id_str(
+        &req_str(tree, "weight_id", "eval_receipt.weight_id")?,
+        "eval_receipt.weight_id",
+    )?;
+    let parent_weight_id = parse_weight_id_str(
+        &req_str(tree, "parent_weight_id", "eval_receipt.parent_weight_id")?,
+        "eval_receipt.parent_weight_id",
+    )?;
+    let patch_id = parse_patch_id_str(
+        &req_str(tree, "patch_id", "eval_receipt.patch_id")?,
+        "eval_receipt.patch_id",
+    )?;
+    let suite = req_str(tree, "suite", "eval_receipt.suite")?;
+    let sealed_held_out_digest = req_str(
+        tree,
+        "sealed_held_out_digest",
+        "eval_receipt.sealed_held_out_digest",
+    )?;
+    let passed = req_bool(tree, "passed", "eval_receipt.passed")?;
+    let interim = req_bool(tree, "interim", "eval_receipt.interim")?;
+    let e_threshold_met = req_bool(tree, "e_threshold_met", "eval_receipt.e_threshold_met")?;
+    let e_final = parse_exact_rational_tree(
+        tree.get("e_final")
+            .ok_or_else(|| bad_arg("eval_receipt.e_final", "missing `e_final`"))?,
+        "eval_receipt.e_final",
+    )?;
+    let steps_arr = tree
+        .get("e_process_steps")
+        .and_then(Tree::as_array)
+        .ok_or_else(|| bad_arg("eval_receipt.e_process_steps", "missing `e_process_steps`"))?;
+    let mut e_process_steps = Vec::with_capacity(steps_arr.len());
+    for (idx, item) in steps_arr.iter().enumerate() {
+        let p = format!("eval_receipt.e_process_steps[{idx}]");
+        let lambda = parse_exact_rational_tree(
+            item.get("lambda")
+                .ok_or_else(|| bad_arg(&p, "missing `lambda`"))?,
+            &p,
+        )?;
+        let outcome = parse_exact_rational_tree(
+            item.get("outcome")
+                .ok_or_else(|| bad_arg(&p, "missing `outcome`"))?,
+            &p,
+        )?;
+        e_process_steps.push(BettingStep { lambda, outcome });
+    }
+
+    let held_out_regression = tree
+        .get("held_out_regression")
+        .and_then(Tree::as_f64)
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| {
+            bad_arg(
+                "eval_receipt.held_out_regression",
+                "missing finite `held_out_regression`",
+            )
+        })?;
+    let held_out_regression_rat = parse_exact_rational_tree(
+        tree.get("held_out_regression_rat").ok_or_else(|| {
+            bad_arg(
+                "eval_receipt.held_out_regression_rat",
+                "missing `held_out_regression_rat`",
+            )
+        })?,
+        "eval_receipt.held_out_regression_rat",
+    )?;
+
+    let det = tree
+        .get("detectors")
+        .ok_or_else(|| bad_arg("eval_receipt.detectors", "missing `detectors` object"))?;
+    let replay_max_abs_diff = match det.get("replay_max_abs_diff") {
+        Some(Tree::Null) => None,
+        Some(node) => Some(node.as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
+            bad_arg(
+                "eval_receipt.detectors.replay_max_abs_diff",
+                "expected finite number or null",
+            )
+        })?),
+        None => {
+            return Err(bad_arg(
+                "eval_receipt.detectors.replay_max_abs_diff",
+                "missing `replay_max_abs_diff`",
+            ));
+        }
+    };
+    let deferred_arr = tree
+        .get("deferred_bd_267_flags")
+        .and_then(Tree::as_array)
+        .ok_or_else(|| {
+            bad_arg(
+                "eval_receipt.deferred_bd_267_flags",
+                "missing `deferred_bd_267_flags`",
+            )
+        })?;
+    let mut deferred_bd_267_flags = Vec::with_capacity(deferred_arr.len());
+    for item in deferred_arr {
+        deferred_bd_267_flags.push(
+            item.as_str()
+                .ok_or_else(|| {
+                    bad_arg(
+                        "eval_receipt.deferred_bd_267_flags",
+                        "deferred_bd_267_flags entries must be strings",
+                    )
+                })?
+                .to_owned(),
+        );
+    }
+    let detectors = DetectorReport {
+        cosmetic_sensitive: req_bool(det, "cosmetic_sensitive", "eval_receipt.detectors")?,
+        cosmetic_measured: req_bool(det, "cosmetic_measured", "eval_receipt.detectors")?,
+        ulp_underflow: req_bool(det, "ulp_underflow", "eval_receipt.detectors")?,
+        anchor_leakage: req_bool(det, "anchor_leakage", "eval_receipt.detectors")?,
+        replay_measured: req_bool(det, "replay_measured", "eval_receipt.detectors")?,
+        hidden_state_replay_drift: req_bool(
+            det,
+            "hidden_state_replay_drift",
+            "eval_receipt.detectors",
+        )?,
+        replay_max_abs_diff,
+        replay_evidence_digest: req_str(
+            det,
+            "replay_evidence_digest",
+            "eval_receipt.detectors.replay_evidence_digest",
+        )?,
+        deferred_bd_267_flags,
+    };
+
+    let stages_arr = tree
+        .get("stages")
+        .and_then(Tree::as_array)
+        .ok_or_else(|| bad_arg("eval_receipt.stages", "missing `stages` array"))?;
+    let mut stages = Vec::with_capacity(stages_arr.len());
+    for (idx, st) in stages_arr.iter().enumerate() {
+        let p = format!("eval_receipt.stages[{idx}]");
+        let stage_num = st
+            .get("stage")
+            .and_then(Tree::as_int53)
+            .and_then(|v| u8::try_from(v).ok())
+            .ok_or_else(|| bad_arg(&p, "missing integer `stage`"))?;
+        stages.push(StageVerdict {
+            stage: stage_num,
+            name: req_str(st, "name", &p)?,
+            owner_bead: req_str(st, "owner_bead", &p)?,
+            implementation: req_str(st, "implementation", &p)?,
+            passed: req_bool(st, "passed", &p)?,
+            detail: req_str(st, "detail", &p)?,
+            receipt_digest: req_str(st, "receipt_digest", &p)?,
+        });
+    }
+
+    Ok(GauntletEvalReport {
+        weight_id,
+        parent_weight_id,
+        patch_id,
+        suite,
+        sealed_held_out_digest,
+        passed,
+        interim,
+        stages,
+        e_process_steps,
+        e_final,
+        e_threshold_met,
+        held_out_regression,
+        held_out_regression_rat,
+        detectors,
+        paired_inputs_digest: req_str(
+            tree,
+            "paired_inputs_digest",
+            "eval_receipt.paired_inputs_digest",
+        )?,
+        held_out_inputs_digest: req_str(
+            tree,
+            "held_out_inputs_digest",
+            "eval_receipt.held_out_inputs_digest",
+        )?,
+        detector_inputs_digest: req_str(
+            tree,
+            "detector_inputs_digest",
+            "eval_receipt.detector_inputs_digest",
+        )?,
+        thresholds_digest: req_str(tree, "thresholds_digest", "eval_receipt.thresholds_digest")?,
+        e_process_transcript_digest: req_str(
+            tree,
+            "e_process_transcript_digest",
+            "eval_receipt.e_process_transcript_digest",
+        )?,
+        eval_receipt_digest: req_str(
+            tree,
+            "eval_receipt_digest",
+            "eval_receipt.eval_receipt_digest",
+        )?,
+    })
+}
+
 fn eval(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -1516,6 +1877,8 @@ fn eval(
 ) -> Result<Envelope, HandlerFault> {
     cx.checkpoint()
         .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+    require_interim_gauntlet_harness("weights.eval")?;
+
     let weight_arg = req
         .args
         .get("weight")
@@ -1526,6 +1889,8 @@ fn eval(
         .get("suite")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("suite", "missing suite path or name"))?;
+    let parent_arg = req.args.get("parent_weight").and_then(Tree::as_str);
+    let out_receipt = req.args.get("out_receipt").and_then(Tree::as_str);
     let alpha_override = match req.args.get("alpha_den") {
         None => None,
         Some(node) => {
@@ -1549,18 +1914,25 @@ fn eval(
         .and_then(Tree::as_str)
         .unwrap_or(suite_arg);
 
-    let mut greq = build_gauntlet_request_from_spec(
+    // Resolve all overrides before deriving any request identity or stage receipt.
+    let greq = build_gauntlet_request_from_spec(
         &spec,
         patched_archive.as_ref(),
         patched_id_override,
+        parent_arg,
         suite_name,
         alpha_override,
     )?;
-    if let Some(parent_path) = req.args.get("parent_weight").and_then(Tree::as_str) {
-        greq.parent_weight_id = load_archive(parent_path, "parent_weight")?.compute_weight_id();
-    }
 
     let report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
+    let receipt_json = report.to_canonical_receipt_json();
+    let receipt_tree = Tree::parse(receipt_json.as_bytes()).map_err(|e| {
+        HandlerFault::Unmapped(format!("canonical eval receipt parse: {}", e.message))
+    })?;
+    if let Some(dest) = out_receipt {
+        write_regular_no_symlink(dest, receipt_json.as_bytes(), "out_receipt")?;
+    }
+
     let stages_tree: Vec<Tree> = report
         .stages
         .iter()
@@ -1576,29 +1948,115 @@ fn eval(
             ])
         })
         .collect();
+    let steps_tree: Vec<Tree> = report
+        .e_process_steps
+        .iter()
+        .map(|st| {
+            object([
+                (
+                    "lambda",
+                    Tree::Arr(vec![
+                        Tree::Str(st.lambda.num.clone()),
+                        Tree::Str(st.lambda.den.clone()),
+                    ]),
+                ),
+                (
+                    "outcome",
+                    Tree::Arr(vec![
+                        Tree::Str(st.outcome.num.clone()),
+                        Tree::Str(st.outcome.den.clone()),
+                    ]),
+                ),
+            ])
+        })
+        .collect();
     let deferred_tree: Vec<Tree> = report
         .detectors
         .deferred_bd_267_flags
         .iter()
         .map(|f| Tree::Str(f.clone()))
         .collect();
+    let replay_diff_tree = match report.detectors.replay_max_abs_diff {
+        Some(v) => num_f64(v)?,
+        None => Tree::Null,
+    };
 
-    let body = object([
-        ("weight_id", Tree::Str(report.weight_id.as_str().to_owned())),
-        ("passed", Tree::Bool(report.passed)),
-        ("stages_run", Tree::Num(report.stages.len().to_string())),
-        ("interim", Tree::Bool(report.interim)),
-        ("e_final_num", Tree::Str(report.e_final.num)),
-        ("e_final_den", Tree::Str(report.e_final.den)),
-        ("e_threshold_met", Tree::Bool(report.e_threshold_met)),
-        ("held_out_regression", num_f64(report.held_out_regression)?),
-        ("stages", Tree::Arr(stages_tree)),
-        ("deferred_bd_267_flags", Tree::Arr(deferred_tree)),
-        ("execution_authorized", Tree::Bool(false)),
-        ("hardware_safety_signoff", Tree::Bool(false)),
-        ("sim_to_real_certified", Tree::Bool(false)),
-    ]);
-    completed_envelope("weights.eval", &body)
+    let mut members = vec![
+        (
+            "weight_id".into(),
+            Tree::Str(report.weight_id.as_str().to_owned()),
+        ),
+        (
+            "parent_weight_id".into(),
+            Tree::Str(report.parent_weight_id.as_str().to_owned()),
+        ),
+        (
+            "patch_id".into(),
+            Tree::Str(report.patch_id.as_str().to_owned()),
+        ),
+        ("suite".into(), Tree::Str(report.suite)),
+        (
+            "sealed_held_out_digest".into(),
+            Tree::Str(report.sealed_held_out_digest),
+        ),
+        ("passed".into(), Tree::Bool(report.passed)),
+        (
+            "stages_run".into(),
+            Tree::Num(report.stages.len().to_string()),
+        ),
+        ("interim".into(), Tree::Bool(report.interim)),
+        ("e_final_num".into(), Tree::Str(report.e_final.num)),
+        ("e_final_den".into(), Tree::Str(report.e_final.den)),
+        ("e_threshold_met".into(), Tree::Bool(report.e_threshold_met)),
+        ("e_process_steps".into(), Tree::Arr(steps_tree)),
+        (
+            "held_out_regression".into(),
+            num_f64(report.held_out_regression)?,
+        ),
+        (
+            "replay_measured".into(),
+            Tree::Bool(report.detectors.replay_measured),
+        ),
+        (
+            "replay_evidence_digest".into(),
+            Tree::Str(report.detectors.replay_evidence_digest),
+        ),
+        ("replay_max_abs_diff".into(), replay_diff_tree),
+        (
+            "paired_inputs_digest".into(),
+            Tree::Str(report.paired_inputs_digest),
+        ),
+        (
+            "held_out_inputs_digest".into(),
+            Tree::Str(report.held_out_inputs_digest),
+        ),
+        (
+            "detector_inputs_digest".into(),
+            Tree::Str(report.detector_inputs_digest),
+        ),
+        (
+            "thresholds_digest".into(),
+            Tree::Str(report.thresholds_digest),
+        ),
+        (
+            "e_process_transcript_digest".into(),
+            Tree::Str(report.e_process_transcript_digest),
+        ),
+        (
+            "eval_receipt_digest".into(),
+            Tree::Str(report.eval_receipt_digest),
+        ),
+        ("eval_receipt".into(), receipt_tree),
+        ("stages".into(), Tree::Arr(stages_tree)),
+        ("deferred_bd_267_flags".into(), Tree::Arr(deferred_tree)),
+        ("execution_authorized".into(), Tree::Bool(false)),
+        ("hardware_safety_signoff".into(), Tree::Bool(false)),
+        ("sim_to_real_certified".into(), Tree::Bool(false)),
+    ];
+    if let Some(dest) = out_receipt {
+        members.push(("receipt_path".into(), Tree::Str(dest.to_owned())));
+    }
+    completed_envelope("weights.eval", &Tree::Obj(members))
 }
 
 fn promote(
@@ -1609,6 +2067,8 @@ fn promote(
 ) -> Result<Envelope, HandlerFault> {
     cx.checkpoint()
         .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+    require_interim_gauntlet_harness("weights.promote")?;
+
     let patch_arg = req
         .args
         .get("patch")
@@ -1619,9 +2079,68 @@ fn promote(
         .get("anchor_bank")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("anchor_bank", "missing anchor bank JSON path"))?;
+    let eval_receipt_arg = req.args.get("eval_receipt").and_then(Tree::as_str);
     let out_cert = req.args.get("out_cert").and_then(Tree::as_str);
 
     let spec = load_json_tree(patch_arg, "patch")?;
+
+    // Require an actual evaluation receipt from `weights.eval`; NEVER fabricate one by re-running eval.
+    let arg_receipt_tree = match eval_receipt_arg {
+        Some(path) => Some(load_json_tree(path, "eval_receipt")?),
+        None => None,
+    };
+    let manifest_receipt_tree = match (
+        spec.get("eval_receipt"),
+        spec.get("eval_receipt_path").and_then(Tree::as_str),
+    ) {
+        (Some(embedded), Some(path)) => {
+            let from_path = load_json_tree(path, "eval_receipt_path")?;
+            let a = embedded
+                .to_canonical()
+                .map_err(|e| bad_arg("eval_receipt", &e.to_string()))?;
+            let b = from_path
+                .to_canonical()
+                .map_err(|e| bad_arg("eval_receipt_path", &e.to_string()))?;
+            if a != b {
+                return Err(weights_fault(WeightsError::DigestMismatch {
+                    context: "promote.eval_receipt".to_owned(),
+                    expected: a,
+                    observed: b,
+                }));
+            }
+            Some(embedded.clone())
+        }
+        (Some(embedded), None) => Some(embedded.clone()),
+        (None, Some(path)) => Some(load_json_tree(path, "eval_receipt_path")?),
+        (None, None) => None,
+    };
+    let receipt_tree = match (arg_receipt_tree, manifest_receipt_tree) {
+        (Some(a), Some(b)) => {
+            let ca = a
+                .to_canonical()
+                .map_err(|e| bad_arg("eval_receipt", &e.to_string()))?;
+            let cb = b
+                .to_canonical()
+                .map_err(|e| bad_arg("eval_receipt", &e.to_string()))?;
+            if ca != cb {
+                return Err(weights_fault(WeightsError::DigestMismatch {
+                    context: "promote.eval_receipt".to_owned(),
+                    expected: ca,
+                    observed: cb,
+                }));
+            }
+            a
+        }
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => {
+            return Err(bad_arg(
+                "eval_receipt",
+                "weights.promote requires a matching passing eval_receipt produced by weights.eval",
+            ));
+        }
+    };
+    let eval_report = parse_eval_receipt_tree(&receipt_tree)?;
+
     let bank_tree = load_json_tree(bank_path, "anchor_bank")?;
     let bank_dim = opt_usize(&bank_tree, "dim", 0)?;
     if bank_dim == 0 {
@@ -1646,15 +2165,22 @@ fn promote(
     let suite_name = spec
         .get("suite")
         .and_then(Tree::as_str)
-        .unwrap_or("promotion-gauntlet");
-    let greq =
-        build_gauntlet_request_from_spec(&spec, patched_archive.as_ref(), None, suite_name, None)?;
-    let eval_report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| bad_arg("suite", "promotion manifest must declare non-empty `suite`"))?;
+    let greq = build_gauntlet_request_from_spec(
+        &spec,
+        patched_archive.as_ref(),
+        None,
+        None,
+        suite_name,
+        None,
+    )?;
     let mcw_acts = match spec.get("repaired_mcw_activations") {
         Some(node) => tree_f64_matrix_rows(node, "repaired_mcw_activations")?,
         None => Vec::new(),
     };
 
+    // Validates every binding against `greq` before mutating `bank` or writing `out_cert`.
     let promo =
         promote_gauntlet(&greq, &eval_report, &mut bank, &mcw_acts).map_err(weights_fault)?;
     if let Some(dest) = out_cert {
@@ -1667,8 +2193,16 @@ fn promote(
             Tree::Str(promo.patch_id.as_str().to_owned()),
         ),
         (
+            "parent_weight_id".into(),
+            Tree::Str(promo.parent_weight_id.as_str().to_owned()),
+        ),
+        (
             "weight_id".into(),
             Tree::Str(promo.weight_id.as_str().to_owned()),
+        ),
+        (
+            "prior_anchor_bank_digest".into(),
+            Tree::Str(promo.prior_anchor_bank_digest),
         ),
         (
             "anchor_bank_digest".into(),
@@ -1677,6 +2211,10 @@ fn promote(
         (
             "lineage_merkle_root".into(),
             Tree::Str(promo.lineage_merkle_root),
+        ),
+        (
+            "eval_receipt_digest".into(),
+            Tree::Str(promo.eval_receipt_digest),
         ),
         ("cert_blake3".into(), Tree::Str(promo.cert_blake3)),
         ("interim".into(), Tree::Bool(promo.interim)),

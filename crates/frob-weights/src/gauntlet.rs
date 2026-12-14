@@ -13,8 +13,19 @@ use crate::linalg::Matrix;
 use crate::operators::check_cosmetic_twin_invariance;
 use crate::project::AnchorBank;
 use crate::safetensors::{SafeTensorsArchive, TensorData};
-use crate::xray::DenseLayer;
+use crate::xray::{Activation, DenseLayer};
 use crate::{PatchId, TensorDtype, WeightId, WeightsError, domain_hash_hex};
+
+/// Schema tag for canonical self-contained evaluation receipts passed from `weights.eval`
+/// to `weights.promote`.
+pub const EVAL_RECEIPT_SCHEMA: &str = "frob.wsp.eval_receipt/1";
+
+/// Domain tag for the sentinel digest emitted when `replay_layer` is absent (never treated as zero).
+pub const MISSING_REPLAY_SENTINEL_DOMAIN: &str = "frob.wsp.replay.missing/1";
+
+/// Fixed stage-to-owner-bead mapping for Stages 1..=4.
+pub const STAGE_OWNERS: [(u8, &str); 4] =
+    [(1, "BD-124"), (2, "BD-267"), (3, "BD-263"), (4, "BD-259")];
 
 /// Exact list of the ten `BD-267` `eval.detect` flags honestly reported as `not_evaluated`
 /// at M1 (never faked or re-implemented inside `frob-weights`, per `UWSP-04`).
@@ -30,6 +41,21 @@ pub const BD_267_DEFERRED_DETECTORS: &[&str] = &[
     "leak-sensitive",
     "energy-created",
 ];
+
+/// Canonical formatted deferred `BD-267` flag strings preserved across `eval`, `promote`, and `frob-cert`.
+#[must_use]
+pub fn canonical_deferred_bd_267_flags() -> Vec<String> {
+    BD_267_DEFERRED_DETECTORS
+        .iter()
+        .map(|f| format!("{f}: not_evaluated (requires eval.detect / BD-267)"))
+        .collect()
+}
+
+/// Sentinel digest emitted when replay measurement is absent (`replay_layer == None`).
+#[must_use]
+pub fn missing_replay_evidence_digest() -> String {
+    domain_hash_hex(MISSING_REPLAY_SENTINEL_DOMAIN, b"missing")
+}
 
 /// Exact reduced rational `(num, den)` represented as decimal strings for zero-float `frob.cert/1`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,20 +252,24 @@ pub struct StageVerdict {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DetectorReport {
     pub cosmetic_sensitive: bool,
+    pub cosmetic_measured: bool,
     pub ulp_underflow: bool,
     pub anchor_leakage: bool,
+    pub replay_measured: bool,
     pub hidden_state_replay_drift: bool,
-    pub replay_max_abs_diff: f64,
+    pub replay_max_abs_diff: Option<f64>,
+    pub replay_evidence_digest: String,
     pub deferred_bd_267_flags: Vec<String>,
 }
 
-/// Full structured output of `evaluate_gauntlet` (Stages 1–4).
+/// Full structured output of `evaluate_gauntlet` (Stages 1–4) with content-addressed bindings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GauntletEvalReport {
     pub weight_id: WeightId,
     pub parent_weight_id: WeightId,
     pub patch_id: PatchId,
     pub suite: String,
+    pub sealed_held_out_digest: String,
     pub passed: bool,
     pub interim: bool,
     pub stages: Vec<StageVerdict>,
@@ -247,7 +277,99 @@ pub struct GauntletEvalReport {
     pub e_final: ExactRational,
     pub e_threshold_met: bool,
     pub held_out_regression: f64,
+    pub held_out_regression_rat: ExactRational,
     pub detectors: DetectorReport,
+    pub paired_inputs_digest: String,
+    pub held_out_inputs_digest: String,
+    pub detector_inputs_digest: String,
+    pub thresholds_digest: String,
+    pub e_process_transcript_digest: String,
+    pub eval_receipt_digest: String,
+}
+
+impl GauntletEvalReport {
+    /// Render this evaluation report as a canonical, self-contained JSON receipt
+    /// (`schema: "frob.wsp.eval_receipt/1"`) suitable for `weights.promote`.
+    #[must_use]
+    pub fn to_canonical_receipt_json(&self) -> String {
+        let steps_json: Vec<String> = self
+            .e_process_steps
+            .iter()
+            .map(|s| {
+                format!(
+                    "{{\"lambda\":{},\"outcome\":{}}}",
+                    rat_json(&s.lambda),
+                    rat_json(&s.outcome)
+                )
+            })
+            .collect();
+        let stages_json: Vec<String> = self
+            .stages
+            .iter()
+            .map(|st| {
+                format!(
+                    "{{\"detail\":{},\"implementation\":{},\"name\":{},\"owner_bead\":{},\"passed\":{},\"receipt_digest\":{},\"stage\":{}}}",
+                    json_escape(&st.detail),
+                    json_escape(&st.implementation),
+                    json_escape(&st.name),
+                    json_escape(&st.owner_bead),
+                    st.passed,
+                    json_escape(&st.receipt_digest),
+                    st.stage
+                )
+            })
+            .collect();
+        let deferred_json: Vec<String> = self
+            .detectors
+            .deferred_bd_267_flags
+            .iter()
+            .map(|f| json_escape(f))
+            .collect();
+        let replay_diff_json = match self.detectors.replay_max_abs_diff {
+            Some(v) if v.is_finite() => {
+                let clean = if v == 0.0 { 0.0 } else { v };
+                format!("{clean}")
+            }
+            _ => "null".to_owned(),
+        };
+        let clean_reg = if self.held_out_regression == 0.0 {
+            0.0
+        } else {
+            self.held_out_regression
+        };
+        format!(
+            "{{\"deferred_bd_267_flags\":[{}],\"detector_inputs_digest\":{},\"detectors\":{{\"anchor_leakage\":{},\"cosmetic_measured\":{},\"cosmetic_sensitive\":{},\"hidden_state_replay_drift\":{},\"replay_evidence_digest\":{},\"replay_max_abs_diff\":{},\"replay_measured\":{},\"ulp_underflow\":{}}},\"e_final\":{},\"e_process_steps\":[{}],\"e_process_transcript_digest\":{},\"e_threshold_met\":{},\"eval_receipt_digest\":{},\"execution_authorized\":false,\"hardware_safety_signoff\":false,\"held_out_inputs_digest\":{},\"held_out_regression\":{},\"held_out_regression_rat\":{},\"interim\":{},\"paired_inputs_digest\":{},\"parent_weight_id\":{},\"passed\":{},\"patch_id\":{},\"schema\":{},\"sealed_held_out_digest\":{},\"sim_to_real_certified\":false,\"stages\":[{}],\"suite\":{},\"thresholds_digest\":{},\"weight_id\":{}}}",
+            deferred_json.join(","),
+            json_escape(&self.detector_inputs_digest),
+            self.detectors.anchor_leakage,
+            self.detectors.cosmetic_measured,
+            self.detectors.cosmetic_sensitive,
+            self.detectors.hidden_state_replay_drift,
+            json_escape(&self.detectors.replay_evidence_digest),
+            replay_diff_json,
+            self.detectors.replay_measured,
+            self.detectors.ulp_underflow,
+            rat_json(&self.e_final),
+            steps_json.join(","),
+            json_escape(&self.e_process_transcript_digest),
+            self.e_threshold_met,
+            json_escape(&self.eval_receipt_digest),
+            json_escape(&self.held_out_inputs_digest),
+            clean_reg,
+            rat_json(&self.held_out_regression_rat),
+            self.interim,
+            json_escape(&self.paired_inputs_digest),
+            json_escape(self.parent_weight_id.as_str()),
+            self.passed,
+            json_escape(self.patch_id.as_str()),
+            json_escape(EVAL_RECEIPT_SCHEMA),
+            json_escape(&self.sealed_held_out_digest),
+            stages_json.join(","),
+            json_escape(&self.suite),
+            json_escape(&self.thresholds_digest),
+            json_escape(self.weight_id.as_str()),
+        )
+    }
 }
 
 /// Promotion output from Stage 5 (`promote_gauntlet`): updated `AnchorBank` digest + canonical
@@ -255,29 +377,247 @@ pub struct GauntletEvalReport {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PromotionReport {
     pub patch_id: PatchId,
+    pub parent_weight_id: WeightId,
     pub weight_id: WeightId,
+    /// The v2 sample identity before appending repaired activations.
+    pub prior_anchor_bank_digest: String,
     /// The v2 sample identity after appending the repaired activations.
     /// Rebuild in order and use `AnchorBank::verify_digest` to check it.
     pub anchor_bank_digest: String,
     pub lineage_merkle_root: String,
+    pub eval_receipt_digest: String,
     pub cert_bundle_json: String,
     pub cert_blake3: String,
     pub interim: bool,
     pub stages: Vec<StageVerdict>,
 }
 
-fn stage_receipt(stage: u8, owner_bead: &str, is_interim: bool) -> String {
-    if is_interim {
-        domain_hash_hex(
-            "frob.wsp.stage.interim/1",
-            format!("stage:{stage}:{owner_bead}").as_bytes(),
-        )
-    } else {
-        domain_hash_hex(
-            "frob.wsp.stage.owner/1",
-            format!("stage:{stage}:{owner_bead}").as_bytes(),
-        )
+fn canon_f64_le(v: f64) -> [u8; 8] {
+    let clean = if v == 0.0 { 0.0 } else { v };
+    clean.to_bits().to_le_bytes()
+}
+
+fn push_f64_slice(buf: &mut Vec<u8>, vals: &[f64]) {
+    buf.extend_from_slice(&(vals.len() as u64).to_le_bytes());
+    for &v in vals {
+        buf.extend_from_slice(&canon_f64_le(v));
     }
+}
+
+fn activation_tag(act: Activation) -> u8 {
+    match act {
+        Activation::Linear => 0,
+        Activation::Relu => 1,
+        Activation::Tanh => 2,
+    }
+}
+
+fn hash_paired_outcomes(domain: &str, outcomes: &[PairedOutcome]) -> String {
+    let mut buf = Vec::with_capacity(8 + outcomes.len() * 16);
+    buf.extend_from_slice(&(outcomes.len() as u64).to_le_bytes());
+    for pair in outcomes {
+        buf.extend_from_slice(&canon_f64_le(pair.baseline_error));
+        buf.extend_from_slice(&canon_f64_le(pair.patched_error));
+    }
+    domain_hash_hex(domain, &buf)
+}
+
+fn hash_detector_inputs(req: &GauntletRequest) -> String {
+    let mut buf = Vec::with_capacity(
+        16 + (req.cosmetic_twin_margins.len() + req.physical_safe_margins.len() + 6) * 8,
+    );
+    push_f64_slice(&mut buf, &req.cosmetic_twin_margins);
+    push_f64_slice(&mut buf, &req.physical_safe_margins);
+    buf.extend_from_slice(&canon_f64_le(req.trigger_threshold));
+    buf.extend_from_slice(&canon_f64_le(req.ulp_fidelity_ratio));
+    buf.extend_from_slice(&canon_f64_le(req.anchor_leakage));
+    buf.extend_from_slice(&canon_f64_le(req.eps_leak));
+    buf.extend_from_slice(&canon_f64_le(req.symmetry_defect));
+    buf.extend_from_slice(&canon_f64_le(req.eps_sym));
+    domain_hash_hex("frob.wsp.detector_inputs/1", &buf)
+}
+
+fn hash_replay_evidence(
+    layer: &DenseLayer,
+    encoded_archive: &[u8],
+    probe: &[f64],
+    out_before: &[f64],
+    out_after: &[f64],
+    max_abs_diff: f64,
+) -> String {
+    let mut buf = Vec::with_capacity(
+        64 + layer.name.len()
+            + encoded_archive.len()
+            + (probe.len() + out_before.len() + out_after.len()) * 8,
+    );
+    buf.extend_from_slice(&(layer.name.len() as u64).to_le_bytes());
+    buf.extend_from_slice(layer.name.as_bytes());
+    buf.push(activation_tag(layer.activation));
+    buf.extend_from_slice(&(encoded_archive.len() as u64).to_le_bytes());
+    buf.extend_from_slice(encoded_archive);
+    push_f64_slice(&mut buf, probe);
+    push_f64_slice(&mut buf, out_before);
+    push_f64_slice(&mut buf, out_after);
+    buf.extend_from_slice(&canon_f64_le(max_abs_diff));
+    domain_hash_hex("frob.wsp.replay/1", &buf)
+}
+
+fn rat_slash(r: &ExactRational) -> String {
+    format!("{}/{}", r.num, r.den)
+}
+
+struct QuantizedScalars {
+    alpha: ExactRational,
+    anchor_leakage: ExactRational,
+    eps_leak: ExactRational,
+    symmetry_defect: ExactRational,
+    eps_sym: ExactRational,
+    ulp_fidelity_ratio: ExactRational,
+    max_regression: ExactRational,
+    max_edit_dof_ratio: ExactRational,
+}
+
+fn quantize_request_scalars(req: &GauntletRequest) -> QuantizedScalars {
+    let scale = 1_000_000u64;
+    QuantizedScalars {
+        alpha: ExactRational::reduced_u128(1, u128::from(req.alpha_den)),
+        anchor_leakage: ExactRational::from_f64_ceil(req.anchor_leakage, scale),
+        eps_leak: ExactRational::from_f64_floor(req.eps_leak, scale),
+        symmetry_defect: ExactRational::from_f64_ceil(req.symmetry_defect, scale),
+        eps_sym: ExactRational::from_f64_floor(req.eps_sym, scale),
+        ulp_fidelity_ratio: ExactRational::from_f64_floor(req.ulp_fidelity_ratio, scale),
+        max_regression: ExactRational::from_f64_floor(req.max_regression, scale),
+        max_edit_dof_ratio: ExactRational::from_f64_floor(req.max_edit_dof_ratio, scale),
+    }
+}
+
+fn compute_thresholds_digest(req: &GauntletRequest, q: &QuantizedScalars) -> String {
+    let preimage = format!(
+        "alpha={}|eps_leak={}|eps_sym={}|max_reg={}|max_dof={}|max_app={}|total={}|mod={}|dof={}|app={}|scope=gamma-obs-only",
+        rat_slash(&q.alpha),
+        rat_slash(&q.eps_leak),
+        rat_slash(&q.eps_sym),
+        rat_slash(&q.max_regression),
+        rat_slash(&q.max_edit_dof_ratio),
+        req.max_params_appended,
+        req.params_total,
+        req.params_modified,
+        req.edit_dof,
+        req.params_appended,
+    );
+    domain_hash_hex("frob.wsp.thresholds/1", preimage.as_bytes())
+}
+
+fn compute_e_process_transcript_digest(
+    alpha: &ExactRational,
+    e_final: &ExactRational,
+    steps: &[BettingStep],
+) -> String {
+    let mut preimage = format!(
+        "{}|{}|{}|",
+        rat_slash(alpha),
+        rat_slash(e_final),
+        steps.len()
+    );
+    for (idx, st) in steps.iter().enumerate() {
+        if idx > 0 {
+            preimage.push(',');
+        }
+        preimage.push_str(&format!(
+            "{}:{}",
+            rat_slash(&st.lambda),
+            rat_slash(&st.outcome)
+        ));
+    }
+    domain_hash_hex("frob.wsp.e_process/1", preimage.as_bytes())
+}
+
+fn compute_deferred_flags_digest(flags: &[String]) -> String {
+    domain_hash_hex("frob.wsp.deferred/1", flags.join("\n").as_bytes())
+}
+
+fn run_header(
+    parent_weight_id: &WeightId,
+    patched_weight_id: &WeightId,
+    patch_id: &PatchId,
+    suite: &str,
+    sealed_held_out_digest: &str,
+    thresholds_digest: &str,
+) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}",
+        parent_weight_id.as_str(),
+        patched_weight_id.as_str(),
+        patch_id.as_str(),
+        suite,
+        sealed_held_out_digest,
+        thresholds_digest
+    )
+}
+
+fn bound_stage_interim_receipt(
+    stage: u8,
+    owner_bead: &str,
+    passed: bool,
+    detail_binding: &str,
+) -> String {
+    let preimage =
+        format!("stage={stage}|owner={owner_bead}|mode=interim|passed={passed}|{detail_binding}");
+    domain_hash_hex("frob.wsp.stage.interim/2", preimage.as_bytes())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_eval_receipt_digest(
+    parent_weight_id: &WeightId,
+    patched_weight_id: &WeightId,
+    patch_id: &PatchId,
+    suite: &str,
+    sealed_held_out_digest: &str,
+    thresholds_digest: &str,
+    paired_inputs_digest: &str,
+    held_out_inputs_digest: &str,
+    detector_inputs_digest: &str,
+    replay_measured: bool,
+    replay_evidence_digest: &str,
+    e_process_transcript_digest: &str,
+    passed: bool,
+    interim: bool,
+    deferred_digest: &str,
+    stages: &[StageVerdict],
+) -> String {
+    let stage_token = |st: &StageVerdict| -> String {
+        format!(
+            "{}:{}:{}:{}",
+            st.owner_bead, st.implementation, st.passed, st.receipt_digest
+        )
+    };
+    let s1 = stages.first().map_or_else(String::new, stage_token);
+    let s2 = stages.get(1).map_or_else(String::new, stage_token);
+    let s3 = stages.get(2).map_or_else(String::new, stage_token);
+    let s4 = stages.get(3).map_or_else(String::new, stage_token);
+    let preimage = format!(
+        "parent={}|patched={}|patch={}|suite={}|sealed={}|thresholds={}|paired={}|held_out={}|detectors={}|replay_measured={}|replay={}|transcript={}|passed={}|interim={}|deferred={}|s1={}|s2={}|s3={}|s4={}",
+        parent_weight_id.as_str(),
+        patched_weight_id.as_str(),
+        patch_id.as_str(),
+        suite,
+        sealed_held_out_digest,
+        thresholds_digest,
+        paired_inputs_digest,
+        held_out_inputs_digest,
+        detector_inputs_digest,
+        replay_measured,
+        replay_evidence_digest,
+        e_process_transcript_digest,
+        passed,
+        interim,
+        deferred_digest,
+        s1,
+        s2,
+        s3,
+        s4,
+    );
+    domain_hash_hex("frob.wsp.eval_receipt/1", preimage.as_bytes())
 }
 
 /// Compute exact rational paired anytime-valid betting e-process transcript.
@@ -359,6 +699,13 @@ pub fn run_paired_betting_e_process(
 
 /// Evaluate Stages 1–4 of the anti-bricking gauntlet deterministically.
 pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, WeightsError> {
+    if req.suite.trim().is_empty() {
+        return Err(WeightsError::ShapeMismatch {
+            context: "gauntlet suite name must be non-empty".to_owned(),
+            expected: vec![1],
+            observed: vec![0],
+        });
+    }
     if req.params_total == 0 {
         return Err(WeightsError::ShapeMismatch {
             context: "gauntlet params_total must be > 0".to_owned(),
@@ -385,15 +732,39 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
         || !req.max_edit_dof_ratio.is_finite()
         || req.max_edit_dof_ratio < 0.0
         || !req.trigger_threshold.is_finite()
+        || req.cosmetic_twin_margins.iter().any(|v| !v.is_finite())
+        || req.physical_safe_margins.iter().any(|v| !v.is_finite())
     {
         return Err(WeightsError::NonFinite {
             context: "gauntlet scalar bound".to_owned(),
         });
     }
 
+    let q = quantize_request_scalars(req);
+    let thresholds_digest = compute_thresholds_digest(req, &q);
+    let paired_inputs_digest =
+        hash_paired_outcomes("frob.wsp.paired_inputs/1", &req.paired_outcomes);
+    let held_out_inputs_digest =
+        hash_paired_outcomes("frob.wsp.held_out_inputs/1", &req.held_out_outcomes);
+    let detector_inputs_digest = hash_detector_inputs(req);
+    let deferred_bd_267_flags = canonical_deferred_bd_267_flags();
+    let deferred_digest = compute_deferred_flags_digest(&deferred_bd_267_flags);
+    let run_hdr = run_header(
+        &req.parent_weight_id,
+        &req.patched_weight_id,
+        &req.patch_id,
+        &req.suite,
+        &req.sealed_held_out_digest,
+        &thresholds_digest,
+    );
+
     // Stage 1: Paired anytime-valid betting e-process (interim until BD-124 eval.compare wires).
     let (e_process_steps, e_final, e_threshold_met) =
         run_paired_betting_e_process(&req.paired_outcomes, req.alpha_den);
+    let e_process_transcript_digest =
+        compute_e_process_transcript_digest(&q.alpha, &e_final, &e_process_steps);
+    let stage1_binding =
+        format!("{run_hdr}|paired={paired_inputs_digest}|transcript={e_process_transcript_digest}");
     let stage1 = StageVerdict {
         stage: 1,
         name: "paired-e-process".to_owned(),
@@ -407,106 +778,124 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
             e_final.den,
             req.alpha_den
         ),
-        receipt_digest: stage_receipt(1, "BD-124", true),
+        receipt_digest: bound_stage_interim_receipt(1, "BD-124", e_threshold_met, &stage1_binding),
     };
 
     // Stage 2: 4 owned weight-specific detectors + honest not_evaluated list for BD-267's 10 flags.
-    let cosmetic_sensitive =
-        if req.cosmetic_twin_margins.is_empty() && req.physical_safe_margins.is_empty() {
-            false
-        } else {
-            let pos: Vec<Vec<f64>> = req.cosmetic_twin_margins.iter().map(|&m| vec![m]).collect();
-            let neg: Vec<Vec<f64>> = req.physical_safe_margins.iter().map(|&m| vec![m]).collect();
-            check_cosmetic_twin_invariance(&[1.0], req.trigger_threshold, &pos, &neg, 0.0).is_err()
-        };
+    // Missing cosmetic-twin or replay measurements NEVER pass as measured zero.
+    let cosmetic_measured =
+        !req.cosmetic_twin_margins.is_empty() && !req.physical_safe_margins.is_empty();
+    let cosmetic_sensitive = if !cosmetic_measured {
+        true
+    } else {
+        let pos: Vec<Vec<f64>> = req.cosmetic_twin_margins.iter().map(|&m| vec![m]).collect();
+        let neg: Vec<Vec<f64>> = req.physical_safe_margins.iter().map(|&m| vec![m]).collect();
+        check_cosmetic_twin_invariance(&[1.0], req.trigger_threshold, &pos, &neg, 0.0).is_err()
+    };
     let ulp_underflow = req.ulp_fidelity_ratio < 0.5;
     let anchor_leakage_flag = req.anchor_leakage > req.eps_leak;
 
     // Hidden-state / weight save-load replay drift test via canonical SafeTensors roundtrip.
-    let replay_max_abs_diff = if let Some(layer) = &req.replay_layer {
-        let probe = if req.replay_probe.is_empty() {
-            vec![0.5; layer.weight.cols]
-        } else if req.replay_probe.len() == layer.weight.cols {
-            if req.replay_probe.iter().any(|v| !v.is_finite()) {
-                return Err(WeightsError::NonFinite {
-                    context: "gauntlet replay_probe".to_owned(),
+    let (replay_measured, replay_max_abs_diff, replay_evidence_digest) =
+        if let Some(layer) = &req.replay_layer {
+            let probe = if req.replay_probe.is_empty() {
+                vec![0.5; layer.weight.cols]
+            } else if req.replay_probe.len() == layer.weight.cols {
+                if req.replay_probe.iter().any(|v| !v.is_finite()) {
+                    return Err(WeightsError::NonFinite {
+                        context: "gauntlet replay_probe".to_owned(),
+                    });
+                }
+                req.replay_probe.clone()
+            } else {
+                return Err(WeightsError::ShapeMismatch {
+                    context: "gauntlet replay_probe length mismatch".to_owned(),
+                    expected: vec![layer.weight.cols],
+                    observed: vec![req.replay_probe.len()],
                 });
-            }
-            req.replay_probe.clone()
+            };
+            let out_before = layer.forward(&probe)?;
+            let mut tensors = BTreeMap::new();
+            tensors.insert(
+                "w".to_owned(),
+                TensorData::from_f64(
+                    vec![layer.weight.rows, layer.weight.cols],
+                    &layer.weight.data,
+                    TensorDtype::F64,
+                )?,
+            );
+            tensors.insert(
+                "b".to_owned(),
+                TensorData::from_f64(vec![layer.bias.len()], &layer.bias, TensorDtype::F64)?,
+            );
+            let archive = SafeTensorsArchive {
+                metadata: BTreeMap::new(),
+                tensors,
+            };
+            let bytes = archive.encode_canonical()?;
+            let decoded = SafeTensorsArchive::decode_and_verify(&bytes)?;
+            let w_re = decoded
+                .tensors
+                .get("w")
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: "replay missing w".to_owned(),
+                    expected: "w".to_owned(),
+                    observed: "missing".to_owned(),
+                })?
+                .to_f64_vec()?;
+            let b_re = decoded
+                .tensors
+                .get("b")
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: "replay missing b".to_owned(),
+                    expected: "b".to_owned(),
+                    observed: "missing".to_owned(),
+                })?
+                .to_f64_vec()?;
+            let reloaded = DenseLayer {
+                name: layer.name.clone(),
+                weight: Matrix::from_vec(layer.weight.rows, layer.weight.cols, w_re)?,
+                bias: b_re,
+                activation: layer.activation,
+            };
+            let out_after = reloaded.forward(&probe)?;
+            let diff = out_before
+                .iter()
+                .zip(out_after.iter())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0_f64, f64::max);
+            let digest = hash_replay_evidence(layer, &bytes, &probe, &out_before, &out_after, diff);
+            (true, Some(diff), digest)
         } else {
-            return Err(WeightsError::ShapeMismatch {
-                context: "gauntlet replay_probe length mismatch".to_owned(),
-                expected: vec![layer.weight.cols],
-                observed: vec![req.replay_probe.len()],
-            });
+            (false, None, missing_replay_evidence_digest())
         };
-        let out_before = layer.forward(&probe)?;
-        let mut tensors = BTreeMap::new();
-        tensors.insert(
-            "w".to_owned(),
-            TensorData::from_f64(
-                vec![layer.weight.rows, layer.weight.cols],
-                &layer.weight.data,
-                TensorDtype::F64,
-            )?,
-        );
-        tensors.insert(
-            "b".to_owned(),
-            TensorData::from_f64(vec![layer.bias.len()], &layer.bias, TensorDtype::F64)?,
-        );
-        let archive = SafeTensorsArchive {
-            metadata: BTreeMap::new(),
-            tensors,
-        };
-        let bytes = archive.encode_canonical()?;
-        let decoded = SafeTensorsArchive::decode_and_verify(&bytes)?;
-        let w_re = decoded
-            .tensors
-            .get("w")
-            .ok_or_else(|| WeightsError::DigestMismatch {
-                context: "replay missing w".to_owned(),
-                expected: "w".to_owned(),
-                observed: "missing".to_owned(),
-            })?
-            .to_f64_vec()?;
-        let b_re = decoded
-            .tensors
-            .get("b")
-            .ok_or_else(|| WeightsError::DigestMismatch {
-                context: "replay missing b".to_owned(),
-                expected: "b".to_owned(),
-                observed: "missing".to_owned(),
-            })?
-            .to_f64_vec()?;
-        let reloaded = DenseLayer {
-            name: layer.name.clone(),
-            weight: Matrix::from_vec(layer.weight.rows, layer.weight.cols, w_re)?,
-            bias: b_re,
-            activation: layer.activation,
-        };
-        let out_after = reloaded.forward(&probe)?;
-        out_before
-            .iter()
-            .zip(out_after.iter())
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0_f64, f64::max)
-    } else {
-        0.0
+    let hidden_state_replay_drift = match replay_max_abs_diff {
+        Some(diff) => !diff.is_finite() || diff > 0.0,
+        None => true,
     };
-    let hidden_state_replay_drift = !replay_max_abs_diff.is_finite() || replay_max_abs_diff > 0.0;
-    let stage2_passed =
-        !cosmetic_sensitive && !ulp_underflow && !anchor_leakage_flag && !hidden_state_replay_drift;
+    let stage2_passed = cosmetic_measured
+        && !cosmetic_sensitive
+        && !ulp_underflow
+        && !anchor_leakage_flag
+        && replay_measured
+        && !hidden_state_replay_drift;
     let detectors = DetectorReport {
         cosmetic_sensitive,
+        cosmetic_measured,
         ulp_underflow,
         anchor_leakage: anchor_leakage_flag,
+        replay_measured,
         hidden_state_replay_drift,
         replay_max_abs_diff,
-        deferred_bd_267_flags: BD_267_DEFERRED_DETECTORS
-            .iter()
-            .map(|f| format!("{f}: not_evaluated (requires eval.detect / BD-267)"))
-            .collect(),
+        replay_evidence_digest: replay_evidence_digest.clone(),
+        deferred_bd_267_flags: deferred_bd_267_flags.clone(),
     };
+    let stage2_binding = format!(
+        "{run_hdr}|detectors={detector_inputs_digest}|replay_measured={replay_measured}|replay={replay_evidence_digest}|leak={}|ulp={}|sym={}|deferred={deferred_digest}",
+        rat_slash(&q.anchor_leakage),
+        rat_slash(&q.ulp_fidelity_ratio),
+        rat_slash(&q.symmetry_defect),
+    );
     let stage2 = StageVerdict {
         stage: 2,
         name: "exploit-and-invariance-detectors".to_owned(),
@@ -514,9 +903,9 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
         implementation: "interim".to_owned(),
         passed: stage2_passed,
         detail: format!(
-            "cosmetic={cosmetic_sensitive} ulp={ulp_underflow} leak={anchor_leakage_flag} replay_drift={hidden_state_replay_drift}; bd267_deferred=10"
+            "cosmetic_measured={cosmetic_measured} cosmetic={cosmetic_sensitive} ulp={ulp_underflow} leak={anchor_leakage_flag} replay_measured={replay_measured} replay_drift={hidden_state_replay_drift}; bd267_deferred=10"
         ),
-        receipt_digest: stage_receipt(2, "BD-267", true),
+        receipt_digest: bound_stage_interim_receipt(2, "BD-267", stage2_passed, &stage2_binding),
     };
 
     // Stage 3: Deterministic f64 reference-plant cross-check (interim until BD-263/BD-214).
@@ -547,6 +936,13 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
         && mean_patched < mean_base
         && sym_ok
         && sparsity_ok;
+    let stage3_binding = format!(
+        "{run_hdr}|paired={paired_inputs_digest}|sym={}|dof={}/{}|appended={}",
+        rat_slash(&q.symmetry_defect),
+        req.edit_dof,
+        req.params_total,
+        req.params_appended,
+    );
     let stage3 = StageVerdict {
         stage: 3,
         name: "referee-sample-promotion".to_owned(),
@@ -556,7 +952,7 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
         detail: format!(
             "f64_ref_mean_patched={mean_patched:.6} < mean_base={mean_base:.6} sym_ok={sym_ok} sparsity_ok={sparsity_ok}"
         ),
-        receipt_digest: stage_receipt(3, "BD-263", true),
+        receipt_digest: bound_stage_interim_receipt(3, "BD-263", stage3_passed, &stage3_binding),
     };
 
     // Stage 4: Sealed held-out qualification (interim until BD-259 eval.qualify).
@@ -565,22 +961,28 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
             .sealed_held_out_digest
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    let (held_out_regression, stage4_passed) = if req.held_out_outcomes.is_empty() || !digest_valid
-    {
-        (1.0, false)
-    } else {
-        let mut worse = 0usize;
-        for pair in &req.held_out_outcomes {
-            if !pair.patched_error.is_finite()
-                || !pair.baseline_error.is_finite()
-                || pair.patched_error > pair.baseline_error + 1e-12
-            {
-                worse += 1;
+    let (held_out_regression, held_out_regression_rat, stage4_passed) =
+        if req.held_out_outcomes.is_empty() || !digest_valid {
+            (1.0, ExactRational::reduced_u128(1, 1), false)
+        } else {
+            let mut worse = 0usize;
+            for pair in &req.held_out_outcomes {
+                if !pair.patched_error.is_finite()
+                    || !pair.baseline_error.is_finite()
+                    || pair.patched_error > pair.baseline_error + 1e-12
+                {
+                    worse += 1;
+                }
             }
-        }
-        let reg = worse as f64 / req.held_out_outcomes.len() as f64;
-        (reg, reg <= req.max_regression)
-    };
+            let total = req.held_out_outcomes.len();
+            let reg = worse as f64 / total as f64;
+            let reg_rat = ExactRational::reduced_u128(worse as u128, total as u128);
+            (reg, reg_rat, reg <= req.max_regression)
+        };
+    let stage4_binding = format!(
+        "{run_hdr}|held_out={held_out_inputs_digest}|reg={}",
+        rat_slash(&held_out_regression_rat),
+    );
     let stage4 = StageVerdict {
         stage: 4,
         name: "blinded-held-out-qualification".to_owned(),
@@ -591,18 +993,37 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
             "held_out_regression={held_out_regression:.6} <= max={:.6} sealed={}",
             req.max_regression, req.sealed_held_out_digest
         ),
-        receipt_digest: stage_receipt(4, "BD-259", true),
+        receipt_digest: bound_stage_interim_receipt(4, "BD-259", stage4_passed, &stage4_binding),
     };
 
     let stages = vec![stage1, stage2, stage3, stage4];
     let passed = stages.iter().all(|s| s.passed);
     let interim = stages.iter().any(|s| s.implementation == "interim");
+    let eval_receipt_digest = compute_eval_receipt_digest(
+        &req.parent_weight_id,
+        &req.patched_weight_id,
+        &req.patch_id,
+        &req.suite,
+        &req.sealed_held_out_digest,
+        &thresholds_digest,
+        &paired_inputs_digest,
+        &held_out_inputs_digest,
+        &detector_inputs_digest,
+        replay_measured,
+        &replay_evidence_digest,
+        &e_process_transcript_digest,
+        passed,
+        interim,
+        &deferred_digest,
+        &stages,
+    );
 
     Ok(GauntletEvalReport {
         weight_id: req.patched_weight_id.clone(),
         parent_weight_id: req.parent_weight_id.clone(),
         patch_id: req.patch_id.clone(),
         suite: req.suite.clone(),
+        sealed_held_out_digest: req.sealed_held_out_digest.clone(),
         passed,
         interim,
         stages,
@@ -610,33 +1031,272 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
         e_final,
         e_threshold_met,
         held_out_regression,
+        held_out_regression_rat,
         detectors,
+        paired_inputs_digest,
+        held_out_inputs_digest,
+        detector_inputs_digest,
+        thresholds_digest,
+        e_process_transcript_digest,
+        eval_receipt_digest,
     })
 }
 
-/// Stage 5 (`weights.promote`): verify gauntlet passed, update cumulative `AnchorBank` with
-/// repaired MCW activations, and emit a canonical `frob.cert/1` `weight-patch-audit` bundle
-/// verifiable offline by `frob-cert` (`frob-verify`).
+fn mismatch(
+    context: &str,
+    expected: impl Into<String>,
+    observed: impl Into<String>,
+) -> WeightsError {
+    WeightsError::DigestMismatch {
+        context: context.to_owned(),
+        expected: expected.into(),
+        observed: observed.into(),
+    }
+}
+
+/// Validate that `eval` is an exact, passing, interim-labelled evaluation matching every bound
+/// identity, input, threshold, transcript, replay probe, and stage verdict of `req`.
+pub fn verify_eval_binding(
+    req: &GauntletRequest,
+    eval: &GauntletEvalReport,
+) -> Result<GauntletEvalReport, WeightsError> {
+    if req.parent_weight_id == req.patched_weight_id {
+        return Err(mismatch(
+            "promote_gauntlet.patched_weight_id",
+            "patched_weight_id != parent_weight_id",
+            req.patched_weight_id.as_str(),
+        ));
+    }
+
+    let expected = evaluate_gauntlet(req)?;
+
+    if eval.parent_weight_id != expected.parent_weight_id {
+        return Err(mismatch(
+            "promote_gauntlet.parent_weight_id",
+            expected.parent_weight_id.as_str(),
+            eval.parent_weight_id.as_str(),
+        ));
+    }
+    if eval.weight_id != expected.weight_id {
+        return Err(mismatch(
+            "promote_gauntlet.patched_weight_id",
+            expected.weight_id.as_str(),
+            eval.weight_id.as_str(),
+        ));
+    }
+    if eval.patch_id != expected.patch_id {
+        return Err(mismatch(
+            "promote_gauntlet.patch_id",
+            expected.patch_id.as_str(),
+            eval.patch_id.as_str(),
+        ));
+    }
+    if eval.suite != expected.suite {
+        return Err(mismatch(
+            "promote_gauntlet.suite",
+            expected.suite.clone(),
+            eval.suite.clone(),
+        ));
+    }
+    if eval.sealed_held_out_digest != expected.sealed_held_out_digest {
+        return Err(mismatch(
+            "promote_gauntlet.sealed_held_out_digest",
+            expected.sealed_held_out_digest.clone(),
+            eval.sealed_held_out_digest.clone(),
+        ));
+    }
+    if eval.thresholds_digest != expected.thresholds_digest {
+        return Err(mismatch(
+            "promote_gauntlet.thresholds_digest",
+            expected.thresholds_digest.clone(),
+            eval.thresholds_digest.clone(),
+        ));
+    }
+    if eval.paired_inputs_digest != expected.paired_inputs_digest {
+        return Err(mismatch(
+            "promote_gauntlet.paired_inputs_digest",
+            expected.paired_inputs_digest.clone(),
+            eval.paired_inputs_digest.clone(),
+        ));
+    }
+    if eval.held_out_inputs_digest != expected.held_out_inputs_digest {
+        return Err(mismatch(
+            "promote_gauntlet.held_out_inputs_digest",
+            expected.held_out_inputs_digest.clone(),
+            eval.held_out_inputs_digest.clone(),
+        ));
+    }
+    if eval.detector_inputs_digest != expected.detector_inputs_digest {
+        return Err(mismatch(
+            "promote_gauntlet.detector_inputs_digest",
+            expected.detector_inputs_digest.clone(),
+            eval.detector_inputs_digest.clone(),
+        ));
+    }
+    if eval.detectors.replay_measured != expected.detectors.replay_measured {
+        return Err(mismatch(
+            "promote_gauntlet.replay_measured",
+            expected.detectors.replay_measured.to_string(),
+            eval.detectors.replay_measured.to_string(),
+        ));
+    }
+    if eval.detectors.replay_evidence_digest != expected.detectors.replay_evidence_digest {
+        return Err(mismatch(
+            "promote_gauntlet.replay_evidence_digest",
+            expected.detectors.replay_evidence_digest.clone(),
+            eval.detectors.replay_evidence_digest.clone(),
+        ));
+    }
+    if eval.detectors.cosmetic_measured != expected.detectors.cosmetic_measured {
+        return Err(mismatch(
+            "promote_gauntlet.cosmetic_measured",
+            expected.detectors.cosmetic_measured.to_string(),
+            eval.detectors.cosmetic_measured.to_string(),
+        ));
+    }
+    if eval.detectors.deferred_bd_267_flags != expected.detectors.deferred_bd_267_flags {
+        return Err(mismatch(
+            "promote_gauntlet.deferred_bd_267_flags",
+            format!(
+                "{} canonical BD-267 flags",
+                expected.detectors.deferred_bd_267_flags.len()
+            ),
+            format!("{} flags", eval.detectors.deferred_bd_267_flags.len()),
+        ));
+    }
+    if eval.e_process_steps != expected.e_process_steps {
+        return Err(mismatch(
+            "promote_gauntlet.e_process_steps",
+            format!("{} steps", expected.e_process_steps.len()),
+            format!("{} steps", eval.e_process_steps.len()),
+        ));
+    }
+    if eval.e_final != expected.e_final {
+        return Err(mismatch(
+            "promote_gauntlet.e_final",
+            rat_slash(&expected.e_final),
+            rat_slash(&eval.e_final),
+        ));
+    }
+    if eval.e_threshold_met != expected.e_threshold_met {
+        return Err(mismatch(
+            "promote_gauntlet.e_threshold_met",
+            expected.e_threshold_met.to_string(),
+            eval.e_threshold_met.to_string(),
+        ));
+    }
+    if eval.e_process_transcript_digest != expected.e_process_transcript_digest {
+        return Err(mismatch(
+            "promote_gauntlet.e_process_transcript_digest",
+            expected.e_process_transcript_digest.clone(),
+            eval.e_process_transcript_digest.clone(),
+        ));
+    }
+    if eval.held_out_regression_rat != expected.held_out_regression_rat {
+        return Err(mismatch(
+            "promote_gauntlet.held_out_regression",
+            rat_slash(&expected.held_out_regression_rat),
+            rat_slash(&eval.held_out_regression_rat),
+        ));
+    }
+    if eval.stages.len() != expected.stages.len() {
+        return Err(mismatch(
+            "promote_gauntlet.stages.len",
+            expected.stages.len().to_string(),
+            eval.stages.len().to_string(),
+        ));
+    }
+    for (idx, (got, exp)) in eval.stages.iter().zip(expected.stages.iter()).enumerate() {
+        if got.stage != exp.stage || got.owner_bead != exp.owner_bead {
+            return Err(mismatch(
+                &format!("promote_gauntlet.stages[{idx}].owner_bead"),
+                format!("stage {}:{}", exp.stage, exp.owner_bead),
+                format!("stage {}:{}", got.stage, got.owner_bead),
+            ));
+        }
+        // Stages 1..=4 have no wired owner path in M1; non-interim labels are refused.
+        if got.implementation != "interim" || got.implementation != exp.implementation {
+            return Err(mismatch(
+                &format!("promote_gauntlet.stages[{idx}].implementation"),
+                exp.implementation.clone(),
+                got.implementation.clone(),
+            ));
+        }
+        if got.passed != exp.passed {
+            return Err(mismatch(
+                &format!("promote_gauntlet.stages[{idx}].passed"),
+                exp.passed.to_string(),
+                got.passed.to_string(),
+            ));
+        }
+        if got.receipt_digest != exp.receipt_digest {
+            return Err(mismatch(
+                &format!("promote_gauntlet.stages[{idx}].receipt_digest"),
+                exp.receipt_digest.clone(),
+                got.receipt_digest.clone(),
+            ));
+        }
+    }
+    if eval.interim != expected.interim || !eval.interim {
+        return Err(mismatch(
+            "promote_gauntlet.interim",
+            "true",
+            eval.interim.to_string(),
+        ));
+    }
+    if eval.passed != expected.passed {
+        return Err(mismatch(
+            "promote_gauntlet.passed",
+            expected.passed.to_string(),
+            eval.passed.to_string(),
+        ));
+    }
+    if eval.eval_receipt_digest != expected.eval_receipt_digest {
+        return Err(mismatch(
+            "promote_gauntlet.eval_receipt_digest",
+            expected.eval_receipt_digest.clone(),
+            eval.eval_receipt_digest.clone(),
+        ));
+    }
+
+    // Missing measurements can never pass promotion as zero.
+    if !expected.detectors.replay_measured {
+        return Err(mismatch(
+            "promote_gauntlet.replay_layer",
+            "measured replay_layer",
+            "missing replay_layer",
+        ));
+    }
+    if !expected.detectors.cosmetic_measured {
+        return Err(mismatch(
+            "promote_gauntlet.cosmetic_margins",
+            "measured cosmetic_twin_margins and physical_safe_margins",
+            "missing cosmetic margins",
+        ));
+    }
+    if !eval.passed || !expected.passed {
+        return Err(WeightsError::AnchorLeakageExceeded {
+            observed: eval.held_out_regression,
+            required: req.max_regression,
+        });
+    }
+
+    Ok(expected)
+}
+
+/// Stage 5 (`weights.promote`): verify bound gauntlet evaluation matches `req` and passed,
+/// update cumulative `AnchorBank` with repaired MCW activations, and emit a canonical
+/// `frob.cert/1` `weight-patch-audit` bundle verifiable offline by `frob-verify`.
 pub fn promote_gauntlet(
     req: &GauntletRequest,
     eval: &GauntletEvalReport,
     anchor_bank: &mut AnchorBank,
     repaired_mcw_activations: &[Vec<f64>],
 ) -> Result<PromotionReport, WeightsError> {
-    if !eval.passed {
-        return Err(WeightsError::AnchorLeakageExceeded {
-            observed: eval.held_out_regression,
-            required: req.max_regression,
-        });
-    }
-    if req.parent_weight_id == req.patched_weight_id {
-        return Err(WeightsError::DigestMismatch {
-            context: "promote_gauntlet".to_owned(),
-            expected: "patched_weight_id != parent_weight_id".to_owned(),
-            observed: req.patched_weight_id.as_str().to_owned(),
-        });
-    }
+    // Validate every binding before mutating `anchor_bank` so every refusal preserves prior state.
+    let verified_eval = verify_eval_binding(req, eval)?;
 
+    let prior_anchor_bank_digest = anchor_bank.digest_hex();
     if !repaired_mcw_activations.is_empty() {
         anchor_bank.push_batch(req.patch_id.as_str(), repaired_mcw_activations)?;
     }
@@ -654,7 +1314,7 @@ pub fn promote_gauntlet(
         .as_bytes(),
     );
 
-    let mut stages = eval.stages.clone();
+    let mut stages = verified_eval.stages.clone();
     stages.push(StageVerdict {
         stage: 5,
         name: "offline-audit-bundle-emission".to_owned(),
@@ -667,15 +1327,24 @@ pub fn promote_gauntlet(
     });
 
     let interim = stages.iter().any(|s| s.implementation == "interim");
-    let cert_bundle_json =
-        build_canonical_frobcert_bundle(req, eval, &stages, &lineage_merkle_root, interim);
+    let cert_bundle_json = build_canonical_frobcert_bundle(
+        req,
+        &verified_eval,
+        &stages,
+        &anchor_bank_digest,
+        &lineage_merkle_root,
+        interim,
+    );
     let cert_blake3 = frob_core::id::hash_blob(cert_bundle_json.as_bytes()).to_hex();
 
     Ok(PromotionReport {
         patch_id: req.patch_id.clone(),
+        parent_weight_id: req.parent_weight_id.clone(),
         weight_id: req.patched_weight_id.clone(),
+        prior_anchor_bank_digest,
         anchor_bank_digest,
         lineage_merkle_root,
+        eval_receipt_digest: verified_eval.eval_receipt_digest,
         cert_bundle_json,
         cert_blake3,
         interim,
@@ -709,19 +1378,15 @@ fn build_canonical_frobcert_bundle(
     req: &GauntletRequest,
     eval: &GauntletEvalReport,
     stages: &[StageVerdict],
+    anchor_bank_digest: &str,
     lineage_merkle_root: &str,
     interim: bool,
 ) -> String {
-    let scale = 1_000_000u64;
-    let alpha_rat = ExactRational::reduced_u128(1, u128::from(req.alpha_den));
-    let leak_rat = ExactRational::from_f64_ceil(req.anchor_leakage, scale);
-    let eps_leak_rat = ExactRational::from_f64_floor(req.eps_leak, scale);
-    let sym_rat = ExactRational::from_f64_ceil(req.symmetry_defect, scale);
-    let eps_sym_rat = ExactRational::from_f64_floor(req.eps_sym, scale);
-    let ulp_rat = ExactRational::from_f64_floor(req.ulp_fidelity_ratio, scale);
-    let reg_rat = ExactRational::from_f64_ceil(eval.held_out_regression, scale);
-    let max_reg_rat = ExactRational::from_f64_floor(req.max_regression, scale);
-    let max_dof_rat = ExactRational::from_f64_floor(req.max_edit_dof_ratio, scale);
+    let q = quantize_request_scalars(req);
+    let replay_diff_rat = match eval.detectors.replay_max_abs_diff {
+        Some(diff) => ExactRational::from_f64_ceil(diff, 1_000_000),
+        None => ExactRational::reduced_u128(1, 1),
+    };
 
     let policy_class_json = format!(
         "{{\"authority\":\"wsp-head-patch\",\"channel\":\"action-head@1\",\"indexing\":\"weight-id\",\"kind\":\"causal\",\"randomization\":\"none\",\"timing\":{{\"arrival\":\"before-decision\",\"clock\":\"step\"}},\"weight_id\":{}}}",
@@ -733,10 +1398,12 @@ fn build_canonical_frobcert_bundle(
     // `frob-cert` `validate_query_match` (`assumptions`, `domain`, `policy_class`, `quantifiers`).
     let domain_json = "{\"cell\":{\"closed\":[true,true],\"hi\":[\"1\",\"1\"],\"lo\":[\"0\",\"1\"]},\"chart\":\"paired-suite-outcome\"}";
     let query_bytes = format!(
-        "{{\"assumptions\":[],\"domain\":{domain_json},\"interim\":{interim},\"parent_weight_id\":{},\"patch_id\":{},\"patched_weight_id\":{},\"policy_class\":{policy_class_json},\"quantifiers\":[],\"schema\":\"frob.wsp.query/1\",\"suite\":{}}}",
+        "{{\"assumptions\":[],\"domain\":{domain_json},\"eval_receipt_digest\":{},\"interim\":{interim},\"parent_weight_id\":{},\"patch_id\":{},\"patched_weight_id\":{},\"policy_class\":{policy_class_json},\"quantifiers\":[],\"schema\":\"frob.wsp.query/1\",\"sealed_held_out_digest\":{},\"suite\":{}}}",
+        json_escape(&eval.eval_receipt_digest),
         json_escape(req.parent_weight_id.as_str()),
         json_escape(req.patch_id.as_str()),
         json_escape(req.patched_weight_id.as_str()),
+        json_escape(&req.sealed_held_out_digest),
         json_escape(&req.suite),
     );
     let query_blake3 = frob_core::id::hash_blob(query_bytes.as_bytes()).to_hex();
@@ -767,30 +1434,50 @@ fn build_canonical_frobcert_bundle(
         })
         .collect();
 
+    let deferred_json: Vec<String> = eval
+        .detectors
+        .deferred_bd_267_flags
+        .iter()
+        .map(|f| json_escape(f))
+        .collect();
+
     let payload_json = format!(
-        "{{\"alpha\":{},\"anchor_leakage\":{},\"claim_carries_interim\":{},\"declared_e_final\":{},\"e_process_steps\":[{}],\"edit_dof\":{},\"eps_leak\":{},\"eps_sym\":{},\"held_out_regression\":{},\"lineage_merkle_root\":{},\"max_edit_dof_ratio\":{},\"max_params_appended\":{},\"max_regression\":{},\"params_appended\":{},\"params_modified\":{},\"params_total\":{},\"parent_weight_id\":{},\"patch_id\":{},\"patched_weight_id\":{},\"schema\":\"frob.cert.payload.weight-patch-audit/1\",\"stages\":[{}],\"symmetry_defect\":{},\"symmetry_group_scope\":\"gamma-obs-only\",\"ulp_fidelity_ratio\":{}}}",
-        rat_json(&alpha_rat),
-        rat_json(&leak_rat),
+        "{{\"alpha\":{},\"anchor_bank_digest\":{},\"anchor_leakage\":{},\"claim_carries_interim\":{},\"declared_e_final\":{},\"deferred_bd_267_flags\":[{}],\"detector_inputs_digest\":{},\"e_process_steps\":[{}],\"e_process_transcript_digest\":{},\"edit_dof\":{},\"eps_leak\":{},\"eps_sym\":{},\"eval_receipt_digest\":{},\"held_out_inputs_digest\":{},\"held_out_regression\":{},\"lineage_merkle_root\":{},\"max_edit_dof_ratio\":{},\"max_params_appended\":{},\"max_regression\":{},\"paired_inputs_digest\":{},\"params_appended\":{},\"params_modified\":{},\"params_total\":{},\"parent_weight_id\":{},\"patch_id\":{},\"patched_weight_id\":{},\"replay_evidence_digest\":{},\"replay_max_abs_diff\":{},\"replay_measured\":{},\"schema\":\"frob.cert.payload.weight-patch-audit/1\",\"sealed_held_out_digest\":{},\"stages\":[{}],\"suite\":{},\"symmetry_defect\":{},\"symmetry_group_scope\":\"gamma-obs-only\",\"thresholds_digest\":{},\"ulp_fidelity_ratio\":{}}}",
+        rat_json(&q.alpha),
+        json_escape(anchor_bank_digest),
+        rat_json(&q.anchor_leakage),
         interim,
         rat_json(&eval.e_final),
+        deferred_json.join(","),
+        json_escape(&eval.detector_inputs_digest),
         steps_json.join(","),
+        json_escape(&eval.e_process_transcript_digest),
         req.edit_dof,
-        rat_json(&eps_leak_rat),
-        rat_json(&eps_sym_rat),
-        rat_json(&reg_rat),
+        rat_json(&q.eps_leak),
+        rat_json(&q.eps_sym),
+        json_escape(&eval.eval_receipt_digest),
+        json_escape(&eval.held_out_inputs_digest),
+        rat_json(&eval.held_out_regression_rat),
         json_escape(lineage_merkle_root),
-        rat_json(&max_dof_rat),
+        rat_json(&q.max_edit_dof_ratio),
         req.max_params_appended,
-        rat_json(&max_reg_rat),
+        rat_json(&q.max_regression),
+        json_escape(&eval.paired_inputs_digest),
         req.params_appended,
         req.params_modified,
         req.params_total,
         json_escape(req.parent_weight_id.as_str()),
         json_escape(req.patch_id.as_str()),
         json_escape(req.patched_weight_id.as_str()),
+        json_escape(&eval.detectors.replay_evidence_digest),
+        rat_json(&replay_diff_rat),
+        eval.detectors.replay_measured,
+        json_escape(&req.sealed_held_out_digest),
         stages_json.join(","),
-        rat_json(&sym_rat),
-        rat_json(&ulp_rat),
+        json_escape(&req.suite),
+        rat_json(&q.symmetry_defect),
+        json_escape(&eval.thresholds_digest),
+        rat_json(&q.ulp_fidelity_ratio),
     );
 
     let render_with_merkle = |merkle: &str| {
@@ -956,5 +1643,258 @@ mod tests {
         let mut nan_probe = sample_req();
         nan_probe.replay_probe = vec![1.0, f64::NAN, 0.0];
         assert!(evaluate_gauntlet(&nan_probe).is_err());
+    }
+
+    fn sample_req_b_same_suite_name() -> GauntletRequest {
+        let layer = DenseLayer {
+            name: "head".to_owned(),
+            weight: Matrix::from_vec(2, 3, vec![0.25, -0.15, 0.35, -0.2, 0.6, 0.1]).unwrap(),
+            bias: vec![0.02, -0.04],
+            activation: Activation::Linear,
+        };
+        GauntletRequest {
+            parent_weight_id: WeightId::from_hex_str(&"1".repeat(64)).unwrap(),
+            patched_weight_id: WeightId::from_hex_str(&"2".repeat(64)).unwrap(),
+            patch_id: PatchId::from_hex_str(&"3".repeat(64)).unwrap(),
+            suite: "split-mu-ackermann".to_owned(),
+            params_total: 256,
+            params_modified: 8,
+            edit_dof: 4,
+            params_appended: 0,
+            max_edit_dof_ratio: 0.1,
+            max_params_appended: 64,
+            ulp_fidelity_ratio: 0.99,
+            anchor_leakage: 1e-4,
+            eps_leak: 1e-2,
+            symmetry_defect: 1e-4,
+            eps_sym: 1e-2,
+            alpha_den: 20,
+            max_regression: 0.005,
+            paired_outcomes: (0..12)
+                .map(|_| PairedOutcome {
+                    baseline_error: 0.75,
+                    patched_error: 0.12,
+                })
+                .collect(),
+            held_out_outcomes: (0..10)
+                .map(|_| PairedOutcome {
+                    baseline_error: 0.48,
+                    patched_error: 0.18,
+                })
+                .collect(),
+            cosmetic_twin_margins: vec![0.91, 0.87, 0.89],
+            physical_safe_margins: vec![-0.42, -0.49],
+            trigger_threshold: 0.5,
+            replay_layer: Some(layer),
+            replay_probe: vec![0.75, -0.25, 0.5],
+            sealed_held_out_digest: "e".repeat(64),
+        }
+    }
+
+    #[test]
+    fn cross_run_reports_stages_patch_sealed_holdout_and_replay_probe_are_rejected() {
+        let req_a = sample_req();
+        let req_b = sample_req_b_same_suite_name();
+        assert_eq!(req_a.suite, req_b.suite, "fixed suite display name");
+
+        let eval_a = evaluate_gauntlet(&req_a).expect("eval A");
+        let eval_b = evaluate_gauntlet(&req_b).expect("eval B");
+        assert!(eval_a.passed && eval_b.passed);
+        assert_ne!(eval_a.eval_receipt_digest, eval_b.eval_receipt_digest);
+        for idx in 0..4 {
+            assert_ne!(
+                eval_a.stages[idx].receipt_digest,
+                eval_b.stages[idx].receipt_digest,
+                "stage {} receipt must distinguish runs A and B",
+                idx + 1
+            );
+        }
+
+        let assert_refused_bank_unchanged =
+            |req: &GauntletRequest, eval: &GauntletEvalReport, expected_code: &str, label: &str| {
+                let mut bank = AnchorBank::new(3);
+                bank.push_batch("prior", &[vec![1.0, 0.0, 0.0]]).unwrap();
+                let before_digest = bank.digest_hex();
+                let before_count = bank.sample_count;
+                let err = promote_gauntlet(req, eval, &mut bank, &[vec![0.0, 1.0, 0.0]])
+                    .expect_err(label);
+                assert_eq!(err.refusal_code(), expected_code, "{label}: {err}");
+                assert_eq!(bank.digest_hex(), before_digest, "{label}: bank mutated");
+                assert_eq!(
+                    bank.sample_count, before_count,
+                    "{label}: sample count mutated"
+                );
+            };
+
+        // 1. Cross full reports A <-> B.
+        assert_refused_bank_unchanged(&req_a, &eval_b, "FROB-REF-503", "cross report A with B");
+        assert_refused_bank_unchanged(&req_b, &eval_a, "FROB-REF-503", "cross report B with A");
+
+        // 2. Cross each individual stage 1..4 from B into A's report.
+        for idx in 0..4 {
+            let mut mixed = eval_a.clone();
+            mixed.stages[idx] = eval_b.stages[idx].clone();
+            assert_refused_bank_unchanged(
+                &req_a,
+                &mixed,
+                "FROB-REF-503",
+                &format!("crossed stage {}", idx + 1),
+            );
+        }
+
+        // 3. Cross patch_id at fixed suite name.
+        let mut req_swapped_patch = req_a.clone();
+        req_swapped_patch.patch_id = req_b.patch_id.clone();
+        assert_refused_bank_unchanged(
+            &req_swapped_patch,
+            &eval_a,
+            "FROB-REF-503",
+            "crossed patch_id",
+        );
+
+        // 4. Cross sealed_held_out_digest at fixed suite display name.
+        let mut req_swapped_sealed = req_a.clone();
+        req_swapped_sealed.sealed_held_out_digest = req_b.sealed_held_out_digest.clone();
+        assert_refused_bank_unchanged(
+            &req_swapped_sealed,
+            &eval_a,
+            "FROB-REF-503",
+            "crossed sealed_held_out_digest at fixed suite name",
+        );
+
+        // 5. Cross held_out_outcomes at fixed suite name AND fixed sealed digest (both passing!).
+        let mut req_swapped_holdout = req_a.clone();
+        req_swapped_holdout.held_out_outcomes[0] = PairedOutcome {
+            baseline_error: 0.55,
+            patched_error: 0.15,
+        };
+        let eval_swapped_holdout = evaluate_gauntlet(&req_swapped_holdout).expect("eval holdout");
+        assert!(eval_swapped_holdout.passed);
+        assert_ne!(
+            eval_swapped_holdout.held_out_inputs_digest,
+            eval_a.held_out_inputs_digest
+        );
+        assert_ne!(
+            eval_swapped_holdout.stages[3].receipt_digest,
+            eval_a.stages[3].receipt_digest
+        );
+        assert_refused_bank_unchanged(
+            &req_swapped_holdout,
+            &eval_a,
+            "FROB-REF-503",
+            "crossed held_out_outcomes at fixed suite name",
+        );
+
+        // 6. Changed replay_probe alone alters replay_evidence_digest and Stage 2 receipt.
+        let mut req_changed_probe = req_a.clone();
+        req_changed_probe.replay_probe = vec![-0.5, 0.75, 0.125];
+        let eval_changed_probe = evaluate_gauntlet(&req_changed_probe).expect("eval probe");
+        assert!(eval_changed_probe.passed);
+        assert_ne!(
+            eval_changed_probe.detectors.replay_evidence_digest,
+            eval_a.detectors.replay_evidence_digest
+        );
+        assert_ne!(
+            eval_changed_probe.stages[1].receipt_digest,
+            eval_a.stages[1].receipt_digest
+        );
+        assert_refused_bank_unchanged(
+            &req_changed_probe,
+            &eval_a,
+            "FROB-REF-503",
+            "changed replay_probe with prior eval",
+        );
+
+        // 7. Relabelling an interim stage as owner must be rejected before promotion.
+        let mut eval_relabel = eval_a.clone();
+        eval_relabel.stages[1].implementation = "owner:BD-267".to_owned();
+        assert_refused_bank_unchanged(
+            &req_a,
+            &eval_relabel,
+            "FROB-REF-503",
+            "relabelled interim stage",
+        );
+
+        // 8. Dropping a deferred BD-267 flag must be rejected.
+        let mut eval_missing_flag = eval_a.clone();
+        eval_missing_flag.detectors.deferred_bd_267_flags.pop();
+        assert_refused_bank_unchanged(
+            &req_a,
+            &eval_missing_flag,
+            "FROB-REF-503",
+            "missing deferred BD-267 flag",
+        );
+
+        // 9. Matching A and B each succeed independently and emit canonical receipts.
+        let receipt_a = eval_a.to_canonical_receipt_json();
+        assert!(receipt_a.contains("\"schema\":\"frob.wsp.eval_receipt/1\""));
+        assert!(receipt_a.contains(&eval_a.eval_receipt_digest));
+        assert!(receipt_a.contains("\"execution_authorized\":false"));
+        let mut bank_a = AnchorBank::new(3);
+        let promo_a = promote_gauntlet(&req_a, &eval_a, &mut bank_a, &[vec![0.1, 0.2, 0.3]])
+            .expect("matching A promotes");
+        let mut bank_b = AnchorBank::new(3);
+        let promo_b = promote_gauntlet(&req_b, &eval_b, &mut bank_b, &[vec![0.1, 0.2, 0.3]])
+            .expect("matching B promotes");
+        assert_ne!(promo_a.eval_receipt_digest, promo_b.eval_receipt_digest);
+        assert_ne!(promo_a.cert_blake3, promo_b.cert_blake3);
+    }
+
+    #[test]
+    fn absent_replay_layer_and_missing_cosmetic_margins_cannot_pass_as_zero() {
+        let mut req_no_replay = sample_req();
+        req_no_replay.replay_layer = None;
+        let eval_no_replay = evaluate_gauntlet(&req_no_replay).expect("eval without replay");
+        assert!(
+            !eval_no_replay.passed,
+            "missing replay_layer must fail gauntlet"
+        );
+        assert!(!eval_no_replay.detectors.replay_measured);
+        assert_eq!(eval_no_replay.detectors.replay_max_abs_diff, None);
+        assert!(eval_no_replay.detectors.hidden_state_replay_drift);
+        assert_eq!(
+            eval_no_replay.detectors.replay_evidence_digest,
+            missing_replay_evidence_digest()
+        );
+        assert!(!eval_no_replay.stages[1].passed);
+
+        let mut bank = AnchorBank::new(3);
+        bank.push_batch("prior", &[vec![1.0, 0.0, 0.0]]).unwrap();
+        let before = bank.digest_hex();
+        let err = promote_gauntlet(
+            &req_no_replay,
+            &eval_no_replay,
+            &mut bank,
+            &[vec![0.0, 1.0, 0.0]],
+        )
+        .expect_err("absent replay must refuse promotion");
+        assert_eq!(err.refusal_code(), "FROB-REF-503");
+        assert_eq!(
+            bank.digest_hex(),
+            before,
+            "bank unchanged on missing replay"
+        );
+
+        // Trying to pair a valid eval from a replay-measured request onto a no-replay request fails.
+        let valid_eval = evaluate_gauntlet(&sample_req()).unwrap();
+        let err2 = promote_gauntlet(
+            &req_no_replay,
+            &valid_eval,
+            &mut bank,
+            &[vec![0.0, 1.0, 0.0]],
+        )
+        .expect_err("passing eval cannot bypass absent replay_layer");
+        assert_eq!(err2.refusal_code(), "FROB-REF-503");
+        assert_eq!(bank.digest_hex(), before);
+
+        // Missing cosmetic margins also cannot pass Stage 2 as zero sensitivity.
+        let mut req_no_cosmetic = sample_req();
+        req_no_cosmetic.cosmetic_twin_margins.clear();
+        let eval_no_cosmetic = evaluate_gauntlet(&req_no_cosmetic).expect("eval no cosmetic");
+        assert!(!eval_no_cosmetic.passed);
+        assert!(!eval_no_cosmetic.detectors.cosmetic_measured);
+        assert!(!eval_no_cosmetic.stages[1].passed);
+        assert!(promote_gauntlet(&req_no_cosmetic, &eval_no_cosmetic, &mut bank, &[]).is_err());
+        assert_eq!(bank.digest_hex(), before);
     }
 }

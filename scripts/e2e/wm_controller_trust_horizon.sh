@@ -40,7 +40,7 @@ mkdir -p "${TARGET_DIR}"
 # ---------------------------------------------------------------------------
 if e2e_plant "rgb-permutation"; then
   e2e_step "plant_rgb_permutation" "Plant RGB-only permutation with feature observations fixed"
-  e2e_cmd --name "controller_plant_rgb_permutation" -- \
+  e2e_cmd --name "controller_plant_rgb-permutation" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" "FROB_E2E_PLANT_RGB_PERMUTATION=1" \
     cargo test --offline -j 1 -p frob-worldmodel --test controller \
       controller_fixture_rgb_permutation_plant_control --manifest-path "${MANIFEST}" -- --nocapture
@@ -50,7 +50,7 @@ fi
 
 if e2e_plant "hidden-counter"; then
   e2e_step "plant_hidden_counter" "Plant missing cadence counter across tick-80 checkpoint restore"
-  e2e_cmd --name "controller_plant_hidden_counter" -- \
+  e2e_cmd --name "controller_plant_hidden-counter" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" "FROB_E2E_PLANT_HIDDEN_COUNTER=1" \
     cargo test --offline -j 1 -p frob-worldmodel --test controller \
       controller_fixture_hidden_counter_plant_control --manifest-path "${MANIFEST}" -- --nocapture

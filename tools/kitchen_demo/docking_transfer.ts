@@ -1,0 +1,241 @@
+/** bun tools/kitchen_demo/docking_transfer.ts
+ * Keep the straight 2 m calibration in docking_geometry.ts separate. The second
+ * layout, seeds, horizon and comparison rules are fixed before running either. */
+import {execFileSync} from 'node:child_process';
+import {initKitchenWasm} from '../../web/src/kitchen/badas_edge';
+import {ARCHETYPE_CATALOG} from '../../web/src/kitchen/frankensim_physics';
+import {BUILTIN_COMMISSARY, CommissaryFleetController, quatFromRpy,
+  type KitchenAabb, type TranslationLaw, type Vec3} from '../../web/src/kitchen/lie_fleet';
+import {floorRectGap} from '../../web/src/kitchen/patrol_footprint';
+
+const laws: TranslationLaw[] = ['log', 'body', 'half-angle'];
+const bodies = ['ackermann', 'mecanum', 'quad-mammal', 'mobile-manipulator'];
+const routes = ['aisle', 'pallet', 'egress', 'loaded', 'tilted', 'wet'] as const;
+const scenes = ['north', 'holdout'] as const;
+const clocks = [30, 60];
+const horizon = 30, toleranceM = .05, side = 24;
+const backend = 'rust-wasm-delassus-frob-lie';
+const idle = {source: 'idle', frame_seq: 0, latency_ms: 0, speed_mps: 0, steering_rad: 0, accel_mps2: 0, collision_risk: 0};
+
+interface Course {
+  scene: typeof scenes[number];
+  seed: number;
+  route: typeof routes[number];
+  start: Vec3;
+  rpy: Vec3;
+  path: Vec3[];
+  yaw: number;
+  fixtures: KitchenAabb[];
+  load?: {kg: number; offset: Vec3};
+}
+
+// Holdout has a shorter entry, opposite turn, different aisle width, docking
+// face and approach angles. The wet lane crosses the native spill in both maps.
+function course(scene: Course['scene'], seed: number, route: Course['route']): Course {
+  const second = scene === 'holdout', sign = second ? -1 : 1;
+  const jitter = ((Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32 - .5;
+  const x = second ? 15 : 12, y = second ? 14 : 10;
+  const p = (u: number, v: number): Vec3 => [x + u, y + sign * v, 0];
+  const box = (id: string, a: number, b: number, c: number, d: number): KitchenAabb =>
+    ({id, min_m: p(a, second ? d : b), max_m: [x + c, y + sign * (second ? b : d), 1.4]});
+  const start = p(second ? -1.7 : -2.2, .2 * jitter), yaw = sign * (second ? .52 : .32) + .25 * jitter;
+  const common = {scene, seed, route, start, rpy: [0, 0, yaw] as Vec3, yaw: 0};
+  const w = second ? .92 : 1.06;
+  switch (route) {
+    case 'aisle':
+    case 'loaded':
+      return {...common, path: [p(0, 0), p(0, second ? 2.6 : 2)], yaw: sign * Math.PI / 2,
+        fixtures: [box('inner', -3, w, -w, 3), box('end', w, -1.4, w + .4, 3), box('edge', -3, -1.4, w, -w)],
+        ...(route === 'loaded' ? {load: {kg: 8, offset: [.32, .23 * sign, .7] as Vec3}} : {})};
+    case 'pallet':
+      return {...common, start: p(-1.8, second ? .75 : .5), rpy: [0, 0, -yaw], path: [p(0, .1 * jitter)],
+        fixtures: [box('pallet', w, -.6, w + 1, .6), box('rack', -.9, -1.5, 1, -1.1)]};
+    case 'egress':
+      return {...common, start: p(0, .08 * jitter), rpy: [0, 0, .12 * jitter], path: [p(second ? -2.6 : -2, 0)],
+        fixtures: [box('bay', .94, -1, 1.3, 1), box('left', -1, .78, 1, 1.2), box('right', -1, -1.2, 1, -.78)]};
+    case 'tilted':
+      return {...common, rpy: [.09 * sign, -.07, 2 * yaw], path: [p(.4, .25)], fixtures: [box('island', -.6, -2, 1, -1.2)]};
+    case 'wet':
+      return {...common, start: [5.55, 8.7 + .5 * jitter, 0], path: [[9.5, 8.7 + .7 * sign, 0]],
+        fixtures: [box('sink', 6.6 - x, sign * (8.7 - y) - 2.2, 8.2 - x, sign * (8.7 - y) - 1.6)]};
+  }
+}
+
+export const manifest = scenes.flatMap(scene => (scene === 'north' ? [37, 983, 1729] : [257, 1193, 1891])
+  .flatMap(seed => routes.map(route => course(scene, seed, route))));
+
+interface Key extends Pick<Course, 'scene' | 'seed' | 'route'> {
+  body: string;
+  hz: number;
+  law: TranslationLaw;
+}
+export interface Delivery extends Key {
+  ticks: number;
+  settled_s: number | null;
+  min_clearance_m: number;
+  peak_slip: number;
+  peak_bumper_n: number;
+  contacts: number;
+  shield_ticks: number;
+  longest_stall_s: number;
+  reverse_m: number;
+  min_mu: number;
+  positive_drive_j: number;
+}
+
+function drive(fleet: CommissaryFleetController, c: Course, body: string, hz: number, law: TranslationLaw): Delivery {
+  fleet.reset();
+  const robot = fleet.robots.find(r => r.archetype_id === body);
+  if (!robot) throw new Error('Missing robot ' + body);
+  for (const other of [...fleet.robots]) if (other !== robot) fleet.removeRobot(other.id);
+  [robot.roll_rad, robot.pitch_rad, robot.yaw_rad] = c.rpy;
+  robot.pose = {t: [...c.start], q: quatFromRpy(...c.rpy)};
+  if (c.load) fleet.setPayload(robot.id, c.load.kg, c.load.offset);
+  if (c.route === 'wet') fleet.toggleHazard('wet_floor', true);
+  fleet.setTaskPath(robot.id, c.path, c.route, {yaw: c.yaw, toleranceM,
+    faceDockOnApproach: c.route === 'egress' ? 'throughout' : false});
+  const spec = ARCHETYPE_CATALOG[body]!;
+  const length = Math.max(spec.hull_half_len_m, .48 * spec.wheelbase_m);
+  const width = Math.max(spec.hull_half_wid_m, .52 * spec.track_width_m);
+  const fixtures = c.fixtures.map(({min_m: a, max_m: b}) => ({x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2,
+    c: 1, s: 0, length: (b[0] - a[0]) / 2, width: (b[1] - a[1]) / 2}));
+  // Sample the accepted hull, including both endpoints. Bumper and slip peaks
+  // also include the intermediate solver substep.
+  function clearance() {
+    const [x, y] = robot!.pose.t, c = Math.cos(robot!.yaw_rad), s = Math.sin(robot!.yaw_rad);
+    const dx = length * Math.abs(c) + width * Math.abs(s), dy = width * Math.abs(c) + length * Math.abs(s);
+    return Math.min(Math.min(x, side - x) - dx - .04, Math.min(y, side - y) - dy - .04,
+      ...fixtures.map(f => floorRectGap({x, y, c, s, length, width}, f).gap));
+  }
+  const row: Delivery = {scene: c.scene, seed: c.seed, route: c.route, body, hz, law, ticks: 0, settled_s: null,
+    min_clearance_m: clearance(), peak_slip: 0, peak_bumper_n: 0, contacts: 0, shield_ticks: 0,
+    longest_stall_s: 0, reverse_m: 0, min_mu: Infinity, positive_drive_j: 0};
+  let stationary = 0, touching = false;
+  while (row.ticks < hz * horizon) {
+    const frame = fleet.step(1 / hz, idle, undefined, law);
+    if (frame.engine_backend !== backend) throw new Error('Native mechanics unavailable');
+    const packet = frame.robots[0]!, contact = packet.mechanics.contact;
+    if (c.load && (packet.payload?.mass_kg !== c.load.kg || packet.mass_kg !== spec.mass_kg + c.load.kg ||
+        packet.inertia_zz_kgm2 <= spec.inertia_zz_kgm2)) throw new Error('Missing offset load in chassis dynamics');
+    const slip = contact.step_peak_slip_ratio, force = contact.bumper_force_n;
+    if (slip == null || ![...robot.pose.t, ...robot.pose.q, ...robot.linear_vel_mps, ...robot.angular_vel_rps,
+      ...packet.lie_control.xi_error_6d, force, slip, contact.mu_floor].every(Number.isFinite)) {
+      throw new Error('Incomplete native step ' + JSON.stringify(row));
+    }
+    row.ticks++;
+    row.min_clearance_m = Math.min(row.min_clearance_m, clearance());
+    row.min_mu = Math.min(row.min_mu, contact.mu_floor);
+    row.peak_slip = Math.max(row.peak_slip, slip);
+    row.peak_bumper_n = Math.max(row.peak_bumper_n, force);
+    if (!touching && force > 0) row.contacts++;
+    touching = force > 0;
+    if (packet.wm_fusion.shield_active) row.shield_ticks++;
+    row.reverse_m += Math.max(0, -robot.linear_vel_mps[0]) / hz;
+    // Sampled positive mechanical work per axis. Excludes regeneration, battery and idle losses.
+    for (const axis of packet.mechanics.actuators) row.positive_drive_j += Math.max(0, axis.power_w) / hz;
+    if (fleet.isTaskDocked(robot.id)) {
+      row.settled_s = row.ticks / hz;
+      break;
+    }
+    stationary = Math.hypot(...robot.linear_vel_mps) < .025 && Math.abs(robot.angular_vel_rps[2]) < .055 ? stationary + 1 : 0;
+    row.longest_stall_s = Math.max(row.longest_stall_s, stationary / hz);
+  }
+  return row;
+}
+
+export async function sweep(): Promise<Delivery[]> {
+  if (!(await initKitchenWasm())?.WasmKitchenPhysics) throw new Error('Native kitchen WASM required');
+  const rows: Delivery[] = [];
+  for (const c of manifest) {
+    const fleet = new CommissaryFleetController({...BUILTIN_COMMISSARY, room_width_m: side, room_depth_m: side, static_aabbs: c.fixtures});
+    if (!fleet.initializeNativeMechanics()) throw new Error('Native kitchen ABI unavailable');
+    try {
+      for (const body of bodies) for (const hz of clocks) for (const law of laws) rows.push(drive(fleet, c, body, hz, law));
+    } finally {
+      fleet['wasmPhysics']?.free?.();
+    }
+  }
+  return rows;
+}
+
+function key(k: Key) {
+  return [k.body, k.scene, k.route, k.seed, k.hz, k.law].join('/');
+}
+
+function quantile(values: number[], p: number) {
+  if (!values.length) return null;
+  const v = values.toSorted((a, b) => a - b);
+  if (p === .5 && v.length % 2 === 0) return (v[v.length / 2 - 1]! + v[v.length / 2]!) / 2;
+  return v[Math.ceil(v.length * p) - 1]!;
+}
+
+export function summarize(rows: Delivery[]) {
+  const index = new Map<string, Delivery>();
+  for (const r of rows) {
+    const id = key(r);
+    if (index.has(id)) throw new Error('Duplicate delivery ' + id);
+    if (!Number.isInteger(r.ticks) || r.ticks < 1 || r.ticks > horizon * r.hz ||
+        (r.settled_s === null ? r.ticks !== horizon * r.hz : r.settled_s !== r.ticks / r.hz) ||
+        !Number.isInteger(r.contacts) || !Number.isInteger(r.shield_ticks) ||
+        r.contacts > r.ticks || r.shield_ticks > r.ticks || r.longest_stall_s > r.ticks / r.hz ||
+        !Number.isFinite(r.min_clearance_m) || ![r.peak_slip, r.peak_bumper_n, r.contacts, r.shield_ticks,
+          r.longest_stall_s, r.reverse_m, r.min_mu, r.positive_drive_j].every(v => Number.isFinite(v) && v >= 0)) {
+      throw new Error('Invalid delivery ' + id);
+    }
+    index.set(id, r);
+  }
+  const groups = bodies.flatMap(body => laws.map(law => {
+    const layouts = scenes.map(scene => {
+      let attempts = 0, delivered = 0, lost = 0, gained = 0, regressions = 0, joules = 0;
+      const times: number[] = [], baseline: number[] = [], deltas: number[] = [];
+      for (const c of manifest) {
+        if (scene !== c.scene) continue;
+        for (const hz of clocks) {
+          const id = key({...c, body, hz, law});
+          const row = index.get(id), ref = index.get(key({...c, body, hz, law: 'log'}));
+          if (!row || !ref) throw new Error('Missing delivery in ' + id);
+          attempts++;
+          joules += row.positive_drive_j;
+          // Compare each pair, including censored attempts. An extra success
+          // on one course must never cancel a lost delivery on another.
+          if (row.contacts > ref.contacts || row.peak_bumper_n > ref.peak_bumper_n ||
+              row.peak_slip > ref.peak_slip || row.min_clearance_m < ref.min_clearance_m ||
+              row.shield_ticks > ref.shield_ticks || row.longest_stall_s > ref.longest_stall_s) regressions++;
+          if (row.settled_s === null) {
+            if (ref.settled_s !== null) lost++;
+            continue;
+          }
+          delivered++;
+          if (ref.settled_s === null) {
+            gained++;
+            continue;
+          }
+          times.push(row.settled_s);
+          baseline.push(ref.settled_s);
+          deltas.push(row.settled_s - ref.settled_s);
+        }
+      }
+      const median_delta_s = quantile(deltas, .5), p95_s = quantile(times, .95), log_p95_s = quantile(baseline, .95);
+      return {scene, attempts, delivered, censored: attempts - delivered, lost, gained, regressions,
+        matched: times.length, median_delta_s, p95_s, log_p95_s, drive_j_per_delivery: delivered ? joules / delivered : null,
+        passes: lost === 0 && regressions === 0 && median_delta_s !== null && median_delta_s < 0 &&
+          p95_s !== null && log_p95_s !== null && p95_s <= log_p95_s};
+    });
+    return {body, law, layouts, eligible: law !== 'log' && layouts.every(l => l.passes)};
+  }));
+  if (index.size !== bodies.length * laws.length * clocks.length * manifest.length) throw new Error('Unexpected delivery');
+  return groups;
+}
+
+if (import.meta.main) {
+  const git = (...args: string[]) => execFileSync('git', args, {cwd: import.meta.dir, encoding: 'utf8'}).trim();
+  const revision = git('rev-parse', 'HEAD');
+  const changes = git('status', '--porcelain', '--', 'docking_transfer.ts', '../../web/src/kitchen',
+    '../../web/src/figures', '../../web/static/kitchen/pkg');
+  const rows = await sweep();
+  const groups = summarize(rows);
+  console.log(JSON.stringify({kind: 'setup', revision, changes, backend, side, horizon, clocks, toleranceM, manifest,
+    clearance: 'minimum sampled hull gap (m)', energy: 'positive actuator work including failed attempts (J)'}));
+  for (const row of rows) console.log(JSON.stringify({kind: 'delivery', ...row}));
+  for (const group of groups) console.log(JSON.stringify({kind: 'comparison', ...group}));
+}

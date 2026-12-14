@@ -2458,7 +2458,8 @@ mod tests {
         assert_eq!(after1.bank.sample_count, 2);
 
         // Part 2: Two concurrent unpinned writers race under the commit lock.
-        // Both serialize cleanly into Gen 1 and Gen 2, preserving ALL three batches!
+        // Both evaluate Gen 0. The loser must measure Gen 1 before appending
+        // its batch, even without an explicit expected_parent or bank pin.
         let dir2 = test_scratch_dir("race_unpinned");
         let bank2 = dir2.join("anchor_bank.json");
         fs::write(&bank2, r#"{"dim":2,"samples":[[1.0,0.0]]}"#).unwrap();
@@ -2475,48 +2476,76 @@ mod tests {
             handles2.push(thread::spawn(move || {
                 let parent = archive_2x2(&[1.0, 0.0, 0.0, 1.0]);
                 let patched = archive_2x2(&[1.0, 0.0, 0.0, 1.3 + 0.1 * (idx as f64)]);
-                let req = passing_request(&parent, &patched, pchar, schar, None);
-                let eval = evaluate_gauntlet(&req).unwrap();
                 let mcw = vec![sample];
                 let key = format!("race-unpin-{idx}");
-                let rdig = compute_promotion_request_digest(
-                    &req.patch_id,
-                    &req.parent_weight_id,
-                    &req.patched_weight_id,
-                    &eval.eval_receipt_digest,
-                    None,
-                    None,
-                    &mcw,
-                );
-                bar.wait();
-                commit_promotion(
-                    &bp,
-                    &eval,
-                    &PromotionCommitRequest {
-                        idempotency_key: Some(&key),
-                        request_digest: &rdig,
-                        expected_parent: None,
-                        pinned_anchor_bank_digest: None,
-                        repaired_mcw_activations: &mcw,
-                    },
-                    |_| Ok(passing_request(&parent, &patched, pchar, schar, None)),
-                )
+                let attempt = |snapshot: &OpenedBank| {
+                    let measured = |bank: &AnchorBank| {
+                        passing_request(&parent, &patched, pchar, schar, Some(bank))
+                    };
+                    let req = measured(&snapshot.bank);
+                    let eval = evaluate_gauntlet(&req).unwrap();
+                    assert!(eval.passed);
+                    let rdig = compute_promotion_request_digest(
+                        &req.patch_id,
+                        &req.parent_weight_id,
+                        &req.patched_weight_id,
+                        &eval.eval_receipt_digest,
+                        None,
+                        None,
+                        &mcw,
+                    );
+                    if snapshot.generation == 0 {
+                        bar.wait();
+                    }
+                    commit_promotion(
+                        &bp,
+                        &eval,
+                        &PromotionCommitRequest {
+                            idempotency_key: Some(&key),
+                            request_digest: &rdig,
+                            expected_parent: None,
+                            pinned_anchor_bank_digest: None,
+                            repaired_mcw_activations: &mcw,
+                        },
+                        |bank| Ok(measured(bank)),
+                    )
+                };
+                let snapshot = open_authoritative_bank(&bp, false).unwrap();
+                assert_eq!(snapshot.generation, 0);
+                match attempt(&snapshot) {
+                    Ok(first) => (first, false),
+                    Err(WeightsError::DigestMismatch { context, .. })
+                        if context == "frob.anchor_bank/2" =>
+                    {
+                        let current = open_authoritative_bank(&bp, false).unwrap();
+                        assert_eq!(current.generation, 1);
+                        let second = attempt(&current).unwrap();
+                        assert_eq!(second.prior_anchor_bank_digest, current.anchor_bank_digest);
+                        (second, true)
+                    }
+                    Err(err) => panic!("unexpected unpinned promotion failure: {err}"),
+                }
             }));
         }
         let mut gens = Vec::new();
+        let mut remeasured = 0;
         for h in handles2 {
-            let c = h.join().unwrap().unwrap();
+            let (c, retried) = h.join().unwrap();
+            remeasured += usize::from(retried);
             gens.push(c.generation);
             let resolved =
                 resolve_certificate_generation(&bank2, c.cert_bundle_json.as_bytes()).unwrap();
             assert_eq!(resolved.generation, c.generation);
         }
         gens.sort_unstable();
+        assert_eq!(remeasured, 1);
         assert_eq!(gens, vec![1, 2]);
         let after2 = open_authoritative_bank(&bank2, false).unwrap();
         assert_eq!(after2.generation, 2);
         assert_eq!(after2.bank.batch_labels.len(), 3);
         assert_eq!(after2.bank.sample_count, 3);
+        assert!(after2.bank.samples().contains(&vec![0.0, 1.0]));
+        assert!(after2.bank.samples().contains(&vec![0.25, 0.75]));
     }
 
     #[test]

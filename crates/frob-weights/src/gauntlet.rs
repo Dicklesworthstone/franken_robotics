@@ -1430,6 +1430,8 @@ pub fn verify_eval_binding(
 /// Stage 5 (`weights.promote`): verify bound gauntlet evaluation matches `req` and passed,
 /// update cumulative `AnchorBank` with repaired MCW activations, and emit a canonical
 /// `frob.cert/1` `weight-patch-audit` bundle verifiable offline by `frob-verify`.
+/// Scalar-only reports can seed an empty bank. Once it has samples, require
+/// the measured checkpoint pair and the exact pre-append bank.
 pub fn promote_gauntlet(
     req: &GauntletRequest,
     eval: &GauntletEvalReport,
@@ -1441,6 +1443,16 @@ pub fn promote_gauntlet(
         anchor_bank.verify_digest(&observed.bank_digest)?;
     }
     let verified_eval = verify_eval_binding(req, eval)?;
+    if !anchor_bank.samples().is_empty() && verified_eval.measured_anchors.is_none() {
+        return Err(mismatch(
+            "promote_gauntlet.anchor_measurement",
+            format!(
+                "weights.eval --anchor-bank for {}",
+                anchor_bank.digest_hex()
+            ),
+            "receipt without protected samples",
+        ));
+    }
 
     // frob-cert encloses leakage on a 2^-64 grid. Never append samples
     // for an otherwise passing result the audit cannot certify on that grid.
@@ -1743,6 +1755,15 @@ mod tests {
         });
         request.replay_probe = vec![1.0];
         let legacy = evaluate_gauntlet(&request).unwrap();
+        assert!(legacy.passed);
+        for populated in [&mut a, &mut b] {
+            let before = populated.clone();
+            let err = promote_gauntlet(&request, &legacy, populated, &[vec![0.5]]).unwrap_err();
+            assert_eq!(err.refusal_code(), "FROB-REF-503");
+            assert!(matches!(err, WeightsError::DigestMismatch { context, .. }
+                if context == "promote_gauntlet.anchor_measurement"));
+            assert_eq!(*populated, before);
+        }
         assert!(
             !legacy
                 .to_canonical_receipt_json()

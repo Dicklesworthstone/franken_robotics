@@ -433,8 +433,7 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
     use frob_weights::TensorDtype;
     use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
 
-    let tmp = std::env::temp_dir().join(format!("frob_verbs_weights_{}", std::process::id()));
-    let _ = fs::create_dir_all(&tmp);
+    let tmp = bank_test_dir("weights_roundtrip");
     let base_path = tmp.join("base.safetensors");
     let patched_path = tmp.join("patched.safetensors");
     let spec_path = tmp.join("patch_spec.json");
@@ -752,28 +751,51 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
                 Some(true)
             );
 
-            let env_promo = exec_i(
-                "weights.promote",
-                Tree::Obj(vec![
-                    (
-                        "patch".into(),
-                        Tree::Str(suite_path.to_string_lossy().into_owned()),
-                    ),
-                    (
-                        "anchor_bank".into(),
-                        Tree::Str(bank_path.to_string_lossy().into_owned()),
-                    ),
-                    (
-                        "eval_receipt".into(),
-                        Tree::Str(receipt_path.to_string_lossy().into_owned()),
-                    ),
-                    (
-                        "out_cert".into(),
-                        Tree::Str(cert_path.to_string_lossy().into_owned()),
-                    ),
-                    ("idempotency_key".into(), Tree::Str("wp-promo-1".into())),
-                ]),
+            let promote = |target: &std::path::Path, key: &str| {
+                exec_i(
+                    "weights.promote",
+                    Tree::Obj(vec![
+                        (
+                            "patch".into(),
+                            Tree::Str(suite_path.to_string_lossy().into_owned()),
+                        ),
+                        (
+                            "anchor_bank".into(),
+                            Tree::Str(target.to_string_lossy().into_owned()),
+                        ),
+                        (
+                            "eval_receipt".into(),
+                            Tree::Str(receipt_path.to_string_lossy().into_owned()),
+                        ),
+                        (
+                            "out_cert".into(),
+                            Tree::Str(cert_path.to_string_lossy().into_owned()),
+                        ),
+                        ("idempotency_key".into(), Tree::Str(key.into())),
+                    ]),
+                )
+            };
+            // Replay alone cannot certify the existing three-coordinate sample.
+            let original = fs::read(&bank_path).unwrap();
+            let denied = promote(&bank_path, "wp-no-measurement");
+            assert_eq!(
+                denied.refusal_code(),
+                Some("FROB-REF-503"),
+                "{}",
+                denied.as_str()
             );
+            assert!(
+                denied
+                    .as_str()
+                    .contains("promote_gauntlet.anchor_measurement")
+            );
+            assert_eq!(fs::read(&bank_path).unwrap(), original);
+            let ledger = frob_weights::store::store_dir_for_bank(&bank_path).unwrap();
+            assert!(!ledger.join("head.json").exists() && !cert_path.exists());
+
+            let bootstrap = tmp.join("bootstrap.json");
+            fs::write(&bootstrap, r#"{"dim":3,"samples":[]}"#).unwrap();
+            let env_promo = promote(&bootstrap, "wp-promo-1");
             assert_eq!(
                 env_promo.exit().code(),
                 0,
@@ -797,6 +819,12 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
             assert!(cert_bytes.contains("\"kind\":\"weight-patch-audit\""));
             assert!(cert_bytes.contains("\"claim_carries_interim\":true"));
             assert!(cert_bytes.contains("\"execution_authorized\":false"));
+            let replay = promote(&bootstrap, "wp-promo-1");
+            assert_eq!(replay.exit().code(), 0, "{}", replay.as_str());
+            assert_eq!(fs::read_to_string(&cert_path).unwrap(), cert_bytes);
+            let current = frob_weights::store::open_authoritative_bank(&bootstrap, false).unwrap();
+            assert_eq!(current.generation, 1);
+            assert_eq!(current.bank.samples(), &[vec![0.5, -0.2, 0.1]]);
         },
     );
 }
@@ -1555,6 +1583,40 @@ fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
             )
         };
         let promote = |key| promote_to(key, &bank, &cert);
+        // A genuine scalar-only eval passes on the manifest's claimed zero.
+        // It cannot prove anything about either equal-covariance bank.
+        let scalar = run(
+            "weights.eval",
+            "scalar-only",
+            &[
+                ("weight", &patched),
+                ("suite", &suite),
+                ("out_receipt", &receipt),
+            ],
+        );
+        assert_eq!(scalar.exit().code(), 0, "{}", scalar.as_str());
+        let result = scalar.tree().get("result").unwrap();
+        assert_eq!(result.get("passed"), Some(&Tree::Bool(true)));
+        assert!(result.get("anchor_bank_digest").is_none());
+        let ledger = frob_weights::store::store_dir_for_bank(&bank).unwrap();
+        let head = ledger.join("head.json");
+        for (key, rows) in [("scalar-good", good), ("scalar-bad", bad)] {
+            fs::write(&bank, rows).unwrap();
+            let denied = promote(key);
+            assert_eq!(
+                denied.refusal_code(),
+                Some("FROB-REF-503"),
+                "{}",
+                denied.as_str()
+            );
+            assert!(
+                denied
+                    .as_str()
+                    .contains("promote_gauntlet.anchor_measurement")
+            );
+            assert_eq!(fs::read_to_string(&bank).unwrap(), rows);
+            assert!(!head.exists() && !cert.exists());
+        }
         fs::write(&bank, bad).unwrap();
         let rejected = evaluate("exceeds");
         assert_eq!(rejected.exit().code(), 0, "{}", rejected.as_str());
@@ -1617,8 +1679,6 @@ fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
         assert!(wrong.as_str().contains("gauntlet.patched_weight_id"));
         let alias = via_id("receipt-alias", patched_id, &tmp.join("./bank.json"));
         assert_eq!(alias.refusal_code(), Some("FROB-REF-802"));
-        let ledger = frob_weights::store::store_dir_for_bank(&bank).unwrap();
-        let head = ledger.join("head.json");
         for (key, dest) in [
             ("alias-bank", &bank),
             ("alias-receipt", &receipt),
@@ -1921,6 +1981,10 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
                     "out_receipt".into(),
                     Tree::Str(rec_a_path.to_string_lossy().into_owned()),
                 ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
+                ),
                 ("idempotency_key".into(), Tree::Str("eval-a".into())),
             ]),
         );
@@ -1955,6 +2019,10 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
                 (
                     "out_receipt".into(),
                     Tree::Str(rec_b_path.to_string_lossy().into_owned()),
+                ),
+                (
+                    "anchor_bank".into(),
+                    Tree::Str(bank_path.to_string_lossy().into_owned()),
                 ),
                 ("idempotency_key".into(), Tree::Str("eval-b".into())),
             ]),
@@ -2363,11 +2431,51 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
             Some("FROB-REF-503")
         );
 
-        let promo_b = exec(
-            "weights.promote",
+        // B evaluated the same initial samples as A. A's new row changes
+        // B's leakage from zero to 0.25, beyond the unchanged 0.01 limit.
+        let promote_b = |source: &std::path::Path, receipt: &std::path::Path, key: &str| {
+            exec(
+                "weights.promote",
+                Tree::Obj(vec![
+                    (
+                        "patch".into(),
+                        Tree::Str(suite_b_path.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "anchor_bank".into(),
+                        Tree::Str(source.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "eval_receipt".into(),
+                        Tree::Str(receipt.to_string_lossy().into_owned()),
+                    ),
+                    (
+                        "out_cert".into(),
+                        Tree::Str(cert_b.to_string_lossy().into_owned()),
+                    ),
+                    ("idempotency_key".into(), Tree::Str(key.into())),
+                ]),
+            )
+        };
+        let prior_bytes = fs::read(&bank_path).unwrap();
+        let head = frob_weights::store::store_dir_for_bank(&bank_path)
+            .unwrap()
+            .join("head.json");
+        let prior_head = fs::read(&head).unwrap();
+        let stale = promote_b(&bank_path, &rec_b_path, "stale-b");
+        assert_eq!(stale.refusal_code(), Some("FROB-REF-503"));
+        assert!(stale.as_str().contains("frob.anchor_bank/2"));
+        assert!(!cert_b.exists());
+        let new_receipt = tmp.join("receipt_b_after_a.json");
+        let checked = exec(
+            "weights.eval",
             Tree::Obj(vec![
                 (
-                    "patch".into(),
+                    "weight".into(),
+                    Tree::Str(patched_b.to_string_lossy().into_owned()),
+                ),
+                (
+                    "suite".into(),
                     Tree::Str(suite_b_path.to_string_lossy().into_owned()),
                 ),
                 (
@@ -2375,17 +2483,47 @@ fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missi
                     Tree::Str(bank_path.to_string_lossy().into_owned()),
                 ),
                 (
-                    "eval_receipt".into(),
-                    Tree::Str(rec_b_path.to_string_lossy().into_owned()),
+                    "out_receipt".into(),
+                    Tree::Str(new_receipt.to_string_lossy().into_owned()),
                 ),
-                (
-                    "out_cert".into(),
-                    Tree::Str(cert_b.to_string_lossy().into_owned()),
-                ),
-                ("idempotency_key".into(), Tree::Str("promo-ok-b".into())),
+                ("idempotency_key".into(), Tree::Str("eval-b-after-a".into())),
             ]),
         );
+        assert_eq!(checked.exit().code(), 0, "{}", checked.as_str());
+        let observed = checked.tree().get("result").unwrap();
+        assert_eq!(
+            observed.get("anchor_bank_digest").and_then(Tree::as_str),
+            Some(promoted)
+        );
+        assert_eq!(
+            observed.get("anchor_leakage").and_then(Tree::as_f64),
+            Some(1.15 - 0.9)
+        );
+        assert_eq!(observed.get("passed"), Some(&Tree::Bool(false)));
+        let failed = promote_b(&bank_path, &new_receipt, "leaky-b");
+        assert_eq!(
+            failed.refusal_code(),
+            Some("FROB-REF-505"),
+            "{}",
+            failed.as_str()
+        );
+        assert!(failed.as_str().contains("max_leakage"));
+        assert!(!cert_b.exists());
+        assert_eq!(fs::read(&bank_path).unwrap(), prior_bytes);
+        assert_eq!(fs::read(&head).unwrap(), prior_head);
+        let seed_b = tmp.join("bank_b.json");
+        fs::write(&seed_b, r#"{"dim":2,"samples":[[1.0,0.0]]}"#).unwrap();
+        let promo_b = promote_b(&seed_b, &rec_b_path, "promo-ok-b");
         assert_eq!(promo_b.exit().code(), 0, "promo B: {}", promo_b.as_str());
+        assert_eq!(
+            promo_b
+                .tree()
+                .get("result")
+                .unwrap()
+                .get("prior_anchor_bank_digest")
+                .and_then(Tree::as_str),
+            Some(prior)
+        );
         assert_ne!(
             promo_a
                 .tree()

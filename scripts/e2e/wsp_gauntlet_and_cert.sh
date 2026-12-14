@@ -588,6 +588,12 @@ BASE_CKPT="${WORK}/base_head.safetensors"
 PATCHED_A="${WORK}/patched_head_a.safetensors"
 PATCHED_B="${WORK}/patched_head_b.safetensors"
 ANCHOR_BANK="${WORK}/anchor_bank.json"
+BANK_B="${WORK}/bank_b.json"
+CONTROL_BANK="${WORK}/control_bank.json"
+cp "${ANCHOR_BANK}" "${BANK_B}"
+cp "${ANCHOR_BANK}" "${CONTROL_BANK}"
+SEED_INFO="$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_bank_v2 "${ANCHOR_BANK}")"
+SEED_DIGEST="${SEED_INFO%%|*}"
 BANK_B3_INITIAL="$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from blake3_ref import Blake3Hasher; h=Blake3Hasher(); h.update(Path(sys.argv[2]).read_bytes()); print(h.finalize().hex())' "${E2E_REPO_ROOT}/tools/oracle/design_canon" "${ANCHOR_BANK}")"
 CERT_A="${WORK}/patch_audit_a.frobcert"
 CERT_B="${WORK}/patch_audit_b.frobcert"
@@ -648,6 +654,7 @@ e2e_cmd --name "weights_patch_head_a" -- \
 e2e_assert_eq "weights_patch_a_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "weights_patch_a_ok" "/ok" "true"
 e2e_assert_json "weights_patch_a_op" "/result/operator_kind" "RankKCausalEdit"
+e2e_assert_json "weights_patch_a_samples" "/result/anchor_bank_digest" "${SEED_DIGEST}"
 PATCH_ID_A="$(e2e_get "/result/patch_id")"
 PATCHED_WID_A="$(e2e_get "/result/patched_weight_id")"
 e2e_assert_file "patched_a_exists" "${PATCHED_A}"
@@ -655,10 +662,11 @@ e2e_assert_file "patched_a_exists" "${PATCHED_A}"
 e2e_cmd --name "weights_patch_head_b" -- \
   "${FROB_BIN}" weights patch "${BASE_CKPT}" \
   --spec "${WORK}/patch_spec_b.json" --out "${PATCHED_B}" \
-  --anchor-bank "${ANCHOR_BANK}" --symmetry-mode exact-group \
+  --anchor-bank "${BANK_B}" --symmetry-mode exact-group \
   --key wsp04-patch-b --json
 e2e_assert_eq "weights_patch_b_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "weights_patch_b_ok" "/ok" "true"
+e2e_assert_json "weights_patch_b_samples" "/result/anchor_bank_digest" "${SEED_DIGEST}"
 PATCH_ID_B="$(e2e_get "/result/patch_id")"
 PATCHED_WID_B="$(e2e_get "/result/patched_weight_id")"
 e2e_assert_file "patched_b_exists" "${PATCHED_B}"
@@ -686,10 +694,11 @@ if e2e_plant "sub-ulp-patch"; then
   e2e_cmd --name "weights_eval_plant_sub-ulp-patch" -- \
     env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
     --suite "${WORK}/suite_sub_ulp.json" --parent-weight "${BASE_CKPT}" \
+    --anchor-bank "${CONTROL_BANK}" \
     --out-receipt "${WORK}/receipt_sub_ulp.json" --key wsp04-plant-eval-ulp --json
   e2e_cmd --name "weights_promote_plant_sub-ulp-patch" -- \
     env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_sub_ulp.json" \
-    --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_sub_ulp.json" \
+    --anchor-bank "${CONTROL_BANK}" --eval-receipt "${WORK}/receipt_sub_ulp.json" \
     --out-cert "${WORK}/bad_ulp.frobcert" --key wsp04-plant-ulp --json
   e2e_assert_eq "plant_sub-ulp-patch_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
@@ -700,10 +709,11 @@ if e2e_plant "high-regression"; then
   e2e_cmd --name "weights_eval_plant_high-regression" -- \
     env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
     --suite "${WORK}/suite_high_reg.json" --parent-weight "${BASE_CKPT}" \
+    --anchor-bank "${CONTROL_BANK}" \
     --out-receipt "${WORK}/receipt_high_reg.json" --key wsp04-plant-eval-reg --json
   e2e_cmd --name "weights_promote_plant_high-regression" -- \
     env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_high_reg.json" \
-    --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_high_reg.json" \
+    --anchor-bank "${CONTROL_BANK}" --eval-receipt "${WORK}/receipt_high_reg.json" \
     --out-cert "${WORK}/bad_reg.frobcert" --key wsp04-plant-reg --json
   e2e_assert_eq "plant_high-regression_exit_zero" "${E2E_LAST_EXIT}" "0"
   exit 0
@@ -719,8 +729,11 @@ RECEIPT_B="${WORK}/receipt_b.json"
 e2e_cmd --name "weights_eval_a" -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
   --suite "${WORK}/suite_a.json" --parent-weight "${BASE_CKPT}" \
+  --anchor-bank "${ANCHOR_BANK}" \
   --alpha-den 20 --out-receipt "${RECEIPT_A}" --key wsp04-eval-a --json
 e2e_assert_eq "weights_eval_a_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_eval_a_samples" "/result/anchor_bank_digest" "${SEED_DIGEST}"
+e2e_assert_json "weights_eval_a_leakage" "/result/anchor_leakage" "0"
 e2e_assert_json "weights_eval_a_passed" "/result/passed" "true"
 e2e_assert_json "weights_eval_a_interim" "/result/interim" "true"
 e2e_assert_json "weights_eval_a_stages_run" "/result/stages_run" "4"
@@ -739,8 +752,11 @@ S4_A="$(e2e_get "/result/stages/3/receipt_digest")"
 e2e_cmd --name "weights_eval_b" -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_B}" \
   --suite "${WORK}/suite_b.json" --parent-weight "${BASE_CKPT}" \
+  --anchor-bank "${BANK_B}" \
   --alpha-den 20 --out-receipt "${RECEIPT_B}" --key wsp04-eval-b --json
 e2e_assert_eq "weights_eval_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_eval_b_samples" "/result/anchor_bank_digest" "${SEED_DIGEST}"
+e2e_assert_json "weights_eval_b_leakage" "/result/anchor_leakage" "0"
 e2e_assert_json "weights_eval_b_passed" "/result/passed" "true"
 e2e_assert_json "weights_eval_b_interim" "/result/interim" "true"
 e2e_assert_json "weights_eval_b_replay_measured" "/result/replay_measured" "true"
@@ -772,15 +788,17 @@ e2e_assert_json "weights_promote_a_exec_auth" "/result/execution_authorized" "fa
 e2e_assert_file "cert_a_exists" "${CERT_A}"
 CERT_A_B3="$(e2e_get "/result/cert_blake3")"
 PRIOR_BANK_A="$(e2e_get "/result/prior_anchor_bank_digest")"
+e2e_assert_eq "weights_promote_a_samples" "${PRIOR_BANK_A}" "${SEED_DIGEST}"
 POST_BANK_A="$(e2e_get "/result/anchor_bank_digest")"
 e2e_assert_eq "cert_a_blake3_len" "${#CERT_A_B3}" "64"
 assert_distinct "bank_digest_advanced_a" "${PRIOR_BANK_A}" "${POST_BANK_A}"
 
 e2e_cmd --name "weights_promote_b" -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_b.json" \
-  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_B}" \
+  --anchor-bank "${BANK_B}" --eval-receipt "${RECEIPT_B}" \
   --out-cert "${CERT_B}" --key wsp04-prom-b --json
 e2e_assert_eq "weights_promote_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "weights_promote_b_samples" "/result/prior_anchor_bank_digest" "${SEED_DIGEST}"
 e2e_assert_json "weights_promote_b_interim" "/result/interim" "true"
 e2e_assert_json "weights_promote_b_eval_dig" "/result/eval_receipt_digest" "${EVAL_DIG_B}"
 e2e_assert_file "cert_b_exists" "${CERT_B}"
@@ -853,31 +871,69 @@ done
 # ---------------------------------------------------------------------------
 e2e_step "cross_run_and_incomplete_rejections" "Verify swapped receipts, mixed stages, changed replay probe, absent replay layer, and rehashed-envelope cert attacks fail at the exact field with bank unchanged"
 
-# 6a. Handler-entry rejections:
+# A's repair adds e4. B was harmless on e1 and e3, but changes e4 by 0.45.
+# Neither the stale measurement nor a fresh scalar-only receipt may certify B.
+e2e_expect_refusal FROB-REF-503 3 -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_b.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_B}" \
+  --out-cert "${WORK}/stale_b.frobcert" --key wsp04-stale-b --json
+e2e_assert_json "stale_b_bank" "/refusal/pointer" "/weight_id/frob.anchor_bank/2"
+
+e2e_cmd --name "weights_eval_scalar_b" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_B}" \
+  --suite "${WORK}/suite_b.json" --parent-weight "${BASE_CKPT}" \
+  --out-receipt "${WORK}/scalar_b.json" --key wsp04-eval-scalar-b --json
+e2e_assert_eq "scalar_b_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "scalar_b_claim_passes" "/result/passed" "true"
+e2e_expect_refusal FROB-REF-503 3 -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_b.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/scalar_b.json" \
+  --out-cert "${WORK}/scalar_b.frobcert" --key wsp04-scalar-b --json
+e2e_assert_json "scalar_b_missing_samples" "/refusal/pointer" "/weight_id/promote_gauntlet.anchor_measurement"
+
+e2e_cmd --name "weights_eval_b_after_a" -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_B}" \
+  --suite "${WORK}/suite_b.json" --parent-weight "${BASE_CKPT}" --anchor-bank "${ANCHOR_BANK}" \
+  --out-receipt "${WORK}/b_after_a.json" --key wsp04-eval-b-after-a --json
+e2e_assert_eq "b_after_a_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "b_after_a_samples" "/result/anchor_bank_digest" "${POST_BANK_A}"
+e2e_assert_close "b_after_a_leakage" "$(e2e_get /result/anchor_leakage)" 0.45 abs 1e-15
+e2e_assert_json "b_after_a_detector" "/result/eval_receipt/detectors/anchor_leakage" "true"
+e2e_assert_json "b_after_a_failed" "/result/passed" "false"
+e2e_expect_refusal FROB-REF-505 3 -- \
+  env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_b.json" \
+  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/b_after_a.json" \
+  --out-cert "${WORK}/b_after_a.frobcert" --key wsp04-b-after-a --json
+e2e_assert_json "b_after_a_limit" "/refusal/pointer" "/null_space/max_leakage"
+for rejected in stale_b scalar_b b_after_a; do
+  e2e_assert_eq "${rejected}_no_cert" "$([ ! -e "${WORK}/${rejected}.frobcert" ] && echo absent || echo present)" absent
+done
+
+# 6a. Keep the seed bank fixed so a stale bank cannot mask a crossed receipt.
 e2e_expect_refusal FROB-REF-802 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
-  --anchor-bank "${ANCHOR_BANK}" --out-cert "${WORK}/refused_missing.frobcert" \
+  --anchor-bank "${CONTROL_BANK}" --out-cert "${WORK}/refused_missing.frobcert" \
   --key wsp04-ref-miss --json
 e2e_assert_eq "promote_missing_receipt_exit" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "promote_missing_receipt_code" "/refusal/code" "FROB-REF-802"
 
 e2e_expect_refusal FROB-REF-503 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
-  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_B}" \
+  --anchor-bank "${CONTROL_BANK}" --eval-receipt "${RECEIPT_B}" \
   --out-cert "${WORK}/refused_cross.frobcert" --key wsp04-ref-cross --json
 e2e_assert_eq "promote_cross_exit" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "promote_cross_code" "/refusal/code" "FROB-REF-503"
 
 e2e_expect_refusal FROB-REF-503 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
-  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_mixed_stage2.json" \
+  --anchor-bank "${CONTROL_BANK}" --eval-receipt "${WORK}/receipt_mixed_stage2.json" \
   --out-cert "${WORK}/refused_stage2.frobcert" --key wsp04-ref-s2 --json
 e2e_assert_eq "promote_mixed_stage2_exit" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "promote_mixed_stage2_code" "/refusal/code" "FROB-REF-503"
 
 e2e_expect_refusal FROB-REF-503 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a_changed_probe.json" \
-  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_A}" \
+  --anchor-bank "${CONTROL_BANK}" --eval-receipt "${RECEIPT_A}" \
   --out-cert "${WORK}/refused_probe.frobcert" --key wsp04-ref-probe --json
 e2e_assert_eq "promote_changed_probe_exit" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "promote_changed_probe_code" "/refusal/code" "FROB-REF-503"
@@ -893,10 +949,13 @@ e2e_assert_json "eval_absent_replay_passed_false" "/result/passed" "false"
 
 e2e_expect_refusal FROB-REF-503 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a_no_replay.json" \
-  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_A}" \
+  --anchor-bank "${CONTROL_BANK}" --eval-receipt "${RECEIPT_A}" \
   --out-cert "${WORK}/refused_norep.frobcert" --key wsp04-ref-norep --json
 e2e_assert_eq "promote_absent_replay_exit" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "promote_absent_replay_code" "/refusal/code" "FROB-REF-503"
+e2e_assert_json "promote_absent_replay_field" "/refusal/pointer" "/weight_id/promote_gauntlet.patched_weight"
+e2e_assert_eq "control_bank_unchanged" "$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_bank_v2 "${CONTROL_BANK}")" "${SEED_INFO}"
+e2e_assert_eq "control_no_head" "$([ ! -e "${WORK}/.control_bank.json.wsp-ledger/head.json" ] && echo absent || echo present)" absent
 
 BANK_B3_AFTER="$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from blake3_ref import Blake3Hasher; h=Blake3Hasher(); h.update(Path(sys.argv[2]).read_bytes()); print(h.finalize().hex())' "${E2E_REPO_ROOT}/tools/oracle/design_canon" "${ANCHOR_BANK}")"
 HEAD_B3_AFTER="$(python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from blake3_ref import Blake3Hasher; h=Blake3Hasher(); h.update(Path(sys.argv[2]).read_bytes()); print(h.finalize().hex())' "${E2E_REPO_ROOT}/tools/oracle/design_canon" "${HEAD_FILE}")"
@@ -956,23 +1015,25 @@ e2e_expect_caught "nc_relabelled_interim_rejected" -- \
 e2e_cmd --name "weights_eval_sub_ulp" -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
   --suite "${WORK}/suite_sub_ulp.json" --parent-weight "${BASE_CKPT}" \
+  --anchor-bank "${CONTROL_BANK}" \
   --out-receipt "${WORK}/receipt_sub_ulp_inline.json" --key wsp04-eval-ulp --json
 e2e_assert_eq "eval_sub_ulp_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "eval_sub_ulp_failed" "/result/passed" "false"
 e2e_expect_caught "nc_sub_ulp_promote_refused" -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_sub_ulp.json" \
-  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_sub_ulp_inline.json" \
+  --anchor-bank "${CONTROL_BANK}" --eval-receipt "${WORK}/receipt_sub_ulp_inline.json" \
   --out-cert "${WORK}/neg_ulp.frobcert" --key wsp04-prom-ulp --json
 
 e2e_cmd --name "weights_eval_high_reg" -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights eval "${PATCHED_A}" \
   --suite "${WORK}/suite_high_reg.json" --parent-weight "${BASE_CKPT}" \
+  --anchor-bank "${CONTROL_BANK}" \
   --out-receipt "${WORK}/receipt_high_reg_inline.json" --key wsp04-eval-reg --json
 e2e_assert_eq "eval_high_reg_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "eval_high_reg_failed" "/result/passed" "false"
 e2e_expect_caught "nc_high_reg_promote_refused" -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_high_reg.json" \
-  --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_high_reg_inline.json" \
+  --anchor-bank "${CONTROL_BANK}" --eval-receipt "${WORK}/receipt_high_reg_inline.json" \
   --out-cert "${WORK}/neg_reg.frobcert" --key wsp04-prom-reg --json
 
 # ---------------------------------------------------------------------------

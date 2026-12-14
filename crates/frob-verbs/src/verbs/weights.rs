@@ -2326,6 +2326,19 @@ fn promote(
         }
     };
     let eval_report = parse_eval_receipt_tree(&receipt_tree)?;
+    // A measured receipt paired with an ID-only manifest has lost one of
+    // its inputs. Report the binding mismatch before resolving the head.
+    if eval_report.measured_anchors.is_some() {
+        for field in ["parent_weight", "patched_weight"] {
+            if spec.get(field).and_then(Tree::as_str).is_none() {
+                return Err(weights_fault(WeightsError::DigestMismatch {
+                    context: format!("promote_gauntlet.{field}"),
+                    expected: "checkpoint path for measured evaluation".to_owned(),
+                    observed: "missing".to_owned(),
+                }));
+            }
+        }
+    }
 
     let fault_boundary = current_interim_fault_boundary();
     if let InterimFaultBoundary::Invalid(bad) = &fault_boundary {

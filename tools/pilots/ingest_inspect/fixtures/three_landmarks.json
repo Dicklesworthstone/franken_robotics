@@ -1,0 +1,40 @@
+{
+  "version": "house-digital-twin-index/1-synthetic",
+  "synthetic": true,
+  "geometry": {
+    "path": "meshes/synthetic_kitchen.glb",
+    "stable_feature_ids": true,
+    "units": "m",
+    "triangle_count": 4096
+  },
+  "landmarks": {
+    "path": "DIGITAL_TWIN_INDEX.json#/landmarks",
+    "frame": "room_world_m",
+    "points": [
+      {"id": "LM-A", "xyz_m": [0.0, 0.0, 0.0]},
+      {"id": "LM-B", "xyz_m": [1.0, 0.0, 0.0]},
+      {"id": "LM-C", "xyz_m": [0.0, 1.0, 0.0]}
+    ]
+  },
+  "scale_witness": {
+    "path": "DIGITAL_TWIN_INDEX.json#/scale_witness",
+    "object": "synthetic_doorway_width",
+    "true_size_m": 0.800,
+    "measured_size_m": 0.796,
+    "uncertainty_m": 0.004,
+    "surveyed": false
+  },
+  "coverage": {
+    "path": "coverage/synthetic_surface_confidence.bin",
+    "distinguishes_unknown": true
+  },
+  "coordinate_contract": {
+    "path": "DIGITAL_TWIN_INDEX.json#/coordinate_contract",
+    "handedness": "right-handed",
+    "up_axis": "+Z"
+  },
+  "privacy": {
+    "path": "DIGITAL_TWIN_INDEX.json#/privacy",
+    "private": true
+  }
+}

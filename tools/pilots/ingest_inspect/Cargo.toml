@@ -1,0 +1,16 @@
+[package]
+name = "ingest_inspect_pilot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Standalone host twin-package checklist inspector for PILOT-HAB-03 (N19c-01, WP-32, KILL-INGEST)"
+
+[lib]
+name = "ingest_inspect_pilot"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ingest_inspect_pilot"
+path = "src/main.rs"
+
+[dependencies]

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { keyedUniform, parseFactorFile } from "./shift_factors";
 import {
   band, bandNeedsRange, crewSigns, factorAt, insensitiveFactors, morrisDesign, morrisEffects, morrisFactors, morrisRuns, quantile, screeningShares,
-  signSchedule, signTest, zeroCrossing, zeroCrossings, type MorrisFactor,
+  morrisVariance, signSchedule, signTest, zeroCrossing, zeroCrossings, type MorrisFactor,
 } from "./shift_screening";
 import shipped from "./shift_factors.json";
 
@@ -106,10 +106,48 @@ test("elementary effects recover a known function: linear, quadratic, interactin
   expect(Object.values(shares).reduce((s, x) => s + x, 0)).toBeCloseTo(1, 12);
   expect(shares.lin).toBeGreaterThan(shares.a!);
   expect(shares.inert).toBe(0);
+  const variance = morrisVariance(d, factors, ys);
+  const all = ys.flat(), mean = all.reduce((sum, y) => sum + y, 0) / all.length;
+  expect(variance.total).toBeCloseTo(all.reduce((sum, y) => sum + (y - mean) ** 2, 0) / all.length, 12);
+  expect(variance.shares?.inert).toBe(0);
+  expect(Object.values(variance.shares!).reduce((sum, x) => sum + x, variance.betweenShare!)).toBeCloseTo(1, 12);
   // A failed run drops only the effects it touches.
   const holed = ys.map((row, t) => (t === 0 ? row.map((y, j) => (j === 2 ? null : y)) : row));
   const fewer = morrisEffects(d, factors, holed);
   expect(fewer.reduce((s, x) => s + x.n, 0)).toBe(5 * 40 - 2);
+});
+
+test("observed variance keeps cancelling steps signed and leaves differences between paths unassigned", () => {
+  const factors = [{ id: "a", low: 0, high: 3 }, { id: "b", low: 0, high: 3 }];
+  const path = { points: [[0, 0], [2 / 3, 0], [2 / 3, 2 / 3]], moved: [0, 1] };
+  const d = { levels: 4, delta: 2 / 3, trajectories: [path] };
+  // y = 1.5 a - 0.5 b. The two steps add 3 then subtract 1. The three
+  // pairwise squared differences are 9, 1 and 4. The last splits into 6 and -2.
+  const variance = morrisVariance(d, factors, [[0, 3, 2]]);
+  expect(variance.total).toBeCloseTo(14 / 9, 12);
+  expect(variance.shares?.a).toBeCloseTo(15 / 14, 12);
+  expect(variance.shares?.b).toBeCloseTo(-1 / 14, 12);
+  expect(variance.betweenShare).toBe(0);
+  const reversed = { points: path.points.toReversed(), moved: [1, 0] };
+  const reverse = morrisVariance({ ...d, trajectories: [reversed] }, factors, [[1e12 + 2, 1e12 + 3, 1e12]]);
+  expect(reverse.shares?.a).toBeCloseTo(15 / 14, 12);
+  expect(reverse.shares?.b).toBeCloseTo(-1 / 14, 12);
+  const shifted = { ...path, points: [[1 / 3, 1 / 3], [1, 1 / 3], [1, 1]] };
+  const both = morrisVariance({ ...d, trajectories: [path, shifted] }, factors, [[0, 3, 2], [1, 4, 3]]);
+  expect(both.total).toBeCloseTo(14 / 9 + 1 / 4, 12);
+  expect(both.betweenShare).toBeCloseTo(9 / 65, 12);
+  expect(both.shares?.a).toBeCloseTo(60 / 65, 12);
+  expect(both.shares?.b).toBeCloseTo(-4 / 65, 12);
+});
+
+test("constant, incomplete and unchanged input steps do not manufacture variance shares", () => {
+  const d = morrisDesign(1, 1, 2, draws(2));
+  const f = [{ id: "a", low: 0, high: 1 }];
+  expect(morrisVariance(d, f, [[0.1, 0.1]])).toMatchObject({ total: 0, shares: null, betweenShare: null });
+  for (const ys of [[], [[1]], [[null, 2]], [[1, Number.NaN]], [[-1e300, 1e300]]]) {
+    expect(morrisVariance(d, f, ys)).toMatchObject({ total: null, shares: null, betweenShare: null });
+  }
+  expect(() => morrisVariance(d, [{ id: "a", low: 1, high: 1 }], [[1, 2]])).toThrow(/unchanged/);
 });
 
 test("discrete and whole-number factors map the unit interval onto their values", () => {

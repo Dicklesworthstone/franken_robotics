@@ -8,12 +8,15 @@
  *   bun tools/kitchen_demo/shift_screen.ts world  --out DIR/jobs.json [--n 8] [--first-seed 1] [--seconds 1500] [--mode hybrid] [--menu minestrone]
  *                                                  [--floor-zones shift|none|ZONES]
  *   bun tools/kitchen_demo/shift_screen.ts analyze --runs DIR [--bands-out FILE]
- *   bun tools/kitchen_demo/shift_screen.ts analyze --runs MORRIS --ensemble-out NEXT/jobs.json --rank-by durationS --take 3
+ *   bun tools/kitchen_demo/shift_screen.ts analyze --runs MORRIS --ensemble-out NEXT/jobs.json --rank-by durationS --take 3 [--balance-clocks]
  *
  * For a complete Morris screen, --ensemble-out writes paired jobs in a separate directory. Rank by one
  * output's measured mu* (durationS by default) and omit factors below 2% on every full-bracket estimate.
  * Without --take, keep all sensitive factors.
  * Use the original --factors file. --control, --first-seed and --n work as for pairs.
+ * In pairs --kind ensemble or a follow-on ensemble, --balance-clocks cycles through the file's rates
+ * by seed when step-rate is among the selected factors. Other draws keep their usual seed streams.
+ * Balanced panel exports require a completed pair for every seed and coverage of every rate.
  * --bands-out exports matched ranges from an ensemble or a complete scheduled sign study. The latter
  * measures variation across clocks and starting conditions with all other inputs held nominal.
  *
@@ -32,11 +35,12 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { keyedUniform, resolveFactors, type FactorFile } from "../../web/src/kitchen/shift_factors";
 import { checkInputs, shiftPaths, studyFactors, type ShiftJob, type ShiftSource } from "./shift_inputs";
 import {
-  band, bandNeedsRange, crewSigns, insensitiveFactors, MIN_PANEL_PAIRS, morrisDesign, morrisEffects, morrisFactors, morrisRuns, screeningShares, signSchedule,
+  band, bandNeedsRange, clockAtSeed, clockRates, crewSigns, insensitiveFactors, MIN_PANEL_PAIRS,
+  morrisDesign, morrisEffects, morrisFactors, morrisRuns, morrisVariance, screeningShares, signSchedule,
   zeroCrossings, type MorrisDesign, type MorrisEffects, type MorrisFactor,
 } from "../../web/src/kitchen/shift_screening";
 import { breakEvenPercent, clopperPearson, runOutputs, tallyFirstFalls, unservedNote, unservedRun, worldSegmentObserved, type BatchJob, type RunOutputs, type UnservedRun } from "../../web/src/kitchen/shift_stats";
@@ -50,6 +54,7 @@ const { values, positionals } = parseArgs({
   options: {
     out: { type: "string" }, runs: { type: "string" }, kind: { type: "string" }, "bands-out": { type: "string" },
     "ensemble-out": { type: "string" }, "rank-by": { type: "string" }, take: { type: "string" },
+    "balance-clocks": { type: "boolean" },
     r: { type: "string", default: "6" }, levels: { type: "string", default: "4" }, seed: { type: "string", default: "1" },
     n: { type: "string", default: "10" }, top: { type: "string" }, "first-seed": { type: "string", default: "1" },
     seconds: { type: "string", default: "1500" }, "floor-zones": { type: "string", default: "shift" },
@@ -78,6 +83,7 @@ interface Plan {
   top?: string[];
   screen?: { metric: string; seed: number; trajectories: number; source?: ShiftSource };
   schedule?: ReturnType<typeof signSchedule>;
+  balancedRates?: number[];
   /** world: the segment length [s]. */
   seconds?: number;
   design?: MorrisDesign;
@@ -96,13 +102,23 @@ function checkRuns(plan: Plan) {
   for (const job of plan.jobs) {
     if (seen.has(job.name)) throw new Error(`duplicate run ${job.name}`);
     seen.add(job.name);
-    if (plan.schedule) {
+    if (plan.schedule || plan.balancedRates) {
       const seed = Number(job.args[job.args.indexOf("--seed") + 1]);
-      const crew = job.args[job.args.indexOf("--mode") + 1], sample = plan.schedule.samples[seed];
-      if (!sample || job.name !== `sign-s${seed}-${crew}` || (crew !== plan.mixed && crew !== plan.control) ||
-          !job.args.includes(`step-rate=${sample.rate}`)) throw new Error(`${job.name}: inconsistent sign schedule`);
+      const crew = job.args[job.args.indexOf("--mode") + 1];
+      const rate = plan.balancedRates ? clockAtSeed(plan.balancedRates, seed) : plan.schedule?.samples[seed]?.rate;
+      const validKind = plan.balancedRates ? plan.kind === "ensemble" && !plan.schedule && plan.top?.includes("step-rate")
+        : plan.kind === "sign";
+      if (!validKind || !Number.isSafeInteger(seed) || seed < 0 || !Number.isFinite(rate) ||
+          job.name !== `${plan.kind}-s${seed}-${crew}` || (crew !== plan.mixed && crew !== plan.control) ||
+          !job.args.includes(`step-rate=${rate}`)) {
+        throw new Error(`${job.name}: inconsistent ${plan.balancedRates ? "balanced clock" : "sign schedule"}`);
+      }
     }
   }
+}
+
+function seededDesign(k: number, r: number, levels: number, seed: number) {
+  return morrisDesign(k, r, levels, (t, key) => keyedUniform(seed, `morris:${t}:${key}`));
 }
 
 function write(plan: Plan, factorSha256: string, out = values.out!) {
@@ -123,6 +139,7 @@ function pairedPlan(file: FactorFile, kind: "sign" | "ensemble" | "curve", menu:
   const control = values.control!, crews = [mixed, control];
   const jobs: BatchJob[] = [];
   let schedule: Plan["schedule"];
+  let balancedRates: number[] | undefined;
   for (const id of top) if (!file.factors.some(f => f.id === id)) throw new Error(`--top ${id}: no such factor`);
   if (kind === "ensemble" && !top.length) throw new Error("--top names the factors the ensemble draws");
   if (kind === "curve") {
@@ -139,14 +156,18 @@ function pairedPlan(file: FactorFile, kind: "sign" | "ensemble" | "curve", menu:
     if (!Number.isSafeInteger(n) || n < 1 || !Number.isSafeInteger(first) || first < 0 ||
         !Number.isSafeInteger(first + (n - 1))) throw new Error("pairs: invalid --n or --first-seed");
     if (kind === "sign") schedule = signSchedule(file, first, n);
+    if (values["balance-clocks"]) {
+      if (!top.includes("step-rate")) throw new Error("--balance-clocks needs step-rate among the selected factors");
+      balancedRates = clockRates(file);
+    }
     const nominal = file.factors.filter(f => !top.includes(f.id)).flatMap(f => pin(f.id, "nominal"));
     for (let i = 0; i < n; i++) for (const crew of crews) {
-      const seed = first + i, sample = schedule?.samples[seed];
+      const seed = first + i, rate = balancedRates ? clockAtSeed(balancedRates, seed) : schedule?.samples[seed]?.rate;
       jobs.push({ name: `${kind}-s${seed}-${crew}`, args: [...base(menu, crew, seed),
-        ...(sample ? pin("step-rate", sample.rate) : []), ...nominal] });
+        ...(rate === undefined ? [] : pin("step-rate", rate)), ...nominal] });
     }
   }
-  return { kind, menu, mixed, control, top, schedule, jobs };
+  return { kind, menu, mixed, control, top, schedule, balancedRates, jobs };
 }
 
 const saved: Plan | undefined = positionals[0] === "analyze" && values.runs
@@ -157,6 +178,9 @@ if (values["bands-out"] && saved?.kind !== "ensemble" && saved?.kind !== "sign")
 }
 const ensembleOut = values["ensemble-out"];
 if (ensembleOut && saved?.kind !== "morris") throw new Error("--ensemble-out needs a Morris analysis");
+if (values["balance-clocks"] && !ensembleOut && !(positionals[0] === "pairs" && values.kind === "ensemble")) {
+  throw new Error("--balance-clocks needs pairs --kind ensemble or --ensemble-out");
+}
 if (!ensembleOut && (values["rank-by"] !== undefined || values.take !== undefined)) {
   throw new Error("--rank-by and --take require --ensemble-out");
 }
@@ -167,7 +191,7 @@ if (positionals[0] === "morris" && values.out) {
   const skip = file.factors.some(f => f.id === "read-delay") ? ["read-delay"] : [];
   const seed = Number(values.seed), r = Number(values.r), levels = Number(values.levels);
   const factors = morrisFactors(file, skip);
-  const design = morrisDesign(factors.length, r, levels, (t, key) => keyedUniform(seed, `morris:${t}:${key}`));
+  const design = seededDesign(factors.length, r, levels, seed);
   const jobs = morrisRuns(design, factors).map(({ t, j, values: v }) => ({
     name: `morris-t${t}-p${j}`,
     args: [...base(values.menu!, values.mode!, seed), ...Object.entries(v).flatMap(([id, x]) => pin(id, x)),
@@ -297,10 +321,13 @@ if (positionals[0] === "morris" && values.out) {
       notes.set(job.name, reason);
       continue;
     }
+    // A missing time must not become a measured zero in a variance, band or paired comparison.
+    const staffed = final.staffedHours as { cooks: number; robots: number };
+    const work = final.workHours as { cooks: number };
+    if (!Number.isFinite(staffed.cooks)) o.staffedCookS = Number.NaN;
+    if (!Number.isFinite(staffed.robots)) o.robotOnShiftS = Number.NaN;
+    if (!Number.isFinite(work.cooks)) o.cookWorkS = Number.NaN;
     if (o.finished && values["bands-out"]) {
-      // Multiplication by 3600 converts JSON null into zero. Check the recorded hours themselves.
-      const staffed = final.staffedHours as { cooks: number; robots: number };
-      const work = final.workHours as { cooks: number };
       if (![final.elapsed, staffed.cooks, staffed.robots, work.cooks].every(Number.isFinite) ||
           o.durationS <= 0 || o.staffedCookS <= 0 || o.cookWorkS < 0 || o.robotOnShiftS < 0 ||
           (s.mode === plan.mixed && o.robotOnShiftS === 0)) throw new Error(`${job.name}: panel ranges need measured times`);
@@ -318,6 +345,9 @@ if (positionals[0] === "morris" && values.out) {
       // Agreement between crews alone cannot detect a missing draw in both runs.
       for (const id of plan.top ?? []) {
         if (!Number.isFinite(s.factors?.values[id])) throw new Error(`${job.name}: missing measured ${id} for ensemble`);
+      }
+      if (plan.balancedRates && s.factors?.values["step-rate"] !== clockAtSeed(plan.balancedRates, seed)) {
+        throw new Error(`${job.name}: recorded step-rate differs from the balanced clock`);
       }
     }
     if (o.finished && !plan.schedule) {
@@ -381,8 +411,15 @@ if (positionals[0] === "morris" && values.out) {
     md.push("Runs that did not serve, left out of every band, effect and test below:", "",
       ...unserved.map((u) => `- ${u.name}: ${unservedNote(u)}`), "");
   }
+  const format = (x: number | undefined, digits: number) =>
+    typeof x === "number" && Number.isFinite(x) ? x.toFixed(digits) : "–";
   if (plan.kind === "morris") {
     const d = plan.design!, factors = plan.factors!;
+    // A damaged move order can leave every saved input point intact while
+    // assigning its change to another factor. Check against the original seed.
+    if (plan.r !== d.trajectories.length || !isDeepStrictEqual(d, seededDesign(factors.length, plan.r, plan.levels!, plan.seed!))) {
+      throw new Error("Morris design differs from its seed, levels or trajectory count");
+    }
     const points = morrisRuns(d, factors);
     for (const point of points) {
       const name = `morris-t${point.t}-p${point.j}`;
@@ -394,16 +431,24 @@ if (positionals[0] === "morris" && values.out) {
     }
     md.push(`Morris screening: ${plan.menu}, ${plan.mode} crew, k = ${factors.length}, r = ${plan.r}, ${plan.levels} levels, delta ${d.delta.toFixed(3)}, seed ${plan.seed}.`,
       "Effects use the actual change in each input, scaled to its full bracket. Screening shares normalise mu*² across factors. A missing factor leaves the shares unknown.",
+      "Variance shares split the observed spread along each trajectory by step covariance. Negative shares offset other steps. Differences between trajectory means stay separate.",
       "Calibration has lower priority when every measured effect is below 2% of both endpoint values and no step is missing.", "");
-    const format = (x: number, digits: number) => Number.isFinite(x) ? x.toFixed(digits) : "–";
-    const result: Record<string, { effects: MorrisEffects[]; shares: Record<string, number>; insensitive: string[] }> = {};
+    const result: Record<string, { effects: MorrisEffects[]; shares: Record<string, number>; insensitive: string[];
+      variance: ReturnType<typeof morrisVariance> }> = {};
     for (const [key, label] of metrics) {
       const ys = d.trajectories.map((tr, t) => tr.points.map((_, j) => outputs.get(`morris-t${t}-p${j}`)?.[key] as number | undefined ?? null));
       const effects = morrisEffects(d, factors, ys), shares = screeningShares(effects), inert = insensitiveFactors(d, factors, ys);
-      result[key] = { effects, shares, insensitive: inert };
-      md.push(`## ${label} (\`${key}\`)`, "", "| factor | mu | mu* | sigma | n | share % | insensitive (< 2 % per bracket) |", "|---|---|---|---|---|---|---|");
+      const variance = morrisVariance(d, factors, ys);
+      result[key] = { effects, shares, insensitive: inert, variance };
+      md.push(`## ${label} (\`${key}\`)`, "",
+        variance.total === null ? "Incomplete output. Variance shares withheld." :
+          variance.total === 0 ? "Constant output. Variance shares undefined." :
+            `Observed variance ${variance.total.toPrecision(6)} in squared output units. Between trajectories ${format(100 * variance.betweenShare!, 1)}%.`,
+        "", "| factor | mu | mu* | sigma | n | screening % | variance % | insensitive (< 2 % per bracket) |",
+        "|---|---|---|---|---|---|---|---|");
       for (const e of effects.toSorted((a, b) => (b.muStar || 0) - (a.muStar || 0))) {
-        md.push(`| ${e.id} | ${format(e.mu, 3)} | ${format(e.muStar, 3)} | ${format(e.sigma, 3)} | ${e.n} | ${format(100 * shares[e.id]!, 1)} | ${inert.includes(e.id) ? "yes" : ""} |`);
+        const share = variance.shares ? format(100 * variance.shares[e.id]!, 1) : "–";
+        md.push(`| ${e.id} | ${format(e.mu, 3)} | ${format(e.muStar, 3)} | ${format(e.sigma, 3)} | ${e.n} | ${format(100 * shares[e.id]!, 1)} | ${share} | ${inert.includes(e.id) ? "yes" : ""} |`);
       }
       md.push("");
     }
@@ -446,13 +491,28 @@ if (positionals[0] === "morris" && values.out) {
     md.push(`${plan.kind}: ${plan.menu}, ${plan.mixed} against ${plan.control}${plan.top?.length ? `, studying ${plan.top.join(", ")}` : ""}.`, "",
       "| run | mixed duration s | control duration s | mixed staffed cook s | control staffed cook s | break-even % | values |", "|---|---|---|---|---|---|---|");
     for (const r of rows) {
-      md.push(`| ${r.stem} | ${r.mixed?.durationS.toFixed(1) ?? "–"} | ${r.control?.durationS.toFixed(1) ?? "–"} | ${r.mixed?.staffedCookS.toFixed(1) ?? "–"} | ` +
-        `${r.control?.staffedCookS.toFixed(1) ?? "–"} | ${Number.isFinite(r.breakEven) ? r.breakEven.toFixed(3) : "–"} | ${JSON.stringify(Object.fromEntries(Object.entries(drawn.get(`${r.stem}-${plan.mixed}`) ?? {}).filter(([id]) => plan.top?.includes(id) || plan.kind === "curve" && id === "labour")))} |`);
+      const inputs = Object.entries(drawn.get(`${r.stem}-${plan.mixed}`) ?? {})
+        .filter(([id]) => plan.top?.includes(id) || plan.kind === "curve" && id === "labour");
+      md.push(`| ${r.stem} | ${format(r.mixed?.durationS, 1)} | ${format(r.control?.durationS, 1)} | ` +
+        `${format(r.mixed?.staffedCookS, 1)} | ${format(r.control?.staffedCookS, 1)} | ${format(r.breakEven, 3)} | ${JSON.stringify(Object.fromEntries(inputs))} |`);
     }
     md.push("");
     const sign = plan.kind === "sign" ? crewSigns(rows.map(({ stem, seed, rate, offset, durationDiff, staffedDiff }) =>
       ({ stem, seed, rate, offset, durationDiff, staffedDiff })), plan.schedule?.rates) : undefined;
     const matched = rows.filter(r => r.mixed && r.control);
+    const rates = plan.balancedRates;
+    if (rates) {
+      const coverage = rates.map(rate => ({
+        rate, planned: rows.filter(r => clockAtSeed(rates, r.seed) === rate).length,
+        matched: matched.filter(r => r.rate === rate).length,
+      }));
+      json.clockCoverage = coverage;
+      md.push("Balanced clock coverage", "", ...coverage.map(c => `- ${c.rate} Hz, ${c.matched} of ${c.planned} matched pairs`), "");
+      if (values["bands-out"] && (matched.length < MIN_PANEL_PAIRS || matched.length * 2 !== plan.jobs.length ||
+          coverage.some(c => !c.matched || c.matched !== c.planned))) {
+        throw new Error(`panel ranges need a complete balanced ensemble with every clock and at least ${MIN_PANEL_PAIRS} pairs`);
+      }
+    }
     // A short seeded ensemble can draw the same clock every time. Count only
     // inputs that reached both crews, just as we do for the paired break-even.
     if (plan.kind === "ensemble" && matched.length) {
@@ -481,15 +541,17 @@ if (positionals[0] === "morris" && values.out) {
       const bands: Record<string, unknown> = {};
       md.push("All completed shifts for each crew, including shifts whose partner failed. Break-even uses matched pairs.", "",
         "| output | crew | p10 | p50 | p90 | n | width / p50 |", "|---|---|---|---|---|---|---|");
+      const bandRow = (label: string, crew: string, b: ReturnType<typeof band>) =>
+        `| ${label} | ${crew} | ${format(b.p10, 3)} | ${format(b.p50, 3)} | ${format(b.p90, 3)} | ${b.n} | ${format(b.relativeWidth, 3)} |`;
       for (const [key, label] of metrics) for (const crew of ["mixed", "control"] as const) {
         const b = band(rows.map((r) => (r[crew]?.[key] as number | undefined) ?? Number.NaN));
         bands[`${crew}:${key}`] = b;
-        md.push(`| ${label} | ${crew} | ${b.p10.toFixed(3)} | ${b.p50.toFixed(3)} | ${b.p90.toFixed(3)} | ${b.n} | ${b.relativeWidth.toFixed(3)} |`);
+        md.push(bandRow(label, crew, b));
       }
       const be = band(rows.map((r) => r.breakEven));
       bands.breakEven = be;
       for (const [key, samples] of measurements) bands[key] = band(samples);
-      md.push(`| break-even % | pair | ${be.p10.toFixed(3)} | ${be.p50.toFixed(3)} | ${be.p90.toFixed(3)} | ${be.n} | ${be.relativeWidth.toFixed(3)} |`, "");
+      md.push(bandRow("break-even %", "pair", be), "");
       json.bands = bands;
       // Compare the two crews over the same seeds. The marginal samples above can differ after stalls.
       const shown: Record<string, unknown>[] = [];
@@ -516,7 +578,7 @@ if (positionals[0] === "morris" && values.out) {
         writeFileSync(values["bands-out"], JSON.stringify({ schema: "frob.shift-bands/1",
           source: `tools/kitchen_demo/shift_screen.ts ${plan.kind} over ${plan.top?.join(", ")}, ${matched.length} seeded pairs`,
           study: { kind: plan.kind, ...source, factorSha256,
-            seeds: matched.map(r => r.seed), rates }, bands: shown }, null, 1) + "\n");
+            seeds: matched.map(r => r.seed), rates, balancedRates: plan.balancedRates }, bands: shown }, null, 1) + "\n");
         md.push(`${shown.length} band(s) written for the meal panel to ${values["bands-out"]}.`, "");
       }
     }

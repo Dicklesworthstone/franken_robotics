@@ -113,6 +113,47 @@ export function screeningShares(effects: readonly MorrisEffects[]): Record<strin
   return Object.fromEntries(effects.map(e => [e.id, total === 0 ? 0 : e.muStar ** 2 / total]));
 }
 
+/** Decompose the empirical variance of the planned runs, weighting each point equally.
+ * Within a path, y[j] = y[0] + sum of the steps before j. Each factor gets the
+ * covariance of y with its own step (zero before the move, delta-y thereafter).
+ * These signed contributions sum to the within-path variance. Different path
+ * means cannot be assigned to individual steps. This is conditional on the
+ * sampled paths and their order, not a population sensitivity index. */
+export function morrisVariance(design: MorrisDesign, factors: readonly MorrisFactor[],
+  ys: readonly (readonly (number | null)[])[]) {
+  const sums = factors.map(() => 0);
+  let n = 0, within = 0, between = 0, mean = 0;
+  const origin = ys[0]?.[0] ?? 0;
+  for (const [t, { moved, points }] of design.trajectories.entries()) {
+    const row = ys[t];
+    if (!row?.length || row.length !== points.length || row.length !== moved.length + 1 || !row.every(Number.isFinite)) {
+      return { total: null, betweenShare: null, shares: null };
+    }
+    // Shift first to preserve small changes on top of a large constant.
+    const y = row.map(v => v! - origin);
+    const avg = y.reduce((sum, v) => sum + v, 0) / y.length;
+    const change = avg - mean;
+    between += change ** 2 * n * y.length / (n + y.length);
+    n += y.length;
+    mean += change * y.length / n;
+    within += y.reduce((sum, v) => sum + (v - avg) ** 2, 0);
+    let tail = 0;
+    for (let end = moved.length; end > 0; --end) {
+      const start = end - 1, i = moved[start]!, dy = y[end]! - y[start]!;
+      if (dy !== 0 && bracketStep(factors[i]!, points[start]![i]!, points[end]![i]!) === 0) {
+        throw new Error(`Morris trajectory ${t} step ${start}: output changed with unchanged inputs`);
+      }
+      tail += y[end]! - avg;
+      sums[i]! += dy * tail;
+    }
+  }
+  const total = within + between;
+  if (!n || !Number.isFinite(total)) return { total: null, betweenShare: null, shares: null };
+  if (total === 0) return { total, betweenShare: null, shares: null };
+  return { total: total / n, betweenShare: between / total,
+    shares: Object.fromEntries(factors.map((f, i) => [f.id, sums[i]! / total])) };
+}
+
 /* ---------- Bands, the break-even curve and the sign test ---------- */
 
 /** The q-quantile (0..1) of a sample by linear interpolation between order statistics (Hyndman and Fan type 7). */
@@ -198,16 +239,23 @@ export function signTest(differences: readonly number[], alpha = 0.05): SignTest
 
 /* ---------- Plans over a factor file ---------- */
 
-/** Allocate one pair per seed. Index by the absolute seed so splitting a batch
- * cannot change its clock or either crew's offset and pose draws. */
-export function signSchedule(file: FactorFile, first: number, count: number) {
+export function clockRates(file: FactorFile) {
   const clock = file.factors.find(f => f.id === "step-rate");
-  if (!clock) throw new Error("sign: missing step-rate factor");
-  const rates = clock.values?.toSorted((a, b) => a - b) ??
+  if (!clock) throw new Error("missing step-rate factor");
+  return clock.values?.toSorted((a, b) => a - b) ??
     Array.from({ length: clock.high - clock.low + 1 }, (_, i) => clock.low + i);
+}
+
+/** Index by the absolute seed so splitting a batch keeps both crews on the same clock. */
+export function clockAtSeed(rates: readonly number[], seed: number) {
+  return rates.at((seed - 1) % rates.length)!;
+}
+
+export function signSchedule(file: FactorFile, first: number, count: number) {
+  const rates = clockRates(file);
   const samples: Record<number, { rate: number; offset: number; jitter: number }> = {};
   for (let i = 0; i < count; i++) {
-    const seed = first + i, rate = rates.at((seed - 1) % rates.length)!;
+    const seed = first + i, rate = clockAtSeed(rates, seed);
     const factors = resolveFactors(file, seed, { "step-rate": rate });
     const { startOffset } = shiftTiming(factors, false, "0");
     samples[seed] = { rate, offset: startOffset, jitter: factors.values["start-jitter"]! };

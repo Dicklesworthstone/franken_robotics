@@ -540,7 +540,7 @@ test("panel ranges use at least five matching, checked pairs and exclude unpaire
   expect(read(panel)).toEqual(exported);
 }, 420_000);
 
-function signSettings(job: ShiftJob) {
+function pairSettings(job: ShiftJob) {
   const seed = Number(job.args[job.args.indexOf("--seed") + 1]);
   const pins = parsePins(job.args.flatMap((arg, i) => arg === "--at" ? [job.args[i + 1]!] : []));
   return resolveFactors(parseFactorFile(shipped), seed, pins);
@@ -554,8 +554,8 @@ test("the default sign budget covers both clocks and a chunk reproduces the same
   expect(jobs).toHaveLength(20);
   const rates: number[] = [];
   for (let i = 0; i < jobs.length; i += 2) {
-    const mixed = signSettings(jobs[i]!);
-    expect(mixed).toEqual(signSettings(jobs[i + 1]!));
+    const mixed = pairSettings(jobs[i]!);
+    expect(mixed).toEqual(pairSettings(jobs[i + 1]!));
     expect(mixed.how["start-offset"]).toBe("drawn");
     expect(mixed.how["start-jitter"]).toBe("drawn");
     rates.push(mixed.values["step-rate"]!);
@@ -575,7 +575,7 @@ test("six wins at one clock cannot stand in for missing shifts at the other cloc
   // Synthetic completed receipts deliberately reverse the difference at 32 Hz.
   const add = (job: ShiftJob, wrongClock = false) => {
     const mode = job.args[job.args.indexOf("--mode") + 1];
-    const factors = signSettings(job);
+    const factors = pairSettings(job);
     const rate = factors.values["step-rate"]!;
     const elapsed = mode === "human" ? 100 : rate === 30 ? 95 : 105;
     const log = join(dir, job.name);
@@ -628,7 +628,7 @@ test("a scheduled sign study exports measured clock ranges without turning them 
   // Fixed test observations. Both crews are paid for the full shift.
   const source = { commit: "1".repeat(40), runnerBlob: "2".repeat(40) };
   const record = (job: ShiftJob, opening = "storage", missingWork = false) => {
-    const factors = signSettings(job), mode = job.args[job.args.indexOf("--mode") + 1];
+    const factors = pairSettings(job), mode = job.args[job.args.indexOf("--mode") + 1];
     const elapsed = mode === "human" ? 100 : factors.values["step-rate"] === 30 ? 96 : 104;
     const paths = shiftPaths(dir, job.name);
     writeFileSync(paths.meta, JSON.stringify({ ...job, ...source, run: job.name, exit: 0, wallS: 2 }));
@@ -661,6 +661,59 @@ test("a scheduled sign study exports measured clock ranges without turning them 
   expect(read(panel)).toEqual(exported);
 }, 360_000);
 
+test("balanced ensembles exercise every clock across seed chunks and reject a shared wrong clock", () => {
+  const file = parseFactorFile(shipped);
+  const plan = (seed: number, count: number, top = "labour,step-rate") => {
+    const dir = scratch(), out = join(dir, "jobs.json");
+    const run = screen("pairs", "--kind", "ensemble", "--top", top, "--balance-clocks", "--first-seed", String(seed),
+      "--n", String(count), "--out", out);
+    return { dir, out, run };
+  };
+  const { dir, out, run } = plan(0, 10);
+  expect(run.status, run.stderr).toBe(0);
+  const jobs: ShiftJob[] = read(out);
+  expect(jobs).toHaveLength(20);
+  expect([...read(plan(0, 3).out), ...read(plan(3, 7).out)]).toEqual(jobs);
+  const record = (job: ShiftJob, wrong: boolean) => {
+    const args = job.args, seed = Number(args[args.indexOf("--seed") + 1]), mode = args[args.indexOf("--mode") + 1];
+    const factors = pairSettings(job);
+    expect(factors.values["step-rate"]).toBe(seed % 2 ? 30 : 32);
+    expect(factors.values.labour).toBe(resolveFactors(file, seed).values.labour);
+    expect(factors.values["start-jitter"]).toBe(0);
+    if (wrong) factors.values["step-rate"] = 30;
+    const paths = shiftPaths(dir, job.name);
+    writeFileSync(paths.meta, JSON.stringify({ ...job, run: job.name, exit: 0, wallS: 2 }));
+    writeFileSync(paths.log, JSON.stringify({ mode, menu: "minestrone", physics: "planar", opening: "storage",
+      jobs: ["serve"], portions: { soup: 25, pasta: 25 }, history: [], factors, mechanicsStepS: 1 / factors.values["step-rate"]!,
+      elapsed: 100 + seed, staffedHours: { cooks: 1, robots: mode === "hybrid" ? 1 : 0 }, workHours: { cooks: 0.1 } }));
+  };
+  const panel = join(dir, "bands.json");
+  const analyze = () => screen("analyze", "--runs", dir, "--bands-out", panel);
+  // A balanced plan can still lose every control on one clock. Its surviving
+  // pairs clear the five-pair panel threshold but cannot represent both rates.
+  for (const job of jobs.filter(j => j.args.includes("step-rate=30"))) record(job, false);
+  const partial = screen("analyze", "--runs", dir);
+  expect(partial.status, partial.stderr).toBe(0);
+  expect(read(join(dir, "analysis.json")).clockCoverage).toEqual([
+    { rate: 30, planned: 5, matched: 5 }, { rate: 32, planned: 5, matched: 0 },
+  ]);
+  expect(analyze().stderr).toContain("complete balanced");
+  expect(existsSync(panel)).toBe(false);
+  for (const job of jobs.filter(j => j.args.includes("step-rate=32"))) record(job, job.name.startsWith("ensemble-s0-"));
+  expect(analyze().stderr).toContain("balanced clock");
+  expect(existsSync(panel)).toBe(false);
+  for (const job of jobs.slice(0, 2)) record(job, false);
+  const ok = analyze();
+  expect(ok.status, ok.stderr).toBe(0);
+  expect(ok.stdout).toContain("| falls | mixed | 0.000 | 0.000 | 0.000 | 10 | – |");
+  expect(ok.stdout).toContain("| scene contact points | mixed | – | – | – | 0 | – |");
+  expect(ok.stdout).not.toMatch(/NaN|Infinity/);
+  expect(read(panel).study.rates).toEqual([30, 32]);
+  expect(read(panel).study.balancedRates).toEqual([30, 32]);
+  expect(read(join(dir, "analysis.json")).matchedFactors["step-rate"].distinct).toBe(2);
+  expect(plan(1, 2, "labour").run.stderr).toContain("step-rate");
+}, 120_000);
+
 test("a measured Morris screen drives runnable pairs for the requested output without hand-picked pins", () => {
   const dir = scratch(), out = join(dir, "jobs.json"), path = join(dir, "factors.json");
   const file = parseFactorFile({ ...shipped, factors: shipped.factors.filter(f =>
@@ -691,6 +744,8 @@ test("a measured Morris screen drives runnable pairs for the requested output wi
   for (const job of jobs.slice(1)) record(job);
   expect(next("durationS", target).stderr).toContain("incomplete");
   const first = jobs[0]!;
+  expect(screen("analyze", "--runs", dir).status).toBe(0);
+  expect(read(join(dir, "analysis.json")).morris.durationS.variance.shares).toBeNull();
   record(first, "tare");
   expect(next("durationS", target).stderr).toContain("tare");
   record(first, "clock");
@@ -703,6 +758,15 @@ test("a measured Morris screen drives runnable pairs for the requested output wi
   expect(duration.status, duration.stderr).toBe(0);
   const analysis = read(join(dir, "analysis.json"));
   expect(analysis.morris.durationS.shares.labour).toBeCloseTo(144 / 244, 10);
+  expect(analysis.morris.durationS.variance.shares.tare).toBe(0);
+  expect(analysis.morris.staffedCookS.variance.shares.labour).toBe(0);
+  expect(analysis.morris.cookWorkS.variance).toMatchObject({ total: 0, shares: null });
+  expect(duration.stdout).toContain("variance %");
+  const balanced = join(scratch(), "jobs.json");
+  const scheduled = screen("analyze", "--runs", dir, "--factors", path, "--ensemble-out", balanced, "--balance-clocks");
+  expect(scheduled.status, scheduled.stderr).toBe(0);
+  expect(read(balanced).map((job: ShiftJob) => settings(job).values["step-rate"])).toEqual(
+    Array.from({ length: 20 }, (_, i) => i % 4 < 2 ? 30 : 32));
   expect(analysis.morris.durationS.insensitive).toEqual(["tare"]);
   const pairs: ShiftJob[] = read(target);
   expect(read(join(followOn, "plan.json")).jobs).toEqual(pairs);
@@ -723,6 +787,17 @@ test("a measured Morris screen drives runnable pairs for the requested output wi
   expect(next("durationS", out).stderr).toContain("separate");
   expect(read(out)).toEqual(jobs);
   expect(read(join(dir, "plan.json"))).toEqual(originalPlan);
+  const damaged = structuredClone(originalPlan);
+  damaged.design.trajectories[0].moved.reverse();
+  writeFileSync(join(dir, "plan.json"), JSON.stringify(damaged));
+  expect(screen("analyze", "--runs", dir).stderr).toContain("Morris design");
+  writeFileSync(join(dir, "plan.json"), JSON.stringify(originalPlan));
+  const log = shiftPaths(dir, first.name).log, incomplete = read(log);
+  incomplete.staffedHours.cooks = null;
+  writeFileSync(log, JSON.stringify(incomplete));
+  expect(screen("analyze", "--runs", dir).status).toBe(0);
+  expect(read(join(dir, "analysis.json")).morris.staffedCookS.variance.total).toBeNull();
+  record(first);
   writeFileSync(path, JSON.stringify(file, null, 2));
   expect(next("durationS", join(scratch(), "jobs.json")).stderr).toContain("factor file");
 }, 660_000);

@@ -1067,6 +1067,31 @@ e2e_expect_refusal FROB-REF-503 3 -- \
 e2e_assert_eq "promote_mixed_stage2_exit" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "promote_mixed_stage2_code" "/refusal/code" "FROB-REF-503"
 
+# Keep A's valid replay digest, measured flag and stage verdict. Each copy
+# contradicts just one observation, with the same bank as the positive run.
+python3 - "${RECEIPT_A}" "${WORK}" <<'PY'
+import json, sys
+from pathlib import Path
+
+receipt = json.loads(Path(sys.argv[1]).read_bytes())
+det = receipt["detectors"]
+if det["replay_measured"] is not True or det["replay_max_abs_diff"] != 0 or det["hidden_state_replay_drift"] is not False:
+    raise SystemExit("expected measured drift-free replay in receipt A")
+for field, value in [("replay_max_abs_diff", None), ("hidden_state_replay_drift", True)]:
+    changed = {**receipt, "detectors": {**det, field: value}}
+    (Path(sys.argv[2]) / f"receipt_{field}.json").write_text(
+        json.dumps(changed, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+    )
+PY
+for field in replay_max_abs_diff hidden_state_replay_drift; do
+  e2e_expect_refusal FROB-REF-503 3 -- \
+    env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
+    --anchor-bank "${CONTROL_BANK}" --eval-receipt "${WORK}/receipt_${field}.json" \
+    --out-cert "${WORK}/refused_${field}.frobcert" --key "wsp04-ref-${field}" --json
+  e2e_assert_json "promote_${field}_pointer" "/refusal/pointer" "/weight_id/promote_gauntlet.detectors.${field}"
+  e2e_assert_eq "promote_${field}_no_cert" "$([ ! -e "${WORK}/refused_${field}.frobcert" ] && echo absent || echo present)" absent
+done
+
 e2e_expect_refusal FROB-REF-503 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a_changed_probe.json" \
   --anchor-bank "${CONTROL_BANK}" --eval-receipt "${RECEIPT_A}" \

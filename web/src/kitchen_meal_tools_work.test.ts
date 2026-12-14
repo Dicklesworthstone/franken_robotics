@@ -6,10 +6,12 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { HotPanCarry } from "./kitchen/meal_hot_carry";
 import { MealProps } from "./kitchen/meal_props";
+import { MealUtensil } from "./kitchen/meal_utensils";
 import { visibleSolids } from "./kitchen/meal_contacts";
 import { KitchenMealService, mealStations, type MealAssignment, type MealWorker } from "./kitchen/meal_service";
 import { ColdStockDoor } from "./kitchen/cold_stock";
 import { servingShelf } from "./kitchen/meal_side";
+import { broccoliScoopPoint } from "./kitchen/meal_side_props";
 import { measureKitchenLab } from "./kitchen/meal_thermal";
 import { interpolatePose, kitchenLocalPoseFromThreeMatrix, meshSolids, solidGap, SpatialContactWorld, type RigidPose, type SolidShape, vesselAgentDef } from "./kitchen/spatial_contacts";
 import * as wasm from "../static/kitchen/thermal/fs_kitchen_engine.js";
@@ -784,4 +786,103 @@ test("each rinse stream stops at the first drawn solid when the yoke crosses the
   expect(rim.object.position.x).toBeCloseTo(-.084, 6);
   expect(end.distanceTo(rim.point)).toBeLessThan(1e-6);
   expect(exposure).toBe(4 / 7);
+});
+
+test("broccoli approach and scoop keep the planned rim-clearance pitch and clear the side-pan skin after a bowl pour", async () => {
+  const { b, a } = atJob("broccoli-serve"), p = await props();
+  const ladleTool = await MealUtensil.load("ladle", async id => (await new GLTFLoader().parseAsync(
+    await Bun.file(new URL("meal/" + id + ".glb", dir)).arrayBuffer(), "")).scene);
+  const actor = new KitchenStaffCrew(rig);
+  const dt = 1 / 30;
+  const passBox = raw.fixtures.find((f: { fixture_id: string }) => f.fixture_id === stations.pass.fixture).world_aabb_m;
+  const sidePan = p.cargo.get("side-pan")!;
+  const ladle = p.physical(b).find(prop => prop.id === "service-ladle")!.mesh;
+  const world = new SpatialContactWorld({ skin_m: 0.0015 });
+  world.registerAgent(vesselAgentDef("service-ladle", [0, 0, 0], visibleSolids(ladle)));
+  let last = "", seq = 0, panVariant = -1;
+  let overPan1: Vector3 | undefined, scoop1: Vector3 | undefined;
+  let overPanInclination = Infinity, unfixedHorizontalDriftM = 0;
+  let scoop1ClearedSkin = false, scoopTicks = 0, blockedTicks = 0;
+  for (let i = 0; i < 1600; i++) {
+    p.update(b);
+    const variant = Number(sidePan.userData.portions);
+    if (variant !== panVariant) {
+      sidePan.updateWorldMatrix(true, true);
+      world.registerAgent(vesselAgentDef("side-pan", [0, 0, 0], visibleSolids(sidePan)));
+      world.detachVessel("side-pan", kitchenLocalPoseFromThreeMatrix(sidePan.matrixWorld));
+      panVariant = variant;
+    }
+    const plan = p.tools.plan(b, a)!;
+    if (last !== plan.key) {
+      if (plan.key === "service-ladle/over-pan/broccoli/1") {
+        overPan1 = plan.target.clone();
+        const frame = actor.frames()[0]!;
+        const p3 = frame.sockets.pinch_grip_R, g3 = frame.sockets.grip_R;
+        overPanInclination = Math.atan2(p3[2] - g3[2], Math.hypot(p3[0] - g3[0], p3[1] - g3[1]));
+        // Measure the horizontal error that hand-inclination-coupled heldPose would have injected here.
+        const panRim = sidePan.localToWorld(new Vector3(0, 0.10, 0)).y;
+        const scoopWork = broccoliScoopPoint(sidePan);
+        const pitch = ladleTool.scoopPitchForRise(panRim + 0.094 - scoopWork.y);
+        const stalePose = ladleTool.heldPose(frame, "scoop", undefined, pitch, 0);
+        const low = ladleTool.lowestPointFromRim(stalePose, new Vector3());
+        const staleTarget = ladleTool.pinchForWorkPoint(
+          scoopWork.clone().sub(low).add(new Vector3(0, 0.0018, 0)),
+          stalePose,
+          new Vector3(),
+          "pour_target",
+        );
+        unfixedHorizontalDriftM = Math.hypot(staleTarget.x - overPan1.x, staleTarget.z - overPan1.z);
+      }
+      if (plan.key === "service-ladle/scoop/broccoli/1") scoop1 = plan.target.clone();
+      const d = stations[a.station], n = [Math.cos(d.yaw), Math.sin(d.yaw)];
+      // Stand outside the pass counter edge, just as MealWorkcell docks on the walk map,
+      // so reaching the back-row broccoli bowls produces the genuine low bowl-pour hand pitch.
+      const face = (n[0]! >= 0 ? passBox.min_m[0] : passBox.max_m[0]) * n[0]! +
+        (n[1]! >= 0 ? passBox.min_m[1] : passBox.max_m[1]) * n[1]!;
+      const reach = Math.max(0.36, plan.stancePoint.x * n[0]! + -plan.stancePoint.z * n[1]! - face + 0.25);
+      const goal = { x: plan.stancePoint.x - reach * n[0]!, y: -plan.stancePoint.z - reach * n[1]!, yaw: d.yaw };
+      actor.dispatch({
+        staff_id: a.worker, seq: ++seq, preset: "p50", ...(last ? {} : { at: goal }), goal,
+        activity: "prep", gesture: plan.gesture,
+        work_point: { x: plan.target.x, y: -plan.target.z, z: plan.target.y },
+      });
+      last = plan.key;
+    }
+    const motions = actor.propose(dt);
+    const prop = p.physical(b, motions).find(s => s.id === "service-ladle")!;
+    if (prop.motion) {
+      const checkingPan = plan.key.includes("/scoop/broccoli/") || plan.key.includes("/lift-scoop/broccoli/");
+      if (checkingPan) {
+        scoopTicks++;
+        world.setAgentPose("service-ladle", prop.motion.from, { body: prop.motion.from });
+        const resolved = world.resolve([{
+          id: "service-ladle", root: prop.motion, links: { body: prop.motion },
+        }]).agents.get("service-ladle")!;
+        if (resolved.fraction < 1 || resolved.contacts.length > 0) blockedTicks++;
+      }
+      p.accept("service-ladle", prop.motion.to);
+    }
+    actor.commitFraction(a.worker, 1);
+    const f = actor.frames()[0]!;
+    p.tools.observe(b, a, f);
+    if (plan.key === "service-ladle/scoop/broccoli/1" && p.tools.plan(b, a)?.key === "service-ladle/lift-scoop/broccoli/1") {
+      const surfaceY = broccoliScoopPoint(sidePan).y;
+      const bottomY = new Box3().setFromObject(ladle, true).min.y;
+      expect(bottomY).toBeGreaterThan(surfaceY + 0.0015);
+      expect(bottomY).toBeLessThanOrEqual(surfaceY + 0.002);
+      scoop1ClearedSkin = true;
+      break;
+    }
+  }
+  expect(overPan1).toBeDefined();
+  expect(scoop1).toBeDefined();
+  // Confirm portion 1 planned over-pan while the wrist still carried its low bowl-pour inclination,
+  // where hand-coupled heldPose would have shifted the horizontal target by >40 mm.
+  expect(overPanInclination).toBeLessThan(0.75);
+  expect(unfixedHorizontalDriftM).toBeGreaterThan(0.04);
+  // Over-pan and scoop must share the same horizontal work target so the cook docks clear of the handle.
+  if (overPan1 && scoop1) expect(Math.hypot(overPan1.x - scoop1.x, overPan1.z - scoop1.z)).toBeLessThan(1e-6);
+  expect(scoopTicks).toBeGreaterThan(10);
+  expect(blockedTicks).toBe(0);
+  expect(scoop1ClearedSkin).toBe(true);
 });

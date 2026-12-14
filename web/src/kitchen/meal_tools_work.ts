@@ -141,6 +141,11 @@ export class MealToolsWork {
         h.scoopPitch=s.tool.scoopPitchForRise(pan.rim+0.094-work.y);
       }
       let pose=s.tool.heldPose(frame,useOf(s),board,h.scoopPitch,h.step==="work"?cuttingYaw:0);
+      if(s.id==="service-ladle"&&h.component==="broccoli"&&(h.step==="over-pan"||h.step==="scoop")) {
+        // Hold the broccoli scoop at its planned rim-clearance pitch through approach and dip
+        // so the cook docks clear of the handle before lowering and the cup never pitches into the pan.
+        pose=orientedPose(pose,servingOrientation(frame.root.yaw,h.scoopPitch??0.37,0));
+      }
       if(s.id==="service-ladle"&&h.component==="pasta"&&h.step==="pour") {
         // Cooked elbows clear the folded steel lip when the wrist rolls past vertical.
         pose=orientedPose(pose,servingOrientation(frame.root.yaw,0,pastaPourRoll));
@@ -169,7 +174,7 @@ export class MealToolsWork {
         // The last pasta portions form a shallow layer. Graze its bottom with enough clearance
         // for the contact solver's 1.5 mm skin and the real metal depth at the chosen angle.
         const low=s.tool.lowestPointFromRim(pose,new Vector3());
-        if(h.component==="broccoli")work.sub(low).y+=0.0015;
+        if(h.component==="broccoli")work.sub(low).y+=0.0018;
         else if(h.component==="soup")work.copy(this.soup.scoopRim(work,servingOrientation(frame.root.yaw,h.scoopPitch!,h.scoopRoll)));
         else work.y=Math.max(work.y,pan.floor-low.y+0.002);
         h.sourceRim=work.clone();
@@ -365,8 +370,10 @@ export class MealToolsWork {
         const straight=h.step==="lift-cut"||h.step==="lift-scoop"||h.step==="lift-pour";
         const level=h.step==="lift"||h.step==="return"||h.step==="reseat";
         const soup=s.id==="service-ladle"&&h.component==="soup";
+        const broccoliScoop=s.id==="service-ladle"&&h.component==="broccoli"&&h.step==="scoop";
         const dipping=h.step==="scoop"||h.step==="lift-scoop";
         const angle=soup?servingOrientation(proposal.to.yaw,dipping?h.scoopPitch??0.37:0,dipping?h.scoopRoll:h.step==="pour"||h.step==="lift-pour"?2.0:0):
+          broccoliScoop?servingOrientation(proposal.to.yaw,h.scoopPitch??0.37,0):
           s.id==="service-ladle"&&h.component==="pasta"&&h.step==="pour"?servingOrientation(proposal.to.yaw,0,pastaPourRoll):undefined;
         const rot=level?kq(s.park):angle?kq(orientedPose(to,angle)):straight?kq(s.accepted):kq(to);
         // Match the P05 wrist's 3 rad/s slew while releasing macaroni.

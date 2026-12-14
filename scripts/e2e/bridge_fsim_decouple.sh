@@ -26,6 +26,7 @@ frob_disk_preflight "${E2E_WORK_DIR}" "1"
 
 MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
 TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-ubr03-${E2E_RUN_ID}}"
+JOBS="${CARGO_BUILD_JOBS:-4}"
 mkdir -p "${TARGET_DIR}"
 
 e2e_step "stage1_manifest_check" "Default features exclude referee; referee alone links frob-fsim and frob-chronicle"
@@ -56,7 +57,7 @@ e2e_assert_eq "manifest_decouple_check_exit" "${E2E_LAST_EXIT}" "0"
 e2e_step "stage2_xtask_tests" "Feature walk over declared metadata and the KILL-FSIM ledger test, with their planted controls"
 e2e_cmd --name "xtask_fsim_decouple_tests" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p xtask --test fsim_decouple
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p xtask --test fsim_decouple
 e2e_assert_eq "xtask_fsim_decouple_tests_exit" "${E2E_LAST_EXIT}" "0"
 
 e2e_step "stage3_cargo_tree" "cargo tree of frob-verbs and frob-cli (default features) has no frob-fsim, frob-chronicle or fs-mbd"
@@ -182,14 +183,14 @@ PY
 VERBS_790_FULL="handlers::sim_run::without_referee_tests::sim_run_without_referee_feature_returns_790"
 e2e_cmd --name "frob_verbs_790_unit_list" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib \
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-verbs --lib \
   -- "${VERBS_790_FULL}" --exact --list
 e2e_assert_eq "frob_verbs_790_unit_list_exit" "${E2E_LAST_EXIT}" "0"
 VERBS_790_LIST_OUT="${E2E_LAST_STDOUT}"
 
 e2e_cmd --name "frob_verbs_790_unit" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib \
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-verbs --lib \
   -- "${VERBS_790_FULL}" --exact --nocapture
 e2e_assert_eq "frob_verbs_790_unit_exit" "${E2E_LAST_EXIT}" "0"
 VERBS_790_RUN_OUT="${E2E_LAST_STDOUT}"
@@ -203,14 +204,14 @@ e2e_assert_eq "frob_verbs_790_unit_exact_count" "${E2E_LAST_EXIT}" "0"
 CLI_790_FULL="missing_referee_group_790"
 e2e_cmd --name "frob_cli_790_envelope_list" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cli --test cli \
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-cli --test cli \
   -- "${CLI_790_FULL}" --exact --list
 e2e_assert_eq "frob_cli_790_envelope_list_exit" "${E2E_LAST_EXIT}" "0"
 CLI_790_LIST_OUT="${E2E_LAST_STDOUT}"
 
 e2e_cmd --name "frob_cli_790_envelope" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cli --test cli \
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-cli --test cli \
   -- "${CLI_790_FULL}" --exact --nocapture
 e2e_assert_eq "frob_cli_790_envelope_exit" "${E2E_LAST_EXIT}" "0"
 CLI_790_RUN_OUT="${E2E_LAST_STDOUT}"
@@ -225,7 +226,7 @@ FROB_DEFAULT_BIN="${TARGET_DIR}/debug/frob"
 if [ ! -x "${FROB_DEFAULT_BIN}" ]; then
   e2e_cmd --name "build_frob_default" -- \
     env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
-    cargo build --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cli --bin frob
+    cargo build --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-cli --bin frob
   e2e_assert_eq "build_frob_default_exit" "${E2E_LAST_EXIT}" "0"
 fi
 e2e_expect_refusal "FROB-REF-790" "5" -- \
@@ -244,12 +245,12 @@ e2e_assert_eq "frob_cli_default_790_verified" "${E2E_LAST_EXIT}" "0"
 MISSPELLED_FILTER="sim_run_without_referee_feature_returns_790"
 e2e_cmd --name "misspelled_filter_list" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib \
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-verbs --lib \
   -- "${MISSPELLED_FILTER}" --exact --list
 MISSPELLED_LIST_OUT="${E2E_LAST_STDOUT}"
 e2e_cmd --name "misspelled_filter_run" -- \
   env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib \
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-verbs --lib \
   -- "${MISSPELLED_FILTER}" --exact
 e2e_assert_eq "misspelled_filter_cargo_exit_zero" "${E2E_LAST_EXIT}" "0"
 MISSPELLED_RUN_OUT="${E2E_LAST_STDOUT}"
@@ -260,24 +261,22 @@ e2e_expect_caught "misspelled-filter-zero-run" -- \
 e2e_assert_eq "misspelled_filter_zero_run_caught" "${E2E_LAST_EXIT}" "1"
 
 e2e_step "stage5_referee_opt_in" "frob-verbs and frob-cli compile and execute the real M0 G1 free-fall under --features referee"
-REFEREE_TARGET_DIR="${TARGET_DIR}/referee"
-mkdir -p "${REFEREE_TARGET_DIR}"
 e2e_cmd --name "cargo_check_referee" -- \
-  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
-  cargo check --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs -p frob-cli --features referee
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo check --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-verbs -p frob-cli --features referee
 e2e_assert_eq "cargo_check_referee_exit" "${E2E_LAST_EXIT}" "0"
 
 VERBS_REF_SANITY="handlers::sim_run::referee::tests::sanity_metrics_recorded"
 e2e_cmd --name "frob_verbs_referee_sanity_list" -- \
-  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
   -- "${VERBS_REF_SANITY}" --exact --list
 e2e_assert_eq "frob_verbs_referee_sanity_list_exit" "${E2E_LAST_EXIT}" "0"
 VERBS_REF_SANITY_LIST="${E2E_LAST_STDOUT}"
 
 e2e_cmd --name "frob_verbs_referee_sanity_run" -- \
-  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
   -- "${VERBS_REF_SANITY}" --exact --nocapture
 e2e_assert_eq "frob_verbs_referee_sanity_run_exit" "${E2E_LAST_EXIT}" "0"
 VERBS_REF_SANITY_OUT="${E2E_LAST_STDOUT}"
@@ -290,15 +289,15 @@ e2e_assert_eq "frob_verbs_referee_sanity_exact_count" "${E2E_LAST_EXIT}" "0"
 
 VERBS_REF_REEXEC="handlers::sim_run::referee::tests::reexecution_same_run_id_new_trace"
 e2e_cmd --name "frob_verbs_referee_reexec_list" -- \
-  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
   -- "${VERBS_REF_REEXEC}" --exact --list
 e2e_assert_eq "frob_verbs_referee_reexec_list_exit" "${E2E_LAST_EXIT}" "0"
 VERBS_REF_REEXEC_LIST="${E2E_LAST_STDOUT}"
 
 e2e_cmd --name "frob_verbs_referee_reexec_run" -- \
-  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
-  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo test --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
   -- "${VERBS_REF_REEXEC}" --exact --nocapture
 e2e_assert_eq "frob_verbs_referee_reexec_run_exit" "${E2E_LAST_EXIT}" "0"
 VERBS_REF_REEXEC_OUT="${E2E_LAST_STDOUT}"
@@ -309,10 +308,10 @@ e2e_cmd --name "frob_verbs_referee_reexec_verify" -- \
   "${VERBS_REF_REEXEC}" "${VERBS_REF_REEXEC_LIST}" "${VERBS_REF_REEXEC_OUT}" "${VERBS_REF_REEXEC_RC}"
 e2e_assert_eq "frob_verbs_referee_reexec_exact_count" "${E2E_LAST_EXIT}" "0"
 
-FROB_REFEREE_BIN="${REFEREE_TARGET_DIR}/debug/frob"
+FROB_REFEREE_BIN="${TARGET_DIR}/debug/frob"
 e2e_cmd --name "build_frob_referee" -- \
-  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
-  cargo build --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cli --bin frob --features referee
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  cargo build --offline -j "${JOBS}" --manifest-path "${MANIFEST}" -p frob-cli --bin frob --features referee
 e2e_assert_eq "build_frob_referee_exit" "${E2E_LAST_EXIT}" "0"
 
 _py_verify_referee_g1="${E2E_WORK_DIR}/verify_referee_g1_cli.py"

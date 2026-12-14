@@ -70,7 +70,7 @@ fn bridge_fsim_decouple_plain() {
     }
 
     let vars = [
-        ("CARGO_BUILD_JOBS", "1"),
+        ("CARGO_BUILD_JOBS", "4"),
         ("CARGO_INCREMENTAL", "0"),
         ("CARGO_PROFILE_DEV_DEBUG", "0"),
         ("CARGO_NET_OFFLINE", "true"),
@@ -135,7 +135,7 @@ fn build_pinned_e2e_tool(root: &Path, work: &Path) -> PathBuf {
             "build",
             "--offline",
             "-j",
-            "1",
+            "4",
             "-p",
             "frob-conformance",
             "--bin",

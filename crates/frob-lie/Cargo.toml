@@ -33,6 +33,16 @@ ad-inverse = ["conformance"]
 bracket-swap = ["conformance"]
 # Negative-control defect (iv) / N13-18 M2: group coadjoint replaced by its inverse.
 coadjoint-inverse = ["conformance"]
+# C-02. Each feature is built alone by spec_c02.sh.
+nc-0454 = ["ad-inverse"]
+cx-020 = ["conformance"]
+nc-0456 = ["conformance"]
+nc-0457 = ["conformance"]
+nc-0458 = ["coadjoint-inverse"]
+nc-0459 = ["conformance"]
+nc-0460 = ["twist-swap"]
+nc-0461 = ["bracket-swap"]
+nc-0462 = ["conformance"]
 
 [lints]
 workspace = true

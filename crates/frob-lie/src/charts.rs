@@ -15,6 +15,9 @@ pub const LOG_CUT_MARGIN_RAD: f64 = 1.0 / 1_048_576.0;
 /// Conditioning margin for an inverse retraction differential.
 pub const INVERSE_DIFFERENTIAL_CUT_MARGIN_RAD: f64 = 1.0 / 1_024.0;
 
+/// C-02 chart transitions reserve a wider overlap than a standalone log.
+pub const LOOP_CUT_MARGIN_RAD: f64 = 1.0e-3;
+
 /// Four overlapping charts, based at identity and the three axial half-turns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RotationChart {
@@ -80,6 +83,26 @@ impl RotationChart {
     pub fn log_rotation(self, rotation: So3) -> Result<So3Tangent, LieError> {
         check_in_chart(rotation, None, self, LOG_CUT_MARGIN_RAD, "So3::log")?;
         Ok(self.local_rotation(rotation)?.log())
+    }
+
+    /// Log for a change of charts. Check the supplied element in the requested
+    /// chart before computing coordinates, including for nonidentity bases.
+    pub fn transition_rotation(self, rotation: So3) -> Result<So3Tangent, LieError> {
+        check_in_chart(rotation, None, self, LOOP_CUT_MARGIN_RAD, "So3::transition")?;
+        Ok(self.local_rotation(rotation)?.log())
+    }
+
+    /// Pose counterpart of [`Self::transition_rotation`]. The refusal carries
+    /// the original translation in world axes.
+    pub fn transition_pose(self, pose: Se3) -> Result<Twist, LieError> {
+        check_in_chart(
+            pose.rotation(),
+            Some(pose.translation()),
+            self,
+            LOOP_CUT_MARGIN_RAD,
+            "Se3::transition",
+        )?;
+        Ok(self.local_pose(pose)?.log())
     }
 
     /// Logarithm of (b, 0)^-1 g; both rotation and translation change frame.

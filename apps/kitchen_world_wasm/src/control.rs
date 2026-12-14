@@ -891,6 +891,19 @@ struct QpParts<'a> {
     fs: f64,
 }
 
+/// Borrow the actual last whole-body problem for independent native solves. Columns from
+/// `force_start` are world contact forces in XYZ triples, each in units of `force_unit_n`.
+/// The four friction inequalities per point precede any whole-foot twist bounds.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct StanceQp<'a> {
+    pub problem: QpProblem<'a>,
+    pub force_start: usize,
+    pub force_unit_n: f64,
+    pub friction_rows: std::ops::Range<usize>,
+    /// (dynamics row, local dof) for each torque-limited joint.
+    pub torque_rows: &'a [(usize, usize)],
+}
+
 /// Where the QP's columns are: the controller's selected dofs, each link's chain columns (column, dof), and each dof's
 /// column.
 type Columns<'a> = (&'a [usize], &'a [Vec<(usize, usize)>], &'a [Option<usize>]);
@@ -1155,6 +1168,8 @@ struct Scratch {
     lo: Vec<f64>,
     hi: Vec<f64>,
     torque_rows: Vec<(usize, usize)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    force_unit_n: f64,
     lower: Vec<f64>,
     upper: Vec<f64>,
     x: Vec<f64>,
@@ -3770,6 +3785,10 @@ impl Controller {
         let nc = contact_links.len();
         let n = ns + 3 * nc;
         let fs = mg;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            sc.force_unit_n = fs;
+        }
         let n_act = self.sel.iter().filter(|&&d| d >= 6).count();
         let n_eq = eq_rows.len();
         // A humanoid walking forward, its hands free, keeps each foot's twist within the twist box (`twist_box`):
@@ -4152,6 +4171,27 @@ impl Controller {
         let _ = (&self.actuated, &self.hips);
         self.scratch = sc;
         Ok(())
+    }
+
+    /// The last completed update's problem, without access to the live warm start or world.
+    /// Before the first update or after an update error there are no rows to replay.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn last_stance_qp(&self) -> Option<StanceQp<'_>> {
+        let sc = &self.scratch;
+        if sc.lin.is_empty() {
+            return None;
+        }
+        let first = 6 + sc.torque_rows.len() + sc.eq_rows.len();
+        Some(StanceQp {
+            problem: QpProblem::new(&sc.hess, &sc.lin)
+                .bounds(Some(&sc.lower), Some(&sc.upper))
+                .constraints(&sc.a_rows, Some(&sc.lo), Some(&sc.hi)),
+            force_start: self.sel.len(),
+            force_unit_n: sc.force_unit_n,
+            friction_rows: first..first + 4 * sc.contact_links.len(),
+            torque_rows: &sc.torque_rows,
+        })
     }
 
     /// The posture the controller returns to (the configuration it was made in).

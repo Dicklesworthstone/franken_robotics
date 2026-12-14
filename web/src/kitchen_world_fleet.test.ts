@@ -161,6 +161,85 @@ async function withWorldWorker(run: (world: WorldWorkerFleet, drain: () => Promi
   }
 }
 
+test("a world initialization failure stops the fleet before its pose or clock advances", async () => {
+  const url = URL.createObjectURL(new Blob([
+    `export default async () => { throw new Error("world WASM unavailable"); };`,
+  ], { type: "text/javascript" }));
+  const path = fileURLToPath(new URL("./kitchen/world_worker.ts", import.meta.url));
+  const world = new WorldWorkerFleet(path, url, {});
+  const fleet = new CommissaryFleetController(undefined, "service");
+  fleet.useWorldPhysics(world);
+  try {
+    const before = fleet.snapshot();
+    const deadline = performance.now() + 3000;
+    while (world.error === null && performance.now() < deadline) await Bun.sleep(1);
+    expect(world.error).toContain("world WASM unavailable");
+    expect(() => world.room()).toThrow("FrankenSim world worker stopped: world WASM unavailable");
+    expect(() => world.step(1 / 30)).toThrow("world WASM unavailable");
+    expect(() => world.reset()).toThrow("world WASM unavailable");
+    expect(() => fleet.step(1 / 30, IDLE)).toThrow("world WASM unavailable");
+    expect(fleet.snapshot()).toEqual(before);
+    // Explicitly choosing planar physics remains a recovery path.
+    fleet.useWorldPhysics(null);
+    expect(fleet.step(1 / 30, IDLE).tick).toBe(before.tick + 1);
+  } finally {
+    world.dispose();
+    URL.revokeObjectURL(url);
+  }
+});
+
+test("a crashed world worker keeps its last reading and ignores queued ready and state replies", () =>
+  withWorldWorker(async (world, drain) => {
+    const robot = { id: "g1", archetype: "g1", x: 1, y: 1, yaw: 0 };
+    world.sync([robot], []);
+    world.step(.032);
+    await drain();
+    const reading = world.read(robot.id);
+    const joints = world.figureJoints(robot.id);
+    expect(reading).not.toBeNull();
+    expect(joints.length).toBeGreaterThan(0);
+    // Deliver the browser's error event after a real native tick. These callbacks can
+    // already be queued when terminate() runs, so exercise both late reply variants.
+    const worker = (world as unknown as { worker: Worker }).worker;
+    const crash = new ErrorEvent("error", { message: "world worker trapped", cancelable: true });
+    worker.onerror!(crash);
+    expect(crash.defaultPrevented).toBe(true);
+    expect(world.error).toBe("world worker trapped");
+    expect(() => world.room()).toThrow("world worker trapped");
+    expect(() => world.step(.032)).toThrow("world worker trapped");
+    expect(() => world.reset()).toThrow("world worker trapped");
+    worker.onmessage!(new MessageEvent("message", { data: { type: "ready", movingBoxSupport: true } }));
+    worker.onmessage!(new MessageEvent("message", { data: {
+      type: "state", generation: 0, seq: 100, stepMs: 0, builds: 99,
+      readings: { [robot.id]: { ...reading, yaw: 9 } }, joints: { [robot.id]: ["stale"] },
+      worst: null, firstFall: null,
+    } }));
+    worker.onmessageerror!(new MessageEvent("messageerror"));
+    expect(world.error).toBe("world worker trapped");
+    expect(world.read(robot.id)).toBe(reading);
+    expect(world.figureJoints(robot.id)).toBe(joints);
+    expect(world.builds).toBe(1);
+    expect(() => world.room()).toThrow("world worker trapped");
+  }));
+
+test("an unreadable world reply stops the controller without discarding its accepted state", () =>
+  withWorldWorker(async (world, drain) => {
+    const fleet = new CommissaryFleetController(undefined, "service");
+    fleet.useWorldPhysics(world);
+    fleet.step(1 / 30, IDLE);
+    await drain();
+    const before = fleet.snapshot();
+    const reading = world.read("g1-01");
+    expect(reading).not.toBeNull();
+    const worker = (world as unknown as { worker: Worker }).worker;
+    worker.onmessageerror!(new MessageEvent("messageerror"));
+    expect(world.error).toBe("The world worker reply could not be read");
+    expect(() => fleet.step(1 / 30, IDLE)).toThrow("world worker reply could not be read");
+    expect(fleet.snapshot()).toEqual(before);
+    expect(world.read("g1-01")).toBe(reading);
+    expect(() => world.reset()).toThrow("world worker reply could not be read");
+  }));
+
 test("a worker reply in flight across a body swap can still update the unchanged robot", () =>
   withWorldWorker(async (world, drain) => {
     const old = { id: "swap", archetype: "g1", x: 1, y: 1, yaw: 0 };

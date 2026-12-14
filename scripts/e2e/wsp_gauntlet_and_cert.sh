@@ -456,19 +456,19 @@ for vname in weights.eval weights.promote; do
   e2e_assert_json "cap_prod_${safe}_not_in_build" "/result/capabilities/0/status" "not-in-build"
 done
 
-e2e_cmd --name "prod_weights_eval_724" -- \
+e2e_expect_refusal FROB-REF-724 5 -- \
   env -u FROB_WSP_INTERIM_GAUNTLET "${FROB_BIN}" weights eval "${BASE_CKPT}" \
   --suite "${ANCHOR_BANK}" --key wsp04-prod-eval-724 --json
 e2e_assert_eq "prod_eval_exit_5" "${E2E_LAST_EXIT}" "5"
 e2e_assert_json "prod_eval_refusal_724" "/refusal/code" "FROB-REF-724"
 
-e2e_cmd --name "prod_weights_promote_724" -- \
+e2e_expect_refusal FROB-REF-724 5 -- \
   env -u FROB_WSP_INTERIM_GAUNTLET "${FROB_BIN}" weights promote "${ANCHOR_BANK}" \
   --anchor-bank "${ANCHOR_BANK}" --key wsp04-prod-prom-724 --json
 e2e_assert_eq "prod_prom_exit_5" "${E2E_LAST_EXIT}" "5"
 e2e_assert_json "prod_prom_refusal_724" "/refusal/code" "FROB-REF-724"
 
-e2e_cmd --name "typo_interim_env_802" -- \
+e2e_expect_refusal FROB-REF-802 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-typo "${FROB_BIN}" weights eval "${BASE_CKPT}" \
   --suite "${ANCHOR_BANK}" --key wsp04-typo-802 --json
 e2e_assert_eq "typo_env_exit_3" "${E2E_LAST_EXIT}" "3"
@@ -700,28 +700,28 @@ done
 e2e_step "cross_run_and_incomplete_rejections" "Verify swapped receipts, mixed stages, changed replay probe, absent replay layer, and rehashed-envelope cert attacks fail at the exact field with bank unchanged"
 
 # 6a. Handler-entry rejections:
-e2e_cmd --name "promote_missing_receipt" -- \
+e2e_expect_refusal FROB-REF-802 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
   --anchor-bank "${ANCHOR_BANK}" --out-cert "${WORK}/refused_missing.frobcert" \
   --key wsp04-ref-miss --json
 e2e_assert_eq "promote_missing_receipt_exit" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "promote_missing_receipt_code" "/refusal/code" "FROB-REF-802"
 
-e2e_cmd --name "promote_cross_report_b_for_a" -- \
+e2e_expect_refusal FROB-REF-503 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
   --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_B}" \
   --out-cert "${WORK}/refused_cross.frobcert" --key wsp04-ref-cross --json
 e2e_assert_eq "promote_cross_exit" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "promote_cross_code" "/refusal/code" "FROB-REF-503"
 
-e2e_cmd --name "promote_mixed_stage2" -- \
+e2e_expect_refusal FROB-REF-503 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a.json" \
   --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${WORK}/receipt_mixed_stage2.json" \
   --out-cert "${WORK}/refused_stage2.frobcert" --key wsp04-ref-s2 --json
 e2e_assert_eq "promote_mixed_stage2_exit" "${E2E_LAST_EXIT}" "3"
 e2e_assert_json "promote_mixed_stage2_code" "/refusal/code" "FROB-REF-503"
 
-e2e_cmd --name "promote_changed_replay_probe" -- \
+e2e_expect_refusal FROB-REF-503 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a_changed_probe.json" \
   --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_A}" \
   --out-cert "${WORK}/refused_probe.frobcert" --key wsp04-ref-probe --json
@@ -737,7 +737,7 @@ e2e_assert_eq "eval_absent_replay_exit" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "eval_absent_replay_measured_false" "/result/replay_measured" "false"
 e2e_assert_json "eval_absent_replay_passed_false" "/result/passed" "false"
 
-e2e_cmd --name "promote_absent_replay_layer" -- \
+e2e_expect_refusal FROB-REF-503 3 -- \
   env FROB_WSP_INTERIM_GAUNTLET=interim-v1 "${FROB_BIN}" weights promote "${WORK}/suite_a_no_replay.json" \
   --anchor-bank "${ANCHOR_BANK}" --eval-receipt "${RECEIPT_A}" \
   --out-cert "${WORK}/refused_norep.frobcert" --key wsp04-ref-norep --json
@@ -753,7 +753,7 @@ verify_mutant_path() {
   local name="$1"
   local cert_file="$2"
   local expected_path="$3"
-  e2e_cmd --name "verify_mutant_${name}" -- \
+  e2e_cmd --name "verify_mutant_${name}" --expect-exit 3 -- \
     env -i "${VERIFY_BIN}" --json "${cert_file}"
   assert_distinct "verify_mutant_${name}_nonzero" "${E2E_LAST_EXIT}" "0"
   e2e_assert_json "verify_mutant_${name}_overall" "/overall" "reject"
@@ -780,7 +780,7 @@ e2e_assert_json "fixed_stake_14_steps" "/reports/0/recomputed_values/steps_check
 e2e_assert_json "fixed_stake_14_num" "/reports/0/recomputed_values/e_final/0" "6103515625"
 e2e_assert_json "fixed_stake_14_den" "/reports/0/recomputed_values/e_final/1" "268435456"
 
-e2e_cmd --name "frob_verify_fixed_stake_13" -- \
+e2e_cmd --name "frob_verify_fixed_stake_13" --expect-exit 3 -- \
   env -i "${VERIFY_BIN}" --json "${WORK}/cert_fixed_stake_13.frobcert"
 assert_distinct "fixed_stake_13_exit_nonzero" "${E2E_LAST_EXIT}" "0"
 e2e_assert_json "fixed_stake_13_overall" "/overall" "reject"

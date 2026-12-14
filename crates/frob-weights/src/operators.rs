@@ -9,7 +9,7 @@ use frob_core::id::{Blake3, hash_blob};
 use frob_core::json::{Limits, admit};
 
 use crate::domain_hash_hex;
-use crate::linalg::Matrix;
+use crate::linalg::{Matrix, spectral_norm_2};
 use crate::project::{AnchorBank, DualWoodburyProjector, SymmetryMode, apply_symmetry_projection};
 use crate::safetensors::{SafeTensorsArchive, TensorData};
 use crate::ulp::{UlpFidelityReport, check_ulp_fidelity};
@@ -2048,6 +2048,217 @@ where
     })
 }
 
+/// Per-tensor operator-norm and Gram-matrix interference diagnostics across a patch stack (`AU-01b`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TensorInterferenceAudit {
+    pub tensor: String,
+    pub shape: Vec<usize>,
+    /// Indices into the input `patches` slice that modify this tensor.
+    pub patch_indices: Vec<usize>,
+    /// Exact operator 2-norm `||Delta W_i||_2` for each participating patch.
+    pub per_patch_spectral_norms: Vec<f64>,
+    /// Exact Frobenius norm `||Delta W_i||_F` for each participating patch.
+    pub per_patch_frobenius_norms: Vec<f64>,
+    /// Symmetric `k x k` Frobenius inner-product Gram matrix `G_{ab} = <Delta W_a, Delta W_b>_F`.
+    pub gram_matrix: Matrix,
+    /// Triangle upper bound `sum_i ||Delta W_i||_2`.
+    pub triangle_spectral_bound: f64,
+    /// Exact combined operator 2-norm `||sum_i Delta W_i||_2`.
+    pub combined_spectral_norm: f64,
+    /// Exact combined Frobenius norm `||sum_i Delta W_i||_F`.
+    pub combined_frobenius_norm: f64,
+    /// Ratio `combined_spectral_norm / triangle_spectral_bound` in `[0, 1]` (`0` if all zero).
+    pub spectral_alignment_ratio: f64,
+    /// Sum of off-diagonal Gram entries `sum_{a != b} <Delta W_a, Delta W_b>_F`:
+    /// positive indicates constructive reinforcement; negative indicates cancellation.
+    pub net_cross_energy: f64,
+    /// Maximum pairwise absolute cosine overlap across participating patches on this tensor.
+    pub max_pairwise_cosine: f64,
+}
+
+/// Stack-wide pre-merge operator-norm & anchor-leakage interference report (`AU-01b`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StackInterferenceReport {
+    pub patch_count: usize,
+    pub per_tensor: Vec<TensorInterferenceAudit>,
+    pub appended_slot_collisions: Vec<String>,
+    pub max_spectral_alignment_ratio: f64,
+    pub max_combined_spectral_norm: f64,
+    /// Certified worst-case linear anchor-leakage upper bound
+    /// `max_tensor(||sum_i Delta W_i||_2) * max_j ||z_j||_2` when an [`AnchorBank`] is supplied.
+    pub certified_spectral_leakage_bound: Option<f64>,
+}
+
+fn reshape_delta_matrix(shape: &[usize], data: &[f64]) -> Result<Matrix, WeightsError> {
+    if data.is_empty() {
+        return Ok(Matrix::zeros(0, 0));
+    }
+    let (rows, cols) = match shape {
+        [] => (1, data.len()),
+        [c] => (1, *c),
+        [r, rest @ ..] => {
+            let mut cols = 1usize;
+            for &dim in rest {
+                cols = cols
+                    .checked_mul(dim)
+                    .ok_or_else(|| WeightsError::ShapeMismatch {
+                        context: "audit_patch_stack_interference shape overflow".to_owned(),
+                        expected: vec![data.len()],
+                        observed: shape.to_vec(),
+                    })?;
+            }
+            (*r, cols)
+        }
+    };
+    Matrix::from_vec(rows, cols, data.to_vec())
+}
+
+/// Perform a deterministic pre-merge operator-norm and Gram-matrix interference audit across
+/// `patches` before mutating any checkpoint (`AU-01b`).
+pub fn audit_patch_stack_interference(
+    patches: &[WeightPatch],
+    bank: Option<&AnchorBank>,
+) -> Result<StackInterferenceReport, WeightsError> {
+    let mut tensor_entries: BTreeMap<String, (Vec<usize>, TensorDtype, Vec<(usize, &[f64])>)> =
+        BTreeMap::new();
+    let mut seen_appends: BTreeSet<String> = BTreeSet::new();
+    let mut appended_slot_collisions: BTreeSet<String> = BTreeSet::new();
+
+    for (idx, patch) in patches.iter().enumerate() {
+        for (name, (shape, dtype, delta)) in &patch.tensor_deltas {
+            if delta.iter().any(|x| !x.is_finite()) {
+                return Err(WeightsError::NonFinite {
+                    context: format!("audit_patch_stack_interference delta `{name}`"),
+                });
+            }
+            match tensor_entries.get_mut(name) {
+                Some((exp_shape, exp_dtype, list)) => {
+                    if exp_shape != shape || exp_dtype != dtype {
+                        return Err(WeightsError::ShapeMismatch {
+                            context: format!(
+                                "audit_patch_stack_interference incompatible tensor `{name}`"
+                            ),
+                            expected: exp_shape.clone(),
+                            observed: shape.clone(),
+                        });
+                    }
+                    list.push((idx, delta.as_slice()));
+                }
+                None => {
+                    tensor_entries.insert(
+                        name.clone(),
+                        (shape.clone(), *dtype, vec![(idx, delta.as_slice())]),
+                    );
+                }
+            }
+        }
+        for name in patch.appended_tensors.keys() {
+            if !seen_appends.insert(name.clone()) {
+                appended_slot_collisions.insert(name.clone());
+            }
+        }
+    }
+
+    let mut per_tensor = Vec::with_capacity(tensor_entries.len());
+    let mut max_spectral_alignment_ratio = 0.0_f64;
+    let mut max_combined_spectral_norm = 0.0_f64;
+
+    for (tensor, (shape, _dtype, entries)) in tensor_entries {
+        let k = entries.len();
+        let len = entries[0].1.len();
+        let mut patch_indices = Vec::with_capacity(k);
+        let mut per_patch_spectral_norms = Vec::with_capacity(k);
+        let mut per_patch_frobenius_norms = Vec::with_capacity(k);
+        let mut sum_delta = vec![0.0_f64; len];
+        let mut triangle_spectral_bound = 0.0_f64;
+
+        for &(pidx, data) in &entries {
+            patch_indices.push(pidx);
+            let mat = reshape_delta_matrix(&shape, data)?;
+            let spec = spectral_norm_2(&mat)?;
+            let frob = data.iter().copied().fold(0.0_f64, f64::hypot);
+            per_patch_spectral_norms.push(spec);
+            per_patch_frobenius_norms.push(frob);
+            triangle_spectral_bound += spec;
+            for (acc, &v) in sum_delta.iter_mut().zip(data.iter()) {
+                *acc += v;
+            }
+        }
+
+        let mut gram = Matrix::zeros(k, k);
+        let mut net_cross_energy = 0.0_f64;
+        let mut max_pairwise_cosine = 0.0_f64;
+        for a in 0..k {
+            let da = entries[a].1;
+            let fa = per_patch_frobenius_norms[a];
+            for b in a..k {
+                let db = entries[b].1;
+                let fb = per_patch_frobenius_norms[b];
+                let dot: f64 = da.iter().zip(db.iter()).map(|(x, y)| x * y).sum();
+                if !dot.is_finite() {
+                    return Err(WeightsError::NonFinite {
+                        context: format!("audit_patch_stack_interference Gram for `{tensor}`"),
+                    });
+                }
+                gram.set(a, b, dot);
+                gram.set(b, a, dot);
+                if a != b {
+                    net_cross_energy += 2.0 * dot;
+                    if fa > 0.0 && fb > 0.0 {
+                        let cos = (dot.abs() / (fa * fb)).min(1.0);
+                        max_pairwise_cosine = max_pairwise_cosine.max(cos);
+                    }
+                }
+            }
+        }
+
+        let combined_mat = reshape_delta_matrix(&shape, &sum_delta)?;
+        let combined_spectral_norm = spectral_norm_2(&combined_mat)?;
+        let combined_frobenius_norm = sum_delta.iter().copied().fold(0.0_f64, f64::hypot);
+        let spectral_alignment_ratio = if triangle_spectral_bound > 0.0 {
+            (combined_spectral_norm / triangle_spectral_bound).min(1.0)
+        } else {
+            0.0
+        };
+
+        max_spectral_alignment_ratio = max_spectral_alignment_ratio.max(spectral_alignment_ratio);
+        max_combined_spectral_norm = max_combined_spectral_norm.max(combined_spectral_norm);
+
+        per_tensor.push(TensorInterferenceAudit {
+            tensor,
+            shape,
+            patch_indices,
+            per_patch_spectral_norms,
+            per_patch_frobenius_norms,
+            gram_matrix: gram,
+            triangle_spectral_bound,
+            combined_spectral_norm,
+            combined_frobenius_norm,
+            spectral_alignment_ratio,
+            net_cross_energy,
+            max_pairwise_cosine,
+        });
+    }
+
+    let certified_spectral_leakage_bound = bank.map(|b| {
+        let max_z = b
+            .samples()
+            .iter()
+            .map(|z| z.iter().copied().fold(0.0_f64, f64::hypot))
+            .fold(0.0_f64, f64::max);
+        max_combined_spectral_norm * max_z
+    });
+
+    Ok(StackInterferenceReport {
+        patch_count: patches.len(),
+        per_tensor,
+        appended_slot_collisions: appended_slot_collisions.into_iter().collect(),
+        max_spectral_alignment_ratio,
+        max_combined_spectral_norm,
+        certified_spectral_leakage_bound,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2486,5 +2697,84 @@ mod tests {
         let (_patched, wp) = apply_surgical_patch(&parent, &op, &ctx).unwrap();
         assert!(wp.max_anchor_leakage <= 1e-2);
         assert!(wp.params_modified > 0);
+    }
+
+    #[test]
+    fn stack_interference_audit_detects_constructive_alignment_and_cancellation() {
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "head.w".to_owned(),
+            TensorData::from_f64(vec![4, 4], &[0.5; 16], TensorDtype::F32).unwrap(),
+        );
+        let parent = SafeTensorsArchive {
+            metadata: BTreeMap::new(),
+            tensors,
+        };
+        let bare_ctx = PatchContext {
+            target_scope: EditTargetScope::ActionHead,
+            kill_wsp_brick_active: false,
+            anchor_bank: None,
+            tikhonov_lambda: 1e-3,
+            max_anchor_leakage: 1.0,
+            symmetry: None,
+            dormancy_receipt: None,
+            cosmetic_failure_twins: None,
+            physical_safe_twins: None,
+            min_cosmetic_margin: 0.05,
+        };
+        let mk_rank1 = |v: [f64; 4]| {
+            let op = SurgicalOperator::RankKCausalEdit {
+                tensor: "head.w".to_owned(),
+                u: Matrix::from_vec(4, 1, vec![1.0, 0.0, 0.0, 0.0]).unwrap(),
+                sigma: vec![0.1],
+                v: Matrix::from_vec(4, 1, v.to_vec()).unwrap(),
+            };
+            apply_surgical_patch(&parent, &op, &bare_ctx).unwrap().1
+        };
+
+        // Three low-pairwise-cosine patches that ALL share a positive component on coordinate 0:
+        // pairwise cosine = 0.25 / (0.25 + 1.0) = 0.20 (passes typical 0.25 cosine gate!),
+        // yet constructively amplify on coordinate 0 (`net_cross_energy > 0`)!
+        let p1 = mk_rank1([0.5, 1.0, 0.0, 0.0]);
+        let p2 = mk_rank1([0.5, 0.0, 1.0, 0.0]);
+        let p3 = mk_rank1([0.5, 0.0, 0.0, 1.0]);
+        let mut bank = AnchorBank::new(4);
+        bank.push_batch("a", &[vec![1.0, 0.0, 0.0, 0.0]]).unwrap();
+
+        let report =
+            audit_patch_stack_interference(&[p1.clone(), p2.clone(), p3.clone()], Some(&bank))
+                .unwrap();
+        assert_eq!(report.per_tensor.len(), 1);
+        let t = &report.per_tensor[0];
+        assert!(t.max_pairwise_cosine <= 0.21);
+        assert!(
+            t.net_cross_energy > 0.0,
+            "expected constructive net_cross_energy > 0, got {}",
+            t.net_cross_energy
+        );
+        assert!(t.combined_spectral_norm <= t.triangle_spectral_bound + 1e-12);
+        // Combined spectral norm strictly exceeds each individual patch's norm due to constructive sum.
+        assert!(t.combined_spectral_norm > t.per_patch_spectral_norms[0] * 1.5);
+        // Certified spectral leakage bound strictly upper-bounds actual linear leakage on bank.
+        let bound = report.certified_spectral_leakage_bound.unwrap();
+        let mut combined_vec = vec![0.0_f64; 16];
+        for patch in [&p1, &p2, &p3] {
+            let delta = &patch.tensor_deltas["head.w"].2;
+            for (acc, &v) in combined_vec.iter_mut().zip(delta.iter()) {
+                *acc += v;
+            }
+        }
+        let combined_mat = Matrix::from_vec(4, 4, combined_vec).unwrap();
+        let actual_leak = bank.check_linear_leakage(&combined_mat, f64::MAX).unwrap();
+        assert!(actual_leak <= bound + 1e-12);
+        assert!(actual_leak > 0.14);
+
+        // Destructive cancellation: p1 + (-p1) => combined_spectral_norm ~ 0, net_cross_energy < 0!
+        let p_neg = mk_rank1([-0.5, -1.0, 0.0, 0.0]);
+        let cancel = audit_patch_stack_interference(&[p1, p_neg], None).unwrap();
+        let tc = &cancel.per_tensor[0];
+        assert!(tc.combined_spectral_norm < 1e-12);
+        assert!(tc.spectral_alignment_ratio < 1e-12);
+        assert!(tc.net_cross_energy < 0.0);
     }
 }

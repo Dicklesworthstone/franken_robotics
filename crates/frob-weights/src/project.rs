@@ -712,6 +712,284 @@ impl DualWoodburyProjector {
     }
 }
 
+/// Result of projecting a weight delta through [`FrequentDirectionsSketch`] with an exact
+/// tracked spectral residual certificate and automatic exact-projector fallback (`AU-01b`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CertifiedSketchProjection {
+    pub projected: Matrix,
+    /// Measured worst-case empirical linear leakage `max_j ||projected * z_j||_2` on `bank`.
+    pub observed_leakage: f64,
+    /// Exact deterministic covariance spectral residual bound `delta_shrunk = (1/N) sum sigma_ell^2`
+    /// satisfying `0 <= C_0 - C_sketch <= delta_shrunk * I_d`.
+    pub spectral_error_bound: f64,
+    /// Conservative leakage-uncertainty envelope `sqrt(delta_shrunk) * ||delta_w||_F * max_j ||z_j||_2`
+    /// (`0.0` when `fell_back_to_exact == true`).
+    pub certified_leakage_uncertainty: f64,
+    /// True if the sketch uncertainty exceeded 10% of `max_leakage` and projection automatically
+    /// fell back to exact [`DualWoodburyProjector`].
+    pub fell_back_to_exact: bool,
+}
+
+/// Deterministic streaming Frequent-Directions covariance sketch (Liberty 2013; Ghashami et al. 2016)
+/// with exact tracked spectral-norm residual bound (`AU-01b`).
+///
+/// Maintains at most `2 * sketch_rows` rows of width `dim` in `O(sketch_rows^2 * dim)` time per
+/// compression step without ever allocating a `dim x dim` covariance matrix. At every point in the
+/// stream, the sketched covariance `C_sketch = (1 / N) B^T B` satisfies the exact PSD inequality:
+/// `0 <= C_0 - C_sketch <= spectral_error_bound() * I_d`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrequentDirectionsSketch {
+    dim: usize,
+    sketch_rows: usize,
+    buffer: Vec<Vec<f64>>,
+    total_samples: usize,
+    cumulative_shrink_sq: f64,
+}
+
+impl FrequentDirectionsSketch {
+    /// Create a new empty Frequent-Directions sketch of width `dim` and target rank `sketch_rows >= 2`.
+    pub fn new(dim: usize, sketch_rows: usize) -> Result<Self, WeightsError> {
+        if dim == 0 || sketch_rows < 2 {
+            return Err(WeightsError::ShapeMismatch {
+                context: "FrequentDirectionsSketch::new requires dim >= 1 and sketch_rows >= 2"
+                    .to_owned(),
+                expected: vec![1, 2],
+                observed: vec![dim, sketch_rows],
+            });
+        }
+        Ok(Self {
+            dim,
+            sketch_rows,
+            buffer: Vec::with_capacity(sketch_rows.saturating_mul(2)),
+            total_samples: 0,
+            cumulative_shrink_sq: 0.0,
+        })
+    }
+
+    /// Build a Frequent-Directions sketch directly from all samples currently in `bank`.
+    pub fn from_anchor_bank(bank: &AnchorBank, sketch_rows: usize) -> Result<Self, WeightsError> {
+        let mut sketch = Self::new(bank.dim, sketch_rows)?;
+        sketch.push_batch(bank.samples())?;
+        Ok(sketch)
+    }
+
+    #[must_use]
+    pub const fn dim(&self) -> usize {
+        self.dim
+    }
+
+    #[must_use]
+    pub const fn sketch_rows(&self) -> usize {
+        self.sketch_rows
+    }
+
+    #[must_use]
+    pub const fn total_samples(&self) -> usize {
+        self.total_samples
+    }
+
+    #[must_use]
+    pub fn buffered_rows(&self) -> &[Vec<f64>] {
+        &self.buffer
+    }
+
+    /// Exact tracked covariance spectral residual bound `delta_shrunk = cumulative_shrink_sq / N`.
+    #[must_use]
+    pub fn spectral_error_bound(&self) -> f64 {
+        if self.total_samples == 0 {
+            0.0
+        } else {
+            self.cumulative_shrink_sq / (self.total_samples as f64)
+        }
+    }
+
+    /// Atomically validate and stream a batch of activation vectors into the sketch.
+    pub fn push_batch(&mut self, rows: &[Vec<f64>]) -> Result<(), WeightsError> {
+        for row in rows {
+            if row.len() != self.dim {
+                return Err(WeightsError::ShapeMismatch {
+                    context: "FrequentDirectionsSketch::push_batch".to_owned(),
+                    expected: vec![self.dim],
+                    observed: vec![row.len()],
+                });
+            }
+            if row.iter().any(|x| !x.is_finite()) {
+                return Err(WeightsError::NonFinite {
+                    context: "FrequentDirectionsSketch::push_batch".to_owned(),
+                });
+            }
+        }
+        let trigger = self.sketch_rows.saturating_mul(2);
+        for row in rows {
+            self.buffer.push(row.clone());
+            self.total_samples += 1;
+            if self.buffer.len() >= trigger {
+                self.compress()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Compress buffered rows down to at most `sketch_rows` via deterministic thin SVD and
+    /// exact singular-value shrinkage `s'_i = sqrt(max(s_i^2 - s_ell^2, 0))`.
+    pub fn compress(&mut self) -> Result<(), WeightsError> {
+        if self.buffer.len() <= self.sketch_rows {
+            return Ok(());
+        }
+        let r = self.buffer.len();
+        let d = self.dim;
+        let mut flat = Vec::with_capacity(r.saturating_mul(d));
+        for row in &self.buffer {
+            flat.extend_from_slice(row);
+        }
+        let mat = Matrix::from_vec(r, d, flat)?;
+        let svd = thin_svd(&mat)?;
+        let k = svd.s.len();
+
+        let (keep, delta_sq) = if k > self.sketch_rows {
+            let s_cut = svd.s[self.sketch_rows];
+            let d_sq = s_cut * s_cut;
+            if !d_sq.is_finite() {
+                return Err(WeightsError::NonFinite {
+                    context: "FrequentDirectionsSketch::compress shrink delta".to_owned(),
+                });
+            }
+            self.cumulative_shrink_sq += d_sq;
+            (self.sketch_rows, d_sq)
+        } else {
+            (k, 0.0)
+        };
+
+        let mut next = Vec::with_capacity(self.sketch_rows.saturating_mul(2));
+        for i in 0..keep {
+            let sq = (svd.s[i] * svd.s[i] - delta_sq).max(0.0);
+            let s_new = sq.sqrt();
+            if s_new == 0.0 {
+                continue;
+            }
+            let v_row = &svd.vt.data[i * d..(i + 1) * d];
+            let scaled: Vec<f64> = v_row.iter().map(|&v| s_new * v).collect();
+            next.push(scaled);
+        }
+        self.buffer = next;
+        Ok(())
+    }
+
+    /// Materialize the sketched covariance `(1 / N) B^T B` (`dim x dim`, primarily for
+    /// small-dimension diagnostics and PSD residual proofs).
+    pub fn covariance_matrix(&self) -> Result<Matrix, WeightsError> {
+        let mut cov = Matrix::zeros(self.dim, self.dim);
+        if self.total_samples == 0 {
+            return Ok(cov);
+        }
+        let inv_n = 1.0 / (self.total_samples as f64);
+        for row in &self.buffer {
+            for i in 0..self.dim {
+                let ri = row[i] * inv_n;
+                if ri == 0.0 {
+                    continue;
+                }
+                for j in 0..self.dim {
+                    let prev = cov.get(i, j);
+                    cov.set(i, j, prev + ri * row[j]);
+                }
+            }
+        }
+        Ok(cov)
+    }
+
+    /// Project `delta_w (m x dim)` using the compact Frequent-Directions sketch with certified
+    /// leakage-uncertainty gating: if `sqrt(delta_shrunk) * ||delta_w||_F * max_j ||z_j||_2`
+    /// exceeds 10% of `max_leakage`, automatically falls back to exact [`DualWoodburyProjector`].
+    pub fn project_certified(
+        &self,
+        delta_w: &Matrix,
+        bank: &AnchorBank,
+        lambda: f64,
+        hard_zero_tol: f64,
+        max_leakage: f64,
+    ) -> Result<CertifiedSketchProjection, WeightsError> {
+        if delta_w.cols != self.dim || bank.dim != self.dim {
+            return Err(WeightsError::ShapeMismatch {
+                context: "FrequentDirectionsSketch::project_certified".to_owned(),
+                expected: vec![self.dim, self.dim],
+                observed: vec![delta_w.cols, bank.dim],
+            });
+        }
+        if !lambda.is_finite()
+            || lambda < 0.0
+            || !hard_zero_tol.is_finite()
+            || hard_zero_tol < 0.0
+            || !max_leakage.is_finite()
+            || max_leakage < 0.0
+            || delta_w.data.iter().any(|x| !x.is_finite())
+        {
+            return Err(WeightsError::NonFinite {
+                context: "FrequentDirectionsSketch::project_certified params".to_owned(),
+            });
+        }
+
+        let spectral_error_bound = self.spectral_error_bound();
+        let max_anchor_norm = bank
+            .samples()
+            .iter()
+            .map(|z| z.iter().copied().fold(0.0_f64, f64::hypot))
+            .fold(0.0_f64, f64::max);
+        let delta_frob = delta_w.frobenius_norm();
+        let uncertainty = spectral_error_bound.sqrt() * delta_frob * max_anchor_norm;
+        if !uncertainty.is_finite() {
+            return Err(WeightsError::NonFinite {
+                context: "FrequentDirectionsSketch::project_certified uncertainty".to_owned(),
+            });
+        }
+
+        let exceeds_slack = if max_leakage > 0.0 {
+            uncertainty > 0.10 * max_leakage
+        } else {
+            spectral_error_bound > 0.0
+        };
+
+        if exceeds_slack || self.total_samples == 0 {
+            let exact = DualWoodburyProjector::from_anchor_bank(bank, lambda, hard_zero_tol)?;
+            let (projected, observed_leakage) =
+                exact.project_and_check(delta_w, bank, max_leakage)?;
+            return Ok(CertifiedSketchProjection {
+                projected,
+                observed_leakage,
+                spectral_error_bound,
+                certified_leakage_uncertainty: 0.0,
+                fell_back_to_exact: exceeds_slack,
+            });
+        }
+
+        let projected = if self.buffer.is_empty() {
+            delta_w.clone()
+        } else if self.buffer.len() < self.dim {
+            let dual = DualWoodburyProjector::from_wide_rows(
+                self.dim,
+                &self.buffer,
+                self.total_samples as f64,
+                lambda,
+                hard_zero_tol,
+                DEFAULT_DUAL_WOODBURY_CONDITION_LIMIT,
+            )?;
+            dual.project(delta_w)?
+        } else {
+            let cov = self.covariance_matrix()?;
+            let dense = TikhonovProjector::from_covariance(&cov, lambda, hard_zero_tol)?;
+            dense.project(delta_w)?
+        };
+        let observed_leakage = bank.check_linear_leakage(&projected, max_leakage)?;
+        Ok(CertifiedSketchProjection {
+            projected,
+            observed_leakage,
+            spectral_error_bound,
+            certified_leakage_uncertainty: uncertainty,
+            fell_back_to_exact: false,
+        })
+    }
+}
+
 /// Exact group action pair `(rho_in(g), rho_out(g))` for finite-group Reynolds averaging.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupElementAction {
@@ -1383,5 +1661,102 @@ mod tests {
         let id_proj = DualWoodburyProjector::from_anchor_bank(&empty, 1e-3, 1e-12).unwrap();
         assert_eq!(id_proj.backend(), ProjectorBackend::EmptyIdentity);
         assert_eq!(id_proj.project(&dw).unwrap(), dw);
+    }
+
+    #[test]
+    fn frequent_directions_satisfies_exact_psd_residual_bound_and_low_rank_exactness() {
+        let d = 24usize;
+        let n = 120usize;
+        let ell = 6usize;
+
+        // Case 1: Full-rank stream -> verify exact Loewner inequality
+        // 0 <= eig(C_0 - C_sketch) <= spectral_error_bound() for ALL eigenvalues!
+        let mut bank = AnchorBank::new(d);
+        let rows: Vec<Vec<f64>> = (0..n).map(|i| det_vec(50_000 + i as u64, d)).collect();
+        bank.push_batch("stream", &rows).unwrap();
+
+        let mut sketch = FrequentDirectionsSketch::from_anchor_bank(&bank, ell).unwrap();
+        sketch.compress().unwrap();
+        assert!(sketch.buffered_rows().len() <= ell);
+        let c0 = bank.covariance().unwrap();
+        let cs = sketch.covariance_matrix().unwrap();
+        let residual = c0.sub(&cs).unwrap();
+        let eig = jacobi_symmetric_eigen(&residual).unwrap();
+        let bound = sketch.spectral_error_bound();
+        assert!(bound > 0.0);
+        for &ev in &eig.values {
+            assert!(
+                ev >= -1e-11,
+                "C_0 - C_sketch must be PSD; got negative eigenvalue {ev}"
+            );
+            assert!(
+                ev <= bound + 1e-11,
+                "C_0 - C_sketch eigenvalue {ev} exceeded certified bound {bound}"
+            );
+        }
+        // Trace bound check: delta_shrunk <= ||Z||_F^2 / (N * ell).
+        let frob_sq: f64 = rows.iter().flatten().map(|v| v * v).sum();
+        assert!(bound <= frob_sq / ((n * ell) as f64) + 1e-11);
+
+        // Case 2: True low-rank stream (rank 4 <= ell = 6) -> exact zero error!
+        let basis: Vec<Vec<f64>> = (0..4).map(|b| det_vec(60_000 + b as u64, d)).collect();
+        let mut low_rank_rows = Vec::with_capacity(n);
+        for i in 0..n {
+            let coeffs = det_vec(70_000 + i as u64, 4);
+            let mut v = vec![0.0; d];
+            for k in 0..4 {
+                for j in 0..d {
+                    v[j] += coeffs[k] * basis[k][j];
+                }
+            }
+            low_rank_rows.push(v);
+        }
+        let mut low_bank = AnchorBank::new(d);
+        low_bank.push_batch("low_rank", &low_rank_rows).unwrap();
+        let low_sketch = FrequentDirectionsSketch::from_anchor_bank(&low_bank, ell).unwrap();
+        assert!(
+            low_sketch.spectral_error_bound() <= 1e-13,
+            "low-rank stream should have ~0 shrink bound, got {}",
+            low_sketch.spectral_error_bound()
+        );
+        let dw = Matrix::from_vec(2, d, det_vec(80_000, 2 * d)).unwrap();
+        let cert = low_sketch
+            .project_certified(&dw, &low_bank, 1e-3, 1e-12, 1.0)
+            .unwrap();
+        assert!(!cert.fell_back_to_exact);
+        let exact = DualWoodburyProjector::from_anchor_bank(&low_bank, 1e-3, 1e-12)
+            .unwrap()
+            .project(&dw)
+            .unwrap();
+        let diff = cert.projected.sub(&exact).unwrap().frobenius_norm();
+        assert!(diff <= 1e-10 * (1.0 + dw.frobenius_norm()), "diff={diff}");
+    }
+
+    #[test]
+    fn frequent_directions_certified_fallback_triggers_when_residual_exceeds_slack() {
+        let d = 16usize;
+        let n = 64usize;
+        let mut bank = AnchorBank::new(d);
+        let rows: Vec<Vec<f64>> = (0..n).map(|i| det_vec(91_000 + i as u64, d)).collect();
+        bank.push_batch("isotropic", &rows).unwrap();
+
+        let sketch = FrequentDirectionsSketch::from_anchor_bank(&bank, 3).unwrap();
+        assert!(sketch.spectral_error_bound() > 0.0);
+
+        let dw = Matrix::from_vec(2, d, det_vec(92_000, 2 * d)).unwrap();
+        // Tight leakage limit forces uncertainty > 10% * max_leakage -> automatic exact fallback!
+        let cert = sketch
+            .project_certified(&dw, &bank, 1e-5, 1e-12, 1e-2)
+            .unwrap();
+        assert!(cert.fell_back_to_exact);
+        assert_eq!(cert.certified_leakage_uncertainty, 0.0);
+        assert!(cert.observed_leakage <= 1e-2);
+
+        // Bitwise D2 determinism on repeated runs.
+        let cert2 = sketch
+            .project_certified(&dw, &bank, 1e-5, 1e-12, 1e-2)
+            .unwrap();
+        assert_eq!(cert.projected.data, cert2.projected.data);
+        assert_eq!(cert.observed_leakage, cert2.observed_leakage);
     }
 }

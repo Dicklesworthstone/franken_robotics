@@ -3516,7 +3516,7 @@ export class MealWorkcell {
       // while still sideways can fold the loaded shoulder into the waist housing.
       if (r.archetype_id === "optimus" && a?.phase === "deliver" && withdraw?.cleared && carry &&
           (a.id === "pasta-pass" || (a.id === "produce" || a.id === "lemon-wash") && withdraw.source === "cooler" ||
-            a.id === "dry" && withdraw.source === "pantry" && separation >= 0.70 ||
+            a.id === "dry" && withdraw.source === "pantry" && separation >= 0.95 ||
             a.id === "board" && withdraw.source === "sink" ||
             a.id === "lemon-dressing" && withdraw.source === "sink" && separation >= 0.70) && !this.options.controller.isTaskDocked(r.id)) {
         if (withdraw.loadUpInWrist) {
@@ -3540,14 +3540,12 @@ export class MealWorkcell {
             withdraw.liftGrip = undefined;
           }
           // Raise the leading edge above the drainboard before the final turn.
-          const dryRangeLift = a.id === "dry" && a.station === "pasta" && separation < 3.0;
-          const seat = (a.id === "produce" && a.station === "sink" && r.joints.world_root && separation < 1.25 || dryRangeLift)
+          const seat = a.id === "produce" && a.station === "sink" && r.joints.world_root && separation < 1.25
             ? this.props.seatDelta(this.batch!, a, new Vector3()) : null;
           const yaw = this.stations.sink.yaw;
           const leftM = seat && a.id === "produce" && separation < .20 && Math.cos(r.pose_blender_m.yaw - yaw) > .98
             ? Math.max(0, -seat.x * Math.sin(yaw) - seat.z * Math.cos(yaw) - .090) : 0;
-          cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds,
-            seat ? Math.max(0, seat.y + (dryRangeLift ? .085 : .025)) : 0, leftM);
+          cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, seat ? Math.max(0, seat.y + .025) : 0, leftM);
         }
         continue;
       }
@@ -4023,7 +4021,9 @@ export class MealWorkcell {
       const dryPantry = r.archetype_id === "optimus" && a?.id === "dry" &&
         (a.phase === "collect" || withdraw?.source === "pantry" && !withdraw.cleared) &&
         this.options.controller.isTaskDocked(r.id);
-      const pitch = lowBoard ? -.38 : dryPantry ? -.25 : dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : loweringToSink ? sinkPitch : returning?.pitch;
+      const dryRange = r.archetype_id === "optimus" && a?.id === "dry" && a.phase === "deliver" &&
+        Boolean(withdraw?.cleared) && separation < 1.20;
+      const pitch = lowBoard ? -.38 : dryPantry ? -.25 : dryRange ? .08 : dressSink ? -.15 : dressCombi ? .08 : lemonDock ? -.15 : loweringToSink ? sinkPitch : returning?.pitch;
       const precision = precisionTray ? (a.phase === "deliver" ? "carry" : "approach")
         : r.archetype_id === "optimus" && a?.id === "wash" ? "approach" : undefined;
       const savedPinch = this.producePinch;
@@ -4112,8 +4112,12 @@ export class MealWorkcell {
           }
         }
       }
+      const carrySelfContacts = dryRange
+        ? this.contacts.last?.agents.get(r.id)?.contacts.filter(c => !c.compliant && c.a.agent === r.id && c.b.agent === r.id)
+        : undefined;
       cad.setWorkTarget(r.id, requested, opening, gripStep, pitch,
         { attitude: liftAttitude, precision: seatPinch ? "carry" : precision, seatContacts,
+          selfContacts: carrySelfContacts?.length ? carrySelfContacts : undefined,
           positionToleranceM: seatPinch || lowBoard || (wash && r.joints.world_root && stage && stage.step >= 2)
             ? this.contacts.grasp.give / 64 : undefined,
           returnToGait: r.archetype_id === "g1" || r.archetype_id === "optimus",

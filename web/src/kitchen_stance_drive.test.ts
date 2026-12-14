@@ -86,6 +86,40 @@ function humanoidRig(kind: "g1" | "optimus") {
   return {pose, sweep, dispose: () => cad.sync([], "", null, false)};
 }
 
+test.each([30, 32])("Optimus leaves loaded and planted feet out of a toe retreat at %i Hz (frob-o32eg)", hz => {
+  const fleet = new CommissaryFleetController(BUILTIN_COMMISSARY, "service"), id = "optimus-01";
+  const robot = fleet.robots.find(r => r.id === id)!;
+  const normal = [-.3918279151389352, 0, .92003852360533] as const;
+  for (const leg of ["left.toe", "right.toe"]) {
+    fleet.setPayload(id, 1.790408291);
+    fleet.setLegContactRelief(id, {leg, normal});
+    expect(robot.legContactRelief).toBeUndefined();
+    fleet.setPayload(id, 0);
+    fleet.setLegContactRelief(id, {leg, normal});
+    expect(robot.legContactRelief).toEqual({leg, normal});
+    fleet.setLegContactRelief(id, undefined);
+    expect(robot.legContactRelief).toBeUndefined();
+  }
+  // Compare the complete motor command against ordinary walking on the same
+  // accepted pose. Test each shoe only while its CAD sole is supporting it.
+  const rig = humanoidRig("optimus"), dt = 1 / hz, speed = .52;
+  let sample: LegSample = {x:2, y:2, z:0, yaw:0, roll:0, pitch:0, time:0, blend:1, brace:0};
+  const planted = {left:0, right:0};
+  for (let i = 0; i < 3 * hz; i++) {
+    const {soles} = rig.pose(sample, i);
+    const next = {...sample, x:sample.x + speed * dt, time:sample.time + dt * speed / ARCHETYPE_CATALOG.optimus!.nominal_speed_mps};
+    const ordinary = driveStance("optimus", sample, next, dt, false);
+    for (const side of ["left", "right"] as const) {
+      if (!soles[side].nearFloor) continue;
+      expect(driveStance("optimus", sample, next, dt, false, {leg:side + ".toe", normal})).toEqual(ordinary);
+      planted[side]++;
+    }
+    sample = {...next, angles:ordinary};
+  }
+  expect(Math.min(planted.left, planted.right)).toBeGreaterThan(hz);
+  rig.dispose();
+});
+
 test.each([30, 32])("Optimus exchanges support on the diagonal loaded produce carry at %i Hz", hz => {
   const rig = humanoidRig("optimus"), spec = ARCHETYPE_CATALOG.optimus!, dt = 1 / hz;
   // Measured kitchen-frame velocities from the loaded cooler-to-sink route, ticks 815–865.

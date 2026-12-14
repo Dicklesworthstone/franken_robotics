@@ -532,7 +532,7 @@ export class MealWorkcell {
     for (const r of this.options.controller.robots) {
       this.options.controller.setPayload(r.id, 0);
       if (r.archetype_id === "quad-arm" || r.archetype_id === "mobile-manipulator") this.options.controller.setWorkArmCommand(r.id, undefined);
-      if (r.archetype_id === "quad-arm") this.options.controller.setLegContactRelief(r.id, undefined);
+      if (r.archetype_id === "quad-arm" || r.archetype_id === "optimus") this.options.controller.setLegContactRelief(r.id, undefined);
       this.options.cadFleet.setWorkTarget(r.id, null);
     }
     this.batch = null;
@@ -3379,7 +3379,7 @@ export class MealWorkcell {
     }
     for (const w of members) this.direct(w, b.assignments.get(w.id));
     for (const r of packet.robots) {
-      if (r.archetype_id !== "quad-arm") continue;
+      if (r.archetype_id !== "quad-arm" && r.archetype_id !== "optimus") continue;
       const plan = this.traffic?.current(r.id);
       const last = this.contacts.last?.agents.get(r.id);
       let relief: { leg: string; normal: readonly [number, number, number] } | undefined;
@@ -3395,6 +3395,14 @@ export class MealWorkcell {
           const otherSide = selfA ? c.b : c.a;
           const peer = otherSide.agent ?? otherSide.fixture;
           if (!link || !peer || peer === r.id || peer === selfVessel) continue;
+          const s = selfA ? 1 : -1;
+          if (r.archetype_id === "optimus") {
+            // Only unload the toe that stopped this empty robot's fixture retreat.
+            if (plan.state !== "yield" || otherSide.fixture !== plan.waitFor || Object.keys(last.carried).length ||
+                (link !== "left.toe" && link !== "right.toe")) continue;
+            relief = {leg: link, normal: [s * c.normal[0], s * c.normal[1], s * c.normal[2]]};
+            break;
+          }
           const match = /^((?:fore|hind)\.(?:left|right))\.(?:hip|thigh|shank)$/.exec(link);
           if (!match) continue;
           const rank = peer === plan.waitFor ? 0 : otherSide.agent ? 1 : 2;
@@ -3402,7 +3410,6 @@ export class MealWorkcell {
           bestRank = rank;
           bestToi = c.toi;
           bestGap = c.gap_m;
-          const s = selfA ? 1 : -1;
           relief = { leg: match[1]!, normal: [s * c.normal[0], s * c.normal[1], s * c.normal[2]] };
         }
       }

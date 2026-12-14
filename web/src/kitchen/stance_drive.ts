@@ -797,6 +797,17 @@ export function driveStance(kind: string, previous: LegSample, next: LegSample, 
         }
       }
     }
+    if (kind === "optimus" && surfaces && legContact?.leg === (side === 0 ? "left.toe" : "right.toe")) {
+      // An elevated toe can catch a caster while the chassis is already trying to
+      // withdraw. Move the swing foot off that surface before resuming its arc.
+      const held = forward(chain, from, old, frame());
+      if (shoeSupport(surfaces[side]!, held, previous, up, -1).y > SOLE_FLOOR_MARGIN_M) {
+        const [x, y, z] = legContact.normal;
+        const away = new Vector3(x, z, -y);
+        held.p.addScaledVector(away, Math.min(.01, body.speed * dt));
+        motor = reach(chain, to, held, old, old, dt, true, tractionLost);
+      }
+    }
     if (surfaces) {
       const sole = surfaces[side]!, tip = forward(chain, to, motor, frame());
       const surfaceGap = () => kind === "g1" ? rigidSoleGap(sole, tip) : shoeSupport(sole, tip, next, up, -1).y;

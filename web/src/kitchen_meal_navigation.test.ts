@@ -1821,6 +1821,122 @@ test("a ladle handle raised from the pasta and soup hotels clears the P95 chest 
   } finally { cell.dispose(); }
 }, 30_000);
 
+// Raw Chromium minestrone, captured-physical-wrist.0q8F6i. These are two stopped
+// frames on the same pickup, before any pan is held. Roll, pitch and the gait
+// clock matter: levelling the root changes which solid the sweep encounters.
+const rackStops = [
+  {
+    tick: 19206, link: "right.hand.middle.pip", shape: 2, rackShape: 113, gap: .0003940674274875988,
+    x: 9.924832301425626, y: 10.617862428989996, z: -.015181008858161397,
+    roll: -.0009196604788002105, pitch: -.0005263037179741303, yaw: .4709158897607626,
+    path: [[10.25, 11.05], [11.45, 10.95], [12.25, 9.45]],
+    joints: {
+      mech_clock_s: 105.64159170007004, gait_phase: 663.7656967969443, gait_blend: .9974569387979425,
+      mast_yaw_rad: .4681427160625482, mast_pitch_rad: -.013352, waist_yaw_rad: -.02052288144333583,
+      leg_angles_rad: {
+        "left.hip.yaw": -.3998657584578369, "left.hip.roll": .07145709869891181, "left.hip.pitch": .7485111053235721,
+        "left.knee": -.677982363424637, "left.ankle.pitch": -.0738004822158625, "left.ankle.roll": -.07011346334349011,
+        "right.hip.yaw": -.15488556636145717, "right.hip.roll": -.05592123285108596, "right.hip.pitch": .03105310083840163,
+        "right.knee": -.6524474169164433, "right.ankle.pitch": .6202094199752217, "right.ankle.roll": .05659883027022559,
+      },
+    },
+  },
+  {
+    tick: 19293, link: "right.toe", shape: 0, rackShape: 1669, gap: .0005829248587309186,
+    x: 9.923703083970446, y: 10.523215029593, z: -.015605416171732075,
+    roll: .0007359313793884326, pitch: -.00145595070981841, yaw: -.502693443238158,
+    path: [[9.9, 9.3], [9.9, 5.5], [10.7, 5.1], [13.3, 5.1], [13.3, 9.1], [13.235539443026424, 8.633000000233913]],
+    joints: {
+      mech_clock_s: 107.15557020561121, gait_phase: 673.2783042983463, gait_blend: .9578913318220758,
+      mast_yaw_rad: -1.100108855543562, mast_pitch_rad: -.01976, waist_yaw_rad: -.042384603429710004,
+      leg_angles_rad: {
+        "left.hip.yaw": -.16153587514584272, "left.hip.roll": .06452841559065588, "left.hip.pitch": .08460898476305995,
+        "left.knee": -.6170436076716962, "left.ankle.pitch": .5329349940403753, "left.ankle.roll": -.06438355979330503,
+        "right.hip.yaw": .3331952219860572, "right.hip.roll": -.1005452251475258, "right.hip.pitch": 1.009505034830337,
+        "right.knee": -.8014591302628942, "right.ankle.pitch": -.09169411691373944, "right.ankle.roll": .10053390200876251,
+      },
+    },
+  },
+] as const;
+
+for (const stop of rackStops) test.each([30, 32] as const)(
+  `Optimus clears fx_speedrack_8 from tick ${stop.tick} and reaches the supported hotel at %i Hz (frob-o32eg)`,
+  async hz => {
+    await MeshoptDecoder.ready;
+    addPack("g1", new Uint8Array(await Bun.file(new URL("../static/figures/g1.bin", import.meta.url)).arrayBuffer()), MeshoptDecoder);
+    expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+    const {cell, batch, fleet, cad, props} = await storageWorkcell();
+    try {
+      cell.start("hybrid", "minestrone", batch);
+      const contacts = cell["contacts"], id = "optimus-01", fixture = "fx_speedrack_8";
+      const robot = fleet.robots.find(r => r.id === id)!;
+      fleet.robots = [robot];
+      const {x, y, z, roll, pitch, yaw} = stop;
+      robot.pose = {t: [x, y, z], q: quatFromRpy(roll, pitch, yaw)};
+      robot.roll_rad = roll;
+      robot.pitch_rad = pitch;
+      robot.yaw_rad = yaw;
+      robot.joints = {...robot.joints, ...stop.joints, impact_brace: .28, leg_angles_rad: {...stop.joints.leg_angles_rad}};
+      // Measured storage-start drain. Start with the hotel's full mass on the range.
+      for (const job of ["base", "water", "produce", "beans", "dry", "board-setup", "wash", "board", "soup-water",
+        "knife", "load-veg", "return-veg-tray", "pasta-in", "drain"] as const) batch.completed.add(job);
+      const drain = {sourceWaterKg: 5.620823252, retainedWaterKg: 1.027670213, freeWaterInBasketKg: 0,
+        drainedWaterKg: 4.593153039, runoffKg: 3.513761137, basketFoodKg: 0, pastaInPanKg: 1.736408291,
+        oilInPanKg: .054, pastaSpilledKg: 0, oilSpilledKg: 0, spilledKg: 0, complete: true};
+      batch["drained"] = drain;
+      batch.pastaHotel.add(drain.pastaInPanKg - drain.retainedWaterKg + drain.oilInPanKg, drain.retainedWaterKg, 87);
+      const pan = batch.lots["pasta-pan"];
+      pan.kg = batch.pastaHotel.contentsKg;
+      batch.assignments.set(id, {id: "pasta-pass", worker: id, station: "pasta", phase: "collect", progress: 0});
+      props.update(batch);
+      let packet = fleet.snapshot();
+      cad.sync(packet.robots, id, null, false);
+      const dt = 1 / hz, dock: FloorPoint = [13.885539443026424, 8.633000000100596];
+      let cleared = false, reached = false;
+      for (let i = 0; i < 40 * hz && !pan.holder && !batch.pickupHandoffs.length; i++) {
+        cell.beforeStep(dt, packet);
+        // Restore the browser's active command once. All retries and route changes belong to the workcell.
+        if (!i) fleet.setTaskPath(id, [...stop.path, dock].map(([a, b]) => [a, b, 0]), "Collect pasta pan");
+        packet = fleet.step(dt, idleCamera);
+        cell.afterStep(packet);
+        const step = contacts.last!.agents.get(id)!;
+        if (!i) {
+          expect(step.fraction).toBe(0);
+          const hit = step.contacts.find(c => c.a.agent === id && c.a.link === stop.link && c.a.shape === stop.shape &&
+            c.b.fixture === fixture && c.b.shape === stop.rackShape)!;
+          expect(hit.gap_m).toBeCloseTo(stop.gap, 8);
+          expect(hit.compliant).toBeFalsy();
+          if (stop.link === "right.toe") {
+            expect(hit.normal[0]).toBeCloseTo(-.391827915, 7);
+            expect(hit.normal[2]).toBeCloseTo(.920038524, 7);
+          }
+        }
+        if (!cleared && step.fraction === 1) {
+          const gaps = contacts.world.gapsBetween({agent: id, link: stop.link}, {fixture}, .05);
+          cleared = gaps.every(g => g.gap_m > contacts.world.skin);
+        }
+        if (i === 6 * hz) {
+          expect(cleared).toBe(true);
+          expect(Math.hypot(robot.pose.t[0] - x, robot.pose.t[1] - y)).toBeGreaterThan(.15);
+        }
+        if (!pan.holder) expect(contacts.supportsResting("pasta-pan", cell["stations"].pasta.fixture)).toBe(true);
+        if (Math.hypot(robot.pose.t[0] - dock[0], robot.pose.t[1] - dock[1]) < .01) reached = true;
+      }
+      expect(cleared && reached).toBe(true);
+      expect(pan.kg).toBeCloseTo(1.790408291, 7);
+      if (pan.holder) {
+        expect(pan.holder).toBe(id);
+        expect(contacts.grasp.opposedPinch(id, "pasta-pan", cad)).toBe(true);
+        expect(batch.pickupHandoffs).toHaveLength(0);
+      } else {
+        expect(batch.pickupHandoffs).toEqual([expect.objectContaining({job: "pasta-pass", worker: id, fixture: "vessel:pasta-pan"})]);
+        expect(pan.at).toBe("pasta");
+        expect(batch.assignments.has(id)).toBe(false);
+      }
+    } finally { cell.dispose(); }
+  }, 90_000,
+);
+
 test.each([30, 32] as const)("an unloaded Optimus pulls its struck free right finger clear of fx_speedrack_7 while retracting its left hand at %i Hz (frob-o32eg)",
   hz => rackRetreat(hz, false), 30_000);
 

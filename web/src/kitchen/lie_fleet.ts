@@ -1747,11 +1747,12 @@ export class CommissaryFleetController {
     if (!this.motionAcceptance) syncMobileArm(robot);
   }
 
-  /** Unload one blocked quadruped leg along its measured 3D contact normal during a separation step. */
+  /** Unload one blocked leg along its measured 3D contact normal during a separation step. */
   setLegContactRelief(robotId: string, contact: LegContactRelief | undefined): void {
     const robot = this.robots.find((r) => r.id === robotId);
     if (!robot) return;
-    robot.legContactRelief = contact && robot.archetype_id === "quad-arm"
+    robot.legContactRelief = contact && (robot.archetype_id === "quad-arm" ||
+      (robot.archetype_id === "optimus" && !robot.payload && !this.worldFleet?.has(robotId)))
       ? { leg: contact.leg, normal: [contact.normal[0], contact.normal[1], contact.normal[2]] }
       : undefined;
   }

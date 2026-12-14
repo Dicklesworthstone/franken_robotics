@@ -85,6 +85,10 @@ export interface WorldRobotModel {
   /** Figure joint angles the robot starts in and holds when nothing is commanded (its controller's nominal posture);
    * joints not named start at zero. */
   restAngles?: Readonly<Record<string, number>>;
+  /** Link groups whose pairwise self-contacts are excluded in the world (e.g., Menagerie's Spot body/thigh excludes). */
+  selfContactExclusions?: readonly (readonly string[])[];
+  /** Offsets added when reading world joint angles back into figure zero conventions (e.g., Spot's re-zeroed knees). */
+  jointOffsets?: Readonly<Record<string, number>>;
 }
 
 export interface WorldBox {
@@ -310,6 +314,7 @@ interface Member {
   payloadKg: number;
   payloadLeft: number;
   standHeight: number;
+  jointOffsets?: Readonly<Record<string, number>>;
   linkRange: [number, number];
   linkNames: string[];
   /** World link name by the figure link that moves with it. */
@@ -467,6 +472,9 @@ export class WorldFleet implements WorldPhysics {
         const hand = handLinks(m.urdf, side);
         if (hand.length > 1) w.exclude_self_contacts(r.id, hand.join("\n"));
       }
+      for (const group of m.selfContactExclusions ?? []) {
+        if (group.length > 1) w.exclude_self_contacts(r.id, group.join("\n"));
+      }
       if (m.restAngles) {
         const q = Float64Array.from(w.body_q(r.id)), joints = w.body_q_names(r.id);
         joints.forEach((j, k) => {
@@ -489,7 +497,8 @@ export class WorldFleet implements WorldPhysics {
       const linkNames = names.slice(range[0]!, range[1]!).map((n) => n.slice(n.indexOf("/") + 1));
       this.members.set(r.id, {
         id: r.id, archetype: r.archetype, spawnSeq: r.spawnSeq, joints, byFigure, held: new Set(), payloadKg: 0, payloadLeft: 0,
-        standHeight: this.models[r.archetype]!.standHeight, linkRange: [range[0]!, range[1]!],
+        standHeight: this.models[r.archetype]!.standHeight, jointOffsets: this.models[r.archetype]!.jointOffsets,
+        linkRange: [range[0]!, range[1]!],
         linkNames, linkOfFigure: new Map(w.joint_names(r.id).map((j, k) => [k ? figureJointName(r.archetype, j) : "base", linkNames[k]!])),
         bump: NO_BUMP, stances: [],
         contactHistory: previous.get(r.id)?.bumper.sinceSpawn ?? { ticks: 0, contacts: 0, peakN: 0, impulseNs: 0, touching: false },
@@ -646,7 +655,10 @@ export class WorldFleet implements WorldPhysics {
     const quat: [number, number, number, number] = [q[4]!, q[5]!, q[6]!, q[3]!];
     const { yaw, roll, pitch } = figureEuler(quat);
     const angles: Record<string, number> = {};
-    m.joints.forEach((j, k) => { angles[figureJointName(m.archetype, j)] = figureJointSign(m.archetype, j) * q[7 + k]!; });
+    m.joints.forEach((j, k) => {
+      const fig = figureJointName(m.archetype, j);
+      angles[fig] = figureJointSign(m.archetype, j) * q[7 + k]! + (m.jointOffsets?.[fig] ?? 0);
+    });
     // The arm-dog's jaw is reported within its stops (closed to fully open): held against one, its servo rests a hair
     // past it, and the task layer reads the jaw's opening from the drawn figure.
     if (m.archetype === "quad-arm" && "arm.jaw" in angles) angles["arm.jaw"] = Math.max(0, Math.min(Math.PI / 2, angles["arm.jaw"]!));

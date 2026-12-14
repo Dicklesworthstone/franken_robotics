@@ -6,9 +6,13 @@
 import { makers } from "../figures/bodies";
 import { quadArmCommand, quadArmLinkAngle } from "../figures/quad-arm";
 import { robotUrdfs } from "./robot_urdf";
+import { BD_SPOT_PUBLISHED, SPOT_HOME, SPOT_KNEE_ZERO, spotUrdf, spotWorldAngle, spotWorldJoint } from "./spot_body";
 import { WORLD_ARCHETYPES, type WorldRobotModel } from "./world_fleet";
 
+export type ArmDogBody = "authored" | "spot";
+
 let cached: Record<string, WorldRobotModel> | null = null;
+let cachedSpot: WorldRobotModel | null = null;
 
 /** The arm-dog's arm folded back over its body, as it is drawn at rest (`quadArmCommand(0)`). Zero angles hold the arm
  * out level along the back, where a load bends the elbow down onto the body and the floor. */
@@ -19,6 +23,33 @@ function quadArmStowed(): Record<string, number> {
     if (a !== undefined) out[n] = a;
   }
   return out;
+}
+
+/**
+ * Menagerie Spot with its arm (`spot_body.ts`) packaged as the world's `quad-arm` body (40.5 kg, BD leg efforts,
+ * bent-knee home pose, Menagerie body-thigh self-contact exclusions, and the shared stowed arm fold so the task layer's
+ * fold check and figure match).
+ */
+export function spotWorldModel(): WorldRobotModel {
+  if (cachedSpot) return cachedSpot;
+  const restAngles: Record<string, number> = {};
+  for (const [menagerieJoint, angle] of Object.entries(SPOT_HOME)) {
+    restAngles[spotWorldJoint(menagerieJoint)] = spotWorldAngle(menagerieJoint, angle);
+  }
+  Object.assign(restAngles, quadArmStowed());
+  const legs = ["fore.left", "fore.right", "hind.left", "hind.right"] as const;
+  cachedSpot = {
+    urdf: spotUrdf(),
+    massKg: BD_SPOT_PUBLISHED.netKg + BD_SPOT_PUBLISHED.armKg,
+    hullNames: [],
+    hullCounts: [],
+    hullPoints: [],
+    standHeight: 0.46,
+    restAngles,
+    selfContactExclusions: legs.map((leg) => ["base", `${leg}.thigh`] as const),
+    jointOffsets: Object.fromEntries(legs.map((leg) => [`${leg}.shank`, -SPOT_KNEE_ZERO])),
+  };
+  return cachedSpot;
 }
 
 /**
@@ -43,22 +74,24 @@ function humanoidArmsAtRest(archetype: string): Record<string, number> {
   return out;
 }
 
-export function worldRobotModels(): Record<string, WorldRobotModel> {
-  if (cached) return cached;
-  const out: Record<string, WorldRobotModel> = {};
-  for (const [archetype, r] of Object.entries(robotUrdfs())) {
-    if (!WORLD_ARCHETYPES.has(archetype)) continue;
-    const hullNames = Object.keys(r.hulls);
-    out[archetype] = {
-      urdf: r.urdf,
-      massKg: r.massKg,
-      hullNames,
-      hullCounts: hullNames.map((n) => r.hulls[n]!.length),
-      hullPoints: hullNames.flatMap((n) => r.hulls[n]!.flat()),
-      standHeight: makers[archetype]!(true).height,
-      restAngles: archetype === "quad-arm" ? quadArmStowed() : humanoidArmsAtRest(archetype),
-    };
+export function worldRobotModels(options?: { armDogBody?: ArmDogBody }): Record<string, WorldRobotModel> {
+  if (!cached) {
+    const out: Record<string, WorldRobotModel> = {};
+    for (const [archetype, r] of Object.entries(robotUrdfs())) {
+      if (!WORLD_ARCHETYPES.has(archetype)) continue;
+      const hullNames = Object.keys(r.hulls);
+      out[archetype] = {
+        urdf: r.urdf,
+        massKg: r.massKg,
+        hullNames,
+        hullCounts: hullNames.map((n) => r.hulls[n]!.length),
+        hullPoints: hullNames.flatMap((n) => r.hulls[n]!.flat()),
+        standHeight: makers[archetype]!(true).height,
+        restAngles: archetype === "quad-arm" ? quadArmStowed() : humanoidArmsAtRest(archetype),
+      };
+    }
+    cached = out;
   }
-  cached = out;
-  return out;
+  if (options?.armDogBody === "spot") return { ...cached, "quad-arm": spotWorldModel() };
+  return cached;
 }

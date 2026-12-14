@@ -49,8 +49,17 @@ interface RecordedRun extends DivergenceInputs {
 /** Select one crew's measured widths from shift_screen's analysis.json.
  * Job completion times remain comparable at shorter horizons. A whole
  * shift's contact count or cook time cannot calibrate a partial run. */
-export function comparisonBands(planar: RecordedRun, world: RecordedRun, file: Record<string, unknown> = {}) {
-  if (planar.physics !== "planar" || world.physics !== "world") throw new Error("expected planar then world physics");
+export function comparisonBands(
+  planar: RecordedRun,
+  world: RecordedRun,
+  file: Record<string, unknown> = {},
+  options?: { samePhysics?: boolean },
+) {
+  if (options?.samePhysics) {
+    if (planar.physics !== world.physics) throw new Error(`expected matching physics, got ${planar.physics} vs ${world.physics}`);
+  } else if (planar.physics !== "planar" || world.physics !== "world") {
+    throw new Error("expected planar then world physics");
+  }
   if (planar.menu !== world.menu || planar.mode !== world.mode || planar.opening !== world.opening) {
     throw new Error("the logs must use the same menu, crew and opening");
   }
@@ -172,18 +181,25 @@ export function divergenceInputs(text: string): RecordedRun {
 
 const fmt = (x: number | null, d = 2) => (x === null || !Number.isFinite(x) ? "–" : Math.abs(x) >= 1e4 ? x.toExponential(3) : x.toFixed(d));
 
-export function divergenceMarkdown(title: string, planar: DivergenceInputs, world: DivergenceInputs, rows: readonly DivergenceRow[]): string {
+export function divergenceMarkdown(
+  title: string,
+  planar: DivergenceInputs,
+  world: DivergenceInputs,
+  rows: readonly DivergenceRow[],
+  labels: readonly [string, string] = ["planar", "world"],
+): string {
+  const [baseLabel, candLabel] = labels;
   const flagged = rows.filter((r) => r.flagged);
   const out = [`# ${title}`, "",
-    `- planar digest \`${planar.digest}\`, ${fmt(planar.elapsedS, 1)} s${planar.finished ? " (served)" : ""}`,
-    `- world digest \`${world.digest}\`, ${fmt(world.elapsedS, 1)} s${world.finished ? " (served)" : ""}`,
+    `- ${baseLabel} digest \`${planar.digest}\`, ${fmt(planar.elapsedS, 1)} s${planar.finished ? " (served)" : ""}`,
+    `- ${candLabel} digest \`${world.digest}\`, ${fmt(world.elapsedS, 1)} s${world.finished ? " (served)" : ""}`,
     `- ${flagged.length} of ${rows.length} outputs diverge beyond their band (or 5 % with no band yet)`,
     ...(Math.abs(planar.elapsedS - world.elapsedS) > 1
       ? [`- the runs end at different meal times, so their totals cover ${fmt(planar.elapsedS, 1)} s and ${fmt(world.elapsedS, 1)} s; each job's completion time compares directly`]
       : []), "",
-    "## Flagged", "", "| output | planar | world | gap | gap % | threshold | basis |", "|---|---|---|---|---|---|---|"];
+    "## Flagged", "", `| output | ${baseLabel} | ${candLabel} | gap | gap % | threshold | basis |`, "|---|---|---|---|---|---|---|"];
   for (const r of flagged) out.push(`| ${r.output} | ${fmt(r.planar)} | ${fmt(r.world)} | ${fmt(r.gap)} | ${fmt(r.gapPct, 1)} | ${fmt(r.threshold)} | ${r.basis} |`);
-  out.push("", "## All outputs", "", "| output | planar | world | gap | gap % | threshold | basis | flagged |", "|---|---|---|---|---|---|---|---|");
+  out.push("", "## All outputs", "", `| output | ${baseLabel} | ${candLabel} | gap | gap % | threshold | basis | flagged |`, "|---|---|---|---|---|---|---|---|");
   for (const r of rows) out.push(`| ${r.output} | ${fmt(r.planar)} | ${fmt(r.world)} | ${fmt(r.gap)} | ${fmt(r.gapPct, 1)} | ${fmt(r.threshold)} | ${r.basis} | ${r.flagged ? "yes" : ""} |`);
   return out.join("\n") + "\n";
 }

@@ -24,7 +24,9 @@ import type { MovingFixtures } from "./kitchen/meal_contacts";
 import { addJointTorques, WorldFleet, type FixtureTwinAsset, type StanceSink, type TorqueSink } from "./kitchen/world_fleet";
 import { addStance, noSlip, parseFloorZones } from "./kitchen/floor_zones";
 import { openDutyLog } from "./kitchen/actuator_duty";
-import { worldRobotModels } from "./kitchen/world_models";
+import { worldRobotModels, type ArmDogBody } from "./kitchen/world_models";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 import type { KitchenWorldBindings } from "./kitchen/frankensim_world";
 import { DelayedWorldPhysics, outsideScalers, packetSafetySample, progressKey, SafetyTally, ShiftDigest, WorldShiftRecorder, type ShiftFloor, type ShiftTorques, type TorqueModels } from "./kitchen/shift_record";
 import type { FloorBox, FloorDisc } from "./kitchen/safety_labels";
@@ -60,6 +62,10 @@ const { values } = parseArgs({
     interval: { type: "string", default: "10" },
     // `world`: the G1, Optimus and arm-dog stand and walk in FrankenSim's world (`world_fleet.ts`), as `?physics=world`.
     physics: { type: "string", default: "planar" },
+    // Arm-dog world body: `authored` (default, 32 kg) or `spot` (published Boston Dynamics Spot + arm, 40.5 kg).
+    "arm-dog": { type: "string", default: "authored" },
+    // Optional directory containing a candidate frob_kitchen_world.{js,_bg.wasm} module instead of static/kitchen/world.
+    "world-module": { type: "string" },
     // Report per-joint effort, peak, time above rating and energy. Optionally stream the raw actuator traces too.
     "torque-readback": { type: "boolean", default: false },
     "duty-log-dir": { type: "string" },
@@ -98,6 +104,10 @@ const limit = Number(values.seconds ?? (values.complete ? 14400 : 120)), interva
 assert(Number.isFinite(limit) && limit > 0 && Number.isFinite(interval) && interval > 0);
 assert(!(values.job && values.complete), "Choose a single milestone or the entire menu");
 assert(values.physics === "planar" || values.physics === "world", "--physics is planar or world");
+assert(values["arm-dog"] === "authored" || values["arm-dog"] === "spot", "--arm-dog is authored or spot");
+const armDogBody: ArmDogBody = values["arm-dog"];
+assert(armDogBody === "authored" || values.physics === "world", "--arm-dog spot requires --physics world");
+assert(values["world-module"] === undefined || values.physics === "world", "--world-module requires --physics world");
 assert(values["duty-log-dir"] !== "", "--duty-log-dir needs a directory");
 assert(values["cook-policy"] === "yield" || values["cook-policy"] === "keep-path", "--cook-policy is yield or keep-path");
 assert(!values.severity || values.physics === "world", "--severity needs world physics: the effective masses are the world's");
@@ -188,11 +198,14 @@ const torqueModels: TorqueModels | undefined = readTorques ? {} : undefined;
 const floor: ShiftFloor | undefined = readSlip ? { zones: floorZones, slip: {} } : undefined;
 const duty = values["duty-log-dir"] ? openDutyLog(values["duty-log-dir"]) : undefined;
 if (values.physics === "world") {
-  const bindings = await import(new URL("../static/kitchen/world/frob_kitchen_world.js", import.meta.url).href);
-  bindings.initSync({ module: await read("world/frob_kitchen_world_bg.wasm").arrayBuffer() });
+  const worldDir = values["world-module"]
+    ? pathToFileURL(resolve(values["world-module"]) + "/")
+    : new URL("../static/kitchen/world/", import.meta.url);
+  const bindings = await import(new URL("frob_kitchen_world.js", worldDir).href);
+  bindings.initSync({ module: await Bun.file(new URL("frob_kitchen_world_bg.wasm", worldDir)).arrayBuffer() });
   const fixtures: FixtureTwinAsset = await read("world/fixture_twins.json").json();
   // Accumulate on the physical step so rebuilds retain earlier effort and delayed steering never replays a sample.
-  const models = worldRobotModels();
+  const models = worldRobotModels({ armDogBody });
   const onTorque: TorqueSink | undefined = torques && torqueModels && ((world, id, archetype, spanS, joints) => {
     torqueModels[id] ??= { archetype, massKg: models[archetype]?.massKg };
     const job = batch.assignments.get(id);
@@ -1238,6 +1251,7 @@ await report(
     broccoliFinish: final.broccoliFinish,
     stoveTools: final.stoveTools,
     staffBalance: Object.fromEntries(staffBalance),
+    ...(armDogBody !== "authored" ? { armDogBody } : {}),
     ...(runFactors ? { factors: runFactors } : {}),
     ...(digest ? shiftRecord() : {}),
   }),

@@ -5,6 +5,8 @@ import {
 } from "./kitchen/spot_body";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { quadArmUrdf } from "./kitchen/robot_urdf";
+import { spotWorldModel, worldRobotModels } from "./kitchen/world_models";
+import { quadArmFolded } from "./kitchen/lie_fleet";
 
 const deg = (r: number) => r * 180 / Math.PI;
 const link = (name: string) => MENAGERIE_SPOT_ARM_LINKS.find((l) => l.name === name)!;
@@ -150,4 +152,31 @@ test("Spot's leg efforts are Boston Dynamics' published motor limits, the knee's
   expect(spotEffort("arm_sh0")).toBe(90);
   console.info(JSON.stringify({ spotEfforts: { hip: spotEffort("fl_hx"), knee: spotEffort("fl_kn"),
     kneeTrotRange: [spotKneeLimitNm(-2.1), spotKneeLimitNm(-1.44)] } }));
+});
+
+test("worldRobotModels keeps authored quad-arm default and selects Spot with Menagerie exclusions and home legs", () => {
+  const authored = worldRobotModels();
+  const spotModels = worldRobotModels({ armDogBody: "spot" });
+  expect(authored["quad-arm"]!.massKg).toBeCloseTo(32, 0);
+  expect(authored["quad-arm"]!.selfContactExclusions).toBeUndefined();
+  expect(spotModels.g1).toBe(authored.g1);
+  expect(spotModels.optimus).toBe(authored.optimus);
+  const spot = spotModels["quad-arm"]!;
+  expect(spot).toBe(spotWorldModel());
+  expect(spot.massKg).toBeCloseTo(40.5, 9);
+  expect(spot.urdf).toBe(spotUrdf());
+  expect(spot.hullNames).toEqual([]);
+  expect(spot.standHeight).toBeCloseTo(0.46, 6);
+  expect(spot.selfContactExclusions).toEqual([
+    ["base", "fore.left.thigh"],
+    ["base", "fore.right.thigh"],
+    ["base", "hind.left.thigh"],
+    ["base", "hind.right.thigh"],
+  ]);
+  for (const leg of ["fore.left", "fore.right", "hind.left", "hind.right"]) {
+    expect(spot.restAngles![`${leg}.thigh`]).toBeCloseTo(-1.04, 9);
+    expect(spot.restAngles![`${leg}.shank`]).toBe(0);
+    expect(spot.jointOffsets![`${leg}.shank`]).toBeCloseTo(1.8, 9);
+  }
+  expect(quadArmFolded(spot.restAngles)).toBe(true);
 });

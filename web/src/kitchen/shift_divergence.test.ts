@@ -106,3 +106,20 @@ test("the physics comparison holds the clock and draw fixed, allowing world read
   expect(() => comparisonBands(p, run("world", 1, 2))).toThrow(/seed/);
   expect(() => comparisonBands(p, run("world", 1.2))).toThrow(/labour/);
 });
+
+test("same-physics comparison compares two world variants and renders custom labels", () => {
+  const run = (digest: string) => divergenceInputs(JSON.stringify({
+    mode: "hybrid", menu: "minestrone", opening: "storage", physics: "world", elapsed: 600,
+    history: planar.jobs, jobs: ["board-setup"], mechanicsStepS: 1 / 30, digest,
+    factors: { seed: 101, values: { labour: 1, "read-delay": 0 } },
+    safety: { contactPoints: 400, contactTicks: 120, byRobot: planar.robots },
+  }));
+  const authored = run("old1"), spot = run("new2");
+  expect(() => comparisonBands(authored, spot)).toThrow(/planar/);
+  expect(comparisonBands(authored, spot, {}, { samePhysics: true })).toEqual({});
+  const rows = divergenceTable(authored, spot);
+  const md = divergenceMarkdown("Spot vs authored", authored, spot, rows, ["authored", "spot"]);
+  expect(md).toContain("- authored digest `old1`");
+  expect(md).toContain("- spot digest `new2`");
+  expect(md).toContain("| output | authored | spot | gap |");
+});

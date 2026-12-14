@@ -1547,3 +1547,20 @@ verdict = "falsifier-holds"
 limits = ["Bookkeeping falsifier clause b <= 5% fired honestly on both two-room variants (two-room-dry b = 30.50%, two-room-wet b = 30.18%, pooled b = 30.34% > 5.0%), while dirty fraction d = 0.0351% <= 4.21%, digest mismatches = 0 across 393,216,000 tile comparisons, cone violations = 0, and all negative controls + CXH-C passed.", "Root cause measured directly: even with AVX2 SIMD blake3, forming a 232-byte TileKey and looking up a HashMap for all 65,536 tiles on every substep costs ~30% of the dense 16x16 integer thin-film update time, capping speedup at ~2.78x regardless of how small d is unless bookkeeping is made hierarchical or amortized over a much heavier per-tile kernel.", "Consequence per N19c-33 and KILL-FARFIELD stage A (N19cp1-02): far-field tile reuse is not funded in its current per-tile keying form; N19c-34..N19c-36 remain blocked and KILL-FARFIELD stage A records fallback (full-replay forks, exact and with no dependency tracking).", "Pilot a (~0.94) is an upper bound because no rigid-body, contact, sensor, or controller solve runs here; a robot in one room with a small film patch has a small a where no dirty fraction helps."]
 receipt = "blake3:165c381a1839ca2f1769c18920f4656072b301aeeb8fe788a0d7f427920b22dd"
 synthetic = true
+
+[[pilot]]
+id = "PILOT-HAB-03"
+mechanism = "real-place ingestion, twin-package lane"
+tier = "F"
+owner = "§19.13"
+bead = "N19c-01"
+work_package = "WP-32"
+milestone = "M3"
+gated_beads = ["N19c-02", "N19c-03", "N19c-04", "N19c-05", "N19c-07", "BD-398"]
+protocol = { path = "docs/pilots/hab-ingest-inspect.md", blake3 = "blake3:91f4398fe4e665baa166652dde2bb21376d759d3dcae76b120db98fc45738803", frozen = "2026-12-13", ledger_seq = "0001" }
+falsifier = "any of the three required twin-package items (four non-coplanar landmarks with V / L^3 >= 0.01, a scale witness supporting scale label witnessed or better, or per-region coverage/confidence distinguishing unknown space) is absent, partial, or ambiguous (fail-closed); if so, FD-FSS-01 must land before the importer is funded"
+ceiling = { statement = "no effect on decision time; it is the precondition for any Reality claim about one particular real place (North-Star scenario 'your own kitchen')", value = "none on decision time", basis = "§19.13: real-place ingestion adds a scene import lane rather than a runtime speedup" }
+fallback = { ships = "tape-measure survey authored in the interior grammar with every surveyed dimension recorded as measured, labelled as a proxy (N19c-06)", tier = "S", kill_gate = "KILL-INGEST" }
+cost = { cpu_core_h = "0.1", gpu_h = "0", wall_h = "0.1", envelope = "default" }
+tool = { name = "tools/pilots/ingest_inspect", pin = "rustc-nightly-2026-08-31-std-only", site = "host" }
+status = "registered"

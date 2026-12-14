@@ -9,7 +9,7 @@ import {kitchenRobotBody} from './kitchen/contact_footprints';
 import {ARCHETYPE_CATALOG} from './kitchen/frankensim_physics';
 import {KitchenStaffCrew, parseStaffManifest, type StaffFrame, type StaffMotionProposal, type StaffPreset, type StaffRigManifest} from './kitchen/kitchen_staff';
 import {CommissaryFleetController, manifestFromKitchenFiles, quatFromRpy} from './kitchen/lie_fleet';
-import {fittedStaffRetreatClear, visibleSolids} from './kitchen/meal_contacts';
+import {fittedStaffRetreatClear, ServiceContacts, visibleSolids} from './kitchen/meal_contacts';
 import {MealProps} from './kitchen/meal_props';
 import {KitchenWalkMap} from './kitchen/meal_navigation';
 import {KitchenMealService, mealStations, minestroneIngredients, type FloorPoint} from './kitchen/meal_service';
@@ -1770,6 +1770,126 @@ describe('meal traffic decisions with a robot', () => {
     expect(traffic.waitingForSeparation('optimus-01')).toBe(false);
   });
 
+  test.each([30, 32])('a measured P95 index stop on the burner knob opens under a braced retreat at %i Hz (5gpop)', async hz => {
+    const dir = new URL('../static/kitchen/', import.meta.url), loader = new GLTFLoader();
+    const {installEquipmentContacts} = await import(new URL('equipment.mjs', dir).href);
+    const manifest = await Bun.file(new URL(`${asset}.scene3d.v1.json`, import.meta.url)).json();
+    const fitted = glbScene.clone(true);
+    installEquipmentContacts(fitted, manifest,
+      (await loader.parseAsync(await Bun.file(new URL('fixtures/equipment_contacts.glb', dir)).arrayBuffer(), '')).scene);
+    const contacts = new ServiceContacts(fitted), world = contacts.world;
+    const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs ?? room.static_aabbs, 0.30, 1.85);
+    const dt = 1 / hz, crew = new KitchenStaffCrew(rigs), id = 'chef-line';
+    // The old recording has a root and a contact, but no arm joints. Walk
+    // into the same knob from the aisle so the solver supplies both poses.
+    const yaw = 0.4770861106418078;
+    const at = {x: 13.95487167532601, y: 8.943330562978686, yaw};
+    const goal = {x: 14.13685167532601, y: 8.435190562978686, yaw};
+    crew.dispatch({staff_id: id, seq: 1, preset: 'p95', at, goal, activity: 'walk', walk_facing_rad: yaw});
+    const fleet = new CommissaryFleetController(room, 'service'), cad = new KitchenCadFleet(), opt = 'optimus-01';
+    fleet.startServiceShift('hybrid');
+    for (const peer of [...fleet.robots]) if (peer.id !== opt) fleet.removeRobot(peer.id);
+    const body = fleet.robots[0]!;
+    const saved = await Bun.file(new URL('./kitchen/testdata/recorded-thumb-thigh.json', import.meta.url)).json();
+    // Hold the retained left arm through the gait refits. The approach angle
+    // puts the thumb MCP, rather than its tip, against the lower torso.
+    const heading = -.30, cue: FloorPoint = [13.885539443026424, 8.633000000100596];
+    const dock = {yaw: heading, toleranceM: SEPARATION_DOCK_M, faceDockOnApproach: 'throughout'} as const;
+    body.pose = {t: [13.5, 8.4, 0], q: quatFromRpy(0, 0, heading)};
+    body.yaw_rad = heading;
+    fleet.setTaskPath(opt, [body.pose.t], 'Wait for the range');
+    let current: StaffMotionProposal;
+    fleet.setMotionAcceptance((from, to) => contacts.resolve(cad, from, to, [current], frame => {
+      cad.sync(frame.robots, opt, null, false);
+      expect(cad.restoreWorkGrip(opt, {...cad.saveWorkGrip(opt)!, ...saved.tick10320.robot.startGrip, activeMask: 2})).toBe(true);
+      cad.sync(frame.robots, opt, null, false);
+    }, [], new Map(), dt, [], undefined, {pose: (who, f) => crew.previewFraction(who, f), physical: () => []}),
+    {coldRoomDoors: true, articulatedRobots: true});
+    const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m, {
+      admitStaffRetreat: (cookId, _peerId, target, facing, braceArm) =>
+        fittedStaffRetreatClear(world, crew, cookId, target, facing, dt, undefined, braceArm),
+    });
+    const actor = () => staffTrafficAgent(crew.frames()[0]!, 'crossing');
+    const robot = () => robotAgent(opt, 'optimus', body.pose.t[0], body.pose.t[1], body.yaw_rad, 'crossing');
+    traffic.observe(0, [actor(), robot()]);
+    traffic.plan(id, actor().position, [13.375999999826275, 7.8030000002051025]);
+    const step = (p: StaffMotionProposal) => {
+      current = p;
+      fleet.step(dt, {source: 'idle', frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0});
+      crew.commitFraction(id, contacts.last!.agents.get(id)!.fraction);
+      return contacts.last!;
+    };
+    const gap = () => Math.min(.4, ...world.gapsBetween({agent: id, link: 'index_02_R'},
+      {fixture: 'fx_range_6b_1', node: 'fx_range_6b_1_burner_knobs'}, .40).map(c => c.gap_m));
+    const thumb = () => Math.min(.5, ...world.gapsBetween({agent: opt, link: 'left.hand.thumb.mcp'},
+      {agent: id, link: 'torso_lower'}, .5).map(c => c.gap_m));
+    let stopped = 0, started = false, pinned = 0;
+    for (let i = 0; i < (TRAFFIC_STALL_S + 8) * hz; i++) {
+      const frame = step(crew.propose(dt)[0]!);
+      const motion = frame.agents.get(id)!;
+      if (motion.fraction < .02) {
+        stopped++;
+        if (stopped === 1) expect(motion.contacts[0]).toMatchObject({
+          a: {agent: id, link: 'index_02_R'}, b: {node: 'fx_range_6b_1_burner_knobs'},
+        });
+      }
+      const blockers = trafficBlockers(frame);
+      if (stopped === 3) {
+        traffic.plan(opt, robot().position, cue);
+        fleet.setTaskPath(opt, [[...cue, 0]], 'Collect pasta', dock);
+      }
+      traffic.observe(dt, [actor(), robot()], blockers);
+      const motionOpt = frame.agents.get(opt)!;
+      if (!started && motion.fraction < .02 && motionOpt.fraction < .02 && blockers.get(opt)?.agents.includes(id)) {
+        expect(motionOpt.contacts[0]).toMatchObject({
+          a: {agent: opt, link: 'left.hand.thumb.mcp'}, b: {agent: id, link: 'torso_lower'},
+        });
+        for (const distance of [gap(), thumb()]) {
+          expect(distance).toBeGreaterThanOrEqual(0);
+          expect(distance).toBeLessThan(.001);
+        }
+        pinned++;
+      }
+      const back = traffic.current(opt);
+      if (!started && back?.reason === 'step back from chef-line') {
+        expect(back.state).toBe('yield');
+        fleet.setTaskPath(opt, back.route.map(q => [q[0], q[1], 0]), 'Clear pinned cook', dock);
+        started = true;
+      }
+      if (traffic.current(id)?.waitFor === 'fx_range_6b_1') break;
+    }
+    const escape = traffic.current(id)!;
+    expect(pinned).toBeGreaterThan(0);
+    expect(started).toBe(true);
+    expect(escape.waitFor).toBe('fx_range_6b_1');
+    expect(escape.braceArm).toBe('R');
+    const target = escape.route[0]!;
+    crew.dispatch({staff_id: id, seq: 2, goal: {x: target[0], y: target[1], yaw}, activity: 'walk', walk_facing_rad: yaw});
+    for (let i = 0; i < 2.5 * hz; i++) {
+      crew.propose(dt);
+      const motion = step(crew.steadyFreeArm(id, 'R')).agents.get(id)!;
+      expect(motion.fraction).toBe(1);
+      expect(motion.contacts).toHaveLength(0);
+      const f = crew.frames()[0]!;
+      expect(f.audit.rom_violations).toEqual([]);
+      expect(f.audit.com_inside_support).toBe(true);
+      if (Math.hypot(f.root.x - target[0], f.root.y - target[1]) <= .06) break;
+    }
+    expect(gap()).toBeGreaterThan(.25);
+    expect(thumb()).toBeGreaterThan(.25);
+    const dist = () => Math.hypot(body.pose.t[0] - cue[0], body.pose.t[1] - cue[1]);
+    const before = dist();
+    fleet.setTaskPath(opt, [[...cue, 0]], 'Resume pasta pickup', dock);
+    for (let tick = 0; tick < 2 * hz; tick++) {
+      crew.propose(dt);
+      step(crew.steadyFreeArm(id, 'R'));
+      expect(thumb()).toBeGreaterThan(0);
+      expect(gap()).toBeGreaterThan(0);
+      if (dist() < .06) break;
+    }
+    expect(before - dist()).toBeGreaterThan(.35);
+  }, 25_000);
+
   test('empty pasta pickup Optimus steps back from range-knob-pinned P95 cook and P95 escapes via 3D-admitted braced retreat (5gpop)', async () => {
     const dir = new URL('../static/kitchen/', import.meta.url), loader = new GLTFLoader();
     const load = async (name: string) => (await loader.parseAsync(await Bun.file(new URL(name, dir)).arrayBuffer(), '')).scene;
@@ -1779,7 +1899,7 @@ describe('meal traffic decisions with a robot', () => {
     installEquipmentContacts(fitted, manifest, await load('fixtures/equipment_contacts.glb'));
 
     const walk = new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.service_static_aabbs ?? room.static_aabbs, 0.30, 1.85);
-    // Exact 5gpop witness coordinates from pasta-traffic-contact.json.
+    // Recorded cook root, normal and pickup cue. The robot start is approximate.
     const cookPose = {x: 14.02564167532601, y: 8.675720562978686, yaw: 0.4770861106418078};
     const knobNormal: FloorPoint = [0.3368962691541778, -0.941348303200108];
     const robAt: FloorPoint = [13.50, 8.40];

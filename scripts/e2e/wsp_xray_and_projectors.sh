@@ -27,3 +27,5 @@ count="$(awk '/anchor_identity rows=2 dim=1 gram=65 / && /leakage=FROB-REF-505 s
 e2e_assert_eq "measured_bank_pair" "${count}" "1"
 stored="$(awk '/stored_anchor_effect f16=/ && /retained_f16=/ && /f32=/ && /refusal=FROB-REF-505/ { n++ } END { print n+0 }' "${E2E_LAST_STDOUT}")"
 e2e_assert_eq "measured_stored_effects" "${stored}" "1"
+stack="$(awk '/anchor_stack patches=2 bank=/ && /max=0.15625 tighter=FROB-REF-506 offender=1 excision=true/ { n++ } END { print n+0 }' "${E2E_LAST_STDOUT}")"
+e2e_assert_eq "measured_stack" "${stack}" "1"

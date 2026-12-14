@@ -6,6 +6,8 @@ use frob_core::id::hash_blob;
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
     EditTargetScope, PatchContext, SurgicalOperator, apply_surgical_patch,
+    bisect_patches_with_bank, compose_patches, compose_patches_with_bank,
+    max_pairwise_cosine_overlap,
 };
 use frob_weights::project::{AnchorBank, TikhonovProjector};
 use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
@@ -137,6 +139,181 @@ fn equal_gram_patch_binds_checked_samples_through_serialization() {
 }
 
 #[test]
+fn protected_stack_rejects_substitution_before_any_probe() {
+    let a = rebuild([1.0, 8.0]);
+    let b = rebuild([4.0, 7.0]);
+    let base = parent(&[0.0], TensorDtype::F64);
+    let edit = |bank| {
+        let ctx = PatchContext {
+            tikhonov_lambda: 32.5,
+            ..context(bank, 1.0 / 128.0)
+        };
+        apply_surgical_patch(&base, &rank_one(&[1.0 / 512.0]), &ctx)
+            .unwrap()
+            .1
+    };
+    let pa = edit(&a);
+    let pb = edit(&b);
+    let one = std::slice::from_ref(&pa);
+    let compose = |bank| compose_patches_with_bank(&base, one, 1.0, Some(bank));
+    let (checked, merged) = compose(&a).unwrap();
+    assert_eq!(checked.compute_weight_id(), pa.patched_weight_id);
+    merged.verify_anchor_bank(&a).unwrap();
+    let bytes = merged.to_safetensors_bytes().unwrap();
+    let decoded = SafeTensorsArchive::decode_and_verify(&bytes).unwrap();
+    let meta = &decoded.metadata["frob.weightpatch/1"];
+    assert!(meta.contains(&a.digest_hex()) && meta.contains(pa.patch_id.as_str()));
+    let mut stripped = merged.clone();
+    stripped.anchor_bank_digest = None;
+    assert!(stripped.to_safetensors_bytes().is_err());
+    for rejected in [
+        compose(&b),
+        compose_patches(&base, one, 1.0),
+        compose_patches_with_bank(&parent(&[1.0], TensorDtype::F64), one, 1.0, Some(&a)),
+        compose_patches_with_bank(&base, &[pa.clone(), pb.clone()], 1.0, Some(&a)),
+    ] {
+        assert_eq!(rejected.unwrap_err().refusal_code(), "FROB-REF-503");
+    }
+    let valid = bisect_patches_with_bank(&base, one, Some(&a), |cand| {
+        cand.tensors["w"].to_f64_vec().unwrap()[0] <= 3.0 / 2048.0
+    })
+    .unwrap();
+    assert_eq!(valid.offending_index, None);
+    assert_eq!(valid.evaluations, 1);
+    let swapped = bisect_patches_with_bank(&base, &[pa.clone(), pa, pb], Some(&a), |_| {
+        panic!("a swapped tail must be rejected before the first prefix")
+    });
+    assert_eq!(swapped.unwrap_err().refusal_code(), "FROB-REF-503");
+}
+
+#[test]
+fn protected_stack_checks_joint_action_and_excision() {
+    let bank = rebuild([1.0, 1.0]);
+    let base = SafeTensorsArchive {
+        tensors: [(
+            "w".to_owned(),
+            TensorData::from_f64(vec![2, 1], &[0.0, 0.0], TensorDtype::F64).unwrap(),
+        )]
+        .into(),
+        metadata: Default::default(),
+    };
+    let limit = 5.0_f64 / 32.0;
+    let make = |u: [f64; 2], bound| {
+        let ctx = PatchContext {
+            tikhonov_lambda: 1.0,
+            ..context(&bank, bound)
+        };
+        let op = SurgicalOperator::RankKCausalEdit {
+            tensor: "w".to_owned(),
+            u: Matrix::from_vec(2, 1, u.to_vec()).unwrap(),
+            sigma: vec![1.0 / 16.0],
+            v: Matrix::identity(1),
+        };
+        apply_surgical_patch(&base, &op, &ctx).unwrap().1
+    };
+    let patches = [make([3.0, 0.0], limit), make([0.0, 4.0], limit)];
+    let compose = |stack: &[_]| compose_patches_with_bank(&base, stack, 0.0, Some(&bank));
+    let (out, combined) = compose(&patches).unwrap();
+    assert_eq!(
+        out.tensors["w"].to_f64_vec().unwrap(),
+        [3.0 / 32.0, 4.0 / 32.0]
+    );
+    assert_eq!(combined.max_anchor_leakage, limit);
+    let (same, reversed) = compose(&[patches[1].clone(), patches[0].clone()]).unwrap();
+    assert_eq!(out, same);
+    assert_ne!(combined.patch_id, reversed.patch_id);
+    let strict = [make([3.0, 0.0], limit.next_down()), patches[1].clone()];
+    let conflict = compose(&strict).unwrap_err();
+    assert!(
+        matches!(conflict, WeightsError::AnchorConflict { index: 1, observed, required }
+        if observed == limit && required == limit.next_down())
+    );
+    let res = bisect_patches_with_bank(&base, &patches, Some(&bank), |cand| {
+        cand.tensors["w"].to_f64_vec().unwrap()[1] == 0.0
+    })
+    .unwrap();
+    assert_eq!(res.offending_index, Some(1));
+    assert!(res.excision_restores_pass);
+    writeln!(
+        io::stdout().lock(),
+        "anchor_stack patches={} bank={} max={} tighter={} offender={} excision={}",
+        patches.len(),
+        bank.digest_hex(),
+        combined.max_anchor_leakage,
+        conflict.refusal_code(),
+        res.offending_index.unwrap(),
+        res.excision_restores_pass
+    )
+    .unwrap();
+}
+
+#[test]
+fn protected_stack_measures_stored_slots_and_rounded_sum() {
+    let bank = rebuild([1.0, 1.0]);
+    let base = parent(&[1.0], TensorDtype::F16);
+    let ulp = 1.0 / 1024.0;
+    let ctx = PatchContext {
+        tikhonov_lambda: 1.0,
+        ..context(&bank, 1.75 * ulp)
+    };
+    let slot = |name: &str, gain| {
+        let op = SurgicalOperator::SafeResidualSlot {
+            slot_name: name.to_owned(),
+            trigger_weights: Matrix::identity(1),
+            trigger_biases: vec![0.0],
+            action_deltas: Matrix::from_vec(1, 1, vec![gain]).unwrap(),
+        };
+        apply_surgical_patch(&base, &op, &ctx).unwrap().1
+    };
+    let linear = apply_surgical_patch(&base, &rank_one(&[1.625 * ulp]), &ctx)
+        .unwrap()
+        .1;
+    let compose = |pair: &[_]| compose_patches_with_bank(&base, pair, 1.0, Some(&bank));
+    for pair in [
+        [linear.clone(), linear.clone()],
+        [linear, slot("b", ulp)],
+        [slot("a", ulp), slot("b", ulp)],
+    ] {
+        assert_eq!(compose(&pair).unwrap_err().refusal_code(), "FROB-REF-506");
+    }
+    let (_, cancel) = compose(&[slot("a", ulp), slot("b", -ulp)]).unwrap();
+    assert_eq!(cancel.max_anchor_leakage, 0.0);
+}
+
+#[test]
+fn measured_delta_roundtrips_without_a_second_rounding() {
+    let bank = rebuild([1.0, 1.0]);
+    for (dtype, bits) in [
+        (TensorDtype::Bf16, 7),
+        (TensorDtype::F16, 10),
+        (TensorDtype::F32, 23),
+    ] {
+        let ulp = 2.0_f64.powi(-bits);
+        let d = 0.5 * ulp + 0.125 * ulp * ulp;
+        let base = parent(&[1.0], dtype);
+        let ctx = PatchContext {
+            tikhonov_lambda: 1.0,
+            ..context(&bank, ulp)
+        };
+        let (checked, patch) = apply_surgical_patch(&base, &rank_one(&[2.0 * d]), &ctx).unwrap();
+        assert_eq!(checked.tensors["w"].to_f64_vec().unwrap(), [1.0 + ulp]);
+        let encoded =
+            SafeTensorsArchive::decode_and_verify(&patch.to_safetensors_bytes().unwrap()).unwrap();
+        let delta = encoded.tensors["delta.w"].to_f64_vec().unwrap()[0];
+        assert_eq!(delta, d);
+        assert_eq!(
+            parent(&[1.0 + delta], dtype).compute_weight_id(),
+            patch.patched_weight_id
+        );
+        let rounded = TensorData::from_f64(vec![1], &[d], dtype)
+            .unwrap()
+            .to_f64_vec()
+            .unwrap()[0];
+        assert_eq!(parent(&[1.0 + rounded], dtype), base);
+    }
+}
+
+#[test]
 fn scaled_projection_retains_opposite_decisions_and_ulp_guard() {
     let a = rebuild([1.0, 8.0]);
     let b = rebuild([4.0, 7.0]);
@@ -163,6 +340,15 @@ fn scaled_projection_retains_opposite_decisions_and_ulp_guard() {
         assert_eq!(patch.max_anchor_leakage, 7.0 / 1024.0 * scale);
         assert_eq!(patch.frobenius_norm_delta, scale / 1024.0);
         assert_eq!(patch.ulp_reports[0].retained_ratio, 1.0);
+        let parallel = [patch.clone(), patch];
+        assert_eq!(max_pairwise_cosine_overlap(&parallel).unwrap(), 1.0);
+        assert!(matches!(
+            compose_patches_with_bank(&base, &parallel, 0.5, Some(&b)),
+            Err(WeightsError::PatchConflictDetected {
+                cosine_overlap: 1.0,
+                ..
+            })
+        ));
     }
     let tiny = f64::from_bits(1);
     let scalar = Matrix::from_vec(1, 1, vec![tiny]).unwrap();

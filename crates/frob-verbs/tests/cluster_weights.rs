@@ -222,6 +222,7 @@ fn weights_patch_pins_measured_bank_before_writing() {
     use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
 
     let tmp = bank_test_dir("patch_anchors");
+    let stack = tmp.join("stack.json");
     let input = tmp.join("base.safetensors");
     let output = tmp.join("out.safetensors");
     let bank = tmp.join("anchors.json");
@@ -236,45 +237,60 @@ fn weights_patch_pins_measured_bank_before_writing() {
     };
     fs::write(&input, base.encode_canonical().unwrap()).unwrap();
     let registry = embedded_registry().unwrap();
-    let entry = lookup("weights.patch").unwrap();
-    let schema = lookup_schema(entry.input_schema.as_str()).unwrap();
-    let merged = entry.input_schema_with_common_fields_json(schema).unwrap();
-    let input_schema = InputSchema::compile_for(entry, &merged, registry).unwrap();
-    let schemas = [("weights.patch".to_owned(), input_schema)].into();
+    let schemas = ["weights.patch", "weights.compose", "weights.bisect"]
+        .into_iter()
+        .map(|name| {
+            let entry = lookup(name).unwrap();
+            let schema = lookup_schema(entry.input_schema.as_str()).unwrap();
+            let merged = entry.input_schema_with_common_fields_json(schema).unwrap();
+            (
+                name.to_owned(),
+                InputSchema::compile_for(entry, &merged, registry).unwrap(),
+            )
+        })
+        .collect();
     let runner = InProcess::new(
         Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
         handler_table(),
     );
     let cx = DispatchCx::new();
-    let run = |key: &str, supplied: bool| {
+    let submit = |verb: &str, key: &str, supplied: bool| {
+        let (parameter, file) = match verb {
+            "weights.compose" => ("patches", &spec),
+            "weights.bisect" => ("stack", &stack),
+            _ => ("spec", &spec),
+        };
         let mut args = vec![
             (
                 "weight".into(),
                 Tree::Str(input.to_string_lossy().into_owned()),
             ),
             (
-                "spec".into(),
-                Tree::Str(spec.to_string_lossy().into_owned()),
-            ),
-            (
-                "out".into(),
-                Tree::Str(output.to_string_lossy().into_owned()),
+                parameter.into(),
+                Tree::Str(file.to_string_lossy().into_owned()),
             ),
             ("idempotency_key".into(), Tree::Str(key.to_owned())),
         ];
+        if verb != "weights.bisect" {
+            args.push((
+                "out".into(),
+                Tree::Str(output.to_string_lossy().into_owned()),
+            ));
+        }
         if supplied {
             args.push((
                 "anchor_bank".into(),
                 Tree::Str(bank.to_string_lossy().into_owned()),
             ));
         }
-        let req = Request::new("weights.patch", Tree::Obj(args));
+        let req = Request::new(verb, Tree::Obj(args));
         let mut stream = runner.submit(&cx, &req).unwrap();
         match stream.next_frame(&cx).unwrap().unwrap() {
             Frame::Envelope(env) => env,
             Frame::Progress(_) => panic!("unexpected progress frame"),
         }
     };
+    let run = |key: &str, supplied| submit("weights.patch", key, supplied);
     let edit = |pin: &str| {
         format!(
             r#"{{"operator":"RankKCausalEdit","tensor":"w","u":[[1]],"v":[[1]],"sigma":[0.001953125],"tikhonov_lambda":32.5,"max_anchor_leakage":0.0078125{pin}}}"#
@@ -316,10 +332,71 @@ fn weights_patch_pins_measured_bank_before_writing() {
     );
     assert_eq!(fs::read(&output).unwrap(), bytes);
 
+    let stack_json = |item: &str, pin: &str| {
+        format!(
+            r#"{{"probe_tensor":"w","max_abs_threshold":0.00146484375,"patches":[{item}]{pin}}}"#
+        )
+    };
+    let pin = format!(r#","anchor_bank_digest":"{id}""#);
+    fs::write(&stack, stack_json(&edit(&pin), "")).unwrap();
+    fs::write(&output, b"must be replaced").unwrap();
+    for verb in ["weights.compose", "weights.bisect"] {
+        let reply = submit(verb, "same-stack", true);
+        assert_eq!(reply.exit().code(), 0, "{}", reply.as_str());
+        let value = reply.tree().get("result").unwrap();
+        let schema = lookup_schema(&format!("frob.{verb}.out/1")).unwrap();
+        Schema::compile(Tree::parse(schema.as_bytes()).unwrap())
+            .unwrap()
+            .validate(value)
+            .unwrap();
+        assert_eq!(
+            value.get("anchor_bank_digest").and_then(Tree::as_str),
+            Some(id)
+        );
+        if verb == "weights.compose" {
+            assert_eq!(
+                value
+                    .get("patch_ids")
+                    .and_then(Tree::as_array)
+                    .unwrap()
+                    .first(),
+                result.get("patch_id")
+            );
+            assert_eq!(
+                value.get("max_anchor_leakage").and_then(Tree::as_f64),
+                Some(1.0 / 128.0)
+            );
+            assert_eq!(fs::read(&output).unwrap(), bytes);
+        } else {
+            assert_eq!(value.get("offending_index"), Some(&Tree::Null));
+        }
+        assert_eq!(
+            submit(verb, "missing-stack-bank", false).refusal_code(),
+            Some("FROB-REF-802")
+        );
+    }
+
     // The swapped bank would write the same weights. Keep a distinct sentinel.
     fs::write(&output, b"unchanged").unwrap();
     fs::write(&bank, r#"{"dim":1,"samples":[[4],[7]]}"#).unwrap();
     assert_eq!(run("other-bank", true).refusal_code(), Some("FROB-REF-503"));
+    for verb in ["weights.compose", "weights.bisect"] {
+        assert_eq!(
+            submit(verb, "swapped-stack", true).refusal_code(),
+            Some("FROB-REF-503")
+        );
+    }
+    fs::write(&stack, stack_json(&edit(""), &pin)).unwrap();
+    assert_eq!(
+        submit("weights.bisect", "stack-pin", true).refusal_code(),
+        Some("FROB-REF-503")
+    );
+    fs::write(&stack, stack_json(&edit(""), "")).unwrap();
+    let unprotected = submit("weights.bisect", "raw-stack", false);
+    let raw = unprotected.tree().get("result").unwrap();
+    assert_eq!(raw.get("offending_index").and_then(Tree::as_int53), Some(0));
+    assert_eq!(raw.get("excision_restores_pass"), Some(&Tree::Bool(true)));
+    assert!(raw.get("anchor_bank_digest").is_none());
     assert_eq!(
         run("absent-bank", false).refusal_code(),
         Some("FROB-REF-802")

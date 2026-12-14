@@ -653,18 +653,26 @@ impl WeightPatch {
         }
         let mut slots = Vec::new();
         for (key, weights) in &self.appended_tensors {
-            let Some(slot) = key.strip_suffix(".trigger_weight") else { continue };
+            let Some(slot) = key.strip_suffix(".trigger_weight") else {
+                continue;
+            };
             let field = |suffix: &str| {
-                self.appended_tensors.get(&format!("{slot}.{suffix}")).ok_or_else(|| {
-                    WeightsError::DigestMismatch {
-                        context: slot.to_owned(), expected: suffix.to_owned(), observed: "missing".to_owned(),
-                    }
-                })
+                self.appended_tensors
+                    .get(&format!("{slot}.{suffix}"))
+                    .ok_or_else(|| WeightsError::DigestMismatch {
+                        context: slot.to_owned(),
+                        expected: suffix.to_owned(),
+                        observed: "missing".to_owned(),
+                    })
             };
             let biases = field("trigger_bias")?.to_f64_vec()?;
             let actions = field("action_delta")?;
             let triggers = Matrix::from_vec(biases.len(), bank.dim, weights.to_f64_vec()?)?;
-            let outputs = Matrix::from_vec(actions.shape.first().copied().unwrap_or(0), biases.len(), actions.to_f64_vec()?)?;
+            let outputs = Matrix::from_vec(
+                actions.shape.first().copied().unwrap_or(0),
+                biases.len(),
+                actions.to_f64_vec()?,
+            )?;
             slots.push((slot, triggers, biases, outputs));
         }
         if slots.len() * 3 != self.appended_tensors.len() {
@@ -700,7 +708,8 @@ impl WeightPatch {
         let [rows, cols] = shape.as_slice() else {
             return Err(WeightsError::ShapeMismatch {
                 context: "protected action head rank".to_owned(),
-                expected: vec![2], observed: vec![shape.len()],
+                expected: vec![2],
+                observed: vec![shape.len()],
             });
         };
         let mut linear = Matrix::from_vec(*rows, *cols, delta.clone())?;
@@ -735,7 +744,10 @@ impl WeightPatch {
     fn verify_edit_id(&self) -> Result<(), WeightsError> {
         let observed = match &self.constituents {
             Some(ids) if self.operator_kind == "Composed" => composition_id(
-                &self.parent_weight_id, &self.patched_weight_id, ids, self.anchor_bank_digest,
+                &self.parent_weight_id,
+                &self.patched_weight_id,
+                ids,
+                self.anchor_bank_digest,
             )?,
             _ => edit_id(
                 &self.parent_weight_id,
@@ -772,7 +784,11 @@ impl WeightPatch {
         for (name, (shape, dtype, delta)) in &self.tensor_deltas {
             // Projection checked round(parent + delta). Rounding the delta
             // separately can replay a different checkpoint at an ULP boundary.
-            let encoding = if self.anchor_bank_digest.is_some() { TensorDtype::F64 } else { *dtype };
+            let encoding = if self.anchor_bank_digest.is_some() {
+                TensorDtype::F64
+            } else {
+                *dtype
+            };
             tensors.insert(
                 format!("delta.{name}"),
                 TensorData::from_f64(shape.clone(), delta, encoding)?,
@@ -786,7 +802,10 @@ impl WeightPatch {
             format!(r#""anchor_bank_digest":"{}","#, id.to_hex())
         });
         let members = self.constituents.as_ref().map_or_else(String::new, |ids| {
-            let list = ids.iter().map(|id| format!(r#""{id}""#)).collect::<Vec<_>>();
+            let list = ids
+                .iter()
+                .map(|id| format!(r#""{id}""#))
+                .collect::<Vec<_>>();
             format!(r#""constituent_patch_ids":[{}],"#, list.join(","))
         });
         metadata.insert(
@@ -1460,7 +1479,12 @@ fn check_pairwise_overlap(patches: &[WeightPatch], threshold: f64) -> Result<f64
                         });
                     }
                     if ni > 0.0 && nj > 0.0 {
-                        let raw_cos = di.iter().zip(dj).map(|(a,b)| (a / ni) * (b / nj)).sum::<f64>().abs();
+                        let raw_cos = di
+                            .iter()
+                            .zip(dj)
+                            .map(|(a, b)| (a / ni) * (b / nj))
+                            .sum::<f64>()
+                            .abs();
                         if !raw_cos.is_finite() {
                             return Err(WeightsError::NonFinite {
                                 context: format!("compose_patches cosine for `{name}`"),
@@ -1470,7 +1494,9 @@ fn check_pairwise_overlap(patches: &[WeightPatch], threshold: f64) -> Result<f64
                         let cos = raw_cos.min(1.0);
                         if cos > threshold {
                             return Err(WeightsError::PatchConflictDetected {
-                                tensor: name.clone(), cosine_overlap: cos, threshold,
+                                tensor: name.clone(),
+                                cosine_overlap: cos,
+                                threshold,
                             });
                         }
                         worst = worst.max(cos);
@@ -1513,7 +1539,9 @@ fn verify_stack(
         if patch.anchor_bank_digest != digest {
             return Err(WeightsError::DigestMismatch {
                 context: "stack protected samples".to_owned(),
-                expected: patch.anchor_bank_digest.map_or_else(|| "unbound".to_owned(), |id| id.to_hex()),
+                expected: patch
+                    .anchor_bank_digest
+                    .map_or_else(|| "unbound".to_owned(), |id| id.to_hex()),
                 observed: digest.map_or_else(|| "unbound".to_owned(), |id| id.to_hex()),
             });
         }
@@ -1537,7 +1565,9 @@ pub fn compose_patches_with_bank(
         });
     }
     let parent_id = parent.compute_weight_id();
-    let anchor_bank_digest = bank.filter(|_| !patches.is_empty()).map(AnchorBank::sample_digest);
+    let anchor_bank_digest = bank
+        .filter(|_| !patches.is_empty())
+        .map(AnchorBank::sample_digest);
     verify_stack(&parent_id, patches, anchor_bank_digest)?;
     check_pairwise_overlap(patches, max_cosine_overlap)?;
 
@@ -1611,9 +1641,15 @@ pub fn compose_patches_with_bank(
     }
 
     let patched_id = composed.compute_weight_id();
-    let members = patches.iter().map(|p| p.patch_id.clone()).collect::<Vec<_>>();
+    let members = patches
+        .iter()
+        .map(|p| p.patch_id.clone())
+        .collect::<Vec<_>>();
     let patch_id = composition_id(&parent_id, &patched_id, &members, anchor_bank_digest)?;
-    let anchor_limit = patches.iter().filter_map(|p| p.anchor_limit).reduce(f64::min);
+    let anchor_limit = patches
+        .iter()
+        .filter_map(|p| p.anchor_limit)
+        .reduce(f64::min);
 
     let mut summary = WeightPatch {
         patch_id,
@@ -1637,8 +1673,13 @@ pub fn compose_patches_with_bank(
         summary.max_anchor_leakage = summary
             .combined_leakage(parent, &composed, bank, limit)
             .map_err(|err| match err {
-                WeightsError::AnchorLeakageExceeded { observed, required } =>
-                    WeightsError::AnchorConflict { index: patches.len() - 1, observed, required },
+                WeightsError::AnchorLeakageExceeded { observed, required } => {
+                    WeightsError::AnchorConflict {
+                        index: patches.len() - 1,
+                        observed,
+                        required,
+                    }
+                }
                 other => other,
             })?;
     }
@@ -1684,7 +1725,11 @@ where
             excision_restores_pass: true,
         });
     }
-    verify_stack(&parent.compute_weight_id(), patches, bank.map(AnchorBank::sample_digest))?;
+    verify_stack(
+        &parent.compute_weight_id(),
+        patches,
+        bank.map(AnchorBank::sample_digest),
+    )?;
     let mut lo = 0usize;
     let mut hi = patches.len();
     let mut evals = 0usize;

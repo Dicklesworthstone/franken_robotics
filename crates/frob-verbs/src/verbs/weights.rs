@@ -22,7 +22,8 @@ use frob_weights::gauntlet::{
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
     AnalyticalModuleKind, EditTargetScope, PatchContext, SurgicalOperator, WeightPatch,
-    apply_surgical_patch, bisect_patches_with_bank, compose_patches_with_bank, max_pairwise_cosine_overlap,
+    apply_surgical_patch, bisect_patches_with_bank, compose_patches_with_bank,
+    max_pairwise_cosine_overlap,
 };
 use frob_weights::project::{
     AnchorBank, SymmetryMode, ackermann_c2_group, fit_procrustes_intertwiner,
@@ -131,7 +132,11 @@ fn weights_fault(err: WeightsError) -> HandlerFault {
             observed.to_string(),
             format!("<={required}"),
         ),
-        WeightsError::AnchorConflict { index, observed, required } => (
+        WeightsError::AnchorConflict {
+            index,
+            observed,
+            required,
+        } => (
             format!("/patches/{index}"),
             format!("max_anchor_leakage={observed}"),
             format!("<={required}"),
@@ -977,8 +982,11 @@ fn load_anchor_bank(path: &str, for_promotion: bool) -> Result<AnchorBank, Handl
 }
 
 fn request_bank(req: &ResolvedRequest) -> Result<Option<AnchorBank>, HandlerFault> {
-    req.args.get("anchor_bank").and_then(Tree::as_str)
-        .map(|path| load_anchor_bank(path, false)).transpose()
+    req.args
+        .get("anchor_bank")
+        .and_then(Tree::as_str)
+        .map(|path| load_anchor_bank(path, false))
+        .transpose()
 }
 
 fn verify_bank_pin(spec: &Tree, bank: Option<&AnchorBank>) -> Result<(), HandlerFault> {
@@ -1157,7 +1165,12 @@ fn patch(
         }
     };
     let (patched_archive, wp) = apply_spec(
-        &archive, &spec, anchor_bank.as_ref(), sym_mode.as_ref(), dormancy_receipt.as_ref(), None,
+        &archive,
+        &spec,
+        anchor_bank.as_ref(),
+        sym_mode.as_ref(),
+        dormancy_receipt.as_ref(),
+        None,
     )?;
     if let Some(dest) = out_path {
         let encoded = patched_archive.encode_canonical().map_err(weights_fault)?;
@@ -1201,14 +1214,20 @@ fn apply_spec(
         min_cosmetic_margin,
     };
 
-    let (patched_archive, wp) = apply_surgical_patch(archive, &operator, &ctx)
-        .map_err(|err| match (err, bisect_index) {
+    let (patched_archive, wp) = apply_surgical_patch(archive, &operator, &ctx).map_err(|err| {
+        match (err, bisect_index) {
             // VERBS-weights assigns stack conflicts, including a single
             // leaking member during bisection, to FROB-REF-506.
-            (WeightsError::AnchorLeakageExceeded { observed, required }, Some(index)) =>
-                weights_fault(WeightsError::AnchorConflict { index, observed, required }),
+            (WeightsError::AnchorLeakageExceeded { observed, required }, Some(index)) => {
+                weights_fault(WeightsError::AnchorConflict {
+                    index,
+                    observed,
+                    required,
+                })
+            }
             (other, _) => weights_fault(other),
-        })?;
+        }
+    })?;
     if spec.get("anchor_bank_digest").is_some() && wp.anchor_bank_digest.is_none() {
         return Err(bad_arg(
             "anchor_bank_digest",
@@ -1304,7 +1323,8 @@ fn compose(
     }
     let max_trigger_cosine = max_pairwise_cosine_overlap(&patch_objs).map_err(weights_fault)?;
     let (composed, merged_wp) =
-        compose_patches_with_bank(&archive, &patch_objs, max_cosine, bank.as_ref()).map_err(weights_fault)?;
+        compose_patches_with_bank(&archive, &patch_objs, max_cosine, bank.as_ref())
+            .map_err(weights_fault)?;
     if let Some(dest) = out_path {
         let encoded = composed.encode_canonical().map_err(weights_fault)?;
         write_regular_no_symlink(dest, &encoded, "out")?;
@@ -1341,7 +1361,10 @@ fn compose(
     }
     if let Some(digest) = merged_wp.anchor_bank_digest {
         members.push(("anchor_bank_digest".into(), Tree::Str(digest.to_hex())));
-        members.push(("max_anchor_leakage".into(), num_f64(merged_wp.max_anchor_leakage)?));
+        members.push((
+            "max_anchor_leakage".into(),
+            num_f64(merged_wp.max_anchor_leakage)?,
+        ));
     }
     completed_envelope("weights.compose", &Tree::Obj(members))
 }
@@ -1405,7 +1428,10 @@ fn bisect(
         ),
         ("stack_len", Tree::Num(patches.len().to_string())),
         ("evaluations", Tree::Num(res.evaluations.to_string())),
-        ("excision_restores_pass", Tree::Bool(res.excision_restores_pass)),
+        (
+            "excision_restores_pass",
+            Tree::Bool(res.excision_restores_pass),
+        ),
         (
             "offending_index",
             res.offending_index
@@ -1415,7 +1441,10 @@ fn bisect(
         ("hardware_safety_signoff", Tree::Bool(false)),
         ("sim_to_real_certified", Tree::Bool(false)),
     ]);
-    if let (Tree::Obj(members), Some(digest)) = (&mut body, patches.first().and_then(|p| p.anchor_bank_digest)) {
+    if let (Tree::Obj(members), Some(digest)) = (
+        &mut body,
+        patches.first().and_then(|p| p.anchor_bank_digest),
+    ) {
         members.push(("anchor_bank_digest".into(), Tree::Str(digest.to_hex())));
     }
     completed_envelope("weights.bisect", &body)

@@ -43,6 +43,7 @@ fn probe(mut c: Cell, e: Entry, evidence: &Evidence) -> Report {
 }
 
 #[test]
+#[allow(clippy::print_stdout)]
 fn current_milestone_bindings() -> Result<(), String> {
     let report = tier_matrix::current(&workspace_root())?;
     println!("{report}");

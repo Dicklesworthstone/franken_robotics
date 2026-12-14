@@ -2649,7 +2649,9 @@ export class MealWorkcell {
       const behind = (worker.position[0] - point[0]) * -forward[0] + (worker.position[1] - point[1]) * -forward[1];
       const inColdDoorway = cold && behind > 0 && Math.abs(fromSide) < 0.25 &&
         this.walkMap.clear(worker.position, point);
-      const inset = loadedRange ? 0.32 : apron, along = loadedRange ? 0.48 * Math.sign(fromSide) : 0;
+      const dogExtra = this.armDogShoulderDelta(worker);
+      const inset = loadedRange ? Math.max(0.08, 0.32 - dogExtra) : apron;
+      const along = loadedRange ? (0.48 + dogExtra) * Math.sign(fromSide) : 0;
       // 0.65 m behind a stance at the pass, a cook's trailing shoe lands under the opposite prep table and lifting it
       // meets the table's rail. Turn on the centreline between the two tables instead.
       const entry: FloorPoint = (cook && this.passAisles?.backFromRack(point)) || [

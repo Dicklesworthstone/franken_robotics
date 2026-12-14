@@ -192,6 +192,7 @@ const contacts = new ServiceContacts(model, movers, equipment, manifest.fixtures
 const cadFleet = new KitchenCadFleet({ armDogBody });
 scene.add(cadFleet.group);
 const controller = new CommissaryFleetController(manifestFromKitchenFiles(metadata, manifest), "service");
+if (armDogBody !== "authored") controller.setArmDogBody(armDogBody);
 let worldFleet: WorldFleet | undefined;
 const torques: ShiftTorques | undefined = readTorques ? {} : undefined;
 const torqueModels: TorqueModels | undefined = readTorques ? {} : undefined;

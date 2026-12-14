@@ -24,11 +24,11 @@ import { getKitchenWasmBindings, initKitchenWasm, isTrainedBadasSource, type Kit
 import { Euler, Vector3 } from "three";
 import { makers, type Body } from "../figures/bodies";
 import { MOBILE_ARM_DOF, mobileArmCommand, mobileArmGripLocal, resolveMobileArmAngles } from "../figures/mobile-arm";
-import { quadArmCommand, quadArmGripLocal } from "../figures/quad-arm";
+import { quadArmCommand, quadArmGripLocal, quadArmLinkAngle, SPOT_ARM_SHOULDER } from "../figures/quad-arm";
 import { advanceContactStance, advanceGaitBlend, appendOptimusFootprint, waistTurn, type ContactPose } from "./contact_footprints";
 import { driveStance, nominalLegAngles, type LegAngles, type LegContactRelief, type LegSample } from "./stance_drive";
 import { coldRoomWalls } from "./cold_room_walls";
-import { quadArmLinkAngle } from "../figures/quad-arm";
+import { spotBody } from "./spot_body";
 import type { WorldPhysics } from "./world_fleet";
 import { hazardFloorBoxes } from "./floor_zones";
 import { worldElapsed } from "./world_clock";
@@ -265,6 +265,8 @@ export interface RobotPacket {
      * onto its place), done turning to its heading, and (the arm-dog) its feet still half a second. A dock is held only
      * so: between two crawl steps every foot is down and the body still. */
     world_settled?: boolean;
+    /** Active arm-dog body variant when non-default (`"spot"`). */
+    arm_dog_body?: "authored" | "spot";
     arm_joints_rad: number[];
     gripper_open: number;
     ee_pos_blender_m: Vec3;
@@ -820,6 +822,7 @@ interface InternalRobot {
 }
 
 let armDogBody: Body | undefined;
+let spotArmDogBody: Body | undefined;
 let mobileArmBody: Body | undefined;
 
 function contactPose(r: InternalRobot): ContactPose {
@@ -858,12 +861,13 @@ function loadedSpec(robot: InternalRobot, articulatedGuard = false): ArchetypePh
 type WorkArm = NonNullable<InternalRobot["workArm"]>;
 
 function armDogJoints(joints: RobotPacket["joints"], stance: LegSample, work?: WorkArm): RobotPacket["joints"] {
-  const body = armDogBody ??= makers["quad-arm"]!(false);
+  const isSpot = joints.arm_dog_body === "spot";
+  const body = isSpot ? (spotArmDogBody ??= spotBody(false)) : (armDogBody ??= makers["quad-arm"]!(false));
   const command = work ?? quadArmCommand(stance.time);
   const rest = body.base?.(0) ?? {};
   const gait = body.base?.(stance.time) ?? {};
   const offset = (key: "x" | "y" | "z" | "roll" | "yaw" | "pitch") => (rest[key] ?? 0) + ((gait[key] ?? 0) - (rest[key] ?? 0)) * stance.blend;
-  const grip = new Vector3(...quadArmGripLocal(command.angles, command.opening))
+  const grip = new Vector3(...quadArmGripLocal(command.angles, command.opening, isSpot ? SPOT_ARM_SHOULDER : undefined))
     .applyEuler(new Euler(offset("roll") + stance.roll, offset("yaw"), offset("pitch") + stance.pitch + stance.brace * 0.22));
   grip.x += offset("x");
   grip.y += body.height + offset("y");
@@ -1283,6 +1287,7 @@ export class CommissaryFleetController {
   private lastObsKey = "";
   private motionAcceptance: ((start: FleetPacket, proposed: FleetPacket) => ReadonlyMap<string, number>) | null = null;
   private activeBackend: "rust-wasm-delassus-frob-lie" | "ts-delassus-se3-fallback" = "ts-delassus-se3-fallback";
+  private armDogVariant: "authored" | "spot" = "authored";
   private worldFleet: WorldPhysics | null = null;
   movingFixtures?: FixtureMotion[];
   fixtureStepS = 0;
@@ -1312,6 +1317,22 @@ export class CommissaryFleetController {
 
   get worldPhysics(): WorldPhysics | null {
     return this.worldFleet;
+  }
+
+  /** Select the physical arm-dog body variant so packet grip telemetry (`ee_pos_blender_m`) matches the active figure. */
+  setArmDogBody(variant: "authored" | "spot") {
+    this.armDogVariant = variant;
+    for (const robot of this.robots) this.applyArmDogVariant(robot);
+  }
+
+  private applyArmDogVariant(robot: InternalRobot) {
+    if (robot.archetype_id !== "quad-arm") {
+      delete robot.joints.arm_dog_body;
+      return;
+    }
+    if (this.armDogVariant === "spot") robot.joints.arm_dog_body = "spot";
+    else delete robot.joints.arm_dog_body;
+    syncArmDog(robot);
   }
 
   constructor(
@@ -1379,6 +1400,7 @@ export class CommissaryFleetController {
     this.sim_time_s = 0;
     this.hazards = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: false };
     this.robots = this.shiftMode === "human" ? [] : buildFleet(this.map.waypoints, this.shiftMode ? "service" : this.preset);
+    for (const robot of this.robots) this.applyArmDogVariant(robot);
     if (this.patrolWorld && !this.shiftMode) {
       this.robots = this.robots.map(r => this.seedPatrolRobot(r));
       this.checkPatrolStart();
@@ -1544,7 +1566,7 @@ export class CommissaryFleetController {
     robot.workArm = undefined;
     robot.legContactRelief = undefined;
     robot.payload = undefined;
-    syncArmDog(robot);
+    this.applyArmDogVariant(robot);
     syncMobileArm(robot);
   }
 
@@ -1586,6 +1608,7 @@ export class CommissaryFleetController {
     if (added !== robot && !this.seededStartClear(added)) {
       throw new Error(`Excluded patrol seed ${this.patrolWorld!.seed}: ${id} obstructed at tick zero`);
     }
+    this.applyArmDogVariant(added);
     this.robots.push(added);
     this.nextSpawnSeq = idx + 1;
     this.focal_robot = id;
@@ -2817,9 +2840,14 @@ export class CommissaryFleetController {
       this.worldFolding.set(robot.id, folding);
       const foldingInPlace = folding > 0 && folding <= QUAD_ARM_FOLD_MAX_S;
       const armPosture = this.worldArmPosture(robot, fleet, dock, setOff);
-      // Once a quadruped is settled on its dock and actively working its arm, keep all four feet planted instead of
-      // re-triggering a crawl mid-reach if arm extension shifts the measured station past the 10 mm stance threshold.
-      const holdFeetForArm = robot.archetype_id === "quad-arm" && dock && !backing && armPosture !== null &&
+      // Once an empty quadruped has stood settled on its dock with its arm already unfolded to work, keep all four feet
+      // planted instead of re-triggering a crawl mid-reach if arm extension nudges the measured station past the 10 mm
+      // stance threshold while still within the dock's task tolerance. Never engage while carrying a load, while still
+      // folded at the start of arm extension, or mid-crawl (worldStill < 0.5 s).
+      const holdFeetForArm = robot.archetype_id === "quad-arm" && dock && !backing &&
+        !(robot.payload?.mass_kg ?? 0) && armPosture !== null &&
+        !quadArmFolded(this.worldAngles.get(robot.id)) &&
+        (this.worldStill.get(robot.id) ?? 0) >= 0.5 &&
         this.isTaskDocked(robot.id);
       fleet.stance(robot.id, foldingInPlace || holdFeetForArm ? null : stance);
       if (dock || foldingInPlace) fleet.command(robot.id, 0, 0, 0);

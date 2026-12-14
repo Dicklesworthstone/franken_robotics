@@ -6,10 +6,11 @@ import {
 import { QUAD_ARM, SPOT_ARM_SHOULDER, quadArmGripLocal, quadArmLinkAngle, quadArmOpeningForHandle, quadArmReach } from "./figures/quad-arm";
 import { quadArmUrdf } from "./kitchen/robot_urdf";
 import { spotWorldModel, worldRobotModels } from "./kitchen/world_models";
-import { quadArmFolded } from "./kitchen/lie_fleet";
+import { CommissaryFleetController, projectRobotMotion, quadArmFolded } from "./kitchen/lie_fleet";
 import { kitchenRobotBody } from "./kitchen/contact_footprints";
+import { KitchenCadFleet } from "./kitchen/body_mesh";
 import { frames } from "./figures/envelope";
-import { Matrix4, Vector3 } from "three";
+import { Matrix4, Quaternion, Vector3 } from "three";
 import { SpatialContactWorld, articulatedRobotDef, planarPose, poseFromThreeMatrix } from "./kitchen/spatial_contacts";
 
 const deg = (r: number) => r * 180 / Math.PI;
@@ -236,4 +237,34 @@ test("spotBody matches Menagerie shoulder and legs and stays self-contact free a
     if (a !== undefined) reachOverrides[l.name] = a;
   }
   checkClean(rest, pose(reachOverrides));
+});
+
+test("CommissaryFleetController.setArmDogBody('spot') aligns ee_pos_blender_m with Spot CAD tool frame", () => {
+  const controller = new CommissaryFleetController(undefined, "service");
+  const authoredPacket = controller.snapshot();
+  const authoredDog = authoredPacket.robots.find((r) => r.id === "quad-arm-01")!;
+  expect(authoredDog.joints.arm_dog_body).toBeUndefined();
+
+  controller.setArmDogBody("spot");
+  const opening = quadArmOpeningForHandle(0.05);
+  const target: [number, number, number] = [1.084, 0.814 - 0.46, 0];
+  const solved = quadArmReach(target, opening, SPOT_ARM_SHOULDER)!;
+  controller.setWorkArmCommand("quad-arm-01", { angles: [...solved.angles], opening: solved.opening });
+  const spotPacket = controller.snapshot();
+  const spotDog = spotPacket.robots.find((r) => r.id === "quad-arm-01")!;
+  expect(spotDog.joints.arm_dog_body).toBe("spot");
+
+  const cad = new KitchenCadFleet({ armDogBody: "spot" });
+  cad.sync(spotPacket.robots, spotDog.id, null, false);
+  const tool = new Vector3();
+  expect(cad.readToolFrame("quad-arm-01", tool, new Quaternion())).toBe(true);
+  // Three.js scene (x, y_up, z=-y_blender) vs Blender (x, y, z_up)
+  const eeThree = new Vector3(spotDog.joints.ee_pos_blender_m[0], spotDog.joints.ee_pos_blender_m[2], -spotDog.joints.ee_pos_blender_m[1]);
+  expect(tool.distanceTo(eeThree)).toBeLessThan(1e-6);
+
+  // projectRobotMotion preserves Spot's shoulder/height when projecting a partial step.
+  const projected = projectRobotMotion(spotPacket.robots.find((r) => r.id === "quad-arm-01")!, spotDog, 0.5);
+  expect(projected.joints.arm_dog_body).toBe("spot");
+  const projThree = new Vector3(projected.joints.ee_pos_blender_m[0], projected.joints.ee_pos_blender_m[2], -projected.joints.ee_pos_blender_m[1]);
+  expect(projThree.distanceTo(eeThree)).toBeLessThan(1e-6);
 });

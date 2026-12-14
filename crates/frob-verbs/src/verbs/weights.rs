@@ -31,7 +31,7 @@ use frob_weights::project::{
 use frob_weights::safetensors::SafeTensorsArchive;
 use frob_weights::store::{
     PromotionCommitRequest, PublishBoundary, atomic_write_regular_no_symlink,
-    commit_promotion_with_hook, open_authoritative_bank,
+    check_artifact_destination, commit_promotion_with_hook, open_authoritative_bank,
 };
 use frob_weights::xray::{
     Activation, DenseLayer, DormancyReceipt, MlpHead, compute_xray, scan_stratified_dormancy,
@@ -285,6 +285,17 @@ fn write_regular_no_symlink(dest: &str, bytes: &[u8], param: &str) -> Result<(),
         WeightsError::InvalidStoreInput { detail, .. } => bad_arg(param, &detail),
         other => weights_fault(other),
     })
+}
+
+fn check_output<'a>(
+    req: &'a ResolvedRequest,
+    dest: &str,
+    param: &str,
+    inputs: impl IntoIterator<Item = &'a str>,
+) -> Result<(), HandlerFault> {
+    let bank = req.args.get("anchor_bank").and_then(Tree::as_str);
+    check_artifact_destination(Path::new(dest), param, inputs.into_iter().chain(bank))
+        .map_err(weights_fault)
 }
 
 fn parse_target_scope_and_kill(spec: &Tree) -> Result<(EditTargetScope, bool), HandlerFault> {
@@ -1130,6 +1141,7 @@ fn patch(
         None,
     )?;
     if let Some(dest) = out_path {
+        check_output(req, dest, "out", [weight_path, spec_path])?;
         let encoded = patched_archive.encode_canonical().map_err(weights_fault)?;
         write_regular_no_symlink(dest, &encoded, "out")?;
     }
@@ -1283,6 +1295,11 @@ fn compose(
         compose_patches_with_bank(&archive, &patch_objs, max_cosine, bank.as_ref())
             .map_err(weights_fault)?;
     if let Some(dest) = out_path {
+        let inputs = patches_csv
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        check_output(req, dest, "out", std::iter::once(weight_path).chain(inputs))?;
         let encoded = composed.encode_canonical().map_err(weights_fault)?;
         write_regular_no_symlink(dest, &encoded, "out")?;
     }
@@ -1488,100 +1505,87 @@ fn extract_replay_layer(
     None
 }
 
+// An ID pins a checkpoint. It must not hide the actual bytes supplied by
+// the suite. Resolve both sides identically and read each distinct path once.
+fn resolve_checkpoint(
+    spec: &Tree,
+    field: &str,
+    arg: Option<&str>,
+) -> Result<(WeightId, Option<SafeTensorsArchive>), HandlerFault> {
+    let id_field = format!("{field}_id");
+    let arg_path = arg.filter(|s| !s.starts_with("w:"));
+    let spec_path = spec.get(field).and_then(Tree::as_str);
+    let archive = arg_path
+        .or(spec_path)
+        .map(|p| load_archive(p, field))
+        .transpose()?;
+    let mut resolved = archive.as_ref().map(SafeTensorsArchive::compute_weight_id);
+    let mut check = |id: WeightId| -> Result<(), HandlerFault> {
+        if let Some(expected) = &resolved {
+            if expected != &id {
+                return Err(weights_fault(WeightsError::DigestMismatch {
+                    context: format!("gauntlet.{id_field}"),
+                    expected: expected.as_str().to_owned(),
+                    observed: id.as_str().to_owned(),
+                }));
+            }
+        } else {
+            resolved = Some(id);
+        }
+        Ok(())
+    };
+    if let (Some(a), Some(b)) = (arg_path, spec_path)
+        && a != b
+    {
+        check(load_archive(b, field)?.compute_weight_id())?;
+    }
+    if let Some(raw) = arg.filter(|s| s.starts_with("w:")) {
+        check(parse_weight_id_str(raw, field)?)?;
+    }
+    if let Some(node) = spec.get(&id_field) {
+        let raw = node
+            .as_str()
+            .ok_or_else(|| bad_arg(&id_field, "expected a WeightId"))?;
+        check(parse_weight_id_str(raw, &id_field)?)?;
+    }
+    let id = resolved.ok_or_else(|| bad_arg(&id_field, "missing checkpoint path or WeightId"))?;
+    Ok((id, archive))
+}
+
+struct ResolvedGauntlet {
+    request: GauntletRequest,
+    parent: Option<SafeTensorsArchive>,
+    patched: Option<SafeTensorsArchive>,
+}
+
+impl ResolvedGauntlet {
+    fn bind(mut self, bank: Option<&AnchorBank>) -> Result<GauntletRequest, WeightsError> {
+        if let Some(bank) = bank {
+            let (Some(parent), Some(patched)) = (&self.parent, &self.patched) else {
+                return Err(WeightsError::InvalidStoreInput {
+                    context: "weight".into(),
+                    detail: "measurement requires both checkpoint paths".into(),
+                });
+            };
+            self.request.measure_anchors(parent, patched, bank)?;
+        }
+        Ok(self.request)
+    }
+}
+
 fn resolve_gauntlet_request_from_spec(
     spec: &Tree,
-    patched_archive: Option<&SafeTensorsArchive>,
-    patched_weight_id_override: Option<WeightId>,
+    patched_weight_override: Option<&str>,
     parent_weight_override: Option<&str>,
     suite_name: &str,
     alpha_den_override: Option<u64>,
     with_measured_anchors: bool,
-) -> Result<(GauntletRequest, Option<SafeTensorsArchive>), HandlerFault> {
-    // 1. Resolve patched checkpoint identity and verify any override agrees with spec.
-    let spec_patched_from_path = match spec.get("patched_weight").and_then(Tree::as_str) {
-        Some(path) => Some(load_archive(path, "patched_weight")?.compute_weight_id()),
-        None => None,
-    };
-    let spec_patched_from_id = match spec.get("patched_weight_id").and_then(Tree::as_str) {
-        Some(raw) => Some(parse_weight_id_str(raw, "patched_weight_id")?),
-        None => None,
-    };
-    if let (Some(a), Some(b)) = (&spec_patched_from_path, &spec_patched_from_id)
-        && a != b
-    {
-        return Err(weights_fault(WeightsError::DigestMismatch {
-            context: "gauntlet.patched_weight_id".to_owned(),
-            expected: a.as_str().to_owned(),
-            observed: b.as_str().to_owned(),
-        }));
-    }
-    let spec_patched = spec_patched_from_path.or(spec_patched_from_id);
-
-    let arg_patched = patched_weight_id_override
-        .or_else(|| patched_archive.map(SafeTensorsArchive::compute_weight_id));
-    if let (Some(arg_id), Some(spec_id)) = (&arg_patched, &spec_patched)
-        && arg_id != spec_id
-    {
-        return Err(weights_fault(WeightsError::DigestMismatch {
-            context: "gauntlet.patched_weight_id".to_owned(),
-            expected: arg_id.as_str().to_owned(),
-            observed: spec_id.as_str().to_owned(),
-        }));
-    }
-    let patched_weight_id = arg_patched.or(spec_patched).ok_or_else(|| {
-        bad_arg(
-            "weight",
-            "expected patched SafeTensors path or patched_weight_id in spec",
-        )
-    })?;
-
-    // 2. Resolve parent checkpoint identity before any digest derivation; NEVER synthesize it.
-    let parent_path = parent_weight_override.filter(|raw| !raw.starts_with("w:"));
-    let manifest_parent_path = spec.get("parent_weight").and_then(Tree::as_str);
-    let parent = parent_path
-        .or(manifest_parent_path)
-        .map(|path| load_archive(path, "parent_weight"))
-        .transpose()?;
-    let parent_id = parent.as_ref().map(SafeTensorsArchive::compute_weight_id);
-    let override_parent = match parent_weight_override {
-        Some(raw) if raw.starts_with("w:") => Some(parse_weight_id_str(raw, "parent_weight")?),
-        Some(_) => parent_id.clone(),
-        None => None,
-    };
-    let spec_parent_from_path = match manifest_parent_path {
-        Some(path) if parent_path.is_none_or(|p| p == path) => parent_id,
-        Some(path) => Some(load_archive(path, "parent_weight")?.compute_weight_id()),
-        None => None,
-    };
-    let spec_parent_from_id = match spec.get("parent_weight_id").and_then(Tree::as_str) {
-        Some(raw) => Some(parse_weight_id_str(raw, "parent_weight_id")?),
-        None => None,
-    };
-    if let (Some(a), Some(b)) = (&spec_parent_from_path, &spec_parent_from_id)
-        && a != b
-    {
-        return Err(weights_fault(WeightsError::DigestMismatch {
-            context: "gauntlet.parent_weight_id".to_owned(),
-            expected: a.as_str().to_owned(),
-            observed: b.as_str().to_owned(),
-        }));
-    }
-    let spec_parent = spec_parent_from_path.or(spec_parent_from_id);
-    if let (Some(arg_p), Some(spec_p)) = (&override_parent, &spec_parent)
-        && arg_p != spec_p
-    {
-        return Err(weights_fault(WeightsError::DigestMismatch {
-            context: "gauntlet.parent_weight_id".to_owned(),
-            expected: arg_p.as_str().to_owned(),
-            observed: spec_p.as_str().to_owned(),
-        }));
-    }
-    let parent_weight_id = override_parent.or(spec_parent).ok_or_else(|| {
-        bad_arg(
-            "parent_weight_id",
-            "missing parent_weight or parent_weight_id; identity synthesis is forbidden",
-        )
-    })?;
+) -> Result<ResolvedGauntlet, HandlerFault> {
+    let (patched_weight_id, patched) =
+        resolve_checkpoint(spec, "patched_weight", patched_weight_override)?;
+    let (parent_weight_id, parent) =
+        resolve_checkpoint(spec, "parent_weight", parent_weight_override)?;
+    let patched_archive = patched.as_ref();
 
     // 3. Require explicit patch_id; NEVER synthesize it from parent|patched.
     let patch_id = parse_patch_id_str(
@@ -1731,7 +1735,11 @@ fn resolve_gauntlet_request_from_spec(
         replay_probe,
         sealed_held_out_digest,
     };
-    Ok((request, parent))
+    Ok(ResolvedGauntlet {
+        request,
+        parent,
+        patched,
+    })
 }
 
 fn parse_exact_rational_tree(node: &Tree, field: &str) -> Result<ExactRational, HandlerFault> {
@@ -2064,11 +2072,6 @@ fn eval(
         }
     };
 
-    let (patched_archive, patched_id_override) = if weight_arg.starts_with("w:") {
-        (None, Some(parse_weight_id_str(weight_arg, "weight")?))
-    } else {
-        (Some(load_archive(weight_arg, "weight")?), None)
-    };
     let spec = load_json_tree(suite_arg, "suite")?;
     let suite_name = spec
         .get("suite")
@@ -2078,28 +2081,16 @@ fn eval(
     let bank = request_bank(req)?;
     verify_bank_pin(&spec, bank.as_ref())?;
     // Resolve all overrides before deriving any request identity or stage receipt.
-    let (mut greq, parent_archive) = resolve_gauntlet_request_from_spec(
+    let greq = resolve_gauntlet_request_from_spec(
         &spec,
-        patched_archive.as_ref(),
-        patched_id_override,
+        Some(weight_arg),
         parent_arg,
         suite_name,
         alpha_override,
         bank.is_some(),
-    )?;
-    if let Some(b) = bank.as_ref() {
-        let parent = parent_archive.as_ref().ok_or_else(|| {
-            bad_arg(
-                "parent_weight",
-                "measurement requires a parent checkpoint path",
-            )
-        })?;
-        let patched = patched_archive
-            .as_ref()
-            .ok_or_else(|| bad_arg("weight", "measurement requires a patched checkpoint path"))?;
-        greq.measure_anchors(parent, patched, b)
-            .map_err(weights_fault)?;
-    }
+    )?
+    .bind(bank.as_ref())
+    .map_err(weights_fault)?;
 
     let report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
     let receipt_json = report.to_canonical_receipt_json();
@@ -2107,6 +2098,20 @@ fn eval(
         HandlerFault::Unmapped(format!("canonical eval receipt parse: {}", e.message))
     })?;
     if let Some(dest) = out_receipt {
+        check_output(
+            req,
+            dest,
+            "out_receipt",
+            [
+                Some(suite_arg),
+                Some(weight_arg).filter(|s| !s.starts_with("w:")),
+                parent_arg.filter(|s| !s.starts_with("w:")),
+                spec.get("parent_weight").and_then(Tree::as_str),
+                spec.get("patched_weight").and_then(Tree::as_str),
+            ]
+            .into_iter()
+            .flatten(),
+        )?;
         write_regular_no_symlink(dest, receipt_json.as_bytes(), "out_receipt")?;
     }
 
@@ -2348,18 +2353,13 @@ fn promote(
         ),
     };
 
-    let patched_archive = match spec.get("patched_weight").and_then(Tree::as_str) {
-        Some(path) => Some(load_archive(path, "patched_weight")?),
-        None => None,
-    };
     let suite_name = spec
         .get("suite")
         .and_then(Tree::as_str)
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| bad_arg("suite", "promotion manifest must declare non-empty `suite`"))?;
-    let (greq_base, parent_archive) = resolve_gauntlet_request_from_spec(
+    let resolved = resolve_gauntlet_request_from_spec(
         &spec,
-        patched_archive.as_ref(),
         None,
         None,
         suite_name,
@@ -2384,9 +2384,9 @@ fn promote(
     let req_digest_preimage = format!(
         "{}|{}|{}|{}|{}|{}|{}|{parent_tag}",
         req.principal,
-        greq_base.patch_id.as_str(),
-        greq_base.parent_weight_id.as_str(),
-        greq_base.patched_weight_id.as_str(),
+        resolved.request.patch_id.as_str(),
+        resolved.request.parent_weight_id.as_str(),
+        resolved.request.patched_weight_id.as_str(),
         eval_report.eval_receipt_digest,
         hash_blob(spec_canon.as_bytes()).to_hex(),
         hash_blob(receipt_canon.as_bytes()).to_hex(),
@@ -2395,6 +2395,23 @@ fn promote(
         "frob.wsp.promote_verb_request/1",
         req_digest_preimage.as_bytes(),
     );
+
+    if let Some(dest) = out_cert {
+        check_output(
+            req,
+            dest,
+            "out_cert",
+            [
+                Some(patch_arg),
+                eval_receipt_arg,
+                spec.get("eval_receipt_path").and_then(Tree::as_str),
+                spec.get("parent_weight").and_then(Tree::as_str),
+                spec.get("patched_weight").and_then(Tree::as_str),
+            ]
+            .into_iter()
+            .flatten(),
+        )?;
+    }
 
     // Atomically validate predecessor, idempotency, anchor pins, and bound evaluation under the
     // exclusive ledger lock, then publish the new cumulative bank, lineage edge, and cert bundle.
@@ -2408,16 +2425,7 @@ fn promote(
             pinned_anchor_bank_digest,
             repaired_mcw_activations: &mcw_acts,
         },
-        |locked_bank| {
-            let mut greq = greq_base;
-            if eval_report.measured_anchors.is_some()
-                && let (Some(parent), Some(patched)) =
-                    (parent_archive.as_ref(), patched_archive.as_ref())
-            {
-                greq.measure_anchors(parent, patched, locked_bank)?;
-            }
-            Ok(greq)
-        },
+        |locked_bank| resolved.bind(eval_report.measured_anchors.as_ref().map(|_| locked_bank)),
         |boundary| match (&fault_boundary, boundary) {
             (InterimFaultBoundary::BeforePublish, PublishBoundary::BeforePublish)
             | (InterimFaultBoundary::AfterPublish, PublishBoundary::AfterPublish) => {

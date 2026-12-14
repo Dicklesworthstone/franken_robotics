@@ -5,6 +5,8 @@
 //!    empirical mirror-paired Procrustes intertwiner `R_flip` (`FROB-REF-509`), and
 //!    exact output-level paired Reynolds projection (`OutputReynolds`).
 
+use std::sync::OnceLock;
+
 use frob_core::id::{Blake3, BlobHasher};
 
 use crate::WeightsError;
@@ -20,12 +22,12 @@ fn hash_scalar(hasher: &mut BlobHasher, value: f64) {
 ///
 /// Appending every promoted patch's repaired MCW activations prevents later surgical
 /// patches from overwriting earlier fixes (incremental anchor monotonicity).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct AnchorBank {
     pub dim: usize,
     pub sample_count: usize,
-    /// Unnormalized sum `sum z_j z_j^T` (`dim x dim`) for numerically stable incremental updates.
-    gram_sum: Matrix,
+    /// Only projection and the legacy fingerprint need the dense second moment.
+    gram_sum: OnceLock<Matrix>,
     /// Retained anchor vectors for empirical leakage checking (`FROB-REF-505`).
     samples: Vec<Vec<f64>>,
     /// Names of anchor batches accumulated so far.
@@ -34,16 +36,62 @@ pub struct AnchorBank {
     batch_lengths: Vec<usize>,
 }
 
+// The cache is derived from the ordered rows. Observing covariance must neither
+// change equality nor make a subsequent snapshot copy a quadratic allocation.
+impl PartialEq for AnchorBank {
+    fn eq(&self, other: &Self) -> bool {
+        self.dim == other.dim
+            && self.sample_count == other.sample_count
+            && self.batch_labels == other.batch_labels
+            && self.batch_lengths == other.batch_lengths
+            && self.samples == other.samples
+    }
+}
+
+impl Clone for AnchorBank {
+    fn clone(&self) -> Self {
+        Self {
+            dim: self.dim,
+            sample_count: self.sample_count,
+            gram_sum: OnceLock::new(),
+            samples: self.samples.clone(),
+            batch_labels: self.batch_labels.clone(),
+            batch_lengths: self.batch_lengths.clone(),
+        }
+    }
+}
+
 impl AnchorBank {
     pub fn new(dim: usize) -> Self {
         Self {
             dim,
             sample_count: 0,
-            gram_sum: Matrix::zeros(dim, dim),
+            gram_sum: OnceLock::new(),
             samples: Vec::new(),
             batch_labels: Vec::new(),
             batch_lengths: Vec::new(),
         }
+    }
+
+    // Replay in append order so lazy and incremental construction use exactly
+    // the same floating-point operations, including the legacy fingerprint.
+    fn accumulate(gram: &mut Matrix, rows: &[Vec<f64>]) {
+        for z in rows {
+            for (i, &zi) in z.iter().enumerate() {
+                for (j, &zj) in z.iter().enumerate() {
+                    let prev = gram.get(i, j);
+                    gram.set(i, j, prev + zi * zj);
+                }
+            }
+        }
+    }
+
+    fn gram_sum(&self) -> &Matrix {
+        self.gram_sum.get_or_init(|| {
+            let mut gram = Matrix::zeros(self.dim, self.dim);
+            Self::accumulate(&mut gram, &self.samples);
+            gram
+        })
     }
 
     /// Append a batch of anchor activation vectors (`N x dim`) to the protected bank.
@@ -64,17 +112,11 @@ impl AnchorBank {
                 });
             }
         }
-        for z in batch {
-            for i in 0..self.dim {
-                let zi = z[i];
-                for j in 0..self.dim {
-                    let prev = self.gram_sum.get(i, j);
-                    self.gram_sum.set(i, j, prev + zi * z[j]);
-                }
-            }
-            self.samples.push(z.clone());
-            self.sample_count += 1;
+        if let Some(gram) = self.gram_sum.get_mut() {
+            Self::accumulate(gram, batch);
         }
+        self.samples.extend_from_slice(batch);
+        self.sample_count += batch.len();
         self.batch_labels.push(label.to_owned());
         self.batch_lengths.push(batch.len());
         Ok(())
@@ -109,7 +151,7 @@ impl AnchorBank {
         if self.sample_count == 0 {
             return Ok(Matrix::zeros(self.dim, self.dim));
         }
-        Ok(self.gram_sum.scale(1.0 / (self.sample_count as f64)))
+        Ok(self.gram_sum().scale(1.0 / (self.sample_count as f64)))
     }
 
     fn hash_header(&self, hasher: &mut BlobHasher) {
@@ -132,7 +174,7 @@ impl AnchorBank {
         hasher.update(b"frob.anchor_bank/1\0");
         self.hash_header(&mut hasher);
         self.hash_labels(&mut hasher);
-        for &value in &self.gram_sum.data {
+        for &value in &self.gram_sum().data {
             hash_scalar(&mut hasher, value);
         }
         hasher.finalize().to_hex()
@@ -663,11 +705,66 @@ mod tests {
     }
 
     #[test]
+    fn sample_store_and_leakage_skip_dense_gram() {
+        use crate::store::{parse_anchor_bank_bytes, serialize_anchor_bank_json};
+
+        // A 4096-wide activation is 32 KiB. A single eager Gram would be 128 MiB.
+        let mut bank = AnchorBank::new(4096);
+        let mut sample = vec![0.0; bank.dim];
+        sample[4095] = 7.0;
+        bank.push_batch("initial", &[sample]).unwrap();
+        bank.push_batch("empty", &[]).unwrap();
+        let json = serialize_anchor_bank_json(&bank).unwrap();
+        let restored = parse_anchor_bank_bytes(json.as_bytes(), false).unwrap();
+        assert_eq!(restored, bank);
+        restored.verify_digest(&bank.digest_hex()).unwrap();
+        let mut delta = Matrix::zeros(1, bank.dim);
+        delta.set(0, 4095, 1.0 / 1024.0);
+        assert_eq!(
+            restored.check_linear_leakage(&delta, 1.0).unwrap(),
+            7.0 / 1024.0
+        );
+        assert!(bank.gram_sum.get().is_none());
+        assert!(restored.gram_sum.get().is_none());
+    }
+
+    #[test]
+    fn deferred_gram_matches_incremental_updates_and_survives_failed_append() {
+        let mut warm = AnchorBank::new(2);
+        warm.push_batch("a", &[vec![1.0, 2.0]]).unwrap();
+        let before = warm.digest_hex();
+        assert_eq!(warm.covariance().unwrap().data, [1.0, 2.0, 2.0, 4.0]);
+        let storage = warm.gram_sum().data.as_ptr();
+        let mut cold = warm.clone();
+        assert_eq!(cold, warm);
+        assert!(cold.gram_sum.get().is_none());
+        warm.verify_digest(&before).unwrap();
+        assert!(
+            warm.push_batch("bad", &[vec![5.0, 2.0], vec![0.0]])
+                .is_err()
+        );
+        assert_eq!(warm, cold);
+        for bank in [&mut warm, &mut cold] {
+            bank.push_batch("b", &[vec![3.0, -4.0], vec![-2.0, 0.5]])
+                .unwrap();
+        }
+        assert_eq!(warm.gram_sum().data.as_ptr(), storage);
+        assert_eq!(warm.gram_sum().data, [14.0, -11.0, -11.0, 20.25]);
+        assert!(cold.gram_sum.get().is_none());
+        assert_eq!(
+            warm.legacy_covariance_digest_hex(),
+            cold.legacy_covariance_digest_hex()
+        );
+        assert_eq!(warm.covariance(), cold.covariance());
+        assert_eq!(warm.digest_hex(), cold.digest_hex());
+    }
+
+    #[test]
     fn equal_gram_opposite_leakage() {
         let a = scalar_bank(&[1.0, 8.0]);
         let b = scalar_bank(&[4.0, 7.0]);
-        assert_eq!(a.gram_sum, b.gram_sum);
-        assert_eq!(a.gram_sum.data, [65.0]);
+        assert_eq!(a.gram_sum(), b.gram_sum());
+        assert_eq!(a.gram_sum().data, [65.0]);
         assert_eq!(
             a.legacy_covariance_digest_hex(),
             b.legacy_covariance_digest_hex()
@@ -720,7 +817,7 @@ mod tests {
         negative.verify_digest(&positive.digest_hex()).unwrap();
         // The next finite value squares to zero. It must still change the sample identity.
         let tiny = scalar_bank(&[f64::from_bits(1), 1.0]);
-        assert_eq!(tiny.gram_sum, positive.gram_sum);
+        assert_eq!(tiny.gram_sum(), positive.gram_sum());
         assert_ne!(tiny.digest_hex(), positive.digest_hex());
     }
 

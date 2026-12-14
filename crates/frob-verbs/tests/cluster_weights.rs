@@ -1430,18 +1430,23 @@ fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
     let same_norm = r#"{"samples":[[-4],[-7]]}"#;
     fs::write(&bank, good).unwrap();
     let registry = embedded_registry().unwrap();
-    let schemas = ["weights.patch", "weights.eval", "weights.promote"]
-        .into_iter()
-        .map(|name| {
-            let entry = lookup(name).unwrap();
-            let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
-            let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
-            (
-                name.to_owned(),
-                InputSchema::compile_for(entry, &merged, registry).unwrap(),
-            )
-        })
-        .collect();
+    let schemas = [
+        "weights.patch",
+        "weights.compose",
+        "weights.eval",
+        "weights.promote",
+    ]
+    .into_iter()
+    .map(|name| {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        (
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        )
+    })
+    .collect();
     with_weights_gauntlet_env_override(Some(Some(INTERIM_GAUNTLET_VALUE)), || {
         let runner = InProcess::new(
             Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
@@ -1476,6 +1481,34 @@ fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
         );
         assert_eq!(change.exit().code(), 0, "{}", change.as_str());
         let patch = change.tree().get("result").unwrap();
+        let patched_id = patch
+            .get("patched_weight_id")
+            .and_then(Tree::as_str)
+            .unwrap();
+        let parent_id = patch
+            .get("parent_weight_id")
+            .and_then(Tree::as_str)
+            .unwrap();
+        for (verb, arg) in [("weights.patch", "spec"), ("weights.compose", "patches")] {
+            let alias = run(
+                verb,
+                verb,
+                &[
+                    ("weight", &base),
+                    (arg, &spec),
+                    ("anchor_bank", &bank),
+                    ("out", &bank),
+                ],
+            );
+            assert_eq!(
+                alias.refusal_code(),
+                Some("FROB-REF-802"),
+                "{}",
+                alias.as_str()
+            );
+            assert!(alias.as_str().contains("overwrite an input"));
+            assert_eq!(fs::read_to_string(&bank).unwrap(), good);
+        }
         let pin = patch
             .get("anchor_bank_digest")
             .and_then(Tree::as_str)
@@ -1509,18 +1542,19 @@ fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
                 ],
             )
         };
-        let promote = |key| {
+        let promote_to = |key: &str, source: &Path, dest: &Path| {
             run(
                 "weights.promote",
                 key,
                 &[
                     ("patch", &suite),
-                    ("anchor_bank", &bank),
+                    ("anchor_bank", source),
                     ("eval_receipt", &receipt),
-                    ("out_cert", &cert),
+                    ("out_cert", dest),
                 ],
             )
         };
+        let promote = |key| promote_to(key, &bank, &cert);
         fs::write(&bank, bad).unwrap();
         let rejected = evaluate("exceeds");
         assert_eq!(rejected.exit().code(), 0, "{}", rejected.as_str());
@@ -1559,6 +1593,48 @@ fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
             original.get("anchor_bank_digest"),
             result.get("anchor_bank_digest")
         );
+        // The suite supplies the actual checkpoints even when the caller
+        // names them by ID. Refuse a wrong ID before changing the receipt.
+        let via_id = |key: &str, id: &str, dest: &Path| {
+            run(
+                "weights.eval",
+                key,
+                &[
+                    ("weight", Path::new(id)),
+                    ("parent_weight", Path::new(parent_id)),
+                    ("suite", &suite),
+                    ("anchor_bank", &bank),
+                    ("out_receipt", dest),
+                ],
+            )
+        };
+        let second = tmp.join("by-id.json");
+        let by_id = via_id("measured-by-id", patched_id, &second);
+        assert_eq!(by_id.exit().code(), 0, "{}", by_id.as_str());
+        assert_eq!(fs::read(&second).unwrap(), bytes);
+        let wrong = via_id("wrong-id", parent_id, &receipt);
+        assert_eq!(wrong.refusal_code(), Some("FROB-REF-503"));
+        assert!(wrong.as_str().contains("gauntlet.patched_weight_id"));
+        let alias = via_id("receipt-alias", patched_id, &tmp.join("./bank.json"));
+        assert_eq!(alias.refusal_code(), Some("FROB-REF-802"));
+        let ledger = frob_weights::store::store_dir_for_bank(&bank).unwrap();
+        let head = ledger.join("head.json");
+        for (key, dest) in [
+            ("alias-bank", &bank),
+            ("alias-receipt", &receipt),
+            ("alias-input", &patched),
+        ] {
+            let alias = promote_to(key, &bank, dest);
+            assert_eq!(
+                alias.refusal_code(),
+                Some("FROB-REF-802"),
+                "{}",
+                alias.as_str()
+            );
+            assert!(!head.exists());
+        }
+        assert_eq!(fs::read(&receipt).unwrap(), bytes);
+        assert_eq!(fs::read_to_string(&bank).unwrap(), good);
         let promoted = promote("same-samples");
         assert_eq!(promoted.exit().code(), 0, "{}", promoted.as_str());
         let output = promoted.tree().get("result").unwrap();
@@ -1574,14 +1650,47 @@ fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
         );
         let valid_cert = fs::read(&cert).unwrap();
         assert_ne!(valid_cert, b"unchanged");
-        fs::write(&bank, same_norm).unwrap();
-        assert_eq!(promote("same-maximum").refusal_code(), Some("FROB-REF-503"));
+        let published = fs::read(&bank).unwrap();
+        let original_head = fs::read(&head).unwrap();
+        let persisted = frob_weights::store::open_authoritative_bank(&bank, false).unwrap();
+        assert_eq!(persisted.generation, 1);
+        assert_eq!(persisted.bank.batch_lengths(), &[2, 1]);
+        assert_eq!(persisted.bank.samples(), &[vec![4.0], vec![7.0], vec![0.5]]);
+        let manifest_path = persisted.manifest_path.as_ref().unwrap();
+        let immutable = manifest_path.with_file_name("bank.json");
+        let into_head = promote_to("into-head", &bank, &head);
+        assert_eq!(into_head.refusal_code(), Some("FROB-REF-802"));
+        let into_bank = via_id("into-generation", patched_id, &immutable);
+        assert_eq!(into_bank.refusal_code(), Some("FROB-REF-802"));
+        assert_eq!(fs::read(&immutable).unwrap(), published);
+        let next = via_id("after-append", patched_id, &second);
+        assert_eq!(next.exit().code(), 0, "{}", next.as_str());
+        let next_result = next.tree().get("result").unwrap();
+        assert_eq!(
+            next_result.get("anchor_bank_digest"),
+            output.get("anchor_bank_digest")
+        );
+        assert_ne!(
+            next_result.get("eval_receipt_digest"),
+            result.get("eval_receipt_digest")
+        );
+
+        // Use independent banks. Overwriting a published mirror would fail its
+        // integrity check before reaching the actual sample or receipt binding.
+        let swapped = tmp.join("swapped.json");
+        fs::write(&swapped, same_norm).unwrap();
+        let swap = promote_to("same-maximum", &swapped, &cert);
+        assert_eq!(swap.refusal_code(), Some("FROB-REF-503"));
+        assert!(swap.as_str().contains("frob.anchor_bank/2"));
+        assert_eq!(fs::read_to_string(&swapped).unwrap(), same_norm);
         fs::write(
             &suite,
             manifest(&format!(r#","anchor_bank_digest":"{pin}""#)),
         )
         .unwrap();
-        assert_eq!(evaluate("wrong-pin").refusal_code(), Some("FROB-REF-503"));
+        let stale = evaluate("wrong-pin");
+        assert_eq!(stale.refusal_code(), Some("FROB-REF-503"));
+        assert!(stale.as_str().contains("frob.anchor_bank/2"));
         let missing = run(
             "weights.eval",
             "no-bank",
@@ -1593,7 +1702,8 @@ fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
         );
         assert_eq!(missing.refusal_code(), Some("FROB-REF-802"));
         assert_eq!(fs::read(&receipt).unwrap(), bytes);
-        fs::write(&bank, good).unwrap();
+        let fresh = tmp.join("fresh.json");
+        fs::write(&fresh, good).unwrap();
         for key in ["stripped", "altered"] {
             let mut forged = original.clone();
             let Tree::Obj(fields) = &mut forged else {
@@ -1609,9 +1719,24 @@ fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
                     .1 = Tree::Num("0".to_owned());
             }
             fs::write(&receipt, forged.to_canonical().unwrap().as_bytes()).unwrap();
-            assert_eq!(promote(key).refusal_code(), Some("FROB-REF-503"));
+            let refusal = promote_to(key, &fresh, &cert);
+            assert_eq!(refusal.refusal_code(), Some("FROB-REF-503"));
+            let context = if key == "stripped" {
+                "promote_gauntlet.thresholds_digest"
+            } else {
+                "promote_gauntlet.anchor_measurement"
+            };
+            assert!(refusal.as_str().contains(context), "{}", refusal.as_str());
         }
         assert_eq!(fs::read(&cert).unwrap(), valid_cert);
+        assert_eq!(fs::read(&head).unwrap(), original_head);
+        assert_eq!(fs::read(&bank).unwrap(), published);
+        assert_eq!(fs::read_to_string(&fresh).unwrap(), good);
+        fs::write(&receipt, &bytes).unwrap();
+        let clean = promote_to("valid-after-forgery", &fresh, &cert);
+        assert_eq!(clean.exit().code(), 0, "{}", clean.as_str());
+        assert_eq!(fs::read(&cert).unwrap(), valid_cert);
+        assert_eq!(fs::read(&fresh).unwrap(), published);
     });
 }
 

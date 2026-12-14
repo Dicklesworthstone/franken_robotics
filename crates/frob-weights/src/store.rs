@@ -354,6 +354,73 @@ pub fn store_dir_for_bank(bank_path: &Path) -> Result<PathBuf, WeightsError> {
     Ok(parent.join(format!(".{file_name}.wsp-ledger")))
 }
 
+// Resolve parent aliases before checking the reserved ledger namespace.
+// The final component must never be followed through a symlink.
+fn outside_ledger(path: &Path, context: &str) -> Result<PathBuf, WeightsError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = fs::canonicalize(parent)
+        .map_err(|e| invalid_input(context, &format!("cannot resolve output directory: {e}")))?;
+    if !parent.is_dir()
+        || parent.ancestors().any(|dir| {
+            dir.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| {
+                    name.starts_with('.') && name.to_ascii_lowercase().ends_with(".wsp-ledger")
+                })
+        })
+    {
+        return Err(invalid_input(
+            context,
+            "expected a directory outside the anchor ledger",
+        ));
+    }
+    let name = path
+        .file_name()
+        .ok_or_else(|| invalid_input(context, "expected a filename"))?;
+    Ok(parent.join(name))
+}
+
+/// Check explicit artifact outputs before starting a promotion. An atomic
+/// rename is still destructive when the target is a checkpoint, a bank or
+/// one of the files that establishes the authoritative generation.
+pub fn check_artifact_destination<'a>(
+    dest: &Path,
+    context: &str,
+    inputs: impl IntoIterator<Item = &'a str>,
+) -> Result<(), WeightsError> {
+    check_absent_or_regular_no_symlink(dest, context)?;
+    let path = outside_ledger(dest, context)?;
+    if store_dir_for_bank(&path)?
+        .try_exists()
+        .map_err(|e| invalid_input(context, &e.to_string()))?
+    {
+        return Err(invalid_input(
+            context,
+            "cannot overwrite an anchor bank with a ledger",
+        ));
+    }
+    if path
+        .try_exists()
+        .map_err(|e| invalid_input(context, &e.to_string()))?
+    {
+        let target = fs::canonicalize(&path).map_err(|e| invalid_input(context, &e.to_string()))?;
+        for input in inputs {
+            let source =
+                fs::canonicalize(input).map_err(|e| invalid_input(context, &e.to_string()))?;
+            if target == source {
+                return Err(invalid_input(
+                    context,
+                    "artifact output would overwrite an input",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_regular_no_symlink(path: &Path, context: &str) -> Result<u64, WeightsError> {
     let meta = fs::symlink_metadata(path)
         .map_err(|e| invalid_input(context, &format!("cannot stat `{}`: {e}", path.display())))?;
@@ -1245,18 +1312,24 @@ pub fn open_authoritative_bank(
     for_promotion: bool,
 ) -> Result<OpenedBank, WeightsError> {
     let (store_dir, _read_guard) = acquire_store_read_lock(bank_path)?;
-    open_authoritative_bank_locked(bank_path, &store_dir, for_promotion)
+    let head = load_ledger_head_if_present(&store_dir)?;
+    open_authoritative_bank_locked(bank_path, &store_dir, head.as_ref(), for_promotion)
+        .map(|(opened, _)| opened)
 }
 
+// Keep the already verified HEAD bytes only when an interrupted mirror needs
+// repair. Writers must heal with those bytes, even when replaying an older key.
 fn open_authoritative_bank_locked(
     bank_path: &Path,
     store_dir: &Path,
+    head: Option<&LedgerHead>,
     for_promotion: bool,
-) -> Result<OpenedBank, WeightsError> {
+) -> Result<(OpenedBank, Option<Vec<u8>>), WeightsError> {
     let file_bytes = read_bounded_regular(bank_path, MAX_STORE_JSON_BYTES, "anchor_bank")?;
     let file_b3 = hash_blob(&file_bytes).to_hex();
 
-    if let Some(head) = load_ledger_head_if_present(store_dir)? {
+    if let Some(head) = head {
+        drop(file_bytes);
         let verified = load_and_verify_generation(
             store_dir,
             &head.generation_dir,
@@ -1289,22 +1362,23 @@ fn open_authoritative_bank_locked(
             ));
         };
 
-        return Ok(OpenedBank {
+        let opened = OpenedBank {
             bank: verified.bank,
             generation: head.generation,
-            anchor_bank_digest: head.anchor_bank_digest,
-            prior_anchor_bank_digest: Some(head.prior_anchor_bank_digest),
-            lineage_merkle_root: Some(head.lineage_merkle_root),
-            lineage_chain_root: Some(head.lineage_chain_root),
+            anchor_bank_digest: head.anchor_bank_digest.clone(),
+            prior_anchor_bank_digest: Some(head.prior_anchor_bank_digest.clone()),
+            lineage_merkle_root: Some(head.lineage_merkle_root.clone()),
+            lineage_chain_root: Some(head.lineage_chain_root.clone()),
             manifest_path: Some(verified.manifest_path),
             manifest_blake3: Some(verified.manifest_blake3),
             bank_file_needs_heal: needs_heal,
-        });
+        };
+        return Ok((opened, needs_heal.then_some(verified.bank_bytes)));
     }
 
     let bank = parse_anchor_bank_bytes(&file_bytes, for_promotion)?;
     let anchor_bank_digest = bank.digest_hex();
-    Ok(OpenedBank {
+    let opened = OpenedBank {
         bank,
         generation: 0,
         anchor_bank_digest,
@@ -1314,7 +1388,8 @@ fn open_authoritative_bank_locked(
         manifest_path: None,
         manifest_blake3: None,
         bank_file_needs_heal: false,
-    })
+    };
+    Ok((opened, None))
 }
 
 /// Compute a canonical domain-separated BLAKE3 digest for a direct Rust promotion request
@@ -1423,10 +1498,12 @@ where
     }
     // Validate bank_path before acquiring lock (refuse symlinks or missing files cleanly).
     let _ = check_regular_no_symlink(bank_path, "anchor_bank")?;
+    outside_ledger(bank_path, "anchor_bank")?;
 
     let (store_dir, _lock_guard) = acquire_store_lock(bank_path)?;
     let existing_head = load_ledger_head_if_present(&store_dir)?;
-    let current = open_authoritative_bank_locked(bank_path, &store_dir, true)?;
+    let (current, heal_bytes) =
+        open_authoritative_bank_locked(bank_path, &store_dir, existing_head.as_ref(), true)?;
 
     // 1. Check idempotency key FIRST under the commit lock so retries of already-committed
     //    operations (including after a crash-after-publish or after a later promotion B)
@@ -1442,6 +1519,7 @@ where
                 observed_digest: commit_req.request_digest.to_owned(),
             });
         }
+        drop(current);
         let replayed = load_and_verify_generation(
             &store_dir,
             &entry.generation_dir,
@@ -1455,16 +1533,28 @@ where
                 replayed.manifest.generation.to_string(),
             ));
         }
+        // The mutable index is a locator, not evidence of which bank this
+        // request promoted. Check the immutable record before returning a
+        // certificate or repairing the mirror.
+        let manifest = &replayed.manifest;
+        if manifest.idempotency_key.as_deref() != Some(key)
+            || manifest.request_digest != commit_req.request_digest
+            || manifest.eval_receipt_digest != eval_report.eval_receipt_digest
+            || eval_report
+                .measured_anchors
+                .as_ref()
+                .is_some_and(|obs| obs.bank_digest != manifest.prior_anchor_bank_digest)
+        {
+            return Err(digest_mismatch(
+                "idempotency_replay.request_binding",
+                commit_req.request_digest,
+                &manifest.request_digest,
+            ));
+        }
         // If `<bank_path>` was left stale after a crash right after the latest HEAD publish,
         // heal `<bank_path>` atomically to the authoritative HEAD's bank (never downgrading!).
-        if current.bank_file_needs_heal {
-            let head_art = load_and_verify_generation(
-                &store_dir,
-                &head.generation_dir,
-                &head.manifest_blake3,
-                true,
-            )?;
-            atomic_write_regular_no_symlink(bank_path, &head_art.bank_bytes, "anchor_bank.heal")?;
+        if let Some(bytes) = heal_bytes {
+            atomic_write_regular_no_symlink(bank_path, &bytes, "anchor_bank.heal")?;
         }
         return Ok(PromotionCommit {
             replayed: true,
@@ -1507,7 +1597,7 @@ where
     }
 
     // 4. Build the gauntlet request against the locked authoritative bank and run Stage 5.
-    let mut next_bank = current.bank.clone();
+    let mut next_bank = current.bank;
     let greq = build_request(&next_bank)?;
     let promo = promote_gauntlet(
         &greq,
@@ -1520,10 +1610,7 @@ where
     let bank_json = serialize_anchor_bank_json(&next_bank)?;
     let rebuilt = parse_anchor_bank_bytes(bank_json.as_bytes(), true)?;
     rebuilt.verify_digest(&promo.anchor_bank_digest)?;
-    if rebuilt.batch_labels != next_bank.batch_labels
-        || rebuilt.batch_lengths() != next_bank.batch_lengths()
-        || rebuilt.samples().len() != next_bank.samples().len()
-    {
+    if rebuilt != next_bank {
         return Err(digest_mismatch(
             "anchor_bank.roundtrip",
             &promo.anchor_bank_digest,
@@ -1531,6 +1618,7 @@ where
         ));
     }
 
+    drop(rebuilt);
     let next_generation = current
         .generation
         .checked_add(1)
@@ -1538,16 +1626,8 @@ where
     // If a previous commit crashed right after head.json publication, heal `<bank_path>`
     // to the already-published HEAD now (after all validations for this commit passed)
     // so rejected requests write zero bytes and `prior_bank_file_blake3` matches HEAD.
-    if current.bank_file_needs_heal
-        && let Some(head) = existing_head.as_ref()
-    {
-        let head_art = load_and_verify_generation(
-            &store_dir,
-            &head.generation_dir,
-            &head.manifest_blake3,
-            true,
-        )?;
-        atomic_write_regular_no_symlink(bank_path, &head_art.bank_bytes, "anchor_bank.heal")?;
+    if let Some(bytes) = heal_bytes {
+        atomic_write_regular_no_symlink(bank_path, &bytes, "anchor_bank.heal")?;
     }
     let prior_bank_file_bytes =
         read_bounded_regular(bank_path, MAX_STORE_JSON_BYTES, "anchor_bank")?;
@@ -1645,9 +1725,9 @@ where
     sync_dir_best_effort(&gens_dir, "store.gens")?;
 
     // 7. Build and stage new `head.json` preserving all prior idempotency and cert records.
-    let mut idempotency_index = existing_head
-        .as_ref()
-        .map_or_else(BTreeMap::new, |h| h.idempotency_index.clone());
+    let (mut idempotency_index, mut cert_index) = existing_head
+        .map(|h| (h.idempotency_index, h.cert_index))
+        .unwrap_or_default();
     if let Some(key) = commit_req.idempotency_key {
         idempotency_index.insert(
             key.to_owned(),
@@ -1659,9 +1739,6 @@ where
             },
         );
     }
-    let mut cert_index = existing_head
-        .as_ref()
-        .map_or_else(BTreeMap::new, |h| h.cert_index.clone());
     cert_index.insert(
         cert_blake3.clone(),
         GenerationRef {
@@ -2127,6 +2204,7 @@ mod tests {
 
         // Stale predecessor with a new key -> FROB-REF-804!
         let bank1 = open_authoritative_bank(&bank_path, false).unwrap();
+        let mirror_a = fs::read(&bank_path).unwrap();
         let mcw_b = vec![vec![0.5, 0.5]];
         let req_b = passing_request(&patched_a, &patched_b, 'b', '2', Some(&bank1.bank));
         let eval_b = evaluate_gauntlet(&req_b).unwrap();
@@ -2181,6 +2259,16 @@ mod tests {
         assert_eq!(commit_b.batch_count, 3);
         assert_eq!(commit_b.sample_count, 3);
 
+        // Recreate the after-publication boundary for B. A retry for A must
+        // return A's certificate while repairing the mirror with B's rows.
+        let mirror_b = fs::read(&bank_path).unwrap();
+        fs::write(&bank_path, &mirror_a).unwrap();
+        assert!(
+            open_authoritative_bank(&bank_path, false)
+                .unwrap()
+                .bank_file_needs_heal
+        );
+
         // Duplicate request key for A AFTER B has landed: replays A's exact generation without
         // appending again and without overwriting B!
         let replay_a = commit_promotion(
@@ -2201,6 +2289,7 @@ mod tests {
         assert_eq!(replay_a.anchor_bank_digest, commit_a.anchor_bank_digest);
         assert_eq!(replay_a.cert_bundle_json, commit_a.cert_bundle_json);
         assert_eq!(replay_a.manifest_blake3, commit_a.manifest_blake3);
+        assert_eq!(fs::read(&bank_path).unwrap(), mirror_b);
 
         // Bank HEAD is STILL Gen 2 (both A and B intact, no second append).
         let bank2 = open_authoritative_bank(&bank_path, false).unwrap();
@@ -2245,6 +2334,61 @@ mod tests {
         assert_eq!(res_a.bank.sample_count, 2);
         assert_eq!(res_b.generation, 2);
         assert_eq!(res_b.bank.sample_count, 3);
+
+        // The index can point at a different, entirely valid generation.
+        // Retain A's request digest so merely checking the index would pass.
+        let store = store_dir_for_bank(&bank_path).unwrap();
+        let mut head = load_ledger_head_if_present(&store).unwrap().unwrap();
+        let mut redirected = head.idempotency_index["key-b"].clone();
+        redirected.request_digest.clone_from(&rdig_a);
+        head.idempotency_index.insert("key-a".into(), redirected);
+        let changed_head = serialize_head_json(&head);
+        fs::write(store.join("head.json"), &changed_head).unwrap();
+        fs::write(&bank_path, &mirror_a).unwrap();
+        let err = commit_promotion(
+            &bank_path,
+            &eval_a,
+            &PromotionCommitRequest {
+                idempotency_key: Some("key-a"),
+                request_digest: &rdig_a,
+                expected_parent: Some(&bank0.anchor_bank_digest),
+                pinned_anchor_bank_digest: Some(&bank0.anchor_bank_digest),
+                repaired_mcw_activations: &mcw_a,
+            },
+            |_| panic!("replay must never reapply a patch"),
+        )
+        .unwrap_err();
+        assert!(matches!(err, WeightsError::DigestMismatch {context, ..}
+            if context == "idempotency_replay.request_binding"));
+        assert_eq!(fs::read(&bank_path).unwrap(), mirror_a);
+        assert_eq!(
+            fs::read_to_string(store.join("head.json")).unwrap(),
+            changed_head
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ledger_artifacts_reject_output_through_parent_aliases() {
+        let dir = test_scratch_dir("artifact_dest");
+        let bank = dir.join("bank.json");
+        fs::write(&bank, r#"{"samples":[[4],[7]]}"#).unwrap();
+        let alias = dir.join("link");
+        std::os::unix::fs::symlink(&dir, &alias).unwrap();
+        let input = bank.to_str().unwrap();
+        assert!(check_artifact_destination(&alias.join("bank.json"), "out", [input]).is_err());
+        let ledger = store_dir_for_bank(&bank).unwrap();
+        fs::create_dir(&ledger).unwrap();
+        let via = dir.join("store-link");
+        std::os::unix::fs::symlink(&ledger, &via).unwrap();
+        assert!(check_artifact_destination(&via.join("head.json"), "out_cert", []).is_err());
+        assert!(check_artifact_destination(&bank, "out_receipt", []).is_err());
+        check_artifact_destination(&alias.join("copy.json"), "out_receipt", [input]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&bank).unwrap(),
+            r#"{"samples":[[4],[7]]}"#
+        );
+        assert!(!ledger.join("head.json").exists());
     }
 
     #[test]

@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
 import {
-  BD_SPOT_KNEE_TABLE, BD_SPOT_PUBLISHED, MENAGERIE_SPOT_ARM_LINKS, SPOT_HOME, SPOT_KNEE_ZERO, spotEffort, spotKneeLimitNm,
-  spotMassModel, spotUrdf, spotWorldAngle, spotWorldJoint,
+  BD_SPOT_KNEE_TABLE, BD_SPOT_PUBLISHED, MENAGERIE_SPOT_ARM_LINKS, SPOT_HOME, SPOT_KNEE_ZERO, spotBody, spotEffort,
+  spotKneeLimitNm, spotMassModel, spotUrdf, spotWorldAngle, spotWorldJoint,
 } from "./kitchen/spot_body";
-import { QUAD_ARM } from "./figures/quad-arm";
+import { QUAD_ARM, SPOT_ARM_SHOULDER, quadArmGripLocal, quadArmLinkAngle, quadArmOpeningForHandle, quadArmReach } from "./figures/quad-arm";
 import { quadArmUrdf } from "./kitchen/robot_urdf";
 import { spotWorldModel, worldRobotModels } from "./kitchen/world_models";
 import { quadArmFolded } from "./kitchen/lie_fleet";
+import { kitchenRobotBody } from "./kitchen/contact_footprints";
+import { frames } from "./figures/envelope";
+import { Matrix4, Vector3 } from "three";
+import { SpatialContactWorld, articulatedRobotDef, planarPose, poseFromThreeMatrix } from "./kitchen/spatial_contacts";
 
 const deg = (r: number) => r * 180 / Math.PI;
 const link = (name: string) => MENAGERIE_SPOT_ARM_LINKS.find((l) => l.name === name)!;
@@ -179,4 +183,57 @@ test("worldRobotModels keeps authored quad-arm default and selects Spot with Men
     expect(spot.jointOffsets![`${leg}.shank`]).toBeCloseTo(1.8, 9);
   }
   expect(quadArmFolded(spot.restAngles)).toBe(true);
+});
+
+test("spotBody matches Menagerie shoulder and legs and stays self-contact free at home, deep knee bend, and pantry/soup reaches", () => {
+  const authored = kitchenRobotBody("quad-arm");
+  const spot = kitchenRobotBody("quad-arm", { armDogBody: "spot" });
+  expect(authored.links.find((l) => l.name === "arm.shoulder.yaw")!.at).toEqual([0.018, 0.198, 0]);
+  expect(spot.links.find((l) => l.name === "arm.shoulder.yaw")!.at).toEqual(SPOT_ARM_SHOULDER);
+  expect(spot.height).toBeCloseTo(0.46, 6);
+  // Spot-shoulder IK matches forward kinematics and reaches both pantry and soup handle offsets from Spot's docked base.
+  const opening = quadArmOpeningForHandle(0.05);
+  for (const target of [
+    [1.084, 0.814 - 0.46, 0] as [number, number, number],
+    [1.114, 0.989 - 0.46, 0] as [number, number, number],
+  ]) {
+    const solved = quadArmReach(target, opening, SPOT_ARM_SHOULDER);
+    expect(solved).not.toBeNull();
+    const fk = quadArmGripLocal(solved!.angles, solved!.opening, SPOT_ARM_SHOULDER);
+    expect(new Vector3(...fk).distanceTo(new Vector3(...target))).toBeLessThan(1e-10);
+  }
+  // SpatialContactWorld accepts Spot's CAD figure at home (1.80 rad knee), deep flexion (1.95 rad, where authored
+  // quad-mammal self-collides), and pantry reach without any self-contact.
+  const body = spotBody(false), id = "spot";
+  const def = articulatedRobotDef(id, body.links);
+  const world = new SpatialContactWorld({ skin_m: 0.0015, slideIterations: 0 });
+  world.registerAgent(def);
+  const root = planarPose(0, 0, 0);
+  const pose = (overrides: Record<string, number>) => {
+    const links = body.links.map((l) => (l.name in overrides ? { ...l, turn: () => overrides[l.name]! } : l));
+    const mats = frames({ ...body, links }).pose(0, new Matrix4());
+    return Object.fromEntries(links.map((l, i) => [l.name, poseFromThreeMatrix(mats[i]!)]));
+  };
+  const rest = pose({});
+  world.setAgentPose(id, root, rest);
+  const checkClean = (from: typeof rest, to: typeof rest) => {
+    const res = world.resolve([{
+      id,
+      root: { from: root, to: root },
+      links: Object.fromEntries(Object.entries(from).map(([k, f]) => [k, { from: f, to: to[k]! }])),
+    }]).agents.get(id)!;
+    expect(res.fraction).toBe(1);
+    expect(res.contacts).toHaveLength(0);
+  };
+  const deepBend = pose({
+    "fore.left.shank": 1.95, "fore.right.shank": 1.95, "hind.left.shank": 1.95, "hind.right.shank": 1.95,
+  });
+  checkClean(rest, deepBend);
+  const pantry = quadArmReach([1.084, 0.814 - 0.46, 0], opening, SPOT_ARM_SHOULDER)!;
+  const reachOverrides: Record<string, number> = {};
+  for (const l of body.links) {
+    const a = quadArmLinkAngle(l.name, pantry.angles, pantry.opening);
+    if (a !== undefined) reachOverrides[l.name] = a;
+  }
+  checkClean(rest, pose(reachOverrides));
 });

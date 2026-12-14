@@ -647,8 +647,8 @@ fn proof_kinds_match_cert_kinds_registry_doc() {
     let doc_mission_kinds = parse_mission_kinds_from_registry_doc(&doc);
     assert_eq!(
         doc_mission_kinds.len(),
-        17,
-        "frob.cert.kinds/1 must list 17 mission-scope kinds, got {doc_mission_kinds:?}"
+        18,
+        "frob.cert.kinds/1 must list 18 mission-scope kinds, got {doc_mission_kinds:?}"
     );
 
     let enum_kinds: BTreeSet<String> = ProofKind::ALL
@@ -661,7 +661,7 @@ fn proof_kinds_match_cert_kinds_registry_doc() {
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
-    assert_eq!(pending_kinds.len(), 2);
+    assert_eq!(pending_kinds.len(), 3);
 
     // No pending kind may already be an enum variant.
     let overlap: Vec<_> = enum_kinds.intersection(&pending_kinds).collect();

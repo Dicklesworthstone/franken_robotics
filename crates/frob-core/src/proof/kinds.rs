@@ -117,9 +117,11 @@ impl ProofKind {
     ];
 
     /// Mission-scope kinds already registered in `frob.cert.kinds/1` whose proof-object
-    /// variants and payloads land in later beads (`N25e-10` and `N22b-14`).
+    /// variants and payloads land in later beads (`N25e-10`, `N22b-14` and `UWSP-04`).
+    /// `weight-patch-audit` is checked in `frob-cert` (`kinds/weight_patch_audit.rs`); this
+    /// crate has no variant for it yet.
     pub const PENDING_MISSION_KINDS: &'static [&'static str] =
-        &["monomial-product", "energy-budget"];
+        &["monomial-product", "energy-budget", "weight-patch-audit"];
 
     /// Canonical registry string name matching `docs/registries/cert-kinds.md`.
     #[must_use]

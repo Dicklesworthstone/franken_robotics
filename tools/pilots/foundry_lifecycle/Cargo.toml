@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "foundry_lifecycle_pilot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Standalone host pilot for PILOT-FOUNDRY-04 (N31b-11, KILL-LIFECYCLE): forced oscillator with slow wear against direct 100-hour integration."
+
+[lib]
+name = "foundry_lifecycle_pilot"
+path = "src/lib.rs"
+
+[[bin]]
+name = "foundry_lifecycle_pilot"
+path = "src/main.rs"
+
+[dependencies]

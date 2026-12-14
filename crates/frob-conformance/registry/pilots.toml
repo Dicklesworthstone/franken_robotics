@@ -1428,5 +1428,32 @@ ceiling = { statement = "a ratio of simulated steps; nothing on wall time, field
 fallback = { ships = "aged model variants at hand-specified wear states, no time axis", tier = "S", kill_gate = "KILL-LIFECYCLE" }
 cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.05", envelope = "E0" }
 tool = { name = "tools/pilots/foundry_lifecycle", pin = "rustc-nightly-2026-08-31-std-only", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
 integrated_gate = "GATE-FOUNDRY-12"
+
+[[pilot.result]]
+date = "2026-12-13"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:378b1177bb6bacee6ad66fa958bce484bc3073168f1c72c82738cb325d9d5bd0"
+site = "host"
+environment = "Linux x86_64 (hz4 and ovh-a cross-verified byte-identical); rustc nightly-2026-08-31; standalone zero-workspace-crate f64 binary tools/pilots/foundry_lifecycle"
+commands = ["cargo test --locked --offline -j 2 --manifest-path tools/pilots/foundry_lifecycle/Cargo.toml -- --test-threads=1", "cargo clippy --locked --offline -j 2 --manifest-path tools/pilots/foundry_lifecycle/Cargo.toml --all-targets -- -D warnings", "cargo run -q --locked --offline -j 2 --release --manifest-path tools/pilots/foundry_lifecycle/Cargo.toml -- --protocol docs/pilots/foundry-lifecycle.md"]
+values = [
+  { name = "steps_reference", observed = "180000000", expected = "180000000 (500 Hz x 100 h)", kind = "count" },
+  { name = "steps_compressed", observed = "2139000", expected = "<= 3600000 (94 accepted macro steps, 0 rejected, includes settling and averaging)", kind = "count" },
+  { name = "compression", observed = "84.151473", expected = ">= 50.0 (ratio in simulated steps only)", kind = "falsifier-check" },
+  { name = "z_ref_final", observed = "1.156780226", expected = "direct 100-hour RK4 reference slow state", kind = "measurement" },
+  { name = "z_comp_final", observed = "1.144693734", expected = "two-timescale averaged slow state", kind = "measurement" },
+  { name = "z_error_max", observed = "0.01044839", expected = "<= 0.05 (1.0448% max relative error across all 100 hourly marks)", kind = "falsifier-check" },
+  { name = "ka_no_feedback_rel_err", observed = "0.000000067", expected = "< 1e-6 (micro average matches a*A^2/2; KA-750)", kind = "known-answer" },
+  { name = "ka_linear_feedback_rel_err", observed = "0.000000000", expected = "< 0.01 (matches 2*(e^0.5 - 1) = 1.29744254; KA-751)", kind = "known-answer" },
+  { name = "ka_rate_avg_two_temperatures", observed = "2.500000 vs 2.000000", expected = "2.5 vs 2.0 (KA-752 / CX-344)", kind = "known-answer" },
+  { name = "control_1_average_input_caught", observed = "true (z_final=0.000000000, error_max=1.000000)", expected = "true (zero growth caught as wrong)", kind = "negative-control" },
+  { name = "control_2_planted_collapse_returned_at_z", observed = "0.720869 (returned_before_z_star=true)", expected = "< 0.840000 (z* = 0.84 for kappa_collapse = 1.00)", kind = "negative-control" },
+  { name = "control_3_potency_500x", observed = "661.157025x, error_max=0.069642 (failed_threshold=true)", expected = ">= 500x compression fails 5% threshold", kind = "negative-control" },
+  { name = "control_4_non_integer_window_20_125", observed = "flagged=true, residual=0.707107, bias=0.003954147 vs analytic 0.003954160 (20.5 cycles bias=0.000000000)", expected = "flagged non-periodic, matches 0.3954% KA-750 bias", kind = "negative-control" },
+]
+verdict = "falsifier-rejected"
+limits = ["The 84.15x compression ratio is strictly a ratio of simulated fast steps (180,000,000 / 2,139,000), not of wall time and not of field time.", "A smooth forced damped oscillator is the easy case; non-smooth robot contact dynamics and gait transitions remain unmeasured here and are gated at M6 on GATE-FOUNDRY-12.", "The wear law (z' = eps * a * x^2) is a synthetic stand-in with no empirical provenance (OPEN-FOUNDRY-5); this pilot says nothing about whether empirical wear, insulation, or cell-fade laws are right."]
+receipt = "blake3:6eff9c14e2984f8becb0c56d8cd84512c4421837054d3e67ac692041fda0c6d3"
+synthetic = true

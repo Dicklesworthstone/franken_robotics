@@ -6,9 +6,9 @@
   "required": ["weight", "spec"],
   "properties": {
     "weight": {"type": "string", "minLength": 1, "description": "Parent SafeTensors checkpoint path or WeightId."},
-    "spec": {"type": "string", "minLength": 1, "description": "JSON patch specification describing the surgical operator and guards."},
+    "spec": {"type": "string", "minLength": 1, "description": "JSON patch specification describing the surgical operator and guards. Set anchor_bank_digest to require the exact ordered bank recorded by a previous patch or promotion."},
     "out": {"type": "string", "minLength": 1, "description": "Optional output path for patched SafeTensors checkpoint."},
-    "anchor_bank": {"type": "string", "minLength": 1, "description": "Optional anchor bank file for Tikhonov projection."},
+    "anchor_bank": {"type": "string", "minLength": 1, "description": "Bank JSON with nonempty samples (rows) and optional dim. By default all rows form the initial batch. To replay a promoted bank, include batches in order, each with label and count covering a consecutive slice of samples. Use initial for the original rows and each promoting patch_id for its repaired rows."},
     "symmetry_mode": {"enum": ["none", "exact-group", "empirical-procrustes", "output-reynolds"]},
     "dormancy_receipt": {"type": "string", "minLength": 1, "description": "Optional signed dormancy receipt digest."}
   },

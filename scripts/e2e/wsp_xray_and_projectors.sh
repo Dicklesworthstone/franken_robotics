@@ -18,10 +18,12 @@ fi
 target_dir="$(frob_target_dir "frob-anchor-${E2E_RUN_ID}")"
 cd "${E2E_REPO_ROOT}" || exit 2
 e2e_cmd --name "anchor_identity" -- env "CARGO_TARGET_DIR=${target_dir}" RCH_REQUIRE_REMOTE=1 \
-  cargo test --offline -j 1 -p frob-weights --test anchor_identity -- --nocapture
+  cargo test --offline -j 1 -p frob-weights --test anchor_identity -- --nocapture --test-threads=1
 cat "${E2E_LAST_STDERR}" >&2
 cat "${E2E_LAST_STDOUT}"
 e2e_assert_eq "integration_exit" "${E2E_LAST_EXIT}" "0"
 # An empty or filtered test run must never count as evidence.
 count="$(awk '/anchor_identity rows=2 dim=1 gram=65 / && /leakage=FROB-REF-505 substitution=FROB-REF-503 / { n++ } END {print n+0}' "${E2E_LAST_STDOUT}")"
 e2e_assert_eq "measured_bank_pair" "${count}" "1"
+stored="$(awk '/stored_anchor_effect f16=/ && /retained_f16=/ && /f32=/ && /refusal=FROB-REF-505/ { n++ } END { print n+0 }' "${E2E_LAST_STDOUT}")"
+e2e_assert_eq "measured_stored_effects" "${stored}" "1"

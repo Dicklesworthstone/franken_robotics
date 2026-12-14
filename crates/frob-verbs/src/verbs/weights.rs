@@ -128,8 +128,8 @@ fn weights_fault(err: WeightsError) -> HandlerFault {
         ),
         WeightsError::AnchorLeakageExceeded { observed, required } => (
             "/null_space/max_leakage".to_owned(),
-            format!("{observed:.6}"),
-            format!("<={required:.6}"),
+            observed.to_string(),
+            format!("<={required}"),
         ),
         WeightsError::PatchConflictDetected {
             tensor,
@@ -903,6 +903,84 @@ fn dormant(
     completed_envelope("weights.dormant", &body)
 }
 
+/// A flat bank has the same initial batch at patch and promotion time.
+/// An optional pin belongs to the caller's spec, outside the supplied bank.
+fn load_anchor_bank(
+    path: &str,
+    spec: &Tree,
+    for_promotion: bool,
+) -> Result<AnchorBank, HandlerFault> {
+    let doc = load_json_tree(path, "anchor_bank")?;
+    let samples = match doc.get("samples") {
+        Some(node) => tree_f64_matrix_rows(node, "anchor_bank.samples")?,
+        None if for_promotion => Vec::new(),
+        None => return Err(bad_arg("anchor_bank", "missing `samples`")),
+    };
+    if !for_promotion && samples.is_empty() {
+        return Err(bad_arg("anchor_bank", "empty samples"));
+    }
+    let default_dim = if for_promotion {
+        0
+    } else {
+        samples.first().map_or(0, Vec::len)
+    };
+    let dim = opt_usize(&doc, "dim", default_dim)?;
+    if dim == 0 || samples.iter().any(|row| row.len() != dim) {
+        return Err(bad_arg(
+            "anchor_bank",
+            "expected dim > 0 matching every sample",
+        ));
+    }
+    // A small JSON document can request a very large dense Gram matrix.
+    if dim
+        .checked_mul(dim)
+        .is_none_or(|n| n > MAX_IN_MEMORY_ARCHIVE_BYTES / size_of::<f64>())
+    {
+        return Err(bad_arg(
+            "anchor_bank",
+            "Gram matrix exceeds the in-memory archive limit",
+        ));
+    }
+    let mut bank = AnchorBank::new(dim);
+    // Preserve promotion boundaries. A flat bank is the original single
+    // "initial" batch. Never discard a suffix or infer a missing batch size.
+    if let Some(layout) = doc.get("batches") {
+        let batches = layout
+            .as_array()
+            .ok_or_else(|| bad_arg("anchor_bank.batches", "expected an array"))?;
+        let mut remaining = samples.as_slice();
+        for batch in batches {
+            let label = batch
+                .get("label")
+                .and_then(Tree::as_str)
+                .ok_or_else(|| bad_arg("anchor_bank.batches", "missing string label"))?;
+            let count = batch
+                .get("count")
+                .and_then(Tree::as_int53)
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| bad_arg("anchor_bank.batches", "expected non-negative count"))?;
+            let (rows, rest) = remaining
+                .split_at_checked(count)
+                .ok_or_else(|| bad_arg("anchor_bank.batches", "batch exceeds sample count"))?;
+            bank.push_batch(label, rows).map_err(weights_fault)?;
+            remaining = rest;
+        }
+        if !remaining.is_empty() {
+            return Err(bad_arg("anchor_bank.batches", "unassigned sample rows"));
+        }
+    } else if !samples.is_empty() {
+        bank.push_batch("initial", &samples)
+            .map_err(weights_fault)?;
+    }
+    if let Some(pin) = spec.get("anchor_bank_digest") {
+        let expected = pin
+            .as_str()
+            .ok_or_else(|| bad_arg("anchor_bank_digest", "expected a sample digest"))?;
+        bank.verify_digest(expected).map_err(weights_fault)?;
+    }
+    Ok(bank)
+}
+
 fn patch(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -930,21 +1008,9 @@ fn patch(
     let (target_scope, kill_active) = parse_target_scope_and_kill(&spec)?;
 
     let anchor_bank = if let Some(ab_path) = req.args.get("anchor_bank").and_then(Tree::as_str) {
-        let ab_doc = load_json_tree(ab_path, "anchor_bank")?;
-        let samples = tree_f64_matrix_rows(
-            ab_doc
-                .get("samples")
-                .ok_or_else(|| bad_arg("anchor_bank", "missing `samples`"))?,
-            "samples",
-        )?;
-        let dim = samples
-            .first()
-            .map(Vec::len)
-            .ok_or_else(|| bad_arg("anchor_bank", "empty samples"))?;
-        let mut bank = AnchorBank::new(dim);
-        bank.push_batch("cli_anchors", &samples)
-            .map_err(weights_fault)?;
-        Some(bank)
+        Some(load_anchor_bank(ab_path, &spec, false)?)
+    } else if spec.get("anchor_bank_digest").is_some() {
+        return Err(bad_arg("anchor_bank", "a pinned bank must be supplied"));
     } else {
         None
     };
@@ -1114,6 +1180,12 @@ fn patch(
 
     let (patched_archive, wp) =
         apply_surgical_patch(&archive, &operator, &ctx).map_err(weights_fault)?;
+    if spec.get("anchor_bank_digest").is_some() && wp.anchor_bank_digest.is_none() {
+        return Err(bad_arg(
+            "anchor_bank_digest",
+            "this operator does not measure anchor leakage",
+        ));
+    }
     if let Some(dest) = out_path {
         let encoded = patched_archive.encode_canonical().map_err(weights_fault)?;
         write_regular_no_symlink(dest, &encoded, "out")?;
@@ -1146,6 +1218,9 @@ fn patch(
     ];
     if let Some(dest) = out_path {
         members.push(("out_path".into(), Tree::Str(dest.to_owned())));
+    }
+    if let Some(digest) = wp.anchor_bank_digest {
+        members.push(("anchor_bank_digest".into(), Tree::Str(digest.to_hex())));
     }
     completed_envelope("weights.patch", &Tree::Obj(members))
 }
@@ -2104,8 +2179,8 @@ fn promote(
             if a != b {
                 return Err(weights_fault(WeightsError::DigestMismatch {
                     context: "promote.eval_receipt".to_owned(),
-                    expected: a,
-                    observed: b,
+                    expected: hash_blob(a.as_bytes()).to_hex(),
+                    observed: hash_blob(b.as_bytes()).to_hex(),
                 }));
             }
             Some(embedded.clone())
@@ -2125,8 +2200,8 @@ fn promote(
             if ca != cb {
                 return Err(weights_fault(WeightsError::DigestMismatch {
                     context: "promote.eval_receipt".to_owned(),
-                    expected: ca,
-                    observed: cb,
+                    expected: hash_blob(ca.as_bytes()).to_hex(),
+                    observed: hash_blob(cb.as_bytes()).to_hex(),
                 }));
             }
             a
@@ -2141,22 +2216,7 @@ fn promote(
     };
     let eval_report = parse_eval_receipt_tree(&receipt_tree)?;
 
-    let bank_tree = load_json_tree(bank_path, "anchor_bank")?;
-    let bank_dim = opt_usize(&bank_tree, "dim", 0)?;
-    if bank_dim == 0 {
-        return Err(bad_arg(
-            "anchor_bank",
-            "anchor_bank JSON must declare dim > 0",
-        ));
-    }
-    let mut bank = AnchorBank::new(bank_dim);
-    if let Some(samples_node) = bank_tree.get("samples") {
-        let existing = tree_f64_matrix_rows(samples_node, "anchor_bank.samples")?;
-        if !existing.is_empty() {
-            bank.push_batch("initial", &existing)
-                .map_err(weights_fault)?;
-        }
-    }
+    let mut bank = load_anchor_bank(bank_path, &spec, true)?;
 
     let patched_archive = match spec.get("patched_weight").and_then(Tree::as_str) {
         Some(path) => Some(load_archive(path, "patched_weight")?),

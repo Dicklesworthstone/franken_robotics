@@ -5,7 +5,7 @@
 //!    empirical mirror-paired Procrustes intertwiner `R_flip` (`FROB-REF-509`), and
 //!    exact output-level paired Reynolds projection (`OutputReynolds`).
 
-use frob_core::id::BlobHasher;
+use frob_core::id::{Blake3, BlobHasher};
 
 use crate::WeightsError;
 use crate::linalg::{Matrix, jacobi_symmetric_eigen, thin_svd};
@@ -126,6 +126,10 @@ impl AnchorBank {
     /// from the bank, without a second sample matrix or dense Gram allocation.
     #[must_use]
     pub fn digest_hex(&self) -> String {
+        self.sample_digest().to_hex()
+    }
+
+    pub(crate) fn sample_digest(&self) -> Blake3 {
         let mut hasher = BlobHasher::new();
         hasher.update(b"frob.anchor_bank/2\0");
         self.hash_header(&mut hasher);
@@ -138,7 +142,7 @@ impl AnchorBank {
         for &value in self.samples.iter().flatten() {
             hash_scalar(&mut hasher, value);
         }
-        hasher.finalize().to_hex()
+        hasher.finalize()
     }
 
     /// Verify a rebuilt bank against a recorded sample identity (never a v1 summary).
@@ -160,23 +164,32 @@ impl AnchorBank {
         delta_w: &Matrix,
         max_leakage: f64,
     ) -> Result<f64, WeightsError> {
-        if !max_leakage.is_finite() || max_leakage < 0.0 {
-            return Err(WeightsError::NonFinite {
-                context: "AnchorBank::check_linear_leakage max_leakage".to_owned(),
-            });
-        }
         if delta_w.data.iter().any(|x| !x.is_finite()) {
             return Err(WeightsError::NonFinite {
                 context: "AnchorBank::check_linear_leakage delta_w".to_owned(),
             });
         }
+        self.check_leakage(max_leakage, |z| delta_w.mul_vec(z))
+    }
+
+    /// Check the same ordered samples for linear edits and nonlinear residuals.
+    pub(crate) fn check_leakage(
+        &self,
+        max_leakage: f64,
+        mut effect: impl FnMut(&[f64]) -> Result<Vec<f64>, WeightsError>,
+    ) -> Result<f64, WeightsError> {
+        if !max_leakage.is_finite() || max_leakage < 0.0 {
+            return Err(WeightsError::NonFinite {
+                context: "AnchorBank::check_leakage max_leakage".to_owned(),
+            });
+        }
         let mut worst = 0.0_f64;
         for z in &self.samples {
-            let y = delta_w.mul_vec(z)?;
-            let norm = y.iter().map(|v| v * v).sum::<f64>().sqrt();
+            // Squaring a nonzero normal value can silently turn it into zero.
+            let norm = effect(z)?.into_iter().fold(0.0_f64, f64::hypot);
             if !norm.is_finite() {
                 return Err(WeightsError::NonFinite {
-                    context: "AnchorBank::check_linear_leakage leakage norm".to_owned(),
+                    context: "AnchorBank::check_leakage leakage norm".to_owned(),
                 });
             }
             if norm > worst {

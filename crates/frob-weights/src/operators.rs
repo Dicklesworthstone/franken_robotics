@@ -5,6 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use frob_core::id::Blake3;
+
 use crate::domain_hash_hex;
 use crate::linalg::Matrix;
 use crate::project::{AnchorBank, SymmetryMode, TikhonovProjector, apply_symmetry_projection};
@@ -580,11 +582,66 @@ pub struct WeightPatch {
     pub params_total: u64,
     pub frobenius_norm_delta: f64,
     pub ulp_reports: Vec<UlpFidelityReport>,
+    /// Identity of the ordered bank actually checked, absent for unmeasured edits.
+    pub anchor_bank_digest: Option<Blake3>,
+    /// Larger of the requested and stored effects on that bank.
     pub max_anchor_leakage: f64,
     pub symmetry_defect: f64,
 }
 
+fn edit_id(
+    parent: &WeightId,
+    patched: &WeightId,
+    kind: &str,
+    modified: u64,
+    bank: Option<Blake3>,
+) -> Result<PatchId, WeightsError> {
+    let edit = format!("{parent}:{patched}:{kind}:{modified}");
+    // Keep the original identity for edits that did not measure a bank.
+    let hash = match bank {
+        None => domain_hash_hex("frob.weightpatch/1", edit.as_bytes()),
+        Some(id) => domain_hash_hex(
+            "frob.weightpatch.anchored/1",
+            format!("{edit}:{}", id.to_hex()).as_bytes(),
+        ),
+    };
+    PatchId::from_hex_str(&hash)
+}
+
 impl WeightPatch {
+    /// Check both the samples and their binding to this particular patch.
+    pub fn verify_anchor_bank(&self, bank: &AnchorBank) -> Result<(), WeightsError> {
+        let observed = bank.sample_digest();
+        if self.anchor_bank_digest != Some(observed) {
+            return Err(WeightsError::DigestMismatch {
+                context: "protected samples".to_owned(),
+                expected: self
+                    .anchor_bank_digest
+                    .map_or_else(|| "unbound".to_owned(), |id| id.to_hex()),
+                observed: observed.to_hex(),
+            });
+        }
+        self.verify_edit_id()
+    }
+
+    fn verify_edit_id(&self) -> Result<(), WeightsError> {
+        let observed = edit_id(
+            &self.parent_weight_id,
+            &self.patched_weight_id,
+            &self.operator_kind,
+            self.params_modified,
+            self.anchor_bank_digest,
+        )?;
+        if self.patch_id != observed {
+            return Err(WeightsError::DigestMismatch {
+                context: "weight patch anchor binding".to_owned(),
+                expected: self.patch_id.to_string(),
+                observed: observed.to_string(),
+            });
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn modified_fraction(&self) -> f64 {
         if self.params_total == 0 {
@@ -597,6 +654,9 @@ impl WeightPatch {
     /// Encode this patch as a canonical SafeTensors `.fwpatch` binary carrying `frob.weightpatch/1`,
     /// `frob.digests/1`, and constant-`false` `frob.authorization/1`.
     pub fn to_safetensors_bytes(&self) -> Result<Vec<u8>, WeightsError> {
+        if self.operator_kind != "Composed" || self.anchor_bank_digest.is_some() {
+            self.verify_edit_id()?;
+        }
         let mut tensors = BTreeMap::new();
         for (name, (shape, dtype, delta)) in &self.tensor_deltas {
             tensors.insert(
@@ -608,10 +668,13 @@ impl WeightPatch {
             tensors.insert(format!("append.{name}"), data.clone());
         }
         let mut metadata = BTreeMap::new();
+        let anchor = self.anchor_bank_digest.map_or_else(String::new, |id| {
+            format!(r#""anchor_bank_digest":"{}","#, id.to_hex())
+        });
         metadata.insert(
             "frob.weightpatch/1".to_owned(),
             format!(
-                r#"{{"operator_kind":"{}","params_modified":{},"params_total":{},"parent_weight_id":"{}","patch_id":"{}","patched_weight_id":"{}"}}"#,
+                r#"{{{anchor}"operator_kind":"{}","params_modified":{},"params_total":{},"parent_weight_id":"{}","patch_id":"{}","patched_weight_id":"{}"}}"#,
                 self.operator_kind,
                 self.params_modified,
                 self.params_total,
@@ -625,7 +688,7 @@ impl WeightPatch {
     }
 }
 
-/// Parameters controlling the 7-check `apply_surgical_patch` pipeline (`UWSP-03`).
+/// Parameters controlling the eight checks in `apply_surgical_patch` (`UWSP-03`).
 pub struct PatchContext<'a> {
     pub target_scope: EditTargetScope,
     pub kill_wsp_brick_active: bool,
@@ -639,7 +702,7 @@ pub struct PatchContext<'a> {
     pub min_cosmetic_margin: f64,
 }
 
-/// Apply one typed `SurgicalOperator` onto `parent` through the full 7-check safety pipeline.
+/// Apply one typed `SurgicalOperator` onto `parent`.
 pub fn apply_surgical_patch(
     parent: &SafeTensorsArchive,
     op: &SurgicalOperator,
@@ -668,8 +731,9 @@ pub fn apply_surgical_patch(
     let mut appended_tensors: BTreeMap<String, TensorData> = BTreeMap::new();
     let mut ulp_reports = Vec::new();
     let mut params_modified = 0u64;
-    let mut frob_sq = 0.0_f64;
+    let mut frobenius_norm_delta = 0.0_f64;
     let mut max_anchor_leakage = 0.0_f64;
+    let mut anchor_bank_digest = None;
     let mut symmetry_defect = 0.0_f64;
 
     match op {
@@ -825,7 +889,7 @@ pub fn apply_surgical_patch(
 
             let r_in = check_ulp_fidelity(tensor_in, &in_base, &in_delta, t_in.dtype)?;
             let r_out = check_ulp_fidelity(tensor_out, &out_base, &out_delta, t_out.dtype)?;
-            frob_sq += r_in.raw_delta_frobenius.powi(2) + r_out.raw_delta_frobenius.powi(2);
+            frobenius_norm_delta = r_in.raw_delta_frobenius.hypot(r_out.raw_delta_frobenius);
             ulp_reports.push(r_in);
             ulp_reports.push(r_out);
 
@@ -914,39 +978,6 @@ pub fn apply_surgical_patch(
                     )?;
                 }
             }
-            // Check nominal anchor silence: trigger must be <= 0 on protected anchor bank!
-            if let Some(bank) = ctx.anchor_bank {
-                if !ctx.max_anchor_leakage.is_finite() || ctx.max_anchor_leakage < 0.0 {
-                    return Err(WeightsError::NonFinite {
-                        context: format!("SafeResidualSlot `{slot_name}` max_anchor_leakage"),
-                    });
-                }
-                for z in bank.samples() {
-                    let pre = trigger_weights.mul_vec(z)?;
-                    let hid: Vec<f64> = pre
-                        .iter()
-                        .zip(trigger_biases.iter())
-                        .map(|(p, b)| (p + b).max(0.0))
-                        .collect();
-                    let act = action_deltas.mul_vec(&hid)?;
-                    let nrm = act.iter().map(|v| v * v).sum::<f64>().sqrt();
-                    if !nrm.is_finite() {
-                        return Err(WeightsError::NonFinite {
-                            context: format!("SafeResidualSlot `{slot_name}` anchor leakage norm"),
-                        });
-                    }
-                    if nrm > max_anchor_leakage {
-                        max_anchor_leakage = nrm;
-                    }
-                    if nrm > ctx.max_anchor_leakage {
-                        return Err(WeightsError::AnchorLeakageExceeded {
-                            observed: nrm,
-                            required: ctx.max_anchor_leakage,
-                        });
-                    }
-                }
-            }
-
             let t_w = TensorData::from_f64(
                 vec![trigger_weights.rows, trigger_weights.cols],
                 &trigger_weights.data,
@@ -959,9 +990,43 @@ pub fn apply_surgical_patch(
                 &action_deltas.data,
                 TensorDtype::F32,
             )?;
+            if let Some(bank) = ctx.anchor_bank {
+                let measure = |weights: &Matrix, biases: &[f64], actions: &Matrix| {
+                    bank.check_leakage(ctx.max_anchor_leakage, |z| {
+                        let mut hidden = weights.mul_vec(z)?;
+                        for (h, bias) in hidden.iter_mut().zip(biases) {
+                            let pre = *h + bias;
+                            // ReLU's max(0) would hide NaN and negative overflow.
+                            if !pre.is_finite() {
+                                return Err(WeightsError::NonFinite {
+                                    context: format!(
+                                        "SafeResidualSlot `{slot_name}` preactivation"
+                                    ),
+                                });
+                            }
+                            *h = pre.max(0.0);
+                        }
+                        actions.mul_vec(&hidden)
+                    })
+                };
+                let requested = measure(trigger_weights, trigger_biases, action_deltas)?;
+                // Even a rounded trigger alone can turn on a previously silent slot.
+                let stored = measure(
+                    &Matrix::from_vec(
+                        trigger_weights.rows,
+                        trigger_weights.cols,
+                        t_w.to_f64_vec()?,
+                    )?,
+                    &t_b.to_f64_vec()?,
+                    &Matrix::from_vec(action_deltas.rows, action_deltas.cols, t_a.to_f64_vec()?)?,
+                )?;
+                max_anchor_leakage = requested.max(stored);
+                anchor_bank_digest = Some(bank.sample_digest());
+            }
             params_modified = (t_w.numel() + t_b.numel() + t_a.numel()) as u64;
-            frob_sq +=
-                trigger_weights.frobenius_norm().powi(2) + action_deltas.frobenius_norm().powi(2);
+            frobenius_norm_delta = trigger_weights
+                .frobenius_norm()
+                .hypot(action_deltas.frobenius_norm());
 
             patched.tensors.insert(k_w.clone(), t_w.clone());
             patched.tensors.insert(k_b.clone(), t_b.clone());
@@ -1011,7 +1076,7 @@ pub fn apply_surgical_patch(
                     context: format!("RankKCausalEdit factors for `{tensor}`"),
                 });
             }
-            let mut u_sig = Matrix::zeros(m, k);
+            let mut scaled_u = Matrix::zeros(m, k);
             for r in 0..m {
                 for j in 0..k {
                     let prod = u.get(r, j) * sigma[j];
@@ -1020,10 +1085,10 @@ pub fn apply_surgical_patch(
                             context: format!("RankKCausalEdit u * sigma overflow for `{tensor}`"),
                         });
                     }
-                    u_sig.set(r, j, prod);
+                    scaled_u.set(r, j, prod);
                 }
             }
-            let mut delta_mat = u_sig.matmul(&v.transpose())?;
+            let mut delta_mat = scaled_u.matmul(&v.transpose())?;
 
             // Check 5: Tikhonov Soft Null-Space Projection P_lambda (`UWSP-02`).
             if let Some(bank) = ctx.anchor_bank {
@@ -1038,29 +1103,46 @@ pub fn apply_surgical_patch(
                 symmetry_defect = sym_def;
             }
 
-            // Empirical anchor leakage gate (`FROB-REF-505`) runs on the final, symmetrized delta
-            // so symmetrization can never re-introduce unchecked leakage onto protected anchors.
+            // Check 7: retain the post-symmetry check, including for edits lost in storage.
             if let Some(bank) = ctx.anchor_bank {
                 max_anchor_leakage =
                     bank.check_linear_leakage(&delta_mat, ctx.max_anchor_leakage)?;
             }
-
-            // Check 7: Dtype-Aware ULP Underflow Guard (`FROB-REF-504`).
             let base = t.to_f64_vec()?;
+            let stored = {
+                let values: Vec<f64> = base
+                    .iter()
+                    .zip(&delta_mat.data)
+                    .map(|(b, d)| b + d)
+                    .collect();
+                TensorData::from_f64(t.shape.clone(), &values, t.dtype)?
+            };
+            if let Some(bank) = ctx.anchor_bank {
+                // Rounding base + delta can destroy cancellation even when most
+                // of the delta norm survives. Measure the actual checkpoint bytes.
+                let mut effective = stored.to_f64_vec()?;
+                let mut rounded = false;
+                for ((value, before), requested) in
+                    effective.iter_mut().zip(&base).zip(&delta_mat.data)
+                {
+                    *value -= before;
+                    rounded |= *value != *requested;
+                }
+                if rounded {
+                    let written = Matrix::from_vec(m, d, effective)?;
+                    max_anchor_leakage = max_anchor_leakage
+                        .max(bank.check_linear_leakage(&written, ctx.max_anchor_leakage)?);
+                }
+                anchor_bank_digest = Some(bank.sample_digest());
+            }
+
+            // Check 8: Dtype-Aware ULP Underflow Guard (`FROB-REF-504`).
             let report = check_ulp_fidelity(tensor, &base, &delta_mat.data, t.dtype)?;
             params_modified = report.nonzero_delta_elements as u64;
-            frob_sq += report.raw_delta_frobenius.powi(2);
+            frobenius_norm_delta = report.raw_delta_frobenius;
             ulp_reports.push(report);
 
-            let new_vals: Vec<f64> = base
-                .iter()
-                .zip(delta_mat.data.iter())
-                .map(|(b, dl)| b + dl)
-                .collect();
-            patched.tensors.insert(
-                tensor.clone(),
-                TensorData::from_f64(t.shape.clone(), &new_vals, t.dtype)?,
-            );
+            patched.tensors.insert(tensor.clone(), stored);
             tensor_deltas.insert(tensor.clone(), (t.shape.clone(), t.dtype, delta_mat.data));
         }
 
@@ -1133,7 +1215,7 @@ pub fn apply_surgical_patch(
             }
             let report = check_ulp_fidelity(tensor, &base, &delta, t.dtype)?;
             params_modified = report.nonzero_delta_elements as u64;
-            frob_sq += report.raw_delta_frobenius.powi(2);
+            frobenius_norm_delta = report.raw_delta_frobenius;
             ulp_reports.push(report);
 
             let new_vals: Vec<f64> = base.iter().zip(&delta).map(|(b, dl)| b + dl).collect();
@@ -1173,7 +1255,7 @@ pub fn apply_surgical_patch(
                 let tb =
                     TensorData::from_f64(vec![layer.bias.len()], &layer.bias, TensorDtype::F32)?;
                 params_modified += (tw.numel() + tb.numel()) as u64;
-                frob_sq += layer.weight.frobenius_norm().powi(2);
+                frobenius_norm_delta = frobenius_norm_delta.hypot(layer.weight.frobenius_norm());
                 patched.tensors.insert(kw.clone(), tw.clone());
                 patched.tensors.insert(kb.clone(), tb.clone());
                 appended_tensors.insert(kw, tw);
@@ -1183,18 +1265,13 @@ pub fn apply_surgical_patch(
     }
 
     let patched_id = patched.compute_weight_id();
-    let patch_hex = domain_hash_hex(
-        "frob.weightpatch/1",
-        format!(
-            "{}:{}:{}:{}",
-            parent_id.as_str(),
-            patched_id.as_str(),
-            operator_name(op),
-            params_modified
-        )
-        .as_bytes(),
-    );
-    let patch_id = PatchId::from_hex_str(&patch_hex).expect("64 hex");
+    let patch_id = edit_id(
+        &parent_id,
+        &patched_id,
+        operator_name(op),
+        params_modified,
+        anchor_bank_digest,
+    )?;
 
     let patch = WeightPatch {
         patch_id,
@@ -1206,8 +1283,9 @@ pub fn apply_surgical_patch(
         appended_tensors,
         params_modified,
         params_total: total_params.max(patched.total_params()),
-        frobenius_norm_delta: frob_sq.sqrt(),
+        frobenius_norm_delta,
         ulp_reports,
+        anchor_bank_digest,
         max_anchor_leakage,
         symmetry_defect,
     };
@@ -1363,7 +1441,7 @@ pub fn compose_patches(
         }
     }
 
-    let mut frob_sq = 0.0_f64;
+    let mut frobenius_norm_delta = 0.0_f64;
     for (name, (shape, dtype, delta)) in &combined_deltas {
         let t = parent
             .tensors
@@ -1383,7 +1461,7 @@ pub fn compose_patches(
         let base = t.to_f64_vec()?;
         let rep = check_ulp_fidelity(name, &base, delta, *dtype)?;
         params_modified += rep.nonzero_delta_elements as u64;
-        frob_sq += rep.raw_delta_frobenius.powi(2);
+        frobenius_norm_delta = frobenius_norm_delta.hypot(rep.raw_delta_frobenius);
         ulp_reports.push(rep);
         let new_vals: Vec<f64> = base.iter().zip(delta).map(|(b, dl)| b + dl).collect();
         composed.tensors.insert(
@@ -1419,8 +1497,9 @@ pub fn compose_patches(
         appended_tensors: combined_appends,
         params_modified,
         params_total: composed.total_params(),
-        frobenius_norm_delta: frob_sq.sqrt(),
+        frobenius_norm_delta,
         ulp_reports,
+        anchor_bank_digest: None,
         max_anchor_leakage: 0.0,
         symmetry_defect: 0.0,
     };

@@ -191,8 +191,8 @@ pub fn check_ulp_fidelity(
         });
     }
 
-    let mut raw_sq = 0.0_f64;
-    let mut quant_sq = 0.0_f64;
+    let mut raw_norm = 0.0_f64;
+    let mut quant_norm = 0.0_f64;
     let mut zeroed_elements = 0usize;
     let mut nonzero_delta_elements = 0usize;
 
@@ -204,7 +204,8 @@ pub fn check_ulp_fidelity(
         }
         if d != 0.0 {
             nonzero_delta_elements += 1;
-            raw_sq += d * d;
+            // Keep representable tiny edits distinguishable from a true no-op.
+            raw_norm = raw_norm.hypot(d);
             let qb = quantize_f64(b, target_dtype);
             let qsum = quantize_f64(b + d, target_dtype);
             let qd = qsum - qb;
@@ -216,15 +217,13 @@ pub fn check_ulp_fidelity(
                     ),
                 });
             }
-            quant_sq += qd * qd;
+            quant_norm = quant_norm.hypot(qd);
             if qd == 0.0 {
                 zeroed_elements += 1;
             }
         }
     }
 
-    let raw_norm = raw_sq.sqrt();
-    let quant_norm = quant_sq.sqrt();
     if !raw_norm.is_finite() || !quant_norm.is_finite() {
         return Err(WeightsError::NonFinite {
             context: format!("ulp_fidelity({tensor_name}) norm overflow"),

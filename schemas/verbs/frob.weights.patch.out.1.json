@@ -8,6 +8,7 @@
     "parent_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "patched_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "operator_kind": {"type": "string", "minLength": 1},
+    "anchor_bank_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Exact ordered samples checked for leakage (frob.anchor_bank/2). Supply as anchor_bank_digest in the patch spec or promotion manifest to require the same bank."},
     "max_anchor_leakage": {"type": "number", "minimum": 0},
     "ulp_retained_ratio": {"type": "number", "minimum": 0},
     "out_path": {"type": "string"},

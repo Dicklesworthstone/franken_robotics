@@ -1422,13 +1422,287 @@ fn weights_compose_enforces_kill_wsp_brick_and_symlink_out_and_inspect_dir_refus
 }
 
 #[cfg(feature = "handlers")]
-#[test]
-fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
+fn bank_runner()
+-> impl Fn(&str, &str, &[(&str, &std::path::Path)]) -> frob_verbs::dispatch::WireEnvelope {
     use frob_verbs::dispatch::{
         Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
     };
     use frob_verbs::handlers::handler_table;
     use frob_verbs::registry::lookup;
+    let registry = embedded_registry().unwrap();
+    let schemas = [
+        "weights.patch",
+        "weights.compose",
+        "weights.bisect",
+        "weights.eval",
+        "weights.promote",
+    ]
+    .into_iter()
+    .map(|name| {
+        let entry = lookup(name).unwrap();
+        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+        (
+            name.to_owned(),
+            InputSchema::compile_for(entry, &merged, registry).unwrap(),
+        )
+    })
+    .collect();
+    let runner = InProcess::new(
+        Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
+        handler_table(),
+    );
+    let cx = DispatchCx::new();
+    move |verb, key, paths| {
+        let mut args = vec![("idempotency_key".into(), Tree::Str(key.to_owned()))];
+        args.extend(paths.iter().map(|(name, path)| {
+            (
+                (*name).to_owned(),
+                Tree::Str(path.to_string_lossy().into_owned()),
+            )
+        }));
+        let mut stream = runner
+            .submit(&cx, &Request::new(verb, Tree::Obj(args)))
+            .unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    }
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn weights_compose_carries_steered_sample_identity_into_promotion() {
+    use frob_verbs::weights_harness::{INTERIM_GAUNTLET_VALUE, with_weights_gauntlet_env_override};
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+    use std::fs;
+    use std::path::Path;
+
+    let tmp = bank_test_dir("compose_steering");
+    let base = tmp.join("base.safetensors");
+    let output = tmp.join("merged.safetensors");
+    let bank = tmp.join("samples.json");
+    let a = tmp.join("a.json");
+    let b = tmp.join("b.json");
+    let stack = tmp.join("stack.json");
+    let suite = tmp.join("suite.json");
+    let receipt = tmp.join("eval.json");
+    let cert = tmp.join("merged.frobcert");
+    let parent = SafeTensorsArchive {
+        tensors: [(
+            "w".to_owned(),
+            TensorData::from_f64(vec![2, 1], &[1.0, 1.0], TensorDtype::F64).unwrap(),
+        )]
+        .into(),
+        metadata: BTreeMap::new(),
+    };
+    fs::write(&base, parent.encode_canonical().unwrap()).unwrap();
+    let edit = |row: usize, scale: f64, limit: f64, pin: &str| {
+        format!(
+            r#"{{"operator":"NeuronSteerClamp","tensor":"w","neuron_indices":[{row}],"scale_factors":[{scale}],"tikhonov_lambda":32.5,"max_anchor_leakage":{limit}{pin}}}"#
+        )
+    };
+    let scale = 511.0 / 512.0;
+    let single = edit(0, scale, 15.0 / 2048.0, "");
+    fs::write(&a, &single).unwrap();
+    fs::write(
+        &stack,
+        format!(r#"{{"probe_tensor":"w","max_abs_threshold":1,"patches":[{single}]}}"#),
+    )
+    .unwrap();
+    fs::write(&bank, r#"{"samples":[[1],[8]]}"#).unwrap();
+    with_weights_gauntlet_env_override(Some(Some(INTERIM_GAUNTLET_VALUE)), || {
+        let run = bank_runner();
+        let patch = |key| {
+            run(
+                "weights.patch",
+                key,
+                &[
+                    ("weight", &base),
+                    ("spec", &a),
+                    ("anchor_bank", &bank),
+                    ("out", &output),
+                ],
+            )
+        };
+        let bisect = |key| {
+            run(
+                "weights.bisect",
+                key,
+                &[("weight", &base), ("stack", &stack), ("anchor_bank", &bank)],
+            )
+        };
+        let leak = patch("leak");
+        assert_eq!(
+            leak.refusal_code(),
+            Some("FROB-REF-505"),
+            "{}",
+            leak.as_str()
+        );
+        assert_eq!(bisect("bad-member").refusal_code(), Some("FROB-REF-506"));
+        assert!(!output.exists());
+
+        fs::write(&bank, r#"{"samples":[[4],[7]]}"#).unwrap();
+        let first = patch("accepted");
+        assert_eq!(first.exit().code(), 0, "{}", first.as_str());
+        let first_result = first.tree().get("result").unwrap();
+        let digest = first_result
+            .get("anchor_bank_digest")
+            .and_then(Tree::as_str)
+            .unwrap();
+        assert_eq!(
+            first_result
+                .get("max_anchor_leakage")
+                .and_then(Tree::as_f64),
+            Some(7.0 / 1024.0)
+        );
+        let checked = bisect("accepted-member");
+        assert_eq!(checked.exit().code(), 0, "{}", checked.as_str());
+        assert_eq!(
+            checked
+                .tree()
+                .get("result")
+                .unwrap()
+                .get("anchor_bank_digest")
+                .and_then(Tree::as_str),
+            Some(digest)
+        );
+
+        // Orthogonal rows change the output by (-4, -3)/4096 per input unit.
+        // The combined norm on 7 is exactly 35/4096 and exceeds A's first limit.
+        let pin = format!(r#","anchor_bank_digest":"{digest}""#);
+        let bound = 35.0 / 4096.0;
+        fs::write(&b, edit(1, 1.0 - 3.0 / 2048.0, bound, &pin)).unwrap();
+        let compose = |key, left: &Path, right: &Path| {
+            run(
+                "weights.compose",
+                key,
+                &[
+                    ("weight", &base),
+                    (
+                        "patches",
+                        Path::new(&format!("{},{}", left.display(), right.display())),
+                    ),
+                    ("anchor_bank", &bank),
+                    ("out", &output),
+                ],
+            )
+        };
+        let before = fs::read(&output).unwrap();
+        assert_eq!(
+            compose("too-tight", &a, &b).refusal_code(),
+            Some("FROB-REF-506")
+        );
+        assert_eq!(fs::read(&output).unwrap(), before);
+        fs::write(&a, edit(0, scale, bound, &pin)).unwrap();
+        let reversed = compose("ba", &b, &a);
+        assert_eq!(reversed.exit().code(), 0, "{}", reversed.as_str());
+        let reverse_bytes = fs::read(&output).unwrap();
+        let merged = compose("ab", &a, &b);
+        assert_eq!(merged.exit().code(), 0, "{}", merged.as_str());
+        assert_eq!(fs::read(&output).unwrap(), reverse_bytes);
+        let decoded = SafeTensorsArchive::decode_and_verify(&reverse_bytes).unwrap();
+        assert_eq!(
+            decoded.tensors["w"].to_f64_vec().unwrap(),
+            [1.0 - 1.0 / 1024.0, 1.0 - 3.0 / 4096.0]
+        );
+        let result = merged.tree().get("result").unwrap();
+        let reverse = reversed.tree().get("result").unwrap();
+        let schema = lookup_schema("frob.weights.compose.out/1").unwrap();
+        Schema::compile(Tree::parse(schema.as_bytes()).unwrap())
+            .unwrap()
+            .validate(result)
+            .unwrap();
+        let id = result.get("patch_id").and_then(Tree::as_str).unwrap();
+        assert_eq!(
+            result.get("composed_weight_id"),
+            reverse.get("composed_weight_id")
+        );
+        assert_eq!(
+            result.get("composed_weight_id").and_then(Tree::as_str),
+            Some(decoded.compute_weight_id().as_str())
+        );
+        assert_eq!(
+            result.get("anchor_bank_digest").and_then(Tree::as_str),
+            Some(digest)
+        );
+        assert_ne!(result.get("patch_id"), reverse.get("patch_id"));
+        assert_eq!(
+            result.get("max_anchor_leakage").and_then(Tree::as_f64),
+            Some(bound)
+        );
+        let members = result.get("patch_ids").and_then(Tree::as_array).unwrap();
+        assert_eq!(members.len(), 2);
+        assert_eq!(members.first(), first_result.get("patch_id"));
+        assert!(members.iter().all(|member| member.as_str() != Some(id)));
+
+        let pairs = [r#"{"baseline_error":0.85,"patched_error":0.1}"#; 12].join(",");
+        fs::write(
+            &suite,
+            format!(
+                r#"{{
+            "suite":"steering","parent_weight":"{}","patched_weight":"{}","patch_id":"{id}",
+            "anchor_bank_digest":"{digest}","eps_leak":{bound},"sealed_held_out_digest":"{}",
+            "params_modified":2,"edit_dof":2,"max_edit_dof_ratio":1,"paired_outcomes":[{pairs}],
+            "held_out_outcomes":[{{"baseline_error":0.5,"patched_error":0.2}}],
+            "cosmetic_twin_margins":[0.9],"physical_safe_margins":[-0.5],"trigger_threshold":0.5,
+            "repaired_mcw_activations":[[0.5]]}}"#,
+                base.display(),
+                output.display(),
+                "b".repeat(64)
+            ),
+        )
+        .unwrap();
+        let eval = run(
+            "weights.eval",
+            "eval-merged",
+            &[
+                ("weight", &output),
+                ("suite", &suite),
+                ("anchor_bank", &bank),
+                ("out_receipt", &receipt),
+            ],
+        );
+        assert_eq!(eval.exit().code(), 0, "{}", eval.as_str());
+        let measured = eval.tree().get("result").unwrap();
+        assert_eq!(measured.get("patch_id"), result.get("patch_id"));
+        assert_eq!(
+            measured.get("anchor_leakage").and_then(Tree::as_f64),
+            Some(bound)
+        );
+        assert_eq!(measured.get("passed"), Some(&Tree::Bool(true)));
+        let promoted = run(
+            "weights.promote",
+            "promote-merged",
+            &[
+                ("patch", &suite),
+                ("anchor_bank", &bank),
+                ("eval_receipt", &receipt),
+                ("out_cert", &cert),
+            ],
+        );
+        assert_eq!(promoted.exit().code(), 0, "{}", promoted.as_str());
+        let stored =
+            frob_weights::store::resolve_certificate_generation(&bank, &fs::read(&cert).unwrap())
+                .unwrap();
+        assert_eq!(stored.patch_id.as_str(), id);
+        assert_eq!(stored.prior_anchor_bank_digest, digest);
+        assert_eq!(stored.bank.batch_labels, ["initial", id]);
+        assert_eq!(stored.bank.samples(), &[vec![4.0], vec![7.0], vec![0.5]]);
+        let committed = fs::read(&output).unwrap();
+        assert_eq!(
+            compose("stale", &a, &b).refusal_code(),
+            Some("FROB-REF-503")
+        );
+        assert_eq!(fs::read(&output).unwrap(), committed);
+    });
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
     use frob_verbs::weights_harness::{INTERIM_GAUNTLET_VALUE, with_weights_gauntlet_env_override};
     use frob_weights::TensorDtype;
     use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
@@ -1457,46 +1731,8 @@ fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
     let bad = r#"{"samples":[[1],[8]]}"#;
     let same_norm = r#"{"samples":[[-4],[-7]]}"#;
     fs::write(&bank, good).unwrap();
-    let registry = embedded_registry().unwrap();
-    let schemas = [
-        "weights.patch",
-        "weights.compose",
-        "weights.eval",
-        "weights.promote",
-    ]
-    .into_iter()
-    .map(|name| {
-        let entry = lookup(name).unwrap();
-        let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
-        let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
-        (
-            name.to_owned(),
-            InputSchema::compile_for(entry, &merged, registry).unwrap(),
-        )
-    })
-    .collect();
     with_weights_gauntlet_env_override(Some(Some(INTERIM_GAUNTLET_VALUE)), || {
-        let runner = InProcess::new(
-            Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
-            handler_table(),
-        );
-        let cx = DispatchCx::new();
-        let run = |verb: &str, key: &str, paths: &[(&str, &Path)]| {
-            let mut args = vec![("idempotency_key".into(), Tree::Str(key.to_owned()))];
-            args.extend(paths.iter().map(|(name, path)| {
-                (
-                    (*name).to_owned(),
-                    Tree::Str(path.to_string_lossy().into_owned()),
-                )
-            }));
-            let mut stream = runner
-                .submit(&cx, &Request::new(verb, Tree::Obj(args)))
-                .unwrap();
-            match stream.next_frame(&cx).unwrap().unwrap() {
-                Frame::Envelope(env) => env,
-                Frame::Progress(_) => panic!("unexpected progress frame"),
-            }
-        };
+        let run = bank_runner();
         let change = run(
             "weights.patch",
             "source",

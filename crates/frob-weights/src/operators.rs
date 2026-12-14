@@ -976,6 +976,7 @@ pub fn apply_surgical_patch(
     let mut max_anchor_leakage = 0.0_f64;
     let mut anchor_bank_digest = None;
     let mut symmetry_defect = 0.0_f64;
+    let mut linear_edit = None;
 
     match op {
         SurgicalOperator::DormantNeuronInject {
@@ -1316,62 +1317,8 @@ pub fn apply_surgical_patch(
                     scaled_u.set(r, j, prod);
                 }
             }
-            let mut delta_mat = scaled_u.matmul(&v.transpose())?;
-
-            // Check 5: Tikhonov Soft Null-Space Projection P_lambda (`UWSP-02`).
-            if let Some(bank) = ctx.anchor_bank {
-                let proj = TikhonovProjector::from_anchor_bank(bank, ctx.tikhonov_lambda, 1e-12)?;
-                delta_mat = proj.project(&delta_mat)?;
-            }
-
-            // Check 6: Dual Symmetry Projection (`FROB-REF-509`).
-            if let Some(sym) = ctx.symmetry {
-                let (sym_mat, sym_def) = apply_symmetry_projection(&delta_mat, sym)?;
-                delta_mat = sym_mat;
-                symmetry_defect = sym_def;
-            }
-
-            // Check 7: retain the post-symmetry check, including for edits lost in storage.
-            if let Some(bank) = ctx.anchor_bank {
-                max_anchor_leakage =
-                    bank.check_linear_leakage(&delta_mat, ctx.max_anchor_leakage)?;
-            }
-            let base = t.to_f64_vec()?;
-            let stored = {
-                let values: Vec<f64> = base
-                    .iter()
-                    .zip(&delta_mat.data)
-                    .map(|(b, d)| b + d)
-                    .collect();
-                TensorData::from_f64(t.shape.clone(), &values, t.dtype)?
-            };
-            if let Some(bank) = ctx.anchor_bank {
-                // Rounding base + delta can destroy cancellation even when most
-                // of the delta norm survives. Measure the actual checkpoint bytes.
-                let mut effective = stored.to_f64_vec()?;
-                let mut rounded = false;
-                for ((value, before), requested) in
-                    effective.iter_mut().zip(&base).zip(&delta_mat.data)
-                {
-                    *value -= before;
-                    rounded |= *value != *requested;
-                }
-                if rounded {
-                    let written = Matrix::from_vec(m, d, effective)?;
-                    max_anchor_leakage = max_anchor_leakage
-                        .max(bank.check_linear_leakage(&written, ctx.max_anchor_leakage)?);
-                }
-                anchor_bank_digest = Some(bank.sample_digest());
-            }
-
-            // Check 8: Dtype-Aware ULP Underflow Guard (`FROB-REF-504`).
-            let report = check_ulp_fidelity(tensor, &base, &delta_mat.data, t.dtype)?;
-            params_modified = report.nonzero_delta_elements as u64;
-            frobenius_norm_delta = report.raw_delta_frobenius;
-            ulp_reports.push(report);
-
-            patched.tensors.insert(tensor.clone(), stored);
-            tensor_deltas.insert(tensor.clone(), (t.shape.clone(), t.dtype, delta_mat.data));
+            let delta = scaled_u.matmul(&v.transpose())?;
+            linear_edit = Some((tensor, t, t.to_f64_vec()?, delta));
         }
 
         SurgicalOperator::NeuronSteerClamp {
@@ -1441,17 +1388,7 @@ pub fn apply_surgical_patch(
                     delta[pos] = d;
                 }
             }
-            let report = check_ulp_fidelity(tensor, &base, &delta, t.dtype)?;
-            params_modified = report.nonzero_delta_elements as u64;
-            frobenius_norm_delta = report.raw_delta_frobenius;
-            ulp_reports.push(report);
-
-            let new_vals: Vec<f64> = base.iter().zip(&delta).map(|(b, dl)| b + dl).collect();
-            patched.tensors.insert(
-                tensor.clone(),
-                TensorData::from_f64(t.shape.clone(), &new_vals, t.dtype)?,
-            );
-            tensor_deltas.insert(tensor.clone(), (t.shape.clone(), t.dtype, delta));
+            linear_edit = Some((tensor, t, base, Matrix::from_vec(rows, cols, delta)?));
         }
 
         SurgicalOperator::AnalyticalWeightCompile { slot_name, module } => {
@@ -1490,6 +1427,45 @@ pub fn apply_surgical_patch(
                 appended_tensors.insert(kb, tb);
             }
         }
+    }
+
+    // A row scale and a low-rank edit both change a linear weight matrix.
+    // Run checks 5–8 once on that delta, in the order used for writing it.
+    if let Some((tensor, t, base, mut delta)) = linear_edit {
+        if let Some(bank) = ctx.anchor_bank {
+            let projector = TikhonovProjector::from_anchor_bank(bank, ctx.tikhonov_lambda, 1e-12)?;
+            delta = projector.project(&delta)?;
+        }
+        if let Some(symmetry) = ctx.symmetry {
+            (delta, symmetry_defect) = apply_symmetry_projection(&delta, symmetry)?;
+        }
+        if let Some(bank) = ctx.anchor_bank {
+            max_anchor_leakage = bank.check_linear_leakage(&delta, ctx.max_anchor_leakage)?;
+        }
+        let stored = {
+            let values: Vec<f64> = base.iter().zip(&delta.data).map(|(b, d)| b + d).collect();
+            TensorData::from_f64(t.shape.clone(), &values, t.dtype)?
+        };
+        if let Some(bank) = ctx.anchor_bank {
+            // Rounding base + delta can destroy cancellation even when most
+            // of the delta norm survives. Measure the actual checkpoint bytes.
+            let mut effective = stored.to_f64_vec()?;
+            for (value, before) in effective.iter_mut().zip(&base) {
+                *value -= before;
+            }
+            if effective != delta.data {
+                let written = Matrix::from_vec(delta.rows, delta.cols, effective)?;
+                max_anchor_leakage = max_anchor_leakage
+                    .max(bank.check_linear_leakage(&written, ctx.max_anchor_leakage)?);
+            }
+            anchor_bank_digest = Some(bank.sample_digest());
+        }
+        let report = check_ulp_fidelity(tensor, &base, &delta.data, t.dtype)?;
+        params_modified = report.nonzero_delta_elements as u64;
+        frobenius_norm_delta = report.raw_delta_frobenius;
+        ulp_reports.push(report);
+        patched.tensors.insert(tensor.clone(), stored);
+        tensor_deltas.insert(tensor.clone(), (t.shape.clone(), t.dtype, delta.data));
     }
 
     let patched_id = patched.compute_weight_id();
@@ -2063,11 +2039,31 @@ mod tests {
         let err = apply_surgical_patch(&parent, &op, &tight_ctx).unwrap_err();
         assert_eq!(err.refusal_code(), "FROB-REF-505");
 
+        // Scaling [1, 1] by two starts at [1, 1]. The hard projector
+        // leaves [0, 1], then the swap average restores a leak of 1/2.
+        let steer = SurgicalOperator::NeuronSteerClamp {
+            tensor: "w".to_owned(),
+            neuron_indices: vec![0],
+            scale_factors: vec![2.0],
+        };
+        assert_eq!(
+            apply_surgical_patch(&parent, &steer, &tight_ctx).unwrap_err(),
+            WeightsError::AnchorLeakageExceeded {
+                observed: 0.5,
+                required: 0.1
+            }
+        );
+
         let loose_ctx = PatchContext {
             max_anchor_leakage: 1.0,
             ..tight_ctx
         };
-        let (_, wp) = apply_surgical_patch(&parent, &op, &loose_ctx).unwrap();
+        let (written, wp) = apply_surgical_patch(&parent, &op, &loose_ctx).unwrap();
+        let (steered, clamp) = apply_surgical_patch(&parent, &steer, &loose_ctx).unwrap();
+        assert_eq!(steered, written);
+        assert_eq!(clamp.tensor_deltas, wp.tensor_deltas);
+        assert_eq!(clamp.max_anchor_leakage, wp.max_anchor_leakage);
+        assert_ne!(clamp.patch_id, wp.patch_id);
         assert!(
             (wp.max_anchor_leakage - 0.5).abs() < 1e-12,
             "expected final post-symmetry leakage 0.5, got {}",

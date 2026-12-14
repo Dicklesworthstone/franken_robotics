@@ -153,6 +153,103 @@ fn equal_gram_patch_binds_checked_samples_through_serialization() {
 }
 
 #[test]
+fn rank_k_causal_edit_and_neuron_steer_clamp_roundtrip() {
+    let a = rebuild([1.0, 8.0]);
+    let b = rebuild([4.0, 7.0]);
+    let base = parent(&[1.0], TensorDtype::F64);
+    let steer = |scale| SurgicalOperator::NeuronSteerClamp {
+        tensor: "w".to_owned(),
+        neuron_indices: vec![0],
+        scale_factors: vec![scale],
+    };
+    let scale = 511.0 / 512.0;
+    let limit = 15.0 / 2048.0;
+    let ctx = PatchContext {
+        tikhonov_lambda: 32.5,
+        ..context(&b, limit)
+    };
+    let (written, patch) = apply_surgical_patch(&base, &steer(scale), &ctx).unwrap();
+    let (ranked, rank) = apply_surgical_patch(&base, &rank_one(&[-1.0 / 512.0]), &ctx).unwrap();
+    assert_eq!(written, ranked);
+    assert_eq!(patch.max_anchor_leakage, 7.0 / 1024.0);
+    assert_eq!(patch.anchor_bank_digest, rank.anchor_bank_digest);
+    assert_ne!(patch.patch_id, rank.patch_id);
+    patch.verify_anchor_bank(&b).unwrap();
+    let swapped = patch.verify_anchor_bank(&a).unwrap_err();
+    assert_eq!(swapped.refusal_code(), "FROB-REF-503");
+    let refused = apply_surgical_patch(
+        &base,
+        &steer(scale),
+        &PatchContext {
+            anchor_bank: Some(&a),
+            ..ctx
+        },
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused,
+        WeightsError::AnchorLeakageExceeded {
+            observed: 1.0 / 128.0,
+            required: limit
+        }
+    );
+    let bytes = patch.to_safetensors_bytes().unwrap();
+    let decoded = SafeTensorsArchive::decode_and_verify(&bytes).unwrap();
+    assert!(decoded.metadata["frob.weightpatch/1"].contains(&reference([4.0, 7.0])));
+    let delta = decoded.tensors["delta.w"].to_f64_vec().unwrap();
+    assert_eq!(delta, [-1.0 / 1024.0]);
+    let replay = parent(&[1.0 + delta[0]], TensorDtype::F64);
+    assert_eq!(replay.compute_weight_id(), patch.patched_weight_id);
+    assert_eq!(
+        checkpoint_anchor_leakage(&base, &replay, "w", &b).unwrap(),
+        patch.max_anchor_leakage
+    );
+
+    let raw = PatchContext {
+        anchor_bank: None,
+        ..ctx
+    };
+    let (unprotected, legacy) = apply_surgical_patch(&base, &steer(scale), &raw).unwrap();
+    assert_eq!(unprotected.tensors["w"].to_f64_vec().unwrap(), [scale]);
+    assert!(legacy.anchor_bank_digest.is_none());
+    let original = format!(
+        "{}:{}:NeuronSteerClamp:1",
+        legacy.parent_weight_id, legacy.patched_weight_id
+    );
+    let hash = frob_weights::domain_hash_hex("frob.weightpatch/1", original.as_bytes());
+    assert_eq!(legacy.patch_id.as_str(), format!("wp:{hash}"));
+
+    // Projection gives [+d, -d]. In half precision only the second
+    // component survives addition, breaking cancellation on [1, 1].
+    let half = parent(&[1.0, 0.0], TensorDtype::F16);
+    let mut pair = AnchorBank::new(2);
+    pair.push_batch("pair", &[vec![1.0, 1.0]]).unwrap();
+    let d = 1.0 / 8192.0;
+    let op = steer(1.0 + 2.0 * d);
+    let (stored, rounded) = apply_surgical_patch(&half, &op, &context(&pair, d)).unwrap();
+    assert_eq!(stored.tensors["w"].to_f64_vec().unwrap(), [1.0, -d]);
+    assert_eq!(rounded.max_anchor_leakage, d);
+    assert_eq!(rounded.ulp_reports[0].zeroed_elements, 1);
+    assert_eq!(
+        apply_surgical_patch(&half, &op, &context(&pair, d.next_down())).unwrap_err(),
+        WeightsError::AnchorLeakageExceeded {
+            observed: d,
+            required: d.next_down()
+        }
+    );
+    assert_eq!(
+        apply_surgical_patch(&half, &op, &raw)
+            .unwrap_err()
+            .refusal_code(),
+        "FROB-REF-504"
+    );
+    writeln!(io::stdout().lock(),
+        "anchor_clamp patch={} bank={} accepted={} limit={} refused={} substitution={} stored_f16={}",
+        patch.patch_id, b.digest_hex(), patch.max_anchor_leakage, limit,
+        refused.refusal_code(), swapped.refusal_code(), rounded.max_anchor_leakage).unwrap();
+}
+
+#[test]
 fn checkpoint_measurement_rejects_omissions_and_malformed_slots() {
     let bank = rebuild([1.0, 1.0]);
     let base = parent(&[0.0], TensorDtype::F64);

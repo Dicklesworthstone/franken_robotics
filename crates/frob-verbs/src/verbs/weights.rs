@@ -1313,6 +1313,10 @@ fn compose(
             Tree::Str(merged_wp.patched_weight_id.as_str().to_owned()),
         ),
         (
+            "patch_id".into(),
+            Tree::Str(merged_wp.patch_id.as_str().to_owned()),
+        ),
+        (
             "patch_count".into(),
             Tree::Num(patch_objs.len().to_string()),
         ),

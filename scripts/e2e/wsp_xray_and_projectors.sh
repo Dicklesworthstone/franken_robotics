@@ -31,3 +31,5 @@ stack="$(awk '/anchor_stack patches=2 bank=/ && /max=0.15625 tighter=FROB-REF-50
 e2e_assert_eq "measured_stack" "${stack}" "1"
 evaluation="$(awk '/anchor_eval checkpoint=w:/ && /original=0.0078125 accepted=0.0068359375 bank=/ { n++ } END { print n+0 }' "${E2E_LAST_STDOUT}")"
 e2e_assert_eq "measured_checkpoint_pair" "${evaluation}" "1"
+clamp="$(awk '/anchor_clamp patch=wp:/ && /accepted=0.0068359375 limit=0.00732421875 refused=FROB-REF-505 substitution=FROB-REF-503 stored_f16=0.0001220703125/ { n++ } END { print n+0 }' "${E2E_LAST_STDOUT}")"
+e2e_assert_eq "measured_clamp" "${clamp}" "1"

@@ -6,6 +6,7 @@
   "properties": {
     "parent_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
     "composed_weight_id": {"type": "string", "pattern": "^w:[0-9a-f]{64}$"},
+    "patch_id": {"type": "string", "pattern": "^wp:[0-9a-f]{64}$", "description": "ID of the combined edit for weights.eval and weights.promote. With an anchor bank this binds the ordered member IDs and exact protected samples."},
     "patch_count": {"type": "integer", "minimum": 1},
     "patch_ids": {"type": "array", "items": {"type": "string", "pattern": "^wp:[0-9a-f]{64}$"}},
     "max_trigger_cosine": {"type": "number", "minimum": 0},

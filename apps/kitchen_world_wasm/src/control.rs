@@ -236,8 +236,6 @@ fn hull2_into(pts: &mut Vec<[f64; 2]>, hull: &mut Vec<[f64; 2]>) {
 /// rest [m]. 4 cm fore and aft still let Optimus fall with its arm straight out; 5 to 8 cm did not.
 const DOCK_INSET: [f64; 2] = [0.06, 0.03];
 
-/// `p` clamped into the polygon shrunk by `margin` toward its centroid; and how far outside the unshrunk polygon it
-/// was (0 inside).
 /// The held body's place this period: from where it is held now toward `target` at 0.15 m/s (0.1 m/s in height; a NaN
 /// height is not held). Snapped there at once, a body 13 cm off its rest place after the arm-dog's last crawl step was
 /// pulled at some 48 m/s², and all four feet slid 5 cm.
@@ -257,6 +255,8 @@ fn slew_hold(held: &mut Option<[f64; 3]>, target: [f64; 3], base: [f64; 3], dt: 
     *p
 }
 
+/// `p` clamped into the polygon shrunk by `margin` toward its centroid; and how far outside the unshrunk polygon it
+/// was (0 inside).
 fn clamp_to_polygon(p: [f64; 2], poly: &[[f64; 2]], margin: f64) -> ([f64; 2], f64) {
     // A support with no area (a sole touching along a line, or at a point): the nearest point of that segment, shrunk
     // by the margin at both ends. (Pinning it to the segment's first vertex held a line-footed robot's VRP at its heel.)
@@ -2494,14 +2494,15 @@ impl Controller {
                     // The foot lifts only once the DCM has crossed at least 1 cm inside the stance foot (toward the
                     // swing side): from the outer side it would diverge outward, past what the sole's VRP can catch.
                     // The weight shift holds up to 0.15 s longer for that. A catch step after a push never waits.
-                    // Unless the DCM is already past what the stance sole's VRP can hold (1 cm inside its edge) on the
-                    // side away from the swinging foot: no wait brings it back, and the swinging foot, kept to its own
-                    // side, cannot catch it. The step becomes a catch step before the foot moves: its foothold from the
-                    // DCM, across the stance foot if it must, and the other foot's catch after it. Lifting regardless
-                    // once the hold ran out, Optimus (its produce tray held out, docking 8 cm to its left, the world's
-                    // centre of pressure 2-5 cm inside the edge the VRP was sent to) lifted its left foot with the DCM
-                    // already past where the right sole could hold it, caught itself with the right foot only after
-                    // the left had landed, 33 cm out, and fell (world shifts, seeds 118 and 124).
+                    // Unless the DCM is already outside the stance sole itself (the VRP's 1 cm margin moves only
+                    // the VRP), on the sole's half away from the swinging foot: no wait brings it back, and the
+                    // swinging foot, kept to its own side, cannot catch it. The step becomes a catch step before the
+                    // foot moves: its foothold from the DCM, across the stance foot if it must, and the other foot's
+                    // catch after it. Lifting regardless once the hold ran out, Optimus (its produce tray held out,
+                    // docking 8 cm to its left, the world's centre of pressure 2-5 cm inside the edge the VRP was sent
+                    // to) lifted its left foot with the DCM 6 mm beyond the right sole, caught itself with the right
+                    // foot only after the left had landed, 33 cm out, and fell (two world shifts of an earlier
+                    // fall-rate ensemble, seeds 118 and 124).
                     if st.prep > 0.0 && st.t >= 0.0 && st.t < dt && !st.catch_step {
                         let fs = &self.feet[s];
                         let pts: Vec<[f64; 2]> =

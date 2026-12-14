@@ -590,16 +590,15 @@ impl<'a> Parser<'a> {
             }
 
             if !is_dup {
-                if !self.opts.skip_key_order {
-                    if let Some(prev) = &prev_key {
-                        if key.as_bytes() < prev.as_bytes() {
-                            self.record_canon_err(
-                                RULE_JSON_KEY_ORDER,
-                                key_pos,
-                                format!("object key {key:?} precedes previous key {prev:?}"),
-                            );
-                        }
-                    }
+                if !self.opts.skip_key_order
+                    && let Some(prev) = &prev_key
+                    && key.as_bytes() < prev.as_bytes()
+                {
+                    self.record_canon_err(
+                        RULE_JSON_KEY_ORDER,
+                        key_pos,
+                        format!("object key {key:?} precedes previous key {prev:?}"),
+                    );
                 }
                 seen.insert(key.clone());
                 prev_key = Some(key.clone());

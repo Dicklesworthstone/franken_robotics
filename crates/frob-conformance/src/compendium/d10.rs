@@ -246,6 +246,7 @@ pub fn two_spring_compliance_sensitivity(
 }
 
 /// Exact rational central-difference sensitivity `(c(ρ + h) − c(ρ − h)) / (2h)` for element `idx`.
+#[allow(clippy::too_many_arguments)]
 pub fn two_spring_central_difference_sensitivity(
     load: &QtyQ,
     k1: &QtyQ,

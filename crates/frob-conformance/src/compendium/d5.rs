@@ -54,8 +54,8 @@ impl MatQ {
     #[must_use]
     pub fn eye(n: usize) -> Self {
         let mut m = Self::zero(n, n);
-        for i in 0..n {
-            m.data[i][i] = Rat::one();
+        for (i, row) in m.data.iter_mut().enumerate().take(n) {
+            row[i] = Rat::one();
         }
         m
     }
@@ -152,8 +152,8 @@ impl MatQ {
     pub fn trace(&self) -> Rat {
         assert_eq!(self.rows, self.cols, "trace requires square MatQ");
         let mut acc = Rat::zero();
-        for i in 0..self.rows {
-            acc = &acc + &self.data[i][i];
+        for (i, row) in self.data.iter().enumerate().take(self.rows) {
+            acc = &acc + &row[i];
         }
         acc
     }
@@ -669,7 +669,7 @@ impl FiniteGroup {
         if !self.is_normal_subgroup(h, k) {
             return false;
         }
-        assert!(!k.is_empty() && h.len() % k.len() == 0);
+        assert!(!k.is_empty() && h.len().is_multiple_of(k.len()));
         let q = h.len() / k.len();
         if q <= 1 {
             return true;
@@ -1357,9 +1357,9 @@ pub fn maxplus_eigenvector(a: &MaxPlusMat) -> Option<(Rat, Vec<Rat>)> {
     let crit = (0..n).find(|&c| b_plus[c][c].as_ref().is_some_and(Rat::is_zero))?;
     // Column crit of B* = I ⊕ B^+, shifted so x[0] = 0 when finite.
     let mut raw = Vec::with_capacity(n);
-    for i in 0..n {
+    for (i, row) in b_plus.iter().enumerate().take(n) {
         let diag = if i == crit { Some(Rat::zero()) } else { None };
-        let entry = maxplus_add(&diag, &b_plus[i][crit])?;
+        let entry = maxplus_add(&diag, &row[crit])?;
         raw.push(entry);
     }
     let anchor = raw[0].clone();

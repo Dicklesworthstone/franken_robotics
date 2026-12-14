@@ -757,27 +757,27 @@ pub fn validate_bundle_value(
         ));
     }
 
-    if let Some(rev) = &review {
-        if rev.equations_reviewed {
-            let eq_val = raw_primitive_eqs.ok_or_else(|| {
-                RuleRejection::new(
-                    RuleId::SideEquationsMissing,
-                    "proof.primitive_equations",
-                    "equations_reviewed is true but proof.primitive_equations is absent",
-                )
-            })?;
-            let eq_canon = serialize_canonical(eq_val);
-            let expected_eq_hash = blake3::hash_hex(eq_canon.as_bytes());
-            let declared_eq_hash = rev.equations_digest.as_deref().unwrap_or("");
-            if declared_eq_hash != expected_eq_hash {
-                return Err(RuleRejection::new(
-                    RuleId::HashEquationsDigest,
-                    "review.equations_digest",
-                    format!(
-                        "review.equations_digest {declared_eq_hash:?} does not match BLAKE3(primitive_equations) {expected_eq_hash:?}"
-                    ),
-                ));
-            }
+    if let Some(rev) = &review
+        && rev.equations_reviewed
+    {
+        let eq_val = raw_primitive_eqs.ok_or_else(|| {
+            RuleRejection::new(
+                RuleId::SideEquationsMissing,
+                "proof.primitive_equations",
+                "equations_reviewed is true but proof.primitive_equations is absent",
+            )
+        })?;
+        let eq_canon = serialize_canonical(eq_val);
+        let expected_eq_hash = blake3::hash_hex(eq_canon.as_bytes());
+        let declared_eq_hash = rev.equations_digest.as_deref().unwrap_or("");
+        if declared_eq_hash != expected_eq_hash {
+            return Err(RuleRejection::new(
+                RuleId::HashEquationsDigest,
+                "review.equations_digest",
+                format!(
+                    "review.equations_digest {declared_eq_hash:?} does not match BLAKE3(primitive_equations) {expected_eq_hash:?}"
+                ),
+            ));
         }
     }
 
@@ -912,7 +912,7 @@ pub fn validate_bundle_value(
             }
         }
     }
-    let q_bytes = offered_query_bytes.unwrap_or_else(|| query.bytes.as_bytes());
+    let q_bytes = offered_query_bytes.unwrap_or(query.bytes.as_bytes());
     validate_query_match(
         q_bytes,
         &claim_basic,
@@ -1041,27 +1041,27 @@ pub fn validate_bundle_value(
     }
 
     for (idx, a) in assumptions.iter().enumerate() {
-        if let Some(input_class) = a.class {
-            if claim.class > input_class {
-                return Err(RuleRejection::new(
-                    RuleId::ClassAboveInput,
-                    format!("assumptions[{idx}].class"),
-                    format!(
-                        "claim class {} exceeds assumption {:?} class {}",
-                        claim.class, a.id, input_class
-                    ),
-                ));
-            }
-        }
-    }
-    if let Some(mc) = plant.model_class {
-        if claim.class > mc {
+        if let Some(input_class) = a.class
+            && claim.class > input_class
+        {
             return Err(RuleRejection::new(
                 RuleId::ClassAboveInput,
-                "plant.model_class",
-                format!("claim class {} exceeds plant model class {}", claim.class, mc),
+                format!("assumptions[{idx}].class"),
+                format!(
+                    "claim class {} exceeds assumption {:?} class {}",
+                    claim.class, a.id, input_class
+                ),
             ));
         }
+    }
+    if let Some(mc) = plant.model_class
+        && claim.class > mc
+    {
+        return Err(RuleRejection::new(
+            RuleId::ClassAboveInput,
+            "plant.model_class",
+            format!("claim class {} exceeds plant model class {}", claim.class, mc),
+        ));
     }
     for (inp_id, ic) in &plant.input_classes {
         if claim.class > *ic {
@@ -1952,9 +1952,9 @@ fn parse_closed_ends(
     Ok(Some(out))
 }
 
-fn parse_proof_structure<'a>(
-    val: &'a JsonValue,
-) -> Result<(BundleProof, Option<&'a JsonValue>), RuleRejection> {
+fn parse_proof_structure(
+    val: &JsonValue,
+) -> Result<(BundleProof, Option<&JsonValue>), RuleRejection> {
     let entries = val.as_obj().ok_or_else(|| {
         RuleRejection::new(RuleId::SchemaFieldType, "proof", "'proof' must be an object")
     })?;
@@ -2513,18 +2513,19 @@ fn validate_typed_fields(payload: &JsonValue, defs: &Definitions) -> Result<(), 
     };
 
     // Check `forces_newton` port-count match against `definitions.ports_ordered`.
-    if let Some(forces) = payload.get("forces_newton").and_then(JsonValue::as_arr) {
-        if !defs.ports_ordered.is_empty() && forces.len() != defs.ports_ordered.len() {
-            return Err(RuleRejection::new(
-                RuleId::FieldType,
-                "proof.payload.forces_newton",
-                format!(
-                    "forces_newton length {} does not match definitions.ports_ordered length {}",
-                    forces.len(),
-                    defs.ports_ordered.len()
-                ),
-            ));
-        }
+    if let Some(forces) = payload.get("forces_newton").and_then(JsonValue::as_arr)
+        && !defs.ports_ordered.is_empty()
+        && forces.len() != defs.ports_ordered.len()
+    {
+        return Err(RuleRejection::new(
+            RuleId::FieldType,
+            "proof.payload.forces_newton",
+            format!(
+                "forces_newton length {} does not match definitions.ports_ordered length {}",
+                forces.len(),
+                defs.ports_ordered.len()
+            ),
+        ));
     }
 
     // Parse optional `first_moment` (2D planar load first moment (P_x, P_y) in N*m).
@@ -2551,18 +2552,18 @@ fn validate_typed_fields(payload: &JsonValue, defs: &Definitions) -> Result<(), 
             &["N*m", "N·m"],
             defs,
         )?;
-        if let Some([px, py]) = &first_moment_2d {
-            if defs.frame.contains("+z up") {
-                let expected_tx = py.clone();
-                let expected_ty = px.negate();
-                let expected_tz = Rational::zero();
-                if tq[0] != expected_tx || tq[1] != expected_ty || tq[2] != expected_tz {
-                    return Err(RuleRejection::new(
-                        RuleId::FieldType,
-                        "proof.payload.torque",
-                        "torque vector disagrees with first_moment under +z up sign convention: expected (P_y, -P_x, 0)",
-                    ));
-                }
+        if let Some([px, py]) = &first_moment_2d
+            && defs.frame.contains("+z up")
+        {
+            let expected_tx = py.clone();
+            let expected_ty = px.negate();
+            let expected_tz = Rational::zero();
+            if tq[0] != expected_tx || tq[1] != expected_ty || tq[2] != expected_tz {
+                return Err(RuleRejection::new(
+                    RuleId::FieldType,
+                    "proof.payload.torque",
+                    "torque vector disagrees with first_moment under +z up sign convention: expected (P_y, -P_x, 0)",
+                ));
             }
         }
     }
@@ -2613,14 +2614,14 @@ fn validate_typed_field_metadata(
         ));
     }
     let qty = val.get("quantity").and_then(JsonValue::as_str).unwrap();
-    if let Some(exp_q) = expected_quantity {
-        if qty != exp_q {
-            return Err(RuleRejection::new(
-                RuleId::FieldType,
-                path,
-                format!("expected quantity {exp_q:?} at {path:?}, found {qty:?}"),
-            ));
-        }
+    if let Some(exp_q) = expected_quantity
+        && qty != exp_q
+    {
+        return Err(RuleRejection::new(
+            RuleId::FieldType,
+            path,
+            format!("expected quantity {exp_q:?} at {path:?}, found {qty:?}"),
+        ));
     }
     let frame = val.get("frame").and_then(JsonValue::as_str).unwrap();
     if frame != defs.frame {
@@ -2641,14 +2642,14 @@ fn validate_typed_field_metadata(
             format!("non-SI unit {unit:?} is incompatible with definitions.units=\"SI\""),
         ));
     }
-    if let Some(allowed) = allowed_units {
-        if !allowed.contains(&unit) {
-            return Err(RuleRejection::new(
-                RuleId::FieldType,
-                path,
-                format!("unit {unit:?} is not permitted for {path:?} (expected one of {allowed:?})"),
-            ));
-        }
+    if let Some(allowed) = allowed_units
+        && !allowed.contains(&unit)
+    {
+        return Err(RuleRejection::new(
+            RuleId::FieldType,
+            path,
+            format!("unit {unit:?} is not permitted for {path:?} (expected one of {allowed:?})"),
+        ));
     }
     Ok(())
 }

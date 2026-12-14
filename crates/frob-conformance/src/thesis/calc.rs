@@ -186,10 +186,10 @@ pub fn format_decimal_rounded(value: &Q, decimals: u32) -> String {
         Ok(v) => v,
         Err(_) => return value.to_slash_string(),
     };
-    if twice_rem >= *den {
-        if let Ok(inc) = q.add(&BigInt::one()) {
-            q = inc;
-        }
+    if twice_rem >= *den
+        && let Ok(inc) = q.add(&BigInt::one())
+    {
+        q = inc;
     }
     let sign = if neg && !q.is_zero() { "-" } else { "" };
     if decimals == 0 {

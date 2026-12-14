@@ -897,9 +897,7 @@ fn parse_cargo_lock_packages(text: &str) -> Vec<(String, String, String)> {
 fn probe_json_lock_entry(text: &str, target: &str) -> Option<String> {
     let admitted = json::admit(text.as_bytes(), &Limits::default()).ok()?;
     let root = admitted.value();
-    if root.as_object().is_none() {
-        return None;
-    }
+    root.as_object()?;
     for array_key in ["libraries", "external_libs", "siblings", "packages", "libs"] {
         if let Some(arr) = root.get(array_key).and_then(|v| v.as_array()) {
             let mut matches = Vec::new();

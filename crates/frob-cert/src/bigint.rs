@@ -801,8 +801,8 @@ fn add_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
 fn sub_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
     let mut out = Vec::with_capacity(a.len());
     let mut borrow = 0_i64;
-    for i in 0..a.len() {
-        let av = i64::from(a[i]);
+    for (i, &limb) in a.iter().enumerate() {
+        let av = i64::from(limb);
         let bv = i64::from(*b.get(i).unwrap_or(&0));
         let mut diff = av - bv - borrow;
         if diff < 0 {

@@ -183,12 +183,11 @@ impl Output {
     }
 
     fn root_output_bytes(&self, out_slice: &mut [u8]) {
-        let mut output_block_counter = 0_u64;
-        for out_block in out_slice.chunks_mut(2 * OUT_LEN) {
+        for (output_block_counter, out_block) in out_slice.chunks_mut(2 * OUT_LEN).enumerate() {
             let words = compress(
                 &self.input_chaining_value,
                 &self.block_words,
-                output_block_counter,
+                output_block_counter as u64,
                 self.block_len,
                 self.flags | ROOT,
             );
@@ -202,7 +201,6 @@ impl Output {
                 out_block[offset..offset + take].copy_from_slice(&word_bytes[..take]);
                 offset += take;
             }
-            output_block_counter += 1;
         }
     }
 }

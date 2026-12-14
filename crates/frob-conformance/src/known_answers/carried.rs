@@ -221,7 +221,7 @@ impl CarriedV02 {
                 continue;
             }
             let mut item_has_live = false;
-            if let Some(_) = suite_rows {
+            if suite_rows.is_some() {
                 for ka in &item.rows {
                     if known_keys.contains(ka.as_str()) {
                         item_has_live = true;

@@ -9,11 +9,14 @@
 //! scalar-last `[x, y, z, w]`, typed `Parity` claim records, and the fallback
 //! `"not run: oracle absent"` reporting path when `oracle-fsci` is disabled.
 
+#[cfg(test)]
 use std::collections::BTreeSet;
+#[cfg(test)]
 use std::path::Path;
 
 use frob_core::evidence::ClaimKind;
 use frob_core::id::{Blake3, hash_blob};
+#[cfg(test)]
 use frob_core::registry::toml::{self, Value};
 
 /// Status string recorded when cross-checks are built without `oracle-fsci`.
@@ -133,6 +136,7 @@ pub struct OracleComparisonRecord {
 
 impl OracleComparisonRecord {
     /// Constructs a parity record, refusing any [`ClaimKind`] other than `Parity`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         oracle_id: &'static str,
         routine: &'static str,
@@ -229,6 +233,7 @@ pub fn run_fsci_cross_checks_for_availability(oracle_enabled: bool) -> FsciOracl
 /// Parses `[dependencies]`, `[dev-dependencies]`, or `[build-dependencies]` from a
 /// workspace `Cargo.toml` without choking on `[package]` dotted keys like
 /// `version.workspace = true`.
+#[cfg(test)]
 fn manifest_section_deps(
     manifest_text: &str,
     target_section: &str,
@@ -279,6 +284,7 @@ fn manifest_section_deps(
     Ok(out)
 }
 
+#[cfg(test)]
 fn verify_workspace_fsci_confinement(workspace_root: &Path) -> Result<(), String> {
     let conformance_manifest = workspace_root.join("crates/frob-conformance/Cargo.toml");
     let conf_text = std::fs::read_to_string(&conformance_manifest)
@@ -363,6 +369,7 @@ fn verify_workspace_fsci_confinement(workspace_root: &Path) -> Result<(), String
     Ok(())
 }
 
+#[cfg(test)]
 fn lockfile_package_versions(lock_path: &Path, pkg_name: &str) -> Result<BTreeSet<String>, String> {
     let text = std::fs::read_to_string(lock_path)
         .map_err(|e| format!("read {}: {e}", lock_path.display()))?;

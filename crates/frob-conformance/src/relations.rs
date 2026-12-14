@@ -255,12 +255,14 @@ fn regressions<R: Relation>(path: &Path, site: Site, r: &R) -> Result<Vec<R::Sce
             .get("scenario_hex")
             .and_then(Value::as_str)
             .ok_or("missing scenario_hex")?;
-        if !hex.is_ascii() || hex.len() % 2 != 0 {
+        if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
             return Err("bad scenario encoding".into());
         }
         let raw = hex
             .as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| {
                 let digits = std::str::from_utf8(pair).map_err(|e| e.to_string())?;
                 u8::from_str_radix(digits, 16).map_err(|e| e.to_string())

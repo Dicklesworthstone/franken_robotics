@@ -10,6 +10,9 @@
 
 const MAX_STEPS: usize = 250_000;
 
+type CaptureSlots = Vec<Option<(usize, usize)>>;
+type MatchEnd = (usize, CaptureSlots);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegexError(pub String);
 
@@ -275,9 +278,9 @@ impl Regex {
         None
     }
 
-    fn eval_slice<'e>(
+    fn eval_slice(
         &self,
-        slice: &[&'e Expr],
+        slice: &[&Expr],
         chars: &[(usize, char)],
         pos: usize,
         caps: &mut Vec<Option<(usize, usize)>>,
@@ -296,7 +299,7 @@ impl Regex {
         pos: usize,
         caps: &[Option<(usize, usize)>],
         steps: &mut usize,
-        out: &mut Vec<(usize, Vec<Option<(usize, usize)>>)>,
+        out: &mut Vec<MatchEnd>,
     ) {
         *steps += 1;
         if *steps > MAX_STEPS || out.len() > 256 {
@@ -344,8 +347,7 @@ impl Regex {
                 lazy,
             } => {
                 // Collect all reachable repeat counts in preference order.
-                let mut levels: Vec<Vec<(usize, Vec<Option<(usize, usize)>>)>> =
-                    vec![vec![(pos, caps.to_vec())]];
+                let mut levels: Vec<Vec<MatchEnd>> = vec![vec![(pos, caps.to_vec())]];
                 let limit = max.unwrap_or(chars.len().saturating_sub(pos).min(256));
                 for c_idx in 0..limit {
                     let mut next = Vec::new();

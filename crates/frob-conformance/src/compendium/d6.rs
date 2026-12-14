@@ -194,8 +194,8 @@ pub fn mission_feasible_late_packet(u_max: &Rat) -> QuantifierCheck {
     let g2 = ri(2);
     // Single-world feasibility: for g = 1, p = 1/2 gives (1/2, 0, -1/2) needing U >= 1/2;
     // for g = 2, p = 1/4 gives (1/4, 0, -1/4) needing U >= 1/4.
-    let w1_ok = docking_first_command_interval(&[g1.clone()], u_max, false).is_some();
-    let w2_ok = docking_first_command_interval(&[g2.clone()], u_max, false).is_some();
+    let w1_ok = docking_first_command_interval(std::slice::from_ref(&g1), u_max, false).is_some();
+    let w2_ok = docking_first_command_interval(std::slice::from_ref(&g2), u_max, false).is_some();
 
     // Joint open-loop feasibility: x3(g) = g * (2*u1 + u2) must equal 1 for BOTH g = 1 and g = 2,
     // which requires 1 * S = 1 AND 2 * S = 1 simultaneously — impossible for any (u1, u2, u3).
@@ -993,8 +993,8 @@ pub fn solve_linear_exact(a: &[Vec<Rat>], b: &[Rat]) -> Option<Vec<Rat>> {
         let pivot = (col..n).find(|&row| !aug[row][col].is_zero())?;
         aug.swap(col, pivot);
         let pv = aug[col][col].clone();
-        for j in col..=n {
-            aug[col][j] = &aug[col][j] / &pv;
+        for cell in &mut aug[col][col..=n] {
+            *cell = &*cell / &pv;
         }
         for row in 0..n {
             if row == col || aug[row][col].is_zero() {
@@ -1037,7 +1037,7 @@ pub fn enumerate_basic_feasible_solutions(m: &[Vec<Rat>], r_vec: &[Rat]) -> Vec<
             && x_b.iter().all(|v| !v.is_neg())
         {
             let mut full = vec![Rat::zero(); n_cols];
-            for (&c, val) in basis.iter().zip(x_b.into_iter()) {
+            for (&c, val) in basis.iter().zip(x_b) {
                 full[c] = val;
             }
             if !vertices.contains(&full) {

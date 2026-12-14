@@ -330,6 +330,8 @@ pub struct Foot {
     pub link: usize,
     pub points: Vec<[f64; 3]>,
     pub center: [f64; 3],
+    /// Spherical foot collider `(centre in link frame, radius)` when the foot rolls on a sphere.
+    sphere: Option<([f64; 3], f64)>,
     /// Half the sole's width across the heading and half its length along it [m] (0 for a point or line foot).
     pub half_width: f64,
     pub half_length: f64,
@@ -746,6 +748,13 @@ pub struct Stance {
     pub floor: FootFloor,
 }
 
+#[derive(Clone)]
+struct SlipRef {
+    pos: [f64; 2],
+    rot: M3,
+    slip: [f64; 2],
+}
+
 /// A whole-body controller for one robot of the world.
 pub struct Controller {
     pub id: String,
@@ -840,7 +849,7 @@ pub struct Controller {
     pool: ArenaPool,
     gate: CancelGate,
     pub telemetry: Telemetry,
-    slip_ref: Vec<Option<[f64; 2]>>,
+    slip_ref: Vec<Option<SlipRef>>,
     last_tau_max: f64,
     scratch: Scratch,
     /// Noise and delay at its state reads ([`Self::set_sensing`]); `None` reads the world exactly.
@@ -1337,6 +1346,7 @@ impl Controller {
         let kin = forward_kinematics_into(&model, base_state(), &q, &v, &mut ws).map_err(err("FK"))?;
         let poses: Vec<Se3> = kin.world_from_link.to_vec();
         let samples = world.owner_geom_samples(id)?;
+        let spheres = world.owner_link_spheres(id)?;
         let find = |pred: &dyn Fn(&str) -> bool| -> Vec<usize> { (0..names.len()).filter(|&i| pred(&names[i])).collect() };
         let shanks = find(&|n: &str| n.contains("shank"));
         let kind = if shanks.len() == 4 { Kind::Quadruped } else { Kind::Biped };
@@ -1374,8 +1384,22 @@ impl Controller {
             let low: Vec<[f64; 3]> = pts.iter().zip(&wz).filter(|(_, z)| **z < zmin + 0.004).map(|(p, _)| *p).collect();
             let rot = rot_of(&poses[fl]);
             let (mut half_width, mut half_length) = (0.0, 0.0);
+            let mut sphere = None;
             let points = if kind == Kind::Quadruped {
-                vec![low[0]]
+                let best_sphere = spheres
+                    .iter()
+                    .filter(|&&(l, _, _)| l == fl)
+                    .map(|&(_, sc, r)| (world_point(fl, sc)[2] - r, sc, r))
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((sz, sc, r)) = best_sphere
+                    && sz <= zmin + 1e-6
+                {
+                    ground = ground.min(sz);
+                    sphere = Some((sc, r));
+                    vec![add(sc, mv(&tr(&rot), [0.0, 0.0, -r]))]
+                } else {
+                    vec![low[0]]
+                }
             } else {
                 // The sole's rectangle along the robot's heading, at the lowest height, back in the link frame.
                 let hw: Vec<[f64; 3]> = low.iter().map(|p| mv(&tr(&heading), world_point(fl, *p))).collect();
@@ -1394,7 +1418,7 @@ impl Controller {
                 points.iter().map(|p| p[2]).sum::<f64>() / n,
             ];
             let rot0 = rot_of(&poses[fl]);
-            feet.push(Foot { link: fl, points, center, half_width, half_length, rot0, yaw0: base_yaw });
+            feet.push(Foot { link: fl, points, center, sphere, half_width, half_length, rot0, yaw0: base_yaw });
         }
         let hands: Vec<usize> = match kind {
             Kind::Biped => {
@@ -1436,9 +1460,17 @@ impl Controller {
         // its shoulder.
         // The arm-dog's imported pose has straight legs too; it stands and walks 15 % lower, knees well bent. A quadruped
         // handed over with its knees already bent (Spot, at its home pose) stands and walks as it is.
+        let foot_world = |f: &Foot| -> [f64; 3] {
+            if let Some((sc, r)) = f.sphere {
+                let c = world_point(f.link, sc);
+                [c[0], c[1], c[2] - r]
+            } else {
+                world_point(f.link, f.center)
+            }
+        };
         let knees_bent = kind == Kind::Quadruped
             && feet.iter().all(|f| {
-                let (knee, foot) = (pos_of(&poses[f.link]), world_point(f.link, f.center));
+                let (knee, foot) = (pos_of(&poses[f.link]), foot_world(f));
                 model.links()[f.link].parent().is_some_and(|thigh| {
                     let (a, b) = (sub(knee, pos_of(&poses[thigh])), sub(foot, knee));
                     let len = |x: [f64; 3]| (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
@@ -1463,7 +1495,7 @@ impl Controller {
             [d[0], d[1]]
         };
         let base_tilt0 = mm(&rz(-base_yaw), &base_rot);
-        let centers: Vec<[f64; 3]> = feet.iter().map(|f| world_point(f.link, f.center)).collect();
+        let centers: Vec<[f64; 3]> = feet.iter().map(foot_world).collect();
         let gait = match kind {
             Kind::Biped => {
                 let lateral = |c: [f64; 3]| mv(&tr(&heading), c)[1];
@@ -1534,7 +1566,12 @@ impl Controller {
             let bend = if kind == Kind::Biped { 0.6 } else { 1.1 };
             let back = |qq: &[f64], ws: &mut ArticulatedWorkspace, foot: usize, f: &Foot| -> R<f64> {
                 let k = forward_kinematics_into(&model, base_state(), qq, &v, ws).map_err(err("FK"))?;
-                let p = add(pos_of(&k.world_from_link[foot]), mv(&rot_of(&k.world_from_link[foot]), f.center));
+                let p = if let Some((sc, r)) = f.sphere {
+                    let c = add(pos_of(&k.world_from_link[foot]), mv(&rot_of(&k.world_from_link[foot]), sc));
+                    [c[0], c[1], c[2] - r]
+                } else {
+                    add(pos_of(&k.world_from_link[foot]), mv(&rot_of(&k.world_from_link[foot]), f.center))
+                };
                 Ok(mv(&tr(&heading), sub(p, pos_of(&k.world_from_link[0])))[0])
             };
             for (li, l) in model.links().iter().enumerate() {
@@ -2188,8 +2225,16 @@ impl Controller {
         self.zc += (zc_target - self.zc).clamp(-0.2 * dt, 0.2 * dt);
         self.omega = (9.80665 / self.zc).sqrt();
         let omega = self.omega;
+        let foot_world = |f: &Foot| -> [f64; 3] {
+            if let Some((sc, r)) = f.sphere {
+                let c = world_point(f.link, sc);
+                [c[0], c[1], c[2] - r]
+            } else {
+                world_point(f.link, f.center)
+            }
+        };
         sc.feet_centers.clear();
-        sc.feet_centers.extend(self.feet.iter().map(|f| world_point(f.link, f.center)));
+        sc.feet_centers.extend(self.feet.iter().map(foot_world));
         let feet_centers = &sc.feet_centers;
         let foot_yaw = |i: usize| -> f64 {
             let f = &self.feet[i];
@@ -2970,11 +3015,30 @@ impl Controller {
                 // pitches it, an arm swinging out creeps a planted foot past 12 mm, and re-seating feet at its dock the
                 // arm-dog crawled eleven times in 17 s, its arm dipped under the pantry shelf's lip by its body.
                 let arm_on = self.posture_cmd.iter().any(Option::is_some);
+                // Rolling spherical feet shift their floor contact patch by ~(r / z_leg) * Δbase while the body leans
+                // over three legs during a crawl shift and roll back once the body centres over all four feet; undo
+                // that temporary roll when testing whether the feet are seated on their footholds.
+                let foot_roll: [[f64; 2]; 4] = {
+                    let mean_f = [0, 1].map(|k| feet_centers.iter().map(|p| p[k]).sum::<f64>() / 4.0);
+                    let ro_now = mv(&rz(base_yaw), [rest_off[0], rest_off[1], 0.0]);
+                    let z_leg = (base_pos[2] - self.ground).max(0.2);
+                    let shift = [base_pos[0] - (mean_f[0] + ro_now[0]), base_pos[1] - (mean_f[1] + ro_now[1])];
+                    core::array::from_fn(|j| match self.feet[j].sphere {
+                        Some((_, r)) => {
+                            let a = (r / z_leg).min(0.25);
+                            let c = a / (1.0 - a);
+                            [c * shift[0], c * shift[1]]
+                        }
+                        None => [0.0, 0.0],
+                    })
+                };
+                let foot_neutral: [[f64; 2]; 4] = core::array::from_fn(|j| {
+                    [feet_centers[j][0] - foot_roll[j][0], feet_centers[j][1] - foot_roll[j][1]]
+                });
                 let station_off = |[x, y, yaw]: [f64; 3]| -> bool {
-                    let n = feet_centers.len().max(1) as f64;
                     let o = mv(&rz(base_yaw), [rest_off[0], rest_off[1], 0.0]);
-                    let st = [feet_centers.iter().map(|p| p[0]).sum::<f64>() / n + o[0],
-                        feet_centers.iter().map(|p| p[1]).sum::<f64>() / n + o[1]];
+                    let st = [foot_neutral.iter().map(|p| p[0]).sum::<f64>() / 4.0 + o[0],
+                        foot_neutral.iter().map(|p| p[1]).sum::<f64>() / 4.0 + o[1]];
                     (st[0] - x).hypot(st[1] - y) > 0.010 || wrap(yaw - base_yaw).abs() > 0.05
                 };
                 self.telemetry.dock_why = [rest_off[0], rest_off[1], f64::from(u8::from(arm_on)),
@@ -2982,8 +3046,14 @@ impl Controller {
                 let resettle = g.crawl.is_none() && footholds.is_some_and(|f| if arm_on {
                     station_off(self.stance_target.expect("footholds come from a stance target"))
                 } else {
-                    (0..4).any(|j| {
-                        let (dx, dy) = (feet_centers[j][0] - f[j][0], feet_centers[j][1] - f[j][1]);
+                    let [x, y, yaw] = self.stance_target.expect("footholds come from a stance target");
+                    let o = mv(&rz(base_yaw), [rest_off[0], rest_off[1], 0.0]);
+                    let st = [foot_neutral.iter().map(|p| p[0]).sum::<f64>() / 4.0 + o[0],
+                        foot_neutral.iter().map(|p| p[1]).sum::<f64>() / 4.0 + o[1]];
+                    let seated = (st[0] - x).hypot(st[1] - y) < 0.008 && wrap(yaw - base_yaw).abs() < 0.04
+                        && (0..4).all(|j| (foot_neutral[j][0] - f[j][0]).hypot(foot_neutral[j][1] - f[j][1]) < 0.025);
+                    !seated && (0..4).any(|j| {
+                        let (dx, dy) = (foot_neutral[j][0] - f[j][0], foot_neutral[j][1] - f[j][1]);
                         dx * dx + dy * dy > 0.012 * 0.012
                     })
                 });
@@ -3014,9 +3084,7 @@ impl Controller {
                     // arm-dog fell sideways carrying the stock base.
                     let x = {
                         let c = diagonals_cross(feet_centers);
-                        let n = diagonals_cross(&g.nominal.map(|o| [o[0], o[1], 0.0]));
-                        let o = mv(&rz(base_yaw), [n[0], n[1], 0.0]);
-                        [c[0] - o[0], c[1] - o[1]]
+                        [c[0], c[1]]
                     };
                     let off = (com[0] - x[0]).hypot(com[1] - x[1]);
                     let speed = com_vel[0].hypot(com_vel[1]);
@@ -3056,13 +3124,14 @@ impl Controller {
                     st.t += dt;
                     let swing: [usize; 2] = if st.pair == 0 { [0, 3] } else { [1, 2] };
                     let tsw = g.t_sw;
+                    let mean = [0, 1].map(|k| g.nominal.iter().map(|n| n[k]).sum::<f64>() / 4.0);
                     for &j in &swing {
                         stance[j] = false;
                         if st.t < 0.7 * tsw || st.t <= dt * 1.5 {
                             let rem = (tsw - st.t).max(0.0);
                             let base_td = add([com[0], com[1], 0.0], scale([com_vel[0], com_vel[1], 0.0], rem));
                             let yaw_td = base_yaw + self.cmd[2] * rem;
-                            let off = mv(&rz(yaw_td), [g.nominal[j][0], g.nominal[j][1], 0.0]);
+                            let off = mv(&rz(yaw_td), [g.nominal[j][0] - mean[0], g.nominal[j][1] - mean[1], 0.0]);
                             let kr = 0.5 * (self.zc / 9.80665).sqrt();
                             let want = [
                                 base_td[0] + off[0] + 0.5 * tsw * v_des[0] + kr * (com_vel[0] - v_des[0]),
@@ -3138,18 +3207,30 @@ impl Controller {
                     }
                 }
                 if g.step.is_none() && !moving {
-                    // Standing still: hold the latched position.
+                    // Standing still: hold the latched position. On a place to stand, keep the crawl's centred hold as
+                    // the body returns over its four feet (~0.25 m/s) instead of re-latching off-centre mid-return.
                     let speed = (com_vel[0] * com_vel[0] + com_vel[1] * com_vel[1]).sqrt();
-                    if speed > 0.2 {
+                    if self.stance_target.is_none() && speed > 0.2 {
                         g.hold = [com[0], com[1]];
                     }
                 }
                 let hold_gain = if g.step.is_none() { 25.0 } else { 0.0 };
-                let mut acc = [
-                    4.0 * (v_des[0] - com_vel[0]) + hold_gain * (g.hold[0] - com[0]),
-                    4.0 * (v_des[1] - com_vel[1]) + hold_gain * (g.hold[1] - com[1]),
-                    120.0 * (self.ground + self.zc - com[2]) - 22.0 * com_vel[2],
-                ];
+                let mut acc = if g.step.is_none() && !moving && self.stance_target.is_some() {
+                    let (ex, ey) = (g.hold[0] - com[0], g.hold[1] - com[1]);
+                    let elen = ex.hypot(ey);
+                    let k = if elen > 0.14 { 0.14 / elen } else { 1.0 };
+                    [
+                        25.0 * ex * k - 10.0 * com_vel[0],
+                        25.0 * ey * k - 10.0 * com_vel[1],
+                        120.0 * (self.ground + self.zc - com[2]) - 22.0 * com_vel[2],
+                    ]
+                } else {
+                    [
+                        4.0 * (v_des[0] - com_vel[0]) + hold_gain * (g.hold[0] - com[0]),
+                        4.0 * (v_des[1] - com_vel[1]) + hold_gain * (g.hold[1] - com[1]),
+                        120.0 * (self.ground + self.zc - com[2]) - 22.0 * com_vel[2],
+                    ]
+                };
                 if g.step.is_some() {
                     g.hold = [com[0], com[1]];
                 }
@@ -3218,16 +3299,15 @@ impl Controller {
                     // foothold): each swing lands some 15 mm short of its plan, and seating every foot to 12 mm took a
                     // second pass round all four, the robot meanwhile standing 3.7 mm from its place.
                     let placed = {
-                        let n = feet_centers.len().max(1) as f64;
                         let o = mv(&rz(base_yaw), [rest_off[0], rest_off[1], 0.0]);
-                        let st = [feet_centers.iter().map(|p| p[0]).sum::<f64>() / n + o[0],
-                            feet_centers.iter().map(|p| p[1]).sum::<f64>() / n + o[1]];
+                        let st = [foot_neutral.iter().map(|p| p[0]).sum::<f64>() / 4.0 + o[0],
+                            foot_neutral.iter().map(|p| p[1]).sum::<f64>() / 4.0 + o[1]];
                         let [x, y, _] = self.stance_target.expect("footholds come from a stance target");
                         (st[0] - x).hypot(st[1] - y) < 0.006 && wrap(yaw - base_yaw).abs() < 0.03
-                            && (0..4).all(|j| (feet_centers[j][0] - f[j][0]).hypot(feet_centers[j][1] - f[j][1]) < 0.025)
+                            && (0..4).all(|j| (foot_neutral[j][0] - f[j][0]).hypot(foot_neutral[j][1] - f[j][1]) < 0.025)
                     };
                     let off = |j: usize| {
-                        let (dx, dy) = (feet_centers[j][0] - f[j][0], feet_centers[j][1] - f[j][1]);
+                        let (dx, dy) = (foot_neutral[j][0] - f[j][0], foot_neutral[j][1] - f[j][1]);
                         !placed && tries[j] < 4 && dx * dx + dy * dy > 0.012 * 0.012
                     };
                     let next_from = |k0: usize| (0..4).map(|i| (k0 + i) % 4).find(|&k| off(CREEP[k]));
@@ -3246,10 +3326,11 @@ impl Controller {
                     }
                     // The body turns to the place's heading as the feet do.
                     self.yaw_ref = wrap(self.yaw_ref + wrap(yaw - self.yaw_ref).clamp(-0.4 * dt, 0.4 * dt));
-                    let mut goal = {
-                        let c = [0, 1].map(|k| feet_centers.iter().map(|p| p[k]).sum::<f64>() / 4.0);
+                    let center = {
+                        let c = [0, 1].map(|k| foot_neutral.iter().map(|p| p[k]).sum::<f64>() / 4.0);
                         [c[0] - m[0], c[1] - m[1]]
                     };
+                    let mut goal = center;
                     let mut done = false;
                     if let Some(cr) = &mut g.crawl {
                         let j = CREEP[cr.leg];
@@ -3267,7 +3348,8 @@ impl Controller {
                         } else {
                             let tsw = CRAWL_SWING_S;
                             stance[j] = false;
-                            cr.target = f[j];
+                            // Plant shifted by `foot_roll[j]` so the sphere rolls onto `f[j]` when the body centres.
+                            cr.target = [f[j][0] + foot_roll[j][0], f[j][1] + foot_roll[j][1]];
                             let (p, pd, pdd) = crawl_swing(cr.lift, cr.target, cr.t, self.ground, g.swing_h);
                             swing_tasks.push((j, p, pd, pdd, f64::NAN, 0.0));
                             plan_out.push([cr.target[0], cr.target[1], f64::NAN]);
@@ -3287,13 +3369,17 @@ impl Controller {
                     }
                     if done {
                         g.crawl = None;
+                        goal = center;
                     }
                     if g.crawl.is_none() {
                         g.hold = goal;
                     }
+                    let (ex, ey) = (goal[0] - com[0], goal[1] - com[1]);
+                    let elen = ex.hypot(ey);
+                    let k = if elen > 0.14 { 0.14 / elen } else { 1.0 };
                     acc = [
-                        25.0 * (goal[0] - com[0]) - 10.0 * com_vel[0],
-                        25.0 * (goal[1] - com[1]) - 10.0 * com_vel[1],
+                        25.0 * ex * k - 10.0 * com_vel[0],
+                        25.0 * ey * k - 10.0 * com_vel[1],
                         acc[2],
                     ];
                 } else if landing {
@@ -3312,9 +3398,12 @@ impl Controller {
                         g.crawl = None;
                     }
                     g.hold = [com[0], com[1]];
+                    let (ex, ey) = (others[0] - com[0], others[1] - com[1]);
+                    let elen = ex.hypot(ey);
+                    let k = if elen > 0.14 { 0.14 / elen } else { 1.0 };
                     acc = [
-                        25.0 * (others[0] - com[0]) - 10.0 * com_vel[0],
-                        25.0 * (others[1] - com[1]) - 10.0 * com_vel[1],
+                        25.0 * ex * k - 10.0 * com_vel[0],
+                        25.0 * ey * k - 10.0 * com_vel[1],
                         acc[2],
                     ];
                 } else if g.crawl.take().is_some() {
@@ -3324,8 +3413,13 @@ impl Controller {
                 g.stance = stance;
                 for j in 0..4 {
                     if stance[j] {
-                        for p in &self.feet[j].points {
-                            contact_links.push((self.feet[j].link, *p));
+                        if let Some((sc, r)) = self.feet[j].sphere {
+                            let p = add(sc, mv(&tr(&frames[self.feet[j].link].0), [0.0, 0.0, -r]));
+                            contact_links.push((self.feet[j].link, p));
+                        } else {
+                            for p in &self.feet[j].points {
+                                contact_links.push((self.feet[j].link, *p));
+                            }
                         }
                     }
                 }
@@ -3363,13 +3457,14 @@ impl Controller {
         // QP dropped the arm-dog's body 1 cm while its shoulder was at its torque limit (a falling body eases the
         // shoulder); held first, the arm lags instead.
         if let Some(hold) = pelvis_hold {
+            let w_hold = if self.kind == Kind::Quadruped { 2500.0 } else { 1000.0 };
             for k in (0..3).filter(|&k| hold[k].is_finite()) {
                 let mut row = sc.rows.zeroed(nv);
                 row[k] = 1.0;
                 tasks.push(
                     row,
                     400.0 * (hold[k] - base_pos[k]) - 40.0 * v[k],
-                    1000.0,
+                    w_hold,
                     Support::Dof(k),
                     (TaskKind::PelvisHold, 0.0),
                 );
@@ -3433,9 +3528,17 @@ impl Controller {
             // point on the floor at all is only asked (softly) to come down, flat, where it is.
             let unloaded = foot_fz.get(i).copied().unwrap_or(0.0) < 0.02 * mg;
             let touching = contact_links.iter().any(|(l, _)| *l == f.link);
-            let pw = world_point(f.link, f.center);
-            let bl = bias_lin(f.link, pw);
+            let pw = foot_world(f);
             let ba = bias_ang(f.link);
+            // A rolling foot sphere's no-slip constraint is `d/dt (v(c) + ω × [0, 0, -r]) = 0`: the world offset
+            // `[0, 0, -r]` does not rotate with the shank, so its velocity-product acceleration is `a_bias(c) +
+            // α_bias × [0, 0, -r]`, without the material point's `ω × (ω × [0, 0, -r])` centripetal term.
+            let bl = if let Some((sc, r)) = f.sphere {
+                let bc = bias_lin(f.link, world_point(f.link, sc));
+                [bc[0] - r * ba[1], bc[1] + r * ba[0], bc[2]]
+            } else {
+                bias_lin(f.link, pw)
+            };
             // A sole tilted onto an edge comes down onto that edge as it is turned flat (below). Turned flat about its
             // centre with the centre held at its height, its loaded edge would have had to rise off the floor, and the
             // floor kept it tilted: Optimus, carrying the produce tray and stopping from a walk, stood 0.6 s on its left
@@ -3482,9 +3585,17 @@ impl Controller {
         // Swing feet on their trajectories.
         for &(fi, p, pd, pdd, yaw, yawd) in swing_tasks.iter() {
             let f = &self.feet[fi];
-            let pw = world_point(f.link, f.center);
-            let bl = bias_lin(f.link, pw);
-            for (k, row) in self.rows_point(&mut sc.rows, frames, f.link, pw).into_iter().enumerate() {
+            // A rolling foot sphere's bottom sits a constant `[0, 0, -r]` below its centre in the world frame, so its
+            // world velocity and acceleration equal the sphere centre's without `ω × [0, 0, -r]` shank-pitch coupling.
+            let (pw, ref_pt) = if let Some((sc, r)) = f.sphere {
+                let c = world_point(f.link, sc);
+                ([c[0], c[1], c[2] - r], c)
+            } else {
+                let pw = world_point(f.link, f.center);
+                (pw, pw)
+            };
+            let bl = bias_lin(f.link, ref_pt);
+            for (k, row) in self.rows_point(&mut sc.rows, frames, f.link, ref_pt).into_iter().enumerate() {
                 let vel = jv(&row);
                 tasks.push(
                     row,
@@ -3971,15 +4082,31 @@ impl Controller {
         self.telemetry.stance_now.resize(if readback { self.feet.len() } else { 0 }, None);
         for (i, f) in self.feet.iter().enumerate() {
             let planted = stance_out.get(i).copied().unwrap_or(false) && foot_fz[i] > 0.05 * mg;
-            let c = world_point(f.link, f.center);
-            match (planted, self.slip_ref[i]) {
-                (true, None) => self.slip_ref[i] = Some([c[0], c[1]]),
-                (true, Some(r0)) => {
-                    let s = ((c[0] - r0[0]).powi(2) + (c[1] - r0[1]).powi(2)).sqrt();
-                    self.telemetry.max_slip = self.telemetry.max_slip.max(s);
+            let c = foot_world(f);
+            let slip_now = match (planted, self.slip_ref[i].as_mut()) {
+                (true, None) => {
+                    self.slip_ref[i] = Some(SlipRef { pos: [c[0], c[1]], rot: frames[f.link].0, slip: [0.0, 0.0] });
+                    0.0
                 }
-                (false, _) => self.slip_ref[i] = None,
-            }
+                (true, Some(sr)) => {
+                    let s = if let Some((_, r)) = f.sphere {
+                        let dtheta = rotvec(&mm(&frames[f.link].0, &tr(&sr.rot)));
+                        sr.slip[0] += (c[0] - sr.pos[0]) - r * dtheta[1];
+                        sr.slip[1] += (c[1] - sr.pos[1]) + r * dtheta[0];
+                        sr.pos = [c[0], c[1]];
+                        sr.rot = frames[f.link].0;
+                        sr.slip[0].hypot(sr.slip[1])
+                    } else {
+                        ((c[0] - sr.pos[0]).powi(2) + (c[1] - sr.pos[1]).powi(2)).sqrt()
+                    };
+                    self.telemetry.max_slip = self.telemetry.max_slip.max(s);
+                    s
+                }
+                (false, _) => {
+                    self.slip_ref[i] = None;
+                    0.0
+                }
+            };
             if readback {
                 // Taken every period: what a swinging foot brushed the floor with is no stance's.
                 let floor = world.take_foot_floor(range.start + f.link);
@@ -3989,7 +4116,8 @@ impl Controller {
                         foot: i, from: time, to: time, at: [c[0], c[1]], slip_m: 0.0, floor: FootFloor::EMPTY,
                     });
                     st.to = time;
-                    st.slip_m = st.slip_m.max((c[0] - st.at[0]).hypot(c[1] - st.at[1]));
+                    let s = if f.sphere.is_some() { slip_now } else { (c[0] - st.at[0]).hypot(c[1] - st.at[1]) };
+                    st.slip_m = st.slip_m.max(s);
                     st.floor.add(&floor);
                 } else if !stance_out.get(i).copied().unwrap_or(false) {
                     // (A landing foot that bounces, unloaded for a period or two, is still in the same stance.)

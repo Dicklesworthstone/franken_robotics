@@ -1797,6 +1797,18 @@ impl World {
         Ok(out)
     }
 
+    /// Spherical colliders on an owner's links, in each link's frame: `(local link, centre, radius)`.
+    pub fn owner_link_spheres(&self, id: &str) -> R<Vec<(usize, [f64; 3], f64)>> {
+        let owner = &self.owners[self.owner_index(id)?];
+        let mut out = Vec::new();
+        for g in &owner.geoms {
+            if let Shape::Prim(ColliderShape::Sphere { radius }) = g.shape {
+                out.push((g.link, v3(g.local.translation()), radius));
+            }
+        }
+        Ok(out)
+    }
+
     /// Accumulate `scale · u · J(link, p)` (the velocity of material point `p` of `link` along `u`) into `acc`.
     pub(crate) fn point_jacobian(model: &ArticulatedModel, poses: &[Se3], link: usize, p: [f64; 3], u: [f64; 3], scale: f64,
         acc: &mut [f64], touched: &mut Vec<usize>) {

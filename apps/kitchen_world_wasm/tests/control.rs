@@ -590,6 +590,127 @@ fn spot_backs_away_while_turning() {
     back_and_turn("spot");
 }
 
+#[test]
+fn spot_trots_a_curve_it_was_asked_to_overdrive() {
+    walk_curve("spot");
+}
+
+/// Above `turning` (0.25 rad/s), the quadruped trot's shortfall integral fades so curves cannot overdrive a reversal.
+/// With exact instantaneous spherical foot contact tracking, Spot's QP-planned and world contact forces match without
+/// the 25 N lever-arm shortfall from a fixed link-local sphere pole, so Spot holds its forward speed through the turn.
+#[test]
+fn spot_holds_forward_speed_while_turning_across_the_integral_threshold() {
+    for wz in [0.35_f64, 0.50_f64] {
+        let (mut w, mut c) = settled("spot");
+        let (p0, _, _) = base(&mut w, "spot");
+        c.set_base_command(0.15, 0.0, wz);
+        let (mut v_fwd_sum, mut f_plan_sum, mut f_world_sum, mut n) = (0.0, 0.0, 0.0, 0.0);
+        let mut t = 0.0;
+        while t < 6.0 - 1e-9 {
+            step_controlled(&mut w, std::slice::from_mut(&mut c), CONTROL_DT).unwrap();
+            t += CONTROL_DT;
+            assert!(upright(&mut w, "spot", p0[2]), "spot fell turning at {wz} rad/s at t={t:.2}");
+            if t > 2.0 {
+                let (_, yaw, _) = base(&mut w, "spot");
+                let (cy, sy) = (yaw.cos(), yaw.sin());
+                let tl = &c.telemetry;
+                v_fwd_sum += tl.com_vel[0] * cy + tl.com_vel[1] * sy;
+                f_plan_sum += tl.force_plan[0] * cy + tl.force_plan[1] * sy;
+                f_world_sum += tl.force_world[0] * cy + tl.force_world[1] * sy;
+                n += 1.0;
+            }
+        }
+        let (v_fwd, f_plan, f_world) = (v_fwd_sum / n, f_plan_sum / n, f_world_sum / n);
+        println!(
+            "spot turning at {wz:.2} rad/s (cmd 0.15 m/s): v_fwd {v_fwd:.3} m/s, F_fwd plan {f_plan:+.2} N vs world {f_world:+.2} N, QP failures {}",
+            c.telemetry.qp_failures
+        );
+        golden(&mut w, &format!("spot turning at {wz:.2}"));
+        assert!(v_fwd > 0.12, "spot made only {v_fwd:.3} m/s forward while turning at {wz} rad/s");
+        assert!(
+            (f_plan - f_world).abs() < 3.0,
+            "spot planned vs world forward force mismatch {:.2} N (plan {f_plan:+.2}, world {f_world:+.2})",
+            (f_plan - f_world).abs()
+        );
+        assert_eq!(c.telemetry.qp_failures, 0, "spot QP failures turning at {wz} rad/s");
+    }
+}
+
+/// Spot reaches forward from its stowed home pose and holds its body still while the jaw would close.
+#[test]
+fn spot_holds_its_body_still_while_its_arm_works() {
+    let name = "spot";
+    let joints = ["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"];
+    let reach = [-0.10, 0.85, -1.19, 0.37];
+    let (mut w, mut c) = settled(name);
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
+    let rest = joint_angles(&mut w, name);
+    let (p0, _, _) = base(&mut w, name);
+    let from: Vec<f64> = joints.iter().map(|j| rest[*j]).collect();
+    let steps0 = c.telemetry.steps_taken;
+    let d3 = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    let (mut max_off, mut t) = (0.0f64, 0.0f64);
+    // Unfolding from Menagerie's stowed shoulder (3.14 rad) to 0.85 rad takes ~1.5 s within the 2 rad/s posture rate.
+    let dur = 1.5;
+    while t < dur - 1e-9 {
+        t += 0.02;
+        let s: f64 = (t / dur).min(1.0);
+        let s = s * s * (3.0 - 2.0 * s);
+        let q: Vec<f64> = from.iter().zip(reach).map(|(a, b)| a + s * (b - a)).collect();
+        c.set_joint_posture(&joints, &q).expect("posture");
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.02).unwrap();
+        max_off = max_off.max(d3(base(&mut w, name).0, p0));
+    }
+    let (p_stop, _, _) = base(&mut w, name);
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 0.6).unwrap();
+    let (p_closed, _, _) = base(&mut w, name);
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 1.0).unwrap();
+    let (p_end, _, tilt) = base(&mut w, name);
+    let held = joint_angles(&mut w, name);
+    println!(
+        "{name} reaching: body moved up to {:.1} mm while the arm moved, {:.1} mm while the jaw would close, {:.1} mm from start; tilt {:.2}°, steps {}, QP failures {}",
+        max_off * 1e3, d3(p_closed, p_stop) * 1e3, d3(p_end, p0) * 1e3, tilt.to_degrees(), c.telemetry.steps_taken - steps0, c.telemetry.qp_failures
+    );
+    for (j, target) in joints.iter().zip(reach) {
+        assert!((held[*j] - target).abs() < 0.03, "{name} {j} reached {:.3} rad, target {target}", held[*j]);
+    }
+    golden(&mut w, "spot holds its body while its arm works");
+    assert!(upright(&mut w, name, p0[2]), "{name} fell reaching");
+    assert_eq!(c.telemetry.steps_taken, steps0, "{name} stepped while its arm worked");
+    assert!(d3(p_closed, p_stop) < 0.0015, "{name}: body moved {:.1} mm after the arm stopped", d3(p_closed, p_stop) * 1e3);
+    assert!(max_off < 0.005, "{name}: body moved {:.1} mm while reaching", max_off * 1e3);
+    assert_eq!(c.telemetry.qp_failures, 0);
+}
+
+/// Spot carries the 0.6 kg stock base in its folded arm, backing out and turning away at its full turn rate.
+#[test]
+fn spot_turns_away_carrying_the_stock_base() {
+    let name = "spot";
+    let (mut w, mut c) = settled(name);
+    let (p0, _, _) = base(&mut w, name);
+    c.set_joint_posture(&["arm.shoulder.yaw", "arm.shoulder.pitch", "arm.elbow.pitch", "arm.wrist.pitch"], &[-0.015, 2.09, -2.08, -0.004])
+        .expect("posture");
+    hold(&mut w, &mut c, 0, 0.6);
+    step_controlled(&mut w, std::slice::from_mut(&mut c), 1.5).unwrap();
+    let mut worst_tilt = 0.0f64;
+    let mut t = 0.0;
+    while t < 8.0 {
+        if t < 2.0 { c.set_base_command(-0.13, 0.0, 0.0) } else { c.set_base_command(0.075, 0.0, -0.5) }
+        step_controlled(&mut w, std::slice::from_mut(&mut c), 0.1).unwrap();
+        t += 0.1;
+        let (_, _, tilt) = base(&mut w, name);
+        worst_tilt = worst_tilt.max(tilt);
+        assert!(upright(&mut w, name, p0[2]), "{name} fell backing out and turning away with 0.6 kg at {t:.1} s");
+    }
+    println!(
+        "{name} backing out and turning away with 0.6 kg: worst tilt {:.1}°, steps {}, QP failures {}",
+        worst_tilt.to_degrees(), c.telemetry.steps_taken, c.telemetry.qp_failures
+    );
+    golden(&mut w, "spot turns away with the stock base");
+    assert!(worst_tilt < 0.2, "{name} tilted {:.1}°", worst_tilt.to_degrees());
+    assert_eq!(c.telemetry.qp_failures, 0);
+}
+
 fn steps_onto_places(name: &str) {
     // The last is the meal's clearing of a shelf: 27 cm straight back carrying the stock base (0.6 kg) in the folded arm.
     for (dx, dy, dyaw) in [(0.05, 0.03, 0.1), (-0.12, 0.08, -0.25), (0.2, -0.1, 0.0), (-0.27, 0.0, 0.0)] {

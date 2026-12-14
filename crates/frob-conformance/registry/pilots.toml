@@ -1457,3 +1457,20 @@ verdict = "falsifier-rejected"
 limits = ["The 84.15x compression ratio is strictly a ratio of simulated fast steps (180,000,000 / 2,139,000), not of wall time and not of field time.", "A smooth forced damped oscillator is the easy case; non-smooth robot contact dynamics and gait transitions remain unmeasured here and are gated at M6 on GATE-FOUNDRY-12.", "The wear law (z' = eps * a * x^2) is a synthetic stand-in with no empirical provenance (OPEN-FOUNDRY-5); this pilot says nothing about whether empirical wear, insulation, or cell-fade laws are right."]
 receipt = "blake3:6eff9c14e2984f8becb0c56d8cd84512c4421837054d3e67ac692041fda0c6d3"
 synthetic = true
+
+[[pilot]]
+id = "PILOT-HAB-02"
+mechanism = "robot-advected films"
+tier = "F"
+owner = "§19.10.3"
+bead = "N19b-07"
+work_package = "WP-73"
+milestone = "M6"
+gated_beads = ["N19b-08", "N19b-09", "N19b-10"]
+protocol = { path = "docs/pilots/hab-film-tracking.md", blake3 = "blake3:ea6c1cadd212d739bed40ef188881cb21fd0c6daeebed04749474091d5d14a92", frozen = "2026-12-13", ledger_seq = "0001" }
+falsifier = "tracked low-friction length l = N * 2*pi*r is under one wheel circumference (N = 0, share_at_least_one = 0) across the entire admitted parameter box"
+ceiling = { statement = "none on throughput; the count of failure classes a static patch cannot produce", value = "none on speed", basis = "§19.10.3: advection adds cost and no throughput" }
+fallback = { ships = "static film-friction patches", tier = "S", kill_gate = "KILL-ADVECT" }
+cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.1", envelope = "default" }
+tool = { name = "tools/pilots/film_tracking", pin = "rustc-nightly-2026-08-31-std-only", site = "host" }
+status = "registered"

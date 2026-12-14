@@ -8,8 +8,8 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 
 ## Summary
 
-- Pilots: 40 (Solid-required [S]: 24, Frontier [F]: 15, Moonshot [M]: 1)
-- Statuses: registered=24, running=0, reproduced=4, differs=0, falsifier-holds=1, falsifier-rejected=11, inconclusive=0, withdrawn=0, void=0
+- Pilots: 41 (Solid-required [S]: 24, Frontier [F]: 16, Moonshot [M]: 1)
+- Statuses: registered=25, running=0, reproduced=4, differs=0, falsifier-holds=1, falsifier-rejected=11, inconclusive=0, withdrawn=0, void=0
 
 ## Pilots
 
@@ -55,3 +55,4 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 | PILOT-FOUNDRY-02 | build packet (.fbuild) | F | any cross-export mismatch (mass, centre of mass, or inertia differing by more than 1e-6 relative among the model, mass.json, and the four geometry files; or any triangle count differing from 2048) or any failed round trip (STEP replay refuses or a mesh format fails read-back) | none on speed (no time claim; demonstrates that a two-part build packet can be exported across four formats and independently verified against sibling libraries) | parts list, mass properties and STL only; STEP and harness deferred [KILL-PACKET] | falsifier-rejected | falsifier-rejected (host) |
 | PILOT-FOUNDRY-03 | stage-2 topology optimization | F | stage-1 mass saving s = (m_tube - m_opt) / m_tube against the hand-sized thin-walled AA6061-T6 baseline tube (t = 1.2 mm, m_tube = 0.061561 kg, f_tube = 259.68 Hz, U_tube = 0.01095) at equal first bending frequency (f_opt >= f_tube) and equal fatigue utilization (U_opt <= U_tube) is below 5% (chapter clause, §31.19; also reported against the 7% construction/KILL-TOPOPT line) | none on speed (link structure is at most 0.27 of quadruped mass and reported savings are 7% to 30%, bounding direct robot-mass saving to 0.27 * 0.30 = 8.1% (expected 2% to 8%); zero decision-time speedup is claimed) | beam-rung sizing of catalogue sections supplies mass and inertia feedback; 3D topology optimization becomes an offline option or is dropped [KILL-TOPOPT] | registered | none |
 | PILOT-FOUNDRY-04 | lifecycle compression | M | largest relative slow-state error z_error_max above 5% across hourly marks over 100 hours (1.8e8 steps at 500 Hz) at a compression of at least 50 in simulated steps (at most 3.6e6 fast steps), or any of the four controls fails | 50x-800x simulated steps (not wall time) (a ratio of simulated steps; nothing on wall time, field time or the wear laws) | aged model variants at hand-specified wear states, no time axis [KILL-LIFECYCLE] | falsifier-rejected | falsifier-rejected (host) |
+| PILOT-HAB-02 | robot-advected films | F | tracked low-friction length l = N * 2*pi*r is under one wheel circumference (N = 0, share_at_least_one = 0) across the entire admitted parameter box | none on speed (none on throughput; the count of failure classes a static patch cannot produce) | static film-friction patches [KILL-ADVECT] | registered | none |

@@ -39,8 +39,7 @@ use fs_material::fatigue::{
 use fs_math::det;
 use fs_mesh::{RegionId, RegionKind, RegionSpec, UnverifiedPlc, VolumetricPolicy, volumetricize};
 use fs_modal::{SliceOptions, slice_window};
-use fs_rep_mesh::contour::{DcOptions, dual_contour};
-use fs_rep_mesh::{Soup, winding_exact};
+use fs_rep_mesh::{DcOptions, Soup, dual_contour, winding_exact};
 use fs_solid::linear3::tet10::{QuadraticTetProblem, TetQuadrature, promote_p1_to_p2};
 use fs_solid::linear3::{
     ReferenceAccelerationField, TetAssemblyBudget, TetElasticMaterial, TetMaterialField,
@@ -660,7 +659,7 @@ pub fn evaluate_tet10_static(
                 TetThermalStrainField::Uniform(&zero_thermal),
                 &nodal_forces,
                 TetStaticSolveConfig {
-                    relative_residual_tolerance: 1.0e-9,
+                    relative_residual_tolerance: 1.0e-7,
                     maximum_iterations: 60_000,
                 },
                 mesh_frame,
@@ -1176,6 +1175,10 @@ impl DensityIsoChart {
 }
 
 impl Chart for DensityIsoChart {
+    fn name(&self) -> &'static str {
+        "density_iso_chart"
+    }
+
     fn eval(&self, x: Point3, _cx: &Cx<'_>) -> ChartSample {
         let p = [x.x, x.y, x.z];
         let d = self.eval_scalar(p);
@@ -1341,8 +1344,9 @@ fn extract_and_mesh_density(
         let plc = UnverifiedPlc::new(verts, vec![spec]);
         let audited =
             volumetricize(plc, policy, cx).map_err(|e| format!("fs-mesh volumetricize: {e:?}"))?;
-        let positions = audited.positions().to_vec();
+        let positions = audited.labeled().positions().to_vec();
         let tets: Vec<[usize; 4]> = audited
+            .labeled()
             .tets()
             .iter()
             .map(|t| [t[0] as usize, t[1] as usize, t[2] as usize, t[3] as usize])
@@ -1584,7 +1588,7 @@ fn run_candidate_solve(
         4.5e-3, // 4.5 mm Helmholtz minimum length scale
         SimpParams {
             penal: 3.0,
-            e_min: 1.0e-4,
+            e_min: if enforced_mode { 1.0e-2 } else { 1.0e-4 },
             beta: 2.0,
             eta: 0.5,
         },
@@ -1609,7 +1613,7 @@ fn run_candidate_solve(
     let mut poll_sc = |_| ControlFlow::Continue(());
     let mut control = SolveControl::new(
         SolveBudget {
-            total_iterations: 1_500_000,
+            total_iterations: 3_000_000,
             ..Default::default()
         },
         &mut poll_sc,
@@ -1636,11 +1640,12 @@ fn run_candidate_solve(
         &mut control,
     );
 
-    // Use density_floor = 1e-3 for modal optimization (avoids ghost mass in void cells;
-    // Sdf3EigenfrequencyDesign3 backtracks over the rho=0.1 switch automatically) and
-    // density_floor = 0.06 for the relaxed-stress null control (projected(0.06)=0.0358 > r_turnover=0.0271).
+    // Use density_floor = 0.05 with e_min = 1e-2 for modal optimization (well-conditioned
+    // matrix-free eigensolve; Sdf3EigenfrequencyDesign3 backtracks over the rho=0.1 switch) and
+    // density_floor = 0.06 with e_min = 1e-4 for the relaxed-stress null control
+    // (projected(0.06) = 0.0358 > r_turnover = 0.0271).
     let (projected_rho, opt_mass_kg, opt_vf, opt_mode_hz, opt_stress_mpa) = if enforced_mode {
-        let rho_start: Vec<f64> = oc_rep.rho.iter().map(|r| r.clamp(1.0e-3, 1.0)).collect();
+        let rho_start: Vec<f64> = oc_rep.rho.iter().map(|r| r.clamp(0.05, 1.0)).collect();
         // Stage B: Minimum-mass eigenfrequency design subject to f_1 >= target_mode_hz.
         let pi = std::f64::consts::PI;
         let omega_req = 2.0 * pi * target_mode_hz;
@@ -1648,10 +1653,10 @@ fn run_candidate_solve(
         let freq_opts = Sdf3EigenfrequencyOptions3 {
             solver: MatrixFreeEigenOptions {
                 count: 2,
-                oversampling: 16,
+                oversampling: 4,
                 max_iterations: 12,
-                relative_tolerance: 1.0e-7,
-                linear_tolerance: 1.0e-10,
+                relative_tolerance: 1.0e-5,
+                linear_tolerance: 1.0e-8,
                 seed: 17,
             },
             aggregation_beta: 20.0 / eig_req,
@@ -1668,12 +1673,10 @@ fn run_candidate_solve(
         let settings = Sdf3EigenfrequencyDesignOptions3 {
             frequency: freq_opts,
             eigenvalue_reference: eig_req,
-            density_floor: 1.0e-3,
+            density_floor: 0.05,
             gradient_check: GradientCheckOptions {
-                directions: 1,
                 step: 1.0e-4,
                 relative_tolerance: 5.0e-2,
-                ..Default::default()
             },
             optimizer: ProjectedAlOptions {
                 max_spectral_step: 0.05,
@@ -1690,7 +1693,9 @@ fn run_candidate_solve(
             &mut control,
         )
         .map_err(|e| format!("Sdf3EigenfrequencyDesign3::new failed: {e:?}"))?;
-        let _al_rep = design.run(12);
+        if let Err(e) = design.run(8) {
+            eprintln!("warn: modal design.run attempt {attempt} stopped: {e:?}");
+        }
         let best_pt = design
             .recheck_best()
             .ok()
@@ -1728,12 +1733,16 @@ fn run_candidate_solve(
         let mut s_design =
             StressDesignStudy3::new(&mut study, &loads, &rho_start, s_opts, &mut control)
                 .map_err(|e| format!("StressDesignStudy3::new (null control) failed: {e:?}"))?;
-        let _s_rep = s_design.run(15);
+        if let Err(e) = s_design.run(15) {
+            eprintln!("warn: null-control StressDesignStudy3::run stopped: {e:?}");
+        }
         let retained = s_design
             .best_feasible()
             .unwrap_or_else(|| s_design.accepted());
         let proj = retained.projected_rho.clone();
         let vf = retained.volume_fraction;
+        let stress_max_mpa = retained.sampled_physical_max * 1.0e-6;
+        drop(s_design);
         let m_struct = AL_RHO_KG_M3
             * study
                 .operator()
@@ -1742,13 +1751,7 @@ fn run_candidate_solve(
                 .zip(proj.iter())
                 .map(|(&v, &r)| v * r)
                 .sum::<f64>();
-        (
-            proj,
-            m_struct,
-            vf,
-            0.0,
-            retained.sampled_physical_max * 1.0e-6,
-        )
+        (proj, m_struct, vf, 0.0, stress_max_mpa)
     };
 
     // Level-0.5 surface extraction & independent body-fitted tetrahedral volumetricization.
@@ -1875,9 +1878,13 @@ pub fn run_registered_pilot(protocol_file: &Path) -> Result<StructureStage1Repor
 
     // Known answers & independence control on body-fitted tet10 + fs-topopt::sdf3.
     let known_answers = run_known_answers_and_independence()?;
+    eprintln!(
+        "progress: known_answers done (cantilever_ok={}, overstress_ok={}, two_bar_ok={})",
+        known_answers.cantilever_ok, known_answers.overstress_ok, known_answers.two_bar_ok
+    );
 
     // Constrained 3-D topology optimization with up to 3 tightening retries (4 attempts total).
-    let counts = [21usize, 6usize, 6usize];
+    let counts = [16usize, 6usize, 6usize];
     let target_scales = [1.00_f64, 1.15, 1.35, 1.60];
     let mut attempts = Vec::new();
     let mut chosen: Option<CandidateEval> = None;

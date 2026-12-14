@@ -100,10 +100,17 @@ fn loads_minimal_registry() {
     assert_eq!(g.lookup("CELLS").len(), 1);
     assert_eq!(g.lookup("`provisional`").len(), 1);
 
-    // Live empty registries/glossary.toml also loads cleanly.
-    let live = load(&repo_root().join("registries/glossary.toml"))
-        .expect("live registries/glossary.toml must load");
-    assert_eq!(live.len(), 0);
+    // The live registries/glossary.toml (filled by the NAB term-record beads since 2026-12-02) also
+    // loads cleanly, and the loader keeps every `[[term]]` record the file declares.
+    let live_path = repo_root().join("registries/glossary.toml");
+    let live = load(&live_path).expect("live registries/glossary.toml must load");
+    let declared = fs::read_to_string(&live_path)
+        .expect("read live registries/glossary.toml")
+        .lines()
+        .filter(|line| line.trim() == "[[term]]")
+        .count();
+    assert!(declared > 0, "the live glossary declares its terms");
+    assert_eq!(live.len(), declared);
 }
 
 #[test]

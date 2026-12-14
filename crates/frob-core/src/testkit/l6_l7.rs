@@ -183,35 +183,35 @@ pub fn check_no_bare_float(sigs: &[Sig], contract_toml: &str) -> Result<(), Vec<
                         });
                     }
                 }
-                if let Some(api_tbl) = root.get("api").and_then(|v| v.as_table()) {
-                    if let Some(fok) = api_tbl.get("float_ok") {
-                        match fok.as_table() {
-                            Some(tbl) => {
-                                for (k, v) in tbl.iter() {
-                                    match v.value.as_str() {
-                                        Some(reason) => {
-                                            if reason.trim().is_empty() {
-                                                violations.push(L6Violation::EmptyAllowReason {
-                                                    path: k.clone(),
-                                                });
-                                            }
-                                            allow_entries.insert(k.clone(), reason.to_owned());
-                                        }
-                                        None => {
-                                            violations.push(L6Violation::InvalidContract {
-                                                detail: format!(
-                                                    "[api.float_ok].\"{k}\" must be a reason string"
-                                                ),
+                if let Some(api_tbl) = root.get("api").and_then(|v| v.as_table())
+                    && let Some(fok) = api_tbl.get("float_ok")
+                {
+                    match fok.as_table() {
+                        Some(tbl) => {
+                            for (k, v) in tbl.iter() {
+                                match v.value.as_str() {
+                                    Some(reason) => {
+                                        if reason.trim().is_empty() {
+                                            violations.push(L6Violation::EmptyAllowReason {
+                                                path: k.clone(),
                                             });
                                         }
+                                        allow_entries.insert(k.clone(), reason.to_owned());
+                                    }
+                                    None => {
+                                        violations.push(L6Violation::InvalidContract {
+                                            detail: format!(
+                                                "[api.float_ok].\"{k}\" must be a reason string"
+                                            ),
+                                        });
                                     }
                                 }
                             }
-                            None => {
-                                violations.push(L6Violation::InvalidContract {
-                                    detail: "[api.float_ok] must be a table".to_owned(),
-                                });
-                            }
+                        }
+                        None => {
+                            violations.push(L6Violation::InvalidContract {
+                                detail: "[api.float_ok] must be a table".to_owned(),
+                            });
                         }
                     }
                 }
@@ -265,25 +265,25 @@ pub fn check_no_bare_float(sigs: &[Sig], contract_toml: &str) -> Result<(), Vec<
                     });
                 }
             }
-            if let Some(ret_ty) = &sig.ret {
-                if let Some(bare) = first_bare_float(ret_ty) {
-                    let slot = match sig.kind {
-                        SigKind::Fn | SigKind::Method | SigKind::TraitMethod => "return type",
-                        SigKind::StructField | SigKind::EnumField => "field type",
-                        SigKind::TypeAlias => "aliased type",
-                        SigKind::Const => "const type",
-                        SigKind::Static => "static type",
-                    };
-                    violations.push(L6Violation::BareFloat {
-                        path: sig.path.clone(),
-                        kind: sig.kind,
-                        slot: slot.to_owned(),
-                        bare_type: bare,
-                        type_text: ret_ty.clone(),
-                        file: sig.file.clone(),
-                        line: sig.line,
-                    });
-                }
+            if let Some(ret_ty) = &sig.ret
+                && let Some(bare) = first_bare_float(ret_ty)
+            {
+                let slot = match sig.kind {
+                    SigKind::Fn | SigKind::Method | SigKind::TraitMethod => "return type",
+                    SigKind::StructField | SigKind::EnumField => "field type",
+                    SigKind::TypeAlias => "aliased type",
+                    SigKind::Const => "const type",
+                    SigKind::Static => "static type",
+                };
+                violations.push(L6Violation::BareFloat {
+                    path: sig.path.clone(),
+                    kind: sig.kind,
+                    slot: slot.to_owned(),
+                    bare_type: bare,
+                    type_text: ret_ty.clone(),
+                    file: sig.file.clone(),
+                    line: sig.line,
+                });
             }
         }
     }
@@ -906,10 +906,11 @@ fn scan_module_tokens(
             let item_name = toks.get(j + 1).and_then(Tok::as_ident).unwrap_or("");
             let (sig_opt, next_i) =
                 parse_fn_item(toks, j, end, mod_path, None, SigKind::Fn, rel_file);
-            if is_public && filter_allows(filter, item_name) {
-                if let Some(sig) = sig_opt {
-                    out.push(sig);
-                }
+            if is_public
+                && filter_allows(filter, item_name)
+                && let Some(sig) = sig_opt
+            {
+                out.push(sig);
             }
             i = next_i;
             continue;
@@ -946,10 +947,11 @@ fn scan_module_tokens(
         if toks[j].is_ident("type") {
             let item_name = toks.get(j + 1).and_then(Tok::as_ident).unwrap_or("");
             let (sig_opt, next_i) = parse_type_alias(toks, j, end, mod_path, rel_file);
-            if is_public && filter_allows(filter, item_name) {
-                if let Some(sig) = sig_opt {
-                    out.push(sig);
-                }
+            if is_public
+                && filter_allows(filter, item_name)
+                && let Some(sig) = sig_opt
+            {
+                out.push(sig);
             }
             i = next_i;
             continue;
@@ -969,10 +971,11 @@ fn scan_module_tokens(
             };
             let item_name = toks.get(name_idx).and_then(Tok::as_ident).unwrap_or("");
             let (sig_opt, next_i) = parse_const_or_static(toks, j, end, mod_path, kind, rel_file);
-            if is_public && filter_allows(filter, item_name) {
-                if let Some(sig) = sig_opt {
-                    out.push(sig);
-                }
+            if is_public
+                && filter_allows(filter, item_name)
+                && let Some(sig) = sig_opt
+            {
+                out.push(sig);
             }
             i = next_i;
             continue;
@@ -1046,10 +1049,10 @@ fn parse_pub_use_reexport(toks: &[Tok], out: &mut BTreeMap<String, ReexportSet>)
             if let Some(first) = part.first() {
                 if first.is_punct('*') {
                     entry.merge_all();
-                } else if let Some(name) = first.as_ident() {
-                    if name != "self" {
-                        entry.merge_name(name.to_owned());
-                    }
+                } else if let Some(name) = first.as_ident()
+                    && name != "self"
+                {
+                    entry.merge_name(name.to_owned());
                 }
             }
         }
@@ -1069,10 +1072,12 @@ fn inspect_attr(inner: &[Tok], attrs: &mut ItemAttrs) {
             attrs.cfg_test = true;
         }
     }
-    if inner.len() >= 3 && inner[0].is_ident("path") && inner[1].is_punct('=') {
-        if let TokKind::Literal(s) = &inner[2].kind {
-            attrs.path_override = Some(s.clone());
-        }
+    if inner.len() >= 3
+        && inner[0].is_ident("path")
+        && inner[1].is_punct('=')
+        && let TokKind::Literal(s) = &inner[2].kind
+    {
+        attrs.path_override = Some(s.clone());
     }
 }
 
@@ -1767,10 +1772,8 @@ fn parse_impl_block(
                 SigKind::Method,
                 rel_file,
             );
-            if is_pub {
-                if let Some(sig) = sig_opt {
-                    out.push(sig);
-                }
+            if is_pub && let Some(sig) = sig_opt {
+                out.push(sig);
             }
             k = next_k;
         } else if toks[j].is_ident("const") {
@@ -1789,10 +1792,8 @@ fn parse_impl_block(
                 SigKind::Const,
                 rel_file,
             );
-            if is_pub {
-                if let Some(sig) = sig_opt {
-                    out.push(sig);
-                }
+            if is_pub && let Some(sig) = sig_opt {
+                out.push(sig);
             }
             k = next_k;
         } else {
@@ -1908,10 +1909,10 @@ fn find_type_end(
             if stop_on_where && toks[i].is_ident("where") {
                 return i;
             }
-            if let TokKind::Punct(c) = toks[i].kind {
-                if stop_chars.contains(&c) {
-                    return i;
-                }
+            if let TokKind::Punct(c) = toks[i].kind
+                && stop_chars.contains(&c)
+            {
+                return i;
             }
         }
         if toks[i].is_punct('-') && i + 1 < end && toks[i + 1].is_punct('>') {

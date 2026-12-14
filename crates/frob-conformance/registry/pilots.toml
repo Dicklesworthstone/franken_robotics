@@ -1499,3 +1499,21 @@ verdict = "falsifier-rejected"
 limits = ["All three film parameters (h_c in [5,100] um, f in [0.10,0.90], sigma in [1,20] um) are assumed pending OPEN-HAB-8 (N19b-22); if cited sources later shift the box so N = 0 everywhere, the pilot must be re-run and amended with a new date under KILL-ADVECT.", "This exact rational sweep shows only that >= 1 wheel circumference of tracked low-friction film exists on 74.07% (5037/6800) of the assumed box (N = 0 strictly on h_c*f < sigma); it does not show that advection changes design rankings (KILL-ADVECT in N19b-11) or validate the geometric transfer law physically.", "Secondary legged footfall table (stride 0.40 m) reaches median 0.40 m and max 8.80 m; active wheel-tracking sub-box h_c*f >= sigma carries into the N19b-11 spill battery."]
 receipt = "blake3:181dc56e90433b15520c47ee173caef0f1816d0ad720399bf5c5c65a9076471c"
 synthetic = true
+
+[[pilot]]
+id = "PILOT-FARFIELD-01"
+mechanism = "far-field field reuse across forks"
+tier = "M"
+owner = "§19.21"
+bead = "N19c-33"
+work_package = "WP-73"
+milestone = "M6"
+gated_beads = ["N19c-34", "N19c-35", "N19c-36"]
+protocol = { path = "docs/pilots/habitat-farfield.md", blake3 = "blake3:14c1ba099a7ff076bb7b9290a840b51f12a74ee7a86b245f7f020f5c912fa799", frozen = "2026-12-13", ledger_seq = "0001" }
+falsifier = "d above 4.21% on the two-room case (two-room-dry or two-room-wet), or b above 5%, or 1 or more tile digest mismatches across the 256x256-tile (16x16 cells/tile) 100-fork lattice"
+ceiling = { statement = "with every far tile clean (d = 0, b = 0.01), fork factor 1 / ((1 - a) + b) is 1.23 at a = 0.20, 4.76 at a = 0.80, and 16.7 at a = 0.95; applies only to forks of living-field worlds with a >= 0.8, never to first runs or whole-world reuse", value = "1 / ((1 - a) + b) for living-field forks (a >= 0.8 only)", basis = "§19.21: fork cost (1 - a) + a*d + b caps speedup at 1 / ((1 - a) + b) even at d = 0" }
+fallback = { ships = "full-replay forks, exact and with no dependency tracking", tier = "S", kill_gate = "KILL-FARFIELD" }
+cost = { cpu_core_h = "0.5", gpu_h = "0", wall_h = "0.5", envelope = "default" }
+tool = { name = "tools/pilots/farfield", pin = "N19c-33-v1", site = "host" }
+integrated_gate = "GATE-HAB-15"
+status = "registered"

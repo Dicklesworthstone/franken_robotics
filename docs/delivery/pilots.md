@@ -8,8 +8,8 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 
 ## Summary
 
-- Pilots: 41 (Solid-required [S]: 24, Frontier [F]: 16, Moonshot [M]: 1)
-- Statuses: registered=24, running=0, reproduced=4, differs=0, falsifier-holds=1, falsifier-rejected=12, inconclusive=0, withdrawn=0, void=0
+- Pilots: 42 (Solid-required [S]: 24, Frontier [F]: 16, Moonshot [M]: 2)
+- Statuses: registered=25, running=0, reproduced=4, differs=0, falsifier-holds=1, falsifier-rejected=12, inconclusive=0, withdrawn=0, void=0
 
 ## Pilots
 
@@ -56,3 +56,4 @@ Generated from `crates/frob-conformance/registry/pilots.toml` (`frob.gauntlet.pi
 | PILOT-FOUNDRY-03 | stage-2 topology optimization | F | stage-1 mass saving s = (m_tube - m_opt) / m_tube against the hand-sized thin-walled AA6061-T6 baseline tube (t = 1.2 mm, m_tube = 0.061561 kg, f_tube = 259.68 Hz, U_tube = 0.01095) at equal first bending frequency (f_opt >= f_tube) and equal fatigue utilization (U_opt <= U_tube) is below 5% (chapter clause, §31.19; also reported against the 7% construction/KILL-TOPOPT line) | none on speed (link structure is at most 0.27 of quadruped mass and reported savings are 7% to 30%, bounding direct robot-mass saving to 0.27 * 0.30 = 8.1% (expected 2% to 8%); zero decision-time speedup is claimed) | beam-rung sizing of catalogue sections supplies mass and inertia feedback; 3D topology optimization becomes an offline option or is dropped [KILL-TOPOPT] | registered | none |
 | PILOT-FOUNDRY-04 | lifecycle compression | M | largest relative slow-state error z_error_max above 5% across hourly marks over 100 hours (1.8e8 steps at 500 Hz) at a compression of at least 50 in simulated steps (at most 3.6e6 fast steps), or any of the four controls fails | 50x-800x simulated steps (not wall time) (a ratio of simulated steps; nothing on wall time, field time or the wear laws) | aged model variants at hand-specified wear states, no time axis [KILL-LIFECYCLE] | falsifier-rejected | falsifier-rejected (host) |
 | PILOT-HAB-02 | robot-advected films | F | tracked low-friction length l = N * 2*pi*r is under one wheel circumference (N = 0, share_at_least_one = 0) across the entire admitted parameter box | none on speed (none on throughput; the count of failure classes a static patch cannot produce) | static film-friction patches [KILL-ADVECT] | falsifier-rejected | falsifier-rejected (host) |
+| PILOT-FARFIELD-01 | far-field field reuse across forks | M | d above 4.21% on the two-room case (two-room-dry or two-room-wet), or b above 5%, or 1 or more tile digest mismatches across the 256x256-tile (16x16 cells/tile) 100-fork lattice | 1 / ((1 - a) + b) for living-field forks (a >= 0.8 only) (with every far tile clean (d = 0, b = 0.01), fork factor 1 / ((1 - a) + b) is 1.23 at a = 0.20, 4.76 at a = 0.80, and 16.7 at a = 0.95; applies only to forks of living-field worlds with a >= 0.8, never to first runs or whole-world reuse) | full-replay forks, exact and with no dependency tracking [KILL-FARFIELD] | registered | none |

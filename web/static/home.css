@@ -126,7 +126,6 @@
     line-height: 1.55;
   }
   .hero .cta {
-    flex-wrap: nowrap;
     gap: 0.55rem;
   }
   .hero .cta .btn {
@@ -3229,11 +3228,6 @@ html:not(.js) .element-card {
     font-size: min(0.625rem, 2.75vw);
     letter-spacing: 0.03em;
     white-space: nowrap;
-  }
-}
-@media (max-width: 359px) {
-  .hero .cta {
-    flex-wrap: wrap;
   }
 }
 @media (max-width: 599px) {

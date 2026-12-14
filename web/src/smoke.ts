@@ -213,7 +213,8 @@ try {
     }
   }
 
-  /* Phones: no sideways scrolling anywhere, the menu opens, and the reader has its dock. */
+  /* Phones: no sideways scrolling anywhere, no button cut off at the edge, the menu opens, and the reader has its
+     dock. A section that clips its overflow hides a too-wide button row from the scrolling check. */
   const phone = watch(
     await browser.newPage({ baseURL: base, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }),
   );
@@ -226,6 +227,15 @@ try {
       await phone.waitForTimeout(60);
     }
     assert((await overflow(phone)) <= 0, `${path} scrolls sideways by ${await overflow(phone)} px`);
+    const cut = await phone.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>(".cta .btn")]
+        .filter((b) => {
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && (r.left < -0.5 || r.right > innerWidth + 0.5);
+        })
+        .map((b) => b.textContent?.trim()),
+    );
+    assert.deepEqual(cut, [], `${path} cuts off ${cut.join(", ")}`);
     assert.equal(await phone.locator(".dock").isVisible(), path.startsWith("/plan/") && path !== "/plan/");
     await phone.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
     await phone.locator(".menu summary").click();

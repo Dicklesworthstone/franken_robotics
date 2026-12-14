@@ -53,5 +53,14 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0451 | GATE-GAUNT-01 | GATE-GAUNT-01 | planted-input | M0 | runnable | — | frob-conformance::constructions::validate_contract_shape |
 | NC-0452 | GATE-GAUNT-01 | GATE-GAUNT-01 | planted-input | M0 | runnable | — | frob-conformance::constructions::validate_contract_reading_rules |
 | NC-0453 | GATE-GAUNT-01 | GATE-GAUNT-01 | planted-input | M0 | runnable | — | frob-conformance::constructions::validate_contract_reading_rules |
+| NC-0454 | KA-040 | GATE-MARROW-01 | mutation | M0 | runnable | — | frob-lie::tests::laws_c02::s1_ad_functor_float |
+| NC-0455 | CX-020 | GATE-MARROW-01 | mutation | M0 | runnable | — | frob-lie::tests::laws_c02::s2_pairing_invariant |
+| NC-0456 | KA-042 | GATE-MARROW-01 | mutation | M0 | runnable | — | frob-lie::tests::laws_c02::s6_chart_loop |
+| NC-0457 | GATE-MARROW-04 | GATE-MARROW-04 | mutation | M4 | runnable | — | frob-lie::tests::laws_c02::s3_coad_dual |
+| NC-0458 | GATE-MARROW-04 | GATE-MARROW-04 | mutation | M4 | runnable | — | frob-lie::tests::laws_c02::s1_coadjoint_is_inverse_transpose |
+| NC-0459 | GATE-MARROW-04 | GATE-MARROW-04 | mutation | M4 | runnable | — | frob-lie::tests::laws_c02::planar_two_link |
+| NC-0460 | GATE-MARROW-04 | GATE-MARROW-04 | mutation | M4 | runnable | — | frob-lie::tests::laws_c02::bracket_basis |
+| NC-0461 | GATE-MARROW-04 | GATE-MARROW-04 | mutation | M4 | runnable | — | frob-lie::tests::laws_c02::bracket_tangent |
+| NC-0462 | GATE-MARROW-04 | GATE-MARROW-04 | mutation | M4 | runnable | — | frob-lie::tests::laws_c02::s4_parity_preserves |
 
-Summary: 48 controls (obligation: 37, runnable: 11; history records: 0).
+Summary: 57 controls (obligation: 37, runnable: 20; history records: 0).

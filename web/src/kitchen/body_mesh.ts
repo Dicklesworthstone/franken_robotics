@@ -1016,6 +1016,14 @@ export class KitchenCadFleet {
     return this.visuals.get(robotId)?.workGrip?.save();
   }
 
+  /** Pull any non-working hand off an external contact without moving a carried load. */
+  clearFreeHandContacts(robotId: string, contacts: readonly ContactPoint[] | undefined, dtSeconds: number) {
+    const vis = this.visuals.get(robotId);
+    if (!vis?.workGrip) return;
+    vis.workGrip.clearFreeHandContacts(contacts, dtSeconds);
+    vis.rigidInstances.update();
+  }
+
   /** Active-arm joint angles and margins to their physical limits [rad]. */
   workJointMargins(robotId: string) {
     return this.visuals.get(robotId)?.workGrip?.jointMargins() ?? null;

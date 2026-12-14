@@ -4571,10 +4571,8 @@ export class MealWorkcell {
         a.phase === "collect" && !via ? new Vector3(0, 0, 1).applyQuaternion(
           this.props.cargo.get("produce")!.getWorldQuaternion(new Quaternion())) : undefined;
       if (via && stage && atPickup && cad.readToolFrame(w.id, this.at, new Quaternion())) {
-        if ((this.sinkPickup(a) || a?.id === "wash" ||
-            ((a?.id === "produce" && this.coldPickup(a)) || (a?.id === "dry" && a.phase === "collect")) && stage.step > 0) &&
-            w.archetype_id === "optimus") {
-          if (this.at.distanceTo(via) < (a?.id === "dry" ? 0.020 : 0.012)) stage.step++;
+        if ((this.sinkPickup(a) || a?.id === "wash" || a?.id === "produce" && this.coldPickup(a) && stage.step > 0) && w.archetype_id === "optimus") {
+          if (this.at.distanceTo(via) < 0.012) stage.step++;
         } else if (target && this.at.distanceTo(target) < 0.04) stage.step = 2;
         else if (this.at.distanceTo(via) < 0.055) stage.step++;
       }

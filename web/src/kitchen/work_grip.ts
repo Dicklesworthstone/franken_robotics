@@ -380,7 +380,9 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
       if (i === excludeIdx || !h.arm.length) continue;
       const rootJoint = h.arm[0]!.posed.node;
       const hits = fixtureContacts?.filter(c => {
-        if (c.compliant || !c.b.fixture?.startsWith("fx_")) return false;
+        if (c.compliant) return false;
+        const external = Boolean(c.b.fixture?.startsWith("fx_") || (c.b.agent && c.b.agent !== c.a.agent));
+        if (!external) return false;
         const linkNode = nodes.get(c.a.link ?? "")?.node;
         return Boolean(linkNode && below(linkNode, rootJoint));
       });
@@ -524,6 +526,15 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
         limitingJoint: limiting.name,
         joints,
       };
+    },
+    clearFreeHandContacts(contacts: readonly ContactPoint[] | undefined, dt: number) {
+      if (!activeMask || !Number.isFinite(dt) || dt <= 0) return;
+      const step = Math.min(dt, 0.15);
+      const workingMask = activeMask & ~freeClearMask;
+      const activeIdx = workingMask ? hands.indexOf(hand) : null;
+      const otherHeldMask = clearFreeHands(activeIdx, contacts, step);
+      freeClearMask = otherHeldMask;
+      activeMask = workingMask | otherHeldMask;
     },
     levelLoad(upInWrist: Vector3, dt: number, liftM = 0, leftM = 0) {
       if (!trunk || !activeMask || !(Math.abs(upInWrist.lengthSq() - 1) < 1e-6) || !Number.isFinite(dt) || dt <= 0) return;

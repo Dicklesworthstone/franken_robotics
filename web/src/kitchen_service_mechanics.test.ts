@@ -750,7 +750,7 @@ test("replaying the b5ba5439 unaligned Optimus approach rejects zero-reduction a
     };
     const origSetWorkTarget = cadFleet.setWorkTarget.bind(cadFleet);
     cadFleet.setWorkTarget = (id, target, opening, stepS, pitch, opts) => {
-      if (id === opt2) return origSetWorkTarget(id, target, opening, stepS, 0, { ...opts, precision: undefined });
+      if (id === opt2) return origSetWorkTarget(id, target, opening, stepS, 0, { ...opts, precision: undefined, attitude: undefined });
       return origSetWorkTarget(id, target, opening, stepS, pitch, opts);
     };
 

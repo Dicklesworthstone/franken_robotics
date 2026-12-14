@@ -41,6 +41,21 @@ export interface WorkGripSnapshot {
   readonly waistYaw?: number;
   readonly carryAttitude?: readonly [number, number, number, number];
 }
+export interface WorkJointMargin {
+  readonly name: string;
+  readonly angleRad: number;
+  readonly lowRad: number;
+  readonly highRad: number;
+  readonly marginRad: number;
+  readonly side: "low" | "high";
+}
+export interface WorkJointMargins {
+  readonly hand: "right" | "left" | "arm";
+  readonly active: boolean;
+  readonly minMarginRad: number;
+  readonly limitingJoint: string;
+  readonly joints: readonly WorkJointMargin[];
+}
 type Side = "right" | "left";
 type Posed = { link: Link; node: Object3D; set: Quaternion };
 type Drive = { posed: Posed; axis: Vector3; low: number; high: number; speed: number; angle: number; gait: Quaternion };
@@ -481,6 +496,34 @@ export function buildWorkGrip(kind: string, body: Body, posed: Posed[], root: Ob
     /** These joint coordinates determine the pad geometry relative to the working wrist. */
     pinchConfiguration() {
       return {link: hand.arm.at(-1)!.posed.link.name, angles: hand.pinchDrives.map(d => motorAngle(d))};
+    },
+    /** Live active-arm (and waist) joint angles and distances to their physical stops [rad]. */
+    jointMargins(): WorkJointMargins {
+      const drives: Drive[] = [...hand.arm];
+      if (trunk) drives.push(trunk);
+      if (chest && chestHeld) drives.push(chest);
+      const joints: WorkJointMargin[] = drives.map(d => {
+        const lowMargin = d.angle - d.low, highMargin = d.high - d.angle;
+        const side = lowMargin <= highMargin ? "low" : "high";
+        return {
+          name: d.posed.link.name,
+          angleRad: d.angle,
+          lowRad: d.low,
+          highRad: d.high,
+          marginRad: Math.min(lowMargin, highMargin),
+          side,
+        };
+      });
+      let limiting = joints[0]!;
+      for (const j of joints) if (j.marginRad < limiting.marginRad) limiting = j;
+      const side: "right" | "left" | "arm" = dog ? "arm" : hands.indexOf(hand) === 1 ? "left" : "right";
+      return {
+        hand: side,
+        active: activeMask !== 0,
+        minMarginRad: limiting.marginRad,
+        limitingJoint: limiting.name,
+        joints,
+      };
     },
     levelLoad(upInWrist: Vector3, dt: number, liftM = 0, leftM = 0) {
       if (!trunk || !activeMask || !(Math.abs(upInWrist.lengthSq() - 1) < 1e-6) || !Number.isFinite(dt) || dt <= 0) return;

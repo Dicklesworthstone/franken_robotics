@@ -1016,6 +1016,11 @@ export class KitchenCadFleet {
     return this.visuals.get(robotId)?.workGrip?.save();
   }
 
+  /** Active-arm joint angles and margins to their physical limits [rad]. */
+  workJointMargins(robotId: string) {
+    return this.visuals.get(robotId)?.workGrip?.jointMargins() ?? null;
+  }
+
   /**
    * The angles a task's work grip holds on a robot's arms (shoulder to fingertips, and Optimus's waist), read from the
    * posed figure, by link name; null when no task holds an arm. A robot standing in FrankenSim's world takes these as

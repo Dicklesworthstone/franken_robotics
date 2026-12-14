@@ -146,6 +146,6 @@ e2e_metric "stride2_inferences" "8" "inferences"
 # Step 3: Record honestly skipped full-UWM-03 phases (out of scope for frob-2nq39)
 # ---------------------------------------------------------------------------
 e2e_step "uwm03_remaining_phases" "Record skipped UWM-03 phases not discharged by frob-2nq39 fixture phase"
-e2e_skip "uwm03_full_phases" "fixture phase only (frob-2nq39); full UWM-03 causal, task_list, dream-vs-referee CLI, and GATE-WM-01 tier remain open"
+e2e_skip "uwm03_full_phases: fixture phase only (frob-2nq39); full UWM-03 causal, task_list, dream-vs-referee CLI, and GATE-WM-01 tier remain open"
 
 exit 0

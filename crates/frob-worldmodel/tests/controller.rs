@@ -433,6 +433,7 @@ fn run_200_tick_fixture_for_stride(stride: usize) -> FixtureRunSummary {
     let mut last_prefix = None;
     let mut outs_restored = run_range(&mut ctrl_prefix, 0, 80, &mut last_prefix, false);
     let checkpoint_80 = ctrl_prefix.save_state();
+    let ring_only_80 = ctrl_prefix.ring.save_state();
     let state_digest_at_80 = ctrl_prefix.state_digest_hex();
     let mut recs_restored = be_prefix.take_records();
 
@@ -462,28 +463,40 @@ fn run_200_tick_fixture_for_stride(stride: usize) -> FixtureRunSummary {
     );
     let first_divergence_rgb_perm = first_divergence_tick(&outs_cont, &outs_perm);
 
-    // 6. Planted missing counter control: omit persisted tick/epoch counter after restore at tick 80.
+    // 6. Planted missing counter control: restore only the ring buffer (dropping persisted
+    //    inference epoch + drifting control_tick by +5) and feed genuine unmodified frames.
+    //    Also confirm that dropping control_tick all the way to 0 is rejected causally (FROB-REF-512).
+    let (mut ctrl_zero_tick, _) = make_controller();
+    ctrl_zero_tick.load_state(&checkpoint_80).unwrap();
+    ctrl_zero_tick.control_tick = 0;
+    let next_real_obs = fixture_observation(
+        last_prefix.unwrap() + 1,
+        last_prefix.unwrap() + 1,
+        &ctrl_cont.clock,
+        8,
+        6,
+        6,
+    );
+    assert_eq!(
+        ctrl_zero_tick
+            .step_control_tick(Some(next_real_obs), fixture_baseline(80))
+            .unwrap_err()
+            .refusal_code(),
+        "FROB-REF-512"
+    );
+
     let (mut ctrl_counter_plant, _) = make_controller();
-    ctrl_counter_plant.load_state(&checkpoint_80).unwrap();
-    ctrl_counter_plant.control_tick = 0; // planted dropped counter
+    ctrl_counter_plant.ring = frob_worldmodel::FrameRingBuffer::load_state(&ring_only_80).unwrap();
+    ctrl_counter_plant.control_tick = 85; // planted missing epoch + drifted cadence counter
     let mut last_plant_c = last_prefix;
     let mut outs_counter_plant = outs_cont[..80].to_vec();
-    for c in 80..200u64 {
-        let causal_k = ctrl_cont.clock.latest_causal_source_index(c).unwrap();
-        let mut frames = Vec::new();
-        let next_start = last_plant_c.map_or(0, |p| p + 1);
-        for k in next_start..=causal_k {
-            // Keep timestamp causal for the corrupted tick counter so only the cadence drift is tested.
-            let mut obs = fixture_observation(k, k, &ctrl_cont.clock, 8, 6, 6);
-            obs.timestamp_ns = 0;
-            frames.push(obs);
-            last_plant_c = Some(k);
-        }
-        let out = ctrl_counter_plant
-            .step_control_tick_with_frames(&frames, fixture_baseline(c))
-            .unwrap();
-        outs_counter_plant.push(out);
-    }
+    outs_counter_plant.extend(run_range(
+        &mut ctrl_counter_plant,
+        80,
+        200,
+        &mut last_plant_c,
+        false,
+    ));
     let first_divergence_hidden_counter = first_divergence_tick(&outs_cont, &outs_counter_plant);
 
     FixtureRunSummary {

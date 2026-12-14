@@ -131,7 +131,7 @@ fn centre_sampling_mutant_fails() {
             "d=2mm {placement:?}: expected ratio ~{expected_ratio}, got {ratio}"
         );
         assert!(
-            rep.rel_err_vs_p > KA_523_F32_REL_TOL && rep.rel_err_vs_p > KA_523_F64_REL_TOL,
+            rep.rel_err_vs_p > KA_523_F32_REL_TOL.max(KA_523_F64_REL_TOL),
             "centre-sampling mutant must fail resultant check at d=2mm {placement:?}"
         );
     }
@@ -157,7 +157,7 @@ fn centre_sampling_mutant_fails() {
             "d=1mm {placement:?}: expected ratio ~{expected_ratio}, got {ratio}"
         );
         assert!(
-            rep.rel_err_vs_p > KA_523_F32_REL_TOL && rep.rel_err_vs_p > KA_523_F64_REL_TOL,
+            rep.rel_err_vs_p > KA_523_F32_REL_TOL.max(KA_523_F64_REL_TOL),
             "centre-sampling mutant must fail resultant check at d=1mm {placement:?}"
         );
     }

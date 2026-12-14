@@ -53,6 +53,7 @@ const { values } = parseArgs({
     mode: { type: "string", default: "hybrid" },
     // Replay the public roster's Add Robot action before the first shift tick.
     "extra-arm-dog": { type: "boolean", default: false },
+    "extra-optimus": { type: "boolean", default: false },
     clock: { type: "string", default: "service" },
     opening: { type: "string", default: "storage" },
     menu: { type: "string", default: "soup-and-broccoli" },
@@ -141,6 +142,8 @@ assert(!values["stop-at-fall"] || values.physics === "world", "--stop-at-fall ne
 const recording = values.physics === "world" || values.record || values["stall-s"] !== undefined;
 assert(isMealCrew(values.mode));
 assert(!values["extra-arm-dog"] || values.mode === "hybrid", "--extra-arm-dog requires --mode hybrid");
+assert(!values["extra-optimus"] || values.mode === "hybrid", "--extra-optimus requires --mode hybrid");
+assert(!(values["extra-arm-dog"] && values["extra-optimus"]), "Choose at most one extra robot flag");
 const prepPreset = values["prep-preset"];
 if (prepPreset !== undefined) {
   assert(prepPreset === "p05" || prepPreset === "p50" || prepPreset === "p95", "--prep-preset is p05, p50 or p95");
@@ -242,6 +245,7 @@ if (factors) {
 }
 cell.start(values.mode, values.menu, batch);
 const extraArmDog = values["extra-arm-dog"] ? controller.addRobot("quad-arm") : undefined;
+const extraOptimus = values["extra-optimus"] ? cell.addStandbyRobot("optimus") : undefined;
 // The rinse's full exposure: the wash job's labour seconds (90 s as written).
 const washS = batch.jobSeconds("wash");
 if (factors) {
@@ -882,7 +886,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       trip.heldTicks++;
       const carrier = cadFleet.visuals.get(actor.id);
       if ((!carrier && (trip.prop === "beans" || trip.prop === "produce")) ||
-          (carrier?.archetypeId === "quad-arm" && trip.prop === "dry-pasta")) {
+          ((carrier?.archetypeId === "quad-arm" || carrier?.archetypeId === "optimus") && trip.prop === "dry-pasta")) {
         trip.opposedTicks = (trip.opposedTicks ?? 0) + Number(contacts.grasp.opposedPinch(actor.id, trip.prop, cadFleet));
       }
       if (trip.job === "dry" && !stockRobots) {
@@ -1094,7 +1098,9 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
       c.released = contacts.world.gapsBetween({agent:c.worker}, {agent:c.prop}, .01).length === 0;
     }
     for (const trip of stockTrips) {
-      if (!trip.handClear && trip.support && !cadFleet.visuals.has(trip.worker) &&
+      const checkRelease = !cadFleet.visuals.has(trip.worker) ||
+        (cadFleet.visuals.get(trip.worker)?.archetypeId === "optimus" && trip.prop === "dry-pasta");
+      if (!trip.handClear && trip.support && checkRelease &&
           !witness.releases.some(r => r.id === trip.worker && r.object === trip.prop)) {
         trip.handClear = contacts.world.gapsBetween({agent: trip.worker}, {agent: trip.prop}, .012).length === 0;
       }
@@ -1176,7 +1182,7 @@ for (let tick = 0; tick < Math.ceil(limit / dt); tick++) {
     witnessed = Boolean(values.job && witness.completed.some((id) => id === values.job) && controls.every(c => c.released) &&
       (values.job !== "produce" || !checkProduce || produceTrip.sinkSupport) &&
       (values.job !== "wash" || !checkRinse || washed.returned) &&
-      stockTrips.every(t => cadFleet.visuals.has(t.worker) || t.handClear) &&
+      stockTrips.every(t => (cadFleet.visuals.has(t.worker) && !(cadFleet.visuals.get(t.worker)?.archetypeId === "optimus" && t.prop === "dry-pasta")) || t.handClear) &&
       (!checkBoard || boardTrip.support && !witness.releases.some(r => r.id === boardTrip.worker && r.object === "produce")) &&
       (values.job !== "load-veg" || trayReleaseM !== undefined) &&
       (values.job !== "return-veg-tray" || emptyReturn.handClear &&
@@ -1205,6 +1211,10 @@ await report(
     extraArmDog: extraArmDog && {
       id: extraArmDog,
       jobs: final.history.filter(job => job.worker === extraArmDog).map(job => job.id),
+    },
+    extraOptimus: extraOptimus && {
+      id: extraOptimus,
+      jobs: final.history.filter(job => job.worker === extraOptimus).map(job => job.id),
     },
     opening: final.startAt,
     menu: final.menu,
@@ -1380,8 +1390,16 @@ for (const trip of stockTrips) {
     assert.equal(carried.overlappingTicks, 0, "The loaded dry tray must clear the cook's torso");
     assert(trip.handClear, "The cook must withdraw the hand from the supported macaroni carrier");
   }
-  if (trip.prop === "dry-pasta" && cadFleet.visuals.get(trip.worker)?.archetypeId === "quad-arm") {
-    assert.equal(trip.opposedTicks, trip.heldTicks, "Both jaw pads must retain the same dry-pasta handle throughout the loaded carry");
+  if (trip.prop === "dry-pasta" && (cadFleet.visuals.get(trip.worker)?.archetypeId === "quad-arm" ||
+      cadFleet.visuals.get(trip.worker)?.archetypeId === "optimus")) {
+    assert.equal(trip.opposedTicks, trip.heldTicks, "Both jaw/finger pads must retain the same dry-pasta handle throughout the loaded carry");
+    if (cadFleet.visuals.get(trip.worker)?.archetypeId === "optimus") {
+      assert(trip.handClear, "Optimus must open and withdraw clear of the supported dry-pasta tray");
+      const grasp = final.graspContacts.find(pair => pair.worker === trip.worker && pair.prop === trip.prop);
+      assert(grasp?.enforced && grasp.overlapTicks["pad-on-handle"] > 0, "Optimus must hold dry-pasta through enforced pad-on-handle contact");
+      assert.equal(grasp.overlapTicks["past-give"], 0, "Optimus dry-pasta pinch must stay within pad give");
+      assert.equal(grasp.overlapTicks.forbidden, 0, "Optimus dry-pasta transfer must have zero forbidden overlaps");
+    }
   }
   if ((trip.prop === "beans" || trip.prop === "produce") && !cadFleet.visuals.has(trip.worker)) {
     assert(trip.handClear, "The empty hand must clear the supported " + trip.prop + " tray");
@@ -1504,7 +1522,7 @@ if (values.job === "broccoli-finish" || values.complete && values.opening === "s
 }
 if (values.complete) {
   assert(final.finished, "The accepted physical service did not finish before the time limit");
-  if (extraArmDog) {
+  if (extraArmDog || extraOptimus) {
     assert(Math.abs(final.robotOnShiftS - 4 * final.elapsedS) < 1e-4, "Expected four robots on shift");
   }
   if (values.mode === "one-cook-mobile" && values.opening === "storage" && values.menu === "minestrone") {

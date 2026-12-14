@@ -20,33 +20,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/e2e/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
-e2e_init "doctrine_d2_register" "N10a-01" "$@"
-e2e_gate "GATE-GAUNT-01"
-
-if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
-  printf '[dry-run] doctrine_d2_register.sh\n'
-  exit 77
-fi
-
-frob_disk_preflight "${E2E_WORK_DIR}" "1"
-
-CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" -p frob-conformance --test g0_doctrine)
-
 _in_workspace() {
   local work_dir="$PWD" status=0
   cd "${E2E_REPO_ROOT}" || return
   "$@" || status=$?
   cd "${work_dir}" || return
   return "${status}"
-}
-
-_combined_output() {
-  if [ -n "${E2E_LAST_STDOUT:-}" ] && [ -f "${E2E_LAST_STDOUT}" ]; then
-    cat "${E2E_LAST_STDOUT}"
-  fi
-  if [ -n "${E2E_LAST_STDERR:-}" ] && [ -f "${E2E_LAST_STDERR}" ]; then
-    cat "${E2E_LAST_STDERR}"
-  fi
 }
 
 _make_scratch_tree() {
@@ -73,6 +52,10 @@ _make_scratch_tree() {
   cp "${E2E_REPO_ROOT}/registries/gates.toml" "${dst}/registries/gates.toml"
   cp "${E2E_REPO_ROOT}/registries/verbs.toml" "${dst}/registries/verbs.toml"
   cp "${E2E_REPO_ROOT}/registries/milestones.toml" "${dst}/registries/milestones.toml"
+  if [ -f "${E2E_REPO_ROOT}/registries/compendium/theorems.toml" ]; then
+    mkdir -p "${dst}/registries/compendium"
+    cp "${E2E_REPO_ROOT}/registries/compendium/theorems.toml" "${dst}/registries/compendium/"
+  fi
   cp -R "${E2E_REPO_ROOT}/fixtures/gauntlet/." "${dst}/fixtures/gauntlet/"
   printf '%s' "${dst}"
 }
@@ -81,7 +64,7 @@ _apply_plant_python() {
   local tree="$1"
   local mode="$2"
   python3 - "${tree}" "${mode}" <<'PY'
-import pathlib, re, sys
+import pathlib, re, sys, tomllib
 
 root = pathlib.Path(sys.argv[1])
 mode = sys.argv[2]
@@ -89,96 +72,113 @@ reg_path = root / "crates/frob-conformance/registry/constructions.toml"
 ctrl_path = root / "crates/frob-conformance/registry/controls.toml"
 txt = reg_path.read_text(encoding="utf-8")
 
-def patch_row(text, cid, replacements):
-    pattern = re.compile(rf'(?ms)(^\[\[construction\]\]\nid = "{re.escape(cid)}".*?)(?=^\[\[construction\]\]|\Z)')
-    m = pattern.search(text)
-    if not m:
-        raise SystemExit(f"construction {cid} not found")
-    block = m.group(1)
-    for k, v in replacements.items():
-        block, n = re.subn(rf'(?m)^{re.escape(k)} = .*$', f'{k} = {v}', block, count=1)
-        if n != 1:
-            raise SystemExit(f"failed replacing {k} in {cid}")
-    return text[:m.start()] + block + text[m.end():]
+def row(text, table, key):
+    header = rf"^\[\[{table}\]\]"
+    matches = [m for m in re.finditer(rf"(?ms){header}.*?(?={header}|\Z)", text)
+               if tomllib.loads(m[0])[table][0]["id"] == key]
+    if len(matches) != 1:
+        raise SystemExit(f"expected one {table} {key}, found {len(matches)}")
+    return matches[0]
 
-if mode == "empty-verb":
-    ct = ctrl_path.read_text(encoding="utf-8")
-    ct = ct.replace(
-        'fixture = "fixtures/gauntlet/v0_empty_controls.toml"\n',
-        'fixture = "fixtures/gauntlet/v0_empty_controls.toml"\nlast_seen = { caught = true, session = "sess-e2e", date = "2026-12-13" }\n',
-        1,
-    )
-    ctrl_path.write_text(ct, encoding="utf-8")
-    txt = patch_row(txt, "C-01", {
-        "contract": '"docs/math/TEMPLATE.md"',
-        "rust_type": '"frob_core::id::Blake3"',
-        "verb": '""',
-        "failing_test": '{ test = "frob-conformance::g0_doctrine::d2_register_identity", control = "NC-0001" }',
-        "payoff": '{ gate = "GATE-GAUNT-01", measured = "ok", by = "M0" }',
-        "statements": '["C-00.S1"]',
-        "gates": '["GATE-GAUNT-01"]',
-    })
-elif mode == "uncaught-control":
-    txt = patch_row(txt, "C-01", {
-        "contract": '"docs/math/TEMPLATE.md"',
-        "rust_type": '"frob_core::id::Blake3"',
-        "verb": '"doctor"',
-        "failing_test": '{ test = "frob-conformance::g0_doctrine::d2_register_identity", control = "NC-0001" }',
-        "payoff": '{ gate = "GATE-GAUNT-01", measured = "ok", by = "M0" }',
-        "statements": '["C-00.S1"]',
-        "gates": '["GATE-GAUNT-01"]',
-    })
-elif mode == "verified-class":
-    dst = root / "docs/math/C-01.md"
-    dst.write_text((root / "fixtures/gauntlet/d2_verified_proof_class.md").read_text(encoding="utf-8"), encoding="utf-8")
-    txt = patch_row(txt, "C-01", {
-        "contract": '"docs/math/C-01.md"',
-        "statements": '["C-01.S1"]',
-    })
-elif mode == "unlabeled-threshold":
-    dst = root / "docs/math/C-02.md"
-    dst.write_text((root / "fixtures/gauntlet/d2_unlabeled_threshold.md").read_text(encoding="utf-8"), encoding="utf-8")
-    txt = patch_row(txt, "C-02", {
-        "contract": '"docs/math/C-02.md"',
-        "statements": '["C-01.S1"]',
-    })
-elif mode == "foundation-missing-pin":
-    dst = root / "docs/math/C-03.md"
-    dst.write_text((root / "fixtures/gauntlet/d2_foundation_missing_pin.md").read_text(encoding="utf-8"), encoding="utf-8")
-    txt = patch_row(txt, "C-03", {
-        "contract": '"docs/math/C-03.md"',
-        "statements": '["C-01.S1"]',
-    })
-else:
+plants = {
+    "empty-verb": ("NC-0449", "C-01"),
+    "uncaught-control": ("NC-0450", "C-01"),
+    "verified-class": ("NC-0451", "C-01"),
+    "unlabeled-threshold": ("NC-0452", "C-02"),
+    "foundation-missing-pin": ("NC-0453", "C-03"),
+}
+if mode not in plants:
     raise SystemExit(f"unknown plant mode {mode}")
+nc, cid = plants[mode]
+ct = ctrl_path.read_text(encoding="utf-8")
+control = tomllib.loads(row(ct, "control", nc)[0])["control"][0]
+fixture = (root / control["fixture"]).resolve()
+fixture.relative_to((root / "fixtures/gauntlet").resolve())
+target = row(txt, "construction", cid)
+if mode in ("empty-verb", "uncaught-control"):
+    # Use the same planted row as the G0 runner. Only its cited control's
+    # scratch history changes, even if the real registry already has a catch.
+    source = fixture.read_text(encoding="utf-8")
+    planted, = tomllib.loads(source)["construction"]
+    block = row(source, "construction", cid)[0].rstrip() + "\n\n"
+    cited = row(ct, "control", planted["failing_test"]["control"])
+    history = re.sub(r"(?m)^last_seen\s*=.*\n?", "", cited[0]).rstrip()
+    if mode == "empty-verb":
+        history += '\nlast_seen = { caught = true, session = "sess-e2e", date = "2026-12-13" }'
+    ct = ct[:cited.start()] + history + "\n\n" + ct[cited.end():]
+    tomllib.loads(ct)
+    ctrl_path.write_text(ct, encoding="utf-8")
+else:
+    contract = f"docs/math/{cid}.md"
+    (root / contract).write_bytes(fixture.read_bytes())
+    block = target[0]
+    for key, value in (("contract", f'"{contract}"'), ("statements", '["C-01.S1"]')):
+        block, n = re.subn(rf"(?m)^{key} = .*$", f"{key} = {value}", block)
+        if n != 1:
+            raise SystemExit(f"failed replacing {key} in {cid}")
 
+txt = txt[:target.start()] + block + txt[target.end():]
+tomllib.loads(txt)
 reg_path.write_text(txt, encoding="utf-8")
 PY
 }
 
 _extract_summary_fields() {
-  python3 - "$1" <<'PY'
+  python3 -B - "$1" "$2" "$3" "${E2E_REPO_ROOT}" <<'PY'
 import json, re, sys
-txt = open(sys.argv[1], "r", encoding="utf-8", errors="replace").read()
-m = re.search(
-    r"d2_summary:\s+milestone=(\S+)\s+rows=(\d+)\s+active=(\d+)\s+pending=(\d+)\s+inactive=(\d+)\s+failing=(\d+)\s+register_blake3=([0-9a-f]{64})",
-    txt,
+from pathlib import Path
+stdout, receipts, root, repo = map(Path, sys.argv[1:])
+sys.path.insert(0, str(repo / "tools/oracle/design_canon"))
+from blake3_ref import hash_hex
+
+txt = stdout.read_text(encoding="utf-8")
+summaries = re.findall(
+    r"d2_summary: milestone=(M\d+) rows=(\d+) active=(\d+) pending=(\d+) inactive=(\d+) failing=(\d+) register_blake3=([0-9a-f]{64})$",
+    txt, flags=re.M,
 )
-rm = re.search(r"^receipt:\s*(\S+)\s*$", txt, flags=re.M)
-if not m:
-    print("ERR 0 0 0 0 0 NONE NONE")
-else:
-    rpath = rm.group(1) if rm else "NONE"
-    rhash = "NONE"
-    if rpath != "NONE":
-        try:
-            doc = json.load(open(rpath, "r", encoding="utf-8"))
-            rhash = doc["entries"][0]["measured"]["value"]
-        except Exception:
-            rhash = "READ_ERR"
-    print(f"{m.group(1)} {m.group(2)} {m.group(3)} {m.group(4)} {m.group(5)} {m.group(6)} {m.group(7)} {rhash}")
+paths = re.findall(r"^receipt: (.+)$", txt, flags=re.M)
+if len(summaries) != 1 or len(paths) != 1:
+    raise SystemExit(f"expected one D-2 summary and receipt, got {len(summaries)} and {len(paths)}")
+summary = summaries[0]
+path = Path(paths[0]).resolve()
+if path.parent != receipts.resolve():
+    raise SystemExit(f"D-2 receipt outside this run: {path}")
+raw = path.read_bytes()
+if path.name != hash_hex(raw) + ".json":
+    raise SystemExit(f"D-2 receipt filename does not match its contents: {path}")
+doc = json.loads(raw)
+entry, = doc["entries"]
+measured = entry["measured"]
+if (doc["tier"], doc["filter"], entry["id"], measured["name"]) != (
+        "G0", "d2", "doctrine:d2", "constructions_register_blake3"):
+    raise SystemExit(f"wrong D-2 measurement: {path}")
+if entry["outcome"] != ("pass" if summary[5] == "0" else "fail"):
+    raise SystemExit("D-2 receipt outcome disagrees with the failure count")
+register = root / "crates/frob-conformance/registry/constructions.toml"
+if summary[6] != hash_hex(register.read_bytes()):
+    raise SystemExit(f"D-2 summary does not describe {register}")
+print(*summary, measured["value"])
 PY
 }
+
+_has_finding() {
+  grep -E "^  FAIL \\[$2\\] $3 \\($4\\): " "$1" >/dev/null
+}
+
+# The build-free regression test sources the same plant and receipt helpers.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
+fi
+
+e2e_init "doctrine_d2_register" "N10a-01" "$@"
+e2e_gate "GATE-GAUNT-01"
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] doctrine_d2_register.sh\n'
+  exit 77
+fi
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+# Keep the uncaptured summary and receipt lines clear of other tests' output.
+CARGO_TEST=(cargo test --manifest-path "${E2E_REPO_ROOT}/Cargo.toml" -p frob-conformance --test g0_doctrine)
 
 # ---------------------------------------------------------------------------
 # Step 1: Clean-tree run #1 (or active E2E_PLANT_FAILURE override) and run #2
@@ -200,15 +200,16 @@ mkdir -p "${RECEIPTS_1}"
 if [ -n "${ACTIVE_PLANT}" ]; then
   _in_workspace e2e_cmd --name clean_d2_run1 --expect-exit "0,101" -- \
     env FROB_LINT_ROOT="${RUN_ROOT}" FROB_MILESTONE="M0" FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_1}" \
-    "${CARGO_TEST[@]}" -- d2 --nocapture
+    "${CARGO_TEST[@]}" -- d2 --nocapture --test-threads=1
 else
   _in_workspace e2e_cmd --name clean_d2_run1 -- \
-    env FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_1}" \
-    "${CARGO_TEST[@]}" -- d2 --nocapture
+    env FROB_LINT_ROOT="${RUN_ROOT}" FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_1}" \
+    "${CARGO_TEST[@]}" -- d2 --nocapture --test-threads=1
 fi
 e2e_assert_eq "clean_d2_run1_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
-read -r _ms1 _rows1 _act1 _pend1 _inact1 _fail1 _hash1 _rhash1 < <(_extract_summary_fields "${E2E_LAST_STDOUT}")
+read -r _ms1 _rows1 _act1 _pend1 _inact1 _fail1 _hash1 _rhash1 < <(
+  _extract_summary_fields "${E2E_LAST_STDOUT}" "${RECEIPTS_1}" "${RUN_ROOT}")
 e2e_metric "rows" "${_rows1}" "constructions"
 e2e_metric "active" "${_act1}" "constructions"
 e2e_metric "pending" "${_pend1}" "constructions"
@@ -221,11 +222,13 @@ e2e_step "clean_d2_run2" "Run g0_doctrine -- d2 on unchanged tree (run 2, D0 rep
 RECEIPTS_2="${E2E_WORK_DIR}/receipts_run2"
 mkdir -p "${RECEIPTS_2}"
 _in_workspace e2e_cmd --name clean_d2_run2 -- \
-  env FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_2}" \
-  "${CARGO_TEST[@]}" -- d2 --nocapture
+  env FROB_LINT_ROOT="${E2E_REPO_ROOT}" FROB_GAUNTLET_RECEIPTS_DIR="${RECEIPTS_2}" \
+  "${CARGO_TEST[@]}" -- d2 --nocapture --test-threads=1
 e2e_assert_eq "clean_d2_run2_exit" "${E2E_LAST_EXIT}" "0" --gate "GATE-GAUNT-01"
 
-read -r _ms2 _rows2 _act2 _pend2 _inact2 _fail2 _hash2 _rhash2 < <(_extract_summary_fields "${E2E_LAST_STDOUT}")
+read -r _ms2 _rows2 _act2 _pend2 _inact2 _fail2 _hash2 _rhash2 < <(
+  _extract_summary_fields "${E2E_LAST_STDOUT}" "${RECEIPTS_2}" "${E2E_REPO_ROOT}")
+e2e_assert_eq "clean_run2_failing_zero" "${_fail2}" "0" --gate "GATE-GAUNT-01"
 e2e_assert_eq "d0_register_hash_repeatable" "${_hash2}" "${_hash1}" --gate "GATE-GAUNT-01"
 e2e_assert_eq "clean_run2_receipt_hash_matches" "${_hash2}" "${_rhash2}" --gate "GATE-GAUNT-01"
 
@@ -251,12 +254,15 @@ _run_plant() {
   e2e_assert_eq "plant_${plant_name}_nonzero" "${nonzero}" "1" --gate "GATE-GAUNT-01"
 
   local matched=0
-  if _combined_output | grep -F -- "${expected_token}" >/dev/null; then
+  if _has_finding "${E2E_LAST_STDOUT}" "${expected_token}" "$4" "$5"; then
     matched=1
   fi
   e2e_assert_eq "plant_${plant_name}_message" "${matched}" "1" --gate "GATE-GAUNT-01"
 
-  read -r _pms _prows _pact _ppend _pinact _pfail _phash _prhash < <(_extract_summary_fields "${E2E_LAST_STDOUT}")
+  read -r _pms _prows _pact _ppend _pinact _pfail _phash _prhash < <(
+    _extract_summary_fields "${E2E_LAST_STDOUT}" "${rdir}" "${scratch_tree}")
+  e2e_assert_eq "plant_${plant_name}_rows" "${_prows}" "40" --gate "GATE-GAUNT-01"
+  e2e_assert_num "plant_${plant_name}_failing" "${_pfail}" ">" 0 --gate "GATE-GAUNT-01"
   e2e_assert_eq "plant_${plant_name}_receipt_hash_matches" "${_phash}" "${_prhash}" --gate "GATE-GAUNT-01"
   printf '%s %s\n' "${plant_name}" "${_phash}" >> "${HASH_LOG}"
 }
@@ -266,23 +272,23 @@ _run_plant() {
 # ---------------------------------------------------------------------------
 T_A="$(_make_scratch_tree "empty_verb")"
 _apply_plant_python "${T_A}" "empty-verb"
-_run_plant "empty_verb" "missing-verb" "${T_A}"
+_run_plant "empty_verb" "missing-verb" "${T_A}" C-01 verb
 
 T_B="$(_make_scratch_tree "uncaught_control")"
 _apply_plant_python "${T_B}" "uncaught-control"
-_run_plant "uncaught_control" "uncaught-control" "${T_B}"
+_run_plant "uncaught_control" "uncaught-control" "${T_B}" C-01 'failing_test\.control'
 
 T_C="$(_make_scratch_tree "verified_class")"
 _apply_plant_python "${T_C}" "verified-class"
-_run_plant "verified_class" "forbidden-verified-word" "${T_C}"
+_run_plant "verified_class" "forbidden-verified-word" "${T_C}" C-01 'statements\[C-01\.S1\]'
 
 T_D="$(_make_scratch_tree "unlabeled_threshold")"
 _apply_plant_python "${T_D}" "unlabeled-threshold"
-_run_plant "unlabeled_threshold" "unlabeled-threshold" "${T_D}"
+_run_plant "unlabeled_threshold" "unlabeled-threshold" "${T_D}" C-02 'threshold:L[0-9]+'
 
 T_E="$(_make_scratch_tree "foundation_missing_pin")"
 _apply_plant_python "${T_E}" "foundation-missing-pin"
-_run_plant "foundation_missing_pin" "foundation-missing-pin" "${T_E}"
+_run_plant "foundation_missing_pin" "foundation-missing-pin" "${T_E}" C-03 'foundations:L[0-9]+'
 
 # ---------------------------------------------------------------------------
 # Step 3: Assert every planted copy printed a distinct content hash
@@ -291,7 +297,7 @@ e2e_step "distinct_content_hashes" "Verify all 6 register content hashes (clean 
 _unique_hashes="$(python3 - "${HASH_LOG}" <<'PY'
 import sys
 rows = [ln.split() for ln in open(sys.argv[1], "r", encoding="utf-8") if ln.strip()]
-hashes = [h for _, h in rows if h not in ("NONE", "READ_ERR")]
+hashes = [h for _, h in rows]
 print(len(set(hashes)))
 PY
 )"

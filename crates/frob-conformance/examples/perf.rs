@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 //! Thin command-line wrapper over `frob_conformance::perf` (`N36p1-02`, BD-025).
 //!
 //! Subcommands:

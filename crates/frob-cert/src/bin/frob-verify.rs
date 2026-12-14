@@ -9,7 +9,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use frob_cert::json::{JsonValue, serialize_canonical};
@@ -79,10 +79,11 @@ fn parse_args() -> Result<CliArgs, String> {
             parsed.query = Some(PathBuf::from(query_path));
             continue;
         }
-        if let Some(s) = raw.to_str() {
-            if s.starts_with('-') && s.len() > 1 {
-                return Err(format!("unknown option {s:?} (try --help)"));
-            }
+        if let Some(s) = raw.to_str()
+            && s.starts_with('-')
+            && s.len() > 1
+        {
+            return Err(format!("unknown option {s:?} (try --help)"));
         }
         parsed.files.push(PathBuf::from(raw));
     }
@@ -186,7 +187,7 @@ fn unreadable_report(rule: &'static str, message: String) -> AuditReport {
     }
 }
 
-fn path_label(path: &PathBuf) -> String {
+fn path_label(path: &Path) -> String {
     let os: OsString = path.as_os_str().to_os_string();
     os.to_string_lossy().into_owned()
 }
@@ -372,17 +373,16 @@ fn main() -> ExitCode {
             Err((rule, msg)) => unreadable_report(rule, msg),
         };
 
-        if let Some(out_path) = &args.reserialize {
-            if let Some(canonical) = &report.canonical_bytes {
-                if let Err(e) = fs::write(out_path, canonical) {
-                    report.verdict = Verdict::Reject {
-                        rule: RULE_INPUT_UNREADABLE,
-                        refusal: None,
-                        path: "$".to_string(),
-                        message: format!("cannot write --reserialize output: {e}"),
-                    };
-                }
-            }
+        if let Some(out_path) = &args.reserialize
+            && let Some(canonical) = &report.canonical_bytes
+            && let Err(e) = fs::write(out_path, canonical)
+        {
+            report.verdict = Verdict::Reject {
+                rule: RULE_INPUT_UNREADABLE,
+                refusal: None,
+                path: "$".to_string(),
+                message: format!("cannot write --reserialize output: {e}"),
+            };
         }
 
         if report.verdict.is_reject() {
@@ -462,18 +462,18 @@ fn main() -> ExitCode {
                     Ok(tree) => {
                         let mut mismatch = None;
                         for (idx, (label, rep)) in results.iter().enumerate() {
-                            if let Some(decl) = &rep.declared_merkle_root {
-                                if decl != &tree.root_hex {
-                                    mismatch = Some((
-                                        RuleId::HashMerkleRoot.as_str(),
-                                        format!("bundles[{idx}].lineage.merkle_root"),
-                                        format!(
-                                            "{label}: declared merkle_root {decl:?} != recomputed {:?}",
-                                            tree.root_hex
-                                        ),
-                                    ));
-                                    break;
-                                }
+                            if let Some(decl) = &rep.declared_merkle_root
+                                && decl != &tree.root_hex
+                            {
+                                mismatch = Some((
+                                    RuleId::HashMerkleRoot.as_str(),
+                                    format!("bundles[{idx}].lineage.merkle_root"),
+                                    format!(
+                                        "{label}: declared merkle_root {decl:?} != recomputed {:?}",
+                                        tree.root_hex
+                                    ),
+                                ));
+                                break;
                             }
                         }
                         if mismatch.is_some() {

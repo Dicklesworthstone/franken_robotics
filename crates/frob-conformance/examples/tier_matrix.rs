@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 //! Print all cells before returning a failure, even when more than one binding is missing.
 use std::{env, fs, process::ExitCode};
 

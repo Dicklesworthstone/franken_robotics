@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Deterministic renderer for `docs/math/compendium.md` from `registries/compendium/d*.toml` (`N12-41`).
 //!

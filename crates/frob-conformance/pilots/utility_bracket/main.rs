@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Standalone CLI runner for the `N25e-13` utility-bracket pilot.
 //!

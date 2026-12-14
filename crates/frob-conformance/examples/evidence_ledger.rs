@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 //! CLI harness driver for `scripts/e2e/evidence_ledger.sh` (`N00-10`).
 //!
 //! Subcommands:

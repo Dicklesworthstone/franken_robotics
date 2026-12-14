@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Thin CLI example for thesis ceiling reports (`N00-17`, step 4).
 //!

@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Gate recorder example target (`N38b-19`, `ADR-GAUNT-01`).
 //!

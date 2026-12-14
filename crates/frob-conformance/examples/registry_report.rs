@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Registry report CLI example for `frob-conformance` (`N28cp2-01`, `N19c-27`, ADR-GAUNT-01, BD-025).
 //!

@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Thin CLI entrypoint for the sibling-fact probe runner (`N33a-09`, `N00-16`, `N33a-28`).
 //!

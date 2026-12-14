@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Read-only base-record validator, round-trip checker, and count reporter for
 //! `registries/gates.toml` (`N38b-18`, `frob.gates/1`).

@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Read-only CLI validator for `registries/gates.toml` (`frob.gates/1`, `N40-01`, `N40-03`).
 //!

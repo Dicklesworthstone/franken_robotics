@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 //! Print the gate register (`N40-02`) from a `frob.gates/1` file into a file of the caller's choice.
 //!

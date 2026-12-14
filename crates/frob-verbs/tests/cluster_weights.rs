@@ -395,7 +395,7 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
             InputSchema::compile_for(entry, &merged, registry).unwrap(),
         );
     }
-    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone());
     let runner = InProcess::new(pipeline, handler_table());
     let cx = DispatchCx::new();
 
@@ -624,7 +624,7 @@ fn live_weights_inspect_patch_and_diff_roundtrip() {
         Some(Some(frob_verbs::weights_harness::INTERIM_GAUNTLET_VALUE)),
         || {
             let interim_runner = InProcess::new(
-                Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
+                Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
                 handler_table(),
             );
             let exec_i = |verb: &str, args: Tree| {
@@ -919,7 +919,7 @@ fn live_weights_patch_wires_dormant_507_cosmetic_508_and_eval_accepts_weight_id_
             InputSchema::compile_for(entry, &merged, registry).unwrap(),
         );
     }
-    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone());
     let runner = InProcess::new(pipeline, handler_table());
     let cx = DispatchCx::new();
 
@@ -1024,7 +1024,7 @@ fn live_weights_patch_wires_dormant_507_cosmetic_508_and_eval_accepts_weight_id_
         Some(Some(frob_verbs::weights_harness::INTERIM_GAUNTLET_VALUE)),
         || {
             let interim_runner = InProcess::new(
-                Pipeline::new(VERBS.to_vec(), schemas.clone(), registry.clone()),
+                Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
                 handler_table(),
             );
             let exec_i = |verb: &str, args: Tree| {

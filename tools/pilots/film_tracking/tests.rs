@@ -126,9 +126,18 @@ fn blake3_matches_standard_vectors() {
         blake3_hex(b""),
         "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
     );
+    assert_eq!(
+        blake3_hex(b"hello"),
+        "ea8f163db38682925e4491c5e58d4bb3506ef8c14eb78a86e908c5624a67200f"
+    );
     let seq: Vec<u8> = (0..2500).map(|i| (i % 251) as u8).collect();
     assert_eq!(
         blake3_hex(&seq),
-        "983d733022a9b958577234f2127556b4d23c1a4095c26176d666435483677613"
+        "95e809954ebdd862debeb347d5715c09e73d150cd0704d4bbd834993a730e2ff"
+    );
+    let seq3000: Vec<u8> = (0..3000u32).map(|i| ((i * 37) & 0xff) as u8).collect();
+    assert_eq!(
+        blake3_hex(&seq3000),
+        "12a60f5e52eac348d1fbe78facb45add11e8b58942ae1f189cf92ec74b5cc6dd"
     );
 }

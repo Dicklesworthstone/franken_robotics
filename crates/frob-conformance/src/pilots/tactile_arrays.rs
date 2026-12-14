@@ -404,6 +404,18 @@ pub fn evaluate_taxel_grid(
     shear_q_n: f64,
     mode: TaxelSamplingMode,
 ) -> TaxelGridReport {
+    if !pitch_m.is_finite()
+        || pitch_m <= 0.0
+        || !fixture.radius_m.is_finite()
+        || fixture.radius_m <= 0.0
+    {
+        return TaxelGridReport {
+            normal_sum_n: 0.0,
+            rel_err_vs_p: if fixture.load_n > 0.0 { 1.0 } else { 0.0 },
+            cop_err_m: 0.0,
+            shear_sum_n: 0.0,
+        };
+    }
     let (cx, cy) = placement.offset_m(pitch_m);
     let half_idx = ((fixture.radius_m + cx.abs().max(cy.abs())) / pitch_m).ceil() as isize + 2;
     let area = pitch_m * pitch_m;

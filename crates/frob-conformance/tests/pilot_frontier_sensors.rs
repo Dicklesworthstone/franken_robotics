@@ -334,13 +334,16 @@ fn not_due_record() {
     let sb0 = backscatter_gate_strength(&bs, 1.0, BackscatterMode::TwoWayExtinction);
     let sb05 = backscatter_gate_strength(&bs, 1.5, BackscatterMode::TwoWayExtinction);
     let d_sat = bloom_saturation_threshold_range_m(&RetroBloomFixture::default());
-    println!(
-        "FRONTIER_SENSORS_METRICS {{\"events_per_pixel\":{},\"row_events\":{},\"sb_first_gate\":{:.6},\"sb_decay_0p5m\":{:.6},\"bloom_d_sat_m\":{:.6},\"cost_limit\":{:.2}}}",
-        event_count_per_pixel(4.0, 0.2, EventCameraMode::Honest),
-        ev_stream.len(),
-        sb0,
-        sb05,
-        d_sat,
-        FRONTIER_SENSOR_COST_LIMIT,
-    );
+    #[allow(clippy::print_stdout)]
+    {
+        println!(
+            "FRONTIER_SENSORS_METRICS {{\"events_per_pixel\":{},\"row_events\":{},\"sb_first_gate\":{:.6},\"sb_decay_0p5m\":{:.6},\"bloom_d_sat_m\":{:.6},\"cost_limit\":{:.2}}}",
+            event_count_per_pixel(4.0, 0.2, EventCameraMode::Honest),
+            ev_stream.len(),
+            sb0,
+            sb05,
+            d_sat,
+            FRONTIER_SENSOR_COST_LIMIT,
+        );
+    }
 }

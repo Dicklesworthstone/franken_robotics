@@ -233,12 +233,15 @@ fn falsifier_rule_table() {
         0.0,
         TaxelSamplingMode::CentreSampleMutant,
     );
-    println!(
-        "TACTILE_ARRAYS_METRICS {{\"p0_kpa\":{:.6},\"rho_s_mm\":{:.6},\"delta_p_n\":{:.6},\"honest_sum_n\":{:.12},\"mutant_centre_2mm_ratio\":{:.6}}}",
-        p0_kpa,
-        rho_s_mm,
-        delta_p_n,
-        rep.normal_sum_n,
-        mut_rep.normal_sum_n / fx.load_n,
-    );
+    #[allow(clippy::print_stdout)]
+    {
+        println!(
+            "TACTILE_ARRAYS_METRICS {{\"p0_kpa\":{:.6},\"rho_s_mm\":{:.6},\"delta_p_n\":{:.6},\"honest_sum_n\":{:.12},\"mutant_centre_2mm_ratio\":{:.6}}}",
+            p0_kpa,
+            rho_s_mm,
+            delta_p_n,
+            rep.normal_sum_n,
+            mut_rep.normal_sum_n / fx.load_n,
+        );
+    }
 }

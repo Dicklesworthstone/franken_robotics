@@ -363,10 +363,14 @@ pub fn first_false_near_return_m(
     fixture: &BackscatterSlabFixture,
     mode: BackscatterMode,
 ) -> Option<f64> {
-    if fixture.gate_delta_m <= 0.0 || fixture.slab_length_m < 0.0 {
+    if !fixture.gate_delta_m.is_finite()
+        || fixture.gate_delta_m <= 0.0
+        || !fixture.slab_length_m.is_finite()
+        || fixture.slab_length_m < 0.0
+    {
         return None;
     }
-    let steps = (fixture.slab_length_m / fixture.gate_delta_m).floor() as usize;
+    let steps = ((fixture.slab_length_m / fixture.gate_delta_m) + 1.0e-12).floor() as usize;
     for i in 0..=steps {
         let s = fixture.slab_entry_s0_m + (i as f64) * fixture.gate_delta_m;
         if backscatter_gate_strength(fixture, s, mode) >= fixture.s_min {

@@ -745,6 +745,19 @@ export class MealTraffic {
       );
       t.fixturePinS = fixturePinned ? t.fixturePinS + dt : 0;
       if (isProtected(t.agent)) continue;
+      // A laden sidestep can drift across the inside of a corner before the
+      // next waypoint. Once the root leaves walkable floor even a route back
+      // to the dock is refused. Allow one observation and the hold recheck
+      // for braking. Leave directed contact separation to the fitted solver.
+      if (dt > 0 && t.goal && t.plan.state === "make-way" && t.plan.waitFor && t.plan.facing === undefined &&
+          t.agent.kind === "robot" && t.agent.carrying_kg && !blocked?.agents.length && this.moving(t)) {
+        const at = t.agent.position, horizon = dt + RECHECK_S;
+        const stop: FloorPoint = [at[0] + t.velocity[0] * horizon, at[1] + t.velocity[1] * horizon];
+        if (this.walk.clear(at, at) && !this.walk.clear(at, stop)) {
+          this.setPlan(t, "hold", [at], t.plan.waitFor, "stop before the fixture");
+          continue;
+        }
+      }
       if (fixturePinned && t.fixturePinS >= TRAFFIC_STALL_S &&
           this.backOffFixture(t, blocked!.bodyFixture!, `step off ${blocked!.bodyFixture!.id}`)) {
         t.fixturePinS = 0;

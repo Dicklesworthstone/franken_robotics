@@ -49,6 +49,13 @@ beforeAll(async () => {
 
 const walkMap = () => new KitchenWalkMap(room.room_width_m, room.room_depth_m, room.static_aabbs, 0.30, 1.85);
 
+// Start contact replays from a real dispatch, then seed the observed traffic state.
+function plannedTrack(traffic: MealTraffic, id: string) {
+  const track = traffic['tracks'].get(id);
+  if (!track?.plan) throw new Error('No route for ' + id);
+  return track as typeof track & {plan: TrafficPlan};
+}
+
 interface Person {
   id: string;
   preset: StaffPreset;
@@ -747,6 +754,37 @@ describe('meal traffic decisions with a robot', () => {
     crew.dispatch({staff_id: id, seq: 1, preset: 'p50', at: {x, y, yaw}, goal: {x, y, yaw}, activity: 'walk'});
     return staffTrafficAgent(crew.frames()[0]!, activity);
   };
+
+  test('a loaded dog brakes before a sidestep takes it inside the holding cabinet clearance', () => {
+    // Seed 124, world 30 Hz. The route goes around the end of the cabinet,
+    // but the loaded gait drifts west of its first turn while stepping north.
+    const from: FloorPoint = [13.445, 9.595], at: FloorPoint = [13.43, 9.609], dock: FloorPoint = [13.547, 9.533];
+    const escape: FloorPoint[] = [[13.65, 9.65], [13.65, 13.15], [13.45, 13.35]];
+    const walk = walkMap();
+    expect(walk.clear(at, dock)).toBe(true);
+    expect(walk.clear(at, [13.39, 9.645])).toBe(false);
+    const dogAt = ([x, y]: FloorPoint) => ({
+      ...robotAgent('quad-arm-01', 'quad-arm', x, y, 0, 'crossing'), carrying_kg: 1.19351,
+    });
+    const decide = (start: FloorPoint, facing?: number, blocked = false) => {
+      const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+      const dog = dogAt(start);
+      traffic.observe(0, [dog]);
+      traffic.plan(dog.id, start, dock, 0);
+      traffic['setPlan'](plannedTrack(traffic, dog.id), 'make-way', escape, 'chef-line', 'clear the burner', facing);
+      const pin = new Map([[dog.id, {fraction: 0, agents: ['chef-line']}]]);
+      traffic.observe(5 / 30, [dogAt(at)], blocked ? pin : undefined);
+      return traffic;
+    };
+    const traffic = decide(from);
+    expect(traffic.current('quad-arm-01')).toMatchObject({state: 'hold', route: [at], waitFor: 'chef-line'});
+    traffic.observe(.3, [dogAt(at)]);
+    expect(traffic.current('quad-arm-01')).toMatchObject({state: 'go', waitFor: null});
+    expect(traffic.current('quad-arm-01')!.route.at(-1)).toEqual(dock);
+    expect(decide(at).current('quad-arm-01')!.state).toBe('make-way');
+    expect(decide(from, 0).current('quad-arm-01')!.state).toBe('make-way');
+    expect(decide(from, undefined, true).current('quad-arm-01')!.state).toBe('make-way');
+  });
 
   test('the loaded dog routes its macaroni carton around the cook on its actual driven aisle', async () => {
     // The cold 32 Hz shift at tick 3620. The chassis, extended wrist and held
@@ -1516,8 +1554,8 @@ describe('meal traffic decisions with a robot', () => {
     traffic.plan('chef-line', cookAt, [1.5, 13.4]);
     traffic.plan('optimus-01', robotAt, [6.2, 3.55]);
     // Seed both into cook=yield, robot=yield -> mutual stop sets cook=make-way, robot=hold.
-    const tCook = (traffic as any).tracks.get('chef-line');
-    const tRob = (traffic as any).tracks.get('optimus-01');
+    const tCook = plannedTrack(traffic, 'chef-line');
+    const tRob = plannedTrack(traffic, 'optimus-01');
     tCook.plan = {...tCook.plan, state: 'yield', waitFor: 'optimus-01', route: [[7.4, 13.0]], facing: Math.PI};
     tRob.plan = {...tRob.plan, state: 'yield', waitFor: 'chef-line', route: [[5.8, 13.0]]};
     const bothPin = new Map<string, TrafficBlocker>([
@@ -1583,9 +1621,9 @@ describe('meal traffic decisions with a robot', () => {
 
     // Case 1: Reproduce the captured three-party deadlock state (g1 detouring for chef-line,
     // chef-prep queued for g1-01, chef-line queued for g1-01) while g1 is pinned against chef-prep.
-    const tG1 = (traffic as any).tracks.get('g1-01');
-    const tPrep = (traffic as any).tracks.get('chef-prep');
-    const tLine = (traffic as any).tracks.get('chef-line');
+    const tG1 = plannedTrack(traffic, 'g1-01');
+    const tPrep = plannedTrack(traffic, 'chef-prep');
+    const tLine = plannedTrack(traffic, 'chef-line');
     tG1.plan = {...tG1.plan, state: 'detour', waitFor: 'chef-line', route: [[12.6, 7.6], [11.6, 8.48]], facing: undefined};
     tPrep.plan = {...tPrep.plan, state: 'queue', waitFor: 'g1-01', route: [prepAt]};
     tLine.plan = {...tLine.plan, state: 'queue', waitFor: 'g1-01', route: [lineAt]};
@@ -1652,8 +1690,8 @@ describe('meal traffic decisions with a robot', () => {
 
     // Case 1: Standing cook in hold:optimus-01 has fraction 1 (stationary), while idle optimus-01
     // in make-way:chef-line is blocked at fraction 0 against chef-line.
-    const tCook = (traffic as any).tracks.get('chef-line');
-    const tRob = (traffic as any).tracks.get('optimus-01');
+    const tCook = plannedTrack(traffic, 'chef-line');
+    const tRob = plannedTrack(traffic, 'optimus-01');
     tCook.plan = {...tCook.plan, state: 'hold', waitFor: 'optimus-01', route: [cookAt], facing: undefined};
     tRob.plan = {...tRob.plan, state: 'make-way', waitFor: 'chef-line', route: [[6.2, 13.85]], facing: undefined};
     const robotOnlyBlock = new Map<string, TrafficBlocker>([
@@ -1721,8 +1759,8 @@ describe('meal traffic decisions with a robot', () => {
       traffic.plan('chef-line', cookAgent.position, cookGoal);
       traffic.plan('optimus-01', optAgent.position, pastaGoal);
 
-      const tCook = (traffic as any).tracks.get('chef-line');
-      const tOpt = (traffic as any).tracks.get('optimus-01');
+      const tCook = plannedTrack(traffic, 'chef-line');
+      const tOpt = plannedTrack(traffic, 'optimus-01');
       tCook.plan = {...tCook.plan, state: 'go', waitFor: null, route: [cookGoal], facing: undefined};
       tOpt.plan = {...tOpt.plan, state: startState, waitFor: 'chef-line', route: [pastaGoal], facing: undefined};
 

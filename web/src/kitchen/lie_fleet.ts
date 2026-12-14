@@ -104,6 +104,19 @@ export function quadArmFolded(angles: Readonly<Record<string, number>> | undefin
   if (!angles) return true;
   return Object.entries(QUAD_ARM_FOLD).every(([n, a]) => angles[n] === undefined || Math.abs(angles[n]! - a) <= QUAD_ARM_FOLDED_RAD);
 }
+
+/** At a loaded dock the balancing step can swing the free fingers into the thigh.
+ * Keep that shoulder at the figure's idle roll through the world's rate-limited
+ * posture motor. Leave the working arm and any two-handed command untouched. */
+export function optimusDockPosture(work: Record<string, number> | null, loadKg: number) {
+  if (!work || !(loadKg > 0)) return work;
+  const left = work["left.shoulder.roll"] !== undefined, right = work["right.shoulder.roll"] !== undefined;
+  if (left === right) return work;
+  const free = left ? "right" : "left";
+  if (Object.keys(work).some(name => name.startsWith(free + "."))) return work;
+  return {...work, [free + ".shoulder.roll"]: left ? -.09 : .09};
+}
+
 /** How near a precise dock, and how nearly facing it, a humanoid in the world stops walking and steps each foot onto its
  * own foothold beside the dock instead [m, rad]; once stepping, it keeps to the dock within the larger reach. */
 const BIPED_STANCE_REACH_M = 0.15;
@@ -2963,7 +2976,8 @@ export class CommissaryFleetController {
       }
       return out;
     }
-    return this.armPosture?.(robot.id) ?? null;
+    const work = this.armPosture?.(robot.id) ?? null;
+    return robot.archetype_id === "optimus" && docking ? optimusDockPosture(work, robot.payload?.mass_kg ?? 0) : work;
   }
 
   snapshot(obstacles = this.activeObstacles()): FleetPacket {

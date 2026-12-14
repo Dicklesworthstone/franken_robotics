@@ -5,7 +5,7 @@ import { makers, type Link } from "./figures/bodies";
 import { QUAD_ARM } from "./figures/quad-arm";
 import { initKitchenWasm } from "./kitchen/badas_edge";
 import { KitchenCadFleet } from "./kitchen/body_mesh";
-import { CommissaryFleetController, manifestFromKitchenFiles, projectFleetMotion } from "./kitchen/lie_fleet";
+import { CommissaryFleetController, manifestFromKitchenFiles, optimusDockPosture, projectFleetMotion } from "./kitchen/lie_fleet";
 import { KitchenStaffCrew, parseStaffManifest } from "./kitchen/kitchen_staff";
 import { clearOfPickupStation, MealWorkcell } from "./kitchen/meal_workcell";
 import { type MovingFixtures, SERVICE_GRASP, ServiceContacts, visibleSolids } from "./kitchen/meal_contacts";
@@ -688,6 +688,87 @@ test.each([30, 32])("a stalled sink stance yields only the supported unheld pick
   expect(batch.assignments.get(cook.id)).toMatchObject({id: "board", phase: "collect", progress: 0});
   cell.dispose();
 });
+
+test("the free shoulder clears the measured index and hip without overwriting a working joint (2ufwz)", async () => {
+  const map = manifestFromKitchenFiles(await asset("assets/commissary_catering_3200.site_metadata.json").json(), scene);
+  const fleet = new CommissaryFleetController(map, "service"), cad = new KitchenCadFleet();
+  fleet.startServiceShift("hybrid");
+  const r = fleet.snapshot().robots.find(body => body.id === "optimus-01")!;
+  // Raw world encoder sample from tick 5388. Whole-body translation/attitude
+  // cancel in this self-distance. This checks the target, not motor response.
+  const angles = {
+    "waist.yaw": .0020894856, "waist.pitch": -.0732937329,
+    "right.shoulder.pitch": .0743266527, "right.shoulder.roll": .0630968243, "right.shoulder.yaw": .0363287013,
+    "right.elbow": .2314684984, "right.forearm.roll": .2222258229,
+    "right.wrist.pitch": -.161145036, "right.wrist.yaw": -.1238998902,
+    "right.hand.index.mcp": .1981501499, "right.hand.index.pip": .2339832408,
+    "right.hip.yaw": -.0894905058, "right.hip.roll": -.0227034761, "right.hip.pitch": .5791337652,
+  };
+  const gap = (roll: number) => {
+    r.joints = {...r.joints, physics: "frankensim-world", world_root: [0, 0, .88465],
+      leg_angles_rad: {...angles, "right.shoulder.roll": roll}};
+    cad.sync([r], r.id, null, false);
+    cad.group.updateMatrixWorld(true);
+    const links = cad.visuals.get(r.id)!.posed;
+    const finger = links.find(p => p.link.name === "right.hand.index.pip")!;
+    const thigh = links.find(p => p.link.name === "right.hip.pitch")!;
+    return solidGap(bodyLinkShapes(finger.link)[2]!, poseFromThreeMatrix(finger.node.matrixWorld),
+      bodyLinkShapes(thigh.link)[1]!, poseFromThreeMatrix(thigh.node.matrixWorld)).gap;
+  };
+  expect(gap(angles["right.shoulder.roll"])).toBeCloseTo(-.008349523, 6);
+  const work = {"left.shoulder.roll": -.0726, "left.elbow": .5956, "waist.pitch": angles["waist.pitch"]};
+  const command = optimusDockPosture(work, 2.1655)!;
+  expect(command).toMatchObject(work);
+  expect(gap(command["right.shoulder.roll"]!)).toBeGreaterThan(0);
+  const rest = worldRobotModels().optimus!.restAngles!;
+  expect(command["right.shoulder.roll"]).toBe(rest["right.shoulder.roll"]);
+  expect(optimusDockPosture({"right.shoulder.roll": .07}, 2)!["left.shoulder.roll"]).toBe(rest["left.shoulder.roll"]);
+  for (const other of [null, {"waist.pitch": .03}, {...work, "right.elbow": .1}, {...work, "right.shoulder.roll": .02}]) {
+    expect(optimusDockPosture(other, 2)).toBe(other);
+  }
+  expect(optimusDockPosture(work, 0)).toBe(work);
+});
+
+test("Optimus seats both pads on the cooler bar with one tick of world readback delay", async () => {
+  expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer()});
+  const fixtures = await asset("world/fixture_twins.json").json();
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  controller.useWorldPhysics(new DelayedWorldPhysics(new WorldFleet(bindings, worldRobotModels(), fixtures), 1));
+  controller.armPosture = id => cadFleet.workArmAngles(id);
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  const id = "optimus-01", tray = localProps.cargo.get("produce")!, hz = 32, dt = 1 / hz;
+  const start = tray.getWorldPosition(new Vector3()), at = new Vector3();
+  let packet = controller.snapshot(), held = 0;
+  let closest = Infinity;
+  // From storage, the delayed approach can leave only 10 µm of combined
+  // compression. Overdriving the loose pad swaps the air gap every tick.
+  for (let tick = 0; tick < 38 * hz; tick++) {
+    cell.beforeStep(dt, packet);
+    packet = controller.step(dt, idleCamera);
+    cell.afterStep(packet);
+    if (contacts.last?.agents.get(id)?.carried.produce) {
+      expect(batch.lots.produce).toMatchObject({holder: id});
+      expect(contacts.grasp.opposedPinch(id, "produce", cadFleet)).toBe(true);
+      // The free index entered the thigh on the first loaded step (2ufwz).
+      // Measure the committed poses even on ticks where CCD reports no stop.
+      const solids = contacts.world.agentSolids(id), {links} = contacts.world.committedPose(id)!;
+      const finger = solids.find(s => s.link === "right.hand.index.pip" && s.shape === 2)!;
+      const thigh = solids.find(s => s.link === "right.hip.pitch" && s.shape === 1)!;
+      closest = Math.min(closest, solidGap(finger.solid, links[finger.link]!, thigh.solid, links[thigh.link]!).gap);
+      held++;
+    }
+  }
+  expect(held).toBeGreaterThan(32);
+  expect(Number.isFinite(closest)).toBe(true);
+  expect(closest).toBeGreaterThanOrEqual(0);
+  expect(batch.assignments.get(id)).toMatchObject({id: "produce", phase: "deliver"});
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  expect(start.distanceTo(tray.getWorldPosition(at))).toBeGreaterThan(.5);
+  cell.dispose();
+}, 120_000);
 
 test("a single pad on the cooler bar yields to the cook after a sustained hard shoulder stop", async () => {
   expect((await initKitchenWasm())?.WasmKitchenPhysics).toBeDefined();

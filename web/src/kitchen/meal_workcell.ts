@@ -4163,7 +4163,11 @@ export class MealWorkcell {
             requested = this.at.clone();
           } else if (seatPinch) {
             const n = loose.normal;
-            const close = Math.max(0, loose.gap_m + (atShelf && cargo === "produce" ? preloadM / 4 : preloadM));
+            // At the cooler the pads can have only a few micrometres of combined
+            // compression. Asking for more on the loose side lifts the other pad
+            // off the bar, alternating the loaded finger every control tick.
+            const preload = atShelf && cargo === "produce" ? Math.min(preloadM / 4, -netGapM / 2) : preloadM;
+            const close = Math.max(0, loose.gap_m + preload);
             requested = this.at.clone().addScaledVector(new Vector3(n[0], n[2], -n[1]), -close);
             const shell = this.contacts.world.gapsBetween({agent: r.id, link: loose.a.link},
               {agent: cargo, shape: loose.b.shape}, preloadM).find(c => c.a.shape !== loose.a.shape) ??
@@ -4203,7 +4207,8 @@ export class MealWorkcell {
       cad.setWorkTarget(r.id, requested, opening, gripStep, pitch,
         { attitude: liftAttitude, precision: seatPinch ? "carry" : precision, seatContacts,
           selfContacts: carrySelfContacts?.length ? carrySelfContacts : undefined,
-          positionToleranceM: seatPinch || lowBoard || (wash && r.joints.world_root && stage && stage.step >= 2)
+          positionToleranceM: seatPinch && atShelf && a?.id === "produce" ? GRASP_SURFACE_TOLERANCE_M :
+            seatPinch || lowBoard || (wash && r.joints.world_root && stage && stage.step >= 2)
             ? this.contacts.grasp.give / 64 : undefined,
           returnToGait: r.archetype_id === "g1" || r.archetype_id === "optimus",
           chestTurn: loweringToSink ? this.sinkChestTurn(r.id, Boolean(r.joints.world_root))?.next : undefined });

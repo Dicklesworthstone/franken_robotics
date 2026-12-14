@@ -1,0 +1,25 @@
+# synthetic
+# Planted negative-control fixture for NC-0450 (N10a-01 / GATE-GAUNT-01, plant b):
+# active construction row whose `failing_test.control` has never been caught.
+
+schema = "frob.constructions/1"
+
+[[construction]]
+id = "C-01"
+title = "Configuration is a Lie group, and joints are subgroups"
+tier = ["S", "F"]
+chapters = ["13", "14"]
+crates = ["frob-lie", "frob-model"]
+contract = "docs/math/TEMPLATE.md"
+status = "active"
+rust_type = "frob_core::id::Blake3"
+verb = "doctor"
+failing_test = { test = "frob-conformance::g0_doctrine::d2_register_identity", control = "NC-0001" }
+payoff = { gate = "GATE-GAUNT-01", measured = "ok", by = "M0" }
+statements = ["C-00.S1"]
+known_answers = []
+cards = []
+gates = ["GATE-GAUNT-01"]
+pilot = []
+generic_comparator = "rank of constraint Jacobian"
+retired_when = ""

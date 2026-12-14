@@ -1,0 +1,809 @@
+# FrankenRobotics mathematical construction register (N10a-01, §9 D-2, §10).
+#
+# Physical canonical file: crates/frob-conformance/registry/constructions.toml
+# Schema: frob.constructions/1 (strict frob-core::registry::toml subset, N34p2-01).
+# Identifiers C-01 to C-40 are fixed once, never renumbered, and never reused.
+# Identity fields (id, title, tier, chapters, crates) are FACT from §10;
+# obligation and cross-reference fields are filled by each SPEC-C-nn bead.
+
+schema = "frob.constructions/1"
+
+[[construction]]
+id = "C-01"
+title = "Configuration is a Lie group, and joints are subgroups"
+tier = ["S", "F"]
+chapters = ["13", "14"]
+crates = ["frob-lie", "frob-model"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-02"
+title = "The frame groupoid and typed spatial algebra"
+tier = ["S"]
+chapters = ["13"]
+crates = ["frob-lie"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-03"
+title = "Inertia lives on a cone"
+tier = ["S", "F"]
+chapters = ["13", "14"]
+crates = ["frob-lie", "frob-model"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-04"
+title = "Dynamics is the Euler–Poincaré equation on a tree"
+tier = ["S"]
+chapters = ["16"]
+crates = ["frob-dyn"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-05"
+title = "Time stepping stays on the group"
+tier = ["S", "F"]
+chapters = ["16"]
+crates = ["frob-lie", "frob-dyn"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-06"
+title = "Contact is a cone program in the dual algebra"
+tier = ["S", "F"]
+chapters = ["18"]
+crates = ["frob-algebra", "frob-contact"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-07"
+title = "Wheels are a distribution, and maneuvering is a Lie bracket"
+tier = ["S", "F"]
+chapters = ["18", "28"]
+crates = ["frob-contact", "frob-analyze"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-08"
+title = "Locomotion is holonomy"
+tier = ["F"]
+chapters = ["28"]
+crates = ["frob-analyze"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-09"
+title = "A morphology has two symmetry groups"
+tier = ["S", "F"]
+chapters = ["13", "23"]
+crates = ["frob-algebra", "frob-learn"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-10"
+title = "Gaits are subgroups, and their timing is max-plus linear"
+tier = ["F"]
+chapters = ["22"]
+crates = ["frob-algebra", "frob-gait"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-11"
+title = "Kinematics is algebraic geometry"
+tier = ["S", "F", "M"]
+chapters = ["13", "28"]
+crates = ["frob-lie", "frob-analyze"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-12"
+title = "A robot is a composition over typed ports"
+tier = ["F"]
+chapters = ["14"]
+crates = ["frob-design", "frob-model"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-13"
+title = "Estimation and control live on groups"
+tier = ["S", "F"]
+chapters = ["22"]
+crates = ["frob-control"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-14"
+title = "Kernels are derived, typed by dimension, and carry certificates"
+tier = ["F"]
+chapters = ["21"]
+crates = ["frob-kir"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-15"
+title = "Evidence is a test martingale"
+tier = ["S"]
+chapters = ["24", "28"]
+crates = ["frob-arena"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-16"
+title = "A gait is a hybrid orbit: saltation, return maps, labeled derivatives"
+tier = ["F"]
+chapters = ["16", "22"]
+crates = ["frob-dyn", "frob-gait"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-17"
+title = "A mission is a quantified set of designs"
+tier = ["F"]
+chapters = ["25"]
+crates = ["frob-mission"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-18"
+title = "Assumptions form a lattice, and verdicts have polarity"
+tier = ["F"]
+chapters = ["25", "28"]
+crates = ["frob-mission"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-19"
+title = "Information has a clock: causal policies and indistinguishability"
+tier = ["S", "F"]
+chapters = ["20", "25"]
+crates = ["frob-sense", "frob-mission"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-20"
+title = "Observability is a Gramian modulo a gauge"
+tier = ["S"]
+chapters = ["20", "22"]
+crates = ["frob-sense", "frob-analyze"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-21"
+title = "Designs are canonical up to the similarity group"
+tier = ["S", "F"]
+chapters = ["14", "17"]
+crates = ["frob-model", "frob-phylum"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-22"
+title = "A campaign is quotiented by symmetry orbits"
+tier = ["S", "F"]
+chapters = ["17", "28"]
+crates = ["frob-algebra", "frob-phylum"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-23"
+title = "A family policy is a section, and edits transport it"
+tier = ["F"]
+chapters = ["23"]
+crates = ["frob-learn"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-24"
+title = "A geometric-algebra policy on the kinematic tree"
+tier = ["M"]
+chapters = ["23"]
+crates = ["frob-learn"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-25"
+title = "Fidelity tiers are coupled estimators"
+tier = ["S", "F"]
+chapters = ["24", "28"]
+crates = ["frob-arena"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-26"
+title = "Rungs are trusted by rank agreement and conformal margins"
+tier = ["F"]
+chapters = ["28"]
+crates = ["frob-opt"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-27"
+title = "Rare failures: bounded weights certify, splitting explores"
+tier = ["S", "F"]
+chapters = ["26"]
+crates = ["frob-nemesis"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-28"
+title = "A failure has a minimal counterexample world"
+tier = ["F"]
+chapters = ["26"]
+crates = ["frob-nemesis"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-29"
+title = "A deterministic forkable simulator is a causal model"
+tier = ["S"]
+chapters = ["27"]
+crates = ["frob-autopsy"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-30"
+title = "Requirements are temporal logic over unit-normalized predicates"
+tier = ["S"]
+chapters = ["24"]
+crates = ["frob-spec"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-31"
+title = "Safety is an energy budget first, a filter second"
+tier = ["F", "M"]
+chapters = ["22"]
+crates = ["frob-shield"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-32"
+title = "Region certificates and dual witnesses of infeasibility"
+tier = ["F"]
+chapters = ["25"]
+crates = ["frob-mission", "frob-cert"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-33"
+title = "Clearance is certified from both sides"
+tier = ["F"]
+chapters = ["19"]
+crates = ["frob-scene"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-34"
+title = "Linkage synthesis: an exact bounded lane and a continuation lane"
+tier = ["F", "M"]
+chapters = ["28"]
+crates = ["frob-synth"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-35"
+title = "Structure and life: topology, fatigue, tolerance"
+tier = ["F"]
+chapters = ["31"]
+crates = ["frob-foundry"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-36"
+title = "The trapezoidal variational step and the discrete nonholonomic step"
+tier = ["F", "S"]
+chapters = ["16"]
+crates = ["frob-dyn"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-37"
+title = "The four-dimensional contact cone and joint-level rows"
+tier = ["S"]
+chapters = ["18", "15"]
+crates = ["frob-contact", "frob-actuate"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-38"
+title = "Actuators are port-Hamiltonian with a thermal node"
+tier = ["S"]
+chapters = ["15"]
+crates = ["frob-actuate"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-39"
+title = "The value of an experiment, and the design of a probe"
+tier = ["S", "F"]
+chapters = ["28", "30"]
+crates = ["frob-opt", "frob-ground"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""
+
+[[construction]]
+id = "C-40"
+title = "Dominance is unreachability in a product system"
+tier = ["F"]
+chapters = ["25"]
+crates = ["frob-mission"]
+contract = ""
+status = "active"
+rust_type = ""
+verb = ""
+failing_test = { test = "", control = "" }
+payoff = { gate = "", measured = "", by = "" }
+statements = []
+known_answers = []
+cards = []
+gates = []
+pilot = []
+generic_comparator = ""
+retired_when = ""

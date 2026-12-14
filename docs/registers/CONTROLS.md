@@ -48,5 +48,10 @@ Generated from `crates/frob-conformance/registry/controls.toml` and `crates/frob
 | NC-0446 | GATE-HAB-14 | GATE-HAB-14 | planted-input | M3 | obligation | — | N19c-15:hab-14-planted-mirror-and-retrofit-leak |
 | NC-0447 | GATE-HAB-15 | GATE-HAB-15 | planted-input | M6 | obligation | — | N19c-36:hab-15-stale-farfield-tile-reuse |
 | NC-0448 | GATE-HAB-16 | GATE-HAB-16 | planted-input | M2 | obligation | — | N19c-40:hab-16-local-param-sort-mutant |
+| NC-0449 | GATE-GAUNT-01 | GATE-GAUNT-01 | planted-input | M0 | runnable | — | frob-conformance::constructions::check_register |
+| NC-0450 | GATE-GAUNT-01 | GATE-GAUNT-01 | planted-input | M0 | runnable | — | frob-conformance::constructions::check_register |
+| NC-0451 | GATE-GAUNT-01 | GATE-GAUNT-01 | planted-input | M0 | runnable | — | frob-conformance::constructions::validate_contract_shape |
+| NC-0452 | GATE-GAUNT-01 | GATE-GAUNT-01 | planted-input | M0 | runnable | — | frob-conformance::constructions::validate_contract_reading_rules |
+| NC-0453 | GATE-GAUNT-01 | GATE-GAUNT-01 | planted-input | M0 | runnable | — | frob-conformance::constructions::validate_contract_reading_rules |
 
-Summary: 43 controls (obligation: 37, runnable: 6; history records: 0).
+Summary: 48 controls (obligation: 37, runnable: 11; history records: 0).

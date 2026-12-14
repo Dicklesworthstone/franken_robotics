@@ -523,3 +523,63 @@ expect = "GATE-HAB-16 two-plane occlusion test detects background returned inste
 fixture = "fixtures/habitat/nc_0448_hab_16_local_param_sort.toml"
 due = "M2"
 state = "obligation"
+
+[[control]]
+id = "NC-0449"
+seed = "GATE-GAUNT-01"
+gate = ["GATE-GAUNT-01"]
+kind = "planted-input"
+target = "frob-conformance::constructions::check_register"
+defect = "planted active construction row with empty verb past its first gate milestone"
+expect = "g0_doctrine fails with missing-verb naming C-01 and verb obligation"
+fixture = "fixtures/gauntlet/d2_empty_verb_past_milestone.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0450"
+seed = "GATE-GAUNT-01"
+gate = ["GATE-GAUNT-01"]
+kind = "planted-input"
+target = "frob-conformance::constructions::check_register"
+defect = "planted active construction row whose failing_test.control was never caught"
+expect = "g0_doctrine fails with uncaught-control naming C-01 and failing_test.control"
+fixture = "fixtures/gauntlet/d2_uncaught_control.toml"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0451"
+seed = "GATE-GAUNT-01"
+gate = ["GATE-GAUNT-01"]
+kind = "planted-input"
+target = "frob-conformance::constructions::validate_contract_shape"
+defect = "planted construction contract with statement proof class Verified outside the closed set"
+expect = "g0_doctrine d2_contract_shape fails with forbidden-verified-word naming Verified"
+fixture = "fixtures/gauntlet/d2_verified_proof_class.md"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0452"
+seed = "GATE-GAUNT-01"
+gate = ["GATE-GAUNT-01"]
+kind = "planted-input"
+target = "frob-conformance::constructions::validate_contract_reading_rules"
+defect = "planted construction contract carrying a numeric threshold without TARGET or FACT label"
+expect = "g0_doctrine d2_reading_rules fails with unlabeled-threshold"
+fixture = "fixtures/gauntlet/d2_unlabeled_threshold.md"
+due = "M0"
+state = "runnable"
+
+[[control]]
+id = "NC-0453"
+seed = "GATE-GAUNT-01"
+gate = ["GATE-GAUNT-01"]
+kind = "planted-input"
+target = "frob-conformance::constructions::validate_contract_reading_rules"
+defect = "planted construction contract with a foundation line omitting its commit pin"
+expect = "g0_doctrine d2_reading_rules fails with foundation-missing-pin"
+fixture = "fixtures/gauntlet/d2_foundation_missing_pin.md"
+due = "M0"
+state = "runnable"

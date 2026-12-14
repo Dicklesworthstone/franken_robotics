@@ -31,7 +31,7 @@ threshold = "Every gate recorded as PASS has a registered negative control that 
 milestone = "M0"
 recurring = true
 tier = ["G0:host"]
-controls = ["NC-0001"]
+controls = ["NC-0001", "NC-0449", "NC-0450", "NC-0451", "NC-0452", "NC-0453"]
 
 [[gate.part]]
 milestone = "M0"

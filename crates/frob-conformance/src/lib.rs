@@ -8,6 +8,9 @@
 //!   two-lane milestone-gated status reporting (`status()`), and `cards_registry_complete`
 //!   coverage lint (`NEG-01`, Appendix E).
 //! - `compendium`: exact mathematical oracle library, registry validator, and doc renderer (`N12-41`).
+//! - `constructions`: mathematical construction register (`registry/constructions.toml`,
+//!   `frob.constructions/1`, `C-01`..`C-40`), contract template shape & reading-rule validators,
+//!   D-2 four-obligation & grace-rule check, exit-template check, and G0 receipt writer (`N10a-01`).
 //! - `e2e`: `std`-only end-to-end log tooling (`STD-E2E`).
 //! - `exit`: milestone exit tooling and open-question register (`registries/open.toml`, `N41-03`).
 //! - `fixtures`: frozen conformance fixtures and independent exact evaluators (`gate07`, `N25a-14`).
@@ -88,6 +91,7 @@ pub mod bets;
 pub mod cards;
 pub mod catalogue;
 pub mod compendium;
+pub mod constructions;
 pub mod control_runner;
 pub mod controls;
 pub mod controls_print;

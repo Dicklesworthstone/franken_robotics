@@ -239,6 +239,22 @@ test('world training accepts only a matching original RGB sample with a complete
     {substep_s: 0}, {substep_s: .1}, {moving_box_support: 1}, {moving_box_support: true}]) {
     assert.throws(() => win.add(world(17, {...peak, ...bad}), fixed), /bumper|moving fixture/);
   }
+  // Impulse readings predate moving fixture metadata. Keep a peak-only recording separate.
+  const force = {contact_peak_n: 25};
+  const integrated = {...force, contact_impulse_ns: .1, substep_s: .004};
+  for (const bad of [{...force, contact_impulse_ns: .1}, {...force, substep_s: .004},
+    {contact_impulse_ns: .1, substep_s: .004}, {...integrated, contact_impulse_ns: -1},
+    {...integrated, contact_impulse_ns: Infinity}, {...integrated, substep_s: 0}, {...integrated, substep_s: .04}]) {
+    assert.throws(() => win.add(world(17, bad)), /bumper/);
+  }
+  for (const [before, after] of [[force, integrated], [integrated, force]]) {
+    const buffer = new EyeTrajectoryWindows(1, false, true);
+    assert.equal(buffer.add(world(0, before)), undefined);
+    for (let i = 1; i <= 16; ++i) assert.equal(buffer.add(world(i, after)), undefined);
+    const frames = buffer.add(world(17, after)).world_safety.frames;
+    assert.equal(frames[0].exposure_tick, 4);
+    assert(frames.every(f => f.contact_impulse_ns === after.contact_impulse_ns && f.substep_s === after.substep_s));
+  }
   for (const change of ['module', 'support', 'peak', 'body']) {
     const buffer = new EyeTrajectoryWindows(1, false, true);
     const next = {generation: 1, world_physics: {...fixed.world_physics}};

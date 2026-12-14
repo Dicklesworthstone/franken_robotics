@@ -116,7 +116,9 @@ def load_clip(row):
     require(all(isinstance(label, dict) for label in labels), "expected world readings")
     peak = "contact_peak_n" in labels[0]
     sampled = "contact_n" in labels[0]
-    require((not motion_known or peak) and (not peak or sampled), "incomplete bumper readings")
+    integrated = "contact_impulse_ns" in labels[0]
+    require((not motion_known or integrated) and (not integrated or peak) and (not peak or sampled),
+            "incomplete bumper readings")
     clock = labels[0].get("world_clock", "fixed")
     require(clock == "rounded-4ms" or "world_clock" not in labels[0], "unsupported world clock")
     previous = None
@@ -132,13 +134,14 @@ def load_clip(row):
         require(("moving_box_support" in label) == motion_known and
                 (not motion_known or label["moving_box_support"] is world["moving_box_support"]),
                 "moving fixture support changed during clip")
-        require(("contact_peak_n" in label) == peak and ("contact_n" in label) == sampled,
+        require(("contact_peak_n" in label) == peak and ("contact_n" in label) == sampled and
+                ("contact_impulse_ns" in label) == integrated and ("substep_s" in label) == integrated,
                 "bumper sampling changed during clip")
         if sampled:
             last = scalar(label["contact_n"])
             require(last >= 0 and (not peak or scalar(label["contact_peak_n"]) >= last), "invalid bumper force")
-        if motion_known:
-            require(scalar(label.get("contact_impulse_ns")) >= 0 and 0 < scalar(label.get("substep_s")) <= native_step,
+        if integrated:
+            require(scalar(label["contact_impulse_ns"]) >= 0 and 0 < scalar(label["substep_s"]) <= native_step,
                     "invalid bumper impulse or substep")
         require(("world_clock" not in label if clock == "fixed" else label.get("world_clock") == clock),
                 "world clock changed during clip")

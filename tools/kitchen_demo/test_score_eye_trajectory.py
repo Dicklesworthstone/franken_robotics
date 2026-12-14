@@ -37,6 +37,35 @@ def model(paths, mode):
 
 
 class EyeTrajectoryTests(unittest.TestCase):
+    def test_bumper_integrals_without_moving_fixture_metadata(self):
+        row = recording()
+        frames = row["world_safety"]["frames"]
+        for frame in frames:
+            frame.update(contact_n=2., contact_peak_n=25.)
+        self.assertEqual(eye.load_clip(row).identity["bumper"], "substep-peak")
+        for frame in frames:
+            frame.update(contact_impulse_ns=.1, substep_s=.004)
+        self.assertEqual(eye.load_clip(row).identity["bumper"], "substep-peak")
+        for index in (0, 7, 15):
+            for drop in (("contact_impulse_ns",), ("substep_s",), ("contact_impulse_ns", "substep_s")):
+                with self.subTest(index=index, drop=drop):
+                    bad = copy.deepcopy(row)
+                    for key in drop:
+                        del bad["world_safety"]["frames"][index][key]
+                    with self.assertRaises(ValueError):
+                        eye.load_clip(bad)
+        for key, value in (("contact_impulse_ns", -1.), ("contact_impulse_ns", math.inf),
+                           ("substep_s", 0.), ("substep_s", .04)):
+            with self.subTest(key=key, value=value):
+                bad = copy.deepcopy(row)
+                bad["world_safety"]["frames"][7][key] = value
+                with self.assertRaises(ValueError):
+                    eye.load_clip(bad)
+        for frame in frames:
+            del frame["contact_peak_n"]
+        with self.assertRaises(ValueError):
+            eye.load_clip(row)
+
     def test_native_fixture_and_bumper_provenance_survive_scoring(self):
         row = recording()
         old = eye.load_clip(row)

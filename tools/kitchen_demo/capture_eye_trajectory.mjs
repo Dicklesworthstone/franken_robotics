@@ -42,9 +42,10 @@ function sampledSafety(frame) {
 // Older sites expose just the last solver sample. Never mix it with substep peaks in one input window.
 function checkBumper(s) {
   const hasPeak = 'contact_peak_n' in s;
+  const integrated = 'contact_impulse_ns' in s || 'substep_s' in s;
   if (s.contact_n < 0 || (hasPeak && (!Number.isFinite(s.contact_peak_n) || s.contact_peak_n < s.contact_n)) ||
-      ('moving_box_support' in s && (typeof s.moving_box_support !== 'boolean' || !hasPeak ||
-        !Number.isFinite(s.contact_impulse_ns) || s.contact_impulse_ns < 0 ||
+      ('moving_box_support' in s && (typeof s.moving_box_support !== 'boolean' || !integrated)) ||
+      (integrated && (!hasPeak || !Number.isFinite(s.contact_impulse_ns) || s.contact_impulse_ns < 0 ||
         !Number.isFinite(s.substep_s) || s.substep_s <= 0 || s.substep_s > s.reading_dt_s))) {
     throw new Error('Invalid world-safety bumper or moving fixture metadata');
   }
@@ -172,6 +173,7 @@ export class EyeTrajectoryWindows {
       const now = f.world_safety, last = stream.world;
       if (!last || now.world_build !== last.world_build || now.fixture_geometry !== last.fixture_geometry ||
           now.moving_box_support !== last.moving_box_support || ('contact_peak_n' in now) !== ('contact_peak_n' in last) ||
+          ('contact_impulse_ns' in now) !== ('contact_impulse_ns' in last) ||
           now.body_model !== last.body_model ||
           !isDeepStrictEqual(source?.world_physics, old?.world_physics) ||
           !consecutiveWorldClock(last, now)) stream.frames = [];

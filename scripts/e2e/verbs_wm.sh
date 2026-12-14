@@ -229,124 +229,112 @@ python3 "${GEN_HEADS_PY}" "${ZERO_HEAD}" "${BIASED_HEAD}" "${NONCONST_HEAD}"
 
 # Default CLI calls (no diagnostic backend env) must refuse FROB-REF-724 (exit 5) at /mechanism
 # with no scored result and no successful model receipt.
-e2e_cmd --name "wm_rollout_default_unavail_1" -- \
+wm_check_refusal() {
+  local prefix="wm_rollout_$1"
+  e2e_assert_eq "${prefix}_exit" "${E2E_LAST_EXIT}" "$2"
+  e2e_assert_json "${prefix}_ok" "/ok" "false"
+  e2e_assert_json "${prefix}_code" "/refusal/code" "$3"
+  e2e_assert_json "${prefix}_ptr" "/refusal/pointer" "$4"
+  python3 - "${E2E_LAST_STDOUT}" <<'PY'
+import json, sys
+from pathlib import Path
+
+doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+if "result" in doc:
+    raise SystemExit("refused wm.rollout emitted a result")
+PY
+}
+
+e2e_cmd --name "wm_rollout_default_unavail_1" --expect-exit 5 -- \
   env -u FROB_WM_ROLLOUT_BACKEND -u FROB_WM_RENDER_BACKEND \
   "${FROB_BIN}" wm rollout wm:0000 \
     --head "${ZERO_HEAD}" --design ackermann-a --ticks 8 --key wmr-e2e-unavail-1 --json
-e2e_assert_eq "wm_rollout_unavail_1_exit" "${E2E_LAST_EXIT}" "5"
-e2e_assert_json "wm_rollout_unavail_1_ok" "/ok" "false"
-e2e_assert_json "wm_rollout_unavail_1_code" "/refusal/code" "FROB-REF-724"
-e2e_assert_json "wm_rollout_unavail_1_ptr" "/refusal/pointer" "/mechanism"
-python3 - "${E2E_LAST_STDOUT}" <<'PY'
-import json, sys
-from pathlib import Path
+wm_check_refusal unavail_1 5 FROB-REF-724 /mechanism
 
-doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-assert "result" not in doc, f"unavailable wm.rollout emitted scored result: {doc}"
-assert doc["refusal"]["code"] == "FROB-REF-724"
-assert doc["refusal"]["pointer"] == "/mechanism"
-PY
-
-e2e_cmd --name "wm_rollout_default_unavail_2" -- \
+e2e_cmd --name "wm_rollout_default_unavail_2" --expect-exit 5 -- \
   env -u FROB_WM_ROLLOUT_BACKEND -u FROB_WM_RENDER_BACKEND \
   "${FROB_BIN}" wm rollout nexar-1b \
     --head "${NONCONST_HEAD}" --design passenger-car --ticks 8 --key wmr-e2e-unavail-2 --json
-e2e_assert_eq "wm_rollout_unavail_2_exit" "${E2E_LAST_EXIT}" "5"
-e2e_assert_json "wm_rollout_unavail_2_code" "/refusal/code" "FROB-REF-724"
-e2e_assert_json "wm_rollout_unavail_2_ptr" "/refusal/pointer" "/mechanism"
+wm_check_refusal unavail_2 5 FROB-REF-724 /mechanism
 
 # Misspelled rollout backend must refuse FROB-REF-802 (exit 3) at /FROB_WM_ROLLOUT_BACKEND,
 # never silently substituting another backend.
-e2e_cmd --name "wm_rollout_typo_backend" -- \
-  env FROB_WM_ROLLOUT_BACKEND=trck-a -u FROB_WM_RENDER_BACKEND \
+e2e_cmd --name "wm_rollout_typo_backend" --expect-exit 3 -- \
+  env -u FROB_WM_RENDER_BACKEND FROB_WM_ROLLOUT_BACKEND=trck-a \
   "${FROB_BIN}" wm rollout wm:0000 \
     --head "${ZERO_HEAD}" --design ackermann-a --ticks 8 --key wmr-e2e-typo-1 --json
-e2e_assert_eq "wm_rollout_typo_exit" "${E2E_LAST_EXIT}" "3"
-e2e_assert_json "wm_rollout_typo_ok" "/ok" "false"
-e2e_assert_json "wm_rollout_typo_code" "/refusal/code" "FROB-REF-802"
-e2e_assert_json "wm_rollout_typo_ptr" "/refusal/pointer" "/FROB_WM_ROLLOUT_BACKEND"
-python3 - "${E2E_LAST_STDOUT}" <<'PY'
-import json, sys
-from pathlib import Path
-
-doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-assert "result" not in doc, f"misspelled backend emitted scored result: {doc}"
-PY
+wm_check_refusal typo 3 FROB-REF-802 /FROB_WM_ROLLOUT_BACKEND
 
 # Explicit development/test diagnostic harness (`diagnostic-pooled`): preserves 8-tick zero (0)
 # and biased (8) intervention checks, adds non-constant head, baseline vs residual arm, and
 # distinct task comparisons while logging requested/actual source, backend, arm, task, exit,
 # ticks, command digest, and constant-false authorization flags.
+wm_check_diagnostic() {
+  local prefix="wm_rollout_$1" task="$2" arm="$3"
+  e2e_assert_eq "${prefix}_exit" "${E2E_LAST_EXIT}" "0"
+  e2e_assert_json "${prefix}_ok" "/ok" "true"
+  e2e_assert_json "${prefix}_req_model" "/result/requested_model" "wm:0000"
+  e2e_assert_json "${prefix}_model_source" "/result/model_source" "diagnostic-token"
+  e2e_assert_json "${prefix}_backend" "/result/inference_backend" "diagnostic-pooled-none"
+  e2e_assert_json "${prefix}_diag" "/result/diagnostic_mode" "true"
+  e2e_assert_json "${prefix}_audit" "/result/audit_source" "kinematic-audit"
+  e2e_assert_json "${prefix}_task" "/result/task" "$task"
+  e2e_assert_json "${prefix}_arm" "/result/arm" "$arm"
+  e2e_assert_json "${prefix}_ticks" "/result/ticks_completed" "8"
+  e2e_assert_json "${prefix}_renderer" "/result/renderer" "kinematic-gym"
+  e2e_assert_json "${prefix}_reality" "/evidence/reality" "no-claim"
+  e2e_assert_json "${prefix}_auth_exec" "/result/execution_authorized" "false"
+  e2e_assert_json "${prefix}_auth_hw" "/result/hardware_safety_signoff" "false"
+  e2e_assert_json "${prefix}_auth_s2r" "/result/sim_to_real_certified" "false"
+  e2e_assert_json "${prefix}_warn" "/warnings/0/code" "diagnostic-mode"
+}
+
 e2e_cmd --name "wm_rollout_ackermann_zero" -- \
-  env FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled -u FROB_WM_RENDER_BACKEND \
+  env -u FROB_WM_RENDER_BACKEND FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled \
   "${FROB_BIN}" wm rollout wm:0000 \
     --head "${ZERO_HEAD}" --design ackermann-a --task lane-keep --arm residual \
     --ticks 8 --key wmr-e2e-zero --json
-e2e_assert_eq "wm_rollout_zero_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "wm_rollout_zero_ok" "/ok" "true"
-e2e_assert_json "wm_rollout_zero_req_model" "/result/requested_model" "wm:0000"
-e2e_assert_json "wm_rollout_zero_model_source" "/result/model_source" "diagnostic-token"
-e2e_assert_json "wm_rollout_zero_backend" "/result/inference_backend" "diagnostic-pooled-none"
-e2e_assert_json "wm_rollout_zero_diag" "/result/diagnostic_mode" "true"
-e2e_assert_json "wm_rollout_zero_audit" "/result/audit_source" "kinematic-audit"
-e2e_assert_json "wm_rollout_zero_task" "/result/task" "lane-keep"
-e2e_assert_json "wm_rollout_zero_arm" "/result/arm" "residual"
-e2e_assert_json "wm_rollout_zero_ticks" "/result/ticks_completed" "8"
+wm_check_diagnostic zero lane-keep residual
 e2e_assert_json "wm_rollout_zero_interventions" "/result/shield_interventions" "0"
 e2e_assert_json "wm_rollout_zero_profile" "/result/design_profile" "zoo-ackermann"
-e2e_assert_json "wm_rollout_zero_renderer" "/result/renderer" "kinematic-gym"
 e2e_assert_json "wm_rollout_zero_lawful" "/result/physically_lawful" "true"
 e2e_assert_json "wm_rollout_zero_no_collision" "/result/collision_occurred" "false"
-e2e_assert_json "wm_rollout_zero_reality" "/evidence/reality" "no-claim"
-e2e_assert_json "wm_rollout_zero_auth_exec" "/result/execution_authorized" "false"
-e2e_assert_json "wm_rollout_zero_auth_hw" "/result/hardware_safety_signoff" "false"
-e2e_assert_json "wm_rollout_zero_auth_s2r" "/result/sim_to_real_certified" "false"
-e2e_assert_json "wm_rollout_zero_warn" "/warnings/0/code" "diagnostic-mode"
 ZERO_DIGEST="$(e2e_get /result/command_stream_digest)"
 e2e_step "wm_rollout_zero_summary" "requested=wm:0000 source=diagnostic-token backend=diagnostic-pooled-none renderer=kinematic-gym arm=residual task=lane-keep exit=0 ticks=8 digest=${ZERO_DIGEST} auth=false/false/false reality=no-claim"
 
 e2e_cmd --name "wm_rollout_passenger_biased" -- \
-  env FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled -u FROB_WM_RENDER_BACKEND \
+  env -u FROB_WM_RENDER_BACKEND FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled \
   "${FROB_BIN}" wm rollout wm:0000 \
     --head "${BIASED_HEAD}" --design passenger-car --task lane-keep --arm residual \
     --ticks 8 --key wmr-e2e-bias --json
-e2e_assert_eq "wm_rollout_bias_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "wm_rollout_bias_ok" "/ok" "true"
+wm_check_diagnostic bias lane-keep residual
 e2e_assert_json "wm_rollout_bias_interventions" "/result/shield_interventions" "8"
 e2e_assert_json "wm_rollout_bias_profile" "/result/design_profile" "passenger-car"
-e2e_assert_json "wm_rollout_bias_backend" "/result/inference_backend" "diagnostic-pooled-none"
-e2e_assert_json "wm_rollout_bias_arm" "/result/arm" "residual"
 BIAS_DIGEST="$(e2e_get /result/command_stream_digest)"
 e2e_step "wm_rollout_bias_summary" "requested=wm:0000 source=diagnostic-token backend=diagnostic-pooled-none renderer=kinematic-gym arm=residual task=lane-keep exit=0 ticks=8 interventions=8 digest=${BIAS_DIGEST} auth=false/false/false"
 
 e2e_cmd --name "wm_rollout_nonconst_residual" -- \
-  env FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled -u FROB_WM_RENDER_BACKEND \
+  env -u FROB_WM_RENDER_BACKEND FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled \
   "${FROB_BIN}" wm rollout wm:0000 \
     --head "${NONCONST_HEAD}" --design ackermann-a --task lane-keep --arm residual \
     --ticks 8 --key wmr-e2e-nc-res --json
-e2e_assert_eq "wm_rollout_nc_res_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "wm_rollout_nc_res_ok" "/ok" "true"
-e2e_assert_json "wm_rollout_nc_res_arm" "/result/arm" "residual"
+wm_check_diagnostic nc_res lane-keep residual
 NC_RES_DIGEST="$(e2e_get /result/command_stream_digest)"
 
 e2e_cmd --name "wm_rollout_nonconst_baseline" -- \
-  env FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled -u FROB_WM_RENDER_BACKEND \
+  env -u FROB_WM_RENDER_BACKEND FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled \
   "${FROB_BIN}" wm rollout wm:0000 \
     --head "${NONCONST_HEAD}" --design ackermann-a --task lane-keep --arm baseline \
     --ticks 8 --key wmr-e2e-nc-base --json
-e2e_assert_eq "wm_rollout_nc_base_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "wm_rollout_nc_base_ok" "/ok" "true"
-e2e_assert_json "wm_rollout_nc_base_arm" "/result/arm" "baseline"
+wm_check_diagnostic nc_base lane-keep baseline
 NC_BASE_DIGEST="$(e2e_get /result/command_stream_digest)"
 
 e2e_cmd --name "wm_rollout_nonconst_obstacle_task" -- \
-  env FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled -u FROB_WM_RENDER_BACKEND \
+  env -u FROB_WM_RENDER_BACKEND FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled \
   "${FROB_BIN}" wm rollout wm:0000 \
     --head "${NONCONST_HEAD}" --design ackermann-a --task obstacle-avoid --arm residual \
     --ticks 8 --key wmr-e2e-nc-obs --json
-e2e_assert_eq "wm_rollout_nc_obs_exit" "${E2E_LAST_EXIT}" "0"
-e2e_assert_json "wm_rollout_nc_obs_ok" "/ok" "true"
-e2e_assert_json "wm_rollout_nc_obs_task" "/result/task" "obstacle-avoid"
+wm_check_diagnostic nc_obs obstacle-avoid residual
 NC_OBS_DIGEST="$(e2e_get /result/command_stream_digest)"
 
 python3 - "${ZERO_DIGEST}" "${NC_RES_DIGEST}" "${NC_BASE_DIGEST}" "${NC_OBS_DIGEST}" <<'PY'

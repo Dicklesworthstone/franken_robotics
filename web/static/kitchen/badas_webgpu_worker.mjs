@@ -15,6 +15,11 @@ const integer = Number.isSafeInteger;
 const hex = (bytes) => Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('');
 const hash = async (bytes) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
 
+function progress(post, phase, stage, graph, robotId) {
+  post({ type: 'checkpoint_progress', phase, stage,
+    ...(graph && { graph }), ...(robotId && { robot_id: robotId }) });
+}
+
 function sameOrigin(path, base) {
   const u = new URL(path, base);
   if (u.origin !== new URL(base).origin || u.username || u.password)
@@ -157,11 +162,14 @@ async function loadModel(message, post) {
   if (!SHA.test(message.manifest_sha256) || typeof message.manifest_url !== 'string')
     throw Error('A pinned browser model manifest is required');
   const url = sameOrigin(message.manifest_url, self.location.href);
+  progress(post, 'loading', 'manifest');
   const manifestBytes = await download(url, 1024 * 1024, false, 'Model manifest');
   if ((await hash(manifestBytes)) !== message.manifest_sha256) throw Error('Model manifest SHA-256 mismatch');
   const { graphs } = validateManifest(JSON.parse(new TextDecoder().decode(manifestBytes)));
+  progress(post, 'loading', 'adapter');
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw Error('This browser did not provide a WebGPU adapter');
+  progress(post, 'loading', 'runtime');
   const runtime = new URL('./badas-runtime/', import.meta.url);
   const ort = await import(new URL('ort.webgpu.min.mjs', runtime).href);
   const { blake3 } = await import(new URL('blake3.mjs', runtime).href);
@@ -174,6 +182,7 @@ async function loadModel(message, post) {
   }
   let cache;
   try {
+    progress(post, 'loading', 'cache-open');
     cache = await caches.open('frob-badas-webgpu-v1');
   } catch (error) {
     throw Error(
@@ -187,6 +196,7 @@ async function loadModel(message, post) {
   for (const name of GRAPH_NAMES) {
     const g = graphs[name],
       key = cacheKey(g);
+    progress(post, 'loading', 'cache-check', name);
     const cached = await cache.match(key);
     let found = false;
     if (cached) {
@@ -194,10 +204,12 @@ async function loadModel(message, post) {
       found = stored.byteLength === g.bytes && (await hash(stored)) === g.sha256;
     }
     if (!found) {
+      progress(post, 'loading', 'download', name);
       const graph = await downloadGraph(g, name, url, (offset) =>
         post({ type: 'loading', graph: name, loaded_bytes: completed + offset, total_bytes: total }),
       );
       try {
+        progress(post, 'loading', 'cache-write', name);
         await cache.put(key, new Response(graph));
       } catch (error) {
         const isQuota = Boolean(error && typeof error === 'object' && error.name === 'QuotaExceededError');
@@ -221,11 +233,17 @@ async function loadModel(message, post) {
     return new Uint8Array(bytes);
   }
 
-  return createBatchPredictor(ort, graphBytes, blake3);
+  return createBatchPredictor(ort, graphBytes, blake3, post);
 }
 
 /** Run a shared graph pass while retaining ownership of every camera activation. */
-export function createBatchPredictor(ort, graphBytes, blake3) {
+export function createBatchPredictor(ort, graphBytes, blake3, post = () => {}) {
+  const report = (stage, graph, robotId) => progress(post, 'inference', stage, graph, robotId);
+  async function readGraph(name) {
+    report('graph-read', name);
+    return graphBytes(name);
+  }
+
   function releaseTokens(job) {
     const tokens = job.tokens;
     job.tokens = undefined;
@@ -235,6 +253,7 @@ export function createBatchPredictor(ort, graphBytes, blake3) {
   // A graph is much larger than its activations. Read and verify each set of
   // weights once, then run every ready camera through that session separately.
   async function runLayer(bytes, name, jobs) {
+    report('session-create', name);
     const session = await ort.InferenceSession.create(bytes, {
       executionProviders: ['webgpu'],
       graphOptimizationLevel: 'all',
@@ -257,11 +276,15 @@ export function createBatchPredictor(ort, graphBytes, blake3) {
           if (name === 'heads.onnx') {
             inputs.sensor_speed = new ort.Tensor('float32', Float32Array.of(job.speed), [1]);
           }
+          report('run', name, job.camera?.id);
           values = await session.run(inputs);
           if (!job.current()) continue;
           if (name === 'heads.onnx') {
             const heads = {};
-            for (const [key, tensor] of Object.entries(values)) heads[key] = (await tensor.getData()).slice();
+            for (const [key, tensor] of Object.entries(values)) {
+              report('readback', name, job.camera?.id);
+              heads[key] = (await tensor.getData()).slice();
+            }
             if (job.current()) {
               job.result = {
                 clipHash: clipBlake3(job.frames, blake3),
@@ -270,6 +293,7 @@ export function createBatchPredictor(ort, graphBytes, blake3) {
             }
           } else {
             const tokens = values.tokens ?? values.next;
+            report('readback', name, job.camera?.id);
             const data = await tokens.getData();
             if (job.current()) job.tokens = new ort.Tensor(tokens.type, data.slice(), tokens.dims);
           }
@@ -279,15 +303,17 @@ export function createBatchPredictor(ort, graphBytes, blake3) {
         }
       }
     } finally {
+      report('release', name);
       await session.release();
     }
   }
 
   return async (clips) => {
     const jobs = clips.map((clip) => ({ ...clip, speed: Math.fround(clip.frames.at(-1).speed) }));
+    report('batch-start');
     try {
       if (!jobs.some((job) => job.current())) return jobs.map(() => undefined);
-      let bytes = await graphBytes(GRAPH_NAMES[0]);
+      let bytes = await readGraph(GRAPH_NAMES[0]);
       for (const [i, name] of GRAPH_NAMES.entries()) {
         if (!jobs.some((job) => job.current())) break;
         const next = GRAPH_NAMES[i + 1];
@@ -295,7 +321,7 @@ export function createBatchPredictor(ort, graphBytes, blake3) {
         // current session still owns GPU work or input/output tensors.
         const [ran, loaded] = await Promise.allSettled([
           runLayer(bytes, name, jobs),
-          next ? Promise.resolve().then(() => graphBytes(next)) : undefined,
+          next ? Promise.resolve().then(() => readGraph(next)) : undefined,
         ]);
         if (ran.status === 'rejected') throw ran.reason;
         if (loaded.status === 'rejected') throw loaded.reason;
@@ -306,6 +332,7 @@ export function createBatchPredictor(ort, graphBytes, blake3) {
       // Cancellation between layers, failed session creation and failed
       // prefetches can all leave an unconsumed activation on a camera.
       for (const job of jobs) releaseTokens(job);
+      report('batch-end');
     }
   };
 }

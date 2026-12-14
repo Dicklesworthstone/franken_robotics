@@ -39,6 +39,7 @@ import {appearanceSettings, applySceneAppearance, applyViewAppearance, type Appe
 import {uncutFocalWorldRobot} from './study_arms';
 import {bodyModels, committedBody, floorBoxes, STAFF_DISC_M} from './posed_clearance';
 import {detectKitchenDevice, resolveKitchenProfile} from './device_profile';
+import {CheckpointWatchdog} from './checkpoint_watchdog';
 /** The world worker's bundle path, defined by src/build.ts. */
 declare const __KITCHEN_WORLD_WORKER__: string | undefined;
 import {hasCadSoles, SOLE_FLOOR_MARGIN_M} from './sole_contact';
@@ -141,6 +142,7 @@ let checkpointBytes = 0;
 let checkpointTotal = 0;
 let focal = 'ackermann-tug-01';
 let checkpointWorker: Worker | null = null;
+const checkpointWatchdog = new CheckpointWatchdog();
 let applied: AppliedPrediction | null = null;
 let receivedAt = -Infinity;
 let stateTransport: string | null = null;
@@ -612,6 +614,7 @@ function getLatestWm() {
 };
 
 function checkpointFailed(message: string) {
+  checkpointWatchdog.stop();
   checkpointWorker?.terminate();
   checkpointWorker = null;
   workerMode = null;
@@ -631,6 +634,7 @@ function checkpointFailed(message: string) {
 }
 
 function continueWithoutBadas() {
+  checkpointWatchdog.stop();
   checkpointWorker?.terminate();
   checkpointWorker = null;
   workerMode = null;
@@ -653,22 +657,28 @@ function startCheckpoint() {
     if (!navigator.gpu) throw new Error('This kitchen needs WebGPU. Open it in a WebGPU-enabled browser on a compatible device.');
     const worker = new Worker('/kitchen/badas_webgpu_worker.mjs', {type: 'module', name: 'Kitchen BADAS 3.0'});
     checkpointWorker = worker;
+    checkpointWatchdog.start(performance.now(), !document.hidden);
     worker.addEventListener('message', (event) => {
       if (checkpointWorker !== worker || shuttingDown) return;
       try {
         const packet = event.data;
-        if (packet.type === 'loading') {
+        if (packet.type === 'checkpoint_progress') {
+          checkpointWatchdog.progress(packet, performance.now());
+        } else if (packet.type === 'loading') {
+          checkpointWatchdog.progress(packet, performance.now());
           checkpointBytes = Number(packet.loaded_bytes) || 0;
           checkpointTotal = Number(packet.total_bytes) || 0;
           workerStatus = checkpointTotal ? `Loading BADAS on this device · ${(checkpointBytes / 1e9).toFixed(2)} / ${(checkpointTotal / 1e9).toFixed(2)} GB` : 'Initializing BADAS on this device';
         } else if (packet.type === 'ready' && !workerMode) {
           requireKitchenCheckpoint(packet);
+          checkpointWatchdog.ready(performance.now());
           workerMode = 'webgpu';
           workerStatus = 'BADAS 3.0 · on-device WebGPU';
           clearFpv(true);
         } else if (packet.type === 'crew_prediction' && workerMode) {
           const tick = controller?.tick ?? 0;
           const result = crewCameras.accept(packet, workerMode, tick);
+          syncCheckpointWaiting();
           if (result && result.robot_id === focal) {
             wm = result;
             fpvInferences++;
@@ -676,6 +686,7 @@ function startCheckpoint() {
           }
         } else if (workerMode && (packet.type === 'crew_restart' || packet.type === 'crew_reject')) {
           crewCameras.updateWindow(packet);
+          syncCheckpointWaiting();
         } else if (packet.type === 'error') {
           throw new Error(String(packet.error || 'BADAS inference stopped'));
         }
@@ -697,6 +708,10 @@ function startCheckpoint() {
   }
 }
 
+function syncCheckpointWaiting() {
+  checkpointWatchdog.syncWaiting([...crewCameras.streams.values()].some(stream => stream.camera.waiting), performance.now());
+}
+
 function clearFpv(renew: true | string | false = false) {
   safetyHistory?.reset();
   previousStaffPositions.clear();
@@ -713,6 +728,7 @@ function clearFpv(renew: true | string | false = false) {
       for (const row of cameras) {
         if (old.get(row.robot_id)?.camera.generation !== row.generation) checkpointWorker.postMessage({type: 'crew_track', ...row});
       }
+      syncCheckpointWaiting();
     }
     const focused = crewCameras.streams.get(focal);
     // A peer may have joined, changed body, or left while this eye is paused on a valid frame.
@@ -1174,6 +1190,7 @@ function publishOnboard(pixels: Uint8Array, bottomUp: boolean, robotId: string, 
   const encoded = encodeCameraRgb(rgb);
   const worker = checkpointWorker;
   optical.frame(encoded, exposure, frame => worker.postMessage({...frame, type: 'crew_fpv'}));
+  if (optical.waiting) checkpointWatchdog.waiting(performance.now());
   stream.nextSampleS += FRAME_PERIOD_S;
   if (recorder) {
     const frame = {robot_id: robotId, generation: exposure.generation, exposure_tick: exposure.tick,
@@ -2260,6 +2277,8 @@ for (const btn of mobileTabButtons) {
 
 function stop() {
   shuttingDown = true;
+  clearInterval(checkpointTimer);
+  checkpointWatchdog.stop();
   meal?.dispose();
   controller?.worldPhysics?.dispose();
   checkpointWorker?.terminate();
@@ -2272,6 +2291,14 @@ function stop() {
   view?.dispose();
   for (const {reject} of pixelRequests.splice(0)) reject(new Error('The viewer closed'));
 }
+
+// A stalled renderer must not prevent recovery of a stalled model worker.
+const checkpointTimer = setInterval(() => {
+  if (!checkpointWorker || shuttingDown) return;
+  const message = checkpointWatchdog.check(performance.now());
+  if (message) checkpointFailed(message);
+}, 1000);
+document.addEventListener('visibilitychange', () => checkpointWatchdog.setVisible(!document.hidden, performance.now()));
 
 window.addEventListener('pagehide', (event) => {
   if (!event.persisted) stop();

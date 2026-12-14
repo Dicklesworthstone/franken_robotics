@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# e2e: bead=UWM-03 milestone=M1 labels=worldmodel,reflex,sensorium seed=1 timeout_s=600 needs=cpu plants=rgb-permutation,hidden-counter
+#
+# Fixture phase of `wm_controller_trust_horizon.sh` (frob-2nq39; partial UWM-03 harness):
+#   1. Runs the `frob-worldmodel` controller integration target (`--test controller`) on a
+#      deterministic 200-tick numbered multimodal fixture (stride 1 and stride 2 at 8 Hz vision /
+#      100 Hz control), exercising continuous, uninterrupted fresh-key repeat, odd-split, save at
+#      tick 80 + fresh restore, RGB-only permutation (features fixed), and missing-counter controls.
+#   2. Validates structured JSON telemetry (first divergence, source, pad policy, stride, ordered
+#      frame digests, state & command digests, constant-false authorization flags, reality=no-claim)
+#      and verifies zero raw frame payloads appear in logs.
+#   3. Explicitly records skipped full-UWM-03 phases (causal receipt, task list, wm.dream-vs-referee
+#      CLI, GATE-WM-01 tier) since frob-2nq39 qualifies deterministic fixture handling only and does
+#      not discharge full UWM-03 acceptance or its gates.
+#   4. Supports planted negative controls (`--verify-plants`): `rgb-permutation`, `hidden-counter`.
+#
+# Bash 3.2 (macOS) and Linux compatible. Never deletes files or directories (AGENTS.md Rule 6).
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=scripts/e2e/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
+
+e2e_init "wm_controller_trust_horizon" "UWM-03" "$@"
+
+if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
+  printf '[dry-run] wm_controller_trust_horizon.sh (fixture phase, frob-2nq39)\n'
+  exit 77
+fi
+
+frob_disk_preflight "${E2E_WORK_DIR}" "1"
+
+MANIFEST="${E2E_REPO_ROOT}/Cargo.toml"
+TARGET_DIR="${FROB_E2E_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-${RCH_TARGET_BASE:-${E2E_WORK_DIR}}/frob-wm-controller-e2e}}"
+mkdir -p "${TARGET_DIR}"
+
+# ---------------------------------------------------------------------------
+# Planted negative-control lanes (`--verify-plants`)
+# ---------------------------------------------------------------------------
+if e2e_plant "rgb-permutation"; then
+  e2e_step "plant_rgb_permutation" "Plant RGB-only permutation with feature observations fixed"
+  e2e_cmd --name "controller_plant_rgb_permutation" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" "FROB_E2E_PLANT_RGB_PERMUTATION=1" \
+    cargo test --offline -j 1 -p frob-worldmodel --test controller \
+      controller_fixture_rgb_permutation_plant_control --manifest-path "${MANIFEST}" -- --nocapture
+  e2e_assert_eq "controller_rgb-permutation_exit_zero" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+if e2e_plant "hidden-counter"; then
+  e2e_step "plant_hidden_counter" "Plant missing cadence counter across tick-80 checkpoint restore"
+  e2e_cmd --name "controller_plant_hidden_counter" -- \
+    env "CARGO_TARGET_DIR=${TARGET_DIR}" "FROB_E2E_PLANT_HIDDEN_COUNTER=1" \
+    cargo test --offline -j 1 -p frob-worldmodel --test controller \
+      controller_fixture_hidden_counter_plant_control --manifest-path "${MANIFEST}" -- --nocapture
+  e2e_assert_eq "controller_hidden-counter_exit_zero" "${E2E_LAST_EXIT}" "0"
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Step 1: Run deterministic 200-tick multimodal fixture integration target
+# ---------------------------------------------------------------------------
+e2e_step "fixture_controller" "Run 200-tick numbered RGB+feature fixture through controller & backend boundary (stride 1 & 2)"
+FIXTURE_REPORT="${E2E_WORK_DIR}/controller_fixture_report.json"
+e2e_cmd --name "cargo_test_controller_fixture" -- \
+  env "CARGO_TARGET_DIR=${TARGET_DIR}" "FROB_WM_CONTROLLER_FIXTURE_REPORT=${FIXTURE_REPORT}" \
+  cargo test --offline -j 1 -p frob-worldmodel --test controller \
+    --manifest-path "${MANIFEST}" -- --nocapture
+e2e_assert_eq "controller_fixture_exit_zero" "${E2E_LAST_EXIT}" "0"
+e2e_assert_file "controller_fixture_report_written" "${FIXTURE_REPORT}"
+
+# ---------------------------------------------------------------------------
+# Step 2: Validate structured telemetry, digests, auth flags, and no raw frames
+# ---------------------------------------------------------------------------
+e2e_step "verify_fixture_report" "Validate digests, cadence, divergence checks, and zero raw frame payloads"
+VERIFY_SUMMARY="${E2E_WORK_DIR}/verify_summary.txt"
+e2e_cmd --name "python_verify_fixture_report" -- \
+  python3 - "${FIXTURE_REPORT}" "${VERIFY_SUMMARY}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+report_path = Path(sys.argv[1])
+summary_path = Path(sys.argv[2])
+raw = report_path.read_text(encoding="utf-8")
+data = json.loads(raw)
+
+assert data["schema"] == "frob.wm.controller_fixture_report/1", data["schema"]
+assert data["bead"] == "frob-2nq39", data["bead"]
+assert data["phase"] == "fixture-only", data["phase"]
+assert data["reality"] == "no-claim", data["reality"]
+assert data["ticks"] == 200, data["ticks"]
+
+auth = data["authorization"]
+assert auth["execution_authorized"] is False
+assert auth["hardware_safety_signoff"] is False
+assert auth["sim_to_real_certified"] is False
+
+# Guard against raw pixel arrays leaking into structured telemetry.
+assert "pixels" not in raw and "rgba_b64" not in raw, "raw frame payload key leaked into report"
+assert len(raw) < 16384, f"report unexpectedly large ({len(raw)} bytes); check for raw payload leak"
+
+runs = {r["stride"]: r for r in data["runs"]}
+assert set(runs.keys()) == {1, 2}, f"expected strides 1 and 2, got {sorted(runs.keys())}"
+
+lines = []
+for stride in (1, 2):
+    r = runs[stride]
+    assert r["pad_policy"] == "repeat-first"
+    assert r["frame_source"].startswith("fixture:synthetic:")
+    assert r["controller_id"].startswith("ctrl:")
+    assert r["first_divergence_repeat"] is None
+    assert r["first_divergence_split"] is None
+    assert r["first_divergence_restored"] is None
+    assert r["first_divergence_rgb_perm"] is not None
+    assert r["first_divergence_hidden_counter"] is not None
+    assert r["command_stream_digest"] == r["repeat_command_digest"]
+    assert r["command_stream_digest"] == r["split_command_digest"]
+    assert r["command_stream_digest"] == r["restored_command_digest"]
+    assert r["command_stream_digest"] != r["permuted_command_digest"]
+    assert len(r["ordered_frame_digests"]) == 4
+    for d in r["ordered_frame_digests"]:
+        assert len(d) == 64, f"expected 64-hex digest, got {d!r}"
+    if stride == 2:
+        assert r["inference_count"] == 8, f"8 Hz stride-2 / 100 Hz over 200 ticks must run 8 inferences, got {r['inference_count']}"
+        assert r["first_divergence_rgb_perm"] == 50, r["first_divergence_rgb_perm"]
+    lines.append(
+        f"stride={stride} source={r['frame_source']} pad={r['pad_policy']} "
+        f"inferences={r['inference_count']} first_div_restored=none "
+        f"first_div_rgb_perm={r['first_divergence_rgb_perm']} "
+        f"first_div_hidden_counter={r['first_divergence_hidden_counter']} "
+        f"state80={r['state_digest_at_80'][:16]} state200={r['final_state_digest'][:16]} "
+        f"cmd={r['command_stream_digest'][:16]} perm_cmd={r['permuted_command_digest'][:16]} "
+        f"frame_digests={','.join(d[:12] for d in r['ordered_frame_digests'])}"
+    )
+
+summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+print("\n".join(lines))
+PY
+e2e_assert_eq "fixture_report_valid" "${E2E_LAST_EXIT}" "0"
+e2e_metric "fixture_ticks" "200" "ticks"
+e2e_metric "stride2_inferences" "8" "inferences"
+
+# ---------------------------------------------------------------------------
+# Step 3: Record honestly skipped full-UWM-03 phases (out of scope for frob-2nq39)
+# ---------------------------------------------------------------------------
+e2e_step "uwm03_remaining_phases" "Record skipped UWM-03 phases not discharged by frob-2nq39 fixture phase"
+e2e_skip "uwm03_full_phases" "fixture phase only (frob-2nq39); full UWM-03 causal, task_list, dream-vs-referee CLI, and GATE-WM-01 tier remain open"
+
+exit 0

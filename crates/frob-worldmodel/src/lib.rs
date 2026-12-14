@@ -49,8 +49,10 @@ pub use closed_loop_eval::{
     run_closed_loop_episode,
 };
 pub use controller::{
-    GymEnvironment, GymObstacle, GymPose, GymRolloutReport, KinematicBicycleGym, RolloutReport,
-    ShieldLimits, SubprocessVisualGym, VisualRendererConfig, WorldModelController,
+    ControllerTickOutput, ExtractedWindow, FrameObservation, FrameRingBuffer, FrameSample,
+    FrameSourceIdentity, GymEnvironment, GymObstacle, GymPose, GymRolloutReport,
+    KinematicBicycleGym, RationalClock, RgbFrame, RolloutReport, ShieldLimits, SubprocessVisualGym,
+    VisualRendererConfig, WorldModelController,
 };
 pub use domain_gap::{
     ModelTransferCandidate, PAIRED_REPLAY_SCHEMA, PairedReplayAuditReport, PairedTrajectoryFrame,

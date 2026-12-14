@@ -16,8 +16,9 @@ use frob_core::evidence::{
 use frob_core::id::hash_blob;
 use frob_core::refusal::{Repair, RetryPolicy};
 use frob_weights::gauntlet::{
-    BettingStep, DetectorReport, EVAL_RECEIPT_SCHEMA, ExactRational, GauntletEvalReport,
-    GauntletRequest, PairedOutcome, StageVerdict, evaluate_gauntlet, promote_gauntlet,
+    AnchorObservation, BettingStep, DetectorReport, EVAL_RECEIPT_SCHEMA, ExactRational,
+    GauntletEvalReport, GauntletRequest, PairedOutcome, StageVerdict, evaluate_gauntlet,
+    promote_gauntlet,
 };
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
@@ -1491,9 +1492,12 @@ fn parse_paired_outcomes(spec: &Tree, field: &str) -> Result<Vec<PairedOutcome>,
     Ok(out)
 }
 
-fn extract_replay_layer(archive: &SafeTensorsArchive) -> Option<DenseLayer> {
+fn extract_replay_layer(
+    archive: &SafeTensorsArchive,
+    selected: Option<&str>,
+) -> Option<DenseLayer> {
     for (name, tensor) in &archive.tensors {
-        if tensor.shape.len() == 2 {
+        if tensor.shape.len() == 2 && selected.is_none_or(|head| head == name) {
             let rows = tensor.shape[0];
             let cols = tensor.shape[1];
             let vals = tensor.to_f64_vec().ok()?;
@@ -1535,6 +1539,7 @@ fn build_gauntlet_request_from_spec(
     parent_weight_override: Option<&str>,
     suite_name: &str,
     alpha_den_override: Option<u64>,
+    bank: Option<&AnchorBank>,
 ) -> Result<GauntletRequest, HandlerFault> {
     // 1. Resolve patched checkpoint identity and verify any override agrees with spec.
     let spec_patched_from_path = match spec.get("patched_weight").and_then(Tree::as_str) {
@@ -1575,12 +1580,20 @@ fn build_gauntlet_request_from_spec(
     })?;
 
     // 2. Resolve parent checkpoint identity before any digest derivation; NEVER synthesize it.
+    let parent_path = parent_weight_override.filter(|raw| !raw.starts_with("w:"));
+    let manifest_parent_path = spec.get("parent_weight").and_then(Tree::as_str);
+    let parent = parent_path
+        .or(manifest_parent_path)
+        .map(|path| load_archive(path, "parent_weight"))
+        .transpose()?;
+    let parent_id = parent.as_ref().map(SafeTensorsArchive::compute_weight_id);
     let override_parent = match parent_weight_override {
         Some(raw) if raw.starts_with("w:") => Some(parse_weight_id_str(raw, "parent_weight")?),
-        Some(path) => Some(load_archive(path, "parent_weight")?.compute_weight_id()),
+        Some(_) => parent_id.clone(),
         None => None,
     };
-    let spec_parent_from_path = match spec.get("parent_weight").and_then(Tree::as_str) {
+    let spec_parent_from_path = match manifest_parent_path {
+        Some(path) if parent_path.is_none_or(|p| p == path) => parent_id,
         Some(path) => Some(load_archive(path, "parent_weight")?.compute_weight_id()),
         None => None,
     };
@@ -1677,13 +1690,49 @@ fn build_gauntlet_request_from_spec(
         })?
         .to_owned();
 
-    let replay_layer = patched_archive.and_then(extract_replay_layer);
+    let selected = match (bank, spec.get("anchor_head")) {
+        (None, None) => None,
+        (None, Some(_)) => {
+            return Err(bad_arg(
+                "anchor_bank",
+                "anchor_head requires measured samples",
+            ));
+        }
+        (Some(_), Some(node)) => Some(
+            node.as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| bad_arg("anchor_head", "expected a tensor name"))?,
+        ),
+        (Some(_), None) => {
+            let parent = parent.as_ref().ok_or_else(|| {
+                bad_arg(
+                    "parent_weight",
+                    "measurement requires a parent checkpoint path",
+                )
+            })?;
+            let mut heads = parent
+                .tensors
+                .iter()
+                .filter(|(name, t)| t.shape.len() == 2 && !name.starts_with("residual_slot."));
+            let first = heads
+                .next()
+                .ok_or_else(|| bad_arg("anchor_head", "no linear head in parent"))?;
+            if heads.next().is_some() {
+                return Err(bad_arg(
+                    "anchor_head",
+                    "name the linear action head for this multi-layer checkpoint",
+                ));
+            }
+            Some(first.0.as_str())
+        }
+    };
+    let replay_layer = patched_archive.and_then(|archive| extract_replay_layer(archive, selected));
     let replay_probe = match spec.get("replay_probe") {
         None | Some(Tree::Null) => Vec::new(),
         Some(node) => tree_f64_vec(node, "replay_probe")?,
     };
 
-    Ok(GauntletRequest {
+    let mut request = GauntletRequest {
         parent_weight_id,
         patched_weight_id,
         patch_id,
@@ -1696,6 +1745,7 @@ fn build_gauntlet_request_from_spec(
         max_params_appended,
         ulp_fidelity_ratio,
         anchor_leakage,
+        measured_anchors: None,
         eps_leak,
         symmetry_defect,
         eps_sym,
@@ -1709,7 +1759,21 @@ fn build_gauntlet_request_from_spec(
         replay_layer,
         replay_probe,
         sealed_held_out_digest,
-    })
+    };
+    if let Some(bank) = bank {
+        let parent = parent.as_ref().ok_or_else(|| {
+            bad_arg(
+                "parent_weight",
+                "measurement requires a parent checkpoint path",
+            )
+        })?;
+        let patched = patched_archive
+            .ok_or_else(|| bad_arg("weight", "measurement requires a patched checkpoint path"))?;
+        request
+            .measure_anchors(parent, patched, bank)
+            .map_err(weights_fault)?;
+    }
+    Ok(request)
 }
 
 fn parse_exact_rational_tree(node: &Tree, field: &str) -> Result<ExactRational, HandlerFault> {
@@ -1928,6 +1992,41 @@ fn parse_eval_receipt_tree(tree: &Tree) -> Result<GauntletEvalReport, HandlerFau
         });
     }
 
+    let measured_anchors = match (tree.get("anchor_bank_digest"), tree.get("anchor_leakage")) {
+        (None, None) => None,
+        (Some(digest), Some(leakage)) => {
+            let bank_digest = digest
+                .as_str()
+                .filter(|s| {
+                    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                })
+                .ok_or_else(|| {
+                    bad_arg(
+                        "eval_receipt.anchor_bank_digest",
+                        "expected lowercase BLAKE3 digest",
+                    )
+                })?;
+            let max_leakage = leakage
+                .as_f64()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or_else(|| {
+                    bad_arg(
+                        "eval_receipt.anchor_leakage",
+                        "expected nonnegative finite measurement",
+                    )
+                })?;
+            Some(AnchorObservation {
+                bank_digest: bank_digest.to_owned(),
+                max_leakage,
+            })
+        }
+        _ => {
+            return Err(bad_arg(
+                "eval_receipt",
+                "expected both anchor_bank_digest and anchor_leakage",
+            ));
+        }
+    };
     Ok(GauntletEvalReport {
         weight_id,
         parent_weight_id,
@@ -1943,6 +2042,7 @@ fn parse_eval_receipt_tree(tree: &Tree) -> Result<GauntletEvalReport, HandlerFau
         held_out_regression,
         held_out_regression_rat,
         detectors,
+        measured_anchors,
         paired_inputs_digest: req_str(
             tree,
             "paired_inputs_digest",
@@ -2017,6 +2117,8 @@ fn eval(
         .and_then(Tree::as_str)
         .unwrap_or(suite_arg);
 
+    let bank = request_bank(req)?;
+    verify_bank_pin(&spec, bank.as_ref())?;
     // Resolve all overrides before deriving any request identity or stage receipt.
     let greq = build_gauntlet_request_from_spec(
         &spec,
@@ -2025,6 +2127,7 @@ fn eval(
         parent_arg,
         suite_name,
         alpha_override,
+        bank.as_ref(),
     )?;
 
     let report = evaluate_gauntlet(&greq).map_err(weights_fault)?;
@@ -2156,6 +2259,10 @@ fn eval(
         ("hardware_safety_signoff".into(), Tree::Bool(false)),
         ("sim_to_real_certified".into(), Tree::Bool(false)),
     ];
+    if let Some(measured) = report.measured_anchors {
+        members.push(("anchor_bank_digest".into(), Tree::Str(measured.bank_digest)));
+        members.push(("anchor_leakage".into(), num_f64(measured.max_leakage)?));
+    }
     if let Some(dest) = out_receipt {
         members.push(("receipt_path".into(), Tree::Str(dest.to_owned())));
     }
@@ -2246,6 +2353,10 @@ fn promote(
 
     let mut bank = load_anchor_bank(bank_path, true)?;
     verify_bank_pin(&spec, Some(&bank))?;
+    if let Some(observation) = &eval_report.measured_anchors {
+        bank.verify_digest(&observation.bank_digest)
+            .map_err(weights_fault)?;
+    }
 
     let patched_archive = match spec.get("patched_weight").and_then(Tree::as_str) {
         Some(path) => Some(load_archive(path, "patched_weight")?),
@@ -2263,6 +2374,7 @@ fn promote(
         None,
         suite_name,
         None,
+        eval_report.measured_anchors.as_ref().map(|_| &bank),
     )?;
     let mcw_acts = match spec.get("repaired_mcw_activations") {
         Some(node) => tree_f64_matrix_rows(node, "repaired_mcw_activations")?,

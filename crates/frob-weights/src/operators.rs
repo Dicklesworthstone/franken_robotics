@@ -634,9 +634,154 @@ fn composition_id(
     PatchId::from_hex_str(&domain_hash_hex(domain, preimage.as_bytes()))
 }
 
+/// Measure the actual change to a linear action head plus newly appended
+/// residual slots. Reject any other change rather than omit it from the norm.
+pub fn checkpoint_anchor_leakage(
+    parent: &SafeTensorsArchive,
+    patched: &SafeTensorsArchive,
+    head: &str,
+    bank: &AnchorBank,
+) -> Result<f64, WeightsError> {
+    if bank.samples().is_empty() || bank.dim == 0 || head.starts_with("residual_slot.") {
+        return Err(WeightsError::ShapeMismatch {
+            context: "expected nonempty anchors and a linear action head".to_owned(),
+            expected: vec![1, 1],
+            observed: vec![bank.samples().len(), bank.dim],
+        });
+    }
+    for (name, tensor) in &parent.tensors {
+        if name != head && patched.tensors.get(name) != Some(tensor) {
+            return Err(WeightsError::DigestMismatch {
+                context: format!("unaccounted checkpoint change to `{name}`"),
+                expected: "unchanged outside action head".to_owned(),
+                observed: "modified or missing".to_owned(),
+            });
+        }
+    }
+    let appended = patched
+        .tensors
+        .iter()
+        .filter(|(name, _)| !parent.tensors.contains_key(*name))
+        .map(|(name, tensor)| (name.as_str(), tensor))
+        .collect();
+    joint_leakage(parent, patched, bank, f64::MAX, Some(head), None, &appended)
+}
+
+// Measure the joint action per row, since different slots can reinforce
+// or cancel each other. Decode the f32 slots once, outside the row loop.
+fn joint_leakage(
+    parent: &SafeTensorsArchive,
+    composed: &SafeTensorsArchive,
+    bank: &AnchorBank,
+    limit: f64,
+    head: Option<&str>,
+    requested_delta: Option<&[f64]>,
+    appended: &BTreeMap<&str, &TensorData>,
+) -> Result<f64, WeightsError> {
+    let mut slots = Vec::new();
+    for (key, weights) in appended {
+        let Some(slot) = key.strip_suffix(".trigger_weight") else {
+            continue;
+        };
+        let field = |suffix: &str| {
+            appended
+                .get(format!("{slot}.{suffix}").as_str())
+                .copied()
+                .ok_or_else(|| WeightsError::DigestMismatch {
+                    context: slot.to_owned(),
+                    expected: suffix.to_owned(),
+                    observed: "missing".to_owned(),
+                })
+        };
+        let bias = field("trigger_bias")?;
+        let actions = field("action_delta")?;
+        let width = bias.numel();
+        let outputs = actions.shape.first().copied().unwrap_or(0);
+        if !slot.starts_with("residual_slot.")
+            || slot == "residual_slot."
+            || [weights.dtype, bias.dtype, actions.dtype] != [TensorDtype::F32; 3]
+            || width == 0
+            || outputs == 0
+            || bias.shape != [width]
+            || weights.shape != [width, bank.dim]
+            || actions.shape != [outputs, width]
+        {
+            return Err(WeightsError::ShapeMismatch {
+                context: format!("expected a complete f32 SafeResidualSlot `{slot}`"),
+                expected: vec![width, bank.dim],
+                observed: weights.shape.clone(),
+            });
+        }
+        let biases = bias.to_f64_vec()?;
+        let triggers = Matrix::from_vec(biases.len(), bank.dim, weights.to_f64_vec()?)?;
+        let outputs = Matrix::from_vec(outputs, width, actions.to_f64_vec()?)?;
+        slots.push((slot, triggers, biases, outputs));
+    }
+    if slots.len() * 3 != appended.len() {
+        return Err(WeightsError::ShapeMismatch {
+            context: "protected residual slot fields".to_owned(),
+            expected: vec![slots.len() * 3],
+            observed: vec![appended.len()],
+        });
+    }
+    let measure = |linear: Option<&Matrix>| {
+        bank.check_leakage(limit, |z| {
+            let mut total = linear.map(|m| m.mul_vec(z)).transpose()?;
+            for (name, weights, biases, actions) in &slots {
+                let effect = residual_effect(name, weights, biases, actions, z)?;
+                let sum = total.get_or_insert_with(|| vec![0.0; effect.len()]);
+                if sum.len() != effect.len() {
+                    return Err(WeightsError::ShapeMismatch {
+                        context: format!("residual action width for {name}"),
+                        expected: vec![sum.len()],
+                        observed: vec![effect.len()],
+                    });
+                }
+                for (x, change) in sum.iter_mut().zip(effect) {
+                    *x += change;
+                }
+            }
+            Ok(total.unwrap_or_default())
+        })
+    };
+    let Some(name) = head else {
+        return measure(None);
+    };
+    let (Some(before), Some(after)) = (parent.tensors.get(name), composed.tensors.get(name)) else {
+        return Err(WeightsError::DigestMismatch {
+            context: "protected action head".to_owned(),
+            expected: name.to_owned(),
+            observed: "missing".to_owned(),
+        });
+    };
+    if before.dtype != after.dtype
+        || before.shape != after.shape
+        || !matches!(before.shape.as_slice(), [rows, cols] if *rows > 0 && *cols == bank.dim)
+    {
+        return Err(WeightsError::ShapeMismatch {
+            context: format!(
+                "protected head `{name}` requires matching dtype, shape and bank width"
+            ),
+            expected: before.shape.clone(),
+            observed: after.shape.clone(),
+        });
+    }
+    let mut effective = after.to_f64_vec()?;
+    for (x, b) in effective.iter_mut().zip(before.to_f64_vec()?) {
+        *x -= b;
+    }
+    let mut linear = Matrix::from_vec(before.shape[0], bank.dim, effective)?;
+    let stored = measure(Some(&linear))?;
+    if let Some(delta) = requested_delta
+        && delta != linear.data.as_slice()
+    {
+        linear.data.copy_from_slice(delta);
+        return Ok(stored.max(measure(Some(&linear))?));
+    }
+    Ok(stored)
+}
+
 impl WeightPatch {
-    // Measure the joint action per row, since different slots can reinforce
-    // or cancel each other. Decode the f32 slots once, outside the row loop.
     fn combined_leakage(
         &self,
         parent: &SafeTensorsArchive,
@@ -651,79 +796,17 @@ impl WeightPatch {
                 observed: vec![self.tensor_deltas.len()],
             });
         }
-        let mut slots = Vec::new();
-        for (key, weights) in &self.appended_tensors {
-            let Some(slot) = key.strip_suffix(".trigger_weight") else {
-                continue;
-            };
-            let field = |suffix: &str| {
-                self.appended_tensors
-                    .get(&format!("{slot}.{suffix}"))
-                    .ok_or_else(|| WeightsError::DigestMismatch {
-                        context: slot.to_owned(),
-                        expected: suffix.to_owned(),
-                        observed: "missing".to_owned(),
-                    })
-            };
-            let biases = field("trigger_bias")?.to_f64_vec()?;
-            let actions = field("action_delta")?;
-            let triggers = Matrix::from_vec(biases.len(), bank.dim, weights.to_f64_vec()?)?;
-            let outputs = Matrix::from_vec(
-                actions.shape.first().copied().unwrap_or(0),
-                biases.len(),
-                actions.to_f64_vec()?,
-            )?;
-            slots.push((slot, triggers, biases, outputs));
-        }
-        if slots.len() * 3 != self.appended_tensors.len() {
-            return Err(WeightsError::ShapeMismatch {
-                context: "protected residual slot fields".to_owned(),
-                expected: vec![slots.len() * 3],
-                observed: vec![self.appended_tensors.len()],
-            });
-        }
-        let measure = |linear: Option<&Matrix>| {
-            bank.check_leakage(limit, |z| {
-                let mut total = linear.map(|m| m.mul_vec(z)).transpose()?;
-                for (name, weights, biases, actions) in &slots {
-                    let effect = residual_effect(name, weights, biases, actions, z)?;
-                    let sum = total.get_or_insert_with(|| vec![0.0; effect.len()]);
-                    if sum.len() != effect.len() {
-                        return Err(WeightsError::ShapeMismatch {
-                            context: format!("residual action width for {name}"),
-                            expected: vec![sum.len()],
-                            observed: vec![effect.len()],
-                        });
-                    }
-                    for (x, change) in sum.iter_mut().zip(effect) {
-                        *x += change;
-                    }
-                }
-                Ok(total.unwrap_or_default())
-            })
-        };
-        let Some((name, (shape, _, delta))) = self.tensor_deltas.first_key_value() else {
-            return measure(None);
-        };
-        let [rows, cols] = shape.as_slice() else {
-            return Err(WeightsError::ShapeMismatch {
-                context: "protected action head rank".to_owned(),
-                expected: vec![2],
-                observed: vec![shape.len()],
-            });
-        };
-        let mut linear = Matrix::from_vec(*rows, *cols, delta.clone())?;
-        let requested = measure(Some(&linear))?;
-        let before = parent.tensors[name].to_f64_vec()?;
-        let after = composed.tensors[name].to_f64_vec()?;
-        for ((x, b), a) in linear.data.iter_mut().zip(before).zip(after) {
-            *x = a - b;
-        }
-        if &linear.data == delta {
-            Ok(requested)
-        } else {
-            Ok(requested.max(measure(Some(&linear))?))
-        }
+        let (name, delta) = self
+            .tensor_deltas
+            .first_key_value()
+            .map(|(name, (_, _, delta))| (name.as_str(), delta.as_slice()))
+            .unzip();
+        let appended = self
+            .appended_tensors
+            .iter()
+            .map(|(key, tensor)| (key.as_str(), tensor))
+            .collect();
+        joint_leakage(parent, composed, bank, limit, name, delta, &appended)
     }
 
     /// Check both the samples and their binding to this particular patch.

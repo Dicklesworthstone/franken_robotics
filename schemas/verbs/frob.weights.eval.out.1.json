@@ -10,6 +10,8 @@
     "suite": {"type": "string", "minLength": 1},
     "sealed_held_out_digest": {"type": "string"},
     "passed": {"type": "boolean"},
+    "anchor_bank_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Digest of the ordered samples used to measure the checkpoint pair."},
+    "anchor_leakage": {"type": "number", "minimum": 0, "description": "Maximum stored action change on the supplied bank. Absent for legacy scalar-only evaluations."},
     "stages_run": {"type": "integer", "minimum": 0},
     "interim": {"type": "boolean"},
     "e_final_num": {"type": "string"},

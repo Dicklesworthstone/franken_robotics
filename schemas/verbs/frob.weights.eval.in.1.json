@@ -8,6 +8,7 @@
     "weight": {"type": "string", "minLength": 1, "description": "Patched WeightId or SafeTensors path."},
     "suite": {"type": "string", "minLength": 1, "description": "Evaluation suite name or manifest JSON path."},
     "parent_weight": {"type": "string", "minLength": 1, "description": "Optional parent SafeTensors checkpoint path for paired comparison."},
+    "anchor_bank": {"type": "string", "minLength": 1, "description": "Ordered weights.patch samples. With both checkpoint files, measure the stored linear head and appended residual slots in place of the suite leakage scalar. Required if the suite pins anchor_bank_digest or specifies anchor_head. Name anchor_head for a multi-layer model."},
     "alpha_den": {"type": "integer", "minimum": 1, "description": "Optional inverse significance level (default 20 for alpha=1/20)."},
     "out_receipt": {"type": "string", "minLength": 1, "description": "Optional output path for the canonical bound gauntlet evaluation receipt JSON."}
   },

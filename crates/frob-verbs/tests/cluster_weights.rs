@@ -1395,6 +1395,228 @@ fn weights_compose_enforces_kill_wsp_brick_and_symlink_out_and_inspect_dir_refus
 
 #[cfg(feature = "handlers")]
 #[test]
+fn weights_eval_remeasures_patched_bytes_and_promotes_only_the_same_bank() {
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::handler_table;
+    use frob_verbs::registry::lookup;
+    use frob_verbs::weights_harness::{INTERIM_GAUNTLET_VALUE, with_weights_gauntlet_env_override};
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+    use std::fs;
+    use std::path::Path;
+
+    let tmp = bank_test_dir("eval_anchors");
+    let base = tmp.join("parent.safetensors");
+    let patched = tmp.join("patched.safetensors");
+    let spec = tmp.join("edit.json");
+    let bank = tmp.join("bank.json");
+    let suite = tmp.join("suite.json");
+    let receipt = tmp.join("receipt.json");
+    let cert = tmp.join("cert.frobcert");
+    let snapshot = SafeTensorsArchive {
+        tensors: [(
+            "w".to_owned(),
+            TensorData::from_f64(vec![1, 1], &[0.0], TensorDtype::F64).unwrap(),
+        )]
+        .into(),
+        metadata: BTreeMap::new(),
+    };
+    fs::write(&base, snapshot.encode_canonical().unwrap()).unwrap();
+    fs::write(&spec, r#"{"operator":"RankKCausalEdit","tensor":"w","u":[[1]],"v":[[1]],"sigma":[0.001953125],"tikhonov_lambda":32.5,"max_anchor_leakage":0.00732421875}"#).unwrap();
+    let good = r#"{"samples":[[4],[7]]}"#;
+    let bad = r#"{"samples":[[1],[8]]}"#;
+    let same_norm = r#"{"samples":[[-4],[-7]]}"#;
+    fs::write(&bank, good).unwrap();
+    let registry = embedded_registry().unwrap();
+    let schemas = ["weights.patch", "weights.eval", "weights.promote"]
+        .into_iter()
+        .map(|name| {
+            let entry = lookup(name).unwrap();
+            let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+            let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+            (
+                name.to_owned(),
+                InputSchema::compile_for(entry, &merged, registry).unwrap(),
+            )
+        })
+        .collect();
+    with_weights_gauntlet_env_override(Some(Some(INTERIM_GAUNTLET_VALUE)), || {
+        let runner = InProcess::new(
+            Pipeline::new(VERBS.to_vec(), schemas, registry.clone()),
+            handler_table(),
+        );
+        let cx = DispatchCx::new();
+        let run = |verb: &str, key: &str, paths: &[(&str, &Path)]| {
+            let mut args = vec![("idempotency_key".into(), Tree::Str(key.to_owned()))];
+            args.extend(paths.iter().map(|(name, path)| {
+                (
+                    (*name).to_owned(),
+                    Tree::Str(path.to_string_lossy().into_owned()),
+                )
+            }));
+            let mut stream = runner
+                .submit(&cx, &Request::new(verb, Tree::Obj(args)))
+                .unwrap();
+            match stream.next_frame(&cx).unwrap().unwrap() {
+                Frame::Envelope(env) => env,
+                Frame::Progress(_) => panic!("unexpected progress frame"),
+            }
+        };
+        let change = run(
+            "weights.patch",
+            "source",
+            &[
+                ("weight", &base),
+                ("spec", &spec),
+                ("anchor_bank", &bank),
+                ("out", &patched),
+            ],
+        );
+        assert_eq!(change.exit().code(), 0, "{}", change.as_str());
+        let patch = change.tree().get("result").unwrap();
+        let pin = patch
+            .get("anchor_bank_digest")
+            .and_then(Tree::as_str)
+            .unwrap();
+        let patch_id = patch.get("patch_id").and_then(Tree::as_str).unwrap();
+        let pairs = [r#"{"baseline_error":0.85,"patched_error":0.1}"#; 12].join(",");
+        let manifest = |extra: &str| {
+            format!(
+                r#"{{
+        "suite":"equal-gram","parent_weight":"{}","patched_weight":"{}","patch_id":"{patch_id}",
+        "sealed_held_out_digest":"{}","params_modified":1,"edit_dof":1,"max_edit_dof_ratio":1,
+        "anchor_leakage":0,"eps_leak":0.00732421875,"paired_outcomes":[{pairs}],
+        "held_out_outcomes":[{{"baseline_error":0.5,"patched_error":0.2}}],
+        "cosmetic_twin_margins":[0.9],"physical_safe_margins":[-0.5],"trigger_threshold":0.5,
+        "repaired_mcw_activations":[[0.5]]{extra}}}"#,
+                base.display(),
+                patched.display(),
+                "a".repeat(64)
+            )
+        };
+        fs::write(&suite, manifest("")).unwrap();
+        let evaluate = |key| {
+            run(
+                "weights.eval",
+                key,
+                &[
+                    ("weight", &patched),
+                    ("suite", &suite),
+                    ("anchor_bank", &bank),
+                    ("out_receipt", &receipt),
+                ],
+            )
+        };
+        let promote = |key| {
+            run(
+                "weights.promote",
+                key,
+                &[
+                    ("patch", &suite),
+                    ("anchor_bank", &bank),
+                    ("eval_receipt", &receipt),
+                    ("out_cert", &cert),
+                ],
+            )
+        };
+        fs::write(&bank, bad).unwrap();
+        let rejected = evaluate("exceeds");
+        assert_eq!(rejected.exit().code(), 0, "{}", rejected.as_str());
+        let result = rejected.tree().get("result").unwrap();
+        assert_eq!(result.get("passed"), Some(&Tree::Bool(false)));
+        assert_eq!(
+            result.get("anchor_leakage").and_then(Tree::as_f64),
+            Some(1.0 / 128.0)
+        );
+        fs::write(&cert, b"unchanged").unwrap();
+        assert_eq!(promote("no-cert").refusal_code(), Some("FROB-REF-505"));
+        assert_eq!(fs::read(&cert).unwrap(), b"unchanged");
+
+        fs::write(&bank, good).unwrap();
+        let accepted = evaluate("measured");
+        assert_eq!(accepted.exit().code(), 0, "{}", accepted.as_str());
+        let result = accepted.tree().get("result").unwrap();
+        Schema::compile(
+            Tree::parse(lookup_schema("frob.weights.eval.out/1").unwrap().as_bytes()).unwrap(),
+        )
+        .unwrap()
+        .validate(result)
+        .unwrap();
+        assert_eq!(result.get("passed"), Some(&Tree::Bool(true)));
+        assert_eq!(
+            result.get("anchor_bank_digest").and_then(Tree::as_str),
+            Some(pin)
+        );
+        assert_eq!(
+            result.get("anchor_leakage").and_then(Tree::as_f64),
+            Some(7.0 / 1024.0)
+        );
+        let bytes = fs::read(&receipt).unwrap();
+        let original = Tree::parse(&bytes).unwrap();
+        assert_eq!(
+            original.get("anchor_bank_digest"),
+            result.get("anchor_bank_digest")
+        );
+        let promoted = promote("same-samples");
+        assert_eq!(promoted.exit().code(), 0, "{}", promoted.as_str());
+        let output = promoted.tree().get("result").unwrap();
+        assert_eq!(
+            output
+                .get("prior_anchor_bank_digest")
+                .and_then(Tree::as_str),
+            Some(pin)
+        );
+        assert_ne!(
+            output.get("anchor_bank_digest"),
+            output.get("prior_anchor_bank_digest")
+        );
+        let valid_cert = fs::read(&cert).unwrap();
+        assert_ne!(valid_cert, b"unchanged");
+        fs::write(&bank, same_norm).unwrap();
+        assert_eq!(promote("same-maximum").refusal_code(), Some("FROB-REF-503"));
+        fs::write(
+            &suite,
+            manifest(&format!(r#","anchor_bank_digest":"{pin}""#)),
+        )
+        .unwrap();
+        assert_eq!(evaluate("wrong-pin").refusal_code(), Some("FROB-REF-503"));
+        let missing = run(
+            "weights.eval",
+            "no-bank",
+            &[
+                ("weight", &patched),
+                ("suite", &suite),
+                ("out_receipt", &receipt),
+            ],
+        );
+        assert_eq!(missing.refusal_code(), Some("FROB-REF-802"));
+        assert_eq!(fs::read(&receipt).unwrap(), bytes);
+        fs::write(&bank, good).unwrap();
+        for key in ["stripped", "altered"] {
+            let mut forged = original.clone();
+            let Tree::Obj(fields) = &mut forged else {
+                panic!("missing receipt")
+            };
+            if key == "stripped" {
+                fields.retain(|(name, _)| name != "anchor_bank_digest" && name != "anchor_leakage");
+            } else {
+                fields
+                    .iter_mut()
+                    .find(|(name, _)| name == "anchor_leakage")
+                    .unwrap()
+                    .1 = Tree::Num("0".to_owned());
+            }
+            fs::write(&receipt, forged.to_canonical().unwrap().as_bytes()).unwrap();
+            assert_eq!(promote(key).refusal_code(), Some("FROB-REF-503"));
+        }
+        assert_eq!(fs::read(&cert).unwrap(), valid_cert);
+    });
+}
+
+#[cfg(feature = "handlers")]
+#[test]
 fn weights_promote_rejects_cross_run_receipts_swapped_inputs_overrides_and_missing_replay() {
     use std::fs;
 

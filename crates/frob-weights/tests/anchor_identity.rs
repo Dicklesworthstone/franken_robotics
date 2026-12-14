@@ -6,8 +6,8 @@ use frob_core::id::hash_blob;
 use frob_weights::linalg::Matrix;
 use frob_weights::operators::{
     EditTargetScope, PatchContext, SurgicalOperator, apply_surgical_patch,
-    bisect_patches_with_bank, compose_patches, compose_patches_with_bank,
-    max_pairwise_cosine_overlap,
+    bisect_patches_with_bank, checkpoint_anchor_leakage, compose_patches,
+    compose_patches_with_bank, max_pairwise_cosine_overlap,
 };
 use frob_weights::project::{AnchorBank, TikhonovProjector};
 use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
@@ -95,6 +95,20 @@ fn equal_gram_patch_binds_checked_samples_through_serialization() {
     );
     assert_eq!(pa.max_anchor_leakage, 8.0 / 1024.0);
     assert_eq!(pb.max_anchor_leakage, 7.0 / 1024.0);
+    let actual = SafeTensorsArchive::decode_and_verify(&wb.encode_canonical().unwrap()).unwrap();
+    let original = checkpoint_anchor_leakage(&base, &actual, "w", &a).unwrap();
+    let accepted = checkpoint_anchor_leakage(&base, &actual, "w", &b).unwrap();
+    assert_eq!(original, pa.max_anchor_leakage);
+    assert_eq!(accepted, pb.max_anchor_leakage);
+    writeln!(
+        io::stdout().lock(),
+        "anchor_eval checkpoint={} original={} accepted={} bank={}",
+        actual.compute_weight_id(),
+        original,
+        accepted,
+        b.digest_hex()
+    )
+    .unwrap();
     pa.verify_anchor_bank(&rebuild([1.0, 8.0])).unwrap();
     let swapped = pa.verify_anchor_bank(&b).unwrap_err();
     assert_eq!(swapped.refusal_code(), "FROB-REF-503");
@@ -136,6 +150,41 @@ fn equal_gram_patch_binds_checked_samples_through_serialization() {
     let decoded =
         SafeTensorsArchive::decode_and_verify(&legacy.to_safetensors_bytes().unwrap()).unwrap();
     assert!(!decoded.metadata["frob.weightpatch/1"].contains("anchor_bank_digest"));
+}
+
+#[test]
+fn checkpoint_measurement_rejects_omissions_and_malformed_slots() {
+    let bank = rebuild([1.0, 1.0]);
+    let base = parent(&[0.0], TensorDtype::F64);
+    let slot = SurgicalOperator::SafeResidualSlot {
+        slot_name: "r".to_owned(),
+        trigger_weights: Matrix::from_vec(2, 1, vec![1.0, -1.0]).unwrap(),
+        trigger_biases: vec![0.0, 0.0],
+        action_deltas: Matrix::from_vec(1, 2, vec![0.25, 0.0]).unwrap(),
+    };
+    let (mut out, _) = apply_surgical_patch(&base, &slot, &context(&bank, 0.25)).unwrap();
+    out.tensors.insert(
+        "w".to_owned(),
+        TensorData::from_f64(vec![1, 1], &[0.125], TensorDtype::F64).unwrap(),
+    );
+    let measure = |out: &SafeTensorsArchive| checkpoint_anchor_leakage(&base, out, "w", &bank);
+    assert_eq!(measure(&out).unwrap(), 0.375);
+    assert!(checkpoint_anchor_leakage(&base, &out, "w", &AnchorBank::new(1)).is_err());
+    let mut extra = out.clone();
+    extra
+        .tensors
+        .insert("other".to_owned(), base.tensors["w"].clone());
+    assert!(measure(&extra).is_err());
+    assert!(checkpoint_anchor_leakage(&extra, &out, "w", &bank).is_err());
+    let mut malformed = out.clone();
+    malformed
+        .tensors
+        .get_mut("residual_slot.r.trigger_weight")
+        .unwrap()
+        .shape = vec![1, 2];
+    assert!(measure(&malformed).is_err());
+    out.tensors.remove("residual_slot.r.action_delta");
+    assert!(measure(&out).is_err());
 }
 
 #[test]

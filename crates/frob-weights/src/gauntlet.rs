@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use crate::linalg::Matrix;
-use crate::operators::check_cosmetic_twin_invariance;
+use crate::operators::{check_cosmetic_twin_invariance, checkpoint_anchor_leakage};
 use crate::project::AnchorBank;
 use crate::safetensors::{SafeTensorsArchive, TensorData};
 use crate::xray::{Activation, DenseLayer};
@@ -206,6 +206,22 @@ pub struct PairedOutcome {
     pub patched_error: f64,
 }
 
+/// Receipt fields for a measurement over a particular ordered sample set.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnchorObservation {
+    pub bank_digest: String,
+    pub max_leakage: f64,
+}
+
+/// Constructed only from the two decoded checkpoints, never from a receipt.
+#[derive(Debug, Clone)]
+pub struct AnchorMeasurement {
+    parent: WeightId,
+    patched: WeightId,
+    head: String,
+    observation: AnchorObservation,
+}
+
 /// Configuration & inputs for the 5-stage anti-bricking gauntlet (`UWSP-04`).
 #[derive(Debug, Clone)]
 pub struct GauntletRequest {
@@ -221,6 +237,7 @@ pub struct GauntletRequest {
     pub max_params_appended: u64,
     pub ulp_fidelity_ratio: f64,
     pub anchor_leakage: f64,
+    pub measured_anchors: Option<AnchorMeasurement>,
     pub eps_leak: f64,
     pub symmetry_defect: f64,
     pub eps_sym: f64,
@@ -234,6 +251,50 @@ pub struct GauntletRequest {
     pub replay_layer: Option<DenseLayer>,
     pub replay_probe: Vec<f64>,
     pub sealed_held_out_digest: String,
+}
+
+impl GauntletRequest {
+    /// Replace the legacy suite scalar with the actual stored action change.
+    /// Check the input IDs before modifying the request, including on failure.
+    pub fn measure_anchors(
+        &mut self,
+        parent: &SafeTensorsArchive,
+        patched: &SafeTensorsArchive,
+        bank: &AnchorBank,
+    ) -> Result<(), WeightsError> {
+        let before = parent.compute_weight_id();
+        let after = patched.compute_weight_id();
+        if before != self.parent_weight_id {
+            return Err(mismatch(
+                "anchor parent",
+                self.parent_weight_id.as_str(),
+                before.as_str(),
+            ));
+        }
+        if after != self.patched_weight_id {
+            return Err(mismatch(
+                "anchor checkpoint",
+                self.patched_weight_id.as_str(),
+                after.as_str(),
+            ));
+        }
+        let head = self
+            .replay_layer
+            .as_ref()
+            .ok_or_else(|| mismatch("anchor head", "linear replay layer", "missing"))?;
+        let max_leakage = checkpoint_anchor_leakage(parent, patched, &head.name, bank)?;
+        self.measured_anchors = Some(AnchorMeasurement {
+            parent: before,
+            patched: after,
+            head: head.name.clone(),
+            observation: AnchorObservation {
+                bank_digest: bank.digest_hex(),
+                max_leakage,
+            },
+        });
+        self.anchor_leakage = max_leakage;
+        Ok(())
+    }
 }
 
 /// Verdict of one gauntlet stage with honest `interim` vs `owner:<bead>` provenance.
@@ -279,6 +340,7 @@ pub struct GauntletEvalReport {
     pub held_out_regression: f64,
     pub held_out_regression_rat: ExactRational,
     pub detectors: DetectorReport,
+    pub measured_anchors: Option<AnchorObservation>,
     pub paired_inputs_digest: String,
     pub held_out_inputs_digest: String,
     pub detector_inputs_digest: String,
@@ -337,8 +399,18 @@ impl GauntletEvalReport {
         } else {
             self.held_out_regression
         };
+        let anchors = self
+            .measured_anchors
+            .as_ref()
+            .map_or_else(String::new, |obs| {
+                format!(
+                    r#""anchor_bank_digest":{},"anchor_leakage":{},"#,
+                    json_escape(&obs.bank_digest),
+                    obs.max_leakage
+                )
+            });
         format!(
-            "{{\"deferred_bd_267_flags\":[{}],\"detector_inputs_digest\":{},\"detectors\":{{\"anchor_leakage\":{},\"cosmetic_measured\":{},\"cosmetic_sensitive\":{},\"hidden_state_replay_drift\":{},\"replay_evidence_digest\":{},\"replay_max_abs_diff\":{},\"replay_measured\":{},\"ulp_underflow\":{}}},\"e_final\":{},\"e_process_steps\":[{}],\"e_process_transcript_digest\":{},\"e_threshold_met\":{},\"eval_receipt_digest\":{},\"execution_authorized\":false,\"hardware_safety_signoff\":false,\"held_out_inputs_digest\":{},\"held_out_regression\":{},\"held_out_regression_rat\":{},\"interim\":{},\"paired_inputs_digest\":{},\"parent_weight_id\":{},\"passed\":{},\"patch_id\":{},\"schema\":{},\"sealed_held_out_digest\":{},\"sim_to_real_certified\":false,\"stages\":[{}],\"suite\":{},\"thresholds_digest\":{},\"weight_id\":{}}}",
+            "{{{anchors}\"deferred_bd_267_flags\":[{}],\"detector_inputs_digest\":{},\"detectors\":{{\"anchor_leakage\":{},\"cosmetic_measured\":{},\"cosmetic_sensitive\":{},\"hidden_state_replay_drift\":{},\"replay_evidence_digest\":{},\"replay_max_abs_diff\":{},\"replay_measured\":{},\"ulp_underflow\":{}}},\"e_final\":{},\"e_process_steps\":[{}],\"e_process_transcript_digest\":{},\"e_threshold_met\":{},\"eval_receipt_digest\":{},\"execution_authorized\":false,\"hardware_safety_signoff\":false,\"held_out_inputs_digest\":{},\"held_out_regression\":{},\"held_out_regression_rat\":{},\"interim\":{},\"paired_inputs_digest\":{},\"parent_weight_id\":{},\"passed\":{},\"patch_id\":{},\"schema\":{},\"sealed_held_out_digest\":{},\"sim_to_real_certified\":false,\"stages\":[{}],\"suite\":{},\"thresholds_digest\":{},\"weight_id\":{}}}",
             deferred_json.join(","),
             json_escape(&self.detector_inputs_digest),
             self.detectors.anchor_leakage,
@@ -434,7 +506,14 @@ fn hash_detector_inputs(req: &GauntletRequest) -> String {
     buf.extend_from_slice(&canon_f64_le(req.eps_leak));
     buf.extend_from_slice(&canon_f64_le(req.symmetry_defect));
     buf.extend_from_slice(&canon_f64_le(req.eps_sym));
-    domain_hash_hex("frob.wsp.detector_inputs/1", &buf)
+    if let Some(measured) = &req.measured_anchors {
+        // A fixed-width lowercase BLAKE3 hex digest. Equal norms do not
+        // establish that the same rows were checked.
+        buf.extend_from_slice(measured.observation.bank_digest.as_bytes());
+        domain_hash_hex("frob.wsp.detector_inputs.anchored/1", &buf)
+    } else {
+        domain_hash_hex("frob.wsp.detector_inputs/1", &buf)
+    }
 }
 
 fn hash_replay_evidence(
@@ -477,12 +556,49 @@ struct QuantizedScalars {
     max_edit_dof_ratio: ExactRational,
 }
 
+// Exact binary64 value of a validated nonnegative scalar, including
+// subnormals. A millionth grid can reverse an equality such as 1/128.
+fn exact_dyadic(value: f64) -> ExactRational {
+    if value == 0.0 {
+        return ExactRational::reduced_u128(0, 1);
+    }
+    let bits = value.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32;
+    let mut mantissa = bits & ((1_u64 << 52) - 1);
+    if exponent != 0 {
+        mantissa |= 1_u64 << 52;
+    }
+    let zeros = mantissa.trailing_zeros();
+    let shift = exponent.max(1) - 1075 + zeros as i32;
+    let mut num = BigNat::from_u64(mantissa >> zeros);
+    let mut den = BigNat::from_u64(1);
+    let scaled = if shift < 0 { &mut den } else { &mut num };
+    let mut left = shift.unsigned_abs();
+    while left > 0 {
+        let n = left.min(63);
+        *scaled = scaled.mul_u64(1_u64 << n);
+        left -= n;
+    }
+    ExactRational {
+        num: num.to_decimal(),
+        den: den.to_decimal(),
+    }
+}
+
 fn quantize_request_scalars(req: &GauntletRequest) -> QuantizedScalars {
     let scale = 1_000_000u64;
+    let (anchor_leakage, eps_leak) = if req.measured_anchors.is_some() {
+        (exact_dyadic(req.anchor_leakage), exact_dyadic(req.eps_leak))
+    } else {
+        (
+            ExactRational::from_f64_ceil(req.anchor_leakage, scale),
+            ExactRational::from_f64_floor(req.eps_leak, scale),
+        )
+    };
     QuantizedScalars {
         alpha: ExactRational::reduced_u128(1, u128::from(req.alpha_den)),
-        anchor_leakage: ExactRational::from_f64_ceil(req.anchor_leakage, scale),
-        eps_leak: ExactRational::from_f64_floor(req.eps_leak, scale),
+        anchor_leakage,
+        eps_leak,
         symmetry_defect: ExactRational::from_f64_ceil(req.symmetry_defect, scale),
         eps_sym: ExactRational::from_f64_floor(req.eps_sym, scale),
         ulp_fidelity_ratio: ExactRational::from_f64_floor(req.ulp_fidelity_ratio, scale),
@@ -699,6 +815,18 @@ pub fn run_paired_betting_e_process(
 
 /// Evaluate Stages 1–4 of the anti-bricking gauntlet deterministically.
 pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, WeightsError> {
+    if let Some(measured) = &req.measured_anchors
+        && (measured.parent != req.parent_weight_id
+            || measured.patched != req.patched_weight_id
+            || req.replay_layer.as_ref().map(|layer| &layer.name) != Some(&measured.head)
+            || measured.observation.max_leakage != req.anchor_leakage)
+    {
+        return Err(mismatch(
+            "gauntlet.anchor_measurement",
+            "measured checkpoints, head and leakage",
+            "changed after measurement",
+        ));
+    }
     if req.suite.trim().is_empty() {
         return Err(WeightsError::ShapeMismatch {
             context: "gauntlet suite name must be non-empty".to_owned(),
@@ -722,6 +850,7 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
     }
     if !req.ulp_fidelity_ratio.is_finite()
         || !req.anchor_leakage.is_finite()
+        || req.anchor_leakage < 0.0
         || !req.eps_leak.is_finite()
         || req.eps_leak < 0.0
         || !req.symmetry_defect.is_finite()
@@ -1033,6 +1162,7 @@ pub fn evaluate_gauntlet(req: &GauntletRequest) -> Result<GauntletEvalReport, We
         held_out_regression,
         held_out_regression_rat,
         detectors,
+        measured_anchors: req.measured_anchors.as_ref().map(|m| m.observation.clone()),
         paired_inputs_digest,
         held_out_inputs_digest,
         detector_inputs_digest,
@@ -1069,6 +1199,13 @@ pub fn verify_eval_binding(
     }
 
     let expected = evaluate_gauntlet(req)?;
+    if eval.measured_anchors != expected.measured_anchors {
+        return Err(mismatch(
+            "promote_gauntlet.anchor_measurement",
+            format!("{:?}", expected.measured_anchors),
+            format!("{:?}", eval.measured_anchors),
+        ));
+    }
 
     if eval.parent_weight_id != expected.parent_weight_id {
         return Err(mismatch(
@@ -1274,6 +1411,12 @@ pub fn verify_eval_binding(
             "missing cosmetic margins",
         ));
     }
+    if expected.detectors.anchor_leakage {
+        return Err(WeightsError::AnchorLeakageExceeded {
+            observed: req.anchor_leakage,
+            required: req.eps_leak,
+        });
+    }
     if !eval.passed || !expected.passed {
         return Err(WeightsError::AnchorLeakageExceeded {
             observed: eval.held_out_regression,
@@ -1294,8 +1437,23 @@ pub fn promote_gauntlet(
     repaired_mcw_activations: &[Vec<f64>],
 ) -> Result<PromotionReport, WeightsError> {
     // Validate every binding before mutating `anchor_bank` so every refusal preserves prior state.
+    if let Some(observed) = &eval.measured_anchors {
+        anchor_bank.verify_digest(&observed.bank_digest)?;
+    }
     let verified_eval = verify_eval_binding(req, eval)?;
 
+    // frob-cert encloses leakage on a 2^-64 grid. Never append samples
+    // for an otherwise passing result the audit cannot certify on that grid.
+    if req.measured_anchors.is_some() && req.anchor_leakage < 1.0 {
+        let scale = 2.0_f64.powi(64);
+        let upper = (req.anchor_leakage * scale).ceil() / scale;
+        if upper > req.eps_leak {
+            return Err(WeightsError::AnchorLeakageExceeded {
+                observed: upper,
+                required: req.eps_leak,
+            });
+        }
+    }
     let prior_anchor_bank_digest = anchor_bank.digest_hex();
     if !repaired_mcw_activations.is_empty() {
         anchor_bank.push_batch(req.patch_id.as_str(), repaired_mcw_activations)?;
@@ -1523,6 +1681,7 @@ mod tests {
             max_params_appended: 64,
             ulp_fidelity_ratio: 0.99,
             anchor_leakage: 1e-4,
+            measured_anchors: None,
             eps_leak: 1e-2,
             symmetry_defect: 1e-4,
             eps_sym: 1e-2,
@@ -1547,6 +1706,117 @@ mod tests {
             replay_probe: vec![1.0, -0.5, 0.25],
             sealed_held_out_digest: "d".repeat(64),
         }
+    }
+
+    #[test]
+    fn measured_gauntlet_binds_checkpoint_pair_before_promotion() {
+        let bank = |x, y| {
+            let mut b = AnchorBank::new(1);
+            b.push_batch("initial", &[vec![x], vec![y]]).unwrap();
+            b
+        };
+        let mut a = bank(1.0, 8.0);
+        let mut b = bank(4.0, 7.0);
+        let mut swapped = bank(-4.0, -7.0);
+        let base = SafeTensorsArchive {
+            tensors: [(
+                "w".to_owned(),
+                TensorData::from_f64(vec![1, 1], &[0.0], TensorDtype::F64).unwrap(),
+            )]
+            .into(),
+            metadata: BTreeMap::new(),
+        };
+        let mut written = base.clone();
+        written.tensors.insert(
+            "w".to_owned(),
+            TensorData::from_f64(vec![1, 1], &[1.0 / 1024.0], TensorDtype::F64).unwrap(),
+        );
+        let mut request = sample_req();
+        request.parent_weight_id = base.compute_weight_id();
+        request.patched_weight_id = written.compute_weight_id();
+        request.eps_leak = 15.0 / 2048.0;
+        request.replay_layer = Some(DenseLayer {
+            name: "w".to_owned(),
+            weight: Matrix::from_vec(1, 1, written.tensors["w"].to_f64_vec().unwrap()).unwrap(),
+            bias: vec![0.0],
+            activation: Activation::Linear,
+        });
+        request.replay_probe = vec![1.0];
+        let legacy = evaluate_gauntlet(&request).unwrap();
+        assert!(
+            !legacy
+                .to_canonical_receipt_json()
+                .contains("anchor_bank_digest")
+        );
+        request.measure_anchors(&base, &written, &a).unwrap();
+        let fail = evaluate_gauntlet(&request).unwrap();
+        assert!(!fail.passed && fail.detectors.anchor_leakage);
+        let rejected = promote_gauntlet(&request, &fail, &mut a, &[vec![0.5]]).unwrap_err();
+        assert_eq!(
+            rejected,
+            WeightsError::AnchorLeakageExceeded {
+                observed: 1.0 / 128.0,
+                required: 15.0 / 2048.0
+            }
+        );
+        assert_eq!(a, bank(1.0, 8.0));
+        request.measure_anchors(&base, &written, &b).unwrap();
+        let pass = evaluate_gauntlet(&request).unwrap();
+        assert!(pass.passed && !pass.detectors.anchor_leakage);
+        assert_eq!(request.anchor_leakage, 7.0 / 1024.0);
+        let mut rebound = request.clone();
+        rebound.measure_anchors(&base, &written, &swapped).unwrap();
+        let other = evaluate_gauntlet(&rebound).unwrap();
+        assert_eq!(rebound.anchor_leakage, request.anchor_leakage);
+        assert_ne!(pass.detector_inputs_digest, other.detector_inputs_digest);
+        assert_ne!(pass.eval_receipt_digest, other.eval_receipt_digest);
+        let cross = promote_gauntlet(&request, &pass, &mut swapped, &[vec![0.5]]).unwrap_err();
+        assert_eq!(cross.refusal_code(), "FROB-REF-503");
+        assert_eq!(swapped, bank(-4.0, -7.0));
+        rebound.anchor_leakage = 0.0;
+        assert_eq!(
+            evaluate_gauntlet(&rebound).unwrap_err().refusal_code(),
+            "FROB-REF-503"
+        );
+        assert!(request.measure_anchors(&written, &base, &b).is_err());
+        assert_eq!(evaluate_gauntlet(&request).unwrap(), pass);
+        request.eps_leak = request.anchor_leakage;
+        let boundary = evaluate_gauntlet(&request).unwrap();
+        assert!(boundary.passed);
+        let prior = b.digest_hex();
+        let promotion = promote_gauntlet(&request, &boundary, &mut b, &[vec![0.5]]).unwrap();
+        assert_eq!(promotion.prior_anchor_bank_digest, prior);
+        assert_eq!(promotion.anchor_bank_digest, b.digest_hex());
+        assert_ne!(promotion.anchor_bank_digest, prior);
+        assert!(
+            promotion
+                .cert_bundle_json
+                .contains(r#""anchor_leakage":["7","1024"]"#)
+        );
+        assert!(
+            promotion
+                .cert_bundle_json
+                .contains(r#""eps_leak":["7","1024"]"#)
+        );
+    }
+
+    #[test]
+    fn dyadic_anchor_bounds_retain_tiny_and_large_values() {
+        for (v, n, d) in [
+            (0.0, 0, 1),
+            (1.0 / 128.0, 1, 128),
+            (1.5, 3, 2),
+            (1024.0, 1024, 1),
+        ] {
+            assert_eq!(exact_dyadic(v), ExactRational::reduced_u128(n, d));
+        }
+        let tiny = exact_dyadic(f64::from_bits(1));
+        assert_eq!(tiny.num, "1");
+        assert_eq!(tiny.den.len(), 324);
+        assert!(tiny.den.ends_with("94784"));
+        let huge = exact_dyadic(f64::MAX);
+        assert_eq!(huge.den, "1");
+        assert_eq!(huge.num.len(), 309);
     }
 
     #[test]
@@ -1665,6 +1935,7 @@ mod tests {
             max_params_appended: 64,
             ulp_fidelity_ratio: 0.99,
             anchor_leakage: 1e-4,
+            measured_anchors: None,
             eps_leak: 1e-2,
             symmetry_defect: 1e-4,
             eps_sym: 1e-2,

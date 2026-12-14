@@ -7,7 +7,7 @@
   "properties": {
     "patch": {"type": "string", "minLength": 1, "description": "Gauntlet-passing PatchId, promotion manifest JSON, or .fwpatch path."},
     "anchor_bank": {"type": "string", "minLength": 1, "description": "Active bank JSON with dim and optional samples. To preserve prior promotions, supply batches as ordered label and count pairs covering all sample rows, with initial for original rows and each promoting patch_id for its repaired rows. Set anchor_bank_digest in the promotion manifest to require the bank before this append."},
-    "eval_receipt": {"type": "string", "minLength": 1, "description": "Path to a canonical gauntlet evaluation receipt JSON emitted by weights.eval (or embedded in the promotion manifest)."},
+    "eval_receipt": {"type": "string", "minLength": 1, "description": "Canonical weights.eval receipt path, or embed the receipt in the manifest. For measured evaluations, provide the original bank and both checkpoint paths in the manifest (parent_weight and patched_weight) so promotion can repeat the measurement before appending repaired samples."},
     "out_cert": {"type": "string", "minLength": 1, "description": "Optional output path for the emitted frob.cert/1 weight-patch-audit bundle."}
   },
   "additionalProperties": false,

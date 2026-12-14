@@ -31,6 +31,14 @@ const REQUIRED_PASSES: &[&str] = &[
     "misspelled_filter_cargo_exit_zero",
     "misspelled_filter_zero_run_caught",
     "cargo_check_referee_exit",
+    "frob_verbs_referee_sanity_list_exit",
+    "frob_verbs_referee_sanity_run_exit",
+    "frob_verbs_referee_sanity_exact_count",
+    "frob_verbs_referee_reexec_list_exit",
+    "frob_verbs_referee_reexec_run_exit",
+    "frob_verbs_referee_reexec_exact_count",
+    "build_frob_referee_exit",
+    "frob_cli_referee_g1_verified",
     "kill_fsim_ledger_ubr03_entry",
 ];
 

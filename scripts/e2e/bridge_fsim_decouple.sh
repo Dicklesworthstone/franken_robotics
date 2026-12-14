@@ -259,11 +259,157 @@ e2e_expect_caught "misspelled-filter-zero-run" -- \
   "${VERBS_790_FULL}" "${MISSPELLED_LIST_OUT}" "${MISSPELLED_RUN_OUT}" "${MISSPELLED_RUN_RC}"
 e2e_assert_eq "misspelled_filter_zero_run_caught" "${E2E_LAST_EXIT}" "1"
 
-e2e_step "stage5_referee_opt_in" "frob-verbs and frob-cli still compile with --features referee"
+e2e_step "stage5_referee_opt_in" "frob-verbs and frob-cli compile and execute the real M0 G1 free-fall under --features referee"
+REFEREE_TARGET_DIR="${TARGET_DIR}/referee"
+mkdir -p "${REFEREE_TARGET_DIR}"
 e2e_cmd --name "cargo_check_referee" -- \
-  env "CARGO_TARGET_DIR=${TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${TARGET_DIR}" \
+  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
   cargo check --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs -p frob-cli --features referee
 e2e_assert_eq "cargo_check_referee_exit" "${E2E_LAST_EXIT}" "0"
+
+VERBS_REF_SANITY="handlers::sim_run::referee::tests::sanity_metrics_recorded"
+e2e_cmd --name "frob_verbs_referee_sanity_list" -- \
+  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
+  -- "${VERBS_REF_SANITY}" --exact --list
+e2e_assert_eq "frob_verbs_referee_sanity_list_exit" "${E2E_LAST_EXIT}" "0"
+VERBS_REF_SANITY_LIST="${E2E_LAST_STDOUT}"
+
+e2e_cmd --name "frob_verbs_referee_sanity_run" -- \
+  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
+  -- "${VERBS_REF_SANITY}" --exact --nocapture
+e2e_assert_eq "frob_verbs_referee_sanity_run_exit" "${E2E_LAST_EXIT}" "0"
+VERBS_REF_SANITY_OUT="${E2E_LAST_STDOUT}"
+VERBS_REF_SANITY_RC="${E2E_LAST_EXIT}"
+
+e2e_cmd --name "frob_verbs_referee_sanity_verify" -- \
+  python3 "${_py_verify_libtest}" "frob-verbs::referee-sanity" "frob-verbs --lib" "referee" \
+  "${VERBS_REF_SANITY}" "${VERBS_REF_SANITY_LIST}" "${VERBS_REF_SANITY_OUT}" "${VERBS_REF_SANITY_RC}"
+e2e_assert_eq "frob_verbs_referee_sanity_exact_count" "${E2E_LAST_EXIT}" "0"
+
+VERBS_REF_REEXEC="handlers::sim_run::referee::tests::reexecution_same_run_id_new_trace"
+e2e_cmd --name "frob_verbs_referee_reexec_list" -- \
+  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
+  -- "${VERBS_REF_REEXEC}" --exact --list
+e2e_assert_eq "frob_verbs_referee_reexec_list_exit" "${E2E_LAST_EXIT}" "0"
+VERBS_REF_REEXEC_LIST="${E2E_LAST_STDOUT}"
+
+e2e_cmd --name "frob_verbs_referee_reexec_run" -- \
+  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
+  cargo test --offline -j 1 --manifest-path "${MANIFEST}" -p frob-verbs --lib --features referee \
+  -- "${VERBS_REF_REEXEC}" --exact --nocapture
+e2e_assert_eq "frob_verbs_referee_reexec_run_exit" "${E2E_LAST_EXIT}" "0"
+VERBS_REF_REEXEC_OUT="${E2E_LAST_STDOUT}"
+VERBS_REF_REEXEC_RC="${E2E_LAST_EXIT}"
+
+e2e_cmd --name "frob_verbs_referee_reexec_verify" -- \
+  python3 "${_py_verify_libtest}" "frob-verbs::referee-reexec" "frob-verbs --lib" "referee" \
+  "${VERBS_REF_REEXEC}" "${VERBS_REF_REEXEC_LIST}" "${VERBS_REF_REEXEC_OUT}" "${VERBS_REF_REEXEC_RC}"
+e2e_assert_eq "frob_verbs_referee_reexec_exact_count" "${E2E_LAST_EXIT}" "0"
+
+FROB_REFEREE_BIN="${REFEREE_TARGET_DIR}/debug/frob"
+e2e_cmd --name "build_frob_referee" -- \
+  env "CARGO_TARGET_DIR=${REFEREE_TARGET_DIR}" "CARGO_BUILD_BUILD_DIR=${REFEREE_TARGET_DIR}" \
+  cargo build --offline -j 1 --manifest-path "${MANIFEST}" -p frob-cli --bin frob --features referee
+e2e_assert_eq "build_frob_referee_exit" "${E2E_LAST_EXIT}" "0"
+
+_py_verify_referee_g1="${E2E_WORK_DIR}/verify_referee_g1_cli.py"
+cat >"${_py_verify_referee_g1}" <<'PY'
+import json, re, sys
+from pathlib import Path
+
+bin_path, out_a, err_a, rc_a, out_b, err_b, rc_b = sys.argv[1:8]
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+def parse_one(stdout_path: str, stderr_path: str, exit_code: str):
+    rc = int(exit_code)
+    raw_out = Path(stdout_path).read_text(encoding="utf-8", errors="replace").strip()
+    raw_err = Path(stderr_path).read_text(encoding="utf-8", errors="replace")
+    decoder = json.JSONDecoder()
+    docs = []
+    idx = 0
+    while idx < len(raw_out):
+        obj, end = decoder.raw_decode(raw_out, idx)
+        docs.append(obj)
+        idx = end
+        while idx < len(raw_out) and raw_out[idx].isspace():
+            idx += 1
+    assert rc in (0, 2), f"expected exit 0 or 2, observed {rc}; stderr={raw_err!r}"
+    assert len(docs) == 1, f"expected 1 JSON envelope, observed {len(docs)}"
+    env = docs[0]
+    assert env.get("schema") == "frob.envelope/1", env.get("schema")
+    assert env.get("ok") is True, env
+    assert env.get("exit") == rc, (env.get("exit"), rc)
+    assert env.get("verb") == "sim.run", env.get("verb")
+    res = env.get("result") or {}
+    assert res.get("outcome") == "completed", res.get("outcome")
+    assert res.get("steps") == 960, res.get("steps")
+    assert res.get("sim_seconds") == [2, 1], res.get("sim_seconds")
+    chunks = res.get("chunks") or []
+    assert [c.get("tick_range") for c in chunks] == [[0, 256], [256, 512], [512, 768], [768, 960]], chunks
+    assert HEX64.match(str(res.get("final_state_digest", ""))), res.get("final_state_digest")
+    t0 = res.get("t0") or {}
+    assert HEX64.match(str(t0.get("forward_dynamics_digest", ""))), t0.get("forward_dynamics_digest")
+    assert t0.get("links", 0) > 0 and t0.get("nq", 0) > 0 and t0.get("nv", 0) > 0, t0
+    g = float(t0["gravity_m_s2"])
+    mass = float(t0["mass_kg"])
+    drop = float(t0["com_drop_m"])
+    mom = float(t0["vertical_momentum_kg_m_s"])
+    assert mass > 0 and g > 9.0, (mass, g)
+    assert abs(drop + 2.0 * g) <= 2.0 * g / 480.0, (drop, g)
+    assert abs(mom + 2.0 * g * mass) < 0.01, (mom, g, mass)
+    findings = res.get("findings") or []
+    if rc == 0:
+        assert not findings, findings
+    else:
+        assert findings and all(f.get("code") in ("oracle-match", "rollout-match") for f in findings), findings
+    return rc, res
+
+rc1, res1 = parse_one(out_a, err_a, rc_a)
+rc2, res2 = parse_one(out_b, err_b, rc_b)
+assert rc1 == rc2, (rc1, rc2)
+assert res1["run"] == res2["run"], (res1["run"], res2["run"])
+assert res1["trace"] != res2["trace"], "reexecution must allocate a distinct trace"
+assert res1["chunks"] == res2["chunks"], "reexecution chunks diverged"
+assert res1["final_state_digest"] == res2["final_state_digest"], "reexecution digest diverged"
+assert res2.get("reproduced") is True, res2.get("reproduced")
+print(json.dumps({
+    "binary": bin_path,
+    "features": "referee",
+    "exit": rc1,
+    "run": res1["run"],
+    "steps": res1["steps"],
+    "oracle_match": res1.get("oracle_match"),
+    "rollout_match": res1.get("rollout_match"),
+    "com_drop_m": res1["t0"]["com_drop_m"],
+    "vertical_momentum_kg_m_s": res1["t0"]["vertical_momentum_kg_m_s"],
+    "final_state_digest": res1["final_state_digest"],
+    "reproduced": res2["reproduced"],
+}, sort_keys=True))
+PY
+
+REFEREE_STORE="${E2E_WORK_DIR}/referee_g1_m0.db"
+e2e_cmd --name "frob_cli_referee_g1_run_a" --expect-exit "0,2" -- \
+  env -i "FROB_STORE=${REFEREE_STORE}" \
+  "${FROB_REFEREE_BIN}" sim run g1 --tier referee --seconds 2 --seed 0 --worlds 1 --key ubr03-referee-m0-a --json
+REF_A_OUT="${E2E_LAST_STDOUT}"
+REF_A_ERR="${E2E_LAST_STDERR}"
+REF_A_RC="${E2E_LAST_EXIT}"
+
+e2e_cmd --name "frob_cli_referee_g1_run_b" --expect-exit "0,2" -- \
+  env -i "FROB_STORE=${REFEREE_STORE}" \
+  "${FROB_REFEREE_BIN}" sim run g1 --tier referee --seconds 2 --seed 0 --worlds 1 --key ubr03-referee-m0-b --json
+REF_B_OUT="${E2E_LAST_STDOUT}"
+REF_B_ERR="${E2E_LAST_STDERR}"
+REF_B_RC="${E2E_LAST_EXIT}"
+
+e2e_cmd --name "frob_cli_referee_g1_verify" -- \
+  python3 "${_py_verify_referee_g1}" "${FROB_REFEREE_BIN}" \
+  "${REF_A_OUT}" "${REF_A_ERR}" "${REF_A_RC}" \
+  "${REF_B_OUT}" "${REF_B_ERR}" "${REF_B_RC}"
+e2e_assert_eq "frob_cli_referee_g1_verified" "${E2E_LAST_EXIT}" "0"
 
 e2e_step "stage6_ledger" "The KILL-FSIM ledger records the 2026-11-26..29 sibling breakage"
 ledger_hits="$(grep -c 'UBR-03: 2026-11-26..29 sibling churn' "${E2E_REPO_ROOT}/docs/delivery/kill-fsim/ledger.toml" || true)"

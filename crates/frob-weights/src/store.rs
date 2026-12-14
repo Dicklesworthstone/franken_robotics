@@ -383,14 +383,7 @@ fn outside_ledger(path: &Path, context: &str) -> Result<PathBuf, WeightsError> {
     Ok(parent.join(name))
 }
 
-/// Check explicit artifact outputs before starting a promotion. An atomic
-/// rename is still destructive when the target is a checkpoint, a bank or
-/// one of the files that establishes the authoritative generation.
-pub fn check_artifact_destination<'a>(
-    dest: &Path,
-    context: &str,
-    inputs: impl IntoIterator<Item = &'a str>,
-) -> Result<(), WeightsError> {
+fn artifact_path(dest: &Path, context: &str) -> Result<PathBuf, WeightsError> {
     check_absent_or_regular_no_symlink(dest, context)?;
     let path = outside_ledger(dest, context)?;
     if store_dir_for_bank(&path)?
@@ -402,6 +395,18 @@ pub fn check_artifact_destination<'a>(
             "cannot overwrite an anchor bank with a ledger",
         ));
     }
+    Ok(path)
+}
+
+/// Check explicit artifact outputs before starting a promotion. An atomic
+/// rename is still destructive when the target is a checkpoint, a bank or
+/// one of the files that establishes the authoritative generation.
+pub fn check_artifact_destination<'a>(
+    dest: &Path,
+    context: &str,
+    inputs: impl IntoIterator<Item = &'a str>,
+) -> Result<(), WeightsError> {
+    let path = artifact_path(dest, context)?;
     if path
         .try_exists()
         .map_err(|e| invalid_input(context, &e.to_string()))?
@@ -565,6 +570,31 @@ fn write_new_file_synced(path: &Path, bytes: &[u8], context: &str) -> Result<(),
     file.sync_all()
         .map_err(|e| invalid_input(context, &format!("cannot sync `{}`: {e}", path.display())))?;
     Ok(())
+}
+
+/// Save an immutable edit beside an optional checkpoint. Compare resolved
+/// parents before creating either file, even if both paths are new.
+pub fn create_patch_artifact(
+    dest: &Path,
+    bytes: &[u8],
+    checkpoint: Option<&Path>,
+) -> Result<(), WeightsError> {
+    let context = "out_patch";
+    let path = artifact_path(dest, context)?;
+    if let Some(out) = checkpoint {
+        let other = outside_ledger(out, "out")?;
+        if path == other {
+            return Err(invalid_input(context, "out_patch and out must be distinct"));
+        }
+    }
+    // create_new also refuses an existing input, a symlink, or a concurrent
+    // publisher. Reuse a saved edit via expect_patch, never by replacing it.
+    write_new_file_synced(&path, bytes, context)?;
+    sync_dir_best_effort(
+        path.parent()
+            .ok_or_else(|| invalid_input(context, "missing parent"))?,
+        context,
+    )
 }
 
 /// Atomically write `bytes` to `dest` via a sibling temp file + `sync_all` + `fs::rename`,
@@ -2384,6 +2414,17 @@ mod tests {
         assert!(check_artifact_destination(&via.join("head.json"), "out_cert", []).is_err());
         assert!(check_artifact_destination(&bank, "out_receipt", []).is_err());
         check_artifact_destination(&alias.join("copy.json"), "out_receipt", [input]).unwrap();
+        let dest = dir.join("bound.fwpatch");
+        let other = alias.join("bound.fwpatch");
+        assert!(create_patch_artifact(&dest, b"edit", Some(&other)).is_err());
+        assert!(!dest.exists());
+        assert!(create_patch_artifact(&via.join("head.json"), b"edit", None).is_err());
+        std::os::unix::fs::symlink(&bank, &dest).unwrap();
+        assert!(create_patch_artifact(&dest, b"edit", None).is_err());
+        let new = dir.join("new.fwpatch");
+        create_patch_artifact(&new, b"first", None).unwrap();
+        assert!(create_patch_artifact(&new, b"second", None).is_err());
+        assert_eq!(fs::read(&new).unwrap(), b"first");
         assert_eq!(
             fs::read_to_string(&bank).unwrap(),
             r#"{"samples":[[4],[7]]}"#

@@ -1473,6 +1473,170 @@ fn bank_runner()
 
 #[cfg(feature = "handlers")]
 #[test]
+fn weights_saved_patch_replay_requires_exact_bank_and_artifact() {
+    use frob_core::id::hash_blob;
+    use frob_weights::TensorDtype;
+    use frob_weights::safetensors::{CANONICAL_NO_AUTH_JSON, SafeTensorsArchive, TensorData};
+    use std::fs;
+    use std::path::Path;
+
+    let tmp = bank_test_dir("saved_edit");
+    let base = tmp.join("base.safetensors");
+    let out = tmp.join("out.safetensors");
+    let spec = tmp.join("edit.json");
+    let bank = tmp.join("samples.json");
+    let a = tmp.join("a.fwpatch");
+    let b = tmp.join("b.fwpatch");
+    let damaged = tmp.join("damaged.fwpatch");
+    let parent = SafeTensorsArchive {
+        tensors: [(
+            "w".to_owned(),
+            TensorData::from_f64(vec![1, 1], &[0.0], TensorDtype::F64).unwrap(),
+        )]
+        .into(),
+        metadata: BTreeMap::new(),
+    };
+    fs::write(&base, parent.encode_canonical().unwrap()).unwrap();
+    fs::write(&spec, r#"{"operator":"RankKCausalEdit","tensor":"w","u":[[1]],"v":[[1]],"sigma":[0.001953125],"tikhonov_lambda":32.5,"max_anchor_leakage":0.0078125}"#).unwrap();
+    let run = bank_runner();
+    let patch = |key: &str, options: &[(&str, &Path)]| {
+        let mut args = vec![("weight", base.as_path()), ("spec", spec.as_path())];
+        args.extend_from_slice(options);
+        run("weights.patch", key, &args)
+    };
+    let save = |key: &str, path: &Path| {
+        patch(
+            key,
+            &[("anchor_bank", &bank), ("out", &out), ("out_patch", path)],
+        )
+    };
+    let verify = |key: &str, path: &Path| {
+        patch(
+            key,
+            &[
+                ("anchor_bank", &bank),
+                ("out", &out),
+                ("expect_patch", path),
+            ],
+        )
+    };
+    assert_eq!(
+        patch("unbound", &[("out_patch", &a)]).refusal_code(),
+        Some("FROB-REF-802")
+    );
+    assert!(!a.exists());
+    fs::write(&bank, r#"{"samples":[[1],[8]]}"#).unwrap();
+    assert_eq!(
+        save("collide", &tmp.join("./out.safetensors")).refusal_code(),
+        Some("FROB-REF-802")
+    );
+    assert!(!out.exists());
+    let first = save("save-a", &a);
+    assert_eq!(first.exit().code(), 0, "{}", first.as_str());
+    let value = first.tree().get("result").unwrap();
+    let schema = lookup_schema("frob.weights.patch.out/1").unwrap();
+    Schema::compile(Tree::parse(schema.as_bytes()).unwrap())
+        .unwrap()
+        .validate(value)
+        .unwrap();
+    let bytes = fs::read(&a).unwrap();
+    assert_eq!(value.get("patch_path").and_then(Tree::as_str), a.to_str());
+    assert_eq!(
+        value.get("patch_blake3"),
+        Some(&Tree::Str(hash_blob(&bytes).to_hex()))
+    );
+    let edit = SafeTensorsArchive::decode_and_verify(&bytes).unwrap();
+    assert_eq!(
+        edit.metadata["frob.authorization/1"],
+        CANONICAL_NO_AUTH_JSON
+    );
+    assert_eq!(
+        edit.tensors["delta.w"].to_f64_vec().unwrap(),
+        [1.0 / 1024.0]
+    );
+    let binding = Tree::parse(edit.metadata["frob.weightpatch/1"].as_bytes()).unwrap();
+    for key in [
+        "patch_id",
+        "parent_weight_id",
+        "patched_weight_id",
+        "anchor_bank_digest",
+    ] {
+        assert_eq!(binding.get(key).unwrap(), value.get(key).unwrap());
+    }
+    assert_eq!(
+        binding.get("patch_id").and_then(Tree::as_str),
+        Some("wp:94e5c9cfa9a57d2827e8cf15e1fb4e849450c7f1d9b92fef8b99f1e82d16af98")
+    );
+    let checkpoint = fs::read(&out).unwrap();
+    fs::write(&out, b"replace on match").unwrap();
+    fs::write(&bank, r#"{"dim":1,"samples":[[1],[8]]}"#).unwrap();
+    let replay = verify("replay-a", &a);
+    assert_eq!(replay.exit().code(), 0, "{}", replay.as_str());
+    let replayed = replay.tree().get("result").unwrap();
+    assert_eq!(replayed.get("patch_blake3"), value.get("patch_blake3"));
+    assert!(replayed.get("patch_path").is_none());
+    assert_eq!(fs::read(&out).unwrap(), checkpoint);
+    assert_eq!(
+        patch(
+            "overwrite-source",
+            &[("anchor_bank", &bank), ("expect_patch", &a), ("out", &a)]
+        )
+        .refusal_code(),
+        Some("FROB-REF-802")
+    );
+
+    // The tensor digest does not cover the edit header. Change it while
+    // preserving all tensor bytes and verify that the replay still fails.
+    let mut altered = edit;
+    altered
+        .metadata
+        .insert("frob.weightpatch/1".into(), "{}".into());
+    fs::write(&damaged, altered.encode_canonical().unwrap()).unwrap();
+    fs::write(&out, b"unchanged").unwrap();
+    assert_eq!(
+        verify("header", &damaged).refusal_code(),
+        Some("FROB-REF-503")
+    );
+    let mut corrupt = bytes.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    fs::write(&damaged, corrupt).unwrap();
+    assert_eq!(
+        verify("delta", &damaged).refusal_code(),
+        Some("FROB-REF-503")
+    );
+    fs::write(&bank, r#"{"samples":[[4],[7]]}"#).unwrap();
+    let wrong = patch(
+        "cross",
+        &[
+            ("anchor_bank", &bank),
+            ("expect_patch", &a),
+            ("out_patch", &b),
+            ("out", &out),
+        ],
+    );
+    assert_eq!(
+        wrong.refusal_code(),
+        Some("FROB-REF-503"),
+        "{}",
+        wrong.as_str()
+    );
+    assert!(!b.exists());
+    assert_eq!(save("immutable", &a).refusal_code(), Some("FROB-REF-802"));
+    assert_eq!(save("input", &bank).refusal_code(), Some("FROB-REF-802"));
+    assert_eq!(fs::read(&out).unwrap(), b"unchanged");
+    assert_eq!(fs::read(&a).unwrap(), bytes);
+    let other = save("save-b", &b);
+    assert_eq!(other.exit().code(), 0, "{}", other.as_str());
+    let second = other.tree().get("result").unwrap();
+    assert_eq!(fs::read(&out).unwrap(), checkpoint);
+    assert_ne!(fs::read(&b).unwrap(), bytes);
+    for key in ["patch_id", "patch_blake3", "anchor_bank_digest"] {
+        assert_ne!(second.get(key).unwrap(), value.get(key).unwrap());
+    }
+}
+
+#[cfg(feature = "handlers")]
+#[test]
 fn weights_compose_carries_steered_sample_identity_into_promotion() {
     use frob_verbs::weights_harness::{INTERIM_GAUNTLET_VALUE, with_weights_gauntlet_env_override};
     use frob_weights::TensorDtype;
@@ -1575,7 +1739,9 @@ fn weights_compose_carries_steered_sample_identity_into_promotion() {
         let pin = format!(r#","anchor_bank_digest":"{digest}""#);
         let bound = 35.0 / 4096.0;
         fs::write(&b, edit(1, 1.0 - 3.0 / 2048.0, bound, &pin)).unwrap();
-        let compose = |key, left: &Path, right: &Path| {
+        let ab = tmp.join("ab.fwpatch");
+        let ba = tmp.join("ba.fwpatch");
+        let compose = |key: &str, left: &Path, right: &Path, option: &str, artifact: &Path| {
             run(
                 "weights.compose",
                 key,
@@ -1587,20 +1753,22 @@ fn weights_compose_carries_steered_sample_identity_into_promotion() {
                     ),
                     ("anchor_bank", &bank),
                     ("out", &output),
+                    (option, artifact),
                 ],
             )
         };
         let before = fs::read(&output).unwrap();
         assert_eq!(
-            compose("too-tight", &a, &b).refusal_code(),
+            compose("too-tight", &a, &b, "out_patch", &ab).refusal_code(),
             Some("FROB-REF-506")
         );
+        assert!(!ab.exists());
         assert_eq!(fs::read(&output).unwrap(), before);
         fs::write(&a, edit(0, scale, bound, &pin)).unwrap();
-        let reversed = compose("ba", &b, &a);
+        let reversed = compose("ba", &b, &a, "out_patch", &ba);
         assert_eq!(reversed.exit().code(), 0, "{}", reversed.as_str());
         let reverse_bytes = fs::read(&output).unwrap();
-        let merged = compose("ab", &a, &b);
+        let merged = compose("ab", &a, &b, "out_patch", &ab);
         assert_eq!(merged.exit().code(), 0, "{}", merged.as_str());
         assert_eq!(fs::read(&output).unwrap(), reverse_bytes);
         let decoded = SafeTensorsArchive::decode_and_verify(&reverse_bytes).unwrap();
@@ -1637,6 +1805,34 @@ fn weights_compose_carries_steered_sample_identity_into_promotion() {
         assert_eq!(members.len(), 2);
         assert_eq!(members.first(), first_result.get("patch_id"));
         assert!(members.iter().all(|member| member.as_str() != Some(id)));
+        let saved = SafeTensorsArchive::decode_and_verify(&fs::read(&ab).unwrap()).unwrap();
+        let header = Tree::parse(saved.metadata["frob.weightpatch/1"].as_bytes()).unwrap();
+        assert_eq!(header.get("constituent_patch_ids"), result.get("patch_ids"));
+        assert_eq!(header.get("patch_id"), result.get("patch_id"));
+        assert_eq!(
+            header.get("anchor_bank_digest").and_then(Tree::as_str),
+            Some(digest)
+        );
+        assert_ne!(
+            result.get("patch_blake3").unwrap(),
+            reverse.get("patch_blake3").unwrap()
+        );
+        fs::write(&output, b"unchanged").unwrap();
+        let swapped = compose("ab-check-ba", &a, &b, "expect_patch", &ba);
+        assert_eq!(
+            swapped.refusal_code(),
+            Some("FROB-REF-503"),
+            "{}",
+            swapped.as_str()
+        );
+        assert_eq!(fs::read(&output).unwrap(), b"unchanged");
+        let replay = compose("ab-check-ab", &a, &b, "expect_patch", &ab);
+        assert_eq!(replay.exit().code(), 0, "{}", replay.as_str());
+        assert_eq!(
+            replay.tree().get("result").unwrap().get("patch_blake3"),
+            result.get("patch_blake3")
+        );
+        assert_eq!(fs::read(&output).unwrap(), reverse_bytes);
 
         let pairs = [r#"{"baseline_error":0.85,"patched_error":0.1}"#; 12].join(",");
         fs::write(
@@ -1692,10 +1888,12 @@ fn weights_compose_carries_steered_sample_identity_into_promotion() {
         assert_eq!(stored.bank.batch_labels, ["initial", id]);
         assert_eq!(stored.bank.samples(), &[vec![4.0], vec![7.0], vec![0.5]]);
         let committed = fs::read(&output).unwrap();
+        let stale = tmp.join("stale.fwpatch");
         assert_eq!(
-            compose("stale", &a, &b).refusal_code(),
+            compose("stale", &a, &b, "out_patch", &stale).refusal_code(),
             Some("FROB-REF-503")
         );
+        assert!(!stale.exists());
         assert_eq!(fs::read(&output).unwrap(), committed);
     });
 }

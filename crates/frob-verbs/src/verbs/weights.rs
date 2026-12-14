@@ -31,7 +31,8 @@ use frob_weights::project::{
 use frob_weights::safetensors::SafeTensorsArchive;
 use frob_weights::store::{
     PromotionCommitRequest, PublishBoundary, atomic_write_regular_no_symlink,
-    check_artifact_destination, commit_promotion_with_hook, open_authoritative_bank,
+    check_artifact_destination, commit_promotion_with_hook, create_patch_artifact,
+    open_authoritative_bank,
 };
 use frob_weights::xray::{
     Activation, DenseLayer, DormancyReceipt, MlpHead, compute_xray, scan_stratified_dormancy,
@@ -986,8 +987,6 @@ fn patch(
         .get("spec")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("spec", "missing patch spec path"))?;
-    let out_path = req.args.get("out").and_then(Tree::as_str);
-
     let archive = load_archive(weight_path, "weight")?;
     let spec = load_json_tree(spec_path, "spec")?;
     let anchor_bank = request_bank(req)?;
@@ -1140,12 +1139,14 @@ fn patch(
         dormancy_receipt.as_ref(),
         None,
     )?;
-    if let Some(dest) = out_path {
-        check_output(req, dest, "out", [weight_path, spec_path])?;
-        let encoded = patched_archive.encode_canonical().map_err(weights_fault)?;
-        write_regular_no_symlink(dest, &encoded, "out")?;
-    }
-    patch_result(wp, out_path)
+    finish_edit(
+        "weights.patch",
+        req,
+        [weight_path, spec_path],
+        &patched_archive,
+        &wp,
+        patch_result(&wp)?,
+    )
 }
 
 // All three entry points rebuild the same operator with the same guards.
@@ -1206,14 +1207,88 @@ fn apply_spec(
     Ok((patched_archive, wp))
 }
 
-fn patch_result(wp: WeightPatch, out_path: Option<&str>) -> Result<Envelope, HandlerFault> {
+// A WeightId covers tensors only. Rebuild the edit under the normal guards
+// and compare the entire canonical file, including the ordered bank and
+// constituent IDs. Never apply deltas supplied by the replay file.
+fn finish_edit<'a>(
+    verb: &str,
+    req: &'a ResolvedRequest,
+    inputs: impl IntoIterator<Item = &'a str>,
+    checkpoint: &SafeTensorsArchive,
+    patch: &WeightPatch,
+    mut members: Vec<(String, Tree)>,
+) -> Result<Envelope, HandlerFault> {
+    let out = req.args.get("out").and_then(Tree::as_str);
+    let save = req.args.get("out_patch").and_then(Tree::as_str);
+    let expect = req.args.get("expect_patch").and_then(Tree::as_str);
+    if let Some(dest) = out {
+        check_output(req, dest, "out", inputs.into_iter().chain(expect))?;
+        members.push(("out_path".into(), Tree::Str(dest.to_owned())));
+    }
+    if let Some(digest) = patch.anchor_bank_digest {
+        members.push(("anchor_bank_digest".into(), Tree::Str(digest.to_hex())));
+    }
+    let artifact = if save.is_some() || expect.is_some() {
+        if patch.anchor_bank_digest.is_none() {
+            return Err(bad_arg(
+                "anchor_bank",
+                "saving or checking a measured edit requires protected samples",
+            ));
+        }
+        let bytes = patch.to_safetensors_bytes().map_err(weights_fault)?;
+        if bytes.len() > MAX_IN_MEMORY_ARCHIVE_BYTES {
+            return Err(bad_arg(
+                "out_patch",
+                "measured edit exceeds replay size limit",
+            ));
+        }
+        let digest = hash_blob(&bytes).to_hex();
+        if let Some(source) = expect {
+            let saved = read_bounded_regular(source, MAX_IN_MEMORY_ARCHIVE_BYTES, "expect_patch")?;
+            if saved != bytes {
+                return Err(weights_fault(WeightsError::DigestMismatch {
+                    context: "expect_patch".into(),
+                    expected: hash_blob(&saved).to_hex(),
+                    observed: digest,
+                }));
+            }
+        }
+        members.push(("patch_blake3".into(), Tree::Str(digest)));
+        save.map(|path| {
+            members.push(("patch_path".into(), Tree::Str(path.to_owned())));
+            (path, bytes)
+        })
+    } else {
+        None
+    };
+    let result = completed_envelope(verb, &Tree::Obj(members))?;
+    let encoded = out
+        .map(|_| checkpoint.encode_canonical())
+        .transpose()
+        .map_err(weights_fault)?;
+    if let Some((dest, bytes)) = artifact {
+        create_patch_artifact(Path::new(dest), &bytes, out.map(Path::new))
+            .map_err(weights_fault)?;
+        // Once the file exists, the filesystem can also resolve aliases on
+        // case-insensitive and Unicode-normalizing volumes.
+        if let Some(path) = out {
+            check_output(req, path, "out", [dest])?;
+        }
+    }
+    if let (Some(dest), Some(bytes)) = (out, encoded) {
+        write_regular_no_symlink(dest, &bytes, "out")?;
+    }
+    Ok(result)
+}
+
+fn patch_result(wp: &WeightPatch) -> Result<Vec<(String, Tree)>, HandlerFault> {
     let ulp_ratio = wp
         .ulp_reports
         .iter()
         .map(|r| r.retained_ratio)
         .fold(1.0_f64, f64::min);
 
-    let mut members = vec![
+    Ok(vec![
         (
             "patch_id".into(),
             Tree::Str(wp.patch_id.as_str().to_owned()),
@@ -1226,20 +1301,13 @@ fn patch_result(wp: WeightPatch, out_path: Option<&str>) -> Result<Envelope, Han
             "patched_weight_id".into(),
             Tree::Str(wp.patched_weight_id.as_str().to_owned()),
         ),
-        ("operator_kind".into(), Tree::Str(wp.operator_kind)),
+        ("operator_kind".into(), Tree::Str(wp.operator_kind.clone())),
         ("max_anchor_leakage".into(), num_f64(wp.max_anchor_leakage)?),
         ("ulp_retained_ratio".into(), num_f64(ulp_ratio)?),
         ("execution_authorized".into(), Tree::Bool(false)),
         ("hardware_safety_signoff".into(), Tree::Bool(false)),
         ("sim_to_real_certified".into(), Tree::Bool(false)),
-    ];
-    if let Some(dest) = out_path {
-        members.push(("out_path".into(), Tree::Str(dest.to_owned())));
-    }
-    if let Some(digest) = wp.anchor_bank_digest {
-        members.push(("anchor_bank_digest".into(), Tree::Str(digest.to_hex())));
-    }
-    completed_envelope("weights.patch", &Tree::Obj(members))
+    ])
 }
 
 fn compose(
@@ -1260,7 +1328,6 @@ fn compose(
         .get("patches")
         .and_then(Tree::as_str)
         .ok_or_else(|| bad_arg("patches", "missing patches list"))?;
-    let out_path = req.args.get("out").and_then(Tree::as_str);
     let max_cosine: f64 =
         req.args
             .get("max_cosine")
@@ -1275,11 +1342,11 @@ fn compose(
     let archive = load_archive(weight_path, "weight")?;
     let bank = request_bank(req)?;
     let mut patch_objs = Vec::new();
-    for p_path in patches_csv
+    let specs = patches_csv
         .split(',')
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+        .filter(|s| !s.is_empty());
+    for p_path in specs.clone() {
         let spec = load_json_tree(p_path, "patches")?;
         let (_, wp) = apply_spec(&archive, &spec, bank.as_ref(), None, None, None)?;
         patch_objs.push(wp);
@@ -1294,15 +1361,6 @@ fn compose(
     let (composed, merged_wp) =
         compose_patches_with_bank(&archive, &patch_objs, max_cosine, bank.as_ref())
             .map_err(weights_fault)?;
-    if let Some(dest) = out_path {
-        let inputs = patches_csv
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        check_output(req, dest, "out", std::iter::once(weight_path).chain(inputs))?;
-        let encoded = composed.encode_canonical().map_err(weights_fault)?;
-        write_regular_no_symlink(dest, &encoded, "out")?;
-    }
     let mut members = vec![
         (
             "parent_weight_id".into(),
@@ -1334,17 +1392,20 @@ fn compose(
         ("hardware_safety_signoff".into(), Tree::Bool(false)),
         ("sim_to_real_certified".into(), Tree::Bool(false)),
     ];
-    if let Some(dest) = out_path {
-        members.push(("out_path".into(), Tree::Str(dest.to_owned())));
-    }
-    if let Some(digest) = merged_wp.anchor_bank_digest {
-        members.push(("anchor_bank_digest".into(), Tree::Str(digest.to_hex())));
+    if merged_wp.anchor_bank_digest.is_some() {
         members.push((
             "max_anchor_leakage".into(),
             num_f64(merged_wp.max_anchor_leakage)?,
         ));
     }
-    completed_envelope("weights.compose", &Tree::Obj(members))
+    finish_edit(
+        "weights.compose",
+        req,
+        std::iter::once(weight_path).chain(specs),
+        &composed,
+        &merged_wp,
+        members,
+    )
 }
 
 fn bisect(

@@ -567,6 +567,15 @@ elif cmd == "mutants":
     write_fixed_stake_bundles(Path(sys.argv[3]), Path(sys.argv[5]))
 elif cmd == "inspect_bank_v2":
     anchor_bank_v2_inspect(Path(sys.argv[3]))
+elif cmd == "inspect_edit":
+    raw = Path(sys.argv[3]).read_bytes()
+    end = 8 + struct.unpack_from("<Q", raw)[0]
+    header = json.loads(raw[8:end])
+    binding = json.loads(header["__metadata__"]["frob.weightpatch/1"])
+    delta = header["delta.head.weight"]
+    if delta != {"dtype": "F64", "shape": [3, 4], "data_offsets": [0, 96]} or len(raw) != end + 96:
+        raise SystemExit("missing or malformed measured head delta")
+    print("|".join([binding["patch_id"], binding["anchor_bank_digest"], plain_b3(raw)]))
 elif cmd == "setup_durable":
     setup_durable_inputs(Path(sys.argv[3]))
 elif cmd == "durable_suite":
@@ -587,6 +596,8 @@ python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" setup "${WORK}"
 BASE_CKPT="${WORK}/base_head.safetensors"
 PATCHED_A="${WORK}/patched_head_a.safetensors"
 PATCHED_B="${WORK}/patched_head_b.safetensors"
+EDIT_A="${WORK}/a.fwpatch"
+EDIT_B="${WORK}/b.fwpatch"
 ANCHOR_BANK="${WORK}/anchor_bank.json"
 BANK_B="${WORK}/bank_b.json"
 CONTROL_BANK="${WORK}/control_bank.json"
@@ -648,7 +659,7 @@ BASE_WID="$(e2e_get "/result/weight_id")"
 e2e_step "patch_and_diff" "Apply two independent Tikhonov + C2-symmetric patches A and B and diff each against base"
 e2e_cmd --name "weights_patch_head_a" -- \
   "${FROB_BIN}" weights patch "${BASE_CKPT}" \
-  --spec "${WORK}/patch_spec_a.json" --out "${PATCHED_A}" \
+  --spec "${WORK}/patch_spec_a.json" --out "${PATCHED_A}" --out-patch "${EDIT_A}" \
   --anchor-bank "${ANCHOR_BANK}" --symmetry-mode exact-group \
   --key wsp04-patch-a --json
 e2e_assert_eq "weights_patch_a_exit" "${E2E_LAST_EXIT}" "0"
@@ -657,11 +668,15 @@ e2e_assert_json "weights_patch_a_op" "/result/operator_kind" "RankKCausalEdit"
 e2e_assert_json "weights_patch_a_samples" "/result/anchor_bank_digest" "${SEED_DIGEST}"
 PATCH_ID_A="$(e2e_get "/result/patch_id")"
 PATCHED_WID_A="$(e2e_get "/result/patched_weight_id")"
+EDIT_HASH_A="$(e2e_get "/result/patch_blake3")"
 e2e_assert_file "patched_a_exists" "${PATCHED_A}"
+e2e_assert_file "edit_a_exists" "${EDIT_A}"
+e2e_assert_eq "edit_a_binding" "$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_edit "${EDIT_A}")" \
+  "${PATCH_ID_A}|${SEED_DIGEST}|${EDIT_HASH_A}"
 
 e2e_cmd --name "weights_patch_head_b" -- \
   "${FROB_BIN}" weights patch "${BASE_CKPT}" \
-  --spec "${WORK}/patch_spec_b.json" --out "${PATCHED_B}" \
+  --spec "${WORK}/patch_spec_b.json" --out "${PATCHED_B}" --out-patch "${EDIT_B}" \
   --anchor-bank "${BANK_B}" --symmetry-mode exact-group \
   --key wsp04-patch-b --json
 e2e_assert_eq "weights_patch_b_exit" "${E2E_LAST_EXIT}" "0"
@@ -669,7 +684,26 @@ e2e_assert_json "weights_patch_b_ok" "/ok" "true"
 e2e_assert_json "weights_patch_b_samples" "/result/anchor_bank_digest" "${SEED_DIGEST}"
 PATCH_ID_B="$(e2e_get "/result/patch_id")"
 PATCHED_WID_B="$(e2e_get "/result/patched_weight_id")"
+EDIT_HASH_B="$(e2e_get "/result/patch_blake3")"
 e2e_assert_file "patched_b_exists" "${PATCHED_B}"
+e2e_assert_file "edit_b_exists" "${EDIT_B}"
+e2e_assert_eq "edit_b_binding" "$(python3 "${HELPER_PY}" "${E2E_REPO_ROOT}" inspect_edit "${EDIT_B}")" \
+  "${PATCH_ID_B}|${SEED_DIGEST}|${EDIT_HASH_B}"
+
+e2e_cmd --name "replay_saved_edit" -- \
+  "${FROB_BIN}" weights patch "${BASE_CKPT}" --spec "${WORK}/patch_spec_a.json" \
+  --anchor-bank "${BANK_B}" --symmetry-mode exact-group --expect-patch "${EDIT_A}" \
+  --out "${WORK}/replayed.safetensors" --key wsp04-replay-edit --json
+e2e_assert_eq "edit_replay_exit" "${E2E_LAST_EXIT}" "0"
+e2e_assert_json "edit_replay_hash" "/result/patch_blake3" "${EDIT_HASH_A}"
+e2e_assert_eq "edit_replay_checkpoint" "$(cmp "${PATCHED_A}" "${WORK}/replayed.safetensors" && echo same || echo different)" same
+e2e_expect_refusal FROB-REF-503 3 -- \
+  "${FROB_BIN}" weights patch "${BASE_CKPT}" --spec "${WORK}/patch_spec_a.json" \
+  --anchor-bank "${ANCHOR_BANK}" --symmetry-mode exact-group --expect-patch "${EDIT_B}" \
+  --out "${WORK}/crossed.safetensors" --key wsp04-crossed-edit --json
+e2e_assert_json "edit_crossed_pointer" "/refusal/pointer" "/weight_id/expect_patch"
+e2e_assert_json "edit_crossed_observed" "/refusal/observed" "${EDIT_HASH_A}"
+e2e_assert_eq "edit_crossed_no_write" "$([ ! -e "${WORK}/crossed.safetensors" ] && echo absent || echo present)" absent
 
 e2e_cmd --name "weights_diff_head_a" -- \
   "${FROB_BIN}" weights diff "${BASE_CKPT}" "${PATCHED_A}" --json

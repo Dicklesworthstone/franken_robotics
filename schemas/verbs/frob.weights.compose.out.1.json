@@ -13,6 +13,8 @@
     "anchor_bank_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "max_anchor_leakage": {"type": "number", "minimum": 0},
     "out_path": {"type": "string"},
+    "patch_path": {"type": "string", "minLength": 1, "description": "New .fwpatch created by out_patch."},
+    "patch_blake3": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "BLAKE3 of the entire canonical .fwpatch saved or verified, including the exact ordered sample binding."},
     "execution_authorized": {"const": false},
     "hardware_safety_signoff": {"const": false},
     "sim_to_real_certified": {"const": false}

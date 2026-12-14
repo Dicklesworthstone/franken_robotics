@@ -213,8 +213,8 @@ try {
     }
   }
 
-  /* Phones: no sideways scrolling anywhere, no button cut off at the edge, the menu opens, and the reader has its
-     dock. A section that clips its overflow hides a too-wide button row from the scrolling check. */
+  /* Phones: no sideways scrolling anywhere, no button of a .cta row cut off at the edge, the menu opens, and the
+     reader has its dock. A section that clips its overflow hides a too-wide button row from the scrolling check. */
   const phone = watch(
     await browser.newPage({ baseURL: base, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }),
   );

@@ -17,6 +17,8 @@ mod weights;
 #[path = "verbs/wm.rs"]
 mod wm;
 
+pub use wm::{WmRolloutEnvOverrides, with_wm_rollout_env_overrides};
+
 /// Return the slice of verb entries present in the compiled static registry table.
 ///
 /// Whether an individual verb has an active handler in this build is determined by the

@@ -431,7 +431,10 @@ fn live_wm_audit_physics_export_and_518_privacy_gate() {
     assert_eq!(env_leak.refusal_code(), Some("FROB-REF-518"));
     assert!(env_leak.as_str().contains("private-derived-tensor"));
 
-    // 3. Live UWM-03/10 wm.rollout with real SafeTensors Ackermann head + safety shield.
+    // 3. Live UWM-03/10 wm.rollout: ordinary call without UWM-10 registered RGB camera refuses
+    // FROB-REF-724 (exit 5), while explicit diagnostic-pooled mode exercises the SafeTensors
+    // Ackermann head + safety shield with honest no-claim provenance.
+    use frob_verbs::handlers::{WmRolloutEnvOverrides, with_wm_rollout_env_overrides};
     use frob_weights::TensorDtype;
     use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
     let head_path = tmp.join("ackermann_head.safetensors");
@@ -445,18 +448,56 @@ fn live_wm_audit_physics_export_and_518_privacy_gate() {
         tensors: ht,
     };
     fs::write(&head_path, head_arch.encode_canonical().unwrap()).unwrap();
-    let env_rollout = exec(
-        "wm.rollout",
-        Tree::Obj(vec![
-            ("model".into(), Tree::Str("nexar-1b".into())),
-            (
-                "head".into(),
-                Tree::Str(head_path.to_string_lossy().into_owned()),
-            ),
-            ("design".into(), Tree::Str("ackermann-a".into())),
-            ("ticks".into(), Tree::Num("12".into())),
-            ("idempotency_key".into(), Tree::Str("wmr-test-1".into())),
-        ]),
+    let env_rollout_default = with_wm_rollout_env_overrides(
+        WmRolloutEnvOverrides {
+            rollout_backend: Some(None),
+            render_backend: Some(None),
+            ..Default::default()
+        },
+        || {
+            exec(
+                "wm.rollout",
+                Tree::Obj(vec![
+                    ("model".into(), Tree::Str("nexar-1b".into())),
+                    (
+                        "head".into(),
+                        Tree::Str(head_path.to_string_lossy().into_owned()),
+                    ),
+                    ("design".into(), Tree::Str("ackermann-a".into())),
+                    ("ticks".into(), Tree::Num("12".into())),
+                    (
+                        "idempotency_key".into(),
+                        Tree::Str("wmr-test-unavail-1".into()),
+                    ),
+                ]),
+            )
+        },
+    );
+    assert_eq!(env_rollout_default.exit().code(), 5);
+    assert_eq!(env_rollout_default.refusal_code(), Some("FROB-REF-724"));
+    assert!(env_rollout_default.tree().get("result").is_none());
+
+    let env_rollout = with_wm_rollout_env_overrides(
+        WmRolloutEnvOverrides {
+            rollout_backend: Some(Some("diagnostic-pooled".to_owned())),
+            render_backend: Some(None),
+            ..Default::default()
+        },
+        || {
+            exec(
+                "wm.rollout",
+                Tree::Obj(vec![
+                    ("model".into(), Tree::Str("nexar-1b".into())),
+                    (
+                        "head".into(),
+                        Tree::Str(head_path.to_string_lossy().into_owned()),
+                    ),
+                    ("design".into(), Tree::Str("ackermann-a".into())),
+                    ("ticks".into(), Tree::Num("12".into())),
+                    ("idempotency_key".into(), Tree::Str("wmr-test-1".into())),
+                ]),
+            )
+        },
     );
     assert_eq!(
         env_rollout.exit().code(),
@@ -465,6 +506,22 @@ fn live_wm_audit_physics_export_and_518_privacy_gate() {
         env_rollout.as_str()
     );
     assert!(env_rollout.as_str().contains("\"ticks_completed\":12"));
+    assert_eq!(
+        env_rollout
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("inference_backend"))
+            .and_then(Tree::as_str),
+        Some("diagnostic-pooled-none")
+    );
+    assert_eq!(
+        env_rollout
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("diagnostic_mode"))
+            .and_then(Tree::as_bool),
+        Some(true)
+    );
 
     // 4. Live UWM-03 wm.dream-vs-referee trust horizon.
     let clips_path = tmp.join("dream_clips.json");
@@ -1556,7 +1613,9 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
     use frob_verbs::dispatch::{
         Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
     };
-    use frob_verbs::handlers::handler_table;
+    use frob_verbs::handlers::{
+        WmRolloutEnvOverrides, handler_table, with_wm_rollout_env_overrides,
+    };
     use frob_verbs::registry::lookup;
     use frob_weights::TensorDtype;
     use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
@@ -1634,19 +1693,26 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
     )
     .unwrap();
 
-    let env_no_bias = exec(
-        "wm.rollout",
-        Tree::Obj(vec![
-            ("model".into(), Tree::Str("nexar-1b".into())),
-            (
-                "head".into(),
-                Tree::Str(zero_head_path.to_string_lossy().into_owned()),
-            ),
-            ("design".into(), Tree::Str("ackermann-a".into())),
-            ("ticks".into(), Tree::Num("8".into())),
-            ("idempotency_key".into(), Tree::Str("wmr-nb-1".into())),
-        ]),
-    );
+    let diag_pooled = WmRolloutEnvOverrides {
+        rollout_backend: Some(Some("diagnostic-pooled".to_owned())),
+        render_backend: Some(None),
+        ..Default::default()
+    };
+    let env_no_bias = with_wm_rollout_env_overrides(diag_pooled.clone(), || {
+        exec(
+            "wm.rollout",
+            Tree::Obj(vec![
+                ("model".into(), Tree::Str("nexar-1b".into())),
+                (
+                    "head".into(),
+                    Tree::Str(zero_head_path.to_string_lossy().into_owned()),
+                ),
+                ("design".into(), Tree::Str("ackermann-a".into())),
+                ("ticks".into(), Tree::Num("8".into())),
+                ("idempotency_key".into(), Tree::Str("wmr-nb-1".into())),
+            ]),
+        )
+    });
     assert_eq!(
         env_no_bias.exit().code(),
         0,
@@ -1662,19 +1728,21 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
         Some(0)
     );
 
-    let env_with_bias = exec(
-        "wm.rollout",
-        Tree::Obj(vec![
-            ("model".into(), Tree::Str("nexar-1b".into())),
-            (
-                "head".into(),
-                Tree::Str(biased_head_path.to_string_lossy().into_owned()),
-            ),
-            ("design".into(), Tree::Str("ackermann-a".into())),
-            ("ticks".into(), Tree::Num("8".into())),
-            ("idempotency_key".into(), Tree::Str("wmr-wb-1".into())),
-        ]),
-    );
+    let env_with_bias = with_wm_rollout_env_overrides(diag_pooled.clone(), || {
+        exec(
+            "wm.rollout",
+            Tree::Obj(vec![
+                ("model".into(), Tree::Str("nexar-1b".into())),
+                (
+                    "head".into(),
+                    Tree::Str(biased_head_path.to_string_lossy().into_owned()),
+                ),
+                ("design".into(), Tree::Str("ackermann-a".into())),
+                ("ticks".into(), Tree::Num("8".into())),
+                ("idempotency_key".into(), Tree::Str("wmr-wb-1".into())),
+            ]),
+        )
+    });
     assert_eq!(
         env_with_bias.exit().code(),
         0,
@@ -1709,6 +1777,24 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
         Some("kinematic-gym")
     );
     assert_eq!(
+        r_nb.get("audit_source").and_then(Tree::as_str),
+        Some("kinematic-audit")
+    );
+    assert_eq!(
+        r_nb.get("inference_backend").and_then(Tree::as_str),
+        Some("diagnostic-pooled-none")
+    );
+    assert_eq!(
+        r_nb.get("model_source").and_then(Tree::as_str),
+        Some("diagnostic-token")
+    );
+    assert_eq!(
+        r_nb.get("diagnostic_mode").and_then(Tree::as_bool),
+        Some(true)
+    );
+    assert_eq!(r_nb.get("task").and_then(Tree::as_str), Some("lane-keep"));
+    assert_eq!(r_nb.get("arm").and_then(Tree::as_str), Some("residual"));
+    assert_eq!(
         r_nb.get("physically_lawful").and_then(Tree::as_bool),
         Some(true)
     );
@@ -1724,19 +1810,21 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
         env_no_bias.as_str()
     );
 
-    let env_passenger = exec(
-        "wm.rollout",
-        Tree::Obj(vec![
-            ("model".into(), Tree::Str("nexar-1b".into())),
-            (
-                "head".into(),
-                Tree::Str(zero_head_path.to_string_lossy().into_owned()),
-            ),
-            ("design".into(), Tree::Str("passenger-car".into())),
-            ("ticks".into(), Tree::Num("8".into())),
-            ("idempotency_key".into(), Tree::Str("wmr-pc-1".into())),
-        ]),
-    );
+    let env_passenger = with_wm_rollout_env_overrides(diag_pooled, || {
+        exec(
+            "wm.rollout",
+            Tree::Obj(vec![
+                ("model".into(), Tree::Str("nexar-1b".into())),
+                (
+                    "head".into(),
+                    Tree::Str(zero_head_path.to_string_lossy().into_owned()),
+                ),
+                ("design".into(), Tree::Str("passenger-car".into())),
+                ("ticks".into(), Tree::Num("8".into())),
+                ("idempotency_key".into(), Tree::Str("wmr-pc-1".into())),
+            ]),
+        )
+    });
     assert_eq!(
         env_passenger.exit().code(),
         0,
@@ -1752,7 +1840,8 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
         Some("passenger-car")
     );
 
-    // Mismatched head.bias length refuses FROB-REF-802, and excessive ticks refuse FROB-REF-802.
+    // Mismatched head.bias length refuses FROB-REF-802, and excessive ticks refuse FROB-REF-802
+    // even under default (non-diagnostic) mode (registered validation precedence preserved).
     let bad_bias_path = tmp.join("bad_bias.safetensors");
     let mut t_bad = t_zero;
     t_bad.insert(
@@ -1769,37 +1858,46 @@ fn wm_rollout_bias_export_uwm02_controls_and_strict_validation() {
         .unwrap(),
     )
     .unwrap();
-    let env_bad_bias = exec(
-        "wm.rollout",
-        Tree::Obj(vec![
-            ("model".into(), Tree::Str("nexar-1b".into())),
-            (
-                "head".into(),
-                Tree::Str(bad_bias_path.to_string_lossy().into_owned()),
-            ),
-            ("design".into(), Tree::Str("ackermann-a".into())),
-            ("ticks".into(), Tree::Num("4".into())),
-            ("idempotency_key".into(), Tree::Str("wmr-bb-1".into())),
-        ]),
-    );
+    let default_env = WmRolloutEnvOverrides {
+        rollout_backend: Some(None),
+        render_backend: Some(None),
+        ..Default::default()
+    };
+    let env_bad_bias = with_wm_rollout_env_overrides(default_env.clone(), || {
+        exec(
+            "wm.rollout",
+            Tree::Obj(vec![
+                ("model".into(), Tree::Str("nexar-1b".into())),
+                (
+                    "head".into(),
+                    Tree::Str(bad_bias_path.to_string_lossy().into_owned()),
+                ),
+                ("design".into(), Tree::Str("ackermann-a".into())),
+                ("ticks".into(), Tree::Num("4".into())),
+                ("idempotency_key".into(), Tree::Str("wmr-bb-1".into())),
+            ]),
+        )
+    });
     assert_eq!(env_bad_bias.refusal_code(), Some("FROB-REF-802"));
 
-    let env_huge_ticks = exec(
-        "wm.rollout",
-        Tree::Obj(vec![
-            ("model".into(), Tree::Str("nexar-1b".into())),
-            (
-                "head".into(),
-                Tree::Str(zero_head_path.to_string_lossy().into_owned()),
-            ),
-            ("design".into(), Tree::Str("ackermann-a".into())),
-            (
-                "ticks".into(),
-                Tree::Num((MAX_ROLLOUT_TICKS + 1).to_string()),
-            ),
-            ("idempotency_key".into(), Tree::Str("wmr-ht-1".into())),
-        ]),
-    );
+    let env_huge_ticks = with_wm_rollout_env_overrides(default_env, || {
+        exec(
+            "wm.rollout",
+            Tree::Obj(vec![
+                ("model".into(), Tree::Str("nexar-1b".into())),
+                (
+                    "head".into(),
+                    Tree::Str(zero_head_path.to_string_lossy().into_owned()),
+                ),
+                ("design".into(), Tree::Str("ackermann-a".into())),
+                (
+                    "ticks".into(),
+                    Tree::Num((MAX_ROLLOUT_TICKS + 1).to_string()),
+                ),
+                ("idempotency_key".into(), Tree::Str("wmr-ht-1".into())),
+            ]),
+        )
+    });
     assert_eq!(env_huge_ticks.refusal_code(), Some("FROB-REF-802"));
 
     // 2. wm.export-audit computes live UWM-02 held-out T1, noise ceiling, paired bootstrap CI,
@@ -2333,6 +2431,731 @@ fn live_wm_renderset_plan_import_check_pipeline_and_strict_type_checks() {
             .and_then(|r| r.get("frame_count"))
             .and_then(Tree::as_int53),
         Some(272)
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[cfg(feature = "handlers")]
+#[test]
+fn wm_rollout_prevents_silent_substitution_and_wires_task_arm() {
+    use std::fs;
+
+    use frob_verbs::dispatch::{
+        Dispatch, DispatchCx, Frame, InProcess, InputSchema, Pipeline, Request,
+    };
+    use frob_verbs::handlers::{
+        WmRolloutEnvOverrides, handler_table, with_wm_rollout_env_overrides,
+    };
+    use frob_verbs::registry::lookup;
+    use frob_weights::safetensors::{SafeTensorsArchive, TensorData};
+    use frob_weights::{TensorDtype, domain_hash_hex};
+
+    let registry = embedded_registry().unwrap();
+    let mut schemas = BTreeMap::new();
+    let entry = lookup("wm.rollout").unwrap();
+    let raw = lookup_schema(entry.input_schema.as_str()).unwrap();
+    let merged = entry.input_schema_with_common_fields_json(raw).unwrap();
+    schemas.insert(
+        "wm.rollout".to_owned(),
+        InputSchema::compile_for(entry, &merged, registry).unwrap(),
+    );
+    let pipeline = Pipeline::new(VERBS.to_vec(), schemas, registry.clone());
+    let runner = InProcess::new(pipeline, handler_table());
+    let cx = DispatchCx::new();
+
+    let exec = |args: Tree| {
+        let mut stream = runner
+            .submit(&cx, &Request::new("wm.rollout", args))
+            .unwrap();
+        match stream.next_frame(&cx).unwrap().unwrap() {
+            Frame::Envelope(env) => env,
+            Frame::Progress(_) => panic!("unexpected progress frame"),
+        }
+    };
+
+    let tmp = std::env::temp_dir().join(format!(
+        "frob_verbs_wm_rollout_styy5_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // Heads: zero, biased ([5,0,0]), and non-constant (input-dependent weights, zero bias).
+    let write_head = |name: &str, weights: &[f64], bias: Option<&[f64]>| {
+        let path = tmp.join(name);
+        let mut tensors = BTreeMap::new();
+        tensors.insert(
+            "head.weight".to_owned(),
+            TensorData::from_f64(vec![3, 4], weights, TensorDtype::F64).unwrap(),
+        );
+        if let Some(b) = bias {
+            tensors.insert(
+                "head.bias".to_owned(),
+                TensorData::from_f64(vec![3], b, TensorDtype::F64).unwrap(),
+            );
+        }
+        fs::write(
+            &path,
+            SafeTensorsArchive {
+                metadata: BTreeMap::new(),
+                tensors,
+            }
+            .encode_canonical()
+            .unwrap(),
+        )
+        .unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let zero_head = write_head("zero_head.safetensors", &[0.0; 12], None);
+    let biased_head = write_head(
+        "biased_head.safetensors",
+        &[0.0; 12],
+        Some(&[5.0, 0.0, 0.0]),
+    );
+    let nonconst_head = write_head(
+        "nonconst_head.safetensors",
+        &[
+            0.25, -0.15, 0.12, -0.08, // steer depends on state features
+            0.05, 0.05, 0.30, -0.10, // throttle depends on speed & obstacle features
+            -0.05, 0.05, -0.20, 0.15, // brake depends on state features
+        ],
+        None,
+    );
+
+    // Helper: create a verified bundle directory (manifest-only or live checkpoint with config.json).
+    let write_bundle = |dir_name: &str, model_id: &str, with_live_checkpoint: bool| {
+        let dir = tmp.join(dir_name);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest_str = format!(
+            concat!(
+                "schema = \"frob.worldmodel/1\"\n",
+                "model_id = \"{}\"\n",
+                "backend_hint = \"track-a\"\n",
+                "latent_dim = 4\n",
+                "[input]\n",
+                "num_frames = 2\n",
+                "fps_num = 8\n",
+                "fps_den = 1\n",
+                "frame_stride = 1\n",
+                "width = 4\n",
+                "height = 4\n",
+                "resize = \"squash_area\"\n",
+                "[[head]]\n",
+                "name = \"speed_mps\"\n",
+                "kind = \"speed\"\n",
+                "output_shape = []\n",
+                "unit = \"m/s\"\n",
+                "frame = \"ego\"\n",
+                "[decoder]\n",
+                "has_video_decoder = false\n",
+                "[taps]\n",
+                "read = [\"encoder.layer.39\"]\n",
+                "write = [\"encoder.layer.39\"]\n",
+                "[licence]\n",
+                "license_id = \"Apache-2.0\"\n",
+                "[worker]\n",
+                "supports_random_init = false\n",
+                "[lineage]\n",
+                "backbone_cotrained_with_heads = \"no\"\n",
+                "example_clips_in_training = \"no\"\n",
+                "[authorization]\n",
+                "execution_authorized = false\n",
+                "hardware_safety_signoff = false\n",
+                "sim_to_real_certified = false\n",
+                "[source]\n",
+                "\"latent_dim\" = \"test\"\n",
+                "\"input.num_frames\" = \"test\"\n",
+                "\"input.fps_num\" = \"test\"\n",
+                "\"input.fps_den\" = \"test\"\n",
+                "\"input.frame_stride\" = \"test\"\n",
+                "\"input.width\" = \"test\"\n",
+                "\"input.height\" = \"test\"\n",
+                "\"input.resize\" = \"test\"\n",
+                "\"taps.read\" = \"test\"\n",
+                "\"lineage.backbone_cotrained_with_heads\" = \"test\"\n",
+                "\"lineage.example_clips_in_training\" = \"test\"\n",
+            ),
+            model_id
+        );
+        fs::write(dir.join("model_manifest.toml"), manifest_str.as_bytes()).unwrap();
+        let mut files_toml = format!(
+            "\"model_manifest.toml\" = \"b3:{}\"\n",
+            domain_hash_hex("frob.wm.file/1", manifest_str.as_bytes())
+        );
+        if with_live_checkpoint {
+            let cfg_bytes = br#"{"architectures":["TestWm"]}"#;
+            let st_bytes = b"ST_LIVE_PLACEHOLDER";
+            fs::write(dir.join("config.json"), cfg_bytes).unwrap();
+            fs::write(dir.join("model.safetensors"), st_bytes).unwrap();
+            files_toml.push_str(&format!(
+                "\"config.json\" = \"b3:{}\"\n\"model.safetensors\" = \"b3:{}\"\n",
+                domain_hash_hex("frob.wm.file/1", cfg_bytes),
+                domain_hash_hex("frob.wm.file/1", st_bytes)
+            ));
+        } else {
+            let w_bytes = b"manifest-only-weights";
+            fs::write(dir.join("weights.bin"), w_bytes).unwrap();
+            files_toml.push_str(&format!(
+                "\"weights.bin\" = \"b3:{}\"\n",
+                domain_hash_hex("frob.wm.file/1", w_bytes)
+            ));
+        }
+        let lic = format!(
+            concat!(
+                "model_id = \"{}\"\n",
+                "license_id = \"Apache-2.0\"\n",
+                "commercial_ok = true\n",
+                "redistribution_ok = true\n",
+                "source_ref = \"https://example.invalid/{}\"\n",
+                "[files]\n",
+                "{}",
+            ),
+            model_id, model_id, files_toml
+        );
+        fs::write(dir.join("model_license.toml"), lic.as_bytes()).unwrap();
+        dir.to_string_lossy().into_owned()
+    };
+    let manifest_bundle = write_bundle("manifest_bundle", "badas3-manifest", false);
+    let live_bundle = write_bundle("live_bundle", "badas3-live", true);
+
+    let base_args = |model: &str, head: &str, key: &str| {
+        Tree::Obj(vec![
+            ("model".into(), Tree::Str(model.into())),
+            ("head".into(), Tree::Str(head.into())),
+            ("design".into(), Tree::Str("ackermann-a".into())),
+            ("ticks".into(), Tree::Num("8".into())),
+            ("idempotency_key".into(), Tree::Str(key.into())),
+        ])
+    };
+
+    // 1. Default (unset backend): BOTH token and verified directory and render=true refuse FROB-REF-724 (exit 5),
+    // with pointer /mechanism and zero scored result / model receipt.
+    let unset_env = WmRolloutEnvOverrides {
+        rollout_backend: Some(None),
+        render_backend: Some(None),
+        ..Default::default()
+    };
+    for (label, model, render, key) in [
+        ("token", "wm:0000", false, "styy5-unavail-tok"),
+        (
+            "manifest-dir",
+            manifest_bundle.as_str(),
+            false,
+            "styy5-unavail-mdir",
+        ),
+        (
+            "live-dir",
+            live_bundle.as_str(),
+            false,
+            "styy5-unavail-ldir",
+        ),
+        ("render-true", "wm:0000", true, "styy5-unavail-rend"),
+    ] {
+        let mut pairs = vec![
+            ("model".into(), Tree::Str(model.into())),
+            ("head".into(), Tree::Str(zero_head.clone())),
+            ("design".into(), Tree::Str("ackermann-a".into())),
+            ("ticks".into(), Tree::Num("8".into())),
+            ("idempotency_key".into(), Tree::Str(key.into())),
+        ];
+        if render {
+            pairs.push(("render".into(), Tree::Bool(true)));
+        }
+        let env = with_wm_rollout_env_overrides(unset_env.clone(), || exec(Tree::Obj(pairs)));
+        assert_eq!(env.exit().code(), 5, "{label}: {}", env.as_str());
+        assert_eq!(env.refusal_code(), Some("FROB-REF-724"), "{label}");
+        assert_eq!(
+            env.tree()
+                .get("refusal")
+                .and_then(|r| r.get("pointer"))
+                .and_then(Tree::as_str),
+            Some("/mechanism"),
+            "{label}: {}",
+            env.as_str()
+        );
+        assert!(
+            env.tree().get("result").is_none(),
+            "{label} leaked scored result"
+        );
+    }
+
+    // 2. Misspelled/unknown rollout backend and render backend refuse FROB-REF-802 (exit 3), never falling back.
+    for typo in ["trck-a", "synthetic", "pooled", "mock"] {
+        let env = with_wm_rollout_env_overrides(
+            WmRolloutEnvOverrides {
+                rollout_backend: Some(Some(typo.to_owned())),
+                render_backend: Some(None),
+                ..Default::default()
+            },
+            || {
+                exec(base_args(
+                    "wm:0000",
+                    &zero_head,
+                    &format!("styy5-typo-{typo}"),
+                ))
+            },
+        );
+        assert_eq!(env.exit().code(), 3, "typo={typo}: {}", env.as_str());
+        assert_eq!(env.refusal_code(), Some("FROB-REF-802"));
+        assert_eq!(
+            env.tree()
+                .get("refusal")
+                .and_then(|r| r.get("pointer"))
+                .and_then(Tree::as_str),
+            Some("/FROB_WM_ROLLOUT_BACKEND")
+        );
+        assert!(env.tree().get("result").is_none());
+    }
+
+    let env_bad_render_env = with_wm_rollout_env_overrides(
+        WmRolloutEnvOverrides {
+            rollout_backend: Some(Some("diagnostic-pooled".to_owned())),
+            render_backend: Some(Some("wgl2".to_owned())),
+            ..Default::default()
+        },
+        || exec(base_args("wm:0000", &zero_head, "styy5-bad-renv")),
+    );
+    assert_eq!(env_bad_render_env.exit().code(), 3);
+    assert_eq!(env_bad_render_env.refusal_code(), Some("FROB-REF-802"));
+    assert_eq!(
+        env_bad_render_env
+            .tree()
+            .get("refusal")
+            .and_then(|r| r.get("pointer"))
+            .and_then(Tree::as_str),
+        Some("/FROB_WM_RENDER_BACKEND")
+    );
+
+    let env_render_conflict = with_wm_rollout_env_overrides(
+        WmRolloutEnvOverrides {
+            rollout_backend: Some(Some("diagnostic-pooled".to_owned())),
+            render_backend: Some(Some("kinematic-gym".to_owned())),
+            ..Default::default()
+        },
+        || {
+            exec(Tree::Obj(vec![
+                ("model".into(), Tree::Str("wm:0000".into())),
+                ("head".into(), Tree::Str(zero_head.clone())),
+                ("design".into(), Tree::Str("ackermann-a".into())),
+                ("ticks".into(), Tree::Num("8".into())),
+                ("render".into(), Tree::Bool(true)),
+                ("idempotency_key".into(), Tree::Str("styy5-rconf".into())),
+            ]))
+        },
+    );
+    assert_eq!(env_render_conflict.exit().code(), 3);
+    assert_eq!(env_render_conflict.refusal_code(), Some("FROB-REF-802"));
+    assert_eq!(
+        env_render_conflict
+            .tree()
+            .get("refusal")
+            .and_then(|r| r.get("pointer"))
+            .and_then(Tree::as_str),
+        Some("/render")
+    );
+
+    // 3. Track-A with unresolved non-dir token or manifest-only bundle (no config.json) refuses FROB-REF-724
+    // at /model, preventing any hidden pooled or `--mode synthetic` fallback!
+    let track_a_env = WmRolloutEnvOverrides {
+        rollout_backend: Some(Some("track-a".to_owned())),
+        render_backend: Some(None),
+        ..Default::default()
+    };
+    let env_ta_token = with_wm_rollout_env_overrides(track_a_env.clone(), || {
+        exec(base_args("wm:0000", &zero_head, "styy5-ta-tok"))
+    });
+    assert_eq!(env_ta_token.exit().code(), 5);
+    assert_eq!(env_ta_token.refusal_code(), Some("FROB-REF-724"));
+    assert_eq!(
+        env_ta_token
+            .tree()
+            .get("refusal")
+            .and_then(|r| r.get("pointer"))
+            .and_then(Tree::as_str),
+        Some("/model")
+    );
+
+    let env_ta_manifest_only = with_wm_rollout_env_overrides(track_a_env, || {
+        exec(base_args(&manifest_bundle, &zero_head, "styy5-ta-manifest"))
+    });
+    assert_eq!(env_ta_manifest_only.exit().code(), 5);
+    assert_eq!(env_ta_manifest_only.refusal_code(), Some("FROB-REF-724"));
+    assert_eq!(
+        env_ta_manifest_only
+            .tree()
+            .get("refusal")
+            .and_then(|r| r.get("pointer"))
+            .and_then(Tree::as_str),
+        Some("/model")
+    );
+
+    // 4. Track-A with live checkpoint dir + missing or crashing worker refuses FROB-REF-513 (never falls back!).
+    let env_ta_missing_worker = with_wm_rollout_env_overrides(
+        WmRolloutEnvOverrides {
+            rollout_backend: Some(Some("track-a".to_owned())),
+            render_backend: Some(None),
+            worker_script: Some(Some(
+                tmp.join("does_not_exist_worker.py")
+                    .to_string_lossy()
+                    .into_owned(),
+            )),
+            ..Default::default()
+        },
+        || exec(base_args(&live_bundle, &zero_head, "styy5-ta-miss")),
+    );
+    assert_eq!(env_ta_missing_worker.refusal_code(), Some("FROB-REF-513"));
+    assert!(env_ta_missing_worker.tree().get("result").is_none());
+
+    let crash_worker = tmp.join("crash_worker.py");
+    fs::write(
+        &crash_worker,
+        b"import sys\nsys.stderr.write('injected track-a crash\\n')\nsys.exit(1)\n",
+    )
+    .unwrap();
+    let env_ta_crash = with_wm_rollout_env_overrides(
+        WmRolloutEnvOverrides {
+            rollout_backend: Some(Some("track-a".to_owned())),
+            render_backend: Some(None),
+            worker_script: Some(Some(crash_worker.to_string_lossy().into_owned())),
+            worker_python: Some(Some("python3".to_owned())),
+            ..Default::default()
+        },
+        || exec(base_args(&live_bundle, &zero_head, "styy5-ta-crash")),
+    );
+    assert_eq!(env_ta_crash.refusal_code(), Some("FROB-REF-513"));
+    assert!(env_ta_crash.tree().get("result").is_none());
+
+    // 5. Visual renderer failure (render=true OR FROB_WM_RENDER_BACKEND=webgl2) refuses FROB-REF-513,
+    // never silently falling back to kinematic-gym!
+    let missing_render = tmp
+        .join("missing_capture.mjs")
+        .to_string_lossy()
+        .into_owned();
+    let env_render_flag_fail = with_wm_rollout_env_overrides(
+        WmRolloutEnvOverrides {
+            rollout_backend: Some(Some("diagnostic-pooled".to_owned())),
+            render_backend: Some(None),
+            render_script: Some(Some(missing_render.clone())),
+            ..Default::default()
+        },
+        || {
+            exec(Tree::Obj(vec![
+                ("model".into(), Tree::Str("wm:0000".into())),
+                ("head".into(), Tree::Str(zero_head.clone())),
+                ("design".into(), Tree::Str("ackermann-a".into())),
+                ("ticks".into(), Tree::Num("8".into())),
+                ("render".into(), Tree::Bool(true)),
+                ("idempotency_key".into(), Tree::Str("styy5-rfail-1".into())),
+            ]))
+        },
+    );
+    assert_eq!(env_render_flag_fail.refusal_code(), Some("FROB-REF-513"));
+    assert!(env_render_flag_fail.tree().get("result").is_none());
+
+    let env_render_env_fail = with_wm_rollout_env_overrides(
+        WmRolloutEnvOverrides {
+            rollout_backend: Some(Some("diagnostic-pooled".to_owned())),
+            render_backend: Some(Some("webgl2".to_owned())),
+            render_script: Some(Some(missing_render)),
+            ..Default::default()
+        },
+        || exec(base_args("wm:0000", &zero_head, "styy5-rfail-2")),
+    );
+    assert_eq!(env_render_env_fail.refusal_code(), Some("FROB-REF-513"));
+    assert!(env_render_env_fail.tree().get("result").is_none());
+
+    // 6. Explicit diagnostic-pooled vs diagnostic-synthetic on verified bundle + non-constant head:
+    // both emit diagnostic-mode warning, honest model_source/inference_backend/audit_source,
+    // no-claim reality, false auth flags, and distinct command_stream_digest!
+    let env_dir_pooled = with_wm_rollout_env_overrides(
+        WmRolloutEnvOverrides {
+            rollout_backend: Some(Some("diagnostic-pooled".to_owned())),
+            render_backend: Some(None),
+            ..Default::default()
+        },
+        || {
+            exec(base_args(
+                &manifest_bundle,
+                &nonconst_head,
+                "styy5-dir-pool",
+            ))
+        },
+    );
+    assert_eq!(
+        env_dir_pooled.exit().code(),
+        0,
+        "{}",
+        env_dir_pooled.as_str()
+    );
+    let r_dp = env_dir_pooled.tree().get("result").unwrap();
+    assert_eq!(
+        r_dp.get("model").and_then(Tree::as_str),
+        Some("badas3-manifest")
+    );
+    assert_eq!(
+        r_dp.get("model_source").and_then(Tree::as_str),
+        Some("verified-bundle-uninvoked")
+    );
+    assert_eq!(
+        r_dp.get("inference_backend").and_then(Tree::as_str),
+        Some("diagnostic-pooled-none")
+    );
+    assert_eq!(
+        r_dp.get("diagnostic_mode").and_then(Tree::as_bool),
+        Some(true)
+    );
+    assert_eq!(
+        r_dp.get("audit_source").and_then(Tree::as_str),
+        Some("kinematic-audit")
+    );
+    assert_eq!(
+        r_dp.get("execution_authorized").and_then(Tree::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        r_dp.get("hardware_safety_signoff").and_then(Tree::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        r_dp.get("sim_to_real_certified").and_then(Tree::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        env_dir_pooled
+            .tree()
+            .get("evidence")
+            .and_then(|e| e.get("reality"))
+            .and_then(Tree::as_str),
+        Some("no-claim")
+    );
+    assert!(
+        env_dir_pooled
+            .tree()
+            .get("warnings")
+            .and_then(Tree::as_array)
+            .is_some_and(|ws| ws
+                .iter()
+                .any(|w| w.get("code").and_then(Tree::as_str) == Some("diagnostic-mode"))),
+        "missing diagnostic-mode warning: {}",
+        env_dir_pooled.as_str()
+    );
+
+    let env_dir_synth = with_wm_rollout_env_overrides(
+        WmRolloutEnvOverrides {
+            rollout_backend: Some(Some("diagnostic-synthetic".to_owned())),
+            render_backend: Some(None),
+            ..Default::default()
+        },
+        || exec(base_args(&manifest_bundle, &nonconst_head, "styy5-dir-syn")),
+    );
+    assert_eq!(env_dir_synth.exit().code(), 0, "{}", env_dir_synth.as_str());
+    let r_ds = env_dir_synth.tree().get("result").unwrap();
+    assert_eq!(
+        r_ds.get("model_source").and_then(Tree::as_str),
+        Some("verified-bundle-synthetic-mock")
+    );
+    assert_eq!(
+        r_ds.get("inference_backend").and_then(Tree::as_str),
+        Some("diagnostic-synthetic-mock")
+    );
+    assert_ne!(
+        r_dp.get("command_stream_digest"),
+        r_ds.get("command_stream_digest"),
+        "non-constant head must produce different commands under pooled vs synthetic features"
+    );
+
+    // 7. Distinct requested tasks (`lane-keep` vs `obstacle-avoid` vs `curve-entry`) and unknown task (802).
+    let diag_pool_env = WmRolloutEnvOverrides {
+        rollout_backend: Some(Some("diagnostic-pooled".to_owned())),
+        render_backend: Some(None),
+        ..Default::default()
+    };
+    let run_task_arm = |head: &str, task: &str, arm: &str, key: &str| {
+        with_wm_rollout_env_overrides(diag_pool_env.clone(), || {
+            exec(Tree::Obj(vec![
+                ("model".into(), Tree::Str("wm:0000".into())),
+                ("head".into(), Tree::Str(head.into())),
+                ("design".into(), Tree::Str("ackermann-a".into())),
+                ("task".into(), Tree::Str(task.into())),
+                ("arm".into(), Tree::Str(arm.into())),
+                ("ticks".into(), Tree::Num("8".into())),
+                ("idempotency_key".into(), Tree::Str(key.into())),
+            ]))
+        })
+    };
+    let t_lane = run_task_arm(&nonconst_head, "lane-keep", "residual", "styy5-t-lane");
+    let t_obs = run_task_arm(&nonconst_head, "obstacle-avoid", "residual", "styy5-t-obs");
+    let t_curve = run_task_arm(&nonconst_head, "curve-entry", "residual", "styy5-t-curve");
+    for (name, env, expected_task) in [
+        ("lane-keep", &t_lane, "lane-keep"),
+        ("obstacle-avoid", &t_obs, "obstacle-avoid"),
+        ("curve-entry", &t_curve, "curve-entry"),
+    ] {
+        assert_eq!(env.exit().code(), 0, "{name}: {}", env.as_str());
+        assert_eq!(
+            env.tree()
+                .get("result")
+                .and_then(|r| r.get("task"))
+                .and_then(Tree::as_str),
+            Some(expected_task)
+        );
+    }
+    let d_lane = t_lane
+        .tree()
+        .get("result")
+        .unwrap()
+        .get("command_stream_digest");
+    let d_obs = t_obs
+        .tree()
+        .get("result")
+        .unwrap()
+        .get("command_stream_digest");
+    let d_curve = t_curve
+        .tree()
+        .get("result")
+        .unwrap()
+        .get("command_stream_digest");
+    assert_ne!(d_lane, d_obs, "lane-keep vs obstacle-avoid must differ");
+    assert_ne!(d_lane, d_curve, "lane-keep vs curve-entry must differ");
+    assert_ne!(d_obs, d_curve, "obstacle-avoid vs curve-entry must differ");
+    let clr_lane = t_lane
+        .tree()
+        .get("result")
+        .unwrap()
+        .get("min_obstacle_clearance_m")
+        .and_then(Tree::as_f64)
+        .unwrap();
+    let clr_obs = t_obs
+        .tree()
+        .get("result")
+        .unwrap()
+        .get("min_obstacle_clearance_m")
+        .and_then(Tree::as_f64)
+        .unwrap();
+    assert!(
+        clr_obs < clr_lane,
+        "obstacle-avoid ({clr_obs}) should be closer to obstacle than lane-keep ({clr_lane})"
+    );
+    let lat_lane = t_lane
+        .tree()
+        .get("result")
+        .unwrap()
+        .get("max_abs_lateral_error_m")
+        .and_then(Tree::as_f64)
+        .unwrap();
+    let lat_curve = t_curve
+        .tree()
+        .get("result")
+        .unwrap()
+        .get("max_abs_lateral_error_m")
+        .and_then(Tree::as_f64)
+        .unwrap();
+    assert!(
+        lat_curve > lat_lane,
+        "curve-entry ({lat_curve}) should have larger lateral error than lane-keep ({lat_lane})"
+    );
+
+    let t_bad = run_task_arm(&zero_head, "unknown-task", "residual", "styy5-t-bad");
+    assert_eq!(t_bad.exit().code(), 3);
+    assert_eq!(t_bad.refusal_code(), Some("FROB-REF-802"));
+    assert_eq!(
+        t_bad
+            .tree()
+            .get("refusal")
+            .and_then(|r| r.get("pointer"))
+            .and_then(Tree::as_str),
+        Some("/task")
+    );
+
+    // 8. Baseline vs residual arm comparison:
+    //   - Biased head: baseline has 0 interventions, residual has 8 interventions.
+    //   - Non-constant head: residual differs from baseline AND from zero head (catches head bypass),
+    //     while baseline matches zero head!
+    let b_bias = run_task_arm(&biased_head, "lane-keep", "baseline", "styy5-arm-bb");
+    let r_bias = run_task_arm(&biased_head, "lane-keep", "residual", "styy5-arm-br");
+    assert_eq!(
+        b_bias
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("shield_interventions"))
+            .and_then(Tree::as_int53),
+        Some(0)
+    );
+    assert_eq!(
+        r_bias
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("shield_interventions"))
+            .and_then(Tree::as_int53),
+        Some(8)
+    );
+    assert_eq!(
+        b_bias
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("arm"))
+            .and_then(Tree::as_str),
+        Some("baseline")
+    );
+    assert_eq!(
+        r_bias
+            .tree()
+            .get("result")
+            .and_then(|r| r.get("arm"))
+            .and_then(Tree::as_str),
+        Some("residual")
+    );
+
+    let b_nc = run_task_arm(&nonconst_head, "lane-keep", "baseline", "styy5-arm-ncb");
+    let r_nc = run_task_arm(&nonconst_head, "lane-keep", "residual", "styy5-arm-ncr");
+    let r_zero = run_task_arm(&zero_head, "lane-keep", "residual", "styy5-arm-zr");
+    assert_ne!(
+        r_nc.tree()
+            .get("result")
+            .unwrap()
+            .get("command_stream_digest"),
+        b_nc.tree()
+            .get("result")
+            .unwrap()
+            .get("command_stream_digest"),
+        "non-constant head residual must differ from baseline arm"
+    );
+    assert_ne!(
+        r_nc.tree()
+            .get("result")
+            .unwrap()
+            .get("command_stream_digest"),
+        r_zero
+            .tree()
+            .get("result")
+            .unwrap()
+            .get("command_stream_digest"),
+        "non-constant head residual must differ from zero head (catches head bypass)"
+    );
+    assert_eq!(
+        b_nc.tree()
+            .get("result")
+            .unwrap()
+            .get("command_stream_digest"),
+        r_zero
+            .tree()
+            .get("result")
+            .unwrap()
+            .get("command_stream_digest"),
+        "baseline arm must match zero-residual control"
+    );
+
+    let a_bad = run_task_arm(&zero_head, "lane-keep", "unknown-arm", "styy5-a-bad");
+    assert_eq!(a_bad.exit().code(), 3);
+    assert_eq!(a_bad.refusal_code(), Some("FROB-REF-802"));
+    assert_eq!(
+        a_bad
+            .tree()
+            .get("refusal")
+            .and_then(|r| r.get("pointer"))
+            .and_then(Tree::as_str),
+        Some("/arm")
     );
 
     let _ = fs::remove_dir_all(&tmp);

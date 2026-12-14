@@ -5,6 +5,7 @@
 //!   `domain-gap`), `wm.dream-vs-referee`, `wm.decode-check`, `wm.rollout`, `wm.head-refine`,
 //!   `wm.export-audit`, and `wm.render-set`.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -99,6 +100,97 @@ fn unavailable_mode(param: &str, observed: &str, required: &str) -> HandlerFault
     HandlerFault::Refused {
         code: "FROB-REF-724".into(),
         fields,
+    }
+}
+
+fn rollout_unavailable(
+    pointer: &str,
+    mechanism: &str,
+    observed: &str,
+    required: &str,
+) -> HandlerFault {
+    let mut fields = RefusalFields {
+        message: format!(
+            "wm.rollout unavailable (reason=feature-not-built, mechanism={mechanism}, declared_tier=F): {observed}"
+        ),
+        pointer: pointer.into(),
+        observed: observed.into(),
+        required: required.into(),
+        unit: String::new(),
+        detail: None,
+        affected_claims: vec![],
+        retry: RetryPolicy::Never,
+        repairs: vec![
+            Repair::new("frob capabilities --verb wm.rollout --json"),
+            Repair::new(
+                "For no-claim development/test diagnostics, explicitly set FROB_WM_ROLLOUT_BACKEND=diagnostic-pooled|diagnostic-synthetic or FROB_WM_ROLLOUT_BACKEND=track-a with a verified live checkpoint directory.",
+            ),
+        ],
+    };
+    if !fields.pointer.starts_with('/') {
+        fields.pointer = format!("/{}", fields.pointer);
+    }
+    HandlerFault::Refused {
+        code: "FROB-REF-724".into(),
+        fields,
+    }
+}
+
+/// Thread-local environment overrides for in-process `wm.rollout` tests (safe under
+/// `#![deny(unsafe_code)]` in Rust 2024 without mutating process-global env).
+///
+/// Each `Option<Option<String>>` uses:
+/// - `None`: fall back to the real process environment variable.
+/// - `Some(None)`: treat the environment variable as unset.
+/// - `Some(Some(v))`: treat the environment variable as set to `v`.
+#[derive(Debug, Clone, Default)]
+pub struct WmRolloutEnvOverrides {
+    pub rollout_backend: Option<Option<String>>,
+    pub render_backend: Option<Option<String>>,
+    pub worker_script: Option<Option<String>>,
+    pub render_script: Option<Option<String>>,
+    pub worker_python: Option<Option<String>>,
+}
+
+thread_local! {
+    static ROLLOUT_ENV_OVERRIDES: RefCell<Option<WmRolloutEnvOverrides>> = const { RefCell::new(None) };
+}
+
+/// Execute `f` with thread-local `wm.rollout` environment overrides, restoring the prior
+/// override state even on panic.
+pub fn with_wm_rollout_env_overrides<T>(
+    overrides: WmRolloutEnvOverrides,
+    f: impl FnOnce() -> T,
+) -> T {
+    struct ResetGuard(Option<WmRolloutEnvOverrides>);
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            ROLLOUT_ENV_OVERRIDES.with(|cell| {
+                *cell.borrow_mut() = self.0.take();
+            });
+        }
+    }
+    let prev = ROLLOUT_ENV_OVERRIDES.with(|cell| cell.borrow_mut().replace(overrides));
+    let _guard = ResetGuard(prev);
+    f()
+}
+
+fn rollout_env_var(name: &str) -> Option<String> {
+    let overridden = ROLLOUT_ENV_OVERRIDES.with(|cell| {
+        let guard = cell.borrow();
+        let cfg = guard.as_ref()?;
+        match name {
+            "FROB_WM_ROLLOUT_BACKEND" => cfg.rollout_backend.clone(),
+            "FROB_WM_RENDER_BACKEND" => cfg.render_backend.clone(),
+            "FROB_WM_WORKER_SCRIPT" => cfg.worker_script.clone(),
+            "FROB_WM_RENDER_SCRIPT" => cfg.render_script.clone(),
+            "FROB_WM_PYTHON" => cfg.worker_python.clone(),
+            _ => None,
+        }
+    });
+    match overridden {
+        Some(opt) => opt,
+        None => env::var(name).ok(),
     }
 }
 
@@ -338,7 +430,7 @@ fn resolve_workspace_file(
     rel_path: &str,
     description: &str,
 ) -> Result<PathBuf, HandlerFault> {
-    let candidate = if let Some(override_path) = env::var_os(env_override_var) {
+    let candidate = if let Some(override_path) = rollout_env_var(env_override_var) {
         let p = PathBuf::from(override_path);
         if p.is_file() { Some(p) } else { None }
     } else {
@@ -448,7 +540,7 @@ fn resolve_worker_invocation(
     is_real_hf_bundle: bool,
     script_args: Vec<String>,
 ) -> (String, Vec<String>) {
-    let raw = env::var("FROB_WM_PYTHON").ok();
+    let raw = rollout_env_var("FROB_WM_PYTHON");
     let home = env::var_os("HOME").map(PathBuf::from);
     let cwd = env::current_dir().ok();
     resolve_worker_invocation_from(
@@ -4881,6 +4973,79 @@ fn head_refine(
     completed_envelope("wm.head-refine", &Tree::Obj(members), DetClass::D0Exact)
 }
 
+struct ResolvedRolloutBackend {
+    model_id: String,
+    model_source: &'static str,
+    inference_backend: &'static str,
+    spec: FrameWindowSpec,
+    attached_backend: Option<(Arc<dyn WorldModelBackend>, Vec<String>)>,
+    diagnostic_warning_msg: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RolloutBackendMode {
+    TrackA,
+    DiagnosticPooled,
+    DiagnosticSynthetic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RolloutTask {
+    LaneKeep,
+    ObstacleAvoid,
+    CurveEntry,
+}
+
+impl RolloutTask {
+    fn parse(raw: &str) -> Result<Self, HandlerFault> {
+        match raw {
+            "lane-keep" => Ok(Self::LaneKeep),
+            "obstacle-avoid" => Ok(Self::ObstacleAvoid),
+            "curve-entry" => Ok(Self::CurveEntry),
+            other => Err(bad_arg(
+                "task",
+                &format!(
+                    "unsupported task `{other}`; expected lane-keep|obstacle-avoid|curve-entry"
+                ),
+            )),
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::LaneKeep => "lane-keep",
+            Self::ObstacleAvoid => "obstacle-avoid",
+            Self::CurveEntry => "curve-entry",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RolloutArm {
+    Residual,
+    Baseline,
+}
+
+impl RolloutArm {
+    fn parse(raw: &str) -> Result<Self, HandlerFault> {
+        match raw {
+            "residual" => Ok(Self::Residual),
+            "baseline" => Ok(Self::Baseline),
+            other => Err(bad_arg(
+                "arm",
+                &format!("unsupported arm `{other}`; expected residual|baseline"),
+            )),
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Residual => "residual",
+            Self::Baseline => "baseline",
+        }
+    }
+}
+
 fn rollout(
     cx: &DispatchCx,
     req: &ResolvedRequest,
@@ -4924,7 +5089,62 @@ fn rollout(
             }
         }
     };
+    let design = req
+        .args
+        .get("design")
+        .and_then(Tree::as_str)
+        .ok_or_else(|| bad_arg("design", "missing design"))?;
+    let (design_profile, kinematics) = if design.contains("ackermann") || design.contains("zoo") {
+        ("zoo-ackermann", VehicleKinematics::zoo_ackermann())
+    } else {
+        ("passenger-car", VehicleKinematics::passenger_car())
+    };
+    let target_speed_mps = match req.args.get("target_speed_mps") {
+        None => 10.0_f64,
+        Some(node) => node
+            .as_f64()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .ok_or_else(|| bad_arg("target_speed_mps", "expected finite non-negative speed"))?,
+    };
+    let task = match req.args.get("task") {
+        None => RolloutTask::LaneKeep,
+        Some(node) => {
+            let raw = node
+                .as_str()
+                .ok_or_else(|| bad_arg("task", "expected task string"))?;
+            RolloutTask::parse(raw)?
+        }
+    };
+    let arm = match req.args.get("arm") {
+        None => RolloutArm::Residual,
+        Some(node) => {
+            let raw = node
+                .as_str()
+                .ok_or_else(|| bad_arg("arm", "expected arm string"))?;
+            RolloutArm::parse(raw)?
+        }
+    };
+    let render_arg = req.args.get("render").and_then(Tree::as_bool) == Some(true);
+    let render_browser = req
+        .args
+        .get("render_browser")
+        .and_then(Tree::as_str)
+        .unwrap_or("chromium");
+    let render_width = req
+        .args
+        .get("render_width")
+        .and_then(Tree::as_int53)
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(160);
+    let render_height = req
+        .args
+        .get("render_height")
+        .and_then(Tree::as_int53)
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(120);
 
+    // Validate the head checkpoint BEFORE capability refusal so registered FROB-REF-802
+    // argument-validation precedence holds even when UWM-10 is unavailable.
     let head_bytes = read_bounded_regular(Path::new(head_path), MAX_ARRAY_BYTES, "head")?;
     let archive = SafeTensorsArchive::decode_and_verify(&head_bytes)
         .map_err(|e| bad_arg("head", &e.to_string()))?;
@@ -4984,102 +5204,237 @@ fn rollout(
     } else {
         vec![0.0; rows]
     };
-    let head = DenseLayer {
-        name: w_name.clone(),
-        weight,
-        bias,
-        activation: Activation::Linear,
+
+    // Strict renderer environment parsing: never silently ignore a misspelled switch or
+    // silently override an explicit `render=true` request.
+    let render_env = rollout_env_var("FROB_WM_RENDER_BACKEND");
+    let use_visual_renderer = match render_env
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        None => render_arg,
+        Some("webgl2") => true,
+        Some("kinematic-gym") => {
+            if render_arg {
+                return Err(bad_arg(
+                    "render",
+                    "render=true conflicts with FROB_WM_RENDER_BACKEND=kinematic-gym",
+                ));
+            }
+            false
+        }
+        Some(other) => {
+            return Err(bad_arg(
+                "FROB_WM_RENDER_BACKEND",
+                &format!(
+                    "unsupported FROB_WM_RENDER_BACKEND `{other}`; expected webgl2|kinematic-gym"
+                ),
+            ));
+        }
     };
 
-    let (model_id, spec, attached_backend): (
-        String,
-        FrameWindowSpec,
-        Option<(Arc<dyn WorldModelBackend>, Vec<String>)>,
-    ) = if Path::new(model).is_dir() {
-        let loaded = load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
-        let spec = FrameWindowSpec {
-            num_frames: loaded.manifest.num_frames,
-            fps_num: loaded.manifest.fps_num,
-            fps_den: loaded.manifest.fps_den,
-            width: loaded.manifest.frame_width,
-            height: loaded.manifest.frame_height,
-            pad_policy: PadPolicy::RepeatFirst,
-        };
-        let taps = loaded.manifest.tap_layers.clone();
-        let backend: Arc<dyn WorldModelBackend> =
-            if env::var("FROB_WM_ROLLOUT_BACKEND").ok().as_deref() == Some("track-a") {
-                let cfg = build_track_a_subprocess_config(
-                    Some(Path::new(model)),
-                    loaded
-                        .manifest
-                        .release_facts
-                        .worker_script_blake3
-                        .as_deref(),
-                    loaded.manifest.latent_dim,
-                    loaded.model_weight_id.clone(),
-                    spec.clone(),
-                    unique_cli_scratch_dir(),
-                    None,
-                )?;
-                let cache_dir = env::temp_dir().join("frob-wm-cli-cache");
-                Arc::new(SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?)
-            } else {
-                Arc::new(SyntheticMockWorldModel::new(
-                    spec.clone(),
-                    loaded.manifest.latent_dim,
-                ))
-            };
-        (loaded.manifest.model_id, spec, Some((backend, taps)))
-    } else {
-        (
-            model.to_owned(),
-            FrameWindowSpec {
-                num_frames: 4,
-                fps_num: 10,
-                fps_den: 1,
-                width: 64,
-                height: 64,
+    // Strict rollout backend selection: ordinary requests without UWM-10's registered RGB
+    // policy-camera visual controller refuse with FROB-REF-724 instead of silently substituting
+    // SyntheticMockWorldModel or pooled gym observations.
+    let backend_env = rollout_env_var("FROB_WM_ROLLOUT_BACKEND");
+    let backend_mode = match backend_env
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        None => {
+            return Err(rollout_unavailable(
+                "/mechanism",
+                "wm.rollout.uwm10-rgb-policy-camera",
+                &format!(
+                    "requested model `{model}` without UWM-10 registered RGB policy camera and visual controller path"
+                ),
+                "UWM-10 registered RGB policy camera + live visual world-model controller (no silent pooled or synthetic substitution)",
+            ));
+        }
+        Some("track-a") => RolloutBackendMode::TrackA,
+        Some("diagnostic-pooled") => RolloutBackendMode::DiagnosticPooled,
+        Some("diagnostic-synthetic") => RolloutBackendMode::DiagnosticSynthetic,
+        Some(other) => {
+            return Err(bad_arg(
+                "FROB_WM_ROLLOUT_BACKEND",
+                &format!(
+                    "unsupported FROB_WM_ROLLOUT_BACKEND `{other}`; expected track-a|diagnostic-pooled|diagnostic-synthetic"
+                ),
+            ));
+        }
+    };
+
+    let default_diag_spec = FrameWindowSpec {
+        num_frames: 4,
+        fps_num: 10,
+        fps_den: 1,
+        width: 64,
+        height: 64,
+        pad_policy: PadPolicy::RepeatFirst,
+    };
+
+    let resolved = match backend_mode {
+        RolloutBackendMode::TrackA => {
+            if !Path::new(model).is_dir() {
+                return Err(rollout_unavailable(
+                    "/model",
+                    "wm.rollout.track-a-checkpoint",
+                    &format!(
+                        "model `{model}` is not a local verified checkpoint directory for FROB_WM_ROLLOUT_BACKEND=track-a"
+                    ),
+                    "verified local live checkpoint directory (config.json + pinned weights in model_license.toml)",
+                ));
+            }
+            let loaded =
+                load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+            if loaded.manifest.backend_hint != "track-a" {
+                return Err(wm_fault(WorldModelError::ManifestCorrupt {
+                    detail: "manifest backend_hint must be track-a for track-a rollout".to_owned(),
+                }));
+            }
+            if !is_live_checkpoint_dir(&loaded.bundle_dir) {
+                return Err(rollout_unavailable(
+                    "/model",
+                    "wm.rollout.track-a-checkpoint",
+                    &format!(
+                        "bundle `{model}` has no live checkpoint config.json; track-a refuses hidden synthetic worker substitution"
+                    ),
+                    "live Track-A checkpoint directory with pinned config.json (or explicit FROB_WM_ROLLOUT_BACKEND=diagnostic-synthetic)",
+                ));
+            }
+            verify_checkpoint_runtime(&loaded)?;
+            let spec = FrameWindowSpec {
+                num_frames: loaded.manifest.num_frames,
+                fps_num: loaded.manifest.fps_num,
+                fps_den: loaded.manifest.fps_den,
+                width: loaded.manifest.frame_width,
+                height: loaded.manifest.frame_height,
                 pad_policy: PadPolicy::RepeatFirst,
-            },
-            None,
-        )
+            };
+            let taps = loaded.manifest.tap_layers.clone();
+            let cfg = build_track_a_subprocess_config(
+                Some(&loaded.bundle_dir),
+                loaded
+                    .manifest
+                    .release_facts
+                    .worker_script_blake3
+                    .as_deref(),
+                loaded.manifest.latent_dim,
+                loaded.model_weight_id.clone(),
+                spec.clone(),
+                unique_cli_scratch_dir(),
+                None,
+            )?;
+            let cache_dir = env::temp_dir().join("frob-wm-cli-cache");
+            let backend: Arc<dyn WorldModelBackend> =
+                Arc::new(SubprocessWorldModel::new(cfg, cache_dir).map_err(wm_fault)?);
+            ResolvedRolloutBackend {
+                model_id: loaded.manifest.model_id,
+                model_source: "verified-bundle",
+                inference_backend: "track-a",
+                spec,
+                attached_backend: Some((backend, taps)),
+                diagnostic_warning_msg: "wm.rollout ran in track-a development/diagnostic mode behind kinematic audit (UWM-10 registered RGB policy camera gate remains open; no-claim)",
+            }
+        }
+        RolloutBackendMode::DiagnosticPooled => {
+            if Path::new(model).is_dir() {
+                let loaded =
+                    load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+                let spec = FrameWindowSpec {
+                    num_frames: loaded.manifest.num_frames,
+                    fps_num: loaded.manifest.fps_num,
+                    fps_den: loaded.manifest.fps_den,
+                    width: loaded.manifest.frame_width,
+                    height: loaded.manifest.frame_height,
+                    pad_policy: PadPolicy::RepeatFirst,
+                };
+                ResolvedRolloutBackend {
+                    model_id: loaded.manifest.model_id,
+                    model_source: "verified-bundle-uninvoked",
+                    inference_backend: "diagnostic-pooled-none",
+                    spec,
+                    attached_backend: None,
+                    diagnostic_warning_msg: "wm.rollout ran in explicit diagnostic-pooled mode (bundle verified for window spec only; no world-model inference; kinematic audit only; no-claim)",
+                }
+            } else {
+                ResolvedRolloutBackend {
+                    model_id: model.to_owned(),
+                    model_source: "diagnostic-token",
+                    inference_backend: "diagnostic-pooled-none",
+                    spec: default_diag_spec,
+                    attached_backend: None,
+                    diagnostic_warning_msg: "wm.rollout ran in explicit diagnostic-pooled mode (pooled gym observation; no world-model inference; kinematic audit only; no-claim)",
+                }
+            }
+        }
+        RolloutBackendMode::DiagnosticSynthetic => {
+            if Path::new(model).is_dir() {
+                let loaded =
+                    load_and_verify_bundle(model, DEFAULT_ADMITTED_LICENSES).map_err(wm_fault)?;
+                let spec = FrameWindowSpec {
+                    num_frames: loaded.manifest.num_frames,
+                    fps_num: loaded.manifest.fps_num,
+                    fps_den: loaded.manifest.fps_den,
+                    width: loaded.manifest.frame_width,
+                    height: loaded.manifest.frame_height,
+                    pad_policy: PadPolicy::RepeatFirst,
+                };
+                let taps = loaded.manifest.tap_layers.clone();
+                let backend: Arc<dyn WorldModelBackend> = Arc::new(SyntheticMockWorldModel::new(
+                    spec.clone(),
+                    loaded.manifest.latent_dim.max(1),
+                ));
+                ResolvedRolloutBackend {
+                    model_id: loaded.manifest.model_id,
+                    model_source: "verified-bundle-synthetic-mock",
+                    inference_backend: "diagnostic-synthetic-mock",
+                    spec,
+                    attached_backend: Some((backend, taps)),
+                    diagnostic_warning_msg: "wm.rollout ran in explicit diagnostic-synthetic mode (SyntheticMockWorldModel; bundle weights not executed; kinematic audit only; no-claim)",
+                }
+            } else {
+                let backend: Arc<dyn WorldModelBackend> =
+                    Arc::new(SyntheticMockWorldModel::new(default_diag_spec.clone(), 16));
+                ResolvedRolloutBackend {
+                    model_id: model.to_owned(),
+                    model_source: "diagnostic-token",
+                    inference_backend: "diagnostic-synthetic-mock",
+                    spec: default_diag_spec,
+                    attached_backend: Some((backend, vec!["blocks.11".to_owned()])),
+                    diagnostic_warning_msg: "wm.rollout ran in explicit diagnostic-synthetic mode (SyntheticMockWorldModel; kinematic audit only; no-claim)",
+                }
+            }
+        }
     };
-    let design = req
-        .args
-        .get("design")
-        .and_then(Tree::as_str)
-        .ok_or_else(|| bad_arg("design", "missing design"))?;
-    let (design_profile, kinematics) = if design.contains("ackermann") || design.contains("zoo") {
-        ("zoo-ackermann", VehicleKinematics::zoo_ackermann())
-    } else {
-        ("passenger-car", VehicleKinematics::passenger_car())
+    let ResolvedRolloutBackend {
+        model_id,
+        model_source,
+        inference_backend,
+        spec,
+        attached_backend,
+        diagnostic_warning_msg,
+    } = resolved;
+
+    // Baseline arm disables the learned residual while preserving head schema validation
+    // and reported head_weight_id so baseline-vs-residual A/B runs share identical setup.
+    let head = match arm {
+        RolloutArm::Residual => DenseLayer {
+            name: w_name.clone(),
+            weight,
+            bias,
+            activation: Activation::Linear,
+        },
+        RolloutArm::Baseline => DenseLayer {
+            name: w_name.clone(),
+            weight: Matrix::from_vec(rows, cols, vec![0.0; rows * cols])
+                .map_err(|e| bad_arg("head", &e.to_string()))?,
+            bias: vec![0.0; rows],
+            activation: Activation::Linear,
+        },
     };
-    let target_speed_mps = match req.args.get("target_speed_mps") {
-        None => 10.0_f64,
-        Some(node) => node
-            .as_f64()
-            .filter(|v| v.is_finite() && *v >= 0.0)
-            .ok_or_else(|| bad_arg("target_speed_mps", "expected finite non-negative speed"))?,
-    };
-    let use_visual_renderer = req.args.get("render").and_then(Tree::as_bool) == Some(true)
-        || env::var("FROB_WM_RENDER_BACKEND").ok().as_deref() == Some("webgl2");
-    let render_browser = req
-        .args
-        .get("render_browser")
-        .and_then(Tree::as_str)
-        .unwrap_or("chromium");
-    let render_width = req
-        .args
-        .get("render_width")
-        .and_then(Tree::as_int53)
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(160);
-    let render_height = req
-        .args
-        .get("render_height")
-        .and_then(Tree::as_int53)
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(120);
 
     let mut ctrl = WorldModelController::new(
         model_id,
@@ -5101,23 +5456,67 @@ fn rollout(
         (((seed % 9) as i64) - 4) as f64 * 0.05
     };
     let mu = 0.85_f64;
+    let (initial_pose, lane_half_width_m, obstacles) = match task {
+        RolloutTask::LaneKeep => (
+            GymPose {
+                x_m: 0.0,
+                y_m: seed_lat,
+                yaw_rad: -0.02 * seed_lat,
+                speed_mps: target_speed_mps.clamp(2.0, 4.0),
+                t_s: 0.0,
+            },
+            3.5,
+            vec![GymObstacle {
+                x_m: 35.0,
+                y_m: 1.5,
+                radius_m: 0.8,
+            }],
+        ),
+        RolloutTask::ObstacleAvoid => (
+            GymPose {
+                x_m: 0.0,
+                y_m: seed_lat + 0.15,
+                yaw_rad: -0.02 * seed_lat,
+                speed_mps: target_speed_mps.clamp(2.0, 4.0),
+                t_s: 0.0,
+            },
+            3.5,
+            vec![
+                GymObstacle {
+                    x_m: 12.0,
+                    y_m: 0.25,
+                    radius_m: 0.8,
+                },
+                GymObstacle {
+                    x_m: 28.0,
+                    y_m: -0.6,
+                    radius_m: 0.8,
+                },
+            ],
+        ),
+        RolloutTask::CurveEntry => (
+            GymPose {
+                x_m: 0.0,
+                y_m: seed_lat + 0.75,
+                yaw_rad: 0.18 - 0.02 * seed_lat,
+                speed_mps: target_speed_mps.clamp(3.0, 6.0),
+                t_s: 0.0,
+            },
+            3.0,
+            vec![GymObstacle {
+                x_m: 22.0,
+                y_m: -1.2,
+                radius_m: 0.9,
+            }],
+        ),
+    };
     let plant = KinematicBicycleGym::new(
-        GymPose {
-            x_m: 0.0,
-            y_m: seed_lat,
-            yaw_rad: -0.02 * seed_lat,
-            speed_mps: target_speed_mps.clamp(2.0, 4.0),
-            t_s: 0.0,
-        },
+        initial_pose,
         kinematics,
         mu,
-        3.5,
+        lane_half_width_m,
         target_speed_mps,
-        vec![GymObstacle {
-            x_m: 35.0,
-            y_m: 1.5,
-            radius_m: 0.8,
-        }],
+        obstacles,
     )
     .map_err(wm_fault)?;
 
@@ -5157,7 +5556,14 @@ fn rollout(
     let physically_lawful = gym_rep.physics_score.is_physically_lawful(1e-6);
 
     let body = object([
+        ("requested_model", Tree::Str(model.to_owned())),
         ("model", Tree::Str(gym_rep.rollout.model_id)),
+        ("model_source", Tree::Str(model_source.to_owned())),
+        ("inference_backend", Tree::Str(inference_backend.to_owned())),
+        ("diagnostic_mode", Tree::Bool(true)),
+        ("audit_source", Tree::Str("kinematic-audit".to_owned())),
+        ("task", Tree::Str(task.as_str().to_owned())),
+        ("arm", Tree::Str(arm.as_str().to_owned())),
         ("controller_id", Tree::Str(gym_rep.rollout.controller_id)),
         ("head_weight_id", Tree::Str(gym_rep.rollout.head_weight_id)),
         (
@@ -5195,7 +5601,10 @@ fn rollout(
         ("hardware_safety_signoff", Tree::Bool(false)),
         ("sim_to_real_certified", Tree::Bool(false)),
     ]);
-    completed_envelope("wm.rollout", &body, DetClass::D2PerBackend)
+    let reply = completed_envelope("wm.rollout", &body, DetClass::D2PerBackend)?;
+    let warning = Warning::new("diagnostic-mode", diagnostic_warning_msg)
+        .map_err(|e| HandlerFault::Unmapped(e.to_string()))?;
+    Ok(reply.with_warning(warning))
 }
 
 #[cfg(test)]

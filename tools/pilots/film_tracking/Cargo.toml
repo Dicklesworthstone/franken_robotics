@@ -1,0 +1,16 @@
+[package]
+name = "film_tracking_pilot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Standalone exact-rational host pilot for PILOT-HAB-02 (N19b-07, WP-73, KILL-ADVECT)"
+
+[lib]
+name = "film_tracking_pilot"
+path = "src/lib.rs"
+
+[[bin]]
+name = "film_tracking_pilot"
+path = "src/main.rs"
+
+[dependencies]

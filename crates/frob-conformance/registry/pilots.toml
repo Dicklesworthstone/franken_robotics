@@ -1473,4 +1473,29 @@ ceiling = { statement = "none on throughput; the count of failure classes a stat
 fallback = { ships = "static film-friction patches", tier = "S", kill_gate = "KILL-ADVECT" }
 cost = { cpu_core_h = "0.05", gpu_h = "0", wall_h = "0.1", envelope = "default" }
 tool = { name = "tools/pilots/film_tracking", pin = "rustc-nightly-2026-08-31-std-only", site = "host" }
-status = "registered"
+status = "falsifier-rejected"
+
+[[pilot.result]]
+date = "2026-12-13"
+ledger_seq = "0002"
+protocol_blake3 = "blake3:ea6c1cadd212d739bed40ef188881cb21fd0c6daeebed04749474091d5d14a92"
+site = "host"
+environment = "Linux x86_64 (vmi1227854 and omarchy cross-verified byte-identical); rustc nightly-2026-08-31; standalone exact-rational BigUint binary tools/pilots/film_tracking"
+commands = ["cargo clippy --locked --offline -j 2 --manifest-path tools/pilots/film_tracking/Cargo.toml --all-targets -- -D warnings", "cargo test --locked --offline -j 2 --manifest-path tools/pilots/film_tracking/Cargo.toml -- --test-threads=1", "cargo run -q --locked --offline -j 2 --release --manifest-path tools/pilots/film_tracking/Cargo.toml -- --protocol docs/pilots/hab-film-tracking.md", "scripts/e2e/pilot_film_tracking.sh --measure-only"]
+values = [
+  { name = "worked_point_deposits_um", observed = "[10/1, 5/1, 5/2]", expected = "[10, 5, 2.5] um (h_c=20 um, f=1/2, sigma=5 um, r=0.10 m)", kind = "known-answer" },
+  { name = "worked_point_revolutions", observed = "2", expected = "2 (exact boundary hit d_2 = 5 um == sigma)", kind = "known-answer" },
+  { name = "worked_point_length_m", observed = "1.256637", expected = "1.256637 (2*pi*0.2 m)", kind = "known-answer" },
+  { name = "tracked_revolutions_min", observed = "0", expected = "observed minimum over 6800-point assumed box", kind = "measurement" },
+  { name = "tracked_revolutions_median", observed = "1.000", expected = "observed median over 6800-point assumed box", kind = "measurement" },
+  { name = "tracked_revolutions_max", observed = "22", expected = "observed maximum at corner (h_c=100 um, f=0.10, sigma=1 um)", kind = "measurement" },
+  { name = "share_at_least_one", observed = "0.740735", expected = "> 0 to reject falsifier (5037/6800 points >= 1 circumference; N=0 strictly on h_c*f < sigma)", kind = "falsifier-check" },
+  { name = "exact_boundary_hits", observed = "107", expected = "0 closed-form mismatches away from exact d_k == sigma", kind = "count" },
+  { name = "planted_negative_no_tracking", observed = "falsifier-holds (max_revolutions=0, share=0.000000)", expected = "falsifier-holds (h_c in [1,4], f in [0.1,0.5], sigma in [5,20])", kind = "negative-control" },
+  { name = "planted_positive_worked_box", observed = "falsifier-rejected (max_revolutions=2, share=1.000000)", expected = "falsifier-rejected (contains worked point)", kind = "negative-control" },
+  { name = "edited_protocol_refused", observed = "true (exit=3, protocol-edited-after-registration)", expected = "true (non-zero exit on modified protocol bytes)", kind = "negative-control" },
+]
+verdict = "falsifier-rejected"
+limits = ["All three film parameters (h_c in [5,100] um, f in [0.10,0.90], sigma in [1,20] um) are assumed pending OPEN-HAB-8 (N19b-22); if cited sources later shift the box so N = 0 everywhere, the pilot must be re-run and amended with a new date under KILL-ADVECT.", "This exact rational sweep shows only that >= 1 wheel circumference of tracked low-friction film exists on 74.07% (5037/6800) of the assumed box (N = 0 strictly on h_c*f < sigma); it does not show that advection changes design rankings (KILL-ADVECT in N19b-11) or validate the geometric transfer law physically.", "Secondary legged footfall table (stride 0.40 m) reaches median 0.40 m and max 8.80 m; active wheel-tracking sub-box h_c*f >= sigma carries into the N19b-11 spill battery."]
+receipt = "blake3:181dc56e90433b15520c47ee173caef0f1816d0ad720399bf5c5c65a9076471c"
+synthetic = true
